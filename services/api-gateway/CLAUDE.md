@@ -4,7 +4,7 @@
 Single entry point (`/api/*`) for the three web apps that call the API: secure-pages, vendor-portal and admin-portal. `apps/website` is static and does not call it. Thin: authenticate, authorise by role, rate-limit, validate, route to the owning service over service bindings. No business logic, no database.
 
 ## Responsibilities
-- Verify sessions: vendor and staff JWTs (Supabase Auth) via auth-security-service; secure-page requests via link token.
+- Verify sessions per docs/AUTH.md: vendor and staff JWTs (Supabase JWKS, `aal2`, roles from `app_metadata`), Zero Trust Access JWT on admin routes, secure-page requests via link token resolved by auth-security (purpose checked). Build the verified `actor` object passed to services.
 - Map routes `/api/<service>/<action>` to RPC methods from an explicit allow-list: only methods the contract marks as web-facing get a route. Internal methods (for example `auth.checkSecretExposure`, `wallet.hold`, `wallet.capture`, `wallet.refund`) are never routable. Validate bodies with zod from `packages/contracts`.
 - Rate limits per IP, per user, per route (Workers rate limiting binding). Stricter on auth, PIN, OTP, payment routes.
 - Add `correlationId` to every request; return standard error shape.

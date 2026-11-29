@@ -13,6 +13,11 @@ The ONLY service that moves money. Double-entry ledger, wallet top-ups, holds, c
 - `payouts` (id, vendor_id, period, amount_cents, stripe_transfer_id, status)
 - `limits` and `fraud_signals`
 
+## Entrypoints (docs/AUTH.md §6)
+- `OrderBookingApi`: hold, capture, release, refund, createPaymentLink — bound only to order-booking-service.
+- `AdminApi`: ledger views, refunds with approvals, payout runs — bound only to admin-service.
+- `AgentReadApi`: getBalance, createTopUpLink — bound to agent-orchestrator, mcp-connector and api-gateway (top-up page, after the link token is resolved to a user).
+
 ## Stripe
 - Top-ups and pay-by-link: Stripe Checkout Sessions (card, Apple Pay, Google Pay) with metadata {purpose, userId, refType, refId}; link expiry aligned with our TTL (Checkout's minimum expiry applies [CONFIRM]).
 - Webhooks: verify `Stripe-Signature`, dedupe by event id; handle checkout.session.completed/expired, payment_intent.succeeded/payment_failed, charge.refunded, charge.dispute.created/closed, account.updated, transfer.*, payout.*.
@@ -59,6 +64,7 @@ Consumes: none for money movement (money-moving commands come by RPC, only from 
 
 ## Tests
 Property-based tests: ledger always balances; no double post under retries/concurrency; holds never exceed balance; no wallet hold without a redeemed approval (missing, expired, reused, wrong amount, wrong user); capture splits add up to the hold (with the delivery subsidy line in both directions, so `delivery_payable` always equals the booked fee); each entrypoint exposes only its listed methods and nothing inherited; the default export has no RPC methods; gateway-facing methods reject a missing, expired or wrong-purpose token and a non-owner vendor session; refunds never exceed captured; webhook replay/forgery; reconciliation mismatch detection; payout reserves; limits.
+Also: RLS tests for every table this service owns (docs/RLS_POLICIES.md, Tests).
 
 ## Added scope (designed 2026-11-27)
 - Refund proof (docs/ALGORITHMS.md §20): rule-based refunds from order-booking need a reason kind and are bounded by the held or captured amount; any refund decided by a person needs staff approval ids, redeemed with auth-security before anything moves.

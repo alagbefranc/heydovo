@@ -16,7 +16,12 @@ build it correctly and keep the services separate.
 - `docs/CONTRACTS.md` — every API, event and agent tool
 - `docs/ALGORITHMS.md` — ranking, fees, ledger, state machines, PIN, links, refunds, payouts
 - `docs/CONVERSATION.md` — how Dovo talks, rules, samples, prompt rules
-- `docs/SECURITY.md` — security requirements
+- `docs/SECURITY.md` — rules the agent must never break, OWASP 2025 and LLM mappings, security requirements
+- `docs/AUTH.md` — sign-up, login, sessions, resets, service access, access matrix
+- `docs/RLS_POLICIES.md` — Postgres row-level security for every table, with SQL templates and tests
+- `docs/ENV.md` — every key and binding, where it lives, browser vs server rules
+- `docs/THREAT_MODEL.md` — assets, attackers, trust boundaries, STRIDE analysis, abuse cases
+- `.gitignore`, `services/*/.dev.vars.example`, `apps/*/.env.example` — safe local env setup
 - `docs/TESTING.md` — testing and CVE/CVSS gates
 - `docs/BUILD_PLAN.md` — build order with a ready-to-paste prompt per step
 - `services/*/CLAUDE.md` — one per service

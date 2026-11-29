@@ -1,0 +1,90 @@
+# Hey Dovo — Authentication, sessions and access
+
+Who can sign in, how, how long a session lasts, how resets work, and who can do what.
+Implemented in auth-security-service (customers, links, checks), Supabase Auth (vendor and staff logins), api-gateway (enforcement), and every service (ownership re-checks).
+
+## 1. Who signs in, and how
+| Actor | Proves identity with | Session |
+|-------|----------------------|---------|
+| Customer | Owning their phone number (OTP once at sign-up) + a 4–6 digit PIN for every wallet payment | **No passwords and no web login.** In chat, identity = verified phone number (E.164) or a linked WhatsApp BSUID. On the web, only single-use secure links. |
+| Vendor staff | Supabase Auth: email + password + **mandatory TOTP 2FA** | Supabase JWT, AAL2 required for everything after onboarding |
+| Platform staff | Cloudflare Zero Trust Access **and** Supabase Auth with mandatory 2FA | Access JWT + Supabase JWT at AAL2 |
+| Meta Muse user | OAuth 2.1 with PKCE; our login page uses phone OTP | Scoped, revocable access token |
+| Our services | Cloudflare service bindings (no public network path) | Per-entrypoint allow-list (section 6) |
+| Providers (Telnyx, Stripe, DoorDash, Uber) | Webhook signatures + timestamps | None |
+
+## 2. Customers
+**Sign-up** (first message): onboarding in docs/ALGORITHMS.md §10. The setup link verifies the phone by OTP, records terms + privacy consent, records the CASL choice, and sets the PIN. Until then the account can't order or pay.
+
+**Recognising a returning customer**: every inbound message is matched by the verified phone number (or linked BSUID). There is no login step in chat.
+
+**Step-up (proof needed again)**
+| Action | Required |
+|--------|----------|
+| Spend from wallet (order, hold, tip) | PIN on a secure page, every time |
+| Pay by link | Stripe Checkout (card 3-D Secure as Stripe decides) |
+| Change PIN, add/change email, close account, privacy request | Secure link + OTP |
+| Change address or language | Chat is enough; the next order summary shows the new address |
+| First spend after 90 days inactive, after a secret exposure, or after a PIN reset | OTP + PIN |
+
+**PIN reset**: secure link → OTP → new PIN twice. Because carriers recycle numbers and SIMs can be swapped, after any PIN reset wallet spending above `pinResetCooldownCents` (default $50) is blocked for 24 h and the user is told on every channel we have (and by email if on file). Resets after 90+ days of inactivity also need an identity check by support (name, saved address, a recent order) before the wallet unlocks.
+
+**Lost phone or new number**: a message from a new number is a new person. Moving an old wallet balance needs a support case: OTP to the new number + identity check + staff approval (audited).
+
+**Link sessions**: secure links are the only customer web "sessions". 256-bit token, single use, purpose-bound, short TTL (docs/ALGORITHMS.md §8). No cookies beyond what Turnstile and Stripe need.
+
+## 3. Vendor staff
+- **Sign-up**: the owner applies in the vendor portal with email + password and verifies the email. Then documents and Stripe Connect onboarding. Not live until admin approval.
+- **Passwords**: minimum 12 characters, no forced symbol rules, checked against known breached passwords (Supabase leaked-password protection [CONFIRM plan]). Never stored by us; Supabase handles hashing.
+- **2FA**: TOTP is mandatory before any access beyond the onboarding pages. api-gateway rejects tokens whose `aal` claim isn't `aal2`.
+- **Team**: the owner invites staff by email with a role (owner, manager, staff) and locations. Vendor membership is written to the user's Supabase `app_metadata` (`vendor_ids`, `vendor_role`) by vendor-service only. Never use `user_metadata` for access decisions: users can edit it.
+- **Login**: email + password + TOTP, Turnstile, rate limits (Supabase + Cloudflare WAF), same error for wrong email or wrong password.
+- **Sessions**: short-lived access token (1 h [CONFIRM Supabase setting]), refresh-token rotation with reuse detection, sign-out after 12 h idle, "sign out of all devices", session list in Security settings.
+- **Password reset**: request → single-use email link (1 h) sent through Cloudflare Email Service → new password → all sessions revoked → confirmation email. The request page always says "if that email exists, we've sent a link" (no account enumeration).
+- **Lost 2FA device**: no self-service bypass. Owner confirms + support identity check → factor removed → must enrol a new factor on next login. Audited. For the owner account: support identity check with business documents.
+- **Phone numbers for text commands** (YES/READY/PICKED): each staff number verified by OTP and tied to that staff account; removing staff removes the number.
+
+## 4. Platform staff
+- No self sign-up. The owner invites staff. Cloudflare Zero Trust Access protects the admin portal (company email identity [CONFIRM IdP]); then Supabase Auth with 2FA.
+- Roles: owner, support, finance, ops (matrix in section 7).
+- Sessions: 8 h maximum, 30 min idle.
+- **Step-up** (fresh 2FA within the last 10 minutes) for: refund approvals, settings and fee changes, feature flags, revealing masked personal data, staff role changes, payout runs.
+- One break-glass owner account with credentials stored offline; every use alerts all owners.
+
+## 5. Meta Muse (MCP)
+OAuth 2.1 + PKCE. Login by phone OTP; the linked account is the same customer account. Tokens: short-lived access, rotating refresh, revocable from chat ("disconnect Muse") and admin. MCP tools never skip the PIN or payment link.
+
+## 6. Service-to-service
+- Internal Workers have no public route and `workers_dev` disabled; only api-gateway, webhook routes, secure-pages, portals and the MCP endpoint are public.
+- Each service exposes **separate named entrypoints per caller group** (Workers RPC `WorkerEntrypoint` classes), and only those callers get a binding to that entrypoint. Examples: wallet exports `OrderBookingApi` (hold, capture, release, refund, createPaymentLink) and `AdminApi` (ledger views, refunds with approvals, payouts) and `AgentReadApi` (getBalance, createTopUpLink). The agent never receives a binding that can move money.
+- End-user context travels as a verified `actor` object (`{kind, id, vendorId?, role?, via}`) created by api-gateway or agent-orchestrator after authentication. Services still re-check ownership (and RLS enforces it again; docs/RLS_POLICIES.md).
+
+## 7. Access matrix
+✓ = allowed · own = only their own · — = never
+
+| Resource / action | Customer | Vendor owner | Vendor manager | Vendor staff | Support | Finance | Ops | Owner (staff) |
+|---|---|---|---|---|---|---|---|---|
+| Own profile, addresses | own | — | — | — | view (masked) | — | — | view |
+| Place order / booking | own | — | — | — | — | — | — | — |
+| Wallet balance | own | — | — | — | view | view | — | view |
+| Customer first name + address on an active order | own | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ |
+| Customer phone number | own | — | — | — | reveal + audit | — | — | reveal + audit |
+| Vendor profile, hours, areas | — | ✓ | ✓ | view | view | — | ✓ | ✓ |
+| Catalogue, services, prices | view | ✓ | ✓ | stock only | view | — | ✓ | ✓ |
+| Order inbox: accept, ready, pickup code | — | ✓ | ✓ | ✓ | view | — | act | act |
+| Earnings, statements, payout account | — | ✓ | view | — | — | view | — | view |
+| Team management | — | ✓ | — | — | — | — | — | ✓ |
+| Conversations + human takeover | own | — | — | — | ✓ | — | ✓ | ✓ |
+| Request refund | own (via chat) | — | — | — | ✓ | ✓ | — | ✓ |
+| Approve refund above threshold | — | — | — | — | — | ✓ (2nd person) | — | ✓ (2nd person) |
+| Vendor approvals, document review | — | — | — | — | — | — | ✓ | ✓ |
+| Settings, fees, flags | — | — | — | — | — | — | — | ✓ |
+| Audit log | — | own activity | — | — | — | view | view | ✓ |
+| Staff roles | — | — | — | — | — | — | — | ✓ |
+
+## 8. Implementation checklist
+- api-gateway verifies Supabase JWTs against the project's JWKS (asymmetric signing keys [CONFIRM enabled]), checks `aal2`, role and vendor membership from `app_metadata`, and checks the Zero Trust Access JWT for admin routes.
+- No access decisions in front-end code; the UI only hides what the API also blocks.
+- Supabase secret / service-role keys are server-only (docs/ENV.md). Browsers get only the publishable key, and only in the vendor and admin portals.
+- All auth, OTP, PIN and reset routes: Turnstile + strict rate limits + generic error messages.
+- Tests: the full access matrix as automated tests (each cell allow and deny), token without `aal2` rejected, edited `user_metadata` ignored, expired/rotated refresh tokens rejected, reset revokes sessions, PIN-reset cooldown enforced.

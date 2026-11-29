@@ -25,6 +25,7 @@ Consumes: handoff.requested, dispute.*, chargeback.opened, payout.failed, health
 - Write to another service's schema. Skip the audit log. Let one person approve a large refund alone.
 
 ## Tests
+Also: RLS tests for every table this service owns (docs/RLS_POLICIES.md, Tests).
 Role matrix for every endpoint, audit entries for every write, two-person approval, flag evaluation rules, settings validation and cache refresh.
 
 ## Added scope (designed 2026-11-27)

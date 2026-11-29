@@ -28,6 +28,7 @@ Consumes: auth.phone_verified, pin.set, messaging.opted_out/in, auth.reverify_re
 - Store PINs or payment data. Share phone numbers with vendors.
 
 ## Tests
+Also: RLS tests for every table this service owns (docs/RLS_POLICIES.md, Tests).
 Onboarding state transitions, verified-condition logic, geocode + served-area (inside, outside, edge), consent versioning, close/anonymise, export completeness, RLS/role isolation.
 
 ## Added scope (designed 2026-11-27)

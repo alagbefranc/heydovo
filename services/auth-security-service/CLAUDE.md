@@ -1,7 +1,7 @@
 # auth-security-service
 
 ## Purpose
-Everything about proving who someone is: phone OTP, transaction PIN, secure single-use links, vendor/staff session checks and roles, re-verification. Read docs/ALGORITHMS.md §7–9 and §15 and docs/SECURITY.md first.
+Everything about proving who someone is: phone OTP, transaction PIN, secure single-use links, vendor/staff session checks and roles, re-verification. Read docs/AUTH.md, docs/ALGORITHMS.md §7–9 and §15 and docs/SECURITY.md first.
 
 ## Owns (schema `auth`)
 - `otp_challenges` (id, phone_e164, code_hash, purpose, expires_at, attempts, consumed_at)
@@ -14,7 +14,7 @@ Everything about proving who someone is: phone OTP, transaction PIN, secure sing
 
 ## Key logic
 - OTP: 6 digits, hashed, 5 min, 5 attempts, send-rate limits; delivered via `message.send`.
-- PIN: weak-PIN rejection, peppered argon2id, constant-time verify, 5-attempt lock, reset via OTP. Pepper in Secrets Store. RESET_REQUIRED after an exposure in chat (§7): `verifyPin` refuses with `PIN_RESET_REQUIRED`, open `pin_approve` links are voided, and the new PIN must differ from the old one.
+- PIN: weak-PIN rejection, peppered argon2id (versioned pepper), constant-time verify, 5-attempt lock, reset via OTP, 24 h spending cooldown after reset and support check for long-inactive resets (docs/AUTH.md §2). Pepper in Secrets Store. RESET_REQUIRED after an exposure in chat (§7): `verifyPin` refuses with `PIN_RESET_REQUIRED`, open `pin_approve` links are voided, and the new PIN must differ from the old one.
 - Secure links: 256-bit token, store sha256 only, purpose-bound, TTLs, single use, Turnstile on POST.
 - `verifyPin(token, pin)` for pin_approve → record a one-time approval and emit `pin.verified` with bound refType/refId/amount/summaryHash and the `approvalId` (docs/ALGORITHMS.md §8). `redeemApproval`, on its own entrypoint bound only by wallet-payments-service, answers yes once, before expiry, and only when every bound field matches; a retry with the same idempotencyKey gets the same answer.
 - `checkSecretExposure({sender, candidates})` (docs/ALGORITHMS.md §15) lives on its own named entrypoint, which only messaging-gateway and mcp-connector-service bind (enforced by the binding allow-list in `infra/`), and is never routable from api-gateway. `sender` is exactly one of an E.164 number or a WhatsApp BSUID. Find the user through user-service (`getByPhone` / `getByBsuid`), then answer per candidate `pin`, `otp`, `none` or `unavailable` exactly as §15 defines, including the cases where no comparison is made and the limit of 5 non-matching comparisons per user per 24 h. A lookup failure or internal error is `unavailable`, never `none`. On `pin`, set RESET_REQUIRED straight away (do not wait for the event). On `otp`, cancel that code. Write each non-matching comparison to `security_events` without the digits. It never counts as a PIN attempt and never approves or unlocks anything.
@@ -32,6 +32,7 @@ Consumes: security.secret_exposed, vendor staff changes, user.closed.
 
 ## Tests
 Weak PIN list, hashing + pepper, lockout and unlock, timing-safe compare, link expiry/replay/tamper/wrong purpose, Turnstile failure, OTP limits, JWT without 2FA rejected, role matrix, exposure check (digits match the PIN, match a live OTP, match nothing, sender has no PIN; every `unavailable` case: limit reached, PIN locked, reset required, open setup or reset link, unlinked BSUID, user lookup failure; never counts toward the lockout; digits absent from logs, errors and traces; only the exposure entrypoint exposes it), RESET_REQUIRED (blocks `verifyPin`, voids open approve links, rejects reuse of the old PIN), approvals (redeemed once, expired, wrong amount, ref or user, retry with the same key, reachable only from the wallet entrypoint), post-reset cap (under, at and over the cap, ends after 24 hours, the first PIN is not a reset), SIM-change block, action codes (right code, wrong code, reuse, wrong phone, lock after 5 wrong, expiry).
+Also: RLS tests for every table this service owns (docs/RLS_POLICIES.md, Tests).
 
 ## Fakes in use
 - user-service `getByPhone` / `getByBsuid` (for `checkSecretExposure`) until docs/BUILD_PLAN.md step 7.

@@ -1,0 +1,8 @@
+# Copy to .dev.vars for local development. Fake values only. Never commit .dev.vars.
+# Full list and rules: docs/ENV.md
+ENVIRONMENT=dev
+LOG_LEVEL=debug
+SENTRY_DSN=
+EMAIL_FROM_ADDRESSES=receipts@heydovo.com,vendors@heydovo.com,security@heydovo.com,no-reply@heydovo.com
+VAPID_PUBLIC_KEY=fake
+VAPID_PRIVATE_KEY=fake

@@ -25,6 +25,8 @@ These apply to each service without being repeated below:
 - An erasure consumer and a daily retention job for the personal data the service holds, both tested (docs/ALGORITHMS.md §22).
 - English and French for every message the step adds, as template keys in `packages/contracts`.
 - Any new door for a person's words uses the shared masking module (docs/ALGORITHMS.md §23).
+- Check the step against docs/SYSTEM_DESIGN.md: for each of its 19 points that applies, say how it is handled, or why it does not apply.
+- Follow docs/DECISIONS.md: a decision there wins over an older doc that has not been updated yet.
 
 ## The launch track
 Work that is not code (legal drafts, provider approvals, tax and privacy sign-offs, accounts, monitoring, backups) is in docs/LAUNCH.md, with an owner and a start point for each. Two of them gate steps here: the legal drafts before step 4, and starting the provider approvals right after it.
@@ -32,7 +34,7 @@ Work that is not code (legal drafts, provider approvals, tax and privacy sign-of
 ---
 
 ### Step 0 — Repo foundation (root)
-> Set up the monorepo: pnpm workspaces + Turborepo, TypeScript strict, `packages/config` (ESLint, Prettier, Vitest, Playwright), empty workspace packages for every folder in the repo map, a Worker template (Hono or plain fetch handler + WorkerEntrypoint RPC, health route, structured logging with correlationId, zod validation helper), and GitHub Actions running typecheck, lint, unit tests, Semgrep, gitleaks, Trivy/Snyk with the CVSS gates from docs/TESTING.md. No business logic.
+> Set up the monorepo: pnpm workspaces + Turborepo, TypeScript strict, `packages/config` (ESLint, Prettier, Vitest, Playwright), empty workspace packages for every folder in the repo map, a Worker template (Hono or plain fetch handler + WorkerEntrypoint RPC, health route, structured logging with correlationId, zod validation helper), and GitHub Actions running typecheck, lint, unit tests, Semgrep, gitleaks, Trivy/Snyk with the CVSS gates from docs/TESTING.md. Keep the provided `.gitignore` and `*.example` env files; add a gitleaks pre-commit hook and start-up env validation (zod) in the Worker template per docs/ENV.md. Pin GitHub Actions to commit SHAs. No business logic.
 **Done when:** CI is green on an empty build; the Worker template deploys to dev with `/health`.
 
 ### Step 1 — `packages/contracts`
@@ -53,11 +55,13 @@ Work that is not code (legal drafts, provider approvals, tax and privacy sign-of
 > - `guards`: forgiving matching for vendor commands and reply codes (docs/ALGORITHMS.md §17) and the cancel guard.
 > - `masking`: the rules and decision table of docs/ALGORITHMS.md §15 as one shared module, with spoken-digit normalisation in English and French (§23).
 > - The `checkSecretExposure` client never retries and never attaches its arguments to errors, logs or traces.
+> - An outbox: a service writes the event in the same database transaction as the state change, and a publisher sends it to the Queue afterwards, so a crash can never lose an event (docs/SYSTEM_DESIGN.md, point 18).
+> - A circuit breaker for provider calls (Stripe, Telnyx, Uber Direct, OpenAI, maps): after repeated failures, stop calling for a short time and take the caller's documented fallback; timeouts on every external call.
 
 **Done when:** every client, fake and guard has tests, including the YES matcher allow/deny lists, the vendor command tables (case, accents, spacing, code before or after the word, code alone, French words, wrong characters) and every row of the §15 decision table.
 
 ### Step 3 — `infra` (dev + staging)
-> Write Terraform for Cloudflare and Supabase as described in infra/CLAUDE.md for dev and staging only. Schemas and roles per service, extensions, Queues + DLQs, KV (seeded with the default settings), R2, Hyperdrive (one config per service role, query caching off), AI Gateway, DNS/email records, hostnames and Worker routes for heydovo.com, the service-binding allow-list with its CI check, WAF/rate limits, Zero Trust app for admin. Checkov clean.
+> Write Terraform for Cloudflare and Supabase as described in infra/CLAUDE.md for dev and staging only. Schemas, owner + runtime roles per service (runtime roles NOBYPASSRLS), the `ctx` helper schema and RLS baseline from docs/RLS_POLICIES.md, extensions, Queues + DLQs, KV (seeded with the default settings), R2, Hyperdrive (one config per service role, query caching off), AI Gateway, DNS/email records, hostnames and Worker routes for heydovo.com, the service-binding allow-list with its CI check, WAF/rate limits, Zero Trust app for admin. Checkov clean.
 >
 > Also in this step:
 > - The allow-list and its CI check cover Queue producers as well as service bindings, for wallet-payments-service and auth-security-service, entrypoint by entrypoint.
@@ -67,7 +71,7 @@ Work that is not code (legal drafts, provider approvals, tax and privacy sign-of
 > - Rotation runbooks for database role passwords and provider tokens.
 > - Terraform as modules with per-environment variables, and GitHub environments dev, staging and prod, so production in step 23 is a new workspace, not new code.
 
-**Done when:** `terraform plan` is clean and applied to dev; each service role can only see its own schema (tested); the CI check fails on an unlisted binding and on an unlisted Queue producer (tested); state and plan output contain no secrets (scanned); a restore has been rehearsed in staging; a test alert reaches the on-call contact.
+**Done when:** `terraform plan` is clean and applied to dev; each runtime role can only see its own schema, cannot bypass RLS, and gets zero rows without context (tested); the CI check fails on an unlisted binding and on an unlisted Queue producer (tested); state and plan output contain no secrets (scanned); a restore has been rehearsed in staging; a test alert reaches the on-call contact.
 
 **Before step 4:** the legal drafts are updated with the 2026-11-27 decisions and approved (docs/LAUNCH.md). The website cannot ship placeholder legal pages.
 
@@ -91,7 +95,7 @@ Work that is not code (legal drafts, provider approvals, tax and privacy sign-of
 **Done when:** routing, authz matrix, rate limits and error shape tested; a test proves no internal method is routable and no other service ever receives a session token.
 
 ### Step 6 — `services/auth-security-service`
-> Implement OTP, PIN (peppered argon2id, weak-PIN rules, lockout, reset), secure links with one-time PIN approvals, the spending hold after a PIN reset, action codes for SMS commands, staff/vendor session checks, re-verification and the secret-exposure check, exactly per docs/ALGORITHMS.md §7–9, §14 and §15 and docs/SECURITY.md. Tests first.
+> Implement OTP, PIN (peppered argon2id, weak-PIN rules, lockout, reset + cooldown), secure links with one-time PIN approvals, the spending hold after a PIN reset, action codes for SMS commands, staff/vendor session checks (JWKS, AAL2, app_metadata roles), re-verification and the secret-exposure check, exactly per docs/AUTH.md, docs/ALGORITHMS.md §7–9, §14 and §15 and docs/SECURITY.md. Tests first, including the access-matrix tests.
 >
 > Also in this step:
 > - The allowed-caller table in this folder's CLAUDE.md, one entrypoint per caller.
@@ -266,7 +270,7 @@ Work that is not code (legal drafts, provider approvals, tax and privacy sign-of
 **Done when:** MCP conformance, OAuth linking and every tool guard tested; no tool response contains a `heydovo.com/l/` link; linking is refused under each block; arguments are masked; ready for Muse submission.
 
 ### Step 23 — Launch readiness (root)
-> Run the full E2E suite in staging, load tests, DAST, dependency/CVE scans, chaos tests (provider outages), then produce a launch checklist: [CONFIRM] items resolved, legal review done, FINTRAC/wallet advice received, pen test booked/passed, prod Terraform applied, runbooks in docs/. Confirm no "Fakes in use" entry is left in any folder's CLAUDE.md.
+> Run the full E2E suite in staging, load tests, DAST, dependency/CVE scans, chaos tests (provider outages), every abuse case in docs/THREAT_MODEL.md §6, and a full review of the threat model, then produce a launch checklist: [CONFIRM] items resolved, legal review done, FINTRAC/wallet advice received, pen test booked/passed, prod Terraform applied, runbooks in docs/. Confirm no "Fakes in use" entry is left in any folder's CLAUDE.md.
 >
 > Also in this step, check every line of docs/LAUNCH.md:
 > - Privacy impact assessment signed, privacy officer named, processor terms in place, and the breach response runbook rehearsed once.

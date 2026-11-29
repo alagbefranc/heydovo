@@ -1,0 +1,10 @@
+# Copy to .dev.vars for local development. Fake values only. Never commit .dev.vars.
+# Full list and rules: docs/ENV.md
+ENVIRONMENT=dev
+LOG_LEVEL=debug
+SENTRY_DSN=
+AI_GATEWAY_URL=https://gateway.ai.cloudflare.com/v1/<account>/<gateway>/openai
+CF_AIG_TOKEN=fake
+OPENAI_API_KEY=sk-fake
+EMBEDDING_MODEL=<model>
+MAPS_API_KEY=fake

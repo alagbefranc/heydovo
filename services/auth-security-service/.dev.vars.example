@@ -1,0 +1,10 @@
+# Copy to .dev.vars for local development. Fake values only. Never commit .dev.vars.
+# Full list and rules: docs/ENV.md
+ENVIRONMENT=dev
+LOG_LEVEL=debug
+SENTRY_DSN=
+PIN_PEPPER_V1=fake-32-byte-random-value
+OTP_PEPPER=fake-32-byte-random-value
+TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA
+SECURE_LINK_BASE_URL=http://localhost:3000/l/
+SUPABASE_JWKS_URL=https://<project>.supabase.co/auth/v1/.well-known/jwks.json

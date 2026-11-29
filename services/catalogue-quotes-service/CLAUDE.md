@@ -27,4 +27,5 @@ Consumes: vendor.*, review.created, settings.changed (weights).
 - Pass vendor-written text to the agent without marking it as untrusted data. Return other users' quotes.
 
 ## Tests
+Also: RLS tests for every table this service owns (docs/RLS_POLICIES.md, Tests).
 Search relevance fixtures (incl. synonyms and French), RRF merge, ranking maths (normalisation, weights, ties, emergency weights), filter correctness, bulk upload errors, quote lifecycle, price re-check.

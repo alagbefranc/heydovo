@@ -1,0 +1,10 @@
+# Copy to .dev.vars for local development. Fake values only. Never commit .dev.vars.
+# Full list and rules: docs/ENV.md
+ENVIRONMENT=dev
+LOG_LEVEL=debug
+SENTRY_DSN=
+TELNYX_API_KEY=KEY_fake
+TELNYX_PUBLIC_KEY=fake_public_key
+TELNYX_MESSAGING_PROFILE_ID=fake
+TELNYX_RCS_AGENT_ID=fake
+HEYDOVO_NUMBER_E164=+12045550100

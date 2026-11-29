@@ -18,7 +18,8 @@ Vendor businesses (stores and trades): applications, verification documents, loc
 - Slots: `holdSlot` (short hold during confirmation), `releaseSlot`, booked on `booking.confirmed`.
 - Stats (rating, accept, on-time) updated from review.created and order events.
 - `getStaffByPhone` for vendor text commands (verified numbers only).
-- RLS (defence in depth; every query still filters by vendor id itself), exactly as docs/SECURITY.md, Platform: each portal request runs its queries in one short transaction that starts with `select set_config('app.vendor_id', $1, true)`. This service's own cross-vendor paths (`listCandidates`, the document expiry job, `getStaffByPhone`, admin review, stats consumers) run with `set_config('app.scope', 'internal', true)` instead, set only by one internal data module that portal handlers cannot import. Never rely on a session-level `SET`: Hyperdrive resets a connection when it returns to the pool. Policies use `nullif(current_setting('app.vendor_id', true), '')::uuid`, so nothing set means no rows and no error. Tables use `FORCE ROW LEVEL SECURITY`, are never granted to `anon` or `authenticated`, and this service's Hyperdrive config has query caching off.
+- RLS per docs/RLS_POLICIES.md (defence in depth; every query still filters by vendor id itself): requests run inside `withActor` with `app.vendor_id` and `app.vendor_role`; policies restrict rows to that vendor. This service's own cross-vendor paths (`listCandidates`, the document expiry job, `getStaffByPhone`, admin review, stats consumers) run with `set_config('app.scope', 'internal', true)` instead, set only by one internal data module that portal handlers cannot import. Never rely on a session-level `SET`: Hyperdrive resets a connection when it returns to the pool. Policies use `nullif(current_setting('app.vendor_id', true), '')::uuid`, so nothing set means no rows and no error. Tables use `FORCE ROW LEVEL SECURITY`, are never granted to `anon` or `authenticated`, and this service's Hyperdrive config has query caching off.
+- Staff membership is written to Supabase `app_metadata` (`vendor_ids`, `vendor_role`) with the server-side key, never `user_metadata` (docs/AUTH.md §3).
 
 ## Events
 Publishes: vendor.applied, vendor.approved, vendor.paused, vendor.resumed, vendor.updated, vendor.document_expiring, vendor.document_expired.
@@ -29,6 +30,7 @@ Consumes: review.created, order.accepted/declined/completed (stats), booking.con
 
 ## Tests
 PostGIS candidate queries (radius edges, polygons, timezones, closures, DST), document expiry job, slot hold races, RLS isolation (portal scope sees only its own vendor; nothing set returns no rows and no error, including right after another transaction used the connection; internal scope is reachable only from the internal data module; the service role cannot bypass the policies; the interleaved-requests test runs in staging through real Hyperdrive, because local Hyperdrive is a direct connection), upload validation (type, size), approval flow.
+Also: RLS tests for every table this service owns (docs/RLS_POLICIES.md, Tests).
 
 ## Added scope (designed 2026-11-27)
 - Staff phones (docs/ALGORITHMS.md §17): add and verify a mobile in the dashboard with an OTP from auth-security; one verified number per staff member; verify again when it changes, after 90 days without a command, and after a staff-phone freeze. Publish staff changes so auth-security voids open actions.

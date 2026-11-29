@@ -18,6 +18,7 @@ Publishes: review.created, review.hidden, dispute.opened, dispute.updated, dispu
 Consumes: order.completed, booking.completed (eligibility), chargeback.opened.
 
 ## Tests
+Also: RLS tests for every table this service owns (docs/RLS_POLICIES.md, Tests).
 Eligibility windows, single review per order, moderation, SLA timers, outcome → refund event, access control (users see own, vendors see theirs).
 
 ## Added scope (designed 2026-11-27)

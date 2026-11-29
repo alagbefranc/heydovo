@@ -38,6 +38,7 @@ Per-user and global budgets, rate limits, logging on. Response caching OFF for c
 
 ## Tests
 Tool registry contract tests, guard tests (no summary, stale summary, changed hash, "yes?" vs "yes", injection text claiming the user said yes), vendor command parser (plain commands, the two coded commands by SMS, buttons on WhatsApp/RCS, the step-up after unusual declines, the confirmation reply), cancellation by SMS with a full and a partial refund, onboarding paths, handoff, French, voice session, redaction templates, output filter, and the AI evaluation suite (docs/TESTING.md).
+Also: RLS tests for every table this service owns (docs/RLS_POLICIES.md, Tests).
 
 ## Added scope (designed 2026-11-27)
 Read docs/ALGORITHMS.md §17, §18, §23 and §24 as well.

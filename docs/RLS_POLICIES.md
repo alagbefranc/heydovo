@@ -1,0 +1,202 @@
+# Hey Dovo — Postgres Row Level Security (RLS) policies
+
+## Why our policies look different from most Supabase guides
+Most guides use `using (auth.uid() = user_id)` because the browser talks to Postgres directly with the user's Supabase JWT. Hey Dovo works differently:
+- **Customers have no Supabase accounts** (phone OTP + PIN through auth-security-service).
+- **Almost all database access comes from our Workers** through Hyperdrive, each service with its own database role.
+
+So there are two paths:
+
+| Path | Who | Identity in Postgres | Used for |
+|------|-----|----------------------|----------|
+| **A. Service path** (almost everything) | Our Workers via Hyperdrive | Per-transaction context set by the service: `app.actor_kind`, `app.user_id`, `app.vendor_id`, `app.vendor_role`, `app.staff_role` | All service tables |
+| **B. Browser path** (one table) | Vendor portal, Supabase Realtime only | Supabase JWT: `auth.uid()`, `auth.jwt()` | `notify.vendor_inbox` live order alerts |
+
+RLS is **defence in depth**: services already check ownership in code; RLS makes sure a forgotten `WHERE` clause or a bug can't leak another customer's or vendor's rows.
+
+## Global rules (every table with customer, vendor or staff data)
+1. `enable row level security` **and** `force row level security`.
+2. Runtime roles (`svc_<service>_app`) are `NOSUPERUSER NOBYPASSRLS`, do not own tables, and have grants only on their own schema. Tables are owned by a migration role (`svc_<service>_owner`) used only by CI.
+3. **Default deny**: no policy = no access. Missing context = no rows (helpers return NULL, so comparisons fail closed).
+4. One policy per command (SELECT, INSERT, UPDATE, DELETE). SELECT/DELETE use `USING`; INSERT uses `WITH CHECK`; UPDATE uses both, so a row can't be moved to another owner.
+5. Wrap helpers in a sub-select (`(select ctx.user_id())`) so Postgres evaluates them once per query, and index every column used in a policy.
+6. **Append-only tables** (`wallet.ledger_transactions`, `wallet.ledger_entries`, `admin.audit_log`, `orders.status_events`, `users.consents`): INSERT and SELECT policies only, and `revoke update, delete` from the runtime role.
+7. Security-definer functions only when unavoidable, always with `set search_path = ''`, schema-qualified names and explicit grants.
+8. Do **not** expose service schemas through Supabase's Data API (PostgREST). Keep `public` empty. Only `notify.vendor_inbox` is reachable from the browser, through Realtime.
+
+## Context helpers (shared `ctx` schema; functions only, no data)
+```sql
+create schema if not exists ctx;
+
+create function ctx.actor_kind() returns text language sql stable
+  as $$ select nullif(current_setting('app.actor_kind', true), '') $$;
+create function ctx.user_id() returns uuid language sql stable
+  as $$ select nullif(current_setting('app.user_id', true), '')::uuid $$;
+create function ctx.vendor_id() returns uuid language sql stable
+  as $$ select nullif(current_setting('app.vendor_id', true), '')::uuid $$;
+create function ctx.vendor_role() returns text language sql stable
+  as $$ select nullif(current_setting('app.vendor_role', true), '') $$;
+create function ctx.staff_role() returns text language sql stable
+  as $$ select nullif(current_setting('app.staff_role', true), '') $$;
+
+grant usage on schema ctx to svc_user_app, svc_vendor_app, svc_catalogue_app, svc_orders_app,
+  svc_wallet_app, svc_delivery_app, svc_notify_app, svc_reviews_app, svc_admin_app, svc_auth_app,
+  svc_messaging_app, svc_agent_app, svc_analytics_app;
+```
+
+### Setting the context (service code)
+Every query runs inside a transaction that first sets the context **locally** (transaction-scoped, `true` as the third argument), because Hyperdrive pools connections and session-level settings would leak between requests:
+```ts
+await sql.begin(async (tx) => {
+  await tx`select set_config('app.actor_kind', ${actor.kind}, true),
+                  set_config('app.user_id',   ${actor.userId ?? ''}, true),
+                  set_config('app.vendor_id', ${actor.vendorId ?? ''}, true),
+                  set_config('app.vendor_role', ${actor.vendorRole ?? ''}, true),
+                  set_config('app.staff_role', ${actor.staffRole ?? ''}, true)`;
+  // ...queries...
+});
+```
+Provide this as one helper (`withActor`) in each service; a lint rule forbids database access outside it. [CONFIRM Hyperdrive pooling behaviour with transaction-local settings in a test.]
+
+**Actor kinds**: `user` (customer), `vendor`, `staff`, `system` (the service's own background work: event consumers, Workflows, scheduled jobs). Use `system` only in background code paths, never for requests that came from a person.
+
+## Policy templates
+### Customer-owned table (example: `users.addresses`)
+```sql
+alter table users.addresses enable row level security;
+alter table users.addresses force row level security;
+
+create policy addresses_select on users.addresses for select to svc_user_app using (
+  ((select ctx.actor_kind()) = 'user' and user_id = (select ctx.user_id()))
+  or (select ctx.actor_kind()) = 'system'
+  or (select ctx.staff_role()) in ('support', 'owner')
+);
+create policy addresses_insert on users.addresses for insert to svc_user_app with check (
+  ((select ctx.actor_kind()) = 'user' and user_id = (select ctx.user_id()))
+  or (select ctx.actor_kind()) = 'system'
+);
+create policy addresses_update on users.addresses for update to svc_user_app
+  using      ((select ctx.actor_kind()) = 'user' and user_id = (select ctx.user_id()))
+  with check ((select ctx.actor_kind()) = 'user' and user_id = (select ctx.user_id()));
+create policy addresses_delete on users.addresses for delete to svc_user_app
+  using      ((select ctx.actor_kind()) = 'user' and user_id = (select ctx.user_id()));
+```
+
+### Vendor-owned table (example: `catalogue.products`)
+```sql
+alter table catalogue.products enable row level security;
+alter table catalogue.products force row level security;
+
+-- Anyone may read active listings; vendors also see their inactive ones
+create policy products_select on catalogue.products for select to svc_catalogue_app using (
+  active
+  or ((select ctx.actor_kind()) = 'vendor' and vendor_id = (select ctx.vendor_id()))
+  or (select ctx.actor_kind()) = 'system'
+  or (select ctx.staff_role()) in ('ops', 'owner')
+);
+create policy products_insert on catalogue.products for insert to svc_catalogue_app with check (
+  (select ctx.actor_kind()) = 'vendor' and vendor_id = (select ctx.vendor_id())
+  and (select ctx.vendor_role()) in ('owner', 'manager')
+);
+-- Staff role may only toggle stock (enforced in code); RLS limits rows to the vendor
+create policy products_update on catalogue.products for update to svc_catalogue_app
+  using      ((select ctx.actor_kind()) = 'vendor' and vendor_id = (select ctx.vendor_id()))
+  with check ((select ctx.actor_kind()) = 'vendor' and vendor_id = (select ctx.vendor_id()));
+create policy products_delete on catalogue.products for delete to svc_catalogue_app using (
+  (select ctx.actor_kind()) = 'vendor' and vendor_id = (select ctx.vendor_id())
+  and (select ctx.vendor_role()) = 'owner'
+);
+```
+
+### Two-party table (example: `orders.orders`)
+```sql
+create policy orders_select on orders.orders for select to svc_orders_app using (
+  ((select ctx.actor_kind()) = 'user'   and user_id   = (select ctx.user_id()))
+  or ((select ctx.actor_kind()) = 'vendor' and vendor_id = (select ctx.vendor_id()))
+  or (select ctx.actor_kind()) = 'system'
+  or (select ctx.staff_role()) in ('support', 'ops', 'finance', 'owner')
+);
+create policy orders_insert on orders.orders for insert to svc_orders_app with check (
+  (select ctx.actor_kind()) = 'user' and user_id = (select ctx.user_id())
+);
+create policy orders_update on orders.orders for update to svc_orders_app
+  using (
+    ((select ctx.actor_kind()) = 'user'   and user_id   = (select ctx.user_id()))
+    or ((select ctx.actor_kind()) = 'vendor' and vendor_id = (select ctx.vendor_id()))
+    or (select ctx.actor_kind()) = 'system'
+    or (select ctx.staff_role()) in ('support', 'ops', 'owner'))
+  with check (
+    ((select ctx.actor_kind()) = 'user'   and user_id   = (select ctx.user_id()))
+    or ((select ctx.actor_kind()) = 'vendor' and vendor_id = (select ctx.vendor_id()))
+    or (select ctx.actor_kind()) = 'system'
+    or (select ctx.staff_role()) in ('support', 'ops', 'owner'));
+-- No DELETE policy: orders are never deleted (cancelled instead)
+```
+Which status changes are allowed is decided by the state machine in code; RLS only controls whose rows can be touched.
+
+### Append-only table (example: `wallet.ledger_entries`)
+```sql
+alter table wallet.ledger_entries enable row level security;
+alter table wallet.ledger_entries force row level security;
+revoke update, delete on wallet.ledger_entries from svc_wallet_app;
+
+create policy ledger_insert on wallet.ledger_entries for insert to svc_wallet_app
+  with check ((select ctx.actor_kind()) = 'system');
+create policy ledger_select on wallet.ledger_entries for select to svc_wallet_app using (
+  (select ctx.actor_kind()) = 'system'
+  or (select ctx.staff_role()) in ('finance', 'owner')
+);
+```
+Customer balances are read through wallet's own code as `system` and return only that customer's figures.
+
+### Browser path: vendor live inbox (`notify.vendor_inbox`)
+Minimal rows with no personal data: `(id, vendor_id, location_id, kind, ref, created_at)`. The portal subscribes through Supabase Realtime, then fetches details through api-gateway.
+```sql
+alter table notify.vendor_inbox enable row level security;
+alter table notify.vendor_inbox force row level security;
+
+create policy inbox_select on notify.vendor_inbox for select to authenticated using (
+  (select auth.jwt() ->> 'aal') = 'aal2'
+  and vendor_id in (
+    select (jsonb_array_elements_text((select auth.jwt()) -> 'app_metadata' -> 'vendor_ids'))::uuid
+  )
+);
+-- No INSERT/UPDATE/DELETE policies for `authenticated` (or `anon`).
+-- notification-service writes rows with its own role:
+create policy inbox_insert on notify.vendor_inbox for insert to svc_notify_app
+  with check ((select ctx.actor_kind()) = 'system');
+
+alter publication supabase_realtime add table notify.vendor_inbox;
+```
+`app_metadata.vendor_ids` is written only by vendor-service with the server-side key. Never trust `user_metadata`.
+
+## Table-by-table summary
+| Table | SELECT | INSERT | UPDATE | DELETE |
+|-------|--------|--------|--------|--------|
+| users.users, addresses, preferences | own user, system, support/owner | own user, system | own user, system | own user (addresses), system (anonymise) |
+| users.consents | own user, system, support/owner | own user, system | — | — |
+| users.whatsapp_identities | system | system | — | system |
+| auth.* (OTP, PINs, links) | system only | system only | system only | system only |
+| vendors.vendors, locations, hours, closures | own vendor, system, ops/owner; public fields to system for matching | own vendor owner, system | own vendor owner/manager, system, ops/owner | — (closed status instead) |
+| vendors.vendor_documents | own vendor, ops/owner | own vendor owner/manager | ops/owner (review), system (expiry) | — |
+| vendors.vendor_staff | own vendor, system, owner | own vendor owner | own vendor owner | own vendor owner |
+| catalogue.products, services_offered | active rows to all, own vendor all rows | own vendor owner/manager | own vendor | own vendor owner |
+| catalogue.quote_requests | own user, own vendor, system | own user | own vendor (quote), own user (accept), system | — |
+| orders.orders, order_items, bookings | own user, own vendor, system, staff | own user (drafts), system | own user, own vendor, system, support/ops/owner | — |
+| orders.status_events | as orders | system, actor of the change | — | — |
+| wallet.* | system, finance/owner | system | holds/payouts: system | — |
+| delivery.* | system, ops/owner | system | system | — |
+| notify.vendor_inbox | own vendor (browser, AAL2) | system | — | system (retention) |
+| reviews.reviews | published to all; own user; own vendor | own user (eligible) | own vendor (reply once), support (hide) | — |
+| reviews.disputes, dispute_messages | own user, own vendor, support/ops/owner | own user, own vendor, support | support/ops/owner, system | — |
+| admin.* | staff by role | staff by role | staff by role (settings: owner) | — |
+| admin.audit_log | finance/ops/owner | system | — | — |
+
+## Tests (required; pgTAP or Vitest running SQL as each role)
+For every table:
+- Customer A cannot read, update or delete customer B's rows; vendor A cannot touch vendor B's rows.
+- No context set → zero rows and inserts rejected.
+- Append-only tables reject UPDATE and DELETE.
+- UPDATE cannot change `user_id` or `vendor_id` to someone else (WITH CHECK).
+- Browser path: a JWT without `aal2` sees nothing; a JWT for vendor A sees only A's inbox; edited `user_metadata` grants nothing; `anon` sees nothing.
+- Runtime roles cannot read other schemas and have `NOBYPASSRLS`.

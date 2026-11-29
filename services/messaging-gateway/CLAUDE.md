@@ -61,6 +61,7 @@ Consumes: message.send.
 
 ## Tests
 Webhook signature (valid, forged, replayed/stale), dedupe, masking cases (digits that match the sender's PIN → redacted + RESET_REQUIRED; a typed OTP → redacted + cancelled; a bare house number and "buzzer code 4821" that match nothing → untouched; "my pin is 4821" that matches nothing → redacted, no reset; "yes 4821" while a PIN link is open; an open setup link or an unlinked BSUID → redacted with no comparison; a 4th candidate in one message; limit reached → redacted, no reset; the call failing or timing out; Luhn card; "2 bags" and refs like D4821 untouched; the raw body absent from queues, logs and error reports), source tag stripped from start messages, RCS send with SMS fallback (rich + plain text both complete), WhatsApp window and template rules, button/list/location parsing, BSUID inbound and reply, template fallback to RCS/SMS on 40008, channel routing, opt-outs, idempotent sends, media to R2, voice tool webhook → agent session.
+Also: RLS tests for every table this service owns (docs/RLS_POLICIES.md, Tests).
 
 ## Added scope (designed 2026-11-27)
 - `lookupNumber` (Telnyx Number Lookup) is built here and replaces auth-security's fake.

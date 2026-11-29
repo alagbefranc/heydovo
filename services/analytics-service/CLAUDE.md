@@ -16,6 +16,7 @@ Consumes: all business events (fan-out subscription). Publishes: none.
 - Store personal data or allow re-identification in reports.
 
 ## Tests
+Also: RLS tests for every table this service owns (docs/RLS_POLICIES.md, Tests).
 Pseudonymisation, metric calculations on fixtures, late/duplicate events, retention jobs.
 
 ## Added scope (designed 2026-11-27)

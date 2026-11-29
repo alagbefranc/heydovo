@@ -1,0 +1,8 @@
+# Copy to .dev.vars for local development. Fake values only. Never commit .dev.vars.
+# Full list and rules: docs/ENV.md
+ENVIRONMENT=dev
+LOG_LEVEL=debug
+SENTRY_DSN=
+STRIPE_SECRET_KEY=rk_test_fake
+STRIPE_WEBHOOK_SECRET=whsec_fake
+STRIPE_CONNECT_WEBHOOK_SECRET=whsec_fake

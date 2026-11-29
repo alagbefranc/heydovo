@@ -28,6 +28,7 @@ Consumes: pin.verified, payment.succeeded, payment.failed, delivery.*, quote.acc
 - Move money itself, confirm without a matching PIN/payment event, or charge more than the shown summary.
 
 ## Tests
+Also: RLS tests for every table this service owns (docs/RLS_POLICIES.md, Tests).
 Every allowed and forbidden transition, Workflow timeouts and retries, price change between summary and confirm, duplicate/out-of-order events, split payment, pickup code, substitution, every cancellation point with correct refund amount, booking final-quote path.
 
 ## Added scope (designed 2026-11-27)

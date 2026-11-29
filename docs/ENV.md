@@ -1,0 +1,106 @@
+# Hey Dovo — Environment variables, secrets and bindings
+
+Every key the system needs, what kind it is, and where it lives.
+
+## Rules
+1. **Secrets live in Cloudflare** for Workers (`wrangler secret put` or Cloudflare Secrets Store), in **GitHub Actions environment secrets** for CI, and as sensitive Terraform variables fed from CI. Never in code, Git, logs, test fixtures, screenshots, or chat messages (including to an AI agent).
+2. **Local development**: each Worker reads `.dev.vars` (Wrangler) and each Next.js app reads `.env.local`. Both are in `.gitignore`. Commit only the `*.example` files, with fake values.
+3. **Browser = public only.** Only `NEXT_PUBLIC_*` variables reach the browser, and only values that are safe to publish: URLs, Supabase publishable key, Turnstile site key, Stripe publishable key, Sentry DSN. Never a secret key, a Supabase secret/service-role key, the Stripe secret key, Telnyx, OpenAI, courier or maps keys.
+4. **No database passwords in Workers.** Each service gets a Hyperdrive binding; the connection string (with that service's own role) is stored in the Hyperdrive config by Terraform.
+5. **Separate values per environment** (dev, staging, prod). Production secrets never go on laptops.
+6. **Least privilege**: Stripe restricted keys (only needed permissions), Cloudflare API tokens scoped per CI job and environment, one Telnyx API key per environment.
+7. **Rotation**: every 90 days and immediately on any suspicion. Peppers are versioned (`PIN_PEPPER_V1`, `_V2`): verify with the version stored next to the hash, re-hash with the newest on the next successful PIN.
+8. **Fail closed**: each Worker validates its env with zod at start-up and refuses to serve if anything is missing or malformed. Error messages name the variable, never its value.
+9. **Leak prevention**: gitleaks in pre-commit and CI; Wrangler's `.dev.vars` and Next's `.env*` ignored; logs redact any value that looks like a key.
+
+Kinds: **secret** (encrypted Worker secret / Secrets Store), **var** (plain Wrangler var, not sensitive), **binding** (Cloudflare resource binding, no value to leak).
+
+## All Workers
+| Name | Kind | Notes |
+|------|------|-------|
+| ENVIRONMENT | var | dev / staging / prod |
+| LOG_LEVEL | var | info by default |
+| SENTRY_DSN | var | |
+| HYPERDRIVE | binding | Service's own DB role (not on api-gateway, mcp-connector) |
+| EVENTS (+ named queues) | binding | Queue producers/consumers per docs/CONTRACTS.md |
+| CONFIG_KV | binding | Settings and feature-flag cache (read-only except admin-service) |
+
+## Per service
+| Service | Name | Kind | Notes |
+|---------|------|------|-------|
+| api-gateway | SUPABASE_JWKS_URL | var | Verify vendor/staff JWTs |
+| | ACCESS_TEAM_DOMAIN, ACCESS_AUD | var | Verify Zero Trust Access JWT on admin routes |
+| | ALLOWED_ORIGINS | var | The three app origins |
+| | RATE_LIMITER | binding | Workers rate limiting |
+| | Service bindings to each service's web-facing entrypoint | binding | |
+| messaging-gateway | TELNYX_API_KEY | secret | |
+| | TELNYX_PUBLIC_KEY | var | Webhook signature verification (public key) |
+| | TELNYX_MESSAGING_PROFILE_ID | var | |
+| | TELNYX_RCS_AGENT_ID | var | |
+| | HEYDOVO_NUMBER_E164 | var | Main number (RCS/SMS, WhatsApp, voice) |
+| | MEDIA_BUCKET | binding | R2, private |
+| | AGENT_VOICE | binding | agent-orchestrator voice entrypoint |
+| agent-orchestrator | AI_GATEWAY_URL | var | Cloudflare AI Gateway endpoint |
+| | CF_AIG_TOKEN | secret | Authenticated gateway token |
+| | OPENAI_API_KEY | secret | Or stored in AI Gateway as a provider key [CONFIRM] |
+| | OPENAI_MODEL, OPENAI_FALLBACK_MODEL | var | |
+| | CONVERSATION | binding | Durable Object namespace |
+| | Bindings to user, auth, vendor, catalogue, order-booking, delivery, reviews, wallet `AgentReadApi` | binding | Never wallet money entrypoints |
+| user-service | MAPS_API_KEY | secret | Geocoding [CONFIRM provider] |
+| auth-security-service | PIN_PEPPER_V1 | secret | Secrets Store; versioned |
+| | OTP_PEPPER | secret | |
+| | TURNSTILE_SECRET_KEY | secret | |
+| | SECURE_LINK_BASE_URL | var | https://heydovo.com/l/ |
+| | SUPABASE_JWKS_URL | var | |
+| vendor-service | SUPABASE_URL | var | |
+| | SUPABASE_SECRET_KEY | secret | Server-only: invite staff, write `app_metadata` |
+| | DOCS_BUCKET | binding | R2, private |
+| | GOOGLE_CALENDAR_CLIENT_ID / _SECRET | var / secret | Calendar sync |
+| | MICROSOFT_CALENDAR_CLIENT_ID / _SECRET | var / secret | Calendar sync |
+| | CALENDAR_TOKEN_KEY | secret | Encrypts stored calendar refresh tokens |
+| catalogue-quotes-service | AI_GATEWAY_URL, CF_AIG_TOKEN, OPENAI_API_KEY | var / secret / secret | Embeddings |
+| | EMBEDDING_MODEL | var | |
+| | MAPS_API_KEY | secret | Travel times |
+| | PRODUCT_IMAGES, IMAGES | binding | R2 + Cloudflare Images |
+| order-booking-service | ORDER_WORKFLOW, BOOKING_WORKFLOW | binding | Cloudflare Workflows |
+| | Bindings to wallet `OrderBookingApi`, delivery, catalogue, auth, vendor | binding | |
+| wallet-payments-service | STRIPE_SECRET_KEY | secret | Restricted key |
+| | STRIPE_WEBHOOK_SECRET | secret | Platform webhooks |
+| | STRIPE_CONNECT_WEBHOOK_SECRET | secret | Connect webhooks |
+| | PAYOUT_WORKFLOW | binding | |
+| delivery-service | DOORDASH_DEVELOPER_ID, DOORDASH_KEY_ID, DOORDASH_SIGNING_SECRET | secret | Drive API JWT |
+| | DOORDASH_WEBHOOK_SECRET | secret | [CONFIRM method] |
+| | UBER_DIRECT_CLIENT_ID, UBER_DIRECT_CLIENT_SECRET, UBER_DIRECT_CUSTOMER_ID | secret | |
+| | UBER_DIRECT_WEBHOOK_SIGNING_KEY | secret | [CONFIRM method] |
+| notification-service | EMAIL | binding | Cloudflare Email Service |
+| | EMAIL_FROM_ADDRESSES | var | receipts@, vendors@, security@, no-reply@heydovo.com |
+| | VAPID_PUBLIC_KEY | var | Web Push |
+| | VAPID_PRIVATE_KEY | secret | Web Push |
+| reviews-disputes-service | EVIDENCE_BUCKET | binding | R2, private |
+| mcp-connector-service | OAUTH_KV | binding | OAuth provider storage |
+| | OAUTH_COOKIE_KEY | secret | [CONFIRM per OAuth library] |
+| admin-service | ACCESS_TEAM_DOMAIN, ACCESS_AUD | var | |
+| | Bindings to each service's `AdminApi` entrypoint | binding | |
+| analytics-service | PSEUDONYM_KEY | secret | HMAC for pseudonymised ids |
+| | ANALYTICS | binding | Analytics Engine |
+
+## Web apps (Next.js on Workers)
+| App | Browser (`NEXT_PUBLIC_*`) | Server-only |
+|-----|---------------------------|-------------|
+| secure-pages | NEXT_PUBLIC_APP_URL, NEXT_PUBLIC_TURNSTILE_SITE_KEY, NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY (only if Stripe Elements is used), NEXT_PUBLIC_SENTRY_DSN | API_GATEWAY binding. **No Supabase keys at all.** |
+| vendor-portal | NEXT_PUBLIC_APP_URL, NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY, NEXT_PUBLIC_TURNSTILE_SITE_KEY, NEXT_PUBLIC_VAPID_PUBLIC_KEY, NEXT_PUBLIC_SENTRY_DSN | API_GATEWAY binding |
+| admin-portal | NEXT_PUBLIC_APP_URL, NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY, NEXT_PUBLIC_SENTRY_DSN | API_GATEWAY binding |
+
+## CI / infrastructure (GitHub Actions environment secrets, per environment)
+| Name | Notes |
+|------|-------|
+| CLOUDFLARE_API_TOKEN | Scoped per job + environment |
+| CLOUDFLARE_ACCOUNT_ID | Not secret, kept with the others |
+| SUPABASE_ACCESS_TOKEN | Terraform / migrations |
+| SUPABASE_DB_OWNER_PASSWORD | Migration owner role only |
+| TF_STATE_ACCESS_KEY_ID / _SECRET | Terraform state backend (R2), encrypted at rest |
+| SENTRY_AUTH_TOKEN | Release uploads |
+| SNYK_TOKEN | If Snyk is used |
+
+## Not in any app
+Telnyx, Stripe, Meta Business, Cloudflare, Supabase, DoorDash and Uber dashboard logins: in the team password manager, each with 2FA, owner-only where possible.

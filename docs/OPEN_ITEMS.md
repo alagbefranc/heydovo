@@ -20,6 +20,10 @@ Search the repo for `[CONFIRM]` too. Resolve these before the related build step
 - Trade insurance minimum and required licences per province.
 - Payout day and dispute buffer.
 - Figma link for the design tokens.
+- Supabase: asymmetric JWT signing keys enabled, access-token lifetime, leaked-password protection on our plan, custom claims via `app_metadata`.
+- Hyperdrive: confirm transaction-local `set_config` works as expected with its connection pooling (test).
+- Cloudflare Zero Trust identity provider for staff; OpenAI key stored in Worker secret vs AI Gateway provider keys.
+- PIN-reset cooldown amount (default $50) and support identity-check procedure.
 - Policy numbers in brackets in the legal drafts (refund windows, notice periods).
 - Delivery fee wording: the customer pays the fee quoted, and the platform absorbs increases and keeps decreases (legal check); how long an Uber Direct quote stays valid.
 - Uber Direct billing cycle for reconciling delivery payables.
