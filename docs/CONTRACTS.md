@@ -1,12 +1,15 @@
 # Hey Dovo — Contracts (APIs, events, agent tools)
 
-The source of truth is `packages/contracts` (zod schemas + TypeScript types). This file is the human-readable map.
+The source of truth is `packages/contracts` (zod schemas + TypeScript types). This file is the human-readable map; the full field-by-field reference is generated into `packages/contracts/REVIEW.md`.
 Change the schema first, version it, and keep old versions working until every consumer has moved.
 
 ## Conventions
 - Internal sync calls: Workers RPC methods on each service's `WorkerEntrypoint`, called through service bindings with clients from `packages/sdk`.
 - External (web apps): REST JSON through api-gateway at `/api/<service>/...`. Only methods the contract marks as web-facing get a route; every other RPC method is internal.
 - Every call carries `correlationId`; every write carries `idempotencyKey`.
+- Each RPC method takes one input object and returns one output object. Where this file writes positional arguments (`capture(holdId, splits)`), they are fields of that object with the same names. `correlationId` travels beside the input, not inside it. A write may go without `idempotencyKey` only when a single-use token, code or approval in its input already makes a repeat safe (for example `verifyPin`).
+- Every contract is a v1 draft until its service is built and its table in `REVIEW.md` is reviewed; then it is published and never changes (a change is a new version beside it).
+- A web-facing method names its proof (link purpose, vendor session or staff session) and the fields a browser can never send; api-gateway fills those from the verified proof.
 - Errors: `{ error: { code, message, requestId, details? } }`. Codes are UPPER_SNAKE, for example `INSUFFICIENT_FUNDS`, `SUMMARY_CHANGED`, `PIN_LOCKED`, `PIN_RESET_REQUIRED`, `PIN_RESET_HOLD`, `LINK_EXPIRED`, `VENDOR_CLOSED`, `NOT_SERVED`, `INVALID_TRANSITION`.
 - Money: `{ amountCents: int, currency: "CAD" }`. Ids: UUID v7. Phones: E.164. Times: ISO 8601 UTC.
 - Event type names: `<entity>.<past_tense>`; version lives in the envelope.
@@ -20,7 +23,11 @@ Change the schema first, version it, and keep old versions working until every c
   occurredAt: string;    // ISO UTC
   correlationId: string;
   idempotencyKey: string;
-  actor: { kind: "user" | "vendor" | "staff" | "system" | "agent"; id?: string };
+  actor: {
+    kind: "user" | "vendor" | "staff" | "system" | "agent";
+    id?: string;         // the user, the vendor staff member, or the Hey Dovo staff member
+    via?: "portal" | "admin_portal" | "sms" | "rcs" | "whatsapp" | "voice" | "mcp" | "system"; // the door it came through
+  };
   data: Record<string, unknown>; // validated by the event's zod schema
 }
 ```
@@ -71,7 +78,7 @@ Change the schema first, version it, and keep old versions working until every c
 - **vendor-service**: `apply`, `getVendor`, `updateProfile`, `getUploadUrl`, `reviewDocument`, `setStatus`, `listCandidates({point, kind, category?, fulfilment?, at})`, `getAvailability(vendorId, range)`, `holdSlot`, `releaseSlot`, `getStaffByPhone(phoneE164)`, `getPayoutAccount`.
 - **catalogue-quotes-service**: `searchProducts({query, userPoint, fulfilment, limit})`, `searchServices({need, category?, userPoint, at, emergency})`, `getProducts(ids)` (current price/stock), `upsertProduct`, `bulkUpload`, `upsertService`, `createQuoteRequest`, `submitQuote`, `acceptQuote`, `getRankingWeights(category)`.
 - **order-booking-service**: `createDraft({userId, vendorId, items, fulfilment, addressId?, deliveryQuoteId?})`, `updateDraft`, `requestConfirmation(draftId, summaryHash)`, `createBookingDraft`, `requestBookingConfirmation`, `getStatus(refId)`, `cancel(refId, by, reason)`, `switchFulfilment`; vendor actions `accept`, `decline`, `proposeSubstitution`, `markReady`, `verifyPickupCode`, `updateBookingStatus`, `submitFinalQuote`.
-- **wallet-payments-service**: `getBalance(userId)`, `createTopUpLink(userId, amountCents)`, `hold({userId, refType, refId, amountCents, approvalId, idempotencyKey})`, `capture(holdId, splits)`, `release(holdId)`, `createPaymentLink({userId, refType, refId, amountCents})`, `refund({refType, refId, amountCents, reason, idempotencyKey})`, `getLedger(filter)` (admin), `runPayouts(period)` (Workflow), `createConnectOnboardingLink(vendorId)`. Each method is exposed only to the callers in the allowed-caller table in `services/wallet-payments-service/CLAUDE.md`. From api-gateway, `createTopUpLink` and `createConnectOnboardingLink` take proof (a `topup` link token, a vendor session JWT) instead of ids.
+- **wallet-payments-service**: `getBalance(userId)`, `createTopUpLink(userId, amountCents)`, `hold({userId, refType, refId, amountCents, approvalId, idempotencyKey})`, `capture(holdId, splits)`, `release(holdId)`, `createPaymentLink({userId, refType, refId, amountCents})`, `refund({refType, refId, amountCents, reason, idempotencyKey})`, `getLedger(filter)` (admin), `runPayouts(period)` (Workflow), `createConnectOnboardingLink(vendorId)`. Each method is exposed only to the callers in the allowed-caller table in `services/wallet-payments-service/CLAUDE.md`. `createTopUpLink(userId, amountCents)` is one method for every caller: for the top-up page, api-gateway resolves the page's link token through auth-security (the purpose must be `topup`) and supplies the user, so the wallet never sees that token. `createConnectOnboardingLink` takes the vendor session JWT instead of an id.
 - **messaging-gateway**: `lookupNumber(phoneE164)` (auth-security only; reports a recent SIM change or port [CONFIRM availability]).
 - **delivery-service**: `quote({pickup, dropoff, orderValueCents, readyAt})` (best quote + alternatives), `book({orderId, quoteId})` (returns the booked `feeCents`), `cancel(deliveryId)`, `get(deliveryId)`.
 - **reviews-disputes-service**: `createReview`, `replyToReview`, `hideReview`, `openDispute`, `addDisputeMessage`, `resolveDispute`.
@@ -136,6 +143,10 @@ Build these in `packages/contracts` with everything above. Each is `internal` un
 `user.closed` gains `mode` (delete, anonymise). `order.*` and `booking.*` are also consumed by auth-security, to void open vendor actions.
 
 **Templates (EN + FR, typed variables)**
-- Customer: `account.frozen`, `account.unfrozen`, `security.not_me_link`, `muse.linked`, `muse.link_sent`, `delivery.short_delay`, `pin.reset_alert`, `pin.reset_hold`, `cancel.confirm`, and the five `secret.*` keys.
+- Customer: `account.frozen`, `account.unfrozen`, `security.not_me_link`, `muse.linked`, `muse.link_sent`, `delivery.short_delay`, `pin.reset_alert`, `pin.reset_hold`, `cancel.confirm`, and the four `secret.*` keys.
 - Vendor: `vendor.new_order`, `vendor.new_booking`, `vendor.order_reminder`, `vendor.accepted_ready_prompt`, `vendor.code_reprompt`, `vendor.already_done`, `vendor.late_reply`, `vendor.order_cancelled`, `vendor.pause_confirm`, `vendor.paused`, `vendor.resumed`, `vendor.step_up`, `vendor.sms_locked`, `vendor.wrong_code`, `vendor.help`, `vendor.which_do_you_mean`, `vendor.payout_sent`, `vendor.document_expiring`.
 - Every vendor template has a rich form (buttons) and a complete plain-text form that states the typed reply.
+- Keys the flows need whose text is written at the step that sends them are listed in `packages/contracts/src/templates/todo.ts` (the one-time code text, booking started and completed, the substitution offer, vendor declined, and others).
+
+**Settings**
+Platform settings are one typed schema in `packages/contracts/src/settings`, with a default and a safe range for each value (service fee, commission, timeouts, link and code lifetimes, PIN attempts, the delivery absorb cap, payout buffer, wallet limits). admin-service owns them; every other service reads them from the KV cache.

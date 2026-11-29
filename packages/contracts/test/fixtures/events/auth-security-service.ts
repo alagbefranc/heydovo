@@ -1,0 +1,72 @@
+import type { authSecurityEvents } from "../../../src/events/auth-security-service";
+import { id, sample } from "../sample";
+import type { EventFixtures } from "../types";
+
+const verified = {
+  userId: sample.userId,
+  linkId: id(50),
+  approvalId: sample.approvalId,
+  refType: "order",
+  refId: sample.orderId,
+  amountCents: 3564,
+  summaryHash: sample.summaryHash,
+} as const;
+const block = { subjectType: "user", subjectId: sample.userId, kind: "frozen" } as const;
+
+export const authSecurityEventFixtures: EventFixtures<typeof authSecurityEvents> = {
+  "auth.phone_verified": {
+    valid: [{ userId: sample.userId, phoneE164: sample.phone }],
+    invalid: [{ userId: sample.userId }, { userId: sample.userId, phoneE164: "416-555-0121" }],
+  },
+  "pin.set": { valid: [{ userId: sample.userId }], invalid: [{}, { userId: "u1" }] },
+  "pin.reset": {
+    valid: [{ userId: sample.userId }, { userId: sample.userId, spendHoldUntil: sample.later }],
+    invalid: [
+      { spendHoldUntil: sample.later },
+      { userId: sample.userId, spendHoldUntil: "tomorrow" },
+    ],
+  },
+  "pin.verified": {
+    valid: [verified, { ...verified, refType: "booking", refId: sample.bookingId }],
+    invalid: [
+      { ...verified, approvalId: undefined },
+      { ...verified, summaryHash: "abc" },
+      { ...verified, amountCents: 0 },
+      { ...verified, refType: "topup" },
+      { ...verified, linkId: undefined },
+    ],
+  },
+  "pin.failed": {
+    valid: [{ userId: sample.userId, attemptsLeft: 3 }],
+    invalid: [{ userId: sample.userId }, { userId: sample.userId, attemptsLeft: -1 }],
+  },
+  "pin.locked": {
+    valid: [{ userId: sample.userId, attemptsLeft: 0 }],
+    invalid: [{ userId: sample.userId, attemptsLeft: 1 }, { attemptsLeft: 0 }],
+  },
+  "auth.reverify_required": {
+    valid: [{ userId: sample.userId, reason: "secret_exposed" }],
+    invalid: [{ userId: sample.userId, reason: "boredom" }, { reason: "inactivity" }],
+  },
+  "security.block_set": {
+    valid: [
+      block,
+      { ...block, until: sample.later },
+      {
+        subjectType: "staff_phone",
+        subjectId: sample.vendorPhone,
+        kind: "coded_lock",
+        until: sample.later,
+      },
+    ],
+    invalid: [
+      { ...block, kind: "banned" },
+      { ...block, subjectId: "someone" },
+      { subjectType: "vendor", subjectId: sample.vendorId, kind: "frozen" },
+    ],
+  },
+  "security.block_lifted": {
+    valid: [block, { ...block, liftedBy: "3b241101-e2bb-4255-8caf-4136c566a962" }],
+    invalid: [{ ...block, liftedBy: "Ama" }, { kind: "frozen" }],
+  },
+};

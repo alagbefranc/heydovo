@@ -1,0 +1,180 @@
+import { z } from "zod";
+
+import { Fulfilment, OrderLine, Totals } from "../common/domain";
+import {
+  Cents,
+  HttpsUrl,
+  IsoUtc,
+  OrderRef,
+  PickupCode,
+  PositiveCents,
+  text,
+  Uuid,
+} from "../common/primitives";
+import { CancelledBy, DeclineReason } from "../rpc/order-booking-service";
+import { defineEvents } from "./define";
+
+/**
+ * Who acted, and through which door, is on the envelope's `actor` (kind, id, via), so the
+ * dashboard can say "accepted by Ama, by text" from the event alone. auth-security consumes every
+ * one of these to void the vendor actions that are still open for that step (docs/ALGORITHMS.md §17).
+ */
+const producers = ["order-booking-service"] as const;
+const voider = "auth-security-service";
+
+const order = z.object({ orderId: Uuid, ref: OrderRef });
+const booking = z.object({ bookingId: Uuid, ref: OrderRef });
+const afterOrder = [
+  "agent-orchestrator",
+  "reviews-disputes-service",
+  "analytics-service",
+  voider,
+] as const;
+const bookingConsumers = [
+  "agent-orchestrator",
+  "notification-service",
+  "reviews-disputes-service",
+  voider,
+] as const;
+
+export const orderBookingEvents = defineEvents({
+  "order.draft_created": {
+    producers,
+    consumers: ["analytics-service"],
+    data: order.extend({ userId: Uuid, vendorId: Uuid, fulfilment: Fulfilment, totals: Totals }),
+    shape: "mixed",
+  },
+  "order.awaiting_payment": {
+    producers,
+    consumers: ["agent-orchestrator"],
+    data: order.extend({
+      /** How it will be paid: all from the wallet, all by link, or both. */
+      method: z.enum(["wallet", "link", "split"]),
+      linkUrl: HttpsUrl.optional(),
+    }),
+    sensitive: ["linkUrl"],
+    shape: "mixed",
+  },
+  "order.confirmed": {
+    producers,
+    consumers: ["notification-service", "agent-orchestrator", "analytics-service"],
+    data: order.extend({
+      userId: Uuid,
+      vendorId: Uuid,
+      locationId: Uuid,
+      fulfilment: Fulfilment,
+      totals: Totals,
+      acceptDeadline: IsoUtc,
+    }),
+    shape: "mixed",
+  },
+  "order.accepted": {
+    producers,
+    consumers: ["agent-orchestrator", "analytics-service", voider],
+    data: order.extend({ vendorId: Uuid }),
+    shape: "mixed",
+  },
+  "order.declined": {
+    producers,
+    consumers: ["agent-orchestrator", "analytics-service", voider],
+    data: order.extend({ vendorId: Uuid, reason: DeclineReason.optional() }),
+    shape: "mixed",
+  },
+  "order.substitution_proposed": {
+    producers,
+    consumers: ["agent-orchestrator", voider],
+    data: order.extend({
+      items: z
+        .array(z.object({ productId: Uuid, name: text(120), substitute: OrderLine.nullable() }))
+        .min(1)
+        .max(50),
+    }),
+    shape: "mixed",
+  },
+  "order.item_refunded": {
+    producers,
+    consumers: ["agent-orchestrator", voider],
+    data: order.extend({
+      items: z
+        .array(z.object({ productId: Uuid, name: text(120), refundCents: PositiveCents }))
+        .min(1)
+        .max(50),
+    }),
+    shape: "mixed",
+  },
+  "order.ready": {
+    producers,
+    consumers: ["agent-orchestrator", voider],
+    /**
+     * `pickupCode` is here for pickup orders only, and this is the one time it leaves the service.
+     * A consumer sends it in the chat message and never logs or stores it (§16).
+     */
+    data: order.extend({
+      readyAt: IsoUtc,
+      fulfilment: Fulfilment,
+      pickupCode: PickupCode.optional(),
+    }),
+    sensitive: ["pickupCode"],
+    shape: "documented",
+  },
+  "order.collected": { producers, consumers: afterOrder, data: order, shape: "documented" },
+  "order.delivered": { producers, consumers: afterOrder, data: order, shape: "documented" },
+  "order.completed": { producers, consumers: afterOrder, data: order, shape: "documented" },
+  "order.cancelled": {
+    producers,
+    consumers: ["agent-orchestrator", "notification-service", "analytics-service", voider],
+    /** `refundCents` is for information only: the wallet never moves money because of an event. */
+    data: order.extend({ by: CancelledBy, reason: text(300), refundCents: Cents }),
+    shape: "documented",
+  },
+  "booking.confirmed": {
+    producers,
+    consumers: bookingConsumers,
+    data: booking.extend({
+      userId: Uuid,
+      vendorId: Uuid,
+      slotStart: IsoUtc,
+      slotEnd: IsoUtc,
+      emergency: z.boolean(),
+    }),
+    shape: "mixed",
+  },
+  "booking.on_the_way": {
+    producers,
+    consumers: bookingConsumers,
+    data: booking.extend({ etaAt: IsoUtc.optional() }),
+    shape: "mixed",
+  },
+  "booking.started": { producers, consumers: bookingConsumers, data: booking, shape: "mixed" },
+  "booking.final_quote_sent": {
+    producers,
+    consumers: bookingConsumers,
+    data: booking.extend({ finalAmountCents: PositiveCents }),
+    shape: "mixed",
+  },
+  "booking.completed": { producers, consumers: bookingConsumers, data: booking, shape: "mixed" },
+  "booking.cancelled": {
+    producers,
+    consumers: bookingConsumers,
+    data: booking.extend({
+      by: CancelledBy,
+      reason: text(300),
+      refundCents: Cents,
+      late: z.boolean(),
+    }),
+    shape: "mixed",
+  },
+  "booking.no_show": {
+    producers,
+    consumers: bookingConsumers,
+    data: booking.extend({ by: z.enum(["vendor", "user"]) }),
+    shape: "mixed",
+  },
+  "delivery.over_cap": {
+    producers,
+    consumers: ["admin-service", "agent-orchestrator"],
+    data: z.object({ orderId: Uuid, feeShownCents: Cents, bookedQuoteCents: PositiveCents }),
+    shape: "documented",
+    note: "Open question: see order-booking-service.decideDeliveryOverCap.",
+  },
+});

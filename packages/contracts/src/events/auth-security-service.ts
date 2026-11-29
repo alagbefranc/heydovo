@@ -1,0 +1,99 @@
+import { z } from "zod";
+
+import { BlockKind, BlockSubjectType, RefType } from "../common/domain";
+import {
+  ApprovalId,
+  AuthUserId,
+  E164,
+  IsoUtc,
+  PositiveCents,
+  SummaryHash,
+  Uuid,
+} from "../common/primitives";
+import { ReverifyReason } from "../rpc/auth-security-service";
+import { defineEvents } from "./define";
+
+/**
+ * Only auth-security may publish `pin.*`, `auth.*` and `security.block_*` (docs/ALGORITHMS.md §8).
+ * None of them carries a PIN, a code or a token.
+ */
+const producers = ["auth-security-service"] as const;
+
+const block = z.object({
+  subjectType: BlockSubjectType,
+  /** The user's id, or the staff phone number. */
+  subjectId: z.union([Uuid, E164]),
+  kind: BlockKind,
+});
+
+export const authSecurityEvents = defineEvents({
+  "auth.phone_verified": {
+    producers,
+    consumers: ["user-service"],
+    data: z.object({ userId: Uuid, phoneE164: E164 }),
+    shape: "documented",
+  },
+  "pin.set": {
+    producers,
+    consumers: ["user-service", "agent-orchestrator", "notification-service"],
+    data: z.object({ userId: Uuid }),
+    shape: "documented",
+  },
+  "pin.reset": {
+    producers,
+    consumers: ["user-service", "agent-orchestrator", "notification-service"],
+    /** `spendHoldUntil`: when the post-reset cap or the SIM-change block ends (§7). */
+    data: z.object({ userId: Uuid, spendHoldUntil: IsoUtc.optional() }),
+    shape: "documented",
+  },
+  "pin.verified": {
+    producers,
+    consumers: ["order-booking-service"],
+    /**
+     * Exactly as documented (§8). The approval is useless without the bound fields and is
+     * redeemed once by the wallet; the event alone moves nothing.
+     */
+    data: z.object({
+      userId: Uuid,
+      linkId: Uuid,
+      approvalId: ApprovalId,
+      refType: RefType,
+      refId: Uuid,
+      amountCents: PositiveCents,
+      summaryHash: SummaryHash,
+    }),
+    sensitive: ["approvalId"],
+    shape: "documented",
+  },
+  "pin.failed": {
+    producers,
+    consumers: ["agent-orchestrator", "notification-service", "admin-service"],
+    data: z.object({ userId: Uuid, attemptsLeft: z.int().min(0).max(10) }),
+    shape: "documented",
+  },
+  "pin.locked": {
+    producers,
+    consumers: ["agent-orchestrator", "notification-service", "admin-service"],
+    data: z.object({ userId: Uuid, attemptsLeft: z.literal(0) }),
+    shape: "documented",
+  },
+  "auth.reverify_required": {
+    producers,
+    consumers: ["user-service", "agent-orchestrator"],
+    data: z.object({ userId: Uuid, reason: ReverifyReason }),
+    shape: "documented",
+  },
+  "security.block_set": {
+    producers,
+    consumers: ["agent-orchestrator", "admin-service", "notification-service"],
+    data: block.extend({ until: IsoUtc.optional() }),
+    shape: "documented",
+  },
+  "security.block_lifted": {
+    producers,
+    consumers: ["agent-orchestrator", "admin-service", "notification-service"],
+    /** `liftedBy` is the staff member; absent when the block simply ran out. */
+    data: block.extend({ liftedBy: AuthUserId.optional() }),
+    shape: "documented",
+  },
+});

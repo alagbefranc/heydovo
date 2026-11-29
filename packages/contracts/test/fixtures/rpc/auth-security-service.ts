@@ -1,0 +1,514 @@
+import type { authSecurityMethods } from "../../../src/rpc/auth-security-service";
+import { id, sample } from "../sample";
+import type { RpcFixtures } from "../types";
+
+const key = sample.idempotencyKey;
+const token = sample.linkToken;
+const jwt = sample.sessionJwt;
+const staffId = "3b241101-e2bb-4255-8caf-4136c566a962";
+const created = { linkId: id(50), url: `https://heydovo.com/l/${token}`, expiresAt: sample.later };
+const approveLink = {
+  purpose: "pin_approve",
+  userId: sample.userId,
+  refType: "order",
+  refId: sample.orderId,
+  amountCents: 3564,
+  summaryHash: sample.summaryHash,
+  idempotencyKey: key,
+} as const;
+const view = {
+  purpose: "pin_approve",
+  locale: "en",
+  firstName: "Francis",
+  amountCents: 3564,
+  expiresAt: sample.later,
+  pinState: "ok",
+  linkId: id(50),
+  userId: sample.userId,
+  refType: "order",
+  refId: sample.orderId,
+} as const;
+const bound = {
+  userId: sample.userId,
+  refType: "order",
+  refId: sample.orderId,
+  amountCents: 3564,
+} as const;
+const staffBound = {
+  action: "refund",
+  refType: "order",
+  refId: sample.orderId,
+  amountCents: 749,
+} as const;
+const sessionErrors = [{ jwt: "not-a-jwt" }, {}, { jwt, role: "owner" }];
+
+export const authSecurityRpcFixtures: RpcFixtures<typeof authSecurityMethods> = {
+  createSecureLink: {
+    input: {
+      valid: [
+        approveLink,
+        { purpose: "setup", userId: sample.userId, idempotencyKey: key },
+        {
+          purpose: "track",
+          userId: sample.userId,
+          refType: "order",
+          refId: sample.orderId,
+          idempotencyKey: key,
+        },
+      ],
+      invalid: [
+        { purpose: "pin_approve", userId: sample.userId, idempotencyKey: key },
+        { ...approveLink, summaryHash: undefined },
+        { ...approveLink, amountCents: 0 },
+        { purpose: "admin", userId: sample.userId, idempotencyKey: key },
+        { purpose: "setup", userId: sample.userId },
+      ],
+    },
+    output: {
+      valid: [created],
+      invalid: [{ ...created, url: "http://heydovo.com/l/x" }, { url: created.url }],
+    },
+  },
+  resolveLink: {
+    input: { valid: [{ token }], invalid: [{}, { token: "abc" }, { token, purpose: "topup" }] },
+    output: {
+      valid: [
+        view,
+        {
+          ...view,
+          purpose: "setup",
+          pinState: "not_set",
+          firstName: undefined,
+          amountCents: undefined,
+          refType: undefined,
+          refId: undefined,
+        },
+      ],
+      invalid: [
+        { ...view, pinState: "fine" },
+        { ...view, userId: undefined },
+        { ...view, purpose: "login" },
+      ],
+    },
+  },
+  startOtp: {
+    input: {
+      valid: [
+        { purpose: "vendor_staff_phone", phoneE164: sample.vendorPhone, idempotencyKey: key },
+        { purpose: "setup", token, idempotencyKey: key },
+      ],
+      invalid: [
+        { purpose: "setup", idempotencyKey: key },
+        { purpose: "setup", token, phoneE164: sample.phone, idempotencyKey: key },
+        { purpose: "login", phoneE164: sample.phone, idempotencyKey: key },
+        { purpose: "setup", token },
+      ],
+    },
+    output: {
+      valid: [{ challengeId: id(51), expiresAt: sample.later, sendsLeft: 2 }],
+      invalid: [
+        { challengeId: id(51), expiresAt: sample.later, sendsLeft: -1 },
+        { challengeId: id(51), code: "482193" },
+      ],
+    },
+  },
+  verifyOtp: {
+    input: {
+      valid: [
+        { challengeId: id(51), code: "482193" },
+        { challengeId: id(51), code: "482193", token },
+      ],
+      invalid: [
+        { challengeId: id(51), code: "4821" },
+        { code: "482193" },
+        { challengeId: id(51), code: 482193 },
+      ],
+    },
+    output: { valid: [{ verified: true }], invalid: [{ verified: false }, {}] },
+  },
+  setPin: {
+    input: {
+      valid: [
+        { token, pin: "4821", pinConfirm: "4821" },
+        { token, pin: "482193", pinConfirm: "482193" },
+      ],
+      invalid: [
+        { token, pin: "4821" },
+        { token, pin: "482", pinConfirm: "482" },
+        { token, pin: "48a1", pinConfirm: "48a1" },
+        { userId: sample.userId, pin: "4821", pinConfirm: "4821" },
+      ],
+    },
+    output: { valid: [{ ok: true }], invalid: [{ ok: false }, { pin: "4821" }] },
+  },
+  verifyPin: {
+    input: {
+      valid: [{ token, pin: "4821" }],
+      invalid: [
+        { token },
+        { pin: "4821" },
+        { token, pin: "4821937" },
+        { token, pin: "4821", amountCents: 1 },
+      ],
+    },
+    output: { valid: [{ ok: true }], invalid: [{}, { approvalId: sample.approvalId }] },
+  },
+  startPinReset: {
+    input: {
+      valid: [
+        { userId: sample.userId, idempotencyKey: key },
+        { token, idempotencyKey: key },
+      ],
+      invalid: [
+        { idempotencyKey: key },
+        { userId: sample.userId, token, idempotencyKey: key },
+        { userId: sample.userId },
+      ],
+    },
+    output: { valid: [created], invalid: [{}, { ...created, expiresAt: "soon" }] },
+  },
+  getSpendAllowance: {
+    input: { valid: [{ userId: sample.userId }], invalid: [{}, { userId: sample.phone }] },
+    output: {
+      valid: [
+        { walletApprovals: "allowed" },
+        {
+          walletApprovals: "capped",
+          remainingCents: 5000,
+          until: sample.later,
+          blockKind: "post_reset_cap",
+        },
+        { walletApprovals: "blocked", until: sample.later, blockKind: "sim_change" },
+      ],
+      invalid: [
+        { walletApprovals: "maybe" },
+        { walletApprovals: "capped", remainingCents: -1 },
+        {},
+      ],
+    },
+  },
+  redeemApproval: {
+    input: {
+      valid: [{ approvalId: sample.approvalId, bound, idempotencyKey: key }],
+      invalid: [
+        { approvalId: sample.approvalId, bound },
+        {
+          approvalId: sample.approvalId,
+          bound: { ...bound, amountCents: undefined },
+          idempotencyKey: key,
+        },
+        {
+          approvalId: sample.approvalId,
+          bound: { ...bound, summaryHash: sample.summaryHash },
+          idempotencyKey: key,
+        },
+        { approvalId: "x", bound, idempotencyKey: key },
+        { bound, idempotencyKey: key },
+      ],
+    },
+    output: { valid: [{ approved: true }], invalid: [{ approved: false }, {}] },
+  },
+  issueActionCode: {
+    input: {
+      valid: [
+        {
+          phoneE164: sample.vendorPhone,
+          action: "ready",
+          refType: "order",
+          refId: sample.orderId,
+          idempotencyKey: key,
+        },
+        {
+          phoneE164: sample.vendorPhone,
+          action: "pause",
+          refType: "location",
+          refId: sample.locationId,
+          idempotencyKey: key,
+        },
+      ],
+      invalid: [
+        { phoneE164: sample.vendorPhone, action: "refund", idempotencyKey: key },
+        { phoneE164: "4165550167", action: "ready", idempotencyKey: key },
+        { phoneE164: sample.vendorPhone, action: "ready" },
+      ],
+    },
+    output: {
+      valid: [
+        { code: sample.actionCode, buttonToken: sample.buttonToken, expiresAt: sample.later },
+      ],
+      invalid: [
+        { code: "4O9", buttonToken: sample.buttonToken, expiresAt: sample.later },
+        { code: sample.actionCode },
+      ],
+    },
+  },
+  verifyActionCode: {
+    input: {
+      valid: [
+        { phoneE164: sample.vendorPhone, code: sample.actionCode },
+        { phoneE164: sample.vendorPhone, buttonToken: sample.buttonToken },
+      ],
+      invalid: [
+        { phoneE164: sample.vendorPhone },
+        { phoneE164: sample.vendorPhone, code: sample.actionCode, buttonToken: sample.buttonToken },
+        { phoneE164: sample.vendorPhone, code: "4f9" },
+        { code: sample.actionCode },
+      ],
+    },
+    output: {
+      valid: [{ action: "ready", refType: "order", refId: sample.orderId }, { action: "pause" }],
+      invalid: [{ action: "refund" }, {}],
+    },
+  },
+  verifyStaffSession: {
+    input: { valid: [{ jwt }], invalid: sessionErrors },
+    output: {
+      valid: [{ staffId, role: "finance" }],
+      invalid: [{ staffId, role: "intern" }, { role: "finance" }],
+    },
+  },
+  verifyVendorSession: {
+    input: { valid: [{ jwt }], invalid: sessionErrors },
+    output: {
+      valid: [
+        {
+          authUserId: staffId,
+          staffId: sample.staffId,
+          vendorId: sample.vendorId,
+          role: "manager",
+          locationIds: [sample.locationId],
+        },
+      ],
+      invalid: [
+        {
+          authUserId: staffId,
+          staffId: sample.staffId,
+          vendorId: sample.vendorId,
+          role: "admin",
+          locationIds: [],
+        },
+        { staffId: sample.staffId },
+      ],
+    },
+  },
+  requireReverification: {
+    input: {
+      valid: [{ userId: sample.userId, reason: "risk_signal", idempotencyKey: key }],
+      invalid: [
+        { userId: sample.userId, reason: "risk_signal" },
+        { userId: sample.userId, reason: "because", idempotencyKey: key },
+      ],
+    },
+    output: { valid: [{ ok: true }], invalid: [{}, { ok: "yes" }] },
+  },
+  checkSecretExposure: {
+    input: {
+      valid: [
+        { sender: { e164: sample.phone }, candidates: ["4821"] },
+        { sender: { bsuid: "CA.1234567890" }, candidates: ["4821", "482193", "12500"] },
+      ],
+      invalid: [
+        { sender: { e164: sample.phone, bsuid: "CA.1234567890" }, candidates: ["4821"] },
+        { sender: {}, candidates: ["4821"] },
+        { sender: { e164: sample.phone }, candidates: [] },
+        { sender: { e164: sample.phone }, candidates: ["4821", "4822", "4823", "4824"] },
+        { sender: { e164: sample.phone }, candidates: ["48213579"] },
+        { sender: { e164: sample.phone }, candidates: ["482"] },
+        { sender: { e164: sample.phone }, candidates: ["4821"], idempotencyKey: key },
+      ],
+    },
+    output: {
+      valid: [{ results: ["none"] }, { results: ["pin", "unavailable", "otp"] }],
+      invalid: [
+        { results: [] },
+        { results: ["match"] },
+        { results: ["none", "none", "none", "none"] },
+      ],
+    },
+  },
+  getCommandPolicy: {
+    input: { valid: [{ phoneE164: sample.vendorPhone }], invalid: [{}, { phoneE164: "0167" }] },
+    output: {
+      valid: [
+        { frozen: false },
+        { codesRequiredUntil: sample.later, codedLockUntil: sample.later, frozen: true },
+      ],
+      invalid: [{}, { frozen: "no" }],
+    },
+  },
+  recordCommandSignal: {
+    input: {
+      valid: [
+        { phoneE164: sample.vendorPhone, kind: "plain_decline", idempotencyKey: key },
+        { phoneE164: sample.vendorPhone, kind: "unknown_ref", idempotencyKey: key },
+      ],
+      invalid: [
+        { phoneE164: sample.vendorPhone, kind: "rude", idempotencyKey: key },
+        { phoneE164: sample.vendorPhone, kind: "plain_decline" },
+      ],
+    },
+    output: { valid: [{ ok: true }], invalid: [{}] },
+  },
+  approveStaffAction: {
+    input: {
+      valid: [
+        { ...staffBound, staffJwt: jwt, idempotencyKey: key },
+        {
+          action: "lift_block",
+          refType: "block",
+          refId: id(60),
+          staffJwt: jwt,
+          idempotencyKey: key,
+        },
+      ],
+      invalid: [
+        { ...staffBound, idempotencyKey: key },
+        { ...staffBound, action: "payout", staffJwt: jwt, idempotencyKey: key },
+        { ...staffBound, staffJwt: jwt },
+        { ...staffBound, staffId, staffJwt: jwt, idempotencyKey: key },
+      ],
+    },
+    output: {
+      valid: [{ approvalId: sample.approvalId, expiresAt: sample.later }],
+      invalid: [{ approvalId: "a1", expiresAt: sample.later }, {}],
+    },
+  },
+  redeemStaffApprovals: {
+    input: {
+      valid: [
+        { approvalIds: [sample.approvalId], bound: staffBound, idempotencyKey: key },
+        {
+          approvalIds: [sample.approvalId, "Yk3Jq8sVb2Lk9XwYt5RzPa"],
+          bound: staffBound,
+          idempotencyKey: key,
+        },
+      ],
+      invalid: [
+        { approvalIds: [], bound: staffBound, idempotencyKey: key },
+        {
+          approvalIds: [sample.approvalId],
+          bound: { ...staffBound, action: "anything" },
+          idempotencyKey: key,
+        },
+        { approvalIds: [sample.approvalId], bound: staffBound },
+        { bound: staffBound, idempotencyKey: key },
+      ],
+    },
+    output: {
+      valid: [{ approved: true, staffIds: [staffId] }],
+      invalid: [
+        { approved: false, staffIds: [staffId] },
+        { approved: true, staffIds: [] },
+      ],
+    },
+  },
+  listBlocks: {
+    input: {
+      valid: [
+        { staffJwt: jwt, subject: { type: "user", userId: sample.userId } },
+        { staffJwt: jwt, subject: { type: "staff_phone", phoneE164: sample.vendorPhone } },
+      ],
+      invalid: [
+        { subject: { type: "user", userId: sample.userId } },
+        { staffJwt: jwt, subject: { type: "vendor", vendorId: sample.vendorId } },
+        { staffJwt: jwt },
+      ],
+    },
+    output: {
+      valid: [
+        { blocks: [] },
+        {
+          blocks: [
+            {
+              blockId: id(60),
+              kind: "post_reset_cap",
+              setAt: sample.time,
+              until: sample.later,
+              liftable: false,
+              needsSecondApproval: false,
+            },
+          ],
+        },
+      ],
+      invalid: [
+        {},
+        {
+          blocks: [
+            {
+              blockId: id(60),
+              kind: "banned",
+              setAt: sample.time,
+              liftable: true,
+              needsSecondApproval: false,
+            },
+          ],
+        },
+      ],
+    },
+  },
+  liftBlock: {
+    input: {
+      valid: [
+        {
+          staffJwt: jwt,
+          blockId: id(60),
+          reason: "Identity confirmed by phone and email",
+          identityCheck: { passed: true, checks: ["last top-up amount", "email link"] },
+          idempotencyKey: key,
+        },
+        {
+          staffJwt: jwt,
+          blockId: id(60),
+          reason: "Second approval attached",
+          identityCheck: { passed: true, checks: ["recent order"] },
+          approvalIds: [sample.approvalId],
+          idempotencyKey: key,
+        },
+      ],
+      invalid: [
+        {
+          staffJwt: jwt,
+          blockId: id(60),
+          identityCheck: { passed: true, checks: ["x"] },
+          idempotencyKey: key,
+        },
+        { staffJwt: jwt, blockId: id(60), reason: "ok", idempotencyKey: key },
+        {
+          staffJwt: jwt,
+          blockId: id(60),
+          reason: "ok",
+          identityCheck: { passed: true, checks: [] },
+          idempotencyKey: key,
+        },
+        {
+          blockId: id(60),
+          reason: "ok",
+          identityCheck: { passed: true, checks: ["x"] },
+          idempotencyKey: key,
+        },
+        {
+          staffJwt: jwt,
+          blockId: id(60),
+          reason: "ok",
+          identityCheck: { passed: true, checks: ["x"] },
+        },
+      ],
+    },
+    output: { valid: [{ ok: true }], invalid: [{}] },
+  },
+  freeze: {
+    input: {
+      valid: [{ linkToken: token }, { buttonToken: sample.buttonToken }],
+      invalid: [
+        {},
+        { linkToken: token, buttonToken: sample.buttonToken },
+        { phoneE164: sample.phone },
+        { text: "this wasn't me" },
+      ],
+    },
+    output: {
+      valid: [{ frozen: "account" }, { frozen: "staff_phone" }],
+      invalid: [{ frozen: true }, {}],
+    },
+  },
+};

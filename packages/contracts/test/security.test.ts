@@ -1,0 +1,300 @@
+import { describe, expect, it } from "vitest";
+import { z } from "zod";
+
+import { ALL_EVENTS, ALL_METHODS, type MethodDef, RPC } from "../src";
+import { schemaVocabulary } from "./support/describe-schema";
+
+/** Rules that hold across every contract, whoever wrote it (docs/SECURITY.md, docs/ALGORITHMS.md). */
+
+/** Named types that are secrets or proofs. */
+const SECRET_TYPES = [
+  "Pin",
+  "OtpCode",
+  "LinkToken",
+  "ButtonToken",
+  "SessionJwt",
+  "ActionCode",
+  "PickupCode",
+  "ApprovalId",
+];
+
+/** A field name that suggests a secret or raw message text. In an event it must be marked sensitive. */
+const RISKY_NAME =
+  /^(pin|pinConfirm|otp|otpCode|code|password|cardNumber|pan|cvv|token|linkToken|buttonToken|jwt|text|body|rawText|message)$/;
+
+const fieldsOf = (schema: z.ZodType): [string, z.ZodType][] =>
+  schema instanceof z.ZodObject ? Object.entries<z.ZodType>(schema.shape) : [];
+
+const secretsIn = (schema: z.ZodType): string[] =>
+  [...schemaVocabulary(schema).named].filter((name) => SECRET_TYPES.includes(name));
+
+describe("events never leak a secret", () => {
+  it.each(ALL_EVENTS.map((def) => [def.type, def] as const))("%s", (type, def) => {
+    const { named } = schemaVocabulary(def.data);
+    for (const secret of [
+      "Pin",
+      "OtpCode",
+      "LinkToken",
+      "ButtonToken",
+      "SessionJwt",
+      "ActionCode",
+    ]) {
+      expect(named.has(secret), `${type} carries a ${secret}`).toBe(false);
+    }
+    for (const [field, schema] of fieldsOf(def.data)) {
+      const risky = RISKY_NAME.test(field) || secretsIn(schema).length > 0;
+      if (risky)
+        expect(def.sensitive, `${type}.${field} must be listed in "sensitive"`).toContain(field);
+    }
+  });
+
+  it("an approval id travels only in pin.verified and dispute.resolved, a pickup code only in order.ready", () => {
+    const carrying = (name: string) =>
+      ALL_EVENTS.filter((def) => schemaVocabulary(def.data).named.has(name)).map((def) => def.type);
+    for (const type of carrying("ApprovalId"))
+      expect(["pin.verified", "dispute.resolved"]).toContain(type);
+    expect(carrying("PickupCode")).toEqual(["order.ready"]);
+  });
+
+  it("message.received carries only the redacted text", () => {
+    const def = ALL_EVENTS.find((event) => event.type === "message.received");
+    if (def === undefined) return;
+    const fields = fieldsOf(def.data).map(([field]) => field);
+    expect(fields).toContain("textRedacted");
+    expect(fields).not.toContain("text");
+  });
+});
+
+describe("methods mark every secret they handle", () => {
+  it.each(ALL_METHODS.map((def) => [def.id, def] as const))("%s", (_id, def) => {
+    for (const [field, schema] of fieldsOf(def.input)) {
+      if (secretsIn(schema).length > 0) {
+        expect(
+          def.sensitive,
+          `${def.id}: input "${field}" must be listed in "sensitive"`,
+        ).toContain(field);
+      }
+    }
+    for (const [field, schema] of fieldsOf(def.output)) {
+      const secrets = secretsIn(schema);
+      expect(secrets, `${def.id}: an output never carries a PIN or a one-time code`).not.toContain(
+        "Pin",
+      );
+      expect(secrets).not.toContain("OtpCode");
+      if (secrets.length > 0) {
+        expect(
+          def.sensitiveOutput,
+          `${def.id}: output "${field}" must be listed in "sensitiveOutput"`,
+        ).toContain(field);
+      }
+    }
+  });
+});
+
+describe("what a browser can reach", () => {
+  const webFacing = ALL_METHODS.filter((def) => def.web !== undefined);
+
+  it.each(webFacing.map((def) => [def.id, def] as const))(
+    "%s never trusts the browser for who is asking",
+    (_id, def) => {
+      const route = def.web;
+      if (route === undefined) return;
+      const fields = fieldsOf(def.input);
+      for (const [field, schema] of fields) {
+        const { named } = schemaVocabulary(schema);
+        // The gateway attaches the link token or the session; it is never part of a request body.
+        if (named.has("SessionJwt") || named.has("LinkToken") || named.has("VendorActor")) {
+          expect(route.supplied, `${def.id}: "${field}" must be supplied by the gateway`).toContain(
+            field,
+          );
+        }
+      }
+      const names = fields.map(([field]) => field);
+      const identity =
+        route.proof.kind === "link"
+          ? ["userId"]
+          : route.proof.kind === "vendor_session"
+            ? ["vendorId", "staffId"]
+            : [];
+      for (const field of identity) {
+        if (names.includes(field))
+          expect(route.supplied, `${def.id}: "${field}" comes from the proof`).toContain(field);
+      }
+      if (route.proof.kind === "link") expect(route.proof.purposes.length).toBeGreaterThan(0);
+      else expect(route.proof.roles.length).toBeGreaterThan(0);
+    },
+  );
+
+  it("only four wallet methods are web-facing, and no method that moves or shows money internally is", () => {
+    const wallet = webFacing
+      .filter((def) => def.service === "wallet-payments-service")
+      .map((def) => def.name);
+    expect(wallet.sort()).toEqual([
+      "createConnectOnboardingLink",
+      "createTopUpLink",
+      "getCheckoutUrl",
+      "getVendorStatement",
+    ]);
+  });
+
+  it("the secret-exposure check and the approval redemptions are never routable", () => {
+    for (const name of [
+      "checkSecretExposure",
+      "redeemApproval",
+      "redeemStaffApprovals",
+      "verifyActionCode",
+      "issueActionCode",
+      "verifyStaffSession",
+      "verifyVendorSession",
+    ]) {
+      expect(
+        RPC["auth-security-service"][name as keyof (typeof RPC)["auth-security-service"]].exposure,
+      ).toBe("internal");
+    }
+  });
+
+  it("every write on a wallet or auth-security route is rate-limited strictly", () => {
+    for (const def of webFacing) {
+      if (def.kind !== "write") continue;
+      if (def.service !== "wallet-payments-service" && def.service !== "auth-security-service")
+        continue;
+      expect(def.web?.rateLimit, def.id).toBe("strict");
+    }
+  });
+
+  it("the full list of web-facing methods changes only on purpose", () => {
+    const list = webFacing.map((def) => `${def.id} <- ${def.web?.app ?? ""}`).sort();
+    expect(list).toMatchInlineSnapshot(`
+      [
+        "admin-service.assignReviewItem <- admin-portal",
+        "admin-service.listReviewItems <- admin-portal",
+        "admin-service.resolveReviewItem <- admin-portal",
+        "auth-security-service.approveStaffAction <- admin-portal",
+        "auth-security-service.freeze <- secure-pages",
+        "auth-security-service.liftBlock <- admin-portal",
+        "auth-security-service.listBlocks <- admin-portal",
+        "auth-security-service.resolveLink <- secure-pages",
+        "auth-security-service.setPin <- secure-pages",
+        "auth-security-service.startOtp <- secure-pages",
+        "auth-security-service.startPinReset <- secure-pages",
+        "auth-security-service.verifyOtp <- secure-pages",
+        "auth-security-service.verifyPin <- secure-pages",
+        "catalogue-quotes-service.bulkUpload <- vendor-portal",
+        "catalogue-quotes-service.submitQuote <- vendor-portal",
+        "catalogue-quotes-service.upsertProduct <- vendor-portal",
+        "catalogue-quotes-service.upsertService <- vendor-portal",
+        "mcp-connector-service.listClients <- secure-pages",
+        "mcp-connector-service.unlinkClient <- secure-pages",
+        "order-booking-service.accept <- vendor-portal",
+        "order-booking-service.decline <- vendor-portal",
+        "order-booking-service.getStatus <- secure-pages",
+        "order-booking-service.markReady <- vendor-portal",
+        "order-booking-service.proposeSubstitution <- vendor-portal",
+        "order-booking-service.submitFinalQuote <- vendor-portal",
+        "order-booking-service.updateBookingStatus <- vendor-portal",
+        "order-booking-service.verifyPickupCode <- vendor-portal",
+        "reviews-disputes-service.addDisputeMessage <- vendor-portal",
+        "reviews-disputes-service.replyToReview <- vendor-portal",
+        "user-service.closeAccount <- secure-pages",
+        "user-service.exportData <- secure-pages",
+        "user-service.recordConsent <- secure-pages",
+        "vendor-service.apply <- vendor-portal",
+        "vendor-service.confirmStaffPhone <- vendor-portal",
+        "vendor-service.getUploadUrl <- vendor-portal",
+        "vendor-service.getVendor <- vendor-portal",
+        "vendor-service.pauseLocation <- vendor-portal",
+        "vendor-service.resumeLocation <- vendor-portal",
+        "vendor-service.startStaffPhoneVerification <- vendor-portal",
+        "vendor-service.updateProfile <- vendor-portal",
+        "wallet-payments-service.createConnectOnboardingLink <- vendor-portal",
+        "wallet-payments-service.createTopUpLink <- secure-pages",
+        "wallet-payments-service.getCheckoutUrl <- secure-pages",
+        "wallet-payments-service.getVendorStatement <- vendor-portal",
+      ]
+    `);
+  });
+});
+
+describe("the allowed-caller tables of wallet-payments and auth-security", () => {
+  const callers = (def: MethodDef): string[] => [...def.callers].sort();
+  const wallet = RPC["wallet-payments-service"];
+  const auth = RPC["auth-security-service"];
+
+  it("wallet: services/wallet-payments-service/CLAUDE.md", () => {
+    for (const name of ["hold", "capture", "release", "createPaymentLink"] as const) {
+      expect(callers(wallet[name]), name).toEqual(["order-booking-service"]);
+    }
+    expect(callers(wallet.refund)).toEqual(["admin-service", "order-booking-service"]);
+    expect(callers(wallet.runPayouts)).toEqual(["admin-service"]);
+    expect(callers(wallet.getLedger)).toEqual(["admin-service"]);
+    expect(callers(wallet.getBalance)).toEqual([
+      "admin-service",
+      "agent-orchestrator",
+      "mcp-connector-service",
+      "order-booking-service",
+      "user-service",
+    ]);
+    expect(callers(wallet.createTopUpLink)).toEqual([
+      "agent-orchestrator",
+      "mcp-connector-service",
+    ]);
+    expect(callers(wallet.createConnectOnboardingLink)).toEqual([]);
+    expect(callers(wallet.closeWallet)).toEqual(["admin-service", "user-service"]);
+  });
+
+  it("the agent and the MCP connector reach only getBalance and createTopUpLink on the wallet", () => {
+    for (const def of Object.values(wallet)) {
+      const reachable =
+        def.callers.includes("agent-orchestrator") || def.callers.includes("mcp-connector-service");
+      expect(reachable, def.id).toBe(def.name === "getBalance" || def.name === "createTopUpLink");
+    }
+  });
+
+  it("auth-security: services/auth-security-service/CLAUDE.md", () => {
+    expect(callers(auth.getSpendAllowance)).toEqual(["order-booking-service"]);
+    expect(callers(auth.redeemApproval)).toEqual(["wallet-payments-service"]);
+    expect(callers(auth.redeemStaffApprovals)).toEqual([
+      "order-booking-service",
+      "wallet-payments-service",
+    ]);
+    expect(callers(auth.checkSecretExposure)).toEqual([
+      "mcp-connector-service",
+      "messaging-gateway",
+    ]);
+    expect(callers(auth.verifyActionCode)).toEqual(["agent-orchestrator"]);
+    expect(callers(auth.issueActionCode)).toEqual(["agent-orchestrator", "notification-service"]);
+    expect(callers(auth.getCommandPolicy)).toEqual(["agent-orchestrator"]);
+    expect(callers(auth.recordCommandSignal)).toEqual(["agent-orchestrator"]);
+    expect(callers(auth.verifyStaffSession)).toEqual(["api-gateway"]);
+    expect(callers(auth.verifyVendorSession)).toEqual(["api-gateway", "wallet-payments-service"]);
+    expect(callers(auth.requireReverification)).toEqual([
+      "admin-service",
+      "wallet-payments-service",
+    ]);
+    expect(callers(auth.startOtp)).toEqual(["vendor-service"]);
+    expect(callers(auth.verifyOtp)).toEqual(["vendor-service"]);
+    expect(callers(auth.freeze)).toEqual(["agent-orchestrator"]);
+    expect(callers(auth.startPinReset)).toEqual(["agent-orchestrator"]);
+    for (const name of [
+      "resolveLink",
+      "setPin",
+      "verifyPin",
+      "approveStaffAction",
+      "listBlocks",
+      "liftBlock",
+    ] as const) {
+      expect(callers(auth[name]), `${name} is reached only through api-gateway`).toEqual([]);
+      expect(auth[name].exposure).toBe("web-facing");
+    }
+  });
+
+  it("only auth-security publishes pin.*, auth.* and security.block_*; only the wallet publishes money events", () => {
+    for (const def of ALL_EVENTS) {
+      if (/^(pin|auth)\.|^security\.block_/.test(def.type))
+        expect(def.producers, def.type).toEqual(["auth-security-service"]);
+      if (/^(payment|hold|refund|payout|chargeback)\.|^wallet\./.test(def.type)) {
+        expect(def.producers, def.type).toEqual(["wallet-payments-service"]);
+      }
+    }
+  });
+});

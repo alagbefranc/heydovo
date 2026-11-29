@@ -1,0 +1,69 @@
+import { describe, expect, it } from "vitest";
+import { z } from "zod";
+
+import { ALL_EVENTS, envelopeFor, EventType, ServiceName } from "../src";
+import { EVENT_FIXTURES, sample } from "./fixtures";
+
+const services = new Set<string>(ServiceName.options);
+
+const wrap = (type: string, version: number, data: unknown) => ({
+  id: sample.orderId,
+  type,
+  version,
+  occurredAt: sample.time,
+  correlationId: sample.correlationId,
+  idempotencyKey: sample.idempotencyKey,
+  actor: { kind: "system" },
+  data,
+});
+
+describe.each(ALL_EVENTS.map((def) => [def.type, def] as const))("event %s", (type, def) => {
+  const examples = EVENT_FIXTURES[type];
+
+  it("has at least one valid and one invalid example", () => {
+    expect(examples, `no fixtures for ${type}`).toBeDefined();
+    expect(examples?.valid.length).toBeGreaterThan(0);
+    expect(examples?.invalid.length).toBeGreaterThan(0);
+  });
+
+  it("accepts every valid example, alone and inside its envelope", () => {
+    for (const example of examples?.valid ?? []) {
+      const result = def.data.safeParse(example);
+      expect(result.error?.issues, `${type}: a valid example was rejected`).toBeUndefined();
+      expect(envelopeFor(def).safeParse(wrap(type, def.version, example)).success).toBe(true);
+    }
+  });
+
+  it("rejects every invalid example", () => {
+    for (const example of examples?.invalid ?? []) {
+      expect(
+        def.data.safeParse(example).success,
+        `${type}: accepted ${JSON.stringify(example)}`,
+      ).toBe(false);
+    }
+  });
+
+  it("rejects an envelope that claims another type or version", () => {
+    const valid = examples?.valid[0];
+    expect(envelopeFor(def).safeParse(wrap("other.thing", def.version, valid)).success).toBe(false);
+    expect(envelopeFor(def).safeParse(wrap(type, def.version + 1, valid)).success).toBe(false);
+  });
+
+  it("is well formed", () => {
+    expect(EventType.safeParse(type).success).toBe(true);
+    expect(def.version).toBeGreaterThanOrEqual(1);
+    expect(def.producers.length).toBeGreaterThan(0);
+    expect(def.consumers.length).toBeGreaterThan(0);
+    for (const name of [...def.producers, ...def.consumers]) expect(services.has(name)).toBe(true);
+    const fields = def.data instanceof z.ZodObject ? Object.keys(def.data.shape) : [];
+    for (const field of def.sensitive)
+      expect(fields, `${type}: unknown sensitive field`).toContain(field);
+  });
+});
+
+describe("the event registry", () => {
+  it("has fixtures only for events that exist", () => {
+    const known = new Set(ALL_EVENTS.map((def) => def.type));
+    for (const type of Object.keys(EVENT_FIXTURES)) expect(known.has(type), type).toBe(true);
+  });
+});

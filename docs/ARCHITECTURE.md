@@ -57,7 +57,7 @@ Each service = one Worker + one Postgres schema + one DB role + its own tests, m
 ## Communication rules
 - **Sync** (needs an answer now): Workers RPC over service bindings, using typed clients from `packages/sdk`. Schemas from `packages/contracts`.
 - **Async** (something happened): publish an event to Cloudflare Queues. Names and payloads are in `packages/contracts` and `docs/CONTRACTS.md`.
-- **Envelope** for every event: `{ id, type, version, occurredAt, correlationId, idempotencyKey, actor, data }`.
+- **Envelope** for every event: `{ id, type, version, occurredAt, correlationId, idempotencyKey, actor, data }`. `actor` is `{ kind, id?, via? }`; `via` names the door the action came through (portal, admin_portal, sms, rcs, whatsapp, voice, mcp, system).
 - Consumers are idempotent: store processed event ids; repeats are no-ops. Failures retry, then go to a dead-letter queue with an alert.
 - Every request and event carries a `correlationId` so one customer action can be traced across services.
 - Long, multi-step, retryable processes (order and booking lifecycles, payouts) run in Cloudflare Workflows owned by the responsible service.

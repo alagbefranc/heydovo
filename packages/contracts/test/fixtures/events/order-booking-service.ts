@@ -1,0 +1,227 @@
+import type { orderBookingEvents } from "../../../src/events/order-booking-service";
+import { sample } from "../sample";
+import type { EventFixtures } from "../types";
+
+const order = { orderId: sample.orderId, ref: sample.orderRef } as const;
+const booking = { bookingId: sample.bookingId, ref: sample.bookingRef } as const;
+const badOrder = [
+  { orderId: sample.orderId },
+  { ...order, ref: "4821" },
+  { ...order, orderId: "o1" },
+];
+const badBooking = [{ bookingId: sample.bookingId }, { ...booking, ref: "booking-1" }];
+
+export const orderBookingEventFixtures: EventFixtures<typeof orderBookingEvents> = {
+  "order.draft_created": {
+    valid: [
+      {
+        ...order,
+        userId: sample.userId,
+        vendorId: sample.vendorId,
+        fulfilment: "delivery",
+        totals: sample.totals,
+      },
+    ],
+    invalid: [
+      {
+        ...order,
+        userId: sample.userId,
+        vendorId: sample.vendorId,
+        fulfilment: "delivery",
+        totals: { ...sample.totals, totalCents: 1 },
+      },
+      {
+        ...order,
+        userId: sample.userId,
+        vendorId: sample.vendorId,
+        fulfilment: "drone",
+        totals: sample.totals,
+      },
+    ],
+  },
+  "order.awaiting_payment": {
+    valid: [
+      { ...order, method: "wallet" },
+      {
+        ...order,
+        method: "split",
+        linkUrl: "https://heydovo.com/l/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      },
+    ],
+    invalid: [
+      { ...order, method: "cash" },
+      { ...order, method: "link", linkUrl: "heydovo.com/l/x" },
+      { method: "wallet" },
+    ],
+  },
+  "order.confirmed": {
+    valid: [
+      {
+        ...order,
+        userId: sample.userId,
+        vendorId: sample.vendorId,
+        locationId: sample.locationId,
+        fulfilment: "pickup",
+        totals: { ...sample.totals, deliveryFeeCents: 0, totalCents: 2914 },
+        acceptDeadline: sample.later,
+      },
+    ],
+    invalid: [
+      {
+        ...order,
+        userId: sample.userId,
+        vendorId: sample.vendorId,
+        locationId: sample.locationId,
+        fulfilment: "pickup",
+        totals: sample.totals,
+      },
+      {
+        ...order,
+        userId: sample.userId,
+        vendorId: sample.vendorId,
+        fulfilment: "pickup",
+        totals: sample.totals,
+        acceptDeadline: sample.later,
+      },
+    ],
+  },
+  "order.accepted": {
+    valid: [{ ...order, vendorId: sample.vendorId }],
+    invalid: [order, { ...order, vendorId: "mamas-market" }],
+  },
+  "order.declined": {
+    valid: [
+      { ...order, vendorId: sample.vendorId },
+      { ...order, vendorId: sample.vendorId, reason: "out_of_stock" },
+    ],
+    invalid: [{ ...order, vendorId: sample.vendorId, reason: "did not feel like it" }, order],
+  },
+  "order.substitution_proposed": {
+    valid: [
+      {
+        ...order,
+        items: [
+          {
+            productId: sample.productId,
+            name: "Palm Oil 1 L",
+            substitute: { ...sample.line, name: "Zomi Palm Oil 1 L", qty: 1, unitPriceCents: 799 },
+          },
+        ],
+      },
+      {
+        ...order,
+        items: [{ productId: sample.productId, name: "Palm Oil 1 L", substitute: null }],
+      },
+    ],
+    invalid: [
+      { ...order, items: [] },
+      { ...order, items: [{ productId: sample.productId, name: "Palm Oil 1 L" }] },
+    ],
+  },
+  "order.item_refunded": {
+    valid: [
+      {
+        ...order,
+        items: [{ productId: sample.productId, name: "Palm Oil 1 L", refundCents: 749 }],
+      },
+    ],
+    invalid: [
+      { ...order, items: [{ productId: sample.productId, name: "Palm Oil 1 L", refundCents: 0 }] },
+      order,
+    ],
+  },
+  "order.ready": {
+    valid: [
+      { ...order, readyAt: sample.time, fulfilment: "delivery" },
+      {
+        orderId: sample.orderId,
+        ref: sample.pickupRef,
+        readyAt: sample.time,
+        fulfilment: "pickup",
+        pickupCode: sample.pickupCode,
+      },
+    ],
+    invalid: [
+      { ...order, fulfilment: "delivery" },
+      { ...order, readyAt: sample.time, fulfilment: "pickup", pickupCode: "k7p2qx" },
+      { ...order, readyAt: sample.time, fulfilment: "pickup", pickupCode: "123456" },
+    ],
+  },
+  "order.collected": { valid: [order], invalid: badOrder },
+  "order.delivered": { valid: [order], invalid: badOrder },
+  "order.completed": { valid: [order], invalid: badOrder },
+  "order.cancelled": {
+    valid: [
+      { ...order, by: "user", reason: "Changed my mind", refundCents: 3564 },
+      { ...order, by: "system", reason: "Not accepted in time", refundCents: 3564 },
+    ],
+    invalid: [
+      { ...order, by: "courier", reason: "x", refundCents: 0 },
+      { ...order, by: "user", reason: "x", refundCents: -1 },
+      { ...order, by: "user", refundCents: 0 },
+    ],
+  },
+  "booking.confirmed": {
+    valid: [
+      {
+        ...booking,
+        userId: sample.userId,
+        vendorId: sample.vendorId,
+        slotStart: sample.time,
+        slotEnd: sample.later,
+        emergency: true,
+      },
+    ],
+    invalid: [
+      {
+        ...booking,
+        userId: sample.userId,
+        vendorId: sample.vendorId,
+        slotStart: "tonight",
+        slotEnd: sample.later,
+        emergency: true,
+      },
+      {
+        ...booking,
+        userId: sample.userId,
+        vendorId: sample.vendorId,
+        slotStart: sample.time,
+        slotEnd: sample.later,
+      },
+    ],
+  },
+  "booking.on_the_way": {
+    valid: [booking, { ...booking, etaAt: sample.later }],
+    invalid: [{ ...booking, etaAt: "8:15 pm" }, { ref: sample.bookingRef }],
+  },
+  "booking.started": { valid: [booking], invalid: badBooking },
+  "booking.final_quote_sent": {
+    valid: [{ ...booking, finalAmountCents: 18500 }],
+    invalid: [booking, { ...booking, finalAmountCents: 0 }],
+  },
+  "booking.completed": { valid: [booking], invalid: badBooking },
+  "booking.cancelled": {
+    valid: [
+      { ...booking, by: "user", reason: "Fixed it myself", refundCents: 9500, late: false },
+      { ...booking, by: "user", reason: "Too late", refundCents: 0, late: true },
+    ],
+    invalid: [
+      { ...booking, by: "user", reason: "x", refundCents: 9500 },
+      { ...booking, by: "nobody", reason: "x", refundCents: 0, late: false },
+    ],
+  },
+  "booking.no_show": {
+    valid: [
+      { ...booking, by: "vendor" },
+      { ...booking, by: "user" },
+    ],
+    invalid: [booking, { ...booking, by: "staff" }],
+  },
+  "delivery.over_cap": {
+    valid: [{ orderId: sample.orderId, feeShownCents: 650, bookedQuoteCents: 1290 }],
+    invalid: [
+      { orderId: sample.orderId, feeShownCents: 650 },
+      { orderId: sample.orderId, feeShownCents: 6.5, bookedQuoteCents: 1290 },
+    ],
+  },
+};

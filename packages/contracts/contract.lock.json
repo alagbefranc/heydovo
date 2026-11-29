@@ -1,0 +1,1062 @@
+{
+  "event:auth.phone_verified@1": {
+    "status": "draft",
+    "fingerprint": "b3ede66d6ae2a838"
+  },
+  "event:auth.reverify_required@1": {
+    "status": "draft",
+    "fingerprint": "711a6fa7826ae34c"
+  },
+  "event:booking.cancelled@1": {
+    "status": "draft",
+    "fingerprint": "f6c9c47801356f69"
+  },
+  "event:booking.completed@1": {
+    "status": "draft",
+    "fingerprint": "2bf5bfb0a02b9e87"
+  },
+  "event:booking.confirmed@1": {
+    "status": "draft",
+    "fingerprint": "92450d03e24b704f"
+  },
+  "event:booking.final_quote_sent@1": {
+    "status": "draft",
+    "fingerprint": "7bc19ce56eaab1bc"
+  },
+  "event:booking.no_show@1": {
+    "status": "draft",
+    "fingerprint": "f3ebc86a4da2bf46"
+  },
+  "event:booking.on_the_way@1": {
+    "status": "draft",
+    "fingerprint": "35e24e4ade5557ae"
+  },
+  "event:booking.started@1": {
+    "status": "draft",
+    "fingerprint": "2bf5bfb0a02b9e87"
+  },
+  "event:chargeback.closed@1": {
+    "status": "draft",
+    "fingerprint": "7e7699b07a010dd3"
+  },
+  "event:chargeback.opened@1": {
+    "status": "draft",
+    "fingerprint": "8b50520f7533c135"
+  },
+  "event:client.linked@1": {
+    "status": "draft",
+    "fingerprint": "66c159880ca3396f"
+  },
+  "event:client.unlinked@1": {
+    "status": "draft",
+    "fingerprint": "cbd918cb05c0cce1"
+  },
+  "event:consent.changed@1": {
+    "status": "draft",
+    "fingerprint": "d0d74ee11e87718b"
+  },
+  "event:delivery.assigned@1": {
+    "status": "draft",
+    "fingerprint": "e63cb521552616f0"
+  },
+  "event:delivery.cancelled@1": {
+    "status": "draft",
+    "fingerprint": "7f4780b94dd874c4"
+  },
+  "event:delivery.created@1": {
+    "status": "draft",
+    "fingerprint": "57387ce3f69e3a60"
+  },
+  "event:delivery.delivered@1": {
+    "status": "draft",
+    "fingerprint": "20434c3301faff9f"
+  },
+  "event:delivery.failed@1": {
+    "status": "draft",
+    "fingerprint": "195825dba31f4e46"
+  },
+  "event:delivery.over_cap@1": {
+    "status": "draft",
+    "fingerprint": "c325e95c6464904b"
+  },
+  "event:delivery.picked_up@1": {
+    "status": "draft",
+    "fingerprint": "20434c3301faff9f"
+  },
+  "event:delivery.quoted@1": {
+    "status": "draft",
+    "fingerprint": "57691e77c570306c"
+  },
+  "event:dispute.opened@1": {
+    "status": "draft",
+    "fingerprint": "21018dc7f3ec5cff"
+  },
+  "event:dispute.resolved@1": {
+    "status": "draft",
+    "fingerprint": "8b702da1f5bf2cb5"
+  },
+  "event:dispute.updated@1": {
+    "status": "draft",
+    "fingerprint": "964855b5f20ca81e"
+  },
+  "event:flag.changed@1": {
+    "status": "draft",
+    "fingerprint": "c78c3c2f6f503c4e"
+  },
+  "event:handoff.ended@1": {
+    "status": "draft",
+    "fingerprint": "776b435093c92bdd"
+  },
+  "event:handoff.requested@1": {
+    "status": "draft",
+    "fingerprint": "804c36a681dbfb3b"
+  },
+  "event:hold.captured@1": {
+    "status": "draft",
+    "fingerprint": "65dc7dae1b347810"
+  },
+  "event:hold.created@1": {
+    "status": "draft",
+    "fingerprint": "65dc7dae1b347810"
+  },
+  "event:hold.released@1": {
+    "status": "draft",
+    "fingerprint": "65dc7dae1b347810"
+  },
+  "event:message.delivered@1": {
+    "status": "draft",
+    "fingerprint": "9dde6522268456cc"
+  },
+  "event:message.failed@1": {
+    "status": "draft",
+    "fingerprint": "c596b19e159d04a6"
+  },
+  "event:message.received@1": {
+    "status": "draft",
+    "fingerprint": "c6551eca6119a742"
+  },
+  "event:message.send@1": {
+    "status": "draft",
+    "fingerprint": "a2b7eda393fcdda1"
+  },
+  "event:messaging.opted_in@1": {
+    "status": "draft",
+    "fingerprint": "c58add372c56ebc7"
+  },
+  "event:messaging.opted_out@1": {
+    "status": "draft",
+    "fingerprint": "c58add372c56ebc7"
+  },
+  "event:order.accepted@1": {
+    "status": "draft",
+    "fingerprint": "6427d30545c86240"
+  },
+  "event:order.awaiting_payment@1": {
+    "status": "draft",
+    "fingerprint": "0ce8955acf9e91b9"
+  },
+  "event:order.cancelled@1": {
+    "status": "draft",
+    "fingerprint": "00d95fa99f0d9dd5"
+  },
+  "event:order.collected@1": {
+    "status": "draft",
+    "fingerprint": "c386268fecfd87b4"
+  },
+  "event:order.completed@1": {
+    "status": "draft",
+    "fingerprint": "c386268fecfd87b4"
+  },
+  "event:order.confirmed@1": {
+    "status": "draft",
+    "fingerprint": "80397a09d96fe4bd"
+  },
+  "event:order.declined@1": {
+    "status": "draft",
+    "fingerprint": "9bfd107758206bd3"
+  },
+  "event:order.delivered@1": {
+    "status": "draft",
+    "fingerprint": "c386268fecfd87b4"
+  },
+  "event:order.draft_created@1": {
+    "status": "draft",
+    "fingerprint": "545d62f6ed70938d"
+  },
+  "event:order.item_refunded@1": {
+    "status": "draft",
+    "fingerprint": "3fd98abe899e7295"
+  },
+  "event:order.ready@1": {
+    "status": "draft",
+    "fingerprint": "47dae9d8c25bf633"
+  },
+  "event:order.substitution_proposed@1": {
+    "status": "draft",
+    "fingerprint": "b84d7c9dc89828a5"
+  },
+  "event:payment.failed@1": {
+    "status": "draft",
+    "fingerprint": "0202fb1b982e902e"
+  },
+  "event:payment.succeeded@1": {
+    "status": "draft",
+    "fingerprint": "3c4336ddfbf364df"
+  },
+  "event:payout.failed@1": {
+    "status": "draft",
+    "fingerprint": "f83cc63f6e1fa684"
+  },
+  "event:payout.sent@1": {
+    "status": "draft",
+    "fingerprint": "5735095cf967204f"
+  },
+  "event:pin.failed@1": {
+    "status": "draft",
+    "fingerprint": "b977d471ac50f3b1"
+  },
+  "event:pin.locked@1": {
+    "status": "draft",
+    "fingerprint": "e67599cdd68ee267"
+  },
+  "event:pin.reset@1": {
+    "status": "draft",
+    "fingerprint": "24bf4c993adf7d91"
+  },
+  "event:pin.set@1": {
+    "status": "draft",
+    "fingerprint": "61c84e6d9bff82e8"
+  },
+  "event:pin.verified@1": {
+    "status": "draft",
+    "fingerprint": "8c1a921f847bede6"
+  },
+  "event:privacy.erasure_completed@1": {
+    "status": "draft",
+    "fingerprint": "9f3afd1afe58ef0b"
+  },
+  "event:quote.accepted@1": {
+    "status": "draft",
+    "fingerprint": "25bb64ed7166c951"
+  },
+  "event:quote.expired@1": {
+    "status": "draft",
+    "fingerprint": "7cc436712b863302"
+  },
+  "event:quote.requested@1": {
+    "status": "draft",
+    "fingerprint": "5afac3b7527bfd64"
+  },
+  "event:quote.sent@1": {
+    "status": "draft",
+    "fingerprint": "2156693fa11db6ee"
+  },
+  "event:refund.issued@1": {
+    "status": "draft",
+    "fingerprint": "f123a62a87b7c0f3"
+  },
+  "event:review.created@1": {
+    "status": "draft",
+    "fingerprint": "8db84734b79b97a2"
+  },
+  "event:review.hidden@1": {
+    "status": "draft",
+    "fingerprint": "b4d431c0689a7cf0"
+  },
+  "event:security.block_lifted@1": {
+    "status": "draft",
+    "fingerprint": "f5403fb814b25121"
+  },
+  "event:security.block_set@1": {
+    "status": "draft",
+    "fingerprint": "0baf3cf81e06bc25"
+  },
+  "event:security.secret_exposed@1": {
+    "status": "draft",
+    "fingerprint": "ba1498a187511dcd"
+  },
+  "event:settings.changed@1": {
+    "status": "draft",
+    "fingerprint": "f473118169cb84ff"
+  },
+  "event:stock.changed@1": {
+    "status": "draft",
+    "fingerprint": "a3415ef66896e46e"
+  },
+  "event:user.closed@1": {
+    "status": "draft",
+    "fingerprint": "5804ef2dcffb4a10"
+  },
+  "event:user.registered@1": {
+    "status": "draft",
+    "fingerprint": "2f29bfbdad482bb0"
+  },
+  "event:user.updated@1": {
+    "status": "draft",
+    "fingerprint": "6a6a1602ab68ed70"
+  },
+  "event:user.verified@1": {
+    "status": "draft",
+    "fingerprint": "d016417cf1a889b7"
+  },
+  "event:vendor.applied@1": {
+    "status": "draft",
+    "fingerprint": "6dc3ed31fdef864d"
+  },
+  "event:vendor.approved@1": {
+    "status": "draft",
+    "fingerprint": "6dc3ed31fdef864d"
+  },
+  "event:vendor.document_expired@1": {
+    "status": "draft",
+    "fingerprint": "a2f92ce50ee3a95e"
+  },
+  "event:vendor.document_expiring@1": {
+    "status": "draft",
+    "fingerprint": "69024f026c8ab597"
+  },
+  "event:vendor.paused@1": {
+    "status": "draft",
+    "fingerprint": "b8b66f8716ba2c4f"
+  },
+  "event:vendor.resumed@1": {
+    "status": "draft",
+    "fingerprint": "b8b66f8716ba2c4f"
+  },
+  "event:vendor.updated@1": {
+    "status": "draft",
+    "fingerprint": "8d31fc4a73aeaadc"
+  },
+  "event:wallet.closed@1": {
+    "status": "draft",
+    "fingerprint": "b485d4857374a488"
+  },
+  "event:wallet.topped_up@1": {
+    "status": "draft",
+    "fingerprint": "05fcb6ccb9ed93d3"
+  },
+  "rpc:admin-service.assignReviewItem@1": {
+    "status": "draft",
+    "fingerprint": "505c0831c2a2c47b"
+  },
+  "rpc:admin-service.listReviewItems@1": {
+    "status": "draft",
+    "fingerprint": "1436b90194ab6f84"
+  },
+  "rpc:admin-service.resolveReviewItem@1": {
+    "status": "draft",
+    "fingerprint": "09695d7b33fb8cf4"
+  },
+  "rpc:auth-security-service.approveStaffAction@1": {
+    "status": "draft",
+    "fingerprint": "ef0ddd96402784ab"
+  },
+  "rpc:auth-security-service.checkSecretExposure@1": {
+    "status": "draft",
+    "fingerprint": "662bb6d20901f5f3"
+  },
+  "rpc:auth-security-service.createSecureLink@1": {
+    "status": "draft",
+    "fingerprint": "aef2838d3ca00df5"
+  },
+  "rpc:auth-security-service.freeze@1": {
+    "status": "draft",
+    "fingerprint": "6d116eb20a0cabc8"
+  },
+  "rpc:auth-security-service.getCommandPolicy@1": {
+    "status": "draft",
+    "fingerprint": "0223ae975d4db42d"
+  },
+  "rpc:auth-security-service.getSpendAllowance@1": {
+    "status": "draft",
+    "fingerprint": "0e809c5b9d68810e"
+  },
+  "rpc:auth-security-service.issueActionCode@1": {
+    "status": "draft",
+    "fingerprint": "909623814a2dd263"
+  },
+  "rpc:auth-security-service.liftBlock@1": {
+    "status": "draft",
+    "fingerprint": "f4f4029b77b9dad4"
+  },
+  "rpc:auth-security-service.listBlocks@1": {
+    "status": "draft",
+    "fingerprint": "872b74bd885a11c7"
+  },
+  "rpc:auth-security-service.recordCommandSignal@1": {
+    "status": "draft",
+    "fingerprint": "f6755629118659fc"
+  },
+  "rpc:auth-security-service.redeemApproval@1": {
+    "status": "draft",
+    "fingerprint": "948c149c6d98bc5c"
+  },
+  "rpc:auth-security-service.redeemStaffApprovals@1": {
+    "status": "draft",
+    "fingerprint": "9f5c7dac8b21474e"
+  },
+  "rpc:auth-security-service.requireReverification@1": {
+    "status": "draft",
+    "fingerprint": "0eb1f991d6a6e744"
+  },
+  "rpc:auth-security-service.resolveLink@1": {
+    "status": "draft",
+    "fingerprint": "16f7fccee0fbcb2c"
+  },
+  "rpc:auth-security-service.setPin@1": {
+    "status": "draft",
+    "fingerprint": "ee078e50dde7eb6c"
+  },
+  "rpc:auth-security-service.startOtp@1": {
+    "status": "draft",
+    "fingerprint": "3fee6b1c75d502b8"
+  },
+  "rpc:auth-security-service.startPinReset@1": {
+    "status": "draft",
+    "fingerprint": "2e6b099a99fca499"
+  },
+  "rpc:auth-security-service.verifyActionCode@1": {
+    "status": "draft",
+    "fingerprint": "37ecf1b6d6b058d9"
+  },
+  "rpc:auth-security-service.verifyOtp@1": {
+    "status": "draft",
+    "fingerprint": "773cca34e1af32f8"
+  },
+  "rpc:auth-security-service.verifyPin@1": {
+    "status": "draft",
+    "fingerprint": "cf6566a1bcf28362"
+  },
+  "rpc:auth-security-service.verifyStaffSession@1": {
+    "status": "draft",
+    "fingerprint": "23f24a832e14f9b2"
+  },
+  "rpc:auth-security-service.verifyVendorSession@1": {
+    "status": "draft",
+    "fingerprint": "c66896122a3c8cd9"
+  },
+  "rpc:catalogue-quotes-service.acceptQuote@1": {
+    "status": "draft",
+    "fingerprint": "70f97fb5c2c59652"
+  },
+  "rpc:catalogue-quotes-service.bulkUpload@1": {
+    "status": "draft",
+    "fingerprint": "500623851f3f2ae0"
+  },
+  "rpc:catalogue-quotes-service.createQuoteRequest@1": {
+    "status": "draft",
+    "fingerprint": "c399ec93a63712ad"
+  },
+  "rpc:catalogue-quotes-service.getProducts@1": {
+    "status": "draft",
+    "fingerprint": "8721f674b5647393"
+  },
+  "rpc:catalogue-quotes-service.getRankingWeights@1": {
+    "status": "draft",
+    "fingerprint": "43aa72b2a831f827"
+  },
+  "rpc:catalogue-quotes-service.searchProducts@1": {
+    "status": "draft",
+    "fingerprint": "619cbeb9dd9098ed"
+  },
+  "rpc:catalogue-quotes-service.searchServices@1": {
+    "status": "draft",
+    "fingerprint": "6babce23e53e0c66"
+  },
+  "rpc:catalogue-quotes-service.submitQuote@1": {
+    "status": "draft",
+    "fingerprint": "e2340d2f20033d12"
+  },
+  "rpc:catalogue-quotes-service.upsertProduct@1": {
+    "status": "draft",
+    "fingerprint": "fccdb0d57f686fb4"
+  },
+  "rpc:catalogue-quotes-service.upsertService@1": {
+    "status": "draft",
+    "fingerprint": "f2ed55764a120355"
+  },
+  "rpc:delivery-service.book@1": {
+    "status": "draft",
+    "fingerprint": "762ab1c934dbbd24"
+  },
+  "rpc:delivery-service.cancel@1": {
+    "status": "draft",
+    "fingerprint": "420b5173cddb849d"
+  },
+  "rpc:delivery-service.get@1": {
+    "status": "draft",
+    "fingerprint": "8267f76fcf23e669"
+  },
+  "rpc:delivery-service.quote@1": {
+    "status": "draft",
+    "fingerprint": "29969272ad681125"
+  },
+  "rpc:mcp-connector-service.listClients@1": {
+    "status": "draft",
+    "fingerprint": "b90371ba658b7e94"
+  },
+  "rpc:mcp-connector-service.unlinkClient@1": {
+    "status": "draft",
+    "fingerprint": "ca965dd35c10c7f6"
+  },
+  "rpc:messaging-gateway.lookupNumber@1": {
+    "status": "draft",
+    "fingerprint": "7d0647eb6d8203a5"
+  },
+  "rpc:order-booking-service.accept@1": {
+    "status": "draft",
+    "fingerprint": "320d54737bd27067"
+  },
+  "rpc:order-booking-service.cancel@1": {
+    "status": "draft",
+    "fingerprint": "518923beeb438dfd"
+  },
+  "rpc:order-booking-service.createBookingDraft@1": {
+    "status": "draft",
+    "fingerprint": "c4f15f45938fdf66"
+  },
+  "rpc:order-booking-service.createDraft@1": {
+    "status": "draft",
+    "fingerprint": "633b0e5af4182c51"
+  },
+  "rpc:order-booking-service.decideDeliveryOverCap@1": {
+    "status": "draft",
+    "fingerprint": "e7d76b6389d61003"
+  },
+  "rpc:order-booking-service.decline@1": {
+    "status": "draft",
+    "fingerprint": "bf68e3a48d4d7a70"
+  },
+  "rpc:order-booking-service.getStatus@1": {
+    "status": "draft",
+    "fingerprint": "f5d020fe1335ac79"
+  },
+  "rpc:order-booking-service.markReady@1": {
+    "status": "draft",
+    "fingerprint": "00f1b1b96322877f"
+  },
+  "rpc:order-booking-service.proposeSubstitution@1": {
+    "status": "draft",
+    "fingerprint": "d455673e9075d432"
+  },
+  "rpc:order-booking-service.requestBookingConfirmation@1": {
+    "status": "draft",
+    "fingerprint": "070035818244759f"
+  },
+  "rpc:order-booking-service.requestConfirmation@1": {
+    "status": "draft",
+    "fingerprint": "070035818244759f"
+  },
+  "rpc:order-booking-service.submitFinalQuote@1": {
+    "status": "draft",
+    "fingerprint": "ecfeb522b0dbea37"
+  },
+  "rpc:order-booking-service.switchFulfilment@1": {
+    "status": "draft",
+    "fingerprint": "44343d19f692e9e5"
+  },
+  "rpc:order-booking-service.updateBookingStatus@1": {
+    "status": "draft",
+    "fingerprint": "eda527fc5137baac"
+  },
+  "rpc:order-booking-service.updateDraft@1": {
+    "status": "draft",
+    "fingerprint": "f108ad9748674ccb"
+  },
+  "rpc:order-booking-service.verifyPickupCode@1": {
+    "status": "draft",
+    "fingerprint": "7e9b2f91e0537cd5"
+  },
+  "rpc:reviews-disputes-service.addDisputeMessage@1": {
+    "status": "draft",
+    "fingerprint": "03e8b4bfdeb1e28b"
+  },
+  "rpc:reviews-disputes-service.createReview@1": {
+    "status": "draft",
+    "fingerprint": "967a0512abc1fbb2"
+  },
+  "rpc:reviews-disputes-service.hideReview@1": {
+    "status": "draft",
+    "fingerprint": "513be3a45aece3dd"
+  },
+  "rpc:reviews-disputes-service.openDispute@1": {
+    "status": "draft",
+    "fingerprint": "e9161800bfe82f79"
+  },
+  "rpc:reviews-disputes-service.replyToReview@1": {
+    "status": "draft",
+    "fingerprint": "1d0e4142510328a4"
+  },
+  "rpc:reviews-disputes-service.resolveDispute@1": {
+    "status": "draft",
+    "fingerprint": "3a3241ff1249992c"
+  },
+  "rpc:user-service.addAddress@1": {
+    "status": "draft",
+    "fingerprint": "9429b9c41decfc89"
+  },
+  "rpc:user-service.closeAccount@1": {
+    "status": "draft",
+    "fingerprint": "3b8ce272a28ffc62"
+  },
+  "rpc:user-service.createPending@1": {
+    "status": "draft",
+    "fingerprint": "29faac4d5e74badf"
+  },
+  "rpc:user-service.exportData@1": {
+    "status": "draft",
+    "fingerprint": "a7d402868996bb86"
+  },
+  "rpc:user-service.getByBsuid@1": {
+    "status": "draft",
+    "fingerprint": "66c99850047eb7e7"
+  },
+  "rpc:user-service.getById@1": {
+    "status": "draft",
+    "fingerprint": "daf85bfd491ce39c"
+  },
+  "rpc:user-service.getByPhone@1": {
+    "status": "draft",
+    "fingerprint": "b1d00976717e58b7"
+  },
+  "rpc:user-service.getOnboarding@1": {
+    "status": "draft",
+    "fingerprint": "355fc7b84991df4b"
+  },
+  "rpc:user-service.listAddresses@1": {
+    "status": "draft",
+    "fingerprint": "df48b36d3094fdc9"
+  },
+  "rpc:user-service.recordConsent@1": {
+    "status": "draft",
+    "fingerprint": "ef8125864d7efa0c"
+  },
+  "rpc:user-service.setDefaultAddress@1": {
+    "status": "draft",
+    "fingerprint": "f0fe3fc48f966d37"
+  },
+  "rpc:user-service.setOnboardingStep@1": {
+    "status": "draft",
+    "fingerprint": "3a1431bd47821eca"
+  },
+  "rpc:user-service.updateProfile@1": {
+    "status": "draft",
+    "fingerprint": "e8b7ff86aa737bd1"
+  },
+  "rpc:vendor-service.apply@1": {
+    "status": "draft",
+    "fingerprint": "c51e52acb7589462"
+  },
+  "rpc:vendor-service.confirmStaffPhone@1": {
+    "status": "draft",
+    "fingerprint": "2620916f04448f6d"
+  },
+  "rpc:vendor-service.getAlertRecipients@1": {
+    "status": "draft",
+    "fingerprint": "e7132f0b6f0fa321"
+  },
+  "rpc:vendor-service.getAvailability@1": {
+    "status": "draft",
+    "fingerprint": "3f4db863e71cba6e"
+  },
+  "rpc:vendor-service.getPayoutAccount@1": {
+    "status": "draft",
+    "fingerprint": "269a60ca436a9270"
+  },
+  "rpc:vendor-service.getStaffByPhone@1": {
+    "status": "draft",
+    "fingerprint": "bcb0c1a4d5b52f4a"
+  },
+  "rpc:vendor-service.getUploadUrl@1": {
+    "status": "draft",
+    "fingerprint": "f258711fd266e66f"
+  },
+  "rpc:vendor-service.getVendor@1": {
+    "status": "draft",
+    "fingerprint": "02a748e1fd2600f8"
+  },
+  "rpc:vendor-service.holdSlot@1": {
+    "status": "draft",
+    "fingerprint": "c0b1b5fd3f54c8ce"
+  },
+  "rpc:vendor-service.listCandidates@1": {
+    "status": "draft",
+    "fingerprint": "a91679fbfb0528f2"
+  },
+  "rpc:vendor-service.pauseLocation@1": {
+    "status": "draft",
+    "fingerprint": "26f75634f862c1a5"
+  },
+  "rpc:vendor-service.releaseSlot@1": {
+    "status": "draft",
+    "fingerprint": "54459ed5b3e0b1e2"
+  },
+  "rpc:vendor-service.resumeLocation@1": {
+    "status": "draft",
+    "fingerprint": "0816f40d8de4b5bc"
+  },
+  "rpc:vendor-service.reviewDocument@1": {
+    "status": "draft",
+    "fingerprint": "7eb9991f0124a502"
+  },
+  "rpc:vendor-service.setStatus@1": {
+    "status": "draft",
+    "fingerprint": "4399be313627510a"
+  },
+  "rpc:vendor-service.startStaffPhoneVerification@1": {
+    "status": "draft",
+    "fingerprint": "8629b78952ef252c"
+  },
+  "rpc:vendor-service.updateProfile@1": {
+    "status": "draft",
+    "fingerprint": "3f77dd6a47ddc012"
+  },
+  "rpc:wallet-payments-service.capture@1": {
+    "status": "draft",
+    "fingerprint": "28c3bbcbcbec53e8"
+  },
+  "rpc:wallet-payments-service.closeWallet@1": {
+    "status": "draft",
+    "fingerprint": "c4493a031b87f56f"
+  },
+  "rpc:wallet-payments-service.createConnectOnboardingLink@1": {
+    "status": "draft",
+    "fingerprint": "382a2b09fdbd51f0"
+  },
+  "rpc:wallet-payments-service.createPaymentLink@1": {
+    "status": "draft",
+    "fingerprint": "83d11930ca8f6211"
+  },
+  "rpc:wallet-payments-service.createTopUpLink@1": {
+    "status": "draft",
+    "fingerprint": "eae5db0fa01a2b0d"
+  },
+  "rpc:wallet-payments-service.getBalance@1": {
+    "status": "draft",
+    "fingerprint": "91b141d9b52673fd"
+  },
+  "rpc:wallet-payments-service.getChargebackCase@1": {
+    "status": "draft",
+    "fingerprint": "c90e74d96981d4f1"
+  },
+  "rpc:wallet-payments-service.getCheckoutUrl@1": {
+    "status": "draft",
+    "fingerprint": "19550eb33e8234f5"
+  },
+  "rpc:wallet-payments-service.getLedger@1": {
+    "status": "draft",
+    "fingerprint": "5cb6a57d1bc224ac"
+  },
+  "rpc:wallet-payments-service.getVendorStatement@1": {
+    "status": "draft",
+    "fingerprint": "cbd9a3a04d477445"
+  },
+  "rpc:wallet-payments-service.hold@1": {
+    "status": "draft",
+    "fingerprint": "432f9606eb3e2e9e"
+  },
+  "rpc:wallet-payments-service.refund@1": {
+    "status": "draft",
+    "fingerprint": "580aa252d79009fb"
+  },
+  "rpc:wallet-payments-service.release@1": {
+    "status": "draft",
+    "fingerprint": "c8289282ff9ca686"
+  },
+  "rpc:wallet-payments-service.runPayouts@1": {
+    "status": "draft",
+    "fingerprint": "786ab43eb2c66ecc"
+  },
+  "rpc:wallet-payments-service.submitChargebackEvidence@1": {
+    "status": "draft",
+    "fingerprint": "cf98077bbb233f8b"
+  },
+  "template:account.frozen": {
+    "status": "draft",
+    "fingerprint": "fd1ee30af16098be"
+  },
+  "template:account.unfrozen": {
+    "status": "draft",
+    "fingerprint": "fd1ee30af16098be"
+  },
+  "template:booking.final_quote": {
+    "status": "draft",
+    "fingerprint": "1ad6bb1f19cd4baa"
+  },
+  "template:booking.on_the_way": {
+    "status": "draft",
+    "fingerprint": "4e982f4a1e605cc0"
+  },
+  "template:cancel.confirm": {
+    "status": "draft",
+    "fingerprint": "1bdb6397e0955c2f"
+  },
+  "template:confirm.pay_link": {
+    "status": "draft",
+    "fingerprint": "4322885f1d407416"
+  },
+  "template:confirm.pin_link": {
+    "status": "draft",
+    "fingerprint": "4322885f1d407416"
+  },
+  "template:delivery.arriving": {
+    "status": "draft",
+    "fingerprint": "3a74b015d2eaf582"
+  },
+  "template:delivery.picked_up": {
+    "status": "draft",
+    "fingerprint": "7b2beafb07921b5a"
+  },
+  "template:delivery.short_delay": {
+    "status": "draft",
+    "fingerprint": "eaf40149bfe63e6c"
+  },
+  "template:emergency.safety_first": {
+    "status": "draft",
+    "fingerprint": "e9bc53fbd011e168"
+  },
+  "template:error.generic": {
+    "status": "draft",
+    "fingerprint": "294283c210a9749a"
+  },
+  "template:handoff.started": {
+    "status": "draft",
+    "fingerprint": "ace4a2ce0e1a11f7"
+  },
+  "template:muse.link_sent": {
+    "status": "draft",
+    "fingerprint": "976d2f4c5d99a33b"
+  },
+  "template:muse.linked": {
+    "status": "draft",
+    "fingerprint": "e637f2d6099b059d"
+  },
+  "template:order.accepted": {
+    "status": "draft",
+    "fingerprint": "ba87483c328fd4dc"
+  },
+  "template:order.cancelled": {
+    "status": "draft",
+    "fingerprint": "6d3aca935f96efaf"
+  },
+  "template:order.confirmed": {
+    "status": "draft",
+    "fingerprint": "51eabdda43256262"
+  },
+  "template:order.delivered": {
+    "status": "draft",
+    "fingerprint": "eaf40149bfe63e6c"
+  },
+  "template:order.ready_pickup": {
+    "status": "draft",
+    "fingerprint": "afb5180138223e22"
+  },
+  "template:pin.locked": {
+    "status": "draft",
+    "fingerprint": "e59e0a143d8eccaf"
+  },
+  "template:pin.reset_alert": {
+    "status": "draft",
+    "fingerprint": "fd1ee30af16098be"
+  },
+  "template:pin.reset_hold": {
+    "status": "draft",
+    "fingerprint": "035e9ca959f9658c"
+  },
+  "template:refund.issued": {
+    "status": "draft",
+    "fingerprint": "6438478498dd3bc9"
+  },
+  "template:secret.exposed_warning": {
+    "status": "draft",
+    "fingerprint": "535f84e48da141bd"
+  },
+  "template:secret.number_hidden": {
+    "status": "draft",
+    "fingerprint": "294283c210a9749a"
+  },
+  "template:secret.otp_in_chat": {
+    "status": "draft",
+    "fingerprint": "294283c210a9749a"
+  },
+  "template:secret.reminder": {
+    "status": "draft",
+    "fingerprint": "294283c210a9749a"
+  },
+  "template:security.not_me_link": {
+    "status": "draft",
+    "fingerprint": "fd1ee30af16098be"
+  },
+  "template:summary.booking": {
+    "status": "draft",
+    "fingerprint": "bcc4405d58a281bc"
+  },
+  "template:summary.product": {
+    "status": "draft",
+    "fingerprint": "29f2570ccdf40211"
+  },
+  "template:vendor.accepted_ready_prompt": {
+    "status": "draft",
+    "fingerprint": "4eef5b3e380697db"
+  },
+  "template:vendor.already_done": {
+    "status": "draft",
+    "fingerprint": "b427278ec19c7455"
+  },
+  "template:vendor.code_reprompt": {
+    "status": "draft",
+    "fingerprint": "97eea5bc223eebe8"
+  },
+  "template:vendor.document_expiring": {
+    "status": "draft",
+    "fingerprint": "c9b4f45291a657b6"
+  },
+  "template:vendor.help": {
+    "status": "draft",
+    "fingerprint": "c4d96a79170d9a38"
+  },
+  "template:vendor.late_reply": {
+    "status": "draft",
+    "fingerprint": "c6399a51a033dc17"
+  },
+  "template:vendor.new_booking": {
+    "status": "draft",
+    "fingerprint": "eb9ad3a5f9c7678a"
+  },
+  "template:vendor.new_order": {
+    "status": "draft",
+    "fingerprint": "751bc9df57df0f64"
+  },
+  "template:vendor.order_cancelled": {
+    "status": "draft",
+    "fingerprint": "a82d0c403a15de0d"
+  },
+  "template:vendor.order_reminder": {
+    "status": "draft",
+    "fingerprint": "fe3daef43a3afa9e"
+  },
+  "template:vendor.pause_confirm": {
+    "status": "draft",
+    "fingerprint": "cc656c7faac8e300"
+  },
+  "template:vendor.paused": {
+    "status": "draft",
+    "fingerprint": "1576c3611eecd619"
+  },
+  "template:vendor.payout_sent": {
+    "status": "draft",
+    "fingerprint": "3fcd6ea230020646"
+  },
+  "template:vendor.resumed": {
+    "status": "draft",
+    "fingerprint": "127367d22882ec1d"
+  },
+  "template:vendor.sms_locked": {
+    "status": "draft",
+    "fingerprint": "f2c08f1a18cda86f"
+  },
+  "template:vendor.step_up": {
+    "status": "draft",
+    "fingerprint": "f2c08f1a18cda86f"
+  },
+  "template:vendor.which_do_you_mean": {
+    "status": "draft",
+    "fingerprint": "c69dddf8d02bc901"
+  },
+  "template:vendor.wrong_code": {
+    "status": "draft",
+    "fingerprint": "0b9fbb8b5c0d6fc4"
+  },
+  "template:wallet.low_balance": {
+    "status": "draft",
+    "fingerprint": "75e03d5cea419a80"
+  },
+  "tool:cancel": {
+    "status": "draft",
+    "fingerprint": "af0c0a51fcb9e38b"
+  },
+  "tool:confirm_booking": {
+    "status": "draft",
+    "fingerprint": "43d59ade9b9d64a9"
+  },
+  "tool:confirm_order": {
+    "status": "draft",
+    "fingerprint": "43d59ade9b9d64a9"
+  },
+  "tool:create_booking_draft": {
+    "status": "draft",
+    "fingerprint": "ccefa724aa70012e"
+  },
+  "tool:create_order_draft": {
+    "status": "draft",
+    "fingerprint": "d4b720da11866891"
+  },
+  "tool:create_topup_link": {
+    "status": "draft",
+    "fingerprint": "830fde8288fee4e0"
+  },
+  "tool:get_balance": {
+    "status": "draft",
+    "fingerprint": "ed041e203bb5cb28"
+  },
+  "tool:get_delivery_quote": {
+    "status": "draft",
+    "fingerprint": "e4db03b5e22b12ec"
+  },
+  "tool:get_profile": {
+    "status": "draft",
+    "fingerprint": "3da0348ba64b196f"
+  },
+  "tool:handoff_to_human": {
+    "status": "draft",
+    "fingerprint": "0e81cf12be422083"
+  },
+  "tool:leave_review": {
+    "status": "draft",
+    "fingerprint": "96c0fab0b2cce964"
+  },
+  "tool:open_dispute": {
+    "status": "draft",
+    "fingerprint": "f3e53229faa0f991"
+  },
+  "tool:request_quote": {
+    "status": "draft",
+    "fingerprint": "725dcd079b188133"
+  },
+  "tool:save_onboarding_field": {
+    "status": "draft",
+    "fingerprint": "5db982db13c3f380"
+  },
+  "tool:search_products": {
+    "status": "draft",
+    "fingerprint": "0dd30af2edad6852"
+  },
+  "tool:search_services": {
+    "status": "draft",
+    "fingerprint": "89fe2900e208ea47"
+  },
+  "tool:send_setup_link": {
+    "status": "draft",
+    "fingerprint": "580b01a14f290f12"
+  },
+  "tool:set_language": {
+    "status": "draft",
+    "fingerprint": "e75f4ffce2efadd5"
+  },
+  "tool:switch_fulfilment": {
+    "status": "draft",
+    "fingerprint": "4451cf854243741a"
+  },
+  "tool:track": {
+    "status": "draft",
+    "fingerprint": "2db7cdedc99ac32c"
+  },
+  "tool:update_address": {
+    "status": "draft",
+    "fingerprint": "89e78ac9d88fbad2"
+  },
+  "tool:update_order_draft": {
+    "status": "draft",
+    "fingerprint": "eb729a46a8993ec8"
+  }
+}

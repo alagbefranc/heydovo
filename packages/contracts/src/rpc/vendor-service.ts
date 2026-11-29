@@ -1,0 +1,418 @@
+import { z } from "zod";
+
+import { Fulfilment, VendorActor, VendorKind, VendorStaffRole } from "../common/domain";
+import {
+  AuthUserId,
+  Address,
+  Bps,
+  E164,
+  HttpsUrl,
+  IdempotencyKey,
+  IsoDate,
+  IsoUtc,
+  OtpCode,
+  Point,
+  text,
+  Uuid,
+} from "../common/primitives";
+import { defineMethods, viaVendorSession } from "./define";
+
+/**
+ * vendor-service: vendor businesses, locations, hours, documents, staff, calendars and the
+ * candidate lookup (services/vendor-service/CLAUDE.md; docs/ALGORITHMS.md §1, §17). It never
+ * exposes customer data, other vendors' data, or a document file without a short-lived URL.
+ */
+
+export const VendorStatus = z
+  .enum(["applied", "under_review", "approved", "paused", "rejected", "closed"])
+  .meta({ id: "VendorStatus" });
+
+export const VendorDocumentKind = z
+  .enum([
+    "id",
+    "business_reg",
+    "licence_electrical",
+    "licence_gas",
+    "licence_plumbing",
+    "insurance_liability",
+    "other",
+  ])
+  .meta({ id: "VendorDocumentKind" });
+
+export const VendorDocumentStatus = z
+  .enum(["pending", "approved", "rejected", "expired"])
+  .meta({ id: "VendorDocumentStatus" });
+
+/** A product or service category, for example "groceries_african" or "plumbing". */
+export const CategorySlug = z
+  .string()
+  .regex(/^[a-z][a-z0-9_]{1,39}$/)
+  .meta({ id: "CategorySlug" });
+
+/** Who gets which vendor message (docs/ALGORITHMS.md §17, "Who gets which message"). */
+export const VendorAlertKind = z
+  .enum(["new_order", "security", "payout", "document"])
+  .meta({ id: "VendorAlertKind" });
+
+/** Fields a `vendor.updated` event can name. */
+export const VendorField = z
+  .enum(["profile", "location", "hours", "closures", "service_area", "documents", "staff"])
+  .meta({ id: "VendorField" });
+
+/** Local wall-clock time in the location's timezone, "HH:MM". */
+const LocalTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
+
+const OpeningHours = z.strictObject({
+  /** 0 = Sunday … 6 = Saturday. */
+  weekday: z.int().min(0).max(6),
+  opens: LocalTime,
+  closes: LocalTime,
+});
+
+const Closure = z.strictObject({ startsAt: IsoUtc, endsAt: IsoUtc, reason: text(200).optional() });
+
+/** A service area: up to 20 polygons, each a closed ring of points (no holes). */
+const ServiceArea = z.array(z.array(Point).min(4).max(500)).min(1).max(20);
+
+/** IANA timezone name, for example "America/Toronto". */
+const Timezone = z
+  .string()
+  .regex(/^[A-Za-z_]+(\/[A-Za-z0-9_+-]+){0,2}$/)
+  .max(64);
+
+const VendorLocation = z.object({
+  locationId: Uuid,
+  address: Address,
+  point: Point,
+  timezone: Timezone,
+  pickupEnabled: z.boolean(),
+  deliveryEnabled: z.boolean(),
+  selfDeliveryEnabled: z.boolean(),
+  deliveryRadiusM: z.int().min(0).max(100_000),
+  pickupHoldMinutes: z.int().min(0).max(10_080),
+  paused: z.boolean(),
+  hours: z.array(OpeningHours).max(28),
+  closures: z.array(Closure).max(50),
+  serviceArea: ServiceArea.optional(),
+});
+
+const DocumentSummary = z.object({
+  documentId: Uuid,
+  kind: VendorDocumentKind,
+  status: VendorDocumentStatus,
+  expiresAt: IsoDate.optional(),
+});
+
+export const VendorProfile = z
+  .object({
+    vendorId: Uuid,
+    kind: VendorKind,
+    legalName: text(160),
+    displayName: text(80),
+    status: VendorStatus,
+    categories: z.array(CategorySlug).max(20),
+    businessNumber: text(30).optional(),
+    gstHstNumber: text(30).optional(),
+    commissionBpsOverride: Bps.optional(),
+    ratingAvg: z.number().min(1).max(5).optional(),
+    ratingCount: z.int().min(0),
+    acceptRate: z.number().min(0).max(1).optional(),
+    onTimeRate: z.number().min(0).max(1).optional(),
+    locations: z.array(VendorLocation).max(50),
+    documents: z.array(DocumentSummary).max(50),
+    createdAt: IsoUtc,
+  })
+  .meta({ id: "VendorProfile" });
+
+/** The location fields a vendor may change. Legal and tax fields change only through review. */
+const LocationPatch = z.strictObject({
+  locationId: Uuid,
+  pickupEnabled: z.boolean().optional(),
+  deliveryEnabled: z.boolean().optional(),
+  selfDeliveryEnabled: z.boolean().optional(),
+  deliveryRadiusM: z.int().min(0).max(100_000).optional(),
+  pickupHoldMinutes: z.int().min(0).max(10_080).optional(),
+  hours: z.array(OpeningHours).max(28).optional(),
+  closures: z.array(Closure).max(50).optional(),
+  serviceArea: ServiceArea.optional(),
+});
+
+const TimeRange = z
+  .strictObject({ from: IsoUtc, to: IsoUtc })
+  .refine((range) => range.from < range.to, { message: "from must be before to", path: ["to"] });
+
+const StaffMatch = z.object({
+  staffId: Uuid,
+  vendorId: Uuid,
+  role: VendorStaffRole,
+  locationIds: z.array(Uuid).max(50),
+  phoneVerifiedAt: IsoUtc,
+});
+
+const pauseInput = z.strictObject({
+  vendorId: Uuid,
+  locationId: Uuid,
+  actor: VendorActor,
+  idempotencyKey: IdempotencyKey,
+});
+
+export const vendorServiceMethods = defineMethods("vendor-service", {
+  apply: {
+    kind: "write",
+    callers: [],
+    // The applicant has signed up (Supabase Auth with 2FA) but has no vendor yet; api-gateway
+    // supplies the auth user id from the session, and the applicant becomes the owner.
+    web: viaVendorSession(["owner"], { supplied: ["authUserId"] }),
+    input: z.strictObject({
+      authUserId: AuthUserId,
+      kind: VendorKind,
+      legalName: text(160),
+      displayName: text(80),
+      businessNumber: text(30).optional(),
+      gstHstNumber: text(30).optional(),
+      categories: z.array(CategorySlug).min(1).max(20),
+      location: z.strictObject({ address: Address, timezone: Timezone }),
+      idempotencyKey: IdempotencyKey,
+    }),
+    output: z.object({ vendorId: Uuid, ownerStaffId: Uuid, status: z.literal("applied") }),
+    errors: ["CONFLICT", "VALIDATION_FAILED"],
+    shape: "designed",
+    note: "Open question: a new applicant has no vendor role yet, so a `vendor_session` proof with role owner does not exist before this call. Confirm how api-gateway authenticates sign-up (a vendor session without a vendor, or a separate proof kind).",
+  },
+
+  getVendor: {
+    kind: "read",
+    callers: ["catalogue-quotes-service", "order-booking-service", "admin-service"],
+    web: viaVendorSession(["owner", "manager", "staff"], { supplied: ["vendorId"] }),
+    input: z.strictObject({ vendorId: Uuid }),
+    output: VendorProfile,
+    errors: ["NOT_FOUND"],
+    shape: "designed",
+  },
+
+  updateProfile: {
+    kind: "write",
+    callers: [],
+    web: viaVendorSession(["owner", "manager"], { supplied: ["vendorId", "actor"] }),
+    input: z.strictObject({
+      vendorId: Uuid,
+      actor: VendorActor,
+      displayName: text(80).optional(),
+      location: LocationPatch.optional(),
+      idempotencyKey: IdempotencyKey,
+    }),
+    output: VendorProfile,
+    errors: ["NOT_FOUND", "FORBIDDEN", "VALIDATION_FAILED"],
+    shape: "designed",
+    note: "Legal name, business and tax numbers are set in apply and change only through staff review. Portal only: staff corrections would need a staff actor, which VendorActor cannot carry [CONFIRM if admin-service needs it].",
+  },
+
+  getUploadUrl: {
+    kind: "write",
+    callers: [],
+    web: viaVendorSession(["owner", "manager"], { supplied: ["vendorId"] }),
+    input: z.strictObject({
+      vendorId: Uuid,
+      kind: VendorDocumentKind,
+      contentType: z.enum(["application/pdf", "image/jpeg", "image/png", "image/webp"]),
+      sizeBytes: z.int().min(1).max(10_000_000),
+      /** The expiry date printed on the document, when it has one. */
+      expiresAt: IsoDate.optional(),
+      idempotencyKey: IdempotencyKey,
+    }),
+    /** Creates the `pending` document row and a presigned R2 PUT URL for it. */
+    output: z.object({ documentId: Uuid, uploadUrl: HttpsUrl, expiresAt: IsoUtc }),
+    errors: ["DOCUMENT_INVALID", "NOT_FOUND"],
+    shape: "designed",
+    note: "Documents only. [CONFIRM] max size (10 MB designed) and how product images are uploaded: catalogue `image_keys` have no upload method in the contracts.",
+  },
+
+  reviewDocument: {
+    kind: "write",
+    callers: ["admin-service"],
+    input: z
+      .strictObject({
+        documentId: Uuid,
+        decision: z.enum(["approved", "rejected"]),
+        reason: text(300).optional(),
+        reviewedBy: Uuid,
+        idempotencyKey: IdempotencyKey,
+      })
+      .refine((input) => input.decision === "approved" || input.reason !== undefined, {
+        message: "A rejection needs a reason",
+        path: ["reason"],
+      }),
+    output: z.object({ documentId: Uuid, status: VendorDocumentStatus }),
+    errors: ["NOT_FOUND", "INVALID_TRANSITION"],
+    shape: "designed",
+  },
+
+  setStatus: {
+    kind: "write",
+    callers: ["admin-service"],
+    input: z.strictObject({
+      vendorId: Uuid,
+      status: z.enum(["under_review", "approved", "paused", "rejected", "closed"]),
+      reason: text(300),
+      decidedBy: Uuid,
+      idempotencyKey: IdempotencyKey,
+    }),
+    output: z.object({ vendorId: Uuid, status: VendorStatus }),
+    errors: ["NOT_FOUND", "INVALID_TRANSITION", "DOCUMENT_INVALID"],
+    shape: "designed",
+    note: "Staff decision for the whole vendor. Approving without valid required documents (trades: licence + liability insurance) is DOCUMENT_INVALID.",
+  },
+
+  listCandidates: {
+    kind: "read",
+    callers: ["catalogue-quotes-service"],
+    input: z.strictObject({
+      point: Point,
+      kind: VendorKind,
+      category: CategorySlug.optional(),
+      fulfilment: Fulfilment.optional(),
+      at: IsoUtc,
+    }),
+    /** Nearest first, by straight-line distance (§1, step 1). */
+    output: z.object({
+      items: z
+        .array(z.object({ vendorId: Uuid, locationId: Uuid, distanceM: z.int().min(0) }))
+        .max(100),
+    }),
+    errors: ["VALIDATION_FAILED"],
+    shape: "mixed",
+    note: "Input documented; output designed from 'vendor/location ids + straight-line distance'. Trades leave `fulfilment` out (on-site).",
+  },
+
+  getAvailability: {
+    kind: "read",
+    callers: ["catalogue-quotes-service", "order-booking-service"],
+    input: z.strictObject({ vendorId: Uuid, range: TimeRange }),
+    /** Free slots only. */
+    output: z.object({
+      vendorId: Uuid,
+      slots: z.array(z.object({ startsAt: IsoUtc, endsAt: IsoUtc })).max(200),
+    }),
+    errors: ["NOT_FOUND", "VALIDATION_FAILED"],
+    shape: "mixed",
+  },
+
+  holdSlot: {
+    kind: "write",
+    callers: ["order-booking-service"],
+    input: z.strictObject({
+      vendorId: Uuid,
+      startsAt: IsoUtc,
+      endsAt: IsoUtc,
+      bookingId: Uuid,
+      idempotencyKey: IdempotencyKey,
+    }),
+    output: z.object({ slotId: Uuid, holdExpiresAt: IsoUtc }),
+    errors: ["SLOT_TAKEN", "NOT_FOUND", "VENDOR_CLOSED"],
+    shape: "designed",
+    note: "The slot becomes booked on `booking.confirmed`. [CONFIRM] hold length (designed: until the confirmation window ends).",
+  },
+
+  releaseSlot: {
+    kind: "write",
+    callers: ["order-booking-service"],
+    input: z.strictObject({ slotId: Uuid, idempotencyKey: IdempotencyKey }),
+    output: z.object({ slotId: Uuid, released: z.literal(true) }),
+    errors: ["NOT_FOUND"],
+    shape: "designed",
+  },
+
+  getStaffByPhone: {
+    kind: "read",
+    callers: ["agent-orchestrator"],
+    input: z.strictObject({ phoneE164: E164 }),
+    /** Verified numbers only. Empty when the number belongs to no staff member. */
+    output: z.object({ items: z.array(StaffMatch).max(10) }),
+    errors: ["VALIDATION_FAILED"],
+    shape: "mixed",
+    note: "Returns a list: [CONFIRM] whether one person may work for two vendors (§17). Today one verified number belongs to one staff member at one vendor, so the list has at most one item.",
+  },
+
+  getPayoutAccount: {
+    kind: "read",
+    callers: ["wallet-payments-service"],
+    input: z.strictObject({ vendorId: Uuid }),
+    output: z.object({
+      vendorId: Uuid,
+      connectAccountId: z.string().regex(/^acct_[A-Za-z0-9]{1,64}$/),
+    }),
+    errors: ["NOT_FOUND", "PAYOUT_ACCOUNT_MISSING"],
+    shape: "designed",
+  },
+
+  startStaffPhoneVerification: {
+    kind: "write",
+    callers: [],
+    // Any staff member adds their own mobile, signed in with 2FA; auth-security texts the OTP
+    // (startOtp, purpose vendor_staff_phone).
+    web: viaVendorSession(["owner", "manager", "staff"], {
+      supplied: ["vendorId", "staffId"],
+      rateLimit: "strict",
+    }),
+    input: z.strictObject({
+      vendorId: Uuid,
+      staffId: Uuid,
+      phoneE164: E164,
+      idempotencyKey: IdempotencyKey,
+    }),
+    output: z.object({ expiresAt: IsoUtc }),
+    errors: ["PHONE_IN_USE", "OTP_SEND_LIMIT", "NOT_FOUND"],
+    shape: "designed",
+  },
+
+  confirmStaffPhone: {
+    kind: "write",
+    idempotency: "token",
+    callers: [],
+    web: viaVendorSession(["owner", "manager", "staff"], {
+      supplied: ["vendorId", "staffId"],
+      rateLimit: "strict",
+    }),
+    input: z.strictObject({ vendorId: Uuid, staffId: Uuid, phoneE164: E164, code: OtpCode }),
+    output: z.object({ staffId: Uuid, phoneE164: E164, verifiedAt: IsoUtc }),
+    errors: ["OTP_INCORRECT", "OTP_EXPIRED", "PHONE_IN_USE", "NOT_FOUND"],
+    sensitive: ["code"],
+    shape: "designed",
+    note: "The single-use OTP makes a repeat safe. Verifying lifts a staff-phone freeze (§18) only through auth-security.",
+  },
+
+  getAlertRecipients: {
+    kind: "read",
+    callers: ["notification-service"],
+    input: z.strictObject({ locationId: Uuid, kind: VendorAlertKind }),
+    /** Verified phones only. Default list: the owner and that location's managers; staff opt in. */
+    output: z.object({
+      items: z.array(z.object({ staffId: Uuid, role: VendorStaffRole, phoneE164: E164 })).max(50),
+    }),
+    errors: ["NOT_FOUND"],
+    shape: "mixed",
+    note: "`kind` values designed from §17 'Who gets which message'. Email recipients for staff are not in vendor-service's data [CONFIRM where notification-service gets them].",
+  },
+
+  pauseLocation: {
+    kind: "write",
+    callers: ["agent-orchestrator"],
+    web: viaVendorSession(["owner", "manager"], { supplied: ["vendorId", "actor"] }),
+    input: pauseInput,
+    output: z.object({ locationId: Uuid, paused: z.literal(true), at: IsoUtc }),
+    errors: ["FORBIDDEN", "NOT_FOUND"],
+    shape: "mixed",
+    note: "Owner and manager only (§17), checked here from actor.staffId whatever the door. By SMS the agent has already checked the PAUSE reply code. Pausing an already paused location returns the same answer.",
+  },
+
+  resumeLocation: {
+    kind: "write",
+    callers: ["agent-orchestrator"],
+    web: viaVendorSession(["owner", "manager"], { supplied: ["vendorId", "actor"] }),
+    input: pauseInput,
+    output: z.object({ locationId: Uuid, paused: z.literal(false), at: IsoUtc }),
+    errors: ["FORBIDDEN", "NOT_FOUND", "VENDOR_NOT_APPROVED"],
+    shape: "mixed",
+    note: "Owner and manager only (§17). A vendor paused by staff (setStatus) cannot resume itself: VENDOR_NOT_APPROVED.",
+  },
+});

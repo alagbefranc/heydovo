@@ -1,0 +1,127 @@
+import { describe, expect, it } from "vitest";
+
+import { AGENT_TOOLS, ALL_EVENTS, ALL_METHODS, RPC, TEMPLATE_TODO, TEMPLATES } from "../src";
+
+/**
+ * The lists below are copied from docs/CONTRACTS.md and docs/CONVERSATION.md. The registry must
+ * hold exactly these: nothing the docs name is missing, and nothing was added on the side.
+ * Adding a contract means changing the doc and this list in the same commit.
+ */
+const EVENTS = `
+message.received message.send message.delivered message.failed messaging.opted_out messaging.opted_in
+security.secret_exposed handoff.requested handoff.ended
+user.registered user.updated user.verified user.closed consent.changed
+auth.phone_verified pin.set pin.reset pin.verified pin.failed pin.locked auth.reverify_required
+vendor.applied vendor.approved vendor.paused vendor.resumed vendor.updated vendor.document_expiring vendor.document_expired
+stock.changed quote.requested quote.sent quote.accepted quote.expired
+order.draft_created order.awaiting_payment order.confirmed order.accepted order.declined
+order.substitution_proposed order.item_refunded order.ready order.collected order.delivered order.completed order.cancelled
+booking.confirmed booking.on_the_way booking.started booking.final_quote_sent booking.completed booking.cancelled booking.no_show
+payment.succeeded payment.failed wallet.topped_up hold.created hold.captured hold.released refund.issued
+payout.sent payout.failed chargeback.opened
+delivery.quoted delivery.created delivery.assigned delivery.picked_up delivery.delivered delivery.cancelled delivery.failed
+review.created review.hidden dispute.opened dispute.updated dispute.resolved settings.changed flag.changed
+security.block_set security.block_lifted privacy.erasure_completed wallet.closed chargeback.closed
+client.linked client.unlinked delivery.over_cap
+`;
+
+const METHODS: Record<string, string> = {
+  "user-service":
+    "getByPhone getByBsuid getById createPending updateProfile addAddress listAddresses setDefaultAddress recordConsent getOnboarding setOnboardingStep exportData closeAccount",
+  "auth-security-service":
+    "createSecureLink resolveLink startOtp verifyOtp setPin verifyPin startPinReset getSpendAllowance redeemApproval issueActionCode verifyActionCode verifyStaffSession verifyVendorSession requireReverification checkSecretExposure getCommandPolicy recordCommandSignal approveStaffAction redeemStaffApprovals listBlocks liftBlock freeze",
+  "vendor-service":
+    "apply getVendor updateProfile getUploadUrl reviewDocument setStatus listCandidates getAvailability holdSlot releaseSlot getStaffByPhone getPayoutAccount startStaffPhoneVerification confirmStaffPhone getAlertRecipients pauseLocation resumeLocation",
+  "catalogue-quotes-service":
+    "searchProducts searchServices getProducts upsertProduct bulkUpload upsertService createQuoteRequest submitQuote acceptQuote getRankingWeights",
+  "order-booking-service":
+    "createDraft updateDraft requestConfirmation createBookingDraft requestBookingConfirmation getStatus cancel switchFulfilment accept decline proposeSubstitution markReady verifyPickupCode updateBookingStatus submitFinalQuote decideDeliveryOverCap",
+  "wallet-payments-service":
+    "getBalance createTopUpLink hold capture release createPaymentLink refund getLedger runPayouts createConnectOnboardingLink closeWallet getVendorStatement getCheckoutUrl getChargebackCase submitChargebackEvidence",
+  "messaging-gateway": "lookupNumber",
+  "delivery-service": "quote book cancel get",
+  "reviews-disputes-service":
+    "createReview replyToReview hideReview openDispute addDisputeMessage resolveDispute",
+  "admin-service": "listReviewItems assignReviewItem resolveReviewItem",
+  "mcp-connector-service": "listClients unlinkClient",
+};
+
+const TOOLS =
+  "get_profile save_onboarding_field send_setup_link search_products search_services get_delivery_quote create_order_draft update_order_draft create_booking_draft request_quote confirm_order confirm_booking get_balance create_topup_link track cancel switch_fulfilment open_dispute leave_review update_address set_language handoff_to_human";
+
+const TEMPLATE_KEYS = `
+summary.product summary.booking confirm.pin_link confirm.pay_link order.confirmed order.accepted order.ready_pickup
+delivery.picked_up delivery.arriving order.delivered booking.on_the_way booking.final_quote order.cancelled refund.issued
+wallet.low_balance pin.locked pin.reset_alert pin.reset_hold cancel.confirm
+secret.exposed_warning secret.otp_in_chat secret.reminder secret.number_hidden
+emergency.safety_first handoff.started error.generic
+account.frozen account.unfrozen security.not_me_link muse.linked muse.link_sent delivery.short_delay
+vendor.new_order vendor.new_booking vendor.order_reminder vendor.accepted_ready_prompt vendor.code_reprompt vendor.already_done
+vendor.late_reply vendor.order_cancelled vendor.pause_confirm vendor.paused vendor.resumed vendor.step_up vendor.sms_locked
+vendor.wrong_code vendor.help vendor.which_do_you_mean vendor.payout_sent vendor.document_expiring
+`;
+
+const words = (list: string): string[] => list.split(/\s+/).filter((word) => word !== "");
+const sorted = (list: readonly string[]): string[] => [...list].sort();
+
+describe("the registry holds exactly what the docs list", () => {
+  it("84 events", () => {
+    expect(words(EVENTS)).toHaveLength(84);
+    expect(sorted(ALL_EVENTS.map((def) => def.type))).toEqual(sorted(words(EVENTS)));
+  });
+
+  it("109 RPC methods across 11 services", () => {
+    expect(Object.values(METHODS).flatMap(words)).toHaveLength(109);
+    expect(ALL_METHODS).toHaveLength(109);
+    expect(sorted(Object.keys(RPC))).toEqual(sorted(Object.keys(METHODS)));
+    for (const [service, names] of Object.entries(METHODS)) {
+      const registered = ALL_METHODS.filter((def) => def.service === service).map(
+        (def) => def.name,
+      );
+      expect(sorted(registered), service).toEqual(sorted(words(names)));
+    }
+  });
+
+  it("22 agent tools", () => {
+    expect(sorted(Object.keys(AGENT_TOOLS))).toEqual(sorted(words(TOOLS)));
+    expect(words(TOOLS)).toHaveLength(22);
+  });
+
+  it("50 message templates, 18 of them for vendors", () => {
+    expect(words(TEMPLATE_KEYS)).toHaveLength(50);
+    expect(sorted(Object.keys(TEMPLATES))).toEqual(sorted(words(TEMPLATE_KEYS)));
+    expect(Object.keys(TEMPLATES).filter((key) => key.startsWith("vendor."))).toHaveLength(18);
+  });
+
+  it("only four secret.* templates exist (docs/CONTRACTS.md)", () => {
+    expect(sorted(Object.keys(TEMPLATES).filter((key) => key.startsWith("secret.")))).toEqual([
+      "secret.exposed_warning",
+      "secret.number_hidden",
+      "secret.otp_in_chat",
+      "secret.reminder",
+    ]);
+  });
+
+  it("the templates still to write are named, and none of them exists yet", () => {
+    const keys = TEMPLATE_TODO.map((todo) => todo.key);
+    for (const key of [
+      "otp.code",
+      "booking.started",
+      "booking.completed",
+      "order.substitution_offer",
+      "order.declined",
+    ]) {
+      expect(keys, key).toContain(key);
+    }
+    for (const todo of TEMPLATE_TODO) {
+      expect(TEMPLATES, todo.key).not.toHaveProperty(todo.key);
+      expect(todo.step).toBeGreaterThanOrEqual(2);
+      expect(todo.step).toBeLessThanOrEqual(23);
+    }
+  });
+
+  it("every contract is still a draft: nothing is published before its service is built", () => {
+    for (const def of ALL_METHODS) expect(def.status, def.id).toBe("draft");
+    for (const def of ALL_EVENTS) expect(def.status, def.type).toBe("draft");
+  });
+});

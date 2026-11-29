@@ -1,22 +1,33 @@
 # packages/contracts
 
 ## Purpose
-Single source of truth for every shape that crosses a boundary: RPC inputs/outputs, events, agent tool schemas, message templates, shared types.
+Single source of truth for every shape that crosses a boundary: RPC inputs/outputs, events, agent tool schemas, message templates, platform settings, shared types. docs/CONTRACTS.md is the human-readable map; `REVIEW.md` in this folder is the full generated reference.
 
 ## Layout
-- `src/common/` Money, Ids, E164, Address, Point, Locale, Pagination, Error
-- `src/events/` one file per event (zod schema + type + version), plus the envelope
-- `src/rpc/<service>/` input/output schemas per method
-- `src/agent-tools/` OpenAI tool JSON schemas generated from zod (strict mode)
-- `src/templates/` message/email templates EN + FR with typed variables
-- `src/index.ts` exports
+- `src/common/` primitives (Money, Uuid, E164, Address, Point, Locale, codes, tokens), shared enums and value shapes, error codes, the list of services
+- `src/events/` the envelope, `defineEvents`, and one file per producing service
+- `src/rpc/` `defineMethods` and one file per service: input and output schema per method
+- `src/agent-tools/` `defineTools`, the 22 tools, and `toOpenAiFunction` (strict JSON Schema)
+- `src/templates/` `defineTemplates`, customer and vendor templates in EN + FR, and `todo.ts` (keys still to write)
+- `src/settings/` platform settings with defaults and safe ranges
+- `test/fixtures/` valid and invalid examples of everything (also exported as `@heydovo/contracts/fixtures` for fakes in `packages/sdk`)
+- `REVIEW.md` and `contract.lock.json` generated; never edited by hand
 
 ## Rules
-- zod for runtime validation; export inferred TS types.
-- Every RPC method is marked `internal` (the default) or `web-facing`. api-gateway routes only web-facing methods.
-- Versioning: add a new version alongside the old; never break a published version; deprecate with a date.
-- No runtime dependencies besides zod. 100% of schemas have tests (valid + invalid fixtures).
-- Changing anything here requires listing the affected producers and consumers in the PR.
+- zod for runtime validation; export inferred TS types. No runtime dependency besides zod.
+- Every contract is `status: "draft"` (v1 draft) until its owning service is built and the owner has reviewed its table in `REVIEW.md`. Then it becomes `"stable"`: a stable contract never changes; add a new version alongside it and deprecate the old one with a date. The lock test enforces this.
+- RPC: one input object (`z.strictObject`, unknown fields rejected) and one output object per method. `correlationId` travels beside the input (`RpcMeta`), never inside it. Every write carries `idempotencyKey`, unless a single-use token, code or approval already makes a repeat safe (`idempotency: "token"`).
+- Every RPC method is `internal` (the default) or `web-facing`. A web-facing method names its proof (link purpose, vendor session, staff session), its rate-limit class, and the fields a browser can never send (`supplied`): identity always comes from the verified proof. api-gateway routes only web-facing methods and validates bodies with `webInput`.
+- Events: `data` is `z.object` (unknown fields dropped, so an added field never breaks an old consumer). `producers` is the allow-list for Queue producer bindings.
+- Secrets: a field that carries a PIN, code, token, approval id or pickup code is listed in `sensitive` (or `sensitiveOutput`). No event carries a PIN, an OTP, a link token or raw inbound text. test/security.test.ts enforces this for every contract.
+- Agent tools: every field required (`.nullable()`, never `.optional()`); never a user id, phone, actor, approval id or idempotency key; no tool sets a price.
+- Templates: typed variables, the same text in English and French, money formatted from cents. Every vendor template has a rich form (buttons) and a complete plain-text form that states the typed reply. French copy is not yet reviewed by a native speaker (`FRENCH_COPY`).
+- 100% of schemas have valid and invalid fixtures: the fixture types make a missing one a compile error.
+- test/docs-coverage.test.ts lists every event, method, tool and template the docs name. Adding or removing a contract means changing docs/CONTRACTS.md and that list in the same commit, and listing the affected producers and consumers in the PR.
+
+## Commands
+- `pnpm --filter @heydovo/contracts test` runs everything.
+- `pnpm --filter @heydovo/contracts review` regenerates `REVIEW.md` and `contract.lock.json` after a deliberate change. Commit both. In CI a difference fails the build.
 
 ## Added scope (designed 2026-11-27)
 - Everything under "Added contracts" in docs/CONTRACTS.md: the new RPC methods, events and templates, each method marked `internal` or `web-facing`.

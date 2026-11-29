@@ -1,0 +1,84 @@
+import { describe, expect, it } from "vitest";
+
+import { Settings, SETTINGS_DEFAULTS, SETTINGS_UNCONFIRMED } from "../src";
+
+describe("settings", () => {
+  it("have the defaults the docs give", () => {
+    expect(SETTINGS_DEFAULTS).toEqual({
+      serviceFeeCents: 250,
+      commissionBps: { goods: 500, trades: 800 },
+      acceptTimeoutMin: 10,
+      pickupHoldMinutes: 120,
+      pickupMaxKm: 25,
+      summaryTtlMin: 30,
+      linkTtl: {
+        pinApproveMin: 10,
+        setupMin: 30,
+        pinResetMin: 30,
+        topupMin: 30,
+        museLinkMin: 30,
+        clientsMin: 30,
+        notMeHours: 72,
+        trackDays: 7,
+      },
+      pinMaxAttempts: 5,
+      otp: { ttlMin: 5, maxAttempts: 5, maxSends: 3, sendWindowMin: 15 },
+      reverifyInactiveDays: 90,
+      postResetHoldHours: 24,
+      postResetCapCents: 5000,
+      simChangeHoldHours: 72,
+      deliveryEtaToleranceMin: 15,
+      deliveryFeeAdjustmentBps: 0,
+      deliveryAbsorbCapCents: 500,
+      overCapDecisionMinutes: 10,
+      payoutDisputeBufferDays: 7,
+      refundTwoPersonThresholdCents: 0,
+      wallet: {
+        maxBalanceCents: 100_000,
+        maxTopUpPerDayCents: 50_000,
+        firstWeekOrderCapPerDayCents: 30_000,
+      },
+    });
+  });
+
+  it("keep a value that was set and default the rest", () => {
+    const settings = Settings.parse({
+      serviceFeeCents: 300,
+      commissionBps: { trades: 900 },
+      otp: { maxSends: 2 },
+    });
+    expect(settings.serviceFeeCents).toBe(300);
+    expect(settings.commissionBps).toEqual({ goods: 500, trades: 900 });
+    expect(settings.otp).toEqual({ ttlMin: 5, maxAttempts: 5, maxSends: 2, sendWindowMin: 15 });
+  });
+
+  it.each([
+    ["a service fee above $20", { serviceFeeCents: 2_001 }],
+    ["a negative service fee", { serviceFeeCents: -1 }],
+    ["a fractional fee", { serviceFeeCents: 2.5 }],
+    ["commission above 30%", { commissionBps: { goods: 3_001 } }],
+    ["a zero-minute accept window", { acceptTimeoutMin: 0 }],
+    ["a summary that never expires", { summaryTtlMin: 61 }],
+    ["a PIN link that lives an hour", { linkTtl: { pinApproveMin: 60 } }],
+    ["a tracking link that lives a year", { linkTtl: { trackDays: 365 } }],
+    ["unlimited PIN attempts", { pinMaxAttempts: 11 }],
+    ["two PIN attempts", { pinMaxAttempts: 2 }],
+    ["an OTP that lives an hour", { otp: { ttlMin: 60 } }],
+    ["an absorb cap above $50", { deliveryAbsorbCapCents: 5_001 }],
+    ["a SIM-change block under a day", { simChangeHoldHours: 23 }],
+    ["a wallet above $10,000", { wallet: { maxBalanceCents: 1_000_001 } }],
+    ["a setting that does not exist", { freeDelivery: true }],
+    ["a nested setting that does not exist", { otp: { digits: 4 } }],
+  ])("reject %s", (_what, value) => {
+    expect(Settings.safeParse(value).success).toBe(false);
+  });
+
+  it("list the defaults that still need a decision, and each one exists", () => {
+    for (const path of SETTINGS_UNCONFIRMED) {
+      const value = path
+        .split(".")
+        .reduce<unknown>((at, key) => (at as Record<string, unknown>)[key], SETTINGS_DEFAULTS);
+      expect(typeof value, path).toBe("number");
+    }
+  });
+});

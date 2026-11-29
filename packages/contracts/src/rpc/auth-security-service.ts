@@ -1,0 +1,555 @@
+import { z } from "zod";
+
+import {
+  BlockKind,
+  LinkPurpose,
+  OtpPurpose,
+  RefType,
+  StaffApprovalAction,
+  StaffRole,
+  VendorActionKind,
+  VendorStaffRole,
+} from "../common/domain";
+import {
+  Ack,
+  ActionCode,
+  ApprovalId,
+  AuthUserId,
+  Bsuid,
+  ButtonToken,
+  Cents,
+  E164,
+  HttpsUrl,
+  IdempotencyKey,
+  IsoUtc,
+  LinkToken,
+  Locale,
+  OtpCode,
+  Pin,
+  PositiveCents,
+  SessionJwt,
+  SummaryHash,
+  text,
+  Uuid,
+} from "../common/primitives";
+import type { ServiceName } from "../common/services";
+import { defineMethods, viaLink, viaStaffSession } from "./define";
+
+/**
+ * auth-security-service: OTP, PIN, secure links, approvals, action codes, blocks and session
+ * checks (docs/ALGORITHMS.md §7–9, §15, §17, §18, §20, §24). `callers` is the allowed-caller table
+ * of services/auth-security-service/CLAUDE.md: one entrypoint per caller, checked in CI.
+ *
+ * Not settled by the docs: where the Turnstile token of a secure-page POST is verified. If
+ * auth-security verifies it, the page methods below gain a `turnstileToken` field.
+ */
+
+/** Which link purposes each caller may create. A caller asking for another purpose is refused. */
+export const SECURE_LINK_PURPOSES_BY_CALLER: Partial<Record<ServiceName, readonly LinkPurpose[]>> =
+  {
+    "order-booking-service": ["pin_approve", "track"],
+    "wallet-payments-service": ["topup", "pay_link"],
+    "agent-orchestrator": ["setup", "privacy", "not_me", "clients"],
+    "notification-service": ["not_me"],
+    "mcp-connector-service": ["muse_link"],
+  };
+
+/** Exactly one of an E.164 number or a WhatsApp BSUID. */
+export const Sender = z
+  .union([z.strictObject({ e164: E164 }), z.strictObject({ bsuid: Bsuid })])
+  .meta({ id: "Sender" });
+
+/** The answer per candidate (§15). A failed comparison is `unavailable`, never `none`. */
+export const ExposureResult = z
+  .enum(["pin", "otp", "none", "unavailable"])
+  .meta({ id: "ExposureResult" });
+
+export const ReverifyReason = z
+  .enum(["inactivity", "secret_exposed", "risk_signal", "staff_request"])
+  .meta({ id: "ReverifyReason" });
+
+export const CommandSignalKind = z
+  .enum(["plain_decline", "unknown_ref"])
+  .meta({ id: "CommandSignalKind" });
+
+/** What a staff approval is bound to (§20). */
+export const ApprovalRefType = z
+  .enum(["order", "booking", "block", "chargeback", "user"])
+  .meta({ id: "ApprovalRefType" });
+
+const StaffApprovalBound = z.strictObject({
+  action: StaffApprovalAction,
+  refType: ApprovalRefType,
+  refId: Uuid,
+  amountCents: Cents.optional(),
+});
+
+export const BlockSubject = z
+  .union([
+    z.strictObject({ type: z.literal("user"), userId: Uuid }),
+    z.strictObject({ type: z.literal("staff_phone"), phoneE164: E164 }),
+  ])
+  .meta({ id: "BlockSubject" });
+
+/** What a secure page is shown. No ids and nothing the page does not need (§8). */
+export const LinkView = z.object({
+  purpose: LinkPurpose,
+  locale: Locale,
+  firstName: text(60).optional(),
+  amountCents: Cents.optional(),
+  expiresAt: IsoUtc,
+  /** Lets the approve page show the reset path instead of the PIN pad. */
+  pinState: z.enum(["ok", "locked", "reset_required", "not_set"]),
+});
+
+const LinkCreated = z.object({ linkId: Uuid, url: HttpsUrl, expiresAt: IsoUtc });
+
+export const authSecurityMethods = defineMethods("auth-security-service", {
+  createSecureLink: {
+    kind: "write",
+    callers: [
+      "order-booking-service",
+      "wallet-payments-service",
+      "agent-orchestrator",
+      "notification-service",
+      "mcp-connector-service",
+    ],
+    input: z
+      .strictObject({
+        purpose: LinkPurpose,
+        userId: Uuid,
+        refType: RefType.optional(),
+        refId: Uuid.optional(),
+        amountCents: PositiveCents.optional(),
+        summaryHash: SummaryHash.optional(),
+        idempotencyKey: IdempotencyKey,
+      })
+      .refine(
+        (input) =>
+          input.purpose !== "pin_approve" ||
+          (input.refType !== undefined &&
+            input.refId !== undefined &&
+            input.amountCents !== undefined &&
+            input.summaryHash !== undefined),
+        {
+          message: "A pin_approve link is bound to refType, refId, amountCents and summaryHash",
+          path: ["purpose"],
+        },
+      ),
+    output: LinkCreated,
+    errors: [
+      "PIN_RESET_HOLD",
+      "PIN_LOCKED",
+      "PIN_RESET_REQUIRED",
+      "ACCOUNT_FROZEN",
+      "BLOCKED",
+      "FORBIDDEN",
+      "NOT_FOUND",
+    ],
+    sensitiveOutput: ["url"],
+    shape: "mixed",
+    note: "Each caller may create only its own purposes (SECURE_LINK_PURPOSES_BY_CALLER).",
+  },
+
+  resolveLink: {
+    kind: "read",
+    callers: [],
+    web: viaLink(
+      [
+        "setup",
+        "pin_approve",
+        "pin_reset",
+        "topup",
+        "pay_link",
+        "track",
+        "privacy",
+        "not_me",
+        "muse_link",
+        "clients",
+      ],
+      { supplied: ["token"] },
+    ),
+    input: z.strictObject({ token: LinkToken }),
+    /**
+     * The gateway uses `userId`, `linkId` and the ref to supply other calls, and hands the page
+     * only the `LinkView` fields.
+     */
+    output: LinkView.extend({
+      linkId: Uuid,
+      userId: Uuid,
+      refType: RefType.optional(),
+      refId: Uuid.optional(),
+    }),
+    errors: ["LINK_INVALID", "LINK_EXPIRED", "LINK_USED"],
+    sensitive: ["token"],
+    shape: "mixed",
+  },
+
+  startOtp: {
+    kind: "write",
+    callers: ["vendor-service"],
+    web: viaLink(["setup", "pin_reset", "muse_link"], { supplied: ["token", "phoneE164"] }),
+    /** vendor-service names the phone; a secure page names its link and the code goes to that user's phone. */
+    input: z
+      .strictObject({
+        purpose: OtpPurpose,
+        phoneE164: E164.optional(),
+        token: LinkToken.optional(),
+        idempotencyKey: IdempotencyKey,
+      })
+      .refine((input) => (input.phoneE164 === undefined) !== (input.token === undefined), {
+        message: "Give exactly one of phoneE164 or token",
+        path: ["phoneE164"],
+      }),
+    output: z.object({ challengeId: Uuid, expiresAt: IsoUtc, sendsLeft: z.int().min(0).max(5) }),
+    errors: ["OTP_SEND_LIMIT", "LINK_INVALID", "LINK_EXPIRED", "ACCOUNT_FROZEN"],
+    sensitive: ["token"],
+    shape: "mixed",
+  },
+
+  verifyOtp: {
+    kind: "write",
+    idempotency: "token",
+    callers: ["vendor-service"],
+    web: viaLink(["setup", "pin_reset", "muse_link"], { supplied: ["token"] }),
+    input: z.strictObject({ challengeId: Uuid, code: OtpCode, token: LinkToken.optional() }),
+    /** A wrong code is the error OTP_INCORRECT (with the attempts left), never `verified: false`. */
+    output: z.object({ verified: z.literal(true) }),
+    errors: ["OTP_INCORRECT", "OTP_EXPIRED", "LINK_INVALID", "LINK_EXPIRED", "RATE_LIMITED"],
+    sensitive: ["code", "token"],
+    shape: "designed",
+  },
+
+  setPin: {
+    kind: "write",
+    idempotency: "token",
+    callers: [],
+    web: viaLink(["setup", "pin_reset"], { supplied: ["token"] }),
+    input: z.strictObject({ token: LinkToken, pin: Pin, pinConfirm: Pin }),
+    output: Ack,
+    errors: [
+      "PIN_WEAK",
+      "PIN_MISMATCH",
+      "PIN_REUSED",
+      "LINK_INVALID",
+      "LINK_EXPIRED",
+      "LINK_USED",
+      "FORBIDDEN",
+    ],
+    sensitive: ["token", "pin", "pinConfirm"],
+    shape: "documented",
+  },
+
+  verifyPin: {
+    kind: "write",
+    idempotency: "token",
+    callers: [],
+    web: viaLink(["pin_approve", "muse_link"], { supplied: ["token"] }),
+    input: z.strictObject({ token: LinkToken, pin: Pin }),
+    /** The page learns only that it worked. The approval travels in `pin.verified`, never to a browser. */
+    output: Ack,
+    errors: [
+      "PIN_INCORRECT",
+      "PIN_LOCKED",
+      "PIN_RESET_REQUIRED",
+      "PIN_RESET_HOLD",
+      "ACCOUNT_FROZEN",
+      "BLOCKED",
+      "LINK_INVALID",
+      "LINK_EXPIRED",
+      "LINK_USED",
+    ],
+    sensitive: ["token", "pin"],
+    shape: "documented",
+  },
+
+  startPinReset: {
+    kind: "write",
+    callers: ["agent-orchestrator"],
+    // Also from a locked approve page, where the page's own link is the proof.
+    web: viaLink(["pin_approve"], { supplied: ["token", "userId"] }),
+    input: z
+      .strictObject({
+        userId: Uuid.optional(),
+        token: LinkToken.optional(),
+        idempotencyKey: IdempotencyKey,
+      })
+      .refine((input) => (input.userId === undefined) !== (input.token === undefined), {
+        message: "Give exactly one of userId or token",
+        path: ["userId"],
+      }),
+    output: LinkCreated,
+    errors: ["ACCOUNT_FROZEN", "BLOCKED", "RATE_LIMITED", "LINK_INVALID", "NOT_FOUND"],
+    sensitive: ["token"],
+    sensitiveOutput: ["url"],
+    shape: "designed",
+  },
+
+  getSpendAllowance: {
+    kind: "read",
+    callers: ["order-booking-service"],
+    input: z.strictObject({ userId: Uuid }),
+    /** `capped`: wallet approvals up to `remainingCents` until `until`. `blocked`: none at all. */
+    output: z.object({
+      walletApprovals: z.enum(["allowed", "capped", "blocked"]),
+      remainingCents: Cents.optional(),
+      until: IsoUtc.optional(),
+      blockKind: BlockKind.optional(),
+    }),
+    errors: ["NOT_FOUND"],
+    shape: "designed",
+  },
+
+  redeemApproval: {
+    kind: "write",
+    callers: ["wallet-payments-service"],
+    input: z.strictObject({
+      approvalId: ApprovalId,
+      bound: z.strictObject({
+        userId: Uuid,
+        refType: RefType,
+        refId: Uuid,
+        amountCents: PositiveCents,
+      }),
+      idempotencyKey: IdempotencyKey,
+    }),
+    /** Yes, once. Anything else is the error APPROVAL_INVALID; there is no `approved: false`. */
+    output: z.object({ approved: z.literal(true) }),
+    errors: ["APPROVAL_INVALID"],
+    sensitive: ["approvalId"],
+    shape: "documented",
+  },
+
+  issueActionCode: {
+    kind: "write",
+    callers: ["agent-orchestrator", "notification-service"],
+    input: z.strictObject({
+      phoneE164: E164,
+      action: VendorActionKind,
+      refType: z.enum(["order", "booking", "location"]).optional(),
+      refId: Uuid.optional(),
+      idempotencyKey: IdempotencyKey,
+    }),
+    /** Returned once. Only the hashes are stored. */
+    output: z.object({ code: ActionCode, buttonToken: ButtonToken, expiresAt: IsoUtc }),
+    errors: ["BLOCKED", "RATE_LIMITED"],
+    sensitiveOutput: ["code", "buttonToken"],
+    shape: "mixed",
+  },
+
+  verifyActionCode: {
+    kind: "write",
+    idempotency: "token",
+    callers: ["agent-orchestrator"],
+    input: z
+      .strictObject({
+        phoneE164: E164,
+        code: ActionCode.optional(),
+        buttonToken: ButtonToken.optional(),
+      })
+      .refine((input) => (input.code === undefined) !== (input.buttonToken === undefined), {
+        message: "Give exactly one of code or buttonToken",
+        path: ["code"],
+      }),
+    /** The action and ref the code or token was issued for. */
+    output: z.object({
+      action: VendorActionKind,
+      refType: z.enum(["order", "booking", "location"]).optional(),
+      refId: Uuid.optional(),
+    }),
+    errors: ["CODE_INCORRECT", "CODE_LOCKED", "BLOCKED"],
+    sensitive: ["code", "buttonToken"],
+    shape: "mixed",
+  },
+
+  verifyStaffSession: {
+    kind: "read",
+    callers: ["api-gateway"],
+    input: z.strictObject({ jwt: SessionJwt }),
+    output: z.object({ staffId: AuthUserId, role: StaffRole }),
+    errors: ["SESSION_INVALID", "TWO_FACTOR_REQUIRED", "FORBIDDEN"],
+    sensitive: ["jwt"],
+    shape: "mixed",
+  },
+
+  verifyVendorSession: {
+    kind: "read",
+    callers: ["api-gateway", "wallet-payments-service"],
+    input: z.strictObject({ jwt: SessionJwt }),
+    output: z.object({
+      authUserId: AuthUserId,
+      staffId: Uuid,
+      vendorId: Uuid,
+      role: VendorStaffRole,
+      locationIds: z.array(Uuid).max(50),
+    }),
+    errors: ["SESSION_INVALID", "TWO_FACTOR_REQUIRED", "FORBIDDEN"],
+    sensitive: ["jwt"],
+    shape: "mixed",
+  },
+
+  requireReverification: {
+    kind: "write",
+    callers: ["wallet-payments-service", "admin-service"],
+    input: z.strictObject({ userId: Uuid, reason: ReverifyReason, idempotencyKey: IdempotencyKey }),
+    output: Ack,
+    errors: ["NOT_FOUND"],
+    shape: "mixed",
+  },
+
+  checkSecretExposure: {
+    kind: "write",
+    // Never retried, and its arguments never reach an error, a log or a trace (§15).
+    idempotency: "token",
+    callers: ["messaging-gateway", "mcp-connector-service"],
+    input: z.strictObject({
+      sender: Sender,
+      /** At most 3 standalone runs of 4 to 6 digits. A longer run cannot be a PIN or OTP and is not sent. */
+      candidates: z
+        .array(z.string().regex(/^\d{4,6}$/))
+        .min(1)
+        .max(3),
+    }),
+    /** One answer per candidate, in the same order. */
+    output: z.object({ results: z.array(ExposureResult).min(1).max(3) }),
+    errors: ["UNAVAILABLE"],
+    sensitive: ["candidates"],
+    shape: "documented",
+  },
+
+  getCommandPolicy: {
+    kind: "read",
+    callers: ["agent-orchestrator"],
+    input: z.strictObject({ phoneE164: E164 }),
+    output: z.object({
+      codesRequiredUntil: IsoUtc.optional(),
+      codedLockUntil: IsoUtc.optional(),
+      frozen: z.boolean(),
+    }),
+    errors: [],
+    shape: "documented",
+  },
+
+  recordCommandSignal: {
+    kind: "write",
+    callers: ["agent-orchestrator"],
+    input: z.strictObject({
+      phoneE164: E164,
+      kind: CommandSignalKind,
+      idempotencyKey: IdempotencyKey,
+    }),
+    output: Ack,
+    errors: [],
+    shape: "documented",
+  },
+
+  approveStaffAction: {
+    kind: "write",
+    callers: [],
+    // The staff session is the proof: it goes from the admin portal straight here, unchanged, and
+    // to no other service (§20).
+    web: viaStaffSession(["finance", "support"], { supplied: ["staffJwt"], rateLimit: "strict" }),
+    input: StaffApprovalBound.extend({ staffJwt: SessionJwt, idempotencyKey: IdempotencyKey }),
+    output: z.object({ approvalId: ApprovalId, expiresAt: IsoUtc }),
+    errors: ["SESSION_INVALID", "TWO_FACTOR_REQUIRED", "FORBIDDEN", "NOT_FOUND"],
+    sensitive: ["staffJwt"],
+    sensitiveOutput: ["approvalId"],
+    shape: "mixed",
+    note: "`close_wallet` as an approval action and `block`, `chargeback`, `user` as ref types are designed: §20 lists four actions and does not say what a lift, an evidence pack or a wallet closing is bound to.",
+  },
+
+  redeemStaffApprovals: {
+    kind: "write",
+    callers: ["wallet-payments-service", "order-booking-service"],
+    input: z.strictObject({
+      approvalIds: z.array(ApprovalId).min(1).max(2),
+      bound: StaffApprovalBound,
+      idempotencyKey: IdempotencyKey,
+    }),
+    /** Yes only if every id is live, bound to exactly this, from different staff, and enough for the amount. */
+    output: z.object({ approved: z.literal(true), staffIds: z.array(AuthUserId).min(1).max(2) }),
+    errors: ["APPROVAL_INVALID", "STAFF_APPROVAL_REQUIRED"],
+    sensitive: ["approvalIds"],
+    shape: "documented",
+    note: "order-booking may redeem only `delivery_over_cap` approvals.",
+  },
+
+  listBlocks: {
+    kind: "read",
+    callers: [],
+    web: viaStaffSession(["owner", "support", "finance", "ops"], { supplied: ["staffJwt"] }),
+    input: z.strictObject({ staffJwt: SessionJwt, subject: BlockSubject }),
+    output: z.object({
+      blocks: z
+        .array(
+          z.object({
+            blockId: Uuid,
+            kind: BlockKind,
+            setAt: IsoUtc,
+            until: IsoUtc.optional(),
+            liftedAt: IsoUtc.optional(),
+            /** False for the post-reset cap, which nobody can lift (§18). */
+            liftable: z.boolean(),
+            needsSecondApproval: z.boolean(),
+          }),
+        )
+        .max(50),
+    }),
+    errors: ["SESSION_INVALID", "TWO_FACTOR_REQUIRED", "FORBIDDEN"],
+    sensitive: ["staffJwt"],
+    shape: "mixed",
+  },
+
+  liftBlock: {
+    kind: "write",
+    callers: [],
+    web: viaStaffSession(["owner", "support", "finance"], {
+      supplied: ["staffJwt"],
+      rateLimit: "strict",
+    }),
+    input: z.strictObject({
+      staffJwt: SessionJwt,
+      blockId: Uuid,
+      reason: text(500),
+      /** The result of the identity check. The list of accepted checks is still [CONFIRM] (§18). */
+      identityCheck: z.strictObject({
+        passed: z.boolean(),
+        checks: z.array(text(80)).min(1).max(10),
+      }),
+      /** A second staff member's approval, where §18 asks for one. */
+      approvalIds: z.array(ApprovalId).min(1).max(2).optional(),
+      idempotencyKey: IdempotencyKey,
+    }),
+    output: Ack,
+    errors: [
+      "BLOCK_NOT_LIFTABLE",
+      "STAFF_APPROVAL_REQUIRED",
+      "APPROVAL_INVALID",
+      "SESSION_INVALID",
+      "TWO_FACTOR_REQUIRED",
+      "FORBIDDEN",
+      "NOT_FOUND",
+    ],
+    sensitive: ["staffJwt", "approvalIds"],
+    shape: "mixed",
+  },
+
+  freeze: {
+    kind: "write",
+    idempotency: "token",
+    callers: ["agent-orchestrator"],
+    // "This wasn't me": a button token from agent-orchestrator, or the `not_me` page's own link.
+    // There is no typed command, because a typed "not me" could be faked (§18).
+    web: viaLink(["not_me"], { supplied: ["linkToken", "buttonToken"] }),
+    input: z
+      .strictObject({ linkToken: LinkToken.optional(), buttonToken: ButtonToken.optional() })
+      .refine((input) => (input.linkToken === undefined) !== (input.buttonToken === undefined), {
+        message: "Give exactly one of linkToken or buttonToken",
+        path: ["linkToken"],
+      }),
+    output: z.object({ frozen: z.enum(["account", "staff_phone"]) }),
+    errors: ["LINK_INVALID", "LINK_EXPIRED", "LINK_USED", "CODE_INCORRECT"],
+    sensitive: ["linkToken", "buttonToken"],
+    shape: "documented",
+  },
+});

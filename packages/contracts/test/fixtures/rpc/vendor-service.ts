@@ -1,0 +1,427 @@
+import type { z } from "zod";
+
+import type { vendorServiceMethods } from "../../../src/rpc/vendor-service";
+import { id, sample } from "../sample";
+import type { RpcFixtures } from "../types";
+
+type In<M extends keyof typeof vendorServiceMethods> = z.input<
+  (typeof vendorServiceMethods)[M]["input"]
+>;
+type Out<M extends keyof typeof vendorServiceMethods> = z.input<
+  (typeof vendorServiceMethods)[M]["output"]
+>;
+
+const key = sample.idempotencyKey;
+const portalActor = { kind: "vendor", staffId: sample.staffId, via: "portal" } as const;
+const authUserId = "11111111-1111-4111-8111-111111111111";
+const location: Out<"getVendor">["locations"][number] = {
+  locationId: sample.locationId,
+  address: { ...sample.address, point: sample.point },
+  point: sample.point,
+  timezone: "America/Toronto",
+  pickupEnabled: true,
+  deliveryEnabled: true,
+  selfDeliveryEnabled: false,
+  deliveryRadiusM: 8000,
+  pickupHoldMinutes: 120,
+  paused: false,
+  hours: [{ weekday: 1, opens: "09:00", closes: "20:00" }],
+  closures: [],
+};
+const vendor: Out<"getVendor"> = {
+  vendorId: sample.vendorId,
+  kind: "product",
+  legalName: "Mama Ada Foods Inc.",
+  displayName: "Mama Ada African Market",
+  status: "approved",
+  categories: ["groceries_african"],
+  ratingAvg: 4.7,
+  ratingCount: 38,
+  acceptRate: 0.96,
+  onTimeRate: 0.91,
+  locations: [location],
+  documents: [{ documentId: id(60), kind: "business_reg", status: "approved" }],
+  createdAt: sample.time,
+};
+const applyInput: In<"apply"> = {
+  authUserId,
+  kind: "service",
+  legalName: "FixRight Plumbing Ltd.",
+  displayName: "FixRight Plumbing",
+  categories: ["plumbing"],
+  location: { address: sample.address, timezone: "America/Toronto" },
+  idempotencyKey: key,
+};
+const uploadInput = {
+  vendorId: sample.vendorId,
+  kind: "insurance_liability",
+  contentType: "application/pdf",
+  sizeBytes: 480_000,
+  expiresAt: "2027-06-30",
+  idempotencyKey: key,
+} as const;
+const candidateInput = {
+  point: sample.point,
+  kind: "product",
+  category: "groceries_african",
+  fulfilment: "delivery",
+  at: sample.time,
+} as const;
+const staffMatch: Out<"getStaffByPhone">["items"][number] = {
+  staffId: sample.staffId,
+  vendorId: sample.vendorId,
+  role: "manager",
+  locationIds: [sample.locationId],
+  phoneVerifiedAt: sample.time,
+};
+const staffPhone = {
+  vendorId: sample.vendorId,
+  staffId: sample.staffId,
+  phoneE164: sample.vendorPhone,
+} as const;
+const pauseInput = {
+  vendorId: sample.vendorId,
+  locationId: sample.locationId,
+  actor: sample.vendorActor,
+  idempotencyKey: key,
+} as const;
+
+export const vendorServiceRpcFixtures: RpcFixtures<typeof vendorServiceMethods> = {
+  apply: {
+    input: {
+      valid: [applyInput, { ...applyInput, kind: "product", gstHstNumber: "123456789RT0001" }],
+      invalid: [
+        { ...applyInput, idempotencyKey: undefined },
+        { ...applyInput, categories: [] },
+        { ...applyInput, kind: "restaurant" },
+        { ...applyInput, status: "approved" },
+      ],
+    },
+    output: {
+      valid: [{ vendorId: sample.vendorId, ownerStaffId: sample.staffId, status: "applied" }],
+      invalid: [
+        { vendorId: sample.vendorId, ownerStaffId: sample.staffId, status: "approved" },
+        { vendorId: sample.vendorId },
+      ],
+    },
+  },
+  getVendor: {
+    input: { valid: [{ vendorId: sample.vendorId }], invalid: [{}, { vendorId: "v-2" }] },
+    output: {
+      valid: [vendor, { ...vendor, ratingAvg: undefined, ratingCount: 0 }],
+      invalid: [
+        { ...vendor, status: "open" },
+        { ...vendor, ratingAvg: 7 },
+        {
+          ...vendor,
+          locations: [{ ...location, hours: [{ weekday: 7, opens: "09:00", closes: "20:00" }] }],
+        },
+      ],
+    },
+  },
+  updateProfile: {
+    input: {
+      valid: [
+        {
+          vendorId: sample.vendorId,
+          actor: portalActor,
+          displayName: "Mama Ada",
+          idempotencyKey: key,
+        },
+        {
+          vendorId: sample.vendorId,
+          actor: portalActor,
+          location: {
+            locationId: sample.locationId,
+            deliveryRadiusM: 5000,
+            hours: [{ weekday: 6, opens: "10:00", closes: "18:00" }],
+          },
+          idempotencyKey: key,
+        },
+      ],
+      invalid: [
+        { vendorId: sample.vendorId, actor: portalActor, displayName: "Mama Ada" },
+        {
+          vendorId: sample.vendorId,
+          actor: portalActor,
+          legalName: "Other Inc.",
+          idempotencyKey: key,
+        },
+        {
+          vendorId: sample.vendorId,
+          actor: portalActor,
+          location: { locationId: sample.locationId, deliveryRadiusM: -1 },
+          idempotencyKey: key,
+        },
+        {
+          vendorId: sample.vendorId,
+          actor: { ...portalActor, via: "voice" },
+          displayName: "X",
+          idempotencyKey: key,
+        },
+      ],
+    },
+    output: { valid: [vendor], invalid: [{ ...vendor, kind: "both" }, {}] },
+  },
+  getUploadUrl: {
+    input: {
+      valid: [uploadInput, { ...uploadInput, kind: "id", expiresAt: undefined }],
+      invalid: [
+        { ...uploadInput, contentType: "application/x-msdownload" },
+        { ...uploadInput, sizeBytes: 50_000_000 },
+        { ...uploadInput, idempotencyKey: undefined },
+      ],
+    },
+    output: {
+      valid: [
+        {
+          documentId: id(60),
+          uploadUrl: "https://uploads.heydovo.com/vendor-docs/60?sig=abc",
+          expiresAt: sample.later,
+        },
+      ],
+      invalid: [
+        { documentId: id(60), uploadUrl: "http://uploads.example/x", expiresAt: sample.later },
+        { documentId: id(60) },
+      ],
+    },
+  },
+  reviewDocument: {
+    input: {
+      valid: [
+        { documentId: id(60), decision: "approved", reviewedBy: id(61), idempotencyKey: key },
+        {
+          documentId: id(60),
+          decision: "rejected",
+          reason: "Expired certificate",
+          reviewedBy: id(61),
+          idempotencyKey: key,
+        },
+      ],
+      invalid: [
+        { documentId: id(60), decision: "rejected", reviewedBy: id(61), idempotencyKey: key },
+        { documentId: id(60), decision: "maybe", reviewedBy: id(61), idempotencyKey: key },
+        { documentId: id(60), decision: "approved", reviewedBy: id(61) },
+      ],
+    },
+    output: {
+      valid: [{ documentId: id(60), status: "approved" }],
+      invalid: [{ documentId: id(60), status: "ok" }, {}],
+    },
+  },
+  setStatus: {
+    input: {
+      valid: [
+        {
+          vendorId: sample.vendorId,
+          status: "approved",
+          reason: "Documents verified",
+          decidedBy: id(61),
+          idempotencyKey: key,
+        },
+      ],
+      invalid: [
+        {
+          vendorId: sample.vendorId,
+          status: "applied",
+          reason: "x",
+          decidedBy: id(61),
+          idempotencyKey: key,
+        },
+        { vendorId: sample.vendorId, status: "paused", decidedBy: id(61), idempotencyKey: key },
+        { vendorId: sample.vendorId, status: "paused", reason: "x", decidedBy: id(61) },
+      ],
+    },
+    output: {
+      valid: [{ vendorId: sample.vendorId, status: "approved" }],
+      invalid: [{ vendorId: sample.vendorId, status: "live" }, { status: "approved" }],
+    },
+  },
+  listCandidates: {
+    input: {
+      valid: [
+        candidateInput,
+        { point: sample.point, kind: "service", category: "plumbing", at: sample.time },
+      ],
+      invalid: [
+        { ...candidateInput, point: { lat: 91, lng: 0 } },
+        { ...candidateInput, fulfilment: "drone" },
+        { ...candidateInput, at: undefined },
+        { ...candidateInput, limit: 5 },
+      ],
+    },
+    output: {
+      valid: [
+        { items: [{ vendorId: sample.vendorId, locationId: sample.locationId, distanceM: 1200 }] },
+        { items: [] },
+      ],
+      invalid: [
+        { items: [{ vendorId: sample.vendorId, locationId: sample.locationId, distanceM: -5 }] },
+        { items: [{ vendorId: sample.vendorId, distanceM: 1.5 }] },
+      ],
+    },
+  },
+  getAvailability: {
+    input: {
+      valid: [{ vendorId: sample.vendorId, range: { from: sample.time, to: sample.later } }],
+      invalid: [
+        { vendorId: sample.vendorId, range: { from: sample.later, to: sample.time } },
+        { vendorId: sample.vendorId },
+        { vendorId: sample.vendorId, range: { from: "2026-11-29", to: "2026-11-30" } },
+      ],
+    },
+    output: {
+      valid: [
+        { vendorId: sample.vendorId, slots: [{ startsAt: sample.time, endsAt: sample.later }] },
+      ],
+      invalid: [{ vendorId: sample.vendorId, slots: [{ startsAt: sample.time }] }, { slots: [] }],
+    },
+  },
+  holdSlot: {
+    input: {
+      valid: [
+        {
+          vendorId: sample.vendorId,
+          startsAt: sample.time,
+          endsAt: sample.later,
+          bookingId: sample.bookingId,
+          idempotencyKey: key,
+        },
+      ],
+      invalid: [
+        {
+          vendorId: sample.vendorId,
+          startsAt: sample.time,
+          endsAt: sample.later,
+          bookingId: sample.bookingId,
+        },
+        {
+          vendorId: sample.vendorId,
+          startsAt: sample.time,
+          endsAt: sample.later,
+          idempotencyKey: key,
+        },
+      ],
+    },
+    output: {
+      valid: [{ slotId: id(62), holdExpiresAt: sample.later }],
+      invalid: [{ slotId: id(62) }, { slotId: "slot", holdExpiresAt: sample.later }],
+    },
+  },
+  releaseSlot: {
+    input: {
+      valid: [{ slotId: id(62), idempotencyKey: key }],
+      invalid: [{ slotId: id(62) }, { idempotencyKey: key }],
+    },
+    output: {
+      valid: [{ slotId: id(62), released: true }],
+      invalid: [{ slotId: id(62), released: false }, {}],
+    },
+  },
+  getStaffByPhone: {
+    input: {
+      valid: [{ phoneE164: sample.vendorPhone }],
+      invalid: [
+        {},
+        { phoneE164: "4165550167" },
+        { phoneE164: sample.vendorPhone, vendorId: sample.vendorId },
+      ],
+    },
+    output: {
+      valid: [{ items: [staffMatch] }, { items: [] }],
+      invalid: [
+        { items: [{ ...staffMatch, role: "admin" }] },
+        { items: [{ ...staffMatch, phoneVerifiedAt: undefined }] },
+      ],
+    },
+  },
+  getPayoutAccount: {
+    input: { valid: [{ vendorId: sample.vendorId }], invalid: [{}, { vendorId: "acct_1" }] },
+    output: {
+      valid: [{ vendorId: sample.vendorId, connectAccountId: "acct_1Pq2Rs3Tu4Vw" }],
+      invalid: [
+        { vendorId: sample.vendorId, connectAccountId: "1Pq2Rs3Tu4Vw" },
+        { vendorId: sample.vendorId },
+      ],
+    },
+  },
+  startStaffPhoneVerification: {
+    input: {
+      valid: [{ ...staffPhone, idempotencyKey: key }],
+      invalid: [
+        staffPhone,
+        { ...staffPhone, phoneE164: "0167", idempotencyKey: key },
+        { ...staffPhone, staffId: undefined, idempotencyKey: key },
+      ],
+    },
+    output: { valid: [{ expiresAt: sample.later }], invalid: [{}, { expiresAt: "soon" }] },
+  },
+  confirmStaffPhone: {
+    input: {
+      valid: [{ ...staffPhone, code: "482913" }],
+      invalid: [
+        staffPhone,
+        { ...staffPhone, code: "4829" },
+        { ...staffPhone, code: "482913", idempotencyKey: key },
+      ],
+    },
+    output: {
+      valid: [{ staffId: sample.staffId, phoneE164: sample.vendorPhone, verifiedAt: sample.time }],
+      invalid: [
+        { staffId: sample.staffId, phoneE164: sample.vendorPhone },
+        { staffId: sample.staffId, phoneE164: "x", verifiedAt: sample.time },
+      ],
+    },
+  },
+  getAlertRecipients: {
+    input: {
+      valid: [{ locationId: sample.locationId, kind: "new_order" }],
+      invalid: [
+        { locationId: sample.locationId, kind: "marketing" },
+        { locationId: sample.locationId },
+      ],
+    },
+    output: {
+      valid: [
+        { items: [{ staffId: sample.staffId, role: "owner", phoneE164: sample.vendorPhone }] },
+        { items: [] },
+      ],
+      invalid: [
+        { items: [{ staffId: sample.staffId, role: "owner" }] },
+        { items: [{ staffId: sample.staffId, role: "cashier", phoneE164: sample.vendorPhone }] },
+      ],
+    },
+  },
+  pauseLocation: {
+    input: {
+      valid: [pauseInput, { ...pauseInput, actor: portalActor }],
+      invalid: [
+        { ...pauseInput, idempotencyKey: undefined },
+        { ...pauseInput, actor: undefined },
+        { ...pauseInput, actor: { kind: "staff", staffId: sample.staffId, via: "sms" } },
+        { ...pauseInput, actor: { ...sample.vendorActor, via: "voice" } },
+      ],
+    },
+    output: {
+      valid: [{ locationId: sample.locationId, paused: true, at: sample.time }],
+      invalid: [{ locationId: sample.locationId, paused: false, at: sample.time }, {}],
+    },
+  },
+  resumeLocation: {
+    input: {
+      valid: [pauseInput, { ...pauseInput, actor: { ...sample.vendorActor, via: "whatsapp" } }],
+      invalid: [
+        { ...pauseInput, idempotencyKey: undefined },
+        { ...pauseInput, locationId: undefined },
+        { ...pauseInput, actor: { ...sample.vendorActor, staffId: "ama" } },
+      ],
+    },
+    output: {
+      valid: [{ locationId: sample.locationId, paused: false, at: sample.time }],
+      invalid: [
+        { locationId: sample.locationId, paused: true, at: sample.time },
+        { paused: false },
+      ],
+    },
+  },
+};

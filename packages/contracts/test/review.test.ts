@@ -1,0 +1,234 @@
+import { describe, expect, it } from "vitest";
+import { z } from "zod";
+
+import {
+  AGENT_TOOLS,
+  ALL_EVENTS,
+  ALL_METHODS,
+  ALL_TEMPLATES,
+  FRENCH_COPY,
+  type MethodDef,
+  RPC,
+  SETTINGS_DEFAULTS,
+  SETTINGS_UNCONFIRMED,
+  TEMPLATE_TODO,
+  type ToolDef,
+} from "../src";
+import existingLock from "../contract.lock.json";
+import { describeSchema, fingerprint } from "./support/describe-schema";
+
+/**
+ * Two generated files, both checked in:
+ * - REVIEW.md: every contract in one readable table per service, for the owner's review.
+ * - contract.lock.json: a fingerprint of every shape, so no contract changes without the diff
+ *   showing it.
+ * After a deliberate change run `pnpm --filter @heydovo/contracts review` and commit both files.
+ * In CI nothing is rewritten: a difference fails the build.
+ */
+
+const cell = (value: string): string => value.replaceAll("|", "\\|").replaceAll("\n", " ");
+const yesNo = (value: boolean): string => (value ? "yes" : "no");
+const list = (values: readonly string[]): string => (values.length === 0 ? "–" : values.join(", "));
+
+function exposure(def: MethodDef): string {
+  if (def.web === undefined) return "internal";
+  const proof =
+    def.web.proof.kind === "link"
+      ? `link: ${def.web.proof.purposes.join(", ")}`
+      : `${def.web.proof.kind.replace("_", " ")}: ${def.web.proof.roles.join(", ")}`;
+  const supplied =
+    def.web.supplied.length === 0 ? "" : `; never from the browser: ${def.web.supplied.join(", ")}`;
+  return `**web-facing** (${def.web.app}; ${proof}${supplied}; ${def.web.rateLimit} rate limit)`;
+}
+
+function methodsTable(service: string): string[] {
+  const methods = ALL_METHODS.filter((def) => def.service === service);
+  if (methods.length === 0) return [];
+  const rows = methods.map((def) => {
+    const safety =
+      def.kind === "read"
+        ? "read"
+        : def.idempotency === "key"
+          ? "write"
+          : "write (single-use token)";
+    const secrets = [
+      ...def.sensitive.map((f) => `in: ${f}`),
+      ...def.sensitiveOutput.map((f) => `out: ${f}`),
+    ];
+    return `| \`${def.name}\` | ${safety} | ${cell(exposure(def))} | ${list(def.callers)} | ${cell(describeSchema(def.input))} | ${cell(describeSchema(def.output))} | ${list(secrets)} | ${def.shape} | ${cell(def.note ?? "")} |`;
+  });
+  return [
+    "### Methods",
+    "",
+    "| Method | Kind | Exposure | Called by | Input | Output | Never logged | From | Open question |",
+    "|---|---|---|---|---|---|---|---|---|",
+    ...rows,
+    "",
+  ];
+}
+
+function eventsTable(service: string): string[] {
+  const events = ALL_EVENTS.filter(
+    (def) => def.producers.includes(service as never) && def.type !== "privacy.erasure_completed",
+  );
+  if (events.length === 0) return [];
+  const rows = events.map(
+    (def) =>
+      `| \`${def.type}\` | ${list(def.consumers)} | ${cell(describeSchema(def.data))} | ${list(def.sensitive)} | ${def.shape} | ${cell(def.note ?? "")} |`,
+  );
+  return [
+    "### Events it publishes",
+    "",
+    "| Event | Consumed by | Data | Never logged | From | Open question |",
+    "|---|---|---|---|---|---|",
+    ...rows,
+    "",
+  ];
+}
+
+function buildReview(): string {
+  const services = [
+    ...new Set([...Object.keys(RPC), ...ALL_EVENTS.flatMap((def) => def.producers)]),
+  ].sort();
+  const out: string[] = [
+    "# Contract review tables",
+    "",
+    "Generated from `packages/contracts` by `pnpm --filter @heydovo/contracts review`. Do not edit by hand.",
+    "",
+    'Every contract is a **v1 draft** until its service is built. "From" says where a shape came from:',
+    "`documented` (written in the docs), `designed` (worked out in this package) or `mixed`.",
+    "A named type such as `Uuid`, `Cents` or `E164` is defined in `src/common`.",
+    "",
+    `Totals: ${ALL_METHODS.length} methods (${ALL_METHODS.filter((def) => def.web !== undefined).length} web-facing), ${ALL_EVENTS.length} events, ${Object.keys(AGENT_TOOLS).length} agent tools, ${ALL_TEMPLATES.length} templates.`,
+    "",
+  ];
+  for (const service of services) {
+    const body = [...methodsTable(service), ...eventsTable(service)];
+    if (body.length > 0) out.push(`## ${service}`, "", ...body);
+  }
+
+  const erasure = ALL_EVENTS.find((def) => def.type === "privacy.erasure_completed");
+  if (erasure !== undefined) {
+    out.push(
+      "## Every service that holds personal data",
+      "",
+      `\`privacy.erasure_completed\` → user-service: ${describeSchema(erasure.data)}`,
+      "",
+    );
+  }
+
+  out.push(
+    "## Agent tools",
+    "",
+    "| Tool | Guard (enforced in code) | Ends in | What the model supplies |",
+    "|---|---|---|---|",
+  );
+  for (const tool of Object.values<ToolDef>(AGENT_TOOLS)) {
+    out.push(
+      `| \`${tool.name}\` | ${tool.guard} | ${list(tool.calls)} | ${cell(describeSchema(tool.input))} |`,
+    );
+  }
+
+  out.push(
+    "",
+    "## Message templates",
+    "",
+    `French copy reviewed by a native speaker: **${yesNo(FRENCH_COPY.reviewedByNativeSpeaker)}**. Words to confirm: ${FRENCH_COPY.wordsToConfirm.join(", ")}.`,
+    "",
+  );
+  out.push(
+    "| Key | For | Variables | Buttons | WhatsApp UTILITY | Masked in the stored copy |",
+    "|---|---|---|---|---|---|",
+  );
+  for (const template of ALL_TEMPLATES) {
+    const buttons =
+      template.rich === undefined ? "–" : list(template.rich.buttons.map((button) => button.kind));
+    out.push(
+      `| \`${template.key}\` | ${template.audience} | ${cell(describeSchema(template.vars))} | ${buttons} | ${template.whatsappUtility ? "yes" : "–"} | ${list(template.sensitiveVars)} |`,
+    );
+  }
+  out.push(
+    "",
+    "### Templates still to write",
+    "",
+    "| Key | For | Written at step | Why |",
+    "|---|---|---|---|",
+  );
+  for (const todo of TEMPLATE_TODO)
+    out.push(`| \`${todo.key}\` | ${todo.audience} | ${todo.step} | ${cell(todo.why)} |`);
+
+  out.push(
+    "",
+    "## Settings",
+    "",
+    `Defaults still to confirm: ${SETTINGS_UNCONFIRMED.join(", ")}.`,
+    "",
+    "```json",
+    JSON.stringify(SETTINGS_DEFAULTS, null, 2),
+    "```",
+    "",
+  );
+  return out.join("\n");
+}
+
+interface LockEntry {
+  status: string;
+  fingerprint: string;
+}
+
+function buildLock(): Record<string, LockEntry> {
+  const lock: Record<string, LockEntry> = {};
+  for (const def of ALL_EVENTS) {
+    lock[`event:${def.type}@${def.version}`] = {
+      status: def.status,
+      fingerprint: fingerprint(def.data),
+    };
+  }
+  for (const def of ALL_METHODS) {
+    const extra = JSON.stringify([def.kind, def.idempotency, def.web ?? null]);
+    lock[`rpc:${def.id}@${def.version}`] = {
+      status: def.status,
+      fingerprint: fingerprint(z.object({ input: def.input, output: def.output }), extra),
+    };
+  }
+  for (const tool of Object.values<ToolDef>(AGENT_TOOLS)) {
+    lock[`tool:${tool.name}`] = {
+      status: tool.status,
+      fingerprint: fingerprint(tool.input, tool.guard),
+    };
+  }
+  for (const template of ALL_TEMPLATES) {
+    lock[`template:${template.key}`] = {
+      status: template.status,
+      fingerprint: fingerprint(template.vars, template.audience),
+    };
+  }
+  return Object.fromEntries(Object.entries(lock).sort(([a], [b]) => a.localeCompare(b)));
+}
+
+describe("the generated review and lock files", () => {
+  const lock = buildLock();
+  const published: Record<string, LockEntry> = existingLock;
+
+  it("never change or drop a published (stable) contract", () => {
+    for (const [id, entry] of Object.entries(published)) {
+      if (entry.status !== "stable") continue;
+      expect(
+        lock[id],
+        `${id} is published and must stay; add a new version beside it`,
+      ).toBeDefined();
+      expect(
+        lock[id]?.fingerprint,
+        `${id} is published: add a new version instead of changing it`,
+      ).toBe(entry.fingerprint);
+    }
+  });
+
+  it("contract.lock.json matches the registry", async () => {
+    await expect(`${JSON.stringify(lock, null, 2)}\n`).toMatchFileSnapshot("../contract.lock.json");
+  });
+
+  it("REVIEW.md matches the registry", async () => {
+    await expect(buildReview()).toMatchFileSnapshot("../REVIEW.md");
+  });
+});

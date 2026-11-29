@@ -1,0 +1,45 @@
+import type { MethodDef } from "./define";
+import { adminServiceMethods } from "./admin-service";
+import { authSecurityMethods } from "./auth-security-service";
+import { catalogueQuotesMethods } from "./catalogue-quotes-service";
+import { deliveryServiceMethods } from "./delivery-service";
+import { mcpConnectorMethods } from "./mcp-connector-service";
+import { messagingGatewayMethods } from "./messaging-gateway";
+import { orderBookingMethods } from "./order-booking-service";
+import { reviewsDisputesMethods } from "./reviews-disputes-service";
+import { userServiceMethods } from "./user-service";
+import { vendorServiceMethods } from "./vendor-service";
+import { walletPaymentsMethods } from "./wallet-payments-service";
+
+export * from "./define";
+export * from "./admin-service";
+export * from "./auth-security-service";
+export * from "./catalogue-quotes-service";
+export * from "./delivery-service";
+export * from "./mcp-connector-service";
+export * from "./messaging-gateway";
+export * from "./order-booking-service";
+export * from "./reviews-disputes-service";
+export * from "./user-service";
+export * from "./vendor-service";
+export * from "./wallet-payments-service";
+
+/** Every RPC method, by service. */
+export const RPC = {
+  "admin-service": adminServiceMethods,
+  "auth-security-service": authSecurityMethods,
+  "catalogue-quotes-service": catalogueQuotesMethods,
+  "delivery-service": deliveryServiceMethods,
+  "mcp-connector-service": mcpConnectorMethods,
+  "messaging-gateway": messagingGatewayMethods,
+  "order-booking-service": orderBookingMethods,
+  "reviews-disputes-service": reviewsDisputesMethods,
+  "user-service": userServiceMethods,
+  "vendor-service": vendorServiceMethods,
+  "wallet-payments-service": walletPaymentsMethods,
+} as const;
+
+/** Every method as a list, for anything that walks the registry (api-gateway's route table, tests). */
+export const ALL_METHODS: readonly MethodDef[] = Object.values(RPC).flatMap((methods) =>
+  Object.values(methods as Record<string, MethodDef>),
+);

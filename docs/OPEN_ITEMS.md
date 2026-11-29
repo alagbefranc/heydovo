@@ -41,6 +41,49 @@ Search the repo for `[CONFIRM]` too. Resolve these before the related build step
 - CRA reporting for digital platform operators: whether it applies, and what to collect from vendors (docs/LAUNCH.md).
 - Terraform: whether the Cloudflare and Supabase providers support write-only secret arguments (docs/SECURITY.md).
 
+## WhatsApp templates to submit to Meta
+Outside WhatsApp's 24-hour window a message must be a Meta-approved UTILITY template, in English and French. Approval takes 24 to 48 hours per template and a rejected name cannot be reused for 30 days, so submit these as soon as the WhatsApp Business Account exists (docs/LAUNCH.md), well before step 8. The text of each is in `packages/contracts/src/templates`; the French still needs a native speaker's check before it is submitted.
+
+Text written (29 keys, 28 Meta templates):
+
+| Template key | Meta template name | Note |
+|--------------|--------------------|------|
+| `order.confirmed` | `order_confirmed` |  |
+| `order.accepted` | `order_accepted` | new name |
+| `order.ready_pickup` | `order_ready_pickup` |  |
+| `delivery.picked_up` | `order_out_for_delivery` |  |
+| `delivery.arriving` | `delivery_arriving` | new name |
+| `order.delivered` | `order_delivered` |  |
+| `delivery.short_delay` | `delivery_short_delay` | new name |
+| `order.cancelled` | `order_cancelled_refund` |  |
+| `refund.issued` | `refund_issued` |  |
+| `booking.on_the_way` | `booking_on_the_way` |  |
+| `booking.final_quote` | `final_quote_ready` |  |
+| `wallet.low_balance` | `wallet_low_balance` |  |
+| `pin.locked` | `pin_locked` |  |
+| `pin.reset_alert` | `pin_changed` |  |
+| `account.frozen` | `account_frozen` |  |
+| `account.unfrozen` | `account_unfrozen` | new name |
+| `muse.linked` | `muse_linked` |  |
+| `muse.link_sent` | `muse_link_sent` | new name |
+| `vendor.new_order` | `vendor_new_order` |  |
+| `vendor.new_booking` | `vendor_new_booking` |  |
+| `vendor.order_reminder` | `vendor_order_reminder` |  |
+| `vendor.accepted_ready_prompt` | `vendor_order_accepted` |  |
+| `vendor.order_cancelled` | `vendor_order_cancelled` |  |
+| `vendor.paused` | `vendor_store_paused` |  |
+| `vendor.resumed` | `vendor_store_resumed` | new name |
+| `vendor.step_up` | `vendor_security_alert` | shares one template with the next row |
+| `vendor.sms_locked` | `vendor_security_alert` |  |
+| `vendor.payout_sent` | `vendor_payout_sent` |  |
+| `vendor.document_expiring` | `vendor_document_expiring` |  |
+
+"New name" means the name is not yet in the list in services/messaging-gateway/CLAUDE.md.
+
+Text not written yet, but Meta approval will be needed (written at the step shown, `packages/contracts/src/templates/todo.ts`): `booking.reminder` (`booking_reminder`, step 17) and `review.request` (`review_request`, step 15), which the messaging-gateway list already names; and `booking.confirmed`, `booking.started`, `booking.completed`, `order.declined`, `order.substitution_offer`, `order.unclaimed_reminder`, `delivery.failed` (step 13), `dispute.update` (step 15), `vendor.payout_failed`, `vendor.payout_account_changed`, `vendor.phone_frozen`, `vendor.staff_alert`, `vendor.approved` (step 17), `vendor.block_lifted` (step 19), `muse.unlinked` (step 22). To keep the 24 to 48 hours off the critical path, write and submit each of these one step ahead of the step that sends it.
+
+A one-time code is not a UTILITY message: if codes are ever sent by WhatsApp they need an AUTHENTICATION template.
+
 ## Security design items raised in review
 Decided or designed on 2026-11-27 and written into the docs: the spending hold after a PIN reset; PIN approvals that the wallet redeems itself; reply codes by SMS only for commands that cost money or stop the store; no pickup code on the tracking page; staff approval proof on refunds; an allowed-caller table for auth-security; masking for captions, voice and Meta Muse arguments; Meta Muse linking with OTP and PIN, with links texted to the phone; no secrets in Terraform state; a reply filter that lets real addresses through.
 

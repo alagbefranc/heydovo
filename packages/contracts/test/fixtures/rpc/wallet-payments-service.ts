@@ -1,0 +1,357 @@
+import type { walletPaymentsMethods } from "../../../src/rpc/wallet-payments-service";
+import { id, sample } from "../sample";
+import type { RpcFixtures } from "../types";
+
+const key = sample.idempotencyKey;
+const link = {
+  url: "https://heydovo.com/l/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+  expiresAt: sample.later,
+};
+const period = { from: "2026-11-16", to: "2026-11-22" };
+const holdInput = {
+  userId: sample.userId,
+  refType: "order",
+  refId: sample.orderId,
+  amountCents: 3564,
+  approvalId: sample.approvalId,
+  idempotencyKey: key,
+} as const;
+const splits = {
+  vendorId: sample.vendorId,
+  itemsSubtotalCents: 2547,
+  vendorCollectedTaxCents: 0,
+  platformRemittedItemsTaxCents: 0,
+  commissionBps: 500,
+  commissionCents: 127,
+  serviceFeeCents: 250,
+  feesTaxCents: 117,
+  deliveryFeeShownCents: 650,
+  deliveryBookedFeeCents: 720,
+  deliveryProvider: "uber_direct",
+};
+const refund = {
+  refType: "order",
+  refId: sample.orderId,
+  amountCents: 749,
+  reasonKind: "substitution_refused",
+  reason: "Customer refused the substitute",
+  idempotencyKey: key,
+} as const;
+const chargebackCase = {
+  caseId: id(23),
+  userId: sample.userId,
+  refType: "topup",
+  refId: id(24),
+  amountCents: 5000,
+  reservedCents: 5000,
+  status: "open",
+  evidenceDueAt: sample.later,
+  openedAt: sample.time,
+} as const;
+
+export const walletPaymentsRpcFixtures: RpcFixtures<typeof walletPaymentsMethods> = {
+  getBalance: {
+    input: {
+      valid: [{ userId: sample.userId }],
+      invalid: [{}, { userId: "me" }, { phoneE164: sample.phone }],
+    },
+    output: {
+      valid: [{ balanceCents: 6000, availableCents: 2436 }],
+      invalid: [{ balanceCents: 60.0001, availableCents: 0 }, { balanceCents: 6000 }],
+    },
+  },
+  createTopUpLink: {
+    input: {
+      valid: [{ userId: sample.userId, amountCents: 5000, idempotencyKey: key }],
+      invalid: [
+        { userId: sample.userId, amountCents: 0, idempotencyKey: key },
+        { userId: sample.userId, amountCents: 5000 },
+        { linkToken: sample.linkToken, amountCents: 5000, idempotencyKey: key },
+      ],
+    },
+    output: {
+      valid: [link],
+      invalid: [{ ...link, url: "http://heydovo.com/l/x" }, { url: link.url }],
+    },
+  },
+  hold: {
+    input: {
+      valid: [holdInput, { ...holdInput, refType: "booking", refId: sample.bookingId }],
+      invalid: [
+        { ...holdInput, approvalId: undefined },
+        { ...holdInput, approvalId: "not-an-approval" },
+        { ...holdInput, amountCents: 0 },
+        { ...holdInput, amountCents: 35.64 },
+        { ...holdInput, idempotencyKey: undefined },
+        { ...holdInput, summaryHash: sample.summaryHash },
+      ],
+    },
+    output: { valid: [{ holdId: id(20) }], invalid: [{}, { holdId: "hold-1" }] },
+  },
+  capture: {
+    input: {
+      valid: [
+        { holdId: id(20), splits, idempotencyKey: key },
+        {
+          holdId: id(20),
+          splits: {
+            ...splits,
+            deliveryBookedFeeCents: undefined,
+            deliveryProvider: undefined,
+            deliveryFeeShownCents: 0,
+          },
+          idempotencyKey: key,
+        },
+      ],
+      invalid: [
+        { holdId: id(20), splits },
+        { holdId: id(20), splits: { ...splits, commissionCents: -1 }, idempotencyKey: key },
+        { holdId: id(20), splits: { ...splits, tipCents: 100 }, idempotencyKey: key },
+        { holdId: id(20), idempotencyKey: key },
+      ],
+    },
+    output: {
+      valid: [{ holdId: id(20), capturedCents: 3564 }],
+      invalid: [{ holdId: id(20) }, { holdId: id(20), capturedCents: -1 }],
+    },
+  },
+  release: {
+    input: {
+      valid: [
+        { holdId: id(20), idempotencyKey: key },
+        { holdId: id(20), amountCents: 1000, idempotencyKey: key },
+      ],
+      invalid: [
+        { holdId: id(20) },
+        { holdId: id(20), amountCents: 0, idempotencyKey: key },
+        { idempotencyKey: key },
+      ],
+    },
+    output: {
+      valid: [{ holdId: id(20), releasedCents: 3564 }],
+      invalid: [{ releasedCents: 3564 }, { holdId: id(20), releasedCents: "all" }],
+    },
+  },
+  createPaymentLink: {
+    input: {
+      valid: [
+        {
+          userId: sample.userId,
+          refType: "order",
+          refId: sample.orderId,
+          amountCents: 2710,
+          idempotencyKey: key,
+        },
+      ],
+      invalid: [
+        { userId: sample.userId, refType: "order", refId: sample.orderId, amountCents: 2710 },
+        {
+          userId: sample.userId,
+          refType: "gift",
+          refId: sample.orderId,
+          amountCents: 2710,
+          idempotencyKey: key,
+        },
+      ],
+    },
+    output: { valid: [link], invalid: [{ ...link, expiresAt: "in 30 minutes" }, {}] },
+  },
+  refund: {
+    input: {
+      valid: [
+        refund,
+        { ...refund, itemId: id(30) },
+        { ...refund, reasonKind: "goodwill", approvalIds: [sample.approvalId] },
+        {
+          ...refund,
+          reasonKind: "dispute_outcome",
+          approvalIds: [sample.approvalId, "Yk3Jq8sVb2Lk9XwYt5RzPa"],
+        },
+      ],
+      invalid: [
+        { ...refund, reasonKind: "goodwill" },
+        { ...refund, reasonKind: "dispute_outcome", approvalIds: [] },
+        { ...refund, reasonKind: "other" },
+        { ...refund, amountCents: 0 },
+        { ...refund, idempotencyKey: undefined },
+        { ...refund, destination: "card" },
+        { ...refund, approvalIds: [sample.approvalId, sample.approvalId, sample.approvalId] },
+      ],
+    },
+    output: {
+      valid: [{ refundId: id(22), refundedCents: 749, destination: "wallet" }],
+      invalid: [
+        { refundId: id(22), refundedCents: 749, destination: "bank" },
+        { refundId: id(22) },
+      ],
+    },
+  },
+  getLedger: {
+    input: {
+      valid: [{ filter: {} }, { filter: { userId: sample.userId, period }, page: { limit: 50 } }],
+      invalid: [{}, { filter: { account: "user_wallet" } }, { filter: {}, page: { limit: 1000 } }],
+    },
+    output: {
+      valid: [
+        {
+          items: [
+            {
+              transactionId: id(40),
+              kind: "hold",
+              account: `user_wallet:${sample.userId}`,
+              amountCents: -3564,
+              refType: "order",
+              refId: sample.orderId,
+              createdAt: sample.time,
+            },
+          ],
+        },
+        { items: [], nextCursor: "c2" },
+      ],
+      invalid: [
+        {
+          items: [
+            {
+              transactionId: id(40),
+              kind: "hold",
+              account: "x",
+              amountCents: 35.64,
+              createdAt: sample.time,
+            },
+          ],
+        },
+        {},
+      ],
+    },
+  },
+  runPayouts: {
+    input: {
+      valid: [{ period, idempotencyKey: key }],
+      invalid: [
+        { period },
+        { period: { from: "2026-11-22", to: "2026-11-16" }, idempotencyKey: key },
+      ],
+    },
+    output: { valid: [{ workflowId: "payouts-2026-11-22" }], invalid: [{}, { workflowId: "" }] },
+  },
+  createConnectOnboardingLink: {
+    input: {
+      valid: [{ vendorJwt: sample.sessionJwt, idempotencyKey: key }],
+      invalid: [
+        { vendorId: sample.vendorId, idempotencyKey: key },
+        { vendorJwt: "not a jwt", idempotencyKey: key },
+        { vendorJwt: sample.sessionJwt },
+      ],
+    },
+    output: {
+      valid: [{ url: "https://connect.stripe.com/setup/s/abc", expiresAt: sample.later }],
+      invalid: [{ url: "connect.stripe.com" }, {}],
+    },
+  },
+  closeWallet: {
+    input: {
+      valid: [
+        {
+          userId: sample.userId,
+          proof: { kind: "link", linkToken: sample.linkToken },
+          idempotencyKey: key,
+        },
+        {
+          userId: sample.userId,
+          proof: { kind: "staff", approvalIds: [sample.approvalId] },
+          idempotencyKey: key,
+        },
+      ],
+      invalid: [
+        { userId: sample.userId, idempotencyKey: key },
+        { userId: sample.userId, proof: { kind: "staff", approvalIds: [] }, idempotencyKey: key },
+        { userId: sample.userId, proof: { kind: "trust_me" }, idempotencyKey: key },
+        { userId: sample.userId, proof: { kind: "link", linkToken: sample.linkToken } },
+      ],
+    },
+    output: {
+      valid: [
+        { refundedCents: 1500, remainderCents: 0 },
+        { refundedCents: 0, remainderCents: 1500 },
+      ],
+      invalid: [{ refundedCents: 1500 }, { refundedCents: 15.5, remainderCents: 0 }],
+    },
+  },
+  getVendorStatement: {
+    input: {
+      valid: [
+        { vendorJwt: sample.sessionJwt, period, format: "json" },
+        { vendorJwt: sample.sessionJwt, period, format: "csv" },
+      ],
+      invalid: [
+        { vendorId: sample.vendorId, period, format: "json" },
+        { vendorJwt: sample.sessionJwt, period, format: "pdf" },
+        { vendorJwt: sample.sessionJwt, format: "csv" },
+      ],
+    },
+    output: {
+      valid: [
+        {
+          format: "json",
+          lines: [
+            {
+              period,
+              salesCents: 241860,
+              commissionCents: 12093,
+              refundsCents: 1498,
+              taxCollectedCents: 0,
+              paidCents: 228269,
+              status: "paid",
+            },
+          ],
+          totalPaidCents: 228269,
+        },
+        { format: "csv", filename: "statement-2026-11-16.csv", csv: "week,sales\n" },
+      ],
+      invalid: [
+        { format: "pdf", url: "https://x.example/s.pdf" },
+        { format: "json", lines: [{ period, salesCents: -1 }], totalPaidCents: 0 },
+        { format: "csv" },
+      ],
+    },
+  },
+  getCheckoutUrl: {
+    input: {
+      valid: [{ linkToken: sample.linkToken }],
+      invalid: [{}, { linkToken: "short" }, { linkToken: sample.linkToken, userId: sample.userId }],
+    },
+    output: {
+      valid: [{ url: "https://checkout.stripe.com/c/pay/cs_test_abc", expiresAt: sample.later }],
+      invalid: [{ url: "javascript:alert(1)", expiresAt: sample.later }, {}],
+    },
+  },
+  getChargebackCase: {
+    input: { valid: [{ caseId: id(23) }], invalid: [{}, { caseId: "case-1" }] },
+    output: {
+      valid: [chargebackCase, { ...chargebackCase, status: "won" }],
+      invalid: [
+        { ...chargebackCase, status: "pending" },
+        { ...chargebackCase, evidenceDueAt: undefined },
+      ],
+    },
+  },
+  submitChargebackEvidence: {
+    input: {
+      valid: [
+        {
+          caseId: id(23),
+          evidenceKeys: ["chargebacks/23/summary.pdf"],
+          approvalIds: [sample.approvalId],
+          idempotencyKey: key,
+        },
+      ],
+      invalid: [
+        { caseId: id(23), evidenceKeys: [], approvalIds: [sample.approvalId], idempotencyKey: key },
+        { caseId: id(23), evidenceKeys: ["a.pdf"], approvalIds: [], idempotencyKey: key },
+        { caseId: id(23), evidenceKeys: ["a.pdf"], idempotencyKey: key },
+        { caseId: id(23), evidenceKeys: ["a.pdf"], approvalIds: [sample.approvalId] },
+      ],
+    },
+    output: { valid: [{ ok: true }], invalid: [{ ok: false }, {}] },
+  },
+};

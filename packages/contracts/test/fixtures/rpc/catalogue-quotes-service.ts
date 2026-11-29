@@ -1,0 +1,325 @@
+import type { z } from "zod";
+
+import type { catalogueQuotesMethods } from "../../../src/rpc/catalogue-quotes-service";
+import { id, sample } from "../sample";
+import type { RpcFixtures } from "../types";
+
+type In<M extends keyof typeof catalogueQuotesMethods> = z.input<
+  (typeof catalogueQuotesMethods)[M]["input"]
+>;
+
+const key = sample.idempotencyKey;
+const portalActor = { kind: "vendor", staffId: sample.staffId, via: "portal" } as const;
+const quoteId = id(70);
+const serviceId = id(71);
+const productHit = {
+  productId: sample.productId,
+  vendorId: sample.vendorId,
+  locationId: sample.locationId,
+  vendorName: "Mama Ada African Market",
+  name: "Garri 2 kg",
+  sizeLabel: "2 kg",
+  priceCents: 899,
+  inStock: true,
+  distanceM: 1200,
+  etaMinutes: 35,
+  deliveryFeeCents: 650,
+  rating: { avg: 4.7, count: 38 },
+  score: 0.82,
+} as const;
+const serviceHit = {
+  serviceId,
+  vendorId: sample.vendorId,
+  vendorName: "FixRight Plumbing",
+  name: "Emergency leak repair",
+  category: "plumbing",
+  pricingType: "hourly",
+  hourlyRateCents: 9500,
+  calloutFeeCents: 9500,
+  arrivalAt: sample.later,
+  distanceM: 4200,
+  score: 0.77,
+} as const;
+const liveProduct = {
+  productId: sample.productId,
+  vendorId: sample.vendorId,
+  locationId: sample.locationId,
+  name: "Garri 2 kg",
+  priceCents: 899,
+  taxCategory: "basic_grocery",
+  inStock: true,
+  active: true,
+} as const;
+const productInput = {
+  vendorId: sample.vendorId,
+  locationId: sample.locationId,
+  name: "Egusi 500 g",
+  category: "groceries_african",
+  priceCents: 749,
+  taxCategory: "basic_grocery",
+  inStock: true,
+  idempotencyKey: key,
+} as const;
+const bulkInput = {
+  vendorId: sample.vendorId,
+  locationId: sample.locationId,
+  format: "csv",
+  contentBase64: "bmFtZSxwcmljZQpHYXJyaSwxMi45OQo=",
+  idempotencyKey: key,
+} as const;
+const serviceInput = {
+  vendorId: sample.vendorId,
+  category: "plumbing",
+  name: "Leak repair",
+  pricingType: "hourly",
+  hourlyRateCents: 9500,
+  minHours: 1,
+  calloutFeeCents: 9500,
+  emergencyCalloutFeeCents: 14500,
+  afterHoursMultiplierBps: 15000,
+  idempotencyKey: key,
+} as const;
+const quoteRequest: In<"createQuoteRequest"> = {
+  userId: sample.userId,
+  vendorId: sample.vendorId,
+  serviceId,
+  description: "Water under the kitchen sink",
+  photoKeys: ["quotes/70/photo-1.jpg"],
+  idempotencyKey: key,
+};
+const submit = {
+  vendorId: sample.vendorId,
+  quoteId,
+  actor: portalActor,
+  amountCents: 28000,
+  validUntil: sample.later,
+  idempotencyKey: key,
+} as const;
+const quoteResult = {
+  quoteId,
+  status: "quoted",
+  vendorId: sample.vendorId,
+  serviceId,
+  amountCents: 28000,
+  validUntil: sample.later,
+} as const;
+const weights = {
+  proximity: 0.4,
+  eta: 0.15,
+  price: 0.15,
+  rating: 0.15,
+  reliability: 0.1,
+  familiarity: 0.05,
+} as const;
+
+export const catalogueQuotesRpcFixtures: RpcFixtures<typeof catalogueQuotesMethods> = {
+  searchProducts: {
+    input: {
+      valid: [{ query: "garri", userPoint: sample.point, fulfilment: "delivery", limit: 3 }],
+      invalid: [
+        { query: "", userPoint: sample.point, fulfilment: "delivery", limit: 3 },
+        { query: "garri", userPoint: sample.point, fulfilment: "delivery", limit: 500 },
+        { query: "garri", userPoint: sample.point, fulfilment: "shipping", limit: 3 },
+        { query: "garri", fulfilment: "pickup", limit: 3 },
+      ],
+    },
+    output: {
+      valid: [
+        { items: [productHit] },
+        { items: [{ ...productHit, etaMinutes: undefined, deliveryFeeCents: undefined }] },
+      ],
+      invalid: [
+        { items: [{ ...productHit, priceCents: 8.99 }] },
+        { items: [{ ...productHit, score: 2 }] },
+      ],
+    },
+  },
+  searchServices: {
+    input: {
+      valid: [
+        {
+          need: "leaking pipe",
+          category: "plumbing",
+          userPoint: sample.point,
+          at: sample.time,
+          emergency: true,
+        },
+        { need: "deep clean", userPoint: sample.point, at: sample.time, emergency: false },
+      ],
+      invalid: [
+        { need: "leaking pipe", userPoint: sample.point, at: sample.time },
+        {
+          need: "leaking pipe",
+          category: "Plumbing!",
+          userPoint: sample.point,
+          at: sample.time,
+          emergency: true,
+        },
+        { need: "leaking pipe", userPoint: sample.point, at: "tonight", emergency: true },
+      ],
+    },
+    output: {
+      valid: [{ items: [serviceHit] }, { items: [] }],
+      invalid: [
+        { items: [{ ...serviceHit, pricingType: "free" }] },
+        { items: [{ ...serviceHit, calloutFeeCents: -1 }] },
+      ],
+    },
+  },
+  getProducts: {
+    input: {
+      valid: [{ ids: [sample.productId] }, { ids: [sample.productId, id(72)] }],
+      invalid: [{ ids: [] }, { ids: ["garri"] }, { productIds: [sample.productId] }],
+    },
+    output: {
+      valid: [
+        { items: [liveProduct] },
+        { items: [{ ...liveProduct, inStock: false, stockQty: 0 }] },
+      ],
+      invalid: [
+        { items: [{ ...liveProduct, priceCents: -899 }] },
+        { items: [{ ...liveProduct, taxCategory: undefined }] },
+      ],
+    },
+  },
+  upsertProduct: {
+    input: {
+      valid: [
+        productInput,
+        {
+          ...productInput,
+          productId: sample.productId,
+          salePriceCents: 649,
+          saleStartsAt: sample.time,
+          saleEndsAt: sample.later,
+          imageKeys: ["products/7/main.webp"],
+          active: false,
+        },
+      ],
+      invalid: [
+        { ...productInput, priceCents: 0 },
+        { ...productInput, priceCents: 7.49 },
+        { ...productInput, idempotencyKey: undefined },
+        { ...productInput, imageKeys: Array.from({ length: 11 }, (_, n) => `p/${n}.webp`) },
+      ],
+    },
+    output: {
+      valid: [{ productId: sample.productId, created: true }],
+      invalid: [{ productId: sample.productId }, { productId: "egusi", created: true }],
+    },
+  },
+  bulkUpload: {
+    input: {
+      valid: [bulkInput, { ...bulkInput, format: "xlsx" }],
+      invalid: [
+        { ...bulkInput, format: "json" },
+        { ...bulkInput, contentBase64: "not base64!" },
+        { ...bulkInput, idempotencyKey: undefined },
+      ],
+    },
+    output: {
+      valid: [
+        { applied: true, created: 40, updated: 2, errors: [] },
+        {
+          applied: false,
+          created: 0,
+          updated: 0,
+          errors: [{ row: 7, field: "price", message: "Price must be a number" }],
+        },
+      ],
+      invalid: [
+        { applied: true, created: -1, updated: 0, errors: [] },
+        { applied: false, created: 0, updated: 0, errors: [{ row: 0, message: "bad" }] },
+      ],
+    },
+  },
+  upsertService: {
+    input: {
+      valid: [
+        serviceInput,
+        { ...serviceInput, serviceId, pricingType: "quote", hourlyRateCents: undefined },
+      ],
+      invalid: [
+        { ...serviceInput, pricingType: "daily" },
+        { ...serviceInput, afterHoursMultiplierBps: 5000 },
+        { ...serviceInput, calloutFeeCents: undefined },
+        { ...serviceInput, idempotencyKey: undefined },
+      ],
+    },
+    output: {
+      valid: [{ serviceId, created: false }],
+      invalid: [{ serviceId }, { created: true }],
+    },
+  },
+  createQuoteRequest: {
+    input: {
+      valid: [quoteRequest, { ...quoteRequest, serviceId: undefined, photoKeys: [] }],
+      invalid: [
+        { ...quoteRequest, idempotencyKey: undefined },
+        { ...quoteRequest, description: "" },
+        { ...quoteRequest, photoKeys: ["1", "2", "3", "4", "5", "6"] },
+        { ...quoteRequest, amountCents: 100 },
+      ],
+    },
+    output: {
+      valid: [{ quoteId, status: "requested" }],
+      invalid: [{ quoteId, status: "quoted" }, { status: "requested" }],
+    },
+  },
+  submitQuote: {
+    input: {
+      valid: [submit, { ...submit, note: "Includes parts" }],
+      invalid: [
+        { ...submit, amountCents: 0 },
+        { ...submit, amountCents: -28000 },
+        { ...submit, idempotencyKey: undefined },
+        { ...submit, actor: { ...portalActor, via: "email" } },
+      ],
+    },
+    output: {
+      valid: [quoteResult],
+      invalid: [
+        { ...quoteResult, status: "sent" },
+        { ...quoteResult, amountCents: 0 },
+      ],
+    },
+  },
+  acceptQuote: {
+    input: {
+      valid: [{ userId: sample.userId, quoteId, idempotencyKey: key }],
+      invalid: [
+        { userId: sample.userId, quoteId },
+        { userId: sample.userId, idempotencyKey: key },
+        { userId: sample.userId, quoteId, amountCents: 1, idempotencyKey: key },
+      ],
+    },
+    output: {
+      valid: [{ ...quoteResult, status: "accepted" }],
+      invalid: [
+        { ...quoteResult, status: "ok" },
+        { ...quoteResult, validUntil: undefined },
+      ],
+    },
+  },
+  getRankingWeights: {
+    input: {
+      valid: [{ category: "plumbing" }],
+      invalid: [{}, { category: "Plumbing" }, { category: "plumbing", emergency: true }],
+    },
+    output: {
+      valid: [
+        { category: "groceries_african", version: 3, weights },
+        {
+          category: "plumbing",
+          version: 1,
+          weights,
+          emergencyWeights: { ...weights, proximity: 0.15, eta: 0.5, price: 0.05, familiarity: 0 },
+        },
+      ],
+      invalid: [
+        { category: "plumbing", version: 0, weights },
+        { category: "plumbing", version: 1, weights: { ...weights, eta: 1.5 } },
+      ],
+    },
+  },
+};
