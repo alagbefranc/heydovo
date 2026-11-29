@@ -4,6 +4,10 @@ name: CI
 on:
   push:
   pull_request:
+  # Daily, on the default branch: re-runs every gate, so a CVE published after the last push is
+  # still caught (docs/TESTING.md, "Daily re-scan"). GitHub emails the repo owner when it fails.
+  schedule:
+    - cron: "17 9 * * *"
 
 permissions:
   contents: read
