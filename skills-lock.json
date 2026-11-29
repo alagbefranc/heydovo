@@ -7,6 +7,62 @@
       "sourceType": "github",
       "skillPath": "skills/refero-design/SKILL.md",
       "computedHash": "c1136328763bb1556080044afe98d2a62d9117b44ed4a75fbd12f6e556097f59"
+    },
+    "telnyx-ai-assistants-javascript": {
+      "source": "team-telnyx/ai",
+      "commit": "531e8001cee0cbdbb393ec60fb97dc052bd5919d",
+      "sourceType": "github",
+      "skillPath": "skills/telnyx-ai-assistants-javascript/SKILL.md",
+      "computedHash": "caf87421ca9a747a85d20989d687f0fe2818003ac37af1f16e27a3dd7acd0520"
+    },
+    "telnyx-messaging-javascript": {
+      "source": "team-telnyx/ai",
+      "commit": "531e8001cee0cbdbb393ec60fb97dc052bd5919d",
+      "sourceType": "github",
+      "skillPath": "skills/telnyx-messaging-javascript/SKILL.md",
+      "computedHash": "1a14bd6ab80ed0fab1bae2b518388069643ee0f42bf48c19e2f592c3f8385886"
+    },
+    "telnyx-messaging-profiles-javascript": {
+      "source": "team-telnyx/ai",
+      "commit": "531e8001cee0cbdbb393ec60fb97dc052bd5919d",
+      "sourceType": "github",
+      "skillPath": "skills/telnyx-messaging-profiles-javascript/SKILL.md",
+      "computedHash": "a39276e8cdf801415f7e900a296b6c84bfba4de282637127a56d1918738ca379"
+    },
+    "telnyx-numbers-config-javascript": {
+      "source": "team-telnyx/ai",
+      "commit": "531e8001cee0cbdbb393ec60fb97dc052bd5919d",
+      "sourceType": "github",
+      "skillPath": "skills/telnyx-numbers-config-javascript/SKILL.md",
+      "computedHash": "a4482fc94c192438cbc7522628196d0e6508cd1ab5d07d25e604fd526057bb7b"
+    },
+    "telnyx-numbers-javascript": {
+      "source": "team-telnyx/ai",
+      "commit": "531e8001cee0cbdbb393ec60fb97dc052bd5919d",
+      "sourceType": "github",
+      "skillPath": "skills/telnyx-numbers-javascript/SKILL.md",
+      "computedHash": "3a05756a0ba1dfd1270dc4d9ee18312d1a911dfad2e45fb24ed222b25370a8d3"
+    },
+    "telnyx-verify-javascript": {
+      "source": "team-telnyx/ai",
+      "commit": "531e8001cee0cbdbb393ec60fb97dc052bd5919d",
+      "sourceType": "github",
+      "skillPath": "skills/telnyx-verify-javascript/SKILL.md",
+      "computedHash": "48f16eb91f575fb887edf3488ad8d22ae8baec6c48135eb74a0afe9dfee39b1b"
+    },
+    "telnyx-voice-javascript": {
+      "source": "team-telnyx/ai",
+      "commit": "531e8001cee0cbdbb393ec60fb97dc052bd5919d",
+      "sourceType": "github",
+      "skillPath": "skills/telnyx-voice-javascript/SKILL.md",
+      "computedHash": "c216b9a55a9e44ed7be12ad780b7e4718b06c1587b638012aa3994b5a0ebb550"
+    },
+    "telnyx-whatsapp-javascript": {
+      "source": "team-telnyx/ai",
+      "commit": "531e8001cee0cbdbb393ec60fb97dc052bd5919d",
+      "sourceType": "github",
+      "skillPath": "skills/telnyx-whatsapp-javascript/SKILL.md",
+      "computedHash": "1e882c23ec42b9c8f4a713045fbc2bf7227cdd2e0a251828a3747a70b1130caf"
     }
   }
 }

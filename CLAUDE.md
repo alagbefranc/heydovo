@@ -85,3 +85,8 @@ In Claude Code:
 ## MCP servers
 
 - **Refero** (`.mcp.json`): design references (screens, flows, styles from real apps and sites). Use it for UI and design work. Follow the `refero-design` skill (`.claude/skills/refero-design`) for any design work: research first, lock a visual source or an approved direction before drawing, and check the rendered result. It reads its token from the `REFERO_API_KEY` environment variable, set in the cloud environment's settings. Never commit the token.
+
+## Skills (`.claude/skills`, pinned in `skills-lock.json`)
+
+- **refero-design**: see "MCP servers" above.
+- **Telnyx** (eight JavaScript skills from `team-telnyx/ai`): messaging, messaging profiles, WhatsApp, voice, AI assistants, numbers, number settings, and verify (used here for Number Lookup only). They are the current Telnyx API and SDK reference for `messaging-gateway` (steps 8 and 21) and for number setup in `infra`. They are reference, not decisions: adding the `telnyx` package is still an "Ask before you" dependency, one-time codes stay in `auth-security-service` (not Telnyx Verify), and only `messaging-gateway` talks to Telnyx.
