@@ -182,8 +182,8 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
       linkId: Uuid,
       /**
        * This link needs an OTP before its action: always for a privacy request or closing an account,
-       * and before the first spend after 90 days without activity, a secret exposure or a PIN reset
-       * (AUTH.md §2). `otpVerifiedAt` is set once one was verified on this link.
+       * and before the first spend after 90 days without activity, a PIN exposure or a PIN reset
+       * (AUTH.md §2; a card exposure needs none, D-051). `otpVerifiedAt` is set once one was verified on this link.
        */
       otpRequired: z.boolean(),
       otpVerifiedAt: IsoUtc.optional(),

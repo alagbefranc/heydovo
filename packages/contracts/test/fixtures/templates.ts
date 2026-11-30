@@ -332,12 +332,18 @@ export const TEMPLATE_FIXTURES: {
     invalid: [{ code: "482193" }, null],
   },
   "secret.reminder": {
-    valid: [{}, { setupUrl: LINK }],
-    invalid: [{ pin: "4821" }, "text", { setupUrl: HTTP_LINK }],
+    valid: [{}, { setupUrl: LINK }, { changePinUrl: LINK }, { changePinLater: true }],
+    invalid: [
+      { pin: "4821" },
+      "text",
+      { setupUrl: HTTP_LINK },
+      { changePinUrl: HTTP_LINK },
+      { changePinLater: "yes" },
+    ],
   },
   "secret.number_hidden": {
-    valid: [{}],
-    invalid: [{ number: "1250" }, []],
+    valid: [{}, { changePinUrl: LINK }, { changePinLater: true }],
+    invalid: [{ number: "1250" }, [], { changePinUrl: HTTP_LINK }, { changePinLater: 1 }],
   },
   "emergency.safety_first": {
     valid: [

@@ -26,7 +26,7 @@ Implemented in auth-security-service (customers, links, checks), Supabase Auth (
 | Change PIN, add/change email, close account, privacy request | Secure link + OTP |
 | Unfreeze the account after your own "That wasn't me" | Secure link (`unfreeze`) + OTP + PIN; refused while a PIN-reset cooldown or a SIM-change block is active. Then, and for any freeze set by staff or after a lost chargeback, only staff can lift it (docs/ALGORITHMS.md §18) |
 | Change address or language | Chat is enough; the next order summary shows the new address |
-| First spend after 90 days inactive, after a secret exposure, or after a PIN reset | OTP + PIN |
+| First spend after 90 days inactive, after a PIN exposure (not a card exposure, D-051), or after a PIN reset | OTP + PIN |
 
 **PIN reset**: secure link → OTP → new PIN twice. Because carriers recycle numbers and SIMs can be swapped, after any PIN reset wallet spending above `pinResetCooldownCents` (default $50) is blocked for 24 h and the user is told on every channel we have (and by email if on file). Resets after 90+ days of inactivity also need an identity check by support (name, saved address, a recent order) before the wallet unlocks.
 

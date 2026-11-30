@@ -71,9 +71,10 @@ export interface MaskContext {
 export interface MaskOptions {
   /**
    * The check call failed or timed out (D-050): called inside this call with the candidates that
-   * were not checked, so the caller can queue a re-check that only auth-security can read (the
-   * mechanism is [CONFIRM] in D-050). A reset happens only if that re-check matches. Its errors are
-   * swallowed: the digits never leave in a result or an error.
+   * were not checked, so the caller can queue a re-check that only auth-security can read: each
+   * candidate sealed with auth-security's public key onto a queue with a 24 h expiry (D-051). A
+   * reset happens only if that re-check matches. At most 1 s; its errors are swallowed: the digits
+   * never leave in a result or an error.
    */
   recheck?: (candidates: readonly string[]) => Promise<void>;
 }

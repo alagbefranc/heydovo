@@ -113,6 +113,23 @@ const refundToFr = {
   card: "sur votre carte d'ici 5 à 10 jours ouvrables",
 };
 
+/**
+ * The "change my PIN" offer after an exposure check that could not run (D-051): a one-tap link, or,
+ * when the link could not be made (auth-security is down), an offer to send one.
+ */
+const changePinEn = (url: string | undefined, later: boolean | undefined): string =>
+  url !== undefined
+    ? ` If you'd like to change your PIN now, just tap: ${url}`
+    : later === true
+      ? " If you'd like to change your PIN, just ask me for a link."
+      : "";
+const changePinFr = (url: string | undefined, later: boolean | undefined): string =>
+  url !== undefined
+    ? ` Si vous voulez changer votre NIP maintenant, touchez ici : ${url}`
+    : later === true
+      ? " Si vous voulez changer votre NIP, demandez-moi simplement un lien."
+      : "";
+
 // --- "Was this you?" (docs/CONVERSATION.md §6) ------------------------------------------------
 
 const NOT_ME_BUTTON = {
@@ -821,13 +838,13 @@ export const customerTemplates = defineTemplates({
           ? `For your safety, I hid a number that matched your PIN. Wallet payments are paused until you set a new PIN. ${v.resetUrl === undefined ? "Ask me for a link to set a new one." : `Set one on this secure page: ${v.resetUrl}`} Your PIN only goes on our secure page, never in chat.`
           : v.onCall === true
             ? "If that was a card number, please don't share it on calls. I've hidden it."
-            : "For your safety, I hid a card number from your message. Never share card details in chat: card payments only happen on the secure payment page. If you think your card is at risk, call your bank.",
+            : "For your safety, I hid a card number from your message. Never share card details in chat: card payments only happen on the secure payment page. If you shared this card number anywhere else, call your bank.",
       fr: (v) =>
         v.kind === "pin"
           ? `Pour votre sécurité, j'ai masqué un nombre qui correspond à votre NIP. Les paiements par portefeuille sont suspendus jusqu'à ce que vous choisissiez un nouveau NIP. ${v.resetUrl === undefined ? "Demandez-moi un lien pour en choisir un nouveau." : `Choisissez-le sur cette page sécurisée : ${v.resetUrl}`} Votre NIP s'entre seulement sur notre page sécurisée, jamais dans la conversation.`
           : v.onCall === true
             ? "Si c'était un numéro de carte, ne le donnez pas pendant un appel, s'il vous plaît. Je l'ai masqué."
-            : "Pour votre sécurité, j'ai masqué un numéro de carte dans votre message. Ne partagez jamais vos données de carte dans la conversation : les paiements par carte se font seulement sur la page de paiement sécurisée. Si vous pensez que votre carte est à risque, appelez votre banque.",
+            : "Pour votre sécurité, j'ai masqué un numéro de carte dans votre message. Ne partagez jamais vos données de carte dans la conversation : les paiements par carte se font seulement sur la page de paiement sécurisée. Si vous avez donné ce numéro de carte ailleurs, appelez votre banque.",
     },
   }),
 
@@ -850,27 +867,39 @@ export const customerTemplates = defineTemplates({
        * hidden without any check, and the reply points back to the secure page.
        */
       setupUrl: HttpsUrl.optional(),
+      /**
+       * A `pin_reset` link offered right away when the exposure check could not run (D-051), so the
+       * customer can change the PIN without waiting for the re-check. Not shown with `setupUrl`.
+       */
+      changePinUrl: HttpsUrl.optional(),
+      /** The link could not be made (auth-security is down): offer to send one (D-051). */
+      changePinLater: z.boolean().optional(),
     }),
     text: {
       en: (v) =>
         v.setupUrl === undefined
-          ? "I hid part of your message to keep it safe. Please never share PINs, passwords or codes in chat. A PIN is only entered on our secure page."
+          ? `I hid part of your message to keep it safe. Please never share PINs, passwords or codes in chat. A PIN is only entered on our secure page.${changePinEn(v.changePinUrl, v.changePinLater)}`
           : `I've hidden that for your safety. PINs are only set on the secure page: ${v.setupUrl}`,
       fr: (v) =>
         v.setupUrl === undefined
-          ? "J'ai masqué une partie de votre message par sécurité. Ne partagez jamais de NIP, de mot de passe ou de code dans la conversation. Un NIP s'entre seulement sur notre page sécurisée."
+          ? `J'ai masqué une partie de votre message par sécurité. Ne partagez jamais de NIP, de mot de passe ou de code dans la conversation. Un NIP s'entre seulement sur notre page sécurisée.${changePinFr(v.changePinUrl, v.changePinLater)}`
           : `Je l'ai masqué pour votre sécurité. Un NIP se choisit seulement sur la page sécurisée : ${v.setupUrl}`,
     },
   }),
 
   "secret.number_hidden": template({
     audience: "customer",
-    vars: z.strictObject({}),
+    vars: z.strictObject({
+      /** A `pin_reset` link offered right away when the exposure check could not run (D-051). */
+      changePinUrl: HttpsUrl.optional(),
+      /** The link could not be made (auth-security is down): offer to send one (D-051). */
+      changePinLater: z.boolean().optional(),
+    }),
     text: {
-      en: () =>
-        `I hid a number in your message in case it was a PIN or a code. If it was something else, please send it again with a word, for example "unit 1250" or "buzzer 4821".`,
-      fr: () =>
-        "J'ai masqué un nombre dans votre message au cas où ce serait un NIP ou un code. Si c'était autre chose, renvoyez-le avec un mot, par exemple « app. 1250 » ou « interphone 4821 ».",
+      en: (v) =>
+        `I hid a number in your message in case it was a PIN or a code. If it was something else, please send it again with a word, for example "unit 1250" or "buzzer 4821".${changePinEn(v.changePinUrl, v.changePinLater)}`,
+      fr: (v) =>
+        `J'ai masqué un nombre dans votre message au cas où ce serait un NIP ou un code. Si c'était autre chose, renvoyez-le avec un mot, par exemple « app. 1250 » ou « interphone 4821 ».${changePinFr(v.changePinUrl, v.changePinLater)}`,
     },
   }),
 

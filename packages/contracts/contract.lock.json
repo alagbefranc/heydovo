@@ -945,7 +945,7 @@
   },
   "template:secret.number_hidden": {
     "status": "draft",
-    "fingerprint": "294283c210a9749a"
+    "fingerprint": "03e7204dbe22480d"
   },
   "template:secret.otp_in_chat": {
     "status": "draft",
@@ -953,7 +953,7 @@
   },
   "template:secret.reminder": {
     "status": "draft",
-    "fingerprint": "c92b106eb7a30ea2"
+    "fingerprint": "64b0fc287b67334c"
   },
   "template:security.frozen": {
     "status": "draft",

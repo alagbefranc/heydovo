@@ -164,7 +164,7 @@ Every decision the owner made in a question-and-answer round, dated, so later se
 These follow from the owner's own AUTH.md rather than a new answer; listed so they are not mistaken for designs.
 - The verified actor shapes of AUTH.md §6 replace the earlier `VendorActor {kind, staffId, via}` and the staff id fields.
 - A privacy export needs an OTP on the link (AUTH.md §2 step-up table), like closing an account.
-- The first spend after 90 days without activity, a secret exposure or a PIN reset needs an OTP before the PIN (`OTP_REQUIRED`).
+- The first spend after 90 days without activity, a secret exposure or a PIN reset needs an OTP before the PIN (`OTP_REQUIRED`). (Since D-051: a PIN exposure only, not a card.)
 - A PIN reset after 90+ days without activity needs a support identity check: block and review item `inactive_reset`.
 - Setting names `pinResetCooldownCents` / `pinResetCooldownHours`, as in AUTH.md §2.
 - `approveStaffAction` is open to the staff owner as well (AUTH.md §7) and needs a fresh 2FA (AUTH.md §4).
@@ -338,4 +338,29 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Open [CONFIRM]:** the re-check needs the candidate digits to wait up to 24 h, while §15 says they are never stored or queued. Proposed: the gateway seals them so only auth-security can read them (HPKE to an auth-security public key, the private key in Secrets Store), queues only the sealed blob with a 24 h expiry, and deletes it after the re-check; auth-security compares on re-check and acts only on a match. Needs: a new key pair in docs/ENV.md, a re-check contract (an auth-security method or event), a THREAT_MODEL entry, and the owner's OK. Until then a failed check hides and warns and nothing is re-checked. Built with messaging-gateway (step 8) and auth-security.
 - **Open (owner):** a card heard on a call still reports `security.secret_exposed(kind: card)`, and docs/ALGORITHMS.md (AUTH re-verification) and docs/SECURITY.md re-verify a customer after a card exposure. With the mild "if that was a card" wording, should a card on a call skip that re-verification (hide and warn only)? Unchanged until decided.
 - **Files:** docs/ALGORITHMS.md, packages/sdk (masking, CLAUDE.md), packages/contracts (templates, fixtures, REVIEW.md, contract.lock.json), docs/CONTRACTS.md.
-- **Status:** Applied, except the re-check carrier (open above).
+- **Status:** Applied. The re-check carrier and card exposures were decided in D-051; the readings above were approved as built (D-051).
+
+### D-051 The re-check carrier, and card exposures
+- **Question:** the two questions D-050 left open: how a re-check after a failed exposure check carries the digits for up to 24 h, and whether a card heard on a call should trigger re-verification. Also: the readings applied in D-050.
+- **Decision:**
+  1. The three readings in D-050 are approved as built.
+  2. **Re-check storage:** approved, with these constraints. The gateway encrypts each candidate with auth-security's public key (HPKE, X25519 sealed box); only auth-security holds the private key (Secrets Store, versioned, rotated with the pepper schedule), and the gateway cannot read a sealed candidate back. The payload holds only `{ userId, candidate, messageId, createdAt }`, with `userId` and `messageId` bound as associated data. A dedicated queue with a 24 h expiry; its dead-letter queue also expires within 24 h; never logged, never in analytics; no retries past 24 h. auth-security decrypts in memory only, compares, discards and emits the result. Each re-check counts toward the 5 daily checks; at most 3 pending re-checks per user. The warning also offers a one-tap "change my PIN" link right away, so the customer does not depend on the re-check. §15 now says the digits are never stored or queued "in readable form".
+  3. **Cards:** no re-verification for a card exposure, on calls or in chat: re-verifying the Dovo identity does not protect a card. A card exposure is hide and warn (the mild wording on calls; in chat the warning also says to call the bank if the card number was shared anywhere else). No PIN reset. Re-verification stays for a PIN exposure only; docs/SECURITY.md and docs/AUTH.md say "after a PIN exposure".
+- **How it was applied:**
+  - docs/ALGORITHMS.md §15 (the re-check carrier, the "in readable form" wording, the change-PIN link on a failed check), §7 and §10 (re-verification and the OTP before a spend: after a PIN exposure, not a card), docs/SECURITY.md (Accounts and identity), docs/AUTH.md §2, docs/CONTRACTS.md.
+  - packages/contracts (draft, backward compatible): `secret.reminder` and `secret.number_hidden` take an optional `changePinUrl` (a `pin_reset` link, not shown with `setupUrl`) or `changePinLater` (the link could not be made: an offer to send one); the chat card warning says "If you shared this card number anywhere else, call your bank."; the `resolveLink` note says a PIN exposure. REVIEW.md and contract.lock.json regenerated.
+  - Readings applied where the answers left room (independent review, same day): a re-check compares with the PIN in place when the message arrived, so an open `pin_reset` link (the change-PIN link included) does not stop it, and a PIN changed since ends it with nothing more; the change-PIN link is an ordinary `pin_reset` link, so it brings the reset cooldown and alert of AUTH.md §2; when auth-security is down and the link cannot be made, the warning offers to send one; beyond 3 pending re-checks a failed check still hides and warns, without a re-check; while the change-PIN link is open (30 min), new messages are handled as "a PIN is being chosen" (every number hidden, no check and no re-check), as for any open `pin_reset` link.
+  - packages/sdk masking needs no change: `checkFailed` tells the caller to attach `changePinUrl`, and the `recheck` hook hands it the candidates to seal.
+- **To build with the services (steps 6 and 8), each listed here so it is not missed:**
+  - packages/contracts: the re-check queue message (only the sealed blob, the key version, `userId` and `messageId`); a `message.received` field telling the agent the check call failed (the redaction kinds alone cannot tell it from "unavailable"), so it attaches `changePinUrl`; auth-security as a producer of `security.secret_exposed` (it emits it on a re-check match).
+  - infra: the re-check queue and its dead-letter queue with a 24 h retention and a retry cap that never runs past 24 h.
+  - The 3-pending count per user, kept by the gateway without any digits (a counter per user that expires within 24 h).
+  - Key rotation: the old private key stays until the last blob sealed with it has expired (24 h after rotation).
+  - docs/ENV.md: the key pair (auth-security's private key in Secrets Store; its public key for messaging-gateway).
+  - docs/THREAT_MODEL.md: an entry for the sealed re-check queue, and its "PIN or card typed into chat" row, which still says "forced PIN reset" (a protected doc not in this decision's list: aligned with the owner's OK).
+  - The HPKE library (a new dependency, asked for then).
+  - Tests: nothing logged, `userId` and `messageId` bound as associated data (a blob replayed for another user or message fails), expiry and the retry cap.
+  - services/messaging-gateway and services/auth-security-service CLAUDE.md (sealed re-checks; re-verification after a PIN exposure only).
+- **Open (owner):** mcp-connector-service also calls the exposure check (Meta Muse tool arguments, step 22): whether its failed checks are re-checked the same way.
+- **Status:** Applied (the items to build with the services are open).
+
