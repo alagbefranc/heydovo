@@ -87,10 +87,28 @@ run "hsts_for_a_year_on_every_subdomain_without_preload" {
   }
 }
 
+run "email_rules_stay_off_unless_switched_on" {
+  command = plan
+  module {
+    source = "../../modules/platform"
+  }
+  variables {
+    owner_inbox = "owner@example.com"
+  }
+
+  assert {
+    condition     = length(cloudflare_email_routing_rule.to_owner) == 0 && length(cloudflare_dns_record.dmarc) == 1
+    error_message = "Account-owned tokens cannot manage Email Routing: the rules stay off by default, DMARC stays on."
+  }
+}
+
 run "without_the_owner_s_inbox_nothing_is_forwarded" {
   command = plan
   module {
     source = "../../modules/platform"
+  }
+  variables {
+    manage_email_rules = true
   }
 
   assert {
@@ -109,7 +127,8 @@ run "the_five_addresses_forward_to_the_owner" {
     source = "../../modules/platform"
   }
   variables {
-    owner_inbox = " owner@example.com "
+    manage_email_rules = true
+    owner_inbox        = " owner@example.com "
   }
 
   assert {
@@ -132,8 +151,9 @@ run "only_the_environment_that_manages_the_zone_touches_it" {
     source = "../../modules/platform"
   }
   variables {
-    manage_zone = false
-    owner_inbox = "owner@example.com"
+    manage_email_rules = true
+    manage_zone        = false
+    owner_inbox        = "owner@example.com"
   }
 
   assert {

@@ -4,6 +4,9 @@
 # added once; it comes from the `staging-infra` secret OWNER_INBOX and never appears in the
 # repository or a plan (the variable is sensitive). These are zone-wide: only the environment with
 # `manage_zone = true` creates them (staging and production share the zone, D-044).
+# The forwarding rules are off (`manage_email_rules = false`): Cloudflare's account-owned API tokens
+# do not cover Email Routing (its compatibility matrix), so the owner keeps the five rules in the
+# dashboard. They come back here if that changes; DMARC stays here either way.
 
 locals {
   has_owner_inbox = nonsensitive(trimspace(var.owner_inbox) != "")
@@ -13,7 +16,7 @@ locals {
 }
 
 resource "cloudflare_email_routing_rule" "to_owner" {
-  for_each = var.manage_zone && local.has_owner_inbox ? toset(local.forwarded_addresses) : toset([])
+  for_each = var.manage_zone && var.manage_email_rules && local.has_owner_inbox ? toset(local.forwarded_addresses) : toset([])
 
   zone_id = data.cloudflare_zone.heydovo.zone_id
   name    = "${each.key}@ to the owner"

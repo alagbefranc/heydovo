@@ -100,6 +100,7 @@ Found on Supabase's Postgres 17.12 image (the version staging runs); to confirm 
 
 ## Email for heydovo.com (step 3, D-060)
 - Where `support@`, `privacy@` and `vendors@` go. (Done: the owner's inbox, like `ops@`, D-062.)
+- The five forwards (`ops@`, `support@`, `privacy@`, `vendors@`, `admin@`) live in the Email Routing dashboard, not Terraform: Cloudflare's account-owned API tokens cannot manage Email Routing. When they can, turn `manage_email_rules` on in infra and import the dashboard rules first, so nothing is created twice.
 - The DMARC policy. It is `p=none` (monitoring only) today. A stricter policy (`quarantine`, then `reject`) stops others sending as heydovo.com, but it also refuses mail the owner sends "as" a heydovo.com address from another mailbox. (Recommended: `reject` once notification-service's Email Service sending is set up, step 17, and every sender is aligned.)
 
 ## Monitoring (step 3, D-061)

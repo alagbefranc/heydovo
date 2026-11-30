@@ -64,3 +64,9 @@ variable "manage_zone" {
   type        = bool
   default     = false
 }
+
+variable "manage_email_rules" {
+  description = "Whether Terraform manages the Email Routing forwarding rules. Off: account-owned API tokens cannot manage Email Routing, so the owner sets them in the dashboard (D-062, D-063)."
+  type        = bool
+  default     = false
+}
