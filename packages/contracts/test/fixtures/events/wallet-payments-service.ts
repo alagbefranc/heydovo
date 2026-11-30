@@ -141,4 +141,32 @@ export const walletPaymentsEventFixtures: EventFixtures<typeof walletPaymentsEve
       { userId: sample.userId, refundedCents: -1, remainderCents: 0 },
     ],
   },
+  "refund.review_required": {
+    valid: [
+      {
+        userId: sample.userId,
+        refType: "order",
+        refId: sample.orderId,
+        itemId: id(30),
+        amountCents: 1798,
+        countInWindow: 3,
+        centsInWindow: 4200,
+      },
+    ],
+    invalid: [
+      {
+        userId: sample.userId,
+        refType: "order",
+        refId: sample.orderId,
+        amountCents: 1798,
+        countInWindow: 0,
+        centsInWindow: 4200,
+      },
+      { userId: sample.userId, refType: "order", refId: sample.orderId, amountCents: 1798 },
+    ],
+  },
+  "payout_account.changed": {
+    valid: [{ vendorId: sample.vendorId, changedAt: sample.time }],
+    invalid: [{ vendorId: sample.vendorId }, { vendorId: "v1", changedAt: sample.time }],
+  },
 };

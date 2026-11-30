@@ -11,7 +11,7 @@ Users text or call one number. Dovo:
 Vendors run their business in the vendor portal. Staff run the platform from the admin portal. The public website (landing page, `/start` link, legal pages) is `apps/website`.
 
 ## Product principle
-The conversation is the product. Keep every customer and vendor flow as low-friction as it can safely be: buttons before typing, one plain word where the risk is low, and an extra step (a code, a confirmation) only where a mistake or a faked message would cost money or stop a store. Vendors run orders by text while the dashboard shows the same orders. Details: `docs/CONVERSATION.md`, "Guiding principle".
+The conversation is the product. Keep every customer and vendor flow as low-friction as it can safely be: people talk naturally and Dovo never asks them to type a command word, buttons are a convenience where the channel has them, and an extra step (a code, a confirmation) is added only where a mistake or a faked message would cost money or stop a store. Vendors run orders by text while the dashboard shows the same orders. Details: `docs/CONVERSATION.md` §1, §3 and §5.
 
 ## Golden rules (never break these)
 1. Work on ONE service or ONE app per session. Say which one at the start.
@@ -60,7 +60,7 @@ The conversation is the product. Keep every customer and vendor flow as low-fric
 - `docs/` ARCHITECTURE, CONTRACTS, ALGORITHMS, CONVERSATION, SECURITY, AUTH, RLS_POLICIES, ENV, THREAT_MODEL, TESTING, BUILD_PLAN, DECISIONS (every owner decision, dated), SYSTEM_DESIGN (the checklist each step is held to), LAUNCH (the non-code launch track), OPEN_ITEMS
 
 ## Business constants (defaults; editable in admin settings)
-- Customer service fee: $2.50 per order (250 cents). Delivery fee: the courier fee quoted in the summary; the customer pays exactly that, never more (the platform absorbs increases and keeps decreases) [CONFIRM wording with lawyer]. Pickup: no delivery fee.
+- Customer service fee: $2.50 per order (250 cents). Delivery fee: the courier fee quoted in the summary; the customer pays exactly that, never more without a new summary and their consent (the platform absorbs increases up to the cap and keeps decreases; above the cap the customer is asked only about the part above it, docs/DECISIONS.md D-022 and D-037) [CONFIRM wording with lawyer]. Pickup: no delivery fee.
 - Commission: 5% (500 bps) product vendors, 8% (800 bps) service vendors, on the pre-tax subtotal.
 - Languages: English and French. Currency: CAD. Country: Canada.
 

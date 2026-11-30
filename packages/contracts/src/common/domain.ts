@@ -49,6 +49,11 @@ export const CustomerActor = z
  * and through which door. Every vendor-portal method takes its vendor scope from here, never from
  * a separate field a caller could set.
  */
+/** A vendor business's review status (vendor-service owns it). */
+export const VendorStatus = z
+  .enum(["applied", "under_review", "approved", "paused", "rejected", "closed"])
+  .meta({ id: "VendorStatus" });
+
 export const VendorActor = z
   .strictObject({
     kind: z.literal("vendor"),
@@ -56,6 +61,11 @@ export const VendorActor = z
     vendorId: Uuid,
     role: z.enum(["owner", "manager", "staff"]),
     locationIds: z.array(Uuid).max(50),
+    /**
+     * From vendor-service when the actor is built (cached briefly, never from a token), so services
+     * and RLS (`app.vendor_status`) can require an approved vendor on operational paths (D-040).
+     */
+    vendorStatus: VendorStatus,
     via: VendorActorVia,
   })
   .meta({ id: "VendorActor" });
@@ -219,6 +229,8 @@ export const LinkPurpose = z
     "not_me",
     "muse_link",
     "clients",
+    /** Unfreezing an account yourself: the link, then an OTP, then the PIN (answer 1b, 2026-11-30). */
+    "unfreeze",
   ])
   .meta({ id: "LinkPurpose" });
 
@@ -271,6 +283,8 @@ export const ReviewItemKind = z
     "exposure_limit",
     "chargeback",
     "inactive_reset",
+    /** A photo refund past the per-customer limits: staff review it, it is not refused (2026-11-30). */
+    "photo_refund_review",
     "wallet_close_remainder",
     "erasure_overdue",
   ])
@@ -279,6 +293,7 @@ export const ReviewItemKind = z
 export type Actor = z.infer<typeof Actor>;
 export type ActorVia = z.infer<typeof ActorVia>;
 export type VendorActor = z.infer<typeof VendorActor>;
+export type VendorStatus = z.infer<typeof VendorStatus>;
 export type StaffActor = z.infer<typeof StaffActor>;
 export type CustomerActor = z.infer<typeof CustomerActor>;
 export type VerifiedActor = z.infer<typeof VerifiedActor>;

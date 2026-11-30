@@ -1,7 +1,7 @@
 # Vendor dashboard — design (ahead of Step 18)
 
 Design canvas: https://claude.ai/artifact/Jkym5jTFYVxSGZMFRczMZR (private to its owner until shared).
-Status: a design to review, not built. Redrawn on 2026-11-28 in the Hey Dovo brand as published on heydovo.com (the first version used a look that was not the brand's). Nothing here is code for the product. Rules it follows: docs/ALGORITHMS.md §14, §17, §18, §19 and docs/CONVERSATION.md ("Guiding principle").
+Status: a design to review, not built. Redrawn on 2026-11-28 in the Hey Dovo brand as published on heydovo.com (the first version used a look that was not the brand's). Nothing here is code for the product. Rules it follows: docs/ALGORITHMS.md §14, §17, §18, §19 and docs/CONVERSATION.md (§1 and §5).
 
 ## Screens on the canvas
 | # | Screen | What it settles |

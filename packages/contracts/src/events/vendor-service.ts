@@ -1,8 +1,8 @@
 import { z } from "zod";
 
-import { VendorKind, VendorStaffRole } from "../common/domain";
+import { VendorKind, VendorStaffRole, VendorStatus } from "../common/domain";
 import { AuthUserId, IsoDate, Uuid } from "../common/primitives";
-import { CategorySlug, VendorDocumentKind, VendorField, VendorStatus } from "../rpc/vendor-service";
+import { CategorySlug, VendorDocumentKind, VendorField } from "../rpc/vendor-service";
 import { defineEvents } from "./define";
 
 /** Only vendor-service publishes these. None carries a staff phone number or a document file. */
@@ -47,6 +47,17 @@ export const vendorServiceEvents = defineEvents({
     note: "Who paused and through which door is on the envelope actor (`via`).",
   },
   "vendor.resumed": { producers, consumers, data: pause, shape: "mixed" },
+  "vendor.status_changed": {
+    producers,
+    consumers: [...consumers, "auth-security-service", "order-booking-service"],
+    /**
+     * Every change of the vendor's review status (approved, paused, rejected, closed…), so the
+     * status caches behind RLS and search follow it: catalogue search hides a vendor that is not
+     * approved, the vendor inbox stops (D-040). Sent besides vendor.approved / vendor.paused.
+     */
+    data: status.extend({ previous: VendorStatus }),
+    shape: "designed",
+  },
   "vendor.updated": {
     producers,
     consumers: [...consumers, "auth-security-service"],

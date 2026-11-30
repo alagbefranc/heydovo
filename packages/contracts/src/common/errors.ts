@@ -71,6 +71,8 @@ export const ERROR_CODES = {
   INSUFFICIENT_FUNDS: 402,
   LIMIT_EXCEEDED: 422,
   REFUND_EXCEEDS_PAID: 422,
+  /** Over an automatic limit: nothing moved, and a person decides (never an automatic denial). */
+  REVIEW_REQUIRED: 409,
   OPEN_HOLDS: 409,
   WALLET_NOT_EMPTY: 409,
   PAYOUT_ACCOUNT_MISSING: 409,

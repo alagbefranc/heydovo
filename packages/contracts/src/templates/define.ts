@@ -27,6 +27,11 @@ export type ButtonKind =
   | "confirm_pause"
   | "resume"
   | "not_me"
+  /**
+   * Customer: "Yes, it was me" on a "Was this you?" alert. It unlocks nothing on its own; at most it
+   * continues to the secure link + OTP / PIN step (docs/CONVERSATION.md §6).
+   */
+  | "was_me"
   | "as_vendor"
   /** Customer: keep the order instead of cancelling it (cancel.confirm). */
   | "keep"
@@ -53,8 +58,10 @@ export interface TemplateSpec<Vars extends z.ZodType = z.ZodType> {
   audience: Audience;
   vars: Vars;
   /**
-   * The complete plain-text form. It must work alone on SMS: all the details, and for a vendor
-   * template the exact reply to type ("Reply YES or NO", "reply READY 4F9").
+   * The complete plain-text form. It must work alone on SMS: all the details, and a natural question
+   * where an answer is needed ("Want me to place the order?", "New order D4821 … Can you take it?").
+   * It never tells anyone to type a keyword; the one exception is `marketing.footer_stop`. A reply
+   * code the step needs is written in plain words ("When it's ready, just tell me and add 4F9.").
    */
   text: Text<z.output<Vars>>;
   /** The rich form for WhatsApp and RCS: text plus buttons. Every vendor template has one. */

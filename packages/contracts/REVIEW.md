@@ -6,7 +6,7 @@ Every contract is a **v1 draft** until its service is built. "From" says where a
 `documented` (written in the docs), `designed` (worked out in this package) or `mixed`.
 A named type such as `Uuid`, `Cents` or `E164` is defined in `src/common`.
 
-Totals: 120 methods (54 web-facing), 85 events, 22 agent tools, 50 templates.
+Totals: 124 methods (56 web-facing), 89 events, 22 agent tools, 51 templates.
 
 ## admin-service
 
@@ -50,19 +50,23 @@ Totals: 120 methods (54 web-facing), 85 events, 22 agent tools, 50 templates.
 | `startPinReset` | write | **web-facing** (SecurePagesApi; link: pin_approve; never from the browser: token, userId; strict rate limit; Turnstile) | agent-orchestrator | { userId?: Uuid, token?: LinkToken, idempotencyKey: IdempotencyKey } | { linkId: Uuid, url: HttpsUrl, expiresAt: IsoUtc } | in: token, out: url | designed |  |
 | `getSpendAllowance` | read | internal | order-booking-service | { userId: Uuid } | { walletApprovals: "allowed" \| "capped" \| "blocked", remainingCents?: Cents, until?: IsoUtc, blockKind?: BlockKind } | – | designed |  |
 | `redeemApproval` | write | internal | wallet-payments-service | { approvalId: ApprovalId, bound: { userId: Uuid, refType: RefType, refId: Uuid, amountCents: PositiveCents }, idempotencyKey: IdempotencyKey } | { approved: true } | in: approvalId | documented |  |
-| `issueActionCode` | write | internal | agent-orchestrator, notification-service | { phoneE164: E164, actions: VendorActionKind[], refType?: "order" \| "booking" \| "location", refId?: Uuid, idempotencyKey: IdempotencyKey } | { code: ActionCode, buttonToken: ButtonToken, expiresAt: IsoUtc } | out: code, out: buttonToken | mixed |  |
-| `verifyActionCode` | write (single-use token) | internal | agent-orchestrator | { phoneE164: E164, action: VendorActionKind, code?: ActionCode, buttonToken?: ButtonToken } | { action: VendorActionKind, refType?: "order" \| "booking" \| "location", refId?: Uuid } | in: code, in: buttonToken | mixed |  |
-| `verifyStaffSession` | read | internal | api-gateway | { jwt: SessionJwt } | { staffId: AuthUserId, role: StaffRole } | in: jwt | mixed |  |
-| `verifyVendorSession` | read | internal | api-gateway, wallet-payments-service | { jwt: SessionJwt } | { authUserId: AuthUserId, staffId: Uuid, vendorId: Uuid, role: VendorStaffRole, vendorStatus: "applied" \| "under_review" \| "approved" \| "paused" \| "rejected" \| "closed", locationIds: Uuid[] } | in: jwt | mixed |  |
+| `issueActionCode` | write | internal | agent-orchestrator, notification-service | { phoneE164: E164, actions: VendorActionKind[], refType?: "order" \| "booking" \| "location" \| "alert", refId?: Uuid, idempotencyKey: IdempotencyKey } | { code: ActionCode, buttonToken: ButtonToken, expiresAt: IsoUtc } | out: code, out: buttonToken | mixed |  |
+| `verifyActionCode` | write (single-use token) | internal | agent-orchestrator | { phoneE164: E164, action: VendorActionKind, code?: ActionCode, buttonToken?: ButtonToken } | { action: VendorActionKind, refType?: "order" \| "booking" \| "location" \| "alert", refId?: Uuid } | in: code, in: buttonToken | mixed | During a step-up hour it also accepts that number's step-up code (from the portal or the owner's email, never SMS). 3 wrong tries block vendor actions from that number for the hour, portal only, and alert the owner (answer 1a). |
+| `verifyStaffSession` | read | internal | api-gateway | { jwt: SessionJwt } | { twoFactorAt: IsoUtc, staffId: AuthUserId, role: StaffRole } | in: jwt | mixed |  |
+| `verifyVendorSession` | read | internal | api-gateway | { jwt: SessionJwt } | { twoFactorAt: IsoUtc, authUserId: AuthUserId, staffId: Uuid, vendorId: Uuid, role: VendorStaffRole, vendorStatus: VendorStatus, locationIds: Uuid[] } | in: jwt | mixed |  |
 | `requireReverification` | write | internal | wallet-payments-service, admin-service | { userId: Uuid, reason: ReverifyReason, idempotencyKey: IdempotencyKey } | Ack | – | mixed |  |
 | `checkSecretExposure` | write (single-use token) | internal | messaging-gateway, mcp-connector-service | { sender: Sender, candidates: string[] } | { results: ExposureResult[] } | in: candidates | documented |  |
 | `getCommandPolicy` | read | internal | agent-orchestrator | { phoneE164: E164 } | { codesRequiredUntil?: IsoUtc, codedLockUntil?: IsoUtc, frozen: boolean } | – | documented |  |
 | `recordCommandSignal` | write | internal | agent-orchestrator | { phoneE164: E164, kind: CommandSignalKind, idempotencyKey: IdempotencyKey } | Ack | – | documented |  |
-| `approveStaffAction` | write | **web-facing** (AdminPortalApi; staff session: owner, finance, support; never from the browser: staffJwt; strict rate limit) | – | { action: StaffApprovalAction, refType: ApprovalRefType, refId: Uuid, amountCents?: Cents, staffJwt: SessionJwt, idempotencyKey: IdempotencyKey } | { approvalId: ApprovalId, expiresAt: IsoUtc } | in: staffJwt, out: approvalId | mixed | Requires a fresh 2FA (within 10 minutes) on the staff session (AUTH.md §4). `close_wallet` as an approval action and `block`, `chargeback`, `user` as ref types are designed: §20 lists four actions and does not say what a lift, an evidence pack or a wallet closing is bound to. |
+| `approveStaffAction` | write | **web-facing** (AdminPortalApi; staff session: owner, finance, support, fresh 2FA; never from the browser: staffJwt; strict rate limit) | – | { action: StaffApprovalAction, refType: ApprovalRefType, refId: Uuid, amountCents?: Cents, staffJwt: SessionJwt, idempotencyKey: IdempotencyKey } | { approvalId: ApprovalId, expiresAt: IsoUtc } | in: staffJwt, out: approvalId | mixed | Requires a fresh 2FA (within 10 minutes) on the staff session (AUTH.md §4). `close_wallet` as an approval action and `block`, `chargeback`, `user` as ref types are designed: §20 lists four actions and does not say what a lift, an evidence pack or a wallet closing is bound to. |
 | `redeemStaffApprovals` | write | internal | wallet-payments-service | { approvalIds: ApprovalId[], bound: { action: StaffApprovalAction, refType: ApprovalRefType, refId: Uuid, amountCents?: Cents }, idempotencyKey: IdempotencyKey } | { approved: true, staffIds: AuthUserId[] } | in: approvalIds | documented | Also counts what each staff member approved alone in the last 24 hours: past `refundStaffDailyCapCents`, one approval is not enough (STAFF_APPROVAL_REQUIRED, D-026). |
 | `listBlocks` | read | **web-facing** (AdminPortalApi; staff session: owner, support, finance, ops; never from the browser: staffJwt; standard rate limit) | – | { staffJwt: SessionJwt, subject: BlockSubject } | { blocks: ({ blockId: Uuid, kind: BlockKind, setAt: IsoUtc, until?: IsoUtc, liftedAt?: IsoUtc, liftable: boolean, needsSecondApproval: boolean })[] } | in: staffJwt | mixed |  |
 | `liftBlock` | write | **web-facing** (AdminPortalApi; staff session: owner, support, finance; never from the browser: staffJwt; strict rate limit) | – | { staffJwt: SessionJwt, blockId: Uuid, reason: string, identityCheck: { passed: boolean, checks: string[] }, approvalIds?: ApprovalId[], idempotencyKey: IdempotencyKey } | Ack | in: staffJwt, in: approvalIds | mixed |  |
-| `freeze` | write (single-use token) | **web-facing** (SecurePagesApi; link: not_me; never from the browser: linkToken, buttonToken; strict rate limit; Turnstile) | agent-orchestrator | { linkToken?: LinkToken, buttonToken?: ButtonToken } | { frozen: "account" \| "staff_phone" } | in: linkToken, in: buttonToken | documented |  |
+| `freeze` | write (single-use token) | **web-facing** (SecurePagesApi; link: not_me; never from the browser: linkToken, buttonToken, phoneE164, code; strict rate limit; Turnstile) | agent-orchestrator | { linkToken?: LinkToken, buttonToken?: ButtonToken, phoneE164?: E164, code?: ActionCode } | { frozen: "account" \| "staff_phone" } | in: linkToken, in: buttonToken, in: code | mixed |  |
+| `unfreeze` | write (single-use token) | **web-facing** (SecurePagesApi; link: unfreeze, confirmed by OTP; never from the browser: token; strict rate limit; Turnstile) | – | { token: LinkToken, pin: Pin } | Ack | in: token, in: pin | designed |  |
+| `verifyStepUp` | read | internal | wallet-payments-service | { userId: Uuid, purpose: "close_wallet" } | { verifiedAt: IsoUtc } | – | designed |  |
+| `getStepUpCode` | read | internal | notification-service | { phoneE164: E164 } | { code?: ActionCode, until?: IsoUtc } | out: code | designed |  |
+| `listStepUpCodes` | read | **web-facing** (VendorPortalApi; vendor session: owner, manager, staff; never from the browser: actor; standard rate limit) | – | { actor: VendorActor } | { codes: ({ staffId: Uuid, phoneLast4: string, code: ActionCode, until: IsoUtc })[] } | out: codes | designed |  |
 
 ### Events it publishes
 
@@ -223,8 +227,9 @@ Totals: 120 methods (54 web-facing), 85 events, 22 agent tools, 50 templates.
 | `booking.completed` | agent-orchestrator, notification-service, reviews-disputes-service, auth-security-service | { bookingId: Uuid, ref: OrderRef } | – | mixed |  |
 | `booking.cancelled` | agent-orchestrator, notification-service, reviews-disputes-service, auth-security-service | { bookingId: Uuid, ref: OrderRef, by: CancelledBy, reason: string, refundCents: Cents, late: boolean } | – | mixed |  |
 | `booking.no_show` | agent-orchestrator, notification-service, reviews-disputes-service, auth-security-service | { bookingId: Uuid, ref: OrderRef, by: "vendor" \| "user" } | – | mixed |  |
-| `delivery.over_cap` | agent-orchestrator | { orderId: Uuid, ref: OrderRef, userId: Uuid, feeShownCents: Cents, quoteCents: PositiveCents, extraCents: PositiveCents, extraSummaryHash: SummaryHash, replyBy: IsoUtc } | – | designed | [CONFIRM] whether `extraCents` is the whole rise or only the part above the cap ("up to the cap we absorb"). |
-| `delivery.absorbed_over_cap` | notification-service, admin-service, analytics-service | { orderId: Uuid, ref: OrderRef, absorbedCents: PositiveCents, capCents: Cents, cause: "no_reply" \| "payment_not_completed" } | – | designed |  |
+| `delivery.over_cap` | agent-orchestrator | { orderId: Uuid, ref: OrderRef, userId: Uuid, feeShownCents: Cents, quoteCents: PositiveCents, extraCents: PositiveCents, extraSummaryHash: SummaryHash, replyBy: IsoUtc } | – | designed |  |
+| `delivery.absorbed_over_cap` | notification-service, admin-service, analytics-service | { orderId: Uuid, ref: OrderRef, absorbedCents: PositiveCents, capCents: Cents, cause: "no_reply" \| "payment_not_completed" \| "below_ask_minimum" } | – | designed |  |
+| `delivery.over_cap_cancelled` | notification-service, admin-service, analytics-service | { orderId: Uuid, ref: OrderRef, riseCents: PositiveCents, refundCents: Cents, cause: "no_reply" \| "payment_not_completed" } | – | designed | Derived: an extra the customer agreed to but did not pay in time is treated like no reply. |
 
 ## reviews-disputes-service
 
@@ -314,6 +319,7 @@ Totals: 120 methods (54 web-facing), 85 events, 22 agent tools, 50 templates.
 | `vendor.approved` | catalogue-quotes-service, notification-service, admin-service, analytics-service | { vendorId: Uuid, kind: VendorKind, status: VendorStatus } | – | mixed |  |
 | `vendor.paused` | catalogue-quotes-service, notification-service, admin-service, analytics-service | { vendorId: Uuid, kind: VendorKind, status: VendorStatus, locationId?: Uuid } | – | mixed | Who paused and through which door is on the envelope actor (`via`). |
 | `vendor.resumed` | catalogue-quotes-service, notification-service, admin-service, analytics-service | { vendorId: Uuid, kind: VendorKind, status: VendorStatus, locationId?: Uuid } | – | mixed |  |
+| `vendor.status_changed` | catalogue-quotes-service, notification-service, admin-service, analytics-service, auth-security-service, order-booking-service | { vendorId: Uuid, kind: VendorKind, status: VendorStatus, previous: VendorStatus } | – | designed |  |
 | `vendor.updated` | catalogue-quotes-service, notification-service, admin-service, analytics-service, auth-security-service | { vendorId: Uuid, kind: VendorKind, status: VendorStatus, changedFields: VendorField[], staff?: ({ staffId: Uuid, authUserId: AuthUserId, role: VendorStaffRole, active: boolean, phoneVerified: boolean })[] } | – | mixed | Staff changes ride on vendor.updated so auth-security can sync vendor_staff_index and void open actions. [CONFIRM] whether a dedicated staff event is wanted instead. |
 | `vendor.document_expiring` | notification-service, catalogue-quotes-service | { vendorId: Uuid, documentId: Uuid, docKind: VendorDocumentKind, expiresAt: IsoDate, daysLeft: 30 \| 7 \| 1 } | – | mixed |  |
 | `vendor.document_expired` | notification-service, catalogue-quotes-service | { vendorId: Uuid, documentId: Uuid, docKind: VendorDocumentKind, expiresAt: IsoDate, pausedCategories: CategorySlug[] } | – | mixed | pausedCategories: the categories auto-paused because this document expired. |
@@ -326,16 +332,16 @@ Totals: 120 methods (54 web-facing), 85 events, 22 agent tools, 50 templates.
 |---|---|---|---|---|---|---|---|---|
 | `getBalance` | read | internal | agent-orchestrator, mcp-connector-service, order-booking-service, user-service, admin-service | { userId: Uuid } | { balanceCents: Cents, availableCents: Cents } | – | mixed |  |
 | `createTopUpLink` | write | **web-facing** (SecurePagesApi; link: topup; never from the browser: userId; strict rate limit; Turnstile) | agent-orchestrator, mcp-connector-service | { userId: Uuid, amountCents: PositiveCents, idempotencyKey: IdempotencyKey } | { url: HttpsUrl, expiresAt: IsoUtc } | – | mixed | One name, two destinations: from the agent the URL is the secure top-up page; from that page it is Stripe Checkout. Confirm at the wallet step. |
-| `hold` | write | internal | order-booking-service | { userId: Uuid, refType: RefType, refId: Uuid, amountCents: PositiveCents, approvalId: ApprovalId, part?: PaymentPart, idempotencyKey: IdempotencyKey } | { holdId: Uuid } | in: approvalId | documented | Documented shape kept; `part` is the one optional addition, for the extra courier cost the customer agrees to pay (D-022). Needs the owner's OK, since D-012 keeps this shape as documented. |
+| `hold` | write | internal | order-booking-service | { userId: Uuid, refType: RefType, refId: Uuid, amountCents: PositiveCents, approvalId: ApprovalId, part?: PaymentPart, idempotencyKey: IdempotencyKey } | { holdId: Uuid } | in: approvalId | documented | Documented shape kept; `part` is an optional, additive field for the extra courier cost the customer agrees to pay (D-022, approved 2026-11-30). The idempotency key and the ledger's unique key both include `part`, so the extra can never collide with the order's own hold. |
 | `capture` | write | internal | order-booking-service | { holdId: Uuid, splits: CaptureSplits, idempotencyKey: IdempotencyKey } | { holdId: Uuid, capturedCents: Cents } | – | mixed | `capture(holdId, splits)` is documented; the fields of `splits` are designed from §3 and §6, and idempotencyKey is added by the convention for writes. |
 | `release` | write | internal | order-booking-service | { holdId: Uuid, amountCents?: PositiveCents, idempotencyKey: IdempotencyKey } | { holdId: Uuid, releasedCents: Cents } | – | mixed | `amountCents` is designed, for a cancellation that keeps part of the hold (§12). |
 | `createPaymentLink` | write | internal | order-booking-service | { userId: Uuid, refType: RefType, refId: Uuid, amountCents: PositiveCents, part?: PaymentPart, idempotencyKey: IdempotencyKey } | { url: HttpsUrl, expiresAt: IsoUtc } | – | mixed |  |
-| `refund` | write | internal | order-booking-service, admin-service | { refType: RefType, refId: Uuid, amountCents: PositiveCents, reasonKind: RefundReasonKind, reason: string, itemId?: Uuid, evidenceKeys?: string[], approvalIds?: ApprovalId[], idempotencyKey: IdempotencyKey } | { refundId: Uuid, refundedCents: Cents, destination: RefundDestination } | in: approvalIds | mixed | Open (raised by the advisor): photo refunds pay out with no person involved; a per-customer limit per 30 days, then a dispute, would stop abuse (THREAT_MODEL risk 4). |
-| `compensateVendor` | write | internal | order-booking-service | { refType: RefType, refId: Uuid, vendorId: Uuid, amountCents: PositiveCents, reasonKind: "over_cap_cancel", idempotencyKey: IdempotencyKey } | { compensationId: Uuid, amountCents: Cents } | – | designed | [CONFIRM] whether commission and item tax apply to this payment. Designed as the items subtotal, no commission. Needs a ledger entry kind in docs/ALGORITHMS.md §6. |
+| `refund` | write | internal | order-booking-service, admin-service | { refType: RefType, refId: Uuid, amountCents: PositiveCents, reasonKind: RefundReasonKind, reason: string, itemId?: Uuid, evidenceKeys?: string[], approvalIds?: ApprovalId[], idempotencyKey: IdempotencyKey } | { refundId: Uuid, refundedCents: Cents, destination: RefundDestination } | in: approvalIds | mixed | Photo refunds (`item_issue`) are automatic up to `photoRefunds` per customer in a rolling window (default 2 refunds and $75 in 30 days, counting this one). Above it nothing moves: REVIEW_REQUIRED, the wallet publishes `refund.review_required` and staff decide; never an automatic denial (D-038). |
+| `compensateVendor` | write | internal | order-booking-service | { refType: RefType, refId: Uuid, vendorId: Uuid, amountCents: PositiveCents, reasonKind: "over_cap_cancel", idempotencyKey: IdempotencyKey } | { compensationId: Uuid, amountCents: Cents } | – | designed | The amount is the items subtotal minus the normal commission (2026-11-30). Tax treatment [CONFIRM with the accountant]; until then no customer tax, since the customer got a full refund. Also used when nobody answers and the rise is above deliveryAbsorbMaxCents. |
 | `getLedger` | read | internal | admin-service | { filter: { userId?: Uuid, vendorId?: Uuid, refType?: RefType, refId?: Uuid, period?: Period }, page?: { cursor?: string, limit?: int } } | { items: ({ transactionId: Uuid, kind: string, account: string, amountCents: SignedCents, refType?: string, refId?: Uuid, createdAt: IsoUtc })[], nextCursor?: string } | – | designed |  |
 | `runPayouts` | write | internal | admin-service | { period: Period, idempotencyKey: IdempotencyKey } | { workflowId: string } | – | mixed |  |
-| `createConnectOnboardingLink` | write | **web-facing** (VendorPortalApi; vendor session: owner, also before approval; never from the browser: vendorJwt; strict rate limit) | – | { vendorJwt: SessionJwt, idempotencyKey: IdempotencyKey } | { url: HttpsUrl, expiresAt: IsoUtc } | in: vendorJwt | mixed | Open: the one exception to "services never take tokens" (D-021). Kept so a fault in api-gateway cannot choose where a vendor is paid; confirm or switch to the verified actor. |
-| `closeWallet` | write | **web-facing** (SecurePagesApi; link: privacy, confirmed by OTP; never from the browser: userId; strict rate limit; Turnstile) | user-service, admin-service | { userId: Uuid, approvalIds?: ApprovalId[], idempotencyKey: IdempotencyKey } | { refundedCents: Cents, remainderCents: Cents } | in: approvalIds | mixed | Open (raised by the advisor): a bare userId from api-gateway relies on the gateway alone. The link's id (not its token) could travel too, for the wallet to confirm the OTP step with auth-security. |
+| `createConnectOnboardingLink` | write | **web-facing** (VendorPortalApi; vendor session: owner, also before approval, fresh 2FA; never from the browser: actor, twoFactorAt; strict rate limit) | – | { actor: VendorActor, twoFactorAt: IsoUtc, idempotencyKey: IdempotencyKey } | { url: HttpsUrl, expiresAt: IsoUtc } | – | mixed |  |
+| `closeWallet` | write | **web-facing** (SecurePagesApi; link: privacy, confirmed by OTP; never from the browser: userId; strict rate limit; Turnstile) | user-service, admin-service | { userId: Uuid, approvalIds?: ApprovalId[], idempotencyKey: IdempotencyKey } | { refundedCents: Cents, remainderCents: Cents } | in: approvalIds | mixed | Before closing, the wallet confirms the OTP step itself with auth-security.verifyStepUp(userId, close_wallet); it never sees a link token (answer 5, 2026-11-30). |
 | `getVendorStatement` | read | **web-facing** (VendorPortalApi; vendor session: owner, manager; never from the browser: actor; standard rate limit) | – | { actor: VendorActor, period: Period, format: "json" \| "csv" } | { format: "json", lines: ({ period: Period, salesCents: Cents, commissionCents: Cents, refundsCents: Cents, taxCollectedCents: Cents, paidCents: Cents, status: "pending" \| "held" \| "paid" \| "failed" })[], totalPaidCents: Cents } \| { format: "csv", filename: string, csv: string } | – | mixed |  |
 | `getCheckoutUrl` | write | **web-facing** (SecurePagesApi; link: pay_link; never from the browser: userId, refType, refId; strict rate limit; Turnstile) | – | { userId: Uuid, refType: RefType, refId: Uuid, idempotencyKey: IdempotencyKey } | { url: HttpsUrl, expiresAt: IsoUtc } | – | mixed | The top-up page does not use this: it calls createTopUpLink, which returns the Checkout URL. |
 | `listVendorPayouts` | read | **web-facing** (VendorPortalApi; vendor session: owner, manager; never from the browser: actor; standard rate limit) | – | { actor: VendorActor, status?: ("pending" \| "sent" \| "failed")[], period?: Period, page?: { cursor?: string, limit?: int } } | { items: ({ payoutId: Uuid, period: Period, amountCents: Cents, status: "pending" \| "sent" \| "failed", sentAt?: IsoUtc })[], nextCursor?: string } | – | designed |  |
@@ -354,10 +360,12 @@ Totals: 120 methods (54 web-facing), 85 events, 22 agent tools, 50 templates.
 | `hold.captured` | order-booking-service, analytics-service | { holdId: Uuid, userId: Uuid, refType: RefType, refId: Uuid, amountCents: PositiveCents } | – | mixed |  |
 | `hold.released` | order-booking-service, analytics-service | { holdId: Uuid, userId: Uuid, refType: RefType, refId: Uuid, amountCents: PositiveCents } | – | mixed |  |
 | `refund.issued` | agent-orchestrator, notification-service, analytics-service | { refundId: Uuid, userId: Uuid, refType: RefType, refId: Uuid, amountCents: PositiveCents, destination: RefundDestination, reasonKind: RefundReasonKind } | – | mixed |  |
+| `refund.review_required` | admin-service, analytics-service | { userId: Uuid, refType: RefType, refId: Uuid, itemId?: Uuid, amountCents: PositiveCents, countInWindow: int, centsInWindow: PositiveCents } | – | designed |  |
 | `payout.sent` | notification-service, admin-service | { payoutId: Uuid, vendorId: Uuid, amountCents: PositiveCents, period: Period } | – | mixed |  |
 | `payout.failed` | notification-service, admin-service | { payoutId: Uuid, vendorId: Uuid, amountCents: PositiveCents, period: Period, reasonCode: string } | – | mixed |  |
 | `chargeback.opened` | admin-service, reviews-disputes-service | { caseId: Uuid, userId: Uuid, refType: "order" \| "booking" \| "topup", refId: Uuid, amountCents: PositiveCents, evidenceDueAt: IsoUtc } | – | mixed |  |
 | `chargeback.closed` | admin-service, reviews-disputes-service | { caseId: Uuid, outcome: "won" \| "lost", amountCents: PositiveCents } | – | documented |  |
+| `payout_account.changed` | notification-service, admin-service | { vendorId: Uuid, changedAt: IsoUtc } | – | designed |  |
 | `wallet.closed` | user-service, notification-service | { userId: Uuid, refundedCents: Cents, remainderCents: Cents } | – | documented |  |
 
 ## Every service that holds personal data
@@ -393,7 +401,7 @@ Totals: 120 methods (54 web-facing), 85 events, 22 agent tools, 50 templates.
 
 ## Message templates
 
-French copy reviewed by a native speaker: **no**. Words to confirm: RAMASSAGE, PLUS, REPRENDRE, PRÊT, REMIS, AIDE.
+French copy reviewed by a native speaker: **no**. Words to confirm: RAMASSAGE, PLUS, REPRENDRE, PRÊT, REMIS, AIDE, PAS MOI.
 
 | Key | For | Variables | Buttons | WhatsApp UTILITY | Masked in the stored copy |
 |---|---|---|---|---|---|
@@ -413,7 +421,6 @@ French copy reviewed by a native speaker: **no**. Words to confirm: RAMASSAGE, P
 | `refund.issued` | customer | { ref: OrderRef, amountCents: PositiveCents, refundTo: "wallet" \| "card" } | – | yes | – |
 | `wallet.low_balance` | customer | { balanceCents: Cents } | – | yes | – |
 | `pin.locked` | customer | { resetUrl: HttpsUrl, expiresMinutes: int } | open_link | yes | – |
-| `pin.reset_alert` | customer | { notMeUrl: HttpsUrl } | not_me | yes | – |
 | `pin.reset_hold` | customer | { capCents: PositiveCents, until: string } | – | – | – |
 | `cancel.confirm` | customer | { ref: OrderRef, refundCents: Cents, paidCents: PositiveCents, refundTo: "wallet" \| "card", code?: ActionCode } | confirm, keep | – | – |
 | `secret.exposed_warning` | customer | { kind: "pin" \| "card", resetUrl?: HttpsUrl } | – | – | – |
@@ -423,26 +430,28 @@ French copy reviewed by a native speaker: **no**. Words to confirm: RAMASSAGE, P
 | `emergency.safety_first` | customer | { hazard: "gas" \| "fire" \| "electrical" \| "carbon_monoxide" } | – | – | – |
 | `handoff.started` | customer | { wait?: string } | – | – | – |
 | `error.generic` | customer | {} | – | – | – |
-| `account.frozen` | customer | { notMeUrl: HttpsUrl } | not_me | yes | – |
-| `account.unfrozen` | customer | { notMeUrl: HttpsUrl } | not_me | yes | – |
+| `security.was_this_you` | customer | { event: "pin_reset" \| "new_device" \| "number_change" \| "unusual_payment", at: string, code: ActionCode } | was_me, not_me | yes | code |
+| `security.frozen` | customer | { unfreezeUrl: HttpsUrl } | open_link | yes | – |
+| `security.unfrozen` | customer | { code: ActionCode } | was_me, not_me | yes | code |
 | `security.not_me_link` | customer | { notMeUrl: HttpsUrl } | not_me | – | – |
-| `muse.linked` | customer | { clientName: string, capCents: PositiveCents, until: string, notMeUrl: HttpsUrl } | not_me | yes | – |
+| `muse.linked` | customer | { clientName: string, capCents: PositiveCents, until: string, code: ActionCode } | was_me, not_me | yes | code |
 | `muse.link_sent` | customer | { clientName: string, purpose: "link" \| "order" \| "booking" \| "topup" \| "cancel", ref?: OrderRef, url: HttpsUrl, expiresMinutes: int } | open_link | yes | – |
 | `delivery.short_delay` | customer | { ref: OrderRef } | – | yes | – |
-| `vendor.new_order` | vendor | { ref: OrderRef, items: string, subtotalCents: PositiveCents, fulfilment: "delivery" \| "pickup", acceptMinutes: int, code?: ActionCode } | accept, decline | yes | – |
-| `vendor.new_booking` | vendor | { ref: OrderRef, service: string, slot: string, area: string, calloutCents: Cents, acceptMinutes: int, code?: ActionCode } | accept, decline | yes | – |
-| `vendor.order_reminder` | vendor | { ref: OrderRef, minutesLeft: int, code?: ActionCode } | accept, decline | yes | – |
-| `vendor.accepted_ready_prompt` | vendor | { ref: OrderRef, code?: ActionCode } | mark_ready | yes | – |
-| `vendor.code_reprompt` | vendor | { action: "accept" \| "decline" \| "ready" \| "pause" \| "resume", ref?: OrderRef, code: ActionCode } | confirm_action | – | – |
+| `marketing.footer_stop` | customer | {} | – | – | – |
+| `vendor.new_order` | vendor | { ref: OrderRef, items: string, subtotalCents: PositiveCents, fulfilment: "delivery" \| "pickup", acceptMinutes: int } | accept, decline | yes | – |
+| `vendor.new_booking` | vendor | { ref: OrderRef, service: string, slot: string, area: string, calloutCents: Cents, acceptMinutes: int } | accept, decline | yes | – |
+| `vendor.order_reminder` | vendor | { ref: OrderRef, minutesLeft: int } | accept, decline | yes | – |
+| `vendor.accepted_ready_prompt` | vendor | { ref: OrderRef, readyBy?: string, code?: ActionCode } | mark_ready | yes | – |
+| `vendor.code_reprompt` | vendor | { action: "ready" \| "pause", ref?: OrderRef, code: ActionCode } | confirm_action | – | – |
 | `vendor.already_done` | vendor | { ref: OrderRef, action: "accepted" \| "declined" \| "marked_ready" \| "picked_up" \| "cancelled", by?: string, at: string } | open_dashboard | – | – |
 | `vendor.late_reply` | vendor | { ref: OrderRef, reason: "not_accepted" \| "customer_cancelled" \| "support", at: string } | open_dashboard | – | – |
 | `vendor.order_cancelled` | vendor | { ref: OrderRef, reason: "customer" \| "not_accepted" \| "delivery_failed" \| "support" } | open_dashboard | yes | – |
 | `vendor.pause_confirm` | vendor | { storeName: string, code?: ActionCode } | confirm_pause | – | – |
-| `vendor.paused` | vendor | { storeName: string, by?: string, at: string, notMeUrl: HttpsUrl, code?: ActionCode } | resume, not_me | yes | – |
+| `vendor.paused` | vendor | { storeName: string, by?: string, at: string, notMeUrl: HttpsUrl } | resume, not_me | yes | – |
 | `vendor.resumed` | vendor | { storeName: string, by?: string, at: string, notMeUrl: HttpsUrl } | pause, not_me | yes | – |
-| `vendor.step_up` | vendor | { until: string, notMeUrl: HttpsUrl } | open_dashboard, not_me | yes | – |
-| `vendor.sms_locked` | vendor | { until: string, notMeUrl: HttpsUrl } | open_dashboard, not_me | yes | – |
-| `vendor.wrong_code` | vendor | { action?: "accept" \| "decline" \| "ready" \| "pause" \| "resume", ref?: OrderRef, code?: ActionCode } | open_dashboard | – | – |
+| `vendor.stepup_code_required` | vendor | { until: string, notMeUrl: HttpsUrl } | open_dashboard, not_me | yes | – |
+| `vendor.sms_locked` | vendor | { lock: "reply_codes" \| "step_up", until: string, notMeUrl: HttpsUrl } | open_dashboard, not_me | yes | – |
+| `vendor.wrong_code` | vendor | { action?: "ready" \| "pause", ref?: OrderRef, code?: ActionCode } | open_dashboard | – | – |
 | `vendor.help` | vendor | {} | open_dashboard | – | – |
 | `vendor.which_do_you_mean` | vendor | { word: "yes" \| "no", vendorRef: OrderRef } | as_vendor | – | – |
 | `vendor.payout_sent` | vendor | { amountCents: PositiveCents, period: string, arrivesBy?: string } | open_dashboard | yes | – |
@@ -464,18 +473,19 @@ French copy reviewed by a native speaker: **no**. Words to confirm: RAMASSAGE, P
 | `wallet.balance` | customer | 16 | Answer to the BALANCE / SOLDE shortcut (CONVERSATION core rule 4). |
 | `booking.confirmed` | customer | 13 | Booking confirmed after PIN or payment; order.confirmed covers products only. |
 | `booking.started` | customer | 13 | Trades proactive update 'started' (CONVERSATION core rule 5). |
-| `booking.completed` | customer | 13 | Trades proactive update 'done' (CONVERSATION core rule 5). |
+| `booking.done` | customer | 13 | Trades proactive update 'done' (CONVERSATION §8). |
 | `booking.reminder` | customer | 17 | messaging-gateway lists the UTILITY template booking_reminder; no key sends it yet. |
-| `order.substitution_offer` | customer | 13 | Out of stock after confirmation: the vendor's substitute, reply YES/NO (CONVERSATION 'Edge cases', order.substitution_proposed). |
-| `order.declined` | customer | 13 | Vendor declined or did not accept in time: apology, automatic refund and the next-best vendor as a new summary (CONVERSATION 'Edge cases'). |
+| `order.substitution_offer` | customer | 13 | Out of stock after confirmation: the vendor's substitute, asked naturally (CONVERSATION §1.8, order.substitution_proposed). |
+| `order.vendor_declined` | customer | 13 | Vendor declined or did not accept in time: apology, automatic refund and the next-best vendor as a new summary (CONVERSATION §1.8, §8). |
+| `task.working_on_it` | customer | 16 | Background task acknowledgement: what Dovo is doing and that it will come back on its own (CONVERSATION §1.4). |
 | `order.unclaimed_reminder` | customer | 13 | The one reminder before READY_FOR_PICKUP becomes UNCLAIMED (§5). |
 | `delivery.failed` | customer | 13 | Courier failure: apologise, then rebook or refund per policy (CONVERSATION 'Edge cases', DELIVERY_FAILED). |
-| `delivery.over_cap_offer` | customer | 13 | The courier now costs more than the cap: the extra summary, with pay the extra (YES), switch to pickup or cancel, and a reply time (D-022). WhatsApp UTILITY. |
+| `delivery.over_cap_offer` | customer | 13 | The courier now costs more than the cap: ask naturally, no command words (D-022). The customer pays only the part above the cap (under $1 the platform absorbs it instead). Choices: pay the extra (a new summary), pick it up instead, or cancel, with a reply time. WhatsApp UTILITY. |
 | `delivery.pickup_offer` | customer | 13 | No courier available at booking (Uber Direct down or no coverage): offer pickup with the delivery fee refunded (ARCHITECTURE, Failure handling). |
 | `review.request` | customer | 15 | messaging-gateway lists the UTILITY template review_request; leave_review needs a prompt. |
 | `dispute.update` | customer | 15 | open_dispute and dispute.* events need customer updates. |
 | `muse.unlinked` | customer | 22 | Confirmation after the owner texts UNLINK or unlinks a client on the clients page (§24). |
-| `vendor.block_lifted` | vendor | 19 | §18: the owner is told by text when staff lift a block; account.unfrozen covers customers, staff-phone and command-lock lifts have no key. |
+| `vendor.block_lifted` | vendor | 19 | §18: the owner is told by text when staff lift a block; security.unfrozen covers customers, staff-phone and command-lock lifts have no key. |
 | `messaging.stop_confirmed` | customer | 8 | Reply to STOP / ARRÊT (opt-out) handled in messaging-gateway. |
 | `messaging.start_confirmed` | customer | 8 | Reply to START / REPRENDRE (opt-in) handled in messaging-gateway. |
 | `messaging.help` | customer | 8 | Carrier-required reply to HELP / AIDE handled in messaging-gateway before the agent. |
@@ -516,6 +526,7 @@ Defaults still to confirm: simChangeHoldHours, wallet.maxBalanceCents, wallet.ma
     "museLinkMin": 30,
     "clientsMin": 30,
     "notMeHours": 72,
+    "unfreezeMin": 30,
     "trackDays": 7
   },
   "pinMaxAttempts": 5,
@@ -532,11 +543,22 @@ Defaults still to confirm: simChangeHoldHours, wallet.maxBalanceCents, wallet.ma
   "deliveryEtaToleranceMin": 15,
   "deliveryFeeAdjustmentBps": 0,
   "deliveryAbsorbCapCents": 500,
+  "deliveryAskMinCents": 100,
+  "deliveryAbsorbMaxCents": 1500,
   "overCapRequoteWaitMinutes": 3,
   "overCapReplyMinutes": 10,
   "payoutDisputeBufferDays": 7,
   "refundTwoPersonThresholdCents": 10000,
   "refundStaffDailyCapCents": 50000,
+  "photoRefunds": {
+    "maxCount": 2,
+    "maxCents": 7500,
+    "windowDays": 30
+  },
+  "codeMaxTries": {
+    "vendorStepUp": 3,
+    "notMe": 3
+  },
   "wallet": {
     "maxBalanceCents": 100000,
     "maxTopUpPerDayCents": 50000,

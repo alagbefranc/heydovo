@@ -85,10 +85,10 @@ export const TEMPLATE_TODO: readonly TemplateTodo[] = [
     why: "Trades proactive update 'started' (CONVERSATION core rule 5).",
   },
   {
-    key: "booking.completed",
+    key: "booking.done",
     audience: "customer",
     step: 13,
-    why: "Trades proactive update 'done' (CONVERSATION core rule 5).",
+    why: "Trades proactive update 'done' (CONVERSATION §8).",
   },
   {
     key: "booking.reminder",
@@ -100,13 +100,19 @@ export const TEMPLATE_TODO: readonly TemplateTodo[] = [
     key: "order.substitution_offer",
     audience: "customer",
     step: 13,
-    why: "Out of stock after confirmation: the vendor's substitute, reply YES/NO (CONVERSATION 'Edge cases', order.substitution_proposed).",
+    why: "Out of stock after confirmation: the vendor's substitute, asked naturally (CONVERSATION §1.8, order.substitution_proposed).",
   },
   {
-    key: "order.declined",
+    key: "order.vendor_declined",
     audience: "customer",
     step: 13,
-    why: "Vendor declined or did not accept in time: apology, automatic refund and the next-best vendor as a new summary (CONVERSATION 'Edge cases').",
+    why: "Vendor declined or did not accept in time: apology, automatic refund and the next-best vendor as a new summary (CONVERSATION §1.8, §8).",
+  },
+  {
+    key: "task.working_on_it",
+    audience: "customer",
+    step: 16,
+    why: "Background task acknowledgement: what Dovo is doing and that it will come back on its own (CONVERSATION §1.4).",
   },
   {
     key: "order.unclaimed_reminder",
@@ -124,7 +130,7 @@ export const TEMPLATE_TODO: readonly TemplateTodo[] = [
     key: "delivery.over_cap_offer",
     audience: "customer",
     step: 13,
-    why: "The courier now costs more than the cap: the extra summary, with pay the extra (YES), switch to pickup or cancel, and a reply time (D-022). WhatsApp UTILITY.",
+    why: "The courier now costs more than the cap: ask naturally, no command words (D-022). The customer pays only the part above the cap (under $1 the platform absorbs it instead). Choices: pay the extra (a new summary), pick it up instead, or cancel, with a reply time. WhatsApp UTILITY.",
   },
   {
     key: "delivery.pickup_offer",
@@ -154,7 +160,7 @@ export const TEMPLATE_TODO: readonly TemplateTodo[] = [
     key: "vendor.block_lifted",
     audience: "vendor",
     step: 19,
-    why: "§18: the owner is told by text when staff lift a block; account.unfrozen covers customers, staff-phone and command-lock lifts have no key.",
+    why: "§18: the owner is told by text when staff lift a block; security.unfrozen covers customers, staff-phone and command-lock lifts have no key.",
   },
   {
     key: "messaging.stop_confirmed",

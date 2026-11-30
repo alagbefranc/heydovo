@@ -10,10 +10,19 @@ export type ToolGuard =
   | "none"
   | "onboarding_only"
   | "verified_user"
-  /** Summary shown in this conversation, same summaryHash, shown < 30 min ago, latest turn a deterministic YES. */
+  /**
+   * Summary shown in this conversation, same summaryHash, shown < 30 min ago, and the customer's own
+   * latest message (after the summary) passes the consent check: a `confirm:<summaryHash>` button or
+   * an obvious approval word, otherwise an isolated classifier that sees only the summary and that
+   * message and must answer `approve` (docs/CONVERSATION.md §3). The PIN or checkout still follows.
+   */
   | "confirmation"
   | "own_orders"
-  /** Own orders; the refund amount is shown first, then the confirm button or YES (YES + code by SMS when it costs money). */
+  /**
+   * Own orders; the refund amount is shown first, then the customer's approval (consent check as for
+   * `confirmation`). By SMS, when the refund is less than what was paid, the reply must also carry
+   * the one-time code from that message, checked in code (docs/ALGORITHMS.md §14).
+   */
   | "own_orders_cancel"
   | "before_vendor_accepts"
   | "completed_orders"

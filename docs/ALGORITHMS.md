@@ -55,7 +55,7 @@ vendorPayable   = itemsSubtotal + vendorCollectedTax − commission − vendorLi
 platformRevenue = serviceFee + commission              // Stripe fees are a platform expense
 ```
 - Tax rates are never hard-coded: `itemsTax` and `feesTax` come from config per province and tax category. `vendorCollectedTax` is `itemsTax` when the vendor remits it; if the platform must remit item tax (marketplace-facilitator rules [CONFIRM]), it is 0 and `itemsTax` goes to `tax_payable`. `feesTax` always goes to `tax_payable`. Whether GST/HST applies to the commission charged to vendors is also [CONFIRM].
-- The delivery fee the user pays is always the fee shown in the summary: never more, never less. If the courier's booked fee is higher, the platform absorbs the difference; if it is lower, the platform keeps it. Both go through `delivery_subsidy_expense` (§6), so the highs and lows net out in one account. Review the net amount monthly in the admin dashboard; if the platform keeps more than it absorbs, lower the quoted fee. [CONFIRM how long an Uber Direct quote stays valid.]
+- The delivery fee the user pays is always the fee shown in the summary: never less, and never more without a new summary and the user's consent (§19). If the courier's booked fee is higher, the platform absorbs the difference (above the absorb cap, §19 decides); if it is lower, the platform keeps it. Both go through `delivery_subsidy_expense` (§6), so the highs and lows net out in one account. Review the net amount monthly in the admin dashboard; if the platform keeps more than it absorbs, lower the quoted fee. [CONFIRM how long an Uber Direct quote stays valid.]
 - Trades: call-out fee is held at booking; the final price needs a new summary + YES (+ PIN if more funds are needed). Commission applies to the final job total before tax.
 
 ## 4. Summary hash and confirmation (order-booking-service + agent-orchestrator)
@@ -69,7 +69,7 @@ One module owns transitions; any other transition throws `INVALID_TRANSITION`. E
 
 **Delivery**
 DRAFT → SUMMARY_SHOWN → AWAITING_PAYMENT → CONFIRMED → ACCEPTED → PREPARING → READY → COURIER_ASSIGNED → PICKED_UP → DELIVERED → COMPLETED
-Side exits: DRAFT/SUMMARY_SHOWN → EXPIRED (30 min); AWAITING_PAYMENT → EXPIRED (link/PIN expiry) or FAILED; CONFIRMED → DECLINED (vendor) or AUTO_CANCELLED (no accept in `config.acceptTimeoutMin`, default 10); any pre-pickup state → CANCELLED; COURIER_ASSIGNED/PICKED_UP → DELIVERY_FAILED.
+Side exits: DRAFT/SUMMARY_SHOWN → EXPIRED (30 min); AWAITING_PAYMENT → EXPIRED (link/PIN expiry) or FAILED; CONFIRMED → DECLINED (vendor) or AUTO_CANCELLED (no accept in `config.acceptTimeoutMin`, default 10); any pre-pickup state → CANCELLED; COURIER_ASSIGNED/PICKED_UP → DELIVERY_FAILED. Courier price over the cap after ready (§19): READY → READY_FOR_PICKUP when the customer chooses pickup (a pickup code is issued, the delivery fee is refunded, and the order continues on the pickup machine); READY → CANCELLED when the customer cancels, or when nobody replies and the rise is above `config.deliveryAbsorbMaxCents` (full refund; the vendor is paid for the prepared items, §6).
 
 **Pickup**
 DRAFT → SUMMARY_SHOWN → AWAITING_PAYMENT → CONFIRMED → ACCEPTED → PREPARING → READY_FOR_PICKUP → COLLECTED → COMPLETED
@@ -79,7 +79,7 @@ Side exits as above, plus READY_FOR_PICKUP → UNCLAIMED after `holdMinutes` (de
 DRAFT → SUMMARY_SHOWN → AWAITING_PAYMENT → BOOKED → ON_THE_WAY → STARTED → FINAL_QUOTE_PENDING → FINAL_APPROVED → DONE → COMPLETED
 Side exits: BOOKED → CANCELLED (free if ≥ 24 h before, or before vendor sets off for same-day), CANCELLED_LATE (call-out fee kept), VENDOR_CANCELLED, NO_SHOW (vendor or customer).
 
-**Switching fulfilment** allowed only before ACCEPTED; recalculates the draft and needs a new summary.
+**Switching fulfilment** allowed only before ACCEPTED; recalculates the draft and needs a new summary. The one exception is the over-cap pickup choice above (READY → READY_FOR_PICKUP, §19).
 
 ## 6. Wallet ledger (wallet-payments-service)
 Double-entry. Every transaction's entries sum to zero (enforced by a deferred constraint trigger). Balances are derived from entries, never stored as mutable numbers (a cached balance may be kept but is rebuilt from entries in reconciliation).
@@ -93,13 +93,15 @@ Double-entry. Every transaction's entries sum to zero (enforced by a deferred co
 - Delivery subsidy (posted with the capture, when the booked courier fee differs from the fee shown), so that `delivery_payable:{provider}` always equals what the provider will bill. Booked fee higher: delivery_subsidy_expense → delivery_payable for the difference. Booked fee lower: the rest of the fee shown goes user_hold → delivery_subsidy_expense (a credit that offsets the absorbed amounts).
 - Release (cancelled before capture): user_hold → user_wallet (amount per refund rules; the rest captured as above).
 - Pay-by-link order: stripe_clearing → user_hold, then capture as normal.
+- Over-cap extra (§19), when the customer agreed to pay the part above the cap: a second hold (user_wallet → user_hold) or payment link (stripe_clearing → user_hold) with `part: delivery_extra`, captured to delivery_payable with the courier fee.
 - Refund after capture: reverse the captured lines in proportion, or charge vendor_payable if vendor liable; destination = user_wallet (wallet payments) or card via Stripe refund (link payments).
+- Vendor compensation (the order was cancelled over the cap, §19): the customer gets a full refund as above, and refund_expense → vendor_payable for the items subtotal minus the normal commission (`wallet.compensateVendor`). No tax is charged to the customer. Tax on the compensation [CONFIRM with accountant].
 - Payout: vendor_payable → stripe_clearing (Stripe Connect transfer).
-- Unique key per (refType, refId, entryKind) so a retry can never post twice.
+- Unique key per (refType, refId, entryKind, part) so a retry can never post twice. `part` is `order` (the default) or `delivery_extra`; the idempotency key of a hold or payment link includes it too, so the extra never collides with the order's own hold.
 
 **Limits** (config): max wallet balance $1,000; max top-up $500/day; first-week order cap $300/day; velocity and fraud checks before holds [CONFIRM values].
 
-**Closing a wallet**: refund the balance to the original top-up charges, newest first, within the processor's refund window [CONFIRM Stripe window]; remainder by other method after identity check.
+**Closing a wallet**: refund the balance to the original top-up charges, newest first, within the processor's refund window [CONFIRM Stripe window]; remainder by other method after identity check. The wallet checks the OTP step itself and never sees a link token: when the OTP on the privacy link is verified, auth-security records a short-lived step-up (userId, purpose `close_wallet`, verifiedAt), and the wallet calls `auth.verifyStepUp` before closing.
 
 **Daily reconciliation**: compare Stripe balance transactions with ledger; alert on any mismatch.
 
@@ -110,15 +112,17 @@ Double-entry. Every transaction's entries sum to zero (enforced by a deferred co
 - Store `argon2id(HMAC-SHA256(pepper, pin), salt)`. Pepper from Secrets Store (makes stolen hashes useless without the secret, since 6-digit PINs are otherwise easy to brute-force offline). Tune argon2id parameters to fit Workers CPU/memory limits [CONFIRM by benchmark].
 - Verify with constant-time comparison. 5 consecutive failures → LOCKED (wallet spending blocked) → `pin.locked`. Unlock = OTP + set a new PIN.
 - RESET_REQUIRED (`pins.reset_required_at`), set when the PIN was exposed in chat (§15): `verifyPin` fails with `PIN_RESET_REQUIRED`, open `pin_approve` links are voided and wallet spending is blocked, exactly as for LOCKED. Cleared only by OTP + a new PIN that differs from the old one.
-- After any PIN reset (forgotten PIN, LOCKED or RESET_REQUIRED; not the first PIN at onboarding): for `config.postResetHoldHours` (default 24) wallet approvals are capped at `config.postResetCapCents` in total (default 5000 = $50). order-booking asks `auth.getSpendAllowance(userId)` when it builds a draft's payment plan, so the summary already shows the split; `createSecureLink` for `pin_approve` enforces the same limit and fails with `PIN_RESET_HOLD` above it. Anything over the cap is paid by payment link (split payment); pay-by-link is never affected. `pin.reset` triggers an alert by text (`pin.reset_alert`), and by email if one is on file, saying the PIN was changed and how to report it.
-- Before a reset, look up the number for a recent SIM change or port (Telnyx Number Lookup, through messaging-gateway, which owns the Telnyx integration [CONFIRM availability in Canada]). If the lookup reports one: wallet approvals are blocked completely for `config.simChangeHoldHours` (default 72 [CONFIRM]), a risk signal is raised and staff review the account. If the lookup is unavailable, the standard 24-hour cap applies. How blocks end and who may lift them: §18.
+- After any PIN reset (forgotten PIN, LOCKED or RESET_REQUIRED; not the first PIN at onboarding), the PIN-reset cooldown (docs/AUTH.md §2): for `config.pinResetCooldownHours` (default 24) wallet approvals are capped at `config.pinResetCooldownCents` in total (default 5000 = $50). order-booking asks `auth.getSpendAllowance(userId)` when it builds a draft's payment plan, so the summary already shows the split; `createSecureLink` for `pin_approve` enforces the same limit and fails with `PIN_RESET_HOLD` above it. Anything over the cap is paid by payment link (split payment); pay-by-link is never affected. `pin.reset` triggers a "Was this you?" alert by text (`security.was_this_you`, §18), and by email if one is on file, saying the PIN was changed and how to report it.
+- A PIN reset after 90+ days without activity also needs a support identity check before the wallet unlocks (docs/AUTH.md §2): auth-security sets the `inactive_reset` block and opens a review item of the same kind (§18).
+- The first wallet spend after 90 days without activity, after a secret exposure (§15) or after a PIN reset needs an OTP before the PIN (docs/AUTH.md §2): `resolveLink` tells the page an OTP is required, and `verifyPin` refuses with `OTP_REQUIRED` until it is verified.
+- Before a reset, look up the number for a recent SIM change or port (Telnyx Number Lookup, through messaging-gateway, which owns the Telnyx integration [CONFIRM availability in Canada]). If the lookup reports one: wallet approvals are blocked completely for `config.simChangeHoldHours` (default 72 [CONFIRM]), a risk signal is raised and staff review the account. If the lookup is unavailable, the standard PIN-reset cooldown applies. How blocks end and who may lift them: §18.
 - The pepper can be rotated: `pins.pepper_version` records which pepper a hash used, and a successful verify with an old version re-hashes with the current one.
 - PIN never travels through chat, logs, analytics, AI or email. Only the secure page posts it, over TLS, directly to auth-security.
 
 ## 8. Secure links (auth-security-service)
 - Token: 32 random bytes, base64url. Store only `sha256(token)`.
-- Bound to: purpose (setup, pin_approve, pin_reset, topup, pay_link, track, privacy, not_me, muse_link, clients), userId, and for approvals refType + refId + amountCents + summaryHash.
-- TTL: pin_approve 10 min; setup, pin_reset, topup, muse_link, clients 30 min; not_me 72 hours; track 7 days (read-only). Single use (except track).
+- Bound to: purpose (setup, pin_approve, pin_reset, topup, pay_link, track, privacy, not_me, unfreeze, muse_link, clients), userId, and for approvals refType + refId + amountCents + summaryHash.
+- TTL: pin_approve 10 min; setup, pin_reset, topup, muse_link, clients 30 min; not_me 72 hours; track 7 days (read-only); unfreeze 30 min (setting `linkTtl.unfreezeMin`) [CONFIRM]. Single use (except track).
 - URL: `https://heydovo.com/l/{token}` (secure-pages). No personal data in the URL.
 - `resolveLink` returns only what the page must show (first name, order summary, amount).
 - Turnstile check on every POST from these pages.
@@ -144,34 +148,46 @@ Launch uses one courier provider, Uber Direct. The steps are written for any num
 6. Book at `order.ready` (or scheduled pickup at ready_by when the provider supports scheduling). Re-quote if the quote expired (see fee rule in section 3).
 
 ## 12. Refund rules (order-booking-service decides amounts; wallet executes)
-**Products**: before vendor accepts → full refund incl. service fee. After accept, before pickup → refund minus costs already incurred (prepared items, courier booked), shown before the user confirms. After pickup → no cancellation. Missing/wrong/damaged/spoiled items reported within 24 h with photo → refund or replace those items. Never arrived → full refund incl. delivery and service fees.
+**Products**: before vendor accepts → full refund incl. service fee. After accept, before pickup → refund minus costs already incurred (prepared items, courier booked), shown before the user confirms. After pickup → no cancellation. Missing/wrong/damaged/spoiled items reported within 24 h with photo → refund or replace those items. Never arrived → full refund incl. delivery and service fees. Courier over the cap after ready (§19): switch to pickup → the delivery fee is refunded; cancel → full refund, and the platform pays the vendor for the prepared items (§6).
+**Photo refunds**: a refund for items reported with a photo is automatic, up to `config.photoRefunds` per customer: 2 refunds and $75 in total in a rolling 30 days. Beyond either limit it goes to staff review (`photo_refund_review`, §18), never an automatic no. Repeat patterns across vendors are flagged for staff.
 **Trades**: free cancel ≥ 24 h before (or before vendor sets off for same-day/emergency). Late cancel / customer no-show → call-out fee kept by vendor. Vendor cancel/no-show → full refund + rebook help. Work quality issues within 7 days → dispute process.
 **Destination**: wallet payments → wallet, instantly. Card/link payments → original card (5–10 business days).
 **Liability**: vendor fault → deducted from vendor payable; courier fault → claim with provider; platform goodwill → refund_expense.
+**Approval**: a refund under these rules is a system refund by policy and needs no staff approval. Goodwill, and anything outside these rules, is decided by staff with approvals (§20).
 
 ## 13. Vendor payouts (wallet-payments-service, Workflow)
 Weekly [CONFIRM day]. For each vendor: payable = vendor_payable balance for orders completed > 7 days ago (dispute buffer) − open dispute reserves. Transfer via Stripe Connect; emit `payout.sent` with a statement. Failed transfers retry and alert.
 
-## 14. Vendor text commands (agent-orchestrator, deterministic, no AI)
-From a verified vendor staff phone only: `YES` accept · `NO <reason>` decline · `READY` · `PICKED <pickup code>` · `PAUSE` / `RESUME` · `HELP`. Text and the dashboard are two views of the same orders: a command by text shows in the dashboard at once, and the other way round.
+## 14. Vendors by text (agent-orchestrator: a vendor-mode agent, every check in code)
+Verified vendor staff numbers (§17) get a vendor-mode agent with vendor tools only (docs/CONVERSATION.md §5). Vendors write naturally, and Dovo works out what they mean:
+- "got it, ready in 20" accepts the pending order with a 20-minute ready time;
+- "out of palm oil" starts a substitution offer to the customer;
+- "close early today" pauses orders, after Dovo confirms it with them.
 
-Keep it low-friction (docs/CONVERSATION.md, guiding principle). On WhatsApp and RCS every alert carries buttons (Accept / Decline, Mark ready, Pause store), and a tap is all it takes. By typed text, most commands are one plain word:
-- `YES` and `NO <reason>` are plain. `YES D4821` names the order; if the vendor has exactly one pending order, `YES` / `NO` without a ref applies to it; otherwise ask which.
-- `RESUME`, `HELP`, and `READY` for a pickup order are plain too.
-- Every command is answered with a short confirmation to the registered phone ("D4821 accepted"), so the real vendor sees at once if someone else sent it.
+Dovo always confirms the action back with the ref ("D4821 accepted, ready by 6:40 pm"), to the registered phone, so the real vendor sees at once if someone else sent it. Text and the dashboard are two views of the same orders: an action by text shows in the dashboard at once, and the other way round.
 
-An SMS sender number can be faked. So by SMS, and only for the commands that cost money or stop the store, a command counts only with the one-time reply code from our own message to that phone:
-- `READY` for a delivery order, because it books a courier that the platform pays for. The acceptance confirmation says exactly what to send: "D4821 accepted. When it is ready, reply READY 4F9."
-- `PAUSE`, because it stops the store. We answer "Reply PAUSE 9CX to confirm" and act only on that reply.
-- `PICKED <pickup code>` already needs the customer's pickup code.
-- Codes are 3 characters from the pickup-code alphabet (§16) and come from auth-security (`issueActionCode` / `verifyActionCode`): bound to the phone, the action and the order, single use, hashed at rest, valid until the step ends (10 min for PAUSE).
-- 5 wrong codes from a number within an hour → coded commands by SMS from that number are off for an hour (the dashboard, WhatsApp and plain commands still work), and the vendor owner and staff are alerted.
-- Unusual plain commands by SMS (for example three declines in a row within 30 minutes, or repeated commands for refs that are not pending) → every command from that number needs a code for the next hour, and the owner and staff are alerted.
-- WhatsApp verifies the sender, so taps and typed commands there never need a code. RCS: the same once Telnyx confirms the sender of an inbound RCS message is verified [CONFIRM]; until then the two coded commands on RCS follow the SMS rule. A message that fell back to SMS follows the SMS rule.
+Keep it low-friction (docs/CONVERSATION.md). On WhatsApp and RCS every alert carries buttons (Accept / Decline, Mark ready, Pause store), and a tap is all it takes.
+- **The model reads, the tools act.** Whatever the model understands, the action itself goes through the vendor tools, with the same checks as the dashboard and buttons: role, location, order state, first action wins (§17). Codes are checked in code, never by the model. Handing an order over still needs the customer's pickup code.
+- **Ask, don't guess.** A natural reply applies to the one pending order when that is unambiguous. If a message could refer to more than one open order, Dovo asks a one-line question instead of guessing. A number that is both staff and customer: §17 (D-024).
+- **Short forms still work.** `YES D4821`, `NO D4821 <reason>`, `READY D4821`, `PICKED K7P2QX`, `PAUSE`, `RESUME` and `HELP` (and the French words, §17) are parsed in code, without the model. Dovo never asks vendors to use them, and no template tells a vendor to type a keyword: messages ask in plain words, with buttons where the channel has them.
 
-Customer cancellations follow the same idea (docs/CONTRACTS.md, `cancel` tool). After the refund amount is shown, the confirm button or a plain YES is enough when the refund is the full amount. Only when cancelling would cost the customer money (the refund is less than they paid) does a cancellation by SMS need `YES <code>` with the code from that message.
+An SMS sender number can be faked. So by SMS, and only for the actions that cost money or stop the store, an action counts only with the one-time reply code from our own message to that phone. The message asks for the code in plain words, never for a keyword:
+- Ready, for a delivery order, because it books a courier that the platform pays for. The acceptance confirmation carries the code: "D4821 accepted, ready by 6:40 pm. When it's ready, just tell me and add 4F9."
+- Pausing ("close early today", PAUSE), because it stops the store. Dovo confirms first, "Close orders for the rest of today? If yes, reply with 9CX.", and acts only on a reply with that code.
+- Handing over already needs the customer's pickup code.
+- Codes are 3 characters from the pickup-code alphabet (§16) and come from auth-security (`issueActionCode` / `verifyActionCode`): bound to the phone, the order and the replies the message invites (when it invites two, such as yes or no, one code answers either, D-025), single use, hashed at rest, valid until the step ends (10 min for PAUSE). The model may read "ready, 4f9", but only a live code for that action and order lets the tool act.
+- 5 wrong codes from a number within an hour → coded actions by SMS from that number are off for an hour (the dashboard, WhatsApp and plain messages still work), and the vendor owner and staff are alerted.
+- WhatsApp verifies the sender, so taps and messages there never need a reply code. RCS: the same once Telnyx confirms the sender of an inbound RCS message is verified [CONFIRM]; until then the two coded actions on RCS follow the SMS rule. A message that fell back to SMS follows the SMS rule.
 
-Matching rules, the full command table, buttons, late replies, staff phones and who gets which message: §17.
+**Step-up hour (vendor safety, docs/CONVERSATION.md §5).** Unusual plain-text activity from a vendor number (for example three declines in a row within 30 minutes, or repeated actions for refs that are not pending) → for the next hour, every vendor action from that number needs a one-time step-up code, and the owner and staff are alerted.
+- The code stays secret: it is shown in the vendor portal (signed in with 2FA) and sent to the owner by push and email, never by SMS to the same number, so a spoofed or SIM-swapped number cannot read it. Dovo's message to that number says where to find the code, never the code itself (`vendor.stepup_code_required`).
+- One code covers any action in that hour. It is checked in code, never by the model.
+- 3 wrong tries (`config.codeMaxTries.vendorStepUp`, default 3) → vendor actions from that number are blocked for the rest of the hour (dashboard only), and the owner is alerted. This limit is only for the step-up code; the reply codes above keep their 5-wrong-codes rule.
+- Outside a step-up hour, the reply codes for ready on a delivery order and for pausing still come in our own message to that phone.
+
+Customer cancellations follow the same idea (docs/CONTRACTS.md, `cancel` tool). After the refund amount is shown, the confirm button or a plain yes is enough when the refund is the full amount. Only when cancelling would cost the customer money (the refund is less than they paid) does a cancellation by SMS need a reply with the code from that message.
+
+Matching rules for short forms and codes, the table of what each action needs, buttons, late replies, staff phones and who gets which message: §17.
 
 ## 15. Secret masking (messaging-gateway, with a check by auth-security)
 The same rules apply to captions, voice transcripts and Meta Muse tool arguments: §23.
@@ -215,52 +231,55 @@ Runs in memory before any inbound text is stored, logged, queued or forwarded. T
 - Pickup codes: 6 characters from `ABCDEFGHJKMNPQRSTUVWXYZ23456789`, hashed at rest, single use, expire with the order. The code is sent only in the chat message when the order is ready (order-booking passes it once, in `order.ready`), is never shown on the tracking page, and is masked in the stored copy of that message.
 
 ## 17. Vendor orders by text and in the dashboard (order-booking-service, agent-orchestrator, auth-security-service, notification-service)
-§14 lists the commands. This section says how typed text, buttons and the dashboard work as one.
+§14 says how vendors talk to Dovo. This section says how text, buttons and the dashboard work as one.
 
-**One order state, several doors.** order-booking owns every order's state. The dashboard, a typed command and a button tap all end in the same RPC (`accept`, `decline`, `markReady`, `verifyPickupCode`; `pauseLocation` / `resumeLocation` on vendor-service) with `actor {kind: vendor, staffId, via: portal | sms | rcs | whatsapp}` and an idempotency key.
-- Text covers the frequent actions: accept, decline, ready, picked, pause, resume, help. Substitutions, booking status updates and final quotes are dashboard-only at launch [CONFIRM whether any should also work by text].
+**One order state, several doors.** order-booking owns every order's state. The dashboard, a message by text (natural or a short form, through the vendor tools) and a button tap all end in the same RPC (`accept`, `decline`, `markReady`, `verifyPickupCode`; `pauseLocation` / `resumeLocation` on vendor-service) with `actor {kind: vendor, staffId, via: portal | sms | rcs | whatsapp}` and an idempotency key.
+- Text covers the frequent actions: accept (with a ready time), decline, ready, picked, pause, resume, help, and starting a substitution offer ("out of palm oil", docs/CONVERSATION.md §5). Booking status updates and final quotes are dashboard-only at launch [CONFIRM whether any should also work by text].
 - First action wins. The transition module decides. A second action on a step that is already finished gets `INVALID_TRANSITION` with the current state, and the person is told what happened: "D4821 was already accepted by Ama at 3:42 pm" (`vendor.already_done`).
 - A late reply is always answered, never ignored: "D4821 was cancelled at 3:50 pm because it was not accepted in time" (`vendor.late_reply`).
 - `status_events` records `via` and the staff member for every vendor action. The dashboard's order timeline shows it ("Accepted by Ama · by text · 3:42 pm"), and each staff member's activity log lists their text commands.
 
-**Actions (auth-security).** Every message that invites a vendor action creates one action record per recipient phone: `{id, phoneE164, action, refType, refId, codeHash, buttonTokenHash, expiresAt, usedAt, voidedAt}`. `issueActionCode` returns the code and the button token once; `verifyActionCode` accepts either.
-- `code`: 3 characters (§14). It is written in the message only when the step needs one by SMS (§14 and the table below). For those steps it is in the plain-text form even when the rich form has buttons, because an RCS message can fall back to SMS. For every other step the plain-text form just says the plain word to reply.
+**Actions (auth-security).** Every message that invites a vendor action creates one action record per recipient phone: `{id, phoneE164, actions, refType, refId, codeHash, buttonTokenHash, expiresAt, usedAt, voidedAt}`, where `actions` are the replies the message invites (for example accept and decline). `issueActionCode` returns the code and the button token once; `verifyActionCode` accepts either, and checks that the action asked for is one of `actions`: one code answers any of them (D-025).
+- `code`: 3 characters (§14). It is written in the message only when the step needs one by SMS (§14 and the table below). For those steps it is in the plain-text form even when the rich form has buttons, because an RCS message can fall back to SMS. For every other step the plain-text form just asks in plain words; no form tells a vendor to type a keyword.
 - `buttonToken`: 128 random bits, carried as the button id (`va:<token>`) on WhatsApp and RCS. A tap counts only with a live token for that phone, so a button on an old alert cannot act on anything.
 - When a step ends by any door (dashboard, text, timeout, customer cancellation), every open action for that order and step is voided. auth-security does this from the `order.*` and `booking.*` events. In the gap before the event arrives, order-booking's transition check still refuses the second action.
 
-**Forgiving matching (packages/sdk `guards`, used by agent-orchestrator).** People type on phones.
+**Forgiving matching (packages/sdk `guards`, used by agent-orchestrator).** People type on phones. This is the code path for short forms and codes; a natural message goes to the vendor-mode agent (§14). Either way the action runs through the vendor tools.
 - Ignore case, accents, extra spaces and punctuation: `ready 4f9`, `READY-4F9` and `Ready: 4 F 9.` all match.
 - The code may come before or after the word. A message that is only a live code is enough: the code already names the action and the order.
 - English and French words: YES/OUI, NO/NON, READY/PRÊT, PICKED/REMIS, PAUSE, RESUME/REPRENDRE, HELP/AIDE [CONFIRM the French vendor words with a native speaker].
 - The code alphabet has no 0/O and no 1/I/L, so there is nothing to mix up. A typed code with a character outside the alphabet is a wrong code.
-- Anything that is not a command is not guessed at: answer with the short help text.
+- Anything that is not a short form or a code is not guessed at by the parser: it goes to the vendor-mode agent, which asks one line when it is unsure (§14).
 
-**Re-prompt instead of rejecting.** A coded command sent without its code (`READY` for a delivery order, `PAUSE`, or any command during a step-up hour) is not an error and does not count as a wrong code. Answer with exactly what to send: "To mark D4821 ready, reply READY 4F9." This issues a fresh code and voids the old one. At most 3 re-prompts per order per hour; after that, point to the dashboard.
+**Re-prompt instead of rejecting.** A coded action sent without its code (ready for a delivery order or pausing by SMS, or any action during a step-up hour) is not an error and does not count as a wrong code. Answer with what is missing, in plain words: "To mark D4821 ready, just tell me and add 4F9." This issues a fresh code and voids the old one. During a step-up hour the answer never contains the code: it says where to find it (`vendor.stepup_code_required`, §14). At most 3 re-prompts per order per hour; after that, point to the dashboard.
 
-**What each command needs**
+**What each action needs**
 
-| Command | WhatsApp, and RCS once its sender is confirmed as verified | SMS (and RCS until confirmed) | SMS during a step-up hour | SMS during a coded-command lock |
-|---------|-------------------------------------------------------------|-------------------------------|---------------------------|---------------------------------|
-| YES / NO | button or plain word | plain word | code | plain word (off if a step-up hour is also running) |
-| READY, pickup order | button or plain word | plain word | code | plain word (off if a step-up hour is also running) |
-| READY, delivery order | button or plain word | code | code | off |
-| PAUSE | button, then a confirm tap | code | code | off |
-| RESUME | button or plain word | plain word | code | plain word (off if a step-up hour is also running) |
-| PICKED + pickup code | the customer's pickup code | the customer's pickup code | the customer's pickup code | the customer's pickup code |
-| HELP | always | always | always | always |
+| Action | WhatsApp, and RCS once its sender is confirmed as verified | SMS (and RCS until confirmed) | Any channel from that number during a step-up hour | SMS during a coded-command lock |
+|--------|-------------------------------------------------------------|-------------------------------|----------------------------------------------------|---------------------------------|
+| Accept / decline | button or plain message | plain message | step-up code | plain message (off if a step-up hour is also running) |
+| Substitution offer | button or plain message | plain message | step-up code | plain message (off if a step-up hour is also running) |
+| Ready, pickup order | button or plain message | plain message | step-up code | plain message (off if a step-up hour is also running) |
+| Ready, delivery order | button or plain message | reply code | step-up code | off |
+| Pause | button, then a confirm tap | reply code | step-up code | off |
+| Resume | button or plain message | plain message | step-up code | plain message (off if a step-up hour is also running) |
+| Hand over | the customer's pickup code | the customer's pickup code | the customer's pickup code and the step-up code | the customer's pickup code |
+| Help | always | always | always | always |
 
-- "Off" is answered once with `vendor.sms_locked`: "Text commands are paused for this number until 4:15 pm. Use the dashboard or WhatsApp."
+- The step-up code is shown in the dashboard and sent to the owner by push and email, never by SMS (§14). A reply code comes in our own message to that phone.
+- "Off" is answered once with `vendor.sms_locked`: "Text commands are paused for this number until 4:15 pm. Use the dashboard or WhatsApp." After 3 wrong step-up codes, every action from that number is off for the rest of the hour on every channel, and the answer points to the dashboard only.
 - 5 wrong pickup codes for one order → `PICKED` by text is off for that order, and staff are alerted.
 - PAUSE and RESUME: owner and manager only. Accept, decline, ready and picked: any staff member assigned to that location.
-- Where the state lives: auth-security keeps the per-number command state (`command_guards`: step-up until, coded-command lock until, wrong-code count). agent-orchestrator asks `auth.getCommandPolicy(phoneE164)` before acting on a vendor text, and reports each plain decline and each command for a ref that is not pending with `auth.recordCommandSignal`. The thresholds are auth-security config (three declines in a row within 30 minutes; five commands for refs that are not pending within an hour). The ConversationDO keeps no security state of its own.
+- Where the state lives: auth-security keeps the per-number command state (`command_guards`: step-up until, coded-command lock until, wrong-code counts for reply codes and for the step-up code). agent-orchestrator asks `auth.getCommandPolicy(phoneE164)` before acting on a vendor text, and reports each plain decline and each command for a ref that is not pending with `auth.recordCommandSignal`. The thresholds are auth-security config (three declines in a row within 30 minutes; five commands for refs that are not pending within an hour). The ConversationDO keeps no security state of its own.
 
-**A number that is both staff and customer.** A vendor staff member can also order groceries from the same phone. A message goes to the vendor parser only when it is a vendor button tap, carries a live vendor code or an order ref of that vendor, or is a vendor-only word (READY, PICKED, PAUSE, RESUME). A bare YES or NO goes to the vendor side when the number has a pending vendor order and no customer summary waiting, to the customer side in the opposite case, and when both are waiting Dovo asks which, with two buttons. Everything else is an ordinary customer conversation.
+**A number that is both staff and customer (D-024).** A vendor staff member can also order groceries from the same phone. No new reply words. A button tap carries its id, and a live vendor code names its order, so neither is ever ambiguous. A short form from such a number must name the order (`YES D4821`, `READY D4821`). A bare yes (YES, OUI) only ever answers that person's own customer summary. A message clearly about the store goes to the vendor-mode agent (§14); one clearly about their own shopping is an ordinary customer conversation. When the meaning is not clear from context (for example a bare yes with no customer summary waiting while a store order is pending), Dovo asks a one-line question with one button ("Is that for store order D4821?", `vendor.which_do_you_mean`) instead of guessing.
 
 **Staff phones (vendor-service).** A staff member adds their mobile in the dashboard while signed in with 2FA; auth-security texts an OTP to that phone (`startOtp`, purpose `vendor_staff_phone`); entering it in the dashboard sets `phone_verified`. One verified number belongs to one staff member at one vendor at a time [CONFIRM whether one person may work for two vendors]. Verify again when the number changes, after 90 days without a command, and after a staff-phone freeze (§18). Removing a staff member or their number voids their open actions at once.
 
 **Who gets which message.**
 - New order or booking: the on-duty list of the order's location (dashboard, Notification settings). Default: the owner and that location's managers; other staff opt in. Each recipient gets their own action record. A reminder goes to the same list at half the accept time. New-order alerts ignore quiet hours while the location is open.
 - Security messages (wrong codes, step-up, coded-command lock, store paused or resumed, payout account changed): the owner and the staff member whose number is involved, plus a review item for Hey Dovo staff when a lock or a step-up fires.
+- Step-up codes: the dashboard (signed in with 2FA) and the owner by push and email. Never by SMS to the number involved (§14).
 - Payouts and statements: owner. Document expiry: owner and managers.
 
 **WhatsApp.** Outside the 24-hour window a vendor alert must be an approved template (services/messaging-gateway/CLAUDE.md lists them); inside it, an interactive message. A Decline tap is followed by a short reason list (Out of stock / Too busy / Closing soon / Other).
@@ -272,22 +291,25 @@ auth-security owns every block on spending or commands, so there is one place to
 |-------|----------|---------------|-------------|
 | LOCKED | 5 wrong PINs | wallet approvals | the owner: OTP + new PIN |
 | RESET_REQUIRED | the PIN was exposed in chat (§15) | wallet approvals | the owner: OTP + new PIN |
-| Post-reset cap | any PIN reset (§7) | wallet approvals above $50 in total | after 24 hours. Staff cannot shorten it |
-| SIM-change block | the number lookup reports a recent SIM change or port (§7) | all wallet approvals | after 72 hours it becomes the post-reset cap; staff may lift it earlier after the identity check [CONFIRM] |
-| Frozen | the owner says "this wasn't me"; staff; a lost chargeback (§21) | wallet approvals, PIN reset, address and profile changes, new Muse links. Orders by payment link still work | staff only, after the identity check |
-| Step-up hour | unusual plain commands by SMS (§14) | plain commands by SMS (a code is needed) | after 1 hour; staff may lift it earlier |
-| Coded-command lock | 5 wrong codes in an hour (§14) | coded commands by SMS | after 1 hour; staff may lift it earlier |
+| PIN-reset cooldown | any PIN reset (§7) | wallet approvals above `pinResetCooldownCents` ($50) in total | after `pinResetCooldownHours` (24 hours). Staff cannot shorten it |
+| Inactive reset (`inactive_reset`) | a PIN reset after 90+ days without activity (§7, docs/AUTH.md §2) | all wallet approvals | support lifts it from its review item after the identity check |
+| SIM-change block | the number lookup reports a recent SIM change or port (§7) | all wallet approvals | after 72 hours it becomes the PIN-reset cooldown; staff may lift it earlier after the identity check [CONFIRM] |
+| Frozen | the owner says "That wasn't me" (button, link, or by SMS a reply with the alert code); staff; a lost chargeback (§21) | wallet spending (open PIN and payment links are voided at once), PIN reset, address and profile changes, new Muse links. New orders by payment link still work | a "That wasn't me" freeze: the owner, by secure link + OTP + PIN, or staff after the identity check. Any other freeze: staff only, after the identity check |
+| Step-up hour | unusual plain-text activity from a vendor number (§14) | every vendor action from that number without the step-up code (shown only in the dashboard and sent to the owner by push and email, never by SMS) | after 1 hour; staff may lift it earlier |
+| Coded-command lock | 5 wrong reply codes in an hour (§14); or 3 wrong step-up codes during a step-up hour (§14) | coded actions by SMS; after 3 wrong step-up codes, every vendor action from that number (dashboard only), and the owner is alerted | after 1 hour (after 3 wrong step-up codes: at the end of the step-up hour); staff may lift it earlier |
 | Staff phone frozen | a vendor says "this wasn't me" | every text command from that number | the staff member verifies the phone again in the dashboard, or staff lift it |
 
-**"This wasn't me."** Messages about a security-relevant change give the person a way to say it was not them: PIN changed, a Muse client linked, store paused or resumed by text, payout account changed, a coded-command lock.
-- On WhatsApp and RCS: a "This wasn't me" button. On SMS and in the email copy: a link to a secure page with one button (link purpose `not_me`, valid 72 hours, single use). The link proves they hold the phone or the mailbox. There is no typed command, because a typed "not me" could be faked to freeze somebody else.
-- Customer: the account is Frozen at once, open approval links and approvals are voided, the conversation is handed to staff, and a `not_me` review item is opened.
+**"This wasn't me."** Messages about a security-relevant change give the person a way to say it was not them: PIN changed, a new device or number change, an unusual payment attempt, a Muse client linked, store paused or resumed by text, payout account changed, a coded-command lock. For customers the message is a plain "Was this you?" (`security.was_this_you`, docs/CONVERSATION.md §6).
+- On WhatsApp and RCS: buttons "Yes, it was me" / "That wasn't me", whose ids carry the alert id. In the email copy, and for a vendor on SMS: a link to a secure page with one button (link purpose `not_me`, valid 72 hours, single use). The link proves they hold the phone or the mailbox.
+- Customer on SMS: the alert carries a short alert code, and a typed reply with it ("not me 4F9") freezes. The agent may read natural wording, but the code is checked in code (auth-security), never by the model. A message without the right code freezes nothing, so a faked SMS cannot freeze somebody else. 3 wrong codes for one alert (`config.codeMaxTries.notMe`) → typed freezes stop for that alert; the button and the link still work.
+- One code answers either reply (D-025): it names the alert, uses the no-lookalike alphabet (§16) and expires with the alert. "Yes, it was me" never unlocks anything on its own: by SMS it can at most continue to the secure link + OTP or PIN step. "That wasn't me" always acts at once.
+- Customer: the account is Frozen at once, open PIN and payment links and approvals are voided, the conversation is handed to staff, a `not_me` review item is opened, and the customer is told (`security.frozen`). The owner can unfreeze it themselves on a secure link (purpose `unfreeze`) with an OTP and then their PIN (`security.unfrozen`); staff can still lift it.
 - Vendor: that staff phone is frozen, the owner is alerted, and a review item is opened.
-- A freeze only makes things stricter, so it needs no PIN.
+- A freeze only makes things stricter, so it needs no PIN. Unfreezing makes things less strict, so it does.
 
-**Review queue (admin-service).** `review_items (id, kind, subject_type, subject_id, opened_by, reason, status open|in_review|resolved, assignee, sla_due_at, resolution, created_at, resolved_at)`. Kinds: `sim_change`, `not_me`, `vendor_command_lock`, `exposure_limit`, `chargeback`, `delivery_over_cap`, `wallet_close_remainder`, `erasure_overdue`. Default SLA: `not_me` and `sim_change` 4 business hours [CONFIRM]; `chargeback` 3 days before Stripe's evidence deadline; `delivery_over_cap` 10 minutes.
+**Review queue (admin-service).** `review_items (id, kind, subject_type, subject_id, opened_by, reason, status open|in_review|resolved, assignee, sla_due_at, resolution, created_at, resolved_at)`. Kinds: `sim_change`, `not_me`, `vendor_command_lock`, `exposure_limit`, `chargeback`, `inactive_reset`, `photo_refund_review`, `wallet_close_remainder`, `erasure_overdue`. Default SLA: `not_me` and `sim_change` 4 business hours [CONFIRM]; `chargeback` 3 days before Stripe's evidence deadline.
 
-**Lifting a block.** Staff lift a block from its review item. The request carries the staff member's own session straight to auth-security (`liftBlock`), which verifies the session and role itself, requires a reason and the result of the identity check, writes `security_events` and emits `security.block_lifted`. Lifting Frozen, or a SIM-change block before its 72 hours, needs a second staff member (§20). The post-reset cap cannot be lifted. Every lift is in the admin audit log, and the owner is told by text and email.
+**Lifting a block.** Staff lift a block from its review item. The request carries the staff member's own session straight to auth-security (`liftBlock`), which verifies the session and role itself, requires a reason and the result of the identity check, writes `security_events` and emits `security.block_lifted`. Lifting Frozen, or a SIM-change block before its 72 hours, needs a second staff member (§20). The PIN-reset cooldown cannot be lifted. The owner's own unfreeze (link + OTP + PIN) also writes `security_events` and emits `security.block_lifted`. Every lift is in the admin audit log, and the owner is told by text and email.
 
 **Identity check** [CONFIRM the list with operations and the lawyer]: things the phone alone cannot prove, for example the amount and card last four digits of the latest top-up, a recent order, and a link sent to the email on file.
 
@@ -295,9 +317,15 @@ auth-security owns every block on spending or commands, so there is one place to
 An Uber Direct quote lives for a short time (about 15 minutes [CONFIRM]); a summary can be confirmed for 30 minutes (§4); and the courier is booked when the order is ready, often later still. So the fee is checked three times.
 1. **Draft.** Get a quote. Fee shown = quote fee adjusted by `config.deliveryFeeAdjustmentBps` (default 0), rounded half up. Store the quote id and when it expires.
 2. **Confirmation** (`requestConfirmation`). If the quote has expired, get a new one. If the new fee shown would be higher than the old one by more than `config.deliveryAbsorbCapCents` (default 500 = $5.00 [CONFIRM]) → `SUMMARY_CHANGED`, and the user gets a new summary with the new fee. Otherwise the fee shown stays.
-3. **Booking** (`order.ready`). Create the delivery with a fresh quote. The user's fee never changes at this point.
+3. **Booking** (`order.ready`). Create the delivery with a fresh quote. The user's fee never changes at this point without a new summary and their consent.
    - Booked fee no more than the fee shown plus the cap → book. The difference goes through `delivery_subsidy_expense` (§3, §6).
-   - Over the cap → re-quote up to 2 more times over 5 minutes, since prices move. Still over → do not book automatically: open a `delivery_over_cap` review item and tell the customer there is a short delay. Staff choose: approve the higher fee (audited), switch to vendor self-delivery if enabled, or offer the customer pickup with the delivery fee refunded. If nobody decides within `config.overCapDecisionMinutes` (default 10), book anyway so the order is not left waiting, and flag it [CONFIRM].
+   - Over the cap → re-quote every provider once, waiting up to `config.overCapRequoteWaitMinutes` (default 3), since prices move. Now within the cap → book as above.
+   - Still over the cap: the platform absorbs up to the cap as usual, and the customer is asked to pay only the part above it. If that part is under `config.deliveryAskMinCents` (default 100 = $1), the platform absorbs it too and books without asking. Otherwise `delivery.over_cap` goes to agent-orchestrator, which gives the customer three choices; the answer is matched in code, never by the model:
+     - **Pay the extra**: a new summary for the extra, the customer's approval of it (§4), and the PIN if the wallet pays (a hold or payment link with `part: delivery_extra`, §6). Then book.
+     - **Switch to pickup**: READY → READY_FOR_PICKUP (§5) with a pickup code; the delivery fee is refunded.
+     - **Cancel**: full refund; the platform pays the vendor the items subtotal minus the normal commission (§6). Tax on that payment [CONFIRM with accountant]; no tax is charged to the customer.
+   - No reply within `config.overCapReplyMinutes` (default 10): book and absorb the whole rise, and alert ops every time (`delivery.absorbed_over_cap`). Except when the rise (the booked fee minus the fee shown) is above `config.deliveryAbsorbMaxCents` (default 1500 = $15): then do not book; cancel with a full refund, pay the vendor for the prepared items as for a cancel, and alert ops, who may book a courier manually.
+   - No staff decision, no review item and no staff approval: staff are not in the loop. The customer is never charged more without consent.
 - A lower booked fee is kept (§3).
 - [CONFIRM] Booking the courier when the vendor accepts, with a scheduled pickup time, would fix the fee earlier, at the risk of courier waiting fees when the vendor is late. Default: book at ready.
 
@@ -306,10 +334,10 @@ A refund always goes back to where the money came from (the user's wallet, or th
 
 | Refund | Decided by | Proof the wallet requires |
 |--------|-----------|---------------------------|
-| Rule-based: a cancellation under §12, vendor decline, auto-cancel, a delivery the courier reports as failed, a refused substitution | order-booking | the order ref and a reason kind. Bounded by the held or captured amount, idempotent per (ref, reason, item) |
-| Decided by a person: a dispute outcome, goodwill, anything outside the §12 rules | staff | staff approval ids: one below `config.refundTwoPersonThresholdCents` [CONFIRM value], two from different staff members at or above it |
+| Rule-based (a system refund by policy, no staff approval): a cancellation under §12, vendor decline, auto-cancel, a delivery the courier reports as failed or that never arrived, a refused substitution, missing or wrong items reported with a photo (within the §12 limits), the courier over-cap pickup or cancel (§19) | order-booking | the order ref and a reason kind (an item refund also names the item and the photo). Bounded by the held or captured amount, idempotent per (ref, reason, item) |
+| Decided by a person: a dispute outcome, goodwill, a photo refund beyond the §12 limits (after `photo_refund_review`), anything outside the §12 rules | staff | staff approval ids: one up to `config.refundTwoPersonThresholdCents` (default 10000 = $100), two from different staff members above it. A staff member who has already approved `config.refundStaffDailyCapCents` (default 50000 = $500) alone in the last 24 hours needs a second approver for the next refund |
 
-**Staff approvals.** A staff member approves in the admin portal. That request goes through api-gateway straight to auth-security (`approveStaffAction`), which verifies the session itself (2FA, role finance or support) and records an approval bound to the staff member, the action (`refund`, `lift_block`, `chargeback_evidence`, `delivery_over_cap`), the ref and the amount. It is valid for 24 hours and single use. admin-service (or order-booking, for a dispute outcome) passes only the approval ids on. The wallet calls `auth.redeemStaffApprovals(ids, {action, refType, refId, amountCents}, idempotencyKey)`; auth-security says yes only if every id is live, bound to exactly this refund, from different staff members, and enough of them for the amount. admin-service never handles a staff session token for an approval, so a fault in admin-service cannot mint one.
+**Staff approvals.** A staff member approves in the admin portal. That request goes through api-gateway straight to auth-security (`approveStaffAction`), which verifies the session itself (a 2FA within the last 10 minutes, role owner, finance or support; docs/AUTH.md §4 and §7, D-032) and records an approval bound to the staff member, the action (`refund`, `lift_block`, `chargeback_evidence`, `close_wallet` for a wallet closed by staff, D-021), the ref and the amount. It is valid for 24 hours and single use. admin-service (or order-booking, for a dispute outcome) passes only the approval ids on. The wallet calls `auth.redeemStaffApprovals(ids, {action, refType, refId, amountCents}, idempotencyKey)`; auth-security says yes only if every id is live, bound to exactly this refund, from different staff members, and enough of them for the amount and for the per-staff daily cap (it counts what each approver has approved alone in the last 24 hours). admin-service never handles a staff session token for an approval, so a fault in admin-service cannot mint one.
 
 ## 21. Chargebacks (wallet-payments-service, admin-service)
 1. Stripe `charge.dispute.created` → the wallet records the case, emits `chargeback.opened`, and reserves the disputed amount: for a disputed top-up, that much of the user's balance cannot be spent, and if the balance is lower the account is Frozen (§18) [CONFIRM policy].
@@ -365,8 +393,8 @@ So "Deliver to 1250 Main St, unit 4821?" passes, and "your PIN is 4821" never do
 
 ## 24. Linking Meta Muse (mcp-connector-service, auth-security-service, secure-pages)
 - Linking happens on our secure page, never inside Muse: phone OTP, then the wallet PIN. Both are needed, so a stolen code alone cannot link an account. A user with no PIN yet finishes onboarding first.
-- No linking while the account is LOCKED, RESET_REQUIRED, Frozen, under a SIM-change block, or inside the 24 hours after a PIN reset.
-- When a client is linked, the owner is told by text and email, with "This wasn't me" (§18). For the first 24 hours, wallet approvals started from that client count against the same $50 cap as after a PIN reset.
+- No linking while the account is LOCKED, RESET_REQUIRED, Frozen, under a SIM-change or inactive-reset block, or inside the 24 hours after a PIN reset.
+- When a client is linked, the owner is told by text and email, with "Was this you?" (`security.was_this_you`, §18). For the first 24 hours, wallet approvals started from that client count against the same $50 cap as after a PIN reset.
 - Tokens: short-lived access tokens, rotating refresh tokens, scopes `read` (search, track, balance) and `order` (drafts, confirm, cancel, top-up). Unused for 90 days → revoked. The owner can list and unlink clients on a secure page, or by texting UNLINK.
 - Links never go to Muse. `confirm_order`, `confirm_booking` and `create_topup_link` make Dovo text the PIN, payment or top-up link to the owner's own phone, and return only a status ("I sent a confirmation link to the phone ending in 21. It expires in 10 minutes."). The secure page shows the summary again; approving there with the PIN, or paying, is the explicit YES of golden rule 8. A "yes" given inside Muse is never consent on its own.
 - `cancel` from Muse: a cancellation with a full refund can be confirmed in Muse. One that would cost the customer money is confirmed through a texted link.

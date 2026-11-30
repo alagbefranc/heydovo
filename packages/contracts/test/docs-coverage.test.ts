@@ -22,14 +22,15 @@ payout.sent payout.failed chargeback.opened
 delivery.quoted delivery.created delivery.assigned delivery.picked_up delivery.delivered delivery.cancelled delivery.failed
 review.created review.hidden dispute.opened dispute.updated dispute.resolved settings.changed flag.changed
 security.block_set security.block_lifted privacy.erasure_completed wallet.closed chargeback.closed
-client.linked client.unlinked delivery.over_cap delivery.absorbed_over_cap
+client.linked client.unlinked delivery.over_cap delivery.absorbed_over_cap delivery.over_cap_cancelled
+payout_account.changed refund.review_required vendor.status_changed
 `;
 
 const METHODS: Record<string, string> = {
   "user-service":
     "getByPhone getByBsuid getById createPending updateProfile addAddress listAddresses setDefaultAddress recordConsent getOnboarding setOnboardingStep exportData closeAccount",
   "auth-security-service":
-    "createSecureLink resolveLink startOtp verifyOtp setPin verifyPin startPinReset getSpendAllowance redeemApproval issueActionCode verifyActionCode verifyStaffSession verifyVendorSession requireReverification checkSecretExposure getCommandPolicy recordCommandSignal approveStaffAction redeemStaffApprovals listBlocks liftBlock freeze",
+    "createSecureLink resolveLink startOtp verifyOtp setPin verifyPin startPinReset getSpendAllowance redeemApproval issueActionCode verifyActionCode verifyStaffSession verifyVendorSession requireReverification checkSecretExposure getCommandPolicy recordCommandSignal approveStaffAction redeemStaffApprovals listBlocks liftBlock freeze unfreeze verifyStepUp getStepUpCode listStepUpCodes",
   "vendor-service":
     "apply getVendor updateProfile getUploadUrl reviewDocument setStatus listCandidates getAvailability holdSlot releaseSlot getStaffByPhone getPayoutAccount startStaffPhoneVerification confirmStaffPhone getAlertRecipients pauseLocation resumeLocation getApplication getApplicationUploadUrl",
   "catalogue-quotes-service":
@@ -52,12 +53,13 @@ const TOOLS =
 const TEMPLATE_KEYS = `
 summary.product summary.booking confirm.pin_link confirm.pay_link order.confirmed order.accepted order.ready_pickup
 delivery.picked_up delivery.arriving order.delivered booking.on_the_way booking.final_quote order.cancelled refund.issued
-wallet.low_balance pin.locked pin.reset_alert pin.reset_hold cancel.confirm
+wallet.low_balance pin.locked pin.reset_hold cancel.confirm
 secret.exposed_warning secret.otp_in_chat secret.reminder secret.number_hidden
 emergency.safety_first handoff.started error.generic
-account.frozen account.unfrozen security.not_me_link muse.linked muse.link_sent delivery.short_delay
+security.was_this_you security.frozen security.unfrozen security.not_me_link muse.linked muse.link_sent delivery.short_delay
+marketing.footer_stop
 vendor.new_order vendor.new_booking vendor.order_reminder vendor.accepted_ready_prompt vendor.code_reprompt vendor.already_done
-vendor.late_reply vendor.order_cancelled vendor.pause_confirm vendor.paused vendor.resumed vendor.step_up vendor.sms_locked
+vendor.late_reply vendor.order_cancelled vendor.pause_confirm vendor.paused vendor.resumed vendor.stepup_code_required vendor.sms_locked
 vendor.wrong_code vendor.help vendor.which_do_you_mean vendor.payout_sent vendor.document_expiring
 `;
 
@@ -65,14 +67,14 @@ const words = (list: string): string[] => list.split(/\s+/).filter((word) => wor
 const sorted = (list: readonly string[]): string[] => [...list].sort();
 
 describe("the registry holds exactly what the docs list", () => {
-  it("85 events", () => {
-    expect(words(EVENTS)).toHaveLength(85);
+  it("89 events", () => {
+    expect(words(EVENTS)).toHaveLength(89);
     expect(sorted(ALL_EVENTS.map((def) => def.type))).toEqual(sorted(words(EVENTS)));
   });
 
-  it("120 RPC methods across 11 services", () => {
-    expect(Object.values(METHODS).flatMap(words)).toHaveLength(120);
-    expect(ALL_METHODS).toHaveLength(120);
+  it("124 RPC methods across 11 services", () => {
+    expect(Object.values(METHODS).flatMap(words)).toHaveLength(124);
+    expect(ALL_METHODS).toHaveLength(124);
     expect(sorted(Object.keys(RPC))).toEqual(sorted(Object.keys(METHODS)));
     for (const [service, names] of Object.entries(METHODS)) {
       const registered = ALL_METHODS.filter((def) => def.service === service).map(
@@ -87,8 +89,8 @@ describe("the registry holds exactly what the docs list", () => {
     expect(words(TOOLS)).toHaveLength(22);
   });
 
-  it("50 message templates, 18 of them for vendors", () => {
-    expect(words(TEMPLATE_KEYS)).toHaveLength(50);
+  it("51 message templates, 18 of them for vendors", () => {
+    expect(words(TEMPLATE_KEYS)).toHaveLength(51);
     expect(sorted(Object.keys(TEMPLATES))).toEqual(sorted(words(TEMPLATE_KEYS)));
     expect(Object.keys(TEMPLATES).filter((key) => key.startsWith("vendor."))).toHaveLength(18);
   });
@@ -107,9 +109,10 @@ describe("the registry holds exactly what the docs list", () => {
     for (const key of [
       "otp.code",
       "booking.started",
-      "booking.completed",
+      "booking.done",
       "order.substitution_offer",
-      "order.declined",
+      "order.vendor_declined",
+      "task.working_on_it",
     ]) {
       expect(keys, key).toContain(key);
     }

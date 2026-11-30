@@ -7,11 +7,11 @@ Implemented in auth-security-service (customers, links, checks), Supabase Auth (
 | Actor | Proves identity with | Session |
 |-------|----------------------|---------|
 | Customer | Owning their phone number (OTP once at sign-up) + a 4–6 digit PIN for every wallet payment | **No passwords and no web login.** In chat, identity = verified phone number (E.164) or a linked WhatsApp BSUID. On the web, only single-use secure links. |
-| Vendor staff | Supabase Auth: email + password + **mandatory TOTP 2FA** | Supabase JWT, AAL2 required for everything after onboarding |
+| Vendor staff | Supabase Auth: email + password + **mandatory TOTP 2FA** | Supabase JWT, AAL2 required for everything, applying included (TOTP is enrolled before the application) |
 | Platform staff | Cloudflare Zero Trust Access **and** Supabase Auth with mandatory 2FA | Access JWT + Supabase JWT at AAL2 |
 | Meta Muse user | OAuth 2.1 with PKCE; our login page uses phone OTP | Scoped, revocable access token |
 | Our services | Cloudflare service bindings (no public network path) | Per-entrypoint allow-list (section 6) |
-| Providers (Telnyx, Stripe, DoorDash, Uber) | Webhook signatures + timestamps | None |
+| Providers (Telnyx, Stripe, Uber) | Webhook signatures + timestamps | None |
 
 ## 2. Customers
 **Sign-up** (first message): onboarding in docs/ALGORITHMS.md §10. The setup link verifies the phone by OTP, records terms + privacy consent, records the CASL choice, and sets the PIN. Until then the account can't order or pay.
@@ -34,10 +34,14 @@ Implemented in auth-security-service (customers, links, checks), Supabase Auth (
 **Link sessions**: secure links are the only customer web "sessions". 256-bit token, single use, purpose-bound, short TTL (docs/ALGORITHMS.md §8). No cookies beyond what Turnstile and Stripe need.
 
 ## 3. Vendor staff
-- **Sign-up**: the owner applies in the vendor portal with email + password and verifies the email. Then documents and Stripe Connect onboarding. Not live until admin approval.
+- **Sign-up**: the owner creates a Supabase account in the vendor portal with email + password, verifies the email and enrols TOTP (AAL2) before applying. Sign-up has Turnstile and rate limits per IP and per email, and an account can have only one open application.
+  - An AAL2 user with no vendor membership can call only the applicant endpoints: apply, getApplication, and upload URLs for their own application.
+  - `vendor.apply` creates the vendor in `applied` status, makes the caller its owner and writes `app_metadata { vendor_ids: [id], vendor_role: "owner" }`.
+  - Until approval only the onboarding endpoints work: the profile, documents, the owner's and staff phones, and Stripe Connect onboarding. The owner's phone must be verified by OTP before approval. Not live until admin approval.
 - **Passwords**: minimum 12 characters, no forced symbol rules, checked against known breached passwords (Supabase leaked-password protection [CONFIRM plan]). Never stored by us; Supabase handles hashing.
-- **2FA**: TOTP is mandatory before any access beyond the onboarding pages. api-gateway rejects tokens whose `aal` claim isn't `aal2`.
-- **Team**: the owner invites staff by email with a role (owner, manager, staff) and locations. Vendor membership is written to the user's Supabase `app_metadata` (`vendor_ids`, `vendor_role`) by vendor-service only. Never use `user_metadata` for access decisions: users can edit it.
+- **2FA**: TOTP is mandatory before applying, so every vendor route needs it, the applicant and onboarding ones included. api-gateway rejects tokens whose `aal` claim isn't `aal2`.
+- **Team**: the owner invites staff by email with a role (owner, manager, staff) and locations. Vendor membership is written to the user's Supabase `app_metadata` (`vendor_ids`, `vendor_role`) by vendor-service only. Never use `user_metadata` for access decisions: users can edit it. Membership is written when the owner applies, before review, so membership alone never opens anything operational: the vendor's status is checked too (§8, docs/RLS_POLICIES.md).
+- **Payout account**: setting up or changing where payouts go (Stripe Connect) needs the vendor owner role, AAL2 and a fresh 2FA within the last 10 minutes. `wallet.createConnectOnboardingLink` takes the verified actor from api-gateway, never a session token. Every payout account change is also emailed to the owner.
 - **Login**: email + password + TOTP, Turnstile, rate limits (Supabase + Cloudflare WAF), same error for wrong email or wrong password.
 - **Sessions**: short-lived access token (1 h [CONFIRM Supabase setting]), refresh-token rotation with reuse detection, sign-out after 12 h idle, "sign out of all devices", session list in Security settings.
 - **Password reset**: request → single-use email link (1 h) sent through Cloudflare Email Service → new password → all sessions revoked → confirmation email. The request page always says "if that email exists, we've sent a link" (no account enumeration).
@@ -83,8 +87,9 @@ OAuth 2.1 + PKCE. Login by phone OTP; the linked account is the same customer ac
 | Staff roles | — | — | — | — | — | — | — | ✓ |
 
 ## 8. Implementation checklist
-- api-gateway verifies Supabase JWTs against the project's JWKS (asymmetric signing keys [CONFIRM enabled]), checks `aal2`, role and vendor membership from `app_metadata`, and checks the Zero Trust Access JWT for admin routes.
+- api-gateway verifies Supabase JWTs against the project's JWKS (asymmetric signing keys [CONFIRM enabled]), checks `aal2`, role and vendor membership from `app_metadata`, and checks the Zero Trust Access JWT for admin routes. One exception to the membership check: an AAL2 user with no vendor membership may call the applicant endpoints, and only those (§3).
+- api-gateway also checks the vendor's status, not only membership: it comes from vendor-service (through auth-security's session check, cached briefly), never from the token. Operational routes need `approved`; the onboarding routes accept any status. The status travels in the actor, so RLS checks it again (docs/RLS_POLICIES.md).
 - No access decisions in front-end code; the UI only hides what the API also blocks.
 - Supabase secret / service-role keys are server-only (docs/ENV.md). Browsers get only the publishable key, and only in the vendor and admin portals.
 - All auth, OTP, PIN and reset routes: Turnstile + strict rate limits + generic error messages.
-- Tests: the full access matrix as automated tests (each cell allow and deny), token without `aal2` rejected, edited `user_metadata` ignored, expired/rotated refresh tokens rejected, reset revokes sessions, PIN-reset cooldown enforced.
+- Tests: the full access matrix as automated tests (each cell allow and deny), token without `aal2` rejected, edited `user_metadata` ignored, expired/rotated refresh tokens rejected, reset revokes sessions, PIN-reset cooldown enforced, an applicant limited to the applicant and onboarding endpoints, a vendor that is not approved refused on every operational route.

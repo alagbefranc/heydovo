@@ -36,6 +36,8 @@ export const Settings = z.strictObject({
       museLinkMin: int(5, 120, 30),
       clientsMin: int(5, 120, 30),
       notMeHours: int(1, 168, 72),
+      /** The owner's own unfreeze page: OTP, then PIN (D-035). */
+      unfreezeMin: int(5, 120, 30),
       trackDays: int(1, 30, 7),
     })
     .prefault({}),
@@ -72,6 +74,17 @@ export const Settings = z.strictObject({
    * The customer never pays more than the summary showed.
    */
   deliveryAbsorbCapCents: int(0, 5_000, 500),
+  /**
+   * Above the cap, the customer is asked to pay only the part above it; a part smaller than this
+   * is absorbed instead of asking (2026-11-30).
+   */
+  deliveryAskMinCents: int(0, 500, 100),
+  /**
+   * The most the platform absorbs when the customer does not answer. Above it the order is not
+   * booked: it is cancelled with a full refund, the vendor is paid for prepared items and ops is
+   * alerted (2026-11-30).
+   */
+  deliveryAbsorbMaxCents: int(0, 10_000, 1_500),
   /** Above the cap at booking: how long to wait for one re-quote from every provider (D-022). */
   overCapRequoteWaitMinutes: int(1, 10, 3),
   /** Above the cap after the re-quote: how long the customer has to choose before we book and absorb (D-022). */
@@ -86,6 +99,16 @@ export const Settings = z.strictObject({
    * approver is needed. Enforced by auth-security when it redeems the approvals.
    */
   refundStaffDailyCapCents: int(0, 5_000_000, 50_000),
+  /** Automatic photo refunds per customer in a rolling window; beyond them staff review, never an automatic no (2026-11-30). */
+  photoRefunds: z
+    .strictObject({
+      maxCount: int(0, 20, 2),
+      maxCents: int(0, 100_000, 7_500),
+      windowDays: int(1, 90, 30),
+    })
+    .prefault({}),
+  /** Wrong codes allowed before a code stops working: the vendor step-up code, and a customer's "not me" code per alert (2026-11-30). */
+  codeMaxTries: z.strictObject({ vendorStepUp: int(1, 10, 3), notMe: int(1, 10, 3) }).prefault({}),
 
   /** Wallet limits (§6). */
   wallet: z

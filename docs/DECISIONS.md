@@ -22,7 +22,7 @@ Every decision the owner made in a question-and-answer round, dated, so later se
 - **Decision:** Uber Direct is the only courier at launch (in-house drivers later behind the same interface). No DoorDash.
 - **Files:** docs/ARCHITECTURE.md, docs/ALGORITHMS.md §11 and §19, services/delivery-service/CLAUDE.md, packages/contracts (`DeliveryProvider`).
 - **Docs still to align:** docs/AUTH.md §1, docs/ENV.md (delivery-service keys and the dashboard list), docs/THREAT_MODEL.md §3, services/delivery-service/.dev.vars.example, and the heydovo.com copy, all of which still name DoorDash.
-- **Status:** Partly applied.
+- **Status:** Partly applied. The repo docs were aligned on 2026-11-30 (D-040); only the heydovo.com copy (outside this repo) still names DoorDash.
 
 ### D-004 to D-008 The five design issues (owner picked the recommended option for each)
 - **D-004 PIN reset:** after any reset, wallet approvals are capped at $50 in total for 24 hours and the person is alerted; a SIM change or port reported by the number lookup blocks wallet approvals for 72 hours (options 1B + D). docs/ALGORITHMS.md §7, §18.
@@ -99,7 +99,7 @@ Every decision the owner made in a question-and-answer round, dated, so later se
 - **Files:** packages/contracts (auth-security, wallet, user-service, define.ts), services/wallet-payments-service/CLAUDE.md, services/user-service/CLAUDE.md, services/api-gateway/CLAUDE.md, services/auth-security-service/CLAUDE.md, docs/CONTRACTS.md.
 - **How it was applied:** a link route can require an OTP on the link (`stepUp: "otp"`): closing an account or a wallet, and a privacy export (AUTH.md §2 lists privacy requests too). `resolveLink` tells the gateway whether an OTP is needed and when one was verified. A contract test fails if any service other than auth-security takes a link token.
 - **Open:** `wallet.createConnectOnboardingLink` still takes the vendor's session token so the wallet verifies the payout owner itself; confirm this one exception or switch it to the verified actor. The advisor also suggested passing the link's id (not its token) to `closeWallet` so the wallet can confirm the OTP step with auth-security.
-- **Status:** Applied (two questions open).
+- **Status:** Applied. The two open questions were answered by D-036 (payout setup takes the actor) and D-038 (`verifyStepUp` before closing a wallet).
 
 ### D-022 Courier price above the cap once the order is ready
 - **Decision:** (a) re-quote every provider once, waiting up to 3 minutes; (b) still above the cap: message the customer with three choices: pay the extra (a new summary, YES, and the PIN if the wallet pays), switch to pickup (delivery fee refunded), or cancel (full refund; the platform pays the vendor for the prepared items); (c) no reply in 10 minutes: book anyway and absorb the extra. Never charge the customer without consent. Alert ops on every absorb above the cap. Staff are no longer in the loop by default.
@@ -107,33 +107,33 @@ Every decision the owner made in a question-and-answer round, dated, so later se
 - **How it was applied:** `delivery.over_cap` goes to agent-orchestrator with the extra and its summary hash; paying the extra is a YES on that summary (`requestExtraConfirmation`), pickup or cancel is `chooseOverCapOption`, matched in code, never by the model. The wallet gains `compensateVendor` and an optional `part` on `hold` / `createPaymentLink` for the extra. `delivery.absorbed_over_cap` alerts ops. Settings: `overCapRequoteWaitMinutes` 3, `overCapReplyMinutes` 10. Removed: `decideDeliveryOverCap`, the `delivery_over_cap` review item and staff approval.
 - **Docs still to align:** docs/ALGORITHMS.md §19 step 3, §18 (the `delivery_over_cap` review item), §20 (the `delivery_over_cap` staff approval), §5 (a READY → READY_FOR_PICKUP transition for the pickup choice) and §6 (the compensation entry); the root CLAUDE.md business constant "never more" (now "never more without a new summary and consent").
 - **Open:** whether the extra is the whole rise or only the part above the cap; whether commission and tax apply to the vendor's compensation; the advisor suggested a hard ceiling on what is absorbed when the customer does not reply; `part` is an optional addition to the `hold` shape that D-012 keeps as documented.
-- **Status:** Applied in the contracts and service docs (questions open).
+- **Status:** Applied. The open questions were answered by D-037; the docs were aligned under D-040.
 
 ### D-023 Vendor sign-up
 - **Decision:** the applicant creates a Supabase account (email and password, email verified) and must enrol TOTP (AAL2) before applying. api-gateway lets an AAL2 user with no vendor membership call only the applicant endpoints: apply, getApplication and upload URLs for their own application. `vendor.apply` creates the vendor in `applied` status, makes the caller owner and writes `app_metadata { vendor_ids: [id], vendor_role: "owner" }`. Until approval only the onboarding endpoints work. Also: Turnstile, rate limits per IP and per email, one open application per account, and the owner's phone verified by OTP.
 - **Files:** packages/contracts (vendor-service, define.ts), services/vendor-service/CLAUDE.md, services/api-gateway/CLAUDE.md.
 - **How it was applied:** new proofs `applicant_session` (sign-up routes only: `apply`, `getApplication`, `getApplicationUploadUrl`) and `vendor_session` with `vendorStatus: "any"` for the onboarding routes (`getVendor`, `getUploadUrl`, `updateProfile`, the staff-phone methods, the Stripe Connect link). The owner's phone is verified with the staff-phone methods during onboarding, and approval refuses without it (`PHONE_NOT_VERIFIED`). `APPLICATION_OPEN` for a second application.
 - **Docs still to align:** docs/AUTH.md §1, §3 and §8 (2FA "before any access beyond the onboarding pages", and the membership check without the applicant exception), and docs/RLS_POLICIES.md (policies must check the vendor's status as well as membership, since `app_metadata` is written before review).
-- **Status:** Applied in the contracts and service docs.
+- **Status:** Applied; AUTH.md and RLS_POLICIES.md aligned under D-040.
 
 ### D-024 A number that is both vendor staff and customer
 - **Decision:** no new magic words ("YES MINE" / "OUI MOI" rejected). Vendor commands from such a number must include the order ref (YES D4821, READY D4821). A bare YES or OUI only ever applies to that person's own customer summary. Buttons carry ids, so they are never ambiguous. If a bare YES could still mean either, ask a one-line question instead of guessing.
 - **Files:** packages/contracts (templates), services/agent-orchestrator/CLAUDE.md.
 - **How it was applied:** `vendor.which_do_you_mean` now asks one line ("Is that for store order D4821? To answer for the store, reply YES D4821.") with a single button; "YES MINE" / "OUI MOI" are gone.
 - **Docs still to align:** docs/ALGORITHMS.md §14 (YES without a ref when there is one pending order) and §17 ("A number that is both staff and customer"), and docs/CONVERSATION.md ("Vendor conversation").
-- **Status:** Applied in the contracts and service docs.
+- **Status:** Applied; the docs were aligned under D-041 and D-042. The "reply YES D4821" wording is superseded by D-039 (no command words).
 
 ### D-025 Alert reply codes
 - **Decision:** one code answers both YES and NO for an alert. The code (for example 4F9) is a reference to which alert is being answered, uses the no-lookalike alphabet and expires with the alert. A YES by SMS must never by itself unlock money, a PIN reset or a sensitive change, because in a SIM swap the attacker controls SMS: YES can only continue to the secure link plus OTP or PIN step. NO always acts immediately (block or freeze).
 - **Open:** the owner asked to be quoted the "step-up hour" section if it means something else. It does (docs/ALGORITHMS.md §14 and §17: a vendor rule for unusual plain SMS commands); the quote and the question went back to the owner on 2026-11-29.
-- **Status:** One code for both answers applied in the contracts; the rest open.
+- **Status:** Applied. The step-up hour question was answered by D-034.
 
 ### D-026 Refund approvals
 - **Decision:** `refundTwoPersonThresholdCents` = 10000 ($100). Refunds decided by policy (vendor declined, auto-cancel, never delivered, missing items with a photo) are system refunds with no staff approval. Staff goodwill refunds: one approver up to $100, two above. Per-staff daily cap `refundStaffDailyCapCents` = 50000 ($500); above it a second approver is needed.
 - **Files:** packages/contracts (settings, wallet refund), services/wallet-payments-service/CLAUDE.md, services/auth-security-service/CLAUDE.md, services/admin-service/CLAUDE.md.
 - **How it was applied:** system refund reasons carry no approvals and `item_issue` needs the item and a photo; person-decided reasons (`goodwill`, `other`, `dispute_outcome`) always carry approvals; auth-security counts the per-staff daily cap when it redeems them.
 - **Open:** the advisor flagged that photo refunds pay out with no person involved (THREAT_MODEL risk 4) and suggested a per-customer limit per 30 days, then a dispute.
-- **Status:** Applied.
+- **Status:** Applied. The open point was answered by D-038.
 
 ### D-027 Docs Claude may edit
 - **Decision:** Claude may update any service CLAUDE.md, docs/CONTRACTS.md and the envelope section of docs/ARCHITECTURE.md to match what it builds, in the same commit, listed in its summary. Ask before changing docs/SECURITY.md, docs/AUTH.md, docs/RLS_POLICIES.md, docs/ENV.md, docs/THREAT_MODEL.md or docs/ALGORITHMS.md.
@@ -176,4 +176,78 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Decision:** (owner's request, "can we do those ones?") add the two Step 0 items from the update: a gitleaks pre-commit hook and the start-up env check in the Worker template (docs/ENV.md, rules 8 and 9). GitHub Actions were already pinned to commit SHAs.
 - **How it was applied:** `.githooks/pre-commit` runs gitleaks on the staged changes and is switched on by the root `prepare` script during `pnpm install` (no new dependency); `scripts/check-pre-commit-hook.sh` proves in CI that it blocks a secret and passes a clean change. `templates/worker/src/lib/env.ts` checks the env before every request and RPC call, answers a generic 503 on a problem and logs only the variable names; `LOG_LEVEL` now filters the logger.
 - **Files:** .githooks/pre-commit, scripts/check-pre-commit-hook.sh, package.json, .github/workflows/ci.yml, templates/worker (src/lib/env.ts, src/lib/logger.ts, src/index.ts, wrangler.jsonc, .dev.vars.example, tests, README), README.md.
+- **Status:** Applied.
+
+## 2026-11-30, third round (answers to the open questions of D-021 to D-026)
+
+### D-034 Vendor step-up hour
+- **Question:** D-025 asked whether "step-up hour" meant something else (docs/ALGORITHMS.md §14 and §17: every vendor command needs a code for an hour after unusual plain SMS activity). Keep it, and how is the code delivered?
+- **Decision:** keep it. The code is secret: shown in the vendor portal (logged in with 2FA) and sent to the owner by push and email, never by SMS to the same number. One code covers any vendor action in that hour. At most 3 wrong tries; then vendor actions from that number are blocked for the rest of the hour (portal only) and the owner is alerted.
+- **Files:** packages/contracts (auth-security `getStepUpCode`, `listStepUpCodes`, `verifyActionCode` note; settings `codeMaxTries.vendorStepUp` = 3), docs/CONTRACTS.md, services/auth-security-service/CLAUDE.md, services/notification-service/CLAUDE.md, services/agent-orchestrator/CLAUDE.md; template `vendor.stepup_code_required` (D-043).
+- **Status:** Applied in the contracts and service docs; docs/ALGORITHMS.md §14 and §17 under D-040 and D-042.
+
+### D-035 "That wasn't me" freezes; unfreezing
+- **Question:** may a customer's "this wasn't me" freeze the account, and how is it answered by SMS?
+- **Decision:** yes. On RCS and WhatsApp a button whose id carries the alert id. By SMS a typed reply with the alert code ("not me 4F9"); the agent may read natural wording, but the code is checked in code, never by the model. At most 3 wrong codes per alert, then typed freezes stop for that alert. A freeze blocks wallet spending and voids open PIN and payment links. Unfreezing needs the secure link, an OTP and the PIN. "Yes, it was me" never unlocks anything.
+- **Files:** packages/contracts (auth-security `freeze` with `phoneE164` + `code`, `unfreeze`, link purpose `unfreeze`, `refType: alert` on action codes, settings `codeMaxTries.notMe` = 3), docs/CONTRACTS.md, services/auth-security-service/CLAUDE.md, services/agent-orchestrator/CLAUDE.md, services/api-gateway/CLAUDE.md, services/wallet-payments-service/CLAUDE.md; templates `security.was_this_you`, `security.frozen`, `security.unfrozen` (D-043).
+- **Status:** Applied in the contracts and service docs.
+
+### D-036 Payout setup takes the verified actor
+- **Question:** D-021 left `wallet.createConnectOnboardingLink` taking the vendor's session token. Keep the exception or switch to the actor?
+- **Decision:** switch to the actor; no token exception. The wallet's `VendorPortalApi` checks role = owner, AAL2 and a 2FA step-up within 10 minutes. Every payout account change emails the owner.
+- **Files:** packages/contracts (wallet `createConnectOnboardingLink({actor, twoFactorAt, idempotencyKey})`, event `payout_account.changed`, `freshTwoFactor` on vendor and staff session proofs, `twoFactorAt` from the session checks; auth-security `verifyVendorSession` callers: api-gateway only), docs/CONTRACTS.md, services/wallet-payments-service/CLAUDE.md, services/auth-security-service/CLAUDE.md, services/api-gateway/CLAUDE.md, services/notification-service/CLAUDE.md, services/admin-service/CLAUDE.md.
+- **How it was applied:** api-gateway checks the fresh 2FA before routing and passes `twoFactorAt`, so the wallet checks the 10 minutes again. A contract test now fails if any service other than auth-security takes a session token.
+- **Status:** Applied.
+
+### D-037 Courier above the cap: what the customer pays, and a ceiling
+- **Question:** D-022's open points: the whole rise or only the part above the cap; commission and tax on the vendor's compensation; a ceiling on what is absorbed without a reply; `part` on `hold`.
+- **Decision:** the customer pays only the part above the cap. Under $1 (`deliveryAskMinCents` = 100) the platform absorbs it without asking. The vendor is paid the items subtotal minus the normal commission, tax [CONFIRM with the accountant], no customer tax. Hard ceiling `deliveryAbsorbMaxCents` = 1500: with no reply and a rise above $15, do not book; cancel with a full refund, pay the vendor, alert ops (staff may book by hand). `part` on `hold` is fine: additive, optional, versioned, and part of the idempotency key and of the ledger's unique key.
+- **Files:** packages/contracts (settings, events `delivery.over_cap` note, `delivery.absorbed_over_cap` cause `below_ask_minimum`, new `delivery.over_cap_cancelled`; wallet `hold` and `compensateVendor` notes), docs/CONTRACTS.md, CLAUDE.md (business constants), services/order-booking-service/CLAUDE.md, services/wallet-payments-service/CLAUDE.md, services/admin-service/CLAUDE.md, services/notification-service/CLAUDE.md, services/agent-orchestrator/CLAUDE.md.
+- **Derived (flagged to the owner):** an extra the customer agreed to but did not pay in time is treated like no reply (absorbed up to $15, cancelled above).
+- **Status:** Applied in the contracts and service docs; docs/ALGORITHMS.md §19 under D-040.
+
+### D-038 Photo refunds limited; closing a wallet confirms its step-up
+- **Question:** D-026's open point (photo refunds pay out with no person involved) and D-021's (how the wallet confirms the OTP step before closing).
+- **Decision:** photo refunds stay automatic, capped at 2 per customer per rolling 30 days and $75 per 30 days; beyond that, staff review (not a denial); flag repeat patterns across vendors. Closing a wallet: auth-security issues a short-lived step-up assertion (userId, purpose `close_wallet`, verifiedAt) and the wallet calls `auth-security.verifyStepUp(...)` before closing.
+- **Files:** packages/contracts (settings `photoRefunds`; wallet `refund` error `REVIEW_REQUIRED` and event `refund.review_required`; review item `photo_refund_review`; auth-security `verifyStepUp`), docs/CONTRACTS.md, services/wallet-payments-service/CLAUDE.md, services/admin-service/CLAUDE.md, services/auth-security-service/CLAUDE.md.
+- **How it was applied:** the wallet enforces the limit, because it holds the ledger and is the only service that moves money: over the limit nothing moves, it answers `REVIEW_REQUIRED` and publishes `refund.review_required`, and admin-service opens the review item.
+- **Status:** Applied.
+
+### D-039 No command words for customers (and vendors)
+- **Question:** should messages tell people what to type?
+- **Decision:** no. Dovo asks naturally ("Want me to place it?"); a typed YES / NO still works silently. Only STOP / ARRÊT is shown, where law or carriers require it (marketing). Security alerts ask "Was this you?" with buttons and a coded SMS fallback. Pickup codes stay. The owner's new docs/CONVERSATION.md §5 applies the same to vendors: short forms still work, but Dovo never asks vendors to use them.
+- **Files:** docs/CONVERSATION.md (D-041), packages/contracts (templates, agent tool guard text), docs/CONTRACTS.md, services/agent-orchestrator/CLAUDE.md, services/notification-service/CLAUDE.md, services/messaging-gateway/CLAUDE.md, packages/contracts/CLAUDE.md.
+- **How it was applied:** the SMS reply codes of D-006 (READY for a delivery order, PAUSE, a cancellation that costs the customer money) stay, because they defend against a faked sender; only their wording changes ("When it's ready, just tell me and add 4F9"). Supersedes the "reply YES D4821" wording of D-024.
+- **Status:** Applied in the contracts and service docs.
+
+### D-040 Protected docs aligned with D-003 and D-021 to D-039
+- **Question:** may the protected docs be updated to match these decisions?
+- **Decision:** yes, for docs/ALGORITHMS.md §5, §6, §14, §17 to §20, docs/AUTH.md §1, §3 and §8, docs/RLS_POLICIES.md, docs/CONVERSATION.md and the DoorDash mentions (AUTH, ENV, THREAT_MODEL, SECURITY, the delivery example). RLS: the vendor's status travels in the actor (api-gateway sets `app.vendor_status` from vendor-service, cached briefly); operational tables (customer-visible catalogue writes, orders, payouts) need an approved vendor; applicants (`applied`, `under_review`) reach only their own onboarding rows (vendor profile, locations, documents); catalogue search hides vendors that are not approved. Log each change here.
+- **What changed:**
+  - docs/ALGORITHMS.md: §3 the delivery fee is never more without a new summary and consent; §5 READY → READY_FOR_PICKUP (over-cap pickup) and READY → CANCELLED (over-cap cancel or the $15 ceiling); §6 the `delivery_extra` hold, the vendor compensation entry (items minus commission, tax [CONFIRM]), the ledger unique key and the idempotency key with `part`, closing a wallet through `verifyStepUp`; §7 the PIN-reset cooldown names, `inactive_reset`, the OTP before a spend, `security.was_this_you` for the reset alert; §8 the `unfreeze` link (30 min, [CONFIRM]); §12 over-cap refunds and the photo refund limits; §14 vendor mode (D-042); §17 natural messages through the vendor tools, `actions` on action records, the step-up column in "What each action needs", the dual-role rule without magic words, step-up codes never by SMS; §18 the PIN-reset cooldown and `inactive_reset` rows, the Frozen row (button, link or coded SMS reply; open links voided; the owner's own unfreeze), "Was this you?", review items `inactive_reset` and `photo_refund_review` (the `delivery_over_cap` item removed); §19 step 3 rewritten for D-022 and D-037; §20 system refunds, the $100 threshold, the per-staff daily cap, staff approvals open to owner, finance and support with a fresh 2FA, the `close_wallet` approval action (the `delivery_over_cap` approval removed); §24 linking refused under `inactive_reset`.
+  - docs/AUTH.md: §1 AAL2 for all vendor staff, DoorDash removed; §3 sign-up as in D-023, membership never opens operational access by itself, payout account changes as in D-036; §8 the applicant exception and the vendor status check, with two tests.
+  - docs/RLS_POLICIES.md: `app.vendor_status` and `ctx.vendor_status()`; "Vendor status travels in the actor"; approved required on catalogue writes and public reads, orders, payouts and the vendor inbox; onboarding rows open to any status; a `notify.vendor_status_cache` table; three new required tests.
+  - docs/ENV.md, docs/THREAT_MODEL.md, services/delivery-service/.dev.vars.example: DoorDash removed. THREAT_MODEL also gains rows for a faked or SIM-swapped vendor SMS, a faked "not me", an applicant acting as a live vendor, the payout owner check, and the photo refund caps (risk 4). docs/SECURITY.md never named DoorDash.
+  - packages/contracts: `VendorActor` gains `vendorStatus`; new event `vendor.status_changed` so the status caches follow every change (a vendor's status had no event of its own for paused, rejected or closed). services/api-gateway/CLAUDE.md sets `app.vendor_status`.
+- **Open (for the owner):** before approval, may the owner see only their own `vendor_staff` row (needed to verify the owner's phone) [CONFIRM in RLS_POLICIES]; hours and closures were made approved-only, following the list literally; "paused" in RLS means the vendor status, not a store paused for the day.
+- **Docs still to align (protected, not in the list above):** docs/SECURITY.md (line 105 "never a typed command", line 104 "post-reset cap", line 53 the ledger key without `part`), docs/ALGORITHMS.md §4 (the YES matcher; CONVERSATION.md §3 now uses a consent check with an isolated classifier).
+- **Status:** Applied (questions above open).
+
+### D-041 docs/CONVERSATION.md replaced with the full-agent version
+- **Decision:** the owner's full-agent CONVERSATION.md replaces the old one. Dovo is a full agent (any input, multi-step plans, background tasks, memory with permission, proactive help, household questions, handoff). No command words. Approval is natural but checked in code: a button or an obvious approval word, otherwise an isolated classifier that sees only the summary and the customer's latest message (`approve | change | decline | question | unclear`); the PIN or checkout always follows. Vendors talk naturally (§5). "Was this you?" security alerts (§6). Marketing ends with the STOP line (§7.9). Up to 12 tool calls per turn (§10).
+- **Files:** docs/CONVERSATION.md; aligned to it: packages/contracts (agent tool guard text), docs/CONTRACTS.md (agent tools table), CLAUDE.md ("Product principle" now points to §1, §3 and §5; the "Guiding principle" heading no longer exists), docs/design/VENDOR_PORTAL.md, docs/BUILD_PLAN.md step 16, services/agent-orchestrator/CLAUDE.md, services/messaging-gateway/CLAUDE.md, services/notification-service/CLAUDE.md.
+- **Open (for the owner):** the vendor example "I'll book the driver for then" books the courier at acceptance, but ALGORITHMS §19 books at ready, and booking at acceptance would let an accept (which needs no code) book a courier, the thing the READY code prevents. Kept §19 [CONFIRM]. CONVERSATION §8 calls the courier delay `delivery.delayed`; the contracts have `delivery.short_delay` (not renamed, question to the owner).
+- **Status:** Applied (questions above open).
+
+### D-042 ALGORITHMS §14 in vendor mode
+- **Decision:** (owner's request with D-041) apply the vendor-mode part of CONVERSATION.md §5 to ALGORITHMS §14.
+- **What changed in §14:** retitled "Vendors by text"; verified staff numbers get a vendor-mode agent with vendor tools only, reading natural messages ("got it, ready in 20", "out of palm oil", "close early today"); every action is confirmed back with the ref; "the model reads, the tools act" (role, location, state and first-action-wins checks as on the dashboard; codes checked in code; the pickup code still needed); "ask, don't guess" (one-line question when a message could mean more than one order); short forms parsed in code but never asked for; the SMS reply codes of D-006 kept, worded without keywords ("When it's ready, just tell me and add 4F9", "Close orders for the rest of today? If yes, reply with 9CX"); the 5-wrong-codes rule unchanged; the step-up hour as in D-034 (secret code, portal and owner push/email, never SMS, one code per hour, 3 tries, dashboard only); a costly customer cancellation by SMS needs a reply with the code, not "YES <code>".
+- **Read literally (flagged to the owner):** "every vendor action from that number" during a step-up hour includes WhatsApp, and a handover then needs both the pickup code and the step-up code.
+- **Status:** Applied.
+
+### D-043 Template keys for the full-agent conversation
+- **Decision:** (owner's request with D-041) new keys `security.was_this_you`, `security.frozen`, `security.unfrozen`, `vendor.stepup_code_required`, `marketing.footer_stop`.
+- **How it was applied:** `security.was_this_you` replaces `pin.reset_alert` (one alert for a PIN reset, a new device or number change, or an unusual payment attempt; "Yes, it was me" / "That wasn't me" buttons; the alert code on SMS, "not me 4F9"). `security.frozen` and `security.unfrozen` replace `account.frozen` and `account.unfrozen`; `security.frozen` carries the unfreeze link. `vendor.stepup_code_required` replaces `vendor.step_up` and never contains the code. `marketing.footer_stop` is the STOP / ARRÊT line, the only keyword any template shows. Every template now asks naturally (D-039): the summaries end "Want me to place the order?" with a "Place order" button; vendor plain forms name the ref and ask in plain words; reply codes are asked for in plain words. `vendor.sms_locked` gains `lock` (reply codes, or 3 wrong step-up codes: dashboard only). `vendor.accepted_ready_prompt` gains `readyBy`. `muse.linked` asks "Was this you?" with the alert code instead of a link. TODO keys renamed to match CONVERSATION §8: `booking.completed` → `booking.done`, `order.declined` → `order.vendor_declined`; new TODO `task.working_on_it`. 51 templates, 18 for vendors.
+- **Files:** packages/contracts (src/templates, tests, fixtures, CLAUDE.md), docs/CONTRACTS.md, docs/OPEN_ITEMS.md (Meta list), services/messaging-gateway/CLAUDE.md.
+- **Open (for the owner):** CONVERSATION §8 names `delivery.delayed`; the contracts keep `delivery.short_delay` until you confirm the rename. The French copy still needs a native speaker (`FRENCH_COPY`).
 - **Status:** Applied.

@@ -262,6 +262,13 @@ export const orderBookingEventFixtures: EventFixtures<typeof orderBookingEvents>
         capCents: 500,
         cause: "no_reply",
       },
+      {
+        orderId: sample.orderId,
+        ref: sample.orderRef,
+        absorbedCents: 580,
+        capCents: 500,
+        cause: "below_ask_minimum",
+      },
     ],
     invalid: [
       {
@@ -278,6 +285,41 @@ export const orderBookingEventFixtures: EventFixtures<typeof orderBookingEvents>
         capCents: 500,
         cause: "no_reply",
       },
+    ],
+  },
+  "delivery.over_cap_cancelled": {
+    valid: [
+      {
+        orderId: sample.orderId,
+        ref: sample.orderRef,
+        riseCents: 1850,
+        refundCents: 3564,
+        cause: "no_reply",
+      },
+      {
+        orderId: sample.orderId,
+        ref: sample.orderRef,
+        riseCents: 1600,
+        refundCents: 3564,
+        cause: "payment_not_completed",
+      },
+    ],
+    invalid: [
+      {
+        orderId: sample.orderId,
+        ref: sample.orderRef,
+        riseCents: 0,
+        refundCents: 3564,
+        cause: "no_reply",
+      },
+      {
+        orderId: sample.orderId,
+        ref: sample.orderRef,
+        riseCents: 1850,
+        refundCents: 3564,
+        cause: "below_ask_minimum",
+      },
+      { orderId: sample.orderId, ref: sample.orderRef, riseCents: 1850, cause: "no_reply" },
     ],
   },
 };

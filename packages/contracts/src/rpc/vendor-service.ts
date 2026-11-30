@@ -1,6 +1,13 @@
 import { z } from "zod";
 
-import { Fulfilment, StaffActor, VendorActor, VendorKind, VendorStaffRole } from "../common/domain";
+import {
+  Fulfilment,
+  StaffActor,
+  VendorActor,
+  VendorKind,
+  VendorStaffRole,
+  VendorStatus,
+} from "../common/domain";
 import {
   AuthUserId,
   Address,
@@ -22,10 +29,6 @@ import { defineMethods, viaApplicantSession, viaVendorSession } from "./define";
  * candidate lookup (services/vendor-service/CLAUDE.md; docs/ALGORITHMS.md §1, §17). It never
  * exposes customer data, other vendors' data, or a document file without a short-lived URL.
  */
-
-export const VendorStatus = z
-  .enum(["applied", "under_review", "approved", "paused", "rejected", "closed"])
-  .meta({ id: "VendorStatus" });
 
 export const VendorDocumentKind = z
   .enum([

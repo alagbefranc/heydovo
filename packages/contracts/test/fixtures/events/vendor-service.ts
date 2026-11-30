@@ -33,6 +33,16 @@ export const vendorServiceEventFixtures: EventFixtures<typeof vendorServiceEvent
       { ...status, status: undefined },
     ],
   },
+  "vendor.status_changed": {
+    valid: [
+      { ...status, status: "approved", previous: "under_review" },
+      { ...status, status: "closed", previous: "approved" },
+    ],
+    invalid: [
+      { ...status, status: "approved" },
+      { ...status, status: "approved", previous: "open" },
+    ],
+  },
   "vendor.paused": {
     valid: [
       { ...status, status: "approved", locationId: sample.locationId },

@@ -177,6 +177,8 @@ export const orderBookingEvents = defineEvents({
     /**
      * Still above the cap after one re-quote (D-022): agent-orchestrator sends the customer the extra
      * summary and the three choices. `extraSummaryHash` is what a YES to paying the extra must match.
+     * `extraCents` is only the part above the cap (the platform absorbs up to the cap), and is at
+     * least `deliveryAskMinCents`: a smaller part is absorbed without asking (D-037).
      */
     data: z.object({
       orderId: Uuid,
@@ -189,19 +191,43 @@ export const orderBookingEvents = defineEvents({
       replyBy: IsoUtc,
     }),
     shape: "designed",
-    note: '[CONFIRM] whether `extraCents` is the whole rise or only the part above the cap ("up to the cap we absorb").',
   },
   "delivery.absorbed_over_cap": {
     producers,
     consumers: ["notification-service", "admin-service", "analytics-service"],
-    /** The platform booked anyway and absorbed more than the cap: ops is alerted every time (D-022). */
+    /**
+     * The platform booked anyway and absorbed more than the cap: ops is alerted every time (D-022).
+     * `below_ask_minimum`: the part above the cap was under `deliveryAskMinCents`, so the customer was
+     * not asked (D-037). `no_reply` and `payment_not_completed` absorb only up to
+     * `deliveryAbsorbMaxCents`; above it the order is cancelled (`delivery.over_cap_cancelled`).
+     */
     data: z.object({
       orderId: Uuid,
       ref: OrderRef,
       absorbedCents: PositiveCents,
       capCents: Cents,
+      cause: z.enum(["no_reply", "payment_not_completed", "below_ask_minimum"]),
+    }),
+    shape: "designed",
+  },
+  "delivery.over_cap_cancelled": {
+    producers,
+    consumers: ["notification-service", "admin-service", "analytics-service"],
+    /**
+     * The rise was above `deliveryAbsorbMaxCents` and the customer did not choose in time (D-037):
+     * the courier is not booked, the customer gets a full refund (wallet `refund`, reason
+     * `over_cap_cancel`), the vendor is paid for the items (`compensateVendor`) and ops is alerted
+     * (staff may still book by hand). `refundCents` is for information only: the wallet never moves
+     * money because of an event.
+     */
+    data: z.object({
+      orderId: Uuid,
+      ref: OrderRef,
+      riseCents: PositiveCents,
+      refundCents: Cents,
       cause: z.enum(["no_reply", "payment_not_completed"]),
     }),
     shape: "designed",
+    note: "Derived: an extra the customer agreed to but did not pay in time is treated like no reply.",
   },
 });

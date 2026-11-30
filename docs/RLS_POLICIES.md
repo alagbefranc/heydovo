@@ -9,7 +9,7 @@ So there are two paths:
 
 | Path | Who | Identity in Postgres | Used for |
 |------|-----|----------------------|----------|
-| **A. Service path** (almost everything) | Our Workers via Hyperdrive | Per-transaction context set by the service: `app.actor_kind`, `app.user_id`, `app.vendor_id`, `app.vendor_role`, `app.staff_role` | All service tables |
+| **A. Service path** (almost everything) | Our Workers via Hyperdrive | Per-transaction context set by the service: `app.actor_kind`, `app.user_id`, `app.vendor_id`, `app.vendor_role`, `app.vendor_status`, `app.staff_role` | All service tables |
 | **B. Browser path** (one table) | Vendor portal, Supabase Realtime only | Supabase JWT: `auth.uid()`, `auth.jwt()` | `notify.vendor_inbox` live order alerts |
 
 RLS is **defence in depth**: services already check ownership in code; RLS makes sure a forgotten `WHERE` clause or a bug can't leak another customer's or vendor's rows.
@@ -36,6 +36,8 @@ create function ctx.vendor_id() returns uuid language sql stable
   as $$ select nullif(current_setting('app.vendor_id', true), '')::uuid $$;
 create function ctx.vendor_role() returns text language sql stable
   as $$ select nullif(current_setting('app.vendor_role', true), '') $$;
+create function ctx.vendor_status() returns text language sql stable
+  as $$ select nullif(current_setting('app.vendor_status', true), '') $$;
 create function ctx.staff_role() returns text language sql stable
   as $$ select nullif(current_setting('app.staff_role', true), '') $$;
 
@@ -52,11 +54,17 @@ await sql.begin(async (tx) => {
                   set_config('app.user_id',   ${actor.userId ?? ''}, true),
                   set_config('app.vendor_id', ${actor.vendorId ?? ''}, true),
                   set_config('app.vendor_role', ${actor.vendorRole ?? ''}, true),
+                  set_config('app.vendor_status', ${actor.vendorStatus ?? ''}, true),
                   set_config('app.staff_role', ${actor.staffRole ?? ''}, true)`;
   // ...queries...
 });
 ```
 Provide this as one helper (`withActor`) in each service; a lint rule forbids database access outside it. [CONFIRM Hyperdrive pooling behaviour with transaction-local settings in a test.]
+
+**Vendor status travels in the actor.** api-gateway gets the vendor's status from vendor-service (cached briefly; never from the token) and passes it with the vendor id and role, so `app.vendor_status` is set alongside `app.vendor_id` and `app.vendor_role`. Membership in `app_metadata` is written when the owner applies, before review (docs/AUTH.md §3), so membership alone must never open an operational table:
+- **Operational tables** need `approved`: catalogue writes that customers see, orders, quote requests and payouts. Every vendor clause on them adds `(select ctx.vendor_status()) = 'approved'`, so an applicant, or a vendor whose status is `paused`, `rejected` or `closed`, gets no rows. (A store paused with PAUSE is a location setting, not this status.)
+- **Onboarding rows** keep the vendor clause without the status check, so an applicant (`applied`, `under_review`) can finish its own application: the vendor profile, its locations and its documents.
+- **Catalogue search** must hide vendors that are not approved, whoever is asking (below).
 
 **Actor kinds**: `user` (customer), `vendor`, `staff`, `system` (the service's own background work: event consumers, Workflows, scheduled jobs). Use `system` only in background code paths, never for requests that came from a person.
 
@@ -87,32 +95,44 @@ create policy addresses_delete on users.addresses for delete to svc_user_app
 alter table catalogue.products enable row level security;
 alter table catalogue.products force row level security;
 
--- Anyone may read active listings; vendors also see their inactive ones
+-- Anyone may read active listings of approved vendors; an approved vendor also sees its inactive ones.
+-- catalogue keeps each vendor's status from vendor-service's events in vendor_signals_cache.
 create policy products_select on catalogue.products for select to svc_catalogue_app using (
-  active
-  or ((select ctx.actor_kind()) = 'vendor' and vendor_id = (select ctx.vendor_id()))
+  (active and exists (
+    select 1 from catalogue.vendor_signals_cache v
+    where v.vendor_id = products.vendor_id and v.status = 'approved'))
+  or ((select ctx.actor_kind()) = 'vendor' and vendor_id = (select ctx.vendor_id())
+      and (select ctx.vendor_status()) = 'approved')
   or (select ctx.actor_kind()) = 'system'
   or (select ctx.staff_role()) in ('ops', 'owner')
 );
 create policy products_insert on catalogue.products for insert to svc_catalogue_app with check (
   (select ctx.actor_kind()) = 'vendor' and vendor_id = (select ctx.vendor_id())
+  and (select ctx.vendor_status()) = 'approved'
   and (select ctx.vendor_role()) in ('owner', 'manager')
 );
--- Staff role may only toggle stock (enforced in code); RLS limits rows to the vendor
+-- Staff role may only toggle stock (enforced in code); RLS limits rows to the approved vendor
 create policy products_update on catalogue.products for update to svc_catalogue_app
-  using      ((select ctx.actor_kind()) = 'vendor' and vendor_id = (select ctx.vendor_id()))
-  with check ((select ctx.actor_kind()) = 'vendor' and vendor_id = (select ctx.vendor_id()));
+  using      ((select ctx.actor_kind()) = 'vendor' and vendor_id = (select ctx.vendor_id())
+              and (select ctx.vendor_status()) = 'approved')
+  with check ((select ctx.actor_kind()) = 'vendor' and vendor_id = (select ctx.vendor_id())
+              and (select ctx.vendor_status()) = 'approved');
 create policy products_delete on catalogue.products for delete to svc_catalogue_app using (
   (select ctx.actor_kind()) = 'vendor' and vendor_id = (select ctx.vendor_id())
+  and (select ctx.vendor_status()) = 'approved'
   and (select ctx.vendor_role()) = 'owner'
 );
 ```
+Search runs with the asking customer's actor, never as `system` (which sees every row), so the first clause decides what it returns; the search query also filters on approved vendors itself.
+
+Onboarding rows (`vendors.vendors`, locations, `vendors.vendor_documents`) use the same vendor clause without the status line, so an applicant reaches its own rows and nothing else.
 
 ### Two-party table (example: `orders.orders`)
 ```sql
 create policy orders_select on orders.orders for select to svc_orders_app using (
   ((select ctx.actor_kind()) = 'user'   and user_id   = (select ctx.user_id()))
-  or ((select ctx.actor_kind()) = 'vendor' and vendor_id = (select ctx.vendor_id()))
+  or ((select ctx.actor_kind()) = 'vendor' and vendor_id = (select ctx.vendor_id())
+      and (select ctx.vendor_status()) = 'approved')
   or (select ctx.actor_kind()) = 'system'
   or (select ctx.staff_role()) in ('support', 'ops', 'finance', 'owner')
 );
@@ -122,12 +142,14 @@ create policy orders_insert on orders.orders for insert to svc_orders_app with c
 create policy orders_update on orders.orders for update to svc_orders_app
   using (
     ((select ctx.actor_kind()) = 'user'   and user_id   = (select ctx.user_id()))
-    or ((select ctx.actor_kind()) = 'vendor' and vendor_id = (select ctx.vendor_id()))
+    or ((select ctx.actor_kind()) = 'vendor' and vendor_id = (select ctx.vendor_id())
+        and (select ctx.vendor_status()) = 'approved')
     or (select ctx.actor_kind()) = 'system'
     or (select ctx.staff_role()) in ('support', 'ops', 'owner'))
   with check (
     ((select ctx.actor_kind()) = 'user'   and user_id   = (select ctx.user_id()))
-    or ((select ctx.actor_kind()) = 'vendor' and vendor_id = (select ctx.vendor_id()))
+    or ((select ctx.actor_kind()) = 'vendor' and vendor_id = (select ctx.vendor_id())
+        and (select ctx.vendor_status()) = 'approved')
     or (select ctx.actor_kind()) = 'system'
     or (select ctx.staff_role()) in ('support', 'ops', 'owner'));
 -- No DELETE policy: orders are never deleted (cancelled instead)
@@ -162,13 +184,21 @@ create policy inbox_select on notify.vendor_inbox for select to authenticated us
   )
 );
 -- No INSERT/UPDATE/DELETE policies for `authenticated` (or `anon`).
--- notification-service writes rows with its own role:
+-- notification-service writes rows with its own role, and only for approved vendors.
+-- It keeps each vendor's status from vendor-service's status events in vendor_status_cache.
 create policy inbox_insert on notify.vendor_inbox for insert to svc_notify_app
-  with check ((select ctx.actor_kind()) = 'system');
+  with check (
+    (select ctx.actor_kind()) = 'system'
+    and exists (select 1 from notify.vendor_status_cache v
+                where v.vendor_id = vendor_inbox.vendor_id and v.status = 'approved')
+  );
+-- When a vendor stops being approved, notification-service deletes its rows at once (and for retention):
+create policy inbox_delete on notify.vendor_inbox for delete to svc_notify_app
+  using ((select ctx.actor_kind()) = 'system');
 
 alter publication supabase_realtime add table notify.vendor_inbox;
 ```
-`app_metadata.vendor_ids` is written only by vendor-service with the server-side key. Never trust `user_metadata`.
+`app_metadata.vendor_ids` is written only by vendor-service with the server-side key. Never trust `user_metadata`. It is written when the owner applies, before review, and the JWT carries no vendor status, so an applicant's JWT already lists its vendor id. That is why rows exist only for approved vendors, and why every detail is fetched through api-gateway, which refuses a vendor that is not approved.
 
 ## Table-by-table summary
 | Table | SELECT | INSERT | UPDATE | DELETE |
@@ -177,16 +207,19 @@ alter publication supabase_realtime add table notify.vendor_inbox;
 | users.consents | own user, system, support/owner | own user, system | — | — |
 | users.whatsapp_identities | system | system | — | system |
 | auth.* (OTP, PINs, links) | system only | system only | system only | system only |
-| vendors.vendors, locations, hours, closures | own vendor, system, ops/owner; public fields to system for matching | own vendor owner, system | own vendor owner/manager, system, ops/owner | — (closed status instead) |
-| vendors.vendor_documents | own vendor, ops/owner | own vendor owner/manager | ops/owner (review), system (expiry) | — |
-| vendors.vendor_staff | own vendor, system, owner | own vendor owner | own vendor owner | own vendor owner |
-| catalogue.products, services_offered | active rows to all, own vendor all rows | own vendor owner/manager | own vendor | own vendor owner |
-| catalogue.quote_requests | own user, own vendor, system | own user | own vendor (quote), own user (accept), system | — |
-| orders.orders, order_items, bookings | own user, own vendor, system, staff | own user (drafts), system | own user, own vendor, system, support/ops/owner | — |
+| vendors.vendors, locations | own vendor (any status: onboarding rows), system, ops/owner; public fields to system for matching | own vendor owner (any status), system | own vendor owner/manager (any status), system, ops/owner | — (closed status instead) |
+| vendors.hours, closures | own approved vendor, system, ops/owner; public fields to system for matching | own approved vendor owner, system | own approved vendor owner/manager, system, ops/owner | — (closed status instead) |
+| vendors.vendor_documents | own vendor (any status: onboarding rows), ops/owner | own vendor owner/manager (any status) | ops/owner (review), system (expiry) | — |
+| vendors.vendor_staff | own vendor (approved; before approval, only the owner's own row, to verify the phone [CONFIRM]), system, owner | own vendor owner (approved) | own vendor owner (approved; before approval, the owner's own row [CONFIRM]) | own vendor owner (approved) |
+| catalogue.products, services_offered | active rows of approved vendors to all, own approved vendor all rows | own approved vendor owner/manager | own approved vendor | own approved vendor owner |
+| catalogue.quote_requests | own user, own approved vendor, system | own user | own approved vendor (quote), own user (accept), system | — |
+| orders.orders, order_items, bookings | own user, own approved vendor, system, staff | own user (drafts), system | own user, own approved vendor, system, support/ops/owner | — |
 | orders.status_events | as orders | system, actor of the change | — | — |
-| wallet.* | system, finance/owner | system | holds/payouts: system | — |
+| wallet.payouts | own approved vendor, system, finance/owner | system | system | — |
+| wallet.* (other tables) | system, finance/owner | system | holds: system | — |
 | delivery.* | system, ops/owner | system | system | — |
-| notify.vendor_inbox | own vendor (browser, AAL2) | system | — | system (retention) |
+| notify.vendor_inbox | own vendor (browser, AAL2); rows exist only while the vendor is approved | system, approved vendors only | — | system (retention, and when the vendor stops being approved) |
+| notify.vendor_status_cache | system | system | system | system |
 | reviews.reviews | published to all; own user; own vendor | own user (eligible) | own vendor (reply once), support (hide) | — |
 | reviews.disputes, dispute_messages | own user, own vendor, support/ops/owner | own user, own vendor, support | support/ops/owner, system | — |
 | admin.* | staff by role | staff by role | staff by role (settings: owner) | — |
@@ -200,3 +233,6 @@ For every table:
 - UPDATE cannot change `user_id` or `vendor_id` to someone else (WITH CHECK).
 - Browser path: a JWT without `aal2` sees nothing; a JWT for vendor A sees only A's inbox; edited `user_metadata` grants nothing; `anon` sees nothing.
 - Runtime roles cannot read other schemas and have `NOBYPASSRLS`.
+- Vendor status: an applicant (`applied`, `under_review`) reads and writes its own vendor profile, locations and documents, cannot write catalogue rows that customers see, and cannot see orders, quote requests or payouts. No vendor status set → no rows on operational tables.
+- Catalogue search never returns a product or service of a vendor that is not approved (`applied`, `under_review`, `paused`, `rejected`, `closed`).
+- A vendor whose status becomes `paused` loses operational access: no catalogue writes, no orders, no payouts; its inbox rows are removed and no new ones are written.

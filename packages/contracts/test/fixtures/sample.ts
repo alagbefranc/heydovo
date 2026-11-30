@@ -14,6 +14,7 @@ const vendorActor = {
   vendorId: id(2),
   role: "manager" as const,
   locationIds: [id(3)],
+  vendorStatus: "approved" as const,
   via: "sms" as const,
 };
 const portalActor = { ...vendorActor, role: "owner" as const, via: "portal" as const };

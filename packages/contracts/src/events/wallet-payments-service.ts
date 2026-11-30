@@ -86,6 +86,25 @@ export const walletPaymentsEvents = defineEvents({
     }),
     shape: "mixed",
   },
+  "refund.review_required": {
+    producers,
+    consumers: ["admin-service", "analytics-service"],
+    /**
+     * A photo refund over the customer's automatic limit (D-038): nothing moved, admin-service opens
+     * a `photo_refund_review` item and staff decide. The window totals include this refund.
+     * admin-service also flags customers whose photo refunds repeat across vendors.
+     */
+    data: z.object({
+      userId: Uuid,
+      refType: RefType,
+      refId: Uuid,
+      itemId: Uuid.optional(),
+      amountCents: PositiveCents,
+      countInWindow: z.int().min(1),
+      centsInWindow: PositiveCents,
+    }),
+    shape: "designed",
+  },
   "payout.sent": {
     producers,
     consumers: ["notification-service", "admin-service"],
@@ -116,6 +135,13 @@ export const walletPaymentsEvents = defineEvents({
     consumers: ["admin-service", "reviews-disputes-service"],
     data: z.object({ caseId: Uuid, outcome: z.enum(["won", "lost"]), amountCents: PositiveCents }),
     shape: "documented",
+  },
+  "payout_account.changed": {
+    producers,
+    consumers: ["notification-service", "admin-service"],
+    /** The vendor's payout account was set up or changed: the owner is emailed every time (answer 3, 2026-11-30). */
+    data: z.object({ vendorId: Uuid, changedAt: IsoUtc }),
+    shape: "designed",
   },
   "wallet.closed": {
     producers,

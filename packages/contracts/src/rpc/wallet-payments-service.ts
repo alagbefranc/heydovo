@@ -13,7 +13,6 @@ import {
   PageRequest,
   Period,
   PositiveCents,
-  SessionJwt,
   SignedCents,
   text,
   Uuid,
@@ -167,7 +166,7 @@ export const walletPaymentsMethods = defineMethods("wallet-payments-service", {
     errors: ["APPROVAL_INVALID", "INSUFFICIENT_FUNDS", "LIMIT_EXCEEDED", "ACCOUNT_FROZEN"],
     sensitive: ["approvalId"],
     shape: "documented",
-    note: "Documented shape kept; `part` is the one optional addition, for the extra courier cost the customer agrees to pay (D-022). Needs the owner's OK, since D-012 keeps this shape as documented.",
+    note: "Documented shape kept; `part` is an optional, additive field for the extra courier cost the customer agrees to pay (D-022, approved 2026-11-30). The idempotency key and the ledger's unique key both include `part`, so the extra can never collide with the order's own hold.",
   },
 
   capture: {
@@ -253,10 +252,16 @@ export const walletPaymentsMethods = defineMethods("wallet-payments-service", {
         { message: "A system refund carries no staff approvals", path: ["approvalIds"] },
       ),
     output: z.object({ refundId: Uuid, refundedCents: Cents, destination: RefundDestination }),
-    errors: ["REFUND_EXCEEDS_PAID", "STAFF_APPROVAL_REQUIRED", "APPROVAL_INVALID", "NOT_FOUND"],
+    errors: [
+      "REFUND_EXCEEDS_PAID",
+      "STAFF_APPROVAL_REQUIRED",
+      "APPROVAL_INVALID",
+      "REVIEW_REQUIRED",
+      "NOT_FOUND",
+    ],
     sensitive: ["approvalIds"],
     shape: "mixed",
-    note: "Open (raised by the advisor): photo refunds pay out with no person involved; a per-customer limit per 30 days, then a dispute, would stop abuse (THREAT_MODEL risk 4).",
+    note: "Photo refunds (`item_issue`) are automatic up to `photoRefunds` per customer in a rolling window (default 2 refunds and $75 in 30 days, counting this one). Above it nothing moves: REVIEW_REQUIRED, the wallet publishes `refund.review_required` and staff decide; never an automatic denial (D-038).",
   },
 
   compensateVendor: {
@@ -278,7 +283,7 @@ export const walletPaymentsMethods = defineMethods("wallet-payments-service", {
     output: z.object({ compensationId: Uuid, amountCents: Cents }),
     errors: ["REFUND_EXCEEDS_PAID", "NOT_FOUND", "CONFLICT"],
     shape: "designed",
-    note: "[CONFIRM] whether commission and item tax apply to this payment. Designed as the items subtotal, no commission. Needs a ledger entry kind in docs/ALGORITHMS.md §6.",
+    note: "The amount is the items subtotal minus the normal commission (2026-11-30). Tax treatment [CONFIRM with the accountant]; until then no customer tax, since the customer got a full refund. Also used when nobody answers and the rise is above deliveryAbsorbMaxCents.",
   },
 
   getLedger: {
@@ -312,20 +317,25 @@ export const walletPaymentsMethods = defineMethods("wallet-payments-service", {
   createConnectOnboardingLink: {
     kind: "write",
     callers: [],
-    // The one service method that still takes a session token: the wallet verifies the vendor's
-    // session itself and requires the owner role with 2FA, because this decides where payouts go.
-    // Part of onboarding, so it works before the vendor is approved (AUTH.md §3).
+    // No token exception any more (answer 3, 2026-11-30): api-gateway's verified actor, owner only,
+    // AAL2 and a 2FA within the last 10 minutes, checked by the gateway and again here from
+    // `twoFactorAt`. Part of onboarding, so it works before approval. A change to the payout
+    // account also emails the owner (payout_account.changed).
     web: viaVendorSession(["owner"], {
-      supplied: ["vendorJwt"],
+      supplied: ["actor", "twoFactorAt"],
       rateLimit: "strict",
       vendorStatus: "any",
+      freshTwoFactor: true,
     }),
-    input: z.strictObject({ vendorJwt: SessionJwt, idempotencyKey: IdempotencyKey }),
+    input: z.strictObject({
+      actor: VendorActor,
+      /** When the session last passed 2FA (from auth-security's session check, never the browser). */
+      twoFactorAt: IsoUtc,
+      idempotencyKey: IdempotencyKey,
+    }),
     output: z.object({ url: HttpsUrl, expiresAt: IsoUtc }),
-    errors: ["SESSION_INVALID", "TWO_FACTOR_REQUIRED", "FORBIDDEN"],
-    sensitive: ["vendorJwt"],
+    errors: ["FORBIDDEN", "TWO_FACTOR_REQUIRED"],
     shape: "mixed",
-    note: 'Open: the one exception to "services never take tokens" (D-021). Kept so a fault in api-gateway cannot choose where a vendor is paid; confirm or switch to the verified actor.',
   },
 
   closeWallet: {
@@ -345,7 +355,7 @@ export const walletPaymentsMethods = defineMethods("wallet-payments-service", {
     errors: ["OPEN_HOLDS", "APPROVAL_INVALID", "STAFF_APPROVAL_REQUIRED", "NOT_FOUND"],
     sensitive: ["approvalIds"],
     shape: "mixed",
-    note: "Open (raised by the advisor): a bare userId from api-gateway relies on the gateway alone. The link's id (not its token) could travel too, for the wallet to confirm the OTP step with auth-security.",
+    note: "Before closing, the wallet confirms the OTP step itself with auth-security.verifyStepUp(userId, close_wallet); it never sees a link token (answer 5, 2026-11-30).",
   },
 
   getVendorStatement: {

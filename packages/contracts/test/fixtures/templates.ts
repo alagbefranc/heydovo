@@ -295,10 +295,6 @@ export const TEMPLATE_FIXTURES: {
       { resetUrl: LINK, expiresMinutes: 30, pin: "4821" },
     ],
   },
-  "pin.reset_alert": {
-    valid: [{ notMeUrl: LINK }],
-    invalid: [{ notMeUrl: HTTP_LINK }, {}],
-  },
   "pin.reset_hold": {
     valid: [{ capCents: 5000, until: "3:42 pm tomorrow" }],
     invalid: [
@@ -311,6 +307,7 @@ export const TEMPLATE_FIXTURES: {
       { ref: "D4821", refundCents: 3564, paidCents: 3564, refundTo: "wallet" },
       { ref: "D4821", refundCents: 3014, paidCents: 3564, refundTo: "card", code: "4F9" },
       { ref: "D4821", refundCents: 3014, paidCents: 3564, refundTo: "wallet" },
+      { ref: "D4821", refundCents: 0, paidCents: 3564, refundTo: "card", code: "7KQ" },
     ],
     invalid: [
       { ref: "D4821", refundCents: 4000, paidCents: 3564, refundTo: "wallet" },
@@ -350,23 +347,38 @@ export const TEMPLATE_FIXTURES: {
     valid: [{}],
     invalid: [{ detail: "stack trace" }, 42],
   },
-  "account.frozen": {
-    valid: [{ notMeUrl: LINK }],
-    invalid: [{ notMeUrl: HTTP_LINK }, { notMeUrl: "not a url" }],
+  "security.was_this_you": {
+    valid: [
+      { event: "pin_reset", at: "a minute ago", code: "4F9" },
+      { event: "new_device", at: "at 3:42 pm", code: "7KQ" },
+      { event: "number_change", at: "at 3:42 pm", code: "R2D" },
+      { event: "unusual_payment", at: "a minute ago", code: "9CX" },
+    ],
+    invalid: [
+      { event: "pin_reset", at: "a minute ago", code: "4F0" },
+      { event: "password_reset", at: "a minute ago", code: "4F9" },
+      { event: "pin_reset", at: "a minute ago" },
+      { event: "pin_reset", at: "a minute ago", code: "4F9", notMeUrl: LINK },
+    ],
   },
-  "account.unfrozen": {
-    valid: [{ notMeUrl: LINK }],
-    invalid: [{ notMeUrl: HTTP_LINK }, {}],
+  "security.frozen": {
+    valid: [{ unfreezeUrl: LINK }],
+    invalid: [{ unfreezeUrl: HTTP_LINK }, { notMeUrl: LINK }, {}],
+  },
+  "security.unfrozen": {
+    valid: [{ code: "7KQ" }],
+    invalid: [{ code: "7kq" }, { notMeUrl: LINK }, { code: "7KQ", notMeUrl: LINK }],
   },
   "security.not_me_link": {
     valid: [{ notMeUrl: LINK }],
     invalid: [{ notMeUrl: HTTP_LINK }, { notMeUrl: LINK, reason: "x" }],
   },
   "muse.linked": {
-    valid: [{ clientName: "Meta Muse", capCents: 5000, until: "3:42 pm tomorrow", notMeUrl: LINK }],
+    valid: [{ clientName: "Meta Muse", capCents: 5000, until: "3:42 pm tomorrow", code: "R2D" }],
     invalid: [
-      { clientName: "Meta Muse", capCents: 5000, until: "3:42 pm tomorrow", notMeUrl: HTTP_LINK },
-      { clientName: "", capCents: 5000, until: "3:42 pm tomorrow", notMeUrl: LINK },
+      { clientName: "Meta Muse", capCents: 5000, until: "3:42 pm tomorrow", code: "R2DX" },
+      { clientName: "Meta Muse", capCents: 5000, until: "3:42 pm tomorrow", notMeUrl: LINK },
+      { clientName: "", capCents: 5000, until: "3:42 pm tomorrow", code: "R2D" },
     ],
   },
   "muse.link_sent": {
@@ -386,6 +398,10 @@ export const TEMPLATE_FIXTURES: {
     valid: [{ ref: "D4821" }],
     invalid: [{ ref: "d4821" }, {}],
   },
+  "marketing.footer_stop": {
+    valid: [{}],
+    invalid: [{ keyword: "STOP" }, null],
+  },
 
   // --- Vendor -----------------------------------------------------------------------------------
   "vendor.new_order": {
@@ -403,7 +419,6 @@ export const TEMPLATE_FIXTURES: {
         subtotalCents: 1299,
         fulfilment: "pickup",
         acceptMinutes: 10,
-        code: "4F9",
       },
     ],
     invalid: [
@@ -414,8 +429,9 @@ export const TEMPLATE_FIXTURES: {
         subtotalCents: 2547,
         fulfilment: "delivery",
         acceptMinutes: 10,
-        code: "4f9",
+        code: "4F9",
       },
+      { ref: "D4821", items: "Garri", subtotalCents: 0, fulfilment: "pickup", acceptMinutes: 10 },
     ],
   },
   "vendor.new_booking": {
@@ -429,6 +445,16 @@ export const TEMPLATE_FIXTURES: {
         acceptMinutes: 10,
       },
       {
+        ref: "B5102",
+        service: "Install a ceiling light",
+        slot: "Friday 4 to 6 pm",
+        area: "Leslieville",
+        calloutCents: 0,
+        acceptMinutes: 15,
+      },
+    ],
+    invalid: [
+      {
         ref: "B4821",
         service: "Leaking kitchen sink",
         slot: "tonight 8:15 pm",
@@ -437,8 +463,6 @@ export const TEMPLATE_FIXTURES: {
         acceptMinutes: 10,
         code: "7KQ",
       },
-    ],
-    invalid: [
       {
         ref: "B4821",
         service: "Leaking kitchen sink",
@@ -457,30 +481,31 @@ export const TEMPLATE_FIXTURES: {
     ],
   },
   "vendor.order_reminder": {
-    valid: [
-      { ref: "D4821", minutesLeft: 5 },
-      { ref: "D4821", minutesLeft: 5, code: "9CX" },
-    ],
+    valid: [{ ref: "D4821", minutesLeft: 5 }],
     invalid: [
       { ref: "D4821", minutesLeft: 0 },
-      { ref: "D4821", minutesLeft: 5, code: "9CXX" },
+      { ref: "D4821", minutesLeft: 5, code: "9CX" },
     ],
   },
   "vendor.accepted_ready_prompt": {
-    valid: [{ ref: "D4821", code: "4F9" }, { ref: "P5520" }],
-    invalid: [{ ref: "D4821", code: "I1L" }, { code: "4F9" }],
+    valid: [
+      { ref: "D4821", readyBy: "6:40 pm", code: "4F9" },
+      { ref: "D4821", code: "4F9" },
+      { ref: "P5520", readyBy: "6:40 pm" },
+      { ref: "P5520" },
+    ],
+    invalid: [{ ref: "D4821", code: "I1L" }, { code: "4F9" }, { ref: "D4821", readyBy: "" }],
   },
   "vendor.code_reprompt": {
     valid: [
       { action: "ready", ref: "D4821", code: "7KQ" },
-      { action: "accept", ref: "D4821", code: "7KQ" },
-      { action: "decline", ref: "D4821", code: "7KQ" },
       { action: "pause", code: "9CX" },
-      { action: "resume", code: "9CX" },
     ],
     invalid: [
       { action: "ready", code: "7KQ" },
       { action: "ready", ref: "D4821" },
+      { action: "accept", ref: "D4821", code: "7KQ" },
+      { action: "resume", code: "9CX" },
     ],
   },
   "vendor.already_done": {
@@ -520,11 +545,12 @@ export const TEMPLATE_FIXTURES: {
   "vendor.paused": {
     valid: [
       { storeName: "Mama's Market", by: "Ama", at: "3:42 pm", notMeUrl: LINK },
-      { storeName: "Mama's Market", at: "3:42 pm", notMeUrl: LINK, code: "R2D" },
+      { storeName: "Mama's Market", at: "3:42 pm", notMeUrl: LINK },
     ],
     invalid: [
       { storeName: "Mama's Market", at: "3:42 pm", notMeUrl: HTTP_LINK },
       { storeName: "Mama's Market", at: "3:42 pm" },
+      { storeName: "Mama's Market", at: "3:42 pm", notMeUrl: LINK, code: "R2D" },
     ],
   },
   "vendor.resumed": {
@@ -534,20 +560,38 @@ export const TEMPLATE_FIXTURES: {
       { storeName: "Mama's Market", at: "4:10 pm", notMeUrl: LINK, code: "R2D" },
     ],
   },
-  "vendor.step_up": {
-    valid: [{ until: "4:15 pm", notMeUrl: LINK }],
-    invalid: [{ until: "4:15 pm", notMeUrl: HTTP_LINK }, { notMeUrl: LINK }],
-  },
-  "vendor.sms_locked": {
+  "vendor.stepup_code_required": {
     valid: [{ until: "4:15 pm", notMeUrl: LINK }],
     invalid: [
       { until: "4:15 pm", notMeUrl: HTTP_LINK },
-      { until: "", notMeUrl: LINK },
+      { notMeUrl: LINK },
+      { until: "4:15 pm", notMeUrl: LINK, code: "4F9" },
+    ],
+  },
+  "vendor.sms_locked": {
+    valid: [
+      { lock: "reply_codes", until: "4:15 pm", notMeUrl: LINK },
+      { lock: "step_up", until: "4:15 pm", notMeUrl: LINK },
+    ],
+    invalid: [
+      { lock: "reply_codes", until: "4:15 pm", notMeUrl: HTTP_LINK },
+      { lock: "reply_codes", until: "", notMeUrl: LINK },
+      { until: "4:15 pm", notMeUrl: LINK },
+      { lock: "everything", until: "4:15 pm", notMeUrl: LINK },
     ],
   },
   "vendor.wrong_code": {
-    valid: [{ action: "ready", ref: "D4821", code: "7KQ" }, {}, { action: "pause", code: "9CX" }],
-    invalid: [{ code: "7KQ" }, { action: "ready", code: "7KQ" }],
+    valid: [
+      { action: "ready", ref: "D4821", code: "7KQ" },
+      {},
+      { action: "pause", code: "9CX" },
+      { action: "ready", ref: "D4821" },
+    ],
+    invalid: [
+      { code: "7KQ" },
+      { action: "ready", code: "7KQ" },
+      { action: "decline", ref: "D4821", code: "7KQ" },
+    ],
   },
   "vendor.help": {
     valid: [{}],

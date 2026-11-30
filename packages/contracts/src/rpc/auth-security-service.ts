@@ -8,7 +8,9 @@ import {
   StaffApprovalAction,
   StaffRole,
   VendorActionKind,
+  VendorActor,
   VendorStaffRole,
+  VendorStatus,
 } from "../common/domain";
 import {
   Ack,
@@ -33,7 +35,7 @@ import {
   Uuid,
 } from "../common/primitives";
 import type { ServiceName } from "../common/services";
-import { defineMethods, viaLink, viaStaffSession } from "./define";
+import { defineMethods, viaLink, viaStaffSession, viaVendorSession } from "./define";
 
 /**
  * auth-security-service: OTP, PIN, secure links, approvals, action codes, blocks and session
@@ -50,7 +52,7 @@ export const SECURE_LINK_PURPOSES_BY_CALLER: Partial<Record<ServiceName, readonl
   {
     "order-booking-service": ["pin_approve", "track"],
     "wallet-payments-service": ["topup", "pay_link"],
-    "agent-orchestrator": ["setup", "privacy", "not_me", "clients"],
+    "agent-orchestrator": ["setup", "privacy", "not_me", "clients", "unfreeze"],
     "notification-service": ["not_me"],
     "mcp-connector-service": ["muse_link"],
   };
@@ -341,7 +343,7 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
       phoneE164: E164,
       /** The answers this alert invites; one code covers all of them (D-025), for example accept and decline. */
       actions: z.array(VendorActionKind).min(1).max(2),
-      refType: z.enum(["order", "booking", "location"]).optional(),
+      refType: z.enum(["order", "booking", "location", "alert"]).optional(),
       refId: Uuid.optional(),
       idempotencyKey: IdempotencyKey,
     }),
@@ -371,10 +373,11 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
     /** The action and ref the code or token was issued for. */
     output: z.object({
       action: VendorActionKind,
-      refType: z.enum(["order", "booking", "location"]).optional(),
+      refType: z.enum(["order", "booking", "location", "alert"]).optional(),
       refId: Uuid.optional(),
     }),
     errors: ["CODE_INCORRECT", "CODE_LOCKED", "BLOCKED"],
+    note: "During a step-up hour it also accepts that number's step-up code (from the portal or the owner's email, never SMS). 3 wrong tries block vendor actions from that number for the hour, portal only, and alert the owner (answer 1a).",
     sensitive: ["code", "buttonToken"],
     shape: "mixed",
   },
@@ -383,7 +386,12 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
     kind: "read",
     callers: ["api-gateway"],
     input: z.strictObject({ jwt: SessionJwt }),
-    output: z.object({ staffId: AuthUserId, role: StaffRole }),
+    output: z.object({
+      /** When the session last passed 2FA, for routes that need a fresh one (AUTH.md §4). */
+      twoFactorAt: IsoUtc,
+      staffId: AuthUserId,
+      role: StaffRole,
+    }),
     errors: ["SESSION_INVALID", "TWO_FACTOR_REQUIRED", "FORBIDDEN"],
     sensitive: ["jwt"],
     shape: "mixed",
@@ -391,15 +399,18 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
 
   verifyVendorSession: {
     kind: "read",
-    callers: ["api-gateway", "wallet-payments-service"],
+    // Only the gateway: the wallet's payout setup takes the verified actor now (answer 3).
+    callers: ["api-gateway"],
     input: z.strictObject({ jwt: SessionJwt }),
     output: z.object({
+      /** When the session last passed 2FA, for routes that need a fresh one (AUTH.md §4). */
+      twoFactorAt: IsoUtc,
       authUserId: AuthUserId,
       staffId: Uuid,
       vendorId: Uuid,
       role: VendorStaffRole,
       /** From vendor-service, never from the token: routes that need an approved vendor refuse the rest (D-023). */
-      vendorStatus: z.enum(["applied", "under_review", "approved", "paused", "rejected", "closed"]),
+      vendorStatus: VendorStatus,
       locationIds: z.array(Uuid).max(50),
     }),
     errors: ["SESSION_INVALID", "TWO_FACTOR_REQUIRED", "FORBIDDEN"],
@@ -470,6 +481,7 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
     web: viaStaffSession(["owner", "finance", "support"], {
       supplied: ["staffJwt"],
       rateLimit: "strict",
+      freshTwoFactor: true,
     }),
     input: StaffApprovalBound.extend({ staffJwt: SessionJwt, idempotencyKey: IdempotencyKey }),
     output: z.object({ approvalId: ApprovalId, expiresAt: IsoUtc }),
@@ -560,18 +572,110 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
     kind: "write",
     idempotency: "token",
     callers: ["agent-orchestrator"],
-    // "This wasn't me": a button token from agent-orchestrator, or the `not_me` page's own link.
-    // There is no typed command, because a typed "not me" could be faked (§18).
-    web: viaLink(["not_me"], { supplied: ["linkToken", "buttonToken"] }),
+    // "That wasn't me" (answer 1b, 2026-11-30): a button tap (its token carries the alert), the
+    // `not_me` page's own link, or by SMS a reply carrying the alert's code ("not me 4F9"). The
+    // agent may read the wording, but only this check of the code counts. 3 wrong codes for one
+    // alert stop typed freezes for that alert. A freeze blocks wallet spending and voids open PIN
+    // and payment links; "yes, it was me" never unlocks anything.
+    web: viaLink(["not_me"], { supplied: ["linkToken", "buttonToken", "phoneE164", "code"] }),
     input: z
-      .strictObject({ linkToken: LinkToken.optional(), buttonToken: ButtonToken.optional() })
-      .refine((input) => (input.linkToken === undefined) !== (input.buttonToken === undefined), {
-        message: "Give exactly one of linkToken or buttonToken",
-        path: ["linkToken"],
-      }),
+      .strictObject({
+        linkToken: LinkToken.optional(),
+        buttonToken: ButtonToken.optional(),
+        /** The verified sender of the SMS, with the code they typed. */
+        phoneE164: E164.optional(),
+        code: ActionCode.optional(),
+      })
+      .refine((input) => (input.phoneE164 === undefined) === (input.code === undefined), {
+        message: "A typed freeze needs both the sender's phone and the code",
+        path: ["code"],
+      })
+      .refine(
+        (input) =>
+          [input.linkToken, input.buttonToken, input.code].filter((value) => value !== undefined)
+            .length === 1,
+        {
+          message: "Give exactly one of linkToken, buttonToken or phoneE164 + code",
+          path: ["linkToken"],
+        },
+      ),
     output: z.object({ frozen: z.enum(["account", "staff_phone"]) }),
-    errors: ["LINK_INVALID", "LINK_EXPIRED", "LINK_USED", "CODE_INCORRECT"],
-    sensitive: ["linkToken", "buttonToken"],
-    shape: "documented",
+    errors: ["LINK_INVALID", "LINK_EXPIRED", "LINK_USED", "CODE_INCORRECT", "CODE_LOCKED"],
+    sensitive: ["linkToken", "buttonToken", "code"],
+    shape: "mixed",
+  },
+
+  unfreeze: {
+    kind: "write",
+    idempotency: "token",
+    callers: [],
+    // The owner unfreezes their own account (answer 1b): the `unfreeze` link, confirmed with an
+    // OTP, then the PIN. Staff can still lift a freeze (liftBlock).
+    web: viaLink(["unfreeze"], { stepUp: "otp", supplied: ["token"] }),
+    input: z.strictObject({ token: LinkToken, pin: Pin }),
+    output: Ack,
+    errors: [
+      "PIN_INCORRECT",
+      "PIN_LOCKED",
+      "OTP_REQUIRED",
+      "LINK_INVALID",
+      "LINK_EXPIRED",
+      "LINK_USED",
+    ],
+    sensitive: ["token", "pin"],
+    shape: "designed",
+  },
+
+  verifyStepUp: {
+    kind: "read",
+    callers: ["wallet-payments-service"],
+    /**
+     * The wallet confirms the OTP step itself before closing a wallet, without ever seeing a link
+     * token (answer 5): when an OTP is verified on a `privacy` link, this service records a
+     * short-lived step-up for that user and purpose, and answers it here.
+     */
+    input: z.strictObject({ userId: Uuid, purpose: z.enum(["close_wallet"]) }),
+    output: z.object({ verifiedAt: IsoUtc }),
+    errors: ["OTP_REQUIRED"],
+    shape: "designed",
+  },
+
+  getStepUpCode: {
+    kind: "read",
+    callers: ["notification-service"],
+    /**
+     * The code a number needs during a step-up hour, for notification-service to send to the vendor
+     * owner by push and email (answer 1a). Never sent by SMS to the number itself: a spoofed or
+     * SIM-swapped number must not be able to read it.
+     */
+    input: z.strictObject({ phoneE164: E164 }),
+    output: z.object({ code: ActionCode.optional(), until: IsoUtc.optional() }),
+    errors: [],
+    sensitiveOutput: ["code"],
+    shape: "designed",
+  },
+
+  listStepUpCodes: {
+    kind: "read",
+    callers: [],
+    // The vendor portal shows the step-up codes it may: a staff member their own number's, an owner
+    // or manager every number at their locations (answer 1a).
+    web: viaVendorSession(["owner", "manager", "staff"], { supplied: ["actor"] }),
+    input: z.strictObject({ actor: VendorActor }),
+    output: z.object({
+      codes: z
+        .array(
+          z.object({
+            staffId: Uuid,
+            phoneLast4: z.string().regex(/^\d{4}$/),
+            code: ActionCode,
+            until: IsoUtc,
+          }),
+        )
+        .max(50),
+    }),
+    errors: ["FORBIDDEN"],
+    sensitiveOutput: ["codes"],
+    shape: "designed",
   },
 });

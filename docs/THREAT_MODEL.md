@@ -33,7 +33,7 @@ What we protect, from whom, where the trust boundaries are, and how each threat 
 3. AI model → agent-orchestrator (**model output is untrusted**, like user input).
 4. Browser → api-gateway (portals and secure pages).
 5. Services → Supabase Postgres (per-service roles + RLS).
-6. Our platform ↔ Stripe, DoorDash, Uber, maps, OpenAI.
+6. Our platform ↔ Stripe, Uber, maps, OpenAI.
 7. Staff → admin portal (Zero Trust Access).
 8. Developer laptop / CI → production (deploys, secrets).
 
@@ -47,6 +47,8 @@ What we protect, from whom, where the trust boundaries are, and how each threat 
 | Fake vendor business | Document checks, admin approval, Stripe Connect identity verification, payout buffer | vendor-service, wallet |
 | Someone forwards or steals a PIN link | Link is single use, short-lived, bound to that order and amount, and still needs the PIN | ALGORITHMS.md §8 |
 | Stolen MCP token | Short-lived tokens, rotation, revocation from chat/admin, same PIN rule | mcp-connector |
+| Faked SMS sender, or a SIM-swapped vendor number, sends vendor actions | Reply code from our own message for ready on a delivery order and for pausing; WhatsApp verifies the sender; unusual activity starts a step-up hour whose code is shown only in the vendor portal (2FA) and sent to the owner by push and email, never by SMS to that number; 3 wrong step-up codes → only the portal works for the rest of the hour and the owner is alerted; codes are checked in code, never by the model | ALGORITHMS.md §14, §17, §18 |
+| Faked SMS "not me" to freeze someone else's account | A typed freeze counts only with the alert code from our own message to that phone, checked in code; a wrong code freezes nothing; 3 wrong codes stop typed freezes for that alert; "Yes, it was me" never unlocks anything; unfreezing needs a secure link + OTP + PIN | ALGORITHMS.md §18 |
 
 ### T — Tampering (changing data or requests)
 | Threat | Mitigation | Where |
@@ -85,14 +87,15 @@ What we protect, from whom, where the trust boundaries are, and how each threat 
 | Message flooding to burn OpenAI budget | Per-number rate limits; unverified numbers limited to short onboarding replies; per-user and global AI Gateway budgets; alerts | messaging-gateway, agent |
 | Card testing via top-up / payment links | Links only for verified users, Turnstile, Stripe Radar, top-up limits, velocity checks | wallet, secure-pages |
 | OTP or PIN-link spam to a victim's phone | OTP send limits per number and per IP; links only after a verified action | auth-security |
-| Provider outage | RCS→SMS fallback; courier fallback; AI fallback model + human handoff; queues with retries and dead-letter alerts | ARCHITECTURE.md |
+| Provider outage | RCS→SMS fallback; courier outage → vendor self-delivery if enabled, otherwise pickup; AI fallback model + human handoff; queues with retries and dead-letter alerts | ARCHITECTURE.md, ALGORITHMS.md §11 |
 | Slow queries / heavy search | Indexes, query timeouts, shortlist limits, caching of public catalogue reads | catalogue |
 
 ### E — Elevation of privilege (gaining powers you shouldn't have)
 | Threat | Mitigation | Where |
 |--------|-----------|-------|
-| Vendor staff acting as owner (payouts, team) | Role checks in api-gateway and services + RLS by `vendor_role` | AUTH.md §7 |
+| Vendor staff acting as owner (payouts, team) | Role checks in api-gateway and services + RLS by `vendor_role`; payout account changes need the owner role, AAL2 and a fresh 2FA, and are emailed to the owner | AUTH.md §3, §7 |
 | Editing `user_metadata` to join another vendor | Access only from `app_metadata`, written server-side by vendor-service | AUTH.md §3, RLS_POLICIES.md |
+| An applicant acting as a live vendor (membership is written when it applies, before review) | api-gateway and RLS check the vendor's status as well as membership; until approval only the applicant and onboarding endpoints and its own onboarding rows | AUTH.md §3, §8, RLS_POLICIES.md |
 | Agent tool calls beyond its rights | Agent gets only read/draft entrypoints; wallet money entrypoints bound only to order-booking and admin | AUTH.md §6 |
 | Service role bypassing RLS | Runtime roles `NOBYPASSRLS`, not table owners, own schema only | RLS_POLICIES.md |
 | Staff self-approving large refunds | Two-person rule + step-up 2FA + audit | admin-service |
@@ -104,7 +107,7 @@ What we protect, from whom, where the trust boundaries are, and how each threat 
 | 1 | Number takeover → wallet theft | Medium | High | PIN + cooldown + re-verification |
 | 2 | Prompt injection → unwanted order/refund | Medium | High | Code-enforced guards, no money bindings for agent |
 | 3 | IDOR / RLS gap → data leak | Medium | High | Ownership checks + RLS + matrix tests |
-| 4 | Refund and chargeback abuse | High | Medium | Evidence photos, limits, dispute process, Radar |
+| 4 | Refund and chargeback abuse | High | Medium | Evidence photos, photo refunds capped per customer (then staff review), repeat patterns across vendors flagged, limits, dispute process, Radar |
 | 5 | Vendor fraud / collusion | Medium | Medium | Verification, payout buffer, anomaly alerts |
 | 6 | AI cost abuse | High | Medium | Rate limits + budgets |
 | 7 | Leaked secret | Low | High | ENV.md rules, scanning, rotation |
@@ -123,3 +126,7 @@ What we protect, from whom, where the trust boundaries are, and how each threat 
 - 1,000 messages per minute from one number; 1,000 new numbers sending "hi".
 - Top-up link card testing with many small charges.
 - Recycled number: new owner texts after 120 days and attempts a PIN reset and spend.
+- A spoofed SMS "not me" with a wrong code cannot freeze; 3 wrong codes stop typed freezes for that alert.
+- A vendor number in a step-up hour never receives the step-up code by SMS; 3 wrong step-up codes block vendor actions from that number for the rest of the hour.
+- An applicant (membership written, not yet approved) calling operational APIs, or reading orders, payouts or another vendor's onboarding rows.
+- A third photo refund in 30 days, or one that takes the 30-day total past $75, goes to staff review instead of paying out.

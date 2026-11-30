@@ -23,9 +23,15 @@ export type RpcMeta = z.infer<typeof RpcMeta>;
  */
 export type Proof =
   | { kind: "link"; purposes: readonly LinkPurpose[]; stepUp?: "otp" }
-  | { kind: "vendor_session"; roles: readonly VendorStaffRole[]; vendorStatus: "approved" | "any" }
+  | {
+      kind: "vendor_session";
+      roles: readonly VendorStaffRole[];
+      vendorStatus: "approved" | "any";
+      /** The session must show a 2FA within the last 10 minutes (docs/AUTH.md §4 step-up). */
+      freshTwoFactor: boolean;
+    }
   | { kind: "applicant_session" }
-  | { kind: "staff_session"; roles: readonly StaffRole[] };
+  | { kind: "staff_session"; roles: readonly StaffRole[]; freshTwoFactor: boolean };
 
 /** The named entrypoint api-gateway binds on each service, one per web app (docs/AUTH.md §6). */
 export const WEB_ENTRYPOINT: Record<WebApp, string> = {
@@ -192,11 +198,16 @@ export const viaLink = (
 
 export const viaVendorSession = (
   roles: readonly VendorStaffRole[],
-  options: RouteOptions & { vendorStatus?: "approved" | "any" } = {},
+  options: RouteOptions & { vendorStatus?: "approved" | "any"; freshTwoFactor?: boolean } = {},
 ): WebRoute => ({
   app: "vendor-portal",
   entrypoint: WEB_ENTRYPOINT["vendor-portal"],
-  proof: { kind: "vendor_session", roles, vendorStatus: options.vendorStatus ?? "approved" },
+  proof: {
+    kind: "vendor_session",
+    roles,
+    vendorStatus: options.vendorStatus ?? "approved",
+    freshTwoFactor: options.freshTwoFactor ?? false,
+  },
   supplied: options.supplied ?? [],
   rateLimit: options.rateLimit ?? "standard",
   turnstile: options.turnstile ?? false,
@@ -214,11 +225,11 @@ export const viaApplicantSession = (options: RouteOptions = {}): WebRoute => ({
 
 export const viaStaffSession = (
   roles: readonly StaffRole[],
-  options: RouteOptions = {},
+  options: RouteOptions & { freshTwoFactor?: boolean } = {},
 ): WebRoute => ({
   app: "admin-portal",
   entrypoint: WEB_ENTRYPOINT["admin-portal"],
-  proof: { kind: "staff_session", roles },
+  proof: { kind: "staff_session", roles, freshTwoFactor: options.freshTwoFactor ?? false },
   supplied: options.supplied ?? [],
   rateLimit: options.rateLimit ?? "standard",
   turnstile: options.turnstile ?? false,

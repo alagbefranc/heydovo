@@ -4,14 +4,21 @@ import { ActionCode, Cents, HttpsUrl, OrderRef, PositiveCents, text } from "../c
 import { defineTemplates, money, template } from "./define";
 
 /**
- * Vendor messages (docs/CONVERSATION.md, "Vendor conversation"; docs/ALGORITHMS.md §14, §17).
- * Every template has both forms: `text`, the complete SMS form that states the exact reply to type,
- * and `rich`, shorter text with buttons for WhatsApp and RCS.
+ * Vendor messages (docs/CONVERSATION.md §5; docs/ALGORITHMS.md §14, §17). Every template has both
+ * forms: `text`, the complete SMS form, and `rich`, text with buttons for WhatsApp and RCS.
  *
- * `code` is the one-time reply code from `auth.issueActionCode`. The sender passes it only when the
- * step needs one by SMS (a delivery order's READY, PAUSE, or any command during a step-up hour).
- * With a code the plain form says "reply READY 4F9"; without, the plain word ("reply READY").
- * The rich form never shows the code: its buttons carry the button token.
+ * Vendors talk to Dovo naturally: "got it, ready in 20" accepts an order. Short forms (YES D4821,
+ * READY D4821, PICKED K7P2QX, PAUSE) still work, but no template asks for them. The plain form asks
+ * a natural question and names the ref ("New order D4821 … Can you take it?").
+ *
+ * `code` is the one-time reply code from `auth.issueActionCode`, for the commands that cost money or
+ * stop the store by SMS (D-006): READY on a delivery order, and pausing. The plain form says it in
+ * plain words ("When it's ready, just tell me and add 4F9."). The rich form never shows the code:
+ * its buttons carry the button token.
+ *
+ * Step-up codes are never texted: during a step-up hour the code is only in the dashboard (signed
+ * in) and in the owner's push or email, because a faked or taken-over number must not receive it.
+ * No template carries one.
  */
 
 /** A short phrase giving a time or date, already in the reader's language and time zone. */
@@ -23,19 +30,6 @@ const StaffName = text(60);
 const Fulfilment = z.enum(["delivery", "pickup"]);
 const fulfilmentEn = { delivery: "delivery", pickup: "pickup" } as const;
 const fulfilmentFr = { delivery: "livraison", pickup: "ramassage" } as const;
-
-/** "Reply YES or NO." or, during a step-up hour, "Reply YES 4F9 or NO 4F9." */
-function yesNoEn(code: string | undefined): string {
-  return code === undefined ? "Reply YES or NO." : `Reply YES ${code} or NO ${code}.`;
-}
-function yesNoFr(code: string | undefined): string {
-  return code === undefined ? "Répondez OUI ou NON." : `Répondez OUI ${code} ou NON ${code}.`;
-}
-
-/** " 4F9" or "". */
-function withCode(code: string | undefined): string {
-  return code === undefined ? "" : ` ${code}`;
-}
 
 const ACCEPT_DECLINE = [
   { kind: "accept", label: { en: "Accept", fr: "Accepter" } },
@@ -55,45 +49,42 @@ const NOT_ME_BUTTON = {
 const NO_REPLY_EN = "No reply needed.";
 const NO_REPLY_FR = "Aucune réponse n'est nécessaire.";
 
-// --- Actions that can need a code -----------------------------------------------------------------
+// --- Actions whose code comes in our SMS ----------------------------------------------------------
 
-const CodedAction = z.enum(["accept", "decline", "ready", "pause", "resume"]);
+/**
+ * Only the two commands whose code we text (docs/ALGORITHMS.md §17): READY on a delivery order and
+ * pausing. Any other action needed a code only during a step-up hour, and that code is never texted.
+ */
+const CodedAction = z.enum(["ready", "pause"]);
 type CodedAction = z.output<typeof CodedAction>;
 
-const ORDER_ACTIONS: readonly CodedAction[] = ["accept", "decline", "ready"];
+const ORDER_ACTIONS: readonly CodedAction[] = ["ready"];
 
-/** "To mark D4821 ready, reply READY 7KQ." */
-function promptEn(action: CodedAction, ref: string | undefined, reply: string): string {
-  const order = ref ?? "the order";
+/** With a code: "To mark D4821 ready, just tell me again and add 7KQ." Without: "… tap Confirm." */
+function promptEn(action: CodedAction, ref: string | undefined, code: string | undefined): string {
+  const how = code === undefined ? "tap Confirm" : `just tell me again and add ${code}`;
   switch (action) {
-    case "accept":
-      return `To accept ${order}, ${reply ? `reply YES${reply}` : "tap Confirm"}.`;
-    case "decline":
-      return `To decline ${order}, ${reply ? `reply NO${reply} and a reason` : "tap Confirm"}.`;
     case "ready":
-      return `To mark ${order} ready, ${reply ? `reply READY${reply}` : "tap Confirm"}.`;
+      return `To mark ${ref ?? "the order"} ready, ${how}.`;
     case "pause":
-      return `To pause your store, ${reply ? `reply PAUSE${reply}` : "tap Confirm"}.`;
-    case "resume":
-      return `To reopen your store, ${reply ? `reply RESUME${reply}` : "tap Confirm"}.`;
+      return `To pause new orders, ${how}.`;
   }
 }
 
-function promptFr(action: CodedAction, ref: string | undefined, reply: string): string {
-  const order = ref ?? "la commande";
+function promptFr(action: CodedAction, ref: string | undefined, code: string | undefined): string {
+  const how = code === undefined ? "touchez Confirmer" : `redites-le-moi en ajoutant ${code}`;
   switch (action) {
-    case "accept":
-      return `Pour accepter ${order}, ${reply ? `répondez OUI${reply}` : "touchez Confirmer"}.`;
-    case "decline":
-      return `Pour refuser ${order}, ${reply ? `répondez NON${reply} suivi d'une raison` : "touchez Confirmer"}.`;
     case "ready":
-      return `Pour marquer ${order} comme prête, ${reply ? `répondez PRÊT${reply}` : "touchez Confirmer"}.`;
+      return `Pour marquer ${ref ?? "la commande"} comme prête, ${how}.`;
     case "pause":
-      return `Pour mettre votre commerce en pause, ${reply ? `répondez PAUSE${reply}` : "touchez Confirmer"}.`;
-    case "resume":
-      return `Pour rouvrir votre commerce, ${reply ? `répondez REPRENDRE${reply}` : "touchez Confirmer"}.`;
+      return `Pour mettre les nouvelles commandes en pause, ${how}.`;
   }
 }
+
+const wrongCodeEn = (ref: string | undefined) =>
+  `That code is not valid${ref === undefined ? "" : ` for ${ref}`}.`;
+const wrongCodeFr = (ref: string | undefined) =>
+  `Ce code n'est pas valide${ref === undefined ? "" : ` pour ${ref}`}.`;
 
 const orderActionNeedsRef = {
   message: "An order action needs the order ref",
@@ -109,15 +100,15 @@ const NewOrderVars = z.strictObject({
   subtotalCents: PositiveCents,
   fulfilment: Fulfilment,
   acceptMinutes: z.int().min(1).max(60),
-  /** Only during a step-up hour (docs/ALGORITHMS.md §17, "What each command needs"). */
-  code: ActionCode.optional(),
 });
 type NewOrderVars = z.output<typeof NewOrderVars>;
 
 const newOrderEn = (v: NewOrderVars) =>
-  `New order ${v.ref}: ${v.items}. ${money(v.subtotalCents, "en")}, ${fulfilmentEn[v.fulfilment]}. Accept within ${v.acceptMinutes} min.`;
+  `New order ${v.ref}: ${v.items}. ${money(v.subtotalCents, "en")}, ${fulfilmentEn[v.fulfilment]}.`;
 const newOrderFr = (v: NewOrderVars) =>
-  `Nouvelle commande ${v.ref} : ${v.items}. ${money(v.subtotalCents, "fr")}, ${fulfilmentFr[v.fulfilment]}. Acceptez d'ici ${v.acceptMinutes} min.`;
+  `Nouvelle commande ${v.ref} : ${v.items}. ${money(v.subtotalCents, "fr")}, ${fulfilmentFr[v.fulfilment]}.`;
+const answerWithinEn = (minutes: number) => `Please answer within ${minutes} min.`;
+const answerWithinFr = (minutes: number) => `Merci de répondre d'ici ${minutes} min.`;
 
 const NewBookingVars = z.strictObject({
   ref: OrderRef,
@@ -128,14 +119,27 @@ const NewBookingVars = z.strictObject({
   area: text(80),
   calloutCents: Cents,
   acceptMinutes: z.int().min(1).max(60),
-  code: ActionCode.optional(),
 });
 type NewBookingVars = z.output<typeof NewBookingVars>;
 
 const newBookingEn = (v: NewBookingVars) =>
-  `New booking ${v.ref}: ${v.service}, ${v.slot}, ${v.area}. Call-out ${money(v.calloutCents, "en")}. Accept within ${v.acceptMinutes} min.`;
+  `New booking ${v.ref}: ${v.service}, ${v.slot}, ${v.area}. Call-out ${money(v.calloutCents, "en")}. Can you take it? ${answerWithinEn(v.acceptMinutes)}`;
 const newBookingFr = (v: NewBookingVars) =>
-  `Nouvelle réservation ${v.ref} : ${v.service}, ${v.slot}, ${v.area}. Déplacement ${money(v.calloutCents, "fr")}. Acceptez d'ici ${v.acceptMinutes} min.`;
+  `Nouvelle réservation ${v.ref} : ${v.service}, ${v.slot}, ${v.area}. Déplacement ${money(v.calloutCents, "fr")}. Pouvez-vous la prendre? ${answerWithinFr(v.acceptMinutes)}`;
+
+const AcceptedVars = z.strictObject({
+  ref: OrderRef,
+  /** When the vendor said it will be ready: "6:40 pm" / "18 h 40". */
+  readyBy: When.optional(),
+  /** Only for a delivery order by SMS, where READY needs a code we text. */
+  code: ActionCode.optional(),
+});
+type AcceptedVars = z.output<typeof AcceptedVars>;
+
+const acceptedEn = (v: AcceptedVars) =>
+  `${v.ref} accepted${v.readyBy === undefined ? "" : `, ready by ${v.readyBy}`}.`;
+const acceptedFr = (v: AcceptedVars) =>
+  `${v.ref} acceptée${v.readyBy === undefined ? "" : `, prête vers ${v.readyBy}`}.`;
 
 const DoneAction = z.enum(["accepted", "declined", "marked_ready", "picked_up", "cancelled"]);
 const doneEn = {
@@ -215,8 +219,6 @@ const PausedVars = z.strictObject({
   by: StaffName.optional(),
   at: When,
   notMeUrl: HttpsUrl,
-  /** RESUME needs one only during a step-up hour. */
-  code: ActionCode.optional(),
 });
 type PausedVars = z.output<typeof PausedVars>;
 const pausedEn = (v: PausedVars) =>
@@ -236,15 +238,32 @@ const resumedEn = (v: ResumedVars) =>
 const resumedFr = (v: ResumedVars) =>
   `Le commerce ${v.storeName} accepte de nouveau les commandes (reprise${v.by === undefined ? "" : ` par ${v.by}`} à ${v.at}).`;
 
+/** Never carries a code (docs/CONVERSATION.md §5): it is only in the dashboard and the owner's push or email. */
 const stepUpEn = (until: string) =>
-  `We saw unusual commands from this number, so until ${until} every text command needs a code. Each message from us will say exactly what to send. The dashboard and WhatsApp work as usual.`;
+  `We noticed unusual activity from this number, so until ${until} any store action sent from it needs a one-time code. For safety we never text that code: it's in the dashboard when you're signed in, and the owner gets it by push or email. Just add it to your message. The dashboard works as usual.`;
 const stepUpFr = (until: string) =>
-  `Nous avons vu des commandes inhabituelles depuis ce numéro. Jusqu'à ${until}, chaque commande par texto demande un code. Chacun de nos messages dira exactement quoi envoyer. Le tableau de bord et WhatsApp fonctionnent comme d'habitude.`;
+  `Nous avons remarqué une activité inhabituelle depuis ce numéro. Jusqu'à ${until}, toute action pour le commerce envoyée depuis ce numéro demande un code à usage unique. Par sécurité, nous n'envoyons jamais ce code par texto : il se trouve dans le tableau de bord, une fois connecté, et le propriétaire le reçoit par notification ou par courriel. Ajoutez-le simplement à votre message. Le tableau de bord fonctionne comme d'habitude.`;
 
-const smsLockedEn = (until: string) =>
-  `Text commands are paused for this number until ${until}, after too many wrong codes. Use the dashboard or WhatsApp.`;
-const smsLockedFr = (until: string) =>
-  `Les commandes par texto sont suspendues pour ce numéro jusqu'à ${until}, après trop de codes incorrects. Utilisez le tableau de bord ou WhatsApp.`;
+/**
+ * Which lock fired (docs/ALGORITHMS.md §14, §17; D-034):
+ * - `reply_codes`: too many wrong SMS reply codes. Coded commands by SMS stop; WhatsApp and the
+ *   dashboard still work.
+ * - `step_up`: 3 wrong step-up codes. Every vendor action from this number stops, on every channel,
+ *   for the rest of the hour: the dashboard only.
+ */
+const SmsLock = z.enum(["reply_codes", "step_up"]);
+
+const SmsLockedVars = z.strictObject({ lock: SmsLock, until: When, notMeUrl: HttpsUrl });
+type SmsLockedVars = z.output<typeof SmsLockedVars>;
+
+const smsLockedEn = (v: SmsLockedVars) =>
+  v.lock === "reply_codes"
+    ? `Store actions by text are paused for this number until ${v.until}, after too many wrong codes. Please use the dashboard or WhatsApp.`
+    : `Store actions from this number are blocked until ${v.until}, after too many wrong codes, and the owner has been told. Please use the vendor dashboard.`;
+const smsLockedFr = (v: SmsLockedVars) =>
+  v.lock === "reply_codes"
+    ? `Les actions par texto pour le commerce sont suspendues pour ce numéro jusqu'à ${v.until}, après trop de codes incorrects. Utilisez le tableau de bord ou WhatsApp.`
+    : `Les actions pour le commerce depuis ce numéro sont bloquées jusqu'à ${v.until}, après trop de codes incorrects, et le propriétaire a été averti. Utilisez le tableau de bord du commerce.`;
 
 const DocumentKind = z.enum([
   "id",
@@ -294,20 +313,25 @@ export const vendorTemplates = defineTemplates({
     audience: "vendor",
     vars: NewOrderVars,
     text: {
-      en: (v) => `${newOrderEn(v)} ${yesNoEn(v.code)}`,
-      fr: (v) => `${newOrderFr(v)} ${yesNoFr(v.code)}`,
+      en: (v) =>
+        `${newOrderEn(v)} Can you take it, and when will it be ready? ${answerWithinEn(v.acceptMinutes)}`,
+      fr: (v) =>
+        `${newOrderFr(v)} Pouvez-vous la prendre, et quand sera-t-elle prête? ${answerWithinFr(v.acceptMinutes)}`,
     },
-    rich: { text: { en: newOrderEn, fr: newOrderFr }, buttons: ACCEPT_DECLINE },
+    rich: {
+      text: {
+        en: (v) => `${newOrderEn(v)} Can you take it? ${answerWithinEn(v.acceptMinutes)}`,
+        fr: (v) => `${newOrderFr(v)} Pouvez-vous la prendre? ${answerWithinFr(v.acceptMinutes)}`,
+      },
+      buttons: ACCEPT_DECLINE,
+    },
     whatsappUtility: true,
   }),
 
   "vendor.new_booking": template({
     audience: "vendor",
     vars: NewBookingVars,
-    text: {
-      en: (v) => `${newBookingEn(v)} ${yesNoEn(v.code)}`,
-      fr: (v) => `${newBookingFr(v)} ${yesNoFr(v.code)}`,
-    },
+    text: { en: newBookingEn, fr: newBookingFr },
     rich: { text: { en: newBookingEn, fr: newBookingFr }, buttons: ACCEPT_DECLINE },
     whatsappUtility: true,
   }),
@@ -317,19 +341,18 @@ export const vendorTemplates = defineTemplates({
     vars: z.strictObject({
       ref: OrderRef,
       minutesLeft: z.int().min(1).max(60),
-      code: ActionCode.optional(),
     }),
     text: {
       en: (v) =>
-        `Reminder: ${v.ref} is still waiting. ${v.minutesLeft} min left to accept. ${yesNoEn(v.code)}`,
+        `Reminder: ${v.ref} is still waiting, with ${v.minutesLeft} min left to accept. Can you take it?`,
       fr: (v) =>
-        `Rappel : ${v.ref} attend toujours. Il reste ${v.minutesLeft} min pour accepter. ${yesNoFr(v.code)}`,
+        `Rappel : ${v.ref} attend toujours, il reste ${v.minutesLeft} min pour l'accepter. Pouvez-vous la prendre?`,
     },
     rich: {
       text: {
-        en: (v) => `Reminder: ${v.ref} is still waiting. ${v.minutesLeft} min left to accept.`,
+        en: (v) => `Reminder: ${v.ref} is still waiting, with ${v.minutesLeft} min left to accept.`,
         fr: (v) =>
-          `Rappel : ${v.ref} attend toujours. Il reste ${v.minutesLeft} min pour accepter.`,
+          `Rappel : ${v.ref} attend toujours, il reste ${v.minutesLeft} min pour l'accepter.`,
       },
       buttons: ACCEPT_DECLINE,
     },
@@ -338,20 +361,17 @@ export const vendorTemplates = defineTemplates({
 
   "vendor.accepted_ready_prompt": template({
     audience: "vendor",
-    vars: z.strictObject({
-      ref: OrderRef,
-      /** Delivery orders by SMS, and any order during a step-up hour. */
-      code: ActionCode.optional(),
-    }),
+    vars: AcceptedVars,
     text: {
-      en: (v) => `${v.ref} accepted. When it is ready, reply READY${withCode(v.code)}.`,
+      en: (v) =>
+        `${acceptedEn(v)} When it's ready, just tell me${v.code === undefined ? "" : ` and add ${v.code}`}.`,
       fr: (v) =>
-        `Commande ${v.ref} acceptée. Quand elle est prête, répondez PRÊT${withCode(v.code)}.`,
+        `${acceptedFr(v)} Quand c'est prêt, dites-le-moi${v.code === undefined ? "" : ` en ajoutant ${v.code}`}.`,
     },
     rich: {
       text: {
-        en: (v) => `${v.ref} accepted. Tap Mark ready when it is ready.`,
-        fr: (v) => `Commande ${v.ref} acceptée. Touchez Marquer prête quand elle est prête.`,
+        en: (v) => `${acceptedEn(v)} Tap Mark ready when it's ready.`,
+        fr: (v) => `${acceptedFr(v)} Touchez Marquer prête quand c'est prêt.`,
       },
       buttons: [{ kind: "mark_ready", label: { en: "Mark ready", fr: "Marquer prête" } }],
     },
@@ -363,20 +383,20 @@ export const vendorTemplates = defineTemplates({
     vars: z
       .strictObject({
         action: CodedAction,
-        /** Needed for accept, decline and ready; pause and resume are for the store. */
+        /** Needed for ready; pausing is for the store. */
         ref: OrderRef.optional(),
         /** A fresh code; the re-prompt voids the old one (docs/ALGORITHMS.md §17). */
         code: ActionCode,
       })
       .refine((v) => !ORDER_ACTIONS.includes(v.action) || v.ref !== undefined, orderActionNeedsRef),
     text: {
-      en: (v) => promptEn(v.action, v.ref, ` ${v.code}`),
-      fr: (v) => promptFr(v.action, v.ref, ` ${v.code}`),
+      en: (v) => promptEn(v.action, v.ref, v.code),
+      fr: (v) => promptFr(v.action, v.ref, v.code),
     },
     rich: {
       text: {
-        en: (v) => promptEn(v.action, v.ref, ""),
-        fr: (v) => promptFr(v.action, v.ref, ""),
+        en: (v) => promptEn(v.action, v.ref, undefined),
+        fr: (v) => promptFr(v.action, v.ref, undefined),
       },
       buttons: [{ kind: "confirm_action", label: { en: "Confirm", fr: "Confirmer" } }],
     },
@@ -422,15 +442,15 @@ export const vendorTemplates = defineTemplates({
     }),
     text: {
       en: (v) =>
-        `To pause ${v.storeName}, reply ${v.code === undefined ? "PAUSE again" : `PAUSE ${v.code}`}. New orders stop until you reply RESUME.`,
+        `Pause new orders at ${v.storeName}? They stay stopped until you tell me to reopen.${v.code === undefined ? "" : ` If yes, reply with ${v.code}.`}`,
       fr: (v) =>
-        `Pour mettre ${v.storeName} en pause, répondez ${v.code === undefined ? "PAUSE de nouveau" : `PAUSE ${v.code}`}. Les nouvelles commandes s'arrêtent jusqu'à ce que vous répondiez REPRENDRE.`,
+        `Mettre en pause les nouvelles commandes de ${v.storeName}? Elles restent arrêtées jusqu'à ce que vous me demandiez de rouvrir.${v.code === undefined ? "" : ` Si oui, répondez avec ${v.code}.`}`,
     },
     rich: {
       text: {
-        en: (v) => `Pause ${v.storeName}? New orders stop until you resume.`,
+        en: (v) => `Pause new orders at ${v.storeName}? They stay stopped until you reopen.`,
         fr: (v) =>
-          `Mettre ${v.storeName} en pause? Les nouvelles commandes s'arrêtent jusqu'à la reprise.`,
+          `Mettre en pause les nouvelles commandes de ${v.storeName}? Elles restent arrêtées jusqu'à la réouverture.`,
       },
       buttons: [{ kind: "confirm_pause", label: { en: "Pause store", fr: "Mettre en pause" } }],
     },
@@ -441,9 +461,9 @@ export const vendorTemplates = defineTemplates({
     vars: PausedVars,
     text: {
       en: (v) =>
-        `${pausedEn(v)} To reopen, reply RESUME${withCode(v.code)}. If this wasn't you, tap this secure link: ${v.notMeUrl}`,
+        `${pausedEn(v)} Just tell me when you want to reopen. If this wasn't you, tap this secure link: ${v.notMeUrl}`,
       fr: (v) =>
-        `${pausedFr(v)} Pour rouvrir, répondez REPRENDRE${withCode(v.code)}. Si ce n'était pas vous, touchez ce lien sécurisé : ${v.notMeUrl}`,
+        `${pausedFr(v)} Dites-moi simplement quand vous voulez rouvrir. Si ce n'était pas vous, touchez ce lien sécurisé : ${v.notMeUrl}`,
     },
     rich: {
       text: { en: pausedEn, fr: pausedFr },
@@ -457,9 +477,9 @@ export const vendorTemplates = defineTemplates({
     vars: ResumedVars,
     text: {
       en: (v) =>
-        `${resumedEn(v)} To pause, reply PAUSE. If this wasn't you, tap this secure link: ${v.notMeUrl}`,
+        `${resumedEn(v)} If you need a break, just tell me. If this wasn't you, tap this secure link: ${v.notMeUrl}`,
       fr: (v) =>
-        `${resumedFr(v)} Pour faire une pause, répondez PAUSE. Si ce n'était pas vous, touchez ce lien sécurisé : ${v.notMeUrl}`,
+        `${resumedFr(v)} Si vous avez besoin d'une pause, dites-le-moi. Si ce n'était pas vous, touchez ce lien sécurisé : ${v.notMeUrl}`,
     },
     rich: {
       text: { en: resumedEn, fr: resumedFr },
@@ -471,14 +491,14 @@ export const vendorTemplates = defineTemplates({
     whatsappUtility: true,
   }),
 
-  "vendor.step_up": template({
+  "vendor.stepup_code_required": template({
     audience: "vendor",
     vars: z.strictObject({ until: When, notMeUrl: HttpsUrl }),
     text: {
       en: (v) =>
-        `${stepUpEn(v.until)} If you did not send those commands, tap this secure link: ${v.notMeUrl}`,
+        `${stepUpEn(v.until)} If you did not send those messages, tap this secure link: ${v.notMeUrl}`,
       fr: (v) =>
-        `${stepUpFr(v.until)} Si vous n'avez pas envoyé ces commandes, touchez ce lien sécurisé : ${v.notMeUrl}`,
+        `${stepUpFr(v.until)} Si vous n'avez pas envoyé ces messages, touchez ce lien sécurisé : ${v.notMeUrl}`,
     },
     rich: {
       text: { en: (v) => stepUpEn(v.until), fr: (v) => stepUpFr(v.until) },
@@ -489,15 +509,15 @@ export const vendorTemplates = defineTemplates({
 
   "vendor.sms_locked": template({
     audience: "vendor",
-    vars: z.strictObject({ until: When, notMeUrl: HttpsUrl }),
+    vars: SmsLockedVars,
     text: {
       en: (v) =>
-        `${smsLockedEn(v.until)} If you did not send those codes, tap this secure link: ${v.notMeUrl}`,
+        `${smsLockedEn(v)} If you did not send those codes, tap this secure link: ${v.notMeUrl}`,
       fr: (v) =>
-        `${smsLockedFr(v.until)} Si vous n'avez pas envoyé ces codes, touchez ce lien sécurisé : ${v.notMeUrl}`,
+        `${smsLockedFr(v)} Si vous n'avez pas envoyé ces codes, touchez ce lien sécurisé : ${v.notMeUrl}`,
     },
     rich: {
-      text: { en: (v) => smsLockedEn(v.until), fr: (v) => smsLockedFr(v.until) },
+      text: { en: smsLockedEn, fr: smsLockedFr },
       buttons: [DASHBOARD_BUTTON, NOT_ME_BUTTON],
     },
     whatsappUtility: true,
@@ -522,16 +542,15 @@ export const vendorTemplates = defineTemplates({
       ),
     text: {
       en: (v) =>
-        `That code is not valid. ${v.code !== undefined && v.action !== undefined ? promptEn(v.action, v.ref, ` ${v.code}`) : "Use the code in our latest message, or the dashboard."}`,
+        `${wrongCodeEn(v.ref)} ${v.code !== undefined && v.action !== undefined ? promptEn(v.action, v.ref, v.code) : "Use the code in our latest message, or the dashboard."}`,
       fr: (v) =>
-        `Ce code n'est pas valide. ${v.code !== undefined && v.action !== undefined ? promptFr(v.action, v.ref, ` ${v.code}`) : "Utilisez le code de notre dernier message, ou le tableau de bord."}`,
+        `${wrongCodeFr(v.ref)} ${v.code !== undefined && v.action !== undefined ? promptFr(v.action, v.ref, v.code) : "Utilisez le code de notre dernier message, ou le tableau de bord."}`,
     },
     rich: {
       text: {
-        en: () =>
-          "That code is not valid. Use the buttons in our latest message, or the dashboard.",
-        fr: () =>
-          "Ce code n'est pas valide. Utilisez les boutons de notre dernier message, ou le tableau de bord.",
+        en: (v) => `${wrongCodeEn(v.ref)} Use the buttons in our latest message, or the dashboard.`,
+        fr: (v) =>
+          `${wrongCodeFr(v.ref)} Utilisez les boutons de notre dernier message, ou le tableau de bord.`,
       },
       buttons: [DASHBOARD_BUTTON],
     },
@@ -542,16 +561,16 @@ export const vendorTemplates = defineTemplates({
     vars: z.strictObject({}),
     text: {
       en: () =>
-        "Dovo commands: YES, or NO and a reason, for a new order. READY when an order is ready. PICKED and the customer's code when they collect it. PAUSE to pause your store, RESUME to reopen. If you have more than one order, add its number, for example YES D4821. Everything else is in the dashboard.",
+        `Just tell me in plain words, for example "got it, ready in 20", "out of palm oil" or "close early today". If you have more than one order, mention its number, like D4821. When a customer collects an order, send me their pickup code. Everything else is in the dashboard.`,
       fr: () =>
-        "Commandes Dovo : OUI, ou NON suivi d'une raison, pour une nouvelle commande. PRÊT quand une commande est prête. REMIS suivi du code du client quand il la récupère. PAUSE pour mettre votre commerce en pause, REPRENDRE pour le rouvrir. Si vous avez plus d'une commande, ajoutez son numéro, par exemple OUI D4821. Tout le reste se trouve dans le tableau de bord.",
+        "Écrivez-moi simplement, par exemple « c'est bon, prête dans 20 min », « plus d'huile de palme » ou « on ferme plus tôt aujourd'hui ». Si vous avez plus d'une commande, indiquez son numéro, comme D4821. Quand un client récupère sa commande, envoyez-moi son code de ramassage. Tout le reste se trouve dans le tableau de bord.",
     },
     rich: {
       text: {
         en: () =>
-          "Tap the buttons on each order message, or use the dashboard. By text: YES, NO and a reason, READY, PICKED and the customer's code, PAUSE, RESUME.",
+          `Tap the buttons on each order message, or just tell me in plain words, for example "got it, ready in 20". Everything else is in the dashboard.`,
         fr: () =>
-          "Touchez les boutons de chaque message de commande, ou utilisez le tableau de bord. Par texto : OUI, NON suivi d'une raison, PRÊT, REMIS suivi du code du client, PAUSE, REPRENDRE.",
+          "Touchez les boutons de chaque message de commande, ou écrivez-moi simplement, par exemple « c'est bon, prête dans 20 min ». Tout le reste se trouve dans le tableau de bord.",
       },
       buttons: [DASHBOARD_BUTTON],
     },
@@ -560,9 +579,9 @@ export const vendorTemplates = defineTemplates({
   "vendor.which_do_you_mean": template({
     audience: "vendor",
     /**
-     * A number that is both staff and customer sent a bare YES or NO with no customer summary waiting
-     * (D-024). A bare word never acts on a store order from such a number: ask one line, and the
-     * answer must name the order. No new reply words.
+     * A number that is both staff and customer sent a bare yes or no and the meaning is not clear
+     * from context (D-024, docs/CONVERSATION.md §5). A bare word never acts on a store order from
+     * such a number: ask one line naming the order instead of guessing.
      */
     vars: z.strictObject({
       /** The bare word the person sent. */
@@ -570,14 +589,8 @@ export const vendorTemplates = defineTemplates({
       vendorRef: OrderRef,
     }),
     text: {
-      en: (v) => {
-        const w = v.word === "yes" ? "YES" : "NO";
-        return `Is that for store order ${v.vendorRef}? To answer for the store, reply ${w} ${v.vendorRef}.`;
-      },
-      fr: (v) => {
-        const w = v.word === "yes" ? "OUI" : "NON";
-        return `Est-ce pour la commande du commerce ${v.vendorRef}? Pour répondre au nom du commerce, répondez ${w} ${v.vendorRef}.`;
-      },
+      en: (v) => `Is that for store order ${v.vendorRef}?`,
+      fr: (v) => `Est-ce pour la commande du commerce ${v.vendorRef}?`,
     },
     rich: {
       text: {

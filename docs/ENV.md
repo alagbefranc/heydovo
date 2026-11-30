@@ -68,9 +68,7 @@ Kinds: **secret** (encrypted Worker secret / Secrets Store), **var** (plain Wran
 | | STRIPE_WEBHOOK_SECRET | secret | Platform webhooks |
 | | STRIPE_CONNECT_WEBHOOK_SECRET | secret | Connect webhooks |
 | | PAYOUT_WORKFLOW | binding | |
-| delivery-service | DOORDASH_DEVELOPER_ID, DOORDASH_KEY_ID, DOORDASH_SIGNING_SECRET | secret | Drive API JWT |
-| | DOORDASH_WEBHOOK_SECRET | secret | [CONFIRM method] |
-| | UBER_DIRECT_CLIENT_ID, UBER_DIRECT_CLIENT_SECRET, UBER_DIRECT_CUSTOMER_ID | secret | |
+| delivery-service | UBER_DIRECT_CLIENT_ID, UBER_DIRECT_CLIENT_SECRET, UBER_DIRECT_CUSTOMER_ID | secret | |
 | | UBER_DIRECT_WEBHOOK_SIGNING_KEY | secret | [CONFIRM method] |
 | notification-service | EMAIL | binding | Cloudflare Email Service |
 | | EMAIL_FROM_ADDRESSES | var | receipts@, vendors@, security@, no-reply@heydovo.com |
@@ -103,4 +101,4 @@ Kinds: **secret** (encrypted Worker secret / Secrets Store), **var** (plain Wran
 | SNYK_TOKEN | If Snyk is used |
 
 ## Not in any app
-Telnyx, Stripe, Meta Business, Cloudflare, Supabase, DoorDash and Uber dashboard logins: in the team password manager, each with 2FA, owner-only where possible.
+Telnyx, Stripe, Meta Business, Cloudflare, Supabase and Uber dashboard logins: in the team password manager, each with 2FA, owner-only where possible.

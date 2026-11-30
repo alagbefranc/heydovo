@@ -47,14 +47,14 @@ Enforced like the wallet's table: one named entrypoint per caller, plus the CI c
 | Method | Allowed callers |
 |--------|-----------------|
 | `createSecureLink` for `pin_approve`, `track`; `getSpendAllowance` | order-booking-service |
-| `createSecureLink` for `topup`, `pay_link`; `redeemApproval`; `redeemStaffApprovals`; `verifyVendorSession` | wallet-payments-service |
-| `createSecureLink` for `setup`, `privacy`, `not_me`, `clients`; `startPinReset`; `verifyActionCode`; `getCommandPolicy`; `recordCommandSignal`; `freeze` (button token); `issueActionCode` | agent-orchestrator |
-| `issueActionCode`; `createSecureLink` for `not_me` (email copy) | notification-service |
+| `createSecureLink` for `topup`, `pay_link`; `redeemApproval`; `redeemStaffApprovals`; `verifyStepUp` | wallet-payments-service |
+| `createSecureLink` for `setup`, `privacy`, `not_me`, `unfreeze`, `clients`; `startPinReset`; `verifyActionCode`; `getCommandPolicy`; `recordCommandSignal`; `freeze` (button token, or the sender's phone + alert code); `issueActionCode` | agent-orchestrator |
+| `issueActionCode`; `createSecureLink` for `not_me` (email copy); `getStepUpCode` | notification-service |
 | `createSecureLink` for `muse_link`; `checkSecretExposure` | mcp-connector-service |
 | `checkSecretExposure` | messaging-gateway |
 | `startOtp` / `verifyOtp` for `vendor_staff_phone` | vendor-service |
-| `resolveLink`, `startOtp`, `verifyOtp`, `setPin`, `verifyPin`, `startPinReset` (from a locked approve page), `freeze` (link token) | api-gateway for secure-pages (the link token is the proof; this service is the only one that ever receives a link token, D-021) |
-| `verifyStaffSession`, `verifyVendorSession`, `approveStaffAction`, `listBlocks`, `liftBlock` | api-gateway (the session is the proof) |
+| `resolveLink`, `startOtp`, `verifyOtp`, `setPin`, `verifyPin`, `startPinReset` (from a locked approve page), `freeze` (link token), `unfreeze` (link token, OTP, PIN) | api-gateway for secure-pages (the link token is the proof; this service is the only one that ever receives a link token, D-021) |
+| `verifyStaffSession`, `verifyVendorSession`, `approveStaffAction`, `listBlocks`, `liftBlock`, `listStepUpCodes` | api-gateway (the session is the proof) |
 | `requireReverification` | wallet-payments-service, admin-service |
 
 ### Added data and logic
@@ -66,7 +66,7 @@ Enforced like the wallet's table: one named entrypoint per caller, plus the CI c
 - Muse linking: OTP then PIN on the `muse_link` page; refuse while any block is active; the 24-hour cap for a newly linked client (§24).
 
 ### Added tests
-Each row of the caller table (a method is not exposed on any other entrypoint); action codes and button tokens (right, wrong, reused, voided by an event, wrong phone); every row and column of the §17 command table; step-up and coded lock thresholds and expiry; every block in §18 (set, what it stops, how it ends, who may lift, second approval, the cap that cannot be lifted); a typed "not me" does nothing; staff approvals (same person twice, wrong amount, wrong ref, expired, reused, not enough for the amount); pepper rotation re-hash; Muse linking refused under each block.
+Each row of the caller table (a method is not exposed on any other entrypoint); action codes and button tokens (right, wrong, reused, voided by an event, wrong phone); every row and column of the §17 command table; step-up and coded lock thresholds and expiry; every block in §18 (set, what it stops, how it ends, who may lift, second approval, the cap that cannot be lifted); a typed "not me" without the right alert code does nothing, and 3 wrong codes stop typed freezes for that alert; unfreeze needs the link, the OTP and the PIN; the step-up code (right, wrong, 3 tries, never returned to an SMS path); `verifyStepUp` only after an OTP on a `privacy` link, and expired after a short time; staff approvals (same person twice, wrong amount, wrong ref, expired, reused, not enough for the amount); pepper rotation re-hash; Muse linking refused under each block.
 
 ## Decisions of 2026-11-29 (docs/DECISIONS.md)
 - **Link tokens (D-021):** only this service receives them. `resolveLink` gives api-gateway the user, the link id, the ref bound to the link, `otpRequired` and `otpVerifiedAt`; the gateway then calls other services with those verified values. `verifyOtp` with a link token marks that link as confirmed. A route marked `stepUp: "otp"` in packages/contracts (closing an account or a wallet, a privacy export) runs only after that.
@@ -74,4 +74,10 @@ Each row of the caller table (a method is not exposed on any other entrypoint); 
 - **PIN reset after 90+ days without activity (AUTH.md §2):** a new block kind, `inactive_reset`, and a review item of the same kind: the wallet stays locked until support has checked identity. The setting names follow AUTH.md: `pinResetCooldownCents` and `pinResetCooldownHours`.
 - **Alert codes (D-025):** `issueActionCode` takes the answers an alert invites (`actions`, for example accept and decline): one code answers either. `verifyActionCode` takes the command the person sent and checks it is one of those. For vendor commands the code stays hashed and single use: for READY on a delivery and PAUSE it is the only defence against a faked sender number.
 - **Staff approvals (D-026, AUTH.md §4 and §7):** `approveStaffAction` is open to owner, finance and support and needs a fresh 2FA (within 10 minutes). `redeemStaffApprovals` is called only by the wallet, and also counts what each staff member approved alone in the last 24 hours: past `refundStaffDailyCapCents` one approval is not enough. The `delivery_over_cap` approval no longer exists (D-022).
-- **Vendor sessions (D-023):** `verifyVendorSession` also returns the vendor's status (from vendor-service, never from the token), so api-gateway can refuse a vendor that is not approved on every route except the onboarding ones.
+- **Vendor sessions (D-023):** `verifyVendorSession` also returns the vendor's status (from vendor-service, never from the token), so api-gateway can refuse a vendor that is not approved on every route except the onboarding ones. Both session checks also return `twoFactorAt`, for routes that need a fresh 2FA.
+
+## Decisions of 2026-11-30 (docs/DECISIONS.md)
+- **Vendor step-up hour (D-034):** unusual plain-text activity from a vendor number (for example three declines in a row within 30 minutes) starts a step-up hour: every vendor action from that number needs a one-time step-up code. The code is secret: shown in the vendor portal (`listStepUpCodes`, logged in with 2FA) and given to notification-service (`getStepUpCode`) for the owner's push and email, never by SMS to the same number. One code covers any action in the hour; `verifyActionCode` accepts it. `codeMaxTries.vendorStepUp` (3) wrong tries → vendor actions from that number are blocked for the rest of the hour (portal only), and the owner is alerted (`security.block_set`).
+- **"That wasn't me" (D-035):** `freeze` takes a button token, the `not_me` link, or the sender's verified phone with the alert's code (no-lookalike characters, expires with the alert; the code is checked here, never by the model). `codeMaxTries.notMe` (3) wrong codes for one alert stop typed freezes for it. A freeze blocks wallet spending and voids every open PIN and payment link. `unfreeze` needs the `unfreeze` link confirmed with an OTP, then the PIN. "Yes, it was me" never unlocks anything.
+- **Payout setup (D-036):** the wallet no longer verifies vendor sessions; a session token reaches only this service, with no exception.
+- **Closing a wallet (D-038):** an OTP verified on a `privacy` link records a short-lived step-up (userId, purpose `close_wallet`, verifiedAt); the wallet asks `verifyStepUp` before it closes.

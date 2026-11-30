@@ -160,22 +160,39 @@ describe("what a browser can reach", () => {
     }
   });
 
-  it("a session token reaches only auth-security, with one exception the owner is asked about", () => {
+  it("a session token reaches only auth-security, with no exception (owner, 2026-11-30)", () => {
     for (const def of ALL_METHODS) {
       const takesJwt = fieldsOf(def.input).some(([, schema]) =>
         schemaVocabulary(schema).named.has("SessionJwt"),
       );
-      if (takesJwt && def.service !== "auth-security-service") {
-        expect(def.id).toBe("wallet-payments-service.createConnectOnboardingLink");
-      }
+      if (takesJwt)
+        expect(def.service, `${def.id} takes a session token`).toBe("auth-security-service");
     }
   });
 
-  it("closing an account or a wallet, and a privacy export, need an OTP on the link (D-021, AUTH.md §2)", () => {
+  it("payout setup and staff approvals need a fresh 2FA (AUTH.md §4)", () => {
+    const fresh = webFacing.filter((def) => {
+      const proof = def.web?.proof;
+      return (
+        (proof?.kind === "vendor_session" || proof?.kind === "staff_session") &&
+        proof.freshTwoFactor
+      );
+    });
+    expect(fresh.map((def) => def.id).sort()).toEqual([
+      "auth-security-service.approveStaffAction",
+      "wallet-payments-service.createConnectOnboardingLink",
+    ]);
+    const payout = RPC["wallet-payments-service"].createConnectOnboardingLink.web;
+    expect(payout?.proof).toMatchObject({ kind: "vendor_session", roles: ["owner"] });
+    expect(payout?.supplied).toContain("actor");
+  });
+
+  it("closing an account or a wallet, a privacy export and unfreezing need an OTP on the link (D-021, AUTH.md §2)", () => {
     const stepUp = webFacing.filter(
       (def) => def.web?.proof.kind === "link" && def.web.proof.stepUp === "otp",
     );
     expect(stepUp.map((def) => def.id).sort()).toEqual([
+      "auth-security-service.unfreeze",
       "user-service.closeAccount",
       "user-service.exportData",
       "wallet-payments-service.closeWallet",
@@ -210,8 +227,12 @@ describe("what a browser can reach", () => {
   });
 
   it("vendor-portal lists page at most 50 and take the vendor from the actor (D-028)", () => {
+    // The step-up codes are a short list (one per number, at most 50) with no pages.
     const lists = webFacing.filter(
-      (def) => def.web?.app === "vendor-portal" && def.name.startsWith("list"),
+      (def) =>
+        def.web?.app === "vendor-portal" &&
+        def.name.startsWith("list") &&
+        def.id !== "auth-security-service.listStepUpCodes",
     );
     expect(lists.map((def) => def.id).sort()).toEqual([
       "catalogue-quotes-service.listVendorProducts",
@@ -232,6 +253,13 @@ describe("what a browser can reach", () => {
     }
   });
 
+  it("the step-up codes list takes the vendor from the actor and is short", () => {
+    const def = RPC["auth-security-service"].listStepUpCodes;
+    expect(fieldsOf(def.input).map(([field]) => field)).toEqual(["actor"]);
+    expect(def.web?.supplied).toContain("actor");
+    expect(def.sensitiveOutput).toContain("codes");
+  });
+
   it("the secret-exposure check and the approval redemptions are never routable", () => {
     for (const name of [
       "checkSecretExposure",
@@ -241,6 +269,8 @@ describe("what a browser can reach", () => {
       "issueActionCode",
       "verifyStaffSession",
       "verifyVendorSession",
+      "verifyStepUp",
+      "getStepUpCode",
     ]) {
       expect(
         RPC["auth-security-service"][name as keyof (typeof RPC)["auth-security-service"]].exposure,
@@ -268,10 +298,12 @@ describe("what a browser can reach", () => {
         "auth-security-service.freeze <- secure-pages",
         "auth-security-service.liftBlock <- admin-portal",
         "auth-security-service.listBlocks <- admin-portal",
+        "auth-security-service.listStepUpCodes <- vendor-portal",
         "auth-security-service.resolveLink <- secure-pages",
         "auth-security-service.setPin <- secure-pages",
         "auth-security-service.startOtp <- secure-pages",
         "auth-security-service.startPinReset <- secure-pages",
+        "auth-security-service.unfreeze <- secure-pages",
         "auth-security-service.verifyOtp <- secure-pages",
         "auth-security-service.verifyPin <- secure-pages",
         "catalogue-quotes-service.bulkUpload <- vendor-portal",
@@ -368,7 +400,9 @@ describe("the allowed-caller tables of wallet-payments and auth-security", () =>
     expect(callers(auth.getCommandPolicy)).toEqual(["agent-orchestrator"]);
     expect(callers(auth.recordCommandSignal)).toEqual(["agent-orchestrator"]);
     expect(callers(auth.verifyStaffSession)).toEqual(["api-gateway"]);
-    expect(callers(auth.verifyVendorSession)).toEqual(["api-gateway", "wallet-payments-service"]);
+    expect(callers(auth.verifyVendorSession)).toEqual(["api-gateway"]);
+    expect(callers(auth.verifyStepUp)).toEqual(["wallet-payments-service"]);
+    expect(callers(auth.getStepUpCode)).toEqual(["notification-service"]);
     expect(callers(auth.requireReverification)).toEqual([
       "admin-service",
       "wallet-payments-service",
@@ -384,6 +418,8 @@ describe("the allowed-caller tables of wallet-payments and auth-security", () =>
       "approveStaffAction",
       "listBlocks",
       "liftBlock",
+      "unfreeze",
+      "listStepUpCodes",
     ] as const) {
       expect(callers(auth[name]), `${name} is reached only through api-gateway`).toEqual([]);
       expect(auth[name].exposure).toBe("web-facing");

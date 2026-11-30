@@ -21,7 +21,7 @@ Single source of truth for every shape that crosses a boundary: RPC inputs/outpu
 - Events: `data` is `z.object` (unknown fields dropped, so an added field never breaks an old consumer). `producers` is the allow-list for Queue producer bindings.
 - Secrets: a field that carries a PIN, code, token, approval id or pickup code is listed in `sensitive` (or `sensitiveOutput`). No event carries a PIN, an OTP, a link token or raw inbound text. test/security.test.ts enforces this for every contract.
 - Agent tools: every field required (`.nullable()`, never `.optional()`); never a user id, phone, actor, approval id or idempotency key; no tool sets a price.
-- Templates: typed variables, the same text in English and French, money formatted from cents. Every vendor template has a rich form (buttons) and a complete plain-text form that states the typed reply. French copy is not yet reviewed by a native speaker (`FRENCH_COPY`).
+- Templates: typed variables, the same text in English and French, money formatted from cents. Every vendor template has a rich form (buttons) and a complete plain-text form that asks naturally and names the ref. No template tells anyone to type a keyword (docs/CONVERSATION.md §1.1, §5); the only keyword shown is STOP / ARRÊT in `marketing.footer_stop`. A reply code a step needs is written in plain words ("When it's ready, just tell me and add 4F9."); a step-up code is never in a template. French copy is not yet reviewed by a native speaker (`FRENCH_COPY`).
 - 100% of schemas have valid and invalid fixtures: the fixture types make a missing one a compile error.
 - test/docs-coverage.test.ts lists every event, method, tool and template the docs name. Adding or removing a contract means changing docs/CONTRACTS.md and that list in the same commit, and listing the affected producers and consumers in the PR.
 
@@ -31,5 +31,5 @@ Single source of truth for every shape that crosses a boundary: RPC inputs/outpu
 
 ## Added scope (designed 2026-11-27)
 - Everything under "Added contracts" in docs/CONTRACTS.md: the new RPC methods, events and templates, each method marked `internal` or `web-facing`.
-- Every vendor template has two forms with the same variables: rich (buttons) and complete plain text that states the typed reply, in English and French.
+- Every vendor template has two forms with the same variables: rich (buttons) and complete plain text that asks naturally and names the ref, in English and French.
 - `actor` on vendor actions carries `via` (portal, sms, rcs, whatsapp).

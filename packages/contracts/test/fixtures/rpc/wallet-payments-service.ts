@@ -297,11 +297,13 @@ export const walletPaymentsRpcFixtures: RpcFixtures<typeof walletPaymentsMethods
   },
   createConnectOnboardingLink: {
     input: {
-      valid: [{ vendorJwt: sample.sessionJwt, idempotencyKey: key }],
+      valid: [{ actor: sample.portalActor, twoFactorAt: sample.time, idempotencyKey: key }],
       invalid: [
-        { vendorId: sample.vendorId, idempotencyKey: key },
-        { vendorJwt: "not a jwt", idempotencyKey: key },
-        { vendorJwt: sample.sessionJwt },
+        { vendorId: sample.vendorId, twoFactorAt: sample.time, idempotencyKey: key },
+        { vendorJwt: sample.sessionJwt, twoFactorAt: sample.time, idempotencyKey: key },
+        { actor: sample.portalActor, idempotencyKey: key },
+        { actor: sample.portalActor, twoFactorAt: sample.time },
+        { actor: sample.staffActor, twoFactorAt: sample.time, idempotencyKey: key },
       ],
     },
     output: {

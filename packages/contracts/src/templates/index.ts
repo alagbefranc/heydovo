@@ -20,5 +20,5 @@ export const ALL_TEMPLATES: readonly TemplateDef[] = Object.values(TEMPLATES);
  */
 export const FRENCH_COPY = {
   reviewedByNativeSpeaker: false,
-  wordsToConfirm: ["RAMASSAGE", "PLUS", "REPRENDRE", "PRÊT", "REMIS", "AIDE"],
+  wordsToConfirm: ["RAMASSAGE", "PLUS", "REPRENDRE", "PRÊT", "REMIS", "AIDE", "PAS MOI"],
 } as const;

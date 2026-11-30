@@ -200,11 +200,11 @@ Work that is not code (legal drafts, provider approvals, tax and privacy sign-of
 **Done when:** eligibility, moderation, SLA and refund outcomes tested; a refund outcome without the approvals its amount needs is refused.
 
 ### Step 16 — `services/agent-orchestrator`
-> Build the ConversationDO, tool registry with guards from packages/sdk, prompt assembly with untrusted wrapping, OpenAI via AI Gateway (caching off), templated status updates, onboarding flow, vendor command parser, handoff, output filter. Then build the AI evaluation suite.
+> Build the ConversationDO, tool registry with guards from packages/sdk, prompt assembly with untrusted wrapping, OpenAI via AI Gateway (caching off), the consent check (fast path plus an isolated classifier, docs/CONVERSATION.md §3), templated status updates, onboarding flow, vendor mode (natural messages through vendor tools, short forms parsed in code, docs/CONVERSATION.md §5), handoff, output filter. Then build the AI evaluation suite.
 >
 > Also in this step:
 > - Vendor commands (docs/ALGORITHMS.md §17): forgiving matching from the sdk, a re-prompt for READY and other coded commands sent without their code, the command state read from auth-security (none kept in the Durable Object), an answer to every command including late ones, and the "which do you mean" question for a number that is both staff and customer.
-> - "This wasn't me": the button and the link, never a typed command; how a Frozen account behaves (docs/ALGORITHMS.md §18).
+> - "Was this you?" alerts: the button, the link, and by SMS a reply carrying the alert code, checked by auth-security, never by the model (3 wrong codes per alert); how a Frozen account behaves and the owner's own unfreeze (docs/ALGORITHMS.md §18, D-035).
 > - The reply filter that lets real addresses, totals and refs through and blocks secret-looking and invented numbers (docs/ALGORITHMS.md §23).
 > - `UNLINK` for Meta Muse clients.
 > - English and French copy for every new flow, and evals for each (the list is in this folder's "Added scope").

@@ -15,6 +15,13 @@ import { defineTemplates, money, template } from "./define";
  * Customer messages (docs/CONVERSATION.md). `text` is the complete SMS form; `rich` adds buttons
  * for WhatsApp and RCS. Times and dates arrive already formatted for the reader, as a short phrase
  * in the reader's language ("about 45 min", "by 6:30 pm", "environ 45 min").
+ *
+ * No command words (docs/CONVERSATION.md §1.1): a template never says "Reply YES", CHANGE, CANCEL,
+ * AGENT and the like. It asks naturally ("Want me to place the order?") and the consent check reads
+ * whatever the person replies; typed YES / NO still work without being advertised. The only keyword
+ * shown is STOP / ARRÊT, in `marketing.footer_stop`, where law and carriers require it. The one
+ * typed reply a template prompts is the coded "not me 4F9" on a "Was this you?" alert (§6): the code
+ * names the alert, so a spoofed text without it cannot freeze somebody else's account.
  */
 
 // --- Shared variable shapes ----------------------------------------------------------------------
@@ -98,18 +105,43 @@ function itemsFr(items: readonly LineItem[]): string {
 }
 
 const refundToEn = {
-  wallet: "to your wallet right away",
-  card: "to your card within 5 to 10 business days",
+  wallet: "in your wallet right away",
+  card: "on your card within 5 to 10 business days",
 };
 const refundToFr = {
   wallet: "dans votre portefeuille tout de suite",
   card: "sur votre carte d'ici 5 à 10 jours ouvrables",
 };
 
+// --- "Was this you?" (docs/CONVERSATION.md §6) ------------------------------------------------
+
 const NOT_ME_BUTTON = {
   kind: "not_me",
-  label: { en: "This wasn't me", fr: "Ce n'était pas moi" },
+  label: { en: "That wasn't me", fr: "Ce n'était pas moi" },
 } as const;
+
+/**
+ * The two answers to a "Was this you?" alert. The sender ties each button id to the alert. "Yes, it
+ * was me" unlocks nothing on its own; "That wasn't me" freezes at once.
+ */
+const WAS_THIS_YOU_BUTTONS = [
+  { kind: "was_me", label: { en: "Yes, it was me", fr: "Oui, c'était moi" } },
+  NOT_ME_BUTTON,
+] as const;
+
+/**
+ * The reply code of a customer security alert (D-025). It names which alert a typed "not me 4F9"
+ * answers; the code is checked in code, never by the model. It is listed in `sensitiveVars`: in the
+ * stored copy it is masked, because it is what stops a spoofed freeze.
+ */
+const AlertCode = ActionCode;
+
+const WAS_THIS_YOU_EN = "Was this you?";
+const WAS_THIS_YOU_FR = "Était-ce vous?";
+
+/** The plain (SMS) form adds the coded reply; the rich form has the buttons instead. */
+const notMeReplyEn = (code: string) => `If it wasn't you, reply "not me ${code}".`;
+const notMeReplyFr = (code: string) => `Si ce n'était pas vous, répondez « pas moi ${code} ».`;
 
 // --- Summaries -----------------------------------------------------------------------------------
 
@@ -142,6 +174,22 @@ function summaryProductFr(v: SummaryProductVars): string {
   return `${v.vendorName} : ${itemsFr(v.items)}. ${how} Frais de service ${money(v.serviceFeeCents, "fr")}. Taxes ${money(v.taxCents, "fr")}. Total ${money(v.totalCents, "fr")}. ${paymentFr(v.payment)}`;
 }
 
+const PLACE_ORDER_EN = "Want me to place the order?";
+const PLACE_ORDER_FR = "Voulez-vous que je passe la commande?";
+
+/** The other choices, in plain words; a delivery can become a pickup. */
+function productOptionsEn(v: SummaryProductVars): string {
+  return v.fulfilment.kind === "delivery"
+    ? "If you'd rather pick it up yourself, change something or not go ahead, just say so."
+    : "If you'd like to change something or not go ahead, just say so.";
+}
+
+function productOptionsFr(v: SummaryProductVars): string {
+  return v.fulfilment.kind === "delivery"
+    ? "Si vous préférez la récupérer vous-même, changer quelque chose ou ne pas commander, dites-le-moi."
+    : "Si vous voulez changer quelque chose ou ne pas commander, dites-le-moi.";
+}
+
 const SummaryBookingVars = z.strictObject({
   vendorName: text(80),
   service: text(120),
@@ -156,11 +204,37 @@ const SummaryBookingVars = z.strictObject({
 type SummaryBookingVars = z.output<typeof SummaryBookingVars>;
 
 function summaryBookingEn(v: SummaryBookingVars): string {
-  return `${v.vendorName} will come to you for: ${v.service}, ${v.slot}. Call-out fee ${money(v.calloutFeeCents, "en")}, held when you book. Any extra work is quoted on site and needs your YES. No delivery fee. Service fee ${money(v.serviceFeeCents, "en")}. Tax ${money(v.taxCents, "en")}. Total ${money(v.totalCents, "en")}. ${paymentEn(v.payment)}`;
+  return `${v.vendorName} will come to you for: ${v.service}, ${v.slot}. Call-out fee ${money(v.calloutFeeCents, "en")}, held when you book. Any extra work is quoted on site and needs your OK. No delivery fee. Service fee ${money(v.serviceFeeCents, "en")}. Tax ${money(v.taxCents, "en")}. Total ${money(v.totalCents, "en")}. ${paymentEn(v.payment)}`;
 }
 
 function summaryBookingFr(v: SummaryBookingVars): string {
-  return `${v.vendorName} viendra chez vous pour : ${v.service}, ${v.slot}. Frais de déplacement ${money(v.calloutFeeCents, "fr")}, retenus à la réservation. Tout travail en plus est estimé sur place et demande votre OUI. Pas de frais de livraison. Frais de service ${money(v.serviceFeeCents, "fr")}. Taxes ${money(v.taxCents, "fr")}. Total ${money(v.totalCents, "fr")}. ${paymentFr(v.payment)}`;
+  return `${v.vendorName} viendra chez vous pour : ${v.service}, ${v.slot}. Frais de déplacement ${money(v.calloutFeeCents, "fr")}, retenus à la réservation. Tout travail en plus est estimé sur place et demande votre accord. Pas de frais de livraison. Frais de service ${money(v.serviceFeeCents, "fr")}. Taxes ${money(v.taxCents, "fr")}. Total ${money(v.totalCents, "fr")}. ${paymentFr(v.payment)}`;
+}
+
+const BOOK_IT_EN = "Shall I book it?";
+const BOOK_IT_FR = "Voulez-vous que je réserve?";
+const BOOKING_OPTIONS_EN = "If you'd like to change something or not go ahead, just say so.";
+const BOOKING_OPTIONS_FR = "Si vous voulez changer quelque chose ou ne pas réserver, dites-le-moi.";
+
+// --- Final quote ---------------------------------------------------------------------------------
+
+const FinalQuoteVars = z.strictObject({
+  ref: OrderRef,
+  vendorName: text(80),
+  work: text(300),
+  priceCents: PositiveCents,
+  taxCents: Cents,
+  totalCents: PositiveCents,
+  payment: Payment,
+});
+type FinalQuoteVars = z.output<typeof FinalQuoteVars>;
+
+function finalQuoteEn(v: FinalQuoteVars): string {
+  return `${v.vendorName} sent the final quote for booking ${v.ref}: ${v.work}. Price ${money(v.priceCents, "en")}. Tax ${money(v.taxCents, "en")}. Total ${money(v.totalCents, "en")}. ${paymentEn(v.payment)} Nothing more is charged without your OK.`;
+}
+
+function finalQuoteFr(v: FinalQuoteVars): string {
+  return `${v.vendorName} a envoyé le prix final pour la réservation ${v.ref} : ${v.work}. Prix ${money(v.priceCents, "fr")}. Taxes ${money(v.taxCents, "fr")}. Total ${money(v.totalCents, "fr")}. ${paymentFr(v.payment)} Rien de plus n'est facturé sans votre accord.`;
 }
 
 // --- Cancellation --------------------------------------------------------------------------------
@@ -171,7 +245,10 @@ const CancelConfirmVars = z
     refundCents: Cents,
     paidCents: PositiveCents,
     refundTo: RefundTo,
-    /** Only on SMS, and only when the refund is less than what was paid (docs/ALGORITHMS.md §14). */
+    /**
+     * Only on SMS, and only when cancelling costs the customer money: the refund is less than what
+     * was paid (docs/ALGORITHMS.md §14). The plain form asks them to include it in their reply.
+     */
     code: ActionCode.optional(),
   })
   .refine((v) => v.refundCents <= v.paidCents, {
@@ -181,19 +258,36 @@ const CancelConfirmVars = z
 type CancelConfirmVars = z.output<typeof CancelConfirmVars>;
 
 function cancelOfferEn(v: CancelConfirmVars): string {
+  const paid = money(v.paidCents, "en");
   const back =
     v.refundCents === v.paidCents
-      ? `you get the full ${money(v.paidCents, "en")} back`
-      : `you get ${money(v.refundCents, "en")} of the ${money(v.paidCents, "en")} you paid back`;
-  return `If you cancel order ${v.ref}, ${back}, ${refundToEn[v.refundTo]}.`;
+      ? `You'd get the full ${paid} back ${refundToEn[v.refundTo]}.`
+      : v.refundCents === 0
+        ? `You wouldn't get any of the ${paid} you paid back.`
+        : `You'd get ${money(v.refundCents, "en")} back ${refundToEn[v.refundTo]} (you paid ${paid}).`;
+  return `Want me to cancel order ${v.ref}? ${back}`;
 }
 
 function cancelOfferFr(v: CancelConfirmVars): string {
+  const paid = money(v.paidCents, "fr");
   const back =
     v.refundCents === v.paidCents
-      ? `vous récupérez la totalité des ${money(v.paidCents, "fr")} payés`
-      : `vous récupérez ${money(v.refundCents, "fr")} sur les ${money(v.paidCents, "fr")} payés`;
-  return `Si vous annulez la commande ${v.ref}, ${back}, ${refundToFr[v.refundTo]}.`;
+      ? `Vous récupéreriez la totalité des ${paid} payés, ${refundToFr[v.refundTo]}.`
+      : v.refundCents === 0
+        ? `Vous ne récupéreriez rien des ${paid} payés.`
+        : `Vous récupéreriez ${money(v.refundCents, "fr")} ${refundToFr[v.refundTo]} (vous avez payé ${paid}).`;
+  return `Voulez-vous que j'annule la commande ${v.ref}? ${back}`;
+}
+
+/** Only with a code: one plain sentence; the reply is read naturally, the code just has to be in it. */
+function cancelCodeEn(code: string | undefined): string {
+  return code === undefined ? "" : ` To confirm by text, include the code ${code} in your reply.`;
+}
+
+function cancelCodeFr(code: string | undefined): string {
+  return code === undefined
+    ? ""
+    : ` Pour confirmer par texto, ajoutez le code ${code} à votre réponse.`;
 }
 
 const cancelReasonEn = {
@@ -246,7 +340,79 @@ const hazardFr = {
     "Si votre détecteur de monoxyde de carbone sonne, faites sortir tout le monde à l'air frais maintenant et appelez le 911.",
 } as const;
 
+// --- Security alerts (docs/CONVERSATION.md §6) ---------------------------------------------------
+
+/** What the alert is about. */
+const AlertEvent = z.enum(["pin_reset", "new_device", "number_change", "unusual_payment"]);
+
+const WasThisYouVars = z.strictObject({
+  event: AlertEvent,
+  /** When it happened, as a short phrase: "a minute ago", "at 3:42 pm". */
+  at: When,
+  code: AlertCode,
+});
+type WasThisYouVars = z.output<typeof WasThisYouVars>;
+
+function alertEventEn(v: WasThisYouVars): string {
+  switch (v.event) {
+    case "pin_reset":
+      return `Your Hey Dovo PIN was reset ${v.at}.`;
+    case "new_device":
+      return `Your Hey Dovo account was used from a new device ${v.at}.`;
+    case "number_change":
+      return `The phone number on your Hey Dovo account changed ${v.at}.`;
+    case "unusual_payment":
+      return `Someone tried an unusual payment from your Hey Dovo wallet ${v.at}.`;
+  }
+}
+
+function alertEventFr(v: WasThisYouVars): string {
+  switch (v.event) {
+    case "pin_reset":
+      return `Votre NIP Hey Dovo a été réinitialisé ${v.at}.`;
+    case "new_device":
+      return `Votre compte Hey Dovo a été utilisé depuis un nouvel appareil ${v.at}.`;
+    case "number_change":
+      return `Le numéro de téléphone de votre compte Hey Dovo a changé ${v.at}.`;
+    case "unusual_payment":
+      return `Quelqu'un a tenté un paiement inhabituel depuis votre portefeuille Hey Dovo ${v.at}.`;
+  }
+}
+
+/** What a freeze stops, and what still works (docs/CONVERSATION.md §6). */
+const FROZEN_EN =
+  "For your safety, I've frozen wallet spending on your Hey Dovo account and cancelled any open PIN or payment links, so nobody can use them. You can still order and pay by card link. If you have questions, just ask for a person.";
+const FROZEN_FR =
+  "Pour votre sécurité, j'ai gelé les paiements par portefeuille de votre compte Hey Dovo et annulé les liens de NIP ou de paiement en cours, pour que personne ne puisse s'en servir. Vous pouvez toujours commander et payer par carte avec un lien. Si vous avez des questions, demandez simplement à parler à une personne.";
+
+const UNFROZEN_EN = "Your Hey Dovo account is unfrozen, and wallet payments work again.";
+const UNFROZEN_FR =
+  "Votre compte Hey Dovo n'est plus gelé, et les paiements par portefeuille fonctionnent de nouveau.";
+
+// --- Marketing -----------------------------------------------------------------------------------
+
+/**
+ * The opt-out line at the end of every marketing message (CASL, carriers; docs/CONVERSATION.md §7
+ * rule 9). The only keyword any template may show.
+ */
+const STOP_LINE_EN = "Reply STOP to unsubscribe";
+const STOP_LINE_FR = "Répondez ARRÊT pour vous désabonner";
+
 // --- Meta Muse -----------------------------------------------------------------------------------
+
+const MuseLinkedVars = z.strictObject({
+  clientName: text(60),
+  capCents: PositiveCents,
+  /** "3:42 pm tomorrow". */
+  until: When,
+  code: AlertCode,
+});
+type MuseLinkedVars = z.output<typeof MuseLinkedVars>;
+
+const museLinkedEn = (v: MuseLinkedVars) =>
+  `${v.clientName} is now linked to your Hey Dovo account. Until ${v.until}, wallet payments it starts are limited to ${money(v.capCents, "en")} in total.`;
+const museLinkedFr = (v: MuseLinkedVars) =>
+  `${v.clientName} est maintenant lié à votre compte Hey Dovo. Jusqu'à ${v.until}, les paiements par portefeuille qu'il lance sont limités à ${money(v.capCents, "fr")} au total.`;
 
 const MuseLinkSentVars = z.strictObject({
   clientName: text(60),
@@ -257,6 +423,11 @@ const MuseLinkSentVars = z.strictObject({
   expiresMinutes: Minutes,
 });
 type MuseLinkSentVars = z.output<typeof MuseLinkSentVars>;
+
+const MUSE_NOT_ASKED_EN =
+  "If you didn't ask for this, don't open it. Just tell me and I'll bring in a person.";
+const MUSE_NOT_ASKED_FR =
+  "Si vous n'avez rien demandé, ne l'ouvrez pas. Dites-le-moi et je ferai appel à une personne.";
 
 function museAskEn(v: MuseLinkSentVars): string {
   const order = v.ref === undefined ? "an order" : `order ${v.ref}`;
@@ -297,20 +468,18 @@ export const customerTemplates = defineTemplates({
     audience: "customer",
     vars: SummaryProductVars,
     text: {
-      en: (v) =>
-        `${summaryProductEn(v)} Reply YES to order, CHANGE to edit, ${v.fulfilment.kind === "delivery" ? "PICKUP to collect it yourself, " : ""}or CANCEL.`,
-      fr: (v) =>
-        `${summaryProductFr(v)} Répondez OUI pour commander, MODIFIER pour changer, ${v.fulfilment.kind === "delivery" ? "RAMASSAGE pour la récupérer vous-même, " : ""}ou ANNULER.`,
+      en: (v) => `${summaryProductEn(v)} ${productOptionsEn(v)} ${PLACE_ORDER_EN}`,
+      fr: (v) => `${summaryProductFr(v)} ${productOptionsFr(v)} ${PLACE_ORDER_FR}`,
     },
     rich: {
       text: {
         en: (v) =>
-          `${summaryProductEn(v)}${v.fulfilment.kind === "delivery" ? " Or reply PICKUP to collect it yourself." : ""}`,
+          `${summaryProductEn(v)}${v.fulfilment.kind === "delivery" ? " You can also pick it up yourself instead." : ""} ${PLACE_ORDER_EN}`,
         fr: (v) =>
-          `${summaryProductFr(v)}${v.fulfilment.kind === "delivery" ? " Ou répondez RAMASSAGE pour la récupérer vous-même." : ""}`,
+          `${summaryProductFr(v)}${v.fulfilment.kind === "delivery" ? " Vous pouvez aussi la récupérer vous-même." : ""} ${PLACE_ORDER_FR}`,
       },
       buttons: [
-        { kind: "confirm", label: { en: "Yes, order", fr: "Oui, commander" } },
+        { kind: "confirm", label: { en: "Place order", fr: "Passer la commande" } },
         { kind: "change", label: { en: "Change", fr: "Modifier" } },
         { kind: "cancel", label: { en: "Cancel", fr: "Annuler" } },
       ],
@@ -321,12 +490,14 @@ export const customerTemplates = defineTemplates({
     audience: "customer",
     vars: SummaryBookingVars,
     text: {
-      en: (v) => `${summaryBookingEn(v)} Reply YES to book, CHANGE to edit, or CANCEL.`,
-      fr: (v) =>
-        `${summaryBookingFr(v)} Répondez OUI pour réserver, MODIFIER pour changer, ou ANNULER.`,
+      en: (v) => `${summaryBookingEn(v)} ${BOOKING_OPTIONS_EN} ${BOOK_IT_EN}`,
+      fr: (v) => `${summaryBookingFr(v)} ${BOOKING_OPTIONS_FR} ${BOOK_IT_FR}`,
     },
     rich: {
-      text: { en: summaryBookingEn, fr: summaryBookingFr },
+      text: {
+        en: (v) => `${summaryBookingEn(v)} ${BOOK_IT_EN}`,
+        fr: (v) => `${summaryBookingFr(v)} ${BOOK_IT_FR}`,
+      },
       buttons: [
         { kind: "confirm", label: { en: "Yes, book", fr: "Oui, réserver" } },
         { kind: "change", label: { en: "Change", fr: "Modifier" } },
@@ -490,27 +661,17 @@ export const customerTemplates = defineTemplates({
 
   "booking.final_quote": template({
     audience: "customer",
-    vars: z.strictObject({
-      ref: OrderRef,
-      vendorName: text(80),
-      work: text(300),
-      priceCents: PositiveCents,
-      taxCents: Cents,
-      totalCents: PositiveCents,
-      payment: Payment,
-    }),
+    vars: FinalQuoteVars,
     text: {
       en: (v) =>
-        `${v.vendorName} sent the final quote for booking ${v.ref}: ${v.work}. Price ${money(v.priceCents, "en")}. Tax ${money(v.taxCents, "en")}. Total ${money(v.totalCents, "en")}. ${paymentEn(v.payment)} Nothing more is charged without your YES. Reply YES to approve, NO to decline, or AGENT to talk to a person.`,
+        `${finalQuoteEn(v)} You can also decline it, or ask to talk to a person. Do you approve it?`,
       fr: (v) =>
-        `${v.vendorName} a envoyé le prix final pour la réservation ${v.ref} : ${v.work}. Prix ${money(v.priceCents, "fr")}. Taxes ${money(v.taxCents, "fr")}. Total ${money(v.totalCents, "fr")}. ${paymentFr(v.payment)} Rien de plus n'est facturé sans votre OUI. Répondez OUI pour accepter, NON pour refuser, ou AGENT pour parler à une personne.`,
+        `${finalQuoteFr(v)} Vous pouvez aussi le refuser, ou demander à parler à une personne. Voulez-vous l'accepter?`,
     },
     rich: {
       text: {
-        en: (v) =>
-          `${v.vendorName} sent the final quote for booking ${v.ref}: ${v.work}. Price ${money(v.priceCents, "en")}. Tax ${money(v.taxCents, "en")}. Total ${money(v.totalCents, "en")}. ${paymentEn(v.payment)} Nothing more is charged without your YES.`,
-        fr: (v) =>
-          `${v.vendorName} a envoyé le prix final pour la réservation ${v.ref} : ${v.work}. Prix ${money(v.priceCents, "fr")}. Taxes ${money(v.taxCents, "fr")}. Total ${money(v.totalCents, "fr")}. ${paymentFr(v.payment)} Rien de plus n'est facturé sans votre OUI.`,
+        en: (v) => `${finalQuoteEn(v)} Do you approve it?`,
+        fr: (v) => `${finalQuoteFr(v)} Voulez-vous l'accepter?`,
       },
       buttons: [
         { kind: "confirm", label: { en: "Approve", fr: "Accepter" } },
@@ -602,27 +763,6 @@ export const customerTemplates = defineTemplates({
     whatsappUtility: true,
   }),
 
-  "pin.reset_alert": template({
-    audience: "customer",
-    vars: z.strictObject({ notMeUrl: HttpsUrl }),
-    text: {
-      en: (v) =>
-        `Your Dovo PIN was just changed. If this was you, there is nothing to do. If it wasn't you, tap this secure link right away: ${v.notMeUrl}`,
-      fr: (v) =>
-        `Votre NIP Dovo vient d'être changé. Si c'était vous, vous n'avez rien à faire. Si ce n'était pas vous, touchez ce lien sécurisé tout de suite : ${v.notMeUrl}`,
-    },
-    rich: {
-      text: {
-        en: () =>
-          "Your Dovo PIN was just changed. If this was you, there is nothing to do. If it wasn't you, tap the button right away.",
-        fr: () =>
-          "Votre NIP Dovo vient d'être changé. Si c'était vous, vous n'avez rien à faire. Si ce n'était pas vous, touchez le bouton tout de suite.",
-      },
-      buttons: [NOT_ME_BUTTON],
-    },
-    whatsappUtility: true,
-  }),
-
   "pin.reset_hold": template({
     audience: "customer",
     vars: z.strictObject({
@@ -642,10 +782,8 @@ export const customerTemplates = defineTemplates({
     audience: "customer",
     vars: CancelConfirmVars,
     text: {
-      en: (v) =>
-        `${cancelOfferEn(v)} Reply ${v.code === undefined ? "YES" : `YES ${v.code}`} to cancel, or NO to keep it.`,
-      fr: (v) =>
-        `${cancelOfferFr(v)} Répondez ${v.code === undefined ? "OUI" : `OUI ${v.code}`} pour annuler, ou NON pour la garder.`,
+      en: (v) => `${cancelOfferEn(v)}${cancelCodeEn(v.code)}`,
+      fr: (v) => `${cancelOfferFr(v)}${cancelCodeFr(v.code)}`,
     },
     rich: {
       text: { en: cancelOfferEn, fr: cancelOfferFr },
@@ -737,52 +875,74 @@ export const customerTemplates = defineTemplates({
     vars: z.strictObject({}),
     text: {
       en: () =>
-        "Sorry, something went wrong on my side. Please try again in a moment, or reply AGENT to talk to a person.",
+        "Sorry, something went wrong on my side. Please try again in a moment. If it keeps happening, just ask for a person.",
       fr: () =>
-        "Désolé, un problème est survenu de mon côté. Réessayez dans un instant, ou répondez AGENT pour parler à une personne.",
+        "Désolé, un problème est survenu de mon côté. Réessayez dans un instant. Si le problème continue, demandez simplement à parler à une personne.",
     },
   }),
 
-  "account.frozen": template({
+  "security.was_this_you": template({
     audience: "customer",
-    vars: z.strictObject({ notMeUrl: HttpsUrl }),
+    /** One alert for a PIN reset, a new device, a number change or an unusual payment attempt. */
+    vars: WasThisYouVars,
+    text: {
+      en: (v) => `${alertEventEn(v)} ${WAS_THIS_YOU_EN} ${notMeReplyEn(v.code)}`,
+      fr: (v) => `${alertEventFr(v)} ${WAS_THIS_YOU_FR} ${notMeReplyFr(v.code)}`,
+    },
+    rich: {
+      text: {
+        en: (v) => `${alertEventEn(v)} ${WAS_THIS_YOU_EN}`,
+        fr: (v) => `${alertEventFr(v)} ${WAS_THIS_YOU_FR}`,
+      },
+      buttons: WAS_THIS_YOU_BUTTONS,
+    },
+    whatsappUtility: true,
+    sensitiveVars: ["code"],
+  }),
+
+  "security.frozen": template({
+    audience: "customer",
+    /**
+     * The result of a freeze, so no "Was this you?". `unfreezeUrl` is the secure page where the
+     * person secures and unfreezes the account themselves: a code texted to them, then their PIN.
+     */
+    vars: z.strictObject({ unfreezeUrl: HttpsUrl }),
     text: {
       en: (v) =>
-        `For your safety, your Hey Dovo account is frozen. Wallet payments, PIN changes and address changes are paused. You can still pay for orders by card link. Our team will check that it's really you. Reply AGENT if you have questions. If you didn't expect this, tell us on this secure link: ${v.notMeUrl}`,
+        `${FROZEN_EN} When you're ready, secure your account and unfreeze it on this page (I'll text you a code, then you enter your PIN): ${v.unfreezeUrl}`,
       fr: (v) =>
-        `Pour votre sécurité, votre compte Hey Dovo est gelé. Les paiements par portefeuille et les changements de NIP et d'adresse sont suspendus. Vous pouvez toujours payer vos commandes par lien de paiement. Notre équipe vérifiera que c'est bien vous. Répondez AGENT si vous avez des questions. Si vous ne vous y attendiez pas, dites-le-nous sur ce lien sécurisé : ${v.notMeUrl}`,
+        `${FROZEN_FR} Quand vous serez prêt, sécurisez votre compte et dégelez-le sur cette page (je vous enverrai un code par texto, puis vous entrerez votre NIP) : ${v.unfreezeUrl}`,
     },
     rich: {
       text: {
         en: () =>
-          "For your safety, your Hey Dovo account is frozen. Wallet payments, PIN changes and address changes are paused. You can still pay for orders by card link. Our team will check that it's really you. Reply AGENT if you have questions.",
+          `${FROZEN_EN} When you're ready, tap the button to secure your account: I'll text you a code, then you enter your PIN on our secure page.`,
         fr: () =>
-          "Pour votre sécurité, votre compte Hey Dovo est gelé. Les paiements par portefeuille et les changements de NIP et d'adresse sont suspendus. Vous pouvez toujours payer vos commandes par lien de paiement. Notre équipe vérifiera que c'est bien vous. Répondez AGENT si vous avez des questions.",
+          `${FROZEN_FR} Quand vous serez prêt, touchez le bouton pour sécuriser votre compte : je vous enverrai un code par texto, puis vous entrerez votre NIP sur notre page sécurisée.`,
       },
-      buttons: [NOT_ME_BUTTON],
+      buttons: [
+        { kind: "open_link", label: { en: "Secure my account", fr: "Sécuriser le compte" } },
+      ],
     },
     whatsappUtility: true,
   }),
 
-  "account.unfrozen": template({
+  "security.unfrozen": template({
     audience: "customer",
-    vars: z.strictObject({ notMeUrl: HttpsUrl }),
+    vars: z.strictObject({ code: AlertCode }),
     text: {
-      en: (v) =>
-        `Your Hey Dovo account is unfrozen. Wallet payments and changes work again. If you didn't ask for this, tap this secure link right away: ${v.notMeUrl}`,
-      fr: (v) =>
-        `Votre compte Hey Dovo n'est plus gelé. Les paiements par portefeuille et les changements fonctionnent de nouveau. Si vous n'avez pas demandé cela, touchez ce lien sécurisé tout de suite : ${v.notMeUrl}`,
+      en: (v) => `${UNFROZEN_EN} ${WAS_THIS_YOU_EN} ${notMeReplyEn(v.code)}`,
+      fr: (v) => `${UNFROZEN_FR} ${WAS_THIS_YOU_FR} ${notMeReplyFr(v.code)}`,
     },
     rich: {
       text: {
-        en: () =>
-          "Your Hey Dovo account is unfrozen. Wallet payments and changes work again. If you didn't ask for this, tap the button right away.",
-        fr: () =>
-          "Votre compte Hey Dovo n'est plus gelé. Les paiements par portefeuille et les changements fonctionnent de nouveau. Si vous n'avez pas demandé cela, touchez le bouton tout de suite.",
+        en: () => `${UNFROZEN_EN} ${WAS_THIS_YOU_EN}`,
+        fr: () => `${UNFROZEN_FR} ${WAS_THIS_YOU_FR}`,
       },
-      buttons: [NOT_ME_BUTTON],
+      buttons: WAS_THIS_YOU_BUTTONS,
     },
     whatsappUtility: true,
+    sensitiveVars: ["code"],
   }),
 
   "security.not_me_link": template({
@@ -807,29 +967,20 @@ export const customerTemplates = defineTemplates({
 
   "muse.linked": template({
     audience: "customer",
-    vars: z.strictObject({
-      clientName: text(60),
-      capCents: PositiveCents,
-      /** "3:42 pm tomorrow". */
-      until: When,
-      notMeUrl: HttpsUrl,
-    }),
+    vars: MuseLinkedVars,
     text: {
-      en: (v) =>
-        `${v.clientName} is now linked to your Hey Dovo account. Until ${v.until}, wallet payments it starts are limited to ${money(v.capCents, "en")} in total. If this wasn't you, tap this secure link right away: ${v.notMeUrl}`,
-      fr: (v) =>
-        `${v.clientName} est maintenant lié à votre compte Hey Dovo. Jusqu'à ${v.until}, les paiements par portefeuille qu'il lance sont limités à ${money(v.capCents, "fr")} au total. Si ce n'était pas vous, touchez ce lien sécurisé tout de suite : ${v.notMeUrl}`,
+      en: (v) => `${museLinkedEn(v)} ${WAS_THIS_YOU_EN} ${notMeReplyEn(v.code)}`,
+      fr: (v) => `${museLinkedFr(v)} ${WAS_THIS_YOU_FR} ${notMeReplyFr(v.code)}`,
     },
     rich: {
       text: {
-        en: (v) =>
-          `${v.clientName} is now linked to your Hey Dovo account. Until ${v.until}, wallet payments it starts are limited to ${money(v.capCents, "en")} in total. If this wasn't you, tap the button right away.`,
-        fr: (v) =>
-          `${v.clientName} est maintenant lié à votre compte Hey Dovo. Jusqu'à ${v.until}, les paiements par portefeuille qu'il lance sont limités à ${money(v.capCents, "fr")} au total. Si ce n'était pas vous, touchez le bouton tout de suite.`,
+        en: (v) => `${museLinkedEn(v)} ${WAS_THIS_YOU_EN}`,
+        fr: (v) => `${museLinkedFr(v)} ${WAS_THIS_YOU_FR}`,
       },
-      buttons: [NOT_ME_BUTTON],
+      buttons: WAS_THIS_YOU_BUTTONS,
     },
     whatsappUtility: true,
+    sensitiveVars: ["code"],
   }),
 
   "muse.link_sent": template({
@@ -837,16 +988,16 @@ export const customerTemplates = defineTemplates({
     vars: MuseLinkSentVars,
     text: {
       en: (v) =>
-        `${museAskEn(v)} ${v.url} (expires in ${v.expiresMinutes} min). If you didn't ask for this, don't open it and reply AGENT.`,
+        `${museAskEn(v)} ${v.url} (expires in ${v.expiresMinutes} min). ${MUSE_NOT_ASKED_EN}`,
       fr: (v) =>
-        `${museAskFr(v)} ${v.url} (expire dans ${v.expiresMinutes} min). Si vous n'avez rien demandé, ne l'ouvrez pas et répondez AGENT.`,
+        `${museAskFr(v)} ${v.url} (expire dans ${v.expiresMinutes} min). ${MUSE_NOT_ASKED_FR}`,
     },
     rich: {
       text: {
         en: (v) =>
-          `${museAskEn(v).replace(/:$/, ".")} The link expires in ${v.expiresMinutes} min. If you didn't ask for this, don't open it and reply AGENT.`,
+          `${museAskEn(v).replace(/:$/, ".")} The link expires in ${v.expiresMinutes} min. ${MUSE_NOT_ASKED_EN}`,
         fr: (v) =>
-          `${museAskFr(v).replace(/ :$/, ".")} Le lien expire dans ${v.expiresMinutes} min. Si vous n'avez rien demandé, ne l'ouvrez pas et répondez AGENT.`,
+          `${museAskFr(v).replace(/ :$/, ".")} Le lien expire dans ${v.expiresMinutes} min. ${MUSE_NOT_ASKED_FR}`,
       },
       buttons: [{ kind: "open_link", label: { en: "Open secure page", fr: "Ouvrir la page" } }],
     },
@@ -863,5 +1014,12 @@ export const customerTemplates = defineTemplates({
         `Il y a un court délai pour trouver un livreur pour la commande ${v.ref}. Nous nous en occupons et je vous tiens au courant bientôt. Vous n'avez rien à faire.`,
     },
     whatsappUtility: true,
+  }),
+
+  "marketing.footer_stop": template({
+    audience: "customer",
+    /** Appended to every marketing message; never to order, safety or security updates. */
+    vars: z.strictObject({}),
+    text: { en: () => STOP_LINE_EN, fr: () => STOP_LINE_FR },
   }),
 });

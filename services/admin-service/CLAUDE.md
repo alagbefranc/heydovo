@@ -29,7 +29,7 @@ Also: RLS tests for every table this service owns (docs/RLS_POLICIES.md, Tests).
 Role matrix for every endpoint, audit entries for every write, two-person approval, flag evaluation rules, settings validation and cache refresh.
 
 ## Added scope (designed 2026-11-27)
-- Review queue (docs/ALGORITHMS.md §18): `review_items`, opened from `security.block_set` (including the new `inactive_reset` block), `chargeback.opened`, wallet closing remainders and overdue erasures, with deadlines and assignment.
+- Review queue (docs/ALGORITHMS.md §18): `review_items`, opened from `security.block_set` (including the new `inactive_reset` block), `chargeback.opened`, `refund.review_required` (`photo_refund_review`), wallet closing remainders and overdue erasures, with deadlines and assignment.
 - Lifting a block and approving a refund are done by the staff member's own session against auth-security (`liftBlock`, `approveStaffAction`); this service only records the review item and the audit entry, and passes approval ids on. It never handles a staff session token for an approval.
 - Chargebacks (docs/ALGORITHMS.md §21): gather the evidence pack through each owning service's API, store it in R2, submit through the wallet.
 - Delivery subsidy report: net of `delivery_subsidy_expense` by day and month, by city and vendor, orders over the cap, and the `deliveryFeeAdjustmentBps` and `deliveryAbsorbCapCents` settings (docs/ALGORITHMS.md §19).
@@ -39,6 +39,8 @@ Role matrix for every endpoint, audit entries for every write, two-person approv
 - Added tests: each review kind opens, is assigned and resolves; a lift or refund attempted through this service without valid approvals fails at auth-security or the wallet; the subsidy report matches ledger fixtures; evidence pack contents.
 
 ## Decisions of 2026-11-29 (docs/DECISIONS.md)
-- **Courier over the cap (D-022):** no review item and no staff decision any more. `delivery.absorbed_over_cap` raises an ops alert each time the platform absorbs more than the cap.
+- **Courier over the cap (D-022, D-037):** no review item and no staff decision any more. `delivery.absorbed_over_cap` raises an ops alert each time the platform absorbs more than the cap; `delivery.over_cap_cancelled` raises one when an order was cancelled because the rise passed `deliveryAbsorbMaxCents` with no reply (staff may still book the courier by hand).
+- **Photo refunds over the limit (D-038):** `refund.review_required` opens a `photo_refund_review` item; staff decide (approve as a person-decided refund, or decline with a reason). Flag customers whose photo refunds repeat across several vendors.
+- **Payout account changes (D-036):** record `payout_account.changed` in the audit log.
 - **Staff actor (AUTH.md §6):** the review-queue methods take the verified staff `actor` built by api-gateway, not a staff id field.
 - **Refunds (D-026):** goodwill refunds go to the wallet with staff approvals: one up to $100, two above, and a second approver once a staff member passes $500 approved alone in 24 hours.

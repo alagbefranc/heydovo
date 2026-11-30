@@ -229,9 +229,23 @@ export const authSecurityRpcFixtures: RpcFixtures<typeof authSecurityMethods> = 
           refId: sample.locationId,
           idempotencyKey: key,
         },
+        {
+          phoneE164: sample.phone,
+          actions: ["not_me"],
+          refType: "alert",
+          refId: id(70),
+          idempotencyKey: key,
+        },
       ],
       invalid: [
         { phoneE164: sample.vendorPhone, actions: [], idempotencyKey: key },
+        {
+          phoneE164: sample.phone,
+          actions: ["not_me"],
+          refType: "device",
+          refId: id(70),
+          idempotencyKey: key,
+        },
         {
           phoneE164: sample.vendorPhone,
           actions: ["accept", "decline", "ready"],
@@ -280,8 +294,12 @@ export const authSecurityRpcFixtures: RpcFixtures<typeof authSecurityMethods> = 
   verifyStaffSession: {
     input: { valid: [{ jwt }], invalid: sessionErrors },
     output: {
-      valid: [{ staffId, role: "finance" }],
-      invalid: [{ staffId, role: "intern" }, { role: "finance" }],
+      valid: [{ twoFactorAt: sample.time, staffId, role: "finance" }],
+      invalid: [
+        { twoFactorAt: sample.time, staffId, role: "intern" },
+        { twoFactorAt: sample.time, role: "finance" },
+        { staffId, role: "finance" },
+      ],
     },
   },
   verifyVendorSession: {
@@ -289,6 +307,7 @@ export const authSecurityRpcFixtures: RpcFixtures<typeof authSecurityMethods> = 
     output: {
       valid: [
         {
+          twoFactorAt: sample.time,
           authUserId: staffId,
           staffId: sample.staffId,
           vendorId: sample.vendorId,
@@ -297,6 +316,7 @@ export const authSecurityRpcFixtures: RpcFixtures<typeof authSecurityMethods> = 
           vendorStatus: "approved",
         },
         {
+          twoFactorAt: sample.time,
           authUserId: staffId,
           staffId: sample.staffId,
           vendorId: sample.vendorId,
@@ -310,8 +330,18 @@ export const authSecurityRpcFixtures: RpcFixtures<typeof authSecurityMethods> = 
           authUserId: staffId,
           staffId: sample.staffId,
           vendorId: sample.vendorId,
+          role: "owner",
+          locationIds: [],
+          vendorStatus: "approved",
+        },
+        {
+          twoFactorAt: sample.time,
+          authUserId: staffId,
+          staffId: sample.staffId,
+          vendorId: sample.vendorId,
           role: "admin",
           locationIds: [],
+          vendorStatus: "approved",
         },
         { staffId: sample.staffId },
       ],
@@ -524,17 +554,91 @@ export const authSecurityRpcFixtures: RpcFixtures<typeof authSecurityMethods> = 
   },
   freeze: {
     input: {
-      valid: [{ linkToken: token }, { buttonToken: sample.buttonToken }],
+      valid: [
+        { linkToken: token },
+        { buttonToken: sample.buttonToken },
+        { phoneE164: sample.phone, code: sample.actionCode },
+      ],
       invalid: [
         {},
         { linkToken: token, buttonToken: sample.buttonToken },
         { phoneE164: sample.phone },
+        { code: sample.actionCode },
+        { buttonToken: sample.buttonToken, phoneE164: sample.phone, code: sample.actionCode },
+        { phoneE164: sample.phone, code: "4O9" },
         { text: "this wasn't me" },
       ],
     },
     output: {
       valid: [{ frozen: "account" }, { frozen: "staff_phone" }],
       invalid: [{ frozen: true }, {}],
+    },
+  },
+  unfreeze: {
+    input: {
+      valid: [{ token, pin: "4821" }],
+      invalid: [
+        { token },
+        { pin: "4821" },
+        { token, pin: "48" },
+        { token, pin: "4821", userId: sample.userId },
+      ],
+    },
+    output: { valid: [{ ok: true }], invalid: [{}] },
+  },
+  verifyStepUp: {
+    input: {
+      valid: [{ userId: sample.userId, purpose: "close_wallet" }],
+      invalid: [
+        { userId: sample.userId },
+        { userId: sample.userId, purpose: "close_account" },
+        { userId: sample.userId, purpose: "close_wallet", token },
+      ],
+    },
+    output: { valid: [{ verifiedAt: sample.time }], invalid: [{}, { verifiedAt: "yesterday" }] },
+  },
+  getStepUpCode: {
+    input: {
+      valid: [{ phoneE164: sample.vendorPhone }],
+      invalid: [{}, { phoneE164: "4165550167" }],
+    },
+    output: {
+      valid: [{}, { code: sample.actionCode, until: sample.later }],
+      invalid: [{ code: "4O9", until: sample.later }],
+    },
+  },
+  listStepUpCodes: {
+    input: {
+      valid: [{ actor: sample.portalActor }],
+      invalid: [{}, { actor: sample.portalActor, vendorId: sample.vendorId }],
+    },
+    output: {
+      valid: [
+        { codes: [] },
+        {
+          codes: [
+            {
+              staffId: sample.staffId,
+              phoneLast4: "0167",
+              code: sample.actionCode,
+              until: sample.later,
+            },
+          ],
+        },
+      ],
+      invalid: [
+        {},
+        {
+          codes: [
+            {
+              staffId: sample.staffId,
+              phoneLast4: sample.vendorPhone,
+              code: sample.actionCode,
+              until: sample.later,
+            },
+          ],
+        },
+      ],
     },
   },
 };
