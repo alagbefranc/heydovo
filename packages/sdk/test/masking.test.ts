@@ -33,7 +33,7 @@ describe("the §15 decision table", () => {
       text: "[REDACTED]",
       redactions: ["pin"],
       exposed: ["pin"],
-      failSafePin: false,
+      checkFailed: false,
       template: "secret.exposed_warning",
     });
   });
@@ -62,7 +62,7 @@ describe("the §15 decision table", () => {
       text: "my pin is [REDACTED]",
       redactions: ["other_secret"],
       exposed: [],
-      failSafePin: false,
+      checkFailed: false,
       template: "secret.reminder",
     });
   });
@@ -79,23 +79,33 @@ describe("the §15 decision table", () => {
     });
     expect(await maskSecrets("nip 4821", plain, check)).toMatchObject({
       redactions: ["other_secret"],
-      failSafePin: false,
+      checkFailed: false,
     });
   });
 
-  it("a failed check: an ordinary number is hidden; next to a secret word it is treated as a PIN (fail safe)", async () => {
+  it("a failed check hides and warns, never resets, and queues a re-check (D-050)", async () => {
     expect(await maskSecrets("4821", plain, failing)).toMatchObject({
       text: "[REDACTED]",
       redactions: ["unchecked_number"],
-      failSafePin: false,
+      exposed: [],
+      checkFailed: true,
+      recheckQueued: false,
+      template: "secret.number_hidden",
     });
-    expect(await maskSecrets("password 4821", plain, failing)).toMatchObject({
+    const queued: string[][] = [];
+    const recheck = (candidates: readonly string[]): Promise<void> => {
+      queued.push([...candidates]);
+      return Promise.resolve();
+    };
+    expect(await maskSecrets("password 4821", plain, failing, { recheck })).toMatchObject({
       text: "password [REDACTED]",
-      redactions: ["pin"],
-      exposed: ["pin"],
-      failSafePin: true,
-      template: "secret.exposed_warning",
+      redactions: ["other_secret"],
+      exposed: [],
+      checkFailed: true,
+      recheckQueued: true,
+      template: "secret.reminder",
     });
+    expect(queued).toEqual([["4821"]]);
   });
 });
 
@@ -322,7 +332,7 @@ describe("security review cases (2026-11-30)", () => {
   it("a date is a longer number, never a candidate, even next to a secret word (§15)", async () => {
     const { check, calls } = checker({});
     const out = await maskSecrets("pin 2026-11-30", plain, failing);
-    expect(out.failSafePin).toBe(false);
+    expect(out.checkFailed).toBe(false);
     expect(out.text).toBe("pin 2026-11-30");
     await maskSecrets("delivery on 2026-11-30 code 4821", plain, check);
     expect(calls).toEqual([["4821"]]);
@@ -513,7 +523,7 @@ describe("third security review cases (2026-11-30)", () => {
     "a price or a time is not a candidate: %j",
     async (text) => {
       const { check, calls } = checker({});
-      const out = await maskSecrets(text, { openPinLink: true, choosingPin: true }, check);
+      const out = await maskSecrets(text, approving, check);
       expect(calls).toEqual([]);
       expect(out.text).toBe(text);
     },
@@ -648,9 +658,9 @@ describe("fourth security review cases (2026-11-30)", () => {
   });
 
   it("a list of numbers next to a secret word is not one number", async () => {
-    const out = await maskSecrets("drop a pin: 2, 12, 30 bags", plain, failing);
-    expect(out.text).toBe("drop a pin: 2, 12, 30 bags");
-    expect(out.failSafePin).toBe(false);
+    const out = await maskSecrets("my pin: 2, 12, 30 bags", plain, failing);
+    expect(out.text).toBe("my pin: 2, 12, 30 bags");
+    expect(out.checkFailed).toBe(false);
   });
 
   it.each(["call 4165550121 1207 main st", "pin 1250 2040 3311 4 8 2 1"])(
@@ -865,9 +875,9 @@ describe("voice card readings, last review (2026-11-30)", () => {
   it.each([
     "my card four eight two one 4\u200B111 1111 1111 1111",
     "pin four eight two one 4\uFE0F\u20E3111111111111111",
-    "two, forty-one, eleven, eleven, eleven, eleven, eleven, eleven, eleven",
-    "pin four eight two one, forty-one, eleven, eleven, eleven, eleven, eleven, eleven, eleven",
-    "pin four eight two one forty-one eleven eleven eleven eleven eleven eleven eleven",
+    "my card is two, forty-one, eleven, eleven, eleven, eleven, eleven, eleven, eleven",
+    "pin four eight two one, forty-one, eleven, eleven, eleven, eleven, eleven, eleven, eleven, on my card",
+    "pin four eight two one forty-one eleven eleven eleven eleven eleven eleven eleven on my visa",
   ])("a card next to spoken digits is hidden: %j", async (text) => {
     const { check, calls } = checker({});
     const out = await maskTranscript(text, plain, check);
@@ -880,9 +890,9 @@ describe("voice card readings, last review (2026-11-30)", () => {
 describe("voice cards said digit by digit (2026-11-30)", () => {
   it.each([
     "pin card four one one one one one one one one one one one one one one one four eight two one",
-    "four eight two one four one one one one one one one one one one one one one one one",
-    "pin forty-eight twenty-one forty-one eleven eleven eleven eleven eleven eleven eleven",
-    "four one one one eleven eleven eleven eleven eleven eleven one two three four",
+    "four eight two one four one one one one one one one one one one one one one one one my card",
+    "pin forty-eight twenty-one forty-one eleven eleven eleven eleven eleven eleven eleven card",
+    "debit four one one one eleven eleven eleven eleven eleven eleven one two three four",
   ])("a card said in one breath with other digits is hidden: %j", async (text) => {
     const { check, calls } = checker({ "4821": "pin" });
     const out = await maskTranscript(text, approving, check);
@@ -899,5 +909,256 @@ describe("voice cards said digit by digit (2026-11-30)", () => {
       check,
     );
     expect(out.redactions).toContain("card");
+  });
+});
+
+describe("owner decisions on masking (D-050)", () => {
+  it("a re-check that fails to queue is swallowed and leaks nothing", async () => {
+    const out = await maskSecrets("pin 4821", plain, failing, {
+      recheck: () => Promise.reject(new Error("queue down 4821")),
+    });
+    expect(out).toMatchObject({ checkFailed: true, recheckQueued: false, exposed: [] });
+    expect(JSON.stringify(out)).not.toContain("4821");
+  });
+
+  it.each([
+    "drop a pin at 1250 Main",
+    "I dropped the pin at 4821",
+    "pin at 4821 please",
+    "pin location 4821",
+    "the map pin is 4821",
+  ])("a map pin is not a PIN: %j", async (text) => {
+    const out = await maskSecrets(text, plain, failing);
+    expect(out.text).toBe(text);
+    expect(out.checkFailed).toBe(false);
+  });
+
+  it("in a shared location's label, pin is a map pin", async () => {
+    const { check, calls } = checker({});
+    const out = await maskSecrets("Pin 4821", { ...plain, location: true }, check);
+    expect(out.text).toBe("Pin 4821");
+    expect(calls).toEqual([]);
+  });
+
+  it.each([
+    "pin 4821, deliver to 1250 Main St",
+    "nip 4821 au 1250, rue Sainte-Catherine",
+    "pin 4821 then 1250 boul. Saint-Laurent",
+  ])("a house number before a street word is not a candidate: %j", async (text) => {
+    const { check, calls } = checker({});
+    await maskSecrets(text, plain, check);
+    expect(calls).toEqual([["4821"]]);
+  });
+
+  it.each(["yes 1250 Main", "code 1250 rue Sainte-Catherine", "1250 Main St"])(
+    "an address is never checked: %j",
+    async (text) => {
+      const { check, calls } = checker({});
+      const out = await maskSecrets(text, approving, check);
+      expect(calls).toEqual([]);
+      expect(out.text).toBe(text);
+    },
+  );
+
+  it("split groups next to a code word join and are checked, a house number after them is not", async () => {
+    const { check, calls } = checker({ "482913": "otp" });
+    await maskSecrets("pin 482 913", plain, check);
+    const out = await maskSecrets("the code is 482 913 1250 main", plain, check);
+    expect(calls).toEqual([["482913"], ["482913"]]);
+    expect(out.text).toBe("the code is [REDACTED] 1250 main");
+  });
+
+  it.each(["yes 4821", "my pin is 4821", "4821"])(
+    "while a PIN is being chosen nothing is checked and the digits are hidden: %j",
+    async (text) => {
+      const { check, calls } = checker({ "4821": "pin" });
+      const out = await maskSecrets(text, choosing, check);
+      expect(calls).toEqual([]);
+      expect(out).toMatchObject({
+        redactions: ["other_secret"],
+        exposed: [],
+        checkFailed: false,
+        template: "secret.reminder",
+      });
+      expect(out.text).not.toContain("4821");
+    },
+  );
+
+  it("voice without card words: a run longer than a card is never read as one", async () => {
+    const words = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
+    const { check } = checker({});
+    let seed = 5;
+    let cards = 0;
+    for (let index = 0; index < 200; index++) {
+      const spoken = Array.from({ length: 20 }, () => {
+        seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+        return words[seed % 10];
+      }).join(" ");
+      if ((await maskTranscript(`call ${spoken}`, plain, check)).redactions.includes("card")) {
+        cards += 1;
+      }
+    }
+    expect(cards).toBe(0);
+    const pinThenCard =
+      "four eight two one four one one one one one one one one one one one one one one one";
+    expect((await maskTranscript(pinThenCard, plain, check)).redactions).not.toContain("card");
+  });
+
+  it("voice: a card said whole is hidden without card words, and a phone number never is", async () => {
+    const { check } = checker({});
+    const card = await maskTranscript(
+      "it is four one one one one one one one one one one one one one one one",
+      plain,
+      check,
+    );
+    expect(card.redactions).toContain("card");
+    const phone = await maskTranscript(
+      "call four one six five five five oh one two one",
+      plain,
+      check,
+    );
+    expect(phone.redactions).not.toContain("card");
+  });
+});
+
+describe("D-050 review cases (2026-11-30)", () => {
+  it.each([
+    "pin 4821 main",
+    "my pin is 4821 main account",
+    "my pin is 4821 dr smith told me",
+    "pin 4821 drive safe",
+    "password 4821 main",
+    "otp 482913 main",
+    "pin 4821\nMain St",
+  ])(
+    "next to a secret word a number before a street word is hidden, never checked: %j",
+    async (text) => {
+      const { check, calls } = checker({ "4821": "pin", "482913": "otp" });
+      const out = await maskSecrets(text, plain, check);
+      expect(calls).toEqual([]);
+      expect(out.text).not.toMatch(/4821|482913/);
+      expect(out.exposed).toEqual([]);
+    },
+  );
+
+  it("a PIN and an address in one message: the PIN is checked, the address stays", async () => {
+    const { check, calls } = checker({ "4821": "pin" });
+    const out = await maskSecrets("my pin is 4821, deliver to 1250 Main St", plain, check);
+    expect(calls).toEqual([["4821"]]);
+    expect(out.text).toBe("my pin is [REDACTED], deliver to 1250 Main St");
+  });
+
+  it.each([
+    "is my pin at risk? it is 4821",
+    "my pin at the bank is 4821",
+    "I dropped my pin 4821",
+    "my pin, at last: 4821",
+  ])("only a real map pin is exempt: %j", async (text) => {
+    const { check, calls } = checker({ "4821": "pin" });
+    const out = await maskSecrets(text, plain, check);
+    expect(calls[0]).toContain("4821");
+    expect(out.text).not.toContain("4821");
+  });
+
+  it("a word that starts like a street word is not one", async () => {
+    const { check, calls } = checker({ "4821": "pin" });
+    await maskSecrets(`pin 4821${" ".repeat(6)}mainly`, plain, check);
+    expect(calls).toEqual([["4821"]]);
+  });
+
+  it.each([
+    ["4821 or 9173", "[REDACTED] or [REDACTED]"],
+    [
+      "use 4821 and 482913 and 9173 and 7777",
+      "use [REDACTED] and [REDACTED] and [REDACTED] and [REDACTED]",
+    ],
+    ["4821 main", "[REDACTED] main"],
+    ["4821s", "[REDACTED]s"],
+  ])("while a PIN is being chosen every number is hidden: %j", async (text, masked) => {
+    const { check, calls } = checker({});
+    const out = await maskSecrets(text, choosing, check);
+    expect(out.text).toBe(masked);
+    expect(calls).toEqual([]);
+    expect(out.template).toBe("secret.reminder");
+  });
+
+  it("card words said earlier in the call count, and possessives are read", async () => {
+    const { check } = checker({});
+    const run =
+      "four eight two one four one one one one one one one one one one one one one one one";
+    expect((await maskTranscript(run, plain, check)).redactions).not.toContain("card");
+    const earlier = await maskTranscript(run, { ...plain, cardWordsInCall: true }, check);
+    expect(earlier.redactions).toContain("card");
+    expect((await maskTranscript(`my card's number is ${run}`, plain, check)).redactions).toContain(
+      "card",
+    );
+  });
+
+  it("a re-check hook that never answers does not hold masking up", async () => {
+    const started = Date.now();
+    const out = await maskSecrets("pin 4821", plain, failing, {
+      recheck: () => new Promise<void>(() => undefined),
+    });
+    expect(Date.now() - started).toBeLessThan(3_000);
+    expect(out).toMatchObject({ checkFailed: true, recheckQueued: false });
+  });
+});
+
+describe("prices while a PIN is being chosen (D-050)", () => {
+  it.each(["yes, 12.50 is fine", "12.50", "12:30"])(
+    "a price or a time with a point stays: %j",
+    async (text) => {
+      const { check } = checker({});
+      expect((await maskSecrets(text, choosing, check)).text).toBe(text);
+    },
+  );
+});
+
+describe("D-050 re-review cases (2026-11-30)", () => {
+  it.each([
+    ["my pin is 4821, drop it at 1250 Main", "my pin is [REDACTED], drop it at 1250 Main"],
+    ["pin 4821 1250 Main St", "pin [REDACTED] 1250 Main St"],
+  ])("a delivery address after a PIN stays: %j", async (text, masked) => {
+    const { check } = checker({ "4821": "pin" });
+    expect((await maskSecrets(text, plain, check)).text).toBe(masked);
+  });
+
+  it.each(["pin 416 555 0121 main", "code 416 555 1212 main", "code 204 555 0142 main st"])(
+    "a phone number before a street word is still a phone number: %j",
+    async (text) => {
+      const { check, calls } = checker({});
+      const out = await maskSecrets(text, plain, check);
+      expect(calls).toEqual([]);
+      expect(out.text).toBe(text);
+    },
+  );
+});
+
+describe("D-050 final review cases (2026-11-30)", () => {
+  it.each([
+    "unit 12, pin 4821 main",
+    "2 bags please, my pin is 4821 st",
+    "call 416 555 0121, pin 4821 main",
+    "1 pin 4821 main",
+    "pin 0 4821 main",
+    "1250 Main St, my pin is 4821 main account",
+  ])("a PIN before a street word is hidden even after another number: %j", async (text) => {
+    const { check } = checker({ "4821": "pin" });
+    expect((await maskSecrets(text, plain, check)).text).not.toMatch(/(^|\D)4821(\D|$)/);
+  });
+
+  it.each([
+    ["1250 Main St, my pin is 4821 main account", "1250 Main St"],
+    ["1250 Main, pin 4821", "1250 Main"],
+  ])("an address before the secret word stays: %j", async (text, kept) => {
+    const { check } = checker({ "4821": "pin" });
+    expect((await maskSecrets(text, plain, check)).text).toContain(kept);
+  });
+
+  it("a toll-free number before a street word stays a phone number", async () => {
+    const { check, calls } = checker({});
+    const out = await maskSecrets("pin 800 555 1250 main st", plain, check);
+    expect(calls).toEqual([]);
+    expect(out.text).toBe("pin 800 555 1250 main st");
   });
 });

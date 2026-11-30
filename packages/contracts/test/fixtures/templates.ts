@@ -315,16 +315,25 @@ export const TEMPLATE_FIXTURES: {
     ],
   },
   "secret.exposed_warning": {
-    valid: [{ kind: "pin", resetUrl: LINK }, { kind: "pin" }, { kind: "card" }],
-    invalid: [{ kind: "otp" }, { kind: "pin", resetUrl: HTTP_LINK }],
+    valid: [
+      { kind: "pin", resetUrl: LINK },
+      { kind: "pin" },
+      { kind: "card" },
+      { kind: "card", onCall: true },
+    ],
+    invalid: [
+      { kind: "otp" },
+      { kind: "pin", resetUrl: HTTP_LINK },
+      { kind: "card", onCall: "yes" },
+    ],
   },
   "secret.otp_in_chat": {
     valid: [{}],
     invalid: [{ code: "482193" }, null],
   },
   "secret.reminder": {
-    valid: [{}],
-    invalid: [{ pin: "4821" }, "text"],
+    valid: [{}, { setupUrl: LINK }],
+    invalid: [{ pin: "4821" }, "text", { setupUrl: HTTP_LINK }],
   },
   "secret.number_hidden": {
     valid: [{}],

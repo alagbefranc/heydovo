@@ -941,7 +941,7 @@
   },
   "template:secret.exposed_warning": {
     "status": "draft",
-    "fingerprint": "535f84e48da141bd"
+    "fingerprint": "626ffdfb5413fd35"
   },
   "template:secret.number_hidden": {
     "status": "draft",
@@ -953,7 +953,7 @@
   },
   "template:secret.reminder": {
     "status": "draft",
-    "fingerprint": "294283c210a9749a"
+    "fingerprint": "c92b106eb7a30ea2"
   },
   "template:security.frozen": {
     "status": "draft",

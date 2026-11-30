@@ -809,16 +809,25 @@ export const customerTemplates = defineTemplates({
       kind: z.enum(["pin", "card"]),
       /** The `pin_reset` link, when the sender has one ready. */
       resetUrl: HttpsUrl.optional(),
+      /**
+       * A card heard on a call (D-050): a milder warning, since a number said on a call may not
+       * have been a card. Never a PIN reset.
+       */
+      onCall: z.boolean().optional(),
     }),
     text: {
       en: (v) =>
         v.kind === "pin"
           ? `For your safety, I hid a number that matched your PIN. Wallet payments are paused until you set a new PIN. ${v.resetUrl === undefined ? "Ask me for a link to set a new one." : `Set one on this secure page: ${v.resetUrl}`} Your PIN only goes on our secure page, never in chat.`
-          : "For your safety, I hid a card number from your message. Never share card details in chat: card payments only happen on the secure payment page. If you think your card is at risk, call your bank.",
+          : v.onCall === true
+            ? "If that was a card number, please don't share it on calls. I've hidden it."
+            : "For your safety, I hid a card number from your message. Never share card details in chat: card payments only happen on the secure payment page. If you think your card is at risk, call your bank.",
       fr: (v) =>
         v.kind === "pin"
           ? `Pour votre sécurité, j'ai masqué un nombre qui correspond à votre NIP. Les paiements par portefeuille sont suspendus jusqu'à ce que vous choisissiez un nouveau NIP. ${v.resetUrl === undefined ? "Demandez-moi un lien pour en choisir un nouveau." : `Choisissez-le sur cette page sécurisée : ${v.resetUrl}`} Votre NIP s'entre seulement sur notre page sécurisée, jamais dans la conversation.`
-          : "Pour votre sécurité, j'ai masqué un numéro de carte dans votre message. Ne partagez jamais vos données de carte dans la conversation : les paiements par carte se font seulement sur la page de paiement sécurisée. Si vous pensez que votre carte est à risque, appelez votre banque.",
+          : v.onCall === true
+            ? "Si c'était un numéro de carte, ne le donnez pas pendant un appel, s'il vous plaît. Je l'ai masqué."
+            : "Pour votre sécurité, j'ai masqué un numéro de carte dans votre message. Ne partagez jamais vos données de carte dans la conversation : les paiements par carte se font seulement sur la page de paiement sécurisée. Si vous pensez que votre carte est à risque, appelez votre banque.",
     },
   }),
 
@@ -835,12 +844,22 @@ export const customerTemplates = defineTemplates({
 
   "secret.reminder": template({
     audience: "customer",
-    vars: z.strictObject({}),
+    vars: z.strictObject({
+      /**
+       * The open `setup` or `pin_reset` link, while a PIN is being chosen (D-050): the digits were
+       * hidden without any check, and the reply points back to the secure page.
+       */
+      setupUrl: HttpsUrl.optional(),
+    }),
     text: {
-      en: () =>
-        "I hid part of your message to keep it safe. Please never share PINs, passwords or codes in chat. A PIN is only entered on our secure page.",
-      fr: () =>
-        "J'ai masqué une partie de votre message par sécurité. Ne partagez jamais de NIP, de mot de passe ou de code dans la conversation. Un NIP s'entre seulement sur notre page sécurisée.",
+      en: (v) =>
+        v.setupUrl === undefined
+          ? "I hid part of your message to keep it safe. Please never share PINs, passwords or codes in chat. A PIN is only entered on our secure page."
+          : `I've hidden that for your safety. PINs are only set on the secure page: ${v.setupUrl}`,
+      fr: (v) =>
+        v.setupUrl === undefined
+          ? "J'ai masqué une partie de votre message par sécurité. Ne partagez jamais de NIP, de mot de passe ou de code dans la conversation. Un NIP s'entre seulement sur notre page sécurisée."
+          : `Je l'ai masqué pour votre sécurité. Un NIP se choisit seulement sur la page sécurisée : ${v.setupUrl}`,
     },
   }),
 

@@ -54,8 +54,28 @@ export const SECRET_WORDS: readonly string[] = [
 export interface MaskContext {
   /** The sender has an open `pin_approve`, `setup` or `pin_reset` link (rule d). */
   openPinLink: boolean;
-  /** That link is `setup` or `pin_reset`: a PIN is being chosen (template choice). */
+  /**
+   * That link is `setup` or `pin_reset`: a PIN is being chosen. Nothing is checked and every
+   * candidate is hidden; the agent replies with the setup link (D-050).
+   */
   choosingPin: boolean;
+  /** The text is a shared location's label: "pin" there is a map pin (D-050). */
+  location?: boolean;
+  /**
+   * A call (`maskTranscript`) in which card words were said in an earlier turn (D-050): cards are
+   * then looked for as if this text had card words. The voice adapter keeps this per call.
+   */
+  cardWordsInCall?: boolean;
+}
+
+export interface MaskOptions {
+  /**
+   * The check call failed or timed out (D-050): called inside this call with the candidates that
+   * were not checked, so the caller can queue a re-check that only auth-security can read (the
+   * mechanism is [CONFIRM] in D-050). A reset happens only if that re-check matches. Its errors are
+   * swallowed: the digits never leave in a result or an error.
+   */
+  recheck?: (candidates: readonly string[]) => Promise<void>;
 }
 
 /**
@@ -74,12 +94,15 @@ export interface MaskResult {
   redactions: RedactionKind[];
   /** Secrets to report with `security.secret_exposed`. */
   exposed: SecretKind[];
+  /** The check call failed or timed out: what it covered is hidden, with no reset (D-050). */
+  checkFailed: boolean;
+  /** The candidates of a failed check were handed to `options.recheck`, which resolved. */
+  recheckQueued: boolean;
   /**
-   * The check failed on a candidate next to a secret word: treated as a PIN (fail safe, §15). The
-   * caller emits the event and asks auth-security to require a reset.
+   * The template the agent sends first, if anything was hidden. While a PIN is being chosen it is
+   * `secret.reminder` with the setup link (`setupUrl`); in a call, a card is `secret.exposed_warning`
+   * with `onCall` (D-050).
    */
-  failSafePin: boolean;
-  /** The template the agent sends first, if anything was hidden. */
   template: SecretTemplate | undefined;
 }
 
@@ -104,6 +127,11 @@ type UnitKind = "run" | "pieces" | "joined" | "reading";
 
 interface Unit extends Group {
   kind: UnitKind;
+  /**
+   * A house number (a street word follows, D-050): never checked. Next to a secret word it is
+   * still hidden (hide generously); otherwise it is left alone.
+   */
+  address: boolean;
 }
 
 interface Candidate {
@@ -211,14 +239,18 @@ function holdsCard(digits: string): boolean {
  * separators of almost any kind; a longer run that holds a card is hidden whole. Linear: each start
  * looks at most 19 digits ahead.
  */
-function findCards(text: string, runs: readonly DigitRun[]): { start: number; end: number }[] {
+function findCards(
+  text: string,
+  runs: readonly DigitRun[],
+  exact = false,
+): { start: number; end: number }[] {
   const cards: { start: number; end: number }[] = [];
   for (const group of groupRuns(text, runs, (gap) => CARD_GAP.test(gap))) {
     const parts = group.parts;
     let index = 0;
     while (index < parts.length) {
       const first = parts[index];
-      if (first !== undefined && first.digits.length > 19 && holdsCard(first.digits)) {
+      if (!exact && first !== undefined && first.digits.length > 19 && holdsCard(first.digits)) {
         cards.push({ start: first.start, end: first.end });
         index += 1;
         continue;
@@ -231,6 +263,11 @@ function findCards(text: string, runs: readonly DigitRun[]): { start: number; en
         digits += part;
         lengths.push(part.length);
         if (digits.length > 19) break;
+        // `exact` (a call without card words, D-050): digits said one at a time count only as a
+        // whole group, never as a window inside a longer run.
+        const singles = lengths.every((length) => length === 1);
+        const whole = index === 0 && next === parts.length - 1;
+        if (exact && singles && lengths.length > 1 && !whole) continue;
         if (digits.length >= 13 && cardShaped(lengths, digits) && luhn(digits)) best = next;
       }
       const last = parts[best];
@@ -306,21 +343,79 @@ const SPACED_UNITS = new Set([
 ]);
 
 /**
+ * Words after a house number (D-050): "1250 Main", "1250 Main St", "1250, rue Sainte-Catherine".
+ * Words that are also ordinary verbs or nouns ("place", "court", "way") are left out.
+ */
+const STREET_WORDS = new Set([
+  "st",
+  "street",
+  "ave",
+  "av",
+  "avenue",
+  "rd",
+  "road",
+  "blvd",
+  "boul",
+  "boulevard",
+  "dr",
+  "drive",
+  "main",
+  "rue",
+  "ch",
+  "chemin",
+  "cres",
+  "crescent",
+  "ln",
+  "lane",
+  "hwy",
+  "highway",
+  "pkwy",
+  "parkway",
+  "terrace",
+  "cir",
+]);
+
+/**
+ * Canadian and toll-free area codes: a 3-3-4 number starting with one is a phone number, never a
+ * code.
+ */
+const CANADIAN_AREA_CODES = new Set(
+  (
+    "204 226 236 249 250 257 263 289 306 343 354 365 367 368 382 403 416 418 428 431 437 438 " +
+    "450 460 468 474 506 514 519 548 579 581 584 587 600 604 613 639 647 672 683 705 709 742 " +
+    "753 778 780 782 807 819 825 867 873 879 902 905 800 833 844 855 866 877 888"
+  ).split(" "),
+);
+
+/** Is the number ending at `end` a house number: the next word is a street word? */
+function beforeStreet(text: string, end: number): boolean {
+  // A short look ahead; the word must end inside it, so "mainly" is never read as "main".
+  const next = /^,?[\s\p{Zs}]{1,8}(\p{L}{1,20})(?!\p{L})/u.exec(text.slice(end, end + 32))?.[1];
+  return next !== undefined && STREET_WORDS.has(normalize(next));
+}
+
+/**
  * A number standing on its own: not a ref like D4821 (exactly one letter right before it), not
  * money or a percentage ("$20", "25 %", "1 250 $"; "4821 $50" is a number and then money), not a
  * quantity, time or rank (500g, 500 g, 2pm, 1030 pm, 3rd). A word glued to it ("pin4821",
  * "yes4821", "4821ok") does not stop it. Constant time.
  */
-function standsAlone(text: string, start: number, end: number, spacedUnits: boolean): boolean {
+function standsAlone(
+  text: string,
+  start: number,
+  end: number,
+  units: "all" | "glued" | "none",
+): boolean {
   const lead = Array.from(text.slice(Math.max(0, start - 4), start));
   const previous = lead.at(-1);
   if (isLetter(previous) && !isLetter(lead.at(-2))) return false;
   if (previous !== undefined && /[$€£¥]/u.test(previous)) return false;
   const tail = text.slice(end, end + 10);
   if (/^[\s\p{Zs}]?[$€£%](?!\p{Nd})/u.test(tail)) return false;
+  if (units === "none") return true;
   const glued = /^\p{L}+/u.exec(tail)?.[0];
   if (glued !== undefined && glued.length < 6 && UNITS.has(normalize(glued))) return false;
-  if (!spacedUnits) return true;
+  if (units === "glued") return true;
   const spaced = /^[\s\p{Zs}](\p{L}+)(?![\p{L}'\u2019])/u.exec(tail)?.[1];
   return !(spaced !== undefined && SPACED_UNITS.has(normalize(spaced)));
 }
@@ -344,14 +439,30 @@ const OBJECT_PINS = new Set([
  * written right after its word with only a space or a hyphen ("push-pin", "safety pin"; not "my
  * hat. pin 4821" or "Bobby, pin 4821"). Linear: fixed words and one pass over the words.
  */
-function wordView(text: string): string {
+function wordView(text: string, location: boolean): string {
   const raw = text.split(/([\s\u2010\u2011-]+)/u);
+  const lower = (index: number): string => raw[index]?.toLowerCase() ?? "";
   const words = raw.map((piece, index) => {
-    const word = piece.toLowerCase();
-    const before = raw[index - 2]?.toLowerCase() ?? "";
+    // The pin itself may end a sentence ("drop a pin."); what follows it then never counts.
+    const word = lower(index).replace(/[.,!?;:]+$/u, "");
+    if (word !== "pin" && word !== "pins") return piece;
+    const closed = word !== lower(index);
     const gap = raw[index - 1] ?? "";
-    const object = (word === "pin" || word === "pins") && OBJECT_PINS.has(before);
-    return object && /^(?: |-|\u2010|\u2011)$/u.test(gap) ? "objectpin" : piece;
+    const object = OBJECT_PINS.has(lower(index - 2)) && /^(?: |-|\u2010|\u2011)$/u.test(gap);
+    // A map pin (D-050): "drop a pin", "dropped the pin", "location pin", "map pin", "pin
+    // location", "pin at 1250 Main". Only words right next to it count ("my pin, at last" and "my
+    // pin at the bank" are PINs).
+    const dropped =
+      DROP_WORDS.has(lower(index - 2)) ||
+      ((lower(index - 2) === "a" || lower(index - 2) === "the") &&
+        DROP_WORDS.has(lower(index - 4)));
+    const mapBefore = lower(index - 2) === "location" || lower(index - 2) === "map";
+    const mapAfter =
+      !closed &&
+      (/^locations?$/u.test(lower(index + 2)) ||
+        (lower(index + 2) === "at" && /^[0-9]/u.test(lower(index + 4))));
+    if (object) return "objectpin";
+    return location || dropped || mapBefore || mapAfter ? "mappin" : piece;
   });
   return ` ${normalize(
     words
@@ -361,6 +472,8 @@ function wordView(text: string): string {
       .replace(/(\p{N})(\p{L})/gu, "$1 $2"),
   )} `;
 }
+
+const DROP_WORDS = new Set(["drop", "drops", "dropped", "dropping"]);
 
 /** The start of a phone number right before a 4-digit run: "416 555 ", "(416) 555-", "416.555.". */
 const PHONE_HEAD =
@@ -467,7 +580,17 @@ function pieceStretches(text: string, group: Group): { parts: DigitRun[]; kind: 
     }
     if (stretch.length < 2 || digitCount(stretch) > 12) continue;
     const trimmed = [...stretch];
-    if (parts[index]?.digits.length === 4) {
+    // A phone number's first groups are trimmed, but not before a house number ("the code is
+    // 482 913 1250 Main": 482913 is the code, D-050), unless they can only be a phone number: a
+    // Canadian area code first, or a last group starting with 0 ("416 555 0121 Main").
+    const next = parts[index];
+    const areaCode = trimmed.at(-2)?.digits;
+    const house =
+      next !== undefined &&
+      beforeStreet(text, next.end) &&
+      !next.digits.startsWith("0") &&
+      !(areaCode !== undefined && CANADIAN_AREA_CODES.has(areaCode));
+    if (next?.digits.length === 4 && !house) {
       for (let drop = 0; drop < 2 && trimmed.at(-1)?.digits.length === 3; drop++) trimmed.pop();
     }
     if (trimmed.length < 2) continue;
@@ -534,7 +657,7 @@ function findCandidates(
   runs: readonly DigitRun[],
   context: MaskContext,
 ): { candidates: Candidate[]; units: Unit[] } {
-  const view = wordView(text);
+  const view = wordView(text, context.location === true);
   const secretWord = SECRET_WORDS.some((phrase) => view.includes(` ${phrase} `));
   const bareCode = view.includes(" code ") || view.includes(" codes ");
   const inDate = runsInDates(text, runs, secretWord || bareCode);
@@ -542,21 +665,28 @@ function findCandidates(
   // Every number that stands on its own is a unit, so a PIN can never hide by sitting next to
   // another number; so are numbers in pieces and whole groups of pieces.
   const units: Unit[] = [];
+  // While a PIN is being chosen every number is hidden, units or not (D-050); next to a secret
+  // word or "code", a unit after a space does not exempt a number.
+  const unitRule = context.choosingPin ? "none" : secretWord || bareCode ? "glued" : "all";
   const add = (parts: DigitRun[], kind: UnitKind): void => {
     const first = parts[0];
     const last = parts.at(-1);
     if (first === undefined || last === undefined) return;
     if (parts.some((part) => inDate.has(part.start))) return;
-    if (!standsAlone(text, first.start, last.end, !secretWord && !bareCode)) return;
+    if (!standsAlone(text, first.start, last.end, unitRule)) return;
     const digits = parts.map((part) => part.digits).join("");
-    units.push({ digits, start: first.start, end: last.end, parts, kind });
+    const address = beforeStreet(text, last.end);
+    units.push({ digits, start: first.start, end: last.end, parts, kind, address });
   };
   const groups = groupRuns(text, runs, narrowJoin);
   for (const group of groups) {
     group.parts.forEach((part, index) => {
       if (!endsPhone(text, group.parts, index)) add([part], "run");
     });
-    if (group.parts.length > 1 && group.digits.length <= 8) add(group.parts, "joined");
+    // A whole group of pieces ("4829 13"), but never a price or a time ("12.50", "12:30").
+    if (group.parts.length > 1 && group.digits.length <= 8 && !isDecimal(text, group.parts)) {
+      add(group.parts, "joined");
+    }
   }
   for (const group of secretWord ? groupRuns(text, runs, wideJoin) : groups) {
     for (const stretch of pieceStretches(text, group)) add(stretch.parts, stretch.kind);
@@ -571,9 +701,16 @@ function findCandidates(
     short(lone.digits) &&
     !isDecimal(text, lone.parts) &&
     /^[\s\p{Zs}\p{Cf}\p{M}.!-]*$/u.test(text.slice(0, lone.start) + text.slice(lone.end));
-  if (loneOnly) {
+  if (context.choosingPin) {
+    // A PIN is being chosen: every number of 4-8 digits is hidden, without a check (D-050).
+    for (const unit of units) {
+      if (unit.digits.length >= 4 && unit.digits.length <= 8) {
+        candidates.push({ unit, rule: "secret_word" });
+      }
+    }
+  } else if (loneOnly) {
     const kind: UnitKind = lone.parts.length > 1 ? "joined" : "run";
-    const whole: Unit = { ...lone, kind };
+    const whole: Unit = { ...lone, kind, address: false };
     candidates.push({ unit: whole, rule: "only_digits" });
     // "0 4 8 2 1": the readings without a stray single digit too.
     for (const unit of units) {
@@ -582,21 +719,40 @@ function findCandidates(
       }
     }
   } else if (secretWord) {
-    // (b) any 4-8 digit unit.
+    // (b) any 4-8 digit unit. A house number is never checked; it is hidden only when a secret
+    // word comes right before it, with no other number between ("unit 12, pin 4821 main"), so a
+    // delivery address stays ("my pin is 4821, drop it at 1250 Main", "1250 Main, pin 4821").
+    // The end of the last number (4+ digits) that ends before each unit starts. Linear: units in
+    // start order, and the same units in end order.
+    const byEnd = units.filter((unit) => unit.digits.length >= 4).sort((a, b) => a.end - b.end);
+    let endIndex = 0;
+    let lastEnd = 0;
     for (const unit of units) {
-      if (unit.digits.length >= 4 && unit.digits.length <= 8) {
-        candidates.push({ unit, rule: "secret_word" });
+      while (endIndex < byEnd.length && (byEnd[endIndex]?.end ?? Infinity) <= unit.start) {
+        lastEnd = Math.max(lastEnd, byEnd[endIndex]?.end ?? 0);
+        endIndex += 1;
       }
+      const after = lastEnd;
+      if (unit.digits.length < 4 || unit.digits.length > 8) continue;
+      if (unit.address) {
+        // A whole group that ends in a house number ("4821 1250 Main") is a PIN and an address.
+        if (unit.kind === "joined") continue;
+        const before = wordView(text.slice(after, unit.end), context.location === true);
+        if (!SECRET_WORDS.some((phrase) => before.includes(` ${phrase} `))) continue;
+      }
+      candidates.push({ unit, rule: "secret_word" });
     }
   } else if (bareCode) {
     // (c) any 4-6 digit unit but a whole group.
     for (const unit of units) {
-      if (unit.kind !== "joined" && short(unit.digits))
+      if (unit.kind !== "joined" && !unit.address && short(unit.digits)) {
         candidates.push({ unit, rule: "bare_code" });
+      }
     }
   } else if (context.openPinLink) {
     // (d) the first 4-6 digit number, with the other readings of the same pieces.
-    const usable = (unit: Unit): boolean => unit.kind !== "joined" && short(unit.digits);
+    const usable = (unit: Unit): boolean =>
+      unit.kind !== "joined" && !unit.address && short(unit.digits);
     const first = units.find(usable);
     if (first !== undefined) {
       for (const unit of units) {
@@ -616,7 +772,8 @@ interface Found {
   spans: Span[];
   redactions: Set<RedactionKind>;
   exposed: Set<SecretKind>;
-  failSafePin: boolean;
+  checkFailed: boolean;
+  recheckQueued: boolean;
 }
 
 /** Finds what to hide, with one check call. The spans are offsets into `text`. */
@@ -624,9 +781,11 @@ async function findSecrets(
   text: string,
   context: MaskContext,
   check: ExposureCheck,
+  options: MaskOptions,
+  lookForCards = true,
 ): Promise<Found> {
   const runs = digitRuns(text);
-  const cards = findCards(text, runs);
+  const cards = lookForCards ? findCards(text, runs) : [];
   // Runs and cards are both in text order: one pass, no nested search.
   const outsideCards: DigitRun[] = [];
   let cardIndex = 0;
@@ -640,9 +799,15 @@ async function findSecrets(
   // Up to 3 different numbers of 4-6 digits go to one check (a repeat shares its answer); 7-8
   // digits cannot be a PIN or OTP ("none"); a 4th different number is not sent ("unavailable").
   const sendable = [
-    ...new Set(candidates.map((c) => c.unit.digits).filter((digits) => digits.length <= 6)),
+    ...new Set(
+      candidates
+        .filter((c) => !c.unit.address)
+        .map((c) => c.unit.digits)
+        .filter((digits) => digits.length <= 6),
+    ),
   ];
-  const sent = sendable.slice(0, 3);
+  // While a PIN is being chosen nothing is checked: there is no PIN to match (D-050).
+  const sent = context.choosingPin ? [] : sendable.slice(0, 3);
   const answerOf = new Map<string, Answer>();
   if (sent.length > 0) {
     let results: readonly ExposureResult[] | undefined;
@@ -660,29 +825,48 @@ async function findSecrets(
   }
   const answerFor = (digits: string): Answer =>
     digits.length > 6 ? "none" : (answerOf.get(digits) ?? "unavailable");
+  const failed = sent.filter((digits) => answerOf.get(digits) === "failed");
+  let recheckQueued = false;
+  if (failed.length > 0 && options.recheck !== undefined) {
+    try {
+      // Never longer than 1 s: masking runs before the webhook is acknowledged.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const late = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error("recheck timeout"));
+        }, 1_000);
+      });
+      try {
+        await Promise.race([options.recheck(failed), late]);
+      } finally {
+        clearTimeout(timer);
+      }
+      recheckQueued = true;
+    } catch {
+      // Never rethrown: the error could carry the digits.
+      recheckQueued = false;
+    }
+  }
 
   const spans: Span[] = cards.map((card) => ({ ...card, replacement: REDACTED_CARD }));
   const redactions = new Set<RedactionKind>(cards.length > 0 ? ["card"] : []);
   const exposed = new Set<SecretKind>(cards.length > 0 ? ["card"] : []);
-  let failSafePin = false;
   for (const candidate of candidates) {
     const answer = answerFor(candidate.unit.digits);
     const secret = candidate.rule === "secret_word";
     let kind: RedactionKind | undefined;
-    if (answer === "pin" || answer === "otp") {
+    if (context.choosingPin) {
+      // A PIN is being chosen: anything typed now could become it, so every candidate is hidden.
+      kind = "other_secret";
+    } else if (answer === "pin" || answer === "otp") {
       kind = answer;
       exposed.add(answer);
     } else if (answer === "none") {
       kind = secret ? "other_secret" : undefined;
-    } else if (answer === "unavailable") {
-      kind = secret ? "other_secret" : "unchecked_number";
-    } else if (secret) {
-      // The check failed on a candidate next to a secret word: fail safe, treat it as a PIN.
-      kind = "pin";
-      exposed.add("pin");
-      failSafePin = true;
     } else {
-      kind = "unchecked_number";
+      // "unavailable" or a failed call: hidden with a warning, never a reset without a match
+      // (D-050). A failed call's candidates go to the re-check.
+      kind = secret ? "other_secret" : "unchecked_number";
     }
     if (kind !== undefined) {
       spans.push({ start: candidate.unit.start, end: candidate.unit.end, replacement: REDACTED });
@@ -702,7 +886,7 @@ async function findSecrets(
       }
     }
   }
-  return { spans, redactions, exposed, failSafePin };
+  return { spans, redactions, exposed, checkFailed: failed.length > 0, recheckQueued };
 }
 
 function finish(text: string, found: Found, context: MaskContext): MaskResult {
@@ -710,7 +894,8 @@ function finish(text: string, found: Found, context: MaskContext): MaskResult {
     text: applySpans(text, found.spans),
     redactions: [...found.redactions],
     exposed: [...found.exposed],
-    failSafePin: found.failSafePin,
+    checkFailed: found.checkFailed,
+    recheckQueued: found.recheckQueued,
     template: templateFor(found.redactions, context),
   };
 }
@@ -719,9 +904,36 @@ export async function maskSecrets(
   text: string,
   context: MaskContext,
   check: ExposureCheck,
+  options: MaskOptions = {},
 ): Promise<MaskResult> {
-  return finish(text, await findSecrets(text, context, check), context);
+  return finish(text, await findSecrets(text, context, check, options), context);
 }
+
+/**
+ * Words that say a card is being given (D-050). With one of them in a call, a card is also looked
+ * for inside longer runs of spoken digits; without, only a whole number counts.
+ */
+const CARD_WORDS = new Set([
+  "card",
+  "cards",
+  "visa",
+  "mastercard",
+  "mastercards",
+  "amex",
+  "credit",
+  "debit",
+  "expiry",
+  "expiration",
+  "cvv",
+  "cvc",
+  "carte",
+  "cartes",
+]);
+
+const hasCardWords = (text: string): boolean =>
+  normalize(text.replace(/['\u2019]/gu, " "))
+    .split(" ")
+    .some((word) => CARD_WORDS.has(word) || /^(?:credit|debit|visa)cards?$/u.test(word));
 
 /**
  * A voice transcript (§23): spoken digits ("four eight two one", "4,821") are read as digits to
@@ -733,7 +945,12 @@ export async function maskTranscript(
   text: string,
   context: MaskContext,
   check: ExposureCheck,
+  options: MaskOptions = {},
 ): Promise<MaskResult> {
+  // With card words ("my card is…") a card is also looked for inside longer runs of spoken
+  // digits; without, only a whole number counts, so phone numbers said back to back are not
+  // read as a card (D-050).
+  const cardWords = context.cardWordsInCall === true || hasCardWords(text);
   // Cards first, read two ways: every spoken run written whole ("forty-one, eleven, …" is one
   // number), and written whole between pauses ("…, one two three" stays apart). A card said in
   // any groups or half typed and half spoken ("4111 1111 1111 one one one one") is found either
@@ -749,7 +966,7 @@ export async function maskTranscript(
         .join(""),
   ]) {
     const reading = convert(text, spoken, write);
-    for (const card of findCards(reading.text, digitRuns(reading.text))) {
+    for (const card of findCards(reading.text, digitRuns(reading.text), !cardWords)) {
       found.push({
         start: reading.back(card.start, "start"),
         end: reading.back(card.end, "end"),
@@ -758,7 +975,7 @@ export async function maskTranscript(
     }
   }
   for (const run of spoken) {
-    if (cardInRun(run)) {
+    if (cardWords && cardInRun(run)) {
       found.push({ start: run.start, end: run.end, replacement: REDACTED_CARD });
     }
   }
@@ -784,9 +1001,9 @@ export async function maskTranscript(
   const grouped = convert(blanked, spokenDigitReplacements(blanked), (spoken) =>
     spoken.groups.join(" "),
   );
-  // Cards are looked for again here, on digits said one by one: a card said in one breath with
-  // other digits ("4 1 1 1 … 1 4 8 2 1") is found at any start, and the PIN after it is checked.
-  const secrets = await findSecrets(grouped.text, context, check);
+  // With card words, cards are looked for again here, on digits said one by one: a card said in
+  // one breath with other digits ("4 1 1 1 … 1 4 8 2 1") is found at any start.
+  const secrets = await findSecrets(grouped.text, context, check, options, cardWords);
   const spans = secrets.spans.map((span) => ({
     ...span,
     start: grouped.back(span.start, "start"),

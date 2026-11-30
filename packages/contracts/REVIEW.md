@@ -423,9 +423,9 @@ French copy reviewed by a native speaker: **no**. Words to confirm: RAMASSAGE, P
 | `pin.locked` | customer | { resetUrl: HttpsUrl, expiresMinutes: int } | open_link | yes | – |
 | `pin.reset_hold` | customer | { capCents: PositiveCents, until: string } | – | – | – |
 | `cancel.confirm` | customer | { ref: OrderRef, refundCents: Cents, paidCents: PositiveCents, refundTo: "wallet" \| "card", code?: ActionCode } | confirm, keep | – | – |
-| `secret.exposed_warning` | customer | { kind: "pin" \| "card", resetUrl?: HttpsUrl } | – | – | – |
+| `secret.exposed_warning` | customer | { kind: "pin" \| "card", resetUrl?: HttpsUrl, onCall?: boolean } | – | – | – |
 | `secret.otp_in_chat` | customer | {} | – | – | – |
-| `secret.reminder` | customer | {} | – | – | – |
+| `secret.reminder` | customer | { setupUrl?: HttpsUrl } | – | – | – |
 | `secret.number_hidden` | customer | {} | – | – | – |
 | `emergency.safety_first` | customer | { hazard: "gas" \| "fire" \| "electrical" \| "carbon_monoxide" } | – | – | – |
 | `handoff.started` | customer | { wait?: string } | – | – | – |
