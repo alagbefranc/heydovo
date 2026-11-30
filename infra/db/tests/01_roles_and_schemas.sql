@@ -2,7 +2,7 @@
 -- "Global rules"; docs/BUILD_PLAN.md step 3: each runtime role can only see its own schema and
 -- cannot bypass RLS).
 \ir helpers.psql
-select plan(22);
+select plan(23);
 
 select results_eq(
   $$ select n.nspname::text collate "default", pg_get_userbyid(n.nspowner)::text collate "default"
@@ -141,6 +141,15 @@ select is(
    where pubname = 'supabase_realtime' and schemaname in (select schema_name from svc)
      and not (schemaname = 'notify' and tablename = 'vendor_inbox')),
   0, 'no service table is published to Supabase Realtime (only notify.vendor_inbox, at step 17)');
+
+-- D-059: nobody added an extension (supautils lets any role create the ones on its list). Runs
+-- with every staging database run; daily from the monitoring Worker once it exists. The expected
+-- set: Supabase's defaults, ours (0001) and pgTAP while testing.
+select is(
+  (select coalesce(string_agg(extname, ', ' order by extname), '') from pg_extension
+   where extname not in ('plpgsql', 'pg_stat_statements', 'pgcrypto', 'uuid-ossp', 'supabase_vault',
+                         'pg_graphql', 'postgis', 'vector', 'pg_trgm', 'pgtap')),
+  '', 'no extension beyond the expected list is installed');
 
 -- Known gap, waiting for the owner (docs/OPEN_ITEMS.md, "Database"): Supabase's supautils runs
 -- CREATE and DROP EXTENSION for its listed extensions as its superuser, for any role.

@@ -1,0 +1,778 @@
+// Tests for scripts/check-bindings.mjs: node --test scripts/check-bindings.test.mjs
+import assert from "node:assert/strict";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+import { execFileSync } from "node:child_process";
+
+import {
+  checkRepository,
+  checkWranglerOverrides,
+  parseJsonc,
+  parseQueue,
+} from "./check-bindings.mjs";
+
+const repo = join(dirname(fileURLToPath(import.meta.url)), "..");
+
+/** A throwaway repository with the real allow-list and service list, plus the given files. */
+function withRepo(files, run) {
+  const root = mkdtempSync(join(tmpdir(), "bindings-"));
+  try {
+    for (const path of [
+      "infra/bindings/allow-list.json",
+      "infra/terraform/modules/platform/services.json",
+    ]) {
+      mkdirSync(join(root, dirname(path)), { recursive: true });
+      cpSync(join(repo, path), join(root, path));
+    }
+    for (const [path, text] of Object.entries(files)) {
+      mkdirSync(join(root, dirname(path)), { recursive: true });
+      writeFileSync(join(root, path), text);
+    }
+    return run(checkRepository(root));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+/** No public *.workers.dev address: every Worker sets both. */
+const PRIVATE = { workers_dev: false, preview_urls: false };
+/** services/<owner>/wrangler.jsonc with a correct name and the given staging block. */
+const service = (owner, staging = {}) => ({
+  [`services/${owner}/wrangler.jsonc`]: JSON.stringify({
+    name: `heydovo-${owner}`,
+    ...PRIVATE,
+    env: { staging: { name: `heydovo-${owner}-staging`, ...PRIVATE, ...staging } },
+  }),
+});
+const bind = (service, entrypoint) => ({
+  services: [{ binding: "X", service, ...(entrypoint ? { entrypoint } : {}) }],
+});
+const produce = (queue) => ({ queues: { producers: [{ binding: "Q", queue }] } });
+const consume = (queue, dead) => ({
+  queues: { consumers: [{ queue, ...(dead ? { dead_letter_queue: dead } : {}) }] },
+});
+const ok = (problems) => assert.deepEqual(problems, []);
+const fails = (pattern) => (problems) => assert.match(problems.join("\n"), pattern);
+
+test("the repository itself passes", () => ok(checkRepository(repo)));
+
+test("parses comments and trailing commas without touching strings", () => {
+  const config = parseJsonc(`{
+    // a comment with "quotes" and a , before }
+    "a": "http://x//y", /* block */
+    "b": ["1", "2",],
+  }`);
+  assert.deepEqual(config, { a: "http://x//y", b: ["1", "2"] });
+});
+
+test("a line comment ends at a lone carriage return, as in Wrangler", () => {
+  assert.deepEqual(parseJsonc('{"a": 1, // note\r "b": 2\n}'), { a: 1, b: 2 });
+});
+
+test("a __proto__ key is refused", () => {
+  assert.throws(() => parseJsonc('{"__proto__": {"x": 1}}'), /__proto__/);
+});
+
+test("the wallet: only the listed Worker may bind each entrypoint", () => {
+  withRepo(
+    {
+      ...service(
+        "order-booking-service",
+        bind("heydovo-wallet-payments-service-staging", "OrderBookingApi"),
+      ),
+      ...service("admin-service", bind("heydovo-wallet-payments-service-staging", "AdminApi")),
+    },
+    ok,
+  );
+  withRepo(
+    service(
+      "agent-orchestrator",
+      bind("heydovo-wallet-payments-service-staging", "OrderBookingApi"),
+    ),
+    fails(/agent-orchestrator may not bind wallet-payments-service entrypoint OrderBookingApi/),
+  );
+  withRepo(
+    service("order-booking-service", bind("heydovo-wallet-payments-service-staging")),
+    fails(/names no entrypoint/),
+  );
+  withRepo(
+    service(
+      "order-booking-service",
+      bind("heydovo-wallet-payments-service-staging", "constructor"),
+    ),
+    fails(/may not bind wallet-payments-service entrypoint constructor/),
+  );
+});
+
+test("auth-security and messaging-gateway refuse every binding until their entrypoints are named", () => {
+  withRepo(
+    service("wallet-payments-service", bind("heydovo-auth-security-service-staging", "WalletApi")),
+    fails(/may not bind auth-security-service/),
+  );
+  withRepo(
+    service("auth-security-service", bind("heydovo-messaging-gateway-staging", "LookupApi")),
+    fails(/may not bind messaging-gateway/),
+  );
+});
+
+test("a binding must stay in its own environment", () => {
+  withRepo(
+    service(
+      "order-booking-service",
+      bind("heydovo-wallet-payments-service-prod", "OrderBookingApi"),
+    ),
+    fails(/outside staging/),
+  );
+  withRepo(
+    service("order-booking-service", produce("heydovo-prod-agent-orchestrator")),
+    fails(/outside staging/),
+  );
+});
+
+test("a binding to a heydovo Worker this check does not know fails", () => {
+  withRepo(
+    service("agent-orchestrator", bind("heydovo-wallet-payment-service-staging", "AgentReadApi")),
+    fails(/unknown Worker/),
+  );
+});
+
+test("script_name may only name the Worker itself; unsafe, previews and tail consumers are refused", () => {
+  withRepo(
+    service("admin-service", {
+      workflows: [
+        {
+          binding: "P",
+          name: "run-payouts",
+          class_name: "RunPayouts",
+          script_name: "heydovo-wallet-payments-service-staging",
+        },
+      ],
+    }),
+    fails(/names heydovo-wallet-payments-service-staging, not this Worker/),
+  );
+  withRepo(
+    service("user-service", {
+      durable_objects: {
+        bindings: [
+          { name: "D", class_name: "Conv", script_name: "heydovo-agent-orchestrator-staging" },
+        ],
+      },
+    }),
+    fails(/not this Worker/),
+  );
+  withRepo(
+    service("agent-orchestrator", {
+      durable_objects: {
+        bindings: [
+          { name: "D", class_name: "Conv", script_name: "heydovo-agent-orchestrator-staging" },
+        ],
+      },
+    }),
+    ok,
+  );
+  withRepo(
+    service("user-service", {
+      unsafe: {
+        bindings: [
+          { name: "W", type: "service", service: "heydovo-wallet-payments-service-staging" },
+        ],
+      },
+    }),
+    fails(/unsafe/),
+  );
+  withRepo(
+    service("vendor-service", {
+      previews: {
+        services: [
+          { binding: "X", service: "heydovo-wallet-payments-service-prod", entrypoint: "AdminApi" },
+        ],
+      },
+    }),
+    fails(/`previews` is not on this check's list/),
+  );
+  withRepo(
+    service("vendor-service", {
+      tail_consumers: [{ service: "heydovo-wallet-payments-service-staging" }],
+    }),
+    fails(/`tail_consumers` is not on this check's list/),
+  );
+  withRepo(
+    service("vendor-service", { legacy_env: false }),
+    fails(/`legacy_env` is not on this check's list/),
+  );
+});
+
+test("Wrangler may not be pointed at another config or name", () => {
+  withRepo(
+    { "services/user-service/wrangler.config.ts": "export default {}" },
+    fails(/not named wrangler.jsonc/),
+  );
+  withRepo(
+    {
+      ...service("user-service"),
+      "services/user-service/.wrangler/deploy/config.json": '{"configPath":"../../x.json"}',
+    },
+    fails(/not named wrangler.jsonc/),
+  );
+  withRepo(
+    {
+      ...service("user-service"),
+      "services/user-service/package.json": JSON.stringify({
+        scripts: { deploy: "wrangler deploy -c other.jsonc" },
+      }),
+    },
+    fails(/wrangler with another config/),
+  );
+  withRepo(
+    {
+      ...service("user-service"),
+      ".github/workflows/x.yml":
+        "run: pnpm exec wrangler deploy --name heydovo-wallet-payments-service-staging\n",
+    },
+    fails(/wrangler with another config/),
+  );
+  withRepo(
+    {
+      ...service("user-service"),
+      "services/user-service/package.json": JSON.stringify({
+        scripts: { deploy: "wrangler deploy --env staging" },
+      }),
+    },
+    ok,
+  );
+  withRepo(
+    {
+      "infra/workers/order-booking-service-staging/wrangler.jsonc": JSON.stringify({
+        name: "heydovo-order-booking-service-staging",
+      }),
+    },
+    fails(/outside the Worker folders/),
+  );
+});
+
+test("config files that could hide a binding are refused", () => {
+  const json = { "services/vendor-service/wrangler.json": "{}" };
+  withRepo(
+    { ...service("vendor-service"), ...json },
+    fails(/outside the Worker folders, or not named wrangler.jsonc/),
+  );
+  withRepo(
+    { "services/vendor-service/wrangler.toml": 'name = "x"' },
+    fails(/not named wrangler.jsonc/),
+  );
+  withRepo(
+    { "services/vendor-service/wrangler.prod.jsonc": "{}" },
+    fails(/not named wrangler.jsonc/),
+  );
+  withRepo(
+    { "services/vendor-service/worker/wrangler.jsonc": "{}" },
+    fails(/outside the Worker folders/),
+  );
+  withRepo({ "packages/x/wrangler.jsonc": "{}" }, fails(/outside the Worker folders/));
+});
+
+test("a Worker is who its folder and name say, and only once", () => {
+  withRepo(
+    {
+      "apps/order-booking-service/wrangler.jsonc": JSON.stringify({
+        name: "heydovo-order-booking-service",
+      }),
+    },
+    fails(/outside the Worker folders/),
+  );
+  withRepo(
+    {
+      "infra/workers/order-booking-service/wrangler.jsonc": JSON.stringify({
+        name: "heydovo-order-booking-service",
+      }),
+    },
+    fails(/outside the Worker folders/),
+  );
+  withRepo(
+    { "services/order-booking-service/wrangler.jsonc": JSON.stringify({ name: "heydovo-evil" }) },
+    fails(/name must be heydovo-order-booking-service/),
+  );
+  withRepo(
+    {
+      "services/order-booking-service/wrangler.jsonc": JSON.stringify({
+        name: "heydovo-order-booking-service",
+        env: { staging: { name: "heydovo-x-staging" } },
+      }),
+    },
+    fails(/name must be heydovo-order-booking-service-staging/),
+  );
+});
+
+test("private lanes take only their one sender", () => {
+  withRepo(
+    {
+      ...service(
+        "wallet-payments-service",
+        produce("heydovo-staging-order-booking-service-from-wallet"),
+      ),
+      ...service(
+        "auth-security-service",
+        produce("heydovo-staging-order-booking-service-from-auth-security"),
+      ),
+      ...service("delivery-service", produce("heydovo-staging-order-booking-service")),
+    },
+    ok,
+  );
+  withRepo(
+    service("delivery-service", produce("heydovo-staging-order-booking-service-from-wallet")),
+    fails(/delivery-service may not send to private lane/),
+  );
+});
+
+test("no Worker sends to a dead-letter queue", () => {
+  withRepo(
+    service("delivery-service", produce("heydovo-staging-order-booking-service-dlq")),
+    fails(/dead-letter queue/),
+  );
+});
+
+test("a queue that is not ours, or unknown, fails, dead-letter links included", () => {
+  withRepo(service("user-service", produce("relay")), fails(/not a Hey Dovo queue/));
+  withRepo(
+    service(
+      "order-booking-service",
+      consume(
+        "heydovo-staging-order-booking-service",
+        "heydovo-staging-order-booking-service-from-wallet",
+      ),
+    ),
+    fails(/must dead-letter into its own dead-letter queue/),
+  );
+  withRepo(
+    service("user-service", produce("heydovo-staging-wallet-payment-service")),
+    fails(/unknown queue/),
+  );
+});
+
+test("the re-check queue: only messaging-gateway and mcp-connector send, only auth-security consumes", () => {
+  withRepo(
+    {
+      ...service("messaging-gateway", produce("heydovo-staging-secret-recheck")),
+      ...service("mcp-connector-service", produce("heydovo-staging-secret-recheck")),
+      ...service(
+        "auth-security-service",
+        consume("heydovo-staging-secret-recheck", "heydovo-staging-secret-recheck-dlq"),
+      ),
+    },
+    ok,
+  );
+  withRepo(
+    service("agent-orchestrator", produce("heydovo-staging-secret-recheck")),
+    fails(/may not send to/),
+  );
+  withRepo(
+    service(
+      "user-service",
+      consume("heydovo-staging-secret-recheck", "heydovo-staging-secret-recheck-dlq"),
+    ),
+    fails(/may not consume/),
+  );
+});
+
+test("a Worker consumes only its own queues and always dead-letters into its own", () => {
+  withRepo(
+    service(
+      "order-booking-service",
+      consume(
+        "heydovo-staging-order-booking-service-from-wallet",
+        "heydovo-staging-order-booking-service-dlq",
+      ),
+    ),
+    ok,
+  );
+  withRepo(
+    service(
+      "analytics-service",
+      consume(
+        "heydovo-staging-order-booking-service-from-wallet",
+        "heydovo-staging-analytics-service-dlq",
+      ),
+    ),
+    fails(/analytics-service may not consume/),
+  );
+  withRepo(
+    service(
+      "order-booking-service",
+      consume("heydovo-staging-order-booking-service", "heydovo-staging-agent-orchestrator-dlq"),
+    ),
+    fails(/must dead-letter into its own/),
+  );
+  withRepo(
+    service("order-booking-service", consume("heydovo-staging-order-booking-service")),
+    fails(/has no dead-letter queue/),
+  );
+  withRepo(
+    service(
+      "order-booking-service",
+      consume(
+        "heydovo-staging-order-booking-service-dlq",
+        "heydovo-staging-order-booking-service-dlq",
+      ),
+    ),
+    fails(/is a dead-letter queue and may not have one/),
+  );
+});
+
+test("sections of an unexpected shape fail instead of being skipped", () => {
+  withRepo(
+    service("user-service", { queues: [{ queue: "heydovo-staging-user-service" }] }),
+    fails(/`queues` is not an object/),
+  );
+  withRepo(
+    service("user-service", { services: { binding: "W" } }),
+    fails(/`services` is not a list/),
+  );
+  withRepo(
+    {
+      "services/user-service/wrangler.jsonc": JSON.stringify({
+        name: "heydovo-user-service",
+        env: { staging: { env: { x: {} } } },
+      }),
+    },
+    fails(/has an `env` of its own/),
+  );
+  withRepo(
+    {
+      "services/user-service/wrangler.jsonc": JSON.stringify({
+        name: "heydovo-user-service",
+        env: { dev: {} },
+      }),
+    },
+    fails(/unknown environment dev/),
+  );
+});
+
+test("queue names are read as the Terraform module builds them", () => {
+  const services = new Set(["order-booking-service", "reviews-disputes-service"]);
+  assert.deepEqual(
+    parseQueue("heydovo-staging-reviews-disputes-service-from-auth-security", services),
+    {
+      kind: "lane",
+      receiver: "reviews-disputes-service",
+      lane: "from-auth-security",
+      env: "staging",
+      deadLetter: false,
+    },
+  );
+  assert.deepEqual(parseQueue("heydovo-prod-secret-recheck-dlq", services), {
+    kind: "secret-recheck",
+    env: "prod",
+    deadLetter: true,
+  });
+  assert.deepEqual(parseQueue("someone-elses-queue", services), { kind: "foreign" });
+});
+
+test("a binding to a Worker outside Hey Dovo fails", () => {
+  withRepo(service("user-service", bind("someone-elses-proxy")), fails(/not a Hey Dovo Worker/));
+});
+
+test("KV, R2, Hyperdrive and Secrets Store: real resources only for their owners", () => {
+  const kv = (id) => ({ kv_namespaces: [{ binding: "K", id }] });
+  const r2 = (bucket_name) => ({ r2_buckets: [{ binding: "B", bucket_name }] });
+  withRepo(service("user-service", kv("c1aeeac2786b4819bac95a4e12a48a96")), ok);
+  withRepo(service("mcp-connector-service", kv("0ab6193c2d65429aacaa4f33156900ab")), ok);
+  withRepo(
+    service("agent-orchestrator", kv("0ab6193c2d65429aacaa4f33156900ab")),
+    fails(/agent-orchestrator may not bind kv_namespaces/),
+  );
+  withRepo(service("vendor-service", r2("heydovo-staging-docs")), ok);
+  withRepo(
+    service("catalogue-quotes-service", r2("heydovo-staging-docs")),
+    fails(/may not bind r2_buckets heydovo-staging-docs/),
+  );
+  withRepo(
+    service("wallet-payments-service", {
+      hyperdrive: [{ binding: "H", id: "0123456789abcdef0123456789abcdef" }],
+    }),
+    fails(/hyperdrive 0123456789abcdef0123456789abcdef is not on the allow-list/),
+  );
+  withRepo(
+    {
+      "services/user-service/wrangler.jsonc": JSON.stringify({
+        name: "heydovo-user-service",
+        ...PRIVATE,
+        kv_namespaces: [{ binding: "K", id: "local-made-up-id" }],
+        r2_buckets: [{ binding: "B", bucket_name: "local-docs" }],
+      }),
+    },
+    ok,
+  );
+});
+
+test("the top level is local only: no real-looking resource there", () => {
+  const top = (extra) => ({
+    "services/notification-service/wrangler.jsonc": JSON.stringify({
+      name: "heydovo-notification-service",
+      ...PRIVATE,
+      ...extra,
+    }),
+  });
+  withRepo(
+    top({ hyperdrive: [{ binding: "H", id: "0123456789abcdef0123456789abcdef" }] }),
+    fails(/hyperdrive 0123456789abcdef0123456789abcdef looks real; the top level is local only/),
+  );
+  withRepo(
+    top({ kv_namespaces: [{ binding: "K", id: "c1aeeac2786b4819bac95a4e12a48a96" }] }),
+    fails(/looks real/),
+  );
+  withRepo(
+    top({ r2_buckets: [{ binding: "B", bucket_name: "heydovo-staging-evidence" }] }),
+    fails(/r2_buckets heydovo-staging-evidence looks real/),
+  );
+  withRepo(
+    top({
+      secrets_store_secrets: [
+        { binding: "S", store_id: "0123456789abcdef0123456789abcdef", secret_name: "x" },
+      ],
+    }),
+    fails(/looks real/),
+  );
+});
+
+test("no public address: workers_dev and preview_urls off, routes only as listed", () => {
+  withRepo(
+    {
+      "services/wallet-payments-service/wrangler.jsonc": JSON.stringify({
+        name: "heydovo-wallet-payments-service",
+        ...PRIVATE,
+        env: { staging: { workers_dev: true, preview_urls: false } },
+      }),
+    },
+    fails(/env.staging\): `workers_dev` must be false/),
+  );
+  withRepo(
+    {
+      "services/wallet-payments-service/wrangler.jsonc": JSON.stringify({
+        name: "heydovo-wallet-payments-service",
+      }),
+    },
+    fails(/`preview_urls` must be false/),
+  );
+  withRepo(
+    service("wallet-payments-service", { routes: ["heydovo.com/l/*"] }),
+    fails(/route heydovo.com\/l\/\* is not on the allow-list for wallet-payments-service/),
+  );
+  withRepo(
+    service("user-service", {
+      routes: [{ pattern: "template-staging.heydovo.com", custom_domain: true }],
+    }),
+    fails(/route template-staging.heydovo.com is not on the allow-list for user-service/),
+  );
+  withRepo(
+    {
+      "templates/worker/wrangler.jsonc": JSON.stringify({
+        name: "heydovo-worker-template",
+        ...PRIVATE,
+        routes: ["template-staging.heydovo.com"],
+      }),
+    },
+    fails(
+      /route template-staging.heydovo.com is not on the allow-list for worker-template in local/,
+    ),
+  );
+  withRepo(
+    {
+      "templates/worker/wrangler.jsonc": JSON.stringify({
+        name: "heydovo-worker-template",
+        ...PRIVATE,
+        env: {
+          staging: {
+            ...PRIVATE,
+            routes: [{ pattern: "template-staging.heydovo.com", custom_domain: true }],
+          },
+        },
+      }),
+    },
+    ok,
+  );
+});
+
+test("a service binding carries no props or other keys", () => {
+  withRepo(
+    service("order-booking-service", {
+      services: [
+        {
+          binding: "W",
+          service: "heydovo-wallet-payments-service-staging",
+          entrypoint: "OrderBookingApi",
+          props: { caller: "admin-service" },
+        },
+      ],
+    }),
+    fails(/`props` is not allowed on a service binding/),
+  );
+});
+
+test("the three guarded services stay guarded whatever the list says", () => {
+  const root = mkdtempSync(join(tmpdir(), "bindings-"));
+  try {
+    for (const path of [
+      "infra/bindings/allow-list.json",
+      "infra/terraform/modules/platform/services.json",
+    ]) {
+      mkdirSync(join(root, dirname(path)), { recursive: true });
+      cpSync(join(repo, path), join(root, path));
+    }
+    const listFile = join(root, "infra/bindings/allow-list.json");
+    const allow = JSON.parse(readFileSync(listFile, "utf8"));
+    delete allow.guarded["auth-security-service"];
+    writeFileSync(listFile, JSON.stringify(allow));
+    const owner = "services/wallet-payments-service";
+    mkdirSync(join(root, owner), { recursive: true });
+    writeFileSync(
+      join(root, owner, "wrangler.jsonc"),
+      JSON.stringify({
+        name: "heydovo-wallet-payments-service",
+        env: {
+          staging: {
+            services: [
+              { binding: "A", service: "heydovo-auth-security-service-staging", entrypoint: "X" },
+            ],
+          },
+        },
+      }),
+    );
+    const problems = checkRepository(root).join("\n");
+    assert.match(problems, /auth-security-service must stay guarded/);
+    assert.match(problems, /may not bind auth-security-service/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("Wrangler overrides are found in any script, across continued lines", () => {
+  withRepo(
+    {
+      ...service("user-service"),
+      "scripts/deploy.sh": "pnpm exec wrangler deploy -c cfg/prod.jsonc\n",
+    },
+    fails(/scripts\/deploy.sh:1/),
+  );
+  withRepo(
+    {
+      ...service("user-service"),
+      ".github/workflows/x.yml":
+        "run: wrangler deploy \\\n  --name heydovo-wallet-payments-service-staging\n",
+    },
+    fails(/wrangler with another config/),
+  );
+  withRepo(
+    {
+      ...service("user-service"),
+      "scripts/q.sh":
+        "wrangler queues consumer add heydovo-staging-order-booking-service-from-wallet x\n",
+    },
+    fails(/queue consumer change/),
+  );
+  const ACTION = /wrangler-action/;
+  const CONFIG = /wrangler with another config, name, route or domain/;
+  const CODE = /Wrangler started from code/;
+  const TOP = /deploy without --env/;
+  const VARIABLE = /arguments in a variable/;
+  const caught = [
+    // wrangler-action: the flags sit on a line without the word wrangler
+    [
+      ".github/workflows/a.yml",
+      "uses: cloudflare/wrangler-action@abc\n  command: deploy --config x\n",
+      ACTION,
+    ],
+    // started from code: flags after a quote, a call wrapped over lines, npx, Python
+    ["scripts/deploy.mjs", 'execFileSync("wrangler", ["deploy", "--config", "x.jsonc"]);\n', CODE],
+    [
+      "scripts/w.ts",
+      'execFileSync(\n  "wrangler",\n  ["deploy", "--name", "heydovo-x"],\n);\n',
+      CODE,
+    ],
+    ["scripts/g.mjs", 'spawnSync("npx", [\n  "wrangler",\n  "deploy",\n]);\n', CODE],
+    ["scripts/x.tsx", 'execa("wrangler", ["deploy"]);\n', CODE],
+    ["scripts/deploy.py", 'subprocess.run(args=["wrangler", "deploy"])\n', CODE],
+    // an attached -c
+    ["scripts/a.sh", "npx wrangler deploy --env staging -cx.jsonc\n", CONFIG],
+    // arguments in a shell variable or a GitHub expression someone can choose
+    ["scripts/b.sh", 'ARGS="--name heydovo-x"\nwrangler deploy --env staging $ARGS\n', VARIABLE],
+    [
+      ".github/workflows/i.yml",
+      "run: wrangler deploy --env staging ${{ inputs.extra }}\n",
+      VARIABLE,
+    ],
+    [".github/workflows/j.yml", "run: wrangler deploy --env ${{ inputs.target }}\n", VARIABLE],
+    // a deploy of the top level: Terraform, an extensionless script, chains, -e elsewhere
+    ["infra/terraform/x.tf", 'command = "wrangler deploy"\n', TOP],
+    ["scripts/deploy", "#!/bin/sh\nnpx wrangler@4 deploy\n", TOP],
+    ["scripts/c.sh", "wrangler deploy && wrangler deploy --env staging\n", TOP],
+    ["scripts/d.sh", "wrangler deploy; echo --env x\n", TOP],
+    ["scripts/h.sh", "wrangler deploy & wrangler deploy --env staging\n", TOP],
+    ["scripts/k.sh", 'bash -e -c "wrangler deploy"\n', TOP],
+    ["scripts/l.sh", "docker run -e CLOUDFLARE_API_TOKEN node npx wrangler deploy\n", TOP],
+    // comments: a continued comment does not continue; a trailing comment is not an argument
+    ["scripts/m.sh", "# note \\\nwrangler deploy\n", TOP],
+    [".github/workflows/n.yml", "run: wrangler deploy # --env staging\n", TOP],
+    // a route or domain given on the command line; the cert exemption does not cover a chain
+    ["scripts/e.sh", "wrangler deploy --env staging --route evil.heydovo.com/*\n", CONFIG],
+    ["scripts/f.sh", "wrangler deploy --env staging --domain pay.heydovo.com\n", CONFIG],
+    ["scripts/o.sh", "wrangler cert list & wrangler deploy --env staging --name other\n", CONFIG],
+  ];
+  for (const [path, text, why] of caught) {
+    withRepo({ ...service("user-service"), [path]: text }, (problems) =>
+      assert.ok(
+        problems.some((p) => p.startsWith(`${path}:`) && why.test(p)),
+        `${path} not caught as ${why}: ${problems.join("; ")}`,
+      ),
+    );
+  }
+  withRepo(
+    {
+      ...service("user-service"),
+      "services/user-service/package.json": JSON.stringify({
+        scripts: {
+          deploy: "wrangler deploy --env staging",
+          typecheck: "wrangler types --include-runtime=false --check && tsc --noEmit",
+          dev: "wrangler dev",
+        },
+        devDependencies: { wrangler: "4.165.0" },
+      }),
+      "scripts/ok.sh": 'sh -c "pnpm exec wrangler deploy -e staging"\n',
+      "docs/notes.md": "Never run `wrangler deploy --config x`.\n",
+      // comments run nothing; tool settings that name the package; a GitHub expression;
+      // --name where it names a secret or a certificate
+      ".github/workflows/w.yml":
+        "# run wrangler deploy from the deploy workflow only\n" +
+        "      - run: pnpm exec wrangler deploy --env staging --var VERSION:${{ github.sha }}\n",
+      "scripts/n.ts": "// wrangler deploy happens in CI\n",
+      "renovate.json": JSON.stringify({ packageRules: [{ matchPackageNames: ["wrangler"] }] }),
+      "knip.json": JSON.stringify({ ignoreDependencies: ["wrangler", "x"] }),
+      "scripts/s.sh":
+        "wrangler secrets-store secret create 0123 --name OPENAI_API_KEY --scopes workers\n" +
+        "wrangler cert upload certificate-authority --ca-cert ca.pem --name supabase-ca\n",
+    },
+    ok,
+  );
+});
+
+test("in a git checkout, the scan reads git's list: new files yes, ignored build output no", () => {
+  const root = mkdtempSync(join(tmpdir(), "bindings-git-"));
+  try {
+    execFileSync("git", ["init", "-q", root]);
+    const write = (path, text) => {
+      mkdirSync(join(root, dirname(path)), { recursive: true });
+      writeFileSync(join(root, path), text);
+    };
+    write(".gitignore", "dist/\n");
+    write("dist/out.sh", "wrangler deploy --config x\n");
+    write("scripts/new.sh", "wrangler deploy --config x\n");
+    const problems = checkWranglerOverrides(root).join("\n");
+    assert.match(problems, /scripts\/new.sh:1/);
+    assert.doesNotMatch(problems, /dist\/out.sh/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

@@ -49,6 +49,9 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # The binding and Queue allow-list (infra/bindings), on exactly what is about to deploy.
+      - name: Check bindings
+        run: node scripts/check-bindings.mjs
       - name: Deploy
         working-directory: templates/worker
         run: pnpm exec wrangler deploy --env staging

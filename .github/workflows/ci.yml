@@ -42,6 +42,12 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm lint
       - run: pnpm test
+      - name: Service-binding and Queue allow-list (infra/bindings, D-058)
+        run: |
+          node --test scripts/check-bindings.test.mjs
+          node scripts/check-bindings.mjs
+      - name: Database role and network scripts (unit tests, no network)
+        run: python3 -m unittest discover -s scripts -p 'test_*.py'
 
   secrets:
     name: Secret scan (gitleaks)

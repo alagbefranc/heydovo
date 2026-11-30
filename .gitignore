@@ -42,3 +42,6 @@ Thumbs.db
 *.tsbuildinfo
 # scripts/db-test.sh runner self-tests (removed on exit)
 infra/db/.runner-selftest-*
+
+# Python bytecode (scripts/check-db-roles.py imports scripts/db-roles.py)
+__pycache__/

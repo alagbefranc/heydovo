@@ -1,0 +1,60 @@
+name: Database roles and Hyperdrive (staging)
+
+# The role-password job (D-054, D-059): a new random password for every service runtime role,
+# set as a SCRAM verifier with the role's own settings reset, and written into that service's
+# Hyperdrive config (heydovo-staging-<schema>, query caching off). No person sees a password, and
+# nothing prints one. Run it every 90 days and after any suspected leak (infra/runbooks/rotation.md).
+# Started by hand from the default branch, in `staging-infra`. Needs there: SUPABASE_ACCESS_TOKEN,
+# SUPABASE_DB_OWNER_PASSWORD, CLOUDFLARE_ACCOUNT_ID, and CLOUDFLARE_API_TOKEN with Account >
+# Hyperdrive > Edit added (infra/CLAUDE.md, "The Terraform token").
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # Shared with db-staging.yml: both change the database's network restrictions.
+  group: supabase-staging
+  cancel-in-progress: false
+
+env:
+  # heydovo-staging; not secret (it is part of every URL of the project).
+  SUPABASE_PROJECT_REF: ednytqndxmqbiuuukxbr
+
+jobs:
+  roles:
+    name: New runtime role passwords, into Hyperdrive
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: staging-infra
+    env:
+      PGPORT: "5432"
+      PGDATABASE: postgres
+      PGSSLMODE: verify-full
+      PGSSLROOTCERT: ${{ github.workspace }}/infra/db/supabase-root-2021-ca.crt
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Allow this runner, and find the session pooler
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: |
+          python3 scripts/supabase-access.py allow-runner
+          host="$(python3 scripts/supabase-access.py pooler-host)"
+          echo "PGHOST=$host" >> "$GITHUB_ENV"
+          echo "PGUSER=postgres.$SUPABASE_PROJECT_REF" >> "$GITHUB_ENV"
+      - name: New passwords, written into Hyperdrive
+        env:
+          PGPASSWORD: ${{ secrets.SUPABASE_DB_OWNER_PASSWORD }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          HYPERDRIVE_HOST: db.${{ env.SUPABASE_PROJECT_REF }}.supabase.co
+        run: python3 scripts/db-roles.py --env staging
+      - name: Allow Cloudflare only again
+        if: always()
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: python3 scripts/supabase-access.py reset

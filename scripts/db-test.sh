@@ -132,6 +132,14 @@ else
   failed=1
 fi
 
+# The role-password job (scripts/db-roles.py, D-054), on the throwaway database only.
+if [ "$mode" = "throwaway" ]; then
+  echo "# role passwords"
+  if ! python3 "$root/scripts/check-db-roles.py"; then
+    failed=1
+  fi
+fi
+
 # The migration runner's own safeguards, on the throwaway database only: a migration that ends its
 # own transaction (spellings the text check lets through) or holds a psql meta-command must fail
 # and leave nothing behind, neither tables nor a ledger row. The cases live in a folder inside the

@@ -1,0 +1,66 @@
+{
+  "_comment": [
+    "Which Worker may bind which entrypoint of the guarded services, and the Queue rules (infra/CLAUDE.md, D-058).",
+    "Checked against every Worker's wrangler.jsonc by scripts/check-bindings.mjs in CI. The wallet's rows are",
+    "WALLET_ENTRYPOINTS in packages/contracts (a test there keeps them equal). auth-security's entrypoints are",
+    "named at step 6 and messaging-gateway's lookupNumber entrypoint at step 8: until then no Worker may bind",
+    "either of those, so a binding added early fails the check. Changing this file needs the owner's approval.",
+    "resources: the real KV namespaces (by id), R2 buckets (by name), Hyperdrive configs (by id) and Secrets Store secrets (by store id/secret name), each with the only Workers that may bind it ('*' = every service); env blocks may bind nothing unlisted, and the top level (local development) only made-up ids: no 32-character hex id and no heydovo- bucket. Hyperdrive ids are added after the role-password job prints them.",
+    "routes: the only hostnames each Worker may serve, per environment (internal services have none, docs/AUTH.md). Every Worker sets workers_dev and preview_urls to false."
+  ],
+  "guarded": {
+    "wallet-payments-service": {
+      "OrderBookingApi": ["order-booking-service"],
+      "AdminApi": ["admin-service"],
+      "AgentReadApi": ["agent-orchestrator", "mcp-connector-service"],
+      "UserServiceApi": ["user-service"],
+      "SecurePagesApi": ["api-gateway"],
+      "VendorPortalApi": ["api-gateway"]
+    },
+    "auth-security-service": {},
+    "messaging-gateway": {}
+  },
+  "queues": {
+    "senders": {
+      "from-auth-security": ["auth-security-service"],
+      "from-wallet": ["wallet-payments-service"],
+      "secret-recheck": ["messaging-gateway", "mcp-connector-service"]
+    },
+    "consumers": {
+      "secret-recheck": ["auth-security-service"]
+    }
+  },
+  "resources": {
+    "kv_namespaces": {
+      "c1aeeac2786b4819bac95a4e12a48a96": {
+        "name": "heydovo-staging-config",
+        "bound_by": "*"
+      },
+      "0ab6193c2d65429aacaa4f33156900ab": {
+        "name": "heydovo-staging-oauth",
+        "bound_by": ["mcp-connector-service"]
+      }
+    },
+    "r2_buckets": {
+      "heydovo-staging-media": {
+        "bound_by": ["messaging-gateway"]
+      },
+      "heydovo-staging-docs": {
+        "bound_by": ["vendor-service"]
+      },
+      "heydovo-staging-evidence": {
+        "bound_by": ["reviews-disputes-service"]
+      },
+      "heydovo-staging-product-images": {
+        "bound_by": ["catalogue-quotes-service"]
+      }
+    },
+    "hyperdrive": {},
+    "secrets_store_secrets": {}
+  },
+  "routes": {
+    "worker-template": {
+      "staging": ["template-staging.heydovo.com"]
+    }
+  }
+}

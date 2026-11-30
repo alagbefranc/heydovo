@@ -8,6 +8,7 @@
         "$TURBO_ROOT$/infra/terraform/modules/platform/settings-defaults.json",
         "$TURBO_ROOT$/infra/terraform/modules/platform/private-lanes.json",
         "$TURBO_ROOT$/infra/terraform/modules/platform/services.json",
+        "$TURBO_ROOT$/infra/bindings/allow-list.json",
         "$TURBO_ROOT$/infra/terraform/modules/platform/storage.tf"
       ]
     }

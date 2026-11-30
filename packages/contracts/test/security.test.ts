@@ -509,6 +509,28 @@ describe("the allowed-caller tables of wallet-payments and auth-security", () =>
     }
   });
 
+  it("are what the binding allow-list enforces (infra/bindings/allow-list.json)", () => {
+    const allowFile = fileURLToPath(
+      new URL("../../../infra/bindings/allow-list.json", import.meta.url),
+    );
+    const allow = JSON.parse(readFileSync(allowFile, "utf8")) as {
+      guarded: Record<string, Record<string, string[]>>;
+    };
+    const wallet = Object.fromEntries(
+      Object.entries(WALLET_ENTRYPOINTS).map(([name, entrypoint]) => [
+        name,
+        [...entrypoint.boundBy].sort(),
+      ]),
+    );
+    const listed = Object.fromEntries(
+      Object.entries(allow.guarded["wallet-payments-service"] ?? {}).map(([name, binders]) => [
+        name,
+        [...binders].sort(),
+      ]),
+    );
+    expect(listed).toEqual(wallet);
+  });
+
   it("give every service Worker an inbox queue (D-057)", () => {
     const servicesFile = fileURLToPath(
       new URL("../../../infra/terraform/modules/platform/services.json", import.meta.url),
