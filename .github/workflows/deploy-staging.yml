@@ -1,7 +1,8 @@
-name: Deploy dev
+name: Deploy staging
 
-# Deploys the Worker template to the dev environment and checks /health on its heydovo.com address.
-# Needs two secrets on the "dev" environment: CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID.
+# Deploys the Worker template to the staging environment (D-053: staging and production are the only
+# hosted environments) and checks /health on its heydovo.com address.
+# Needs two secrets on the "staging" environment: CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID.
 # The token needs Account > Workers Scripts > Edit, Account > Account Settings > Read, and
 # Zone > Workers Routes > Edit on heydovo.com (for the custom domain), nothing more.
 on:
@@ -11,21 +12,21 @@ on:
     paths:
       - "templates/worker/**"
       - "pnpm-lock.yaml"
-      - ".github/workflows/deploy-dev.yml"
+      - ".github/workflows/deploy-staging.yml"
 
 permissions:
   contents: read
 
 concurrency:
-  group: deploy-dev
+  group: deploy-staging
   cancel-in-progress: false
 
 jobs:
   worker-template:
-    name: Deploy the Worker template to dev
+    name: Deploy the Worker template to staging
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    environment: dev
+    environment: staging
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -34,7 +35,7 @@ jobs:
       - name: Check that the credentials are set
         run: |
           if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
-            echo "::error::Add CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID as secrets of the dev environment."
+            echo "::error::Add CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID as secrets of the staging environment."
             exit 1
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -48,14 +49,14 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Deploy
         working-directory: templates/worker
-        run: pnpm exec wrangler deploy --env dev
+        run: pnpm exec wrangler deploy --env staging
       # The first deploy creates the DNS record and certificate, which can take a minute or two.
       # Resolve through Cloudflare's DNS over HTTPS: the runner's own resolver caches the "not found"
       # answer from a lookup made just before the record existed and keeps returning it. The short
       # wait keeps the first lookup after the record is published, so no resolver caches a miss.
       - name: Check /health
         env:
-          HEALTH_URL: https://template-dev.heydovo.com/health
+          HEALTH_URL: https://template-staging.heydovo.com/health
         run: |
           set -o pipefail
           sleep 20

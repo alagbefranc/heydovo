@@ -12,7 +12,8 @@ import type { Logger } from "./logger";
 /** Variables every Worker has (docs/ENV.md, "All Workers"). A service extends this with its own. */
 export const BaseEnv = z.object({
   SERVICE_NAME: z.string().regex(/^[a-z][a-z0-9-]{1,59}$/),
-  ENVIRONMENT: z.enum(["local", "dev", "staging", "prod"]),
+  // Two hosted environments (D-053); local runs use "local".
+  ENVIRONMENT: z.enum(["local", "staging", "prod"]),
   LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
   /** Empty means "no error reporting" (local runs). */
   SENTRY_DSN: z.union([z.literal(""), z.url({ protocol: /^https$/ })]).optional(),

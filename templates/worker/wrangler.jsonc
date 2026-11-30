@@ -19,18 +19,18 @@
     "LOG_LEVEL": "debug",
   },
   "env": {
-    "dev": {
-      "name": "heydovo-worker-template-dev",
+    "staging": {
+      "name": "heydovo-worker-template-staging",
       "workers_dev": false,
       "preview_urls": false,
       // For this template's own smoke test only. REMOVE `routes` when you copy the template: internal
       // services have no public route at all (docs/AUTH.md); only api-gateway, the web apps and the
       // provider webhook entry points get a heydovo.com hostname. Cloudflare creates the DNS record
       // and certificate; the CI token needs Zone > Workers Routes > Edit on heydovo.com.
-      "routes": [{ "pattern": "template-dev.heydovo.com", "custom_domain": true }],
+      "routes": [{ "pattern": "template-staging.heydovo.com", "custom_domain": true }],
       "vars": {
         "SERVICE_NAME": "worker-template",
-        "ENVIRONMENT": "dev",
+        "ENVIRONMENT": "staging",
         "LOG_LEVEL": "info",
       },
     },

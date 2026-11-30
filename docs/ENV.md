@@ -18,7 +18,7 @@ Kinds: **secret** (encrypted Worker secret / Secrets Store), **var** (plain Wran
 ## All Workers
 | Name | Kind | Notes |
 |------|------|-------|
-| ENVIRONMENT | var | local / staging / prod (D-053; the template still accepts `dev` until step 3) |
+| ENVIRONMENT | var | local / staging / prod (D-053) |
 | LOG_LEVEL | var | info by default |
 | SENTRY_DSN | var | |
 | HYPERDRIVE | binding | Service's own DB role (not on api-gateway, mcp-connector) |

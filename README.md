@@ -53,5 +53,6 @@ and High findings block the merge (`docs/TESTING.md`).
 - `templates/worker` is the Worker every service starts from: health route, RPC entrypoint, structured
   logging with a correlationId, zod validation and the standard error shape.
 - New dependencies are pinned to an exact version that is at least 7 days old (`pnpm-workspace.yaml`).
-- The "Deploy dev" workflow deploys the Worker template and checks `/health`. It needs
-  `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` as secrets on a GitHub environment named `dev`.
+- The "Deploy staging" workflow deploys the Worker template and checks `/health`. It needs
+  `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` as secrets on a GitHub environment named `staging`
+  (staging and production are the only hosted environments, D-053).

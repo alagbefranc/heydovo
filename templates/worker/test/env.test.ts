@@ -6,7 +6,7 @@ import { BaseEnv, checkEnv, EnvError, loadEnv, serviceNameOf } from "../src/lib/
 import { uuidv7 } from "../src/lib/ids";
 import { createLogger } from "../src/lib/logger";
 
-const valid = { SERVICE_NAME: "worker-template", ENVIRONMENT: "dev" };
+const valid = { SERVICE_NAME: "worker-template", ENVIRONMENT: "staging" };
 // A value shaped like a secret, to prove no problem message ever repeats what it was given.
 const secretish = ["sk", "live", "x9QbT4fL2mZ8rW1v"].join("_");
 
@@ -55,8 +55,13 @@ describe("checkEnv", () => {
   });
 
   it.each([
-    ["no SERVICE_NAME", { ENVIRONMENT: "dev" }, ["SERVICE_NAME: missing"]],
+    ["no SERVICE_NAME", { ENVIRONMENT: "staging" }, ["SERVICE_NAME: missing"]],
     ["an unknown ENVIRONMENT", { ...valid, ENVIRONMENT: "production" }, ["ENVIRONMENT: invalid"]],
+    [
+      "the retired dev ENVIRONMENT (D-053)",
+      { ...valid, ENVIRONMENT: "dev" },
+      ["ENVIRONMENT: invalid"],
+    ],
     [
       "a malformed SERVICE_NAME",
       { ...valid, SERVICE_NAME: "Worker Template" },
