@@ -1,4 +1,4 @@
-import { codeTokens, findActionCode, spacedCode } from "./codes";
+import { findActionCode } from "./codes";
 import type { CodePick } from "./codes";
 import { matchesWholly } from "./consent";
 import { isPlainText, normalize } from "./text";
@@ -103,12 +103,32 @@ export type CancelDecision =
 
 /** The message without its code tokens, for the wording check. */
 function withoutCode(text: string, code: string): string {
-  const tokens = codeTokens(text);
-  const spaced = spacedCode(tokens);
-  if (spaced === code) {
-    return text.replace(new RegExp(code.split("").join("[^\\p{L}\\p{N}]*"), "iu"), " ");
+  // Token spans from a fixed pattern (no regular expression built from input): letters or digits of
+  // any script, so a word like "нет" is a token and is never swallowed into a spaced code.
+  const spans = Array.from(text.normalize("NFKC").matchAll(/[\p{L}\p{N}]+/gu), (match) => ({
+    token: match[0].toUpperCase(),
+    start: match.index,
+    end: match.index + match[0].length,
+  }));
+  const normalized = text.normalize("NFKC");
+  const cut = (start: number, end: number): string =>
+    `${normalized.slice(0, start)} ${normalized.slice(end)}`;
+  const whole = spans.find((span) => span.token === code);
+  if (whole !== undefined) return cut(whole.start, whole.end);
+  for (let index = 0; index + 2 < spans.length; index++) {
+    const run = spans.slice(index, index + 3);
+    const first = run[0];
+    const last = run[2];
+    if (
+      first !== undefined &&
+      last !== undefined &&
+      run.every((span) => span.token.length === 1) &&
+      run.map((span) => span.token).join("") === code
+    ) {
+      return cut(first.start, last.end);
+    }
   }
-  return text.replace(new RegExp(`(^|[^A-Za-z0-9])${code}(?![A-Za-z0-9])`, "i"), "$1 ");
+  return normalized;
 }
 
 /**
