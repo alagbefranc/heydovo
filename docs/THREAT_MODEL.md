@@ -75,7 +75,7 @@ What we protect, from whom, where the trust boundaries are, and how each threat 
 | System prompt or internal data leaks via chat | Fixed prompt never echoed; output filter; tool outputs trimmed to needed fields | CONVERSATION.md |
 | Vendors or couriers see customer phone numbers | Never shared with vendors; couriers only what providers require (disclosed) | delivery, vendor-portal |
 | Secrets in code, logs or the browser | ENV.md rules, gitleaks, log redaction, `NEXT_PUBLIC_*` public-only | ENV.md |
-| PIN or card typed into chat | Masked before storage/AI; forced PIN reset | ALGORITHMS.md §15 |
+| PIN or card typed into chat | Hidden before storage or AI. PIN: reset only when a check confirms it matches the real PIN (encrypted re-check if the check service is down), plus a one-tap change-PIN link right away. Card: hide and warn; no reset, no re-verification (D-050, D-051) | ALGORITHMS.md §15 |
 | Phone-number enumeration ("is this number a customer?") | Same replies for known/unknown numbers in onboarding; rate limits; no lookup APIs | user-service, messaging-gateway |
 | Catalogue and vendor scraping | Rate limits, bot protection, no bulk public endpoints | api-gateway, WAF |
 | Verbose errors | Generic error codes to clients; details only in redacted server logs | all |

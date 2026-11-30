@@ -354,13 +354,26 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **To build with the services (steps 6 and 8), each listed here so it is not missed:**
   - packages/contracts: the re-check queue message (only the sealed blob, the key version, `userId` and `messageId`); a `message.received` field telling the agent the check call failed (the redaction kinds alone cannot tell it from "unavailable"), so it attaches `changePinUrl`; auth-security as a producer of `security.secret_exposed` (it emits it on a re-check match).
   - infra: the re-check queue and its dead-letter queue with a 24 h retention and a retry cap that never runs past 24 h.
-  - The 3-pending count per user, kept by the gateway without any digits (a counter per user that expires within 24 h).
+  - The 3-pending count per user, without any digits (a counter per user that expires within 24 h), shared by every producer of re-checks (messaging-gateway and mcp-connector-service, D-052), so the cap stays 3 per customer.
   - Key rotation: the old private key stays until the last blob sealed with it has expired (24 h after rotation).
-  - docs/ENV.md: the key pair (auth-security's private key in Secrets Store; its public key for messaging-gateway).
-  - docs/THREAT_MODEL.md: an entry for the sealed re-check queue, and its "PIN or card typed into chat" row, which still says "forced PIN reset" (a protected doc not in this decision's list: aligned with the owner's OK).
+  - docs/ENV.md: the key pair (auth-security's private key in Secrets Store; its public key for messaging-gateway, and for mcp-connector-service per D-052).
+  - The sealing and queueing helper lives in packages/sdk, shared by messaging-gateway and mcp-connector-service (D-052).
+  - docs/THREAT_MODEL.md: an entry for the sealed re-check queue, with messaging-gateway and mcp-connector-service as its producers (the "PIN or card typed into chat" row was corrected in D-052).
   - The HPKE library (a new dependency, asked for then).
   - Tests: nothing logged, `userId` and `messageId` bound as associated data (a blob replayed for another user or message fails), expiry and the retry cap.
   - services/messaging-gateway and services/auth-security-service CLAUDE.md (sealed re-checks; re-verification after a PIN exposure only).
-- **Open (owner):** mcp-connector-service also calls the exposure check (Meta Muse tool arguments, step 22): whether its failed checks are re-checked the same way.
+- **Decided in D-052:** mcp-connector-service, which also calls the exposure check (Meta Muse tool arguments, step 22), follows the same path.
 - **Status:** Applied (the items to build with the services are open).
+
+### D-052 THREAT_MODEL aligned, a standing permission for aligning protected docs, and re-checks for Meta Muse
+- **Question:** the two questions D-051 left open: may the THREAT_MODEL "PIN or card typed into chat" row be corrected, and are mcp-connector-service's failed exposure checks re-checked the same way?
+- **Decision:**
+  1. The THREAT_MODEL row is corrected to match D-050 and D-051: "PIN or card typed into chat: hidden before storage or AI. PIN: reset only when a check confirms it matches the real PIN (encrypted re-check if the check service is down), plus a one-tap change-PIN link right away. Card: hide and warn; no reset, no re-verification."
+  2. **Standing permission:** Claude may edit any protected doc (SECURITY, AUTH, RLS_POLICIES, ENV, THREAT_MODEL, ALGORITHMS) when the change only brings it in line with a decision already logged in DECISIONS.md, citing the decision id in the commit and in DECISIONS.md. New rules or behaviour changes still need the owner's approval.
+  3. **Meta Muse:** the same path for mcp-connector-service. It reuses the shared masking and re-check module from packages/sdk (no second implementation), with the same hide-and-warn rules, the same encrypted re-check queue and the same daily check limit per customer. The warning goes back in the MCP tool response and also says the message may be kept by Meta, so the customer should change their PIN with the link Dovo sends. Built at the MCP step (22).
+- **Readings applied:** the link is sent to the customer's own phone, since links never go to Muse (ALGORITHMS §24); the "change your PIN" part applies to a hidden number that may be the PIN, not to a card (a card stays hide and warn, D-051).
+- **Open [CONFIRM]:** which Muse outcomes send the change-PIN link. Proposed: a confirmed PIN (the reset link, as in chat), a failed check and a check that could not be made ("unavailable", the daily limit reached included), since Meta may keep the message either way; not a number the check found is not the PIN.
+- **How it was applied:** docs/THREAT_MODEL.md (the row, D-050, D-051); docs/ALGORITHMS.md §23 Meta Muse bullet (aligned with this decision, under 2); D-051's to-build list (the sealing helper in packages/sdk; the public key for mcp-connector-service too; the 3-pending count shared by both producers; the THREAT_MODEL re-check queue entry naming both producers); packages/sdk/CLAUDE.md.
+- **To build at step 22:** the MCP tool response's warning wording (EN and FR), using the sdk helper; the change-PIN link sent to the customer's phone.
+- **Status:** Applied (3 is built at step 22).
 
