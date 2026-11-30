@@ -67,6 +67,8 @@ jobs:
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - name: Scan the full git history
         run: gitleaks git --redact --no-banner --exit-code 1 .
+      - name: Check that the pre-commit hook blocks a secret
+        run: sh scripts/check-pre-commit-hook.sh
 
   sast:
     name: Static analysis (Semgrep)

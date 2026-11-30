@@ -1,0 +1,5 @@
+# Copy to .dev.vars for local development. Fake values only. Never commit .dev.vars.
+# The template has no secrets: ENVIRONMENT and LOG_LEVEL come from wrangler.jsonc.
+# A service adds its own secrets here (fake values) and to BaseEnv.extend(...) in src/index.ts.
+# Full list and rules: docs/ENV.md
+SENTRY_DSN=

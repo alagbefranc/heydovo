@@ -1,0 +1,19 @@
+#!/bin/sh
+# Blocks a commit that would add a secret (docs/ENV.md, rule 9). CI scans the full history too.
+# Switched on by `pnpm install` (the root `prepare` script sets core.hooksPath to .githooks).
+# Uses gitleaks from PATH, or the binary named in GITLEAKS_BIN. Same version as CI: 8.30.1.
+set -eu
+
+GITLEAKS="${GITLEAKS_BIN:-gitleaks}"
+if ! command -v "$GITLEAKS" >/dev/null 2>&1; then
+  echo "pre-commit: gitleaks is not installed, so this commit cannot be checked for secrets." >&2
+  echo "Install gitleaks 8.30.1 (https://github.com/gitleaks/gitleaks/releases), or set GITLEAKS_BIN," >&2
+  echo "then commit again. Skipping it with --no-verify does not help: CI runs the same scan." >&2
+  exit 1
+fi
+
+if ! "$GITLEAKS" git --pre-commit --staged --redact --no-banner --exit-code 1 .; then
+  echo "pre-commit: gitleaks found what looks like a secret in the staged changes (shown redacted above)." >&2
+  echo "Remove it from the file and keep it in Wrangler secrets or .dev.vars instead (docs/ENV.md)." >&2
+  exit 1
+fi

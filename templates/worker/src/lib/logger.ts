@@ -14,7 +14,11 @@ export interface LoggerOptions {
   correlationId: string;
   /** Where a finished log line goes. Defaults to the Workers log stream. */
   sink?: (line: string) => void;
+  /** Lines below this level are dropped (`LOG_LEVEL`, docs/ENV.md). Defaults to "debug": nothing dropped. */
+  level?: LogLevel;
 }
+
+const ORDER: Record<LogLevel, number> = { debug: 10, info: 20, warn: 30, error: 40 };
 
 const REDACTED = "[REDACTED]";
 
@@ -50,7 +54,10 @@ export function createLogger(options: LoggerOptions): Logger {
       console.log(line);
     });
 
+  const minimum = ORDER[options.level ?? "debug"];
+
   const write = (level: LogLevel, message: string, fields?: LogFields): void => {
+    if (ORDER[level] < minimum) return;
     const safeFields = fields === undefined ? {} : (redact(fields, 0) as LogFields);
     sink(
       JSON.stringify({

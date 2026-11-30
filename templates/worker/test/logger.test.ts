@@ -92,3 +92,34 @@ describe("createLogger", () => {
     expect(JSON.stringify(lines[0])).not.toContain("too deep");
   });
 });
+
+describe("log level", () => {
+  it("drops lines below the level and keeps the rest", () => {
+    const lines: string[] = [];
+    const log = createLogger({
+      service: "svc",
+      correlationId: "c",
+      sink: (line) => lines.push(line),
+      level: "warn",
+    });
+    log.debug("d");
+    log.info("i");
+    log.warn("w");
+    log.error("e");
+    expect(lines.map((line) => (JSON.parse(line) as { level: string }).level)).toEqual([
+      "warn",
+      "error",
+    ]);
+  });
+
+  it("keeps every line when no level is given", () => {
+    const lines: string[] = [];
+    const log = createLogger({
+      service: "svc",
+      correlationId: "c",
+      sink: (line) => lines.push(line),
+    });
+    log.debug("d");
+    expect(lines).toHaveLength(1);
+  });
+});

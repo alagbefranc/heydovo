@@ -171,3 +171,9 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - Vendor managers can read earnings and statements (AUTH.md §7 "view").
 - The top-up page reaches `createTopUpLink` through the wallet's `SecurePagesApi`, not `AgentReadApi` as the update's wallet doc had it, so api-gateway cannot read balances (least privilege).
 - **Status:** Applied.
+
+### D-033 Step 0 additions from the owner's update
+- **Decision:** (owner's request, "can we do those ones?") add the two Step 0 items from the update: a gitleaks pre-commit hook and the start-up env check in the Worker template (docs/ENV.md, rules 8 and 9). GitHub Actions were already pinned to commit SHAs.
+- **How it was applied:** `.githooks/pre-commit` runs gitleaks on the staged changes and is switched on by the root `prepare` script during `pnpm install` (no new dependency); `scripts/check-pre-commit-hook.sh` proves in CI that it blocks a secret and passes a clean change. `templates/worker/src/lib/env.ts` checks the env before every request and RPC call, answers a generic 503 on a problem and logs only the variable names; `LOG_LEVEL` now filters the logger.
+- **Files:** .githooks/pre-commit, scripts/check-pre-commit-hook.sh, package.json, .github/workflows/ci.yml, templates/worker (src/lib/env.ts, src/lib/logger.ts, src/index.ts, wrangler.jsonc, .dev.vars.example, tests, README), README.md.
+- **Status:** Applied.

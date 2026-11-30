@@ -2,6 +2,7 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import { z } from "zod";
 
 import { correlationIdFrom } from "./lib/correlation";
+import { BaseEnv, loadEnv, serviceNameOf } from "./lib/env";
 import { methodNotAllowed, notFound, toErrorBody } from "./lib/errors";
 import { json } from "./lib/http";
 import { createLogger } from "./lib/logger";
@@ -16,7 +17,12 @@ import { parseInput } from "./lib/validate";
  *   Worker its own entrypoint class that exposes only the methods that caller may use, and build
  *   them by composition: RPC exposes inherited methods, so never extend another caller's class.
  * - Validate every input with zod, log through the structured logger, carry the correlationId.
+ * - Check the environment before serving anything (docs/ENV.md rule 8): a request or RPC call on a
+ *   Worker with a missing or malformed variable gets a generic 503, and the log names the variable.
  */
+
+/** This Worker's environment. A service extends it: `BaseEnv.extend({ STRIPE_SECRET_KEY: ... })`. */
+const Config = BaseEnv;
 
 const PingInput = z.object({
   correlationId: z.uuid(),
@@ -32,9 +38,18 @@ export interface PingOutput {
 export class InternalApi extends WorkerEntrypoint<Env> {
   ping(input: unknown): PingOutput {
     const { correlationId, message } = parseInput(PingInput, input);
-    const log = createLogger({ service: this.env.SERVICE_NAME, correlationId });
+    const config = loadEnv(
+      Config,
+      this.env,
+      createLogger({ service: serviceNameOf(this.env), correlationId }),
+    );
+    const log = createLogger({
+      service: config.SERVICE_NAME,
+      correlationId,
+      level: config.LOG_LEVEL,
+    });
     log.info("ping received");
-    return { service: this.env.SERVICE_NAME, echo: message };
+    return { service: config.SERVICE_NAME, echo: message };
   }
 }
 
@@ -43,13 +58,13 @@ interface RouteResult {
   body: unknown;
 }
 
-function route(request: Request, env: Env): RouteResult {
+function route(request: Request, config: BaseEnv): RouteResult {
   const { pathname } = new URL(request.url);
   if (pathname === "/health") {
     if (request.method !== "GET") throw methodNotAllowed();
     return {
       status: 200,
-      body: { status: "ok", service: env.SERVICE_NAME, environment: env.ENVIRONMENT },
+      body: { status: "ok", service: config.SERVICE_NAME, environment: config.ENVIRONMENT },
     };
   }
   throw notFound();
@@ -58,9 +73,11 @@ function route(request: Request, env: Env): RouteResult {
 export default {
   fetch(request, env): Response {
     const correlationId = correlationIdFrom(request);
-    const log = createLogger({ service: env.SERVICE_NAME, correlationId });
+    let log = createLogger({ service: serviceNameOf(env), correlationId });
     try {
-      const { status, body } = route(request, env);
+      const config = loadEnv(Config, env, log);
+      log = createLogger({ service: config.SERVICE_NAME, correlationId, level: config.LOG_LEVEL });
+      const { status, body } = route(request, config);
       return json(body, status, correlationId);
     } catch (error) {
       const { status, body } = toErrorBody(error, correlationId);

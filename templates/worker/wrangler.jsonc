@@ -10,9 +10,11 @@
   "send_metrics": false,
   // workers.dev is off by default; only the dev environment below turns it on for the /health check.
   "workers_dev": false,
+  // Checked at start-up against `BaseEnv` (src/lib/env.ts, docs/ENV.md); a bad value refuses to serve.
   "vars": {
     "SERVICE_NAME": "worker-template",
     "ENVIRONMENT": "local",
+    "LOG_LEVEL": "debug",
   },
   "env": {
     "dev": {
@@ -21,6 +23,7 @@
       "vars": {
         "SERVICE_NAME": "worker-template",
         "ENVIRONMENT": "dev",
+        "LOG_LEVEL": "info",
       },
     },
   },

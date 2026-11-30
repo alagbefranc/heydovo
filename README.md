@@ -23,6 +23,8 @@ build it correctly and keep the services separate.
 - `docs/THREAT_MODEL.md` — assets, attackers, trust boundaries, STRIDE analysis, abuse cases
 - `.gitignore`, `services/*/.dev.vars.example`, `apps/*/.env.example` — safe local env setup
 - `docs/TESTING.md` — testing and CVE/CVSS gates
+- `docs/DECISIONS.md` — every owner decision, dated, with the files it affects
+- `docs/SYSTEM_DESIGN.md` — the 19-point checklist every build step is held to
 - `docs/BUILD_PLAN.md` — build order with a ready-to-paste prompt per step
 - `services/*/CLAUDE.md` — one per service
 - `apps/*/CLAUDE.md` — one per web app
@@ -32,6 +34,8 @@ The full product requirements live in the "Hey Dovo – PRD" doc. These files ar
 
 ## Working in the repo
 Needs Node 22.12 or newer and pnpm 10 (`corepack enable` picks the pinned version).
+
+`pnpm install` also switches on the Git pre-commit hook in `.githooks/`, which scans staged changes for secrets with gitleaks (docs/ENV.md, rule 9). Install gitleaks 8.30.1 first (the version CI uses), or point `GITLEAKS_BIN` at it; without it the hook refuses to commit.
 
 ```bash
 pnpm install
