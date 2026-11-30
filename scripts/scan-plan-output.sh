@@ -1,7 +1,7 @@
 #!/bin/sh
 # Fails if Terraform's text output (plan, show or apply) holds anything shaped like a secret
 # (docs/SECURITY.md, Infrastructure: no secret in state, plan output or CI logs).
-# Usage: scan-plan-output.sh <file>. Prints line numbers only, never the matched text.
+# Usage: scan-plan-output.sh <file>. Prints line numbers and rule names only, never the matched text.
 # Personal email addresses: once every secret rule below has passed on the original text, each
 # address outside heydovo.com and the example domains is replaced, in the file itself, with
 # "[email hidden]", so a provider's error that echoes the owner's inbox or a staff address (personal
@@ -94,33 +94,42 @@ def value_is_literal(raw):
         return False
     return len(value) >= 6
 
+# A Cloudflare API address the provider quotes in its errors, allowed only when every path segment
+# is an id (32 hex, a UUID) or a short lowercase word, so nothing opaque can ride in its path.
+_segment = r"(?:[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[a-z][a-z0-9_-]{0,31})"
+cloudflare_api = re.compile(r"https://api\.cloudflare\.com/client/v4(?:/" + _segment + r")+")
 bad = []
 for number, line in enumerate(open(sys.argv[1], encoding="utf-8", errors="replace"), start=1):
-    hit = False
+    # Which rules fired (names only, never the text), so a blocked output can still be diagnosed.
+    rules = []
     step = progress.match(line.rstrip("\n"))
     if step:
         resource_id = step.group("id1") or step.group("id2") or step.group("id3") or ""
         if resource_id and credential_address.search(step.group("address")) and not plain_id.fullmatch(resource_id):
-            hit = True
+            rules.append("id")
         match = None
     else:
         match = assignment.search(line)
     if match and not not_a_secret_name.search(match.group("name")) and value_is_literal(match.group("value")):
-        hit = True
-    if heredoc.search(line) or url_password.search(line) or conn_password.search(line) or bearer.search(line):
-        hit = True
+        rules.append("credential-name")
+    if heredoc.search(line):
+        rules.append("heredoc")
+    if url_password.search(line) or conn_password.search(line):
+        rules.append("password-in-url")
+    if bearer.search(line):
+        rules.append("bearer")
     names_only = block_header.match(line.rstrip("\n")) or error_location.match(line.rstrip("\n"))
     for long_value in ([] if names_only else opaque.finditer(line)):
         name = (long_value.group("name") or "").strip('\\"')
         value = long_value.group("value")
         # Only plain hex of exactly 32 or 64 characters is excused under an id or hash name.
         plain_hex = re.fullmatch(r"[0-9a-f]{32}|[0-9a-f]{64}", value, re.I) is not None
-        if own_name(value):
+        if own_name(value) or cloudflare_api.fullmatch(value):
             continue
         if not (hash_name.search(name) and plain_hex):
-            hit = True
-    if hit:
-        bad.append(str(number))
+            rules.append("long-opaque")
+    if rules:
+        bad.append(f"{number} ({', '.join(sorted(set(rules)))})")
 if bad:
     print("terraform output: secret-shaped value at line(s) " + " ".join(bad), file=sys.stderr)
     sys.exit(1)
