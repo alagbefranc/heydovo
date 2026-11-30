@@ -113,4 +113,4 @@ mcp-connector-service exposes MCP tools that call the same service APIs, with th
 - Feature flags switch off a channel, city, provider or category without a redeploy.
 
 ## Environments
-`dev`, `staging`, `prod`, each with separate Cloudflare resources, Supabase projects, Stripe accounts (test/live) and provider sandboxes. Never use production data outside production.
+`staging` and `prod` (D-053), each with separate Cloudflare resources, Supabase projects, Stripe accounts (test/live) and provider sandboxes; local development runs on each machine, and there is no hosted dev environment. Never use production data outside production.

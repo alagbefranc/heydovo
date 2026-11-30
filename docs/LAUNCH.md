@@ -56,7 +56,7 @@ If the reporting rules apply: vendor-service collects each seller's legal name, 
 | Item | Owner | Done when |
 |------|-------|-----------|
 | Production accounts: Cloudflare, Supabase, Stripe live, Telnyx, Uber Direct, OpenAI, Sentry; 2FA and named owners on each; one break-glass login | You | accounts exist; access list kept here |
-| GitHub: `main` branch with protection, environments dev / staging / prod with required reviewers, deploy secrets per environment | You + Claude | protections on; no shared secrets between environments |
+| GitHub: `main` branch with protection, environments staging / prod with required reviewers (D-053), deploy secrets per environment | You + Claude | protections on; no shared secrets between environments |
 | Monitoring and on-call: tool, who is on call, alert routes | You | a test alert reaches the on-call person |
 | Backups and restore: recovery targets agreed, restore rehearsed in staging, timed drill before launch | Claude + You | drill meets the targets |
 | Secret rotation: runbook per secret, one full rotation rehearsed | Claude + You | rehearsal done in staging |

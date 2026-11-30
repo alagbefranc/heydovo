@@ -1,7 +1,7 @@
 # infra
 
 ## Purpose
-Everything needed to create and deploy environments (dev, staging, prod) as code.
+Everything needed to create and deploy environments (staging, prod) as code. There is no hosted dev environment; local development runs on each machine (D-053).
 
 ## Contents
 - Terraform for **Cloudflare**: Workers (one per service + apps), service bindings, Queues + dead-letter queues, Durable Object namespaces, Workflows, KV, R2 buckets (private), Hyperdrive configs (one per service role, query caching disabled; a separate cache-enabled config only for a named public read path), AI Gateway, Secrets Store entries (names only), WAF + rate-limit rules, Turnstile widgets, Zero Trust Access app for the admin portal, DNS for heydovo.com (incl. SPF/DKIM/DMARC), hostnames and routes (`heydovo.com/l/*` → secure-pages; `www.heydovo.com/*` → website; every other apex path that is not an API route → a redirect rule to `www`, no Worker; vendor-portal and admin-portal each on their own hostname [CONFIRM names]; Web Analytics automatic injection off for the zone), Email Routing rules (support@, privacy@, vendors@), spend limits/alerts.
@@ -19,8 +19,8 @@ Everything needed to create and deploy environments (dev, staging, prod) as code
 ## Added scope (designed 2026-11-27)
 - The allow-list and its CI check cover service bindings and Queue producers for both wallet-payments-service and auth-security-service, entrypoint by entrypoint (their allowed-caller tables).
 - No secrets in Terraform state, plan output or CI logs (docs/SECURITY.md, Infrastructure): role passwords and Hyperdrive credentials are set by a rotation job outside Terraform; remote, encrypted, locked state; a CI scan of plan output for secret-shaped values.
-- Monitoring baseline for dev and staging: the alerts listed in docs/SECURITY.md, uptime checks on every `/health`, log retention of 90 days at most.
+- Monitoring baseline for staging: the alerts listed in docs/SECURITY.md, uptime checks on every `/health`, log retention of 90 days at most.
 - Backups: point-in-time recovery where the plan allows, R2 versioning for documents and evidence, and one rehearsed restore in staging.
 - Rotation job and runbooks for database role passwords and provider tokens.
-- Terraform is written as modules with per-environment variables, so production (docs/BUILD_PLAN.md step 23, docs/LAUNCH.md) is a new workspace, not new code. GitHub environments dev, staging and prod with their own secrets and required reviewers.
+- Terraform is written as modules with per-environment variables, so production (docs/BUILD_PLAN.md step 23, docs/LAUNCH.md) is a new workspace, not new code. GitHub environments staging and prod with their own secrets and required reviewers.
 - AI Gateway and log retention settings match docs/ALGORITHMS.md §22.

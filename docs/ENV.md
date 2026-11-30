@@ -7,7 +7,7 @@ Every key the system needs, what kind it is, and where it lives.
 2. **Local development**: each Worker reads `.dev.vars` (Wrangler) and each Next.js app reads `.env.local`. Both are in `.gitignore`. Commit only the `*.example` files, with fake values.
 3. **Browser = public only.** Only `NEXT_PUBLIC_*` variables reach the browser, and only values that are safe to publish: URLs, Supabase publishable key, Turnstile site key, Stripe publishable key, Sentry DSN. Never a secret key, a Supabase secret/service-role key, the Stripe secret key, Telnyx, OpenAI, courier or maps keys.
 4. **No database passwords in Workers.** Each service gets a Hyperdrive binding; the connection string (with that service's own role) is stored in the Hyperdrive config by Terraform.
-5. **Separate values per environment** (dev, staging, prod). Production secrets never go on laptops.
+5. **Separate values per environment** (staging, prod; D-053). Production secrets never go on laptops.
 6. **Least privilege**: Stripe restricted keys (only needed permissions), Cloudflare API tokens scoped per CI job and environment, one Telnyx API key per environment.
 7. **Rotation**: every 90 days and immediately on any suspicion. Peppers are versioned (`PIN_PEPPER_V1`, `_V2`): verify with the version stored next to the hash, re-hash with the newest on the next successful PIN.
 8. **Fail closed**: each Worker validates its env with zod at start-up and refuses to serve if anything is missing or malformed. Error messages name the variable, never its value.
@@ -18,7 +18,7 @@ Kinds: **secret** (encrypted Worker secret / Secrets Store), **var** (plain Wran
 ## All Workers
 | Name | Kind | Notes |
 |------|------|-------|
-| ENVIRONMENT | var | dev / staging / prod |
+| ENVIRONMENT | var | local / staging / prod (D-053; the template still accepts `dev` until step 3) |
 | LOG_LEVEL | var | info by default |
 | SENTRY_DSN | var | |
 | HYPERDRIVE | binding | Service's own DB role (not on api-gateway, mcp-connector) |

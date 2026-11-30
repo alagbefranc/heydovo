@@ -377,3 +377,14 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **To build at step 22:** the MCP tool response's warning wording (EN and FR), using the sdk helper; the change-PIN link sent to the customer's phone.
 - **Status:** Applied (3 is built at step 22).
 
+## 2026-11-30, sixth round (environments)
+
+### D-053 Two hosted environments: staging and production
+- **Question:** the owner asked what dev and staging are each for, and whether two environments (staging and production) are enough, with production in the same Supabase organization.
+- **Decision:**
+  1. Two hosted environments: **staging** and **production**; no hosted dev environment. Until launch, staging is where everything is built, broken and tested; after launch it is the rehearsal before production (migrations as in production, end-to-end, load and security tests, the restore rehearsal). Local development stays on each developer's machine (`ENVIRONMENT: local`). A dev environment can be added later as one more Terraform workspace if it is ever needed.
+  2. Supabase: `heydovo-staging` in the owner's existing Supabase organization (Pro plan), region Canada (Central), created on 2026-11-30 with the owner's OK; production (`heydovo-prod`) goes in the same organization at step 23. D-044's open item (consider a separate Cloudflare account at launch) stays open.
+- **How it was applied:** docs/BUILD_PLAN.md steps 3 and 4, infra/CLAUDE.md, docs/ARCHITECTURE.md ("Environments"), docs/LAUNCH.md, docs/ENV.md (aligned under D-052).
+- **To do at step 3 (the infra session):** the `staging` GitHub environment with `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` and `SUPABASE_ACCESS_TOKEN` (the owner adds them; the `dev` environment is deleted once nothing uses it); the deploy workflow (`.github/workflows/deploy-dev.yml`) and the Worker template (`templates/worker/wrangler.jsonc`, `src/lib/env.ts`, its README and the `deploy:dev` script in `package.json`) move from `dev` to `staging` (`template-staging.heydovo.com`), README.md's deploy section follows, the old `heydovo-worker-template-dev` Worker and its hostname are removed, and `dev` leaves the `ENVIRONMENT` values; the staging database owner password is set by the owner in the Supabase dashboard and kept in the password manager (and as `SUPABASE_DB_OWNER_PASSWORD` in the `staging` environment when migrations need it).
+- **Status:** Applied (the step 3 items are open).
+

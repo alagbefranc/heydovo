@@ -35,7 +35,7 @@ Work that is not code (legal drafts, provider approvals, tax and privacy sign-of
 
 ### Step 0 — Repo foundation (root)
 > Set up the monorepo: pnpm workspaces + Turborepo, TypeScript strict, `packages/config` (ESLint, Prettier, Vitest, Playwright), empty workspace packages for every folder in the repo map, a Worker template (Hono or plain fetch handler + WorkerEntrypoint RPC, health route, structured logging with correlationId, zod validation helper), and GitHub Actions running typecheck, lint, unit tests, Semgrep, gitleaks, Trivy/Snyk with the CVSS gates from docs/TESTING.md. Keep the provided `.gitignore` and `*.example` env files; add a gitleaks pre-commit hook and start-up env validation (zod) in the Worker template per docs/ENV.md. Pin GitHub Actions to commit SHAs. No business logic.
-**Done when:** CI is green on an empty build; the Worker template deploys to dev with `/health`.
+**Done when:** CI is green on an empty build; the Worker template deploys to dev with `/health` (dev moves to staging at step 3, D-053).
 
 ### Step 1 — `packages/contracts`
 > Create zod schemas for the event envelope, every event and RPC method listed in docs/CONTRACTS.md, the agent tool schemas, common types (Money, E164, Ids, Address, Point, Error), and the EN/FR template keys from docs/CONVERSATION.md. Add valid/invalid fixture tests for each.
@@ -60,8 +60,8 @@ Work that is not code (legal drafts, provider approvals, tax and privacy sign-of
 
 **Done when:** every client, fake and guard has tests, including the fast-path allow/deny lists ("yes but make it 3" must not pass), the vendor command tables (case, accents, spacing, code before or after the word, code alone, French words, mistyped codes that re-prompt and never count, ordinary words and times that are never codes) and every row of the §15 decision table.
 
-### Step 3 — `infra` (dev + staging)
-> Write Terraform for Cloudflare and Supabase as described in infra/CLAUDE.md for dev and staging only. Schemas, owner + runtime roles per service (runtime roles NOBYPASSRLS), the `ctx` helper schema and RLS baseline from docs/RLS_POLICIES.md, extensions, Queues + DLQs, KV (seeded with the default settings), R2, Hyperdrive (one config per service role, query caching off), AI Gateway, DNS/email records, hostnames and Worker routes for heydovo.com, the service-binding allow-list with its CI check, WAF/rate limits, Zero Trust app for admin. Checkov clean.
+### Step 3 — `infra` (staging)
+> Write Terraform for Cloudflare and Supabase as described in infra/CLAUDE.md for staging only (no hosted dev environment, D-053). Schemas, owner + runtime roles per service (runtime roles NOBYPASSRLS), the `ctx` helper schema and RLS baseline from docs/RLS_POLICIES.md, extensions, Queues + DLQs, KV (seeded with the default settings), R2, Hyperdrive (one config per service role, query caching off), AI Gateway, DNS/email records, hostnames and Worker routes for heydovo.com, the service-binding allow-list with its CI check, WAF/rate limits, Zero Trust app for admin. Checkov clean.
 >
 > Also in this step:
 > - The allow-list and its CI check cover Queue producers as well as service bindings, for wallet-payments-service and auth-security-service, entrypoint by entrypoint.
@@ -69,9 +69,10 @@ Work that is not code (legal drafts, provider approvals, tax and privacy sign-of
 > - Monitoring baseline and alerts, uptime checks on every `/health`, log retention of 90 days at most.
 > - Backups: point-in-time recovery where the plan allows, R2 versioning, and one rehearsed restore in staging.
 > - Rotation runbooks for database role passwords and provider tokens.
-> - Terraform as modules with per-environment variables, and GitHub environments dev, staging and prod, so production in step 23 is a new workspace, not new code.
+> - Terraform as modules with per-environment variables, and GitHub environments staging and prod, so production in step 23 is a new workspace, not new code.
+> - Move the deploy workflow and the Worker template from `dev` to `staging` and remove the old dev Worker (D-053).
 
-**Done when:** `terraform plan` is clean and applied to dev; each runtime role can only see its own schema, cannot bypass RLS, and gets zero rows without context (tested); the CI check fails on an unlisted binding and on an unlisted Queue producer (tested); state and plan output contain no secrets (scanned); a restore has been rehearsed in staging; a test alert reaches the on-call contact.
+**Done when:** `terraform plan` is clean and applied to staging; each runtime role can only see its own schema, cannot bypass RLS, and gets zero rows without context (tested); the CI check fails on an unlisted binding and on an unlisted Queue producer (tested); state and plan output contain no secrets (scanned); a restore has been rehearsed in staging; a test alert reaches the on-call contact.
 
 **Before step 4:** the legal drafts are updated with the 2026-11-27 decisions and approved (docs/LAUNCH.md). The website cannot ship placeholder legal pages.
 
@@ -81,7 +82,7 @@ Work that is not code (legal drafts, provider approvals, tax and privacy sign-of
 > Also in this step:
 > - Each legal page shows its version and effective date, and those versions are the ones user-service will record as consent.
 
-**Done when:** Playwright + axe pass for every page (mobile + desktop, EN/FR); `/start` opens the right link per device; `security.txt` is valid; the site is live on dev; the legal pages carry the approved text and versions.
+**Done when:** Playwright + axe pass for every page (mobile + desktop, EN/FR); `/start` opens the right link per device; `security.txt` is valid; the site is live on staging (D-053); the legal pages carry the approved text and versions.
 
 **Right after step 4:** start every provider approval in docs/LAUNCH.md the day the site is live (RCS, SMS sender, WhatsApp verification and templates, Stripe, Uber Direct, Supabase production). They take weeks and later steps wait on them.
 
