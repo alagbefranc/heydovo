@@ -1,0 +1,111 @@
+name: Database (staging)
+
+# Step 3b (D-054, D-056): applies infra/db/migrations to the heydovo-staging database, then runs
+# the database tests against it (scripts/db-test.sh --existing: the tests keep nothing; the
+# migrations are kept, each file whole or not at all, so a run that fails part-way leaves the
+# files before the failure applied and can simply be run again).
+# Started by hand. The staging job runs in the `staging-infra` environment, which holds
+# SUPABASE_ACCESS_TOKEN (used here only to look up the session pooler's host) and
+# SUPABASE_DB_OWNER_PASSWORD (the `postgres` role's password). It relies on that environment's
+# settings in GitHub: the owner as required reviewer, and deployment branches limited to the
+# default branch (the `if:` below only skips the job; a copy of this file on another branch
+# without it would still need both).
+# The connection is verified TLS against Supabase's root CA, committed in infra/db
+# (supabase-root-2021-ca.crt, SHA-256 80:70:25:AD:...:CA:FA, valid to 2031-04-26).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: db-staging
+  cancel-in-progress: false
+
+env:
+  # heydovo-staging; not secret (it is part of every URL of the project).
+  SUPABASE_PROJECT_REF: ednytqndxmqbiuuukxbr
+
+jobs:
+  test:
+    name: Database baseline (pgTAP) on a throwaway database
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Migrate a throwaway database twice and run the tests
+        run: sh scripts/db-test.sh
+
+  staging:
+    name: Migrate and test staging
+    needs: test
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: staging-infra
+    env:
+      PGPORT: "5432"
+      PGDATABASE: postgres
+      PGSSLMODE: verify-full
+      PGSSLROOTCERT: ${{ github.workspace }}/infra/db/supabase-root-2021-ca.crt
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Find the session pooler
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: |
+          if [ -z "$SUPABASE_ACCESS_TOKEN" ]; then
+            echo "::error::Add SUPABASE_ACCESS_TOKEN to the staging-infra environment."
+            exit 1
+          fi
+          answer="$RUNNER_TEMP/pooler.json"
+          trap 'rm -f "$answer"' EXIT
+          # The token goes to curl on stdin, not on its command line.
+          printf 'header = "Authorization: Bearer %s"\n' "$SUPABASE_ACCESS_TOKEN" \
+            | curl -fsS --proto '=https' --max-time 30 -K - \
+              "https://api.supabase.com/v1/projects/$SUPABASE_PROJECT_REF/config/database/pooler" \
+              -o "$answer"
+          # The primary database's pooler host. Its session mode listens on 5432 (PGPORT above),
+          # whatever port the answer gives for transaction mode.
+          host="$(jq -r '[(if type == "array" then .[] else . end) | objects
+                          | select(.database_type == "PRIMARY")][0].db_host // empty' "$answer" 2> /dev/null || true)"
+          case "$host" in
+            *[!a-z0-9.-]* | "") host="" ;;
+            *.pooler.supabase.com) ;;
+            *) host="" ;;
+          esac
+          if [ -z "$host" ]; then
+            # Field names only, never values.
+            fields="$(jq -r '[(if type == "array" then .[0] else . end) | objects | keys[]] | join(",")' "$answer" 2> /dev/null || true)"
+            echo "::error::No session pooler host in Supabase's answer (fields: ${fields:-none})."
+            exit 1
+          fi
+          echo "PGHOST=$host" >> "$GITHUB_ENV"
+          echo "PGUSER=postgres.$SUPABASE_PROJECT_REF" >> "$GITHUB_ENV"
+      - name: Apply the migrations
+        env:
+          PGPASSWORD: ${{ secrets.SUPABASE_DB_OWNER_PASSWORD }}
+        run: |
+          if [ -z "$PGPASSWORD" ]; then
+            echo "::error::Add SUPABASE_DB_OWNER_PASSWORD to the staging-infra environment."
+            exit 1
+          fi
+          # As on the throwaway database, a migration warning is a bug: fail on it.
+          status=0
+          out="$(sh scripts/db-migrate.sh infra/db/migrations 2>&1)" || status=$?
+          printf '%s\n' "$out"
+          if [ "$status" -ne 0 ]; then
+            exit "$status"
+          fi
+          if printf '%s\n' "$out" | grep -q 'WARNING:'; then
+            echo "::error::A migration raised a warning on staging; fix it with a new migration."
+            exit 1
+          fi
+      - name: Run the database tests against staging
+        env:
+          PGPASSWORD: ${{ secrets.SUPABASE_DB_OWNER_PASSWORD }}
+        run: sh scripts/db-test.sh --existing
