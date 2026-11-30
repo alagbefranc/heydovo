@@ -50,10 +50,15 @@ jobs:
         working-directory: templates/worker
         run: pnpm exec wrangler deploy --env dev
       # The first deploy creates the DNS record and certificate, which can take a minute or two.
+      # Resolve through Cloudflare's DNS over HTTPS: the runner's own resolver caches the "not found"
+      # answer from a lookup made just before the record existed and keeps returning it. The short
+      # wait keeps the first lookup after the record is published, so no resolver caches a miss.
       - name: Check /health
         env:
           HEALTH_URL: https://template-dev.heydovo.com/health
         run: |
+          sleep 20
           curl --fail --silent --show-error --retry 18 --retry-delay 10 --retry-all-errors \
+            --doh-url https://cloudflare-dns.com/dns-query \
             "$HEALTH_URL" | tee "$RUNNER_TEMP/health.json"
           grep -q '"status":"ok"' "$RUNNER_TEMP/health.json"
