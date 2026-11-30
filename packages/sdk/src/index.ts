@@ -7,5 +7,6 @@ export * from "./events/outbox";
 export * from "./events/sql";
 export * from "./guards";
 export * from "./ids";
+export * from "./masking";
 export * from "./rpc/client";
 export * from "./rpc/policy";
