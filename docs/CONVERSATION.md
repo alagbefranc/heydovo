@@ -41,13 +41,13 @@ Natural wording, but always containing: vendor, items or service, each price, de
 ## 5. Vendors talk to Dovo naturally too
 Verified vendor staff numbers get a vendor-mode agent with vendor tools only: "got it, ready in 20" accepts D4821 with a 20-minute ready time; "out of palm oil" starts a substitution offer; "close early today" pauses orders after confirming. Dovo always confirms the action back ("D4821 accepted, ready by 6:40 pm"). If a message could refer to more than one order, or a number belongs to both a vendor and a customer and the meaning isn't clear from context, Dovo asks a one-line question instead of guessing. Short forms (`YES D4821`, `READY D4821`, `PICKED K7P2QX`, `PAUSE`) still work, but Dovo never asks vendors to use them.
 
-**Step-up hour (vendor safety)**: unusual plain text activity from a vendor number (for example three declines in a row within 30 minutes) → for the next hour, every vendor action from that number needs a one-time code. The code stays secret: it is shown in the vendor portal (logged in with 2FA) and sent to the owner by push/email, **never by SMS to the same number**. One code covers any action in that hour. Max 3 wrong tries → vendor actions from that number are blocked for the rest of the hour (portal only) and the owner is alerted. Template key: `vendor.stepup_code_required`.
+**Step-up hour (vendor safety)**: unusual plain text activity from a vendor number (for example three declines in a row within 30 minutes) → for the next hour, every vendor action from that number needs a one-time code. The code stays secret: it is shown in the vendor portal (logged in with 2FA) and sent to the owner by push/email, **never by SMS to the same number**. One code covers any action in that hour. Max 3 wrong tries → vendor actions from that number by SMS and RCS are blocked for the rest of the hour (WhatsApp and the vendor portal keep working) and the owner is alerted. Template key: `vendor.stepup_code_required`.
 
 ## 6. Security alerts ("Was this you?")
 Used for things like a PIN reset, a new device or number change, or an unusual payment attempt.
 - Message: a plain question, "Was this you?", with buttons "Yes, it was me" / "That wasn't me" on RCS and WhatsApp (button ids carry the alert id).
-- SMS fallback: the alert includes a short alert code (no-lookalike characters, expires with the alert). A typed reply such as "not me 4F9" freezes; the agent may read natural wording, but the **code is checked in code**, never by the model. Max 3 wrong codes per alert, then typed freezes stop for that alert.
-- **"That wasn't me" freezes immediately**: wallet spending blocked and any open PIN or payment links voided. Unfreezing needs secure link + OTP + PIN.
+- SMS fallback: the alert includes a short alert code (no-lookalike characters, expires with the alert) and the secure link. A typed reply such as "not me 4F9" freezes; the agent may read natural wording, but the **code is checked in code**, never by the model. Max 3 wrong codes per alert, then typed freezes stop for that alert.
+- **"That wasn't me" freezes immediately**: wallet spending blocked and any open PIN or payment links voided. Unfreezing needs secure link + OTP + PIN, and is done by staff instead while a PIN-reset cooldown or SIM-change block is active.
 - **"Yes, it was me" never unlocks anything on its own**; at most it continues to the secure link + OTP/PIN step.
 - Template keys: `security.was_this_you`, `security.frozen`, `security.unfrozen`.
 
@@ -104,6 +104,6 @@ Keys (packages/contracts/src/templates): `summary.product`, `summary.booking`, `
 
 **Security alert**
 > Dovo: Someone asked to reset your Hey Dovo PIN a minute ago. Was this you? [Yes, it was me] [That wasn't me]
-> (SMS version adds: "If it wasn't you, reply 'not me 4F9'.")
+> (SMS version adds: "If it wasn't you, reply 'not me 4F9' or tap this secure link: heydovo.com/l/…")
 > Ama: that wasn't me
 > Dovo: Thanks, I've frozen wallet spending so nobody can use it. When you're ready, tap here to secure your account: heydovo.com/l/…

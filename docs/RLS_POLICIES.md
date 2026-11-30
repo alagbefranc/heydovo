@@ -62,8 +62,9 @@ await sql.begin(async (tx) => {
 Provide this as one helper (`withActor`) in each service; a lint rule forbids database access outside it. [CONFIRM Hyperdrive pooling behaviour with transaction-local settings in a test.]
 
 **Vendor status travels in the actor.** api-gateway gets the vendor's status from vendor-service (cached briefly; never from the token) and passes it with the vendor id and role, so `app.vendor_status` is set alongside `app.vendor_id` and `app.vendor_role`. Membership in `app_metadata` is written when the owner applies, before review (docs/AUTH.md §3), so membership alone must never open an operational table:
-- **Operational tables** need `approved`: catalogue writes that customers see, orders, quote requests and payouts. Every vendor clause on them adds `(select ctx.vendor_status()) = 'approved'`, so an applicant, or a vendor whose status is `paused`, `rejected` or `closed`, gets no rows. (A store paused with PAUSE is a location setting, not this status.)
-- **Onboarding rows** keep the vendor clause without the status check, so an applicant (`applied`, `under_review`) can finish its own application: the vendor profile, its locations and its documents.
+- **Operational tables** need `approved`: catalogue writes that customers see, orders, quote requests and payouts. Every vendor clause on them adds `(select ctx.vendor_status()) = 'approved'` (except the reads in the next point), so an applicant or a vendor whose status is `rejected` gets no rows, and a `paused` or `closed` vendor gets none beyond the read-only exception below. (A store paused with PAUSE is a location setting, not this status.)
+- **Paused or closed vendors** (`paused`, `closed`) keep read-only access to what is still running or owed to them: their own in-flight orders and bookings, payouts, earnings and statements. The vendor clause of the SELECT policy on orders (with their items, bookings and status events) and on payouts accepts `in ('approved', 'paused', 'closed')`; every INSERT, UPDATE and DELETE stays approved-only, and so does everything else. Reading covers all of the vendor's own rows, history included: it is their own data, and nothing can be changed (D-047).
+- **Onboarding rows** keep the vendor clause without the status check, so an applicant (`applied`, `under_review`) can finish its own application: the vendor profile, its locations and its documents. Applicants and `rejected` vendors see only these rows.
 - **Catalogue search** must hide vendors that are not approved, whoever is asking (below).
 
 **Actor kinds**: `user` (customer), `vendor`, `staff`, `system` (the service's own background work: event consumers, Workflows, scheduled jobs). Use `system` only in background code paths, never for requests that came from a person.
@@ -129,10 +130,11 @@ Onboarding rows (`vendors.vendors`, locations, `vendors.vendor_documents`) use t
 
 ### Two-party table (example: `orders.orders`)
 ```sql
+-- A paused or closed vendor still reads its own orders; every write below needs approved.
 create policy orders_select on orders.orders for select to svc_orders_app using (
   ((select ctx.actor_kind()) = 'user'   and user_id   = (select ctx.user_id()))
   or ((select ctx.actor_kind()) = 'vendor' and vendor_id = (select ctx.vendor_id())
-      and (select ctx.vendor_status()) = 'approved')
+      and (select ctx.vendor_status()) in ('approved', 'paused', 'closed'))
   or (select ctx.actor_kind()) = 'system'
   or (select ctx.staff_role()) in ('support', 'ops', 'finance', 'owner')
 );
@@ -171,6 +173,12 @@ create policy ledger_select on wallet.ledger_entries for select to svc_wallet_ap
 ```
 Customer balances are read through wallet's own code as `system` and return only that customer's figures.
 
+### Outbox and consumer dedupe (every service schema)
+Every service schema has two more tables, built in step 2 (docs/SYSTEM_DESIGN.md, point 18):
+- `outbox`: the events a state change publishes, written in the same transaction as that change, so a crash can never lose one. The insert runs under the request's own actor context (the same `withActor` transaction). The publisher and the sweeper (which picks up rows left unsent) run with `app.scope = 'internal'` (docs/SECURITY.md, Platform). A sent row is deleted, not kept, because some events carry a pickup code.
+- `processed_events`: the event ids a consumer has already handled, so a redelivered event is applied once.
+- Their policies come with the first service's RLS baseline (step 3): `outbox` accepts an INSERT from any actor of the owning service; SELECT, UPDATE and DELETE only with `app.scope = 'internal'`; never an open `with check (true)` plus a readable SELECT, because some outbox rows carry a pickup code until they are sent.
+
 ### Browser path: vendor live inbox (`notify.vendor_inbox`)
 Minimal rows with no personal data: `(id, vendor_id, location_id, kind, ref, created_at)`. The portal subscribes through Supabase Realtime, then fetches details through api-gateway.
 ```sql
@@ -198,7 +206,7 @@ create policy inbox_delete on notify.vendor_inbox for delete to svc_notify_app
 
 alter publication supabase_realtime add table notify.vendor_inbox;
 ```
-`app_metadata.vendor_ids` is written only by vendor-service with the server-side key. Never trust `user_metadata`. It is written when the owner applies, before review, and the JWT carries no vendor status, so an applicant's JWT already lists its vendor id. That is why rows exist only for approved vendors, and why every detail is fetched through api-gateway, which refuses a vendor that is not approved.
+`app_metadata.vendor_ids` is written only by vendor-service with the server-side key. Never trust `user_metadata`. It is written when the owner applies, before review, and the JWT carries no vendor status, so an applicant's JWT already lists its vendor id. That is why rows exist only for approved vendors, and why every detail is fetched through api-gateway, which refuses a vendor that is not approved (a paused or closed one may only read, above).
 
 ## Table-by-table summary
 | Table | SELECT | INSERT | UPDATE | DELETE |
@@ -213,9 +221,9 @@ alter publication supabase_realtime add table notify.vendor_inbox;
 | vendors.vendor_staff | own vendor (approved; before approval, only the owner's own row, to verify the phone [CONFIRM]), system, owner | own vendor owner (approved) | own vendor owner (approved; before approval, the owner's own row [CONFIRM]) | own vendor owner (approved) |
 | catalogue.products, services_offered | active rows of approved vendors to all, own approved vendor all rows | own approved vendor owner/manager | own approved vendor | own approved vendor owner |
 | catalogue.quote_requests | own user, own approved vendor, system | own user | own approved vendor (quote), own user (accept), system | — |
-| orders.orders, order_items, bookings | own user, own approved vendor, system, staff | own user (drafts), system | own user, own approved vendor, system, support/ops/owner | — |
+| orders.orders, order_items, bookings | own user, own vendor (approved; paused or closed: read only), system, staff | own user (drafts), system | own user, own approved vendor, system, support/ops/owner | — |
 | orders.status_events | as orders | system, actor of the change | — | — |
-| wallet.payouts | own approved vendor, system, finance/owner | system | system | — |
+| wallet.payouts | own vendor (approved; paused or closed: read only), system, finance/owner | system | system | — |
 | wallet.* (other tables) | system, finance/owner | system | holds: system | — |
 | delivery.* | system, ops/owner | system | system | — |
 | notify.vendor_inbox | own vendor (browser, AAL2); rows exist only while the vendor is approved | system, approved vendors only | — | system (retention, and when the vendor stops being approved) |
@@ -235,4 +243,5 @@ For every table:
 - Runtime roles cannot read other schemas and have `NOBYPASSRLS`.
 - Vendor status: an applicant (`applied`, `under_review`) reads and writes its own vendor profile, locations and documents, cannot write catalogue rows that customers see, and cannot see orders, quote requests or payouts. No vendor status set → no rows on operational tables.
 - Catalogue search never returns a product or service of a vendor that is not approved (`applied`, `under_review`, `paused`, `rejected`, `closed`).
-- A vendor whose status becomes `paused` loses operational access: no catalogue writes, no orders, no payouts; its inbox rows are removed and no new ones are written.
+- A vendor whose status becomes `paused` or `closed` loses every operational write: no catalogue writes, no order, booking or quote changes; its inbox rows are removed and no new ones are written.
+- A `paused` or `closed` vendor still reads its own orders, bookings and payouts, and cannot insert, update or delete any of them; `applied`, `under_review` and `rejected` vendors see only their onboarding rows.

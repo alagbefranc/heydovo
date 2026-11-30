@@ -24,6 +24,7 @@ Implemented in auth-security-service (customers, links, checks), Supabase Auth (
 | Spend from wallet (order, hold, tip) | PIN on a secure page, every time |
 | Pay by link | Stripe Checkout (card 3-D Secure as Stripe decides) |
 | Change PIN, add/change email, close account, privacy request | Secure link + OTP |
+| Unfreeze the account after your own "That wasn't me" | Secure link (`unfreeze`) + OTP + PIN; refused while a PIN-reset cooldown or a SIM-change block is active. Then, and for any freeze set by staff or after a lost chargeback, only staff can lift it (docs/ALGORITHMS.md §18) |
 | Change address or language | Chat is enough; the next order summary shows the new address |
 | First spend after 90 days inactive, after a secret exposure, or after a PIN reset | OTP + PIN |
 
@@ -88,8 +89,8 @@ OAuth 2.1 + PKCE. Login by phone OTP; the linked account is the same customer ac
 
 ## 8. Implementation checklist
 - api-gateway verifies Supabase JWTs against the project's JWKS (asymmetric signing keys [CONFIRM enabled]), checks `aal2`, role and vendor membership from `app_metadata`, and checks the Zero Trust Access JWT for admin routes. One exception to the membership check: an AAL2 user with no vendor membership may call the applicant endpoints, and only those (§3).
-- api-gateway also checks the vendor's status, not only membership: it comes from vendor-service (through auth-security's session check, cached briefly), never from the token. Operational routes need `approved`; the onboarding routes accept any status. The status travels in the actor, so RLS checks it again (docs/RLS_POLICIES.md).
+- api-gateway also checks the vendor's status, not only membership: it comes from vendor-service (through auth-security's session check, cached briefly), never from the token. Operational routes need `approved`; the onboarding routes accept any status. A `paused` or `closed` vendor also keeps the read-only routes for its own in-flight orders and bookings, payouts, earnings and statements (money owed to it); every write still needs `approved`. The status travels in the actor, so RLS checks it again (docs/RLS_POLICIES.md).
 - No access decisions in front-end code; the UI only hides what the API also blocks.
 - Supabase secret / service-role keys are server-only (docs/ENV.md). Browsers get only the publishable key, and only in the vendor and admin portals.
 - All auth, OTP, PIN and reset routes: Turnstile + strict rate limits + generic error messages.
-- Tests: the full access matrix as automated tests (each cell allow and deny), token without `aal2` rejected, edited `user_metadata` ignored, expired/rotated refresh tokens rejected, reset revokes sessions, PIN-reset cooldown enforced, an applicant limited to the applicant and onboarding endpoints, a vendor that is not approved refused on every operational route.
+- Tests: the full access matrix as automated tests (each cell allow and deny), token without `aal2` rejected, edited `user_metadata` ignored, expired/rotated refresh tokens rejected, reset revokes sessions, PIN-reset cooldown enforced, an applicant limited to the applicant and onboarding endpoints, a vendor that is not approved refused on every operational route except those read-only routes for a paused or closed one.

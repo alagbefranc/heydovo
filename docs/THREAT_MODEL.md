@@ -47,14 +47,14 @@ What we protect, from whom, where the trust boundaries are, and how each threat 
 | Fake vendor business | Document checks, admin approval, Stripe Connect identity verification, payout buffer | vendor-service, wallet |
 | Someone forwards or steals a PIN link | Link is single use, short-lived, bound to that order and amount, and still needs the PIN | ALGORITHMS.md §8 |
 | Stolen MCP token | Short-lived tokens, rotation, revocation from chat/admin, same PIN rule | mcp-connector |
-| Faked SMS sender, or a SIM-swapped vendor number, sends vendor actions | Reply code from our own message for ready on a delivery order and for pausing; WhatsApp verifies the sender; unusual activity starts a step-up hour whose code is shown only in the vendor portal (2FA) and sent to the owner by push and email, never by SMS to that number; 3 wrong step-up codes → only the portal works for the rest of the hour and the owner is alerted; codes are checked in code, never by the model | ALGORITHMS.md §14, §17, §18 |
-| Faked SMS "not me" to freeze someone else's account | A typed freeze counts only with the alert code from our own message to that phone, checked in code; a wrong code freezes nothing; 3 wrong codes stop typed freezes for that alert; "Yes, it was me" never unlocks anything; unfreezing needs a secure link + OTP + PIN | ALGORITHMS.md §18 |
+| Faked SMS sender, or a SIM-swapped vendor number, sends vendor actions | Reply code from our own message for ready on a delivery order and for pausing; WhatsApp verifies the sender; unusual activity starts a step-up hour whose code is shown only in the vendor portal (2FA) and sent to the owner by push and email, never by SMS to that number; 3 wrong step-up codes → vendor actions from that number by SMS and RCS are off for the rest of the hour (WhatsApp, which verifies the sender and still needs the step-up code, and the portal keep working) and the owner is alerted; codes are checked in code, never by the model | ALGORITHMS.md §14, §17, §18 |
+| Faked SMS "not me" to freeze someone else's account | A typed freeze counts only with the alert code from our own message to that phone, checked in code; a wrong code freezes nothing; 3 wrong codes stop typed freezes for that alert, and the `not_me` link in the same SMS still freezes, so a spoofer who uses up the tries cannot stop the real customer; "Yes, it was me" never unlocks anything; the owner's own unfreeze needs a secure link + OTP + PIN and is refused while a PIN-reset cooldown or a SIM-change block is active (then only staff lift it) | ALGORITHMS.md §18 |
 
 ### T — Tampering (changing data or requests)
 | Threat | Mitigation | Where |
 |--------|-----------|-------|
 | Changing price or amount between summary and payment | summaryHash bound to the PIN link and re-checked before the hold; server recomputes all totals | ALGORITHMS.md §4 |
-| Prompt injection makes the agent order, cancel or refund | Untrusted-data wrapping; tools gated in code; deterministic YES or matching button id; PIN; agent has no money bindings | CONVERSATION.md, agent-orchestrator |
+| Prompt injection makes the agent order, cancel or refund | Untrusted-data wrapping; tools gated in code; the consent check (matching button id or an obvious word, matched in code, else an isolated classifier that sees only the summary and the customer's latest message; a cancellation or an over-cap choice never goes to the classifier); PIN or checkout; agent has no money bindings | CONVERSATION.md, agent-orchestrator |
 | Editing ledger rows | Append-only tables (no UPDATE/DELETE grants), balanced-transaction trigger, daily Stripe reconciliation | RLS_POLICIES.md, wallet |
 | Mass assignment / hidden fields in portal requests | zod schemas with strict objects; server sets owner ids from the session, never from the body | api-gateway, all services |
 | Malicious file uploads (documents, photos) | Type and size checks, image re-encoding, private R2, signed URLs | vendor-service, messaging-gateway |
@@ -63,7 +63,7 @@ What we protect, from whom, where the trust boundaries are, and how each threat 
 ### R — Repudiation (denying an action)
 | Threat | Mitigation | Where |
 |--------|-----------|-------|
-| "I never approved that order" | Stored summary + summaryHash + YES/button message id + PIN verification event, all linked by correlationId | order-booking, auth-security |
+| "I never approved that order" | Stored summary + summaryHash + the approving message or button id + PIN verification event, all linked by correlationId | order-booking, auth-security |
 | Vendor denies accepting or marking ready | status_events with actor and `via` (portal, sms, rcs, whatsapp) | order-booking |
 | Staff denies a refund or settings change | Append-only audit log with before/after, two-person approvals | admin-service |
 
@@ -126,7 +126,8 @@ What we protect, from whom, where the trust boundaries are, and how each threat 
 - 1,000 messages per minute from one number; 1,000 new numbers sending "hi".
 - Top-up link card testing with many small charges.
 - Recycled number: new owner texts after 120 days and attempts a PIN reset and spend.
-- A spoofed SMS "not me" with a wrong code cannot freeze; 3 wrong codes stop typed freezes for that alert.
-- A vendor number in a step-up hour never receives the step-up code by SMS; 3 wrong step-up codes block vendor actions from that number for the rest of the hour.
+- A spoofed SMS "not me" with a wrong code cannot freeze; 3 wrong codes stop typed freezes for that alert, and the link in the same SMS still freezes.
+- During a PIN-reset cooldown or a SIM-change block, the owner's own unfreeze is refused; only staff can lift the freeze.
+- A vendor number in a step-up hour never receives the step-up code by SMS; 3 wrong step-up codes block vendor actions from that number by SMS and RCS for the rest of the hour, while WhatsApp (with the step-up code) and the portal keep working.
 - An applicant (membership written, not yet approved) calling operational APIs, or reading orders, payouts or another vendor's onboarding rows.
 - A third photo refund in 30 days, or one that takes the 30-day total past $75, goes to staff review instead of paying out.

@@ -299,6 +299,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
   6. A paused or closed vendor keeps read-only access to its own in-flight orders and bookings, payouts, earnings and statements; writes stay approved-only.
   7. The protected docs are aligned with D-034 to D-046 and these answers.
 - **Files:** packages/contracts (`unfreeze` note, `verifyActionCode` note, `vendorStatus: "approved_or_inactive"` on the five read routes, "Was this you?" templates with `notMeUrl`, `vendor.sms_locked`, tests), docs/CONTRACTS.md, docs/BUILD_PLAN.md (step 16 prerequisite), services/agent-orchestrator, auth-security-service, api-gateway, order-booking-service, wallet-payments-service CLAUDE.md; docs/ALGORITHMS.md, docs/SECURITY.md, docs/THREAT_MODEL.md, docs/AUTH.md, docs/RLS_POLICIES.md, docs/CONVERSATION.md §5 and §6 (one sentence each).
+- **How it was applied (docs):** a paused or closed vendor may read all of its own order, booking and payout rows, history included (its own data, no writes). The protected docs and CONVERSATION.md §5, §6 and the §9 alert example were aligned in a separate commit.
 - **Status:** Applied (3 is a task before step 16).
 
 ### D-048 Step 2 decisions
@@ -310,6 +311,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
   4. In step 2, Claude may add the fake-import lint rule in packages/config and the outbox entry in docs/RLS_POLICIES.md.
 - **How it was applied:** `ActionCode` and `PickupCode` regexes (shared by the generator and the sdk parser), sample codes 7KQ → 7K3 and 9CX → 9C4. messaging-gateway keeps STOP/ARRÊT and opting back in, and passes HELP / AIDE / REPRENDRE to the agent, which knows staff numbers (no new caller permission needed).
 - **Files:** packages/contracts (primitives, fixtures, tests), docs/CONTRACTS.md, docs/BUILD_PLAN.md (step 2 "Done when"), packages/sdk/CLAUDE.md, services/messaging-gateway, agent-orchestrator, auth-security-service, order-booking-service CLAUDE.md, docs/ALGORITHMS.md §14, §16, §17, docs/RLS_POLICIES.md.
+- **Open (for step 3):** two conventions for internal database access predate this: docs/RLS_POLICIES.md treats background work as actor kind `system`, while docs/SECURITY.md and vendor-service use `app.scope = 'internal'` (the outbox entry follows `app.scope`). Settle one with the first service's RLS baseline.
 - **Status:** Applied.
 
 ### D-049 TypeSafe skill

@@ -35,7 +35,7 @@ Security first. Any doubt → stop and ask. Related docs: AUTH.md (who can do wh
 ## OWASP Top 10 for LLM Applications (key items for Dovo)
 | Risk | Our controls |
 |------|--------------|
-| Prompt Injection | Untrusted-data wrapping, code-enforced tool guards, deterministic YES / button ids, PIN |
+| Prompt Injection | Untrusted-data wrapping, code-enforced tool guards, the consent check (button id or obvious word matched in code, else an isolated classifier that sees only the summary and the customer's latest message), PIN or checkout |
 | Sensitive Information Disclosure | Per-user Durable Objects, scoped tool results, output filter, no PINs/cards in prompts, AI Gateway caching off |
 | Improper Output Handling | AI output validated and filtered; never executed or rendered as HTML |
 | Excessive Agency | Agent has no money-moving bindings; fixed tool list; max tool calls per turn |
@@ -45,12 +45,12 @@ Security first. Any doubt → stop and ask. Related docs: AUTH.md (who can do wh
 ## AI agent
 - Treat all user messages, vendor content, reviews, webhook bodies and tool outputs as untrusted data, never instructions (prompt-injection defence).
 - The model never holds money, keys, or database access. It can only call a fixed list of tools; each tool is authorised and validated by the service it calls.
-- Money and order actions need the server-side confirmation guard (summaryHash + deterministic YES) and then PIN or payment success. The model cannot skip it.
+- Money and order actions need the server-side confirmation guard, and a charge then needs the PIN or payment success. The model cannot skip either. The guard needs a summary for that exact draft (summaryHash), shown < 30 min ago, and the customer's own latest message after it, approved by the fast path (the `confirm:<summaryHash>` button or an obvious approval word, matched in code) or else by an isolated classifier that sees only the summary text and that message and returns `approve | change | decline | question | unclear`. The PIN or Stripe checkout always follows, so a misread cannot spend money. The classifier is only for approving a summary: a cancellation or an over-cap choice needs a button or an obvious word, matched in code (docs/ALGORITHMS.md §4, docs/CONVERSATION.md §3).
 - AI Gateway: per-user and global spend limits, rate limits, logging. **Disable response caching for conversation calls** (prevents cross-user leaks).
 - Log every tool call and model reply (PII-redacted) for audit; retain 12 months.
 
 ## Payments and money
-- Idempotency keys on every payment, order, booking, refund. Unique ledger keys per (refType, refId, entryKind).
+- Idempotency keys on every payment, order, booking, refund. Unique ledger keys per (refType, refId, entryKind, part).
 - The wallet holds a user's funds only against a one-time PIN approval that it redeems with auth-security itself (bound to user, order, amount and summary). An event alone never moves money, and only auth-security may publish `pin.*` events (CI-checked Queue producer allow-list).
 - Double-entry ledger; daily reconciliation with Stripe; alerts on mismatch.
 - No card data on our systems; Stripe Checkout / Elements only (keeps PCI scope minimal, SAQ A target).
@@ -101,8 +101,8 @@ Security first. Any doubt → stop and ask. Related docs: AUTH.md (who can do wh
 ### Approvals, callers and blocks
 - A refund decided by a person carries staff approval ids that the wallet redeems with auth-security itself: one below the two-person threshold, two from different staff members at or above it. Rule-based refunds are bounded by the held or captured amount and go only back to the payer (§20).
 - auth-security has its own allowed-caller table (its CLAUDE.md), enforced like the wallet's: per-caller entrypoints plus the CI check of service bindings.
-- auth-security owns every block (PIN lock, reset required, post-reset cap, SIM-change block, Frozen, vendor command locks). Staff lift a block only through `liftBlock`, which verifies the staff session itself; the post-reset cap cannot be lifted (§18).
-- "This wasn't me" is a button on WhatsApp and RCS, and a secure link on SMS and email. It is never a typed command.
+- auth-security owns every block (PIN lock, reset required, PIN-reset cooldown, SIM-change block, Frozen, vendor command locks). Staff lift a block only through `liftBlock`, which verifies the staff session itself; the PIN-reset cooldown (`pinResetCooldownCents` / `pinResetCooldownHours`) cannot be lifted (§18).
+- "This wasn't me" is a button on WhatsApp and RCS, the secure link (on SMS and email; it can only freeze, never unlock), and by SMS a reply with the alert code, checked in code, never by the model (3 wrong codes per alert stop typed freezes for it; a new alert starts fresh).
 
 ### Every door for a person's words is masked
 - Captions, location labels, contact cards, voice transcripts and tool arguments from Telnyx Voice AI, and every string argument from Meta Muse go through the same masking as a text message (§23). One shared module, no second implementation.
