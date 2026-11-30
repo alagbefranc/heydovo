@@ -67,7 +67,7 @@ Work that is not code (legal drafts, provider approvals, tax and privacy sign-of
 > - The allow-list and its CI check cover Queue producers as well as service bindings, for wallet-payments-service and auth-security-service, entrypoint by entrypoint.
 > - No role passwords or other secrets in Terraform state, plan output or CI logs: a rotation job outside Terraform sets them, state is remote, encrypted and locked, and CI scans plan output (docs/SECURITY.md, Infrastructure).
 > - Monitoring baseline and alerts, uptime checks on every `/health`, log retention of 90 days at most.
-> - Backups: point-in-time recovery where the plan allows, R2 versioning, and one rehearsed restore in staging.
+> - Backups: point-in-time recovery (approved, D-059), a nightly copy of the R2 `docs` and `evidence` buckets to a backup bucket whose copies expire at the retention period (none set yet for dispute evidence [CONFIRM]), erasure deleting from both (R2 has no versioning, D-059), and one rehearsed restore in staging.
 > - Rotation runbooks for database role passwords and provider tokens.
 > - Terraform as modules with per-environment variables, and GitHub environments staging and prod (staging's are `dev` for Worker deploys and `staging-infra`, D-055), so production in step 23 is a new workspace, not new code.
 > - Move the deploy workflow and the Worker template from `dev` to `staging` and remove the old dev Worker (D-053).

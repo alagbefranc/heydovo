@@ -41,13 +41,14 @@ What we protect, from whom, where the trust boundaries are, and how each threat 
 ### S — Spoofing (pretending to be someone)
 | Threat | Mitigation | Where |
 |--------|-----------|-------|
-| Attacker controls a customer's number (SIM swap, recycled number) and spends the wallet | PIN required for every spend; re-verification after 90 days inactive; 24 h spending cooldown after PIN reset; support identity check for long-inactive resets; optional carrier lookup before large spends | AUTH.md §2, auth-security |
+| Attacker controls a customer's number (SIM swap, recycled number) and spends the wallet | PIN required for every spend; re-verification after 90 days inactive; 24 h spending cooldown after PIN reset; a reported SIM change blocks wallet approvals for 72 h and puts the account in staff review; when the block ends, the PIN-reset cooldown still follows, as before D-059 [CONFIRM], and the first spend needs OTP + PIN (D-059). OTP + PIN alone does not stop this attacker, who after a SIM swap holds the OTP and, after the PIN reset, the new PIN too: the block, the staff review and the cooldown cap are what limit the spend (if the owner does not confirm the cooldown after the block, only the block and the staff review do, D-059); support identity check for long-inactive resets; optional carrier lookup before large spends | AUTH.md §2, auth-security |
 | Forged provider webhook (fake "payment succeeded", fake inbound message) | Signature + timestamp verification, replay window, dedupe by provider event id; payment state always re-checked with Stripe | SECURITY.md, messaging-gateway, wallet |
 | Vendor or staff account takeover (phishing, credential stuffing) | Mandatory TOTP 2FA (AAL2), breached-password check, Turnstile, rate limits, session revocation, step-up for sensitive staff actions | AUTH.md §3–4 |
 | Fake vendor business | Document checks, admin approval, Stripe Connect identity verification, payout buffer | vendor-service, wallet |
 | Someone forwards or steals a PIN link | Link is single use, short-lived, bound to that order and amount, and still needs the PIN | ALGORITHMS.md §8 |
 | Stolen MCP token | Short-lived tokens, rotation, revocation from chat/admin, same PIN rule | mcp-connector |
-| Faked SMS sender, or a SIM-swapped vendor number, sends vendor actions | Reply code from our own message for ready on a delivery order and for pausing; WhatsApp verifies the sender; unusual activity starts a step-up hour whose code is shown only in the vendor portal (2FA) and sent to the owner by push and email, never by SMS to that number; 3 wrong step-up codes → vendor actions from that number by SMS and RCS are off for the rest of the hour (WhatsApp, which verifies the sender and still needs the step-up code, and the portal keep working) and the owner is alerted; codes are checked in code, never by the model | ALGORITHMS.md §14, §17, §18 |
+| Faked SMS sender, or a SIM-swapped vendor number, sends vendor actions | Reply code from our own message for ready on a delivery order and for pausing; WhatsApp verifies the sender; unusual activity starts a step-up hour whose code is shown only in the vendor portal (2FA) and sent to the owner by push and email, never by SMS to that number; 3 wrong step-up codes → vendor actions from that number by SMS and RCS are off for the rest of the hour (WhatsApp, which verifies the sender and still needs the step-up code, and the portal keep working) and the owner is alerted; codes are checked in code, never by the model; booking the courier at vendor acceptance (D-059) waits for the owner's answers to its [CONFIRM]s (ALGORITHMS.md §11), so for now the READY code still guards the courier booking | ALGORITHMS.md §11, §14, §17, §18 |
+| Faked RCS sender (an inbound RCS sender may not be verified) | Treated as spoofable like SMS unless Telnyx confirms RCS senders are verified, so the coded actions on RCS follow the SMS rule (D-059) | ALGORITHMS.md §14, messaging-gateway |
 | Faked SMS "not me" to freeze someone else's account | A typed freeze counts only with the alert code from our own message to that phone, checked in code; a wrong code freezes nothing; 3 wrong codes stop typed freezes for that alert, and the `not_me` link in the same SMS still freezes, so a spoofer who uses up the tries cannot stop the real customer; "Yes, it was me" never unlocks anything; the owner's own unfreeze needs a secure link + OTP + PIN and is refused while a PIN-reset cooldown or a SIM-change block is active (then only staff lift it) | ALGORITHMS.md §18 |
 
 ### T — Tampering (changing data or requests)
@@ -56,6 +57,7 @@ What we protect, from whom, where the trust boundaries are, and how each threat 
 | Changing price or amount between summary and payment | summaryHash bound to the PIN link and re-checked before the hold; server recomputes all totals | ALGORITHMS.md §4 |
 | Prompt injection makes the agent order, cancel or refund | Untrusted-data wrapping; tools gated in code; the consent check (matching button id or an obvious word, matched in code, else an isolated classifier that sees only the summary and the customer's latest message; a cancellation or an over-cap choice never goes to the classifier); PIN or checkout; agent has no money bindings | CONVERSATION.md, agent-orchestrator |
 | Editing ledger rows | Append-only tables (no UPDATE/DELETE grants), balanced-transaction trigger, daily Stripe reconciliation | RLS_POLICIES.md, wallet |
+| A runtime role creates or drops an extension (Supabase's supautils allows it for any role): dropping PostGIS or pgvector with `CASCADE` removes other services' columns; adding `http` or `pg_net` makes outbound requests from the database | Single parameterised statements only (no multi-statement text), so one injected value cannot add a statement; a scheduled check alerts if the extension list or the `public` schema changes; point-in-time recovery; a Supabase support ticket asks to limit the list to the privileged role (D-059) | SECURITY.md, infra |
 | Mass assignment / hidden fields in portal requests | zod schemas with strict objects; server sets owner ids from the session, never from the body | api-gateway, all services |
 | Malicious file uploads (documents, photos) | Type and size checks, image re-encoding, private R2, signed URLs | vendor-service, messaging-gateway |
 | Compromised dependency or CI action | Pinned versions and lockfile, Dependabot, CVE gates, SBOM, pinned GitHub Action SHAs, minimal CI token scopes | TESTING.md, infra |
@@ -80,6 +82,7 @@ What we protect, from whom, where the trust boundaries are, and how each threat 
 | Catalogue and vendor scraping | Rate limits, bot protection, no bulk public endpoints | api-gateway, WAF |
 | Verbose errors | Generic error codes to clients; details only in redacted server logs | all |
 | Analytics re-identification | HMAC pseudonyms, no PII in the warehouse | analytics-service |
+| Supabase's platform roles (`postgres`, `supabase_read_only_user`, `supabase_etl_admin`) read every schema, outbox rows with pickup codes included | Accepted (D-059): they are Supabase's and the owner's own access. The Supabase dashboard login uses 2FA and is owner-only | ENV.md, infra |
 
 ### D — Denial of service (making it unusable or expensive)
 | Threat | Mitigation | Where |
@@ -98,6 +101,7 @@ What we protect, from whom, where the trust boundaries are, and how each threat 
 | An applicant acting as a live vendor (membership is written when it applies, before review) | api-gateway and RLS check the vendor's status as well as membership; until approval only the applicant and onboarding endpoints and its own onboarding rows | AUTH.md §3, §8, RLS_POLICIES.md |
 | Agent tool calls beyond its rights | Agent gets only read/draft entrypoints; wallet money entrypoints bound only to order-booking and admin | AUTH.md §6 |
 | Service role bypassing RLS | Runtime roles `NOBYPASSRLS`, not table owners, own schema only | RLS_POLICIES.md |
+| A runtime role changes its own password or role settings (any Postgres role may), for example through one injected statement | A password is still needed, and Supabase network restrictions narrow where it works: only Cloudflare's IP ranges (Hyperdrive's, shared by every Cloudflare customer) and the running CI job's own address; the role-password job resets each runtime role's password and settings on every run; a test checks the settings are empty (D-059) | SECURITY.md, infra |
 | Staff self-approving large refunds | Two-person rule + step-up 2FA + audit | admin-service |
 | Admin portal reachable from the internet | Zero Trust Access in front of the app login | infra |
 
@@ -128,6 +132,7 @@ What we protect, from whom, where the trust boundaries are, and how each threat 
 - Recycled number: new owner texts after 120 days and attempts a PIN reset and spend.
 - A spoofed SMS "not me" with a wrong code cannot freeze; 3 wrong codes stop typed freezes for that alert, and the link in the same SMS still freezes.
 - During a PIN-reset cooldown or a SIM-change block, the owner's own unfreeze is refused; only staff can lift the freeze.
+- One staff member alone cannot lift a fraud freeze on an account with open fraud or chargeback flags (D-059).
 - A vendor number in a step-up hour never receives the step-up code by SMS; 3 wrong step-up codes block vendor actions from that number by SMS and RCS for the rest of the hour, while WhatsApp (with the step-up code) and the portal keep working.
 - An applicant (membership written, not yet approved) calling operational APIs, or reading orders, payouts or another vendor's onboarding rows.
 - A third photo refund in 30 days, or one that takes the 30-day total past $75, goes to staff review instead of paying out.

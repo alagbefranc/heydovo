@@ -6,7 +6,7 @@ Every key the system needs, what kind it is, and where it lives.
 1. **Secrets live in Cloudflare** for Workers (`wrangler secret put` or Cloudflare Secrets Store), in **GitHub Actions environment secrets** for CI, and as sensitive Terraform variables fed from CI. Never in code, Git, logs, test fixtures, screenshots, or chat messages (including to an AI agent).
 2. **Local development**: each Worker reads `.dev.vars` (Wrangler) and each Next.js app reads `.env.local`. Both are in `.gitignore`. Commit only the `*.example` files, with fake values.
 3. **Browser = public only.** Only `NEXT_PUBLIC_*` variables reach the browser, and only values that are safe to publish: URLs, Supabase publishable key, Turnstile site key, Stripe publishable key, Sentry DSN. Never a secret key, a Supabase secret/service-role key, the Stripe secret key, Telnyx, OpenAI, courier or maps keys.
-4. **No database passwords in Workers.** Each service gets a Hyperdrive binding; the connection string (with that service's own role) is stored in the Hyperdrive config by a CI job outside Terraform, which generates the role's password and sets it through the Supabase Management API, so no password is ever in Terraform state or a log (D-054).
+4. **No database passwords in Workers.** Each service gets a Hyperdrive binding; the connection string (with that service's own role) is stored in the Hyperdrive config by a CI job outside Terraform, which generates the role's password and sets it through the Supabase Management API, so no password is ever in Terraform state or a log (D-054). Each run also resets the role's settings, and Supabase network restrictions accept database connections only from Cloudflare's IP ranges (Hyperdrive connects from them; other Cloudflare customers share them) and the running CI job's own address (D-059).
 5. **Separate values per environment** (staging, prod; D-053). Production secrets never go on laptops.
 6. **Least privilege**: Stripe restricted keys (only needed permissions), Cloudflare API tokens scoped per CI job and environment, one Telnyx API key per environment.
 7. **Rotation**: every 90 days and immediately on any suspicion. Peppers are versioned (`PIN_PEPPER_V1`, `_V2`): verify with the version stored next to the hash, re-hash with the newest on the next successful PIN.
@@ -102,4 +102,4 @@ Two GitHub environments for staging (D-054): `dev` deploys Workers to staging (i
 | SNYK_TOKEN | If Snyk is used |
 
 ## Not in any app
-Telnyx, Stripe, Meta Business, Cloudflare, Supabase and Uber dashboard logins: in the team password manager, each with 2FA, owner-only where possible.
+Telnyx, Stripe, Meta Business, Cloudflare, Supabase and Uber dashboard logins: in the team password manager, each with 2FA, owner-only where possible. The Supabase dashboard login is owner-only, since Supabase's platform roles read every schema (D-059).

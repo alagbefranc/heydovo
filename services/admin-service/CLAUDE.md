@@ -35,7 +35,7 @@ Role matrix for every endpoint, audit entries for every write, two-person approv
 - Delivery subsidy report: net of `delivery_subsidy_expense` by day and month, by city and vendor, orders over the cap, and the `deliveryFeeAdjustmentBps` and `deliveryAbsorbCapCents` settings (docs/ALGORITHMS.md §19).
 - Erasure tracking view and legal holds (docs/ALGORITHMS.md §22).
 - Yearly seller report and a copy per vendor, if the accountant confirms it applies (docs/LAUNCH.md).
-- New settings: `deliveryAbsorbCapCents`, `deliveryFeeAdjustmentBps`, `overCapDecisionMinutes`, `refundTwoPersonThresholdCents`, `postResetCapCents`, `postResetHoldHours`, `simChangeHoldHours`, the command thresholds.
+- New settings: `deliveryAbsorbCapCents`, `deliveryFeeAdjustmentBps`, `overCapRequoteWaitMinutes`, `overCapReplyMinutes`, `refundTwoPersonThresholdCents`, `pinResetCooldownCents`, `pinResetCooldownHours`, `simChangeHoldHours` (72 hours, D-059), the command thresholds.
 - Added tests: each review kind opens, is assigned and resolves; a lift or refund attempted through this service without valid approvals fails at auth-security or the wallet; the subsidy report matches ledger fixtures; evidence pack contents.
 
 ## Decisions of 2026-11-29 (docs/DECISIONS.md)
@@ -44,3 +44,7 @@ Role matrix for every endpoint, audit entries for every write, two-person approv
 - **Payout account changes (D-036):** record `payout_account.changed` in the audit log.
 - **Staff actor (AUTH.md §6):** the review-queue methods take the verified staff `actor` built by api-gateway, not a staff id field.
 - **Refunds (D-026):** goodwill refunds go to the wallet with staff approvals: one up to $100, two above, and a second approver once a staff member passes $500 approved alone in 24 hours.
+
+## Decisions of 2026-11-30, ninth round (D-059)
+- **Chargebacks:** the account's first chargeback pauses top-ups and ordering pending a support review [CONFIRM which review ends the pause and how: the `chargeback` review item is finance's evidence item, due before Stripe's deadline]. A chargeback confirmed as fraudulent closes the account, and any remaining balance goes back to the original payment method minus amounts owed (docs/ALGORITHMS.md §21). How the review's outcome reaches auth-security, the wallet and user-service is a contract change, to build.
+- **Lifting freezes:** a fraud freeze set by staff is lifted by one staff member with a reason, or two when the account has open fraud or chargeback flags; the customer lifts their own "That wasn't me" freeze with no staff (docs/ALGORITHMS.md §18). The lift itself stays the staff member's own `liftBlock` call to auth-security.

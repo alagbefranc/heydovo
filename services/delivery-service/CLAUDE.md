@@ -22,7 +22,7 @@ Adapters: `UberDirectAdapter` (https://developer.uber.com/docs/deliveries/overvi
 
 ## Key logic
 - Quotes, selection rule and fallbacks (§11). With Uber Direct as the only provider, no coverage or an outage falls back to vendor self-delivery if enabled, then to offering pickup. Re-quote if expired; never charge the user more than the summary (platform absorbs). `book` returns the booked `feeCents` so order-booking can pass any difference to the ledger as a delivery subsidy.
-- Book on `order.ready` (or schedule at ready_by where supported); cancel if the order is cancelled before pickup.
+- order-booking books at `order.ready`, where the READY reply code protects the booking by SMS; cancel if the order is cancelled before pickup. D-059 moves the booking to vendor acceptance, with the pickup time set to the vendor's ready time, where Uber Direct supports a scheduled pickup; it is not built until the owner answers its three [CONFIRM]s: (1) Uber Direct scheduled pickup; (2) a reply code on an SMS accept that books a courier, since today only READY carries one; (3) how the over-cap choices work at acceptance (docs/ALGORITHMS.md §11, §19).
 - Webhooks verified [CONFIRM Uber Direct signing method], deduped, mapped to our statuses.
 - Share only the data couriers need (first name, address, delivery notes; phone only if the provider requires it, as disclosed in the Privacy Policy).
 - Production access: build against the Uber Direct sandbox and apply for Uber Direct production access early [CONFIRM approval and timeline].
