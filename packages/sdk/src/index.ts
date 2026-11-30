@@ -1,3 +1,5 @@
-// Placeholder. This folder is built in docs/BUILD_PLAN.md step 2.
-// Read this folder's CLAUDE.md before adding code, and add a `test` script with the first code.
-export {};
+// Shared clients and rules for every service (packages/sdk CLAUDE.md). Test fakes live in
+// `@heydovo/sdk/testing` and are never imported by deployed code.
+export * from "./errors";
+export * from "./rpc/client";
+export * from "./rpc/policy";

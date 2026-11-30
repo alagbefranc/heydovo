@@ -7,6 +7,9 @@ export default defineConfig({
   test: {
     ...baseTest,
     include: ["test/**/*.test.ts"],
+    // The Workers runtime starts inside the first test of each file; while other packages' tests
+    // run in parallel (pnpm check, CI) that can take longer than Vitest's 5 s default.
+    testTimeout: 20_000,
     coverage: { thresholds: coverageThresholds.standard },
   },
 });

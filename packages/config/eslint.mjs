@@ -40,6 +40,59 @@ export default tseslint.config(
     },
   },
   {
+    // Fakes and fixtures are for tests only and must never reach a deployed Worker (packages/sdk
+    // CLAUDE.md; D-048). Test files and the sdk's own testing module are the only places they go.
+    files: ["**/*.ts", "**/*.tsx"],
+    ignores: [
+      "**/test/**",
+      "**/tests/**",
+      "**/e2e/**",
+      "**/*.test.ts",
+      "**/*.test.tsx",
+      "**/*.spec.ts",
+      "**/vitest.config.ts",
+      "packages/sdk/src/testing/**",
+    ],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          paths: [
+            {
+              name: "@heydovo/sdk/testing",
+              message: "Fakes are for tests only; deployed code uses the real clients.",
+            },
+            {
+              name: "@heydovo/contracts/fixtures",
+              message: "Contract fixtures are test data; deployed code never imports them.",
+            },
+          ],
+          patterns: [
+            {
+              group: ["**/testing", "**/testing/**", "**/test/fixtures", "**/test/fixtures/**"],
+              message: "Test helpers and fixtures never reach deployed code.",
+            },
+          ],
+        },
+      ],
+      "no-restricted-syntax": [
+        "error",
+        {
+          // `import("../testing/fake")`, `import("@heydovo/sdk/testing")`: \x2F is "/" (esquery
+          // regexes cannot contain a slash).
+          selector:
+            "ImportExpression[source.value=/(^|\\x2F)testing(\\x2F|$)|\\x2Ftest\\x2Ffixtures/]",
+          message:
+            "Test helpers and fakes are for tests only; deployed code uses the real clients.",
+        },
+        {
+          selector: "ImportExpression[source.value='@heydovo/contracts/fixtures']",
+          message: "Contract fixtures are test data; deployed code never imports them.",
+        },
+      ],
+    },
+  },
+  {
     files: ["**/*.mjs", "**/*.js"],
     languageOptions: {
       globals: globals.node,

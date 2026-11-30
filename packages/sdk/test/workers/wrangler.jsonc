@@ -1,0 +1,11 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  // A probe Worker for the sdk's tests in the real Workers runtime; never deployed.
+  "name": "sdk-rpc-probe",
+  "main": "./worker.ts",
+  // The same date as templates/worker, so RPC behaves as it will in every service.
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "send_metrics": false,
+}

@@ -1,0 +1,55 @@
+import { ALL_METHODS, RPC } from "@heydovo/contracts";
+import { describe, expect, it } from "vitest";
+
+import { backoffMs, isRetryable, retryPolicy } from "../src";
+
+const wallet = RPC["wallet-payments-service"];
+const auth = RPC["auth-security-service"];
+
+describe("retry policy", () => {
+  it("reads may be tried twice more", () => {
+    expect(retryPolicy(wallet.getBalance).retries).toBe(2);
+  });
+
+  it("money writes are never retried automatically, unless the call opts in to one same-key retry", () => {
+    for (const def of Object.values(wallet)) {
+      if (def.kind !== "write") continue;
+      expect(retryPolicy(def).retries, def.id).toBe(0);
+      expect(retryPolicy(def, "same-key-once").retries, def.id).toBe(
+        def.idempotency === "key" ? 1 : 0,
+      );
+    }
+  });
+
+  it("single-use token writes are never retried, checkSecretExposure included", () => {
+    expect(auth.checkSecretExposure.idempotency).toBe("token");
+    for (const def of ALL_METHODS.filter((method) => method.idempotency === "token")) {
+      expect(retryPolicy(def, "same-key-once").retries, def.id).toBe(0);
+    }
+    expect(retryPolicy(auth.verifyPin).retries).toBe(0);
+    expect(retryPolicy(auth.verifyActionCode).retries).toBe(0);
+  });
+
+  it("other writes with an idempotency key may be retried once", () => {
+    const writes = ALL_METHODS.filter(
+      (def) => def.idempotency === "key" && def.service !== "wallet-payments-service",
+    );
+    expect(writes.length).toBeGreaterThan(0);
+    for (const def of writes) expect(retryPolicy(def).retries, def.id).toBe(1);
+  });
+
+  it("a definite refusal is never retried, except UNAVAILABLE", () => {
+    expect(isRetryable({ kind: "timeout" })).toBe(true);
+    expect(isRetryable({ kind: "transport" })).toBe(true);
+    expect(isRetryable({ kind: "remote", code: "UNAVAILABLE", status: 503 })).toBe(true);
+    expect(isRetryable({ kind: "remote", code: "INSUFFICIENT_FUNDS", status: 402 })).toBe(false);
+    expect(isRetryable({ kind: "remote", code: "PIN_INCORRECT", status: 400 })).toBe(false);
+  });
+
+  it("backs off with jitter and a ceiling", () => {
+    expect(backoffMs(0, () => 0.999)).toBeLessThan(100);
+    expect(backoffMs(3, () => 0.999)).toBeLessThan(800);
+    expect(backoffMs(20, () => 0.999)).toBeLessThan(2_000);
+    expect(backoffMs(5, () => 0)).toBe(0);
+  });
+});
