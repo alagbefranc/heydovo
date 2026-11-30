@@ -218,10 +218,66 @@ export const orderBookingEventFixtures: EventFixtures<typeof orderBookingEvents>
     invalid: [booking, { ...booking, by: "staff" }],
   },
   "delivery.over_cap": {
-    valid: [{ orderId: sample.orderId, feeShownCents: 650, bookedQuoteCents: 1290 }],
+    valid: [
+      {
+        orderId: sample.orderId,
+        ref: sample.orderRef,
+        userId: sample.userId,
+        feeShownCents: 650,
+        quoteCents: 1290,
+        extraCents: 140,
+        extraSummaryHash: sample.summaryHash,
+        replyBy: sample.later,
+      },
+    ],
     invalid: [
-      { orderId: sample.orderId, feeShownCents: 650 },
-      { orderId: sample.orderId, feeShownCents: 6.5, bookedQuoteCents: 1290 },
+      { orderId: sample.orderId, feeShownCents: 650, bookedQuoteCents: 1290 },
+      {
+        orderId: sample.orderId,
+        ref: sample.orderRef,
+        userId: sample.userId,
+        feeShownCents: 650,
+        quoteCents: 1290,
+        extraCents: 0,
+        extraSummaryHash: sample.summaryHash,
+        replyBy: sample.later,
+      },
+      {
+        orderId: sample.orderId,
+        ref: sample.orderRef,
+        userId: sample.userId,
+        feeShownCents: 650,
+        quoteCents: 1290,
+        extraCents: 140,
+        replyBy: sample.later,
+      },
+    ],
+  },
+  "delivery.absorbed_over_cap": {
+    valid: [
+      {
+        orderId: sample.orderId,
+        ref: sample.orderRef,
+        absorbedCents: 640,
+        capCents: 500,
+        cause: "no_reply",
+      },
+    ],
+    invalid: [
+      {
+        orderId: sample.orderId,
+        ref: sample.orderRef,
+        absorbedCents: 640,
+        capCents: 500,
+        cause: "staff_decided",
+      },
+      {
+        orderId: sample.orderId,
+        ref: sample.orderRef,
+        absorbedCents: 0,
+        capCents: 500,
+        cause: "no_reply",
+      },
     ],
   },
 };

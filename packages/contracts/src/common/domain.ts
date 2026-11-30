@@ -1,6 +1,7 @@
 import { z } from "zod";
 
-import { Cents, IsoUtc, OrderRef, text, Uuid } from "./primitives";
+import { AuthUserId, Cents, IsoUtc, OrderRef, text, Uuid } from "./primitives";
+import { ServiceName } from "./services";
 
 /** Enums and value shapes that more than one service's contract uses. */
 
@@ -28,10 +29,55 @@ export const VendorActorVia = z
   .enum(["portal", "sms", "rcs", "whatsapp"])
   .meta({ id: "VendorActorVia" });
 
-/** The actor every vendor action carries: which staff member, and through which door. */
+/**
+ * The verified actor (docs/AUTH.md §6): built by api-gateway from a verified session or link, or by
+ * agent-orchestrator from a verified sender, never taken from a request body. A service still
+ * re-checks ownership, and RLS checks it again.
+ */
+
+/** A customer. Internal customer methods take `userId`; this is for paths that need the door too. */
+export const CustomerActor = z
+  .strictObject({
+    kind: z.literal("user"),
+    id: Uuid,
+    via: z.enum(["sms", "rcs", "whatsapp", "voice", "mcp", "link"]),
+  })
+  .meta({ id: "CustomerActor" });
+
+/**
+ * A vendor staff member: who (`id` is the staff record), which vendor, which role and locations,
+ * and through which door. Every vendor-portal method takes its vendor scope from here, never from
+ * a separate field a caller could set.
+ */
 export const VendorActor = z
-  .strictObject({ kind: z.literal("vendor"), staffId: Uuid, via: VendorActorVia })
+  .strictObject({
+    kind: z.literal("vendor"),
+    id: Uuid,
+    vendorId: Uuid,
+    role: z.enum(["owner", "manager", "staff"]),
+    locationIds: z.array(Uuid).max(50),
+    via: VendorActorVia,
+  })
   .meta({ id: "VendorActor" });
+
+/** A Hey Dovo staff member, signed in to the admin portal (Zero Trust Access + Supabase 2FA). */
+export const StaffActor = z
+  .strictObject({
+    kind: z.literal("staff"),
+    id: AuthUserId,
+    role: z.enum(["owner", "support", "finance", "ops"]),
+    via: z.literal("admin_portal"),
+  })
+  .meta({ id: "StaffActor" });
+
+/** A scheduled job, a Workflow or the agent acting on its own (an auto-cancel, a timeout). */
+export const SystemActor = z
+  .strictObject({ kind: z.enum(["system", "agent"]), service: ServiceName })
+  .meta({ id: "SystemActor" });
+
+export const VerifiedActor = z
+  .discriminatedUnion("kind", [CustomerActor, VendorActor, StaffActor, SystemActor])
+  .meta({ id: "VerifiedActor" });
 
 // --- Messaging ---------------------------------------------------------------------------------
 
@@ -177,7 +223,7 @@ export const LinkPurpose = z
   .meta({ id: "LinkPurpose" });
 
 export const OtpPurpose = z
-  .enum(["setup", "pin_reset", "reverify", "vendor_staff_phone", "muse_link"])
+  .enum(["setup", "pin_reset", "reverify", "privacy", "vendor_staff_phone", "muse_link"])
   .meta({ id: "OtpPurpose" });
 
 /** The table in §18. */
@@ -188,6 +234,8 @@ export const BlockKind = z
     "post_reset_cap",
     "sim_change",
     "frozen",
+    /** A PIN reset after 90+ days without activity: support checks identity before the wallet unlocks (AUTH.md §2). */
+    "inactive_reset",
     "step_up",
     "coded_lock",
     "staff_phone_frozen",
@@ -206,7 +254,7 @@ export const VendorStaffRole = z
 
 /** What a staff approval can be for (§20). */
 export const StaffApprovalAction = z
-  .enum(["refund", "lift_block", "chargeback_evidence", "delivery_over_cap", "close_wallet"])
+  .enum(["refund", "lift_block", "chargeback_evidence", "close_wallet"])
   .meta({ id: "StaffApprovalAction" });
 
 /** A vendor action that a message can invite, and a code or button token can carry (§17). */
@@ -222,7 +270,7 @@ export const ReviewItemKind = z
     "vendor_command_lock",
     "exposure_limit",
     "chargeback",
-    "delivery_over_cap",
+    "inactive_reset",
     "wallet_close_remainder",
     "erasure_overdue",
   ])
@@ -231,6 +279,9 @@ export const ReviewItemKind = z
 export type Actor = z.infer<typeof Actor>;
 export type ActorVia = z.infer<typeof ActorVia>;
 export type VendorActor = z.infer<typeof VendorActor>;
+export type StaffActor = z.infer<typeof StaffActor>;
+export type CustomerActor = z.infer<typeof CustomerActor>;
+export type VerifiedActor = z.infer<typeof VerifiedActor>;
 export type Channel = z.infer<typeof Channel>;
 export type Fulfilment = z.infer<typeof Fulfilment>;
 export type RefType = z.infer<typeof RefType>;

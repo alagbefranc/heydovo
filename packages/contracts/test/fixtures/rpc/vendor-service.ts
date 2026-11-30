@@ -12,7 +12,7 @@ type Out<M extends keyof typeof vendorServiceMethods> = z.input<
 >;
 
 const key = sample.idempotencyKey;
-const portalActor = { kind: "vendor", staffId: sample.staffId, via: "portal" } as const;
+const portalActor = sample.portalActor;
 const authUserId = "11111111-1111-4111-8111-111111111111";
 const location: Out<"getVendor">["locations"][number] = {
   locationId: sample.locationId,
@@ -53,7 +53,7 @@ const applyInput: In<"apply"> = {
   idempotencyKey: key,
 };
 const uploadInput = {
-  vendorId: sample.vendorId,
+  actor: portalActor,
   kind: "insurance_liability",
   contentType: "application/pdf",
   sizeBytes: 480_000,
@@ -75,12 +75,10 @@ const staffMatch: Out<"getStaffByPhone">["items"][number] = {
   phoneVerifiedAt: sample.time,
 };
 const staffPhone = {
-  vendorId: sample.vendorId,
-  staffId: sample.staffId,
+  actor: portalActor,
   phoneE164: sample.vendorPhone,
 } as const;
 const pauseInput = {
-  vendorId: sample.vendorId,
   locationId: sample.locationId,
   actor: sample.vendorActor,
   idempotencyKey: key,
@@ -105,6 +103,74 @@ export const vendorServiceRpcFixtures: RpcFixtures<typeof vendorServiceMethods> 
       ],
     },
   },
+  getApplication: {
+    input: {
+      valid: [{ authUserId }],
+      invalid: [{}, { authUserId: "me" }, { authUserId, vendorId: sample.vendorId }],
+    },
+    output: {
+      valid: [
+        {
+          vendorId: sample.vendorId,
+          status: "applied",
+          submittedAt: sample.time,
+          documents: [{ kind: "insurance_liability", status: "pending" }],
+          ownerPhoneVerified: false,
+          payoutAccountReady: false,
+        },
+      ],
+      invalid: [{ vendorId: sample.vendorId, status: "submitted" }, { vendorId: sample.vendorId }],
+    },
+  },
+  getApplicationUploadUrl: {
+    input: {
+      valid: [
+        {
+          authUserId,
+          kind: "insurance_liability",
+          contentType: "application/pdf",
+          sizeBytes: 480_000,
+          idempotencyKey: key,
+        },
+      ],
+      invalid: [
+        {
+          authUserId,
+          kind: "insurance_liability",
+          contentType: "application/zip",
+          sizeBytes: 480_000,
+          idempotencyKey: key,
+        },
+        {
+          authUserId,
+          kind: "insurance_liability",
+          contentType: "application/pdf",
+          sizeBytes: 50_000_000,
+          idempotencyKey: key,
+        },
+        {
+          vendorId: sample.vendorId,
+          kind: "insurance_liability",
+          contentType: "application/pdf",
+          sizeBytes: 480_000,
+          idempotencyKey: key,
+        },
+      ],
+    },
+    output: {
+      valid: [
+        {
+          documentId: id(60),
+          uploadUrl: "https://uploads.heydovo.com/r2/abc",
+          expiresAt: sample.later,
+        },
+      ],
+      invalid: [
+        { documentId: id(60), uploadUrl: "ftp://x", expiresAt: sample.later },
+        { documentId: id(60) },
+      ],
+    },
+  },
   getVendor: {
     input: { valid: [{ vendorId: sample.vendorId }], invalid: [{}, { vendorId: "v-2" }] },
     output: {
@@ -123,13 +189,11 @@ export const vendorServiceRpcFixtures: RpcFixtures<typeof vendorServiceMethods> 
     input: {
       valid: [
         {
-          vendorId: sample.vendorId,
           actor: portalActor,
           displayName: "Mama Ada",
           idempotencyKey: key,
         },
         {
-          vendorId: sample.vendorId,
           actor: portalActor,
           location: {
             locationId: sample.locationId,
@@ -142,13 +206,11 @@ export const vendorServiceRpcFixtures: RpcFixtures<typeof vendorServiceMethods> 
       invalid: [
         { vendorId: sample.vendorId, actor: portalActor, displayName: "Mama Ada" },
         {
-          vendorId: sample.vendorId,
           actor: portalActor,
           legalName: "Other Inc.",
           idempotencyKey: key,
         },
         {
-          vendorId: sample.vendorId,
           actor: portalActor,
           location: { locationId: sample.locationId, deliveryRadiusM: -1 },
           idempotencyKey: key,
@@ -189,19 +251,19 @@ export const vendorServiceRpcFixtures: RpcFixtures<typeof vendorServiceMethods> 
   reviewDocument: {
     input: {
       valid: [
-        { documentId: id(60), decision: "approved", reviewedBy: id(61), idempotencyKey: key },
+        { documentId: id(60), decision: "approved", actor: sample.staffActor, idempotencyKey: key },
         {
           documentId: id(60),
           decision: "rejected",
           reason: "Expired certificate",
-          reviewedBy: id(61),
+          actor: sample.staffActor,
           idempotencyKey: key,
         },
       ],
       invalid: [
-        { documentId: id(60), decision: "rejected", reviewedBy: id(61), idempotencyKey: key },
-        { documentId: id(60), decision: "maybe", reviewedBy: id(61), idempotencyKey: key },
-        { documentId: id(60), decision: "approved", reviewedBy: id(61) },
+        { documentId: id(60), decision: "rejected", actor: sample.staffActor, idempotencyKey: key },
+        { documentId: id(60), decision: "maybe", actor: sample.staffActor, idempotencyKey: key },
+        { documentId: id(60), decision: "approved", actor: sample.staffActor },
       ],
     },
     output: {
@@ -216,7 +278,7 @@ export const vendorServiceRpcFixtures: RpcFixtures<typeof vendorServiceMethods> 
           vendorId: sample.vendorId,
           status: "approved",
           reason: "Documents verified",
-          decidedBy: id(61),
+          actor: sample.staffActor,
           idempotencyKey: key,
         },
       ],
@@ -225,11 +287,16 @@ export const vendorServiceRpcFixtures: RpcFixtures<typeof vendorServiceMethods> 
           vendorId: sample.vendorId,
           status: "applied",
           reason: "x",
-          decidedBy: id(61),
+          actor: sample.staffActor,
           idempotencyKey: key,
         },
-        { vendorId: sample.vendorId, status: "paused", decidedBy: id(61), idempotencyKey: key },
-        { vendorId: sample.vendorId, status: "paused", reason: "x", decidedBy: id(61) },
+        {
+          vendorId: sample.vendorId,
+          status: "paused",
+          actor: sample.staffActor,
+          idempotencyKey: key,
+        },
+        { vendorId: sample.vendorId, status: "paused", reason: "x", actor: sample.staffActor },
       ],
     },
     output: {
@@ -351,7 +418,7 @@ export const vendorServiceRpcFixtures: RpcFixtures<typeof vendorServiceMethods> 
       invalid: [
         staffPhone,
         { ...staffPhone, phoneE164: "0167", idempotencyKey: key },
-        { ...staffPhone, staffId: undefined, idempotencyKey: key },
+        { ...staffPhone, actor: undefined, idempotencyKey: key },
       ],
     },
     output: { valid: [{ expiresAt: sample.later }], invalid: [{}, { expiresAt: "soon" }] },

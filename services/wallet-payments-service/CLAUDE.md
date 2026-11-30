@@ -14,9 +14,18 @@ The ONLY service that moves money. Double-entry ledger, wallet top-ups, holds, c
 - `limits` and `fraud_signals`
 
 ## Entrypoints (docs/AUTH.md §6)
-- `OrderBookingApi`: hold, capture, release, refund, createPaymentLink — bound only to order-booking-service.
-- `AdminApi`: ledger views, refunds with approvals, payout runs — bound only to admin-service.
-- `AgentReadApi`: getBalance, createTopUpLink — bound to agent-orchestrator, mcp-connector and api-gateway (top-up page, after the link token is resolved to a user).
+One named `WorkerEntrypoint` per caller group, each exposing only the methods below (packages/contracts `WALLET_ENTRYPOINTS`, checked by its tests). No entrypoint the agent or the MCP connector binds holds a method that moves money.
+
+| Entrypoint | Bound by | Methods |
+|------------|----------|---------|
+| `OrderBookingApi` | order-booking-service | hold, capture, release, createPaymentLink, refund (system reasons and `dispute_outcome`), compensateVendor, getBalance |
+| `AdminApi` | admin-service | getLedger, runPayouts, refund (`goodwill`, `other`, with staff approvals), closeWallet (with staff approvals), getChargebackCase, submitChargebackEvidence, getBalance |
+| `AgentReadApi` | agent-orchestrator, mcp-connector-service | getBalance, createTopUpLink |
+| `UserServiceApi` | user-service | getBalance, closeWallet |
+| `SecurePagesApi` | api-gateway (secure pages) | createTopUpLink, getCheckoutUrl, closeWallet |
+| `VendorPortalApi` | api-gateway (vendor portal) | getVendorStatement, listVendorPayouts, getVendorEarnings, createConnectOnboardingLink |
+
+The top-up page reaches `createTopUpLink` through `SecurePagesApi`, not `AgentReadApi`, so api-gateway cannot read any customer's balance. Each `refund` entrypoint refuses the other's reason kinds.
 
 ## Stripe
 - Top-ups and pay-by-link: Stripe Checkout Sessions (card, Apple Pay, Google Pay) with metadata {purpose, userId, refType, refId}; link expiry aligned with our TTL (Checkout's minimum expiry applies [CONFIRM]).
@@ -34,33 +43,35 @@ The ONLY service that moves money. Double-entry ledger, wallet top-ups, holds, c
 ## Allowed callers
 | Method | Allowed callers |
 |--------|-----------------|
-| `hold`, `capture`, `release`, `createPaymentLink` | order-booking-service |
-| `refund` | order-booking-service (rule-based refunds; a dispute outcome carries staff approval ids); admin-service (always with staff approval ids). docs/ALGORITHMS.md §20 |
-| `runPayouts`, `getLedger` | admin-service (payouts also run on this service's own weekly schedule) |
+| `hold`, `capture`, `release`, `createPaymentLink`, `compensateVendor` | order-booking-service |
+| `refund` | order-booking-service (system refunds by policy, no approvals; a dispute outcome carries staff approval ids); admin-service (goodwill and other, always with staff approval ids). docs/ALGORITHMS.md §20, docs/DECISIONS.md D-026 |
+| `runPayouts`, `getLedger`, `getChargebackCase`, `submitChargebackEvidence` | admin-service (payouts also run on this service's own weekly schedule) |
 | `getBalance` | agent-orchestrator, mcp-connector-service, order-booking-service, user-service (account closing), admin-service |
 | `createTopUpLink` | agent-orchestrator, mcp-connector-service, api-gateway for secure-pages (top-up page) |
-| `createConnectOnboardingLink` | api-gateway for vendor-portal |
+| `closeWallet` | user-service, admin-service (with staff approvals), api-gateway for secure-pages (privacy page, link confirmed by OTP) |
+| `getCheckoutUrl` | api-gateway for secure-pages (pay page) |
+| `getVendorStatement`, `listVendorPayouts`, `getVendorEarnings` | api-gateway for vendor-portal (owner and manager) |
+| `createConnectOnboardingLink` | api-gateway for vendor-portal (owner) |
 
 The table is enforced in two places. On Workers the calling Worker's own config decides which entrypoint it binds, and this service cannot see who is calling, so a check inside this service alone is not enough.
-1. **Here**: one named `WorkerEntrypoint` class per caller, exposing only that caller's methods. Build them by composition; never extend a class that holds other callers' methods, because RPC exposes inherited methods. The default export has only `fetch`, for the Stripe webhook, and no RPC methods.
+1. **Here**: the entrypoints above, built by composition; never extend a class that holds other callers' methods, because RPC exposes inherited methods. The default export has only `fetch`, for the Stripe webhook, and no RPC methods.
 2. **In `infra/`**: one list of which Worker may bind which entrypoint of this service. CI reads every Worker's `wrangler.jsonc` and fails on any binding that is not on the list. Changing the list needs the same manual approval as a wallet change.
 
 Rules for callers:
-- From api-gateway, methods take proof, not ids. `createTopUpLink({linkToken, amountCents})`: this service has auth-security resolve the `topup` link and takes the user from the answer. `createConnectOnboardingLink({vendorJwt})`: this service calls `verifyVendorSession` and requires the owner role with 2FA. That method decides where payouts go, so treat it as carefully as a money method.
+- **Link tokens never reach this service** (docs/DECISIONS.md D-021). api-gateway resolves a page's link through auth-security (purpose and expiry checked) and passes the verified `userId` and the ref bound to the link: `createTopUpLink({userId, amountCents})` for a `topup` link, `getCheckoutUrl({userId, refType, refId})` for a `pay_link` link (this service checks the payment belongs to that user), `closeWallet({userId})` only for a `privacy` link confirmed with an OTP.
+- Vendor-portal reads take the verified vendor `actor` built by api-gateway; the vendor scope comes from it, never from a field in the request. `createConnectOnboardingLink({vendorJwt})` is the one exception: this service verifies the session itself (owner role, 2FA) because it decides where payouts go [open question to the owner].
 - From the agent and the MCP connector, `userId` always comes from the verified sender or the OAuth token, never from model output or tool arguments.
-- The agent, the MCP connector and the web apps never reach `hold`, `capture`, `release`, `refund` or payouts directly. Staff reach refunds and payouts only through admin-service, with its role checks, approvals and audit log.
+- The agent, the MCP connector and the web apps never reach `hold`, `capture`, `release`, `refund`, `compensateVendor` or payouts. Staff reach refunds and payouts only through admin-service, with its role checks, approvals and audit log.
 - Stripe webhooks arrive on this service's own public webhook route and are trusted only after signature verification.
-- Never widen a row to unblock a flow. If a flow has no method, add a narrow one to `packages/contracts` first (ask, as for any contract change). These three are now defined (docs/CONTRACTS.md, "Added contracts"):
-  - closing a wallet (docs/ALGORITHMS.md §6): `closeWallet` for user-service (the owner's own request, with a `privacy` link token as proof) and for admin-service (with a staff approval). It refunds only to the original top-up charges, so it cannot send money anywhere new; what cannot go back to a card becomes a `wallet_close_remainder` review item;
-  - vendor statements for the portal's Earnings page: `getVendorStatement({vendorJwt, period, format})` for api-gateway (owner role; JSON or CSV);
-  - the pay-link page fetching its Checkout URL: `getCheckoutUrl({linkToken})` for api-gateway (`pay_link` and `topup` links; a new Checkout session is created if the old one expired).
+- Never widen a row to unblock a flow. If a flow has no method, add a narrow one to `packages/contracts` first (ask, as for any contract change).
+- `closeWallet` refunds only to the original top-up charges, so it cannot send money anywhere new; what cannot go back to a card becomes a `wallet_close_remainder` review item.
 
 ## Events
 Publishes: payment.succeeded, payment.failed, wallet.topped_up, hold.created, hold.captured, hold.released, refund.issued, payout.sent, payout.failed, chargeback.opened.
 Consumes: none for money movement (money-moving commands come by RPC, only from the callers in the table above); dispute.resolved for reserves.
 
 ## Must never
-- Expose a method on an entrypoint whose caller is not in the allowed-caller table. Take a user or vendor id from api-gateway without proof. Store card data. Update or delete ledger rows. Post unbalanced transactions.
+- Expose a method on an entrypoint whose caller is not in the allowed-caller table. Take a link token as input, or a user or vendor id from api-gateway except as the rules for callers above describe. Store card data. Update or delete ledger rows. Post unbalanced transactions.
 
 ## Tests
 Property-based tests: ledger always balances; no double post under retries/concurrency; holds never exceed balance; no wallet hold without a redeemed approval (missing, expired, reused, wrong amount, wrong user); capture splits add up to the hold (with the delivery subsidy line in both directions, so `delivery_payable` always equals the booked fee); each entrypoint exposes only its listed methods and nothing inherited; the default export has no RPC methods; gateway-facing methods reject a missing, expired or wrong-purpose token and a non-owner vendor session; refunds never exceed captured; webhook replay/forgery; reconciliation mismatch detection; payout reserves; limits.
@@ -69,6 +80,9 @@ Also: RLS tests for every table this service owns (docs/RLS_POLICIES.md, Tests).
 ## Added scope (designed 2026-11-27)
 - Refund proof (docs/ALGORITHMS.md §20): rule-based refunds from order-booking need a reason kind and are bounded by the held or captured amount; any refund decided by a person needs staff approval ids, redeemed with auth-security before anything moves.
 - `closeWallet`, `getVendorStatement` and `getCheckoutUrl` as in the allowed-caller notes above and docs/CONTRACTS.md.
+- Refunds (docs/DECISIONS.md D-026): system refunds by policy (`customer_cancelled`, `vendor_declined`, `auto_cancelled`, `delivery_failed`, `substitution_refused`, `item_issue` with the item and a photo, `over_cap_cancel`, `over_cap_pickup`) carry no staff approvals; `goodwill`, `other` and `dispute_outcome` always do: one approver up to `refundTwoPersonThresholdCents` ($100), two above, and a second approver once a staff member passes `refundStaffDailyCapCents` ($500) in 24 hours (counted by auth-security when it redeems them).
+- Courier over the cap (D-022): a second hold or payment link with `part: "delivery_extra"` when the customer agrees to pay the extra; `compensateVendor` pays the vendor for prepared items when the customer cancels instead (refund_expense → vendor_payable, bounded by the items subtotal) [CONFIRM commission and tax on it].
+- Vendor portal (D-028): `listVendorPayouts`, `getVendorEarnings`, and `getVendorStatement` on the actor, at most 50 per page.
 - Chargebacks (docs/ALGORITHMS.md §21): record the case, reserve the disputed amount, `getChargebackCase`, `submitChargebackEvidence` with one staff approval, outcomes and ledger postings.
 - Amounts paid and fees per vendor per quarter for the yearly seller report (docs/LAUNCH.md) [CONFIRM with the accountant].
 - Erasure: answer `privacy.erasure_completed`; ledger and payment records stay (financial records).

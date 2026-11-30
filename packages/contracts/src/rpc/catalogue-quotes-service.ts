@@ -5,13 +5,15 @@ import {
   Cents,
   IdempotencyKey,
   IsoUtc,
+  page,
+  Period,
   Point,
   PositiveCents,
   text,
   Uuid,
 } from "../common/primitives";
 import { CategorySlug } from "./vendor-service";
-import { defineMethods, viaVendorSession } from "./define";
+import { defineMethods, VendorPageRequest, viaVendorSession } from "./define";
 
 /**
  * catalogue-quotes-service: products, services offered, quotes and ranking (docs/ALGORITHMS.md
@@ -146,9 +148,9 @@ export const catalogueQuotesMethods = defineMethods("catalogue-quotes-service", 
   upsertProduct: {
     kind: "write",
     callers: [],
-    web: viaVendorSession(["owner", "manager"], { supplied: ["vendorId"] }),
+    web: viaVendorSession(["owner", "manager"], { supplied: ["actor"] }),
     input: z.strictObject({
-      vendorId: Uuid,
+      actor: VendorActor,
       /** Absent to create. */
       productId: Uuid.optional(),
       locationId: Uuid,
@@ -178,9 +180,9 @@ export const catalogueQuotesMethods = defineMethods("catalogue-quotes-service", 
   bulkUpload: {
     kind: "write",
     callers: [],
-    web: viaVendorSession(["owner", "manager"], { supplied: ["vendorId"] }),
+    web: viaVendorSession(["owner", "manager"], { supplied: ["actor"] }),
     input: z.strictObject({
-      vendorId: Uuid,
+      actor: VendorActor,
       locationId: Uuid,
       format: z.enum(["csv", "xlsx"]),
       contentBase64: z
@@ -212,9 +214,9 @@ export const catalogueQuotesMethods = defineMethods("catalogue-quotes-service", 
   upsertService: {
     kind: "write",
     callers: [],
-    web: viaVendorSession(["owner", "manager"], { supplied: ["vendorId"] }),
+    web: viaVendorSession(["owner", "manager"], { supplied: ["actor"] }),
     input: z.strictObject({
-      vendorId: Uuid,
+      actor: VendorActor,
       /** Absent to create. */
       serviceId: Uuid.optional(),
       category: CategorySlug,
@@ -237,6 +239,73 @@ export const catalogueQuotesMethods = defineMethods("catalogue-quotes-service", 
     note: "NOT_ELIGIBLE: the vendor has no valid licence for this category (§1).",
   },
 
+  listVendorProducts: {
+    kind: "read",
+    callers: [],
+    // Staff may see the catalogue (to update stock, AUTH.md §7); the vendor comes from the actor.
+    web: viaVendorSession(["owner", "manager", "staff"], { supplied: ["actor"] }),
+    input: z.strictObject({
+      actor: VendorActor,
+      status: z
+        .array(z.enum(["active", "inactive", "out_of_stock"]))
+        .min(1)
+        .max(3)
+        .optional(),
+      locationId: Uuid.optional(),
+      /** Updated on or after / before (vendor's calendar days). */
+      period: Period.optional(),
+      page: VendorPageRequest.prefault({}),
+    }),
+    output: page(
+      z.object({
+        productId: Uuid,
+        locationId: Uuid,
+        name: text(120),
+        category: CategorySlug,
+        priceCents: PositiveCents,
+        salePriceCents: PositiveCents.optional(),
+        inStock: z.boolean(),
+        stockQty: z.int().min(0).max(100_000).optional(),
+        active: z.boolean(),
+        updatedAt: IsoUtc,
+      }),
+    ),
+    errors: ["FORBIDDEN"],
+    shape: "designed",
+    note: "AUTH.md §7 lets vendor staff change stock only; there is no stock-only method yet.",
+  },
+
+  listVendorServices: {
+    kind: "read",
+    callers: [],
+    web: viaVendorSession(["owner", "manager", "staff"], { supplied: ["actor"] }),
+    input: z.strictObject({
+      actor: VendorActor,
+      status: z
+        .array(z.enum(["active", "inactive"]))
+        .min(1)
+        .max(2)
+        .optional(),
+      period: Period.optional(),
+      page: VendorPageRequest.prefault({}),
+    }),
+    output: page(
+      z.object({
+        serviceId: Uuid,
+        category: CategorySlug,
+        name: text(120),
+        pricingType: ServicePricingType,
+        priceCents: PositiveCents.optional(),
+        hourlyRateCents: PositiveCents.optional(),
+        calloutFeeCents: Cents,
+        active: z.boolean(),
+        updatedAt: IsoUtc,
+      }),
+    ),
+    errors: ["FORBIDDEN"],
+    shape: "designed",
+  },
+
   createQuoteRequest: {
     kind: "write",
     callers: ["agent-orchestrator"],
@@ -257,9 +326,8 @@ export const catalogueQuotesMethods = defineMethods("catalogue-quotes-service", 
   submitQuote: {
     kind: "write",
     callers: [],
-    web: viaVendorSession(["owner", "manager"], { supplied: ["vendorId", "actor"] }),
+    web: viaVendorSession(["owner", "manager"], { supplied: ["actor"] }),
     input: z.strictObject({
-      vendorId: Uuid,
       quoteId: Uuid,
       actor: VendorActor,
       amountCents: PositiveCents,

@@ -22,7 +22,7 @@ payout.sent payout.failed chargeback.opened
 delivery.quoted delivery.created delivery.assigned delivery.picked_up delivery.delivered delivery.cancelled delivery.failed
 review.created review.hidden dispute.opened dispute.updated dispute.resolved settings.changed flag.changed
 security.block_set security.block_lifted privacy.erasure_completed wallet.closed chargeback.closed
-client.linked client.unlinked delivery.over_cap
+client.linked client.unlinked delivery.over_cap delivery.absorbed_over_cap
 `;
 
 const METHODS: Record<string, string> = {
@@ -31,17 +31,17 @@ const METHODS: Record<string, string> = {
   "auth-security-service":
     "createSecureLink resolveLink startOtp verifyOtp setPin verifyPin startPinReset getSpendAllowance redeemApproval issueActionCode verifyActionCode verifyStaffSession verifyVendorSession requireReverification checkSecretExposure getCommandPolicy recordCommandSignal approveStaffAction redeemStaffApprovals listBlocks liftBlock freeze",
   "vendor-service":
-    "apply getVendor updateProfile getUploadUrl reviewDocument setStatus listCandidates getAvailability holdSlot releaseSlot getStaffByPhone getPayoutAccount startStaffPhoneVerification confirmStaffPhone getAlertRecipients pauseLocation resumeLocation",
+    "apply getVendor updateProfile getUploadUrl reviewDocument setStatus listCandidates getAvailability holdSlot releaseSlot getStaffByPhone getPayoutAccount startStaffPhoneVerification confirmStaffPhone getAlertRecipients pauseLocation resumeLocation getApplication getApplicationUploadUrl",
   "catalogue-quotes-service":
-    "searchProducts searchServices getProducts upsertProduct bulkUpload upsertService createQuoteRequest submitQuote acceptQuote getRankingWeights",
+    "searchProducts searchServices getProducts upsertProduct bulkUpload upsertService createQuoteRequest submitQuote acceptQuote getRankingWeights listVendorProducts listVendorServices",
   "order-booking-service":
-    "createDraft updateDraft requestConfirmation createBookingDraft requestBookingConfirmation getStatus cancel switchFulfilment accept decline proposeSubstitution markReady verifyPickupCode updateBookingStatus submitFinalQuote decideDeliveryOverCap",
+    "createDraft updateDraft requestConfirmation createBookingDraft requestBookingConfirmation getStatus cancel switchFulfilment accept decline proposeSubstitution markReady verifyPickupCode updateBookingStatus submitFinalQuote chooseOverCapOption requestExtraConfirmation listVendorOrders listVendorBookings",
   "wallet-payments-service":
-    "getBalance createTopUpLink hold capture release createPaymentLink refund getLedger runPayouts createConnectOnboardingLink closeWallet getVendorStatement getCheckoutUrl getChargebackCase submitChargebackEvidence",
+    "getBalance createTopUpLink hold capture release createPaymentLink refund getLedger runPayouts createConnectOnboardingLink closeWallet getVendorStatement getCheckoutUrl getChargebackCase submitChargebackEvidence compensateVendor listVendorPayouts getVendorEarnings",
   "messaging-gateway": "lookupNumber",
   "delivery-service": "quote book cancel get",
   "reviews-disputes-service":
-    "createReview replyToReview hideReview openDispute addDisputeMessage resolveDispute",
+    "createReview replyToReview hideReview openDispute addDisputeMessage resolveDispute listVendorReviews",
   "admin-service": "listReviewItems assignReviewItem resolveReviewItem",
   "mcp-connector-service": "listClients unlinkClient",
 };
@@ -65,14 +65,14 @@ const words = (list: string): string[] => list.split(/\s+/).filter((word) => wor
 const sorted = (list: readonly string[]): string[] => [...list].sort();
 
 describe("the registry holds exactly what the docs list", () => {
-  it("84 events", () => {
-    expect(words(EVENTS)).toHaveLength(84);
+  it("85 events", () => {
+    expect(words(EVENTS)).toHaveLength(85);
     expect(sorted(ALL_EVENTS.map((def) => def.type))).toEqual(sorted(words(EVENTS)));
   });
 
-  it("109 RPC methods across 11 services", () => {
-    expect(Object.values(METHODS).flatMap(words)).toHaveLength(109);
-    expect(ALL_METHODS).toHaveLength(109);
+  it("120 RPC methods across 11 services", () => {
+    expect(Object.values(METHODS).flatMap(words)).toHaveLength(120);
+    expect(ALL_METHODS).toHaveLength(120);
     expect(sorted(Object.keys(RPC))).toEqual(sorted(Object.keys(METHODS)));
     for (const [service, names] of Object.entries(METHODS)) {
       const registered = ALL_METHODS.filter((def) => def.service === service).map(

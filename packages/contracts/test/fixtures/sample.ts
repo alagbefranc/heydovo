@@ -7,6 +7,23 @@
 export const id = (n: number): string =>
   `0193a5b0-7c3e-7d2a-9f41-${n.toString(16).padStart(12, "0")}`;
 
+// The verified actors (docs/AUTH.md §6). Outside the `as const` object so their arrays stay mutable.
+const vendorActor = {
+  kind: "vendor" as const,
+  id: id(4),
+  vendorId: id(2),
+  role: "manager" as const,
+  locationIds: [id(3)],
+  via: "sms" as const,
+};
+const portalActor = { ...vendorActor, role: "owner" as const, via: "portal" as const };
+const staffActor = {
+  kind: "staff" as const,
+  id: "3b241101-e2bb-4255-8caf-4136c566a962",
+  role: "support" as const,
+  via: "admin_portal" as const,
+};
+
 export const sample = {
   userId: id(1),
   vendorId: id(2),
@@ -51,5 +68,7 @@ export const sample = {
     totalCents: 3564,
   },
   line: { productId: id(7), name: "Garri 2 kg", qty: 2, unitPriceCents: 899 },
-  vendorActor: { kind: "vendor", staffId: id(4), via: "sms" },
+  vendorActor,
+  portalActor,
+  staffActor,
 } as const;

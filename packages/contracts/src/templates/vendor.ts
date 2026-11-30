@@ -559,6 +559,11 @@ export const vendorTemplates = defineTemplates({
 
   "vendor.which_do_you_mean": template({
     audience: "vendor",
+    /**
+     * A number that is both staff and customer sent a bare YES or NO with no customer summary waiting
+     * (D-024). A bare word never acts on a store order from such a number: ask one line, and the
+     * answer must name the order. No new reply words.
+     */
     vars: z.strictObject({
       /** The bare word the person sent. */
       word: z.enum(["yes", "no"]),
@@ -567,23 +572,19 @@ export const vendorTemplates = defineTemplates({
     text: {
       en: (v) => {
         const w = v.word === "yes" ? "YES" : "NO";
-        return `Did you mean store order ${v.vendorRef}, or your own order? Reply ${w} ${v.vendorRef} for the store order, or ${w} MINE for your own order.`;
+        return `Is that for store order ${v.vendorRef}? To answer for the store, reply ${w} ${v.vendorRef}.`;
       },
       fr: (v) => {
         const w = v.word === "yes" ? "OUI" : "NON";
-        return `Parlez-vous de la commande du commerce ${v.vendorRef}, ou de votre propre commande? Répondez ${w} ${v.vendorRef} pour la commande du commerce, ou ${w} MOI pour votre propre commande.`;
+        return `Est-ce pour la commande du commerce ${v.vendorRef}? Pour répondre au nom du commerce, répondez ${w} ${v.vendorRef}.`;
       },
     },
     rich: {
       text: {
-        en: (v) => `Did you mean store order ${v.vendorRef}, or your own order?`,
-        fr: (v) =>
-          `Parlez-vous de la commande du commerce ${v.vendorRef}, ou de votre propre commande?`,
+        en: (v) => `Is that for store order ${v.vendorRef}?`,
+        fr: (v) => `Est-ce pour la commande du commerce ${v.vendorRef}?`,
       },
-      buttons: [
-        { kind: "as_vendor", label: { en: "Store order", fr: "Commande du commerce" } },
-        { kind: "as_customer", label: { en: "My own order", fr: "Ma commande" } },
-      ],
+      buttons: [{ kind: "as_vendor", label: { en: "Yes, store order", fr: "Oui, le commerce" } }],
     },
   }),
 

@@ -9,7 +9,7 @@ type In<M extends keyof typeof catalogueQuotesMethods> = z.input<
 >;
 
 const key = sample.idempotencyKey;
-const portalActor = { kind: "vendor", staffId: sample.staffId, via: "portal" } as const;
+const portalActor = sample.portalActor;
 const quoteId = id(70);
 const serviceId = id(71);
 const productHit = {
@@ -51,7 +51,7 @@ const liveProduct = {
   active: true,
 } as const;
 const productInput = {
-  vendorId: sample.vendorId,
+  actor: portalActor,
   locationId: sample.locationId,
   name: "Egusi 500 g",
   category: "groceries_african",
@@ -61,14 +61,14 @@ const productInput = {
   idempotencyKey: key,
 } as const;
 const bulkInput = {
-  vendorId: sample.vendorId,
+  actor: portalActor,
   locationId: sample.locationId,
   format: "csv",
   contentBase64: "bmFtZSxwcmljZQpHYXJyaSwxMi45OQo=",
   idempotencyKey: key,
 } as const;
 const serviceInput = {
-  vendorId: sample.vendorId,
+  actor: portalActor,
   category: "plumbing",
   name: "Leak repair",
   pricingType: "hourly",
@@ -88,7 +88,6 @@ const quoteRequest: In<"createQuoteRequest"> = {
   idempotencyKey: key,
 };
 const submit = {
-  vendorId: sample.vendorId,
   quoteId,
   actor: portalActor,
   amountCents: 28000,
@@ -249,6 +248,96 @@ export const catalogueQuotesRpcFixtures: RpcFixtures<typeof catalogueQuotesMetho
     output: {
       valid: [{ serviceId, created: false }],
       invalid: [{ serviceId }, { created: true }],
+    },
+  },
+  listVendorProducts: {
+    input: {
+      valid: [
+        { actor: portalActor },
+        {
+          actor: { ...portalActor, role: "staff" },
+          status: ["out_of_stock"],
+          locationId: sample.locationId,
+          page: { limit: 50 },
+        },
+      ],
+      invalid: [
+        { vendorId: sample.vendorId },
+        { actor: portalActor, page: { limit: 100 } },
+        { actor: portalActor, status: ["deleted"] },
+      ],
+    },
+    output: {
+      valid: [
+        {
+          items: [
+            {
+              productId: sample.productId,
+              locationId: sample.locationId,
+              name: "Egusi 500 g",
+              category: "groceries_african",
+              priceCents: 749,
+              inStock: true,
+              stockQty: 12,
+              active: true,
+              updatedAt: sample.time,
+            },
+          ],
+          nextCursor: "c2",
+        },
+        { items: [] },
+      ],
+      invalid: [
+        { items: [{ productId: sample.productId, name: "Egusi 500 g", priceCents: 0 }] },
+        {},
+      ],
+    },
+  },
+  listVendorServices: {
+    input: {
+      valid: [
+        { actor: portalActor },
+        { actor: portalActor, status: ["active"], page: { cursor: "c1" } },
+      ],
+      invalid: [
+        {},
+        { actor: portalActor, status: ["out_of_stock"] },
+        { actor: portalActor, page: { limit: 51 } },
+      ],
+    },
+    output: {
+      valid: [
+        {
+          items: [
+            {
+              serviceId,
+              category: "plumbing",
+              name: "Leak repair",
+              pricingType: "hourly",
+              hourlyRateCents: 9500,
+              calloutFeeCents: 9500,
+              active: true,
+              updatedAt: sample.time,
+            },
+          ],
+        },
+      ],
+      invalid: [
+        {
+          items: [
+            {
+              serviceId,
+              category: "plumbing",
+              name: "Leak repair",
+              pricingType: "barter",
+              calloutFeeCents: 9500,
+              active: true,
+              updatedAt: sample.time,
+            },
+          ],
+        },
+        {},
+      ],
     },
   },
   createQuoteRequest: {

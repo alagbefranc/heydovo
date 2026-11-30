@@ -29,3 +29,6 @@ Consumes: vendor.*, review.created, settings.changed (weights).
 ## Tests
 Also: RLS tests for every table this service owns (docs/RLS_POLICIES.md, Tests).
 Search relevance fixtures (incl. synonyms and French), RRF merge, ranking maths (normalisation, weights, ties, emergency weights), filter correctness, bulk upload errors, quote lifecycle, price re-check.
+
+## Decisions of 2026-11-29 (docs/DECISIONS.md)
+- **Vendor portal (D-028):** `listVendorProducts` and `listVendorServices` on `VendorPortalApi`, at most 50 per page, filters for status and date. Portal writes (`upsertProduct`, `bulkUpload`, `upsertService`, `submitQuote`) take the verified vendor `actor` and their vendor scope from it. AUTH.md §7 lets vendor staff change stock only; that method does not exist yet.

@@ -71,3 +71,6 @@ Also: RLS tests for every table this service owns (docs/RLS_POLICIES.md, Tests).
 - Masking uses the shared `masking` module from packages/sdk and covers captions, location labels, contact cards and button free text as well as message bodies (docs/ALGORITHMS.md §23). The voice adapter (step 21) masks transcripts and tool arguments the same way, after spoken-digit normalisation.
 - Erasure consumer and a daily retention job for this service's data (docs/ALGORITHMS.md §22): message text and media after 12 months; opt-outs kept as a hash.
 - Added tests: stored outbound text never contains a pickup code, reply code or link token; vendor alert rendering per channel including the SMS fallback; caption masking; erasure and retention jobs; `lookupNumber` results and failure.
+
+## Decisions of 2026-11-29 (docs/DECISIONS.md)
+- **WhatsApp template names (D-019):** the templates written in packages/contracts map to the Meta names in docs/OPEN_ITEMS.md ("WhatsApp templates to submit to Meta"). Seven names are new to the list above: `order_accepted`, `delivery_arriving`, `delivery_short_delay`, `account_unfrozen`, `muse_link_sent`, `vendor_store_resumed`, and `vendor_security_alert` shared by the step-up and coded-command lock alerts. `delivery_over_cap_offer` (D-022) joins them when its text is written at step 13.

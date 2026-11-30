@@ -34,6 +34,8 @@ export const ERROR_CODES = {
   PIN_LOCKED: 423,
   PIN_RESET_REQUIRED: 423,
   PIN_RESET_HOLD: 403,
+  /** This step needs an OTP on the same link first (AUTH.md §2 step-up). */
+  OTP_REQUIRED: 403,
   CODE_INCORRECT: 400,
   CODE_LOCKED: 423,
   APPROVAL_INVALID: 403,
@@ -46,6 +48,9 @@ export const ERROR_CODES = {
   NOT_SERVED: 422,
   USER_NOT_VERIFIED: 403,
   PHONE_IN_USE: 409,
+  PHONE_NOT_VERIFIED: 409,
+  /** The account already has an open vendor application. */
+  APPLICATION_OPEN: 409,
   OPEN_ORDERS: 409,
   VENDOR_CLOSED: 409,
   VENDOR_NOT_APPROVED: 409,

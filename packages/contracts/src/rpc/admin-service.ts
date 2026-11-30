@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { Actor, ReviewItemKind } from "../common/domain";
+import { Actor, ReviewItemKind, StaffActor } from "../common/domain";
 import {
   AuthUserId,
   E164,
@@ -51,15 +51,15 @@ export const ReviewItem = z
 
 const roles = ["owner", "support", "ops", "finance"] as const;
 const note =
-  "[CONFIRM] which staff roles see and act on which review kinds; every role is let through here and admin-service filters by kind. `staffId` is the signed-in staff member, supplied by api-gateway.";
+  "[CONFIRM] which staff roles see and act on which review kinds; every role is let through here and admin-service filters by kind. `actor` is the signed-in staff member, built by api-gateway (AUTH.md §6).";
 
 export const adminServiceMethods = defineMethods("admin-service", {
   listReviewItems: {
     kind: "read",
     callers: [],
-    web: viaStaffSession(roles, { supplied: ["staffId"] }),
+    web: viaStaffSession(roles, { supplied: ["actor"] }),
     input: z.strictObject({
-      staffId: AuthUserId,
+      actor: StaffActor,
       status: ReviewItemStatus.optional(),
       kind: ReviewItemKind.optional(),
       /** "me": assigned to the caller. "none": nobody has it yet. */
@@ -75,9 +75,9 @@ export const adminServiceMethods = defineMethods("admin-service", {
   assignReviewItem: {
     kind: "write",
     callers: [],
-    web: viaStaffSession(roles, { supplied: ["staffId"] }),
+    web: viaStaffSession(roles, { supplied: ["actor"] }),
     input: z.strictObject({
-      staffId: AuthUserId,
+      actor: StaffActor,
       reviewItemId: Uuid,
       /** The staff member who takes it: the caller or a colleague. */
       assigneeId: AuthUserId,
@@ -93,9 +93,9 @@ export const adminServiceMethods = defineMethods("admin-service", {
   resolveReviewItem: {
     kind: "write",
     callers: [],
-    web: viaStaffSession(roles, { supplied: ["staffId"] }),
+    web: viaStaffSession(roles, { supplied: ["actor"] }),
     input: z.strictObject({
-      staffId: AuthUserId,
+      actor: StaffActor,
       reviewItemId: Uuid,
       resolution: text(1000),
       idempotencyKey: IdempotencyKey,

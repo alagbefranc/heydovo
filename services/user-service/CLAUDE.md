@@ -36,3 +36,6 @@ Onboarding state transitions, verified-condition logic, geocode + served-area (i
 - Closing an account: `wallet.closeWallet` with the owner's `privacy` link token as proof; no open orders.
 - While an account is Frozen (`security.block_set` / `security.block_lifted`), refuse address and profile changes.
 - Tests: erasure tracked to completion and overdue, a legal hold, the frozen flag.
+
+## Decisions of 2026-11-29 (docs/DECISIONS.md)
+- **Closing an account and privacy exports (D-021, AUTH.md §2):** `closeAccount({userId, mode})` and `exportData` are reached from the privacy page only when its link was confirmed with an OTP; api-gateway passes the verified user, never a token. A staff closing carries staff approval ids. `closeAccount` then calls `wallet.closeWallet` for the same user.

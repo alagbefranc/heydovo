@@ -12,28 +12,29 @@ import {
   VendorActor,
 } from "../common/domain";
 import {
-  Ack,
-  ApprovalId,
   Cents,
   HttpsUrl,
   IdempotencyKey,
   IsoUtc,
   OrderRef,
+  page,
   PickupCode,
+  Period,
   PositiveCents,
   SummaryHash,
   text,
   Uuid,
 } from "../common/primitives";
-import { defineMethods, viaLink, viaVendorSession } from "./define";
+import { defineMethods, VendorPageRequest, viaLink, viaVendorSession } from "./define";
 
 /**
  * order-booking-service: every order and booking from draft to completion (docs/ALGORITHMS.md
  * §3–5, §12, §17, §19). It never moves money itself; it calls the wallet.
  *
  * Vendor actions end in the same method whichever door they came through (dashboard, typed text,
- * button): each takes `actor { kind, staffId, via }`. From the dashboard, api-gateway builds the
- * actor from the verified session with `via: "portal"`; a browser can never send it.
+ * button): each takes the verified `actor` (docs/AUTH.md §6: staff id, vendor, role, locations and
+ * door). From the dashboard, api-gateway builds it from the session with `via: "portal"`; by text,
+ * agent-orchestrator builds it from the verified staff phone. A browser can never send it.
  */
 
 /** Who cancelled (§12). */
@@ -46,10 +47,11 @@ export const DeclineReason = z
   .enum(["out_of_stock", "too_busy", "closing_soon", "other"])
   .meta({ id: "DeclineReason" });
 
-/** What staff decide when the courier costs more than the cap allows (§19). */
-export const OverCapDecision = z
-  .enum(["approve", "self_delivery", "offer_pickup"])
-  .meta({ id: "OverCapDecision" });
+/**
+ * The customer's answer when the courier costs more than the cap even after a re-quote (D-022).
+ * Paying the extra is not a choice here: it is a YES on the extra summary (requestExtraConfirmation).
+ */
+export const OverCapChoice = z.enum(["pickup", "cancel"]).meta({ id: "OverCapChoice" });
 
 /** A product draft with its summary: what the agent shows before asking for YES (§4). */
 export const OrderDraft = z
@@ -118,6 +120,47 @@ const VendorActionResult = z.object({
   ref: OrderRef,
   status: z.union([OrderStatus, BookingStatus]),
 });
+
+/** Who did the last thing on an order, for the inbox ("Accepted by Ama, by text, 3:42 pm"). */
+const LastAction = z.object({
+  status: z.union([OrderStatus, BookingStatus]),
+  byName: text(80).optional(),
+  via: z.enum(["portal", "sms", "rcs", "whatsapp", "system"]),
+  at: IsoUtc,
+});
+
+/** One order in the vendor's list. The customer's first name only: never a phone number (AUTH.md §7). */
+export const VendorOrderRow = z
+  .object({
+    orderId: Uuid,
+    ref: OrderRef,
+    status: OrderStatus,
+    fulfilment: Fulfilment,
+    locationId: Uuid,
+    customerFirstName: text(60).optional(),
+    itemsSummary: text(300),
+    itemsSubtotalCents: Cents,
+    createdAt: IsoUtc,
+    acceptDeadline: IsoUtc.optional(),
+    readyAt: IsoUtc.optional(),
+    lastAction: LastAction.optional(),
+  })
+  .meta({ id: "VendorOrderRow" });
+
+export const VendorBookingRow = z
+  .object({
+    bookingId: Uuid,
+    ref: OrderRef,
+    status: BookingStatus,
+    serviceName: text(120),
+    customerFirstName: text(60).optional(),
+    slotStart: IsoUtc,
+    slotEnd: IsoUtc,
+    emergency: z.boolean(),
+    calloutFeeCents: Cents,
+    lastAction: LastAction.optional(),
+  })
+  .meta({ id: "VendorBookingRow" });
 
 /** Any staff member of the order's location may act; the service checks the location itself. */
 const vendorDoor = viaVendorSession(["owner", "manager", "staff"], { supplied: ["actor"] });
@@ -426,19 +469,76 @@ export const orderBookingMethods = defineMethods("order-booking-service", {
     shape: "designed",
   },
 
-  decideDeliveryOverCap: {
+  chooseOverCapOption: {
     kind: "write",
-    callers: ["admin-service"],
+    // The customer's reply to the over-cap message, matched in code by agent-orchestrator (a button id
+    // or the words PICKUP / CANCEL), never by the model.
+    callers: ["agent-orchestrator", "mcp-connector-service"],
     input: z.strictObject({
       orderId: Uuid,
-      decision: OverCapDecision,
-      approvalIds: z.array(ApprovalId).min(1).max(2),
+      userId: Uuid,
+      choice: OverCapChoice,
       idempotencyKey: IdempotencyKey,
     }),
-    output: Ack,
-    errors: ["APPROVAL_INVALID", "STAFF_APPROVAL_REQUIRED", "INVALID_TRANSITION", "NOT_FOUND"],
-    sensitive: ["approvalIds"],
-    shape: "documented",
-    note: "Open question: your newer rule sends the customer a new summary above the cap. If that also applies after the order is paid and ready, this method, `delivery.over_cap` and `overCapDecisionMinutes` change.",
+    /**
+     * "pickup": the order becomes a pickup order, the delivery fee and its tax are refunded and the
+     * customer gets a pickup code. "cancel": everything is refunded and the platform pays the vendor
+     * for the prepared items (wallet.compensateVendor).
+     */
+    output: z.object({ ref: OrderRef, status: OrderStatus, refundCents: Cents }),
+    errors: ["INVALID_TRANSITION", "NOT_FOUND"],
+    shape: "designed",
+    note: "Needs a READY → READY_FOR_PICKUP transition, which docs/ALGORITHMS.md §5 does not have yet.",
+  },
+
+  requestExtraConfirmation: {
+    kind: "write",
+    callers: ["agent-orchestrator", "mcp-connector-service"],
+    /**
+     * The customer said YES to paying the extra courier cost: the same checks as requestConfirmation
+     * (hash, freshness), then a PIN link for the wallet part or a payment link. Never charged without it.
+     */
+    input: z.strictObject({
+      orderId: Uuid,
+      userId: Uuid,
+      summaryHash: SummaryHash,
+      idempotencyKey: IdempotencyKey,
+    }),
+    output: AwaitingPayment,
+    errors: [...confirmErrors],
+    sensitiveOutput: ["pinLinkUrl", "payLinkUrl"],
+    shape: "designed",
+  },
+
+  listVendorOrders: {
+    kind: "read",
+    callers: [],
+    // The vendor and its locations come from the verified actor; staff see only their locations.
+    web: viaVendorSession(["owner", "manager", "staff"], { supplied: ["actor"] }),
+    input: z.strictObject({
+      actor: VendorActor,
+      status: z.array(OrderStatus).min(1).max(10).optional(),
+      period: Period.optional(),
+      locationId: Uuid.optional(),
+      page: VendorPageRequest.prefault({}),
+    }),
+    output: page(VendorOrderRow),
+    errors: ["FORBIDDEN"],
+    shape: "designed",
+  },
+
+  listVendorBookings: {
+    kind: "read",
+    callers: [],
+    web: viaVendorSession(["owner", "manager", "staff"], { supplied: ["actor"] }),
+    input: z.strictObject({
+      actor: VendorActor,
+      status: z.array(BookingStatus).min(1).max(10).optional(),
+      period: Period.optional(),
+      page: VendorPageRequest.prefault({}),
+    }),
+    output: page(VendorBookingRow),
+    errors: ["FORBIDDEN"],
+    shape: "designed",
   },
 });

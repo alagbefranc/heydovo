@@ -1,16 +1,19 @@
 import { z } from "zod";
 
-import { RefType, VendorActor } from "../common/domain";
+import { RefType, StaffActor, VendorActor } from "../common/domain";
 import {
   ApprovalId,
   Cents,
   IdempotencyKey,
   IsoUtc,
   Locale,
+  OrderRef,
+  page,
+  Period,
   text,
   Uuid,
 } from "../common/primitives";
-import { defineMethods, viaVendorSession } from "./define";
+import { defineMethods, VendorPageRequest, viaVendorSession } from "./define";
 
 /**
  * reviews-disputes-service: ratings, vendor replies and dispute cases whose outcomes drive refunds
@@ -42,8 +45,8 @@ export const DisputeLiableParty = z
 export const DisputeAuthor = z
   .discriminatedUnion("type", [
     z.strictObject({ type: z.literal("customer"), userId: Uuid }),
-    z.strictObject({ type: z.literal("vendor"), vendorId: Uuid, actor: VendorActor }),
-    z.strictObject({ type: z.literal("staff"), staffId: Uuid }),
+    z.strictObject({ type: z.literal("vendor"), actor: VendorActor }),
+    z.strictObject({ type: z.literal("staff"), actor: StaffActor }),
   ])
   .meta({ id: "DisputeAuthor" });
 
@@ -72,9 +75,8 @@ export const reviewsDisputesMethods = defineMethods("reviews-disputes-service", 
   replyToReview: {
     kind: "write",
     callers: [],
-    web: viaVendorSession(["owner", "manager"], { supplied: ["vendorId", "actor"] }),
+    web: viaVendorSession(["owner", "manager"], { supplied: ["actor"] }),
     input: z.strictObject({
-      vendorId: Uuid,
       reviewId: Uuid,
       actor: VendorActor,
       text: text(1000),
@@ -86,13 +88,40 @@ export const reviewsDisputesMethods = defineMethods("reviews-disputes-service", 
     note: "One reply per review: a second is CONFLICT. The reply goes through the same moderation filter. [CONFIRM] whether staff may reply too (designed: owner and manager).",
   },
 
+  listVendorReviews: {
+    kind: "read",
+    callers: [],
+    web: viaVendorSession(["owner", "manager"], { supplied: ["actor"] }),
+    input: z.strictObject({
+      actor: VendorActor,
+      status: z.array(CustomerReviewStatus).min(1).max(2).optional(),
+      period: Period.optional(),
+      page: VendorPageRequest.prefault({}),
+    }),
+    /** Never who wrote it beyond a first name: reviews show as from a customer. */
+    output: page(
+      z.object({
+        reviewId: Uuid,
+        refType: RefType,
+        ref: OrderRef,
+        rating: z.int().min(1).max(5),
+        text: text(1000).optional(),
+        status: CustomerReviewStatus,
+        createdAt: IsoUtc,
+        reply: z.object({ text: text(1000), repliedAt: IsoUtc }).optional(),
+      }),
+    ),
+    errors: ["FORBIDDEN"],
+    shape: "designed",
+  },
+
   hideReview: {
     kind: "write",
     callers: ["admin-service"],
     input: z.strictObject({
       reviewId: Uuid,
       reason: text(300),
-      hiddenBy: Uuid,
+      actor: StaffActor,
       idempotencyKey: IdempotencyKey,
     }),
     output: z.object({ reviewId: Uuid, status: z.literal("hidden") }),
@@ -122,7 +151,7 @@ export const reviewsDisputesMethods = defineMethods("reviews-disputes-service", 
     kind: "write",
     callers: ["agent-orchestrator", "admin-service"],
     // The vendor portal's dispute thread: api-gateway builds `author` from the session
-    // ({type: "vendor", vendorId, actor with via "portal"}).
+    // ({type: "vendor", actor} with the verified vendor actor).
     web: viaVendorSession(["owner", "manager"], { supplied: ["author"] }),
     input: z.strictObject({
       disputeId: Uuid,
@@ -147,7 +176,7 @@ export const reviewsDisputesMethods = defineMethods("reviews-disputes-service", 
         refundCents: Cents,
         liable: DisputeLiableParty,
         note: text(1000),
-        resolvedBy: Uuid,
+        actor: StaffActor,
         /** Staff approval ids (§20): required when the outcome refunds. */
         approvalIds: z.array(ApprovalId).min(1).max(2).optional(),
         idempotencyKey: IdempotencyKey,

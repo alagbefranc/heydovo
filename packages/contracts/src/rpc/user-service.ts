@@ -10,7 +10,6 @@ import {
   E164,
   IdempotencyKey,
   IsoUtc,
-  LinkToken,
   Locale,
   page,
   PageRequest,
@@ -276,7 +275,8 @@ export const userServiceMethods = defineMethods("user-service", {
   exportData: {
     kind: "write",
     callers: ["admin-service"],
-    web: viaLink(["privacy"], { supplied: ["userId"] }),
+    // A privacy request needs an OTP on the link (AUTH.md §2 step-up).
+    web: viaLink(["privacy"], { stepUp: "otp", supplied: ["userId"] }),
     input: z.strictObject({
       userId: Uuid,
       kind: z.enum(["access", "portability"]),
@@ -292,19 +292,14 @@ export const userServiceMethods = defineMethods("user-service", {
   closeAccount: {
     kind: "write",
     callers: ["admin-service"],
-    // From the privacy page api-gateway supplies the user and the page's own link token as proof,
-    // which user-service passes to wallet.closeWallet unchanged.
-    web: viaLink(["privacy"], { supplied: ["userId", "proof"] }),
+    // The owner's request from the privacy page: api-gateway calls it only when the link was confirmed
+    // with an OTP (D-021, AUTH.md §2) and supplies the verified user. No token travels on.
+    web: viaLink(["privacy"], { stepUp: "otp", supplied: ["userId"] }),
     input: z.strictObject({
       userId: Uuid,
       mode: UserCloseMode,
-      proof: z.union([
-        z.strictObject({ kind: z.literal("link"), linkToken: LinkToken }),
-        z.strictObject({
-          kind: z.literal("staff"),
-          approvalIds: z.array(ApprovalId).min(1).max(2),
-        }),
-      ]),
+      /** A staff decision (from admin-service): one or two staff approvals for `close_wallet`. */
+      approvalIds: z.array(ApprovalId).min(1).max(2).optional(),
       idempotencyKey: IdempotencyKey,
     }),
     output: z.object({
@@ -314,16 +309,9 @@ export const userServiceMethods = defineMethods("user-service", {
       /** The 30-day deadline for every service's `privacy.erasure_completed` (§22). */
       erasureDueAt: IsoUtc,
     }),
-    errors: [
-      "OPEN_ORDERS",
-      "OPEN_HOLDS",
-      "LINK_INVALID",
-      "LINK_EXPIRED",
-      "APPROVAL_INVALID",
-      "NOT_FOUND",
-    ],
-    sensitive: ["proof"],
+    errors: ["OPEN_ORDERS", "OPEN_HOLDS", "APPROVAL_INVALID", "NOT_FOUND"],
+    sensitive: ["approvalIds"],
     shape: "mixed",
-    note: "Proof mirrors wallet.closeWallet. Same open question as there: the link token reaches user-service and the wallet. [CONFIRM] who chooses `mode` (delete request vs closed account) and what each mode means per service.",
+    note: "user-service then calls wallet.closeWallet for the same user. [CONFIRM] who chooses `mode` (a deletion request or a closed account) and what each mode means per service.",
   },
 });

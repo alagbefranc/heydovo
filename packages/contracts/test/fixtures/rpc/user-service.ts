@@ -33,12 +33,6 @@ const privacyRequest = {
   status: "open",
   dueAt: sample.later,
 } as const;
-const closeInput = {
-  userId: sample.userId,
-  mode: "anonymise",
-  proof: { kind: "link", linkToken: sample.linkToken },
-  idempotencyKey: key,
-} as const;
 
 export const userServiceRpcFixtures: RpcFixtures<typeof userServiceMethods> = {
   getByPhone: {
@@ -273,19 +267,23 @@ export const userServiceRpcFixtures: RpcFixtures<typeof userServiceMethods> = {
   closeAccount: {
     input: {
       valid: [
-        closeInput,
+        { userId: sample.userId, mode: "delete", idempotencyKey: sample.idempotencyKey },
         {
           userId: sample.userId,
-          mode: "delete",
-          proof: { kind: "staff", approvalIds: [sample.approvalId] },
-          idempotencyKey: key,
+          mode: "anonymise",
+          approvalIds: [sample.approvalId],
+          idempotencyKey: sample.idempotencyKey,
         },
       ],
       invalid: [
-        { ...closeInput, idempotencyKey: undefined },
-        { ...closeInput, mode: "archive" },
-        { ...closeInput, proof: { kind: "staff", approvalIds: [] } },
-        { ...closeInput, proof: undefined },
+        {
+          userId: sample.userId,
+          mode: "delete",
+          proof: { kind: "link", linkToken: sample.linkToken },
+          idempotencyKey: sample.idempotencyKey,
+        },
+        { userId: sample.userId, mode: "shred", idempotencyKey: sample.idempotencyKey },
+        { userId: sample.userId, mode: "delete" },
       ],
     },
     output: {

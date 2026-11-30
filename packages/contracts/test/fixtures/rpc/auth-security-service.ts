@@ -23,6 +23,7 @@ const view = {
   amountCents: 3564,
   expiresAt: sample.later,
   pinState: "ok",
+  otpRequired: false,
   linkId: id(50),
   userId: sample.userId,
   refType: "order",
@@ -78,6 +79,8 @@ export const authSecurityRpcFixtures: RpcFixtures<typeof authSecurityMethods> = 
           ...view,
           purpose: "setup",
           pinState: "not_set",
+          otpRequired: true,
+          otpVerifiedAt: sample.time,
           firstName: undefined,
           amountCents: undefined,
           refType: undefined,
@@ -86,6 +89,7 @@ export const authSecurityRpcFixtures: RpcFixtures<typeof authSecurityMethods> = 
       ],
       invalid: [
         { ...view, pinState: "fine" },
+        { ...view, otpRequired: undefined },
         { ...view, userId: undefined },
         { ...view, purpose: "login" },
       ],
@@ -213,22 +217,28 @@ export const authSecurityRpcFixtures: RpcFixtures<typeof authSecurityMethods> = 
       valid: [
         {
           phoneE164: sample.vendorPhone,
-          action: "ready",
+          actions: ["accept", "decline"],
           refType: "order",
           refId: sample.orderId,
           idempotencyKey: key,
         },
         {
           phoneE164: sample.vendorPhone,
-          action: "pause",
+          actions: ["pause"],
           refType: "location",
           refId: sample.locationId,
           idempotencyKey: key,
         },
       ],
       invalid: [
-        { phoneE164: sample.vendorPhone, action: "refund", idempotencyKey: key },
-        { phoneE164: "4165550167", action: "ready", idempotencyKey: key },
+        { phoneE164: sample.vendorPhone, actions: [], idempotencyKey: key },
+        {
+          phoneE164: sample.vendorPhone,
+          actions: ["accept", "decline", "ready"],
+          idempotencyKey: key,
+        },
+        { phoneE164: sample.vendorPhone, actions: ["refund"], idempotencyKey: key },
+        { phoneE164: "4165550167", actions: ["ready"], idempotencyKey: key },
         { phoneE164: sample.vendorPhone, action: "ready" },
       ],
     },
@@ -245,13 +255,20 @@ export const authSecurityRpcFixtures: RpcFixtures<typeof authSecurityMethods> = 
   verifyActionCode: {
     input: {
       valid: [
-        { phoneE164: sample.vendorPhone, code: sample.actionCode },
-        { phoneE164: sample.vendorPhone, buttonToken: sample.buttonToken },
+        { phoneE164: sample.vendorPhone, action: "accept", code: sample.actionCode },
+        { phoneE164: sample.vendorPhone, action: "accept", buttonToken: sample.buttonToken },
       ],
       invalid: [
+        { phoneE164: sample.vendorPhone, code: sample.actionCode },
+        { phoneE164: sample.vendorPhone, action: "refund", code: sample.actionCode },
         { phoneE164: sample.vendorPhone },
-        { phoneE164: sample.vendorPhone, code: sample.actionCode, buttonToken: sample.buttonToken },
-        { phoneE164: sample.vendorPhone, code: "4f9" },
+        {
+          phoneE164: sample.vendorPhone,
+          action: "accept",
+          code: sample.actionCode,
+          buttonToken: sample.buttonToken,
+        },
+        { phoneE164: sample.vendorPhone, action: "accept", code: "4f9" },
         { code: sample.actionCode },
       ],
     },
@@ -277,6 +294,15 @@ export const authSecurityRpcFixtures: RpcFixtures<typeof authSecurityMethods> = 
           vendorId: sample.vendorId,
           role: "manager",
           locationIds: [sample.locationId],
+          vendorStatus: "approved",
+        },
+        {
+          authUserId: staffId,
+          staffId: sample.staffId,
+          vendorId: sample.vendorId,
+          role: "owner",
+          locationIds: [],
+          vendorStatus: "applied",
         },
       ],
       invalid: [

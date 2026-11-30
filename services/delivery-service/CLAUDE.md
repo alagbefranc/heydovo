@@ -37,6 +37,6 @@ Also: RLS tests for every table this service owns (docs/RLS_POLICIES.md, Tests).
 
 ## Added scope (designed 2026-11-27)
 - Quotes carry `expiresAt` [CONFIRM how long an Uber Direct quote is valid]. order-booking re-quotes at confirmation and at booking (docs/ALGORITHMS.md §19); this service just answers honestly: a fresh quote each time, never a cached one.
-- The absorb cap and the over-cap decision belong to order-booking. This service reports the quote and the booked fee.
+- The absorb cap and the over-cap flow belong to order-booking (D-022: one re-quote of every provider, then the customer chooses). This service reports the quote and the booked fee, and answers a re-quote with a fresh quote.
 - Erasure: drop-off snapshots and courier notes for a closed user (docs/ALGORITHMS.md §22).
 - Added tests: expired quote refused at booking, fresh quote returned, booked fee reported, erasure.

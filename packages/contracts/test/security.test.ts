@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
-import { ALL_EVENTS, ALL_METHODS, type MethodDef, RPC } from "../src";
+import {
+  ALL_EVENTS,
+  ALL_METHODS,
+  type MethodDef,
+  RPC,
+  WALLET_ENTRYPOINTS,
+  WALLET_MONEY_METHODS,
+  WEB_ENTRYPOINT,
+} from "../src";
 import { schemaVocabulary } from "./support/describe-schema";
 
 /** Rules that hold across every contract, whoever wrote it (docs/SECURITY.md, docs/ALGORITHMS.md). */
@@ -110,31 +118,118 @@ describe("what a browser can reach", () => {
         }
       }
       const names = fields.map(([field]) => field);
-      const identity =
-        route.proof.kind === "link"
-          ? ["userId"]
-          : route.proof.kind === "vendor_session"
-            ? ["vendorId", "staffId"]
-            : [];
-      for (const field of identity) {
+      const identity: Record<string, string[]> = {
+        link: ["userId"],
+        vendor_session: ["vendorId", "staffId", "actor"],
+        applicant_session: ["authUserId"],
+        staff_session: ["staffId", "actor"],
+      };
+      for (const field of identity[route.proof.kind] ?? []) {
         if (names.includes(field))
           expect(route.supplied, `${def.id}: "${field}" comes from the proof`).toContain(field);
       }
       if (route.proof.kind === "link") expect(route.proof.purposes.length).toBeGreaterThan(0);
-      else expect(route.proof.roles.length).toBeGreaterThan(0);
+      if (route.proof.kind === "vendor_session" || route.proof.kind === "staff_session")
+        expect(route.proof.roles.length).toBeGreaterThan(0);
+      expect(route.entrypoint).toBe(WEB_ENTRYPOINT[route.app]);
     },
   );
 
-  it("only four wallet methods are web-facing, and no method that moves or shows money internally is", () => {
+  it("only these wallet methods are web-facing", () => {
     const wallet = webFacing
       .filter((def) => def.service === "wallet-payments-service")
       .map((def) => def.name);
     expect(wallet.sort()).toEqual([
+      "closeWallet",
       "createConnectOnboardingLink",
       "createTopUpLink",
       "getCheckoutUrl",
+      "getVendorEarnings",
       "getVendorStatement",
+      "listVendorPayouts",
     ]);
+  });
+
+  it("only auth-security ever receives a link token (D-021)", () => {
+    for (const def of ALL_METHODS) {
+      const takesToken = fieldsOf(def.input).some(([, schema]) =>
+        schemaVocabulary(schema).named.has("LinkToken"),
+      );
+      if (takesToken)
+        expect(def.service, `${def.id} takes a link token`).toBe("auth-security-service");
+    }
+  });
+
+  it("a session token reaches only auth-security, with one exception the owner is asked about", () => {
+    for (const def of ALL_METHODS) {
+      const takesJwt = fieldsOf(def.input).some(([, schema]) =>
+        schemaVocabulary(schema).named.has("SessionJwt"),
+      );
+      if (takesJwt && def.service !== "auth-security-service") {
+        expect(def.id).toBe("wallet-payments-service.createConnectOnboardingLink");
+      }
+    }
+  });
+
+  it("closing an account or a wallet, and a privacy export, need an OTP on the link (D-021, AUTH.md §2)", () => {
+    const stepUp = webFacing.filter(
+      (def) => def.web?.proof.kind === "link" && def.web.proof.stepUp === "otp",
+    );
+    expect(stepUp.map((def) => def.id).sort()).toEqual([
+      "user-service.closeAccount",
+      "user-service.exportData",
+      "wallet-payments-service.closeWallet",
+    ]);
+  });
+
+  it("sign-up exposes only the applicant routes, and onboarding routes are the listed few (D-023)", () => {
+    const applicant = webFacing
+      .filter((def) => def.web?.proof.kind === "applicant_session")
+      .map((def) => def.id);
+    expect(applicant.sort()).toEqual([
+      "vendor-service.apply",
+      "vendor-service.getApplication",
+      "vendor-service.getApplicationUploadUrl",
+    ]);
+    const onboarding = webFacing
+      .filter(
+        (def) => def.web?.proof.kind === "vendor_session" && def.web.proof.vendorStatus === "any",
+      )
+      .map((def) => def.id);
+    expect(onboarding.sort()).toEqual([
+      "vendor-service.confirmStaffPhone",
+      "vendor-service.getUploadUrl",
+      "vendor-service.getVendor",
+      "vendor-service.startStaffPhoneVerification",
+      "vendor-service.updateProfile",
+      "wallet-payments-service.createConnectOnboardingLink",
+    ]);
+    const apply = RPC["vendor-service"].apply.web;
+    expect(apply?.turnstile).toBe(true);
+    expect(apply?.rateLimit).toBe("signup");
+  });
+
+  it("vendor-portal lists page at most 50 and take the vendor from the actor (D-028)", () => {
+    const lists = webFacing.filter(
+      (def) => def.web?.app === "vendor-portal" && def.name.startsWith("list"),
+    );
+    expect(lists.map((def) => def.id).sort()).toEqual([
+      "catalogue-quotes-service.listVendorProducts",
+      "catalogue-quotes-service.listVendorServices",
+      "order-booking-service.listVendorBookings",
+      "order-booking-service.listVendorOrders",
+      "reviews-disputes-service.listVendorReviews",
+      "wallet-payments-service.listVendorPayouts",
+    ]);
+    for (const def of lists) {
+      const names = fieldsOf(def.input).map(([field]) => field);
+      expect(names, def.id).toContain("actor");
+      expect(names, def.id).not.toContain("vendorId");
+      expect(def.web?.supplied, def.id).toContain("actor");
+      const pageField = fieldsOf(def.input).find(([field]) => field === "page")?.[1];
+      expect(pageField?.safeParse({ limit: 50 }).success, def.id).toBe(true);
+      expect(pageField?.safeParse({ limit: 51 }).success, def.id).toBe(false);
+    }
   });
 
   it("the secret-exposure check and the approval redemptions are never routable", () => {
@@ -180,6 +275,8 @@ describe("what a browser can reach", () => {
         "auth-security-service.verifyOtp <- secure-pages",
         "auth-security-service.verifyPin <- secure-pages",
         "catalogue-quotes-service.bulkUpload <- vendor-portal",
+        "catalogue-quotes-service.listVendorProducts <- vendor-portal",
+        "catalogue-quotes-service.listVendorServices <- vendor-portal",
         "catalogue-quotes-service.submitQuote <- vendor-portal",
         "catalogue-quotes-service.upsertProduct <- vendor-portal",
         "catalogue-quotes-service.upsertService <- vendor-portal",
@@ -188,28 +285,36 @@ describe("what a browser can reach", () => {
         "order-booking-service.accept <- vendor-portal",
         "order-booking-service.decline <- vendor-portal",
         "order-booking-service.getStatus <- secure-pages",
+        "order-booking-service.listVendorBookings <- vendor-portal",
+        "order-booking-service.listVendorOrders <- vendor-portal",
         "order-booking-service.markReady <- vendor-portal",
         "order-booking-service.proposeSubstitution <- vendor-portal",
         "order-booking-service.submitFinalQuote <- vendor-portal",
         "order-booking-service.updateBookingStatus <- vendor-portal",
         "order-booking-service.verifyPickupCode <- vendor-portal",
         "reviews-disputes-service.addDisputeMessage <- vendor-portal",
+        "reviews-disputes-service.listVendorReviews <- vendor-portal",
         "reviews-disputes-service.replyToReview <- vendor-portal",
         "user-service.closeAccount <- secure-pages",
         "user-service.exportData <- secure-pages",
         "user-service.recordConsent <- secure-pages",
         "vendor-service.apply <- vendor-portal",
         "vendor-service.confirmStaffPhone <- vendor-portal",
+        "vendor-service.getApplication <- vendor-portal",
+        "vendor-service.getApplicationUploadUrl <- vendor-portal",
         "vendor-service.getUploadUrl <- vendor-portal",
         "vendor-service.getVendor <- vendor-portal",
         "vendor-service.pauseLocation <- vendor-portal",
         "vendor-service.resumeLocation <- vendor-portal",
         "vendor-service.startStaffPhoneVerification <- vendor-portal",
         "vendor-service.updateProfile <- vendor-portal",
+        "wallet-payments-service.closeWallet <- secure-pages",
         "wallet-payments-service.createConnectOnboardingLink <- vendor-portal",
         "wallet-payments-service.createTopUpLink <- secure-pages",
         "wallet-payments-service.getCheckoutUrl <- secure-pages",
+        "wallet-payments-service.getVendorEarnings <- vendor-portal",
         "wallet-payments-service.getVendorStatement <- vendor-portal",
+        "wallet-payments-service.listVendorPayouts <- vendor-portal",
       ]
     `);
   });
@@ -253,10 +358,7 @@ describe("the allowed-caller tables of wallet-payments and auth-security", () =>
   it("auth-security: services/auth-security-service/CLAUDE.md", () => {
     expect(callers(auth.getSpendAllowance)).toEqual(["order-booking-service"]);
     expect(callers(auth.redeemApproval)).toEqual(["wallet-payments-service"]);
-    expect(callers(auth.redeemStaffApprovals)).toEqual([
-      "order-booking-service",
-      "wallet-payments-service",
-    ]);
+    expect(callers(auth.redeemStaffApprovals)).toEqual(["wallet-payments-service"]);
     expect(callers(auth.checkSecretExposure)).toEqual([
       "mcp-connector-service",
       "messaging-gateway",
@@ -286,6 +388,38 @@ describe("the allowed-caller tables of wallet-payments and auth-security", () =>
       expect(callers(auth[name]), `${name} is reached only through api-gateway`).toEqual([]);
       expect(auth[name].exposure).toBe("web-facing");
     }
+  });
+
+  it("wallet entrypoints follow docs/AUTH.md §6: no money method where the agent or MCP binds", () => {
+    const methods: Record<string, MethodDef> = wallet;
+    const placed = new Set<string>();
+    for (const [name, entrypoint] of Object.entries(WALLET_ENTRYPOINTS)) {
+      const boundBy: readonly string[] = entrypoint.boundBy;
+      for (const method of entrypoint.methods) {
+        placed.add(method);
+        const def = methods[method];
+        expect(def, `${name}.${method}`).toBeDefined();
+        if (def === undefined) continue;
+        for (const caller of boundBy) {
+          // A caller may bind an entrypoint only for methods it is allowed to call.
+          const allowed =
+            caller === "api-gateway"
+              ? def.web !== undefined
+              : (def.callers as readonly string[]).includes(caller);
+          expect(allowed, `${caller} binds ${name} but may not call ${method}`).toBe(true);
+        }
+      }
+      if (boundBy.includes("agent-orchestrator") || boundBy.includes("mcp-connector-service")) {
+        for (const method of entrypoint.methods) {
+          expect(
+            (WALLET_MONEY_METHODS as readonly string[]).includes(method),
+            `${name} exposes ${method} to the agent`,
+          ).toBe(false);
+        }
+      }
+    }
+    for (const name of Object.keys(methods))
+      expect(placed.has(name), `${name} is on no entrypoint`).toBe(true);
   });
 
   it("only auth-security publishes pin.*, auth.* and security.block_*; only the wallet publishes money events", () => {

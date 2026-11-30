@@ -24,3 +24,6 @@ Eligibility windows, single review per order, moderation, SLA timers, outcome �
 ## Added scope (designed 2026-11-27)
 - A resolution that refunds is a decision by a person: `resolveDispute` records the staff approval ids (one, or two at or above the threshold) and carries them in `dispute.resolved` (docs/ALGORITHMS.md §20).
 - Erasure consumer (docs/ALGORITHMS.md §22).
+
+## Decisions of 2026-11-29 (docs/DECISIONS.md)
+- **Vendor portal (D-028):** `listVendorReviews` on `VendorPortalApi`, at most 50 per page, filters for status and date. `replyToReview` and the vendor side of `addDisputeMessage` take the verified vendor `actor`; `hideReview` and `resolveDispute` take the verified staff `actor`.

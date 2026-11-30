@@ -30,15 +30,25 @@ const cell = (value: string): string => value.replaceAll("|", "\\|").replaceAll(
 const yesNo = (value: boolean): string => (value ? "yes" : "no");
 const list = (values: readonly string[]): string => (values.length === 0 ? "–" : values.join(", "));
 
+function proofText(proof: NonNullable<MethodDef["web"]>["proof"]): string {
+  switch (proof.kind) {
+    case "link":
+      return `link: ${proof.purposes.join(", ")}${proof.stepUp === "otp" ? ", confirmed by OTP" : ""}`;
+    case "vendor_session":
+      return `vendor session: ${proof.roles.join(", ")}${proof.vendorStatus === "any" ? ", also before approval" : ""}`;
+    case "applicant_session":
+      return "applicant (AAL2, email verified, no vendor yet)";
+    case "staff_session":
+      return `staff session: ${proof.roles.join(", ")}`;
+  }
+}
+
 function exposure(def: MethodDef): string {
   if (def.web === undefined) return "internal";
-  const proof =
-    def.web.proof.kind === "link"
-      ? `link: ${def.web.proof.purposes.join(", ")}`
-      : `${def.web.proof.kind.replace("_", " ")}: ${def.web.proof.roles.join(", ")}`;
   const supplied =
     def.web.supplied.length === 0 ? "" : `; never from the browser: ${def.web.supplied.join(", ")}`;
-  return `**web-facing** (${def.web.app}; ${proof}${supplied}; ${def.web.rateLimit} rate limit)`;
+  const turnstile = def.web.turnstile ? "; Turnstile" : "";
+  return `**web-facing** (${def.web.entrypoint}; ${proofText(def.web.proof)}${supplied}; ${def.web.rateLimit} rate limit${turnstile})`;
 }
 
 function methodsTable(service: string): string[] {

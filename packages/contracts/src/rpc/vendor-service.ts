@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { Fulfilment, VendorActor, VendorKind, VendorStaffRole } from "../common/domain";
+import { Fulfilment, StaffActor, VendorActor, VendorKind, VendorStaffRole } from "../common/domain";
 import {
   AuthUserId,
   Address,
@@ -15,7 +15,7 @@ import {
   text,
   Uuid,
 } from "../common/primitives";
-import { defineMethods, viaVendorSession } from "./define";
+import { defineMethods, viaApplicantSession, viaVendorSession } from "./define";
 
 /**
  * vendor-service: vendor businesses, locations, hours, documents, staff, calendars and the
@@ -150,7 +150,6 @@ const StaffMatch = z.object({
 });
 
 const pauseInput = z.strictObject({
-  vendorId: Uuid,
   locationId: Uuid,
   actor: VendorActor,
   idempotencyKey: IdempotencyKey,
@@ -160,9 +159,10 @@ export const vendorServiceMethods = defineMethods("vendor-service", {
   apply: {
     kind: "write",
     callers: [],
-    // The applicant has signed up (Supabase Auth with 2FA) but has no vendor yet; api-gateway
-    // supplies the auth user id from the session, and the applicant becomes the owner.
-    web: viaVendorSession(["owner"], { supplied: ["authUserId"] }),
+    // D-023: an account with a verified email and TOTP enrolled (AAL2), and no vendor yet. Turnstile and
+    // a per-IP and per-email limit at api-gateway. Creates the vendor in `applied` status, makes the
+    // caller its owner and writes app_metadata { vendor_ids: [id], vendor_role: "owner" }.
+    web: viaApplicantSession({ supplied: ["authUserId"] }),
     input: z.strictObject({
       authUserId: AuthUserId,
       kind: VendorKind,
@@ -175,15 +175,56 @@ export const vendorServiceMethods = defineMethods("vendor-service", {
       idempotencyKey: IdempotencyKey,
     }),
     output: z.object({ vendorId: Uuid, ownerStaffId: Uuid, status: z.literal("applied") }),
-    errors: ["CONFLICT", "VALIDATION_FAILED"],
+    errors: ["APPLICATION_OPEN", "CONFLICT", "VALIDATION_FAILED"],
     shape: "designed",
-    note: "Open question: a new applicant has no vendor role yet, so a `vendor_session` proof with role owner does not exist before this call. Confirm how api-gateway authenticates sign-up (a vendor session without a vendor, or a separate proof kind).",
+    note: "One open application per account (APPLICATION_OPEN, with the existing vendorId in the details). The owner's phone is verified by OTP during onboarding (startStaffPhoneVerification) and approval waits for it.",
+  },
+
+  getApplication: {
+    kind: "read",
+    callers: [],
+    // Also for an account whose token does not carry the new vendor id yet: found by the owner's auth id.
+    web: viaApplicantSession({ supplied: ["authUserId"], rateLimit: "standard", turnstile: false }),
+    input: z.strictObject({ authUserId: AuthUserId }),
+    output: z.object({
+      vendorId: Uuid,
+      status: VendorStatus,
+      submittedAt: IsoUtc,
+      documents: z
+        .array(z.object({ kind: VendorDocumentKind, status: VendorDocumentStatus }))
+        .max(20),
+      ownerPhoneVerified: z.boolean(),
+      payoutAccountReady: z.boolean(),
+    }),
+    errors: ["NOT_FOUND"],
+    shape: "designed",
+  },
+
+  getApplicationUploadUrl: {
+    kind: "write",
+    callers: [],
+    web: viaApplicantSession({ supplied: ["authUserId"], rateLimit: "strict", turnstile: false }),
+    /** The same as getUploadUrl, for the applicant's own application only. */
+    input: z.strictObject({
+      authUserId: AuthUserId,
+      kind: VendorDocumentKind,
+      contentType: z.enum(["application/pdf", "image/jpeg", "image/png", "image/webp"]),
+      sizeBytes: z.int().min(1).max(10_000_000),
+      expiresAt: IsoDate.optional(),
+      idempotencyKey: IdempotencyKey,
+    }),
+    output: z.object({ documentId: Uuid, uploadUrl: HttpsUrl, expiresAt: IsoUtc }),
+    errors: ["DOCUMENT_INVALID", "NOT_FOUND"],
+    shape: "designed",
   },
 
   getVendor: {
     kind: "read",
     callers: ["catalogue-quotes-service", "order-booking-service", "admin-service"],
-    web: viaVendorSession(["owner", "manager", "staff"], { supplied: ["vendorId"] }),
+    web: viaVendorSession(["owner", "manager", "staff"], {
+      supplied: ["vendorId"],
+      vendorStatus: "any",
+    }),
     input: z.strictObject({ vendorId: Uuid }),
     output: VendorProfile,
     errors: ["NOT_FOUND"],
@@ -193,9 +234,8 @@ export const vendorServiceMethods = defineMethods("vendor-service", {
   updateProfile: {
     kind: "write",
     callers: [],
-    web: viaVendorSession(["owner", "manager"], { supplied: ["vendorId", "actor"] }),
+    web: viaVendorSession(["owner", "manager"], { supplied: ["actor"], vendorStatus: "any" }),
     input: z.strictObject({
-      vendorId: Uuid,
       actor: VendorActor,
       displayName: text(80).optional(),
       location: LocationPatch.optional(),
@@ -204,15 +244,15 @@ export const vendorServiceMethods = defineMethods("vendor-service", {
     output: VendorProfile,
     errors: ["NOT_FOUND", "FORBIDDEN", "VALIDATION_FAILED"],
     shape: "designed",
-    note: "Legal name, business and tax numbers are set in apply and change only through staff review. Portal only: staff corrections would need a staff actor, which VendorActor cannot carry [CONFIRM if admin-service needs it].",
+    note: "Legal name, business and tax numbers are set in apply and change only through staff review.",
   },
 
   getUploadUrl: {
     kind: "write",
     callers: [],
-    web: viaVendorSession(["owner", "manager"], { supplied: ["vendorId"] }),
+    web: viaVendorSession(["owner", "manager"], { supplied: ["actor"], vendorStatus: "any" }),
     input: z.strictObject({
-      vendorId: Uuid,
+      actor: VendorActor,
       kind: VendorDocumentKind,
       contentType: z.enum(["application/pdf", "image/jpeg", "image/png", "image/webp"]),
       sizeBytes: z.int().min(1).max(10_000_000),
@@ -235,7 +275,7 @@ export const vendorServiceMethods = defineMethods("vendor-service", {
         documentId: Uuid,
         decision: z.enum(["approved", "rejected"]),
         reason: text(300).optional(),
-        reviewedBy: Uuid,
+        actor: StaffActor,
         idempotencyKey: IdempotencyKey,
       })
       .refine((input) => input.decision === "approved" || input.reason !== undefined, {
@@ -254,13 +294,13 @@ export const vendorServiceMethods = defineMethods("vendor-service", {
       vendorId: Uuid,
       status: z.enum(["under_review", "approved", "paused", "rejected", "closed"]),
       reason: text(300),
-      decidedBy: Uuid,
+      actor: StaffActor,
       idempotencyKey: IdempotencyKey,
     }),
     output: z.object({ vendorId: Uuid, status: VendorStatus }),
-    errors: ["NOT_FOUND", "INVALID_TRANSITION", "DOCUMENT_INVALID"],
+    errors: ["NOT_FOUND", "INVALID_TRANSITION", "DOCUMENT_INVALID", "PHONE_NOT_VERIFIED"],
     shape: "designed",
-    note: "Staff decision for the whole vendor. Approving without valid required documents (trades: licence + liability insurance) is DOCUMENT_INVALID.",
+    note: "Staff decision for the whole vendor. Approval also needs the owner's phone verified by OTP (PHONE_NOT_VERIFIED, D-023). Approving without valid required documents (trades: licence + liability insurance) is DOCUMENT_INVALID.",
   },
 
   listCandidates: {
@@ -351,12 +391,12 @@ export const vendorServiceMethods = defineMethods("vendor-service", {
     // Any staff member adds their own mobile, signed in with 2FA; auth-security texts the OTP
     // (startOtp, purpose vendor_staff_phone).
     web: viaVendorSession(["owner", "manager", "staff"], {
-      supplied: ["vendorId", "staffId"],
+      supplied: ["actor"],
       rateLimit: "strict",
+      vendorStatus: "any",
     }),
     input: z.strictObject({
-      vendorId: Uuid,
-      staffId: Uuid,
+      actor: VendorActor,
       phoneE164: E164,
       idempotencyKey: IdempotencyKey,
     }),
@@ -370,10 +410,11 @@ export const vendorServiceMethods = defineMethods("vendor-service", {
     idempotency: "token",
     callers: [],
     web: viaVendorSession(["owner", "manager", "staff"], {
-      supplied: ["vendorId", "staffId"],
+      supplied: ["actor"],
       rateLimit: "strict",
+      vendorStatus: "any",
     }),
-    input: z.strictObject({ vendorId: Uuid, staffId: Uuid, phoneE164: E164, code: OtpCode }),
+    input: z.strictObject({ actor: VendorActor, phoneE164: E164, code: OtpCode }),
     output: z.object({ staffId: Uuid, phoneE164: E164, verifiedAt: IsoUtc }),
     errors: ["OTP_INCORRECT", "OTP_EXPIRED", "PHONE_IN_USE", "NOT_FOUND"],
     sensitive: ["code"],
@@ -397,18 +438,18 @@ export const vendorServiceMethods = defineMethods("vendor-service", {
   pauseLocation: {
     kind: "write",
     callers: ["agent-orchestrator"],
-    web: viaVendorSession(["owner", "manager"], { supplied: ["vendorId", "actor"] }),
+    web: viaVendorSession(["owner", "manager"], { supplied: ["actor"] }),
     input: pauseInput,
     output: z.object({ locationId: Uuid, paused: z.literal(true), at: IsoUtc }),
     errors: ["FORBIDDEN", "NOT_FOUND"],
     shape: "mixed",
-    note: "Owner and manager only (§17), checked here from actor.staffId whatever the door. By SMS the agent has already checked the PAUSE reply code. Pausing an already paused location returns the same answer.",
+    note: "Owner and manager only (§17), checked here from the actor's role whatever the door. By SMS the agent has already checked the PAUSE reply code. Pausing an already paused location returns the same answer.",
   },
 
   resumeLocation: {
     kind: "write",
     callers: ["agent-orchestrator"],
-    web: viaVendorSession(["owner", "manager"], { supplied: ["vendorId", "actor"] }),
+    web: viaVendorSession(["owner", "manager"], { supplied: ["actor"] }),
     input: pauseInput,
     output: z.object({ locationId: Uuid, paused: z.literal(false), at: IsoUtc }),
     errors: ["FORBIDDEN", "NOT_FOUND", "VENDOR_NOT_APPROVED"],

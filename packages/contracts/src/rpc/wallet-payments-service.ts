@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { RefType } from "../common/domain";
+import { RefType, VendorActor } from "../common/domain";
 import {
   Ack,
   ApprovalId,
@@ -9,7 +9,6 @@ import {
   HttpsUrl,
   IdempotencyKey,
   IsoUtc,
-  LinkToken,
   page,
   PageRequest,
   Period,
@@ -19,15 +18,16 @@ import {
   text,
   Uuid,
 } from "../common/primitives";
-import { defineMethods, viaLink, viaVendorSession } from "./define";
+import { defineMethods, VendorPageRequest, viaLink, viaVendorSession } from "./define";
 
 /**
  * wallet-payments-service: the only service that moves money (docs/ALGORITHMS.md §3, §6, §12, §13,
- * §20, §21). `callers` is the allowed-caller table of services/wallet-payments-service/CLAUDE.md:
- * each caller gets its own entrypoint with only its methods, and CI checks the bindings.
+ * §20, §21). `callers` is the allowed-caller table of services/wallet-payments-service/CLAUDE.md,
+ * and `WALLET_ENTRYPOINTS` below groups the methods into named entrypoints (docs/AUTH.md §6).
+ * It never takes a link token: api-gateway resolves the link and passes the verified user (D-021).
  */
 
-/** Why money goes back (§20). The first six follow a rule; the last three are decided by a person. */
+/** Why money goes back (§20, D-022, D-026). */
 export const RefundReasonKind = z
   .enum([
     "customer_cancelled",
@@ -36,14 +36,39 @@ export const RefundReasonKind = z
     "delivery_failed",
     "substitution_refused",
     "item_issue",
+    "over_cap_cancel",
+    "over_cap_pickup",
     "dispute_outcome",
     "goodwill",
     "other",
   ])
   .meta({ id: "RefundReasonKind" });
 
-/** Refund reasons that a person decided: these always need staff approval ids. */
+/**
+ * System refunds: decided by policy, sent by order-booking, no staff approval (D-026). `item_issue`
+ * is "missing or wrong items reported with a photo" and must carry that photo. The two `over_cap_*`
+ * reasons are the customer's choice when the courier costs more than the cap (D-022).
+ */
+export const SYSTEM_REFUNDS = [
+  "customer_cancelled",
+  "vendor_declined",
+  "auto_cancelled",
+  "delivery_failed",
+  "substitution_refused",
+  "item_issue",
+  "over_cap_cancel",
+  "over_cap_pickup",
+] as const;
+
+/**
+ * Refunds a person decided: always with staff approval ids. One approver up to
+ * `refundTwoPersonThresholdCents`, two above it, and a second approver once a staff member passes
+ * `refundStaffDailyCapCents` in 24 hours (D-026; auth-security counts this when it redeems them).
+ */
 export const PERSON_DECIDED_REFUNDS = ["dispute_outcome", "goodwill", "other"] as const;
+
+/** Which part of an order a hold or payment link pays for: the order, or the extra courier cost the customer agreed to (D-022). */
+export const PaymentPart = z.enum(["order", "delivery_extra"]).meta({ id: "PaymentPart" });
 
 export const RefundDestination = z.enum(["wallet", "card"]).meta({ id: "RefundDestination" });
 
@@ -134,12 +159,15 @@ export const walletPaymentsMethods = defineMethods("wallet-payments-service", {
       refId: Uuid,
       amountCents: PositiveCents,
       approvalId: ApprovalId,
+      /** Absent means "order". A second hold for the agreed extra courier cost uses "delivery_extra" (D-022). */
+      part: PaymentPart.optional(),
       idempotencyKey: IdempotencyKey,
     }),
     output: z.object({ holdId: Uuid }),
     errors: ["APPROVAL_INVALID", "INSUFFICIENT_FUNDS", "LIMIT_EXCEEDED", "ACCOUNT_FROZEN"],
     sensitive: ["approvalId"],
     shape: "documented",
+    note: "Documented shape kept; `part` is the one optional addition, for the extra courier cost the customer agrees to pay (D-022). Needs the owner's OK, since D-012 keeps this shape as documented.",
   },
 
   capture: {
@@ -175,6 +203,7 @@ export const walletPaymentsMethods = defineMethods("wallet-payments-service", {
       refType: RefType,
       refId: Uuid,
       amountCents: PositiveCents,
+      part: PaymentPart.optional(),
       idempotencyKey: IdempotencyKey,
     }),
     output: z.object({ url: HttpsUrl, expiresAt: IsoUtc }),
@@ -184,6 +213,8 @@ export const walletPaymentsMethods = defineMethods("wallet-payments-service", {
 
   refund: {
     kind: "write",
+    // OrderBookingApi accepts the system reasons and dispute_outcome; AdminApi accepts goodwill and
+    // other. Each entrypoint refuses the other's reasons (WALLET_ENTRYPOINTS).
     callers: ["order-booking-service", "admin-service"],
     input: z
       .strictObject({
@@ -194,7 +225,9 @@ export const walletPaymentsMethods = defineMethods("wallet-payments-service", {
         reason: text(300),
         /** The order line, when the refund is for one item (idempotent per ref, reason and item). */
         itemId: Uuid.optional(),
-        /** Staff approval ids: required when a person decided the refund (§20). */
+        /** Photos of the problem, required for `item_issue` (keys in the private bucket). */
+        evidenceKeys: z.array(text(300)).min(1).max(10).optional(),
+        /** Staff approval ids: required when a person decided the refund (§20, D-026). */
         approvalIds: z.array(ApprovalId).min(1).max(2).optional(),
         idempotencyKey: IdempotencyKey,
       })
@@ -203,11 +236,49 @@ export const walletPaymentsMethods = defineMethods("wallet-payments-service", {
           !(PERSON_DECIDED_REFUNDS as readonly string[]).includes(input.reasonKind) ||
           input.approvalIds !== undefined,
         { message: "A refund decided by a person needs staff approval ids", path: ["approvalIds"] },
+      )
+      .refine(
+        (input) =>
+          input.reasonKind !== "item_issue" ||
+          (input.evidenceKeys !== undefined && input.itemId !== undefined),
+        {
+          message: "A missing or wrong item refund needs the item and a photo",
+          path: ["evidenceKeys"],
+        },
+      )
+      .refine(
+        (input) =>
+          !(SYSTEM_REFUNDS as readonly string[]).includes(input.reasonKind) ||
+          input.approvalIds === undefined,
+        { message: "A system refund carries no staff approvals", path: ["approvalIds"] },
       ),
     output: z.object({ refundId: Uuid, refundedCents: Cents, destination: RefundDestination }),
     errors: ["REFUND_EXCEEDS_PAID", "STAFF_APPROVAL_REQUIRED", "APPROVAL_INVALID", "NOT_FOUND"],
     sensitive: ["approvalIds"],
     shape: "mixed",
+    note: "Open (raised by the advisor): photo refunds pay out with no person involved; a per-customer limit per 30 days, then a dispute, would stop abuse (THREAT_MODEL risk 4).",
+  },
+
+  compensateVendor: {
+    kind: "write",
+    callers: ["order-booking-service"],
+    /**
+     * The customer cancelled an over-cap delivery and got everything back; the platform still pays
+     * the vendor for the prepared items (D-022). Posted refund_expense → vendor_payable, bounded by
+     * the order's items subtotal.
+     */
+    input: z.strictObject({
+      refType: RefType,
+      refId: Uuid,
+      vendorId: Uuid,
+      amountCents: PositiveCents,
+      reasonKind: z.literal("over_cap_cancel"),
+      idempotencyKey: IdempotencyKey,
+    }),
+    output: z.object({ compensationId: Uuid, amountCents: Cents }),
+    errors: ["REFUND_EXCEEDS_PAID", "NOT_FOUND", "CONFLICT"],
+    shape: "designed",
+    note: "[CONFIRM] whether commission and item tax apply to this payment. Designed as the items subtotal, no commission. Needs a ledger entry kind in docs/ALGORITHMS.md §6.",
   },
 
   getLedger: {
@@ -241,48 +312,48 @@ export const walletPaymentsMethods = defineMethods("wallet-payments-service", {
   createConnectOnboardingLink: {
     kind: "write",
     callers: [],
-    // The wallet verifies the session itself and requires the owner role with 2FA: this method
-    // decides where payouts go.
-    web: viaVendorSession(["owner"], { supplied: ["vendorJwt"], rateLimit: "strict" }),
+    // The one service method that still takes a session token: the wallet verifies the vendor's
+    // session itself and requires the owner role with 2FA, because this decides where payouts go.
+    // Part of onboarding, so it works before the vendor is approved (AUTH.md §3).
+    web: viaVendorSession(["owner"], {
+      supplied: ["vendorJwt"],
+      rateLimit: "strict",
+      vendorStatus: "any",
+    }),
     input: z.strictObject({ vendorJwt: SessionJwt, idempotencyKey: IdempotencyKey }),
     output: z.object({ url: HttpsUrl, expiresAt: IsoUtc }),
     errors: ["SESSION_INVALID", "TWO_FACTOR_REQUIRED", "FORBIDDEN"],
     sensitive: ["vendorJwt"],
     shape: "mixed",
+    note: 'Open: the one exception to "services never take tokens" (D-021). Kept so a fault in api-gateway cannot choose where a vendor is paid; confirm or switch to the verified actor.',
   },
 
   closeWallet: {
     kind: "write",
     callers: ["user-service", "admin-service"],
+    // The owner's own request from the privacy page: api-gateway calls it only when the page's link
+    // was confirmed with an OTP (D-021, AUTH.md §2), and supplies the verified user.
+    web: viaLink(["privacy"], { stepUp: "otp", supplied: ["userId"] }),
     input: z.strictObject({
       userId: Uuid,
-      /** The owner's own request (a `privacy` link token) or a staff decision (approval ids). */
-      proof: z.union([
-        z.strictObject({ kind: z.literal("link"), linkToken: LinkToken }),
-        z.strictObject({
-          kind: z.literal("staff"),
-          approvalIds: z.array(ApprovalId).min(1).max(2),
-        }),
-      ]),
+      /** A staff decision (AdminApi only): one or two staff approvals for `close_wallet`. */
+      approvalIds: z.array(ApprovalId).min(1).max(2).optional(),
       idempotencyKey: IdempotencyKey,
     }),
-    /** `remainderCents` could not go back to a card and becomes a `wallet_close_remainder` review item. */
+    /** Money goes back only to the original top-up charges; `remainderCents` becomes a `wallet_close_remainder` review item. */
     output: z.object({ refundedCents: Cents, remainderCents: Cents }),
-    errors: ["OPEN_HOLDS", "APPROVAL_INVALID", "LINK_INVALID", "LINK_EXPIRED", "NOT_FOUND"],
-    sensitive: ["proof"],
-    shape: "documented",
-    note: 'Open question: the link-token proof conflicts with "the wallet never sees link tokens" (decision 5). Kept as documented until you decide.',
+    errors: ["OPEN_HOLDS", "APPROVAL_INVALID", "STAFF_APPROVAL_REQUIRED", "NOT_FOUND"],
+    sensitive: ["approvalIds"],
+    shape: "mixed",
+    note: "Open (raised by the advisor): a bare userId from api-gateway relies on the gateway alone. The link's id (not its token) could travel too, for the wallet to confirm the OTP step with auth-security.",
   },
 
   getVendorStatement: {
     kind: "read",
     callers: [],
-    web: viaVendorSession(["owner"], { supplied: ["vendorJwt"] }),
-    input: z.strictObject({
-      vendorJwt: SessionJwt,
-      period: Period,
-      format: z.enum(["json", "csv"]),
-    }),
+    // Owner and manager read earnings (AUTH.md §7); the scope comes from the verified actor.
+    web: viaVendorSession(["owner", "manager"], { supplied: ["actor"] }),
+    input: z.strictObject({ actor: VendorActor, period: Period, format: z.enum(["json", "csv"]) }),
     output: z.union([
       z.object({
         format: z.literal("json"),
@@ -291,23 +362,75 @@ export const walletPaymentsMethods = defineMethods("wallet-payments-service", {
       }),
       z.object({ format: z.literal("csv"), filename: text(120), csv: z.string().max(2_000_000) }),
     ]),
-    errors: ["SESSION_INVALID", "TWO_FACTOR_REQUIRED", "FORBIDDEN"],
-    sensitive: ["vendorJwt"],
+    errors: ["FORBIDDEN"],
     shape: "mixed",
   },
 
   getCheckoutUrl: {
     kind: "write",
-    idempotency: "token",
     callers: [],
-    web: viaLink(["pay_link", "topup"], { supplied: ["linkToken"] }),
-    /** Creates a new Checkout session when the old one has expired. */
-    input: z.strictObject({ linkToken: LinkToken }),
+    // The pay page: api-gateway resolves the `pay_link` token and supplies the user and the ref bound
+    // to it. The wallet checks that the payment belongs to that user (D-021). A new Checkout session
+    // is created when the old one expired.
+    web: viaLink(["pay_link"], { supplied: ["userId", "refType", "refId"] }),
+    input: z.strictObject({
+      userId: Uuid,
+      refType: RefType,
+      refId: Uuid,
+      idempotencyKey: IdempotencyKey,
+    }),
     output: z.object({ url: HttpsUrl, expiresAt: IsoUtc }),
-    errors: ["LINK_INVALID", "LINK_EXPIRED", "LINK_USED"],
-    sensitive: ["linkToken"],
-    shape: "documented",
-    note: 'Open question: takes a link token, which conflicts with "the wallet never sees link tokens" (decision 5). Kept as documented until you decide.',
+    errors: ["NOT_FOUND", "FORBIDDEN", "CONFLICT"],
+    shape: "mixed",
+    note: "The top-up page does not use this: it calls createTopUpLink, which returns the Checkout URL.",
+  },
+
+  listVendorPayouts: {
+    kind: "read",
+    callers: [],
+    web: viaVendorSession(["owner", "manager"], { supplied: ["actor"] }),
+    input: z.strictObject({
+      actor: VendorActor,
+      status: z
+        .array(z.enum(["pending", "sent", "failed"]))
+        .min(1)
+        .max(3)
+        .optional(),
+      period: Period.optional(),
+      page: VendorPageRequest.prefault({}),
+    }),
+    output: page(
+      z.object({
+        payoutId: Uuid,
+        period: Period,
+        amountCents: Cents,
+        status: z.enum(["pending", "sent", "failed"]),
+        sentAt: IsoUtc.optional(),
+      }),
+    ),
+    errors: ["FORBIDDEN"],
+    shape: "designed",
+  },
+
+  getVendorEarnings: {
+    kind: "read",
+    callers: [],
+    web: viaVendorSession(["owner", "manager"], { supplied: ["actor"] }),
+    input: z.strictObject({ actor: VendorActor, period: Period }),
+    /** The Earnings page: what was sold, kept, refunded and paid, and what is still held. */
+    output: z.object({
+      period: Period,
+      salesCents: Cents,
+      commissionCents: Cents,
+      refundsCents: Cents,
+      taxCollectedCents: Cents,
+      paidCents: Cents,
+      heldCents: Cents,
+      inDisputeCents: Cents,
+      nextPayout: z.object({ amountCents: Cents, expectedOn: z.iso.date() }).optional(),
+    }),
+    errors: ["FORBIDDEN"],
+    shape: "designed",
   },
 
   getChargebackCase: {
@@ -345,3 +468,70 @@ export const walletPaymentsMethods = defineMethods("wallet-payments-service", {
     shape: "mixed",
   },
 });
+
+/**
+ * The wallet's named entrypoints (docs/AUTH.md §6): who binds each, and the only methods on it.
+ * No entrypoint that agent-orchestrator or mcp-connector binds holds a method that moves money.
+ * Each is built by composition, never by extending a class that holds other callers' methods.
+ */
+export const WALLET_ENTRYPOINTS = {
+  OrderBookingApi: {
+    boundBy: ["order-booking-service"],
+    methods: [
+      "hold",
+      "capture",
+      "release",
+      "createPaymentLink",
+      "refund",
+      "compensateVendor",
+      "getBalance",
+    ],
+  },
+  AdminApi: {
+    boundBy: ["admin-service"],
+    methods: [
+      "getLedger",
+      "runPayouts",
+      "refund",
+      "closeWallet",
+      "getChargebackCase",
+      "submitChargebackEvidence",
+      "getBalance",
+    ],
+  },
+  // The top-up page reaches createTopUpLink through SecurePagesApi, so api-gateway cannot read balances.
+  AgentReadApi: {
+    boundBy: ["agent-orchestrator", "mcp-connector-service"],
+    methods: ["getBalance", "createTopUpLink"],
+  },
+  UserServiceApi: { boundBy: ["user-service"], methods: ["getBalance", "closeWallet"] },
+  SecurePagesApi: {
+    boundBy: ["api-gateway"],
+    methods: ["createTopUpLink", "getCheckoutUrl", "closeWallet"],
+  },
+  VendorPortalApi: {
+    boundBy: ["api-gateway"],
+    methods: [
+      "getVendorStatement",
+      "listVendorPayouts",
+      "getVendorEarnings",
+      "createConnectOnboardingLink",
+    ],
+  },
+} as const satisfies Record<
+  string,
+  { boundBy: readonly string[]; methods: readonly (keyof typeof walletPaymentsMethods)[] }
+>;
+
+/** Methods that move or commit money. None may sit on an entrypoint the agent or the MCP connector binds. */
+export const WALLET_MONEY_METHODS = [
+  "hold",
+  "capture",
+  "release",
+  "createPaymentLink",
+  "refund",
+  "compensateVendor",
+  "runPayouts",
+  "closeWallet",
+  "submitChargebackEvidence",
+] as const;

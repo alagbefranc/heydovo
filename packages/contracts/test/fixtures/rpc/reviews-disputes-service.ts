@@ -11,7 +11,7 @@ type In<M extends keyof typeof reviewsDisputesMethods> = z.input<
 const key = sample.idempotencyKey;
 const reviewId = id(80);
 const disputeId = id(81);
-const portalActor = { kind: "vendor", staffId: sample.staffId, via: "portal" } as const;
+const portalActor = sample.portalActor;
 const review = {
   userId: sample.userId,
   refType: "order",
@@ -22,7 +22,6 @@ const review = {
   idempotencyKey: key,
 } as const;
 const reply = {
-  vendorId: sample.vendorId,
   reviewId,
   actor: portalActor,
   text: "Thank you!",
@@ -39,7 +38,7 @@ const dispute: In<"openDispute"> = {
 };
 const message = {
   disputeId,
-  author: { type: "vendor", vendorId: sample.vendorId, actor: portalActor },
+  author: { type: "vendor", actor: portalActor },
   text: "We will refund the missing item",
   idempotencyKey: key,
 } as const;
@@ -49,7 +48,7 @@ const resolve: In<"resolveDispute"> = {
   refundCents: 749,
   liable: "vendor",
   note: "Item confirmed missing",
-  resolvedBy: id(61),
+  actor: sample.staffActor,
   approvalIds: [sample.approvalId],
   idempotencyKey: key,
 };
@@ -90,14 +89,71 @@ export const reviewsDisputesRpcFixtures: RpcFixtures<typeof reviewsDisputesMetho
       invalid: [{ reviewId }, { reviewId, repliedAt: "now" }],
     },
   },
+  listVendorReviews: {
+    input: {
+      valid: [
+        { actor: portalActor },
+        {
+          actor: portalActor,
+          status: ["published"],
+          period: { from: "2026-11-01", to: "2026-11-29" },
+          page: { limit: 20 },
+        },
+      ],
+      invalid: [
+        { vendorId: sample.vendorId },
+        { actor: portalActor, status: ["deleted"] },
+        { actor: portalActor, page: { limit: 51 } },
+      ],
+    },
+    output: {
+      valid: [
+        {
+          items: [
+            {
+              reviewId,
+              refType: "order",
+              ref: sample.orderRef,
+              rating: 5,
+              text: "Fresh and fast",
+              status: "published",
+              createdAt: sample.time,
+              reply: { text: "Thank you!", repliedAt: sample.later },
+            },
+          ],
+        },
+        { items: [], nextCursor: "c4" },
+      ],
+      invalid: [
+        {
+          items: [
+            {
+              reviewId,
+              refType: "order",
+              ref: sample.orderRef,
+              rating: 6,
+              status: "published",
+              createdAt: sample.time,
+            },
+          ],
+        },
+        {},
+      ],
+    },
+  },
   hideReview: {
     input: {
       valid: [
-        { reviewId, reason: "Contains a phone number", hiddenBy: id(61), idempotencyKey: key },
+        {
+          reviewId,
+          reason: "Contains a phone number",
+          actor: sample.staffActor,
+          idempotencyKey: key,
+        },
       ],
       invalid: [
-        { reviewId, hiddenBy: id(61), idempotencyKey: key },
-        { reviewId, reason: "x", hiddenBy: id(61) },
+        { reviewId, actor: sample.staffActor, idempotencyKey: key },
+        { reviewId, reason: "x", actor: sample.staffActor },
       ],
     },
     output: {
@@ -141,7 +197,7 @@ export const reviewsDisputesRpcFixtures: RpcFixtures<typeof reviewsDisputesMetho
           author: { type: "customer", userId: sample.userId },
           evidenceKeys: ["disputes/81/2.jpg"],
         },
-        { ...message, author: { type: "staff", staffId: id(61) } },
+        { ...message, author: { type: "staff", actor: sample.staffActor } },
       ],
       invalid: [
         { ...message, author: { type: "courier", id: id(62) } },

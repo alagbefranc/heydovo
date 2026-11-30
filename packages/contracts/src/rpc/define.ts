@@ -10,24 +10,50 @@ import type { ContractStatus, ShapeOrigin } from "../events/define";
 export const RpcMeta = z.strictObject({ correlationId: CorrelationId });
 export type RpcMeta = z.infer<typeof RpcMeta>;
 
-/** What a web request must prove before api-gateway routes it. */
+/**
+ * What a web request must prove before api-gateway routes it (docs/AUTH.md).
+ * - `link`: a secure-page link token, resolved by auth-security (purpose and expiry checked). With
+ *   `stepUp: "otp"` the link must also have been confirmed with an OTP (AUTH.md §2 step-up).
+ * - `vendor_session`: a Supabase JWT at AAL2 with vendor membership in `app_metadata`.
+ *   `vendorStatus: "approved"` (the default) refuses a vendor that is not approved yet; `"any"`
+ *   marks an onboarding route that also works while the application is under review (D-023).
+ * - `applicant_session`: a Supabase JWT at AAL2 with a verified email and no vendor membership yet:
+ *   only the sign-up routes (D-023).
+ * - `staff_session`: the Zero Trust Access JWT plus a Supabase JWT at AAL2 with a staff role.
+ */
 export type Proof =
-  | { kind: "link"; purposes: readonly LinkPurpose[] }
-  | { kind: "vendor_session"; roles: readonly VendorStaffRole[] }
+  | { kind: "link"; purposes: readonly LinkPurpose[]; stepUp?: "otp" }
+  | { kind: "vendor_session"; roles: readonly VendorStaffRole[]; vendorStatus: "approved" | "any" }
+  | { kind: "applicant_session" }
   | { kind: "staff_session"; roles: readonly StaffRole[] };
+
+/** The named entrypoint api-gateway binds on each service, one per web app (docs/AUTH.md §6). */
+export const WEB_ENTRYPOINT: Record<WebApp, string> = {
+  "secure-pages": "SecurePagesApi",
+  "vendor-portal": "VendorPortalApi",
+  "admin-portal": "AdminPortalApi",
+};
 
 /**
  * Present on a web-facing method. api-gateway routes only these.
  * `supplied` lists the input fields a browser can never send: `webInput` leaves them out. The
- * gateway fills them in from the verified proof (the token of a link, the user it belongs to, the
- * staff member of a session); one it cannot derive stays empty.
+ * gateway fills them in from the verified proof (the user a link belongs to and the ref bound to
+ * it, the verified actor of a session); one it cannot derive stays empty. A link token itself is
+ * never passed on: only auth-security ever receives one (D-021).
  */
 export interface WebRoute {
   app: WebApp;
+  /** The entrypoint this route lands on, from `WEB_ENTRYPOINT`. */
+  entrypoint: string;
   proof: Proof;
   supplied: readonly string[];
-  /** "strict" for auth, PIN, OTP and payment routes (services/api-gateway/CLAUDE.md). */
-  rateLimit: "standard" | "strict";
+  /**
+   * "strict" for auth, PIN, OTP and payment routes (services/api-gateway/CLAUDE.md); "signup" is
+   * strict per IP and per email address as well (D-023).
+   */
+  rateLimit: "standard" | "strict" | "signup";
+  /** api-gateway refuses the request without a valid Turnstile token (docs/SECURITY.md rule 4). */
+  turnstile: boolean;
 }
 
 export interface MethodSpec<
@@ -143,29 +169,47 @@ export function webInput(def: MethodDef): z.ZodType {
 
 interface RouteOptions {
   supplied?: readonly string[];
-  rateLimit?: "standard" | "strict";
+  rateLimit?: WebRoute["rateLimit"];
+  turnstile?: boolean;
 }
 
 // Short forms for the `web` field of a spec. Every secure-page route is an auth, PIN or payment
-// route, so link routes are rate-limited strictly unless a spec says otherwise.
+// route, so link routes are rate-limited strictly and need Turnstile unless a spec says otherwise.
 export const viaLink = (
   purposes: readonly LinkPurpose[],
-  options: RouteOptions = {},
+  options: RouteOptions & { stepUp?: "otp" } = {},
 ): WebRoute => ({
   app: "secure-pages",
-  proof: { kind: "link", purposes },
+  entrypoint: WEB_ENTRYPOINT["secure-pages"],
+  proof:
+    options.stepUp === undefined
+      ? { kind: "link", purposes }
+      : { kind: "link", purposes, stepUp: options.stepUp },
   supplied: options.supplied ?? [],
   rateLimit: options.rateLimit ?? "strict",
+  turnstile: options.turnstile ?? true,
 });
 
 export const viaVendorSession = (
   roles: readonly VendorStaffRole[],
-  options: RouteOptions = {},
+  options: RouteOptions & { vendorStatus?: "approved" | "any" } = {},
 ): WebRoute => ({
   app: "vendor-portal",
-  proof: { kind: "vendor_session", roles },
+  entrypoint: WEB_ENTRYPOINT["vendor-portal"],
+  proof: { kind: "vendor_session", roles, vendorStatus: options.vendorStatus ?? "approved" },
   supplied: options.supplied ?? [],
   rateLimit: options.rateLimit ?? "standard",
+  turnstile: options.turnstile ?? false,
+});
+
+/** Sign-up only (D-023): an AAL2 account with a verified email and no vendor yet. */
+export const viaApplicantSession = (options: RouteOptions = {}): WebRoute => ({
+  app: "vendor-portal",
+  entrypoint: WEB_ENTRYPOINT["vendor-portal"],
+  proof: { kind: "applicant_session" },
+  supplied: options.supplied ?? [],
+  rateLimit: options.rateLimit ?? "signup",
+  turnstile: options.turnstile ?? true,
 });
 
 export const viaStaffSession = (
@@ -173,7 +217,18 @@ export const viaStaffSession = (
   options: RouteOptions = {},
 ): WebRoute => ({
   app: "admin-portal",
+  entrypoint: WEB_ENTRYPOINT["admin-portal"],
   proof: { kind: "staff_session", roles },
   supplied: options.supplied ?? [],
   rateLimit: options.rateLimit ?? "standard",
+  turnstile: options.turnstile ?? false,
+});
+
+/** The most items a vendor-portal list returns per page (D-028). */
+export const VENDOR_PAGE_MAX = 50;
+
+/** Cursor pagination for vendor-portal lists: at most 50 per page. */
+export const VendorPageRequest = z.strictObject({
+  cursor: z.string().min(1).max(200).optional(),
+  limit: z.int().min(1).max(VENDOR_PAGE_MAX).default(25),
 });

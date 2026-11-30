@@ -26,20 +26,20 @@ export const adminServiceRpcFixtures: RpcFixtures<typeof adminServiceMethods> = 
   listReviewItems: {
     input: {
       valid: [
-        { staffId: sample.staffId },
+        { actor: sample.staffActor },
         {
-          staffId: sample.staffId,
+          actor: sample.staffActor,
           status: "open",
-          kind: "delivery_over_cap",
+          kind: "inactive_reset",
           assignee: "me",
           page: { limit: 50 },
         },
       ],
       invalid: [
         {},
-        { staffId: sample.staffId, kind: "parking_ticket" },
-        { staffId: sample.staffId, assignee: "everyone" },
-        { staffId: sample.staffId, page: { limit: 500 } },
+        { actor: sample.staffActor, kind: "parking_ticket" },
+        { actor: sample.staffActor, assignee: "everyone" },
+        { actor: sample.staffActor, page: { limit: 500 } },
       ],
     },
     output: {
@@ -54,16 +54,16 @@ export const adminServiceRpcFixtures: RpcFixtures<typeof adminServiceMethods> = 
     input: {
       valid: [
         {
-          staffId: sample.staffId,
+          actor: sample.staffActor,
           reviewItemId: id(60),
           assigneeId: sample.staffId,
           idempotencyKey: key,
         },
-        { staffId: sample.staffId, reviewItemId: id(60), assigneeId: id(61), idempotencyKey: key },
+        { actor: sample.staffActor, reviewItemId: id(60), assigneeId: id(61), idempotencyKey: key },
       ],
       invalid: [
-        { staffId: sample.staffId, reviewItemId: id(60), assigneeId: id(61) },
-        { staffId: sample.staffId, reviewItemId: id(60), idempotencyKey: key },
+        { actor: sample.staffActor, reviewItemId: id(60), assigneeId: id(61) },
+        { actor: sample.staffActor, reviewItemId: id(60), idempotencyKey: key },
         { reviewItemId: id(60), assigneeId: id(61), idempotencyKey: key },
       ],
     },
@@ -79,17 +79,17 @@ export const adminServiceRpcFixtures: RpcFixtures<typeof adminServiceMethods> = 
     input: {
       valid: [
         {
-          staffId: sample.staffId,
+          actor: sample.staffActor,
           reviewItemId: id(60),
           resolution: "Customer confirmed by email; unfrozen",
           idempotencyKey: key,
         },
       ],
       invalid: [
-        { staffId: sample.staffId, reviewItemId: id(60), resolution: "", idempotencyKey: key },
-        { staffId: sample.staffId, reviewItemId: id(60), resolution: "Done" },
+        { actor: sample.staffActor, reviewItemId: id(60), resolution: "", idempotencyKey: key },
+        { actor: sample.staffActor, reviewItemId: id(60), resolution: "Done" },
         {
-          staffId: sample.staffId,
+          actor: sample.staffActor,
           reviewItemId: id(60),
           resolution: "Done",
           approvalIds: [sample.approvalId],

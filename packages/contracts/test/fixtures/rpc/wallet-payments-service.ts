@@ -76,8 +76,13 @@ export const walletPaymentsRpcFixtures: RpcFixtures<typeof walletPaymentsMethods
   },
   hold: {
     input: {
-      valid: [holdInput, { ...holdInput, refType: "booking", refId: sample.bookingId }],
+      valid: [
+        { ...holdInput, part: "delivery_extra" },
+        holdInput,
+        { ...holdInput, refType: "booking", refId: sample.bookingId },
+      ],
       invalid: [
+        { ...holdInput, part: "tip" },
         { ...holdInput, approvalId: undefined },
         { ...holdInput, approvalId: "not-an-approval" },
         { ...holdInput, amountCents: 0 },
@@ -160,7 +165,13 @@ export const walletPaymentsRpcFixtures: RpcFixtures<typeof walletPaymentsMethods
     input: {
       valid: [
         refund,
-        { ...refund, itemId: id(30) },
+        {
+          ...refund,
+          reasonKind: "item_issue",
+          itemId: id(30),
+          evidenceKeys: ["orders/D4821/missing.jpg"],
+        },
+        { ...refund, reasonKind: "over_cap_cancel" },
         { ...refund, reasonKind: "goodwill", approvalIds: [sample.approvalId] },
         {
           ...refund,
@@ -172,10 +183,17 @@ export const walletPaymentsRpcFixtures: RpcFixtures<typeof walletPaymentsMethods
         { ...refund, reasonKind: "goodwill" },
         { ...refund, reasonKind: "dispute_outcome", approvalIds: [] },
         { ...refund, reasonKind: "other" },
+        { ...refund, reasonKind: "item_issue", itemId: id(30) },
+        { ...refund, reasonKind: "item_issue", evidenceKeys: ["a.jpg"] },
+        { ...refund, approvalIds: [sample.approvalId] },
         { ...refund, amountCents: 0 },
         { ...refund, idempotencyKey: undefined },
         { ...refund, destination: "card" },
-        { ...refund, approvalIds: [sample.approvalId, sample.approvalId, sample.approvalId] },
+        {
+          ...refund,
+          reasonKind: "goodwill",
+          approvalIds: [sample.approvalId, sample.approvalId, sample.approvalId],
+        },
       ],
     },
     output: {
@@ -184,6 +202,49 @@ export const walletPaymentsRpcFixtures: RpcFixtures<typeof walletPaymentsMethods
         { refundId: id(22), refundedCents: 749, destination: "bank" },
         { refundId: id(22) },
       ],
+    },
+  },
+  compensateVendor: {
+    input: {
+      valid: [
+        {
+          refType: "order",
+          refId: sample.orderId,
+          vendorId: sample.vendorId,
+          amountCents: 2547,
+          reasonKind: "over_cap_cancel",
+          idempotencyKey: key,
+        },
+      ],
+      invalid: [
+        {
+          refType: "order",
+          refId: sample.orderId,
+          vendorId: sample.vendorId,
+          amountCents: 2547,
+          reasonKind: "goodwill",
+          idempotencyKey: key,
+        },
+        {
+          refType: "order",
+          refId: sample.orderId,
+          vendorId: sample.vendorId,
+          amountCents: 0,
+          reasonKind: "over_cap_cancel",
+          idempotencyKey: key,
+        },
+        {
+          refType: "order",
+          refId: sample.orderId,
+          vendorId: sample.vendorId,
+          amountCents: 2547,
+          reasonKind: "over_cap_cancel",
+        },
+      ],
+    },
+    output: {
+      valid: [{ compensationId: id(25), amountCents: 2547 }],
+      invalid: [{ compensationId: id(25) }, { compensationId: id(25), amountCents: -1 }],
     },
   },
   getLedger: {
@@ -251,22 +312,18 @@ export const walletPaymentsRpcFixtures: RpcFixtures<typeof walletPaymentsMethods
   closeWallet: {
     input: {
       valid: [
+        { userId: sample.userId, idempotencyKey: key },
+        { userId: sample.userId, approvalIds: [sample.approvalId], idempotencyKey: key },
+      ],
+      invalid: [
         {
           userId: sample.userId,
           proof: { kind: "link", linkToken: sample.linkToken },
           idempotencyKey: key,
         },
-        {
-          userId: sample.userId,
-          proof: { kind: "staff", approvalIds: [sample.approvalId] },
-          idempotencyKey: key,
-        },
-      ],
-      invalid: [
-        { userId: sample.userId, idempotencyKey: key },
-        { userId: sample.userId, proof: { kind: "staff", approvalIds: [] }, idempotencyKey: key },
-        { userId: sample.userId, proof: { kind: "trust_me" }, idempotencyKey: key },
-        { userId: sample.userId, proof: { kind: "link", linkToken: sample.linkToken } },
+        { userId: sample.userId, linkToken: sample.linkToken, idempotencyKey: key },
+        { userId: sample.userId, approvalIds: [], idempotencyKey: key },
+        { userId: sample.userId },
       ],
     },
     output: {
@@ -280,13 +337,14 @@ export const walletPaymentsRpcFixtures: RpcFixtures<typeof walletPaymentsMethods
   getVendorStatement: {
     input: {
       valid: [
-        { vendorJwt: sample.sessionJwt, period, format: "json" },
-        { vendorJwt: sample.sessionJwt, period, format: "csv" },
+        { actor: sample.portalActor, period, format: "json" },
+        { actor: { ...sample.portalActor, role: "manager" }, period, format: "csv" },
       ],
       invalid: [
+        { vendorJwt: sample.sessionJwt, period, format: "json" },
+        { actor: sample.portalActor, period, format: "pdf" },
+        { actor: sample.portalActor, format: "csv" },
         { vendorId: sample.vendorId, period, format: "json" },
-        { vendorJwt: sample.sessionJwt, period, format: "pdf" },
-        { vendorJwt: sample.sessionJwt, format: "csv" },
       ],
     },
     output: {
@@ -317,12 +375,92 @@ export const walletPaymentsRpcFixtures: RpcFixtures<typeof walletPaymentsMethods
   },
   getCheckoutUrl: {
     input: {
-      valid: [{ linkToken: sample.linkToken }],
-      invalid: [{}, { linkToken: "short" }, { linkToken: sample.linkToken, userId: sample.userId }],
+      valid: [
+        { userId: sample.userId, refType: "order", refId: sample.orderId, idempotencyKey: key },
+      ],
+      invalid: [
+        { linkToken: sample.linkToken },
+        { userId: sample.userId, refType: "order", refId: sample.orderId },
+        { userId: sample.userId, refType: "topup", refId: sample.orderId, idempotencyKey: key },
+        { refType: "order", refId: sample.orderId, idempotencyKey: key },
+      ],
     },
     output: {
       valid: [{ url: "https://checkout.stripe.com/c/pay/cs_test_abc", expiresAt: sample.later }],
       invalid: [{ url: "javascript:alert(1)", expiresAt: sample.later }, {}],
+    },
+  },
+  listVendorPayouts: {
+    input: {
+      valid: [
+        { actor: sample.portalActor },
+        { actor: sample.portalActor, status: ["sent"], period, page: { limit: 50, cursor: "c2" } },
+      ],
+      invalid: [
+        { vendorId: sample.vendorId },
+        { actor: sample.portalActor, page: { limit: 51 } },
+        { actor: sample.portalActor, status: ["lost"] },
+        { actor: { ...sample.portalActor, vendorId: undefined } },
+      ],
+    },
+    output: {
+      valid: [
+        {
+          items: [
+            { payoutId: id(21), period, amountCents: 228269, status: "sent", sentAt: sample.time },
+          ],
+        },
+        { items: [], nextCursor: "c3" },
+      ],
+      invalid: [{ items: [{ payoutId: id(21), period, amountCents: -1, status: "sent" }] }, {}],
+    },
+  },
+  getVendorEarnings: {
+    input: {
+      valid: [{ actor: sample.portalActor, period }],
+      invalid: [
+        { actor: sample.portalActor },
+        { vendorId: sample.vendorId, period },
+        { actor: sample.vendorActor, period, extra: 1 },
+      ],
+    },
+    output: {
+      valid: [
+        {
+          period,
+          salesCents: 241860,
+          commissionCents: 12093,
+          refundsCents: 1498,
+          taxCollectedCents: 0,
+          paidCents: 228269,
+          heldCents: 61280,
+          inDisputeCents: 2247,
+        },
+        {
+          period,
+          salesCents: 0,
+          commissionCents: 0,
+          refundsCents: 0,
+          taxCollectedCents: 0,
+          paidCents: 0,
+          heldCents: 0,
+          inDisputeCents: 0,
+          nextPayout: { amountCents: 128449, expectedOn: "2026-12-02" },
+        },
+      ],
+      invalid: [
+        { period, salesCents: 1 },
+        {
+          period,
+          salesCents: -1,
+          commissionCents: 0,
+          refundsCents: 0,
+          taxCollectedCents: 0,
+          paidCents: 0,
+          heldCents: 0,
+          inDisputeCents: 0,
+        },
+      ],
     },
   },
   getChargebackCase: {

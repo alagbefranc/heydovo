@@ -8,6 +8,7 @@ import {
   OrderRef,
   PickupCode,
   PositiveCents,
+  SummaryHash,
   text,
   Uuid,
 } from "../common/primitives";
@@ -172,9 +173,35 @@ export const orderBookingEvents = defineEvents({
   },
   "delivery.over_cap": {
     producers,
-    consumers: ["admin-service", "agent-orchestrator"],
-    data: z.object({ orderId: Uuid, feeShownCents: Cents, bookedQuoteCents: PositiveCents }),
-    shape: "documented",
-    note: "Open question: see order-booking-service.decideDeliveryOverCap.",
+    consumers: ["agent-orchestrator"],
+    /**
+     * Still above the cap after one re-quote (D-022): agent-orchestrator sends the customer the extra
+     * summary and the three choices. `extraSummaryHash` is what a YES to paying the extra must match.
+     */
+    data: z.object({
+      orderId: Uuid,
+      ref: OrderRef,
+      userId: Uuid,
+      feeShownCents: Cents,
+      quoteCents: PositiveCents,
+      extraCents: PositiveCents,
+      extraSummaryHash: SummaryHash,
+      replyBy: IsoUtc,
+    }),
+    shape: "designed",
+    note: '[CONFIRM] whether `extraCents` is the whole rise or only the part above the cap ("up to the cap we absorb").',
+  },
+  "delivery.absorbed_over_cap": {
+    producers,
+    consumers: ["notification-service", "admin-service", "analytics-service"],
+    /** The platform booked anyway and absorbed more than the cap: ops is alerted every time (D-022). */
+    data: z.object({
+      orderId: Uuid,
+      ref: OrderRef,
+      absorbedCents: PositiveCents,
+      capCents: Cents,
+      cause: z.enum(["no_reply", "payment_not_completed"]),
+    }),
+    shape: "designed",
   },
 });

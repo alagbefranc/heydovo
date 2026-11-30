@@ -49,3 +49,8 @@ Read docs/ALGORITHMS.md §17, §18, §23 and §24 as well.
 - Erasure consumer and daily retention job for Durable Object state, summaries and agent logs (docs/ALGORITHMS.md §22).
 - English and French copy for every new template, and evals for every new flow: each redaction kind, the cap and split payment after a PIN reset, a frozen account, cancellation with a full and a partial refund, the vendor flows by button and by text, late replies, the dual-role question, a delivery delay, Muse-started confirmation.
 - Added tests: the reply filter (address with a unit number, postal code, totals, times, an invented number, digits after "PIN"), the dual-role routing table, frozen-account behaviour, re-prompt limits.
+
+## Decisions of 2026-11-29 (docs/DECISIONS.md)
+- **A number that is both staff and customer (D-024):** no new reply words. Vendor commands from such a number must name the order (YES D4821, READY D4821). A bare YES or OUI only ever answers that person's own customer summary. Buttons carry ids, so they are never ambiguous. If a bare YES could still mean either, send `vendor.which_do_you_mean` (one line, asking for the ref). docs/ALGORITHMS.md §17 still describes the old routing until the owner approves its update.
+- **Alert codes (D-025):** one code per alert answers YES or NO; pass the command word to `auth.verifyActionCode`.
+- **Courier over the cap (D-022):** on `delivery.over_cap`, send `delivery.over_cap_offer` (written at step 13). Match the reply in code, never with the model: a YES on its summary hash → `order.requestExtraConfirmation`; PICKUP or CANCEL (or the buttons) → `order.chooseOverCapOption`.

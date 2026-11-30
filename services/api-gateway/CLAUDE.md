@@ -19,3 +19,9 @@ Routing table coverage (including a test that no internal method is routable), a
 ## Added scope (designed 2026-11-27)
 - `approveStaffAction`, `listBlocks` and `liftBlock` go from the admin portal straight to auth-security with the staff session unchanged; `getVendorStatement`, `getCheckoutUrl`, `createTopUpLink` and `createConnectOnboardingLink` go to the wallet with their proof (link token or vendor session). A session token is never forwarded to any other service.
 - Routes for the new secure pages: `not_me`, `muse_link`, `clients`.
+
+## Decisions of 2026-11-29 (docs/DECISIONS.md)
+- **Link tokens (D-021):** only this service and auth-security ever see a link token. Resolve it with auth-security (purpose and expiry), then call the service with the verified user and the ref bound to the link. A route marked `stepUp: "otp"` in packages/contracts (closing an account or a wallet, a privacy export) runs only if the link was confirmed with an OTP.
+- **Proofs (packages/contracts `WebRoute`):** `link`, `vendor_session` (approved vendors only, unless the route says `vendorStatus: "any"` for onboarding), `applicant_session` (AAL2, verified email, no vendor yet: sign-up routes only, D-023) and `staff_session`. Build the verified `actor` from the proof; fields listed as `supplied` are refused from the browser and filled here.
+- **Turnstile and limits:** verify Turnstile on every route marked `turnstile` (all secure-page routes and sign-up); rate-limit by the route's class (`standard`, `strict`, `signup` = strict per IP and per email).
+- **Entrypoints:** bind each service's `SecurePagesApi`, `VendorPortalApi` or `AdminPortalApi` (`WEB_ENTRYPOINT`), never an entrypoint meant for another service.

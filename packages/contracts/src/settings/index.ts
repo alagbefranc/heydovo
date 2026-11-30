@@ -54,9 +54,12 @@ export const Settings = z.strictObject({
   /** Days without activity before a user must verify again (§10). */
   reverifyInactiveDays: int(30, 365, 90),
 
-  /** After a PIN reset: hours the cap lasts, and the cap on wallet approvals in that time (§7). */
-  postResetHoldHours: int(1, 168, 24),
-  postResetCapCents: int(0, 100_000, 5_000),
+  /**
+   * After a PIN reset: for this many hours, wallet approvals above the cooldown amount (in total)
+   * are blocked; the rest is paid by payment link (docs/AUTH.md §2, docs/ALGORITHMS.md §7).
+   */
+  pinResetCooldownHours: int(1, 168, 24),
+  pinResetCooldownCents: int(0, 100_000, 5_000),
   /** Hours wallet approvals stay blocked after a reported SIM change or port (§7). */
   simChangeHoldHours: int(24, 168, 72),
 
@@ -69,16 +72,20 @@ export const Settings = z.strictObject({
    * The customer never pays more than the summary showed.
    */
   deliveryAbsorbCapCents: int(0, 5_000, 500),
-  /** Minutes staff have to decide an over-cap booking before it is booked anyway (§19). */
-  overCapDecisionMinutes: int(1, 60, 10),
+  /** Above the cap at booking: how long to wait for one re-quote from every provider (D-022). */
+  overCapRequoteWaitMinutes: int(1, 10, 3),
+  /** Above the cap after the re-quote: how long the customer has to choose before we book and absorb (D-022). */
+  overCapReplyMinutes: int(1, 60, 10),
 
   /** Days after completion before an order's money can be paid out (§13). */
   payoutDisputeBufferDays: int(0, 30, 7),
+  /** A refund decided by a person needs one staff approval up to this amount, and two above it (D-026). */
+  refundTwoPersonThresholdCents: int(0, 1_000_000, 10_000),
   /**
-   * A refund decided by a person needs two staff approvals at or above this amount (§20).
-   * 0 means every such refund needs two.
+   * What one staff member may approve alone in a rolling 24 hours (D-026). Above it, a second
+   * approver is needed. Enforced by auth-security when it redeems the approvals.
    */
-  refundTwoPersonThresholdCents: int(0, 1_000_000, 0),
+  refundStaffDailyCapCents: int(0, 5_000_000, 50_000),
 
   /** Wallet limits (§6). */
   wallet: z
@@ -100,9 +107,7 @@ export const SETTINGS_DEFAULTS: Settings = Settings.parse({});
  * each one needs an answer before launch (docs/OPEN_ITEMS.md).
  */
 export const SETTINGS_UNCONFIRMED = [
-  "refundTwoPersonThresholdCents",
   "simChangeHoldHours",
-  "overCapDecisionMinutes",
   "wallet.maxBalanceCents",
   "wallet.maxTopUpPerDayCents",
   "wallet.firstWeekOrderCapPerDayCents",

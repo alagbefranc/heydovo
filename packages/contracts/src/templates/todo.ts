@@ -121,10 +121,16 @@ export const TEMPLATE_TODO: readonly TemplateTodo[] = [
     why: "Courier failure: apologise, then rebook or refund per policy (CONVERSATION 'Edge cases', DELIVERY_FAILED).",
   },
   {
+    key: "delivery.over_cap_offer",
+    audience: "customer",
+    step: 13,
+    why: "The courier now costs more than the cap: the extra summary, with pay the extra (YES), switch to pickup or cancel, and a reply time (D-022). WhatsApp UTILITY.",
+  },
+  {
     key: "delivery.pickup_offer",
     audience: "customer",
     step: 13,
-    why: "Over-cap delivery where staff choose offer_pickup with the delivery fee refunded (§19).",
+    why: "No courier available at booking (Uber Direct down or no coverage): offer pickup with the delivery fee refunded (ARCHITECTURE, Failure handling).",
   },
   {
     key: "review.request",

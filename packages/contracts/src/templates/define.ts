@@ -28,7 +28,6 @@ export type ButtonKind =
   | "resume"
   | "not_me"
   | "as_vendor"
-  | "as_customer"
   /** Customer: keep the order instead of cancelling it (cancel.confirm). */
   | "keep"
   /** Vendor: confirm the action a re-prompt names (the button token does the work, no code). */

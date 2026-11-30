@@ -40,8 +40,9 @@ import { defineMethods, viaLink, viaStaffSession } from "./define";
  * checks (docs/ALGORITHMS.md §7–9, §15, §17, §18, §20, §24). `callers` is the allowed-caller table
  * of services/auth-security-service/CLAUDE.md: one entrypoint per caller, checked in CI.
  *
- * Not settled by the docs: where the Turnstile token of a secure-page POST is verified. If
- * auth-security verifies it, the page methods below gain a `turnstileToken` field.
+ * Link tokens reach only this service: api-gateway sends a page's token here to resolve it, then
+ * calls other services with the verified user and the ref bound to the link (D-021). Turnstile is
+ * verified by api-gateway on every secure-page route (`WebRoute.turnstile`).
  */
 
 /** Which link purposes each caller may create. A caller asking for another purpose is refused. */
@@ -176,6 +177,13 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
      */
     output: LinkView.extend({
       linkId: Uuid,
+      /**
+       * This link needs an OTP before its action: always for a privacy request or closing an account,
+       * and before the first spend after 90 days without activity, a secret exposure or a PIN reset
+       * (AUTH.md §2). `otpVerifiedAt` is set once one was verified on this link.
+       */
+      otpRequired: z.boolean(),
+      otpVerifiedAt: IsoUtc.optional(),
       userId: Uuid,
       refType: RefType.optional(),
       refId: Uuid.optional(),
@@ -183,12 +191,15 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
     errors: ["LINK_INVALID", "LINK_EXPIRED", "LINK_USED"],
     sensitive: ["token"],
     shape: "mixed",
+    note: "api-gateway keeps `userId`, `linkId`, the ref and the OTP fields for itself and gives the page only the `LinkView` fields.",
   },
 
   startOtp: {
     kind: "write",
     callers: ["vendor-service"],
-    web: viaLink(["setup", "pin_reset", "muse_link"], { supplied: ["token", "phoneE164"] }),
+    web: viaLink(["setup", "pin_reset", "muse_link", "privacy", "pin_approve"], {
+      supplied: ["token", "phoneE164"],
+    }),
     /** vendor-service names the phone; a secure page names its link and the code goes to that user's phone. */
     input: z
       .strictObject({
@@ -211,7 +222,9 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
     kind: "write",
     idempotency: "token",
     callers: ["vendor-service"],
-    web: viaLink(["setup", "pin_reset", "muse_link"], { supplied: ["token"] }),
+    web: viaLink(["setup", "pin_reset", "muse_link", "privacy", "pin_approve"], {
+      supplied: ["token"],
+    }),
     input: z.strictObject({ challengeId: Uuid, code: OtpCode, token: LinkToken.optional() }),
     /** A wrong code is the error OTP_INCORRECT (with the attempts left), never `verified: false`. */
     output: z.object({ verified: z.literal(true) }),
@@ -250,6 +263,7 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
     output: Ack,
     errors: [
       "PIN_INCORRECT",
+      "OTP_REQUIRED",
       "PIN_LOCKED",
       "PIN_RESET_REQUIRED",
       "PIN_RESET_HOLD",
@@ -325,7 +339,8 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
     callers: ["agent-orchestrator", "notification-service"],
     input: z.strictObject({
       phoneE164: E164,
-      action: VendorActionKind,
+      /** The answers this alert invites; one code covers all of them (D-025), for example accept and decline. */
+      actions: z.array(VendorActionKind).min(1).max(2),
       refType: z.enum(["order", "booking", "location"]).optional(),
       refId: Uuid.optional(),
       idempotencyKey: IdempotencyKey,
@@ -344,6 +359,8 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
     input: z
       .strictObject({
         phoneE164: E164,
+        /** The command the person sent (the word typed or the button tapped); it must be one the code was issued for. */
+        action: VendorActionKind,
         code: ActionCode.optional(),
         buttonToken: ButtonToken.optional(),
       })
@@ -381,6 +398,8 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
       staffId: Uuid,
       vendorId: Uuid,
       role: VendorStaffRole,
+      /** From vendor-service, never from the token: routes that need an approved vendor refuse the rest (D-023). */
+      vendorStatus: z.enum(["applied", "under_review", "approved", "paused", "rejected", "closed"]),
       locationIds: z.array(Uuid).max(50),
     }),
     errors: ["SESSION_INVALID", "TWO_FACTOR_REQUIRED", "FORBIDDEN"],
@@ -448,19 +467,22 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
     callers: [],
     // The staff session is the proof: it goes from the admin portal straight here, unchanged, and
     // to no other service (§20).
-    web: viaStaffSession(["finance", "support"], { supplied: ["staffJwt"], rateLimit: "strict" }),
+    web: viaStaffSession(["owner", "finance", "support"], {
+      supplied: ["staffJwt"],
+      rateLimit: "strict",
+    }),
     input: StaffApprovalBound.extend({ staffJwt: SessionJwt, idempotencyKey: IdempotencyKey }),
     output: z.object({ approvalId: ApprovalId, expiresAt: IsoUtc }),
     errors: ["SESSION_INVALID", "TWO_FACTOR_REQUIRED", "FORBIDDEN", "NOT_FOUND"],
     sensitive: ["staffJwt"],
     sensitiveOutput: ["approvalId"],
     shape: "mixed",
-    note: "`close_wallet` as an approval action and `block`, `chargeback`, `user` as ref types are designed: §20 lists four actions and does not say what a lift, an evidence pack or a wallet closing is bound to.",
+    note: "Requires a fresh 2FA (within 10 minutes) on the staff session (AUTH.md §4). `close_wallet` as an approval action and `block`, `chargeback`, `user` as ref types are designed: §20 lists four actions and does not say what a lift, an evidence pack or a wallet closing is bound to.",
   },
 
   redeemStaffApprovals: {
     kind: "write",
-    callers: ["wallet-payments-service", "order-booking-service"],
+    callers: ["wallet-payments-service"],
     input: z.strictObject({
       approvalIds: z.array(ApprovalId).min(1).max(2),
       bound: StaffApprovalBound,
@@ -471,7 +493,7 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
     errors: ["APPROVAL_INVALID", "STAFF_APPROVAL_REQUIRED"],
     sensitive: ["approvalIds"],
     shape: "documented",
-    note: "order-booking may redeem only `delivery_over_cap` approvals.",
+    note: "Also counts what each staff member approved alone in the last 24 hours: past `refundStaffDailyCapCents`, one approval is not enough (STAFF_APPROVAL_REQUIRED, D-026).",
   },
 
   listBlocks: {

@@ -9,7 +9,10 @@ Change the schema first, version it, and keep old versions working until every c
 - Every call carries `correlationId`; every write carries `idempotencyKey`.
 - Each RPC method takes one input object and returns one output object. Where this file writes positional arguments (`capture(holdId, splits)`), they are fields of that object with the same names. `correlationId` travels beside the input, not inside it. A write may go without `idempotencyKey` only when a single-use token, code or approval in its input already makes a repeat safe (for example `verifyPin`).
 - Every contract is a v1 draft until its service is built and its table in `REVIEW.md` is reviewed; then it is published and never changes (a change is a new version beside it).
-- A web-facing method names its proof (link purpose, vendor session or staff session) and the fields a browser can never send; api-gateway fills those from the verified proof.
+- A web-facing method names its proof (a link purpose, optionally confirmed by OTP; a vendor session, approved vendors only unless it is an onboarding route; an applicant session for sign-up; a staff session), its rate-limit class, whether it needs Turnstile, and the fields a browser can never send; api-gateway fills those from the verified proof.
+- **Who is acting** travels as the verified `actor` (docs/AUTH.md §6), built by api-gateway or agent-orchestrator, never taken from a request body: `VendorActor {kind, id, vendorId, role, locationIds, via}`, `StaffActor {kind, id, role, via}`, `CustomerActor`, `SystemActor`. Vendor-portal methods take their vendor scope from it. Internal customer methods keep `userId`.
+- **Tokens:** a link token reaches only api-gateway and auth-security (docs/DECISIONS.md D-021): the gateway resolves it, then calls the service with the verified user and the ref bound to the link. A session token reaches only auth-security, except `wallet.createConnectOnboardingLink` (open question to the owner).
+- **Entrypoints:** each service exposes named entrypoints per caller group; api-gateway binds `SecurePagesApi`, `VendorPortalApi` or `AdminPortalApi`. The wallet's table is in services/wallet-payments-service/CLAUDE.md (docs/AUTH.md §6).
 - Errors: `{ error: { code, message, requestId, details? } }`. Codes are UPPER_SNAKE, for example `INSUFFICIENT_FUNDS`, `SUMMARY_CHANGED`, `PIN_LOCKED`, `PIN_RESET_REQUIRED`, `PIN_RESET_HOLD`, `LINK_EXPIRED`, `VENDOR_CLOSED`, `NOT_SERVED`, `INVALID_TRANSITION`.
 - Money: `{ amountCents: int, currency: "CAD" }`. Ids: UUID v7. Phones: E.164. Times: ISO 8601 UTC.
 - Event type names: `<entity>.<past_tense>`; version lives in the envelope.
@@ -117,14 +120,17 @@ Build these in `packages/contracts` with everything above. Each is `internal` un
 
 **RPC methods**
 - **auth-security-service** (allowed callers for every method: the table in its CLAUDE.md):
-  - `issueActionCode` returns `{code, buttonToken}`; `verifyActionCode({phoneE164, code? | buttonToken?})` (§17).
+  - `issueActionCode({phoneE164, actions, refType?, refId?})` returns `{code, buttonToken}`: one code answers every action the alert invites, for example YES or NO (D-025); `verifyActionCode({phoneE164, action, code? | buttonToken?})` (§17).
+  - `resolveLink` also returns `otpRequired` and `otpVerifiedAt`; `startOtp` / `verifyOtp` work on `privacy` and `pin_approve` links too, and `verifyPin` refuses with `OTP_REQUIRED` until a needed OTP is done (docs/AUTH.md §2). `verifyVendorSession` also returns the vendor's status (D-023).
   - `getCommandPolicy(phoneE164)` → `{codesRequiredUntil?, codedLockUntil?, frozen}`; `recordCommandSignal({phoneE164, kind: plain_decline | unknown_ref})` (§17).
-  - `approveStaffAction({action, refType, refId, amountCents?})` (web-facing, admin portal; the staff session is the proof) → `approvalId`; `redeemStaffApprovals(approvalIds, bound, idempotencyKey)` (§20).
+  - `approveStaffAction({action, refType, refId, amountCents?})` (web-facing, admin portal, owner, finance or support with a fresh 2FA; the staff session is the proof) → `approvalId`; `redeemStaffApprovals(approvalIds, bound, idempotencyKey)` (§20; wallet only; also enforces the per-staff daily cap, D-026).
   - `listBlocks(subject)`, `liftBlock({blockId, reason, identityCheck, approvalIds?})` (web-facing, admin portal), `freeze({linkToken | buttonToken})` (§18).
   - `startOtp` gains the purposes `vendor_staff_phone` and `muse_link`.
-- **wallet-payments-service**: `closeWallet({userId, proof: linkToken | approvalIds, idempotencyKey})` → `{refundedCents, remainderCents}`; `getVendorStatement({vendorJwt, period, format})` (web-facing); `getCheckoutUrl({linkToken})` (web-facing); `refund` gains `reasonKind` and `approvalIds?` (§20); `getChargebackCase(caseId)`, `submitChargebackEvidence({caseId, evidenceKeys, approvalIds})` (§21).
+- **wallet-payments-service**: `closeWallet({userId, approvalIds?, idempotencyKey})` → `{refundedCents, remainderCents}` (web-facing from the privacy page, link confirmed by OTP; staff closings carry approvals); `getVendorStatement({actor, period, format})`, `listVendorPayouts`, `getVendorEarnings` (web-facing, vendor portal, owner and manager); `getCheckoutUrl({userId, refType, refId})` (web-facing, pay page; the wallet checks the payment is that user's); `refund` gains `reasonKind`, `approvalIds?` and `evidenceKeys?` (§20, D-026: system refunds by policy carry no approvals, `item_issue` needs the item and a photo, person-decided refunds always carry approvals); `hold` and `createPaymentLink` gain an optional `part` (`order` or `delivery_extra`, D-022); `compensateVendor` (D-022); `getChargebackCase(caseId)`, `submitChargebackEvidence({caseId, evidenceKeys, approvalIds})` (§21).
 - **vendor-service**: `startStaffPhoneVerification`, `confirmStaffPhone` (web-facing, vendor portal); `getAlertRecipients({locationId, kind})`; `pauseLocation` / `resumeLocation` (with `actor.via`); seller tax details for platform reporting (docs/LAUNCH.md).
-- **order-booking-service**: every vendor action takes `actor {kind, staffId, via}`; `decideDeliveryOverCap({orderId, decision: approve | self_delivery | offer_pickup, approvalIds})` (§19).
+- **order-booking-service**: every vendor action takes the verified vendor `actor`; courier over the cap (D-022, replaces the staff decision): `chooseOverCapOption({orderId, userId, choice: pickup | cancel})` and `requestExtraConfirmation({orderId, userId, summaryHash})`; vendor portal: `listVendorOrders`, `listVendorBookings` (D-028).
+- **vendor-service** sign-up (D-023): `apply` (applicant session: AAL2, verified email, no vendor yet; Turnstile; one open application per account), `getApplication`, `getApplicationUploadUrl`; approval needs the owner's phone verified by OTP.
+- **catalogue-quotes-service**: `listVendorProducts`, `listVendorServices`; **reviews-disputes-service**: `listVendorReviews` (vendor portal, D-028). Every vendor-portal list: cursor pagination, at most 50 per page, filters for status and date, vendor scope from the actor.
 - **delivery-service**: `quote` returns `expiresAt`; the booked fee comes back from `book` (§19).
 - **admin-service**: review items (`listReviewItems`, `assignReviewItem`, `resolveReviewItem`), chargeback evidence gathering, the delivery subsidy report, the yearly seller report (docs/LAUNCH.md).
 - **user-service**: erasure tracking per service (§22).
@@ -138,7 +144,8 @@ Build these in `packages/contracts` with everything above. Each is `internal` un
 | wallet.closed | wallet | user-service, notification | userId, refundedCents, remainderCents |
 | chargeback.closed | wallet | admin, reviews-disputes | caseId, outcome (won, lost), amountCents |
 | client.linked / client.unlinked | mcp-connector | agent, notification, auth-security | userId, clientName |
-| delivery.over_cap | order-booking | admin-service, agent | orderId, feeShownCents, bookedQuoteCents |
+| delivery.over_cap | order-booking | agent | orderId, ref, userId, feeShownCents, quoteCents, extraCents, extraSummaryHash, replyBy (D-022) |
+| delivery.absorbed_over_cap | order-booking | notification (ops alert), admin-service, analytics | orderId, ref, absorbedCents, capCents, cause (no_reply, payment_not_completed) |
 
 `user.closed` gains `mode` (delete, anonymise). `order.*` and `booking.*` are also consumed by auth-security, to void open vendor actions.
 
@@ -146,7 +153,7 @@ Build these in `packages/contracts` with everything above. Each is `internal` un
 - Customer: `account.frozen`, `account.unfrozen`, `security.not_me_link`, `muse.linked`, `muse.link_sent`, `delivery.short_delay`, `pin.reset_alert`, `pin.reset_hold`, `cancel.confirm`, and the four `secret.*` keys.
 - Vendor: `vendor.new_order`, `vendor.new_booking`, `vendor.order_reminder`, `vendor.accepted_ready_prompt`, `vendor.code_reprompt`, `vendor.already_done`, `vendor.late_reply`, `vendor.order_cancelled`, `vendor.pause_confirm`, `vendor.paused`, `vendor.resumed`, `vendor.step_up`, `vendor.sms_locked`, `vendor.wrong_code`, `vendor.help`, `vendor.which_do_you_mean`, `vendor.payout_sent`, `vendor.document_expiring`.
 - Every vendor template has a rich form (buttons) and a complete plain-text form that states the typed reply.
-- Keys the flows need whose text is written at the step that sends them are listed in `packages/contracts/src/templates/todo.ts` (the one-time code text, booking started and completed, the substitution offer, vendor declined, and others).
+- Keys the flows need whose text is written at the step that sends them are listed in `packages/contracts/src/templates/todo.ts` (the one-time code text, booking started and completed, the substitution offer, vendor declined, the courier over-cap offer, and others).
 
 **Settings**
-Platform settings are one typed schema in `packages/contracts/src/settings`, with a default and a safe range for each value (service fee, commission, timeouts, link and code lifetimes, PIN attempts, the delivery absorb cap, payout buffer, wallet limits). admin-service owns them; every other service reads them from the KV cache.
+Platform settings are one typed schema in `packages/contracts/src/settings`, with a default and a safe range for each value (service fee, commission, timeouts, link and code lifetimes, PIN attempts, the PIN-reset cooldown `pinResetCooldownCents` / `pinResetCooldownHours` named as in docs/AUTH.md, the delivery absorb cap and the over-cap re-quote and reply times, payout buffer, the refund two-person threshold ($100) and per-staff daily cap ($500), wallet limits). admin-service owns them; every other service reads them from the KV cache.

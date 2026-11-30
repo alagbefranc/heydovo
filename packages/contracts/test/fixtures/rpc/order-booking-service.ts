@@ -73,7 +73,7 @@ const act = { ref: sample.orderRef, actor, idempotencyKey: key } as const;
 const badAct = [
   { ref: sample.orderRef, idempotencyKey: key },
   { ...act, actor: { ...actor, via: "voice" } },
-  { ...act, actor: { kind: "vendor", via: "sms" } },
+  { ...act, actor: { kind: "vendor", staffId: sample.staffId, via: "sms" } },
   { ref: sample.orderRef, actor },
 ];
 
@@ -416,34 +416,157 @@ export const orderBookingRpcFixtures: RpcFixtures<typeof orderBookingMethods> = 
       invalid: badDone,
     },
   },
-  decideDeliveryOverCap: {
+  chooseOverCapOption: {
+    input: {
+      valid: [
+        { orderId: sample.orderId, userId: sample.userId, choice: "pickup", idempotencyKey: key },
+        { orderId: sample.orderId, userId: sample.userId, choice: "cancel", idempotencyKey: key },
+      ],
+      invalid: [
+        {
+          orderId: sample.orderId,
+          userId: sample.userId,
+          choice: "pay_extra",
+          idempotencyKey: key,
+        },
+        { orderId: sample.orderId, choice: "cancel", idempotencyKey: key },
+        { orderId: sample.orderId, userId: sample.userId, choice: "cancel" },
+        {
+          orderId: sample.orderId,
+          userId: sample.userId,
+          choice: "cancel",
+          approvalIds: [sample.approvalId],
+          idempotencyKey: key,
+        },
+      ],
+    },
+    output: {
+      valid: [
+        { ref: sample.pickupRef, status: "READY_FOR_PICKUP", refundCents: 767 },
+        { ref: sample.orderRef, status: "CANCELLED", refundCents: 3564 },
+      ],
+      invalid: [
+        { ref: sample.orderRef, status: "CANCELLED" },
+        { ref: sample.orderRef, status: "GONE", refundCents: 0 },
+      ],
+    },
+  },
+  requestExtraConfirmation: {
     input: {
       valid: [
         {
           orderId: sample.orderId,
-          decision: "approve",
-          approvalIds: [sample.approvalId],
-          idempotencyKey: key,
-        },
-        {
-          orderId: sample.orderId,
-          decision: "offer_pickup",
-          approvalIds: [sample.approvalId],
+          userId: sample.userId,
+          summaryHash: sample.summaryHash,
           idempotencyKey: key,
         },
       ],
       invalid: [
-        { orderId: sample.orderId, decision: "approve", idempotencyKey: key },
-        { orderId: sample.orderId, decision: "approve", approvalIds: [], idempotencyKey: key },
+        { orderId: sample.orderId, userId: sample.userId, idempotencyKey: key },
+        { orderId: sample.orderId, userId: sample.userId, summaryHash: sample.summaryHash },
         {
           orderId: sample.orderId,
-          decision: "charge_customer",
-          approvalIds: [sample.approvalId],
+          userId: sample.userId,
+          summaryHash: sample.summaryHash,
+          amountCents: 140,
           idempotencyKey: key,
         },
-        { orderId: sample.orderId, decision: "approve", approvalIds: [sample.approvalId] },
       ],
     },
-    output: { valid: [{ ok: true }], invalid: [{}] },
+    output: { valid: [awaiting], invalid: [{ ...awaiting, status: "CONFIRMED" }, {}] },
+  },
+  listVendorOrders: {
+    input: {
+      valid: [
+        { actor: sample.portalActor },
+        {
+          actor: { ...sample.portalActor, role: "staff" },
+          status: ["CONFIRMED", "ACCEPTED"],
+          period: { from: "2026-11-01", to: "2026-11-29" },
+          locationId: sample.locationId,
+          page: { limit: 50 },
+        },
+      ],
+      invalid: [
+        { vendorId: sample.vendorId },
+        { actor: sample.portalActor, page: { limit: 51 } },
+        { actor: sample.portalActor, status: ["SHIPPED"] },
+        { actor: sample.portalActor, vendorId: sample.vendorId },
+      ],
+    },
+    output: {
+      valid: [
+        {
+          items: [
+            {
+              orderId: sample.orderId,
+              ref: sample.orderRef,
+              status: "ACCEPTED",
+              fulfilment: "delivery",
+              locationId: sample.locationId,
+              customerFirstName: "Francis",
+              itemsSummary: "Garri 2 kg ×2, Palm Oil 1 L",
+              itemsSubtotalCents: 2547,
+              createdAt: sample.time,
+              lastAction: { status: "ACCEPTED", byName: "Ama", via: "sms", at: sample.time },
+            },
+          ],
+          nextCursor: "c2",
+        },
+        { items: [] },
+      ],
+      invalid: [
+        { items: [{ orderId: sample.orderId, ref: sample.orderRef, status: "ACCEPTED" }] },
+        {},
+      ],
+    },
+  },
+  listVendorBookings: {
+    input: {
+      valid: [
+        { actor: sample.portalActor },
+        { actor: sample.portalActor, status: ["BOOKED"], page: { limit: 10, cursor: "c1" } },
+      ],
+      invalid: [
+        {},
+        { actor: sample.portalActor, page: { limit: 0 } },
+        { actor: sample.portalActor, status: ["READY"] },
+      ],
+    },
+    output: {
+      valid: [
+        {
+          items: [
+            {
+              bookingId: sample.bookingId,
+              ref: sample.bookingRef,
+              status: "BOOKED",
+              serviceName: "Emergency plumbing",
+              slotStart: sample.time,
+              slotEnd: sample.later,
+              emergency: true,
+              calloutFeeCents: 9500,
+            },
+          ],
+        },
+      ],
+      invalid: [
+        {
+          items: [
+            {
+              bookingId: sample.bookingId,
+              ref: sample.bookingRef,
+              status: "BOOKED",
+              serviceName: "x",
+              slotStart: sample.time,
+              slotEnd: sample.later,
+              emergency: true,
+              calloutFeeCents: -1,
+            },
+          ],
+        },
+        {},
+      ],
+    },
   },
 };
