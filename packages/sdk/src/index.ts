@@ -5,6 +5,7 @@ export * from "./errors";
 export * from "./events/consumer";
 export * from "./events/outbox";
 export * from "./events/sql";
+export * from "./guards";
 export * from "./ids";
 export * from "./rpc/client";
 export * from "./rpc/policy";
