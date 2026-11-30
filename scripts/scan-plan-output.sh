@@ -21,8 +21,17 @@ status=0
 
 # 1. Known secret formats (API keys, tokens, private keys).
 CONFIG="$(cd "$(dirname "$0")" && pwd)/gitleaks-plan.toml"
-if ! "$GITLEAKS" dir --config "$CONFIG" --no-banner --redact --exit-code 1 --log-level error "$WORK" > /dev/null 2>&1; then
-  echo "terraform output: gitleaks found what looks like a secret" >&2
+if ! "$GITLEAKS" dir --config "$CONFIG" --no-banner --redact --exit-code 1 --log-level error \
+  --report-format json --report-path "$WORK/gitleaks.json" "$WORK/output.txt" > /dev/null 2>&1; then
+  # The rule and line only (the report is redacted and never printed), so a blocked run can be
+  # diagnosed.
+  found="$(python3 -c 'import json,sys
+try:
+    hits = json.load(open(sys.argv[1]))
+except Exception:
+    hits = []
+print(" ".join(sorted({"%s (%s)" % (h.get("StartLine"), h.get("RuleID")) for h in hits})))' "$WORK/gitleaks.json" 2>/dev/null || true)"
+  echo "terraform output: gitleaks found what looks like a secret at line(s) ${found:-?}" >&2
   status=1
 fi
 
