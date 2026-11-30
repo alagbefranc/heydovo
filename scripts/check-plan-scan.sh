@@ -33,6 +33,10 @@ cat > "$WORK/clean.txt" <<PLAN
       + "order-booking-service-from-auth-security" = {
           + queue    = "heydovo-staging-order-booking-service-from-auth-security"
 Plan: 1 to add, 0 to change, 0 to destroy.
+module.platform.cloudflare_queue.secret_recheck: Creating...
+module.platform.cloudflare_queue.secret_recheck_dlq: Creation complete after 1s [id=$hex32]
+module.platform.cloudflare_queue.lane["order-booking-service-from-auth-security"]: Still creating... [10s elapsed]
+Apply complete! Resources: 1 added, 0 changed, 0 destroyed.
 PLAN
 if ! sh "$SCAN" "$WORK/clean.txt" > /dev/null 2>&1; then
   echo "FAIL: a clean plan was flagged" >&2
@@ -69,6 +73,12 @@ s="$(rand 40)"; printf '      + project_id = "sbp_%s"\n' "$s" > "$WORK/case.txt"
 s="$(rand 48)"; printf '      + session_id = "%s"\n' "$s" > "$WORK/case.txt"; expect_blocked "a long value under an id name" "$s"
 mode="live"; s="$(rand 32)"; printf '      + value = "sk_%s_%s"\n' "$mode" "$s" > "$WORK/case.txt"; expect_blocked "an API key" "$s"
 s="$(rand 24)"; printf '      + queue_name = "heydovo-staging-%s-from-wallet"\n' "$s" > "$WORK/case.txt"; expect_blocked "a token inside a queue-like name" "$s"
+s="$(rand 24)"; printf 'module.platform.cloudflare_queue.secret_recheck: Creating... "%s%s"\n' "$s" "$s" > "$WORK/case.txt"; expect_blocked "a long value on a progress line" "$s"
+s="$(rand 24)"; printf '      + secret_recheck_key = "%s"\n' "$s" > "$WORK/case.txt"; expect_blocked "a credential-named attribute" "$s"
+s="$(rand 16)"; printf 'null_resource.sync: Creating... password: %s\n' "$s" > "$WORK/case.txt"; expect_blocked "a password after a progress line" "$s"
+s="$(rand 16)"; printf 'random_password.db_password: Creation complete after 0s [id=none] result: %s\n' "$s" > "$WORK/case.txt"; expect_blocked "a value after a completed step" "$s"
+s="$(rand 16)"; printf '        db.password: Creating%s\n' "$s" > "$WORK/case.txt"; expect_blocked "an indented line shaped like a step" "$s"
+s="$(rand 20)"; printf 'random_string.webhook_secret: Creation complete after 0s [id=%s]\n' "$s" > "$WORK/case.txt"; expect_blocked "a secret as a random resource's id" "$s"
 s="correct-horse-battery-staple-orbit-lantern-quartz"; printf '      + value = "%s"\n' "$s" > "$WORK/case.txt"; expect_blocked "a lowercase passphrase" "$s"
 s="$(rand 64 | tr 'A-Z0-9' 'a-ja-j' | tr -dc 'a-z' | head -c 16)-$(rand 64 | tr 'A-Z0-9' 'a-ja-j' | tr -dc 'a-z' | head -c 12)-$(rand 64 | tr 'A-Z0-9' 'a-ja-j' | tr -dc 'a-z' | head -c 16)"; printf '      + value = "%s"\n' "$s" > "$WORK/case.txt"; expect_blocked "random lowercase with dashes" "$s"
 s="order-booking-service-from-wallet-$(rand 64 | tr 'A-Z0-9' 'a-ja-j' | tr -dc 'a-z' | head -c 10)"; printf '      + value = "%s"\n' "$s" > "$WORK/case.txt"; expect_blocked "one foreign word in an own-looking name" "$s"
@@ -76,4 +86,4 @@ s="order-booking-service-from-wallet-$(rand 64 | tr 'A-Z0-9' 'a-ja-j' | tr -dc '
 if [ "$fail" -ne 0 ]; then
   exit 1
 fi
-echo "OK: the plan scan passes a clean plan and blocks 20 kinds of secret without printing them"
+echo "OK: the plan scan passes a clean plan and blocks 26 kinds of secret without printing them"

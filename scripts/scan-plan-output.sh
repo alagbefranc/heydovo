@@ -35,6 +35,22 @@ SAFE = {"(sensitive value)", "(known after apply)", ""}
 assignment = re.compile(r'(?P<name>\\?"?[\w.-]*' + NAME + r'[\w.-]*)\\?"?\s*[=:]\s*(?P<value>.+)', re.I)
 not_a_secret_name = re.compile(r"(?:_id|_ids|_name|_names|_attribute|_ttl|_type|_version|_enabled|_url|_count|_length)\\?\"?$", re.I)
 heredoc = re.compile(r"[\w.-]*" + NAME + r"[\w.-]*\s*=\s*<<", re.I)
+# Terraform's own progress lines during an apply ("module.platform.cloudflare_queue.secret_recheck:
+# Creating..."): the whole line must be exactly that shape, from the first column to the end, so the
+# credential-name rule can skip it (a resource address is not a credential name). The other rules
+# still read it, and on the line of a credential-named or random_* resource the [id=...] must be a
+# plain hex id or UUID.
+ADDRESS = r"(?P<address>(?:module\.[\w-]+(?:\[[^\]]*\])?\.)*(?:data\.)?[a-z0-9_]+\.[a-z0-9_]+(?:\[\"[^\"]*\"\]|\[\d+\])?)"
+ID = lambda n: r"(?: \[id=(?P<id" + n + r">[^\]\s]*)\])?"
+ELAPSED = r"(?:\d+h)?(?:\d+m)?\d+s"
+progress = re.compile(
+    "^" + ADDRESS + r"(?: \(deposed object \w+\))?: (?:"
+    r"(?:Creating|Modifying|Destroying|Reading|Importing|Preparing import|Refreshing state)\.\.\." + ID("1")
+    + r"|Still (?:creating|modifying|destroying|reading)\.\.\." + ID("2") + r" \[" + ELAPSED + r" elapsed\]"
+    + r"|(?:Creation|Modifications|Destruction|Read|Import) complete after " + ELAPSED + ID("3")
+    + r")$")
+plain_id = re.compile(r"[0-9a-f]{32}|[0-9a-f]{64}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
+credential_address = re.compile(NAME + r"|(?:^|\.)random_", re.I)
 url_password = re.compile(r"[a-z][a-z0-9+.-]*://[^/\s:@]*:[^@\s]+@", re.I)
 conn_password = re.compile(r"(?:^|[;\s\"])(?:password|pwd)\s*=\s*(?!\()[^;\s\"]{4,}", re.I)
 bearer = re.compile(r"\bbearer\s+[A-Za-z0-9._~+/=-]{8,}", re.I)
@@ -65,7 +81,14 @@ def value_is_literal(raw):
 bad = []
 for number, line in enumerate(open(sys.argv[1], encoding="utf-8", errors="replace"), start=1):
     hit = False
-    match = assignment.search(line)
+    step = progress.match(line.rstrip("\n"))
+    if step:
+        resource_id = step.group("id1") or step.group("id2") or step.group("id3") or ""
+        if resource_id and credential_address.search(step.group("address")) and not plain_id.fullmatch(resource_id):
+            hit = True
+        match = None
+    else:
+        match = assignment.search(line)
     if match and not not_a_secret_name.search(match.group("name")) and value_is_literal(match.group("value")):
         hit = True
     if heredoc.search(line) or url_password.search(line) or conn_password.search(line) or bearer.search(line):
