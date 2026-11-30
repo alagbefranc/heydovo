@@ -54,6 +54,17 @@ credential_address = re.compile(NAME + r"|(?:^|\.)random_", re.I)
 url_password = re.compile(r"[a-z][a-z0-9+.-]*://[^/\s:@]*:[^@\s]+@", re.I)
 conn_password = re.compile(r"(?:^|[;\s\"])(?:password|pwd)\s*=\s*(?!\()[^;\s\"]{4,}", re.I)
 bearer = re.compile(r"\bbearer\s+[A-Za-z0-9._~+/=-]{8,}", re.I)
+# A block header Terraform prints ("+ resource \"cloudflare_zero_trust_access_application\" \"admin\" {"):
+# a resource or data source type and name, lowercase words and underscores from the configuration,
+# never a value. Only a line of exactly that shape skips the long-string rule.
+block_header = re.compile(r'^\s*(?:\u2502\s*\d+:\s*)?(?:[-+~]|-/\+|\+/-|<=)?\s*(?:resource|data) "[a-z][a-z0-9_]*" "[a-z0-9_]+" \{$')
+# The same names in Terraform's error locations ("on email.tf line 12, in resource \"<type>\" \"<name>\":").
+error_location = re.compile(r'^\s*(?:\u2502\s*)?on [\w./-]+ line \d+, in (?:resource|data) "[a-z][a-z0-9_]*" "[a-z0-9_]+":$')
+# Email addresses: the owner's inbox and staff addresses are personal data and must never reach a
+# public log, even inside a provider's error text. Only our own domain and the reserved example
+# domains may appear.
+email_address = re.compile(r"[A-Za-z0-9._%+-]+(?:@|%40)(?P<domain>(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,})")
+own_domain = re.compile(r"(?:^|\.)(?:heydovo\.com|example\.(?:com|org|net)|example|invalid|github\.com|cloudflare\.com)$", re.I)
 # A long opaque string, except under names that hold hashes or ids (etag, aud, digest, *_id).
 opaque = re.compile(r'(?P<name>[\w.-]+)?\s*[=:]?\s*"(?P<value>[A-Za-z0-9+/_=!:.-]{40,})"')
 hash_name = re.compile(r"(?:etag|aud|audience|hash|digest|checksum|fingerprint|sha\d*|_id|^id)$", re.I)
@@ -93,7 +104,10 @@ for number, line in enumerate(open(sys.argv[1], encoding="utf-8", errors="replac
         hit = True
     if heredoc.search(line) or url_password.search(line) or conn_password.search(line) or bearer.search(line):
         hit = True
-    for long_value in opaque.finditer(line):
+    if any(not own_domain.search(found.group("domain")) for found in email_address.finditer(line)):
+        hit = True
+    names_only = block_header.match(line.rstrip("\n")) or error_location.match(line.rstrip("\n"))
+    for long_value in ([] if names_only else opaque.finditer(line)):
         name = (long_value.group("name") or "").strip('\\"')
         value = long_value.group("value")
         # Only plain hex of exactly 32 or 64 characters is excused under an id or hash name.

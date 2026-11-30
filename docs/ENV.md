@@ -98,8 +98,10 @@ Two GitHub environments for staging (D-054): `dev` deploys Workers to staging (i
 | SUPABASE_ACCESS_TOKEN | `-infra` only: Terraform, migrations, role passwords |
 | SUPABASE_DB_OWNER_PASSWORD | `-infra` only: migration owner role |
 | TF_STATE_ACCESS_KEY_ID / _SECRET | `-infra` only: Terraform state backend (R2 bucket `heydovo-tfstate`), encrypted at rest; an R2 key scoped to that bucket (D-057) |
+| OWNER_INBOX | `-infra` only: the owner's own inbox, where Email Routing forwards `ops@heydovo.com` (alerts); set by the owner, never written in the repository; Email Routing asks the owner to verify it once (D-060) |
+| ADMIN_EMAILS | `-infra` only: the Google addresses of the staff allowed through Zero Trust Access to the admin portal, comma-separated; personal data, so a secret: never written in the repository, masked in CI logs (D-060) |
 | SENTRY_AUTH_TOKEN | Release uploads |
 | SNYK_TOKEN | If Snyk is used |
 
 ## Not in any app
-Telnyx, Stripe, Meta Business, Cloudflare, Supabase and Uber dashboard logins: in the team password manager, each with 2FA, owner-only where possible. The Supabase dashboard login is owner-only, since Supabase's platform roles read every schema (D-059).
+Telnyx, Stripe, Meta Business, Cloudflare, Supabase and Uber dashboard logins: in the team password manager, each with 2FA, owner-only where possible. The Supabase dashboard login is owner-only, since Supabase's platform roles read every schema (D-059). The Google login method for the admin portal's Zero Trust Access is added by the owner in the Zero Trust dashboard, so its client secret is never in Terraform state or the repository; Terraform refers to it by id (D-060).

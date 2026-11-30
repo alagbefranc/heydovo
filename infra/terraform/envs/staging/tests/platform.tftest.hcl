@@ -112,7 +112,17 @@ run "only_staging_or_prod" {
     source = "../../modules/platform"
   }
   variables {
-    environment = "dev"
+    environment          = "dev"
+    ai_monthly_limit_usd = 50
   }
   expect_failures = [var.environment]
+}
+
+run "staging_is_the_one_environment_managing_the_zone" {
+  command = plan
+
+  assert {
+    condition     = module.platform.manages_zone
+    error_message = "Until production exists, staging sets HSTS, TLS, the ops@ rule and DMARC (D-060)."
+  }
 }

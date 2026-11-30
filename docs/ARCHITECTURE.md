@@ -76,7 +76,7 @@ Each service = one Worker + one Postgres schema + one DB role + its own tests, m
 3. order-booking asks auth-security for a PIN link bound to orderId + amount + summaryHash → agent sends the link.
 4. User enters PIN on secure-pages → `pin.verified` with a one-time approval → order-booking calls `wallet.hold` with that approval, which wallet redeems with auth-security → order CONFIRMED → `order.confirmed`.
 5. Vendor accepts (portal or YES by text) → `order.accepted` → prepares → `order.ready`.
-6. order-booking calls `delivery.book` → `delivery.assigned` → `delivery.picked_up` → `delivery.delivered`. (D-059 moves the booking to vendor acceptance, where Uber Direct supports a scheduled pickup, once its [CONFIRM]s are answered; docs/ALGORITHMS.md §11.)
+6. order-booking calls `delivery.book` → `delivery.assigned` → `delivery.picked_up` → `delivery.delivered`. (At launch the courier is booked here, at `order.ready` (D-060); booking at vendor acceptance is a post-launch change, docs/ALGORITHMS.md §11.)
 7. `order.completed` → order-booking calls `wallet.capture` → ledger splits fee, commission, delivery cost, tax, vendor payable.
 8. Agent texts updates at each step (templated, EN/FR).
 

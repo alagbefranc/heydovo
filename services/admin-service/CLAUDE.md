@@ -15,7 +15,7 @@ Backend for the admin portal. Reads and acts on the platform by calling each own
 Dashboards (from analytics + live service queries), users, vendors and approvals (document review), live orders/bookings (cancel, reassign vendor, rebook delivery), conversations + human takeover (sends `message.send`), disputes, ledger and refunds, payout runs, settings, flags, service health grid (`/health` of each Worker), staff roles.
 
 ## Access
-Cloudflare Zero Trust Access in front of the portal + Supabase Auth with mandatory 2FA + role checks (owner, support, finance, ops). Least privilege per role.
+Cloudflare Zero Trust Access (Google as the login method, D-060) in front of the portal + Supabase Auth with mandatory 2FA + role checks (owner, support, finance, ops). Least privilege per role.
 
 ## Events
 Publishes: settings.changed, flag.changed, handoff.ended (when staff end takeover).

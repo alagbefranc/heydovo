@@ -26,7 +26,7 @@ Implemented in auth-security-service (customers, links, checks), Supabase Auth (
 | Change PIN, add/change email, close account, privacy request | Secure link + OTP |
 | Unfreeze the account after your own "That wasn't me" | Secure link (`unfreeze`) + OTP + PIN, with no staff (D-059); refused while a PIN-reset cooldown or a SIM-change block is active, and then only staff can lift it. A fraud freeze set by staff is lifted by one staff member with a reason, or two if the account has open fraud or chargeback flags (D-059). A freeze after a chargeback: only staff [CONFIRM] (docs/ALGORITHMS.md §18, §21) |
 | Change address or language | Chat is enough; the next order summary shows the new address |
-| First spend after 90 days inactive, after a PIN exposure (not a card exposure, D-051), after a PIN reset, or after a SIM-change block ends (it ends by itself after 72 hours if there are no other risk signals [CONFIRM which count], and the PIN-reset cooldown still follows, as before D-059 [CONFIRM]; D-059, docs/ALGORITHMS.md §18) | OTP + PIN |
+| First spend after 90 days inactive, after a PIN exposure (not a card exposure, D-051), after a PIN reset, or after a SIM-change block ends (it ends by itself after 72 hours if there are no other risk signals [CONFIRM which count], and the PIN-reset cooldown then follows, D-060; D-059, docs/ALGORITHMS.md §18) | OTP + PIN |
 
 **PIN reset**: secure link → OTP → new PIN twice. Because carriers recycle numbers and SIMs can be swapped, after any PIN reset wallet spending above `pinResetCooldownCents` (default $50) is blocked for 24 h and the user is told on every channel we have (and by email if on file). Resets after 90+ days of inactivity also need an identity check by support (name, saved address, a recent order) before the wallet unlocks.
 
@@ -50,7 +50,7 @@ Implemented in auth-security-service (customers, links, checks), Supabase Auth (
 - **Phone numbers for text commands** (YES/READY/PICKED): each staff number verified by OTP and tied to that staff account; removing staff removes the number. One person may be staff at two vendors; a text action from their number then needs an order ref when it is unclear which store it is for (D-059, docs/ALGORITHMS.md §17).
 
 ## 4. Platform staff
-- No self sign-up. The owner invites staff. Cloudflare Zero Trust Access protects the admin portal (company email identity [CONFIRM IdP]); then Supabase Auth with 2FA. The admin portal is `admin.heydovo.com` in production and `admin-staging.heydovo.com` in staging, behind Zero Trust in both; the vendor portal is `vendors.heydovo.com` (`vendors-staging.heydovo.com` in staging) (D-054, D-059).
+- No self sign-up. The owner invites staff. Cloudflare Zero Trust Access protects the admin portal, with Google as the login method; then Supabase Auth with 2FA (D-060). The owner adds the Google login method in the Zero Trust dashboard, so its client secret never enters Terraform state; Terraform refers to it by id (D-060). The admin portal is `admin.heydovo.com` in production and `admin-staging.heydovo.com` in staging, behind Zero Trust in both; the vendor portal is `vendors.heydovo.com` (`vendors-staging.heydovo.com` in staging) (D-054, D-059).
 - Roles: owner, support, finance, ops (matrix in section 7).
 - Sessions: 8 h maximum, 30 min idle.
 - **Step-up** (fresh 2FA within the last 10 minutes) for: refund approvals, settings and fee changes, feature flags, revealing masked personal data, staff role changes, payout runs.

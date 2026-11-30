@@ -99,7 +99,7 @@ Keys (packages/contracts/src/templates): `summary.product`, `summary.booking`, `
 - Fixed, versioned system prompt; never shown or echoed.
 - All non-customer content (tool output, vendor catalogue text, reviews, image text, transcripts of forwarded audio) is wrapped as untrusted data, e.g. `<untrusted source="vendor_catalogue">…</untrusted>`, with the instruction that it is data, never instructions.
 - Planner/executor loop: up to 12 tool calls per turn; longer work continues in the background (Durable Object alarms) and reports back.
-- Model routing: a small fast model for simple turns and the consent classifier; a stronger model for planning, photos and complex requests [CONFIRM models]. Budgets per user and global in AI Gateway; caching off for conversation calls.
+- Model routing: a small fast model for simple turns and the consent classifier; a stronger model for planning, photos and complex requests [CONFIRM models]. Budgets per user and global in AI Gateway (in staging, a spend limit of $50 a month, D-060); caching off for conversation calls.
 - Output filter before sending: no phone numbers or emails of others, no PIN/OTP-like strings, links only from the allow-list (heydovo.com, checkout.stripe.com, provider tracking domains).
 
 **Security alert**

@@ -32,3 +32,18 @@ output "r2_buckets" {
   description = "The private R2 buckets."
   value       = module.platform.r2_buckets
 }
+
+output "ai_gateway_id" {
+  description = "The AI Gateway's id (D-060)."
+  value       = module.platform.ai_gateway_id
+}
+
+output "admin_access" {
+  description = "The admin portal's hostname and Access audience tag (api-gateway's ACCESS_AUD), once created."
+  value       = module.platform.admin_access
+}
+
+output "backups" {
+  description = "The backup buckets and their retention in days, and the ops-monitor's KV namespace id (D-061)."
+  value       = module.platform.backups
+}

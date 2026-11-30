@@ -15,6 +15,17 @@ hex16="0123456789abcdef"
 hex32="$hex16$hex16"
 hex64="$hex32$hex32"
 cat > "$WORK/clean.txt" <<PLAN
+  # module.platform.cloudflare_zero_trust_access_application.admin[0] will be created
+  + resource "cloudflare_zero_trust_access_application" "admin" {
+    }
+ <= data "cloudflare_zero_trust_access_identity_providers" "all" {
+    }
+│   on ../../modules/platform/access.tf line 41, in resource "cloudflare_zero_trust_access_application" "admin":
+│   41: resource "cloudflare_zero_trust_access_application" "admin" {
+│ Error: git@github.com:example/repo.git and support@cloudflare.com
+  on ../../modules/platform/access.tf line 41, in resource "cloudflare_zero_trust_access_application" "admin":
+      + value = "ops@heydovo.com"
+      + email = "someone@example.com"
   # module.platform.cloudflare_queues_queue.events will be created
   + resource "cloudflare_queues_queue" "events" {
       + account_id = "$hex32"
@@ -81,9 +92,15 @@ s="$(rand 16)"; printf '        db.password: Creating%s\n' "$s" > "$WORK/case.tx
 s="$(rand 20)"; printf 'random_string.webhook_secret: Creation complete after 0s [id=%s]\n' "$s" > "$WORK/case.txt"; expect_blocked "a secret as a random resource's id" "$s"
 s="correct-horse-battery-staple-orbit-lantern-quartz"; printf '      + value = "%s"\n' "$s" > "$WORK/case.txt"; expect_blocked "a lowercase passphrase" "$s"
 s="$(rand 64 | tr 'A-Z0-9' 'a-ja-j' | tr -dc 'a-z' | head -c 16)-$(rand 64 | tr 'A-Z0-9' 'a-ja-j' | tr -dc 'a-z' | head -c 12)-$(rand 64 | tr 'A-Z0-9' 'a-ja-j' | tr -dc 'a-z' | head -c 16)"; printf '      + value = "%s"\n' "$s" > "$WORK/case.txt"; expect_blocked "random lowercase with dashes" "$s"
+s="$(rand 64 | tr 'A-Z0-9' 'a-ja-j' | tr -dc 'a-z' | head -c 44)"; printf '  + resource "cloudflare_queue" "q" { value = "%s" }\n' "$s" > "$WORK/case.txt"; expect_blocked "a long value after a block header" "$s"
+s="$(rand 64 | tr 'A-Z0-9' 'a-ja-j' | tr -dc 'a-z' | head -c 44)"; printf '      + value = "%s_%s"\n' "$s" "$s" > "$WORK/case.txt"; expect_blocked "a long lowercase value with underscores" "$s"
+s="$(rand 12 | tr 'A-Z' 'a-z')"; printf 'Error: destination address %s.private@gmail.com is not verified\n' "$s" > "$WORK/case.txt"; expect_blocked "a personal email address in an error" "$s"
+s="$(rand 12 | tr 'A-Z' 'a-z')"; printf '      + email = "%s@outlook.fr"\n' "$s" > "$WORK/case.txt"; expect_blocked "a personal email address in a plan" "$s"
+s="$(rand 12 | tr 'A-Z' 'a-z')"; printf 'Error: rule for %s%%40gmail.com failed\n' "$s" > "$WORK/case.txt"; expect_blocked "a URL-encoded email address" "$s"
+s="$(rand 64 | tr 'A-Z0-9' 'a-ja-j' | tr -dc 'a-z' | head -c 44)"; printf '  on x.tf line 3, in resource "cloudflare_queue" "q": "%s"\n' "$s" > "$WORK/case.txt"; expect_blocked "a long value after an error location" "$s"
 s="order-booking-service-from-wallet-$(rand 64 | tr 'A-Z0-9' 'a-ja-j' | tr -dc 'a-z' | head -c 10)"; printf '      + value = "%s"\n' "$s" > "$WORK/case.txt"; expect_blocked "one foreign word in an own-looking name" "$s"
 
 if [ "$fail" -ne 0 ]; then
   exit 1
 fi
-echo "OK: the plan scan passes a clean plan and blocks 26 kinds of secret without printing them"
+echo "OK: the plan scan passes a clean plan and blocks 32 kinds of secret without printing them"

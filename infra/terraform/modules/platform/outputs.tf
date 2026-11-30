@@ -57,3 +57,30 @@ output "r2_buckets" {
     }
   }
 }
+
+output "ai_gateway_id" {
+  description = "The AI Gateway's id, for agent-orchestrator's AI binding calls (D-060)."
+  value       = cloudflare_ai_gateway.agent.id
+}
+
+output "admin_access" {
+  description = "The admin portal's Access application: hostname and audience tag (api-gateway's ACCESS_AUD), once created."
+  value = {
+    hostname = local.admin_hostname
+    aud      = local.has_admin_access ? cloudflare_zero_trust_access_application.admin[0].aud : null
+  }
+}
+
+output "backups" {
+  description = "The backup buckets (D-061) with their retention in days, and the ops-monitor's KV namespace id."
+  value = {
+    buckets = { for kind, bucket in cloudflare_r2_bucket.backup : kind => bucket.name }
+    days    = local.backup_retention_days
+    ops_kv  = cloudflare_workers_kv_namespace.ops.id
+  }
+}
+
+output "manages_zone" {
+  description = "Whether this environment sets the zone-wide settings (D-044, D-060)."
+  value       = var.manage_zone
+}

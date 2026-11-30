@@ -9,10 +9,10 @@ These run alongside docs/BUILD_PLAN.md. Each has an owner, a point in the build 
 
 Wording the drafts must now cover:
 - Delivery fee: the customer pays the fee quoted; the platform absorbs increases and keeps decreases. Remove "at cost".
-- Wallet: the $50, 24-hour limit after a PIN change; the block after a SIM change (72 hours, then the $50, 24-hour limit [CONFIRM] and OTP + PIN for the first spend); freezing an account ("this wasn't me") and how it is lifted (by the customer, or by staff for a fraud freeze); what happens on a chargeback (the first pauses top-ups and ordering pending a review; a confirmed fraudulent one closes the account and returns the balance minus amounts owed) (D-059).
+- Wallet: the $50, 24-hour limit after a PIN change; the block after a SIM change (72 hours, then the $50, 24-hour limit and OTP + PIN for the first spend, D-060); freezing an account ("this wasn't me") and how it is lifted (by the customer, or by staff for a fraud freeze); what happens on a chargeback (the first pauses top-ups and ordering pending a review; a confirmed fraudulent one closes the account and returns the balance minus amounts owed) (D-059).
 - Tracking links show status only. Pickup codes are sent only in the chat.
 - Text commands for vendors: which need a code, and that actions by text and in the dashboard are the same.
-- Privacy: conversations kept 12 months; security events 24 months, vendor documents 12 months after the vendor closes, financial records 7 years, legal holds (D-059); calls not recorded by default (D-059); what is erased and what is kept on closing an account, and why; data in backups; processors and countries (OpenAI, Telnyx, Stripe, Uber, Cloudflare, including files kept in Cloudflare R2, placed in eastern North America by a best-effort location hint, D-058); the AI disclosure; website analytics.
+- Privacy: conversations kept 12 months; security events 24 months, vendor documents 12 months after the vendor closes, financial records 7 years, legal holds (D-059); dispute evidence 24 months [CONFIRM with the lawyer] (D-060); calls not recorded by default (D-059); what is erased and what is kept on closing an account, and why; data in backups; processors and countries (OpenAI, Telnyx, Stripe, Uber, Cloudflare, including files kept in Cloudflare R2, placed in eastern North America by a best-effort location hint, D-058); the AI disclosure; website analytics.
 - Meta Muse: how linking works, that links are texted to the phone, how to unlink.
 - Couriers: Uber Direct only, and what is shared with it.
 
