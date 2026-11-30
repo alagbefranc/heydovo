@@ -106,7 +106,7 @@ Every tool has a strict JSON schema in `packages/contracts/src/agent-tools`. The
 | get_balance | wallet.getBalance | verified user |
 | create_topup_link | wallet.createTopUpLink | verified user |
 | track | order.getStatus | own orders only |
-| cancel | order.cancel | own orders only; shows the refund amount first; then the customer's approval (same consent check). On SMS, when the refund is less than the amount paid, the reply must also carry the one-time code from that message, checked in code |
+| cancel | order.cancel | own orders only; shows the refund amount first; then the confirm button for that message or an obvious approval word, matched in code (no classifier: no PIN follows a cancellation; anything less clear is asked again). On SMS, when the refund is less than the amount paid, the reply must also carry the one-time code from that message, checked in code |
 | switch_fulfilment | order.switchFulfilment | before vendor accepts |
 | open_dispute | reviews.openDispute | own orders only |
 | leave_review | reviews.createReview | completed orders only |

@@ -37,6 +37,7 @@ describe("settings", () => {
       deliveryAbsorbMaxCents: 1_500,
       photoRefunds: { maxCount: 2, maxCents: 7_500, windowDays: 30 },
       codeMaxTries: { vendorStepUp: 3, notMe: 3 },
+      closeWalletStepUpMinutes: 10,
       payoutDisputeBufferDays: 7,
       refundTwoPersonThresholdCents: 10_000,
       refundStaffDailyCapCents: 50_000,
@@ -76,6 +77,10 @@ describe("settings", () => {
     ["absorbing more than $100 without a reply", { deliveryAbsorbMaxCents: 10_001 }],
     ["more than 20 photo refunds in a window", { photoRefunds: { maxCount: 21 } }],
     ["no tries for a code", { codeMaxTries: { notMe: 0 } }],
+    [
+      "a no-reply ceiling below the absorb cap",
+      { deliveryAbsorbCapCents: 500, deliveryAbsorbMaxCents: 400 },
+    ],
     ["a SIM-change block under a day", { simChangeHoldHours: 23 }],
     ["a wallet above $10,000", { wallet: { maxBalanceCents: 1_000_001 } }],
     ["a setting that does not exist", { freeDelivery: true }],

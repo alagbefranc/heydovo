@@ -73,6 +73,7 @@ const staffMatch: Out<"getStaffByPhone">["items"][number] = {
   role: "manager",
   locationIds: [sample.locationId],
   phoneVerifiedAt: sample.time,
+  vendorStatus: "approved",
 };
 const staffPhone = {
   actor: portalActor,

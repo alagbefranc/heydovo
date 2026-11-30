@@ -309,9 +309,9 @@ export const userServiceMethods = defineMethods("user-service", {
       /** The 30-day deadline for every service's `privacy.erasure_completed` (§22). */
       erasureDueAt: IsoUtc,
     }),
-    errors: ["OPEN_ORDERS", "OPEN_HOLDS", "APPROVAL_INVALID", "NOT_FOUND"],
+    errors: ["OPEN_ORDERS", "OPEN_HOLDS", "APPROVAL_INVALID", "OTP_REQUIRED", "NOT_FOUND"],
     sensitive: ["approvalIds"],
     shape: "mixed",
-    note: "user-service then calls wallet.closeWallet for the same user. [CONFIRM] who chooses `mode` (a deletion request or a closed account) and what each mode means per service.",
+    note: "user-service then calls wallet.closeWallet for the same user, passing on the staff approvals for a staff closing (the owner's own closing needs the privacy-page OTP step-up, else OTP_REQUIRED). [CONFIRM] who chooses `mode` (a deletion request or a closed account) and what each mode means per service.",
   },
 });

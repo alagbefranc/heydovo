@@ -19,9 +19,11 @@ export type ToolGuard =
   | "confirmation"
   | "own_orders"
   /**
-   * Own orders; the refund amount is shown first, then the customer's approval (consent check as for
-   * `confirmation`). By SMS, when the refund is less than what was paid, the reply must also carry
-   * the one-time code from that message, checked in code (docs/ALGORITHMS.md §14).
+   * Own orders; the refund amount is shown first, then the customer's approval: the confirm button
+   * for that message or an obvious approval word, matched in code. No classifier here: no PIN or
+   * checkout follows a cancellation, so anything less clear is asked again in plain words. By SMS,
+   * when the refund is less than what was paid, the reply must also carry the one-time code from
+   * that message, checked in code (docs/ALGORITHMS.md §14).
    */
   | "own_orders_cancel"
   | "before_vendor_accepts"

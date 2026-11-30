@@ -150,6 +150,8 @@ const StaffMatch = z.object({
   role: VendorStaffRole,
   locationIds: z.array(Uuid).max(50),
   phoneVerifiedAt: IsoUtc,
+  /** agent-orchestrator builds the text door's `VendorActor` from this, never a hardcoded value (D-040). */
+  vendorStatus: VendorStatus,
 });
 
 const pauseInput = z.strictObject({

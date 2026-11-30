@@ -235,7 +235,15 @@ export const LinkPurpose = z
   .meta({ id: "LinkPurpose" });
 
 export const OtpPurpose = z
-  .enum(["setup", "pin_reset", "reverify", "privacy", "vendor_staff_phone", "muse_link"])
+  .enum([
+    "setup",
+    "pin_reset",
+    "reverify",
+    "privacy",
+    "vendor_staff_phone",
+    "muse_link",
+    "unfreeze",
+  ])
   .meta({ id: "OtpPurpose" });
 
 /** The table in §18. */

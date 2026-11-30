@@ -903,8 +903,11 @@ export const customerTemplates = defineTemplates({
   "security.frozen": template({
     audience: "customer",
     /**
-     * The result of a freeze, so no "Was this you?". `unfreezeUrl` is the secure page where the
-     * person secures and unfreezes the account themselves: a code texted to them, then their PIN.
+     * The result of a freeze the owner set with "That wasn't me", so no "Was this you?".
+     * `unfreezeUrl` is the secure page where the person secures and unfreezes the account
+     * themselves: a code texted to them, then their PIN. Only for that kind of freeze: a freeze set
+     * by staff or after a lost chargeback is explained by a person (handoff), and `unfreeze`
+     * refuses it anyway (BLOCK_NOT_LIFTABLE).
      */
     vars: z.strictObject({ unfreezeUrl: HttpsUrl }),
     text: {
@@ -950,16 +953,15 @@ export const customerTemplates = defineTemplates({
     vars: z.strictObject({ notMeUrl: HttpsUrl }),
     text: {
       en: (v) =>
-        `To report something you didn't do, open this secure link and tap the button: ${v.notMeUrl} It works once. A typed message can't do this, to keep your account safe.`,
+        `To report something you didn't do, open this secure link and tap the button: ${v.notMeUrl} It works once.`,
       fr: (v) =>
-        `Pour signaler quelque chose que vous n'avez pas fait, ouvrez ce lien sécurisé et touchez le bouton : ${v.notMeUrl} Il fonctionne une seule fois. Un message écrit ne peut pas le faire, pour protéger votre compte.`,
+        `Pour signaler quelque chose que vous n'avez pas fait, ouvrez ce lien sécurisé et touchez le bouton : ${v.notMeUrl} Il fonctionne une seule fois.`,
     },
     rich: {
       text: {
-        en: () =>
-          "To report something you didn't do, tap the button. A typed message can't do this, to keep your account safe.",
+        en: () => "To report something you didn't do, tap the button. It works once.",
         fr: () =>
-          "Pour signaler quelque chose que vous n'avez pas fait, touchez le bouton. Un message écrit ne peut pas le faire, pour protéger votre compte.",
+          "Pour signaler quelque chose que vous n'avez pas fait, touchez le bouton. Il fonctionne une seule fois.",
       },
       buttons: [NOT_ME_BUTTON],
     },

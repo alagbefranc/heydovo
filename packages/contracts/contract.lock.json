@@ -429,7 +429,7 @@
   },
   "rpc:auth-security-service.resolveLink@1": {
     "status": "draft",
-    "fingerprint": "ed93da7b6be1b8ab"
+    "fingerprint": "24ba0ee03dc57cab"
   },
   "rpc:auth-security-service.setPin@1": {
     "status": "draft",
@@ -437,7 +437,7 @@
   },
   "rpc:auth-security-service.startOtp@1": {
     "status": "draft",
-    "fingerprint": "e845b679220cb477"
+    "fingerprint": "f5cbabbfabe8542b"
   },
   "rpc:auth-security-service.startPinReset@1": {
     "status": "draft",
@@ -453,7 +453,7 @@
   },
   "rpc:auth-security-service.verifyOtp@1": {
     "status": "draft",
-    "fingerprint": "2e1b7f417abb1ecb"
+    "fingerprint": "edbf27eda54d5b32"
   },
   "rpc:auth-security-service.verifyPin@1": {
     "status": "draft",
@@ -733,7 +733,7 @@
   },
   "rpc:vendor-service.getStaffByPhone@1": {
     "status": "draft",
-    "fingerprint": "bcb0c1a4d5b52f4a"
+    "fingerprint": "3443852f56baed88"
   },
   "rpc:vendor-service.getUploadUrl@1": {
     "status": "draft",

@@ -167,6 +167,7 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
         "track",
         "privacy",
         "not_me",
+        "unfreeze",
         "muse_link",
         "clients",
       ],
@@ -199,7 +200,7 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
   startOtp: {
     kind: "write",
     callers: ["vendor-service"],
-    web: viaLink(["setup", "pin_reset", "muse_link", "privacy", "pin_approve"], {
+    web: viaLink(["setup", "pin_reset", "muse_link", "privacy", "pin_approve", "unfreeze"], {
       supplied: ["token", "phoneE164"],
     }),
     /** vendor-service names the phone; a secure page names its link and the code goes to that user's phone. */
@@ -218,13 +219,14 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
     errors: ["OTP_SEND_LIMIT", "LINK_INVALID", "LINK_EXPIRED", "ACCOUNT_FROZEN"],
     sensitive: ["token"],
     shape: "mixed",
+    note: "ACCOUNT_FROZEN is never returned for an `unfreeze` link: that page exists for a frozen account (D-035).",
   },
 
   verifyOtp: {
     kind: "write",
     idempotency: "token",
     callers: ["vendor-service"],
-    web: viaLink(["setup", "pin_reset", "muse_link", "privacy", "pin_approve"], {
+    web: viaLink(["setup", "pin_reset", "muse_link", "privacy", "pin_approve", "unfreeze"], {
       supplied: ["token"],
     }),
     input: z.strictObject({ challengeId: Uuid, code: OtpCode, token: LinkToken.optional() }),
@@ -377,7 +379,7 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
       refId: Uuid.optional(),
     }),
     errors: ["CODE_INCORRECT", "CODE_LOCKED", "BLOCKED"],
-    note: "During a step-up hour it also accepts that number's step-up code (from the portal or the owner's email, never SMS). 3 wrong tries block vendor actions from that number for the hour, portal only, and alert the owner (answer 1a).",
+    note: "During a step-up hour only that number's step-up code is accepted (from the portal or the owner's email, never SMS); a reply code or a button token from that number is refused for the hour. 3 wrong step-up tries block vendor actions from that number for the hour, portal only, and alert the owner (answer 1a). The step-up code must be shown in the portal, so it is stored encrypted, not hashed, and never logged.",
     sensitive: ["code", "buttonToken"],
     shape: "mixed",
   },
@@ -574,8 +576,9 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
     callers: ["agent-orchestrator"],
     // "That wasn't me" (answer 1b, 2026-11-30): a button tap (its token carries the alert), the
     // `not_me` page's own link, or by SMS a reply carrying the alert's code ("not me 4F9"). The
-    // agent may read the wording, but only this check of the code counts. 3 wrong codes for one
-    // alert stop typed freezes for that alert. A freeze blocks wallet spending and voids open PIN
+    // agent may read the wording, but only this check of the code counts. The typed reply names no
+    // alert, so a wrong code counts against each alert open for that phone; 3 wrong codes stop
+    // typed freezes for those alerts, and a new alert starts with its own 3 tries (answer 1b). A freeze blocks wallet spending and voids open PIN
     // and payment links; "yes, it was me" never unlocks anything.
     web: viaLink(["not_me"], { supplied: ["linkToken", "buttonToken", "phoneE164", "code"] }),
     input: z
@@ -610,7 +613,9 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
     idempotency: "token",
     callers: [],
     // The owner unfreezes their own account (answer 1b): the `unfreeze` link, confirmed with an
-    // OTP, then the PIN. Staff can still lift a freeze (liftBlock).
+    // OTP, then the PIN. Only a freeze the owner set with "That wasn't me" can be lifted this way;
+    // any other freeze (staff, a lost chargeback) is BLOCK_NOT_LIFTABLE here and staff lift it
+    // (liftBlock). Staff can always lift a freeze too.
     web: viaLink(["unfreeze"], { stepUp: "otp", supplied: ["token"] }),
     input: z.strictObject({ token: LinkToken, pin: Pin }),
     output: Ack,
@@ -618,12 +623,14 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
       "PIN_INCORRECT",
       "PIN_LOCKED",
       "OTP_REQUIRED",
+      "BLOCK_NOT_LIFTABLE",
       "LINK_INVALID",
       "LINK_EXPIRED",
       "LINK_USED",
     ],
     sensitive: ["token", "pin"],
     shape: "designed",
+    note: "Open (owner): after an attacker's PIN reset the link, the OTP and the PIN can all be the attacker's; refuse self-unfreeze while a PIN-reset cooldown or SIM-change block is active?",
   },
 
   verifyStepUp: {
@@ -632,7 +639,8 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
     /**
      * The wallet confirms the OTP step itself before closing a wallet, without ever seeing a link
      * token (answer 5): when an OTP is verified on a `privacy` link, this service records a
-     * short-lived step-up for that user and purpose, and answers it here.
+     * step-up for that user, valid for `closeWalletStepUpMinutes` (default 10), and answers it here. An OTP on
+     * the same privacy page counts for an export and a closing alike: same person, same check.
      */
     input: z.strictObject({ userId: Uuid, purpose: z.enum(["close_wallet"]) }),
     output: z.object({ verifiedAt: IsoUtc }),

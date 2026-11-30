@@ -266,3 +266,22 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Files:** CLAUDE.md ("How to run a session", step 7).
 - **How it was applied:** Claude read "add this too" as a review of the final staged diff before every commit [owner to confirm]. Today's two earlier commits (cfa15a0, 98abd9d) were reviewed after the fact; this entry's own commit was reviewed before it.
 - **Status:** Applied (the "every commit" reading open).
+
+### D-046 Independent review of the 2026-11-30 commits: what was fixed
+- **Question:** what did the first independent Fable review (D-045) of cfa15a0 and 98abd9d find? The money path (summary + approval + PIN or checkout), tokens, secrets, DoorDash removal and the money fixtures were found sound; the freeze/unfreeze design was the weak point.
+- **Fixed (mistakes or overreach on Claude's side):**
+  - The `unfreeze` page could not work: `resolveLink`, `startOtp` and `verifyOtp` did not accept the `unfreeze` link, and `OtpPurpose` had no `unfreeze`. Added; `startOtp` never answers ACCOUNT_FROZEN on that page.
+  - `unfreeze` could not refuse a freeze the owner may not lift: it now answers BLOCK_NOT_LIFTABLE unless the freeze came from the owner's own "That wasn't me"; `security.frozen` (with its unfreeze link) is only for that kind of freeze.
+  - The text door had no source for the new `VendorActor.vendorStatus`: `getStaffByPhone` now returns it, so it is never hardcoded.
+  - `closeWallet`: OTP_REQUIRED added (and on `user.closeAccount`); the owner's own closing needs the step-up, a staff closing (approvals, also when user-service passes them on) does not; the step-up lasts `closeWalletStepUpMinutes` (10).
+  - During a step-up hour only the step-up code is accepted (a reply code or a button from that number is refused); the step-up code is stored encrypted, not hashed, because the portal shows it.
+  - Wrong typed "not me" codes: the reply names no alert, so a wrong code counts against each alert open for that phone; 3 stop typed freezes for those alerts, and a new alert starts with its own 3 tries (as the owner decided, "per alert").
+  - Settings: `deliveryAbsorbMaxCents` can no longer be set below `deliveryAbsorbCapCents`; a ceiling cancel first releases any open `delivery_extra` hold or link.
+  - Claude had extended the consent classifier to cancellations and the over-cap choice. Reverted: the classifier is only for approving a summary (a PIN or checkout follows); a cancellation or an over-cap choice needs a button or an obvious word, matched in code, otherwise Dovo asks again (as ALGORITHMS §14 and §19 say).
+  - The dual-role question (`vendor.which_do_you_mean`) had no usable SMS answer. Proposed, not applied as a rule [owner to confirm]: a yes as the next message within 10 minutes, with no customer summary sent since, answers it.
+  - The Worker template carried a public route every service would copy: the comment and README now say to remove it; internal services get no public hostname. D-044 is read that way. The health check runs with `pipefail`.
+  - `security.not_me_link` no longer says a typed message can't freeze. BUILD_PLAN step 2 describes the consent fast path instead of the old YES matcher.
+- **Files:** packages/contracts (domain, auth-security, wallet, vendor-service, settings, order-booking events, agent tool guards, templates, fixtures, tests), docs/CONTRACTS.md, docs/BUILD_PLAN.md, services/agent-orchestrator/CLAUDE.md, templates/worker (wrangler.jsonc, README.md), .github/workflows/deploy-dev.yml.
+- **Second review:** an independent pass over these fixes found three problems in them (per-phone code counting broke "per alert"; a staff account closing through user-service would have failed the step-up; the dual-role answer overrode ALGORITHMS §17); all three were corrected before the commit.
+- **Open (for the owner):** the dual-role answer rule; self-unfreeze after an attacker's PIN reset; a link fallback in the SMS "Was this you?"; vendor-mode tools as a contract; the step-up lock-out a spoofer can trigger; paused or closed vendors seeing their in-flight orders and payouts; protected docs still describing the old YES matcher (SECURITY.md lines 38, 48, 53, 104, 105; THREAT_MODEL.md line 57; AUTH.md §2 has no unfreeze row; ALGORITHMS §4 and the §17 dual-role answer).
+- **Status:** Applied (questions above open).

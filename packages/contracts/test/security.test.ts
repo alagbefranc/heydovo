@@ -199,6 +199,27 @@ describe("what a browser can reach", () => {
     ]);
   });
 
+  it("every link purpose a route uses can be resolved, and can get an OTP where the route needs one", () => {
+    const auth = RPC["auth-security-service"];
+    const purposesOf = (def: MethodDef): readonly string[] =>
+      def.web?.proof.kind === "link" ? def.web.proof.purposes : [];
+    const resolvable = purposesOf(auth.resolveLink);
+    const otpStart = purposesOf(auth.startOtp);
+    const otpVerify = purposesOf(auth.verifyOtp);
+    for (const def of webFacing) {
+      const proof = def.web?.proof;
+      if (proof?.kind !== "link") continue;
+      for (const purpose of proof.purposes) {
+        expect(resolvable, `${def.id}: ${purpose}`).toContain(purpose);
+        if (proof.stepUp === "otp") {
+          expect(otpStart, `${def.id}: OTP for ${purpose}`).toContain(purpose);
+          expect(otpVerify, `${def.id}: OTP for ${purpose}`).toContain(purpose);
+        }
+      }
+    }
+    expect(auth.unfreeze.errors).toContain("BLOCK_NOT_LIFTABLE");
+  });
+
   it("sign-up exposes only the applicant routes, and onboarding routes are the listed few (D-023)", () => {
     const applicant = webFacing
       .filter((def) => def.web?.proof.kind === "applicant_session")

@@ -12,7 +12,7 @@ The starting point for every Hey Dovo service (docs/BUILD_PLAN.md step 0). It ho
 - Tests that run inside the Workers runtime (`pnpm test`).
 
 ## Starting a service from it
-1. Copy `src/`, `test/`, `wrangler.jsonc`, `vitest.config.ts` and `tsconfig.json` into the service folder, and add the `dev`, `test` and `types` scripts and the dependencies from this `package.json`.
+1. Copy `src/`, `test/`, `wrangler.jsonc`, `vitest.config.ts` and `tsconfig.json` into the service folder (and delete the dev `routes` entry from `wrangler.jsonc`: internal services get no public hostname), and add the `dev`, `test` and `types` scripts and the dependencies from this `package.json`.
 2. Rename the Worker (`name`, `SERVICE_NAME`) in `wrangler.jsonc`, then run `pnpm types`.
    Add the service's own variables and secrets to `Config` in `src/index.ts` (`BaseEnv.extend({...})`), to `.dev.vars.example` with fake values, and to docs/ENV.md.
 3. Replace `InternalApi.ping` with the service's real methods. Give each calling Worker its own entrypoint class with only the methods that caller may use. Build them by composition: RPC exposes inherited methods, so never extend another caller's class. Keep the default export HTTP-only.

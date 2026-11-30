@@ -346,16 +346,22 @@ export const walletPaymentsMethods = defineMethods("wallet-payments-service", {
     web: viaLink(["privacy"], { stepUp: "otp", supplied: ["userId"] }),
     input: z.strictObject({
       userId: Uuid,
-      /** A staff decision (AdminApi only): one or two staff approvals for `close_wallet`. */
+      /** A staff decision: one or two staff approvals for `close_wallet` (from admin-service, or passed on by user-service for a staff account closing). */
       approvalIds: z.array(ApprovalId).min(1).max(2).optional(),
       idempotencyKey: IdempotencyKey,
     }),
     /** Money goes back only to the original top-up charges; `remainderCents` becomes a `wallet_close_remainder` review item. */
     output: z.object({ refundedCents: Cents, remainderCents: Cents }),
-    errors: ["OPEN_HOLDS", "APPROVAL_INVALID", "STAFF_APPROVAL_REQUIRED", "NOT_FOUND"],
+    errors: [
+      "OPEN_HOLDS",
+      "APPROVAL_INVALID",
+      "STAFF_APPROVAL_REQUIRED",
+      "OTP_REQUIRED",
+      "NOT_FOUND",
+    ],
     sensitive: ["approvalIds"],
     shape: "mixed",
-    note: "Before closing, the wallet confirms the OTP step itself with auth-security.verifyStepUp(userId, close_wallet); it never sees a link token (answer 5, 2026-11-30).",
+    note: "The owner's own closing (the privacy page, or user-service closing the account): the wallet first confirms the OTP step with auth-security.verifyStepUp(userId, close_wallet), else OTP_REQUIRED; it never sees a link token (D-038). A staff closing needs no step-up: the redeemed approvals are its proof, whether admin-service calls directly or user-service passes the approvals on for a staff account closing.",
   },
 
   getVendorStatement: {

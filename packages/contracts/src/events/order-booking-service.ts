@@ -217,8 +217,9 @@ export const orderBookingEvents = defineEvents({
      * The rise was above `deliveryAbsorbMaxCents` and the customer did not choose in time (D-037):
      * the courier is not booked, the customer gets a full refund (wallet `refund`, reason
      * `over_cap_cancel`), the vendor is paid for the items (`compensateVendor`) and ops is alerted
-     * (staff may still book by hand). `refundCents` is for information only: the wallet never moves
-     * money because of an event.
+     * (staff may still book by hand). Any open `delivery_extra` hold or payment link is released or
+     * voided first, so a late payment cannot land on a cancelled order. `refundCents` is for
+     * information only: the wallet never moves money because of an event.
      */
     data: z.object({
       orderId: Uuid,
