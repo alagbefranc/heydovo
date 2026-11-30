@@ -94,13 +94,34 @@ s="correct-horse-battery-staple-orbit-lantern-quartz"; printf '      + value = "
 s="$(rand 64 | tr 'A-Z0-9' 'a-ja-j' | tr -dc 'a-z' | head -c 16)-$(rand 64 | tr 'A-Z0-9' 'a-ja-j' | tr -dc 'a-z' | head -c 12)-$(rand 64 | tr 'A-Z0-9' 'a-ja-j' | tr -dc 'a-z' | head -c 16)"; printf '      + value = "%s"\n' "$s" > "$WORK/case.txt"; expect_blocked "random lowercase with dashes" "$s"
 s="$(rand 64 | tr 'A-Z0-9' 'a-ja-j' | tr -dc 'a-z' | head -c 44)"; printf '  + resource "cloudflare_queue" "q" { value = "%s" }\n' "$s" > "$WORK/case.txt"; expect_blocked "a long value after a block header" "$s"
 s="$(rand 64 | tr 'A-Z0-9' 'a-ja-j' | tr -dc 'a-z' | head -c 44)"; printf '      + value = "%s_%s"\n' "$s" "$s" > "$WORK/case.txt"; expect_blocked "a long lowercase value with underscores" "$s"
-s="$(rand 12 | tr 'A-Z' 'a-z')"; printf 'Error: destination address %s.private@gmail.com is not verified\n' "$s" > "$WORK/case.txt"; expect_blocked "a personal email address in an error" "$s"
-s="$(rand 12 | tr 'A-Z' 'a-z')"; printf '      + email = "%s@outlook.fr"\n' "$s" > "$WORK/case.txt"; expect_blocked "a personal email address in a plan" "$s"
-s="$(rand 12 | tr 'A-Z' 'a-z')"; printf 'Error: rule for %s%%40gmail.com failed\n' "$s" > "$WORK/case.txt"; expect_blocked "a URL-encoded email address" "$s"
 s="$(rand 64 | tr 'A-Z0-9' 'a-ja-j' | tr -dc 'a-z' | head -c 44)"; printf '  on x.tf line 3, in resource "cloudflare_queue" "q": "%s"\n' "$s" > "$WORK/case.txt"; expect_blocked "a long value after an error location" "$s"
 s="order-booking-service-from-wallet-$(rand 64 | tr 'A-Z0-9' 'a-ja-j' | tr -dc 'a-z' | head -c 10)"; printf '      + value = "%s"\n' "$s" > "$WORK/case.txt"; expect_blocked "one foreign word in an own-looking name" "$s"
+
+# Personal email addresses are removed from the file itself, then the output may be shown.
+expect_redacted() {
+  name="$1"
+  secret="$2"
+  if ! out="$(sh "$SCAN" "$WORK/case.txt" 2>&1)"; then
+    echo "FAIL: $name was blocked instead of hidden" >&2
+    fail=1
+  fi
+  if grep -q "$secret" "$WORK/case.txt" || ! grep -q "email hidden" "$WORK/case.txt"; then
+    echo "FAIL: $name was not hidden in the file" >&2
+    fail=1
+  fi
+  case "$out" in
+    *"$secret"*) echo "FAIL: the scan printed the address ($name)" >&2; fail=1 ;;
+  esac
+}
+s="$(rand 12 | tr 'A-Z' 'a-z')"; printf 'Error: destination address %s.private@gmail.com is not verified\n' "$s" > "$WORK/case.txt"; expect_redacted "a personal email address in an error" "$s"
+s="$(rand 12 | tr 'A-Z' 'a-z')"; printf '      + email = "%s@outlook.fr"\n' "$s" > "$WORK/case.txt"; expect_redacted "a personal email address in a plan" "$s"
+s="$(rand 12 | tr 'A-Z' 'a-z')"; printf 'Error: rule for %s%%40gmail.com failed\n' "$s" > "$WORK/case.txt"; expect_redacted "a URL-encoded email address" "$s"
+s="$(rand 12 | tr 'A-Z' 'a-z')"; printf 'Error: contact %s+tag@Gmail.COM and josé.%s@bücher.de\n' "$s" "$s" > "$WORK/case.txt"; expect_redacted "uppercase, +tag and non-ASCII addresses" "$s"
+s="$(rand 16)"; printf 'Error: dial postgres://postgres:%s!tail@db.abc.supabase.co:5432/postgres: refused\n' "$s" > "$WORK/case.txt"; expect_blocked "a URL password next to an address-like host" "$s"
+s="$(rand 24)"; printf 'Error: owner%s@gmail.com password = "%s"\n' "$s" "$s" > "$WORK/case.txt"; expect_blocked "an address and a secret on one line" "$s"
+printf '      + value = "ops@heydovo.com"\n' > "$WORK/case.txt"; sh "$SCAN" "$WORK/case.txt" > /dev/null 2>&1 && grep -q "ops@heydovo.com" "$WORK/case.txt" || { echo "FAIL: an own address was changed or blocked" >&2; fail=1; }
 
 if [ "$fail" -ne 0 ]; then
   exit 1
 fi
-echo "OK: the plan scan passes a clean plan and blocks 32 kinds of secret without printing them"
+echo "OK: the plan scan passes a clean plan and blocks 31 kinds of secret and hides 4 kinds of personal address without printing them"

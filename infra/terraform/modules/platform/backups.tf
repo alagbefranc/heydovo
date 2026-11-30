@@ -31,7 +31,16 @@ resource "cloudflare_r2_bucket_lifecycle" "backup" {
 
   account_id  = var.cloudflare_account_id
   bucket_name = each.value.name
+  # In the order Cloudflare returns them (by id), or every plan shows a change.
   rules = [
+    {
+      id         = "abort-unfinished-uploads"
+      enabled    = true
+      conditions = { prefix = "" }
+      abort_multipart_uploads_transition = {
+        condition = { type = "Age", max_age = 86400 }
+      }
+    },
     {
       id         = "expire-at-retention"
       enabled    = true
@@ -47,14 +56,6 @@ resource "cloudflare_r2_bucket_lifecycle" "backup" {
       conditions = { prefix = "erased/" }
       delete_objects_transition = {
         condition = { type = "Age", max_age = 7 * 86400 }
-      }
-    },
-    {
-      id         = "abort-unfinished-uploads"
-      enabled    = true
-      conditions = { prefix = "" }
-      abort_multipart_uploads_transition = {
-        condition = { type = "Age", max_age = 86400 }
       }
     },
   ]

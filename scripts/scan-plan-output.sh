@@ -2,7 +2,12 @@
 # Fails if Terraform's text output (plan, show or apply) holds anything shaped like a secret
 # (docs/SECURITY.md, Infrastructure: no secret in state, plan output or CI logs).
 # Usage: scan-plan-output.sh <file>. Prints line numbers only, never the matched text.
-# Needs gitleaks on PATH (or GITLEAKS_BIN) and python3.
+# Personal email addresses: once every secret rule below has passed on the original text, each
+# address outside heydovo.com and the example domains is replaced, in the file itself, with
+# "[email hidden]", so a provider's error that echoes the owner's inbox or a staff address (personal
+# data, D-060) can still be shown; then a looser check blocks anything that still looks like one.
+# Hiding first would remove the "@" the URL-password rule needs. Needs gitleaks on PATH (or
+# GITLEAKS_BIN) and python3.
 set -eu
 
 FILE="$1"
@@ -104,8 +109,6 @@ for number, line in enumerate(open(sys.argv[1], encoding="utf-8", errors="replac
         hit = True
     if heredoc.search(line) or url_password.search(line) or conn_password.search(line) or bearer.search(line):
         hit = True
-    if any(not own_domain.search(found.group("domain")) for found in email_address.finditer(line)):
-        hit = True
     names_only = block_header.match(line.rstrip("\n")) or error_location.match(line.rstrip("\n"))
     for long_value in ([] if names_only else opaque.finditer(line)):
         name = (long_value.group("name") or "").strip('\\"')
@@ -124,6 +127,32 @@ if bad:
 PY
 then
   status=1
+fi
+
+# 3. Only when nothing secret-shaped was found: hide personal addresses in the file itself, then
+# block if anything that still looks like one is left (an address in a form the first pattern
+# does not take).
+if [ "$status" -eq 0 ]; then
+  if ! python3 - "$FILE" <<'PY'
+import re, sys
+path = sys.argv[1]
+text = open(path, encoding="utf-8", errors="replace").read()
+ours = re.compile(r"(?:^|\.)(?:heydovo\.com|example\.(?:com|org|net)|example|invalid|github\.com|cloudflare\.com)$", re.I)
+at = r"(?:@|%40|%2540)"
+domain = r"(?P<domain>(?:[^\W_](?:[\w-]*[^\W_])?\.)+[^\W\d_]{2,})"
+address = re.compile(r"[^\s\"'<>()\[\],;:@]+" + at + domain)
+hidden = address.sub(lambda m: m.group(0) if ours.search(m.group("domain")) else "[email hidden]", text)
+if hidden != text:
+    open(path, "w", encoding="utf-8").write(hidden)
+left = [m for m in re.finditer(at + domain, hidden) if not ours.search(m.group("domain"))]
+if left:
+    lines = sorted({hidden.count("\n", 0, m.start()) + 1 for m in left})
+    print("terraform output: an email address could not be hidden at line(s) " + " ".join(map(str, lines)), file=sys.stderr)
+    sys.exit(1)
+PY
+  then
+    status=1
+  fi
 fi
 
 if [ "$status" -eq 0 ]; then
