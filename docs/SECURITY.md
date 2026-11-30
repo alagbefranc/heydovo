@@ -51,7 +51,7 @@ Security first. Any doubt → stop and ask. Related docs: AUTH.md (who can do wh
 
 ## Payments and money
 - Idempotency keys on every payment, order, booking, refund. Unique ledger keys per (refType, refId, entryKind, part).
-- The wallet holds a user's funds only against a one-time PIN approval that it redeems with auth-security itself (bound to user, order, amount and summary). An event alone never moves money, and only auth-security may publish `pin.*` events (CI-checked Queue producer allow-list).
+- The wallet holds a user's funds only against a one-time PIN approval that it redeems with auth-security itself (bound to user, order, amount and summary). An event alone never moves money, and only auth-security may publish `pin.*` events (CI-checked Queue producer allow-list). PIN and money events reach each receiver through a private lane only their sender may send to, and a receiver refuses them on its ordinary inbox (D-058).
 - Double-entry ledger; daily reconciliation with Stripe; alerts on mismatch.
 - No card data on our systems; Stripe Checkout / Elements only (keeps PCI scope minimal, SAQ A target).
 - Spending limits, velocity checks and fraud scoring before holds and top-ups.
@@ -86,7 +86,7 @@ Security first. Any doubt → stop and ask. Related docs: AUTH.md (who can do wh
 
 ## Privacy (PIPEDA, Quebec Law 25, CASL)
 - Collect the minimum; purpose-limited use; consent recorded with version and timestamp.
-- Main database in Canada (Supabase). Cloudflare edge processing disclosed in the Privacy Policy.
+- Main database in Canada (Supabase). Cloudflare edge processing disclosed in the Privacy Policy, and so are files (chat photos, vendor documents, dispute evidence, product images) stored with Cloudflare R2, placed in eastern North America by a location hint that Cloudflare follows on a best-effort basis (R2 has no Canadian location, D-058).
 - Vendors see only first name, items and the address needed; never customer phone numbers. Couriers get only what delivery requires (disclosed).
 - Retention: conversations 12 months then delete/anonymise; financial records 7 years [CONFIRM].
 - Access, correction, deletion, portability requests handled within 30 days; breach notification process to OPC and users.

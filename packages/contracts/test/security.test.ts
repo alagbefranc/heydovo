@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
@@ -6,6 +9,7 @@ import {
   ALL_METHODS,
   type MethodDef,
   RPC,
+  ServiceName,
   WALLET_ENTRYPOINTS,
   WALLET_MONEY_METHODS,
   WEB_ENTRYPOINT,
@@ -503,5 +507,37 @@ describe("the allowed-caller tables of wallet-payments and auth-security", () =>
         expect(def.producers, def.type).toEqual(["wallet-payments-service"]);
       }
     }
+  });
+
+  it("give every service Worker an inbox queue (D-057)", () => {
+    const servicesFile = fileURLToPath(
+      new URL("../../../infra/terraform/modules/platform/services.json", import.meta.url),
+    );
+    const services = JSON.parse(readFileSync(servicesFile, "utf8")) as string[];
+    expect([...services].sort()).toEqual([...ServiceName.options].sort());
+  });
+
+  it("give every receiver of a PIN or money event a private lane from its only sender (D-058)", () => {
+    // infra/terraform/modules/platform/private-lanes.json lists, per sensitive sender, the services
+    // that receive the events only that sender may publish; Terraform makes one queue for each.
+    const lanesFile = fileURLToPath(
+      new URL("../../../infra/terraform/modules/platform/private-lanes.json", import.meta.url),
+    );
+    const lanes = JSON.parse(readFileSync(lanesFile, "utf8")) as Record<
+      string,
+      { sender: string; receivers: string[] }
+    >;
+    const sensitive = ["auth-security-service", "wallet-payments-service"];
+    const expected = new Map(sensitive.map((sender) => [sender, new Set<string>()]));
+    for (const def of ALL_EVENTS) {
+      const only = def.producers.length === 1 ? def.producers[0] : undefined;
+      if (only !== undefined && expected.has(only)) {
+        for (const consumer of def.consumers) expected.get(only)?.add(consumer);
+      }
+    }
+    const actual = new Map(
+      Object.values(lanes).map((lane) => [lane.sender, new Set(lane.receivers)]),
+    );
+    expect(actual).toEqual(expected);
   });
 });

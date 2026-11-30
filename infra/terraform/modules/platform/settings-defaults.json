@@ -1,0 +1,58 @@
+{
+  "serviceFeeCents": 250,
+  "commissionBps": {
+    "goods": 500,
+    "trades": 800
+  },
+  "acceptTimeoutMin": 10,
+  "pickupHoldMinutes": 120,
+  "pickupMaxKm": 25,
+  "summaryTtlMin": 30,
+  "linkTtl": {
+    "pinApproveMin": 10,
+    "setupMin": 30,
+    "pinResetMin": 30,
+    "topupMin": 30,
+    "museLinkMin": 30,
+    "clientsMin": 30,
+    "notMeHours": 72,
+    "unfreezeMin": 30,
+    "trackDays": 7
+  },
+  "pinMaxAttempts": 5,
+  "otp": {
+    "ttlMin": 5,
+    "maxAttempts": 5,
+    "maxSends": 3,
+    "sendWindowMin": 15
+  },
+  "reverifyInactiveDays": 90,
+  "pinResetCooldownHours": 24,
+  "pinResetCooldownCents": 5000,
+  "simChangeHoldHours": 72,
+  "deliveryEtaToleranceMin": 15,
+  "deliveryFeeAdjustmentBps": 0,
+  "deliveryAbsorbCapCents": 500,
+  "deliveryAskMinCents": 100,
+  "deliveryAbsorbMaxCents": 1500,
+  "overCapRequoteWaitMinutes": 3,
+  "overCapReplyMinutes": 10,
+  "payoutDisputeBufferDays": 7,
+  "refundTwoPersonThresholdCents": 10000,
+  "refundStaffDailyCapCents": 50000,
+  "photoRefunds": {
+    "maxCount": 2,
+    "maxCents": 7500,
+    "windowDays": 30
+  },
+  "codeMaxTries": {
+    "vendorStepUp": 3,
+    "notMe": 3
+  },
+  "closeWalletStepUpMinutes": 10,
+  "wallet": {
+    "maxBalanceCents": 100000,
+    "maxTopUpPerDayCents": 50000,
+    "firstWeekOrderCapPerDayCents": 30000
+  }
+}

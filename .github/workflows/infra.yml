@@ -6,8 +6,8 @@ name: Infra (Terraform)
 # `staging-infra` environment, which needs the owner's approval each time (required reviewer); the
 # apply job refuses to run unless its plan is the one shown in the plan job.
 # staging-infra holds: CLOUDFLARE_API_TOKEN (the Terraform token, permissions in infra/CLAUDE.md),
-# CLOUDFLARE_ACCOUNT_ID, SUPABASE_ACCESS_TOKEN, and either TF_STATE_ACCESS_KEY_ID +
-# TF_STATE_SECRET_ACCESS_KEY or the variable TF_STATE_FROM_TOKEN=true (D-054).
+# CLOUDFLARE_ACCOUNT_ID, SUPABASE_ACCESS_TOKEN, and TF_STATE_ACCESS_KEY_ID +
+# TF_STATE_SECRET_ACCESS_KEY (an R2 key scoped to the state bucket, D-057).
 # Terraform's output is scanned for secret-shaped values before any of it is printed.
 # The database baseline (infra/db) is migrated and tested on a throwaway Supabase Postgres, the same
 # version as staging (D-056), with no secrets.
@@ -69,11 +69,12 @@ jobs:
         run: sh scripts/infra-ci.sh install
       - name: Format
         run: terraform fmt -check -recursive infra/terraform
-      - name: Validate (no backend, no credentials)
+      - name: Validate and test (no backend, no credentials)
         working-directory: infra/terraform/envs/staging
         run: |
           terraform init -backend=false -lockfile=readonly
           terraform validate
+          terraform test
       - name: Checkov
         run: |
           pipx install "checkov==${CHECKOV_VERSION}"
@@ -119,7 +120,6 @@ jobs:
         env:
           STATE_KEY_ID: ${{ secrets.TF_STATE_ACCESS_KEY_ID }}
           STATE_SECRET: ${{ secrets.TF_STATE_SECRET_ACCESS_KEY }}
-          STATE_FROM_TOKEN: ${{ vars.TF_STATE_FROM_TOKEN }}
         run: |
           if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$TF_VAR_cloudflare_account_id" ]; then
             echo "::error::Add CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID to the staging-infra environment."
@@ -179,7 +179,6 @@ jobs:
         env:
           STATE_KEY_ID: ${{ secrets.TF_STATE_ACCESS_KEY_ID }}
           STATE_SECRET: ${{ secrets.TF_STATE_SECRET_ACCESS_KEY }}
-          STATE_FROM_TOKEN: ${{ vars.TF_STATE_FROM_TOKEN }}
         run: sh scripts/infra-ci.sh state-credentials
       - name: Init
         working-directory: infra/terraform/envs/staging

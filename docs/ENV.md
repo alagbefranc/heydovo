@@ -22,8 +22,8 @@ Kinds: **secret** (encrypted Worker secret / Secrets Store), **var** (plain Wran
 | LOG_LEVEL | var | info by default |
 | SENTRY_DSN | var | |
 | HYPERDRIVE | binding | Service's own DB role (not on api-gateway, mcp-connector) |
-| EVENTS (+ named queues) | binding | Queue producers/consumers per docs/CONTRACTS.md |
-| CONFIG_KV | binding | Settings and feature-flag cache (read-only except admin-service) |
+| EVENTS (+ named queues) | binding | Its own inbox and lanes (consumer); producer bindings to the inboxes of the services that consume its events, and for auth-security and the wallet to their private lanes; never to a dead-letter queue (docs/CONTRACTS.md "Queues", D-057, D-058) |
+| CONFIG_KV | binding | Settings and feature-flag cache (read-only except admin-service); settings under `settings:v1` (D-057) |
 
 ## Per service
 | Service | Name | Kind | Notes |
@@ -97,7 +97,7 @@ Two GitHub environments for staging (D-054): `dev` deploys Workers to staging (i
 | CLOUDFLARE_ACCOUNT_ID | Not secret, kept with the others |
 | SUPABASE_ACCESS_TOKEN | `-infra` only: Terraform, migrations, role passwords |
 | SUPABASE_DB_OWNER_PASSWORD | `-infra` only: migration owner role |
-| TF_STATE_ACCESS_KEY_ID / _SECRET | `-infra` only: Terraform state backend (R2 bucket `heydovo-tfstate`), encrypted at rest; may instead be derived in CI from the Terraform token (D-054, proposed) |
+| TF_STATE_ACCESS_KEY_ID / _SECRET | `-infra` only: Terraform state backend (R2 bucket `heydovo-tfstate`), encrypted at rest; an R2 key scoped to that bucket (D-057) |
 | SENTRY_AUTH_TOKEN | Release uploads |
 | SNYK_TOKEN | If Snyk is used |
 

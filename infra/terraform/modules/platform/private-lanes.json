@@ -1,0 +1,24 @@
+{
+  "auth-security": {
+    "sender": "auth-security-service",
+    "receivers": [
+      "admin-service",
+      "agent-orchestrator",
+      "notification-service",
+      "order-booking-service",
+      "user-service"
+    ]
+  },
+  "wallet": {
+    "sender": "wallet-payments-service",
+    "receivers": [
+      "admin-service",
+      "agent-orchestrator",
+      "analytics-service",
+      "notification-service",
+      "order-booking-service",
+      "reviews-disputes-service",
+      "user-service"
+    ]
+  }
+}

@@ -12,7 +12,7 @@ Wording the drafts must now cover:
 - Wallet: the $50, 24-hour limit after a PIN change; the block after a SIM change; freezing an account ("this wasn't me") and how it is lifted; what happens on a chargeback.
 - Tracking links show status only. Pickup codes are sent only in the chat.
 - Text commands for vendors: which need a code, and that actions by text and in the dashboard are the same.
-- Privacy: conversations kept 12 months; what is erased and what is kept on closing an account, and why; data in backups; processors and countries (OpenAI, Telnyx, Stripe, Uber, Cloudflare); the AI disclosure; website analytics.
+- Privacy: conversations kept 12 months; what is erased and what is kept on closing an account, and why; data in backups; processors and countries (OpenAI, Telnyx, Stripe, Uber, Cloudflare, including files kept in Cloudflare R2, placed in eastern North America by a best-effort location hint, D-058); the AI disclosure; website analytics.
 - Meta Muse: how linking works, that links are texted to the phone, how to unlink.
 - Couriers: Uber Direct only, and what is shared with it.
 

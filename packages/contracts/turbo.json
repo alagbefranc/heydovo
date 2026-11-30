@@ -1,0 +1,15 @@
+{
+  "$schema": "https://turbo.build/schema.json",
+  "extends": ["//"],
+  "tasks": {
+    "test": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/infra/terraform/modules/platform/settings-defaults.json",
+        "$TURBO_ROOT$/infra/terraform/modules/platform/private-lanes.json",
+        "$TURBO_ROOT$/infra/terraform/modules/platform/services.json",
+        "$TURBO_ROOT$/infra/terraform/modules/platform/storage.tf"
+      ]
+    }
+  }
+}

@@ -23,26 +23,10 @@ install_tools() {
 state_credentials() {
   key_id="${STATE_KEY_ID:-}"
   secret="${STATE_SECRET:-}"
-  if [ -n "$key_id" ] && [ -n "$secret" ]; then
-    : # The bucket-scoped R2 key.
-  elif [ -n "$key_id" ] || [ -n "$secret" ]; then
-    echo "::error::Set both TF_STATE_ACCESS_KEY_ID and TF_STATE_SECRET_ACCESS_KEY, or neither."
-    exit 1
-  elif [ "${STATE_FROM_TOKEN:-}" = "true" ]; then
-    # Only when the owner opts in (D-054, proposed): the Terraform token's id and the SHA-256 of
-    # its value work as R2 S3 keys. They carry the token's R2 access, which covers every bucket.
-    verify() {
-      curl -sSf -o "$RUNNER_TEMP/verify.json" \
-        -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$1" || return 1
-      python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["result"]["id"])' \
-        "$RUNNER_TEMP/verify.json"
-      rm -f "$RUNNER_TEMP/verify.json"
-    }
-    key_id="$(verify https://api.cloudflare.com/client/v4/user/tokens/verify 2>/dev/null \
-      || verify "https://api.cloudflare.com/client/v4/accounts/${TF_VAR_cloudflare_account_id}/tokens/verify")"
-    secret="$(printf '%s' "$CLOUDFLARE_API_TOKEN" | sha256sum | cut -d' ' -f1)"
-  else
-    echo "::error::Add TF_STATE_ACCESS_KEY_ID and TF_STATE_SECRET_ACCESS_KEY (an R2 key for the heydovo-tfstate bucket) to the staging-infra environment, or set its TF_STATE_FROM_TOKEN variable to true (D-054)."
+  # The R2 key scoped to the heydovo-tfstate bucket (D-057: the owner chose it over keys derived
+  # from the Terraform token, which would reach every bucket).
+  if [ -z "$key_id" ] || [ -z "$secret" ]; then
+    echo "::error::Add TF_STATE_ACCESS_KEY_ID and TF_STATE_SECRET_ACCESS_KEY (an R2 key for the heydovo-tfstate bucket) to the staging-infra environment."
     exit 1
   fi
   echo "::add-mask::$key_id"

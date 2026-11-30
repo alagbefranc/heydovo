@@ -1,0 +1,17 @@
+[
+  "admin-service",
+  "agent-orchestrator",
+  "analytics-service",
+  "api-gateway",
+  "auth-security-service",
+  "catalogue-quotes-service",
+  "delivery-service",
+  "mcp-connector-service",
+  "messaging-gateway",
+  "notification-service",
+  "order-booking-service",
+  "reviews-disputes-service",
+  "user-service",
+  "vendor-service",
+  "wallet-payments-service"
+]

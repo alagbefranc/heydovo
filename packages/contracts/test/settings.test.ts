@@ -1,6 +1,15 @@
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
 import { describe, expect, it } from "vitest";
 
-import { Settings, SETTINGS_DEFAULTS, SETTINGS_UNCONFIRMED } from "../src";
+import { Settings, SETTINGS_DEFAULTS, SETTINGS_KV_KEY, SETTINGS_UNCONFIRMED } from "../src";
+
+/** The file Terraform seeds CONFIG_KV from (D-057). */
+const SEED_FILE = fileURLToPath(
+  new URL("../../../infra/terraform/modules/platform/settings-defaults.json", import.meta.url),
+);
 
 describe("settings", () => {
   it("have the defaults the docs give", () => {
@@ -96,5 +105,20 @@ describe("settings", () => {
         .reduce<unknown>((at, key) => (at as Record<string, unknown>)[key], SETTINGS_DEFAULTS);
       expect(typeof value, path).toBe("number");
     }
+  });
+
+  it("live under one versioned KV key (D-057), the one Terraform seeds", () => {
+    expect(SETTINGS_KV_KEY).toBe("settings:v1");
+    const storage = readFileSync(join(dirname(SEED_FILE), "storage.tf"), "utf8");
+    expect(storage).toMatch(new RegExp(`key_name\\s*=\\s*"${SETTINGS_KV_KEY}"`));
+  });
+
+  it("are seeded by infra exactly as defined here", () => {
+    // Regenerate with: node --input-type=module -e "import {SETTINGS_DEFAULTS} from
+    // './packages/contracts/src/settings/index.ts'; process.stdout.write(JSON.stringify(SETTINGS_DEFAULTS, null, 2) + '\\n')"
+    // > infra/terraform/modules/platform/settings-defaults.json
+    const seeded: unknown = JSON.parse(readFileSync(SEED_FILE, "utf8"));
+    expect(seeded).toEqual(SETTINGS_DEFAULTS);
+    expect(Settings.parse(seeded)).toEqual(SETTINGS_DEFAULTS);
   });
 });

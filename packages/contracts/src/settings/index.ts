@@ -137,6 +137,15 @@ export type Settings = z.infer<typeof Settings>;
 export const SETTINGS_DEFAULTS: Settings = Settings.parse({});
 
 /**
+ * The KV key (in each environment's CONFIG_KV namespace) holding the whole settings value as JSON
+ * in the shape of `Settings`, checked against it on read (D-057). infra writes `SETTINGS_DEFAULTS`
+ * once (infra/terraform/modules/platform/settings-defaults.json, kept equal to it by a test);
+ * admin-service later replaces the whole value. An incompatible change gets a new key
+ * (`settings:v2`), never a different shape under this one.
+ */
+export const SETTINGS_KV_KEY = "settings:v1";
+
+/**
  * Defaults the docs still mark [CONFIRM]. They are safe starting values, not decisions:
  * each one needs an answer before launch (docs/OPEN_ITEMS.md).
  */
