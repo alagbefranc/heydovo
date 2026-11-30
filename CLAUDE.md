@@ -43,6 +43,8 @@ The conversation is the product. Keep every customer and vendor flow as low-fric
 - touch money, PIN or auth logic beyond the task;
 - do anything that conflicts with the docs.
 
+Standing permission (D-052): you may edit a protected doc (SECURITY, AUTH, RLS_POLICIES, ENV, THREAT_MODEL, ALGORITHMS) without asking when the change only brings it in line with a decision already logged in `docs/DECISIONS.md`. Cite the decision id in the commit and in DECISIONS.md. New rules or behaviour changes still need the owner's approval.
+
 ## Stack (summary; full detail in `docs/ARCHITECTURE.md`)
 - TypeScript (strict). pnpm workspaces + Turborepo monorepo.
 - Cloudflare Workers (one Worker per service), service bindings (RPC), Queues (events), Durable Objects (one conversation per user), Workflows (long processes), KV, R2, Images, AI Gateway, Secrets Store, WAF, Turnstile, Zero Trust Access, Email Service + Email Routing, DNS (heydovo.com).

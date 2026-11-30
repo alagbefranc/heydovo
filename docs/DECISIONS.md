@@ -2,7 +2,7 @@
 
 Every decision the owner made in a question-and-answer round, dated, so later sessions follow it. Read this before coding (root CLAUDE.md, golden rule 2).
 
-- A decision here wins over an older doc until that doc is updated. "Docs still to align" names those docs; they are updated only with the owner's OK when they are on the protected list (SECURITY, AUTH, RLS_POLICIES, ENV, THREAT_MODEL, ALGORITHMS).
+- A decision here wins over an older doc until that doc is updated. "Docs still to align" names those docs; they are updated only with the owner's OK when they are on the protected list (SECURITY, AUTH, RLS_POLICIES, ENV, THREAT_MODEL, ALGORITHMS), except an edit that only brings one in line with a decision already logged here (standing permission, D-052).
 - Add a new entry for every new decision, with the next number. Never rewrite an old one: mark it "Superseded by D-NNN" instead.
 - Status: **Applied** (in the files listed), **Partly applied** (what is left is named), or **Open** (waiting for the owner).
 
@@ -373,7 +373,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
   3. **Meta Muse:** the same path for mcp-connector-service. It reuses the shared masking and re-check module from packages/sdk (no second implementation), with the same hide-and-warn rules, the same encrypted re-check queue and the same daily check limit per customer. The warning goes back in the MCP tool response and also says the message may be kept by Meta, so the customer should change their PIN with the link Dovo sends. Built at the MCP step (22).
 - **Readings applied:** the link is sent to the customer's own phone, since links never go to Muse (ALGORITHMS §24); the "change your PIN" part applies to a hidden number that may be the PIN, not to a card (a card stays hide and warn, D-051).
 - **Open [CONFIRM]:** which Muse outcomes send the change-PIN link. Proposed: a confirmed PIN (the reset link, as in chat), a failed check and a check that could not be made ("unavailable", the daily limit reached included), since Meta may keep the message either way; not a number the check found is not the PIN.
-- **How it was applied:** docs/THREAT_MODEL.md (the row, D-050, D-051); docs/ALGORITHMS.md §23 Meta Muse bullet (aligned with this decision, under 2); D-051's to-build list (the sealing helper in packages/sdk; the public key for mcp-connector-service too; the 3-pending count shared by both producers; the THREAT_MODEL re-check queue entry naming both producers); packages/sdk/CLAUDE.md.
+- **How it was applied:** docs/THREAT_MODEL.md (the row, D-050, D-051); docs/ALGORITHMS.md §23 Meta Muse bullet (aligned with this decision, under 2); D-051's to-build list (the sealing helper in packages/sdk; the public key for mcp-connector-service too; the 3-pending count shared by both producers; the THREAT_MODEL re-check queue entry naming both producers); packages/sdk/CLAUDE.md; CLAUDE.md ("Ask before you": the standing permission, with the owner's OK).
 - **To build at step 22:** the MCP tool response's warning wording (EN and FR), using the sdk helper; the change-PIN link sent to the customer's phone.
 - **Status:** Applied (3 is built at step 22).
 
