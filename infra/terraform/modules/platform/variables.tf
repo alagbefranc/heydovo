@@ -35,7 +35,7 @@ variable "ai_monthly_limit_usd" {
 }
 
 variable "owner_inbox" {
-  description = "The owner's verified Email Routing destination (D-060), from the OWNER_INBOX secret. Empty: no forwarding rules."
+  description = "The owner's verified Email Routing destination (D-060, D-062), from the OWNER_INBOX secret. Empty: no forwarding rules."
   type        = string
   default     = ""
   sensitive   = true

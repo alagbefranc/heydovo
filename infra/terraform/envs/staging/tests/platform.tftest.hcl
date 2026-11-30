@@ -123,6 +123,6 @@ run "staging_is_the_one_environment_managing_the_zone" {
 
   assert {
     condition     = module.platform.manages_zone
-    error_message = "Until production exists, staging sets HSTS, TLS, the ops@ rule and DMARC (D-060)."
+    error_message = "Until production exists, staging sets HSTS, TLS, the email forwarding rules and DMARC (D-060)."
   }
 }

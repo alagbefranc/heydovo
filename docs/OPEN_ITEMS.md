@@ -99,7 +99,7 @@ Found on Supabase's Postgres 17.12 image (the version staging runs); to confirm 
 - infra/CLAUDE.md and BUILD_PLAN step 3 ask for "R2 versioning" for vendor documents and dispute evidence; R2 has no object versioning. Its bucket locks stop deletes and overwrites, but would also stop the deletions that account erasure and retention need (docs/ALGORITHMS.md §22). Options: (a) a nightly copy of `docs` and `evidence` into a backup bucket with a lifecycle that expires copies after the retention period, with erasure deleting from both; (b) bucket locks only on evidence of open disputes (a prefix), released when the dispute closes; (c) no R2 backup, relying on the services to re-request a lost document. Proposed: (a). To decide before the backups part of step 3. (Done: option (a), D-059; the backup copies of dispute evidence expire at 24 months, D-060, which the lawyer still checks (see "Retention" above, docs/ALGORITHMS.md §22).)
 
 ## Email for heydovo.com (step 3, D-060)
-- Where `support@`, `privacy@` and `vendors@` go. Only `ops@` forwards today (to the owner's inbox, D-060); mail to the others is refused until decided. Privacy requests carry personal data, so their inbox matters. (Recommended: the owner's business inbox for all three until there is a team.)
+- Where `support@`, `privacy@` and `vendors@` go. (Done: the owner's inbox, like `ops@`, D-062.)
 - The DMARC policy. It is `p=none` (monitoring only) today. A stricter policy (`quarantine`, then `reject`) stops others sending as heydovo.com, but it also refuses mail the owner sends "as" a heydovo.com address from another mailbox. (Recommended: `reject` once notification-service's Email Service sending is set up, step 17, and every sender is aligned.)
 
 ## Monitoring (step 3, D-061)

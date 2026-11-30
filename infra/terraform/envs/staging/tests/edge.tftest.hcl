@@ -103,7 +103,7 @@ run "without_the_owner_s_inbox_nothing_is_forwarded" {
   }
 }
 
-run "only_ops_forwards_to_the_owner" {
+run "the_four_addresses_forward_to_the_owner" {
   command = plan
   module {
     source = "../../modules/platform"
@@ -113,8 +113,8 @@ run "only_ops_forwards_to_the_owner" {
   }
 
   assert {
-    condition     = toset(keys(cloudflare_email_routing_rule.to_owner)) == toset(["ops"])
-    error_message = "Only ops@ (D-060); where support@, privacy@ and vendors@ go is the owner's open question."
+    condition     = toset(keys(cloudflare_email_routing_rule.to_owner)) == toset(["ops", "support", "privacy", "vendors"])
+    error_message = "ops@, support@, privacy@ and vendors@ go to the owner's inbox (D-060, D-062)."
   }
   assert {
     condition = alltrue([

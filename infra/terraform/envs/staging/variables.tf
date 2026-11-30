@@ -4,7 +4,7 @@ variable "cloudflare_account_id" {
 }
 
 variable "owner_inbox" {
-  description = "Set by CI from the OWNER_INBOX secret (TF_VAR_owner_inbox): the owner's verified inbox (D-060)."
+  description = "Set by CI from the OWNER_INBOX secret (TF_VAR_owner_inbox): the owner's verified inbox (D-060, D-062)."
   type        = string
   default     = ""
   sensitive   = true
