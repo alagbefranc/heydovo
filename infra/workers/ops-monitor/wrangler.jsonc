@@ -1,0 +1,37 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // ops-monitor (D-061): uptime of every /health, the daily database check and the weekly
+  // all-clear (infra/CLAUDE.md, "Monitoring"). The top level is local development only (made-up
+  // ids). The staging block is added once its KV namespace exists (Terraform: heydovo-staging-ops)
+  // and its Hyperdrive config does (the role-password job: heydovo-staging-monitor), with both ids
+  // listed in infra/bindings/allow-list.json.
+  "name": "heydovo-ops-monitor",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  // pg needs Node's APIs (net, tls via cloudflare:sockets).
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+  "send_metrics": false,
+  "workers_dev": false,
+  "preview_urls": false,
+  // Keep equal to CRON in src/index.ts (a test checks): every 5 minutes, 03:17 daily, Mondays 13:23 (UTC).
+  "triggers": { "crons": ["*/5 * * * *", "17 3 * * *", "23 13 * * 1"] },
+  "vars": {
+    "SERVICE_NAME": "ops-monitor",
+    "ENVIRONMENT": "local",
+    "LOG_LEVEL": "debug",
+    "HEALTH_URLS": "[]",
+    "ALERT_FROM": "monitor@heydovo.com",
+  },
+  "kv_namespaces": [{ "binding": "OPS_KV", "id": "local-ops" }],
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "local-monitor",
+      // A local database only; "local" is a made-up password, never a real one.
+      "localConnectionString": "postgres://svc_monitor_app:local@127.0.0.1:54322/postgres",
+    },
+  ],
+  // Email Routing: sends only to verified destination addresses; ALERT_TO is a Worker secret.
+  "send_email": [{ "name": "EMAIL" }],
+}

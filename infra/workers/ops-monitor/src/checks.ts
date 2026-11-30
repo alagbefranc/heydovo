@@ -1,0 +1,251 @@
+/**
+ * The jobs of the ops-monitor Worker (D-061), written against small interfaces so tests can drive
+ * them without a network, a database or an inbox:
+ * - uptime: each public `/health` in HEALTH_URLS (internal services have no public route; a health
+ *   check for them comes with service bindings later), an email when a check goes down and when it
+ *   comes back;
+ * - the daily checks: the database (D-059: the extension list and the `public` schema) and the
+ *   backups (r2-backup's last complete pass per bucket, and its failures);
+ * - the weekly all-clear, so silence means the monitor itself stopped.
+ * Emails name hostnames, states, extension names and `public` object names: never a secret or
+ * personal data. The state is written only after its email went out, so a failed send is retried.
+ */
+
+/** The extensions the staging database may have: Supabase's defaults and ours (0001).
+ * infra/db/tests/01_roles_and_schemas.sql checks the same list plus pgTAP, which its own run
+ * installs and removes; a test here keeps the two equal. A pgTAP left behind is reported. */
+export const ALLOWED_EXTENSIONS = [
+  "pg_graphql",
+  "pg_stat_statements",
+  "pg_trgm",
+  "pgcrypto",
+  "plpgsql",
+  "postgis",
+  "supabase_vault",
+  "uuid-ossp",
+  "vector",
+] as const;
+
+/** The ones migration 0001 adds; one missing breaks the services that use it. */
+export const REQUIRED_EXTENSIONS = ["pg_trgm", "postgis", "vector"] as const;
+
+export interface Store {
+  get(key: string): Promise<string | null>;
+  put(key: string, value: string): Promise<void>;
+}
+
+export interface Mailer {
+  send(subject: string, lines: readonly string[]): Promise<void>;
+}
+
+export type Fetch = (url: string, init: RequestInit) => Promise<Response>;
+
+export interface CheckState {
+  state: "up" | "down";
+  since: string;
+}
+
+const HEALTH_TIMEOUT_MS = 10_000;
+
+/** One `/health` check: up only on a 200 whose JSON body says `"status": "ok"`. */
+export async function isHealthy(fetcher: Fetch, url: string): Promise<boolean> {
+  try {
+    const response = await fetcher(url, {
+      method: "GET",
+      redirect: "manual",
+      signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS),
+    });
+    if (response.status !== 200) return false;
+    const body: unknown = await response.json();
+    return (
+      typeof body === "object" && body !== null && (body as { status?: unknown }).status === "ok"
+    );
+  } catch {
+    return false;
+  }
+}
+
+const stateKey = (url: string): string => `uptime:${url}`;
+
+function readState(raw: string | null): CheckState | null {
+  if (raw === null) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<CheckState>;
+    if ((parsed.state === "up" || parsed.state === "down") && typeof parsed.since === "string") {
+      return { state: parsed.state, since: parsed.since };
+    }
+  } catch {
+    // An unreadable state is treated as unknown; the next check writes a good one.
+  }
+  return null;
+}
+
+/** Checks every URL at once and emails once per change: down (or first seen down) and back up. */
+export async function runUptime(
+  urls: readonly string[],
+  deps: { fetcher: Fetch; store: Store; mailer: Mailer; now: Date },
+): Promise<{ down: string[]; unsent: number }> {
+  const results = await Promise.all(
+    urls.map(async (url) => ({ url, healthy: await isHealthy(deps.fetcher, url) })),
+  );
+  const down: string[] = [];
+  let unsent = 0;
+  for (const { url, healthy } of results) {
+    const before = readState(await deps.store.get(stateKey(url)));
+    const state = healthy ? "up" : "down";
+    if (!healthy) down.push(url);
+    if (before?.state === state) continue;
+    try {
+      if (state === "down") {
+        await deps.mailer.send(`DOWN: ${new URL(url).hostname}`, [
+          `${url} did not answer "ok" at ${deps.now.toISOString()}.`,
+          "You will get one more email when it is back.",
+        ]);
+      } else if (before?.state === "down") {
+        await deps.mailer.send(`Back up: ${new URL(url).hostname}`, [
+          `${url} answers "ok" again at ${deps.now.toISOString()} (down since ${before.since}).`,
+        ]);
+      }
+      // Saved only once the email went out: a failed send is tried again next run.
+      await deps.store.put(stateKey(url), JSON.stringify({ state, since: deps.now.toISOString() }));
+    } catch {
+      unsent += 1;
+    }
+  }
+  await deps.store.put("uptime:lastRun", deps.now.toISOString());
+  return { down, unsent };
+}
+
+/** r2-backup's pass state per bucket (its `backup:<kind>` keys in the same store). */
+export const BACKUP_KINDS = ["docs", "evidence"] as const;
+const DAY_MS = 86_400_000;
+
+/** Problems with the backups: a pass not completed within two days, or one that had failures. */
+export async function backupProblems(store: Store, now: Date): Promise<string[]> {
+  const problems: string[] = [];
+  for (const kind of BACKUP_KINDS) {
+    const raw = await store.get(`backup:${kind}`);
+    let last: { lastCompleteAt?: unknown; lastFailures?: unknown } = {};
+    try {
+      last = raw === null ? {} : (JSON.parse(raw) as typeof last);
+    } catch {
+      // unreadable: reported below as never completed
+    }
+    const at = typeof last.lastCompleteAt === "string" ? Date.parse(last.lastCompleteAt) : NaN;
+    if (!(now.getTime() - at <= 2 * DAY_MS)) {
+      problems.push(`backup of ${kind}: no complete pass in the last two days`);
+    }
+    if (typeof last.lastFailures === "number" && last.lastFailures > 0) {
+      problems.push(
+        `backup of ${kind}: ${last.lastFailures} object(s) failed to copy in the last pass`,
+      );
+    }
+  }
+  return problems;
+}
+
+/** The daily backup check: one email while anything is wrong. */
+export async function runBackupCheck(deps: {
+  store: Store;
+  mailer: Mailer;
+  now: Date;
+}): Promise<string[]> {
+  const problems = await backupProblems(deps.store, deps.now);
+  if (problems.length > 0) {
+    await deps.mailer.send("Backups need a look", [
+      `The daily check at ${deps.now.toISOString()} found:`,
+      ...problems.map((problem) => `- ${problem}`),
+      "See the r2-backup Worker's logs (Workers & Pages > heydovo-r2-backup-staging > Logs).",
+    ]);
+  }
+  return problems;
+}
+
+/** What the database check reads, through the monitor's own login (svc_monitor_app). */
+export interface Catalog {
+  extensions(): Promise<string[]>;
+  publicObjects(): Promise<string[]>;
+}
+
+export interface DbResult {
+  ok: boolean;
+  problems: string[];
+  checkedAt: string;
+}
+
+/** Compares the live catalog with what it should be; a failure to read is its own alert. */
+export async function runDbCheck(
+  catalog: Catalog,
+  deps: { store: Store; mailer: Mailer; now: Date },
+): Promise<DbResult> {
+  const problems: string[] = [];
+  try {
+    const installed = await catalog.extensions();
+    const allowed = new Set<string>(ALLOWED_EXTENSIONS);
+    for (const name of installed) {
+      if (!allowed.has(name)) problems.push(`extension not on the list: ${name}`);
+    }
+    for (const name of REQUIRED_EXTENSIONS) {
+      if (!installed.includes(name)) problems.push(`required extension missing: ${name}`);
+    }
+    const objects = await catalog.publicObjects();
+    if (objects.length > 0) {
+      problems.push(`objects in the public schema: ${objects.slice(0, 20).join(", ")}`);
+    }
+  } catch {
+    problems.push("the check could not read the database (connection or query failed)");
+  }
+  const result = { ok: problems.length === 0, problems, checkedAt: deps.now.toISOString() };
+  if (!result.ok) {
+    await deps.mailer.send("Database check: something changed", [
+      `The daily check of the staging database at ${result.checkedAt} found:`,
+      ...problems.map((problem) => `- ${problem}`),
+      'Run Actions > "Database (staging)" for the full tests, and see infra/runbooks/rotation.md',
+      "(After a suspected leak) if a role or extension changed without a migration.",
+    ]);
+  }
+  // Saved after the email went out, as for uptime.
+  await deps.store.put("db:last", JSON.stringify(result));
+  return result;
+}
+
+/** The weekly all-clear: what is down, and when the database was last checked. */
+export async function sendWeekly(
+  urls: readonly string[],
+  deps: { store: Store; mailer: Mailer; now: Date },
+): Promise<void> {
+  const lines = [`Weekly report, ${deps.now.toISOString()}. The monitor is running.`];
+  let uptimeClean = true;
+  for (const url of urls) {
+    const state = readState(await deps.store.get(stateKey(url)));
+    if (state?.state !== "up") uptimeClean = false;
+    lines.push(`- ${url}: ${state ? `${state.state} since ${state.since}` : "not checked yet"}`);
+  }
+  const lastRun = await deps.store.get("uptime:lastRun");
+  const runAge = lastRun === null ? NaN : deps.now.getTime() - Date.parse(lastRun);
+  if (urls.length > 0 && !(runAge <= 3_600_000)) {
+    uptimeClean = false;
+    lines.push(`- uptime checks: last run ${lastRun ?? "never"} (they should run every 5 minutes)`);
+  }
+  const backups = await backupProblems(deps.store, deps.now);
+  lines.push(...(backups.length > 0 ? backups.map((p) => `- ${p}`) : ["- backups: complete"]));
+  const raw = await deps.store.get("db:last");
+  // Clean only if the last check passed and ran within two days; anything else needs a look.
+  let db = "never run";
+  let dbClean = false;
+  if (raw !== null) {
+    try {
+      const last = JSON.parse(raw) as Partial<DbResult>;
+      db = `${last.ok === true ? "clean" : "PROBLEMS"} at ${String(last.checkedAt)}`;
+      const age = deps.now.getTime() - Date.parse(String(last.checkedAt));
+      const recent = age >= 0 && age <= 2 * 86_400_000;
+      if (!recent) db += " (older than two days: the daily check is not running)";
+      dbClean = last.ok === true && recent;
+    } catch {
+      db = "unreadable";
+    }
+  }
+  lines.push(`- database check: ${db}`);
+  const clean = uptimeClean && dbClean && backups.length === 0;
+  await deps.mailer.send(clean ? "Weekly: all clear" : "Weekly: needs a look", lines);
+}

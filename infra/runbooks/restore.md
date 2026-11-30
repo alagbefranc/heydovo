@@ -7,7 +7,7 @@ docs/BUILD_PLAN.md step 3 asks for one rehearsed restore in staging before launc
 | Data | Backup | Notes |
 |---|---|---|
 | Supabase Postgres | Supabase's daily backups; point-in-time recovery when the add-on is enabled (D-059) | Enabling point-in-time recovery is a plan change on the Supabase project (the owner) |
-| R2 `docs`, `evidence` | Nightly copy to a backup bucket, copies expire at the retention period; erasure deletes from both (D-059, option a) | The copy job is built with the monitoring part of step 3 |
+| R2 `docs`, `evidence` | Copy (in batches every 10 minutes, a full pass at most daily) into `…-docs-backup` (12 months) and `…-evidence-backup` (24 months) by `infra/workers/r2-backup`; erasure and retention deletes remove copies through its entrypoints (D-059 option a, D-061) | Live once the Worker is deployed (infra/CLAUDE.md, "Monitoring and backups") |
 | R2 `media`, `product-images` | None: chat media is kept 12 months and can be re-sent; product photos are re-uploaded by the vendor | |
 | Terraform state (`heydovo-tfstate`) | None; a lost state is rebuilt with `terraform import` | Never re-create `cloudflare_workers_kv.settings_v1` without importing it first (infra/CLAUDE.md) |
 
@@ -24,4 +24,4 @@ For a real restore over a broken staging (or production) database, the runtime r
 
 ## Restoring R2 files
 
-From the backup bucket, copy the objects back under the same keys (Cloudflare dashboard, or an S3 client with an R2 key scoped to the two buckets). Never restore an object that erasure has deleted since: check the erasure log first.
+Copies live in `heydovo-<env>-docs-backup` and `heydovo-<env>-evidence-backup` as `copies/<SHA-256 of the original key, hex>/<etag>`, one per version, newest by upload date; each also carries the original key in its `backup-of` metadata. To find a key's copies, compute its hash (for example `printf '%s' '<key>' | sha256sum`) and list that prefix. Copy the version you want back to the original bucket under the original key (Cloudflare dashboard, or an S3 client with an R2 key scoped to those buckets). Never restore a key that has an `erased/<hash>` tombstone, or that the erasure log lists: it was erased on purpose.

@@ -81,6 +81,15 @@ Kinds: **secret** (encrypted Worker secret / Secrets Store), **var** (plain Wran
 | | Bindings to each service's `AdminApi` entrypoint | binding | |
 | analytics-service | PSEUDONYM_KEY | secret | HMAC for pseudonymised ids |
 | | ANALYTICS | binding | Analytics Engine |
+| ops-monitor (infra/workers, D-061) | HEALTH_URLS | var | JSON list of the `https://<host>.heydovo.com/health` URLs to check |
+| | ALERT_FROM | var | `monitor@heydovo.com` |
+| | ALERT_TO | secret | The owner's verified Email Routing destination; never written in the repository (D-061) |
+| | OPS_KV | binding | Its own state (KV `heydovo-<env>-ops`) |
+| | HYPERDRIVE | binding | `heydovo-<env>-monitor`, the read-only login `svc_monitor_app` (D-061) |
+| | EMAIL | binding | Email Routing `send_email`, no address in the config |
+| r2-backup (infra/workers, D-061) | DOCS, EVIDENCE | binding | R2 originals, read only by its code |
+| | DOCS_BACKUP, EVIDENCE_BACKUP | binding | R2 backup buckets, bound by no other Worker |
+| | OPS_KV | binding | Where each pass's result goes, for ops-monitor (D-061) |
 
 ## Web apps (Next.js on Workers)
 | App | Browser (`NEXT_PUBLIC_*`) | Server-only |

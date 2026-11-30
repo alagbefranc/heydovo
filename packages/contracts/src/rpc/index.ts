@@ -23,6 +23,8 @@ export * from "./reviews-disputes-service";
 export * from "./user-service";
 export * from "./vendor-service";
 export * from "./wallet-payments-service";
+// The r2-backup platform Worker (D-061): not a service, so outside RPC below.
+export * from "./r2-backup";
 
 /** Every RPC method, by service. */
 export const RPC = {

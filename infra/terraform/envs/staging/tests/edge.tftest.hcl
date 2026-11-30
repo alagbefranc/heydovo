@@ -243,6 +243,13 @@ run "backups_keep_copies_for_the_retention_period_only" {
     error_message = "Document copies expire after 12 months, evidence copies after 24 (D-059, D-060)."
   }
   assert {
+    condition = alltrue([
+      for kind, lifecycle in cloudflare_r2_bucket_lifecycle.backup :
+      [for r in lifecycle.rules : r.conditions.prefix if r.id == "expire-erasure-tombstones"] == ["erased/"]
+    ])
+    error_message = "Erasure tombstones expire on their own, after a week."
+  }
+  assert {
     condition     = alltrue([for d in cloudflare_r2_managed_domain.backup : d.enabled == false])
     error_message = "No public r2.dev address on a backup bucket."
   }

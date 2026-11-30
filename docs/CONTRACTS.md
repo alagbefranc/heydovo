@@ -90,6 +90,12 @@ Change the schema first, version it, and keep old versions working until every c
 - **reviews-disputes-service**: `createReview`, `replyToReview`, `hideReview`, `openDispute`, `addDisputeMessage`, `resolveDispute`.
 - **admin-service**: settings, flags, launch regions, audit log, refund approvals, takeover messages (see its CLAUDE.md).
 
+### Platform Worker: r2-backup (D-061)
+Not a service (no schema, no events), so outside the RPC registry: `packages/contracts/src/rpc/r2-backup.ts`.
+- `DocsCopiesApi.eraseCopies({keys, idempotencyKey}) → {copiesDeleted}`: vendor-service only, vendor document copies.
+- `EvidenceCopiesApi.eraseCopies({keys, idempotencyKey}) → {copiesDeleted}`: reviews-disputes-service only, dispute evidence copies.
+- 1 to 100 exact keys of originals per call. The service deletes the original first, then erases its copies, for account erasure and for the retention deletes (docs/ALGORITHMS.md §22). Safe to repeat.
+
 ## Agent tools (OpenAI function tools → service calls)
 Every tool has a strict JSON schema in `packages/contracts/src/agent-tools`. The orchestrator enforces the guard column in code, never the model.
 

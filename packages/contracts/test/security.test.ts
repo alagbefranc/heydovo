@@ -11,6 +11,7 @@ import {
   RPC,
   ServiceName,
   WALLET_ENTRYPOINTS,
+  BACKUP_ENTRYPOINTS,
   WALLET_MONEY_METHODS,
   WEB_ENTRYPOINT,
 } from "../src";
@@ -507,6 +508,25 @@ describe("the allowed-caller tables of wallet-payments and auth-security", () =>
         expect(def.producers, def.type).toEqual(["wallet-payments-service"]);
       }
     }
+  });
+
+  it("r2-backup's erase entrypoints are what the binding allow-list enforces (D-061)", () => {
+    const allowFile = fileURLToPath(
+      new URL("../../../infra/bindings/allow-list.json", import.meta.url),
+    );
+    const allow = JSON.parse(readFileSync(allowFile, "utf8")) as {
+      guarded: Record<string, Record<string, string[]>>;
+    };
+    const contract = Object.fromEntries(
+      Object.entries(BACKUP_ENTRYPOINTS).map(([name, entrypoint]) => [
+        name,
+        [...entrypoint.boundBy].sort(),
+      ]),
+    );
+    expect(allow.guarded["r2-backup"]).toEqual(contract);
+    // Each entrypoint is bound by the one service that owns those originals, and no other.
+    expect(BACKUP_ENTRYPOINTS.DocsCopiesApi.boundBy).toEqual(["vendor-service"]);
+    expect(BACKUP_ENTRYPOINTS.EvidenceCopiesApi.boundBy).toEqual(["reviews-disputes-service"]);
   });
 
   it("are what the binding allow-list enforces (infra/bindings/allow-list.json)", () => {

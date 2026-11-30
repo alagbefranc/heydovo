@@ -596,6 +596,62 @@ test("no public address: workers_dev and preview_urls off, routes only as listed
   );
 });
 
+test("only listed Workers send email, and never with an address in the config", () => {
+  const top = (owner, folder, extra) => ({
+    [`${folder}/${owner}/wrangler.jsonc`]: JSON.stringify({
+      name: `heydovo-${owner}`,
+      ...PRIVATE,
+      ...extra,
+    }),
+  });
+  withRepo(top("ops-monitor", "infra/workers", { send_email: [{ name: "EMAIL" }] }), ok);
+  withRepo(
+    top("user-service", "services", { send_email: [{ name: "EMAIL" }] }),
+    fails(/user-service may not send email/),
+  );
+  withRepo(
+    top("ops-monitor", "infra/workers", {
+      send_email: [{ name: "EMAIL", destination_address: "someone@example.com" }],
+    }),
+    fails(/only a `name`/),
+  );
+});
+
+test("r2-backup's erase entrypoints: each bound only by the service owning those originals", () => {
+  const backupWorker = {
+    "infra/workers/r2-backup/wrangler.jsonc": JSON.stringify({
+      name: "heydovo-r2-backup",
+      ...PRIVATE,
+    }),
+  };
+  const binding = (entrypoint) => ({
+    services: [
+      {
+        binding: "BACKUP",
+        service: "heydovo-r2-backup-staging",
+        ...(entrypoint ? { entrypoint } : {}),
+      },
+    ],
+  });
+  withRepo({ ...backupWorker, ...service("vendor-service", binding("DocsCopiesApi")) }, ok);
+  withRepo(
+    { ...backupWorker, ...service("reviews-disputes-service", binding("EvidenceCopiesApi")) },
+    ok,
+  );
+  withRepo(
+    { ...backupWorker, ...service("vendor-service", binding("EvidenceCopiesApi")) },
+    fails(/vendor-service may not bind r2-backup entrypoint EvidenceCopiesApi/),
+  );
+  withRepo(
+    { ...backupWorker, ...service("user-service", binding("DocsCopiesApi")) },
+    fails(/user-service may not bind r2-backup entrypoint DocsCopiesApi/),
+  );
+  withRepo(
+    { ...backupWorker, ...service("vendor-service", binding()) },
+    fails(/to r2-backup names no entrypoint/),
+  );
+});
+
 test("a service binding carries no props or other keys", () => {
   withRepo(
     service("order-booking-service", {

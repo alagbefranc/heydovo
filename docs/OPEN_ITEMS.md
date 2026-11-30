@@ -102,6 +102,9 @@ Found on Supabase's Postgres 17.12 image (the version staging runs); to confirm 
 - Where `support@`, `privacy@` and `vendors@` go. Only `ops@` forwards today (to the owner's inbox, D-060); mail to the others is refused until decided. Privacy requests carry personal data, so their inbox matters. (Recommended: the owner's business inbox for all three until there is a team.)
 - The DMARC policy. It is `p=none` (monitoring only) today. A stricter policy (`quarantine`, then `reject`) stops others sending as heydovo.com, but it also refuses mail the owner sends "as" a heydovo.com address from another mailbox. (Recommended: `reject` once notification-service's Email Service sending is set up, step 17, and every sender is aligned.)
 
+## Monitoring (step 3, D-061)
+- Health of internal services: ops-monitor checks public `/health` routes only. Services without a public route (most of them) need a health entrypoint ops-monitor can reach through service bindings, added to the binding allow-list, as each service is built (the guarded ones too: wallet, auth-security, messaging-gateway).
+
 ## Security design items raised in review
 Decided or designed on 2026-11-27 and written into the docs: the spending hold after a PIN reset; PIN approvals that the wallet redeems itself; reply codes by SMS only for commands that cost money or stop the store; no pickup code on the tracking page; staff approval proof on refunds; an allowed-caller table for auth-security; masking for captions, voice and Meta Muse arguments; Meta Muse linking with OTP and PIN, with links texted to the phone; no secrets in Terraform state; a reply filter that lets real addresses through.
 

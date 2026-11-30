@@ -3,6 +3,8 @@ packages:
   - "services/*"
   - "packages/*"
   - "templates/*"
+  # Platform Workers that belong to no service: monitoring and backups (infra/CLAUDE.md, D-061).
+  - "infra/workers/*"
 
 # Fail the install when a package's peer dependencies do not match.
 strictPeerDependencies: true

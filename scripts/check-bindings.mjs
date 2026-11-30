@@ -42,7 +42,12 @@ import { fileURLToPath } from "node:url";
 
 const ENVIRONMENTS = ["staging", "prod"];
 /** Always guarded, whatever the allow-list says (an entry removed from it cannot unguard one). */
-const REQUIRED_GUARDED = ["wallet-payments-service", "auth-security-service", "messaging-gateway"];
+const REQUIRED_GUARDED = [
+  "wallet-payments-service",
+  "auth-security-service",
+  "messaging-gateway",
+  "r2-backup",
+];
 const APPS = ["secure-pages", "vendor-portal", "admin-portal", "website"];
 const SKIP_DIRS = new Set(["node_modules", ".git"]);
 /** The keys a service binding may have: `props` or a legacy `environment` would change what the callee sees. */
@@ -81,6 +86,7 @@ const KNOWN_KEYS = new Set([
   "images",
   "secrets_store_secrets",
   "version_metadata",
+  "send_email",
 ]);
 /** Never-deployed Workers used only by tests: checked like the rest, but not named heydovo-*. */
 const TEST_WORKERS = { "packages/sdk/test/workers/wrangler.jsonc": "sdk-rpc-probe" };
@@ -361,6 +367,22 @@ export function checkConfig({ owner, test, file, config, allow, services, worker
     }
 
     problems.push(...checkResources({ owner, env, section, file, block, allow, services }));
+
+    // send_email (D-061): only listed Workers, and never with an address in the config (the
+    // repository is public; a recipient is a Worker secret).
+    if (block.send_email !== undefined) {
+      if (!Array.isArray(block.send_email)) problem(section, "`send_email` is not a list");
+      else if (!(allow.send_email ?? []).includes(owner))
+        problem(section, `${owner} may not send email`);
+      for (const entry of Array.isArray(block.send_email) ? block.send_email : []) {
+        if (!isObject(entry) || Object.keys(entry).some((key) => key !== "name")) {
+          problem(
+            section,
+            "a send_email binding may have only a `name` (no addresses in the config)",
+          );
+        }
+      }
+    }
 
     const queues = block.queues ?? {};
     if (!isObject(queues)) {

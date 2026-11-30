@@ -6,6 +6,7 @@ import {
   ALL_EVENTS,
   ALL_METHODS,
   ALL_TEMPLATES,
+  ERASE_COPIES,
   FRENCH_COPY,
   type MethodDef,
   RPC,
@@ -205,6 +206,13 @@ function buildLock(): Record<string, LockEntry> {
     lock[`tool:${tool.name}`] = {
       status: tool.status,
       fingerprint: fingerprint(tool.input, tool.guard),
+    };
+  }
+  // Platform Worker contracts outside the service registry (D-061).
+  for (const def of [ERASE_COPIES]) {
+    lock[`platform:${def.id}@${def.version}`] = {
+      status: def.status,
+      fingerprint: fingerprint(z.object({ input: def.input, output: def.output })),
     };
   }
   for (const template of ALL_TEMPLATES) {

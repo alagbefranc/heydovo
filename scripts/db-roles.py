@@ -41,6 +41,9 @@ SERVICES = [
     ("orders", "orders"), ("wallet", "wallet"), ("delivery", "delivery"), ("notify", "notify"),
     ("reviews", "reviews"), ("admin", "admin"), ("messaging", "messaging"), ("agent", "agent"),
     ("analytics", "analytics"),
+    # 0005: the ops-monitor Worker's read-only login (D-061); it has no schema, so "monitor" here
+    # only names its Hyperdrive config (heydovo-<env>-monitor).
+    ("monitor", "monitor"),
 ]
 SCRAM_ITERATIONS = 4096
 

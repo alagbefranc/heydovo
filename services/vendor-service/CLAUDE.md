@@ -37,7 +37,7 @@ Also: RLS tests for every table this service owns (docs/RLS_POLICIES.md, Tests).
 - Alert recipients: an on-duty list per location (default: the owner and that location's managers, D-059; staff opt in). `getAlertRecipients({locationId, kind})` for notification-service.
 - `pauseLocation` / `resumeLocation` take `actor.via`; owner and manager only (D-059).
 - Seller details for platform reporting (docs/LAUNCH.md) [CONFIRM with the accountant before building]: legal name, address, tax number, and date of birth for individuals. The tax number is encrypted at field level and visible to the finance role only.
-- Erasure and retention for vendor staff data and documents (docs/ALGORITHMS.md §22): vendor documents are kept until 12 months after the vendor closes, unless a legal hold applies (D-059), and their R2 backup copies expire with them.
+- Erasure and retention for vendor staff data and documents (docs/ALGORITHMS.md §22): vendor documents are kept until 12 months after the vendor closes, unless a legal hold applies (D-059), and their R2 backup copies go with them: after deleting an original (erasure or the end of retention), call r2-backup's `DocsCopiesApi.eraseCopies` with its key (D-061; the binding is on the allow-list).
 - Added tests: phone verification (right and wrong OTP, a number already used by another person, the same person's number at a second vendor (D-059), re-verification rules), recipients per location and kind, role limits on pause and resume, tax number never readable outside the finance role.
 
 ## Decisions of 2026-11-29 (docs/DECISIONS.md)

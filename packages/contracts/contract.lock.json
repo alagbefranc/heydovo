@@ -355,6 +355,10 @@
     "status": "draft",
     "fingerprint": "05fcb6ccb9ed93d3"
   },
+  "platform:r2-backup.eraseCopies@1": {
+    "status": "draft",
+    "fingerprint": "59f65af39ad15ff2"
+  },
   "rpc:admin-service.assignReviewItem@1": {
     "status": "draft",
     "fingerprint": "7b5df69a9af56cf4"

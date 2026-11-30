@@ -41,6 +41,15 @@ resource "cloudflare_r2_bucket_lifecycle" "backup" {
       }
     },
     {
+      # Erasure tombstones only need to outlive a copy run in progress.
+      id         = "expire-erasure-tombstones"
+      enabled    = true
+      conditions = { prefix = "erased/" }
+      delete_objects_transition = {
+        condition = { type = "Age", max_age = 7 * 86400 }
+      }
+    },
+    {
       id         = "abort-unfinished-uploads"
       enabled    = true
       conditions = { prefix = "" }
