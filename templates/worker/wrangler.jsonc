@@ -8,8 +8,10 @@
   "observability": { "enabled": true },
   // No usage telemetry from Wrangler for this project.
   "send_metrics": false,
-  // workers.dev is off by default; only the dev environment below turns it on for the /health check.
+  // Never on the account's shared *.workers.dev address (the account hosts other projects, so that
+  // address is not Hey Dovo's); every deployed environment gets a heydovo.com hostname instead.
   "workers_dev": false,
+  "preview_urls": false,
   // Checked at start-up against `BaseEnv` (src/lib/env.ts, docs/ENV.md); a bad value refuses to serve.
   "vars": {
     "SERVICE_NAME": "worker-template",
@@ -19,7 +21,11 @@
   "env": {
     "dev": {
       "name": "heydovo-worker-template-dev",
-      "workers_dev": true,
+      "workers_dev": false,
+      "preview_urls": false,
+      // Cloudflare creates the DNS record and certificate. Deploying it needs the CI token to have
+      // Zone > Workers Routes > Edit on heydovo.com (.github/workflows/deploy-dev.yml).
+      "routes": [{ "pattern": "template-dev.heydovo.com", "custom_domain": true }],
       "vars": {
         "SERVICE_NAME": "worker-template",
         "ENVIRONMENT": "dev",

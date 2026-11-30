@@ -251,3 +251,11 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Files:** packages/contracts (src/templates, tests, fixtures, CLAUDE.md), docs/CONTRACTS.md, docs/OPEN_ITEMS.md (Meta list), services/messaging-gateway/CLAUDE.md.
 - **Open (for the owner):** CONVERSATION §8 names `delivery.delayed`; the contracts keep `delivery.short_delay` until you confirm the rename. The French copy still needs a native speaker (`FRENCH_COPY`).
 - **Status:** Applied.
+
+### D-044 Hey Dovo Workers use heydovo.com addresses, never the shared workers.dev one
+- **Question:** the first dev deploy showed at `heydovo-worker-template-dev.edgemail.workers.dev`. Why "edgemail"?
+- **Decision:** (owner: "create a new worker for heydovo and let's move any edgemail") the Cloudflare account that holds heydovo.com also hosts the owner's other projects, and its one `*.workers.dev` subdomain is named after one of them (edgemail). Renaming it would change every Worker in the account. So Hey Dovo Workers never use workers.dev or its preview URLs; each deployed environment gets a heydovo.com hostname (a Workers Custom Domain, DNS and certificate made by Cloudflare). The dev template is at `template-dev.heydovo.com`.
+- **Files:** templates/worker/wrangler.jsonc (`workers_dev` and `preview_urls` off everywhere, the dev custom domain), .github/workflows/deploy-dev.yml (health check on the heydovo.com address; the token's three permissions listed).
+- **Owner action:** add Zone > Workers Routes > Edit on heydovo.com to the CI token. `heydovo-preview` and `heydovo-vendor-preview` are not deployed from this repo; give them heydovo.com custom domains in the dashboard and switch off their workers.dev routes.
+- **Open:** at launch, consider a Cloudflare account of Hey Dovo's own (move the heydovo.com zone), so a token or member of the shared account cannot change Hey Dovo's Workers and the other projects' cannot reach Hey Dovo (docs/ENV.md rule 6, least privilege).
+- **Status:** Applied in the repo; the deploy waits for the token permission.
