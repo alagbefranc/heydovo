@@ -4,7 +4,8 @@ Search the repo for `[CONFIRM]` too. Resolve these before the related build step
 
 - Company legal name, address, privacy officer, support contacts.
 - Launch city and launch region polygon.
-- Supabase Canadian region availability for the project.
+- Supabase Canadian region availability for the project. (Done: `heydovo-staging` runs in Canada (Central), D-053.)
+- `getStaffByPhone` (vendor-service): which database actor it runs as, settled with vendor-service's RLS baseline at step 9 (D-054).
 - Tax handling: GST/HST/PST/QST per province and marketplace-facilitator obligations (accountant). Include: whether the $2.50 service fee and the delivery fee are taxable and at what rate; who remits tax on items (vendor or platform); whether GST/HST applies to the commission charged to vendors.
 - Wallet: FINTRAC money-services and provincial prepaid rules (lawyer); wallet limits.
 - Stripe: Connect account type, Checkout minimum expiry, refund window for wallet closure.

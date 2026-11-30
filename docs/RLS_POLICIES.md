@@ -175,9 +175,9 @@ Customer balances are read through wallet's own code as `system` and return only
 
 ### Outbox and consumer dedupe (every service schema)
 Every service schema has two more tables, built in step 2 (docs/SYSTEM_DESIGN.md, point 18):
-- `outbox`: the events a state change publishes, written in the same transaction as that change, so a crash can never lose one. The insert runs under the request's own actor context (the same `withActor` transaction). The publisher and the sweeper (which picks up rows left unsent) run with `app.scope = 'internal'` (docs/SECURITY.md, Platform). A sent row is deleted, not kept, because some events carry a pickup code.
+- `outbox`: the events a state change publishes, written in the same transaction as that change, so a crash can never lose one. The insert runs under the request's own actor context (the same `withActor` transaction). The publisher and the sweeper (which picks up rows left unsent) run as actor kind `system` (docs/SECURITY.md, Platform; D-054). A sent row is deleted, not kept, because some events carry a pickup code.
 - `processed_events`: the event ids a consumer has already handled, so a redelivered event is applied once.
-- Their policies come with the first service's RLS baseline (step 3): `outbox` accepts an INSERT from any actor of the owning service; SELECT, UPDATE and DELETE only with `app.scope = 'internal'`; never an open `with check (true)` plus a readable SELECT, because some outbox rows carry a pickup code until they are sent.
+- Their policies come with the first service's RLS baseline (step 3): `outbox` accepts an INSERT from any actor of the owning service; SELECT, UPDATE and DELETE only for actor kind `system`; never an open `with check (true)` plus a readable SELECT, because some outbox rows carry a pickup code until they are sent.
 
 ### Browser path: vendor live inbox (`notify.vendor_inbox`)
 Minimal rows with no personal data: `(id, vendor_id, location_id, kind, ref, created_at)`. The portal subscribes through Supabase Realtime, then fetches details through api-gateway.

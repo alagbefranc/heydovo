@@ -6,7 +6,7 @@ Every key the system needs, what kind it is, and where it lives.
 1. **Secrets live in Cloudflare** for Workers (`wrangler secret put` or Cloudflare Secrets Store), in **GitHub Actions environment secrets** for CI, and as sensitive Terraform variables fed from CI. Never in code, Git, logs, test fixtures, screenshots, or chat messages (including to an AI agent).
 2. **Local development**: each Worker reads `.dev.vars` (Wrangler) and each Next.js app reads `.env.local`. Both are in `.gitignore`. Commit only the `*.example` files, with fake values.
 3. **Browser = public only.** Only `NEXT_PUBLIC_*` variables reach the browser, and only values that are safe to publish: URLs, Supabase publishable key, Turnstile site key, Stripe publishable key, Sentry DSN. Never a secret key, a Supabase secret/service-role key, the Stripe secret key, Telnyx, OpenAI, courier or maps keys.
-4. **No database passwords in Workers.** Each service gets a Hyperdrive binding; the connection string (with that service's own role) is stored in the Hyperdrive config by Terraform.
+4. **No database passwords in Workers.** Each service gets a Hyperdrive binding; the connection string (with that service's own role) is stored in the Hyperdrive config by a CI job outside Terraform, which generates the role's password and sets it through the Supabase Management API, so no password is ever in Terraform state or a log (D-054).
 5. **Separate values per environment** (staging, prod; D-053). Production secrets never go on laptops.
 6. **Least privilege**: Stripe restricted keys (only needed permissions), Cloudflare API tokens scoped per CI job and environment, one Telnyx API key per environment.
 7. **Rotation**: every 90 days and immediately on any suspicion. Peppers are versioned (`PIN_PEPPER_V1`, `_V2`): verify with the version stored next to the hash, re-hash with the newest on the next successful PIN.
@@ -90,13 +90,14 @@ Kinds: **secret** (encrypted Worker secret / Secrets Store), **var** (plain Wran
 | admin-portal | NEXT_PUBLIC_APP_URL, NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY, NEXT_PUBLIC_SENTRY_DSN | API_GATEWAY binding |
 
 ## CI / infrastructure (GitHub Actions environment secrets, per environment)
+Two GitHub environments for staging (D-054): `staging` deploys Workers (its own Cloudflare token, Workers only); `staging-infra` runs Terraform, migrations and the role-password job. Production's are set up at step 23.
 | Name | Notes |
 |------|-------|
-| CLOUDFLARE_API_TOKEN | Scoped per job + environment |
+| CLOUDFLARE_API_TOKEN | Scoped per job + environment: in `staging`, Workers deploys only; in `staging-infra`, the Terraform token |
 | CLOUDFLARE_ACCOUNT_ID | Not secret, kept with the others |
-| SUPABASE_ACCESS_TOKEN | Terraform / migrations |
-| SUPABASE_DB_OWNER_PASSWORD | Migration owner role only |
-| TF_STATE_ACCESS_KEY_ID / _SECRET | Terraform state backend (R2), encrypted at rest |
+| SUPABASE_ACCESS_TOKEN | `-infra` only: Terraform, migrations, role passwords |
+| SUPABASE_DB_OWNER_PASSWORD | `-infra` only: migration owner role |
+| TF_STATE_ACCESS_KEY_ID / _SECRET | `-infra` only: Terraform state backend (R2 bucket `heydovo-tfstate`), encrypted at rest; may instead be derived in CI from the Terraform token (D-054, proposed) |
 | SENTRY_AUTH_TOKEN | Release uploads |
 | SNYK_TOKEN | If Snyk is used |
 
