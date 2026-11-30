@@ -45,7 +45,9 @@ pnpm install
 pnpm check
 ```
 
-`pnpm check` runs what CI runs on every push: formatting, typecheck, lint and unit tests. CI also runs a
+`pnpm check` runs what CI runs on every push: formatting, typecheck, lint and unit tests.
+`sh scripts/db-test.sh` (needs Docker and `psql`) migrates a throwaway Supabase Postgres and runs the
+database tests (pgTAP). CI also runs a
 secret scan (gitleaks), static analysis (Semgrep) and a dependency CVE scan with an SBOM (Trivy); Critical
 and High findings block the merge (`docs/TESTING.md`).
 

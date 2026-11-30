@@ -1,0 +1,73 @@
+-- Included by every test file (\ir helpers.psql). Opens the test's transaction (each file ends
+-- with ROLLBACK, so nothing a test does is kept) and defines its helpers.
+\set ON_ERROR_STOP 1
+begin;
+
+-- The service schemas and their roles, as docs/RLS_POLICIES.md and D-056 define them. The tests
+-- check the database against this list, not against the migrations.
+create temp table svc (schema_name text primary key, owner_role text, app_role text);
+insert into svc values
+  ('users', 'svc_user_owner', 'svc_user_app'),
+  ('authsec', 'svc_auth_owner', 'svc_auth_app'),
+  ('vendors', 'svc_vendor_owner', 'svc_vendor_app'),
+  ('catalogue', 'svc_catalogue_owner', 'svc_catalogue_app'),
+  ('orders', 'svc_orders_owner', 'svc_orders_app'),
+  ('wallet', 'svc_wallet_owner', 'svc_wallet_app'),
+  ('delivery', 'svc_delivery_owner', 'svc_delivery_app'),
+  ('notify', 'svc_notify_owner', 'svc_notify_app'),
+  ('reviews', 'svc_reviews_owner', 'svc_reviews_app'),
+  ('admin', 'svc_admin_owner', 'svc_admin_app'),
+  ('messaging', 'svc_messaging_owner', 'svc_messaging_app'),
+  ('agent', 'svc_agent_owner', 'svc_agent_app'),
+  ('analytics', 'svc_analytics_owner', 'svc_analytics_app');
+
+-- Runs one statement as `p_role` with the given context (keys of docs/RLS_POLICIES.md: actor_kind,
+-- user_id, vendor_id, vendor_role, vendor_status, staff_role; anything missing is unset), the
+-- way withActor does: transaction-local settings. Returns 'ok:<rows>' (rows returned or changed)
+-- or the error's SQLSTATE. Role and context are cleared afterwards either way.
+create function pg_temp.as_actor(p_role text, p_context jsonb, p_sql text) returns text
+language plpgsql as $$
+declare
+  n bigint;
+  outcome text;
+  k text;
+begin
+  begin
+    execute format('set local role %I', p_role);
+    foreach k in array array['actor_kind', 'user_id', 'vendor_id', 'vendor_role',
+                             'vendor_status', 'staff_role'] loop
+      perform set_config('app.' || k, coalesce(p_context ->> k, ''), true);
+    end loop;
+    execute p_sql;
+    get diagnostics n = row_count;
+    outcome := 'ok:' || n;
+  exception when others then
+    outcome := sqlstate;
+  end;
+  reset role;
+  foreach k in array array['actor_kind', 'user_id', 'vendor_id', 'vendor_role',
+                           'vendor_status', 'staff_role'] loop
+    perform set_config('app.' || k, '', true);
+  end loop;
+  return outcome;
+end
+$$;
+
+-- Like as_actor, but always undoes the statement (for statements that would change the database
+-- if they were allowed, such as dropping an extension). Returns what as_actor would.
+create function pg_temp.try_as(p_role text, p_context jsonb, p_sql text) returns text
+language plpgsql as $$
+declare
+  outcome text;
+begin
+  begin
+    outcome := pg_temp.as_actor(p_role, p_context, p_sql);
+    raise exception using errcode = 'P0001', message = 'heydovo-test-undo';
+  exception when others then
+    if sqlerrm <> 'heydovo-test-undo' then
+      outcome := sqlstate;
+    end if;
+  end;
+  return outcome;
+end
+$$;

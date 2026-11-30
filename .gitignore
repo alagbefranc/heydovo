@@ -40,3 +40,5 @@ Thumbs.db
 
 # Also ignored in this repo
 *.tsbuildinfo
+# scripts/db-test.sh runner self-tests (removed on exit)
+infra/db/.runner-selftest-*

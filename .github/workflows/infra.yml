@@ -9,6 +9,8 @@ name: Infra (Terraform)
 # CLOUDFLARE_ACCOUNT_ID, SUPABASE_ACCESS_TOKEN, and either TF_STATE_ACCESS_KEY_ID +
 # TF_STATE_SECRET_ACCESS_KEY or the variable TF_STATE_FROM_TOKEN=true (D-054).
 # Terraform's output is scanned for secret-shaped values before any of it is printed.
+# The database baseline (infra/db) is migrated and tested on a throwaway Supabase Postgres, the same
+# version as staging (D-056), with no secrets.
 on:
   pull_request:
     paths:
@@ -17,6 +19,10 @@ on:
       - "scripts/check-plan-scan.sh"
       - "scripts/infra-ci.sh"
       - "scripts/gitleaks-plan.toml"
+      - "infra/db/**"
+      - "scripts/db-migrate.sh"
+      - "scripts/db-test.sh"
+      - "scripts/db-connection.sh"
       - ".github/workflows/infra.yml"
   push:
     paths:
@@ -25,6 +31,10 @@ on:
       - "scripts/check-plan-scan.sh"
       - "scripts/infra-ci.sh"
       - "scripts/gitleaks-plan.toml"
+      - "infra/db/**"
+      - "scripts/db-migrate.sh"
+      - "scripts/db-test.sh"
+      - "scripts/db-connection.sh"
       - ".github/workflows/infra.yml"
   workflow_dispatch:
     inputs:
@@ -70,6 +80,17 @@ jobs:
           checkov --directory infra/terraform --framework terraform --compact --quiet
       - name: The plan scan blocks secrets
         run: sh scripts/check-plan-scan.sh
+
+  database:
+    name: Database baseline (pgTAP)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Migrate a throwaway database twice and run the tests
+        run: sh scripts/db-test.sh
 
   plan:
     name: Plan staging

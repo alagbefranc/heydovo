@@ -411,3 +411,15 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Owner to do (GitHub settings):** limit `dev`'s deployment branches to the default branch (`claude/stoic-turing-tdfe7q`), so a workflow edited on another branch cannot read its secrets; and if `SUPABASE_ACCESS_TOKEN` or `SUPABASE_DB_OWNER_PASSWORD` are in `dev`, add them to `staging-infra` and delete them from `dev` (D-054: `-infra` only). No workflow in `dev` reads them.
 - **Also aligned:** docs/LAUNCH.md, docs/BUILD_PLAN.md step 3, infra/CLAUDE.md (the GitHub environments line), and D-053's "To do" line.
 - **Status:** Applied (the owner's two GitHub settings above are open).
+
+## 2026-11-30, seventh round (database baseline)
+
+### D-056 auth-security's schema is `authsec`, and the database tests run on Supabase's Postgres image
+- **Question:** auth-security-service was documented as owning the schema `auth`, which Supabase already uses for its own login system (and which the vendor inbox policy reads `auth.jwt()` from), so it cannot hold the service's tables. What should it be called? And may the database tests use Supabase's Postgres Docker image, a new test dependency?
+- **Decision** (the owner's answers, 2026-11-30: "authsec" and "Yes, use the image", both the recommended options):
+  1. auth-security's schema is **`authsec`**. Only the schema name changes: its roles stay `svc_auth_app` and `svc_auth_owner`, and its events (`auth.*`) and RPC client name are unchanged.
+  2. The database tests use **`supabase/postgres:17.12.0.002`**, the version `heydovo-staging` runs (checked through the Supabase connector the same day), pinned by digest (`sha256:0b64586f…`), in local runs and in CI. Checked before use: built 2026-11-19 (11 days old), Apache-2.0, about 1.6 GB, used only for tests and never deployed.
+- **Found while applying it (owner decisions pending, docs/OPEN_ITEMS.md "Database"):** the security pass found that Supabase's supautils lets any database role create and drop its listed extensions (PostGIS and pgvector among them), that a runtime role can change its own password and settings, and that Supabase's platform roles read every schema.
+- **How it was applied:** infra/db (the step 3b baseline: migrations and pgTAP tests), scripts/db-migrate.sh and scripts/db-test.sh, `.github/workflows/infra.yml` ("Database baseline (pgTAP)"), infra/CLAUDE.md, docs/RLS_POLICIES.md (the table summary, aligned under D-052), services/auth-security-service/CLAUDE.md, docs/TESTING.md, README.md.
+- **Status:** Applied.
+

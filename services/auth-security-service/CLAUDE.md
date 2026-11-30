@@ -3,7 +3,7 @@
 ## Purpose
 Everything about proving who someone is: phone OTP, transaction PIN, secure single-use links, vendor/staff session checks and roles, re-verification. Read docs/AUTH.md, docs/ALGORITHMS.md §7–9 and §15 and docs/SECURITY.md first.
 
-## Owns (schema `auth`)
+## Owns (schema `authsec`: Supabase owns `auth`, D-056)
 - `otp_challenges` (id, phone_e164, code_hash, purpose, expires_at, attempts, consumed_at)
 - `pins` (user_id PK, pin_hash, set_at, failed_attempts, locked_at, reset_required_at, reset_at, spend_hold_until, spend_hold_kind cap|blocked)
 - `secure_links` (id, token_hash UNIQUE, user_id, purpose, ref_type, ref_id, amount_cents, summary_hash, expires_at, used_at)
