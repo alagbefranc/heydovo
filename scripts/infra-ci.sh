@@ -37,15 +37,29 @@ state_credentials() {
   } >> "$GITHUB_ENV"
 }
 
-# A digest of everything a saved plan would do, sensitive values included (from `terraform show
-# -json`, never printed), without the plan's own timestamp, so the apply job can prove its plan is
-# the one the plan job showed. Prints only the SHA-256.
+# The fingerprint of what a saved plan would do, sensitive values included (from `terraform show
+# -json`, never printed; only the SHA-256 is): every resource change (address, actions, before,
+# after, unknowns, replacements, imports), every output change, the input variables, and anything
+# deferred or invoked outside the resource changes, with the plan's verdict flags. The rest of the
+# plan JSON (timestamp, the prior state read from the providers, relevant attributes) differs
+# between two plans of the same change, so it is left out. The apply job refuses to run unless
+# its own plan has the same fingerprint as the one the plan job showed.
 plan_digest() {
   terraform show -json "$1" | python3 -c '
 import hashlib, json, sys
 plan = json.load(sys.stdin)
-plan.pop("timestamp", None)
-print(hashlib.sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest())
+key = lambda change: (change.get("address", ""), change.get("deposed", ""))
+canonical = json.dumps({
+    "resource_changes": sorted(plan.get("resource_changes", []), key=key),
+    "output_changes": plan.get("output_changes", {}),
+    "variables": plan.get("variables", {}),
+    "deferred_changes": plan.get("deferred_changes", []),
+    "action_invocations": plan.get("action_invocations", []),
+    "applyable": plan.get("applyable"),
+    "errored": plan.get("errored"),
+    "complete": plan.get("complete"),
+}, sort_keys=True)
+print(hashlib.sha256(canonical.encode()).hexdigest())
 '
 }
 
