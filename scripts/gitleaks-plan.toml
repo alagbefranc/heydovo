@@ -1,0 +1,10 @@
+# gitleaks settings for scanning Terraform output (scripts/scan-plan-output.sh): the default rules,
+# plus one narrow allowlist. Cloudflare and Supabase resource ids are 32 hex characters under names
+# ending in "_id" (for example `secrets_store_id`), which the generic API-key rule would flag.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Terraform resource ids: 32 hex characters under a *_id name"
+regexTarget = "line"
+regexes = ['''(?i)^[\s+~-]*"?[a-z0-9_]*_id"?\s*[=:]\s*"[0-9a-f]{32}",?\s*$''']

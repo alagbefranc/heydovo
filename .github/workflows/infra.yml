@@ -1,0 +1,194 @@
+name: Infra (Terraform)
+
+# Step 3 (docs/BUILD_PLAN.md, D-054). Every change to infra/terraform is checked without secrets
+# (format, validate, Checkov, the plan-scan self-test). Staging is planned, then applied in a
+# second job, only when started by hand from the default branch with "apply". Both jobs run in the
+# `staging-infra` environment, which needs the owner's approval each time (required reviewer); the
+# apply job refuses to run unless its plan is the one shown in the plan job.
+# staging-infra holds: CLOUDFLARE_API_TOKEN (the Terraform token, permissions in infra/CLAUDE.md),
+# CLOUDFLARE_ACCOUNT_ID, SUPABASE_ACCESS_TOKEN, and either TF_STATE_ACCESS_KEY_ID +
+# TF_STATE_SECRET_ACCESS_KEY or the variable TF_STATE_FROM_TOKEN=true (D-054).
+# Terraform's output is scanned for secret-shaped values before any of it is printed.
+on:
+  pull_request:
+    paths:
+      - "infra/terraform/**"
+      - "scripts/scan-plan-output.sh"
+      - "scripts/check-plan-scan.sh"
+      - "scripts/infra-ci.sh"
+      - "scripts/gitleaks-plan.toml"
+      - ".github/workflows/infra.yml"
+  push:
+    paths:
+      - "infra/terraform/**"
+      - "scripts/scan-plan-output.sh"
+      - "scripts/check-plan-scan.sh"
+      - "scripts/infra-ci.sh"
+      - "scripts/gitleaks-plan.toml"
+      - ".github/workflows/infra.yml"
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: "Apply the staging plan (a second approval, after you have read the plan)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  # Pinned releases, verified by checksum. Update each pair together.
+  TERRAFORM_VERSION: "1.17.2"
+  TERRAFORM_SHA256: e6f16b2f0b137ee5729caa8c4e79a3bae4ee261acd198a1fcfa8584a6296605b
+  GITLEAKS_VERSION: "8.30.1"
+  GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+  CHECKOV_VERSION: "3.4.6"
+  TF_IN_AUTOMATION: "true"
+  TF_INPUT: "false"
+
+jobs:
+  check:
+    name: Format, validate, Checkov
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Terraform and gitleaks
+        run: sh scripts/infra-ci.sh install
+      - name: Format
+        run: terraform fmt -check -recursive infra/terraform
+      - name: Validate (no backend, no credentials)
+        working-directory: infra/terraform/envs/staging
+        run: |
+          terraform init -backend=false -lockfile=readonly
+          terraform validate
+      - name: Checkov
+        run: |
+          pipx install "checkov==${CHECKOV_VERSION}"
+          checkov --directory infra/terraform --framework terraform --compact --quiet
+      - name: The plan scan blocks secrets
+        run: sh scripts/check-plan-scan.sh
+
+  plan:
+    name: Plan staging
+    needs: check
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: staging-infra
+    concurrency:
+      group: infra-staging
+      cancel-in-progress: false
+    outputs:
+      digest: ${{ steps.show.outputs.digest }}
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      TF_VAR_cloudflare_account_id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Terraform and gitleaks
+        run: sh scripts/infra-ci.sh install
+      - name: State credentials
+        env:
+          STATE_KEY_ID: ${{ secrets.TF_STATE_ACCESS_KEY_ID }}
+          STATE_SECRET: ${{ secrets.TF_STATE_SECRET_ACCESS_KEY }}
+          STATE_FROM_TOKEN: ${{ vars.TF_STATE_FROM_TOKEN }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$TF_VAR_cloudflare_account_id" ]; then
+            echo "::error::Add CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID to the staging-infra environment."
+            exit 1
+          fi
+          sh scripts/infra-ci.sh state-credentials
+      - name: Init
+        working-directory: infra/terraform/envs/staging
+        run: |
+          terraform init -lockfile=readonly \
+            -backend-config="endpoints={s3=\"https://${TF_VAR_cloudflare_account_id}.r2.cloudflarestorage.com\"}" \
+            > "$RUNNER_TEMP/init.log" 2>&1 || { sh "$GITHUB_WORKSPACE/scripts/scan-plan-output.sh" "$RUNNER_TEMP/init.log" && cat "$RUNNER_TEMP/init.log"; exit 1; }
+      # Nothing Terraform prints reaches the log before the scan has passed.
+      - name: Plan
+        working-directory: infra/terraform/envs/staging
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: |
+          terraform plan -no-color -lock-timeout=5m -out="$RUNNER_TEMP/staging.tfplan" \
+            > "$RUNNER_TEMP/plan.log" 2>&1 || { sh "$GITHUB_WORKSPACE/scripts/scan-plan-output.sh" "$RUNNER_TEMP/plan.log" && cat "$RUNNER_TEMP/plan.log"; exit 1; }
+      - name: Scan the plan, then show it
+        id: show
+        working-directory: infra/terraform/envs/staging
+        run: |
+          terraform show -no-color "$RUNNER_TEMP/staging.tfplan" > "$RUNNER_TEMP/plan.txt" 2>> "$RUNNER_TEMP/plan.log"
+          sh "$GITHUB_WORKSPACE/scripts/scan-plan-output.sh" "$RUNNER_TEMP/plan.log"
+          sh "$GITHUB_WORKSPACE/scripts/scan-plan-output.sh" "$RUNNER_TEMP/plan.txt"
+          cat "$RUNNER_TEMP/plan.txt"
+          echo "digest=$(sh "$GITHUB_WORKSPACE/scripts/infra-ci.sh" plan-digest "$RUNNER_TEMP/staging.tfplan")" >> "$GITHUB_OUTPUT"
+      - name: Remove the plan files
+        if: always()
+        run: rm -f "$RUNNER_TEMP/staging.tfplan" "$RUNNER_TEMP/plan.txt" "$RUNNER_TEMP/plan.log" "$RUNNER_TEMP/init.log"
+
+  apply:
+    name: Apply staging
+    needs: plan
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.apply &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: staging-infra
+    concurrency:
+      group: infra-staging
+      cancel-in-progress: false
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      TF_VAR_cloudflare_account_id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      APPROVED_DIGEST: ${{ needs.plan.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Terraform and gitleaks
+        run: sh scripts/infra-ci.sh install
+      - name: State credentials
+        env:
+          STATE_KEY_ID: ${{ secrets.TF_STATE_ACCESS_KEY_ID }}
+          STATE_SECRET: ${{ secrets.TF_STATE_SECRET_ACCESS_KEY }}
+          STATE_FROM_TOKEN: ${{ vars.TF_STATE_FROM_TOKEN }}
+        run: sh scripts/infra-ci.sh state-credentials
+      - name: Init
+        working-directory: infra/terraform/envs/staging
+        run: |
+          terraform init -lockfile=readonly \
+            -backend-config="endpoints={s3=\"https://${TF_VAR_cloudflare_account_id}.r2.cloudflarestorage.com\"}" \
+            > "$RUNNER_TEMP/init.log" 2>&1 || { sh "$GITHUB_WORKSPACE/scripts/scan-plan-output.sh" "$RUNNER_TEMP/init.log" && cat "$RUNNER_TEMP/init.log"; exit 1; }
+      - name: Plan again, and check it is the plan that was shown
+        working-directory: infra/terraform/envs/staging
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: |
+          terraform plan -no-color -lock-timeout=5m -out="$RUNNER_TEMP/staging.tfplan" \
+            > "$RUNNER_TEMP/plan.log" 2>&1 || { sh "$GITHUB_WORKSPACE/scripts/scan-plan-output.sh" "$RUNNER_TEMP/plan.log" && cat "$RUNNER_TEMP/plan.log"; exit 1; }
+          digest="$(sh "$GITHUB_WORKSPACE/scripts/infra-ci.sh" plan-digest "$RUNNER_TEMP/staging.tfplan")"
+          if [ -z "$APPROVED_DIGEST" ] || [ "$digest" != "$APPROVED_DIGEST" ]; then
+            echo "::error::The plan changed since the plan job showed it. Run the workflow again and read the new plan."
+            exit 1
+          fi
+      - name: Apply
+        working-directory: infra/terraform/envs/staging
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: |
+          status=0
+          terraform apply -no-color -lock-timeout=5m "$RUNNER_TEMP/staging.tfplan" \
+            > "$RUNNER_TEMP/apply.log" 2>&1 || status=$?
+          sh "$GITHUB_WORKSPACE/scripts/scan-plan-output.sh" "$RUNNER_TEMP/apply.log"
+          cat "$RUNNER_TEMP/apply.log"
+          exit "$status"
+      - name: Remove the plan files
+        if: always()
+        run: rm -f "$RUNNER_TEMP/staging.tfplan" "$RUNNER_TEMP/plan.log" "$RUNNER_TEMP/init.log" "$RUNNER_TEMP/apply.log"

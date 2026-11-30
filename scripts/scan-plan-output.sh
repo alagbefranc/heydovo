@@ -1,0 +1,81 @@
+#!/bin/sh
+# Fails if Terraform's text output (plan, show or apply) holds anything shaped like a secret
+# (docs/SECURITY.md, Infrastructure: no secret in state, plan output or CI logs).
+# Usage: scan-plan-output.sh <file>. Prints line numbers only, never the matched text.
+# Needs gitleaks on PATH (or GITLEAKS_BIN) and python3.
+set -eu
+
+FILE="$1"
+GITLEAKS="${GITLEAKS_BIN:-gitleaks}"
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+cp "$FILE" "$WORK/output.txt"
+
+status=0
+
+# 1. Known secret formats (API keys, tokens, private keys).
+CONFIG="$(cd "$(dirname "$0")" && pwd)/gitleaks-plan.toml"
+if ! "$GITLEAKS" dir --config "$CONFIG" --no-banner --redact --exit-code 1 --log-level error "$WORK" > /dev/null 2>&1; then
+  echo "terraform output: gitleaks found what looks like a secret" >&2
+  status=1
+fi
+
+# 2. Shapes gitleaks does not know: a credential-named value (plain, quoted, escaped JSON or a
+# heredoc), a URL with a password in it, and a long opaque string. Terraform prints a sensitive
+# value as "(sensitive value)" and an unknown one as "(known after apply)"; only those are allowed.
+if ! python3 - "$WORK/output.txt" <<'PY'
+import re, sys
+
+NAME = r"(?:password|passwd|pwd|pass(?![a-z])|passphrase|secret|token|private_key|api_key|access_key|client_secret|signing_key|credential|credentials|authorization)"
+SAFE = {"(sensitive value)", "(known after apply)", ""}
+# The attribute name is the whole word before "=" or ":". Names that hold ids, references or
+# settings rather than the secret itself are not credential names ("secrets_store_id",
+# "same_site_cookie_attribute", "token_ttl").
+assignment = re.compile(r'(?P<name>\\?"?[\w.-]*' + NAME + r'[\w.-]*)\\?"?\s*[=:]\s*(?P<value>.+)', re.I)
+not_a_secret_name = re.compile(r"(?:_id|_ids|_name|_names|_attribute|_ttl|_type|_version|_enabled|_url|_count|_length)\\?\"?$", re.I)
+heredoc = re.compile(r"[\w.-]*" + NAME + r"[\w.-]*\s*=\s*<<", re.I)
+url_password = re.compile(r"[a-z][a-z0-9+.-]*://[^/\s:@]*:[^@\s]+@", re.I)
+conn_password = re.compile(r"(?:^|[;\s\"])(?:password|pwd)\s*=\s*(?!\()[^;\s\"]{4,}", re.I)
+bearer = re.compile(r"\bbearer\s+[A-Za-z0-9._~+/=-]{8,}", re.I)
+# A long opaque string, except under names that hold hashes or ids (etag, aud, digest, *_id).
+opaque = re.compile(r'(?P<name>[\w.-]+)?\s*[=:]?\s*"(?P<value>[A-Za-z0-9+/_=!:.-]{40,})"')
+hash_name = re.compile(r"(?:etag|aud|audience|hash|digest|checksum|fingerprint|sha\d*|_id|^id)$", re.I)
+
+def value_is_literal(raw):
+    value = raw.strip().rstrip(",").strip()
+    value = value.strip("\\").strip('"').strip("\\").strip()
+    if value in SAFE or value.startswith("(sensitive") or value.startswith("(known after"):
+        return False
+    if value in ("null", "true", "false", "{", "[", "jsonencode(", "<<-EOT", "<<EOT"):
+        return False
+    return len(value) >= 6
+
+bad = []
+for number, line in enumerate(open(sys.argv[1], encoding="utf-8", errors="replace"), start=1):
+    hit = False
+    match = assignment.search(line)
+    if match and not not_a_secret_name.search(match.group("name")) and value_is_literal(match.group("value")):
+        hit = True
+    if heredoc.search(line) or url_password.search(line) or conn_password.search(line) or bearer.search(line):
+        hit = True
+    for long_value in opaque.finditer(line):
+        name = (long_value.group("name") or "").strip('\\"')
+        value = long_value.group("value")
+        # Only plain hex of exactly 32 or 64 characters is excused under an id or hash name.
+        plain_hex = re.fullmatch(r"[0-9a-f]{32}|[0-9a-f]{64}", value, re.I) is not None
+        if not (hash_name.search(name) and plain_hex):
+            hit = True
+    if hit:
+        bad.append(str(number))
+if bad:
+    print("terraform output: secret-shaped value at line(s) " + " ".join(bad), file=sys.stderr)
+    sys.exit(1)
+PY
+then
+  status=1
+fi
+
+if [ "$status" -eq 0 ]; then
+  echo "terraform output: no secret-shaped values"
+fi
+exit "$status"

@@ -1,0 +1,72 @@
+#!/bin/sh
+# Proves scan-plan-output.sh passes a clean plan and fails each kind of literal secret, without
+# printing it. Run by CI (infra workflow). The fake secrets are built at run time; this file holds
+# none.
+set -eu
+
+SCAN="$(cd "$(dirname "$0")" && pwd)/scan-plan-output.sh"
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+
+rand() { head -c 96 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c "$1"; }
+
+# Ids and hashes like real plan output, built here so this file holds nothing secret-shaped.
+hex16="0123456789abcdef"
+hex32="$hex16$hex16"
+hex64="$hex32$hex32"
+cat > "$WORK/clean.txt" <<PLAN
+  # module.platform.cloudflare_queues_queue.events will be created
+  + resource "cloudflare_queues_queue" "events" {
+      + account_id = "$hex32"
+      + queue_name = "heydovo-staging-events"
+      + password   = (sensitive value)
+      + token      = (known after apply)
+      + secret     = null
+    }
+      + secrets_store_id           = "$hex32"
+      + same_site_cookie_attribute = "strict"
+      + etag                       = "$hex64"
+      + aud                        = "$(printf '%s' "$hex64" | rev)"
+      + id                         = "6f1c2a7e-3b4d-4e5f-8a9b-0c1d2e3f4a5b"
+      + passthrough_mode           = "enabled"
+Plan: 1 to add, 0 to change, 0 to destroy.
+PLAN
+if ! sh "$SCAN" "$WORK/clean.txt" > /dev/null 2>&1; then
+  echo "FAIL: a clean plan was flagged" >&2
+  exit 1
+fi
+
+fail=0
+expect_blocked() {
+  name="$1"
+  secret="$2"
+  if out="$(sh "$SCAN" "$WORK/case.txt" 2>&1)"; then
+    echo "FAIL: $name passed the scan" >&2
+    fail=1
+  fi
+  case "$out" in
+    *"$secret"*) echo "FAIL: the scan printed the secret ($name)" >&2; fail=1 ;;
+  esac
+}
+
+s="$(rand 24)"; printf '      + password = "%s"\n' "$s" > "$WORK/case.txt"; expect_blocked "a literal password" "$s"
+s="$(rand 24)"; printf '      + password = "(%s"\n' "$s" > "$WORK/case.txt"; expect_blocked "a value with a parenthesis" "$s"
+s="$(rand 40)"; printf '      + value = "%s"\n' "$s" > "$WORK/case.txt"; expect_blocked "a long opaque value" "$s"
+s="$(rand 16)"; printf '      + origin = "postgres://svc_wallet_app:%s@db.example.invalid:5432/postgres"\n' "$s" > "$WORK/case.txt"; expect_blocked "a URL with a password" "$s"
+s="$(rand 24)"; printf '      + password = <<-EOT\n            %s\n        EOT\n' "$s" > "$WORK/case.txt"; expect_blocked "a heredoc password" "$s"
+s="$(rand 24)"; printf '      + passphrase = "%s"\n' "$s" > "$WORK/case.txt"; expect_blocked "a passphrase" "$s"
+s="$(rand 32)"; printf '      + headers = { authorization = "Bearer %s" }\n' "$s" > "$WORK/case.txt"; expect_blocked "a bearer header" "$s"
+s="$(rand 24)"; printf '      + body = "{\\"password\\":\\"%s\\"}"\n' "$s" > "$WORK/case.txt"; expect_blocked "escaped JSON" "$s"
+s="$(rand 16)"; printf '      + url = "redis://:%s@cache.example.invalid:6379"\n' "$s" > "$WORK/case.txt"; expect_blocked "a URL with a password and no user" "$s"
+s="$(rand 16)"; printf '      + conn = "Server=db;User Id=svc;Pwd=%s;"\n' "$s" > "$WORK/case.txt"; expect_blocked "a connection-string Pwd" "$s"
+s="$(rand 16)"; printf '      + pwd = "%s"\n' "$s" > "$WORK/case.txt"; expect_blocked "pwd" "$s"
+s="$(rand 16)"; printf '        "pass": "%s",\n' "$s" > "$WORK/case.txt"; expect_blocked "pass inside a heredoc" "$s"
+s="$(rand 30)"; printf '      + value = "%s!%s"\n' "$s" "$s" > "$WORK/case.txt"; expect_blocked "a long value with punctuation" "$s"
+s="$(rand 40)"; printf '      + project_id = "sbp_%s"\n' "$s" > "$WORK/case.txt"; expect_blocked "a token under an id name" "$s"
+s="$(rand 48)"; printf '      + session_id = "%s"\n' "$s" > "$WORK/case.txt"; expect_blocked "a long value under an id name" "$s"
+mode="live"; s="$(rand 32)"; printf '      + value = "sk_%s_%s"\n' "$mode" "$s" > "$WORK/case.txt"; expect_blocked "an API key" "$s"
+
+if [ "$fail" -ne 0 ]; then
+  exit 1
+fi
+echo "OK: the plan scan passes a clean plan and blocks 16 kinds of secret without printing them"
