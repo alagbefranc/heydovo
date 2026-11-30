@@ -98,6 +98,12 @@ def value_is_literal(raw):
 # is an id (32 hex, a UUID) or a short lowercase word, so nothing opaque can ride in its path.
 _segment = r"(?:[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[a-z][a-z0-9_-]{0,31})"
 cloudflare_api = re.compile(r"https://api\.cloudflare\.com/client/v4(?:/" + _segment + r")+")
+# Cloudflare's documentation links in its API errors: each path segment a word of letters, "_"
+# and "-", or 1 to 3 letters and digits ("r2"), so no token or hex id fits.
+cloudflare_docs = re.compile(r"https://developers\.cloudflare\.com(?:/(?:[a-z][a-z_-]{0,40}|[a-z0-9]{1,3}))+/?")
+# For the report only: a URL's registrable domain (its last two labels), named only when both are
+# short lowercase words, so a token in the host is never printed.
+url_domain = re.compile(r"https?://(?:[A-Za-z0-9-]+\.)*([a-z0-9-]{1,20}\.[a-z]{2,20})(?=[/:?#]|$)")
 bad = []
 for number, line in enumerate(open(sys.argv[1], encoding="utf-8", errors="replace"), start=1):
     # Which rules fired (names only, never the text), so a blocked output can still be diagnosed.
@@ -124,10 +130,18 @@ for number, line in enumerate(open(sys.argv[1], encoding="utf-8", errors="replac
         value = long_value.group("value")
         # Only plain hex of exactly 32 or 64 characters is excused under an id or hash name.
         plain_hex = re.fullmatch(r"[0-9a-f]{32}|[0-9a-f]{64}", value, re.I) is not None
-        if own_name(value) or cloudflare_api.fullmatch(value):
+        if own_name(value) or cloudflare_api.fullmatch(value) or cloudflare_docs.fullmatch(value):
             continue
         if not (hash_name.search(name) and plain_hex):
-            rules.append("long-opaque")
+            # For a URL, a short registrable domain helps diagnose a blocked run; anything longer
+            # could be the secret itself, so only "url" is said.
+            domain = url_domain.match(value)
+            if domain:
+                rules.append(f"long-opaque url:{domain.group(1)}")
+            elif value.startswith(("http://", "https://")):
+                rules.append("long-opaque url")
+            else:
+                rules.append("long-opaque")
     if rules:
         bad.append(f"{number} ({', '.join(sorted(set(rules)))})")
 if bad:

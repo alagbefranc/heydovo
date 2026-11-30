@@ -27,6 +27,7 @@ cat > "$WORK/clean.txt" <<PLAN
       + value = "ops@heydovo.com"
       + email = "someone@example.com"
 │ POST "https://api.cloudflare.com/client/v4/zones/$hex32/email/routing/rules": 400 Bad Request
+│ see "https://developers.cloudflare.com/api/resources/email_routing/subresources/rules/methods/create/"
   # module.platform.cloudflare_queues_queue.events will be created
   + resource "cloudflare_queues_queue" "events" {
       + account_id = "$hex32"
@@ -95,6 +96,10 @@ s="$(rand 40)"; printf '│ GET "https://api.cloudflare.com/client/v4/accounts/x
 s="$(rand 40)"; printf '│ GET "https://api.cloudflare.com/client/v4/accounts/abc/cfd_tunnel/%s": 403\n' "$s" > "$WORK/case.txt"; expect_blocked "a secret as a Cloudflare API path segment" "$s"
 s="$(rand 44)"; printf '      + value = "http://api.cloudflare.com/client/v4/%s"\n' "$s" > "$WORK/case.txt"; expect_blocked "a plain-http look-alike of the Cloudflare API" "$s"
 s="$(rand 44)"; printf '      + value = "https://api.cloudflare.com.evil.example/client/v4/%s"\n' "$s" > "$WORK/case.txt"; expect_blocked "a look-alike Cloudflare API host" "$s"
+s="$(rand 44)"; printf '      + value = "https://developers.cloudflare.com/api/%s"\n' "$s" > "$WORK/case.txt"; expect_blocked "a secret in a Cloudflare docs path" "$s"
+s="$(rand 64 | tr 'A-Z' 'a-z' | tr -dc 'a-f0-9' | head -c 32)"; printf '      + value = "https://developers.cloudflare.com/api/%s"\n' "$s" > "$WORK/case.txt"; expect_blocked "a lowercase hex id in a Cloudflare docs path" "$s"
+s="$(rand 44)"; printf '      + value = "https://%s/path"\n' "$s" > "$WORK/case.txt"; expect_blocked "a token as a URL host" "$s"
+s="$(rand 30 | tr 'A-Z' 'a-z')"; printf '      + value = "https://%s.example.org/path/to/a/long/enough/page"\n' "$s" > "$WORK/case.txt"; expect_blocked "a token as a subdomain" "$s"
 s="correct-horse-battery-staple-orbit-lantern-quartz"; printf '      + value = "%s"\n' "$s" > "$WORK/case.txt"; expect_blocked "a lowercase passphrase" "$s"
 s="$(rand 64 | tr 'A-Z0-9' 'a-ja-j' | tr -dc 'a-z' | head -c 16)-$(rand 64 | tr 'A-Z0-9' 'a-ja-j' | tr -dc 'a-z' | head -c 12)-$(rand 64 | tr 'A-Z0-9' 'a-ja-j' | tr -dc 'a-z' | head -c 16)"; printf '      + value = "%s"\n' "$s" > "$WORK/case.txt"; expect_blocked "random lowercase with dashes" "$s"
 s="$(rand 64 | tr 'A-Z0-9' 'a-ja-j' | tr -dc 'a-z' | head -c 44)"; printf '  + resource "cloudflare_queue" "q" { value = "%s" }\n' "$s" > "$WORK/case.txt"; expect_blocked "a long value after a block header" "$s"
@@ -129,4 +134,4 @@ printf '      + value = "ops@heydovo.com"\n' > "$WORK/case.txt"; sh "$SCAN" "$WO
 if [ "$fail" -ne 0 ]; then
   exit 1
 fi
-echo "OK: the plan scan passes a clean plan and blocks 35 kinds of secret and hides 4 kinds of personal address without printing them"
+echo "OK: the plan scan passes a clean plan and blocks 39 kinds of secret and hides 4 kinds of personal address without printing them"
