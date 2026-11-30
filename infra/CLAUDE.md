@@ -19,11 +19,11 @@ Everything needed to create and deploy environments (staging, prod) as code. The
 ## Added scope (designed 2026-11-27)
 - The allow-list and its CI check cover service bindings and Queue producers for both wallet-payments-service and auth-security-service, entrypoint by entrypoint (their allowed-caller tables).
 - No secrets in Terraform state, plan output or CI logs (docs/SECURITY.md, Infrastructure): role passwords and Hyperdrive credentials are set by a rotation job outside Terraform (D-054); remote, encrypted, locked state in the R2 bucket `heydovo-tfstate` (S3 backend with a lock file); a CI scan of plan output for secret-shaped values.
-- Tools (D-054): Terraform 1.14, `cloudflare/cloudflare` 5.x, `supabase/supabase` 1.x, Checkov; database tests with pgTAP; migrations as plain SQL. GitHub environment `staging-infra` holds the Terraform token and the Supabase secrets; `staging` only deploys Workers.
+- Tools (D-054): Terraform 1.14, `cloudflare/cloudflare` 5.x, `supabase/supabase` 1.x, Checkov; database tests with pgTAP; migrations as plain SQL. GitHub environment `staging-infra` holds the Terraform token and the Supabase secrets; `dev` only deploys Workers to staging (D-055).
 - Monitoring baseline for staging: the alerts listed in docs/SECURITY.md, uptime checks on every `/health`, log retention of 90 days at most.
 - Backups: point-in-time recovery where the plan allows, R2 versioning for documents and evidence, and one rehearsed restore in staging.
 - Rotation job and runbooks for database role passwords and provider tokens.
-- Terraform is written as modules with per-environment variables, so production (docs/BUILD_PLAN.md step 23, docs/LAUNCH.md) is a new workspace, not new code. GitHub environments staging and prod with their own secrets and required reviewers.
+- Terraform is written as modules with per-environment variables, so production (docs/BUILD_PLAN.md step 23, docs/LAUNCH.md) is a new workspace, not new code. GitHub environments staging and prod with their own secrets and required reviewers (staging's are `dev` for Worker deploys and `staging-infra`, D-055).
 - AI Gateway and log retention settings match docs/ALGORITHMS.md §22.
 
 ## Terraform (step 3, D-054)

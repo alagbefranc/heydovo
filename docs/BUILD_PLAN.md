@@ -69,7 +69,7 @@ Work that is not code (legal drafts, provider approvals, tax and privacy sign-of
 > - Monitoring baseline and alerts, uptime checks on every `/health`, log retention of 90 days at most.
 > - Backups: point-in-time recovery where the plan allows, R2 versioning, and one rehearsed restore in staging.
 > - Rotation runbooks for database role passwords and provider tokens.
-> - Terraform as modules with per-environment variables, and GitHub environments staging and prod, so production in step 23 is a new workspace, not new code.
+> - Terraform as modules with per-environment variables, and GitHub environments staging and prod (staging's are `dev` for Worker deploys and `staging-infra`, D-055), so production in step 23 is a new workspace, not new code.
 > - Move the deploy workflow and the Worker template from `dev` to `staging` and remove the old dev Worker (D-053).
 
 **Done when:** `terraform plan` is clean and applied to staging; each runtime role can only see its own schema, cannot bypass RLS, and gets zero rows without context (tested); the CI check fails on an unlisted binding and on an unlisted Queue producer (tested); state and plan output contain no secrets (scanned); a restore has been rehearsed in staging; a test alert reaches the on-call contact.

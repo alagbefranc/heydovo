@@ -90,10 +90,10 @@ Kinds: **secret** (encrypted Worker secret / Secrets Store), **var** (plain Wran
 | admin-portal | NEXT_PUBLIC_APP_URL, NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY, NEXT_PUBLIC_SENTRY_DSN | API_GATEWAY binding |
 
 ## CI / infrastructure (GitHub Actions environment secrets, per environment)
-Two GitHub environments for staging (D-054): `staging` deploys Workers (its own Cloudflare token, Workers only); `staging-infra` runs Terraform, migrations and the role-password job. Production's are set up at step 23.
+Two GitHub environments for staging (D-054): `dev` deploys Workers to staging (its own Cloudflare token, Workers only; the name is the owner's choice, D-055); `staging-infra` runs Terraform, migrations and the role-password job. Production's are set up at step 23.
 | Name | Notes |
 |------|-------|
-| CLOUDFLARE_API_TOKEN | Scoped per job + environment: in `staging`, Workers deploys only; in `staging-infra`, the Terraform token |
+| CLOUDFLARE_API_TOKEN | Scoped per job + environment: in `dev` (staging deploys), Workers deploys only; in `staging-infra`, the Terraform token |
 | CLOUDFLARE_ACCOUNT_ID | Not secret, kept with the others |
 | SUPABASE_ACCESS_TOKEN | `-infra` only: Terraform, migrations, role passwords |
 | SUPABASE_DB_OWNER_PASSWORD | `-infra` only: migration owner role |

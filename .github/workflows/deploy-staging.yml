@@ -2,7 +2,9 @@ name: Deploy staging
 
 # Deploys the Worker template to the staging environment (D-053: staging and production are the only
 # hosted environments) and checks /health on its heydovo.com address.
-# Needs two secrets on the "staging" environment: CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID.
+# Needs two secrets on the GitHub environment "dev", which is the staging deploy environment (D-055):
+# CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID. The GitHub name `dev` is the owner's choice; it is not a
+# hosted dev environment (there is none, D-053), so do not rename it without the owner.
 # The token needs Account > Workers Scripts > Edit, Account > Account Settings > Read, and
 # Zone > Workers Routes > Edit on heydovo.com (for the custom domain), nothing more.
 on:
@@ -26,7 +28,7 @@ jobs:
     name: Deploy the Worker template to staging
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    environment: staging
+    environment: dev # the GitHub environment for staging deploys (D-055)
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -35,7 +37,7 @@ jobs:
       - name: Check that the credentials are set
         run: |
           if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
-            echo "::error::Add CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID as secrets of the staging environment."
+            echo "::error::Add CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID as secrets of the dev GitHub environment (D-055)."
             exit 1
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

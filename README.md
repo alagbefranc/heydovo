@@ -54,5 +54,5 @@ and High findings block the merge (`docs/TESTING.md`).
   logging with a correlationId, zod validation and the standard error shape.
 - New dependencies are pinned to an exact version that is at least 7 days old (`pnpm-workspace.yaml`).
 - The "Deploy staging" workflow deploys the Worker template and checks `/health`. It needs
-  `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` as secrets on a GitHub environment named `staging`
-  (staging and production are the only hosted environments, D-053).
+  `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` as secrets on the GitHub environment named `dev`,
+  which deploys to staging (D-055; staging and production are the only hosted environments, D-053).
