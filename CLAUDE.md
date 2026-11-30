@@ -33,7 +33,9 @@ The conversation is the product. Keep every customer and vendor flow as low-fric
 3. Write a short plan: files to create or change, tests to write, contracts touched. Stay inside the folder (plus `packages/contracts` only if a contract changes).
 4. For money, PIN, auth and order state: write the tests first.
 5. Implement. Run typecheck, lint and tests locally (`pnpm check` at the root, or `wrangler dev` and `vitest` in the folder).
-6. Update the folder's CLAUDE.md/README if behaviour changed. Summarise what changed and what's next.
+6. Update the folder's CLAUDE.md/README if behaviour changed.
+7. Independent review of the final staged diff, before every commit: spawn a separate Fable 5.2 subagent (`model: "fable"`). Give it the diff and the specs it must hold to (this file, the docs above, the owner's decisions in docs/DECISIONS.md), never the author's own reasoning or conclusions, so the review is not anchored. It only reports: findings ranked by severity, each with a concrete failure scenario. Fix the findings you verify, within the task's scope; anything outside it, or touching money, PIN or auth beyond the task, goes to the owner first ("Ask before you"). Security-sensitive changes also get the security pass in "Claude Code model routing".
+8. Summarise what changed and what's next, including what the review found, what was fixed and what is left open.
 
 ## Ask before you
 - add a dependency (check CVEs, licence, maintenance, size; pin the exact version, and it must be at least 7 days old: `pnpm-workspace.yaml` enforces this);

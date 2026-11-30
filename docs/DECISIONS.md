@@ -259,3 +259,10 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Owner action:** add Zone > Workers Routes > Edit on heydovo.com to the CI token. `heydovo-preview` and `heydovo-vendor-preview` are not deployed from this repo; give them heydovo.com custom domains in the dashboard and switch off their workers.dev routes.
 - **Open:** at launch, consider a Cloudflare account of Hey Dovo's own (move the heydovo.com zone), so a token or member of the shared account cannot change Hey Dovo's Workers and the other projects' cannot reach Hey Dovo (docs/ENV.md rule 6, least privilege).
 - **Status:** Applied in the repo; the deploy waits for the token permission.
+
+### D-045 An independent Fable review before every commit
+- **Question:** the owner wants a second pair of eyes on Claude's work, not anchored on Claude's own view ("independent model (Fable). you can add this too").
+- **Decision:** a separate Fable 5.2 subagent reviews Claude's changes against the specs (root CLAUDE.md, the docs, the owner's decisions here), never given the author's reasoning. It only reports findings, ranked, each with a concrete failure scenario; Claude fixes the ones it verifies within the task's scope, asks the owner about the rest, and tells the owner what was found, fixed and left open. Security-sensitive changes also get the security pass (D-001).
+- **Files:** CLAUDE.md ("How to run a session", step 7).
+- **How it was applied:** Claude read "add this too" as a review of the final staged diff before every commit [owner to confirm]. Today's two earlier commits (cfa15a0, 98abd9d) were reviewed after the fact; this entry's own commit was reviewed before it.
+- **Status:** Applied (the "every commit" reading open).
