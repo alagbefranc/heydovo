@@ -1,4 +1,4 @@
-# Email Routing for heydovo.com (infra/CLAUDE.md; D-054, D-060, D-062). Routing itself is already on for
+# Email Routing for heydovo.com (infra/CLAUDE.md; D-054, D-060, D-062, D-063). Routing itself is already on for
 # the zone (its MX, SPF and DKIM records were added when the owner enabled it), so Terraform
 # manages only the rules and DMARC. The owner's inbox is a verified destination address the owner
 # added once; it comes from the `staging-infra` secret OWNER_INBOX and never appears in the
@@ -7,9 +7,9 @@
 
 locals {
   has_owner_inbox = nonsensitive(trimspace(var.owner_inbox) != "")
-  # ops@ (alerts, D-060); support@, privacy@ and vendors@ (D-062).
-  # All go to the owner's inbox until there is a team.
-  forwarded_addresses = ["ops", "support", "privacy", "vendors"]
+  # ops@ (alerts, D-060); support@, privacy@ and vendors@ (D-062); admin@, the owner's admin-portal
+  # sign-in (D-063). All go to the owner's inbox until there is a team.
+  forwarded_addresses = ["ops", "support", "privacy", "vendors", "admin"]
 }
 
 resource "cloudflare_email_routing_rule" "to_owner" {

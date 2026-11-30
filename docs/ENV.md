@@ -107,8 +107,8 @@ Two GitHub environments for staging (D-054): `dev` deploys Workers to staging (i
 | SUPABASE_ACCESS_TOKEN | `-infra` only: Terraform, migrations, role passwords |
 | SUPABASE_DB_OWNER_PASSWORD | `-infra` only: migration owner role |
 | TF_STATE_ACCESS_KEY_ID / _SECRET | `-infra` only: Terraform state backend (R2 bucket `heydovo-tfstate`), encrypted at rest; an R2 key scoped to that bucket (D-057) |
-| OWNER_INBOX | `-infra` only: the owner's own inbox, where Email Routing forwards `ops@heydovo.com` (alerts, D-060) and `support@`, `privacy@` and `vendors@heydovo.com` (D-062); set by the owner, never written in the repository; it must be a verified destination address in Email Routing |
-| ADMIN_EMAILS | `-infra` only: the Google addresses of the staff allowed through Zero Trust Access to the admin portal, comma-separated; personal data, so a secret: never written in the repository, masked in CI logs (D-060) |
+| OWNER_INBOX | `-infra` only: the owner's own inbox, where Email Routing forwards `ops@heydovo.com` (alerts, D-060), `support@`, `privacy@` and `vendors@heydovo.com` (D-062), and `admin@heydovo.com` (D-063); set by the owner, never written in the repository; it must be a verified destination address in Email Routing |
+| ADMIN_EMAILS | `-infra` only: the Google addresses of the staff allowed through Zero Trust Access to the admin portal, comma-separated; staff addresses are usually personal data, so a secret (D-060, D-063): never written in the repository, masked in CI logs (D-060) |
 | SENTRY_AUTH_TOKEN | Release uploads |
 | SNYK_TOKEN | If Snyk is used |
 
