@@ -29,6 +29,9 @@ cat > "$WORK/clean.txt" <<PLAN
       + aud                        = "$(printf '%s' "$hex64" | rev)"
       + id                         = "6f1c2a7e-3b4d-4e5f-8a9b-0c1d2e3f4a5b"
       + passthrough_mode           = "enabled"
+      + queue_name = "heydovo-staging-reviews-disputes-service-from-auth-security"
+      + "order-booking-service-from-auth-security" = {
+          + queue    = "heydovo-staging-order-booking-service-from-auth-security"
 Plan: 1 to add, 0 to change, 0 to destroy.
 PLAN
 if ! sh "$SCAN" "$WORK/clean.txt" > /dev/null 2>&1; then
@@ -65,8 +68,12 @@ s="$(rand 30)"; printf '      + value = "%s!%s"\n' "$s" "$s" > "$WORK/case.txt";
 s="$(rand 40)"; printf '      + project_id = "sbp_%s"\n' "$s" > "$WORK/case.txt"; expect_blocked "a token under an id name" "$s"
 s="$(rand 48)"; printf '      + session_id = "%s"\n' "$s" > "$WORK/case.txt"; expect_blocked "a long value under an id name" "$s"
 mode="live"; s="$(rand 32)"; printf '      + value = "sk_%s_%s"\n' "$mode" "$s" > "$WORK/case.txt"; expect_blocked "an API key" "$s"
+s="$(rand 24)"; printf '      + queue_name = "heydovo-staging-%s-from-wallet"\n' "$s" > "$WORK/case.txt"; expect_blocked "a token inside a queue-like name" "$s"
+s="correct-horse-battery-staple-orbit-lantern-quartz"; printf '      + value = "%s"\n' "$s" > "$WORK/case.txt"; expect_blocked "a lowercase passphrase" "$s"
+s="$(rand 64 | tr 'A-Z0-9' 'a-ja-j' | tr -dc 'a-z' | head -c 16)-$(rand 64 | tr 'A-Z0-9' 'a-ja-j' | tr -dc 'a-z' | head -c 12)-$(rand 64 | tr 'A-Z0-9' 'a-ja-j' | tr -dc 'a-z' | head -c 16)"; printf '      + value = "%s"\n' "$s" > "$WORK/case.txt"; expect_blocked "random lowercase with dashes" "$s"
+s="order-booking-service-from-wallet-$(rand 64 | tr 'A-Z0-9' 'a-ja-j' | tr -dc 'a-z' | head -c 10)"; printf '      + value = "%s"\n' "$s" > "$WORK/case.txt"; expect_blocked "one foreign word in an own-looking name" "$s"
 
 if [ "$fail" -ne 0 ]; then
   exit 1
 fi
-echo "OK: the plan scan passes a clean plan and blocks 16 kinds of secret without printing them"
+echo "OK: the plan scan passes a clean plan and blocks 20 kinds of secret without printing them"

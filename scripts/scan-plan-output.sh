@@ -7,6 +7,7 @@ set -eu
 
 FILE="$1"
 GITLEAKS="${GITLEAKS_BIN:-gitleaks}"
+SERVICES_FILE="$(cd "$(dirname "$0")/.." && pwd)/infra/terraform/modules/platform/services.json"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 cp "$FILE" "$WORK/output.txt"
@@ -23,8 +24,8 @@ fi
 # 2. Shapes gitleaks does not know: a credential-named value (plain, quoted, escaped JSON or a
 # heredoc), a URL with a password in it, and a long opaque string. Terraform prints a sensitive
 # value as "(sensitive value)" and an unknown one as "(known after apply)"; only those are allowed.
-if ! python3 - "$WORK/output.txt" <<'PY'
-import re, sys
+if ! python3 - "$WORK/output.txt" "$SERVICES_FILE" <<'PY'
+import json, re, sys
 
 NAME = r"(?:password|passwd|pwd|pass(?![a-z])|passphrase|secret|token|private_key|api_key|access_key|client_secret|signing_key|credential|credentials|authorization)"
 SAFE = {"(sensitive value)", "(known after apply)", ""}
@@ -40,6 +41,17 @@ bearer = re.compile(r"\bbearer\s+[A-Za-z0-9._~+/=-]{8,}", re.I)
 # A long opaque string, except under names that hold hashes or ids (etag, aud, digest, *_id).
 opaque = re.compile(r'(?P<name>[\w.-]+)?\s*[=:]?\s*"(?P<value>[A-Za-z0-9+/_=!:.-]{40,})"')
 hash_name = re.compile(r"(?:etag|aud|audience|hash|digest|checksum|fingerprint|sha\d*|_id|^id)$", re.I)
+# Our own resource names, such as a queue name (heydovo-staging-order-booking-service-from-wallet):
+# dash-joined words that all come from a closed list, the words of the service names
+# (infra/terraform/modules/platform/services.json) and a few fixed ones. A passphrase or a random
+# lowercase string uses other words, so it is still caught.
+OWN_WORDS = {"heydovo", "staging", "prod", "from", "dlq", "secret", "recheck", "wallet",
+             "config", "oauth", "media", "docs", "evidence", "product", "images"}
+for service in json.load(open(sys.argv[2], encoding="utf-8")):
+    OWN_WORDS.update(service.split("-"))
+def own_name(value):
+    words = value.split("-")
+    return len(words) >= 3 and all(word in OWN_WORDS for word in words)
 
 def value_is_literal(raw):
     value = raw.strip().rstrip(",").strip()
@@ -63,6 +75,8 @@ for number, line in enumerate(open(sys.argv[1], encoding="utf-8", errors="replac
         value = long_value.group("value")
         # Only plain hex of exactly 32 or 64 characters is excused under an id or hash name.
         plain_hex = re.fullmatch(r"[0-9a-f]{32}|[0-9a-f]{64}", value, re.I) is not None
+        if own_name(value):
+            continue
         if not (hash_name.search(name) and plain_hex):
             hit = True
     if hit:
