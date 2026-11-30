@@ -58,7 +58,7 @@ Work that is not code (legal drafts, provider approvals, tax and privacy sign-of
 > - An outbox: a service writes the event in the same database transaction as the state change, and a publisher sends it to the Queue afterwards, so a crash can never lose an event (docs/SYSTEM_DESIGN.md, point 18).
 > - A circuit breaker for provider calls (Stripe, Telnyx, Uber Direct, OpenAI, maps): after repeated failures, stop calling for a short time and take the caller's documented fallback; timeouts on every external call.
 
-**Done when:** every client, fake and guard has tests, including the fast-path allow/deny lists ("yes but make it 3" must not pass), the vendor command tables (case, accents, spacing, code before or after the word, code alone, French words, wrong characters) and every row of the §15 decision table.
+**Done when:** every client, fake and guard has tests, including the fast-path allow/deny lists ("yes but make it 3" must not pass), the vendor command tables (case, accents, spacing, code before or after the word, code alone, French words, mistyped codes that re-prompt and never count, ordinary words and times that are never codes) and every row of the §15 decision table.
 
 ### Step 3 — `infra` (dev + staging)
 > Write Terraform for Cloudflare and Supabase as described in infra/CLAUDE.md for dev and staging only. Schemas, owner + runtime roles per service (runtime roles NOBYPASSRLS), the `ctx` helper schema and RLS baseline from docs/RLS_POLICIES.md, extensions, Queues + DLQs, KV (seeded with the default settings), R2, Hyperdrive (one config per service role, query caching off), AI Gateway, DNS/email records, hostnames and Worker routes for heydovo.com, the service-binding allow-list with its CI check, WAF/rate limits, Zero Trust app for admin. Checkov clean.
@@ -200,6 +200,8 @@ Work that is not code (legal drafts, provider approvals, tax and privacy sign-of
 **Done when:** eligibility, moderation, SLA and refund outcomes tested; a refund outcome without the approvals its amount needs is refused.
 
 ### Step 16 — `services/agent-orchestrator`
+> Before this step (D-047): the vendor-mode agent's tools and guards (accept with a ready time, decline with a reason, ready, start a substitution offer, pause, resume, help; each with its role, location, state, code and step-up checks) are designed in `packages/contracts` and reviewed by the owner.
+>
 > Build the ConversationDO, tool registry with guards from packages/sdk, prompt assembly with untrusted wrapping, OpenAI via AI Gateway (caching off), the consent check (fast path plus an isolated classifier, docs/CONVERSATION.md §3), templated status updates, onboarding flow, vendor mode (natural messages through vendor tools, short forms parsed in code, docs/CONVERSATION.md §5), handoff, output filter. Then build the AI evaluation suite.
 >
 > Also in this step:

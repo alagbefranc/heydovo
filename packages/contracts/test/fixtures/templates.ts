@@ -307,7 +307,7 @@ export const TEMPLATE_FIXTURES: {
       { ref: "D4821", refundCents: 3564, paidCents: 3564, refundTo: "wallet" },
       { ref: "D4821", refundCents: 3014, paidCents: 3564, refundTo: "card", code: "4F9" },
       { ref: "D4821", refundCents: 3014, paidCents: 3564, refundTo: "wallet" },
-      { ref: "D4821", refundCents: 0, paidCents: 3564, refundTo: "card", code: "7KQ" },
+      { ref: "D4821", refundCents: 0, paidCents: 3564, refundTo: "card", code: "7K3" },
     ],
     invalid: [
       { ref: "D4821", refundCents: 4000, paidCents: 3564, refundTo: "wallet" },
@@ -349,16 +349,18 @@ export const TEMPLATE_FIXTURES: {
   },
   "security.was_this_you": {
     valid: [
-      { event: "pin_reset", at: "a minute ago", code: "4F9" },
-      { event: "new_device", at: "at 3:42 pm", code: "7KQ" },
-      { event: "number_change", at: "at 3:42 pm", code: "R2D" },
-      { event: "unusual_payment", at: "a minute ago", code: "9CX" },
+      { event: "pin_reset", at: "a minute ago", code: "4F9", notMeUrl: LINK },
+      { event: "new_device", at: "at 3:42 pm", code: "7K3", notMeUrl: LINK },
+      { event: "number_change", at: "at 3:42 pm", code: "R2D", notMeUrl: LINK },
+      { event: "unusual_payment", at: "a minute ago", code: "9C4", notMeUrl: LINK },
     ],
     invalid: [
-      { event: "pin_reset", at: "a minute ago", code: "4F0" },
-      { event: "password_reset", at: "a minute ago", code: "4F9" },
-      { event: "pin_reset", at: "a minute ago" },
-      { event: "pin_reset", at: "a minute ago", code: "4F9", notMeUrl: LINK },
+      { event: "pin_reset", at: "a minute ago", code: "4F0", notMeUrl: LINK },
+      { event: "password_reset", at: "a minute ago", code: "4F9", notMeUrl: LINK },
+      { event: "pin_reset", at: "a minute ago", notMeUrl: LINK },
+      { event: "pin_reset", at: "a minute ago", code: "4F9" },
+      { event: "pin_reset", at: "a minute ago", code: "9CX", notMeUrl: LINK },
+      { event: "pin_reset", at: "a minute ago", code: "4F9", notMeUrl: HTTP_LINK },
     ],
   },
   "security.frozen": {
@@ -366,19 +368,40 @@ export const TEMPLATE_FIXTURES: {
     invalid: [{ unfreezeUrl: HTTP_LINK }, { notMeUrl: LINK }, {}],
   },
   "security.unfrozen": {
-    valid: [{ code: "7KQ" }],
-    invalid: [{ code: "7kq" }, { notMeUrl: LINK }, { code: "7KQ", notMeUrl: LINK }],
+    valid: [{ code: "7K3", notMeUrl: LINK }],
+    invalid: [{ code: "7k3", notMeUrl: LINK }, { notMeUrl: LINK }, { code: "7K3" }],
   },
   "security.not_me_link": {
     valid: [{ notMeUrl: LINK }],
     invalid: [{ notMeUrl: HTTP_LINK }, { notMeUrl: LINK, reason: "x" }],
   },
   "muse.linked": {
-    valid: [{ clientName: "Meta Muse", capCents: 5000, until: "3:42 pm tomorrow", code: "R2D" }],
+    valid: [
+      {
+        clientName: "Meta Muse",
+        capCents: 5000,
+        until: "3:42 pm tomorrow",
+        code: "R2D",
+        notMeUrl: LINK,
+      },
+    ],
     invalid: [
-      { clientName: "Meta Muse", capCents: 5000, until: "3:42 pm tomorrow", code: "R2DX" },
+      {
+        clientName: "Meta Muse",
+        capCents: 5000,
+        until: "3:42 pm tomorrow",
+        code: "R2DX",
+        notMeUrl: LINK,
+      },
       { clientName: "Meta Muse", capCents: 5000, until: "3:42 pm tomorrow", notMeUrl: LINK },
-      { clientName: "", capCents: 5000, until: "3:42 pm tomorrow", code: "R2D" },
+      { clientName: "Meta Muse", capCents: 5000, until: "3:42 pm tomorrow", code: "R2D" },
+      {
+        clientName: "",
+        capCents: 5000,
+        until: "3:42 pm tomorrow",
+        code: "R2D",
+        notMeUrl: LINK,
+      },
     ],
   },
   "muse.link_sent": {
@@ -461,7 +484,7 @@ export const TEMPLATE_FIXTURES: {
         area: "Riverdale",
         calloutCents: 9500,
         acceptMinutes: 10,
-        code: "7KQ",
+        code: "7K3",
       },
       {
         ref: "B4821",
@@ -484,7 +507,7 @@ export const TEMPLATE_FIXTURES: {
     valid: [{ ref: "D4821", minutesLeft: 5 }],
     invalid: [
       { ref: "D4821", minutesLeft: 0 },
-      { ref: "D4821", minutesLeft: 5, code: "9CX" },
+      { ref: "D4821", minutesLeft: 5, code: "9C4" },
     ],
   },
   "vendor.accepted_ready_prompt": {
@@ -498,14 +521,14 @@ export const TEMPLATE_FIXTURES: {
   },
   "vendor.code_reprompt": {
     valid: [
-      { action: "ready", ref: "D4821", code: "7KQ" },
-      { action: "pause", code: "9CX" },
+      { action: "ready", ref: "D4821", code: "7K3" },
+      { action: "pause", code: "9C4" },
     ],
     invalid: [
-      { action: "ready", code: "7KQ" },
+      { action: "ready", code: "7K3" },
       { action: "ready", ref: "D4821" },
-      { action: "accept", ref: "D4821", code: "7KQ" },
-      { action: "resume", code: "9CX" },
+      { action: "accept", ref: "D4821", code: "7K3" },
+      { action: "resume", code: "9C4" },
     ],
   },
   "vendor.already_done": {
@@ -536,9 +559,9 @@ export const TEMPLATE_FIXTURES: {
     invalid: [{ ref: "D4821", reason: "weather" }, { reason: "customer" }],
   },
   "vendor.pause_confirm": {
-    valid: [{ storeName: "Mama's Market", code: "9CX" }, { storeName: "Mama's Market" }],
+    valid: [{ storeName: "Mama's Market", code: "9C4" }, { storeName: "Mama's Market" }],
     invalid: [
-      { storeName: "", code: "9CX" },
+      { storeName: "", code: "9C4" },
       { storeName: "Mama's Market", code: "9C" },
     ],
   },
@@ -582,15 +605,15 @@ export const TEMPLATE_FIXTURES: {
   },
   "vendor.wrong_code": {
     valid: [
-      { action: "ready", ref: "D4821", code: "7KQ" },
+      { action: "ready", ref: "D4821", code: "7K3" },
       {},
-      { action: "pause", code: "9CX" },
+      { action: "pause", code: "9C4" },
       { action: "ready", ref: "D4821" },
     ],
     invalid: [
-      { code: "7KQ" },
-      { action: "ready", code: "7KQ" },
-      { action: "decline", ref: "D4821", code: "7KQ" },
+      { code: "7K3" },
+      { action: "ready", code: "7K3" },
+      { action: "decline", ref: "D4821", code: "7K3" },
     ],
   },
   "vendor.help": {

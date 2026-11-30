@@ -64,8 +64,18 @@ const cases: [string, z.ZodType, unknown[], unknown[]][] = [
     ],
   ],
   ["OrderRef", OrderRef, ["D4821", "P5520", "B482100"], ["4821", "X4821", "D48", "d4821"]],
-  ["PickupCode", PickupCode, ["K7P2QX"], ["K7P2Q", "K7P2Q0", "K7P2QI", "K7P2QL", "k7p2qx"]],
-  ["ActionCode", ActionCode, ["4F9", "7KQ"], ["4F", "4F90", "4O9", "410"]],
+  [
+    "PickupCode",
+    PickupCode,
+    ["K7P2QX", "2KXQPM"],
+    ["K7P2Q", "K7P2Q0", "K7P2QI", "K7P2QL", "k7p2qx", "THANKS", "234567"],
+  ],
+  [
+    "ActionCode",
+    ActionCode,
+    ["4F9", "7K3", "R2D", "A2B", "AB2"],
+    ["4F", "4F90", "4O9", "410", "YES", "THE", "OUI", "5PM", "2KG", "45M", "9CX", "777"],
+  ],
   [
     "SummaryHash",
     SummaryHash,

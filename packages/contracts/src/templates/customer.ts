@@ -140,8 +140,15 @@ const WAS_THIS_YOU_EN = "Was this you?";
 const WAS_THIS_YOU_FR = "Était-ce vous?";
 
 /** The plain (SMS) form adds the coded reply; the rich form has the buttons instead. */
-const notMeReplyEn = (code: string) => `If it wasn't you, reply "not me ${code}".`;
-const notMeReplyFr = (code: string) => `Si ce n'était pas vous, répondez « pas moi ${code} ».`;
+/**
+ * The SMS answer to "Was this you?": the alert code, and the secure `not_me` link as a fallback for
+ * when typed tries are used up (3 wrong codes, which a spoofed sender can cause). The link can only
+ * freeze, never unlock (D-047).
+ */
+const notMeReplyEn = (code: string, url: string) =>
+  `If it wasn't you, reply "not me ${code}" or tap this secure link: ${url}`;
+const notMeReplyFr = (code: string, url: string) =>
+  `Si ce n'était pas vous, répondez « pas moi ${code} » ou touchez ce lien sécurisé : ${url}`;
 
 // --- Summaries -----------------------------------------------------------------------------------
 
@@ -350,6 +357,7 @@ const WasThisYouVars = z.strictObject({
   /** When it happened, as a short phrase: "a minute ago", "at 3:42 pm". */
   at: When,
   code: AlertCode,
+  notMeUrl: HttpsUrl,
 });
 type WasThisYouVars = z.output<typeof WasThisYouVars>;
 
@@ -406,6 +414,7 @@ const MuseLinkedVars = z.strictObject({
   /** "3:42 pm tomorrow". */
   until: When,
   code: AlertCode,
+  notMeUrl: HttpsUrl,
 });
 type MuseLinkedVars = z.output<typeof MuseLinkedVars>;
 
@@ -886,8 +895,8 @@ export const customerTemplates = defineTemplates({
     /** One alert for a PIN reset, a new device, a number change or an unusual payment attempt. */
     vars: WasThisYouVars,
     text: {
-      en: (v) => `${alertEventEn(v)} ${WAS_THIS_YOU_EN} ${notMeReplyEn(v.code)}`,
-      fr: (v) => `${alertEventFr(v)} ${WAS_THIS_YOU_FR} ${notMeReplyFr(v.code)}`,
+      en: (v) => `${alertEventEn(v)} ${WAS_THIS_YOU_EN} ${notMeReplyEn(v.code, v.notMeUrl)}`,
+      fr: (v) => `${alertEventFr(v)} ${WAS_THIS_YOU_FR} ${notMeReplyFr(v.code, v.notMeUrl)}`,
     },
     rich: {
       text: {
@@ -932,10 +941,10 @@ export const customerTemplates = defineTemplates({
 
   "security.unfrozen": template({
     audience: "customer",
-    vars: z.strictObject({ code: AlertCode }),
+    vars: z.strictObject({ code: AlertCode, notMeUrl: HttpsUrl }),
     text: {
-      en: (v) => `${UNFROZEN_EN} ${WAS_THIS_YOU_EN} ${notMeReplyEn(v.code)}`,
-      fr: (v) => `${UNFROZEN_FR} ${WAS_THIS_YOU_FR} ${notMeReplyFr(v.code)}`,
+      en: (v) => `${UNFROZEN_EN} ${WAS_THIS_YOU_EN} ${notMeReplyEn(v.code, v.notMeUrl)}`,
+      fr: (v) => `${UNFROZEN_FR} ${WAS_THIS_YOU_FR} ${notMeReplyFr(v.code, v.notMeUrl)}`,
     },
     rich: {
       text: {
@@ -971,8 +980,8 @@ export const customerTemplates = defineTemplates({
     audience: "customer",
     vars: MuseLinkedVars,
     text: {
-      en: (v) => `${museLinkedEn(v)} ${WAS_THIS_YOU_EN} ${notMeReplyEn(v.code)}`,
-      fr: (v) => `${museLinkedFr(v)} ${WAS_THIS_YOU_FR} ${notMeReplyFr(v.code)}`,
+      en: (v) => `${museLinkedEn(v)} ${WAS_THIS_YOU_EN} ${notMeReplyEn(v.code, v.notMeUrl)}`,
+      fr: (v) => `${museLinkedFr(v)} ${WAS_THIS_YOU_FR} ${notMeReplyFr(v.code, v.notMeUrl)}`,
     },
     rich: {
       text: {

@@ -379,7 +379,7 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
       refId: Uuid.optional(),
     }),
     errors: ["CODE_INCORRECT", "CODE_LOCKED", "BLOCKED"],
-    note: "During a step-up hour only that number's step-up code is accepted (from the portal or the owner's email, never SMS); a reply code or a button token from that number is refused for the hour. 3 wrong step-up tries block vendor actions from that number for the hour, portal only, and alert the owner (answer 1a). The step-up code must be shown in the portal, so it is stored encrypted, not hashed, and never logged.",
+    note: "During a step-up hour only that number's step-up code is accepted (from the portal or the owner's email, never SMS); a reply code or a button token from that number is refused for the hour. 3 wrong step-up tries block vendor actions by SMS and RCS from that number for the rest of the hour (WhatsApp, with the step-up code, and the portal keep working) and alert the owner (D-034, D-047). The step-up code must be shown in the portal, so it is stored encrypted, not hashed, and never logged.",
     sensitive: ["code", "buttonToken"],
     shape: "mixed",
   },
@@ -630,7 +630,7 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
     ],
     sensitive: ["token", "pin"],
     shape: "designed",
-    note: "Open (owner): after an attacker's PIN reset the link, the OTP and the PIN can all be the attacker's; refuse self-unfreeze while a PIN-reset cooldown or SIM-change block is active?",
+    note: "Also BLOCK_NOT_LIFTABLE while a PIN-reset cooldown or a SIM-change block is active on the account: after a SIM swap the link, the OTP and the new PIN can all be the attacker's, so only staff lift it then (D-047).",
   },
 
   verifyStepUp: {

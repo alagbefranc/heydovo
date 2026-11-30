@@ -60,7 +60,7 @@ type CodedAction = z.output<typeof CodedAction>;
 
 const ORDER_ACTIONS: readonly CodedAction[] = ["ready"];
 
-/** With a code: "To mark D4821 ready, just tell me again and add 7KQ." Without: "… tap Confirm." */
+/** With a code: "To mark D4821 ready, just tell me again and add 7K3." Without: "… tap Confirm." */
 function promptEn(action: CodedAction, ref: string | undefined, code: string | undefined): string {
   const how = code === undefined ? "tap Confirm" : `just tell me again and add ${code}`;
   switch (action) {
@@ -248,8 +248,9 @@ const stepUpFr = (until: string) =>
  * Which lock fired (docs/ALGORITHMS.md §14, §17; D-034):
  * - `reply_codes`: too many wrong SMS reply codes. Coded commands by SMS stop; WhatsApp and the
  *   dashboard still work.
- * - `step_up`: 3 wrong step-up codes. Every vendor action from this number stops, on every channel,
- *   for the rest of the hour: the dashboard only.
+ * - `step_up`: 3 wrong step-up codes. Vendor actions from this number by text (SMS and RCS) stop for
+ *   the rest of the hour; WhatsApp (which verifies the sender, with the step-up code) and the
+ *   dashboard still work, and the owner is told (D-047).
  */
 const SmsLock = z.enum(["reply_codes", "step_up"]);
 
@@ -259,11 +260,11 @@ type SmsLockedVars = z.output<typeof SmsLockedVars>;
 const smsLockedEn = (v: SmsLockedVars) =>
   v.lock === "reply_codes"
     ? `Store actions by text are paused for this number until ${v.until}, after too many wrong codes. Please use the dashboard or WhatsApp.`
-    : `Store actions from this number are blocked until ${v.until}, after too many wrong codes, and the owner has been told. Please use the vendor dashboard.`;
+    : `Store actions by text from this number are blocked until ${v.until}, after too many wrong codes, and the owner has been told. Please use the vendor dashboard or WhatsApp.`;
 const smsLockedFr = (v: SmsLockedVars) =>
   v.lock === "reply_codes"
     ? `Les actions par texto pour le commerce sont suspendues pour ce numéro jusqu'à ${v.until}, après trop de codes incorrects. Utilisez le tableau de bord ou WhatsApp.`
-    : `Les actions pour le commerce depuis ce numéro sont bloquées jusqu'à ${v.until}, après trop de codes incorrects, et le propriétaire a été averti. Utilisez le tableau de bord du commerce.`;
+    : `Les actions par texto pour le commerce depuis ce numéro sont bloquées jusqu'à ${v.until}, après trop de codes incorrects, et le propriétaire a été averti. Utilisez le tableau de bord du commerce ou WhatsApp.`;
 
 const DocumentKind = z.enum([
   "id",

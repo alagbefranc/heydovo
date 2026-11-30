@@ -313,7 +313,8 @@ describe.each(ALL_TEMPLATES.map((def) => [def.key, def] as const))("%s", (key, d
     it("asks 'Was this you?': two buttons when rich, the coded 'not me' reply when plain", () => {
       const shape = Object.keys(shapeOf(def));
       expect(shape).toContain("code");
-      expect(shape).not.toContain("notMeUrl");
+      // The SMS form also carries the `not_me` link, a fallback when typed tries are used up (D-047).
+      expect(shape).toContain("notMeUrl");
       expect(def.sensitiveVars).toContain("code");
       expect(def.rich?.buttons.map((b) => b.kind)).toEqual(["was_me", "not_me"]);
       expect(def.rich?.buttons.map((b) => b.label.en)).toEqual([
@@ -328,10 +329,16 @@ describe.each(ALL_TEMPLATES.map((def) => [def.key, def] as const))("%s", (key, d
         expect(en.rich?.text).toContain("Was this you?");
         expect(fr.text).toContain("Était-ce vous?");
         expect(fr.rich?.text).toContain("Était-ce vous?");
-        expect(en.text).toContain(`If it wasn't you, reply "not me ${code}".`);
-        expect(fr.text).toContain(`Si ce n'était pas vous, répondez « pas moi ${code} ».`);
+        const url = String(vars["notMeUrl"]);
+        expect(en.text).toContain(
+          `If it wasn't you, reply "not me ${code}" or tap this secure link: ${url}`,
+        );
+        expect(fr.text).toContain(
+          `Si ce n'était pas vous, répondez « pas moi ${code} » ou touchez ce lien sécurisé : ${url}`,
+        );
         for (const out of [en, fr]) {
           expect(out.rich?.text).not.toContain(code);
+          expect(out.rich?.text).not.toContain(url);
           expect(out.text).not.toMatch(/unlock|débloqu/i);
         }
       }
@@ -360,10 +367,13 @@ describe("customer templates", () => {
     ).toEqual(["cancel.confirm", ...WAS_THIS_YOU_KEYS].sort());
   });
 
-  it("only security.not_me_link still takes a 'not me' link", () => {
-    expect(customerDefs.filter((def) => "notMeUrl" in shapeOf(def)).map((def) => def.key)).toEqual([
-      "security.not_me_link",
-    ]);
+  it("only security.not_me_link and the 'Was this you?' alerts take a 'not me' link", () => {
+    expect(
+      customerDefs
+        .filter((def) => "notMeUrl" in shapeOf(def))
+        .map((def) => def.key)
+        .sort(),
+    ).toEqual(["security.not_me_link", ...WAS_THIS_YOU_KEYS].sort());
   });
 
   it("marketing.footer_stop is the STOP / ARRÊT line, and the only keyword anywhere", () => {
@@ -501,8 +511,15 @@ describe("customer templates", () => {
       const def = TEMPLATES["security.was_this_you"];
       const texts = validOf(def.key).map((vars) => renderAny(def, "en", vars).text);
       expect(new Set(texts).size).toBe(texts.length);
-      expect(render(def, "en", { event: "pin_reset", at: "a minute ago", code: "4F9" }).text).toBe(
-        `Your Hey Dovo PIN was reset a minute ago. Was this you? If it wasn't you, reply "not me 4F9".`,
+      expect(
+        render(def, "en", {
+          event: "pin_reset",
+          at: "a minute ago",
+          code: "4F9",
+          notMeUrl: "https://heydovo.com/l/abc",
+        }).text,
+      ).toBe(
+        `Your Hey Dovo PIN was reset a minute ago. Was this you? If it wasn't you, reply "not me 4F9" or tap this secure link: https://heydovo.com/l/abc`,
       );
     });
 
@@ -632,7 +649,7 @@ describe("vendor templates", () => {
     }
   });
 
-  it("vendor.sms_locked: after wrong step-up codes, points to the dashboard only", () => {
+  it("vendor.sms_locked: after wrong step-up codes, blocks text and points to the dashboard or WhatsApp (D-047)", () => {
     const def = TEMPLATES["vendor.sms_locked"];
     const base = { until: "4:15 pm", notMeUrl: "https://heydovo.com/l/abc" } as const;
     for (const locale of LOCALES) {
@@ -644,8 +661,9 @@ describe("vendor templates", () => {
       }
       for (const t of [stepUp.text, stepUp.rich?.text ?? ""]) {
         expect(t).toContain("4:15 pm");
-        expect(t).not.toContain("WhatsApp");
+        expect(t).toContain("WhatsApp");
         expect(t).toMatch(locale === "en" ? /vendor dashboard/ : /tableau de bord du commerce/);
+        expect(t).toMatch(locale === "en" ? /owner has been told/ : /propriétaire a été averti/);
       }
     }
   });
@@ -678,13 +696,13 @@ describe("vendor templates", () => {
       render(TEMPLATES["vendor.code_reprompt"], "en", {
         action: "ready",
         ref: "D4821",
-        code: "7KQ",
+        code: "7K3",
       }).text,
-    ).toBe("To mark D4821 ready, just tell me again and add 7KQ.");
+    ).toBe("To mark D4821 ready, just tell me again and add 7K3.");
     expect(
-      render(TEMPLATES["vendor.pause_confirm"], "en", { storeName: "Mama's Market", code: "9CX" })
+      render(TEMPLATES["vendor.pause_confirm"], "en", { storeName: "Mama's Market", code: "9C4" })
         .text,
-    ).toContain("If yes, reply with 9CX.");
+    ).toContain("If yes, reply with 9C4.");
     expect(
       render(TEMPLATES["vendor.which_do_you_mean"], "en", { word: "yes", vendorRef: "D4821" }).text,
     ).toBe("Is that for store order D4821?");

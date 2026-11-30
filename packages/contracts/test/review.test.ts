@@ -35,7 +35,7 @@ function proofText(proof: NonNullable<MethodDef["web"]>["proof"]): string {
     case "link":
       return `link: ${proof.purposes.join(", ")}${proof.stepUp === "otp" ? ", confirmed by OTP" : ""}`;
     case "vendor_session":
-      return `vendor session: ${proof.roles.join(", ")}${proof.vendorStatus === "any" ? ", also before approval" : ""}${proof.freshTwoFactor ? ", fresh 2FA" : ""}`;
+      return `vendor session: ${proof.roles.join(", ")}${proof.vendorStatus === "any" ? ", also before approval" : ""}${proof.vendorStatus === "approved_or_inactive" ? ", also when paused or closed (read only)" : ""}${proof.freshTwoFactor ? ", fresh 2FA" : ""}`;
     case "applicant_session":
       return "applicant (AAL2, email verified, no vendor yet)";
     case "staff_session":

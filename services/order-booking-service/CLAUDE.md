@@ -33,6 +33,8 @@ Every allowed and forbidden transition, Workflow timeouts and retries, price cha
 
 ## Added scope (designed 2026-11-27)
 - One state, several doors (docs/ALGORITHMS.md §17): every vendor action takes the verified `actor` (docs/AUTH.md §6: staff id, vendor, role, locations, door); `status_events` gains `via` and `staff_id`; first action wins, and the loser gets `INVALID_TRANSITION` with the current state, who acted, how and when, so the caller can answer a late reply.
+- Pickup codes (D-048): 6 characters from the pickup-code alphabet with at least one letter and one digit (packages/contracts `PickupCode`), so a word like "THANKS" is never a pickup code.
+- Vendor portal reads `listVendorOrders` / `listVendorBookings` also serve a paused or closed vendor, read only, so it still sees its in-flight orders (D-047); every vendor write needs an approved vendor.
 - Delivery quotes (docs/ALGORITHMS.md §19, as changed by D-022 below): re-quote at confirmation and at booking, and the absorb cap.
 - The pickup code leaves this service once, in `order.ready` for pickup orders; only its hash is stored.
 - A dispute-outcome refund passes the staff approval ids from `dispute.resolved` to the wallet (docs/ALGORITHMS.md §20).

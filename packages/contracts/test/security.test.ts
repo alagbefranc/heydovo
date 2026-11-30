@@ -274,6 +274,22 @@ describe("what a browser can reach", () => {
     }
   });
 
+  it("a paused or closed vendor keeps only its read routes for in-flight work and money owed (D-047)", () => {
+    const inactive = webFacing.filter(
+      (def) =>
+        def.web?.proof.kind === "vendor_session" &&
+        def.web.proof.vendorStatus === "approved_or_inactive",
+    );
+    expect(inactive.map((def) => def.id).sort()).toEqual([
+      "order-booking-service.listVendorBookings",
+      "order-booking-service.listVendorOrders",
+      "wallet-payments-service.getVendorEarnings",
+      "wallet-payments-service.getVendorStatement",
+      "wallet-payments-service.listVendorPayouts",
+    ]);
+    for (const def of inactive) expect(def.kind, def.id).toBe("read");
+  });
+
   it("the step-up codes list takes the vendor from the actor and is short", () => {
     const def = RPC["auth-security-service"].listStepUpCodes;
     expect(fieldsOf(def.input).map(([field]) => field)).toEqual(["actor"]);

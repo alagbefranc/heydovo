@@ -67,15 +67,21 @@ export const OrderRef = z
   .meta({ id: "OrderRef" });
 
 /** The customer's pickup code. Sensitive: sent once, in the "ready" chat message only. */
+/** At least one letter and one digit, so an ordinary word ("THANKS") is never a pickup code (D-048). */
 export const PickupCode = z
   .string()
-  .regex(/^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{6}$/)
+  .regex(/^(?=.*[A-Z])(?=.*[2-9])[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{6}$/)
   .meta({ id: "PickupCode" });
 
 /** The 3-character reply code for the few commands that need one by SMS (§14, §17). */
+/**
+ * A reply or alert code: 3 characters, at least one letter and one digit, and never digits followed
+ * only by letters, so an ordinary word or a number with a unit ("YES", "THE", "5PM", "2KG") can
+ * never be read as a code, or count as a wrong one (D-048). 4F9 and R2D are codes; 9CX is not.
+ */
 export const ActionCode = z
   .string()
-  .regex(/^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{3}$/)
+  .regex(/^(?=.*[A-Z])(?=.*[2-9])(?![2-9]+[A-Z]+$)[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{3}$/)
   .meta({ id: "ActionCode" });
 
 /** sha256 of the canonical summary (docs/ALGORITHMS.md §4), lower-case hex. */

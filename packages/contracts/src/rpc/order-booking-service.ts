@@ -514,7 +514,10 @@ export const orderBookingMethods = defineMethods("order-booking-service", {
     kind: "read",
     callers: [],
     // The vendor and its locations come from the verified actor; staff see only their locations.
-    web: viaVendorSession(["owner", "manager", "staff"], { supplied: ["actor"] }),
+    web: viaVendorSession(["owner", "manager", "staff"], {
+      supplied: ["actor"],
+      vendorStatus: "approved_or_inactive",
+    }),
     input: z.strictObject({
       actor: VendorActor,
       status: z.array(OrderStatus).min(1).max(10).optional(),
@@ -530,7 +533,10 @@ export const orderBookingMethods = defineMethods("order-booking-service", {
   listVendorBookings: {
     kind: "read",
     callers: [],
-    web: viaVendorSession(["owner", "manager", "staff"], { supplied: ["actor"] }),
+    web: viaVendorSession(["owner", "manager", "staff"], {
+      supplied: ["actor"],
+      vendorStatus: "approved_or_inactive",
+    }),
     input: z.strictObject({
       actor: VendorActor,
       status: z.array(BookingStatus).min(1).max(10).optional(),

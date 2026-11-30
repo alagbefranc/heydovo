@@ -285,3 +285,36 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Second review:** an independent pass over these fixes found three problems in them (per-phone code counting broke "per alert"; a staff account closing through user-service would have failed the step-up; the dual-role answer overrode ALGORITHMS §17); all three were corrected before the commit.
 - **Open (for the owner):** the dual-role answer rule; self-unfreeze after an attacker's PIN reset; a link fallback in the SMS "Was this you?"; vendor-mode tools as a contract; the step-up lock-out a spoofer can trigger; paused or closed vendors seeing their in-flight orders and payouts; protected docs still describing the old YES matcher (SECURITY.md lines 38, 48, 53, 104, 105; THREAT_MODEL.md line 57; AUTH.md §2 has no unfreeze row; ALGORITHMS §4 and the §17 dual-role answer).
 - **Status:** Applied (questions above open).
+
+## 2026-11-30, fourth round ("all recommended")
+
+### D-047 Answers to the review's security questions (D-046)
+- **Question:** the open questions of D-046, each with a recommended answer; the owner accepted all the recommendations.
+- **Decision:**
+  1. No self-unfreeze while a PIN-reset cooldown or a SIM-change block is active (after a SIM swap the link, the OTP and the new PIN can all be the attacker's): staff only then.
+  2. After 3 wrong step-up codes, vendor actions from that number by SMS and RCS are off for the rest of the hour; WhatsApp (verified sender, still with the step-up code) and the dashboard keep working. Supersedes "every channel, portal only" in D-034.
+  3. The vendor-mode agent's tools and guards are designed in packages/contracts for the owner's review before step 16.
+  4. The SMS form of a "Was this you?" alert carries the alert code and the secure `not_me` link (a fallback once typed tries are used up; it can only freeze).
+  5. After `vendor.which_do_you_mean`, a yes as the very next message from that number, within 10 minutes and with no customer summary sent since, answers it.
+  6. A paused or closed vendor keeps read-only access to its own in-flight orders and bookings, payouts, earnings and statements; writes stay approved-only.
+  7. The protected docs are aligned with D-034 to D-046 and these answers.
+- **Files:** packages/contracts (`unfreeze` note, `verifyActionCode` note, `vendorStatus: "approved_or_inactive"` on the five read routes, "Was this you?" templates with `notMeUrl`, `vendor.sms_locked`, tests), docs/CONTRACTS.md, docs/BUILD_PLAN.md (step 16 prerequisite), services/agent-orchestrator, auth-security-service, api-gateway, order-booking-service, wallet-payments-service CLAUDE.md; docs/ALGORITHMS.md, docs/SECURITY.md, docs/THREAT_MODEL.md, docs/AUTH.md, docs/RLS_POLICIES.md, docs/CONVERSATION.md §5 and §6 (one sentence each).
+- **Status:** Applied (3 is a task before step 16).
+
+### D-048 Step 2 decisions
+- **Question:** the four questions of the Step 2 (packages/sdk) plan.
+- **Decision:**
+  1. Reply, alert and step-up codes have at least one letter and one digit and are never digits followed only by letters (4F9 and R2D are codes; 9CX, 5PM, YES are not); pickup codes have at least one letter and one digit. Draft contract change.
+  2. Only a well-formed code that fails verification counts as a wrong try; a mistyped code is re-prompted (capped as before).
+  3. STOP / ARRÊT always unsubscribe. On a verified vendor staff number, HELP / AIDE gets the vendor help (with the support line carriers require) and REPRENDRE opts back in if the number had unsubscribed, otherwise resumes the store.
+  4. In step 2, Claude may add the fake-import lint rule in packages/config and the outbox entry in docs/RLS_POLICIES.md.
+- **How it was applied:** `ActionCode` and `PickupCode` regexes (shared by the generator and the sdk parser), sample codes 7KQ → 7K3 and 9CX → 9C4. messaging-gateway keeps STOP/ARRÊT and opting back in, and passes HELP / AIDE / REPRENDRE to the agent, which knows staff numbers (no new caller permission needed).
+- **Files:** packages/contracts (primitives, fixtures, tests), docs/CONTRACTS.md, docs/BUILD_PLAN.md (step 2 "Done when"), packages/sdk/CLAUDE.md, services/messaging-gateway, agent-orchestrator, auth-security-service, order-booking-service CLAUDE.md, docs/ALGORITHMS.md §14, §16, §17, docs/RLS_POLICIES.md.
+- **Status:** Applied.
+
+### D-049 TypeSafe skill
+- **Question:** the owner asked to install the TypeSafe skill and use it on this project; which installation method?
+- **Decision:** the recommended one: the skill goes in the repo's `.claude/skills/typesafe-ai`, pinned in `skills-lock.json` (commit 302eea6), like the Telnyx and Refero skills, so every session has it. Claude read the whole skill first: guidance only, MIT, no scripts.
+- **How it applies:** the skill guides design of model judgments (CLAUDE.md "Skills"). Using TypeSafe in the product is a separate decision: a new AI provider, a privacy check, a THREAT_MODEL boundary and `TYPESAFE_API_KEY` for one service. The API key the owner pasted in chat is treated as exposed: rotate it and add the new one to the environment settings as `TYPESAFE_API_KEY`.
+- **Files:** .claude/skills/typesafe-ai, skills-lock.json, CLAUDE.md ("Skills").
+- **Status:** Applied.

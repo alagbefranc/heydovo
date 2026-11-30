@@ -63,6 +63,14 @@
       "sourceType": "github",
       "skillPath": "skills/telnyx-whatsapp-javascript/SKILL.md",
       "computedHash": "1e882c23ec42b9c8f4a713045fbc2bf7227cdd2e0a251828a3747a70b1130caf"
+    },
+    "typesafe-ai": {
+      "source": "typesafe-ai/skills",
+      "commit": "302eea662c54bca6730873fe245bec1d69ebc23d",
+      "sourceType": "github",
+      "skillPath": "skills/typesafe-ai/SKILL.md",
+      "computedHash": "a6d55f954bdee91ffcb208c42fe31cfba71594bc4d6bf63c0fed22bdb81df3d9",
+      "installMode": "copy"
     }
   }
 }

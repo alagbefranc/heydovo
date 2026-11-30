@@ -368,7 +368,10 @@ export const walletPaymentsMethods = defineMethods("wallet-payments-service", {
     kind: "read",
     callers: [],
     // Owner and manager read earnings (AUTH.md §7); the scope comes from the verified actor.
-    web: viaVendorSession(["owner", "manager"], { supplied: ["actor"] }),
+    web: viaVendorSession(["owner", "manager"], {
+      supplied: ["actor"],
+      vendorStatus: "approved_or_inactive",
+    }),
     input: z.strictObject({ actor: VendorActor, period: Period, format: z.enum(["json", "csv"]) }),
     output: z.union([
       z.object({
@@ -404,7 +407,10 @@ export const walletPaymentsMethods = defineMethods("wallet-payments-service", {
   listVendorPayouts: {
     kind: "read",
     callers: [],
-    web: viaVendorSession(["owner", "manager"], { supplied: ["actor"] }),
+    web: viaVendorSession(["owner", "manager"], {
+      supplied: ["actor"],
+      vendorStatus: "approved_or_inactive",
+    }),
     input: z.strictObject({
       actor: VendorActor,
       status: z
@@ -431,7 +437,10 @@ export const walletPaymentsMethods = defineMethods("wallet-payments-service", {
   getVendorEarnings: {
     kind: "read",
     callers: [],
-    web: viaVendorSession(["owner", "manager"], { supplied: ["actor"] }),
+    web: viaVendorSession(["owner", "manager"], {
+      supplied: ["actor"],
+      vendorStatus: "approved_or_inactive",
+    }),
     input: z.strictObject({ actor: VendorActor, period: Period }),
     /** The Earnings page: what was sold, kept, refunded and paid, and what is still held. */
     output: z.object({

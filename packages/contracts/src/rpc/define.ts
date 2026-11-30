@@ -16,7 +16,9 @@ export type RpcMeta = z.infer<typeof RpcMeta>;
  *   `stepUp: "otp"` the link must also have been confirmed with an OTP (AUTH.md §2 step-up).
  * - `vendor_session`: a Supabase JWT at AAL2 with vendor membership in `app_metadata`.
  *   `vendorStatus: "approved"` (the default) refuses a vendor that is not approved yet; `"any"`
- *   marks an onboarding route that also works while the application is under review (D-023).
+ *   marks an onboarding route that also works while the application is under review (D-023);
+ *   `"approved_or_inactive"` marks a read route a paused or closed vendor keeps, so it still sees
+ *   its in-flight orders and the money owed to it (D-047).
  * - `applicant_session`: a Supabase JWT at AAL2 with a verified email and no vendor membership yet:
  *   only the sign-up routes (D-023).
  * - `staff_session`: the Zero Trust Access JWT plus a Supabase JWT at AAL2 with a staff role.
@@ -26,7 +28,7 @@ export type Proof =
   | {
       kind: "vendor_session";
       roles: readonly VendorStaffRole[];
-      vendorStatus: "approved" | "any";
+      vendorStatus: "approved" | "any" | "approved_or_inactive";
       /** The session must show a 2FA within the last 10 minutes (docs/AUTH.md §4 step-up). */
       freshTwoFactor: boolean;
     }
@@ -198,7 +200,10 @@ export const viaLink = (
 
 export const viaVendorSession = (
   roles: readonly VendorStaffRole[],
-  options: RouteOptions & { vendorStatus?: "approved" | "any"; freshTwoFactor?: boolean } = {},
+  options: RouteOptions & {
+    vendorStatus?: "approved" | "any" | "approved_or_inactive";
+    freshTwoFactor?: boolean;
+  } = {},
 ): WebRoute => ({
   app: "vendor-portal",
   entrypoint: WEB_ENTRYPOINT["vendor-portal"],
