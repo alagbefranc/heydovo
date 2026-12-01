@@ -120,25 +120,35 @@ jobs:
         env:
           SITE: https://www-staging.heydovo.com
         run: |
-          set -eo pipefail
+          set -uo pipefail
           sleep 20
-          curl --fail --silent --show-error --retry 18 --retry-delay 10 --retry-all-errors \
-            --doh-url https://cloudflare-dns.com/dns-query \
-            "$SITE/health" | tee "$RUNNER_TEMP/website-health.json"
-          echo
-          if ! grep -qxF '{"status":"ok","service":"website"}' "$RUNNER_TEMP/website-health.json"; then
-            echo "::error::$SITE/health is not the website's own answer"
+          # Each response goes to a file (no pipes, no /dev/null), and a failing curl names itself:
+          # the runner's curl once exited 23 (write error) with no message on a piped check.
+          fetch() { # fetch <name> <url> <retries>
+            curl --silent --show-error --retry "$3" --retry-delay 10 --retry-all-errors \
+              --doh-url https://cloudflare-dns.com/dns-query \
+              --dump-header "$RUNNER_TEMP/$1.headers" --output "$RUNNER_TEMP/$1.body" "$2"
+            rc=$?
+            if [ "$rc" -ne 0 ]; then
+              echo "::error::curl exited $rc for $2"
+              exit 1
+            fi
+            tr -d '\r' < "$RUNNER_TEMP/$1.headers" > "$RUNNER_TEMP/$1.txt"
+          }
+          status_of() { grep -E '^HTTP/' "$RUNNER_TEMP/$1.txt" | tail -1 | awk '{print $2}'; }
+
+          fetch health "$SITE/health" 18
+          cat "$RUNNER_TEMP/health.body"; echo
+          if [ "$(status_of health)" != "200" ] || ! grep -qxF '{"status":"ok","service":"website"}' "$RUNNER_TEMP/health.body"; then
+            echo "::error::$SITE/health is not the website's own 200 answer"
             exit 1
           fi
+
           # /health answered, so the hostname resolves: a few retries cover a passing error only.
-          status=$(curl --silent --show-error --retry 3 --retry-delay 5 \
-            --doh-url https://cloudflare-dns.com/dns-query \
-            --dump-header "$RUNNER_TEMP/home.headers" --output /dev/null --write-out '%{http_code}' \
-            "$SITE/")
-          tr -d '\r' < "$RUNNER_TEMP/home.headers" > "$RUNNER_TEMP/home.txt"
+          fetch home "$SITE/" 3
           grep -iE '^(HTTP/|content-security-policy:|x-robots-tag:)' "$RUNNER_TEMP/home.txt" || true
-          if [ "$status" != "200" ]; then
-            echo "::error::$SITE/ answered $status, not 200"
+          if [ "$(status_of home)" != "200" ]; then
+            echo "::error::$SITE/ answered $(status_of home), not 200"
             exit 1
           fi
           if ! grep -qiE "^content-security-policy: .*'nonce-[A-Za-z0-9+/]{16,}={0,2}'" "$RUNNER_TEMP/home.txt"; then
