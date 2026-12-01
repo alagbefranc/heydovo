@@ -111,3 +111,6 @@ Decided or designed on 2026-11-27 and written into the docs: the spending hold a
 
 Accepted by choice, to keep the conversation low-friction:
 - On SMS the sender's phone number is the identity for chat, and it can be faked. The commands that cost money or stop a store need a reply code. Plain accept and decline, RESUME, address changes, disputes and reviews do not; they rely on the confirmation message, the dashboard and the step-up rule (steps 8, 16).
+
+## Dependencies
+- On or after 2026-12-05: pin cross-spawn to 7.1.0 (pnpm overrides in `pnpm-workspace.yaml`), check `pnpm why cross-spawn -r` shows only 7.1.0, and remove the CVE-2026-137199 line from `.trivyignore` (D-069). The waiver ends at the start of 2026-12-07 either way.

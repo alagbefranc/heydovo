@@ -1,0 +1,11 @@
+# Time-boxed waivers for the CI dependency scan (Trivy reads this file from the repository root).
+# Each line names one finding and an expiry date; from that date on, Trivy reports it again.
+# Every waiver is an owner decision in docs/DECISIONS.md.
+
+# D-069: cross-spawn 7.0.6, command injection when spawning batch files on Windows. The npm package
+# reaches the repository only through developer tools (ESLint, in @heydovo/config); Next.js's own
+# vendored copy is not bundled into the Worker, and Workers cannot spawn processes. The fix, 7.1.0,
+# was published 2026-11-28T18:48Z and passes the 7-day release-age rule from 2026-12-05T18:48Z; then
+# cross-spawn is pinned to 7.1.0 (pnpm overrides) and this line removed. The waiver covers
+# 2026-12-06 too, and ends at the start of 2026-12-07.
+CVE-2026-137199 exp:2026-12-07

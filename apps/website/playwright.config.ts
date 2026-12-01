@@ -11,6 +11,7 @@ import { defineConfig, devices } from "@playwright/test";
  * the build stamp) with ENVIRONMENT=local, then `wrangler dev` (OpenNext's preview). Set E2E_BASE_URL to test a running server instead (for
  * example www-staging.heydovo.com in part 2).
  */
+/** Must match the port in package.json's `e2e:serve`. */
 const PORT = 8787;
 const baseURL = process.env["E2E_BASE_URL"] ?? `http://127.0.0.1:${String(PORT)}`;
 
@@ -45,7 +46,9 @@ export default defineConfig({
         webServer: {
           // The build stamp must be "local", matching wrangler.jsonc's ENVIRONMENT var, or the Worker
           // refuses to serve (src/worker/build-stamp.ts).
-          command: `ENVIRONMENT=local pnpm build:worker && pnpm exec wrangler dev --port ${String(PORT)} --ip 127.0.0.1`,
+          // A package script with literal arguments: scripts/check-bindings.mjs cannot read Wrangler
+          // arguments built at run time, so it refuses them (infra/CLAUDE.md, allow-list).
+          command: "pnpm e2e:serve",
           url: `${baseURL}/`,
           reuseExistingServer: !process.env["CI"],
           timeout: 300_000,

@@ -12,7 +12,8 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "e2e:serve": "ENVIRONMENT=local pnpm build:worker && wrangler dev --port 8787 --ip 127.0.0.1"
   },
   "dependencies": {
     "@astryxdesign/core": "0.7.17",
