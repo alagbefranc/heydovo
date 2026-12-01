@@ -16,10 +16,10 @@ export const fr: LandingCopy = {
   lang: "fr",
   htmlLang: "fr-CA",
   meta: {
-    // research.md §8.2 (the description ends where §8.2's draft does, within 160 characters)
+    // research.md §8.2 as changed by D-070 (local stores for every community), 120 to 160 characters
     title: "Épicerie et réparations par texto | Hey Dovo",
     description:
-      "Textez ou appelez un seul numéro. Dovo commande chez les épiceries africaines et spécialisées du quartier et réserve des gens de métier.",
+      "Textez ou appelez un seul numéro. Dovo commande chez les épiceries et commerces spécialisés du quartier et réserve des gens de métier.",
     ogLocale: "fr_CA",
     ogAlternateLocale: "en_CA",
   },
@@ -38,7 +38,7 @@ export const fr: LandingCopy = {
   },
   hero: {
     eyebrow: "Texto, WhatsApp ou appel",
-    lead: "Commandez à votre épicerie africaine par texto.",
+    lead: "Commandez à votre épicerie de quartier par texto.",
     echo: "Réservez un plombier de la même façon.",
     supportLead: "Textez ou appelez le ",
     supportTail:
@@ -172,7 +172,7 @@ export const fr: LandingCopy = {
     lead: "Prenez les commandes par texto.",
     echo: "Gardez votre comptoir tel qu’il est.",
     intro:
-      "Pour les épiceries africaines, antillaises et spécialisées, et pour les plombiers, électriciens, bricoleurs et entreprises de ménage. Dovo vous apporte des commandes payées et des travaux réservés par des gens du quartier.",
+      "Pour les épiceries et commerces spécialisés de quartier, de tous horizons, et pour les plombiers, électriciens, bricoleurs et entreprises de ménage. Dovo vous apporte des commandes payées et des travaux réservés par des gens du quartier.",
     points: [
       "Acceptez une commande en répondant avec vos mots, ou dans le tableau de bord.",
       `Ni tablette ni autre application${T}: les commandes arrivent sur le téléphone que vous utilisez déjà.`,

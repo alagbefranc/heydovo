@@ -5,7 +5,7 @@ Read this at the start of every session. It is short on purpose; the details liv
 ## What we are building
 Hey Dovo (heydovo.com) is a text- and voice-first AI household agent for Canada. There is no app.
 Users text or call one number. Dovo:
-- orders from local stores (focus: African and specialty grocers not on Uber Eats/DoorDash), for pickup or delivery;
+- orders from local grocers and specialty stores in the customer's neighbourhood, for every community, focusing on those not on Uber Eats/DoorDash (D-070), for pickup or delivery;
 - books trades (plumbers, electricians, handypeople, cleaners) from vendors registered on OUR platform;
 - pays from a prepaid wallet (approved with a PIN on a secure web page) or a one-time payment link.
 Vendors run their business in the vendor portal. Staff run the platform from the admin portal. The public website (landing page, `/start` link, legal pages) is `apps/website`.

@@ -24,3 +24,4 @@ How to read them together:
 - Where `critique.md` and `research.md` differ, the critique wins, except where D-065 decides otherwise.
 - Routes, page titles and structured data follow `apps/website/CLAUDE.md` and `research.md` §8. What `seo-aeo.md` adds beyond them (city pages, a `/faq` page, FAQ markup, other titles) are proposals for the owner (D-065, "Open").
 - Only what is true on the day a page goes live is published: an FAQ answer about calls (step 21), trades or partner stores goes live only once that exists, and no city is named as served before launch cities are decided.
+- Positioning (D-070): Dovo serves local stores for every community. Where `research.md`, `critique.md` or `seo-aeo.md` speak of African grocers as the focus (copy, headline, keyword targets), D-070 replaces it: the site says "your local store".

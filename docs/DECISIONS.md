@@ -581,3 +581,11 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Decision** (the owner, 2026-12-01): a time-boxed waiver. `.trivyignore` ignores this one finding until 2026-12-06 (read as through that day: `exp:2026-12-07`, the date from which Trivy reports it again). On or after 2026-12-05, cross-spawn is pinned to 7.1.0 through pnpm overrides and the waiver is removed. Every other finding still blocks.
 - **Readings applied:** the npm package cross-spawn reaches the repository only through developer tools (ESLint, in `@heydovo/config`); Next.js keeps its own vendored copy, which the Worker does not bundle, and Workers cannot spawn processes; CI runs on Linux. 7.1.0 passes the release-age rule from 2026-12-05T18:48Z.
 - **Status:** Waiver applied; the pin is due on 2026-12-05 (docs/OPEN_ITEMS.md).
+
+### D-070 Local stores for every community, not "African grocers"
+- **Question:** the website's headline and copy said "your African grocer" (from the design research's brief and the root CLAUDE.md "focus: African and specialty grocers").
+- **Decision** (the owner, 2026-12-01): Dovo is not limited to African stores; it is for every community. The site says "your local store".
+- **Readings applied:** the headline is "Order from your local store by text." (French "Commandez à votre épicerie de quartier par texto.", the usual Canadian French for a local grocer); the descriptions name what Dovo orders from, the grocers and specialty stores in your neighbourhood; the root CLAUDE.md product line says local grocers and specialty stores for every community, still focusing on those not on Uber Eats/DoorDash; where docs/design/website (research, critique, SEO research) treats African grocers as the focus, this replaces it.
+- **Open (for the owner):** the example conversation (a jollof order) and the photographs (mostly Black Canadian households and store owners, plantains and yams) still show one community: change the example order, and add photographs of other communities (new generated ones, or real photographs of partner stores).
+- **Docs aligned:** CLAUDE.md, docs/CONVERSATION.md (an example), docs/design/website/README.md, apps/website copy (English and French), the Open Graph images, the launch gate's evidence phrases, the e2e headline checks.
+- **Status:** Applied.

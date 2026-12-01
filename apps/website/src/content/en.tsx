@@ -8,7 +8,7 @@ export const en: LandingCopy = {
     // research.md §8.2
     title: "Order groceries and book trades by text | Hey Dovo",
     description:
-      "Text or call one number. Dovo orders from local African and specialty grocers and books plumbers, electricians and cleaners. You approve every charge.",
+      "Text or call one number. Dovo orders from the grocers and specialty stores in your neighbourhood and books plumbers and electricians. You approve every charge.",
     ogLocale: "en_CA",
     ogAlternateLocale: "fr_CA",
   },
@@ -27,7 +27,7 @@ export const en: LandingCopy = {
   },
   hero: {
     eyebrow: "Text, WhatsApp or call",
-    lead: "Order from your African grocer by text.",
+    lead: "Order from your local store by text.",
     echo: "Book a plumber the same way.",
     supportLead: "Text or call ",
     supportTail:
@@ -160,7 +160,7 @@ export const en: LandingCopy = {
     lead: "Take orders by text.",
     echo: "Keep your counter the way it is.",
     intro:
-      "For African, Caribbean and specialty grocers, and for plumbers, electricians, handypeople and cleaners. Dovo brings you paid orders and booked jobs from people nearby.",
+      "For neighbourhood grocers and specialty stores of every kind, and for plumbers, electricians, handypeople and cleaners. Dovo brings you paid orders and booked jobs from people nearby.",
     points: [
       "Accept an order by replying in your own words, or in the dashboard.",
       "No tablet and no extra app: orders come to the phone you already use.",

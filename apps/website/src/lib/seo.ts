@@ -43,13 +43,13 @@ export const OG_IMAGES: Readonly<
     url: "/images/og-en.jpg",
     width: 1200,
     height: 630,
-    alt: "Hey Dovo: Order from your African grocer by text. Book a plumber the same way.",
+    alt: "Hey Dovo: Order from your local store by text. Book a plumber the same way.",
   },
   fr: {
     url: "/images/og-fr.jpg",
     width: 1200,
     height: 630,
-    alt: "Hey Dovo\u00A0: Commandez à votre épicerie africaine par texto. Réservez un plombier de la même façon.",
+    alt: "Hey Dovo\u00A0: Commandez à votre épicerie de quartier par texto. Réservez un plombier de la même façon.",
   },
 };
 

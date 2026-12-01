@@ -31,7 +31,7 @@ export const CLAIMS: readonly LaunchClaim[] = [
     claim: "Order from local grocers by text (SMS and RCS), with the full price before any charge",
     steps: [8, 9, 11, 13, 16],
     ready: false,
-    evidence: { en: /grocer by text/, fr: /épicerie africaine par texto/ },
+    evidence: { en: /store by text/, fr: /épicerie de quartier par texto/ },
   },
   {
     id: "phone-calls",

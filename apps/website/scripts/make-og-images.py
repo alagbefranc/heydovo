@@ -17,8 +17,8 @@ PHOTO_W = 520
 INK, ECHO, MUTED, DOT, WAYFINDING = "#0F0F0F", "#898989", "#4C4C4C", "#DBDBDB", "#0C76FE"
 
 HEADLINES = {
-    "en": ("Text, WhatsApp or call", ["Order from your", "African grocer", "by text."], ["Book a plumber", "the same way."]),
-    "fr": ("Texto, WhatsApp ou appel", ["Commandez à votre", "épicerie africaine", "par texto."], ["Réservez un plombier", "de la même façon."]),
+    "en": ("Text, WhatsApp or call", ["Order from your", "local store", "by text."], ["Book a plumber", "the same way."]),
+    "fr": ("Texto, WhatsApp ou appel", ["Commandez à votre", "épicerie de quartier", "par texto."], ["Réservez un plombier", "de la même façon."]),
 }
 
 

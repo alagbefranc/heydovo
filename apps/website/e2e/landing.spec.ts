@@ -13,14 +13,14 @@ const PAGES = [
   {
     path: "/",
     lang: "en-CA",
-    h1: "Order from your African grocer by text. Book a plumber the same way.",
+    h1: "Order from your local store by text. Book a plumber the same way.",
     canonical: ORIGIN,
     twin: "/fr",
   },
   {
     path: "/fr",
     lang: "fr-CA",
-    h1: "Commandez à votre épicerie africaine par texto. Réservez un plombier de la même façon.",
+    h1: "Commandez à votre épicerie de quartier par texto. Réservez un plombier de la même façon.",
     canonical: `${ORIGIN}/fr`,
     twin: "/",
   },
