@@ -6,14 +6,16 @@ import type { ReactNode } from "react";
 import { VENDOR_PORTAL } from "../../config/site";
 import type { LandingCopy } from "../../content/types";
 import { PATHS } from "../../lib/paths";
-import { PHOTOS } from "../../lib/photos";
+import { DRAWINGS, PHOTOS } from "../../lib/photos";
 import { Placeholder } from "../Placeholder";
+import { Drawing } from "./Drawing";
 import { ArrowUpRight } from "./icons";
 
 /**
  * For stores and trades (research.md §5.4): tinted panel, black pill to the vendor portal sign-up.
- * The photograph is the counter still life, not a person, so nothing implies a real vendor said or
- * endorsed anything (critique.md item 8, visual-QA item 10).
+ * The photograph is a bakery still life, not a person, so nothing implies a real vendor said or
+ * endorsed anything (critique.md item 8, visual-QA item 10). The shop-front drawing sits beside the
+ * eyebrow and heading.
  */
 export function VendorCallout({ copy }: { copy: LandingCopy }): ReactNode {
   const { vendors } = copy;
@@ -22,15 +24,18 @@ export function VendorCallout({ copy }: { copy: LandingCopy }): ReactNode {
       <div className="container">
         <div className="vendors__panel">
           <div className="vendors__text">
-            <Eyebrow>{vendors.eyebrow}</Eyebrow>
-            <TwoToneHeading
-              level={2}
-              id="vendors-title"
-              className="h2 vendors__title"
-              lead={vendors.lead}
-              echo={vendors.echo}
-              echoTone="muted"
-            />
+            <div className="vendors__head">
+              <Eyebrow>{vendors.eyebrow}</Eyebrow>
+              <TwoToneHeading
+                level={2}
+                id="vendors-title"
+                className="h2 vendors__title"
+                lead={vendors.lead}
+                echo={vendors.echo}
+                echoTone="muted"
+              />
+              <Drawing drawing={DRAWINGS.shopfront} className="vendors__drawing" />
+            </div>
             <p className="lede vendors__intro">{vendors.intro}</p>
             <ul className="vendors__points">
               {vendors.points.map((point) => (
@@ -57,9 +62,9 @@ export function VendorCallout({ copy }: { copy: LandingCopy }): ReactNode {
           </div>
           <div className="vendors__media">
             <PhotoTile
-              {...PHOTOS.counter}
+              {...PHOTOS.bakery}
               sizes="(min-width: 768px) 420px, calc(100vw - 72px)"
-              alt={copy.alt.counter}
+              alt={copy.alt.bakery}
               className="vendors__photo"
             />
           </div>

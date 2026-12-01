@@ -26,7 +26,7 @@ describe("formatCad", () => {
 
 describe("sumCents", () => {
   it("adds integer cents exactly", () => {
-    expect(sumCents([1499, 398, 249, 199, 396, 799, 250, 136])).toBe(3926);
+    expect(sumCents([629, 479, 349, 189, 599, 799, 250, 137])).toBe(3431);
     expect(sumCents([])).toBe(0);
   });
 

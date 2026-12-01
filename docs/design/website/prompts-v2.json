@@ -1,0 +1,101 @@
+[
+  {
+    "name": "market-morning",
+    "kind": "photo",
+    "purpose": "Hero tile 2 (replaces phone-by-the-stove). 1:1 master, 4:5 crop safe on the hands and bag.",
+    "size": "1024x1024",
+    "quality": "high",
+    "background": "opaque",
+    "prompt": "Unposed documentary photograph in a small East Asian grocery in Richmond, British Columbia. Canon EOS R6 II, 35mm lens at f/2.8 from the customer's side of the counter. Early morning in January, grey window light from the right, fluorescent tubes overhead. The shopkeeper, a Chinese Canadian man in his sixties with thinning grey hair, a navy quilted vest over a plaid flannel shirt, lowers a bunch of bok choy into a creased brown paper bag with his right hand while his left hand holds the bag open, eyes on the bag. On the worn steel counter: a block of tofu in a plain clear tub, green onions, a net of ginger, a roll of thin plastic bags. Behind him, soft: crates of greens, a parka on a hook. Exactly one person, exactly two arms and two hands, both his. Grade: neutral white balance, clean whites, soft contrast, cool navy-ink shadows, natural saturation, skin true and warm with visible pores, fine ISO 1600 grain. Avoid: text, letters, logos, signage words or price tags; lit or readable phone screens; plastic skin; a third arm or hand; extra fingers; stock smiles at camera; costume props; teal-orange grade; HDR; lens flare."
+  },
+  {
+    "name": "down-the-hall",
+    "kind": "photo",
+    "purpose": "'How it works' section photo (replaces at-the-door in that slot). 3:2, same widths as at-the-door.",
+    "size": "1536x1024",
+    "quality": "high",
+    "background": "opaque",
+    "prompt": "Unposed documentary photograph of a grocery delivery in a 1970s apartment building in Ottawa. Canon EOS R6 II, 35mm lens at f/2.8 from the corridor. Late morning in February, flat window light from the end of the hall. A courier seen from behind in a plain black parka and toque holds out a full brown paper bag, a flatbread and a bunch of parsley showing at the top. The resident, a Lebanese Canadian man in his seventies with a grey moustache, a moss-green cardigan over a collared shirt, glasses on a cord, takes the bag with both hands, looking down at it. Worn carpet, a boot tray with wet boots by the door, a cane leaning on the frame. Bag and hands near centre. Two people only; each has exactly two arms and two hands. Grade: neutral white balance, clean whites, soft contrast, cool navy-ink shadows, natural saturation, skin true and warm with visible pores, fine ISO 1600 grain. Avoid: text, letters, logos, signage words or price tags; lit or readable phone screens; plastic skin; a third arm or hand; extra fingers; stock smiles at camera; costume props; teal-orange grade; HDR; lens flare."
+  },
+  {
+    "name": "bakery-tray",
+    "kind": "photo",
+    "purpose": "Vendor panel (replaces on-the-counter there). Still life, no people, so nothing implies a real vendor said the copy. 3:2; upper right left empty.",
+    "size": "1536x1024",
+    "quality": "high",
+    "background": "opaque",
+    "prompt": "Documentary still life on the counter of a small Latin American bakery in Montreal, found, not styled. Canon EOS R6 II, 50mm lens at f/4, three-quarter view from standing height, not overhead. Early morning in winter, low grey daylight from the shop door on the left, long soft shadows. On a scratched wooden counter dusted with flour: a dented aluminium tray of conchas and small crusty rolls, uneven in size, steel tongs lying across the tray edge, a short stack of plain brown paper bags, a folded cotton cloth, crumbs. One roll sits off the tray. The group sits low and left of centre; the upper right third is an empty pale tiled wall. No people, no hands. Grade: neutral white balance, clean whites, soft contrast, cool navy-ink shadows, natural saturation, skin true and warm with visible pores, fine ISO 1600 grain. Avoid: text, letters, logos, signage words or price tags; lit or readable phone screens; plastic skin; a third arm or hand; extra fingers; stock smiles at camera; costume props; teal-orange grade; HDR; lens flare."
+  },
+  {
+    "name": "weighing-the-dal",
+    "kind": "photo",
+    "purpose": "'What you can ask', Groceries entry (new tile; trades entry gets a drawing). Final crop 4:5 from 1024x1536 (trim top).",
+    "size": "1024x1536",
+    "quality": "high",
+    "background": "opaque",
+    "prompt": "Unposed documentary photograph in a family-run South Asian grocery in Surrey, British Columbia. Canon EOS R6 II, 50mm lens at f/2.8 from the customer's side. Mid-afternoon in December, grey daylight from the glass door on the left, fluorescent tubes overhead. The owner, a Punjabi Canadian woman in her fifties, hair in a low bun, a rust cardigan over a plain kurta, reading glasses on, tips a steel scoop of yellow lentils into a clear bag on a hanging scale with her right hand, her left hand steadying the bag, eyes on the dial, which faces away from the lens. Behind her, soft, her grown son in a grey hoodie carries a plain sack along the aisle. Foreground: scuffed counter, a bunch of coriander, a few okra, a plain cloth flour sack. Two people only; each has exactly two arms and two hands. Grade: neutral white balance, clean whites, soft contrast, cool navy-ink shadows, natural saturation, skin true and warm with visible pores, fine ISO 1600 grain. Avoid: text, letters, logos, signage words or price tags; lit or readable phone screens; plastic skin; a third arm or hand; extra fingers; stock smiles at camera; costume props; teal-orange grade; HDR; lens flare."
+  },
+  {
+    "name": "sketch-ask",
+    "kind": "illustration",
+    "purpose": "How it works, step 1 'Say what you need'.",
+    "size": "1024x1024",
+    "quality": "high",
+    "background": "transparent",
+    "prompt": "Hand-drawn line drawing on a fully transparent background, as if sketched in one pass with a 0.5 mm black fineliner in a notebook. One single line weight throughout, ink #0F0F0F, outlines only. The line is continuous and slightly imperfect: a small wobble, corners that overshoot or do not quite close, ellipses not quite round. Flat front or three-quarter view, loose and economical, about fifteen strokes. Subject, centred with wide empty margins: a phone held upright in one simple outlined hand, its screen blank, and above it one rounded speech bubble that holds three tiny drawn things instead of words: a loaf of bread, an egg, a milk carton. The only colour: the bubble's small tail is drawn as a short blue #0C76FE stroke. Avoid: any fill, shading, hatching or grey; text, letters or numbers; any colour other than black ink and the one blue mark; frame, border, background or paper texture; faces with features; sparkles; isometric or 3D; drop shadow; vector clip-art or icon-set look; perfect symmetry."
+  },
+  {
+    "name": "sketch-price",
+    "kind": "illustration",
+    "purpose": "How it works, step 2 'See the whole price first'.",
+    "size": "1024x1024",
+    "quality": "high",
+    "background": "transparent",
+    "prompt": "Hand-drawn line drawing on a fully transparent background, as if sketched in one pass with a 0.5 mm black fineliner in a notebook. One single line weight throughout, ink #0F0F0F, outlines only. The line is continuous and slightly imperfect: a small wobble, corners that overshoot or do not quite close, ellipses not quite round. Flat front or three-quarter view, loose and economical, about fifteen strokes. Subject, centred with wide empty margins: a long paper receipt, slightly curled, with a zigzag torn bottom edge; inside it six short horizontal dashes of different lengths stand for lines, each with a tiny dash at the right, and a longer rule above the last line. The only colour: one loose blue #0C76FE hand-drawn oval circling the last line, its ends overlapping. Avoid: any fill, shading, hatching or grey; text, letters or numbers; any colour other than black ink and the one blue mark; frame, border, background or paper texture; faces with features; sparkles; isometric or 3D; drop shadow; vector clip-art or icon-set look; perfect symmetry."
+  },
+  {
+    "name": "sketch-approve",
+    "kind": "illustration",
+    "purpose": "How it works, step 3 'Say yes, then enter your PIN'.",
+    "size": "1024x1024",
+    "quality": "high",
+    "background": "transparent",
+    "prompt": "Hand-drawn line drawing on a fully transparent background, as if sketched in one pass with a 0.5 mm black fineliner in a notebook. One single line weight throughout, ink #0F0F0F, outlines only. The line is continuous and slightly imperfect: a small wobble, corners that overshoot or do not quite close, ellipses not quite round. Flat front or three-quarter view, loose and economical, about fifteen strokes. Subject, centred with wide empty margins: a phone lying at a slight angle, its screen showing only four small open circles in a row above a three-by-four grid of small empty squares for a keypad, no digits. The only colour: one quick blue #0C76FE tick mark beside the four circles. Avoid: any fill, shading, hatching or grey; text, letters or numbers; any colour other than black ink and the one blue mark; frame, border, background or paper texture; faces with features; sparkles; isometric or 3D; drop shadow; vector clip-art or icon-set look; perfect symmetry."
+  },
+  {
+    "name": "sketch-trades",
+    "kind": "illustration",
+    "purpose": "'What you can ask', Trades entry accent (beside the quote).",
+    "size": "1024x1024",
+    "quality": "high",
+    "background": "transparent",
+    "prompt": "Hand-drawn line drawing on a fully transparent background, as if sketched in one pass with a 0.5 mm black fineliner in a notebook. One single line weight throughout, ink #0F0F0F, outlines only. The line is continuous and slightly imperfect: a small wobble, corners that overshoot or do not quite close, ellipses not quite round. Flat front or three-quarter view, loose and economical, about fifteen strokes. Subject, centred with wide empty margins: a kitchen tap with a curved spout seen from the side, and an adjustable wrench leaning against its base, jaw open, handle slightly bent out of true. The only colour: one blue #0C76FE outlined water drop falling from the spout. Avoid: any fill, shading, hatching or grey; text, letters or numbers; any colour other than black ink and the one blue mark; frame, border, background or paper texture; faces with features; sparkles; isometric or 3D; drop shadow; vector clip-art or icon-set look; perfect symmetry."
+  },
+  {
+    "name": "sketch-wallet",
+    "kind": "illustration",
+    "purpose": "'Your money' section accent, beside the heading.",
+    "size": "1024x1024",
+    "quality": "high",
+    "background": "transparent",
+    "prompt": "Hand-drawn line drawing on a fully transparent background, as if sketched in one pass with a 0.5 mm black fineliner in a notebook. One single line weight throughout, ink #0F0F0F, outlines only. The line is continuous and slightly imperfect: a small wobble, corners that overshoot or do not quite close, ellipses not quite round. Flat front or three-quarter view, loose and economical, about fifteen strokes. Subject, centred with wide empty margins: a plain fold-over wallet, closed, seen three-quarter, with a small padlock hanging from its clasp, the shackle shut. The only colour: the padlock's keyhole drawn as one small blue #0C76FE mark. Avoid: any fill, shading, hatching or grey; text, letters or numbers; any colour other than black ink and the one blue mark; frame, border, background or paper texture; faces with features; sparkles; isometric or 3D; drop shadow; vector clip-art or icon-set look; perfect symmetry."
+  },
+  {
+    "name": "sketch-shopfront",
+    "kind": "illustration",
+    "purpose": "'For stores and trades' eyebrow accent; also the footer's vendor column on wide screens.",
+    "size": "1024x1024",
+    "quality": "high",
+    "background": "transparent",
+    "prompt": "Hand-drawn line drawing on a fully transparent background, as if sketched in one pass with a 0.5 mm black fineliner in a notebook. One single line weight throughout, ink #0F0F0F, outlines only. The line is continuous and slightly imperfect: a small wobble, corners that overshoot or do not quite close, ellipses not quite round. Flat front or three-quarter view, loose and economical, about fifteen strokes. Subject, centred with wide empty margins: a narrow corner shop front seen straight on: a scalloped awning, a door standing ajar, a blank window, and two produce crates on the pavement with a few round shapes and leafy tops showing. The sign board above the awning is an empty rectangle. The only colour: one short blue #0C76FE curved arrow pointing in at the door. Avoid: any fill, shading, hatching or grey; text, letters or numbers; any colour other than black ink and the one blue mark; frame, border, background or paper texture; faces with features; sparkles; isometric or 3D; drop shadow; vector clip-art or icon-set look; perfect symmetry."
+  },
+  {
+    "name": "sketch-bag",
+    "kind": "illustration",
+    "purpose": "Service-area note and closing accent ('Text or call Dovo').",
+    "size": "1024x1024",
+    "quality": "high",
+    "background": "transparent",
+    "prompt": "Hand-drawn line drawing on a fully transparent background, as if sketched in one pass with a 0.5 mm black fineliner in a notebook. One single line weight throughout, ink #0F0F0F, outlines only. The line is continuous and slightly imperfect: a small wobble, corners that overshoot or do not quite close, ellipses not quite round. Flat front or three-quarter view, loose and economical, about fifteen strokes. Subject, centred with wide empty margins: a paper grocery bag standing upright with a folded top edge, a leafy bunch, a long loaf and a bottle neck showing above the rim, the bag's side creased with two short strokes. The only colour: one small blue #0C76FE map-pin outline floating just above and to the right of the bag. Avoid: any fill, shading, hatching or grey; text, letters or numbers; any colour other than black ink and the one blue mark; frame, border, background or paper texture; faces with features; sparkles; isometric or 3D; drop shadow; vector clip-art or icon-set look; perfect symmetry."
+  }
+]

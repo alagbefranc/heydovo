@@ -1,9 +1,9 @@
 """Make the 1200 x 630 Open Graph and Twitter card images (research.md §8.2).
 
-The "on the counter" photograph (a product shot, no people) on the right, the headline of the
-landing page in Funnel Display on the left, on the white dot-grid canvas with the wordmark. The
-headline is the page's own copy (src/content/en.tsx and fr.tsx, hero lead and echo): rerun this
-when it changes. From the repo root:
+The "bakery tray" photograph (a still life, no people; docs/design/website/images-v2.md) on the
+right, the headline of the landing page in Funnel Display on the left, on the white dot-grid canvas
+with the wordmark. The headline is the page's own copy (src/content/en.tsx and fr.tsx, hero lead
+and echo): rerun this when it changes. From the repo root:
   python3 -I apps/website/scripts/make-og-images.py docs/design/website/images packages/ui/fonts apps/website/public/images
 """
 import sys
@@ -29,11 +29,12 @@ def font(name: str, size: int, weight: bytes) -> ImageFont.FreeTypeFont:
 
 
 def photo() -> Image.Image:
-    im = Image.open(SRC / "on-the-counter.webp").convert("RGB")
+    im = Image.open(SRC / "bakery-tray.webp").convert("RGB")
     w, h = im.size
     aspect = PHOTO_W / H
     cw, ch = (round(h * aspect), h) if w / h > aspect else (w, round(w / aspect))
-    x, y = round((w - cw) * 0.32), round((h - ch) * 0.62)
+    # The tray, the loose roll and the tongs; the window and plant above them.
+    x, y = round((w - cw) * 0.10), round((h - ch) * 0.50)
     return im.crop((x, y, x + cw, y + ch)).resize((PHOTO_W, H), Image.LANCZOS)
 
 

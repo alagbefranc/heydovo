@@ -11,8 +11,9 @@ import { ArrowDown } from "./icons";
 
 /**
  * Option A, "Pinned tiles", as amended by critique.md: centred two-tone h1 on the dot grid, the
- * static example order right under it, three photographs from three different scenes pinned in the
- * margins on wide screens (two below the thread on phones), and two hand-drawn annotations.
+ * static example order right under it, three photographs from three different scenes and
+ * communities (docs/design/website/images-v2.md §1) pinned in the margins on wide screens (two below
+ * the thread on phones), and two hand-drawn annotations.
  */
 export function Hero({ copy }: { copy: LandingCopy }): ReactNode {
   const { hero, thread, alt } = copy;
@@ -84,10 +85,10 @@ export function Hero({ copy }: { copy: LandingCopy }): ReactNode {
             className="hero__tile hero__tile--kitchen"
           />
           <PhotoTile
-            {...PHOTOS.stove}
+            {...PHOTOS.market}
             sizes="240px"
-            alt={alt.stove}
-            className="hero__tile hero__tile--stove"
+            alt={alt.market}
+            className="hero__tile hero__tile--market"
           />
           <PhotoTile
             {...PHOTOS.sink}

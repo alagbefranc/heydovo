@@ -107,6 +107,16 @@ export interface LandingCopy {
     body: string;
     home: string;
   };
-  /** One sentence per photograph, in this language (research.md §8.6). */
-  alt: { kitchen: string; stove: string; sink: string; door: string; counter: string };
+  /**
+   * One sentence per photograph, in this language (research.md §8.6): the scene, never "our
+   * customer", a vendor or a name (D-065). The line drawings are decorative and have none.
+   */
+  alt: {
+    kitchen: string;
+    market: string;
+    sink: string;
+    hall: string;
+    dal: string;
+    bakery: string;
+  };
 }

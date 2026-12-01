@@ -16,6 +16,7 @@ const PAGES = [
     h1: "Order from your local store by text. Book a plumber the same way.",
     canonical: ORIGIN,
     twin: "/fr",
+    total: "$34.31",
   },
   {
     path: "/fr",
@@ -23,6 +24,7 @@ const PAGES = [
     h1: "Commandez à votre épicerie de quartier par texto. Réservez un plombier de la même façon.",
     canonical: `${ORIGIN}/fr`,
     twin: "/",
+    total: "34,31\u00A0$",
   },
 ] as const;
 
@@ -106,6 +108,7 @@ for (const target of PAGES) {
       await expect(page.locator("h1")).toHaveText(target.h1);
       await expect(page.locator("h1")).toBeVisible();
       await expect(page.locator(".hd-thread")).toBeVisible();
+      await expect(page.locator(".hd-receipt__row--total dd")).toHaveText(target.total);
       await expect(page.getByText(/AI assistant|assistant IA/).first()).toBeVisible();
       expect(w.consoleProblems).toEqual([]);
     });
@@ -148,19 +151,114 @@ for (const target of PAGES) {
       const images = await page.locator("img").evaluateAll((imgs) =>
         (imgs as HTMLImageElement[]).map((img) => ({
           src: img.currentSrc || img.src,
+          kind: img.classList.contains("hd-photo")
+            ? "photo"
+            : img.classList.contains("drawing")
+              ? "drawing"
+              : "other",
           alt: img.getAttribute("alt"),
+          hidden: img.getAttribute("aria-hidden"),
           width: img.getAttribute("width"),
           height: img.getAttribute("height"),
           visible: img.getClientRects().length > 0,
           loaded: img.complete && img.naturalWidth > 0,
         })),
       );
-      expect(images.length).toBeGreaterThanOrEqual(4);
+      expect(images.filter((img) => img.kind === "photo")).toHaveLength(6);
+      expect(images.filter((img) => img.kind === "drawing")).toHaveLength(7);
+      expect(images.filter((img) => img.kind === "other")).toEqual([]);
       for (const img of images) {
-        expect(img.alt?.trim().length ?? 0, img.src).toBeGreaterThan(10);
+        if (img.kind === "photo") {
+          expect(img.alt?.trim().length ?? 0, img.src).toBeGreaterThan(10);
+        } else {
+          // Line drawings are decorative (research.md §8.6).
+          expect(img.alt, img.src).toBe("");
+          expect(img.hidden, img.src).toBe("true");
+        }
         expect(Number(img.width), img.src).toBeGreaterThan(0);
         expect(Number(img.height), img.src).toBeGreaterThan(0);
         if (img.visible) expect(img.loaded, img.src).toBe(true);
+      }
+    });
+
+    test("keeps the hero photographs fast and everything below the first screen lazy", async ({
+      page,
+    }) => {
+      const eager = await page
+        .locator('img[loading="eager"]')
+        .evaluateAll((imgs) => imgs.map((img) => img.getAttribute("src")));
+      expect(eager).toEqual([
+        "/images/saturday-kitchen-264.webp",
+        "/images/under-the-sink-248.webp",
+      ]);
+      await expect(page.locator('img[fetchpriority="high"]')).toHaveCount(2);
+      const lazyBelow = await page
+        .locator('img[loading="lazy"]')
+        .evaluateAll((imgs) =>
+          imgs
+            .filter((img) => img.getClientRects().length > 0)
+            .map((img) => ({ src: img.getAttribute("src"), top: img.getBoundingClientRect().top })),
+        );
+      for (const img of lazyBelow) {
+        if (img.src?.includes("market-morning")) continue; // a hero tile, as before
+        expect(img.top, String(img.src)).toBeGreaterThan(page.viewportSize()?.height ?? 0);
+      }
+    });
+
+    test("sets the line drawings on the page, small, with no frame", async ({ page }) => {
+      await exercise(page);
+      const phone = (page.viewportSize()?.width ?? 0) < 768;
+      const drawings = await page.locator("img.drawing").evaluateAll((imgs) =>
+        imgs
+          .filter((img) => img.getClientRects().length > 0)
+          .map((img) => {
+            const box = img.getBoundingClientRect();
+            const css = getComputedStyle(img);
+            return {
+              src: img.getAttribute("src") ?? "",
+              width: box.width,
+              height: box.height,
+              border: css.borderTopWidth,
+              shadow: css.boxShadow,
+              background: css.backgroundColor,
+            };
+          }),
+      );
+      // Phones leave out the wallet (under 600 px) and the shop front (beside the vendor heading
+      // from 768 px) (images-v2.md §2).
+      expect(drawings).toHaveLength(phone ? 5 : 7);
+      for (const d of drawings) {
+        expect(Math.max(d.width, d.height), d.src).toBeLessThanOrEqual(phone ? 96.5 : 176.5);
+        expect(Math.max(d.width, d.height), d.src).toBeGreaterThanOrEqual(phone ? 71.5 : 95.5);
+        expect(d.border, d.src).toBe("0px");
+        expect(d.shadow, d.src).toBe("none");
+        expect(d.background, d.src).toBe("rgba(0, 0, 0, 0)");
+      }
+      // The service-area sentence keeps to three lines, with the bag above it on phones.
+      const where = await page.locator(".where__title").evaluate((el) => ({
+        height: el.getBoundingClientRect().height,
+        lineHeight: parseFloat(getComputedStyle(el).lineHeight),
+      }));
+      expect(Math.round(where.height / where.lineHeight)).toBeLessThanOrEqual(3);
+      // From 768 px the shop front sits right beside the vendor heading, level with it.
+      if (!phone) {
+        const title = await page.locator(".vendors__title").boundingBox();
+        const shop = await page.locator(".vendors__drawing").boundingBox();
+        if (title === null || shop === null) throw new Error("vendor heading or drawing missing");
+        const gap = shop.x - (title.x + title.width);
+        expect(gap).toBeGreaterThanOrEqual(0);
+        expect(gap).toBeLessThanOrEqual(32);
+        const middle = shop.y + shop.height / 2;
+        expect(middle).toBeGreaterThan(title.y);
+        expect(middle).toBeLessThan(title.y + title.height);
+      }
+      // Each step's drawing and its title fit in one phone screen with room to spare.
+      for (const step of await page.locator(".steps__item").all()) {
+        const drawing = await step.locator(".steps__drawing").boundingBox();
+        const title = await step.locator(".steps__title").boundingBox();
+        expect((title?.y ?? 0) + (title?.height ?? 0) - (drawing?.y ?? 0)).toBeLessThan(
+          (page.viewportSize()?.height ?? 0) / 3,
+        );
       }
     });
 
@@ -261,6 +359,18 @@ for (const target of PAGES) {
         () => document.documentElement.scrollWidth - window.innerWidth,
       );
       expect(overflow).toBeLessThanOrEqual(0);
+      // A phone's emulated viewport can widen to fit wide content, so also check that nothing
+      // reaches past the layout width.
+      const past = await page.evaluate(() => {
+        const width = document.documentElement.clientWidth;
+        return [...document.querySelectorAll("body *")]
+          .filter((el) => {
+            const box = el.getBoundingClientRect();
+            return box.width > 0 && box.right > width + 0.5;
+          })
+          .map((el) => `${el.tagName.toLowerCase()}.${String(el.getAttribute("class"))}`);
+      });
+      expect(past).toEqual([]);
       for (const control of await page.locator(".hd-header a:visible").all()) {
         const box = await control.boundingBox();
         expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);

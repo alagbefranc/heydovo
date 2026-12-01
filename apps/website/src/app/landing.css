@@ -2,7 +2,9 @@
  * The landing page's own layout, from the owner-approved mockup (claude.ai Design canvas, D-065):
  * phones take the 390 px artboard's values, `min-width: 768px` the 1440 px artboard's, and
  * `min-width: 1181px` pins the hero photographs in the margins (below that they sit under the
- * thread). Colours, fonts and radii are the Hey Dovo theme's tokens (research.md §4.0).
+ * thread). Colours, fonts and radii are the Hey Dovo theme's tokens (research.md §4.0). Line drawings
+ * (docs/design/website/images-v2.md §2) sit straight on the page: no card, frame or shadow; on phones
+ * they stay at 96 px or less, beside or above their text, never pushing it into an empty row.
  */
 
 @layer reset, astryx-base, astryx-theme, hd-components, hd-app;
@@ -47,6 +49,12 @@
     stroke-width: 1.5;
     stroke-linecap: round;
     stroke-linejoin: round;
+  }
+
+  /* A line drawing: the file is 2x its widest size; each place below sets its size. */
+  .drawing {
+    display: block;
+    flex: none;
   }
 
   /* Astryx Link with a trailing icon: 44 px tall, 16 px text, no underline until hover. */
@@ -194,7 +202,7 @@
     height: 192px;
   }
 
-  .hero__tile--stove {
+  .hero__tile--market {
     display: none;
   }
 
@@ -217,6 +225,12 @@
     gap: 0 12px;
     padding: 24px 0;
     border-bottom: 1px solid var(--color-hairline);
+  }
+
+  .steps__drawing {
+    width: auto;
+    height: 96px;
+    margin-bottom: 12px;
   }
 
   .steps__number {
@@ -283,10 +297,35 @@
     color: var(--color-text-muted);
   }
 
+  .ask__photo {
+    margin-top: 24px;
+    width: 192px;
+  }
+
+  .ask__drawing {
+    margin-top: 24px;
+    width: auto;
+    height: 96px;
+  }
+
   /* ---- Your money (a nested dark Theme: tokens resolve to the dark set) --------------------- */
   .money {
     background: var(--color-canvas);
     color: var(--color-text);
+  }
+
+  /* Hidden on narrow phones; from 600 px, under the intro. */
+  .money__drawing {
+    display: none;
+    width: 176px;
+    height: auto;
+  }
+
+  @media (min-width: 600px) {
+    .money__drawing {
+      display: block;
+      margin-top: 32px;
+    }
   }
 
   .money__facts {
@@ -339,8 +378,23 @@
     padding-block: 64px;
   }
 
+  /* Phones: the bag above the sentence, so the sentence keeps the full width. */
+  .where__inner {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 16px;
+  }
+
+  .where__drawing {
+    width: auto;
+    height: 96px;
+  }
+
+  /* 22 px keeps the sentence to three lines at 360 to 390 px, in both languages. */
   .where__title {
-    font-size: 26px;
+    min-width: 0;
+    font-size: 22px;
     line-height: 1.22;
     letter-spacing: -0.012em;
   }
@@ -366,6 +420,11 @@
     width: 100%;
     border: 0;
     border-radius: var(--radius-inner);
+  }
+
+  /* The shop-front drawing sits beside the heading on wide screens; phones leave it out. */
+  .vendors__drawing {
+    display: none;
   }
 
   .vendors__title {
@@ -502,6 +561,15 @@
     line-height: 1;
     letter-spacing: -0.02em;
     color: var(--color-text);
+  }
+
+  /* At 46 px the placeholder number and its tag are wider than a 390 px phone: the tag may wrap. */
+  .close__number .placeholder {
+    white-space: normal;
+  }
+
+  .close__number .placeholder__value {
+    white-space: nowrap;
   }
 
   .close__actions {
@@ -759,6 +827,11 @@
       font-size: 28px;
     }
 
+    .steps__drawing {
+      height: 120px;
+      margin-bottom: 16px;
+    }
+
     .steps__title {
       font-size: 26px;
       letter-spacing: -0.01em;
@@ -808,6 +881,16 @@
       margin-top: 16px;
     }
 
+    .ask__photo {
+      margin-top: 32px;
+      width: 248px;
+    }
+
+    .ask__drawing {
+      margin-top: 32px;
+      height: 144px;
+    }
+
     .money__grid {
       display: flex;
       flex-wrap: wrap;
@@ -848,8 +931,22 @@
       font-size: 15px;
     }
 
+    .money__drawing {
+      margin-top: 48px;
+    }
+
     .where {
       padding-block: 104px;
+    }
+
+    .where__inner {
+      flex-direction: row;
+      align-items: center;
+      gap: 32px;
+    }
+
+    .where__drawing {
+      height: 120px;
     }
 
     .where__title {
@@ -884,6 +981,34 @@
 
     .vendors__photo {
       border-radius: var(--radius-card);
+    }
+
+    /* The heading's column is about its longest line, so the drawing sits right beside it. */
+    .vendors__head {
+      display: grid;
+      grid-template-columns: minmax(0, 460px) auto;
+      grid-template-areas:
+        "eyebrow eyebrow"
+        "title drawing";
+      justify-content: start;
+      align-items: center;
+      column-gap: 24px;
+    }
+
+    .vendors__head > .hd-eyebrow {
+      grid-area: eyebrow;
+    }
+
+    .vendors__head > .vendors__title {
+      grid-area: title;
+    }
+
+    .vendors__drawing {
+      display: block;
+      grid-area: drawing;
+      width: 144px;
+      height: auto;
+      margin-top: 20px;
     }
 
     .vendors__title {
@@ -1121,7 +1246,7 @@
       height: 330px;
     }
 
-    .hero__tile--stove {
+    .hero__tile--market {
       display: block;
       right: 56px;
       top: 32px;

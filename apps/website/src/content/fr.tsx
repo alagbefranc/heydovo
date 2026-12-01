@@ -59,23 +59,23 @@ export const fr: LandingCopy = {
     messages: [
       {
         from: "customer",
-        text: "salut, il me faut de quoi faire un jollof pour 8 personnes samedi. en livraison svp",
+        text: `allô, est-ce que je peux avoir du lait, des œufs, du pain, des bananes et un sac de riz, livrés samedi matin${T}?`,
       },
       {
         from: "dovo",
         receipt: {
           intro: `Voici la commande chez une épicerie à 1,8\u00A0km de chez vous${T}:`,
           items: [
-            { label: "Riz étuvé, 5\u00A0kg", cents: 1499 },
-            { label: "Pâte de tomate ×\u00A02", cents: 398 },
-            { label: "Oignons, 2\u00A0lb", cents: 249 },
-            { label: "Piments scotch bonnet", cents: 199 },
-            { label: "Plantains ×\u00A04", cents: 396 },
+            { label: "Lait 2\u00A0%, 4\u00A0L", cents: 629 },
+            { label: "Œufs gros, la douzaine", cents: 479 },
+            { label: "Pain de blé entier", cents: 349 },
+            { label: "Bananes, 1\u00A0kg", cents: 189 },
+            { label: "Riz à grains longs, 2\u00A0kg", cents: 599 },
           ],
           fees: [
             { label: "Livraison, sam. 10\u00A0h à 12\u00A0h", cents: 799 },
             { label: "Frais de service", cents: 250 },
-            { label: "Taxes", cents: 136 },
+            { label: "Taxes", cents: 137 },
           ],
           totalLabel: "Total, du portefeuille",
           question: `Je passe la commande${T}?`,
@@ -124,7 +124,7 @@ export const fr: LandingCopy = {
     echo: "Les réparations et le ménage à la maison.",
     groceries: {
       title: "Épicerie",
-      quote: `«${T}du garri, de la farine d’igname et du poisson fumé pour la fin de semaine${T}»`,
+      quote: `«${T}un pot de kimchi et des gâteaux de riz frais de l’épicerie coréenne près de chez moi${T}»`,
       body: "Dovo cherche une épicerie près de chez vous qui les a et vous envoie chaque prix et les frais de livraison. Une fois que vous dites oui, un livreur vous l’apporte, ou vous passez la chercher sans frais de livraison.",
       extra: `Votre épicerie n’y est pas${T}? Textez son nom à Dovo.`,
     },
@@ -259,11 +259,12 @@ export const fr: LandingCopy = {
   alt: {
     kitchen:
       "Une femme sort des plantains d’un sac d’épicerie en papier sur le comptoir de sa cuisine.",
-    stove:
-      "Une main pose un téléphone à l’envers sur un comptoir de cuisine, près d’une marmite de ragoût de tomates.",
+    market:
+      "Un commerçant dépose une botte de bok choy dans un sac en papier sur le comptoir de son magasin.",
     sink: "Une plombière, à genoux devant un meuble de cuisine ouvert, serre un raccord avec une pince.",
-    door: "Un livreur remet un sac d’épicerie en papier à un homme qui retient sa contre-porte ouverte.",
-    counter:
-      "Des plantains, des ignames, des piments scotch bonnet, un sac de riz et une bouteille d’huile de palme sur le comptoir d’un magasin.",
+    hall: "Un livreur remet un sac d’épicerie en papier à un homme âgé, à la porte de son appartement.",
+    dal: "Une épicière verse des lentilles jaunes d’une pelle d’acier dans le plateau d’une balance suspendue, l’autre main sur le comptoir.",
+    bakery:
+      "Un plateau de brioches et de petits pains croûtés sur un comptoir de boulangerie fariné, avec une pince et des sacs en papier.",
   },
 };

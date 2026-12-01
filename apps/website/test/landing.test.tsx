@@ -65,11 +65,54 @@ describe.each(pages)("landing page (%s)", (_lang, copy) => {
     expect(html).not.toContain("<script");
   });
 
+  const imgs = html.match(/<img [^>]*>/g) ?? [];
+  const photos = imgs.filter((img) => /class="hd-photo[ "]/.test(img));
+  const drawings = imgs.filter((img) => img.includes(`class="drawing `));
+
   it("gives every photograph alt text and its intrinsic size", () => {
-    const imgs = html.match(/<img [^>]*>/g) ?? [];
-    expect(imgs).toHaveLength(5);
-    for (const img of imgs) {
+    expect(imgs).toHaveLength(photos.length + drawings.length);
+    expect(photos.map((img) => /\/images\/([a-z-]+)-\d+\.webp/.exec(img)?.[1])).toEqual([
+      "saturday-kitchen",
+      "market-morning",
+      "under-the-sink",
+      "down-the-hall",
+      "weighing-the-dal",
+      "bakery-tray",
+    ]);
+    for (const img of photos) {
       expect(img).toMatch(/ alt="[^"]{20,}"/);
+      expect(img).toMatch(/ width="\d+"/);
+      expect(img).toMatch(/ height="\d+"/);
+    }
+  });
+
+  it("describes each photograph's scene, never a customer, vendor, staff member or name", () => {
+    const alts = Object.values(copy.alt);
+    expect(alts).toHaveLength(photos.length);
+    for (const alt of alts) {
+      expect(html).toContain(`alt="${alt.replace(/'/g, "&#x27;")}"`);
+      expect(alt.length).toBeLessThanOrEqual(130);
+      expect(alt).not.toMatch(
+        /\b(our|Dovo|Hey Dovo|customer|vendor|staff|notre|nos|client|cliente)\b/i,
+      );
+      expect(alt).not.toMatch(/^(image|photo|picture)\b/i);
+    }
+  });
+
+  it("marks every line drawing decorative: empty alt, hidden, sized and lazy", () => {
+    expect(drawings.map((img) => /\/images\/(sketch-[a-z-]+)-\d+\.webp/.exec(img)?.[1])).toEqual([
+      "sketch-ask",
+      "sketch-price",
+      "sketch-approve",
+      "sketch-trades",
+      "sketch-wallet-dark",
+      "sketch-bag",
+      "sketch-shopfront",
+    ]);
+    for (const img of drawings) {
+      expect(img).toContain(' alt=""');
+      expect(img).toContain(' aria-hidden="true"');
+      expect(img).toContain(' loading="lazy"');
       expect(img).toMatch(/ width="\d+"/);
       expect(img).toMatch(/ height="\d+"/);
     }
@@ -79,7 +122,8 @@ describe.each(pages)("landing page (%s)", (_lang, copy) => {
     const eager = (html.match(/<img [^>]*loading="eager"[^>]*>/g) ?? []).join("\n");
     expect(eager).toContain("saturday-kitchen");
     expect(eager).toContain("under-the-sink");
-    expect(html.match(/loading="lazy"/g)).toHaveLength(3);
+    expect(html.match(/loading="eager"/g)).toHaveLength(2);
+    expect(html.match(/loading="lazy"/g)).toHaveLength(imgs.length - 2);
   });
 
   it("says Dovo is an AI assistant", () => {
@@ -128,14 +172,34 @@ describe.each(pages)("landing page (%s)", (_lang, copy) => {
     const receipt = receiptOf(copy.thread.messages);
     const all = [...receipt.items, ...receipt.fees];
     expect(all.every((line) => Number.isSafeInteger(line.cents))).toBe(true);
-    expect(all.reduce((sum, line) => sum + line.cents, 0)).toBe(3926);
+    // The everyday order (docs/design/website/images-v2.md §3), in integer cents.
+    expect(receipt.items.map((line) => line.cents)).toEqual([629, 479, 349, 189, 599]);
+    expect(receipt.items.reduce((sum, line) => sum + line.cents, 0)).toBe(2245);
+    const [delivery, service, tax] = receipt.fees;
+    expect(delivery?.cents).toBe(799);
     // The service fee is the real business constant: 250 cents (CLAUDE.md).
-    expect(receipt.fees[1]?.cents).toBe(250);
+    expect(service?.cents).toBe(250);
+    // Groceries here are zero-rated: 13% on each fee, rounded half up per line
+    // (docs/ALGORITHMS.md), 799 -> 104 and 250 -> 33, never once on their sum (which gives 136).
+    const halfUp = (cents: number, percent: number): number =>
+      Math.floor((cents * percent + 50) / 100);
+    expect(halfUp(799, 13)).toBe(104);
+    expect(halfUp(250, 13)).toBe(33);
+    expect(tax?.cents).toBe(halfUp(799, 13) + halfUp(250, 13));
+    expect(tax?.cents).toBe(137);
+    expect(all.reduce((sum, line) => sum + line.cents, 0)).toBe(3431);
     expect(text).toContain(copy.thread.badge);
     // The total the page prints, formatted for the language.
-    const total = copy.lang === "en" ? "<dd>$39.26</dd>" : "<dd>39,26\u00A0$</dd>";
-    expect(html).toContain(total);
+    const total = copy.lang === "en" ? "<dd>$34.31</dd>" : "<dd>34,31\u00A0$</dd>";
+    expect(html).toContain(`${receipt.totalLabel}</dt>${total}`);
     expect(html).toContain(copy.lang === "en" ? "<dd>$2.50</dd>" : "<dd>2,50\u00A0$</dd>");
+    expect(html).toContain(copy.lang === "en" ? "<dd>$1.37</dd>" : "<dd>1,37\u00A0$</dd>");
+  });
+
+  it("shows an everyday order and requests, not one community's dishes (D-070)", () => {
+    expect(text).not.toMatch(
+      /jollof|garri|scotch bonnet|smoked fish|yam flour|plantain|igname|poisson fumé|piment/i,
+    );
   });
 
   it("never links into the secure pages' or the API's paths, and sets no form", () => {

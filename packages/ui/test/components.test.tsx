@@ -126,14 +126,14 @@ describe("PhotoTile", () => {
 
 describe("ConversationThread", () => {
   const messages: ThreadMessage[] = [
-    { from: "customer", text: "need jollof stuff" },
+    { from: "customer", text: "milk and rice please" },
     {
       from: "dovo",
       receipt: {
         intro: "Here's the order:",
         items: [
-          { label: "Rice", cents: 1499 },
-          { label: "Tomato paste × 2", cents: 398 },
+          { label: "Long-grain rice, 5 kg", cents: 1499 },
+          { label: "Milk × 2", cents: 398 },
         ],
         fees: [
           { label: "Service fee", cents: 250 },

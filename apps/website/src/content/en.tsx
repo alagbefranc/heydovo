@@ -46,22 +46,28 @@ export const en: LandingCopy = {
     listLabel: "Example order, as a conversation",
     senders: { customer: "You", dovo: "Dovo" },
     messages: [
-      { from: "customer", text: "hey, need jollof stuff for 8 people saturday. delivery pls" },
+      {
+        from: "customer",
+        text: "hi, can I get milk, eggs, bread, bananas and a bag of rice delivered saturday morning?",
+      },
       {
         from: "dovo",
         receipt: {
           intro: "Here’s the order from a grocer 1.8 km from you:",
+          // An everyday order (docs/design/website/images-v2.md §3). Basic groceries are zero-rated,
+          // so tax is on the two fees only, 13%, rounded half up on each line
+          // (docs/ALGORITHMS.md): 799 → 104 and 250 → 33, so 137.
           items: [
-            { label: "Parboiled rice, 5 kg", cents: 1499 },
-            { label: "Tomato paste × 2", cents: 398 },
-            { label: "Onions, 2 lb", cents: 249 },
-            { label: "Scotch bonnets", cents: 199 },
-            { label: "Plantain × 4", cents: 396 },
+            { label: "Milk, 2%, 4\u00A0L", cents: 629 },
+            { label: "Eggs, large, dozen", cents: 479 },
+            { label: "Whole wheat bread", cents: 349 },
+            { label: "Bananas, 1\u00A0kg", cents: 189 },
+            { label: "Long-grain rice, 2\u00A0kg", cents: 599 },
           ],
           fees: [
             { label: "Delivery, Sat 10–12", cents: 799 },
             { label: "Service fee", cents: 250 },
-            { label: "Tax", cents: 136 },
+            { label: "Tax", cents: 137 },
           ],
           totalLabel: "Total, from your wallet",
           question: "Want me to place it?",
@@ -111,7 +117,7 @@ export const en: LandingCopy = {
     echo: "Repairs and cleaning at home.",
     groceries: {
       title: "Groceries",
-      quote: "“garri, yam flour and smoked fish for the weekend”",
+      quote: "“a jar of kimchi and fresh rice cakes from the Korean grocer near me”",
       body: "Dovo looks for a grocer near you that carries them and sends you every price and the delivery fee. Once you say yes, a courier brings it, or you pick it up with no delivery fee.",
       extra: "Don’t see your store? Text Dovo its name.",
     },
@@ -244,10 +250,11 @@ export const en: LandingCopy = {
   },
   alt: {
     kitchen: "A woman lifts plantains out of a paper grocery bag on her kitchen counter.",
-    stove: "A hand sets a phone face down on a kitchen counter beside a pot of tomato stew.",
+    market: "A shopkeeper lowers a bunch of bok choy into a paper bag on his shop counter.",
     sink: "A plumber kneels at an open kitchen cabinet and tightens a pipe fitting with pliers.",
-    door: "A courier hands a paper bag of groceries to a man holding his storm door open.",
-    counter:
-      "Plantains, yams, scotch bonnet peppers, a sack of rice and a bottle of palm oil on a shop counter.",
+    hall: "A courier hands a paper bag of groceries to an older man at his apartment door.",
+    dal: "A grocer pours yellow lentils from a steel scoop into the pan of a hanging scale, her other hand on the counter.",
+    bakery:
+      "A tray of sweet buns and crusty rolls on a floury bakery counter, with tongs and paper bags.",
   },
 };
