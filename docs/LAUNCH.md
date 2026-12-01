@@ -7,6 +7,8 @@ These run alongside docs/BUILD_PLAN.md. Each has an owner, a point in the build 
 |------|-------|-----------|
 | Legal drafts updated with the decisions of 2026-11-27 | You + lawyer | Terms, Privacy, Refunds and Vendor Terms (EN/FR) approved, each with a version and effective date, and handed over for `apps/website` |
 
+Status: English first drafts written by Claude from the decision log, for the lawyer (2026-12-01, D-064); waiting for the owner's facts ([OWNER]) and the lawyer. French follows the approved English.
+
 Wording the drafts must now cover:
 - Delivery fee: the customer pays the fee quoted; the platform absorbs increases and keeps decreases. Remove "at cost".
 - Wallet: the $50, 24-hour limit after a PIN change; the block after a SIM change (72 hours, then the $50, 24-hour limit and OTP + PIN for the first spend, D-060); freezing an account ("this wasn't me") and how it is lifted (by the customer, or by staff for a fraud freeze); what happens on a chargeback (the first pauses top-ups and ordering pending a review; a confirmed fraudulent one closes the account and returns the balance minus amounts owed) (D-059).
