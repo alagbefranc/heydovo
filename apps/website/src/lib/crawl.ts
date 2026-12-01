@@ -45,12 +45,20 @@ export function sitemapPages(): { path: string; twins: Readonly<Record<Language,
   return pages;
 }
 
-function escapeXml(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
+/**
+ * The sitemap's URLs come only from the site's own fixed page list, so they never need escaping:
+ * this checks that each one is a plain https URL of lower-case letters, digits, dots, hyphens and
+ * slashes, and throws otherwise, rather than escaping by hand.
+ */
+const SAFE_URL = /^https:\/\/[a-z0-9.-]+(?:\/[a-z0-9./-]*)?$/;
+
+export function sitemapUrl(value: string): string {
+  if (!SAFE_URL.test(value)) {
+    throw new Error(
+      `sitemap.xml: refusing a URL outside the safe pattern: ${JSON.stringify(value)}`,
+    );
+  }
+  return value;
 }
 
 /**
@@ -68,10 +76,10 @@ export function sitemapXml(): string {
       ["fr-CA", page.twins.fr],
       ["x-default", page.twins.en],
     ];
-    lines.push("  <url>", `    <loc>${escapeXml(absoluteUrl(page.path))}</loc>`);
+    lines.push("  <url>", `    <loc>${sitemapUrl(absoluteUrl(page.path))}</loc>`);
     for (const [hreflang, path] of alternates) {
       lines.push(
-        `    <xhtml:link rel="alternate" hreflang="${hreflang}" href="${escapeXml(absoluteUrl(path))}"/>`,
+        `    <xhtml:link rel="alternate" hreflang="${hreflang}" href="${sitemapUrl(absoluteUrl(path))}"/>`,
       );
     }
     lines.push("  </url>");

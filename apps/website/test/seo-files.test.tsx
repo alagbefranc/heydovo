@@ -16,9 +16,11 @@ import {
 } from "../src/config/site";
 import { en } from "../src/content/en";
 import { fr } from "../src/content/fr";
-import { robotsTxt, sitemapPages, sitemapXml } from "../src/lib/crawl";
+import { LEGAL_DOCUMENTS } from "../src/content/legal";
+import { type LocalePaths, PATHS } from "../src/lib/paths";
+import { robotsTxt, sitemapPages, sitemapUrl, sitemapXml } from "../src/lib/crawl";
 import { nonceFromCsp } from "../src/lib/nonce";
-import { OG_IMAGES, landingMetadata } from "../src/lib/seo";
+import { OG_IMAGES, absoluteUrl, landingMetadata } from "../src/lib/seo";
 import { securityTxt } from "../src/lib/security-txt";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -58,6 +60,39 @@ describe("security.txt (RFC 9116)", () => {
 });
 
 describe("robots.txt and the sitemap", () => {
+  it("every page the site can list, published or not, passes the sitemap's URL check", () => {
+    const keys: (keyof LocalePaths)[] = [
+      "home",
+      "start",
+      "terms",
+      "privacy",
+      "refunds",
+      "vendorTerms",
+      "security",
+    ];
+    const paths: string[] = [
+      ...(["en", "fr"] as const).flatMap((lang) => keys.map((key) => PATHS[lang][key])),
+      ...LEGAL_DOCUMENTS.flatMap((doc) => [doc.paths.en, doc.paths.fr]),
+    ];
+    expect(paths.length).toBeGreaterThan(8);
+    for (const path of paths) expect(() => sitemapUrl(absoluteUrl(path)), path).not.toThrow();
+  });
+
+  it("accepts only plain https URLs in the sitemap, and throws on anything else", () => {
+    expect(sitemapUrl("https://www.heydovo.com/fr/terms")).toBe("https://www.heydovo.com/fr/terms");
+    for (const bad of [
+      "http://www.heydovo.com/",
+      "https://www.heydovo.com/a&b",
+      "https://www.heydovo.com/<x>",
+      'https://www.heydovo.com/"',
+      "https://www.heydovo.com/?q=1",
+      "javascript:alert(1)",
+      "https://WWW.heydovo.com/",
+    ]) {
+      expect(() => sitemapUrl(bad)).toThrow(/refusing a URL/);
+    }
+  });
+
   it("lets crawlers fetch staging and local pages, so they read the noindex, and names no sitemap", () => {
     for (const env of ["staging", "local"] as const) {
       const robots = robotsTxt(env);
