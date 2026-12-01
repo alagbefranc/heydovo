@@ -33,6 +33,18 @@ describe("per-request rendering", () => {
   });
 });
 
+describe("/health renders on request and says only that the website is up", () => {
+  it("answers 200 with the JSON ops-monitor reads, never cached", async () => {
+    const route = await import("../src/app/health/route");
+    expect(route.dynamic).toBe("force-dynamic");
+    const response = route.GET();
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Content-Type")).toBe("application/json; charset=utf-8");
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(await response.text()).toBe('{"status":"ok","service":"website"}');
+  });
+});
+
 describe("the text files render on request too", () => {
   it.each([
     "../src/app/robots.txt/route",

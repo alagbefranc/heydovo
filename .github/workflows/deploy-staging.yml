@@ -1,8 +1,10 @@
 name: Deploy staging
 
 # Deploys the Worker template to the staging environment (D-053: staging and production are the only
-# hosted environments) and checks /health on its heydovo.com address, then deploys the platform
-# Workers ops-monitor and r2-backup (D-061; no public address, they run on their schedules).
+# hosted environments) and checks /health on its heydovo.com address; then the website
+# (apps/website, www-staging.heydovo.com, D-066), built for staging and checked the same way; then
+# the platform Workers ops-monitor and r2-backup (D-061; no public address, they run on their
+# schedules). The website goes before ops-monitor, whose staging HEALTH_URLS list it.
 # Needs two secrets on the GitHub environment "dev", which is the staging deploy environment (D-055):
 # CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID. The GitHub name `dev` is the owner's choice; it is not a
 # hosted dev environment (there is none, D-053), so do not rename it without the owner.
@@ -14,6 +16,8 @@ on:
     branches: [main]
     paths:
       - "templates/worker/**"
+      - "apps/website/**"
+      - "packages/ui/**" # bundled into the website
       - "infra/workers/**"
       - "infra/bindings/**"
       - "packages/contracts/**" # bundled into r2-backup
@@ -29,16 +33,20 @@ concurrency:
 
 jobs:
   worker-template:
-    name: Deploy the Worker template and the platform Workers to staging
+    name: Deploy the Worker template, the website and the platform Workers to staging
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     environment: dev # the GitHub environment for staging deploys (D-055)
+    # The deploy token is given only to the steps that deploy (and the check that it is set), never
+    # to the install or the website build, whose ~400 build packages (D-066) must not read it.
     env:
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       WRANGLER_SEND_METRICS: "false"
+      NEXT_TELEMETRY_DISABLED: "1"
     steps:
       - name: Check that the credentials are set
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
             echo "::error::Add CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID as secrets of the dev GitHub environment (D-055)."
@@ -59,6 +67,8 @@ jobs:
         run: node scripts/check-bindings.mjs
       - name: Deploy
         working-directory: templates/worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: pnpm exec wrangler deploy --env staging
       # The first deploy creates the DNS record and certificate, which can take a minute or two.
       # Resolve through Cloudflare's DNS over HTTPS: the runner's own resolver caches the "not found"
@@ -74,14 +84,83 @@ jobs:
             --doh-url https://cloudflare-dns.com/dns-query \
             "$HEALTH_URL" | tee "$RUNNER_TEMP/health.json"
           grep -q '"status":"ok"' "$RUNNER_TEMP/health.json"
+      # The website (apps/website/CLAUDE.md): runs once the binding check has passed, whatever
+      # happened to the template. The build names its environment (the build stamp): a Worker whose
+      # ENVIRONMENT var (staging, wrangler.jsonc) differs refuses to serve, so the checks below fail.
+      - name: Build the website for staging
+        id: website-build
+        if: ${{ !cancelled() && steps.bindings.outcome == 'success' }}
+        run: ENVIRONMENT=staging pnpm --filter @heydovo/website build:worker
+      # Refuse to deploy a build not stamped for staging, so a wrong build never replaces the
+      # working staging Worker with 500s.
+      - name: Check the website build is for staging
+        id: website-stamp
+        if: ${{ !cancelled() && steps.website-build.outcome == 'success' }}
+        working-directory: apps/website
+        run: |
+          grep -qxF 'export const BUILD_ENVIRONMENT = "staging";' .open-next/build-stamp.mjs || {
+            echo "::error::.open-next/build-stamp.mjs is not stamped for staging"
+            exit 1
+          }
+      - name: Deploy the website
+        id: website-deploy
+        if: ${{ !cancelled() && steps.website-stamp.outcome == 'success' }}
+        working-directory: apps/website
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          # Wrangler otherwise hands an OpenNext project to `opennextjs-cloudflare deploy` (a
+          # different path, with a local proxy and cache population); keep the plain deploy.
+          OPEN_NEXT_DEPLOY: "true"
+        run: pnpm exec wrangler deploy --env staging
+      # As for the template: DNS over HTTPS, a short wait, retries while the custom domain's record
+      # and certificate appear. /health must be the website's own answer; the landing page must
+      # answer 200 itself (no redirect) with a nonce CSP and noindex (staging is never indexed).
+      - name: Check the website
+        if: ${{ !cancelled() && steps.website-deploy.outcome == 'success' }}
+        env:
+          SITE: https://www-staging.heydovo.com
+        run: |
+          set -eo pipefail
+          sleep 20
+          curl --fail --silent --show-error --retry 18 --retry-delay 10 --retry-all-errors \
+            --doh-url https://cloudflare-dns.com/dns-query \
+            "$SITE/health" | tee "$RUNNER_TEMP/website-health.json"
+          echo
+          if ! grep -qxF '{"status":"ok","service":"website"}' "$RUNNER_TEMP/website-health.json"; then
+            echo "::error::$SITE/health is not the website's own answer"
+            exit 1
+          fi
+          # /health answered, so the hostname resolves: a few retries cover a passing error only.
+          status=$(curl --silent --show-error --retry 3 --retry-delay 5 \
+            --doh-url https://cloudflare-dns.com/dns-query \
+            --dump-header "$RUNNER_TEMP/home.headers" --output /dev/null --write-out '%{http_code}' \
+            "$SITE/")
+          tr -d '\r' < "$RUNNER_TEMP/home.headers" > "$RUNNER_TEMP/home.txt"
+          grep -iE '^(HTTP/|content-security-policy:|x-robots-tag:)' "$RUNNER_TEMP/home.txt" || true
+          if [ "$status" != "200" ]; then
+            echo "::error::$SITE/ answered $status, not 200"
+            exit 1
+          fi
+          if ! grep -qiE "^content-security-policy: .*'nonce-[A-Za-z0-9+/]{16,}={0,2}'" "$RUNNER_TEMP/home.txt"; then
+            echo "::error::$SITE/ has no Content-Security-Policy with a nonce"
+            exit 1
+          fi
+          if ! grep -qixF 'x-robots-tag: noindex, nofollow' "$RUNNER_TEMP/home.txt"; then
+            echo "::error::$SITE/ is not marked X-Robots-Tag: noindex, nofollow"
+            exit 1
+          fi
       # The platform Workers have no public route: their checks are their own (infra/CLAUDE.md).
-      # Each runs once the binding check has passed, whatever happened to the template or to the
-      # other one, so one failure never leaves the rest undeployed; the job still fails.
+      # Each runs once the binding check has passed, whatever happened to the template, the website
+      # or the other one, so one failure never leaves the rest undeployed; the job still fails.
       - name: Deploy ops-monitor
         if: ${{ !cancelled() && steps.bindings.outcome == 'success' }}
         working-directory: infra/workers/ops-monitor
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: pnpm exec wrangler deploy --env staging
       - name: Deploy r2-backup
         if: ${{ !cancelled() && steps.bindings.outcome == 'success' }}
         working-directory: infra/workers/r2-backup
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: pnpm exec wrangler deploy --env staging

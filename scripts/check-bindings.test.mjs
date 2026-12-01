@@ -594,6 +594,35 @@ test("no public address: workers_dev and preview_urls off, routes only as listed
     },
     ok,
   );
+  // The website (step 4 part 2b): www-staging in staging only; never the production hostnames,
+  // which keep the owner's current landing page until the cut-over (step 23).
+  const website = (env) =>
+    JSON.stringify({
+      name: "heydovo-website",
+      ...PRIVATE,
+      env: { [env.name]: { ...PRIVATE, routes: [{ pattern: env.host, custom_domain: true }] } },
+    });
+  withRepo(
+    {
+      "apps/website/wrangler.jsonc": website({ name: "staging", host: "www-staging.heydovo.com" }),
+    },
+    ok,
+  );
+  for (const [name, host] of [
+    ["staging", "www.heydovo.com"],
+    ["staging", "heydovo.com"],
+    ["prod", "www.heydovo.com"],
+    ["prod", "www-staging.heydovo.com"],
+  ]) {
+    withRepo(
+      { "apps/website/wrangler.jsonc": website({ name, host }) },
+      fails(
+        new RegExp(
+          `route ${host.replaceAll(".", "\\.")} is not on the allow-list for website in ${name}`,
+        ),
+      ),
+    );
+  }
 });
 
 test("only listed Workers send email, and never with an address in the config", () => {

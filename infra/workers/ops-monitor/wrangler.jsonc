@@ -42,7 +42,8 @@
         "SERVICE_NAME": "ops-monitor",
         "ENVIRONMENT": "staging",
         "LOG_LEVEL": "info",
-        "HEALTH_URLS": "[\"https://template-staging.heydovo.com/health\"]",
+        // Every public /health in staging (infra/CLAUDE.md): the Worker template and the website.
+        "HEALTH_URLS": "[\"https://template-staging.heydovo.com/health\",\"https://www-staging.heydovo.com/health\"]",
         "ALERT_FROM": "monitor@heydovo.com",
       },
       // heydovo-staging-ops (Terraform) and heydovo-staging-monitor (the role-password job).

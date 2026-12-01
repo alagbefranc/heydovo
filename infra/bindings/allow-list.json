@@ -6,7 +6,7 @@
     "named at step 6 and messaging-gateway's lookupNumber entrypoint at step 8: until then no Worker may bind",
     "either of those, so a binding added early fails the check. Changing this file needs the owner's approval.",
     "resources: the real KV namespaces (by id), R2 buckets (by name), Hyperdrive configs (by id) and Secrets Store secrets (by store id/secret name), each with the only Workers that may bind it ('*' = every service); env blocks may bind nothing unlisted, and the top level (local development) only made-up ids: no 32-character hex id and no heydovo- bucket. Hyperdrive ids are added after the role-password job prints them.",
-    "routes: the only hostnames each Worker may serve, per environment (internal services have none, docs/AUTH.md). Every Worker sets workers_dev and preview_urls to false.",
+    "routes: the only hostnames each Worker may serve, per environment (internal services have none, docs/AUTH.md). Every Worker sets workers_dev and preview_urls to false. The website has www-staging only: heydovo.com and www.heydovo.com keep the owner's current landing page until the production cut-over (step 23).",
     "send_email: the only Workers that may send email; their bindings name no address (a recipient is a Worker secret).",
     "r2-backup (D-061): reads docs and evidence, and is the only Worker that binds the backup buckets; its two erase entrypoints are BACKUP_ENTRYPOINTS in packages/contracts (a test keeps them equal)."
   ],
@@ -134,6 +134,9 @@
   "routes": {
     "worker-template": {
       "staging": ["template-staging.heydovo.com"]
+    },
+    "website": {
+      "staging": ["www-staging.heydovo.com"]
     }
   },
   "send_email": ["ops-monitor"]

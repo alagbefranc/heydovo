@@ -72,7 +72,7 @@ describe("middleware matcher", () => {
 
   it("is the one pattern, with no prefetch exclusion", () => {
     expect(config.matcher).toEqual([
-      "/((?!_next/static|_next/image|robots\\.txt$|sitemap\\.xml$|\\.well-known/).*)",
+      "/((?!_next/static|_next/image|robots\\.txt$|sitemap\\.xml$|\\.well-known/|health$).*)",
     ]);
   });
 
@@ -84,6 +84,9 @@ describe("middleware matcher", () => {
     "/start?src=robots.txt",
     "/security",
     "/robots.txt-not",
+    "/healthz",
+    "/health/x",
+    "/fr/health",
     "/images/a.webp",
     "/favicon.ico",
     "/_next/data/x.json",
@@ -98,8 +101,9 @@ describe("middleware matcher", () => {
     "/robots.txt",
     "/sitemap.xml",
     "/.well-known/security.txt",
+    "/health",
   ])(
-    "skips %s (static files on Cloudflare; the optimizer is answered 404 by worker.ts; text files take the non-HTML CSP there)",
+    "skips %s (static files on Cloudflare; the optimizer is answered 404 by worker.ts; text files and /health take the non-HTML CSP there)",
     (path) => {
       expect(matches(path)).toBe(false);
     },

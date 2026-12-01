@@ -34,6 +34,19 @@ describe("config", () => {
     expect(() => checkEnv(Config, { ...good, ALERT_FROM: "x@example.com" })).toThrow(/ALERT_FROM/);
   });
 
+  it("staging checks every public staging /health: the Worker template and the website", () => {
+    const values = [...wranglerJsonc.matchAll(/"HEALTH_URLS":\s*("(?:[^"\\]|\\.)*")/g)].map(
+      (match) => JSON.parse(match[1] ?? '""') as string,
+    );
+    // The local top level (none) and env.staging.
+    expect(values).toHaveLength(2);
+    expect(checkEnv(Config, { ...good, HEALTH_URLS: values[0] }).HEALTH_URLS).toEqual([]);
+    expect(checkEnv(Config, { ...good, HEALTH_URLS: values[1] }).HEALTH_URLS).toEqual([
+      "https://template-staging.heydovo.com/health",
+      "https://www-staging.heydovo.com/health",
+    ]);
+  });
+
   it("names a missing secret without printing values", () => {
     const { ALERT_TO: _unused, ...rest } = good;
     expect(() => checkEnv(Config, rest)).toThrow(/ALERT_TO: missing/);
