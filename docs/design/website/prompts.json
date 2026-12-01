@@ -1,0 +1,44 @@
+[
+  {
+    "name": "saturday-kitchen",
+    "purpose": "Hero. Option A: one hero tile, 4:5 crop centred on the woman and the bag; also the GROCERIES entry at full 3:2. Upper-left wall left empty.",
+    "size": "1536x1024",
+    "quality": "high",
+    "prompt": "Unposed documentary photograph in a townhouse kitchen in Toronto. Canon EOS R6 II, 35mm lens at f/2.8 from across the counter, frame slightly off level. Late-February afternoon, overcast light from one window on the left A Black Canadian woman in her late thirties, hair in a low puff, grey wool sweater with sleeves pushed up, lifts a hand of green-yellow plantains out of a creased brown paper bag, eyes on the bag. On the worn laminate counter: a mesh net of onions, a small bowl of scotch bonnet peppers, a plain woven rice sack, her phone face down, a creased tea towel. Behind, soft: a baseboard heater under the window, bare branches, a child's backpack on a chair. She stands in the right third; the upper-left wall is bare. Grade: neutral white balance, clean whites, soft contrast, deep slightly cool navy-ink shadows, natural saturation, skin rich and warm with visible pores, fine ISO 1600 grain. Avoid: text, letters, logos, signage words or price tags anywhere; visible phone UI (screens dark, angled away or out of focus); plastic skin; perfect symmetry; stock smiles at camera; extra fingers; lens-flare glow; teal-orange grade; HDR look; bokeh balls."
+  },
+  {
+    "name": "behind-the-counter",
+    "purpose": "Vendor panel, right column. Final crop 4:5 from 1024x1536 (trim top). Lower fifth is plain counter. Never placed beside a quote that implies he said it.",
+    "size": "1024x1536",
+    "quality": "high",
+    "prompt": "Unposed documentary photograph in an African grocery in a Scarborough strip plaza. Canon EOS R6 II, 50mm lens at f/2.8 from the customer's side of the counter, slightly off-axis. Mid-morning in January: grey daylight from the glass door on the left, fluorescent tubes overhead. The owner, a Black Canadian man in his fifties with a greying beard, navy quarter-zip fleece under a faded plain apron, reading glasses pushed up on his head, lowers two soil-dusted yams onto a steel hanging scale and watches the dial, which faces away from the lens. Foreground: scuffed counter, a roll of thin plastic bags, his phone face down. Behind him, out of focus: crates of plantain, woven sacks, a snowy parking strip through the door. The lower fifth is bare counter. Grade: neutral white balance, clean whites, soft contrast, deep slightly cool navy-ink shadows, natural saturation, skin rich and warm with visible pores, fine ISO 1600 grain. Avoid: text, letters, logos, signage words or price tags anywhere; visible phone UI (screens dark, angled away or out of focus); plastic skin; perfect symmetry; stock smiles at camera; extra fingers; lens-flare glow; teal-orange grade; HDR look; bokeh balls."
+  },
+  {
+    "name": "at-the-door",
+    "purpose": "Delivery proof, 'How it works' step 3; hero tile as a 1:1 crop on the bag and hands.",
+    "size": "1536x1024",
+    "quality": "high",
+    "prompt": "Unposed documentary photograph of a grocery delivery in Brampton, Ontario. Canon EOS R6 II, 35mm lens at f/2.8 from the front path, door frame off-centre. Mid-afternoon in January, flat overcast snow light, porch light off. A courier seen from behind, in a plain black parka, toque and knit gloves, passes a full brown paper bag with plantain tips showing to the resident: a Black Canadian man in his forties in an oatmeal cardigan and slippers, one hand under the bag, the other holding the storm door open, looking down at the bag. Red-brick semi, road salt and boot prints on the concrete step, a snow shovel against the wall, a boot tray with a child's snow boots inside. The bag and hands sit near centre. Grade: neutral white balance, clean whites, soft contrast, deep slightly cool navy-ink shadows, natural saturation, skin rich and warm with visible pores, fine ISO 1600 grain. Avoid: text, letters, logos, signage words or price tags anywhere; visible phone UI (screens dark, angled away or out of focus); plastic skin; perfect symmetry; stock smiles at camera; extra fingers; lens-flare glow; teal-orange grade; HDR look; bokeh balls."
+  },
+  {
+    "name": "under-the-sink",
+    "purpose": "TRADES entry in 'What you can ask'. Final crop 4:5 from 1024x1536 (trim bottom). Regenerated once: the first render had a third arm.",
+    "size": "1024x1536",
+    "quality": "high",
+    "prompt": "Unposed documentary photograph of a plumber working in a 1990s house in Mississauga. Canon EOS R6 II, 35mm lens at f/2.8 low at her eye level, the open cabinet door framing her hands. Late morning, grey daylight from the window over the sink; a small work light inside the cabinet. A South Asian Canadian tradeswoman in her thirties, hair tied back, faded charcoal work hoodie with sleeves pushed up and scuffed knee pads, kneels on one knee and tightens a white plastic trap nut with slip-joint pliers, eyes on the fitting. Around her: an old towel, a grey bucket, an open canvas tool bag, a sponge pushed aside on the laminate counter, worn honey-oak cabinet doors, beige floor tiles. A smear of grime on her forearm; one hand partly hidden by the pipe. Grade: neutral white balance, clean whites, soft contrast, deep slightly cool navy-ink shadows, natural saturation, skin rich and warm with visible pores, fine ISO 1600 grain. Hands, exactly as described: no gloves. Her right hand turns the slip nut of the white P-trap with red-handled tongue-and-groove pliers; her left hand, the same bare skin, cups the bottom of the trap from below. Exactly two arms in the frame, both hers, each continuous from the sleeve to the hand; nobody else is in the cabinet. Avoid: a third arm or hand, gloves on one hand only, text, letters, logos, signage words or price tags anywhere; visible phone UI (screens dark, angled away or out of focus); plastic skin; perfect symmetry; stock smiles at camera; extra fingers; lens-flare glow; teal-orange grade; HDR look; bokeh balls."
+  },
+  {
+    "name": "phone-by-the-stove",
+    "purpose": "Replaces 'Typing with one hand'. 'How it works' step 1 and a hero tile; 4:5 crop safe. Message fragments sit beside it in code, never on the screen.",
+    "size": "1024x1024",
+    "quality": "high",
+    "prompt": "Unposed documentary close-up in a home kitchen in Ottawa. Canon EOS R6 II, 85mm lens at f/2.8 looking down at the counter beside the stove. Late-winter afternoon, overcast light from a window on the right. A Black Canadian adult's hand and forearm, cuff of a rust knit sweater pushed up, plain silver ring, short unpolished nails, creased knuckles, sets a phone face down on a worn butcher-block counter; its back is plain matte black. Beside it, a dented steel pot of tomato stew with a wooden spoon resting across the rim, a halved onion on a scarred cutting board, onion skins, a drip of sauce. Background soft: stove knobs. Phone and fingers are sharp, left of centre; the pot is slightly soft. Only one hand in frame. Grade: neutral white balance, clean whites, soft contrast, deep slightly cool navy-ink shadows, natural saturation, skin rich and warm with visible pores, fine ISO 1600 grain. Avoid: text, letters, logos, signage words or price tags anywhere; visible phone UI (screens dark, angled away or out of focus); plastic skin; perfect symmetry; stock smiles at camera; extra fingers; lens-flare glow; teal-orange grade; HDR look; bokeh balls."
+  },
+  {
+    "name": "on-the-counter",
+    "purpose": "Hero tile (1:1 centre crop) and open-graph background (1200x630 crop; headline set in code over the empty upper right). No people.",
+    "size": "1536x1024",
+    "quality": "high",
+    "prompt": "Documentary still life on the counter of a small African grocery in Toronto, found, not styled. Canon EOS R6 II, 50mm lens at f/4, three-quarter view from standing height, not overhead. Mid-morning in winter, low grey daylight raking in from the shop door on the left, long soft shadows. On a scuffed grey laminate counter with a chipped edge: a hand of plantains with black freckles, two yams with dry soil on them, scotch bonnet peppers in a torn paper tray, a plain woven rice sack with its top rolled down, an unlabelled bottle of red palm oil, a dull brass scoop with a few grains spilled beside it. The group sits low and left of centre, uneven, one plantain tip leaving the frame. The upper right third is an empty pale wall. Grade: neutral white balance, clean whites, soft contrast, deep slightly cool navy-ink shadows, natural saturation, skin rich and warm with visible pores, fine ISO 1600 grain. Avoid: text, letters, logos, signage words or price tags anywhere; visible phone UI (screens dark, angled away or out of focus); plastic skin; perfect symmetry; stock smiles at camera; extra fingers; lens-flare glow; teal-orange grade; HDR look; bokeh balls."
+  }
+]
