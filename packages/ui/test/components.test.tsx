@@ -223,6 +223,21 @@ describe("BrandHeader", () => {
     expect(bare).toContain('<span class="hd-header__links" aria-hidden="true"></span>');
   });
 
+  it("leaves the lime action out on a page whose own main button is lime (/start)", () => {
+    const noCta = renderToStaticMarkup(
+      <BrandHeader
+        homeHref="/"
+        homeSuffix=", home"
+        links={[]}
+        linksLabel="Main"
+        languageToggle={<a href="/fr/start">Français</a>}
+        skipLink={{ href: "#main", label: "Skip to content" }}
+      />,
+    );
+    expect(noCta).not.toContain('data-variant="primary"');
+    expect(noCta).toContain('<a href="/fr/start">Français</a>');
+  });
+
   it("is themed by the built Hey Dovo theme in light mode with no inline styles", () => {
     expect(html).toContain('data-astryx-theme="heydovo"');
     expect(html).toContain('data-theme="light"');

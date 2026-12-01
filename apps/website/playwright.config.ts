@@ -7,8 +7,8 @@ import { defineConfig, devices } from "@playwright/test";
  * run `pnpm test:e2e --project='chromium-*'` there; CI installs the WebKit and Firefox builds for
  * @playwright/test 1.63.0 (D-066).
  *
- * The server is the production build on the Workers runtime: `opennextjs-cloudflare build`, then
- * `wrangler dev` (OpenNext's preview). Set E2E_BASE_URL to test a running server instead (for
+ * The server is the production build on the Workers runtime: `pnpm build:worker` (OpenNext, then
+ * the build stamp) with ENVIRONMENT=local, then `wrangler dev` (OpenNext's preview). Set E2E_BASE_URL to test a running server instead (for
  * example www-staging.heydovo.com in part 2).
  */
 const PORT = 8787;
@@ -43,7 +43,9 @@ export default defineConfig({
   ...(process.env["E2E_BASE_URL"] === undefined
     ? {
         webServer: {
-          command: `ENVIRONMENT=local pnpm exec opennextjs-cloudflare build && pnpm exec wrangler dev --port ${String(PORT)} --ip 127.0.0.1`,
+          // The build stamp must be "local", matching wrangler.jsonc's ENVIRONMENT var, or the Worker
+          // refuses to serve (src/worker/build-stamp.ts).
+          command: `ENVIRONMENT=local pnpm build:worker && pnpm exec wrangler dev --port ${String(PORT)} --ip 127.0.0.1`,
           url: `${baseURL}/`,
           reuseExistingServer: !process.env["CI"],
           timeout: 300_000,

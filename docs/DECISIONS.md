@@ -545,7 +545,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Decision** (the owner, 2026-12-01; the owner asked to build step 4 in the same session as step 3):
   1. **Dependencies approved**, pinned exactly: next 16.4.6; react and react-dom 19.3.1; @astryxdesign/core, @astryxdesign/theme-neutral and @astryxdesign/cli 0.7.17 (Meta's Astryx, github.com/meta/astryx, MIT, with provenance); @stylexjs/stylex 0.19.2; @opennextjs/cloudflare 1.20.18; for tests only @playwright/test 1.63.0, @axe-core/playwright 4.14.1 (MPL-2.0) and lighthouse 13.6.0. Each was at least 7 days old with no advisory in npm's database on 2026-12-01.
   2. **Hosting:** full Next.js on Cloudflare Workers through the OpenNext adapter, chosen over a static export served by a small Worker.
-  3. **Legal pages on staging:** the drafts, under a "DRAFT, not in effect" banner, kept out of search engines. Production shows only the lawyer-approved text, so building starts now and going live waits for it.
+  3. **Legal pages on staging:** the drafts, under a "DRAFT, not in effect" banner, kept out of search engines. Production shows only the lawyer-approved text, so building starts now and going live waits for it. (Changed by D-068: no draft text on staging either; the drafts stay out of the public repository.)
 - **Readings applied:**
   - Pages are rendered on request, so docs/ARCHITECTURE.md's "static" no longer holds for the website (aligned).
   - `@opennextjs/cloudflare` brings about 400 packages with it (among them the AWS SDK, express and `cloudflare`), mostly build tooling; what ends up in the deployed Worker bundle is checked in part 2.
@@ -560,3 +560,18 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
   - Type definitions approved as dev dependencies: @types/react and @types/react-dom 19.3.0, and @types/node 24.19.2, which Next.js requires (22.x failed pnpm's trust check through `undici-types`).
   - lighthouse 13.6.0 failed pnpm's trust check (its dependency chromium-bidi is published as a pre-release build) and is not installed. The page-speed budget is tested with Playwright instead: on a throttled phone profile, the largest image's load time, layout shift, total bytes and script size, each failing above a set limit.
 - **Status:** Being built (step 4).
+
+### D-067 The QR code library and the security contact
+- **Question:** `/start` shows desktop visitors a QR code (apps/website/CLAUDE.md), which needs an encoder; and `security.txt` needs a contact address (apps/website/CLAUDE.md, "[CONFIRM contact address]").
+- **Decision** (the owner, 2026-12-01):
+  1. **QR codes:** `uqr` 0.1.3 (unjs, MIT, no dependencies, 79 KB, SVG output; published 2026-04-03, no advisory in npm's database on 2026-12-01), pinned exactly, in apps/website.
+  2. **Security contact:** `security@heydovo.com`, a sixth Email Routing forward to the owner's inbox, which the owner adds in the dashboard like the other five (D-062, D-063).
+- **Docs still to align:** infra/terraform/modules/platform/email.tf (`forwarded_addresses`, which documents the dashboard rules) and its test; infra/CLAUDE.md's list of forwards.
+- **Status:** Being built (step 4 part 2).
+
+### D-068 The legal drafts stay out of the public repository
+- **Question:** the website's legal pages on staging were built from the drafts (D-066 item 3), but committing them would publish the unapproved text and the open questions for the lawyer to anyone, since the repository is public on GitHub (independent review of step 4 part 2a).
+- **Decision** (the owner, 2026-12-01): the drafts stay only in the private shared document (D-064 item 4). Until the lawyer approves the text, each legal page on staging shows its real layout, marked "Under legal review" and not in effect, with a contact address and `noindex`, and no draft text. This replaces D-066 item 3's "the drafts, under a DRAFT banner".
+- **Readings applied:** the `/start` counts store a campaign tag with a run of seven or more digits (it could be a phone number) as no tag; the first message keeps every tag that matches messaging-gateway's pattern, so attribution is unchanged (independent review of step 4 part 2a). A test fails if any file under `apps/website/src/content/legal` holds bracketed `[OWNER`, `[LAWYER` or `[ACCOUNTANT` marks or draft prose; a production build fails while any legal page lacks approved text, an effective date or a real version (the launch gate). No draft text was ever committed.
+- **Docs aligned (D-052):** docs/THREAT_MODEL.md (the website: `/start`, script injection, campaign tags, unapproved or staging pages, abuse cases) and docs/ENV.md (the website's `ENVIRONMENT`, build stamp and `START_EVENTS`), for D-066 and D-067.
+- **Status:** Being built (step 4 part 2a).

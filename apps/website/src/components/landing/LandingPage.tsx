@@ -45,7 +45,7 @@ export function LandingPage({ copy }: { copy: LandingCopy }): ReactNode {
         <Questions copy={copy} />
         <Closing copy={copy} />
       </main>
-      <Footer copy={copy} year={new Date().getUTCFullYear()} />
+      <Footer copy={copy} year={new Date().getUTCFullYear()} onLanding />
     </>
   );
 }

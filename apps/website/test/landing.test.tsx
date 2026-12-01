@@ -172,10 +172,10 @@ describe("English and French say the same things", () => {
     );
   });
 
-  it("uses French typography: a narrow no-break space before ? and :, and inside « »", () => {
+  it("uses French typography: a no-break space (U+00A0) before ? and :, and inside « »", () => {
     const strings = JSON.stringify(fr);
-    expect(strings).not.toMatch(/[^\u202F]\?/);
-    expect(strings).not.toMatch(/«[^\u202F]/);
-    expect(strings).not.toMatch(/[^\u202F]»/);
+    expect(strings).not.toMatch(/[^\u00A0]\?/);
+    expect(strings).not.toMatch(/«[^\u00A0]/);
+    expect(strings).not.toMatch(/[^\u00A0]»/);
   });
 });

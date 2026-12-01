@@ -1,0 +1,255 @@
+/*
+ * `/start` (research.md §5.2), from the owner-approved mockup's artboard 3 ("/start, mobile 390"):
+ * one centred column on the dot grid, the buttons full width and 52 px tall on phones, all within
+ * the first screen at 360 by 640. Wide screens keep the same column with the QR code (research.md
+ * §5.2 desktop row). Colours, fonts and radii are theme tokens (research.md §4.0). Loaded by the
+ * `/start` pages only.
+ */
+
+@layer reset, astryx-base, astryx-theme, hd-components, hd-app;
+
+@layer hd-app {
+  .start {
+    min-height: calc(100svh - 64px - 140px);
+    background-color: var(--color-canvas);
+    background-image: radial-gradient(var(--color-hairline) 1px, transparent 1.4px);
+    background-size: var(--grid-pitch) var(--grid-pitch);
+    background-position: 7px 12px;
+  }
+
+  .start__inner {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    max-width: 440px;
+    margin-inline: auto;
+    padding: 48px var(--page-gutter) 40px;
+    text-align: center;
+  }
+
+  .start__title {
+    margin: 16px 0 0;
+    font-size: 34px;
+    line-height: 1.08;
+    letter-spacing: -0.02em;
+    text-wrap: balance;
+  }
+
+  .start__title .hd-two-tone__echo {
+    display: block;
+  }
+
+  .start__intro {
+    margin: 14px 0 0;
+    font-size: 16px;
+    line-height: 1.5;
+    color: var(--color-text-muted);
+    text-wrap: pretty;
+  }
+
+  .start__buttons {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    width: 100%;
+    margin-top: 28px;
+  }
+
+  .start__button.astryx-button {
+    width: 100%;
+    height: 52px;
+    min-height: 52px;
+  }
+
+  /* The outline pill (mockup: white, 1 px #4C4C4C edge, ink label). Astryx's ghost Button with an
+     edge: the theme has no outline variant, and the lime and black pills keep their roles. */
+  .pill-outline.astryx-button {
+    border: 1px solid var(--color-control-border);
+    background: var(--color-canvas);
+    color: var(--color-ink);
+  }
+
+  @media (hover: hover) {
+    .pill-outline.astryx-button:hover {
+      background: var(--color-soft);
+    }
+  }
+
+  .start__status {
+    min-height: 21px;
+    margin: 14px 0 0;
+    font-size: 14px;
+    line-height: 1.5;
+    color: var(--color-text-muted);
+  }
+
+  .start__divider {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    width: 100%;
+    margin-top: 32px;
+  }
+
+  .start__rule {
+    flex: 1;
+    height: 1px;
+    background: var(--color-hairline);
+  }
+
+  .start__divider-label {
+    margin: 0;
+    font-family: var(--font-label);
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1;
+    letter-spacing: var(--tracking-label);
+    text-transform: uppercase;
+    color: var(--color-text-muted);
+  }
+
+  .start__number {
+    margin: 20px 0 0;
+    font-family: var(--font-display);
+    font-size: 42px;
+    font-weight: 500;
+    line-height: 1.05;
+    letter-spacing: -0.02em;
+    user-select: text;
+  }
+
+  /* The placeholder tag drops under the number on phones so the number keeps its size. */
+  .start__number .placeholder {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .start__number .placeholder__tag {
+    margin-left: 0;
+  }
+
+  .start__number-actions {
+    display: flex;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-top: 16px;
+  }
+
+  .start__small-button.astryx-button {
+    min-width: 120px;
+  }
+
+  /* Copy's result ("Copied", or how to copy it by hand), on its own line under the buttons. */
+  .start__copy-status {
+    order: 3;
+    flex-basis: 100%;
+    min-height: 21px;
+    margin: 0;
+    font-size: 14px;
+    line-height: 1.5;
+    color: var(--color-text-muted);
+  }
+
+  .start__number-actions > .astryx-button {
+    order: 1;
+  }
+
+  .start__lang {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--size-touch);
+    padding: 0 4px;
+    font-size: 15px;
+    color: var(--color-ink);
+    text-decoration: none;
+  }
+
+  @media (hover: hover) {
+    .start__lang:hover {
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+  }
+
+  /* The QR card (research.md §5.2): 200 px on white with its quiet zone, in a 12 px hairline frame. */
+  .qr {
+    margin: 32px 0 0;
+    padding: 16px;
+    border: 1px solid var(--color-hairline);
+    border-radius: var(--radius-card);
+    background: var(--color-surface);
+  }
+
+  .qr__code {
+    display: block;
+    width: 200px;
+    height: 200px;
+  }
+
+  .start__desktop-whatsapp {
+    margin: 24px 0 0;
+    font-size: 16px;
+  }
+
+  .start__desktop-whatsapp a {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--size-touch);
+  }
+
+  .start-footer {
+    padding: 20px var(--page-gutter) 24px;
+    border-top: 1px solid var(--color-hairline);
+    text-align: center;
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--color-text-muted);
+  }
+
+  .start-footer p {
+    margin: 0 auto;
+    max-width: 60ch;
+    font-size: inherit;
+    line-height: inherit;
+  }
+
+  .start-footer__links {
+    display: flex;
+    justify-content: center;
+    gap: 16px;
+    margin-top: 4px;
+  }
+
+  .start-footer__links a {
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 3px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: var(--size-touch);
+    min-height: var(--size-touch);
+  }
+
+  @media (min-width: 768px) {
+    .start__inner {
+      max-width: 560px;
+      padding-block: 80px 64px;
+    }
+
+    .start__title {
+      font-size: 48px;
+    }
+
+    .start__intro {
+      font-size: 17px;
+    }
+
+    .start__number {
+      font-size: 56px;
+    }
+  }
+}

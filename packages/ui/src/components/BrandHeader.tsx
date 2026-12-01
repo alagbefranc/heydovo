@@ -19,8 +19,11 @@ export interface BrandHeaderProps {
   linksLabel: string;
   /** The language switch (LanguageToggle). */
   languageToggle: ReactNode;
-  /** The one lime action: "Text Dovo" (research.md §5: one lime pill per viewport, in the bar). */
-  cta: HeaderLink;
+  /**
+   * The one lime action: "Text Dovo" (research.md §5: one lime pill per viewport, in the bar).
+   * Omitted on a page whose own main button is the lime one (`/start`, research.md §5.2).
+   */
+  cta?: HeaderLink;
   /** "Skip to content" link target and text. */
   skipLink: HeaderLink;
 }
@@ -62,7 +65,9 @@ export function BrandHeader({
           )}
           <div className="hd-header__actions">
             {languageToggle}
-            <Button label={cta.label} href={cta.href} variant="primary" size="md" />
+            {cta === undefined ? null : (
+              <Button label={cta.label} href={cta.href} variant="primary" size="md" />
+            )}
           </div>
         </div>
       </header>

@@ -65,6 +65,7 @@ What we protect, from whom, where the trust boundaries are, and how each threat 
 | Mass assignment / hidden fields in portal requests | zod schemas with strict objects; server sets owner ids from the session, never from the body | api-gateway, all services |
 | Malicious file uploads (documents, photos) | Type and size checks, image re-encoding, private R2, signed URLs | vendor-service, messaging-gateway |
 | Compromised dependency or CI action | Pinned versions and lockfile, Dependabot, CVE gates, SBOM, pinned GitHub Action SHAs, minimal CI token scopes | TESTING.md, infra |
+| Open redirect or link injection through `/start` (the public entry link on posters and ads) | No redirect at all; every link is built from our own config; `src` kept only if it matches `^[a-z0-9_-]{1,40}$` and placed only inside the fixed `(ref <src>)` shape; `ch` one of three values | apps/website (D-066) |
 
 ### R — Repudiation (denying an action)
 | Threat | Mitigation | Where |
@@ -87,6 +88,9 @@ What we protect, from whom, where the trust boundaries are, and how each threat 
 | Verbose errors | Generic error codes to clients; details only in redacted server logs | all |
 | Analytics re-identification | HMAC pseudonyms, no PII in the warehouse | analytics-service |
 | Supabase's platform roles (`postgres`, `supabase_read_only_user`, `supabase_etl_admin`) read every schema, outbox rows with pickup codes included | Accepted (D-059): they are Supabase's and the owner's own access. The Supabase dashboard login uses 2FA and is owner-only | ENV.md, infra |
+| Script injection on the public website reaching the PIN pages | The website is a separate origin (`www.heydovo.com`) from the secure pages (`heydovo.com/l/*`); a per-request nonce CSP with no `'unsafe-inline'`; no `dangerouslySetInnerHTML` | apps/website, SECURITY.md (D-066) |
+| Campaign tags carrying personal data (a phone number or name in `src`) into analytics | `src` stored as a value, never an index; the counts store a tag with a run of 7 or more digits as no tag; apps/website/CLAUDE.md says tags name a placement, never a person | apps/website (D-066; the digit rule is a reading in D-068) |
+| Unapproved legal text or a staging page published or indexed | Legal drafts never enter the public repository (D-068); staging sends `X-Robots-Tag: noindex, nofollow`; a production build fails while a legal page lacks approved text, a placeholder remains or a claim is not yet true (fail-closed launch gate); a build made for staging refuses to serve in production (build stamp) | apps/website (D-066, D-068) |
 
 ### D — Denial of service (making it unusable or expensive)
 | Threat | Mitigation | Where |
@@ -96,6 +100,7 @@ What we protect, from whom, where the trust boundaries are, and how each threat 
 | OTP or PIN-link spam to a victim's phone | OTP send limits per number and per IP; links only after a verified action | auth-security |
 | Provider outage | RCS→SMS fallback; courier outage → vendor self-delivery if enabled, otherwise pickup; AI fallback model + human handoff; queues with retries and dead-letter alerts | ARCHITECTURE.md, ALGORITHMS.md §11 |
 | Slow queries / heavy search | Indexes, query timeouts, shortlist limits, caching of public catalogue reads | catalogue |
+| Inflating `/start` counts or the analytics cardinality with made-up tags | The index is the device type (a fixed set); tags are bounded by the pattern; counts are a marketing indicator, never billing or access | apps/website (D-066) |
 
 ### E — Elevation of privilege (gaining powers you shouldn't have)
 | Threat | Mitigation | Where |
@@ -140,3 +145,5 @@ What we protect, from whom, where the trust boundaries are, and how each threat 
 - A vendor number in a step-up hour never receives the step-up code by SMS; 3 wrong step-up codes block vendor actions from that number by SMS and RCS for the rest of the hour, while WhatsApp (with the step-up code) and the portal keep working.
 - An applicant (membership written, not yet approved) calling operational APIs, or reading orders, payouts or another vendor's onboarding rows.
 - A third photo refund in 30 days, or one that takes the 30-day total past $75, goes to staff review instead of paying out.
+- `/start?src=<script>…`, `src=https://evil.example`, a 41-character tag, a phone number as the tag and `ch=javascript:`: the tag is dropped, `ch` falls back to device detection, nothing redirects (apps/website).
+- A build made for staging, deployed to production, refuses to serve; a production build with a placeholder, a draft legal page or a claim not yet true fails (apps/website launch gate and build stamp).

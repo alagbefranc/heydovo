@@ -32,3 +32,19 @@ describe("per-request rendering", () => {
     expect(html).not.toMatch(/\sstyle=/);
   });
 });
+
+describe("the text files render on request too", () => {
+  it.each([
+    "../src/app/robots.txt/route",
+    "../src/app/sitemap.xml/route",
+    "../src/app/.well-known/security.txt/route",
+  ])("%s", async (path) => {
+    const route = (await import(path)) as { dynamic: string; GET: () => Response };
+    expect(route.dynamic).toBe("force-dynamic");
+    const response = route.GET();
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Content-Type")).toMatch(
+      /^(text\/plain|application\/xml); charset=utf-8$/,
+    );
+  });
+});

@@ -71,7 +71,9 @@ describe("middleware matcher", () => {
   const matches = (path: string): boolean => new RegExp(`^${source ?? ""}$`).test(path);
 
   it("is the one pattern, with no prefetch exclusion", () => {
-    expect(config.matcher).toEqual(["/((?!_next/static|_next/image).*)"]);
+    expect(config.matcher).toEqual([
+      "/((?!_next/static|_next/image|robots\\.txt$|sitemap\\.xml$|\\.well-known/).*)",
+    ]);
   });
 
   it.each([
@@ -79,6 +81,9 @@ describe("middleware matcher", () => {
     "/fr",
     "/fr/terms",
     "/start",
+    "/start?src=robots.txt",
+    "/security",
+    "/robots.txt-not",
     "/images/a.webp",
     "/favicon.ico",
     "/_next/data/x.json",
@@ -86,8 +91,15 @@ describe("middleware matcher", () => {
     expect(matches(path)).toBe(true);
   });
 
-  it.each(["/_next/static/chunks/a.js", "/_next/static/media/f.woff2", "/_next/image"])(
-    "skips %s (static files on Cloudflare; the optimizer is answered 404 by worker.ts)",
+  it.each([
+    "/_next/static/chunks/a.js",
+    "/_next/static/media/f.woff2",
+    "/_next/image",
+    "/robots.txt",
+    "/sitemap.xml",
+    "/.well-known/security.txt",
+  ])(
+    "skips %s (static files on Cloudflare; the optimizer is answered 404 by worker.ts; text files take the non-HTML CSP there)",
     (path) => {
       expect(matches(path)).toBe(false);
     },

@@ -27,7 +27,9 @@ export function middleware(request: NextRequest): NextResponse {
 }
 
 export const config = {
-  // Everything but Next's build files (static files, served without the Worker on Cloudflare) and
-  // the image optimizer, which the site does not use (worker.ts answers it 404).
-  matcher: ["/((?!_next/static|_next/image).*)"],
+  // Everything but Next's build files (static files, served without the Worker on Cloudflare), the
+  // image optimizer, which the site does not use (worker.ts answers it 404), and the plain-text
+  // files robots.txt, sitemap.xml and /.well-known/*, which are not pages: worker.ts gives them
+  // the locked-down non-HTML CSP.
+  matcher: ["/((?!_next/static|_next/image|robots\\.txt$|sitemap\\.xml$|\\.well-known/).*)"],
 };

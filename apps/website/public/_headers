@@ -6,3 +6,6 @@
   Referrer-Policy: strict-origin-when-cross-origin
   Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()
   Content-Security-Policy: default-src 'none'; frame-ancestors 'none'
+
+https://www-staging.heydovo.com/*
+  X-Robots-Tag: noindex, nofollow

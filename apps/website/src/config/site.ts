@@ -37,10 +37,53 @@ export const VENDOR_PORTAL: { signUp: ConfigValue; signIn: string } = {
   signIn: "https://vendors.heydovo.com/",
 };
 
+/**
+ * Dovo's RCS agent (Google RCS Business Messaging, through Telnyx: services/messaging-gateway
+ * CLAUDE.md, "Entry links"). PLACEHOLDER until the agent is registered (docs/BUILD_PLAN.md step 8).
+ * `/start` builds the Android RCS deep link from it, with Dovo's number as the fallback the link
+ * format carries, so a phone without RCS still reaches the same number by SMS.
+ */
+export const RCS_AGENT: { id: string; isPlaceholder: boolean } = {
+  id: "heydovo_placeholder_agent@rbm.goog",
+  isPlaceholder: true,
+};
+
+/**
+ * Dovo's WhatsApp number: the same one number (CLAUDE.md, "Telnyx ... on one number"), once
+ * WhatsApp Business is approved for it (step 8). PLACEHOLDER with the phone number above.
+ */
+export const WHATSAPP_NUMBER: { e164: string; isPlaceholder: boolean } = {
+  e164: DOVO_PHONE.e164,
+  isPlaceholder: true,
+};
+
+/**
+ * Email addresses the pages print. support@ is an Email Routing forward the owner set up (D-062). security@ is decided (D-067) but its forward is added by the owner in the
+ * dashboard: until it is confirmed, the launch claim `security-contact` (src/config/launch.ts)
+ * keeps it out of production.
+ */
+export const SUPPORT_EMAIL = "support@heydovo.com";
+export const SECURITY_EMAIL = "security@heydovo.com";
+
+/**
+ * `/.well-known/security.txt` (RFC 9116). `Expires` is a fixed date less than a year ahead, renewed
+ * by hand: test/seo-files.test.tsx fails within 30 days of it, so it never lapses unnoticed.
+ */
+export const SECURITY_TXT_EXPIRES = "2027-11-30T00:00:00.000Z";
+
+/**
+ * Cloudflare Web Analytics (cookieless; apps/website/CLAUDE.md "Analytics"). OFF until a site token
+ * is set here: the beacon's site token is public (it is printed in every page), so it lives in
+ * config, not in a secret. With `null` no beacon script is rendered.
+ */
+export const WEB_ANALYTICS_TOKEN: string | null = null;
+
 /** The names of the values above that are still placeholders. */
 export function placeholdersInUse(): string[] {
   const values: [string, boolean][] = [
     ["phone number", DOVO_PHONE.isPlaceholder],
+    ["RCS agent", RCS_AGENT.isPlaceholder],
+    ["WhatsApp number", WHATSAPP_NUMBER.isPlaceholder],
     ["legal name", LEGAL_NAME.isPlaceholder],
     ["mailing address", MAILING_ADDRESS.isPlaceholder],
     ["vendor sign-up path", VENDOR_PORTAL.signUp.isPlaceholder],
@@ -48,7 +91,7 @@ export function placeholdersInUse(): string[] {
   return values.filter(([, isPlaceholder]) => isPlaceholder).map(([name]) => name);
 }
 
-/** Where "Text Dovo" goes: the device-aware entry page (built in part 2), tagged by placement. */
+/** Where "Text Dovo" goes: the device-aware entry page `/start`, tagged by placement. */
 export function startHref(src: "nav" | "hero" | "close"): string {
   return `/start?src=${src}`;
 }

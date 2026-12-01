@@ -3,7 +3,8 @@
   // apps/website on Cloudflare Workers through OpenNext (D-066). LOCAL PREVIEW ONLY for now:
   // `pnpm --filter @heydovo/website preview` builds with OpenNext and serves it with Wrangler. The
   // staging (www-staging.heydovo.com) and production (www.heydovo.com) environments, their routes
-  // and the deploy workflow are added in step 4 part 2.
+  // and the deploy workflow are added in step 4 part 2b; `vars` and `analytics_engine_datasets` are
+  // not inherited by a Wrangler environment, so each one declares both again.
   "name": "heydovo-website",
   // OpenNext's Worker wrapped so every response carries the security headers (worker.ts).
   "main": "worker.ts",
@@ -13,6 +14,12 @@
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   "assets": { "directory": ".open-next/assets", "binding": "ASSETS" },
   "observability": { "enabled": true },
+  // The environment this Worker runs in. worker.ts refuses to serve (a plain 500, logged) when it
+  // differs from the environment the build was made for (the build stamp).
+  "vars": { "ENVIRONMENT": "local" },
+  // `/start` opens, counted by `src` and device type only (src/worker/start-events.ts). A Worker
+  // without this binding serves every page and counts nothing. Locally Wrangler simulates it.
+  "analytics_engine_datasets": [{ "binding": "START_EVENTS", "dataset": "heydovo_start_events" }],
   "send_metrics": false,
   "workers_dev": false,
   "preview_urls": false,

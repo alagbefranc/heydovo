@@ -1,7 +1,11 @@
 import type { LandingCopy } from "./types";
 
-/** Espace fine insécable: before ? ! : ; and inside « » (research.md §5.5). */
-const T = "\u202F";
+/**
+ * The no-break space French puts before ? ! : ; and inside « » (research.md §5.5). U+00A0, not the
+ * narrow U+202F: the subset font files have no U+202F glyph (test/fonts.test.ts reads their cmap),
+ * so it would fall back to another face.
+ */
+const T = "\u00A0";
 
 /**
  * French landing copy. The hero and the example order are the mockup's French artboard (HeroFR);

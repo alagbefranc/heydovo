@@ -23,9 +23,9 @@ export interface CspOptions {
 
 /**
  * Cloudflare Web Analytics (cookieless). With 'strict-dynamic', browsers that support it (CSP
- * level 3) ignore host sources in script-src: the beacon's <script> tag must carry the page's
- * nonce to run (part 2 adds it). The host stays listed only as the fallback for CSP level 2
- * browsers, which ignore 'strict-dynamic' instead.
+ * level 3) ignore host sources in script-src: the beacon's <script> tag carries the page's nonce
+ * to run (src/components/AnalyticsBeacon.tsx, off until a site token is configured). The host stays
+ * listed only as the fallback for CSP level 2 browsers, which ignore 'strict-dynamic' instead.
  */
 export const ANALYTICS_SCRIPT_ORIGIN = "https://static.cloudflareinsights.com";
 export const ANALYTICS_REPORT_ORIGIN = "https://cloudflareinsights.com";
@@ -95,9 +95,17 @@ export function createNonce(): string {
 }
 
 /**
+ * The staging hostname (D-066). Its static files are kept out of search engines by hostname in
+ * `public/_headers`, since they never reach the Worker that adds `X-Robots-Tag` to everything
+ * else outside production (src/worker/secure-worker.ts).
+ */
+export const STAGING_ORIGIN = "https://www-staging.heydovo.com";
+
+/**
  * The `public/_headers` file Cloudflare applies to static assets (which never reach the Worker):
- * the static headers, and NON_HTML_CSP since no static file is a page. A unit test keeps the
- * committed file equal to this.
+ * the static headers, and NON_HTML_CSP since no static file is a page; and on the staging
+ * hostname `X-Robots-Tag: noindex, nofollow` (absolute-URL rules are matched on the request's
+ * host). A unit test keeps the committed file equal to this.
  */
 export function staticAssetHeadersFile(): string {
   const headers = { ...STATIC_SECURITY_HEADERS, "Content-Security-Policy": NON_HTML_CSP };
@@ -106,6 +114,9 @@ export function staticAssetHeadersFile(): string {
     "# Generated from src/lib/security-headers.ts (staticAssetHeadersFile); test/security-headers.test.ts checks it.",
     "/*",
     ...lines,
+    "",
+    `${STAGING_ORIGIN}/*`,
+    "  X-Robots-Tag: noindex, nofollow",
     "",
   ].join("\n");
 }

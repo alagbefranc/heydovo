@@ -47,7 +47,11 @@ const MISSING = [
     lang: "fr-CA",
     h1: "Cette page est introuvable. Dovo peut quand même vous aider par texto.",
   },
-  { path: "/start", lang: "en-CA", h1: "We can’t find that page. Dovo can still help by text." },
+  {
+    path: "/terms/old-version",
+    lang: "en-CA",
+    h1: "We can’t find that page. Dovo can still help by text.",
+  },
 ] as const;
 
 for (const target of MISSING) {

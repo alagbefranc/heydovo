@@ -1,4 +1,4 @@
-import { Wordmark } from "@heydovo/ui";
+import { type Language, Wordmark } from "@heydovo/ui";
 import type { ReactNode } from "react";
 
 import { type ConfigValue, LEGAL_NAME, MAILING_ADDRESS, VENDOR_PORTAL } from "../../config/site";
@@ -80,11 +80,26 @@ function ConfigText({
   );
 }
 
-/** Flat footer, hairline above (research.md §5.1 row 11): links, legal entity, STOP line, photo note. */
-export function Footer({ copy, year }: { copy: LandingCopy; year: number }): ReactNode {
+/**
+ * Flat footer, hairline above (research.md §5.1 row 11): links, legal entity, STOP line, photo note.
+ * On the landing page its section links are in-page anchors; elsewhere they lead to the home
+ * page's sections, and the other-language link goes to this page's twin.
+ */
+export function Footer({
+  copy,
+  year,
+  onLanding = false,
+  twins = HOME_HREFS,
+}: {
+  copy: LandingCopy;
+  year: number;
+  onLanding?: boolean;
+  twins?: Readonly<Record<Language, string>>;
+}): ReactNode {
   const { footer, chrome } = copy;
   const paths = PATHS[copy.lang];
   const other = copy.lang === "en" ? "fr" : "en";
+  const section = (id: string): string => (onLanding ? `#${id}` : `${paths.home}#${id}`);
   return (
     <footer className="footer">
       <div className="container footer__inner">
@@ -96,10 +111,10 @@ export function Footer({ copy, year }: { copy: LandingCopy; year: number }): Rea
           <FooterNav
             label={footer.dovoLabel}
             links={[
-              { href: "#how", label: chrome.nav.how },
-              { href: "#ask", label: chrome.nav.ask, wideOnly: true },
-              { href: "#questions", label: chrome.nav.questions },
-              { href: HOME_HREFS[other], label: footer.otherLanguage, lang: other },
+              { href: section("how"), label: chrome.nav.how },
+              { href: section("ask"), label: chrome.nav.ask, wideOnly: true },
+              { href: section("questions"), label: chrome.nav.questions },
+              { href: twins[other], label: footer.otherLanguage, lang: other },
             ]}
           />
           <FooterNav

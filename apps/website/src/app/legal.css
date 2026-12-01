@@ -1,0 +1,424 @@
+/*
+ * The legal page template (research.md §5.3) and the security disclosure note: a document, not a
+ * pitch. Plain white (no dot grid), a one-colour h1, mono-style labels for version and dates, a
+ * 65ch reading column with numbered h2 sections, contents as a sticky column on wide screens and a
+ * `<details>` list on phones, and print styles. Loaded by those pages only.
+ */
+
+@layer reset, astryx-base, astryx-theme, hd-components, hd-app;
+
+@layer hd-app {
+  .legal {
+    background: var(--color-canvas);
+  }
+
+  .legal__inner {
+    padding-block: 40px 72px;
+  }
+
+  .legal__head {
+    max-width: 65ch;
+  }
+
+  .legal__title {
+    margin: 16px 0 0;
+    font-family: var(--font-display);
+    font-size: 34px;
+    font-weight: 500;
+    line-height: 1.1;
+    letter-spacing: -0.02em;
+    text-wrap: balance;
+  }
+
+  .legal__meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 24px;
+    margin: 20px 0 0;
+    font-family: var(--font-label);
+    font-size: 12px;
+    font-weight: 500;
+    letter-spacing: var(--tracking-label);
+    text-transform: uppercase;
+    color: var(--color-text-muted);
+  }
+
+  .legal__meta div {
+    display: flex;
+    gap: 8px;
+  }
+
+  .legal__meta dd {
+    margin: 0;
+    color: var(--color-text);
+  }
+
+  .legal__draft {
+    margin-top: 24px;
+    padding: 16px 20px;
+    border: 2px dashed var(--color-ink);
+    border-radius: var(--radius-card);
+    background: var(--color-tint);
+    font-size: 15px;
+    line-height: 1.5;
+  }
+
+  .legal__draft p {
+    margin: 8px 0 0;
+  }
+
+  .legal__draft .legal__draft-title {
+    margin: 0;
+    font-family: var(--font-label);
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: var(--tracking-label);
+    text-transform: uppercase;
+  }
+
+  .legal__layout {
+    margin-top: 32px;
+  }
+
+  .legal__toc--wide {
+    display: none;
+  }
+
+  .legal__toc-title {
+    margin: 0;
+    font-family: var(--font-label);
+    font-size: 12px;
+    font-weight: 500;
+    letter-spacing: var(--tracking-label);
+    text-transform: uppercase;
+    color: var(--color-text-muted);
+  }
+
+  .legal__toc--phone {
+    border-block: 1px solid var(--color-hairline);
+  }
+
+  .legal__toc--phone summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-height: var(--size-touch);
+    list-style: none;
+    cursor: pointer;
+  }
+
+  .legal__toc--phone summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .legal__toc--phone summary::marker {
+    content: "";
+  }
+
+  .legal__toc-plus {
+    fill: none;
+    stroke: var(--color-text);
+    stroke-width: 1.5;
+    stroke-linecap: round;
+    transition: transform var(--duration-default) var(--ease-out);
+  }
+
+  .legal__toc-details[open] .legal__toc-plus {
+    transform: rotate(45deg);
+  }
+
+  .legal__toc-list {
+    margin: 0;
+    padding: 0 0 12px;
+    list-style: none;
+    font-size: 15px;
+    line-height: 1.4;
+  }
+
+  .legal__toc-num {
+    display: inline-block;
+    min-width: 2.2em;
+    color: var(--color-text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .legal__toc-list li {
+    margin: 0;
+  }
+
+  .legal__toc-list a {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--size-touch);
+  }
+
+  .legal__body {
+    max-width: 65ch;
+    font-size: 17px;
+    line-height: 1.6;
+    text-wrap: pretty;
+  }
+
+  .legal__body > p:first-child {
+    margin-top: 24px;
+  }
+
+  .legal__section {
+    margin-top: 40px;
+  }
+
+  .legal__h2 {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 24px;
+    font-weight: 500;
+    line-height: 1.2;
+    letter-spacing: -0.01em;
+    scroll-margin-top: 88px;
+  }
+
+  .legal__h3 {
+    margin: 24px 0 0;
+    font-size: 18px;
+    font-weight: 600;
+  }
+
+  .legal__num {
+    color: var(--color-text-muted);
+  }
+
+  .legal__body p,
+  .legal__list {
+    margin: 12px 0 0;
+  }
+
+  /* Astryx's base styles size paragraphs and list items; the document keeps its reading size. */
+  .legal__body p,
+  .legal__body li,
+  .legal__pending p {
+    font-size: inherit;
+    line-height: inherit;
+  }
+
+  .legal__draft p {
+    font-size: 15px;
+    line-height: 1.5;
+  }
+
+  .legal__list {
+    padding-left: 1.4em;
+  }
+
+  .legal__list li + li {
+    margin-top: 6px;
+  }
+
+  .legal__list .legal__list {
+    margin-top: 6px;
+  }
+
+  .legal__body strong {
+    font-weight: 600;
+  }
+
+  /* An open point for the owner, the lawyer or the accountant: visible, never mistaken for text. */
+  .legal__note {
+    padding: 0 4px;
+    border: 1px dashed var(--color-control-border);
+    border-radius: 4px;
+    background: var(--color-soft);
+    color: var(--color-text);
+    box-decoration-break: clone;
+  }
+
+  .legal__table-wrap {
+    margin-top: 16px;
+    overflow-x: auto;
+    border: 1px solid var(--color-hairline);
+    border-radius: var(--radius-card);
+  }
+
+  .legal__table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 15px;
+    line-height: 1.45;
+  }
+
+  .legal__table th,
+  .legal__table td {
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--color-hairline);
+    text-align: left;
+    vertical-align: top;
+  }
+
+  .legal__table tbody tr:last-child td {
+    border-bottom: 0;
+  }
+
+  .legal__table th {
+    font-weight: 600;
+    background: var(--color-soft);
+  }
+
+  .legal__contact {
+    margin-top: 48px;
+    padding-top: 20px;
+    border-top: 1px solid var(--color-hairline);
+    font-size: 15px;
+  }
+
+  .legal__pending {
+    max-width: 65ch;
+    margin-top: 24px;
+    font-size: 17px;
+    line-height: 1.6;
+  }
+
+  .legal__pending p {
+    margin: 12px 0 0;
+  }
+
+  /* Links inside running text are underlined, not told apart by colour alone (WCAG 1.4.1). */
+  .legal__pending a,
+  .legal__contact a,
+  .legal__body a {
+    overflow-wrap: anywhere;
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 3px;
+  }
+
+  .legal__table-wrap:focus-visible {
+    outline: var(--focus-width) solid var(--color-wayfinding-strong);
+    outline-offset: var(--focus-offset);
+  }
+
+  @media (min-width: 768px) {
+    .legal__inner {
+      padding-block: 64px 96px;
+    }
+
+    .legal__title {
+      font-size: 48px;
+    }
+  }
+
+  @media (min-width: 1024px) {
+    .legal__layout {
+      display: grid;
+      grid-template-columns: 240px minmax(0, 65ch);
+      gap: 64px;
+      align-items: start;
+    }
+
+    .legal__toc--phone {
+      display: none;
+    }
+
+    .legal__toc--wide {
+      display: block;
+      position: sticky;
+      top: 88px;
+      max-height: calc(100vh - 112px);
+      overflow-y: auto;
+    }
+
+    .legal__toc--wide .legal__toc-title {
+      margin-bottom: 8px;
+    }
+
+    .legal__toc--wide .legal__toc-list {
+      font-size: 14px;
+    }
+
+    .legal__toc--wide .legal__toc-list a {
+      min-height: 32px;
+    }
+
+    .legal__body > .legal__section:first-child,
+    .legal__body > p:first-child {
+      margin-top: 0;
+    }
+  }
+
+  /* Earlier versions: a plain dated list (research.md §5.3), only when there are some. */
+  .legal__earlier {
+    margin-top: 48px;
+  }
+
+  .legal__earlier-list {
+    margin: 12px 0 0;
+    padding-left: 1.4em;
+  }
+
+  /* Print: the document alone, black on white. No bar, footer, contents or dot grid; tables
+     unboxed so nothing is cut off; links followed by their address; the banner kept, outlined,
+     so a printed page still says it is not in effect. */
+  @media print {
+    .hd-header,
+    .hd-skip,
+    .legal__toc,
+    .footer {
+      display: none;
+    }
+
+    .legal,
+    .legal__inner,
+    .legal__body,
+    .legal__pending {
+      padding: 0;
+      color: #000000;
+      background: #ffffff;
+    }
+
+    .legal__layout {
+      display: block;
+      margin-top: 16px;
+    }
+
+    .legal__body,
+    .legal__head {
+      max-width: none;
+      font-size: 11pt;
+    }
+
+    .legal__title {
+      font-size: 22pt;
+    }
+
+    .legal__h2 {
+      break-after: avoid;
+      font-size: 14pt;
+    }
+
+    .legal__draft {
+      border: 1pt solid #000000;
+      background: #ffffff;
+    }
+
+    .legal__note {
+      border-color: #000000;
+      background: #ffffff;
+    }
+
+    .legal__table-wrap {
+      overflow: visible;
+      border: 0;
+    }
+
+    .legal__table tr {
+      break-inside: avoid;
+    }
+
+    .legal__body a,
+    .legal__contact a {
+      color: #000000;
+    }
+
+    .legal__body a[href^="http"]::after {
+      content: " (" attr(href) ")";
+    }
+  }
+}

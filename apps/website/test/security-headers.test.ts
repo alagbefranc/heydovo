@@ -123,6 +123,15 @@ describe("static security headers", () => {
     }
     expect(file).toContain(`  Content-Security-Policy: ${NON_HTML_CSP}\n`);
   });
+
+  it("keep the staging hostname's static files out of search engines (they never reach the Worker)", () => {
+    expect(staticAssetHeadersFile()).toContain(
+      "\nhttps://www-staging.heydovo.com/*\n  X-Robots-Tag: noindex, nofollow\n",
+    );
+    // Only staging: the production rule (/*) carries no X-Robots-Tag.
+    const production = staticAssetHeadersFile().split("\n\n")[0] ?? "";
+    expect(production).not.toContain("X-Robots-Tag");
+  });
 });
 
 describe("the CSPs for responses the middleware does not reach", () => {

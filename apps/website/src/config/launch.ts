@@ -1,8 +1,12 @@
+import { legalBlockers } from "../content/legal";
+import { BUILD_ENVIRONMENTS } from "./environment";
 import { placeholdersInUse } from "./site";
 
+export { BUILD_ENVIRONMENTS } from "./environment";
+
 /**
- * The honesty gate. Every product claim the landing page makes, with the build step
- * (docs/BUILD_PLAN.md) that makes it true. Staging may show a claim before it is true; production
+ * The honesty gate. Every product claim the pages make (the landing page and the security note),
+ * with the build step (docs/BUILD_PLAN.md) that makes it true. Staging may show a claim before it is true; production
  * may not: `assertLaunchReady("production")` throws while any claim is not `ready` or any
  * placeholder (src/config/site.ts) is left, and next.config.ts calls it, so
  * `ENVIRONMENT=production next build` fails. Turn `ready` on only when the step is done and the
@@ -121,6 +125,14 @@ export const CLAIMS: readonly LaunchClaim[] = [
     evidence: { en: /Text STOP/, fr: /Textez STOP/ },
   },
   {
+    id: "security-contact",
+    claim:
+      "security@heydovo.com reaches a person who reads every report (security.txt and the /security note); the owner adds its Email Routing forward (D-067)",
+    steps: [23],
+    ready: false,
+    evidence: { en: /security@heydovo\.com/, fr: /security@heydovo\.com/ },
+  },
+  {
     id: "vendor-orders-by-text",
     claim: "Vendors accept orders by replying in their own words, or in the dashboard",
     steps: [8, 13, 17, 18],
@@ -129,23 +141,25 @@ export const CLAIMS: readonly LaunchClaim[] = [
   },
 ];
 
-/** What still stands between this build and production: placeholders and claims not yet true. */
+/**
+ * What still stands between this build and production: placeholders, claims not yet true, and
+ * legal pages that are drafts or have no French text (D-066: production shows only approved text).
+ */
 export function launchBlockers(): string[] {
   return [
     ...placeholdersInUse().map((name) => `placeholder: ${name}`),
     ...CLAIMS.filter((c) => !c.ready).map(
       (c) => `claim not yet true: ${c.id} (step ${c.steps.join(", ")})`,
     ),
+    ...legalBlockers(),
   ];
 }
 
-/** The environments a build may be made for. Anything else fails the build (fail closed). */
-export const BUILD_ENVIRONMENTS = ["local", "staging", "production"] as const;
-
 /**
- * Throws unless `environment` is one of BUILD_ENVIRONMENTS, so a build with ENVIRONMENT missing or
- * misspelled ("prod") never passes the gate by accident; and throws in production while anything in
- * `launchBlockers()` remains. Every new product claim the copy makes gets a row in CLAIMS above.
+ * Throws unless `environment` is one of BUILD_ENVIRONMENTS (src/config/environment.ts), so a build
+ * with ENVIRONMENT missing or misspelled ("prod") never passes the gate by accident; and throws in
+ * production while anything in `launchBlockers()` remains. Every new product claim the copy makes
+ * gets a row in CLAIMS above.
  */
 export function assertLaunchReady(environment: string | undefined): void {
   if (!(BUILD_ENVIRONMENTS as readonly (string | undefined)[]).includes(environment)) {

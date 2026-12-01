@@ -1,16 +1,21 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
+import { SecurityPolicyPage } from "../src/components/SecurityPolicyPage";
 import { LandingPage } from "../src/components/landing/LandingPage";
 import { CLAIMS, assertLaunchReady, launchBlockers } from "../src/config/launch";
 import { placeholdersInUse } from "../src/config/site";
 import { en } from "../src/content/en";
 import { fr } from "../src/content/fr";
 
-const text = {
-  en: renderToStaticMarkup(<LandingPage copy={en} />).replace(/<[^>]+>/g, " "),
-  fr: renderToStaticMarkup(<LandingPage copy={fr} />).replace(/<[^>]+>/g, " "),
-};
+/** The text of the pages that make product claims: the landing page and the security note. */
+function pagesText(lang: "en" | "fr"): string {
+  const landing = renderToStaticMarkup(<LandingPage copy={lang === "fr" ? fr : en} />);
+  const security = renderToStaticMarkup(<SecurityPolicyPage lang={lang} />);
+  return `${landing} ${security}`.replace(/<[^>]+>/g, " ");
+}
+
+const text = { en: pagesText("en"), fr: pagesText("fr") };
 
 describe("the claims register (src/config/launch.ts)", () => {
   it.each(CLAIMS.map((c) => [c.id, c] as const))(
@@ -22,6 +27,12 @@ describe("the claims register (src/config/launch.ts)", () => {
       for (const step of claim.steps) expect(step).toBeGreaterThan(4);
     },
   );
+
+  it("keeps security@heydovo.com out of production until its forward is confirmed (D-067)", () => {
+    const claim = CLAIMS.find((c) => c.id === "security-contact");
+    expect(claim?.ready).toBe(false);
+    expect(launchBlockers()).toContain("claim not yet true: security-contact (step 23)");
+  });
 
   it("has unique ids", () => {
     expect(new Set(CLAIMS.map((c) => c.id)).size).toBe(CLAIMS.length);
