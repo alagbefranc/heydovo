@@ -26,7 +26,7 @@ Web apps → api-gateway Worker (behind Cloudflare WAF) → services
   vendor-portal (vendors; Supabase Auth + 2FA)
   admin-portal  (staff; Cloudflare Zero Trust Access + Supabase Auth + 2FA) → admin-service
 
-Public website (static, no API calls)
+Public website (no API calls; Next.js on Workers through OpenNext, pages rendered per request, D-066)
   website       (www.heydovo.com: landing page, /start entry link, legal pages, security.txt;
                  the apex heydovo.com serves only /l/* and redirects everything else to www)
 

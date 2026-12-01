@@ -1,0 +1,54 @@
+/*
+ * @heydovo/ui element defaults. Load order (the app's global stylesheet): Astryx's reset.css and
+ * astryx.css, @heydovo/ui/theme.css, base.css, components.css, then the app's own.
+ *
+ * These rules join Astryx's own `reset` layer, the lowest, so they never restyle an Astryx
+ * component (an `a { color }` here must not reach a Button rendered as a link). Bundlers move a
+ * global `@layer` order statement, so the order is never left to one: each Hey Dovo stylesheet
+ * names it at its own top. Values come from the theme's tokens (research.md §4.0, D-065).
+ */
+
+@layer reset, astryx-base, astryx-theme, hd-components, hd-app;
+
+@layer reset {
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    scroll-padding-top: 88px;
+    background: var(--color-canvas);
+  }
+
+  body {
+    margin: 0;
+    background: var(--color-canvas);
+    color: var(--color-text);
+    font-family: var(--font-body);
+    font-size: 16px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  a {
+    color: var(--color-wayfinding-strong);
+  }
+
+  :focus-visible {
+    outline: var(--focus-width) solid var(--color-wayfinding-strong);
+    outline-offset: var(--focus-offset);
+  }
+
+  img {
+    max-width: 100%;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      transition-duration: 0ms !important;
+      animation-duration: 0ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}

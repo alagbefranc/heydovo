@@ -3,11 +3,40 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./theme.css": "./src/theme/heydovo/heydovo.css",
+    "./base.css": "./src/styles/base.css",
+    "./components.css": "./src/styles/components.css",
+    "./tokens": "./src/tokens.ts",
+    "./fonts/funnel-display-latin.woff2": "./fonts/funnel-display-latin.woff2",
+    "./fonts/funnel-sans-latin.woff2": "./fonts/funnel-sans-latin.woff2",
+    "./fonts/OFL.txt": "./fonts/OFL.txt"
+  },
+  "sideEffects": [
+    "*.css"
+  ],
   "scripts": {
+    "build:theme": "astryx theme build src/theme/heydovo/heydovoTheme.ts",
     "typecheck": "tsc --noEmit",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "test": "astryx theme build src/theme/heydovo/heydovoTheme.ts --check && vitest run"
+  },
+  "dependencies": {
+    "@astryxdesign/core": "0.7.17",
+    "@stylexjs/stylex": "0.19.2"
+  },
+  "peerDependencies": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   },
   "devDependencies": {
-    "@heydovo/config": "workspace:*"
+    "@astryxdesign/cli": "0.7.17",
+    "@heydovo/config": "workspace:*",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "vitest": "5.1.1"
   }
 }

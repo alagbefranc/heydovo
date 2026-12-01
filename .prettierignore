@@ -10,3 +10,10 @@ worker-configuration.d.ts
 # Third-party skill files and their lock are kept exactly as installed.
 .claude/skills
 skills-lock.json
+# Written by `astryx theme build` and checked byte for byte by `astryx theme build --check`.
+packages/ui/src/theme/*/*.css
+packages/ui/src/theme/*/*.js
+packages/ui/src/theme/*/*.d.ts
+# Next.js and OpenNext build output (apps/*/.next is already in .gitignore).
+.open-next
+next-env.d.ts

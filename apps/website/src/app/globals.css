@@ -1,0 +1,14 @@
+/*
+ * Layer order: Astryx's reset (with Hey Dovo's element defaults), Astryx components, the built
+ * Hey Dovo theme, Hey Dovo components, then this app. Each imported file also names the order at
+ * its own top, since the bundler moves this statement below the imports. Every file is an external
+ * stylesheet ('self' in the CSP).
+ */
+@layer reset, astryx-base, astryx-theme, hd-components, hd-app;
+
+@import "@astryxdesign/core/reset.css";
+@import "@astryxdesign/core/astryx.css";
+@import "@heydovo/ui/theme.css";
+@import "@heydovo/ui/base.css";
+@import "@heydovo/ui/components.css";
+@import "./landing.css";

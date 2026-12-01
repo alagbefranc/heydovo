@@ -4,10 +4,33 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "build:worker": "opennextjs-cloudflare build",
+    "preview": "ENVIRONMENT=local opennextjs-cloudflare build && opennextjs-cloudflare preview",
     "typecheck": "tsc --noEmit",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "test": "vitest run",
+    "test:e2e": "playwright test"
+  },
+  "dependencies": {
+    "@astryxdesign/core": "0.7.17",
+    "@heydovo/ui": "workspace:*",
+    "@opennextjs/cloudflare": "1.20.18",
+    "@stylexjs/stylex": "0.19.2",
+    "next": "16.4.6",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   },
   "devDependencies": {
-    "@heydovo/config": "workspace:*"
+    "@axe-core/playwright": "4.14.1",
+    "@heydovo/config": "workspace:*",
+    "@playwright/test": "1.63.0",
+    "@types/node": "24.19.2",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "vitest": "5.1.1",
+    "wrangler": "4.165.0"
   }
 }

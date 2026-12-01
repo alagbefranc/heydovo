@@ -539,3 +539,24 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Docs aligned:** docs/design/website/ (new: README, research with §4.0, critique, SEO and AEO research, prompts, images), D-010's and D-064's status, docs/OPEN_ITEMS.md (the landing page item).
 - **Docs still to align (at step 4, in their own folders):** packages/ui/CLAUDE.md (tokens from research.md §4.0, not Figma) and apps/website/CLAUDE.md (the landing page is heydovo.com; "brand tokens come from Figma").
 - **Status:** Applied in docs/design/website; the website is built at step 4.
+
+### D-066 Step 4: dependencies, hosting and the legal pages on staging
+- **Question:** what step 4 (packages/ui and apps/website) may install, how the website runs on Cloudflare, and what staging shows for the legal pages while the lawyer reviews the drafts (docs/LAUNCH.md, "Before step 4").
+- **Decision** (the owner, 2026-12-01; the owner asked to build step 4 in the same session as step 3):
+  1. **Dependencies approved**, pinned exactly: next 16.4.6; react and react-dom 19.3.1; @astryxdesign/core, @astryxdesign/theme-neutral and @astryxdesign/cli 0.7.17 (Meta's Astryx, github.com/meta/astryx, MIT, with provenance); @stylexjs/stylex 0.19.2; @opennextjs/cloudflare 1.20.18; for tests only @playwright/test 1.63.0, @axe-core/playwright 4.14.1 (MPL-2.0) and lighthouse 13.6.0. Each was at least 7 days old with no advisory in npm's database on 2026-12-01.
+  2. **Hosting:** full Next.js on Cloudflare Workers through the OpenNext adapter, chosen over a static export served by a small Worker.
+  3. **Legal pages on staging:** the drafts, under a "DRAFT, not in effect" banner, kept out of search engines. Production shows only the lawyer-approved text, so building starts now and going live waits for it.
+- **Readings applied:**
+  - Pages are rendered on request, so docs/ARCHITECTURE.md's "static" no longer holds for the website (aligned).
+  - `@opennextjs/cloudflare` brings about 400 packages with it (among them the AWS SDK, express and `cloudflare`), mostly build tooling; what ends up in the deployed Worker bundle is checked in part 2.
+  - Next.js puts small bootstrap scripts inline in every page; they run only under a nonce made for each request, never `'unsafe-inline'`.
+  - The website's staging address is `www-staging.heydovo.com`, following `vendors-staging` and `admin-staging` (D-054).
+  - The Funnel fonts (SIL Open Font License) are served from the site itself, since the content security policy allows only the site and Cloudflare Web Analytics.
+  - Photographs are served as pre-sized WebP files from the Worker's static assets on Cloudflare's network, in place of the Cloudflare Images binding apps/website/CLAUDE.md names.
+  - @playwright/test 1.63.0 matches the Chromium preinstalled in the build container; CI installs the WebKit and Firefox builds for that version.
+  - The plain npm name `astryx` is an unrelated, empty package and is never installed; Meta's packages are the `@astryxdesign` scope only (unofficial Vue and Svelte ports exist under other scopes).
+- **Later the same day** (the owner, after part 1 was built):
+  - The nonce reading is approved for the website: docs/SECURITY.md now says that on `apps/website` an inline script runs only with a nonce made for that request, never `'unsafe-inline'` or `'unsafe-eval'`. secure-pages and the portals keep "no inline scripts" until their own steps ask.
+  - Type definitions approved as dev dependencies: @types/react and @types/react-dom 19.3.0, and @types/node 24.19.2, which Next.js requires (22.x failed pnpm's trust check through `undici-types`).
+  - lighthouse 13.6.0 failed pnpm's trust check (its dependency chromium-bidi is published as a pre-release build) and is not installed. The page-speed budget is tested with Playwright instead: on a throttled phone profile, the largest image's load time, layout shift, total bytes and script size, each failing above a set limit.
+- **Status:** Being built (step 4).

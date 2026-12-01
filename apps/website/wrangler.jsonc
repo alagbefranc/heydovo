@@ -1,0 +1,19 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // apps/website on Cloudflare Workers through OpenNext (D-066). LOCAL PREVIEW ONLY for now:
+  // `pnpm --filter @heydovo/website preview` builds with OpenNext and serves it with Wrangler. The
+  // staging (www-staging.heydovo.com) and production (www.heydovo.com) environments, their routes
+  // and the deploy workflow are added in step 4 part 2.
+  "name": "heydovo-website",
+  // OpenNext's Worker wrapped so every response carries the security headers (worker.ts).
+  "main": "worker.ts",
+  "compatibility_date": "2026-11-01",
+  // OpenNext's server bundle needs Node's APIs; global_fetch_strictly_public keeps fetch() off
+  // private addresses.
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "assets": { "directory": ".open-next/assets", "binding": "ASSETS" },
+  "observability": { "enabled": true },
+  "send_metrics": false,
+  "workers_dev": false,
+  "preview_urls": false,
+}
