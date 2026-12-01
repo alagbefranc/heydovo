@@ -25,8 +25,19 @@ import { buildRaw } from "./mail";
 export const CRON = {
   uptime: "*/5 * * * *",
   database: "17 3 * * *",
-  weekly: "23 13 * * 1",
+  // Cloudflare counts weekdays from 1 = Sunday: the name avoids the off-by-one.
+  weekly: "23 13 * * MON",
 } as const;
+
+/** Which job a run is, by its minute and hour only, which differ for each: a run still dispatches
+ * if Cloudflare hands the schedule back with its weekday written another way (`2` for `MON`). */
+export function jobOf(cron: string): keyof typeof CRON | null {
+  const head = (expression: string): string => expression.trim().split(/\s+/).slice(0, 2).join(" ");
+  const match = (Object.keys(CRON) as (keyof typeof CRON)[]).find(
+    (job) => head(CRON[job]) === head(cron),
+  );
+  return match ?? null;
+}
 
 const HealthUrls = z
   .string()
@@ -129,7 +140,8 @@ export default {
     const store = storeOf(env.OPS_KV);
     const mailer = mailerOf(env, config.ALERT_FROM, config.ALERT_TO, now);
 
-    if (controller.cron === CRON.uptime) {
+    const job = jobOf(controller.cron);
+    if (job === "uptime") {
       const { down, unsent } = await runUptime(config.HEALTH_URLS, {
         fetcher: fetch,
         store,
@@ -137,7 +149,7 @@ export default {
         now,
       });
       log.info("uptime checked", { checked: config.HEALTH_URLS.length, down: down.length, unsent });
-    } else if (controller.cron === CRON.database) {
+    } else if (job === "database") {
       // Two independent checks: one failing (an email or KV error) never skips the other.
       const catalog = catalogOf(env.HYPERDRIVE);
       try {
@@ -158,7 +170,7 @@ export default {
           error: error instanceof Error ? error.name : "unknown",
         });
       }
-    } else if (controller.cron === CRON.weekly) {
+    } else if (job === "weekly") {
       await sendWeekly(config.HEALTH_URLS, { store, mailer, now });
       log.info("weekly report sent");
     } else {

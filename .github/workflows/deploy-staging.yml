@@ -1,7 +1,8 @@
 name: Deploy staging
 
 # Deploys the Worker template to the staging environment (D-053: staging and production are the only
-# hosted environments) and checks /health on its heydovo.com address.
+# hosted environments) and checks /health on its heydovo.com address, then deploys the platform
+# Workers ops-monitor and r2-backup (D-061; no public address, they run on their schedules).
 # Needs two secrets on the GitHub environment "dev", which is the staging deploy environment (D-055):
 # CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID. The GitHub name `dev` is the owner's choice; it is not a
 # hosted dev environment (there is none, D-053), so do not rename it without the owner.
@@ -13,6 +14,9 @@ on:
     branches: [main]
     paths:
       - "templates/worker/**"
+      - "infra/workers/**"
+      - "infra/bindings/**"
+      - "packages/contracts/**" # bundled into r2-backup
       - "pnpm-lock.yaml"
       - ".github/workflows/deploy-staging.yml"
 
@@ -25,7 +29,7 @@ concurrency:
 
 jobs:
   worker-template:
-    name: Deploy the Worker template to staging
+    name: Deploy the Worker template and the platform Workers to staging
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: dev # the GitHub environment for staging deploys (D-055)
@@ -51,6 +55,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       # The binding and Queue allow-list (infra/bindings), on exactly what is about to deploy.
       - name: Check bindings
+        id: bindings
         run: node scripts/check-bindings.mjs
       - name: Deploy
         working-directory: templates/worker
@@ -69,3 +74,14 @@ jobs:
             --doh-url https://cloudflare-dns.com/dns-query \
             "$HEALTH_URL" | tee "$RUNNER_TEMP/health.json"
           grep -q '"status":"ok"' "$RUNNER_TEMP/health.json"
+      # The platform Workers have no public route: their checks are their own (infra/CLAUDE.md).
+      # Each runs once the binding check has passed, whatever happened to the template or to the
+      # other one, so one failure never leaves the rest undeployed; the job still fails.
+      - name: Deploy ops-monitor
+        if: ${{ !cancelled() && steps.bindings.outcome == 'success' }}
+        working-directory: infra/workers/ops-monitor
+        run: pnpm exec wrangler deploy --env staging
+      - name: Deploy r2-backup
+        if: ${{ !cancelled() && steps.bindings.outcome == 'success' }}
+        working-directory: infra/workers/r2-backup
+        run: pnpm exec wrangler deploy --env staging

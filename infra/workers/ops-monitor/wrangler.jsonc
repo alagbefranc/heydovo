@@ -1,10 +1,8 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   // ops-monitor (D-061): uptime of every /health, the daily database check and the weekly
-  // all-clear (infra/CLAUDE.md, "Monitoring"). The top level is local development only (made-up
-  // ids). The staging block is added once its KV namespace exists (Terraform: heydovo-staging-ops)
-  // and its Hyperdrive config does (the role-password job: heydovo-staging-monitor), with both ids
-  // listed in infra/bindings/allow-list.json.
+  // all-clear (infra/CLAUDE.md, "Monitoring and backups"). The top level is local development only
+  // (made-up ids); staging's ids are listed in infra/bindings/allow-list.json.
   "name": "heydovo-ops-monitor",
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
@@ -15,7 +13,7 @@
   "workers_dev": false,
   "preview_urls": false,
   // Keep equal to CRON in src/index.ts (a test checks): every 5 minutes, 03:17 daily, Mondays 13:23 (UTC).
-  "triggers": { "crons": ["*/5 * * * *", "17 3 * * *", "23 13 * * 1"] },
+  "triggers": { "crons": ["*/5 * * * *", "17 3 * * *", "23 13 * * MON"] },
   "vars": {
     "SERVICE_NAME": "ops-monitor",
     "ENVIRONMENT": "local",
@@ -34,4 +32,23 @@
   ],
   // Email Routing: sends only to verified destination addresses; ALERT_TO is a Worker secret.
   "send_email": [{ "name": "EMAIL" }],
+  "env": {
+    "staging": {
+      "name": "heydovo-ops-monitor-staging",
+      "workers_dev": false,
+      "preview_urls": false,
+      "triggers": { "crons": ["*/5 * * * *", "17 3 * * *", "23 13 * * MON"] },
+      "vars": {
+        "SERVICE_NAME": "ops-monitor",
+        "ENVIRONMENT": "staging",
+        "LOG_LEVEL": "info",
+        "HEALTH_URLS": "[\"https://template-staging.heydovo.com/health\"]",
+        "ALERT_FROM": "monitor@heydovo.com",
+      },
+      // heydovo-staging-ops (Terraform) and heydovo-staging-monitor (the role-password job).
+      "kv_namespaces": [{ "binding": "OPS_KV", "id": "944a4e06ae8242308ffd8136de5b4ba3" }],
+      "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "761a57b54a3d435d9817526db3c1a8a7" }],
+      "send_email": [{ "name": "EMAIL" }],
+    },
+  },
 }

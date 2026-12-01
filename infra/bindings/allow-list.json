@@ -45,6 +45,10 @@
       "0ab6193c2d65429aacaa4f33156900ab": {
         "name": "heydovo-staging-oauth",
         "bound_by": ["mcp-connector-service"]
+      },
+      "944a4e06ae8242308ffd8136de5b4ba3": {
+        "name": "heydovo-staging-ops",
+        "bound_by": ["ops-monitor", "r2-backup"]
       }
     },
     "r2_buckets": {
@@ -67,7 +71,64 @@
         "bound_by": ["r2-backup"]
       }
     },
-    "hyperdrive": {},
+    "hyperdrive": {
+      "06e5316a6875429d8da5d570d6162c34": {
+        "name": "heydovo-staging-users",
+        "bound_by": ["user-service"]
+      },
+      "9281d2551d084d689eb13de722a09406": {
+        "name": "heydovo-staging-authsec",
+        "bound_by": ["auth-security-service"]
+      },
+      "fe49113795ee4532a7d53fcb2304f684": {
+        "name": "heydovo-staging-vendors",
+        "bound_by": ["vendor-service"]
+      },
+      "b2a52b339d154211a7390548f2980d37": {
+        "name": "heydovo-staging-catalogue",
+        "bound_by": ["catalogue-quotes-service"]
+      },
+      "f612bb8612bd40178e590c38b15376b0": {
+        "name": "heydovo-staging-orders",
+        "bound_by": ["order-booking-service"]
+      },
+      "70fbe851f31b40ddba18268be741aa03": {
+        "name": "heydovo-staging-wallet",
+        "bound_by": ["wallet-payments-service"]
+      },
+      "76bd9685e14c4558b3a804ce1db63f07": {
+        "name": "heydovo-staging-delivery",
+        "bound_by": ["delivery-service"]
+      },
+      "6a13527b5d3c4bb3b43702b3422164f6": {
+        "name": "heydovo-staging-notify",
+        "bound_by": ["notification-service"]
+      },
+      "349d244147504353a0553726284f07f8": {
+        "name": "heydovo-staging-reviews",
+        "bound_by": ["reviews-disputes-service"]
+      },
+      "d995d30b1952465695e152d03daa8b62": {
+        "name": "heydovo-staging-admin",
+        "bound_by": ["admin-service"]
+      },
+      "c9f1a4bd43034ec18689303f7d884f7f": {
+        "name": "heydovo-staging-messaging",
+        "bound_by": ["messaging-gateway"]
+      },
+      "bcb2c5b71abf41f791dd47c7e5491995": {
+        "name": "heydovo-staging-agent",
+        "bound_by": ["agent-orchestrator"]
+      },
+      "0cd80958e16d4f0b8c658adc14eda40e": {
+        "name": "heydovo-staging-analytics",
+        "bound_by": ["analytics-service"]
+      },
+      "761a57b54a3d435d9817526db3c1a8a7": {
+        "name": "heydovo-staging-monitor",
+        "bound_by": ["ops-monitor"]
+      }
+    },
     "secrets_store_secrets": {}
   },
   "routes": {

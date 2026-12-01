@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 
 import wranglerJsonc from "../wrangler.jsonc?raw";
-import worker, { Config, CRON } from "../src/index";
+import worker, { Config, CRON, jobOf } from "../src/index";
 import { checkEnv } from "../src/env";
 import { buildRaw } from "../src/mail";
 
@@ -41,6 +41,26 @@ describe("config", () => {
 
   it("the schedules in wrangler.jsonc are the ones the code dispatches", () => {
     for (const cron of Object.values(CRON)) expect(wranglerJsonc).toContain(`"${cron}"`);
+  });
+
+  it("names weekdays, since Cloudflare counts them from 1 = Sunday", () => {
+    for (const cron of Object.values(CRON)) {
+      expect(cron.split(" ")[4]).toMatch(
+        /^(\*|(MON|TUE|WED|THU|FRI|SAT|SUN)(,(MON|TUE|WED|THU|FRI|SAT|SUN))*)$/,
+      );
+    }
+    expect(CRON.weekly).toBe("23 13 * * MON");
+  });
+
+  it("dispatches by minute and hour, whatever form the weekday comes back in", () => {
+    expect(jobOf("*/5 * * * *")).toBe("uptime");
+    expect(jobOf("17 3 * * *")).toBe("database");
+    expect(jobOf("23 13 * * MON")).toBe("weekly");
+    expect(jobOf("23 13 * * 2")).toBe("weekly");
+    expect(jobOf("23 13 * * mon")).toBe("weekly");
+    expect(jobOf("0 0 * * *")).toBeNull();
+    const heads = Object.values(CRON).map((cron) => cron.split(" ").slice(0, 2).join(" "));
+    expect(new Set(heads).size).toBe(heads.length);
   });
 });
 
