@@ -19,8 +19,9 @@ output "secret_recheck_queues" {
 }
 
 output "kv_namespaces" {
-  description = "KV namespace ids."
+  description = "KV namespace ids (kept out of the logs; terraform output -json kv_namespaces)."
   value       = module.platform.kv_namespaces
+  sensitive   = true
 }
 
 output "settings_kv_key" {

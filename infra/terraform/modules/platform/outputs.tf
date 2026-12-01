@@ -35,8 +35,10 @@ output "secret_recheck_queues" {
 }
 
 output "kv_namespaces" {
-  description = "KV namespace ids for the CONFIG_KV and OAUTH_KV bindings."
-  # Named *_id: an id beside a word like "oauth" reads as a credential to the plan scan's gitleaks.
+  description = "KV namespace ids for the CONFIG_KV and OAUTH_KV bindings (also in infra/bindings/allow-list.json)."
+  # Not secret, but kept out of the logs: an id beside a word like "oauth" reads as a credential to
+  # the plan scan's gitleaks. Read them with `terraform output -json kv_namespaces`.
+  sensitive = true
   value = {
     config_id = cloudflare_workers_kv_namespace.config.id
     oauth_id  = cloudflare_workers_kv_namespace.oauth.id
