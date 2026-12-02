@@ -52,7 +52,8 @@ Kinds: **secret** (encrypted Worker secret / Secrets Store), **var** (plain Wran
 | | OTP_PEPPER | secret | |
 | | TURNSTILE_SECRET_KEY | secret | |
 | | SECURE_LINK_BASE_URL | var | https://heydovo.com/l/ |
-| | SUPABASE_JWKS_URL | var | |
+| | SUPABASE_URL | var | The Supabase project's base URL (an origin, no path); a session JWT's `iss` must be `<SUPABASE_URL>/auth/v1` (step 6). Plain http only for a local Supabase in local development |
+| | SUPABASE_JWKS_URL | var | The project's public signing keys, on SUPABASE_URL's origin (`/auth/v1/.well-known/jwks.json`) |
 | | Passkeys and the emailed reset code (D-076) | — | Added at step 6: auth-security keeps only each passkey's public key; the variables passkeys need come with the WebAuthn library (`@simplewebauthn/server` 14.1.0, final OK once D-081 B2's checks are met, D-082 item 2): a relying-party id and the exact origin per environment, separate for staging and production since both are under heydovo.com (exact hosts, D-081 B2) [names set at step 6]. The emailed code's address hash uses a secret key (D-081 readings; which service holds it, and its name, set at step 6 [CONFIRM]). The code is emailed by notification-service, never through Telnyx. Texted one-time codes have no sender until messaging-gateway (step 8); no endpoint or log ever returns a code (D-082 item 4) |
 | vendor-service | SUPABASE_URL | var | |
 | | SUPABASE_SECRET_KEY | secret | Server-only: invite staff, write `app_metadata` |

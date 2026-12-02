@@ -1,0 +1,52 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // auth-security-service (docs/BUILD_PLAN.md step 6). Slice 1 (D-082 item 4): resolveLink, the
+  // three session checks and listBlocks, on the three web entrypoints api-gateway binds
+  // (SecurePagesApi, VendorPortalApi, AdminPortalApi; infra/bindings/allow-list.json). Internal:
+  // no route, never on workers.dev. The top level is local development only (made-up ids);
+  // staging's ids are listed in infra/bindings/allow-list.json.
+  "name": "heydovo-auth-security-service",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  // pg needs Node's APIs (net, tls via cloudflare:sockets).
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+  // No usage telemetry from Wrangler for this project.
+  "send_metrics": false,
+  "workers_dev": false,
+  "preview_urls": false,
+  // Checked at start-up against `Config` (src/config.ts, docs/ENV.md); a bad value refuses to serve.
+  "vars": {
+    "SERVICE_NAME": "auth-security-service",
+    "ENVIRONMENT": "local",
+    "LOG_LEVEL": "debug",
+    // A local Supabase (the Supabase CLI's default port); made-up, never a real project.
+    "SUPABASE_URL": "http://127.0.0.1:54321",
+    "SUPABASE_JWKS_URL": "http://127.0.0.1:54321/auth/v1/.well-known/jwks.json",
+  },
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "local-authsec",
+      // A local database only; "local" is a made-up password, never a real one.
+      "localConnectionString": "postgres://svc_auth_app:local@127.0.0.1:54322/postgres",
+    },
+  ],
+  "env": {
+    "staging": {
+      "name": "heydovo-auth-security-service-staging",
+      "workers_dev": false,
+      "preview_urls": false,
+      // The staging Supabase project (heydovo-staging); public values, not secrets.
+      "vars": {
+        "SERVICE_NAME": "auth-security-service",
+        "ENVIRONMENT": "staging",
+        "LOG_LEVEL": "info",
+        "SUPABASE_URL": "https://ednytqndxmqbiuuukxbr.supabase.co",
+        "SUPABASE_JWKS_URL": "https://ednytqndxmqbiuuukxbr.supabase.co/auth/v1/.well-known/jwks.json",
+      },
+      // heydovo-staging-authsec (the role-password job; svc_auth_app, query caching off).
+      "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "9281d2551d084d689eb13de722a09406" }],
+    },
+  },
+}
