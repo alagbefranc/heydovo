@@ -1018,3 +1018,16 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
   2. **The link page shows the action, the order, the store and the vendor's language:** "Mark order D4821 ready, Main St store" or "Pause Main St store", in English or French. A small contract change: `resolveLink` returns them for a `vendor_action` link.
 - **Docs to align:** docs/ALGORITHMS.md §17, docs/CONTRACTS.md and packages/contracts (`recordCommandSignal`, the `vendor_action` link view), services/auth-security-service/CLAUDE.md, docs/PENDING.md.
 - **Status:** Approved; built as a follow-up to step 6 slice 5.
+
+### D-091 D-089's open points: the identity check's card, the Vault link, sign-up, closing, deletion, a new number, staff access
+- **Question:** seven points that aligning the docs to D-089 raised, since there are no top-ups or balances any more.
+- **Decision** (the owner, 2026-12-02, "approve all", each the recommended option):
+  1. **Support's identity check** (D-081 C1) uses the card that paid the customer's most recent completed order (a saved card or a pay-link payment). A customer with no completed paid order gets the name-and-address check with its 72-hour block, replacing "a wallet that never held a balance".
+  2. **The Vault link** lives 15 minutes; opening the Vault and every change also need the PIN.
+  3. **Sign-up's WALLET_OFFERED** becomes **VAULT_OFFERED**: an optional "save a card to your Vault" offer the customer can skip.
+  4. **Closing an account** (including after a fraudulent chargeback): the saved cards are removed from Stripe at once and unspent Dovo Points are cancelled (they have no cash value).
+  5. **A deletion request:** points history is kept only as far as the accounting records require, with nothing that identifies the person [CONFIRM lawyer].
+  6. **A new number:** saved cards and Dovo Points stay with the account after the usual new-number checks.
+  7. **Staff access to saved cards:** support and finance see only brand, last 4 digits and expiry; nobody sees more (Stripe holds the card).
+- **Docs to align:** docs/ALGORITHMS.md §8, §10, §18, §21, §22; docs/AUTH.md §2, §7; docs/SECURITY.md; docs/THREAT_MODEL.md; docs/ARCHITECTURE.md; docs/CONTRACTS.md; docs/TESTING.md; docs/OPEN_ITEMS.md; docs/PENDING.md; services/wallet-payments-service/CLAUDE.md.
+- **Status:** Approved; built at step 12 (wallet-payments-service), step 7 (user-service onboarding) and step 14 (the pages), with the identity check's card at auth-security.

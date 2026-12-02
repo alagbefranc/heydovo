@@ -234,7 +234,7 @@ Decided by the owner (D-089; design docs/design/vault-and-points.md), not yet in
 - **auth-security-service:** the `pin_approve` approval carries the Dovo Points used alongside the summary and amount (D-005); `redeemApproval` checks them. `verifyStepUp` for `close_wallet` goes with closing a wallet. `getSpendAllowance` reads as the cap on PIN-approved card holds: above it the whole order goes by payment link, never split (D-089 item 4).
 
 **Shared types and link purposes**
-- `LinkPurpose`: `topup` goes; a Vault link purpose is added (the page that shows the saved cards and points; opening it and every change need the PIN). Its TTL is [CONFIRM owner].
+- `LinkPurpose`: `topup` goes; a Vault link purpose is added (the page that shows the saved cards and points; opening it and every change need the PIN). Its TTL is 15 minutes (D-091 item 2).
 - `PaymentPlan` (`walletCents` + `linkCents`) becomes a saved-card hold or a payment link, plus the points used; no split.
 - `StaffAction`: `close_wallet` goes (D-088 item 2 then covers only `chargeback_evidence`). Review item kind `wallet_close_remainder` goes.
 - Error code `WALLET_NOT_EMPTY` goes; whether `INSUFFICIENT_FUNDS` stays for a declined card hold is decided at step 12.
