@@ -1,3 +1,5 @@
+import { cancelPendingEmails, voidEmailCodes } from "./email-helpers";
+import type { MemoryEmailStore } from "./email-helpers";
 import type { BlockKind, Envelope } from "@heydovo/contracts";
 
 import { uuidv7 } from "../src/lib/ids";
@@ -80,6 +82,7 @@ export function memoryPinStore(
   store: MemoryStore,
   now: () => number = () => NOW,
   passkeys?: MemoryPasskeyStore,
+  emails?: MemoryEmailStore,
 ): MemoryPinStore {
   const isLive = (block: BlockRow): boolean =>
     block.liftedAt === undefined && (block.until === undefined || block.until.getTime() > now());
@@ -453,8 +456,14 @@ export function memoryPinStore(
     },
     voidPasskeyTickets: (userId) =>
       Promise.resolve(passkeys === undefined ? 0 : voidTickets(passkeys, userId, now())),
+    // factor_state holds both kinds: one statement cancels a waiting passkey and a waiting email.
     cancelPendingFactors: (userId) =>
-      Promise.resolve(passkeys === undefined ? 0 : cancelPending(passkeys, userId, now())),
+      Promise.resolve(
+        (passkeys === undefined ? 0 : cancelPending(passkeys, userId, now())) +
+          (emails === undefined ? 0 : cancelPendingEmails(emails, userId, now())),
+      ),
+    voidEmailCodes: (userId) =>
+      Promise.resolve(emails === undefined ? 0 : voidEmailCodes(emails, userId, now())),
     otpCountSince(phoneE164, sinceMinutes) {
       const since = now() - sinceMinutes * 60_000;
       return Promise.resolve(

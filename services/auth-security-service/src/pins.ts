@@ -63,14 +63,20 @@ export type PinSettings = Pick<
  * (`lookupNumber`, step 8). `noResetChecks` is the deployed stand-in: no factor ever passes, so a
  * `pin_reset` link cannot set a PIN (never on texts alone, D-076).
  */
+/** The one-time passes the page presents: from a passkey check or an emailed code (D-093, D-094). */
+export interface ResetPasses {
+  passkeyPass?: string | undefined;
+  emailPass?: string | undefined;
+}
+
 export interface ResetCheckSource {
   /**
-   * The link's second factor passed, bound to this link: a passkey, or the emailed code together
-   * with the texted one-time code (D-081 C3).
+   * The link's second factor passed, bound to this link and the browser holding the pass: a
+   * passkey, or the emailed code together with the texted one-time code (D-081 C3).
    */
-  factorPassed(linkId: string, userId: string, passkeyPass: string | undefined): Promise<boolean>;
-  /** Uses the factor once (a passkey's pass, D-093), when the PIN is about to be set. */
-  useFactor(linkId: string, userId: string, passkeyPass: string | undefined): Promise<boolean>;
+  factorPassed(link: LinkRow, passes: ResetPasses): Promise<boolean>;
+  /** Uses the factor's pass once (D-093), when the PIN is about to be set. */
+  useFactor(link: LinkRow, passes: ResetPasses): Promise<boolean>;
   simChange(userId: string): Promise<"changed" | "clean" | "unavailable">;
 }
 
@@ -353,13 +359,14 @@ export async function setPin(
   const parsed = SetPinInput.safeParse(input);
   if (!parsed.success) throw refuse("VALIDATION_FAILED");
   const hasher = hasherOf(deps);
-  const { token, pin, pinConfirm, passkeyPass } = parsed.data;
+  const { token, pin, pinConfirm, passkeyPass, emailPass } = parsed.data;
+  const passes = { passkeyPass, emailPass };
   const link = await liveLink(deps, token, ["setup", "pin_reset"]);
   // The link's own proof comes first, before anything about the PIN typed.
   if (link.purpose === "setup") {
     if (link.otpVerifiedAt === undefined) throw refuse("FORBIDDEN");
-  } else if (!(await deps.resetChecks.factorPassed(link.id, link.userId, passkeyPass))) {
-    // The factor is this browser's: a passkey's pass it presents (D-093 readings, H1).
+  } else if (!(await deps.resetChecks.factorPassed(link, passes))) {
+    // The factor is this browser's: the pass it presents (D-093 readings, H1; D-094).
     throw refuse("FORBIDDEN");
   }
   if (!sameDigits(pin, pinConfirm)) throw refuse("PIN_MISMATCH");
@@ -391,7 +398,7 @@ export async function setPin(
 
   // The pass is used once, after the PIN rules passed (a typo costs no new passkey check) and
   // before the PIN changes: a pass already used, or used meanwhile, sets nothing.
-  if (!(await deps.resetChecks.useFactor(link.id, link.userId, passkeyPass))) {
+  if (!(await deps.resetChecks.useFactor(link, passes))) {
     throw refuse("FORBIDDEN");
   }
   const sim = await deps.resetChecks.simChange(link.userId);

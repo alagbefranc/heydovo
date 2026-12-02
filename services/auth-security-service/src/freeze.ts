@@ -2,6 +2,7 @@ import { authSecurityEvents, authSecurityMethods } from "@heydovo/contracts";
 import type { BlockKind, LinkPurpose } from "@heydovo/contracts";
 
 import { liftRule } from "./lift-rules";
+import type { EmailStore } from "./email-store";
 import { unfreezeFactor } from "./passkeys";
 import type { PasskeyDeps } from "./passkeys";
 import { writeOutboxEvent } from "./outbox-events";
@@ -66,7 +67,9 @@ export const FREEZE_VOIDS: readonly LinkPurpose[] = [
 /** Blocks during which only staff may lift a freeze (D-047, D-059, D-081 readings). */
 const UNFREEZE_REFUSED: readonly BlockKind[] = ["post_reset_cap", "sim_change", "inactive_reset"];
 
-export type FreezeDeps = PinDeps & SessionDeps & Pick<PasskeyDeps, "passkeys" | "webauthn">;
+export type FreezeDeps = PinDeps &
+  SessionDeps &
+  Pick<PasskeyDeps, "passkeys" | "webauthn"> & { emails: EmailStore };
 
 type Refusal = Parameters<typeof refuse>[0];
 const FreezeInput = authSecurityMethods.freeze.input;
@@ -113,6 +116,7 @@ export async function freeze(
     // In the same transaction: a live registration ticket dies (D-093 review M-b), and a factor
     // that does not count yet is cancelled (D-079, D-081 C19).
     await tx.voidPasskeyTickets(userId);
+    await tx.voidEmailCodes(userId);
     await tx.cancelPendingFactors(userId);
     return undefined;
   });
@@ -132,7 +136,10 @@ export async function unfreeze(
   const userId = link.userId;
   // With a passkey that counts, this browser's pass from its check on the link, and no texted
   // code; without one, the code (D-093 item 2, D-081 C5): both before any hash.
-  const factor = await unfreezeFactor(deps, link, parsed.data.passkeyPass);
+  const factor = await unfreezeFactor(deps, link, {
+    passkeyPass: parsed.data.passkeyPass,
+    emailPass: parsed.data.emailPass,
+  });
   // Used once, before the PIN is looked at: each PIN try needs a new check.
   if (!(await factor.use())) throw refuse("FORBIDDEN");
 

@@ -111,6 +111,15 @@ describe("Config", () => {
     }
   });
 
+  it("takes EMAIL_HASH_KEY as optional, with a pepper's shape (D-094 item 1)", () => {
+    const key = "a-made-up-email-hash-key-for-the-config-test-0123";
+    expect(problemsOf({ ...staging, EMAIL_HASH_KEY: key })).toEqual([]);
+    for (const bad of ["", "x".repeat(31), `${key} with space`]) {
+      expect(problemsOf({ ...staging, EMAIL_HASH_KEY: bad })).toEqual(["EMAIL_HASH_KEY: invalid"]);
+    }
+    expect(problemsOf({ ...staging, EMAIL_HASH_KEY: "short" }).join()).not.toContain("short");
+  });
+
   it("takes SECURE_LINK_BASE_URL as an https URL ending in /l/, in every environment", () => {
     expect(problemsOf({ ...staging, SECURE_LINK_BASE_URL: "https://heydovo.com/l/" })).toEqual([]);
     expect(problemsOf({ ...local, SECURE_LINK_BASE_URL: "https://localhost:3000/l/" })).toEqual([]);

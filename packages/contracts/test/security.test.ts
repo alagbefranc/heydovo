@@ -12,6 +12,8 @@ import {
   ServiceName,
   WALLET_ENTRYPOINTS,
   BACKUP_ENTRYPOINTS,
+  NOTIFICATION_SECURITY_ENTRYPOINT,
+  notificationMethods,
   WALLET_MONEY_METHODS,
   WEB_API,
   WEB_ENTRYPOINT,
@@ -359,6 +361,7 @@ describe("what a browser can reach", () => {
         "admin-service.listReviewItems <- admin-portal",
         "admin-service.resolveReviewItem <- admin-portal",
         "auth-security-service.approveStaffAction <- admin-portal",
+        "auth-security-service.finishEmailCode <- secure-pages",
         "auth-security-service.finishPasskeyCheck <- secure-pages",
         "auth-security-service.finishPasskeyRegistration <- secure-pages",
         "auth-security-service.freeze <- secure-pages",
@@ -367,6 +370,7 @@ describe("what a browser can reach", () => {
         "auth-security-service.listStepUpCodes <- vendor-portal",
         "auth-security-service.resolveLink <- secure-pages",
         "auth-security-service.setPin <- secure-pages",
+        "auth-security-service.startEmailCode <- secure-pages",
         "auth-security-service.startOtp <- secure-pages",
         "auth-security-service.startPasskeyCheck <- secure-pages",
         "auth-security-service.startPasskeyRegistration <- secure-pages",
@@ -602,6 +606,20 @@ describe("the allowed-caller tables of wallet-payments and auth-security", () =>
     // Each entrypoint is bound by the one service that owns those originals, and no other.
     expect(BACKUP_ENTRYPOINTS.DocsCopiesApi.boundBy).toEqual(["vendor-service"]);
     expect(BACKUP_ENTRYPOINTS.EvidenceCopiesApi.boundBy).toEqual(["reviews-disputes-service"]);
+  });
+
+  it("notification-service's emailed-code entrypoint is what the binding allow-list enforces (D-094 item 4)", () => {
+    const allowFile = fileURLToPath(
+      new URL("../../../infra/bindings/allow-list.json", import.meta.url),
+    );
+    const allow = JSON.parse(readFileSync(allowFile, "utf8")) as {
+      guarded: Record<string, Record<string, string[]>>;
+    };
+    // The one guarded entrypoint is the contract's, bound only by sendSecurityCode's callers.
+    expect(allow.guarded["notification-service"]).toEqual({
+      [NOTIFICATION_SECURITY_ENTRYPOINT]: [...notificationMethods.sendSecurityCode.callers].sort(),
+    });
+    expect(notificationMethods.sendSecurityCode.callers).toEqual(["auth-security-service"]);
   });
 
   it("are what the binding allow-list enforces (infra/bindings/allow-list.json)", () => {

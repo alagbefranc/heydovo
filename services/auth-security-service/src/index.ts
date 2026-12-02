@@ -5,6 +5,7 @@ import type { RpcStub } from "@heydovo/sdk";
 import { Config } from "./config";
 import {
   hyperdriveConnect,
+  postgresEmailStore,
   postgresPasskeyStore,
   postgresPinStore,
   postgresStore,
@@ -28,6 +29,7 @@ import { noUserProfiles, pinStateFromTable, vendorStatusFromCache } from "./sour
 import { createSessionVerifier } from "./supabase-jwt";
 import type { SessionVerifier } from "./supabase-jwt";
 import { userProfilesFrom } from "./user-service";
+import { emailCodeSenderFrom } from "./notification-service";
 
 /**
  * auth-security-service, step 6 slices 1, 1b, 2, 3, 4 and 5 (D-082 to D-088): `resolveLink`, the
@@ -101,6 +103,15 @@ function userServiceOf(env: Env): RpcStub | undefined {
   return binding !== null && typeof binding === "object" ? (binding as RpcStub) : undefined;
 }
 
+/**
+ * notification-service's `AuthSecurityEmailApi` binding (D-094 item 4), once that Worker exists
+ * (its own step); until then none is declared and the emailed-code methods answer UNAVAILABLE.
+ */
+function notificationServiceOf(env: Env): RpcStub | undefined {
+  const binding = (env as unknown as Record<string, unknown>)["NOTIFICATION_SERVICE"];
+  return binding !== null && typeof binding === "object" ? (binding as RpcStub) : undefined;
+}
+
 const handlersCache = new WeakMap<object, Handlers>();
 
 function handlersFor(env: Env): Handlers {
@@ -116,6 +127,8 @@ function handlersFor(env: Env): Handlers {
   const store = postgresStore(connect);
   const pinStore = postgresPinStore(connect);
   const passkeys = postgresPasskeyStore(connect);
+  const emails = postgresEmailStore(connect);
+  const notificationService = notificationServiceOf(env);
   // Without the secure pages' origin and host the passkey methods answer UNAVAILABLE, no passkey
   // counts, and setPin answers no registration ticket.
   const webauthn =
@@ -138,10 +151,15 @@ function handlersFor(env: Env): Handlers {
     // Without a pepper only the PIN methods that hash answer UNAVAILABLE (logged at error).
     pinHasher: pinHasherFromConfig(config),
     // The reset's second factor: the pass from a passkey check on the link (slice 6, D-081 C3,
-    // D-093). The emailed code and the SIM-change lookup (step 8) are not built: without a passkey no factor
-    // passes, so a pin_reset link sets no PIN (D-076).
-    resetChecks: withPasskeyFactor(noResetChecks, passkeys, webauthn),
+    // D-093), or without a passkey the pass of an emailed code with the texted code (D-094). The
+    // SIM-change lookup (step 8) is not built. Without either factor no PIN is set (D-076).
+    resetChecks: withPasskeyFactor(noResetChecks, passkeys, webauthn, emails),
     passkeys,
+    // Slice 6 part 2: the emailed code (D-094). Without notification-service's binding it answers
+    // UNAVAILABLE (fail closed); the email factor still decides unfreezing and resets.
+    emails,
+    emailSender:
+      notificationService === undefined ? undefined : emailCodeSenderFrom(notificationService),
     webauthn,
     passkeyLinks: passkeyLinkSource({ passkeys, webauthn }),
     registrationTickets: (userId, linkId) =>
@@ -202,6 +220,18 @@ export class SecurePagesApi extends WorkerEntrypoint<Env> {
 
   async finishPasskeyCheck(input: unknown, meta: unknown): Promise<unknown> {
     return handlersFor(this.env).finishPasskeyCheck(input, meta);
+  }
+
+  /** Slice 6 part 2: the emailed code on the `pin_reset` and `unfreeze` pages (D-094). */
+  async startEmailCode(input: unknown, meta: unknown): Promise<unknown> {
+    // The lookup and the send run after the answer (no timing oracle, review item 4).
+    return handlersFor(this.env).startEmailCode(input, meta, (work) => {
+      this.ctx.waitUntil(work);
+    });
+  }
+
+  async finishEmailCode(input: unknown, meta: unknown): Promise<unknown> {
+    return handlersFor(this.env).finishEmailCode(input, meta);
   }
 
   async startPasskeyRegistration(input: unknown, meta: unknown): Promise<unknown> {

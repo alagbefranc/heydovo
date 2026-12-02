@@ -243,6 +243,8 @@ export interface PinTx {
   voidPasskeyTickets(userId: string): Promise<number>;
   /** A freeze cancels the person's factors that do not count yet (cancelled_by `freeze`). */
   cancelPendingFactors(userId: string): Promise<number>;
+  /** A freeze: the person's live emailed codes end and their unused passes are voided (D-094). */
+  voidEmailCodes(userId: string): Promise<number>;
   /** One-time codes started for this number in the last `sinceMinutes`. */
   otpCountSince(phoneE164: string, sinceMinutes: number): Promise<number>;
   otpByKey(phoneE164: string, idempotencyKey: string): Promise<OtpRow | undefined>;

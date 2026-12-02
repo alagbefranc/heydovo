@@ -387,6 +387,10 @@
     "status": "draft",
     "fingerprint": "efa29a75a1a19252"
   },
+  "rpc:auth-security-service.finishEmailCode@1": {
+    "status": "draft",
+    "fingerprint": "a899be02e30c4d9e"
+  },
   "rpc:auth-security-service.finishPasskeyCheck@1": {
     "status": "draft",
     "fingerprint": "a15a45036bd5fccb"
@@ -445,7 +449,11 @@
   },
   "rpc:auth-security-service.setPin@1": {
     "status": "draft",
-    "fingerprint": "bbfadeb274f1ee88"
+    "fingerprint": "6a3a7d150744e988"
+  },
+  "rpc:auth-security-service.startEmailCode@1": {
+    "status": "draft",
+    "fingerprint": "603b776a9ccd771e"
   },
   "rpc:auth-security-service.startOtp@1": {
     "status": "draft",
@@ -465,7 +473,7 @@
   },
   "rpc:auth-security-service.unfreeze@1": {
     "status": "draft",
-    "fingerprint": "9c780990c814e357"
+    "fingerprint": "27fe4e57389a31a8"
   },
   "rpc:auth-security-service.useVendorActionLink@1": {
     "status": "draft",
@@ -574,6 +582,10 @@
   "rpc:messaging-gateway.lookupNumber@1": {
     "status": "draft",
     "fingerprint": "7d0647eb6d8203a5"
+  },
+  "rpc:notification-service.sendSecurityCode@1": {
+    "status": "draft",
+    "fingerprint": "d578f47e1c34bd21"
   },
   "rpc:order-booking-service.accept@1": {
     "status": "draft",

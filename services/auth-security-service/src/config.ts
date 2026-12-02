@@ -23,6 +23,10 @@ import { BaseEnv } from "./lib/env";
  *   and the code, src/otp.ts), a Worker secret, the same shape as a PIN pepper. Without it the
  *   Worker serves everything else and only `startOtp` / `verifyOtp` answer UNAVAILABLE. Not
  *   versioned: a code lives 5 minutes, so a rotation only ends the codes in flight.
+ * - EMAIL_HASH_KEY (slice 6 part 2, D-094 item 1): the key of the email address's keyed hash
+ *   (src/email-hash.ts), a Worker secret held only by this service and notification-service, the
+ *   same shape as a pepper. Not read until an address is added or confirmed (part 3); a malformed
+ *   value refuses to serve.
  * - SECURE_LINK_BASE_URL (slice 3): where a link's token is appended (`https://heydovo.com/l/` in
  *   production, docs/ENV.md); https in every environment (the contract's `url` is an HttpsUrl),
  *   ending in `/l/`, no query or fragment. Without it only `createSecureLink` answers UNAVAILABLE.
@@ -80,6 +84,7 @@ const LinkBase = z
 export const Config = BaseEnv.extend({
   ...PEPPERS,
   OTP_PEPPER: Pepper,
+  EMAIL_HASH_KEY: Pepper,
   SECURE_LINK_BASE_URL: LinkBase,
   SUPABASE_URL: SupabaseOrigin,
   SUPABASE_JWKS_URL: z.url({ protocol: /^https?$/ }),

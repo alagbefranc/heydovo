@@ -660,6 +660,7 @@ export const authSecurityRpcFixtures: RpcFixtures<typeof authSecurityMethods> = 
         { token, pin: "482193", pinConfirm: "482193" },
         // A reset with a passkey presents the check's one-time pass (D-093 readings).
         { token, pin: "482193", pinConfirm: "482193", passkeyPass },
+        { token, pin: "482193", pinConfirm: "482193", emailPass: passkeyPass },
       ],
       invalid: [
         { token, pin: "4821" },
@@ -740,6 +741,30 @@ export const authSecurityRpcFixtures: RpcFixtures<typeof authSecurityMethods> = 
     output: {
       valid: [{ passkeyPass, expiresAt: sample.later }],
       invalid: [{ ok: true }, { passkeyPass }, { passkeyPass: "short", expiresAt: sample.later }],
+    },
+  },
+  startEmailCode: {
+    input: {
+      valid: [{ token }],
+      invalid: [{}, { token, userId: sample.userId }, { token, email: "person@example.com" }],
+    },
+    output: {
+      valid: [{ expiresAt: sample.later }],
+      invalid: [{}, { expiresAt: "tomorrow" }],
+    },
+  },
+  finishEmailCode: {
+    input: {
+      valid: [{ token, code: "123456" }],
+      invalid: [
+        { token },
+        { token, code: "12345" },
+        { token, code: "123456", userId: sample.userId },
+      ],
+    },
+    output: {
+      valid: [{ emailPass: passkeyPass, expiresAt: sample.later }],
+      invalid: [{ emailPass: passkeyPass }, { emailPass: "short", expiresAt: sample.later }, {}],
     },
   },
   startPasskeyRegistration: {
@@ -1267,6 +1292,7 @@ export const authSecurityRpcFixtures: RpcFixtures<typeof authSecurityMethods> = 
       valid: [
         { token, pin: "4821" },
         { token, pin: "4821", passkeyPass },
+        { token, pin: "4821", emailPass: passkeyPass },
       ],
       invalid: [
         { token },
@@ -1274,6 +1300,7 @@ export const authSecurityRpcFixtures: RpcFixtures<typeof authSecurityMethods> = 
         { token, pin: "48" },
         { token, pin: "4821", userId: sample.userId },
         { token, pin: "4821", passkeyPass: "x" },
+        { token, pin: "4821", emailPass: "x" },
       ],
     },
     output: { valid: [{ ok: true }], invalid: [{}] },

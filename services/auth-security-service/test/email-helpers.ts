@@ -1,0 +1,212 @@
+import { uuidv7 } from "../src/lib/ids";
+import type {
+  EmailChallengeRow,
+  EmailPassUse,
+  EmailStore,
+  NewEmailChallenge,
+} from "../src/email-store";
+import { NOW } from "./helpers";
+
+/** The memory twin of the email tables (0014), as the Postgres store behaves. */
+
+export interface StoredEmail {
+  id: string;
+  userId: string;
+  addressHash: string;
+  confirmedAt: Date | undefined;
+  removedAt: Date | undefined;
+  /** The factor's state (factor_state): undefined while it waits. */
+  countsFrom: Date | undefined;
+  cancelledAt: Date | undefined;
+  cancelledBy: "customer" | "staff" | "freeze" | undefined;
+}
+
+export interface StoredEmailChallenge extends EmailChallengeRow {
+  createdAt: Date;
+  endedAt: Date | undefined;
+  passedAt: Date | undefined;
+  emailFactorId: string | undefined;
+  passHash: string | undefined;
+  passExpiresAt: Date | undefined;
+  passUsedAt: Date | undefined;
+  voidedAt: Date | undefined;
+}
+
+export interface MemoryEmailStore extends EmailStore {
+  emails: StoredEmail[];
+  challenges: StoredEmailChallenge[];
+  failures: { userId: string; at: Date }[];
+}
+
+const DAY = 24 * 3_600_000;
+
+/** A freeze, inside its transaction: live challenges end and unused passes are voided. */
+export function voidEmailCodes(store: MemoryEmailStore, userId: string, now: number): number {
+  let n = 0;
+  for (const row of store.challenges) {
+    if (row.userId !== userId || row.voidedAt !== undefined) continue;
+    const liveChallenge = row.endedAt === undefined && row.expiresAt.getTime() > now;
+    const livePass =
+      row.passHash !== undefined &&
+      row.passUsedAt === undefined &&
+      (row.passExpiresAt?.getTime() ?? 0) > now;
+    if (liveChallenge || livePass) {
+      row.endedAt ??= new Date(now);
+      row.voidedAt = new Date(now);
+      n += 1;
+    }
+  }
+  return n;
+}
+
+/** A freeze, inside its transaction: an email factor that does not count yet is cancelled. */
+export function cancelPendingEmails(store: MemoryEmailStore, userId: string, now: number): number {
+  let n = 0;
+  for (const email of store.emails) {
+    if (email.userId !== userId || email.cancelledAt !== undefined) continue;
+    if (email.countsFrom === undefined || email.countsFrom.getTime() > now) {
+      email.cancelledAt = new Date(now);
+      email.cancelledBy = "freeze";
+      n += 1;
+    }
+  }
+  return n;
+}
+
+export function memoryEmailStore(now: () => number = () => NOW): MemoryEmailStore {
+  const emails: StoredEmail[] = [];
+  const challenges: StoredEmailChallenge[] = [];
+  const failures: { userId: string; at: Date }[] = [];
+
+  const counts = (email: StoredEmail): boolean =>
+    email.confirmedAt !== undefined &&
+    email.removedAt === undefined &&
+    email.cancelledAt === undefined &&
+    email.countsFrom !== undefined &&
+    email.countsFrom.getTime() <= now();
+
+  const live = (row: StoredEmailChallenge): boolean =>
+    row.endedAt === undefined && row.expiresAt.getTime() > now();
+
+  // Locked for 24 hours from any wrong try that was the tenth within 24 hours.
+  const isLocked = (userId: string): boolean => {
+    const t = now();
+    const mine = failures.filter((f) => f.userId === userId).map((f) => f.at.getTime());
+    return mine.some(
+      (at) => at > t - DAY && mine.filter((other) => other > at - DAY && other <= at).length >= 10,
+    );
+  };
+
+  const passRow = async (use: EmailPassUse) => {
+    await Promise.resolve();
+    return challenges.find(
+      (row) =>
+        row.linkId === use.linkId &&
+        row.userId === use.userId &&
+        row.passHash === use.passHash &&
+        row.passUsedAt === undefined &&
+        row.voidedAt === undefined &&
+        (row.passExpiresAt?.getTime() ?? 0) > now() &&
+        emails.some((email) => email.id === row.emailFactorId && counts(email)),
+    );
+  };
+
+  return {
+    emails,
+    challenges,
+    failures,
+    countingEmail: (userId) => {
+      const email = emails.find((row) => row.userId === userId && counts(row));
+      return Promise.resolve(
+        email === undefined ? undefined : { id: email.id, addressHash: email.addressHash },
+      );
+    },
+    locked: (userId) => Promise.resolve(isLocked(userId)),
+    startChallenge: (challenge: NewEmailChallenge, maxSends, since) => {
+      const sent = challenges.filter(
+        (row) => row.userId === challenge.userId && row.createdAt.getTime() > since.getTime(),
+      ).length;
+      if (sent >= maxSends) return Promise.resolve("limit" as const);
+      for (const row of challenges) {
+        if (row.linkId === challenge.linkId && live(row)) row.endedAt = new Date(now());
+      }
+      challenges.push({
+        ...challenge,
+        attempts: 0,
+        createdAt: new Date(now()),
+        endedAt: undefined,
+        passedAt: undefined,
+        emailFactorId: undefined,
+        passHash: undefined,
+        passExpiresAt: undefined,
+        passUsedAt: undefined,
+        voidedAt: undefined,
+      });
+      return Promise.resolve("started" as const);
+    },
+    endChallenge: (id) => {
+      const row = challenges.find((c) => c.id === id);
+      if (row !== undefined) row.endedAt ??= new Date(now());
+      return Promise.resolve();
+    },
+    liveChallenge: (linkId) => {
+      const rows = challenges.filter((row) => row.linkId === linkId && live(row));
+      const row = rows.at(-1);
+      return Promise.resolve(row === undefined ? undefined : { ...row });
+    },
+    // As on Postgres: the lock is checked again inside the write (one JS turn, so no interleaving).
+    recordWrong: (challengeId, userId, maxAttempts) => {
+      if (isLocked(userId)) return Promise.resolve("locked" as const);
+      const row = challenges.find((c) => c.id === challengeId && c.userId === userId);
+      if (row === undefined || !live(row) || row.attempts >= maxAttempts) {
+        return Promise.resolve(undefined);
+      }
+      row.attempts += 1;
+      const ended = row.attempts >= maxAttempts;
+      if (ended) row.endedAt = new Date(now());
+      failures.push({ userId, at: new Date(now()) });
+      return Promise.resolve({ attempts: row.attempts, ended });
+    },
+    recordPass: (pass) => {
+      if (isLocked(pass.userId)) return Promise.resolve("locked" as const);
+      const row = challenges.find((c) => c.id === pass.challengeId && c.userId === pass.userId);
+      if (row === undefined || !live(row) || row.attempts >= pass.maxAttempts) {
+        return Promise.resolve("ended" as const);
+      }
+      row.endedAt = new Date(now());
+      row.passedAt = new Date(now());
+      row.emailFactorId = pass.emailFactorId;
+      row.passHash = pass.passHash;
+      row.passExpiresAt = pass.passExpiresAt;
+      return Promise.resolve("recorded" as const);
+    },
+    passValid: async (use) => (await passRow(use)) !== undefined,
+    usePass: async (use) => {
+      const row = await passRow(use);
+      if (row === undefined) return false;
+      row.passUsedAt = new Date(now());
+      return true;
+    },
+  };
+}
+
+/** A confirmed email that counts now (a factor added at setup, D-079). */
+export function confirmedEmail(
+  store: MemoryEmailStore,
+  userId: string,
+  overrides: Partial<StoredEmail> = {},
+): StoredEmail {
+  const row: StoredEmail = {
+    id: uuidv7(),
+    userId,
+    addressHash: "cd".repeat(32),
+    confirmedAt: new Date(NOW - 60_000),
+    removedAt: undefined,
+    countsFrom: new Date(NOW - 60_000),
+    cancelledAt: undefined,
+    cancelledBy: undefined,
+    ...overrides,
+  };
+  store.emails.push(row);
+  return row;
+}

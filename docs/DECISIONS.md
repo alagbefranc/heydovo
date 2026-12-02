@@ -1059,3 +1059,13 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
   7. **The 72-hour clock while blocked or frozen:** it pauses during a block or freeze and resumes where it stopped when it is lifted.
 - **Docs to align:** docs/CONTRACTS.md and packages/contracts (link purposes, notification-service's method, the email factor), docs/ALGORITHMS.md §7 and §18, docs/AUTH.md §2, docs/ENV.md (`EMAIL_HASH_KEY`), docs/RLS_POLICIES.md, docs/THREAT_MODEL.md, infra/bindings/allow-list.json, services/auth-security-service/CLAUDE.md, services/notification-service/CLAUDE.md.
 - **Status:** Approved; built with step 6 slice 6 parts 2 and 3 (notification-service's side of the method at its own step).
+
+### D-095 The emailed code: the address's path, key versions, send exhaustion, failed sends, and the routes
+- **Question:** the four points step 6 slice 6 part 2 left open ([CONFIRM owner] in services/auth-security-service/CLAUDE.md), and whether D-094 covers the emailed code's page routes.
+- **Decision** (the owner, 2026-12-02, "approve", each the recommended option):
+  1. **How an address is saved:** the setup or factor page sends it to auth-security-service, which keeps only its keyed hash and passes the address to user-service (kept with the profile) through a private user-service method; one new allow-list row, auth-security-service → user-service, approved here. The address is never stored in two places.
+  2. **Key versions:** the address hash carries the version of `EMAIL_HASH_KEY` that made it, so the key can be rotated later without every person confirming their email again.
+  3. **Send exhaustion:** a holder of the texted link using up the 3 sends per 15 minutes (or pushing toward the 24-hour lock) is accepted as a known limit: it delays, it never takes over; the passkey and support still work.
+  4. **A failed send stays invisible:** the page always answers the same ("if we have your email, a code is on its way; didn't get it? use your passkey or contact support"), so it never reveals whether an email is on file.
+  5. **The routes:** D-094 covers `startEmailCode` and `finishEmailCode` on `pin_reset` and `unfreeze` links and the `emailPass` field on `setPin` and `unfreeze`.
+- **Status:** Approved; items 1 and 2 built with step 6 slice 6 part 3 (user-service's side of item 1 at its own step); items 3 to 5 hold for part 2 as built.

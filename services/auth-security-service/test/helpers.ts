@@ -1,3 +1,5 @@
+import { memoryEmailStore } from "./email-helpers";
+import type { MemoryEmailStore } from "./email-helpers";
 import { uuidv7 } from "../src/lib/ids";
 import { createLogger } from "../src/lib/logger";
 import type { Logger } from "../src/lib/logger";
@@ -428,6 +430,7 @@ export interface TestDeps extends Deps {
   otpSender: FakeOtpSender;
   vendorActions: MemoryVendorStore;
   passkeys: MemoryPasskeyStore;
+  emails: MemoryEmailStore;
 }
 
 export async function testDeps(
@@ -446,11 +449,15 @@ export async function testDeps(
   const pin = options.pin;
   const profile = options.profile;
   const passkeys = memoryPasskeyStore(clock.now);
-  const pinStore = memoryPinStore(store, clock.now, passkeys);
+  const emails = memoryEmailStore(clock.now);
+  const pinStore = memoryPinStore(store, clock.now, passkeys, emails);
   const hasher = fakeHasher();
   return {
     vendorActions: memoryVendorStore(store, clock.now),
     passkeys,
+    emails,
+    // No notification-service binding by default: the emailed-code methods are UNAVAILABLE.
+    emailSender: undefined,
     webauthn: { rpId: RP_ID, origin: ORIGIN },
     pinStore,
     hasher,

@@ -238,7 +238,7 @@ A proposed shape (a reading of D-076, D-079 and D-081, not an owner decision), s
 | Table | Holds | Notes |
 |-------|-------|-------|
 | authsec.passkeys | user_id, credential id, public key, sign count, relying-party id, created_at, revoked_at | never a private key; a separate relying-party id per environment (D-081 B2) |
-| authsec.email_factors | user_id, a keyed hash (HMAC, a secret key; D-081 readings) of the normalised confirmed address, confirmed_at, removed_at | where the address itself is kept is set at step 6; notification-service must match this hash before it sends (D-081 C8) |
+| authsec.email_factors | user_id, a keyed hash (HMAC, a secret key; D-081 readings) of the normalised confirmed address, confirmed_at, removed_at | the address is kept by user-service (D-094 item 1); notification-service must match this hash before it sends (D-081 C8); built in 0014 (below) |
 | authsec.factor_state | user_id, factor kind and id, counts_from (at once, or after 72 hours that stop while blocked or frozen), cancelled_at, cancelled_by | one row per factor |
 | authsec.factor_attempts | user_id, at | first-factor attempts, per person, so a cancel cannot reset the count: 3 per 7 days (D-081 C16) |
 | authsec.email_code_challenges | id, user_id, link_id, address hash, code_hash, expires_at, attempts, consumed_at | the code only as a hash; valid only with its link (D-081 C8) |
@@ -257,6 +257,16 @@ Built: the first three rows of the proposed shape above, settled, and the regist
 | authsec.webauthn_challenges | id, user_id, link_id (a check) or ticket_id (a registration), ceremony (`register`, `assert`), challenge_hash (SHA-256, never the challenge), created_at, expires_at (at most 10 minutes), used_at, passed_at, passkey_id, pass_hash (SHA-256 of the browser's one-time pass), pass_expires_at (at most 10 minutes after the pass), pass_used_at | several unused per link (the service keeps 3); a check's challenge is used only by the statement that records its pass; a trigger keeps a used challenge final (never back to unused; only its pass may then be used, once), refuses a pass on an expired challenge or with another person's passkey |
 
 `security_events` gains the kind `passkey_counter_regressed` (no secret in `detail`: the passkey's id only).
+
+### authsec emailed-code tables (step 6 slice 6 part 2; D-076, D-081 C8, D-082 3.6, D-094; migration 0014)
+Built: the email factor and the emailed code's challenges of the proposed shape above, settled (the proposed `email_code_challenges` is `email_challenges`, and keeps no address hash: the factor that passed is named instead). All `system only` (`svc_auth_app` as actor kind `system`, RLS forced, one policy per table); no delete or truncate for `svc_auth_app`; no other role reads them (notification-service included: it compares hashes on its side). pgTAP: infra/db/tests/14_authsec_email_codes.sql (14 assertions), which also runs every emailed-code statement of the service's src/db.ts verbatim.
+
+| Table | Columns | Rules |
+|---|---|---|
+| authsec.email_factors | id, user_id, address_hash (HMAC-SHA256 with `EMAIL_HASH_KEY`, 64 hex; never the address, which user-service keeps, D-094 item 1), created_at, confirmed_at, removed_at | at most one not removed per person; update only of `confirmed_at` and `removed_at`; a trigger keeps a confirmation and a removal final. Rows are added with part 3 |
+| authsec.factor_state | gains kind `email` and email_factor_id (unique; with user_id a reference to the email's own id and person) | 0013's rules unchanged (a cancel final, `counts_from` never backdated); a freeze's cancel covers both kinds |
+| authsec.email_challenges | id, user_id, link_id (references `secure_links`), code_hash (HMAC with OTP_PEPPER over id and code, never the code), created_at, expires_at (at most 15 minutes; the service uses 10), attempts (0 to 5), ended_at, passed_at, email_factor_id (with user_id, the person's own email), pass_hash (SHA-256 of the browser's one-time pass), pass_expires_at (at most 10 minutes after the pass), pass_used_at, voided_at | a pass only on an ended challenge; update only of the tries, end, pass and voiding columns; a trigger keeps tries from going back, refuses a pass after expiry, keeps an ended row final but for its pass's one use (before the pass expires) or its voiding, and a voided row final |
+| authsec.email_code_failures | id, user_id, challenge_id (with user_id, the code's own person: a composite reference), at | one row per wrong code, for the lock across challenges (10 within 24 hours lock it for 24 hours, D-094 item 2); append-only for every role (a statement trigger refuses update, delete and truncate) |
 
 ### authsec slice 1b tables (step 6; D-083, D-084; migration 0007)
 Built, all `system only` (auth-security's runtime role `svc_auth_app` as actor kind `system`, RLS forced), with one exception for the staff-records workflow below. pgTAP: infra/db/tests/07_authsec_slice1b.sql.

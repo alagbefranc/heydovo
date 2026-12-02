@@ -16,6 +16,8 @@ import type { SqlTx } from "@heydovo/sdk";
 import { Client } from "pg";
 import { z } from "zod";
 
+import { EMAIL_CODE_LOCK_HOURS, EMAIL_CODE_LOCK_WRONG } from "./email-store";
+import type { EmailStore } from "./email-store";
 import { uuidv7 } from "./lib/ids";
 import type { OtpRow, PinRow, PinStore, PinTx, StaffApprovalRow } from "./pin-store";
 import type { AuthStore, BlockRow, LinkRow, StaffRoleRow, VendorStaffRow } from "./store";
@@ -835,6 +837,9 @@ function pinTx(db: Queryable): PinTx {
     async cancelPendingFactors(userId) {
       return (await db.query(FACTOR_CANCEL_PENDING_SQL, [userId])).rows.length;
     },
+    async voidEmailCodes(userId) {
+      return (await db.query(EMAIL_CODES_VOID_SQL, [userId])).rows.length;
+    },
     async otpCountSince(phoneE164, sinceMinutes) {
       const { rows } = await db.query(OTP_COUNT_SQL, [phoneE164, sinceMinutes]);
       return CountRecord.parse(rows[0]).n;
@@ -1634,5 +1639,229 @@ export function postgresPasskeyStore(connect: Connect): PasskeyStore {
         throw error;
       }
     },
+  };
+}
+
+// --- The emailed code (step 6 slice 6 part 2; D-094; migration 0014; pgTAP infra/db/tests/14_authsec_email_codes.sql) ---
+
+/** An email that counts: confirmed, not removed, its factor counting and not cancelled. */
+const EMAIL_COUNTS = `e.confirmed_at is not null and e.removed_at is null
+      and f.user_id = e.user_id and f.cancelled_at is null and f.counts_from is not null
+      and f.counts_from <= now()`;
+
+/** The person's confirmed email that counts now (at most one is not removed). */
+export const EMAIL_COUNTING_SQL = `select e.id, e.address_hash from authsec.email_factors e
+    join authsec.factor_state f on f.email_factor_id = e.id
+    where e.user_id = $1::uuid and ${EMAIL_COUNTS}
+    order by e.created_at desc, e.id desc
+    limit 1`;
+
+/**
+ * Locked: some wrong code within the lock's hours was the `$2`th within the hours before it
+ * (D-094 item 2: 10 within 24 hours lock it for 24 hours).
+ */
+export const EMAIL_LOCKED_SQL = `select exists (
+      select 1 from authsec.email_code_failures f
+      where f.user_id = $1::uuid and f.at > now() - make_interval(hours => $3::int)
+        and (select count(*) from authsec.email_code_failures g
+             where g.user_id = f.user_id and g.at > f.at - make_interval(hours => $3::int)
+               and g.at <= f.at) >= $2::int
+    ) as locked`;
+
+/** Codes started for this person since `$2` (sends are counted whether or not one went out). */
+export const EMAIL_SENDS_SQL = `select count(*)::int as n from authsec.email_challenges
+    where user_id = $1::uuid and created_at > $2::timestamptz`;
+
+/** A new code ends the link's live one. */
+export const EMAIL_CHALLENGES_END_LINK_SQL = `update authsec.email_challenges set ended_at = now()
+    where link_id = $1::uuid and ended_at is null`;
+
+export const EMAIL_CHALLENGE_INSERT_SQL = `insert into authsec.email_challenges
+      (id, user_id, link_id, code_hash, expires_at)
+    values ($1::uuid, $2::uuid, $3::uuid, $4::text, $5::timestamptz)`;
+
+/** A code that was not sent ends, so it can never pass. */
+export const EMAIL_CHALLENGE_END_SQL = `update authsec.email_challenges set ended_at = now()
+    where id = $1::uuid and ended_at is null`;
+
+/** The link's live code, the newest. */
+export const EMAIL_CHALLENGE_LIVE_SQL = `select id, user_id, link_id, code_hash, expires_at, attempts
+    from authsec.email_challenges
+    where link_id = $1::uuid and ended_at is null and expires_at > now()
+    order by created_at desc, id desc
+    limit 1`;
+
+/** One wrong try on a live code; the `$3`th ends it. No row: it was no longer live. */
+export const EMAIL_WRONG_SQL = `update authsec.email_challenges
+    set attempts = attempts + 1,
+      ended_at = case when attempts + 1 >= $3::int then now() else null end
+    where id = $1::uuid and user_id = $2::uuid and ended_at is null and expires_at > now()
+      and attempts < $3::int
+    returning attempts, ended_at is not null as ended`;
+
+export const EMAIL_FAILURE_INSERT_SQL = `insert into authsec.email_code_failures (user_id, challenge_id)
+    values ($1::uuid, $2::uuid)`;
+
+/** A right code ends its live challenge and records the pass in one statement. */
+export const EMAIL_PASS_SQL = `update authsec.email_challenges
+    set ended_at = now(), passed_at = now(), email_factor_id = $2::uuid, pass_hash = $3::text,
+      pass_expires_at = $4::timestamptz
+    where id = $1::uuid and ended_at is null and expires_at > now() and attempts < $5::int
+    returning id`;
+
+/** A live pass: its link, person and hash; unused, not voided, unexpired; its email counting. */
+const EMAIL_PASS_LIVE = `c.link_id = $1::uuid and c.user_id = $2::uuid and c.pass_hash = $3::text
+      and c.pass_used_at is null and c.voided_at is null and c.pass_expires_at > now()
+      and exists (
+        select 1 from authsec.email_factors e
+        join authsec.factor_state f on f.email_factor_id = e.id
+        where e.id = c.email_factor_id and e.user_id = c.user_id and ${EMAIL_COUNTS})`;
+
+export const EMAIL_PASS_VALID_SQL = `select c.id from authsec.email_challenges c
+    where ${EMAIL_PASS_LIVE}`;
+
+export const EMAIL_PASS_USE_SQL = `update authsec.email_challenges c set pass_used_at = now()
+    where ${EMAIL_PASS_LIVE}
+    returning c.id`;
+
+/** A freeze: the person's live codes end and unused passes are voided. */
+export const EMAIL_CODES_VOID_SQL = `update authsec.email_challenges
+    set ended_at = coalesce(ended_at, now()), voided_at = now()
+    where user_id = $1::uuid and voided_at is null
+      and ((ended_at is null and expires_at > now())
+        or (pass_hash is not null and pass_used_at is null and pass_expires_at > now()))
+    returning id`;
+
+const EmailRecord = z.object({ id: Id, address_hash: z.string().regex(/^[0-9a-f]{64}$/) });
+const LockedRecord = z.object({ locked: z.boolean() });
+const EmailChallengeRecord = z.object({
+  id: Id,
+  user_id: Id,
+  link_id: Id,
+  code_hash: z.string().regex(/^[0-9a-f]{64}$/),
+  expires_at: z.date(),
+  attempts: z.int().min(0),
+});
+const WrongRecord = z.object({ attempts: z.int().min(0), ended: z.boolean() });
+
+/** One person's emailed-code writes take turns under this advisory lock (SUBJECT_LOCK_SQL). */
+const emailLockKey = (userId: string) => `authsec.email-codes:${userId}`;
+
+async function emailLocked(db: Queryable, userId: string): Promise<boolean> {
+  const { rows } = await db.query(EMAIL_LOCKED_SQL, [
+    userId,
+    EMAIL_CODE_LOCK_WRONG,
+    EMAIL_CODE_LOCK_HOURS,
+  ]);
+  return LockedRecord.parse(rows[0]).locked;
+}
+
+export function postgresEmailStore(connect: Connect): EmailStore {
+  return {
+    countingEmail: (userId) =>
+      withSystemActor(connect, async (db) => {
+        const { rows } = await db.query(EMAIL_COUNTING_SQL, [userId]);
+        if (rows[0] === undefined) return undefined;
+        const r = EmailRecord.parse(rows[0]);
+        return { id: r.id, addressHash: r.address_hash };
+      }),
+    locked: (userId) => withSystemActor(connect, (db) => emailLocked(db, userId)),
+    startChallenge: (challenge, maxSends, since) =>
+      withSystemActor(
+        connect,
+        async (db) => {
+          // One person's starts take turns, so two cannot both fit under the limit.
+          await db.query(SUBJECT_LOCK_SQL, [emailLockKey(challenge.userId)]);
+          const { rows } = await db.query(EMAIL_SENDS_SQL, [challenge.userId, since.toISOString()]);
+          if (CountRecord.parse(rows[0]).n >= maxSends) return "limit" as const;
+          await db.query(EMAIL_CHALLENGES_END_LINK_SQL, [challenge.linkId]);
+          await db.query(EMAIL_CHALLENGE_INSERT_SQL, [
+            challenge.id,
+            challenge.userId,
+            challenge.linkId,
+            challenge.codeHash,
+            challenge.expiresAt.toISOString(),
+          ]);
+          return "started" as const;
+        },
+        "write",
+      ),
+    endChallenge: (id) =>
+      withSystemActor(
+        connect,
+        async (db) => {
+          await db.query(EMAIL_CHALLENGE_END_SQL, [id]);
+        },
+        "write",
+      ),
+    liveChallenge: (linkId) =>
+      withSystemActor(connect, async (db) => {
+        const { rows } = await db.query(EMAIL_CHALLENGE_LIVE_SQL, [linkId]);
+        if (rows[0] === undefined) return undefined;
+        const r = EmailChallengeRecord.parse(rows[0]);
+        return {
+          id: r.id,
+          userId: r.user_id,
+          linkId: r.link_id,
+          codeHash: r.code_hash,
+          expiresAt: r.expires_at,
+          attempts: r.attempts,
+        };
+      }),
+    recordWrong: (challengeId, userId, maxAttempts) =>
+      withSystemActor(
+        connect,
+        async (db) => {
+          // The person's tries take turns, and the lock is checked again here, so parallel wrong
+          // codes never count past 10 (review item 3).
+          await db.query(SUBJECT_LOCK_SQL, [emailLockKey(userId)]);
+          if (await emailLocked(db, userId)) return "locked" as const;
+          const { rows } = await db.query(EMAIL_WRONG_SQL, [challengeId, userId, maxAttempts]);
+          if (rows[0] === undefined) return undefined;
+          // Counted toward the lock in the same transaction as the try.
+          await db.query(EMAIL_FAILURE_INSERT_SQL, [userId, challengeId]);
+          return WrongRecord.parse(rows[0]);
+        },
+        "write",
+      ),
+    recordPass: (pass) =>
+      withSystemActor(
+        connect,
+        async (db) => {
+          await db.query(SUBJECT_LOCK_SQL, [emailLockKey(pass.userId)]);
+          if (await emailLocked(db, pass.userId)) return "locked" as const;
+          const { rows } = await db.query(EMAIL_PASS_SQL, [
+            pass.challengeId,
+            pass.emailFactorId,
+            pass.passHash,
+            pass.passExpiresAt.toISOString(),
+            pass.maxAttempts,
+          ]);
+          return rows.length === 1 ? ("recorded" as const) : ("ended" as const);
+        },
+        "write",
+      ),
+    passValid: (use) =>
+      withSystemActor(connect, async (db) => {
+        const { rows } = await db.query(EMAIL_PASS_VALID_SQL, [
+          use.linkId,
+          use.userId,
+          use.passHash,
+        ]);
+        return rows.length === 1;
+      }),
+    usePass: (use) =>
+      withSystemActor(
+        connect,
+        async (db) => {
+          const { rows } = await db.query(EMAIL_PASS_USE_SQL, [
+            use.linkId,
+            use.userId,
+            use.passHash,
+          ]);
+          return rows.length === 1;
+        },
+        "write",
+      ),
   };
 }

@@ -1,0 +1,53 @@
+import { z } from "zod";
+
+import {
+  EmailAddressHash,
+  IdempotencyKey,
+  IsoUtc,
+  Locale,
+  OtpCode,
+  Uuid,
+} from "../common/primitives";
+import { defineMethods } from "./define";
+
+/**
+ * notification-service: messages outside the customer's chat thread. Its one RPC method so far is
+ * the private send of an emailed security code (D-076, D-081 C8, D-094 items 1 and 4), on its own
+ * entrypoint that only auth-security binds (infra/bindings/allow-list.json). Everything else it
+ * sends comes from events.
+ */
+
+/** The entrypoint auth-security binds; no other Worker may (the allow-list's row, D-094 item 4). */
+export const NOTIFICATION_SECURITY_ENTRYPOINT = "AuthSecurityEmailApi";
+
+/** Which page the emailed code is for: the wording of the email, never what the code unlocks. */
+export const EmailCodePurpose = z.enum(["pin_reset", "unfreeze"]).meta({ id: "EmailCodePurpose" });
+
+export const notificationMethods = defineMethods("notification-service", {
+  /**
+   * Emails a one-time code auth-security made (D-081 C8) to the person's confirmed address. The
+   * address is user-service's (D-094 item 1): notification-service reads it, computes its keyed
+   * hash (`EmailAddressHash`) and sends only when it equals `addressHash`, so an address changed
+   * elsewhere never receives a reset code. Sent straight to Cloudflare Email Service: never
+   * through an event, a queue, its outbox or a retry queue, never through Telnyx, and nothing of
+   * the code kept or logged.
+   */
+  sendSecurityCode: {
+    kind: "write",
+    callers: ["auth-security-service"],
+    input: z.strictObject({
+      userId: Uuid,
+      addressHash: EmailAddressHash,
+      purpose: EmailCodePurpose,
+      code: OtpCode,
+      expiresAt: IsoUtc,
+      locale: Locale,
+      idempotencyKey: IdempotencyKey,
+    }),
+    output: z.object({ sent: z.literal(true) }),
+    errors: ["FORBIDDEN", "NOT_FOUND"],
+    sensitive: ["code", "addressHash"],
+    shape: "designed",
+    note: "FORBIDDEN when the stored address's hash is not `addressHash`; NOT_FOUND when the person has no address. A retry with the same key sends nothing new and answers the same. Built at notification-service's own step (D-094 Status); auth-security calls it through a binding its tests fake.",
+  },
+});

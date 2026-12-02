@@ -2,6 +2,9 @@ import { RpcMeta } from "@heydovo/contracts";
 import type { ServiceName } from "@heydovo/contracts";
 
 import { listBlocks } from "./blocks";
+import { finishEmailCode, startEmailCode } from "./email-codes";
+import type { Defer } from "./email-codes";
+import type { EmailCodeDeps } from "./email-codes";
 import { freeze, liftBlock, unfreeze } from "./freeze";
 import type { FreezeDeps } from "./freeze";
 import { AppError } from "./lib/errors";
@@ -55,7 +58,8 @@ export type Deps = SessionDeps &
   FreezeDeps &
   StaffApprovalDeps &
   VendorActionDeps &
-  PasskeyDeps;
+  PasskeyDeps &
+  EmailCodeDeps;
 
 const sqlState = (error: unknown): string | undefined => {
   if (error === null || typeof error !== "object") return undefined;
@@ -136,6 +140,13 @@ export function createHandlers(deps: Deps) {
       run("unfreeze", meta, (correlationId) => unfreeze(deps, input, correlationId)),
     startPasskeyCheck: (input: unknown, meta: unknown) =>
       run("startPasskeyCheck", meta, () => startPasskeyCheck(deps, input)),
+    /** `defer` is the entrypoint's `ctx.waitUntil`: the send runs after the answer. */
+    startEmailCode: (input: unknown, meta: unknown, defer: Defer) =>
+      run("startEmailCode", meta, (correlationId) =>
+        startEmailCode(deps, input, correlationId, defer),
+      ),
+    finishEmailCode: (input: unknown, meta: unknown) =>
+      run("finishEmailCode", meta, () => finishEmailCode(deps, input)),
     finishPasskeyCheck: (input: unknown, meta: unknown) =>
       run("finishPasskeyCheck", meta, () => finishPasskeyCheck(deps, input)),
     startPasskeyRegistration: (input: unknown, meta: unknown) =>

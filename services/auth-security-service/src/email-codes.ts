@@ -1,0 +1,224 @@
+import { authSecurityMethods } from "@heydovo/contracts";
+import type { Locale } from "@heydovo/contracts";
+
+import type { EmailStore } from "./email-store";
+import { EMAIL_CODE_LOCK_HOURS, EMAIL_CODE_LOCK_WRONG } from "./email-store";
+import { uuidv7 } from "./lib/ids";
+import type { Logger } from "./lib/logger";
+import { sha256Hex } from "./links";
+import { newOtpCode } from "./otp";
+import type { OtpHasher } from "./otp";
+import { passkeyDecides } from "./passkeys";
+import type { PasskeyDeps } from "./passkeys";
+import { liveLink } from "./pins";
+import { invariant, refuse } from "./refuse";
+import type { UserProfileSource } from "./sources";
+import type { AuthStore, LinkRow } from "./store";
+
+/**
+ * The emailed code (D-076, D-081 C3, C5, C8, D-082 3.6, D-094 items 1, 2 and 4) on the `pin_reset`
+ * and `unfreeze` pages, for a person with no passkey:
+ * - the code is made here (6 digits, uniform), kept only as HMAC(OTP_PEPPER, `<id>:<code>`), and
+ *   sent once through notification-service's private method (`sendSecurityCode`) with the keyed
+ *   hash of the confirmed address: notification-service sends only to an address whose hash
+ *   matches (D-094 item 1). Never in an event, a queue or a log;
+ * - 10 minutes, 5 tries, 3 sends per person per 15 minutes, separate from the texted code's
+ *   constants (D-082 3.6); 10 wrong codes within 24 hours, across challenges, lock it for 24 hours
+ *   (D-094 item 2); the passkey and support still work;
+ * - no oracle: `startEmailCode` answers the same whether or not the person has a confirmed email
+ *   (nothing is sent then), and every code that does not pass is one OTP_INCORRECT;
+ * - never a downgrade from a passkey (D-081): with a passkey that counts (or one flagged), no code
+ *   is sent and none passes;
+ * - a right code answers a one-time pass to that browser (32 random bytes, only the hash kept, 5
+ *   minutes, used once), the D-093 H1 lesson: holding the link is never enough;
+ * - the email lookup and the send run after the answer, and a failed send leaves the code live, so
+ *   neither the time nor a later answer tells whether an email exists (review item 4).
+ * Fails closed: without the sender, the code pepper or the relying party (which says whether a
+ * passkey decides), UNAVAILABLE.
+ */
+
+export const EMAIL_CODE_MINUTES = 10;
+export const EMAIL_CODE_TRIES = 5;
+export const EMAIL_CODE_MAX_SENDS = 3;
+export const EMAIL_CODE_SEND_WINDOW_MINUTES = 15;
+export const EMAIL_PASS_MINUTES = 5;
+export { EMAIL_CODE_LOCK_HOURS, EMAIL_CODE_LOCK_WRONG };
+
+const PURPOSES = ["pin_reset", "unfreeze"] as const;
+
+/** What notification-service's private method receives (packages/contracts `sendSecurityCode`). */
+export interface EmailCodeMessage {
+  userId: string;
+  addressHash: string;
+  purpose: (typeof PURPOSES)[number];
+  code: string;
+  expiresAt: string;
+  locale: Locale;
+  idempotencyKey: string;
+}
+
+/** Sends an emailed code. Throws when it was not sent; never logs or returns the code. */
+export interface EmailCodeSender {
+  send(message: EmailCodeMessage, correlationId: string): Promise<void>;
+}
+
+export interface EmailCodeDeps extends Pick<PasskeyDeps, "passkeys" | "webauthn"> {
+  store: AuthStore;
+  emails: EmailStore;
+  /** Undefined until notification-service is bound: UNAVAILABLE. */
+  emailSender: EmailCodeSender | undefined;
+  otpHasher: OtpHasher | undefined;
+  profiles: UserProfileSource;
+  now: () => number;
+  logger: (correlationId: string) => Logger;
+}
+
+const methods = authSecurityMethods;
+const encoder = new TextEncoder();
+
+function base64Url(bytes: Uint8Array): string {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+}
+
+function sameHex(a: string, b: string): boolean {
+  const x = encoder.encode(a);
+  const y = encoder.encode(b);
+  if (x.byteLength !== y.byteLength) return false;
+  return crypto.subtle.timingSafeEqual(x, y);
+}
+
+function hasherOf(deps: Pick<EmailCodeDeps, "otpHasher">): OtpHasher {
+  if (deps.otpHasher === undefined) throw invariant("UNAVAILABLE", "email codes: no OTP_PEPPER");
+  return deps.otpHasher;
+}
+
+/** The person's email that may pass now: one that counts, and no passkey that decides. */
+async function eligibleEmail(deps: EmailCodeDeps, userId: string) {
+  const [email, decides] = await Promise.all([
+    deps.emails.countingEmail(userId),
+    passkeyDecides(deps, userId),
+  ]);
+  return decides.counting || decides.flagged ? undefined : email;
+}
+
+export async function startEmailCode(
+  deps: EmailCodeDeps,
+  input: unknown,
+  correlationId: string,
+  defer: Defer,
+): Promise<{ expiresAt: string }> {
+  const parsed = methods.startEmailCode.input.safeParse(input);
+  if (!parsed.success) throw refuse("VALIDATION_FAILED");
+  if (deps.emailSender === undefined) throw invariant("UNAVAILABLE", "email codes: no sender");
+  const hasher = hasherOf(deps);
+  if (deps.webauthn === undefined) throw invariant("UNAVAILABLE", "email codes: no relying party");
+  const link = await liveLink(deps, parsed.data.token, PURPOSES);
+  if (await deps.emails.locked(link.userId)) throw refuse("RATE_LIMITED");
+
+  const id = uuidv7();
+  const code = newOtpCode();
+  const expiresAt = new Date(deps.now() + EMAIL_CODE_MINUTES * 60_000);
+  // Started (and counted) whether or not anything is sent: the answer and the limit are the same
+  // for every person (no oracle).
+  const started = await deps.emails.startChallenge(
+    { id, userId: link.userId, linkId: link.id, codeHash: await hasher.hash(id, code), expiresAt },
+    EMAIL_CODE_MAX_SENDS,
+    new Date(deps.now() - EMAIL_CODE_SEND_WINDOW_MINUTES * 60_000),
+  );
+  if (started === "limit") throw refuse("OTP_SEND_LIMIT");
+
+  // The lookup and the send run after the answer (`waitUntil`), so start answers in the same time
+  // whether or not the person has an email (no timing oracle, review item 4).
+  defer(deliver(deps, link, { id, code, expiresAt }, correlationId));
+  return { expiresAt: expiresAt.toISOString() };
+}
+
+/**
+ * Hands work to run after the answer (the entrypoint's `ctx.waitUntil`). The work never rejects.
+ */
+export type Defer = (work: Promise<void>) => void;
+
+/**
+ * The lookup and the send, after the answer. Never rejects. A failure leaves the challenge live:
+ * its code was never delivered, so nobody can pass it, and ending it would let a later finish tell
+ * a failed send (OTP_EXPIRED) from no email (OTP_INCORRECT). If the send's answer is lost after it
+ * was delivered, the code stays live too; the idempotency key stops a double send. Logged without
+ * the code, the address hash or the person.
+ */
+async function deliver(
+  deps: EmailCodeDeps,
+  link: Pick<LinkRow, "userId" | "purpose">,
+  challenge: { id: string; code: string; expiresAt: Date },
+  correlationId: string,
+): Promise<void> {
+  try {
+    const sender = deps.emailSender;
+    if (sender === undefined) return;
+    const email = await eligibleEmail(deps, link.userId);
+    if (email === undefined) return;
+    const profile = await deps.profiles.get(link.userId, correlationId);
+    await sender.send(
+      {
+        userId: link.userId,
+        addressHash: email.addressHash,
+        purpose: link.purpose as EmailCodeMessage["purpose"],
+        code: challenge.code,
+        expiresAt: challenge.expiresAt.toISOString(),
+        locale: profile?.locale ?? "en",
+        idempotencyKey: `email-code:${challenge.id}`,
+      },
+      correlationId,
+    );
+  } catch (error) {
+    deps.logger(correlationId).error("email_code_send_failed", {
+      error: error instanceof Error ? error.name : "unknown",
+    });
+  }
+}
+
+export async function finishEmailCode(
+  deps: EmailCodeDeps,
+  input: unknown,
+): Promise<{ emailPass: string; expiresAt: string }> {
+  const parsed = methods.finishEmailCode.input.safeParse(input);
+  if (!parsed.success) throw refuse("VALIDATION_FAILED");
+  const hasher = hasherOf(deps);
+  if (deps.webauthn === undefined) throw invariant("UNAVAILABLE", "email codes: no relying party");
+  const link = await liveLink(deps, parsed.data.token, PURPOSES);
+  // Locked before anything is compared: the right code does not pass either.
+  if (await deps.emails.locked(link.userId)) throw refuse("RATE_LIMITED");
+  const challenge = await deps.emails.liveChallenge(link.id);
+  if (challenge?.userId !== link.userId) throw refuse("OTP_EXPIRED");
+
+  const email = await eligibleEmail(deps, link.userId);
+  const right = sameHex(await hasher.hash(challenge.id, parsed.data.code), challenge.codeHash);
+  if (!right || email === undefined) {
+    const wrong = await deps.emails.recordWrong(challenge.id, link.userId, EMAIL_CODE_TRIES);
+    if (wrong === undefined) throw refuse("OTP_EXPIRED");
+    if (wrong === "locked") throw refuse("RATE_LIMITED");
+    throw refuse("OTP_INCORRECT");
+  }
+  const pass = base64Url(crypto.getRandomValues(new Uint8Array(32)));
+  const passExpiresAt = new Date(deps.now() + EMAIL_PASS_MINUTES * 60_000);
+  const recorded = await deps.emails.recordPass({
+    challengeId: challenge.id,
+    userId: link.userId,
+    emailFactorId: email.id,
+    passHash: await sha256Hex(pass),
+    passExpiresAt,
+    maxAttempts: EMAIL_CODE_TRIES,
+  });
+  if (recorded === "locked") throw refuse("RATE_LIMITED");
+  if (recorded === "ended") throw refuse("OTP_EXPIRED");
+  return { emailPass: pass, expiresAt: passExpiresAt.toISOString() };
+}
+
+/** The pass as the stores check it: bound to its link and person. */
+export async function emailPassUse(
+  link: Pick<LinkRow, "id" | "userId">,
+  pass: string,
+): Promise<{ linkId: string; userId: string; passHash: string }> {
+  return { linkId: link.id, userId: link.userId, passHash: await sha256Hex(pass) };
+}

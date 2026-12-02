@@ -6,9 +6,10 @@ import type { z } from "zod";
 
 import { uuidv7 } from "./lib/ids";
 import { sha256Hex } from "./links";
+import type { EmailStore } from "./email-store";
 import type { ChallengeOwner, LiveChallenge, PasskeyStore, TicketRow } from "./passkey-store";
 import { liveLink } from "./pins";
-import type { PinDeps, ResetCheckSource } from "./pins";
+import type { PinDeps, ResetCheckSource, ResetPasses } from "./pins";
 import { invariant, refuse } from "./refuse";
 import type { AuthStore, LinkRow } from "./store";
 
@@ -197,34 +198,48 @@ export async function finishPasskeyCheck(deps: PasskeyDeps, input: unknown): Pro
 }
 
 /**
- * The reset's second factor from passkeys (D-081 C3): the pass this browser got from a check on
- * this `pin_reset` link, with a passkey that still counts. Read first (`factorPassed`), used once
- * when the PIN is set (`useFactor`). Without a pass nothing passes: the emailed code is not built,
- * so without a passkey a `pin_reset` link sets no PIN (FORBIDDEN, D-076). SIM change from `base`.
+ * The reset's second factor (D-076, D-081 C3; D-093; D-094): with a passkey that decides, only the
+ * pass this browser got from a check on this `pin_reset` link with a passkey that still counts
+ * (an email pass is never a stand-in: no downgrade); without one, the pass of an emailed code on
+ * this link, with the texted code verified on the link too, while that email still counts. Read
+ * first (`factorPassed`), used once when the PIN is set (`useFactor`). Without a relying party:
+ * UNAVAILABLE, never "no" (D-093 review L-b). Without either factor nothing passes (support,
+ * D-076). SIM change from `base`.
  */
 export function withPasskeyFactor(
   base: ResetCheckSource,
   passkeys: PasskeyStore,
   webauthn: WebAuthnConfig | undefined,
+  emails?: EmailStore,
 ): ResetCheckSource {
-  // Without a relying party nothing can say whether a passkey counts: UNAVAILABLE, never "no"
-  // (D-093 review L-b).
-  const useOf = async (linkId: string, userId: string, pass: string | undefined) => {
-    if (webauthn === undefined)
+  const check = async (link: LinkRow, passes: ResetPasses, use: boolean): Promise<boolean> => {
+    if (webauthn === undefined) {
       throw invariant("UNAVAILABLE", "passkeys: no relying party configured");
-    return pass === undefined
-      ? undefined
-      : { linkId, userId, passHash: await sha256Hex(pass), rpId: webauthn.rpId };
+    }
+    const decides = await passkeyDecides({ passkeys, webauthn }, link.userId);
+    if (decides.counting || decides.flagged) {
+      if (passes.passkeyPass === undefined) return false;
+      const key = {
+        linkId: link.id,
+        userId: link.userId,
+        passHash: await sha256Hex(passes.passkeyPass),
+        rpId: webauthn.rpId,
+      };
+      return use ? passkeys.usePass(key) : passkeys.passValid(key);
+    }
+    // The emailed code: the texted code too (D-081 C3).
+    if (emails === undefined || passes.emailPass === undefined) return false;
+    if (link.otpVerifiedAt === undefined) return false;
+    const key = {
+      linkId: link.id,
+      userId: link.userId,
+      passHash: await sha256Hex(passes.emailPass),
+    };
+    return use ? emails.usePass(key) : emails.passValid(key);
   };
   return {
-    factorPassed: async (linkId, userId, pass) => {
-      const use = await useOf(linkId, userId, pass);
-      return use !== undefined && passkeys.passValid(use);
-    },
-    useFactor: async (linkId, userId, pass) => {
-      const use = await useOf(linkId, userId, pass);
-      return use !== undefined && passkeys.usePass(use);
-    },
+    factorPassed: (link, passes) => check(link, passes, false),
+    useFactor: (link, passes) => check(link, passes, true),
     simChange: (userId) => base.simChange(userId),
   };
 }
@@ -256,14 +271,16 @@ export async function hasCountingPasskey(
 }
 
 /**
- * `unfreeze` (D-093 item 2, D-082 3.10, D-081 C5): with a passkey that counts, the pass from a
- * check on that link (the texted code is no substitute: no downgrade); without one, the code.
- * Checked before any hash; the pass is used once the PIN is about to be checked.
+ * `unfreeze` (D-093 item 2, D-082 3.10, D-081 C5, D-094): with a passkey that counts, the pass from
+ * a check on that link (the texted code is no substitute: no downgrade); without one but with a
+ * confirmed email that counts, the texted code and the pass of an emailed code on that link (the
+ * code alone would be a downgrade); with neither, the texted code. Checked before any hash; the
+ * pass is used once the PIN is about to be checked.
  */
 export async function unfreezeFactor(
-  deps: Pick<PasskeyDeps, "passkeys" | "webauthn">,
+  deps: Pick<PasskeyDeps, "passkeys" | "webauthn"> & { emails?: EmailStore },
   link: LinkRow,
-  pass: string | undefined,
+  passes: ResetPasses,
 ): Promise<{ use: () => Promise<boolean> }> {
   const decides = await passkeyDecides(deps, link.userId);
   // A passkey flagged as cloned: never a downgrade to link + code + PIN; staff lift it, as a
@@ -271,11 +288,30 @@ export async function unfreezeFactor(
   if (decides.flagged) throw refuse("BLOCK_NOT_LIFTABLE");
   if (!decides.counting) {
     if (link.otpVerifiedAt === undefined) throw refuse("OTP_REQUIRED");
-    return { use: () => Promise.resolve(true) };
+    const emails = deps.emails;
+    // Without the email store nothing says an email counts: the stricter answer is not
+    // available, so refuse rather than fall back to the code alone (fail closed).
+    if (emails === undefined) throw invariant("UNAVAILABLE", "email codes: no store");
+    if ((await emails.countingEmail(link.userId)) === undefined) {
+      return { use: () => Promise.resolve(true) };
+    }
+    if (passes.emailPass === undefined) throw refuse("FORBIDDEN");
+    const use = {
+      linkId: link.id,
+      userId: link.userId,
+      passHash: await sha256Hex(passes.emailPass),
+    };
+    if (!(await emails.passValid(use))) throw refuse("FORBIDDEN");
+    return { use: () => emails.usePass(use) };
   }
   const rpId = deps.webauthn?.rpId;
-  if (pass === undefined || rpId === undefined) throw refuse("FORBIDDEN");
-  const use = { linkId: link.id, userId: link.userId, passHash: await sha256Hex(pass), rpId };
+  if (passes.passkeyPass === undefined || rpId === undefined) throw refuse("FORBIDDEN");
+  const use = {
+    linkId: link.id,
+    userId: link.userId,
+    passHash: await sha256Hex(passes.passkeyPass),
+    rpId,
+  };
   if (!(await deps.passkeys.passValid(use))) throw refuse("FORBIDDEN");
   return { use: () => deps.passkeys.usePass(use) };
 }

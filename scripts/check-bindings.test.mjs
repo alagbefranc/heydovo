@@ -142,6 +142,27 @@ test("auth-security and messaging-gateway refuse every entrypoint not listed for
   );
 });
 
+test("notification-service's emailed-code entrypoint: auth-security alone (D-094 item 4)", () => {
+  withRepo(
+    service(
+      "auth-security-service",
+      bind("heydovo-notification-service-staging", "AuthSecurityEmailApi"),
+    ),
+    ok,
+  );
+  withRepo(
+    service(
+      "agent-orchestrator",
+      bind("heydovo-notification-service-staging", "AuthSecurityEmailApi"),
+    ),
+    fails(/agent-orchestrator may not bind notification-service entrypoint AuthSecurityEmailApi/),
+  );
+  withRepo(
+    service("auth-security-service", bind("heydovo-notification-service-staging", "OtherApi")),
+    fails(/may not bind notification-service/),
+  );
+});
+
 test("a binding must stay in its own environment", () => {
   withRepo(
     service(
@@ -860,6 +881,47 @@ test("the three guarded services stay guarded whatever the list says", () => {
     const problems = checkRepository(root).join("\n");
     assert.match(problems, /auth-security-service must stay guarded/);
     assert.match(problems, /may not bind auth-security-service/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("notification-service stays guarded whatever the list says (D-094 item 4)", () => {
+  const root = mkdtempSync(join(tmpdir(), "bindings-"));
+  try {
+    for (const path of [
+      "infra/bindings/allow-list.json",
+      "infra/terraform/modules/platform/services.json",
+    ]) {
+      mkdirSync(join(root, dirname(path)), { recursive: true });
+      cpSync(join(repo, path), join(root, path));
+    }
+    const listFile = join(root, "infra/bindings/allow-list.json");
+    const allow = JSON.parse(readFileSync(listFile, "utf8"));
+    delete allow.guarded["notification-service"];
+    writeFileSync(listFile, JSON.stringify(allow));
+    const caller = "services/agent-orchestrator";
+    mkdirSync(join(root, caller), { recursive: true });
+    writeFileSync(
+      join(root, caller, "wrangler.jsonc"),
+      JSON.stringify({
+        name: "heydovo-agent-orchestrator",
+        env: {
+          staging: {
+            services: [
+              {
+                binding: "N",
+                service: "heydovo-notification-service-staging",
+                entrypoint: "AuthSecurityEmailApi",
+              },
+            ],
+          },
+        },
+      }),
+    );
+    const problems = checkRepository(root).join("\n");
+    assert.match(problems, /notification-service must stay guarded/);
+    assert.match(problems, /may not bind notification-service/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

@@ -119,8 +119,8 @@ const Base64Url = z
 
 /**
  * A one-time secret of 32 random bytes, base64url, handed to one browser only: the pass of a
- * passkey check (`finishPasskeyCheck`) or the ticket that registers a passkey (`setPin` on a
- * `setup` link). Only its SHA-256 is kept; it lives 5 minutes and is used once (D-093).
+ * passkey check (`finishPasskeyCheck`) or of an emailed code (`finishEmailCode`), or the ticket
+ * that registers a passkey (`setPin` on a `setup` link). Only its SHA-256 is kept; it lives 5 minutes and is used once (D-093).
  */
 const OneTimeSecret = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 
@@ -422,6 +422,11 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
       pinConfirm: Pin,
       /** A reset with a passkey: the pass `finishPasskeyCheck` gave this browser (D-093). */
       passkeyPass: OneTimeSecret.optional(),
+      /**
+       * A reset with the emailed code, for a person with no passkey: the pass `finishEmailCode`
+       * gave this browser, with the texted code verified on the link too (D-076, D-081 C3).
+       */
+      emailPass: OneTimeSecret.optional(),
     }),
     /**
      * On a `setup` link, the ticket that registers one passkey on this page (D-093 item 1): only in
@@ -446,7 +451,7 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
       "LINK_USED",
       "FORBIDDEN",
     ],
-    sensitive: ["token", "pin", "pinConfirm", "passkeyPass"],
+    sensitive: ["token", "pin", "pinConfirm", "passkeyPass", "emailPass"],
     sensitiveOutput: ["registrationTicket"],
     shape: "documented",
   },
@@ -508,6 +513,51 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
     sensitiveOutput: ["passkeyPass"],
     shape: "designed",
     note: "FORBIDDEN for a check that does not pass, one answer for every reason (no live challenge, no passkey or someone else's, the wrong origin or relying party, no user verification, a bad signature, a sign count that went back); the page starts a new check. The pass lives 5 minutes and is used once.",
+  },
+
+  /**
+   * The emailed code on a secure page (D-076, D-081 C8, D-082 3.6, D-094): for a person with no
+   * passkey, a 6-digit code emailed to their confirmed address through notification-service's
+   * private method, bound to this link. The answer is the same whether or not the person has a
+   * confirmed email (nothing is sent then), so the page learns nothing about the account.
+   */
+  startEmailCode: {
+    kind: "write",
+    idempotency: "token",
+    callers: [],
+    web: viaLink(["pin_reset", "unfreeze"], { supplied: ["token"] }),
+    input: z.strictObject({ token: LinkToken }),
+    output: z.object({ expiresAt: IsoUtc }),
+    errors: ["OTP_SEND_LIMIT", "RATE_LIMITED", "LINK_INVALID", "LINK_EXPIRED", "LINK_USED"],
+    sensitive: ["token"],
+    shape: "designed",
+    note: "10 minutes, 5 tries, 3 sends per person per 15 minutes (OTP_SEND_LIMIT); a new code ends the link's earlier one. RATE_LIMITED while the emailed code is locked: 10 wrong codes within 24 hours, across every challenge, lock it for 24 hours (D-094 item 2); the passkey and support still work.",
+  },
+
+  /**
+   * The code the person read in their mailbox. A right one, for a person whose confirmed email
+   * still counts and who has no passkey (never a downgrade from a passkey, D-081), answers a
+   * one-time pass to this browser only, which `setPin` (`pin_reset`) and `unfreeze` must present.
+   */
+  finishEmailCode: {
+    kind: "write",
+    idempotency: "token",
+    callers: [],
+    web: viaLink(["pin_reset", "unfreeze"], { supplied: ["token"] }),
+    input: z.strictObject({ token: LinkToken, code: OtpCode }),
+    output: z.object({ emailPass: OneTimeSecret, expiresAt: IsoUtc }),
+    errors: [
+      "OTP_INCORRECT",
+      "OTP_EXPIRED",
+      "RATE_LIMITED",
+      "LINK_INVALID",
+      "LINK_EXPIRED",
+      "LINK_USED",
+    ],
+    sensitive: ["token", "code"],
+    sensitiveOutput: ["emailPass"],
+    shape: "designed",
+    note: "OTP_INCORRECT for every code that does not pass, whatever the reason (wrong, no confirmed email, a passkey decides, no code sent); the fifth wrong try ends the challenge (OTP_EXPIRED after it). RATE_LIMITED while locked (D-094 item 2). The pass lives 5 minutes and is used once.",
   },
 
   /**
@@ -979,7 +1029,14 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
     // texted code; without one, the code as before. auth-security says which on the link
     // (`otpRequired`), so the route has no `stepUp` of its own, and checks it again here.
     web: viaLink(["unfreeze"], { supplied: ["token"] }),
-    input: z.strictObject({ token: LinkToken, pin: Pin, passkeyPass: OneTimeSecret.optional() }),
+    // D-081 C5, D-094: without a passkey but with a confirmed email, the emailed code's pass as
+    // well as the texted code and the PIN.
+    input: z.strictObject({
+      token: LinkToken,
+      pin: Pin,
+      passkeyPass: OneTimeSecret.optional(),
+      emailPass: OneTimeSecret.optional(),
+    }),
     output: Ack,
     errors: [
       "PIN_INCORRECT",
@@ -990,7 +1047,7 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
       "LINK_EXPIRED",
       "LINK_USED",
     ],
-    sensitive: ["token", "pin", "passkeyPass"],
+    sensitive: ["token", "pin", "passkeyPass", "emailPass"],
     shape: "designed",
     note: "Also BLOCK_NOT_LIFTABLE while a PIN-reset cooldown or a SIM-change block is active on the account: after a SIM swap the link, the OTP and the new PIN can all be the attacker's, so only staff lift it then (D-047).",
   },

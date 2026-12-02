@@ -53,6 +53,7 @@ const REQUIRED_GUARDED = [
   "wallet-payments-service",
   "auth-security-service",
   "messaging-gateway",
+  "notification-service",
   "r2-backup",
 ];
 const APPS = ["secure-pages", "vendor-portal", "admin-portal", "website"];

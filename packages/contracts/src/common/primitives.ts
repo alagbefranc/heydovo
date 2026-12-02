@@ -122,6 +122,16 @@ export const OtpCode = z
   .regex(/^\d{6}$/)
   .meta({ id: "OtpCode" });
 
+/**
+ * The keyed hash of a confirmed email address (D-081 C8, D-094 item 1): HMAC-SHA256 with
+ * `EMAIL_HASH_KEY` (a Worker secret only auth-security and notification-service hold) over the
+ * address trimmed, Unicode NFC and lowercased, as 64 lowercase hex characters. Never the address.
+ */
+export const EmailAddressHash = z
+  .string()
+  .regex(/^[0-9a-f]{64}$/)
+  .meta({ id: "EmailAddressHash" });
+
 /** A Supabase session JWT. Verified only by auth-security. */
 export const SessionJwt = z
   .string()
