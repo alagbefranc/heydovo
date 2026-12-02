@@ -61,7 +61,7 @@ Standing permission (D-052): you may edit a protected doc (SECURITY, AUTH, RLS_P
 - `packages/` contracts, sdk, ui, config
 - `templates/` worker (the Worker template every service starts from)
 - `infra/` Terraform, Wrangler configs, CI
-- `docs/` ARCHITECTURE, CONTRACTS, ALGORITHMS, CONVERSATION, SECURITY, AUTH, RLS_POLICIES, ENV, THREAT_MODEL, TESTING, BUILD_PLAN, DECISIONS (every owner decision, dated), SYSTEM_DESIGN (the checklist each step is held to), LAUNCH (the non-code launch track), OPEN_ITEMS
+- `docs/` ARCHITECTURE, CONTRACTS, ALGORITHMS, CONVERSATION, SECURITY, AUTH, RLS_POLICIES, ENV, THREAT_MODEL, TESTING, BUILD_PLAN, DECISIONS (every owner decision, dated), SYSTEM_DESIGN (the checklist each step is held to), LAUNCH (the non-code launch track), OPEN_ITEMS, PENDING (what is left from finished steps, for the owner and for Claude)
 
 ## Business constants (defaults; editable in admin settings)
 - Customer service fee: $2.50 per order (250 cents). Delivery fee: the courier fee quoted in the summary; the customer pays exactly that, never more without a new summary and their consent (the platform absorbs increases up to the cap and keeps decreases; above the cap the customer is asked only about the part above it, docs/DECISIONS.md D-022 and D-037) [CONFIRM wording with lawyer]. Pickup: no delivery fee.

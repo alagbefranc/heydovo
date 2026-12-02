@@ -559,7 +559,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
   - The nonce reading is approved for the website: docs/SECURITY.md now says that on `apps/website` an inline script runs only with a nonce made for that request, never `'unsafe-inline'` or `'unsafe-eval'`. secure-pages and the portals keep "no inline scripts" until their own steps ask.
   - Type definitions approved as dev dependencies: @types/react and @types/react-dom 19.3.0, and @types/node 24.19.2, which Next.js requires (22.x failed pnpm's trust check through `undici-types`).
   - lighthouse 13.6.0 failed pnpm's trust check (its dependency chromium-bidi is published as a pre-release build) and is not installed. The page-speed budget is tested with Playwright instead: on a throttled phone profile, the largest image's load time, layout shift, total bytes and script size, each failing above a set limit.
-- **Status:** Being built (step 4).
+- **Status:** Applied on staging (step 4; what is left: docs/PENDING.md).
 
 ### D-067 The QR code library and the security contact
 - **Question:** `/start` shows desktop visitors a QR code (apps/website/CLAUDE.md), which needs an encoder; and `security.txt` needs a contact address (apps/website/CLAUDE.md, "[CONFIRM contact address]").
@@ -567,14 +567,14 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
   1. **QR codes:** `uqr` 0.1.3 (unjs, MIT, no dependencies, 79 KB, SVG output; published 2026-04-03, no advisory in npm's database on 2026-12-01), pinned exactly, in apps/website.
   2. **Security contact:** `security@heydovo.com`, a sixth Email Routing forward to the owner's inbox, which the owner adds in the dashboard like the other five (D-062, D-063).
 - **Docs still to align:** infra/terraform/modules/platform/email.tf (`forwarded_addresses`, which documents the dashboard rules) and its test; infra/CLAUDE.md's list of forwards.
-- **Status:** Being built (step 4 part 2).
+- **Status:** Applied on staging; the email.tf alignment is in docs/PENDING.md.
 
 ### D-068 The legal drafts stay out of the public repository
 - **Question:** the website's legal pages on staging were built from the drafts (D-066 item 3), but committing them would publish the unapproved text and the open questions for the lawyer to anyone, since the repository is public on GitHub (independent review of step 4 part 2a).
 - **Decision** (the owner, 2026-12-01): the drafts stay only in the private shared document (D-064 item 4). Until the lawyer approves the text, each legal page on staging shows its real layout, marked "Under legal review" and not in effect, with a contact address and `noindex`, and no draft text. This replaces D-066 item 3's "the drafts, under a DRAFT banner".
 - **Readings applied:** the `/start` counts store a campaign tag with a run of seven or more digits (it could be a phone number) as no tag; the first message keeps every tag that matches messaging-gateway's pattern, so attribution is unchanged (independent review of step 4 part 2a). A test fails if any file under `apps/website/src/content/legal` holds bracketed `[OWNER`, `[LAWYER` or `[ACCOUNTANT` marks or draft prose; a production build fails while any legal page lacks approved text, an effective date or a real version (the launch gate). No draft text was ever committed.
 - **Docs aligned (D-052):** docs/THREAT_MODEL.md (the website: `/start`, script injection, campaign tags, unapproved or staging pages, abuse cases) and docs/ENV.md (the website's `ENVIRONMENT`, build stamp and `START_EVENTS`), for D-066 and D-067.
-- **Status:** Being built (step 4 part 2a).
+- **Status:** Applied.
 
 ### D-069 A time-boxed waiver for the cross-spawn CVE
 - **Question:** CI's Trivy scan blocks on CVE-2026-137199 (critical), command injection in cross-spawn 7.0.6 when spawning batch files on Windows. The fix, 7.1.0, was published on 2026-11-28, so the workspace's 7-day release-age rule (`pnpm-workspace.yaml`) blocks it until 2026-12-05.
@@ -599,4 +599,5 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
   3. **Channels:** the hero shows every way to reach Dovo with an icon: Text (SMS and RCS), WhatsApp, Meta AI (Muse) and Call. The WhatsApp icon is Meta's official glyph from its brand resource pack, and the Muse icon is Muse's official mark from muse.ai (Meta's Muse site), both downloaded at the owner's request ("get Meta AI icon, is the Muse icon"); Text and Call are our own drawn icons.
 - **Readings applied:** trademarks are never redrawn or generated: WhatsApp's official glyph is used unaltered (Meta's WhatsApp brand guidelines: unaltered colours, never the most prominent feature); Google's RCS mark needs Google's approval, so Text covers SMS and RCS with our own icon; the Muse mark is used unaltered from Meta's own site (Meta publishes no brand page for it). On the live site a channel shows only once it works (WhatsApp and RCS step 8, calls step 21, Muse step 22), and the WhatsApp glyph and the Muse mark only once the owner confirms Meta's permission for each on a website (Meta's permission page is unclear on websites): the launch gate tracks all of these. Design and style guide: docs/design/website/channels-v1.md; brand sources and rules: docs/design/website/brand/README.md.
 - **As built:** the row sits under the hero's actions (one line from 768 px, two by two on phones); Text and WhatsApp open `/start` in the page's language, Call is the configured number, Muse is a plain item until it is built. WhatsApp uses the official PNG from the pack, scaled only (its SVG keeps its colour in an internal style the site's static-file CSP could strip); Muse uses the official SVG unchanged. Production leaves out a channel whose claim is not ready (Muse until step 22); `whatsapp-mark-permission` blocks a production build until the owner confirms Meta's permission; `muse-mark-permission` blocks once Muse is ready. The French "Texter Dovo" buttons now open `/fr/start` (they opened the English page).
+- **Open (for the owner):** Meta's permission for the WhatsApp logo and the Muse mark on a website, and whether the WhatsApp logo may sit inside the outlined "Open WhatsApp" button on `/start` (docs/PENDING.md).
 - **Status:** Applied on staging.

@@ -1,5 +1,7 @@
 # Open items to confirm before or during the build
 
+The to-do list of what is left from finished build steps, for the owner and for Claude, is docs/PENDING.md.
+
 Search the repo for `[CONFIRM]` too. Resolve these before the related build step.
 
 - Company legal name, address, privacy officer, support contacts.

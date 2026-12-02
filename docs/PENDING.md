@@ -1,0 +1,70 @@
+# Pending: what is left from steps 3 and 4
+
+One checklist of everything still open from the infrastructure step (3) and the website step (4), so nothing gets lost between sessions. Tick an item when it is done, and say which commit or decision closed it. The owner's open questions stay in docs/OPEN_ITEMS.md and the non-code launch work in docs/LAUNCH.md; this file is the to-do list that ties them to the build.
+
+Last updated: 2026-12-02. Staging: https://www-staging.heydovo.com.
+
+## Where each step stands
+
+| Step | State | What keeps it open |
+|---|---|---|
+| 3. Infrastructure (staging) | Built and live | A rehearsed restore; a test alert that reaches the owner; the admin portal's Zero Trust lock (waits for the Google login method's id) |
+| 4. Design kit and website | Built and live on staging | The legal pages' approved text; WebKit and Firefox in CI; visual regression for the design kit's components; WAF and rate-limit rules for the public routes |
+
+## For the owner
+
+### Email and alerts (Cloudflare dashboard)
+- [ ] Make sure these six Email Routing forwards to your inbox exist: `admin@`, `ops@`, `support@`, `privacy@` and `vendors@` (D-060, D-062, D-063), plus the new `security@heydovo.com` (D-067). Email → Email Routing → Routing rules; your inbox must be a verified destination address.
+- [ ] Set the Worker secret `ALERT_TO` on `heydovo-ops-monitor-staging` to your inbox, the one verified in Email Routing (Workers & Pages → the Worker → Settings → Variables and Secrets → type Secret). Then tell Claude, who sends one test alert (D-064).
+
+### Admin sign-in
+- [ ] Create a Google account for `admin@heydovo.com` ("use my current email address instead") and turn on 2-Step Verification; if the Google OAuth app behind the login method is still "Testing", add `admin@heydovo.com` as a test user (D-063).
+- [ ] In Cloudflare Zero Trust, add Google as a login method and send Claude its id; Claude then sets `access_google_idp_id` and applies Terraform (D-060).
+
+### Legal and company facts
+- [ ] Lawyer reviews and approves the English drafts (the "Hey Dovo legal drafts for lawyer review" document in your claude.ai artifacts), then the French. Send the approved text of each page with its version and effective date (D-064, D-068). Until then every legal page says "Under legal review" and a production build fails.
+- [ ] Fill the drafts' [OWNER] points: company legal name, mailing address, privacy officer, launch provinces, governing law.
+- [ ] Give Dovo's real phone number (marked PLACEHOLDER in `apps/website/src/config/site.ts`). The RCS agent id and the WhatsApp number come with their registration (step 8), and the vendor sign-up address with the vendor portal (step 18).
+- [ ] Accountant: whether the delivery and service fees are taxable and at what rate; Quebec's rates for the French example order (docs/ALGORITHMS.md §3).
+
+### Brand permissions (Meta), before the live launch
+- [ ] Ask Meta, in one request: may the WhatsApp logo appear on our website; may the Muse mark appear on our website; may the WhatsApp logo sit inside an outlined "Open WhatsApp" button (D-071). The launch gate blocks a production build until you confirm the WhatsApp logo (`whatsapp-mark-permission`), and the Muse mark once Muse is built (`muse-mark-permission`).
+
+### Accounts and providers
+- [ ] Supabase: turn on point-in-time recovery (Project settings → Add-ons), open the support ticket asking to limit supautils' extension list to the privileged role (D-059), and keep the dashboard login owner-only with 2FA (docs/LAUNCH.md).
+- [ ] Telnyx: no call recording by default; transcript retention at its minimum (D-059).
+- [ ] Revoke the OpenAI API key you shared during the build. For new illustrations later, give Claude a fresh key through the environment's credential form, never in a message.
+
+### Decisions still open
+- [ ] DMARC policy: stay at `p=none` or move to `quarantine` then `reject` (docs/OPEN_ITEMS.md, "Email").
+- [ ] A light-background version of the Hey Dovo logo (D-065).
+- [ ] Real photographs of partner stores to replace the generated ones (D-070).
+- [ ] Launch cities; whether Hey Dovo gets a Google Business Profile; city pages and a `/faq` page (docs/design/website/seo-aeo.md, D-065 "Open").
+- [ ] Cloudflare Web Analytics on the live site (the cookieless beacon is off until its site tag is set) and the privacy review of analytics consent under Quebec's Law 25 (apps/website/CLAUDE.md).
+
+### Right after the website is live (docs/LAUNCH.md)
+- [ ] The day the public site is live with its approved legal pages, start every provider approval: Telnyx RCS agent (Google brand verification) and SMS sender registration, WhatsApp business verification and templates, Telnyx Voice AI and Number Lookup, Stripe activation and Connect, Uber Direct production access, Supabase production. They take weeks and later steps wait on them; keep their dates and status in docs/LAUNCH.md.
+
+## For Claude (engineering)
+
+### Step 3
+- [ ] Send the test alert once `ALERT_TO` is set: an unused `https://alert-test.heydovo.com/health` added to ops-monitor's staging `HEALTH_URLS` for one deploy, then removed; done when the owner confirms the email arrived (D-064).
+- [ ] Rehearse one restore in staging and record it (infra/runbooks/restore.md).
+- [ ] Create the admin portal's Access application once the Google login method id arrives (`access_google_idp_id` in infra/terraform/envs/staging/main.tf, then a Terraform apply).
+- [ ] On or after 2026-12-05: pin cross-spawn to 7.1.0, remove its `.trivyignore` line (D-069). A reminder is scheduled for 2026-12-05; the waiver ends on 2026-12-07 either way.
+
+### Step 4
+- [ ] CI: run the website's Playwright suite on Chromium, WebKit and Firefox at 390 and 1440 px (a job in `.github/workflows/ci.yml` that installs the browsers for @playwright/test 1.63.0); fix what WebKit and Firefox turn up.
+- [ ] Add `security` to `forwarded_addresses` in infra/terraform/modules/platform/email.tf and its test, and to infra/CLAUDE.md's list (D-067, "Docs still to align").
+- [ ] Visual regression and axe tests per shared component in packages/ui (packages/ui/CLAUDE.md); today they are covered only through the website's pages.
+- [ ] WAF and rate-limit rules for the website's public routes on `www-staging.heydovo.com` (`/start` especially), in Terraform (D-060, infra/CLAUDE.md).
+- [ ] When the approved legal text arrives: put it in `apps/website/src/content/legal`, with each page's version and effective date matching what user-service records as consent.
+
+### At the production cut-over (step 23, not before)
+- [ ] The apex redirect (`heydovo.com` → `www`), and the same WAF and rate-limit rules for `www.heydovo.com`. Not before: `heydovo.com` still serves the owner's current landing page.
+- [ ] A production Wrangler environment for the website, with its own Analytics Engine dataset (staging and production share `heydovo_start_events` today).
+- [ ] Hyperdrive verifying Supabase's certificate (`sslmode = verify-full` with the CA uploaded; infra/CLAUDE.md).
+- [ ] Each launch-gate claim in `apps/website/src/config/launch.ts` turned `ready` only when its build step works end to end on staging.
+
+### Later steps (recorded so they are not lost)
+- [ ] D-059's "To build" items in packages/contracts and the sdk (the SIM-change setting, the French silent synonyms, the STOP confirmation wording, the chargeback pause, the sdk guards), each with the owner's OK for the contract change, at the steps that need them.
