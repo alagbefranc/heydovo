@@ -171,7 +171,7 @@ create policy ledger_select on wallet.ledger_entries for select to svc_wallet_ap
   or (select ctx.staff_role()) in ('finance', 'owner')
 );
 ```
-Customer balances are read through wallet's own code as `system` and return only that customer's figures.
+A customer's Dovo Points balance and the Vault's saved cards (there is no money balance since D-089) are read through wallet-payments-service's own code as `system` and return only that customer's figures.
 
 ### Outbox and consumer dedupe (every service schema)
 Every service schema has two more tables, built in step 2 (docs/SYSTEM_DESIGN.md, point 18):

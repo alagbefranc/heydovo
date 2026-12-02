@@ -3,7 +3,7 @@
 Dovo is a **full AI agent**, not a keyword bot. People talk to it the way they'd text a capable friend who runs errands: plain language, typos, slang, voice notes, photos, several requests at once, changes of mind. Dovo understands, plans, acts, follows up and remembers.
 Implemented in agent-orchestrator (with tools from the services, run in our code). The model is a Telnyx-hosted model, reached through messaging-gateway's relay (D-077, D-078); calls go to a Telnyx voice assistant whose tools are our webhooks (step 21). Status updates from events are templated; everything else is real conversation.
 
-**The one fixed line:** no money moves without (1) a clear summary and (2) the explicit YES on our secure page, which shows the summary again: the PIN for a wallet order, or our summary page and then Stripe's checkout for a payment link. A yes in chat, a tap or a spoken yes only makes Dovo text that link (D-074). Everything else is flexible.
+**The one fixed line:** no money moves without (1) a clear summary and (2) the explicit YES on our secure page, which shows the summary again: the PIN for an order paid with a saved card (the Vault, D-089), or our summary page and then Stripe's checkout for a payment link. A yes in chat, a tap or a spoken yes only makes Dovo text that link (D-074). Everything else is flexible.
 
 ## 1. What a full agent means for Dovo
 1. **Talks naturally. No command words.** Dovo never tells customers to "Reply YES", "Reply NO" or type any keyword. It asks normally ("Want me to place it?") and understands whatever people answer: "yeah go for it", "make it 3 bags", "actually I'll pick it up", "cancel the plumber", "same as last week", "cheaper one?". If someone does type YES, NO or HELP, it still works silently, and so do the French shortcuts RAMASSAGE (pickup), PLUS (more) and REPRENDRE (start), which are silent synonyms only and never shown (D-059). CANCEL is not a shortcut: carriers may treat a lone CANCEL, END or QUIT as an opt-out, so a message that is only one of those words is handled as an opt-out where Telnyx or the carriers do, and Dovo then confirms what happened; "cancel my order" is not a keyword and goes to the agent like any request, and Dovo never asks anyone to type CANCEL (D-059). While an over-cap choice is open, such a message is the opt-out and also cancels that order, and Dovo's one confirmation says both (D-060); whether that confirmation can still reach a number that just opted out is asked of Telnyx [Q5]. The only keyword ever shown is **STOP** (and **ARRÊT**), and only where law or carriers require it, such as at the end of marketing messages. Buttons appear where the channel supports them, as a convenience. PINs and codes are never typed in chat: Dovo texts a link and the person enters them on our page (D-074; the vendor's pickup-code handover is the one exception, §5).
@@ -33,7 +33,7 @@ Natural approval is allowed in chat, but it only decides **when Dovo texts the s
    - "yes but make it 3", "ok what about pickup?", "sure, cheaper one though" → `change` or `question`, not approval.
    - `unclear` or low confidence → Dovo asks naturally: "Just to check, should I place this order for $34.47?"
    - `approve` → Dovo texts the link. Nothing else happens in chat.
-4. **Then the secure page** — always. For a wallet order the person enters the PIN there; for a payment-link order our page shows the summary, then Stripe's checkout (D-074). Even a wrong consent read can't spend money: it only sends a link.
+4. **Then the secure page** — always. For an order paid with a saved card the person chooses whether to use Dovo Points and then enters the PIN there (D-089); for a payment-link order our page shows the summary, then Stripe's checkout (D-074). Even a wrong consent read can't spend money: it only sends a link.
 5. Voice calls: the voice session applies the same guards, and a spoken yes only makes our code text the link; the page is the YES (D-073 item 2, D-074).
 6. **Other choices that cost money** go through a link our code texts, confirmed on the page: a cancellation that costs the customer money, and the over-cap choice (docs/ALGORITHMS.md §19) (D-074). A free cancellation (a full refund, nobody loses money) works from chat without a page (D-075); so does the lone CANCEL, END or QUIT that cancels an order while its over-cap choice is open (§1, D-060).
 
@@ -56,7 +56,7 @@ Used for things like a PIN reset, a new device or number change, or an unusual p
 - Message: a plain question, "Was this you?", with buttons "Yes, it was me" / "That wasn't me" on RCS and WhatsApp (button ids carry the alert id), where the button's reply reaches our code [Q6].
 - On SMS, and wherever a button's reply does not reach our code, the alert carries the secure `not_me` link instead: one tap on its page freezes. No alert code is typed (D-074).
 - If the person writes "that wasn't me" instead, Dovo resends the alert's link (`report_not_me`, D-078). A typed reply never freezes by itself.
-- **"That wasn't me" freezes immediately**: wallet spending blocked and any open PIN or payment links voided. New orders by payment link still work while Frozen (D-076). The customer unfreezes it themselves with secure link + OTP + PIN, with no staff (D-059); staff do it instead while a PIN-reset cooldown, support-reset block or SIM-change block is active. With a passkey or confirmed email, unfreezing also needs that factor (D-081 C5); every customer has a PIN (D-079).
+- **"That wasn't me" freezes immediately**: card payments approved by PIN blocked (D-089) and any open PIN or payment links voided. New orders by payment link still work while Frozen (D-076). The customer unfreezes it themselves with secure link + OTP + PIN, with no staff (D-059); staff do it instead while a PIN-reset cooldown, support-reset block or SIM-change block is active. With a passkey or confirmed email, unfreezing also needs that factor (D-081 C5); every customer has a PIN (D-079).
 - **"Yes, it was me" never unlocks anything on its own**; at most it continues to the secure link + OTP/PIN step.
 - Template keys: `security.was_this_you` (its SMS form loses the alert code, D-074: a contract change made in packages/contracts at the step that builds it, with the owner's OK), `security.frozen`, `security.unfrozen`.
 
@@ -74,13 +74,13 @@ Used for things like a PIN reset, a new device or number change, or an unusual p
 
 ## 8. Status update templates (events → messages, EN + FR)
 Templated for reliability and cost, written in Dovo's natural voice; the person can reply to any of them conversationally.
-Keys (packages/contracts/src/templates): `summary.product`, `summary.booking`, `confirm.pin_link`, `confirm.pay_link`, `order.confirmed`, `order.accepted`, `order.ready_pickup`, `delivery.picked_up`, `delivery.arriving`, `delivery.delayed`, `order.delivered`, `booking.reminder`, `booking.on_the_way`, `booking.started`, `booking.final_quote`, `booking.done`, `order.substitution_offer`, `order.vendor_declined`, `order.cancelled`, `refund.issued`, `wallet.low_balance`, `pin.locked`, `secret.exposed_warning`, `emergency.safety_first`, `handoff.started`, `task.working_on_it`, `security.was_this_you`, `security.frozen`, `security.unfrozen`, `vendor.stepup_code_required`, `marketing.footer_stop`, `error.generic`.
+Keys (packages/contracts/src/templates): `summary.product`, `summary.booking`, `confirm.pin_link`, `confirm.pay_link`, `order.confirmed`, `order.accepted`, `order.ready_pickup`, `delivery.picked_up`, `delivery.arriving`, `delivery.delayed`, `order.delivered`, `booking.reminder`, `booking.on_the_way`, `booking.started`, `booking.final_quote`, `booking.done`, `order.substitution_offer`, `order.vendor_declined`, `order.cancelled`, `refund.issued`, `wallet.low_balance` (goes at step 12, D-089), `pin.locked`, `secret.exposed_warning`, `emergency.safety_first`, `handoff.started`, `task.working_on_it`, `security.was_this_you`, `security.frozen`, `security.unfrozen`, `vendor.stepup_code_required`, `marketing.footer_stop`, `error.generic`.
 D-074 changes some of them: `security.was_this_you` (SMS) and `vendor.stepup_code_required` lose their code wording, the ready and pause messages to vendors carry the one-tap link instead of a reply code, and the link purposes for the vendor's action, a paid cancellation and the over-cap choice are added. Each is a contract change, made in packages/contracts at the step that builds it, with the owner's OK.
 
 ## 9. Example conversations
 **Natural order with a change of mind**
 > Ama: hey can u get me garri and palm oil, the usual
-> Dovo: On it! From Mama's Market like last time: Garri 2 kg ×2 ($17.98) and Palm Oil 1 L ($7.49). Delivery $6.50 (about 45 min), service fee $2.50, total $34.47 from your wallet. Want me to place it?
+> Dovo: On it! From Mama's Market like last time: Garri 2 kg ×2 ($17.98) and Palm Oil 1 L ($7.49). Delivery $6.50 (about 45 min), service fee $2.50, total $34.47 on your Visa ending 4242. Want me to place it?
 > Ama: actually make it 3 garri and I'll pick it up
 > Dovo: Done: Garri ×3 ($26.97) + Palm Oil ($7.49), pickup at 88 Queen St E, ready in about 20 min. Service fee $2.50, total $36.96. Shall I place it?
 > Ama: yep
@@ -121,5 +121,5 @@ D-074 changes some of them: `security.was_this_you` (SMS) and `vendor.stepup_cod
 > Dovo: Someone asked to reset your Hey Dovo PIN a minute ago. Was this you? [Yes, it was me] [That wasn't me]
 > (SMS version adds: "If it wasn't you, tap here: heydovo.com/l/…")
 > Ama: [taps That wasn't me]
-> Dovo: Thanks, I've frozen wallet spending so nobody can use it. When you're ready, tap here to secure your account: heydovo.com/l/…
+> Dovo: Thanks, I've frozen card payments on your account so nobody can use them. When you're ready, tap here to secure your account: heydovo.com/l/…
 > (On SMS, if Ama writes "that wasn't me" instead, Dovo sends the alert's link again: "Tap here and I'll freeze it: heydovo.com/l/…")
