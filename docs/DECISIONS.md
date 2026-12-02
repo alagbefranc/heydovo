@@ -1031,3 +1031,9 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
   7. **Staff access to saved cards:** support and finance see only brand, last 4 digits and expiry; nobody sees more (Stripe holds the card).
 - **Docs to align:** docs/ALGORITHMS.md §8, §10, §18, §21, §22; docs/AUTH.md §2, §7; docs/SECURITY.md; docs/THREAT_MODEL.md; docs/ARCHITECTURE.md; docs/CONTRACTS.md; docs/TESTING.md; docs/OPEN_ITEMS.md; docs/PENDING.md; services/wallet-payments-service/CLAUDE.md.
 - **Status:** Approved; built at step 12 (wallet-payments-service), step 7 (user-service onboarding) and step 14 (the pages), with the identity check's card at auth-security.
+
+### D-092 Final OK for the WebAuthn library (passkeys)
+- **Question:** D-081 B2 and D-082 item 2 left `@simplewebauthn/server` 14.1.0 waiting for the owner's final OK once its checks were met.
+- **Evidence (2026-12-02):** the register-and-assert test in workerd passed (earlier in step 6); 24 transitive dependencies, licences MIT, BSD-3-Clause (asn1js), Apache-2.0 (reflect-metadata) and 0BSD (tslib); every one at least 7 days old under the workspace's `minimumReleaseAge` (`@levischuck/tiny-cbor` resolves to 0.2.11 of 2025-02-08, since 0.2.13 is two days old; the newest is the library itself, 2026-11-06); Trivy 0.69.3 with the day's database: 0 vulnerabilities at any severity.
+- **Decision** (the owner, 2026-12-02, "Final OK, build passkeys"): `@simplewebauthn/server` 14.1.0 is added to services/auth-security-service, pinned exactly, with D-081 B2's settings (attestation `none`, user verification required, the exact origin, a single-use challenge bound to the link). Passkeys and the emailed code are built next in step 6.
+- **Status:** Approved; built in step 6.
