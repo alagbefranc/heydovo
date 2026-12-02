@@ -1,6 +1,6 @@
-# Pending: what is left from steps 3 and 4
+# Pending: what is left from steps 3 and 4, and the Telnyx setup
 
-One checklist of everything still open from the infrastructure step (3) and the website step (4), so nothing gets lost between sessions. Tick an item when it is done, and say which commit or decision closed it. The owner's open questions stay in docs/OPEN_ITEMS.md and the non-code launch work in docs/LAUNCH.md; this file is the to-do list that ties them to the build.
+One checklist of everything still open from the infrastructure step (3), the website step (4) and the Telnyx setup done since (D-072), so nothing gets lost between sessions. Tick an item when it is done, and say which commit or decision closed it. The owner's open questions stay in docs/OPEN_ITEMS.md and the non-code launch work in docs/LAUNCH.md; this file is the to-do list that ties them to the build.
 
 Last updated: 2026-12-02. Staging: https://www-staging.heydovo.com.
 
@@ -24,7 +24,7 @@ Last updated: 2026-12-02. Staging: https://www-staging.heydovo.com.
 ### Legal and company facts
 - [ ] Lawyer reviews and approves the English drafts (the "Hey Dovo legal drafts for lawyer review" document in your claude.ai artifacts), then the French. Send the approved text of each page with its version and effective date (D-064, D-068). Until then every legal page says "Under legal review" and a production build fails.
 - [ ] Fill the drafts' [OWNER] points: company legal name, mailing address, privacy officer, launch provinces, governing law.
-- [ ] Give Dovo's real phone number (marked PLACEHOLDER in `apps/website/src/config/site.ts`). The RCS agent id and the WhatsApp number come with their registration (step 8), and the vendor sign-up address with the vendor portal (step 18).
+- [ ] Confirm Dovo's public number. The staging number `+14375633122` is bought (D-072); `apps/website/src/config/site.ts` keeps its PLACEHOLDER until the channels work end to end. The RCS agent id and the WhatsApp number come with their registration (step 8), and the vendor sign-up address with the vendor portal (step 18).
 - [ ] Accountant: whether the delivery and service fees are taxable and at what rate; Quebec's rates for the French example order (docs/ALGORITHMS.md §3).
 
 ### Brand permissions (Meta), before the live launch
@@ -33,6 +33,8 @@ Last updated: 2026-12-02. Staging: https://www-staging.heydovo.com.
 ### Accounts and providers
 - [ ] Supabase: turn on point-in-time recovery (Project settings → Add-ons), open the support ticket asking to limit supautils' extension list to the privileged role (D-059), and keep the dashboard login owner-only with 2FA (docs/LAUNCH.md).
 - [ ] Telnyx: no call recording by default; transcript retention at its minimum (D-059).
+- [ ] Telnyx: rotate the API key shared in the conversation (Telnyx portal → Account settings → API Keys: create a new key, delete the old one). The key reaches the whole shared account, so ask Telnyx whether a key can be limited to Hey Dovo's resources, or give Hey Dovo its own Telnyx account (docs/ENV.md rule 6). Give the new key to Claude only through the environment's credential form; it is later a Wrangler secret of the one service that calls Telnyx (D-072).
+- [ ] Telnyx: decide on the omnichannel redesign (the architecture memo Claude prepares for D-072). Nothing is attached to the number until you approve it.
 - [ ] Revoke the OpenAI API key you shared during the build. For new illustrations later, give Claude a fresh key through the environment's credential form, never in a message.
 
 ### Decisions still open
@@ -46,6 +48,10 @@ Last updated: 2026-12-02. Staging: https://www-staging.heydovo.com.
 - [ ] The day the public site is live with its approved legal pages, start every provider approval: Telnyx RCS agent (Google brand verification) and SMS sender registration, WhatsApp business verification and templates, Telnyx Voice AI and Number Lookup, Stripe activation and Connect, Uber Direct production access, Supabase production. They take weeks and later steps wait on them; keep their dates and status in docs/LAUNCH.md.
 
 ## For Claude (engineering)
+
+### Telnyx (D-072)
+- [ ] Write the omnichannel redesign memo for the owner: conversation state and memory, secret masking (D-050), consent and PIN as tools, data location and retention, cost, and the docs and build steps that change. Then align the docs it changes, with the owner's approval for protected ones.
+- [ ] Only after the owner approves the redesign, and once the tools and their checks are built and tested: create the `heydovo-staging` assistant from code (infra or the service the redesign names, not by hand in the portal), then attach it to `+14375633122` (profile `heydovo-staging`, id `4001a234-63ae-4013-bba4-0ed6ff2d871c`). Nothing else is created in the shared Telnyx account without the owner's OK; the provider registrations are the owner's (above, and docs/LAUNCH.md).
 
 ### Step 3
 - [ ] Send the test alert once `ALERT_TO` is set: an unused `https://alert-test.heydovo.com/health` added to ops-monitor's staging `HEALTH_URLS` for one deploy, then removed; done when the owner confirms the email arrived (D-064).

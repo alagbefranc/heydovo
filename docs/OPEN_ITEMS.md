@@ -12,12 +12,13 @@ Search the repo for `[CONFIRM]` too. Resolve these before the related build step
 - Wallet: FINTRAC money-services and provincial prepaid rules (lawyer); wallet limits.
 - Stripe: Connect account type, Checkout minimum expiry, refund window for wallet closure.
 - Telnyx RCS: agent approval (Google brand verification + Canadian carrier launch), timeline, which Canadian carriers support business RCS on iPhone, links tappable on iPhone.
-- Telnyx SMS: Canadian number type (long code vs toll-free) and sender registration requirements.
+- Telnyx SMS: Canadian number type (long code vs toll-free) and sender registration requirements. (Staging: a Toronto local number, `+14375633122`, D-072.)
+- Telnyx omnichannel assistant (D-072): the owner approves the redesign (conversation state, secret masking, consent and PIN as tools, data location and retention, cost and model, the docs and steps that change) before steps 8, 16, 21 and 22.
 - Telnyx WhatsApp: Meta business portfolio + business verification (raises the 250 limit), display name and business profile, Embedded Signup on our Telnyx number (voice verification), EN/FR UTILITY template approvals (list in messaging-gateway), current Meta/Telnyx per-message prices.
 - Telnyx Voice AI: assistant tool webhooks, signature header names, number lookup for SIM-swap risk.
 - Uber Direct approval and production access (our only courier at launch); its webhook signing method.
 - Maps/geocoding provider (Google or Mapbox) and costs.
-- OpenAI models for chat and embeddings (dimensions), AI Gateway budgets. (Partly done: a spend limit of $50 a month for staging, covering the text agent's model calls; Telnyx Voice AI's own model is billed by Telnyx, outside it, D-060. Still open: the models, and production's budget.)
+- OpenAI models for chat and embeddings (dimensions), AI Gateway budgets. (Partly done: a spend limit of $50 a month for staging, covering the text agent's model calls; Telnyx Voice AI's own model is billed by Telnyx, outside it, D-060. Still open: the models, and production's budget; with D-072 the text agent's model may move to Telnyx's assistant, which the redesign decides.)
 - Cloudflare Email Service sending limits; Cloudflare remote MCP packages.
 - argon2id parameters within Workers CPU/memory limits (benchmark).
 - Trade insurance minimum and required licences per province.
