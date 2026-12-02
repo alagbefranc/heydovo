@@ -144,7 +144,7 @@
   }
 
   .hero__title {
-    margin-top: 18px;
+    margin-top: 0;
     max-width: 760px;
     font-size: 38px;
     line-height: 1.06;
@@ -169,9 +169,90 @@
   }
 
   .hero__ai {
-    margin: 6px 0 0;
+    margin: 8px 0 0;
     font-size: 13px;
     color: var(--color-text-muted);
+  }
+
+  /*
+   * The ways to reach Dovo, under the actions (docs/design/website/channels-v1.md §1, D-071): icon
+   * then name, quiet (no border, fill or lime), 44 px targets. Every icon sits in the same square
+   * box (32 px on phones, 36 px from 768 px), so the names start on one line: our bold drawn icons
+   * fill it; a brand mark (WhatsApp, Muse) is centred in it at its own proportion and smaller than
+   * ours (24 and 28 px), never the most prominent thing (Meta's guidelines), nothing drawn around it.
+   * Four items sit two by two on phones; three (production while Muse is left out) fit one line.
+   */
+  .channels {
+    list-style: none;
+    margin: 16px 0 0;
+    padding: 0;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0 20px;
+  }
+
+  .channels--4 {
+    display: grid;
+    grid-template-columns: repeat(2, auto);
+    justify-content: center;
+    gap: 0 32px;
+  }
+
+  /* Each item's link starts at its column's edge (the copy column is centred text). */
+  .channels__item {
+    display: flex;
+  }
+
+  .channels__link {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-width: var(--size-touch);
+    min-height: var(--size-touch);
+    font-size: 14px;
+    font-weight: 500;
+    line-height: 1.2;
+    color: var(--color-text);
+    text-decoration: none;
+    white-space: nowrap;
+  }
+
+  /* Muse is not a link until it is built: its name is quieter, and nothing suggests a tap. */
+  .channels__link--plain {
+    cursor: default;
+  }
+
+  .channels__link--plain .channels__label {
+    color: var(--color-text-muted);
+  }
+
+  .channels__box {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+  }
+
+  .channels__icon {
+    display: block;
+    width: 32px;
+    height: 32px;
+  }
+
+  .channels__icon--mark {
+    width: 24px;
+    height: 24px;
+  }
+
+  @media (hover: hover) {
+    a.channels__link:hover .channels__label {
+      text-decoration: underline;
+      text-decoration-thickness: 1px;
+      text-underline-offset: 4px;
+    }
   }
 
   .hero__thread {
@@ -759,7 +840,7 @@
     }
 
     .hero__title {
-      margin-top: 24px;
+      margin-top: 0;
       font-size: 64px;
       line-height: 1.04;
       letter-spacing: -0.025em;
@@ -779,8 +860,33 @@
     }
 
     .hero__ai {
-      margin-top: 20px;
+      margin-top: 12px;
       font-size: 14px;
+    }
+
+    .channels,
+    .channels--4 {
+      display: flex;
+      flex-wrap: nowrap;
+      margin-top: 20px;
+      gap: 32px;
+    }
+
+    .channels__link {
+      gap: 10px;
+      min-height: 48px;
+      font-size: 15px;
+    }
+
+    .channels__box,
+    .channels__icon {
+      width: 36px;
+      height: 36px;
+    }
+
+    .channels__icon--mark {
+      width: 28px;
+      height: 28px;
     }
 
     .hero__thread {

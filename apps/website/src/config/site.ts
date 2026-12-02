@@ -1,3 +1,7 @@
+import type { Language } from "@heydovo/ui";
+
+import { PATHS } from "../lib/paths";
+
 /**
  * Site configuration: every value the pages print that is not copy. A value still waiting for the
  * owner is marked `isPlaceholder` and shows a visible marker on the page wherever it appears
@@ -91,7 +95,10 @@ export function placeholdersInUse(): string[] {
   return values.filter(([, isPlaceholder]) => isPlaceholder).map(([name]) => name);
 }
 
-/** Where "Text Dovo" goes: the device-aware entry page `/start`, tagged by placement. */
-export function startHref(src: "nav" | "hero" | "close"): string {
-  return `/start?src=${src}`;
+/**
+ * Where "Text Dovo" goes: the device-aware entry page `/start` in the page's language, tagged by
+ * placement. `lang` is required, so no caller can send French visitors to the English page.
+ */
+export function startHref(src: "nav" | "hero" | "close", lang: Language): string {
+  return `${PATHS[lang].start}?src=${src}`;
 }

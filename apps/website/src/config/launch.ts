@@ -1,5 +1,6 @@
 import { legalBlockers } from "../content/legal";
-import { BUILD_ENVIRONMENTS } from "./environment";
+import { CHANNELS, type ChannelDefinition, type Mark } from "./channels";
+import { BUILD_ENVIRONMENTS, type BuildEnvironment } from "./environment";
 import { placeholdersInUse } from "./site";
 
 export { BUILD_ENVIRONMENTS } from "./environment";
@@ -7,14 +8,22 @@ export { BUILD_ENVIRONMENTS } from "./environment";
 /**
  * The honesty gate. Every product claim the pages make (the landing page and the security note),
  * with the build step (docs/BUILD_PLAN.md) that makes it true. Staging may show a claim before it is true; production
- * may not: `assertLaunchReady("production")` throws while any claim is not `ready` or any
- * placeholder (src/config/site.ts) is left, and next.config.ts calls it, so
+ * may not: `assertLaunchReady("production")` throws while any claim is not `ready` (except the two
+ * kinds below) or any placeholder (src/config/site.ts) is left, and next.config.ts calls it, so
  * `ENVIRONMENT=production next build` fails. Turn `ready` on only when the step is done and the
  * claim works end to end on staging; remove the claim's words from the copy instead if it will not
  * be true at launch (docs/design/website/README.md: only what is true on the day is published).
  *
- * `evidence` is a phrase the page uses for the claim, in each language: a test checks every claim
- * is still on the page, so the list follows the copy.
+ * `evidence` is a phrase the page uses for the claim, in each language (for a mark's permission,
+ * the file the page shows): a test checks every claim is still on the page, so the list follows
+ * the copy.
+ *
+ * Two kinds of claim do not always block (D-071):
+ * - `whileNotReady: "withhold"`: production builds, and leaves out what the claim backs (a channel
+ *   in the hero row and on `/start`, src/config/channels.ts). Only for a claim whose words appear
+ *   nowhere else on the pages; a test renders the production pages and checks they are gone.
+ * - `mark`: the owner's confirmation that Meta allows a mark of theirs on a website. It blocks
+ *   only while production would show that mark (`marksShownInProduction`).
  */
 export interface LaunchClaim {
   id: string;
@@ -23,6 +32,10 @@ export interface LaunchClaim {
   steps: readonly number[];
   ready: boolean;
   evidence: { en: RegExp; fr: RegExp };
+  /** What a production build does while the claim is not ready: fail (the default) or leave it out. */
+  whileNotReady?: "block" | "withhold";
+  /** For the permission to show a third-party mark: which one. */
+  mark?: Mark;
 }
 
 export const CLAIMS: readonly LaunchClaim[] = [
@@ -53,6 +66,33 @@ export const CLAIMS: readonly LaunchClaim[] = [
     steps: [8],
     ready: false,
     evidence: { en: /WhatsApp/, fr: /WhatsApp/ },
+  },
+  {
+    id: "whatsapp-mark-permission",
+    claim:
+      "The owner has confirmed Meta's permission to show WhatsApp's official glyph on the website (Meta's permission page is unclear on websites; D-071)",
+    steps: [8],
+    ready: false,
+    evidence: { en: /\/images\/whatsapp-glyph-56\.png/, fr: /\/images\/whatsapp-glyph-56\.png/ },
+    mark: "whatsapp",
+  },
+  {
+    id: "meta-muse",
+    claim: "Use Dovo from Muse, Meta's assistant, through Hey Dovo's connector",
+    steps: [22],
+    ready: false,
+    evidence: { en: /\bMuse\b/, fr: /\bMuse\b/ },
+    // Named only in the channel row, so production leaves it out until it is built (D-071).
+    whileNotReady: "withhold",
+  },
+  {
+    id: "muse-mark-permission",
+    claim:
+      "The owner has confirmed Meta's permission to show Muse's official mark on the website (D-071)",
+    steps: [22],
+    ready: false,
+    evidence: { en: /\/images\/muse-mark\.svg/, fr: /\/images\/muse-mark\.svg/ },
+    mark: "muse",
   },
   {
     id: "photo-lists",
@@ -141,16 +181,68 @@ export const CLAIMS: readonly LaunchClaim[] = [
   },
 ];
 
+/** Inputs of the gate, replaceable in tests. */
+export interface GateInput {
+  claims?: readonly LaunchClaim[];
+  channels?: readonly ChannelDefinition[];
+}
+
+function claimOf(claims: readonly LaunchClaim[], id: string): LaunchClaim {
+  const claim = claims.find((c) => c.id === id);
+  if (claim === undefined) throw new Error(`No launch claim "${id}" (src/config/launch.ts)`);
+  return claim;
+}
+
+function blocksWhileNotReady(claim: LaunchClaim): boolean {
+  return (claim.whileNotReady ?? "block") === "block";
+}
+
 /**
- * What still stands between this build and production: placeholders, claims not yet true, and
- * legal pages that are drafts or have no French text (D-066: production shows only approved text).
+ * The channels a build renders (the hero row and `/start`): every one outside production; in
+ * production only those whose claim is ready (D-071: no greyed "soon" item, nothing that does not
+ * work yet).
  */
-export function launchBlockers(): string[] {
+export function channelsFor(
+  environment: BuildEnvironment,
+  { claims = CLAIMS, channels = CHANNELS }: GateInput = {},
+): readonly ChannelDefinition[] {
+  if (environment !== "production") return channels;
+  return channels.filter((channel) => claimOf(claims, channel.claim).ready);
+}
+
+/**
+ * The third-party marks a production build would show: those of channels whose claim is ready, or
+ * blocks while it is not (a production build exists only once it is ready).
+ */
+export function marksShownInProduction({
+  claims = CLAIMS,
+  channels = CHANNELS,
+}: GateInput = {}): ReadonlySet<Mark> {
+  const marks = new Set<Mark>();
+  for (const channel of channels) {
+    const claim = claimOf(claims, channel.claim);
+    if (channel.icon.kind === "mark" && (claim.ready || blocksWhileNotReady(claim))) {
+      marks.add(channel.icon.mark);
+    }
+  }
+  return marks;
+}
+
+/**
+ * What still stands between this build and production: placeholders, claims not yet true (except
+ * one production leaves out, and a mark's permission while production would not show the mark),
+ * and legal pages that are drafts or have no French text (D-066: production shows only approved
+ * text).
+ */
+export function launchBlockers({ claims = CLAIMS, channels = CHANNELS }: GateInput = {}): string[] {
+  const marks = marksShownInProduction({ claims, channels });
+  const blocks = (c: LaunchClaim): boolean =>
+    c.mark !== undefined ? marks.has(c.mark) : blocksWhileNotReady(c);
   return [
     ...placeholdersInUse().map((name) => `placeholder: ${name}`),
-    ...CLAIMS.filter((c) => !c.ready).map(
-      (c) => `claim not yet true: ${c.id} (step ${c.steps.join(", ")})`,
-    ),
+    ...claims
+      .filter((c) => !c.ready && blocks(c))
+      .map((c) => `claim not yet true: ${c.id} (step ${c.steps.join(", ")})`),
     ...legalBlockers(),
   ];
 }

@@ -11,6 +11,11 @@ The design direction for `apps/website` and the `packages/ui` theme, researched 
 | `images-v2.md` | The second image set (D-070): four photographs of other communities, seven generated line drawings (redrawn after the visual QA), the everyday example order, alt text, and how it was built. |
 | `prompts-v2.json` | The prompts and purposes for the second set. |
 | `images/` | The masters, as WebP: ten generated photographs (1536 px on the long edge, or 1024 px where generated square) and seven line drawings (1024 px, transparent, lossless). |
+| `channels-v1.md` | The ways to reach Dovo in the hero and on `/start` (D-071): placement at 1440 and 390 px, which mark or icon each channel gets, the apricot wash palette, and the **illustration style guide** (§4) for every new asset. Its opening note records what the owner changed. |
+| `prompts-channels-run.json` | The prompts used for the first channel icons (gpt-image-2.6-flare): `icon-text`, `icon-call` and `icon-assistant`, none shipped (too fine at 32 to 44 px; Muse shows its own mark). |
+| `prompts-channels-bold.json` | The prompts for the bold channel icons that shipped (thick marker, few strokes). |
+| `channels/` | The shipped channel icon masters, as generated (1024 px, transparent PNG): `icon-text-bold`, `icon-call-bold`. |
+| `brand/` | Third-party marks, official files unaltered: WhatsApp's glyph and Muse's mark, with their sources, dates and rules (`brand/README.md`). |
 
 The images and where they are used (`apps/website/scripts/presize-images.py` pre-sizes them into `apps/website/public/images`; `src/lib/photos.ts` names them):
 
@@ -28,6 +33,14 @@ The images and where they are used (`apps/website/scripts/presize-images.py` pre
 | `sketch-bag` (v2) | The service-area note (above it on phones) | Line drawing, decorative |
 | `sketch-shopfront` (v2) | For stores and trades, beside the heading (from 768 px) | Line drawing, decorative |
 | `phone-by-the-stove`, `at-the-door`, `on-the-counter`, `behind-the-counter` | Not used (kept for `/start` or later pages) | |
+| `channels/icon-text-bold` (D-071) | Hero channel row "Text"; `/start`'s Open Messages (ink-only cut, on lime) | Bold hand-drawn icon, apricot wash, decorative |
+| `channels/icon-call-bold` (D-071) | Hero channel row "Call"; `/start`'s Call | Bold hand-drawn icon, apricot wash, decorative |
+| `brand/whatsapp` (official) | Hero channel row "WhatsApp"; `/start`'s Open WhatsApp | WhatsApp's glyph, beside the word |
+| `brand/muse` (official) | Hero channel row "Muse" | Muse's mark, beside the word |
+
+## Illustration style guide
+
+Every new non-photographic asset (an illustration or a big icon) follows the style guide in `channels-v1.md` §4 (D-071): hand-drawn, loose felt-tip or fineliner line in ink, one apricot wash (`#FFC7A6`, coral `#FF8C69` for small accents) behind it and off register, at most one wayfinding-blue mark on bare background; the prompt template, sizes, file rules and the QA checklist are there. Trademarks are never drawn: they come from `brand/`, unaltered.
 
 What D-065 decided, and how it is read (docs/DECISIONS.md has the full entry):
 

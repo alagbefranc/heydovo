@@ -1,27 +1,36 @@
 import { Button } from "@astryxdesign/core/Button";
 import { Link } from "@astryxdesign/core/Link";
-import { ConversationThread, Eyebrow, PhotoTile, TwoToneHeading } from "@heydovo/ui";
+import { ConversationThread, PhotoTile, TwoToneHeading } from "@heydovo/ui";
 import type { ReactNode } from "react";
 
+import type { ChannelDefinition } from "../../config/channels";
 import { startHref } from "../../config/site";
 import type { LandingCopy } from "../../content/types";
 import { PHOTOS } from "../../lib/photos";
 import { PhoneNumber } from "../Placeholder";
+import { ChannelRow } from "./ChannelRow";
 import { ArrowDown } from "./icons";
 
 /**
  * Option A, "Pinned tiles", as amended by critique.md: centred two-tone h1 on the dot grid, the
  * static example order right under it, three photographs from three different scenes and
  * communities (docs/design/website/images-v2.md §1) pinned in the margins on wide screens (two below
- * the thread on phones), and two hand-drawn annotations.
+ * the thread on phones), and two hand-drawn annotations. Under the actions, the row of ways to reach
+ * Dovo (channels-v1.md §1, D-071), which replaced the eyebrow above the headline.
  */
-export function Hero({ copy }: { copy: LandingCopy }): ReactNode {
+export function Hero({
+  copy,
+  channels,
+}: {
+  copy: LandingCopy;
+  /** The channels this build shows (src/config/launch.ts `channelsFor`). */
+  channels: readonly ChannelDefinition[];
+}): ReactNode {
   const { hero, thread, alt } = copy;
   return (
     <section className="hero" aria-labelledby="hero-title">
       <div className="hero__inner">
         <div className="hero__copy">
-          <Eyebrow align="center">{hero.eyebrow}</Eyebrow>
           <TwoToneHeading
             level={1}
             id="hero-title"
@@ -37,7 +46,7 @@ export function Hero({ copy }: { copy: LandingCopy }): ReactNode {
           <div className="hero__actions">
             <Button
               label={copy.chrome.cta}
-              href={startHref("hero")}
+              href={startHref("hero", copy.lang)}
               variant="secondary"
               size="lg"
             />
@@ -46,6 +55,7 @@ export function Hero({ copy }: { copy: LandingCopy }): ReactNode {
               <ArrowDown />
             </Link>
           </div>
+          <ChannelRow copy={copy} channels={channels} />
           <p className="hero__ai">{hero.aiLine}</p>
         </div>
 

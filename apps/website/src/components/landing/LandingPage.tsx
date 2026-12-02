@@ -1,6 +1,9 @@
 import { BrandHeader, LanguageToggle } from "@heydovo/ui";
 import type { ReactNode } from "react";
 
+import type { ChannelDefinition } from "../../config/channels";
+import { buildEnvironment } from "../../config/environment";
+import { channelsFor } from "../../config/launch";
 import { startHref } from "../../config/site";
 import type { LandingCopy } from "../../content/types";
 import { HOME_HREFS, PATHS } from "../../lib/paths";
@@ -14,8 +17,18 @@ import { ServiceAreaNote } from "./ServiceAreaNote";
 import { VendorCallout } from "./VendorCallout";
 import { WhatYouCanAsk } from "./WhatYouCanAsk";
 
-/** The landing page (research.md §5.1 as amended by critique.md and the approved mockup), in one language. */
-export function LandingPage({ copy }: { copy: LandingCopy }): ReactNode {
+/**
+ * The landing page (research.md §5.1 as amended by critique.md and the approved mockup), in one
+ * language. `channels` defaults to what this build's environment may show (D-071); tests pass
+ * others.
+ */
+export function LandingPage({
+  copy,
+  channels = channelsFor(buildEnvironment()),
+}: {
+  copy: LandingCopy;
+  channels?: readonly ChannelDefinition[];
+}): ReactNode {
   const { chrome } = copy;
   return (
     <>
@@ -32,11 +45,11 @@ export function LandingPage({ copy }: { copy: LandingCopy }): ReactNode {
         languageToggle={
           <LanguageToggle current={copy.lang} hrefs={HOME_HREFS} label={chrome.languageLabel} />
         }
-        cta={{ href: startHref("nav"), label: chrome.cta }}
+        cta={{ href: startHref("nav", copy.lang), label: chrome.cta }}
         skipLink={{ href: "#main", label: chrome.skip }}
       />
       <main id="main" tabIndex={-1}>
-        <Hero copy={copy} />
+        <Hero copy={copy} channels={channels} />
         <HowItWorks copy={copy} />
         <WhatYouCanAsk copy={copy} />
         <MoneyChapter copy={copy} />

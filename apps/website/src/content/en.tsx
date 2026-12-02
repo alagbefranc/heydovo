@@ -26,7 +26,6 @@ export const en: LandingCopy = {
     },
   },
   hero: {
-    eyebrow: "Text, WhatsApp or call",
     lead: "Order from your local store by text.",
     echo: "Book a plumber the same way.",
     supportLead: "Text or call ",
@@ -38,6 +37,11 @@ export const en: LandingCopy = {
       "Every price and fee in one message, before anything is charged.",
       "Your PIN goes into a secure page on heydovo.com, never into the chat.",
     ],
+    channels: {
+      listLabel: "Ways to reach Dovo",
+      labels: { text: "Text", whatsapp: "WhatsApp", muse: "Muse", call: "Call" },
+      names: { text: "Text Dovo", whatsapp: "Message Dovo on WhatsApp", call: "Call Dovo at" },
+    },
   },
   thread: {
     name: "Dovo",

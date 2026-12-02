@@ -33,7 +33,7 @@ export function PageShell({
         languageToggle={
           <LanguageToggle current={copy.lang} hrefs={twins} label={chrome.languageLabel} />
         }
-        cta={{ href: startHref("nav"), label: chrome.cta }}
+        cta={{ href: startHref("nav", copy.lang), label: chrome.cta }}
         skipLink={{ href: "#main", label: chrome.skip }}
       />
       <main id="main" tabIndex={-1} className={mainClassName}>

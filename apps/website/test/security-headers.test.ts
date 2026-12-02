@@ -3,8 +3,11 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
+import { MARKS } from "../src/lib/photos";
 import {
   FALLBACK_HTML_CSP,
+  MUSE_MARK_CSP,
+  MUSE_MARK_PATH,
   NON_HTML_CSP,
   STATIC_SECURITY_HEADERS,
   buildCsp,
@@ -131,6 +134,51 @@ describe("static security headers", () => {
     // Only staging: the production rule (/*) carries no X-Robots-Tag.
     const production = staticAssetHeadersFile().split("\n\n")[0] ?? "";
     expect(production).not.toContain("X-Robots-Tag");
+  });
+});
+
+describe("the one static file with its own CSP: Muse's official mark (D-071)", () => {
+  /** The rules of public/_headers: a path line, then its indented lines. */
+  const rules = staticAssetHeadersFile()
+    .split("\n\n")
+    .map((block) => block.split("\n").filter((line) => line !== "" && !line.startsWith("#")))
+    .filter((lines) => lines.length > 0)
+    .map(([path = "", ...lines]) => ({ path, lines }));
+
+  it("is scoped to that one file, after the rule for every file, and detaches its CSP first", () => {
+    expect(MUSE_MARK_PATH).toBe(MARKS.muse.src);
+    expect(rules.map((r) => r.path)).toEqual([
+      "/*",
+      MUSE_MARK_PATH,
+      "https://www-staging.heydovo.com/*",
+    ]);
+    expect(MUSE_MARK_PATH).not.toMatch(/[*:]/);
+    const muse = rules[1];
+    expect(muse?.lines).toEqual([
+      "  ! Content-Security-Policy",
+      `  Content-Security-Policy: ${MUSE_MARK_CSP}`,
+    ]);
+  });
+
+  it("adds only inline styles to the non-HTML CSP: no script, nothing loaded, no framing", () => {
+    const muse = directives(MUSE_MARK_CSP);
+    const base = directives(NON_HTML_CSP);
+    expect(muse.get("default-src")).toEqual(["'none'"]);
+    expect(muse.get("frame-ancestors")).toEqual(["'none'"]);
+    expect(muse.get("style-src")).toEqual(["'unsafe-inline'"]);
+    expect([...muse.keys()].sort()).toEqual([...base.keys(), "style-src"].sort());
+    expect(MUSE_MARK_CSP).not.toMatch(/script|unsafe-eval|\*/);
+  });
+
+  it("leaves every other static file on the non-HTML CSP, and 'unsafe-inline' nowhere else", () => {
+    const file = staticAssetHeadersFile();
+    expect(rules[0]?.lines).toContain(`  Content-Security-Policy: ${NON_HTML_CSP}`);
+    expect(file.split("'unsafe-inline'").length - 1).toBe(1);
+    expect(file.split("Content-Security-Policy:").length - 1).toBe(2);
+    for (const rule of rules.filter((r) => r.path !== MUSE_MARK_PATH)) {
+      expect(rule.lines.join("\n")).not.toContain("unsafe");
+      expect(rule.lines.join("\n")).not.toContain("! ");
+    }
   });
 });
 

@@ -1,8 +1,8 @@
 /*
  * `/start` (research.md §5.2), from the owner-approved mockup's artboard 3 ("/start, mobile 390"):
- * one centred column on the dot grid, the buttons full width and 52 px tall on phones, all within
- * the first screen at 360 by 640. Wide screens keep the same column with the QR code (research.md
- * §5.2 desktop row). Colours, fonts and radii are theme tokens (research.md §4.0). Loaded by the
+ * one centred column on the dot grid, the buttons full width and 56 px tall on phones (52 before
+ * they took the channel icons, D-071), all within the first screen at 360 by 640. Wide screens keep
+ * the same column with the QR code (research.md §5.2 desktop row). Colours, fonts and radii are theme tokens (research.md §4.0). Loaded by the
  * `/start` pages only.
  */
 
@@ -57,8 +57,48 @@
 
   .start__button.astryx-button {
     width: 100%;
-    height: 52px;
-    min-height: 52px;
+    height: 56px;
+    min-height: 56px;
+  }
+
+  /*
+   * The channels' icons (D-071), as in the hero row: each in the same square box, our bold drawn
+   * icons filling it (the Text icon on the lime pill in its ink-only cut), WhatsApp's official glyph
+   * centred in it, smaller, never tinted. The content is ours (IconLabel), not the Button's 16 px
+   * icon slot, and its icon-to-label gap is the Button's own (as on Copy).
+   */
+  /* A block-level flex box, so it sits centred in the Button like Copy's label, not on a baseline. */
+  .start-icon-label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .start-icon-box {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+  }
+
+  .start-icon {
+    display: block;
+    width: 28px;
+    height: 28px;
+  }
+
+  .start-icon--mark {
+    width: 22px;
+    height: 22px;
+  }
+
+  /* Call, beside Copy: a smaller box, so its drawn icon and Copy's 16 px glyph weigh the same. */
+  .start-icon-label--small .start-icon-box,
+  .start-icon-label--small .start-icon {
+    width: 22px;
+    height: 22px;
   }
 
   /* The outline pill (mockup: white, 1 px #4C4C4C edge, ink label). Astryx's ghost Button with an
@@ -197,6 +237,7 @@
   .start__desktop-whatsapp a {
     display: inline-flex;
     align-items: center;
+    gap: 8px;
     min-height: var(--size-touch);
   }
 

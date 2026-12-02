@@ -3,8 +3,9 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
-import { DRAWINGS, PHOTOS } from "../src/lib/photos";
+import { DRAWINGS, ICONS, MARKS, PHOTOS } from "../src/lib/photos";
 import { OG_IMAGES } from "../src/lib/seo";
+import { decodePng } from "./png";
 
 /**
  * The pre-sized files in public/images (scripts/presize-images.py): every photograph and drawing
@@ -96,6 +97,76 @@ describe("line drawings", () => {
   );
 });
 
+describe("channel icons (D-071)", () => {
+  it.each(Object.entries(ICONS))(
+    "%s: a transparent lossless file, square, at twice its declared size, under 12 KB",
+    (_name, icon) => {
+      const bytes = read(icon.src);
+      expect(icon.src).toMatch(/-(\d+)\.webp$/);
+      expect(Number(/-(\d+)\.webp$/.exec(icon.src)?.[1])).toBe(icon.width * 2);
+      expect(webpInfo(bytes)).toEqual({
+        width: icon.width * 2,
+        height: icon.height * 2,
+        alpha: true,
+      });
+      expect(icon.width).toBe(icon.height);
+      // Lossless (VP8L), like the drawings: the line is never smeared by lossy compression.
+      expect(bytes.toString("ascii", 12, 16)).toBe("VP8L");
+      expect(bytes.length).toBeLessThan(12 * 1024);
+    },
+  );
+});
+
+describe("third-party marks: official files, never recoloured (docs/design/website/brand)", () => {
+  const BRAND = new URL("../../../docs/design/website/brand/", import.meta.url);
+  const master = (path: string): Buffer => readFileSync(fileURLToPath(new URL(path, BRAND)));
+
+  it("shows WhatsApp's official glyph only scaled: every visible pixel is the file's own green", () => {
+    const official = decodePng(master("whatsapp/Digital_Glyph_Green_RGB_2026.png"));
+    const served = decodePng(read(MARKS.whatsapp.src));
+    expect([served.width, served.height]).toEqual([
+      MARKS.whatsapp.width * 2,
+      MARKS.whatsapp.height * 2,
+    ]);
+    const coloursOf = (image: typeof served): Set<string> => {
+      const colours = new Set<string>();
+      for (let i = 0; i < image.data.length; i += 4) {
+        if ((image.data[i + 3] ?? 0) > 0) {
+          colours.add([image.data[i], image.data[i + 1], image.data[i + 2]].join(","));
+        }
+      }
+      return colours;
+    };
+    // The official file is one flat colour, #25D366; the served one has exactly that colour.
+    expect(coloursOf(official)).toEqual(new Set(["37,211,102"]));
+    expect(coloursOf(served)).toEqual(new Set(["37,211,102"]));
+    // Its shape: transparent corners, solid ring at the middle of the left edge.
+    const alphaAt = (x: number, y: number): number =>
+      served.data[(y * served.width + x) * 4 + 3] ?? 0;
+    expect(alphaAt(0, 0)).toBe(0);
+    expect(alphaAt(served.width - 1, 0)).toBe(0);
+    expect(alphaAt(2, served.height / 2)).toBeGreaterThan(240);
+  });
+
+  it("serves Muse's official mark byte for byte, with no script, link or style element", () => {
+    const served = read(MARKS.muse.src);
+    expect(served.equals(master("muse/app-squiggle.svg"))).toBe(true);
+    const svg = served.toString("utf8");
+    expect(svg).not.toMatch(/<script|<style|href=|<foreignObject|<image/i);
+    // Its colour does not depend on a style attribute, which a CSP could drop: each gradient stop
+    // also carries the colour as a presentation attribute.
+    expect(svg.match(/<stop /g)).toHaveLength(3);
+    expect(svg.match(/<stop [^>]*stop-color="#[0-9A-F]{6}"/g)).toHaveLength(3);
+  });
+
+  it("keeps the marks smaller than our own icons, so neither is the most prominent", () => {
+    for (const mark of Object.values(MARKS)) {
+      expect(mark.width).toBeLessThan(ICONS.text.width);
+      expect(mark.height).toBeLessThan(ICONS.text.height);
+    }
+  });
+});
+
 describe("public/images", () => {
   it("holds only files the site uses", () => {
     const used = new Set<string>([
@@ -103,6 +174,8 @@ describe("public/images", () => {
         photo.srcSet.split(", ").map((entry) => entry.split(" ")[0] ?? ""),
       ),
       ...Object.values(DRAWINGS).map((drawing) => drawing.src),
+      ...Object.values(ICONS).map((icon) => icon.src),
+      ...Object.values(MARKS).map((mark) => mark.src),
       ...Object.values(OG_IMAGES).map((image) => image.url),
     ]);
     const present = readdirSync(fileURLToPath(new URL("../public/images", import.meta.url))).map(

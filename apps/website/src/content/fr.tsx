@@ -37,7 +37,6 @@ export const fr: LandingCopy = {
     },
   },
   hero: {
-    eyebrow: "Texto, WhatsApp ou appel",
     lead: "Commandez à votre épicerie de quartier par texto.",
     echo: "Réservez un plombier de la même façon.",
     supportLead: "Textez ou appelez le ",
@@ -49,6 +48,15 @@ export const fr: LandingCopy = {
       "Chaque prix et chaque frais dans un seul message, avant tout débit.",
       "Votre NIP se saisit sur une page sécurisée de heydovo.com, jamais dans la conversation.",
     ],
+    channels: {
+      listLabel: "Pour joindre Dovo",
+      labels: { text: "Texto", whatsapp: "WhatsApp", muse: "Muse", call: "Appel" },
+      names: {
+        text: "Envoyer un texto à Dovo",
+        whatsapp: "Écrire à Dovo sur WhatsApp",
+        call: "Appel à Dovo au",
+      },
+    },
   },
   thread: {
     name: "Dovo",

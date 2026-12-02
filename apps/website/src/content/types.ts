@@ -1,6 +1,8 @@
 import type { DisplayLocale, Language, ThreadMessage } from "@heydovo/ui";
 import type { ReactNode } from "react";
 
+import type { ChannelId } from "../config/channels";
+
 /** Everything the landing page prints in one language. EN and FR are written separately (§5.5). */
 export interface LandingCopy {
   lang: Language;
@@ -20,7 +22,6 @@ export interface LandingCopy {
     nav: { how: string; ask: string; vendors: string; questions: string };
   };
   hero: {
-    eyebrow: string;
     lead: string;
     echo: string;
     /** The support sentence, around Dovo's number (rendered from config, src/components/Placeholder.tsx). */
@@ -30,6 +31,17 @@ export interface LandingCopy {
     aiLine: string;
     /** The two annotations beside the thread on wide screens. */
     notes: readonly [string, string];
+    /**
+     * The channel row under the actions (docs/design/website/channels-v1.md §1, D-071): the list's
+     * name, each channel's visible word (the brand names exactly as written by their owners), and
+     * the links' accessible names, each containing its visible word (WCAG 2.5.3); the call's is
+     * followed by Dovo's number. Muse is not a link yet.
+     */
+    channels: {
+      listLabel: string;
+      labels: Readonly<Record<ChannelId, string>>;
+      names: { text: string; whatsapp: string; call: string };
+    };
   };
   thread: {
     name: string;

@@ -102,10 +102,22 @@ export function createNonce(): string {
 export const STAGING_ORIGIN = "https://www-staging.heydovo.com";
 
 /**
+ * Muse's official mark (docs/design/website/brand/README.md), served unaltered: an SVG image with
+ * no script, whose gradient stops carry their colours in `style` attributes as well as in
+ * presentation attributes. This one file's CSP allows those inline styles and nothing else; every
+ * other static file keeps NON_HTML_CSP.
+ */
+export const MUSE_MARK_PATH = "/images/muse-mark.svg";
+export const MUSE_MARK_CSP =
+  "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'";
+
+/**
  * The `public/_headers` file Cloudflare applies to static assets (which never reach the Worker):
- * the static headers, and NON_HTML_CSP since no static file is a page; and on the staging
- * hostname `X-Robots-Tag: noindex, nofollow` (absolute-URL rules are matched on the request's
- * host). A unit test keeps the committed file equal to this.
+ * the static headers, and NON_HTML_CSP since no static file is a page; for Muse's mark alone,
+ * MUSE_MARK_CSP (rules apply in file order: its rule comes after `/*` and detaches that CSP first,
+ * or the two would be joined and both enforced); and on the staging hostname
+ * `X-Robots-Tag: noindex, nofollow` (absolute-URL rules are matched on the request's host). A unit
+ * test keeps the committed file equal to this.
  */
 export function staticAssetHeadersFile(): string {
   const headers = { ...STATIC_SECURITY_HEADERS, "Content-Security-Policy": NON_HTML_CSP };
@@ -114,6 +126,10 @@ export function staticAssetHeadersFile(): string {
     "# Generated from src/lib/security-headers.ts (staticAssetHeadersFile); test/security-headers.test.ts checks it.",
     "/*",
     ...lines,
+    "",
+    MUSE_MARK_PATH,
+    "  ! Content-Security-Policy",
+    `  Content-Security-Policy: ${MUSE_MARK_CSP}`,
     "",
     `${STAGING_ORIGIN}/*`,
     "  X-Robots-Tag: noindex, nofollow",

@@ -155,7 +155,9 @@ for (const target of PAGES) {
             ? "photo"
             : img.classList.contains("drawing")
               ? "drawing"
-              : "other",
+              : img.classList.contains("channels__icon")
+                ? "icon"
+                : "other",
           alt: img.getAttribute("alt"),
           hidden: img.getAttribute("aria-hidden"),
           width: img.getAttribute("width"),
@@ -166,12 +168,16 @@ for (const target of PAGES) {
       );
       expect(images.filter((img) => img.kind === "photo")).toHaveLength(6);
       expect(images.filter((img) => img.kind === "drawing")).toHaveLength(7);
+      // The hero's channel row (D-071): four outside production, the ready ones in it.
+      const icons = images.filter((img) => img.kind === "icon").length;
+      if (process.env["ENVIRONMENT"] === "production") expect(icons).toBeLessThanOrEqual(4);
+      else expect(icons).toBe(4);
       expect(images.filter((img) => img.kind === "other")).toEqual([]);
       for (const img of images) {
         if (img.kind === "photo") {
           expect(img.alt?.trim().length ?? 0, img.src).toBeGreaterThan(10);
         } else {
-          // Line drawings are decorative (research.md §8.6).
+          // Line drawings and channel icons are decorative (research.md §8.6).
           expect(img.alt, img.src).toBe("");
           expect(img.hidden, img.src).toBe("true");
         }

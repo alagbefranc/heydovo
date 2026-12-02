@@ -1,0 +1,29 @@
+[
+  {
+    "name": "icon-text",
+    "kind": "icon",
+    "size": "1024x1024",
+    "quality": "high",
+    "background": "transparent",
+    "purpose": "Channel row and /start: 'Text' (SMS and RCS, one icon). Display 36 to 72 px.",
+    "prompt": "A small spot drawing made by hand with a 1.2 mm black felt-tip pen on paper, then scanned, on a fully transparent background. Loose and confident, 6 to 9 strokes; lines wobble slightly, overshoot at corners and leave small gaps where they should meet; nothing is perfectly straight, symmetric or closed. The subject fills about 70% of the square frame, centred. Subject: one speech bubble with a small tail at the lower left and three short wavy scribbles inside standing in for a message. Colour: behind the ink, one loose swipe of apricot marker (#FFC7A6), flat and slightly streaky, about a third of the drawing's area, shifted down and right so it misses the outline like an off-register risograph print. The only other colour: one small blue (#0C76FE) dot outside the bubble, on the bare background, clear of the wash. Avoid: no logos, no brand marks, no letters, no numbers, no readable text; no green; no second wash colour, gradients, shading, hatching, grey tones or shadow; no circle, badge or frame around the subject; no clip-art or icon-set look; no uniform vector strokes; no hands or faces; no sparkles."
+  },
+  {
+    "name": "icon-call",
+    "kind": "icon",
+    "size": "1024x1024",
+    "quality": "high",
+    "background": "transparent",
+    "purpose": "Channel row and /start: 'Call'. Display 36 to 72 px. Must not resemble any messaging app's phone-in-a-bubble mark.",
+    "prompt": "A small spot drawing made by hand with a 1.2 mm black felt-tip pen on paper, then scanned, on a fully transparent background. Loose and confident, 6 to 9 strokes; lines wobble slightly, overshoot at corners and leave small gaps where they should meet; nothing is perfectly straight, symmetric or closed. The subject fills about 70% of the square frame, centred. Subject: an old-style telephone handset on its own, tilted about 30 degrees, a short curly cord trailing from one end, two short curved sound lines beside the earpiece. It is not inside a speech bubble or circle. Colour: behind the ink, one loose swipe of apricot marker (#FFC7A6), flat and slightly streaky, about a third of the drawing's area, shifted down and right so it misses the outline like an off-register risograph print. The only other colour: the outer sound line is blue (#0C76FE), on the bare background, clear of the wash. Avoid: no logos, no brand marks, no letters, no numbers, no readable text; no green; no second wash colour, gradients, shading, hatching, grey tones or shadow; no circle, badge or frame around the subject; no clip-art or icon-set look; no uniform vector strokes; no hands or faces; no sparkles."
+  },
+  {
+    "name": "icon-assistant",
+    "kind": "icon",
+    "size": "1024x1024",
+    "quality": "high",
+    "background": "transparent",
+    "purpose": "Meta AI (Muse) channel: Dovo inside another assistant. Must not resemble Meta's ring logo.",
+    "prompt": "A small spot drawing made by hand with a 1.2 mm black felt-tip pen on paper, then scanned, on a fully transparent background. Loose and confident, 6 to 9 strokes; lines wobble slightly, overshoot at corners and leave small gaps where they should meet; nothing is perfectly straight, symmetric or closed. The subject fills about 70% of the square frame, centred. Subject: a small open laptop seen at a slight angle, its screen showing two tiny speech bubbles, one larger and one smaller, as if a chat assistant is answering inside another app. Colour: behind the ink, one loose swipe of apricot marker (#FFC7A6), flat and slightly streaky, about a third of the drawing's area, shifted down and right so it misses the outline like an off-register risograph print. The only other colour: one small blue (#0C76FE) dot beside the laptop, on the bare background, clear of the wash. Avoid: no logos, no brand marks, no letters, no numbers, no readable text; no green; no second wash colour, gradients, shading, hatching, grey tones or shadow; no circle, badge or frame around the subject; no clip-art or icon-set look; no uniform vector strokes; no hands or faces; no sparkles. No ring, circle or gradient emblem; nothing that resembles the Meta AI or Meta logo."
+  }
+]

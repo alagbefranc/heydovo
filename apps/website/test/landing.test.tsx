@@ -68,9 +68,12 @@ describe.each(pages)("landing page (%s)", (_lang, copy) => {
   const imgs = html.match(/<img [^>]*>/g) ?? [];
   const photos = imgs.filter((img) => /class="hd-photo[ "]/.test(img));
   const drawings = imgs.filter((img) => img.includes(`class="drawing `));
+  // The channel row's icons (D-071; test/channels.test.tsx checks them).
+  const channelIcons = imgs.filter((img) => img.includes(`class="channels__icon `));
 
   it("gives every photograph alt text and its intrinsic size", () => {
-    expect(imgs).toHaveLength(photos.length + drawings.length);
+    expect(channelIcons).toHaveLength(4);
+    expect(imgs).toHaveLength(photos.length + drawings.length + channelIcons.length);
     expect(photos.map((img) => /\/images\/([a-z-]+)-\d+\.webp/.exec(img)?.[1])).toEqual([
       "saturday-kitchen",
       "market-morning",
@@ -123,7 +126,12 @@ describe.each(pages)("landing page (%s)", (_lang, copy) => {
     expect(eager).toContain("saturday-kitchen");
     expect(eager).toContain("under-the-sink");
     expect(html.match(/loading="eager"/g)).toHaveLength(2);
-    expect(html.match(/loading="lazy"/g)).toHaveLength(imgs.length - 2);
+    // The channel row's icons are in the first screen too: not lazy, but low priority.
+    expect(html.match(/loading="lazy"/g)).toHaveLength(imgs.length - 2 - channelIcons.length);
+    for (const icon of channelIcons) {
+      expect(icon).not.toContain("loading=");
+      expect(icon).toContain('fetchPriority="low"');
+    }
   });
 
   it("says Dovo is an AI assistant", () => {
@@ -208,12 +216,13 @@ describe.each(pages)("landing page (%s)", (_lang, copy) => {
     expect(html).not.toContain("<form");
   });
 
-  it("sends every Text Dovo action to /start with a placement tag", () => {
-    const starts = html.match(/href="\/start\?src=[a-z]+"/g) ?? [];
+  it("sends every Text Dovo action to /start in the page's language with a placement tag", () => {
+    const start = copy.lang === "fr" ? "/fr/start" : "/start";
+    const starts = html.match(/href="(?:\/fr)?\/start\?src=[a-z]+"/g) ?? [];
     expect(starts).toEqual([
-      'href="/start?src=nav"',
-      'href="/start?src=hero"',
-      'href="/start?src=close"',
+      `href="${start}?src=nav"`,
+      `href="${start}?src=hero"`,
+      `href="${start}?src=close"`,
     ]);
   });
 

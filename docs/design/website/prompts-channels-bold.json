@@ -1,0 +1,20 @@
+[
+  {
+    "name": "icon-text-bold",
+    "kind": "icon",
+    "size": "1024x1024",
+    "quality": "high",
+    "background": "transparent",
+    "purpose": "bolder small-size channel icon after design review",
+    "prompt": "A small bold icon drawn by hand with a thick 3 mm black marker on paper, then scanned, on a fully transparent background. Very simple: 3 to 5 confident strokes, slightly uneven, a little wobble, one overshoot at a corner; reads clearly at 32 pixels. The subject fills about 75% of the square frame, centred. Subject: one rounded speech bubble with a short tail at the lower left, empty inside. Colour: behind the ink, one small solid patch of apricot marker (#FFC7A6), about a quarter of the drawing's area, tucked inside the shape and offset slightly down and right, like a quick fill that misses the line a little. Avoid: no logos, brand marks, letters, numbers or text; no fine detail, no scribbles inside shapes, no cords, no dots, no blue, no green, no second colour, gradients, shading, hatching or grey; no frame, circle or badge; no clip-art or icon-set look; no uniform vector strokes; no hands or faces; no sparkles."
+  },
+  {
+    "name": "icon-call-bold",
+    "kind": "icon",
+    "size": "1024x1024",
+    "quality": "high",
+    "background": "transparent",
+    "purpose": "bolder small-size channel icon after design review",
+    "prompt": "A small bold icon drawn by hand with a thick 3 mm black marker on paper, then scanned, on a fully transparent background. Very simple: 3 to 5 confident strokes, slightly uneven, a little wobble, one overshoot at a corner; reads clearly at 32 pixels. The subject fills about 75% of the square frame, centred. Subject: one classic telephone handset, tilted, drawn as a single bold curved shape, no cord, no sound waves. Colour: behind the ink, one small solid patch of apricot marker (#FFC7A6), about a quarter of the drawing's area, tucked inside the shape and offset slightly down and right, like a quick fill that misses the line a little. Avoid: no logos, brand marks, letters, numbers or text; no fine detail, no scribbles inside shapes, no cords, no dots, no blue, no green, no second colour, gradients, shading, hatching or grey; no frame, circle or badge; no clip-art or icon-set look; no uniform vector strokes; no hands or faces; no sparkles."
+  }
+]

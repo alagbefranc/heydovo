@@ -2,15 +2,20 @@ import { Button } from "@astryxdesign/core/Button";
 import { BrandHeader, Eyebrow, type Language, TwoToneHeading } from "@heydovo/ui";
 import type { ReactNode } from "react";
 
+import type { ChannelDefinition, ChannelId } from "../../config/channels";
+import { buildEnvironment } from "../../config/environment";
+import { channelsFor } from "../../config/launch";
 import { DOVO_PHONE } from "../../config/site";
 import { en } from "../../content/en";
 import { fr } from "../../content/fr";
 import { START } from "../../content/pages";
 import { PATHS } from "../../lib/paths";
+import { ICONS } from "../../lib/photos";
 import type { StartLinks } from "../../lib/start-links";
+import { ChannelIcon } from "../ChannelIcon";
 import { PhoneNumber } from "../Placeholder";
 import { CopyNumber } from "./CopyNumber";
-import { PhoneIcon } from "./icons";
+import { IconLabel } from "./IconLabel";
 import { QrCode } from "./QrCode";
 import { type StartButton, StartButtons } from "./StartButtons";
 
@@ -33,16 +38,24 @@ function Divider({ label }: { label: string }): ReactNode {
  * (RCS or `sms:`) and the outline "Open WhatsApp", in the order `ch` asks for; on a computer, a QR
  * code to this page for the phone's camera and WhatsApp on the computer. Both show Dovo's number to
  * copy or call. No lime pill in the top bar: the page's own main button is the screen's one.
+ *
+ * Each way in leads with the same icon as the hero's channel row (D-071): Open Messages with the
+ * Text icon in its ink-only cut (nothing coloured on lime), Open WhatsApp with WhatsApp's official
+ * glyph, Call with the call icon. Production shows only the channels that work (`channels`,
+ * src/config/launch.ts `channelsFor`).
  */
 export function StartPage({
   lang,
   links,
   qrUrl,
+  channels = channelsFor(buildEnvironment()),
 }: {
   lang: Language;
   links: StartLinks;
   /** The absolute address the desktop QR code opens (this page with the validated tags). */
   qrUrl: string;
+  /** The channels this build shows; tests pass others. */
+  channels?: readonly ChannelDefinition[];
 }): ReactNode {
   const copy = START[lang];
   const landing = lang === "fr" ? fr : en;
@@ -50,11 +63,35 @@ export function StartPage({
   const isDesktop = links.device === "desktop";
   const heading = isDesktop ? copy.desktop : copy.phone;
 
-  const byId: Record<StartButton["id"], StartButton> = {
-    messages: { id: "messages", label: copy.openMessages, href: links.messages.href },
-    whatsapp: { id: "whatsapp", label: copy.openWhatsApp, href: links.whatsapp },
+  const shown = new Map<ChannelId, ChannelDefinition>(channels.map((c) => [c.id, c]));
+  const text = shown.get("text");
+  const whatsapp = shown.get("whatsapp");
+  const call = shown.get("call");
+  const byId: Record<StartButton["id"], StartButton | null> = {
+    messages:
+      text === undefined
+        ? null
+        : {
+            id: "messages",
+            label: copy.openMessages,
+            href: links.messages.href,
+            icon: (
+              <ChannelIcon icon={{ kind: "drawn", file: ICONS.textLine }} className="start-icon" />
+            ),
+          },
+    whatsapp:
+      whatsapp === undefined
+        ? null
+        : {
+            id: "whatsapp",
+            label: copy.openWhatsApp,
+            href: links.whatsapp,
+            icon: <ChannelIcon icon={whatsapp.icon} className="start-icon" />,
+          },
   };
-  const buttons: readonly [StartButton, StartButton] = [byId[links.order[0]], byId[links.order[1]]];
+  const buttons = links.order
+    .map((id) => byId[id])
+    .filter((button): button is StartButton => button !== null);
 
   return (
     <>
@@ -112,20 +149,28 @@ export function StartPage({
               copied={copy.copied}
               fallback={copy.copyFallback}
             />
-            {isDesktop ? null : (
+            {isDesktop || call === undefined ? null : (
               <Button
                 label={copy.call}
                 href={links.tel}
                 variant="ghost"
                 size="md"
-                className="pill-outline start__small-button"
-                icon={<PhoneIcon />}
-              />
+                className="pill-outline start__small-button start__call"
+              >
+                <IconLabel
+                  icon={<ChannelIcon icon={call.icon} className="start-icon" />}
+                  label={copy.call}
+                  small
+                />
+              </Button>
             )}
           </div>
-          {isDesktop ? (
+          {isDesktop && whatsapp !== undefined ? (
             <p className="start__desktop-whatsapp">
               <a href={links.whatsapp} data-start="whatsapp">
+                <span className="start-icon-box">
+                  <ChannelIcon icon={whatsapp.icon} className="start-icon" />
+                </span>
                 {copy.desktop.whatsapp}
               </a>
             </p>
