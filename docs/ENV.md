@@ -48,12 +48,12 @@ Kinds: **secret** (encrypted Worker secret / Secrets Store), **var** (plain Wran
 | | CONVERSATION | binding | Durable Object namespace |
 | | Bindings to user, auth, vendor, catalogue, order-booking, delivery, reviews, wallet `AgentReadApi` | binding | Never wallet money entrypoints |
 | user-service | MAPS_API_KEY | secret | Geocoding [CONFIRM provider] |
-| auth-security-service | PIN_PEPPER_V1 | secret | Secrets Store; versioned |
+| auth-security-service | PIN_PEPPER_V1 | secret | Secrets Store; versioned. Staging gets its own pepper, separate from production's (D-082 item 4); no PIN is hashed on staging until the owner gives the argon2id library its final OK (D-082 items 2 and 4) |
 | | OTP_PEPPER | secret | |
 | | TURNSTILE_SECRET_KEY | secret | |
 | | SECURE_LINK_BASE_URL | var | https://heydovo.com/l/ |
 | | SUPABASE_JWKS_URL | var | |
-| | Passkeys and the emailed reset code (D-076) | — | Added at step 6: auth-security keeps only each passkey's public key; the variables passkeys need come with the WebAuthn library (`@simplewebauthn/server` 14.1.0 proposed, waiting for the owner's final OK, D-081 B2): a relying-party id and the exact origin per environment, separate for staging and production since both are under heydovo.com (exact hosts, D-081 B2) [names set at step 6]. The emailed code's address hash uses a secret key (D-081 readings; which service holds it, and its name, set at step 6 [CONFIRM]). The code is emailed by notification-service, never through Telnyx |
+| | Passkeys and the emailed reset code (D-076) | — | Added at step 6: auth-security keeps only each passkey's public key; the variables passkeys need come with the WebAuthn library (`@simplewebauthn/server` 14.1.0, final OK once D-081 B2's checks are met, D-082 item 2): a relying-party id and the exact origin per environment, separate for staging and production since both are under heydovo.com (exact hosts, D-081 B2) [names set at step 6]. The emailed code's address hash uses a secret key (D-081 readings; which service holds it, and its name, set at step 6 [CONFIRM]). The code is emailed by notification-service, never through Telnyx. Texted one-time codes have no sender until messaging-gateway (step 8); no endpoint or log ever returns a code (D-082 item 4) |
 | vendor-service | SUPABASE_URL | var | |
 | | SUPABASE_SECRET_KEY | secret | Server-only: invite staff, write `app_metadata` |
 | | DOCS_BUCKET | binding | R2, private |
