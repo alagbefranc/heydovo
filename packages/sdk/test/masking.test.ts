@@ -280,10 +280,13 @@ describe("security review cases (2026-11-30)", () => {
 
   it("stays linear on very long inputs", async () => {
     const { check } = checker({});
-    const started = Date.now();
+    // This process's own CPU time, not the wall clock: CI runs every package's tests at once, and
+    // their load must not count against this guard (a quadratic pattern would still take minutes).
+    const started = process.cpuUsage();
     await maskSecrets(`pin ${"1 ".repeat(100_000)}`, plain, check);
     await maskSecrets("4111 ".repeat(50_000), plain, check);
-    expect(Date.now() - started).toBeLessThan(5_000);
+    const used = process.cpuUsage(started);
+    expect((used.user + used.system) / 1000).toBeLessThan(5_000);
   });
 
   it.each([
