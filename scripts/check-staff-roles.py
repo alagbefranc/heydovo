@@ -30,20 +30,29 @@ FAKE_IDS = ", ".join(f"'{i}'" for i, _ in PEOPLE.values())
 failed = 0
 
 
-def psql(sql):
+def psql(sql, user=None):
+    env = None
+    if user is not None:
+        env = dict(os.environ, PGUSER=user)
     done = subprocess.run(["psql", "-X", "-q", "-At", "-v", "ON_ERROR_STOP=1"],
-                          input=sql, text=True, capture_output=True)
+                          input=sql, text=True, capture_output=True, env=env)
     if done.returncode != 0:
         raise RuntimeError(done.stderr.strip())
     return done.stdout.strip()
 
 
 def as_auth_admin(sql):
-    """Changes auth.users as the login role, or the role that owns it, or the image's superuser."""
+    """Changes auth.users (fake sign-ins only) as the login role, or by switching to the role that
+    owns it, or, on Supabase's image, by signing in as the image's own admin user, whose password
+    the image sets from the same POSTGRES_PASSWORD (postgres can neither alter auth.users nor switch
+    into its owner there). Only on the throwaway database: db-test.sh runs this check there alone."""
     errors = []
-    for prefix in ("", "set local role supabase_auth_admin;", "set local role supabase_admin;"):
+    attempts = [(None, ""), (None, "set local role supabase_auth_admin;"),
+                (None, "set local role supabase_admin;"),
+                ("supabase_admin", ""), ("supabase_auth_admin", "")]
+    for user, prefix in attempts:
         try:
-            return psql(f"begin; {prefix}\n{sql}\ncommit;")
+            return psql(f"begin; {prefix}\n{sql}\ncommit;", user=user)
         except RuntimeError as error:
             errors.append(str(error).splitlines()[0] if str(error) else "error")
     raise RuntimeError("cannot change auth.users: " + " | ".join(errors))
