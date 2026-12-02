@@ -26,6 +26,7 @@ import {
   IsoUtc,
   LinkToken,
   Locale,
+  OrderRef,
   OtpCode,
   Pin,
   PositiveCents,
@@ -86,8 +87,9 @@ export const ReverifyReason = z
   .enum(["inactivity", "secret_exposed", "risk_signal", "staff_request"])
   .meta({ id: "ReverifyReason" });
 
+/** `accept` resets the run of declines: "three declines in a row" means none accepted between (D-090). */
 export const CommandSignalKind = z
-  .enum(["plain_decline", "unknown_ref"])
+  .enum(["plain_decline", "unknown_ref", "accept"])
   .meta({ id: "CommandSignalKind" });
 
 /** What a staff approval is bound to (§20). */
@@ -109,6 +111,48 @@ export const BlockSubject = z
   ])
   .meta({ id: "BlockSubject" });
 
+/** Letters (any script, with their accents), digits, spaces and common punctuation. */
+const STORE_NAME_CHARS = /^[\p{L}\p{M}\p{Nd} '’&.,()/#!+:-]+$/u;
+
+/**
+ * A store (location) name a vendor link page shows (D-090): display text from the link's creator,
+ * so it is held to what a store name looks like. Only letters, digits, spaces and common
+ * punctuation (no control, bidi or zero-width character, no emoji); not blank and no leading or
+ * trailing space; nothing that reads as a web address (`://`, `www.`, a dotted domain such as
+ * `x.evil.ca`) or a phone number (7 digits or more). Migration 0012's CHECK refuses the same
+ * hidden characters, padding, addresses and phone numbers.
+ */
+export const StoreName = z
+  .string()
+  .min(1)
+  .max(80)
+  .refine((v) => STORE_NAME_CHARS.test(v), "Letters, digits, spaces and common punctuation only")
+  .refine(
+    (v) => v === v.trim() && /[\p{L}\p{Nd}]/u.test(v),
+    "Not blank, and no leading or trailing space",
+  )
+  .refine(
+    (v) => !/:\/\/|www\./i.test(v) && !/[\p{L}\p{Nd}]\.\p{L}{2,}/u.test(v),
+    "Not a web address",
+  )
+  .refine((v) => (v.match(/\p{Nd}/gu) ?? []).length < 7, "Not a phone number")
+  .meta({ id: "StoreName" });
+
+/**
+ * What a vendor's one-tap link page names (D-090): the action, the order's short ref (ready only)
+ * and the store. Display text the caller of `createVendorActionLink` passed; never authority.
+ */
+const VendorActionView = z
+  .strictObject({
+    action: z.enum(["ready", "pause"]),
+    orderRef: OrderRef.optional(),
+    storeName: StoreName,
+  })
+  .refine((v) => (v.action === "ready") === (v.orderRef !== undefined), {
+    message: "A ready link names its order's ref; a pause link names none",
+    path: ["orderRef"],
+  });
+
 /** What a secure page is shown. No ids and nothing the page does not need (§8). */
 export const LinkView = z.object({
   purpose: LinkPurpose,
@@ -118,6 +162,8 @@ export const LinkView = z.object({
   expiresAt: IsoUtc,
   /** Lets the approve page show the reset path instead of the PIN pad. */
   pinState: z.enum(["ok", "locked", "reset_required", "not_set"]),
+  /** A `vendor_action` link only: "Mark order D4821 ready, Main St" or "Pause Main St" (D-090). */
+  vendorAction: VendorActionView.optional(),
 });
 
 const LinkCreated = z.object({ linkId: Uuid, url: HttpsUrl, expiresAt: IsoUtc });
@@ -209,11 +255,14 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
       userId: Uuid,
       refType: RefType.optional(),
       refId: Uuid.optional(),
+    }).refine((v) => (v.purpose === "vendor_action") === (v.vendorAction !== undefined), {
+      message: "A vendor_action link names its action and store; no other link does",
+      path: ["vendorAction"],
     }),
     errors: ["LINK_INVALID", "LINK_EXPIRED", "LINK_USED"],
     sensitive: ["token"],
     shape: "mixed",
-    note: "api-gateway keeps `userId`, `linkId`, the ref and the OTP fields for itself and gives the page only the `LinkView` fields. For a `vendor_action` link (D-081 A1) `userId` is the vendor staff member the link is bound to (the subject the gateway counts requests against), `pinState` is `not_set` (a vendor link takes no PIN) and the ref is the order of a ready link; nothing acts until the page's one POST, which api-gateway turns into `useVendorActionLink`.",
+    note: "api-gateway keeps `userId`, `linkId`, the ref and the OTP fields for itself and gives the page only the `LinkView` fields. For a `vendor_action` link (D-081 A1) `userId` is the vendor staff member the link is bound to (the subject the gateway counts requests against), `pinState` is `not_set` (a vendor link takes no PIN), the ref is the order of a ready link, `locale` is the one the link was created with and `vendorAction` names the action, the order's short ref and the store (display text from the creator, D-090); nothing acts until the page's one POST, which api-gateway turns into `useVendorActionLink`.",
   },
 
   createVendorActionLink: {
@@ -237,11 +286,23 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
         locationId: Uuid,
         phoneE164: E164,
         orderId: Uuid.optional(),
+        /**
+         * Display only, for the link page (D-090): the order's short ref (ready only), the store
+         * (location) name and the vendor's language, as the caller knows them. Never used for
+         * authority: the binding is the ids above.
+         */
+        orderRef: OrderRef.optional(),
+        storeName: StoreName,
+        locale: Locale,
         idempotencyKey: IdempotencyKey,
       })
       .refine((input) => (input.action === "ready") === (input.orderId !== undefined), {
         message: "A ready link names its order; a pause link names none",
         path: ["orderId"],
+      })
+      .refine((input) => (input.action === "ready") === (input.orderRef !== undefined), {
+        message: "A ready link names its order's ref; a pause link names none",
+        path: ["orderRef"],
       }),
     output: LinkCreated,
     errors: ["BLOCKED", "FORBIDDEN", "RATE_LIMITED", "IDEMPOTENCY_KEY_REUSED"],
@@ -598,6 +659,7 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
     output: Ack,
     errors: [],
     shape: "documented",
+    note: '`accept` is reported only for an accept that changed an order (a YES on an order that was pending), never for a YES on an unknown or settled ref; it ends a run of declines, so "three declines in a row" means none accepted between them (D-090). An accept never starts an hour, and a signal sent during an hour is not kept.',
   },
 
   approveStaffAction: {

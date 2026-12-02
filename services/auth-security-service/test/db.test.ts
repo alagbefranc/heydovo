@@ -91,6 +91,7 @@ import {
   STAFF_RECORDS_VOID_SQL,
   STEP_UP_INSERT_SQL,
   VENDOR_LINK_BY_KEY_SQL,
+  VENDOR_LINK_COLUMNS,
   VENDOR_LINK_FIND_SQL,
   VENDOR_LINK_FOR_UPDATE_SQL,
   VENDOR_LINK_INSERT_SQL,
@@ -102,6 +103,8 @@ import {
 } from "../src/db";
 import pgtap5 from "../../../infra/db/tests/11_authsec_vendor_actions.sql?raw";
 import migration5 from "../../../infra/db/migrations/0011_authsec_vendor_actions.sql?raw";
+import pgtap12 from "../../../infra/db/tests/12_authsec_vendor_display.sql?raw";
+import migration12 from "../../../infra/db/migrations/0012_authsec_vendor_display.sql?raw";
 import {
   ACTION_RECORD_HOURS,
   PAUSE_LINK_MINUTES,
@@ -110,6 +113,7 @@ import {
 } from "../src/vendor-actions";
 import {
   BlockKind,
+  CommandSignalKind,
   MAX_CENTS,
   OtpPurpose,
   VendorActionKind,
@@ -1110,6 +1114,9 @@ describe("slice 5's statements (vendor actions and the step-up hour)", () => {
       location_id: locationId,
       phone_e164: phone,
       order_id: orderId,
+      order_ref: "D4821",
+      store_name: "Main St",
+      locale: "fr",
       issued_by: "order-booking-service",
       created_at: at,
       expires_at: at,
@@ -1132,7 +1139,14 @@ describe("slice 5's statements (vendor actions and the step-up hour)", () => {
     const db = recorder({
       [VENDOR_LINK_FOR_UPDATE_SQL]: [link],
       [VENDOR_LINK_BY_KEY_SQL]: [
-        { ...link, action: "pause", order_id: null, issued_by: "vendor-service" },
+        {
+          ...link,
+          action: "pause",
+          order_id: null,
+          order_ref: null,
+          locale: "en",
+          issued_by: "vendor-service",
+        },
       ],
       [VENDOR_LINK_INSERT_SQL]: [{ expires_at: at }],
       [VENDOR_LINK_USE_SQL]: [{ id }],
@@ -1161,11 +1175,16 @@ describe("slice 5's statements (vendor actions and the step-up hour)", () => {
         id,
         action: "ready",
         orderId,
+        orderRef: "D4821",
+        storeName: "Main St",
+        locale: "fr",
         usedAt: undefined,
       });
       expect(await tx.vendorLinkByKey("vendor-service", "vendor:k-0001")).toMatchObject({
         action: "pause",
         orderId: undefined,
+        orderRef: undefined,
+        locale: "en",
       });
       expect(
         await tx.insertVendorLink({
@@ -1177,6 +1196,9 @@ describe("slice 5's statements (vendor actions and the step-up hour)", () => {
           locationId,
           phoneE164: phone,
           orderId: undefined,
+          orderRef: undefined,
+          storeName: "Main St",
+          locale: "en",
           issuedBy: "vendor-service",
           idempotencyKey: "vendor:k-0001",
           validMinutes: 10,
@@ -1209,6 +1231,9 @@ describe("slice 5's statements (vendor actions and the step-up hour)", () => {
       locationId,
       phone,
       null,
+      null,
+      "Main St",
+      "en",
       "vendor-service",
       "vendor:k-0001",
       10,
@@ -1271,6 +1296,69 @@ describe("slice 5's statements (vendor actions and the step-up hour)", () => {
         tx.actionRecordByKey("agent-orchestrator", "record:k-0001"),
       ),
     ).rejects.toThrow();
+  });
+});
+
+describe("D-090: the link page's display text and the accept signal (migration 0012)", () => {
+  it("a stored link whose store name breaks the contract is refused when read, never shown", async () => {
+    const row = {
+      id: uuidv7(),
+      action: "pause",
+      staff_id: uuidv7(),
+      vendor_id: uuidv7(),
+      location_id: uuidv7(),
+      phone_e164: "+14165550167",
+      order_id: null,
+      order_ref: null,
+      locale: "en",
+      issued_by: "vendor-service",
+      created_at: new Date(NOW),
+      expires_at: new Date(NOW),
+      used_at: null,
+      voided_at: null,
+    };
+    const good = recorder({ [VENDOR_LINK_FIND_SQL]: [{ ...row, store_name: "Main St" }] });
+    await expect(
+      postgresVendorStore(good.connect).findVendorLinkByHash("c".repeat(64)),
+    ).resolves.toMatchObject({ storeName: "Main St" });
+    for (const name of ["Main\nSt", "\u202eMain St", "x.evil.ca", "Call 416 555 0101"]) {
+      const bad = recorder({ [VENDOR_LINK_FIND_SQL]: [{ ...row, store_name: name }] });
+      await expect(
+        postgresVendorStore(bad.connect).findVendorLinkByHash("c".repeat(64)),
+        name,
+      ).rejects.toThrow();
+    }
+  });
+
+  it("pgTAP 12 runs the changed statements verbatim as svc_auth_app", () => {
+    for (const sql of [VENDOR_LINK_INSERT_SQL, VENDOR_LINK_FIND_SQL, SIGNAL_COUNT_SQL]) {
+      expect(pgtap12).toContain(`$sql$${sql}$sql$`);
+    }
+  });
+
+  it("0012 adds the display columns and the contract's signal kinds, accept included", () => {
+    expect(VENDOR_LINK_COLUMNS).toMatch(/order_ref, store_name, locale/);
+    expect(migration12).toContain("add column store_name text not null");
+    // The store name's CHECK refuses what StoreName refuses that a database can say without
+    // depending on its locale: control, zero-width and bidi characters, padding, web addresses
+    // and phone numbers (the positive letters rule is the contract's).
+    for (const part of [
+      String.raw`[\x01-\x1f\x7f-\x9f\u200b-\u200d\u2060\ufeff\u202a-\u202e\u2066-\u2069]`,
+      "store_name = btrim(store_name)",
+      String.raw`store_name !~* '://|www\.'`,
+      String.raw`store_name !~ '[A-Za-z0-9]\.[A-Za-z]{2,}'`,
+      "char_length(regexp_replace(store_name, '[^0-9]', '', 'g')) < 7",
+    ]) {
+      expect(migration12).toContain(part);
+    }
+    expect(migration12).toContain("add column locale text not null check (locale in ('en', 'fr'))");
+    const kinds = /add constraint command_signals_kind_check check \(kind in \(([^)]*)\)\)/.exec(
+      migration12,
+    )?.[1];
+    const listed = (kinds ?? "").match(/'[a-z_]+'/g)?.map((k) => k.slice(1, -1));
+    expect(listed?.sort()).toEqual([...CommandSignalKind.options].sort());
+    // Declines count only after the latest accept (D-090: "in a row").
+    expect(SIGNAL_COUNT_SQL).toContain("a.kind = 'accept'");
   });
 });
 

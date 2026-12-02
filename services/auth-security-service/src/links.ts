@@ -175,7 +175,13 @@ function vendorLinkView(deps: LinkDeps, link: VendorLinkRow): ResolveLinkOutput 
   if (link.expiresAt.getTime() <= deps.now()) throw refuse("LINK_EXPIRED");
   const output = resolveLinkDef.output.safeParse({
     purpose: "vendor_action",
-    locale: "en",
+    // The page's words (D-090): display text the link's creator passed, never authority.
+    locale: link.locale,
+    vendorAction: {
+      action: link.action,
+      ...(link.orderRef === undefined ? {} : { orderRef: link.orderRef }),
+      storeName: link.storeName,
+    },
     expiresAt: link.expiresAt.toISOString(),
     pinState: "not_set",
     linkId: link.id,

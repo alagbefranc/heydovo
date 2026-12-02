@@ -194,7 +194,14 @@ export function memoryVendorStore(store: MemoryStore, now: () => number): Memory
           (b) => b.subjectType === "staff_phone" && b.subjectId === phone && b.kind === "step_up",
         )
         .map((b) => (b.liftedAt ?? b.until ?? b.setAt).getTime());
-      const since = Math.max(now() - windowMinutes * 60_000, ...ends);
+      // Declines count only after the latest accept (D-090: "in a row").
+      const accepts =
+        kind === "plain_decline"
+          ? mem.signals
+              .filter((s) => s.phoneE164 === phone && s.kind === "accept")
+              .map((s) => s.at.getTime())
+          : [];
+      const since = Math.max(now() - windowMinutes * 60_000, ...ends, ...accepts);
       return Promise.resolve(
         mem.signals.filter(
           (s) => s.phoneE164 === phone && s.kind === kind && s.at.getTime() > since,

@@ -437,13 +437,19 @@ export async function makeWorld(options: WorldOptions = {}): Promise<World> {
     link(linkOptions = {}) {
       serial += 1;
       const token = `lnk${String(serial).padStart(5, "0")}`.padEnd(43, "x");
+      const purpose = linkOptions.purpose ?? "pin_approve";
       links.set(token, {
-        purpose: linkOptions.purpose ?? "pin_approve",
+        purpose,
         locale: "en",
-        firstName: "Francis",
-        amountCents: 3564,
+        // A vendor link names its action and store and takes no PIN (the contract's resolveLink
+        // refine, D-090); every other purpose carries a customer's view.
+        ...(purpose === "vendor_action"
+          ? {
+              pinState: "not_set" as const,
+              vendorAction: { action: "pause" as const, storeName: "Main St" },
+            }
+          : { firstName: "Francis", amountCents: 3564, pinState: "ok" as const }),
         expiresAt: linkOptions.expiresAt ?? iso(now() + 30 * MINUTE),
-        pinState: "ok",
         linkId: uid(0x7000 + serial),
         otpRequired: linkOptions.otpRequired ?? linkOptions.otpVerified === true,
         ...(linkOptions.otpVerified === true ? { otpVerifiedAt: iso(now() - MINUTE) } : {}),

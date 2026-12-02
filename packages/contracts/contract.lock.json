@@ -385,7 +385,7 @@
   },
   "rpc:auth-security-service.createVendorActionLink@1": {
     "status": "draft",
-    "fingerprint": "60b54d30112bd149"
+    "fingerprint": "efa29a75a1a19252"
   },
   "rpc:auth-security-service.freeze@1": {
     "status": "draft",
@@ -417,7 +417,7 @@
   },
   "rpc:auth-security-service.recordCommandSignal@1": {
     "status": "draft",
-    "fingerprint": "f6755629118659fc"
+    "fingerprint": "a381533f09813327"
   },
   "rpc:auth-security-service.redeemApproval@1": {
     "status": "draft",
@@ -433,7 +433,7 @@
   },
   "rpc:auth-security-service.resolveLink@1": {
     "status": "draft",
-    "fingerprint": "8bded9560bbd952c"
+    "fingerprint": "0a77f2ce3cd57839"
   },
   "rpc:auth-security-service.setPin@1": {
     "status": "draft",

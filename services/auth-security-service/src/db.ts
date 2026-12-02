@@ -1,9 +1,12 @@
 import {
   BlockKind,
   E164,
+  Locale,
+  OrderRef,
   OtpPurpose,
   StaffApprovalAction,
   StaffRole,
+  StoreName,
   VendorActionKind,
   VendorStaffRole,
   VendorStatus,
@@ -954,7 +957,7 @@ export const PHONE_BLOCKS_SQL = `select id, subject_type, subject_id, kind, set_
 export const VENDOR_STAFF_ONE_SQL = `select auth_user_id, vendor_id, staff_id, role, location_ids
   from authsec.vendor_staff_index where vendor_id = $1::uuid and staff_id = $2::uuid`;
 export const VENDOR_LINK_COLUMNS = `id, action, staff_id, vendor_id, location_id, phone_e164, order_id,
-  issued_by, created_at, expires_at, used_at, voided_at`;
+  order_ref, store_name, locale, issued_by, created_at, expires_at, used_at, voided_at`;
 export const VENDOR_LINK_BY_KEY_SQL = `select ${VENDOR_LINK_COLUMNS} from authsec.vendor_action_links
   where issued_by = $1::text and idempotency_key = $2::text`;
 /** A retried create gets a new token for the same link, only while it is open. */
@@ -973,9 +976,10 @@ export const VENDOR_LINKS_RECENT_SQL = `select count(*)::int as n from authsec.v
     and ((action = 'ready' and order_id = $3::uuid) or (action = 'pause' and location_id = $4::uuid))
     and created_at > now() - make_interval(mins => $5::int)`;
 export const VENDOR_LINK_INSERT_SQL = `insert into authsec.vendor_action_links (id, token_hash, action,
-  staff_id, vendor_id, location_id, phone_e164, order_id, issued_by, idempotency_key, expires_at)
+  staff_id, vendor_id, location_id, phone_e164, order_id, order_ref, store_name, locale, issued_by,
+  idempotency_key, expires_at)
   values ($1::uuid, $2::text, $3::text, $4::uuid, $5::uuid, $6::uuid, $7::text, $8::uuid, $9::text,
-    $10::text, now() + make_interval(mins => $11::int))
+    $10::text, $11::text, $12::text, $13::text, now() + make_interval(mins => $14::int))
   on conflict (issued_by, idempotency_key) do nothing
   returning expires_at`;
 export const VENDOR_LINK_FIND_SQL = `select ${VENDOR_LINK_COLUMNS} from authsec.vendor_action_links
@@ -1010,14 +1014,17 @@ export const SIGNAL_INSERT_SQL = `insert into authsec.command_signals (id, phone
   returning id`;
 /**
  * Signals within the window, and only after the end of the phone's latest step-up hour (lifted
- * early, or run out): nothing from before or during an hour starts the next one.
+ * early, or run out): nothing from before or during an hour starts the next one. Declines count
+ * only after the phone's latest accept (D-090: "three declines in a row").
  */
 export const SIGNAL_COUNT_SQL = `select count(*)::int as n from authsec.command_signals s
   where s.phone_e164 = $1::text and s.kind = $2::text
     and s.at > now() - make_interval(mins => $3::int)
     and s.at > coalesce((select max(coalesce(b.lifted_at, b.until, b.set_at)) from authsec.blocks b
       where b.subject_type = 'staff_phone' and b.subject_id = $1::text and b.kind = 'step_up'),
-      '-infinity'::timestamptz)`;
+      '-infinity'::timestamptz)
+    and ($2::text <> 'plain_decline' or s.at > coalesce((select max(a.at) from authsec.command_signals a
+      where a.phone_e164 = $1::text and a.kind = 'accept'), '-infinity'::timestamptz))`;
 /** Retention: signals older than the longest window, oldest first, in batches (0011's policy). */
 export const SIGNAL_RETENTION_SQL = `delete from authsec.command_signals
   where id in (select id from authsec.command_signals
@@ -1059,6 +1066,9 @@ const VendorLinkRecord = z.object({
   location_id: Id,
   phone_e164: E164,
   order_id: Id.nullable().transform((value) => value ?? undefined),
+  order_ref: OrderRef.nullable().transform((value) => value ?? undefined),
+  store_name: StoreName,
+  locale: Locale,
   issued_by: z.enum(["order-booking-service", "vendor-service"]),
   created_at: Time,
   expires_at: Time,
@@ -1093,6 +1103,9 @@ function vendorLinkOf(raw: unknown): VendorLinkRow {
     locationId: row.location_id,
     phoneE164: row.phone_e164,
     orderId: row.order_id,
+    orderRef: row.order_ref,
+    storeName: row.store_name,
+    locale: row.locale,
     issuedBy: row.issued_by,
     createdAt: row.created_at,
     expiresAt: row.expires_at,
@@ -1174,6 +1187,9 @@ function vendorTx(db: Queryable): VendorTx {
         link.locationId,
         link.phoneE164,
         link.orderId ?? null,
+        link.orderRef ?? null,
+        link.storeName,
+        link.locale,
         link.issuedBy,
         link.idempotencyKey,
         link.validMinutes,

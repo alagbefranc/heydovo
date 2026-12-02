@@ -16,7 +16,8 @@ export type VendorLinkAction = "ready" | "pause";
 export type VendorLinkIssuer = "order-booking-service" | "vendor-service";
 export type ActionRecordIssuer = "agent-orchestrator" | "notification-service";
 export type ActionRefType = "order" | "booking" | "location";
-export type CommandSignal = "plain_decline" | "unknown_ref";
+/** `accept` only resets the run of declines (D-090); it never starts an hour. */
+export type CommandSignal = "plain_decline" | "unknown_ref" | "accept";
 
 /** `vendor_action_links`: one one-tap link, bound to one staff member and phone, one action. */
 export interface VendorLinkRow {
@@ -28,6 +29,10 @@ export interface VendorLinkRow {
   phoneE164: string;
   /** The order of a ready link; none for a pause. */
   orderId: string | undefined;
+  /** Display only, for the page (D-090): the order's short ref (ready), the store, the language. */
+  orderRef: string | undefined;
+  storeName: string;
+  locale: "en" | "fr";
   issuedBy: VendorLinkIssuer;
   createdAt: Date;
   expiresAt: Date;
@@ -44,6 +49,9 @@ export interface NewVendorLink {
   locationId: string;
   phoneE164: string;
   orderId: string | undefined;
+  orderRef: string | undefined;
+  storeName: string;
+  locale: "en" | "fr";
   issuedBy: VendorLinkIssuer;
   idempotencyKey: string;
   validMinutes: number;
@@ -128,7 +136,8 @@ export interface VendorTx {
   /**
    * The phone's signals of this kind within the last `windowMinutes`, counting only those after the
    * end of its latest step-up hour (lifted early, or run out): nothing from before or during an
-   * hour starts the next one.
+   * hour starts the next one. Declines count only after the phone's latest accept (D-090: "in a
+   * row").
    */
   countSignals(phoneE164: string, kind: CommandSignal, windowMinutes: number): Promise<number>;
   insertStepUp(phoneE164: string, minutes: number): Promise<{ id: string; until: Date }>;

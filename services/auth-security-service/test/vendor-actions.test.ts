@@ -59,11 +59,14 @@ const ready = (overrides: Record<string, unknown> = {}) => ({
   locationId: LOCATION,
   phoneE164: PHONE,
   orderId: ORDER,
+  orderRef: "D4821",
+  storeName: "Main St",
+  locale: "fr",
   idempotencyKey: nextKey(),
   ...overrides,
 });
 const pause = (overrides: Record<string, unknown> = {}) => {
-  const { orderId: _drop, ...rest } = ready({ action: "pause", ...overrides });
+  const { orderId: _drop, orderRef: _ref, ...rest } = ready({ action: "pause", ...overrides });
   return rest;
 };
 
@@ -116,7 +119,7 @@ function tap(d: TestDeps, buttonToken: string, action = "accept", phoneE164 = PH
 }
 function signal(
   d: TestDeps,
-  kind: "plain_decline" | "unknown_ref",
+  kind: "plain_decline" | "unknown_ref" | "accept",
   key = nextKey(),
   phone = PHONE,
 ) {
@@ -161,6 +164,9 @@ describe("createVendorActionLink (D-081 A1, C10)", () => {
       orderId: ORDER,
       issuedBy: "order-booking-service",
       tokenHash: await sha256HexOf(token),
+      orderRef: "D4821",
+      storeName: "Main St",
+      locale: "fr",
     });
     expect(JSON.stringify(d.vendorActions.links)).not.toContain(token);
   });
@@ -235,6 +241,10 @@ describe("createVendorActionLink (D-081 A1, C10)", () => {
     await expect(create(d, { ...input, orderId: OTHER_ORDER })).rejects.toMatchObject({
       code: "IDEMPOTENCY_KEY_REUSED",
     });
+    // The display text is part of the request too (D-090).
+    await expect(create(d, { ...input, storeName: "Queen St" })).rejects.toMatchObject({
+      code: "IDEMPOTENCY_KEY_REUSED",
+    });
   });
 
   it("at most 3 links per phone, action and target an hour: the 4th is RATE_LIMITED and the live link stays", async () => {
@@ -298,6 +308,28 @@ describe("resolveLink on a vendor action link", () => {
       expiresAt: created.expiresAt,
     });
     expect(d.vendorActions.links[0]?.usedAt).toBeUndefined();
+  });
+
+  it("names the action, the order's short ref, the store and the vendor's language (D-090)", async () => {
+    const d = await vendorDeps("owner");
+    const readyLink = await create(d, ready());
+    await expect(
+      createHandlers(d).resolveLink({ token: tokenOf(readyLink) }, meta()),
+    ).resolves.toMatchObject({
+      locale: "fr",
+      vendorAction: { action: "ready", orderRef: "D4821", storeName: "Main St" },
+    });
+    const pauseLink = await create(
+      d,
+      pause({ locale: "en", storeName: "Queen St" }),
+      "vendor-service",
+    );
+    const view = (await createHandlers(d).resolveLink({ token: tokenOf(pauseLink) }, meta())) as {
+      locale: string;
+      vendorAction: Record<string, unknown>;
+    };
+    expect(view.locale).toBe("en");
+    expect(view.vendorAction).toEqual({ action: "pause", storeName: "Queen St" });
   });
 
   it("is LINK_USED once used or voided, and LINK_EXPIRED after its life", async () => {
@@ -638,6 +670,39 @@ describe("the step-up hour (§14, §17, §18; D-074 item 4, D-081 C11, D-082 3.9
     expect(e.store.blocks.filter((b) => b.kind === "step_up")).toHaveLength(1);
     await signal(e, "plain_decline");
     expect(e.store.blocks.filter((b) => b.kind === "step_up")).toHaveLength(2);
+  });
+
+  it("three declines in a row start it; an accept between them resets the run (D-090)", async () => {
+    const d = await vendorDeps();
+    await signal(d, "plain_decline");
+    d.clock.advance(1000);
+    await signal(d, "plain_decline");
+    d.clock.advance(1000);
+    await signal(d, "accept");
+    d.clock.advance(1000);
+    await signal(d, "plain_decline");
+    expect(await policy(d)).toEqual({ frozen: false });
+    d.clock.advance(1000);
+    await signal(d, "plain_decline");
+    expect(await policy(d)).toEqual({ frozen: false });
+    d.clock.advance(1000);
+    await signal(d, "plain_decline");
+    expect(await policy(d)).toMatchObject({ stepUpUntil: expect.any(String) as unknown });
+  });
+
+  it("accepts never start an hour, never reset the unknown-ref count, and are not stored during one", async () => {
+    const d = await vendorDeps();
+    for (let i = 0; i < 6; i++) await signal(d, "accept");
+    expect(await policy(d)).toEqual({ frozen: false });
+    for (let i = 0; i < UNKNOWN_REFS_TO_STEP_UP - 1; i++) await signal(d, "unknown_ref");
+    d.clock.advance(1000);
+    await signal(d, "accept");
+    d.clock.advance(1000);
+    await signal(d, "unknown_ref");
+    expect(d.store.blocks.filter((b) => b.kind === "step_up")).toHaveLength(1);
+    const stored = d.vendorActions.signals.length;
+    await signal(d, "accept");
+    expect(d.vendorActions.signals).toHaveLength(stored);
   });
 
   it("getCommandPolicy reports a frozen staff phone", async () => {

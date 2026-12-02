@@ -7,7 +7,9 @@
 -- added by this test (probe ids and probe phones below) and rolled back with it, and every
 -- assertion on rows is filtered to them, so it can run on a database in use (--existing). The
 -- whole file is one transaction, so now() is the same everywhere in it: older rows are written
--- with explicit times.
+-- with explicit times. Since 0012 (D-090) a link also carries its page's display text (the order's
+-- short ref, the store name, the language) and the statements here pass it; infra/db/tests/12
+-- asserts what 0012 adds.
 \ir helpers.psql
 select plan(54);
 
@@ -67,7 +69,7 @@ select plan(54);
 \set r5 'c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5'
 
 -- Runs `p_sql` as svc_auth_app with actor kind `p_kind` (as withSystemActor does) and returns its
--- rows as a JSON array, or the SQLSTATE as a JSON string (10's helper, with room for 11 values).
+-- rows as a JSON array, or the SQLSTATE as a JSON string (10's helper, with room for 14 values).
 create function pg_temp.rows5(p_sql text, p_kind text, p text[]) returns jsonb
 language plpgsql as $$
 declare
@@ -77,7 +79,7 @@ begin
     execute 'set local role svc_auth_app';
     perform set_config('app.actor_kind', coalesce(p_kind, ''), true);
     execute format('with q as (%s) select coalesce(jsonb_agg(to_jsonb(q)), ''[]''::jsonb) from q', p_sql)
-      into out using p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8], p[9], p[10], p[11];
+      into out using p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8], p[9], p[10], p[11], p[12], p[13], p[14];
   exception when others then
     out := to_jsonb(sqlstate);
   end;
@@ -107,8 +109,9 @@ select results_eq(
             ('idempotency_key', 'text', true), ('created_at', 'timestamp with time zone', true),
             ('expires_at', 'timestamp with time zone', true),
             ('used_at', 'timestamp with time zone', false),
-            ('voided_at', 'timestamp with time zone', false) $$,
-  'vendor_action_links: the token''s hash (never the token), the staff member, phone, vendor, location, order and action, the issuer and key, life, use and voiding');
+            ('voided_at', 'timestamp with time zone', false), ('order_ref', 'text', false),
+            ('store_name', 'text', true), ('locale', 'text', true) $$,
+  'vendor_action_links: the token''s hash (never the token), the staff member, phone, vendor, location, order and action, the issuer and key, life, use and voiding, and the page''s display text (0012, D-090)');
 
 select results_eq(
   $$ select attname::text collate "default", format_type(atttypid, atttypmod) collate "default",
@@ -286,19 +289,21 @@ select is(
 select is(
   array[
     pg_temp.rows5($sql$insert into authsec.vendor_action_links (id, token_hash, action,
-  staff_id, vendor_id, location_id, phone_e164, order_id, issued_by, idempotency_key, expires_at)
+  staff_id, vendor_id, location_id, phone_e164, order_id, order_ref, store_name, locale, issued_by,
+  idempotency_key, expires_at)
   values ($1::uuid, $2::text, $3::text, $4::uuid, $5::uuid, $6::uuid, $7::text, $8::uuid, $9::text,
-    $10::text, now() + make_interval(mins => $11::int))
+    $10::text, $11::text, $12::text, $13::text, now() + make_interval(mins => $14::int))
   on conflict (issued_by, idempotency_key) do nothing
   returning expires_at$sql$, 'system', array[:'vl1', :'h1', 'ready', :'v_staff', :'v_vendor',
-      :'v_location', :'p1', :'v_order', 'order-booking-service', 'vendor:key-0001', '720']),
+      :'v_location', :'p1', :'v_order', 'D4821', 'Main St', 'en', 'order-booking-service', 'vendor:key-0001', '720']),
     pg_temp.rows5($sql$insert into authsec.vendor_action_links (id, token_hash, action,
-  staff_id, vendor_id, location_id, phone_e164, order_id, issued_by, idempotency_key, expires_at)
+  staff_id, vendor_id, location_id, phone_e164, order_id, order_ref, store_name, locale, issued_by,
+  idempotency_key, expires_at)
   values ($1::uuid, $2::text, $3::text, $4::uuid, $5::uuid, $6::uuid, $7::text, $8::uuid, $9::text,
-    $10::text, now() + make_interval(mins => $11::int))
+    $10::text, $11::text, $12::text, $13::text, now() + make_interval(mins => $14::int))
   on conflict (issued_by, idempotency_key) do nothing
   returning expires_at$sql$, 'system', array[:'vl2', :'h2', 'pause', :'v_staff', :'v_vendor',
-      :'v_location', :'p1', null, 'vendor-service', 'vendor:key-0002', '10'])],
+      :'v_location', :'p1', null, null, 'Main St', 'en', 'vendor-service', 'vendor:key-0002', '10'])],
   array[jsonb_build_array(jsonb_build_object('expires_at', now() + interval '12 hours')),
         jsonb_build_array(jsonb_build_object('expires_at', now() + interval '10 minutes'))],
   'VENDOR_LINK_INSERT_SQL adds a ready link (12 hours at most) and a pause link (10 minutes)');
@@ -306,54 +311,61 @@ select is(
 select is(
   array[
     pg_temp.rows5($sql$insert into authsec.vendor_action_links (id, token_hash, action,
-  staff_id, vendor_id, location_id, phone_e164, order_id, issued_by, idempotency_key, expires_at)
+  staff_id, vendor_id, location_id, phone_e164, order_id, order_ref, store_name, locale, issued_by,
+  idempotency_key, expires_at)
   values ($1::uuid, $2::text, $3::text, $4::uuid, $5::uuid, $6::uuid, $7::text, $8::uuid, $9::text,
-    $10::text, now() + make_interval(mins => $11::int))
+    $10::text, $11::text, $12::text, $13::text, now() + make_interval(mins => $14::int))
   on conflict (issued_by, idempotency_key) do nothing
   returning expires_at$sql$, 'system', array[:'vl_x', repeat('e', 64), 'ready', :'v_staff', :'v_vendor',
-      :'v_location', :'p1', :'v_order', 'order-booking-service', 'vendor:key-0001', '720']),
+      :'v_location', :'p1', :'v_order', 'D4821', 'Main St', 'en', 'order-booking-service', 'vendor:key-0001', '720']),
     pg_temp.rows5($sql$insert into authsec.vendor_action_links (id, token_hash, action,
-  staff_id, vendor_id, location_id, phone_e164, order_id, issued_by, idempotency_key, expires_at)
+  staff_id, vendor_id, location_id, phone_e164, order_id, order_ref, store_name, locale, issued_by,
+  idempotency_key, expires_at)
   values ($1::uuid, $2::text, $3::text, $4::uuid, $5::uuid, $6::uuid, $7::text, $8::uuid, $9::text,
-    $10::text, now() + make_interval(mins => $11::int))
+    $10::text, $11::text, $12::text, $13::text, now() + make_interval(mins => $14::int))
   on conflict (issued_by, idempotency_key) do nothing
   returning expires_at$sql$, 'system', array[:'vl_x', repeat('e', 64), 'ready', :'v_staff', :'v_vendor',
-      :'v_location', :'p1', null, 'order-booking-service', 'vendor:key-0099', '720']),
+      :'v_location', :'p1', null, null, 'Main St', 'en', 'order-booking-service', 'vendor:key-0099', '720']),
     pg_temp.rows5($sql$insert into authsec.vendor_action_links (id, token_hash, action,
-  staff_id, vendor_id, location_id, phone_e164, order_id, issued_by, idempotency_key, expires_at)
+  staff_id, vendor_id, location_id, phone_e164, order_id, order_ref, store_name, locale, issued_by,
+  idempotency_key, expires_at)
   values ($1::uuid, $2::text, $3::text, $4::uuid, $5::uuid, $6::uuid, $7::text, $8::uuid, $9::text,
-    $10::text, now() + make_interval(mins => $11::int))
+    $10::text, $11::text, $12::text, $13::text, now() + make_interval(mins => $14::int))
   on conflict (issued_by, idempotency_key) do nothing
   returning expires_at$sql$, 'system', array[:'vl_x', repeat('e', 64), 'pause', :'v_staff', :'v_vendor',
-      :'v_location', :'p1', null, 'vendor-service', 'vendor:key-0099', '11']),
+      :'v_location', :'p1', null, null, 'Main St', 'en', 'vendor-service', 'vendor:key-0099', '11']),
     pg_temp.rows5($sql$insert into authsec.vendor_action_links (id, token_hash, action,
-  staff_id, vendor_id, location_id, phone_e164, order_id, issued_by, idempotency_key, expires_at)
+  staff_id, vendor_id, location_id, phone_e164, order_id, order_ref, store_name, locale, issued_by,
+  idempotency_key, expires_at)
   values ($1::uuid, $2::text, $3::text, $4::uuid, $5::uuid, $6::uuid, $7::text, $8::uuid, $9::text,
-    $10::text, now() + make_interval(mins => $11::int))
+    $10::text, $11::text, $12::text, $13::text, now() + make_interval(mins => $14::int))
   on conflict (issued_by, idempotency_key) do nothing
   returning expires_at$sql$, 'system', array[:'vl_x', repeat('e', 64), 'ready', :'v_staff', :'v_vendor',
-      :'v_location', :'p1', :'v_order', 'vendor-service', 'vendor:key-0099', '720']),
+      :'v_location', :'p1', :'v_order', 'D4821', 'Main St', 'en', 'vendor-service', 'vendor:key-0099', '720']),
     pg_temp.rows5($sql$insert into authsec.vendor_action_links (id, token_hash, action,
-  staff_id, vendor_id, location_id, phone_e164, order_id, issued_by, idempotency_key, expires_at)
+  staff_id, vendor_id, location_id, phone_e164, order_id, order_ref, store_name, locale, issued_by,
+  idempotency_key, expires_at)
   values ($1::uuid, $2::text, $3::text, $4::uuid, $5::uuid, $6::uuid, $7::text, $8::uuid, $9::text,
-    $10::text, now() + make_interval(mins => $11::int))
+    $10::text, $11::text, $12::text, $13::text, now() + make_interval(mins => $14::int))
   on conflict (issued_by, idempotency_key) do nothing
   returning expires_at$sql$, 'system', array[:'vl_x', repeat('e', 64), 'ready', :'v_staff', :'v_vendor',
-      :'v_location', :'p1', :'v_order', 'order-booking-service', 'vendor:key-0099', '721']),
+      :'v_location', :'p1', :'v_order', 'D4821', 'Main St', 'en', 'order-booking-service', 'vendor:key-0099', '721']),
     pg_temp.rows5($sql$insert into authsec.vendor_action_links (id, token_hash, action,
-  staff_id, vendor_id, location_id, phone_e164, order_id, issued_by, idempotency_key, expires_at)
+  staff_id, vendor_id, location_id, phone_e164, order_id, order_ref, store_name, locale, issued_by,
+  idempotency_key, expires_at)
   values ($1::uuid, $2::text, $3::text, $4::uuid, $5::uuid, $6::uuid, $7::text, $8::uuid, $9::text,
-    $10::text, now() + make_interval(mins => $11::int))
+    $10::text, $11::text, $12::text, $13::text, now() + make_interval(mins => $14::int))
   on conflict (issued_by, idempotency_key) do nothing
   returning expires_at$sql$, 'system', array[:'vl_x', repeat('e', 64), 'ready', :'v_staff', :'v_vendor',
-      :'v_location', '4165550101', :'v_order', 'order-booking-service', 'vendor:key-0099', '720']),
+      :'v_location', '4165550101', :'v_order', 'D4821', 'Main St', 'en', 'order-booking-service', 'vendor:key-0099', '720']),
     pg_temp.rows5($sql$insert into authsec.vendor_action_links (id, token_hash, action,
-  staff_id, vendor_id, location_id, phone_e164, order_id, issued_by, idempotency_key, expires_at)
+  staff_id, vendor_id, location_id, phone_e164, order_id, order_ref, store_name, locale, issued_by,
+  idempotency_key, expires_at)
   values ($1::uuid, $2::text, $3::text, $4::uuid, $5::uuid, $6::uuid, $7::text, $8::uuid, $9::text,
-    $10::text, now() + make_interval(mins => $11::int))
+    $10::text, $11::text, $12::text, $13::text, now() + make_interval(mins => $14::int))
   on conflict (issued_by, idempotency_key) do nothing
   returning expires_at$sql$, 'system', array[:'vl_x', repeat('e', 64), 'accept', :'v_staff', :'v_vendor',
-      :'v_location', :'p1', :'v_order', 'order-booking-service', 'vendor:key-0099', '720'])],
+      :'v_location', :'p1', :'v_order', 'D4821', 'Main St', 'en', 'order-booking-service', 'vendor:key-0099', '720'])],
   array['[]'::jsonb, to_jsonb('23514'::text), to_jsonb('23514'::text), to_jsonb('23514'::text),
         to_jsonb('23514'::text), to_jsonb('23514'::text), to_jsonb('23514'::text)],
   'VENDOR_LINK_INSERT_SQL: a second link under an issuer''s key adds nothing; refused: a ready link without an order, a pause over 10 minutes, a ready link from vendor-service, a ready link over 12 hours, a number that is not E.164, another action');
@@ -362,14 +374,15 @@ select is(
 select is(
   array[
     (pg_temp.rows5($sql$select id, action, staff_id, vendor_id, location_id, phone_e164, order_id,
-  issued_by, created_at, expires_at, used_at, voided_at from authsec.vendor_action_links
+  order_ref, store_name, locale, issued_by, created_at, expires_at, used_at, voided_at from authsec.vendor_action_links
   where issued_by = $1::text and idempotency_key = $2::text$sql$, 'system', array['order-booking-service', 'vendor:key-0001']) -> 0)
       - 'created_at' - 'expires_at',
     pg_temp.rows5($sql$select id, action, staff_id, vendor_id, location_id, phone_e164, order_id,
-  issued_by, created_at, expires_at, used_at, voided_at from authsec.vendor_action_links
+  order_ref, store_name, locale, issued_by, created_at, expires_at, used_at, voided_at from authsec.vendor_action_links
   where issued_by = $1::text and idempotency_key = $2::text$sql$, 'system', array['vendor-service', 'vendor:key-0001']) -> 0],
   array[jsonb_build_object('id', :'vl1', 'action', 'ready', 'staff_id', :'v_staff', 'vendor_id', :'v_vendor',
           'location_id', :'v_location', 'phone_e164', :'p1', 'order_id', :'v_order',
+          'order_ref', 'D4821', 'store_name', 'Main St', 'locale', 'en',
           'issued_by', 'order-booking-service', 'used_at', null, 'voided_at', null),
         null],
   'VENDOR_LINK_BY_KEY_SQL finds a link by its issuer''s key, never another issuer''s');
@@ -377,13 +390,13 @@ select is(
 select is(
   array[
     pg_temp.rows5($sql$select id, action, staff_id, vendor_id, location_id, phone_e164, order_id,
-  issued_by, created_at, expires_at, used_at, voided_at from authsec.vendor_action_links
+  order_ref, store_name, locale, issued_by, created_at, expires_at, used_at, voided_at from authsec.vendor_action_links
   where token_hash = $1::text$sql$, 'system', array[:'h2']) -> 0 ->> 'id',
     pg_temp.rows5($sql$select id, action, staff_id, vendor_id, location_id, phone_e164, order_id,
-  issued_by, created_at, expires_at, used_at, voided_at from authsec.vendor_action_links
+  order_ref, store_name, locale, issued_by, created_at, expires_at, used_at, voided_at from authsec.vendor_action_links
   where token_hash = $1::text for update$sql$, 'system', array[:'h2']) -> 0 ->> 'id',
     pg_temp.rows5($sql$select id, action, staff_id, vendor_id, location_id, phone_e164, order_id,
-  issued_by, created_at, expires_at, used_at, voided_at from authsec.vendor_action_links
+  order_ref, store_name, locale, issued_by, created_at, expires_at, used_at, voided_at from authsec.vendor_action_links
   where token_hash = $1::text$sql$, 'system', array[repeat('f', 64)]) -> 0 ->> 'id'],
   array[:'vl2', :'vl2', null],
   'VENDOR_LINK_FIND_SQL and VENDOR_LINK_FOR_UPDATE_SQL find a link by its token''s hash only');
@@ -395,10 +408,10 @@ select is(
   where id = $1::uuid and used_at is null and expires_at > now()
   returning expires_at$sql$, 'system', array[:'vl1', :'h1b']),
     pg_temp.rows5($sql$select id, action, staff_id, vendor_id, location_id, phone_e164, order_id,
-  issued_by, created_at, expires_at, used_at, voided_at from authsec.vendor_action_links
+  order_ref, store_name, locale, issued_by, created_at, expires_at, used_at, voided_at from authsec.vendor_action_links
   where token_hash = $1::text$sql$, 'system', array[:'h1']),
     pg_temp.rows5($sql$select id, action, staff_id, vendor_id, location_id, phone_e164, order_id,
-  issued_by, created_at, expires_at, used_at, voided_at from authsec.vendor_action_links
+  order_ref, store_name, locale, issued_by, created_at, expires_at, used_at, voided_at from authsec.vendor_action_links
   where token_hash = $1::text$sql$, 'system', array[:'h1b']) -> 0 -> 'id'],
   array[jsonb_build_array(jsonb_build_object('expires_at', now() + interval '12 hours')),
         '[]'::jsonb, to_jsonb(:'vl1'::text)],
@@ -457,8 +470,10 @@ select is(
 select is(
   pg_temp.as_actor('svc_auth_app', '{"actor_kind": "system"}', format(
     $q$ insert into authsec.vendor_action_links (id, token_hash, action, staff_id, vendor_id,
-          location_id, phone_e164, order_id, issued_by, idempotency_key, created_at, expires_at)
-        values (%L, repeat('6', 64), 'ready', %L, %L, %L, %L, %L, 'order-booking-service',
+          location_id, phone_e164, order_id, order_ref, store_name, locale, issued_by,
+          idempotency_key, created_at, expires_at)
+        values (%L, repeat('6', 64), 'ready', %L, %L, %L, %L, %L, 'D4821', 'Main St', 'en',
+          'order-booking-service',
           'vendor:key-0007', now() - interval '2 hours', now() - interval '1 hour') $q$,
     :'vl_old', :'v_staff', :'v_vendor', :'v_location', :'p1', :'v_order')),
   'ok:1', 'a probe link from two hours ago');
@@ -497,26 +512,29 @@ select is(
 select is(
   array[
     pg_temp.rows5($sql$insert into authsec.vendor_action_links (id, token_hash, action,
-  staff_id, vendor_id, location_id, phone_e164, order_id, issued_by, idempotency_key, expires_at)
+  staff_id, vendor_id, location_id, phone_e164, order_id, order_ref, store_name, locale, issued_by,
+  idempotency_key, expires_at)
   values ($1::uuid, $2::text, $3::text, $4::uuid, $5::uuid, $6::uuid, $7::text, $8::uuid, $9::text,
-    $10::text, now() + make_interval(mins => $11::int))
+    $10::text, $11::text, $12::text, $13::text, now() + make_interval(mins => $14::int))
   on conflict (issued_by, idempotency_key) do nothing
   returning expires_at$sql$, 'system', array[:'vl3', :'h3', 'ready', :'v_staff', :'v_vendor',
-      :'v_location', :'p1', :'v_order2', 'order-booking-service', 'vendor:key-0003', '720']) -> 0 ? 'expires_at',
+      :'v_location', :'p1', :'v_order2', 'D4821', 'Main St', 'en', 'order-booking-service', 'vendor:key-0003', '720']) -> 0 ? 'expires_at',
     pg_temp.rows5($sql$insert into authsec.vendor_action_links (id, token_hash, action,
-  staff_id, vendor_id, location_id, phone_e164, order_id, issued_by, idempotency_key, expires_at)
+  staff_id, vendor_id, location_id, phone_e164, order_id, order_ref, store_name, locale, issued_by,
+  idempotency_key, expires_at)
   values ($1::uuid, $2::text, $3::text, $4::uuid, $5::uuid, $6::uuid, $7::text, $8::uuid, $9::text,
-    $10::text, now() + make_interval(mins => $11::int))
+    $10::text, $11::text, $12::text, $13::text, now() + make_interval(mins => $14::int))
   on conflict (issued_by, idempotency_key) do nothing
   returning expires_at$sql$, 'system', array[:'vl4', :'h4', 'ready', :'v_staff', :'v_vendor',
-      :'v_location', :'p2', :'v_order', 'order-booking-service', 'vendor:key-0004', '720']) -> 0 ? 'expires_at',
+      :'v_location', :'p2', :'v_order', 'D4821', 'Main St', 'en', 'order-booking-service', 'vendor:key-0004', '720']) -> 0 ? 'expires_at',
     pg_temp.rows5($sql$insert into authsec.vendor_action_links (id, token_hash, action,
-  staff_id, vendor_id, location_id, phone_e164, order_id, issued_by, idempotency_key, expires_at)
+  staff_id, vendor_id, location_id, phone_e164, order_id, order_ref, store_name, locale, issued_by,
+  idempotency_key, expires_at)
   values ($1::uuid, $2::text, $3::text, $4::uuid, $5::uuid, $6::uuid, $7::text, $8::uuid, $9::text,
-    $10::text, now() + make_interval(mins => $11::int))
+    $10::text, $11::text, $12::text, $13::text, now() + make_interval(mins => $14::int))
   on conflict (issued_by, idempotency_key) do nothing
   returning expires_at$sql$, 'system', array[:'vl5', :'h5', 'pause', :'v_staff', :'v_vendor',
-      :'v_location2', :'p3', null, 'vendor-service', 'vendor:key-0005', '10']) -> 0 ? 'expires_at'],
+      :'v_location2', :'p3', null, null, 'Main St', 'en', 'vendor-service', 'vendor:key-0005', '10']) -> 0 ? 'expires_at'],
   array[true, true, true], 'three more probe links');
 
 -- REF_LINKS_VOID_SQL
@@ -557,12 +575,13 @@ select is(
 select is(
   array[
     pg_temp.rows5($sql$insert into authsec.vendor_action_links (id, token_hash, action,
-  staff_id, vendor_id, location_id, phone_e164, order_id, issued_by, idempotency_key, expires_at)
+  staff_id, vendor_id, location_id, phone_e164, order_id, order_ref, store_name, locale, issued_by,
+  idempotency_key, expires_at)
   values ($1::uuid, $2::text, $3::text, $4::uuid, $5::uuid, $6::uuid, $7::text, $8::uuid, $9::text,
-    $10::text, now() + make_interval(mins => $11::int))
+    $10::text, $11::text, $12::text, $13::text, now() + make_interval(mins => $14::int))
   on conflict (issued_by, idempotency_key) do nothing
   returning expires_at$sql$, 'system', array[:'vl_x', repeat('e', 64), 'ready', :'v_staff', :'v_vendor',
-      :'v_location', :'p3', :'v_order', 'order-booking-service', 'vendor:key-0006', '720']) -> 0 ? 'expires_at',
+      :'v_location', :'p3', :'v_order', 'D4821', 'Main St', 'en', 'order-booking-service', 'vendor:key-0006', '720']) -> 0 ? 'expires_at',
     pg_temp.rows5($sql$update authsec.vendor_action_links set used_at = now(), voided_at = now()
   where phone_e164 = $1::text and used_at is null and expires_at > now()
   returning id$sql$, 'system', array[:'p3']) = jsonb_build_array(jsonb_build_object('id', :'vl_x')),
@@ -841,25 +860,33 @@ select is(
     and s.at > now() - make_interval(mins => $3::int)
     and s.at > coalesce((select max(coalesce(b.lifted_at, b.until, b.set_at)) from authsec.blocks b
       where b.subject_type = 'staff_phone' and b.subject_id = $1::text and b.kind = 'step_up'),
-      '-infinity'::timestamptz)$sql$, 'system', array[:'p1', 'plain_decline', '30']),
+      '-infinity'::timestamptz)
+    and ($2::text <> 'plain_decline' or s.at > coalesce((select max(a.at) from authsec.command_signals a
+      where a.phone_e164 = $1::text and a.kind = 'accept'), '-infinity'::timestamptz))$sql$, 'system', array[:'p1', 'plain_decline', '30']),
     pg_temp.rows5($sql$select count(*)::int as n from authsec.command_signals s
   where s.phone_e164 = $1::text and s.kind = $2::text
     and s.at > now() - make_interval(mins => $3::int)
     and s.at > coalesce((select max(coalesce(b.lifted_at, b.until, b.set_at)) from authsec.blocks b
       where b.subject_type = 'staff_phone' and b.subject_id = $1::text and b.kind = 'step_up'),
-      '-infinity'::timestamptz)$sql$, 'system', array[:'p1', 'plain_decline', '60']),
+      '-infinity'::timestamptz)
+    and ($2::text <> 'plain_decline' or s.at > coalesce((select max(a.at) from authsec.command_signals a
+      where a.phone_e164 = $1::text and a.kind = 'accept'), '-infinity'::timestamptz))$sql$, 'system', array[:'p1', 'plain_decline', '60']),
     pg_temp.rows5($sql$select count(*)::int as n from authsec.command_signals s
   where s.phone_e164 = $1::text and s.kind = $2::text
     and s.at > now() - make_interval(mins => $3::int)
     and s.at > coalesce((select max(coalesce(b.lifted_at, b.until, b.set_at)) from authsec.blocks b
       where b.subject_type = 'staff_phone' and b.subject_id = $1::text and b.kind = 'step_up'),
-      '-infinity'::timestamptz)$sql$, 'system', array[:'p1', 'unknown_ref', '60']),
+      '-infinity'::timestamptz)
+    and ($2::text <> 'plain_decline' or s.at > coalesce((select max(a.at) from authsec.command_signals a
+      where a.phone_e164 = $1::text and a.kind = 'accept'), '-infinity'::timestamptz))$sql$, 'system', array[:'p1', 'unknown_ref', '60']),
     pg_temp.rows5($sql$select count(*)::int as n from authsec.command_signals s
   where s.phone_e164 = $1::text and s.kind = $2::text
     and s.at > now() - make_interval(mins => $3::int)
     and s.at > coalesce((select max(coalesce(b.lifted_at, b.until, b.set_at)) from authsec.blocks b
       where b.subject_type = 'staff_phone' and b.subject_id = $1::text and b.kind = 'step_up'),
-      '-infinity'::timestamptz)$sql$, 'system', array[:'p3', 'unknown_ref', '60'])],
+      '-infinity'::timestamptz)
+    and ($2::text <> 'plain_decline' or s.at > coalesce((select max(a.at) from authsec.command_signals a
+      where a.phone_e164 = $1::text and a.kind = 'accept'), '-infinity'::timestamptz))$sql$, 'system', array[:'p3', 'unknown_ref', '60'])],
   array['[{"n": 3}]'::jsonb, '[{"n": 4}]'::jsonb, '[{"n": 0}]'::jsonb, '[{"n": 0}]'::jsonb],
   'SIGNAL_COUNT_SQL counts one number''s signals of one kind within the window, never before or during its latest step-up hour (it is still running on the third number)');
 
@@ -883,13 +910,17 @@ select is(
     and s.at > now() - make_interval(mins => $3::int)
     and s.at > coalesce((select max(coalesce(b.lifted_at, b.until, b.set_at)) from authsec.blocks b
       where b.subject_type = 'staff_phone' and b.subject_id = $1::text and b.kind = 'step_up'),
-      '-infinity'::timestamptz)$sql$, 'system', array[:'p4', 'unknown_ref', '60'])::text,
+      '-infinity'::timestamptz)
+    and ($2::text <> 'plain_decline' or s.at > coalesce((select max(a.at) from authsec.command_signals a
+      where a.phone_e164 = $1::text and a.kind = 'accept'), '-infinity'::timestamptz))$sql$, 'system', array[:'p4', 'unknown_ref', '60'])::text,
     pg_temp.rows5($sql$select count(*)::int as n from authsec.command_signals s
   where s.phone_e164 = $1::text and s.kind = $2::text
     and s.at > now() - make_interval(mins => $3::int)
     and s.at > coalesce((select max(coalesce(b.lifted_at, b.until, b.set_at)) from authsec.blocks b
       where b.subject_type = 'staff_phone' and b.subject_id = $1::text and b.kind = 'step_up'),
-      '-infinity'::timestamptz)$sql$, 'system', array[:'p5', 'unknown_ref', '60'])::text],
+      '-infinity'::timestamptz)
+    and ($2::text <> 'plain_decline' or s.at > coalesce((select max(a.at) from authsec.command_signals a
+      where a.phone_e164 = $1::text and a.kind = 'accept'), '-infinity'::timestamptz))$sql$, 'system', array[:'p5', 'unknown_ref', '60'])::text],
   array['ok:1', 'ok:1', 'ok:3', '[{"n": 1}]', '[{"n": 1}]'],
   'SIGNAL_COUNT_SQL starts counting at the previous hour''s end: when it ran out (a signal during it never counts), or when staff lifted it');
 
@@ -912,7 +943,9 @@ select is(
     and s.at > now() - make_interval(mins => $3::int)
     and s.at > coalesce((select max(coalesce(b.lifted_at, b.until, b.set_at)) from authsec.blocks b
       where b.subject_type = 'staff_phone' and b.subject_id = $1::text and b.kind = 'step_up'),
-      '-infinity'::timestamptz)$sql$, 'system', array[:'p2', 'plain_decline', '30']) = '[{"n": 0}]'::jsonb],
+      '-infinity'::timestamptz)
+    and ($2::text <> 'plain_decline' or s.at > coalesce((select max(a.at) from authsec.command_signals a
+      where a.phone_e164 = $1::text and a.kind = 'accept'), '-infinity'::timestamptz))$sql$, 'system', array[:'p2', 'plain_decline', '30']) = '[{"n": 0}]'::jsonb],
   array[true, true],
   'a signal from the moment the hour began never counts toward the next one');
 
@@ -967,11 +1000,12 @@ select is(
 
 select is(
   array[
-    pg_temp.rows5($sql$delete from authsec.command_signals
+    -- DELETE ... RETURNING has no guaranteed order (the service only counts the rows), so sort them.
+    (select jsonb_agg(e order by e ->> 'id') from jsonb_array_elements(pg_temp.rows5($sql$delete from authsec.command_signals
   where id in (select id from authsec.command_signals
     where at < now() - make_interval(mins => $1::int)
     order by at limit $2::int)
-  returning id$sql$, 'system', array['60', '2']),
+  returning id$sql$, 'system', array['60', '2'])) e),
     pg_temp.rows5($sql$delete from authsec.command_signals
   where id in (select id from authsec.command_signals
     where at < now() - make_interval(mins => $1::int)
@@ -980,12 +1014,18 @@ select is(
   array[jsonb_build_array(jsonb_build_object('id', :'so1'), jsonb_build_object('id', :'so2')), '[]'::jsonb],
   'SIGNAL_RETENTION_SQL removes signals older than the window, oldest first, a batch at a time; nothing without actor kind system');
 
+-- The deletes run in their own statement: a subquery in the same statement as the deletes would
+-- read the table as it was when that statement began, and still see the deleted row.
+create temp table retention_probe as select
+  pg_temp.as_actor('svc_auth_app', '{"actor_kind": "system"}', format(
+    $q$ delete from authsec.command_signals where id in (%L, %L) $q$, :'s_young', :'s9')) as live,
+  pg_temp.as_actor('svc_auth_app', '{"actor_kind": "system"}', format(
+    $q$ delete from authsec.command_signals where id = %L $q$, :'so3')) as old;
+
 select is(
   array[
-    pg_temp.as_actor('svc_auth_app', '{"actor_kind": "system"}', format(
-      $q$ delete from authsec.command_signals where id in (%L, %L) $q$, :'s_young', :'s9')),
-    pg_temp.as_actor('svc_auth_app', '{"actor_kind": "system"}', format(
-      $q$ delete from authsec.command_signals where id = %L $q$, :'so3')),
+    (select live from retention_probe),
+    (select old from retention_probe),
     (select count(*)::text from authsec.command_signals where id in (:'s_young', :'s9', :'so3'))],
   array['ok:0', 'ok:1', '2'],
   'the delete policy hides every signal inside the window: the service can never erase a live one, whatever it asks');

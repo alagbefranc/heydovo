@@ -190,6 +190,8 @@ describe("the real configuration over RPC", () => {
       vendorId: uuidv7(),
       locationId: uuidv7(),
       phoneE164: "+14165550167",
+      storeName: "Main St",
+      locale: "en",
       idempotencyKey: "vendor:entrypoint-test",
     };
     await expect(
@@ -200,6 +202,7 @@ describe("the real configuration over RPC", () => {
         ...link,
         action: "ready",
         orderId: uuidv7(),
+        orderRef: "D4821",
       }),
     ).rejects.toMatchObject({ code: "UNAVAILABLE" });
     await expect(

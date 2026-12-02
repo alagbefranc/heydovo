@@ -42,7 +42,7 @@ import type {
  * invited action, once (first action wins).
  *
  * The step-up hour (`recordCommandSignal`, `getCommandPolicy`; §14, §17, D-074 item 4): three
- * plain declines within 30 minutes, or five commands for refs that are not pending within an
+ * plain declines in a row (no accept between them, D-090) within 30 minutes, or five commands for refs that are not pending within an
  * hour, from one number start one hour during which every vendor action from that number (texts,
  * button taps, one-tap links) is refused and the portal keeps working. It is a `step_up` block on
  * the staff phone (§18's one place), alerted with `security.block_set`; starting it voids the
@@ -87,7 +87,7 @@ export const SIGNAL_RETENTION_MINUTES = Math.max(
 export const SIGNAL_RETENTION_BATCH = 1000;
 export const SIGNAL_RETENTION_MAX_BATCHES = 20;
 
-const THRESHOLDS: Record<CommandSignal, { count: number; minutes: number }> = {
+const THRESHOLDS: Record<Exclude<CommandSignal, "accept">, { count: number; minutes: number }> = {
   plain_decline: { count: DECLINES_TO_STEP_UP, minutes: DECLINE_WINDOW_MINUTES },
   unknown_ref: { count: UNKNOWN_REFS_TO_STEP_UP, minutes: UNKNOWN_REF_WINDOW_MINUTES },
 };
@@ -144,6 +144,10 @@ export async function createVendorActionLink(
     locationId: link.locationId.toLowerCase(),
     phoneE164: link.phoneE164,
     orderId: link.orderId?.toLowerCase(),
+    // Display only, for the page (D-090); never read for authority.
+    orderRef: link.orderRef,
+    storeName: link.storeName,
+    locale: link.locale,
   };
   const token = newLinkToken();
   const tokenHash = await sha256Hex(token);
@@ -161,7 +165,10 @@ export async function createVendorActionLink(
           earlier.vendorId === bound.vendorId &&
           earlier.locationId === bound.locationId &&
           earlier.phoneE164 === bound.phoneE164 &&
-          earlier.orderId === bound.orderId;
+          earlier.orderId === bound.orderId &&
+          earlier.orderRef === bound.orderRef &&
+          earlier.storeName === bound.storeName &&
+          earlier.locale === bound.locale;
         const rekeyed = same ? await tx.rekeyVendorLink(earlier.id, tokenHash) : undefined;
         if (rekeyed === undefined) return "IDEMPOTENCY_KEY_REUSED";
         return { linkId: earlier.id, expiresAt: rekeyed.expiresAt };
@@ -380,6 +387,8 @@ export async function recordCommandSignal(
     if (blocks.some((b) => b.kind === "step_up")) return;
     // A retry of the same signal counts once.
     if (!(await tx.insertSignal(phoneE164, kind, idempotencyKey))) return;
+    // An accept only ends the run of declines (D-090); it starts nothing.
+    if (kind === "accept") return;
     const rule = THRESHOLDS[kind];
     if ((await tx.countSignals(phoneE164, kind, rule.minutes)) < rule.count) return;
 
