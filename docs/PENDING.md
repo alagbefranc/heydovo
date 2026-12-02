@@ -34,7 +34,7 @@ Last updated: 2026-12-02. Staging: https://www-staging.heydovo.com.
 - [ ] Supabase: turn on point-in-time recovery (Project settings → Add-ons), open the support ticket asking to limit supautils' extension list to the privileged role (D-059), and keep the dashboard login owner-only with 2FA (docs/LAUNCH.md).
 - [ ] Telnyx: no call recording by default; transcript retention at its minimum (D-059).
 - [ ] Telnyx: rotate the API key shared in the conversation (Telnyx portal → Account settings → API Keys: create a new key, delete the old one). The key reaches the whole shared account, so ask Telnyx whether a key can be limited to Hey Dovo's resources, or give Hey Dovo its own Telnyx account (docs/ENV.md rule 6). Give the new key to Claude only through the environment's credential form; it is later a Wrangler secret of the one service that calls Telnyx (D-072).
-- [ ] Telnyx: decide on the omnichannel redesign (the architecture memo Claude prepares for D-072). Nothing is attached to the number until you approve it.
+- [ ] Telnyx: add the new key on the Default cloud environment (its settings → network secrets: host `api.telnyx.com`, header `Authorization`, value `Bearer ` and the key), then tell Claude (D-075).
 - [ ] Revoke the OpenAI API key you shared during the build. For new illustrations later, give Claude a fresh key through the environment's credential form, never in a message.
 
 ### Decisions still open
@@ -50,8 +50,10 @@ Last updated: 2026-12-02. Staging: https://www-staging.heydovo.com.
 ## For Claude (engineering)
 
 ### Telnyx (D-072)
-- [ ] Write the omnichannel redesign memo for the owner: conversation state and memory, secret masking (D-050), consent and PIN as tools, data location and retention, cost, and the docs and build steps that change. Then align the docs it changes, with the owner's approval for protected ones.
-- [ ] Only after the owner approves the redesign, and once the tools and their checks are built and tested: create the `heydovo-staging` assistant from code (infra or the service the redesign names, not by hand in the portal), then attach it to `+14375633122` (profile `heydovo-staging`, id `4001a234-63ae-4013-bba4-0ed6ff2d871c`). Nothing else is created in the shared Telnyx account without the owner's OK; the provider registrations are the owner's (above, and docs/LAUNCH.md).
+- [x] The redesign: docs/design/telnyx-assistant.md (D-073 to D-075). Still to do: align the docs it changes, after the owner's OK on its remaining new rules and Telnyx's answers.
+- [ ] The greeting-only assistant (D-075): once the owner has added the new Telnyx key on the Default cloud environment (a network secret for `api.telnyx.com`), Claude creates `heydovo-staging-greeting` with a script through the Telnyx API, with the instructions in docs/design/telnyx-assistant.md section 10, checks its settings, attaches it to `+14375633122` (profile `heydovo-staging`, id `4001a234-63ae-4013-bba4-0ed6ff2d871c`) and tests STOP, HELP, ARRET / ARRÊT and AIDE. Step 8 moves it into messaging-gateway if the owner approves the gateway applying config with the key.
+- [ ] Any assistant with tools: only after the owner approves the rest of the design and the tools and their checks are built and tested (D-072, D-075), from code, not by hand in the portal. Nothing else is created in the shared Telnyx account without the owner's OK; the provider registrations are the owner's (above, and docs/LAUNCH.md).
+- [ ] Owner: send Telnyx the 22 questions in docs/design/telnyx-assistant.md section 11, and approve or change the design's remaining new rules (D-075).
 
 ### Step 3
 - [ ] Send the test alert once `ALERT_TO` is set: an unused `https://alert-test.heydovo.com/health` added to ops-monitor's staging `HEALTH_URLS` for one deploy, then removed; done when the owner confirms the email arrived (D-064).
