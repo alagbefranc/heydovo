@@ -14,7 +14,7 @@ import { uuidv7 } from "./lib/ids";
 import { createLogger } from "./lib/logger";
 import { createLiveSessionCheck, unconfiguredLiveSessions } from "./live-session";
 import type { LiveSessionCheck } from "./live-session";
-import { createPinHasher, peppersFrom } from "./pin-hash";
+import { pinHasherFromConfig } from "./pin-hash";
 import { noResetChecks } from "./pins";
 import { noUserProfiles, pinStateFromTable, vendorStatusFromCache } from "./sources";
 import { createSessionVerifier } from "./supabase-jwt";
@@ -96,7 +96,6 @@ function handlersFor(env: Env): Handlers {
   const connect = hyperdriveConnect(env.HYPERDRIVE);
   const store = postgresStore(connect);
   const pinStore = postgresPinStore(connect);
-  const peppers = peppersFrom(config);
   const handlers = createHandlers({
     verifier: verifierFor(config.SUPABASE_URL, config.SUPABASE_JWKS_URL),
     // Without the publishable key only the session checks fail (UNAVAILABLE, logged at error).
@@ -109,7 +108,7 @@ function handlersFor(env: Env): Handlers {
     pinStates: pinStateFromTable(pinStore),
     pinStore,
     // Without a pepper only the PIN methods that hash answer UNAVAILABLE (logged at error).
-    pinHasher: peppers === undefined ? undefined : createPinHasher(peppers),
+    pinHasher: pinHasherFromConfig(config),
     // Not built yet (D-076, step 8): no reset factor passes, so a pin_reset link sets no PIN.
     resetChecks: noResetChecks,
     // The settings KV is not bound to this service yet: the contract's defaults [stand-in].

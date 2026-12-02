@@ -15,8 +15,10 @@ import {
 
 /**
  * The D-082 item 2 safeguards for `@phi-ag/argon2` (docs/TESTING.md, "argon2id"): the exact pin, the
- * `.wasm` SHA-256, the reference implementation's own argon2id vectors, and the stored regression
- * vector. Any implementation that replaces phi-ag must pass this file unchanged first (swap plan).
+ * `.wasm` SHA-256 and the stored regression vector. The reference implementation's own argon2id
+ * vectors are in test/isolated/reference-vectors.test.ts, run on their own (`pnpm test`'s second
+ * run, vitest.isolated.config.ts) since they allocate up to 256 MiB. Any implementation that replaces
+ * phi-ag must pass both files unchanged first (swap plan).
  */
 
 const encoder = new TextEncoder();
@@ -43,61 +45,6 @@ describe("the dependency", () => {
     expect(await argon2()).toBe(await argon2());
     expect(await argon2()).toBeInstanceOf(Argon2);
   });
-});
-
-/**
- * The reference implementation's argon2id vectors: P-H-C/phc-winner-argon2, src/test.c, at commit
- * f57e61e19229e23c4445b85494dbf7c07de721cb (`hashtest(version, t, m, p, pwd, salt, hexref, mcfref,
- * Argon2_id)` with version 0x13, memory 2^m KiB, a 32-byte output, no secret key and no associated
- * data). Copied exactly; `m` below is the exponent as test.c writes it. RFC 9106's vector needs a
- * secret key and associated data, which phi-ag's `.wasm` does not take (D-082 2a).
- */
-const REFERENCE_VECTORS = [
-  { t: 2, m: 16, p: 1, pwd: "password", salt: "somesalt",
-    hex: "09316115d5cf24ed5a15a31a3ba326e5cf32edc24702987c02b6566f61913cf7",
-    mcf: "$argon2id$v=19$m=65536,t=2,p=1$c29tZXNhbHQ$CTFhFdXPJO1aFaMaO6Mm5c8y7cJHAph8ArZWb2GRPPc" },
-  { t: 2, m: 18, p: 1, pwd: "password", salt: "somesalt",
-    hex: "78fe1ec91fb3aa5657d72e710854e4c3d9b9198c742f9616c2f085bed95b2e8c",
-    mcf: "$argon2id$v=19$m=262144,t=2,p=1$c29tZXNhbHQ$eP4eyR+zqlZX1y5xCFTkw9m5GYx0L5YWwvCFvtlbLow" },
-  { t: 2, m: 8, p: 1, pwd: "password", salt: "somesalt",
-    hex: "9dfeb910e80bad0311fee20f9c0e2b12c17987b4cac90c2ef54d5b3021c68bfe",
-    mcf: "$argon2id$v=19$m=256,t=2,p=1$c29tZXNhbHQ$nf65EOgLrQMR/uIPnA4rEsF5h7TKyQwu9U1bMCHGi/4" },
-  { t: 2, m: 8, p: 2, pwd: "password", salt: "somesalt",
-    hex: "6d093c501fd5999645e0ea3bf620d7b8be7fd2db59c20d9fff9539da2bf57037",
-    mcf: "$argon2id$v=19$m=256,t=2,p=2$c29tZXNhbHQ$bQk8UB/VmZZF4Oo79iDXuL5/0ttZwg2f/5U52iv1cDc" },
-  { t: 1, m: 16, p: 1, pwd: "password", salt: "somesalt",
-    hex: "f6a5adc1ba723dddef9b5ac1d464e180fcd9dffc9d1cbf76cca2fed795d9ca98",
-    mcf: "$argon2id$v=19$m=65536,t=1,p=1$c29tZXNhbHQ$9qWtwbpyPd3vm1rB1GThgPzZ3/ydHL92zKL+15XZypg" },
-  { t: 4, m: 16, p: 1, pwd: "password", salt: "somesalt",
-    hex: "9025d48e68ef7395cca9079da4c4ec3affb3c8911fe4f86d1a2520856f63172c",
-    mcf: "$argon2id$v=19$m=65536,t=4,p=1$c29tZXNhbHQ$kCXUjmjvc5XMqQedpMTsOv+zyJEf5PhtGiUghW9jFyw" },
-  { t: 2, m: 16, p: 1, pwd: "differentpassword", salt: "somesalt",
-    hex: "0b84d652cf6b0c4beaef0dfe278ba6a80df6696281d7e0d2891b817d8c458fde",
-    mcf: "$argon2id$v=19$m=65536,t=2,p=1$c29tZXNhbHQ$C4TWUs9rDEvq7w3+J4umqA32aWKB1+DSiRuBfYxFj94" },
-  { t: 2, m: 16, p: 1, pwd: "password", salt: "diffsalt",
-    hex: "bdf32b05ccc42eb15d58fd19b1f856b113da1e9a5874fdcc544308565aa8141c",
-    mcf: "$argon2id$v=19$m=65536,t=2,p=1$ZGlmZnNhbHQ$vfMrBczELrFdWP0ZsfhWsRPaHppYdP3MVEMIVlqoFBw" },
-] as const; // prettier-ignore
-
-describe("the reference implementation's argon2id vectors (phc-winner-argon2 src/test.c)", () => {
-  it.each(REFERENCE_VECTORS)(
-    "t=$t, m=2^$m KiB, p=$p, $pwd / $salt",
-    async ({ t, m, p, pwd, salt, hex: expected, mcf }) => {
-      const a = await argon2();
-      const out = a.hash(pwd, {
-        timeCost: t,
-        memoryCost: 2 ** m,
-        parallelism: p,
-        hashLength: 32,
-        salt: encoder.encode(salt),
-        type: Argon2Type.Argon2id,
-        version: Argon2Version.Version13,
-      });
-      expect(hex(out.hash)).toBe(expected);
-      expect(out.encoded).toBe(mcf);
-      expect(a.tryVerify(mcf, pwd, Argon2Type.Argon2id)).toEqual({ success: true });
-    },
-  );
 });
 
 /**
@@ -150,8 +97,10 @@ describe("verifyPinParams", () => {
   });
 
   it("refuses a stored string without exactly the PIN's parameters, before any work", async () => {
-    const reference = REFERENCE_VECTORS[0];
-    await expect(verifyPinParams(reference.mcf, reference.pwd)).rejects.toThrow(/PIN parameters/);
+    // phc-winner-argon2's first argon2id vector (m=65536): valid, but not the PIN's parameters.
+    const reference =
+      "$argon2id$v=19$m=65536,t=2,p=1$c29tZXNhbHQ$CTFhFdXPJO1aFaMaO6Mm5c8y7cJHAph8ArZWb2GRPPc";
+    await expect(verifyPinParams(reference, "password")).rejects.toThrow(/PIN parameters/);
     const pinShaped = (await hashWithPinParams("x".repeat(64), encoder.encode("0123456789abcdef")))
       .encoded;
     for (const bad of [

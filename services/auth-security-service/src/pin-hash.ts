@@ -84,3 +84,15 @@ export function peppersFrom(config: Readonly<Record<string, unknown>>): Peppers 
   if (byVersion.size === 0) return undefined;
   return { current: Math.max(...byVersion.keys()), byVersion };
 }
+
+/**
+ * The Worker's hasher: always the real argon2id one (`createPinHasher`), from the configured
+ * peppers; undefined when none is set. Tests inject a cheap double through the handlers' deps; the
+ * Worker's wiring (src/index.ts) has no way to choose one (test/pin-hash.test.ts checks both).
+ */
+export function pinHasherFromConfig(
+  config: Readonly<Record<string, unknown>>,
+): PinHasher | undefined {
+  const peppers = peppersFrom(config);
+  return peppers === undefined ? undefined : createPinHasher(peppers);
+}

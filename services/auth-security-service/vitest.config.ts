@@ -31,10 +31,11 @@ export default defineConfig({
   test: {
     ...baseTest,
     include: ["test/**/*.test.ts"],
+    // test/isolated runs alone, after this suite (vitest.isolated.config.ts).
+    exclude: ["test/isolated/**"],
     // The Workers runtime starts inside the first test of each file; while other packages' tests
-    // run in parallel (pnpm check, CI) that can take longer than Vitest's 5 s default. argon2 at
-    // the PIN's cost, and the reference vectors at up to 256 MiB, need more still.
-    testTimeout: 60_000,
+    // run in parallel (pnpm check, CI) that can take longer than Vitest's 5 s default.
+    testTimeout: 30_000,
     // auth-security proves sessions and links: the critical floor (docs/TESTING.md).
     coverage: { thresholds: coverageThresholds.critical },
   },

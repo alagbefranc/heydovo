@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import { hasPinParams } from "../src/argon2";
-import { createPinHasher, pepperedInput, peppersFrom } from "../src/pin-hash";
+import indexSource from "../src/index.ts?raw";
+import { createPinHasher, pepperedInput, peppersFrom, pinHasherFromConfig } from "../src/pin-hash";
 
 /**
  * The PIN hash's exact encoding (docs/ALGORITHMS.md §7; src/pin-hash.ts): HMAC-SHA256 keyed with the
@@ -95,5 +96,20 @@ describe("peppersFrom", () => {
     expect(both?.current).toBe(3);
     expect([...(both?.byVersion.keys() ?? [])]).toEqual([1, 3]);
     expect(peppersFrom({ PIN_PEPPER_V10: PEPPER_1 })).toBeUndefined();
+  });
+});
+
+describe("the Worker's wiring", () => {
+  it("always builds the real argon2id hasher, and none without a pepper", async () => {
+    expect(pinHasherFromConfig({})).toBeUndefined();
+    const hasher = pinHasherFromConfig({ PIN_PEPPER_V1: PEPPER_1 });
+    const { phc } = (await hasher?.hash("590417")) ?? { phc: "" };
+    expect(hasPinParams(phc)).toBe(true);
+  });
+
+  it("src/index.ts takes the hasher only from pinHasherFromConfig and never a test double", () => {
+    expect(indexSource).toContain("pinHasher: pinHasherFromConfig(config),");
+    expect(indexSource.match(/pinHasher:/g)).toHaveLength(1);
+    expect(indexSource).not.toMatch(/fakeHasher|pin-helpers|\/test\//);
   });
 });
