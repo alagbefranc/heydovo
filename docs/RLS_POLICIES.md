@@ -214,7 +214,7 @@ alter publication supabase_realtime add table notify.vendor_inbox;
 | users.users, addresses, preferences | own user, system, support/owner | own user, system | own user, system | own user (addresses), system (anonymise) |
 | users.consents | own user, system, support/owner | own user, system | — | — |
 | users.whatsapp_identities | system | system | — | system |
-| authsec.* (OTP, PINs, links; schema `authsec`, since Supabase owns `auth`, D-056; from step 6 also the passkey public keys and the emailed reset codes of D-076, tables still to design [CONFIRM, D-076]) | system only | system only | system only | system only |
+| authsec.* (OTP, PINs, links; schema `authsec`, since Supabase owns `auth`, D-056; from step 6 also the factor tables below, D-076, D-079, D-081) | system only | system only | system only | system only |
 | vendors.vendors, locations | own vendor (any status: onboarding rows), system, ops/owner; public fields to system for matching | own vendor owner (any status), system | own vendor owner/manager (any status), system, ops/owner | — (closed status instead) |
 | vendors.hours, closures | own approved vendor, system, ops/owner; public fields to system for matching | own approved vendor owner, system | own approved vendor owner/manager, system, ops/owner | — (closed status instead) |
 | vendors.vendor_documents | own vendor (any status: onboarding rows), ops/owner | own vendor owner/manager (any status) | ops/owner (review), system (expiry) | — |
@@ -233,6 +233,21 @@ alter publication supabase_realtime add table notify.vendor_inbox;
 | admin.* | staff by role | staff by role | staff by role (settings: owner) | — |
 | admin.audit_log | finance/ops/owner | system | — | — |
 
+### authsec factor tables (step 6; D-076, D-079, D-081)
+A proposed shape (a reading of D-076, D-079 and D-081, not an owner decision), settled with the step 6 migrations and their pgTAP tests [CONFIRM at step 6]. The rule that is decided: all `system only`, like the rest of `authsec`: only auth-security's runtime role reads or writes them, the browser never does, and every row is reached through a link the service has already resolved. They hold no secret in clear.
+| Table | Holds | Notes |
+|-------|-------|-------|
+| authsec.passkeys | user_id, credential id, public key, sign count, relying-party id, created_at, revoked_at | never a private key; a separate relying-party id per environment (D-081 B2) |
+| authsec.email_factors | user_id, a keyed hash (HMAC, a secret key; D-081 readings) of the normalised confirmed address, confirmed_at, removed_at | where the address itself is kept is set at step 6; notification-service must match this hash before it sends (D-081 C8) |
+| authsec.factor_state | user_id, factor kind and id, counts_from (at once, or after 72 hours that stop while blocked or frozen), cancelled_at, cancelled_by | one row per factor |
+| authsec.factor_attempts | user_id, at | first-factor attempts, per person, so a cancel cannot reset the count: 3 per 7 days (D-081 C16) |
+| authsec.email_code_challenges | id, user_id, link_id, address hash, code_hash, expires_at, attempts, consumed_at | the code only as a hash; valid only with its link (D-081 C8) |
+| authsec.webauthn_challenges | id, user_id, link_id, ceremony register or assert, challenge, expires_at, used_at | single use, bound to the link (D-081 B2) |
+| authsec.pending_pins | id, user_id, identity_check_id, review item id, pin_hash, pepper_version, created_at, voided_at, approved_at, approved_by | stored only after a passed check; at most one live per person; voided when its review closes without approval (whether a freeze or a use of the old PIN voids it: D-081 open 12); switched on only when support approves (D-081 C2 and readings) |
+| authsec.identity_checks | id, user_id, review item id, result pass/fail, tries, at | never the digits typed; staff see only the result (D-081 C1) |
+
+A consumed challenge, and a pending PIN once approved or voided, are final: enforced by a policy or trigger (grants alone cannot), and each consumption is one atomic `UPDATE … WHERE consumed_at IS NULL`. DELETE only by the retention job (docs/ALGORITHMS.md §22).
+
 ## Tests (required; pgTAP or Vitest running SQL as each role)
 For every table:
 - Customer A cannot read, update or delete customer B's rows; vendor A cannot touch vendor B's rows.
@@ -241,6 +256,7 @@ For every table:
 - UPDATE cannot change `user_id` or `vendor_id` to someone else (WITH CHECK).
 - Browser path: a JWT without `aal2` sees nothing; a JWT for vendor A sees only A's inbox; edited `user_metadata` grants nothing; `anon` sees nothing.
 - Runtime roles cannot read other schemas and have `NOBYPASSRLS`.
+- authsec factor tables (D-081): no role but auth-security's runtime role reads or writes them; `anon`, `authenticated` and every other service's role see nothing; no column holds a code, PIN or email address in clear; a consumed challenge, and an approved or voided pending PIN, cannot be updated.
 - Vendor status: an applicant (`applied`, `under_review`) reads and writes its own vendor profile, locations and documents, cannot write catalogue rows that customers see, and cannot see orders, quote requests or payouts. No vendor status set → no rows on operational tables.
 - Catalogue search never returns a product or service of a vendor that is not approved (`applied`, `under_review`, `paused`, `rejected`, `closed`).
 - A vendor whose status becomes `paused` or `closed` loses every operational write: no catalogue writes, no order, booking or quote changes; its inbox rows are removed and no new ones are written.

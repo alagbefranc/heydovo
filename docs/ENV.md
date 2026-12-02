@@ -53,7 +53,7 @@ Kinds: **secret** (encrypted Worker secret / Secrets Store), **var** (plain Wran
 | | TURNSTILE_SECRET_KEY | secret | |
 | | SECURE_LINK_BASE_URL | var | https://heydovo.com/l/ |
 | | SUPABASE_JWKS_URL | var | |
-| | Passkeys and the emailed reset code (D-076) | — | Added at step 6: auth-security keeps only each passkey's public key; the variables passkeys need (for example the WebAuthn relying-party id) come with the WebAuthn library, a new dependency asked first [CONFIRM, D-076]. The code is emailed by notification-service, never through Telnyx |
+| | Passkeys and the emailed reset code (D-076) | — | Added at step 6: auth-security keeps only each passkey's public key; the variables passkeys need come with the WebAuthn library (`@simplewebauthn/server` 14.1.0 proposed, waiting for the owner's final OK, D-081 B2): a relying-party id and the exact origin per environment, separate for staging and production since both are under heydovo.com (exact hosts, D-081 B2) [names set at step 6]. The emailed code's address hash uses a secret key (D-081 readings; which service holds it, and its name, set at step 6 [CONFIRM]). The code is emailed by notification-service, never through Telnyx |
 | vendor-service | SUPABASE_URL | var | |
 | | SUPABASE_SECRET_KEY | secret | Server-only: invite staff, write `app_metadata` |
 | | DOCS_BUCKET | binding | R2, private |
