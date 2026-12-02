@@ -115,5 +115,9 @@ Decided or designed on 2026-11-27 and written into the docs: the spending hold a
 Accepted by choice, to keep the conversation low-friction:
 - On SMS the sender's phone number is the identity for chat, and it can be faked. The commands that cost money or stop a store (ready on a delivery order, pause, a cancellation that costs money) take a one-tap link our code texts, never a typed word (reply codes were replaced by links, D-074). Plain accept and decline, RESUME, address changes, disputes and reviews do not; they rely on the confirmation message, the dashboard and the step-up rule (steps 8, 16).
 
+## Staff records on staging (step 6, D-084)
+- The workflow's 6a gate ("Confirm email" and "Secure email change" on, no other sign-in providers) is a required tick box the person starting the run sets; it is not verified. Reading Supabase's auth settings through the Management API with the existing `SUPABASE_ACCESS_TOKEN` would verify it, but that is a new outbound call. [CONFIRM] (infra/CLAUDE.md, D-084 reading 4)
+- When a mapped sign-in's email differs from its stored `staff_roles.email`, the workflow stops and never changes the stored email. Whether it should update it instead. [CONFIRM] (infra/CLAUDE.md, D-084 reading 4)
+
 ## Dependencies
 - On or after 2026-12-05: pin cross-spawn to 7.1.0 (pnpm overrides in `pnpm-workspace.yaml`), check `pnpm why cross-spawn -r` shows only 7.1.0, and remove the CVE-2026-137199 line from `.trivyignore` (D-069). The waiver ends at the start of 2026-12-07 either way.
