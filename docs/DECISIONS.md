@@ -1046,3 +1046,16 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Readings applied (the security pass, finding H1):** a passed passkey check belongs to the browser that passed it, not to the link: `finishPasskeyCheck` returns a one-time secret (only its hash stored, a few minutes' life) that `setPin` and `unfreeze` must present, so a reader of the texted link cannot set the PIN while the customer passes the check. A stricter form of D-081 C3 and C5, within this decision's contract change.
 - **Docs to align:** docs/CONTRACTS.md and packages/contracts, docs/ALGORITHMS.md §7 and §18, docs/AUTH.md §2, services/auth-security-service/CLAUDE.md, services/api-gateway/CLAUDE.md.
 - **Status:** Approved; built with step 6 slice 6.
+
+### D-094 Step 6 slice 6 parts 2 and 3: the emailed code and changing a factor
+- **Question:** the points slice 6 part 1 left open before the emailed code (part 2) and adding, changing or removing a factor (part 3) can be built (services/auth-security-service/CLAUDE.md, "Not built, waiting on the owner").
+- **Decision** (the owner, 2026-12-02, "approve", each the recommended option):
+  1. **The email address** is kept by user-service with the profile; auth-security keeps only a keyed hash of it (HMAC with `EMAIL_HASH_KEY`, a Worker secret held only by auth-security and notification-service), so notification-service refuses to send a code to an address whose hash does not match.
+  2. **The lock across challenges:** 10 wrong emailed codes within 24 hours, across all challenges, lock the emailed code for 24 hours; the passkey and support still work.
+  3. **The email-confirm link:** a new link purpose, 24 hours (D-082 3.6 readings); opening it does nothing until the page's button.
+  4. **Sending the code:** one private method on notification-service, callable only by auth-security: a new row on infra/bindings/allow-list.json, approved here.
+  5. **The factor page:** a new link purpose, 15 minutes, the PIN required (like the Vault, D-091 item 2).
+  6. **The freeze from a factor change's undo link** (D-081 C9, D-082 3.7): its own freeze kind, liftable only by staff; the customer's unfreeze page refuses it.
+  7. **The 72-hour clock while blocked or frozen:** it pauses during a block or freeze and resumes where it stopped when it is lifted.
+- **Docs to align:** docs/CONTRACTS.md and packages/contracts (link purposes, notification-service's method, the email factor), docs/ALGORITHMS.md §7 and §18, docs/AUTH.md §2, docs/ENV.md (`EMAIL_HASH_KEY`), docs/RLS_POLICIES.md, docs/THREAT_MODEL.md, infra/bindings/allow-list.json, services/auth-security-service/CLAUDE.md, services/notification-service/CLAUDE.md.
+- **Status:** Approved; built with step 6 slice 6 parts 2 and 3 (notification-service's side of the method at its own step).
