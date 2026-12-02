@@ -31,12 +31,16 @@ select results_eq(
             ('created_at'), ('expires_at'), ('used_at') $$,
   'secure_links holds the token''s hash only: no column for the raw token');
 
+-- A one-column unique index on token_hash. indkey is an int2vector, whose subscripts start at 0,
+-- so it is read by position, never compared with an array (array equality also compares bounds).
+-- No such index is false, never NULL.
 select ok(
-  (select indisunique from pg_index
-   where indrelid = 'authsec.secure_links'::regclass
-     and indkey::int2[] = array[(select attnum from pg_attribute
-                                 where attrelid = 'authsec.secure_links'::regclass
-                                   and attname = 'token_hash')]::int2[]),
+  (select coalesce(bool_or(i.indisunique), false)
+   from pg_index i
+   join pg_attribute a on a.attrelid = i.indrelid and a.attnum = i.indkey[0]
+   where i.indrelid = 'authsec.secure_links'::regclass
+     and i.indnatts = 1
+     and a.attname = 'token_hash'),
   'token_hash is unique (the lookup resolveLink makes)');
 
 select ok(
