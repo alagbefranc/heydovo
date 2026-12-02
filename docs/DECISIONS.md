@@ -27,7 +27,7 @@ Every decision the owner made in a question-and-answer round, dated, so later se
 ### D-004 to D-008 The five design issues (owner picked the recommended option for each)
 - **D-004 PIN reset:** after any reset, wallet approvals are capped at $50 in total for 24 hours and the person is alerted; a SIM change or port reported by the number lookup blocks wallet approvals for 72 hours (options 1B + D). docs/ALGORITHMS.md §7, §18.
 - **D-005 The wallet trusts a PIN only through a one-time approval** that it redeems with auth-security (option 2C). docs/ALGORITHMS.md §8.
-- **D-006 Spoofable vendor text commands:** a reply code only for commands that cost money or stop the store, buttons on WhatsApp and RCS, and the same rule for customer cancellations that cost money (option 3B). docs/ALGORITHMS.md §14, §17.
+- **D-006 Spoofable vendor text commands:** a reply code only for commands that cost money or stop the store, buttons on WhatsApp and RCS, and the same rule for customer cancellations that cost money (option 3B). docs/ALGORITHMS.md §14, §17. (Superseded in part by D-074: a link our code sends replaces the reply code.)
 - **D-007 The tracking link never shows the pickup code** (option 4B). docs/ALGORITHMS.md §16.
 - **D-008 Delivery fee:** the customer pays exactly the fee shown; the platform absorbs increases and keeps decreases, both through `delivery_subsidy_expense` (option 5B). docs/ALGORITHMS.md §3, §6.
 - **Status:** Applied.
@@ -127,6 +127,7 @@ Every decision the owner made in a question-and-answer round, dated, so later se
 - **Decision:** one code answers both YES and NO for an alert. The code (for example 4F9) is a reference to which alert is being answered, uses the no-lookalike alphabet and expires with the alert. A YES by SMS must never by itself unlock money, a PIN reset or a sensitive change, because in a SIM swap the attacker controls SMS: YES can only continue to the secure link plus OTP or PIN step. NO always acts immediately (block or freeze).
 - **Open:** the owner asked to be quoted the "step-up hour" section if it means something else. It does (docs/ALGORITHMS.md §14 and §17: a vendor rule for unusual plain SMS commands); the quote and the question went back to the owner on 2026-11-29.
 - **Status:** Applied. The step-up hour question was answered by D-034.
+- **Note (2026-12-02):** the typed alert code by SMS is superseded by D-074 (the alert's link instead).
 
 ### D-026 Refund approvals
 - **Decision:** `refundTwoPersonThresholdCents` = 10000 ($100). Refunds decided by policy (vendor declined, auto-cancel, never delivered, missing items with a photo) are system refunds with no staff approval. Staff goodwill refunds: one approver up to $100, two above. Per-staff daily cap `refundStaffDailyCapCents` = 50000 ($500); above it a second approver is needed.
@@ -185,12 +186,14 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Decision:** keep it. The code is secret: shown in the vendor portal (logged in with 2FA) and sent to the owner by push and email, never by SMS to the same number. One code covers any vendor action in that hour. At most 3 wrong tries; then vendor actions from that number are blocked for the rest of the hour (portal only) and the owner is alerted.
 - **Files:** packages/contracts (auth-security `getStepUpCode`, `listStepUpCodes`, `verifyActionCode` note; settings `codeMaxTries.vendorStepUp` = 3), docs/CONTRACTS.md, services/auth-security-service/CLAUDE.md, services/notification-service/CLAUDE.md, services/agent-orchestrator/CLAUDE.md; template `vendor.stepup_code_required` (D-043).
 - **Status:** Applied in the contracts and service docs; docs/ALGORITHMS.md §14 and §17 under D-040 and D-042.
+- **Note (2026-12-02):** the step-up code typed by text is superseded by D-074: for that hour, vendor actions from that number work only in the vendor portal.
 
 ### D-035 "That wasn't me" freezes; unfreezing
 - **Question:** may a customer's "this wasn't me" freeze the account, and how is it answered by SMS?
 - **Decision:** yes. On RCS and WhatsApp a button whose id carries the alert id. By SMS a typed reply with the alert code ("not me 4F9"); the agent may read natural wording, but the code is checked in code, never by the model. At most 3 wrong codes per alert, then typed freezes stop for that alert. A freeze blocks wallet spending and voids open PIN and payment links. Unfreezing needs the secure link, an OTP and the PIN. "Yes, it was me" never unlocks anything.
 - **Files:** packages/contracts (auth-security `freeze` with `phoneE164` + `code`, `unfreeze`, link purpose `unfreeze`, `refType: alert` on action codes, settings `codeMaxTries.notMe` = 3), docs/CONTRACTS.md, services/auth-security-service/CLAUDE.md, services/agent-orchestrator/CLAUDE.md, services/api-gateway/CLAUDE.md, services/wallet-payments-service/CLAUDE.md; templates `security.was_this_you`, `security.frozen`, `security.unfrozen` (D-043).
 - **Status:** Applied in the contracts and service docs.
+- **Note (2026-12-02):** the typed "not me 4F9" reply is superseded by D-074 (the alert's link, and a button where its reply reaches our code).
 
 ### D-036 Payout setup takes the verified actor
 - **Question:** D-021 left `wallet.createConnectOnboardingLink` taking the vendor's session token. Keep the exception or switch to the actor?
@@ -219,6 +222,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Files:** docs/CONVERSATION.md (D-041), packages/contracts (templates, agent tool guard text), docs/CONTRACTS.md, services/agent-orchestrator/CLAUDE.md, services/notification-service/CLAUDE.md, services/messaging-gateway/CLAUDE.md, packages/contracts/CLAUDE.md.
 - **How it was applied:** the SMS reply codes of D-006 (READY for a delivery order, PAUSE, a cancellation that costs the customer money) stay, because they defend against a faked sender; only their wording changes ("When it's ready, just tell me and add 4F9"). Supersedes the "reply YES D4821" wording of D-024.
 - **Status:** Applied in the contracts and service docs.
+- **Note (2026-12-02):** the SMS reply codes are superseded by D-074 (a link for ready, pause and paid cancellations).
 
 ### D-040 Protected docs aligned with D-003 and D-021 to D-039
 - **Question:** may the protected docs be updated to match these decisions?
@@ -244,6 +248,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **What changed in §14:** retitled "Vendors by text"; verified staff numbers get a vendor-mode agent with vendor tools only, reading natural messages ("got it, ready in 20", "out of palm oil", "close early today"); every action is confirmed back with the ref; "the model reads, the tools act" (role, location, state and first-action-wins checks as on the dashboard; codes checked in code; the pickup code still needed); "ask, don't guess" (one-line question when a message could mean more than one order); short forms parsed in code but never asked for; the SMS reply codes of D-006 kept, worded without keywords ("When it's ready, just tell me and add 4F9", "Close orders for the rest of today? If yes, reply with 9CX"); the 5-wrong-codes rule unchanged; the step-up hour as in D-034 (secret code, portal and owner push/email, never SMS, one code per hour, 3 tries, dashboard only); a costly customer cancellation by SMS needs a reply with the code, not "YES <code>".
 - **Read literally (flagged to the owner):** "every vendor action from that number" during a step-up hour includes WhatsApp, and a handover then needs both the pickup code and the step-up code.
 - **Status:** Applied.
+- **Note (2026-12-02):** reply codes and the step-up code typed by text are superseded by D-074.
 
 ### D-043 Template keys for the full-agent conversation
 - **Decision:** (owner's request with D-041) new keys `security.was_this_you`, `security.frozen`, `security.unfrozen`, `vendor.stepup_code_required`, `marketing.footer_stop`.
@@ -251,6 +256,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Files:** packages/contracts (src/templates, tests, fixtures, CLAUDE.md), docs/CONTRACTS.md, docs/OPEN_ITEMS.md (Meta list), services/messaging-gateway/CLAUDE.md.
 - **Open (for the owner):** CONVERSATION §8 names `delivery.delayed`; the contracts keep `delivery.short_delay` until you confirm the rename. The French copy still needs a native speaker (`FRENCH_COPY`).
 - **Status:** Applied.
+- **Note (2026-12-02):** the code wording in these templates (`security.was_this_you` on SMS, `vendor.stepup_code_required`) is superseded by D-074.
 
 ### D-044 Hey Dovo Workers use heydovo.com addresses, never the shared workers.dev one
 - **Question:** the first dev deploy showed at `heydovo-worker-template-dev.edgemail.workers.dev`. Why "edgemail"?
@@ -285,6 +291,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Second review:** an independent pass over these fixes found three problems in them (per-phone code counting broke "per alert"; a staff account closing through user-service would have failed the step-up; the dual-role answer overrode ALGORITHMS §17); all three were corrected before the commit.
 - **Open (for the owner):** the dual-role answer rule; self-unfreeze after an attacker's PIN reset; a link fallback in the SMS "Was this you?"; vendor-mode tools as a contract; the step-up lock-out a spoofer can trigger; paused or closed vendors seeing their in-flight orders and payouts; protected docs still describing the old YES matcher (SECURITY.md lines 38, 48, 53, 104, 105; THREAT_MODEL.md line 57; AUTH.md §2 has no unfreeze row; ALGORITHMS §4 and the §17 dual-role answer).
 - **Status:** Applied (questions above open).
+- **Note (2026-12-02):** "only the step-up code is accepted" during a step-up hour is superseded by D-074 (the vendor portal only, for that hour).
 
 ## 2026-11-30, fourth round ("all recommended")
 
@@ -301,6 +308,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Files:** packages/contracts (`unfreeze` note, `verifyActionCode` note, `vendorStatus: "approved_or_inactive"` on the five read routes, "Was this you?" templates with `notMeUrl`, `vendor.sms_locked`, tests), docs/CONTRACTS.md, docs/BUILD_PLAN.md (step 16 prerequisite), services/agent-orchestrator, auth-security-service, api-gateway, order-booking-service, wallet-payments-service CLAUDE.md; docs/ALGORITHMS.md, docs/SECURITY.md, docs/THREAT_MODEL.md, docs/AUTH.md, docs/RLS_POLICIES.md, docs/CONVERSATION.md §5 and §6 (one sentence each).
 - **How it was applied (docs):** a paused or closed vendor may read all of its own order, booking and payout rows, history included (its own data, no writes). The protected docs and CONVERSATION.md §5, §6 and the §9 alert example were aligned in a separate commit.
 - **Status:** Applied (3 is a task before step 16).
+- **Note (2026-12-02):** item 2's step-up code typed by text and item 4's alert code on SMS are superseded by D-074 (the vendor portal only for that hour; the alert's link).
 
 ### D-048 Step 2 decisions
 - **Question:** the four questions of the Step 2 (packages/sdk) plan.
@@ -313,6 +321,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Files:** packages/contracts (primitives, fixtures, tests), docs/CONTRACTS.md, docs/BUILD_PLAN.md (step 2 "Done when"), packages/sdk/CLAUDE.md, services/messaging-gateway, agent-orchestrator, auth-security-service, order-booking-service CLAUDE.md, docs/ALGORITHMS.md §14, §16, §17, docs/RLS_POLICIES.md.
 - **Open (for step 3):** two conventions for internal database access predate this: docs/RLS_POLICIES.md treats background work as actor kind `system`, while docs/SECURITY.md and vendor-service use `app.scope = 'internal'` (the outbox entry follows `app.scope`). Settle one with the first service's RLS baseline. (Settled in D-054: `system` only.)
 - **Status:** Applied.
+- **Note (2026-12-02):** the code format still serves pickup codes; reply, alert and step-up codes are no longer typed (D-074).
 
 ### D-049 TypeSafe skill
 - **Question:** the owner asked to install the TypeSafe skill and use it on this project; which installation method?
@@ -487,6 +496,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
   8. **HSTS** on for heydovo.com.
 - **Readings applied:** HSTS with a max-age of one year and `includeSubDomains`, without `preload` (preload is hard to undo; it can be added once production is settled), and `nosniff`. The AI Gateway is authenticated (Cloudflare requires it for new gateways; Workers reach it through their AI binding, which needs no token), keeps logs (docs/ALGORITHMS.md §22) and never caches responses (docs/SECURITY.md). Item 3 applies only while an over-cap choice is open; a lone CANCEL at any other time is the opt-out of D-059 alone. WAF and rate-limit rules are built with the public routes they protect (api-gateway and the website routes, docs/BUILD_PLAN.md step 4), not before. With HSTS: Always Use HTTPS (a browser reads HSTS only over HTTPS) and TLS 1.2 at least (docs/SECURITY.md, "TLS everywhere"). Item 5 decides only `ops@`: where `support@`, `privacy@` and `vendors@` go, and the DMARC policy (monitoring only, `p=none`, until then), are the owner's (docs/OPEN_ITEMS.md). The zone-wide settings (HSTS, TLS, Email Routing rules, DMARC) are set by one environment only, staging until production exists, since both share heydovo.com (D-044).
 - **Status:** Applied in docs (this entry's items replace the matching [CONFIRM]s); infra items built with step 3.
+- **Note (2026-12-02):** item 1's "READY carries the reply code by SMS" is superseded by D-074 (a one-tap link); item 7 by D-073.
 ### D-061 Monitoring for staging: the database check, the R2 backups and a weekly all-clear
 - **Question:** how the monitoring part of docs/BUILD_PLAN.md step 3 runs the daily database check of D-059, the nightly R2 backup copy of D-059 (option a) and its erasure, and how the owner knows the monitoring itself still runs.
 - **Decision** (the owner, 2026-11-30, each the recommended option):
@@ -646,3 +656,24 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Supersedes:** for texts answered by the Telnyx assistant: D-050's "before any model sees a message", the consent check in code (§4) and the reply filter (§23, D-059 item 9's "replies still go through the output filter"); D-060 item 7's split (the AI Gateway limit covers only what our own code sends to OpenAI; the conversation's model is billed by Telnyx); D-072's question on the key's reach. The old entries carry a note.
 - **Docs still to align (after the design doc is approved):** the design doc docs/design/telnyx-assistant.md first, then docs/ARCHITECTURE.md, docs/CONVERSATION.md, docs/CONTRACTS.md, docs/BUILD_PLAN.md (steps 8, 16, 21), CLAUDE.md, services/messaging-gateway and services/agent-orchestrator CLAUDE.md, docs/LAUNCH.md, docs/TESTING.md, and the protected docs: docs/SECURITY.md, docs/THREAT_MODEL.md, docs/ALGORITHMS.md (§4, §14, §15, §17, §22, §23), docs/ENV.md. The privacy drafts (with the lawyer): Telnyx processes conversation content with AI.
 - **Status:** Decided (the four answers). The design is not yet approved, so nothing is built on it (D-072).
+- **Note (2026-12-02):** its open points on the YES on texts and on actions without a PIN step are answered by D-074.
+
+### D-074 PINs and codes only through a link, never typed in chat (the pickup code excepted)
+- **Question:** D-073's open points: with the Telnyx assistant reading every text, what is the explicit YES on texts, and how are actions that cost money confirmed when they have no PIN step (a cancellation with a fee, vendor commands with a reply code).
+- **Decision** (the owner, 2026-12-02): "no like pin and code we send them a link never add it in chat": a PIN or a code is never typed in chat; our code sends a link and the person enters it on our page. Then, asked how it applies (the pickup code, 3, is the one code still typed):
+  1. **The order's YES:** the secure page, which shows the summary from order-booking, is the explicit YES on every channel: the PIN for a wallet order; for a payment-link order, our summary page and then Stripe's checkout. A "yes" in chat only makes our code send the link.
+  2. **Vendor actions that cost money or stop the store** (ready on a delivery order, which books the courier, and pausing the store): a link our code texts to the staff phone replaces the reply code; one tap, one use, only for that order and action, valid until the order moves on. For a pause, which has no order, the link is bound to that store's pause and is short-lived, like today's pause code.
+  3. **Pickup handover:** staff still text the customer's pickup code ("picked K7P2QX"); it is the customer's code read at the counter, and our code checks it.
+  4. **The step-up hour** (docs/ALGORITHMS.md §14): for that hour, vendor actions from that number work only in the vendor portal (signed in with 2-step verification); texts get a reply saying so. The step-up code is no longer typed in chat.
+- **Readings applied:**
+  - The vendor link (2) applies on every channel where a typed word would otherwise decide, since the vendor's words now reach our code through the model. On WhatsApp and RCS a button whose tap reaches our code with its token (D-006, §17) still works in its place [CONFIRM Telnyx, below]; where it does not, the link.
+  - Other actions that cost money and used a chat code or a chat word: a customer's cancellation that costs money (D-006) and the over-cap choice (§4) go through a link our code sends, confirmed on the page, as the owner answered for actions without a PIN step.
+  - "This wasn't me": the alert's link (and a button where its reply reaches our code); the typed alert code ("not me 4F9", D-025, D-035) goes away.
+  - Stays plain text: vendor commands that neither cost money nor stop the store (D-006), the pickup code (3), STOP / ARRÊT and HELP (carriers require them as words).
+  - The assistant never asks for a PIN or a code; when someone types one, it only calls a tool so our code sends the right link (and §15 applies if our code receives the message).
+- **Open:**
+  - One-time codes (docs/AUTH.md) are texted to the phone today and typed on the secure page or in the dashboard, never to Dovo; unchanged until the owner says whether "never add it in chat" covers a texted code.
+  - [CONFIRM Telnyx] whether the attached assistant sees texts our code sends from the same number (a one-time code or a link in its conversation history), and whether WhatsApp and RCS button replies reach our code while it is attached.
+- **Supersedes:** D-073's open points on the YES on texts and on actions without a PIN step (answered above); the reply codes of D-006 for ready, pause and paid cancellations, and D-039's "the SMS reply codes stay"; the typed alert code of D-025 and D-035, and D-047 item 4; the step-up code typed by text (D-034, D-046's "only the step-up code is accepted", D-047 item 2; §14, §17, §18, docs/CONVERSATION.md §5); D-048's reply and step-up code format where it serves typed codes; D-060 item 1's "READY carries the reply code by SMS"; the code wording in D-042 and D-043's templates (`security.was_this_you` on SMS, `vendor.stepup_code_required`). The consent check in code (§4, docs/CONVERSATION.md §3) no longer decides a charge on texts answered by the Telnyx assistant. The old entries carry a note.
+- **Docs still to align (with D-073's design doc):** docs/ALGORITHMS.md §4, §8 (a new link purpose for the vendor's one-tap action), §14, §17, §18; docs/CONVERSATION.md §3 and §5; docs/ALGORITHMS.md §19 (the over-cap choice); docs/AUTH.md §2 ("Pay by link"), §3 (the portal-only hour) and where it and docs/SECURITY.md describe reply codes; docs/THREAT_MODEL.md (the vendor action link); apps/secure-pages (the pay-link summary, paid-cancellation, over-cap and vendor action pages, with their §8 link purposes); apps/vendor-portal (the step-up hour); docs/CONTRACTS.md and packages/contracts (templates, link purposes, `getStepUpCode`, `codeMaxTries`, `freeze`'s code: a contract change, asked first at the step that builds it); services/messaging-gateway, agent-orchestrator, vendor-service, auth-security-service and notification-service CLAUDE.md.
+- **Status:** Partly applied: recorded here and in the old entries' notes; the docs are aligned with D-073's design doc.
