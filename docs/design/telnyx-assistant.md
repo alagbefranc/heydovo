@@ -1,6 +1,6 @@
 # Dovo on Telnyx: texts run by our code, calls by a Telnyx voice assistant (D-077)
 
-2026-12-02. **Status: proposal, for the owner's approval before steps 8, 16 and 21 build on it** (D-072, D-077). It replaces the attached-assistant design (D-073 item 1) and is the security pass (Fable 5.2; Mythos was not available). Telnyx facts come from its samples and skills (appendix); unknowns are **[CONFIRM]**, those for Telnyx [Q1] to [Q12], which replace the old T1 to T22. Older references: "section 6" is now 3.4; "section 10" is now 4.
+2026-12-02. **Status: approved by the owner (D-078), with the eight new rules of section 7; steps 8, 16 and 21 build on it** (D-072, D-077). It replaces the attached-assistant design (D-073 item 1) and is the security pass (Fable 5.2; Mythos was not available). Telnyx facts come from its samples and skills (appendix); unknowns are **[CONFIRM]**, those for Telnyx [Q1] to [Q12], which replace the old T1 to T22. Older references: "section 6" is now 3.4; "section 10" is now 4.
 
 ## For the owner, in short
 
@@ -8,7 +8,7 @@
 - **Money (D-074).** On every channel a "yes" only makes our code text a link; the secure page is the explicit YES.
 - **Telnyx's samples show this in two parts:** one answers each text with a Telnyx-hosted model and no tools; another runs tools in its own code, started by an operator. Joining them is our own work (agent-orchestrator).
 - **Calls are the weaker channel.** A Telnyx voice assistant hears the caller before our code does (section 3).
-- **Your decisions** (section 7): where the model's Telnyx key lives, the voice rules, deleting voice conversations at Telnyx.
+- **Your decisions** (section 7, approved in D-078): the model relay in messaging-gateway, budgets, the voice rules, the kill switch, deleting voice conversations at Telnyx, settings from the repository, the resend-link tool, fallbacks and STOP.
 - **Open at Telnyx** (12 questions, down from 22): what it keeps of model requests, where models run (USA, EU, AUS or UAE, not Canada), whether a bare "cancel" opts a customer out.
 - **The shared account** still lets its users read every text we send, links and codes included (D-076 limits the gain).
 
@@ -39,18 +39,18 @@ SENDS summaries, links, codes: our templates
 | History | Memory for an hour, or SQLite | ConversationDO and our database in Canada, 12 months (§22), erasable |
 | Consent, idempotency | None | §4's check in code decides only "text the link", the page is the YES; a key built in code (phone, draft or order version, tool, ref) |
 
-**Unchanged (D-074, D-075).** One-tap links (one button, behind Turnstile) for a vendor's "ready" on a delivery and "pause"; links for a cancellation with a fee and the over-cap choice; the alert's link or button for "this wasn't me" (proposed: if typed instead, a `report_not_me` tool only resends that link); a portal-only step-up hour; a free cancellation from chat. §15 in the gateway catches a typed PIN or code.
+**Unchanged (D-074, D-075).** One-tap links (one button, behind Turnstile) for a vendor's "ready" on a delivery and "pause"; links for a cancellation with a fee and the over-cap choice; the alert's link or button for "this wasn't me" (approved, D-078: if typed instead, a `report_not_me` tool only resends that link); a portal-only step-up hour; a free cancellation from chat. §15 in the gateway catches a typed PIN or code.
 
 ## 2. Telnyx inference
 
 - **The API.** OpenAI-compatible chat completions with `tools`, `tool_choice`, `response_format`, `max_tokens`, `region` and `mode`. Telnyx's skill marks `/v2/ai/chat/completions` (the path D-077 names) as deprecated for `/v2/ai/openai/chat/completions`; we build on the newer one [Q3]. We send no user or conversation id.
-- **Model choice (D-073 item 3, D-077).** `GET /v2/ai/models` gives each model's `owned_by`, `pricing`, `regions`, `languages` and `is_vision_supported`. We shortlist two or three with `owned_by: telnyx` (appendix). Our evaluation suite decides (prompt injection, French, tool accuracy): the cheapest that passes, with a second as fallback. A model from another provider served through Telnyx needs your OK. **No model is approved for production yet.** Proposed: photos need a model with vision; without one they go to a person.
-- **Where the key lives (your decision).** A Telnyx key reaches the whole shared account, and docs/ENV.md rule 6 allows one per environment. Only messaging-gateway talks to Telnyx (CLAUDE.md, its own CLAUDE.md). Recommended: one internal relay method there that only agent-orchestrator may call (service binding). It forwards a model request with allowed models, a token ceiling and the region fixed in code, enforces the budgets, and never logs a prompt or reply in full. Its "never calls a model" rule is reworded. A second key in agent-orchestrator only if Telnyx can limit a key to inference [Q4].
+- **Model choice (D-073 item 3, D-077).** `GET /v2/ai/models` gives each model's `owned_by`, `pricing`, `regions`, `languages` and `is_vision_supported`. We shortlist two or three with `owned_by: telnyx` (appendix). Our evaluation suite decides (prompt injection, French, tool accuracy): the cheapest that passes, with a second as fallback. A model from another provider served through Telnyx needs your OK. **No model is approved for production yet.** Approved (D-078): photos need a model with vision; without one they go to a person.
+- **Where the key lives (approved, D-078).** A Telnyx key reaches the whole shared account, and docs/ENV.md rule 6 allows one per environment. Only messaging-gateway talks to Telnyx (CLAUDE.md, its own CLAUDE.md). One internal relay method there that only agent-orchestrator may call (service binding). It forwards a model request with allowed models, a token ceiling and the region fixed in code, enforces the budgets, and never logs a prompt or reply in full. Its "never calls a model" rule is reworded. A second key in agent-orchestrator is not approved; it would need the owner's OK, and only if Telnyx can limit a key to inference [Q4].
 - **Cost.** Telnyx bills tokens against the account's balance; nothing shows the profile's $5 daily limit capping AI [Q3]. D-060's $50 a month for staging becomes a limit in our code.
 - **Cloudflare AI Gateway in front** would restore its cap, rate limits and logs, if it can front a custom OpenAI-compatible provider [CONFIRM Cloudflare]. If not, the code limits stand alone.
-- **Limits in code:** tokens and turns per number per day (lower for unverified numbers); tool calls per turn; `max_tokens`; a short history window; a global daily budget (alerts at 50% and 80%). Per-number limits come first: a few numbers could otherwise exhaust the global budget and switch Dovo off for everyone. Proposed: at 100% only unverified numbers get the fixed reply; verified customers keep the model up to a second, higher ceiling. At Telnyx: balance alerts, auto-recharge off or capped.
+- **Limits in code:** tokens and turns per number per day (lower for unverified numbers); tool calls per turn; `max_tokens`; a short history window; a global daily budget (alerts at 50% and 80%). Per-number limits come first: a few numbers could otherwise exhaust the global budget and switch Dovo off for everyone. Approved (D-078): at 100% only unverified numbers get the fixed reply; verified customers keep the model up to a second, higher ceiling. At Telnyx: balance alerts, auto-recharge off or capped.
 - **What Telnyx keeps [Q1, Q2].** Unknown: logging of request and reply text, how long, who can read it, training, sub-processors. Assume content leaves Canada.
-- **Failure (proposed).** One retry, the fallback model, then `error.generic` and a person.
+- **Failure (approved, D-078).** One retry, the fallback model, then `error.generic` and a person.
 
 ## 3. Calls (step 21)
 
@@ -63,7 +63,7 @@ SENDS summaries, links, codes: our templates
 
 **The YES (D-073 item 2).** A spoken yes only makes our code text the link. A spoken PIN is not repeated: a no-argument tool makes our code text the change-PIN link (D-075), and what we receive is masked (§23).
 
-**Proposed (your OK):** without full attestation, general answers and "I'll text you" only; customers only at launch; no pickup code by voice.
+**Approved (D-078):** without full attestation, general answers and "I'll text you" only; customers only at launch; no pickup code by voice.
 
 ### 3.2 Forbidden settings and the drift check
 Assistants, profile and number are defined in the repository. Never allowed, and compared:
@@ -72,10 +72,10 @@ Assistants, profile and number are defined in the repository. Never allowed, and
 - must hold: recording off, `disable_dtmf` on, `privacy_settings.data_retention` false [Q10], our URLs, model and instructions;
 - profile: no assistant after step 8, webhook URLs, destinations, spend limit, redaction, auto-responses, `ai_opt_out_detection_enabled` off; number: profile and voice connection.
 
-The check polls `/audit_events` for our resources often (it names the user; best-effort [Q4]) and compares everything daily. On drift: alert and re-apply at once (D-075), webhook URLs and profile settings always; only re-attaching an assistant waits while the kill switch is on. Proposed (your OK): a changed tool, start or profile webhook URL also flips the kill switch, after the URL is put back. A start webhook without our `assistant_id` fails closed.
+The check polls `/audit_events` for our resources often (it names the user; best-effort [Q4]) and compares everything daily. On drift: alert and re-apply at once (D-075), webhook URLs and profile settings always; only re-attaching an assistant waits while the kill switch is on. Approved (D-078): a changed tool, start or profile webhook URL also flips the kill switch, after the URL is put back. A start webhook without our `assistant_id` fails closed.
 
 ### 3.3 The kill switch (D-075)
-Texts: a flag in our code; no model call, a fixed reply; it no longer depends on Telnyx. Calls: our code detaches the voice assistant and the tool endpoint refuses everything [Q11]. Greeting: the profile's assistant set to null. It flips by hand, at the second budget ceiling (as section 2 proposes: at the first, only unverified numbers get the fixed reply), or on filter blocks from several numbers.
+Texts: a flag in our code; no model call, a fixed reply; it no longer depends on Telnyx. Calls: our code detaches the voice assistant and the tool endpoint refuses everything [Q11]. Greeting: the profile's assistant set to null. It flips by hand, at the second budget ceiling (section 2, approved in D-078: at the first, only unverified numbers get the fixed reply), or on filter blocks from several numbers.
 
 ### 3.4 The shared account
 
@@ -83,7 +83,7 @@ Texts: a flag in our code; no model call, a fixed reply; it no longer depends on
 |---|---|
 | Read and export message records: every text both ways, links and one-time codes included | Cannot be prevented. D-076: a PIN reset needs a passkey or emailed code; order links need the PIN; a one-tap vendor link could be used once. Few users, 2FA, redaction if it hides bodies [Q7] |
 | Read voice conversations; plant a turn or fake tool result in one | Results stay small; conversations deleted after the call (section 6); guards never read Telnyx's history, and identity comes only from the signed start webhook |
-| Change the assistant, a tool URL or the profile's webhook | Drift check, audit poll, kill switch; proposed: an alarm when inbound texts stop arriving |
+| Change the assistant, a tool URL or the profile's webhook | Drift check, audit poll, kill switch; an alarm when inbound texts stop arriving (D-078) |
 | Text from our number (a fake PIN page) | Cannot be prevented; D-076 limits the gain |
 | Use the model on our bill; send test tool calls | Balance alerts; per-call token, call-in-progress rule [Q9] |
 
@@ -108,7 +108,7 @@ Approved (D-075), attached to `+14375633122` through the profile once the key is
 
 ## 5. STOP, HELP and opt-out
 
-- **One reply per keyword.** Our gateway matches the keywords itself, records the opt-out (also from `autoresponse_type`; a hash, §22) and refuses non-essential sends. Proposed: **Dovo answers.** Opt-out words get `messaging.stop_confirmed` from the gateway (D-059, D-060); START and REPRENDRE get our opt-in reply; HELP and AIDE go to the agent, which gives the vendor or customer help (D-048). Telnyx's auto-responses for these keywords are then off, if the opt-out still registers when they are [Q5]. If they cannot be off, Telnyx's text (English and French sets for Canada, set from the repository) is the one reply and ours stays silent; it cannot then say an order was cancelled too, which comes back to you.
+- **One reply per keyword.** Our gateway matches the keywords itself, records the opt-out (also from `autoresponse_type`; a hash, §22) and refuses non-essential sends. Approved (D-078): **Dovo answers.** Opt-out words get `messaging.stop_confirmed` from the gateway (D-059, D-060); START and REPRENDRE get our opt-in reply; HELP and AIDE go to the agent, which gives the vendor or customer help (D-048). Telnyx's auto-responses for these keywords are then off, if the opt-out still registers when they are [Q5]. If they cannot be off, Telnyx's text (English and French sets for Canada, set from the repository) is the one reply and ours stays silent; it cannot then say an order was cancelled too. That whole fallback comes back to you before it is built (D-078).
 - **The risk.** CANCEL, END and QUIT, the usual North American opt-out words, are treated so in Telnyx's samples (appendix). If Telnyx or a carrier does the same in Canada, a customer who texts only "cancel" may get no order updates or links until they text START [Q5]. Dovo never asks for a one-word reply (D-059). While an over-cap choice is open, it is the opt-out and also cancels that order (full refund, the vendor paid for prepared items); Dovo's one confirmation says both (D-060 item 3, §4, §19) and must still reach a number that just opted out [Q5]. At any other time it is the opt-out alone.
 - **`ai_opt_out_detection_enabled`** has Telnyx's AI detect "non-standard" opt-outs; it could read "cancel my order" as one. Off, and in the drift check.
 - **To test on staging:** each keyword in both languages; CANCEL, END, QUIT alone, and with an over-cap choice open; "cancel my order", "annule ma commande"; a send to an opted-out number; exactly one reply per keyword; RCS and WhatsApp; once with the greeting assistant attached, and whether its opt-outs survive step 8 [Q12].
@@ -117,7 +117,7 @@ Approved (D-075), attached to `+14375633122` through the profile once the key is
 
 - **We hold** the conversation, in Canada, masked, 12 months (§22). For texts Telnyx keeps no conversation history; it sees each model request [Q1] and keeps a record of every text [Q7].
 - **Calls:** Telnyx holds the transcript and tool calls. Recording off; retention at the minimum [Q10].
-- **Erasure.** `DELETE /ai/conversations/{id}` exists. Proposed (your OK): delete each voice conversation once the call has ended and our masked record is stored; `user.closed` deletes any left. Message records have no delete; Telnyx's retention is the only control [Q7].
+- **Erasure.** `DELETE /ai/conversations/{id}` exists. Approved (D-078): delete each voice conversation once the call has ended and our masked record is stored; `user.closed` deletes any left. Message records have no delete; Telnyx's retention is the only control [Q7].
 - **Law 25.** Model requests and calls are processed outside Canada. Before real customers: a privacy assessment naming Telnyx as carrier and AI processor, the model and region; processing terms; no training, in writing.
 - **Privacy drafts (EN, FR):** an AI answers; secrets are hidden before it reads a text; on a call Telnyx's voice AI hears the caller directly; countries; retention.
 
@@ -134,19 +134,19 @@ Approved (D-075), attached to `+14375633122` through the profile once the key is
 | 17 notification | Vendor alerts carry links, not codes |
 | 21 voice | Start webhook, per-call token, signed tool endpoint, drift check, kill switch, transcript masking, deletion |
 
-**Protected docs, aligned under D-052 with D-074 to D-077:** SECURITY ("AI agent", the LLM table, privacy), THREAT_MODEL §3 (Telnyx inference; voice assistant to tool endpoint; Telnyx account users), ALGORITHMS §4, §8, §14, §15, §17, §18, §22, §23, AUTH §2 and §3, ENV (no OpenAI variables in agent-orchestrator; voice tool secrets).
+**Protected docs, aligned under D-052 with D-074 to D-078:** SECURITY ("AI agent", the LLM table, privacy), THREAT_MODEL §3 (Telnyx inference; voice assistant to tool endpoint; Telnyx account users), ALGORITHMS §4, §8, §14, §15, §17, §18, §22, §23, AUTH §2 and §3, ENV (no OpenAI variables in agent-orchestrator; voice tool secrets).
 
 **Approved (D-075):** the kill switch; re-apply on drift; the typed-secret link; a free cancellation in chat.
 
-**New rules needing your OK:**
-1. The model relay in messaging-gateway (or a second key).
+**New rules, approved by the owner (D-078):**
+1. The model relay in messaging-gateway (the only holder of the key).
 2. D-060's $50 as a code limit; lower limits for unverified numbers; the kill switch at the global budget, unverified numbers first.
 3. Voice: section 3.1's rules (call in progress, per-call token, attestation limits, customers only, no pickup code by voice).
-4. The kill switch on a changed URL; how often the audit poll runs.
+4. The kill switch on a changed URL; a regular audit-log poll (its interval set at step 8).
 5. Deleting voice conversations at Telnyx.
 6. The gateway applying assistant, profile and number settings with the key.
 7. `report_not_me` (resends the alert's link).
-8. The fallback model; photos to a person without a vision model; the stopped-texts alarm; which side answers STOP and HELP (section 5).
+8. The fallback model; photos to a person without a vision model; the stopped-texts alarm; Dovo answers STOP and HELP (section 5; if Telnyx's auto-responses cannot be turned off, back to the owner).
 
 **Unprotected:** ARCHITECTURE, CLAUDE.md, CONVERSATION, CONTRACTS, BUILD_PLAN, service CLAUDE.md files, TESTING, LAUNCH, PENDING, OPEN_ITEMS.
 

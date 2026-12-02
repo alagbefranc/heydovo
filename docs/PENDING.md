@@ -50,10 +50,12 @@ Last updated: 2026-12-02. Staging: https://www-staging.heydovo.com.
 ## For Claude (engineering)
 
 ### Telnyx (D-072)
-- [x] The redesign: docs/design/telnyx-assistant.md, rewritten for Telnyx's omnichannel pattern (D-077). Still to do: align the docs it changes, after the owner approves it and its new rules, and Telnyx answers its questions.
+- [x] The redesign: docs/design/telnyx-assistant.md, rewritten for Telnyx's omnichannel pattern (D-077). Approved with its eight new rules (D-078); aligning the docs it changes is the item below.
 - [ ] The greeting-only assistant (D-075): once the owner has added the new Telnyx key on the Default cloud environment (a network secret for `api.telnyx.com`), Claude creates `heydovo-staging-greeting` with a script through the Telnyx API, with the instructions in docs/design/telnyx-assistant.md section 4, checks its settings, attaches it to `+14375633122` (profile `heydovo-staging`, id `4001a234-63ae-4013-bba4-0ed6ff2d871c`) and tests STOP, HELP, ARRET / ARRÊT and AIDE. Step 8 detaches and deletes it (D-077).
-- [ ] Any assistant with tools: only after the owner approves the rest of the design and the tools and their checks are built and tested (D-072, D-075), from code, not by hand in the portal. Nothing else is created in the shared Telnyx account without the owner's OK; the provider registrations are the owner's (above, and docs/LAUNCH.md).
-- [ ] Owner: approve or change docs/design/telnyx-assistant.md (D-077) and its eight new rules (section 7), then send Telnyx its 12 questions (section 8).
+- [ ] The voice assistant with tools (step 21): only once its tools and their checks are built and tested (D-072, D-075, D-078), from code, not by hand in the portal. Nothing else is created in the shared Telnyx account without the owner's OK; the provider registrations are the owner's (above, and docs/LAUNCH.md).
+- [x] Owner: approve docs/design/telnyx-assistant.md and its eight new rules (D-078).
+- [ ] Owner: send Telnyx the design's 12 questions (section 8).
+- [ ] Claude: align the docs listed in D-078 with D-074 to D-078 (protected ones under D-052), in a fresh session.
 - [ ] Owner: D-076's open points: adding or changing the email or passkey safely; what support's identity check uses; whether a passkey replaces the texted code at a reset; a voluntary PIN change with the current PIN; the unfreeze link and the first spend after a reset; the WebAuthn library.
 
 ### Step 3

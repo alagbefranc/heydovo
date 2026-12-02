@@ -660,6 +660,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Decided (the four answers). The design is not yet approved, so nothing is built on it (D-072).
 - **Note (2026-12-02):** its open points on the YES on texts and on actions without a PIN step are answered by D-074.
 - **Note (2026-12-02):** item 1 (the assistant attached to the number) is superseded by D-077: texts follow Telnyx's omnichannel pattern, with our code in front. What this entry says the attached path gives up now applies to calls and, until step 8, to the greeting assistant.
+- **Note (2026-12-02):** the design D-072 asked for is approved by D-078 (for D-077's pattern); steps 8, 16 and 21 can build on it.
 
 ### D-074 PINs and codes only through a link, never typed in chat (the pickup code excepted)
 - **Question:** D-073's open points: with the Telnyx assistant reading every text, what is the explicit YES on texts, and how are actions that cost money confirmed when they have no PIN step (a cancellation with a fee, vendor commands with a reply code).
@@ -737,3 +738,19 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Docs still to align:** docs/design/telnyx-assistant.md rewritten for this pattern (with the research and a shorter list of questions for Telnyx), for the owner's approval before steps 8, 16 and 21 build on it (D-072); then the docs D-073 named, now for a smaller change: docs/ARCHITECTURE.md and CLAUDE.md (the model provider), docs/SECURITY.md and docs/THREAT_MODEL.md (Telnyx as the AI processor), docs/ENV.md (Telnyx inference key, no OpenAI key for the conversation if the tests pick a Telnyx model), services/agent-orchestrator and messaging-gateway CLAUDE.md, docs/BUILD_PLAN.md steps 8, 16 and 21, docs/CONVERSATION.md, docs/TESTING.md (evaluations against Telnyx's models), docs/LAUNCH.md and the privacy drafts (Telnyx as the AI processor), docs/PENDING.md, docs/OPEN_ITEMS.md.
 - **Status:** Partly applied: recorded; the design doc is rewritten next and needs the owner's approval.
 - **Note (2026-12-02):** the design doc is rewritten for this pattern (docs/design/telnyx-assistant.md, for the owner's approval). Telnyx's skill marks `/v2/ai/chat/completions` as deprecated in favour of `/v2/ai/openai/chat/completions`, which the build uses; and the inference regions Telnyx's skill lists are USA, EU, Australia and the UAE, none in Canada (the design doc asks Telnyx whether a Canadian one exists).
+- **Note (2026-12-02):** the rewritten design and its eight new rules are approved (D-078).
+
+### D-078 The Telnyx design approved, with its eight new rules
+- **Question:** approve docs/design/telnyx-assistant.md (D-077's pattern) so steps 8, 16 and 21 can build on it, and its eight new rules (section 7).
+- **Decision** (the owner, 2026-12-02): the design is approved, and all eight rules:
+  1. The model relay in messaging-gateway: only it holds the Telnyx key; agent-orchestrator asks it to call the model, with the allowed models and limits fixed in code.
+  2. Budgets: D-060's $50 a month (staging's limit; production's budget is still open) enforced in our code; lower daily limits for numbers we have not verified; at the first budget ceiling only unverified numbers get the fixed reply, and everyone only at the second.
+  3. Calls: tools work only during a signed call in progress with a per-call token; callers without full verification of their number get general answers only; customers only at launch; no pickup code by voice.
+  4. The kill switch at once when a tool or webhook address changes in Telnyx, and a regular poll of Telnyx's audit log.
+  5. Each call's conversation deleted at Telnyx once our masked copy is stored.
+  6. messaging-gateway applies the voice assistant, profile and number settings from the repository with the key.
+  7. `report_not_me`: Dovo resends the "this wasn't me" link when asked.
+  8. A fallback model; photos go to a person when the model cannot read images; an alarm when inbound texts stop arriving; Dovo, not Telnyx, sends the one reply to STOP and HELP.
+- **Readings applied:** "Approved" covers the design as written, with its [CONFIRM] points and Telnyx questions still to answer; where an answer contradicts the design, the owner is asked again, including the case in section 5 where Telnyx's auto-responses cannot be turned off and Telnyx's text would be the one reply to STOP and HELP. A second Telnyx key in agent-orchestrator is not approved. No production model is approved by this (D-073 item 3).
+- **Docs still to align** (the design's section 7, under D-052 for the protected ones): docs/ARCHITECTURE.md, CLAUDE.md (stack line), docs/CONVERSATION.md, docs/CONTRACTS.md, docs/BUILD_PLAN.md (steps 1, 6, 8, 14, 16, 17, 21), the CLAUDE.md of messaging-gateway, agent-orchestrator, auth-security-service, vendor-service and notification-service, docs/TESTING.md, docs/LAUNCH.md, docs/SECURITY.md, docs/THREAT_MODEL.md, docs/ALGORITHMS.md (§4, §8, §14, §15, §17, §18, §22, §23), docs/AUTH.md (§2, §3), docs/ENV.md, apps/secure-pages CLAUDE.md (step 14), docs/ALGORITHMS.md §19 (D-074), and the privacy drafts with the lawyer (Telnyx as carrier and AI processor, D-077, design section 6), with D-074 to D-078.
+- **Status:** Partly applied: the design doc is marked approved; the docs are aligned next.
