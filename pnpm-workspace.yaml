@@ -18,6 +18,13 @@ minimumReleaseAge: 10080
 trustPolicy: no-downgrade
 # Transitive dependencies may only come from the registry, never from git or tarball URLs.
 blockExoticSubdeps: true
+# Security pins for transitive dependencies (each one fixes a CVE the CI dependency scan reports).
+overrides:
+  # CVE-2026-140009 (HIGH): ws 8.21.0, memory exhaustion through unbounded automatic pong replies.
+  # Reaches us through miniflare (under @opennextjs/cloudflare, wrangler and @cloudflare/vitest-plugin),
+  # which pins ws 8.21.0 exactly. 8.23.0 is the first fixed 8.x release that passes the 7-day
+  # release-age rule (published 2026-11-12). Remove this pin once miniflare ships a fixed ws.
+  "ws@>=8.0.0 <8.23.0": 8.23.0
 # Only these packages may run install scripts (pnpm blocks all others).
 onlyBuiltDependencies:
   - esbuild
