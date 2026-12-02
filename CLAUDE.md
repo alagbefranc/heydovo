@@ -49,8 +49,8 @@ Standing permission (D-052): you may edit a protected doc (SECURITY, AUTH, RLS_P
 - TypeScript (strict). pnpm workspaces + Turborepo monorepo.
 - Cloudflare Workers (one Worker per service), service bindings (RPC), Queues (events), Durable Objects (one conversation per user), Workflows (long processes), KV, R2, Images, AI Gateway, Secrets Store, WAF, Turnstile, Zero Trust Access, Email Service + Email Routing, DNS (heydovo.com).
 - Supabase Postgres in a Canadian region (one schema + one DB role per service) via Hyperdrive. PostGIS, pgvector, full-text search, Row Level Security, Realtime, Supabase Auth (vendor/admin logins with 2FA).
-- OpenAI (tool calling) through Cloudflare AI Gateway.
-- Telnyx for all messaging and voice on one number: RCS with automatic SMS/MMS fallback, WhatsApp, and phone calls via Telnyx Voice AI.
+- Conversation model: a Telnyx-hosted model through Telnyx inference, called only via messaging-gateway's relay (AI Gateway in front [CONFIRM]; D-077, D-078). OpenAI only for search embeddings.
+- Telnyx for all messaging and voice on one number: RCS with automatic SMS/MMS fallback, WhatsApp, and phone calls via a Telnyx voice assistant whose tools are our webhooks.
 - Stripe (wallet top-ups, payment links, Connect payouts). Uber Direct for courier delivery (in-house drivers later).
 - Next.js web apps on Workers with Meta's Astryx design system, themed from our Figma.
 - Tests: Vitest, Playwright, axe, k6, OWASP ZAP, Semgrep/CodeQL, Trivy/Snyk, Checkov. CI: GitHub Actions + Wrangler. Infra: Terraform.

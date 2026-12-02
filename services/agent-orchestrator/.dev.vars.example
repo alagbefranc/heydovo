@@ -1,10 +1,7 @@
 # Copy to .dev.vars for local development. Fake values only. Never commit .dev.vars.
 # Full list and rules: docs/ENV.md
+# No model provider variables: the conversation's model (a Telnyx-hosted one) is reached only
+# through messaging-gateway's relay binding, which alone holds the Telnyx key (D-077, D-078 rule 1).
 ENVIRONMENT=local
 LOG_LEVEL=debug
 SENTRY_DSN=
-AI_GATEWAY_URL=https://gateway.ai.cloudflare.com/v1/<account>/<gateway>/openai
-CF_AIG_TOKEN=fake
-OPENAI_API_KEY=sk-fake
-OPENAI_MODEL=<model>
-OPENAI_FALLBACK_MODEL=<model>

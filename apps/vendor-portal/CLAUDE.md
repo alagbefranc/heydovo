@@ -22,8 +22,8 @@ Playwright per page (mobile + desktop, EN/FR, axe AA), role matrix, realtime arr
 ## Added scope (designed 2026-11-27)
 - Phone: add and verify the mobile used for text commands (Security page). Team page shows which staff have a verified phone.
 - Notification settings: the on-duty list per location (docs/ALGORITHMS.md §17).
-- Order and job timelines show who did each step and how ("Accepted by Ama · by text · 3:42 pm"). The activity log lists text commands. If text commands are paused for a number, the Security page says so and until when.
-- A short "Running orders by text" help page: the commands, when a code is needed, and that text and the dashboard are the same orders.
+- Order and job timelines show who did each step and how ("Accepted by Ama · by text · 3:42 pm"). The activity log lists text commands. During a step-up hour, vendor actions from that number work only here (D-074): the Security page says so and until when.
+- A short "Running orders by text" help page: the commands, that ready on a delivery order and pausing the store come back as a one-tap link to confirm (D-074), that during a step-up hour actions from that number work only here, and that text and the dashboard are the same orders.
 - Earnings uses `wallet.getVendorStatement` (owner only). Seller tax details form if the accountant confirms it is needed (docs/LAUNCH.md).
 - Added tests: an action taken by text appears in the open dashboard without a reload; two people acting at once; phone verification; statements hidden from non-owners.
 - Design: docs/design/VENDOR_PORTAL.md (screens, behaviour, provisional tokens and the patterns borrowed). Build to it; ask before departing from it.

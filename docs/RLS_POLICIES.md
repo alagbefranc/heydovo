@@ -214,7 +214,7 @@ alter publication supabase_realtime add table notify.vendor_inbox;
 | users.users, addresses, preferences | own user, system, support/owner | own user, system | own user, system | own user (addresses), system (anonymise) |
 | users.consents | own user, system, support/owner | own user, system | — | — |
 | users.whatsapp_identities | system | system | — | system |
-| authsec.* (OTP, PINs, links; schema `authsec`, since Supabase owns `auth`, D-056) | system only | system only | system only | system only |
+| authsec.* (OTP, PINs, links; schema `authsec`, since Supabase owns `auth`, D-056; from step 6 also the passkey public keys and the emailed reset codes of D-076, tables still to design [CONFIRM, D-076]) | system only | system only | system only | system only |
 | vendors.vendors, locations | own vendor (any status: onboarding rows), system, ops/owner; public fields to system for matching | own vendor owner (any status), system | own vendor owner/manager (any status), system, ops/owner | — (closed status instead) |
 | vendors.hours, closures | own approved vendor, system, ops/owner; public fields to system for matching | own approved vendor owner, system | own approved vendor owner/manager, system, ops/owner | — (closed status instead) |
 | vendors.vendor_documents | own vendor (any status: onboarding rows), ops/owner | own vendor owner/manager (any status) | ops/owner (review), system (expiry) | — |

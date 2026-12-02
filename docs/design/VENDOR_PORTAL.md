@@ -12,13 +12,13 @@ Status: a design to review, not built. Redrawn on 2026-11-28 in the Hey Dovo bra
 | 4 | Decline with a reason (phone) | Bottom sheet, four reasons, what happens to the customer, and a way out to a substitute |
 | 5 | Substitution (phone) | Out-of-stock sheet: swap options with prices, "No substitute", and what the customer is asked |
 | 6 | Pickup code (phone) | One large code field, forgiving input, the text alternative, "Customer has no code" |
-| 7 | Orders by text (phone) | The verified phone, the "codes needed until" state with "This wasn't me", and which commands need a code |
+| 7 | Orders by text (phone) | The verified phone, the step-up state with "This wasn't me", and which commands come back as a one-tap link. Drawn before D-074 as "codes needed until" and "which commands need a code": to redraw for the step-up hour (store actions from that number only in the dashboard until the hour ends) and the one-tap link for ready on a delivery order and pausing (D-074) |
 | 8 | French, store paused (phone) | French copy and number formats; a paused store with who paused it and how, Resume, orders in progress still actionable |
 | 9 | Inbox and order (desktop) | Sidebar, live notice when an order was handled by text, list + detail, Mark ready, courier card before booking, activity list |
 | 10 | Team and alerts (desktop) | Roles, phone verification status per person, who gets new-order alerts per channel, what each role can do |
 | 11 | Payouts and statements (desktop) | Next payout, 7-day hold, disputes, payouts table, statement download (owner only) |
 
-Not drawn yet, same components: the Pause confirmation, entering a phone number and its OTP, the "text commands paused until …" variant of the screen 7 card, trade bookings, catalogue, hours, reviews, disputes.
+Not drawn yet, same components: the Pause confirmation, entering a phone number and its OTP, the "text commands paused until …" variant of the screen 7 card (it came from too many wrong codes, which D-074 removes; whether it stays is [CONFIRM]), trade bookings, catalogue, hours, reviews, disputes.
 
 ## Every text command has a dashboard action
 | By text | In the dashboard | Screen |
@@ -30,14 +30,14 @@ Not drawn yet, same components: the Pause confirmation, entering a phone number 
 | PAUSE / RESUME | Pause store / Resume (header) | 1, 8, 9 |
 | (dashboard only at launch) | Offer a substitute | 5 |
 
-No dashboard action ever asks for a reply code: the signed-in session with 2FA is the proof. Codes exist only for SMS.
+No dashboard action ever asks for a code: the signed-in session with 2FA is the proof. By text, ready on a delivery order and pausing come back as a one-tap link to confirm (D-074), and during a step-up hour store actions from that number work only in the dashboard (D-074). The pickup code is the one code staff still type.
 
 ## Behaviour the build must keep
 - **Live.** The inbox updates without a reload. An action taken by text appears at once, with a short notice (screen 9) and a "Just handled" row (screen 1).
 - **Who and how.** Every activity entry and every "Just handled" row names the person and the channel in words. The activity list reads as a conversation: an action taken by message (text or WhatsApp) is a periwinkle bubble on the right, an action taken in the dashboard is a grey bubble on the left, and automatic events are a centred line. Position and colour repeat what the words say; they never carry it alone.
 - **First action wins.** A late tap gets the notice on screen 3: neutral colour, who, channel, time, "nothing was lost", one OK button, then the next useful action. It is not an error.
 - **Countdown.** New orders show time left to accept; the card moves to the top as it runs low. No sound or flashing beyond the push alert.
-- **Text command state** (screen 7): three states of one card. Normal: no card. "Codes needed until 4:15 pm": a dark card in the page header, with the reason and "This wasn't me". "Text commands paused until 4:15 pm": same card, same button, text says the dashboard and WhatsApp still work.
+- **Text command state** (screen 7): states of one card. Normal: no card. The step-up hour (D-074), drawn as "Codes needed until 4:15 pm" and to be reworded: a dark card in the page header, with the reason, "This wasn't me", and that until 4:15 pm store actions from that number work only in the dashboard. "Text commands paused until 4:15 pm" (same card, same button, text says the dashboard and WhatsApp still work) came from too many wrong codes, which D-074 removes; whether it stays is [CONFIRM].
 - **Store paused** (screen 8): the header says "Store paused" on every page, a periwinkle notice says who paused and how, and Resume sits in the header as a light pill. Orders in progress stay fully actionable, and "Mark ready" stays the blue button.
 - **Phone verification.** Each person verifies their own number after signing in (number, then a 6-digit code). The team table only shows the status; an owner cannot verify for someone else.
 - **Roles.** Hide what a role cannot do; the API still enforces it. Staff: accept, decline, substitute, ready, pickup codes. Manager: plus pause, resume, catalogue, hours, alert recipients. Owner: plus team, payouts, statements, bank account.
@@ -86,7 +86,7 @@ From Refero's descriptions of these screens; none of their branding, layouts or 
 | Rows of events against columns of channels, with toggles | Loom and Fibery, notification settings (https://refero.design/pages/b65573a4-2f19-4b47-a1d2-004b5ecfc812, https://refero.design/pages/2a0855d1-333d-4cd0-84be-1e4b671e715d) | Who gets new-order alerts |
 | Format choice, a date range, one Generate button | Revolut, statement export (https://refero.design/pages/b754ac62-03de-47a0-832b-64bc44c2ffd2) | Statement download |
 | Balance first, then payouts in a table | Fourthwall, billing and payouts (https://refero.design/pages/e7630f15-a55f-40c8-9872-bcc23dd4fbbf) | Earnings page |
-| A full-width warning banner about a setup problem | Intercom, channels (https://refero.design/pages/bc81d4eb-aa73-422b-a664-fda8045d0e1c) | Codes-needed and paused banners |
+| A full-width warning banner about a setup problem | Intercom, channels (https://refero.design/pages/bc81d4eb-aa73-422b-a664-fda8045d0e1c) | Step-up (drawn as codes-needed) and paused banners |
 | A calm "paused" status with one action | Wise iOS, paused payment (https://refero.design/screens/303644bd-0d85-4e66-9143-0d96a4a0d42a) | Store paused state |
 
 ## Open questions for you

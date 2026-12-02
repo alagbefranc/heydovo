@@ -1,15 +1,16 @@
 # notification-service
 
 ## Purpose
-Messages outside the customer's chat thread: vendor alerts (new order, reminders, payouts, document expiry), emails (receipts, statements, vendor/admin account emails), web push for portals, and admin alerts.
+Messages outside the customer's chat thread: vendor alerts (new order, reminders, payouts, document expiry), emails (receipts, statements, vendor/admin account emails, the PIN-reset code of D-076), web push for portals, and admin alerts.
 
 ## Owns (schema `notify`)
 - `notification_log` (id, recipient_type, recipient_id, channel sms|email|push, template_key, status, provider_id, at)
 - `preferences` (recipient, channel, kind, enabled), `push_subscriptions` (portal user, endpoint, keys)
+- The customer's optional email address from setup (docs/ALGORITHMS.md §22 lists it here): this service keeps it and erases it on `user.closed`. Its table is added at step 17 with docs/RLS_POLICIES.md.
 
 ## Channels
-- RCS/SMS or WhatsApp to vendors via `message.send` (messaging-gateway, Telnyx). Vendor alerts carry Accept / Decline buttons on WhatsApp and RCS and, by text, ask naturally and name the ref ("New order D4821 … Can you take it, and when will it be ready?"); they never ask for a keyword (docs/CONVERSATION.md §5, D-039). A one-time reply code from `auth.issueActionCode` is added only where docs/ALGORITHMS.md §14 requires one, worded naturally ("just tell me and add 4F9").
-- Email via **Cloudflare Email Service** from Workers [CONFIRM sending limits]. From addresses: receipts@, vendors@, security@, no-reply@heydovo.com. SPF, DKIM, DMARC in Cloudflare DNS. Supabase Auth emails routed through the same provider.
+- RCS/SMS or WhatsApp to vendors via `message.send` (messaging-gateway, Telnyx). Vendor alerts carry Accept / Decline buttons on WhatsApp and RCS and, by text, ask naturally and name the ref ("New order D4821 … Can you take it, and when will it be ready?"); they never ask for a keyword (docs/CONVERSATION.md §5, D-039). **Vendor alerts carry links, not codes (D-074):** where docs/ALGORITHMS.md §14 needs more than a plain reply (ready on a delivery order, pausing the store), the message carries a one-tap link from auth-security (opening it does nothing; the page has one button behind Turnstile, D-075); on WhatsApp and RCS a button whose tap reaches our code with its live token works in its place [Q6]. No message asks anyone to type a code.
+- Email via **Cloudflare Email Service** from Workers, never through Telnyx [CONFIRM sending limits]. From addresses: receipts@, vendors@, security@, no-reply@heydovo.com. SPF, DKIM, DMARC in Cloudflare DNS. Supabase Auth emails routed through the same provider.
 - Inbound mail (support@, privacy@, vendors@) is handled by Cloudflare Email Routing (configured in infra), not here.
 - Web Push for vendor/admin portals (new order sound + push).
 
@@ -17,15 +18,16 @@ Messages outside the customer's chat thread: vendor alerts (new order, reminders
 - Templates in EN/FR from `packages/contracts/src/templates`, versioned.
 - CASL: marketing only with express consent; every marketing message identifies Hey Dovo and has an unsubscribe. Marketing texts end with `marketing.footer_stop` ("Reply STOP to unsubscribe" / "Répondez ARRÊT pour vous désabonner"), the only keyword any message shows (D-039). Transactional messages are allowed without marketing consent and carry no STOP line.
 - Never send PINs, wallet-spending codes or full card details by any channel.
-- Vendor step-up codes (D-034): during a step-up hour, fetch the number's code with `auth.getStepUpCode` and send it to the vendor owner by web push and email only, never by SMS (or any message) to the number in step-up. The SMS to that number is `vendor.stepup_code_required`, which never contains the code. When 3 wrong tries block the number, alert the owner the same way.
+- Vendor step-up hour (D-034, as changed by D-074): there is no step-up code any more. When a step-up hour starts (`security.block_set`), alert the vendor owner and staff by web push and email (docs/ALGORITHMS.md §14): for that hour, store actions from that number work only in the vendor portal. `auth.getStepUpCode` goes with the code (a contract change at step 6).
+- The emailed PIN-reset code (D-076): a customer without a passkey resets their PIN with a code emailed to their confirmed email. This service sends that code, and the message that lets the person confirm the email from that mailbox, through Cloudflare Email Service only, never through Telnyx or `message.send`. The optional email given at setup is kept and erased here (Owns, above); it counts as a reset factor only once confirmed. How the code reaches this service without an event carrying it, and where "confirmed" is recorded, are set with the contract change at steps 6 and 17 [CONFIRM, D-076]; adding or changing the email is an open point of D-076 [CONFIRM].
 - Bounces and complaints tracked; repeated bounces disable that address.
 
 ## Events
-Consumes: order.confirmed (vendor alert), order.* reminders, booking.*, payout.sent/failed, payout_account.changed (email to the vendor owner, D-036), vendor.document_expiring/expired, vendor.approved, refund.issued (email receipt), dispute.*, pin.locked, pin.reset (email alert if an email is on file), security.block_set (step-up hour and blocked number alerts to the owner), delivery.absorbed_over_cap and delivery.over_cap_cancelled (ops alerts), handoff.requested (staff alert), consent.changed, messaging.opted_out.
+Consumes: order.confirmed (vendor alert), order.* reminders, booking.*, payout.sent/failed, payout_account.changed (email to the vendor owner, D-036), vendor.document_expiring/expired, vendor.approved, refund.issued (email receipt), dispute.*, pin.locked, pin.reset (email alert if an email is on file), security.block_set (step-up hour alerts to the owner), delivery.absorbed_over_cap and delivery.over_cap_cancelled (ops alerts), handoff.requested (staff alert), consent.changed, messaging.opted_out.
 Publishes: message.send.
 
 ## Tests
-Template rendering (EN/FR, missing vars fail), consent gating, quiet hours, email headers (SPF/DKIM alignment in staging), push delivery, idempotency, vendor alerts (buttons on WhatsApp/RCS, natural wording by text with no keyword, a reply code only where §14 requires one), PIN-reset email alert, the step-up code never sent by SMS to the number in step-up, the STOP line only on marketing.
+Template rendering (EN/FR, missing vars fail), consent gating, quiet hours, email headers (SPF/DKIM alignment in staging), push delivery, idempotency, vendor alerts (buttons on WhatsApp/RCS, natural wording by text with no keyword, a one-tap link where §14 needs one and never a code), PIN-reset email alert, the step-up alert to the owner by push and email, the emailed reset code sent only by email and never through `message.send`, the STOP line only on marketing.
 Also: RLS tests for every table this service owns (docs/RLS_POLICIES.md, Tests).
 
 ## Added scope (designed 2026-11-27)

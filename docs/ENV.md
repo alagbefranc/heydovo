@@ -4,11 +4,12 @@ Every key the system needs, what kind it is, and where it lives.
 
 ## Rules
 1. **Secrets live in Cloudflare** for Workers (`wrangler secret put` or Cloudflare Secrets Store), in **GitHub Actions environment secrets** for CI, and as sensitive Terraform variables fed from CI. Never in code, Git, logs, test fixtures, screenshots, or chat messages (including to an AI agent).
+   - **Temporary staging exception (D-075 item 4):** until step 8, the staging Telnyx key is a network secret for `api.telnyx.com` on the owner's shared Default cloud environment (the owner chose "use share default for now"), added by the owner in the environment's settings, never in chat. The proxy adds it to requests to that host, so Claude's script can set up, check and detach the greeting-only assistant (D-075) without ever seeing the value. Accepted with D-075: from there the key reaches the whole shared Telnyx account from any Claude session on that environment, for any repository. At step 8 the key moves into messaging-gateway's secrets (`TELNYX_API_KEY`, below) and leaves the Default environment. The key the owner once shared in chat is to be rotated and never used again (D-072).
 2. **Local development**: each Worker reads `.dev.vars` (Wrangler) and each Next.js app reads `.env.local`. Both are in `.gitignore`. Commit only the `*.example` files, with fake values.
 3. **Browser = public only.** Only `NEXT_PUBLIC_*` variables reach the browser, and only values that are safe to publish: URLs, Supabase publishable key, Turnstile site key, Stripe publishable key, Sentry DSN. Never a secret key, a Supabase secret/service-role key, the Stripe secret key, Telnyx, OpenAI, courier or maps keys.
 4. **No database passwords in Workers.** Each service gets a Hyperdrive binding; the connection string (with that service's own role) is stored in the Hyperdrive config by a CI job outside Terraform, which generates the role's password and sets it through the Supabase Management API, so no password is ever in Terraform state or a log (D-054). Each run also resets the role's settings, and Supabase network restrictions accept database connections only from Cloudflare's IP ranges (Hyperdrive connects from them; other Cloudflare customers share them) and the running CI job's own address (D-059).
 5. **Separate values per environment** (staging, prod; D-053). Production secrets never go on laptops.
-6. **Least privilege**: Stripe restricted keys (only needed permissions), Cloudflare API tokens scoped per CI job and environment, one Telnyx API key per environment.
+6. **Least privilege**: Stripe restricted keys (only needed permissions), Cloudflare API tokens scoped per CI job and environment, one Telnyx API key per environment, held only by messaging-gateway (D-078 rule 1). A Telnyx key reaches the whole shared Telnyx account, which the owner accepted (D-073 item 4); whether a key can be limited to inference or to Hey Dovo's resources is asked of Telnyx [Q4 in docs/design/telnyx-assistant.md]. A second Telnyx key in agent-orchestrator is not approved (D-078).
 7. **Rotation**: every 90 days and immediately on any suspicion. Peppers are versioned (`PIN_PEPPER_V1`, `_V2`): verify with the version stored next to the hash, re-hash with the newest on the next successful PIN.
 8. **Fail closed**: each Worker validates its env with zod at start-up and refuses to serve if anything is missing or malformed. Error messages name the variable, never its value.
 9. **Leak prevention**: gitleaks in pre-commit and CI; Wrangler's `.dev.vars` and Next's `.env*` ignored; logs redact any value that looks like a key.
@@ -33,17 +34,17 @@ Kinds: **secret** (encrypted Worker secret / Secrets Store), **var** (plain Wran
 | | ALLOWED_ORIGINS | var | The three app origins |
 | | RATE_LIMITER | binding | Workers rate limiting |
 | | Service bindings to each service's web-facing entrypoint | binding | |
-| messaging-gateway | TELNYX_API_KEY | secret | |
-| | TELNYX_PUBLIC_KEY | var | Webhook signature verification (public key) |
+| messaging-gateway | TELNYX_API_KEY | secret | The only Telnyx key (D-078 rule 1): messages, the model relay to Telnyx's inference, applying the voice assistant, profile and number settings from the repository (D-078 rule 6), the drift check and audit-log poll (D-078 rule 4), deleting voice conversations (D-078 rule 5). From step 8; until then the staging key is on the owner's Default cloud environment (rule 1's exception, D-075) |
+| | TELNYX_PUBLIC_KEY | var | Webhook signature verification (Ed25519 public key): inbound texts, and the voice assistant's start webhook and tool calls (D-078 rule 3) |
 | | TELNYX_MESSAGING_PROFILE_ID | var | |
 | | TELNYX_RCS_AGENT_ID | var | |
 | | HEYDOVO_NUMBER_E164 | var | Main number (RCS/SMS, WhatsApp, voice) |
+| | Model relay settings | — | None in the env (D-078 rule 1): the allowed models (the chosen one and its fallback, D-078 rule 8), the token ceiling and the region are fixed in code, so a changed variable cannot widen them; the budgets are enforced here (D-078 rule 2), with their values set at step 8 [CONFIRM: code or typed settings]. If Cloudflare AI Gateway can front Telnyx's inference [CONFIRM Cloudflare, D-077], its endpoint and token are added here, not in agent-orchestrator |
+| | Voice tool secrets (step 21) | — | Tool calls are verified with TELNYX_PUBLIC_KEY. The per-call token is random for each call, made by our code at the start webhook and checked against that call's record, never an env value and never logged [Q9]. Our voice assistant's id, which start webhooks and tool calls must name (D-078 rule 3), is a var added at step 21, with any further secret that step finds it needs [CONFIRM at step 21] |
 | | MEDIA_BUCKET | binding | R2, private |
 | | AGENT_VOICE | binding | agent-orchestrator voice entrypoint |
-| agent-orchestrator | AI_GATEWAY_URL | var | Cloudflare AI Gateway endpoint |
-| | CF_AIG_TOKEN | secret | Authenticated gateway token |
-| | OPENAI_API_KEY | secret | Or stored in AI Gateway as a provider key [CONFIRM] |
-| | OPENAI_MODEL, OPENAI_FALLBACK_MODEL | var | |
+| agent-orchestrator | No model provider variables | — | No Telnyx key and no OpenAI variables for the conversation (D-077, D-078 rule 1): the model, the consent classifier included, is reached only through messaging-gateway's relay. `AI_GATEWAY_URL`, `CF_AIG_TOKEN`, `OPENAI_API_KEY`, `OPENAI_MODEL` and `OPENAI_FALLBACK_MODEL` were removed from this service |
+| | Binding to messaging-gateway's relay entrypoint | binding | The model relay (D-078 rule 1); agent-orchestrator is its only caller |
 | | CONVERSATION | binding | Durable Object namespace |
 | | Bindings to user, auth, vendor, catalogue, order-booking, delivery, reviews, wallet `AgentReadApi` | binding | Never wallet money entrypoints |
 | user-service | MAPS_API_KEY | secret | Geocoding [CONFIRM provider] |
@@ -52,13 +53,14 @@ Kinds: **secret** (encrypted Worker secret / Secrets Store), **var** (plain Wran
 | | TURNSTILE_SECRET_KEY | secret | |
 | | SECURE_LINK_BASE_URL | var | https://heydovo.com/l/ |
 | | SUPABASE_JWKS_URL | var | |
+| | Passkeys and the emailed reset code (D-076) | — | Added at step 6: auth-security keeps only each passkey's public key; the variables passkeys need (for example the WebAuthn relying-party id) come with the WebAuthn library, a new dependency asked first [CONFIRM, D-076]. The code is emailed by notification-service, never through Telnyx |
 | vendor-service | SUPABASE_URL | var | |
 | | SUPABASE_SECRET_KEY | secret | Server-only: invite staff, write `app_metadata` |
 | | DOCS_BUCKET | binding | R2, private |
 | | GOOGLE_CALENDAR_CLIENT_ID / _SECRET | var / secret | Calendar sync |
 | | MICROSOFT_CALENDAR_CLIENT_ID / _SECRET | var / secret | Calendar sync |
 | | CALENDAR_TOKEN_KEY | secret | Encrypts stored calendar refresh tokens |
-| catalogue-quotes-service | AI_GATEWAY_URL, CF_AIG_TOKEN, OPENAI_API_KEY | var / secret / secret | Embeddings |
+| catalogue-quotes-service | AI_GATEWAY_URL, CF_AIG_TOKEN, OPENAI_API_KEY | var / secret / secret | Embeddings, OpenAI's one remaining use (D-077) |
 | | EMBEDDING_MODEL | var | |
 | | MAPS_API_KEY | secret | Travel times |
 | | PRODUCT_IMAGES, IMAGES | binding | R2 + Cloudflare Images |
@@ -70,7 +72,7 @@ Kinds: **secret** (encrypted Worker secret / Secrets Store), **var** (plain Wran
 | | PAYOUT_WORKFLOW | binding | |
 | delivery-service | UBER_DIRECT_CLIENT_ID, UBER_DIRECT_CLIENT_SECRET, UBER_DIRECT_CUSTOMER_ID | secret | |
 | | UBER_DIRECT_WEBHOOK_SIGNING_KEY | secret | [CONFIRM method] |
-| notification-service | EMAIL | binding | Cloudflare Email Service |
+| notification-service | EMAIL | binding | Cloudflare Email Service; also sends the emailed PIN-reset code, never through Telnyx (D-076) |
 | | EMAIL_FROM_ADDRESSES | var | receipts@, vendors@, security@, no-reply@heydovo.com |
 | | VAPID_PUBLIC_KEY | var | Web Push |
 | | VAPID_PRIVATE_KEY | secret | Web Push |
@@ -114,4 +116,4 @@ Two GitHub environments for staging (D-054): `dev` deploys Workers to staging (i
 | SNYK_TOKEN | If Snyk is used |
 
 ## Not in any app
-Telnyx, Stripe, Meta Business, Cloudflare, Supabase and Uber dashboard logins: in the team password manager, each with 2FA, owner-only where possible. The Supabase dashboard login is owner-only, since Supabase's platform roles read every schema (D-059). The Google login method for the admin portal's Zero Trust Access is added by the owner in the Zero Trust dashboard, so its client secret is never in Terraform state or the repository; Terraform refers to it by id (D-060).
+Telnyx, Stripe, Meta Business, Cloudflare, Supabase and Uber dashboard logins: in the team password manager, each with 2FA, owner-only where possible. The Telnyx account is shared with the owner's other projects (D-073 item 4): its users can read Hey Dovo's message records, links and one-time codes included, so keep them few, each with 2FA (docs/design/telnyx-assistant.md 3.4). The Supabase dashboard login is owner-only, since Supabase's platform roles read every schema (D-059). The Google login method for the admin portal's Zero Trust Access is added by the owner in the Zero Trust dashboard, so its client secret is never in Terraform state or the repository; Terraform refers to it by id (D-060).
