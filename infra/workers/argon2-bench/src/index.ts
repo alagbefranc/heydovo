@@ -52,8 +52,11 @@ const encoder = new TextEncoder();
 
 let instance: WebAssembly.Instance | undefined;
 let argon2: Argon2 | undefined;
-/** Which isolate answered, and how many runs it has served: to tell cold runs from warm ones. */
-const isolateId = crypto.randomUUID().slice(0, 8);
+/**
+ * Which isolate answered, and how many runs it has served: to tell cold runs from warm ones. Set on
+ * the first request: Cloudflare refuses an upload that generates random values at global scope.
+ */
+let isolateId: string | undefined;
 let runsInIsolate = 0;
 
 /**
@@ -109,6 +112,7 @@ export async function runBenchmark(): Promise<{
   wasmMemoryBytes: number;
 }> {
   const a = await getArgon2();
+  isolateId ??= crypto.randomUUID().slice(0, 8);
   runsInIsolate += 1;
   const vector = a.hash(VECTOR.pin, { ...PARAMS, salt: encoder.encode(VECTOR.salt) });
   for (const [i, pin] of FAKE_PINS.entries()) {
