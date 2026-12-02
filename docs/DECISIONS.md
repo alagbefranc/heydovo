@@ -980,3 +980,17 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Readings applied:** 2 and 3 need staff approvals (1) and the identity check, so until those exist the SIM-change block still cannot be lifted early and `liftBlock` keeps refusing what needs them. "Recently" in 2 is [CONFIRM] (read so far: within 30 minutes). The other points the reviews found stay [CONFIRM] in services/auth-security-service/CLAUDE.md and docs/PENDING.md: refusing new top-up links while Frozen; the link cap's reach (D-081 C13, D-082 3.11); wrong PINs on the unfreeze page locking a frozen account until staff approvals exist; the allow-list rows for the other callers.
 - **Docs to align:** docs/ALGORITHMS.md §8 (the two lifetimes) and §18, services/auth-security-service/CLAUDE.md, docs/CONTRACTS.md (the identity-check id on `liftBlock`, when built), docs/PENDING.md.
 - **Status:** Partly applied: the lifetimes and the SIM-change rule built with slice 3; staff approvals and the server-recorded identity check next.
+
+### D-088 Step 6 slice 4 (staff approvals): who approves large refunds, wallet closings and chargeback evidence, same-key repeats, and a fresh 2FA for lifts
+- **Question:** four points slice 4 and its independent reviews left for the owner: docs/AUTH.md §7 gives "approve refund above threshold" to finance and owner only, while docs/ALGORITHMS.md §20 says owner, finance or support, and the build accepted any two; how many approvals closing a wallet by staff and sending chargeback evidence need (§20 is silent; the build used one); whether a same-key repeat of `approveStaffAction` re-issues the id (cancelling one already handed on) or is refused; and whether `liftBlock` needs a fresh 2FA.
+- **Decision** (the owner, 2026-12-02, each the recommended option):
+  1. **Refunds above the threshold** (`refundTwoPersonThresholdCents`, $100 by default): two different approvers, at least one of them finance or owner. Support can be the first approver. AUTH.md §7 stands; ALGORITHMS §20 is aligned.
+  2. **Closing a wallet by staff and sending chargeback evidence:** two different approvers, at least one finance or owner, as a large refund.
+  3. **A same-key repeat of `approveStaffAction` is refused:** it answers "already approved" and changes nothing, so the first id stays valid; if the first answer was truly lost, the staff member approves again with a new key (a new id).
+  4. **`liftBlock` needs a fresh 2FA** (within the last 10 minutes), like approving a refund: a contract change (the route's fresh-2FA flag), checked at api-gateway and in the service.
+- **Readings applied:**
+  - 3: "already approved" is answered with the contract's existing code for a key reused (IDEMPOTENCY_KEY_REUSED) unless the contract has a better fit; the answer never carries the id again (only its hash is stored).
+  - 4: the change is additive to a draft contract; the service checks the 2FA time itself too, as for `approveStaffAction`.
+  - Not decided, kept [CONFIRM] with the slice: whether reaching the $500 daily solo cap exactly is allowed (built: allowed; one cent more needs a second approver); self-approval of a refund (auth-security cannot know the requester: admin-service enforces it at step 19, or the contract carries the requester).
+- **Docs to align:** docs/ALGORITHMS.md §20, docs/AUTH.md §4 (the lift's fresh 2FA), docs/CONTRACTS.md and packages/contracts (the `liftBlock` route's fresh-2FA flag), services/auth-security-service/CLAUDE.md, docs/PENDING.md.
+- **Status:** Partly applied: built with step 6 slice 4.
