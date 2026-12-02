@@ -962,3 +962,10 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Supersedes:** docs/ALGORITHMS.md §7's "Pepper from Secrets Store" and "[CONFIRM by benchmark]", and docs/ENV.md's Secrets Store row for the pepper (aligned under D-052).
 - **Docs to align:** docs/ALGORITHMS.md §7, docs/SECURITY.md, docs/ENV.md, docs/AUTH.md §2 (the 90-day rule, a phone first), docs/PENDING.md, services/auth-security-service/CLAUDE.md, infra/bindings/allow-list.json (approved here), docs/CONTRACTS.md (consumers at steps 12–13).
 - **Status:** Partly applied: recorded; built with step 6 slice 2.
+
+### D-086 Four superpowers discipline skills in the coding flow
+- **Question:** the owner asked to "add superpower skills to our coding flow just to make sure ai is not miscoding".
+- **Decision** (the owner, 2026-12-02, "yes do your recomendation"): the four discipline skills of `obra/superpowers` (MIT) are added to the repository and to the coding flow: `test-driven-development` (all code), `systematic-debugging` (any failure), `verification-before-completion` (before any done, fixed or passing claim and every commit) and `receiving-code-review` (when acting on the Fable reviews). They are installed in `.claude/skills/`, pinned in `skills-lock.json` (commit 22f0b463e7a5e579904dd6211a520321035526f7, byte for byte the superpowers 7.0.2 plugin's copies), so every session has them, cloud ones included; root CLAUDE.md names when each applies ("How to run a session", step 4; "Skills"), and every builder subagent's brief names them. The rest of the superpowers library (planning, brainstorming, subagent workflows) is not part of this repository's flow.
+- **Readings applied:** the skills govern how work is done, not product decisions: where a skill and a logged decision or golden rule differ, the decision and the rule win. `systematic-debugging` adds to golden rule 12: a failing test or limit is never loosened without knowing why it failed.
+- **Files:** CLAUDE.md, .claude/skills/{test-driven-development,systematic-debugging,verification-before-completion,receiving-code-review}, skills-lock.json.
+- **Status:** Applied.
