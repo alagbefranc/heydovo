@@ -83,7 +83,7 @@ What the wallet gave customers is kept: paying an order with a PIN on our page, 
 **Points spent on an order that is refunded** (owner's choice): on a full refund the spent points come back as points and the card gets back only what it paid. On a partial refund the card gets back the item's price minus its share of the points discount, and that share comes back as points. A points discount never turns into money on a card.
 
 **Limits:**
-- Points expire 12 months after they are earned (oldest spent first).
+- Points expire only after 12 months without a completed order, with a text at least 60 days before; any completed order keeps them (owner, 2026-12-02, D-089 item 7). Oldest points are spent first.
 - A monthly points budget in admin settings (our call on how it counts): points count against it when they arrive; points taken back free budget again. Once it is used up, orders that month earn nothing, and Dovo says so when the order completes; points already earned stay.
 - One account per verified phone (onboarding); no points for an account under a freeze or fraud review.
 

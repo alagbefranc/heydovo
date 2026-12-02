@@ -1,6 +1,6 @@
 # Pilot drafts: Dovo Points terms, the saved-card agreement, tax, the points budget, the Stripe test account
 
-Status: **drafts for the Winnipeg pilot**, written 2026-12-02 from public sources (listed at the end). Not legal or tax advice: the owner's lawyer and accountant review them during the pilot and change what they need. Everything here follows D-089 (docs/design/vault-and-points.md); one change to it is proposed in §1 ("Expiry").
+Status: **drafts for the Winnipeg pilot**, written 2026-12-02 from public sources (listed at the end). Not legal or tax advice: the owner's lawyer and accountant review them during the pilot and change what they need. Everything here follows D-089 (docs/design/vault-and-points.md); one change to it, now approved, is in §1 ("Expiry").
 
 The pilot is in Winnipeg, Manitoba, so Manitoba and federal rules apply first. Quebec and Ontario have the strictest rules on points in Canada, so the drafts follow them too: a later launch there should need no rewrite.
 
@@ -17,7 +17,7 @@ The pilot is in Winnipeg, Manitoba, so Manitoba and federal rules apply first. Q
 > 7. **Fairness.** One account per person and phone. Points earned through fake accounts, fake referrals or abuse can be removed. Points are paused while your account is frozen for security.
 > 8. **Budget.** Earning can pause for a month if the programme reaches its monthly limit; we'll tell you when an order didn't earn points. Points you already have aren't affected.
 
-**Proposed change to D-089 (expiry):** D-089 has points expiring 12 months after they're earned. Quebec forbids points expiring just because time has passed, and Ontario has a similar rule. Both allow expiry after a period of account inactivity of at least 12 months, with notice. Expiring after **12 months with no completed order** (point 5) works in every province and is simpler for customers. Manitoba sets no specific expiry rule for earned points; its gift-card rules cover cards customers buy, not free rewards.
+**Change to D-089 (expiry), approved by the owner 2026-12-02 (D-089 item 7):** D-089 first had points expiring 12 months after they're earned. Quebec forbids points expiring just because time has passed, and Ontario has a similar rule. Both allow expiry after a period of account inactivity of at least 12 months, with notice. Expiring after **12 months with no completed order** (point 5) works in every province and is simpler for customers. Manitoba sets no specific expiry rule for earned points; its gift-card rules cover cards customers buy, not free rewards.
 
 **Why these terms should stay a reward, not a "prepaid" product:** points are never bought, never cashed out, never moved between people, and only ever reduce an order's price. Those four lines (1, 4, 6, 7) are what keep the programme outside gift-card and payment-service rules. The lawyer should check that reading.
 
