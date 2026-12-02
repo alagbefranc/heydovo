@@ -29,7 +29,7 @@ Routing table coverage (including a test that no internal method is routable), a
 - **Entrypoints:** bind each service's `SecurePagesApi`, `VendorPortalApi` or `AdminPortalApi` (`WEB_ENTRYPOINT`), never an entrypoint meant for another service.
 
 ## Built (step 5, 2026-12-02)
-Not deployed and not committed yet. The independent reviews (correctness, security pass, code review) ran on the first version; their findings were fixed the same day, and the owner's answers to the open questions (D-080) are built in (below). Hostname: `api-staging.heydovo.com` (`api.heydovo.com` in production), behind Cloudflare; deployed there once auth-security exists to answer behind it (step 6, D-080). Until then it runs in tests and under `pnpm dev` only.
+Committed in 54bdd69; not deployed yet. The independent reviews (correctness, security pass, code review) ran on the first version; their findings were fixed the same day, and the owner's answers to the open questions (D-080) are built in (below). Hostname: `api-staging.heydovo.com` (`api.heydovo.com` in production), behind Cloudflare; deployed there once auth-security exists to answer behind it (step 6, D-080). Until then it runs in tests and under `pnpm dev` only.
 
 ### What a request goes through (src/gateway.ts)
 `POST /api/<service>/<method>` with a JSON body, where `<service>` and `<method>` are the names in packages/contracts (`/api/wallet-payments-service/getCheckoutUrl`). The shape, the method and the header names are packages/contracts `WEB_API` and `webPath` (D-080); the gateway imports them, so the apps and the gateway cannot drift. Every route is POST, reads included, so nothing travels in a URL (a query string is refused). In order, each step refusing on any doubt:
