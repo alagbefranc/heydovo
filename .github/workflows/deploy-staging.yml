@@ -12,6 +12,11 @@ name: Deploy staging
 # Zone > Workers Routes > Edit on heydovo.com (for the custom domain), nothing more.
 on:
   workflow_dispatch:
+    inputs:
+      argon2_bench:
+        description: "Run only the argon2id benchmark Worker (D-082 item 1), nothing else"
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths:
@@ -28,12 +33,15 @@ permissions:
   contents: read
 
 concurrency:
-  group: deploy-staging
+  # The argon2id benchmark runs in its own group, so starting it never drops a queued deploy.
+  group: ${{ inputs.argon2_bench && 'argon2-bench' || 'deploy-staging' }}
   cancel-in-progress: false
 
 jobs:
   worker-template:
     name: Deploy the Worker template, the website and the platform Workers to staging
+    # Skipped when the run is the argon2id benchmark alone (the job at the end).
+    if: ${{ !inputs.argon2_bench }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment: dev # the GitHub environment for staging deploys (D-055)
@@ -174,3 +182,120 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: pnpm exec wrangler deploy --env staging
+
+  # The argon2id benchmark (D-082 item 1): throwaway, started by hand with argon2_bench on, and
+  # removed the same day with infra/workers/argon2-bench (infra/CLAUDE.md, "The argon2id
+  # benchmark"). It sets a fresh random token, warms the Worker up, then measures 5 runs in a row
+  # and 5 at once with no retries, and replaces the token with one nobody holds, so the Worker
+  # answers 404 to everyone once the job ends. CPU time per run is read in Workers Logs.
+  argon2-bench:
+    name: Run the argon2id benchmark on staging
+    if: ${{ inputs.argon2_bench }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: dev # the GitHub environment for staging deploys (D-055)
+    env:
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      WRANGLER_SEND_METRICS: "false"
+      BENCH_URL: https://argon2-bench-staging.heydovo.com/run
+    steps:
+      - name: Check that the credentials are set
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::Add CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID as secrets of the dev GitHub environment (D-055)."
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Check bindings
+        run: node scripts/check-bindings.mjs
+      # The .wasm that will run is the one whose SHA-256 is committed (D-082 item 2).
+      - name: Check the argon2 .wasm
+        working-directory: infra/workers/argon2-bench
+        run: sha256sum --check --strict argon2.wasm.sha256
+      - name: Deploy
+        id: deploy
+        working-directory: infra/workers/argon2-bench
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: pnpm exec wrangler deploy --env staging
+      # A token for this run only: masked in the log, kept in files the job deletes, never printed.
+      - name: Set the day's token
+        working-directory: infra/workers/argon2-bench
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          umask 077
+          openssl rand -hex 32 > "$RUNNER_TEMP/bench-token"
+          echo "::add-mask::$(cat "$RUNNER_TEMP/bench-token")"
+          printf 'x-bench-token: %s\n' "$(cat "$RUNNER_TEMP/bench-token")" > "$RUNNER_TEMP/bench-header"
+          # Piped, so the binding check reads the Wrangler command with fixed arguments only.
+          cat "$RUNNER_TEMP/bench-token" | pnpm exec wrangler secret put BENCH_TOKEN --env staging
+      # Waits for the custom domain's DNS and certificate and for the token to reach the edge:
+      # retried only while nothing answers (000) or the token is not there yet (404), up to about
+      # 8 minutes. Any other answer, a server error included, stops the job and is shown: a failure
+      # of the cold isolate that first grows the WebAssembly memory is never retried away. This
+      # run is not measured.
+      - name: Warm up
+        run: |
+          set +e -u
+          for try in $(seq 1 24); do
+            code=$(curl --silent --max-time 15 --doh-url https://cloudflare-dns.com/dns-query \
+              --header @"$RUNNER_TEMP/bench-header" --output "$RUNNER_TEMP/warm.body" \
+              --write-out "%{http_code}" "$BENCH_URL")
+            echo "try $try: HTTP $code $(head -c 400 "$RUNNER_TEMP/warm.body" 2>/dev/null)"
+            case "$code" in
+              200) exit 0 ;;
+              000|404) sleep 5 ;;
+              *) echo "::error::The warm-up run answered HTTP $code"; exit 1 ;;
+            esac
+          done
+          echo "::error::The benchmark Worker never answered 200"
+          exit 1
+      # 5 runs in a row, then 5 at once, each tried exactly once (no retries: a memory-limit or
+      # CPU-limit failure must show, never be retried into a pass). Each must answer 200 with the
+      # stored vector matched; every run is reported, then the step fails if any did not.
+      - name: Run the benchmark
+        run: |
+          set +e -u
+          hit() { # hit <name>
+            curl --silent --show-error --max-time 60 --doh-url https://cloudflare-dns.com/dns-query \
+              --header @"$RUNNER_TEMP/bench-header" --output "$RUNNER_TEMP/$1.body" \
+              --write-out "%{http_code}" "$BENCH_URL" > "$RUNNER_TEMP/$1.code"
+          }
+          for i in 1 2 3 4 5; do hit "seq$i"; done
+          for i in 1 2 3 4 5; do hit "par$i" & done
+          wait
+          failed=0
+          for name in seq1 seq2 seq3 seq4 seq5 par1 par2 par3 par4 par5; do
+            code=$(cat "$RUNNER_TEMP/$name.code" 2>/dev/null || echo none)
+            body=$(head -c 400 "$RUNNER_TEMP/$name.body" 2>/dev/null || true)
+            echo "$name: HTTP $code $body"
+            if [ "$code" != "200" ] || ! grep -qF '"vectorMatches":true' "$RUNNER_TEMP/$name.body" 2>/dev/null; then
+              failed=1
+            fi
+          done
+          if [ "$failed" -ne 0 ]; then
+            echo "::error::A benchmark run did not answer 200 with the stored vector matched"
+            exit 1
+          fi
+          echo "All 10 runs passed. CPU time: Workers Logs for heydovo-argon2-bench-staging, the events marked argon2_bench_run (3 hashes each; divide by 3, and leave out each isolate's first run)."
+      # After a deploy, always, even after a failure: a token nobody holds, so the Worker answers
+      # 404 to everyone. Not run when nothing was deployed (it would create a stray Worker).
+      - name: Lock the Worker again
+        if: ${{ always() && steps.deploy.outcome == 'success' }}
+        working-directory: infra/workers/argon2-bench
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          rm -f "$RUNNER_TEMP/bench-token" "$RUNNER_TEMP/bench-header"
+          openssl rand -hex 32 | pnpm exec wrangler secret put BENCH_TOKEN --env staging

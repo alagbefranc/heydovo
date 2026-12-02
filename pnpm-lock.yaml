@@ -97,6 +97,28 @@ importers:
         specifier: 4.165.0
         version: 4.165.0(@cloudflare/workers-types@5.20261120.1)(@types/node@24.19.2)(vitest@5.1.1(@types/node@24.19.2)(vite@8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.46.0)(yaml@2.9.1)))
 
+  infra/workers/argon2-bench:
+    dependencies:
+      '@phi-ag/argon2':
+        specifier: 0.6.4
+        version: 0.6.4
+    devDependencies:
+      '@cloudflare/vitest-plugin':
+        specifier: 1.8.5
+        version: 1.8.5(@cloudflare/workers-types@5.20261120.1)(@types/node@24.19.2)(vitest@5.1.1(@types/node@24.19.2)(vite@8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.46.0)(yaml@2.9.1)))
+      '@cloudflare/workers-types':
+        specifier: 5.20261120.1
+        version: 5.20261120.1
+      '@heydovo/config':
+        specifier: workspace:*
+        version: link:../../../packages/config
+      vitest:
+        specifier: 5.1.1
+        version: 5.1.1(@types/node@24.19.2)(vite@8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.46.0)(yaml@2.9.1))
+      wrangler:
+        specifier: 4.165.0
+        version: 4.165.0(@cloudflare/workers-types@5.20261120.1)(@types/node@24.19.2)(vitest@5.1.1(@types/node@24.19.2)(vite@8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.46.0)(yaml@2.9.1)))
+
   infra/workers/ops-monitor:
     dependencies:
       pg:
@@ -1478,6 +1500,9 @@ packages:
 
   '@oxc-project/types@0.156.0':
     resolution: {integrity: sha512-1Duyg48TdJNdyhEB8Xn1L36bT9Pv6GUtlKjHxOys8xkaF/rQq3XJE+bAurSK/AgIz5mGFsb77cn9Pb20+WCScw==}
+
+  '@phi-ag/argon2@0.6.4':
+    resolution: {integrity: sha512-Ph0cdoL9R63jJRqnilxSc/FD7KOlWGAIzkmV0jpMJ1a+HGKjEOrfLxHj6u1hrkqw0S7yBJERx9S3wEzXfE3EDA==}
 
   '@playwright/test@1.63.0':
     resolution: {integrity: sha512-oxMK4vllB9RK5NQ2l1pq1IfOf2AvnEuj/vYGDj0H2nMtmtZpKtCwt/l00GEO6xjGfpBNAvjovvYdCm50dRQkpQ==}
@@ -4902,6 +4927,8 @@ snapshots:
       - supports-color
 
   '@oxc-project/types@0.156.0': {}
+
+  '@phi-ag/argon2@0.6.4': {}
 
   '@playwright/test@1.63.0':
     dependencies:

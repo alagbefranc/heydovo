@@ -11,6 +11,7 @@
     "routes: the only hostnames each Worker may serve, per environment (internal services have none, docs/AUTH.md). Every Worker sets workers_dev and preview_urls to false. The website has www-staging only: heydovo.com and www.heydovo.com keep the owner's current landing page until the production cut-over (step 23).",
     "send_email: the only Workers that may send email; their bindings name no address (a recipient is a Worker secret).",
     "r2-backup (D-061): reads docs and evidence, and is the only Worker that binds the backup buckets; its two erase entrypoints are BACKUP_ENTRYPOINTS in packages/contracts (a test keeps them equal).",
+    "argon2-bench (D-082 item 1): a throwaway benchmark Worker; this route is approved for the benchmark only and comes out with the Worker the same day.",
     "ratelimits (D-080): the only Workers rate limiting bindings each Worker may declare, by name, with the exact limit and period each must have (the owner's values); each is { name, namespace_id, simple: { limit, period } } and a namespace id is used once across staging and production (one account)."
   ],
   "guarded": {
@@ -144,6 +145,9 @@
     },
     "website": {
       "staging": ["www-staging.heydovo.com"]
+    },
+    "argon2-bench": {
+      "staging": ["argon2-bench-staging.heydovo.com"]
     }
   },
   "send_email": ["ops-monitor"],
