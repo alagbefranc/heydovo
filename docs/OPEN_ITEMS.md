@@ -13,7 +13,7 @@ Search the repo for `[CONFIRM]` too. Resolve these before the related build step
 - Stripe: Connect account type, Checkout minimum expiry, refund window for wallet closure.
 - Telnyx RCS: agent approval (Google brand verification + Canadian carrier launch), timeline, which Canadian carriers support business RCS on iPhone, links tappable on iPhone.
 - Telnyx SMS: Canadian number type (long code vs toll-free) and sender registration requirements. (Staging: a Toronto local number, `+14375633122`, D-072.)
-- Telnyx assistant (D-072 to D-075): the design is docs/design/telnyx-assistant.md. Open: Telnyx's answers to its 22 questions (section 11), the owner's OK on its remaining new rules, and the docs to align before steps 8, 16, 21 and 22.
+- Telnyx (D-072 to D-077): the design is docs/design/telnyx-assistant.md, for the owner's approval with its eight new rules (section 7). Open: Telnyx's answers to its 12 questions (section 8), the [CONFIRM Cloudflare] on AI Gateway in front of Telnyx's inference, and the docs to align before steps 8, 16, 21 and 22.
 - Telnyx WhatsApp: Meta business portfolio + business verification (raises the 250 limit), display name and business profile, Embedded Signup on our Telnyx number (voice verification), EN/FR UTILITY template approvals (list in messaging-gateway), current Meta/Telnyx per-message prices.
 - Telnyx Voice AI: assistant tool webhooks, signature header names, number lookup for SIM-swap risk.
 - Uber Direct approval and production access (our only courier at launch); its webhook signing method.
