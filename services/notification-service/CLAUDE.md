@@ -1,7 +1,7 @@
 # notification-service
 
 ## Purpose
-Messages outside the customer's chat thread: vendor alerts (new order, reminders, payouts, document expiry), emails (receipts, statements, vendor/admin account emails, the PIN-reset code of D-076), web push for portals, and admin alerts.
+Messages outside the customer's chat thread: vendor alerts (new order, reminders, payouts, document expiry), emails (receipts, statements, vendor/admin account emails, the PIN-reset code of D-076, the factor-change code and alert of D-079), web push for portals, and admin alerts.
 
 ## Owns (schema `notify`)
 - `notification_log` (id, recipient_type, recipient_id, channel sms|email|push, template_key, status, provider_id, at)
@@ -19,7 +19,8 @@ Messages outside the customer's chat thread: vendor alerts (new order, reminders
 - CASL: marketing only with express consent; every marketing message identifies Hey Dovo and has an unsubscribe. Marketing texts end with `marketing.footer_stop` ("Reply STOP to unsubscribe" / "Répondez ARRÊT pour vous désabonner"), the only keyword any message shows (D-039). Transactional messages are allowed without marketing consent and carry no STOP line.
 - Never send PINs, wallet-spending codes or full card details by any channel.
 - Vendor step-up hour (D-034, as changed by D-074): there is no step-up code any more. When a step-up hour starts (`security.block_set`), alert the vendor owner and staff by web push and email (docs/ALGORITHMS.md §14): for that hour, store actions from that number work only in the vendor portal. `auth.getStepUpCode` goes with the code (a contract change at step 6).
-- The emailed PIN-reset code (D-076): a customer without a passkey resets their PIN with a code emailed to their confirmed email. This service sends that code, and the message that lets the person confirm the email from that mailbox, through Cloudflare Email Service only, never through Telnyx or `message.send`. The optional email given at setup is kept and erased here (Owns, above); it counts as a reset factor only once confirmed. How the code reaches this service without an event carrying it, and where "confirmed" is recorded, are set with the contract change at steps 6 and 17 [CONFIRM, D-076]; adding or changing the email is an open point of D-076 [CONFIRM].
+- The emailed PIN-reset code (D-076): a customer without a passkey resets their PIN with a code emailed to their confirmed email. This service sends that code, and the message that lets the person confirm the email from that mailbox, through Cloudflare Email Service only, never through Telnyx or `message.send`. The optional email given at setup is kept and erased here (Owns, above); it counts as a reset factor only once confirmed. How the code reaches this service without an event carrying it, and where "confirmed" is recorded, are set with the contract change at steps 6 and 17 [CONFIRM, D-076].
+- Adding, changing or removing the email or passkey (D-079): when the change is confirmed with the current confirmed email rather than a passkey tap, this service emails the code to that address; after any change, it emails the old address "Your security settings changed. Not you? Tap here." (the person is also texted; the link freezes the account and undoes the change). A new email counts only once confirmed from that mailbox. These emails go by Cloudflare Email Service only, never through Telnyx or `message.send`.
 - Bounces and complaints tracked; repeated bounces disable that address.
 
 ## Events
@@ -27,11 +28,11 @@ Consumes: order.confirmed (vendor alert), order.* reminders, booking.*, payout.s
 Publishes: message.send.
 
 ## Tests
-Template rendering (EN/FR, missing vars fail), consent gating, quiet hours, email headers (SPF/DKIM alignment in staging), push delivery, idempotency, vendor alerts (buttons on WhatsApp/RCS, natural wording by text with no keyword, a one-tap link where §14 needs one and never a code), PIN-reset email alert, the step-up alert to the owner by push and email, the emailed reset code sent only by email and never through `message.send`, the STOP line only on marketing.
+Template rendering (EN/FR, missing vars fail), consent gating, quiet hours, email headers (SPF/DKIM alignment in staging), push delivery, idempotency, vendor alerts (buttons on WhatsApp/RCS, natural wording by text with no keyword, a one-tap link where §14 needs one and never a code), PIN-reset email alert, the step-up alert to the owner by push and email, the emailed reset code sent only by email and never through `message.send`, the code for a factor change and the "Your security settings changed" email to the old address sent only by email (D-079), the STOP line only on marketing.
 Also: RLS tests for every table this service owns (docs/RLS_POLICIES.md, Tests).
 
 ## Added scope (designed 2026-11-27)
 - Vendor alerts go to the recipients from `vendor.getAlertRecipients` (docs/ALGORITHMS.md §17; by default the owner and the location's managers, D-059), one action record each, with a reminder at half the accept time. New-order alerts ignore quiet hours while the location is open.
-- Security emails carry a `not_me` link (docs/ALGORITHMS.md §18): PIN changed, Muse client linked, account frozen or unfrozen, payout account changed.
+- Security emails carry a `not_me` link (docs/ALGORITHMS.md §18): PIN changed, Muse client linked, account frozen or unfrozen, payout account changed, the email or passkey added, changed or removed (to the old address, D-079).
 - Erasure consumer (docs/ALGORITHMS.md §22).
 - Added tests: recipients per location, one action per recipient, the reminder, the PIN-reset email with its link, erasure.

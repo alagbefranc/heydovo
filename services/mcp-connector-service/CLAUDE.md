@@ -8,7 +8,7 @@ search_products, search_services, get_delivery_quote, create_order_draft, confir
 
 ## Key logic
 - Built on Cloudflare's remote MCP support (Agents SDK / workers-oauth-provider) [CONFIRM current packages].
-- Account linking: OAuth 2.1 with PKCE. Our login is phone OTP and then the wallet PIN, both on our secure page (docs/ALGORITHMS.md §24). Tokens are scoped (`read`, `order`), short-lived, rotating and revocable.
+- Account linking: OAuth 2.1 with PKCE. Our login is phone OTP and then the PIN (every customer has one, D-079), both on our secure page (docs/ALGORITHMS.md §24). Tokens are scoped (`read`, `order`), short-lived, rotating and revocable.
 - Calls services through the same RPC clients and guard logic as agent-orchestrator (shared package, no duplication).
 - Rate limits per linked account; audit logging.
 
@@ -23,7 +23,7 @@ MCP protocol conformance, OAuth flows (valid, expired, revoked), each tool's gua
 
 ## Added scope (designed 2026-11-27)
 Read docs/ALGORITHMS.md §23 and §24 as well.
-- Linking: phone OTP then the wallet PIN on our secure page (`muse_link`), refused under any block, the owner told by text and email with "This wasn't me", and a 24-hour $50 cap for a newly linked client.
+- Linking: phone OTP then the PIN on our secure page (`muse_link`), refused under any block, the owner told by text and email with "This wasn't me", and a 24-hour $50 cap for a newly linked client.
 - Links never leave by this door: `confirm_order`, `confirm_booking` and `create_topup_link` have Dovo text the link to the owner's phone and return only a status. Consent is the approval on the secure page.
 - `cancel`: a full refund can be confirmed in Muse; anything that costs the customer money is confirmed through a texted link.
 - Every string argument of every tool call goes through the shared `masking` module before it is logged or passed on.
