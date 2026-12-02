@@ -29,6 +29,15 @@ Last updated: 2026-12-02. Staging: https://www-staging.heydovo.com.
 - [ ] **Delete the argon2id benchmark** (D-082 item 1; it is locked and harmless, but throwaway): Cloudflare dashboard → Workers & Pages → `heydovo-argon2-bench-staging` → delete it, then its custom domain `argon2-bench-staging.heydovo.com` and that DNS record. Then tell Claude, who removes its folder, job and route in a commit.
 - [ ] **A staging PIN pepper** (D-082 item 4, D-085 item 2: staging's own, separate from production's): Cloudflare dashboard → Workers & Pages → `heydovo-auth-security-service-staging` → Settings → Variables and Secrets → Add → type **Secret**, name `PIN_PEPPER_V1`, value at least 32 random characters (for example the output of `openssl rand -base64 48`). Keep no copy anywhere else (it is never needed again; a lost pepper means everyone resets their PIN). If the Worker is not deployed yet, set it right after its first deploy; until it is set, the PIN pages answer "unavailable" and everything else works.
 
+### Stripe (before step 12, the wallet; details in docs/design/stripe-plan.md)
+- [ ] Decide the Connect setup: Accounts v2 **recipient** accounts with the Express dashboard and Stripe's embedded onboarding (Stripe's planner recommends it for separate charges and transfers).
+- [ ] Choose one Stripe test account: "heydovo sandbox" (where the stored test key is from) or "heydovo" (the Stripe MCP sign-in).
+- [ ] In the Stripe Dashboard: accept loss liability for connected accounts (Settings → Connect → platform profile); decide on Radar for Platforms.
+- [ ] Tax, with the accountant: the normal GST/HST registration and provincial ones, product tax codes, and Canada's digital-platform-operator rules for small vendors.
+- [ ] The prepaid wallet, with the lawyer: whether holding customers' balances needs registration under the Retail Payment Activities Act (Bank of Canada) and FINTRAC.
+- [ ] Payout day, and the platform's own payout schedule.
+- [ ] A restricted key for the wallet (docs/ENV.md rule 6), and roll the test secret key pasted in chat on 2026-12-02.
+
 ### Legal and company facts
 - [ ] Lawyer reviews and approves the English drafts (the "Hey Dovo legal drafts for lawyer review" document in your claude.ai artifacts), then the French. Send the approved text of each page with its version and effective date (D-064, D-068). Until then every legal page says "Under legal review" and a production build fails.
 - [ ] Fill the drafts' [OWNER] points: company legal name, mailing address, privacy officer, launch provinces, governing law.
