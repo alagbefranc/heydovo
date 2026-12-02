@@ -86,4 +86,20 @@ describe("Config", () => {
       ]);
     }
   });
+
+  it("takes PIN peppers as optional, refusing an empty, short, long or spaced one", () => {
+    const pepper = "a-made-up-pepper-for-the-config-test-0123456789";
+    expect(problemsOf({ ...staging, PIN_PEPPER_V1: pepper, PIN_PEPPER_V2: pepper })).toEqual([]);
+    for (const bad of [
+      "",
+      "x".repeat(31),
+      "x".repeat(513),
+      `${pepper} with space`,
+      `${pepper}\n`,
+    ]) {
+      expect(problemsOf({ ...staging, PIN_PEPPER_V1: bad })).toEqual(["PIN_PEPPER_V1: invalid"]);
+    }
+    // The problem names the variable, never the value.
+    expect(problemsOf({ ...staging, PIN_PEPPER_V3: "short" }).join()).not.toContain("short");
+  });
 });

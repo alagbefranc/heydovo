@@ -3,13 +3,14 @@ import { RpcMeta } from "@heydovo/contracts";
 import { listBlocks } from "./blocks";
 import { AppError } from "./lib/errors";
 import { resolveLink } from "./links";
-import type { LinkDeps } from "./links";
+import { getSpendAllowance, redeemApproval, setPin, verifyPin } from "./pins";
+import type { PinDeps } from "./pins";
 import { InvariantRefusal, refuse } from "./refuse";
 import { verifyApplicantSession, verifyStaffSession, verifyVendorSession } from "./sessions";
 import type { SessionDeps } from "./sessions";
 
 /**
- * The methods of slices 1 and 1b, independent of how they are reached: src/index.ts puts each on its
+ * The methods of slices 1, 1b and 2, independent of how they are reached: src/index.ts puts each on its
  * entrypoint. Every call:
  * - takes `(input, meta)` as packages/sdk sends it: `meta` is `RpcMeta` (the correlationId);
  * - validates its input and its output against packages/contracts;
@@ -18,10 +19,11 @@ import type { SessionDeps } from "./sessions";
  * - turns anything unexpected (a database or network failure, a bug) into UNAVAILABLE: fail closed,
  *   and nothing from the failure reaches the caller;
  * - logs only the method, the code and, for a failure, the error's name and SQLSTATE: never the
- *   input (a token, a session), a hash, an email or the error's message.
+ *   input (a token, a session, a PIN, an approval id), a hash, a pepper, an email or the error's
+ *   message.
  */
 
-export type Deps = SessionDeps & LinkDeps;
+export type Deps = SessionDeps & PinDeps;
 
 const sqlState = (error: unknown): string | undefined => {
   if (error === null || typeof error !== "object") return undefined;
@@ -76,6 +78,14 @@ export function createHandlers(deps: Deps) {
       ),
     listBlocks: (input: unknown, meta: unknown) =>
       run("listBlocks", meta, (correlationId) => listBlocks(deps, input, correlationId)),
+    setPin: (input: unknown, meta: unknown) =>
+      run("setPin", meta, (correlationId) => setPin(deps, input, correlationId)),
+    verifyPin: (input: unknown, meta: unknown) =>
+      run("verifyPin", meta, (correlationId) => verifyPin(deps, input, correlationId)),
+    redeemApproval: (input: unknown, meta: unknown) =>
+      run("redeemApproval", meta, () => redeemApproval(deps, input)),
+    getSpendAllowance: (input: unknown, meta: unknown) =>
+      run("getSpendAllowance", meta, () => getSpendAllowance(deps, input)),
   };
 }
 

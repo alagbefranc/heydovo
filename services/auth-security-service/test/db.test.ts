@@ -1,6 +1,23 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  ACTIVE_BLOCKS_SQL,
+  APPROVALS_VOID_SQL,
+  APPROVAL_INSERT_SQL,
+  APPROVAL_REDEEM_SQL,
+  APPROVAL_RETRY_SQL,
+  APPROVAL_SPENT_SQL,
+  BLOCK_INSERT_SQL,
+  BLOCKS_LIFT_SQL,
+  LINK_USE_SQL,
+  PIN_FAILED_SQL,
+  PIN_FOR_UPDATE_SQL,
+  PIN_INSERT_SQL,
+  PIN_REHASH_SQL,
+  PIN_REPLACE_SQL,
+  PIN_SQL,
+  PIN_VERIFIED_SQL,
+  postgresPinStore,
   BLOCKS_OF_KINDS_SQL,
   BLOCKS_SQL,
   LINK_SQL,
@@ -16,6 +33,9 @@ import type { Connection } from "../src/db";
 import { uuidv7 } from "../src/lib/ids";
 import pgtap from "../../../infra/db/tests/06_authsec_queries.sql?raw";
 import pgtap1b from "../../../infra/db/tests/07_authsec_slice1b.sql?raw";
+import pgtap2 from "../../../infra/db/tests/08_authsec_pins.sql?raw";
+import migration2 from "../../../infra/db/migrations/0008_authsec_pins.sql?raw";
+import { APPROVAL_MINUTES, MAX_PIN_TRIES } from "../src/pins";
 import { NOW } from "./helpers";
 
 /**
@@ -298,5 +318,202 @@ describe("the SQL, as run against Postgres", () => {
     for (const sql of [STAFF_SEEN_SQL, STAFF_SEEN_RETENTION_SQL, VENDOR_STATUS_SQL]) {
       expect(pgtap1b).toContain(`$sql$${sql}$sql$`);
     }
+  });
+  it("is exactly what infra/db/tests/08_authsec_pins.sql runs as svc_auth_app", () => {
+    for (const sql of [
+      PIN_SQL,
+      PIN_FOR_UPDATE_SQL,
+      PIN_INSERT_SQL,
+      PIN_FAILED_SQL,
+      PIN_VERIFIED_SQL,
+      PIN_REHASH_SQL,
+      PIN_REPLACE_SQL,
+      LINK_USE_SQL,
+      APPROVAL_INSERT_SQL,
+      APPROVAL_REDEEM_SQL,
+      APPROVAL_RETRY_SQL,
+      APPROVAL_SPENT_SQL,
+      BLOCK_INSERT_SQL,
+      BLOCKS_LIFT_SQL,
+      ACTIVE_BLOCKS_SQL,
+      APPROVALS_VOID_SQL,
+    ]) {
+      expect(pgtap2).toContain(`$sql$${sql}$sql$`);
+    }
+  });
+
+  it("0008's limits are the service's: 5 tries, 10 minutes", () => {
+    expect(MAX_PIN_TRIES).toBe(5);
+    expect(APPROVAL_MINUTES).toBe(10);
+    expect(migration2).toContain("failed_attempts between 0 and 5");
+    expect(migration2).toContain("(locked_at is null) = (failed_attempts < 5)");
+    expect(migration2).toContain("expires_at <= created_at + interval '10 minutes'");
+    expect(migration2).toContain("voided_at timestamptz");
+    expect(migration2).toContain(
+      "revoke delete on authsec.pins, authsec.pin_approvals from svc_auth_app",
+    );
+  });
+});
+
+describe("postgresPinStore (slice 2)", () => {
+  const userId = uuidv7();
+  const linkId = uuidv7();
+  const refId = uuidv7();
+  const phc = "$argon2id$v=19$m=19456,t=2,p=1$MDEyMzQ1Njc4OWFiY2RlZg$" + "A".repeat(43);
+  const summary = "ab".repeat(32);
+  const pinRecord = {
+    user_id: userId,
+    pin_hash: phc,
+    pepper_version: 1,
+    set_at: "2026-12-01T12:00:00.000Z",
+    failed_attempts: 2,
+    locked_at: null,
+    reset_required_at: null,
+    reset_at: null,
+    last_verified_at: new Date(NOW),
+    last_spend_at: null,
+  };
+
+  it("reads a PIN read only, and maps its row", async () => {
+    const db = recorder({ "from authsec.pins": [pinRecord] });
+    const pin = await postgresPinStore(db.connect).findPin(userId);
+    expect(pin).toMatchObject({ userId, pinHash: phc, pepperVersion: 1, failedAttempts: 2 });
+    expect(pin?.lastVerifiedAt).toEqual(new Date(NOW));
+    expect(db.queries[0]?.text).toBe("begin transaction read only");
+    expect(db.queries.find((q) => q.text === PIN_SQL)?.values).toEqual([userId]);
+    expect(await postgresPinStore(recorder().connect).findPin(userId)).toBeUndefined();
+  });
+
+  it("runs every PIN statement with its parameters inside one write transaction", async () => {
+    const db = recorder({
+      "for update": [pinRecord],
+      "failed_attempts + 1": [{ failed_attempts: 3, locked: false }],
+      "set used_at": [
+        {
+          id: linkId,
+          user_id: userId,
+          ref_type: "order",
+          ref_id: refId,
+          amount_cents: 4250,
+          summary_hash: summary,
+        },
+      ],
+      "insert into authsec.pin_approvals": [{ expires_at: new Date(NOW + 600_000) }],
+      "sum(amount_cents)": [{ spent: 1200 }],
+      "insert into authsec.pins": [{ user_id: userId }],
+      "lifted_at = now()": [{ kind: "locked" }],
+    });
+    const since = new Date(NOW - 3_600_000);
+    const until = new Date(NOW + 86_400_000);
+    const result = await postgresPinStore(db.connect).transaction(async (tx) => {
+      expect(await tx.pinForUpdate(userId)).toMatchObject({ userId });
+      expect(await tx.activeBlocks(userId, ["frozen"])).toEqual([]);
+      expect(await tx.spentSince(userId, since)).toBe(1200);
+      expect(await tx.insertPin(userId, phc, 1)).toBe(true);
+      expect(await tx.recordFailure(userId, 5)).toEqual({ failedAttempts: 3, locked: false });
+      await tx.recordSuccess(userId, true);
+      await tx.rehash(userId, phc, 2, 1);
+      await tx.replacePin(userId, phc, 2);
+      expect(await tx.useLink(linkId)).toEqual({
+        id: linkId,
+        userId,
+        refType: "order",
+        refId,
+        amountCents: 4250,
+        summaryHash: summary,
+      });
+      const approval = {
+        id: uuidv7(),
+        approvalHash: "c".repeat(64),
+        linkId,
+        userId,
+        refType: "order" as const,
+        refId,
+        amountCents: 4250,
+        summaryHash: summary,
+        validMinutes: 10,
+      };
+      expect(await tx.insertApproval(approval)).toEqual({ expiresAt: new Date(NOW + 600_000) });
+      expect(await tx.voidApprovals(userId)).toBe(0);
+      await tx.insertBlock(userId, "post_reset_cap", until);
+      expect(await tx.liftBlocks(userId, ["locked", "reset_required"])).toEqual(["locked"]);
+      return "done";
+    });
+    expect(result).toBe("done");
+    expect(db.queries[0]?.text).toBe("begin transaction read write");
+    expect(db.queries.at(-1)?.text).toBe("commit");
+    const values = (sql: string) => db.queries.find((q) => q.text === sql)?.values;
+    expect(values(PIN_FOR_UPDATE_SQL)).toEqual([userId]);
+    expect(values(APPROVAL_SPENT_SQL)).toEqual([userId, since.toISOString()]);
+    expect(values(PIN_INSERT_SQL)).toEqual([userId, phc, 1]);
+    expect(values(PIN_FAILED_SQL)).toEqual([userId, 5]);
+    expect(values(PIN_VERIFIED_SQL)).toEqual([userId, true]);
+    expect(values(PIN_REHASH_SQL)).toEqual([userId, phc, 2, 1]);
+    expect(values(PIN_REPLACE_SQL)).toEqual([userId, phc, 2]);
+    expect(values(LINK_USE_SQL)).toEqual([linkId]);
+    expect(values(APPROVAL_INSERT_SQL)?.slice(1)).toEqual([
+      "c".repeat(64),
+      linkId,
+      userId,
+      "order",
+      refId,
+      4250,
+      summary,
+      10,
+    ]);
+    expect(values(BLOCK_INSERT_SQL)?.slice(1)).toEqual([
+      userId,
+      "post_reset_cap",
+      until.toISOString(),
+    ]);
+    expect(values(BLOCKS_LIFT_SQL)).toEqual([userId, ["locked", "reset_required"]]);
+    expect(values(APPROVALS_VOID_SQL)).toEqual([userId]);
+    expect(values(ACTIVE_BLOCKS_SQL)).toEqual([userId, ["frozen"]]);
+  });
+
+  it("answers no row as undefined or false, and runs a read-only transaction when asked", async () => {
+    const db = recorder();
+    await postgresPinStore(db.connect).transaction(async (tx) => {
+      expect(await tx.pinForUpdate(userId)).toBeUndefined();
+      expect(await tx.useLink(linkId)).toBeUndefined();
+      expect(await tx.insertPin(userId, phc, 1)).toBe(false);
+      await tx.insertBlock(userId, "locked", undefined);
+    }, "read");
+    expect(db.queries[0]?.text).toBe("begin transaction read only");
+    expect(db.queries.find((q) => q.text === BLOCK_INSERT_SQL)?.values[3]).toBeNull();
+  });
+
+  it("writes an event to authsec.outbox in the transaction", async () => {
+    const db = recorder();
+    const envelope = { id: uuidv7(), type: "pin.set", data: { userId } };
+    await postgresPinStore(db.connect).transaction((tx) =>
+      tx.writeEvent(envelope as unknown as Parameters<typeof tx.writeEvent>[0]),
+    );
+    const insert = db.queries.find((q) => q.text.startsWith("insert into authsec.outbox"));
+    expect(insert?.values).toEqual([envelope.id, "pin.set", JSON.stringify(envelope)]);
+  });
+
+  it("redeems with the update first, then answers a retry with the second statement", async () => {
+    const approvalHash = "d".repeat(64);
+    const bound = { userId, refType: "order" as const, refId, amountCents: 4250 };
+    const first = recorder({ "set redeemed_at": [{ id: uuidv7() }] });
+    const store = postgresPinStore(first.connect);
+    expect(await store.redeemApproval(approvalHash, bound, "hold:k-1")).toBe(true);
+    expect(first.queries[0]?.text).toBe("begin transaction read write");
+    expect(first.queries.some((q) => q.text === APPROVAL_RETRY_SQL)).toBe(false);
+    expect(first.queries.find((q) => q.text === APPROVAL_REDEEM_SQL)?.values).toEqual([
+      approvalHash,
+      userId,
+      "order",
+      refId,
+      4250,
+      "hold:k-1",
+    ]);
+    const retry = recorder({ "and redeem_key =": [{ id: uuidv7() }] });
+    expect(
+      await postgresPinStore(retry.connect).redeemApproval(approvalHash, bound, "hold:k-1"),
+    ).toBe(true);
+    const none = postgresPinStore(recorder().connect);
+    expect(await none.redeemApproval(approvalHash, bound, "hold:k-1")).toBe(false);
   });
 });

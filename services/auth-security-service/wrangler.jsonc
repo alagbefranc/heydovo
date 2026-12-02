@@ -39,15 +39,17 @@
       "name": "heydovo-auth-security-service-staging",
       "workers_dev": false,
       "preview_urls": false,
-      // The staging Supabase project (heydovo-staging); public values, not secrets.
-      // SUPABASE_PUBLISHABLE_KEY (D-084, public) is not set yet: its value is not in the repository.
-      // Until the owner adds it here, the Worker refuses to serve (src/config.ts, docs/ENV.md).
+      // The staging Supabase project (heydovo-staging); public values, not secrets. The
+      // publishable key (D-084) was given by the owner and checked on 2026-12-02 against the
+      // project's public /auth/v1/settings (HTTP 200).
       "vars": {
         "SERVICE_NAME": "auth-security-service",
         "ENVIRONMENT": "staging",
         "LOG_LEVEL": "info",
         "SUPABASE_URL": "https://ednytqndxmqbiuuukxbr.supabase.co",
         "SUPABASE_JWKS_URL": "https://ednytqndxmqbiuuukxbr.supabase.co/auth/v1/.well-known/jwks.json",
+        // A public value (D-084), not a secret: gitleaks:allow on the next line says so.
+        "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_J-_NrBNb_8XrYNfL0RCAqQ_BjSWPOSC", // gitleaks:allow
       },
       // heydovo-staging-authsec (the role-password job; svc_auth_app, query caching off).
       "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "9281d2551d084d689eb13de722a09406" }],

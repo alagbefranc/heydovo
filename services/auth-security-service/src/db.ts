@@ -1,7 +1,11 @@
 import { BlockKind, StaffRole, VendorStaffRole, VendorStatus } from "@heydovo/contracts";
+import { postgresOutbox } from "@heydovo/sdk";
+import type { SqlTx } from "@heydovo/sdk";
 import { Client } from "pg";
 import { z } from "zod";
 
+import { uuidv7 } from "./lib/ids";
+import type { PinRow, PinStore, PinTx } from "./pin-store";
 import type { AuthStore, BlockRow, LinkRow, StaffRoleRow, VendorStaffRow } from "./store";
 
 /**
@@ -262,6 +266,254 @@ export function postgresStore(connect: Connect): AuthStore {
         async (db): Promise<number> => {
           const { rows } = await db.query(STAFF_SEEN_RETENTION_SQL, [idleMinutes, limit]);
           return rows.length;
+        },
+        "write",
+      ),
+  };
+}
+
+// Slice 2: the PIN (infra/db/migrations/0008; infra/db/tests/08_authsec_pins.sql runs each of these
+// verbatim). Every parameter carries its type in the text, so the statements mean the same whatever
+// types the driver sends.
+
+export const PIN_COLUMNS = `user_id, pin_hash, pepper_version, set_at, failed_attempts, locked_at,
+  reset_required_at, reset_at, last_verified_at, last_spend_at`;
+export const PIN_SQL = `select ${PIN_COLUMNS} from authsec.pins where user_id = $1::uuid`;
+/** The PIN row, locked for the transaction: one person's PIN tries take turns. */
+export const PIN_FOR_UPDATE_SQL = `select ${PIN_COLUMNS} from authsec.pins where user_id = $1::uuid for update`;
+export const PIN_INSERT_SQL = `insert into authsec.pins (user_id, pin_hash, pepper_version)
+  values ($1::uuid, $2::text, $3::int)
+  on conflict (user_id) do nothing returning user_id`;
+/** One more wrong try; at $2 tries the PIN is LOCKED. A locked PIN is never counted again. */
+export const PIN_FAILED_SQL = `update authsec.pins set failed_attempts = failed_attempts + 1,
+  locked_at = case when failed_attempts + 1 >= $2::int then now() else null end
+  where user_id = $1::uuid and locked_at is null
+  returning failed_attempts, locked_at is not null as locked`;
+export const PIN_VERIFIED_SQL = `update authsec.pins set failed_attempts = 0, last_verified_at = now(),
+  last_spend_at = case when $2::boolean then now() else last_spend_at end
+  where user_id = $1::uuid returning user_id`;
+/** The pepper-rotation re-hash, only while the row still has the version it was verified with. */
+export const PIN_REHASH_SQL = `update authsec.pins set pin_hash = $2::text, pepper_version = $3::int
+  where user_id = $1::uuid and pepper_version = $4::int returning user_id`;
+export const PIN_REPLACE_SQL = `update authsec.pins set pin_hash = $2::text, pepper_version = $3::int,
+  reset_at = now(), failed_attempts = 0, locked_at = null, reset_required_at = null
+  where user_id = $1::uuid returning user_id`;
+/** Single use (CLAUDE.md "Rules for what comes next"): one atomic update, live and unused only. */
+export const LINK_USE_SQL = `update authsec.secure_links set used_at = now()
+  where id = $1::uuid and used_at is null and expires_at > now()
+  returning id, user_id, ref_type, ref_id, amount_cents, summary_hash`;
+export const APPROVAL_INSERT_SQL = `insert into authsec.pin_approvals (id, approval_hash, link_id,
+  user_id, ref_type, ref_id, amount_cents, summary_hash, expires_at)
+  values ($1::uuid, $2::text, $3::uuid, $4::uuid, $5::text, $6::uuid, $7::int, $8::text,
+    now() + make_interval(mins => $9::int))
+  returning expires_at`;
+/**
+ * At redeem time the user ($2) still has a usable PIN (not LOCKED, not RESET_REQUIRED) and no
+ * active freeze: a lock, an exposure or a "that wasn't me" between the PIN and the hold stops it.
+ */
+export const REDEEMABLE_USER = `not exists (select 1 from authsec.pins p where p.user_id = $2::uuid
+      and (p.locked_at is not null or p.reset_required_at is not null))
+    and not exists (select 1 from authsec.blocks b where b.subject_type = 'user'
+      and b.subject_id = $2::text and b.kind = 'frozen' and b.lifted_at is null
+      and (b.until is null or b.until > now()))`;
+/**
+ * Redeem once (§8): $1 the approval id's hash, $2 to $5 the bound fields, $6 the idempotency key.
+ * Redeems a live, unredeemed, unvoided approval whose bound fields all match, for a user who may
+ * still spend (REDEEMABLE_USER; the retry checks the same). When it returns no row,
+ * APPROVAL_RETRY_SQL answers a retry: the same key and the same bound fields as the redemption
+ * already made. Both run in one transaction; a concurrent redemption waits on the row lock, finds
+ * it redeemed, and the retry statement (a new snapshot) then sees the committed key.
+ */
+export const APPROVAL_REDEEM_SQL = `update authsec.pin_approvals set redeemed_at = now(), redeem_key = $6::text
+  where approval_hash = $1::text and user_id = $2::uuid and ref_type = $3::text
+    and ref_id = $4::uuid and amount_cents = $5::int
+    and redeemed_at is null and voided_at is null and expires_at > now()
+    and ${REDEEMABLE_USER}
+  returning id`;
+export const APPROVAL_RETRY_SQL = `select id from authsec.pin_approvals
+  where approval_hash = $1::text and user_id = $2::uuid and ref_type = $3::text
+    and ref_id = $4::uuid and amount_cents = $5::int and redeem_key = $6::text
+    and voided_at is null and ${REDEEMABLE_USER}`;
+/** What the post-reset cap counts since $2: approvals redeemed, or still live. */
+export const APPROVAL_SPENT_SQL = `select coalesce(sum(amount_cents), 0)::int as spent
+  from authsec.pin_approvals
+  where user_id = $1::uuid and created_at >= $2::timestamptz
+    and (redeemed_at is not null or expires_at > now())`;
+/**
+ * The user's ACTIVE blocks of these kinds (not lifted, `until` not passed), for every read that
+ * decides access; never "the newest N of any state", so old rows cannot hide an active one.
+ */
+export const ACTIVE_BLOCKS_SQL = `select id, subject_type, subject_id, kind, set_at, until, lifted_at
+  from authsec.blocks
+  where subject_type = 'user' and subject_id = $1::text and kind = any($2::text[])
+    and lifted_at is null and (until is null or until > now())
+  order by set_at desc, id desc`;
+/** A reset voids the user's open approvals: one made with the old PIN never outlives it. */
+export const APPROVALS_VOID_SQL = `update authsec.pin_approvals set voided_at = now()
+  where user_id = $1::uuid and redeemed_at is null and voided_at is null
+  returning id`;
+export const BLOCK_INSERT_SQL = `insert into authsec.blocks (id, subject_type, subject_id, kind, until)
+  values ($1::uuid, 'user', $2::text, $3::text, $4::timestamptz) returning id`;
+export const BLOCKS_LIFT_SQL = `update authsec.blocks set lifted_at = now()
+  where subject_type = 'user' and subject_id = $1::text and kind = any($2::text[])
+    and lifted_at is null and (until is null or until > now())
+  returning kind`;
+
+const PinRecord = z.object({
+  user_id: Id,
+  pin_hash: z.string(),
+  pepper_version: z.int().min(1).max(9),
+  set_at: Time,
+  failed_attempts: z.int().min(0),
+  locked_at: OptionalTime,
+  reset_required_at: OptionalTime,
+  reset_at: OptionalTime,
+  last_verified_at: OptionalTime,
+  last_spend_at: OptionalTime,
+});
+const UsedLinkRecord = z.object({
+  id: Id,
+  user_id: Id,
+  ref_type: z
+    .enum(["order", "booking"])
+    .nullable()
+    .transform((value) => value ?? undefined),
+  ref_id: Id.nullable().transform((value) => value ?? undefined),
+  amount_cents: z
+    .int()
+    .nullable()
+    .transform((value) => value ?? undefined),
+  summary_hash: z
+    .string()
+    .nullable()
+    .transform((value) => value ?? undefined),
+});
+const FailedRecord = z.object({ failed_attempts: z.int(), locked: z.boolean() });
+const SpentRecord = z.object({ spent: z.int().min(0) });
+const ExpiresRecord = z.object({ expires_at: Time });
+const KindRecord = z.object({ kind: BlockKind });
+
+function pinOf(raw: unknown): PinRow {
+  const row = PinRecord.parse(raw);
+  return {
+    userId: row.user_id,
+    pinHash: row.pin_hash,
+    pepperVersion: row.pepper_version,
+    setAt: row.set_at,
+    failedAttempts: row.failed_attempts,
+    lockedAt: row.locked_at,
+    resetRequiredAt: row.reset_required_at,
+    resetAt: row.reset_at,
+    lastVerifiedAt: row.last_verified_at,
+    lastSpendAt: row.last_spend_at,
+  };
+}
+
+const authsecOutbox = postgresOutbox("authsec");
+
+function pinTx(db: Queryable): PinTx {
+  const sqlTx: SqlTx = {
+    query: async (text, params) =>
+      (await db.query(text, params ?? [])).rows as readonly Record<string, unknown>[],
+  };
+  return {
+    async pinForUpdate(userId) {
+      const { rows } = await db.query(PIN_FOR_UPDATE_SQL, [userId]);
+      return rows[0] === undefined ? undefined : pinOf(rows[0]);
+    },
+    async activeBlocks(userId, kinds) {
+      const { rows } = await db.query(ACTIVE_BLOCKS_SQL, [userId, [...kinds]]);
+      return rows.map(blockOf);
+    },
+    async spentSince(userId, since) {
+      const { rows } = await db.query(APPROVAL_SPENT_SQL, [userId, since.toISOString()]);
+      return SpentRecord.parse(rows[0]).spent;
+    },
+    async insertPin(userId, phc, pepperVersion) {
+      const { rows } = await db.query(PIN_INSERT_SQL, [userId, phc, pepperVersion]);
+      return rows.length === 1;
+    },
+    async recordFailure(userId, lockAt) {
+      const { rows } = await db.query(PIN_FAILED_SQL, [userId, lockAt]);
+      const row = FailedRecord.parse(rows[0]);
+      return { failedAttempts: row.failed_attempts, locked: row.locked };
+    },
+    async recordSuccess(userId, spend) {
+      await db.query(PIN_VERIFIED_SQL, [userId, spend]);
+    },
+    async rehash(userId, phc, pepperVersion, fromVersion) {
+      await db.query(PIN_REHASH_SQL, [userId, phc, pepperVersion, fromVersion]);
+    },
+    async replacePin(userId, phc, pepperVersion) {
+      await db.query(PIN_REPLACE_SQL, [userId, phc, pepperVersion]);
+    },
+    async useLink(linkId) {
+      const { rows } = await db.query(LINK_USE_SQL, [linkId]);
+      if (rows[0] === undefined) return undefined;
+      const row = UsedLinkRecord.parse(rows[0]);
+      return {
+        id: row.id,
+        userId: row.user_id,
+        refType: row.ref_type,
+        refId: row.ref_id,
+        amountCents: row.amount_cents,
+        summaryHash: row.summary_hash,
+      };
+    },
+    async insertApproval(approval) {
+      const { rows } = await db.query(APPROVAL_INSERT_SQL, [
+        approval.id,
+        approval.approvalHash,
+        approval.linkId,
+        approval.userId,
+        approval.refType,
+        approval.refId,
+        approval.amountCents,
+        approval.summaryHash,
+        approval.validMinutes,
+      ]);
+      return { expiresAt: ExpiresRecord.parse(rows[0]).expires_at };
+    },
+    async voidApprovals(userId) {
+      const { rows } = await db.query(APPROVALS_VOID_SQL, [userId]);
+      return rows.length;
+    },
+    async insertBlock(userId, kind, until) {
+      await db.query(BLOCK_INSERT_SQL, [uuidv7(), userId, kind, until?.toISOString() ?? null]);
+    },
+    async liftBlocks(userId, kinds) {
+      const { rows } = await db.query(BLOCKS_LIFT_SQL, [userId, [...kinds]]);
+      return rows.map((raw) => KindRecord.parse(raw).kind);
+    },
+    async writeEvent(envelope) {
+      await authsecOutbox.insert(sqlTx, envelope);
+    },
+  };
+}
+
+export function postgresPinStore(connect: Connect): PinStore {
+  return {
+    findPin: (userId) =>
+      withSystemActor(connect, async (db) => {
+        const { rows } = await db.query(PIN_SQL, [userId]);
+        return rows[0] === undefined ? undefined : pinOf(rows[0]);
+      }),
+    transaction: (work, access = "write") =>
+      withSystemActor(connect, (db) => work(pinTx(db)), access),
+    redeemApproval: (approvalHash, bound, redeemKey) =>
+      withSystemActor(
+        connect,
+        async (db) => {
+          const values = [
+            approvalHash,
+            bound.userId,
+            bound.refType,
+            bound.refId,
+            bound.amountCents,
+            redeemKey,
+          ];
+          if ((await db.query(APPROVAL_REDEEM_SQL, values)).rows.length === 1) return true;
+          return (await db.query(APPROVAL_RETRY_SQL, values)).rows.length === 1;
         },
         "write",
       ),

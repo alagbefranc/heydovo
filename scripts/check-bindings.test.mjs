@@ -109,8 +109,31 @@ test("the wallet: only the listed Worker may bind each entrypoint", () => {
 });
 
 test("auth-security and messaging-gateway refuse every entrypoint not listed for the Worker", () => {
+  // auth-security's WalletApi and OrderBookingApi each belong to one caller (D-085 item 3).
   withRepo(
     service("wallet-payments-service", bind("heydovo-auth-security-service-staging", "WalletApi")),
+    ok,
+  );
+  withRepo(
+    service(
+      "order-booking-service",
+      bind("heydovo-auth-security-service-staging", "OrderBookingApi"),
+    ),
+    ok,
+  );
+  withRepo(
+    service("order-booking-service", bind("heydovo-auth-security-service-staging", "WalletApi")),
+    fails(/may not bind auth-security-service/),
+  );
+  withRepo(
+    service(
+      "wallet-payments-service",
+      bind("heydovo-auth-security-service-staging", "OrderBookingApi"),
+    ),
+    fails(/may not bind auth-security-service/),
+  );
+  withRepo(
+    service("wallet-payments-service", bind("heydovo-auth-security-service-staging", "AdminApi")),
     fails(/may not bind auth-security-service/),
   );
   withRepo(

@@ -19,7 +19,8 @@ import type { AuthStore, BlockRow, LinkRow } from "./store";
  *   link before the first spend after 90 days without activity, after a PIN exposure, after a
  *   PIN reset (a `post_reset_cap` or `inactive_reset` block set since the last spend) or after a
  *   SIM-change block ended (lifted or past its `until`) since the last spend. Without PIN state
- *   (no `pins` table yet, src/sources.ts) a `pin_approve` link always needs the code: fail closed.
+ *   (no `pins` row for the user, src/sources.ts) a `pin_approve` link always needs the code: fail
+ *   closed. `verifyPin` (src/pins.ts) applies the same rule before it hashes.
  * - `otpVerifiedAt` is the link's own record of a verified code.
  * - The output is checked against the contract before it leaves; the page sees only `LinkView`
  *   (api-gateway trims it, `pageOutput`).
@@ -104,7 +105,7 @@ async function spendNeedsOtp(
   });
 }
 
-async function otpRequiredFor(
+export async function otpRequiredFor(
   deps: LinkDeps,
   link: LinkRow & { purpose: LinkPurpose },
   pin: PinState | undefined,

@@ -1,5 +1,7 @@
 import type { Locale, VendorStatus } from "@heydovo/contracts";
 
+import { lastPinActivity } from "./allowance";
+import type { PinStore } from "./pin-store";
 import type { AuthStore } from "./store";
 
 /**
@@ -8,10 +10,9 @@ import type { AuthStore } from "./store";
  */
 
 /**
- * A customer's PIN state (docs/ALGORITHMS.md §7). The `pins` table is built with PIN hashing,
- * after the owner's final OK on the argon2id library (D-082 items 2 and 4), so slice 1 has no PIN
- * state at all: `noPinState` answers "no such state" (undefined) for everyone. src/links.ts treats
- * that as a PIN that is not set, and fails closed where a spend rule needs the state.
+ * A customer's PIN state (docs/ALGORITHMS.md §7), for `resolveLink`'s `pinState` and the first-spend
+ * rules. From the `pins` table since slice 2 (`pinStateFromTable`); a user with no row has no state,
+ * which src/links.ts treats as a PIN that is not set and fails closed where a spend rule needs it.
  */
 export interface PinState {
   state: "ok" | "locked" | "reset_required";
@@ -27,15 +28,43 @@ export interface PinStateSource {
   get(userId: string): Promise<PinState | undefined>;
 }
 
-/** Slice 1's stand-in: there is no PIN table yet, so no user has PIN state. */
+/** Slice 1's stand-in, kept for tests: no user has PIN state. */
 export const noPinState: PinStateSource = {
   get: () => Promise.resolve(undefined),
 };
+
+/**
+ * The state from `authsec.pins`. Activity is PIN activity (`lastPinActivity`, src/allowance.ts)
+ * until orders and payments join at steps 12 and 13 (D-085 item 5). `exposureOtpPending` is false: a
+ * PIN exposure sets RESET_REQUIRED (§15), and the reset that clears it starts the cooldown block,
+ * which already asks for the code (src/links.ts).
+ */
+export function pinStateFromTable(pins: Pick<PinStore, "findPin">): PinStateSource {
+  return {
+    async get(userId) {
+      const pin = await pins.findPin(userId);
+      if (pin === undefined) return undefined;
+      return {
+        state:
+          pin.lockedAt !== undefined
+            ? "locked"
+            : pin.resetRequiredAt !== undefined
+              ? "reset_required"
+              : "ok",
+        lastSpendAt: pin.lastSpendAt,
+        lastActivityAt: lastPinActivity(pin),
+        exposureOtpPending: false,
+      };
+    },
+  };
+}
 
 /** What a secure page shows about its person: user-service `getById` (step 7). */
 export interface UserProfile {
   locale: Locale;
   firstName: string | undefined;
+  /** The verified number, for the weak-PIN rule (its last digits); absent for a BSUID-only user. */
+  phoneE164?: string | undefined;
 }
 
 export interface UserProfileSource {

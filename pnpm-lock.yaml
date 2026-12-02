@@ -325,6 +325,9 @@ importers:
       '@heydovo/sdk':
         specifier: workspace:*
         version: link:../../packages/sdk
+      '@phi-ag/argon2':
+        specifier: 0.6.4
+        version: 0.6.4
       pg:
         specifier: 8.23.1
         version: 8.23.1

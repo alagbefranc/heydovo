@@ -7,7 +7,7 @@ import { LIVE_SESSION_EVENT } from "../src/live-session";
 import { claimsFor, meta, newSigningKey, signEs256 } from "./helpers";
 
 /**
- * A Worker without SUPABASE_PUBLISHABLE_KEY (staging until the owner adds it, D-084): resolveLink
+ * A Worker without SUPABASE_PUBLISHABLE_KEY (a misconfiguration, D-084): resolveLink
  * and /health keep working; every session check answers UNAVAILABLE and logs the live-session
  * failure at error. Its own file, so the isolate's key cache starts empty.
  */

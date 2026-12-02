@@ -9,7 +9,12 @@ import type { AuthStore, BlockRow, LinkRow, StaffRoleRow, VendorStaffRow } from 
 import { refuse } from "../src/refuse";
 import { createSessionVerifier } from "../src/supabase-jwt";
 import type { SessionVerifier } from "../src/supabase-jwt";
+import { SETTINGS_DEFAULTS } from "@heydovo/contracts";
 import type { VendorStatus } from "@heydovo/contracts";
+import { noResetChecks } from "../src/pins";
+import type { ResetCheckSource } from "../src/pins";
+import { fakeHasher, memoryPinStore } from "./pin-helpers";
+import type { FakeHasher, MemoryPinStore } from "./pin-helpers";
 
 /**
  * Test helpers. Every key here is generated in the test run and thrown away: nothing that looks
@@ -389,6 +394,8 @@ export interface TestDeps extends Deps {
   clock: Clock;
   key: SigningKey;
   logs: string[];
+  pinStore: MemoryPinStore;
+  hasher: FakeHasher;
 }
 
 export async function testDeps(
@@ -396,6 +403,7 @@ export async function testDeps(
     statuses?: Record<string, VendorStatus>;
     pin?: PinState;
     profile?: UserProfile;
+    resetChecks?: ResetCheckSource;
   } = {},
 ): Promise<TestDeps> {
   const key = await newSigningKey();
@@ -405,7 +413,14 @@ export async function testDeps(
   const { lines, logger } = captureLogs();
   const pin = options.pin;
   const profile = options.profile;
+  const pinStore = memoryPinStore(store, clock.now);
+  const hasher = fakeHasher();
   return {
+    pinStore,
+    hasher,
+    pinHasher: hasher,
+    resetChecks: options.resetChecks ?? noResetChecks,
+    pinSettings: SETTINGS_DEFAULTS,
     key,
     jwks,
     clock,

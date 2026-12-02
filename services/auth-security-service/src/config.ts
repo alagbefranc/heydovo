@@ -13,15 +13,39 @@ import { BaseEnv } from "./lib/env";
  *   Only that shape is accepted, so a secret key (`sb_secret_…`) put here by mistake refuses to
  *   serve. When it is absent the Worker still serves `resolveLink`; only the session checks need
  *   it, and they answer UNAVAILABLE (logged at error) until it is set (src/index.ts).
- * Plain http is allowed only for a local Supabase in local development. Slices 1 and 1b read no secret:
- * PIN_PEPPER_V1, OTP_PEPPER and TURNSTILE_SECRET_KEY join this schema with the code that uses them.
+ * - PIN_PEPPER_V1 … PIN_PEPPER_V9 (slice 2): the PIN peppers, Worker secrets (docs/ENV.md), versioned;
+ *   new hashes use the highest set, and a hash keeps the version it was made with (`pins.pepper_version`).
+ *   Staging has its own, separate from production's (D-082 item 4). Each is 32 to 512 printable ASCII
+ *   characters with no space (for example 32 random bytes in base64), so an empty or truncated value
+ *   refuses to serve. With none set the Worker still serves everything else; only the PIN methods
+ *   answer UNAVAILABLE (logged at error), as slice 1b did for the publishable key (src/index.ts).
+ * Plain http is allowed only for a local Supabase in local development. OTP_PEPPER and
+ * TURNSTILE_SECRET_KEY join this schema with the code that uses them.
  */
 const SupabaseOrigin = z.url({ protocol: /^https?$/ }).refine((value) => {
   const url = new URL(value);
   return url.origin === value && url.username === "" && url.password === "";
 }, "must be an origin without a path");
 
+const Pepper = z
+  .string()
+  .regex(/^[\x21-\x7e]{32,512}$/)
+  .optional();
+
+const PEPPERS = {
+  PIN_PEPPER_V1: Pepper,
+  PIN_PEPPER_V2: Pepper,
+  PIN_PEPPER_V3: Pepper,
+  PIN_PEPPER_V4: Pepper,
+  PIN_PEPPER_V5: Pepper,
+  PIN_PEPPER_V6: Pepper,
+  PIN_PEPPER_V7: Pepper,
+  PIN_PEPPER_V8: Pepper,
+  PIN_PEPPER_V9: Pepper,
+};
+
 export const Config = BaseEnv.extend({
+  ...PEPPERS,
   SUPABASE_URL: SupabaseOrigin,
   SUPABASE_JWKS_URL: z.url({ protocol: /^https?$/ }),
   SUPABASE_PUBLISHABLE_KEY: z

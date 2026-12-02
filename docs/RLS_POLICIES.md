@@ -258,6 +258,14 @@ The staff-records workflow (D-083 item 4, D-084 item 4; infra/CLAUDE.md, "Staff 
 
 The previous PIN hash kept after a support-approved reset or a voluntary PIN change, only so staff can revert after the identity check, is never accepted for verification and is deleted at 72 hours (D-082 3.3); where it is kept is set with the migrations [CONFIRM at step 6]. A consumed challenge, and a pending PIN once approved or voided, are final: enforced by a policy or trigger (grants alone cannot), and each consumption is one atomic `UPDATE … WHERE consumed_at IS NULL`. DELETE only by the retention job (docs/ALGORITHMS.md §22).
 
+### authsec PIN tables (step 6 slice 2; D-004, D-005, D-082; migration 0008)
+Built, all `system only` (auth-security's runtime role `svc_auth_app` as actor kind `system`, RLS forced, one policy per table). pgTAP: infra/db/tests/08_authsec_pins.sql, which also runs every PIN statement of the service's src/db.ts verbatim.
+
+| Table | Columns | Notes |
+|-------|---------|-------|
+| authsec.pins | user_id (primary key), pin_hash (an argon2id PHC string), pepper_version (1 to 9), set_at, failed_attempts (0 to 5), locked_at, reset_required_at, reset_at, last_verified_at, last_spend_at | never the PIN or the pepper; LOCKED exactly at 5 wrong tries in a row (a check ties `locked_at` to the count); the post-reset cap and the SIM-change block are rows of `authsec.blocks`, not columns here (§18: one place for every block) |
+| authsec.pin_approvals | id, approval_hash (SHA-256 of the approval id, unique), link_id (unique: one approval per link), user_id, ref_type, ref_id, amount_cents, summary_hash, created_at, expires_at (at most 10 minutes after created_at), redeemed_at, redeem_key | never the approval id itself (it travels in `pin.verified`); redeemed once by the wallet, a retry with the same key answered the same (docs/ALGORITHMS.md §8) |
+
 ## Tests (required; pgTAP or Vitest running SQL as each role)
 For every table:
 - Customer A cannot read, update or delete customer B's rows; vendor A cannot touch vendor B's rows.
@@ -267,6 +275,7 @@ For every table:
 - Browser path: a JWT without `aal2` sees nothing; a JWT for vendor A sees only A's inbox; edited `user_metadata` grants nothing; `anon` sees nothing.
 - Runtime roles cannot read other schemas and have `NOBYPASSRLS`.
 - authsec slice 1b (D-083, D-084): the staff idle limit's statement refuses an idle, never-seen-and-old or foreign session and never refreshes a refused one; the vendor status cache refuses a status outside `VendorStatus`; `staff_roles_audit` is append-only for every role (the trigger holds even with the grants restored); `svc_auth_app` only reads `staff_roles` and the audit; `svc_auth_owner` reaches only its three workflow tables, only as system.
+- authsec PIN tables (0008): neither table is readable or writable without actor kind `system`; a hash that is not a PHC string, a pepper version outside 1 to 9, LOCKED without 5 tries (or 5 tries without LOCKED), an approval living past 10 minutes, a redeem key without a redemption and a second approval for one link are refused by the table; the service's statements count tries and lock at the fifth, use a link once, redeem an approval once and answer a retry only with the same key and bound fields.
 - authsec factor tables (D-081): no role but auth-security's runtime role reads or writes them; `anon`, `authenticated` and every other service's role see nothing; no column holds a code, PIN or email address in clear; a consumed challenge, and an approved or voided pending PIN, cannot be updated.
 - Vendor status: an applicant (`applied`, `under_review`) reads and writes its own vendor profile, locations and documents, cannot write catalogue rows that customers see, and cannot see orders, quote requests or payouts. No vendor status set → no rows on operational tables.
 - Catalogue search never returns a product or service of a vendor that is not approved (`applied`, `under_review`, `paused`, `rejected`, `closed`).
