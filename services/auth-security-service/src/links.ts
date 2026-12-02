@@ -5,6 +5,7 @@ import { z } from "zod";
 import { invariant, refuse } from "./refuse";
 import type { PinState, PinStateSource, UserProfileSource } from "./sources";
 import type { AuthStore, BlockRow, LinkRow } from "./store";
+import type { TicketRow } from "./passkey-store";
 import type { VendorActionStore, VendorLinkRow } from "./vendor-store";
 
 /**
@@ -38,13 +39,13 @@ export const RESOLVABLE_PURPOSES: ReadonlySet<string> = new Set<string>(
 
 /**
  * Purposes whose page always asks for a one-time code first: setup verifies the phone (AUTH.md §2),
- * Muse linking is OTP then PIN (§5), a privacy request or closing an account, and unfreezing.
+ * Muse linking is OTP then PIN (§5), a privacy request or closing an account. Unfreezing asks for
+ * it unless a passkey counts (D-093 item 2: the passkey replaces the texted code).
  */
 const OTP_ALWAYS: ReadonlySet<LinkPurpose> = new Set<LinkPurpose>([
   "setup",
   "muse_link",
   "privacy",
-  "unfreeze",
 ]);
 /** Purposes whose action is a wallet spend: the first-spend rules apply (AUTH.md §2). */
 const SPEND_PURPOSES: ReadonlySet<LinkPurpose> = new Set<LinkPurpose>(["pin_approve"]);
@@ -64,9 +65,19 @@ export interface LinkDeps {
   store: AuthStore;
   /** Slice 5: vendor action links live in their own table (src/vendor-actions.ts). */
   vendorActions?: VendorActionStore;
+  /**
+   * Slice 6 (D-093): passkey registration tickets (their own table) and whether a passkey counts
+   * for a person, which decides an `unfreeze` link's code (src/passkeys.ts `passkeyLinkSource`).
+   */
+  passkeyLinks?: PasskeyLinkSource;
   pinStates: PinStateSource;
   profiles: UserProfileSource;
   now: () => number;
+}
+
+export interface PasskeyLinkSource {
+  findTicketByHash(tokenHash: string): Promise<TicketRow | undefined>;
+  hasCountingPasskey(userId: string): Promise<boolean>;
 }
 
 export async function sha256Hex(value: string): Promise<string> {
@@ -114,6 +125,10 @@ export async function otpRequiredFor(
   pin: PinState | undefined,
 ): Promise<boolean> {
   if (link.otpRequired || OTP_ALWAYS.has(link.purpose)) return true;
+  if (link.purpose === "unfreeze") {
+    // Without the source nothing says a passkey counts: the code, the stricter answer.
+    return !((await deps.passkeyLinks?.hasCountingPasskey(link.userId)) ?? false);
+  }
   if (SPEND_PURPOSES.has(link.purpose)) return spendNeedsOtp(deps, link.userId, pin);
   return false;
 }
@@ -131,9 +146,16 @@ export async function resolveLink(
   if (row === undefined) {
     const vendorLink = await deps.vendorActions?.findVendorLinkByHash(tokenHash);
     if (vendorLink !== undefined) return vendorLinkView(deps, vendorLink);
+    const ticket = await deps.passkeyLinks?.findTicketByHash(tokenHash);
+    if (ticket !== undefined) return ticketView(deps, ticket, correlationId);
   }
   // A vendor action link lives only in its own table (0011): one in `secure_links` is not one.
-  if (row === undefined || !isPurpose(row.purpose) || row.purpose === "vendor_action") {
+  if (
+    row === undefined ||
+    !isPurpose(row.purpose) ||
+    row.purpose === "vendor_action" ||
+    row.purpose === "passkey_register"
+  ) {
     throw refuse("LINK_INVALID");
   }
   const link = { ...row, purpose: row.purpose };
@@ -160,6 +182,33 @@ export async function resolveLink(
     userId: link.userId,
     ...(link.refType === undefined ? {} : { refType: link.refType }),
     ...(link.refId === undefined ? {} : { refId: link.refId }),
+  });
+  if (!output.success) throw invariant("INTERNAL_ERROR", "output fails the contract");
+  return output.data;
+}
+
+/**
+ * The passkey registration ticket's page (D-093 item 1): the setup page right after the PIN. Never
+ * texted, so no code; its own table, so a `secure_links` row can never claim this purpose.
+ */
+async function ticketView(
+  deps: LinkDeps,
+  ticket: TicketRow,
+  correlationId: string,
+): Promise<ResolveLinkOutput> {
+  if (ticket.usedAt !== undefined) throw refuse("LINK_USED");
+  if (ticket.expiresAt.getTime() <= deps.now()) throw refuse("LINK_EXPIRED");
+  const pin = await deps.pinStates.get(ticket.userId);
+  const profile = await deps.profiles.get(ticket.userId, correlationId);
+  const output = resolveLinkDef.output.safeParse({
+    purpose: "passkey_register",
+    locale: profile?.locale ?? "en",
+    ...(profile?.firstName === undefined ? {} : { firstName: profile.firstName }),
+    expiresAt: ticket.expiresAt.toISOString(),
+    pinState: pin?.state ?? "not_set",
+    linkId: ticket.id,
+    otpRequired: false,
+    userId: ticket.userId,
   });
   if (!output.success) throw invariant("INTERNAL_ERROR", "output fails the contract");
   return output.data;

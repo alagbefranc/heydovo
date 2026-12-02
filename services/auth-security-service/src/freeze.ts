@@ -1,8 +1,9 @@
-import { authSecurityEvents, authSecurityMethods, LinkToken, Pin } from "@heydovo/contracts";
+import { authSecurityEvents, authSecurityMethods } from "@heydovo/contracts";
 import type { BlockKind, LinkPurpose } from "@heydovo/contracts";
-import { z } from "zod";
 
 import { liftRule } from "./lift-rules";
+import { unfreezeFactor } from "./passkeys";
+import type { PasskeyDeps } from "./passkeys";
 import { writeOutboxEvent } from "./outbox-events";
 import type { PinDeps } from "./pins";
 import { hasherOf, liveLink, recordWrongPin } from "./pins";
@@ -65,11 +66,11 @@ export const FREEZE_VOIDS: readonly LinkPurpose[] = [
 /** Blocks during which only staff may lift a freeze (D-047, D-059, D-081 readings). */
 const UNFREEZE_REFUSED: readonly BlockKind[] = ["post_reset_cap", "sim_change", "inactive_reset"];
 
-export type FreezeDeps = PinDeps & SessionDeps;
+export type FreezeDeps = PinDeps & SessionDeps & Pick<PasskeyDeps, "passkeys" | "webauthn">;
 
 type Refusal = Parameters<typeof refuse>[0];
 const FreezeInput = authSecurityMethods.freeze.input;
-const UnfreezeInput = z.strictObject({ token: LinkToken, pin: Pin });
+const UnfreezeInput = authSecurityMethods.unfreeze.input;
 const LiftInput = authSecurityMethods.liftBlock.input;
 const LIFTING_ROLES: ReadonlySet<string> = new Set(["owner", "support", "finance"]);
 
@@ -109,6 +110,10 @@ export async function freeze(
     }
     await tx.voidLinks(userId, FREEZE_VOIDS, undefined);
     await tx.voidApprovals(userId);
+    // In the same transaction: a live registration ticket dies (D-093 review M-b), and a factor
+    // that does not count yet is cancelled (D-079, D-081 C19).
+    await tx.voidPasskeyTickets(userId);
+    await tx.cancelPendingFactors(userId);
     return undefined;
   });
   if (outcome !== undefined) throw refuse(outcome);
@@ -124,8 +129,12 @@ export async function unfreeze(
   if (!parsed.success) throw refuse("VALIDATION_FAILED");
   const hasher = hasherOf(deps);
   const link = await liveLink(deps, parsed.data.token, ["unfreeze"]);
-  if (link.otpVerifiedAt === undefined) throw refuse("OTP_REQUIRED");
   const userId = link.userId;
+  // With a passkey that counts, this browser's pass from its check on the link, and no texted
+  // code; without one, the code (D-093 item 2, D-081 C5): both before any hash.
+  const factor = await unfreezeFactor(deps, link, parsed.data.passkeyPass);
+  // Used once, before the PIN is looked at: each PIN try needs a new check.
+  if (!(await factor.use())) throw refuse("FORBIDDEN");
 
   const outcome = await deps.pinStore.transaction(async (tx): Promise<Refusal | undefined> => {
     const pin = await tx.pinForUpdate(userId);

@@ -240,6 +240,11 @@ export const LinkPurpose = z
      * one use (docs/ALGORITHMS.md §8, §14, §17).
      */
     "vendor_action",
+    /**
+     * The one-time ticket that registers a passkey on the setup page (D-093 item 1): answered only
+     * by `setPin` on a `setup` link, never texted or shown as a URL; 5 minutes, one passkey.
+     */
+    "passkey_register",
   ])
   .meta({ id: "LinkPurpose" });
 

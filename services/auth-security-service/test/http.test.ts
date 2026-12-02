@@ -1,5 +1,5 @@
 import { exports } from "cloudflare:workers";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 
 import { CORRELATION_HEADER } from "../src/lib/correlation";
 import type { ErrorBody } from "../src/lib/errors";
@@ -7,6 +7,13 @@ import { isUuid } from "../src/lib/ids";
 
 const call = (path: string, init?: RequestInit): Promise<Response> =>
   exports.default.fetch(new Request(`https://worker.test${path}`, init));
+
+// The first request into the Worker loads the whole service (14-17 s while the full suite runs in
+// parallel, 4.5 s alone, measured 2026-12-02), which once pushed this file's first test past its
+// 30 s limit. Warm the Worker up here, under the hook's own limit, so no test is charged for it.
+beforeAll(async () => {
+  await call("/health");
+}, 120_000);
 
 describe("GET /health", () => {
   it("reports ok with the service name and environment", async () => {

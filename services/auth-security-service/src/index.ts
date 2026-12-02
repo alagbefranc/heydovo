@@ -3,7 +3,13 @@ import { SETTINGS_DEFAULTS } from "@heydovo/contracts";
 import type { RpcStub } from "@heydovo/sdk";
 
 import { Config } from "./config";
-import { hyperdriveConnect, postgresPinStore, postgresStore, postgresVendorStore } from "./db";
+import {
+  hyperdriveConnect,
+  postgresPasskeyStore,
+  postgresPinStore,
+  postgresStore,
+  postgresVendorStore,
+} from "./db";
 import { createHandlers } from "./handlers";
 import type { Handlers } from "./handlers";
 import { correlationIdFrom } from "./lib/correlation";
@@ -17,6 +23,7 @@ import type { LiveSessionCheck } from "./live-session";
 import { noOtpSender, otpHasherFrom } from "./otp";
 import { pinHasherFromConfig } from "./pin-hash";
 import { noResetChecks } from "./pins";
+import { issueRegistrationTicket, passkeyLinkSource, withPasskeyFactor } from "./passkeys";
 import { noUserProfiles, pinStateFromTable, vendorStatusFromCache } from "./sources";
 import { createSessionVerifier } from "./supabase-jwt";
 import type { SessionVerifier } from "./supabase-jwt";
@@ -108,6 +115,13 @@ function handlersFor(env: Env): Handlers {
   const connect = hyperdriveConnect(env.HYPERDRIVE);
   const store = postgresStore(connect);
   const pinStore = postgresPinStore(connect);
+  const passkeys = postgresPasskeyStore(connect);
+  // Without the secure pages' origin and host the passkey methods answer UNAVAILABLE, no passkey
+  // counts, and setPin answers no registration ticket.
+  const webauthn =
+    config.WEBAUTHN_ORIGIN === undefined || config.WEBAUTHN_RP_ID === undefined
+      ? undefined
+      : { origin: config.WEBAUTHN_ORIGIN, rpId: config.WEBAUTHN_RP_ID };
   const handlers = createHandlers({
     verifier: verifierFor(config.SUPABASE_URL, config.SUPABASE_JWKS_URL),
     // Without the publishable key only the session checks fail (UNAVAILABLE, logged at error).
@@ -123,8 +137,15 @@ function handlersFor(env: Env): Handlers {
     vendorActions: postgresVendorStore(connect),
     // Without a pepper only the PIN methods that hash answer UNAVAILABLE (logged at error).
     pinHasher: pinHasherFromConfig(config),
-    // Not built yet (D-076, step 8): no reset factor passes, so a pin_reset link sets no PIN.
-    resetChecks: noResetChecks,
+    // The reset's second factor: the pass from a passkey check on the link (slice 6, D-081 C3,
+    // D-093). The emailed code and the SIM-change lookup (step 8) are not built: without a passkey no factor
+    // passes, so a pin_reset link sets no PIN (D-076).
+    resetChecks: withPasskeyFactor(noResetChecks, passkeys, webauthn),
+    passkeys,
+    webauthn,
+    passkeyLinks: passkeyLinkSource({ passkeys, webauthn }),
+    registrationTickets: (userId, linkId) =>
+      issueRegistrationTicket({ passkeys, webauthn, now: () => Date.now() }, userId, linkId),
     // The settings KV is not bound to this service yet: the contract's defaults [stand-in].
     pinSettings: SETTINGS_DEFAULTS,
     // The refund threshold and the per-staff daily cap (D-026), from the same defaults [stand-in].
@@ -172,6 +193,23 @@ export class SecurePagesApi extends WorkerEntrypoint<Env> {
 
   async unfreeze(input: unknown, meta: unknown): Promise<unknown> {
     return handlersFor(this.env).unfreeze(input, meta);
+  }
+
+  /** Slice 6: the passkey check on the `pin_reset` and `unfreeze` pages (D-081 A3, B2). */
+  async startPasskeyCheck(input: unknown, meta: unknown): Promise<unknown> {
+    return handlersFor(this.env).startPasskeyCheck(input, meta);
+  }
+
+  async finishPasskeyCheck(input: unknown, meta: unknown): Promise<unknown> {
+    return handlersFor(this.env).finishPasskeyCheck(input, meta);
+  }
+
+  async startPasskeyRegistration(input: unknown, meta: unknown): Promise<unknown> {
+    return handlersFor(this.env).startPasskeyRegistration(input, meta);
+  }
+
+  async finishPasskeyRegistration(input: unknown, meta: unknown): Promise<unknown> {
+    return handlersFor(this.env).finishPasskeyRegistration(input, meta);
   }
 
   /**

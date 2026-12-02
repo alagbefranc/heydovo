@@ -15,6 +15,8 @@ import type {
 import type { BlockRow } from "../src/store";
 import type { MemoryStore } from "./helpers";
 import { NOW } from "./helpers";
+import { cancelPending, voidTickets } from "./passkey-helpers";
+import type { MemoryPasskeyStore } from "./passkey-helpers";
 
 /**
  * An in-memory `pins`, `pin_approvals` and `outbox`, sharing the links and blocks of a
@@ -74,7 +76,11 @@ export const SUMMARY_HASH = "ab".repeat(32);
 
 const clone = <T>(value: T): T => structuredClone(value);
 
-export function memoryPinStore(store: MemoryStore, now: () => number = () => NOW): MemoryPinStore {
+export function memoryPinStore(
+  store: MemoryStore,
+  now: () => number = () => NOW,
+  passkeys?: MemoryPasskeyStore,
+): MemoryPinStore {
   const isLive = (block: BlockRow): boolean =>
     block.liftedAt === undefined && (block.until === undefined || block.until.getTime() > now());
 
@@ -445,6 +451,10 @@ export function memoryPinStore(store: MemoryStore, now: () => number = () => NOW
       pins.securityEvents.push(clone(event));
       return Promise.resolve();
     },
+    voidPasskeyTickets: (userId) =>
+      Promise.resolve(passkeys === undefined ? 0 : voidTickets(passkeys, userId, now())),
+    cancelPendingFactors: (userId) =>
+      Promise.resolve(passkeys === undefined ? 0 : cancelPending(passkeys, userId, now())),
     otpCountSince(phoneE164, sinceMinutes) {
       const since = now() - sinceMinutes * 60_000;
       return Promise.resolve(

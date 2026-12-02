@@ -26,6 +26,11 @@ import { BaseEnv } from "./lib/env";
  * - SECURE_LINK_BASE_URL (slice 3): where a link's token is appended (`https://heydovo.com/l/` in
  *   production, docs/ENV.md); https in every environment (the contract's `url` is an HttpsUrl),
  *   ending in `/l/`, no query or fragment. Without it only `createSecureLink` answers UNAVAILABLE.
+ * - WEBAUTHN_ORIGIN and WEBAUTHN_RP_ID (slice 6, D-081 B2, D-092): where passkeys are checked, the
+ *   secure pages' exact origin (https, no path) and its own host as the relying-party id, separate
+ *   for staging and production (both are under heydovo.com, so never the bare domain). Both or
+ *   neither: without them only the passkey methods answer UNAVAILABLE. http only for localhost in
+ *   local development.
  * Plain http is allowed only for a local Supabase in local development. TURNSTILE_SECRET_KEY is
  * not read here: api-gateway checks Turnstile on every secure-page POST (D-080).
  */
@@ -82,8 +87,36 @@ export const Config = BaseEnv.extend({
     .string()
     .regex(/^sb_publishable_[A-Za-z0-9_-]{8,200}$/)
     .optional(),
+  WEBAUTHN_ORIGIN: z.string().min(1).max(300).optional(),
+  WEBAUTHN_RP_ID: z
+    .string()
+    .regex(/^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$/)
+    .optional(),
 }).superRefine((env, ctx) => {
   const local = env.ENVIRONMENT === "local";
+  if ((env.WEBAUTHN_ORIGIN === undefined) !== (env.WEBAUTHN_RP_ID === undefined)) {
+    ctx.addIssue({ code: "custom", path: ["WEBAUTHN_ORIGIN"], message: "set both or neither" });
+  } else if (env.WEBAUTHN_ORIGIN !== undefined) {
+    let origin: URL | undefined;
+    try {
+      origin = new URL(env.WEBAUTHN_ORIGIN);
+    } catch {
+      origin = undefined;
+    }
+    const plainLocal = local && origin?.protocol === "http:" && origin.hostname === "localhost";
+    if (
+      origin?.origin !== env.WEBAUTHN_ORIGIN ||
+      (origin.protocol !== "https:" && !plainLocal) ||
+      origin.hostname !== env.WEBAUTHN_RP_ID
+    ) {
+      ctx.addIssue({ code: "custom", path: ["WEBAUTHN_ORIGIN"], message: "invalid" });
+    }
+    // The bare apex would be one relying party for staging and production alike: a passkey made
+    // on one would answer the other (D-093 review). Only an environment's own host.
+    if (!local && env.WEBAUTHN_RP_ID === "heydovo.com") {
+      ctx.addIssue({ code: "custom", path: ["WEBAUTHN_RP_ID"], message: "invalid" });
+    }
+  }
   if (!local && !env.SUPABASE_URL.startsWith("https://")) {
     ctx.addIssue({ code: "custom", path: ["SUPABASE_URL"], message: "https only" });
   }

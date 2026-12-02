@@ -1,0 +1,428 @@
+import { authSecurityMethods } from "@heydovo/contracts";
+import type { BlockKind } from "@heydovo/contracts";
+import { verifyAuthenticationResponse, verifyRegistrationResponse } from "@simplewebauthn/server";
+import type { AuthenticationResponseJSON, RegistrationResponseJSON } from "@simplewebauthn/server";
+import type { z } from "zod";
+
+import { uuidv7 } from "./lib/ids";
+import { sha256Hex } from "./links";
+import type { ChallengeOwner, LiveChallenge, PasskeyStore, TicketRow } from "./passkey-store";
+import { liveLink } from "./pins";
+import type { PinDeps, ResetCheckSource } from "./pins";
+import { invariant, refuse } from "./refuse";
+import type { AuthStore, LinkRow } from "./store";
+
+/**
+ * Passkeys (D-076, D-081 A3, B2, C3, C5; library D-092; D-093) on the secure pages. D-081 B2's
+ * settings, all four, in both ceremonies:
+ * - attestation `none` (registration asks for none, and what comes is never trusted);
+ * - user verification required: in the options sent, and again in the verification;
+ * - the exact origin and relying-party id of this environment's secure pages (`webauthn`), never a
+ *   list or a pattern; a passkey of another relying party never counts;
+ * - single-use challenges bound to their link (a check) or ticket (a registration): 32 random
+ *   bytes, only their SHA-256 kept; a link keeps at most three live (`LIVE_CHALLENGES`), and only
+ *   an answer that verifies uses one, so a caller looping starts or posting garbage cannot burn the
+ *   person's check.
+ * The check (`pin_reset`, `unfreeze`): discoverable passkeys only, so the options say nothing about
+ * whether the person has one; every failed check is one FORBIDDEN. A pass answers a one-time
+ * secret to that browser (D-093 readings, finding H1): `setPin` and `unfreeze` must present it, so
+ * whoever else holds the texted link gets nothing from the owner's pass.
+ * Registration (D-093 item 1): `setPin` on a `setup` link answers a one-time ticket to its page;
+ * the ticket registers one passkey, which counts at once (a factor added at setup, D-079).
+ */
+
+/** How long a started ceremony stays live: the browser's `timeout` and the challenge's life. */
+export const PASSKEY_CHECK_MINUTES = 5;
+/** How long a pass may wait for its PIN. */
+export const PASSKEY_PASS_MINUTES = 5;
+/** How long the registration ticket lives after the PIN. */
+export const REGISTRATION_TICKET_MINUTES = 5;
+
+/** Where passkeys are checked: the secure pages' exact origin and host (docs/ENV.md). */
+export interface WebAuthnConfig {
+  rpId: string;
+  origin: string;
+}
+
+export interface PasskeyDeps {
+  store: AuthStore;
+  passkeys: PasskeyStore;
+  /** Undefined until the secure pages' host is configured: the passkey methods are UNAVAILABLE. */
+  webauthn: WebAuthnConfig | undefined;
+  now: () => number;
+}
+
+const CHECK_PURPOSES = ["pin_reset", "unfreeze"] as const;
+const methods = authSecurityMethods;
+type StartOutput = z.input<typeof methods.startPasskeyCheck.output>;
+type FinishOutput = z.input<typeof methods.finishPasskeyCheck.output>;
+type StartRegistrationOutput = z.input<typeof methods.startPasskeyRegistration.output>;
+
+function base64Url(bytes: Uint8Array): string {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+}
+
+/** 32 random bytes, base64url: a challenge, a pass or a ticket. */
+const secret = (): string => base64Url(crypto.getRandomValues(new Uint8Array(32)));
+
+function uuidBytes(id: string): Uint8Array {
+  const hex = id.replaceAll("-", "");
+  return Uint8Array.from({ length: 16 }, (_, i) => parseInt(hex.slice(i * 2, i * 2 + 2), 16));
+}
+
+function configOf(deps: Pick<PasskeyDeps, "webauthn">): WebAuthnConfig {
+  if (deps.webauthn === undefined) {
+    throw invariant("UNAVAILABLE", "passkeys: no relying party configured");
+  }
+  return deps.webauthn;
+}
+
+async function newChallenge(
+  deps: PasskeyDeps,
+  userId: string,
+  owner: ChallengeOwner,
+  ceremony: "assert" | "register",
+): Promise<{ challenge: string; expiresAt: Date }> {
+  const challenge = secret();
+  const expiresAt = new Date(deps.now() + PASSKEY_CHECK_MINUTES * 60_000);
+  await deps.passkeys.startChallenge({
+    id: uuidv7(),
+    userId,
+    owner,
+    ceremony,
+    challengeHash: await sha256Hex(challenge),
+    expiresAt,
+  });
+  return { challenge, expiresAt };
+}
+
+/** Which live challenge the browser answered, by the hash of the challenge it signed. */
+function challengeMatcher(live: LiveChallenge[]) {
+  let matched: LiveChallenge | undefined;
+  return {
+    expected: async (sent: string): Promise<boolean> => {
+      const hash = await sha256Hex(sent);
+      matched = live.find((row) => row.challengeHash === hash);
+      return matched !== undefined;
+    },
+    matched: () => matched,
+  };
+}
+
+export async function startPasskeyCheck(deps: PasskeyDeps, input: unknown): Promise<StartOutput> {
+  const parsed = methods.startPasskeyCheck.input.safeParse(input);
+  if (!parsed.success) throw refuse("VALIDATION_FAILED");
+  const config = configOf(deps);
+  const link = await liveLink(deps, parsed.data.token, CHECK_PURPOSES);
+  // The same answer whether or not a passkey counts: no `allowCredentials` (D-093 review).
+  const { challenge, expiresAt } = await newChallenge(
+    deps,
+    link.userId,
+    { linkId: link.id },
+    "assert",
+  );
+  const output = methods.startPasskeyCheck.output.safeParse({
+    options: {
+      challenge,
+      timeout: PASSKEY_CHECK_MINUTES * 60_000,
+      rpId: config.rpId,
+      userVerification: "required",
+    },
+    expiresAt: expiresAt.toISOString(),
+  });
+  if (!output.success) throw invariant("UNAVAILABLE", "passkeys: options break the contract");
+  return output.data;
+}
+
+export async function finishPasskeyCheck(deps: PasskeyDeps, input: unknown): Promise<FinishOutput> {
+  const parsed = methods.finishPasskeyCheck.input.safeParse(input);
+  if (!parsed.success) throw refuse("VALIDATION_FAILED");
+  const config = configOf(deps);
+  const link = await liveLink(deps, parsed.data.token, CHECK_PURPOSES);
+  const response = parsed.data.response;
+  // Nothing is used until an assertion verifies: a failure leaves every live challenge live.
+  const live = (await deps.passkeys.liveChallenges({ linkId: link.id }, "assert")).filter(
+    (row) => row.userId === link.userId,
+  );
+  const passkey = (await deps.passkeys.countingPasskeys(link.userId, config.rpId)).find(
+    (key) => key.credentialId === response.id,
+  );
+  // No passkey, someone else's and a wrong one are the same answer (no oracle, D-093 review).
+  if (live.length === 0 || passkey === undefined || response.rawId !== response.id) {
+    throw refuse("FORBIDDEN");
+  }
+  const matcher = challengeMatcher(live);
+  let newCounter: number;
+  try {
+    const result = await verifyAuthenticationResponse({
+      response: response as AuthenticationResponseJSON,
+      expectedChallenge: matcher.expected,
+      expectedOrigin: config.origin,
+      expectedRPID: config.rpId,
+      expectedType: "webauthn.get",
+      requireUserVerification: true,
+      // The sign count is compared below, once the signature is known to be the passkey's: the
+      // library would throw on a regression before we could tell it from a forgery.
+      credential: {
+        id: passkey.credentialId,
+        publicKey: passkey.publicKey as Uint8Array<ArrayBuffer>,
+        counter: 0,
+      },
+    });
+    if (!result.verified || !result.authenticationInfo.userVerified) throw refuse("FORBIDDEN");
+    newCounter = result.authenticationInfo.newCounter;
+  } catch {
+    // Every way an assertion can be wrong is the same answer; the library's message is never
+    // passed on or logged.
+    throw refuse("FORBIDDEN");
+  }
+  const challenge = matcher.matched();
+  if (challenge === undefined) throw refuse("FORBIDDEN");
+  const pass = secret();
+  const passExpiresAt = new Date(deps.now() + PASSKEY_PASS_MINUTES * 60_000);
+  // The sign count is compared in the store, after the challenge is claimed (D-093 review L-c):
+  // a second post of the same valid assertion loses the claim and flags nothing; a count that
+  // went back (a cloned authenticator) flags the passkey and refuses.
+  const recorded = await deps.passkeys.recordPass({
+    challengeId: challenge.id,
+    passkeyId: passkey.id,
+    newSignCount: newCounter,
+    passHash: await sha256Hex(pass),
+    passExpiresAt,
+  });
+  if (recorded !== "passed") throw refuse("FORBIDDEN");
+  return { passkeyPass: pass, expiresAt: passExpiresAt.toISOString() };
+}
+
+/**
+ * The reset's second factor from passkeys (D-081 C3): the pass this browser got from a check on
+ * this `pin_reset` link, with a passkey that still counts. Read first (`factorPassed`), used once
+ * when the PIN is set (`useFactor`). Without a pass nothing passes: the emailed code is not built,
+ * so without a passkey a `pin_reset` link sets no PIN (FORBIDDEN, D-076). SIM change from `base`.
+ */
+export function withPasskeyFactor(
+  base: ResetCheckSource,
+  passkeys: PasskeyStore,
+  webauthn: WebAuthnConfig | undefined,
+): ResetCheckSource {
+  // Without a relying party nothing can say whether a passkey counts: UNAVAILABLE, never "no"
+  // (D-093 review L-b).
+  const useOf = async (linkId: string, userId: string, pass: string | undefined) => {
+    if (webauthn === undefined)
+      throw invariant("UNAVAILABLE", "passkeys: no relying party configured");
+    return pass === undefined
+      ? undefined
+      : { linkId, userId, passHash: await sha256Hex(pass), rpId: webauthn.rpId };
+  };
+  return {
+    factorPassed: async (linkId, userId, pass) => {
+      const use = await useOf(linkId, userId, pass);
+      return use !== undefined && passkeys.passValid(use);
+    },
+    useFactor: async (linkId, userId, pass) => {
+      const use = await useOf(linkId, userId, pass);
+      return use !== undefined && passkeys.usePass(use);
+    },
+    simChange: (userId) => base.simChange(userId),
+  };
+}
+
+/**
+ * Whether a passkey decides this person's unfreezing (an `unfreeze` link needs no texted code
+ * then): one that counts, or one flagged for a sign count that went back, which still decides so
+ * nobody downgrades to the code (D-093 review L-a). Without a relying party: UNAVAILABLE, never
+ * "no", so a lost setting never sends everyone to the code path (L-b).
+ */
+export async function passkeyDecides(
+  deps: Pick<PasskeyDeps, "passkeys" | "webauthn">,
+  userId: string,
+): Promise<{ counting: boolean; flagged: boolean }> {
+  const rpId = configOf(deps).rpId;
+  const [counting, flagged] = await Promise.all([
+    deps.passkeys.countingPasskeys(userId, rpId),
+    deps.passkeys.hasFlagged(userId, rpId),
+  ]);
+  return { counting: counting.length > 0, flagged };
+}
+
+export async function hasCountingPasskey(
+  deps: Pick<PasskeyDeps, "passkeys" | "webauthn">,
+  userId: string,
+): Promise<boolean> {
+  const decides = await passkeyDecides(deps, userId);
+  return decides.counting || decides.flagged;
+}
+
+/**
+ * `unfreeze` (D-093 item 2, D-082 3.10, D-081 C5): with a passkey that counts, the pass from a
+ * check on that link (the texted code is no substitute: no downgrade); without one, the code.
+ * Checked before any hash; the pass is used once the PIN is about to be checked.
+ */
+export async function unfreezeFactor(
+  deps: Pick<PasskeyDeps, "passkeys" | "webauthn">,
+  link: LinkRow,
+  pass: string | undefined,
+): Promise<{ use: () => Promise<boolean> }> {
+  const decides = await passkeyDecides(deps, link.userId);
+  // A passkey flagged as cloned: never a downgrade to link + code + PIN; staff lift it, as a
+  // staff-only freeze (a reading of D-081 C5 "never a downgrade", D-093 review L-a).
+  if (decides.flagged) throw refuse("BLOCK_NOT_LIFTABLE");
+  if (!decides.counting) {
+    if (link.otpVerifiedAt === undefined) throw refuse("OTP_REQUIRED");
+    return { use: () => Promise.resolve(true) };
+  }
+  const rpId = deps.webauthn?.rpId;
+  if (pass === undefined || rpId === undefined) throw refuse("FORBIDDEN");
+  const use = { linkId: link.id, userId: link.userId, passHash: await sha256Hex(pass), rpId };
+  if (!(await deps.passkeys.passValid(use))) throw refuse("FORBIDDEN");
+  return { use: () => deps.passkeys.usePass(use) };
+}
+
+/**
+ * The registration ticket `setPin` answers on a `setup` link (D-093 item 1): 32 random bytes,
+ * only the hash kept, 5 minutes. None without a configured relying party.
+ */
+export async function issueRegistrationTicket(
+  deps: Pick<PasskeyDeps, "passkeys" | "webauthn" | "now">,
+  userId: string,
+  setupLinkId: string,
+): Promise<{ registrationTicket: string; registrationExpiresAt: string } | undefined> {
+  if (deps.webauthn === undefined) return undefined;
+  const ticket = secret();
+  const expiresAt = new Date(deps.now() + REGISTRATION_TICKET_MINUTES * 60_000);
+  await deps.passkeys.issueTicket({
+    id: uuidv7(),
+    userId,
+    setupLinkId,
+    tokenHash: await sha256Hex(ticket),
+    expiresAt,
+  });
+  return { registrationTicket: ticket, registrationExpiresAt: expiresAt.toISOString() };
+}
+
+/** A live ticket: unknown is LINK_INVALID, used LINK_USED, past its time LINK_EXPIRED. */
+export async function liveTicket(
+  deps: Pick<PasskeyDeps, "passkeys" | "now">,
+  token: string,
+): Promise<TicketRow> {
+  const ticket = await deps.passkeys.findTicketByHash(await sha256Hex(token));
+  if (ticket === undefined) throw refuse("LINK_INVALID");
+  if (ticket.usedAt !== undefined) throw refuse("LINK_USED");
+  if (ticket.expiresAt.getTime() <= deps.now()) throw refuse("LINK_EXPIRED");
+  return ticket;
+}
+
+/** While any of these is active, no passkey is registered (D-079: no factor while Frozen). */
+const REGISTRATION_HELD: readonly BlockKind[] = [
+  "frozen",
+  "locked",
+  "reset_required",
+  "sim_change",
+  "inactive_reset",
+];
+
+export type RegistrationDeps = PasskeyDeps & Pick<PinDeps, "pinStore">;
+
+/** FORBIDDEN while Frozen or blocked, as `setPin` answers (D-093 review M-b). */
+async function refuseIfHeld(deps: RegistrationDeps, userId: string): Promise<void> {
+  const held = await deps.pinStore.transaction((tx) => tx.activeBlocks(userId, REGISTRATION_HELD));
+  if (held.length > 0) throw refuse("FORBIDDEN");
+}
+
+export async function startPasskeyRegistration(
+  deps: RegistrationDeps,
+  input: unknown,
+): Promise<StartRegistrationOutput> {
+  const parsed = methods.startPasskeyRegistration.input.safeParse(input);
+  if (!parsed.success) throw refuse("VALIDATION_FAILED");
+  const config = configOf(deps);
+  const ticket = await liveTicket(deps, parsed.data.token);
+  await refuseIfHeld(deps, ticket.userId);
+  const { challenge, expiresAt } = await newChallenge(
+    deps,
+    ticket.userId,
+    { ticketId: ticket.id },
+    "register",
+  );
+  // The user handle is the person's random id as bytes: opaque, never a name, phone or email.
+  const handle = base64Url(uuidBytes(ticket.userId));
+  const output = methods.startPasskeyRegistration.output.safeParse({
+    options: {
+      challenge,
+      timeout: PASSKEY_CHECK_MINUTES * 60_000,
+      rp: { id: config.rpId, name: "Hey Dovo" },
+      user: { id: handle, name: handle, displayName: "Hey Dovo" },
+      pubKeyCredParams: [
+        { type: "public-key", alg: -7 },
+        { type: "public-key", alg: -257 },
+      ],
+      attestation: "none",
+      authenticatorSelection: { residentKey: "required", userVerification: "required" },
+    },
+    expiresAt: expiresAt.toISOString(),
+  });
+  if (!output.success) throw invariant("UNAVAILABLE", "passkeys: options break the contract");
+  return output.data;
+}
+
+export async function finishPasskeyRegistration(
+  deps: RegistrationDeps,
+  input: unknown,
+): Promise<{ ok: true }> {
+  const parsed = methods.finishPasskeyRegistration.input.safeParse(input);
+  if (!parsed.success) throw refuse("VALIDATION_FAILED");
+  const config = configOf(deps);
+  const ticket = await liveTicket(deps, parsed.data.token);
+  // A freeze in between voids the ticket in its own transaction, so `register` then finds it used.
+  await refuseIfHeld(deps, ticket.userId);
+  const response = parsed.data.response;
+  const live = (await deps.passkeys.liveChallenges({ ticketId: ticket.id }, "register")).filter(
+    (row) => row.userId === ticket.userId,
+  );
+  if (live.length === 0 || response.rawId !== response.id) throw refuse("FORBIDDEN");
+  const matcher = challengeMatcher(live);
+  let credential: { id: string; publicKey: Uint8Array; counter: number };
+  try {
+    const result = await verifyRegistrationResponse({
+      response: response as RegistrationResponseJSON,
+      expectedChallenge: matcher.expected,
+      expectedOrigin: config.origin,
+      expectedRPID: config.rpId,
+      expectedType: "webauthn.create",
+      requireUserPresence: true,
+      requireUserVerification: true,
+      supportedAlgorithmIDs: [-7, -257],
+    });
+    if (!result.verified || !result.registrationInfo.userVerified) throw refuse("FORBIDDEN");
+    credential = result.registrationInfo.credential;
+  } catch {
+    throw refuse("FORBIDDEN");
+  }
+  const challenge = matcher.matched();
+  if (challenge === undefined || credential.id !== response.id) throw refuse("FORBIDDEN");
+  const outcome = await deps.passkeys.register(ticket.id, challenge.id, {
+    id: uuidv7(),
+    userId: ticket.userId,
+    credentialId: credential.id,
+    publicKey: credential.publicKey,
+    signCount: credential.counter,
+    rpId: config.rpId,
+    transports: [...new Set(response.response.transports ?? [])],
+  });
+  if (outcome === "used") throw refuse("LINK_USED");
+  if (outcome === "duplicate") throw refuse("FORBIDDEN");
+  return { ok: true };
+}
+
+/** What `resolveLink` reads about passkeys (src/links.ts `PasskeyLinkSource`). */
+export function passkeyLinkSource(deps: Pick<PasskeyDeps, "passkeys" | "webauthn">): {
+  findTicketByHash: PasskeyStore["findTicketByHash"];
+  hasCountingPasskey: (userId: string) => Promise<boolean>;
+} {
+  return {
+    findTicketByHash: (tokenHash) => deps.passkeys.findTicketByHash(tokenHash),
+    hasCountingPasskey: (userId) => hasCountingPasskey(deps, userId),
+  };
+}

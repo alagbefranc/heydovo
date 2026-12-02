@@ -129,4 +129,44 @@ describe("Config", () => {
       ]);
     }
   });
+
+  it("takes the passkeys' relying party as an exact https origin and its own host (D-081 B2)", () => {
+    const rp = {
+      WEBAUTHN_ORIGIN: "https://secure.heydovo.test",
+      WEBAUTHN_RP_ID: "secure.heydovo.test",
+    };
+    expect(problemsOf({ ...staging, ...rp })).toEqual([]);
+    expect(
+      problemsOf({
+        ...local,
+        WEBAUTHN_ORIGIN: "http://localhost:3000",
+        WEBAUTHN_RP_ID: "localhost",
+      }),
+    ).toEqual([]);
+    // Neither set: passkeys answer UNAVAILABLE, everything else serves.
+    expect(problemsOf(staging)).toEqual([]);
+    for (const bad of [
+      { WEBAUTHN_ORIGIN: rp.WEBAUTHN_ORIGIN },
+      { WEBAUTHN_RP_ID: rp.WEBAUTHN_RP_ID },
+      { ...rp, WEBAUTHN_RP_ID: "heydovo.test" },
+      { ...rp, WEBAUTHN_ORIGIN: "https://secure.heydovo.test/" },
+      { ...rp, WEBAUTHN_ORIGIN: "https://secure.heydovo.test/l" },
+      { ...rp, WEBAUTHN_ORIGIN: "http://secure.heydovo.test" },
+      { WEBAUTHN_ORIGIN: "http://localhost:3000", WEBAUTHN_RP_ID: "localhost" },
+    ]) {
+      expect(problemsOf({ ...staging, ...bad }), JSON.stringify(bad)).not.toEqual([]);
+    }
+  });
+
+  it("refuses the bare apex as the relying party outside local: staging and production share it (D-093 review)", () => {
+    const apex = { WEBAUTHN_ORIGIN: "https://heydovo.com", WEBAUTHN_RP_ID: "heydovo.com" };
+    expect(problemsOf({ ...staging, ...apex })).toEqual(["WEBAUTHN_RP_ID: invalid"]);
+    expect(
+      problemsOf({
+        ...staging,
+        WEBAUTHN_ORIGIN: "https://secure.heydovo.com",
+        WEBAUTHN_RP_ID: "secure.heydovo.com",
+      }),
+    ).toEqual([]);
+  });
 });

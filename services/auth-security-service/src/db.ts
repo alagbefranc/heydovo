@@ -20,6 +20,8 @@ import { uuidv7 } from "./lib/ids";
 import type { OtpRow, PinRow, PinStore, PinTx, StaffApprovalRow } from "./pin-store";
 import type { AuthStore, BlockRow, LinkRow, StaffRoleRow, VendorStaffRow } from "./store";
 import type { ActionRecordRow, VendorActionStore, VendorLinkRow, VendorTx } from "./vendor-store";
+import { LIVE_CHALLENGES } from "./passkey-store";
+import type { ChallengeOwner, PasskeyRow, PasskeyStore } from "./passkey-store";
 
 /**
  * The one data module of auth-security (docs/SECURITY.md, Platform): every query goes through
@@ -827,6 +829,12 @@ function pinTx(db: Queryable): PinTx {
         JSON.stringify(event.detail),
       ]);
     },
+    async voidPasskeyTickets(userId) {
+      return (await db.query(PASSKEY_TICKETS_VOID_SQL, [userId])).rows.length;
+    },
+    async cancelPendingFactors(userId) {
+      return (await db.query(FACTOR_CANCEL_PENDING_SQL, [userId])).rows.length;
+    },
     async otpCountSince(phoneE164, sinceMinutes) {
       const { rows } = await db.query(OTP_COUNT_SQL, [phoneE164, sinceMinutes]);
       return CountRecord.parse(rows[0]).n;
@@ -1281,5 +1289,350 @@ export function postgresVendorStore(connect: Connect): VendorActionStore {
           (await db.query(SIGNAL_RETENTION_SQL, [olderThanMinutes, limit])).rows.length,
         "write",
       ),
+  };
+}
+
+// --- Passkeys (step 6 slice 6; D-092, D-093; migration 0013; pgTAP infra/db/tests/13_authsec_passkeys.sql) ---
+
+/** A passkey that counts: this relying party, not revoked or flagged, its factor counting. */
+const PASSKEY_COUNTS = `p.revoked_at is null and p.flagged_at is null
+      and f.user_id = p.user_id and f.cancelled_at is null and f.counts_from is not null
+      and f.counts_from <= now()`;
+
+/** The person's passkeys that count now for this relying party. No cap (D-093 review). */
+export const PASSKEYS_COUNTING_SQL = `select p.id, p.user_id, p.credential_id, p.public_key, p.sign_count::text as sign_count,
+      p.rp_id, p.transports
+    from authsec.passkeys p
+    join authsec.factor_state f on f.passkey_id = p.id
+    where p.user_id = $1::uuid and p.rp_id = $2::text and ${PASSKEY_COUNTS}
+    order by p.created_at, p.id`;
+
+export const WEBAUTHN_CHALLENGE_INSERT_SQL = `insert into authsec.webauthn_challenges
+      (id, user_id, link_id, ticket_id, ceremony, challenge_hash, expires_at)
+    values ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::text, $6::text, $7::timestamptz)`;
+
+/** Ends the owner's unused challenges beyond the newest `$4` (a new start ends the oldest). */
+export const WEBAUTHN_CHALLENGES_TRIM_SQL = `update authsec.webauthn_challenges set used_at = now()
+    where id in (
+      select id from authsec.webauthn_challenges
+      where link_id is not distinct from $1::uuid and ticket_id is not distinct from $2::uuid
+        and ceremony = $3::text and used_at is null
+      order by created_at desc, id desc
+      offset $4::int)`;
+
+/** The owner's unused, unexpired challenges: reading uses nothing. */
+export const WEBAUTHN_CHALLENGES_LIVE_SQL = `select id, user_id, challenge_hash from authsec.webauthn_challenges
+    where link_id is not distinct from $1::uuid and ticket_id is not distinct from $2::uuid
+      and ceremony = $3::text and used_at is null and expires_at > now()
+    order by created_at, id`;
+
+/** Uses a live check challenge and records its pass in one statement: no row, lost the race. */
+export const WEBAUTHN_PASS_SQL = `update authsec.webauthn_challenges
+    set used_at = now(), passed_at = now(), passkey_id = $2::uuid, pass_hash = $3::text,
+      pass_expires_at = $4::timestamptz
+    where id = $1::uuid and ceremony = 'assert' and used_at is null and expires_at > now()
+    returning id`;
+
+/** Keeps a sign count only when it moved forward (the trigger refuses one that goes back). */
+export const PASSKEY_SIGN_COUNT_SQL = `update authsec.passkeys set sign_count = $2::bigint
+    where id = $1::uuid and $2::bigint > sign_count`;
+
+/** A live pass: its link, person and hash; unused, unexpired; its passkey still counting. */
+const PASS_LIVE = `c.link_id = $1::uuid and c.user_id = $2::uuid and c.ceremony = 'assert'
+      and c.pass_hash = $3::text and c.pass_used_at is null and c.pass_expires_at > now()
+      and p.user_id = c.user_id and p.rp_id = $4::text and ${PASSKEY_COUNTS}`;
+
+export const WEBAUTHN_PASS_VALID_SQL = `select exists (
+      select 1 from authsec.webauthn_challenges c
+      join authsec.passkeys p on p.id = c.passkey_id
+      join authsec.factor_state f on f.passkey_id = p.id
+      where ${PASS_LIVE}
+    ) as valid`;
+
+export const WEBAUTHN_PASS_USE_SQL = `update authsec.webauthn_challenges c set pass_used_at = now()
+    from authsec.passkeys p, authsec.factor_state f
+    where p.id = c.passkey_id and f.passkey_id = p.id and ${PASS_LIVE}
+    returning c.id`;
+
+/** The stored sign count, locked for the comparison after the claim (D-093 review L-c). */
+export const PASSKEY_SIGN_COUNT_READ_SQL = `select sign_count::text as sign_count from authsec.passkeys
+    where id = $1::uuid
+    for update`;
+
+/** A flagged passkey whose factor counts: it still decides unfreezing (D-093 review L-a). */
+export const PASSKEYS_FLAGGED_SQL = `select exists (
+      select 1 from authsec.passkeys p
+      join authsec.factor_state f on f.passkey_id = p.id
+      where p.user_id = $1::uuid and p.rp_id = $2::text and p.revoked_at is null
+        and p.flagged_at is not null and f.user_id = p.user_id and f.cancelled_at is null
+        and f.counts_from is not null and f.counts_from <= now()
+    ) as flagged`;
+
+/** A freeze voids the person's live registration tickets (D-093 review M-b). */
+export const PASSKEY_TICKETS_VOID_SQL = `update authsec.passkey_tickets set used_at = now()
+    where user_id = $1::uuid and used_at is null and expires_at > now()
+    returning id`;
+
+export const PASSKEY_OWNER_SQL = `select user_id from authsec.passkeys where id = $1::uuid`;
+
+/** A sign count that went back: the passkey stops counting (it is never unflagged). */
+export const PASSKEY_FLAG_SQL = `update authsec.passkeys set flagged_at = now()
+    where id = $1::uuid and user_id = $2::uuid and flagged_at is null`;
+
+export const PASSKEY_TICKET_INSERT_SQL = `insert into authsec.passkey_tickets
+      (id, user_id, setup_link_id, token_hash, expires_at)
+    values ($1::uuid, $2::uuid, $3::uuid, $4::text, $5::timestamptz)`;
+
+export const PASSKEY_TICKET_FIND_SQL = `select id, user_id, expires_at, used_at from authsec.passkey_tickets
+    where token_hash = $1::text`;
+
+export const PASSKEY_TICKET_USE_SQL = `update authsec.passkey_tickets set used_at = now()
+    where id = $1::uuid and used_at is null and expires_at > now()
+    returning user_id`;
+
+export const PASSKEY_INSERT_SQL = `insert into authsec.passkeys
+      (id, user_id, credential_id, public_key, sign_count, rp_id, transports)
+    values ($1::uuid, $2::uuid, $3::text, $4::bytea, $5::bigint, $6::text, $7::text[])
+    on conflict (credential_id) do nothing
+    returning id`;
+
+/** A factor added at setup counts at once (D-079). */
+export const FACTOR_INSERT_SQL = `insert into authsec.factor_state (id, user_id, kind, passkey_id, counts_from)
+    values ($1::uuid, $2::uuid, 'passkey', $3::uuid, now())`;
+
+/** Uses the ticket's live registration challenge and names the passkey it registered. */
+export const WEBAUTHN_REGISTERED_SQL = `update authsec.webauthn_challenges
+    set used_at = now(), passed_at = now(), passkey_id = $3::uuid
+    where id = $1::uuid and ticket_id = $2::uuid and ceremony = 'register' and used_at is null
+      and expires_at > now()
+    returning id`;
+
+/** A freeze cancels the person's factors that do not count yet (D-079, D-081 C19). */
+export const FACTOR_CANCEL_PENDING_SQL = `update authsec.factor_state
+    set cancelled_at = now(), cancelled_by = 'freeze'
+    where user_id = $1::uuid and cancelled_at is null and (counts_from is null or counts_from > now())
+    returning id`;
+
+const PasskeyRecord = z.object({
+  id: Id,
+  user_id: Id,
+  credential_id: z.string().regex(/^[A-Za-z0-9_-]{16,1366}$/),
+  public_key: z.instanceof(Uint8Array),
+  sign_count: z.string().regex(/^(0|[1-9][0-9]{0,9})$/),
+  rp_id: z.string().min(1).max(253),
+  transports: z.array(z.enum(["ble", "cable", "hybrid", "internal", "nfc", "smart-card", "usb"])),
+});
+
+const LiveChallengeRecord = z.object({
+  id: Id,
+  user_id: Id,
+  challenge_hash: z.string().regex(/^[0-9a-f]{64}$/),
+});
+
+const TicketRecord = z.object({
+  id: Id,
+  user_id: Id,
+  expires_at: z.date(),
+  used_at: z.date().nullable(),
+});
+
+/** Rolls a pass back when the sign count went back. */
+class CounterRegressed extends Error {}
+
+/** Rolls the registration back and names why. */
+class RegisterRefused extends Error {
+  constructor(readonly outcome: "used" | "duplicate") {
+    super(outcome);
+  }
+}
+
+const ownerParams = (owner: ChallengeOwner): [string | null, string | null] =>
+  "linkId" in owner ? [owner.linkId, null] : [null, owner.ticketId];
+
+export function postgresPasskeyStore(connect: Connect): PasskeyStore {
+  return {
+    countingPasskeys: (userId, rpId) =>
+      withSystemActor(connect, async (db): Promise<PasskeyRow[]> => {
+        const { rows } = await db.query(PASSKEYS_COUNTING_SQL, [userId, rpId]);
+        return rows.map((row) => {
+          const r = PasskeyRecord.parse(row);
+          return {
+            id: r.id,
+            userId: r.user_id,
+            credentialId: r.credential_id,
+            publicKey: new Uint8Array(r.public_key),
+            signCount: Number(r.sign_count),
+            rpId: r.rp_id,
+            transports: r.transports,
+          };
+        });
+      }),
+    startChallenge: (challenge) =>
+      withSystemActor(
+        connect,
+        async (db) => {
+          const [linkId, ticketId] = ownerParams(challenge.owner);
+          await db.query(WEBAUTHN_CHALLENGE_INSERT_SQL, [
+            challenge.id,
+            challenge.userId,
+            linkId,
+            ticketId,
+            challenge.ceremony,
+            challenge.challengeHash,
+            challenge.expiresAt.toISOString(),
+          ]);
+          await db.query(WEBAUTHN_CHALLENGES_TRIM_SQL, [
+            linkId,
+            ticketId,
+            challenge.ceremony,
+            LIVE_CHALLENGES,
+          ]);
+        },
+        "write",
+      ),
+    liveChallenges: (owner, ceremony) =>
+      withSystemActor(connect, async (db) => {
+        const { rows } = await db.query(WEBAUTHN_CHALLENGES_LIVE_SQL, [
+          ...ownerParams(owner),
+          ceremony,
+        ]);
+        return rows.map((row) => {
+          const r = LiveChallengeRecord.parse(row);
+          return { id: r.id, userId: r.user_id, challengeHash: r.challenge_hash };
+        });
+      }),
+    recordPass: async (pass) => {
+      try {
+        return await withSystemActor(
+          connect,
+          async (db) => {
+            // Claimed first: a second post of the same assertion stops here, flagging nothing.
+            const claimed = await db.query(WEBAUTHN_PASS_SQL, [
+              pass.challengeId,
+              pass.passkeyId,
+              pass.passHash,
+              pass.passExpiresAt.toISOString(),
+            ]);
+            if (claimed.rows.length !== 1) return "lost" as const;
+            const { rows } = await db.query(PASSKEY_SIGN_COUNT_READ_SQL, [pass.passkeyId]);
+            const stored = Number(
+              z.object({ sign_count: z.string().regex(/^(0|[1-9][0-9]{0,9})$/) }).parse(rows[0])
+                .sign_count,
+            );
+            if ((pass.newSignCount > 0 || stored > 0) && pass.newSignCount <= stored) {
+              throw new CounterRegressed();
+            }
+            await db.query(PASSKEY_SIGN_COUNT_SQL, [pass.passkeyId, String(pass.newSignCount)]);
+            return "passed" as const;
+          },
+          "write",
+        );
+      } catch (error) {
+        if (!(error instanceof CounterRegressed)) throw error;
+      }
+      // The claim rolled back; the flag and its event in their own transaction.
+      await withSystemActor(
+        connect,
+        async (db) => {
+          const owner = await db.query(PASSKEY_OWNER_SQL, [pass.passkeyId]);
+          const userId = z.object({ user_id: Id }).parse(owner.rows[0]).user_id;
+          await db.query(PASSKEY_FLAG_SQL, [pass.passkeyId, userId]);
+          await db.query(SECURITY_EVENT_SQL, [
+            uuidv7(),
+            "user",
+            userId,
+            "passkey_counter_regressed",
+            JSON.stringify({ passkeyId: pass.passkeyId }),
+          ]);
+        },
+        "write",
+      );
+      return "regressed" as const;
+    },
+    hasFlagged: (userId, rpId) =>
+      withSystemActor(connect, async (db) => {
+        const { rows } = await db.query(PASSKEYS_FLAGGED_SQL, [userId, rpId]);
+        return z.object({ flagged: z.boolean() }).parse(rows[0]).flagged;
+      }),
+    passValid: (use) =>
+      withSystemActor(connect, async (db) => {
+        const { rows } = await db.query(WEBAUTHN_PASS_VALID_SQL, [
+          use.linkId,
+          use.userId,
+          use.passHash,
+          use.rpId,
+        ]);
+        return z.object({ valid: z.boolean() }).parse(rows[0]).valid;
+      }),
+    usePass: (use) =>
+      withSystemActor(
+        connect,
+        async (db) =>
+          (await db.query(WEBAUTHN_PASS_USE_SQL, [use.linkId, use.userId, use.passHash, use.rpId]))
+            .rows.length === 1,
+        "write",
+      ),
+    issueTicket: (ticket) =>
+      withSystemActor(
+        connect,
+        async (db) => {
+          await db.query(PASSKEY_TICKET_INSERT_SQL, [
+            ticket.id,
+            ticket.userId,
+            ticket.setupLinkId,
+            ticket.tokenHash,
+            ticket.expiresAt.toISOString(),
+          ]);
+        },
+        "write",
+      ),
+    findTicketByHash: (tokenHash) =>
+      withSystemActor(connect, async (db) => {
+        const { rows } = await db.query(PASSKEY_TICKET_FIND_SQL, [tokenHash]);
+        if (rows[0] === undefined) return undefined;
+        const r = TicketRecord.parse(rows[0]);
+        return {
+          id: r.id,
+          userId: r.user_id,
+          expiresAt: r.expires_at,
+          usedAt: r.used_at ?? undefined,
+        };
+      }),
+    register: async (ticketId, challengeId, passkey) => {
+      try {
+        return await withSystemActor(
+          connect,
+          async (db) => {
+            const used = await db.query(PASSKEY_TICKET_USE_SQL, [ticketId]);
+            const owner = z.object({ user_id: Id }).safeParse(used.rows[0]);
+            if (!owner.success || owner.data.user_id !== passkey.userId) {
+              throw new RegisterRefused("used");
+            }
+            const added = await db.query(PASSKEY_INSERT_SQL, [
+              passkey.id,
+              passkey.userId,
+              passkey.credentialId,
+              passkey.publicKey,
+              String(passkey.signCount),
+              passkey.rpId,
+              passkey.transports,
+            ]);
+            if (added.rows.length !== 1) throw new RegisterRefused("duplicate");
+            await db.query(FACTOR_INSERT_SQL, [uuidv7(), passkey.userId, passkey.id]);
+            const challenge = await db.query(WEBAUTHN_REGISTERED_SQL, [
+              challengeId,
+              ticketId,
+              passkey.id,
+            ]);
+            if (challenge.rows.length !== 1) throw new RegisterRefused("used");
+            return "ok" as const;
+          },
+          "write",
+        );
+      } catch (error) {
+        if (error instanceof RegisterRefused) return error.outcome;
+        throw error;
+      }
+    },
   };
 }

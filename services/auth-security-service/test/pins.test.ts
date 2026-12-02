@@ -58,6 +58,7 @@ async function approveLink(
 
 const passingReset = (sim: "changed" | "clean" | "unavailable" = "clean"): ResetCheckSource => ({
   factorPassed: () => Promise.resolve(true),
+  useFactor: () => Promise.resolve(true),
   simChange: () => Promise.resolve(sim),
 });
 

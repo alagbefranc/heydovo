@@ -125,9 +125,8 @@ describe("link routes: purposes (D-021)", () => {
 describe("link routes: OTP step-up (D-021, AUTH.md §2)", () => {
   const stepUp = linkRoutes.filter((route) => proofOf(route, "link").stepUp === "otp");
 
-  it("are exactly closing an account or a wallet, a privacy export and unfreezing", () => {
+  it("are exactly closing an account or a wallet and a privacy export (unfreezing: D-093 item 2)", () => {
     expect(stepUp.map((route) => route.id).sort()).toEqual([
-      "auth-security-service.unfreeze",
       "user-service.closeAccount",
       "user-service.exportData",
       "wallet-payments-service.closeWallet",
@@ -180,6 +179,37 @@ describe("link routes: a link that needs an OTP (resolveLink's otpRequired, AUTH
       expect(response.status).toBe(200);
     });
   }
+
+  it("unfreezing waits for the code when auth-security says the link needs one (no passkey that counts)", async () => {
+    const world = await makeWorld();
+    const route = routeOf("auth-security-service.unfreeze");
+    const response = await world.send(route, { otpRequired: true, otpVerified: false });
+    expect(response.status).toBe(403);
+    expect((await errorOf(response)).code).toBe("OTP_REQUIRED");
+    expect(reached(world, route)).toHaveLength(0);
+  });
+
+  it("unfreezing with a passkey that counts needs no texted code: auth-security checks the pass (D-093 item 2)", async () => {
+    const world = await makeWorld();
+    const route = routeOf("auth-security-service.unfreeze");
+    const response = await world.send(route, { otpRequired: false, otpVerified: false });
+    expect(response.status).toBe(200);
+    expect(reached(world, route)).toHaveLength(1);
+  });
+
+  it("the passkey registration ticket goes only to auth-security, as the link token (D-093 item 1)", async () => {
+    for (const id of [
+      "auth-security-service.startPasskeyRegistration",
+      "auth-security-service.finishPasskeyRegistration",
+    ]) {
+      const world = await makeWorld();
+      const route = routeOf(id);
+      expect(proofOf(route, "link").purposes).toEqual(["passkey_register"]);
+      const response = await world.send(route, { purpose: "passkey_register" });
+      expect(response.status).toBe(200);
+      expect(reached(world, route)).toHaveLength(1);
+    }
+  });
 
   it("a not_me link freezes in one tap even when the account's links need an OTP (D-035)", async () => {
     const world = await makeWorld();

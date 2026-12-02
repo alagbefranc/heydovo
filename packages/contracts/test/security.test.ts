@@ -195,12 +195,13 @@ describe("what a browser can reach", () => {
     expect(payout?.supplied).toContain("actor");
   });
 
-  it("closing an account or a wallet, a privacy export and unfreezing need an OTP on the link (D-021, AUTH.md §2)", () => {
+  it("closing an account or a wallet and a privacy export need an OTP on the link (D-021, AUTH.md §2); unfreezing asks for it through the link (D-093 item 2)", () => {
     const stepUp = webFacing.filter(
       (def) => def.web?.proof.kind === "link" && def.web.proof.stepUp === "otp",
     );
+    // Unfreezing: the code without a passkey that counts, the passkey's pass with one (D-093
+    // item 2): auth-security says which (`otpRequired`) and checks it again, so no route-level step.
     expect(stepUp.map((def) => def.id).sort()).toEqual([
-      "auth-security-service.unfreeze",
       "user-service.closeAccount",
       "user-service.exportData",
       "wallet-payments-service.closeWallet",
@@ -358,6 +359,8 @@ describe("what a browser can reach", () => {
         "admin-service.listReviewItems <- admin-portal",
         "admin-service.resolveReviewItem <- admin-portal",
         "auth-security-service.approveStaffAction <- admin-portal",
+        "auth-security-service.finishPasskeyCheck <- secure-pages",
+        "auth-security-service.finishPasskeyRegistration <- secure-pages",
         "auth-security-service.freeze <- secure-pages",
         "auth-security-service.liftBlock <- admin-portal",
         "auth-security-service.listBlocks <- admin-portal",
@@ -365,6 +368,8 @@ describe("what a browser can reach", () => {
         "auth-security-service.resolveLink <- secure-pages",
         "auth-security-service.setPin <- secure-pages",
         "auth-security-service.startOtp <- secure-pages",
+        "auth-security-service.startPasskeyCheck <- secure-pages",
+        "auth-security-service.startPasskeyRegistration <- secure-pages",
         "auth-security-service.startPinReset <- secure-pages",
         "auth-security-service.unfreeze <- secure-pages",
         "auth-security-service.verifyOtp <- secure-pages",

@@ -17,6 +17,8 @@ import { fakeHasher, memoryPinStore } from "./pin-helpers";
 import type { FakeHasher, MemoryPinStore } from "./pin-helpers";
 import { memoryVendorStore } from "./vendor-helpers";
 import type { MemoryVendorStore } from "./vendor-helpers";
+import { memoryPasskeyStore, ORIGIN, RP_ID } from "./passkey-helpers";
+import type { MemoryPasskeyStore } from "./passkey-helpers";
 import type { OtpSender } from "../src/otp";
 import { otpHasherFrom } from "../src/otp";
 
@@ -425,6 +427,7 @@ export interface TestDeps extends Deps {
   hasher: FakeHasher;
   otpSender: FakeOtpSender;
   vendorActions: MemoryVendorStore;
+  passkeys: MemoryPasskeyStore;
 }
 
 export async function testDeps(
@@ -442,10 +445,13 @@ export async function testDeps(
   const { lines, logger } = captureLogs();
   const pin = options.pin;
   const profile = options.profile;
-  const pinStore = memoryPinStore(store, clock.now);
+  const passkeys = memoryPasskeyStore(clock.now);
+  const pinStore = memoryPinStore(store, clock.now, passkeys);
   const hasher = fakeHasher();
   return {
     vendorActions: memoryVendorStore(store, clock.now),
+    passkeys,
+    webauthn: { rpId: RP_ID, origin: ORIGIN },
     pinStore,
     hasher,
     pinHasher: hasher,

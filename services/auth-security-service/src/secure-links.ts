@@ -86,6 +86,9 @@ export function lifetimeMinutes(purpose: LinkPurpose, ttl: LinkTtl): number | un
     // Made by `createVendorActionLink` (src/vendor-actions.ts), never here.
     case "vendor_action":
       return undefined;
+    // Answered only by `setPin` on a setup page (src/passkeys.ts), never created as a link.
+    case "passkey_register":
+      return undefined;
   }
 }
 

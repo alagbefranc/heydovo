@@ -22,10 +22,14 @@ import { claimsFor, meta, newLinkToken, newSigningKey, signEs256 } from "./helpe
 
 const EXPECTED: Record<string, readonly string[]> = {
   SecurePagesApi: [
+    "finishPasskeyCheck",
+    "finishPasskeyRegistration",
     "freeze",
     "resolveLink",
     "setPin",
     "startOtp",
+    "startPasskeyCheck",
+    "startPasskeyRegistration",
     "unfreeze",
     "useVendorActionLink",
     "verifyOtp",

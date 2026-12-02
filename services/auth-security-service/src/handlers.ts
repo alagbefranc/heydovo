@@ -10,6 +10,13 @@ import { startOtp, verifyOtp } from "./otp";
 import type { OtpDeps } from "./otp";
 import { getSpendAllowance, redeemApproval, setPin, verifyPin } from "./pins";
 import type { PinDeps } from "./pins";
+import {
+  finishPasskeyCheck,
+  finishPasskeyRegistration,
+  startPasskeyCheck,
+  startPasskeyRegistration,
+} from "./passkeys";
+import type { PasskeyDeps } from "./passkeys";
 import { InvariantRefusal, refuse } from "./refuse";
 import { createSecureLink } from "./secure-links";
 import { approveStaffAction, redeemStaffApprovals } from "./staff-approvals";
@@ -47,7 +54,8 @@ export type Deps = SessionDeps &
   LinkCreationDeps &
   FreezeDeps &
   StaffApprovalDeps &
-  VendorActionDeps;
+  VendorActionDeps &
+  PasskeyDeps;
 
 const sqlState = (error: unknown): string | undefined => {
   if (error === null || typeof error !== "object") return undefined;
@@ -126,6 +134,14 @@ export function createHandlers(deps: Deps) {
       run("freeze", meta, (correlationId) => freeze(deps, input, correlationId)),
     unfreeze: (input: unknown, meta: unknown) =>
       run("unfreeze", meta, (correlationId) => unfreeze(deps, input, correlationId)),
+    startPasskeyCheck: (input: unknown, meta: unknown) =>
+      run("startPasskeyCheck", meta, () => startPasskeyCheck(deps, input)),
+    finishPasskeyCheck: (input: unknown, meta: unknown) =>
+      run("finishPasskeyCheck", meta, () => finishPasskeyCheck(deps, input)),
+    startPasskeyRegistration: (input: unknown, meta: unknown) =>
+      run("startPasskeyRegistration", meta, () => startPasskeyRegistration(deps, input)),
+    finishPasskeyRegistration: (input: unknown, meta: unknown) =>
+      run("finishPasskeyRegistration", meta, () => finishPasskeyRegistration(deps, input)),
     liftBlock: (input: unknown, meta: unknown) =>
       run("liftBlock", meta, (correlationId) => liftBlock(deps, input, correlationId)),
     // Slice 4: staff approvals (§20).

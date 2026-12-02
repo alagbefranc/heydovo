@@ -68,12 +68,15 @@ export interface ResetCheckSource {
    * The link's second factor passed, bound to this link: a passkey, or the emailed code together
    * with the texted one-time code (D-081 C3).
    */
-  factorPassed(linkId: string, userId: string): Promise<boolean>;
+  factorPassed(linkId: string, userId: string, passkeyPass: string | undefined): Promise<boolean>;
+  /** Uses the factor once (a passkey's pass, D-093), when the PIN is about to be set. */
+  useFactor(linkId: string, userId: string, passkeyPass: string | undefined): Promise<boolean>;
   simChange(userId: string): Promise<"changed" | "clean" | "unavailable">;
 }
 
 export const noResetChecks: ResetCheckSource = {
   factorPassed: () => Promise.resolve(false),
+  useFactor: () => Promise.resolve(false),
   simChange: () => Promise.resolve("unavailable"),
 };
 
@@ -83,6 +86,14 @@ export interface PinDeps extends LinkDeps {
   pinHasher: PinHasher | undefined;
   resetChecks: ResetCheckSource;
   pinSettings: PinSettings;
+  /**
+   * The passkey registration ticket a `setup` link's page gets with its PIN (D-093 item 1;
+   * src/passkeys.ts `issueRegistrationTicket`). Undefined, or answering undefined: no ticket.
+   */
+  registrationTickets?: (
+    userId: string,
+    setupLinkId: string,
+  ) => Promise<{ registrationTicket: string; registrationExpiresAt: string } | undefined>;
 }
 
 const SetPinInput = authSecurityMethods.setPin.input;
@@ -125,7 +136,7 @@ export function hasherOf(deps: PinDeps): PinHasher {
 
 /** A live link of one of `purposes`; LINK_INVALID, LINK_USED or LINK_EXPIRED otherwise. */
 export async function liveLink(
-  deps: PinDeps,
+  deps: Pick<PinDeps, "store" | "now">,
   token: string,
   purposes: readonly string[],
 ): Promise<LinkRow> {
@@ -338,16 +349,17 @@ export async function setPin(
   deps: PinDeps,
   input: unknown,
   correlationId: string,
-): Promise<{ ok: true }> {
+): Promise<{ ok: true; registrationTicket?: string; registrationExpiresAt?: string }> {
   const parsed = SetPinInput.safeParse(input);
   if (!parsed.success) throw refuse("VALIDATION_FAILED");
   const hasher = hasherOf(deps);
-  const { token, pin, pinConfirm } = parsed.data;
+  const { token, pin, pinConfirm, passkeyPass } = parsed.data;
   const link = await liveLink(deps, token, ["setup", "pin_reset"]);
   // The link's own proof comes first, before anything about the PIN typed.
   if (link.purpose === "setup") {
     if (link.otpVerifiedAt === undefined) throw refuse("FORBIDDEN");
-  } else if (!(await deps.resetChecks.factorPassed(link.id, link.userId))) {
+  } else if (!(await deps.resetChecks.factorPassed(link.id, link.userId, passkeyPass))) {
+    // The factor is this browser's: a passkey's pass it presents (D-093 readings, H1).
     throw refuse("FORBIDDEN");
   }
   if (!sameDigits(pin, pinConfirm)) throw refuse("PIN_MISMATCH");
@@ -371,9 +383,17 @@ export async function setPin(
       await event(tx, deps, authSecurityEvents["pin.set"], { userId: link.userId }, link.userId,
         correlationId, `pin.set:${link.id}`); // prettier-ignore
     });
-    return { ok: true };
+    // The page that set the PIN may register one passkey now (D-093 item 1). A failure here leaves
+    // the PIN set and offers no ticket: a passkey can still be added later.
+    const ticket = await deps.registrationTickets?.(link.userId, link.id).catch(() => undefined);
+    return ticket === undefined ? { ok: true } : { ok: true, ...ticket };
   }
 
+  // The pass is used once, after the PIN rules passed (a typo costs no new passkey check) and
+  // before the PIN changes: a pass already used, or used meanwhile, sets nothing.
+  if (!(await deps.resetChecks.useFactor(link.id, link.userId, passkeyPass))) {
+    throw refuse("FORBIDDEN");
+  }
   const sim = await deps.resetChecks.simChange(link.userId);
   await deps.pinStore.transaction(async (tx) => {
     const current = await tx.pinForUpdate(link.userId);

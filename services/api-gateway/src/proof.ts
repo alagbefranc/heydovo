@@ -16,7 +16,8 @@ import type { Upstream } from "./upstream";
  *   token, expiry and use); the gateway checks the purpose is one the route takes, the expiry again,
  *   for `stepUp: "otp"` that an OTP was verified on the link (D-021), and, when auth-security says
  *   the link needs an OTP (`otpRequired`: a privacy request, closing an account, the first spend
- *   after 90 days, a PIN exposure or a PIN reset; AUTH.md §2), that it was verified, on every route
+ *   after 90 days, a PIN exposure or a PIN reset, and unfreezing without a passkey that counts,
+ *   D-093 item 2; AUTH.md §2), that it was verified, on every route
  *   but the ones that get there: `resolveLink`, `startOtp`, `verifyOtp`, and `freeze`, which must
  *   stay one tap ("That wasn't me" freezes at once, D-035).
  * - `vendor_session`: `Authorization: Bearer <Supabase JWT>`, verified by auth-security

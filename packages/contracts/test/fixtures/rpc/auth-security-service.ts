@@ -29,6 +29,48 @@ const view = {
   refType: "order",
   refId: sample.orderId,
 } as const;
+const passkeyChallenge = "ChChChChChChChChChChChChChChChChChChChChChC";
+const credentialId = "AQIDBAUGBwgJCgsMDQ4PEA";
+const passkeyAssertion = {
+  id: credentialId,
+  rawId: credentialId,
+  type: "public-key",
+  response: {
+    clientDataJSON: "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0In0",
+    authenticatorData: "AdAdAdAdAdAdAdAdAdAdAdAdAdAdAdAdAdAdAdAdAdAdAdAdAdAdAA",
+    signature: "MEUCIQDx",
+  },
+  clientExtensionResults: {},
+} as const;
+const passkeyPass = "PpPpPpPpPpPpPpPpPpPpPpPpPpPpPpPpPpPpPpPpPp_";
+const checkOptions = {
+  challenge: passkeyChallenge,
+  timeout: 300000,
+  rpId: "secure.heydovo.com",
+  userVerification: "required",
+} as const;
+const registerOptions = {
+  challenge: passkeyChallenge,
+  timeout: 300000,
+  rp: { id: "secure.heydovo.com", name: "Hey Dovo" },
+  user: { id: "AZOlsHw-fSqfQQAAAAAAAQ", name: "AZOlsHw-fSqfQQAAAAAAAQ", displayName: "Hey Dovo" },
+  pubKeyCredParams: [
+    { type: "public-key", alg: -7 },
+    { type: "public-key", alg: -257 },
+  ] as { type: "public-key"; alg: -7 | -257 }[],
+  attestation: "none",
+  authenticatorSelection: { residentKey: "required", userVerification: "required" },
+} as const satisfies Record<string, unknown>;
+const passkeyAttestation = {
+  id: credentialId,
+  rawId: credentialId,
+  type: "public-key",
+  response: {
+    clientDataJSON: "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIn0",
+    attestationObject: "o2NmbXRkbm9uZWdhdHRTdG10oGhhdXRoRGF0YVg",
+  },
+  clientExtensionResults: {},
+} as const;
 const bound = {
   userId: sample.userId,
   refType: "order",
@@ -616,15 +658,157 @@ export const authSecurityRpcFixtures: RpcFixtures<typeof authSecurityMethods> = 
       valid: [
         { token, pin: "4821", pinConfirm: "4821" },
         { token, pin: "482193", pinConfirm: "482193" },
+        // A reset with a passkey presents the check's one-time pass (D-093 readings).
+        { token, pin: "482193", pinConfirm: "482193", passkeyPass },
       ],
       invalid: [
         { token, pin: "4821" },
         { token, pin: "482", pinConfirm: "482" },
         { token, pin: "48a1", pinConfirm: "48a1" },
         { userId: sample.userId, pin: "4821", pinConfirm: "4821" },
+        { token, pin: "4821", pinConfirm: "4821", passkeyPass: "short" },
       ],
     },
-    output: { valid: [{ ok: true }], invalid: [{ ok: false }, { pin: "4821" }] },
+    output: {
+      valid: [
+        { ok: true },
+        // On a `setup` link: the one-time ticket that registers one passkey (D-093 item 1).
+        { ok: true, registrationTicket: passkeyPass, registrationExpiresAt: sample.later },
+      ],
+      invalid: [
+        { ok: false },
+        { pin: "4821" },
+        { ok: true, registrationTicket: passkeyPass },
+        { ok: true, registrationExpiresAt: sample.later },
+        { ok: true, registrationTicket: "short", registrationExpiresAt: sample.later },
+      ],
+    },
+  },
+  startPasskeyCheck: {
+    input: {
+      valid: [{ token }],
+      invalid: [{}, { token, userId: sample.userId }, { token: "short" }],
+    },
+    output: {
+      valid: [{ options: checkOptions, expiresAt: sample.later }],
+      invalid: [
+        // User verification is always required (D-081 B2).
+        { options: { ...checkOptions, userVerification: "preferred" }, expiresAt: sample.later },
+        // Discoverable passkeys only: the answer never names the person's passkeys, so it says
+        // nothing about whether one exists.
+        {
+          options: {
+            ...checkOptions,
+            allowCredentials: [{ id: credentialId, type: "public-key" }],
+          },
+          expiresAt: sample.later,
+        },
+        { options: { ...checkOptions, challenge: "not base64url!" }, expiresAt: sample.later },
+        { expiresAt: sample.later },
+      ],
+    },
+  },
+  finishPasskeyCheck: {
+    input: {
+      valid: [
+        { token, response: passkeyAssertion },
+        {
+          token,
+          response: {
+            ...passkeyAssertion,
+            authenticatorAttachment: "platform",
+            response: { ...passkeyAssertion.response, userHandle: "dXNlcg" },
+          },
+        },
+      ],
+      invalid: [
+        { token },
+        { response: passkeyAssertion },
+        { token, response: { ...passkeyAssertion, type: "password" } },
+        { token, response: { ...passkeyAssertion, id: "has spaces" } },
+        {
+          token,
+          response: {
+            ...passkeyAssertion,
+            response: { ...passkeyAssertion.response, signature: "x".repeat(2049) },
+          },
+        },
+        { token, response: { ...passkeyAssertion, extra: true } },
+        { token, response: passkeyAssertion, userId: sample.userId },
+      ],
+    },
+    output: {
+      valid: [{ passkeyPass, expiresAt: sample.later }],
+      invalid: [{ ok: true }, { passkeyPass }, { passkeyPass: "short", expiresAt: sample.later }],
+    },
+  },
+  startPasskeyRegistration: {
+    input: {
+      valid: [{ token }],
+      invalid: [{}, { token, userId: sample.userId }],
+    },
+    output: {
+      valid: [{ options: registerOptions, expiresAt: sample.later }],
+      invalid: [
+        { options: { ...registerOptions, attestation: "direct" }, expiresAt: sample.later },
+        {
+          options: {
+            ...registerOptions,
+            authenticatorSelection: { residentKey: "required", userVerification: "preferred" },
+          },
+          expiresAt: sample.later,
+        },
+        {
+          options: {
+            ...registerOptions,
+            authenticatorSelection: { residentKey: "discouraged", userVerification: "required" },
+          },
+          expiresAt: sample.later,
+        },
+        { options: { ...registerOptions, pubKeyCredParams: [] }, expiresAt: sample.later },
+        // The user handle is opaque: never a name, phone or email.
+        {
+          options: { ...registerOptions, user: { ...registerOptions.user, name: "Francis" } },
+          expiresAt: sample.later,
+        },
+      ],
+    },
+  },
+  finishPasskeyRegistration: {
+    input: {
+      valid: [
+        { token, response: passkeyAttestation },
+        {
+          token,
+          response: {
+            ...passkeyAttestation,
+            authenticatorAttachment: "platform",
+            response: { ...passkeyAttestation.response, transports: ["internal", "hybrid"] },
+          },
+        },
+      ],
+      invalid: [
+        { token },
+        { response: passkeyAttestation },
+        { token, response: { ...passkeyAttestation, type: "password" } },
+        {
+          token,
+          response: {
+            ...passkeyAttestation,
+            response: { ...passkeyAttestation.response, transports: ["telepathy"] },
+          },
+        },
+        {
+          token,
+          response: {
+            ...passkeyAttestation,
+            response: { ...passkeyAttestation.response, attestationObject: "x".repeat(8193) },
+          },
+        },
+        { token, response: passkeyAttestation, userId: sample.userId },
+      ],
+    },
+    output: { valid: [{ ok: true }], invalid: [{ ok: false }, {}] },
   },
   verifyPin: {
     input: {
@@ -1080,12 +1264,16 @@ export const authSecurityRpcFixtures: RpcFixtures<typeof authSecurityMethods> = 
   },
   unfreeze: {
     input: {
-      valid: [{ token, pin: "4821" }],
+      valid: [
+        { token, pin: "4821" },
+        { token, pin: "4821", passkeyPass },
+      ],
       invalid: [
         { token },
         { pin: "4821" },
         { token, pin: "48" },
         { token, pin: "4821", userId: sample.userId },
+        { token, pin: "4821", passkeyPass: "x" },
       ],
     },
     output: { valid: [{ ok: true }], invalid: [{}] },

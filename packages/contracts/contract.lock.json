@@ -381,11 +381,19 @@
   },
   "rpc:auth-security-service.createSecureLink@1": {
     "status": "draft",
-    "fingerprint": "dc11ddf73357ecdd"
+    "fingerprint": "df448370b8c9347f"
   },
   "rpc:auth-security-service.createVendorActionLink@1": {
     "status": "draft",
     "fingerprint": "efa29a75a1a19252"
+  },
+  "rpc:auth-security-service.finishPasskeyCheck@1": {
+    "status": "draft",
+    "fingerprint": "a15a45036bd5fccb"
+  },
+  "rpc:auth-security-service.finishPasskeyRegistration@1": {
+    "status": "draft",
+    "fingerprint": "b712d4e985c43e3f"
   },
   "rpc:auth-security-service.freeze@1": {
     "status": "draft",
@@ -433,15 +441,23 @@
   },
   "rpc:auth-security-service.resolveLink@1": {
     "status": "draft",
-    "fingerprint": "0a77f2ce3cd57839"
+    "fingerprint": "a05124608e35e481"
   },
   "rpc:auth-security-service.setPin@1": {
     "status": "draft",
-    "fingerprint": "869ea7770f92e141"
+    "fingerprint": "bbfadeb274f1ee88"
   },
   "rpc:auth-security-service.startOtp@1": {
     "status": "draft",
     "fingerprint": "f5cbabbfabe8542b"
+  },
+  "rpc:auth-security-service.startPasskeyCheck@1": {
+    "status": "draft",
+    "fingerprint": "d05b78e7efe32e62"
+  },
+  "rpc:auth-security-service.startPasskeyRegistration@1": {
+    "status": "draft",
+    "fingerprint": "219e1e98d6db7741"
   },
   "rpc:auth-security-service.startPinReset@1": {
     "status": "draft",
@@ -449,7 +465,7 @@
   },
   "rpc:auth-security-service.unfreeze@1": {
     "status": "draft",
-    "fingerprint": "a8f74e71ed25c58b"
+    "fingerprint": "9c780990c814e357"
   },
   "rpc:auth-security-service.useVendorActionLink@1": {
     "status": "draft",

@@ -111,6 +111,33 @@ export const BlockSubject = z
   ])
   .meta({ id: "BlockSubject" });
 
+/** Unpadded base64url, as WebAuthn's JSON encodes bytes. */
+const Base64Url = z
+  .string()
+  .min(1)
+  .regex(/^[A-Za-z0-9_-]+$/);
+
+/**
+ * A one-time secret of 32 random bytes, base64url, handed to one browser only: the pass of a
+ * passkey check (`finishPasskeyCheck`) or the ticket that registers a passkey (`setPin` on a
+ * `setup` link). Only its SHA-256 is kept; it lives 5 minutes and is used once (D-093).
+ */
+const OneTimeSecret = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+
+/** The browser's WebAuthn answer, as JSON: the fields every ceremony has. */
+const CredentialBase = {
+  id: Base64Url.max(1366),
+  rawId: Base64Url.max(1366),
+  type: z.literal("public-key"),
+  clientExtensionResults: z
+    .record(z.string().max(64), z.unknown())
+    .refine((v) => Object.keys(v).length <= 8, "At most 8 extension results"),
+  authenticatorAttachment: z.enum(["platform", "cross-platform"]).optional(),
+};
+
+/** How a browser may reach a passkey (WebAuthn's `AuthenticatorTransport`). */
+const PasskeyTransport = z.enum(["ble", "cable", "hybrid", "internal", "nfc", "smart-card", "usb"]);
+
 /** Letters (any script, with their accents), digits, spaces and common punctuation. */
 const STORE_NAME_CHARS = /^[\p{L}\p{M}\p{Nd} '’&.,()/#!+:-]+$/u;
 
@@ -235,6 +262,7 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
         "muse_link",
         "clients",
         "vendor_action",
+        "passkey_register",
       ],
       { supplied: ["token"], pageOutput: Object.keys(LinkView.shape) },
     ),
@@ -388,8 +416,27 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
     idempotency: "token",
     callers: [],
     web: viaLink(["setup", "pin_reset"], { supplied: ["token"] }),
-    input: z.strictObject({ token: LinkToken, pin: Pin, pinConfirm: Pin }),
-    output: Ack,
+    input: z.strictObject({
+      token: LinkToken,
+      pin: Pin,
+      pinConfirm: Pin,
+      /** A reset with a passkey: the pass `finishPasskeyCheck` gave this browser (D-093). */
+      passkeyPass: OneTimeSecret.optional(),
+    }),
+    /**
+     * On a `setup` link, the ticket that registers one passkey on this page (D-093 item 1): only in
+     * this answer, never texted; `startPasskeyRegistration` takes it as its link token.
+     */
+    output: z
+      .object({
+        ok: z.literal(true),
+        registrationTicket: OneTimeSecret.optional(),
+        registrationExpiresAt: IsoUtc.optional(),
+      })
+      .refine(
+        (v) => (v.registrationTicket === undefined) === (v.registrationExpiresAt === undefined),
+        { message: "A ticket comes with its expiry", path: ["registrationTicket"] },
+      ),
     errors: [
       "PIN_WEAK",
       "PIN_MISMATCH",
@@ -399,8 +446,146 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
       "LINK_USED",
       "FORBIDDEN",
     ],
-    sensitive: ["token", "pin", "pinConfirm"],
+    sensitive: ["token", "pin", "pinConfirm", "passkeyPass"],
+    sensitiveOutput: ["registrationTicket"],
     shape: "documented",
+  },
+
+  /**
+   * The passkey check on a secure page (D-076, D-081 A3, B2; D-093): the options for the browser's
+   * `navigator.credentials.get`, with a fresh single-use challenge bound to this link. Discoverable
+   * passkeys only: the options name no passkey, so the answer is the same whether the person has
+   * one or not. User verification is always required; the relying party is this environment's
+   * exact secure-pages host.
+   */
+  startPasskeyCheck: {
+    kind: "write",
+    idempotency: "token",
+    callers: [],
+    web: viaLink(["pin_reset", "unfreeze"], { supplied: ["token"] }),
+    input: z.strictObject({ token: LinkToken }),
+    output: z.object({
+      options: z.strictObject({
+        challenge: Base64Url.max(128),
+        timeout: z.int().min(1000).max(600000),
+        rpId: z.string().min(1).max(253),
+        userVerification: z.literal("required"),
+      }),
+      expiresAt: IsoUtc,
+    }),
+    errors: ["LINK_INVALID", "LINK_EXPIRED", "LINK_USED"],
+    sensitive: ["token"],
+    shape: "designed",
+    note: "A challenge lives 5 minutes; a link holds at most 3 live ones (a fourth start ends the oldest), so a looping caller cannot end the one a person is answering at once. On an `unfreeze` link of a person with no passkey that counts, the gateway asks for the one-time code first (`otpRequired`).",
+  },
+
+  /**
+   * The browser's assertion for one of the link's live challenges (`navigator.credentials.get`, as
+   * JSON). Only an assertion that verifies uses its challenge; a malformed one, an unknown passkey
+   * or a failed check uses nothing. A pass answers a one-time secret, to this browser only, that
+   * `setPin` (`pin_reset`) and `unfreeze` must present (D-081 C3, C5; D-093 readings, finding H1).
+   */
+  finishPasskeyCheck: {
+    kind: "write",
+    idempotency: "token",
+    callers: [],
+    web: viaLink(["pin_reset", "unfreeze"], { supplied: ["token"] }),
+    input: z.strictObject({
+      token: LinkToken,
+      response: z.strictObject({
+        ...CredentialBase,
+        response: z.strictObject({
+          clientDataJSON: Base64Url.max(4096),
+          authenticatorData: Base64Url.max(4096),
+          signature: Base64Url.max(2048),
+          userHandle: Base64Url.max(128).optional(),
+        }),
+      }),
+    }),
+    output: z.object({ passkeyPass: OneTimeSecret, expiresAt: IsoUtc }),
+    errors: ["LINK_INVALID", "LINK_EXPIRED", "LINK_USED"],
+    sensitive: ["token"],
+    sensitiveOutput: ["passkeyPass"],
+    shape: "designed",
+    note: "FORBIDDEN for a check that does not pass, one answer for every reason (no live challenge, no passkey or someone else's, the wrong origin or relying party, no user verification, a bad signature, a sign count that went back); the page starts a new check. The pass lives 5 minutes and is used once.",
+  },
+
+  /**
+   * Registering a passkey on the setup page, right after the PIN (D-079; D-093 item 1): the token
+   * is the registration ticket `setPin` answered on that page (a `passkey_register` link that is
+   * never texted). Options for `navigator.credentials.create`: attestation `none`, a discoverable
+   * credential, user verification required, this environment's exact relying party (D-081 B2); the
+   * user handle is opaque (never a name, phone or email).
+   */
+  startPasskeyRegistration: {
+    kind: "write",
+    idempotency: "token",
+    callers: [],
+    web: viaLink(["passkey_register"], { supplied: ["token"] }),
+    input: z.strictObject({ token: LinkToken }),
+    output: z.object({
+      options: z.strictObject({
+        challenge: Base64Url.max(128),
+        timeout: z.int().min(1000).max(600000),
+        rp: z.strictObject({ id: z.string().min(1).max(253), name: z.literal("Hey Dovo") }),
+        user: z
+          .strictObject({
+            id: Base64Url.max(64),
+            name: Base64Url.max(64),
+            displayName: z.literal("Hey Dovo"),
+          })
+          .refine((u) => u.name === u.id, {
+            message: "The user's name is the opaque handle",
+            path: ["name"],
+          }),
+        pubKeyCredParams: z
+          .array(
+            z.strictObject({
+              type: z.literal("public-key"),
+              alg: z.union([z.literal(-7), z.literal(-257)]),
+            }),
+          )
+          .min(1)
+          .max(2),
+        attestation: z.literal("none"),
+        authenticatorSelection: z.strictObject({
+          residentKey: z.literal("required"),
+          userVerification: z.literal("required"),
+        }),
+      }),
+      expiresAt: IsoUtc,
+    }),
+    errors: ["LINK_INVALID", "LINK_EXPIRED", "LINK_USED"],
+    sensitive: ["token"],
+    shape: "designed",
+  },
+
+  /**
+   * The browser's new passkey for one of the ticket's live challenges. A registration that
+   * verifies uses the ticket (one passkey per ticket) and the passkey counts at once (a factor
+   * added at setup, D-079). FORBIDDEN, one answer, for a registration that does not verify or a
+   * passkey already registered.
+   */
+  finishPasskeyRegistration: {
+    kind: "write",
+    idempotency: "token",
+    callers: [],
+    web: viaLink(["passkey_register"], { supplied: ["token"] }),
+    input: z.strictObject({
+      token: LinkToken,
+      response: z.strictObject({
+        ...CredentialBase,
+        response: z.strictObject({
+          clientDataJSON: Base64Url.max(4096),
+          attestationObject: Base64Url.max(8192),
+          transports: z.array(PasskeyTransport).max(7).optional(),
+        }),
+      }),
+    }),
+    output: Ack,
+    errors: ["LINK_INVALID", "LINK_EXPIRED", "LINK_USED"],
+    sensitive: ["token"],
+    shape: "designed",
   },
 
   verifyPin: {
@@ -790,8 +975,11 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
     // OTP, then the PIN. Only a freeze the owner set with "That wasn't me" can be lifted this way;
     // any other freeze (staff, a lost chargeback) is BLOCK_NOT_LIFTABLE here and staff lift it
     // (liftBlock). Staff can always lift a freeze too.
-    web: viaLink(["unfreeze"], { stepUp: "otp", supplied: ["token"] }),
-    input: z.strictObject({ token: LinkToken, pin: Pin }),
+    // D-093 item 2 (D-082 3.10): with a passkey that counts, the passkey's pass and the PIN, no
+    // texted code; without one, the code as before. auth-security says which on the link
+    // (`otpRequired`), so the route has no `stepUp` of its own, and checks it again here.
+    web: viaLink(["unfreeze"], { supplied: ["token"] }),
+    input: z.strictObject({ token: LinkToken, pin: Pin, passkeyPass: OneTimeSecret.optional() }),
     output: Ack,
     errors: [
       "PIN_INCORRECT",
@@ -802,7 +990,7 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
       "LINK_EXPIRED",
       "LINK_USED",
     ],
-    sensitive: ["token", "pin"],
+    sensitive: ["token", "pin", "passkeyPass"],
     shape: "designed",
     note: "Also BLOCK_NOT_LIFTABLE while a PIN-reset cooldown or a SIM-change block is active on the account: after a SIM swap the link, the OTP and the new PIN can all be the attacker's, so only staff lift it then (D-047).",
   },
