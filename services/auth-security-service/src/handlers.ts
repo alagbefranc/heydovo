@@ -1,16 +1,23 @@
 import { RpcMeta } from "@heydovo/contracts";
+import type { ServiceName } from "@heydovo/contracts";
 
 import { listBlocks } from "./blocks";
+import { freeze, liftBlock, unfreeze } from "./freeze";
+import type { FreezeDeps } from "./freeze";
 import { AppError } from "./lib/errors";
 import { resolveLink } from "./links";
+import { startOtp, verifyOtp } from "./otp";
+import type { OtpDeps } from "./otp";
 import { getSpendAllowance, redeemApproval, setPin, verifyPin } from "./pins";
 import type { PinDeps } from "./pins";
 import { InvariantRefusal, refuse } from "./refuse";
+import { createSecureLink } from "./secure-links";
+import type { LinkCreationDeps } from "./secure-links";
 import { verifyApplicantSession, verifyStaffSession, verifyVendorSession } from "./sessions";
 import type { SessionDeps } from "./sessions";
 
 /**
- * The methods of slices 1, 1b and 2, independent of how they are reached: src/index.ts puts each on its
+ * The methods of slices 1, 1b, 2 and 3, independent of how they are reached: src/index.ts puts each on its
  * entrypoint. Every call:
  * - takes `(input, meta)` as packages/sdk sends it: `meta` is `RpcMeta` (the correlationId);
  * - validates its input and its output against packages/contracts;
@@ -23,7 +30,7 @@ import type { SessionDeps } from "./sessions";
  *   message.
  */
 
-export type Deps = SessionDeps & PinDeps;
+export type Deps = SessionDeps & PinDeps & OtpDeps & LinkCreationDeps & FreezeDeps;
 
 const sqlState = (error: unknown): string | undefined => {
   if (error === null || typeof error !== "object") return undefined;
@@ -86,6 +93,24 @@ export function createHandlers(deps: Deps) {
       run("redeemApproval", meta, () => redeemApproval(deps, input)),
     getSpendAllowance: (input: unknown, meta: unknown) =>
       run("getSpendAllowance", meta, () => getSpendAllowance(deps, input)),
+    // Slice 3. The caller of an internal method is its entrypoint's, never a field (src/index.ts).
+    createSecureLink: (caller: ServiceName) => (input: unknown, meta: unknown) =>
+      run("createSecureLink", meta, () => createSecureLink(deps, input, caller)),
+    startOtp: (input: unknown, meta: unknown) =>
+      run("startOtp", meta, (correlationId) => startOtp(deps, input, correlationId, "link")),
+    verifyOtp: (input: unknown, meta: unknown) =>
+      run("verifyOtp", meta, (correlationId) => verifyOtp(deps, input, correlationId, "link")),
+    /** vendor-service's (`vendor_staff_phone`); on no entrypoint until the owner approves one. */
+    startVendorOtp: (input: unknown, meta: unknown) =>
+      run("startOtp", meta, (correlationId) => startOtp(deps, input, correlationId, "vendor")),
+    verifyVendorOtp: (input: unknown, meta: unknown) =>
+      run("verifyOtp", meta, (correlationId) => verifyOtp(deps, input, correlationId, "vendor")),
+    freeze: (input: unknown, meta: unknown) =>
+      run("freeze", meta, (correlationId) => freeze(deps, input, correlationId)),
+    unfreeze: (input: unknown, meta: unknown) =>
+      run("unfreeze", meta, (correlationId) => unfreeze(deps, input, correlationId)),
+    liftBlock: (input: unknown, meta: unknown) =>
+      run("liftBlock", meta, (correlationId) => liftBlock(deps, input, correlationId)),
   };
 }
 

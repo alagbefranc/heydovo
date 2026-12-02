@@ -1,11 +1,17 @@
-import { BlockKind, StaffRole, VendorStaffRole, VendorStatus } from "@heydovo/contracts";
+import {
+  BlockKind,
+  OtpPurpose,
+  StaffRole,
+  VendorStaffRole,
+  VendorStatus,
+} from "@heydovo/contracts";
 import { postgresOutbox } from "@heydovo/sdk";
 import type { SqlTx } from "@heydovo/sdk";
 import { Client } from "pg";
 import { z } from "zod";
 
 import { uuidv7 } from "./lib/ids";
-import type { PinRow, PinStore, PinTx } from "./pin-store";
+import type { OtpRow, PinRow, PinStore, PinTx } from "./pin-store";
 import type { AuthStore, BlockRow, LinkRow, StaffRoleRow, VendorStaffRow } from "./store";
 
 /**
@@ -359,6 +365,148 @@ export const BLOCKS_LIFT_SQL = `update authsec.blocks set lifted_at = now()
     and lifted_at is null and (until is null or until > now())
   returning kind`;
 
+// Slice 3 (infra/db/migrations/0009; infra/db/tests/09_authsec_slice3.sql runs each verbatim):
+// link creation, one-time codes, freezes and lifts.
+
+/** Serialises one subject's counted requests (the link cap, the code sends) inside a transaction. */
+export const SUBJECT_LOCK_SQL = `select true as locked from pg_advisory_xact_lock(hashtextextended($1::text, 0))`;
+/** The link an issuer already created under this idempotency key, if any. */
+export const LINK_ISSUED_SQL = `select id, user_id, purpose, ref_type, ref_id, amount_cents, summary_hash
+  from authsec.secure_links where issued_by = $1::text and idempotency_key = $2::text`;
+/** A retried create gets a new token for the same link, only while nobody has used or confirmed it. */
+export const LINK_REKEY_SQL = `update authsec.secure_links set token_hash = $2::text
+  where id = $1::uuid and used_at is null and otp_verified_at is null and expires_at > now()
+  returning expires_at`;
+/** The link cap (D-081 C13, D-082 3.11): links of these purposes an issuer created for the user lately. */
+export const LINK_COUNT_SQL = `select count(*)::int as n from authsec.secure_links
+  where user_id = $1::uuid and purpose = any($2::text[]) and issued_by = $3::text
+    and created_at > now() - make_interval(mins => $4::int)`;
+export const LINK_LIVE_SQL = `select exists (select 1 from authsec.secure_links
+  where user_id = $1::uuid and purpose = $2::text and used_at is null and expires_at > now()) as live`;
+export const LINK_INSERT_SQL = `insert into authsec.secure_links (id, token_hash, user_id, purpose,
+  ref_type, ref_id, amount_cents, summary_hash, expires_at, issued_by, idempotency_key)
+  values ($1::uuid, $2::text, $3::uuid, $4::text, $5::text, $6::uuid, $7::int, $8::text,
+    now() + make_interval(mins => $9::int), $10::text, $11::text)
+  on conflict (issued_by, idempotency_key) where idempotency_key is not null do nothing
+  returning expires_at`;
+/** Voiding is a use that nobody made: every single-use check already refuses it. $3 null = any issuer. */
+export const LINKS_VOID_SQL = `update authsec.secure_links set used_at = now(), voided_at = now()
+  where user_id = $1::uuid and purpose = any($2::text[]) and used_at is null and expires_at > now()
+    and ($3::text is null or issued_by = $3::text)
+  returning id`;
+export const FREEZE_INSERT_SQL = `insert into authsec.blocks (id, subject_type, subject_id, kind, cause)
+  values ($1::uuid, 'user', $2::text, 'frozen', $3::text) returning id`;
+export const FREEZES_ACTIVE_SQL = `select id, cause, set_at from authsec.blocks
+  where subject_type = 'user' and subject_id = $1::text and kind = 'frozen'
+    and lifted_at is null and (until is null or until > now())
+  order by set_at, id for update`;
+/**
+ * SIM-change blocks staff have not lifted, set since $2 (the last reset; null = ever) and still
+ * running at $3 (the freeze's set_at).
+ */
+export const SIM_UNLIFTED_SQL = `select count(*)::int as n from authsec.blocks
+  where subject_type = 'user' and subject_id = $1::text and kind = 'sim_change'
+    and lifted_by is null and ($2::timestamptz is null or set_at >= $2::timestamptz)
+    and (until is null or until > $3::timestamptz)`;
+/** The owner's own unfreeze lifts only their own "That wasn't me" freezes. */
+export const FREEZES_LIFT_OWN_SQL = `update authsec.blocks set lifted_at = now()
+  where subject_type = 'user' and subject_id = $1::text and kind = 'frozen' and cause = 'not_me'
+    and lifted_at is null and (until is null or until > now())
+  returning id`;
+export const BLOCK_FOR_UPDATE_SQL = `select id, subject_type, subject_id, kind, set_at, until, lifted_at,
+  lifted_by, cause, lift_key from authsec.blocks where id = $1::uuid for update`;
+export const BLOCK_LIFT_SQL = `update authsec.blocks set lifted_at = now(), lifted_by = $2::uuid,
+  reason = $3::text, lift_key = $4::text
+  where id = $1::uuid and lifted_at is null and (until is null or until > now())
+  returning id`;
+export const SECURITY_EVENT_SQL = `insert into authsec.security_events (id, subject_type, subject_id, kind, detail)
+  values ($1::uuid, $2::text, $3::text, $4::text, $5::jsonb) returning id`;
+export const OTP_COLUMNS = `id, phone_e164, user_id, link_id, purpose, code_hash, created_at, expires_at,
+  attempts, consumed_at`;
+/** The send limit (§9): codes started for this number within the window. */
+export const OTP_COUNT_SQL = `select count(*)::int as n from authsec.otp_challenges
+  where phone_e164 = $1::text and created_at > now() - make_interval(mins => $2::int)`;
+export const OTP_BY_KEY_SQL = `select ${OTP_COLUMNS} from authsec.otp_challenges
+  where phone_e164 = $1::text and idempotency_key = $2::text`;
+export const OTP_CANCEL_OPEN_SQL = `update authsec.otp_challenges set consumed_at = now()
+  where phone_e164 = $1::text and purpose = $2::text and link_id is not distinct from $3::uuid
+    and consumed_at is null and expires_at > now()
+  returning id`;
+export const OTP_INSERT_SQL = `insert into authsec.otp_challenges (id, phone_e164, user_id, link_id,
+  purpose, code_hash, idempotency_key, expires_at)
+  values ($1::uuid, $2::text, $3::uuid, $4::uuid, $5::text, $6::text, $7::text,
+    now() + make_interval(mins => $8::int))
+  returning expires_at`;
+export const OTP_FOR_UPDATE_SQL = `select ${OTP_COLUMNS} from authsec.otp_challenges where id = $1::uuid for update`;
+/** One more wrong try; at $2 tries the challenge is spent. A spent challenge is never counted again. */
+export const OTP_FAIL_SQL = `update authsec.otp_challenges set attempts = attempts + 1,
+  consumed_at = case when attempts + 1 >= $2::int then now() else null end
+  where id = $1::uuid and consumed_at is null
+  returning attempts, consumed_at is not null as spent`;
+export const OTP_CONSUME_SQL = `update authsec.otp_challenges set consumed_at = now()
+  where id = $1::uuid and consumed_at is null and expires_at > now() returning id`;
+export const LINK_OTP_VERIFIED_SQL = `update authsec.secure_links set otp_verified_at = now()
+  where id = $1::uuid and used_at is null and expires_at > now() returning id`;
+
+const CountRecord = z.object({ n: z.int().min(0) });
+const LiveRecord = z.object({ live: z.boolean() });
+const IdRecord = z.object({ id: Id });
+const IssuedRecord = z.object({
+  id: Id,
+  user_id: Id,
+  purpose: z.string(),
+  ref_type: z
+    .enum(["order", "booking"])
+    .nullable()
+    .transform((value) => value ?? undefined),
+  ref_id: Id.nullable().transform((value) => value ?? undefined),
+  amount_cents: z
+    .int()
+    .nullable()
+    .transform((value) => value ?? undefined),
+  summary_hash: z
+    .string()
+    .nullable()
+    .transform((value) => value ?? undefined),
+});
+const Optional = <T extends z.ZodType>(schema: T) =>
+  schema.nullable().transform((value) => value ?? undefined);
+const FreezeRecord = z.object({ id: Id, cause: Optional(z.string()), set_at: Time });
+const LockedBlockRecord = BlockRecord.extend({
+  lifted_by: Optional(Id),
+  cause: Optional(z.string()),
+  lift_key: Optional(z.string()),
+});
+const OtpRecord = z.object({
+  id: Id,
+  phone_e164: z.string(),
+  user_id: Optional(Id),
+  link_id: Optional(Id),
+  purpose: OtpPurpose,
+  code_hash: z.string(),
+  created_at: Time,
+  expires_at: Time,
+  attempts: z.int().min(0),
+  consumed_at: OptionalTime,
+});
+const OtpFailRecord = z.object({ attempts: z.int().min(0), spent: z.boolean() });
+
+function otpOf(raw: unknown): OtpRow {
+  const row = OtpRecord.parse(raw);
+  return {
+    id: row.id,
+    phoneE164: row.phone_e164,
+    userId: row.user_id,
+    linkId: row.link_id,
+    purpose: row.purpose,
+    codeHash: row.code_hash,
+    createdAt: row.created_at,
+    expiresAt: row.expires_at,
+    attempts: row.attempts,
+    consumedAt: row.consumed_at,
+  };
+}
+
 const PinRecord = z.object({
   user_id: Id,
   pin_hash: z.string(),
@@ -487,6 +635,152 @@ function pinTx(db: Queryable): PinTx {
     },
     async writeEvent(envelope) {
       await authsecOutbox.insert(sqlTx, envelope);
+    },
+    async lockSubject(key) {
+      await db.query(SUBJECT_LOCK_SQL, [key]);
+    },
+    async findIssuedLink(issuedBy, idempotencyKey) {
+      const { rows } = await db.query(LINK_ISSUED_SQL, [issuedBy, idempotencyKey]);
+      if (rows[0] === undefined) return undefined;
+      const row = IssuedRecord.parse(rows[0]);
+      return {
+        id: row.id,
+        userId: row.user_id,
+        purpose: row.purpose,
+        refType: row.ref_type,
+        refId: row.ref_id,
+        amountCents: row.amount_cents,
+        summaryHash: row.summary_hash,
+      };
+    },
+    async rekeyLink(linkId, tokenHash) {
+      const { rows } = await db.query(LINK_REKEY_SQL, [linkId, tokenHash]);
+      return rows[0] === undefined
+        ? undefined
+        : { expiresAt: ExpiresRecord.parse(rows[0]).expires_at };
+    },
+    async countLinks(userId, purposes, issuedBy, sinceMinutes) {
+      const { rows } = await db.query(LINK_COUNT_SQL, [
+        userId,
+        [...purposes],
+        issuedBy,
+        sinceMinutes,
+      ]);
+      return CountRecord.parse(rows[0]).n;
+    },
+    async liveLinkExists(userId, purpose) {
+      const { rows } = await db.query(LINK_LIVE_SQL, [userId, purpose]);
+      return LiveRecord.parse(rows[0]).live;
+    },
+    async insertLink(link) {
+      const { rows } = await db.query(LINK_INSERT_SQL, [
+        link.id,
+        link.tokenHash,
+        link.userId,
+        link.purpose,
+        link.refType ?? null,
+        link.refId ?? null,
+        link.amountCents ?? null,
+        link.summaryHash ?? null,
+        link.validMinutes,
+        link.issuedBy,
+        link.idempotencyKey,
+      ]);
+      return rows[0] === undefined
+        ? undefined
+        : { expiresAt: ExpiresRecord.parse(rows[0]).expires_at };
+    },
+    async voidLinks(userId, purposes, issuedBy) {
+      const { rows } = await db.query(LINKS_VOID_SQL, [userId, [...purposes], issuedBy ?? null]);
+      return rows.length;
+    },
+    async insertFreeze(userId, cause) {
+      const { rows } = await db.query(FREEZE_INSERT_SQL, [uuidv7(), userId, cause]);
+      return IdRecord.parse(rows[0]).id;
+    },
+    async activeFreezes(userId) {
+      const { rows } = await db.query(FREEZES_ACTIVE_SQL, [userId]);
+      return rows.map((raw) => {
+        const row = FreezeRecord.parse(raw);
+        return { id: row.id, cause: row.cause, setAt: row.set_at };
+      });
+    },
+    async unliftedSimChanges(userId, since, runningAt) {
+      const { rows } = await db.query(SIM_UNLIFTED_SQL, [
+        userId,
+        since?.toISOString() ?? null,
+        runningAt.toISOString(),
+      ]);
+      return CountRecord.parse(rows[0]).n;
+    },
+    async liftOwnFreezes(userId) {
+      const { rows } = await db.query(FREEZES_LIFT_OWN_SQL, [userId]);
+      return rows.map((raw) => IdRecord.parse(raw).id);
+    },
+    async blockForUpdate(blockId) {
+      const { rows } = await db.query(BLOCK_FOR_UPDATE_SQL, [blockId]);
+      if (rows[0] === undefined) return undefined;
+      const row = LockedBlockRecord.parse(rows[0]);
+      return {
+        ...blockOf(rows[0]),
+        liftedBy: row.lifted_by,
+        cause: row.cause,
+        liftKey: row.lift_key,
+      };
+    },
+    async liftBlock(blockId, staffId, reason, liftKey) {
+      const { rows } = await db.query(BLOCK_LIFT_SQL, [blockId, staffId, reason, liftKey]);
+      return rows.length === 1;
+    },
+    async insertSecurityEvent(event) {
+      await db.query(SECURITY_EVENT_SQL, [
+        uuidv7(),
+        event.subjectType,
+        event.subjectId,
+        event.kind,
+        JSON.stringify(event.detail),
+      ]);
+    },
+    async otpCountSince(phoneE164, sinceMinutes) {
+      const { rows } = await db.query(OTP_COUNT_SQL, [phoneE164, sinceMinutes]);
+      return CountRecord.parse(rows[0]).n;
+    },
+    async otpByKey(phoneE164, idempotencyKey) {
+      const { rows } = await db.query(OTP_BY_KEY_SQL, [phoneE164, idempotencyKey]);
+      return rows[0] === undefined ? undefined : otpOf(rows[0]);
+    },
+    async otpCancelOpen(phoneE164, purpose, linkId) {
+      const { rows } = await db.query(OTP_CANCEL_OPEN_SQL, [phoneE164, purpose, linkId ?? null]);
+      return rows.length;
+    },
+    async otpInsert(otp) {
+      const { rows } = await db.query(OTP_INSERT_SQL, [
+        otp.id,
+        otp.phoneE164,
+        otp.userId ?? null,
+        otp.linkId ?? null,
+        otp.purpose,
+        otp.codeHash,
+        otp.idempotencyKey,
+        otp.validMinutes,
+      ]);
+      return { expiresAt: ExpiresRecord.parse(rows[0]).expires_at };
+    },
+    async otpForUpdate(challengeId) {
+      const { rows } = await db.query(OTP_FOR_UPDATE_SQL, [challengeId]);
+      return rows[0] === undefined ? undefined : otpOf(rows[0]);
+    },
+    async otpFail(challengeId, maxAttempts) {
+      const { rows } = await db.query(OTP_FAIL_SQL, [challengeId, maxAttempts]);
+      return OtpFailRecord.parse(rows[0]);
+    },
+    async otpConsume(challengeId) {
+      const { rows } = await db.query(OTP_CONSUME_SQL, [challengeId]);
+      return rows.length === 1;
+    },
+    async linkOtpVerified(linkId) {
+      const { rows } = await db.query(LINK_OTP_VERIFIED_SQL, [linkId]);
+      return rows.length === 1;
     },
   };
 }

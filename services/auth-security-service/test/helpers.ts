@@ -15,6 +15,9 @@ import { noResetChecks } from "../src/pins";
 import type { ResetCheckSource } from "../src/pins";
 import { fakeHasher, memoryPinStore } from "./pin-helpers";
 import type { FakeHasher, MemoryPinStore } from "./pin-helpers";
+import type { OtpSender } from "../src/otp";
+import { otpHasherFrom } from "../src/otp";
+import type { StaffApprovalCheck } from "../src/freeze";
 
 /**
  * Test helpers. Every key here is generated in the test run and thrown away: nothing that looks
@@ -387,6 +390,56 @@ export function captureLogs(): { lines: string[]; logger: (correlationId: string
   };
 }
 
+/** The test double the brief allows (D-082 item 4): it keeps what it was asked to send, in memory. */
+export interface FakeOtpSender extends OtpSender {
+  ready: boolean;
+  sent: { toE164: string; code: string; purpose: string; locale: string }[];
+  fail: boolean;
+}
+
+export function fakeOtpSender(): FakeOtpSender {
+  const sender: FakeOtpSender = {
+    ready: true,
+    sent: [],
+    fail: false,
+    send(message) {
+      if (sender.fail) return Promise.reject(new Error("send failed"));
+      sender.sent.push({ ...message });
+      return Promise.resolve();
+    },
+  };
+  return sender;
+}
+
+/** Staff approvals for a lift, as `approveStaffAction` will record them (not built yet). */
+export interface FakeStaffApprovals extends StaffApprovalCheck {
+  /** approval id → the staff member who approved, and the block it is bound to. */
+  approvals: Map<string, { staffId: string; blockId: string }>;
+  redeemed: Set<string>;
+}
+
+export function fakeStaffApprovals(): FakeStaffApprovals {
+  const fake: FakeStaffApprovals = {
+    approvals: new Map(),
+    redeemed: new Set(),
+    redeemForLift({ approvalIds, blockId, lifterStaffId }) {
+      const ok = approvalIds.every((id) => {
+        const approval = fake.approvals.get(id);
+        return (
+          approval?.blockId === blockId &&
+          approval.staffId !== lifterStaffId &&
+          !fake.redeemed.has(id)
+        );
+      });
+      if (ok) for (const id of approvalIds) fake.redeemed.add(id);
+      return Promise.resolve(ok);
+    },
+  };
+  return fake;
+}
+
+export const LINK_BASE_URL = "https://links.test/l/";
+
 export interface TestDeps extends Deps {
   store: MemoryStore;
   liveSessions: FakeLiveSessions;
@@ -396,6 +449,8 @@ export interface TestDeps extends Deps {
   logs: string[];
   pinStore: MemoryPinStore;
   hasher: FakeHasher;
+  otpSender: FakeOtpSender;
+  staffApprovals: FakeStaffApprovals;
 }
 
 export async function testDeps(
@@ -421,6 +476,12 @@ export async function testDeps(
     pinHasher: hasher,
     resetChecks: options.resetChecks ?? noResetChecks,
     pinSettings: SETTINGS_DEFAULTS,
+    otpSettings: SETTINGS_DEFAULTS.otp,
+    linkTtl: SETTINGS_DEFAULTS.linkTtl,
+    otpHasher: otpHasherFrom("test-otp-pepper-not-real-0123456789abcdef"),
+    otpSender: fakeOtpSender(),
+    linkBaseUrl: LINK_BASE_URL,
+    staffApprovals: fakeStaffApprovals(),
     key,
     jwks,
     clock,

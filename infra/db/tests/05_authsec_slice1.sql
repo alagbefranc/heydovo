@@ -30,7 +30,9 @@ select results_eq(
      order by attnum $$,
   $$ values ('id'), ('token_hash'), ('user_id'), ('purpose'), ('ref_type'), ('ref_id'),
             ('amount_cents'), ('summary_hash'), ('otp_required'), ('otp_verified_at'),
-            ('created_at'), ('expires_at'), ('used_at') $$,
+            ('created_at'), ('expires_at'), ('used_at'),
+            -- Added by 0009 (slice 3): the issuer, its idempotency key, and when it was voided.
+            ('issued_by'), ('idempotency_key'), ('voided_at') $$,
   'secure_links holds the token''s hash only: no column for the raw token');
 
 -- A one-column unique index on token_hash. indkey is an int2vector, whose subscripts start at 0,

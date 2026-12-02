@@ -21,11 +21,21 @@ import { claimsFor, meta, newLinkToken, newSigningKey, signEs256 } from "./helpe
  */
 
 const EXPECTED: Record<string, readonly string[]> = {
-  SecurePagesApi: ["resolveLink", "setPin", "verifyPin"],
+  SecurePagesApi: [
+    "freeze",
+    "resolveLink",
+    "setPin",
+    "startOtp",
+    "unfreeze",
+    "verifyOtp",
+    "verifyPin",
+  ],
   VendorPortalApi: ["verifyApplicantSession", "verifyVendorSession"],
-  AdminPortalApi: ["listBlocks", "verifyStaffSession"],
-  WalletApi: ["redeemApproval"],
-  OrderBookingApi: ["getSpendAllowance"],
+  AdminPortalApi: ["liftBlock", "listBlocks", "verifyStaffSession"],
+  // createSecureLink has five callers (one entrypoint each); only these two rows exist (D-085
+  // reading 3), so the other three callers' purposes are on no entrypoint yet.
+  WalletApi: ["createSecureLink", "redeemApproval"],
+  OrderBookingApi: ["createSecureLink", "getSpendAllowance"],
 };
 /** Who binds each internal entrypoint: the contract's single caller of its methods. */
 const CALLERS: Record<string, string> = {
@@ -53,7 +63,8 @@ describe("entrypoints", () => {
     for (const [name, caller] of Object.entries(CALLERS)) {
       for (const method of EXPECTED[name] ?? []) {
         const def = authSecurityMethods[method as keyof typeof authSecurityMethods];
-        expect(def.callers).toEqual([caller]);
+        // A method with several callers (createSecureLink) sits on each caller's own entrypoint.
+        expect(def.callers).toContain(caller);
         expect(def.web).toBeUndefined();
       }
     }
@@ -162,6 +173,57 @@ describe("the real configuration over RPC", () => {
     await expect(call("WalletApi", "redeemApproval", {})).rejects.toMatchObject({
       code: "VALIDATION_FAILED",
     });
+  });
+
+  it("slice 3 over RPC: no code sender, no link base URL and no database all fail closed", async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, "log").mockImplementation((line: unknown) => {
+      lines.push(String(line));
+    });
+    // No sender until messaging-gateway (D-082 item 4), and no OTP pepper in the test config.
+    await expect(
+      call("SecurePagesApi", "startOtp", {
+        purpose: "setup",
+        token: newLinkToken(),
+        idempotencyKey: "otp:entrypoint-test",
+      }),
+    ).rejects.toMatchObject({ code: "UNAVAILABLE" });
+    for (const entrypoint of ["WalletApi", "OrderBookingApi"]) {
+      await expect(
+        call(entrypoint, "createSecureLink", {
+          purpose: entrypoint === "WalletApi" ? "topup" : "track",
+          userId: uuidv7(),
+          idempotencyKey: "link:entrypoint-test",
+        }),
+      ).rejects.toMatchObject({ code: "UNAVAILABLE" });
+    }
+    // The caller is the entrypoint's: the wallet cannot ask for order-booking's purposes.
+    await expect(
+      call("WalletApi", "createSecureLink", {
+        purpose: "track",
+        userId: uuidv7(),
+        idempotencyKey: "link:entrypoint-test",
+      }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(
+      call("SecurePagesApi", "freeze", { linkToken: newLinkToken() }),
+    ).rejects.toMatchObject({ code: "UNAVAILABLE" });
+    await expect(
+      call("SecurePagesApi", "unfreeze", { token: newLinkToken(), pin: "590417" }),
+    ).rejects.toMatchObject({ code: "UNAVAILABLE" });
+    await expect(
+      call("AdminPortalApi", "liftBlock", {
+        staffJwt: "not-a-jwt",
+        blockId: uuidv7(),
+        reason: "r",
+        identityCheck: { passed: true, checks: ["c"] },
+        idempotencyKey: "lift:entrypoint-test",
+      }),
+    ).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
+    // Each refusal names its cause in the log, never a value.
+    const errors = lines.filter((line) => line.includes('"level":"error"')).join("\n");
+    expect(errors).toContain("no OTP pepper configured");
+    expect(errors).toContain("no secure link base URL configured");
   });
 
   it("refuses a malformed PIN request before anything else", async () => {

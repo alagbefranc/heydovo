@@ -4,6 +4,7 @@ import type { RpcStub } from "@heydovo/sdk";
 
 import { Config } from "./config";
 import { hyperdriveConnect, postgresPinStore, postgresStore } from "./db";
+import { noStaffApprovals } from "./freeze";
 import { createHandlers } from "./handlers";
 import type { Handlers } from "./handlers";
 import { correlationIdFrom } from "./lib/correlation";
@@ -14,6 +15,7 @@ import { uuidv7 } from "./lib/ids";
 import { createLogger } from "./lib/logger";
 import { createLiveSessionCheck, unconfiguredLiveSessions } from "./live-session";
 import type { LiveSessionCheck } from "./live-session";
+import { noOtpSender, otpHasherFrom } from "./otp";
 import { pinHasherFromConfig } from "./pin-hash";
 import { noResetChecks } from "./pins";
 import { noUserProfiles, pinStateFromTable, vendorStatusFromCache } from "./sources";
@@ -22,19 +24,24 @@ import type { SessionVerifier } from "./supabase-jwt";
 import { userProfilesFrom } from "./user-service";
 
 /**
- * auth-security-service, step 6 slices 1, 1b and 2 (D-082, D-083, D-084): `resolveLink`, the
+ * auth-security-service, step 6 slices 1, 1b, 2 and 3 (D-082 to D-085): `resolveLink`, the
  * three session checks (with the live-session check, the staff idle limit and the vendor selector),
- * `listBlocks`, and the PIN (`setPin`, `verifyPin`). services/auth-security-service/CLAUDE.md,
- * "Built (step 6, slice 1)", "slice 1b" and "slice 2".
+ * `listBlocks`, the PIN (`setPin`, `verifyPin`), and link creation, one-time codes, freezes and
+ * lifts. services/auth-security-service/CLAUDE.md, "Built (step 6, slice 1)", "slice 1b", "slice 2"
+ * and "slice 3".
  *
  * One named entrypoint per caller group (docs/AUTH.md §6; packages/contracts WEB_ENTRYPOINT;
  * infra/bindings/allow-list.json), each exposing only its own methods and built by composition
  * (RPC exposes inherited methods, so no entrypoint extends another):
- * - SecurePagesApi (api-gateway for secure-pages): resolveLink, setPin, verifyPin
+ * - SecurePagesApi (api-gateway for secure-pages): resolveLink, setPin, verifyPin, startOtp,
+ *   verifyOtp, freeze, unfreeze
  * - VendorPortalApi (api-gateway for the vendor portal): verifyVendorSession, verifyApplicantSession
- * - AdminPortalApi (api-gateway for the admin portal): verifyStaffSession, listBlocks
- * - WalletApi (wallet-payments-service): redeemApproval
- * - OrderBookingApi (order-booking-service): getSpendAllowance
+ * - AdminPortalApi (api-gateway for the admin portal): verifyStaffSession, listBlocks, liftBlock
+ * - WalletApi (wallet-payments-service): redeemApproval, createSecureLink (topup, pay_link)
+ * - OrderBookingApi (order-booking-service): getSpendAllowance, createSecureLink (pin_approve, track)
+ * The other callers of createSecureLink, startOtp and verifyOtp (agent-orchestrator,
+ * notification-service, mcp-connector-service, vendor-service) need a new guarded entrypoint each,
+ * which the owner approves first: until then those methods are built and on no entrypoint.
  * The default export answers `GET /health` only and has no RPC methods; the Worker has no route.
  */
 
@@ -113,6 +120,15 @@ function handlersFor(env: Env): Handlers {
     resetChecks: noResetChecks,
     // The settings KV is not bound to this service yet: the contract's defaults [stand-in].
     pinSettings: SETTINGS_DEFAULTS,
+    otpSettings: SETTINGS_DEFAULTS.otp,
+    linkTtl: SETTINGS_DEFAULTS.linkTtl,
+    // Without OTP_PEPPER only the one-time code methods answer UNAVAILABLE (logged at error).
+    otpHasher: otpHasherFrom(config.OTP_PEPPER),
+    // No sender until messaging-gateway (step 8, D-082 item 4): startOtp answers UNAVAILABLE.
+    otpSender: noOtpSender,
+    linkBaseUrl: config.SECURE_LINK_BASE_URL,
+    // approveStaffAction is not built: a lift that needs two staff members is refused.
+    staffApprovals: noStaffApprovals,
     profiles: userService === undefined ? noUserProfiles : userProfilesFrom(userService),
     now: () => Date.now(),
     logger: (correlationId) =>
@@ -134,19 +150,45 @@ export class SecurePagesApi extends WorkerEntrypoint<Env> {
   async verifyPin(input: unknown, meta: unknown): Promise<unknown> {
     return handlersFor(this.env).verifyPin(input, meta);
   }
+
+  async startOtp(input: unknown, meta: unknown): Promise<unknown> {
+    return handlersFor(this.env).startOtp(input, meta);
+  }
+
+  async verifyOtp(input: unknown, meta: unknown): Promise<unknown> {
+    return handlersFor(this.env).verifyOtp(input, meta);
+  }
+
+  async freeze(input: unknown, meta: unknown): Promise<unknown> {
+    return handlersFor(this.env).freeze(input, meta);
+  }
+
+  async unfreeze(input: unknown, meta: unknown): Promise<unknown> {
+    return handlersFor(this.env).unfreeze(input, meta);
+  }
 }
 
-/** wallet-payments-service alone (D-085 item 3; infra/bindings/allow-list.json). */
+/** wallet-payments-service alone (D-085 item 3 and reading 3; infra/bindings/allow-list.json). */
 export class WalletApi extends WorkerEntrypoint<Env> {
   async redeemApproval(input: unknown, meta: unknown): Promise<unknown> {
     return handlersFor(this.env).redeemApproval(input, meta);
   }
+
+  /** `topup` (and `pay_link`, once its lifetime is decided). */
+  async createSecureLink(input: unknown, meta: unknown): Promise<unknown> {
+    return handlersFor(this.env).createSecureLink("wallet-payments-service")(input, meta);
+  }
 }
 
-/** order-booking-service alone (D-085 item 3; infra/bindings/allow-list.json). */
+/** order-booking-service alone (D-085 item 3 and reading 3; infra/bindings/allow-list.json). */
 export class OrderBookingApi extends WorkerEntrypoint<Env> {
   async getSpendAllowance(input: unknown, meta: unknown): Promise<unknown> {
     return handlersFor(this.env).getSpendAllowance(input, meta);
+  }
+
+  /** `pin_approve` and `track`. */
+  async createSecureLink(input: unknown, meta: unknown): Promise<unknown> {
+    return handlersFor(this.env).createSecureLink("order-booking-service")(input, meta);
   }
 }
 
@@ -167,6 +209,10 @@ export class AdminPortalApi extends WorkerEntrypoint<Env> {
 
   async listBlocks(input: unknown, meta: unknown): Promise<unknown> {
     return handlersFor(this.env).listBlocks(input, meta);
+  }
+
+  async liftBlock(input: unknown, meta: unknown): Promise<unknown> {
+    return handlersFor(this.env).liftBlock(input, meta);
   }
 }
 

@@ -118,13 +118,13 @@ const refused = (code: Refusal): Refused => ({ refused: code });
 const isRefused = (value: unknown): value is Refused =>
   value !== null && typeof value === "object" && "refused" in value;
 
-function hasherOf(deps: PinDeps): PinHasher {
+export function hasherOf(deps: PinDeps): PinHasher {
   if (deps.pinHasher === undefined) throw invariant("UNAVAILABLE", "no PIN pepper configured");
   return deps.pinHasher;
 }
 
 /** A live link of one of `purposes`; LINK_INVALID, LINK_USED or LINK_EXPIRED otherwise. */
-async function liveLink(
+export async function liveLink(
   deps: PinDeps,
   token: string,
   purposes: readonly string[],
@@ -180,7 +180,7 @@ async function blockSet(
 }
 
 /** The allowance inside a transaction (blocks and spending read there). */
-async function allowanceIn(tx: PinTx, deps: PinDeps, pin: PinRow): Promise<Allowance> {
+export async function allowanceIn(tx: PinTx, deps: PinDeps, pin: PinRow): Promise<Allowance> {
   const now = deps.now();
   const blocks = await tx.activeBlocks(pin.userId, ALLOWANCE_KINDS);
   const cap = capWindow(blocks, now);
@@ -188,7 +188,7 @@ async function allowanceIn(tx: PinTx, deps: PinDeps, pin: PinRow): Promise<Allow
   return allowanceOf(pin, blocks, spent, deps.pinSettings.pinResetCooldownCents, now);
 }
 
-const ALLOWANCE_REFUSAL: Partial<Record<BlockKind, Refusal>> = {
+export const ALLOWANCE_REFUSAL: Partial<Record<BlockKind, Refusal>> = {
   frozen: "ACCOUNT_FROZEN",
   locked: "PIN_LOCKED",
   reset_required: "PIN_RESET_REQUIRED",
@@ -199,6 +199,38 @@ function approvalId(): string {
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
   return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+}
+
+/**
+ * A wrong PIN, wherever it was typed (an approve page, the unfreeze page): it counts toward the
+ * lock (5 in a row → LOCKED, a `locked` block, `pin.locked`; otherwise `pin.failed` with the tries
+ * left). The caller has checked the PIN is not already LOCKED.
+ */
+export async function recordWrongPin(
+  tx: PinTx,
+  deps: PinDeps,
+  userId: string,
+  correlationId: string,
+): Promise<"PIN_LOCKED" | "PIN_INCORRECT"> {
+  const { failedAttempts, locked } = await tx.recordFailure(userId, MAX_PIN_TRIES);
+  // A fresh key per try: the count can repeat (after a right PIN or a reset), a key never must.
+  const key = crypto.randomUUID();
+  if (locked) {
+    await blockSet(tx, deps, userId, "locked", undefined, correlationId, key);
+    await event(tx, deps, authSecurityEvents["pin.locked"], { userId, attemptsLeft: 0 }, userId,
+      correlationId, `pin.locked:${key}`); // prettier-ignore
+    return "PIN_LOCKED";
+  }
+  await event(
+    tx,
+    deps,
+    authSecurityEvents["pin.failed"],
+    { userId, attemptsLeft: Math.max(0, MAX_PIN_TRIES - failedAttempts) },
+    userId,
+    correlationId,
+    `pin.failed:${key}`,
+  );
+  return "PIN_INCORRECT";
 }
 
 // verifyPin ---------------------------------------------------------------------------------------
@@ -241,25 +273,7 @@ export async function verifyPin(
     }
 
     if (!(await hasher.verify(pin.pinHash, pin.pepperVersion, parsed.data.pin))) {
-      const { failedAttempts, locked } = await tx.recordFailure(pin.userId, MAX_PIN_TRIES);
-      // A fresh key per try: the count can repeat (after a right PIN or a reset), a key never must.
-      const key = crypto.randomUUID();
-      if (locked) {
-        await blockSet(tx, deps, pin.userId, "locked", undefined, correlationId, key);
-        await event(tx, deps, authSecurityEvents["pin.locked"], { userId: pin.userId, attemptsLeft: 0 },
-          pin.userId, correlationId, `pin.locked:${key}`); // prettier-ignore
-        return refused("PIN_LOCKED");
-      }
-      await event(
-        tx,
-        deps,
-        authSecurityEvents["pin.failed"],
-        { userId: pin.userId, attemptsLeft: Math.max(0, MAX_PIN_TRIES - failedAttempts) },
-        pin.userId,
-        correlationId,
-        `pin.failed:${key}`,
-      );
-      return refused("PIN_INCORRECT");
+      return refused(await recordWrongPin(tx, deps, pin.userId, correlationId));
     }
 
     const used = await tx.useLink(link.id);
@@ -348,6 +362,8 @@ export async function setPin(
     // used, so parallel posts cost one hash. Any refusal after it rolls the use back.
     await deps.pinStore.transaction(async (tx) => {
       if ((await tx.useLink(link.id)) === undefined) throw refuse("LINK_USED");
+      // No first PIN while Frozen: it could unfreeze the account (slice 3 review).
+      if ((await tx.activeBlocks(link.userId, ["frozen"])).length > 0) throw refuse("FORBIDDEN");
       if ((await tx.pinForUpdate(link.userId)) !== undefined) throw refuse("FORBIDDEN");
       const { phc, pepperVersion } = await hasher.hash(pin);
       if (!(await tx.insertPin(link.userId, phc, pepperVersion))) throw refuse("FORBIDDEN");

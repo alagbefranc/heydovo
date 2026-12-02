@@ -1,7 +1,7 @@
 import { authSecurityMethods } from "@heydovo/contracts";
-import type { BlockKind } from "@heydovo/contracts";
 import type { z } from "zod";
 
+import { liftRule } from "./lift-rules";
 import { invariant, refuse } from "./refuse";
 import { verifyStaffSession } from "./sessions";
 import type { SessionDeps } from "./sessions";
@@ -13,25 +13,14 @@ import type { BlockRow } from "./store";
  * live-session check and the idle limit included); every
  * staff role may read (the contract's route). The newest 50 blocks on the subject, lifted and ended
  * ones included, newest first.
- * - `liftable`: false for the PIN-reset cooldown (`post_reset_cap`), which nobody can lift, for
- *   LOCKED and RESET_REQUIRED, which only the owner's PIN reset ends (§18), and for a block that is
- *   no longer active (already lifted, or past its `until`).
- * - `needsSecondApproval`, for an active block (§18, "Lifting a block"): a SIM-change block before
- *   its 72 hours, and any freeze. A fraud freeze set by staff needs a second staff member only with
- *   open fraud or chargeback flags, and the owner's own "That wasn't me" freeze has its own rule;
- *   telling them apart needs the freeze's cause, which a later migration adds with `freeze` and
- *   `liftBlock`. Until then every active freeze answers true: the safe reading.
+ * - `liftable` and `needsSecondApproval` follow src/lift-rules.ts, the rule `liftBlock` enforces:
+ *   never for the PIN-reset cooldown, LOCKED and RESET_REQUIRED; two staff members for every freeze
+ *   and for the SIM-change block (D-087 item 3); both false for a block that is no longer active
+ *   (already lifted, or past its `until`).
  */
 
 const listBlocksDef = authSecurityMethods.listBlocks;
 const MAX_BLOCKS = 50;
-
-const SECOND_APPROVAL: ReadonlySet<BlockKind> = new Set<BlockKind>(["sim_change", "frozen"]);
-const NEVER_LIFTABLE: ReadonlySet<BlockKind> = new Set<BlockKind>([
-  "post_reset_cap",
-  "locked",
-  "reset_required",
-]);
 
 function isActive(block: BlockRow, now: number): boolean {
   if (block.liftedAt !== undefined) return false;
@@ -63,8 +52,8 @@ export async function listBlocks(
         setAt: block.setAt.toISOString(),
         ...(block.until === undefined ? {} : { until: block.until.toISOString() }),
         ...(block.liftedAt === undefined ? {} : { liftedAt: block.liftedAt.toISOString() }),
-        liftable: active && !NEVER_LIFTABLE.has(block.kind),
-        needsSecondApproval: active && SECOND_APPROVAL.has(block.kind),
+        liftable: active && liftRule(block.kind) !== "never",
+        needsSecondApproval: active && liftRule(block.kind) === "two",
       };
     }),
   });

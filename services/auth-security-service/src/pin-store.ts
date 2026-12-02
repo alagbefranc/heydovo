@@ -1,4 +1,11 @@
-import type { BlockKind, Envelope, RefType } from "@heydovo/contracts";
+import type {
+  BlockKind,
+  Envelope,
+  LinkPurpose,
+  OtpPurpose as OtpPurposeSchema,
+  RefType,
+} from "@heydovo/contracts";
+import type { z } from "zod";
 
 import type { BlockRow } from "./store";
 
@@ -54,6 +61,79 @@ export interface ApprovalBound {
   amountCents: number;
 }
 
+export type OtpPurpose = z.infer<typeof OtpPurposeSchema>;
+
+/** A link as `createSecureLink` stores it (slice 3). Only the token's SHA-256 is kept. */
+export interface NewLink {
+  id: string;
+  tokenHash: string;
+  userId: string;
+  purpose: LinkPurpose;
+  refType: RefType | undefined;
+  refId: string | undefined;
+  amountCents: number | undefined;
+  summaryHash: string | undefined;
+  validMinutes: number;
+  /** The service that asked for it (its entrypoint's caller). */
+  issuedBy: string;
+  idempotencyKey: string;
+}
+
+/** A link found by its issuer's idempotency key: what a retry must match. */
+export interface IssuedLink {
+  id: string;
+  userId: string;
+  purpose: string;
+  refType: RefType | undefined;
+  refId: string | undefined;
+  amountCents: number | undefined;
+  summaryHash: string | undefined;
+}
+
+/** Why a freeze was set (blocks.cause). Only the owner's own "That wasn't me" exists so far. */
+export type FreezeCause = "not_me";
+
+/** A block as a lift reads it, locked for the transaction. */
+export interface LockedBlock extends BlockRow {
+  liftedBy: string | undefined;
+  /** Undefined for every kind but `frozen`, and for a freeze of unknown cause. */
+  cause: string | undefined;
+  liftKey: string | undefined;
+}
+
+/** What `security_events` records (append only). `detail` never holds a code, PIN or token. */
+export interface SecurityEvent {
+  subjectType: "user" | "staff_phone";
+  subjectId: string;
+  kind: "frozen" | "unfrozen" | "block_lifted";
+  detail: Readonly<Record<string, string | number | boolean | readonly string[]>>;
+}
+
+export interface OtpRow {
+  id: string;
+  phoneE164: string;
+  userId: string | undefined;
+  linkId: string | undefined;
+  purpose: OtpPurpose;
+  /** HMAC-SHA256 (hex) of the challenge id and the code, keyed with OTP_PEPPER. Never logged. */
+  codeHash: string;
+  createdAt: Date;
+  expiresAt: Date;
+  attempts: number;
+  consumedAt: Date | undefined;
+}
+
+export interface NewOtp {
+  id: string;
+  phoneE164: string;
+  userId: string | undefined;
+  linkId: string | undefined;
+  purpose: OtpPurpose;
+  codeHash: string;
+  idempotencyKey: string;
+  validMinutes: number;
+}
+
 /** One transaction (read write, or read only), with the system context set (src/db.ts). */
 export interface PinTx {
   /** The PIN row, locked until the transaction ends (`for update`) so PIN tries take turns. */
@@ -84,6 +164,61 @@ export interface PinTx {
   liftBlocks(userId: string, kinds: readonly BlockKind[]): Promise<BlockKind[]>;
   /** Writes an event to `authsec.outbox` in this transaction (packages/sdk outbox). */
   writeEvent(envelope: Envelope): Promise<void>;
+
+  // Slice 3 (infra/db/migrations/0009).
+  /** A transaction-level advisory lock on `key`, so one subject's counted requests take turns. */
+  lockSubject(key: string): Promise<void>;
+  findIssuedLink(issuedBy: string, idempotencyKey: string): Promise<IssuedLink | undefined>;
+  /** A retry of a create: a new token for the same link, only while it is unused, unexpired and unconfirmed. */
+  rekeyLink(linkId: string, tokenHash: string): Promise<{ expiresAt: Date } | undefined>;
+  /** Links of these purposes `issuedBy` created for the user in the last `sinceMinutes`. */
+  countLinks(
+    userId: string,
+    purposes: readonly LinkPurpose[],
+    issuedBy: string,
+    sinceMinutes: number,
+  ): Promise<number>;
+  /** A live (unused, unexpired) link of this purpose exists for the user. */
+  liveLinkExists(userId: string, purpose: LinkPurpose): Promise<boolean>;
+  /** Undefined when the issuer's key was taken meanwhile (nothing written). */
+  insertLink(link: NewLink): Promise<{ expiresAt: Date } | undefined>;
+  /** Voids the user's live links of these purposes (from `issuedBy` only, when given); returns how many. */
+  voidLinks(
+    userId: string,
+    purposes: readonly LinkPurpose[],
+    issuedBy: string | undefined,
+  ): Promise<number>;
+  insertFreeze(userId: string, cause: FreezeCause): Promise<string>;
+  /** The user's active freezes, locked, oldest first. */
+  activeFreezes(userId: string): Promise<{ id: string; cause: string | undefined; setAt: Date }[]>;
+  /**
+   * SIM-change blocks staff have not lifted, set at or after `since` (all when undefined), and
+   * still running at `runningAt` (no `until`, or `until` after it).
+   */
+  unliftedSimChanges(userId: string, since: Date | undefined, runningAt: Date): Promise<number>;
+  /** Lifts the user's active "That wasn't me" freezes; returns their ids. */
+  liftOwnFreezes(userId: string): Promise<string[]>;
+  blockForUpdate(blockId: string): Promise<LockedBlock | undefined>;
+  /** A staff lift: false when the block was no longer active. */
+  liftBlock(blockId: string, staffId: string, reason: string, liftKey: string): Promise<boolean>;
+  insertSecurityEvent(event: SecurityEvent): Promise<void>;
+  /** One-time codes started for this number in the last `sinceMinutes`. */
+  otpCountSince(phoneE164: string, sinceMinutes: number): Promise<number>;
+  otpByKey(phoneE164: string, idempotencyKey: string): Promise<OtpRow | undefined>;
+  /** Ends this number's open codes for the purpose and link (a new one replaces them). */
+  otpCancelOpen(
+    phoneE164: string,
+    purpose: OtpPurpose,
+    linkId: string | undefined,
+  ): Promise<number>;
+  otpInsert(otp: NewOtp): Promise<{ expiresAt: Date }>;
+  otpForUpdate(challengeId: string): Promise<OtpRow | undefined>;
+  /** One more wrong try; at `maxAttempts` the challenge is spent. */
+  otpFail(challengeId: string, maxAttempts: number): Promise<{ attempts: number; spent: boolean }>;
+  /** Spends a live challenge once (a right code, or a cancel); false when already spent or expired. */
+  otpConsume(challengeId: string): Promise<boolean>;
+  /** Marks a live, unused link as confirmed by a one-time code. */
+  linkOtpVerified(linkId: string): Promise<boolean>;
 }
 
 export interface PinStore {

@@ -102,4 +102,31 @@ describe("Config", () => {
     // The problem names the variable, never the value.
     expect(problemsOf({ ...staging, PIN_PEPPER_V3: "short" }).join()).not.toContain("short");
   });
+
+  it("takes OTP_PEPPER as optional, with a pepper's shape", () => {
+    const pepper = "a-made-up-otp-pepper-for-the-config-test-012345";
+    expect(problemsOf({ ...staging, OTP_PEPPER: pepper })).toEqual([]);
+    for (const bad of ["", "x".repeat(31), `${pepper} with space`]) {
+      expect(problemsOf({ ...staging, OTP_PEPPER: bad })).toEqual(["OTP_PEPPER: invalid"]);
+    }
+  });
+
+  it("takes SECURE_LINK_BASE_URL as an https URL ending in /l/, in every environment", () => {
+    expect(problemsOf({ ...staging, SECURE_LINK_BASE_URL: "https://heydovo.com/l/" })).toEqual([]);
+    expect(problemsOf({ ...local, SECURE_LINK_BASE_URL: "https://localhost:3000/l/" })).toEqual([]);
+    for (const bad of [
+      "http://heydovo.com/l/",
+      "http://localhost:3000/l/",
+      "https://heydovo.com/",
+      "https://heydovo.com/l",
+      "https://heydovo.com/l/?x=1",
+      "https://heydovo.com/l/#x",
+      "https://user:pass@heydovo.com/l/",
+      "not a url",
+    ]) {
+      expect(problemsOf({ ...staging, SECURE_LINK_BASE_URL: bad })).toEqual([
+        "SECURE_LINK_BASE_URL: invalid",
+      ]);
+    }
+  });
 });

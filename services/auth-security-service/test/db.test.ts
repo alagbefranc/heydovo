@@ -35,7 +35,39 @@ import pgtap from "../../../infra/db/tests/06_authsec_queries.sql?raw";
 import pgtap1b from "../../../infra/db/tests/07_authsec_slice1b.sql?raw";
 import pgtap2 from "../../../infra/db/tests/08_authsec_pins.sql?raw";
 import migration2 from "../../../infra/db/migrations/0008_authsec_pins.sql?raw";
+import pgtap3 from "../../../infra/db/tests/09_authsec_slice3.sql?raw";
+import migration3 from "../../../infra/db/migrations/0009_authsec_slice3.sql?raw";
 import { APPROVAL_MINUTES, MAX_PIN_TRIES } from "../src/pins";
+import {
+  BLOCK_FOR_UPDATE_SQL,
+  BLOCK_LIFT_SQL,
+  FREEZE_INSERT_SQL,
+  FREEZES_ACTIVE_SQL,
+  FREEZES_LIFT_OWN_SQL,
+  LINK_COUNT_SQL,
+  LINK_INSERT_SQL,
+  LINK_ISSUED_SQL,
+  LINK_LIVE_SQL,
+  LINK_OTP_VERIFIED_SQL,
+  LINK_REKEY_SQL,
+  LINKS_VOID_SQL,
+  OTP_BY_KEY_SQL,
+  OTP_CANCEL_OPEN_SQL,
+  OTP_CONSUME_SQL,
+  OTP_COUNT_SQL,
+  OTP_FAIL_SQL,
+  OTP_FOR_UPDATE_SQL,
+  OTP_INSERT_SQL,
+  SECURITY_EVENT_SQL,
+  SIM_UNLIFTED_SQL,
+  SUBJECT_LOCK_SQL,
+} from "../src/db";
+import {
+  OtpPurpose,
+  SECURE_LINK_PURPOSES_BY_CALLER,
+  Settings,
+  SETTINGS_DEFAULTS,
+} from "@heydovo/contracts";
 import { NOW } from "./helpers";
 
 /**
@@ -515,5 +547,260 @@ describe("postgresPinStore (slice 2)", () => {
     ).toBe(true);
     const none = postgresPinStore(recorder().connect);
     expect(await none.redeemApproval(approvalHash, bound, "hold:k-1")).toBe(false);
+  });
+});
+
+const SLICE3_SQL = [
+  SUBJECT_LOCK_SQL,
+  LINK_ISSUED_SQL,
+  LINK_REKEY_SQL,
+  LINK_COUNT_SQL,
+  LINK_LIVE_SQL,
+  LINK_INSERT_SQL,
+  LINKS_VOID_SQL,
+  FREEZE_INSERT_SQL,
+  FREEZES_ACTIVE_SQL,
+  FREEZES_LIFT_OWN_SQL,
+  BLOCK_FOR_UPDATE_SQL,
+  BLOCK_LIFT_SQL,
+  SECURITY_EVENT_SQL,
+  OTP_COUNT_SQL,
+  OTP_BY_KEY_SQL,
+  OTP_CANCEL_OPEN_SQL,
+  OTP_INSERT_SQL,
+  OTP_FOR_UPDATE_SQL,
+  OTP_FAIL_SQL,
+  OTP_CONSUME_SQL,
+  LINK_OTP_VERIFIED_SQL,
+  SIM_UNLIFTED_SQL,
+];
+
+describe("slice 3's statements (link creation, codes, freezes)", () => {
+  it("are exactly what infra/db/tests/09_authsec_slice3.sql runs as svc_auth_app", () => {
+    for (const sql of SLICE3_SQL) expect(pgtap3).toContain(`$sql$${sql}$sql$`);
+  });
+
+  it("0009 holds the contract's issuers and purposes, and the settings' ceilings", () => {
+    for (const issuer of [...Object.keys(SECURE_LINK_PURPOSES_BY_CALLER), "vendor-service"]) {
+      expect(migration3).toContain(`'${issuer}'`);
+    }
+    for (const purpose of OtpPurpose.options) expect(migration3).toContain(`'${purpose}'`);
+    // A code's life and tries can never be set past what the database allows.
+    const withOtp = (otp: Record<string, number>) =>
+      Settings.safeParse({ ...SETTINGS_DEFAULTS, otp: { ...SETTINGS_DEFAULTS.otp, ...otp } });
+    expect(withOtp({ ttlMin: 15, maxAttempts: 10 }).success).toBe(true);
+    expect(withOtp({ ttlMin: 16 }).success).toBe(false);
+    expect(withOtp({ maxAttempts: 11 }).success).toBe(false);
+    expect(migration3).toContain("expires_at <= created_at + interval '15 minutes'");
+    expect(migration3).toContain("attempts between 0 and 10");
+    expect(migration3).toContain("revoke delete on authsec.otp_challenges from svc_auth_app");
+    expect(migration3).toContain(
+      "for each row execute function authsec.otp_challenges_consumed_final()",
+    );
+    expect(migration3).toContain(
+      "for each statement execute function authsec.security_events_append_only()",
+    );
+    expect(migration3).toContain(
+      "revoke update, delete on authsec.security_events from svc_auth_app",
+    );
+  });
+
+  it("runs each with its parameters in the transaction, and maps the rows", async () => {
+    const userId = uuidv7();
+    const linkId = uuidv7();
+    const blockId = uuidv7();
+    const staffId = uuidv7();
+    const challengeId = uuidv7();
+    const phone = "+14165550173";
+    const at = new Date(NOW);
+    const otpRow = {
+      id: challengeId,
+      phone_e164: phone,
+      user_id: userId,
+      link_id: linkId,
+      purpose: "setup",
+      code_hash: "e".repeat(64),
+      created_at: at,
+      expires_at: new Date(NOW + 300_000),
+      attempts: 1,
+      consumed_at: null,
+    };
+    const issued = {
+      id: linkId,
+      user_id: userId,
+      purpose: "setup",
+      ref_type: null,
+      ref_id: null,
+      amount_cents: null,
+      summary_hash: null,
+    };
+    const lockedBlock = {
+      id: blockId,
+      subject_type: "user",
+      subject_id: userId,
+      kind: "frozen",
+      set_at: at,
+      until: null,
+      lifted_at: null,
+      lifted_by: null,
+      cause: "not_me",
+      lift_key: null,
+    };
+    const db = recorder({
+      [SUBJECT_LOCK_SQL]: [{ locked: true }],
+      [LINK_ISSUED_SQL]: [issued],
+      [LINK_REKEY_SQL]: [{ expires_at: at }],
+      [LINK_COUNT_SQL]: [{ n: 3 }],
+      [LINK_LIVE_SQL]: [{ live: true }],
+      [LINK_INSERT_SQL]: [{ expires_at: at }],
+      [LINKS_VOID_SQL]: [{ id: linkId }],
+      [FREEZE_INSERT_SQL]: [{ id: blockId }],
+      [FREEZES_ACTIVE_SQL]: [{ id: blockId, cause: "not_me", set_at: at }],
+      [SIM_UNLIFTED_SQL]: [{ n: 1 }],
+      [FREEZES_LIFT_OWN_SQL]: [{ id: blockId }],
+      [BLOCK_FOR_UPDATE_SQL]: [lockedBlock],
+      [BLOCK_LIFT_SQL]: [{ id: blockId }],
+      [OTP_COUNT_SQL]: [{ n: 2 }],
+      [OTP_BY_KEY_SQL]: [otpRow],
+      [OTP_CANCEL_OPEN_SQL]: [{ id: challengeId }],
+      [OTP_INSERT_SQL]: [{ expires_at: at }],
+      [OTP_FOR_UPDATE_SQL]: [otpRow],
+      [OTP_FAIL_SQL]: [{ attempts: 2, spent: false }],
+      [OTP_CONSUME_SQL]: [{ id: challengeId }],
+      [LINK_OTP_VERIFIED_SQL]: [{ id: linkId }],
+    });
+    await postgresPinStore(db.connect).transaction(async (tx) => {
+      await tx.lockSubject("authsec.links:x");
+      expect(await tx.findIssuedLink("agent-orchestrator", "link:k-0001")).toMatchObject({
+        id: linkId,
+        refType: undefined,
+        summaryHash: undefined,
+      });
+      expect(await tx.rekeyLink(linkId, "f".repeat(64))).toEqual({ expiresAt: at });
+      expect(await tx.countLinks(userId, ["setup"], "agent-orchestrator", 60)).toBe(3);
+      expect(await tx.liveLinkExists(userId, "unfreeze")).toBe(true);
+      expect(
+        await tx.insertLink({
+          id: linkId,
+          tokenHash: "f".repeat(64),
+          userId,
+          purpose: "setup",
+          refType: undefined,
+          refId: undefined,
+          amountCents: undefined,
+          summaryHash: undefined,
+          validMinutes: 30,
+          issuedBy: "agent-orchestrator",
+          idempotencyKey: "link:k-0001",
+        }),
+      ).toEqual({ expiresAt: at });
+      expect(await tx.voidLinks(userId, ["pin_approve"], undefined)).toBe(1);
+      expect(await tx.insertFreeze(userId, "not_me")).toBe(blockId);
+      expect(await tx.activeFreezes(userId)).toEqual([{ id: blockId, cause: "not_me", setAt: at }]);
+      expect(await tx.unliftedSimChanges(userId, at, at)).toBe(1);
+      expect(await tx.unliftedSimChanges(userId, undefined, at)).toBe(1);
+      expect(await tx.liftOwnFreezes(userId)).toEqual([blockId]);
+      expect(await tx.blockForUpdate(blockId)).toMatchObject({ kind: "frozen", cause: "not_me" });
+      expect(await tx.liftBlock(blockId, staffId, "why", "lift:k-0001")).toBe(true);
+      await tx.insertSecurityEvent({
+        subjectType: "user",
+        subjectId: userId,
+        kind: "frozen",
+        detail: { blockId },
+      });
+      expect(await tx.otpCountSince(phone, 15)).toBe(2);
+      expect(await tx.otpByKey(phone, "otp:k-0001")).toMatchObject({ id: challengeId });
+      expect(await tx.otpCancelOpen(phone, "vendor_staff_phone", undefined)).toBe(1);
+      expect(
+        await tx.otpInsert({
+          id: challengeId,
+          phoneE164: phone,
+          userId: undefined,
+          linkId: undefined,
+          purpose: "vendor_staff_phone",
+          codeHash: "e".repeat(64),
+          idempotencyKey: "otp:k-0001",
+          validMinutes: 5,
+        }),
+      ).toEqual({ expiresAt: at });
+      expect(await tx.otpForUpdate(challengeId)).toMatchObject({ attempts: 1, linkId });
+      expect(await tx.otpFail(challengeId, 5)).toEqual({ attempts: 2, spent: false });
+      expect(await tx.otpConsume(challengeId)).toBe(true);
+      expect(await tx.linkOtpVerified(linkId)).toBe(true);
+    });
+    expect(db.queries[0]?.text).toBe("begin transaction read write");
+    expect(db.queries.at(-1)?.text).toBe("commit");
+    const values = (sql: string) => db.queries.find((q) => q.text === sql)?.values;
+    expect(values(SUBJECT_LOCK_SQL)).toEqual(["authsec.links:x"]);
+    expect(values(LINK_COUNT_SQL)).toEqual([userId, ["setup"], "agent-orchestrator", 60]);
+    expect(values(LINK_INSERT_SQL)).toEqual([
+      linkId,
+      "f".repeat(64),
+      userId,
+      "setup",
+      null,
+      null,
+      null,
+      null,
+      30,
+      "agent-orchestrator",
+      "link:k-0001",
+    ]);
+    expect(values(LINKS_VOID_SQL)).toEqual([userId, ["pin_approve"], null]);
+    expect(values(SIM_UNLIFTED_SQL)).toEqual([userId, at.toISOString(), at.toISOString()]);
+    expect(db.queries.filter((q) => q.text === SIM_UNLIFTED_SQL)[1]?.values).toEqual([
+      userId,
+      null,
+      at.toISOString(),
+    ]);
+    expect(values(FREEZE_INSERT_SQL)?.slice(1)).toEqual([userId, "not_me"]);
+    expect(values(BLOCK_LIFT_SQL)).toEqual([blockId, staffId, "why", "lift:k-0001"]);
+    expect(values(SECURITY_EVENT_SQL)?.slice(1)).toEqual([
+      "user",
+      userId,
+      "frozen",
+      JSON.stringify({ blockId }),
+    ]);
+    expect(values(OTP_CANCEL_OPEN_SQL)).toEqual([phone, "vendor_staff_phone", null]);
+    expect(values(OTP_INSERT_SQL)).toEqual([
+      challengeId,
+      phone,
+      null,
+      null,
+      "vendor_staff_phone",
+      "e".repeat(64),
+      "otp:k-0001",
+      5,
+    ]);
+    expect(values(OTP_FAIL_SQL)).toEqual([challengeId, 5]);
+  });
+
+  it("answers no row as undefined or false", async () => {
+    const db = recorder();
+    await postgresPinStore(db.connect).transaction(async (tx) => {
+      expect(await tx.findIssuedLink("agent-orchestrator", "link:k-0001")).toBeUndefined();
+      const link = {
+        id: uuidv7(),
+        tokenHash: "f".repeat(64),
+        userId: uuidv7(),
+        purpose: "setup" as const,
+        refType: undefined,
+        refId: undefined,
+        amountCents: undefined,
+        summaryHash: undefined,
+        validMinutes: 30,
+        issuedBy: "agent-orchestrator",
+        idempotencyKey: "link:k-0001",
+      };
+      // The key taken meanwhile: `on conflict do nothing` returns no row.
+      expect(await tx.insertLink(link)).toBeUndefined();
+      expect(await tx.rekeyLink(uuidv7(), "f".repeat(64))).toBeUndefined();
+      expect(await tx.blockForUpdate(uuidv7())).toBeUndefined();
+      expect(await tx.otpByKey("+14165550173", "otp:k-0001")).toBeUndefined();
+      expect(await tx.otpForUpdate(uuidv7())).toBeUndefined();
+      expect(await tx.otpConsume(uuidv7())).toBe(false);
+      expect(await tx.liftBlock(uuidv7(), uuidv7(), "why", "lift:k-0001")).toBe(false);
+      expect(await tx.linkOtpVerified(uuidv7())).toBe(false);
+    });
   });
 });

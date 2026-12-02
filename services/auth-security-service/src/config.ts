@@ -19,8 +19,15 @@ import { BaseEnv } from "./lib/env";
  *   characters with no space (for example 32 random bytes in base64), so an empty or truncated value
  *   refuses to serve. With none set the Worker still serves everything else; only the PIN methods
  *   answer UNAVAILABLE (logged at error), as slice 1b did for the publishable key (src/index.ts).
- * Plain http is allowed only for a local Supabase in local development. OTP_PEPPER and
- * TURNSTILE_SECRET_KEY join this schema with the code that uses them.
+ * - OTP_PEPPER (slice 3): the key one-time codes are hashed with (HMAC-SHA256 over the challenge id
+ *   and the code, src/otp.ts), a Worker secret, the same shape as a PIN pepper. Without it the
+ *   Worker serves everything else and only `startOtp` / `verifyOtp` answer UNAVAILABLE. Not
+ *   versioned: a code lives 5 minutes, so a rotation only ends the codes in flight.
+ * - SECURE_LINK_BASE_URL (slice 3): where a link's token is appended (`https://heydovo.com/l/` in
+ *   production, docs/ENV.md); https in every environment (the contract's `url` is an HttpsUrl),
+ *   ending in `/l/`, no query or fragment. Without it only `createSecureLink` answers UNAVAILABLE.
+ * Plain http is allowed only for a local Supabase in local development. TURNSTILE_SECRET_KEY is
+ * not read here: api-gateway checks Turnstile on every secure-page POST (D-080).
  */
 const SupabaseOrigin = z.url({ protocol: /^https?$/ }).refine((value) => {
   const url = new URL(value);
@@ -44,8 +51,31 @@ const PEPPERS = {
   PIN_PEPPER_V9: Pepper,
 };
 
+const LinkBase = z
+  .url({ protocol: /^https$/ })
+  .refine((value) => {
+    // zod runs this even when the URL check failed, so an unparseable value must answer false.
+    let url: URL;
+    try {
+      url = new URL(value);
+    } catch {
+      return false;
+    }
+    return (
+      url.href === value &&
+      url.pathname.endsWith("/l/") &&
+      url.search === "" &&
+      url.hash === "" &&
+      url.username === "" &&
+      url.password === ""
+    );
+  }, "must end in /l/ with no query or fragment")
+  .optional();
+
 export const Config = BaseEnv.extend({
   ...PEPPERS,
+  OTP_PEPPER: Pepper,
+  SECURE_LINK_BASE_URL: LinkBase,
   SUPABASE_URL: SupabaseOrigin,
   SUPABASE_JWKS_URL: z.url({ protocol: /^https?$/ }),
   SUPABASE_PUBLISHABLE_KEY: z

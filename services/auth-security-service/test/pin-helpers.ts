@@ -2,7 +2,7 @@ import type { BlockKind, Envelope } from "@heydovo/contracts";
 
 import { uuidv7 } from "../src/lib/ids";
 import type { PinHasher } from "../src/pin-hash";
-import type { NewApproval, PinRow, PinStore, PinTx } from "../src/pin-store";
+import type { NewApproval, OtpRow, PinRow, PinStore, PinTx, SecurityEvent } from "../src/pin-store";
 import type { BlockRow } from "../src/store";
 import type { MemoryStore } from "./helpers";
 import { NOW } from "./helpers";
@@ -21,8 +21,27 @@ export interface StoredApproval extends Omit<NewApproval, "validMinutes"> {
   voidedAt: Date | undefined;
 }
 
+/** What `secure_links` holds beyond `LinkRow` (slice 3). */
+export interface LinkMeta {
+  issuedBy: string | undefined;
+  idempotencyKey: string | undefined;
+  createdAt: Date;
+  voidedAt: Date | undefined;
+}
+
+export interface StoredOtp extends OtpRow {
+  idempotencyKey: string;
+}
+
 export interface MemoryPinStore extends PinStore {
   pins: Map<string, PinRow>;
+  linkMeta: Map<string, LinkMeta>;
+  /** blocks.cause, lifted_by, lift_key and reason, by block id. */
+  blockMeta: Map<string, { cause?: string; liftedBy?: string; liftKey?: string; reason?: string }>;
+  securityEvents: SecurityEvent[];
+  otps: StoredOtp[];
+  /** Every advisory lock key taken. */
+  locks: string[];
   approvals: StoredApproval[];
   outbox: Envelope[];
   /** The summary hash each pin_approve link is bound to (LinkRow does not carry it). */
@@ -195,10 +214,291 @@ export function memoryPinStore(store: MemoryStore, now: () => number = () => NOW
       pins.outbox.push(envelope);
       return Promise.resolve();
     },
+    lockSubject(key) {
+      pins.locks.push(key);
+      return Promise.resolve();
+    },
+    findIssuedLink(issuedBy, idempotencyKey) {
+      const link = store.links.find((row) => {
+        const meta = pins.linkMeta.get(row.id);
+        return meta?.issuedBy === issuedBy && meta.idempotencyKey === idempotencyKey;
+      });
+      if (link === undefined) return Promise.resolve(undefined);
+      return Promise.resolve({
+        id: link.id,
+        userId: link.userId,
+        purpose: link.purpose,
+        refType: link.refType,
+        refId: link.refId,
+        amountCents: link.amountCents,
+        summaryHash: pins.summaryHashes.get(link.id),
+      });
+    },
+    rekeyLink(linkId, tokenHash) {
+      const link = store.links.find((row) => row.id === linkId);
+      if (
+        link === undefined ||
+        link.usedAt !== undefined ||
+        link.otpVerifiedAt !== undefined ||
+        link.expiresAt.getTime() <= now()
+      ) {
+        return Promise.resolve(undefined);
+      }
+      store.linkHashes.set(linkId, tokenHash);
+      return Promise.resolve({ expiresAt: link.expiresAt });
+    },
+    countLinks(userId, purposes, issuedBy, sinceMinutes) {
+      const since = now() - sinceMinutes * 60_000;
+      return Promise.resolve(
+        store.links.filter((row) => {
+          const meta = pins.linkMeta.get(row.id);
+          return (
+            row.userId === userId &&
+            purposes.includes(row.purpose as never) &&
+            meta?.issuedBy === issuedBy &&
+            meta.createdAt.getTime() > since
+          );
+        }).length,
+      );
+    },
+    liveLinkExists(userId, purpose) {
+      return Promise.resolve(
+        store.links.some(
+          (row) =>
+            row.userId === userId &&
+            row.purpose === purpose &&
+            row.usedAt === undefined &&
+            row.expiresAt.getTime() > now(),
+        ),
+      );
+    },
+    insertLink(link) {
+      // As 0009's unique index on (issued_by, idempotency_key): a second row is refused.
+      const taken = [...pins.linkMeta.values()].some(
+        (meta) => meta.issuedBy === link.issuedBy && meta.idempotencyKey === link.idempotencyKey,
+      );
+      // LINK_INSERT_SQL's `on conflict ... do nothing`: no row, nothing written.
+      if (taken) return Promise.resolve(undefined);
+      const expiresAt = new Date(now() + link.validMinutes * 60_000);
+      store.links.push({
+        id: link.id,
+        userId: link.userId,
+        purpose: link.purpose,
+        refType: link.refType,
+        refId: link.refId,
+        amountCents: link.amountCents,
+        expiresAt,
+        usedAt: undefined,
+        otpRequired: false,
+        otpVerifiedAt: undefined,
+      });
+      store.linkHashes.set(link.id, link.tokenHash);
+      if (link.summaryHash !== undefined) pins.summaryHashes.set(link.id, link.summaryHash);
+      pins.linkMeta.set(link.id, {
+        issuedBy: link.issuedBy,
+        idempotencyKey: link.idempotencyKey,
+        createdAt: new Date(now()),
+        voidedAt: undefined,
+      });
+      return Promise.resolve({ expiresAt });
+    },
+    voidLinks(userId, purposes, issuedBy) {
+      let count = 0;
+      for (const row of store.links) {
+        const meta = pins.linkMeta.get(row.id);
+        if (
+          row.userId === userId &&
+          purposes.includes(row.purpose as never) &&
+          row.usedAt === undefined &&
+          row.expiresAt.getTime() > now() &&
+          (issuedBy === undefined || meta?.issuedBy === issuedBy)
+        ) {
+          row.usedAt = new Date(now());
+          pins.linkMeta.set(row.id, {
+            issuedBy: meta?.issuedBy,
+            idempotencyKey: meta?.idempotencyKey,
+            createdAt: meta?.createdAt ?? new Date(now()),
+            voidedAt: new Date(now()),
+          });
+          count += 1;
+        }
+      }
+      return Promise.resolve(count);
+    },
+    insertFreeze(userId, cause) {
+      const id = uuidv7(now());
+      store.blocks.push({
+        id,
+        subjectType: "user",
+        subjectId: userId,
+        kind: "frozen",
+        setAt: new Date(now()),
+        until: undefined,
+        liftedAt: undefined,
+      });
+      pins.blockMeta.set(id, { cause });
+      return Promise.resolve(id);
+    },
+    activeFreezes(userId) {
+      return Promise.resolve(
+        store.blocks
+          .filter(
+            (b) =>
+              b.subjectType === "user" &&
+              b.subjectId === userId &&
+              b.kind === "frozen" &&
+              isLive(b),
+          )
+          .sort((a, b) => a.setAt.getTime() - b.setAt.getTime())
+          .map((b) => ({ id: b.id, cause: pins.blockMeta.get(b.id)?.cause, setAt: b.setAt })),
+      );
+    },
+    unliftedSimChanges(userId, since, runningAt) {
+      return Promise.resolve(
+        store.blocks.filter(
+          (b) =>
+            b.subjectType === "user" &&
+            b.subjectId === userId &&
+            b.kind === "sim_change" &&
+            pins.blockMeta.get(b.id)?.liftedBy === undefined &&
+            (since === undefined || b.setAt.getTime() >= since.getTime()) &&
+            (b.until === undefined || b.until.getTime() > runningAt.getTime()),
+        ).length,
+      );
+    },
+    liftOwnFreezes(userId) {
+      const ids: string[] = [];
+      for (const b of store.blocks) {
+        if (
+          b.subjectType === "user" &&
+          b.subjectId === userId &&
+          b.kind === "frozen" &&
+          pins.blockMeta.get(b.id)?.cause === "not_me" &&
+          isLive(b)
+        ) {
+          b.liftedAt = new Date(now());
+          ids.push(b.id);
+        }
+      }
+      return Promise.resolve(ids);
+    },
+    blockForUpdate(blockId) {
+      const b = store.blocks.find((row) => row.id === blockId);
+      if (b === undefined) return Promise.resolve(undefined);
+      const meta = pins.blockMeta.get(blockId);
+      return Promise.resolve({
+        ...clone(b),
+        liftedBy: meta?.liftedBy,
+        cause: meta?.cause,
+        liftKey: meta?.liftKey,
+      });
+    },
+    liftBlock(blockId, staffId, reason, liftKey) {
+      const b = store.blocks.find((row) => row.id === blockId);
+      if (b === undefined || !isLive(b)) return Promise.resolve(false);
+      b.liftedAt = new Date(now());
+      pins.blockMeta.set(blockId, {
+        ...pins.blockMeta.get(blockId),
+        liftedBy: staffId,
+        liftKey,
+        reason,
+      });
+      return Promise.resolve(true);
+    },
+    insertSecurityEvent(event) {
+      pins.securityEvents.push(clone(event));
+      return Promise.resolve();
+    },
+    otpCountSince(phoneE164, sinceMinutes) {
+      const since = now() - sinceMinutes * 60_000;
+      return Promise.resolve(
+        pins.otps.filter((o) => o.phoneE164 === phoneE164 && o.createdAt.getTime() > since).length,
+      );
+    },
+    otpByKey(phoneE164, idempotencyKey) {
+      const row = pins.otps.find(
+        (o) => o.phoneE164 === phoneE164 && o.idempotencyKey === idempotencyKey,
+      );
+      return Promise.resolve(row === undefined ? undefined : clone(row));
+    },
+    otpCancelOpen(phoneE164, purpose, linkId) {
+      let count = 0;
+      for (const o of pins.otps) {
+        if (
+          o.phoneE164 === phoneE164 &&
+          o.purpose === purpose &&
+          o.linkId === linkId &&
+          o.consumedAt === undefined &&
+          o.expiresAt.getTime() > now()
+        ) {
+          o.consumedAt = new Date(now());
+          count += 1;
+        }
+      }
+      return Promise.resolve(count);
+    },
+    otpInsert(otp) {
+      if (
+        pins.otps.some(
+          (o) => o.phoneE164 === otp.phoneE164 && o.idempotencyKey === otp.idempotencyKey,
+        )
+      ) {
+        return Promise.reject(new Error("duplicate key"));
+      }
+      const expiresAt = new Date(now() + otp.validMinutes * 60_000);
+      pins.otps.push({
+        id: otp.id,
+        phoneE164: otp.phoneE164,
+        userId: otp.userId,
+        linkId: otp.linkId,
+        purpose: otp.purpose,
+        codeHash: otp.codeHash,
+        idempotencyKey: otp.idempotencyKey,
+        createdAt: new Date(now()),
+        expiresAt,
+        attempts: 0,
+        consumedAt: undefined,
+      });
+      return Promise.resolve({ expiresAt });
+    },
+    otpForUpdate(challengeId) {
+      const row = pins.otps.find((o) => o.id === challengeId);
+      return Promise.resolve(row === undefined ? undefined : clone(row));
+    },
+    otpFail(challengeId, maxAttempts) {
+      const row = pins.otps.find((o) => o.id === challengeId);
+      if (row === undefined || row.consumedAt !== undefined) {
+        return Promise.reject(new Error("no challenge to count"));
+      }
+      row.attempts += 1;
+      if (row.attempts >= maxAttempts) row.consumedAt = new Date(now());
+      return Promise.resolve({ attempts: row.attempts, spent: row.consumedAt !== undefined });
+    },
+    otpConsume(challengeId) {
+      const row = pins.otps.find((o) => o.id === challengeId);
+      if (row === undefined || row.consumedAt !== undefined || row.expiresAt.getTime() <= now()) {
+        return Promise.resolve(false);
+      }
+      row.consumedAt = new Date(now());
+      return Promise.resolve(true);
+    },
+    linkOtpVerified(linkId) {
+      const link = store.links.find((row) => row.id === linkId);
+      if (link === undefined || link.usedAt !== undefined || link.expiresAt.getTime() <= now()) {
+        return Promise.resolve(false);
+      }
+      link.otpVerifiedAt = new Date(now());
+      return Promise.resolve(true);
+    },
   };
 
   const pins: MemoryPinStore = {
     pins: new Map(),
+    linkMeta: new Map(),
+    blockMeta: new Map(),
+    securityEvents: [],
+    otps: [],
+    locks: [],
     approvals: [],
     outbox: [],
     summaryHashes: new Map(),
@@ -212,6 +512,11 @@ export function memoryPinStore(store: MemoryStore, now: () => number = () => NOW
         throw new Error("connection refused");
       }
       const saved = {
+        linkMeta: clone(pins.linkMeta),
+        blockMeta: clone(pins.blockMeta),
+        securityEvents: clone(pins.securityEvents),
+        otps: clone(pins.otps),
+        linkHashes: clone(store.linkHashes),
         pins: clone(pins.pins),
         approvals: clone(pins.approvals),
         outbox: clone(pins.outbox),
@@ -221,6 +526,12 @@ export function memoryPinStore(store: MemoryStore, now: () => number = () => NOW
       try {
         return await work(tx);
       } catch (error) {
+        pins.linkMeta = saved.linkMeta;
+        pins.blockMeta = saved.blockMeta;
+        pins.securityEvents = saved.securityEvents;
+        pins.otps = saved.otps;
+        store.linkHashes.clear();
+        for (const [k, v] of saved.linkHashes) store.linkHashes.set(k, v);
         pins.pins = saved.pins;
         pins.approvals = saved.approvals;
         pins.outbox = saved.outbox;
