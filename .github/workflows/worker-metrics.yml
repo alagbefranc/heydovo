@@ -1,0 +1,91 @@
+# Reads one Hey Dovo Worker's request and CPU-time numbers from Cloudflare's analytics, and writes them to
+# the run's summary and log. Manual only. It uses the `dev` GitHub environment's CLOUDFLARE_API_TOKEN and
+# CLOUDFLARE_ACCOUNT_ID (D-055), which the owner says can read analytics (docs/PENDING.md: narrow it), and
+# never prints them; it accepts only `heydovo-*` Worker names, because the Cloudflare account is shared
+# with other projects. First used for the argon2id benchmark Worker of step 6.
+name: Worker metrics
+
+on:
+  workflow_dispatch:
+    inputs:
+      script:
+        description: "Worker name (heydovo-*)"
+        required: true
+        default: heydovo-argon2-bench-staging
+      hours:
+        description: "How many hours back (1 to 72)"
+        required: true
+        default: "24"
+
+permissions: {}
+
+concurrency:
+  group: worker-metrics
+  cancel-in-progress: false
+
+jobs:
+  metrics:
+    runs-on: ubuntu-24.04
+    environment: dev # the GitHub environment holding the staging Cloudflare credentials (D-055)
+    timeout-minutes: 5
+    steps:
+      - name: Query Cloudflare's Workers analytics
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          SCRIPT: ${{ inputs.script }}
+          HOURS: ${{ inputs.hours }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::The dev GitHub environment needs CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID (D-055)."
+            exit 1
+          fi
+          if ! [[ "$SCRIPT" =~ ^heydovo-[a-z0-9-]{1,60}$ ]]; then
+            echo "::error::Only heydovo-* Worker names are accepted (the account is shared with other projects)."
+            exit 1
+          fi
+          if ! [[ "$HOURS" =~ ^([1-9]|[1-6][0-9]|7[0-2])$ ]]; then
+            echo "::error::hours must be a whole number from 1 to 72."
+            exit 1
+          fi
+          until=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          since=$(date -u -d "-${HOURS} hours" +%Y-%m-%dT%H:%M:%SZ)
+          query='query($account: string!, $script: string!, $since: Time!, $until: Time!) {
+            viewer { accounts(filter: { accountTag: $account }) {
+              workersInvocationsAdaptive(limit: 50, filter: { scriptName: $script, datetime_geq: $since, datetime_leq: $until }) {
+                sum { requests errors }
+                quantiles { cpuTimeP50 cpuTimeP90 cpuTimeP99 cpuTimeP999 }
+                dimensions { status }
+              }
+            } }
+          }'
+          body=$(jq -n --arg q "$query" --arg account "$CLOUDFLARE_ACCOUNT_ID" --arg script "$SCRIPT" \
+            --arg since "$since" --arg until "$until" \
+            '{query: $q, variables: {account: $account, script: $script, since: $since, until: $until}}')
+          printf '%s' "$body" | curl -sS --max-time 30 -o response.json -w '%{http_code}' \
+            -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" -H 'Content-Type: application/json' \
+            --data-binary @- https://api.cloudflare.com/client/v4/graphql > http_code.txt
+          code=$(cat http_code.txt)
+          if [ "$code" != "200" ] || [ "$(jq '.errors | length' response.json)" != "0" ]; then
+            echo "::error::Cloudflare's analytics refused the query (HTTP $code). The token may lack Account Analytics: Read."
+            jq -r '.errors[]?.extensions.code // empty' response.json | head -5
+            exit 1
+          fi
+          if [ "$(jq '.data.viewer.accounts | length' response.json)" = "0" ]; then
+            echo "::error::No account matched CLOUDFLARE_ACCOUNT_ID for this token."
+            exit 1
+          fi
+          {
+            echo "## $SCRIPT: the last $HOURS hours (UTC $since to $until)"
+            echo
+            echo "CPU time per request, in milliseconds (Cloudflare reports microseconds). Cold starts are included."
+            echo
+            echo "| Status | Requests | Errors | CPU p50 | CPU p90 | CPU p99 | CPU p99.9 |"
+            echo "|---|---|---|---|---|---|---|"
+            jq -r '.data.viewer.accounts[0].workersInvocationsAdaptive[]
+              | "| \(.dimensions.status) | \(.sum.requests) | \(.sum.errors) | \(.quantiles.cpuTimeP50/1000) | \(.quantiles.cpuTimeP90/1000) | \(.quantiles.cpuTimeP99/1000) | \(.quantiles.cpuTimeP999/1000) |"' response.json
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          jq -r '.data.viewer.accounts[0].workersInvocationsAdaptive | length' response.json \
+            | xargs -I{} echo "groups returned: {}"

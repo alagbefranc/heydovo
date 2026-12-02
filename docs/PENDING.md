@@ -66,6 +66,9 @@ Last updated: 2026-12-02. Staging: https://www-staging.heydovo.com.
 - [ ] Claude (infra session): update the AI Gateway descriptions in infra/terraform/modules/platform/ai.tf and outputs.tf (they still name agent-orchestrator's binding; AI Gateway now serves search embeddings, D-077).
 - [ ] Owner: D-076's open points (D-079 answered adding or changing the email or passkey): what support's identity check uses; whether a passkey replaces the texted code at a reset; a voluntary PIN change with the current PIN; the unfreeze link and the first spend after a reset; the WebAuthn library.
 
+### Cloudflare credentials
+- [ ] The staging deploy key (`CLOUDFLARE_API_TOKEN` in the `dev` GitHub environment) has wide access, the owner says, while docs/ENV.md and .github/workflows/deploy-staging.yml describe it as limited to Workers deploys. On an account shared with other projects, narrow it to what the deploy and the Worker-metrics workflow need (docs/ENV.md rule 6), and restrict the `dev` environment to the default branch so an edited workflow on another branch cannot read it (D-055's open item).
+
 ### Step 5 (api-gateway, D-080)
 - [ ] Deploy the gateway to `api-staging.heydovo.com` once auth-security (step 6) exists, with a real Turnstile secret, the staging `ACCESS_*` values and `ALLOWED_ORIGINS`, and WAF rules; on that first deploy, check that a service-binding call and the admin portal's subrequest carry no `request.cf` (the gateway's edge signal) and confirm Turnstile's test hostname constant.
 - [ ] Owed to step 6 (auth-security): the session checks the gateway calls (`verifyVendorSession`, `verifyApplicantSession`, `verifyStaffSession` on the right web entrypoints), the staff email taken from the staff record the owner's invite wrote, the AUTH.md §8 matrix cells only auth-security can prove, and `startOtp`'s purpose matching the link (services/api-gateway/CLAUDE.md).
