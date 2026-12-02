@@ -1,14 +1,6 @@
 import { z } from "zod";
 
-import {
-  ActionCode,
-  Cents,
-  HttpsUrl,
-  OrderRef,
-  PickupCode,
-  PositiveCents,
-  text,
-} from "../common/primitives";
+import { Cents, HttpsUrl, OrderRef, PickupCode, PositiveCents, text } from "../common/primitives";
 import { defineTemplates, money, template } from "./define";
 
 /**
@@ -19,9 +11,9 @@ import { defineTemplates, money, template } from "./define";
  * No command words (docs/CONVERSATION.md §1.1): a template never says "Reply YES", CHANGE, CANCEL,
  * AGENT and the like. It asks naturally ("Want me to place the order?") and the consent check reads
  * whatever the person replies; typed YES / NO still work without being advertised. The only keyword
- * shown is STOP / ARRÊT, in `marketing.footer_stop`, where law and carriers require it. The one
- * typed reply a template prompts is the coded "not me 4F9" on a "Was this you?" alert (§6): the code
- * names the alert, so a spoofed text without it cannot freeze somebody else's account.
+ * shown is STOP / ARRÊT, in `marketing.footer_stop`, where law and carriers require it. No template
+ * asks for a typed code (D-074, D-081 A2): "That wasn't me" is the alert's one-use `not_me` link
+ * (or a button whose tap reaches our code), and a paid cancellation is confirmed on our page.
  */
 
 // --- Shared variable shapes ----------------------------------------------------------------------
@@ -146,26 +138,15 @@ const WAS_THIS_YOU_BUTTONS = [
   NOT_ME_BUTTON,
 ] as const;
 
-/**
- * The reply code of a customer security alert (D-025). It names which alert a typed "not me 4F9"
- * answers; the code is checked in code, never by the model. It is listed in `sensitiveVars`: in the
- * stored copy it is masked, because it is what stops a spoofed freeze.
- */
-const AlertCode = ActionCode;
-
 const WAS_THIS_YOU_EN = "Was this you?";
 const WAS_THIS_YOU_FR = "Était-ce vous?";
 
-/** The plain (SMS) form adds the coded reply; the rich form has the buttons instead. */
 /**
- * The SMS answer to "Was this you?": the alert code, and the secure `not_me` link as a fallback for
- * when typed tries are used up (3 wrong codes, which a spoofed sender can cause). The link can only
- * freeze, never unlock (D-047).
+ * The plain (SMS) answer to "Was this you?": the secure one-use `not_me` link, no typed code
+ * (D-074, D-081 A2). The link can only freeze, never unlock (D-047). The rich form has the buttons.
  */
-const notMeReplyEn = (code: string, url: string) =>
-  `If it wasn't you, reply "not me ${code}" or tap this secure link: ${url}`;
-const notMeReplyFr = (code: string, url: string) =>
-  `Si ce n'était pas vous, répondez « pas moi ${code} » ou touchez ce lien sécurisé : ${url}`;
+const notMeReplyEn = (url: string) => `If it wasn't you, tap this secure link: ${url}`;
+const notMeReplyFr = (url: string) => `Si ce n'était pas vous, touchez ce lien sécurisé : ${url}`;
 
 // --- Summaries -----------------------------------------------------------------------------------
 
@@ -270,14 +251,19 @@ const CancelConfirmVars = z
     paidCents: PositiveCents,
     refundTo: RefundTo,
     /**
-     * Only on SMS, and only when cancelling costs the customer money: the refund is less than what
-     * was paid (docs/ALGORITHMS.md §14). The plain form asks them to include it in their reply.
+     * The paid-cancellation link (§8), present exactly when cancelling costs the customer money: the
+     * refund is less than what was paid (docs/ALGORITHMS.md §14). The customer confirms on that page
+     * with the PIN, on every channel (D-074, D-079); a full refund needs no page (D-075).
      */
-    code: ActionCode.optional(),
+    cancelUrl: HttpsUrl.optional(),
   })
   .refine((v) => v.refundCents <= v.paidCents, {
     message: "The refund cannot be more than what was paid",
     path: ["refundCents"],
+  })
+  .refine((v) => (v.cancelUrl !== undefined) === v.refundCents < v.paidCents, {
+    message: "A refund less than what was paid needs the paid-cancellation link, and only then",
+    path: ["cancelUrl"],
   });
 type CancelConfirmVars = z.output<typeof CancelConfirmVars>;
 
@@ -303,15 +289,17 @@ function cancelOfferFr(v: CancelConfirmVars): string {
   return `Voulez-vous que j'annule la commande ${v.ref}? ${back}`;
 }
 
-/** Only with a code: one plain sentence; the reply is read naturally, the code just has to be in it. */
-function cancelCodeEn(code: string | undefined): string {
-  return code === undefined ? "" : ` To confirm by text, include the code ${code} in your reply.`;
+/** A paid cancellation only: the page where the customer confirms with the PIN (D-074, D-079). */
+function cancelLinkEn(v: CancelConfirmVars): string {
+  return v.cancelUrl === undefined
+    ? ""
+    : ` To cancel, confirm on this secure page with your PIN: ${v.cancelUrl}`;
 }
 
-function cancelCodeFr(code: string | undefined): string {
-  return code === undefined
+function cancelLinkFr(v: CancelConfirmVars): string {
+  return v.cancelUrl === undefined
     ? ""
-    : ` Pour confirmer par texto, ajoutez le code ${code} à votre réponse.`;
+    : ` Pour annuler, confirmez sur cette page sécurisée avec votre NIP : ${v.cancelUrl}`;
 }
 
 const cancelReasonEn = {
@@ -373,7 +361,6 @@ const WasThisYouVars = z.strictObject({
   event: AlertEvent,
   /** When it happened, as a short phrase: "a minute ago", "at 3:42 pm". */
   at: When,
-  code: AlertCode,
   notMeUrl: HttpsUrl,
 });
 type WasThisYouVars = z.output<typeof WasThisYouVars>;
@@ -430,7 +417,6 @@ const MuseLinkedVars = z.strictObject({
   capCents: PositiveCents,
   /** "3:42 pm tomorrow". */
   until: When,
-  code: AlertCode,
   notMeUrl: HttpsUrl,
 });
 type MuseLinkedVars = z.output<typeof MuseLinkedVars>;
@@ -808,11 +794,15 @@ export const customerTemplates = defineTemplates({
     audience: "customer",
     vars: CancelConfirmVars,
     text: {
-      en: (v) => `${cancelOfferEn(v)}${cancelCodeEn(v.code)}`,
-      fr: (v) => `${cancelOfferFr(v)}${cancelCodeFr(v.code)}`,
+      en: (v) => `${cancelOfferEn(v)}${cancelLinkEn(v)}`,
+      fr: (v) => `${cancelOfferFr(v)}${cancelLinkFr(v)}`,
     },
     rich: {
-      text: { en: cancelOfferEn, fr: cancelOfferFr },
+      /** A paid cancellation keeps its link in the rich form too: it is confirmed only on the page. */
+      text: {
+        en: (v) => `${cancelOfferEn(v)}${cancelLinkEn(v)}`,
+        fr: (v) => `${cancelOfferFr(v)}${cancelLinkFr(v)}`,
+      },
       buttons: [
         { kind: "confirm", label: { en: "Cancel order", fr: "Annuler la commande" } },
         { kind: "keep", label: { en: "Keep order", fr: "Garder la commande" } },
@@ -943,8 +933,8 @@ export const customerTemplates = defineTemplates({
     /** One alert for a PIN reset, a new device, a number change or an unusual payment attempt. */
     vars: WasThisYouVars,
     text: {
-      en: (v) => `${alertEventEn(v)} ${WAS_THIS_YOU_EN} ${notMeReplyEn(v.code, v.notMeUrl)}`,
-      fr: (v) => `${alertEventFr(v)} ${WAS_THIS_YOU_FR} ${notMeReplyFr(v.code, v.notMeUrl)}`,
+      en: (v) => `${alertEventEn(v)} ${WAS_THIS_YOU_EN} ${notMeReplyEn(v.notMeUrl)}`,
+      fr: (v) => `${alertEventFr(v)} ${WAS_THIS_YOU_FR} ${notMeReplyFr(v.notMeUrl)}`,
     },
     rich: {
       text: {
@@ -954,7 +944,6 @@ export const customerTemplates = defineTemplates({
       buttons: WAS_THIS_YOU_BUTTONS,
     },
     whatsappUtility: true,
-    sensitiveVars: ["code"],
   }),
 
   "security.frozen": template({
@@ -989,10 +978,10 @@ export const customerTemplates = defineTemplates({
 
   "security.unfrozen": template({
     audience: "customer",
-    vars: z.strictObject({ code: AlertCode, notMeUrl: HttpsUrl }),
+    vars: z.strictObject({ notMeUrl: HttpsUrl }),
     text: {
-      en: (v) => `${UNFROZEN_EN} ${WAS_THIS_YOU_EN} ${notMeReplyEn(v.code, v.notMeUrl)}`,
-      fr: (v) => `${UNFROZEN_FR} ${WAS_THIS_YOU_FR} ${notMeReplyFr(v.code, v.notMeUrl)}`,
+      en: (v) => `${UNFROZEN_EN} ${WAS_THIS_YOU_EN} ${notMeReplyEn(v.notMeUrl)}`,
+      fr: (v) => `${UNFROZEN_FR} ${WAS_THIS_YOU_FR} ${notMeReplyFr(v.notMeUrl)}`,
     },
     rich: {
       text: {
@@ -1002,7 +991,6 @@ export const customerTemplates = defineTemplates({
       buttons: WAS_THIS_YOU_BUTTONS,
     },
     whatsappUtility: true,
-    sensitiveVars: ["code"],
   }),
 
   "security.not_me_link": template({
@@ -1028,8 +1016,8 @@ export const customerTemplates = defineTemplates({
     audience: "customer",
     vars: MuseLinkedVars,
     text: {
-      en: (v) => `${museLinkedEn(v)} ${WAS_THIS_YOU_EN} ${notMeReplyEn(v.code, v.notMeUrl)}`,
-      fr: (v) => `${museLinkedFr(v)} ${WAS_THIS_YOU_FR} ${notMeReplyFr(v.code, v.notMeUrl)}`,
+      en: (v) => `${museLinkedEn(v)} ${WAS_THIS_YOU_EN} ${notMeReplyEn(v.notMeUrl)}`,
+      fr: (v) => `${museLinkedFr(v)} ${WAS_THIS_YOU_FR} ${notMeReplyFr(v.notMeUrl)}`,
     },
     rich: {
       text: {
@@ -1039,7 +1027,6 @@ export const customerTemplates = defineTemplates({
       buttons: WAS_THIS_YOU_BUTTONS,
     },
     whatsappUtility: true,
-    sensitiveVars: ["code"],
   }),
 
   "muse.link_sent": template({

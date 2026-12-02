@@ -15,6 +15,8 @@ import { noResetChecks } from "../src/pins";
 import type { ResetCheckSource } from "../src/pins";
 import { fakeHasher, memoryPinStore } from "./pin-helpers";
 import type { FakeHasher, MemoryPinStore } from "./pin-helpers";
+import { memoryVendorStore } from "./vendor-helpers";
+import type { MemoryVendorStore } from "./vendor-helpers";
 import type { OtpSender } from "../src/otp";
 import { otpHasherFrom } from "../src/otp";
 
@@ -422,6 +424,7 @@ export interface TestDeps extends Deps {
   pinStore: MemoryPinStore;
   hasher: FakeHasher;
   otpSender: FakeOtpSender;
+  vendorActions: MemoryVendorStore;
 }
 
 export async function testDeps(
@@ -442,6 +445,7 @@ export async function testDeps(
   const pinStore = memoryPinStore(store, clock.now);
   const hasher = fakeHasher();
   return {
+    vendorActions: memoryVendorStore(store, clock.now),
     pinStore,
     hasher,
     pinHasher: hasher,

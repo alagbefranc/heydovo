@@ -57,6 +57,21 @@ export const SECURE_LINK_PURPOSES_BY_CALLER: Partial<Record<ServiceName, readonl
     "mcp-connector-service": ["muse_link"],
   };
 
+/**
+ * Which vendor action link each caller may create (D-081 C10): order-booking the ready link (when
+ * the vendor says the order is ready or when the alert goes out, never at acceptance),
+ * vendor-service the pause link (a pause has no order).
+ */
+export const VENDOR_ACTION_LINKS_BY_CALLER: Partial<
+  Record<ServiceName, readonly ("ready" | "pause")[]>
+> = {
+  "order-booking-service": ["ready"],
+  "vendor-service": ["pause"],
+};
+
+/** The two vendor actions confirmed by a one-tap link (D-074 item 2, docs/ALGORITHMS.md §14). */
+export const VendorLinkAction = z.enum(["ready", "pause"]).meta({ id: "VendorLinkAction" });
+
 /** Exactly one of an E.164 number or a WhatsApp BSUID. */
 export const Sender = z
   .union([z.strictObject({ e164: E164 }), z.strictObject({ bsuid: Bsuid })])
@@ -173,6 +188,7 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
         "unfreeze",
         "muse_link",
         "clients",
+        "vendor_action",
       ],
       { supplied: ["token"], pageOutput: Object.keys(LinkView.shape) },
     ),
@@ -197,7 +213,73 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
     errors: ["LINK_INVALID", "LINK_EXPIRED", "LINK_USED"],
     sensitive: ["token"],
     shape: "mixed",
-    note: "api-gateway keeps `userId`, `linkId`, the ref and the OTP fields for itself and gives the page only the `LinkView` fields.",
+    note: "api-gateway keeps `userId`, `linkId`, the ref and the OTP fields for itself and gives the page only the `LinkView` fields. For a `vendor_action` link (D-081 A1) `userId` is the vendor staff member the link is bound to (the subject the gateway counts requests against), `pinState` is `not_set` (a vendor link takes no PIN) and the ref is the order of a ready link; nothing acts until the page's one POST, which api-gateway turns into `useVendorActionLink`.",
+  },
+
+  createVendorActionLink: {
+    kind: "write",
+    callers: ["order-booking-service", "vendor-service"],
+    /**
+     * The vendor's one-tap action link (D-074 item 2, D-081 A1, C10; docs/ALGORITHMS.md §8, §14):
+     * texted by our code only to the staff phone it is for. `ready` is bound to the order (a
+     * delivery order: it books the courier) and lives until the order moves on; `pause` is bound to
+     * the store's location and lives 10 minutes. One use. Refused while that number is in a
+     * step-up hour or its staff phone is frozen (BLOCKED), and for a staff member auth-security
+     * does not know at that vendor and location, or who may not pause (FORBIDDEN). At most 3 per
+     * phone, action and target (the order, or the location for a pause) an hour: the 4th is
+     * RATE_LIMITED and the live link is kept (not voided).
+     */
+    input: z
+      .strictObject({
+        action: VendorLinkAction,
+        staffId: Uuid,
+        vendorId: Uuid,
+        locationId: Uuid,
+        phoneE164: E164,
+        orderId: Uuid.optional(),
+        idempotencyKey: IdempotencyKey,
+      })
+      .refine((input) => (input.action === "ready") === (input.orderId !== undefined), {
+        message: "A ready link names its order; a pause link names none",
+        path: ["orderId"],
+      }),
+    output: LinkCreated,
+    errors: ["BLOCKED", "FORBIDDEN", "RATE_LIMITED", "IDEMPOTENCY_KEY_REUSED"],
+    sensitiveOutput: ["url"],
+    shape: "designed",
+    note: "Each caller may create only its own action (VENDOR_ACTION_LINKS_BY_CALLER). A retry with the same key answers with the same link even at the cap. Voided with the order's open actions on `order.*` (§17), by any staff change for that member (`vendor.updated`), and when a step-up hour starts on that number (D-081 C11).",
+  },
+
+  useVendorActionLink: {
+    kind: "write",
+    idempotency: "token",
+    // Only the gateway, when the vendor action page's one button is tapped (behind Turnstile);
+    // it then calls order-booking `markReady` or vendor-service `pauseLocation` with this actor.
+    callers: ["api-gateway"],
+    input: z.strictObject({ token: LinkToken }),
+    /**
+     * The link is used once, here. The actor is the staff member the link is bound to, with
+     * today's role and locations from vendor-service's staff sync and the vendor's status from the
+     * cache (never from the link), and `via: "link"` (D-081 C10).
+     */
+    output: z.object({
+      action: VendorLinkAction,
+      actor: VendorActor,
+      locationId: Uuid,
+      refType: z.literal("order").optional(),
+      refId: Uuid.optional(),
+    }),
+    errors: [
+      "LINK_INVALID",
+      "LINK_EXPIRED",
+      "LINK_USED",
+      "BLOCKED",
+      "FORBIDDEN",
+      "VENDOR_NOT_APPROVED",
+    ],
+    sensitive: ["token"],
+    shape: "designed",
+    note: "BLOCKED during a step-up hour on the link's phone or while that staff phone is frozen (D-074 item 4, §18); FORBIDDEN when the staff member is no longer at that vendor and location, or may no longer pause; VENDOR_NOT_APPROVED when the vendor's status (auth-security's cache) is not `approved`. A refused link is not spent.",
   },
 
   startOtp: {
@@ -346,46 +428,47 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
   issueActionCode: {
     kind: "write",
     callers: ["agent-orchestrator", "notification-service"],
+    /**
+     * The action record for one recipient phone (§17): its button token, carried as the button id
+     * on WhatsApp and RCS. No code any more (D-074, D-081 A2).
+     */
     input: z.strictObject({
       phoneE164: E164,
-      /** The answers this alert invites; one code covers all of them (D-025), for example accept and decline. */
+      /** The staff member the message is for: any staff change for them voids the record (§17). */
+      staffId: Uuid,
+      /** The answers this message invites; one token answers any of them (D-025), for example accept and decline. */
       actions: z.array(VendorActionKind).min(1).max(2),
-      refType: z.enum(["order", "booking", "location", "alert"]).optional(),
+      refType: z.enum(["order", "booking", "location"]).optional(),
       refId: Uuid.optional(),
       idempotencyKey: IdempotencyKey,
     }),
-    /** Returned once. Only the hashes are stored. */
-    output: z.object({ code: ActionCode, buttonToken: ButtonToken, expiresAt: IsoUtc }),
-    errors: ["BLOCKED", "RATE_LIMITED"],
-    sensitiveOutput: ["code", "buttonToken"],
+    /** Returned once. Only its hash is stored. */
+    output: z.object({ buttonToken: ButtonToken, expiresAt: IsoUtc }),
+    errors: ["BLOCKED", "RATE_LIMITED", "IDEMPOTENCY_KEY_REUSED"],
+    sensitiveOutput: ["buttonToken"],
     shape: "mixed",
+    note: "BLOCKED only while that staff phone is frozen. A step-up hour does not stop the record: its taps are refused during the hour (`verifyActionCode`), and a token issued during it works after the hour ends; tokens issued before the hour were voided when it started (D-082 3.9). RATE_LIMITED is kept for a per-phone issue cap, not enforced yet. The record is voided when its step ends (`order.*`, `booking.*`), by any staff change for that member (`vendor.updated`), and when a step-up hour starts on that number.",
   },
 
   verifyActionCode: {
     kind: "write",
     idempotency: "token",
     callers: ["agent-orchestrator"],
-    input: z
-      .strictObject({
-        phoneE164: E164,
-        /** The command the person sent (the word typed or the button tapped); it must be one the code was issued for. */
-        action: VendorActionKind,
-        code: ActionCode.optional(),
-        buttonToken: ButtonToken.optional(),
-      })
-      .refine((input) => (input.code === undefined) !== (input.buttonToken === undefined), {
-        message: "Give exactly one of code or buttonToken",
-        path: ["code"],
-      }),
-    /** The action and ref the code or token was issued for. */
+    input: z.strictObject({
+      phoneE164: E164,
+      /** The button tapped; it must be one the record was issued for. */
+      action: VendorActionKind,
+      buttonToken: ButtonToken,
+    }),
+    /** The action and ref the token was issued for. The token is used once (first action wins). */
     output: z.object({
       action: VendorActionKind,
-      refType: z.enum(["order", "booking", "location", "alert"]).optional(),
+      refType: z.enum(["order", "booking", "location"]).optional(),
       refId: Uuid.optional(),
     }),
-    errors: ["CODE_INCORRECT", "CODE_LOCKED", "BLOCKED"],
-    note: "During a step-up hour only that number's step-up code is accepted (from the portal or the owner's email, never SMS); a reply code or a button token from that number is refused for the hour. 3 wrong step-up tries block vendor actions by SMS and RCS from that number for the rest of the hour (WhatsApp, with the step-up code, and the portal keep working) and alert the owner (D-034, D-047). The step-up code must be shown in the portal, so it is stored encrypted, not hashed, and never logged.",
-    sensitive: ["code", "buttonToken"],
+    errors: ["CODE_INCORRECT", "BLOCKED"],
+    note: "CODE_INCORRECT, one answer for a token that is unknown, used, voided, expired, for another phone or for an action it was not issued for. BLOCKED during a step-up hour on that number (the vendor portal only, D-074 item 4) or while its staff phone is frozen. No reply or step-up code any more (D-074, D-081 A2).",
+    sensitive: ["buttonToken"],
     shape: "mixed",
   },
 
@@ -492,9 +575,12 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
     kind: "read",
     callers: ["agent-orchestrator"],
     input: z.strictObject({ phoneE164: E164 }),
+    /**
+     * `stepUpUntil`: a step-up hour is on, so vendor actions from this number work only in the
+     * vendor portal until then (D-074 item 4). `frozen`: the staff phone is frozen (§18).
+     */
     output: z.object({
-      codesRequiredUntil: IsoUtc.optional(),
-      codedLockUntil: IsoUtc.optional(),
+      stepUpUntil: IsoUtc.optional(),
       frozen: z.boolean(),
     }),
     errors: [],
@@ -615,37 +701,22 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
     kind: "write",
     idempotency: "token",
     callers: ["agent-orchestrator"],
-    // "That wasn't me" (answer 1b, 2026-11-30): a button tap (its token carries the alert), the
-    // `not_me` page's own link, or by SMS a reply carrying the alert's code ("not me 4F9"). The
-    // agent may read the wording, but only this check of the code counts. The typed reply names no
-    // alert, so a wrong code counts against each alert open for that phone; 3 wrong codes stop
-    // typed freezes for those alerts, and a new alert starts with its own 3 tries (answer 1b). A freeze blocks wallet spending and voids open PIN
-    // and payment links; "yes, it was me" never unlocks anything.
-    web: viaLink(["not_me"], { supplied: ["linkToken", "buttonToken", "phoneE164", "code"] }),
+    // "That wasn't me" (D-035 as changed by D-074): the `not_me` page's own link, or a button tap
+    // whose token reaches our code [Q6]. No typed alert code any more (D-081 A2). A freeze blocks
+    // wallet spending and voids open PIN and payment links; "yes, it was me" never unlocks anything.
+    web: viaLink(["not_me"], { supplied: ["linkToken", "buttonToken"] }),
     input: z
       .strictObject({
         linkToken: LinkToken.optional(),
         buttonToken: ButtonToken.optional(),
-        /** The verified sender of the SMS, with the code they typed. */
-        phoneE164: E164.optional(),
-        code: ActionCode.optional(),
       })
-      .refine((input) => (input.phoneE164 === undefined) === (input.code === undefined), {
-        message: "A typed freeze needs both the sender's phone and the code",
-        path: ["code"],
-      })
-      .refine(
-        (input) =>
-          [input.linkToken, input.buttonToken, input.code].filter((value) => value !== undefined)
-            .length === 1,
-        {
-          message: "Give exactly one of linkToken, buttonToken or phoneE164 + code",
-          path: ["linkToken"],
-        },
-      ),
+      .refine((input) => (input.linkToken === undefined) !== (input.buttonToken === undefined), {
+        message: "Give exactly one of linkToken or buttonToken",
+        path: ["linkToken"],
+      }),
     output: z.object({ frozen: z.enum(["account", "staff_phone"]) }),
-    errors: ["LINK_INVALID", "LINK_EXPIRED", "LINK_USED", "CODE_INCORRECT", "CODE_LOCKED"],
-    sensitive: ["linkToken", "buttonToken", "code"],
+    errors: ["LINK_INVALID", "LINK_EXPIRED", "LINK_USED"],
+    sensitive: ["linkToken", "buttonToken"],
     shape: "mixed",
   },
 
@@ -689,26 +760,14 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
     shape: "designed",
   },
 
-  getStepUpCode: {
-    kind: "read",
-    callers: ["notification-service"],
-    /**
-     * The code a number needs during a step-up hour, for notification-service to send to the vendor
-     * owner by push and email (answer 1a). Never sent by SMS to the number itself: a spoofed or
-     * SIM-swapped number must not be able to read it.
-     */
-    input: z.strictObject({ phoneE164: E164 }),
-    output: z.object({ code: ActionCode.optional(), until: IsoUtc.optional() }),
-    errors: [],
-    sensitiveOutput: ["code"],
-    shape: "designed",
-  },
-
   listStepUpCodes: {
     kind: "read",
     callers: [],
     // The vendor portal shows the step-up codes it may: a staff member their own number's, an owner
-    // or manager every number at their locations (answer 1a).
+    // or manager every number at their locations (answer 1a). Superseded by D-074 (no step-up code)
+    // and approved for removal (D-081 A2), but kept until api-gateway can bind auth-security's
+    // VendorPortalApi without a web route on it: it is the only one there, and the gateway hangs
+    // `verifyVendorSession` on that binding. auth-security does not serve it.
     web: viaVendorSession(["owner", "manager", "staff"], { supplied: ["actor"] }),
     input: z.strictObject({ actor: VendorActor }),
     output: z.object({

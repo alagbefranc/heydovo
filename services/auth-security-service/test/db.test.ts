@@ -73,8 +73,46 @@ import {
 } from "../src/db";
 import { STAFF_APPROVAL_HOURS } from "../src/staff-approvals";
 import {
+  ACTION_RECORD_BY_KEY_SQL,
+  ACTION_RECORD_FOR_UPDATE_SQL,
+  ACTION_RECORD_INSERT_SQL,
+  ACTION_RECORD_REKEY_SQL,
+  ACTION_RECORD_USE_SQL,
+  PHONE_BLOCKS_SQL,
+  PHONE_LINKS_VOID_SQL,
+  PHONE_RECORDS_VOID_SQL,
+  postgresVendorStore,
+  REF_LINKS_VOID_SQL,
+  REF_RECORDS_VOID_SQL,
+  SIGNAL_COUNT_SQL,
+  SIGNAL_RETENTION_SQL,
+  SIGNAL_INSERT_SQL,
+  STAFF_LINKS_VOID_SQL,
+  STAFF_RECORDS_VOID_SQL,
+  STEP_UP_INSERT_SQL,
+  VENDOR_LINK_BY_KEY_SQL,
+  VENDOR_LINK_FIND_SQL,
+  VENDOR_LINK_FOR_UPDATE_SQL,
+  VENDOR_LINK_INSERT_SQL,
+  VENDOR_LINK_REKEY_SQL,
+  VENDOR_LINK_USE_SQL,
+  VENDOR_LINKS_RECENT_SQL,
+  VENDOR_LINKS_VOID_FOR_SQL,
+  VENDOR_STAFF_ONE_SQL,
+} from "../src/db";
+import pgtap5 from "../../../infra/db/tests/11_authsec_vendor_actions.sql?raw";
+import migration5 from "../../../infra/db/migrations/0011_authsec_vendor_actions.sql?raw";
+import {
+  ACTION_RECORD_HOURS,
+  PAUSE_LINK_MINUTES,
+  READY_LINK_HOURS,
+  SIGNAL_RETENTION_MINUTES,
+} from "../src/vendor-actions";
+import {
+  BlockKind,
   MAX_CENTS,
   OtpPurpose,
+  VendorActionKind,
   SECURE_LINK_PURPOSES_BY_CALLER,
   StaffApprovalAction,
   Settings,
@@ -989,6 +1027,248 @@ describe("slice 4's statements (staff approvals)", () => {
     await expect(
       postgresPinStore(bad.connect).transaction((tx) =>
         tx.staffApprovalByKey(uuidv7(), "approve:k-0001"),
+      ),
+    ).rejects.toThrow();
+  });
+});
+
+const SLICE5_SQL = [
+  PHONE_BLOCKS_SQL,
+  VENDOR_STAFF_ONE_SQL,
+  VENDOR_LINK_BY_KEY_SQL,
+  VENDOR_LINK_REKEY_SQL,
+  VENDOR_LINKS_VOID_FOR_SQL,
+  VENDOR_LINKS_RECENT_SQL,
+  VENDOR_LINK_INSERT_SQL,
+  VENDOR_LINK_FIND_SQL,
+  VENDOR_LINK_FOR_UPDATE_SQL,
+  VENDOR_LINK_USE_SQL,
+  ACTION_RECORD_BY_KEY_SQL,
+  ACTION_RECORD_REKEY_SQL,
+  ACTION_RECORD_INSERT_SQL,
+  ACTION_RECORD_FOR_UPDATE_SQL,
+  ACTION_RECORD_USE_SQL,
+  SIGNAL_INSERT_SQL,
+  SIGNAL_COUNT_SQL,
+  SIGNAL_RETENTION_SQL,
+  STEP_UP_INSERT_SQL,
+  PHONE_LINKS_VOID_SQL,
+  PHONE_RECORDS_VOID_SQL,
+  REF_LINKS_VOID_SQL,
+  REF_RECORDS_VOID_SQL,
+  STAFF_LINKS_VOID_SQL,
+  STAFF_RECORDS_VOID_SQL,
+];
+
+describe("slice 5's statements (vendor actions and the step-up hour)", () => {
+  it("are exactly what infra/db/tests/11_authsec_vendor_actions.sql runs as svc_auth_app", () => {
+    for (const sql of SLICE5_SQL) expect(pgtap5).toContain(`$sql$${sql}$sql$`);
+  });
+
+  it("0011 holds the contract's actions, the lifetimes, the narrow rights and no coded_lock", () => {
+    for (const action of VendorActionKind.options) expect(migration5).toContain(`'${action}'`);
+    expect(PAUSE_LINK_MINUTES).toBe(10);
+    expect(migration5).toContain("expires_at <= created_at + interval '10 minutes'");
+    expect(READY_LINK_HOURS).toBe(12);
+    expect(ACTION_RECORD_HOURS).toBe(12);
+    expect(migration5).toContain("expires_at <= created_at + interval '12 hours'");
+    expect(migration5).toContain(
+      "grant update (token_hash, used_at, voided_at) on authsec.vendor_action_links to svc_auth_app",
+    );
+    expect(migration5).toContain(
+      "grant update (button_token_hash, used_at, voided_at) on authsec.action_records to svc_auth_app",
+    );
+    // Signals: never changed, and removed only once past the longest window that counts them.
+    expect(migration5).toContain("revoke update on authsec.command_signals from svc_auth_app");
+    expect(SIGNAL_RETENTION_MINUTES).toBe(60);
+    expect(migration5).toContain("at < now() - interval '60 minutes'");
+    // Records name the staff member they were sent to (§17's voiding).
+    expect(migration5).toMatch(
+      /create table authsec\.action_records \([^;]*staff_id uuid not null/,
+    );
+    // The blocks' kinds after 0011 are exactly the contract's BlockKind (D-081 C7).
+    const kinds = /add constraint blocks_kind_check check \(kind in \(([^)]*)\)\)/.exec(
+      migration5,
+    )?.[1];
+    const listed = (kinds ?? "").match(/'[a-z_]+'/g)?.map((k) => k.slice(1, -1));
+    expect(listed?.sort()).toEqual([...BlockKind.options].sort());
+  });
+
+  it("runs each with its parameters in a transaction, and maps the rows", async () => {
+    const id = uuidv7();
+    const at = new Date(NOW);
+    const staffId = uuidv7();
+    const vendorId = uuidv7();
+    const locationId = uuidv7();
+    const orderId = uuidv7();
+    const phone = "+14165550167";
+    const link = {
+      id,
+      action: "ready",
+      staff_id: staffId,
+      vendor_id: vendorId,
+      location_id: locationId,
+      phone_e164: phone,
+      order_id: orderId,
+      issued_by: "order-booking-service",
+      created_at: at,
+      expires_at: at,
+      used_at: null,
+      voided_at: null,
+    };
+    const record = {
+      id,
+      phone_e164: phone,
+      staff_id: staffId,
+      actions: ["accept", "decline"],
+      ref_type: null,
+      ref_id: null,
+      issued_by: "agent-orchestrator",
+      created_at: at,
+      expires_at: at,
+      used_at: at,
+      voided_at: null,
+    };
+    const db = recorder({
+      [VENDOR_LINK_FOR_UPDATE_SQL]: [link],
+      [VENDOR_LINK_BY_KEY_SQL]: [
+        { ...link, action: "pause", order_id: null, issued_by: "vendor-service" },
+      ],
+      [VENDOR_LINK_INSERT_SQL]: [{ expires_at: at }],
+      [VENDOR_LINK_USE_SQL]: [{ id }],
+      [VENDOR_LINKS_VOID_FOR_SQL]: [{ id }, { id: uuidv7() }],
+      [VENDOR_LINKS_RECENT_SQL]: [{ n: 3 }],
+      [STAFF_LINKS_VOID_SQL]: [{ id }],
+      [STAFF_RECORDS_VOID_SQL]: [{ id }, { id: uuidv7() }],
+      [ACTION_RECORD_FOR_UPDATE_SQL]: [record],
+      [SIGNAL_INSERT_SQL]: [{ id }],
+      [SIGNAL_COUNT_SQL]: [{ n: 2 }],
+      [STEP_UP_INSERT_SQL]: [{ id, until: at }],
+      [PHONE_LINKS_VOID_SQL]: [{ id }],
+      [REF_RECORDS_VOID_SQL]: [{ id }, { id: uuidv7() }],
+      [VENDOR_STAFF_ONE_SQL]: [
+        {
+          auth_user_id: uuidv7(),
+          vendor_id: vendorId,
+          staff_id: staffId,
+          role: "owner",
+          location_ids: [locationId],
+        },
+      ],
+    });
+    await postgresVendorStore(db.connect).transaction(async (tx) => {
+      expect(await tx.vendorLinkByHashForUpdate("a".repeat(64))).toMatchObject({
+        id,
+        action: "ready",
+        orderId,
+        usedAt: undefined,
+      });
+      expect(await tx.vendorLinkByKey("vendor-service", "vendor:k-0001")).toMatchObject({
+        action: "pause",
+        orderId: undefined,
+      });
+      expect(
+        await tx.insertVendorLink({
+          id,
+          tokenHash: "a".repeat(64),
+          action: "pause",
+          staffId,
+          vendorId,
+          locationId,
+          phoneE164: phone,
+          orderId: undefined,
+          issuedBy: "vendor-service",
+          idempotencyKey: "vendor:k-0001",
+          validMinutes: 10,
+        }),
+      ).toEqual({ expiresAt: at });
+      expect(await tx.useVendorLink(id)).toBe(true);
+      expect(await tx.voidVendorLinksFor(phone, "pause", undefined, locationId)).toBe(2);
+      expect(await tx.countRecentVendorLinks(phone, "ready", orderId, locationId, 60)).toBe(3);
+      expect(await tx.voidStaffActions(vendorId, staffId)).toEqual({ links: 1, records: 2 });
+      expect(await tx.actionRecordByHashForUpdate("b".repeat(64))).toMatchObject({
+        staffId,
+        actions: ["accept", "decline"],
+        refType: undefined,
+        usedAt: at,
+      });
+      expect(await tx.insertSignal(phone, "plain_decline", "signal:k-0001")).toBe(true);
+      expect(await tx.countSignals(phone, "plain_decline", 30)).toBe(2);
+      expect(await tx.insertStepUp(phone, 60)).toEqual({ id, until: at });
+      expect(await tx.voidPhoneActions(phone)).toEqual({ links: 1, records: 0 });
+      expect(await tx.voidRefActions("booking", orderId, at)).toEqual({ links: 0, records: 2 });
+      expect(await tx.vendorStaff(vendorId, staffId)).toMatchObject({ role: "owner" });
+    });
+    expect(db.queries[0]?.text).toBe("begin transaction read write");
+    expect(valuesOf(db, VENDOR_LINK_INSERT_SQL)).toEqual([
+      id,
+      "a".repeat(64),
+      "pause",
+      staffId,
+      vendorId,
+      locationId,
+      phone,
+      null,
+      "vendor-service",
+      "vendor:k-0001",
+      10,
+    ]);
+    expect(valuesOf(db, VENDOR_LINKS_VOID_FOR_SQL)).toEqual([phone, "pause", null, locationId]);
+    expect(valuesOf(db, SIGNAL_COUNT_SQL)).toEqual([phone, "plain_decline", 30]);
+    expect(valuesOf(db, VENDOR_LINKS_RECENT_SQL)).toEqual([
+      phone,
+      "ready",
+      orderId,
+      locationId,
+      60,
+    ]);
+    expect(valuesOf(db, STAFF_LINKS_VOID_SQL)).toEqual([vendorId, staffId]);
+    expect(valuesOf(db, STAFF_RECORDS_VOID_SQL)).toEqual([staffId]);
+    expect(valuesOf(db, STEP_UP_INSERT_SQL)?.slice(1)).toEqual([phone, 60]);
+    expect(valuesOf(db, REF_LINKS_VOID_SQL)).toEqual(["booking", orderId, at.toISOString()]);
+  });
+
+  it("answers no row as undefined, and refuses a row the contract would not accept", async () => {
+    const db = recorder();
+    await postgresVendorStore(db.connect).transaction(async (tx) => {
+      expect(await tx.vendorLinkByHashForUpdate("a".repeat(64))).toBeUndefined();
+      expect(await tx.rekeyVendorLink(uuidv7(), "a".repeat(64))).toBeUndefined();
+      expect(await tx.rekeyActionRecord(uuidv7(), "a".repeat(64))).toBeUndefined();
+      expect(
+        await tx.insertActionRecord({
+          id: uuidv7(),
+          buttonTokenHash: "a".repeat(64),
+          phoneE164: "+14165550167",
+          staffId: uuidv7(),
+          actions: ["accept"],
+          refType: undefined,
+          refId: undefined,
+          issuedBy: "agent-orchestrator",
+          idempotencyKey: "record:k-0001",
+          validMinutes: 720,
+        }),
+      ).toBeUndefined();
+      expect(await tx.useActionRecord(uuidv7())).toBe(false);
+      expect(await tx.insertSignal("+14165550167", "unknown_ref", "signal:k-0002")).toBe(false);
+      expect(await tx.vendorStaff(uuidv7(), uuidv7())).toBeUndefined();
+      expect(await tx.voidStaffActions(uuidv7(), uuidv7())).toEqual({ links: 0, records: 0 });
+      expect(await tx.activePhoneBlocks("+14165550167")).toEqual([]);
+    });
+    expect(valuesOf(db, ACTION_RECORD_INSERT_SQL)?.slice(5, 7)).toEqual([null, null]);
+    expect(
+      await postgresVendorStore(db.connect).findVendorLinkByHash("c".repeat(64)),
+    ).toBeUndefined();
+    expect(db.queries.some((q) => q.text === VENDOR_LINK_FIND_SQL)).toBe(true);
+    const retention = recorder({ [SIGNAL_RETENTION_SQL]: [{ id: uuidv7() }, { id: uuidv7() }] });
+    await expect(postgresVendorStore(retention.connect).deleteOldSignals(60, 1000)).resolves.toBe(
+      2,
+    );
+    expect(valuesOf(retention, SIGNAL_RETENTION_SQL)).toEqual([60, 1000]);
+    expect(retention.queries[0]?.text).toBe("begin transaction read write");
+    const bad = recorder({ [ACTION_RECORD_BY_KEY_SQL]: [{ id: "x", actions: ["refund"] }] });
+    await expect(
+      postgresVendorStore(bad.connect).transaction((tx) =>
+        tx.actionRecordByKey("agent-orchestrator", "record:k-0001"),
       ),
     ).rejects.toThrow();
   });

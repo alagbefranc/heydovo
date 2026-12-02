@@ -298,11 +298,27 @@ describe("what a browser can reach", () => {
     for (const def of inactive) expect(def.kind, def.id).toBe("read");
   });
 
-  it("the step-up codes list takes the vendor from the actor and is short", () => {
-    const def = RPC["auth-security-service"].listStepUpCodes;
-    expect(fieldsOf(def.input).map(([field]) => field)).toEqual(["actor"]);
-    expect(def.web?.supplied).toContain("actor");
-    expect(def.sensitiveOutput).toContain("codes");
+  it("no reply, alert or step-up code is issued, typed or shown any more (D-074, D-081 A2)", () => {
+    const auth = RPC["auth-security-service"];
+    expect(Object.keys(auth)).not.toContain("getStepUpCode");
+    expect(fieldsOf(auth.issueActionCode.output).map(([field]) => field)).toEqual([
+      "buttonToken",
+      "expiresAt",
+    ]);
+    expect(fieldsOf(auth.verifyActionCode.input).map(([field]) => field)).not.toContain("code");
+    expect(fieldsOf(auth.freeze.input).map(([field]) => field)).toEqual([
+      "linkToken",
+      "buttonToken",
+    ]);
+  });
+
+  it("the vendor action link is used only by the gateway and returns an actor via link", () => {
+    const auth = RPC["auth-security-service"];
+    expect(auth.useVendorActionLink.exposure).toBe("internal");
+    expect(auth.useVendorActionLink.sensitive).toContain("token");
+    expect(auth.createVendorActionLink.sensitiveOutput).toContain("url");
+    const proof = auth.resolveLink.web?.proof;
+    expect(proof?.kind === "link" ? proof.purposes : []).toContain("vendor_action");
   });
 
   it("the secret-exposure check and the approval redemptions are never routable", () => {
@@ -316,7 +332,8 @@ describe("what a browser can reach", () => {
       "verifyVendorSession",
       "verifyApplicantSession",
       "verifyStepUp",
-      "getStepUpCode",
+      "createVendorActionLink",
+      "useVendorActionLink",
     ]) {
       expect(
         RPC["auth-security-service"][name as keyof (typeof RPC)["auth-security-service"]].exposure,
@@ -493,7 +510,11 @@ describe("the allowed-caller tables of wallet-payments and auth-security", () =>
     expect(callers(auth.verifyVendorSession)).toEqual(["api-gateway"]);
     expect(callers(auth.verifyApplicantSession)).toEqual(["api-gateway"]);
     expect(callers(auth.verifyStepUp)).toEqual(["wallet-payments-service"]);
-    expect(callers(auth.getStepUpCode)).toEqual(["notification-service"]);
+    expect(callers(auth.createVendorActionLink)).toEqual([
+      "order-booking-service",
+      "vendor-service",
+    ]);
+    expect(callers(auth.useVendorActionLink)).toEqual(["api-gateway"]);
     expect(callers(auth.requireReverification)).toEqual([
       "admin-service",
       "wallet-payments-service",

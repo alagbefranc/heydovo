@@ -1,8 +1,10 @@
 import {
   BlockKind,
+  E164,
   OtpPurpose,
   StaffApprovalAction,
   StaffRole,
+  VendorActionKind,
   VendorStaffRole,
   VendorStatus,
 } from "@heydovo/contracts";
@@ -14,6 +16,7 @@ import { z } from "zod";
 import { uuidv7 } from "./lib/ids";
 import type { OtpRow, PinRow, PinStore, PinTx, StaffApprovalRow } from "./pin-store";
 import type { AuthStore, BlockRow, LinkRow, StaffRoleRow, VendorStaffRow } from "./store";
+import type { ActionRecordRow, VendorActionStore, VendorLinkRow, VendorTx } from "./vendor-store";
 
 /**
  * The one data module of auth-security (docs/SECURITY.md, Platform): every query goes through
@@ -933,6 +936,333 @@ export function postgresPinStore(connect: Connect): PinStore {
           if ((await db.query(APPROVAL_REDEEM_SQL, values)).rows.length === 1) return true;
           return (await db.query(APPROVAL_RETRY_SQL, values)).rows.length === 1;
         },
+        "write",
+      ),
+  };
+}
+
+// Slice 5 (infra/db/migrations/0011; infra/db/tests/11_authsec_vendor_actions.sql runs each
+// verbatim): vendor action links, action records and the step-up hour (§8, §14, §17, §18).
+
+/** The phone's active step-up hour or staff-phone freeze: every vendor action is refused. */
+export const PHONE_BLOCKS_SQL = `select id, subject_type, subject_id, kind, set_at, until, lifted_at
+  from authsec.blocks
+  where subject_type = 'staff_phone' and subject_id = $1::text
+    and kind in ('step_up', 'staff_phone_frozen')
+    and lifted_at is null and (until is null or until > now())
+  order by set_at desc, id desc`;
+export const VENDOR_STAFF_ONE_SQL = `select auth_user_id, vendor_id, staff_id, role, location_ids
+  from authsec.vendor_staff_index where vendor_id = $1::uuid and staff_id = $2::uuid`;
+export const VENDOR_LINK_COLUMNS = `id, action, staff_id, vendor_id, location_id, phone_e164, order_id,
+  issued_by, created_at, expires_at, used_at, voided_at`;
+export const VENDOR_LINK_BY_KEY_SQL = `select ${VENDOR_LINK_COLUMNS} from authsec.vendor_action_links
+  where issued_by = $1::text and idempotency_key = $2::text`;
+/** A retried create gets a new token for the same link, only while it is open. */
+export const VENDOR_LINK_REKEY_SQL = `update authsec.vendor_action_links set token_hash = $2::text
+  where id = $1::uuid and used_at is null and expires_at > now()
+  returning expires_at`;
+/** §17's re-prompt: a fresh link voids the phone's open links for the same action and target. */
+export const VENDOR_LINKS_VOID_FOR_SQL = `update authsec.vendor_action_links set used_at = now(), voided_at = now()
+  where phone_e164 = $1::text and action = $2::text
+    and ((action = 'ready' and order_id = $3::uuid) or (action = 'pause' and location_id = $4::uuid))
+    and used_at is null and expires_at > now()
+  returning id`;
+/** The hourly cap: the phone's links for this action and target, whatever became of them. */
+export const VENDOR_LINKS_RECENT_SQL = `select count(*)::int as n from authsec.vendor_action_links
+  where phone_e164 = $1::text and action = $2::text
+    and ((action = 'ready' and order_id = $3::uuid) or (action = 'pause' and location_id = $4::uuid))
+    and created_at > now() - make_interval(mins => $5::int)`;
+export const VENDOR_LINK_INSERT_SQL = `insert into authsec.vendor_action_links (id, token_hash, action,
+  staff_id, vendor_id, location_id, phone_e164, order_id, issued_by, idempotency_key, expires_at)
+  values ($1::uuid, $2::text, $3::text, $4::uuid, $5::uuid, $6::uuid, $7::text, $8::uuid, $9::text,
+    $10::text, now() + make_interval(mins => $11::int))
+  on conflict (issued_by, idempotency_key) do nothing
+  returning expires_at`;
+export const VENDOR_LINK_FIND_SQL = `select ${VENDOR_LINK_COLUMNS} from authsec.vendor_action_links
+  where token_hash = $1::text`;
+export const VENDOR_LINK_FOR_UPDATE_SQL = `select ${VENDOR_LINK_COLUMNS} from authsec.vendor_action_links
+  where token_hash = $1::text for update`;
+export const VENDOR_LINK_USE_SQL = `update authsec.vendor_action_links set used_at = now()
+  where id = $1::uuid and used_at is null and expires_at > now()
+  returning id`;
+export const ACTION_RECORD_COLUMNS = `id, phone_e164, staff_id, actions, ref_type, ref_id, issued_by,
+  created_at, expires_at, used_at, voided_at`;
+export const ACTION_RECORD_BY_KEY_SQL = `select ${ACTION_RECORD_COLUMNS} from authsec.action_records
+  where issued_by = $1::text and idempotency_key = $2::text`;
+export const ACTION_RECORD_REKEY_SQL = `update authsec.action_records set button_token_hash = $2::text
+  where id = $1::uuid and used_at is null and expires_at > now()
+  returning expires_at`;
+export const ACTION_RECORD_INSERT_SQL = `insert into authsec.action_records (id, button_token_hash,
+  phone_e164, staff_id, actions, ref_type, ref_id, issued_by, idempotency_key, expires_at)
+  values ($1::uuid, $2::text, $3::text, $4::uuid, $5::text[], $6::text, $7::uuid, $8::text, $9::text,
+    now() + make_interval(mins => $10::int))
+  on conflict (issued_by, idempotency_key) do nothing
+  returning expires_at`;
+export const ACTION_RECORD_FOR_UPDATE_SQL = `select ${ACTION_RECORD_COLUMNS} from authsec.action_records
+  where button_token_hash = $1::text for update`;
+export const ACTION_RECORD_USE_SQL = `update authsec.action_records set used_at = now()
+  where id = $1::uuid and used_at is null and expires_at > now()
+  returning id`;
+/** A retried signal (same phone and key) adds nothing. */
+export const SIGNAL_INSERT_SQL = `insert into authsec.command_signals (id, phone_e164, kind, idempotency_key)
+  values ($1::uuid, $2::text, $3::text, $4::text)
+  on conflict (phone_e164, idempotency_key) do nothing
+  returning id`;
+/**
+ * Signals within the window, and only after the end of the phone's latest step-up hour (lifted
+ * early, or run out): nothing from before or during an hour starts the next one.
+ */
+export const SIGNAL_COUNT_SQL = `select count(*)::int as n from authsec.command_signals s
+  where s.phone_e164 = $1::text and s.kind = $2::text
+    and s.at > now() - make_interval(mins => $3::int)
+    and s.at > coalesce((select max(coalesce(b.lifted_at, b.until, b.set_at)) from authsec.blocks b
+      where b.subject_type = 'staff_phone' and b.subject_id = $1::text and b.kind = 'step_up'),
+      '-infinity'::timestamptz)`;
+/** Retention: signals older than the longest window, oldest first, in batches (0011's policy). */
+export const SIGNAL_RETENTION_SQL = `delete from authsec.command_signals
+  where id in (select id from authsec.command_signals
+    where at < now() - make_interval(mins => $1::int)
+    order by at limit $2::int)
+  returning id`;
+export const STEP_UP_INSERT_SQL = `insert into authsec.blocks (id, subject_type, subject_id, kind, until)
+  values ($1::uuid, 'staff_phone', $2::text, 'step_up', now() + make_interval(mins => $3::int))
+  returning id, until`;
+/** A step-up hour starting voids what was texted to that number before it (D-081 C11, D-082 3.9). */
+export const PHONE_LINKS_VOID_SQL = `update authsec.vendor_action_links set used_at = now(), voided_at = now()
+  where phone_e164 = $1::text and used_at is null and expires_at > now()
+  returning id`;
+export const PHONE_RECORDS_VOID_SQL = `update authsec.action_records set used_at = now(), voided_at = now()
+  where phone_e164 = $1::text and used_at is null and expires_at > now()
+  returning id`;
+/** §17: a step ended by any door voids that ref's open links and records issued at or before it. */
+export const REF_LINKS_VOID_SQL = `update authsec.vendor_action_links set used_at = now(), voided_at = now()
+  where $1::text = 'order' and order_id = $2::uuid and created_at <= $3::timestamptz
+    and used_at is null and expires_at > now()
+  returning id`;
+export const REF_RECORDS_VOID_SQL = `update authsec.action_records set used_at = now(), voided_at = now()
+  where ref_type = $1::text and ref_id = $2::uuid and created_at <= $3::timestamptz
+    and used_at is null and expires_at > now()
+  returning id`;
+/** §17: any staff change for a member voids their open links and action records at once. */
+export const STAFF_LINKS_VOID_SQL = `update authsec.vendor_action_links set used_at = now(), voided_at = now()
+  where vendor_id = $1::uuid and staff_id = $2::uuid and used_at is null and expires_at > now()
+  returning id`;
+export const STAFF_RECORDS_VOID_SQL = `update authsec.action_records set used_at = now(), voided_at = now()
+  where staff_id = $1::uuid and used_at is null and expires_at > now()
+  returning id`;
+
+const VendorLinkRecord = z.object({
+  id: Id,
+  action: z.enum(["ready", "pause"]),
+  staff_id: Id,
+  vendor_id: Id,
+  location_id: Id,
+  phone_e164: E164,
+  order_id: Id.nullable().transform((value) => value ?? undefined),
+  issued_by: z.enum(["order-booking-service", "vendor-service"]),
+  created_at: Time,
+  expires_at: Time,
+  used_at: OptionalTime,
+  voided_at: OptionalTime,
+});
+const ActionRecordRecord = z.object({
+  id: Id,
+  phone_e164: E164,
+  staff_id: Id,
+  actions: z.array(VendorActionKind).min(1).max(2),
+  ref_type: z
+    .enum(["order", "booking", "location"])
+    .nullable()
+    .transform((value) => value ?? undefined),
+  ref_id: Id.nullable().transform((value) => value ?? undefined),
+  issued_by: z.enum(["agent-orchestrator", "notification-service"]),
+  created_at: Time,
+  expires_at: Time,
+  used_at: OptionalTime,
+  voided_at: OptionalTime,
+});
+const StepUpRecord = z.object({ id: Id, until: Time });
+
+function vendorLinkOf(raw: unknown): VendorLinkRow {
+  const row = VendorLinkRecord.parse(raw);
+  return {
+    id: row.id,
+    action: row.action,
+    staffId: row.staff_id,
+    vendorId: row.vendor_id,
+    locationId: row.location_id,
+    phoneE164: row.phone_e164,
+    orderId: row.order_id,
+    issuedBy: row.issued_by,
+    createdAt: row.created_at,
+    expiresAt: row.expires_at,
+    usedAt: row.used_at,
+    voidedAt: row.voided_at,
+  };
+}
+
+function actionRecordOf(raw: unknown): ActionRecordRow {
+  const row = ActionRecordRecord.parse(raw);
+  return {
+    id: row.id,
+    phoneE164: row.phone_e164,
+    staffId: row.staff_id,
+    actions: row.actions,
+    refType: row.ref_type,
+    refId: row.ref_id,
+    issuedBy: row.issued_by,
+    createdAt: row.created_at,
+    expiresAt: row.expires_at,
+    usedAt: row.used_at,
+    voidedAt: row.voided_at,
+  };
+}
+
+const expiresOf = (rows: readonly unknown[]): { expiresAt: Date } | undefined =>
+  rows[0] === undefined ? undefined : { expiresAt: ExpiresRecord.parse(rows[0]).expires_at };
+
+function vendorTx(db: Queryable): VendorTx {
+  const sqlTx: SqlTx = {
+    query: async (text, params) =>
+      (await db.query(text, params ?? [])).rows as readonly Record<string, unknown>[],
+  };
+  return {
+    async lockSubject(key) {
+      await db.query(SUBJECT_LOCK_SQL, [key]);
+    },
+    async activePhoneBlocks(phone) {
+      return (await db.query(PHONE_BLOCKS_SQL, [phone])).rows.map(blockOf);
+    },
+    async vendorStaff(vendorId, staffId) {
+      const { rows } = await db.query(VENDOR_STAFF_ONE_SQL, [vendorId, staffId]);
+      if (rows[0] === undefined) return undefined;
+      const row = VendorStaffRecord.parse(rows[0]);
+      return {
+        authUserId: row.auth_user_id,
+        vendorId: row.vendor_id,
+        staffId: row.staff_id,
+        role: row.role,
+        locationIds: row.location_ids,
+      };
+    },
+    async vendorStatus(vendorId) {
+      const { rows } = await db.query(VENDOR_STATUS_SQL, [vendorId]);
+      return rows[0] === undefined ? undefined : VendorStatusRecord.parse(rows[0]).status;
+    },
+    async vendorLinkByKey(issuedBy, key) {
+      const { rows } = await db.query(VENDOR_LINK_BY_KEY_SQL, [issuedBy, key]);
+      return rows[0] === undefined ? undefined : vendorLinkOf(rows[0]);
+    },
+    async rekeyVendorLink(id, tokenHash) {
+      return expiresOf((await db.query(VENDOR_LINK_REKEY_SQL, [id, tokenHash])).rows);
+    },
+    async voidVendorLinksFor(phone, action, orderId, locationId) {
+      const values = [phone, action, orderId ?? null, locationId];
+      return (await db.query(VENDOR_LINKS_VOID_FOR_SQL, values)).rows.length;
+    },
+    async countRecentVendorLinks(phone, action, orderId, locationId, windowMinutes) {
+      const values = [phone, action, orderId ?? null, locationId, windowMinutes];
+      return CountRecord.parse((await db.query(VENDOR_LINKS_RECENT_SQL, values)).rows[0]).n;
+    },
+    async insertVendorLink(link) {
+      const { rows } = await db.query(VENDOR_LINK_INSERT_SQL, [
+        link.id,
+        link.tokenHash,
+        link.action,
+        link.staffId,
+        link.vendorId,
+        link.locationId,
+        link.phoneE164,
+        link.orderId ?? null,
+        link.issuedBy,
+        link.idempotencyKey,
+        link.validMinutes,
+      ]);
+      return expiresOf(rows);
+    },
+    async vendorLinkByHashForUpdate(tokenHash) {
+      const { rows } = await db.query(VENDOR_LINK_FOR_UPDATE_SQL, [tokenHash]);
+      return rows[0] === undefined ? undefined : vendorLinkOf(rows[0]);
+    },
+    async useVendorLink(id) {
+      return (await db.query(VENDOR_LINK_USE_SQL, [id])).rows.length === 1;
+    },
+    async actionRecordByKey(issuedBy, key) {
+      const { rows } = await db.query(ACTION_RECORD_BY_KEY_SQL, [issuedBy, key]);
+      return rows[0] === undefined ? undefined : actionRecordOf(rows[0]);
+    },
+    async rekeyActionRecord(id, tokenHash) {
+      return expiresOf((await db.query(ACTION_RECORD_REKEY_SQL, [id, tokenHash])).rows);
+    },
+    async insertActionRecord(record) {
+      const { rows } = await db.query(ACTION_RECORD_INSERT_SQL, [
+        record.id,
+        record.buttonTokenHash,
+        record.phoneE164,
+        record.staffId,
+        [...record.actions],
+        record.refType ?? null,
+        record.refId ?? null,
+        record.issuedBy,
+        record.idempotencyKey,
+        record.validMinutes,
+      ]);
+      return expiresOf(rows);
+    },
+    async actionRecordByHashForUpdate(tokenHash) {
+      const { rows } = await db.query(ACTION_RECORD_FOR_UPDATE_SQL, [tokenHash]);
+      return rows[0] === undefined ? undefined : actionRecordOf(rows[0]);
+    },
+    async useActionRecord(id) {
+      return (await db.query(ACTION_RECORD_USE_SQL, [id])).rows.length === 1;
+    },
+    async insertSignal(phone, kind, key) {
+      return (await db.query(SIGNAL_INSERT_SQL, [uuidv7(), phone, kind, key])).rows.length === 1;
+    },
+    async countSignals(phone, kind, windowMinutes) {
+      const { rows } = await db.query(SIGNAL_COUNT_SQL, [phone, kind, windowMinutes]);
+      return CountRecord.parse(rows[0]).n;
+    },
+    async insertStepUp(phone, minutes) {
+      const { rows } = await db.query(STEP_UP_INSERT_SQL, [uuidv7(), phone, minutes]);
+      return StepUpRecord.parse(rows[0]);
+    },
+    async voidPhoneActions(phone) {
+      const links = (await db.query(PHONE_LINKS_VOID_SQL, [phone])).rows.length;
+      const records = (await db.query(PHONE_RECORDS_VOID_SQL, [phone])).rows.length;
+      return { links, records };
+    },
+    async voidRefActions(refType, refId, at) {
+      const values = [refType, refId, at.toISOString()];
+      const links = (await db.query(REF_LINKS_VOID_SQL, values)).rows.length;
+      const records = (await db.query(REF_RECORDS_VOID_SQL, values)).rows.length;
+      return { links, records };
+    },
+    async voidStaffActions(vendorId, staffId) {
+      const links = (await db.query(STAFF_LINKS_VOID_SQL, [vendorId, staffId])).rows.length;
+      const records = (await db.query(STAFF_RECORDS_VOID_SQL, [staffId])).rows.length;
+      return { links, records };
+    },
+    async writeEvent(envelope) {
+      await authsecOutbox.insert(sqlTx, envelope);
+    },
+  };
+}
+
+export function postgresVendorStore(connect: Connect): VendorActionStore {
+  return {
+    transaction: (work, access = "write") =>
+      withSystemActor(connect, (db) => work(vendorTx(db)), access),
+    findVendorLinkByHash: (tokenHash) =>
+      withSystemActor(connect, async (db) => {
+        const { rows } = await db.query(VENDOR_LINK_FIND_SQL, [tokenHash]);
+        return rows[0] === undefined ? undefined : vendorLinkOf(rows[0]);
+      }),
+    deleteOldSignals: (olderThanMinutes, limit) =>
+      withSystemActor(
+        connect,
+        async (db): Promise<number> =>
+          (await db.query(SIGNAL_RETENTION_SQL, [olderThanMinutes, limit])).rows.length,
         "write",
       ),
   };

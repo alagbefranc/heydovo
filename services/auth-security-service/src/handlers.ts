@@ -17,9 +17,18 @@ import type { LinkCreationDeps } from "./secure-links";
 import { verifyApplicantSession, verifyStaffSession, verifyVendorSession } from "./sessions";
 import type { SessionDeps } from "./sessions";
 import type { StaffApprovalDeps } from "./staff-approvals";
+import {
+  createVendorActionLink,
+  getCommandPolicy,
+  issueActionCode,
+  recordCommandSignal,
+  useVendorActionLink,
+  verifyActionCode,
+} from "./vendor-actions";
+import type { VendorActionDeps } from "./vendor-actions";
 
 /**
- * The methods of slices 1, 1b, 2, 3 and 4, independent of how they are reached: src/index.ts puts each on its
+ * The methods of slices 1, 1b, 2, 3, 4 and 5, independent of how they are reached: src/index.ts puts each on its
  * entrypoint. Every call:
  * - takes `(input, meta)` as packages/sdk sends it: `meta` is `RpcMeta` (the correlationId);
  * - validates its input and its output against packages/contracts;
@@ -37,7 +46,8 @@ export type Deps = SessionDeps &
   OtpDeps &
   LinkCreationDeps &
   FreezeDeps &
-  StaffApprovalDeps;
+  StaffApprovalDeps &
+  VendorActionDeps;
 
 const sqlState = (error: unknown): string | undefined => {
   if (error === null || typeof error !== "object") return undefined;
@@ -125,6 +135,21 @@ export function createHandlers(deps: Deps) {
       ),
     redeemStaffApprovals: (input: unknown, meta: unknown) =>
       run("redeemStaffApprovals", meta, () => redeemStaffApprovals(deps, input)),
+    // Slice 5: vendor action links, action records and the step-up hour (§8, §14, §17).
+    createVendorActionLink: (caller: ServiceName) => (input: unknown, meta: unknown) =>
+      run("createVendorActionLink", meta, () => createVendorActionLink(deps, input, caller)),
+    useVendorActionLink: (input: unknown, meta: unknown) =>
+      run("useVendorActionLink", meta, () => useVendorActionLink(deps, input)),
+    issueActionCode: (caller: ServiceName) => (input: unknown, meta: unknown) =>
+      run("issueActionCode", meta, () => issueActionCode(deps, input, caller)),
+    verifyActionCode: (input: unknown, meta: unknown) =>
+      run("verifyActionCode", meta, () => verifyActionCode(deps, input)),
+    getCommandPolicy: (input: unknown, meta: unknown) =>
+      run("getCommandPolicy", meta, () => getCommandPolicy(deps, input)),
+    recordCommandSignal: (input: unknown, meta: unknown) =>
+      run("recordCommandSignal", meta, (correlationId) =>
+        recordCommandSignal(deps, input, correlationId),
+      ),
   };
 }
 

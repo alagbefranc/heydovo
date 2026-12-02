@@ -55,12 +55,13 @@ export const authSecurityEventFixtures: EventFixtures<typeof authSecurityEvents>
       {
         subjectType: "staff_phone",
         subjectId: sample.vendorPhone,
-        kind: "coded_lock",
+        kind: "step_up",
         until: sample.later,
       },
     ],
     invalid: [
       { ...block, kind: "banned" },
+      { ...block, kind: "coded_lock" },
       { ...block, subjectId: "someone" },
       { subjectType: "vendor", subjectId: sample.vendorId, kind: "frozen" },
     ],

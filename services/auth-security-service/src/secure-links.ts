@@ -83,6 +83,9 @@ export function lifetimeMinutes(purpose: LinkPurpose, ttl: LinkTtl): number | un
       return PAY_LINK_MINUTES;
     case "privacy":
       return PRIVACY_LINK_MINUTES;
+    // Made by `createVendorActionLink` (src/vendor-actions.ts), never here.
+    case "vendor_action":
+      return undefined;
   }
 }
 

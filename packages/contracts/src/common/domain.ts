@@ -13,7 +13,7 @@ export const ActorKind = z
 
 /** The door an action came through. Optional on the event envelope's actor. */
 export const ActorVia = z
-  .enum(["portal", "admin_portal", "sms", "rcs", "whatsapp", "voice", "mcp", "system"])
+  .enum(["portal", "admin_portal", "sms", "rcs", "whatsapp", "voice", "mcp", "system", "link"])
   .meta({ id: "ActorVia" });
 
 /**
@@ -24,9 +24,12 @@ export const Actor = z
   .strictObject({ kind: ActorKind, id: z.uuid().optional(), via: ActorVia.optional() })
   .meta({ id: "Actor" });
 
-/** The doors a vendor action can come through (docs/ALGORITHMS.md §17). */
+/**
+ * The doors a vendor action can come through (docs/ALGORITHMS.md §17). `link`: the one-tap vendor
+ * action link's button (§8, D-081 C10), the actor built by auth-security from the link.
+ */
 export const VendorActorVia = z
-  .enum(["portal", "sms", "rcs", "whatsapp"])
+  .enum(["portal", "sms", "rcs", "whatsapp", "link"])
   .meta({ id: "VendorActorVia" });
 
 /**
@@ -231,6 +234,12 @@ export const LinkPurpose = z
     "clients",
     /** Unfreezing an account yourself: the link, then an OTP, then the PIN (answer 1b, 2026-11-30). */
     "unfreeze",
+    /**
+     * The vendor's one-tap action link (D-074 item 2, D-081 A1): ready on a delivery order, or a
+     * store's pause; bound to the staff member and phone, the order (or location) and the action;
+     * one use (docs/ALGORITHMS.md §8, §14, §17).
+     */
+    "vendor_action",
   ])
   .meta({ id: "LinkPurpose" });
 
@@ -257,7 +266,6 @@ export const BlockKind = z
     /** A PIN reset after 90+ days without activity: support checks identity before the wallet unlocks (AUTH.md §2). */
     "inactive_reset",
     "step_up",
-    "coded_lock",
     "staff_phone_frozen",
   ])
   .meta({ id: "BlockKind" });

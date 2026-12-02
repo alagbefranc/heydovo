@@ -27,6 +27,7 @@ const EXPECTED: Record<string, readonly string[]> = {
     "setPin",
     "startOtp",
     "unfreeze",
+    "useVendorActionLink",
     "verifyOtp",
     "verifyPin",
   ],
@@ -35,7 +36,8 @@ const EXPECTED: Record<string, readonly string[]> = {
   // createSecureLink has five callers (one entrypoint each); only these two rows exist (D-085
   // reading 3), so the other three callers' purposes are on no entrypoint yet.
   WalletApi: ["createSecureLink", "redeemApproval", "redeemStaffApprovals"],
-  OrderBookingApi: ["createSecureLink", "getSpendAllowance"],
+  // Slice 5: order-booking's ready link joins its entrypoint (D-085 reading 3).
+  OrderBookingApi: ["createSecureLink", "createVendorActionLink", "getSpendAllowance"],
 };
 /** Who binds each internal entrypoint: the contract's single caller of its methods. */
 const CALLERS: Record<string, string> = {
@@ -96,8 +98,14 @@ describe("entrypoints", () => {
         // The session checks are not routes: the gateway calls them to verify a proof. The
         // internal methods sit on their caller's entrypoint (checked above).
         const internal = Object.keys(CALLERS).find((name) => EXPECTED[name]?.includes(method));
-        const home =
-          internal ?? (method === "verifyStaffSession" ? "AdminPortalApi" : "VendorPortalApi");
+        const gatewayHome: Record<string, string> = {
+          verifyStaffSession: "AdminPortalApi",
+          verifyVendorSession: "VendorPortalApi",
+          verifyApplicantSession: "VendorPortalApi",
+          // The vendor action page's one POST: the gateway uses the link, then calls the service.
+          useVendorActionLink: "SecurePagesApi",
+        };
+        const home = internal ?? gatewayHome[method] ?? "none";
         expect(EXPECTED[home]).toContain(method);
       } else {
         expect(EXPECTED[route.entrypoint]).toContain(method);
@@ -173,6 +181,30 @@ describe("the real configuration over RPC", () => {
     await expect(call("WalletApi", "redeemApproval", {})).rejects.toMatchObject({
       code: "VALIDATION_FAILED",
     });
+  });
+
+  it("slice 5 over RPC: order-booking asks only for the ready link; the page's use fails closed without a database", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const link = {
+      staffId: uuidv7(),
+      vendorId: uuidv7(),
+      locationId: uuidv7(),
+      phoneE164: "+14165550167",
+      idempotencyKey: "vendor:entrypoint-test",
+    };
+    await expect(
+      call("OrderBookingApi", "createVendorActionLink", { ...link, action: "pause" }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(
+      call("OrderBookingApi", "createVendorActionLink", {
+        ...link,
+        action: "ready",
+        orderId: uuidv7(),
+      }),
+    ).rejects.toMatchObject({ code: "UNAVAILABLE" });
+    await expect(
+      call("SecurePagesApi", "useVendorActionLink", { token: newLinkToken() }),
+    ).rejects.toMatchObject({ code: "UNAVAILABLE" });
   });
 
   it("slice 3 over RPC: no code sender, no link base URL and no database all fail closed", async () => {

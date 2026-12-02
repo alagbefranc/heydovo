@@ -3,7 +3,7 @@ import { SETTINGS_DEFAULTS } from "@heydovo/contracts";
 import type { RpcStub } from "@heydovo/sdk";
 
 import { Config } from "./config";
-import { hyperdriveConnect, postgresPinStore, postgresStore } from "./db";
+import { hyperdriveConnect, postgresPinStore, postgresStore, postgresVendorStore } from "./db";
 import { createHandlers } from "./handlers";
 import type { Handlers } from "./handlers";
 import { correlationIdFrom } from "./lib/correlation";
@@ -23,7 +23,7 @@ import type { SessionVerifier } from "./supabase-jwt";
 import { userProfilesFrom } from "./user-service";
 
 /**
- * auth-security-service, step 6 slices 1, 1b, 2, 3 and 4 (D-082 to D-087): `resolveLink`, the
+ * auth-security-service, step 6 slices 1, 1b, 2, 3, 4 and 5 (D-082 to D-088): `resolveLink`, the
  * three session checks (with the live-session check, the staff idle limit and the vendor selector),
  * `listBlocks`, the PIN (`setPin`, `verifyPin`), link creation, one-time codes, freezes and lifts,
  * and staff approvals. services/auth-security-service/CLAUDE.md, "Built (step 6, slice 1)",
@@ -33,16 +33,20 @@ import { userProfilesFrom } from "./user-service";
  * infra/bindings/allow-list.json), each exposing only its own methods and built by composition
  * (RPC exposes inherited methods, so no entrypoint extends another):
  * - SecurePagesApi (api-gateway for secure-pages): resolveLink, setPin, verifyPin, startOtp,
- *   verifyOtp, freeze, unfreeze
+ *   verifyOtp, freeze, unfreeze, useVendorActionLink (slice 5, internal: the gateway's)
  * - VendorPortalApi (api-gateway for the vendor portal): verifyVendorSession, verifyApplicantSession
  * - AdminPortalApi (api-gateway for the admin portal): verifyStaffSession, listBlocks, liftBlock,
  *   approveStaffAction
  * - WalletApi (wallet-payments-service): redeemApproval, redeemStaffApprovals, createSecureLink
  *   (topup, pay_link)
- * - OrderBookingApi (order-booking-service): getSpendAllowance, createSecureLink (pin_approve, track)
+ * - OrderBookingApi (order-booking-service): getSpendAllowance, createSecureLink (pin_approve, track),
+ *   createVendorActionLink (ready)
  * The other callers of createSecureLink, startOtp and verifyOtp (agent-orchestrator,
  * notification-service, mcp-connector-service, vendor-service) need a new guarded entrypoint each,
- * which the owner approves first: until then those methods are built and on no entrypoint.
+ * which the owner approves first: until then those methods are built and on no entrypoint. The same
+ * holds for slice 5's vendor-service pause link and agent-orchestrator's issueActionCode,
+ * verifyActionCode, getCommandPolicy and recordCommandSignal (and notification-service's
+ * issueActionCode).
  * The default export answers `GET /health` only and has no RPC methods; the Worker has no route.
  */
 
@@ -115,6 +119,8 @@ function handlersFor(env: Env): Handlers {
     vendorStatuses: vendorStatusFromCache(store),
     pinStates: pinStateFromTable(pinStore),
     pinStore,
+    // Slice 5: vendor action links, action records, command signals.
+    vendorActions: postgresVendorStore(connect),
     // Without a pepper only the PIN methods that hash answer UNAVAILABLE (logged at error).
     pinHasher: pinHasherFromConfig(config),
     // Not built yet (D-076, step 8): no reset factor passes, so a pin_reset link sets no PIN.
@@ -167,6 +173,15 @@ export class SecurePagesApi extends WorkerEntrypoint<Env> {
   async unfreeze(input: unknown, meta: unknown): Promise<unknown> {
     return handlersFor(this.env).unfreeze(input, meta);
   }
+
+  /**
+   * Slice 5: the vendor action page's one POST (behind Turnstile at the gateway). Internal: the
+   * gateway alone calls it, then calls order-booking `markReady` or vendor-service
+   * `pauseLocation` with the actor it returns (D-081 A1, C10).
+   */
+  async useVendorActionLink(input: unknown, meta: unknown): Promise<unknown> {
+    return handlersFor(this.env).useVendorActionLink(input, meta);
+  }
 }
 
 /** wallet-payments-service alone (D-085 item 3 and reading 3; infra/bindings/allow-list.json). */
@@ -195,6 +210,11 @@ export class OrderBookingApi extends WorkerEntrypoint<Env> {
   /** `pin_approve` and `track`. */
   async createSecureLink(input: unknown, meta: unknown): Promise<unknown> {
     return handlersFor(this.env).createSecureLink("order-booking-service")(input, meta);
+  }
+
+  /** Slice 5: the vendor's ready link (D-081 C10). */
+  async createVendorActionLink(input: unknown, meta: unknown): Promise<unknown> {
+    return handlersFor(this.env).createVendorActionLink("order-booking-service")(input, meta);
   }
 }
 

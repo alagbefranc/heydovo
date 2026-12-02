@@ -5,6 +5,7 @@ import { z } from "zod";
 import { invariant, refuse } from "./refuse";
 import type { PinState, PinStateSource, UserProfileSource } from "./sources";
 import type { AuthStore, BlockRow, LinkRow } from "./store";
+import type { VendorActionStore, VendorLinkRow } from "./vendor-store";
 
 /**
  * `resolveLink` (docs/ALGORITHMS.md §8; D-021): what a secure page's link token stands for.
@@ -61,6 +62,8 @@ const ResolveInput = z.strictObject({ token: LinkToken });
 
 export interface LinkDeps {
   store: AuthStore;
+  /** Slice 5: vendor action links live in their own table (src/vendor-actions.ts). */
+  vendorActions?: VendorActionStore;
   pinStates: PinStateSource;
   profiles: UserProfileSource;
   now: () => number;
@@ -123,8 +126,16 @@ export async function resolveLink(
   const parsed = ResolveInput.safeParse(input);
   if (!parsed.success) throw refuse("LINK_INVALID");
 
-  const row = await deps.store.findLinkByTokenHash(await sha256Hex(parsed.data.token));
-  if (row === undefined || !isPurpose(row.purpose)) throw refuse("LINK_INVALID");
+  const tokenHash = await sha256Hex(parsed.data.token);
+  const row = await deps.store.findLinkByTokenHash(tokenHash);
+  if (row === undefined) {
+    const vendorLink = await deps.vendorActions?.findVendorLinkByHash(tokenHash);
+    if (vendorLink !== undefined) return vendorLinkView(deps, vendorLink);
+  }
+  // A vendor action link lives only in its own table (0011): one in `secure_links` is not one.
+  if (row === undefined || !isPurpose(row.purpose) || row.purpose === "vendor_action") {
+    throw refuse("LINK_INVALID");
+  }
   const link = { ...row, purpose: row.purpose };
   if (link.usedAt !== undefined && link.purpose !== "track") throw refuse("LINK_USED");
   if (link.expiresAt.getTime() <= deps.now()) throw refuse("LINK_EXPIRED");
@@ -149,6 +160,28 @@ export async function resolveLink(
     userId: link.userId,
     ...(link.refType === undefined ? {} : { refType: link.refType }),
     ...(link.refId === undefined ? {} : { refId: link.refId }),
+  });
+  if (!output.success) throw invariant("INTERNAL_ERROR", "output fails the contract");
+  return output.data;
+}
+
+/**
+ * A vendor action link's page (D-081 A1): opening it does nothing. The staff member is the
+ * subject (`userId`, which the gateway counts requests against), the order the ref of a ready
+ * link; no one-time code and no PIN (`not_set`); English until the page's wording is set (step 14).
+ */
+function vendorLinkView(deps: LinkDeps, link: VendorLinkRow): ResolveLinkOutput {
+  if (link.usedAt !== undefined) throw refuse("LINK_USED");
+  if (link.expiresAt.getTime() <= deps.now()) throw refuse("LINK_EXPIRED");
+  const output = resolveLinkDef.output.safeParse({
+    purpose: "vendor_action",
+    locale: "en",
+    expiresAt: link.expiresAt.toISOString(),
+    pinState: "not_set",
+    linkId: link.id,
+    otpRequired: false,
+    userId: link.staffId,
+    ...(link.orderId === undefined ? {} : { refType: "order", refId: link.orderId }),
   });
   if (!output.success) throw invariant("INTERNAL_ERROR", "output fails the contract");
   return output.data;

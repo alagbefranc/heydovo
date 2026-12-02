@@ -18,7 +18,6 @@ import type { BlockKind } from "@heydovo/contracts";
  *   (BLOCK_NOT_LIFTABLE), so it still ends only at its `until` (D-087 readings).
  * - `inactive_reset`: support, after the identity check (one staff member).
  * - `step_up` and `staff_phone_frozen` (a vendor's phone): one staff member.
- * - `coded_lock`: nothing sets it any more (D-081 C7); one staff member, so a leftover can go.
  * Every lift of a block on a customer needs the identity check passed; on a staff phone it is
  * recorded but not required (§18 names none for those).
  */
@@ -42,7 +41,6 @@ export function liftRule(
     case "inactive_reset":
     case "step_up":
     case "staff_phone_frozen":
-    case "coded_lock":
       return "one";
   }
 }

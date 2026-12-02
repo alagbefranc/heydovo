@@ -53,7 +53,6 @@ const VENDOR_KEYS = [
   "vendor.new_booking",
   "vendor.order_reminder",
   "vendor.accepted_ready_prompt",
-  "vendor.code_reprompt",
   "vendor.already_done",
   "vendor.late_reply",
   "vendor.order_cancelled",
@@ -61,8 +60,6 @@ const VENDOR_KEYS = [
   "vendor.paused",
   "vendor.resumed",
   "vendor.stepup_code_required",
-  "vendor.sms_locked",
-  "vendor.wrong_code",
   "vendor.help",
   "vendor.which_do_you_mean",
   "vendor.payout_sent",
@@ -77,7 +74,6 @@ const NOT_ME_LINK_KEYS = [
   "vendor.paused",
   "vendor.resumed",
   "vendor.stepup_code_required",
-  "vendor.sms_locked",
 ];
 
 /** Customer "Was this you?" alerts (docs/CONVERSATION.md §6): buttons when rich, a coded reply when plain. */
@@ -160,9 +156,9 @@ function allTexts(def: TemplateDef): string[] {
 }
 
 describe("template registry", () => {
-  it("has exactly the 51 documented keys", () => {
+  it("has exactly the 48 documented keys", () => {
     expect(Object.keys(TEMPLATES).sort()).toEqual([...CUSTOMER_KEYS, ...VENDOR_KEYS].sort());
-    expect(ALL_TEMPLATES).toHaveLength(51);
+    expect(ALL_TEMPLATES).toHaveLength(48);
   });
 
   it("puts each key in the right audience", () => {
@@ -310,19 +306,18 @@ describe.each(ALL_TEMPLATES.map((def) => [def.key, def] as const))("%s", (key, d
   }
 
   if (WAS_THIS_YOU_KEYS.includes(key)) {
-    it("asks 'Was this you?': two buttons when rich, the coded 'not me' reply when plain", () => {
+    it("asks 'Was this you?': two buttons when rich, the `not_me` link when plain, no code (D-074)", () => {
       const shape = Object.keys(shapeOf(def));
-      expect(shape).toContain("code");
-      // The SMS form also carries the `not_me` link, a fallback when typed tries are used up (D-047).
+      expect(shape).not.toContain("code");
       expect(shape).toContain("notMeUrl");
-      expect(def.sensitiveVars).toContain("code");
+      expect(def.sensitiveVars).not.toContain("code");
       expect(def.rich?.buttons.map((b) => b.kind)).toEqual(["was_me", "not_me"]);
       expect(def.rich?.buttons.map((b) => b.label.en)).toEqual([
         "Yes, it was me",
         "That wasn't me",
       ]);
+      expect(def.vars.safeParse({ ...validOf(key)[0], code: "4F9" }).success).toBe(false);
       for (const vars of validOf(key)) {
-        const code = String(vars["code"]);
         const en = renderAny(def, "en", vars);
         const fr = renderAny(def, "fr", vars);
         expect(en.text).toContain("Was this you?");
@@ -330,14 +325,10 @@ describe.each(ALL_TEMPLATES.map((def) => [def.key, def] as const))("%s", (key, d
         expect(fr.text).toContain("Était-ce vous?");
         expect(fr.rich?.text).toContain("Était-ce vous?");
         const url = String(vars["notMeUrl"]);
-        expect(en.text).toContain(
-          `If it wasn't you, reply "not me ${code}" or tap this secure link: ${url}`,
-        );
-        expect(fr.text).toContain(
-          `Si ce n'était pas vous, répondez « pas moi ${code} » ou touchez ce lien sécurisé : ${url}`,
-        );
+        expect(en.text).toContain(`If it wasn't you, tap this secure link: ${url}`);
+        expect(fr.text).toContain(`Si ce n'était pas vous, touchez ce lien sécurisé : ${url}`);
         for (const out of [en, fr]) {
-          expect(out.rich?.text).not.toContain(code);
+          expect(out.text).not.toMatch(/not me|pas moi|reply|répondez/i);
           expect(out.rich?.text).not.toContain(url);
           expect(out.text).not.toMatch(/unlock|débloqu/i);
         }
@@ -358,13 +349,8 @@ describe("customer templates", () => {
     }
   });
 
-  it("only the alerts and a paid cancellation by SMS take a code", () => {
-    expect(
-      customerDefs
-        .filter((def) => "code" in shapeOf(def))
-        .map((def) => def.key)
-        .sort(),
-    ).toEqual(["cancel.confirm", ...WAS_THIS_YOU_KEYS].sort());
+  it("no customer template takes a typed code any more (D-074, D-081 A2)", () => {
+    expect(customerDefs.filter((def) => "code" in shapeOf(def)).map((def) => def.key)).toEqual([]);
   });
 
   it("only security.not_me_link and the 'Was this you?' alerts take a 'not me' link", () => {
@@ -476,27 +462,33 @@ describe("customer templates", () => {
     const def = TEMPLATES["cancel.confirm"];
     const paid = { ref: "D4821", refundCents: 3014, paidCents: 3564, refundTo: "card" } as const;
 
-    it("asks naturally and, with a code, asks to include it in the reply (plain form only)", () => {
-      const en = render(def, "en", { ...paid, code: "4F9" });
-      const fr = render(def, "fr", { ...paid, code: "4F9" });
+    const url = "https://heydovo.com/l/cancel-token";
+
+    it("a refund less than what was paid carries the paid-cancellation link, plain and rich (D-074, D-079)", () => {
+      const en = render(def, "en", { ...paid, cancelUrl: url });
+      const fr = render(def, "fr", { ...paid, cancelUrl: url });
       expect(en.text).toBe(
-        "Want me to cancel order D4821? You'd get $30.14 back on your card within 5 to 10 business days (you paid $35.64). To confirm by text, include the code 4F9 in your reply.",
+        `Want me to cancel order D4821? You'd get $30.14 back on your card within 5 to 10 business days (you paid $35.64). To cancel, confirm on this secure page with your PIN: ${url}`,
       );
+      expect(en.rich?.text).toContain(`confirm on this secure page with your PIN: ${url}`);
       expect(fr.text).toContain("Voulez-vous que j'annule la commande D4821?");
-      expect(fr.text).toContain("Pour confirmer par texto, ajoutez le code 4F9 à votre réponse.");
-      expect(en.rich?.text).not.toContain("4F9");
-      expect(fr.rich?.text).not.toContain("4F9");
+      expect(fr.text).toContain(
+        `Pour annuler, confirmez sur cette page sécurisée avec votre NIP : ${url}`,
+      );
+      expect(fr.rich?.text).toContain(url);
+      expect(def.vars.safeParse(paid).success).toBe(false);
+      expect(def.vars.safeParse({ ...paid, code: "4F9", cancelUrl: url }).success).toBe(false);
     });
 
-    it("without a code, has no code sentence", () => {
-      for (const vars of [paid, { ...paid, refundCents: 3564, refundTo: "wallet" } as const]) {
-        for (const locale of LOCALES) {
-          const out = render(def, locale, vars);
-          expect(out.text).not.toMatch(/code/);
-          expect(out.text).toMatch(locale === "en" ? /^Want me to cancel/ : /^Voulez-vous/);
-        }
+    it("a full refund needs no page: no link, no code (D-075)", () => {
+      const full = { ...paid, refundCents: 3564, refundTo: "wallet" } as const;
+      expect(def.vars.safeParse({ ...full, cancelUrl: url }).success).toBe(false);
+      for (const locale of LOCALES) {
+        const out = render(def, locale, full);
+        expect(out.text).not.toMatch(/code|https:/);
+        expect(out.text).toMatch(locale === "en" ? /^Want me to cancel/ : /^Voulez-vous/);
       }
-      expect(render(def, "en", { ...paid, refundCents: 3564, refundTo: "wallet" }).text).toContain(
+      expect(render(def, "en", full).text).toContain(
         "You'd get the full $35.64 back in your wallet right away.",
       );
     });
@@ -515,11 +507,10 @@ describe("customer templates", () => {
         render(def, "en", {
           event: "pin_reset",
           at: "a minute ago",
-          code: "4F9",
           notMeUrl: "https://heydovo.com/l/abc",
         }).text,
       ).toBe(
-        `Your Hey Dovo PIN was reset a minute ago. Was this you? If it wasn't you, reply "not me 4F9" or tap this secure link: https://heydovo.com/l/abc`,
+        `Your Hey Dovo PIN was reset a minute ago. Was this you? If it wasn't you, tap this secure link: https://heydovo.com/l/abc`,
       );
     });
 
@@ -570,47 +561,42 @@ describe("vendor templates", () => {
     },
   );
 
-  const codedDefs = vendorDefs.filter((def) => "code" in shapeOf(def));
-
-  it("only the steps whose code we text take one (READY on a delivery, pausing)", () => {
-    expect(codedDefs.map((def) => def.key).sort()).toEqual(
-      [
-        "vendor.accepted_ready_prompt",
-        "vendor.code_reprompt",
-        "vendor.pause_confirm",
-        "vendor.wrong_code",
-      ].sort(),
-    );
+  it("no vendor template takes a typed code any more (D-074, D-081 A2)", () => {
+    expect(vendorDefs.filter((def) => "code" in shapeOf(def)).map((def) => def.key)).toEqual([]);
   });
 
-  it.each(codedDefs.map((def) => [def.key, def] as const))(
-    "%s writes the code in plain words, in the plain form only",
-    (key, def) => {
-      const withCode = validOf(key).filter((vars) => typeof vars["code"] === "string");
-      expect(withCode.length, "needs a fixture with a code").toBeGreaterThanOrEqual(1);
-      for (const vars of withCode) {
-        const code = String(vars["code"]);
-        for (const locale of LOCALES) {
-          const out = renderAny(def, locale, vars);
-          expect(out.text).toContain(code);
-          expect(out.text).toMatch(
-            locale === "en"
-              ? new RegExp(`(?:add|reply with) ${code}\\.`)
-              : new RegExp(`(?:ajoutant|répondez avec) ${code}\\.`),
-          );
-          expect(out.rich?.text ?? "").not.toContain(code);
-        }
-        const { code: _dropped, ...withoutCode } = vars;
-        if (def.vars.safeParse(withoutCode).success) {
-          for (const locale of LOCALES) {
-            expect(renderAny(def, locale, withoutCode).text).not.toContain(code);
-          }
-        }
-      }
-    },
-  );
+  it("ready on a delivery order and pausing carry the one-tap link in the plain form only, masked when stored (§14)", () => {
+    const readyUrl = "https://heydovo.com/l/ready-token";
+    const pauseUrl = "https://heydovo.com/l/pause-token";
+    const accepted = TEMPLATES["vendor.accepted_ready_prompt"];
+    const pause = TEMPLATES["vendor.pause_confirm"];
+    expect(accepted.sensitiveVars).toEqual(["readyUrl"]);
+    expect(pause.sensitiveVars).toEqual(["pauseUrl"]);
+    const en = render(accepted, "en", { ref: "D4821", readyBy: "6:40 pm", readyUrl });
+    expect(en.text).toBe(
+      `D4821 accepted, ready by 6:40 pm. When it's ready, tap here: ${readyUrl}`,
+    );
+    expect(en.rich?.text).not.toContain(readyUrl);
+    expect(render(accepted, "fr", { ref: "D4821", readyBy: "18 h 40", readyUrl }).text).toBe(
+      `D4821 acceptée, prête vers 18 h 40. Quand c'est prêt, touchez ici : ${readyUrl}`,
+    );
+    // A pickup order has no link: ready is a plain message.
+    expect(render(accepted, "en", { ref: "D4821" }).text).toBe(
+      "D4821 accepted. When it's ready, just tell me.",
+    );
+    const p = render(pause, "en", { storeName: "Mama's Market", pauseUrl });
+    expect(p.text).toBe(
+      `Pause new orders at Mama's Market? They stay stopped until you tell me to reopen. To pause, tap here: ${pauseUrl}`,
+    );
+    expect(p.rich?.text).not.toContain(pauseUrl);
+    expect(render(pause, "fr", { storeName: "Mama's Market", pauseUrl }).text).toContain(
+      `Pour mettre en pause, touchez ici : ${pauseUrl}`,
+    );
+    // The plain form always carries the pause link (an RCS message can fall back to SMS).
+    expect(pause.vars.safeParse({ storeName: "Mama's Market" }).success).toBe(false);
+  });
 
-  it("never takes a step-up code: it is only in the dashboard and the owner's push or email", () => {
+  it("new orders, bookings, reminders and pause notices never take a code", () => {
     for (const key of [
       "vendor.new_order",
       "vendor.new_booking",
@@ -624,7 +610,7 @@ describe("vendor templates", () => {
     }
   });
 
-  it("vendor.stepup_code_required says where the code is and never contains one", () => {
+  it("vendor.stepup_code_required says store actions work only in the vendor dashboard until the hour ends, with no code (D-074 item 4)", () => {
     const def = TEMPLATES["vendor.stepup_code_required"];
     expect(Object.keys(shapeOf(def))).not.toContain("code");
     for (const vars of validOf(def.key)) {
@@ -634,37 +620,25 @@ describe("vendor templates", () => {
       for (const out of [en, fr]) {
         for (const t of [out.text, out.rich?.text ?? ""]) {
           expect(t.replace(url, "")).not.toMatch(CODE_SHAPED);
+          expect(t).not.toMatch(/\bcode\b/i);
+          expect(t).toContain(String(vars["until"]));
         }
       }
       for (const t of [en.text, en.rich?.text ?? ""]) {
-        expect(t).toContain(String(vars["until"]));
-        expect(t).toContain("never text that code");
-        expect(t).toMatch(/dashboard when you're signed in/);
-        expect(t).toMatch(/owner gets it by push or email/);
+        expect(t).toMatch(/only in the vendor dashboard/);
+        expect(t).toMatch(/2-step verification/);
       }
       for (const t of [fr.text, fr.rich?.text ?? ""]) {
-        expect(t).toContain("tableau de bord");
-        expect(t).toMatch(/notification ou par courriel/);
+        expect(t).toMatch(/seulement dans le tableau de bord du commerce/);
+        expect(t).toMatch(/vérification en deux étapes/);
       }
     }
   });
 
-  it("vendor.sms_locked: after wrong step-up codes, blocks text and points to the dashboard or WhatsApp (D-047)", () => {
-    const def = TEMPLATES["vendor.sms_locked"];
-    const base = { until: "4:15 pm", notMeUrl: "https://heydovo.com/l/abc" } as const;
-    for (const locale of LOCALES) {
-      const replyCodes = render(def, locale, { ...base, lock: "reply_codes" });
-      const stepUp = render(def, locale, { ...base, lock: "step_up" });
-      for (const t of [replyCodes.text, replyCodes.rich?.text ?? ""]) {
-        expect(t).toContain("4:15 pm");
-        expect(t).toContain("WhatsApp");
-      }
-      for (const t of [stepUp.text, stepUp.rich?.text ?? ""]) {
-        expect(t).toContain("4:15 pm");
-        expect(t).toContain("WhatsApp");
-        expect(t).toMatch(locale === "en" ? /vendor dashboard/ : /tableau de bord du commerce/);
-        expect(t).toMatch(locale === "en" ? /owner has been told/ : /propriétaire a été averti/);
-      }
+  it("the typed-code templates are gone (D-081 C7); the wrong pickup code keeps its own key", () => {
+    const keys: readonly string[] = Object.keys(TEMPLATES);
+    for (const key of ["vendor.sms_locked", "vendor.code_reprompt", "vendor.wrong_code"]) {
+      expect(keys).not.toContain(key);
     }
   });
 
@@ -686,23 +660,12 @@ describe("vendor templates", () => {
 
   it("matches the documented wording of the vendor samples", () => {
     const accepted = TEMPLATES["vendor.accepted_ready_prompt"];
-    expect(render(accepted, "en", { ref: "D4821", readyBy: "6:40 pm", code: "4F9" }).text).toBe(
-      "D4821 accepted, ready by 6:40 pm. When it's ready, just tell me and add 4F9.",
+    expect(render(accepted, "en", { ref: "D4821", readyBy: "6:40 pm" }).text).toBe(
+      "D4821 accepted, ready by 6:40 pm. When it's ready, just tell me.",
     );
-    expect(render(accepted, "fr", { ref: "D4821", readyBy: "18 h 40", code: "4F9" }).text).toBe(
-      "D4821 acceptée, prête vers 18 h 40. Quand c'est prêt, dites-le-moi en ajoutant 4F9.",
+    expect(render(accepted, "fr", { ref: "D4821", readyBy: "18 h 40" }).text).toBe(
+      "D4821 acceptée, prête vers 18 h 40. Quand c'est prêt, dites-le-moi.",
     );
-    expect(
-      render(TEMPLATES["vendor.code_reprompt"], "en", {
-        action: "ready",
-        ref: "D4821",
-        code: "7K3",
-      }).text,
-    ).toBe("To mark D4821 ready, just tell me again and add 7K3.");
-    expect(
-      render(TEMPLATES["vendor.pause_confirm"], "en", { storeName: "Mama's Market", code: "9C4" })
-        .text,
-    ).toContain("If yes, reply with 9C4.");
     expect(
       render(TEMPLATES["vendor.which_do_you_mean"], "en", { word: "yes", vendorRef: "D4821" }).text,
     ).toBe("Is that for store order D4821?");
