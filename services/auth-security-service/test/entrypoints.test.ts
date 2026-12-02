@@ -31,10 +31,10 @@ const EXPECTED: Record<string, readonly string[]> = {
     "verifyPin",
   ],
   VendorPortalApi: ["verifyApplicantSession", "verifyVendorSession"],
-  AdminPortalApi: ["liftBlock", "listBlocks", "verifyStaffSession"],
+  AdminPortalApi: ["approveStaffAction", "liftBlock", "listBlocks", "verifyStaffSession"],
   // createSecureLink has five callers (one entrypoint each); only these two rows exist (D-085
   // reading 3), so the other three callers' purposes are on no entrypoint yet.
-  WalletApi: ["createSecureLink", "redeemApproval"],
+  WalletApi: ["createSecureLink", "redeemApproval", "redeemStaffApprovals"],
   OrderBookingApi: ["createSecureLink", "getSpendAllowance"],
 };
 /** Who binds each internal entrypoint: the contract's single caller of its methods. */
@@ -224,6 +224,31 @@ describe("the real configuration over RPC", () => {
     const errors = lines.filter((line) => line.includes('"level":"error"')).join("\n");
     expect(errors).toContain("no OTP pepper configured");
     expect(errors).toContain("no secure link base URL configured");
+  });
+
+  it("slice 4 over RPC: staff approvals on their entrypoints, failing closed without a database", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    await expect(
+      call("WalletApi", "redeemStaffApprovals", {
+        approvalIds: ["A".repeat(22)],
+        bound: { action: "refund", refType: "order", refId: uuidv7(), amountCents: 100 },
+        idempotencyKey: "hold:entrypoint-test",
+      }),
+    ).rejects.toMatchObject({ code: "UNAVAILABLE" });
+    await expect(call("WalletApi", "redeemStaffApprovals", {})).rejects.toMatchObject({
+      code: "VALIDATION_FAILED",
+    });
+    // A malformed staff session is refused before anything is asked.
+    await expect(
+      call("AdminPortalApi", "approveStaffAction", {
+        staffJwt: "not-a-jwt",
+        action: "refund",
+        refType: "order",
+        refId: uuidv7(),
+        amountCents: 100,
+        idempotencyKey: "approve:entrypoint-test",
+      }),
+    ).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
   });
 
   it("refuses a malformed PIN request before anything else", async () => {

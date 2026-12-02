@@ -2,7 +2,16 @@ import type { BlockKind, Envelope } from "@heydovo/contracts";
 
 import { uuidv7 } from "../src/lib/ids";
 import type { PinHasher } from "../src/pin-hash";
-import type { NewApproval, OtpRow, PinRow, PinStore, PinTx, SecurityEvent } from "../src/pin-store";
+import type {
+  NewApproval,
+  NewStaffApproval,
+  OtpRow,
+  PinRow,
+  PinStore,
+  PinTx,
+  SecurityEvent,
+  StaffApprovalRow,
+} from "../src/pin-store";
 import type { BlockRow } from "../src/store";
 import type { MemoryStore } from "./helpers";
 import { NOW } from "./helpers";
@@ -33,6 +42,16 @@ export interface StoredOtp extends OtpRow {
   idempotencyKey: string;
 }
 
+/** `staff_approvals` (slice 4): the row as 0010 stores it. */
+export interface StoredStaffApproval extends Omit<NewStaffApproval, "validHours"> {
+  createdAt: Date;
+  expiresAt: Date;
+  redeemedAt: Date | undefined;
+  redeemKey: string | undefined;
+  redeemedWith: number | undefined;
+  voidedAt: Date | undefined;
+}
+
 export interface MemoryPinStore extends PinStore {
   pins: Map<string, PinRow>;
   linkMeta: Map<string, LinkMeta>;
@@ -43,6 +62,7 @@ export interface MemoryPinStore extends PinStore {
   /** Every advisory lock key taken. */
   locks: string[];
   approvals: StoredApproval[];
+  staffApprovals: StoredStaffApproval[];
   outbox: Envelope[];
   /** The summary hash each pin_approve link is bound to (LinkRow does not carry it). */
   summaryHashes: Map<string, string>;
@@ -57,6 +77,22 @@ const clone = <T>(value: T): T => structuredClone(value);
 export function memoryPinStore(store: MemoryStore, now: () => number = () => NOW): MemoryPinStore {
   const isLive = (block: BlockRow): boolean =>
     block.liftedAt === undefined && (block.until === undefined || block.until.getTime() > now());
+
+  const staffRow = (a: StoredStaffApproval): StaffApprovalRow => ({
+    id: a.id,
+    approvalHash: a.approvalHash,
+    staffId: a.staffId,
+    action: a.action,
+    refType: a.refType,
+    refId: a.refId,
+    amountCents: a.amountCents,
+    expiresAt: a.expiresAt,
+    redeemedAt: a.redeemedAt,
+    redeemKey: a.redeemKey,
+    redeemedWith: a.redeemedWith,
+    voidedAt: a.voidedAt,
+    approverRole: store.staff.find((row) => row.authUserId === a.staffId)?.role,
+  });
 
   const tx: PinTx = {
     pinForUpdate: (userId) => Promise.resolve(clone(pins.pins.get(userId))),
@@ -490,6 +526,93 @@ export function memoryPinStore(store: MemoryStore, now: () => number = () => NOW
       link.otpVerifiedAt = new Date(now());
       return Promise.resolve(true);
     },
+    // The same rules as src/db.ts's STAFF_APPROVAL_* statements (pgTAP 10 runs them).
+    insertStaffApproval(approval) {
+      const taken = pins.staffApprovals.some(
+        (a) => a.staffId === approval.staffId && a.idempotencyKey === approval.idempotencyKey,
+      );
+      if (taken) return Promise.resolve(undefined);
+      const { validHours, ...rest } = approval;
+      const expiresAt = new Date(now() + validHours * 60 * 60_000);
+      pins.staffApprovals.push({
+        ...rest,
+        createdAt: new Date(now()),
+        expiresAt,
+        redeemedAt: undefined,
+        redeemKey: undefined,
+        redeemedWith: undefined,
+        voidedAt: undefined,
+      });
+      return Promise.resolve({ expiresAt });
+    },
+    staffApprovalByKey(staffId, idempotencyKey) {
+      const row = pins.staffApprovals.find(
+        (a) => a.staffId === staffId && a.idempotencyKey === idempotencyKey,
+      );
+      return Promise.resolve(row === undefined ? undefined : staffRow(row));
+    },
+    staffApprovalsForUpdate(approvalHashes) {
+      return Promise.resolve(
+        pins.staffApprovals
+          .filter((a) => approvalHashes.includes(a.approvalHash))
+          .sort((x, y) => (x.id < y.id ? -1 : 1))
+          .map(staffRow),
+      );
+    },
+    staffApprovalHashesByRedeemKey(redeemKey, lift) {
+      return Promise.resolve(
+        pins.staffApprovals
+          .filter((a) => a.redeemKey === redeemKey && (a.action === "lift_block") === lift)
+          .map((a) => a.approvalHash),
+      );
+    },
+    voidLiftApprovals(blockIds) {
+      let count = 0;
+      for (const a of pins.staffApprovals) {
+        if (
+          a.action === "lift_block" &&
+          blockIds.includes(a.refId) &&
+          a.redeemedAt === undefined &&
+          a.voidedAt === undefined
+        ) {
+          a.voidedAt = new Date(now());
+          count += 1;
+        }
+      }
+      return Promise.resolve(count);
+    },
+    redeemStaffApprovals(ids, redeemKey, redeemedWith) {
+      let count = 0;
+      for (const a of pins.staffApprovals) {
+        if (
+          ids.includes(a.id) &&
+          a.redeemedAt === undefined &&
+          a.voidedAt === undefined &&
+          a.expiresAt.getTime() > now()
+        ) {
+          a.redeemedAt = new Date(now());
+          a.redeemKey = redeemKey;
+          a.redeemedWith = redeemedWith;
+          count += 1;
+        }
+      }
+      return Promise.resolve(count);
+    },
+    staffSoloRefundsSince(staffId, hours) {
+      const since = now() - hours * 60 * 60_000;
+      return Promise.resolve(
+        pins.staffApprovals
+          .filter(
+            (a) =>
+              a.staffId === staffId &&
+              a.action === "refund" &&
+              a.redeemedWith === 1 &&
+              a.redeemedAt !== undefined &&
+              a.redeemedAt.getTime() > since,
+          )
+          .reduce((sum, a) => sum + (a.amountCents ?? 0), 0),
+      );
+    },
   };
 
   const pins: MemoryPinStore = {
@@ -500,6 +623,7 @@ export function memoryPinStore(store: MemoryStore, now: () => number = () => NOW
     otps: [],
     locks: [],
     approvals: [],
+    staffApprovals: [],
     outbox: [],
     summaryHashes: new Map(),
     transactions: 0,
@@ -519,6 +643,7 @@ export function memoryPinStore(store: MemoryStore, now: () => number = () => NOW
         linkHashes: clone(store.linkHashes),
         pins: clone(pins.pins),
         approvals: clone(pins.approvals),
+        staffApprovals: clone(pins.staffApprovals),
         outbox: clone(pins.outbox),
         blocks: clone(store.blocks),
         links: clone(store.links),
@@ -534,6 +659,7 @@ export function memoryPinStore(store: MemoryStore, now: () => number = () => NOW
         for (const [k, v] of saved.linkHashes) store.linkHashes.set(k, v);
         pins.pins = saved.pins;
         pins.approvals = saved.approvals;
+        pins.staffApprovals = saved.staffApprovals;
         pins.outbox = saved.outbox;
         store.blocks.splice(0, store.blocks.length, ...saved.blocks);
         store.links.splice(0, store.links.length, ...saved.links);

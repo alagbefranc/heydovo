@@ -4,6 +4,8 @@ import type {
   LinkPurpose,
   OtpPurpose as OtpPurposeSchema,
   RefType,
+  StaffApprovalAction as StaffApprovalActionSchema,
+  StaffRole,
 } from "@heydovo/contracts";
 import type { z } from "zod";
 
@@ -62,6 +64,7 @@ export interface ApprovalBound {
 }
 
 export type OtpPurpose = z.infer<typeof OtpPurposeSchema>;
+export type StaffApprovalAction = z.infer<typeof StaffApprovalActionSchema>;
 
 /** A link as `createSecureLink` stores it (slice 3). Only the token's SHA-256 is kept. */
 export interface NewLink {
@@ -132,6 +135,40 @@ export interface NewOtp {
   codeHash: string;
   idempotencyKey: string;
   validMinutes: number;
+}
+
+/** What a staff approval is bound to (docs/ALGORITHMS.md §20; slice 4, infra/db/migrations/0010). */
+export interface StaffApprovalBound {
+  action: StaffApprovalAction;
+  refType: "order" | "booking" | "block" | "chargeback" | "user";
+  refId: string;
+  amountCents: number | undefined;
+}
+
+export interface NewStaffApproval extends StaffApprovalBound {
+  id: string;
+  /** SHA-256 (hex) of the approval id: the id itself is never stored. */
+  approvalHash: string;
+  staffId: string;
+  idempotencyKey: string;
+  validHours: number;
+}
+
+/** A staff approval as a redemption reads it, locked, with its approver's role now. */
+export interface StaffApprovalRow extends StaffApprovalBound {
+  id: string;
+  /** SHA-256 (hex) of the approval id. */
+  approvalHash: string;
+  staffId: string;
+  expiresAt: Date;
+  redeemedAt: Date | undefined;
+  redeemKey: string | undefined;
+  /** How many approvals were redeemed together (1 = alone, which the daily cap counts). */
+  redeemedWith: number | undefined;
+  /** Set when a new incident on the block made a lift approval stale (a re-freeze). */
+  voidedAt: Date | undefined;
+  /** The approver's role in `staff_roles` now; undefined when they no longer have a record. */
+  approverRole: StaffRole | undefined;
 }
 
 /** One transaction (read write, or read only), with the system context set (src/db.ts). */
@@ -219,6 +256,32 @@ export interface PinTx {
   otpConsume(challengeId: string): Promise<boolean>;
   /** Marks a live, unused link as confirmed by a one-time code. */
   linkOtpVerified(linkId: string): Promise<boolean>;
+
+  // Slice 4 (infra/db/migrations/0010): staff approvals.
+  /** Undefined when the staff member's key was taken meanwhile (nothing written). */
+  insertStaffApproval(approval: NewStaffApproval): Promise<{ expiresAt: Date } | undefined>;
+  /** The approval a staff member made under this idempotency key, if any. */
+  staffApprovalByKey(
+    staffId: string,
+    idempotencyKey: string,
+  ): Promise<StaffApprovalRow | undefined>;
+  /** The approvals with these id hashes, locked in id order, each with its approver's current role. */
+  staffApprovalsForUpdate(approvalHashes: readonly string[]): Promise<StaffApprovalRow[]>;
+  /**
+   * The id hashes of the approvals already redeemed under this key: the lift's (`lift`) or the
+   * wallet's (every other action), so a key is bound to one set of ids.
+   */
+  staffApprovalHashesByRedeemKey(redeemKey: string, lift: boolean): Promise<string[]>;
+  /** Voids the open (unredeemed, unvoided) lift approvals of these blocks; returns how many. */
+  voidLiftApprovals(blockIds: readonly string[]): Promise<number>;
+  /** Redeems these live, unredeemed, unvoided approvals together; returns how many it redeemed. */
+  redeemStaffApprovals(
+    ids: readonly string[],
+    redeemKey: string,
+    redeemedWith: number,
+  ): Promise<number>;
+  /** What this staff member approved alone (refunds redeemed by one approval) in the last `hours`. */
+  staffSoloRefundsSince(staffId: string, hours: number): Promise<number>;
 }
 
 export interface PinStore {

@@ -17,7 +17,6 @@ import { fakeHasher, memoryPinStore } from "./pin-helpers";
 import type { FakeHasher, MemoryPinStore } from "./pin-helpers";
 import type { OtpSender } from "../src/otp";
 import { otpHasherFrom } from "../src/otp";
-import type { StaffApprovalCheck } from "../src/freeze";
 
 /**
  * Test helpers. Every key here is generated in the test run and thrown away: nothing that looks
@@ -411,33 +410,6 @@ export function fakeOtpSender(): FakeOtpSender {
   return sender;
 }
 
-/** Staff approvals for a lift, as `approveStaffAction` will record them (not built yet). */
-export interface FakeStaffApprovals extends StaffApprovalCheck {
-  /** approval id → the staff member who approved, and the block it is bound to. */
-  approvals: Map<string, { staffId: string; blockId: string }>;
-  redeemed: Set<string>;
-}
-
-export function fakeStaffApprovals(): FakeStaffApprovals {
-  const fake: FakeStaffApprovals = {
-    approvals: new Map(),
-    redeemed: new Set(),
-    redeemForLift({ approvalIds, blockId, lifterStaffId }) {
-      const ok = approvalIds.every((id) => {
-        const approval = fake.approvals.get(id);
-        return (
-          approval?.blockId === blockId &&
-          approval.staffId !== lifterStaffId &&
-          !fake.redeemed.has(id)
-        );
-      });
-      if (ok) for (const id of approvalIds) fake.redeemed.add(id);
-      return Promise.resolve(ok);
-    },
-  };
-  return fake;
-}
-
 export const LINK_BASE_URL = "https://links.test/l/";
 
 export interface TestDeps extends Deps {
@@ -450,7 +422,6 @@ export interface TestDeps extends Deps {
   pinStore: MemoryPinStore;
   hasher: FakeHasher;
   otpSender: FakeOtpSender;
-  staffApprovals: FakeStaffApprovals;
 }
 
 export async function testDeps(
@@ -481,7 +452,7 @@ export async function testDeps(
     otpHasher: otpHasherFrom("test-otp-pepper-not-real-0123456789abcdef"),
     otpSender: fakeOtpSender(),
     linkBaseUrl: LINK_BASE_URL,
-    staffApprovals: fakeStaffApprovals(),
+    staffApprovalSettings: SETTINGS_DEFAULTS,
     key,
     jwks,
     clock,

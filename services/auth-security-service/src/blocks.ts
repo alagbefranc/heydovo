@@ -1,7 +1,7 @@
 import { authSecurityMethods } from "@heydovo/contracts";
 import type { z } from "zod";
 
-import { liftRule } from "./lift-rules";
+import { liftRule, liftView } from "./lift-rules";
 import { invariant, refuse } from "./refuse";
 import { verifyStaffSession } from "./sessions";
 import type { SessionDeps } from "./sessions";
@@ -14,9 +14,10 @@ import type { BlockRow } from "./store";
  * staff role may read (the contract's route). The newest 50 blocks on the subject, lifted and ended
  * ones included, newest first.
  * - `liftable` and `needsSecondApproval` follow src/lift-rules.ts, the rule `liftBlock` enforces:
- *   never for the PIN-reset cooldown, LOCKED and RESET_REQUIRED; two staff members for every freeze
- *   and for the SIM-change block (D-087 item 3); both false for a block that is no longer active
- *   (already lifted, or past its `until`).
+ *   never for the PIN-reset cooldown, LOCKED and RESET_REQUIRED; two staff members for every freeze;
+ *   the SIM-change block needs a second approval but is not liftable until the identity check
+ *   auth-security records exists (D-087); both false for a block that is no longer active (already
+ *   lifted, or past its `until`).
  */
 
 const listBlocksDef = authSecurityMethods.listBlocks;
@@ -52,8 +53,11 @@ export async function listBlocks(
         setAt: block.setAt.toISOString(),
         ...(block.until === undefined ? {} : { until: block.until.toISOString() }),
         ...(block.liftedAt === undefined ? {} : { liftedAt: block.liftedAt.toISOString() }),
-        liftable: active && liftRule(block.kind) !== "never",
-        needsSecondApproval: active && liftRule(block.kind) === "two",
+        // The cause of a freeze is not read here: every freeze cause known today needs two
+        // (src/lift-rules.ts), the same answer liftBlock gives.
+        ...(active
+          ? liftView(liftRule(block.kind))
+          : { liftable: false, needsSecondApproval: false }),
       };
     }),
   });

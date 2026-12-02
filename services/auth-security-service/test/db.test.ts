@@ -37,6 +37,8 @@ import pgtap2 from "../../../infra/db/tests/08_authsec_pins.sql?raw";
 import migration2 from "../../../infra/db/migrations/0008_authsec_pins.sql?raw";
 import pgtap3 from "../../../infra/db/tests/09_authsec_slice3.sql?raw";
 import migration3 from "../../../infra/db/migrations/0009_authsec_slice3.sql?raw";
+import pgtap4 from "../../../infra/db/tests/10_authsec_staff_approvals.sql?raw";
+import migration4 from "../../../infra/db/migrations/0010_authsec_staff_approvals.sql?raw";
 import { APPROVAL_MINUTES, MAX_PIN_TRIES } from "../src/pins";
 import {
   BLOCK_FOR_UPDATE_SQL,
@@ -60,11 +62,21 @@ import {
   OTP_INSERT_SQL,
   SECURITY_EVENT_SQL,
   SIM_UNLIFTED_SQL,
+  STAFF_APPROVAL_BY_KEY_SQL,
+  STAFF_APPROVAL_INSERT_SQL,
+  STAFF_APPROVALS_BY_REDEEM_KEY_SQL,
+  STAFF_APPROVALS_FOR_UPDATE_SQL,
+  STAFF_APPROVALS_REDEEM_SQL,
+  STAFF_LIFT_APPROVALS_VOID_SQL,
+  STAFF_SOLO_SQL,
   SUBJECT_LOCK_SQL,
 } from "../src/db";
+import { STAFF_APPROVAL_HOURS } from "../src/staff-approvals";
 import {
+  MAX_CENTS,
   OtpPurpose,
   SECURE_LINK_PURPOSES_BY_CALLER,
+  StaffApprovalAction,
   Settings,
   SETTINGS_DEFAULTS,
 } from "@heydovo/contracts";
@@ -804,3 +816,184 @@ describe("slice 3's statements (link creation, codes, freezes)", () => {
     });
   });
 });
+
+const SLICE4_SQL = [
+  STAFF_APPROVAL_INSERT_SQL,
+  STAFF_APPROVAL_BY_KEY_SQL,
+  STAFF_APPROVALS_FOR_UPDATE_SQL,
+  STAFF_APPROVALS_BY_REDEEM_KEY_SQL,
+  STAFF_LIFT_APPROVALS_VOID_SQL,
+  STAFF_APPROVALS_REDEEM_SQL,
+  STAFF_SOLO_SQL,
+];
+
+describe("slice 4's statements (staff approvals)", () => {
+  it("are exactly what infra/db/tests/10_authsec_staff_approvals.sql runs as svc_auth_app", () => {
+    for (const sql of SLICE4_SQL) expect(pgtap4).toContain(`$sql$${sql}$sql$`);
+  });
+
+  it("0010 holds the contract's actions, the 24 hours and the runtime role's narrow rights", () => {
+    for (const action of StaffApprovalAction.options) expect(migration4).toContain(`'${action}'`);
+    expect(STAFF_APPROVAL_HOURS).toBe(24);
+    expect(migration4).toContain("expires_at <= created_at + interval '24 hours'");
+    expect(migration4).toContain(
+      "revoke update, delete on authsec.staff_approvals from svc_auth_app",
+    );
+    expect(migration4).toContain(
+      "grant update (redeemed_at, redeem_key, redeemed_with, voided_at) on authsec.staff_approvals to svc_auth_app",
+    );
+    // The amount ceiling is the contract's Cents maximum (review fix 8).
+    expect(migration4).toContain(`amount_cents between 0 and ${MAX_CENTS}`);
+    // Overlapping redemptions lock their rows in one order (review fix 6).
+    expect(STAFF_APPROVALS_FOR_UPDATE_SQL).toMatch(/order by a\.id for update of a$/);
+    expect(migration4).toContain(
+      "for each row execute function authsec.staff_approvals_redeemed_final()",
+    );
+  });
+
+  it("runs each with its parameters in the transaction, and maps the rows", async () => {
+    const id = uuidv7();
+    const staffId = uuidv7();
+    const refId = uuidv7();
+    const at = new Date(NOW);
+    const row = {
+      id,
+      approval_hash: "a".repeat(64),
+      staff_id: staffId,
+      action: "refund",
+      ref_type: "order",
+      ref_id: refId,
+      amount_cents: 4250,
+      expires_at: at,
+      redeemed_at: null,
+      redeem_key: null,
+      redeemed_with: null,
+      voided_at: null,
+      approver_role: "finance",
+    };
+    const db = recorder({
+      [STAFF_APPROVAL_INSERT_SQL]: [{ expires_at: at }],
+      [STAFF_APPROVAL_BY_KEY_SQL]: [row],
+      [STAFF_APPROVALS_BY_REDEEM_KEY_SQL]: [{ approval_hash: "a".repeat(64) }],
+      [STAFF_LIFT_APPROVALS_VOID_SQL]: [{ id }],
+      [STAFF_APPROVALS_FOR_UPDATE_SQL]: [
+        row,
+        {
+          ...row,
+          action: "lift_block",
+          ref_type: "block",
+          amount_cents: null,
+          approver_role: null,
+          redeemed_at: at,
+          redeem_key: "lift:k-0001",
+          redeemed_with: 2,
+          voided_at: at,
+        },
+      ],
+      [STAFF_APPROVALS_REDEEM_SQL]: [{ id }],
+      [STAFF_SOLO_SQL]: [{ solo: 9000 }],
+    });
+    await postgresPinStore(db.connect).transaction(async (tx) => {
+      expect(
+        await tx.insertStaffApproval({
+          id,
+          approvalHash: "a".repeat(64),
+          staffId,
+          action: "refund",
+          refType: "order",
+          refId,
+          amountCents: 4250,
+          idempotencyKey: "approve:k-0001",
+          validHours: 24,
+        }),
+      ).toEqual({ expiresAt: at });
+      expect(await tx.staffApprovalByKey(staffId, "approve:k-0001")).toEqual({
+        id,
+        approvalHash: "a".repeat(64),
+        staffId,
+        action: "refund",
+        refType: "order",
+        refId,
+        amountCents: 4250,
+        expiresAt: at,
+        redeemedAt: undefined,
+        redeemKey: undefined,
+        redeemedWith: undefined,
+        voidedAt: undefined,
+        approverRole: "finance",
+      });
+      const rows = await tx.staffApprovalsForUpdate(["a".repeat(64), "c".repeat(64)]);
+      expect(rows[1]).toMatchObject({
+        action: "lift_block",
+        amountCents: undefined,
+        approverRole: undefined,
+        redeemKey: "lift:k-0001",
+        redeemedWith: 2,
+        voidedAt: at,
+      });
+      expect(await tx.staffApprovalHashesByRedeemKey("hold:k-0001", false)).toEqual([
+        "a".repeat(64),
+      ]);
+      expect(await tx.voidLiftApprovals([refId])).toBe(1);
+      expect(await tx.redeemStaffApprovals([id], "hold:k-0001", 1)).toBe(1);
+      expect(await tx.staffSoloRefundsSince(staffId, 24)).toBe(9000);
+    });
+    expect(db.queries[0]?.text).toBe("begin transaction read write");
+    expect(db.queries.at(-1)?.text).toBe("commit");
+    expect(valuesOf(db, STAFF_APPROVAL_INSERT_SQL)).toEqual([
+      id,
+      "a".repeat(64),
+      staffId,
+      "refund",
+      "order",
+      refId,
+      4250,
+      "approve:k-0001",
+      24,
+    ]);
+    expect(valuesOf(db, STAFF_APPROVAL_BY_KEY_SQL)).toEqual([staffId, "approve:k-0001"]);
+    expect(valuesOf(db, STAFF_APPROVALS_BY_REDEEM_KEY_SQL)).toEqual(["hold:k-0001", false]);
+    expect(valuesOf(db, STAFF_LIFT_APPROVALS_VOID_SQL)).toEqual([[refId]]);
+    expect(valuesOf(db, STAFF_APPROVALS_FOR_UPDATE_SQL)).toEqual([
+      ["a".repeat(64), "c".repeat(64)],
+    ]);
+    expect(valuesOf(db, STAFF_APPROVALS_REDEEM_SQL)).toEqual([[id], "hold:k-0001", 1]);
+    expect(valuesOf(db, STAFF_SOLO_SQL)).toEqual([staffId, 24]);
+  });
+
+  it("answers no row as undefined, and refuses a row the contract would not accept", async () => {
+    const db = recorder();
+    await postgresPinStore(db.connect).transaction(async (tx) => {
+      // The key taken meanwhile: `on conflict do nothing` returns no row.
+      expect(
+        await tx.insertStaffApproval({
+          id: uuidv7(),
+          approvalHash: "a".repeat(64),
+          staffId: uuidv7(),
+          action: "lift_block",
+          refType: "block",
+          refId: uuidv7(),
+          amountCents: undefined,
+          idempotencyKey: "approve:k-0001",
+          validHours: 24,
+        }),
+      ).toBeUndefined();
+      expect(await tx.staffApprovalByKey(uuidv7(), "approve:k-0001")).toBeUndefined();
+      expect(await tx.staffApprovalHashesByRedeemKey("lift:k-0001", true)).toEqual([]);
+      expect(await tx.voidLiftApprovals([uuidv7()])).toBe(0);
+      expect(await tx.staffApprovalsForUpdate(["a".repeat(64)])).toEqual([]);
+      expect(await tx.redeemStaffApprovals([uuidv7()], "hold:k-0001", 1)).toBe(0);
+    });
+    expect(valuesOf(db, STAFF_APPROVAL_INSERT_SQL)?.[6]).toBeNull();
+    const bad = recorder({ [STAFF_APPROVAL_BY_KEY_SQL]: [{ id: "x", action: "gift" }] });
+    await expect(
+      postgresPinStore(bad.connect).transaction((tx) =>
+        tx.staffApprovalByKey(uuidv7(), "approve:k-0001"),
+      ),
+    ).rejects.toThrow();
+  });
+});
+
+function valuesOf(db: { queries: Recorded[] }, sql: string): readonly unknown[] | undefined {
+  return db.queries.find((q) => q.text === sql)?.values;
+}

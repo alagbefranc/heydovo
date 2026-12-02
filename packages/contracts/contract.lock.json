@@ -405,7 +405,7 @@
   },
   "rpc:auth-security-service.liftBlock@1": {
     "status": "draft",
-    "fingerprint": "03cf6ea0f7eb1a54"
+    "fingerprint": "daf935f09374dd81"
   },
   "rpc:auth-security-service.listBlocks@1": {
     "status": "draft",

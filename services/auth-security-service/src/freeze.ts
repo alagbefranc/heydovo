@@ -9,6 +9,7 @@ import { hasherOf, liveLink, recordWrongPin } from "./pins";
 import { refuse } from "./refuse";
 import { verifyStaffSession } from "./sessions";
 import type { SessionDeps } from "./sessions";
+import { freshTwoFactor, redeemForLift } from "./staff-approvals";
 
 /**
  * Freezes and lifts (docs/ALGORITHMS.md §18; D-035, D-047, D-059, D-074, D-081 C5, D-082 3.10).
@@ -17,7 +18,8 @@ import type { SessionDeps } from "./sessions";
  * `freeze`, from the `not_me` page (the link is the proof; a freeze only makes things stricter, so
  * it needs no PIN): in one transaction the link is used once, the account is Frozen (a `frozen`
  * block, cause `not_me`), every open PIN and payment link is voided (`pin_approve`, `pay_link`,
- * `topup`, `muse_link`, `pin_reset`) and so is every unredeemed approval (`pin_approvals.voided_at`),
+ * `topup`, `muse_link`, `pin_reset`) and so is every unredeemed approval (`pin_approvals.voided_at`)
+ * and every open staff approval to lift a freeze already on the account (a new incident),
  * and `security.block_set` goes to the outbox. Frozen twice is one freeze. The button-token path
  * (agent-orchestrator, [Q6], step 8) and the typed code (gone, D-074) are not taken here.
  *
@@ -33,10 +35,14 @@ import type { SessionDeps } from "./sessions";
  * name-and-address fallback cannot unfreeze for 72 hours and a clean lookup (D-082 3.2).
  *
  * `liftBlock`, staff (§18): the staff session goes from the admin portal straight here and is
- * checked as `verifyStaffSession` checks it (owner, support or finance); a reason is required; the
- * identity check must have passed for a customer's block; the rule per kind is src/lift-rules.ts;
- * a second staff member's approval is redeemed through `StaffApprovalCheck`. A retry with the same
- * idempotency key by the same staff member answers yes again.
+ * checked as `verifyStaffSession` checks it (owner, support or finance), with a 2FA within the
+ * last 10 minutes (D-088 item 4); a reason is required; the
+ * identity check must have passed for a customer's block; the rule per kind (and a freeze's cause)
+ * is src/lift-rules.ts; where it needs two staff members, another staff member's `lift_block`
+ * approval for this block is redeemed in the lift's own transaction (src/staff-approvals.ts), so a
+ * refused lift spends no approval, and the lifter's own approval never counts. A SIM-change block
+ * waits for the identity check auth-security records itself (D-087): BLOCK_NOT_LIFTABLE until then.
+ * A retry with the same idempotency key by the same staff member answers yes again.
  *
  * Every freeze and lift writes `security_events` (no code, PIN, token or approval id).
  */
@@ -59,28 +65,7 @@ export const FREEZE_VOIDS: readonly LinkPurpose[] = [
 /** Blocks during which only staff may lift a freeze (D-047, D-059, D-081 readings). */
 const UNFREEZE_REFUSED: readonly BlockKind[] = ["post_reset_cap", "sim_change", "inactive_reset"];
 
-/**
- * Redeems a second staff member's approval for a lift (§20: `lift_block`, bound to the block).
- * `approveStaffAction` and `staff_approvals` are not built: the stand-in never redeems, so a lift
- * that needs two staff members is refused until they are.
- */
-export interface StaffApprovalCheck {
-  redeemForLift(request: {
-    approvalIds: readonly string[];
-    blockId: string;
-    /** The lifter, who may not also be the approver. */
-    lifterStaffId: string;
-    idempotencyKey: string;
-  }): Promise<boolean>;
-}
-
-export const noStaffApprovals: StaffApprovalCheck = {
-  redeemForLift: () => Promise.resolve(false),
-};
-
-export interface FreezeDeps extends PinDeps, SessionDeps {
-  staffApprovals: StaffApprovalCheck;
-}
+export type FreezeDeps = PinDeps & SessionDeps;
 
 type Refusal = Parameters<typeof refuse>[0];
 const FreezeInput = authSecurityMethods.freeze.input;
@@ -103,7 +88,10 @@ export async function freeze(
     // survives it.
     await tx.lockSubject(`authsec.links:${userId}`);
     if ((await tx.useLink(link.id)) === undefined) return "LINK_USED";
-    const already = (await tx.activeFreezes(userId)).some((row) => row.cause === "not_me");
+    const active = await tx.activeFreezes(userId);
+    const already = active.some((row) => row.cause === "not_me");
+    // A new incident: approvals given to lift the freeze before it are stale (review fix 5).
+    if (active.length > 0) await tx.voidLiftApprovals(active.map((row) => row.id));
     if (!already) {
       const blockId = await tx.insertFreeze(userId, "not_me");
       await tx.insertSecurityEvent({
@@ -202,6 +190,8 @@ export async function liftBlock(
   const request = parsed.data;
   const staff = await verifyStaffSession(deps, { jwt: request.staffJwt }, correlationId);
   if (!LIFTING_ROLES.has(staff.role)) throw refuse("FORBIDDEN");
+  // A lift needs a 2FA within the last 10 minutes, as an approval does (D-088 item 4).
+  if (!freshTwoFactor(staff.twoFactorAt, deps.now())) throw refuse("TWO_FACTOR_REQUIRED");
   const reason = request.reason.trim();
   if (reason === "") throw refuse("VALIDATION_FAILED");
   const staffId = staff.staffId.toLowerCase();
@@ -217,20 +207,26 @@ export async function liftBlock(
     if (block.until !== undefined && block.until.getTime() <= deps.now()) {
       return "BLOCK_NOT_LIFTABLE";
     }
-    const rule = liftRule(block.kind);
-    if (rule === "never") return "BLOCK_NOT_LIFTABLE";
+    // The fraud and chargeback flags are not known here yet (no chargeback.* consumer): undefined
+    // counts as open, so a fraud freeze needs two until they are (src/lift-rules.ts).
+    const rule = liftRule(block.kind, block.cause, undefined);
+    // [CONFIRM owner, D-087 item 2] the SIM-change lift waits for the recorded identity check.
+    if (rule === "never" || rule === "identity_check_pending") return "BLOCK_NOT_LIFTABLE";
+    // Kept as the contract has it until the recorded identity check replaces it (D-087 item 2).
     if (block.subjectType === "user" && !request.identityCheck.passed) return "FORBIDDEN";
+    let approvedBy: string[] = [];
     if (rule === "two") {
       if (request.approvalIds === undefined) return "STAFF_APPROVAL_REQUIRED";
-      const approved = await deps.staffApprovals.redeemForLift({
+      // Throws APPROVAL_INVALID, rolling the transaction back, unless every id counts.
+      approvedBy = await redeemForLift(tx, deps.now(), {
         approvalIds: request.approvalIds,
         blockId: block.id,
         lifterStaffId: staffId,
         idempotencyKey: key,
       });
-      if (!approved) return "APPROVAL_INVALID";
     }
-    if (!(await tx.liftBlock(block.id, staffId, reason, key))) return "BLOCK_NOT_LIFTABLE";
+    // Throws (not returns) so the approvals just redeemed are rolled back with the refusal.
+    if (!(await tx.liftBlock(block.id, staffId, reason, key))) throw refuse("BLOCK_NOT_LIFTABLE");
     await tx.insertSecurityEvent({
       subjectType: block.subjectType,
       subjectId: block.subjectId,
@@ -243,6 +239,7 @@ export async function liftBlock(
         identityCheckPassed: request.identityCheck.passed,
         checks: request.identityCheck.checks,
         secondApproval: rule === "two",
+        approvedBy,
       },
     });
     await writeOutboxEvent(tx, deps.now, authSecurityEvents["security.block_lifted"], {

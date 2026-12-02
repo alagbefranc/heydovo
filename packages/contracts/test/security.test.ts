@@ -177,7 +177,7 @@ describe("what a browser can reach", () => {
     }
   });
 
-  it("payout setup and staff approvals need a fresh 2FA (AUTH.md §4)", () => {
+  it("payout setup, staff approvals and staff lifts need a fresh 2FA (AUTH.md §4, D-088 item 4)", () => {
     const fresh = webFacing.filter((def) => {
       const proof = def.web?.proof;
       return (
@@ -187,6 +187,7 @@ describe("what a browser can reach", () => {
     });
     expect(fresh.map((def) => def.id).sort()).toEqual([
       "auth-security-service.approveStaffAction",
+      "auth-security-service.liftBlock",
       "wallet-payments-service.createConnectOnboardingLink",
     ]);
     const payout = RPC["wallet-payments-service"].createConnectOnboardingLink.web;

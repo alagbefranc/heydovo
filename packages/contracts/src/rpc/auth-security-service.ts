@@ -578,9 +578,11 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
   liftBlock: {
     kind: "write",
     callers: [],
+    // A lift needs a 2FA within the last 10 minutes, like an approval (D-088 item 4).
     web: viaStaffSession(["owner", "support", "finance"], {
       supplied: ["staffJwt"],
       rateLimit: "strict",
+      freshTwoFactor: true,
     }),
     input: z.strictObject({
       staffJwt: SessionJwt,

@@ -325,58 +325,180 @@ describe("liftBlock (staff)", () => {
     },
   );
 
-  it("needs a second staff member's approval for a freeze, never the lifter's own", async () => {
-    const { d, staffId, staffJwt } = await world();
+  /** Another staff member's approval, recorded by approveStaffAction (fresh 2FA). */
+  async function approvalBy(d: TestDeps, bound: Record<string, unknown>, role = "finance") {
+    const other = crypto.randomUUID();
+    d.store.staff.push({
+      authUserId: other,
+      role: role as "finance",
+      email: `${other.slice(0, 8)}@heydovo.test`,
+    });
+    const staffJwt = await signEs256(d.key, claimsFor(other));
+    const out = (await createHandlers(d).approveStaffAction(
+      { staffJwt, idempotencyKey: `approve:${other.slice(0, 8)}`, ...bound },
+      meta(),
+    )) as { approvalId: string };
+    return { approvalId: out.approvalId, staffId: other };
+  }
+  const liftOf = (blockId: string) => ({ action: "lift_block", refType: "block", refId: blockId });
+
+  it("lifts a freeze with a second staff member's approval, once; the approval is then spent", async () => {
+    const { d, staffJwt } = await world();
     const row = add(d, "frozen", { until: undefined });
     await expect(lift(d, staffJwt, row.id)).rejects.toMatchObject({
       code: "STAFF_APPROVAL_REQUIRED",
     });
-    d.staffApprovals.approvals.set("A".repeat(22), { staffId, blockId: row.id });
-    await expect(
-      lift(d, staffJwt, row.id, { approvalIds: ["A".repeat(22)] }),
-    ).rejects.toMatchObject({
-      code: "APPROVAL_INVALID",
-    });
-    d.staffApprovals.approvals.set("B".repeat(22), {
-      staffId: crypto.randomUUID(),
-      blockId: uuidv7(),
-    });
-    await expect(
-      lift(d, staffJwt, row.id, { approvalIds: ["B".repeat(22)] }),
-    ).rejects.toMatchObject({
-      code: "APPROVAL_INVALID",
-    });
-    d.staffApprovals.approvals.set("C".repeat(22), {
-      staffId: crypto.randomUUID(),
-      blockId: row.id,
-    });
-    await expect(lift(d, staffJwt, row.id, { approvalIds: ["C".repeat(22)] })).resolves.toEqual({
+    const { approvalId, staffId: approver } = await approvalBy(d, liftOf(row.id));
+    await expect(lift(d, staffJwt, row.id, { approvalIds: [approvalId] })).resolves.toEqual({
       ok: true,
     });
     expect(row.liftedAt).toBeDefined();
+    expect(d.pinStore.staffApprovals[0]).toMatchObject({
+      redeemKey: "lift:key-0001",
+      redeemedWith: 1,
+    });
+    expect(d.pinStore.securityEvents.at(-1)?.detail).toMatchObject({
+      secondApproval: true,
+      approvedBy: [approver],
+    });
+    // The same lift retried: yes again. The approval cannot lift anything else.
+    await expect(lift(d, staffJwt, row.id, { approvalIds: [approvalId] })).resolves.toEqual({
+      ok: true,
+    });
+    const next = add(d, "frozen", { until: undefined });
+    await expect(
+      lift(d, staffJwt, next.id, { approvalIds: [approvalId], idempotencyKey: "lift:key-0002" }),
+    ).rejects.toMatchObject({ code: "APPROVAL_INVALID" });
+    expect(next.liftedAt).toBeUndefined();
   });
 
-  it("lifts a SIM-change block early only with the identity check and a second staff member (D-087)", async () => {
-    const { d, staffJwt } = await world();
-    const row = add(d, "sim_change", { until: new Date(NOW + 60 * HOUR) });
-    expect(liftRule("sim_change")).toBe("two");
-    await expect(lift(d, staffJwt, row.id)).rejects.toMatchObject({
-      code: "STAFF_APPROVAL_REQUIRED",
-    });
-    d.staffApprovals.approvals.set("D".repeat(22), {
-      staffId: crypto.randomUUID(),
-      blockId: row.id,
+  it("never counts the lifter's own approval, another block's, or another action's", async () => {
+    const { d, staffId, staffJwt } = await world();
+    const row = add(d, "frozen", { until: undefined });
+    // The lifter's own approval (approveStaffAction with their own session).
+    const own = (await createHandlers(d).approveStaffAction(
+      { staffJwt, idempotencyKey: "approve:own-0001", ...liftOf(row.id) },
+      meta(),
+    )) as { approvalId: string };
+    expect(d.pinStore.staffApprovals[0]?.staffId).toBe(staffId);
+    await expect(
+      lift(d, staffJwt, row.id, { approvalIds: [own.approvalId] }),
+    ).rejects.toMatchObject({ code: "APPROVAL_INVALID" });
+    const other = add(d, "frozen", { until: undefined });
+    const elsewhere = await approvalBy(d, liftOf(other.id));
+    await expect(
+      lift(d, staffJwt, row.id, { approvalIds: [elsewhere.approvalId] }),
+    ).rejects.toMatchObject({ code: "APPROVAL_INVALID" });
+    const refundApproval = await approvalBy(d, {
+      action: "refund",
+      refType: "order",
+      refId: row.id,
+      amountCents: 100,
     });
     await expect(
+      lift(d, staffJwt, row.id, { approvalIds: [refundApproval.approvalId] }),
+    ).rejects.toMatchObject({ code: "APPROVAL_INVALID" });
+    // A good approval next to the lifter's own: refused, and the good one is not spent.
+    const good = await approvalBy(d, liftOf(row.id));
+    await expect(
+      lift(d, staffJwt, row.id, { approvalIds: [good.approvalId, own.approvalId] }),
+    ).rejects.toMatchObject({ code: "APPROVAL_INVALID" });
+    expect(row.liftedAt).toBeUndefined();
+    await expect(lift(d, staffJwt, row.id, { approvalIds: [good.approvalId] })).resolves.toEqual({
+      ok: true,
+    });
+  });
+
+  it("a refused lift spends no approval", async () => {
+    const { d, staffJwt } = await world();
+    const row = add(d, "frozen", { until: undefined });
+    const { approvalId } = await approvalBy(d, liftOf(row.id));
+    await expect(
       lift(d, staffJwt, row.id, {
-        approvalIds: ["D".repeat(22)],
+        approvalIds: [approvalId],
         identityCheck: { passed: false, checks: ["card last 4"] },
       }),
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
-    await expect(lift(d, staffJwt, row.id, { approvalIds: ["D".repeat(22)] })).resolves.toEqual({
+    expect(d.pinStore.staffApprovals[0]?.redeemedAt).toBeUndefined();
+    await expect(lift(d, staffJwt, row.id, { approvalIds: [approvalId] })).resolves.toEqual({
       ok: true,
     });
-    expect(row.liftedAt).toBeDefined();
+  });
+
+  it("an approval from someone no longer approving, or past its 24 hours, does not count", async () => {
+    const { d, staffJwt } = await world();
+    const row = add(d, "frozen", { until: undefined });
+    const gone = await approvalBy(d, liftOf(row.id));
+    const record = d.store.staff.find((r) => r.authUserId === gone.staffId);
+    if (record === undefined) throw new Error("no record");
+    record.role = "ops";
+    await expect(
+      lift(d, staffJwt, row.id, { approvalIds: [gone.approvalId] }),
+    ).rejects.toMatchObject({ code: "APPROVAL_INVALID" });
+    const stale = await approvalBy(d, liftOf(row.id));
+    d.clock.advance(24 * HOUR);
+    const fresh = await signEs256(
+      d.key,
+      claimsFor(d.store.staff[0]?.authUserId ?? "", {
+        iat: Math.floor(d.clock.now() / 1000) - 60,
+        exp: Math.floor(d.clock.now() / 1000) + 3000,
+        amr: [{ method: "totp", timestamp: Math.floor(d.clock.now() / 1000) - 60 }],
+      }),
+    );
+    await expect(lift(d, fresh, row.id, { approvalIds: [stale.approvalId] })).rejects.toMatchObject(
+      { code: "APPROVAL_INVALID" },
+    );
+    expect(row.liftedAt).toBeUndefined();
+  });
+
+  it("needs a 2FA within the last 10 minutes (D-088 item 4)", async () => {
+    const { d, staffId } = await world();
+    const row = add(d, "inactive_reset");
+    const stale = await signEs256(
+      d.key,
+      claimsFor(staffId, { amr: [{ method: "totp", timestamp: Math.floor(NOW / 1000) - 601 }] }),
+    );
+    await expect(lift(d, stale, row.id)).rejects.toMatchObject({ code: "TWO_FACTOR_REQUIRED" });
+    expect(row.liftedAt).toBeUndefined();
+    const fresh = await signEs256(
+      d.key,
+      claimsFor(staffId, { amr: [{ method: "totp", timestamp: Math.floor(NOW / 1000) - 600 }] }),
+    );
+    await expect(lift(d, fresh, row.id)).resolves.toEqual({ ok: true });
+  });
+
+  it('a new "That wasn\'t me" on a frozen account voids the open lift approvals for its freeze (review fix 5)', async () => {
+    const { d, staffJwt } = await world();
+    const userId = withPin(d);
+    const first = await notMeLink(d, userId);
+    await createHandlers(d).freeze({ linkToken: first.token }, meta());
+    const frozen = d.store.blocks.find((b) => b.subjectId === userId && b.kind === "frozen");
+    if (frozen === undefined) throw new Error("no freeze");
+    const stale = await approvalBy(d, liftOf(frozen.id));
+    const second = await notMeLink(d, userId);
+    await createHandlers(d).freeze({ linkToken: second.token }, meta());
+    expect(d.pinStore.staffApprovals[0]?.voidedAt).toBeDefined();
+    await expect(
+      lift(d, staffJwt, frozen.id, { approvalIds: [stale.approvalId] }),
+    ).rejects.toMatchObject({ code: "APPROVAL_INVALID" });
+    const fresh = await approvalBy(d, liftOf(frozen.id));
+    await expect(
+      lift(d, staffJwt, frozen.id, { approvalIds: [fresh.approvalId] }),
+    ).resolves.toEqual({ ok: true });
+  });
+
+  it("a SIM-change block is not lifted early until the identity check is one auth-security records (D-087)", async () => {
+    const { d, staffJwt } = await world();
+    const row = add(d, "sim_change", { until: new Date(NOW + 60 * HOUR) });
+    expect(liftRule("sim_change")).toBe("identity_check_pending");
+    // No approval can be minted for it (review fix 9), and the lift itself is refused.
+    await expect(approvalBy(d, liftOf(row.id))).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(
+      lift(d, staffJwt, row.id, { approvalIds: ["A".repeat(22)] }),
+    ).rejects.toMatchObject({ code: "BLOCK_NOT_LIFTABLE" });
+    await expect(lift(d, staffJwt, row.id)).rejects.toMatchObject({ code: "BLOCK_NOT_LIFTABLE" });
+    expect(row.liftedAt).toBeUndefined();
+    expect(d.pinStore.staffApprovals).toHaveLength(0);
   });
 
   it("refuses a failed identity check on a customer's block, not on a staff phone's", async () => {
@@ -421,6 +543,16 @@ describe("liftBlock (staff)", () => {
     expect(liftRule("frozen")).toBe("two");
     expect(liftRule("inactive_reset")).toBe("one");
     expect(liftRule("post_reset_cap")).toBe("never");
+  });
+
+  it("a freeze's rule follows its cause: two for the owner's own and a chargeback's; a fraud freeze one only without open flags (D-059)", () => {
+    expect(liftRule("frozen", "not_me")).toBe("two");
+    expect(liftRule("frozen", "chargeback")).toBe("two");
+    expect(liftRule("frozen", "fraud", false)).toBe("one");
+    expect(liftRule("frozen", "fraud", true)).toBe("two");
+    // The flags cannot be known yet (no chargeback.* consumer): unknown counts as open.
+    expect(liftRule("frozen", "fraud")).toBe("two");
+    expect(liftRule("frozen", undefined, false)).toBe("two");
   });
 });
 

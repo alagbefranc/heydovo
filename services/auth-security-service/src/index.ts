@@ -4,7 +4,6 @@ import type { RpcStub } from "@heydovo/sdk";
 
 import { Config } from "./config";
 import { hyperdriveConnect, postgresPinStore, postgresStore } from "./db";
-import { noStaffApprovals } from "./freeze";
 import { createHandlers } from "./handlers";
 import type { Handlers } from "./handlers";
 import { correlationIdFrom } from "./lib/correlation";
@@ -24,11 +23,11 @@ import type { SessionVerifier } from "./supabase-jwt";
 import { userProfilesFrom } from "./user-service";
 
 /**
- * auth-security-service, step 6 slices 1, 1b, 2 and 3 (D-082 to D-085): `resolveLink`, the
+ * auth-security-service, step 6 slices 1, 1b, 2, 3 and 4 (D-082 to D-087): `resolveLink`, the
  * three session checks (with the live-session check, the staff idle limit and the vendor selector),
- * `listBlocks`, the PIN (`setPin`, `verifyPin`), and link creation, one-time codes, freezes and
- * lifts. services/auth-security-service/CLAUDE.md, "Built (step 6, slice 1)", "slice 1b", "slice 2"
- * and "slice 3".
+ * `listBlocks`, the PIN (`setPin`, `verifyPin`), link creation, one-time codes, freezes and lifts,
+ * and staff approvals. services/auth-security-service/CLAUDE.md, "Built (step 6, slice 1)",
+ * "slice 1b", "slice 2", "slice 3" and "slice 4".
  *
  * One named entrypoint per caller group (docs/AUTH.md §6; packages/contracts WEB_ENTRYPOINT;
  * infra/bindings/allow-list.json), each exposing only its own methods and built by composition
@@ -36,8 +35,10 @@ import { userProfilesFrom } from "./user-service";
  * - SecurePagesApi (api-gateway for secure-pages): resolveLink, setPin, verifyPin, startOtp,
  *   verifyOtp, freeze, unfreeze
  * - VendorPortalApi (api-gateway for the vendor portal): verifyVendorSession, verifyApplicantSession
- * - AdminPortalApi (api-gateway for the admin portal): verifyStaffSession, listBlocks, liftBlock
- * - WalletApi (wallet-payments-service): redeemApproval, createSecureLink (topup, pay_link)
+ * - AdminPortalApi (api-gateway for the admin portal): verifyStaffSession, listBlocks, liftBlock,
+ *   approveStaffAction
+ * - WalletApi (wallet-payments-service): redeemApproval, redeemStaffApprovals, createSecureLink
+ *   (topup, pay_link)
  * - OrderBookingApi (order-booking-service): getSpendAllowance, createSecureLink (pin_approve, track)
  * The other callers of createSecureLink, startOtp and verifyOtp (agent-orchestrator,
  * notification-service, mcp-connector-service, vendor-service) need a new guarded entrypoint each,
@@ -120,6 +121,8 @@ function handlersFor(env: Env): Handlers {
     resetChecks: noResetChecks,
     // The settings KV is not bound to this service yet: the contract's defaults [stand-in].
     pinSettings: SETTINGS_DEFAULTS,
+    // The refund threshold and the per-staff daily cap (D-026), from the same defaults [stand-in].
+    staffApprovalSettings: SETTINGS_DEFAULTS,
     otpSettings: SETTINGS_DEFAULTS.otp,
     linkTtl: SETTINGS_DEFAULTS.linkTtl,
     // Without OTP_PEPPER only the one-time code methods answer UNAVAILABLE (logged at error).
@@ -127,8 +130,6 @@ function handlersFor(env: Env): Handlers {
     // No sender until messaging-gateway (step 8, D-082 item 4): startOtp answers UNAVAILABLE.
     otpSender: noOtpSender,
     linkBaseUrl: config.SECURE_LINK_BASE_URL,
-    // approveStaffAction is not built: a lift that needs two staff members is refused.
-    staffApprovals: noStaffApprovals,
     profiles: userService === undefined ? noUserProfiles : userProfilesFrom(userService),
     now: () => Date.now(),
     logger: (correlationId) =>
@@ -174,6 +175,11 @@ export class WalletApi extends WorkerEntrypoint<Env> {
     return handlersFor(this.env).redeemApproval(input, meta);
   }
 
+  /** Slice 4: staff approvals for a refund, a wallet closing or chargeback evidence (§20). */
+  async redeemStaffApprovals(input: unknown, meta: unknown): Promise<unknown> {
+    return handlersFor(this.env).redeemStaffApprovals(input, meta);
+  }
+
   /** `topup` (and `pay_link`, once its lifetime is decided). */
   async createSecureLink(input: unknown, meta: unknown): Promise<unknown> {
     return handlersFor(this.env).createSecureLink("wallet-payments-service")(input, meta);
@@ -213,6 +219,11 @@ export class AdminPortalApi extends WorkerEntrypoint<Env> {
 
   async liftBlock(input: unknown, meta: unknown): Promise<unknown> {
     return handlersFor(this.env).liftBlock(input, meta);
+  }
+
+  /** Slice 4: a staff member's approval, with a fresh 2FA (§20, AUTH.md §4). */
+  async approveStaffAction(input: unknown, meta: unknown): Promise<unknown> {
+    return handlersFor(this.env).approveStaffAction(input, meta);
   }
 }
 

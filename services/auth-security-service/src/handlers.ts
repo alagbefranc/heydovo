@@ -12,12 +12,14 @@ import { getSpendAllowance, redeemApproval, setPin, verifyPin } from "./pins";
 import type { PinDeps } from "./pins";
 import { InvariantRefusal, refuse } from "./refuse";
 import { createSecureLink } from "./secure-links";
+import { approveStaffAction, redeemStaffApprovals } from "./staff-approvals";
 import type { LinkCreationDeps } from "./secure-links";
 import { verifyApplicantSession, verifyStaffSession, verifyVendorSession } from "./sessions";
 import type { SessionDeps } from "./sessions";
+import type { StaffApprovalDeps } from "./staff-approvals";
 
 /**
- * The methods of slices 1, 1b, 2 and 3, independent of how they are reached: src/index.ts puts each on its
+ * The methods of slices 1, 1b, 2, 3 and 4, independent of how they are reached: src/index.ts puts each on its
  * entrypoint. Every call:
  * - takes `(input, meta)` as packages/sdk sends it: `meta` is `RpcMeta` (the correlationId);
  * - validates its input and its output against packages/contracts;
@@ -30,7 +32,12 @@ import type { SessionDeps } from "./sessions";
  *   message.
  */
 
-export type Deps = SessionDeps & PinDeps & OtpDeps & LinkCreationDeps & FreezeDeps;
+export type Deps = SessionDeps &
+  PinDeps &
+  OtpDeps &
+  LinkCreationDeps &
+  FreezeDeps &
+  StaffApprovalDeps;
 
 const sqlState = (error: unknown): string | undefined => {
   if (error === null || typeof error !== "object") return undefined;
@@ -111,6 +118,13 @@ export function createHandlers(deps: Deps) {
       run("unfreeze", meta, (correlationId) => unfreeze(deps, input, correlationId)),
     liftBlock: (input: unknown, meta: unknown) =>
       run("liftBlock", meta, (correlationId) => liftBlock(deps, input, correlationId)),
+    // Slice 4: staff approvals (§20).
+    approveStaffAction: (input: unknown, meta: unknown) =>
+      run("approveStaffAction", meta, (correlationId) =>
+        approveStaffAction(deps, input, correlationId),
+      ),
+    redeemStaffApprovals: (input: unknown, meta: unknown) =>
+      run("redeemStaffApprovals", meta, () => redeemStaffApprovals(deps, input)),
   };
 }
 

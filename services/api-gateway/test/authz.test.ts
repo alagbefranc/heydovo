@@ -357,9 +357,10 @@ describe("fresh 2FA within 10 minutes (D-036, AUTH.md §4)", () => {
     ...staffRoutes.filter((route) => proofOf(route, "staff_session").freshTwoFactor),
   ];
 
-  it("are the payout setup and staff approvals", () => {
+  it("are the payout setup, staff approvals and staff lifts (D-088 item 4)", () => {
     expect(fresh.map((route) => route.id).sort()).toEqual([
       "auth-security-service.approveStaffAction",
+      "auth-security-service.liftBlock",
       "wallet-payments-service.createConnectOnboardingLink",
     ]);
   });

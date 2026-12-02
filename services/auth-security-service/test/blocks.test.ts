@@ -81,9 +81,9 @@ describe("listBlocks", () => {
       liftable: false,
       needsSecondApproval: false,
     });
-    // Staff may lift it before its 72 hours, after the identity check, with a second staff member
-    // (§18, D-087 item 3; src/lift-rules.ts, the rule liftBlock enforces).
-    expect(byId.get(sim.id)).toMatchObject({ liftable: true, needsSecondApproval: true });
+    // Staff may lift it early only with a second staff member and an identity check auth-security
+    // records itself (D-087 items 2 and 3), which is not built: not liftable yet.
+    expect(byId.get(sim.id)).toMatchObject({ liftable: false, needsSecondApproval: true });
     expect(byId.get(frozen.id)).toMatchObject({ liftable: true, needsSecondApproval: true });
     // Only the owner's PIN reset ends LOCKED and RESET_REQUIRED (§18): never liftable by staff.
     expect(byId.get(locked.id)).toMatchObject({ liftable: false, needsSecondApproval: false });

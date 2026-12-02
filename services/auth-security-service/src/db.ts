@@ -1,6 +1,7 @@
 import {
   BlockKind,
   OtpPurpose,
+  StaffApprovalAction,
   StaffRole,
   VendorStaffRole,
   VendorStatus,
@@ -11,7 +12,7 @@ import { Client } from "pg";
 import { z } from "zod";
 
 import { uuidv7 } from "./lib/ids";
-import type { OtpRow, PinRow, PinStore, PinTx } from "./pin-store";
+import type { OtpRow, PinRow, PinStore, PinTx, StaffApprovalRow } from "./pin-store";
 import type { AuthStore, BlockRow, LinkRow, StaffRoleRow, VendorStaffRow } from "./store";
 
 /**
@@ -448,6 +449,49 @@ export const OTP_CONSUME_SQL = `update authsec.otp_challenges set consumed_at = 
 export const LINK_OTP_VERIFIED_SQL = `update authsec.secure_links set otp_verified_at = now()
   where id = $1::uuid and used_at is null and expires_at > now() returning id`;
 
+// Slice 4 (infra/db/migrations/0010; infra/db/tests/10_authsec_staff_approvals.sql runs each
+// verbatim): staff approvals (docs/ALGORITHMS.md §20).
+
+/** A staff approval, $9 hours; a second one under the same staff member's key adds nothing. */
+export const STAFF_APPROVAL_INSERT_SQL = `insert into authsec.staff_approvals (id, approval_hash,
+  staff_id, action, ref_type, ref_id, amount_cents, idempotency_key, expires_at)
+  values ($1::uuid, $2::text, $3::uuid, $4::text, $5::text, $6::uuid, $7::int, $8::text,
+    now() + make_interval(hours => $9::int))
+  on conflict (staff_id, idempotency_key) do nothing
+  returning expires_at`;
+/** An approval with its approver's role now (none when their record is gone). */
+export const STAFF_APPROVAL_COLUMNS = `a.id, a.approval_hash, a.staff_id, a.action, a.ref_type,
+  a.ref_id, a.amount_cents, a.expires_at, a.redeemed_at, a.redeem_key, a.redeemed_with,
+  a.voided_at, r.role as approver_role
+  from authsec.staff_approvals a left join authsec.staff_roles r on r.auth_user_id = a.staff_id`;
+export const STAFF_APPROVAL_BY_KEY_SQL = `select ${STAFF_APPROVAL_COLUMNS}
+  where a.staff_id = $1::uuid and a.idempotency_key = $2::text`;
+/**
+ * The approvals of one redemption, locked (only the approvals, never the staff records), in id
+ * order, so two overlapping redemptions take their locks in the same order (review fix 6).
+ */
+export const STAFF_APPROVALS_FOR_UPDATE_SQL = `select ${STAFF_APPROVAL_COLUMNS}
+  where a.approval_hash = any($1::text[]) order by a.id for update of a`;
+/** The ids (hashes) already redeemed under a key, the lift's ($2 true) or the wallet's (review fix 7). */
+export const STAFF_APPROVALS_BY_REDEEM_KEY_SQL = `select approval_hash from authsec.staff_approvals
+  where redeem_key = $1::text and (action = 'lift_block') = $2::boolean`;
+/** A new incident on these blocks (a re-freeze) voids their open lift approvals (review fix 5). */
+export const STAFF_LIFT_APPROVALS_VOID_SQL = `update authsec.staff_approvals set voided_at = now()
+  where action = 'lift_block' and ref_id = any($1::uuid[]) and redeemed_at is null
+    and voided_at is null
+  returning id`;
+/** Redeems live, unredeemed approvals together; the caller checks that every one was. */
+export const STAFF_APPROVALS_REDEEM_SQL = `update authsec.staff_approvals set redeemed_at = now(),
+  redeem_key = $2::text, redeemed_with = $3::int
+  where id = any($1::uuid[]) and redeemed_at is null and voided_at is null
+    and expires_at > now()
+  returning id`;
+/** D-026: the refunds a staff member approved alone (redeemed with one approval) in $2 hours. */
+export const STAFF_SOLO_SQL = `select coalesce(sum(amount_cents), 0)::int as solo
+  from authsec.staff_approvals
+  where staff_id = $1::uuid and action = 'refund' and redeemed_with = 1
+    and redeemed_at > now() - make_interval(hours => $2::int)`;
+
 const CountRecord = z.object({ n: z.int().min(0) });
 const LiveRecord = z.object({ live: z.boolean() });
 const IdRecord = z.object({ id: Id });
@@ -490,6 +534,42 @@ const OtpRecord = z.object({
   consumed_at: OptionalTime,
 });
 const OtpFailRecord = z.object({ attempts: z.int().min(0), spent: z.boolean() });
+const StaffApprovalRecord = z.object({
+  id: Id,
+  approval_hash: z.string().regex(/^[0-9a-f]{64}$/),
+  staff_id: Id,
+  action: StaffApprovalAction,
+  ref_type: z.enum(["order", "booking", "block", "chargeback", "user"]),
+  ref_id: Id,
+  amount_cents: Optional(z.int().min(0)),
+  expires_at: Time,
+  redeemed_at: OptionalTime,
+  redeem_key: Optional(z.string()),
+  redeemed_with: Optional(z.int().min(1).max(2)),
+  voided_at: OptionalTime,
+  approver_role: Optional(StaffRole),
+});
+const SoloRecord = z.object({ solo: z.int().min(0) });
+const HashRecord = z.object({ approval_hash: z.string().regex(/^[0-9a-f]{64}$/) });
+
+function staffApprovalOf(raw: unknown): StaffApprovalRow {
+  const row = StaffApprovalRecord.parse(raw);
+  return {
+    id: row.id,
+    approvalHash: row.approval_hash,
+    staffId: row.staff_id,
+    action: row.action,
+    refType: row.ref_type,
+    refId: row.ref_id,
+    amountCents: row.amount_cents,
+    expiresAt: row.expires_at,
+    redeemedAt: row.redeemed_at,
+    redeemKey: row.redeem_key,
+    redeemedWith: row.redeemed_with,
+    voidedAt: row.voided_at,
+    approverRole: row.approver_role,
+  };
+}
 
 function otpOf(raw: unknown): OtpRow {
   const row = OtpRecord.parse(raw);
@@ -781,6 +861,50 @@ function pinTx(db: Queryable): PinTx {
     async linkOtpVerified(linkId) {
       const { rows } = await db.query(LINK_OTP_VERIFIED_SQL, [linkId]);
       return rows.length === 1;
+    },
+    async insertStaffApproval(approval) {
+      const { rows } = await db.query(STAFF_APPROVAL_INSERT_SQL, [
+        approval.id,
+        approval.approvalHash,
+        approval.staffId,
+        approval.action,
+        approval.refType,
+        approval.refId,
+        approval.amountCents ?? null,
+        approval.idempotencyKey,
+        approval.validHours,
+      ]);
+      return rows[0] === undefined
+        ? undefined
+        : { expiresAt: ExpiresRecord.parse(rows[0]).expires_at };
+    },
+    async staffApprovalByKey(staffId, idempotencyKey) {
+      const { rows } = await db.query(STAFF_APPROVAL_BY_KEY_SQL, [staffId, idempotencyKey]);
+      return rows[0] === undefined ? undefined : staffApprovalOf(rows[0]);
+    },
+    async staffApprovalsForUpdate(approvalHashes) {
+      const { rows } = await db.query(STAFF_APPROVALS_FOR_UPDATE_SQL, [[...approvalHashes]]);
+      return rows.map(staffApprovalOf);
+    },
+    async staffApprovalHashesByRedeemKey(redeemKey, lift) {
+      const { rows } = await db.query(STAFF_APPROVALS_BY_REDEEM_KEY_SQL, [redeemKey, lift]);
+      return rows.map((raw) => HashRecord.parse(raw).approval_hash);
+    },
+    async voidLiftApprovals(blockIds) {
+      const { rows } = await db.query(STAFF_LIFT_APPROVALS_VOID_SQL, [[...blockIds]]);
+      return rows.length;
+    },
+    async redeemStaffApprovals(ids, redeemKey, redeemedWith) {
+      const { rows } = await db.query(STAFF_APPROVALS_REDEEM_SQL, [
+        [...ids],
+        redeemKey,
+        redeemedWith,
+      ]);
+      return rows.length;
+    },
+    async staffSoloRefundsSince(staffId, hours) {
+      const { rows } = await db.query(STAFF_SOLO_SQL, [staffId, hours]);
+      return SoloRecord.parse(rows[0]).solo;
     },
   };
 }

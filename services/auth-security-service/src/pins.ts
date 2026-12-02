@@ -194,7 +194,8 @@ export const ALLOWANCE_REFUSAL: Partial<Record<BlockKind, Refusal>> = {
   reset_required: "PIN_RESET_REQUIRED",
 };
 
-function approvalId(): string {
+/** 128 random bits, base64url (22 characters): a PIN approval's or a staff approval's id. */
+export function newApprovalId(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
@@ -284,7 +285,7 @@ export async function verifyPin(
       const next = await hasher.hash(parsed.data.pin);
       await tx.rehash(pin.userId, next.phc, next.pepperVersion, pin.pepperVersion);
     }
-    const id = approvalId();
+    const id = newApprovalId();
     await tx.insertApproval({
       id: crypto.randomUUID(),
       approvalHash: await sha256Hex(id),
