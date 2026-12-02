@@ -138,6 +138,12 @@ if [ "$mode" = "throwaway" ]; then
   if ! python3 "$root/scripts/check-db-roles.py"; then
     failed=1
   fi
+  # The staff-records job (scripts/staff-roles.py, D-084 item 4): plan and apply against real
+  # tables and policies, made-up people only.
+  echo "# staff records"
+  if ! python3 "$root/scripts/check-staff-roles.py"; then
+    failed=1
+  fi
 fi
 
 # The migration runner's own safeguards, on the throwaway database only: a migration that ends its
