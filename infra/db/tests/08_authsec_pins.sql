@@ -431,6 +431,10 @@ select is(
   array['[]', '[]', '[]', '[]']::jsonb[],
   'APPROVAL_REDEEM_SQL refuses a wrong amount, ref type or user, and an expired approval');
 
+-- The service redeems with APPROVAL_REDEEM_SQL and, when that returns no row, asks
+-- APPROVAL_RETRY_SQL (src/db.ts), both verbatim here: the first redemption returns the row, a
+-- retry with the same key gets the same answer from the retry statement, and another key gets
+-- nothing from either.
 select is(
   array[
     pg_temp.pin_rows($sql$update authsec.pin_approvals set redeemed_at = now(), redeem_key = $6::text
@@ -444,16 +448,14 @@ select is(
       and (b.until is null or b.until > now()))
   returning id$sql$, 'system',
       array[:'hash_a', :'probe_user', 'order', :'probe_ref', '4250', 'hold:key-1']),
-    pg_temp.pin_rows($sql$update authsec.pin_approvals set redeemed_at = now(), redeem_key = $6::text
+    pg_temp.pin_rows($sql$select id from authsec.pin_approvals
   where approval_hash = $1::text and user_id = $2::uuid and ref_type = $3::text
-    and ref_id = $4::uuid and amount_cents = $5::int
-    and redeemed_at is null and voided_at is null and expires_at > now()
-    and not exists (select 1 from authsec.pins p where p.user_id = $2::uuid
+    and ref_id = $4::uuid and amount_cents = $5::int and redeem_key = $6::text
+    and voided_at is null and not exists (select 1 from authsec.pins p where p.user_id = $2::uuid
       and (p.locked_at is not null or p.reset_required_at is not null))
     and not exists (select 1 from authsec.blocks b where b.subject_type = 'user'
       and b.subject_id = $2::text and b.kind = 'frozen' and b.lifted_at is null
-      and (b.until is null or b.until > now()))
-  returning id$sql$, 'system',
+      and (b.until is null or b.until > now()))$sql$, 'system',
       array[:'hash_a', :'probe_user', 'order', :'probe_ref', '4250', 'hold:key-1']),
     pg_temp.pin_rows($sql$update authsec.pin_approvals set redeemed_at = now(), redeem_key = $6::text
   where approval_hash = $1::text and user_id = $2::uuid and ref_type = $3::text
@@ -465,10 +467,19 @@ select is(
       and b.subject_id = $2::text and b.kind = 'frozen' and b.lifted_at is null
       and (b.until is null or b.until > now()))
   returning id$sql$, 'system',
+      array[:'hash_a', :'probe_user', 'order', :'probe_ref', '4250', 'hold:key-2']),
+    pg_temp.pin_rows($sql$select id from authsec.pin_approvals
+  where approval_hash = $1::text and user_id = $2::uuid and ref_type = $3::text
+    and ref_id = $4::uuid and amount_cents = $5::int and redeem_key = $6::text
+    and voided_at is null and not exists (select 1 from authsec.pins p where p.user_id = $2::uuid
+      and (p.locked_at is not null or p.reset_required_at is not null))
+    and not exists (select 1 from authsec.blocks b where b.subject_type = 'user'
+      and b.subject_id = $2::text and b.kind = 'frozen' and b.lifted_at is null
+      and (b.until is null or b.until > now()))$sql$, 'system',
       array[:'hash_a', :'probe_user', 'order', :'probe_ref', '4250', 'hold:key-2'])],
   array[jsonb_build_array(jsonb_build_object('id', :'probe_approval')),
-        jsonb_build_array(jsonb_build_object('id', :'probe_approval')), '[]'::jsonb],
-  'APPROVAL_REDEEM_SQL redeems once (one row), answers a retry with the same key, and refuses another key');
+        jsonb_build_array(jsonb_build_object('id', :'probe_approval')), '[]'::jsonb, '[]'::jsonb],
+  'APPROVAL_REDEEM_SQL redeems once (one row); APPROVAL_RETRY_SQL answers a retry with the same key; another key gets nothing');
 
 select is(
   pg_temp.pin_rows($sql$select coalesce(sum(amount_cents), 0)::int as spent
