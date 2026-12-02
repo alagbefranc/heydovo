@@ -8,6 +8,7 @@ const local = {
   ENVIRONMENT: "local",
   SUPABASE_URL: "http://127.0.0.1:54321",
   SUPABASE_JWKS_URL: "http://127.0.0.1:54321/auth/v1/.well-known/jwks.json",
+  SUPABASE_PUBLISHABLE_KEY: "sb_publishable_made-up-for-tests",
 };
 const staging = {
   ...local,
@@ -64,6 +65,25 @@ describe("Config", () => {
       expect(problemsOf({ ...staging, SUPABASE_JWKS_URL: url })).toContain(
         "SUPABASE_JWKS_URL: invalid",
       );
+    }
+  });
+
+  it("accepts a missing publishable key (only the session checks need it, src/index.ts)", () => {
+    expect(problemsOf({ ...staging, SUPABASE_PUBLISHABLE_KEY: undefined })).toEqual([]);
+  });
+
+  it("accepts only a publishable key, never a secret key, a legacy JWT key or junk", () => {
+    for (const key of [
+      "sb_secret_made-up-for-tests",
+      "eyJhbGciOiJIUzI1NiJ9.e30.made-up",
+      "",
+      "sb_publishable_",
+      "sb_publishable_has spaces in it",
+      `sb_publishable_${"x".repeat(201)}`,
+    ]) {
+      expect(problemsOf({ ...staging, SUPABASE_PUBLISHABLE_KEY: key })).toEqual([
+        "SUPABASE_PUBLISHABLE_KEY: invalid",
+      ]);
     }
   });
 });

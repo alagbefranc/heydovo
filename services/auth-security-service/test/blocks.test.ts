@@ -1,9 +1,13 @@
 import { authSecurityMethods } from "@heydovo/contracts";
 import { describe, expect, it } from "vitest";
 
-import { listBlocks } from "../src/blocks";
+import { listBlocks as listBlocksWith } from "../src/blocks";
 import { uuidv7 } from "../src/lib/ids";
 import { block, claimsFor, NOW, NOW_S, signEs256, testDeps } from "./helpers";
+import type { TestDeps } from "./helpers";
+
+const listBlocks = (deps: TestDeps, input: unknown) =>
+  listBlocksWith(deps, input, "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b");
 
 const DAY = 24 * 60 * 60_000;
 

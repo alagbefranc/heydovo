@@ -9,7 +9,8 @@ import type { BlockRow } from "./store";
 
 /**
  * `listBlocks` (docs/ALGORITHMS.md §18): read only, for the admin portal. The staff session goes
- * from the portal straight here (`staffJwt`) and is checked as `verifyStaffSession` checks it; every
+ * from the portal straight here (`staffJwt`) and is checked as `verifyStaffSession` checks it (the
+ * live-session check and the idle limit included); every
  * staff role may read (the contract's route). The newest 50 blocks on the subject, lifted and ended
  * ones included, newest first.
  * - `liftable`: false for the PIN-reset cooldown (`post_reset_cap`), which nobody can lift, for
@@ -40,10 +41,11 @@ function isActive(block: BlockRow, now: number): boolean {
 export async function listBlocks(
   deps: SessionDeps,
   input: unknown,
+  correlationId: string,
 ): Promise<z.output<typeof listBlocksDef.output>> {
   const parsed = listBlocksDef.input.safeParse(input);
   if (!parsed.success) throw refuse("VALIDATION_FAILED");
-  await verifyStaffSession(deps, { jwt: parsed.data.staffJwt });
+  await verifyStaffSession(deps, { jwt: parsed.data.staffJwt }, correlationId);
 
   const { subject } = parsed.data;
   const rows =

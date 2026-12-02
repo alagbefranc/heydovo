@@ -129,6 +129,8 @@ describe("a Worker with a bad environment refuses to serve", () => {
     { ...env, ENVIRONMENT: "production" },
     { ...env, SUPABASE_URL: undefined },
     { ...env, ENVIRONMENT: "staging" },
+    // A secret key where the publishable key goes refuses to serve at all.
+    { ...env, SUPABASE_PUBLISHABLE_KEY: "sb_secret_made-up-for-tests" },
   ] as unknown as Env[];
 
   it("refuses every RPC method with UNAVAILABLE", async () => {

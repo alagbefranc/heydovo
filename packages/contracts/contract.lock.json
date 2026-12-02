@@ -477,7 +477,7 @@
   },
   "rpc:auth-security-service.verifyVendorSession@1": {
     "status": "draft",
-    "fingerprint": "f50ef61eb7e0fcaa"
+    "fingerprint": "e3eb62f75dad4688"
   },
   "rpc:catalogue-quotes-service.acceptQuote@1": {
     "status": "draft",

@@ -1,4 +1,4 @@
-import { BlockKind, StaffRole, VendorStaffRole } from "@heydovo/contracts";
+import { BlockKind, StaffRole, VendorStaffRole, VendorStatus } from "@heydovo/contracts";
 import { Client } from "pg";
 import { z } from "zod";
 
@@ -9,8 +9,9 @@ import type { AuthStore, BlockRow, LinkRow, StaffRoleRow, VendorStaffRow } from 
  * `withSystemActor`. `authsec.*` is "system only" (docs/RLS_POLICIES.md, table summary): only this
  * service's runtime role reads or writes it, always as actor kind `system`, and every row is
  * reached through a token hash or a session this service has verified itself.
- * - One short transaction per read, read only, with the context set transaction-locally
- *   (`set_config(..., true)`), so a pooled Hyperdrive connection never carries it over.
+ * - One short transaction per call, read only unless it writes (the staff idle limit and its
+ *   retention), with the context set transaction-locally (`set_config(..., true)`), so a pooled
+ *   Hyperdrive connection never carries it over.
  * - Parameterised single statements only (D-059); no value is ever put into SQL text.
  * - Rows are checked with zod before they are used.
  */
@@ -25,13 +26,19 @@ export interface Connection extends Queryable {
 
 export type Connect = () => Promise<Connection>;
 
+const BEGIN = {
+  read: "begin transaction read only",
+  write: "begin transaction read write",
+} as const;
+
 export async function withSystemActor<T>(
   connect: Connect,
   work: (db: Queryable) => Promise<T>,
+  access: keyof typeof BEGIN = "read",
 ): Promise<T> {
   const connection = await connect();
   try {
-    await connection.query("begin transaction read only", []);
+    await connection.query(BEGIN[access], []);
     try {
       await connection.query("select set_config('app.actor_kind', $1, true)", ["system"]);
       const result = await work(connection);
@@ -123,6 +130,35 @@ export const VENDOR_STAFF_SQL = `select auth_user_id, vendor_id, staff_id, role,
   array_to_json(location_ids) as location_ids
   from authsec.vendor_staff_index where auth_user_id = $1 order by vendor_id`;
 
+/**
+ * The staff idle limit (D-084 item 3), in one atomic statement: $1 session id, $2 the sign-in, $3
+ * the session's newest 2FA time (TOTP in `amr`), $4 the limit in minutes. The session's last
+ * activity is the later of its stored last_seen_at and its 2FA time: a 2FA newer than the stored
+ * time is a re-authentication, which counts as activity. The session passes, and is recorded as
+ * seen now, when that last activity is within $4 minutes; otherwise nothing is returned (refused)
+ * and nothing is written. A row of another sign-in is refused too.
+ * The outcome depends only on max(last_seen_at, 2FA time), and the retention function removes only
+ * rows whose last_seen_at is already past the limit, so removing a row never changes an outcome.
+ */
+export const STAFF_SEEN_SQL = `insert into authsec.staff_session_seen as seen (session_id, auth_user_id, last_seen_at)
+  select $1::uuid, $2::uuid, now()
+  where greatest($3::timestamptz, (select fresh.last_seen_at from authsec.staff_session_seen fresh
+      where fresh.session_id = $1::uuid)) >= now() - make_interval(mins => $4::int)
+  on conflict (session_id) do update set last_seen_at = excluded.last_seen_at
+    where seen.auth_user_id = excluded.auth_user_id
+      and greatest(seen.last_seen_at, $3::timestamptz) >= excluded.last_seen_at - make_interval(mins => $4::int)
+  returning session_id`;
+/** The retention function: removes up to $2 sessions idle more than $1 minutes, oldest first. */
+export const STAFF_SEEN_RETENTION_SQL = `delete from authsec.staff_session_seen
+  where session_id in (select session_id from authsec.staff_session_seen
+    where last_seen_at < now() - make_interval(mins => $1::int)
+    order by last_seen_at limit $2::int)
+  returning session_id`;
+export const VENDOR_STATUS_SQL = `select status from authsec.vendor_status_cache where vendor_id = $1`;
+
+const SeenRecord = z.object({ session_id: Id });
+const VendorStatusRecord = z.object({ status: VendorStatus });
+
 function blockOf(raw: unknown): BlockRow {
   const row = BlockRecord.parse(raw);
   return {
@@ -196,5 +232,38 @@ export function postgresStore(connect: Connect): AuthStore {
           };
         });
       }),
+
+    findVendorStatus: (vendorId) =>
+      withSystemActor(connect, async (db): Promise<VendorStatus | undefined> => {
+        const { rows } = await db.query(VENDOR_STATUS_SQL, [vendorId]);
+        if (rows[0] === undefined) return undefined;
+        return VendorStatusRecord.parse(rows[0]).status;
+      }),
+
+    touchStaffSession: (sessionId, authUserId, signedInAt, idleMinutes) =>
+      withSystemActor(
+        connect,
+        async (db): Promise<boolean> => {
+          const { rows } = await db.query(STAFF_SEEN_SQL, [
+            sessionId,
+            authUserId,
+            signedInAt.toISOString(),
+            idleMinutes,
+          ]);
+          if (rows[0] === undefined) return false;
+          return SeenRecord.parse(rows[0]).session_id === sessionId;
+        },
+        "write",
+      ),
+
+    deleteIdleStaffSessions: (idleMinutes, limit) =>
+      withSystemActor(
+        connect,
+        async (db): Promise<number> => {
+          const { rows } = await db.query(STAFF_SEEN_RETENTION_SQL, [idleMinutes, limit]);
+          return rows.length;
+        },
+        "write",
+      ),
   };
 }

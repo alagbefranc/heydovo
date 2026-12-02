@@ -433,7 +433,15 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
     kind: "read",
     // Only the gateway: the wallet's payout setup takes the verified actor now (answer 3).
     callers: ["api-gateway"],
-    input: z.strictObject({ jwt: SessionJwt }),
+    input: z.strictObject({
+      jwt: SessionJwt,
+      /**
+       * The vendor the person acts for (the vendor selector, D-083 item 2, D-084 item 2): a claim
+       * to check, never trusted. It must be in the token's `app_metadata.vendor_ids` and have a
+       * `vendor_staff_index` row, which gives the role. Without it, exactly one vendor is required.
+       */
+      vendorId: Uuid.optional(),
+    }),
     output: z.object({
       /** When the session last passed 2FA, for routes that need a fresh one (AUTH.md §4). */
       twoFactorAt: IsoUtc,
@@ -448,6 +456,7 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
     errors: ["SESSION_INVALID", "TWO_FACTOR_REQUIRED", "FORBIDDEN"],
     sensitive: ["jwt"],
     shape: "mixed",
+    note: "`vendorId` (optional, additive) added by D-083 item 2 and D-084 item 2: the vendor selector, so one person can be staff at two vendors (D-059). The role then comes from auth-security's vendor_staff_index; any non-empty `vendor_role` in app_metadata still counts as a membership claim. The status comes from auth-security's event-fed cache (D-083 item 1); a vendor not in it is UNAVAILABLE.",
   },
 
   requireReverification: {

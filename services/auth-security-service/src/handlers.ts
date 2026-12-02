@@ -2,7 +2,6 @@ import { RpcMeta } from "@heydovo/contracts";
 
 import { listBlocks } from "./blocks";
 import { AppError } from "./lib/errors";
-import type { Logger } from "./lib/logger";
 import { resolveLink } from "./links";
 import type { LinkDeps } from "./links";
 import { InvariantRefusal, refuse } from "./refuse";
@@ -10,7 +9,7 @@ import { verifyApplicantSession, verifyStaffSession, verifyVendorSession } from 
 import type { SessionDeps } from "./sessions";
 
 /**
- * The methods of slice 1, independent of how they are reached: src/index.ts puts each on its
+ * The methods of slices 1 and 1b, independent of how they are reached: src/index.ts puts each on its
  * entrypoint. Every call:
  * - takes `(input, meta)` as packages/sdk sends it: `meta` is `RpcMeta` (the correlationId);
  * - validates its input and its output against packages/contracts;
@@ -22,9 +21,7 @@ import type { SessionDeps } from "./sessions";
  *   input (a token, a session), a hash, an email or the error's message.
  */
 
-export interface Deps extends SessionDeps, LinkDeps {
-  logger: (correlationId: string) => Logger;
-}
+export type Deps = SessionDeps & LinkDeps;
 
 const sqlState = (error: unknown): string | undefined => {
   if (error === null || typeof error !== "object") return undefined;
@@ -70,11 +67,15 @@ export function createHandlers(deps: Deps) {
         verifyVendorSession(deps, input, correlationId),
       ),
     verifyApplicantSession: (input: unknown, meta: unknown) =>
-      run("verifyApplicantSession", meta, () => verifyApplicantSession(deps, input)),
+      run("verifyApplicantSession", meta, (correlationId) =>
+        verifyApplicantSession(deps, input, correlationId),
+      ),
     verifyStaffSession: (input: unknown, meta: unknown) =>
-      run("verifyStaffSession", meta, () => verifyStaffSession(deps, input)),
+      run("verifyStaffSession", meta, (correlationId) =>
+        verifyStaffSession(deps, input, correlationId),
+      ),
     listBlocks: (input: unknown, meta: unknown) =>
-      run("listBlocks", meta, () => listBlocks(deps, input)),
+      run("listBlocks", meta, (correlationId) => listBlocks(deps, input, correlationId)),
   };
 }
 

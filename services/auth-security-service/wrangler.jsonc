@@ -23,6 +23,8 @@
     // A local Supabase (the Supabase CLI's default port); made-up, never a real project.
     "SUPABASE_URL": "http://127.0.0.1:54321",
     "SUPABASE_JWKS_URL": "http://127.0.0.1:54321/auth/v1/.well-known/jwks.json",
+    // Made-up; for a real local Supabase put its publishable key (`supabase status`) in .dev.vars.
+    "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_local-made-up-key",
   },
   "hyperdrive": [
     {
@@ -38,6 +40,8 @@
       "workers_dev": false,
       "preview_urls": false,
       // The staging Supabase project (heydovo-staging); public values, not secrets.
+      // SUPABASE_PUBLISHABLE_KEY (D-084, public) is not set yet: its value is not in the repository.
+      // Until the owner adds it here, the Worker refuses to serve (src/config.ts, docs/ENV.md).
       "vars": {
         "SERVICE_NAME": "auth-security-service",
         "ENVIRONMENT": "staging",

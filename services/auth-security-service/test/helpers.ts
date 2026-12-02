@@ -2,9 +2,11 @@ import { uuidv7 } from "../src/lib/ids";
 import { createLogger } from "../src/lib/logger";
 import type { Logger } from "../src/lib/logger";
 import type { Deps } from "../src/handlers";
+import type { LiveSessionCheck } from "../src/live-session";
 import type { PinState, UserProfile, VendorStatusSource } from "../src/sources";
 import { noPinState, noUserProfiles } from "../src/sources";
 import type { AuthStore, BlockRow, LinkRow, StaffRoleRow, VendorStaffRow } from "../src/store";
+import { refuse } from "../src/refuse";
 import { createSessionVerifier } from "../src/supabase-jwt";
 import type { SessionVerifier } from "../src/supabase-jwt";
 import type { VendorStatus } from "@heydovo/contracts";
@@ -201,19 +203,25 @@ export interface MemoryStore extends AuthStore {
   blocks: BlockRow[];
   staff: StaffRoleRow[];
   vendorStaff: VendorStaffRow[];
+  /** `vendor_status_cache`: vendor id → status. */
+  vendorStatusCache: Map<string, VendorStatus>;
+  /** `staff_session_seen`: session id → the sign-in and when it was last seen (ms). */
+  staffSeen: Map<string, { authUserId: string; lastSeenAt: number }>;
   lookups: string[];
   /** The kinds each `listBlocksOfKinds` call asked for. */
   kindQueries: string[][];
   failNext: boolean;
 }
 
-export function memoryStore(): MemoryStore {
+export function memoryStore(now: () => number = () => NOW): MemoryStore {
   const store: MemoryStore = {
     links: [],
     linkHashes: new Map(),
     blocks: [],
     staff: [],
     vendorStaff: [],
+    vendorStatusCache: new Map(),
+    staffSeen: new Map(),
     lookups: [],
     kindQueries: [],
     failNext: false,
@@ -254,8 +262,53 @@ export function memoryStore(): MemoryStore {
     findVendorStaff(authUserId) {
       return Promise.resolve(store.vendorStaff.filter((row) => row.authUserId === authUserId));
     },
+    findVendorStatus(vendorId) {
+      return Promise.resolve(store.vendorStatusCache.get(vendorId));
+    },
+    // The same rule as src/db.ts STAFF_SEEN_SQL (which pgTAP runs against Postgres).
+    touchStaffSession(sessionId, authUserId, signedInAt, idleMinutes) {
+      const at = now();
+      const seen = store.staffSeen.get(sessionId);
+      if (seen !== undefined && seen.authUserId !== authUserId) return Promise.resolve(false);
+      const lastActivity = Math.max(
+        seen?.lastSeenAt ?? Number.NEGATIVE_INFINITY,
+        signedInAt.getTime(),
+      );
+      if (lastActivity < at - idleMinutes * 60_000) return Promise.resolve(false);
+      store.staffSeen.set(sessionId, { authUserId, lastSeenAt: at });
+      return Promise.resolve(true);
+    },
+    deleteIdleStaffSessions(idleMinutes, limit) {
+      const cutoff = now() - idleMinutes * 60_000;
+      const idle = [...store.staffSeen.entries()]
+        .filter(([, row]) => row.lastSeenAt < cutoff)
+        .sort((a, b) => a[1].lastSeenAt - b[1].lastSeenAt)
+        .slice(0, limit);
+      for (const [id] of idle) store.staffSeen.delete(id);
+      return Promise.resolve(idle.length);
+    },
   };
   return store;
+}
+
+/** A live-session check that records its calls and answers as told (live by default). */
+export interface FakeLiveSessions extends LiveSessionCheck {
+  calls: { jwt: string; sub: string; sessionId: string }[];
+  answer: "live" | "SESSION_INVALID" | "UNAVAILABLE";
+}
+
+export function fakeLiveSessions(): FakeLiveSessions {
+  const fake: FakeLiveSessions = {
+    calls: [],
+    answer: "live",
+    check({ jwt, sub, sessionId }) {
+      fake.calls.push({ jwt, sub, sessionId });
+      if (fake.answer === "live") return Promise.resolve();
+      return Promise.reject(refuse(fake.answer));
+    },
+    cacheSize: () => 0,
+  };
+  return fake;
 }
 
 export async function sha256HexOf(value: string): Promise<string> {
@@ -331,6 +384,7 @@ export function captureLogs(): { lines: string[]; logger: (correlationId: string
 
 export interface TestDeps extends Deps {
   store: MemoryStore;
+  liveSessions: FakeLiveSessions;
   jwks: FakeJwks;
   clock: Clock;
   key: SigningKey;
@@ -347,7 +401,7 @@ export async function testDeps(
   const key = await newSigningKey();
   const jwks = fakeJwks([key.publicJwk]);
   const clock = fixedClock();
-  const store = memoryStore();
+  const store = memoryStore(clock.now);
   const { lines, logger } = captureLogs();
   const pin = options.pin;
   const profile = options.profile;
@@ -359,6 +413,7 @@ export async function testDeps(
     logs: lines,
     logger,
     verifier: verifierWith(jwks, clock),
+    liveSessions: fakeLiveSessions(),
     vendorStatuses: vendorStatuses(options.statuses ?? {}),
     pinStates: pin === undefined ? noPinState : { get: () => Promise.resolve(pin) },
     profiles: profile === undefined ? noUserProfiles : { get: () => Promise.resolve(profile) },

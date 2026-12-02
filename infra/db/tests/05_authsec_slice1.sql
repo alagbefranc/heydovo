@@ -1,9 +1,11 @@
 -- auth-security slice 1 (0006, D-082 item 4): secure_links, blocks, staff_roles and
 -- vendor_staff_index. Shape, RLS (authsec.* is system only, docs/RLS_POLICIES.md), who can reach
 -- the tables, and the constraints the service relies on. Every row is added by this test (ids
--- below) and rolled back with it, so it can run on a database in use.
+-- below) and rolled back with it, so it can run on a database in use. As changed by 0007 (D-084):
+-- svc_auth_app only reads staff_roles; the staff-records workflow writes it as svc_auth_owner
+-- (tested in 07_authsec_slice1b.sql), so the probe staff record is written that way here.
 \ir helpers.psql
-select plan(33);
+select plan(36);
 
 \set probe_link 00000000-0000-7000-8000-00000000a001
 \set probe_user 00000000-0000-7000-8000-00000000a002
@@ -56,25 +58,50 @@ select ok(
   'staff emails are unique without case');
 
 -- Policies and privileges -------------------------------------------------------------------------
-select is(
-  (select count(*)::int from pg_policies p join slice1 on p.tablename = slice1.name
-   where p.schemaname = 'authsec' and p.cmd = 'ALL' and p.permissive = 'PERMISSIVE'
-     and p.roles = array['svc_auth_app']::name[]
-     and p.qual like '%actor_kind()%''system''%' and p.with_check like '%actor_kind()%''system''%'),
-  4, 'one policy per table: svc_auth_app, as actor kind system, for every command');
+-- svc_auth_app's side, pinned exactly as it is after 0007: one policy per table, 4 in all, each
+-- for svc_auth_app alone and gated on actor kind system: for every command on secure_links,
+-- blocks and vendor_staff_index, and select only on staff_roles (0007 narrowed it: the service
+-- never writes staff records).
+select results_eq(
+  $$ select p.tablename::text collate "default", p.cmd::text collate "default",
+            coalesce(p.qual like '%actor_kind()%''system''%', false),
+            coalesce(p.with_check like '%actor_kind()%''system''%', p.cmd = 'SELECT')
+     from pg_policies p join slice1 on p.tablename = slice1.name
+     where p.schemaname = 'authsec' and 'svc_auth_app' = any(p.roles)
+       and p.roles = array['svc_auth_app']::name[] and p.permissive = 'PERMISSIVE'
+     order by 1 $$,
+  $$ values ('blocks', 'ALL', true, true), ('secure_links', 'ALL', true, true),
+            ('staff_roles', 'SELECT', true, true), ('vendor_staff_index', 'ALL', true, true) $$,
+  'svc_auth_app: exactly one policy per table (4), as system; read only on staff_roles');
 
 select is(
   (select count(*)::int from pg_policies p join slice1 on p.tablename = slice1.name
-   where p.schemaname = 'authsec'),
-  4, 'no other policy on these tables');
+   where p.schemaname = 'authsec' and 'svc_auth_app' = any(p.roles)),
+  4, 'svc_auth_app has exactly 4 policies on the slice-1 tables (after 0007), none shared with another role');
+
+-- 0007 adds svc_auth_owner policies on staff_roles and vendor_staff_index for the staff-records
+-- workflow (D-084); they are tested in 07_authsec_slice1b.sql. No other role has a policy here.
+select is(
+  (select count(*)::int from pg_policies p join slice1 on p.tablename = slice1.name
+   where p.schemaname = 'authsec'
+     and p.roles <> array['svc_auth_app']::name[]
+     and p.roles <> array['svc_auth_owner']::name[]),
+  0, 'no policy on these tables for any role but svc_auth_app and svc_auth_owner');
 
 select is(
   (select count(*)::int from slice1
-   where (select bool_and(has_table_privilege('svc_auth_app', format('authsec.%I', name), p))
+   where name <> 'staff_roles'
+     and (select bool_and(has_table_privilege('svc_auth_app', format('authsec.%I', name), p))
           from unnest(array['select', 'insert', 'update', 'delete']) p)
      and not (select bool_or(has_table_privilege('svc_auth_app', format('authsec.%I', name), p))
               from unnest(array['truncate', 'references', 'trigger']) p)),
-  4, 'svc_auth_app: select, insert, update and delete; never truncate, references or trigger');
+  3, 'svc_auth_app: select, insert, update and delete on links, blocks and the vendor index; never truncate, references or trigger');
+
+select is(
+  array(select p from unnest(array['select', 'insert', 'update', 'delete', 'truncate',
+                                   'references', 'trigger']) p
+        where has_table_privilege('svc_auth_app', 'authsec.staff_roles', p)),
+  array['select'], 'svc_auth_app on staff_roles: select only (0007)');
 
 select is(
   (select count(*)::int from slice1
@@ -108,10 +135,16 @@ select is(
   'ok:1', 'system inserts a block');
 
 select is(
-  pg_temp.as_actor('svc_auth_app', '{"actor_kind": "system"}', format(
+  pg_temp.as_actor('svc_auth_owner', '{"actor_kind": "system"}', format(
     $q$ insert into authsec.staff_roles (auth_user_id, role, email)
         values (%L, 'support', 'probe.staff@heydovo.test') $q$, :'probe_staff')),
-  'ok:1', 'system inserts a staff record');
+  'ok:1', 'the staff-records workflow''s role inserts a staff record as system');
+
+select is(
+  pg_temp.try_as('svc_auth_app', '{"actor_kind": "system"}',
+    $q$ insert into authsec.staff_roles (auth_user_id, role, email)
+        values (gen_random_uuid(), 'support', 'probe.app@heydovo.test') $q$),
+  '42501', 'the service''s runtime role cannot write a staff record, even as system');
 
 select is(
   pg_temp.as_actor('svc_auth_app', '{"actor_kind": "system"}', format(
@@ -228,13 +261,13 @@ select is(
   '23514', 'a block has one of the contract''s kinds');
 
 select is(
-  pg_temp.try_as('svc_auth_app', '{"actor_kind": "system"}',
+  pg_temp.try_as('svc_auth_owner', '{"actor_kind": "system"}',
     $q$ insert into authsec.staff_roles (auth_user_id, role, email)
         values (gen_random_uuid(), 'admin', 'x@heydovo.test') $q$),
   '23514', 'a staff role is owner, support, finance or ops');
 
 select is(
-  pg_temp.try_as('svc_auth_app', '{"actor_kind": "system"}',
+  pg_temp.try_as('svc_auth_owner', '{"actor_kind": "system"}',
     $q$ insert into authsec.staff_roles (auth_user_id, role, email)
         values (gen_random_uuid(), 'ops', 'PROBE.Staff@HeyDovo.test') $q$),
   '23505', 'a second staff record with the same email in another case is refused');

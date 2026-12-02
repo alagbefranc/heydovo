@@ -11,14 +11,18 @@ import { methodNotAllowed, notFound, toErrorBody } from "./lib/errors";
 import { json } from "./lib/http";
 import { uuidv7 } from "./lib/ids";
 import { createLogger } from "./lib/logger";
-import { noPinState, noUserProfiles, noVendorStatus } from "./sources";
+import { createLiveSessionCheck, unconfiguredLiveSessions } from "./live-session";
+import type { LiveSessionCheck } from "./live-session";
+import { noPinState, noUserProfiles, vendorStatusFromCache } from "./sources";
 import { createSessionVerifier } from "./supabase-jwt";
 import type { SessionVerifier } from "./supabase-jwt";
 import { userProfilesFrom } from "./user-service";
 
 /**
- * auth-security-service, step 6 slice 1 (D-082 item 4): `resolveLink`, the three session checks
- * and `listBlocks`. services/auth-security-service/CLAUDE.md, "Built (step 6, slice 1)".
+ * auth-security-service, step 6 slices 1 and 1b (D-082 item 4, D-083, D-084): `resolveLink`, the
+ * three session checks (with the live-session check, the staff idle limit and the vendor selector)
+ * and `listBlocks`. services/auth-security-service/CLAUDE.md, "Built (step 6, slice 1)" and
+ * "Built (step 6, slice 1b)".
  *
  * One named entrypoint per caller group (docs/AUTH.md §6; packages/contracts WEB_ENTRYPOINT;
  * infra/bindings/allow-list.json), each exposing only its own methods and built by composition
@@ -48,6 +52,25 @@ function verifierFor(supabaseUrl: string, jwksUrl: string): SessionVerifier {
   return verifierCache.verifier;
 }
 
+let liveCache: { key: string; check: LiveSessionCheck } | undefined;
+
+/** One live-session check per isolate, so its 30-second cache lives as long as the isolate does. */
+function liveSessionsFor(supabaseUrl: string, publishableKey: string): LiveSessionCheck {
+  const key = `${supabaseUrl} ${publishableKey}`;
+  if (liveCache?.key !== key) {
+    liveCache = {
+      key,
+      check: createLiveSessionCheck({
+        supabaseUrl,
+        publishableKey,
+        fetch: (input, init) => fetch(input, init),
+        now: () => Date.now(),
+      }),
+    };
+  }
+  return liveCache.check;
+}
+
 /** user-service's binding, once it exists (step 7); until then no binding is declared. */
 function userServiceOf(env: Env): RpcStub | undefined {
   const binding = (env as unknown as Record<string, unknown>)["USER_SERVICE"];
@@ -65,10 +88,16 @@ function handlersFor(env: Env): Handlers {
     createLogger({ service: serviceNameOf(env), correlationId: uuidv7() }),
   );
   const userService = userServiceOf(env);
+  const store = postgresStore(hyperdriveConnect(env.HYPERDRIVE));
   const handlers = createHandlers({
     verifier: verifierFor(config.SUPABASE_URL, config.SUPABASE_JWKS_URL),
-    store: postgresStore(hyperdriveConnect(env.HYPERDRIVE)),
-    vendorStatuses: noVendorStatus,
+    // Without the publishable key only the session checks fail (UNAVAILABLE, logged at error).
+    liveSessions:
+      config.SUPABASE_PUBLISHABLE_KEY === undefined
+        ? unconfiguredLiveSessions
+        : liveSessionsFor(config.SUPABASE_URL, config.SUPABASE_PUBLISHABLE_KEY),
+    store,
+    vendorStatuses: vendorStatusFromCache(store),
     pinStates: noPinState,
     profiles: userService === undefined ? noUserProfiles : userProfilesFrom(userService),
     now: () => Date.now(),

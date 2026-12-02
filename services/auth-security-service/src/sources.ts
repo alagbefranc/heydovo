@@ -1,5 +1,7 @@
 import type { Locale, VendorStatus } from "@heydovo/contracts";
 
+import type { AuthStore } from "./store";
+
 /**
  * What slice 1 needs from outside its own tables, each behind a small interface so the rule that
  * reads it is built now and the source arrives later.
@@ -47,16 +49,19 @@ export const noUserProfiles: UserProfileSource = {
 };
 
 /**
- * A vendor's review status, from vendor-service and never from the token (D-023). No contract
- * method lets auth-security ask vendor-service for it yet (`vendor.getVendor` does not list this
- * service as a caller; auth-security consumes `vendor.status_changed`, D-040): see CLAUDE.md,
- * "Built (step 6, slice 1)". Until a source exists, `noVendorStatus` fails closed.
+ * A vendor's review status, never from the token (D-023): from this service's own cache,
+ * `authsec.vendor_status_cache`, fed by vendor-service's `vendor.applied` and
+ * `vendor.status_changed` events (D-083 item 1, D-084 item 5; the consumers come at step 9, so the
+ * cache is empty until then and vendor sessions are UNAVAILABLE).
  */
 export interface VendorStatusSource {
-  /** The status, or undefined when it cannot be had (then the session check fails closed). */
+  /** The status, or undefined when it is not known (then the session check fails closed). */
   get(vendorId: string, correlationId: string): Promise<VendorStatus | undefined>;
 }
 
-export const noVendorStatus: VendorStatusSource = {
-  get: () => Promise.resolve(undefined),
-};
+/** The cache table, read through the store. A vendor not in it is undefined, never defaulted. */
+export function vendorStatusFromCache(
+  store: Pick<AuthStore, "findVendorStatus">,
+): VendorStatusSource {
+  return { get: (vendorId) => store.findVendorStatus(vendorId) };
+}

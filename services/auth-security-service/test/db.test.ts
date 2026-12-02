@@ -5,13 +5,17 @@ import {
   BLOCKS_SQL,
   LINK_SQL,
   postgresStore,
+  STAFF_SEEN_RETENTION_SQL,
+  STAFF_SEEN_SQL,
   STAFF_SQL,
   VENDOR_STAFF_SQL,
+  VENDOR_STATUS_SQL,
   withSystemActor,
 } from "../src/db";
 import type { Connection } from "../src/db";
 import { uuidv7 } from "../src/lib/ids";
 import pgtap from "../../../infra/db/tests/06_authsec_queries.sql?raw";
+import pgtap1b from "../../../infra/db/tests/07_authsec_slice1b.sql?raw";
 import { NOW } from "./helpers";
 
 /**
@@ -226,10 +230,73 @@ describe("postgresStore", () => {
   });
 });
 
+describe("slice 1b's statements (D-083, D-084)", () => {
+  const sessionId = crypto.randomUUID();
+  const authUserId = crypto.randomUUID();
+  const signedInAt = new Date(NOW - 60_000);
+
+  it("runs a write in a read-write transaction, as actor kind system", async () => {
+    const db = recorder();
+    await withSystemActor(db.connect, (q) => q.query("select 1", []), "write");
+    expect(db.queries.map((q) => q.text)).toEqual([
+      "begin transaction read write",
+      "select set_config('app.actor_kind', $1, true)",
+      "select 1",
+      "commit",
+    ]);
+  });
+
+  it("touches a staff session with one parameterised statement, in a write transaction", async () => {
+    const db = recorder({ "authsec.staff_session_seen": [{ session_id: sessionId }] });
+    expect(
+      await postgresStore(db.connect).touchStaffSession(sessionId, authUserId, signedInAt, 30),
+    ).toBe(true);
+    expect(db.queries[0]?.text).toBe("begin transaction read write");
+    const query = db.queries.find((q) => q.text === STAFF_SEEN_SQL);
+    expect(query?.values).toEqual([sessionId, authUserId, signedInAt.toISOString(), 30]);
+  });
+
+  it("answers false (idle) when the statement returns no row, or another session", async () => {
+    const store = postgresStore(recorder().connect);
+    expect(await store.touchStaffSession(sessionId, authUserId, signedInAt, 30)).toBe(false);
+    const other = recorder({ "authsec.staff_session_seen": [{ session_id: crypto.randomUUID() }] });
+    expect(
+      await postgresStore(other.connect).touchStaffSession(sessionId, authUserId, signedInAt, 30),
+    ).toBe(false);
+  });
+
+  it("removes idle sessions in one bounded statement and counts them", async () => {
+    const db = recorder({
+      "authsec.staff_session_seen": [{ session_id: sessionId }, { session_id: authUserId }],
+    });
+    expect(await postgresStore(db.connect).deleteIdleStaffSessions(30, 1000)).toBe(2);
+    const query = db.queries.find((q) => q.text === STAFF_SEEN_RETENTION_SQL);
+    expect(query?.values).toEqual([30, 1000]);
+    expect(db.queries[0]?.text).toBe("begin transaction read write");
+  });
+
+  it("reads a vendor's status from the cache, read only; none is undefined; a bad one throws", async () => {
+    const vendorId = uuidv7();
+    const db = recorder({ "authsec.vendor_status_cache": [{ status: "paused" }] });
+    expect(await postgresStore(db.connect).findVendorStatus(vendorId)).toBe("paused");
+    expect(db.queries[0]?.text).toBe("begin transaction read only");
+    expect(db.queries.find((q) => q.text === VENDOR_STATUS_SQL)?.values).toEqual([vendorId]);
+    expect(await postgresStore(recorder().connect).findVendorStatus(vendorId)).toBeUndefined();
+    const bad = recorder({ "authsec.vendor_status_cache": [{ status: "suspended" }] });
+    await expect(postgresStore(bad.connect).findVendorStatus(vendorId)).rejects.toThrow();
+  });
+});
+
 describe("the SQL, as run against Postgres", () => {
   it("is exactly what infra/db/tests/06_authsec_queries.sql runs as svc_auth_app", () => {
     for (const sql of [LINK_SQL, BLOCKS_SQL, BLOCKS_OF_KINDS_SQL, STAFF_SQL, VENDOR_STAFF_SQL]) {
       expect(pgtap).toContain(`$sql$${sql}$sql$`);
+    }
+  });
+
+  it("is exactly what infra/db/tests/07_authsec_slice1b.sql runs as svc_auth_app", () => {
+    for (const sql of [STAFF_SEEN_SQL, STAFF_SEEN_RETENTION_SQL, VENDOR_STATUS_SQL]) {
+      expect(pgtap1b).toContain(`$sql$${sql}$sql$`);
     }
   });
 });

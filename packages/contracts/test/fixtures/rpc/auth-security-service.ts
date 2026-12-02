@@ -319,7 +319,11 @@ export const authSecurityRpcFixtures: RpcFixtures<typeof authSecurityMethods> = 
     },
   },
   verifyVendorSession: {
-    input: { valid: [{ jwt }], invalid: sessionErrors },
+    input: {
+      // The vendor selector (D-083, D-084) is optional.
+      valid: [{ jwt }, { jwt, vendorId: sample.vendorId }],
+      invalid: [...sessionErrors, { jwt, vendorId: "not-a-uuid" }, { jwt, vendorId: null }],
+    },
     output: {
       valid: [
         {

@@ -38,7 +38,7 @@ const FETCH_TIMEOUT_MS = 3_000;
 const MAX_TOKEN_LENGTH = 4_096;
 /**
  * The longest a session token may live (`exp - iat`): Supabase's access tokens are short-lived,
- * 1 hour (docs/AUTH.md §3). An interim bound until revocation before `exp` is decided.
+ * 1 hour (docs/AUTH.md §3). Revocation before `exp` is the live-session check (src/live-session.ts).
  */
 export const MAX_LIFETIME_S = 3_600;
 /** The largest JWKS response read; a bigger one is refused (it holds a few small keys). */

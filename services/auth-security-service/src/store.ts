@@ -4,12 +4,13 @@ import type {
   RefType,
   StaffRole,
   VendorStaffRole,
+  VendorStatus,
 } from "@heydovo/contracts";
 
 /**
- * What slice 1 reads from the `authsec` schema (infra/db/migrations/0006). The Postgres
- * implementation is src/db.ts; tests use an in-memory one. Rows are read only: slice 1 writes
- * nothing.
+ * What slices 1 and 1b use of the `authsec` schema (infra/db/migrations/0006, 0007). The
+ * Postgres implementation is src/db.ts; tests use an in-memory one. The only writes are the staff
+ * idle limit's last-seen time and its retention (D-084 item 3).
  */
 
 export interface LinkRow {
@@ -70,4 +71,19 @@ export interface AuthStore {
   findStaffRole(authUserId: string): Promise<StaffRoleRow | undefined>;
   /** Every vendor membership synced for this sign-in (one row per vendor). */
   findVendorStaff(authUserId: string): Promise<VendorStaffRow[]>;
+  /** The vendor's status from `vendor_status_cache`; undefined when the vendor is not in it. */
+  findVendorStatus(vendorId: string): Promise<VendorStatus | undefined>;
+  /**
+   * The staff idle limit (D-084 item 3): true, and the session recorded as seen now, when its last
+   * activity, the later of its stored last-seen time and `signedInAt` (its newest 2FA), is within
+   * `idleMinutes`; false otherwise, or when its record is another sign-in's.
+   */
+  touchStaffSession(
+    sessionId: string,
+    authUserId: string,
+    signedInAt: Date,
+    idleMinutes: number,
+  ): Promise<boolean>;
+  /** Retention: removes up to `limit` sessions idle more than `idleMinutes`; returns how many. */
+  deleteIdleStaffSessions(idleMinutes: number, limit: number): Promise<number>;
 }

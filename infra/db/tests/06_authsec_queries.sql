@@ -95,7 +95,7 @@ begin
 end
 $$;
 
--- Probe rows, written as the service writes (system).
+-- Probe rows, written as the service writes them (system).
 select pg_temp.as_actor('svc_auth_app', '{"actor_kind": "system"}', format(
   $q$ insert into authsec.secure_links (id, token_hash, user_id, purpose, ref_type, ref_id,
         amount_cents, summary_hash, otp_required, expires_at)
@@ -108,7 +108,8 @@ select pg_temp.as_actor('svc_auth_app', '{"actor_kind": "system"}', format(
       (%L, 'user', %L, 'frozen', now() - interval '1 hour', null),
       (%L, 'user', %L, 'post_reset_cap', now() - interval '2 days', now() - interval '1 day') $q$,
   :'probe_sim', :'probe_user', :'probe_frozen', :'probe_user', :'probe_cap', :'probe_user'));
-select pg_temp.as_actor('svc_auth_app', '{"actor_kind": "system"}', format(
+-- staff_roles is written by the staff-records workflow's role (svc_auth_owner, 0007), never the service.
+select pg_temp.as_actor('svc_auth_owner', '{"actor_kind": "system"}', format(
   $q$ insert into authsec.staff_roles (auth_user_id, role, email)
       values (%L, 'finance', 'probe.queries@heydovo.test') $q$, :'probe_staff'));
 select pg_temp.as_actor('svc_auth_app', '{"actor_kind": "system"}', format(
