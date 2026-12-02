@@ -1,9 +1,11 @@
 # Copy to .dev.vars for local development. Fake values only. Never commit .dev.vars.
-# Full list and rules: docs/ENV.md
-ENVIRONMENT=local
-LOG_LEVEL=debug
+# Full list and rules: docs/ENV.md (api-gateway rows).
+# ENVIRONMENT, LOG_LEVEL, ACCESS_TEAM_DOMAIN, ACCESS_AUD and ALLOWED_ORIGINS are plain vars in
+# wrangler.jsonc (made-up local values). Sessions are verified by auth-security, so the gateway has
+# no Supabase variable. To override ALLOWED_ORIGINS locally, keep its per-app form, one origin per
+# app (a browser on one app reaches only that app's routes):
+# ALLOWED_ORIGINS=secure_pages=http://localhost:3000,vendor_portal=http://localhost:3001,admin_portal=http://localhost:3002
 SENTRY_DSN=
-SUPABASE_JWKS_URL=https://<project>.supabase.co/auth/v1/.well-known/jwks.json
-ACCESS_TEAM_DOMAIN=<team>.cloudflareaccess.com
-ACCESS_AUD=<aud-tag>
-ALLOWED_ORIGINS=http://localhost:3000,http://localhost:3001,http://localhost:3002
+# Cloudflare's Turnstile siteverify secret. Locally, one of Cloudflare's documented test secrets
+# (https://developers.cloudflare.com/turnstile/troubleshooting/testing/); refused in production.
+TURNSTILE_SECRET_KEY=<turnstile-test-secret>

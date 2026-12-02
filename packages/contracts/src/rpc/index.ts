@@ -12,6 +12,7 @@ import { vendorServiceMethods } from "./vendor-service";
 import { walletPaymentsMethods } from "./wallet-payments-service";
 
 export * from "./define";
+export * from "./web-api";
 export * from "./admin-service";
 export * from "./auth-security-service";
 export * from "./catalogue-quotes-service";

@@ -107,6 +107,9 @@ export const LinkView = z.object({
 
 const LinkCreated = z.object({ linkId: Uuid, url: HttpsUrl, expiresAt: IsoUtc });
 
+/** A sign-in's email address, as Supabase Auth and Cloudflare Access give it. */
+const Email = z.email().max(320).meta({ id: "Email" });
+
 export const authSecurityMethods = defineMethods("auth-security-service", {
   createSecureLink: {
     kind: "write",
@@ -171,7 +174,7 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
         "muse_link",
         "clients",
       ],
-      { supplied: ["token"] },
+      { supplied: ["token"], pageOutput: Object.keys(LinkView.shape) },
     ),
     input: z.strictObject({ token: LinkToken }),
     /**
@@ -284,8 +287,10 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
   startPinReset: {
     kind: "write",
     callers: ["agent-orchestrator"],
-    // Also from a locked approve page, where the page's own link is the proof.
-    web: viaLink(["pin_approve"], { supplied: ["token", "userId"] }),
+    // Also from a locked approve page, where the page's own link is the proof. The page gets only
+    // the expiry: the reset link is texted to the phone by our code, never returned to a browser
+    // (D-074, D-080).
+    web: viaLink(["pin_approve"], { supplied: ["token", "userId"], pageOutput: ["expiresAt"] }),
     input: z
       .strictObject({
         userId: Uuid.optional(),
@@ -393,10 +398,35 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
       twoFactorAt: IsoUtc,
       staffId: AuthUserId,
       role: StaffRole,
+      /** The staff member's sign-in email: api-gateway requires the Access JWT's to be the same (D-080). */
+      email: Email,
     }),
     errors: ["SESSION_INVALID", "TWO_FACTOR_REQUIRED", "FORBIDDEN"],
     sensitive: ["jwt"],
     shape: "mixed",
+    note: "`email` added by D-080 so one staff member's Access sign-in cannot carry another's Supabase session.",
+  },
+
+  verifyApplicantSession: {
+    kind: "read",
+    // Only the gateway, for the vendor portal's sign-up routes (D-023, D-080).
+    callers: ["api-gateway"],
+    input: z.strictObject({ jwt: SessionJwt }),
+    /**
+     * An applicant: a Supabase account at AAL2 with a verified email and no vendor membership yet
+     * (D-023). A session with a membership is FORBIDDEN here: it is a vendor session.
+     */
+    output: z.object({
+      authUserId: AuthUserId,
+      /** Verified; api-gateway limits sign-up per email with a hash of it, never the address. */
+      email: Email,
+      /** When the session last passed 2FA (AUTH.md §3: TOTP is enrolled before applying). */
+      twoFactorAt: IsoUtc,
+    }),
+    errors: ["SESSION_INVALID", "TWO_FACTOR_REQUIRED", "FORBIDDEN"],
+    sensitive: ["jwt"],
+    shape: "designed",
+    note: "Added by D-080: on auth-security's VendorPortalApi entrypoint, beside verifyVendorSession.",
   },
 
   verifyVendorSession: {

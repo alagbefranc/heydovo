@@ -13,7 +13,9 @@ import {
   WALLET_ENTRYPOINTS,
   BACKUP_ENTRYPOINTS,
   WALLET_MONEY_METHODS,
+  WEB_API,
   WEB_ENTRYPOINT,
+  webPath,
 } from "../src";
 import { schemaVocabulary } from "./support/describe-schema";
 
@@ -311,6 +313,7 @@ describe("what a browser can reach", () => {
       "issueActionCode",
       "verifyStaffSession",
       "verifyVendorSession",
+      "verifyApplicantSession",
       "verifyStepUp",
       "getStepUpCode",
     ]) {
@@ -394,6 +397,50 @@ describe("what a browser can reach", () => {
   });
 });
 
+describe("what a page gets back, and the web API's shape (D-080)", () => {
+  it("a page gets only output fields, and never the URL of a link our code texts", () => {
+    for (const def of ALL_METHODS) {
+      const page = def.web?.pageOutput;
+      if (page === undefined) continue;
+      const output = def.output instanceof z.ZodObject ? Object.keys(def.output.shape) : [];
+      for (const field of page) expect(output, def.id).toContain(field);
+    }
+    const reset = RPC["auth-security-service"].startPinReset.web;
+    expect(reset?.pageOutput).toEqual(["expiresAt"]);
+    expect(RPC["auth-security-service"].resolveLink.web?.pageOutput).not.toContain("userId");
+    for (const def of ALL_METHODS) {
+      if (def.web === undefined || !def.sensitiveOutput.includes("url")) continue;
+      expect(def.web.pageOutput ?? [], `${def.id} hands a texted link to a browser`).not.toContain(
+        "url",
+      );
+      expect(def.web.pageOutput, def.id).toBeDefined();
+    }
+  });
+
+  it("the web API names one POST path per web-facing method and distinct proof headers", () => {
+    expect(WEB_API.method).toBe("POST");
+    const headers = Object.values(WEB_API.headers);
+    expect(new Set(headers).size).toBe(headers.length);
+    for (const header of headers) expect(header).toBe(header.toLowerCase());
+    const paths = ALL_METHODS.filter((def) => def.web !== undefined).map(webPath);
+    expect(new Set(paths).size).toBe(paths.length);
+    expect(webPath(RPC["wallet-payments-service"].getCheckoutUrl)).toBe(
+      "/api/wallet-payments-service/getCheckoutUrl",
+    );
+  });
+
+  it("staff and applicant session checks return the email the gateway needs (D-080)", () => {
+    const auth = RPC["auth-security-service"];
+    expect(Object.keys((auth.verifyStaffSession.output as z.ZodObject).shape)).toContain("email");
+    expect(Object.keys((auth.verifyApplicantSession.output as z.ZodObject).shape).sort()).toEqual([
+      "authUserId",
+      "email",
+      "twoFactorAt",
+    ]);
+    expect(auth.verifyApplicantSession.sensitive).toEqual(["jwt"]);
+  });
+});
+
 describe("the allowed-caller tables of wallet-payments and auth-security", () => {
   const callers = (def: MethodDef): string[] => [...def.callers].sort();
   const wallet = RPC["wallet-payments-service"];
@@ -443,6 +490,7 @@ describe("the allowed-caller tables of wallet-payments and auth-security", () =>
     expect(callers(auth.recordCommandSignal)).toEqual(["agent-orchestrator"]);
     expect(callers(auth.verifyStaffSession)).toEqual(["api-gateway"]);
     expect(callers(auth.verifyVendorSession)).toEqual(["api-gateway"]);
+    expect(callers(auth.verifyApplicantSession)).toEqual(["api-gateway"]);
     expect(callers(auth.verifyStepUp)).toEqual(["wallet-payments-service"]);
     expect(callers(auth.getStepUpCode)).toEqual(["notification-service"]);
     expect(callers(auth.requireReverification)).toEqual([

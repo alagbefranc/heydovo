@@ -108,7 +108,7 @@ test("the wallet: only the listed Worker may bind each entrypoint", () => {
   );
 });
 
-test("auth-security and messaging-gateway refuse every binding until their entrypoints are named", () => {
+test("auth-security and messaging-gateway refuse every entrypoint not listed for the Worker", () => {
   withRepo(
     service("wallet-payments-service", bind("heydovo-auth-security-service-staging", "WalletApi")),
     fails(/may not bind auth-security-service/),
@@ -679,6 +679,114 @@ test("r2-backup's erase entrypoints: each bound only by the service owning those
     { ...backupWorker, ...service("vendor-service", binding()) },
     fails(/to r2-backup names no entrypoint/),
   );
+});
+
+test("rate limiting bindings: only listed names, an exact shape, and unique namespace ids (D-080)", () => {
+  const PINNED = {
+    RATE_LIMIT_STANDARD: { limit: 60, period: 60 },
+    RATE_LIMIT_STRICT: { limit: 10, period: 60 },
+    RATE_LIMIT_SIGNUP: { limit: 5, period: 60 },
+  };
+  const limit = (
+    name,
+    namespace_id = "1001",
+    simple = PINNED[name] ?? { limit: 10, period: 60 },
+    extra = {},
+  ) => ({
+    name,
+    namespace_id,
+    simple,
+    ...extra,
+  });
+  const gateway = (staging, top = {}) => ({
+    "services/api-gateway/wrangler.jsonc": JSON.stringify({
+      name: "heydovo-api-gateway",
+      ...PRIVATE,
+      ...top,
+      env: { staging: { name: "heydovo-api-gateway-staging", ...PRIVATE, ...staging } },
+    }),
+  });
+  const all = (base) => [
+    limit("RATE_LIMIT_STANDARD", String(base + 1)),
+    limit("RATE_LIMIT_STRICT", String(base + 2)),
+    limit("RATE_LIMIT_SIGNUP", String(base + 3)),
+  ];
+  withRepo(gateway({ ratelimits: all(2000) }, { ratelimits: all(1000) }), ok);
+  // Every section of a Worker the allow-list pins must declare every pinned name (Wrangler does not
+  // inherit bindings into env blocks).
+  withRepo(
+    gateway({ ratelimits: all(2000) }, { ratelimits: [limit("RATE_LIMIT_STANDARD", "1001")] }),
+    fails(/\(top level\)\): rate limit RATE_LIMIT_STRICT is missing/),
+  );
+  withRepo(
+    gateway({ ratelimits: all(2000).slice(0, 2) }, { ratelimits: all(1000) }),
+    fails(/\(env\.staging\): rate limit RATE_LIMIT_SIGNUP is missing/),
+  );
+  withRepo(
+    gateway({}, { ratelimits: all(1000) }),
+    fails(/\(env\.staging\): rate limit RATE_LIMIT_STANDARD is missing/),
+  );
+  withRepo(gateway({ ratelimits: all(2000) }), fails(/\(top level\)\): rate limit .* is missing/));
+  withRepo(
+    service("user-service", { ratelimits: [limit("RATE_LIMIT_STANDARD")] }),
+    fails(/user-service may not bind rate limit RATE_LIMIT_STANDARD/),
+  );
+  withRepo(
+    gateway({ ratelimits: [limit("RATE_LIMIT_EXTRA")] }),
+    fails(/api-gateway may not bind rate limit RATE_LIMIT_EXTRA/),
+  );
+  withRepo(
+    gateway({ ratelimits: [limit("RATE_LIMIT_STRICT", "abc")] }),
+    fails(/namespace_id must be a positive whole number/),
+  );
+  withRepo(
+    gateway({ ratelimits: [limit("RATE_LIMIT_STRICT", 1001)] }),
+    fails(/namespace_id must be a positive whole number/),
+  );
+  for (const simple of [
+    { limit: 10, period: 30 },
+    { limit: 0, period: 60 },
+    { limit: 1.5, period: 60 },
+    { limit: 10 },
+    { limit: 10, period: 60, burst: 5 },
+    "10/60",
+  ]) {
+    withRepo(
+      gateway({ ratelimits: [limit("RATE_LIMIT_STRICT", "2002", simple)] }),
+      fails(/simple must be/),
+    );
+  }
+  // The owner's values are pinned per name (D-080): any other limit or period is refused.
+  for (const [name, simple] of [
+    ["RATE_LIMIT_STANDARD", { limit: 600, period: 60 }],
+    ["RATE_LIMIT_STRICT", { limit: 11, period: 60 }],
+    ["RATE_LIMIT_STRICT", { limit: 10, period: 10 }],
+    ["RATE_LIMIT_SIGNUP", { limit: 5, period: 10 }],
+    ["RATE_LIMIT_SIGNUP", { limit: 60, period: 60 }],
+  ]) {
+    withRepo(
+      gateway({ ratelimits: [limit(name, "2004", simple)] }),
+      fails(new RegExp(`${name}: must be \\d+ per \\d+ s, as the allow-list pins it`)),
+    );
+  }
+  withRepo(
+    gateway({ ratelimits: [limit("RATE_LIMIT_STRICT", "2002", undefined, { props: {} })] }),
+    fails(/`props` is not allowed/),
+  );
+  withRepo(
+    gateway({
+      ratelimits: [limit("RATE_LIMIT_STRICT", "2002"), limit("RATE_LIMIT_STRICT", "2003")],
+    }),
+    fails(/RATE_LIMIT_STRICT is declared twice/),
+  );
+  withRepo(
+    gateway({
+      ratelimits: [limit("RATE_LIMIT_STRICT", "2002"), limit("RATE_LIMIT_SIGNUP", "2002")],
+    }),
+    fails(/namespace_id 2002 is also used/),
+  );
+  withRepo(gateway({ ratelimits: { RATE_LIMIT_STRICT: {} } }), fails(/`ratelimits` is not a list/));
+  withRepo(gateway({ ratelimits: [{ namespace_id: "2002" }] }), fails(/without a name/));
 });
 
 test("a service binding carries no props or other keys", () => {

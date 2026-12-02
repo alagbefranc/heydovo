@@ -20,8 +20,9 @@ export type RpcMeta = z.infer<typeof RpcMeta>;
  *   `"approved_or_inactive"` marks a read route a paused or closed vendor keeps, so it still sees
  *   its in-flight orders and the money owed to it (D-047).
  * - `applicant_session`: a Supabase JWT at AAL2 with a verified email and no vendor membership yet:
- *   only the sign-up routes (D-023).
- * - `staff_session`: the Zero Trust Access JWT plus a Supabase JWT at AAL2 with a staff role.
+ *   only the sign-up routes (D-023), checked by auth-security's `verifyApplicantSession` (D-080).
+ * - `staff_session`: the Zero Trust Access JWT plus a Supabase JWT at AAL2 with a staff role; the
+ *   Access JWT's email must be the staff member's (`verifyStaffSession` returns it, D-080).
  */
 export type Proof =
   | { kind: "link"; purposes: readonly LinkPurpose[]; stepUp?: "otp" }
@@ -62,6 +63,12 @@ export interface WebRoute {
   rateLimit: "standard" | "strict" | "signup";
   /** api-gateway refuses the request without a valid Turnstile token (docs/SECURITY.md rule 4). */
   turnstile: boolean;
+  /**
+   * The only output fields the page gets back, when it may not see the whole output (the user, the
+   * link id or the ref of `resolveLink`; the URL of a link our code texts, D-074, D-080). api-gateway
+   * trims the method's output to these. Absent: the page gets the whole output.
+   */
+  pageOutput?: readonly string[];
 }
 
 export interface MethodSpec<
@@ -177,6 +184,7 @@ export function webInput(def: MethodDef): z.ZodType {
 
 interface RouteOptions {
   supplied?: readonly string[];
+  pageOutput?: readonly string[];
   rateLimit?: WebRoute["rateLimit"];
   turnstile?: boolean;
 }
@@ -196,6 +204,7 @@ export const viaLink = (
   supplied: options.supplied ?? [],
   rateLimit: options.rateLimit ?? "strict",
   turnstile: options.turnstile ?? true,
+  ...(options.pageOutput === undefined ? {} : { pageOutput: options.pageOutput }),
 });
 
 export const viaVendorSession = (
@@ -216,6 +225,7 @@ export const viaVendorSession = (
   supplied: options.supplied ?? [],
   rateLimit: options.rateLimit ?? "standard",
   turnstile: options.turnstile ?? false,
+  ...(options.pageOutput === undefined ? {} : { pageOutput: options.pageOutput }),
 });
 
 /** Sign-up only (D-023): an AAL2 account with a verified email and no vendor yet. */
@@ -226,6 +236,7 @@ export const viaApplicantSession = (options: RouteOptions = {}): WebRoute => ({
   supplied: options.supplied ?? [],
   rateLimit: options.rateLimit ?? "signup",
   turnstile: options.turnstile ?? true,
+  ...(options.pageOutput === undefined ? {} : { pageOutput: options.pageOutput }),
 });
 
 export const viaStaffSession = (
@@ -238,6 +249,7 @@ export const viaStaffSession = (
   supplied: options.supplied ?? [],
   rateLimit: options.rateLimit ?? "standard",
   turnstile: options.turnstile ?? false,
+  ...(options.pageOutput === undefined ? {} : { pageOutput: options.pageOutput }),
 });
 
 /** The most items a vendor-portal list returns per page (D-028). */

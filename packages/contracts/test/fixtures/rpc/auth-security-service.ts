@@ -294,11 +294,27 @@ export const authSecurityRpcFixtures: RpcFixtures<typeof authSecurityMethods> = 
   verifyStaffSession: {
     input: { valid: [{ jwt }], invalid: sessionErrors },
     output: {
-      valid: [{ twoFactorAt: sample.time, staffId, role: "finance" }],
+      valid: [
+        { twoFactorAt: sample.time, staffId, role: "finance", email: "finance@heydovo.test" },
+      ],
       invalid: [
-        { twoFactorAt: sample.time, staffId, role: "intern" },
-        { twoFactorAt: sample.time, role: "finance" },
-        { staffId, role: "finance" },
+        { twoFactorAt: sample.time, staffId, role: "intern", email: "finance@heydovo.test" },
+        { twoFactorAt: sample.time, role: "finance", email: "finance@heydovo.test" },
+        { staffId, role: "finance", email: "finance@heydovo.test" },
+        { twoFactorAt: sample.time, staffId, role: "finance" },
+        { twoFactorAt: sample.time, staffId, role: "finance", email: "not-an-email" },
+      ],
+    },
+  },
+  verifyApplicantSession: {
+    input: { valid: [{ jwt }], invalid: sessionErrors },
+    output: {
+      valid: [{ authUserId: staffId, email: "owner@shop.test", twoFactorAt: sample.time }],
+      invalid: [
+        { authUserId: staffId, twoFactorAt: sample.time },
+        { authUserId: staffId, email: "owner@shop.test" },
+        { email: "owner@shop.test", twoFactorAt: sample.time },
+        { authUserId: staffId, email: "owner", twoFactorAt: sample.time },
       ],
     },
   },

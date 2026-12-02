@@ -27,6 +27,13 @@
 //   - a KV namespace, R2 bucket, Hyperdrive config or Secrets Store secret in an env block that is
 //     not listed for this Worker under `resources`, and a real-looking one at the top level, which
 //     is local development (made-up ids only);
+//   - a rate limiting binding (`ratelimits`, D-080) whose name is not listed for its Worker under
+//     `ratelimits`, that is not exactly { name, namespace_id, simple: { limit, period } } (a numeric
+//     namespace id, a whole positive limit, a period of 10 or 60 seconds), whose limit and period
+//     are not the ones the allow-list pins for that name, or whose namespace id is used twice
+//     (staging and production share one account, so ids are unique across them); and a Worker whose
+//     allow-list pins rate limits but whose config section (the top level, each env block: Wrangler
+//     does not inherit bindings) leaves one out, or has no `ratelimits` at all;
 //   - `.wrangler/deploy/config.json`, `wrangler.config.ts` or `cloudflare.config.ts` anywhere;
 //   - in any file git holds (Markdown aside; each command of a chain on its own, comment lines
 //     skipped): Wrangler run with another config, name, route or domain, a queue consumer
@@ -87,6 +94,7 @@ const KNOWN_KEYS = new Set([
   "secrets_store_secrets",
   "version_metadata",
   "send_email",
+  "ratelimits",
 ]);
 /** Never-deployed Workers used only by tests: checked like the rest, but not named heydovo-*. */
 const TEST_WORKERS = { "packages/sdk/test/workers/wrangler.jsonc": "sdk-rpc-probe" };
@@ -274,7 +282,89 @@ function crossWorkerReferences(value, path = []) {
   return found;
 }
 
-export function checkConfig({ owner, test, file, config, allow, services, workers, deployed }) {
+/** Workers rate limiting (D-080): the only keys, and the periods Cloudflare offers. */
+const RATELIMIT_KEYS = new Set(["name", "namespace_id", "simple"]);
+const RATELIMIT_PERIODS = new Set([10, 60]);
+
+function checkRatelimits({ owner, env, block, allow, namespaces, problem }) {
+  // { NAME: { limit, period } }: the only names this Worker may declare, each with its pinned values.
+  const allowed =
+    allow.ratelimits !== undefined && Object.hasOwn(allow.ratelimits, owner)
+      ? allow.ratelimits[owner]
+      : {};
+  const required = isObject(allowed) ? Object.keys(allowed) : [];
+  if (block.ratelimits === undefined) {
+    // A Worker the allow-list gives rate limits must declare them: without them it cannot limit.
+    for (const name of required)
+      problem(`rate limit ${name} is missing (pinned on the allow-list)`);
+    return;
+  }
+  if (!Array.isArray(block.ratelimits)) {
+    problem("`ratelimits` is not a list");
+    return;
+  }
+  const names = new Set();
+  for (const entry of block.ratelimits) {
+    if (!isObject(entry) || typeof entry.name !== "string") {
+      problem("a rate limiting binding without a name");
+      continue;
+    }
+    const { name } = entry;
+    for (const key of Object.keys(entry)) {
+      if (!RATELIMIT_KEYS.has(key)) problem(`rate limit ${name}: \`${key}\` is not allowed`);
+    }
+    const pinned = isObject(allowed) && Object.hasOwn(allowed, name) ? allowed[name] : undefined;
+    if (!isObject(pinned)) {
+      problem(`${owner} may not bind rate limit ${name} (not on the allow-list)`);
+    }
+    if (names.has(name)) problem(`rate limit ${name} is declared twice`);
+    names.add(name);
+    const id = entry.namespace_id;
+    if (typeof id !== "string" || !/^[1-9][0-9]{0,9}$/.test(id)) {
+      problem(`rate limit ${name}: namespace_id must be a positive whole number, as a string`);
+    } else if (namespaces) {
+      const key = `${env === "local" ? "local" : "deployed"}:${id}`;
+      const other = namespaces.get(key);
+      if (other !== undefined)
+        problem(`rate limit ${name}: namespace_id ${id} is also used by ${other}`);
+      else namespaces.set(key, `${owner} ${name}`);
+    }
+    const simple = entry.simple;
+    if (
+      !isObject(simple) ||
+      Object.keys(simple).some((key) => key !== "limit" && key !== "period") ||
+      !Number.isInteger(simple.limit) ||
+      simple.limit < 1 ||
+      !RATELIMIT_PERIODS.has(simple.period)
+    ) {
+      problem(
+        `rate limit ${name}: simple must be { limit: a whole number from 1, period: 10 or 60 }`,
+      );
+    } else if (
+      isObject(pinned) &&
+      (simple.limit !== pinned.limit || simple.period !== pinned.period)
+    ) {
+      problem(
+        `rate limit ${name}: must be ${String(pinned.limit)} per ${String(pinned.period)} s, as the allow-list pins it`,
+      );
+    }
+  }
+  for (const name of required) {
+    if (!names.has(name)) problem(`rate limit ${name} is missing (pinned on the allow-list)`);
+  }
+}
+
+export function checkConfig({
+  owner,
+  test,
+  file,
+  config,
+  allow,
+  services,
+  workers,
+  deployed,
+  namespaces,
+}) {
   const problems = [];
   const problem = (section, text) => problems.push(`${file} (${section}): ${text}`);
 
@@ -367,6 +457,14 @@ export function checkConfig({ owner, test, file, config, allow, services, worker
     }
 
     problems.push(...checkResources({ owner, env, section, file, block, allow, services }));
+    checkRatelimits({
+      owner,
+      env,
+      block,
+      allow,
+      namespaces,
+      problem: (text) => problem(section, text),
+    });
 
     // send_email (D-061): only listed Workers, and never with an address in the config (the
     // repository is public; a recipient is a Worker secret).
@@ -529,6 +627,7 @@ export function checkRepository(root) {
   const files = findWranglerFiles(root);
   const owners = new Map();
   const deployed = new Map();
+  const namespaces = new Map();
   for (const file of files) {
     const found = ownerOf(file, root, services);
     const shown = relative(root, file);
@@ -553,7 +652,17 @@ export function checkRepository(root) {
       continue;
     }
     problems.push(
-      ...checkConfig({ owner, test, file: shown, config, allow, services, workers, deployed }),
+      ...checkConfig({
+        owner,
+        test,
+        file: shown,
+        config,
+        allow,
+        services,
+        workers,
+        deployed,
+        namespaces,
+      }),
     );
   }
   problems.push(...checkWranglerOverrides(root));

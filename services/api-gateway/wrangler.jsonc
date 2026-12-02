@@ -1,0 +1,111 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // api-gateway (docs/BUILD_PLAN.md step 5). This top level is local development only: no route,
+  // no real resource. The staging block (api-staging.heydovo.com, its vars, bindings and rate limit
+  // namespaces) is added when the gateway is first deployed, once auth-security exists (step 6, D-080);
+  // see services/api-gateway/CLAUDE.md, "Deploying".
+  "name": "heydovo-api-gateway",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+  "send_metrics": false,
+  "workers_dev": false,
+  "preview_urls": false,
+  // Checked at start-up against `GatewayEnv` (src/config.ts, docs/ENV.md). Local values are made up.
+  // TURNSTILE_SECRET_KEY is a secret: `.dev.vars` locally (fake value), `wrangler secret` when deployed.
+  "vars": {
+    "SERVICE_NAME": "api-gateway",
+    "ENVIRONMENT": "local",
+    "LOG_LEVEL": "debug",
+    "ACCESS_TEAM_DOMAIN": "heydovo-local.cloudflareaccess.com",
+    "ACCESS_AUD": "0000000000000000000000000000000000000000000000000000000000000000",
+    // Each app's origin, bound to that app: a browser on one app reaches only that app's routes.
+    "ALLOWED_ORIGINS": "secure_pages=http://localhost:3000,vendor_portal=http://localhost:3001,admin_portal=http://localhost:3002",
+  },
+  // One binding per service and web app, always to that app's entrypoint (packages/contracts
+  // WEB_ENTRYPOINT), never another one. Kept equal to src/routes.ts `BINDINGS` by test/env.test.ts;
+  // auth-security's are on infra/bindings/allow-list.json.
+  "services": [
+    {
+      "binding": "ADMIN_ADMIN_PORTAL",
+      "service": "heydovo-admin-service",
+      "entrypoint": "AdminPortalApi",
+    },
+    {
+      "binding": "AUTH_SECURITY_ADMIN_PORTAL",
+      "service": "heydovo-auth-security-service",
+      "entrypoint": "AdminPortalApi",
+    },
+    {
+      "binding": "AUTH_SECURITY_SECURE_PAGES",
+      "service": "heydovo-auth-security-service",
+      "entrypoint": "SecurePagesApi",
+    },
+    {
+      "binding": "AUTH_SECURITY_VENDOR_PORTAL",
+      "service": "heydovo-auth-security-service",
+      "entrypoint": "VendorPortalApi",
+    },
+    {
+      "binding": "CATALOGUE_QUOTES_VENDOR_PORTAL",
+      "service": "heydovo-catalogue-quotes-service",
+      "entrypoint": "VendorPortalApi",
+    },
+    {
+      "binding": "MCP_CONNECTOR_SECURE_PAGES",
+      "service": "heydovo-mcp-connector-service",
+      "entrypoint": "SecurePagesApi",
+    },
+    {
+      "binding": "ORDER_BOOKING_SECURE_PAGES",
+      "service": "heydovo-order-booking-service",
+      "entrypoint": "SecurePagesApi",
+    },
+    {
+      "binding": "ORDER_BOOKING_VENDOR_PORTAL",
+      "service": "heydovo-order-booking-service",
+      "entrypoint": "VendorPortalApi",
+    },
+    {
+      "binding": "REVIEWS_DISPUTES_VENDOR_PORTAL",
+      "service": "heydovo-reviews-disputes-service",
+      "entrypoint": "VendorPortalApi",
+    },
+    {
+      "binding": "USER_SECURE_PAGES",
+      "service": "heydovo-user-service",
+      "entrypoint": "SecurePagesApi",
+    },
+    {
+      "binding": "VENDOR_VENDOR_PORTAL",
+      "service": "heydovo-vendor-service",
+      "entrypoint": "VendorPortalApi",
+    },
+    {
+      "binding": "WALLET_PAYMENTS_SECURE_PAGES",
+      "service": "heydovo-wallet-payments-service",
+      "entrypoint": "SecurePagesApi",
+    },
+    {
+      "binding": "WALLET_PAYMENTS_VENDOR_PORTAL",
+      "service": "heydovo-wallet-payments-service",
+      "entrypoint": "VendorPortalApi",
+    },
+  ],
+  // Workers rate limiting, one binding per route class (src/ratelimit.ts; D-080: 60, 10 and 5 a
+  // minute). Listed on infra/bindings/allow-list.json `ratelimits`; namespace ids are made up locally.
+  "ratelimits": [
+    {
+      "name": "RATE_LIMIT_STANDARD",
+      "namespace_id": "1001",
+      "simple": { "limit": 60, "period": 60 },
+    },
+    {
+      "name": "RATE_LIMIT_STRICT",
+      "namespace_id": "1002",
+      "simple": { "limit": 10, "period": 60 },
+    },
+    { "name": "RATE_LIMIT_SIGNUP", "namespace_id": "1003", "simple": { "limit": 5, "period": 60 } },
+  ],
+}

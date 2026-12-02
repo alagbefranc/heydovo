@@ -433,7 +433,7 @@
   },
   "rpc:auth-security-service.resolveLink@1": {
     "status": "draft",
-    "fingerprint": "24ba0ee03dc57cab"
+    "fingerprint": "243957b7f2ec2361"
   },
   "rpc:auth-security-service.setPin@1": {
     "status": "draft",
@@ -445,7 +445,7 @@
   },
   "rpc:auth-security-service.startPinReset@1": {
     "status": "draft",
-    "fingerprint": "35fbd9218b5038fa"
+    "fingerprint": "924154c43c24a6a7"
   },
   "rpc:auth-security-service.unfreeze@1": {
     "status": "draft",
@@ -454,6 +454,10 @@
   "rpc:auth-security-service.verifyActionCode@1": {
     "status": "draft",
     "fingerprint": "35c7705dd8b5dc66"
+  },
+  "rpc:auth-security-service.verifyApplicantSession@1": {
+    "status": "draft",
+    "fingerprint": "31866e69a21bb7a0"
   },
   "rpc:auth-security-service.verifyOtp@1": {
     "status": "draft",
@@ -465,7 +469,7 @@
   },
   "rpc:auth-security-service.verifyStaffSession@1": {
     "status": "draft",
-    "fingerprint": "f2baa349a9b793b7"
+    "fingerprint": "da432d7ff8034b59"
   },
   "rpc:auth-security-service.verifyStepUp@1": {
     "status": "draft",
