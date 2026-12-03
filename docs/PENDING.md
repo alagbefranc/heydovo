@@ -2,7 +2,7 @@
 
 One checklist of everything still open from the infrastructure step (3), the website step (4) and the Telnyx setup done since (D-072), so nothing gets lost between sessions. Tick an item when it is done, and say which commit or decision closed it. The owner's open questions stay in docs/OPEN_ITEMS.md and the non-code launch work in docs/LAUNCH.md; this file is the to-do list that ties them to the build.
 
-Last updated: 2026-12-02. Staging: https://www-staging.heydovo.com.
+Last updated: 2026-12-03. Staging: https://www-staging.heydovo.com.
 
 ## Where each step stands
 
@@ -57,7 +57,8 @@ A merge to the default branch that touches services/messaging-gateway, packages/
   5. **START:** exactly one reply, Telnyx's D-113 text; the opt-out row is gone and `messaging.opted_in` is published.
   6. **HELP:** Telnyx's reply arrives and `message.received` is published (Telnyx flags `HELP`). The double-reply check (Telnyx's reply plus the agent's) is recorded now and finished when agent-orchestrator is deployed (step 16); if two replies are too many, Telnyx's HELP reply text or the agent's answer changes with the owner.
   Results 2026-12-03 (owner's phone): 1–5 passed. Text in stored and published; the test send delivered by SMS in about 2 s and marked `delivered`; STOP gave one bilingual reply (shown as two SMS, English then French), an `opt_outs` row and a refused `priority: low` send that never reached Telnyx; START gave one bilingual reply and removed the row. HELP: Telnyx sends **no** reply on this profile (no HELP rule), so there is no double reply, and Dovo's own HELP answer in agent-orchestrator (its CLAUDE.md, "HELP / AIDE") is the only one: it must ship with step 16 before any real customer texts the number. A hand-made `message.send` with a v4 id was rightly refused (`id` must be UUIDv7) and sits in the DLQ.
-- [ ] After the checks: delete the greeting assistant and its stored conversations (services/messaging-gateway/CLAUDE.md "The greeting assistant"); add `https://messaging-staging.heydovo.com/health` to ops-monitor's staging `HEALTH_URLS` (infra/CLAUDE.md) and its test.
+- [ ] ops-monitor's staging `HEALTH_URLS` lists `https://messaging-staging.heydovo.com/health` (PR of 2026-12-03); tick once "Deploy staging" has run after its merge.
+- [ ] Owner (Claude no longer holds a Telnyx key: its local copy was deleted once the Worker secret was set): delete the greeting assistant and its stored conversations (services/messaging-gateway/CLAUDE.md "The greeting assistant"), in the Telnyx portal (AI → Assistants) or by giving Claude the Dovo-only key. It is already detached from heydovo-staging (`ai_assistant_id` null), so it answers nothing.
 
 ### Stripe (before step 12, the Vault and payments; details in docs/design/stripe-plan.md)
 - [ ] Decide the Connect setup: Accounts v2 **recipient** accounts with the Express dashboard and Stripe's embedded onboarding (Stripe's planner recommends it for separate charges and transfers).
