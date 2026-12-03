@@ -146,7 +146,9 @@ describe("third-party marks: official files, never recoloured (docs/design/websi
     expect(alphaAt(0, 0)).toBe(0);
     expect(alphaAt(served.width - 1, 0)).toBe(0);
     expect(alphaAt(2, served.height / 2)).toBeGreaterThan(240);
-  });
+    // Decoding two full PNGs is CPU work that takes about 1 s alone; CI runs every package's tests
+    // at once, so the default 5 s ran out under load. The limit catches a hang, not slowness.
+  }, 30_000);
 
   it("serves Muse's official mark byte for byte, with no script, link or style element", () => {
     const served = read(MARKS.muse.src);

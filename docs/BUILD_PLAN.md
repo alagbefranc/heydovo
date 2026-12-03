@@ -41,7 +41,7 @@ Work that is not code (legal drafts, provider approvals, tax and privacy sign-of
 > Create zod schemas for the event envelope, every event and RPC method listed in docs/CONTRACTS.md, the agent tool schemas, common types (Money, E164, Ids, Address, Point, Error), and the EN/FR template keys from docs/CONVERSATION.md. Add valid/invalid fixture tests for each.
 >
 > Also in this step:
-> - Everything under "Added contracts" in docs/CONTRACTS.md, including `closeWallet`, `getVendorStatement`, `getCheckoutUrl`, staff approvals, blocks and the review, erasure and chargeback events.
+> - Everything under "Added contracts" in docs/CONTRACTS.md, including `closeWallet` (goes at step 12, D-089), `getVendorStatement`, `getCheckoutUrl`, staff approvals, blocks and the review, erasure and chargeback events.
 > - Mark every RPC method `internal` or `web-facing`.
 > - `actor.via` on vendor actions.
 > - The vendor templates, each in a rich form (buttons) and a complete plain-text form that states the typed reply, and English and French copy for every new customer and vendor flow.
@@ -109,7 +109,7 @@ Work that is not code (legal drafts, provider approvals, tax and privacy sign-of
 > - The allowed-caller table in this folder's CLAUDE.md, one entrypoint per caller.
 > - Vendor action links and button tokens, voided when the step ends by any door; the per-number command state (docs/ALGORITHMS.md §17): during a step-up hour, vendor actions from that number work only in the vendor portal (D-074). Reply, alert and step-up codes are not built (D-074); one-time codes stay texted and are typed only on our page or the dashboard (D-075).
 > - Every block in docs/ALGORITHMS.md §18: "this wasn't me" freeze (from the alert's link, or a button whose reply reaches our code; no typed alert code, D-074), `liftBlock` with the staff session as proof, the cap that cannot be lifted.
-> - A PIN reset needs a second factor that never goes through Telnyx (D-076): the passkey saved at account setup (D-079; WebAuthn; auth-security keeps the public key and the secure page checks it), or else a code emailed to a confirmed email (sent by notification-service through Cloudflare). With neither, no new PIN is set until support has checked the person's identity, and the old PIN stays. D-004's cooldown and the SIM-change check still apply. The WebAuthn library is a new dependency, asked first. Adding, changing or removing the email or passkey follows D-079 (docs/ALGORITHMS.md §7: the existing factor, or with neither a SIM-change lookup and 72 hours the person can cancel), and the paid-cancellation link checks the PIN (D-079). D-076's open points are answered by the owner before they are built [CONFIRM]: what support's check uses, setting the PIN after a support approval, whether a passkey replaces the texted code, a voluntary PIN change, the unfreeze link; so are D-079's (the setup link opened first by someone else, the paid-cancellation PIN states, an email confirmed after setup, the limit on repeated attempts).
+> - A PIN reset needs a second factor that never goes through Telnyx (D-076): the passkey saved at account setup (D-079; WebAuthn; auth-security keeps the public key and the secure page checks it), or else a code emailed to a confirmed email (sent by notification-service through Cloudflare). With neither, no new PIN is set until support has checked the person's identity, and the old PIN stays. D-004's cooldown and the SIM-change check still apply. The WebAuthn library (`@simplewebauthn/server` 14.1.0) and the argon2id implementation wait for the owner's final OK after their checks (D-081 B), so PIN hashing and passkeys are built after it. Adding, changing or removing the email or passkey follows D-079 and D-081 (docs/ALGORITHMS.md §7: the existing factor, or with neither the current PIN, a SIM-change lookup when available and 72 hours the person can cancel), and the paid-cancellation link checks the PIN (D-079). D-081 answers D-076's and D-079's open points (C1 to C6, C14 to C16) and approves the contract changes (A); the points its reviews found, and the contract surface beyond A, are asked before they are built [CONFIRM, docs/DECISIONS.md D-081].
 > - Staff approvals: `approveStaffAction` and `redeemStaffApprovals` (docs/ALGORITHMS.md §20).
 > - Meta Muse linking rules (docs/ALGORITHMS.md §24) and `pepper_version` for pepper rotation.
 > - "Fakes in use" lists user-service's lookup (until step 7) and messaging-gateway's `lookupNumber` (until step 8).
@@ -121,7 +121,7 @@ Work that is not code (legal drafts, provider approvals, tax and privacy sign-of
 >
 > Also in this step:
 > - Erasure coordination: `user.closed`, tracking every service's `privacy.erasure_completed`, overdue review items, legal holds, the 30-day deadline (docs/ALGORITHMS.md §22).
-> - Closing an account uses `wallet.closeWallet` with the owner's link token as proof.
+> - Closing an account uses `wallet.closeWallet` with the owner's link token as proof (until step 12: with no wallet, D-089, closing an account needs no open orders or card holds, docs/ALGORITHMS.md §22).
 > - No address or profile changes while the account is Frozen.
 
 **Done when:** onboarding states, verified condition, served-area check, consent, export and close-account tested; erasure is tracked to completion and flagged when overdue; auth-security's user lookup fake replaced.
@@ -174,19 +174,20 @@ Work that is not code (legal drafts, provider approvals, tax and privacy sign-of
 > Tests first: ledger property tests, holds, capture splits (including the tax and delivery-subsidy lines), refunds, Stripe webhooks (test mode), limits, reconciliation, payouts Workflow and the allowed-caller table. Implement exactly per docs/ALGORITHMS.md §3, 6, 12, 13.
 >
 > Also in this step:
-> - No wallet hold without a PIN approval redeemed with auth-security (docs/ALGORITHMS.md §8).
+> - The Vault and Dovo Points in place of the prepaid wallet (D-089; docs/design/vault-and-points.md): saved cards kept by Stripe (Customer, SetupIntent, only references, brand, last 4, expiry and the default stored), a PIN-approved hold on the card charged at fulfilment, the off-session charge at a trades job's end under the booking agreement, refunds to the card with spent points given back as points, the points ledger and rules, and the contract changes listed in docs/CONTRACTS.md ("Changes at step 12 for D-089"). No balance, top-up or wallet closing.
+> - No card hold without a PIN approval redeemed with auth-security (docs/ALGORITHMS.md §8).
 > - A refund decided by a person carries staff approval ids, redeemed before anything moves; rule-based refunds are bounded by the held or captured amount (docs/ALGORITHMS.md §20).
-> - `closeWallet`, `getVendorStatement`, `getCheckoutUrl`.
+> - `getVendorStatement`, `getCheckoutUrl` (`closeWallet` goes, D-089).
 > - Chargebacks: the case, the reserve, evidence submission with a staff approval, both outcomes (docs/ALGORITHMS.md §21).
 > - Amounts paid and fees per vendor per quarter, for the yearly seller report if it applies.
 
-**Done when:** property tests prove balance and no double posting under retries and concurrency; each wallet entrypoint exposes only its caller's methods, and the CI binding check passes; a hold without a redeemed approval and a person-decided refund without valid approvals both fail; wallet closing, statements, Checkout URLs and chargebacks tested.
+**Done when:** property tests prove balance and no double posting under retries and concurrency; each wallet entrypoint exposes only its caller's methods, and the CI binding check passes; a hold without a redeemed approval and a person-decided refund without valid approvals both fail; card holds, charges at fulfilment, the points rules, statements, Checkout URLs and chargebacks tested.
 
 ### Step 13 — `services/order-booking-service`
-> Tests first for the state machines. Build drafts with live price, stock and delivery re-checks, fees and summaryHash (docs/ALGORITHMS.md §3–5), `requestConfirmation`, the payment plan (PIN link for the wallet part and/or payment link), `OrderWorkflow` and `BookingWorkflow`, vendor actions, pickup codes, substitutions, cancellations and refunds (§12).
+> Tests first for the state machines. Build drafts with live price, stock and delivery re-checks, fees and summaryHash (docs/ALGORITHMS.md §3–5), `requestConfirmation`, the payment plan (a PIN link for a saved card, or a payment link, with the points used; D-089), `OrderWorkflow` and `BookingWorkflow`, vendor actions, pickup codes, substitutions, cancellations and refunds (§12).
 >
 > Also in this step:
-> - After a PIN reset, `getSpendAllowance` decides the split between wallet and payment link when the draft is built, so the summary already shows it.
+> - After a PIN reset, `getSpendAllowance` decides whether the order can use a saved card or goes entirely by payment link (no split, D-089 item 4) when the draft is built, so the summary already shows it.
 > - The delivery subsidy line in both directions; the customer always pays the fee shown.
 > - The pickup code leaves this service once, in `order.ready`, and is stored only as a hash.
 > - One order state, several doors (docs/ALGORITHMS.md §17): `actor.via` on every vendor action, first action wins, and the state returned to a late or second actor says who acted, how and when.
@@ -196,17 +197,17 @@ Work that is not code (legal drafts, provider approvals, tax and privacy sign-of
 **Done when:** every allowed/forbidden transition, Workflows, refunds at each point, split payment (including after a PIN reset) and pickup code tested; two staff acting at once through different doors and a reply after timeout tested; every over-cap path tested; the pickup code appears in no stored field and no event except `order.ready`.
 
 ### Step 14 — `apps/secure-pages`
-> Build `/l/[token]` and every purpose page in this folder's CLAUDE.md (setup, PIN approve, PIN reset, top-up, pay link, track, privacy request) with the components listed, EN/FR, strict CSP and Turnstile on every POST. Link to the legal pages in apps/website.
+> Build `/l/[token]` and every purpose page in this folder's CLAUDE.md (setup, PIN approve, PIN reset, the Vault (in place of top-up, D-089), pay link, track, privacy request) with the components listed, EN/FR, strict CSP and Turnstile on every POST. Link to the legal pages in apps/website.
 >
 > Also in this step:
-> - The PIN reset page ends with the notice that wallet spending is limited for 24 hours.
+> - The PIN reset page ends with the notice that card payments approved by PIN are limited for 24 hours and the Vault is read-only (D-089).
 > - The tracking page never shows a pickup code.
 > - New pages: Not me (one button), Muse link (OTP, then PIN, then what the client may do), Clients (list and unlink).
 > - A PIN approve page opened for a Muse-started order shows the full summary and an explicit Approve step.
 > - A clear Frozen state on every page.
 > - The secure page is the explicit YES on every channel (D-074): the PIN approve page shows order-booking's summary; the pay-link page shows our summary page first, then Stripe's checkout.
 > - New pages, each with its link purpose (docs/ALGORITHMS.md §8): the vendor's one-tap action (ready on a delivery order, pause): opening the link does nothing, the page has one button behind Turnstile, one use, only that order and action, invalid once the order moves on, and a pause link short-lived (D-074, D-075); a cancellation that costs the customer money; the over-cap choice (D-074).
-> - Passkeys (D-076): offered right after the PIN is chosen at account setup (D-079; Face ID or fingerprint, one tap; WebAuthn, with the public key kept by auth-security), and checked on the PIN reset page; without one, the reset page asks for the code emailed to a confirmed email; with neither, it says support will check identity first. The optional email counts only once confirmed from that mailbox. The WebAuthn library is a new dependency, asked first. The wallet is optional: no page makes a wallet a condition for paying by link (D-076). Every customer sets a PIN on the setup page, wallet or not; the paid-cancellation page asks for the PIN; the pages for adding, changing or removing a factor and for cancelling a pending one follow D-079 (apps/secure-pages/CLAUDE.md). The open points (D-076's unfreeze link; D-079's setup link opened first by someone else, paid-cancellation PIN states and email confirmed after setup) are answered by the owner first [CONFIRM].
+> - Passkeys (D-076): offered right after the PIN is chosen at account setup (D-079; Face ID or fingerprint, one tap; WebAuthn, with the public key kept by auth-security), and checked on the PIN reset page; without one, the reset page asks for the code emailed to a confirmed email; with neither, it says support will check identity first. The optional email counts only once confirmed from that mailbox. The WebAuthn library waits for the owner's final OK (D-081 B2). Saving a card is optional: no page makes a saved card a condition for paying by link (D-076, D-089). Every customer sets a PIN on the setup page, wallet or not; the paid-cancellation page asks for the PIN; the pages for adding, changing or removing a factor and for cancelling a pending one follow D-079 (apps/secure-pages/CLAUDE.md). D-081 answers the unfreeze factor (C5), the used setup link's "Was this you?" page (C6), the paid-cancellation PIN states (C14), the email confirm page with a button (C8, C15) and the identity-check page that also takes the new PIN (C1, C2); its remaining open points are in docs/DECISIONS.md D-081 [CONFIRM].
 
 **Done when:** every route passes Playwright on WebKit/Chromium/Firefox, EN/FR, axe AA, token abuse cases; tests prove the 24-hour notice is shown and that the tracking page never shows a pickup code for any order type or state; the three new pages tested; the pay-link summary page, the vendor action, paid-cancellation and over-cap pages tested, including a vendor link opened without the tap (nothing happens), used twice, and after the order moved on; the passkey and emailed-code reset paths tested.
 
@@ -293,13 +294,13 @@ Work that is not code (legal drafts, provider approvals, tax and privacy sign-of
 >
 > Also in this step:
 > - Linking beyond phone OTP: OTP and the PIN (every customer has one, D-079) on our secure page, refused under any block, the owner told with "This wasn't me", and a 24-hour $50 cap for a new client (docs/ALGORITHMS.md §24).
-> - No PIN, payment or top-up link is ever returned to Muse: Dovo texts it to the owner's phone and the tool returns a status.
+> - No PIN, payment or Vault link is ever returned to Muse: Dovo texts it to the owner's phone and the tool returns a status.
 > - Every string argument goes through the shared masking module.
 
 **Done when:** MCP conformance, OAuth linking and every tool guard tested; no tool response contains a `heydovo.com/l/` link; linking is refused under each block; arguments are masked; ready for Muse submission.
 
 ### Step 23 — Launch readiness (root)
-> Run the full E2E suite in staging, load tests, DAST, dependency/CVE scans, chaos tests (provider outages), every abuse case in docs/THREAT_MODEL.md §6, and a full review of the threat model, then produce a launch checklist: [CONFIRM] items resolved, legal review done, FINTRAC/wallet advice received, pen test booked/passed, prod Terraform applied, runbooks in docs/. Confirm no "Fakes in use" entry is left in any folder's CLAUDE.md.
+> Run the full E2E suite in staging, load tests, DAST, dependency/CVE scans, chaos tests (provider outages), every abuse case in docs/THREAT_MODEL.md §6, and a full review of the threat model, then produce a launch checklist: [CONFIRM] items resolved, legal review done, the Dovo Points and Vault advice received (D-089), pen test booked/passed, prod Terraform applied, runbooks in docs/. Confirm no "Fakes in use" entry is left in any folder's CLAUDE.md.
 >
 > Also in this step, check every line of docs/LAUNCH.md:
 > - Privacy impact assessment signed, privacy officer named, processor terms in place, and the breach response runbook rehearsed once.

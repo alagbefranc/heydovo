@@ -75,6 +75,7 @@ function fromUpstream(
   error: unknown,
   declared: readonly string[],
   phase: "proof" | "call",
+  log: Logger,
 ): AppError {
   if (error instanceof AppError) return error;
   if (error instanceof RpcError) {
@@ -85,9 +86,18 @@ function fromUpstream(
     ) {
       return refusal(error.code);
     }
+    // What fell through, for the on-call: the method, the code and the failing field paths the
+    // sdk attached (never their values, the input or the message).
+    const { fields } = error as { fields?: unknown };
+    log.error("upstream_failed", {
+      methodId: error.methodId,
+      code: error.code,
+      ...(Array.isArray(fields) ? { fields } : {}),
+    });
     return phase === "proof" ? unavailable() : refusal("INTERNAL_ERROR");
   }
   if (error instanceof RpcOutcomeUnknownError) return unavailable();
+  log.error("upstream_failed", { error: error instanceof Error ? error.name : typeof error });
   return phase === "proof" ? unavailable() : refusal("INTERNAL_ERROR");
 }
 
@@ -215,12 +225,6 @@ export function createGateway(deps: GatewayDeps): (request: Request) => Promise<
 
       const body = await readBody(request, route);
       if (!isPlainObject(body)) throw refusal("VALIDATION_FAILED");
-      const sent = route.web.supplied.filter((field) => Object.hasOwn(body, field));
-      if (sent.length > 0) {
-        throw refusal("VALIDATION_FAILED", {
-          issues: sent.map((path) => ({ path, message: "Set by the server, never sent" })),
-        });
-      }
       const fields = parseInput(route.body, body) as Record<string, unknown>;
 
       if (route.web.turnstile) {
@@ -234,7 +238,7 @@ export function createGateway(deps: GatewayDeps): (request: Request) => Promise<
       const proofRoute = route;
       const proven = await verifyProof(route, request, correlationId, deps).catch(
         (error: unknown) => {
-          throw fromUpstream(error, PROOF_ERRORS[proofRoute.web.proof.kind], "proof");
+          throw fromUpstream(error, PROOF_ERRORS[proofRoute.web.proof.kind], "proof", log);
         },
       );
       await enforce(limiter, subjectKey(route.id, await subjectOf(proven, route.web.rateLimit)));
@@ -269,7 +273,7 @@ export function createGateway(deps: GatewayDeps): (request: Request) => Promise<
       } else {
         const callRoute = route;
         output = await deps.upstream.call(route, input, correlationId).catch((error: unknown) => {
-          throw fromUpstream(error, callRoute.def.errors, "call");
+          throw fromUpstream(error, callRoute.def.errors, "call", log);
         });
       }
       // Where the contract names what a page may see (`pageOutput`), it gets only that.
@@ -284,7 +288,12 @@ export function createGateway(deps: GatewayDeps): (request: Request) => Promise<
       return json(output ?? {}, 200, correlationId, corsHeaders(origin));
     } catch (caught) {
       const error = caught instanceof AppError ? caught : refusal("INTERNAL_ERROR");
-      if (!(caught instanceof AppError)) log.error("request failed", { error: caught });
+      // The error's name only: its message could hold anything.
+      if (!(caught instanceof AppError)) {
+        log.error("request failed", {
+          error: caught instanceof Error ? caught.name : typeof caught,
+        });
+      }
       const { status, body } = toErrorBody(error, correlationId);
       if (route?.sensitive === true) {
         body.error.message = GENERIC_MESSAGE;

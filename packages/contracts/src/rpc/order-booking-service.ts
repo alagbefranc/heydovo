@@ -125,7 +125,7 @@ const VendorActionResult = z.object({
 const LastAction = z.object({
   status: z.union([OrderStatus, BookingStatus]),
   byName: text(80).optional(),
-  via: z.enum(["portal", "sms", "rcs", "whatsapp", "system"]),
+  via: z.enum(["portal", "sms", "rcs", "whatsapp", "system", "link"]),
   at: IsoUtc,
 });
 

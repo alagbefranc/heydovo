@@ -29,6 +29,48 @@ const view = {
   refType: "order",
   refId: sample.orderId,
 } as const;
+const passkeyChallenge = "ChChChChChChChChChChChChChChChChChChChChChC";
+const credentialId = "AQIDBAUGBwgJCgsMDQ4PEA";
+const passkeyAssertion = {
+  id: credentialId,
+  rawId: credentialId,
+  type: "public-key",
+  response: {
+    clientDataJSON: "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0In0",
+    authenticatorData: "AdAdAdAdAdAdAdAdAdAdAdAdAdAdAdAdAdAdAdAdAdAdAdAdAdAdAA",
+    signature: "MEUCIQDx",
+  },
+  clientExtensionResults: {},
+} as const;
+const passkeyPass = "PpPpPpPpPpPpPpPpPpPpPpPpPpPpPpPpPpPpPpPpPp_";
+const checkOptions = {
+  challenge: passkeyChallenge,
+  timeout: 300000,
+  rpId: "secure.heydovo.com",
+  userVerification: "required",
+} as const;
+const registerOptions = {
+  challenge: passkeyChallenge,
+  timeout: 300000,
+  rp: { id: "secure.heydovo.com", name: "Hey Dovo" },
+  user: { id: "AZOlsHw-fSqfQQAAAAAAAQ", name: "AZOlsHw-fSqfQQAAAAAAAQ", displayName: "Hey Dovo" },
+  pubKeyCredParams: [
+    { type: "public-key", alg: -7 },
+    { type: "public-key", alg: -257 },
+  ] as { type: "public-key"; alg: -7 | -257 }[],
+  attestation: "none",
+  authenticatorSelection: { residentKey: "required", userVerification: "required" },
+} as const satisfies Record<string, unknown>;
+const passkeyAttestation = {
+  id: credentialId,
+  rawId: credentialId,
+  type: "public-key",
+  response: {
+    clientDataJSON: "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIn0",
+    attestationObject: "o2NmbXRkbm9uZWdhdHRTdG10oGhhdXRoRGF0YVg",
+  },
+  clientExtensionResults: {},
+} as const;
 const bound = {
   userId: sample.userId,
   refType: "order",
@@ -86,12 +128,493 @@ export const authSecurityRpcFixtures: RpcFixtures<typeof authSecurityMethods> = 
           refType: undefined,
           refId: undefined,
         },
+        {
+          ...view,
+          purpose: "vendor_action",
+          locale: "fr",
+          pinState: "not_set",
+          firstName: undefined,
+          amountCents: undefined,
+          userId: sample.staffId,
+          vendorAction: { action: "ready", orderRef: "D4821", storeName: "Main St" },
+        },
+        {
+          ...view,
+          purpose: "vendor_action",
+          pinState: "not_set",
+          firstName: undefined,
+          amountCents: undefined,
+          refType: undefined,
+          refId: undefined,
+          userId: sample.staffId,
+          vendorAction: { action: "pause", storeName: "Main St" },
+        },
       ],
       invalid: [
+        { ...view, vendorAction: { action: "accept", storeName: "Main St" } },
+        // vendorAction exactly for a vendor_action link.
+        { ...view, vendorAction: { action: "pause", storeName: "Main St" } },
+        {
+          ...view,
+          purpose: "vendor_action",
+          pinState: "not_set",
+          firstName: undefined,
+          amountCents: undefined,
+          userId: sample.staffId,
+        },
+        {
+          ...view,
+          purpose: "vendor_action",
+          pinState: "not_set",
+          firstName: undefined,
+          amountCents: undefined,
+          userId: sample.staffId,
+          vendorAction: { action: "pause", storeName: "Main St\n" },
+        },
+        { ...view, vendorAction: { action: "ready", storeName: "Main St" } },
+        { ...view, vendorAction: { action: "pause", orderRef: "D4821", storeName: "Main St" } },
+        { ...view, vendorAction: { action: "ready", orderRef: "X1", storeName: "Main St" } },
         { ...view, pinState: "fine" },
         { ...view, otpRequired: undefined },
         { ...view, userId: undefined },
         { ...view, purpose: "login" },
+      ],
+    },
+  },
+  createVendorActionLink: {
+    input: {
+      valid: [
+        {
+          action: "ready",
+          staffId: sample.staffId,
+          vendorId: sample.vendorId,
+          locationId: sample.locationId,
+          phoneE164: sample.vendorPhone,
+          orderId: sample.orderId,
+          orderRef: "D4821",
+          storeName: "Main St",
+          locale: "en",
+          idempotencyKey: key,
+        },
+        {
+          action: "pause",
+          staffId: sample.staffId,
+          vendorId: sample.vendorId,
+          locationId: sample.locationId,
+          phoneE164: sample.vendorPhone,
+          storeName: "Main St",
+          locale: "en",
+          idempotencyKey: key,
+        },
+        {
+          action: "pause",
+          staffId: sample.staffId,
+          vendorId: sample.vendorId,
+          locationId: sample.locationId,
+          phoneE164: sample.vendorPhone,
+          storeName: "Épicerie Côté & Fils",
+          locale: "en",
+          idempotencyKey: key,
+        },
+        {
+          action: "pause",
+          staffId: sample.staffId,
+          vendorId: sample.vendorId,
+          locationId: sample.locationId,
+          phoneE164: sample.vendorPhone,
+          storeName: "St. Laurent Market",
+          locale: "en",
+          idempotencyKey: key,
+        },
+        {
+          action: "pause",
+          staffId: sample.staffId,
+          vendorId: sample.vendorId,
+          locationId: sample.locationId,
+          phoneE164: sample.vendorPhone,
+          storeName: "Main St.",
+          locale: "en",
+          idempotencyKey: key,
+        },
+        {
+          action: "pause",
+          staffId: sample.staffId,
+          vendorId: sample.vendorId,
+          locationId: sample.locationId,
+          phoneE164: sample.vendorPhone,
+          storeName: "Store #12 (Queen/Bathurst)",
+          locale: "en",
+          idempotencyKey: key,
+        },
+        {
+          action: "pause",
+          staffId: sample.staffId,
+          vendorId: sample.vendorId,
+          locationId: sample.locationId,
+          phoneE164: sample.vendorPhone,
+          storeName: "金山超市",
+          locale: "en",
+          idempotencyKey: key,
+        },
+        {
+          action: "pause",
+          staffId: sample.staffId,
+          vendorId: sample.vendorId,
+          locationId: sample.locationId,
+          phoneE164: sample.vendorPhone,
+          storeName: "O’Brien's Grocery",
+          locale: "en",
+          idempotencyKey: key,
+        },
+      ],
+      invalid: [
+        // A store name: letters, digits, spaces and common punctuation only; no hidden
+        // characters, padding, web address or phone number.
+        // a newline
+        {
+          action: "pause",
+          staffId: sample.staffId,
+          vendorId: sample.vendorId,
+          locationId: sample.locationId,
+          phoneE164: sample.vendorPhone,
+          storeName: "Main\nSt",
+          locale: "en",
+          idempotencyKey: key,
+        },
+        // a tab
+        {
+          action: "pause",
+          staffId: sample.staffId,
+          vendorId: sample.vendorId,
+          locationId: sample.locationId,
+          phoneE164: sample.vendorPhone,
+          storeName: "Main\tSt",
+          locale: "en",
+          idempotencyKey: key,
+        },
+        // a control character
+        {
+          action: "pause",
+          staffId: sample.staffId,
+          vendorId: sample.vendorId,
+          locationId: sample.locationId,
+          phoneE164: sample.vendorPhone,
+          storeName: "Main\u0007St",
+          locale: "en",
+          idempotencyKey: key,
+        },
+        // a bidi override
+        {
+          action: "pause",
+          staffId: sample.staffId,
+          vendorId: sample.vendorId,
+          locationId: sample.locationId,
+          phoneE164: sample.vendorPhone,
+          storeName: "\u202eMain St",
+          locale: "en",
+          idempotencyKey: key,
+        },
+        // a bidi isolate
+        {
+          action: "pause",
+          staffId: sample.staffId,
+          vendorId: sample.vendorId,
+          locationId: sample.locationId,
+          phoneE164: sample.vendorPhone,
+          storeName: "Main\u2066St",
+          locale: "en",
+          idempotencyKey: key,
+        },
+        // a zero-width space
+        {
+          action: "pause",
+          staffId: sample.staffId,
+          vendorId: sample.vendorId,
+          locationId: sample.locationId,
+          phoneE164: sample.vendorPhone,
+          storeName: "Main\u200bSt",
+          locale: "en",
+          idempotencyKey: key,
+        },
+        // a zero-width joiner
+        {
+          action: "pause",
+          staffId: sample.staffId,
+          vendorId: sample.vendorId,
+          locationId: sample.locationId,
+          phoneE164: sample.vendorPhone,
+          storeName: "Main\u200dSt",
+          locale: "en",
+          idempotencyKey: key,
+        },
+        // a byte-order mark
+        {
+          action: "pause",
+          staffId: sample.staffId,
+          vendorId: sample.vendorId,
+          locationId: sample.locationId,
+          phoneE164: sample.vendorPhone,
+          storeName: "\ufeffMain St",
+          locale: "en",
+          idempotencyKey: key,
+        },
+        // a word joiner
+        {
+          action: "pause",
+          staffId: sample.staffId,
+          vendorId: sample.vendorId,
+          locationId: sample.locationId,
+          phoneE164: sample.vendorPhone,
+          storeName: "Main\u2060St",
+          locale: "en",
+          idempotencyKey: key,
+        },
+        // blank
+        {
+          action: "pause",
+          staffId: sample.staffId,
+          vendorId: sample.vendorId,
+          locationId: sample.locationId,
+          phoneE164: sample.vendorPhone,
+          storeName: "   ",
+          locale: "en",
+          idempotencyKey: key,
+        },
+        // a leading space
+        {
+          action: "pause",
+          staffId: sample.staffId,
+          vendorId: sample.vendorId,
+          locationId: sample.locationId,
+          phoneE164: sample.vendorPhone,
+          storeName: " Main St",
+          locale: "en",
+          idempotencyKey: key,
+        },
+        // a trailing space
+        {
+          action: "pause",
+          staffId: sample.staffId,
+          vendorId: sample.vendorId,
+          locationId: sample.locationId,
+          phoneE164: sample.vendorPhone,
+          storeName: "Main St ",
+          locale: "en",
+          idempotencyKey: key,
+        },
+        // a character outside the set
+        {
+          action: "pause",
+          staffId: sample.staffId,
+          vendorId: sample.vendorId,
+          locationId: sample.locationId,
+          phoneE164: sample.vendorPhone,
+          storeName: "Main <St>",
+          locale: "en",
+          idempotencyKey: key,
+        },
+        // an emoji
+        {
+          action: "pause",
+          staffId: sample.staffId,
+          vendorId: sample.vendorId,
+          locationId: sample.locationId,
+          phoneE164: sample.vendorPhone,
+          storeName: "Main St 🍎",
+          locale: "en",
+          idempotencyKey: key,
+        },
+        // a URL scheme
+        {
+          action: "pause",
+          staffId: sample.staffId,
+          vendorId: sample.vendorId,
+          locationId: sample.locationId,
+          phoneE164: sample.vendorPhone,
+          storeName: "Main St https://x",
+          locale: "en",
+          idempotencyKey: key,
+        },
+        // www.
+        {
+          action: "pause",
+          staffId: sample.staffId,
+          vendorId: sample.vendorId,
+          locationId: sample.locationId,
+          phoneE164: sample.vendorPhone,
+          storeName: "www.mainst",
+          locale: "en",
+          idempotencyKey: key,
+        },
+        // a dotted domain
+        {
+          action: "pause",
+          staffId: sample.staffId,
+          vendorId: sample.vendorId,
+          locationId: sample.locationId,
+          phoneE164: sample.vendorPhone,
+          storeName: "x.evil.ca",
+          locale: "en",
+          idempotencyKey: key,
+        },
+        // a phone number
+        {
+          action: "pause",
+          staffId: sample.staffId,
+          vendorId: sample.vendorId,
+          locationId: sample.locationId,
+          phoneE164: sample.vendorPhone,
+          storeName: "Call 416 555 0101",
+          locale: "en",
+          idempotencyKey: key,
+        },
+        // seven digits
+        {
+          action: "pause",
+          staffId: sample.staffId,
+          vendorId: sample.vendorId,
+          locationId: sample.locationId,
+          phoneE164: sample.vendorPhone,
+          storeName: "Store 1234567",
+          locale: "en",
+          idempotencyKey: key,
+        },
+        // D-090: display text the page shows, never authority; a ready link names its order's ref.
+        {
+          action: "ready",
+          staffId: sample.staffId,
+          vendorId: sample.vendorId,
+          locationId: sample.locationId,
+          phoneE164: sample.vendorPhone,
+          orderId: sample.orderId,
+          storeName: "Main St",
+          locale: "en",
+          idempotencyKey: key,
+        },
+        {
+          action: "pause",
+          staffId: sample.staffId,
+          vendorId: sample.vendorId,
+          locationId: sample.locationId,
+          phoneE164: sample.vendorPhone,
+          orderRef: "D4821",
+          storeName: "Main St",
+          locale: "fr",
+          idempotencyKey: key,
+        },
+        {
+          action: "pause",
+          staffId: sample.staffId,
+          vendorId: sample.vendorId,
+          locationId: sample.locationId,
+          phoneE164: sample.vendorPhone,
+          storeName: "",
+          locale: "en",
+          idempotencyKey: key,
+        },
+        {
+          action: "pause",
+          staffId: sample.staffId,
+          vendorId: sample.vendorId,
+          locationId: sample.locationId,
+          phoneE164: sample.vendorPhone,
+          storeName: "Main St",
+          locale: "de",
+          idempotencyKey: key,
+        },
+        {
+          action: "pause",
+          staffId: sample.staffId,
+          vendorId: sample.vendorId,
+          locationId: sample.locationId,
+          phoneE164: sample.vendorPhone,
+          idempotencyKey: key,
+        },
+        {
+          action: "ready",
+          staffId: sample.staffId,
+          vendorId: sample.vendorId,
+          locationId: sample.locationId,
+          phoneE164: sample.vendorPhone,
+          storeName: "Main St",
+          locale: "en",
+          idempotencyKey: key,
+        },
+        {
+          action: "pause",
+          staffId: sample.staffId,
+          vendorId: sample.vendorId,
+          locationId: sample.locationId,
+          phoneE164: sample.vendorPhone,
+          orderId: sample.orderId,
+          orderRef: "D4821",
+          storeName: "Main St",
+          locale: "en",
+          idempotencyKey: key,
+        },
+        {
+          action: "accept",
+          staffId: sample.staffId,
+          vendorId: sample.vendorId,
+          locationId: sample.locationId,
+          phoneE164: sample.vendorPhone,
+          orderId: sample.orderId,
+          orderRef: "D4821",
+          storeName: "Main St",
+          locale: "en",
+          idempotencyKey: key,
+        },
+        {
+          action: "pause",
+          staffId: sample.staffId,
+          vendorId: sample.vendorId,
+          locationId: sample.locationId,
+          phoneE164: "4165550167",
+          storeName: "Main St",
+          locale: "en",
+          idempotencyKey: key,
+        },
+        {
+          action: "pause",
+          staffId: sample.staffId,
+          vendorId: sample.vendorId,
+          locationId: sample.locationId,
+          phoneE164: sample.vendorPhone,
+          storeName: "Main St",
+          locale: "en",
+        },
+      ],
+    },
+    output: {
+      valid: [created],
+      invalid: [{ linkId: id(50) }, { ...created, url: "http://heydovo.com/l/x" }],
+    },
+  },
+  useVendorActionLink: {
+    input: { valid: [{ token }], invalid: [{}, { token: "abc" }, { token, action: "pause" }] },
+    output: {
+      valid: [
+        {
+          action: "ready",
+          actor: { ...sample.portalActor, via: "link" },
+          locationId: sample.locationId,
+          refType: "order",
+          refId: sample.orderId,
+        },
+        {
+          action: "pause",
+          actor: { ...sample.portalActor, via: "link" },
+          locationId: sample.locationId,
+        },
+      ],
+      invalid: [
+        { action: "accept", actor: sample.portalActor, locationId: sample.locationId },
+        { action: "pause", locationId: sample.locationId },
+        {
+          action: "pause",
+          actor: { ...sample.portalActor, via: "email" },
+          locationId: sample.locationId,
+        },
       ],
     },
   },
@@ -135,15 +658,250 @@ export const authSecurityRpcFixtures: RpcFixtures<typeof authSecurityMethods> = 
       valid: [
         { token, pin: "4821", pinConfirm: "4821" },
         { token, pin: "482193", pinConfirm: "482193" },
+        // A reset with a passkey presents the check's one-time pass (D-093 readings).
+        { token, pin: "482193", pinConfirm: "482193", passkeyPass },
+        { token, pin: "482193", pinConfirm: "482193", emailPass: passkeyPass },
       ],
       invalid: [
         { token, pin: "4821" },
         { token, pin: "482", pinConfirm: "482" },
         { token, pin: "48a1", pinConfirm: "48a1" },
         { userId: sample.userId, pin: "4821", pinConfirm: "4821" },
+        { token, pin: "4821", pinConfirm: "4821", passkeyPass: "short" },
       ],
     },
-    output: { valid: [{ ok: true }], invalid: [{ ok: false }, { pin: "4821" }] },
+    output: {
+      valid: [
+        { ok: true },
+        // On a `setup` link: the one-time ticket that registers one passkey (D-093 item 1).
+        { ok: true, registrationTicket: passkeyPass, registrationExpiresAt: sample.later },
+      ],
+      invalid: [
+        { ok: false },
+        { pin: "4821" },
+        { ok: true, registrationTicket: passkeyPass },
+        { ok: true, registrationExpiresAt: sample.later },
+        { ok: true, registrationTicket: "short", registrationExpiresAt: sample.later },
+      ],
+    },
+  },
+  startPasskeyCheck: {
+    input: {
+      valid: [{ token }],
+      invalid: [{}, { token, userId: sample.userId }, { token: "short" }],
+    },
+    output: {
+      valid: [{ options: checkOptions, expiresAt: sample.later }],
+      invalid: [
+        // User verification is always required (D-081 B2).
+        { options: { ...checkOptions, userVerification: "preferred" }, expiresAt: sample.later },
+        // Discoverable passkeys only: the answer never names the person's passkeys, so it says
+        // nothing about whether one exists.
+        {
+          options: {
+            ...checkOptions,
+            allowCredentials: [{ id: credentialId, type: "public-key" }],
+          },
+          expiresAt: sample.later,
+        },
+        { options: { ...checkOptions, challenge: "not base64url!" }, expiresAt: sample.later },
+        { expiresAt: sample.later },
+      ],
+    },
+  },
+  finishPasskeyCheck: {
+    input: {
+      valid: [
+        { token, response: passkeyAssertion },
+        {
+          token,
+          response: {
+            ...passkeyAssertion,
+            authenticatorAttachment: "platform",
+            response: { ...passkeyAssertion.response, userHandle: "dXNlcg" },
+          },
+        },
+      ],
+      invalid: [
+        { token },
+        { response: passkeyAssertion },
+        { token, response: { ...passkeyAssertion, type: "password" } },
+        { token, response: { ...passkeyAssertion, id: "has spaces" } },
+        {
+          token,
+          response: {
+            ...passkeyAssertion,
+            response: { ...passkeyAssertion.response, signature: "x".repeat(2049) },
+          },
+        },
+        { token, response: { ...passkeyAssertion, extra: true } },
+        { token, response: passkeyAssertion, userId: sample.userId },
+      ],
+    },
+    output: {
+      valid: [{ passkeyPass, expiresAt: sample.later }],
+      invalid: [{ ok: true }, { passkeyPass }, { passkeyPass: "short", expiresAt: sample.later }],
+    },
+  },
+  startEmailCode: {
+    input: {
+      valid: [{ token }],
+      invalid: [{}, { token, userId: sample.userId }, { token, email: "person@example.com" }],
+    },
+    output: {
+      valid: [{ expiresAt: sample.later }],
+      invalid: [{}, { expiresAt: "tomorrow" }],
+    },
+  },
+  finishEmailCode: {
+    input: {
+      valid: [{ token, code: "123456" }],
+      invalid: [
+        { token },
+        { token, code: "12345" },
+        { token, code: "123456", userId: sample.userId },
+      ],
+    },
+    output: {
+      valid: [{ emailPass: passkeyPass, expiresAt: sample.later }],
+      invalid: [{ emailPass: passkeyPass }, { emailPass: "short", expiresAt: sample.later }, {}],
+    },
+  },
+  startPasskeyRegistration: {
+    input: {
+      valid: [{ token }],
+      invalid: [{}, { token, userId: sample.userId }],
+    },
+    output: {
+      valid: [{ options: registerOptions, expiresAt: sample.later }],
+      invalid: [
+        { options: { ...registerOptions, attestation: "direct" }, expiresAt: sample.later },
+        {
+          options: {
+            ...registerOptions,
+            authenticatorSelection: { residentKey: "required", userVerification: "preferred" },
+          },
+          expiresAt: sample.later,
+        },
+        {
+          options: {
+            ...registerOptions,
+            authenticatorSelection: { residentKey: "discouraged", userVerification: "required" },
+          },
+          expiresAt: sample.later,
+        },
+        { options: { ...registerOptions, pubKeyCredParams: [] }, expiresAt: sample.later },
+        // The user handle is opaque: never a name, phone or email.
+        {
+          options: { ...registerOptions, user: { ...registerOptions.user, name: "Francis" } },
+          expiresAt: sample.later,
+        },
+      ],
+    },
+  },
+  finishPasskeyRegistration: {
+    input: {
+      valid: [
+        { token, response: passkeyAttestation },
+        {
+          token,
+          response: {
+            ...passkeyAttestation,
+            authenticatorAttachment: "platform",
+            response: { ...passkeyAttestation.response, transports: ["internal", "hybrid"] },
+          },
+        },
+      ],
+      invalid: [
+        { token },
+        { response: passkeyAttestation },
+        { token, response: { ...passkeyAttestation, type: "password" } },
+        {
+          token,
+          response: {
+            ...passkeyAttestation,
+            response: { ...passkeyAttestation.response, transports: ["telepathy"] },
+          },
+        },
+        {
+          token,
+          response: {
+            ...passkeyAttestation,
+            response: { ...passkeyAttestation.response, attestationObject: "x".repeat(8193) },
+          },
+        },
+        { token, response: passkeyAttestation, userId: sample.userId },
+      ],
+    },
+    output: { valid: [{ ok: true }], invalid: [{ ok: false }, {}] },
+  },
+  addEmail: {
+    input: {
+      valid: [
+        { token, email: "person@example.com" },
+        { token, email: "  Person.Name+dovo@Example.CA  " },
+      ],
+      invalid: [
+        { token },
+        { email: "person@example.com" },
+        { token, email: "not-an-address" },
+        { token, email: "person@example.com, other@example.com" },
+        { token, email: "Person <person@example.com>" },
+        { token, email: "person@example.com", userId: sample.userId },
+        { token, email: "person@example.com", pin: "4821" },
+      ],
+    },
+    output: { valid: [{ ok: true }], invalid: [{ ok: false }, {}] },
+  },
+  startFactorAdd: {
+    input: {
+      valid: [
+        { token, pin: "4821" },
+        { token, pin: "4821", passkeyPass },
+        { token, pin: "4821", emailPass: passkeyPass },
+      ],
+      invalid: [
+        { token },
+        { pin: "4821" },
+        { token, pin: "482" },
+        { token, pin: "4821", passkeyPass: "short" },
+        { token, pin: "4821", userId: sample.userId },
+      ],
+    },
+    output: {
+      valid: [{ registrationTicket: passkeyPass, registrationExpiresAt: sample.later }],
+      invalid: [{ registrationTicket: "short", registrationExpiresAt: sample.later }, {}],
+    },
+  },
+  removeFactor: {
+    input: {
+      valid: [
+        { token, pin: "4821", factor: "passkey", passkeyPass },
+        { token, pin: "4821", factor: "email", emailPass: passkeyPass },
+      ],
+      invalid: [
+        { token, pin: "4821" },
+        { token, pin: "4821", factor: "pin" },
+        { token, factor: "email" },
+        { token, pin: "4821", factor: "email", emailPass: "short" },
+        { token, pin: "4821", factor: "email", userId: sample.userId },
+      ],
+    },
+    output: { valid: [{ ok: true }], invalid: [{ ok: false }, {}] },
+  },
+  cancelFactor: {
+    input: {
+      valid: [{ token }],
+      invalid: [{}, { token: "short" }, { token, userId: sample.userId }],
+    },
+    output: { valid: [{ ok: true }], invalid: [{ ok: false }, {}] },
+  },
+  confirmEmail: {
+    input: {
+      valid: [{ token }],
+      invalid: [{}, { token: "short" }, { token, userId: sample.userId }],
+    },
+    output: { valid: [{ ok: true }], invalid: [{ ok: false }, {}] },
   },
   verifyPin: {
     input: {
@@ -217,6 +975,7 @@ export const authSecurityRpcFixtures: RpcFixtures<typeof authSecurityMethods> = 
       valid: [
         {
           phoneE164: sample.vendorPhone,
+          staffId: sample.staffId,
           actions: ["accept", "decline"],
           refType: "order",
           refId: sample.orderId,
@@ -224,25 +983,38 @@ export const authSecurityRpcFixtures: RpcFixtures<typeof authSecurityMethods> = 
         },
         {
           phoneE164: sample.vendorPhone,
+          staffId: sample.staffId,
           actions: ["pause"],
           refType: "location",
           refId: sample.locationId,
+          idempotencyKey: key,
+        },
+      ],
+      invalid: [
+        // No staff member: a record is always for one (§17's voiding needs it).
+        {
+          phoneE164: sample.vendorPhone,
+          actions: ["accept"],
+          refType: "order",
+          refId: sample.orderId,
+          idempotencyKey: key,
+        },
+        {
+          phoneE164: sample.vendorPhone,
+          staffId: "not-a-uuid",
+          actions: ["accept"],
+          idempotencyKey: key,
+        },
+        {
+          phoneE164: sample.vendorPhone,
+          staffId: sample.staffId,
+          actions: [],
           idempotencyKey: key,
         },
         {
           phoneE164: sample.phone,
           actions: ["not_me"],
           refType: "alert",
-          refId: id(70),
-          idempotencyKey: key,
-        },
-      ],
-      invalid: [
-        { phoneE164: sample.vendorPhone, actions: [], idempotencyKey: key },
-        {
-          phoneE164: sample.phone,
-          actions: ["not_me"],
-          refType: "device",
           refId: id(70),
           idempotencyKey: key,
         },
@@ -257,38 +1029,33 @@ export const authSecurityRpcFixtures: RpcFixtures<typeof authSecurityMethods> = 
       ],
     },
     output: {
-      valid: [
-        { code: sample.actionCode, buttonToken: sample.buttonToken, expiresAt: sample.later },
-      ],
-      invalid: [
-        { code: "4O9", buttonToken: sample.buttonToken, expiresAt: sample.later },
-        { code: sample.actionCode },
-      ],
+      valid: [{ buttonToken: sample.buttonToken, expiresAt: sample.later }],
+      invalid: [{ buttonToken: "short", expiresAt: sample.later }, { expiresAt: sample.later }],
     },
   },
   verifyActionCode: {
     input: {
-      valid: [
-        { phoneE164: sample.vendorPhone, action: "accept", code: sample.actionCode },
-        { phoneE164: sample.vendorPhone, action: "accept", buttonToken: sample.buttonToken },
-      ],
+      valid: [{ phoneE164: sample.vendorPhone, action: "accept", buttonToken: sample.buttonToken }],
       invalid: [
-        { phoneE164: sample.vendorPhone, code: sample.actionCode },
-        { phoneE164: sample.vendorPhone, action: "refund", code: sample.actionCode },
-        { phoneE164: sample.vendorPhone },
+        { phoneE164: sample.vendorPhone, action: "accept", code: sample.actionCode },
+        { phoneE164: sample.vendorPhone, action: "refund", buttonToken: sample.buttonToken },
+        { phoneE164: sample.vendorPhone, action: "accept" },
         {
           phoneE164: sample.vendorPhone,
           action: "accept",
           code: sample.actionCode,
           buttonToken: sample.buttonToken,
         },
-        { phoneE164: sample.vendorPhone, action: "accept", code: "4f9" },
-        { code: sample.actionCode },
+        { action: "accept", buttonToken: sample.buttonToken },
       ],
     },
     output: {
-      valid: [{ action: "ready", refType: "order", refId: sample.orderId }, { action: "pause" }],
-      invalid: [{ action: "refund" }, {}],
+      valid: [
+        { action: "ready", refType: "order", refId: sample.orderId },
+        { action: "pause", refType: "location", refId: sample.locationId },
+        { action: "accept" },
+      ],
+      invalid: [{ action: "refund" }, {}, { action: "not_me", refType: "alert", refId: id(70) }],
     },
   },
   verifyStaffSession: {
@@ -319,7 +1086,11 @@ export const authSecurityRpcFixtures: RpcFixtures<typeof authSecurityMethods> = 
     },
   },
   verifyVendorSession: {
-    input: { valid: [{ jwt }], invalid: sessionErrors },
+    input: {
+      // The vendor selector (D-083, D-084) is optional.
+      valid: [{ jwt }, { jwt, vendorId: sample.vendorId }],
+      invalid: [...sessionErrors, { jwt, vendorId: "not-a-uuid" }, { jwt, vendorId: null }],
+    },
     output: {
       valid: [
         {
@@ -401,11 +1172,8 @@ export const authSecurityRpcFixtures: RpcFixtures<typeof authSecurityMethods> = 
   getCommandPolicy: {
     input: { valid: [{ phoneE164: sample.vendorPhone }], invalid: [{}, { phoneE164: "0167" }] },
     output: {
-      valid: [
-        { frozen: false },
-        { codesRequiredUntil: sample.later, codedLockUntil: sample.later, frozen: true },
-      ],
-      invalid: [{}, { frozen: "no" }],
+      valid: [{ frozen: false }, { stepUpUntil: sample.later, frozen: true }],
+      invalid: [{}, { frozen: "no" }, { stepUpUntil: "in an hour", frozen: false }],
     },
   },
   recordCommandSignal: {
@@ -413,6 +1181,8 @@ export const authSecurityRpcFixtures: RpcFixtures<typeof authSecurityMethods> = 
       valid: [
         { phoneE164: sample.vendorPhone, kind: "plain_decline", idempotencyKey: key },
         { phoneE164: sample.vendorPhone, kind: "unknown_ref", idempotencyKey: key },
+        // D-090: an accept resets the run of declines.
+        { phoneE164: sample.vendorPhone, kind: "accept", idempotencyKey: key },
       ],
       invalid: [
         { phoneE164: sample.vendorPhone, kind: "rude", idempotencyKey: key },
@@ -570,18 +1340,13 @@ export const authSecurityRpcFixtures: RpcFixtures<typeof authSecurityMethods> = 
   },
   freeze: {
     input: {
-      valid: [
-        { linkToken: token },
-        { buttonToken: sample.buttonToken },
-        { phoneE164: sample.phone, code: sample.actionCode },
-      ],
+      valid: [{ linkToken: token }, { buttonToken: sample.buttonToken }],
       invalid: [
         {},
         { linkToken: token, buttonToken: sample.buttonToken },
+        { phoneE164: sample.phone, code: sample.actionCode },
         { phoneE164: sample.phone },
         { code: sample.actionCode },
-        { buttonToken: sample.buttonToken, phoneE164: sample.phone, code: sample.actionCode },
-        { phoneE164: sample.phone, code: "4O9" },
         { text: "this wasn't me" },
       ],
     },
@@ -592,12 +1357,18 @@ export const authSecurityRpcFixtures: RpcFixtures<typeof authSecurityMethods> = 
   },
   unfreeze: {
     input: {
-      valid: [{ token, pin: "4821" }],
+      valid: [
+        { token, pin: "4821" },
+        { token, pin: "4821", passkeyPass },
+        { token, pin: "4821", emailPass: passkeyPass },
+      ],
       invalid: [
         { token },
         { pin: "4821" },
         { token, pin: "48" },
         { token, pin: "4821", userId: sample.userId },
+        { token, pin: "4821", passkeyPass: "x" },
+        { token, pin: "4821", emailPass: "x" },
       ],
     },
     output: { valid: [{ ok: true }], invalid: [{}] },
@@ -612,16 +1383,6 @@ export const authSecurityRpcFixtures: RpcFixtures<typeof authSecurityMethods> = 
       ],
     },
     output: { valid: [{ verifiedAt: sample.time }], invalid: [{}, { verifiedAt: "yesterday" }] },
-  },
-  getStepUpCode: {
-    input: {
-      valid: [{ phoneE164: sample.vendorPhone }],
-      invalid: [{}, { phoneE164: "4165550167" }],
-    },
-    output: {
-      valid: [{}, { code: sample.actionCode, until: sample.later }],
-      invalid: [{ code: "4O9", until: sample.later }],
-    },
   },
   listStepUpCodes: {
     input: {

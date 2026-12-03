@@ -17,6 +17,7 @@ import { catalogueQuotesRpcFixtures } from "./rpc/catalogue-quotes-service";
 import { deliveryServiceRpcFixtures } from "./rpc/delivery-service";
 import { mcpConnectorRpcFixtures } from "./rpc/mcp-connector-service";
 import { messagingGatewayRpcFixtures } from "./rpc/messaging-gateway";
+import { notificationRpcFixtures } from "./rpc/notification-service";
 import { orderBookingRpcFixtures } from "./rpc/order-booking-service";
 import { reviewsDisputesRpcFixtures } from "./rpc/reviews-disputes-service";
 import { userServiceRpcFixtures } from "./rpc/user-service";
@@ -59,6 +60,7 @@ export const RPC_FIXTURES: Record<string, Record<string, MethodExamples>> = {
   "delivery-service": deliveryServiceRpcFixtures,
   "mcp-connector-service": mcpConnectorRpcFixtures,
   "messaging-gateway": messagingGatewayRpcFixtures,
+  "notification-service": notificationRpcFixtures,
   "order-booking-service": orderBookingRpcFixtures,
   "reviews-disputes-service": reviewsDisputesRpcFixtures,
   "user-service": userServiceRpcFixtures,

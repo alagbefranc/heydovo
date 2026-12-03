@@ -1,10 +1,15 @@
 # Copy to .dev.vars for local development. Fake values only. Never commit .dev.vars.
-# Full list and rules: docs/ENV.md
-ENVIRONMENT=local
-LOG_LEVEL=debug
+# Full list and rules: docs/ENV.md. ENVIRONMENT, LOG_LEVEL, SUPABASE_URL, SUPABASE_JWKS_URL and a
+# made-up SUPABASE_PUBLISHABLE_KEY are vars in wrangler.jsonc (a local Supabase). To use a real local
+# Supabase, override the publishable key here with the one `supabase status` prints (public value).
+# PIN_PEPPER_V1 (slice 2): 32 to 512 printable characters, no space, or the Worker refuses to serve;
+# the value below is made up for local use only. OTP_PEPPER (slice 3) and EMAIL_HASH_KEY_V1 (slice 6,
+# the email address's keyed hash, versioned like the PIN peppers, D-094, D-095) have the same shape. The
+# SECURE_LINK_BASE_URL must be https and end in /l/ (slice 3). TURNSTILE_SECRET_KEY is not read here.
 SENTRY_DSN=
-PIN_PEPPER_V1=fake-32-byte-random-value
-OTP_PEPPER=fake-32-byte-random-value
+# SUPABASE_PUBLISHABLE_KEY=sb_publishable_from-supabase-status
+PIN_PEPPER_V1=local-fake-pepper-not-a-secret-0000000000
+OTP_PEPPER=local-fake-otp-pepper-not-a-secret-00000000
+EMAIL_HASH_KEY_V1=local-fake-email-hash-key-not-a-secret-000
 TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA
-SECURE_LINK_BASE_URL=http://localhost:3000/l/
-SUPABASE_JWKS_URL=https://<project>.supabase.co/auth/v1/.well-known/jwks.json
+SECURE_LINK_BASE_URL=https://localhost:3000/l/

@@ -21,11 +21,13 @@ import {
   ButtonToken,
   Cents,
   E164,
+  EmailAddress,
   HttpsUrl,
   IdempotencyKey,
   IsoUtc,
   LinkToken,
   Locale,
+  OrderRef,
   OtpCode,
   Pin,
   PositiveCents,
@@ -52,10 +54,25 @@ export const SECURE_LINK_PURPOSES_BY_CALLER: Partial<Record<ServiceName, readonl
   {
     "order-booking-service": ["pin_approve", "track"],
     "wallet-payments-service": ["topup", "pay_link"],
-    "agent-orchestrator": ["setup", "privacy", "not_me", "clients", "unfreeze"],
-    "notification-service": ["not_me"],
+    "agent-orchestrator": ["setup", "privacy", "not_me", "clients", "unfreeze", "factor"],
+    "notification-service": ["not_me", "factor_cancel", "factor_undo"],
     "mcp-connector-service": ["muse_link"],
   };
+
+/**
+ * Which vendor action link each caller may create (D-081 C10): order-booking the ready link (when
+ * the vendor says the order is ready or when the alert goes out, never at acceptance),
+ * vendor-service the pause link (a pause has no order).
+ */
+export const VENDOR_ACTION_LINKS_BY_CALLER: Partial<
+  Record<ServiceName, readonly ("ready" | "pause")[]>
+> = {
+  "order-booking-service": ["ready"],
+  "vendor-service": ["pause"],
+};
+
+/** The two vendor actions confirmed by a one-tap link (D-074 item 2, docs/ALGORITHMS.md §14). */
+export const VendorLinkAction = z.enum(["ready", "pause"]).meta({ id: "VendorLinkAction" });
 
 /** Exactly one of an E.164 number or a WhatsApp BSUID. */
 export const Sender = z
@@ -71,8 +88,9 @@ export const ReverifyReason = z
   .enum(["inactivity", "secret_exposed", "risk_signal", "staff_request"])
   .meta({ id: "ReverifyReason" });
 
+/** `accept` resets the run of declines: "three declines in a row" means none accepted between (D-090). */
 export const CommandSignalKind = z
-  .enum(["plain_decline", "unknown_ref"])
+  .enum(["plain_decline", "unknown_ref", "accept"])
   .meta({ id: "CommandSignalKind" });
 
 /** What a staff approval is bound to (§20). */
@@ -94,6 +112,78 @@ export const BlockSubject = z
   ])
   .meta({ id: "BlockSubject" });
 
+/** Unpadded base64url, as WebAuthn's JSON encodes bytes. */
+const Base64Url = z
+  .string()
+  .min(1)
+  .regex(/^[A-Za-z0-9_-]+$/);
+
+/**
+ * A one-time secret of 32 random bytes, base64url, handed to one browser only: the pass of a
+ * passkey check (`finishPasskeyCheck`) or of an emailed code (`finishEmailCode`), or the ticket
+ * that registers a passkey (`setPin` on a `setup` link). Only its SHA-256 is kept; it lives 5 minutes and is used once (D-093).
+ */
+const OneTimeSecret = z
+  .string()
+  .regex(/^[A-Za-z0-9_-]{43}$/)
+  .meta({ id: "OneTimeSecret" });
+
+/** The browser's WebAuthn answer, as JSON: the fields every ceremony has. */
+const CredentialBase = {
+  id: Base64Url.max(1366),
+  rawId: Base64Url.max(1366),
+  type: z.literal("public-key"),
+  clientExtensionResults: z
+    .record(z.string().max(64), z.unknown())
+    .refine((v) => Object.keys(v).length <= 8, "At most 8 extension results"),
+  authenticatorAttachment: z.enum(["platform", "cross-platform"]).optional(),
+};
+
+/** How a browser may reach a passkey (WebAuthn's `AuthenticatorTransport`). */
+const PasskeyTransport = z.enum(["ble", "cable", "hybrid", "internal", "nfc", "smart-card", "usb"]);
+
+/** Letters (any script, with their accents), digits, spaces and common punctuation. */
+const STORE_NAME_CHARS = /^[\p{L}\p{M}\p{Nd} '’&.,()/#!+:-]+$/u;
+
+/**
+ * A store (location) name a vendor link page shows (D-090): display text from the link's creator,
+ * so it is held to what a store name looks like. Only letters, digits, spaces and common
+ * punctuation (no control, bidi or zero-width character, no emoji); not blank and no leading or
+ * trailing space; nothing that reads as a web address (`://`, `www.`, a dotted domain such as
+ * `x.evil.ca`) or a phone number (7 digits or more). Migration 0012's CHECK refuses the same
+ * hidden characters, padding, addresses and phone numbers.
+ */
+export const StoreName = z
+  .string()
+  .min(1)
+  .max(80)
+  .refine((v) => STORE_NAME_CHARS.test(v), "Letters, digits, spaces and common punctuation only")
+  .refine(
+    (v) => v === v.trim() && /[\p{L}\p{Nd}]/u.test(v),
+    "Not blank, and no leading or trailing space",
+  )
+  .refine(
+    (v) => !/:\/\/|www\./i.test(v) && !/[\p{L}\p{Nd}]\.\p{L}{2,}/u.test(v),
+    "Not a web address",
+  )
+  .refine((v) => (v.match(/\p{Nd}/gu) ?? []).length < 7, "Not a phone number")
+  .meta({ id: "StoreName" });
+
+/**
+ * What a vendor's one-tap link page names (D-090): the action, the order's short ref (ready only)
+ * and the store. Display text the caller of `createVendorActionLink` passed; never authority.
+ */
+const VendorActionView = z
+  .strictObject({
+    action: z.enum(["ready", "pause"]),
+    orderRef: OrderRef.optional(),
+    storeName: StoreName,
+  })
+  .refine((v) => (v.action === "ready") === (v.orderRef !== undefined), {
+    message: "A ready link names its order's ref; a pause link names none",
+    path: ["orderRef"],
+  });
+
 /** What a secure page is shown. No ids and nothing the page does not need (§8). */
 export const LinkView = z.object({
   purpose: LinkPurpose,
@@ -103,6 +193,8 @@ export const LinkView = z.object({
   expiresAt: IsoUtc,
   /** Lets the approve page show the reset path instead of the PIN pad. */
   pinState: z.enum(["ok", "locked", "reset_required", "not_set"]),
+  /** A `vendor_action` link only: "Mark order D4821 ready, Main St" or "Pause Main St" (D-090). */
+  vendorAction: VendorActionView.optional(),
 });
 
 const LinkCreated = z.object({ linkId: Uuid, url: HttpsUrl, expiresAt: IsoUtc });
@@ -173,6 +265,12 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
         "unfreeze",
         "muse_link",
         "clients",
+        "vendor_action",
+        "passkey_register",
+        "email_confirm",
+        "factor",
+        "factor_cancel",
+        "factor_undo",
       ],
       { supplied: ["token"], pageOutput: Object.keys(LinkView.shape) },
     ),
@@ -193,11 +291,92 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
       userId: Uuid,
       refType: RefType.optional(),
       refId: Uuid.optional(),
+    }).refine((v) => (v.purpose === "vendor_action") === (v.vendorAction !== undefined), {
+      message: "A vendor_action link names its action and store; no other link does",
+      path: ["vendorAction"],
     }),
     errors: ["LINK_INVALID", "LINK_EXPIRED", "LINK_USED"],
     sensitive: ["token"],
     shape: "mixed",
-    note: "api-gateway keeps `userId`, `linkId`, the ref and the OTP fields for itself and gives the page only the `LinkView` fields.",
+    note: "api-gateway keeps `userId`, `linkId`, the ref and the OTP fields for itself and gives the page only the `LinkView` fields. For a `vendor_action` link (D-081 A1) `userId` is the vendor staff member the link is bound to (the subject the gateway counts requests against), `pinState` is `not_set` (a vendor link takes no PIN), the ref is the order of a ready link, `locale` is the one the link was created with and `vendorAction` names the action, the order's short ref and the store (display text from the creator, D-090); nothing acts until the page's one POST, which api-gateway turns into `useVendorActionLink`.",
+  },
+
+  createVendorActionLink: {
+    kind: "write",
+    callers: ["order-booking-service", "vendor-service"],
+    /**
+     * The vendor's one-tap action link (D-074 item 2, D-081 A1, C10; docs/ALGORITHMS.md §8, §14):
+     * texted by our code only to the staff phone it is for. `ready` is bound to the order (a
+     * delivery order: it books the courier) and lives until the order moves on; `pause` is bound to
+     * the store's location and lives 10 minutes. One use. Refused while that number is in a
+     * step-up hour or its staff phone is frozen (BLOCKED), and for a staff member auth-security
+     * does not know at that vendor and location, or who may not pause (FORBIDDEN). At most 3 per
+     * phone, action and target (the order, or the location for a pause) an hour: the 4th is
+     * RATE_LIMITED and the live link is kept (not voided).
+     */
+    input: z
+      .strictObject({
+        action: VendorLinkAction,
+        staffId: Uuid,
+        vendorId: Uuid,
+        locationId: Uuid,
+        phoneE164: E164,
+        orderId: Uuid.optional(),
+        /**
+         * Display only, for the link page (D-090): the order's short ref (ready only), the store
+         * (location) name and the vendor's language, as the caller knows them. Never used for
+         * authority: the binding is the ids above.
+         */
+        orderRef: OrderRef.optional(),
+        storeName: StoreName,
+        locale: Locale,
+        idempotencyKey: IdempotencyKey,
+      })
+      .refine((input) => (input.action === "ready") === (input.orderId !== undefined), {
+        message: "A ready link names its order; a pause link names none",
+        path: ["orderId"],
+      })
+      .refine((input) => (input.action === "ready") === (input.orderRef !== undefined), {
+        message: "A ready link names its order's ref; a pause link names none",
+        path: ["orderRef"],
+      }),
+    output: LinkCreated,
+    errors: ["BLOCKED", "FORBIDDEN", "RATE_LIMITED", "IDEMPOTENCY_KEY_REUSED"],
+    sensitiveOutput: ["url"],
+    shape: "designed",
+    note: "Each caller may create only its own action (VENDOR_ACTION_LINKS_BY_CALLER). A retry with the same key answers with the same link even at the cap. Voided with the order's open actions on `order.*` (§17), by any staff change for that member (`vendor.updated`), and when a step-up hour starts on that number (D-081 C11).",
+  },
+
+  useVendorActionLink: {
+    kind: "write",
+    idempotency: "token",
+    // Only the gateway, when the vendor action page's one button is tapped (behind Turnstile);
+    // it then calls order-booking `markReady` or vendor-service `pauseLocation` with this actor.
+    callers: ["api-gateway"],
+    input: z.strictObject({ token: LinkToken }),
+    /**
+     * The link is used once, here. The actor is the staff member the link is bound to, with
+     * today's role and locations from vendor-service's staff sync and the vendor's status from the
+     * cache (never from the link), and `via: "link"` (D-081 C10).
+     */
+    output: z.object({
+      action: VendorLinkAction,
+      actor: VendorActor,
+      locationId: Uuid,
+      refType: z.literal("order").optional(),
+      refId: Uuid.optional(),
+    }),
+    errors: [
+      "LINK_INVALID",
+      "LINK_EXPIRED",
+      "LINK_USED",
+      "BLOCKED",
+      "FORBIDDEN",
+      "VENDOR_NOT_APPROVED",
+    ],
+    sensitive: ["token"],
+    shape: "designed",
+    note: "BLOCKED during a step-up hour on the link's phone or while that staff phone is frozen (D-074 item 4, §18); FORBIDDEN when the staff member is no longer at that vendor and location, or may no longer pause; VENDOR_NOT_APPROVED when the vendor's status (auth-security's cache) is not `approved`. A refused link is not spent.",
   },
 
   startOtp: {
@@ -232,11 +411,32 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
     web: viaLink(["setup", "pin_reset", "muse_link", "privacy", "pin_approve", "unfreeze"], {
       supplied: ["token"],
     }),
-    input: z.strictObject({ challengeId: Uuid, code: OtpCode, token: LinkToken.optional() }),
+    input: z.strictObject({
+      challengeId: Uuid,
+      code: OtpCode,
+      token: LinkToken.optional(),
+      /**
+       * D-106, a `setup` link only: when another account holds the number, its PIN as well as the
+       * code. Checked only after the code is right (no oracle before it).
+       */
+      holderPin: Pin.optional(),
+    }),
     /** A wrong code is the error OTP_INCORRECT (with the attempts left), never `verified: false`. */
     output: z.object({ verified: z.literal(true) }),
-    errors: ["OTP_INCORRECT", "OTP_EXPIRED", "LINK_INVALID", "LINK_EXPIRED", "RATE_LIMITED"],
-    sensitive: ["code", "token"],
+    errors: [
+      "OTP_INCORRECT",
+      "OTP_EXPIRED",
+      "LINK_INVALID",
+      "LINK_EXPIRED",
+      "RATE_LIMITED",
+      "PIN_INCORRECT",
+      "PIN_LOCKED",
+      "PIN_RESET_REQUIRED",
+      "ACCOUNT_FROZEN",
+      "FORBIDDEN",
+    ],
+    sensitive: ["code", "token", "holderPin"],
+    note: "D-106: on a setup link whose number another account holds, the right code without that account's PIN, or with a wrong one, is PIN_INCORRECT and the code stays usable; a wrong one never touches that account's PIN lock, but 5 per number per 24 hours make this path RATE_LIMITED for the day and spend the code; that account Frozen is ACCOUNT_FROZEN, suspended or without a PIN FORBIDDEN, all before the PIN is checked.",
     shape: "designed",
   },
 
@@ -245,8 +445,32 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
     idempotency: "token",
     callers: [],
     web: viaLink(["setup", "pin_reset"], { supplied: ["token"] }),
-    input: z.strictObject({ token: LinkToken, pin: Pin, pinConfirm: Pin }),
-    output: Ack,
+    input: z.strictObject({
+      token: LinkToken,
+      pin: Pin,
+      pinConfirm: Pin,
+      /** A reset with a passkey: the pass `finishPasskeyCheck` gave this browser (D-093). */
+      passkeyPass: OneTimeSecret.optional(),
+      /**
+       * A reset with the emailed code, for a person with no passkey: the pass `finishEmailCode`
+       * gave this browser, with the texted code verified on the link too (D-076, D-081 C3).
+       */
+      emailPass: OneTimeSecret.optional(),
+    }),
+    /**
+     * On a `setup` link, the ticket that registers one passkey on this page (D-093 item 1): only in
+     * this answer, never texted; `startPasskeyRegistration` takes it as its link token.
+     */
+    output: z
+      .object({
+        ok: z.literal(true),
+        registrationTicket: OneTimeSecret.optional(),
+        registrationExpiresAt: IsoUtc.optional(),
+      })
+      .refine(
+        (v) => (v.registrationTicket === undefined) === (v.registrationExpiresAt === undefined),
+        { message: "A ticket comes with its expiry", path: ["registrationTicket"] },
+      ),
     errors: [
       "PIN_WEAK",
       "PIN_MISMATCH",
@@ -256,8 +480,319 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
       "LINK_USED",
       "FORBIDDEN",
     ],
-    sensitive: ["token", "pin", "pinConfirm"],
+    sensitive: ["token", "pin", "pinConfirm", "passkeyPass", "emailPass"],
+    sensitiveOutput: ["registrationTicket"],
     shape: "documented",
+  },
+
+  /**
+   * The passkey check on a secure page (D-076, D-081 A3, B2; D-093): the options for the browser's
+   * `navigator.credentials.get`, with a fresh single-use challenge bound to this link. Discoverable
+   * passkeys only: the options name no passkey, so the answer is the same whether the person has
+   * one or not. User verification is always required; the relying party is this environment's
+   * exact secure-pages host.
+   */
+  startPasskeyCheck: {
+    kind: "write",
+    idempotency: "token",
+    callers: [],
+    web: viaLink(["pin_reset", "unfreeze", "factor"], { supplied: ["token"] }),
+    input: z.strictObject({ token: LinkToken }),
+    output: z.object({
+      options: z.strictObject({
+        challenge: Base64Url.max(128),
+        timeout: z.int().min(1000).max(600000),
+        rpId: z.string().min(1).max(253),
+        userVerification: z.literal("required"),
+      }),
+      expiresAt: IsoUtc,
+    }),
+    errors: ["LINK_INVALID", "LINK_EXPIRED", "LINK_USED"],
+    sensitive: ["token"],
+    shape: "designed",
+    note: "A challenge lives 5 minutes; a link holds at most 3 live ones (a fourth start ends the oldest), so a looping caller cannot end the one a person is answering at once. On an `unfreeze` link of a person with no passkey that counts, the gateway asks for the one-time code first (`otpRequired`).",
+  },
+
+  /**
+   * The browser's assertion for one of the link's live challenges (`navigator.credentials.get`, as
+   * JSON). Only an assertion that verifies uses its challenge; a malformed one, an unknown passkey
+   * or a failed check uses nothing. A pass answers a one-time secret, to this browser only, that
+   * `setPin` (`pin_reset`) and `unfreeze` must present (D-081 C3, C5; D-093 readings, finding H1).
+   */
+  finishPasskeyCheck: {
+    kind: "write",
+    idempotency: "token",
+    callers: [],
+    web: viaLink(["pin_reset", "unfreeze", "factor"], { supplied: ["token"] }),
+    input: z.strictObject({
+      token: LinkToken,
+      response: z.strictObject({
+        ...CredentialBase,
+        response: z.strictObject({
+          clientDataJSON: Base64Url.max(4096),
+          authenticatorData: Base64Url.max(4096),
+          signature: Base64Url.max(2048),
+          userHandle: Base64Url.max(128).optional(),
+        }),
+      }),
+    }),
+    output: z.object({ passkeyPass: OneTimeSecret, expiresAt: IsoUtc }),
+    errors: ["LINK_INVALID", "LINK_EXPIRED", "LINK_USED"],
+    sensitive: ["token"],
+    sensitiveOutput: ["passkeyPass"],
+    shape: "designed",
+    note: "FORBIDDEN for a check that does not pass, one answer for every reason (no live challenge, no passkey or someone else's, the wrong origin or relying party, no user verification, a bad signature, a sign count that went back); the page starts a new check. The pass lives 5 minutes and is used once.",
+  },
+
+  /**
+   * The emailed code on a secure page (D-076, D-081 C8, D-082 3.6, D-094): for a person with no
+   * passkey, a 6-digit code emailed to their confirmed address through notification-service's
+   * private method, bound to this link. The answer is the same whether or not the person has a
+   * confirmed email (nothing is sent then), so the page learns nothing about the account.
+   */
+  startEmailCode: {
+    kind: "write",
+    idempotency: "token",
+    callers: [],
+    web: viaLink(["pin_reset", "unfreeze", "factor"], { supplied: ["token"] }),
+    input: z.strictObject({ token: LinkToken }),
+    output: z.object({ expiresAt: IsoUtc }),
+    errors: ["OTP_SEND_LIMIT", "RATE_LIMITED", "LINK_INVALID", "LINK_EXPIRED", "LINK_USED"],
+    sensitive: ["token"],
+    shape: "designed",
+    note: "10 minutes, 5 tries, 3 sends per person per 15 minutes (OTP_SEND_LIMIT); a new code ends the link's earlier one. RATE_LIMITED while the emailed code is locked: 10 wrong codes within 24 hours, across every challenge, lock it for 24 hours (D-094 item 2); the passkey and support still work.",
+  },
+
+  /**
+   * The code the person read in their mailbox. A right one, for a person whose confirmed email
+   * still counts and who has no passkey (never a downgrade from a passkey, D-081), answers a
+   * one-time pass to this browser only, which `setPin` (`pin_reset`) and `unfreeze` must present.
+   */
+  finishEmailCode: {
+    kind: "write",
+    idempotency: "token",
+    callers: [],
+    web: viaLink(["pin_reset", "unfreeze", "factor"], { supplied: ["token"] }),
+    input: z.strictObject({ token: LinkToken, code: OtpCode }),
+    output: z.object({ emailPass: OneTimeSecret, expiresAt: IsoUtc }),
+    errors: [
+      "OTP_INCORRECT",
+      "OTP_EXPIRED",
+      "RATE_LIMITED",
+      "LINK_INVALID",
+      "LINK_EXPIRED",
+      "LINK_USED",
+    ],
+    sensitive: ["token", "code"],
+    sensitiveOutput: ["emailPass"],
+    shape: "designed",
+    note: "OTP_INCORRECT for every code that does not pass, whatever the reason (wrong, no confirmed email, a passkey decides, no code sent); the fifth wrong try ends the challenge (OTP_EXPIRED after it). RATE_LIMITED while locked (D-094 item 2). The pass lives 5 minutes and is used once.",
+  },
+
+  /**
+   * Registering a passkey on the setup page, right after the PIN (D-079; D-093 item 1): the token
+   * is the registration ticket `setPin` answered on that page (a `passkey_register` link that is
+   * never texted). Options for `navigator.credentials.create`: attestation `none`, a discoverable
+   * credential, user verification required, this environment's exact relying party (D-081 B2); the
+   * user handle is opaque (never a name, phone or email).
+   */
+  startPasskeyRegistration: {
+    kind: "write",
+    idempotency: "token",
+    callers: [],
+    web: viaLink(["passkey_register"], { supplied: ["token"] }),
+    input: z.strictObject({ token: LinkToken }),
+    output: z.object({
+      options: z.strictObject({
+        challenge: Base64Url.max(128),
+        timeout: z.int().min(1000).max(600000),
+        rp: z.strictObject({ id: z.string().min(1).max(253), name: z.literal("Hey Dovo") }),
+        user: z
+          .strictObject({
+            id: Base64Url.max(64),
+            name: Base64Url.max(64),
+            displayName: z.literal("Hey Dovo"),
+          })
+          .refine((u) => u.name === u.id, {
+            message: "The user's name is the opaque handle",
+            path: ["name"],
+          }),
+        pubKeyCredParams: z
+          .array(
+            z.strictObject({
+              type: z.literal("public-key"),
+              alg: z.union([z.literal(-7), z.literal(-257)]),
+            }),
+          )
+          .min(1)
+          .max(2),
+        attestation: z.literal("none"),
+        authenticatorSelection: z.strictObject({
+          residentKey: z.literal("required"),
+          userVerification: z.literal("required"),
+        }),
+      }),
+      expiresAt: IsoUtc,
+    }),
+    errors: ["LINK_INVALID", "LINK_EXPIRED", "LINK_USED"],
+    sensitive: ["token"],
+    shape: "designed",
+  },
+
+  /**
+   * The browser's new passkey for one of the ticket's live challenges. A registration that
+   * verifies uses the ticket (one passkey per ticket) and the passkey counts at once (a factor
+   * added at setup, D-079). FORBIDDEN, one answer, for a registration that does not verify or a
+   * passkey already registered.
+   */
+  finishPasskeyRegistration: {
+    kind: "write",
+    idempotency: "token",
+    callers: [],
+    web: viaLink(["passkey_register"], { supplied: ["token"] }),
+    input: z.strictObject({
+      token: LinkToken,
+      response: z.strictObject({
+        ...CredentialBase,
+        response: z.strictObject({
+          clientDataJSON: Base64Url.max(4096),
+          attestationObject: Base64Url.max(8192),
+          transports: z.array(PasskeyTransport).max(7).optional(),
+        }),
+      }),
+    }),
+    output: Ack,
+    errors: ["LINK_INVALID", "LINK_EXPIRED", "LINK_USED"],
+    sensitive: ["token"],
+    shape: "designed",
+  },
+
+  /**
+   * The email on the setup page, right after the PIN (D-079, D-081 C8, C15; D-096 item 2): the token
+   * is the same registration ticket `setPin` answered on that page, so only the browser that set
+   * the PIN gives the email. One email per ticket (beside its one passkey). auth-security keeps only
+   * the address's keyed hash and passes the address to user-service as pending (D-095 item 1,
+   * D-096 item 7); the confirm link goes to that address through notification-service's private
+   * method (D-096 item 1). Nothing counts until the link's button is used.
+   */
+  addEmail: {
+    kind: "write",
+    idempotency: "token",
+    callers: [],
+    web: viaLink(["passkey_register"], { supplied: ["token"] }),
+    input: z.strictObject({ token: LinkToken, email: EmailAddress }),
+    output: Ack,
+    errors: ["LINK_INVALID", "LINK_EXPIRED", "LINK_USED", "FORBIDDEN"],
+    sensitive: ["token", "email"],
+    shape: "designed",
+    note: "The answer is the same whether or not the email is sent (a failed send is logged, never told to the page; the person adds it again later). FORBIDDEN while the person is Frozen, locked, reset-required, or under a SIM-change or `inactive_reset` block (as `setPin` and passkey registration answer), or when a confirmed email is already on file (changing it is the factor page's, D-079). An unconfirmed email given earlier is replaced.",
+  },
+
+  /**
+   * The factor page (D-079, D-081 C19, D-096 item 4): the `factor` link, its one-time code, then
+   * the current PIN; when a passkey or confirmed email counts, also that factor's pass from a check
+   * on this link (`passkeyPass` when a passkey decides, else `emailPass`; never a downgrade,
+   * D-081). Answers a registration ticket, as `setPin` does on a setup page, for
+   * `startPasskeyRegistration` / `addEmail`; a factor added with it waits 72 hours of time without
+   * a SIM-change block, PIN lock or reset-required before it counts. A first factor texts the cancel
+   * link (`security.factor_added`); one added while another counts, the undo link
+   * (`security.factor_changed`).
+   */
+  startFactorAdd: {
+    kind: "write",
+    idempotency: "token",
+    callers: [],
+    web: viaLink(["factor"], { supplied: ["token"] }),
+    input: z.strictObject({
+      token: LinkToken,
+      pin: Pin,
+      passkeyPass: OneTimeSecret.optional(),
+      emailPass: OneTimeSecret.optional(),
+    }),
+    output: z.object({ registrationTicket: OneTimeSecret, registrationExpiresAt: IsoUtc }),
+    errors: [
+      "PIN_INCORRECT",
+      "PIN_LOCKED",
+      "OTP_REQUIRED",
+      "RATE_LIMITED",
+      "FORBIDDEN",
+      "LINK_INVALID",
+      "LINK_EXPIRED",
+      "LINK_USED",
+    ],
+    sensitive: ["token", "pin", "passkeyPass", "emailPass"],
+    sensitiveOutput: ["registrationTicket"],
+    shape: "designed",
+    note: "FORBIDDEN, before the PIN, while Frozen, locked, reset-required or under a SIM-change or `inactive_reset` block, when a passkey or confirmed email counts and its pass is missing or not valid (the pass is used before the PIN is checked: a wrong PIN needs a new check), or, for a first factor, when the number lookup reports a recent SIM change or port (support instead; a lookup that cannot answer does not refuse, D-081 C19). RATE_LIMITED: 3 factor pages per 7 days once a first factor added later was cancelled (D-081 C16). A wrong PIN counts toward the lock and leaves the link usable; a right one uses it.",
+  },
+
+  /**
+   * Removing a factor on the factor page (D-079): the `factor` link, its one-time code, the
+   * counting factor's pass (as `startFactorAdd`) and the current PIN. Removes every factor of that
+   * kind, counting or waiting (a passkey revoked, an email removed), and texts the undo link
+   * (`security.factor_changed`). With nothing that counts there is nothing to approve it: FORBIDDEN
+   * (a waiting factor is cancelled with its own link).
+   */
+  removeFactor: {
+    kind: "write",
+    idempotency: "token",
+    callers: [],
+    web: viaLink(["factor"], { supplied: ["token"] }),
+    input: z.strictObject({
+      token: LinkToken,
+      pin: Pin,
+      factor: z.enum(["passkey", "email"]),
+      passkeyPass: OneTimeSecret.optional(),
+      emailPass: OneTimeSecret.optional(),
+    }),
+    output: Ack,
+    errors: [
+      "PIN_INCORRECT",
+      "PIN_LOCKED",
+      "OTP_REQUIRED",
+      "FORBIDDEN",
+      "LINK_INVALID",
+      "LINK_EXPIRED",
+      "LINK_USED",
+    ],
+    sensitive: ["token", "pin", "passkeyPass", "emailPass"],
+    shape: "designed",
+    note: "FORBIDDEN, before the PIN, while Frozen, locked, reset-required or blocked, when nothing counts, or when the counting factor's pass is missing or not valid. A wrong PIN counts toward the lock; a right one uses the link.",
+  },
+
+  /**
+   * The factor-cancel page's button (D-079): cancels the person's first factors added later that
+   * do not count yet, and their live registration tickets. Opening the link does nothing.
+   */
+  cancelFactor: {
+    kind: "write",
+    idempotency: "token",
+    callers: [],
+    web: viaLink(["factor_cancel"], { supplied: ["token"] }),
+    input: z.strictObject({ token: LinkToken }),
+    output: Ack,
+    errors: ["LINK_INVALID", "LINK_EXPIRED", "LINK_USED"],
+    sensitive: ["token"],
+    shape: "designed",
+  },
+
+  /**
+   * The email-confirm page's button (D-094 item 3; D-081 C8, C15): opening the link does nothing.
+   * Uses the link once, has user-service swap the pending address in (D-096 item 7), and marks the
+   * email confirmed. An email given on the setup page counts at once, since its link lives 24
+   * hours (D-081 C15).
+   */
+  confirmEmail: {
+    kind: "write",
+    idempotency: "token",
+    callers: [],
+    web: viaLink(["email_confirm"], { supplied: ["token"] }),
+    input: z.strictObject({ token: LinkToken }),
+    output: Ack,
+    errors: ["LINK_INVALID", "LINK_EXPIRED", "LINK_USED", "FORBIDDEN"],
+    sensitive: ["token"],
+    shape: "designed",
+    note: "FORBIDDEN while the person is Frozen or blocked (as `addEmail`), or when the email was replaced or its factor cancelled (a freeze cancels a factor that does not count yet, D-079, D-096 item 5, and voids the link).",
   },
 
   verifyPin: {
@@ -346,46 +881,47 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
   issueActionCode: {
     kind: "write",
     callers: ["agent-orchestrator", "notification-service"],
+    /**
+     * The action record for one recipient phone (§17): its button token, carried as the button id
+     * on WhatsApp and RCS. No code any more (D-074, D-081 A2).
+     */
     input: z.strictObject({
       phoneE164: E164,
-      /** The answers this alert invites; one code covers all of them (D-025), for example accept and decline. */
+      /** The staff member the message is for: any staff change for them voids the record (§17). */
+      staffId: Uuid,
+      /** The answers this message invites; one token answers any of them (D-025), for example accept and decline. */
       actions: z.array(VendorActionKind).min(1).max(2),
-      refType: z.enum(["order", "booking", "location", "alert"]).optional(),
+      refType: z.enum(["order", "booking", "location"]).optional(),
       refId: Uuid.optional(),
       idempotencyKey: IdempotencyKey,
     }),
-    /** Returned once. Only the hashes are stored. */
-    output: z.object({ code: ActionCode, buttonToken: ButtonToken, expiresAt: IsoUtc }),
-    errors: ["BLOCKED", "RATE_LIMITED"],
-    sensitiveOutput: ["code", "buttonToken"],
+    /** Returned once. Only its hash is stored. */
+    output: z.object({ buttonToken: ButtonToken, expiresAt: IsoUtc }),
+    errors: ["BLOCKED", "RATE_LIMITED", "IDEMPOTENCY_KEY_REUSED"],
+    sensitiveOutput: ["buttonToken"],
     shape: "mixed",
+    note: "BLOCKED only while that staff phone is frozen. A step-up hour does not stop the record: its taps are refused during the hour (`verifyActionCode`), and a token issued during it works after the hour ends; tokens issued before the hour were voided when it started (D-082 3.9). RATE_LIMITED is kept for a per-phone issue cap, not enforced yet. The record is voided when its step ends (`order.*`, `booking.*`), by any staff change for that member (`vendor.updated`), and when a step-up hour starts on that number.",
   },
 
   verifyActionCode: {
     kind: "write",
     idempotency: "token",
     callers: ["agent-orchestrator"],
-    input: z
-      .strictObject({
-        phoneE164: E164,
-        /** The command the person sent (the word typed or the button tapped); it must be one the code was issued for. */
-        action: VendorActionKind,
-        code: ActionCode.optional(),
-        buttonToken: ButtonToken.optional(),
-      })
-      .refine((input) => (input.code === undefined) !== (input.buttonToken === undefined), {
-        message: "Give exactly one of code or buttonToken",
-        path: ["code"],
-      }),
-    /** The action and ref the code or token was issued for. */
+    input: z.strictObject({
+      phoneE164: E164,
+      /** The button tapped; it must be one the record was issued for. */
+      action: VendorActionKind,
+      buttonToken: ButtonToken,
+    }),
+    /** The action and ref the token was issued for. The token is used once (first action wins). */
     output: z.object({
       action: VendorActionKind,
-      refType: z.enum(["order", "booking", "location", "alert"]).optional(),
+      refType: z.enum(["order", "booking", "location"]).optional(),
       refId: Uuid.optional(),
     }),
-    errors: ["CODE_INCORRECT", "CODE_LOCKED", "BLOCKED"],
-    note: "During a step-up hour only that number's step-up code is accepted (from the portal or the owner's email, never SMS); a reply code or a button token from that number is refused for the hour. 3 wrong step-up tries block vendor actions by SMS and RCS from that number for the rest of the hour (WhatsApp, with the step-up code, and the portal keep working) and alert the owner (D-034, D-047). The step-up code must be shown in the portal, so it is stored encrypted, not hashed, and never logged.",
-    sensitive: ["code", "buttonToken"],
+    errors: ["CODE_INCORRECT", "BLOCKED"],
+    note: "CODE_INCORRECT, one answer for a token that is unknown, used, voided, expired, for another phone or for an action it was not issued for. BLOCKED during a step-up hour on that number (the vendor portal only, D-074 item 4) or while its staff phone is frozen. No reply or step-up code any more (D-074, D-081 A2).",
+    sensitive: ["buttonToken"],
     shape: "mixed",
   },
 
@@ -433,7 +969,15 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
     kind: "read",
     // Only the gateway: the wallet's payout setup takes the verified actor now (answer 3).
     callers: ["api-gateway"],
-    input: z.strictObject({ jwt: SessionJwt }),
+    input: z.strictObject({
+      jwt: SessionJwt,
+      /**
+       * The vendor the person acts for (the vendor selector, D-083 item 2, D-084 item 2): a claim
+       * to check, never trusted. It must be in the token's `app_metadata.vendor_ids` and have a
+       * `vendor_staff_index` row, which gives the role. Without it, exactly one vendor is required.
+       */
+      vendorId: Uuid.optional(),
+    }),
     output: z.object({
       /** When the session last passed 2FA, for routes that need a fresh one (AUTH.md §4). */
       twoFactorAt: IsoUtc,
@@ -448,6 +992,7 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
     errors: ["SESSION_INVALID", "TWO_FACTOR_REQUIRED", "FORBIDDEN"],
     sensitive: ["jwt"],
     shape: "mixed",
+    note: "`vendorId` (optional, additive) added by D-083 item 2 and D-084 item 2: the vendor selector, so one person can be staff at two vendors (D-059). The role then comes from auth-security's vendor_staff_index; any non-empty `vendor_role` in app_metadata still counts as a membership claim. The status comes from auth-security's event-fed cache (D-083 item 1); a vendor not in it is UNAVAILABLE.",
   },
 
   requireReverification: {
@@ -483,9 +1028,12 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
     kind: "read",
     callers: ["agent-orchestrator"],
     input: z.strictObject({ phoneE164: E164 }),
+    /**
+     * `stepUpUntil`: a step-up hour is on, so vendor actions from this number work only in the
+     * vendor portal until then (D-074 item 4). `frozen`: the staff phone is frozen (§18).
+     */
     output: z.object({
-      codesRequiredUntil: IsoUtc.optional(),
-      codedLockUntil: IsoUtc.optional(),
+      stepUpUntil: IsoUtc.optional(),
       frozen: z.boolean(),
     }),
     errors: [],
@@ -503,6 +1051,7 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
     output: Ack,
     errors: [],
     shape: "documented",
+    note: '`accept` is reported only for an accept that changed an order (a YES on an order that was pending), never for a YES on an unknown or settled ref; it ends a run of declines, so "three declines in a row" means none accepted between them (D-090). An accept never starts an hour, and a signal sent during an hour is not kept.',
   },
 
   approveStaffAction: {
@@ -569,9 +1118,11 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
   liftBlock: {
     kind: "write",
     callers: [],
+    // A lift needs a 2FA within the last 10 minutes, like an approval (D-088 item 4).
     web: viaStaffSession(["owner", "support", "finance"], {
       supplied: ["staffJwt"],
       rateLimit: "strict",
+      freshTwoFactor: true,
     }),
     input: z.strictObject({
       staffJwt: SessionJwt,
@@ -604,37 +1155,26 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
     kind: "write",
     idempotency: "token",
     callers: ["agent-orchestrator"],
-    // "That wasn't me" (answer 1b, 2026-11-30): a button tap (its token carries the alert), the
-    // `not_me` page's own link, or by SMS a reply carrying the alert's code ("not me 4F9"). The
-    // agent may read the wording, but only this check of the code counts. The typed reply names no
-    // alert, so a wrong code counts against each alert open for that phone; 3 wrong codes stop
-    // typed freezes for those alerts, and a new alert starts with its own 3 tries (answer 1b). A freeze blocks wallet spending and voids open PIN
-    // and payment links; "yes, it was me" never unlocks anything.
-    web: viaLink(["not_me"], { supplied: ["linkToken", "buttonToken", "phoneE164", "code"] }),
+    // "That wasn't me" (D-035 as changed by D-074): the `not_me` page's own link, or a button tap
+    // whose token reaches our code [Q6]. No typed alert code any more (D-081 A2). A freeze blocks
+    // wallet spending and voids open PIN and payment links; "yes, it was me" never unlocks anything.
+    // The factor-cancel page also offers the freeze (D-079 readings), and it is the factor-undo
+    // page's only action (D-082 3.7): both staff-only freezes.
+    web: viaLink(["not_me", "factor_cancel", "factor_undo"], {
+      supplied: ["linkToken", "buttonToken"],
+    }),
     input: z
       .strictObject({
         linkToken: LinkToken.optional(),
         buttonToken: ButtonToken.optional(),
-        /** The verified sender of the SMS, with the code they typed. */
-        phoneE164: E164.optional(),
-        code: ActionCode.optional(),
       })
-      .refine((input) => (input.phoneE164 === undefined) === (input.code === undefined), {
-        message: "A typed freeze needs both the sender's phone and the code",
-        path: ["code"],
-      })
-      .refine(
-        (input) =>
-          [input.linkToken, input.buttonToken, input.code].filter((value) => value !== undefined)
-            .length === 1,
-        {
-          message: "Give exactly one of linkToken, buttonToken or phoneE164 + code",
-          path: ["linkToken"],
-        },
-      ),
+      .refine((input) => (input.linkToken === undefined) !== (input.buttonToken === undefined), {
+        message: "Give exactly one of linkToken or buttonToken",
+        path: ["linkToken"],
+      }),
     output: z.object({ frozen: z.enum(["account", "staff_phone"]) }),
-    errors: ["LINK_INVALID", "LINK_EXPIRED", "LINK_USED", "CODE_INCORRECT", "CODE_LOCKED"],
-    sensitive: ["linkToken", "buttonToken", "code"],
+    errors: ["LINK_INVALID", "LINK_EXPIRED", "LINK_USED"],
+    sensitive: ["linkToken", "buttonToken"],
     shape: "mixed",
   },
 
@@ -646,8 +1186,18 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
     // OTP, then the PIN. Only a freeze the owner set with "That wasn't me" can be lifted this way;
     // any other freeze (staff, a lost chargeback) is BLOCK_NOT_LIFTABLE here and staff lift it
     // (liftBlock). Staff can always lift a freeze too.
-    web: viaLink(["unfreeze"], { stepUp: "otp", supplied: ["token"] }),
-    input: z.strictObject({ token: LinkToken, pin: Pin }),
+    // D-093 item 2 (D-082 3.10): with a passkey that counts, the passkey's pass and the PIN, no
+    // texted code; without one, the code as before. auth-security says which on the link
+    // (`otpRequired`), so the route has no `stepUp` of its own, and checks it again here.
+    web: viaLink(["unfreeze"], { supplied: ["token"] }),
+    // D-081 C5, D-094: without a passkey but with a confirmed email, the emailed code's pass as
+    // well as the texted code and the PIN.
+    input: z.strictObject({
+      token: LinkToken,
+      pin: Pin,
+      passkeyPass: OneTimeSecret.optional(),
+      emailPass: OneTimeSecret.optional(),
+    }),
     output: Ack,
     errors: [
       "PIN_INCORRECT",
@@ -658,7 +1208,7 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
       "LINK_EXPIRED",
       "LINK_USED",
     ],
-    sensitive: ["token", "pin"],
+    sensitive: ["token", "pin", "passkeyPass", "emailPass"],
     shape: "designed",
     note: "Also BLOCK_NOT_LIFTABLE while a PIN-reset cooldown or a SIM-change block is active on the account: after a SIM swap the link, the OTP and the new PIN can all be the attacker's, so only staff lift it then (D-047).",
   },
@@ -678,26 +1228,14 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
     shape: "designed",
   },
 
-  getStepUpCode: {
-    kind: "read",
-    callers: ["notification-service"],
-    /**
-     * The code a number needs during a step-up hour, for notification-service to send to the vendor
-     * owner by push and email (answer 1a). Never sent by SMS to the number itself: a spoofed or
-     * SIM-swapped number must not be able to read it.
-     */
-    input: z.strictObject({ phoneE164: E164 }),
-    output: z.object({ code: ActionCode.optional(), until: IsoUtc.optional() }),
-    errors: [],
-    sensitiveOutput: ["code"],
-    shape: "designed",
-  },
-
   listStepUpCodes: {
     kind: "read",
     callers: [],
     // The vendor portal shows the step-up codes it may: a staff member their own number's, an owner
-    // or manager every number at their locations (answer 1a).
+    // or manager every number at their locations (answer 1a). Superseded by D-074 (no step-up code)
+    // and approved for removal (D-081 A2), but kept until api-gateway can bind auth-security's
+    // VendorPortalApi without a web route on it: it is the only one there, and the gateway hangs
+    // `verifyVendorSession` on that binding. auth-security does not serve it.
     web: viaVendorSession(["owner", "manager", "staff"], { supplied: ["actor"] }),
     input: z.strictObject({ actor: VendorActor }),
     output: z.object({

@@ -15,8 +15,15 @@ const block = { subjectType: "user", subjectId: sample.userId, kind: "frozen" } 
 
 export const authSecurityEventFixtures: EventFixtures<typeof authSecurityEvents> = {
   "auth.phone_verified": {
-    valid: [{ userId: sample.userId, phoneE164: sample.phone }],
-    invalid: [{ userId: sample.userId }, { userId: sample.userId, phoneE164: "416-555-0121" }],
+    valid: [
+      { userId: sample.userId, phoneE164: sample.phone },
+      { userId: sample.userId, phoneE164: sample.phone, holderUserId: sample.userId },
+    ],
+    invalid: [
+      { userId: sample.userId },
+      { userId: sample.userId, phoneE164: "416-555-0121" },
+      { userId: sample.userId, phoneE164: sample.phone, holderUserId: "u1" },
+    ],
   },
   "pin.set": { valid: [{ userId: sample.userId }], invalid: [{}, { userId: "u1" }] },
   "pin.reset": {
@@ -48,20 +55,55 @@ export const authSecurityEventFixtures: EventFixtures<typeof authSecurityEvents>
     valid: [{ userId: sample.userId, reason: "secret_exposed" }],
     invalid: [{ userId: sample.userId, reason: "boredom" }, { reason: "inactivity" }],
   },
+  "security.factor_added": {
+    valid: [
+      { userId: sample.userId, factor: "passkey" },
+      { userId: sample.userId, factor: "email" },
+    ],
+    invalid: [{ userId: sample.userId }, { userId: sample.userId, factor: "pin" }],
+  },
+  "security.factor_changed": {
+    valid: [
+      { userId: sample.userId, factor: "passkey", change: "added" },
+      { userId: sample.userId, factor: "email", change: "removed" },
+      // The confirmed address when the change was made, which the alert goes to (D-099 item 1).
+      {
+        userId: sample.userId,
+        factor: "email",
+        change: "added",
+        addressHash: "ab".repeat(32),
+        addressKeyVersion: 1,
+      },
+    ],
+    invalid: [
+      { userId: sample.userId, factor: "email" },
+      { userId: sample.userId, factor: "email", change: "reverted" },
+      {
+        userId: sample.userId,
+        factor: "email",
+        change: "added",
+        addressHash: "person@example.com",
+        addressKeyVersion: 1,
+      },
+    ],
+  },
   "security.block_set": {
     valid: [
       block,
       { ...block, until: sample.later },
+      { ...block, cause: "not_me" },
       {
         subjectType: "staff_phone",
         subjectId: sample.vendorPhone,
-        kind: "coded_lock",
+        kind: "step_up",
         until: sample.later,
       },
     ],
     invalid: [
       { ...block, kind: "banned" },
+      { ...block, kind: "coded_lock" },
       { ...block, subjectId: "someone" },
+      { ...block, cause: "wrong_pin" },
       { subjectType: "vendor", subjectId: sample.vendorId, kind: "frozen" },
     ],
   },

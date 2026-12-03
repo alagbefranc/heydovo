@@ -37,7 +37,14 @@ const document = z.object({
 });
 
 export const vendorServiceEvents = defineEvents({
-  "vendor.applied": { producers, consumers, data: status, shape: "mixed" },
+  "vendor.applied": {
+    producers,
+    // auth-security fills its vendor status cache from it (D-084 item 5), so a new applicant's
+    // onboarding routes work; the consumer is built at step 9.
+    consumers: [...consumers, "auth-security-service"],
+    data: status,
+    shape: "mixed",
+  },
   "vendor.approved": { producers, consumers, data: status, shape: "mixed" },
   "vendor.paused": {
     producers,

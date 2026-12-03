@@ -12,6 +12,11 @@ import {
   ServiceName,
   WALLET_ENTRYPOINTS,
   BACKUP_ENTRYPOINTS,
+  NOTIFICATION_SECURITY_ENTRYPOINT,
+  notificationMethods,
+  USER_NOTIFICATION_ENTRYPOINT,
+  USER_SECURITY_ENTRYPOINT,
+  userServiceMethods,
   WALLET_MONEY_METHODS,
   WEB_API,
   WEB_ENTRYPOINT,
@@ -31,6 +36,9 @@ const SECRET_TYPES = [
   "ActionCode",
   "PickupCode",
   "ApprovalId",
+  "OneTimeSecret",
+  "EmailAddress",
+  "EmailAddressHash",
 ];
 
 /** A field name that suggests a secret or raw message text. In an event it must be marked sensitive. */
@@ -177,7 +185,7 @@ describe("what a browser can reach", () => {
     }
   });
 
-  it("payout setup and staff approvals need a fresh 2FA (AUTH.md §4)", () => {
+  it("payout setup, staff approvals and staff lifts need a fresh 2FA (AUTH.md §4, D-088 item 4)", () => {
     const fresh = webFacing.filter((def) => {
       const proof = def.web?.proof;
       return (
@@ -187,6 +195,7 @@ describe("what a browser can reach", () => {
     });
     expect(fresh.map((def) => def.id).sort()).toEqual([
       "auth-security-service.approveStaffAction",
+      "auth-security-service.liftBlock",
       "wallet-payments-service.createConnectOnboardingLink",
     ]);
     const payout = RPC["wallet-payments-service"].createConnectOnboardingLink.web;
@@ -194,12 +203,13 @@ describe("what a browser can reach", () => {
     expect(payout?.supplied).toContain("actor");
   });
 
-  it("closing an account or a wallet, a privacy export and unfreezing need an OTP on the link (D-021, AUTH.md §2)", () => {
+  it("closing an account or a wallet and a privacy export need an OTP on the link (D-021, AUTH.md §2); unfreezing asks for it through the link (D-093 item 2)", () => {
     const stepUp = webFacing.filter(
       (def) => def.web?.proof.kind === "link" && def.web.proof.stepUp === "otp",
     );
+    // Unfreezing: the code without a passkey that counts, the passkey's pass with one (D-093
+    // item 2): auth-security says which (`otpRequired`) and checks it again, so no route-level step.
     expect(stepUp.map((def) => def.id).sort()).toEqual([
-      "auth-security-service.unfreeze",
       "user-service.closeAccount",
       "user-service.exportData",
       "wallet-payments-service.closeWallet",
@@ -297,11 +307,27 @@ describe("what a browser can reach", () => {
     for (const def of inactive) expect(def.kind, def.id).toBe("read");
   });
 
-  it("the step-up codes list takes the vendor from the actor and is short", () => {
-    const def = RPC["auth-security-service"].listStepUpCodes;
-    expect(fieldsOf(def.input).map(([field]) => field)).toEqual(["actor"]);
-    expect(def.web?.supplied).toContain("actor");
-    expect(def.sensitiveOutput).toContain("codes");
+  it("no reply, alert or step-up code is issued, typed or shown any more (D-074, D-081 A2)", () => {
+    const auth = RPC["auth-security-service"];
+    expect(Object.keys(auth)).not.toContain("getStepUpCode");
+    expect(fieldsOf(auth.issueActionCode.output).map(([field]) => field)).toEqual([
+      "buttonToken",
+      "expiresAt",
+    ]);
+    expect(fieldsOf(auth.verifyActionCode.input).map(([field]) => field)).not.toContain("code");
+    expect(fieldsOf(auth.freeze.input).map(([field]) => field)).toEqual([
+      "linkToken",
+      "buttonToken",
+    ]);
+  });
+
+  it("the vendor action link is used only by the gateway and returns an actor via link", () => {
+    const auth = RPC["auth-security-service"];
+    expect(auth.useVendorActionLink.exposure).toBe("internal");
+    expect(auth.useVendorActionLink.sensitive).toContain("token");
+    expect(auth.createVendorActionLink.sensitiveOutput).toContain("url");
+    const proof = auth.resolveLink.web?.proof;
+    expect(proof?.kind === "link" ? proof.purposes : []).toContain("vendor_action");
   });
 
   it("the secret-exposure check and the approval redemptions are never routable", () => {
@@ -315,7 +341,8 @@ describe("what a browser can reach", () => {
       "verifyVendorSession",
       "verifyApplicantSession",
       "verifyStepUp",
-      "getStepUpCode",
+      "createVendorActionLink",
+      "useVendorActionLink",
     ]) {
       expect(
         RPC["auth-security-service"][name as keyof (typeof RPC)["auth-security-service"]].exposure,
@@ -339,14 +366,25 @@ describe("what a browser can reach", () => {
         "admin-service.assignReviewItem <- admin-portal",
         "admin-service.listReviewItems <- admin-portal",
         "admin-service.resolveReviewItem <- admin-portal",
+        "auth-security-service.addEmail <- secure-pages",
         "auth-security-service.approveStaffAction <- admin-portal",
+        "auth-security-service.cancelFactor <- secure-pages",
+        "auth-security-service.confirmEmail <- secure-pages",
+        "auth-security-service.finishEmailCode <- secure-pages",
+        "auth-security-service.finishPasskeyCheck <- secure-pages",
+        "auth-security-service.finishPasskeyRegistration <- secure-pages",
         "auth-security-service.freeze <- secure-pages",
         "auth-security-service.liftBlock <- admin-portal",
         "auth-security-service.listBlocks <- admin-portal",
         "auth-security-service.listStepUpCodes <- vendor-portal",
+        "auth-security-service.removeFactor <- secure-pages",
         "auth-security-service.resolveLink <- secure-pages",
         "auth-security-service.setPin <- secure-pages",
+        "auth-security-service.startEmailCode <- secure-pages",
+        "auth-security-service.startFactorAdd <- secure-pages",
         "auth-security-service.startOtp <- secure-pages",
+        "auth-security-service.startPasskeyCheck <- secure-pages",
+        "auth-security-service.startPasskeyRegistration <- secure-pages",
         "auth-security-service.startPinReset <- secure-pages",
         "auth-security-service.unfreeze <- secure-pages",
         "auth-security-service.verifyOtp <- secure-pages",
@@ -492,7 +530,11 @@ describe("the allowed-caller tables of wallet-payments and auth-security", () =>
     expect(callers(auth.verifyVendorSession)).toEqual(["api-gateway"]);
     expect(callers(auth.verifyApplicantSession)).toEqual(["api-gateway"]);
     expect(callers(auth.verifyStepUp)).toEqual(["wallet-payments-service"]);
-    expect(callers(auth.getStepUpCode)).toEqual(["notification-service"]);
+    expect(callers(auth.createVendorActionLink)).toEqual([
+      "order-booking-service",
+      "vendor-service",
+    ]);
+    expect(callers(auth.useVendorActionLink)).toEqual(["api-gateway"]);
     expect(callers(auth.requireReverification)).toEqual([
       "admin-service",
       "wallet-payments-service",
@@ -575,6 +617,51 @@ describe("the allowed-caller tables of wallet-payments and auth-security", () =>
     // Each entrypoint is bound by the one service that owns those originals, and no other.
     expect(BACKUP_ENTRYPOINTS.DocsCopiesApi.boundBy).toEqual(["vendor-service"]);
     expect(BACKUP_ENTRYPOINTS.EvidenceCopiesApi.boundBy).toEqual(["reviews-disputes-service"]);
+  });
+
+  it("notification-service's emailed-code entrypoint is what the binding allow-list enforces (D-094 item 4)", () => {
+    const allowFile = fileURLToPath(
+      new URL("../../../infra/bindings/allow-list.json", import.meta.url),
+    );
+    const allow = JSON.parse(readFileSync(allowFile, "utf8")) as {
+      guarded: Record<string, Record<string, string[]>>;
+    };
+    // The one guarded entrypoint is the contract's, bound only by sendSecurityCode's callers.
+    expect(allow.guarded["notification-service"]).toEqual({
+      [NOTIFICATION_SECURITY_ENTRYPOINT]: [...notificationMethods.sendSecurityCode.callers].sort(),
+    });
+    // Every method on it (the emailed code, and the email-confirm link, D-096 item 1) has exactly
+    // that one caller, and its address-bearing fields are never logged.
+    for (const def of Object.values(notificationMethods)) {
+      expect(def.callers, def.id).toEqual(["auth-security-service"]);
+      expect(def.web, def.id).toBeUndefined();
+    }
+    expect(notificationMethods.sendEmailConfirm.sensitive).toEqual(["confirmUrl", "addressHash"]);
+  });
+
+  it("user-service's address entrypoint is what the binding allow-list enforces (D-095 item 1)", () => {
+    const allowFile = fileURLToPath(
+      new URL("../../../infra/bindings/allow-list.json", import.meta.url),
+    );
+    const allow = JSON.parse(readFileSync(allowFile, "utf8")) as {
+      guarded: Record<string, Record<string, string[]>>;
+    };
+    // auth-security's row, notification-service's (D-096 item 8) and api-gateway's web entrypoint
+    // (WEB_ENTRYPOINT, D-096 item 9), nothing else.
+    expect(allow.guarded["user-service"]).toEqual({
+      [USER_SECURITY_ENTRYPOINT]: ["auth-security-service"],
+      [USER_NOTIFICATION_ENTRYPOINT]: ["notification-service"],
+      [WEB_ENTRYPOINT["secure-pages"]]: ["api-gateway"],
+    });
+    expect(userServiceMethods.saveEmailAddress.callers).toEqual(["auth-security-service"]);
+    expect(userServiceMethods.confirmEmailAddress.callers).toEqual(["auth-security-service"]);
+    expect(userServiceMethods.removeEmailAddress.callers).toEqual(["auth-security-service"]);
+    expect(userServiceMethods.getSecurityEmail.callers).toEqual(["notification-service"]);
+    // The address is sensitive: never in an error, a log or a trace.
+    expect(userServiceMethods.saveEmailAddress.sensitive).toEqual(["email"]);
+    expect(userServiceMethods.getSecurityEmail.sensitiveOutput).toEqual(["email"]);
+    // Never in the general profile the conversation model reads (D-096 item 8).
+    expect(Object.keys(userServiceMethods.getById.output.shape)).not.toContain("email");
   });
 
   it("are what the binding allow-list enforces (infra/bindings/allow-list.json)", () => {

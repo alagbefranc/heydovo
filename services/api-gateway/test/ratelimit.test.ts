@@ -153,6 +153,20 @@ describe("counting per IP and per subject", () => {
     );
   });
 
+  it("counts an IPv4-mapped IPv6 client as its IPv4 address", async () => {
+    const world = await makeWorld({ limits: { strict: 1 } });
+    let user = 0x9100;
+    const send = (ip: string) =>
+      world.post(route, bodyFor(route), {
+        "x-link-token": world.link({ userId: uid((user += 1)) }),
+        "x-turnstile-token": TURNSTILE_OK,
+        "cf-connecting-ip": ip,
+      });
+    expect((await send("::ffff:198.51.100.7")).status).toBe(200);
+    expect((await send("198.51.100.7")).status).toBe(429);
+    expect(world.limiters.strict.keys).toContain("auth-security-service.verifyPin|ip|198.51.100.7");
+  });
+
   it("signs up strictly per IP and per email (D-023)", async () => {
     const world = await makeWorld({ limits: { signup: 1 } });
     const apply = routeOf("vendor-service.apply");

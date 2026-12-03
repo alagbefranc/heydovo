@@ -1,7 +1,16 @@
 import { z } from "zod";
 
 import { Channel, RedactionKind, SecretKind } from "../common/domain";
-import { Bsuid, E164, HttpsUrl, Locale, Point, text, Uuid } from "../common/primitives";
+import {
+  Bsuid,
+  E164,
+  HttpsUrl,
+  Locale,
+  Point,
+  SignedCents,
+  text,
+  Uuid,
+} from "../common/primitives";
 import { defineEvents } from "./define";
 
 /**
@@ -114,7 +123,8 @@ export const messagingGatewayEvents = defineEvents({
         /** For a WhatsApp template outside the 24-hour window. */
         templateKey: TemplateKey.optional(),
         templateVars: z
-          .record(VarName, z.union([z.string().max(500), z.number()]))
+          // A number is an amount: whole cents, within the money bounds.
+          .record(VarName, z.union([z.string().max(500), SignedCents]))
           .refine((vars) => Object.keys(vars).length <= 20, "At most 20 template variables")
           .optional(),
         /** Picks the approved WhatsApp template's language. */

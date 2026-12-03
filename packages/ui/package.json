@@ -8,10 +8,8 @@
     "./theme.css": "./src/theme/heydovo/heydovo.css",
     "./base.css": "./src/styles/base.css",
     "./components.css": "./src/styles/components.css",
-    "./tokens": "./src/tokens.ts",
     "./fonts/funnel-display-latin.woff2": "./fonts/funnel-display-latin.woff2",
-    "./fonts/funnel-sans-latin.woff2": "./fonts/funnel-sans-latin.woff2",
-    "./fonts/OFL.txt": "./fonts/OFL.txt"
+    "./fonts/funnel-sans-latin.woff2": "./fonts/funnel-sans-latin.woff2"
   },
   "sideEffects": [
     "*.css"

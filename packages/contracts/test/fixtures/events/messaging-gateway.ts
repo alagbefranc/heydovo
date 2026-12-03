@@ -99,6 +99,8 @@ export const messagingGatewayEventFixtures: EventFixtures<typeof messagingGatewa
       },
       { ...send, linkButton: { label: "Pay", url: "http://heydovo.com/l/abc" } },
       { ...send, templateVars: { ref: "P5520" } },
+      { ...send, templateKey: "order.ready_pickup", templateVars: { totalCents: 35.64 } },
+      { ...send, templateKey: "order.ready_pickup", templateVars: { totalCents: 1e15 } },
     ],
   },
   "message.delivered": {

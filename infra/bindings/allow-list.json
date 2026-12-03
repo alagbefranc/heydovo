@@ -4,13 +4,18 @@
     "Checked against every Worker's wrangler.jsonc by scripts/check-bindings.mjs in CI. The wallet's rows are",
     "WALLET_ENTRYPOINTS in packages/contracts (a test there keeps them equal). auth-security's three web",
     "entrypoints (SecurePagesApi, VendorPortalApi, AdminPortalApi: packages/contracts WEB_ENTRYPOINT) are bound",
-    "by api-gateway alone (step 5); its other entrypoints are named at step 6 and messaging-gateway's",
-    "lookupNumber entrypoint at step 8: until then no Worker may bind those, so a binding added early fails",
-    "the check. Changing this file needs the owner's approval.",
+    "by api-gateway alone (step 5); its WalletApi (redeemApproval; createSecureLink for topup and pay_link) by",
+    "wallet-payments-service alone and its OrderBookingApi (getSpendAllowance; createSecureLink for pin_approve",
+    "and track) by order-booking-service alone (D-085 item 3 and reading 3, step 6 slice 3); its other entrypoints",
+    "are named as they are built, and messaging-gateway's lookupNumber entrypoint at step 8: until then no",
+    "Worker may bind those, so a binding added early fails the check. Changing this file needs the owner's approval.",
     "resources: the real KV namespaces (by id), R2 buckets (by name), Hyperdrive configs (by id) and Secrets Store secrets (by store id/secret name), each with the only Workers that may bind it ('*' = every service); env blocks may bind nothing unlisted, and the top level (local development) only made-up ids: no 32-character hex id and no heydovo- bucket. Hyperdrive ids are added after the role-password job prints them.",
     "routes: the only hostnames each Worker may serve, per environment (internal services have none, docs/AUTH.md). Every Worker sets workers_dev and preview_urls to false. The website has www-staging only: heydovo.com and www.heydovo.com keep the owner's current landing page until the production cut-over (step 23).",
     "send_email: the only Workers that may send email; their bindings name no address (a recipient is a Worker secret).",
     "r2-backup (D-061): reads docs and evidence, and is the only Worker that binds the backup buckets; its two erase entrypoints are BACKUP_ENTRYPOINTS in packages/contracts (a test keeps them equal).",
+    "notification-service (D-094 item 4): its AuthSecurityEmailApi entrypoint (sendSecurityCode, the emailed security code; packages/contracts NOTIFICATION_SECURITY_ENTRYPOINT) is bound by auth-security-service alone; notification-service is a guarded service, so a binding to any other of its entrypoints, or with none, is refused.",
+    "user-service (D-095 item 1): its AuthSecurityProfileApi entrypoint (saveEmailAddress and confirmEmailAddress, the person's email address, D-096 item 7, and auth-security's getById; packages/contracts USER_SECURITY_ENTRYPOINT) is bound by auth-security-service alone; its NotificationEmailApi entrypoint (getSecurityEmail, the address a security email goes to; USER_NOTIFICATION_ENTRYPOINT) is bound by notification-service alone (D-096 item 8); api-gateway keeps its web entrypoint (SecurePagesApi, already in use, D-096 item 9); user-service is a guarded service, so each other caller's binding needs its own entrypoint row here first, and one with none is refused.",
+    "argon2-bench (D-082 item 1): a throwaway benchmark Worker; this route is approved for the benchmark only and comes out with the Worker the same day.",
     "ratelimits (D-080): the only Workers rate limiting bindings each Worker may declare, by name, with the exact limit and period each must have (the owner's values); each is { name, namespace_id, simple: { limit, period } } and a namespace id is used once across staging and production (one account)."
   ],
   "guarded": {
@@ -25,9 +30,19 @@
     "auth-security-service": {
       "SecurePagesApi": ["api-gateway"],
       "VendorPortalApi": ["api-gateway"],
-      "AdminPortalApi": ["api-gateway"]
+      "AdminPortalApi": ["api-gateway"],
+      "WalletApi": ["wallet-payments-service"],
+      "OrderBookingApi": ["order-booking-service"]
     },
     "messaging-gateway": {},
+    "notification-service": {
+      "AuthSecurityEmailApi": ["auth-security-service"]
+    },
+    "user-service": {
+      "AuthSecurityProfileApi": ["auth-security-service"],
+      "NotificationEmailApi": ["notification-service"],
+      "SecurePagesApi": ["api-gateway"]
+    },
     "r2-backup": {
       "DocsCopiesApi": ["vendor-service"],
       "EvidenceCopiesApi": ["reviews-disputes-service"]
@@ -144,6 +159,9 @@
     },
     "website": {
       "staging": ["www-staging.heydovo.com"]
+    },
+    "argon2-bench": {
+      "staging": ["argon2-bench-staging.heydovo.com"]
     }
   },
   "send_email": ["ops-monitor"],

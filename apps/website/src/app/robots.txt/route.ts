@@ -1,7 +1,7 @@
 import { buildEnvironment } from "../../config/environment";
 import { robotsTxt } from "../../lib/crawl";
 
-/** Rendered on request, like every page (no build-time copy to go stale). */
+/** Rendered on request, like every page; its text depends only on the build environment. */
 export const dynamic = "force-dynamic";
 
 /** `robots.txt`: allow on production, disallow everything elsewhere (src/lib/crawl.ts). */

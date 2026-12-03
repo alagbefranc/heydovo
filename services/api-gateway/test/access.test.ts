@@ -148,6 +148,25 @@ describe("the team's keys", () => {
     expect(certFetches(world)).toBe(2);
   });
 
+  it("an unknown kid whose refetch fails is UNAVAILABLE (503); after a good refetch it stays refused", async () => {
+    let now = Date.now();
+    const world = await makeWorld({ now: () => now });
+    expect((await asStaff(world, await world.accessJwt())).status).toBe(200);
+    const unknown = { signWith: "other" as const, header: { kid: "kid-other" } };
+    now += UNKNOWN_KID_REFETCH_MS + 1_000;
+    world.certs.mode = "down";
+    const response = await asStaff(world, await world.accessJwt(unknown));
+    expect(response.status).toBe(503);
+    expect((await errorOf(response)).code).toBe("UNAVAILABLE");
+    // A retry within the minute after the failed refetch is still UNAVAILABLE, never a 401 that
+    // would sign the staff member out (independent review, D-098).
+    now += 5_000;
+    expect((await asStaff(world, await world.accessJwt(unknown))).status).toBe(503);
+    now += UNKNOWN_KID_REFETCH_MS + FAILED_REFRESH_BACKOFF_MS;
+    world.certs.mode = "normal";
+    expect((await asStaff(world, await world.accessJwt(unknown))).status).toBe(401);
+  });
+
   it("fail closed when they cannot be fetched (503, nothing reaches a service)", async () => {
     const world = await makeWorld();
     world.certs.mode = "down";

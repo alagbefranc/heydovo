@@ -1,0 +1,31 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // argon2-bench (D-082 item 1): a throwaway Worker that measures @phi-ag/argon2 on staging, so the
+  // owner can give the argon2id library its final OK. Removed the same day: the owner deletes the
+  // Worker, its custom domain and its DNS record in the dashboard, and this folder and its
+  // allow-list entry come out in a commit (infra/CLAUDE.md, "The argon2id benchmark").
+  // No bindings, no real pepper, no request input. Deployed only by deploy-staging.yml.
+  "name": "heydovo-argon2-bench",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  // Workers Logs: each invocation's CPU time is read there, never timed inside the Worker.
+  "observability": { "enabled": true },
+  "send_metrics": false,
+  "workers_dev": false,
+  "preview_urls": false,
+  // Three hashes a request, about 60 ms each on a laptop; the owner's bar is about 150 ms a hash.
+  // 600 ms (200 a hash, with room for the two HMACs) makes a run far over the bar fail outright.
+  "limits": { "cpu_ms": 600 },
+  "env": {
+    "staging": {
+      "name": "heydovo-argon2-bench-staging",
+      "workers_dev": false,
+      "preview_urls": false,
+      // A custom domain so the request is real and its CPU time shows in Workers Logs. The
+      // hostname appears in public certificate logs within minutes, so the Worker answers 404 to
+      // every request without the day's token (BENCH_TOKEN, a Worker secret).
+      "routes": [{ "pattern": "argon2-bench-staging.heydovo.com", "custom_domain": true }],
+      "limits": { "cpu_ms": 600 },
+    },
+  },
+}

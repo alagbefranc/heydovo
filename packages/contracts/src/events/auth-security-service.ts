@@ -5,6 +5,8 @@ import {
   ApprovalId,
   AuthUserId,
   E164,
+  EmailAddressHash,
+  EmailKeyVersion,
   IsoUtc,
   PositiveCents,
   SummaryHash,
@@ -30,7 +32,16 @@ export const authSecurityEvents = defineEvents({
   "auth.phone_verified": {
     producers,
     consumers: ["user-service"],
-    data: z.object({ userId: Uuid, phoneE164: E164 }),
+    data: z.object({
+      userId: Uuid,
+      phoneE164: E164,
+      /**
+       * D-106: the account that already holds this number, set only when its PIN was verified as
+       * well as the code; user-service links this user's WhatsApp identity to it only if it still
+       * holds the number. Absent: a code alone (a first link where no account holds the number).
+       */
+      holderUserId: Uuid.optional(),
+    }),
     shape: "documented",
   },
   "pin.set": {
@@ -85,13 +96,54 @@ export const authSecurityEvents = defineEvents({
   },
   "security.block_set": {
     producers,
-    consumers: ["agent-orchestrator", "admin-service", "notification-service"],
-    data: block.extend({ until: IsoUtc.optional() }),
+    /** user-service counts Frozen blocks for its own refusals (D-104 item 2). */
+    consumers: ["user-service", "agent-orchestrator", "admin-service", "notification-service"],
+    data: block.extend({
+      until: IsoUtc.optional(),
+      /**
+       * A freeze's cause (kind `frozen` only; D-106): on `not_me`, user-service removes the WhatsApp
+       * identities linked to the account with its PIN. Absent from older producers.
+       */
+      cause: z.enum(["not_me", "factor_cancel", "factor_undo"]).optional(),
+    }),
     shape: "documented",
+  },
+  /**
+   * A first factor added later (D-079, D-096 item 3): notification-service texts "Your security
+   * settings changed. Not you?" with a `factor_cancel` link it asks for. auth-security sends nothing.
+   */
+  "security.factor_added": {
+    producers,
+    consumers: ["notification-service"],
+    data: z.object({ userId: Uuid, factor: z.enum(["passkey", "email"]) }),
+    shape: "designed",
+  },
+  /**
+   * A factor added while another counts, or removed (D-079, D-096 item 3): notification-service
+   * texts "Your security settings changed. Not you?" with a `factor_undo` link it asks for, and
+   * emails the same to the confirmed address (for an email change, the old one: it stays confirmed
+   * until the new one is, D-096 item 7). auth-security sends nothing.
+   */
+  "security.factor_changed": {
+    producers,
+    consumers: ["notification-service"],
+    data: z.object({
+      userId: Uuid,
+      factor: z.enum(["passkey", "email"]),
+      change: z.enum(["added", "removed"]),
+      /**
+       * The confirmed address's keyed hash when the change was made, the one the alert goes to
+       * (for a changed email, the old one; D-099 item 1). Absent when no email counted.
+       */
+      addressHash: EmailAddressHash.optional(),
+      addressKeyVersion: EmailKeyVersion.optional(),
+    }),
+    sensitive: ["addressHash"],
+    shape: "designed",
   },
   "security.block_lifted": {
     producers,
-    consumers: ["agent-orchestrator", "admin-service", "notification-service"],
+    consumers: ["user-service", "agent-orchestrator", "admin-service", "notification-service"],
     /** `liftedBy` is the staff member; absent when the block simply ran out. */
     data: block.extend({ liftedBy: AuthUserId.optional() }),
     shape: "documented",

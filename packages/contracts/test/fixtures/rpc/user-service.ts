@@ -301,4 +301,113 @@ export const userServiceRpcFixtures: RpcFixtures<typeof userServiceMethods> = {
       ],
     },
   },
+  saveEmailAddress: {
+    input: {
+      valid: [
+        {
+          userId: sample.userId,
+          pendingId: sample.userId,
+          email: "person@example.com",
+          idempotencyKey: "email-save-1",
+        },
+        {
+          userId: sample.userId,
+          pendingId: sample.userId,
+          email: "Prénom.Nom@exemple.ca",
+          idempotencyKey: "email-save-2",
+        },
+      ],
+      invalid: [
+        {},
+        ...[
+          "not an address",
+          "person@",
+          `${"a".repeat(250)}@x.ca`,
+          "per\u0000son@example.com",
+          "person@exam\u007fple.com",
+          "<person@example.com>",
+          '"person"@example.com',
+          "person@example.com,other@example.com",
+          "person@example.com;other@example.com",
+          "per\nson@example.com",
+        ].map((email) => ({
+          userId: sample.userId,
+          pendingId: sample.userId,
+          email,
+          idempotencyKey: "email-save-1",
+        })),
+        // Only the address: its hash stays with auth-security (D-095 item 1).
+        {
+          userId: sample.userId,
+          pendingId: sample.userId,
+          email: "person@example.com",
+          addressHash: "ab".repeat(32),
+          idempotencyKey: "email-save-1",
+        },
+        // A pending address names the factor it is for (D-096 item 7).
+        { userId: sample.userId, email: "person@example.com", idempotencyKey: "email-save-1" },
+      ],
+    },
+    output: { valid: [{ saved: true }], invalid: [{}, { saved: false }] },
+  },
+  confirmEmailAddress: {
+    input: {
+      valid: [
+        { userId: sample.userId, pendingId: sample.userId, idempotencyKey: "email-confirm-1" },
+      ],
+      invalid: [
+        {},
+        { userId: sample.userId, idempotencyKey: "email-confirm-1" },
+        // Never the address: the pending one is swapped in by its id.
+        {
+          userId: sample.userId,
+          pendingId: sample.userId,
+          email: "person@example.com",
+          idempotencyKey: "email-confirm-1",
+        },
+      ],
+    },
+    output: { valid: [{ confirmed: true }], invalid: [{}, { confirmed: false }] },
+  },
+  removeEmailAddress: {
+    input: {
+      valid: [
+        { userId: sample.userId, idempotencyKey: "email-remove-1" },
+        // One address, by the email factor it was saved under (D-100 item 2).
+        { userId: sample.userId, emailId: sample.userId, idempotencyKey: "email-remove-2" },
+      ],
+      invalid: [
+        {},
+        { userId: sample.userId },
+        // Never the address: auth-security removes the person's security email by its user.
+        { userId: sample.userId, email: "person@example.com", idempotencyKey: "email-remove-1" },
+      ],
+    },
+    output: { valid: [{ removed: true }], invalid: [{}, { removed: false }] },
+  },
+  getSecurityEmail: {
+    input: {
+      valid: [
+        { userId: sample.userId, which: "confirmed" },
+        // The address a change replaced, kept 72 hours (D-099 item 1).
+        { userId: sample.userId, which: "previous" },
+        // A dropped address, for the "removed" alert only (D-100 item 3).
+        { userId: sample.userId, which: "confirmed", removed: true },
+        { userId: sample.userId, which: "pending", pendingId: sample.userId },
+      ],
+      invalid: [
+        {},
+        { userId: sample.userId },
+        { userId: sample.userId, which: "other" },
+        { userId: sample.userId, which: "confirmed", removed: false },
+        // A pending address is read only by the factor it is for.
+        { userId: sample.userId, which: "pending" },
+        { userId: sample.userId, which: "confirmed", pendingId: sample.userId },
+      ],
+    },
+    output: {
+      valid: [{ email: "person@example.com" }],
+      invalid: [{}, { email: "not an address" }, { email: "<person@example.com>" }],
+    },
+  },
 };

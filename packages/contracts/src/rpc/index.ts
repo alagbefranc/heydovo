@@ -5,6 +5,7 @@ import { catalogueQuotesMethods } from "./catalogue-quotes-service";
 import { deliveryServiceMethods } from "./delivery-service";
 import { mcpConnectorMethods } from "./mcp-connector-service";
 import { messagingGatewayMethods } from "./messaging-gateway";
+import { notificationMethods } from "./notification-service";
 import { orderBookingMethods } from "./order-booking-service";
 import { reviewsDisputesMethods } from "./reviews-disputes-service";
 import { userServiceMethods } from "./user-service";
@@ -19,6 +20,7 @@ export * from "./catalogue-quotes-service";
 export * from "./delivery-service";
 export * from "./mcp-connector-service";
 export * from "./messaging-gateway";
+export * from "./notification-service";
 export * from "./order-booking-service";
 export * from "./reviews-disputes-service";
 export * from "./user-service";
@@ -35,6 +37,7 @@ export const RPC = {
   "delivery-service": deliveryServiceMethods,
   "mcp-connector-service": mcpConnectorMethods,
   "messaging-gateway": messagingGatewayMethods,
+  "notification-service": notificationMethods,
   "order-booking-service": orderBookingMethods,
   "reviews-disputes-service": reviewsDisputesMethods,
   "user-service": userServiceMethods,

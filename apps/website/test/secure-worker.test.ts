@@ -345,6 +345,20 @@ describe("counting /start opens", () => {
   it.each([
     ["another page", "https://www.heydovo.com/", {}],
     ["a router prefetch", "https://www.heydovo.com/start?src=nav", { RSC: "1" }],
+    ...[
+      "Googlebot/2.1 (+http://www.google.com/bot.html)",
+      "facebookexternalhit/1.1",
+      "WhatsApp/2.24.1 A",
+      "Slackbot-LinkExpanding 1.0",
+      "TelegramBot (like TwitterBot)",
+      "Mozilla/5.0 (compatible; Discordbot/2.0)",
+      "SomeCrawler/1.0",
+      "Mozilla/5.0 LinkPreview",
+    ].map((ua): [string, string, Record<string, string>] => [
+      `a bot or link previewer (${ua})`,
+      "https://www.heydovo.com/start?src=poster",
+      { "User-Agent": ua },
+    ]),
   ])("counts nothing for %s", async (_name, url, headers) => {
     const writeDataPoint = vi.fn();
     const worker = secureWorker({ fetch: vi.fn(html) }, { buildEnvironment: "local" });
@@ -354,6 +368,20 @@ describe("counting /start opens", () => {
       {},
     );
     expect(writeDataPoint).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "Mozilla/5.0 (Linux; Android 13; CUBOT KINGKONG 9 Build/TP1A) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36",
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36 Edg/120 PreviewBuild",
+  ])("counts a person whose browser name only contains 'bot' or 'preview' (%s)", async (ua) => {
+    const writeDataPoint = vi.fn();
+    const worker = secureWorker({ fetch: vi.fn(html) }, { buildEnvironment: "local" });
+    await worker.fetch(
+      new Request("https://www.heydovo.com/start?src=poster", { headers: { "User-Agent": ua } }),
+      { ENVIRONMENT: "local", START_EVENTS: { writeDataPoint } },
+      {},
+    );
+    expect(writeDataPoint).toHaveBeenCalledOnce();
   });
 
   it("serves the page when the binding is missing or the write fails", async () => {

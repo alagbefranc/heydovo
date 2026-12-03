@@ -122,6 +122,37 @@ export const OtpCode = z
   .regex(/^\d{6}$/)
   .meta({ id: "OtpCode" });
 
+/**
+ * The keyed hash of a confirmed email address (D-081 C8, D-094 item 1): HMAC-SHA256 with
+ * `EMAIL_HASH_KEY_V<n>` (versioned Worker secrets only auth-security and notification-service hold,
+ * D-095 item 2; the version travels beside it as `EmailKeyVersion`) over the
+ * address trimmed, Unicode NFC and lowercased, as 64 lowercase hex characters. Never the address.
+ */
+export const EmailAddressHash = z
+  .string()
+  .regex(/^[0-9a-f]{64}$/)
+  .meta({ id: "EmailAddressHash" });
+
+/**
+ * Which version of the email hash key (`EMAIL_HASH_KEY_V1` … `_V9`) made an `EmailAddressHash`
+ * (D-095 item 2), 1 to 9 as the services' config holds them, so the key can be rotated without every
+ * person confirming their email again.
+ */
+export const EmailKeyVersion = z.number().int().min(1).max(9).meta({ id: "EmailKeyVersion" });
+
+/**
+ * An email address as a person typed it (trimmed; auth-security hashes it after NFC and lowercasing,
+ * D-094 item 1). Kept only by user-service (D-095 item 1); sensitive wherever it travels. One
+ * address only: no spaces, control characters, angle brackets, quotes, commas or semicolons, so it
+ * can never be read as a list or a display name in a mail header.
+ */
+export const EmailAddress = z
+  .string()
+  .trim()
+  .max(254)
+  .regex(/^[^\s@<>",;\p{Cc}]+@[^\s@<>",;\p{Cc}]+\.[^\s@<>",;\p{Cc}]+$/u)
+  .meta({ id: "EmailAddress" });
+
 /** A Supabase session JWT. Verified only by auth-security. */
 export const SessionJwt = z
   .string()

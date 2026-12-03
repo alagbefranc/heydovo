@@ -13,7 +13,7 @@ export const ActorKind = z
 
 /** The door an action came through. Optional on the event envelope's actor. */
 export const ActorVia = z
-  .enum(["portal", "admin_portal", "sms", "rcs", "whatsapp", "voice", "mcp", "system"])
+  .enum(["portal", "admin_portal", "sms", "rcs", "whatsapp", "voice", "mcp", "system", "link"])
   .meta({ id: "ActorVia" });
 
 /**
@@ -24,9 +24,12 @@ export const Actor = z
   .strictObject({ kind: ActorKind, id: z.uuid().optional(), via: ActorVia.optional() })
   .meta({ id: "Actor" });
 
-/** The doors a vendor action can come through (docs/ALGORITHMS.md §17). */
+/**
+ * The doors a vendor action can come through (docs/ALGORITHMS.md §17). `link`: the one-tap vendor
+ * action link's button (§8, D-081 C10), the actor built by auth-security from the link.
+ */
 export const VendorActorVia = z
-  .enum(["portal", "sms", "rcs", "whatsapp"])
+  .enum(["portal", "sms", "rcs", "whatsapp", "link"])
   .meta({ id: "VendorActorVia" });
 
 /**
@@ -231,6 +234,41 @@ export const LinkPurpose = z
     "clients",
     /** Unfreezing an account yourself: the link, then an OTP, then the PIN (answer 1b, 2026-11-30). */
     "unfreeze",
+    /**
+     * The vendor's one-tap action link (D-074 item 2, D-081 A1): ready on a delivery order, or a
+     * store's pause; bound to the staff member and phone, the order (or location) and the action;
+     * one use (docs/ALGORITHMS.md §8, §14, §17).
+     */
+    "vendor_action",
+    /**
+     * The one-time ticket that registers a passkey on the setup page (D-093 item 1): answered only
+     * by `setPin` on a `setup` link, never texted or shown as a URL; 5 minutes, one passkey.
+     */
+    "passkey_register",
+    /**
+     * The email-confirm link (D-094 item 3, D-081 C8, C15): emailed to the address being added,
+     * never texted; 24 hours, one use. Opening it does nothing: the page's button confirms
+     * (mail scanners open links). Made only by auth-security (`addEmail`), never by a caller.
+     */
+    "email_confirm",
+    /**
+     * The factor page (D-094 item 5, D-096 item 4): asked for by agent-orchestrator when the person
+     * asks in chat; 15 minutes, a one-time code, then the PIN (D-081 C19). One use.
+     */
+    "factor",
+    /**
+     * Cancels a first factor added later that does not count yet (D-079, D-081 A3): texted by
+     * notification-service on `security.factor_added`; 72 hours (D-096 item 4). Its page also
+     * offers to freeze the account.
+     */
+    "factor_cancel",
+    /**
+     * "Your security settings changed. Not you?" after a factor is added while one counts, or
+     * removed (D-079, D-081 A3, C9): texted, and emailed to the confirmed address, by
+     * notification-service on `security.factor_changed`; 72 hours (D-082 3.7). Its page's only
+     * action is `freeze`, a staff-only freeze; neither copy reverts the change (D-096 item 6).
+     */
+    "factor_undo",
   ])
   .meta({ id: "LinkPurpose" });
 
@@ -257,7 +295,6 @@ export const BlockKind = z
     /** A PIN reset after 90+ days without activity: support checks identity before the wallet unlocks (AUTH.md §2). */
     "inactive_reset",
     "step_up",
-    "coded_lock",
     "staff_phone_frozen",
   ])
   .meta({ id: "BlockKind" });

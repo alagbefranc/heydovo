@@ -109,13 +109,57 @@ test("the wallet: only the listed Worker may bind each entrypoint", () => {
 });
 
 test("auth-security and messaging-gateway refuse every entrypoint not listed for the Worker", () => {
+  // auth-security's WalletApi and OrderBookingApi each belong to one caller (D-085 item 3).
   withRepo(
     service("wallet-payments-service", bind("heydovo-auth-security-service-staging", "WalletApi")),
+    ok,
+  );
+  withRepo(
+    service(
+      "order-booking-service",
+      bind("heydovo-auth-security-service-staging", "OrderBookingApi"),
+    ),
+    ok,
+  );
+  withRepo(
+    service("order-booking-service", bind("heydovo-auth-security-service-staging", "WalletApi")),
+    fails(/may not bind auth-security-service/),
+  );
+  withRepo(
+    service(
+      "wallet-payments-service",
+      bind("heydovo-auth-security-service-staging", "OrderBookingApi"),
+    ),
+    fails(/may not bind auth-security-service/),
+  );
+  withRepo(
+    service("wallet-payments-service", bind("heydovo-auth-security-service-staging", "AdminApi")),
     fails(/may not bind auth-security-service/),
   );
   withRepo(
     service("auth-security-service", bind("heydovo-messaging-gateway-staging", "LookupApi")),
     fails(/may not bind messaging-gateway/),
+  );
+});
+
+test("notification-service's emailed-code entrypoint: auth-security alone (D-094 item 4)", () => {
+  withRepo(
+    service(
+      "auth-security-service",
+      bind("heydovo-notification-service-staging", "AuthSecurityEmailApi"),
+    ),
+    ok,
+  );
+  withRepo(
+    service(
+      "agent-orchestrator",
+      bind("heydovo-notification-service-staging", "AuthSecurityEmailApi"),
+    ),
+    fails(/agent-orchestrator may not bind notification-service entrypoint AuthSecurityEmailApi/),
+  );
+  withRepo(
+    service("auth-security-service", bind("heydovo-notification-service-staging", "OtherApi")),
+    fails(/may not bind notification-service/),
   );
 });
 
@@ -508,6 +552,30 @@ test("KV, R2, Hyperdrive and Secrets Store: real resources only for their owners
   );
 });
 
+test("a deployed env binds only its own env's KV, R2 and Hyperdrive", () => {
+  const production = (extra) => ({
+    "services/user-service/wrangler.jsonc": JSON.stringify({
+      name: "heydovo-user-service",
+      ...PRIVATE,
+      env: { prod: { name: "heydovo-user-service-prod", ...PRIVATE, ...extra } },
+    }),
+  });
+  withRepo(
+    production({ kv_namespaces: [{ binding: "K", id: "c1aeeac2786b4819bac95a4e12a48a96" }] }),
+    fails(/kv_namespaces c1aeeac2786b4819bac95a4e12a48a96 is not a prod resource/),
+  );
+  withRepo(
+    production({ hyperdrive: [{ binding: "H", id: "06e5316a6875429d8da5d570d6162c34" }] }),
+    fails(/hyperdrive 06e5316a6875429d8da5d570d6162c34 is not a prod resource/),
+  );
+  withRepo(
+    service("vendor-service", {
+      r2_buckets: [{ binding: "B", bucket_name: "heydovo-staging-docs" }],
+    }),
+    ok,
+  );
+});
+
 test("the top level is local only: no real-looking resource there", () => {
   const top = (extra) => ({
     "services/notification-service/wrangler.jsonc": JSON.stringify({
@@ -837,6 +905,117 @@ test("the three guarded services stay guarded whatever the list says", () => {
     const problems = checkRepository(root).join("\n");
     assert.match(problems, /auth-security-service must stay guarded/);
     assert.match(problems, /may not bind auth-security-service/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("notification-service stays guarded whatever the list says (D-094 item 4)", () => {
+  const root = mkdtempSync(join(tmpdir(), "bindings-"));
+  try {
+    for (const path of [
+      "infra/bindings/allow-list.json",
+      "infra/terraform/modules/platform/services.json",
+    ]) {
+      mkdirSync(join(root, dirname(path)), { recursive: true });
+      cpSync(join(repo, path), join(root, path));
+    }
+    const listFile = join(root, "infra/bindings/allow-list.json");
+    const allow = JSON.parse(readFileSync(listFile, "utf8"));
+    delete allow.guarded["notification-service"];
+    writeFileSync(listFile, JSON.stringify(allow));
+    const caller = "services/agent-orchestrator";
+    mkdirSync(join(root, caller), { recursive: true });
+    writeFileSync(
+      join(root, caller, "wrangler.jsonc"),
+      JSON.stringify({
+        name: "heydovo-agent-orchestrator",
+        env: {
+          staging: {
+            services: [
+              {
+                binding: "N",
+                service: "heydovo-notification-service-staging",
+                entrypoint: "AuthSecurityEmailApi",
+              },
+            ],
+          },
+        },
+      }),
+    );
+    const problems = checkRepository(root).join("\n");
+    assert.match(problems, /notification-service must stay guarded/);
+    assert.match(problems, /may not bind notification-service/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("user-service stays guarded, and its address entrypoint is auth-security's alone (D-095 item 1)", () => {
+  const root = mkdtempSync(join(tmpdir(), "bindings-"));
+  try {
+    for (const path of [
+      "infra/bindings/allow-list.json",
+      "infra/terraform/modules/platform/services.json",
+    ]) {
+      mkdirSync(join(root, dirname(path)), { recursive: true });
+      cpSync(join(repo, path), join(root, path));
+    }
+    const write = (service, entrypoint) => {
+      mkdirSync(join(root, "services", service), { recursive: true });
+      writeFileSync(
+        join(root, "services", service, "wrangler.jsonc"),
+        JSON.stringify({
+          name: `heydovo-${service}`,
+          workers_dev: false,
+          preview_urls: false,
+          env: {
+            staging: {
+              workers_dev: false,
+              preview_urls: false,
+              services: [{ binding: "U", service: "heydovo-user-service-staging", entrypoint }],
+            },
+          },
+        }),
+      );
+    };
+    write("agent-orchestrator", "AuthSecurityProfileApi");
+    let problems = checkRepository(root).join("\n");
+    assert.match(problems, /may not bind user-service/);
+    rmSync(join(root, "services", "agent-orchestrator"), { recursive: true, force: true });
+    // api-gateway keeps its web entrypoint only, never auth-security's (D-096 item 9).
+    write("api-gateway", "AuthSecurityProfileApi");
+    problems = checkRepository(root).join("\n");
+    assert.match(
+      problems,
+      /api-gateway may not bind user-service entrypoint AuthSecurityProfileApi/,
+    );
+    rmSync(join(root, "services", "api-gateway"), { recursive: true, force: true });
+    // A binding with no entrypoint is refused for a guarded service.
+    write("auth-security-service", undefined);
+    problems = checkRepository(root).join("\n");
+    assert.match(problems, /user-service/);
+    // notification-service reads the address on its own entrypoint only (D-096 item 8).
+    rmSync(join(root, "services", "auth-security-service"), { recursive: true, force: true });
+    write("notification-service", "AuthSecurityProfileApi");
+    problems = checkRepository(root).join("\n");
+    assert.match(
+      problems,
+      /notification-service may not bind user-service entrypoint AuthSecurityProfileApi/,
+    );
+    rmSync(join(root, "services", "notification-service"), { recursive: true, force: true });
+    write("notification-service", "NotificationEmailApi");
+    assert.doesNotMatch(checkRepository(root).join("\n"), /user-service/);
+    rmSync(join(root, "services", "notification-service"), { recursive: true, force: true });
+    write("auth-security-service", "AuthSecurityProfileApi");
+    problems = checkRepository(root).join("\n");
+    assert.doesNotMatch(problems, /user-service/);
+    const listFile = join(root, "infra/bindings/allow-list.json");
+    const allow = JSON.parse(readFileSync(listFile, "utf8"));
+    delete allow.guarded["user-service"];
+    writeFileSync(listFile, JSON.stringify(allow));
+    problems = checkRepository(root).join("\n");
+    assert.match(problems, /user-service must stay guarded/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

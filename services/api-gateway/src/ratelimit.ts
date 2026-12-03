@@ -65,8 +65,11 @@ function ipv6Prefix(ip: string): string | undefined {
  * Cloudflare's edge or carries no valid IP: then it is not counted per IP.
  */
 export function clientIpKey(request: Request): string | undefined {
-  const ip = trustedClientIp(request);
-  if (ip === undefined) return undefined;
+  const given = trustedClientIp(request);
+  if (given === undefined) return undefined;
+  // An IPv4-mapped address (`::ffff:a.b.c.d`) is that IPv4 client: one key, not a /64.
+  const mapped = /^::ffff:(.+)$/i.exec(given)?.[1];
+  const ip = mapped !== undefined && IPV4.test(mapped) ? mapped : given;
   return IPV4.test(ip) ? ip : `${ipv6Prefix(ip) ?? ""}::/64`;
 }
 

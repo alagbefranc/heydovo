@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { ActionCode, Cents, HttpsUrl, OrderRef, PositiveCents, text } from "../common/primitives";
+import { Cents, HttpsUrl, OrderRef, PositiveCents, text } from "../common/primitives";
 import { defineTemplates, money, template } from "./define";
 
 /**
@@ -11,14 +11,13 @@ import { defineTemplates, money, template } from "./define";
  * READY D4821, PICKED K7P2QX, PAUSE) still work, but no template asks for them. The plain form asks
  * a natural question and names the ref ("New order D4821 … Can you take it?").
  *
- * `code` is the one-time reply code from `auth.issueActionCode`, for the commands that cost money or
- * stop the store by SMS (D-006): READY on a delivery order, and pausing. The plain form says it in
- * plain words ("When it's ready, just tell me and add 4F9."). The rich form never shows the code:
- * its buttons carry the button token.
+ * No template asks for a typed code (D-074, D-081 A2). The steps that cost money or stop the store,
+ * READY on a delivery order and pausing, carry a one-tap vendor action link in the plain form
+ * (`auth.createVendorActionLink`); the rich form never shows it: its buttons carry the button token.
+ * The link is listed in `sensitiveVars`, so the stored copy is masked.
  *
- * Step-up codes are never texted: during a step-up hour the code is only in the dashboard (signed
- * in) and in the owner's push or email, because a faked or taken-over number must not receive it.
- * No template carries one.
+ * During a step-up hour no code is used at all: store actions from the flagged number work only in
+ * the vendor dashboard until the hour ends (D-074 item 4).
  */
 
 /** A short phrase giving a time or date, already in the reader's language and time zone. */
@@ -48,48 +47,6 @@ const NOT_ME_BUTTON = {
 
 const NO_REPLY_EN = "No reply needed.";
 const NO_REPLY_FR = "Aucune réponse n'est nécessaire.";
-
-// --- Actions whose code comes in our SMS ----------------------------------------------------------
-
-/**
- * Only the two commands whose code we text (docs/ALGORITHMS.md §17): READY on a delivery order and
- * pausing. Any other action needed a code only during a step-up hour, and that code is never texted.
- */
-const CodedAction = z.enum(["ready", "pause"]);
-type CodedAction = z.output<typeof CodedAction>;
-
-const ORDER_ACTIONS: readonly CodedAction[] = ["ready"];
-
-/** With a code: "To mark D4821 ready, just tell me again and add 7K3." Without: "… tap Confirm." */
-function promptEn(action: CodedAction, ref: string | undefined, code: string | undefined): string {
-  const how = code === undefined ? "tap Confirm" : `just tell me again and add ${code}`;
-  switch (action) {
-    case "ready":
-      return `To mark ${ref ?? "the order"} ready, ${how}.`;
-    case "pause":
-      return `To pause new orders, ${how}.`;
-  }
-}
-
-function promptFr(action: CodedAction, ref: string | undefined, code: string | undefined): string {
-  const how = code === undefined ? "touchez Confirmer" : `redites-le-moi en ajoutant ${code}`;
-  switch (action) {
-    case "ready":
-      return `Pour marquer ${ref ?? "la commande"} comme prête, ${how}.`;
-    case "pause":
-      return `Pour mettre les nouvelles commandes en pause, ${how}.`;
-  }
-}
-
-const wrongCodeEn = (ref: string | undefined) =>
-  `That code is not valid${ref === undefined ? "" : ` for ${ref}`}.`;
-const wrongCodeFr = (ref: string | undefined) =>
-  `Ce code n'est pas valide${ref === undefined ? "" : ` pour ${ref}`}.`;
-
-const orderActionNeedsRef = {
-  message: "An order action needs the order ref",
-  path: ["ref"],
-};
 
 // --- Variables used by more than one form -------------------------------------------------------
 
@@ -131,8 +88,8 @@ const AcceptedVars = z.strictObject({
   ref: OrderRef,
   /** When the vendor said it will be ready: "6:40 pm" / "18 h 40". */
   readyBy: When.optional(),
-  /** Only for a delivery order by SMS, where READY needs a code we text. */
-  code: ActionCode.optional(),
+  /** Only for a delivery order: the one-tap "ready" link (D-074, docs/ALGORITHMS.md §14). */
+  readyUrl: HttpsUrl.optional(),
 });
 type AcceptedVars = z.output<typeof AcceptedVars>;
 
@@ -238,33 +195,11 @@ const resumedEn = (v: ResumedVars) =>
 const resumedFr = (v: ResumedVars) =>
   `Le commerce ${v.storeName} accepte de nouveau les commandes (reprise${v.by === undefined ? "" : ` par ${v.by}`} à ${v.at}).`;
 
-/** Never carries a code (docs/CONVERSATION.md §5): it is only in the dashboard and the owner's push or email. */
+/** No code (D-074 item 4): during the hour, store actions from this number work only in the dashboard. */
 const stepUpEn = (until: string) =>
-  `We noticed unusual activity from this number, so until ${until} any store action sent from it needs a one-time code. For safety we never text that code: it's in the dashboard when you're signed in, and the owner gets it by push or email. Just add it to your message. The dashboard works as usual.`;
+  `We noticed unusual activity from this number, so until ${until} store actions from it work only in the vendor dashboard, where you sign in with 2-step verification. Messages from this number can't change orders or the store until then.`;
 const stepUpFr = (until: string) =>
-  `Nous avons remarqué une activité inhabituelle depuis ce numéro. Jusqu'à ${until}, toute action pour le commerce envoyée depuis ce numéro demande un code à usage unique. Par sécurité, nous n'envoyons jamais ce code par texto : il se trouve dans le tableau de bord, une fois connecté, et le propriétaire le reçoit par notification ou par courriel. Ajoutez-le simplement à votre message. Le tableau de bord fonctionne comme d'habitude.`;
-
-/**
- * Which lock fired (docs/ALGORITHMS.md §14, §17; D-034):
- * - `reply_codes`: too many wrong SMS reply codes. Coded commands by SMS stop; WhatsApp and the
- *   dashboard still work.
- * - `step_up`: 3 wrong step-up codes. Vendor actions from this number by text (SMS and RCS) stop for
- *   the rest of the hour; WhatsApp (which verifies the sender, with the step-up code) and the
- *   dashboard still work, and the owner is told (D-047).
- */
-const SmsLock = z.enum(["reply_codes", "step_up"]);
-
-const SmsLockedVars = z.strictObject({ lock: SmsLock, until: When, notMeUrl: HttpsUrl });
-type SmsLockedVars = z.output<typeof SmsLockedVars>;
-
-const smsLockedEn = (v: SmsLockedVars) =>
-  v.lock === "reply_codes"
-    ? `Store actions by text are paused for this number until ${v.until}, after too many wrong codes. Please use the dashboard or WhatsApp.`
-    : `Store actions by text from this number are blocked until ${v.until}, after too many wrong codes, and the owner has been told. Please use the vendor dashboard or WhatsApp.`;
-const smsLockedFr = (v: SmsLockedVars) =>
-  v.lock === "reply_codes"
-    ? `Les actions par texto pour le commerce sont suspendues pour ce numéro jusqu'à ${v.until}, après trop de codes incorrects. Utilisez le tableau de bord ou WhatsApp.`
-    : `Les actions par texto pour le commerce depuis ce numéro sont bloquées jusqu'à ${v.until}, après trop de codes incorrects, et le propriétaire a été averti. Utilisez le tableau de bord du commerce ou WhatsApp.`;
+  `Nous avons remarqué une activité inhabituelle depuis ce numéro. Jusqu'à ${until}, les actions pour le commerce venant de ce numéro fonctionnent seulement dans le tableau de bord du commerce, où vous vous connectez avec la vérification en deux étapes. D'ici là, les messages de ce numéro ne peuvent pas modifier les commandes ni le commerce.`;
 
 const DocumentKind = z.enum([
   "id",
@@ -365,9 +300,9 @@ export const vendorTemplates = defineTemplates({
     vars: AcceptedVars,
     text: {
       en: (v) =>
-        `${acceptedEn(v)} When it's ready, just tell me${v.code === undefined ? "" : ` and add ${v.code}`}.`,
+        `${acceptedEn(v)} When it's ready, ${v.readyUrl === undefined ? "just tell me." : `tap here: ${v.readyUrl}`}`,
       fr: (v) =>
-        `${acceptedFr(v)} Quand c'est prêt, dites-le-moi${v.code === undefined ? "" : ` en ajoutant ${v.code}`}.`,
+        `${acceptedFr(v)} Quand c'est prêt, ${v.readyUrl === undefined ? "dites-le-moi." : `touchez ici : ${v.readyUrl}`}`,
     },
     rich: {
       text: {
@@ -377,30 +312,7 @@ export const vendorTemplates = defineTemplates({
       buttons: [{ kind: "mark_ready", label: { en: "Mark ready", fr: "Marquer prête" } }],
     },
     whatsappUtility: true,
-  }),
-
-  "vendor.code_reprompt": template({
-    audience: "vendor",
-    vars: z
-      .strictObject({
-        action: CodedAction,
-        /** Needed for ready; pausing is for the store. */
-        ref: OrderRef.optional(),
-        /** A fresh code; the re-prompt voids the old one (docs/ALGORITHMS.md §17). */
-        code: ActionCode,
-      })
-      .refine((v) => !ORDER_ACTIONS.includes(v.action) || v.ref !== undefined, orderActionNeedsRef),
-    text: {
-      en: (v) => promptEn(v.action, v.ref, v.code),
-      fr: (v) => promptFr(v.action, v.ref, v.code),
-    },
-    rich: {
-      text: {
-        en: (v) => promptEn(v.action, v.ref, undefined),
-        fr: (v) => promptFr(v.action, v.ref, undefined),
-      },
-      buttons: [{ kind: "confirm_action", label: { en: "Confirm", fr: "Confirmer" } }],
-    },
+    sensitiveVars: ["readyUrl"],
   }),
 
   "vendor.already_done": template({
@@ -438,14 +350,17 @@ export const vendorTemplates = defineTemplates({
     audience: "vendor",
     vars: z.strictObject({
       storeName: text(80),
-      /** Always by SMS; never on WhatsApp, where the confirm tap does it. */
-      code: ActionCode.optional(),
+      /**
+       * The one-tap "pause" link (D-074). Always present: the plain form is what an RCS message
+       * falls back to, and by text a pause is confirmed only through the link.
+       */
+      pauseUrl: HttpsUrl,
     }),
     text: {
       en: (v) =>
-        `Pause new orders at ${v.storeName}? They stay stopped until you tell me to reopen.${v.code === undefined ? "" : ` If yes, reply with ${v.code}.`}`,
+        `Pause new orders at ${v.storeName}? They stay stopped until you tell me to reopen. To pause, tap here: ${v.pauseUrl}`,
       fr: (v) =>
-        `Mettre en pause les nouvelles commandes de ${v.storeName}? Elles restent arrêtées jusqu'à ce que vous me demandiez de rouvrir.${v.code === undefined ? "" : ` Si oui, répondez avec ${v.code}.`}`,
+        `Mettre en pause les nouvelles commandes de ${v.storeName}? Elles restent arrêtées jusqu'à ce que vous me demandiez de rouvrir. Pour mettre en pause, touchez ici : ${v.pauseUrl}`,
     },
     rich: {
       text: {
@@ -455,6 +370,7 @@ export const vendorTemplates = defineTemplates({
       },
       buttons: [{ kind: "confirm_pause", label: { en: "Pause store", fr: "Mettre en pause" } }],
     },
+    sensitiveVars: ["pauseUrl"],
   }),
 
   "vendor.paused": template({
@@ -506,55 +422,6 @@ export const vendorTemplates = defineTemplates({
       buttons: [DASHBOARD_BUTTON, NOT_ME_BUTTON],
     },
     whatsappUtility: true,
-  }),
-
-  "vendor.sms_locked": template({
-    audience: "vendor",
-    vars: SmsLockedVars,
-    text: {
-      en: (v) =>
-        `${smsLockedEn(v)} If you did not send those codes, tap this secure link: ${v.notMeUrl}`,
-      fr: (v) =>
-        `${smsLockedFr(v)} Si vous n'avez pas envoyé ces codes, touchez ce lien sécurisé : ${v.notMeUrl}`,
-    },
-    rich: {
-      text: { en: smsLockedEn, fr: smsLockedFr },
-      buttons: [DASHBOARD_BUTTON, NOT_ME_BUTTON],
-    },
-    whatsappUtility: true,
-  }),
-
-  "vendor.wrong_code": template({
-    audience: "vendor",
-    vars: z
-      .strictObject({
-        action: CodedAction.optional(),
-        ref: OrderRef.optional(),
-        /** A fresh code for the same step, when the sender issues one. Needs `action`. */
-        code: ActionCode.optional(),
-      })
-      .refine((v) => v.code === undefined || v.action !== undefined, {
-        message: "A code needs the action it is for",
-        path: ["action"],
-      })
-      .refine(
-        (v) => v.action === undefined || !ORDER_ACTIONS.includes(v.action) || v.ref !== undefined,
-        orderActionNeedsRef,
-      ),
-    text: {
-      en: (v) =>
-        `${wrongCodeEn(v.ref)} ${v.code !== undefined && v.action !== undefined ? promptEn(v.action, v.ref, v.code) : "Use the code in our latest message, or the dashboard."}`,
-      fr: (v) =>
-        `${wrongCodeFr(v.ref)} ${v.code !== undefined && v.action !== undefined ? promptFr(v.action, v.ref, v.code) : "Utilisez le code de notre dernier message, ou le tableau de bord."}`,
-    },
-    rich: {
-      text: {
-        en: (v) => `${wrongCodeEn(v.ref)} Use the buttons in our latest message, or the dashboard.`,
-        fr: (v) =>
-          `${wrongCodeFr(v.ref)} Utilisez les boutons de notre dernier message, ou le tableau de bord.`,
-      },
-      buttons: [DASHBOARD_BUTTON],
-    },
   }),
 
   "vendor.help": template({
