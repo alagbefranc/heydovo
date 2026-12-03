@@ -11,7 +11,8 @@ import { defineTemplates, money, template } from "./define";
  * No command words (docs/CONVERSATION.md §1.1): a template never says "Reply YES", CHANGE, CANCEL,
  * AGENT and the like. It asks naturally ("Want me to place the order?") and the consent check reads
  * whatever the person replies; typed YES / NO still work without being advertised. The only keyword
- * shown is STOP / ARRÊT, in `marketing.footer_stop`, where law and carriers require it. No template
+ * shown is STOP / ARRÊT, in `marketing.footer_stop` and the opt-in reply `messaging.start_confirmed`
+ * (D-113), where law and carriers require it. No template
  * asks for a typed code (D-074, D-081 A2): "That wasn't me" is the alert's one-use `not_me` link
  * (or a button whose tap reaches our code), and a paid cancellation is confirmed on our page.
  */
@@ -1067,5 +1068,14 @@ export const customerTemplates = defineTemplates({
     /** Appended to every marketing message; never to order, safety or security updates. */
     vars: z.strictObject({}),
     text: { en: () => STOP_LINE_EN, fr: () => STOP_LINE_FR },
+  }),
+  "messaging.start_confirmed": template({
+    audience: "customer",
+    /** Telnyx's one reply to START / UNSTOP from an opted-out number; wording of record for its rule (D-113, D-114). */
+    vars: z.strictObject({}),
+    text: {
+      en: () => `Dovo: You're back! Text us anytime. ${STOP_LINE_EN}.`,
+      fr: () => `Dovo : Vous êtes de retour! Écrivez-nous en tout temps. ${STOP_LINE_FR}.`,
+    },
   }),
 });

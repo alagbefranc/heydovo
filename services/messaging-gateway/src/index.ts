@@ -1,3 +1,166 @@
-// Placeholder. This folder is built in docs/BUILD_PLAN.md step 8.
-// Read this folder's CLAUDE.md before adding code, and add a `test` script with the first code.
-export {};
+import { Config } from "./config";
+import { hyperdriveConnect, postgresDb, postgresStore } from "./db";
+import { correlationIdFrom } from "./lib/correlation";
+import { loadEnv, serviceNameOf } from "./lib/env";
+import { methodNotAllowed, notFound, toErrorBody } from "./lib/errors";
+import { json } from "./lib/http";
+import { createLogger } from "./lib/logger";
+import { uuidv7 } from "./lib/ids";
+import type { Logger } from "./lib/logger";
+import { handleSend, reapSends } from "./outbound";
+import { publishAndReport } from "./publisher";
+import { telnyxSender } from "./telnyx-send";
+import { importPublicKey } from "./verify";
+import { handleWebhook, sweepMedia } from "./webhook";
+
+/**
+ * messaging-gateway, step 8 slices 1 and 2: receiving and sending (CLAUDE.md).
+ * - `POST /webhooks/messaging`: the messaging profile's webhook (src/webhook.ts): inbound messages
+ *   and the receipts of our sends.
+ * - `GET /health`.
+ * - queue: this service's inbox, `message.send` only (src/outbound.ts).
+ * - scheduled, every minute: ends sends left in a try (src/outbound.ts `reapSends`), publishes
+ *   messages whose photo copy never finished (src/webhook.ts `sweepMedia`), then the outbox
+ *   publisher (src/publisher.ts), which also runs after each commit that may have written an event.
+ * No RPC entrypoint yet (lookupNumber and the relay come in later slices).
+ */
+
+const keys = new WeakMap<object, Promise<CryptoKey>>();
+
+const publishNow = (env: Env, log: Logger) =>
+  publishAndReport(
+    postgresDb(hyperdriveConnect(env.HYPERDRIVE)),
+    env as unknown as Record<string, unknown>,
+    log,
+  );
+
+/** The publisher after a commit (and after `first`): never fails the request; the sweep retries. */
+function publishLater(
+  env: Env,
+  ctx: ExecutionContext,
+  log: Logger,
+  first?: Promise<unknown>,
+): void {
+  ctx.waitUntil(
+    (first ?? Promise.resolve())
+      .then(() => publishNow(env, log))
+      .catch((error: unknown) => {
+        log.warn("outbox_publish_failed", { errorType: (error as Error).name });
+      }),
+  );
+}
+
+function sender(config: ReturnType<typeof loadEnv<typeof Config>>) {
+  return telnyxSender(
+    {
+      apiKey: config.TELNYX_API_KEY,
+      from: config.HEYDOVO_NUMBER_E164,
+      messagingProfileId: config.TELNYX_MESSAGING_PROFILE_ID,
+      rcsAgentId: config.TELNYX_RCS_AGENT_ID,
+    },
+    (input, init) => fetch(input, init),
+  );
+}
+
+export default {
+  async fetch(request, env, ctx): Promise<Response> {
+    const correlationId = correlationIdFrom(request);
+    let log = createLogger({ service: serviceNameOf(env), correlationId });
+    try {
+      const config = loadEnv(Config, env, log);
+      log = createLogger({ service: config.SERVICE_NAME, correlationId, level: config.LOG_LEVEL });
+      const { pathname } = new URL(request.url);
+      if (pathname === "/health") {
+        if (request.method !== "GET") throw methodNotAllowed();
+        return json(
+          { status: "ok", service: config.SERVICE_NAME, environment: config.ENVIRONMENT },
+          200,
+          correlationId,
+        );
+      }
+      if (pathname !== "/webhooks/messaging") throw notFound();
+      if (request.method !== "POST") throw methodNotAllowed();
+      let publicKey = keys.get(env);
+      if (publicKey === undefined) {
+        publicKey = importPublicKey(config.TELNYX_PUBLIC_KEY);
+        keys.set(env, publicKey);
+      }
+      const response = await handleWebhook(
+        {
+          store: postgresStore(hyperdriveConnect(env.HYPERDRIVE)),
+          now: () => Date.now(),
+          log,
+          publicKey: await publicKey,
+          optOutKey: config.OPT_OUT_HASH_KEY,
+          profileId: config.TELNYX_MESSAGING_PROFILE_ID,
+          media: {
+            bucket: env.MEDIA_BUCKET,
+            fetch: (input, init) => fetch(input, init),
+            apiKey: config.TELNYX_API_KEY,
+            ourNumber: config.HEYDOVO_NUMBER_E164,
+            log,
+          },
+          defer: (work) => {
+            publishLater(env, ctx, log, work);
+          },
+          limiter: env.RATE_LIMIT_INBOUND,
+        },
+        request,
+        correlationId,
+      );
+      if (response.status === 200) publishLater(env, ctx, log);
+      return response;
+    } catch (error) {
+      const { status, body } = toErrorBody(error, correlationId);
+      if (status >= 500) log.error("request failed", { errorType: (error as Error).name });
+      return json(body, status, correlationId);
+    }
+  },
+
+  async queue(batch, env, ctx): Promise<void> {
+    const log = createLogger({ service: serviceNameOf(env), correlationId: uuidv7() });
+    let config: ReturnType<typeof loadEnv<typeof Config>>;
+    try {
+      config = loadEnv(Config, env, log);
+    } catch {
+      // As fetch: missing config is logged by loadEnv; the batch waits, the same way every time.
+      batch.retryAll({ delaySeconds: 30 });
+      return;
+    }
+    const deps = {
+      store: postgresStore(hyperdriveConnect(env.HYPERDRIVE)),
+      now: () => Date.now(),
+      log: createLogger({
+        service: config.SERVICE_NAME,
+        correlationId: uuidv7(),
+        level: config.LOG_LEVEL,
+      }),
+      optOutKey: config.OPT_OUT_HASH_KEY,
+      sender: sender(config),
+      templates: config.WHATSAPP_TEMPLATES,
+    };
+    for (const message of batch.messages) {
+      try {
+        const decision = await handleSend(deps, message.body, message.attempts);
+        if (decision === "ack") message.ack();
+        else message.retry({ delaySeconds: 30 });
+      } catch (error) {
+        deps.log.error("send_store_failed", { errorType: (error as Error).name });
+        message.retry({ delaySeconds: 30 });
+      }
+    }
+    publishLater(env, ctx, deps.log);
+  },
+
+  async scheduled(_controller, env): Promise<void> {
+    const log = createLogger({ service: serviceNameOf(env), correlationId: uuidv7() });
+    const deps = {
+      store: postgresStore(hyperdriveConnect(env.HYPERDRIVE)),
+      now: () => Date.now(),
+      log,
+    };
+    await reapSends(deps);
+    await sweepMedia(deps);
+    await publishNow(env, log);
+  },
+} satisfies ExportedHandler<Env>;

@@ -168,7 +168,14 @@ export const messagingGatewayEvents = defineEvents({
 
   "messaging.opted_out": {
     producers,
-    consumers: ["user-service", "notification-service"],
+    // agent-orchestrator and order-booking-service: any opt-out during an open over-cap choice
+    // cancels that order; order-booking cancels, the agent closes the choice (D-060, D-111, D-112).
+    consumers: [
+      "user-service",
+      "notification-service",
+      "agent-orchestrator",
+      "order-booking-service",
+    ],
     data: z.object({ phoneE164: E164, keyword: text(20) }),
     shape: "documented",
     note: "Open question: an opt-out from a WhatsApp BSUID with no phone number has no field here.",

@@ -1,0 +1,119 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // messaging-gateway (docs/BUILD_PLAN.md step 8). Slices 1 and 2: the messaging profile's webhook
+  // (POST /webhooks/messaging), GET /health, the message.send consumer and the outbox publisher;
+  // no RPC entrypoint yet. The top level is local development only (made-up ids); staging's
+  // Hyperdrive id and media bucket are listed in infra/bindings/allow-list.json.
+  // Locally, TELNYX_PUBLIC_KEY, HEYDOVO_NUMBER_E164, TELNYX_MESSAGING_PROFILE_ID,
+  // TELNYX_RCS_AGENT_ID and WHATSAPP_TEMPLATES (vars) come from .dev.vars; staging's are in its
+  // block below. OPT_OUT_HASH_KEY and TELNYX_API_KEY are Worker secrets (docs/ENV.md). Without the
+  // required ones the Worker refuses to serve (src/config.ts).
+  "name": "heydovo-messaging-gateway",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  // pg needs Node's APIs (net, tls via cloudflare:sockets).
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+  "send_metrics": false,
+  "workers_dev": false,
+  "preview_urls": false,
+  "vars": {
+    "SERVICE_NAME": "messaging-gateway",
+    "ENVIRONMENT": "local",
+    "LOG_LEVEL": "debug",
+  },
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "local-messaging",
+      // A local database only; "local" is a made-up password, never a real one.
+      "localConnectionString": "postgres://svc_messaging_app:local@127.0.0.1:54322/postgres",
+    },
+  ],
+  // Slice 2: photos (private R2), the inbox of message.send (4 retries, then its own dead-letter
+  // queue: src/outbound.ts MAX_ATTEMPTS is 5 deliveries), the inboxes of the services that consume
+  // our events (src/publisher.ts, from the contracts), and the outbox sweep every minute.
+  "r2_buckets": [{ "binding": "MEDIA_BUCKET", "bucket_name": "local-media" }],
+  "queues": {
+    "producers": [
+      { "binding": "TO_AGENT_ORCHESTRATOR", "queue": "heydovo-local-agent-orchestrator" },
+      { "binding": "TO_ANALYTICS", "queue": "heydovo-local-analytics-service" },
+      { "binding": "TO_AUTH_SECURITY", "queue": "heydovo-local-auth-security-service" },
+      { "binding": "TO_NOTIFICATION", "queue": "heydovo-local-notification-service" },
+      { "binding": "TO_ORDER_BOOKING", "queue": "heydovo-local-order-booking-service" },
+      { "binding": "TO_USER_SERVICE", "queue": "heydovo-local-user-service" },
+    ],
+    "consumers": [
+      {
+        "queue": "heydovo-local-messaging-gateway",
+        "max_batch_size": 10,
+        "max_retries": 4,
+        "dead_letter_queue": "heydovo-local-messaging-gateway-dlq",
+      },
+    ],
+  },
+  "triggers": { "crons": ["* * * * *"] },
+  // Inbound messages per sender (D-113): 30 a minute. Listed on infra/bindings/allow-list.json
+  // `ratelimits`; the namespace id is made up locally.
+  "ratelimits": [
+    {
+      "name": "RATE_LIMIT_INBOUND",
+      "namespace_id": "1101",
+      "simple": { "limit": 30, "period": 60 },
+    },
+  ],
+  "env": {
+    "staging": {
+      "name": "heydovo-messaging-gateway-staging",
+      "workers_dev": false,
+      "preview_urls": false,
+      // The messaging profile's webhook (Telnyx → this Worker, docs/THREAT_MODEL.md boundary 2):
+      // only POST /webhooks/messaging and GET /health answer, every other path 404 (src/index.ts).
+      // Cloudflare creates the DNS record and certificate (custom domain), as template-staging.
+      "routes": [{ "pattern": "messaging-staging.heydovo.com", "custom_domain": true }],
+      // Public values (docs/ENV.md). The profile and number are heydovo-staging's (D-072).
+      // TELNYX_PUBLIC_KEY: the account's webhook signing key, public by design (Telnyx GET
+      // /v2/public_key, read 2026-12-03). OPT_OUT_HASH_KEY and TELNYX_API_KEY are Worker secrets,
+      // never in this file.
+      "vars": {
+        "SERVICE_NAME": "messaging-gateway",
+        "ENVIRONMENT": "staging",
+        "LOG_LEVEL": "info",
+        "HEYDOVO_NUMBER_E164": "+14375633122",
+        "TELNYX_MESSAGING_PROFILE_ID": "4001a234-63ae-4013-bba4-0ed6ff2d871c",
+        "TELNYX_PUBLIC_KEY": "xLUE2/J5rukcEe0if7ucfiWEkQRtulIAy6CRS/uAjiQ=",
+        "TELNYX_RCS_AGENT_ID": "",
+        "WHATSAPP_TEMPLATES": "{}",
+      },
+      // heydovo-staging-messaging (svc_messaging_app, query caching off).
+      "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "c9f1a4bd43034ec18689303f7d884f7f" }],
+      "r2_buckets": [{ "binding": "MEDIA_BUCKET", "bucket_name": "heydovo-staging-media" }],
+      "queues": {
+        "producers": [
+          { "binding": "TO_AGENT_ORCHESTRATOR", "queue": "heydovo-staging-agent-orchestrator" },
+          { "binding": "TO_ANALYTICS", "queue": "heydovo-staging-analytics-service" },
+          { "binding": "TO_AUTH_SECURITY", "queue": "heydovo-staging-auth-security-service" },
+          { "binding": "TO_NOTIFICATION", "queue": "heydovo-staging-notification-service" },
+          { "binding": "TO_ORDER_BOOKING", "queue": "heydovo-staging-order-booking-service" },
+          { "binding": "TO_USER_SERVICE", "queue": "heydovo-staging-user-service" },
+        ],
+        "consumers": [
+          {
+            "queue": "heydovo-staging-messaging-gateway",
+            "max_batch_size": 10,
+            "max_retries": 4,
+            "dead_letter_queue": "heydovo-staging-messaging-gateway-dlq",
+          },
+        ],
+      },
+      "triggers": { "crons": ["* * * * *"] },
+      "ratelimits": [
+        {
+          "name": "RATE_LIMIT_INBOUND",
+          "namespace_id": "1102",
+          "simple": { "limit": 30, "period": 60 },
+        },
+      ],
+    },
+  },
+}

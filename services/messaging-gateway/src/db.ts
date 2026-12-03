@@ -1,0 +1,294 @@
+import { postgresOutbox } from "@heydovo/sdk";
+import type { SqlDb, SqlTx } from "@heydovo/sdk";
+import { Client } from "pg";
+
+import type { Channel, DeliveredChannel, InboundType, OutboundStatus, Store, Tx } from "./store";
+
+/**
+ * The one data module of messaging-gateway (docs/SECURITY.md, Platform; docs/RLS_POLICIES.md), from
+ * user-service's pattern: every query runs inside `withActor`, one short transaction with the actor
+ * set transaction-locally, so a pooled Hyperdrive connection never carries it over. Parameterised
+ * single statements only. The webhook acts for no known person: actor kind `system`.
+ * infra/db/tests/21_messaging_inbound.sql and 22_messaging_sending.sql run every statement below
+ * verbatim as svc_messaging_app (test/db.test.ts keeps the texts equal).
+ */
+
+export interface Queryable {
+  query(text: string, values: readonly unknown[]): Promise<{ rows: readonly unknown[] }>;
+}
+
+export interface Connection extends Queryable {
+  end(): Promise<void>;
+}
+
+export type Connect = () => Promise<Connection>;
+
+export const SET_ACTOR_SQL =
+  "select set_config('app.actor_kind', $1, true), set_config('app.user_id', $2, true)";
+
+export async function withSystem<T>(
+  connect: Connect,
+  work: (db: Queryable) => Promise<T>,
+): Promise<T> {
+  const connection = await connect();
+  try {
+    await connection.query("begin transaction read write", []);
+    try {
+      await connection.query(SET_ACTOR_SQL, ["system", ""]);
+      const result = await work(connection);
+      await connection.query("commit", []);
+      return result;
+    } catch (error) {
+      await connection.query("rollback", []).catch(() => undefined);
+      throw error;
+    }
+  } finally {
+    await connection.end().catch(() => undefined);
+  }
+}
+
+/** A Hyperdrive connection (one per call; Hyperdrive pools them), bounded in time. */
+export function hyperdriveConnect(hyperdrive: Hyperdrive): Connect {
+  return async () => {
+    const client = new Client({
+      connectionString: hyperdrive.connectionString,
+      connectionTimeoutMillis: 5_000,
+      query_timeout: 5_000,
+    });
+    await client.connect();
+    return {
+      query: async (text, values) => client.query(text, [...values]),
+      end: () => client.end(),
+    };
+  };
+}
+
+// --- Statements ----------------------------------------------------------------------------------
+
+export const INBOUND_INSERT_SQL = `insert into messaging.inbound_messages (id, provider_message_id,
+  from_e164, channel, type, button_id, text_redacted, redaction_kinds, source_tag, received_at,
+  media_keys, media_pending)
+  values ($1, $2, $3, $4, $5, $6, $7, $8::text[], $9, $10, $11::text[], $12)
+  on conflict (provider_message_id) do nothing returning id`;
+export const OPT_OUT_INSERT_SQL = `insert into messaging.opt_outs (phone_hash, keyword, at)
+  values ($1, $2, $3) on conflict (phone_hash) do nothing returning phone_hash`;
+export const OPT_OUT_DELETE_SQL =
+  "delete from messaging.opt_outs where phone_hash = $1 returning phone_hash";
+export const OPT_OUT_SELECT_SQL = "select at from messaging.opt_outs where phone_hash = $1";
+/** Never moves back in time; the WhatsApp window is the latest WhatsApp message + 24 h. */
+export const CONTACT_UPSERT_SQL = `insert into messaging.contact_channels as c (phone_e164,
+  last_inbound_channel, last_inbound_at, whatsapp_window_expires_at)
+  values ($1, $2, $3, case when $2 = 'whatsapp' then $3::timestamptz + interval '24 hours' end)
+  on conflict (phone_e164) do update set
+    last_inbound_channel = case when excluded.last_inbound_at >= c.last_inbound_at
+      then excluded.last_inbound_channel else c.last_inbound_channel end,
+    last_inbound_at = greatest(c.last_inbound_at, excluded.last_inbound_at),
+    whatsapp_window_expires_at = greatest(c.whatsapp_window_expires_at,
+      excluded.whatsapp_window_expires_at)`;
+export const CONTACT_SELECT_SQL = `select last_inbound_channel, last_inbound_at,
+  whatsapp_window_expires_at from messaging.contact_channels where phone_e164 = $1`;
+/** Once: the photo keys of a message still pending, and what message.received needs. */
+export const MEDIA_FINISH_SQL = `update messaging.inbound_messages set media_keys = $2::text[],
+  media_pending = false where provider_message_id = $1 and media_pending
+  returning from_e164, channel, type, text_redacted, redaction_kinds`;
+export const MEDIA_STALE_SQL = `select provider_message_id from messaging.inbound_messages
+  where media_pending and received_at < $1 order by received_at limit $2`;
+/** A new key, or a try released for a retry (Telnyx did not take it). */
+export const SEND_CLAIM_SQL = `insert into messaging.outbound_messages as o (id, idempotency_key,
+  to_e164, priority, text_redacted, status, claimed_at, claim_token, created_at)
+  values ($1, $2, $3, $4, $5, 'sending', $6, $7, $6)
+  on conflict (idempotency_key) do update set claimed_at = excluded.claimed_at,
+    claim_token = excluded.claim_token
+  where o.status = 'sending' and o.claim_token is null
+  returning id`;
+/** A try that held its claim too long may have reached Telnyx: ended, never resent. */
+export const SEND_ABANDON_SQL = `update messaging.outbound_messages set status = 'unknown',
+  error = 'send_unknown', claimed_at = null, claim_token = null
+  where idempotency_key = $1 and status = 'sending' and claim_token is not null
+    and claimed_at < $2
+  returning id`;
+/** Sent with no final receipt for too long (the sweep logs it; nothing is published). */
+export const SEND_UNCONFIRM_SQL = `update messaging.outbound_messages set status = 'unconfirmed'
+  where status = 'sent' and sent_at < $1 returning id`;
+export const SEND_STATUS_SQL =
+  "select status from messaging.outbound_messages where idempotency_key = $1";
+/** Only the claim's holder: a slower try whose claim was taken over changes nothing. */
+export const SEND_FINISH_SQL = `update messaging.outbound_messages set status = $3,
+  channel_requested = $4, channel_delivered = $5, provider_message_id = $6, error = $7,
+  sent_at = case when $3 = 'sent' then $8::timestamptz end, claimed_at = null, claim_token = null
+  where id = $1 and claim_token = $2 and status = 'sending' returning id`;
+export const SEND_PROVIDER_ID_SQL = `update messaging.outbound_messages
+  set provider_message_id = $2 where id = $1 and provider_message_id is null`;
+export const SEND_RELEASE_SQL = `update messaging.outbound_messages set claimed_at = null,
+  claim_token = null where id = $1 and claim_token = $2 and status = 'sending'`;
+/** Sends the queue gave up on, or whose try died: unknown if a try held it, else unavailable. */
+export const SEND_REAP_SQL = `update messaging.outbound_messages set
+  status = case when claim_token is null then 'failed' else 'unknown' end,
+  error = case when claim_token is null then 'provider_unavailable' else 'send_unknown' end,
+  claimed_at = null, claim_token = null
+  where status = 'sending' and coalesce(claimed_at, created_at) < $1
+  returning id, error`;
+/**
+ * Forward only: a receipt moves only a message not yet final (`unknown`: a try that lost its
+ * claim but stored Telnyx's id), never `unconfirmed` back to `sent`, so a final one counts once.
+ */
+export const RECEIPT_SQL = `update messaging.outbound_messages set status = $2,
+  channel_delivered = coalesce($3, channel_delivered), error = coalesce($4, error),
+  delivered_at = case when $2 = 'delivered' then $5::timestamptz else delivered_at end
+  where provider_message_id = $1 and status in ('sending', 'sent', 'unconfirmed', 'unknown')
+    and not (status = 'unconfirmed' and $2 = 'sent')
+  returning id, to_e164, channel_delivered`;
+
+const outbox = postgresOutbox("messaging");
+
+/** The transaction's statements over one connection. */
+export function postgresTx(db: Queryable): Tx {
+  const changed = async (text: string, values: readonly unknown[]) =>
+    (await db.query(text, values)).rows.length > 0;
+  const sql: SqlTx = {
+    query: async (text, params = []) =>
+      (await db.query(text, params)).rows as Record<string, unknown>[],
+  };
+  return {
+    insertInbound: (row) =>
+      changed(INBOUND_INSERT_SQL, [
+        row.id,
+        row.providerMessageId,
+        row.fromE164,
+        row.channel,
+        row.type,
+        row.buttonId ?? null,
+        row.textRedacted,
+        row.redactionKinds,
+        row.sourceTag ?? null,
+        row.receivedAt,
+        row.mediaKeys,
+        row.mediaPending,
+      ]),
+    optOut: (phoneHash, keyword, at) => changed(OPT_OUT_INSERT_SQL, [phoneHash, keyword, at]),
+    optIn: (phoneHash) => changed(OPT_OUT_DELETE_SQL, [phoneHash]),
+    optedOutAt: async (phoneHash) => {
+      const row = (await db.query(OPT_OUT_SELECT_SQL, [phoneHash])).rows[0] as
+        { at: Date | string } | undefined;
+      return row === undefined ? undefined : new Date(row.at);
+    },
+    touchContact: async (phoneE164, channel, at) => {
+      await db.query(CONTACT_UPSERT_SQL, [phoneE164, channel, at]);
+    },
+    contact: async (phoneE164) => {
+      const row = (await db.query(CONTACT_SELECT_SQL, [phoneE164])).rows[0] as
+        | {
+            last_inbound_channel: Channel;
+            last_inbound_at: Date | string;
+            whatsapp_window_expires_at: Date | string | null;
+          }
+        | undefined;
+      if (row === undefined) return undefined;
+      return {
+        lastInboundChannel: row.last_inbound_channel,
+        lastInboundAt: new Date(row.last_inbound_at),
+        whatsappWindowExpiresAt:
+          row.whatsapp_window_expires_at === null
+            ? undefined
+            : new Date(row.whatsapp_window_expires_at),
+      };
+    },
+    finishMedia: async (providerMessageId, keys) => {
+      const row = (await db.query(MEDIA_FINISH_SQL, [providerMessageId, keys])).rows[0] as
+        | {
+            from_e164: string;
+            channel: Channel;
+            type: InboundType;
+            text_redacted: string;
+            redaction_kinds: string[];
+          }
+        | undefined;
+      return row === undefined
+        ? undefined
+        : {
+            fromE164: row.from_e164,
+            channel: row.channel,
+            type: row.type,
+            textRedacted: row.text_redacted,
+            redactionKinds: row.redaction_kinds,
+          };
+    },
+    staleMedia: async (before, limit) =>
+      (
+        (await db.query(MEDIA_STALE_SQL, [before, limit])).rows as {
+          provider_message_id: string;
+        }[]
+      ).map((row) => row.provider_message_id),
+    claimSend: async (row, at, token) => {
+      const claimed = (
+        await db.query(SEND_CLAIM_SQL, [
+          row.id,
+          row.idempotencyKey,
+          row.toE164,
+          row.priority,
+          row.textRedacted,
+          at,
+          token,
+        ])
+      ).rows[0] as { id: string } | undefined;
+      return claimed?.id;
+    },
+    abandonSend: async (key, before) => {
+      const row = (await db.query(SEND_ABANDON_SQL, [key, before])).rows[0] as
+        { id: string } | undefined;
+      return row?.id;
+    },
+    unconfirmSends: async (before) => (await db.query(SEND_UNCONFIRM_SQL, [before])).rows.length,
+    sendStatus: async (key) => {
+      const row = (await db.query(SEND_STATUS_SQL, [key])).rows[0] as
+        { status: OutboundStatus } | undefined;
+      return row?.status;
+    },
+    finishSend: (id, token, r) =>
+      changed(SEND_FINISH_SQL, [
+        id,
+        token,
+        r.status,
+        r.channelRequested ?? null,
+        r.channelDelivered ?? null,
+        r.providerMessageId ?? null,
+        r.error ?? null,
+        r.at,
+      ]),
+    setProviderId: async (id, providerMessageId) => {
+      await db.query(SEND_PROVIDER_ID_SQL, [id, providerMessageId]);
+    },
+    releaseSend: async (id, token) => {
+      await db.query(SEND_RELEASE_SQL, [id, token]);
+    },
+    reapSends: async (before) =>
+      (await db.query(SEND_REAP_SQL, [before])).rows as { id: string; error: string }[],
+    receipt: async (providerMessageId, status, channel, error, at) => {
+      const row = (
+        await db.query(RECEIPT_SQL, [providerMessageId, status, channel ?? null, error ?? null, at])
+      ).rows[0] as
+        { id: string; to_e164: string; channel_delivered: DeliveredChannel | null } | undefined;
+      return row === undefined
+        ? undefined
+        : { id: row.id, toE164: row.to_e164, channel: row.channel_delivered ?? undefined };
+    },
+    writeEvent: (envelope) => outbox.insert(sql, envelope),
+  };
+}
+
+export function postgresStore(connect: Connect): Store {
+  return { tx: (work) => withSystem(connect, (db) => work(postgresTx(db))) };
+}
+
+/** The sdk's database interface (the outbox publisher), as system, one transaction per call. */
+export function postgresDb(connect: Connect): SqlDb {
+  return {
+    transaction: (fn) =>
+      withSystem(connect, (db) =>
+        fn({
+          query: async (text, params = []) =>
+            (await db.query(text, params)).rows as Record<string, unknown>[],
+        }),
+      ),
+  };
+}

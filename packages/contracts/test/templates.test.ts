@@ -46,6 +46,7 @@ const CUSTOMER_KEYS = [
   "muse.link_sent",
   "delivery.short_delay",
   "marketing.footer_stop",
+  "messaging.start_confirmed",
 ];
 
 const VENDOR_KEYS = [
@@ -79,8 +80,10 @@ const NOT_ME_LINK_KEYS = [
 /** Customer "Was this you?" alerts (docs/CONVERSATION.md §6): buttons when rich, a coded reply when plain. */
 const WAS_THIS_YOU_KEYS = ["security.was_this_you", "security.unfrozen", "muse.linked"];
 
-/** The only template that may show a keyword: the marketing opt-out line. */
+/** The only templates that may show a keyword: the marketing opt-out line and the opt-in reply (D-113). */
 const STOP_FOOTER = "marketing.footer_stop";
+const START_CONFIRMED = "messaging.start_confirmed";
+const KEYWORD_ALLOWED = [STOP_FOOTER, START_CONFIRMED];
 
 /**
  * Words no template may ask anyone to type (docs/CONVERSATION.md §1.1, §5). Typed, they still work
@@ -115,7 +118,12 @@ const KEYWORDS = [
   "PRÊT",
   "REMIS",
 ];
-const KEYWORD = new RegExp(`(?<![\\p{L}\\p{N}])(?:${KEYWORDS.join("|")})(?![\\p{L}\\p{N}])`, "u");
+const keywordPattern = (words: readonly string[]) =>
+  new RegExp(`(?<![\\p{L}\\p{N}])(?:${words.join("|")})(?![\\p{L}\\p{N}])`, "u");
+const KEYWORD = keywordPattern(KEYWORDS);
+/** The opt-in reply may show STOP / ARRÊT (its opt-out line), and no other keyword. */
+const KEYWORD_BUT_STOP = keywordPattern(KEYWORDS.filter((w) => w !== "STOP" && w !== "ARRÊT"));
+const STOP_INSTRUCTION = /^(?:Reply STOP|Répondez ARRÊT)$/u;
 
 /** "Reply X" / "Répondez X" where X starts with a capital or a digit: allowed only for a reply code. */
 const REPLY_INSTRUCTION =
@@ -156,9 +164,9 @@ function allTexts(def: TemplateDef): string[] {
 }
 
 describe("template registry", () => {
-  it("has exactly the 48 documented keys", () => {
+  it("has exactly the 49 documented keys", () => {
     expect(Object.keys(TEMPLATES).sort()).toEqual([...CUSTOMER_KEYS, ...VENDOR_KEYS].sort());
-    expect(ALL_TEMPLATES).toHaveLength(48);
+    expect(ALL_TEMPLATES).toHaveLength(49);
   });
 
   it("puts each key in the right audience", () => {
@@ -280,7 +288,18 @@ describe.each(ALL_TEMPLATES.map((def) => [def.key, def] as const))("%s", (key, d
     }
   });
 
-  if (key !== STOP_FOOTER) {
+  if (key === START_CONFIRMED) {
+    it("asks for no keyword but STOP / ARRÊT (its opt-out line)", () => {
+      for (const t of allTexts(def)) {
+        expect(t).not.toMatch(KEYWORD_BUT_STOP);
+        for (const instruction of t.match(REPLY_INSTRUCTION) ?? []) {
+          expect(instruction, t).toMatch(STOP_INSTRUCTION);
+        }
+      }
+    });
+  }
+
+  if (!KEYWORD_ALLOWED.includes(key)) {
     it("never asks anyone to type a keyword", () => {
       for (const t of allTexts(def)) {
         expect(t).not.toMatch(KEYWORD);
@@ -362,11 +381,14 @@ describe("customer templates", () => {
     ).toEqual(["security.not_me_link", ...WAS_THIS_YOU_KEYS].sort());
   });
 
-  it("marketing.footer_stop is the STOP / ARRÊT line, and the only keyword anywhere", () => {
+  it("STOP / ARRÊT appear only in the marketing footer and the opt-in reply", () => {
     const def = TEMPLATES[STOP_FOOTER];
     expect(render(def, "en", {}).text).toBe("Reply STOP to unsubscribe");
     expect(render(def, "fr", {}).text).toBe("Répondez ARRÊT pour vous désabonner");
-    for (const other of ALL_TEMPLATES.filter((d) => d.key !== STOP_FOOTER)) {
+    const optIn = TEMPLATES["messaging.start_confirmed"];
+    expect(render(optIn, "en", {}).text).toContain("Reply STOP to unsubscribe");
+    expect(render(optIn, "fr", {}).text).toContain("Répondez ARRÊT pour vous désabonner");
+    for (const other of ALL_TEMPLATES.filter((d) => !KEYWORD_ALLOWED.includes(d.key))) {
       for (const t of allTexts(other)) expect(t, other.key).not.toMatch(/STOP|ARRÊT/);
     }
   });

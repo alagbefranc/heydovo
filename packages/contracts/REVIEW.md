@@ -6,7 +6,7 @@ Every contract is a **v1 draft** until its service is built. "From" says where a
 `documented` (written in the docs), `designed` (worked out in this package) or `mixed`.
 A named type such as `Uuid`, `Cents` or `E164` is defined in `src/common`.
 
-Totals: 143 methods (67 web-facing), 92 events, 22 agent tools, 48 templates.
+Totals: 143 methods (67 web-facing), 92 events, 22 agent tools, 49 templates.
 
 ## admin-service
 
@@ -181,7 +181,7 @@ Totals: 143 methods (67 web-facing), 92 events, 22 agent tools, 48 templates.
 | `message.received` | agent-orchestrator, analytics-service | { fromE164?: E164, fromBsuid?: Bsuid, channel: Channel, type: InboundMessageType, textRedacted: string, redactions: RedactionKind[], buttonId?: string, listRowId?: string, location?: { point: Point, label?: string }, mediaRefs: string[], providerMessageId: string } | buttonId | mixed | Fields as documented; bounds, the message types and the location shape are designed. There is deliberately no raw-text field. |
 | `message.delivered` | agent-orchestrator, notification-service | { messageId: Uuid, channel: DeliveredChannel } | – | mixed |  |
 | `message.failed` | agent-orchestrator, notification-service | { messageId: Uuid, error: string } | – | mixed | `messageId` is the id of the message.send event. `error` is a code only, never a provider message. |
-| `messaging.opted_out` | user-service, notification-service | { phoneE164: E164, keyword: string } | – | documented | Open question: an opt-out from a WhatsApp BSUID with no phone number has no field here. |
+| `messaging.opted_out` | user-service, notification-service, agent-orchestrator, order-booking-service | { phoneE164: E164, keyword: string } | – | documented | Open question: an opt-out from a WhatsApp BSUID with no phone number has no field here. |
 | `messaging.opted_in` | user-service, notification-service | { phoneE164: E164, keyword: string } | – | documented |  |
 | `security.secret_exposed` | auth-security-service, agent-orchestrator | { phoneE164?: E164, bsuid?: Bsuid, kind: SecretKind } | – | documented | Never the digits. Open question: §23 masks Meta Muse tool arguments "as in §15", which would make mcp-connector-service a producer too; the table lists only messaging-gateway. |
 
@@ -465,6 +465,7 @@ French copy reviewed by a native speaker: **no**. Words to confirm: RAMASSAGE, P
 | `muse.link_sent` | customer | { clientName: string, purpose: "link" \| "order" \| "booking" \| "topup" \| "cancel", ref?: OrderRef, url: HttpsUrl, expiresMinutes: int } | open_link | yes | – |
 | `delivery.short_delay` | customer | { ref: OrderRef } | – | yes | – |
 | `marketing.footer_stop` | customer | {} | – | – | – |
+| `messaging.start_confirmed` | customer | {} | – | – | – |
 | `vendor.new_order` | vendor | { ref: OrderRef, items: string, subtotalCents: PositiveCents, fulfilment: "delivery" \| "pickup", acceptMinutes: int } | accept, decline | yes | – |
 | `vendor.new_booking` | vendor | { ref: OrderRef, service: string, slot: string, area: string, calloutCents: Cents, acceptMinutes: int } | accept, decline | yes | – |
 | `vendor.order_reminder` | vendor | { ref: OrderRef, minutesLeft: int } | accept, decline | yes | – |
@@ -511,7 +512,6 @@ French copy reviewed by a native speaker: **no**. Words to confirm: RAMASSAGE, P
 | `muse.unlinked` | customer | 22 | Confirmation after the owner texts UNLINK or unlinks a client on the clients page (§24). |
 | `vendor.block_lifted` | vendor | 19 | §18: the owner is told by text when staff lift a block; security.unfrozen covers customers, staff-phone and command-lock lifts have no key. |
 | `messaging.stop_confirmed` | customer | 8 | Reply to STOP / ARRÊT (opt-out) handled in messaging-gateway. |
-| `messaging.start_confirmed` | customer | 8 | Reply to START / REPRENDRE (opt-in) handled in messaging-gateway. |
 | `messaging.help` | customer | 8 | Carrier-required reply to HELP / AIDE handled in messaging-gateway before the agent. |
 | `wallet.closed` | customer | 12 | closeWallet / wallet.closed: the refunded amount and any remainder. |
 | `privacy.erasure_done` | customer | 7 | Confirmation that the account was deleted or anonymised (§22). |

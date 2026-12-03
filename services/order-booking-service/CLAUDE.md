@@ -22,7 +22,7 @@ Owns every order (delivery or pickup) and every trade booking from draft to comp
 
 ## Events
 Publishes: order.* and booking.* (see docs/CONTRACTS.md).
-Consumes: pin.verified, payment.succeeded, payment.failed, delivery.*, quote.accepted, dispute.resolved.
+Consumes: pin.verified, payment.succeeded, payment.failed, delivery.*, quote.accepted, dispute.resolved, messaging.opted_out (D-112: any opt-out during an open over-cap choice cancels that order, full refund, the vendor paid for prepared items, D-060; idempotent on the event id).
 
 ## Must never
 - Move money itself, confirm without a matching PIN/payment event, or charge more than the shown summary.
