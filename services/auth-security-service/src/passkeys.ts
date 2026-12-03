@@ -13,6 +13,7 @@ import { liveLink } from "./pins";
 import type { PinDeps, ResetCheckSource, ResetPasses } from "./pins";
 import { invariant, refuse } from "./refuse";
 import type { AuthStore, LinkRow } from "./store";
+import { base64Url } from "./lib/bytes";
 
 /**
  * Passkeys (D-076, D-081 A3, B2, C3, C5; library D-092; D-093) on the secure pages. D-081 B2's
@@ -59,12 +60,6 @@ const methods = authSecurityMethods;
 type StartOutput = z.input<typeof methods.startPasskeyCheck.output>;
 type FinishOutput = z.input<typeof methods.finishPasskeyCheck.output>;
 type StartRegistrationOutput = z.input<typeof methods.startPasskeyRegistration.output>;
-
-function base64Url(bytes: Uint8Array): string {
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
-}
 
 /** 32 random bytes, base64url: a challenge, a pass or a ticket. */
 const secret = (): string => base64Url(crypto.getRandomValues(new Uint8Array(32)));
@@ -370,12 +365,13 @@ export async function refuseIfHeld(
   deps: Pick<RegistrationDeps, "pinStore">,
   userId: string,
 ): Promise<void> {
-  const held = await deps.pinStore.transaction(
-    async (tx) =>
-      (await tx.activeBlocks(userId, REGISTRATION_HELD)).length > 0 ||
-      (await tx.pinForUpdate(userId))?.resetRequiredAt !== undefined,
+  // Plain reads (no row lock, no write transaction): a page that acts re-checks under its own lock.
+  const blocks = await deps.pinStore.transaction(
+    (tx) => tx.activeBlocks(userId, REGISTRATION_HELD),
+    "read",
   );
-  if (held) throw refuse("FORBIDDEN");
+  const pin = await deps.pinStore.findPin(userId);
+  if (blocks.length > 0 || pin?.resetRequiredAt !== undefined) throw refuse("FORBIDDEN");
 }
 
 export async function startPasskeyRegistration(

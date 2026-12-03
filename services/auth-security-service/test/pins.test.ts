@@ -272,6 +272,20 @@ describe("verifyPin", () => {
     await expect(h.verifyPin({ token: next.token, pin: PIN }, meta())).resolves.toEqual({ ok: true });
   }); // prettier-ignore
 
+  it("a voided approval gives its amount back to the cap", async () => {
+    const d = await deps();
+    const userId = uuidv7();
+    withPin(d, userId);
+    d.store.blocks.push(
+      block({ kind: "post_reset_cap", subjectId: userId, setAt: new Date(NOW - HOUR), until: new Date(NOW + 23 * HOUR) }),
+    ); // prettier-ignore
+    const h = createHandlers(d);
+    await h.verifyPin({ token: (await approveLink(d, { userId, amountCents: 5000 })).token, pin: PIN }, meta());
+    for (const approval of d.pinStore.approvals) approval.voidedAt = new Date(NOW);
+    const next = await approveLink(d, { userId, amountCents: 5000 });
+    await expect(h.verifyPin({ token: next.token, pin: PIN }, meta())).resolves.toEqual({ ok: true });
+  }); // prettier-ignore
+
   it("asks for the one-time code first where the first-spend rules say so", async () => {
     const d = await deps();
     const userId = uuidv7();

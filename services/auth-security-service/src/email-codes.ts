@@ -14,6 +14,7 @@ import { liveLink } from "./pins";
 import { invariant, refuse } from "./refuse";
 import type { UserProfileSource } from "./sources";
 import type { AuthStore, LinkRow } from "./store";
+import { base64Url, sameBytes as sameHex } from "./lib/bytes";
 
 /**
  * The emailed code (D-076, D-081 C3, C5, C8, D-082 3.6, D-094 items 1, 2 and 4) on the `pin_reset`
@@ -75,20 +76,6 @@ export interface EmailCodeDeps extends Pick<PasskeyDeps, "passkeys" | "webauthn"
 }
 
 const methods = authSecurityMethods;
-const encoder = new TextEncoder();
-
-function base64Url(bytes: Uint8Array): string {
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
-}
-
-function sameHex(a: string, b: string): boolean {
-  const x = encoder.encode(a);
-  const y = encoder.encode(b);
-  if (x.byteLength !== y.byteLength) return false;
-  return crypto.subtle.timingSafeEqual(x, y);
-}
 
 function hasherOf(deps: Pick<EmailCodeDeps, "otpHasher">): OtpHasher {
   if (deps.otpHasher === undefined) throw invariant("UNAVAILABLE", "email codes: no OTP_PEPPER");

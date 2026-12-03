@@ -145,7 +145,7 @@
   },
   "event:message.send@1": {
     "status": "draft",
-    "fingerprint": "a2b7eda393fcdda1"
+    "fingerprint": "be05b2762411286b"
   },
   "event:messaging.opted_in@1": {
     "status": "draft",
@@ -405,11 +405,11 @@
   },
   "rpc:auth-security-service.finishEmailCode@1": {
     "status": "draft",
-    "fingerprint": "a899be02e30c4d9e"
+    "fingerprint": "2d03038d643e30f1"
   },
   "rpc:auth-security-service.finishPasskeyCheck@1": {
     "status": "draft",
-    "fingerprint": "a15a45036bd5fccb"
+    "fingerprint": "8e22feb3daf7640b"
   },
   "rpc:auth-security-service.finishPasskeyRegistration@1": {
     "status": "draft",
@@ -465,7 +465,7 @@
   },
   "rpc:auth-security-service.setPin@1": {
     "status": "draft",
-    "fingerprint": "6a3a7d150744e988"
+    "fingerprint": "1dd6e377312fd03d"
   },
   "rpc:auth-security-service.startEmailCode@1": {
     "status": "draft",
@@ -473,7 +473,7 @@
   },
   "rpc:auth-security-service.startFactorAdd@1": {
     "status": "draft",
-    "fingerprint": "876c48a8b510f96c"
+    "fingerprint": "c536473b617e2090"
   },
   "rpc:auth-security-service.startOtp@1": {
     "status": "draft",
@@ -493,7 +493,7 @@
   },
   "rpc:auth-security-service.unfreeze@1": {
     "status": "draft",
-    "fingerprint": "27fe4e57389a31a8"
+    "fingerprint": "3e236628769e56d6"
   },
   "rpc:auth-security-service.useVendorActionLink@1": {
     "status": "draft",

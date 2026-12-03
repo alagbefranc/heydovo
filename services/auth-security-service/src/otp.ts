@@ -17,6 +17,7 @@ import type { LinkDeps } from "./links";
 import type { OtpPurpose as OtpPurposeName, OtpRow, PinStore } from "./pin-store";
 import { invariant, refuse } from "./refuse";
 import type { LinkRow } from "./store";
+import { hex, sameBytes as sameHex } from "./lib/bytes";
 
 /**
  * One-time codes (docs/ALGORITHMS.md §9, docs/AUTH.md §2; D-021, D-075, D-082 item 4): `startOtp`
@@ -82,7 +83,7 @@ export function otpHasherFrom(pepper: string | undefined): OtpHasher | undefined
         await key,
         encoder.encode(`${challengeId}:${code}`),
       );
-      return Array.from(new Uint8Array(mac), (b) => b.toString(16).padStart(2, "0")).join("");
+      return hex(mac);
     },
   };
 }
@@ -265,13 +266,6 @@ export async function startOtp(
     expiresAt: outcome.expiresAt.toISOString(),
     sendsLeft: Math.max(0, deps.otpSettings.maxSends - outcome.sent),
   };
-}
-
-function sameHex(a: string, b: string): boolean {
-  const x = encoder.encode(a);
-  const y = encoder.encode(b);
-  if (x.byteLength !== y.byteLength) return false;
-  return crypto.subtle.timingSafeEqual(x, y);
 }
 
 type Refusal = Parameters<typeof refuse>[0];

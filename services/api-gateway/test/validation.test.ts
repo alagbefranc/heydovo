@@ -12,13 +12,16 @@ const route = routeOf("catalogue-quotes-service.submitQuote");
 const sensitiveRoute = routeOf("auth-security-service.verifyPin");
 
 describe("a body the route's schema refuses", () => {
-  it("an unknown field: 400 with its path, and nothing reaches a service", async () => {
+  it("an unknown field: 400 that never echoes the sender's key name, and nothing reaches a service", async () => {
     const world = await makeWorld();
-    const response = await world.send(route, { body: { ...bodyFor(route), discountCents: 100 } });
+    const response = await world.send(route, {
+      body: { ...bodyFor(route), "<img src=x>discountCents": 100 },
+    });
     expect(response.status).toBe(400);
     const error = await errorOf(response);
     expect(error.code).toBe("VALIDATION_FAILED");
-    expect(JSON.stringify(error.details)).toContain("discountCents");
+    expect(JSON.stringify(error.details)).not.toContain("discountCents");
+    expect(JSON.stringify(error.details)).toContain("Invalid");
     expect(world.calls()).toHaveLength(0);
   });
 

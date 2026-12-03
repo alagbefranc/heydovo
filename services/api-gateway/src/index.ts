@@ -23,6 +23,8 @@ import { createUpstream } from "./upstream";
 export interface GatewayOverrides {
   fetch?: typeof fetch;
   now?: () => number;
+  /** Where log lines go (tests). */
+  sink?: (line: string) => void;
 }
 
 type Handler = (request: Request) => Promise<Response>;
@@ -70,6 +72,7 @@ export function gatewayFromEnv(env: object, overrides: GatewayOverrides = {}): H
           }),
           limiters,
           now,
+          ...(overrides.sink === undefined ? {} : { sink: overrides.sink }),
         });
       } catch (error) {
         // Anything that stops the gateway being built refuses as a bad env does: a generic 503.

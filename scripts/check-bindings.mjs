@@ -593,6 +593,12 @@ function checkResources({ owner, env, section, file, block, allow, services }) {
         problem(`${kind} ${key} is not on the allow-list`);
         continue;
       }
+      // Staging and prod share one account: a resource's name says whose it is (secrets excepted).
+      const name = kind === "r2_buckets" ? key : known[key].name;
+      if (kind !== "secrets_store_secrets" && !String(name).startsWith(`heydovo-${env}-`)) {
+        problem(`${kind} ${key} is not a ${env} resource`);
+        continue;
+      }
       const boundBy = known[key].bound_by;
       const allowed =
         boundBy === "*" ? services.has(owner) : Array.isArray(boundBy) && boundBy.includes(owner);

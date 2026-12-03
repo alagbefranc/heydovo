@@ -150,6 +150,7 @@ describe("the one static file with its own CSP: Muse's official mark (D-071)", (
     expect(rules.map((r) => r.path)).toEqual([
       "/*",
       MUSE_MARK_PATH,
+      "/_next/static/*",
       "https://www-staging.heydovo.com/*",
     ]);
     expect(MUSE_MARK_PATH).not.toMatch(/[*:]/);
@@ -158,6 +159,11 @@ describe("the one static file with its own CSP: Muse's official mark (D-071)", (
       "  ! Content-Security-Policy",
       `  Content-Security-Policy: ${MUSE_MARK_CSP}`,
     ]);
+  });
+
+  it("caches Next.js's hashed build files for a year, and nothing else", () => {
+    expect(rules[2]?.lines).toEqual(["  Cache-Control: public, max-age=31536000, immutable"]);
+    expect(staticAssetHeadersFile().split("Cache-Control").length - 1).toBe(1);
   });
 
   it("adds only inline styles to the non-HTML CSP: no script, nothing loaded, no framing", () => {

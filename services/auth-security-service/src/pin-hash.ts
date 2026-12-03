@@ -1,4 +1,5 @@
 import { hashWithPinParams, SALT_BYTES, verifyPinParams } from "./argon2";
+import { hex as toHex } from "./lib/bytes";
 
 /**
  * The PIN hash (docs/ALGORITHMS.md §7): `argon2id(HMAC-SHA256(pepper, pin), salt)`, stored as a PHC
@@ -32,10 +33,6 @@ export interface PinHasher {
 }
 
 const encoder = new TextEncoder();
-
-function toHex(bytes: Uint8Array): string {
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
-}
 
 /** HMAC-SHA256(pepper, pin) as 64 lowercase hex characters: argon2id's password. */
 export async function pepperedInput(pepper: string, pin: string): Promise<string> {

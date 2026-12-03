@@ -7,6 +7,7 @@ import { uuidv7 } from "./lib/ids";
 import type { PinDeps } from "./pins";
 import { ALLOWANCE_REFUSAL, allowanceIn } from "./pins";
 import { invariant, refuse } from "./refuse";
+import { base64Url } from "./lib/bytes";
 
 /**
  * `createSecureLink` (docs/ALGORITHMS.md §8; D-021, D-081 C12, C13, D-082 3.11).
@@ -118,10 +119,7 @@ const FROZEN_REFUSES: ReadonlySet<LinkPurpose> = new Set<LinkPurpose>([
 ]);
 
 export function newLinkToken(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(32));
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+  return base64Url(crypto.getRandomValues(new Uint8Array(32)));
 }
 
 type Refusal = Parameters<typeof refuse>[0];

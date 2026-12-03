@@ -38,8 +38,9 @@
       "routes": [{ "pattern": "www-staging.heydovo.com", "custom_domain": true }],
       // Must equal the build stamp: the deploy builds with ENVIRONMENT=staging.
       "vars": { "ENVIRONMENT": "staging" },
+      // Its own dataset, so staging visits never mix into production's counts.
       "analytics_engine_datasets": [
-        { "binding": "START_EVENTS", "dataset": "heydovo_start_events" },
+        { "binding": "START_EVENTS", "dataset": "heydovo_start_events_staging" },
       ],
     },
   },

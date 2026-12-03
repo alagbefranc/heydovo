@@ -131,6 +131,10 @@ export function staticAssetHeadersFile(): string {
     "  ! Content-Security-Policy",
     `  Content-Security-Policy: ${MUSE_MARK_CSP}`,
     "",
+    // Content-hashed file names: a new build gets new names, so a year's cache is safe.
+    "/_next/static/*",
+    "  Cache-Control: public, max-age=31536000, immutable",
+    "",
     `${STAGING_ORIGIN}/*`,
     "  X-Robots-Tag: noindex, nofollow",
     "",

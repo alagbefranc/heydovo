@@ -19,9 +19,10 @@ export function parseInput<Schema extends z.ZodType>(
   const result = schema.safeParse(input);
   if (result.success) return result.data;
 
+  // "Invalid" only: zod's messages can name the sender's own keys (an unknown field), so never echo.
   const issues: ValidationIssue[] = result.error.issues.map((issue) => ({
     path: issue.path.map(String).join("."),
-    message: issue.message,
+    message: "Invalid",
   }));
   throw refusal("VALIDATION_FAILED", { issues });
 }

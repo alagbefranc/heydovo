@@ -10,6 +10,9 @@
  * key can be rotated without every person confirming their email again (notification-service holds
  * the same versions).
  */
+
+import { hex } from "./lib/bytes";
+
 const encoder = new TextEncoder();
 
 export function normaliseEmail(address: string): string {
@@ -25,7 +28,7 @@ export async function emailAddressHash(key: string, address: string): Promise<st
     ["sign"],
   );
   const mac = await crypto.subtle.sign("HMAC", hmacKey, encoder.encode(normaliseEmail(address)));
-  return Array.from(new Uint8Array(mac), (b) => b.toString(16).padStart(2, "0")).join("");
+  return hex(mac);
 }
 
 /** The address's keyed hash and the key version that made it. */

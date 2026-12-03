@@ -141,7 +141,11 @@ export function createFake<M extends Methods>(methods: M, handlers: Handlers<M>)
         }
         const stripped = new Error(remote.code);
         Object.assign(stripped, remote);
-        if (key !== undefined) replies.set(key, { fingerprint: print, ok: false, error: stripped });
+        // A transient failure is never kept against the key: a retry runs again, as a real service's would.
+        const transient = remote.code === "UNAVAILABLE" || remote.code === "INTERNAL_ERROR";
+        if (key !== undefined && !transient) {
+          replies.set(key, { fingerprint: print, ok: false, error: stripped });
+        }
         throw stripped;
       }
 

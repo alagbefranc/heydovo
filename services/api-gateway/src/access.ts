@@ -176,8 +176,14 @@ export function createAccessVerifier(options: AccessVerifierOptions): AccessVeri
     const key = set.keys.get(kid);
     if (key !== undefined) return key;
     // A kid we have not seen: Access may have rotated its keys since we fetched them.
-    if (now - lastFetchAt < UNKNOWN_KID_REFETCH_MS) throw refused();
-    const rotated = (await refresh())?.keys.get(kid);
+    // Within the minute: refused only if that fetch succeeded; a failed one says nothing (503).
+    if (now - lastFetchAt < UNKNOWN_KID_REFETCH_MS) {
+      throw lastFailureAt >= lastFetchAt ? unavailable() : refused();
+    }
+    const fresh = await refresh();
+    // A failed refetch says nothing about the token: UNAVAILABLE, so the portal retries.
+    if (fresh === undefined) throw unavailable();
+    const rotated = fresh.keys.get(kid);
     if (rotated === undefined) throw refused();
     return rotated;
   }

@@ -1094,3 +1094,9 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
   5. **The freeze on the factor-cancel page** is staff-only (like the change-undo freeze, D-081 C9, D-096 item 6), so whoever holds the texts and the PIN cannot lift it and try again.
 - **Also recorded:** two known limits on the safe side: overlapping blocks pause the 72 hours twice (the wait is longer, never shorter); two factor pages opened at the same moment can get one past the limit.
 - **Status:** Approved; built with step 6 slice 6 part 3b-2.
+
+### D-098 The repo audit's fixes
+- **Question:** a whole-repo audit (2026-12-03) found no "must fix" and about 15 smaller findings; fix them?
+- **Decision** (the owner, 2026-12-03: "if it wont break anything lets do it", then "all the issue it found can that be fixed also"): fix them all, each with a test where it is logic. This covers the contract changes it needs (`OneTimeSecret` and `EmailAddress` in the "never logged" check; `message.send` template numbers as integers within the cents bounds), staging deploys from the default branch only, and the website's staging `/start` counts in their own dataset, `heydovo_start_events_staging` (docs/ENV.md, D-052).
+- **Not covered:** deleting the live argon2 benchmark Worker (an action on the owner's Cloudflare account, still in docs/PENDING.md); the contract lock recording refinements and callers (no contract is stable yet).
+- **Status:** Approved; built.

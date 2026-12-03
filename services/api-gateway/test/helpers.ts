@@ -217,6 +217,8 @@ export interface World {
   };
   certs: { mode: "normal" | "down" | "rotated" };
   now: () => number;
+  /** Every log line the gateway wrote, parsed. */
+  logLines: Record<string, unknown>[];
   calls(): RecordedCall[];
   /** Calls that reached a service binding other than auth-security's session and link checks. */
   serviceCalls(): RecordedCall[];
@@ -398,9 +400,11 @@ export async function makeWorld(options: WorldOptions = {}): Promise<World> {
     ...options.env,
   };
 
+  const logLines: Record<string, unknown>[] = [];
   const gateway = gatewayFromEnv(env, {
     fetch: fetchMock,
     now,
+    sink: (line) => logLines.push(JSON.parse(line) as Record<string, unknown>),
   });
 
   const calls = (): RecordedCall[] => [...log];
@@ -410,6 +414,7 @@ export async function makeWorld(options: WorldOptions = {}): Promise<World> {
   const world: World = {
     env,
     gateway,
+    logLines,
     fakes,
     links,
     vendors,

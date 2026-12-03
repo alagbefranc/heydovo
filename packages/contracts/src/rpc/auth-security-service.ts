@@ -123,7 +123,10 @@ const Base64Url = z
  * passkey check (`finishPasskeyCheck`) or of an emailed code (`finishEmailCode`), or the ticket
  * that registers a passkey (`setPin` on a `setup` link). Only its SHA-256 is kept; it lives 5 minutes and is used once (D-093).
  */
-const OneTimeSecret = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+const OneTimeSecret = z
+  .string()
+  .regex(/^[A-Za-z0-9_-]{43}$/)
+  .meta({ id: "OneTimeSecret" });
 
 /** The browser's WebAuthn answer, as JSON: the fields every ceremony has. */
 const CredentialBase = {

@@ -34,6 +34,11 @@ export interface StartEvent {
 
 const START_PATHS: Readonly<Record<string, "en" | "fr">> = { "/start": "en", "/fr/start": "fr" };
 
+/** Crawlers and the link previews chat apps fetch when a link is shared: not a person opening it. */
+// "bot" only as a crawler names itself (Googlebot/, Slackbot-, TwitterBot)): a phone model such as
+// "CUBOT KINGKONG" is a person (independent review, D-098).
+const BOT = /bot(?:[/\-;)]|$)|crawl|spider|linkpreview|facebookexternalhit|WhatsApp\//i;
+
 /** A parameter as the page sees it: one value, a repeated list (dropped by the parsers) or none. */
 function queryValue(params: URLSearchParams, name: string): string | string[] | undefined {
   const values = params.getAll(name);
@@ -51,6 +56,7 @@ export function startEventFor(request: Request, response: Response): StartEvent 
   const lang = START_PATHS[url.pathname];
   if (lang === undefined) return null;
   if (request.headers.has("RSC") || request.headers.has("Next-Router-Prefetch")) return null;
+  if (BOT.test(request.headers.get("User-Agent") ?? "")) return null;
   if (!(response.headers.get("Content-Type") ?? "").toLowerCase().includes("text/html")) {
     return null;
   }

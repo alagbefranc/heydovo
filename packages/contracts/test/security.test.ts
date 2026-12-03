@@ -36,6 +36,8 @@ const SECRET_TYPES = [
   "ActionCode",
   "PickupCode",
   "ApprovalId",
+  "OneTimeSecret",
+  "EmailAddress",
 ];
 
 /** A field name that suggests a secret or raw message text. In an event it must be marked sensitive. */

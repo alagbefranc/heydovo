@@ -8,7 +8,7 @@
 -- Each statement casts every parameter in its text, so the helper below passes them all as text.
 -- The outbox insert (packages/sdk postgresOutbox) is covered by 03_outbox_and_processed_events.sql.
 \ir helpers.psql
-select plan(49);
+select plan(51);
 
 \set probe_user 00000000-0000-4000-8000-00000000d001
 \set probe_user2 00000000-0000-4000-8000-00000000d002
@@ -377,10 +377,29 @@ select is(
   pg_temp.pin_rows($sql$select coalesce(sum(amount_cents), 0)::int as spent
   from authsec.pin_approvals
   where user_id = $1::uuid and created_at >= $2::timestamptz
-    and (redeemed_at is not null or expires_at > now())$sql$, 'system',
+    and voided_at is null and (redeemed_at is not null or expires_at > now())$sql$, 'system',
     array[:'probe_user', (now() - interval '1 hour')::text]),
   '[{"spent": 4250}]'::jsonb,
   'APPROVAL_SPENT_SQL counts a live approval, not one that expired unredeemed');
+
+-- A voided approval, still within its time: given back too (a freeze voids it).
+select is(
+  pg_temp.as_actor('svc_auth_app', '{"actor_kind": "system"}', format(
+    $q$ insert into authsec.pin_approvals (id, approval_hash, link_id, user_id, ref_type, ref_id,
+          amount_cents, summary_hash, expires_at, voided_at)
+        values (gen_random_uuid(), repeat('7', 64), gen_random_uuid(), %L, 'order', %L, 700, %L,
+          now() + interval '5 minutes', now()) $q$,
+    :'probe_user', :'probe_ref', :'summary')),
+  'ok:1', 'a voided probe approval written');
+
+select is(
+  pg_temp.pin_rows($sql$select coalesce(sum(amount_cents), 0)::int as spent
+  from authsec.pin_approvals
+  where user_id = $1::uuid and created_at >= $2::timestamptz
+    and voided_at is null and (redeemed_at is not null or expires_at > now())$sql$, 'system',
+    array[:'probe_user', (now() - interval '1 hour')::text]),
+  '[{"spent": 4250}]'::jsonb,
+  'APPROVAL_SPENT_SQL does not count a voided approval');
 
 select is(
   array[
@@ -485,7 +504,7 @@ select is(
   pg_temp.pin_rows($sql$select coalesce(sum(amount_cents), 0)::int as spent
   from authsec.pin_approvals
   where user_id = $1::uuid and created_at >= $2::timestamptz
-    and (redeemed_at is not null or expires_at > now())$sql$, 'system',
+    and voided_at is null and (redeemed_at is not null or expires_at > now())$sql$, 'system',
     array[:'probe_user', (now() - interval '1 hour')::text]),
   '[{"spent": 4250}]'::jsonb, 'APPROVAL_SPENT_SQL still counts it once redeemed');
 
@@ -691,7 +710,7 @@ select is(
     pg_temp.pin_rows($sql$select coalesce(sum(amount_cents), 0)::int as spent
   from authsec.pin_approvals
   where user_id = $1::uuid and created_at >= $2::timestamptz
-    and (redeemed_at is not null or expires_at > now())$sql$, null,
+    and voided_at is null and (redeemed_at is not null or expires_at > now())$sql$, null,
       array[:'probe_user', (now() - interval '1 hour')::text]),
     pg_temp.pin_rows($sql$update authsec.pin_approvals set redeemed_at = now(), redeem_key = $6::text
   where approval_hash = $1::text and user_id = $2::uuid and ref_type = $3::text

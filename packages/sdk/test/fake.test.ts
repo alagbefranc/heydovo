@@ -32,6 +32,21 @@ describe("fakes", () => {
     expect(runs).toBe(1);
   });
 
+  it("never replay a transient failure: a retry with the same key runs again", async () => {
+    let runs = 0;
+    const fake = createFake(wallet, {
+      hold: () => {
+        runs++;
+        if (runs === 1) throw fakeError("UNAVAILABLE");
+        return validOutput("wallet-payments-service", "hold") as never;
+      },
+    });
+    const input = validInput("wallet-payments-service", "hold");
+    expect(await caught(fake.stub["hold"]?.(input, meta))).toMatchObject({ code: "UNAVAILABLE" });
+    await expect(fake.stub["hold"]?.(structuredClone(input), meta)).resolves.toBeDefined();
+    expect(runs).toBe(2);
+  });
+
   it("refuse the same key with a different input (IDEMPOTENCY_KEY_REUSED)", async () => {
     const fake = createFake(wallet, {
       hold: () => validOutput("wallet-payments-service", "hold") as never,

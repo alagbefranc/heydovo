@@ -356,7 +356,7 @@ export const APPROVAL_RETRY_SQL = `select id from authsec.pin_approvals
 export const APPROVAL_SPENT_SQL = `select coalesce(sum(amount_cents), 0)::int as spent
   from authsec.pin_approvals
   where user_id = $1::uuid and created_at >= $2::timestamptz
-    and (redeemed_at is not null or expires_at > now())`;
+    and voided_at is null and (redeemed_at is not null or expires_at > now())`;
 /**
  * The user's ACTIVE blocks of these kinds (not lifted, `until` not passed), for every read that
  * decides access; never "the newest N of any state", so old rows cannot hide an active one.

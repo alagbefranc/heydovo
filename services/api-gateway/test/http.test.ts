@@ -72,6 +72,28 @@ describe("the standard error shape", () => {
     expect(text).not.toContain("db-7");
   });
 
+  it("logs what fell through (method, code, failing field paths), never the input or the message", async () => {
+    const world = await makeWorld();
+    const stub = world.fakes["ORDER_BOOKING_VENDOR_PORTAL"]?.stub as Record<string, unknown>;
+    stub["listVendorOrders"] = () =>
+      Promise.reject(Object.assign(new Error("db-7 refused"), { code: "PG_REFUSED", status: 500 }));
+    expect((await world.send(route)).status).toBe(500);
+    // An answer that breaks the contract: the sdk names the failing fields, never their values.
+    stub["listVendorOrders"] = () => Promise.resolve({ items: "not-a-list" });
+    expect((await world.send(route)).status).toBe(500);
+    const failed = world.logLines.filter((line) => line["message"] === "upstream_failed");
+    expect(failed).toMatchObject([
+      { methodId: "order-booking-service.listVendorOrders", code: "PG_REFUSED" },
+      {
+        methodId: "order-booking-service.listVendorOrders",
+        code: "INTERNAL_ERROR",
+        fields: ["items"],
+      },
+    ]);
+    expect(JSON.stringify(world.logLines)).not.toContain("db-7");
+    expect(JSON.stringify(world.logLines)).not.toContain("not-a-list");
+  });
+
   it("never passes on a service's error details (the sdk keeps only the code)", async () => {
     const world = await makeWorld();
     const withDetails = (code: string, status: number, details: unknown) =>

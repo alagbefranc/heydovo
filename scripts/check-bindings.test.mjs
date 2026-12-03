@@ -552,6 +552,30 @@ test("KV, R2, Hyperdrive and Secrets Store: real resources only for their owners
   );
 });
 
+test("a deployed env binds only its own env's KV, R2 and Hyperdrive", () => {
+  const production = (extra) => ({
+    "services/user-service/wrangler.jsonc": JSON.stringify({
+      name: "heydovo-user-service",
+      ...PRIVATE,
+      env: { prod: { name: "heydovo-user-service-prod", ...PRIVATE, ...extra } },
+    }),
+  });
+  withRepo(
+    production({ kv_namespaces: [{ binding: "K", id: "c1aeeac2786b4819bac95a4e12a48a96" }] }),
+    fails(/kv_namespaces c1aeeac2786b4819bac95a4e12a48a96 is not a prod resource/),
+  );
+  withRepo(
+    production({ hyperdrive: [{ binding: "H", id: "06e5316a6875429d8da5d570d6162c34" }] }),
+    fails(/hyperdrive 06e5316a6875429d8da5d570d6162c34 is not a prod resource/),
+  );
+  withRepo(
+    service("vendor-service", {
+      r2_buckets: [{ binding: "B", bucket_name: "heydovo-staging-docs" }],
+    }),
+    ok,
+  );
+});
+
 test("the top level is local only: no real-looking resource there", () => {
   const top = (extra) => ({
     "services/notification-service/wrangler.jsonc": JSON.stringify({

@@ -23,6 +23,7 @@ import { isWeakPin } from "./pin-rules";
 import type { PinRow, PinStore, PinTx, UsedLink } from "./pin-store";
 import { invariant, refuse } from "./refuse";
 import type { LinkRow } from "./store";
+import { base64Url, sameBytes as sameDigits } from "./lib/bytes";
 
 /**
  * The PIN (docs/ALGORITHMS.md §7, §8; docs/AUTH.md §2; D-004, D-005, D-074, D-079, D-082): `setPin`
@@ -213,10 +214,7 @@ export const ALLOWANCE_REFUSAL: Partial<Record<BlockKind, Refusal>> = {
 
 /** 128 random bits, base64url (22 characters): a PIN approval's or a staff approval's id. */
 export function newApprovalId(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+  return base64Url(crypto.getRandomValues(new Uint8Array(16)));
 }
 
 /**
@@ -441,15 +439,6 @@ export async function setPin(
       `pin.reset:${key}`); // prettier-ignore
   });
   return { ok: true };
-}
-
-/** The two entries compared without an early exit. */
-function sameDigits(a: string, b: string): boolean {
-  const encoder = new TextEncoder();
-  const x = encoder.encode(a);
-  const y = encoder.encode(b);
-  if (x.byteLength !== y.byteLength) return false;
-  return crypto.subtle.timingSafeEqual(x, y);
 }
 
 // redeemApproval ----------------------------------------------------------------------------------

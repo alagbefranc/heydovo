@@ -163,7 +163,7 @@ Last updated: 2026-12-02. Staging: https://www-staging.heydovo.com.
 
 ### At the production cut-over (step 23, not before)
 - [ ] The apex redirect (`heydovo.com` → `www`), and the same WAF and rate-limit rules for `www.heydovo.com`. Not before: `heydovo.com` still serves the owner's current landing page.
-- [ ] A production Wrangler environment for the website, with its own Analytics Engine dataset (staging and production share `heydovo_start_events` today).
+- [ ] A production Wrangler environment for the website, with the dataset `heydovo_start_events` (staging has its own, `heydovo_start_events_staging`, repo audit 2026-12-03).
 - [ ] Hyperdrive verifying Supabase's certificate (`sslmode = verify-full` with the CA uploaded; infra/CLAUDE.md).
 - [ ] Each launch-gate claim in `apps/website/src/config/launch.ts` turned `ready` only when its build step works end to end on staging.
 

@@ -7,6 +7,7 @@ import type { PinState, PinStateSource, UserProfileSource } from "./sources";
 import type { AuthStore, BlockRow, LinkRow } from "./store";
 import type { TicketRow } from "./passkey-store";
 import type { VendorActionStore, VendorLinkRow } from "./vendor-store";
+import { hex } from "./lib/bytes";
 
 /**
  * `resolveLink` (docs/ALGORITHMS.md §8; D-021): what a secure page's link token stands for.
@@ -83,7 +84,7 @@ export interface PasskeyLinkSource {
 
 export async function sha256Hex(value: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
-  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return hex(digest);
 }
 
 const isPurpose = (value: string): value is LinkPurpose => RESOLVABLE_PURPOSES.has(value);

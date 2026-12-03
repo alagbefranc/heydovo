@@ -124,6 +124,7 @@ export function memoryPinStore(
             (a) =>
               a.userId === userId &&
               a.createdAt.getTime() >= since.getTime() &&
+              a.voidedAt === undefined &&
               (a.redeemedAt !== undefined || a.expiresAt.getTime() > now()),
           )
           .reduce((sum, a) => sum + a.amountCents, 0),
