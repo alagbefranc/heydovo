@@ -28,6 +28,18 @@ export const userServiceEvents = defineEvents({
     data: z.object({ userId: Uuid, verifiedAt: IsoUtc }),
     shape: "mixed",
   },
+  /**
+   * A WhatsApp identity linked to an account that already held the verified number, with its PIN
+   * (D-106): notification-service texts the account's own number an alert with a "That wasn't me"
+   * link (`not_me`) it asks auth-security for; using it freezes the account (cause `not_me`), and
+   * user-service then removes the link. Carries no BSUID and no number.
+   */
+  "user.whatsapp_linked": {
+    producers,
+    consumers: ["notification-service"],
+    data: z.object({ userId: Uuid, linkedAt: IsoUtc }),
+    shape: "designed",
+  },
   "user.closed": {
     producers,
     // Every service that holds personal data erases its part and answers

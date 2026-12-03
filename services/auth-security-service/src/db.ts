@@ -451,6 +451,14 @@ export const OTP_INSERT_SQL = `insert into authsec.otp_challenges (id, phone_e16
   returning expires_at`;
 export const OTP_FOR_UPDATE_SQL = `select ${OTP_COLUMNS} from authsec.otp_challenges where id = $1::uuid for update`;
 /** One more wrong try; at $2 tries the challenge is spent. A spent challenge is never counted again. */
+/** D-106: wrong holder PINs on a number's codes over 24 hours (its own cap, never the PIN lock). */
+export const HOLDER_PIN_FAILURES_SQL = `select coalesce(sum(holder_pin_failures), 0)::int as n
+    from authsec.otp_challenges
+    where phone_e164 = $1 and created_at > now() - interval '24 hours'`;
+export const HOLDER_PIN_FAIL_SQL = `update authsec.otp_challenges
+    set holder_pin_failures = holder_pin_failures + 1
+    where id = $1::uuid and consumed_at is null
+    returning id`;
 export const OTP_FAIL_SQL = `update authsec.otp_challenges set attempts = attempts + 1,
   consumed_at = case when attempts + 1 >= $2::int then now() else null end
   where id = $1::uuid and consumed_at is null
@@ -891,6 +899,16 @@ function pinTx(db: Queryable): PinTx {
     async otpForUpdate(challengeId) {
       const { rows } = await db.query(OTP_FOR_UPDATE_SQL, [challengeId]);
       return rows[0] === undefined ? undefined : otpOf(rows[0]);
+    },
+    async holderPinFailures(phoneE164) {
+      const { rows } = await db.query(HOLDER_PIN_FAILURES_SQL, [phoneE164]);
+      return (rows[0] as { n: number } | undefined)?.n ?? 0;
+    },
+    async holderPinFail(challengeId, phoneE164) {
+      const counted = await db.query(HOLDER_PIN_FAIL_SQL, [challengeId]);
+      if (counted.rows.length !== 1) throw new Error("no challenge to count");
+      const { rows } = await db.query(HOLDER_PIN_FAILURES_SQL, [phoneE164]);
+      return (rows[0] as { n: number } | undefined)?.n ?? 0;
     },
     async otpFail(challengeId, maxAttempts) {
       const { rows } = await db.query(OTP_FAIL_SQL, [challengeId, maxAttempts]);
@@ -2034,6 +2052,23 @@ export const EMAIL_CURRENT_SQL = `select id, confirmed_at, confirm_link_id from 
     where user_id = $1::uuid and removed_at is null
     for update`;
 
+/**
+ * A replacement still waiting its 72 hours, confirmed or not (D-104 item 7): an email from the
+ * factor page that does not count yet, beside another confirmed email (the one it replaces). While
+ * one is, no other email may be added (one change at a time), until it counts, or it is cancelled
+ * and, if it was confirmed, user-service has dropped it (`EMAIL_DROPPED_SQL`): until that drop
+ * lands, user-service still holds it as confirmed, and a new address confirmed there would drop
+ * the previous one, which still counts. A first email added later, with no other, is not a
+ * replacement: a mistyped one is still replaced.
+ */
+export const EMAIL_WAITING_SQL = `select e.id from authsec.email_factors e
+    join authsec.factor_state f on f.email_factor_id = e.id and f.user_id = e.user_id
+    where e.user_id = $1::uuid and e.removed_at is null and f.waits_from is not null
+      and ((f.cancelled_at is null and not (${FACTOR_COUNTS}))
+        or (f.cancelled_at is not null and e.confirmed_at is not null))
+      and exists (select 1 from authsec.email_factors o where o.user_id = e.user_id
+        and o.id <> e.id and o.removed_at is null and o.confirmed_at is not null)`;
+
 /** An email never confirmed is replaced: removed, its factor cancelled, its confirm link voided. */
 export const EMAIL_REMOVE_UNCONFIRMED_SQL = `update authsec.email_factors set removed_at = now()
     where id = $1::uuid and confirmed_at is null and removed_at is null
@@ -2118,6 +2153,9 @@ export function postgresSetupEmailStore(connect: Connect): SetupEmailStore {
             const current = (await db.query(EMAIL_CURRENT_SQL, [email.userId])).rows.map((row) =>
               CurrentEmailRecord.parse(row),
             );
+            if ((await db.query(EMAIL_WAITING_SQL, [email.userId])).rows.length > 0) {
+              throw new Refused("waiting");
+            }
             for (const row of current) {
               // From the factor page the confirmed email keeps working until the new one is
               // confirmed (D-096 item 7); from setup it cannot be replaced.
@@ -2156,7 +2194,7 @@ export function postgresSetupEmailStore(connect: Connect): SetupEmailStore {
           "write",
         );
       } catch (error) {
-        if (error instanceof Refused) return error.outcome as "used" | "confirmed";
+        if (error instanceof Refused) return error.outcome as "used" | "confirmed" | "waiting";
         throw error;
       }
     },

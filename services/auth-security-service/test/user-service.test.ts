@@ -3,7 +3,7 @@ import { createFake, fakeError } from "@heydovo/sdk/testing";
 import { describe, expect, it } from "vitest";
 
 import { uuidv7 } from "../src/lib/ids";
-import { emailAddressesFrom } from "../src/user-service";
+import { emailAddressesFrom, phoneHoldersFrom } from "../src/user-service";
 
 /**
  * user-service's private `saveEmailAddress` (D-095 item 1) through the sdk client, against the
@@ -98,5 +98,40 @@ describe("emailAddressesFrom: the address goes to user-service, never kept here"
         correlationId,
       ),
     ).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+});
+
+describe("phoneHoldersFrom: who holds a number (D-106)", () => {
+  const profile = (userId: string, status: "active" | "suspended") => ({
+    userId,
+    phoneE164: "+14165550173",
+    language: "en" as const,
+    status,
+    onboardingStep: "VERIFIED" as const,
+    frozen: false,
+  });
+
+  it("answers the holder and whether it is suspended; NOT_FOUND is nobody, any other failure UNAVAILABLE", async () => {
+    const userId = uuidv7();
+    const holders = phoneHoldersFrom(
+      createFake(userServiceMethods, { getByPhone: () => profile(userId, "suspended") }).stub,
+    );
+    await expect(holders.get("+14165550173", uuidv7())).resolves.toEqual({
+      userId,
+      suspended: true,
+    });
+    const none = phoneHoldersFrom(
+      createFake(userServiceMethods, {
+        getByPhone: () => Promise.reject(fakeError("NOT_FOUND")),
+      }).stub,
+    );
+    await expect(none.get("+14165550173", uuidv7())).resolves.toBeUndefined();
+    // Any other failure is UNAVAILABLE, never "nobody" (the code is not consumed).
+    const down = phoneHoldersFrom(
+      createFake(userServiceMethods, {
+        getByPhone: () => Promise.reject(fakeError("UNAVAILABLE")),
+      }).stub,
+    );
+    await expect(down.get("+14165550173", uuidv7())).rejects.toMatchObject({ code: "UNAVAILABLE" });
   });
 });

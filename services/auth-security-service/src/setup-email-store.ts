@@ -33,10 +33,11 @@ export interface ConfirmLinkRow {
 export interface SetupEmailStore {
   /**
    * In one transaction: the ticket's email use (`used` when gone), the person's unconfirmed email
-   * replaced (a confirmed one refuses: `confirmed`), the confirm link, the email and its waiting
-   * factor. A refusal changes nothing.
+   * replaced (a confirmed one refuses: `confirmed`; one from the factor page still waiting its 72
+   * hours refuses: `waiting`, D-104 item 7), the confirm link, the email and its waiting factor. A
+   * refusal changes nothing.
    */
-  add(email: NewSetupEmail): Promise<{ expiresAt: Date } | "used" | "confirmed">;
+  add(email: NewSetupEmail): Promise<{ expiresAt: Date } | "used" | "confirmed" | "waiting">;
   findConfirm(tokenHash: string): Promise<ConfirmLinkRow | undefined>;
   /**
    * In one transaction: the link used (`used` when not live), the email confirmed and counting from

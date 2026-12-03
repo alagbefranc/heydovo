@@ -70,6 +70,8 @@ import {
   STAFF_LIFT_APPROVALS_VOID_SQL,
   STAFF_SOLO_SQL,
   SUBJECT_LOCK_SQL,
+  HOLDER_PIN_FAIL_SQL,
+  HOLDER_PIN_FAILURES_SQL,
 } from "../src/db";
 import { STAFF_APPROVAL_HOURS } from "../src/staff-approvals";
 import {
@@ -1365,3 +1367,21 @@ describe("D-090: the link page's display text and the accept signal (migration 0
 function valuesOf(db: { queries: Recorded[] }, sql: string): readonly unknown[] | undefined {
   return db.queries.find((q) => q.text === sql)?.values;
 }
+
+describe("wrong holder PINs (D-106)", () => {
+  it("count on a live code and answer the number's 24-hour total; a spent code is an error", async () => {
+    const id = uuidv7();
+    const db = recorder({
+      [HOLDER_PIN_FAIL_SQL]: [{ id }],
+      [HOLDER_PIN_FAILURES_SQL]: [{ n: 3 }],
+    });
+    await postgresPinStore(db.connect).transaction(async (tx) => {
+      expect(await tx.holderPinFailures("+14165550199")).toBe(3);
+      expect(await tx.holderPinFail(id, "+14165550199")).toBe(3);
+    });
+    const spent = recorder({ [HOLDER_PIN_FAILURES_SQL]: [{ n: 3 }] });
+    await expect(
+      postgresPinStore(spent.connect).transaction((tx) => tx.holderPinFail(id, "+14165550199")),
+    ).rejects.toThrow("no challenge to count");
+  });
+});

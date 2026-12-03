@@ -4,6 +4,8 @@ import type { RpcStub } from "@heydovo/sdk";
 
 import type { EmailStore } from "./email-store";
 import type { Logger } from "./lib/logger";
+import type { PhoneHolderSource } from "./otp";
+import { invariant } from "./refuse";
 import type { UserProfileSource } from "./sources";
 
 /**
@@ -28,6 +30,29 @@ export function userProfilesFrom(stub: RpcStub): UserProfileSource {
         };
       } catch {
         return undefined;
+      }
+    },
+  };
+}
+
+/**
+ * Who holds a number (D-106), from user-service `getByPhone`. NOT_FOUND is "nobody"; any other
+ * failure is UNAVAILABLE, before the code is consumed.
+ */
+export function phoneHoldersFrom(stub: RpcStub): PhoneHolderSource {
+  const client = createRpcClient(userServiceMethods, stub, {
+    caller: "auth-security-service",
+    methods: ["getByPhone"],
+  });
+  return {
+    async get(phoneE164, correlationId) {
+      try {
+        const user = await client.getByPhone({ phoneE164 }, { correlationId });
+        return { userId: user.userId, suspended: user.status === "suspended" };
+      } catch (error) {
+        if ((error as { code?: unknown } | null)?.code === "NOT_FOUND") return undefined;
+        // Never "nobody" on a failure: the code is not consumed, the page tries again.
+        throw invariant("UNAVAILABLE", "phone holder lookup failed");
       }
     },
   };

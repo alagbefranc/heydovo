@@ -34,6 +34,15 @@
       "localConnectionString": "postgres://svc_auth_app:local@127.0.0.1:54322/postgres",
     },
   ],
+  // user-service's AuthSecurityProfileApi (infra/bindings/allow-list.json; D-104 item 3): the
+  // person's profile and email addresses. The tests run on fakes (test/), never this binding.
+  "services": [
+    {
+      "binding": "USER_SERVICE",
+      "service": "heydovo-user-service",
+      "entrypoint": "AuthSecurityProfileApi",
+    },
+  ],
   "env": {
     "staging": {
       "name": "heydovo-auth-security-service-staging",
@@ -53,6 +62,13 @@
       },
       // heydovo-staging-authsec (the role-password job; svc_auth_app, query caching off).
       "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "9281d2551d084d689eb13de722a09406" }],
+      "services": [
+        {
+          "binding": "USER_SERVICE",
+          "service": "heydovo-user-service-staging",
+          "entrypoint": "AuthSecurityProfileApi",
+        },
+      ],
     },
   },
 }

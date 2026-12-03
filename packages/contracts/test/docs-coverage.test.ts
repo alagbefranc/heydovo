@@ -10,7 +10,7 @@ import { AGENT_TOOLS, ALL_EVENTS, ALL_METHODS, RPC, TEMPLATE_TODO, TEMPLATES } f
 const EVENTS = `
 message.received message.send message.delivered message.failed messaging.opted_out messaging.opted_in
 security.secret_exposed handoff.requested handoff.ended
-user.registered user.updated user.verified user.closed consent.changed
+user.registered user.updated user.verified user.whatsapp_linked user.closed consent.changed
 auth.phone_verified pin.set pin.reset pin.verified pin.failed pin.locked auth.reverify_required
 vendor.applied vendor.approved vendor.paused vendor.resumed vendor.updated vendor.document_expiring vendor.document_expired
 stock.changed quote.requested quote.sent quote.accepted quote.expired
@@ -68,8 +68,8 @@ const words = (list: string): string[] => list.split(/\s+/).filter((word) => wor
 const sorted = (list: readonly string[]): string[] => [...list].sort();
 
 describe("the registry holds exactly what the docs list", () => {
-  it("91 events", () => {
-    expect(words(EVENTS)).toHaveLength(91);
+  it("92 events", () => {
+    expect(words(EVENTS)).toHaveLength(92);
     expect(sorted(ALL_EVENTS.map((def) => def.type))).toEqual(sorted(words(EVENTS)));
   });
 

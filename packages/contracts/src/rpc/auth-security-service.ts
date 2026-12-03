@@ -411,11 +411,32 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
     web: viaLink(["setup", "pin_reset", "muse_link", "privacy", "pin_approve", "unfreeze"], {
       supplied: ["token"],
     }),
-    input: z.strictObject({ challengeId: Uuid, code: OtpCode, token: LinkToken.optional() }),
+    input: z.strictObject({
+      challengeId: Uuid,
+      code: OtpCode,
+      token: LinkToken.optional(),
+      /**
+       * D-106, a `setup` link only: when another account holds the number, its PIN as well as the
+       * code. Checked only after the code is right (no oracle before it).
+       */
+      holderPin: Pin.optional(),
+    }),
     /** A wrong code is the error OTP_INCORRECT (with the attempts left), never `verified: false`. */
     output: z.object({ verified: z.literal(true) }),
-    errors: ["OTP_INCORRECT", "OTP_EXPIRED", "LINK_INVALID", "LINK_EXPIRED", "RATE_LIMITED"],
-    sensitive: ["code", "token"],
+    errors: [
+      "OTP_INCORRECT",
+      "OTP_EXPIRED",
+      "LINK_INVALID",
+      "LINK_EXPIRED",
+      "RATE_LIMITED",
+      "PIN_INCORRECT",
+      "PIN_LOCKED",
+      "PIN_RESET_REQUIRED",
+      "ACCOUNT_FROZEN",
+      "FORBIDDEN",
+    ],
+    sensitive: ["code", "token", "holderPin"],
+    note: "D-106: on a setup link whose number another account holds, the right code without that account's PIN, or with a wrong one, is PIN_INCORRECT and the code stays usable; a wrong one never touches that account's PIN lock, but 5 per number per 24 hours make this path RATE_LIMITED for the day and spend the code; that account Frozen is ACCOUNT_FROZEN, suspended or without a PIN FORBIDDEN, all before the PIN is checked.",
     shape: "designed",
   },
 

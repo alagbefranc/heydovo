@@ -493,6 +493,83 @@ describe("changing a factor never leaves a gap (D-096 item 7, D-099 items 1 and 
     await expect(emailPassOn(h, token)).resolves.toBeDefined();
   });
 
+  it("a cancelled replacement still blocks a new email until user-service has dropped it (D-104 item 7)", async () => {
+    const h = await harness();
+    const old = confirmedEmail(h.d.emails, h.userId);
+    const add = async (email: string) => {
+      const later: Promise<void>[] = [];
+      await createHandlers(h.d).addEmail({ token: await changeTicket(h), email }, meta(), (w) =>
+        later.push(w),
+      );
+      await Promise.all(later);
+    };
+    await add("b@example.com");
+    const url = h.confirms.at(-1) ?? "";
+    await createHandlers(h.d).confirmEmail({ token: url.slice(LINK_BASE_URL.length) }, meta());
+    const link = await addLink(h.d.store, {
+      userId: h.userId,
+      purpose: "factor_cancel",
+      ...noRef,
+      expiresAt: new Date(h.d.now() + 72 * HOUR),
+    });
+    // user-service is down: the cancel's drop fails, and so does its retry at C's emailed code.
+    h.failing.next = 100;
+    const later: Promise<void>[] = [];
+    await createHandlers(h.d).cancelFactor({ token: link.token }, meta(), (w) => later.push(w));
+    await Promise.all(later);
+    await expect(add("c@example.com")).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(h.removed).toEqual([]);
+    // user-service is back: the next emailed code's retry drops B, and C is allowed.
+    h.failing.next = 0;
+    await expect(add("c@example.com")).resolves.toBeUndefined();
+    const b = h.d.emails.emails.find((e) => e.id !== old.id && e.confirmedAt !== undefined);
+    expect(h.removed).toEqual([{ userId: h.userId, emailId: b?.id }]);
+  });
+
+  it("one email change at a time: a third while a replacement waits its 72 hours is FORBIDDEN (D-104 item 7)", async () => {
+    for (const ending of ["cancelled", "counts"] as const) {
+      for (const confirmB of [true, false]) {
+        if (ending === "counts" && !confirmB) continue;
+        const h = await harness();
+        confirmedEmail(h.d.emails, h.userId);
+        const add = async (email: string) => {
+          const later: Promise<void>[] = [];
+          await createHandlers(h.d).addEmail({ token: await changeTicket(h), email }, meta(), (w) =>
+            later.push(w),
+          );
+          await Promise.all(later);
+        };
+        await add("b@example.com");
+        if (confirmB) {
+          const url = h.confirms.at(-1) ?? "";
+          await createHandlers(h.d).confirmEmail(
+            { token: url.slice(LINK_BASE_URL.length) },
+            meta(),
+          );
+        }
+        const before = h.d.emails.emails.length;
+        await expect(add("c@example.com")).rejects.toMatchObject({ code: "FORBIDDEN" });
+        expect(h.d.emails.emails).toHaveLength(before);
+        if (ending === "cancelled") {
+          const link = await addLink(h.d.store, {
+            userId: h.userId,
+            purpose: "factor_cancel",
+            ...noRef,
+            expiresAt: new Date(h.d.now() + 72 * HOUR),
+          });
+          const later: Promise<void>[] = [];
+          await createHandlers(h.d).cancelFactor({ token: link.token }, meta(), (w) =>
+            later.push(w),
+          );
+          await Promise.all(later);
+        } else {
+          h.d.clock.advance(72 * HOUR);
+        }
+        await expect(add("c@example.com")).resolves.toBeUndefined();
+      }
+    }
+  });
+
   it("a setup ticket still cannot replace a confirmed email (FORBIDDEN)", async () => {
     const h = await harness();
     confirmedEmail(h.d.emails, h.userId);

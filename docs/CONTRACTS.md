@@ -46,8 +46,9 @@ Change the schema first, version it, and keep old versions working until every c
 | security.secret_exposed | messaging-gateway | auth-security, agent | phoneE164 or bsuid, kind (pin, otp, card) |
 | handoff.requested / handoff.ended | agent-orchestrator | admin-service, notification | userId, reason, conversationId |
 | user.registered / user.updated / user.verified / user.closed | user-service | agent, analytics, notification | userId, changedFields |
+| user.whatsapp_linked | user-service | notification | userId, linkedAt: a WhatsApp identity linked to an account that already held the number, with its PIN; notification-service texts the account's number an alert with a `not_me` link (D-106) |
 | consent.changed | user-service | notification, analytics | userId, kind, granted, version |
-| auth.phone_verified | auth-security | user-service | userId, phoneE164 |
+| auth.phone_verified | auth-security | user-service | userId, phoneE164, holderUserId? (the account that holds the number, whose PIN was verified too: only then, and only while it still holds the number, is a WhatsApp identity linked to it, D-106) |
 | pin.set / pin.reset | auth-security | user-service, agent, notification | userId, spendHoldUntil? |
 | pin.verified | auth-security | order-booking | userId, linkId, approvalId, refType, refId, amountCents, summaryHash |
 | pin.failed / pin.locked | auth-security | agent, notification, admin | userId, attemptsLeft |
@@ -153,7 +154,7 @@ Build these in `packages/contracts` with everything above. Each is `internal` un
 **Events**
 | Event | Producer | Main consumers | Key data |
 |-------|----------|----------------|----------|
-| security.block_set / security.block_lifted | auth-security | agent, admin-service, notification | subjectType (user, staff_phone), subjectId, kind, until?, liftedBy? |
+| security.block_set / security.block_lifted | auth-security | user-service (Frozen, D-104), agent, admin-service, notification | subjectType (user, staff_phone), subjectId, kind, until?, cause? (a freeze's: not_me, factor_cancel, factor_undo; on not_me user-service removes PIN-linked WhatsApp identities, D-106), liftedBy? |
 | security.factor_added | auth-security | notification | userId, factor (passkey, email): a first factor added later; notification-service texts "Not you?" with a `factor_cancel` link (D-096 item 3) |
 | security.factor_changed | auth-security | notification | userId, factor (passkey, email), change (added, removed): a factor added while another counted, or removed; addressHash? (sensitive), addressKeyVersion? (the confirmed address counting when the change was made); notification-service texts the `factor_undo` link and emails it to the address matching that hash (`getSecurityEmail` `confirmed` or `previous`, with `removed: true` for a removal, D-100 item 3; D-079, D-081 C9, D-096 items 6 and 7, D-099 item 1) |
 | privacy.erasure_completed | every service with personal data | user-service | userId, service |

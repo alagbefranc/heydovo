@@ -1136,3 +1136,37 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Question:** D-089's auth-security part (the Vault link purpose and its PIN check, read-only during a freeze, lock, SIM-change block or the 24 hours after a reset; the points used in the `pin_approve` approval; `topup` and the `close_wallet` step-up removed) was listed as step 6's remaining work, but every contract it touches changes at step 12 (docs/CONTRACTS.md, "Changes at step 12 for D-089").
 - **Decision** (the owner, 2026-12-03, "Appprove"): build it at step 12 with wallet-payments-service, in the same contract change, so the points and card-hold shapes are designed once. Step 6's remaining work is its staging deploy; step 7 (user-service) starts meanwhile.
 - **Status:** Approved.
+
+### D-103 Geocoding: Mapbox
+- **Question:** the geocoding provider for user-service's `addAddress` (docs/OPEN_ITEMS.md, docs/ENV.md `MAPS_API_KEY` [CONFIRM provider]). The coordinates are stored (`addresses.geom`) for the served-area check and candidate matching, so the provider's terms must allow keeping them.
+- **Decision** (the owner, 2026-12-03, "lets use mapbox"): Mapbox geocoding in its permanent mode (results may be stored), called only by user-service with `MAPS_API_KEY` as a Worker secret. Google Maps was not chosen because its terms allow coordinates only in a short cache; Canada Post AddressComplete prices coordinates separately.
+- **[CONFIRM]** lawyer: the privacy terms name that customer addresses go to Mapbox (United States) for geocoding. Owner: the Mapbox account, its pricing at the pilot's volume and the token's scope.
+- **Status:** Approved; built at step 7.
+
+### D-104 Step 7 (user-service): the builder's open points and one email change at a time
+- **Question:** the step 7 build's [CONFIRM owner] points, and the independent review's Medium: with a confirmed replacement still waiting its 72 hours (B), a third email (C) could be added and confirmed, and user-service then dropped the address that still counted (A), so a reset code had nowhere to go (D-099's gap reached another way).
+- **Decision** (the owner, 2026-12-03, "use the recommednation"):
+  1. **Other callers of user-service** (agent-orchestrator, messaging-gateway, order-booking, mcp-connector, admin-service, notification-service's `getById`) get their allow-list entrypoint rows at their own steps.
+  2. **user-service consumes `security.block_set` and `security.block_lifted`** (contract consumer lists and the queue lane, changed here), for the Frozen refusals.
+  3. **auth-security binds `USER_SERVICE`** (its wrangler.jsonc, the `AuthSecurityProfileApi` entrypoint already allowed), so the address save and reads are real calls.
+  4. **Closing an account** keeps its fail-closed stand-ins (open orders at step 13; review items and legal holds at step 19): until then closing is refused, never guessed.
+  5. **The export's delivery** is decided with the secure pages at step 14 (proposed: a download on the OTP-confirmed privacy page). **A BSUID user who verifies a number that already has an account** is linked to that account (the code proves the phone); the BSUID-only pending account is discarded; accounts are never merged automatically.
+  6. **Travel times for quotes** use Mapbox too, decided at step 11.
+  7. **One email change at a time:** auth-security refuses a new email while a replacement is still waiting its 72 hours; the customer cancels the waiting one first (its cancel link).
+- **Shortcut noted:** any consent version counts until the lawyer's versions exist (docs/PENDING.md).
+- **Status:** Approved; 2, 3, 5 (BSUID) and 7 built with step 7.
+
+### D-105 The email is required at setup; the passkey leads; a strong factor for the Vault
+- **Question:** the setup page asked for an optional email and offered an optional passkey (D-076, D-079, D-094). The owner, "security first": should either be required?
+- **Decision** (the owner, 2026-12-03: "no email should be required please not optional the others are okay", then "A"):
+  1. **The email is required at setup** (replacing "optional" in D-076, D-079 and D-094 item 1). The account works at once (option A): the customer enters an email on the setup page and becomes verified without waiting for its confirm link; Dovo reminds them until it is confirmed. It counts as a reset factor (D-076) and for the Vault (item 3) only once confirmed. user-service's verified condition adds "an email saved" to the phone code, terms and privacy, and PIN.
+  2. **The passkey stays optional but leads:** on the setup page "Save a passkey" is the main action and skipping is a small link; a phone that cannot make one is told so (step 14).
+  3. **A strong factor for the Vault:** saving a card needs a counting passkey or a confirmed email; paying by link needs neither (step 12).
+  4. Not chosen: a required passkey for everyone (it would shut out phones that cannot make one, D-070's communities); verification waiting for the email's confirmation (option B, more drop-off).
+- **[CONFIRM]** lawyer: the privacy terms say the email is required and what it is used for (receipts, security alerts, PIN reset).
+- **Status:** Approved; item 1's verified condition built with step 7; the setup page at step 14; item 3 at step 12; reminders with notification-service (step 17).
+
+### D-106 Linking a WhatsApp identity to an existing account needs the PIN
+- **Question:** D-104 item 5 linked a WhatsApp identity (BSUID) to the account that holds a phone number once a code sent to that number was confirmed. The step 7 re-review: texted codes are readable by others (D-073 item 4), so one read code would tie a stranger's WhatsApp to the account for good, unseen, even while Frozen.
+- **Decision** (the owner, 2026-12-03, "use recommend"): linking a BSUID to an account that already exists needs that account's PIN as well as the code; it is refused while the account is Frozen or suspended; and an alert goes to the account's own number with a "That wasn't me" link that removes the link and freezes the account (the not_me freeze, D-035). A new customer's first link (no account holds the number) stays the code alone. The contract changes this needs are approved with it.
+- **Status:** Approved; built with step 7. Still open: the setup link opened first by someone else (a BSUID-only pending account can be closed by whoever holds its setup link), with D-079's open item.

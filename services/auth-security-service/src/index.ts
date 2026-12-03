@@ -29,7 +29,7 @@ import { issueRegistrationTicket, passkeyLinkSource, withPasskeyFactor } from ".
 import { noUserProfiles, pinStateFromTable, vendorStatusFromCache } from "./sources";
 import { createSessionVerifier } from "./supabase-jwt";
 import type { SessionVerifier } from "./supabase-jwt";
-import { emailAddressesFrom, userProfilesFrom } from "./user-service";
+import { emailAddressesFrom, phoneHoldersFrom, userProfilesFrom } from "./user-service";
 import { emailCodeSenderFrom, emailConfirmSenderFrom } from "./notification-service";
 import { emailHasherFromConfig } from "./email-hash";
 
@@ -186,6 +186,7 @@ function handlersFor(env: Env): Handlers {
     emailConfirmSender:
       notificationService === undefined ? undefined : emailConfirmSenderFrom(notificationService),
     profiles: userService === undefined ? noUserProfiles : userProfilesFrom(userService),
+    phoneHolders: userService === undefined ? undefined : phoneHoldersFrom(userService),
     now: () => Date.now(),
     logger: (correlationId) =>
       createLogger({ service: config.SERVICE_NAME, correlationId, level: config.LOG_LEVEL }),

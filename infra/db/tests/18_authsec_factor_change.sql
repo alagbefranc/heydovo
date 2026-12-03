@@ -4,7 +4,7 @@
 -- actors refused, and every new statement of src/db.ts verbatim.
 \ir helpers.psql
 
-select plan(13);
+select plan(16);
 
 \set u1 00000000-0000-4000-8000-00000000c181
 \set u2 00000000-0000-4000-8000-00000000c182
@@ -30,6 +30,12 @@ select plan(13);
 \set k8 00000000-0000-7000-8000-00000000c198
 \set u6 00000000-0000-4000-8000-00000000c186
 \set k9 00000000-0000-7000-8000-00000000c199
+\set u7 00000000-0000-4000-8000-00000000c187
+\set h1 00000000-0000-7000-8000-00000000c1c1
+\set h2 00000000-0000-7000-8000-00000000c1c2
+\set e10 00000000-0000-7000-8000-00000000c1b0
+\set e11 00000000-0000-7000-8000-00000000c1b1
+\set e12 00000000-0000-7000-8000-00000000c1b2
 
 -- Runs `p_sql` as svc_auth_app with actor kind system: its rows as JSON, or the SQLSTATE.
 create function pg_temp.rows18(p_sql text, p text[]) returns jsonb
@@ -174,6 +180,110 @@ select is(
     limit 1$sql$, array[:'u3']))],
   array[:'e1', :'e5'],
   'EMAIL_COUNTING_SQL: the replaced email counts until its replacement does, then only the replacement (no gap)');
+
+-- One email change at a time (D-104 item 7): u1's e2 (confirmed, 10 hours in) and e4 (unconfirmed)
+-- still wait beside the confirmed e1; u3's e5 has waited 73 hours and counts.
+select is(
+  array[
+    pg_temp.ids18(pg_temp.rows18($sql$select e.id from authsec.email_factors e
+    join authsec.factor_state f on f.email_factor_id = e.id and f.user_id = e.user_id
+    where e.user_id = $1::uuid and e.removed_at is null and f.waits_from is not null
+      and ((f.cancelled_at is null and not (f.cancelled_at is null and ((f.counts_from is not null and f.counts_from <= now())
+      or (f.waits_from is not null and now() - f.waits_from - (
+        select coalesce(sum(greatest(least(b.lifted_at, b.until, now())
+          - greatest(b.set_at, f.waits_from), interval '0')), interval '0')
+        from authsec.blocks b where b.subject_type = 'user' and b.subject_id = f.user_id::text
+          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'
+        and not exists (select 1 from authsec.pins p
+          where p.user_id = f.user_id and p.reset_required_at is not null
+            and p.reset_required_at - f.waits_from - (
+            select coalesce(sum(greatest(least(b.lifted_at, b.until, p.reset_required_at)
+              - greatest(b.set_at, f.waits_from), interval '0')), interval '0')
+            from authsec.blocks b where b.subject_type = 'user' and b.subject_id = f.user_id::text
+              and b.kind in ('sim_change', 'locked', 'reset_required')) < interval '72 hours')))))
+        or (f.cancelled_at is not null and e.confirmed_at is not null))
+      and exists (select 1 from authsec.email_factors o where o.user_id = e.user_id
+        and o.id <> e.id and o.removed_at is null and o.confirmed_at is not null)$sql$, array[:'u1'])),
+    pg_temp.ids18(pg_temp.rows18($sql$select e.id from authsec.email_factors e
+    join authsec.factor_state f on f.email_factor_id = e.id and f.user_id = e.user_id
+    where e.user_id = $1::uuid and e.removed_at is null and f.waits_from is not null
+      and ((f.cancelled_at is null and not (f.cancelled_at is null and ((f.counts_from is not null and f.counts_from <= now())
+      or (f.waits_from is not null and now() - f.waits_from - (
+        select coalesce(sum(greatest(least(b.lifted_at, b.until, now())
+          - greatest(b.set_at, f.waits_from), interval '0')), interval '0')
+        from authsec.blocks b where b.subject_type = 'user' and b.subject_id = f.user_id::text
+          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'
+        and not exists (select 1 from authsec.pins p
+          where p.user_id = f.user_id and p.reset_required_at is not null
+            and p.reset_required_at - f.waits_from - (
+            select coalesce(sum(greatest(least(b.lifted_at, b.until, p.reset_required_at)
+              - greatest(b.set_at, f.waits_from), interval '0')), interval '0')
+            from authsec.blocks b where b.subject_type = 'user' and b.subject_id = f.user_id::text
+              and b.kind in ('sim_change', 'locked', 'reset_required')) < interval '72 hours')))))
+        or (f.cancelled_at is not null and e.confirmed_at is not null))
+      and exists (select 1 from authsec.email_factors o where o.user_id = e.user_id
+        and o.id <> e.id and o.removed_at is null and o.confirmed_at is not null)$sql$, array[:'u3']))],
+  array[:'e2' || ',' || :'e4', ''],
+  'EMAIL_WAITING_SQL: a replacement still in its 72 hours, confirmed or not; none once it counts');
+
+-- u7: e10 counts; its confirmed replacement e11 was cancelled; e12, unconfirmed, too. e11 blocks
+-- until user-service has dropped it (removed_at); e12 never does.
+select is(
+  array[
+    pg_temp.as_actor('svc_auth_app', '{"actor_kind": "system"}', format(
+      $q$ insert into authsec.email_factors (id, user_id, address_hash, key_version, confirmed_at, created_at) values
+          (%L, %L, repeat('a1', 32), 1, now(), now() - interval '100 hours'),
+          (%L, %L, repeat('a2', 32), 1, now(), now() - interval '5 hours'),
+          (%L, %L, repeat('a3', 32), 1, null, now() - interval '1 hour') $q$,
+      :'e10', :'u7', :'e11', :'u7', :'e12', :'u7')),
+    pg_temp.as_actor('svc_auth_app', '{"actor_kind": "system"}', format(
+      $q$ insert into authsec.factor_state (id, user_id, kind, email_factor_id, counts_from, waits_from, cancelled_at, cancelled_by, created_at) values
+          (gen_random_uuid(), %L, 'email', %L, now() - interval '100 hours', null, null, null, now() - interval '200 hours'),
+          (gen_random_uuid(), %L, 'email', %L, null, now() - interval '5 hours', now(), 'customer', now() - interval '200 hours'),
+          (gen_random_uuid(), %L, 'email', %L, null, now() - interval '1 hour', now(), 'customer', now() - interval '200 hours') $q$,
+      :'u7', :'e10', :'u7', :'e11', :'u7', :'e12')),
+    pg_temp.ids18(pg_temp.rows18($sql$select e.id from authsec.email_factors e
+    join authsec.factor_state f on f.email_factor_id = e.id and f.user_id = e.user_id
+    where e.user_id = $1::uuid and e.removed_at is null and f.waits_from is not null
+      and ((f.cancelled_at is null and not (f.cancelled_at is null and ((f.counts_from is not null and f.counts_from <= now())
+      or (f.waits_from is not null and now() - f.waits_from - (
+        select coalesce(sum(greatest(least(b.lifted_at, b.until, now())
+          - greatest(b.set_at, f.waits_from), interval '0')), interval '0')
+        from authsec.blocks b where b.subject_type = 'user' and b.subject_id = f.user_id::text
+          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'
+        and not exists (select 1 from authsec.pins p
+          where p.user_id = f.user_id and p.reset_required_at is not null
+            and p.reset_required_at - f.waits_from - (
+            select coalesce(sum(greatest(least(b.lifted_at, b.until, p.reset_required_at)
+              - greatest(b.set_at, f.waits_from), interval '0')), interval '0')
+            from authsec.blocks b where b.subject_type = 'user' and b.subject_id = f.user_id::text
+              and b.kind in ('sim_change', 'locked', 'reset_required')) < interval '72 hours')))))
+        or (f.cancelled_at is not null and e.confirmed_at is not null))
+      and exists (select 1 from authsec.email_factors o where o.user_id = e.user_id
+        and o.id <> e.id and o.removed_at is null and o.confirmed_at is not null)$sql$, array[:'u7'])),
+    pg_temp.as_actor('svc_auth_app', '{"actor_kind": "system"}', format(
+      $q$ update authsec.email_factors set removed_at = now() where id = %L $q$, :'e11')),
+    pg_temp.ids18(pg_temp.rows18($sql$select e.id from authsec.email_factors e
+    join authsec.factor_state f on f.email_factor_id = e.id and f.user_id = e.user_id
+    where e.user_id = $1::uuid and e.removed_at is null and f.waits_from is not null
+      and ((f.cancelled_at is null and not (f.cancelled_at is null and ((f.counts_from is not null and f.counts_from <= now())
+      or (f.waits_from is not null and now() - f.waits_from - (
+        select coalesce(sum(greatest(least(b.lifted_at, b.until, now())
+          - greatest(b.set_at, f.waits_from), interval '0')), interval '0')
+        from authsec.blocks b where b.subject_type = 'user' and b.subject_id = f.user_id::text
+          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'
+        and not exists (select 1 from authsec.pins p
+          where p.user_id = f.user_id and p.reset_required_at is not null
+            and p.reset_required_at - f.waits_from - (
+            select coalesce(sum(greatest(least(b.lifted_at, b.until, p.reset_required_at)
+              - greatest(b.set_at, f.waits_from), interval '0')), interval '0')
+            from authsec.blocks b where b.subject_type = 'user' and b.subject_id = f.user_id::text
+              and b.kind in ('sim_change', 'locked', 'reset_required')) < interval '72 hours')))))
+        or (f.cancelled_at is not null and e.confirmed_at is not null))
+      and exists (select 1 from authsec.email_factors o where o.user_id = e.user_id
+        and o.id <> e.id and o.removed_at is null and o.confirmed_at is not null)$sql$, array[:'u7']))],
+  array['ok:3', 'ok:3', :'e11', 'ok:1', ''],
+  'EMAIL_WAITING_SQL: a cancelled confirmed replacement blocks until user-service has dropped it');
 
 select is(
   array[
@@ -758,6 +868,35 @@ select is(
           (gen_random_uuid(), 'user', %L, 'frozen', 'factor_undo') $q$, :'u3'))],
   array['ok:0', 'ok:0', '42501', '42501'],
   'actor kind user removes nothing; notification-service''s and user-service''s roles are refused');
+
+-- D-106 (migration 0020): wrong holder PINs per number over 24 hours, on live codes only.
+select is(
+  array[
+    pg_temp.as_actor('svc_auth_app', '{"actor_kind": "system"}', format(
+      $q$ insert into authsec.otp_challenges (id, phone_e164, purpose, code_hash, idempotency_key,
+          created_at, expires_at, holder_pin_failures) values
+          (%L, '+14165550199', 'vendor_staff_phone', repeat('b1', 32), 'otp:holder-1', now(), now() + interval '5 minutes', 0),
+          (%L, '+14165550199', 'vendor_staff_phone', repeat('b2', 32), 'otp:holder-2', now() - interval '25 hours', now() - interval '25 hours' + interval '5 minutes', 3) $q$,
+      :'h1', :'h2')),
+    pg_temp.rows18($sql$update authsec.otp_challenges
+    set holder_pin_failures = holder_pin_failures + 1
+    where id = $1::uuid and consumed_at is null
+    returning id$sql$, array[:'h1'])::text,
+    pg_temp.rows18($sql$update authsec.otp_challenges
+    set holder_pin_failures = holder_pin_failures + 1
+    where id = $1::uuid and consumed_at is null
+    returning id$sql$, array[:'h1'])::text,
+    pg_temp.rows18($sql$select coalesce(sum(holder_pin_failures), 0)::int as n
+    from authsec.otp_challenges
+    where phone_e164 = $1 and created_at > now() - interval '24 hours'$sql$, array['+14165550199'])::text,
+    pg_temp.as_actor('svc_auth_app', '{"actor_kind": "system"}', format(
+      $q$ update authsec.otp_challenges set consumed_at = now() where id = %L $q$, :'h1')),
+    pg_temp.rows18($sql$update authsec.otp_challenges
+    set holder_pin_failures = holder_pin_failures + 1
+    where id = $1::uuid and consumed_at is null
+    returning id$sql$, array[:'h1'])::text],
+  array['ok:2', '[{"id": "' || :'h1' || '"}]', '[{"id": "' || :'h1' || '"}]', '[{"n": 2}]', 'ok:1', '[]'],
+  'HOLDER_PIN_FAIL_SQL counts a live code''s wrong holder PINs, never a spent one; HOLDER_PIN_FAILURES_SQL sums the last 24 hours');
 
 select * from finish();
 rollback;

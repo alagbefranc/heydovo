@@ -32,7 +32,16 @@ export const authSecurityEvents = defineEvents({
   "auth.phone_verified": {
     producers,
     consumers: ["user-service"],
-    data: z.object({ userId: Uuid, phoneE164: E164 }),
+    data: z.object({
+      userId: Uuid,
+      phoneE164: E164,
+      /**
+       * D-106: the account that already holds this number, set only when its PIN was verified as
+       * well as the code; user-service links this user's WhatsApp identity to it only if it still
+       * holds the number. Absent: a code alone (a first link where no account holds the number).
+       */
+      holderUserId: Uuid.optional(),
+    }),
     shape: "documented",
   },
   "pin.set": {
@@ -87,8 +96,16 @@ export const authSecurityEvents = defineEvents({
   },
   "security.block_set": {
     producers,
-    consumers: ["agent-orchestrator", "admin-service", "notification-service"],
-    data: block.extend({ until: IsoUtc.optional() }),
+    /** user-service counts Frozen blocks for its own refusals (D-104 item 2). */
+    consumers: ["user-service", "agent-orchestrator", "admin-service", "notification-service"],
+    data: block.extend({
+      until: IsoUtc.optional(),
+      /**
+       * A freeze's cause (kind `frozen` only; D-106): on `not_me`, user-service removes the WhatsApp
+       * identities linked to the account with its PIN. Absent from older producers.
+       */
+      cause: z.enum(["not_me", "factor_cancel", "factor_undo"]).optional(),
+    }),
     shape: "documented",
   },
   /**
@@ -126,7 +143,7 @@ export const authSecurityEvents = defineEvents({
   },
   "security.block_lifted": {
     producers,
-    consumers: ["agent-orchestrator", "admin-service", "notification-service"],
+    consumers: ["user-service", "agent-orchestrator", "admin-service", "notification-service"],
     /** `liftedBy` is the staff member; absent when the block simply ran out. */
     data: block.extend({ liftedBy: AuthUserId.optional() }),
     shape: "documented",

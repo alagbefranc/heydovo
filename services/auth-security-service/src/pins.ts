@@ -156,7 +156,7 @@ export async function liveLink(
 
 async function event<Type extends string, Data extends z.ZodType>(
   tx: PinTx,
-  deps: PinDeps,
+  deps: Pick<PinDeps, "now">,
   def: EventDef<Type, Data>,
   data: z.input<Data>,
   userId: string,
@@ -173,7 +173,7 @@ async function event<Type extends string, Data extends z.ZodType>(
 
 async function blockSet(
   tx: PinTx,
-  deps: PinDeps,
+  deps: Pick<PinDeps, "now">,
   userId: string,
   kind: BlockKind,
   until: Date | undefined,
@@ -224,7 +224,7 @@ export function newApprovalId(): string {
  */
 export async function recordWrongPin(
   tx: PinTx,
-  deps: PinDeps,
+  deps: Pick<PinDeps, "now">,
   userId: string,
   correlationId: string,
 ): Promise<"PIN_LOCKED" | "PIN_INCORRECT"> {

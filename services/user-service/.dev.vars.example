@@ -1,6 +1,5 @@
 # Copy to .dev.vars for local development. Fake values only. Never commit .dev.vars.
-# Full list and rules: docs/ENV.md
-ENVIRONMENT=local
-LOG_LEVEL=debug
+# Full list and rules: docs/ENV.md. ENVIRONMENT and LOG_LEVEL are vars in wrangler.jsonc.
+# MAPS_API_KEY: the Mapbox token (D-103), a Worker secret; leave it unset locally unless you have a
+# token of your own, and then addAddress answers UNAVAILABLE without it.
 SENTRY_DSN=
-MAPS_API_KEY=fake

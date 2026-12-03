@@ -44,6 +44,7 @@ export interface LinkMeta {
 
 export interface StoredOtp extends OtpRow {
   idempotencyKey: string;
+  holderPinFailures?: number;
 }
 
 /** `staff_approvals` (slice 4): the row as 0010 stores it. */
@@ -563,6 +564,15 @@ export function memoryPinStore(
       const row = pins.otps.find((o) => o.id === challengeId);
       return Promise.resolve(row === undefined ? undefined : clone(row));
     },
+    holderPinFailures: (phoneE164) => Promise.resolve(holderFailures(phoneE164)),
+    holderPinFail(challengeId, phoneE164) {
+      const row = pins.otps.find((o) => o.id === challengeId);
+      if (row === undefined || row.consumedAt !== undefined) {
+        return Promise.reject(new Error("no challenge to count"));
+      }
+      row.holderPinFailures = (row.holderPinFailures ?? 0) + 1;
+      return Promise.resolve(holderFailures(phoneE164));
+    },
     otpFail(challengeId, maxAttempts) {
       const row = pins.otps.find((o) => o.id === challengeId);
       if (row === undefined || row.consumedAt !== undefined) {
@@ -677,6 +687,11 @@ export function memoryPinStore(
     },
   };
 
+  // D-106: wrong holder PINs on a number's codes over 24 hours, as HOLDER_PIN_FAILURES_SQL.
+  const holderFailures = (phoneE164: string): number =>
+    pins.otps
+      .filter((o) => o.phoneE164 === phoneE164 && o.createdAt.getTime() > now() - 24 * 60 * 60_000)
+      .reduce((n, o) => n + (o.holderPinFailures ?? 0), 0);
   const pins: MemoryPinStore = {
     pins: new Map(),
     linkMeta: new Map(),

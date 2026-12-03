@@ -48,6 +48,7 @@ Last updated: 2026-12-02. Staging: https://www-staging.heydovo.com.
 - [ ] Lawyer reviews and approves the English drafts (the "Hey Dovo legal drafts for lawyer review" document in your claude.ai artifacts), then the French. Send the approved text of each page with its version and effective date (D-064, D-068). Until then every legal page says "Under legal review" and a production build fails.
 - [ ] Fill the drafts' [OWNER] points: company legal name, mailing address, privacy officer, launch provinces, governing law.
 - [ ] Confirm Dovo's public number. The staging number `+14375633122` is bought (D-072); `apps/website/src/config/site.ts` keeps its PLACEHOLDER until the channels work end to end. The RCS agent id and the WhatsApp number come with their registration (step 8), and the vendor sign-up address with the vendor portal (step 18).
+- [ ] Lawyer (D-103): the privacy terms name that customer addresses go to Mapbox (United States) for geocoding.
 - [ ] Accountant: whether the delivery and service fees are taxable and at what rate; Quebec's rates for the French example order (docs/ALGORITHMS.md §3).
 
 ### Brand permissions (Meta), before the live launch
@@ -59,6 +60,7 @@ Last updated: 2026-12-02. Staging: https://www-staging.heydovo.com.
 - [ ] Telnyx: no call recording by default; transcript retention at its minimum (D-059).
 - [ ] Telnyx: rotate the API key shared in the conversation (Telnyx portal → Account settings → API Keys: create a new key, delete the old one). The key reaches the whole shared account, so ask Telnyx whether a key can be limited to Hey Dovo's resources, or give Hey Dovo its own Telnyx account (docs/ENV.md rule 6). Give the new key to Claude only through the environment's credential form; it is later a Wrangler secret of the one service that calls Telnyx (D-072).
 - [ ] Telnyx: add the new key on the Default cloud environment (its settings → network secrets: host `api.telnyx.com`, header `Authorization`, value `Bearer ` and the key), then tell Claude (D-075).
+- [ ] Mapbox (D-103): the account, its pricing at the pilot's volume, and the token's scope (geocoding only; a URL restriction is not possible for a server-side Worker, so keep it a secret token). Set it on user-service only: `wrangler secret put MAPS_API_KEY --env staging` (or the dashboard, type Secret). The staging token in `services/user-service/.dev.vars` is for local use and one live smoke test only; rotate it if it is ever shared.
 - [ ] Revoke the OpenAI API key you shared during the build. For new illustrations later, give Claude a fresh key through the environment's credential form, never in a message.
 
 ### Decisions still open
@@ -89,6 +91,18 @@ Last updated: 2026-12-02. Staging: https://www-staging.heydovo.com.
   - **Other:** who transcribes voice notes now that OpenAI is for search only (docs/CONVERSATION.md §1, docs/ALGORITHMS.md §23); whether the vendor portal's "text commands paused" card stays (docs/design/VENDOR_PORTAL.md); (answered by D-081 C7: the `coded_lock` block kind and the `vendor.code_reprompt`, `vendor.wrong_code` and `vendor.sms_locked` templates go); the gateway's acknowledge-then-store order (docs/ALGORITHMS.md §15, step 8).
 - [ ] Claude (infra session): update the AI Gateway descriptions in infra/terraform/modules/platform/ai.tf and outputs.tf (they still name agent-orchestrator's binding; AI Gateway now serves search embeddings, D-077).
 - [x] Owner: D-076's open points: answered by D-081 (C1 to C5).
+
+### Step 7 (user-service, D-103, D-104)
+- [ ] Claude, at each caller's own step: the allow-list entrypoint row for agent-orchestrator, messaging-gateway, order-booking, mcp-connector, admin-service and notification-service's `getById` (D-104 item 1).
+- [ ] Claude, steps 13 and 19: closing an account keeps its fail-closed stand-ins until order-booking answers open orders (step 13) and admin-service takes review items and legal holds (step 19); until then closing is refused, never guessed (D-104 item 4).
+- [ ] Claude, step 14: notification-service consumes `user.whatsapp_linked` and texts the account's own number the alert with a `not_me` link it creates (D-106); the setup page asks for the holder's PIN when `verifyOtp` answers PIN_INCORRECT after a right code (wording [CONFIRM]).
+- [ ] Claude, step 8 or the setup page: a BSUID-only user cannot get a code yet (`startOtp` needs a phone on the account, D-085 item 4), so D-106's PIN path is built and tested in auth-security but not reachable end to end until the number is collected for such a user.
+- [ ] Claude, step 14: how an export reaches the person, decided with the secure pages (proposed: a download on the OTP-confirmed privacy page; D-104 item 5). `collectExport` gathers this service's part already.
+- [ ] Claude, step 11: travel times for quotes use Mapbox too, decided there (D-104 item 6).
+- [ ] Claude, step 14 (D-105): the setup page requires the email (the verified condition already needs it saved, built at step 7) and leads with "Save a passkey" (skipping is a small link; a phone that cannot make one is told so).
+- [ ] Claude, step 17 (D-105): notification-service reminds the person until their email is confirmed.
+- [ ] Lawyer (D-105): the privacy terms say the email is required and what it is used for (receipts, security alerts, PIN reset).
+- [ ] Claude, once the lawyer's versions exist: tighten the consent check so only the current terms and privacy versions count toward verification (today any version counts, a `shortcut:` in src/accounts.ts; D-104).
 
 ### Step 6 (auth-security, D-081, D-082)
 - [x] Owner: the step 6 answers (contract changes, dependencies, open questions): D-081, posted on pull request #5; logged and the docs aligned.

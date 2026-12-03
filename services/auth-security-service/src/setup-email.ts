@@ -30,8 +30,9 @@ import type { EmailAddressSink } from "./user-service";
  *   link used once, user-service swaps the address in, and the email counts from then: given on
  *   the setup page, it counts at once when confirmed within its link's 24 hours (D-081 C15).
  * - Refused (FORBIDDEN) while Frozen, locked, reset-required or under a SIM-change or
- *   `inactive_reset` block (no factor while Frozen, D-079), and when a confirmed email is on file
- *   (changing it is part 3c). A freeze voids the ticket's email use and the confirm link and
+ *   `inactive_reset` block (no factor while Frozen, D-079), when a confirmed email is on file
+ *   (changing it is the factor page's, part 3c), and while an email from the factor page still
+ *   waits its 72 hours, confirmed or not (one change at a time, D-104 item 7). A freeze voids the ticket's email use and the confirm link and
  *   cancels the waiting email (src/freeze.ts).
  * Fails closed: without the address key, user-service, notification-service, the link base URL or
  * the store, UNAVAILABLE.
@@ -133,7 +134,9 @@ export async function addEmail(
       : {}),
   });
   if (added === "used") throw refuse("LINK_USED");
-  if (added === "confirmed") throw refuse("FORBIDDEN");
+  // A confirmed email on a setup ticket, or a replacement still waiting its 72 hours (one change
+  // at a time, D-104 item 7: the customer cancels the waiting one first, with its cancel link).
+  if (added === "confirmed" || added === "waiting") throw refuse("FORBIDDEN");
 
   defer(
     saveAndSend(

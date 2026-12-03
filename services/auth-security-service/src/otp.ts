@@ -5,6 +5,7 @@ import {
   LinkToken,
   OtpCode,
   OtpPurpose,
+  Pin,
   Uuid,
 } from "@heydovo/contracts";
 import type { LinkPurpose, Locale, Settings } from "@heydovo/contracts";
@@ -14,7 +15,8 @@ import { writeOutboxEvent } from "./outbox-events";
 import { uuidv7 } from "./lib/ids";
 import { sha256Hex } from "./links";
 import type { LinkDeps } from "./links";
-import type { OtpPurpose as OtpPurposeName, OtpRow, PinStore } from "./pin-store";
+import type { PinHasher } from "./pin-hash";
+import type { OtpPurpose as OtpPurposeName, OtpRow, PinStore, PinTx } from "./pin-store";
 import { invariant, refuse } from "./refuse";
 import type { LinkRow } from "./store";
 import { hex, sameBytes as sameHex } from "./lib/bytes";
@@ -121,8 +123,24 @@ const FROZEN_REFUSES: ReadonlySet<LinkPurpose> = new Set<LinkPurpose>([
 
 export type OtpSettings = Settings["otp"];
 
+/** Who holds a number in user-service (`getByPhone`); undefined when nobody does or it cannot say. */
+export interface PhoneHolderSource {
+  get(
+    phoneE164: string,
+    correlationId: string,
+  ): Promise<{ userId: string; suspended: boolean } | undefined>;
+}
+
 export interface OtpDeps extends LinkDeps {
   pinStore: PinStore;
+  /**
+   * D-106: on a `setup` link, a number another account holds needs that account's PIN too. Absent
+   * (user-service not bound): nobody is found, the event carries no `holderUserId`, and
+   * user-service links nothing.
+   */
+  phoneHolders?: PhoneHolderSource | undefined;
+  /** The holder's PIN check (D-106); without it, a holder's PIN answers UNAVAILABLE. */
+  pinHasher?: PinHasher | undefined;
   /** Undefined without OTP_PEPPER: both methods answer UNAVAILABLE. */
   otpHasher: OtpHasher | undefined;
   otpSender: OtpSender;
@@ -144,6 +162,7 @@ const VerifyInput = z.strictObject({
   challengeId: Uuid,
   code: OtpCode,
   token: LinkToken.optional(),
+  holderPin: Pin.optional(),
 });
 
 interface StartOutput {
@@ -278,10 +297,20 @@ export async function verifyOtp(
 ): Promise<{ verified: true }> {
   const parsed = VerifyInput.safeParse(input);
   if (!parsed.success) throw refuse("VALIDATION_FAILED");
-  const { challengeId, code, token } = parsed.data;
+  const { challengeId, code, token, holderPin } = parsed.data;
   if ((caller === "link") !== (token !== undefined)) throw refuse("VALIDATION_FAILED");
   const hasher = hasherOf(deps);
   const link = token === undefined ? undefined : await codeLink(deps, token);
+  // D-106: who else holds the number, read before the code is checked but told only after it.
+  let holder: { userId: string; suspended: boolean } | undefined;
+  if (link?.purpose === "setup" && deps.phoneHolders !== undefined) {
+    const phone = await deps.pinStore.transaction(
+      async (tx) => (await tx.otpForUpdate(challengeId))?.phoneE164,
+    );
+    const found =
+      phone === undefined ? undefined : await deps.phoneHolders.get(phone, correlationId);
+    holder = found?.userId === link.userId ? undefined : found;
+  }
 
   const outcome = await deps.pinStore.transaction(async (tx): Promise<Refusal | OtpRow> => {
     const row = await tx.otpForUpdate(challengeId);
@@ -294,6 +323,10 @@ export async function verifyOtp(
       // The last try spends the challenge: the page asks for a new code.
       return spent ? "RATE_LIMITED" : "OTP_INCORRECT";
     }
+    if (holder !== undefined) {
+      const refusal = await holderPinRefusal(tx, deps, holder, holderPin, row);
+      if (refusal !== undefined) return refusal;
+    }
     if (!(await tx.otpConsume(row.id))) return "OTP_EXPIRED";
     if (link !== undefined && !(await tx.linkOtpVerified(link.id))) {
       // The link was used or voided meanwhile: undo the use of the code with the rest.
@@ -301,7 +334,11 @@ export async function verifyOtp(
     }
     if (row.purpose === "setup" && row.userId !== undefined) {
       await writeOutboxEvent(tx, deps.now, authSecurityEvents["auth.phone_verified"], {
-        data: { userId: row.userId, phoneE164: row.phoneE164 },
+        data: {
+          userId: row.userId,
+          phoneE164: row.phoneE164,
+          ...(holder === undefined ? {} : { holderUserId: holder.userId }),
+        },
         actor: { kind: "user", id: row.userId },
         correlationId,
         idempotencyKey: `auth.phone_verified:${row.id}`,
@@ -311,4 +348,41 @@ export async function verifyOtp(
   });
   if (typeof outcome === "string") throw refuse(outcome);
   return { verified: true };
+}
+
+/** Wrong holder PINs per number per 24 hours on this path, before it is refused for the day. */
+export const HOLDER_PIN_TRIES = 5;
+
+/**
+ * D-106: a code proves the phone, not the account that holds it. Linking to that account needs its
+ * PIN as well: refused (before any hash) while it is Frozen, suspended, locked or has no PIN; no
+ * PIN given, or a wrong one, is PIN_INCORRECT and the code is kept for the next try. A wrong one
+ * never touches the holder's own PIN lock (whoever read one texted code could lock it): this path
+ * has its own cap, 5 wrong PINs per number per 24 hours (`otp_challenges.holder_pin_failures`),
+ * and at the cap it is RATE_LIMITED for the day and the code spent. Undefined: the PIN is right.
+ */
+async function holderPinRefusal(
+  tx: PinTx,
+  deps: OtpDeps,
+  holder: { userId: string; suspended: boolean },
+  pin: string | undefined,
+  challenge: OtpRow,
+): Promise<Refusal | undefined> {
+  if ((await tx.activeBlocks(holder.userId, ["frozen"])).length > 0) return "ACCOUNT_FROZEN";
+  const row = await tx.pinForUpdate(holder.userId);
+  if (holder.suspended || row === undefined) return "FORBIDDEN";
+  if (row.lockedAt !== undefined) return "PIN_LOCKED";
+  if (row.resetRequiredAt !== undefined) return "PIN_RESET_REQUIRED";
+  if (pin === undefined) return "PIN_INCORRECT";
+  if (deps.pinHasher === undefined) throw invariant("UNAVAILABLE", "no PIN pepper configured");
+  const capped = async (): Promise<Refusal> => {
+    await tx.otpConsume(challenge.id);
+    return "RATE_LIMITED";
+  };
+  if ((await tx.holderPinFailures(challenge.phoneE164)) >= HOLDER_PIN_TRIES) return capped();
+  if (!(await deps.pinHasher.verify(row.pinHash, row.pepperVersion, pin))) {
+    const failures = await tx.holderPinFail(challenge.id, challenge.phoneE164);
+    return failures >= HOLDER_PIN_TRIES ? capped() : "PIN_INCORRECT";
+  }
+  return undefined;
 }

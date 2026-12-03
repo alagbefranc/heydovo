@@ -113,10 +113,12 @@ describe("freeze (the not_me page)", () => {
     expect(unfreeze.link.usedAt).toBeUndefined();
     expect(d.pinStore.approvals[0]?.voidedAt).toBeDefined();
     expect(types(d)).toEqual(["security.block_set"]);
+    // The cause tells user-service to remove PIN-linked WhatsApp identities (D-106).
     expect(d.pinStore.outbox[0]?.data).toEqual({
       subjectType: "user",
       subjectId: userId,
       kind: "frozen",
+      cause: "not_me",
     });
     expect(d.pinStore.securityEvents.map((e) => e.kind)).toEqual(["frozen"]);
     // The link is used once; a second tap changes nothing.

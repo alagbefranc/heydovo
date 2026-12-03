@@ -32,6 +32,10 @@ export const userServiceEventFixtures: EventFixtures<typeof userServiceEvents> =
     valid: [{ userId: sample.userId, verifiedAt: sample.time }],
     invalid: [{ userId: sample.userId }, { userId: sample.userId, verifiedAt: "yesterday" }],
   },
+  "user.whatsapp_linked": {
+    valid: [{ userId: sample.userId, linkedAt: sample.time }],
+    invalid: [{ userId: sample.userId }, { userId: sample.userId, linkedAt: "now", bsuid: "x" }],
+  },
   "user.closed": {
     valid: [closed, { ...closed, mode: "anonymise" }],
     invalid: [

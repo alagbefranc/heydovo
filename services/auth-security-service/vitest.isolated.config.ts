@@ -8,7 +8,17 @@ import { defineConfig } from "vitest/config";
  * package's peak memory and CPU stay low while other packages' tests run.
  */
 export default defineConfig({
-  plugins: [cloudflareTest({ wrangler: { configPath: "./wrangler.jsonc" } })],
+  plugins: [
+    cloudflareTest({
+      wrangler: { configPath: "./wrangler.jsonc" },
+      // user-service does not run here (as in vitest.config.ts).
+      miniflare: {
+        serviceBindings: {
+          USER_SERVICE: () => new Response("not running in tests", { status: 503 }),
+        },
+      },
+    }),
+  ],
   test: {
     ...baseTest,
     include: ["test/isolated/**/*.test.ts"],

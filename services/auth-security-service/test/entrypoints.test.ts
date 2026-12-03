@@ -4,6 +4,7 @@ import { env, exports } from "cloudflare:workers";
 import { describe, expect, it, vi } from "vitest";
 
 import allowListJson from "../../../infra/bindings/allow-list.json?raw";
+import wranglerText from "../wrangler.jsonc?raw";
 import worker, {
   AdminPortalApi,
   OrderBookingApi,
@@ -139,6 +140,19 @@ describe("entrypoints", () => {
         await expect(call(entrypoint, method, {})).rejects.toThrow(/does not implement/);
       }
     }
+  });
+
+  it("binds user-service's AuthSecurityProfileApi as USER_SERVICE, locally and in staging (D-104 item 3)", () => {
+    const rows = [
+      ...wranglerText.matchAll(
+        /"binding": "USER_SERVICE",\s*"service": "([^"]+)",\s*"entrypoint": "([^"]+)"/g,
+      ),
+    ].map((m) => [m[1], m[2]]);
+    expect(rows).toEqual([
+      ["heydovo-user-service", "AuthSecurityProfileApi"],
+      ["heydovo-user-service-staging", "AuthSecurityProfileApi"],
+    ]);
+    expect("USER_SERVICE" in env).toBe(true);
   });
 
   it("the default export serves HTTP only, with no RPC methods", async () => {

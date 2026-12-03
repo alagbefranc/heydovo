@@ -15,8 +15,15 @@ const block = { subjectType: "user", subjectId: sample.userId, kind: "frozen" } 
 
 export const authSecurityEventFixtures: EventFixtures<typeof authSecurityEvents> = {
   "auth.phone_verified": {
-    valid: [{ userId: sample.userId, phoneE164: sample.phone }],
-    invalid: [{ userId: sample.userId }, { userId: sample.userId, phoneE164: "416-555-0121" }],
+    valid: [
+      { userId: sample.userId, phoneE164: sample.phone },
+      { userId: sample.userId, phoneE164: sample.phone, holderUserId: sample.userId },
+    ],
+    invalid: [
+      { userId: sample.userId },
+      { userId: sample.userId, phoneE164: "416-555-0121" },
+      { userId: sample.userId, phoneE164: sample.phone, holderUserId: "u1" },
+    ],
   },
   "pin.set": { valid: [{ userId: sample.userId }], invalid: [{}, { userId: "u1" }] },
   "pin.reset": {
@@ -84,6 +91,7 @@ export const authSecurityEventFixtures: EventFixtures<typeof authSecurityEvents>
     valid: [
       block,
       { ...block, until: sample.later },
+      { ...block, cause: "not_me" },
       {
         subjectType: "staff_phone",
         subjectId: sample.vendorPhone,
@@ -95,6 +103,7 @@ export const authSecurityEventFixtures: EventFixtures<typeof authSecurityEvents>
       { ...block, kind: "banned" },
       { ...block, kind: "coded_lock" },
       { ...block, subjectId: "someone" },
+      { ...block, cause: "wrong_pin" },
       { subjectType: "vendor", subjectId: sample.vendorId, kind: "frozen" },
     ],
   },

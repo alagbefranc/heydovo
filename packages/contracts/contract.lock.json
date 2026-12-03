@@ -1,7 +1,7 @@
 {
   "event:auth.phone_verified@1": {
     "status": "draft",
-    "fingerprint": "b3ede66d6ae2a838"
+    "fingerprint": "d0b079a304b48032"
   },
   "event:auth.reverify_required@1": {
     "status": "draft",
@@ -285,7 +285,7 @@
   },
   "event:security.block_set@1": {
     "status": "draft",
-    "fingerprint": "8dc1697ec3dc8bac"
+    "fingerprint": "fafd1968b0faabb8"
   },
   "event:security.factor_added@1": {
     "status": "draft",
@@ -322,6 +322,10 @@
   "event:user.verified@1": {
     "status": "draft",
     "fingerprint": "d016417cf1a889b7"
+  },
+  "event:user.whatsapp_linked@1": {
+    "status": "draft",
+    "fingerprint": "55854e186e82a929"
   },
   "event:vendor.applied@1": {
     "status": "draft",
@@ -517,7 +521,7 @@
   },
   "rpc:auth-security-service.verifyOtp@1": {
     "status": "draft",
-    "fingerprint": "edbf27eda54d5b32"
+    "fingerprint": "cc429e56d4a83011"
   },
   "rpc:auth-security-service.verifyPin@1": {
     "status": "draft",

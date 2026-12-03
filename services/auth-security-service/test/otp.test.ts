@@ -4,6 +4,7 @@ import { createHandlers } from "../src/handlers";
 import { uuidv7 } from "../src/lib/ids";
 import { LINK_OTP_PURPOSE, newOtpCode, noOtpSender, otpHasherFrom } from "../src/otp";
 import { addLink, block, meta, NOW } from "./helpers";
+import { pinRow } from "./pin-helpers";
 import type { TestDeps } from "./helpers";
 import { testDeps } from "./helpers";
 
@@ -290,6 +291,148 @@ describe("verifyOtp", () => {
         meta(),
       ),
     ).rejects.toMatchObject({ code: "UNAVAILABLE" });
+  });
+});
+
+describe("verifyOtp: a number another account holds needs that account's PIN (D-106)", () => {
+  const HOLDER = "01900000-0000-7000-8000-0000000000aa";
+  const PIN = "482915";
+  async function bsuidSetup(holder: { suspended?: boolean } | null = {}) {
+    const d = await deps();
+    d.pinStore.pins.set(HOLDER, pinRow(HOLDER, PIN));
+    d.phoneHolders = {
+      get: (phone) =>
+        Promise.resolve(
+          phone === PHONE && holder !== null
+            ? { userId: HOLDER, suspended: holder.suspended === true }
+            : undefined,
+        ),
+    };
+    const { token, link } = await linkOf(d);
+    const { challengeId } = await start(d, token);
+    return { d, token, link, challengeId, code: lastCode(d) };
+  }
+  const verify = (d: TestDeps, input: unknown) => createHandlers(d).verifyOtp(input, meta());
+  const phoneVerified = (d: TestDeps) =>
+    d.pinStore.outbox.filter((e) => e.type === "auth.phone_verified").map((e) => e.data);
+
+  it("the code alone is not enough: refused, the code kept, nothing verified; with the PIN, verified naming the holder", async () => {
+    const { d, token, link, challengeId, code } = await bsuidSetup();
+    await expect(verify(d, { challengeId, code, token })).rejects.toMatchObject({
+      code: "PIN_INCORRECT",
+    });
+    expect(phoneVerified(d)).toEqual([]);
+    expect(link.otpVerifiedAt).toBeUndefined();
+    expect(d.pinStore.pins.get(HOLDER)?.failedAttempts).toBe(0);
+    await expect(verify(d, { challengeId, code, token, holderPin: PIN })).resolves.toEqual({
+      verified: true,
+    });
+    expect(phoneVerified(d)).toEqual([
+      { userId: link.userId, phoneE164: PHONE, holderUserId: HOLDER },
+    ]);
+  });
+
+  it("wrong PINs never touch the holder's lock: 5 per number per 24 hours, then refused for the day and the code spent", async () => {
+    const { d, token, link, challengeId, code } = await bsuidSetup();
+    for (let i = 0; i < 4; i += 1) {
+      await expect(
+        verify(d, { challengeId, code, token, holderPin: "000000" }),
+      ).rejects.toMatchObject({ code: "PIN_INCORRECT" });
+    }
+    await expect(
+      verify(d, { challengeId, code, token, holderPin: "000000" }),
+    ).rejects.toMatchObject({ code: "RATE_LIMITED" });
+    // The code is spent, even with the right PIN now.
+    await expect(verify(d, { challengeId, code, token, holderPin: PIN })).rejects.toMatchObject({
+      code: "OTP_EXPIRED",
+    });
+    // A new code the same day: still refused, before the PIN is checked.
+    const again = await start(d, token);
+    const verifies = d.hasher.verifies;
+    await expect(
+      verify(d, { challengeId: again.challengeId, code: lastCode(d), token, holderPin: PIN }),
+    ).rejects.toMatchObject({ code: "RATE_LIMITED" });
+    expect(d.hasher.verifies).toBe(verifies);
+    expect(phoneVerified(d)).toEqual([]);
+    expect(link.otpVerifiedAt).toBeUndefined();
+    // The holder's own PIN and lock are untouched: no failure, no lock, no PIN event.
+    expect(d.pinStore.pins.get(HOLDER)).toMatchObject({ failedAttempts: 0, lockedAt: undefined });
+    expect(d.store.blocks).toEqual([]);
+    expect(d.pinStore.outbox).toEqual([]);
+    const approve = await addLink(d.store, {
+      userId: HOLDER,
+      purpose: "pin_approve",
+      amountCents: 4250,
+      expiresAt: new Date(d.clock.now() + 10 * MIN),
+      otpVerifiedAt: new Date(d.clock.now() - 1000),
+    });
+    await expect(
+      createHandlers(d).verifyPin({ token: approve.token, pin: PIN }, meta()),
+    ).resolves.toEqual({ ok: true });
+  });
+
+  it("the day's cap ends after 24 hours", async () => {
+    const { d, token, challengeId, code } = await bsuidSetup();
+    for (let i = 0; i < 5; i += 1) {
+      await verify(d, { challengeId, code, token, holderPin: "000000" }).catch(() => undefined);
+    }
+    d.clock.advance(24 * 60 * MIN);
+    const fresh = await linkOf(d);
+    const again = await start(d, fresh.token);
+    await expect(
+      verify(d, {
+        challengeId: again.challengeId,
+        code: lastCode(d),
+        token: fresh.token,
+        holderPin: PIN,
+      }),
+    ).resolves.toEqual({ verified: true });
+  });
+
+  it("a wrong code never reaches the PIN (no oracle before the code)", async () => {
+    const { d, token, challengeId, code } = await bsuidSetup();
+    const before = d.hasher.verifies;
+    await expect(
+      verify(d, {
+        challengeId,
+        code: code === "000000" ? "111111" : "000000",
+        token,
+        holderPin: PIN,
+      }),
+    ).rejects.toMatchObject({ code: "OTP_INCORRECT" });
+    expect(d.hasher.verifies).toBe(before);
+  });
+
+  it("a Frozen or suspended holder is refused before the PIN is checked", async () => {
+    const frozen = await bsuidSetup();
+    frozen.d.store.blocks.push(block({ kind: "frozen", subjectId: HOLDER }));
+    await expect(
+      verify(frozen.d, {
+        challengeId: frozen.challengeId,
+        code: frozen.code,
+        token: frozen.token,
+        holderPin: PIN,
+      }),
+    ).rejects.toMatchObject({ code: "ACCOUNT_FROZEN" });
+    const suspended = await bsuidSetup({ suspended: true });
+    await expect(
+      verify(suspended.d, {
+        challengeId: suspended.challengeId,
+        code: suspended.code,
+        token: suspended.token,
+        holderPin: PIN,
+      }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    for (const { d } of [frozen, suspended]) {
+      expect(d.hasher.verifies).toBe(0);
+      expect(phoneVerified(d)).toEqual([]);
+    }
+  });
+
+  it("a first link, where no other account holds the number, stays the code alone", async () => {
+    const { d, token, link, challengeId, code } = await bsuidSetup(null);
+    await expect(verify(d, { challengeId, code, token })).resolves.toEqual({ verified: true });
+    expect(phoneVerified(d)).toEqual([{ userId: link.userId, phoneE164: PHONE }]);
   });
 });
 

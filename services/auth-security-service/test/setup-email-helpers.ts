@@ -1,4 +1,5 @@
 import type { SetupEmailStore } from "../src/setup-email-store";
+import { factorCounts } from "./passkey-helpers";
 import type { MemoryEmailStore } from "./email-helpers";
 import type { MemoryStore } from "./helpers";
 import type { MemoryPasskeyStore } from "./passkey-helpers";
@@ -29,6 +30,17 @@ export function memorySetupEmailStore(
       );
       if (email.added === undefined && current.some((e) => e.confirmedAt !== undefined)) {
         return Promise.resolve("confirmed" as const);
+      }
+      // A replacement still waiting (beside another confirmed email), as EMAIL_WAITING_SQL.
+      if (
+        current.some(
+          (e) =>
+            e.waitsFrom !== undefined &&
+            (e.cancelledAt === undefined ? !factorCounts(e, now()) : e.confirmedAt !== undefined) &&
+            current.some((o) => o.id !== e.id && o.confirmedAt !== undefined),
+        )
+      ) {
+        return Promise.resolve("waiting" as const);
       }
       const at = new Date(now());
       for (const old of current.filter((e) => e.confirmedAt === undefined)) {

@@ -135,7 +135,8 @@ export async function freeze(
         detail: { blockId, cause, by: "owner" },
       });
       await writeOutboxEvent(tx, deps.now, authSecurityEvents["security.block_set"], {
-        data: { subjectType: "user", subjectId: userId, kind: "frozen" },
+        // The cause: on not_me, user-service removes PIN-linked WhatsApp identities (D-106).
+        data: { subjectType: "user", subjectId: userId, kind: "frozen", cause },
         actor: { kind: "user", id: userId },
         correlationId,
         idempotencyKey: `security.block_set:frozen:${link.id}`,

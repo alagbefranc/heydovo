@@ -270,6 +270,10 @@ export interface PinTx {
   otpForUpdate(challengeId: string): Promise<OtpRow | undefined>;
   /** One more wrong try; at `maxAttempts` the challenge is spent. */
   otpFail(challengeId: string, maxAttempts: number): Promise<{ attempts: number; spent: boolean }>;
+  /** Wrong holder PINs on this number's codes over the last 24 hours (D-106). */
+  holderPinFailures(phoneE164: string): Promise<number>;
+  /** Counts one wrong holder PIN on a live challenge; answers the number's 24-hour total (D-106). */
+  holderPinFail(challengeId: string, phoneE164: string): Promise<number>;
   /** Spends a live challenge once (a right code, or a cancel); false when already spent or expired. */
   otpConsume(challengeId: string): Promise<boolean>;
   /** Marks a live, unused link as confirmed by a one-time code. */

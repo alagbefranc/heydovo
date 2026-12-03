@@ -15,6 +15,9 @@ import {
   EMAIL_FACTOR_STATE_INSERT_SQL,
   EMAIL_REMOVE_UNCONFIRMED_SQL,
   EMAIL_TICKET_USE_SQL,
+  EMAIL_WAITING_SQL,
+  HOLDER_PIN_FAIL_SQL,
+  HOLDER_PIN_FAILURES_SQL,
   PASSKEY_TICKET_FIND_SQL,
   PASSKEY_TICKETS_VOID_SQL,
   PASSKEYS_REMOVE_SQL,
@@ -90,6 +93,7 @@ describe("postgresSetupEmailStore.add", () => {
     expect(statements(db)).toEqual([
       EMAIL_TICKET_USE_SQL,
       EMAIL_CURRENT_SQL,
+      EMAIL_WAITING_SQL,
       EMAIL_REMOVE_UNCONFIRMED_SQL,
       EMAIL_FACTOR_CANCEL_SQL,
       EMAIL_CONFIRM_LINK_VOID_SQL,
@@ -156,8 +160,27 @@ describe("postgresSetupEmailStore.add", () => {
     await expect(postgresSetupEmailStore(confirmed.connect).add(newEmail)).resolves.toBe(
       "confirmed",
     );
-    expect(statements(confirmed)).toEqual([EMAIL_TICKET_USE_SQL, EMAIL_CURRENT_SQL]);
+    expect(statements(confirmed)).toEqual([
+      EMAIL_TICKET_USE_SQL,
+      EMAIL_CURRENT_SQL,
+      EMAIL_WAITING_SQL,
+    ]);
     expect(texts(confirmed).at(-1)).toBe("rollback");
+  });
+
+  it("a replacement still waiting its 72 hours refuses the next email, nothing written (D-104 item 7)", async () => {
+    const db = recorder({
+      [EMAIL_TICKET_USE_SQL]: [{ user_id: USER }],
+      [EMAIL_CURRENT_SQL]: [{ id: OLD, confirmed_at: at, confirm_link_id: null }],
+      [EMAIL_WAITING_SQL]: [{ id: OLD }],
+    });
+    const added = factorAdded(() => 0, USER, "email", FACTOR, uuidv7(), { counted: true });
+    await expect(postgresSetupEmailStore(db.connect).add({ ...newEmail, added })).resolves.toBe(
+      "waiting",
+    );
+    expect(db.queries.find((q) => q.text === EMAIL_WAITING_SQL)?.values).toEqual([USER]);
+    expect(texts(db).at(-1)).toBe("rollback");
+    expect(texts(db)).not.toContain("commit");
   });
 
   it("from the factor page, a confirmed email stays beside the new one (D-096 item 7)", async () => {
@@ -293,6 +316,9 @@ describe("migration 0018 and pgTAP 18 (changing and removing a factor)", () => {
       EMAIL_DROPPED_SQL,
       EMAIL_COUNTING_SQL,
       PASSKEYS_COUNTING_SQL,
+      EMAIL_WAITING_SQL,
+      HOLDER_PIN_FAIL_SQL,
+      HOLDER_PIN_FAILURES_SQL,
     ]) {
       expect(pgtap18).toContain(`$sql$${sql}$sql$`);
     }

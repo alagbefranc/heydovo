@@ -1,0 +1,47 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // user-service (docs/BUILD_PLAN.md step 7). Entrypoints per caller (infra/bindings/allow-list.json):
+  // AuthSecurityProfileApi (auth-security), NotificationEmailApi (notification-service) and
+  // SecurePagesApi (api-gateway). Internal: no route, never on workers.dev. The top level is local
+  // development only (made-up ids); staging's ids are listed in infra/bindings/allow-list.json.
+  "name": "heydovo-user-service",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  // pg needs Node's APIs (net, tls via cloudflare:sockets).
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+  "send_metrics": false,
+  "workers_dev": false,
+  "preview_urls": false,
+  // The daily erasure jobs (docs/ALGORITHMS.md §22): overdue answers, dropped security addresses.
+  "triggers": { "crons": ["41 4 * * *"] },
+  // Checked at start-up against `Config` (src/config.ts, docs/ENV.md); a bad value refuses to serve.
+  "vars": {
+    "SERVICE_NAME": "user-service",
+    "ENVIRONMENT": "local",
+    "LOG_LEVEL": "debug",
+  },
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "local-users",
+      // A local database only; "local" is a made-up password, never a real one.
+      "localConnectionString": "postgres://svc_user_app:local@127.0.0.1:54322/postgres",
+    },
+  ],
+  "env": {
+    "staging": {
+      "name": "heydovo-user-service-staging",
+      "workers_dev": false,
+      "preview_urls": false,
+      "triggers": { "crons": ["41 4 * * *"] },
+      "vars": {
+        "SERVICE_NAME": "user-service",
+        "ENVIRONMENT": "staging",
+        "LOG_LEVEL": "info",
+      },
+      // heydovo-staging-users (the role-password job; svc_user_app, query caching off).
+      "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "06e5316a6875429d8da5d570d6162c34" }],
+    },
+  },
+}

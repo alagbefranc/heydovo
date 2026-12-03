@@ -17,7 +17,7 @@ Search the repo for `[CONFIRM]` too. Resolve these before the related build step
 - Telnyx WhatsApp: Meta business portfolio + business verification (raises the 250 limit), display name and business profile, Embedded Signup on our Telnyx number (voice verification), EN/FR UTILITY template approvals (list in messaging-gateway), current Meta/Telnyx per-message prices.
 - Telnyx Voice AI: assistant tool webhooks, signature header names, number lookup for SIM-swap risk.
 - Uber Direct approval and production access (our only courier at launch); its webhook signing method.
-- Maps/geocoding provider (Google or Mapbox) and costs.
+- Maps/geocoding provider: geocoding is Mapbox, permanent mode (D-103, built at step 7). Still open: its pricing at the pilot's volume and the token's scope (owner), the privacy terms naming Mapbox (lawyer). Travel times for quotes use Mapbox too, decided at step 11 (D-104 item 6).
 - Models: the conversation's model is a Telnyx-hosted one, chosen by our evaluations among those Telnyx runs itself, with a fallback; the owner approves it before production (D-073 item 3, D-077, D-078). OpenAI stays for search embeddings (dimensions) through AI Gateway. Budgets: $50 a month for staging, enforced in our code for the conversation (D-078 rule 2); whether AI Gateway can sit in front of Telnyx's inference is [CONFIRM] (docs/design/telnyx-assistant.md). Still open: the models, and production's budget.
 - Cloudflare Email Service sending limits; Cloudflare remote MCP packages.
 - argon2id parameters within Workers CPU/memory limits (benchmark).

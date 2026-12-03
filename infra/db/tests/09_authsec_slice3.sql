@@ -72,7 +72,9 @@ select results_eq(
             ('link_id', 'uuid', false), ('purpose', 'text', true), ('code_hash', 'text', true),
             ('idempotency_key', 'text', true), ('created_at', 'timestamp with time zone', true),
             ('expires_at', 'timestamp with time zone', true), ('attempts', 'integer', true),
-            ('consumed_at', 'timestamp with time zone', false) $$,
+            ('consumed_at', 'timestamp with time zone', false),
+            -- 0020 (D-106): wrong holder PINs typed with this code.
+            ('holder_pin_failures', 'integer', true) $$,
   'otp_challenges: the code''s keyed hash (never the code), its number, link, purpose, tries and life');
 
 select results_eq(

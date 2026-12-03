@@ -19,6 +19,12 @@ export default defineConfig({
     cloudflareTest({
       wrangler: { configPath: "./wrangler.jsonc" },
       miniflare: {
+        // user-service does not run in these tests: its binding (wrangler.jsonc, D-104 item 3) is a
+        // stub that answers nothing over RPC, so the real configuration fails closed; the tests
+        // that need answers use fakes.
+        serviceBindings: {
+          USER_SERVICE: () => new Response("not running in tests", { status: 503 }),
+        },
         bindings: {
           // Made up for the tests only (never a real pepper): the Worker's real configuration
           // with one pepper, so the PIN methods are reachable in test/entrypoints.test.ts.
