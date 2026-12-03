@@ -1,3 +1,5 @@
+import type { Envelope } from "@heydovo/contracts";
+
 import { uuidv7 } from "../src/lib/ids";
 import { LIVE_CHALLENGES } from "../src/passkey-store";
 import type {
@@ -18,9 +20,26 @@ export interface StoredPasskey extends PasskeyRow {
   flaggedAt: Date | undefined;
   /** When the factor starts counting; undefined while it waits (a factor added later, D-079). */
   countsFrom: Date | undefined;
+  /** Added later from the factor page (0017): it waits 72 hours from here. */
+  waitsFrom?: Date;
   cancelledAt: Date | undefined;
-  cancelledBy: "customer" | "staff" | "freeze" | undefined;
+  cancelledBy: "customer" | "staff" | "freeze" | "replaced" | undefined;
 }
+
+/** A factor's state, as factor_state keeps it (both kinds). */
+export interface FactorStateRow {
+  countsFrom: Date | undefined;
+  waitsFrom?: Date;
+  cancelledAt: Date | undefined;
+}
+
+const WAIT_MS = 72 * 60 * 60_000;
+
+/** The memory twin of src/db.ts `FACTOR_COUNTS`, without the pause during blocks (pgTAP 17). */
+export const factorCounts = (row: FactorStateRow, now: number): boolean =>
+  row.cancelledAt === undefined &&
+  ((row.countsFrom !== undefined && row.countsFrom.getTime() <= now) ||
+    (row.waitsFrom !== undefined && now - row.waitsFrom.getTime() >= WAIT_MS));
 
 export interface StoredChallenge extends NewChallenge {
   createdAt: Date;
@@ -37,6 +56,8 @@ export interface StoredTicket extends NewTicket {
   usedAt: Date | undefined;
   /** The ticket's email use (D-096 item 2; 0016). */
   emailUsedAt: Date | undefined;
+  /** Its link is a `factor` link (0017). */
+  waits: boolean;
 }
 
 export interface MemoryPasskeyStore extends PasskeyStore {
@@ -44,6 +65,8 @@ export interface MemoryPasskeyStore extends PasskeyStore {
   challenges: StoredChallenge[];
   tickets: StoredTicket[];
   securityEvents: { subjectId: string; kind: string; detail: Record<string, unknown> }[];
+  /** The `security.factor_added` events written with a waiting factor. */
+  outbox: Envelope[];
 }
 
 const sameOwner = (a: ChallengeOwner, b: ChallengeOwner): boolean =>
@@ -68,14 +91,20 @@ export function voidTickets(store: MemoryPasskeyStore, userId: string, now: numb
   return n;
 }
 
-/** A freeze, inside its transaction: the factors that do not count yet cancelled. */
-export function cancelPending(store: MemoryPasskeyStore, userId: string, now: number): number {
+/** A freeze or the cancel link, inside its transaction: the factors that do not count yet. */
+export function cancelPending(
+  store: MemoryPasskeyStore,
+  userId: string,
+  now: number,
+  by: "freeze" | "customer",
+): number {
   let n = 0;
   for (const key of store.passkeys) {
     if (key.userId !== userId || key.cancelledAt !== undefined) continue;
-    if (key.countsFrom === undefined || key.countsFrom.getTime() > now) {
+    if (by === "customer" && key.waitsFrom === undefined) continue;
+    if (!factorCounts(key, now)) {
       key.cancelledAt = new Date(now);
-      key.cancelledBy = "freeze";
+      key.cancelledBy = by;
       n += 1;
     }
   }
@@ -83,18 +112,20 @@ export function cancelPending(store: MemoryPasskeyStore, userId: string, now: nu
 }
 
 /** The memory twin of the Postgres passkey store (src/db.ts): the same rules, kept in arrays. */
-export function memoryPasskeyStore(now: () => number = () => NOW): MemoryPasskeyStore {
+export function memoryPasskeyStore(
+  now: () => number = () => NOW,
+  purposeOf: (linkId: string) => string | undefined = () => undefined,
+): MemoryPasskeyStore {
   const passkeys: StoredPasskey[] = [];
   const challenges: StoredChallenge[] = [];
   const tickets: StoredTicket[] = [];
   const securityEvents: MemoryPasskeyStore["securityEvents"] = [];
+  const outbox: Envelope[] = [];
   const counts = (row: StoredPasskey, rpId: string): boolean =>
     row.rpId === rpId &&
     row.revokedAt === undefined &&
     row.flaggedAt === undefined &&
-    row.cancelledAt === undefined &&
-    row.countsFrom !== undefined &&
-    row.countsFrom.getTime() <= now();
+    factorCounts(row, now());
   const live = (row: StoredChallenge): boolean =>
     row.usedAt === undefined && row.expiresAt.getTime() > now();
   const livePass = (use: PassUse): StoredChallenge | undefined =>
@@ -111,6 +142,7 @@ export function memoryPasskeyStore(now: () => number = () => NOW): MemoryPasskey
     challenges,
     tickets,
     securityEvents,
+    outbox,
     countingPasskeys(userId, rpId) {
       return Promise.resolve(
         passkeys
@@ -202,6 +234,7 @@ export function memoryPasskeyStore(now: () => number = () => NOW): MemoryPasskey
         createdAt: new Date(now()),
         usedAt: undefined,
         emailUsedAt: undefined,
+        waits: purposeOf(ticket.setupLinkId) === "factor",
       });
       return Promise.resolve();
     },
@@ -216,10 +249,11 @@ export function memoryPasskeyStore(now: () => number = () => NOW): MemoryPasskey
               expiresAt: row.expiresAt,
               usedAt: row.usedAt,
               emailUsedAt: row.emailUsedAt,
+              waits: row.waits,
             },
       );
     },
-    register(ticketId, challengeId, passkey) {
+    register(ticketId, challengeId, passkey, factorEvent) {
       const ticket = tickets.find((t) => t.id === ticketId);
       const challenge = challenges.find((c) => c.id === challengeId);
       if (
@@ -245,10 +279,13 @@ export function memoryPasskeyStore(now: () => number = () => NOW): MemoryPasskey
         createdAt: new Date(now()),
         revokedAt: undefined,
         flaggedAt: undefined,
-        countsFrom: new Date(now()),
+        ...(factorEvent === undefined
+          ? { countsFrom: new Date(now()) }
+          : { countsFrom: undefined, waitsFrom: new Date(now()) }),
         cancelledAt: undefined,
         cancelledBy: undefined,
       });
+      if (factorEvent !== undefined) outbox.push(factorEvent);
       return Promise.resolve("ok" as const);
     },
   };

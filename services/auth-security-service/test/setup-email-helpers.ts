@@ -35,7 +35,7 @@ export function memorySetupEmailStore(
         old.removedAt = at;
         if (old.cancelledAt === undefined) {
           old.cancelledAt = at;
-          old.cancelledBy = "customer";
+          old.cancelledBy = "replaced";
         }
         const link = store.links.find((l) => l.id === old.confirmLinkId);
         if (link !== undefined && link.usedAt === undefined) link.usedAt = at;
@@ -63,10 +63,12 @@ export function memorySetupEmailStore(
         confirmedAt: undefined,
         removedAt: undefined,
         countsFrom: undefined,
+        ...(email.added === undefined ? {} : { waitsFrom: new Date(now()) }),
         cancelledAt: undefined,
         cancelledBy: undefined,
         confirmLinkId: email.linkId,
       });
+      if (email.added !== undefined) passkeys.outbox.push(email.added);
       return Promise.resolve({ expiresAt });
     },
     findConfirm(tokenHash) {
@@ -107,7 +109,8 @@ export function memorySetupEmailStore(
       const at = new Date(now());
       link.usedAt = at;
       email.confirmedAt = at;
-      email.countsFrom = at;
+      // One from the factor page keeps waiting (its 72 hours run from when it was added).
+      if (email.waitsFrom === undefined) email.countsFrom = at;
       return Promise.resolve("confirmed" as const);
     },
   };

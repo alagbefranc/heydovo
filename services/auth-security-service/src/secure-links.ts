@@ -57,6 +57,9 @@ export interface LinkCreationDeps extends PinDeps {
  */
 export const PAY_LINK_MINUTES = 30;
 export const PRIVACY_LINK_MINUTES = 30;
+/** D-094 item 5 and D-096 item 4: the factor page 15 minutes, its cancel link 72 hours. */
+export const FACTOR_LINK_MINUTES = 15;
+export const FACTOR_CANCEL_MINUTES = 72 * 60;
 
 /** Minutes each purpose lives (§8). Undefined: not decided. */
 export function lifetimeMinutes(purpose: LinkPurpose, ttl: LinkTtl): number | undefined {
@@ -92,6 +95,10 @@ export function lifetimeMinutes(purpose: LinkPurpose, ttl: LinkTtl): number | un
     // Made only by `addEmail` (src/setup-email.ts, EMAIL_CONFIRM_MINUTES), never by a caller.
     case "email_confirm":
       return undefined;
+    case "factor":
+      return FACTOR_LINK_MINUTES;
+    case "factor_cancel":
+      return FACTOR_CANCEL_MINUTES;
   }
 }
 
@@ -107,6 +114,7 @@ const FROZEN_REFUSES: ReadonlySet<LinkPurpose> = new Set<LinkPurpose>([
   "setup",
   "privacy",
   "clients",
+  "factor",
 ]);
 
 export function newLinkToken(): string {

@@ -32,7 +32,7 @@ Everything about proving who someone is: phone OTP, transaction PIN, the second 
 - Re-verification triggers (90-day inactivity, secret exposure, risk signals) → `auth.reverify_required`.
 
 ## Events
-Publishes: auth.phone_verified, pin.set, pin.reset, pin.verified, pin.failed, pin.locked, auth.reverify_required.
+Publishes: auth.phone_verified, pin.set, pin.reset, pin.verified, pin.failed, pin.locked, auth.reverify_required, security.block_set, security.block_lifted, security.factor_added.
 Consumes: security.secret_exposed, vendor staff changes, user.closed, chargeback.* (D-081 A4).
 
 ## Must never
@@ -382,7 +382,7 @@ Not deployed. Part 3 was split: 3a is the address's path and the key versions; 3
 
 **Key rollout** (docs/ENV.md): a new version goes to notification-service first, then to auth-security; a version is never removed while an `email_factors` row names it.
 
-## Built (step 6, slice 6 part 3b-1, 2026-12-03; D-096 items 1, 2 and 7, D-081 C15)
+## Built (step 6, slice 6 part 3b-1, 2026-12-02; D-096 items 1, 2 and 7, D-081 C15)
 Not deployed. 3b was split: 3b-1 is the setup page's email and its confirm link; 3b-2 the factor page (`factor` purpose), a first factor added later (SIM-change lookup, the 72 hours paused by blocks, the factor-cancel link and its `security.*` event); 3c changing and removing a factor.
 
 **Contract** (draft; REVIEW.md and contract.lock.json regenerated; docs/CONTRACTS.md): `LinkPurpose` `email_confirm`; `addEmail({token, email})` (the registration ticket `setPin` answered, D-096 item 2) and `confirmEmail({token})` on `SecurePagesApi`; notification-service's `sendEmailConfirm` on the same `AuthSecurityEmailApi` entrypoint (auth-security only, so no new allow-list row; the tie test now covers every method on it).
@@ -396,3 +396,24 @@ Not deployed. 3b was split: 3b-1 is the setup page's email and its confirm link;
 - A block other than a freeze set between `confirmEmail`'s block check and its transaction does not stop it.
 - `EMAIL_COUNTS_NOW_SQL` counts a setup email at once, so D-082 3.1 (after a review wipe, a factor added at the re-setup waits 72 hours) is not applied: the wipe flow is not built.
 - The trigger guards confirming by an update of a row with a confirm link; an insert already confirmed, or a row with no link, is not refused (the service never does either).
+
+## Built (step 6, slice 6 part 3b-2, 2026-12-02; D-079, D-081 C16, C19, D-094 item 5, D-096 items 3 to 5, D-097)
+Not deployed. A first factor added later; changing or removing one is 3c.
+
+**Contract** (draft; REVIEW.md and contract.lock.json regenerated; docs/CONTRACTS.md): `LinkPurpose` `factor` (agent-orchestrator) and `factor_cancel` (notification-service); `startFactorAdd({token, pin})` and `cancelFactor({token})` on `SecurePagesApi` (no new allow-list row); `freeze` also on `factor_cancel`; event `security.factor_added {userId, factor}` (version 1, consumer notification-service). The emailed code is not on the factor page: it waits for 3c, where a counting email approves a change.
+
+**Flow** (src/factor-page.ts): the `factor` link (15 minutes, `FACTOR_LINK_MINUTES`), its texted code (the `reverify` code, D-097 item 1), then the PIN (D-081 C19). Refused before the PIN while held: frozen, blocked, or reset-required (`pins.reset_required_at`, a column, not a block row; `refuseIfHeld`, shared with registration and `addEmail`); when a passkey or confirmed email counts (3c); or when the number lookup reports a change (a lookup that cannot answer does not refuse). RATE_LIMITED after 3 factor pages in 7 days after a cancel (C16; pages before the cancel count too, D-097 item 4); a cancel is a factor added later cancelled by the customer, a freeze or staff, never an unconfirmed email replaced by a later one (a typo: `cancelled_by` `replaced`, 0017). The holds are checked again inside the PIN transaction (blocks and reset-required), so a freeze landing after the first check still refuses, with no ticket. A wrong PIN counts toward the lock; a right one uses the link and answers the same registration ticket `setPin` gives a setup page, so `startPasskeyRegistration` / `finishPasskeyRegistration` and `addEmail` do the rest. A ticket from a `factor` link `waits`: its factor gets `waits_from` instead of `counts_from` and `security.factor_added` goes to the outbox in the same transaction. A waiting factor counts once 72 hours have passed outside a SIM-change block or PIN lock and while the PIN is not reset-required (`FACTOR_COUNTS` in src/db.ts, one rule for every counting statement); an email also needs its confirmation, whichever is later (D-097 item 2). `cancelFactor` (`factor_cancel`, 72 hours) does not use its link (cancelling again is harmless, and the same page's freeze still needs it), voids live tickets and cancels every factor added later that does not count yet (D-097 item 3; a setup email still waiting for its confirm link is left alone). A freeze cancels every factor that does not count yet. A cancelled email is also removed (`EMAIL_CANCELLED_REMOVE_SQL`), so it never blocks the next `addEmail`. The cancel page's freeze is staff-only (cause `factor_cancel`; the customer's `unfreeze` answers BLOCK_NOT_LIFTABLE, and staff lift it as any freeze of another cause, two staff members; D-097 item 5).
+
+**Database** (0017; pgTAP 17, 12 assertions, every new or changed statement verbatim; 13, 14, 15 and 16 re-rendered for the shared rule): `factor_state.waits_from` (insert only, never with `counts_from`); `cancelled_by` `replaced`; the two purposes and their lifetimes; `blocks.cause` `factor_cancel`.
+
+**Known limits (`shortcut:` comments at each spot):**
+- Overlapping pausing blocks pause twice (the wait only grows; D-097).
+- Two factor pages opened at once can pass the 7-day count together (one extra; D-097).
+- Reset-required has no history (a column), so it holds a waiting factor back while set instead of pausing the clock: time spent reset-required still counts toward the 72 hours once the PIN is reset. A reset-required block row would make D-096 item 5's pause exact.
+- The registration ticket is issued after the transaction that uses the link and checks the PIN, as `setPin` does on a setup page: if issuing fails, the link is spent and the person asks for a new one.
+- `PIN_LOCKED` is checked again inside the PIN transaction, with the blocks and reset-required: `refuseIfHeld` runs before it, and a lock or freeze landing in between would otherwise let a right PIN through.
+- The SIM-change lookup is wired to `noResetChecks` (always unavailable) in src/index.ts until messaging-gateway's `lookupNumber` exists (step 8), so in a deployed Worker no factor page is refused for a SIM change yet.
+- pgTAP 17 does not cover a PIN lock that overlaps the wait (only a SIM-change block, and a lock that ended before it), nor an email through `EMAIL_COUNTING_SQL` (the same `FACTOR_COUNTS` rule the passkey statement is tested with).
+- user-service still holds a cancelled email's confirmed address (`confirmEmailAddress` swapped it in): dropping it, so it stops being the security email, is a user-service method for its own step (step 7) [CONFIRM owner].
+
+**Not built:** support cancelling a pending factor (which staff method is still open); notification-service's side of the text (its own step); agent-orchestrator's and notification-service's `createSecureLink` entrypoints still wait on allow-list rows (slice 3).

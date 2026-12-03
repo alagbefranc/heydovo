@@ -251,6 +251,17 @@ export const LinkPurpose = z
      * (mail scanners open links). Made only by auth-security (`addEmail`), never by a caller.
      */
     "email_confirm",
+    /**
+     * The factor page (D-094 item 5, D-096 item 4): asked for by agent-orchestrator when the person
+     * asks in chat; 15 minutes, a one-time code, then the PIN (D-081 C19). One use.
+     */
+    "factor",
+    /**
+     * Cancels a first factor added later that does not count yet (D-079, D-081 A3): texted by
+     * notification-service on `security.factor_added`; 72 hours (D-096 item 4). Its page also
+     * offers to freeze the account.
+     */
+    "factor_cancel",
   ])
   .meta({ id: "LinkPurpose" });
 

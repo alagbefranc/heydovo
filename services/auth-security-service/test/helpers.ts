@@ -449,7 +449,10 @@ export async function testDeps(
   const { lines, logger } = captureLogs();
   const pin = options.pin;
   const profile = options.profile;
-  const passkeys = memoryPasskeyStore(clock.now);
+  const passkeys = memoryPasskeyStore(
+    clock.now,
+    (linkId) => store.links.find((link) => link.id === linkId)?.purpose,
+  );
   const emails = memoryEmailStore(clock.now);
   const pinStore = memoryPinStore(store, clock.now, passkeys, emails);
   const hasher = fakeHasher();

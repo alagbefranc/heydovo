@@ -66,6 +66,8 @@ export const FREEZE_VOIDS: readonly LinkPurpose[] = [
   "clients",
   // A waiting email's confirm link (D-079: no factor while Frozen; its email is cancelled too).
   "email_confirm",
+  // The factor page (D-079: no factor added while Frozen).
+  "factor",
 ];
 /** Blocks during which only staff may lift a freeze (D-047, D-059, D-081 readings). */
 const UNFREEZE_REFUSED: readonly BlockKind[] = ["post_reset_cap", "sim_change", "inactive_reset"];
@@ -87,8 +89,12 @@ export async function freeze(
 ): Promise<{ frozen: "account" }> {
   const parsed = FreezeInput.safeParse(input);
   if (!parsed.success || parsed.data.linkToken === undefined) throw refuse("VALIDATION_FAILED");
-  const link = await liveLink(deps, parsed.data.linkToken, ["not_me"]);
+  // The factor-cancel page also offers the freeze (D-079 readings).
+  const link = await liveLink(deps, parsed.data.linkToken, ["not_me", "factor_cancel"]);
   const userId = link.userId;
+  // The factor-cancel page's freeze is staff-only (D-097 item 5): unfreeze refuses any cause but
+  // `not_me`, so whoever holds the texts and the PIN cannot lift it and try again.
+  const cause = link.purpose === "factor_cancel" ? "factor_cancel" : "not_me";
 
   const outcome = await deps.pinStore.transaction(async (tx): Promise<Refusal | undefined> => {
     // The lock createSecureLink takes: two taps make one freeze, and no link created meanwhile
@@ -96,16 +102,16 @@ export async function freeze(
     await tx.lockSubject(`authsec.links:${userId}`);
     if ((await tx.useLink(link.id)) === undefined) return "LINK_USED";
     const active = await tx.activeFreezes(userId);
-    const already = active.some((row) => row.cause === "not_me");
+    const already = active.some((row) => row.cause === cause);
     // A new incident: approvals given to lift the freeze before it are stale (review fix 5).
     if (active.length > 0) await tx.voidLiftApprovals(active.map((row) => row.id));
     if (!already) {
-      const blockId = await tx.insertFreeze(userId, "not_me");
+      const blockId = await tx.insertFreeze(userId, cause);
       await tx.insertSecurityEvent({
         subjectType: "user",
         subjectId: userId,
         kind: "frozen",
-        detail: { blockId, cause: "not_me", by: "owner" },
+        detail: { blockId, cause, by: "owner" },
       });
       await writeOutboxEvent(tx, deps.now, authSecurityEvents["security.block_set"], {
         data: { subjectType: "user", subjectId: userId, kind: "frozen" },
@@ -120,7 +126,7 @@ export async function freeze(
     // that does not count yet is cancelled (D-079, D-081 C19).
     await tx.voidPasskeyTickets(userId);
     await tx.voidEmailCodes(userId);
-    await tx.cancelPendingFactors(userId);
+    await tx.cancelPendingFactors(userId, "freeze");
     return undefined;
   });
   if (outcome !== undefined) throw refuse(outcome);

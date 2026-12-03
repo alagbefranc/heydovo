@@ -1,3 +1,4 @@
+import { factorCounts } from "./passkey-helpers";
 import { uuidv7 } from "../src/lib/ids";
 import type {
   EmailChallengeRow,
@@ -19,8 +20,10 @@ export interface StoredEmail {
   removedAt: Date | undefined;
   /** The factor's state (factor_state): undefined while it waits. */
   countsFrom: Date | undefined;
+  /** Added later from the factor page (0017): it waits 72 hours from here. */
+  waitsFrom?: Date;
   cancelledAt: Date | undefined;
-  cancelledBy: "customer" | "staff" | "freeze" | undefined;
+  cancelledBy: "customer" | "staff" | "freeze" | "replaced" | undefined;
   /** The email_confirm link sent to it (0016). */
   confirmLinkId?: string;
 }
@@ -63,14 +66,21 @@ export function voidEmailCodes(store: MemoryEmailStore, userId: string, now: num
   return n;
 }
 
-/** A freeze, inside its transaction: an email factor that does not count yet is cancelled. */
-export function cancelPendingEmails(store: MemoryEmailStore, userId: string, now: number): number {
+/** A freeze or the cancel link, inside its transaction: an email factor that does not count yet. */
+export function cancelPendingEmails(
+  store: MemoryEmailStore,
+  userId: string,
+  now: number,
+  by: "freeze" | "customer",
+): number {
   let n = 0;
   for (const email of store.emails) {
     if (email.userId !== userId || email.cancelledAt !== undefined) continue;
-    if (email.countsFrom === undefined || email.countsFrom.getTime() > now) {
+    if (by === "customer" && email.waitsFrom === undefined) continue;
+    if (!factorCounts(email, now)) {
       email.cancelledAt = new Date(now);
-      email.cancelledBy = "freeze";
+      email.removedAt ??= new Date(now);
+      email.cancelledBy = by;
       n += 1;
     }
   }
@@ -83,11 +93,7 @@ export function memoryEmailStore(now: () => number = () => NOW): MemoryEmailStor
   const failures: { userId: string; at: Date }[] = [];
 
   const counts = (email: StoredEmail): boolean =>
-    email.confirmedAt !== undefined &&
-    email.removedAt === undefined &&
-    email.cancelledAt === undefined &&
-    email.countsFrom !== undefined &&
-    email.countsFrom.getTime() <= now();
+    email.confirmedAt !== undefined && email.removedAt === undefined && factorCounts(email, now());
 
   const live = (row: StoredEmailChallenge): boolean =>
     row.endedAt === undefined && row.expiresAt.getTime() > now();

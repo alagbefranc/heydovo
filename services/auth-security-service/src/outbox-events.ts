@@ -1,3 +1,4 @@
+import { authSecurityEvents } from "@heydovo/contracts";
 import type { Envelope, EventDef } from "@heydovo/contracts";
 import { buildEnvelope } from "@heydovo/sdk";
 import type { z } from "zod";
@@ -21,4 +22,24 @@ export async function writeOutboxEvent<Type extends string, Data extends z.ZodTy
   },
 ): Promise<void> {
   await tx.writeEvent(buildEnvelope(def, event, now));
+}
+
+/** The outbox event a waiting factor is added with (D-096 item 3). */
+export function factorAdded(
+  now: () => number,
+  userId: string,
+  factor: "passkey" | "email",
+  factorId: string,
+  correlationId: string,
+): Envelope {
+  return buildEnvelope(
+    authSecurityEvents["security.factor_added"],
+    {
+      data: { userId, factor },
+      actor: { kind: "user", id: userId },
+      correlationId,
+      idempotencyKey: `security.factor_added:${factorId}`,
+    },
+    now,
+  );
 }

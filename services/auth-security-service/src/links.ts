@@ -46,6 +46,7 @@ const OTP_ALWAYS: ReadonlySet<LinkPurpose> = new Set<LinkPurpose>([
   "setup",
   "muse_link",
   "privacy",
+  "factor",
 ]);
 /** Purposes whose action is a wallet spend: the first-spend rules apply (AUTH.md §2). */
 const SPEND_PURPOSES: ReadonlySet<LinkPurpose> = new Set<LinkPurpose>(["pin_approve"]);

@@ -5,6 +5,7 @@ import { listBlocks } from "./blocks";
 import { finishEmailCode, startEmailCode } from "./email-codes";
 import type { Defer } from "./email-codes";
 import type { EmailCodeDeps } from "./email-codes";
+import { cancelFactor, startFactorAdd } from "./factor-page";
 import { freeze, liftBlock, unfreeze } from "./freeze";
 import type { FreezeDeps } from "./freeze";
 import { AppError } from "./lib/errors";
@@ -155,7 +156,14 @@ export function createHandlers(deps: Deps) {
     startPasskeyRegistration: (input: unknown, meta: unknown) =>
       run("startPasskeyRegistration", meta, () => startPasskeyRegistration(deps, input)),
     finishPasskeyRegistration: (input: unknown, meta: unknown) =>
-      run("finishPasskeyRegistration", meta, () => finishPasskeyRegistration(deps, input)),
+      run("finishPasskeyRegistration", meta, (correlationId) =>
+        finishPasskeyRegistration(deps, input, correlationId),
+      ),
+    // Slice 6 part 3b-2: a first factor added later (D-079, D-096 items 3 to 5).
+    startFactorAdd: (input: unknown, meta: unknown) =>
+      run("startFactorAdd", meta, (correlationId) => startFactorAdd(deps, input, correlationId)),
+    cancelFactor: (input: unknown, meta: unknown) =>
+      run("cancelFactor", meta, () => cancelFactor(deps, input)),
     // Slice 6 part 3b-1: the setup page's email and its confirm link (D-096 items 1, 2 and 7).
     /** `defer` is the entrypoint's `ctx.waitUntil`: the confirm email is sent after the answer. */
     addEmail: (input: unknown, meta: unknown, defer: Defer) =>

@@ -1083,3 +1083,14 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
   8. **notification-service reads the address** through its own private user-service method (one new allow-list row, notification-service → user-service); the address is never added to the general profile, so the conversation model never sees it.
   9. **user-service is guarded** (in `REQUIRED_GUARDED`, infra/CLAUDE.md): every caller needs its own allow-list row; api-gateway's existing `SecurePagesApi` binding is recorded as already in use.
 - **Status:** Approved; built with step 6 slice 6 parts 3a to 3c (user-service's and notification-service's sides at their own steps).
+
+### D-097 Step 6 slice 6 part 3b-2: a first factor added later
+- **Question:** readings the builder made for a first factor added later ([CONFIRM owner]), and the freeze kind on the factor-cancel page (the 3b-2 review).
+- **Decision** (the owner, 2026-12-02, "approve", each the recommended option):
+  1. **The factor page's texted code** is the existing `reverify` code.
+  2. **An email added later** counts once it is confirmed and 72 hours have run since it was added, whichever is later; confirming quickly never shortens the wait.
+  3. **The factor-cancel link** cancels every factor still waiting, not only the one its text named.
+  4. **The 3 pages per 7 days after a cancel** (D-081 C16) count pages opened before the cancel too.
+  5. **The freeze on the factor-cancel page** is staff-only (like the change-undo freeze, D-081 C9, D-096 item 6), so whoever holds the texts and the PIN cannot lift it and try again.
+- **Also recorded:** two known limits on the safe side: overlapping blocks pause the 72 hours twice (the wait is longer, never shorter); two factor pages opened at the same moment can get one past the limit.
+- **Status:** Approved; built with step 6 slice 6 part 3b-2.

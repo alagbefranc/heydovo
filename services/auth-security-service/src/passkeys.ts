@@ -8,6 +8,7 @@ import { uuidv7 } from "./lib/ids";
 import { sha256Hex } from "./links";
 import type { EmailStore } from "./email-store";
 import type { ChallengeOwner, LiveChallenge, PasskeyStore, TicketRow } from "./passkey-store";
+import { factorAdded } from "./outbox-events";
 import { liveLink } from "./pins";
 import type { PinDeps, ResetCheckSource, ResetPasses } from "./pins";
 import { invariant, refuse } from "./refuse";
@@ -351,7 +352,7 @@ export async function liveTicket(
 }
 
 /** While any of these is active, no passkey is registered (D-079: no factor while Frozen). */
-const REGISTRATION_HELD: readonly BlockKind[] = [
+export const REGISTRATION_HELD: readonly BlockKind[] = [
   "frozen",
   "locked",
   "reset_required",
@@ -361,13 +362,20 @@ const REGISTRATION_HELD: readonly BlockKind[] = [
 
 export type RegistrationDeps = PasskeyDeps & Pick<PinDeps, "pinStore">;
 
-/** FORBIDDEN while Frozen or blocked, as `setPin` answers (D-093 review M-b). */
+/**
+ * FORBIDDEN while Frozen or blocked, as `setPin` answers (D-093 review M-b), or reset-required,
+ * which is the PIN's own column (`reset_required_at`), not a block row.
+ */
 export async function refuseIfHeld(
   deps: Pick<RegistrationDeps, "pinStore">,
   userId: string,
 ): Promise<void> {
-  const held = await deps.pinStore.transaction((tx) => tx.activeBlocks(userId, REGISTRATION_HELD));
-  if (held.length > 0) throw refuse("FORBIDDEN");
+  const held = await deps.pinStore.transaction(
+    async (tx) =>
+      (await tx.activeBlocks(userId, REGISTRATION_HELD)).length > 0 ||
+      (await tx.pinForUpdate(userId))?.resetRequiredAt !== undefined,
+  );
+  if (held) throw refuse("FORBIDDEN");
 }
 
 export async function startPasskeyRegistration(
@@ -409,6 +417,7 @@ export async function startPasskeyRegistration(
 export async function finishPasskeyRegistration(
   deps: RegistrationDeps,
   input: unknown,
+  correlationId: string,
 ): Promise<{ ok: true }> {
   const parsed = methods.finishPasskeyRegistration.input.safeParse(input);
   if (!parsed.success) throw refuse("VALIDATION_FAILED");
@@ -441,15 +450,22 @@ export async function finishPasskeyRegistration(
   }
   const challenge = matcher.matched();
   if (challenge === undefined || credential.id !== response.id) throw refuse("FORBIDDEN");
-  const outcome = await deps.passkeys.register(ticket.id, challenge.id, {
-    id: uuidv7(),
-    userId: ticket.userId,
-    credentialId: credential.id,
-    publicKey: credential.publicKey,
-    signCount: credential.counter,
-    rpId: config.rpId,
-    transports: [...new Set(response.response.transports ?? [])],
-  });
+  const id = uuidv7();
+  const outcome = await deps.passkeys.register(
+    ticket.id,
+    challenge.id,
+    {
+      id,
+      userId: ticket.userId,
+      credentialId: credential.id,
+      publicKey: credential.publicKey,
+      signCount: credential.counter,
+      rpId: config.rpId,
+      transports: [...new Set(response.response.transports ?? [])],
+    },
+    // From the factor page: it waits, and the cancel text's event goes with it (D-079).
+    ticket.waits ? factorAdded(deps.now, ticket.userId, "passkey", id, correlationId) : undefined,
+  );
   if (outcome === "used") throw refuse("LINK_USED");
   if (outcome === "duplicate") throw refuse("FORBIDDEN");
   return { ok: true };

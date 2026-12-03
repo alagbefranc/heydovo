@@ -89,6 +89,16 @@ export const authSecurityEvents = defineEvents({
     data: block.extend({ until: IsoUtc.optional() }),
     shape: "documented",
   },
+  /**
+   * A first factor added later (D-079, D-096 item 3): notification-service texts "Your security
+   * settings changed. Not you?" with a `factor_cancel` link it asks for. auth-security sends nothing.
+   */
+  "security.factor_added": {
+    producers,
+    consumers: ["notification-service"],
+    data: z.object({ userId: Uuid, factor: z.enum(["passkey", "email"]) }),
+    shape: "designed",
+  },
   "security.block_lifted": {
     producers,
     consumers: ["agent-orchestrator", "admin-service", "notification-service"],

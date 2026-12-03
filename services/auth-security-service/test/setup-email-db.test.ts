@@ -19,6 +19,7 @@ import {
 } from "../src/db";
 import type { Connection } from "../src/db";
 import { uuidv7 } from "../src/lib/ids";
+import { factorAdded } from "../src/outbox-events";
 import pgtap16 from "../../../infra/db/tests/16_authsec_setup_email.sql?raw";
 import migration16 from "../../../infra/db/migrations/0016_authsec_setup_email.sql?raw";
 
@@ -92,7 +93,43 @@ describe("postgresSetupEmailStore.add", () => {
     expect(values(EMAIL_CONFIRM_LINK_VOID_SQL)).toEqual([OLD_LINK]);
     expect(values(EMAIL_CONFIRM_LINK_INSERT_SQL)).toEqual([LINK, "cd".repeat(32), USER, 1440]);
     expect(values(EMAIL_FACTOR_INSERT_SQL)).toEqual([FACTOR, USER, HASH, 2, LINK]);
-    expect(values(EMAIL_FACTOR_STATE_INSERT_SQL)).toEqual([STATE, USER, FACTOR]);
+    expect(values(EMAIL_FACTOR_STATE_INSERT_SQL)).toEqual([STATE, USER, FACTOR, false]);
+  });
+
+  it("from the factor page: waits, and its security.factor_added row commits or rolls back with it", async () => {
+    const answers = {
+      [EMAIL_TICKET_USE_SQL]: [{ user_id: USER }],
+      [EMAIL_CONFIRM_LINK_INSERT_SQL]: [{ expires_at: at }],
+    };
+    const added = factorAdded(() => at.getTime(), USER, "email", FACTOR, uuidv7());
+    const ok = recorder(answers);
+    await expect(postgresSetupEmailStore(ok.connect).add({ ...newEmail, added })).resolves.toEqual({
+      expiresAt: at,
+    });
+    const values = (sql: string) => ok.queries.find((q) => q.text === sql)?.values;
+    expect(values(EMAIL_FACTOR_STATE_INSERT_SQL)).toEqual([STATE, USER, FACTOR, true]);
+    expect(texts(ok).slice(-2)).toEqual([
+      expect.stringMatching(/^insert into authsec.outbox/),
+      "commit",
+    ]);
+    // The outbox write fails: nothing of the email is kept.
+    const failing = recorder(answers);
+    const connect = failing.connect;
+    failing.connect = async () => {
+      const c = await connect();
+      return {
+        ...c,
+        query: (text: string, params?: readonly unknown[]) =>
+          text.startsWith("insert into authsec.outbox")
+            ? Promise.reject(new Error("outbox down"))
+            : c.query(text, params ?? []),
+      };
+    };
+    await expect(
+      postgresSetupEmailStore(failing.connect).add({ ...newEmail, added }),
+    ).rejects.toThrow();
+    expect(texts(failing).at(-1)).toBe("rollback");
+    expect(texts(failing)).not.toContain("commit");
   });
 
   it("a used ticket, or a confirmed email on file, rolls back with nothing written", async () => {

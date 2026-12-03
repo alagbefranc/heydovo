@@ -150,8 +150,10 @@ select is(
     (pg_temp.rows16($sql$update authsec.passkey_tickets set used_at = now()
     where id = $1::uuid and used_at is null and expires_at > now()
     returning user_id$sql$, array[:'k1']) -> 0 ->> 'user_id'),
-    ((pg_temp.rows16($sql$select id, user_id, expires_at, used_at, email_used_at
-    from authsec.passkey_tickets where token_hash = $1::text$sql$, array[repeat('6', 64)]) -> 0 ->> 'email_used_at') is not null)::text],
+    ((pg_temp.rows16($sql$select t.id, t.user_id, t.expires_at, t.used_at, t.email_used_at,
+      l.purpose = 'factor' as waits
+    from authsec.passkey_tickets t join authsec.secure_links l on l.id = t.setup_link_id
+    where t.token_hash = $1::text$sql$, array[repeat('6', 64)]) -> 0 ->> 'email_used_at') is not null)::text],
   array['ok:1', 'ok:1', :'u1', '[]', :'u1', 'true'],
   'EMAIL_TICKET_USE_SQL uses a ticket''s email once, apart from its passkey use; PASSKEY_TICKET_FIND_SQL reads both');
 
@@ -195,8 +197,8 @@ select is(
       (id, user_id, address_hash, key_version, confirm_link_id)
     values ($1::uuid, $2::uuid, $3::text, $4::smallint, $5::uuid)$sql$, array[:'e1', :'u1', repeat('1', 64), '2', :'c1']),
     pg_temp.run16($sql$insert into authsec.factor_state
-      (id, user_id, kind, email_factor_id, counts_from)
-    values ($1::uuid, $2::uuid, 'email', $3::uuid, null)$sql$, array[:'f1', :'u1', :'e1']),
+      (id, user_id, kind, email_factor_id, counts_from, waits_from)
+    values ($1::uuid, $2::uuid, 'email', $3::uuid, null, case when $4::boolean then now() end)$sql$, array[:'f1', :'u1', :'e1', 'false']),
     pg_temp.rows16($sql$select id, confirmed_at, confirm_link_id from authsec.email_factors
     where user_id = $1::uuid and removed_at is null
     for update$sql$, array[:'u1'])::text,
@@ -241,17 +243,25 @@ select is(
     where id = $1::uuid and confirm_link_id = $2::uuid
       and confirmed_at is null and removed_at is null
     returning id$sql$, array[:'e1', :'c1']) -> 0 ->> 'id'),
-    (pg_temp.rows16($sql$update authsec.factor_state set counts_from = now()
+    (pg_temp.rows16($sql$update authsec.factor_state
+    set counts_from = case when waits_from is null then now() end
     where email_factor_id = $1::uuid and cancelled_at is null and counts_from is null
     returning id$sql$, array[:'e1']) -> 0 ->> 'id'),
-    pg_temp.rows16($sql$update authsec.factor_state set counts_from = now()
+    pg_temp.rows16($sql$update authsec.factor_state
+    set counts_from = case when waits_from is null then now() end
     where email_factor_id = $1::uuid and cancelled_at is null and counts_from is null
     returning id$sql$, array[:'e1'])::text,
     (pg_temp.rows16($sql$select e.id, e.address_hash, e.key_version from authsec.email_factors e
     join authsec.factor_state f on f.email_factor_id = e.id
     where e.user_id = $1::uuid and e.confirmed_at is not null and e.removed_at is null
-      and f.user_id = e.user_id and f.cancelled_at is null and f.counts_from is not null
-      and f.counts_from <= now()
+      and f.user_id = e.user_id and f.cancelled_at is null and ((f.counts_from is not null and f.counts_from <= now())
+      or (f.waits_from is not null and not exists (select 1 from authsec.pins p
+          where p.user_id = f.user_id and p.reset_required_at is not null)
+        and now() - f.waits_from - (
+        select coalesce(sum(greatest(least(b.lifted_at, b.until, now())
+          - greatest(b.set_at, f.waits_from), interval '0')), interval '0')
+        from authsec.blocks b where b.subject_type = 'user' and b.subject_id = f.user_id::text
+          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'))
     order by e.created_at desc, e.id desc
     limit 1$sql$, array[:'u1']) -> 0 ->> 'id')],
   array['P0001', 'P0001', :'u1', '[]', :'e1', :'f1', '[]', :'e1'],
@@ -281,8 +291,8 @@ select is(
       (id, user_id, address_hash, key_version, confirm_link_id)
     values ($1::uuid, $2::uuid, $3::text, $4::smallint, $5::uuid)$sql$, array[:'e2', :'u2', repeat('3', 64), '1', :'c2']),
     pg_temp.run16($sql$insert into authsec.factor_state
-      (id, user_id, kind, email_factor_id, counts_from)
-    values ($1::uuid, $2::uuid, 'email', $3::uuid, null)$sql$, array[:'f2', :'u2', :'e2']),
+      (id, user_id, kind, email_factor_id, counts_from, waits_from)
+    values ($1::uuid, $2::uuid, 'email', $3::uuid, null, case when $4::boolean then now() end)$sql$, array[:'f2', :'u2', :'e2', 'false']),
     (pg_temp.rows16($sql$update authsec.secure_links set used_at = now(), voided_at = now()
     where id = $1::uuid and purpose = 'email_confirm' and used_at is null
     returning id$sql$, array[:'c2']) -> 0 ->> 'id'),
@@ -292,11 +302,11 @@ select is(
     where id = $1::uuid and confirmed_at is null and removed_at is null
     returning id$sql$, array[:'e2']) -> 0 ->> 'id'),
     (pg_temp.rows16($sql$update authsec.factor_state
-    set cancelled_at = now(), cancelled_by = 'customer'
+    set cancelled_at = now(), cancelled_by = 'replaced'
     where email_factor_id = $1::uuid and cancelled_at is null
     returning id$sql$, array[:'e2']) -> 0 ->> 'id'),
     pg_temp.rows16($sql$update authsec.factor_state
-    set cancelled_at = now(), cancelled_by = 'customer'
+    set cancelled_at = now(), cancelled_by = 'replaced'
     where email_factor_id = $1::uuid and cancelled_at is null
     returning id$sql$, array[:'e2'])::text,
     pg_temp.rows16($sql$select id, confirmed_at, confirm_link_id from authsec.email_factors

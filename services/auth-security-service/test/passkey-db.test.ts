@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  EMAIL_CANCELLED_REMOVE_SQL,
   FACTOR_CANCEL_PENDING_SQL,
   FACTOR_INSERT_SQL,
   PASSKEY_FLAG_SQL,
@@ -27,6 +28,7 @@ import {
 } from "../src/db";
 import type { Connection } from "../src/db";
 import { uuidv7 } from "../src/lib/ids";
+import { factorAdded } from "../src/outbox-events";
 import pgtap13 from "../../../infra/db/tests/13_authsec_passkeys.sql?raw";
 import migration13 from "../../../infra/db/migrations/0013_authsec_passkeys.sql?raw";
 
@@ -282,6 +284,7 @@ describe("postgresPasskeyStore", () => {
           expires_at: expiresAt,
           used_at: null,
           email_used_at: expiresAt,
+          waits: false,
         },
       ],
     });
@@ -306,6 +309,7 @@ describe("postgresPasskeyStore", () => {
       expiresAt,
       usedAt: undefined,
       emailUsedAt: expiresAt,
+      waits: false,
     });
     await expect(
       postgresPasskeyStore(recorder().connect).findTicketByHash("aa".repeat(32)),
@@ -371,6 +375,40 @@ describe("postgresPasskeyStore", () => {
     expect(lost.queries.some((q) => q.text === "rollback")).toBe(true);
   });
 
+  it("a factor added later: waits, and its security.factor_added row is in the same transaction", async () => {
+    const passkey = {
+      id: uuidv7(),
+      userId: USER,
+      credentialId: passkeyRow.credential_id,
+      publicKey: KEY,
+      signCount: 0,
+      rpId: RP,
+      transports: ["internal"],
+    };
+    const event = factorAdded(() => Date.UTC(2026, 11, 2), USER, "passkey", passkey.id, uuidv7());
+    const answers = {
+      [PASSKEY_TICKET_USE_SQL]: [{ user_id: USER }],
+      [PASSKEY_INSERT_SQL]: [{ id: passkey.id }],
+    };
+    const outboxAt = (db: ReturnType<typeof recorder>) =>
+      db.queries.findIndex((q) => q.text.startsWith("insert into authsec.outbox"));
+    const ok = recorder({ ...answers, [WEBAUTHN_REGISTERED_SQL]: [{ id: "c" }] });
+    await expect(
+      postgresPasskeyStore(ok.connect).register(TICKET, "c", passkey, event),
+    ).resolves.toBe("ok");
+    expect(ok.queries.find((q) => q.text === FACTOR_INSERT_SQL)?.values[3]).toBe(true);
+    expect(ok.queries[outboxAt(ok)]?.values[1]).toBe("security.factor_added");
+    expect(ok.queries.at(-1)?.text).toBe("commit");
+    // The challenge lost after the event was written: the whole transaction, event included, rolls back.
+    const lost = recorder(answers);
+    await expect(
+      postgresPasskeyStore(lost.connect).register(TICKET, "c", passkey, event),
+    ).resolves.toBe("used");
+    expect(outboxAt(lost)).toBeGreaterThan(0);
+    expect(lost.queries.at(-1)?.text).toBe("rollback");
+    expect(lost.queries.some((q) => q.text === "commit")).toBe(false);
+  });
+
   it("a freeze voids live tickets and cancels pending factors inside its own transaction", async () => {
     const db = recorder({
       [PASSKEY_TICKETS_VOID_SQL]: [{ id: TICKET }],
@@ -378,14 +416,18 @@ describe("postgresPasskeyStore", () => {
     });
     const counts = await postgresPinStore(db.connect).transaction(async (tx) => [
       await tx.voidPasskeyTickets(USER),
-      await tx.cancelPendingFactors(USER),
+      await tx.cancelPendingFactors(USER, "freeze"),
     ]);
     expect(counts).toEqual([1, 1]);
-    expect(statements(db)).toEqual([PASSKEY_TICKETS_VOID_SQL, FACTOR_CANCEL_PENDING_SQL]);
+    expect(statements(db)).toEqual([
+      PASSKEY_TICKETS_VOID_SQL,
+      FACTOR_CANCEL_PENDING_SQL,
+      EMAIL_CANCELLED_REMOVE_SQL,
+    ]);
     expect(db.queries.filter((q) => q.text === "commit")).toHaveLength(1);
-    for (const sql of [PASSKEY_TICKETS_VOID_SQL, FACTOR_CANCEL_PENDING_SQL]) {
-      expect(db.queries.find((q) => q.text === sql)?.values).toEqual([USER]);
-    }
+    const values = (sql: string) => db.queries.find((q) => q.text === sql)?.values;
+    expect(values(PASSKEY_TICKETS_VOID_SQL)).toEqual([USER]);
+    expect(values(FACTOR_CANCEL_PENDING_SQL)).toEqual([USER, "freeze"]);
   });
 });
 

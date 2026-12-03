@@ -457,11 +457,25 @@ export function memoryPinStore(
     voidPasskeyTickets: (userId) =>
       Promise.resolve(passkeys === undefined ? 0 : voidTickets(passkeys, userId, now())),
     // factor_state holds both kinds: one statement cancels a waiting passkey and a waiting email.
-    cancelPendingFactors: (userId) =>
+    cancelPendingFactors: (userId, by) =>
       Promise.resolve(
-        (passkeys === undefined ? 0 : cancelPending(passkeys, userId, now())) +
-          (emails === undefined ? 0 : cancelPendingEmails(emails, userId, now())),
+        (passkeys === undefined ? 0 : cancelPending(passkeys, userId, now(), by)) +
+          (emails === undefined ? 0 : cancelPendingEmails(emails, userId, now(), by)),
       ),
+    factorPagesLimited(userId) {
+      const since = now() - 7 * 24 * 60 * 60_000;
+      const cancelled = [...(passkeys?.passkeys ?? []), ...(emails?.emails ?? [])].some(
+        (row) =>
+          row.userId === userId &&
+          row.waitsFrom !== undefined &&
+          row.cancelledBy !== "replaced" &&
+          (row.cancelledAt?.getTime() ?? 0) > since,
+      );
+      const pages = (passkeys?.tickets ?? []).filter(
+        (t) => t.userId === userId && t.waits && t.createdAt.getTime() > since,
+      ).length;
+      return Promise.resolve(cancelled && pages >= 3);
+    },
     voidEmailCodes: (userId) =>
       Promise.resolve(emails === undefined ? 0 : voidEmailCodes(emails, userId, now())),
     otpCountSince(phoneE164, sinceMinutes) {

@@ -51,6 +51,7 @@ Last updated: 2026-12-02. Staging: https://www-staging.heydovo.com.
 - [ ] Accountant: whether the delivery and service fees are taxable and at what rate; Quebec's rates for the French example order (docs/ALGORITHMS.md §3).
 
 ### Brand permissions (Meta), before the live launch
+- [ ] Owner (2026-12-02): applying to Meta for the Muse connector. Step 22 (mcp-connector-service) waits on Meta's approval and API terms; auth-security's side (the `muse_link` link: texted code, then PIN, refused under any block) is already built at step 6.
 - [ ] Ask Meta, in one request: may the WhatsApp logo appear on our website; may the Muse mark appear on our website; may the WhatsApp logo sit inside an outlined "Open WhatsApp" button (D-071). The launch gate blocks a production build until you confirm the WhatsApp logo (`whatsapp-mark-permission`), and the Muse mark once Muse is built (`muse-mark-permission`).
 
 ### Accounts and providers

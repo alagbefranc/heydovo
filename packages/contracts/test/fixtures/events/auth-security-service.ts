@@ -48,6 +48,13 @@ export const authSecurityEventFixtures: EventFixtures<typeof authSecurityEvents>
     valid: [{ userId: sample.userId, reason: "secret_exposed" }],
     invalid: [{ userId: sample.userId, reason: "boredom" }, { reason: "inactivity" }],
   },
+  "security.factor_added": {
+    valid: [
+      { userId: sample.userId, factor: "passkey" },
+      { userId: sample.userId, factor: "email" },
+    ],
+    invalid: [{ userId: sample.userId }, { userId: sample.userId, factor: "pin" }],
+  },
   "security.block_set": {
     valid: [
       block,

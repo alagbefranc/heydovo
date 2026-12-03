@@ -3,6 +3,8 @@
  * `postgresSetupEmailStore`, test/setup-email-helpers.ts its memory twin).
  */
 
+import type { Envelope } from "@heydovo/contracts";
+
 export interface NewSetupEmail {
   ticketId: string;
   userId: string;
@@ -14,6 +16,8 @@ export interface NewSetupEmail {
   linkId: string;
   linkTokenHash: string;
   linkMinutes: number;
+  /** From the factor page: the email waits, and this `security.factor_added` goes to the outbox. */
+  added?: Envelope;
 }
 
 export interface ConfirmLinkRow {

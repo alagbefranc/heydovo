@@ -265,7 +265,7 @@ describe("addEmail: the setup page's email, bound to the browser that set the PI
     await add(h, again.ticket, "second@example.org");
     await h.settle();
     const [old, current] = h.d.emails.emails;
-    expect(old).toMatchObject({ removedAt: new Date(NOW), cancelledBy: "customer" });
+    expect(old).toMatchObject({ removedAt: new Date(NOW), cancelledBy: "replaced" });
     expect(current).toMatchObject({ removedAt: undefined, confirmedAt: undefined });
     await expect(confirm(h, first)).rejects.toMatchObject({ code: "LINK_USED" });
     await expect(confirm(h, confirmToken(h, 1))).resolves.toEqual({ ok: true });

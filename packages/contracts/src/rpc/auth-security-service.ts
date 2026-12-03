@@ -54,8 +54,8 @@ export const SECURE_LINK_PURPOSES_BY_CALLER: Partial<Record<ServiceName, readonl
   {
     "order-booking-service": ["pin_approve", "track"],
     "wallet-payments-service": ["topup", "pay_link"],
-    "agent-orchestrator": ["setup", "privacy", "not_me", "clients", "unfreeze"],
-    "notification-service": ["not_me"],
+    "agent-orchestrator": ["setup", "privacy", "not_me", "clients", "unfreeze", "factor"],
+    "notification-service": ["not_me", "factor_cancel"],
     "mcp-connector-service": ["muse_link"],
   };
 
@@ -265,6 +265,8 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
         "vendor_action",
         "passkey_register",
         "email_confirm",
+        "factor",
+        "factor_cancel",
       ],
       { supplied: ["token"], pageOutput: Object.keys(LinkView.shape) },
     ),
@@ -662,6 +664,52 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
   },
 
   /**
+   * The factor page, for a first factor added later (D-079, D-081 C19, D-096 item 4): the `factor`
+   * link, its one-time code, then the current PIN. Answers a registration ticket, as `setPin` does
+   * on a setup page, for `startPasskeyRegistration` / `addEmail`; a factor added with it waits 72
+   * hours of time without a SIM-change block, PIN lock or reset-required before it counts, and the
+   * person is texted the cancel link (`security.factor_added`).
+   */
+  startFactorAdd: {
+    kind: "write",
+    idempotency: "token",
+    callers: [],
+    web: viaLink(["factor"], { supplied: ["token"] }),
+    input: z.strictObject({ token: LinkToken, pin: Pin }),
+    output: z.object({ registrationTicket: OneTimeSecret, registrationExpiresAt: IsoUtc }),
+    errors: [
+      "PIN_INCORRECT",
+      "PIN_LOCKED",
+      "OTP_REQUIRED",
+      "RATE_LIMITED",
+      "FORBIDDEN",
+      "LINK_INVALID",
+      "LINK_EXPIRED",
+      "LINK_USED",
+    ],
+    sensitive: ["token", "pin"],
+    sensitiveOutput: ["registrationTicket"],
+    shape: "designed",
+    note: "FORBIDDEN, before the PIN, while Frozen, locked, reset-required or under a SIM-change or `inactive_reset` block, when a passkey or confirmed email already counts (changing one is the factor page's other flow), or when the number lookup reports a recent SIM change or port (support instead; a lookup that cannot answer does not refuse, D-081 C19). RATE_LIMITED: 3 factor pages per 7 days once a first factor added later was cancelled (D-081 C16). A wrong PIN counts toward the lock and leaves the link usable; a right one uses it.",
+  },
+
+  /**
+   * The factor-cancel page's button (D-079): cancels the person's first factors added later that
+   * do not count yet, and their live registration tickets. Opening the link does nothing.
+   */
+  cancelFactor: {
+    kind: "write",
+    idempotency: "token",
+    callers: [],
+    web: viaLink(["factor_cancel"], { supplied: ["token"] }),
+    input: z.strictObject({ token: LinkToken }),
+    output: Ack,
+    errors: ["LINK_INVALID", "LINK_EXPIRED", "LINK_USED"],
+    sensitive: ["token"],
+    shape: "designed",
+  },
+
+  /**
    * The email-confirm page's button (D-094 item 3; D-081 C8, C15): opening the link does nothing.
    * Uses the link once, has user-service swap the pending address in (D-096 item 7), and marks the
    * email confirmed. An email given on the setup page counts at once, since its link lives 24
@@ -1043,7 +1091,8 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
     // "That wasn't me" (D-035 as changed by D-074): the `not_me` page's own link, or a button tap
     // whose token reaches our code [Q6]. No typed alert code any more (D-081 A2). A freeze blocks
     // wallet spending and voids open PIN and payment links; "yes, it was me" never unlocks anything.
-    web: viaLink(["not_me"], { supplied: ["linkToken", "buttonToken"] }),
+    // The factor-cancel page also offers the freeze (D-079 readings).
+    web: viaLink(["not_me", "factor_cancel"], { supplied: ["linkToken", "buttonToken"] }),
     input: z
       .strictObject({
         linkToken: LinkToken.optional(),

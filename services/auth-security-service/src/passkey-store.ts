@@ -1,3 +1,5 @@
+import type { Envelope } from "@heydovo/contracts";
+
 /**
  * Where passkeys, their checks and registration tickets live (D-076, D-081 B2, D-093; migration
  * 0013): `authsec.passkeys`, `authsec.factor_state`, `authsec.webauthn_challenges` and
@@ -79,6 +81,8 @@ export interface TicketRow {
   usedAt: Date | undefined;
   /** The ticket's email use (D-096 item 2): the setup page also gives one email with it. */
   emailUsedAt: Date | undefined;
+  /** From the factor page: what it adds waits 72 hours (D-079). */
+  waits: boolean;
 }
 
 export interface NewPasskey {
@@ -119,12 +123,14 @@ export interface PasskeyStore {
   findTicketByHash(tokenHash: string): Promise<TicketRow | undefined>;
   /**
    * Registers a passkey in one transaction: uses the ticket and the challenge, adds the passkey
-   * and its factor, counting at once (a factor added at setup, D-079). `used` when the ticket or
-   * challenge was used meanwhile, `duplicate` when the credential is already registered.
+   * and its factor, counting at once (a factor added at setup, D-079) or, with `added` (its
+   * `security.factor_added`, written to the outbox), waiting. `used` when the ticket or challenge
+   * was used meanwhile, `duplicate` when the credential is already registered.
    */
   register(
     ticketId: string,
     challengeId: string,
     passkey: NewPasskey,
+    added?: Envelope,
   ): Promise<"ok" | "used" | "duplicate">;
 }

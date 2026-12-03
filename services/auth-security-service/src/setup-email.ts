@@ -9,6 +9,7 @@ import { sha256Hex } from "./links";
 import { refuseIfHeld } from "./passkeys";
 import type { RegistrationDeps } from "./passkeys";
 import { invariant, refuse } from "./refuse";
+import { factorAdded } from "./outbox-events";
 import { newLinkToken } from "./secure-links";
 import type { SetupEmailStore } from "./setup-email-store";
 import type { UserProfileSource } from "./sources";
@@ -113,6 +114,9 @@ export async function addEmail(
     linkId,
     linkTokenHash: await sha256Hex(token),
     linkMinutes: EMAIL_CONFIRM_MINUTES,
+    ...(ticket.waits
+      ? { added: factorAdded(deps.now, ticket.userId, "email", factorId, correlationId) }
+      : {}),
   });
   if (added === "used") throw refuse("LINK_USED");
   if (added === "confirmed") throw refuse("FORBIDDEN");

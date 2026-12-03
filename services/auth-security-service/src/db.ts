@@ -649,12 +649,13 @@ function pinOf(raw: unknown): PinRow {
 }
 
 const authsecOutbox = postgresOutbox("authsec");
+const sqlOf = (db: Queryable): SqlTx => ({
+  query: async (text, params) =>
+    (await db.query(text, params ?? [])).rows as readonly Record<string, unknown>[],
+});
 
 function pinTx(db: Queryable): PinTx {
-  const sqlTx: SqlTx = {
-    query: async (text, params) =>
-      (await db.query(text, params ?? [])).rows as readonly Record<string, unknown>[],
-  };
+  const sqlTx = sqlOf(db);
   return {
     async pinForUpdate(userId) {
       const { rows } = await db.query(PIN_FOR_UPDATE_SQL, [userId]);
@@ -835,8 +836,14 @@ function pinTx(db: Queryable): PinTx {
     async voidPasskeyTickets(userId) {
       return (await db.query(PASSKEY_TICKETS_VOID_SQL, [userId])).rows.length;
     },
-    async cancelPendingFactors(userId) {
-      return (await db.query(FACTOR_CANCEL_PENDING_SQL, [userId])).rows.length;
+    async cancelPendingFactors(userId, by) {
+      const cancelled = (await db.query(FACTOR_CANCEL_PENDING_SQL, [userId, by])).rows.length;
+      await db.query(EMAIL_CANCELLED_REMOVE_SQL, [userId]);
+      return cancelled;
+    },
+    async factorPagesLimited(userId) {
+      const { rows } = await db.query(FACTOR_PAGES_LIMITED_SQL, [userId]);
+      return z.object({ limited: z.boolean() }).parse(rows[0]).limited;
     },
     async voidEmailCodes(userId) {
       return (await db.query(EMAIL_CODES_VOID_SQL, [userId])).rows.length;
@@ -1149,10 +1156,7 @@ const expiresOf = (rows: readonly unknown[]): { expiresAt: Date } | undefined =>
   rows[0] === undefined ? undefined : { expiresAt: ExpiresRecord.parse(rows[0]).expires_at };
 
 function vendorTx(db: Queryable): VendorTx {
-  const sqlTx: SqlTx = {
-    query: async (text, params) =>
-      (await db.query(text, params ?? [])).rows as readonly Record<string, unknown>[],
-  };
+  const sqlTx = sqlOf(db);
   return {
     async lockSubject(key) {
       await db.query(SUBJECT_LOCK_SQL, [key]);
@@ -1300,10 +1304,27 @@ export function postgresVendorStore(connect: Connect): VendorActionStore {
 
 // --- Passkeys (step 6 slice 6; D-092, D-093; migration 0013; pgTAP infra/db/tests/13_authsec_passkeys.sql) ---
 
+/**
+ * A factor that counts now: from its `counts_from`, or, added later (`waits_from`), once 72 hours
+ * have passed outside a SIM-change block or PIN lock, and never while the PIN is reset-required
+ * (D-079, D-096 item 5; a freeze cancels it instead). shortcut: overlapping blocks pause twice, so
+ * the wait only grows; upgrade if that ever matters. shortcut: reset-required is a column with no
+ * history (`pins.reset_required_at`), so it holds the factor back while set rather than pausing
+ * the clock; time spent reset-required still counts toward the 72 hours once the PIN is reset.
+ * Upgrade with a reset-required block row if D-096 item 5's pause must be exact.
+ */
+const FACTOR_COUNTS = `f.cancelled_at is null and ((f.counts_from is not null and f.counts_from <= now())
+      or (f.waits_from is not null and not exists (select 1 from authsec.pins p
+          where p.user_id = f.user_id and p.reset_required_at is not null)
+        and now() - f.waits_from - (
+        select coalesce(sum(greatest(least(b.lifted_at, b.until, now())
+          - greatest(b.set_at, f.waits_from), interval '0')), interval '0')
+        from authsec.blocks b where b.subject_type = 'user' and b.subject_id = f.user_id::text
+          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'))`;
+
 /** A passkey that counts: this relying party, not revoked or flagged, its factor counting. */
 const PASSKEY_COUNTS = `p.revoked_at is null and p.flagged_at is null
-      and f.user_id = p.user_id and f.cancelled_at is null and f.counts_from is not null
-      and f.counts_from <= now()`;
+      and f.user_id = p.user_id and ${FACTOR_COUNTS}`;
 
 /** The person's passkeys that count now for this relying party. No cap (D-093 review). */
 export const PASSKEYS_COUNTING_SQL = `select p.id, p.user_id, p.credential_id, p.public_key, p.sign_count::text as sign_count,
@@ -1370,8 +1391,7 @@ export const PASSKEYS_FLAGGED_SQL = `select exists (
       select 1 from authsec.passkeys p
       join authsec.factor_state f on f.passkey_id = p.id
       where p.user_id = $1::uuid and p.rp_id = $2::text and p.revoked_at is null
-        and p.flagged_at is not null and f.user_id = p.user_id and f.cancelled_at is null
-        and f.counts_from is not null and f.counts_from <= now()
+        and p.flagged_at is not null and f.user_id = p.user_id and ${FACTOR_COUNTS}
     ) as flagged`;
 
 /**
@@ -1393,8 +1413,11 @@ export const PASSKEY_TICKET_INSERT_SQL = `insert into authsec.passkey_tickets
       (id, user_id, setup_link_id, token_hash, expires_at)
     values ($1::uuid, $2::uuid, $3::uuid, $4::text, $5::timestamptz)`;
 
-export const PASSKEY_TICKET_FIND_SQL = `select id, user_id, expires_at, used_at, email_used_at
-    from authsec.passkey_tickets where token_hash = $1::text`;
+/** `waits`: the ticket came from the factor page, so what it adds waits (D-079). */
+export const PASSKEY_TICKET_FIND_SQL = `select t.id, t.user_id, t.expires_at, t.used_at, t.email_used_at,
+      l.purpose = 'factor' as waits
+    from authsec.passkey_tickets t join authsec.secure_links l on l.id = t.setup_link_id
+    where t.token_hash = $1::text`;
 
 export const PASSKEY_TICKET_USE_SQL = `update authsec.passkey_tickets set used_at = now()
     where id = $1::uuid and used_at is null and expires_at > now()
@@ -1406,9 +1429,11 @@ export const PASSKEY_INSERT_SQL = `insert into authsec.passkeys
     on conflict (credential_id) do nothing
     returning id`;
 
-/** A factor added at setup counts at once (D-079). */
-export const FACTOR_INSERT_SQL = `insert into authsec.factor_state (id, user_id, kind, passkey_id, counts_from)
-    values ($1::uuid, $2::uuid, 'passkey', $3::uuid, now())`;
+/** A factor added at setup counts at once (D-079); one from the factor page waits ($4). */
+export const FACTOR_INSERT_SQL = `insert into authsec.factor_state
+      (id, user_id, kind, passkey_id, counts_from, waits_from)
+    values ($1::uuid, $2::uuid, 'passkey', $3::uuid,
+      case when $4::boolean then null else now() end, case when $4::boolean then now() end)`;
 
 /** Uses the ticket's live registration challenge and names the passkey it registered. */
 export const WEBAUTHN_REGISTERED_SQL = `update authsec.webauthn_challenges
@@ -1417,11 +1442,35 @@ export const WEBAUTHN_REGISTERED_SQL = `update authsec.webauthn_challenges
       and expires_at > now()
     returning id`;
 
-/** A freeze cancels the person's factors that do not count yet (D-079, D-081 C19). */
-export const FACTOR_CANCEL_PENDING_SQL = `update authsec.factor_state
-    set cancelled_at = now(), cancelled_by = 'freeze'
-    where user_id = $1::uuid and cancelled_at is null and (counts_from is null or counts_from > now())
-    returning id`;
+/**
+ * A freeze cancels the person's factors that do not count yet; the factor-cancel link (`customer`)
+ * only those added later (D-079, D-081 C19), never a setup email still waiting for its link.
+ */
+export const FACTOR_CANCEL_PENDING_SQL = `update authsec.factor_state f
+    set cancelled_at = now(), cancelled_by = $2::text
+    where f.user_id = $1::uuid and f.cancelled_at is null and not (${FACTOR_COUNTS})
+      and ($2::text <> 'customer' or f.waits_from is not null)
+    returning f.id`;
+/** A cancelled email is removed too, as a replaced one is, so it never blocks the next `addEmail`. */
+export const EMAIL_CANCELLED_REMOVE_SQL = `update authsec.email_factors e set removed_at = now()
+    where e.user_id = $1::uuid and e.removed_at is null and exists (select 1 from authsec.factor_state f
+      where f.email_factor_id = e.id and f.cancelled_at is not null)
+    returning e.id`;
+
+/**
+ * D-081 C16: after a cancel, 3 factor pages (registration tickets of a `factor` link) per 7 days.
+ * A cancel is a factor added later cancelled by the customer, a freeze or staff; an email replaced
+ * while unconfirmed (a typo, `replaced`) is not one.
+ */
+export const FACTOR_PAGES_LIMITED_SQL = `select exists (
+      select 1 from authsec.factor_state
+      where user_id = $1::uuid and waits_from is not null and cancelled_by <> 'replaced'
+        and cancelled_at > now() - interval '7 days'
+    ) and (
+      select count(*) from authsec.passkey_tickets t
+      join authsec.secure_links l on l.id = t.setup_link_id
+      where t.user_id = $1::uuid and l.purpose = 'factor' and t.created_at > now() - interval '7 days'
+    ) >= 3 as limited`;
 
 const PasskeyRecord = z.object({
   id: Id,
@@ -1445,6 +1494,7 @@ const TicketRecord = z.object({
   expires_at: z.date(),
   used_at: z.date().nullable(),
   email_used_at: z.date().nullable(),
+  waits: z.boolean(),
 });
 
 /** Rolls a pass back when the sign count went back. */
@@ -1608,9 +1658,10 @@ export function postgresPasskeyStore(connect: Connect): PasskeyStore {
           expiresAt: r.expires_at,
           usedAt: r.used_at ?? undefined,
           emailUsedAt: r.email_used_at ?? undefined,
+          waits: r.waits,
         };
       }),
-    register: async (ticketId, challengeId, passkey) => {
+    register: async (ticketId, challengeId, passkey, factorEvent) => {
       try {
         return await withSystemActor(
           connect,
@@ -1630,7 +1681,9 @@ export function postgresPasskeyStore(connect: Connect): PasskeyStore {
               passkey.transports,
             ]);
             if (added.rows.length !== 1) throw new Refused("duplicate");
-            await db.query(FACTOR_INSERT_SQL, [uuidv7(), passkey.userId, passkey.id]);
+            const waits = factorEvent !== undefined;
+            await db.query(FACTOR_INSERT_SQL, [uuidv7(), passkey.userId, passkey.id, waits]);
+            if (factorEvent !== undefined) await authsecOutbox.insert(sqlOf(db), factorEvent);
             const challenge = await db.query(WEBAUTHN_REGISTERED_SQL, [
               challengeId,
               ticketId,
@@ -1653,8 +1706,7 @@ export function postgresPasskeyStore(connect: Connect): PasskeyStore {
 
 /** An email that counts: confirmed, not removed, its factor counting and not cancelled. */
 const EMAIL_COUNTS = `e.confirmed_at is not null and e.removed_at is null
-      and f.user_id = e.user_id and f.cancelled_at is null and f.counts_from is not null
-      and f.counts_from <= now()`;
+      and f.user_id = e.user_id and ${FACTOR_COUNTS}`;
 
 /** The person's confirmed email that counts now (at most one is not removed). */
 export const EMAIL_COUNTING_SQL = `select e.id, e.address_hash, e.key_version from authsec.email_factors e
@@ -1894,7 +1946,7 @@ export const EMAIL_REMOVE_UNCONFIRMED_SQL = `update authsec.email_factors set re
     where id = $1::uuid and confirmed_at is null and removed_at is null
     returning id`;
 export const EMAIL_FACTOR_CANCEL_SQL = `update authsec.factor_state
-    set cancelled_at = now(), cancelled_by = 'customer'
+    set cancelled_at = now(), cancelled_by = 'replaced'
     where email_factor_id = $1::uuid and cancelled_at is null
     returning id`;
 export const EMAIL_CONFIRM_LINK_VOID_SQL = `update authsec.secure_links set used_at = now(), voided_at = now()
@@ -1913,8 +1965,8 @@ export const EMAIL_FACTOR_INSERT_SQL = `insert into authsec.email_factors
 
 /** An email waits (counts_from null) until its link's button is used. */
 export const EMAIL_FACTOR_STATE_INSERT_SQL = `insert into authsec.factor_state
-      (id, user_id, kind, email_factor_id, counts_from)
-    values ($1::uuid, $2::uuid, 'email', $3::uuid, null)`;
+      (id, user_id, kind, email_factor_id, counts_from, waits_from)
+    values ($1::uuid, $2::uuid, 'email', $3::uuid, null, case when $4::boolean then now() end)`;
 
 /** The confirm page's link, with the email it confirms and that email's state. */
 export const EMAIL_CONFIRM_FIND_SQL = `select l.id as link_id, l.user_id, l.expires_at, l.used_at,
@@ -1939,7 +1991,8 @@ export const EMAIL_CONFIRM_SQL = `update authsec.email_factors set confirmed_at 
  * An email given on the setup page counts once confirmed (D-081 C15: within its link's 24 hours).
  * shortcut: D-082 3.1's 72 hours after a review wipe are not applied; add them with the wipe flow.
  */
-export const EMAIL_COUNTS_NOW_SQL = `update authsec.factor_state set counts_from = now()
+export const EMAIL_COUNTS_NOW_SQL = `update authsec.factor_state
+    set counts_from = case when waits_from is null then now() end
     where email_factor_id = $1::uuid and cancelled_at is null and counts_from is null
     returning id`;
 
@@ -1997,7 +2050,9 @@ export function postgresSetupEmailStore(connect: Connect): SetupEmailStore {
               email.factorStateId,
               email.userId,
               email.factorId,
+              email.added !== undefined,
             ]);
+            if (email.added !== undefined) await authsecOutbox.insert(sqlOf(db), email.added);
             return { expiresAt: z.object({ expires_at: z.date() }).parse(link.rows[0]).expires_at };
           },
           "write",

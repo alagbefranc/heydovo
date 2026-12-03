@@ -30,7 +30,7 @@ Messages outside the customer's chat thread: vendor alerts (new order, reminders
 - Do not re-implement the address normalisation (trim, NFC, lowercase) and keyed hash: auth-security's `services/auth-security-service/src/email-hash.ts` (`normaliseEmail`, `emailAddressHash`) is the one definition. Before this service uses it, move it to `packages/sdk` (a small pure module beside `guards`, Web Crypto only) and import it from both services, so the two hashes can never drift; until then, a shared test vector in both test suites.
 
 ## Events
-Consumes: order.confirmed (vendor alert), order.* reminders, booking.*, payout.sent/failed, payout_account.changed (email to the vendor owner, D-036), vendor.document_expiring/expired, vendor.approved, refund.issued (email receipt), dispute.*, pin.locked, pin.reset (email alert if an email is on file), security.block_set (step-up hour alerts to the owner), delivery.absorbed_over_cap and delivery.over_cap_cancelled (ops alerts), handoff.requested (staff alert), consent.changed, messaging.opted_out.
+Consumes: order.confirmed (vendor alert), order.* reminders, booking.*, payout.sent/failed, payout_account.changed (email to the vendor owner, D-036), vendor.document_expiring/expired, vendor.approved, refund.issued (email receipt), dispute.*, pin.locked, pin.reset (email alert if an email is on file), security.block_set (step-up hour alerts to the owner), security.factor_added (D-096 item 3: text "Your security settings changed. Not you? Tap here." with a `factor_cancel` link from `createSecureLink`, 72 hours; draft), delivery.absorbed_over_cap and delivery.over_cap_cancelled (ops alerts), handoff.requested (staff alert), consent.changed, messaging.opted_out.
 Publishes: message.send.
 
 ## Tests

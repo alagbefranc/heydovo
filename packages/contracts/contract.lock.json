@@ -287,6 +287,10 @@
     "status": "draft",
     "fingerprint": "8dc1697ec3dc8bac"
   },
+  "event:security.factor_added@1": {
+    "status": "draft",
+    "fingerprint": "527d30e5dbeb776f"
+  },
   "event:security.secret_exposed@1": {
     "status": "draft",
     "fingerprint": "ba1498a187511dcd"
@@ -379,6 +383,10 @@
     "status": "draft",
     "fingerprint": "413f87785b4980fb"
   },
+  "rpc:auth-security-service.cancelFactor@1": {
+    "status": "draft",
+    "fingerprint": "72ed302432b88638"
+  },
   "rpc:auth-security-service.checkSecretExposure@1": {
     "status": "draft",
     "fingerprint": "662bb6d20901f5f3"
@@ -389,7 +397,7 @@
   },
   "rpc:auth-security-service.createSecureLink@1": {
     "status": "draft",
-    "fingerprint": "8e34ad891b206b23"
+    "fingerprint": "6bd940b6c960f3f4"
   },
   "rpc:auth-security-service.createVendorActionLink@1": {
     "status": "draft",
@@ -409,7 +417,7 @@
   },
   "rpc:auth-security-service.freeze@1": {
     "status": "draft",
-    "fingerprint": "881ecaa23888d9af"
+    "fingerprint": "831f53d721d0dfcf"
   },
   "rpc:auth-security-service.getCommandPolicy@1": {
     "status": "draft",
@@ -453,7 +461,7 @@
   },
   "rpc:auth-security-service.resolveLink@1": {
     "status": "draft",
-    "fingerprint": "48f3327fab747e58"
+    "fingerprint": "a4979ffee0a8912d"
   },
   "rpc:auth-security-service.setPin@1": {
     "status": "draft",
@@ -462,6 +470,10 @@
   "rpc:auth-security-service.startEmailCode@1": {
     "status": "draft",
     "fingerprint": "603b776a9ccd771e"
+  },
+  "rpc:auth-security-service.startFactorAdd@1": {
+    "status": "draft",
+    "fingerprint": "876c48a8b510f96c"
   },
   "rpc:auth-security-service.startOtp@1": {
     "status": "draft",

@@ -251,6 +251,15 @@ export class SecurePagesApi extends WorkerEntrypoint<Env> {
     return handlersFor(this.env).confirmEmail(input, meta);
   }
 
+  /** Slice 6 part 3b-2: the factor page and the factor-cancel page (D-079, D-096 items 3 to 5). */
+  async startFactorAdd(input: unknown, meta: unknown): Promise<unknown> {
+    return handlersFor(this.env).startFactorAdd(input, meta);
+  }
+
+  async cancelFactor(input: unknown, meta: unknown): Promise<unknown> {
+    return handlersFor(this.env).cancelFactor(input, meta);
+  }
+
   async finishEmailCode(input: unknown, meta: unknown): Promise<unknown> {
     return handlersFor(this.env).finishEmailCode(input, meta);
   }

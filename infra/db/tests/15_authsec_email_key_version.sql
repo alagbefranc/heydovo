@@ -80,15 +80,27 @@ select is(
     (pg_temp.rows15($sql$select e.id, e.address_hash, e.key_version from authsec.email_factors e
     join authsec.factor_state f on f.email_factor_id = e.id
     where e.user_id = $1::uuid and e.confirmed_at is not null and e.removed_at is null
-      and f.user_id = e.user_id and f.cancelled_at is null and f.counts_from is not null
-      and f.counts_from <= now()
+      and f.user_id = e.user_id and f.cancelled_at is null and ((f.counts_from is not null and f.counts_from <= now())
+      or (f.waits_from is not null and not exists (select 1 from authsec.pins p
+          where p.user_id = f.user_id and p.reset_required_at is not null)
+        and now() - f.waits_from - (
+        select coalesce(sum(greatest(least(b.lifted_at, b.until, now())
+          - greatest(b.set_at, f.waits_from), interval '0')), interval '0')
+        from authsec.blocks b where b.subject_type = 'user' and b.subject_id = f.user_id::text
+          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'))
     order by e.created_at desc, e.id desc
     limit 1$sql$, array[:'u1']) -> 0 ->> 'key_version'),
     (pg_temp.rows15($sql$select e.id, e.address_hash, e.key_version from authsec.email_factors e
     join authsec.factor_state f on f.email_factor_id = e.id
     where e.user_id = $1::uuid and e.confirmed_at is not null and e.removed_at is null
-      and f.user_id = e.user_id and f.cancelled_at is null and f.counts_from is not null
-      and f.counts_from <= now()
+      and f.user_id = e.user_id and f.cancelled_at is null and ((f.counts_from is not null and f.counts_from <= now())
+      or (f.waits_from is not null and not exists (select 1 from authsec.pins p
+          where p.user_id = f.user_id and p.reset_required_at is not null)
+        and now() - f.waits_from - (
+        select coalesce(sum(greatest(least(b.lifted_at, b.until, now())
+          - greatest(b.set_at, f.waits_from), interval '0')), interval '0')
+        from authsec.blocks b where b.subject_type = 'user' and b.subject_id = f.user_id::text
+          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'))
     order by e.created_at desc, e.id desc
     limit 1$sql$, array[:'u1']) -> 0 ->> 'address_hash')],
   array['ok:1', '2', repeat('1', 64)],
