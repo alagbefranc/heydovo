@@ -1170,3 +1170,16 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Question:** D-104 item 5 linked a WhatsApp identity (BSUID) to the account that holds a phone number once a code sent to that number was confirmed. The step 7 re-review: texted codes are readable by others (D-073 item 4), so one read code would tie a stranger's WhatsApp to the account for good, unseen, even while Frozen.
 - **Decision** (the owner, 2026-12-03, "use recommend"): linking a BSUID to an account that already exists needs that account's PIN as well as the code; it is refused while the account is Frozen or suspended; and an alert goes to the account's own number with a "That wasn't me" link that removes the link and freezes the account (the not_me freeze, D-035). A new customer's first link (no account holds the number) stays the code alone. The contract changes this needs are approved with it.
 - **Status:** Approved; built with step 7. Still open: the setup link opened first by someone else (a BSUID-only pending account can be closed by whoever holds its setup link), with D-079's open item.
+
+### D-107 Staging deploy of steps 6 and 7: the secure pages' host and who sets the secrets
+- **Question:** the secure pages' staging host ([CONFIRM] in api-gateway's and auth-security's CLAUDE.md, for `ALLOWED_ORIGINS`, `WEBAUTHN_ORIGIN`, `WEBAUTHN_RP_ID` and `SECURE_LINK_BASE_URL`), and who creates staging's random secrets and the Turnstile widget.
+- **Decision** (the owner, 2026-12-03, "1 yes 4 do it for me 5 do it for me"):
+  1. **The secure pages on staging are served at `https://staging.heydovo.com/l/…`**, the staging twin of the apex's `/l/*` (apps/website/CLAUDE.md "Hostnames"): `WEBAUTHN_ORIGIN` `https://staging.heydovo.com`, `WEBAUTHN_RP_ID` `staging.heydovo.com`, `SECURE_LINK_BASE_URL` `https://staging.heydovo.com/l/`, and the secure pages' entry in `ALLOWED_ORIGINS`.
+  2. **Claude sets staging's random secrets** (`PIN_PEPPER_V1`, `OTP_PEPPER`, `EMAIL_HASH_KEY_V1`) with the owner's logged-in Wrangler, generated on this machine and piped straight into `wrangler secret put` so no one sees a value; also the Mapbox token (D-103) on user-service. Production's are separate and set by the owner.
+  3. **Claude creates the staging Turnstile widget** in the owner's Cloudflare dashboard for `staging.heydovo.com`; its secret goes to api-gateway as `TURNSTILE_SECRET_KEY` (a Worker secret, never Terraform state, infra/CLAUDE.md), its site key to the secure pages at step 14.
+- **Status:** Approved.
+
+### D-108 api-gateway goes to staging with the secure pages (step 14)
+- **Question:** D-080 put api-gateway on staging once auth-security exists. At the first staging deploy of steps 6 and 7 the gateway would refuse to start (it needs all 13 service bindings; two exist) and has no Access values yet (`ACCESS_AUD` waits for Google as the admin login method), while no deployed app calls it.
+- **Decision** (the owner, 2026-12-03, "Approve"): deploy auth-security-service and user-service to staging now; api-gateway goes to staging with the secure pages at step 14, with its route `api-staging.heydovo.com`, `ALLOWED_ORIGINS`, the rate-limit namespaces, the Access values and `TURNSTILE_SECRET_KEY` (the staging widget exists, D-107; its secret is rotated then). No gateway code change for a half-bound start.
+- **Status:** Approved.

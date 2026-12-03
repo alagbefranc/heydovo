@@ -59,7 +59,13 @@
         "SUPABASE_JWKS_URL": "https://ednytqndxmqbiuuukxbr.supabase.co/auth/v1/.well-known/jwks.json",
         // A public value (D-084), not a secret: gitleaks:allow on the next line says so.
         "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_J-_NrBNb_8XrYNfL0RCAqQ_BjSWPOSC", // gitleaks:allow
+        // The secure pages on staging (D-107 item 1): staging.heydovo.com/l/…
+        "SECURE_LINK_BASE_URL": "https://staging.heydovo.com/l/",
+        "WEBAUTHN_ORIGIN": "https://staging.heydovo.com",
+        "WEBAUTHN_RP_ID": "staging.heydovo.com",
       },
+      // The secrets (PIN_PEPPER_V1, OTP_PEPPER, EMAIL_HASH_KEY_V1) are set with Wrangler after the
+      // first deploy (D-107 item 2; docs/PENDING.md "First staging deploy"); never here.
       // heydovo-staging-authsec (the role-password job; svc_auth_app, query caching off).
       "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "9281d2551d084d689eb13de722a09406" }],
       "services": [

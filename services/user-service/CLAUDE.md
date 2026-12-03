@@ -47,7 +47,7 @@ Onboarding state transitions, verified-condition logic (no `user.verified` witho
 - Security email (D-099 items 1 and 5, D-100 items 2 and 3, draft contract): keep the previous confirmed address after a confirm until auth-security-service drops it, never on a clock (`getSecurityEmail` `which: "previous"`). `removeEmailAddress` on `AuthSecurityProfileApi` (idempotent by key): without `emailId` it drops every address (the email factor removed); with it, only the address saved under that email factor, and when that was the confirmed one the previous becomes confirmed again (a cancelled replacement). A dropped address stays readable 72 hours through `getSecurityEmail` `removed: true`, for the "removed" alert only, then is erased.
 
 ## Built (step 7, 2026-12-03)
-Not deployed, not committed. A Worker from the auth-security pattern (same lib, scripts, config, lint and Workers-runtime Vitest; coverage floor `critical`). No contract change.
+Committed (8443ca1); staging deploy wired (D-107). A Worker from the auth-security pattern (same lib, scripts, config, lint and Workers-runtime Vitest; coverage floor `critical`). No contract change.
 
 **Entrypoints** (src/index.ts; infra/bindings/allow-list.json, each bound by its one caller; composition, none extends another; the default export serves `GET /health` and runs the daily job, no RPC):
 - `AuthSecurityProfileApi` (auth-security): `getById`, `getByPhone`, `getByBsuid`, `saveEmailAddress`, `confirmEmailAddress`, `removeEmailAddress`

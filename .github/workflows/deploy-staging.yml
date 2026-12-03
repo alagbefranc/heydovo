@@ -4,7 +4,10 @@ name: Deploy staging
 # hosted environments) and checks /health on its heydovo.com address; then the website
 # (apps/website, www-staging.heydovo.com, D-066), built for staging and checked the same way; then
 # the platform Workers ops-monitor and r2-backup (D-061; no public address, they run on their
-# schedules). The website goes before ops-monitor, whose staging HEALTH_URLS list it.
+# schedules). The website goes before ops-monitor, whose staging HEALTH_URLS list it. Then
+# user-service and auth-security-service (steps 6 and 7; internal, no public route, so no /health
+# check here), user-service first since auth-security binds it. Their secrets are not set by CI: they
+# are set once with Wrangler after the first deploy (D-107; docs/PENDING.md "First staging deploy").
 # Needs two secrets on the GitHub environment "dev", which is the staging deploy environment (D-055):
 # CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID. The GitHub name `dev` is the owner's choice; it is not a
 # hosted dev environment (there is none, D-053), so do not rename it without the owner.
@@ -25,7 +28,10 @@ on:
       - "packages/ui/**" # bundled into the website
       - "infra/workers/**"
       - "infra/bindings/**"
-      - "packages/contracts/**" # bundled into r2-backup
+      - "packages/contracts/**" # bundled into r2-backup and the services
+      - "packages/sdk/**" # bundled into the services
+      - "services/user-service/**"
+      - "services/auth-security-service/**"
       - "pnpm-lock.yaml"
       - ".github/workflows/deploy-staging.yml"
 
@@ -39,7 +45,7 @@ concurrency:
 
 jobs:
   worker-template:
-    name: Deploy the Worker template, the website and the platform Workers to staging
+    name: Deploy the Worker template, the website, the platform Workers and the services to staging
     # Skipped when the run is the argon2id benchmark alone (the job at the end).
     # Default branch only, as db-staging.yml and db-roles.yml: no unmerged code reaches staging.
     if: ${{ !inputs.argon2_bench && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
@@ -180,6 +186,27 @@ jobs:
       - name: Deploy r2-backup
         if: ${{ !cancelled() && steps.bindings.outcome == 'success' }}
         working-directory: infra/workers/r2-backup
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: pnpm exec wrangler deploy --env staging
+      # The services (steps 6 and 7): internal, service bindings only, so no /health over HTTP
+      # (ops-monitor checks public hosts only). user-service first: auth-security binds it.
+      - name: Deploy user-service
+        id: user-service
+        if: ${{ !cancelled() && steps.bindings.outcome == 'success' }}
+        working-directory: services/user-service
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: pnpm exec wrangler deploy --env staging
+      # The .wasm that hashes PINs is the one whose SHA-256 is committed (D-082 item 2).
+      - name: Check the argon2 .wasm
+        id: argon2-wasm
+        if: ${{ !cancelled() && steps.user-service.outcome == 'success' }}
+        working-directory: services/auth-security-service
+        run: sha256sum --check --strict argon2.wasm.sha256
+      - name: Deploy auth-security-service
+        if: ${{ !cancelled() && steps.argon2-wasm.outcome == 'success' }}
+        working-directory: services/auth-security-service
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: pnpm exec wrangler deploy --env staging
