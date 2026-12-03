@@ -60,7 +60,7 @@ export interface TemplateSpec<Vars extends z.ZodType = z.ZodType> {
   /**
    * The complete plain-text form. It must work alone on SMS: all the details, and a natural question
    * where an answer is needed ("Want me to place the order?", "New order D4821 … Can you take it?").
-   * It never tells anyone to type a keyword; the one exception is `marketing.footer_stop`. A reply
+   * It never tells anyone to type a keyword; the exceptions are `marketing.footer_stop` and the opt-in reply `messaging.start_confirmed` (D-113). A reply
    * code the step needs is written in plain words ("When it's ready, just tell me and add 4F9.").
    */
   text: Text<z.output<Vars>>;

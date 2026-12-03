@@ -6,8 +6,9 @@ import { inbound, signedRequest } from "./helpers";
 
 type In = Request<unknown, IncomingRequestCfProperties>;
 
+const ctx = { waitUntil: () => undefined, passThroughOnException: () => undefined, props: {} };
 const call = (request: Request, bindings: unknown = env) =>
-  worker.fetch(request as In, bindings as Env);
+  worker.fetch(request as In, bindings as Env, ctx as unknown as ExecutionContext);
 
 describe("the Worker", () => {
   it("answers /health", async () => {

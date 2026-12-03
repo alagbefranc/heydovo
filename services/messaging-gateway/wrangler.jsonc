@@ -1,10 +1,12 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  // messaging-gateway (docs/BUILD_PLAN.md step 8). Slice 1: the messaging profile's inbound webhook
-  // (POST /webhooks/messaging) and GET /health; no RPC entrypoint yet. The top level is local
-  // development only (made-up ids); staging's Hyperdrive id is listed in infra/bindings/allow-list.json.
-  // TELNYX_PUBLIC_KEY (a var, docs/ENV.md) and OPT_OUT_HASH_KEY (a secret) are set outside this
-  // file; without them the Worker refuses to serve (src/config.ts).
+  // messaging-gateway (docs/BUILD_PLAN.md step 8). Slices 1 and 2: the messaging profile's webhook
+  // (POST /webhooks/messaging), GET /health, the message.send consumer and the outbox publisher;
+  // no RPC entrypoint yet. The top level is local development only (made-up ids); staging's
+  // Hyperdrive id and media bucket are listed in infra/bindings/allow-list.json.
+  // TELNYX_PUBLIC_KEY, HEYDOVO_NUMBER_E164, TELNYX_MESSAGING_PROFILE_ID, TELNYX_RCS_AGENT_ID and
+  // WHATSAPP_TEMPLATES (vars) and OPT_OUT_HASH_KEY and TELNYX_API_KEY (secrets, docs/ENV.md) are
+  // set outside this file; without the required ones the Worker refuses to serve (src/config.ts).
   "name": "heydovo-messaging-gateway",
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
@@ -27,6 +29,38 @@
       "localConnectionString": "postgres://svc_messaging_app:local@127.0.0.1:54322/postgres",
     },
   ],
+  // Slice 2: photos (private R2), the inbox of message.send (4 retries, then its own dead-letter
+  // queue: src/outbound.ts MAX_ATTEMPTS is 5 deliveries), the inboxes of the services that consume
+  // our events (src/publisher.ts, from the contracts), and the outbox sweep every minute.
+  "r2_buckets": [{ "binding": "MEDIA_BUCKET", "bucket_name": "local-media" }],
+  "queues": {
+    "producers": [
+      { "binding": "TO_AGENT_ORCHESTRATOR", "queue": "heydovo-local-agent-orchestrator" },
+      { "binding": "TO_ANALYTICS", "queue": "heydovo-local-analytics-service" },
+      { "binding": "TO_AUTH_SECURITY", "queue": "heydovo-local-auth-security-service" },
+      { "binding": "TO_NOTIFICATION", "queue": "heydovo-local-notification-service" },
+      { "binding": "TO_ORDER_BOOKING", "queue": "heydovo-local-order-booking-service" },
+      { "binding": "TO_USER_SERVICE", "queue": "heydovo-local-user-service" },
+    ],
+    "consumers": [
+      {
+        "queue": "heydovo-local-messaging-gateway",
+        "max_batch_size": 10,
+        "max_retries": 4,
+        "dead_letter_queue": "heydovo-local-messaging-gateway-dlq",
+      },
+    ],
+  },
+  "triggers": { "crons": ["* * * * *"] },
+  // Inbound messages per sender (D-113): 30 a minute. Listed on infra/bindings/allow-list.json
+  // `ratelimits`; the namespace id is made up locally.
+  "ratelimits": [
+    {
+      "name": "RATE_LIMIT_INBOUND",
+      "namespace_id": "1101",
+      "simple": { "limit": 30, "period": 60 },
+    },
+  ],
   "env": {
     "staging": {
       "name": "heydovo-messaging-gateway-staging",
@@ -39,6 +73,33 @@
       },
       // heydovo-staging-messaging (svc_messaging_app, query caching off).
       "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "c9f1a4bd43034ec18689303f7d884f7f" }],
+      "r2_buckets": [{ "binding": "MEDIA_BUCKET", "bucket_name": "heydovo-staging-media" }],
+      "queues": {
+        "producers": [
+          { "binding": "TO_AGENT_ORCHESTRATOR", "queue": "heydovo-staging-agent-orchestrator" },
+          { "binding": "TO_ANALYTICS", "queue": "heydovo-staging-analytics-service" },
+          { "binding": "TO_AUTH_SECURITY", "queue": "heydovo-staging-auth-security-service" },
+          { "binding": "TO_NOTIFICATION", "queue": "heydovo-staging-notification-service" },
+          { "binding": "TO_ORDER_BOOKING", "queue": "heydovo-staging-order-booking-service" },
+          { "binding": "TO_USER_SERVICE", "queue": "heydovo-staging-user-service" },
+        ],
+        "consumers": [
+          {
+            "queue": "heydovo-staging-messaging-gateway",
+            "max_batch_size": 10,
+            "max_retries": 4,
+            "dead_letter_queue": "heydovo-staging-messaging-gateway-dlq",
+          },
+        ],
+      },
+      "triggers": { "crons": ["* * * * *"] },
+      "ratelimits": [
+        {
+          "name": "RATE_LIMIT_INBOUND",
+          "namespace_id": "1102",
+          "simple": { "limit": 30, "period": 60 },
+        },
+      ],
     },
   },
 }

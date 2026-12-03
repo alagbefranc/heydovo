@@ -169,12 +169,6 @@ export const TEMPLATE_TODO: readonly TemplateTodo[] = [
     why: "Reply to STOP / ARRÊT (opt-out) handled in messaging-gateway.",
   },
   {
-    key: "messaging.start_confirmed",
-    audience: "customer",
-    step: 8,
-    why: "Reply to START / REPRENDRE (opt-in) handled in messaging-gateway.",
-  },
-  {
     key: "messaging.help",
     audience: "customer",
     step: 8,

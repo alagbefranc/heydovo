@@ -4,23 +4,40 @@ import { buildEnvelope, maskSecrets } from "@heydovo/sdk";
 import type { ExposureCheck } from "@heydovo/sdk";
 import type { z } from "zod";
 
-import { autoresponseKind, keywordOf } from "./keywords";
+import { autoresponseKind, isOptInWord, keywordOf } from "./keywords";
 import { AppError, toErrorBody } from "./lib/errors";
 import { json } from "./lib/http";
 import { uuidv7 } from "./lib/ids";
 import type { Logger } from "./lib/logger";
+import { storeMedia } from "./media";
+import type { MediaDeps } from "./media";
 import { stripSourceTag } from "./source-tag";
-import type { InboundRow, Store, Tx } from "./store";
+import type { Channel, InboundRow, InboundType, Store, Tx } from "./store";
 import { parseInbound } from "./telnyx";
+import type { MediaItem, ReceiptEvent } from "./telnyx";
 import { verifySignature } from "./verify";
 
 /**
  * The messaging profile's webhook (CLAUDE.md "Inbound pipeline", docs/ALGORITHMS.md §15):
- * verify the signature on the raw bytes → read the event (our own receipts dropped) → mask in
- * memory → in one transaction: store the masked message (a redelivery stops here), handle the
+ * verify the signature on the raw bytes → read the event (receipts of our sends go to
+ * `handleReceipt`; other events are acked and dropped) → the rate limit → mask in memory → in one transaction: store the masked message (a redelivery stops here), handle the
  * keyword, write the events to the outbox → ack. Telnyx retries anything but a 2xx, so a database
  * failure answers 500 and the redelivery is deduped. The raw body and the person's words never
  * reach a log, an error or the outbox; only the masked text does.
+ * - Rate limit (D-113): 30 messages a minute per sender, keyed by the keyed hash of the number
+ *   (never the number), checked after the signature and before masking; over it, nothing is
+ *   stored and the webhook is acked. Opt-out words and Telnyx's START are never limited (our
+ *   record must follow Telnyx's). A limiter that fails lets the message through: dropping a
+ *   customer's text is the worse failure.
+ * - Photos: the message is stored with `media_pending` and acked; the copy into R2 runs after the
+ *   answer (`defer`, the Worker's waitUntil), then `message.received` is written with the keys. A
+ *   copy that never finished is published by the sweep (`sweepMedia`) without photos. Nothing is
+ *   copied for a redelivery, an opt-out, an opt-in, or a refused row.
+ * - Opt-in (D-113): Telnyx's START reply is the one reply, as its STOP reply is (D-111); Dovo
+ *   records the opt-in and publishes `messaging.opted_in`, and sends nothing. Only Telnyx's
+ *   `autoresponse_type` START opts in; a START word without it, on any channel, is a message.
+ * - The routing record (`contact_channels`) is written for every stored message except an opt-out
+ *   word, so a repeated STOP never looks like a later conversation.
  */
 
 export interface WebhookDeps {
@@ -32,6 +49,55 @@ export interface WebhookDeps {
   optOutKey: string;
   /** auth-security's `checkSecretExposure` (§15). Until it is built: every candidate unavailable. */
   check?: ExposureCheck;
+  /** Where photos go (src/media.ts). */
+  media: MediaDeps;
+  /** Runs work after the answer (the Worker's waitUntil). Without it, work runs before the ack. */
+  defer?: (work: Promise<unknown>) => void;
+  /** RATE_LIMIT_INBOUND (D-113). Without it, nothing is limited. */
+  limiter?: { limit(options: { key: string }): Promise<{ success: boolean }> };
+}
+
+/** How long a photo copy may take before the sweep publishes the message without it. */
+export const MEDIA_SWEEP_AFTER_MS = 2 * 60 * 1000;
+
+interface ReceivedFields {
+  fromE164: string;
+  channel: Channel;
+  type: InboundType;
+  textRedacted: string;
+  redactionKinds: string[];
+  buttonId?: string | undefined;
+  listRowId?: string | undefined;
+}
+
+/** The `message.received` envelope; its key makes the media path and the sweep publish once. */
+function receivedEvent(
+  fields: ReceivedFields,
+  mediaRefs: readonly string[],
+  providerMessageId: string,
+  correlationId: string,
+  now: () => number,
+) {
+  return buildEnvelope(
+    messagingGatewayEvents["message.received"],
+    {
+      data: {
+        fromE164: fields.fromE164,
+        channel: fields.channel,
+        type: fields.type,
+        textRedacted: fields.textRedacted,
+        redactions: fields.redactionKinds as never,
+        ...(fields.buttonId === undefined ? {} : { buttonId: fields.buttonId }),
+        ...(fields.listRowId === undefined ? {} : { listRowId: fields.listRowId }),
+        mediaRefs: [...mediaRefs],
+        providerMessageId,
+      },
+      correlationId,
+      idempotencyKey: `telnyx:${providerMessageId}:received`,
+      actor: { kind: "system", via: fields.channel },
+    },
+    now,
+  );
 }
 
 const MAX_BODY_BYTES = 256 * 1024;
@@ -145,10 +211,12 @@ export async function handleWebhook(
   const parsed = parseInbound(body);
   if (parsed.kind === "ignore") {
     // A signed event we cannot read is acked: Telnyx would only send the same bytes again.
-    if (parsed.reason === "not_inbound") log.info("webhook_ignored", { reason: parsed.reason });
-    else log.warn("webhook_dropped", { reason: parsed.reason });
+    if (parsed.reason === "not_inbound" || parsed.reason === "no_status") {
+      log.info("webhook_ignored", { reason: parsed.reason });
+    } else log.warn("webhook_dropped", { reason: parsed.reason });
     return ack(correlationId);
   }
+  if (parsed.kind === "receipt") return handleReceipt(deps, parsed.receipt, correlationId);
   const message = parsed.message;
 
   // A typed word, or an MMS photo's caption (L2): replies are taps, never keywords.
@@ -156,7 +224,35 @@ export async function handleWebhook(
     message.type === "text" || message.type === "media" ? keywordOf(message.text) : undefined;
   const registered = autoresponseKind(message.autoresponse);
   const optOut = typed?.kind === "opt_out" || registered === "opt_out";
-  const optIn = !optOut && (typed?.kind === "opt_in" || registered === "opt_in");
+  // Opt-in: on SMS/MMS only Telnyx's START flag (its record is the one that blocks); on WhatsApp
+  // and RCS a strict START / UNSTOP text (D-114). Anything else is an ordinary message.
+  const optIn =
+    !optOut &&
+    (registered === "opt_in" ||
+      (message.channel !== "sms" && message.type === "text" && isOptInWord(message.text)));
+
+  // The rate limit (D-113), before masking (CLAUDE.md "Inbound pipeline"). Opt-out words, and an
+  // opt-in from a number that is opted out, are never limited, so our record follows Telnyx's.
+  const hash = await phoneHash(deps.optOutKey, message.fromE164);
+  const exempt =
+    optOut ||
+    (optIn &&
+      (await deps.store
+        .tx((tx) => tx.optedOutAt(hash))
+        .then((at) => at !== undefined)
+        .catch(() => false)));
+  if (!exempt && deps.limiter !== undefined) {
+    let allowed = true;
+    try {
+      allowed = (await deps.limiter.limit({ key: `inbound|${hash}` })).success;
+    } catch {
+      log.warn("rate_limit_unavailable");
+    }
+    if (!allowed) {
+      log.warn("rate_limited", { channel: message.channel });
+      return ack(correlationId);
+    }
+  }
 
   const tagged = stripSourceTag(message.text);
   // shortcut: whether the sender has an open PIN link (§15 rule d) has no contract yet.
@@ -171,7 +267,6 @@ export async function handleWebhook(
   const replyId = maskedReply === undefined ? undefined : fit(maskedReply.text, MAX_REPLY_ID);
   const redactions = [...new Set([...masked.redactions, ...(maskedReply?.redactions ?? [])])];
   const exposed = new Set([...masked.exposed, ...(maskedReply?.exposed ?? [])]);
-  const hash = optOut || optIn ? await phoneHash(deps.optOutKey, message.fromE164) : undefined;
   const row: InboundRow = {
     id: uuidv7(deps.now()),
     providerMessageId: message.providerMessageId,
@@ -185,6 +280,8 @@ export async function handleWebhook(
     textRedacted: text,
     redactionKinds: redactions,
     sourceTag: tagged.tag,
+    mediaKeys: [],
+    mediaPending: false,
     receivedAt: new Date(deps.now()),
   };
 
@@ -208,19 +305,17 @@ export async function handleWebhook(
     );
   const events = messagingGatewayEvents;
   // The keyword of the kind that won (L3): a typed START with Telnyx's stop is a STOP.
-  const keyword = optOut
-    ? typed?.kind === "opt_out"
-      ? typed.keyword
-      : "STOP"
-    : typed?.kind === "opt_in"
-      ? typed.keyword
-      : "START";
+  const keyword = optOut ? (typed?.kind === "opt_out" ? typed.keyword : "STOP") : "START";
 
   let outcome: string;
   try {
     outcome = await deps.store.tx(async (tx) => {
-      if (!(await tx.insertInbound(row))) return "duplicate";
-      if (optOut && hash !== undefined) {
+      // An opt-in word counts only from a number that is opted out; otherwise it is a message
+      // (and a photo with it is copied like any other).
+      const optingIn = optIn && (await tx.optedOutAt(hash)) !== undefined;
+      const pending = message.media.length > 0 && !optOut && !optingIn;
+      if (!(await tx.insertInbound({ ...row, mediaPending: pending }))) return "duplicate";
+      if (optOut) {
         // Telnyx's reply is the one reply (D-111): no message.received, nothing sent by Dovo.
         if (!(await tx.optOut(hash, keyword, row.receivedAt))) return "already_opted_out";
         await emit(
@@ -231,7 +326,9 @@ export async function handleWebhook(
         );
         return "opted_out";
       }
-      if (optIn && hash !== undefined && (await tx.optIn(hash))) {
+      // The routing rule's record (CLAUDE.md "Routing rule"): every message but an opt-out word.
+      await tx.touchContact(message.fromE164, message.channel, row.receivedAt);
+      if (optingIn && (await tx.optIn(hash))) {
         await emit(
           tx,
           events["messaging.opted_in"],
@@ -240,22 +337,25 @@ export async function handleWebhook(
         );
         return "opted_in";
       }
-      await emit(
-        tx,
-        events["message.received"],
-        {
-          fromE164: message.fromE164,
-          channel: message.channel,
-          type: message.type,
-          textRedacted: text,
-          redactions,
-          ...(replyId !== undefined && message.type === "button" ? { buttonId: replyId } : {}),
-          ...(replyId !== undefined && message.type === "list" ? { listRowId: replyId } : {}),
-          mediaRefs: [],
-          providerMessageId: message.providerMessageId,
-        },
-        "received",
-      );
+      if (!pending) {
+        await tx.writeEvent(
+          receivedEvent(
+            {
+              fromE164: message.fromE164,
+              channel: message.channel,
+              type: message.type,
+              textRedacted: text,
+              redactionKinds: redactions,
+              buttonId: message.type === "button" ? replyId : undefined,
+              listRowId: message.type === "list" ? replyId : undefined,
+            },
+            [],
+            message.providerMessageId,
+            correlationId,
+            deps.now,
+          ),
+        );
+      }
       for (const kind of exposed) {
         await emit(
           tx,
@@ -264,7 +364,7 @@ export async function handleWebhook(
           `exposed_${kind}`,
         );
       }
-      return "received";
+      return pending ? "media_pending" : "received";
     });
   } catch (error) {
     const code = (error as { code?: unknown } | null)?.code;
@@ -285,5 +385,131 @@ export async function handleWebhook(
     type: message.type,
     redactions: redactions.length,
   });
+  const later =
+    outcome === "media_pending"
+      ? copyMedia(deps, message.media, message.providerMessageId, correlationId)
+      : undefined;
+  if (later !== undefined) {
+    if (deps.defer === undefined) await later;
+    else deps.defer(later);
+  }
+  return ack(correlationId);
+}
+
+/** After the ack: copies the photos, then writes message.received with their keys (once). */
+async function copyMedia(
+  deps: WebhookDeps,
+  items: readonly MediaItem[],
+  providerMessageId: string,
+  correlationId: string,
+): Promise<void> {
+  try {
+    const keys = await storeMedia(items, providerMessageId, deps.media);
+    await deps.store.tx(async (tx) => {
+      const done = await tx.finishMedia(providerMessageId, keys);
+      if (done === undefined) return;
+      await tx.writeEvent(receivedEvent(done, keys, providerMessageId, correlationId, deps.now));
+    });
+  } catch (error) {
+    // The sweep publishes it without photos.
+    deps.log.warn("media_copy_failed", { errorType: (error as Error).name });
+  }
+}
+
+/**
+ * The sweep (every minute): a message whose photo copy never finished (the Worker stopped) is
+ * published without photos, so the person's words still reach the agent. Returns how many.
+ */
+export async function sweepMedia(
+  deps: Pick<WebhookDeps, "store" | "now" | "log">,
+): Promise<number> {
+  const correlationId = uuidv7(deps.now());
+  const ids = await deps.store.tx((tx) =>
+    tx.staleMedia(new Date(deps.now() - MEDIA_SWEEP_AFTER_MS), 50),
+  );
+  let published = 0;
+  for (const id of ids) {
+    await deps.store.tx(async (tx) => {
+      const done = await tx.finishMedia(id, []);
+      if (done === undefined) return;
+      await tx.writeEvent(receivedEvent(done, [], id, correlationId, deps.now));
+      published += 1;
+    });
+  }
+  if (published > 0) deps.log.warn("media_swept", { count: published });
+  return published;
+}
+
+/**
+ * A receipt of one of our sends (`message.sent`, `message.finalized`): records the channel that
+ * carried it and moves its status forward only, so a redelivered receipt changes nothing and
+ * publishes nothing. `message.delivered` on delivery, `message.failed` on a final failure (its
+ * code only; a 40300 here is never an opt-out). `delivery_unconfirmed` publishes nothing and is
+ * not final: a later delivered or failed receipt still moves it and publishes once. A receipt for a message we hold no Telnyx id for (not
+ * ours, or arriving before our record of the send) is acked and dropped.
+ */
+async function handleReceipt(
+  deps: WebhookDeps,
+  receipt: ReceiptEvent,
+  correlationId: string,
+): Promise<Response> {
+  const { log } = deps;
+  const at = new Date(deps.now());
+  // A receipt's 40300 is a delivery failure, never an opt-out: only Telnyx's synchronous STOP
+  // refusal records one (src/outbound.ts), since its docs also use 40300 for other failures.
+  const error = receipt.status !== "failed" ? undefined : `telnyx_${receipt.errorCode ?? "failed"}`;
+  let outcome: string;
+  try {
+    outcome = await deps.store.tx(async (tx) => {
+      const moved = await tx.receipt(
+        receipt.providerMessageId,
+        receipt.status,
+        receipt.channel,
+        error,
+        at,
+      );
+      if (moved === undefined) return "unchanged";
+      const channel = receipt.channel ?? moved.channel;
+      if (receipt.status === "delivered" && channel !== undefined) {
+        await tx.writeEvent(
+          buildEnvelope(
+            messagingGatewayEvents["message.delivered"],
+            {
+              data: { messageId: moved.id, channel },
+              correlationId,
+              idempotencyKey: `${moved.id}:delivered`,
+              actor: { kind: "system" },
+            },
+            deps.now,
+          ),
+        );
+      }
+      if (receipt.status === "failed") {
+        await tx.writeEvent(
+          buildEnvelope(
+            messagingGatewayEvents["message.failed"],
+            {
+              data: { messageId: moved.id, error: error ?? "failed" },
+              correlationId,
+              idempotencyKey: `${moved.id}:failed`,
+              actor: { kind: "system" },
+            },
+            deps.now,
+          ),
+        );
+      }
+      return receipt.status;
+    });
+  } catch (error_) {
+    const code = (error_ as { code?: unknown } | null)?.code;
+    const sqlstate = typeof code === "string" && /^[0-9A-Z]{5}$/.test(code) ? code : undefined;
+    if (deterministic(error_, sqlstate)) {
+      log.warn("receipt_dropped", { reason: "refused_data", sqlstate });
+      return ack(correlationId);
+    }
+    log.error("receipt_store_failed", { sqlstate });
+    return refused(new AppError("UNAVAILABLE", 500, "Try again"), correlationId);
+  }
+  log.info("receipt", { outcome, channel: receipt.channel, code: receipt.errorCode });
   return ack(correlationId);
 }

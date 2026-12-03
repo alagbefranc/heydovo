@@ -170,6 +170,9 @@
       "RATE_LIMIT_STANDARD": { "limit": 60, "period": 60 },
       "RATE_LIMIT_STRICT": { "limit": 10, "period": 60 },
       "RATE_LIMIT_SIGNUP": { "limit": 5, "period": 60 }
+    },
+    "messaging-gateway": {
+      "RATE_LIMIT_INBOUND": { "limit": 30, "period": 60 }
     }
   }
 }

@@ -10,6 +10,7 @@ import { FAKE_OPT_OUT_HASH_KEY, FAKE_TELNYX_PUBLIC_KEY } from "./fake-keys";
 import {
   capturedLogger,
   inbound,
+  mediaDeps,
   memoryStore,
   NOW,
   NUMBER,
@@ -32,6 +33,7 @@ beforeEach(async () => {
     log: captured.logger,
     publicKey: await importPublicKey(FAKE_TELNYX_PUBLIC_KEY),
     optOutKey: FAKE_OPT_OUT_HASH_KEY,
+    media: mediaDeps(),
   };
 });
 
@@ -336,22 +338,22 @@ describe("keywords (D-111): Telnyx's STOP reply is the one reply, so Dovo sends 
   });
 
   it("records the opt-out Telnyx registered (autoresponse_type) for other words too", async () => {
-    await send(inbound({ text: "stop texting me", autoresponse_type: "stop" }));
+    await send(inbound({ text: "stop texting me", autoresponse_type: "STOP" }));
     expect(opted()).toHaveLength(1);
     expect(received()).toHaveLength(0);
   });
 
-  it("START / REPRENDRE opt back in only when opted out; otherwise they reach the agent", async () => {
-    await send(inbound({ text: "START" }));
+  it("Telnyx's START flag opts back in only when opted out; otherwise it reaches the agent", async () => {
+    await send(inbound({ text: "START", autoresponse_type: "START" }));
     expect(received()).toHaveLength(1);
     await send(inbound({ text: "STOP" }));
-    await send(inbound({ text: "reprendre" }));
+    await send(inbound({ text: "reprendre", autoresponse_type: "START" }));
     expect(ofType("messaging.opted_in").map((e) => e.data)).toEqual([
-      { phoneE164: NUMBER, keyword: "REPRENDRE" },
+      { phoneE164: NUMBER, keyword: "START" },
     ]);
     expect(received()).toHaveLength(1);
     expect(store.optOuts.size).toBe(0);
-    await send(inbound({ text: "REPRENDRE" }));
+    await send(inbound({ text: "REPRENDRE", autoresponse_type: "START" }));
     expect(received()).toHaveLength(2);
     checkContracts();
   });
@@ -474,11 +476,13 @@ describe("review fixes (M1-M5, L1-L7)", () => {
     expect(store.inbound).toHaveLength(1);
   });
 
-  it("M5: UNSTOP opts back in", async () => {
+  it("M5: UNSTOP opts back in when Telnyx flags it START", async () => {
     await send(inbound({ text: "STOP" }));
     await send(inbound({ text: "unstop" }));
+    expect(ofType("messaging.opted_in")).toHaveLength(0);
+    await send(inbound({ text: "unstop", autoresponse_type: "START" }));
     expect(ofType("messaging.opted_in").map((e) => e.data)).toEqual([
-      { phoneE164: NUMBER, keyword: "UNSTOP" },
+      { phoneE164: NUMBER, keyword: "START" },
     ]);
   });
 
@@ -514,7 +518,7 @@ describe("review fixes (M1-M5, L1-L7)", () => {
   });
 
   it("L3: the stored keyword follows the winning kind", async () => {
-    await send(inbound({ text: "START", autoresponse_type: "stop" }));
+    await send(inbound({ text: "START", autoresponse_type: "STOP" }));
     expect(opted()[0]?.data).toEqual({ phoneE164: NUMBER, keyword: "STOP" });
     expect([...store.optOuts.values()][0]?.keyword).toBe("STOP");
   });

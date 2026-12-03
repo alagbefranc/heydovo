@@ -1,13 +1,17 @@
 import type { Envelope } from "@heydovo/contracts";
 
 /**
- * What the webhook needs from the database, one transaction at a time (src/db.ts is the Postgres
- * implementation; test/helpers.ts the in-memory one). Every write runs as actor kind `system`:
- * a webhook acts for no known person (docs/RLS_POLICIES.md).
+ * What the webhook and the send consumer need from the database, one transaction at a time
+ * (src/db.ts is the Postgres implementation; test/helpers.ts the in-memory one). Every write runs
+ * as actor kind `system`: neither acts for a known person (docs/RLS_POLICIES.md).
  */
 
 export type Channel = "sms" | "rcs" | "whatsapp";
+export type DeliveredChannel = "rcs" | "sms" | "mms" | "whatsapp";
 export type InboundType = "text" | "button" | "list" | "media";
+export type Priority = "high" | "normal" | "low";
+export type OutboundStatus =
+  "sending" | "sent" | "delivered" | "failed" | "unconfirmed" | "refused" | "unknown";
 
 /** One inbound message, as stored: masked text only, never the raw body or a provider URL. */
 export interface InboundRow {
@@ -23,7 +27,55 @@ export interface InboundRow {
   redactionKinds: string[];
   /** A valid `(ref <tag>)` from a start message, for attribution. */
   sourceTag?: string | undefined;
+  /** Private R2 keys of the message's photos (never a provider URL). */
+  mediaKeys: string[];
+  /** Its photos are being copied after the ack; message.received waits for them. */
+  mediaPending: boolean;
   receivedAt: Date;
+}
+
+/** A stored message whose photos are done: what message.received is built from. */
+export interface MediaDone {
+  fromE164: string;
+  channel: Channel;
+  type: InboundType;
+  textRedacted: string;
+  redactionKinds: string[];
+}
+
+/** Where a number last wrote from, for the routing rule. */
+export interface Contact {
+  lastInboundChannel: Channel;
+  lastInboundAt: Date;
+  whatsappWindowExpiresAt?: Date | undefined;
+}
+
+/** A message.send being handled; `id` is the send event's id (message.delivered's messageId). */
+export interface OutboundRow {
+  id: string;
+  idempotencyKey: string;
+  toE164: string;
+  priority: Priority;
+  /** pickup codes, one-time codes and link paths masked (src/mask-outbound.ts). */
+  textRedacted: string;
+  createdAt: Date;
+}
+
+export interface SendResult {
+  status: OutboundStatus;
+  channelRequested?: Channel | undefined;
+  channelDelivered?: DeliveredChannel | undefined;
+  providerMessageId?: string | undefined;
+  error?: string | undefined;
+  at: Date;
+}
+
+/** A receipt that moved a message forward (status webhooks). */
+export interface Receipt {
+  id: string;
+  toE164: string;
+  /** The channel that carried it, as now recorded. */
+  channel?: DeliveredChannel | undefined;
 }
 
 export interface Tx {
@@ -33,6 +85,54 @@ export interface Tx {
   optOut(phoneHash: string, keyword: string, at: Date): Promise<boolean>;
   /** True only when the number was opted out (its record is removed). */
   optIn(phoneHash: string): Promise<boolean>;
+  /** When the number opted out, if it did. */
+  optedOutAt(phoneHash: string): Promise<Date | undefined>;
+  /** Records the channel a number wrote from (never moves back in time). */
+  touchContact(phoneE164: string, channel: Channel, at: Date): Promise<void>;
+  contact(phoneE164: string): Promise<Contact | undefined>;
+  /** Records the photo keys of a pending message once; undefined if it was not pending. */
+  finishMedia(providerMessageId: string, keys: readonly string[]): Promise<MediaDone | undefined>;
+  /** Provider ids of messages whose photos have been pending since before `before`. */
+  staleMedia(before: Date, limit: number): Promise<string[]>;
+  /**
+   * Takes the send of this idempotency key under `token`: the stored row's id for a new key, or
+   * one whose earlier try was released (Telnyx did not take it); the row keeps the id of the event
+   * that first claimed it. Undefined: done, or a try holds it.
+   */
+  claimSend(row: OutboundRow, at: Date, token: string): Promise<string | undefined>;
+  /**
+   * Ends a send whose try has held it since before `before` (it may have reached Telnyx): status
+   * `unknown`, error `send_unknown`; never sent again. Its id, or undefined.
+   */
+  abandonSend(idempotencyKey: string, before: Date): Promise<string | undefined>;
+  /** Marks sends `sent` since before `before` with no final receipt `unconfirmed`; how many. */
+  unconfirmSends(before: Date): Promise<number>;
+  /** The status of a key's send, if any. */
+  sendStatus(idempotencyKey: string): Promise<OutboundStatus | undefined>;
+  /** Records a send's outcome if `token` still holds the claim (true); the claim ends. */
+  finishSend(id: string, token: string, result: SendResult): Promise<boolean>;
+  /** Stores Telnyx's id on a send that has none (a try that lost its claim), so receipts match. */
+  setProviderId(id: string, providerMessageId: string): Promise<void>;
+  /** Lets the next try take the send at once (a provider outage), if `token` holds the claim. */
+  releaseSend(id: string, token: string): Promise<void>;
+  /**
+   * Ends sends left `sending` since before `before` (the queue gave up, or a try died): a claimed
+   * one `unknown` (`send_unknown`: Telnyx may have sent it), a released one `failed`
+   * (`provider_unavailable`).
+   */
+  reapSends(before: Date): Promise<{ id: string; error: string }[]>;
+  /**
+   * Moves the message with this provider id forward (never back): from `sending`, `sent` or
+   * `unconfirmed` only, so a final status counts once. Undefined when nothing changed or the id
+   * is not ours.
+   */
+  receipt(
+    providerMessageId: string,
+    status: OutboundStatus,
+    channel: DeliveredChannel | undefined,
+    error: string | undefined,
+    at: Date,
+  ): Promise<Receipt | undefined>;
   writeEvent(envelope: Envelope): Promise<void>;
 }
 

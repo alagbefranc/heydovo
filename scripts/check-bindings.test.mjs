@@ -398,9 +398,28 @@ test("a queue that is not ours, or unknown, fails, dead-letter links included", 
 });
 
 test("the re-check queue: only messaging-gateway and mcp-connector send, only auth-security consumes", () => {
+  // messaging-gateway's rate limit is pinned on the allow-list (D-113), so its stand-in carries it.
+  const inbound = (namespace_id) => ({
+    ratelimits: [{ name: "RATE_LIMIT_INBOUND", namespace_id, simple: { limit: 30, period: 60 } }],
+  });
+  const gatewayConfig = {
+    "services/messaging-gateway/wrangler.jsonc": JSON.stringify({
+      name: "heydovo-messaging-gateway",
+      ...PRIVATE,
+      ...inbound("3001"),
+      env: {
+        staging: {
+          name: "heydovo-messaging-gateway-staging",
+          ...PRIVATE,
+          ...inbound("3002"),
+          ...produce("heydovo-staging-secret-recheck"),
+        },
+      },
+    }),
+  };
   withRepo(
     {
-      ...service("messaging-gateway", produce("heydovo-staging-secret-recheck")),
+      ...gatewayConfig,
       ...service("mcp-connector-service", produce("heydovo-staging-secret-recheck")),
       ...service(
         "auth-security-service",

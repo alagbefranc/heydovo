@@ -991,6 +991,10 @@
     "status": "draft",
     "fingerprint": "294283c210a9749a"
   },
+  "template:messaging.start_confirmed": {
+    "status": "draft",
+    "fingerprint": "294283c210a9749a"
+  },
   "template:muse.link_sent": {
     "status": "draft",
     "fingerprint": "976d2f4c5d99a33b"

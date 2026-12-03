@@ -2,7 +2,13 @@ import { cloudflareTest } from "@cloudflare/vitest-plugin";
 import { baseTest, coverageThresholds } from "@heydovo/config/vitest";
 import { defineConfig } from "vitest/config";
 
-import { FAKE_OPT_OUT_HASH_KEY, FAKE_TELNYX_PUBLIC_KEY } from "./test/fake-keys";
+import {
+  FAKE_OPT_OUT_HASH_KEY,
+  FAKE_OUR_NUMBER,
+  FAKE_PROFILE_ID,
+  FAKE_TELNYX_API_KEY,
+  FAKE_TELNYX_PUBLIC_KEY,
+} from "./test/fake-keys";
 
 /** Fake keys only (test/fake-keys.ts); every outbound fetch from the Worker under test ends at a stub. */
 export default defineConfig({
@@ -13,6 +19,9 @@ export default defineConfig({
         bindings: {
           TELNYX_PUBLIC_KEY: FAKE_TELNYX_PUBLIC_KEY,
           OPT_OUT_HASH_KEY: FAKE_OPT_OUT_HASH_KEY,
+          TELNYX_API_KEY: FAKE_TELNYX_API_KEY,
+          HEYDOVO_NUMBER_E164: FAKE_OUR_NUMBER,
+          TELNYX_MESSAGING_PROFILE_ID: FAKE_PROFILE_ID,
         },
         outboundService: () => new Response("outbound blocked in tests", { status: 599 }),
       },

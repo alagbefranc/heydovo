@@ -1,7 +1,8 @@
 /**
  * Keywords (D-111, D-110 item 3, D-048): matched on the whole message, case- and space-insensitive,
  * as Telnyx matches them (docs/design/telnyx-assistant.md Q5). Telnyx sends the one reply to an
- * opt-out word, in our words; Dovo sends none. HELP / AIDE are not here: they reach the agent.
+ * opt-out word (D-111) and to an opt-in word (D-113), in our words; Dovo sends neither. Opt-in is
+ * Telnyx's START flag alone (autoresponseKind). HELP / AIDE are not here: they reach the agent.
  * The sample `sms-keyword-auto-responder-python` matches a keyword anywhere in the text; we do not,
  * so "cancel my order" is a message, never an opt-out (D-059).
  */
@@ -26,11 +27,8 @@ const OPT_OUT = new Set([
   "ARRETER",
 ]);
 
-/** Telnyx's opt-in words (START, UNSTOP) and REPRENDRE; only from a number that is opted out. */
-const OPT_IN = new Set(["START", "UNSTOP", "REPRENDRE"]);
-
 export interface Keyword {
-  kind: "opt_out" | "opt_in";
+  kind: "opt_out";
   keyword: string;
 }
 
@@ -60,17 +58,25 @@ export function keywordOf(text: string): Keyword | undefined {
   if (text.length > 40) return undefined;
   const word = normalise(text);
   if (OPT_OUT.has(word)) return { kind: "opt_out", keyword: word };
-  if (OPT_IN.has(word)) return { kind: "opt_in", keyword: word };
   return undefined;
 }
 
 /**
- * Telnyx's `autoresponse_type`: Telnyx registered an opt-out or opt-in itself (its op names are
- * stop, start and info). [CONFIRM the exact values on staging.]
+ * START / UNSTOP on WhatsApp and RCS, where Telnyx's SMS block does not apply and no flag is
+ * documented (D-114): the whole message, case and spaces only. REPRENDRE is never an opt-in word.
  */
-export function autoresponseKind(value: string | undefined): Keyword["kind"] | undefined {
-  if (value === undefined) return undefined;
-  if (/^(stop|opt[_-]?out)$/i.test(value)) return "opt_out";
-  if (/^(start|unstop|opt[_-]?in)$/i.test(value)) return "opt_in";
+export function isOptInWord(text: string): boolean {
+  return /^(START|UNSTOP)$/u.test(text.trim().replace(/\s+/gu, " ").toUpperCase());
+}
+
+/**
+ * Telnyx's `autoresponse_type`: exactly "STOP", "START" or "HELP" (Telnyx messaging guide, "Track
+ * opt-out behavior via webhooks" and "Limitations"). Telnyx's START is the one source of opt-in;
+ * HELP is an ordinary message (Telnyx also replies to it).
+ */
+export function autoresponseKind(value: string | undefined): "opt_out" | "opt_in" | undefined {
+  const flag = value?.toUpperCase();
+  if (flag === "STOP") return "opt_out";
+  if (flag === "START") return "opt_in";
   return undefined;
 }

@@ -1218,3 +1218,16 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
   1. **`messaging.opted_out` gains two consumers,** agent-orchestrator and order-booking-service, so an opt-out during an open over-cap choice also cancels that order (D-060). **Any** opt-out word cancels it, not only CANCEL, END or QUIT, because Telnyx's one STOP reply (D-111, approved wording) tells every opting-out customer that a waiting order is cancelled. order-booking-service cancels (idempotent on the event id); agent-orchestrator only closes the open choice. Additive and backward compatible; each consumer handles it at its own step. Open for slice 2: a repeat opt-out and a WhatsApp BSUID sender with no number publish nothing today.
   2. **`checkSecretExposure` (auth-security) gains an output field saying the number has a PIN link open,** so docs/ALGORITHMS.md §15 rule (d) ("yes 4821") can run in messaging-gateway. Added, with auth-security's implementation of the method, in a short auth-security session after step 8 slice 2; until then the gateway hides every PIN or code candidate and asks no reset.
 - **Status:** Approved.
+
+### D-113 The opt-in reply and a per-number rate limit
+- **Decision** (the owner, 2026-12-03, "Aprove"):
+  1. **`messaging.start_confirmed`**, the one reply to START / UNSTOP / REPRENDRE from an opted-out number: "Dovo: You're back! Text us anytime. Reply STOP to unsubscribe." / "Dovo : Vous êtes de retour! Écrivez-nous en tout temps. Répondez ARRÊT pour vous désabonner." It reuses the shared STOP line, so it is the second template allowed to show a keyword (beside `marketing.footer_stop`).
+  2. **A per-number inbound rate limit** in messaging-gateway with Cloudflare's rate limiting binding: 30 texts a minute per number; the binding is added to infra/bindings/allow-list.json.
+- **Reading applied** (as D-111 for STOP): Telnyx keeps a number blocked until it opts back in at Telnyx, and Telnyx only knows START and UNSTOP by default. So the one opt-in reply is Telnyx's: a Canadian `op: start` rule with START, UNSTOP and REPRENDRE and this exact text, set on heydovo-staging 2026-12-03; the gateway records the opt-in but sends no reply of its own, and the template stays in contracts as the wording of record.
+- **Status:** Approved.
+
+### D-114 Customers opt back in with START; REPRENDRE stays for vendors
+- **Question:** Telnyx's START, STOP and HELP are reserved and always answered, and Telnyx's opt-in rule answers its words from any number; with REPRENDRE in it, a vendor texting REPRENDRE to resume the store (D-048) would get "Vous êtes de retour!".
+- **Decision** (the owner, 2026-12-03, "Aprove"): customers opt back in with START (or UNSTOP) in both languages. The French half of Telnyx's STOP reply (D-111) ends "Répondez START pour reprendre."; Telnyx's Canadian opt-in rule holds START and UNSTOP only (set on heydovo-staging 2026-12-03). REPRENDRE is never an opt-in word: it goes to the agent, which reads it as "resume the store" on a verified vendor staff number. On SMS, only Telnyx's `autoresponse_type: START` opts a number in (Telnyx's documented pattern).
+- **Supersedes:** "Répondez REPRENDRE pour reprendre" in D-111 item 1, and REPRENDRE in D-113's reading.
+- **Status:** Approved.

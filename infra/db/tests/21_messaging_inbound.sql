@@ -57,8 +57,9 @@ $$;
 create temp table stmt (name text primary key, sql text not null);
 insert into stmt values
   ('insert', $sql$insert into messaging.inbound_messages (id, provider_message_id,
-  from_e164, channel, type, button_id, text_redacted, redaction_kinds, source_tag, received_at)
-  values ($1, $2, $3, $4, $5, $6, $7, $8::text[], $9, $10)
+  from_e164, channel, type, button_id, text_redacted, redaction_kinds, source_tag, received_at,
+  media_keys, media_pending)
+  values ($1, $2, $3, $4, $5, $6, $7, $8::text[], $9, $10, $11::text[], $12)
   on conflict (provider_message_id) do nothing returning id$sql$),
   ('opt_out', $sql$insert into messaging.opt_outs (phone_hash, keyword, at)
   values ($1, $2, $3) on conflict (phone_hash) do nothing returning phone_hash$sql$),
@@ -90,13 +91,14 @@ select results_eq(
        and coalesce(qual, with_check) = '(( SELECT ctx.actor_kind() AS actor_kind) = ''system''::text)'
      order by 1, 2 $$,
   $$ values ('inbound_messages', 'INSERT'), ('inbound_messages', 'SELECT'),
+            ('inbound_messages', 'UPDATE'),
             ('opt_outs', 'DELETE'), ('opt_outs', 'INSERT'), ('opt_outs', 'SELECT') $$,
-  'svc_messaging_app: exactly these policies, one per command, system only');
+  'svc_messaging_app: exactly these policies, one per command, system only (UPDATE from 0022)');
 
 select is(
   (select count(*)::int from pg_policies
    where schemaname = 'messaging' and tablename in ('inbound_messages', 'opt_outs')),
-  5, 'no other role has a policy on them');
+  6, 'no other role has a policy on them');
 
 select ok(
   not has_table_privilege('svc_messaging_app', 'messaging.inbound_messages', 'update')
@@ -117,18 +119,18 @@ select is(jsonb_typeof(pg_temp.m(pg_temp.s('actor'), :'nobody', array['system', 
 
 select is(
   pg_temp.m(pg_temp.s('insert'), :'sys', array[:'msg_1', 'tx-00000000-test-0001', '+12045550123', 'sms',
-    'text', null, 'card [REDACTED_CARD]', '{card}', 'poster_1', '2026-12-03T12:00:00Z']),
+    'text', null, 'card [REDACTED_CARD]', '{card}', 'poster_1', '2026-12-03T12:00:00Z', '{}', 'false']),
   format('[{"id": "%s"}]', :'msg_1')::jsonb,
   'a new message is stored');
 
 select is(
   pg_temp.m(pg_temp.s('insert'), :'sys', array[:'msg_2', 'tx-00000000-test-0001', '+12045550123', 'sms',
-    'text', null, 'again', '{}', null, '2026-12-03T12:00:01Z']),
+    'text', null, 'again', '{}', null, '2026-12-03T12:00:01Z', '{}', 'false']),
   '[]'::jsonb, 'a redelivery (same provider id) writes nothing and returns no row');
 
 select is(
   pg_temp.m(pg_temp.s('insert'), :'sys', array[:'msg_2', 'tx-00000000-test-0002', '+12045550123',
-    'whatsapp', 'button', 'va:[REDACTED]', 'Accept', '{}', null, '2026-12-03T12:00:02Z']),
+    'whatsapp', 'button', 'va:[REDACTED]', 'Accept', '{}', null, '2026-12-03T12:00:02Z', '{}', 'false']),
   format('[{"id": "%s"}]', :'msg_2')::jsonb,
   'a vendor button is stored only with its token hidden');
 
@@ -161,7 +163,7 @@ select is(
 select is(
   pg_temp.m(pg_temp.s('insert'), :'user_ctx', array['00000000-0000-7000-8000-00000000d003',
     'tx-00000000-test-0003', '+12045550123', 'sms', 'text', null, 'x', '{}', null,
-    '2026-12-03T12:00:00Z']),
+    '2026-12-03T12:00:00Z', '{}', 'false']),
   '"42501"'::jsonb, 'a user actor cannot store a message');
 
 select is(
@@ -182,31 +184,31 @@ select is(
 select is(
   pg_temp.m(pg_temp.s('insert'), :'sys', array['00000000-0000-7000-8000-00000000d004',
     'tx-00000000-test-0004', '+12045550123', 'whatsapp', 'button', 'va:LIVETOKEN', 'Accept', '{}',
-    null, '2026-12-03T12:00:00Z']),
+    null, '2026-12-03T12:00:00Z', '{}', 'false']),
   '"23514"'::jsonb, 'a live vendor button token is refused');
 
 select is(
   pg_temp.m(pg_temp.s('insert'), :'sys', array['00000000-0000-7000-8000-00000000d008',
     'tx-00000000-test-0008', '+12045550123', 'whatsapp', 'button', ' VA:livetoken', 'Accept', '{}',
-    null, '2026-12-03T12:00:00Z']),
+    null, '2026-12-03T12:00:00Z', '{}', 'false']),
   '"23514"'::jsonb, 'a live vendor token is refused however it is cased or spaced');
 
 select is(
   pg_temp.m(pg_temp.s('insert'), :'sys', array['00000000-0000-7000-8000-00000000d005',
     'tx-00000000-test-0005', '2045550123', 'sms', 'text', null, 'x', '{}', null,
-    '2026-12-03T12:00:00Z']),
+    '2026-12-03T12:00:00Z', '{}', 'false']),
   '"23514"'::jsonb, 'a sender that is not E.164 is refused');
 
 select is(
   pg_temp.m(pg_temp.s('insert'), :'sys', array['00000000-0000-7000-8000-00000000d006',
     'tx-00000000-test-0006', '+12045550123', 'sms', 'button', null, 'x', '{}', null,
-    '2026-12-03T12:00:00Z']),
+    '2026-12-03T12:00:00Z', '{}', 'false']),
   '"23514"'::jsonb, 'a button reply without its id is refused');
 
 select is(
   pg_temp.m(pg_temp.s('insert'), :'sys', array['00000000-0000-7000-8000-00000000d007',
     'tx-00000000-test-0007', '+12045550123', 'sms', 'text', null, 'x', '{4821}', 'Bad Tag',
-    '2026-12-03T12:00:00Z']),
+    '2026-12-03T12:00:00Z', '{}', 'false']),
   '"23514"'::jsonb, 'digits as a redaction kind, or a malformed source tag, are refused');
 
 select is(

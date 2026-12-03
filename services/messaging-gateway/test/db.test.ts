@@ -4,6 +4,7 @@ import * as db from "../src/db";
 import { postgresStore } from "../src/db";
 import type { Connection } from "../src/db";
 import pgtap from "../../../infra/db/tests/21_messaging_inbound.sql?raw";
+import pgtap22 from "../../../infra/db/tests/22_messaging_sending.sql?raw";
 
 interface Recorded {
   text: string;
@@ -39,15 +40,20 @@ const ROW = {
   type: "text" as const,
   textRedacted: "hi",
   redactionKinds: [],
+  mediaKeys: [],
+  mediaPending: false,
   receivedAt: new Date(0),
 };
 
 describe("the data module", () => {
-  it("pgTAP 21 runs every statement verbatim as svc_messaging_app", () => {
-    expect(STATEMENTS.length).toBe(4);
+  it("pgTAP 21 and 22 run every statement verbatim as svc_messaging_app", () => {
+    expect(STATEMENTS.length).toBe(18);
     for (const [name, sql] of STATEMENTS) {
-      expect(pgtap.includes(`$sql$${sql}$sql$`), name).toBe(true);
+      const quoted = `$sql$${sql}$sql$`;
+      expect(pgtap.includes(quoted) || pgtap22.includes(quoted), name).toBe(true);
     }
+    // The inbound insert changed with 0022: both files run its current text.
+    expect(pgtap22.includes(`$sql$${db.INBOUND_INSERT_SQL}$sql$`)).toBe(true);
   });
 
   it("runs each unit of work in one transaction as system, then ends the connection", async () => {
@@ -72,6 +78,8 @@ describe("the data module", () => {
       [],
       null,
       ROW.receivedAt,
+      [],
+      false,
     ]);
     expect(r.ended()).toBe(1);
   });
