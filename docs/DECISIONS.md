@@ -1183,3 +1183,32 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Question:** D-080 put api-gateway on staging once auth-security exists. At the first staging deploy of steps 6 and 7 the gateway would refuse to start (it needs all 13 service bindings; two exist) and has no Access values yet (`ACCESS_AUD` waits for Google as the admin login method), while no deployed app calls it.
 - **Decision** (the owner, 2026-12-03, "Approve"): deploy auth-security-service and user-service to staging now; api-gateway goes to staging with the secure pages at step 14, with its route `api-staging.heydovo.com`, `ALLOWED_ORIGINS`, the rate-limit namespaces, the Access values and `TURNSTILE_SECRET_KEY` (the staging widget exists, D-107; its secret is rotated then). No gateway code change for a half-bound start.
 - **Status:** Approved.
+
+### D-109 Step 8 starting values; the staging Telnyx key; samples
+- **Question:** step 8's limits (D-078 rule 2), whether to rotate the Telnyx key before staging, and how the Telnyx samples are used.
+- **Decision** (the owner, 2026-12-03, "use the one u hsve this is for staging our security rules win"):
+  1. **Staging keeps the existing Telnyx key** (no rotation before staging); it goes to messaging-gateway as a Worker secret, the only Telnyx key (D-078). Rotating it, and a key limited to Hey Dovo, stay required before production (docs/PENDING.md).
+  2. **Starting limits for staging** (adjustable in settings): verified numbers 40 turns and 60,000 tokens a day, unverified 10 turns and 15,000 tokens; at most 800 tokens per reply and 5 tool calls per turn; the first global ceiling at 70% of the day's share of the staging budget (unverified numbers refused), the second at 100% (the kill switch); alerts at 50% and 80% of the month (D-060); Telnyx's audit log polled every 5 minutes, beside the daily comparison; at Telnyx, balance alerts on and auto-recharge capped at $50 or off.
+  3. **Telnyx samples** (docs/design/telnyx-samples.md) are read before any Telnyx code; where a sample and our rules disagree, our security rules win. Samples that keep conversations at Telnyx (Agent Memory, Edge Compute) are followed for their patterns only; the data stays in our Cloudflare and Postgres.
+- **Status:** Approved.
+
+### D-110 Telnyx answers applied; staging account settings; using the samples' code
+- **Question:** what the Telnyx docs answer of the 12 questions (docs/design/telnyx-assistant.md §8), and the settings that follow.
+- **Decision** (the owner, 2026-12-03, "Approved"):
+  1. **A Telnyx spend cap on the staging key:** $5 a day, $50 a month (`/v2/spend_limits`), behind our own budgets (D-109).
+  2. **Message redaction at level 1**, never the default level 2, which masks inbound webhook text and the sender.
+  3. **ARRET, ARRÊT and ARRÊTER** added as Canadian stop words beside Telnyx's defaults.
+  4. **Inference region USA, `mode: strict`** (Telnyx has no Canadian region); a request is refused rather than served elsewhere.
+  5. The answers are recorded in the design doc; a short ticket asks Telnyx the points the docs leave open.
+  6. **The samples' code may be adapted** (MIT): the owner, "those sample are production code its already written we can alsoway take from it". Adapted code names its sample in a comment, gets our tests, and our security rules win where they differ (D-109 item 3).
+- **Readings applied:** items 1–3 are settings in the shared Telnyx account; Claude applies them with the staging key once it is available here (the key is not on this machine), or the owner sets them in the portal.
+- **Status:** Approved.
+
+### D-111 The one STOP reply is Telnyx's, in our words; links instead of a confirmation
+- **Question:** Telnyx's docs (D-110) say STOP replies cannot be turned off and nothing can be sent to a number after it opts out, so Dovo cannot send `messaging.stop_confirmed` or D-060's combined "opted out and cancelled" confirmation.
+- **Decision** (the owner, 2026-12-03, "if the wording failed the agent can send a link for user to do", then "yes approve"):
+  1. **Telnyx's STOP reply is the one reply,** its text ours, set per country through `autoresp_configs` (`op: stop`), in English and French: "Dovo: You won't get more texts from us, and any order waiting for your answer is cancelled. Manage or come back: heydovo.com/stop. Reply START to resume. / Vous ne recevrez plus de textos de Dovo, et toute commande en attente de votre réponse est annulée. Gérer ou revenir : heydovo.com/stop. Répondez REPRENDRE pour reprendre." The final text is checked against the segment limit when it is set.
+  2. **The over-cap question carries a one-tap keep-or-cancel link** (D-074's pattern), so a customer rarely needs to type CANCEL; a lone CANCEL, END or QUIT still opts out and cancels the waiting order (D-060), now with Telnyx's reply above as the one message.
+  3. **`heydovo.com/stop`:** a public page in apps/website (no personal link, no login): how to come back (START / REPRENDRE) and how to reach Dovo. Built with the website work.
+- **Supersedes:** D-060's and step 8's "Dovo sends the one reply" for opt-outs (`messaging.stop_confirmed` is not sent); START / REPRENDRE and HELP / AIDE are unchanged.
+- **Status:** Approved.

@@ -1,10 +1,7 @@
 # Copy to .dev.vars for local development. Fake values only. Never commit .dev.vars.
-# Full list and rules: docs/ENV.md
-ENVIRONMENT=local
-LOG_LEVEL=debug
+# Full list and rules: docs/ENV.md. ENVIRONMENT and LOG_LEVEL are vars in wrangler.jsonc.
 SENTRY_DSN=
-TELNYX_API_KEY=KEY_fake
-TELNYX_PUBLIC_KEY=fake_public_key
-TELNYX_MESSAGING_PROFILE_ID=fake
-TELNYX_RCS_AGENT_ID=fake
-HEYDOVO_NUMBER_E164=+12045550100
+# Telnyx's webhook public key (Ed25519, base64 of 32 bytes; the portal's value in staging).
+TELNYX_PUBLIC_KEY=DXVQdU4IAKXSN+71gmA1dmubPloVhoqUCrKJlYeI47A=
+# The key of the opt-outs' keyed hash (docs/ALGORITHMS.md §22): 32 to 512 printable characters.
+OPT_OUT_HASH_KEY=fake-opt-out-hash-key-for-local-only-0000

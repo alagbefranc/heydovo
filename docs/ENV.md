@@ -36,6 +36,7 @@ Kinds: **secret** (encrypted Worker secret / Secrets Store), **var** (plain Wran
 | | Service bindings to each service's web-facing entrypoint | binding | |
 | messaging-gateway | TELNYX_API_KEY | secret | The only Telnyx key (D-078 rule 1): messages, the model relay to Telnyx's inference, applying the voice assistant, profile and number settings from the repository (D-078 rule 6), the drift check and audit-log poll (D-078 rule 4), deleting voice conversations (D-078 rule 5). From step 8; until then the staging key is on the owner's Default cloud environment (rule 1's exception, D-075) |
 | | TELNYX_PUBLIC_KEY | var | Webhook signature verification (Ed25519 public key): inbound texts, and the voice assistant's start webhook and tool calls (D-078 rule 3) |
+| | OPT_OUT_HASH_KEY | secret | Key of the HMAC-SHA256 that stores an opt-out as a hash of the number, never the number (docs/ALGORITHMS.md §22); at least 32 characters. Changing it orphans every stored opt-out. From step 8 |
 | | TELNYX_MESSAGING_PROFILE_ID | var | |
 | | TELNYX_RCS_AGENT_ID | var | |
 | | HEYDOVO_NUMBER_E164 | var | Main number (RCS/SMS, WhatsApp, voice) |

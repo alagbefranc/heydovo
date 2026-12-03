@@ -1,0 +1,44 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // messaging-gateway (docs/BUILD_PLAN.md step 8). Slice 1: the messaging profile's inbound webhook
+  // (POST /webhooks/messaging) and GET /health; no RPC entrypoint yet. The top level is local
+  // development only (made-up ids); staging's Hyperdrive id is listed in infra/bindings/allow-list.json.
+  // TELNYX_PUBLIC_KEY (a var, docs/ENV.md) and OPT_OUT_HASH_KEY (a secret) are set outside this
+  // file; without them the Worker refuses to serve (src/config.ts).
+  "name": "heydovo-messaging-gateway",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  // pg needs Node's APIs (net, tls via cloudflare:sockets).
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+  "send_metrics": false,
+  "workers_dev": false,
+  "preview_urls": false,
+  "vars": {
+    "SERVICE_NAME": "messaging-gateway",
+    "ENVIRONMENT": "local",
+    "LOG_LEVEL": "debug",
+  },
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "local-messaging",
+      // A local database only; "local" is a made-up password, never a real one.
+      "localConnectionString": "postgres://svc_messaging_app:local@127.0.0.1:54322/postgres",
+    },
+  ],
+  "env": {
+    "staging": {
+      "name": "heydovo-messaging-gateway-staging",
+      "workers_dev": false,
+      "preview_urls": false,
+      "vars": {
+        "SERVICE_NAME": "messaging-gateway",
+        "ENVIRONMENT": "staging",
+        "LOG_LEVEL": "info",
+      },
+      // heydovo-staging-messaging (svc_messaging_app, query caching off).
+      "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "c9f1a4bd43034ec18689303f7d884f7f" }],
+    },
+  },
+}
