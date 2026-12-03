@@ -92,6 +92,7 @@ export default {
           log,
           publicKey: await publicKey,
           optOutKey: config.OPT_OUT_HASH_KEY,
+          profileId: config.TELNYX_MESSAGING_PROFILE_ID,
           media: {
             bucket: env.MEDIA_BUCKET,
             fetch: (input, init) => fetch(input, init),
@@ -118,7 +119,14 @@ export default {
 
   async queue(batch, env, ctx): Promise<void> {
     const log = createLogger({ service: serviceNameOf(env), correlationId: uuidv7() });
-    const config = loadEnv(Config, env, log);
+    let config: ReturnType<typeof loadEnv<typeof Config>>;
+    try {
+      config = loadEnv(Config, env, log);
+    } catch {
+      // As fetch: missing config is logged by loadEnv; the batch waits, the same way every time.
+      batch.retryAll({ delaySeconds: 30 });
+      return;
+    }
     const deps = {
       store: postgresStore(hyperdriveConnect(env.HYPERDRIVE)),
       now: () => Date.now(),

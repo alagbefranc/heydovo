@@ -22,6 +22,7 @@ import {
   OUR_NUMBER,
   signedRequest,
   telnyxId,
+  PROFILE_ID,
 } from "./helpers";
 import type { MemoryStore } from "./helpers";
 
@@ -39,6 +40,7 @@ beforeEach(async () => {
     log: captured.logger,
     publicKey: await importPublicKey(FAKE_TELNYX_PUBLIC_KEY),
     optOutKey: FAKE_OPT_OUT_HASH_KEY,
+    profileId: PROFILE_ID,
     media: mediaDeps(),
   };
 });
@@ -73,6 +75,7 @@ function receipt(
         direction: "outbound",
         type,
         to: [{ phone_number: NUMBER, status }],
+        messaging_profile_id: PROFILE_ID,
         errors,
         text: "the real text we sent",
       },

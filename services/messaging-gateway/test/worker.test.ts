@@ -44,4 +44,20 @@ describe("the Worker", () => {
     expect(response.status).toBe(503);
     expect(await response.text()).not.toContain("TELNYX");
   });
+
+  it("a queue batch without its config is retried in one way, never thrown", async () => {
+    const bare = { ...(env as unknown as Record<string, unknown>), TELNYX_API_KEY: undefined };
+    const retried: unknown[] = [];
+    const batch = {
+      messages: [],
+      retryAll: (options: unknown) => retried.push(options),
+      ackAll: () => undefined,
+    };
+    await worker.queue(
+      batch as unknown as MessageBatch,
+      bare as unknown as Env,
+      ctx as unknown as ExecutionContext,
+    );
+    expect(retried).toEqual([{ delaySeconds: 30 }]);
+  });
 });

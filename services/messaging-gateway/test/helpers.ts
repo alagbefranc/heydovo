@@ -17,6 +17,8 @@ import { FAKE_SIGNING_SEED_HEX } from "./fake-keys";
 /** Fake numbers in the reserved 555-01xx range. */
 export const NUMBER = "+12045550123";
 export const OUR_NUMBER = "+12045550100";
+/** The messaging profile the fake config names (test/fake-keys.ts). */
+export const PROFILE_ID = "00000000-0000-4000-8000-0000000000aa";
 export const NOW = Date.UTC(2026, 11, 3, 12, 0, 0);
 
 const hexBytes = (hex: string) =>
@@ -85,6 +87,7 @@ export function inbound(
         type: "SMS",
         from: { phone_number: NUMBER, carrier: "Fake", line_type: "Wireless" },
         to: [{ phone_number: OUR_NUMBER }],
+        messaging_profile_id: PROFILE_ID,
         text: "hello",
         media: [],
         ...payload,

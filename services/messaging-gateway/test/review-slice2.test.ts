@@ -28,6 +28,7 @@ import {
   NUMBER,
   signedRequest,
   telnyxId,
+  PROFILE_ID,
 } from "./helpers";
 import type { MemoryStore } from "./helpers";
 
@@ -111,6 +112,7 @@ async function webhookDeps(overrides: Partial<WebhookDeps> = {}): Promise<Webhoo
     log: captured.logger,
     publicKey: await importPublicKey(FAKE_TELNYX_PUBLIC_KEY),
     optOutKey: FAKE_OPT_OUT_HASH_KEY,
+    profileId: PROFILE_ID,
     media: mediaDeps(),
     ...overrides,
   };
@@ -524,6 +526,7 @@ describe("L4: delivery_unconfirmed is not final", () => {
             direction: "outbound",
             type: "SMS",
             to: [{ phone_number: NUMBER, status }],
+            messaging_profile_id: PROFILE_ID,
           },
         },
       });
@@ -746,6 +749,47 @@ describe("D-114: a flagged START skips the limiter only from an opted-out number
   });
 });
 
+describe("only our own profile and number (shared Telnyx account)", () => {
+  const OTHER = "00000000-0000-4000-8000-0000000000bb";
+
+  it("a signed inbound for another profile, or to another number, stores nothing and is acked", async () => {
+    const deps = await webhookDeps();
+    const a = await post(deps, inbound({ text: "STOP", messaging_profile_id: OTHER }));
+    const b = await post(deps, inbound({ text: "hi", to: [{ phone_number: "+12045550199" }] }));
+    const c = await post(deps, inbound({ text: "hi", messaging_profile_id: undefined }));
+    expect([a.status, b.status, c.status]).toEqual([200, 200, 200]);
+    expect(store.inbound).toHaveLength(0);
+    expect(store.events).toHaveLength(0);
+    expect(store.optOuts.size).toBe(0);
+    const warned = lines.filter((l) => l.includes('"foreign_profile"'));
+    expect(warned).toHaveLength(3);
+    expect(JSON.stringify(warned)).not.toMatch(/\+1204/);
+  });
+
+  it("a receipt for another profile is ignored", async () => {
+    await handleSend(sendDeps(), sendEvent(), 1);
+    const providerId = store.outbound[0]?.providerMessageId ?? "";
+    await post(
+      await webhookDeps(),
+      JSON.stringify({
+        data: {
+          record_type: "event",
+          id: telnyxId(),
+          event_type: "message.finalized",
+          payload: {
+            id: providerId,
+            direction: "outbound",
+            type: "RCS",
+            to: [{ phone_number: NUMBER, status: "delivered" }],
+            messaging_profile_id: OTHER,
+          },
+        },
+      }),
+    );
+    expect(store.outbound[0]?.status).toBe("sent");
+  });
+});
+
 describe("last check 4: a lost claim still keeps what Telnyx told us", () => {
   it("records the STOP opt-out and the Telnyx id even when the row was abandoned", async () => {
     const event = sendEvent();
@@ -785,6 +829,7 @@ describe("last check 4: a lost claim still keeps what Telnyx told us", () => {
             direction: "outbound",
             type: "RCS",
             to: [{ phone_number: NUMBER, status: "delivered" }],
+            messaging_profile_id: PROFILE_ID,
           },
         },
       }),
@@ -836,6 +881,7 @@ describe("last check 6: unconfirmed never moves back to sent", () => {
             direction: "outbound",
             type: "RCS",
             to: [{ phone_number: NUMBER, status }],
+            messaging_profile_id: PROFILE_ID,
           },
         },
       });

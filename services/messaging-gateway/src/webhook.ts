@@ -47,6 +47,8 @@ export interface WebhookDeps {
   publicKey: CryptoKey;
   /** The opt-outs' keyed-hash key (OPT_OUT_HASH_KEY). */
   optOutKey: string;
+  /** TELNYX_MESSAGING_PROFILE_ID: the account (and its signing key) is shared with other products. */
+  profileId: string;
   /** auth-security's `checkSecretExposure` (§15). Until it is built: every candidate unavailable. */
   check?: ExposureCheck;
   /** Where photos go (src/media.ts). */
@@ -55,6 +57,19 @@ export interface WebhookDeps {
   defer?: (work: Promise<unknown>) => void;
   /** RATE_LIMIT_INBOUND (D-113). Without it, nothing is limited. */
   limiter?: { limit(options: { key: string }): Promise<{ success: boolean }> };
+}
+
+/** Our messaging profile's event; for an inbound message, also sent to our number. */
+function ours(body: unknown, profileId: string, ourNumber: string | undefined): boolean {
+  const payload = (body as { data?: { payload?: Record<string, unknown> } } | undefined)?.data
+    ?.payload;
+  if (payload?.["messaging_profile_id"] !== profileId) return false;
+  if (ourNumber === undefined) return true;
+  const to = payload["to"];
+  return (
+    Array.isArray(to) &&
+    to.some((r) => (r as { phone_number?: unknown } | null)?.phone_number === ourNumber)
+  );
 }
 
 /** How long a photo copy may take before the sweep publishes the message without it. */
@@ -214,6 +229,11 @@ export async function handleWebhook(
     if (parsed.reason === "not_inbound" || parsed.reason === "no_status") {
       log.info("webhook_ignored", { reason: parsed.reason });
     } else log.warn("webhook_dropped", { reason: parsed.reason });
+    return ack(correlationId);
+  }
+  if (!ours(body, deps.profileId, parsed.kind === "message" ? deps.media.ourNumber : undefined)) {
+    // Signed by the shared account but for another product: theirs, not ours (no numbers logged).
+    log.warn("foreign_profile");
     return ack(correlationId);
   }
   if (parsed.kind === "receipt") return handleReceipt(deps, parsed.receipt, correlationId);

@@ -4,9 +4,10 @@
   // (POST /webhooks/messaging), GET /health, the message.send consumer and the outbox publisher;
   // no RPC entrypoint yet. The top level is local development only (made-up ids); staging's
   // Hyperdrive id and media bucket are listed in infra/bindings/allow-list.json.
-  // TELNYX_PUBLIC_KEY, HEYDOVO_NUMBER_E164, TELNYX_MESSAGING_PROFILE_ID, TELNYX_RCS_AGENT_ID and
-  // WHATSAPP_TEMPLATES (vars) and OPT_OUT_HASH_KEY and TELNYX_API_KEY (secrets, docs/ENV.md) are
-  // set outside this file; without the required ones the Worker refuses to serve (src/config.ts).
+  // Locally, TELNYX_PUBLIC_KEY, HEYDOVO_NUMBER_E164, TELNYX_MESSAGING_PROFILE_ID,
+  // TELNYX_RCS_AGENT_ID and WHATSAPP_TEMPLATES (vars) come from .dev.vars; staging's are in its
+  // block below. OPT_OUT_HASH_KEY and TELNYX_API_KEY are Worker secrets (docs/ENV.md). Without the
+  // required ones the Worker refuses to serve (src/config.ts).
   "name": "heydovo-messaging-gateway",
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
@@ -66,10 +67,23 @@
       "name": "heydovo-messaging-gateway-staging",
       "workers_dev": false,
       "preview_urls": false,
+      // The messaging profile's webhook (Telnyx → this Worker, docs/THREAT_MODEL.md boundary 2):
+      // only POST /webhooks/messaging and GET /health answer, every other path 404 (src/index.ts).
+      // Cloudflare creates the DNS record and certificate (custom domain), as template-staging.
+      "routes": [{ "pattern": "messaging-staging.heydovo.com", "custom_domain": true }],
+      // Public values (docs/ENV.md). The profile and number are heydovo-staging's (D-072).
+      // TELNYX_PUBLIC_KEY: the account's webhook signing key, public by design (Telnyx GET
+      // /v2/public_key, read 2026-12-03). OPT_OUT_HASH_KEY and TELNYX_API_KEY are Worker secrets,
+      // never in this file.
       "vars": {
         "SERVICE_NAME": "messaging-gateway",
         "ENVIRONMENT": "staging",
         "LOG_LEVEL": "info",
+        "HEYDOVO_NUMBER_E164": "+14375633122",
+        "TELNYX_MESSAGING_PROFILE_ID": "4001a234-63ae-4013-bba4-0ed6ff2d871c",
+        "TELNYX_PUBLIC_KEY": "xLUE2/J5rukcEe0if7ucfiWEkQRtulIAy6CRS/uAjiQ=",
+        "TELNYX_RCS_AGENT_ID": "",
+        "WHATSAPP_TEMPLATES": "{}",
       },
       // heydovo-staging-messaging (svc_messaging_app, query caching off).
       "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "c9f1a4bd43034ec18689303f7d884f7f" }],
