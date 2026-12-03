@@ -22,6 +22,8 @@ import { claimsFor, meta, newLinkToken, newSigningKey, signEs256 } from "./helpe
 
 const EXPECTED: Record<string, readonly string[]> = {
   SecurePagesApi: [
+    "addEmail",
+    "confirmEmail",
     "finishEmailCode",
     "finishPasskeyCheck",
     "finishPasskeyRegistration",

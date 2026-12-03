@@ -371,6 +371,10 @@
     "status": "draft",
     "fingerprint": "b64fbffaf81be81b"
   },
+  "rpc:auth-security-service.addEmail@1": {
+    "status": "draft",
+    "fingerprint": "608ea6b80a37b50f"
+  },
   "rpc:auth-security-service.approveStaffAction@1": {
     "status": "draft",
     "fingerprint": "413f87785b4980fb"
@@ -379,9 +383,13 @@
     "status": "draft",
     "fingerprint": "662bb6d20901f5f3"
   },
+  "rpc:auth-security-service.confirmEmail@1": {
+    "status": "draft",
+    "fingerprint": "7b8c350679e6deaa"
+  },
   "rpc:auth-security-service.createSecureLink@1": {
     "status": "draft",
-    "fingerprint": "df448370b8c9347f"
+    "fingerprint": "8e34ad891b206b23"
   },
   "rpc:auth-security-service.createVendorActionLink@1": {
     "status": "draft",
@@ -445,7 +453,7 @@
   },
   "rpc:auth-security-service.resolveLink@1": {
     "status": "draft",
-    "fingerprint": "a05124608e35e481"
+    "fingerprint": "48f3327fab747e58"
   },
   "rpc:auth-security-service.setPin@1": {
     "status": "draft",
@@ -582,6 +590,10 @@
   "rpc:messaging-gateway.lookupNumber@1": {
     "status": "draft",
     "fingerprint": "7d0647eb6d8203a5"
+  },
+  "rpc:notification-service.sendEmailConfirm@1": {
+    "status": "draft",
+    "fingerprint": "516ef7d10210d410"
   },
   "rpc:notification-service.sendSecurityCode@1": {
     "status": "draft",

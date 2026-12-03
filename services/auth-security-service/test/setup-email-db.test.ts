@@ -1,0 +1,222 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  EMAIL_CONFIRM_FIND_SQL,
+  EMAIL_CONFIRM_LINK_INSERT_SQL,
+  EMAIL_CONFIRM_LINK_USE_SQL,
+  EMAIL_CONFIRM_LINK_VOID_SQL,
+  EMAIL_CONFIRM_SQL,
+  EMAIL_COUNTS_NOW_SQL,
+  EMAIL_CURRENT_SQL,
+  EMAIL_FACTOR_CANCEL_SQL,
+  EMAIL_FACTOR_INSERT_SQL,
+  EMAIL_FACTOR_STATE_INSERT_SQL,
+  EMAIL_REMOVE_UNCONFIRMED_SQL,
+  EMAIL_TICKET_USE_SQL,
+  PASSKEY_TICKET_FIND_SQL,
+  PASSKEY_TICKETS_VOID_SQL,
+  postgresSetupEmailStore,
+} from "../src/db";
+import type { Connection } from "../src/db";
+import { uuidv7 } from "../src/lib/ids";
+import pgtap16 from "../../../infra/db/tests/16_authsec_setup_email.sql?raw";
+import migration16 from "../../../infra/db/migrations/0016_authsec_setup_email.sql?raw";
+
+/** The setup email's store on Postgres (migration 0016): its statements, arguments and outcomes. */
+
+function recorder(answers: Record<string, unknown[]> = {}) {
+  const queries: { text: string; values: readonly unknown[] }[] = [];
+  const connection: Connection = {
+    query(text, values) {
+      queries.push({ text, values });
+      return Promise.resolve({ rows: Object.hasOwn(answers, text) ? (answers[text] ?? []) : [] });
+    },
+    end: () => Promise.resolve(),
+  };
+  return { queries, connect: () => Promise.resolve(connection) };
+}
+
+const texts = (db: ReturnType<typeof recorder>) => db.queries.map((q) => q.text);
+const statements = (db: ReturnType<typeof recorder>) =>
+  texts(db).filter((t) => !/^(begin|commit|rollback|select set_config)/.test(t));
+
+const USER = uuidv7();
+const TICKET = uuidv7();
+const LINK = uuidv7();
+const FACTOR = uuidv7();
+const STATE = uuidv7();
+const OLD = uuidv7();
+const OLD_LINK = uuidv7();
+const HASH = "ab".repeat(32);
+const at = new Date(Date.UTC(2026, 11, 3, 12));
+
+const newEmail = {
+  ticketId: TICKET,
+  userId: USER,
+  factorId: FACTOR,
+  factorStateId: STATE,
+  addressHash: HASH,
+  keyVersion: 2,
+  linkId: LINK,
+  linkTokenHash: "cd".repeat(32),
+  linkMinutes: 1440,
+};
+
+describe("postgresSetupEmailStore.add", () => {
+  it("in one write transaction: the ticket's email use, the old waiting email replaced, the link, the email, its waiting factor", async () => {
+    const db = recorder({
+      [EMAIL_TICKET_USE_SQL]: [{ user_id: USER }],
+      [EMAIL_CURRENT_SQL]: [{ id: OLD, confirmed_at: null, confirm_link_id: OLD_LINK }],
+      [EMAIL_CONFIRM_LINK_INSERT_SQL]: [{ expires_at: at }],
+    });
+    await expect(postgresSetupEmailStore(db.connect).add(newEmail)).resolves.toEqual({
+      expiresAt: at,
+    });
+    expect(texts(db)[0]).toMatch(/^begin/);
+    expect(texts(db)[0]).not.toMatch(/read only/);
+    expect(texts(db).at(-1)).toBe("commit");
+    expect(statements(db)).toEqual([
+      EMAIL_TICKET_USE_SQL,
+      EMAIL_CURRENT_SQL,
+      EMAIL_REMOVE_UNCONFIRMED_SQL,
+      EMAIL_FACTOR_CANCEL_SQL,
+      EMAIL_CONFIRM_LINK_VOID_SQL,
+      EMAIL_CONFIRM_LINK_INSERT_SQL,
+      EMAIL_FACTOR_INSERT_SQL,
+      EMAIL_FACTOR_STATE_INSERT_SQL,
+    ]);
+    const values = (sql: string) => db.queries.find((q) => q.text === sql)?.values;
+    expect(values(EMAIL_TICKET_USE_SQL)).toEqual([TICKET]);
+    expect(values(EMAIL_CURRENT_SQL)).toEqual([USER]);
+    expect(values(EMAIL_REMOVE_UNCONFIRMED_SQL)).toEqual([OLD]);
+    expect(values(EMAIL_CONFIRM_LINK_VOID_SQL)).toEqual([OLD_LINK]);
+    expect(values(EMAIL_CONFIRM_LINK_INSERT_SQL)).toEqual([LINK, "cd".repeat(32), USER, 1440]);
+    expect(values(EMAIL_FACTOR_INSERT_SQL)).toEqual([FACTOR, USER, HASH, 2, LINK]);
+    expect(values(EMAIL_FACTOR_STATE_INSERT_SQL)).toEqual([STATE, USER, FACTOR]);
+  });
+
+  it("a used ticket, or a confirmed email on file, rolls back with nothing written", async () => {
+    const used = recorder();
+    await expect(postgresSetupEmailStore(used.connect).add(newEmail)).resolves.toBe("used");
+    expect(statements(used)).toEqual([EMAIL_TICKET_USE_SQL]);
+    expect(texts(used).at(-1)).toBe("rollback");
+
+    const confirmed = recorder({
+      [EMAIL_TICKET_USE_SQL]: [{ user_id: USER }],
+      [EMAIL_CURRENT_SQL]: [{ id: OLD, confirmed_at: at, confirm_link_id: null }],
+    });
+    await expect(postgresSetupEmailStore(confirmed.connect).add(newEmail)).resolves.toBe(
+      "confirmed",
+    );
+    expect(statements(confirmed)).toEqual([EMAIL_TICKET_USE_SQL, EMAIL_CURRENT_SQL]);
+    expect(texts(confirmed).at(-1)).toBe("rollback");
+  });
+});
+
+describe("postgresSetupEmailStore.findConfirm and confirm", () => {
+  it("finds the confirm link with its email's state, read-only", async () => {
+    const row = {
+      link_id: LINK,
+      user_id: USER,
+      expires_at: at,
+      used_at: null,
+      factor_id: FACTOR,
+      confirmed_at: null,
+      removed_at: null,
+      cancelled_at: null,
+    };
+    const db = recorder({ [EMAIL_CONFIRM_FIND_SQL]: [row] });
+    await expect(postgresSetupEmailStore(db.connect).findConfirm("ef".repeat(32))).resolves.toEqual(
+      {
+        linkId: LINK,
+        userId: USER,
+        expiresAt: at,
+        usedAt: undefined,
+        factorId: FACTOR,
+        open: true,
+      },
+    );
+    expect(texts(db)[0]).toMatch(/read only/);
+    expect(db.queries.find((q) => q.text === EMAIL_CONFIRM_FIND_SQL)?.values).toEqual([
+      "ef".repeat(32),
+    ]);
+    for (const closed of [{ confirmed_at: at }, { removed_at: at }, { cancelled_at: at }]) {
+      const again = recorder({ [EMAIL_CONFIRM_FIND_SQL]: [{ ...row, ...closed }] });
+      await expect(
+        postgresSetupEmailStore(again.connect).findConfirm("ef".repeat(32)),
+      ).resolves.toMatchObject({ open: false });
+    }
+    await expect(
+      postgresSetupEmailStore(recorder().connect).findConfirm("ef".repeat(32)),
+    ).resolves.toBeUndefined();
+  });
+
+  it("confirms in one transaction: the link used, the email confirmed, counting from now", async () => {
+    const db = recorder({
+      [EMAIL_CONFIRM_LINK_USE_SQL]: [{ user_id: USER }],
+      [EMAIL_CONFIRM_SQL]: [{ id: FACTOR }],
+      [EMAIL_COUNTS_NOW_SQL]: [{ id: STATE }],
+    });
+    await expect(postgresSetupEmailStore(db.connect).confirm(LINK, FACTOR)).resolves.toBe(
+      "confirmed",
+    );
+    expect(statements(db)).toEqual([
+      EMAIL_CONFIRM_LINK_USE_SQL,
+      EMAIL_CONFIRM_SQL,
+      EMAIL_COUNTS_NOW_SQL,
+    ]);
+    expect(db.queries.find((q) => q.text === EMAIL_CONFIRM_SQL)?.values).toEqual([FACTOR, LINK]);
+    expect(texts(db).at(-1)).toBe("commit");
+  });
+
+  it("a link no longer live is `used`; an email gone is `gone`: each rolls back", async () => {
+    const used = recorder();
+    await expect(postgresSetupEmailStore(used.connect).confirm(LINK, FACTOR)).resolves.toBe("used");
+    expect(texts(used).at(-1)).toBe("rollback");
+    for (const answers of [
+      { [EMAIL_CONFIRM_LINK_USE_SQL]: [{ user_id: USER }] },
+      { [EMAIL_CONFIRM_LINK_USE_SQL]: [{ user_id: USER }], [EMAIL_CONFIRM_SQL]: [{ id: FACTOR }] },
+    ]) {
+      const gone = recorder(answers);
+      await expect(postgresSetupEmailStore(gone.connect).confirm(LINK, FACTOR)).resolves.toBe(
+        "gone",
+      );
+      expect(texts(gone).at(-1)).toBe("rollback");
+    }
+  });
+});
+
+describe("migration 0016 and pgTAP 16", () => {
+  it("pgTAP 16 runs every new statement verbatim as svc_auth_app", () => {
+    for (const sql of [
+      EMAIL_TICKET_USE_SQL,
+      EMAIL_CURRENT_SQL,
+      EMAIL_REMOVE_UNCONFIRMED_SQL,
+      EMAIL_FACTOR_CANCEL_SQL,
+      EMAIL_CONFIRM_LINK_VOID_SQL,
+      EMAIL_CONFIRM_LINK_INSERT_SQL,
+      EMAIL_FACTOR_INSERT_SQL,
+      EMAIL_FACTOR_STATE_INSERT_SQL,
+      EMAIL_CONFIRM_FIND_SQL,
+      EMAIL_CONFIRM_LINK_USE_SQL,
+      EMAIL_CONFIRM_SQL,
+      EMAIL_COUNTS_NOW_SQL,
+      PASSKEY_TICKET_FIND_SQL,
+      PASSKEY_TICKETS_VOID_SQL,
+    ]) {
+      expect(pgtap16).toContain(`$sql$${sql}$sql$`);
+    }
+  });
+
+  it("adds the purpose with its limits, the ticket's email use, and confirmation only through a used link", () => {
+    expect(migration16).toContain("'unfreeze', 'email_confirm'));");
+    expect(migration16).toContain("add constraint secure_links_email_confirm");
+    expect(migration16).toContain("expires_at <= created_at + interval '24 hours'");
+    expect(migration16).toContain(
+      "grant update (email_used_at) on authsec.passkey_tickets to svc_auth_app;",
+    );
+    expect(migration16).toContain("message = 'authsec: confirmed only through its link'");
+    expect(migration16).not.toMatch(/grant update \([^)]*confirm_link_id/);
+    expect(migration16).not.toMatch(/create policy|drop policy|disable row level security/);
+  });
+});

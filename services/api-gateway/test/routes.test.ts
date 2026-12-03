@@ -15,7 +15,7 @@ const internal = ALL_METHODS.filter((def) => def.web === undefined);
 describe("the table holds exactly the web-facing methods", () => {
   it("one route per web-facing method, at /api/<service>/<method>", () => {
     expect(ROUTES.size).toBe(webFacing.length);
-    expect(ROUTES.size).toBe(62);
+    expect(ROUTES.size).toBe(64);
     for (const def of webFacing) {
       const route = ROUTES.get(`/api/${def.service}/${def.name}`);
       expect(route?.id, def.id).toBe(def.id);
@@ -24,7 +24,7 @@ describe("the table holds exactly the web-facing methods", () => {
   });
 
   it("no internal method has a route", () => {
-    expect(internal.length).toBe(ALL_METHODS.length - 62);
+    expect(internal.length).toBe(ALL_METHODS.length - 64);
     const routed = new Set([...ROUTES.values()].map((route) => route.id));
     for (const def of internal) expect(routed.has(def.id), def.id).toBe(false);
   });

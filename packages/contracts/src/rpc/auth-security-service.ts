@@ -21,6 +21,7 @@ import {
   ButtonToken,
   Cents,
   E164,
+  EmailAddress,
   HttpsUrl,
   IdempotencyKey,
   IsoUtc,
@@ -263,6 +264,7 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
         "clients",
         "vendor_action",
         "passkey_register",
+        "email_confirm",
       ],
       { supplied: ["token"], pageOutput: Object.keys(LinkView.shape) },
     ),
@@ -636,6 +638,46 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
     errors: ["LINK_INVALID", "LINK_EXPIRED", "LINK_USED"],
     sensitive: ["token"],
     shape: "designed",
+  },
+
+  /**
+   * The email on the setup page, right after the PIN (D-079, D-081 C8, C15; D-096 item 2): the token
+   * is the same registration ticket `setPin` answered on that page, so only the browser that set
+   * the PIN gives the email. One email per ticket (beside its one passkey). auth-security keeps only
+   * the address's keyed hash and passes the address to user-service as pending (D-095 item 1,
+   * D-096 item 7); the confirm link goes to that address through notification-service's private
+   * method (D-096 item 1). Nothing counts until the link's button is used.
+   */
+  addEmail: {
+    kind: "write",
+    idempotency: "token",
+    callers: [],
+    web: viaLink(["passkey_register"], { supplied: ["token"] }),
+    input: z.strictObject({ token: LinkToken, email: EmailAddress }),
+    output: Ack,
+    errors: ["LINK_INVALID", "LINK_EXPIRED", "LINK_USED", "FORBIDDEN"],
+    sensitive: ["token", "email"],
+    shape: "designed",
+    note: "The answer is the same whether or not the email is sent (a failed send is logged, never told to the page; the person adds it again later). FORBIDDEN while the person is Frozen, locked, reset-required, or under a SIM-change or `inactive_reset` block (as `setPin` and passkey registration answer), or when a confirmed email is already on file (changing it is the factor page's, D-079). An unconfirmed email given earlier is replaced.",
+  },
+
+  /**
+   * The email-confirm page's button (D-094 item 3; D-081 C8, C15): opening the link does nothing.
+   * Uses the link once, has user-service swap the pending address in (D-096 item 7), and marks the
+   * email confirmed. An email given on the setup page counts at once, since its link lives 24
+   * hours (D-081 C15).
+   */
+  confirmEmail: {
+    kind: "write",
+    idempotency: "token",
+    callers: [],
+    web: viaLink(["email_confirm"], { supplied: ["token"] }),
+    input: z.strictObject({ token: LinkToken }),
+    output: Ack,
+    errors: ["LINK_INVALID", "LINK_EXPIRED", "LINK_USED", "FORBIDDEN"],
+    sensitive: ["token"],
+    shape: "designed",
+    note: "FORBIDDEN while the person is Frozen or blocked (as `addEmail`), or when the email was replaced or its factor cancelled (a freeze cancels a factor that does not count yet, D-079, D-096 item 5, and voids the link).",
   },
 
   verifyPin: {

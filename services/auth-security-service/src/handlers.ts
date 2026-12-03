@@ -22,6 +22,8 @@ import {
 import type { PasskeyDeps } from "./passkeys";
 import { InvariantRefusal, refuse } from "./refuse";
 import { createSecureLink } from "./secure-links";
+import { addEmail, confirmEmail } from "./setup-email";
+import type { SetupEmailDeps } from "./setup-email";
 import { approveStaffAction, redeemStaffApprovals } from "./staff-approvals";
 import type { LinkCreationDeps } from "./secure-links";
 import { verifyApplicantSession, verifyStaffSession, verifyVendorSession } from "./sessions";
@@ -59,7 +61,8 @@ export type Deps = SessionDeps &
   StaffApprovalDeps &
   VendorActionDeps &
   PasskeyDeps &
-  EmailCodeDeps;
+  EmailCodeDeps &
+  SetupEmailDeps;
 
 const sqlState = (error: unknown): string | undefined => {
   if (error === null || typeof error !== "object") return undefined;
@@ -153,6 +156,12 @@ export function createHandlers(deps: Deps) {
       run("startPasskeyRegistration", meta, () => startPasskeyRegistration(deps, input)),
     finishPasskeyRegistration: (input: unknown, meta: unknown) =>
       run("finishPasskeyRegistration", meta, () => finishPasskeyRegistration(deps, input)),
+    // Slice 6 part 3b-1: the setup page's email and its confirm link (D-096 items 1, 2 and 7).
+    /** `defer` is the entrypoint's `ctx.waitUntil`: the confirm email is sent after the answer. */
+    addEmail: (input: unknown, meta: unknown, defer: Defer) =>
+      run("addEmail", meta, (correlationId) => addEmail(deps, input, correlationId, defer)),
+    confirmEmail: (input: unknown, meta: unknown) =>
+      run("confirmEmail", meta, (correlationId) => confirmEmail(deps, input, correlationId)),
     liftBlock: (input: unknown, meta: unknown) =>
       run("liftBlock", meta, (correlationId) => liftBlock(deps, input, correlationId)),
     // Slice 4: staff approvals (§20).

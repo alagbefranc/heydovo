@@ -245,6 +245,12 @@ export const LinkPurpose = z
      * by `setPin` on a `setup` link, never texted or shown as a URL; 5 minutes, one passkey.
      */
     "passkey_register",
+    /**
+     * The email-confirm link (D-094 item 3, D-081 C8, C15): emailed to the address being added,
+     * never texted; 24 hours, one use. Opening it does nothing: the page's button confirms
+     * (mail scanners open links). Made only by auth-security (`addEmail`), never by a caller.
+     */
+    "email_confirm",
   ])
   .meta({ id: "LinkPurpose" });
 

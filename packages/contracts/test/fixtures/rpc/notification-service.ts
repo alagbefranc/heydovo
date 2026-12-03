@@ -5,6 +5,18 @@ import type { RpcFixtures } from "../types";
 /** A made-up, patterned hash: never a real address's. */
 const addressHash = "ab".repeat(32);
 
+/** The email-confirm message: a patterned, made-up link token. */
+const confirmMessage = {
+  userId: sample.userId,
+  pendingId: sample.orderId,
+  addressHash,
+  addressKeyVersion: 1,
+  confirmUrl: "https://heydovo.com/l/EcEcEcEcEcEcEcEcEcEcEcEcEcEcEcEcEcEcEcEcEcE",
+  expiresAt: sample.later,
+  locale: "en" as const,
+  idempotencyKey: "email-confirm-1",
+};
+
 export const notificationRpcFixtures: RpcFixtures<typeof notificationMethods> = {
   sendSecurityCode: {
     input: {
@@ -113,6 +125,27 @@ export const notificationRpcFixtures: RpcFixtures<typeof notificationMethods> = 
           locale: "en",
           idempotencyKey: "email-code-1",
         },
+      ],
+    },
+    output: {
+      valid: [{ sent: true }],
+      invalid: [{}, { sent: false }],
+    },
+  },
+  sendEmailConfirm: {
+    input: {
+      valid: [confirmMessage, { ...confirmMessage, locale: "fr", addressKeyVersion: 9 }],
+      invalid: [
+        {},
+        { ...confirmMessage, pendingId: undefined },
+        { ...confirmMessage, addressKeyVersion: 10 },
+        // Only an https link.
+        { ...confirmMessage, confirmUrl: "http://heydovo.com/l/abc" },
+        // An address instead of its hash, or the address as a field.
+        { ...confirmMessage, addressHash: "person@example.com" },
+        { ...confirmMessage, email: "person@example.com" },
+        // No code rides on the confirm email.
+        { ...confirmMessage, code: "123456" },
       ],
     },
     output: {

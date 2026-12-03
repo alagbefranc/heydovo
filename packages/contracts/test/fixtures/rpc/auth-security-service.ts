@@ -835,6 +835,31 @@ export const authSecurityRpcFixtures: RpcFixtures<typeof authSecurityMethods> = 
     },
     output: { valid: [{ ok: true }], invalid: [{ ok: false }, {}] },
   },
+  addEmail: {
+    input: {
+      valid: [
+        { token, email: "person@example.com" },
+        { token, email: "  Person.Name+dovo@Example.CA  " },
+      ],
+      invalid: [
+        { token },
+        { email: "person@example.com" },
+        { token, email: "not-an-address" },
+        { token, email: "person@example.com, other@example.com" },
+        { token, email: "Person <person@example.com>" },
+        { token, email: "person@example.com", userId: sample.userId },
+        { token, email: "person@example.com", pin: "4821" },
+      ],
+    },
+    output: { valid: [{ ok: true }], invalid: [{ ok: false }, {}] },
+  },
+  confirmEmail: {
+    input: {
+      valid: [{ token }],
+      invalid: [{}, { token: "short" }, { token, userId: sample.userId }],
+    },
+    output: { valid: [{ ok: true }], invalid: [{ ok: false }, {}] },
+  },
   verifyPin: {
     input: {
       valid: [{ token, pin: "4821" }],

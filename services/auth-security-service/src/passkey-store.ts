@@ -77,6 +77,8 @@ export interface TicketRow {
   userId: string;
   expiresAt: Date;
   usedAt: Date | undefined;
+  /** The ticket's email use (D-096 item 2): the setup page also gives one email with it. */
+  emailUsedAt: Date | undefined;
 }
 
 export interface NewPasskey {

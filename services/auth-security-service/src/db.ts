@@ -20,6 +20,7 @@ import { EMAIL_CODE_LOCK_HOURS, EMAIL_CODE_LOCK_WRONG } from "./email-store";
 import type { EmailStore } from "./email-store";
 import { uuidv7 } from "./lib/ids";
 import type { OtpRow, PinRow, PinStore, PinTx, StaffApprovalRow } from "./pin-store";
+import type { SetupEmailStore } from "./setup-email-store";
 import type { AuthStore, BlockRow, LinkRow, StaffRoleRow, VendorStaffRow } from "./store";
 import type { ActionRecordRow, VendorActionStore, VendorLinkRow, VendorTx } from "./vendor-store";
 import { LIVE_CHALLENGES } from "./passkey-store";
@@ -1373,9 +1374,13 @@ export const PASSKEYS_FLAGGED_SQL = `select exists (
         and f.counts_from is not null and f.counts_from <= now()
     ) as flagged`;
 
-/** A freeze voids the person's live registration tickets (D-093 review M-b). */
-export const PASSKEY_TICKETS_VOID_SQL = `update authsec.passkey_tickets set used_at = now()
-    where user_id = $1::uuid and used_at is null and expires_at > now()
+/**
+ * A freeze voids the person's live registration tickets (D-093 review M-b): both uses, the passkey
+ * and the email (D-096 item 2), whichever is still open.
+ */
+export const PASSKEY_TICKETS_VOID_SQL = `update authsec.passkey_tickets
+    set used_at = coalesce(used_at, now()), email_used_at = coalesce(email_used_at, now())
+    where user_id = $1::uuid and (used_at is null or email_used_at is null) and expires_at > now()
     returning id`;
 
 export const PASSKEY_OWNER_SQL = `select user_id from authsec.passkeys where id = $1::uuid`;
@@ -1388,8 +1393,8 @@ export const PASSKEY_TICKET_INSERT_SQL = `insert into authsec.passkey_tickets
       (id, user_id, setup_link_id, token_hash, expires_at)
     values ($1::uuid, $2::uuid, $3::uuid, $4::text, $5::timestamptz)`;
 
-export const PASSKEY_TICKET_FIND_SQL = `select id, user_id, expires_at, used_at from authsec.passkey_tickets
-    where token_hash = $1::text`;
+export const PASSKEY_TICKET_FIND_SQL = `select id, user_id, expires_at, used_at, email_used_at
+    from authsec.passkey_tickets where token_hash = $1::text`;
 
 export const PASSKEY_TICKET_USE_SQL = `update authsec.passkey_tickets set used_at = now()
     where id = $1::uuid and used_at is null and expires_at > now()
@@ -1439,14 +1444,15 @@ const TicketRecord = z.object({
   user_id: Id,
   expires_at: z.date(),
   used_at: z.date().nullable(),
+  email_used_at: z.date().nullable(),
 });
 
 /** Rolls a pass back when the sign count went back. */
 class CounterRegressed extends Error {}
 
-/** Rolls the registration back and names why. */
-class RegisterRefused extends Error {
-  constructor(readonly outcome: "used" | "duplicate") {
+/** Rolls a write back and names why (the outcome the store answers). */
+class Refused<T extends string> extends Error {
+  constructor(readonly outcome: T) {
     super(outcome);
   }
 }
@@ -1601,6 +1607,7 @@ export function postgresPasskeyStore(connect: Connect): PasskeyStore {
           userId: r.user_id,
           expiresAt: r.expires_at,
           usedAt: r.used_at ?? undefined,
+          emailUsedAt: r.email_used_at ?? undefined,
         };
       }),
     register: async (ticketId, challengeId, passkey) => {
@@ -1611,7 +1618,7 @@ export function postgresPasskeyStore(connect: Connect): PasskeyStore {
             const used = await db.query(PASSKEY_TICKET_USE_SQL, [ticketId]);
             const owner = z.object({ user_id: Id }).safeParse(used.rows[0]);
             if (!owner.success || owner.data.user_id !== passkey.userId) {
-              throw new RegisterRefused("used");
+              throw new Refused("used");
             }
             const added = await db.query(PASSKEY_INSERT_SQL, [
               passkey.id,
@@ -1622,20 +1629,20 @@ export function postgresPasskeyStore(connect: Connect): PasskeyStore {
               passkey.rpId,
               passkey.transports,
             ]);
-            if (added.rows.length !== 1) throw new RegisterRefused("duplicate");
+            if (added.rows.length !== 1) throw new Refused("duplicate");
             await db.query(FACTOR_INSERT_SQL, [uuidv7(), passkey.userId, passkey.id]);
             const challenge = await db.query(WEBAUTHN_REGISTERED_SQL, [
               challengeId,
               ticketId,
               passkey.id,
             ]);
-            if (challenge.rows.length !== 1) throw new RegisterRefused("used");
+            if (challenge.rows.length !== 1) throw new Refused("used");
             return "ok" as const;
           },
           "write",
         );
       } catch (error) {
-        if (error instanceof RegisterRefused) return error.outcome;
+        if (error instanceof Refused) return error.outcome as "used" | "duplicate";
         throw error;
       }
     },
@@ -1867,5 +1874,172 @@ export function postgresEmailStore(connect: Connect): EmailStore {
         },
         "write",
       ),
+  };
+}
+
+// --- The email given on the setup page and its confirm link (slice 6 part 3b-1; D-096) ----------
+
+/** The ticket's one email use (D-096 item 2): only while live and not used for an email yet. */
+export const EMAIL_TICKET_USE_SQL = `update authsec.passkey_tickets set email_used_at = now()
+    where id = $1::uuid and email_used_at is null and expires_at > now()
+    returning user_id`;
+
+/** The person's email that is not removed, locked for this transaction (at most one, 0014). */
+export const EMAIL_CURRENT_SQL = `select id, confirmed_at, confirm_link_id from authsec.email_factors
+    where user_id = $1::uuid and removed_at is null
+    for update`;
+
+/** An email never confirmed is replaced: removed, its factor cancelled, its confirm link voided. */
+export const EMAIL_REMOVE_UNCONFIRMED_SQL = `update authsec.email_factors set removed_at = now()
+    where id = $1::uuid and confirmed_at is null and removed_at is null
+    returning id`;
+export const EMAIL_FACTOR_CANCEL_SQL = `update authsec.factor_state
+    set cancelled_at = now(), cancelled_by = 'customer'
+    where email_factor_id = $1::uuid and cancelled_at is null
+    returning id`;
+export const EMAIL_CONFIRM_LINK_VOID_SQL = `update authsec.secure_links set used_at = now(), voided_at = now()
+    where id = $1::uuid and purpose = 'email_confirm' and used_at is null
+    returning id`;
+
+/** The confirm link: made here, no issuer or key, 24 hours (D-094 item 3). */
+export const EMAIL_CONFIRM_LINK_INSERT_SQL = `insert into authsec.secure_links
+      (id, token_hash, user_id, purpose, expires_at)
+    values ($1::uuid, $2::text, $3::uuid, 'email_confirm', now() + make_interval(mins => $4::int))
+    returning expires_at`;
+
+export const EMAIL_FACTOR_INSERT_SQL = `insert into authsec.email_factors
+      (id, user_id, address_hash, key_version, confirm_link_id)
+    values ($1::uuid, $2::uuid, $3::text, $4::smallint, $5::uuid)`;
+
+/** An email waits (counts_from null) until its link's button is used. */
+export const EMAIL_FACTOR_STATE_INSERT_SQL = `insert into authsec.factor_state
+      (id, user_id, kind, email_factor_id, counts_from)
+    values ($1::uuid, $2::uuid, 'email', $3::uuid, null)`;
+
+/** The confirm page's link, with the email it confirms and that email's state. */
+export const EMAIL_CONFIRM_FIND_SQL = `select l.id as link_id, l.user_id, l.expires_at, l.used_at,
+      e.id as factor_id, e.confirmed_at, e.removed_at, f.cancelled_at
+    from authsec.secure_links l
+    join authsec.email_factors e on e.confirm_link_id = l.id and e.user_id = l.user_id
+    join authsec.factor_state f on f.email_factor_id = e.id and f.user_id = e.user_id
+    where l.token_hash = $1::text and l.purpose = 'email_confirm'`;
+
+/** The button: the link used once, while live. */
+export const EMAIL_CONFIRM_LINK_USE_SQL = `update authsec.secure_links set used_at = now()
+    where id = $1::uuid and purpose = 'email_confirm' and used_at is null and expires_at > now()
+    returning user_id`;
+
+/** Confirmed from that mailbox (0016's trigger: only once its link is used). */
+export const EMAIL_CONFIRM_SQL = `update authsec.email_factors set confirmed_at = now()
+    where id = $1::uuid and confirm_link_id = $2::uuid
+      and confirmed_at is null and removed_at is null
+    returning id`;
+
+/**
+ * An email given on the setup page counts once confirmed (D-081 C15: within its link's 24 hours).
+ * shortcut: D-082 3.1's 72 hours after a review wipe are not applied; add them with the wipe flow.
+ */
+export const EMAIL_COUNTS_NOW_SQL = `update authsec.factor_state set counts_from = now()
+    where email_factor_id = $1::uuid and cancelled_at is null and counts_from is null
+    returning id`;
+
+const CurrentEmailRecord = z.object({
+  id: Id,
+  confirmed_at: z.date().nullable(),
+  confirm_link_id: Id.nullable(),
+});
+
+const ConfirmRecord = z.object({
+  link_id: Id,
+  user_id: Id,
+  expires_at: z.date(),
+  used_at: z.date().nullable(),
+  factor_id: Id,
+  confirmed_at: z.date().nullable(),
+  removed_at: z.date().nullable(),
+  cancelled_at: z.date().nullable(),
+});
+
+export function postgresSetupEmailStore(connect: Connect): SetupEmailStore {
+  return {
+    add: async (email) => {
+      try {
+        return await withSystemActor(
+          connect,
+          async (db) => {
+            const used = await db.query(EMAIL_TICKET_USE_SQL, [email.ticketId]);
+            if (used.rows[0] === undefined) throw new Refused("used");
+            const current = (await db.query(EMAIL_CURRENT_SQL, [email.userId])).rows.map((row) =>
+              CurrentEmailRecord.parse(row),
+            );
+            for (const row of current) {
+              if (row.confirmed_at !== null) throw new Refused("confirmed");
+              await db.query(EMAIL_REMOVE_UNCONFIRMED_SQL, [row.id]);
+              await db.query(EMAIL_FACTOR_CANCEL_SQL, [row.id]);
+              if (row.confirm_link_id !== null) {
+                await db.query(EMAIL_CONFIRM_LINK_VOID_SQL, [row.confirm_link_id]);
+              }
+            }
+            const link = await db.query(EMAIL_CONFIRM_LINK_INSERT_SQL, [
+              email.linkId,
+              email.linkTokenHash,
+              email.userId,
+              email.linkMinutes,
+            ]);
+            await db.query(EMAIL_FACTOR_INSERT_SQL, [
+              email.factorId,
+              email.userId,
+              email.addressHash,
+              email.keyVersion,
+              email.linkId,
+            ]);
+            await db.query(EMAIL_FACTOR_STATE_INSERT_SQL, [
+              email.factorStateId,
+              email.userId,
+              email.factorId,
+            ]);
+            return { expiresAt: z.object({ expires_at: z.date() }).parse(link.rows[0]).expires_at };
+          },
+          "write",
+        );
+      } catch (error) {
+        if (error instanceof Refused) return error.outcome as "used" | "confirmed";
+        throw error;
+      }
+    },
+    findConfirm: (tokenHash) =>
+      withSystemActor(connect, async (db) => {
+        const { rows } = await db.query(EMAIL_CONFIRM_FIND_SQL, [tokenHash]);
+        if (rows[0] === undefined) return undefined;
+        const r = ConfirmRecord.parse(rows[0]);
+        return {
+          linkId: r.link_id,
+          userId: r.user_id,
+          expiresAt: r.expires_at,
+          usedAt: r.used_at ?? undefined,
+          factorId: r.factor_id,
+          open: r.confirmed_at === null && r.removed_at === null && r.cancelled_at === null,
+        };
+      }),
+    confirm: async (linkId, factorId) => {
+      try {
+        return await withSystemActor(
+          connect,
+          async (db) => {
+            const used = await db.query(EMAIL_CONFIRM_LINK_USE_SQL, [linkId]);
+            if (used.rows[0] === undefined) throw new Refused("used");
+            const confirmed = await db.query(EMAIL_CONFIRM_SQL, [factorId, linkId]);
+            if (confirmed.rows[0] === undefined) throw new Refused("gone");
+            const counts = await db.query(EMAIL_COUNTS_NOW_SQL, [factorId]);
+            if (counts.rows[0] === undefined) throw new Refused("gone");
+            return "confirmed" as const;
+          },
+          "write",
+        );
+      } catch (error) {
+        if (error instanceof Refused) return error.outcome as "used" | "gone";
+        throw error;
+      }
+    },
   };
 }

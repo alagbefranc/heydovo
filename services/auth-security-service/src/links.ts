@@ -189,14 +189,16 @@ export async function resolveLink(
 
 /**
  * The passkey registration ticket's page (D-093 item 1): the setup page right after the PIN. Never
- * texted, so no code; its own table, so a `secure_links` row can never claim this purpose.
+ * texted, so no code; its own table, so a `secure_links` row can never claim this purpose. It
+ * gives one passkey and one email (D-096 item 2), so it is used up only once both are used; each
+ * method checks its own use (`liveTicket`, `liveEmailTicket`).
  */
 async function ticketView(
   deps: LinkDeps,
   ticket: TicketRow,
   correlationId: string,
 ): Promise<ResolveLinkOutput> {
-  if (ticket.usedAt !== undefined) throw refuse("LINK_USED");
+  if (ticket.usedAt !== undefined && ticket.emailUsedAt !== undefined) throw refuse("LINK_USED");
   if (ticket.expiresAt.getTime() <= deps.now()) throw refuse("LINK_EXPIRED");
   const pin = await deps.pinStates.get(ticket.userId);
   const profile = await deps.profiles.get(ticket.userId, correlationId);

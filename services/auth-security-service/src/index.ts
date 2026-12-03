@@ -8,6 +8,7 @@ import {
   postgresEmailStore,
   postgresPasskeyStore,
   postgresPinStore,
+  postgresSetupEmailStore,
   postgresStore,
   postgresVendorStore,
 } from "./db";
@@ -28,8 +29,9 @@ import { issueRegistrationTicket, passkeyLinkSource, withPasskeyFactor } from ".
 import { noUserProfiles, pinStateFromTable, vendorStatusFromCache } from "./sources";
 import { createSessionVerifier } from "./supabase-jwt";
 import type { SessionVerifier } from "./supabase-jwt";
-import { userProfilesFrom } from "./user-service";
-import { emailCodeSenderFrom } from "./notification-service";
+import { emailAddressesFrom, userProfilesFrom } from "./user-service";
+import { emailCodeSenderFrom, emailConfirmSenderFrom } from "./notification-service";
+import { emailHasherFromConfig } from "./email-hash";
 
 /**
  * auth-security-service, step 6 slices 1, 1b, 2, 3, 4 and 5 (D-082 to D-088): `resolveLink`, the
@@ -42,7 +44,8 @@ import { emailCodeSenderFrom } from "./notification-service";
  * infra/bindings/allow-list.json), each exposing only its own methods and built by composition
  * (RPC exposes inherited methods, so no entrypoint extends another):
  * - SecurePagesApi (api-gateway for secure-pages): resolveLink, setPin, verifyPin, startOtp,
- *   verifyOtp, freeze, unfreeze, useVendorActionLink (slice 5, internal: the gateway's)
+ *   verifyOtp, freeze, unfreeze, useVendorActionLink (slice 5, internal: the gateway's), the passkey
+ *   and emailed-code methods (slice 6), addEmail and confirmEmail (slice 6 part 3b-1)
  * - VendorPortalApi (api-gateway for the vendor portal): verifyVendorSession, verifyApplicantSession
  * - AdminPortalApi (api-gateway for the admin portal): verifyStaffSession, listBlocks, liftBlock,
  *   approveStaffAction
@@ -175,6 +178,13 @@ function handlersFor(env: Env): Handlers {
     // No sender until messaging-gateway (step 8, D-082 item 4): startOtp answers UNAVAILABLE.
     otpSender: noOtpSender,
     linkBaseUrl: config.SECURE_LINK_BASE_URL,
+    // Slice 6 part 3b-1: the setup page's email (D-096 items 1, 2 and 7). Without the address key,
+    // user-service's or notification-service's binding, addEmail and confirmEmail answer UNAVAILABLE.
+    setupEmails: postgresSetupEmailStore(connect),
+    emailHasher: emailHasherFromConfig(config),
+    emailAddresses: userService === undefined ? undefined : emailAddressesFrom(userService),
+    emailConfirmSender:
+      notificationService === undefined ? undefined : emailConfirmSenderFrom(notificationService),
     profiles: userService === undefined ? noUserProfiles : userProfilesFrom(userService),
     now: () => Date.now(),
     logger: (correlationId) =>
@@ -228,6 +238,17 @@ export class SecurePagesApi extends WorkerEntrypoint<Env> {
     return handlersFor(this.env).startEmailCode(input, meta, (work) => {
       this.ctx.waitUntil(work);
     });
+  }
+
+  async addEmail(input: unknown, meta: unknown): Promise<unknown> {
+    // The confirm email is sent after the answer (the page answers the same either way).
+    return handlersFor(this.env).addEmail(input, meta, (work) => {
+      this.ctx.waitUntil(work);
+    });
+  }
+
+  async confirmEmail(input: unknown, meta: unknown): Promise<unknown> {
+    return handlersFor(this.env).confirmEmail(input, meta);
   }
 
   async finishEmailCode(input: unknown, meta: unknown): Promise<unknown> {

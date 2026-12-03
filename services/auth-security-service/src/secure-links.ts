@@ -89,6 +89,9 @@ export function lifetimeMinutes(purpose: LinkPurpose, ttl: LinkTtl): number | un
     // Answered only by `setPin` on a setup page (src/passkeys.ts), never created as a link.
     case "passkey_register":
       return undefined;
+    // Made only by `addEmail` (src/setup-email.ts, EMAIL_CONFIRM_MINUTES), never by a caller.
+    case "email_confirm":
+      return undefined;
   }
 }
 

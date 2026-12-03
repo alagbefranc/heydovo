@@ -35,6 +35,8 @@ export interface StoredChallenge extends NewChallenge {
 export interface StoredTicket extends NewTicket {
   createdAt: Date;
   usedAt: Date | undefined;
+  /** The ticket's email use (D-096 item 2; 0016). */
+  emailUsedAt: Date | undefined;
 }
 
 export interface MemoryPasskeyStore extends PasskeyStore {
@@ -49,16 +51,17 @@ const sameOwner = (a: ChallengeOwner, b: ChallengeOwner): boolean =>
     ? "linkId" in b && a.linkId === b.linkId
     : "ticketId" in b && a.ticketId === b.ticketId;
 
-/** A freeze, inside its transaction (src/freeze.ts): live tickets voided. */
+/** A freeze, inside its transaction (src/freeze.ts): live tickets voided, both uses. */
 export function voidTickets(store: MemoryPasskeyStore, userId: string, now: number): number {
   let n = 0;
   for (const ticket of store.tickets) {
     if (
       ticket.userId === userId &&
-      ticket.usedAt === undefined &&
+      (ticket.usedAt === undefined || ticket.emailUsedAt === undefined) &&
       ticket.expiresAt.getTime() > now
     ) {
-      ticket.usedAt = new Date(now);
+      ticket.usedAt ??= new Date(now);
+      ticket.emailUsedAt ??= new Date(now);
       n += 1;
     }
   }
@@ -194,7 +197,12 @@ export function memoryPasskeyStore(now: () => number = () => NOW): MemoryPasskey
       return Promise.resolve(true);
     },
     issueTicket(ticket) {
-      tickets.push({ ...ticket, createdAt: new Date(now()), usedAt: undefined });
+      tickets.push({
+        ...ticket,
+        createdAt: new Date(now()),
+        usedAt: undefined,
+        emailUsedAt: undefined,
+      });
       return Promise.resolve();
     },
     findTicketByHash(tokenHash) {
@@ -202,7 +210,13 @@ export function memoryPasskeyStore(now: () => number = () => NOW): MemoryPasskey
       return Promise.resolve(
         row === undefined
           ? undefined
-          : { id: row.id, userId: row.userId, expiresAt: row.expiresAt, usedAt: row.usedAt },
+          : {
+              id: row.id,
+              userId: row.userId,
+              expiresAt: row.expiresAt,
+              usedAt: row.usedAt,
+              emailUsedAt: row.emailUsedAt,
+            },
       );
     },
     register(ticketId, challengeId, passkey) {

@@ -21,6 +21,8 @@ export interface StoredEmail {
   countsFrom: Date | undefined;
   cancelledAt: Date | undefined;
   cancelledBy: "customer" | "staff" | "freeze" | undefined;
+  /** The email_confirm link sent to it (0016). */
+  confirmLinkId?: string;
 }
 
 export interface StoredEmailChallenge extends EmailChallengeRow {

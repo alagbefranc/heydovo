@@ -52,7 +52,8 @@ import { freshTwoFactor, redeemForLift } from "./staff-approvals";
 /**
  * Open links a freeze voids: those that take a PIN or a payment, and the setup, privacy and
  * clients pages (§18's "address and profile changes"), so a setup link read in the shared Telnyx
- * account cannot set a PIN that would then unfreeze the account (slice 3 review).
+ * account cannot set a PIN that would then unfreeze the account (slice 3 review), and an email's
+ * confirm link (slice 6 part 3b-1).
  */
 export const FREEZE_VOIDS: readonly LinkPurpose[] = [
   "pin_approve",
@@ -63,6 +64,8 @@ export const FREEZE_VOIDS: readonly LinkPurpose[] = [
   "setup",
   "privacy",
   "clients",
+  // A waiting email's confirm link (D-079: no factor while Frozen; its email is cancelled too).
+  "email_confirm",
 ];
 /** Blocks during which only staff may lift a freeze (D-047, D-059, D-081 readings). */
 const UNFREEZE_REFUSED: readonly BlockKind[] = ["post_reset_cap", "sim_change", "inactive_reset"];

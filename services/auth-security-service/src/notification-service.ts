@@ -3,6 +3,7 @@ import { createRpcClient } from "@heydovo/sdk";
 import type { RpcStub } from "@heydovo/sdk";
 
 import type { EmailCodeSender } from "./email-codes";
+import type { EmailConfirmSender } from "./setup-email";
 
 /**
  * notification-service's private method for an emailed code (packages/contracts
@@ -19,6 +20,23 @@ export function emailCodeSenderFrom(stub: RpcStub): EmailCodeSender {
   return {
     async send(message, correlationId) {
       await client.sendSecurityCode(message, { correlationId });
+    },
+  };
+}
+
+/**
+ * notification-service's private `sendEmailConfirm` (D-096 item 1), on the same entrypoint: the
+ * confirm link to the pending address, checked against the contract (the link is `sensitive`,
+ * never logged). Any failure throws: the link was not sent (src/setup-email.ts logs it).
+ */
+export function emailConfirmSenderFrom(stub: RpcStub): EmailConfirmSender {
+  const client = createRpcClient(notificationMethods, stub, {
+    caller: "auth-security-service",
+    methods: ["sendEmailConfirm"],
+  });
+  return {
+    async send(message, correlationId) {
+      await client.sendEmailConfirm(message, { correlationId });
     },
   };
 }

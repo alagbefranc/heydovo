@@ -276,7 +276,13 @@ describe("postgresPasskeyStore", () => {
     const expiresAt = new Date(Date.UTC(2026, 11, 2, 12, 5));
     const db = recorder({
       [PASSKEY_TICKET_FIND_SQL]: [
-        { id: TICKET, user_id: USER, expires_at: expiresAt, used_at: null },
+        {
+          id: TICKET,
+          user_id: USER,
+          expires_at: expiresAt,
+          used_at: null,
+          email_used_at: expiresAt,
+        },
       ],
     });
     const store = postgresPasskeyStore(db.connect);
@@ -299,6 +305,7 @@ describe("postgresPasskeyStore", () => {
       userId: USER,
       expiresAt,
       usedAt: undefined,
+      emailUsedAt: expiresAt,
     });
     await expect(
       postgresPasskeyStore(recorder().connect).findTicketByHash("aa".repeat(32)),

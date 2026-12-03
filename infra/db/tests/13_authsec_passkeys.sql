@@ -103,13 +103,14 @@ select is(
           and has_column_privilege('svc_auth_app', a.attrelid, a.attname, 'update')
         order by 1),
   array['authsec.factor_state.cancelled_at', 'authsec.factor_state.cancelled_by',
-        'authsec.factor_state.counts_from', 'authsec.passkey_tickets.used_at',
+        'authsec.factor_state.counts_from', 'authsec.passkey_tickets.email_used_at',
+        'authsec.passkey_tickets.used_at',
         'authsec.passkeys.flagged_at', 'authsec.passkeys.revoked_at',
         'authsec.passkeys.sign_count', 'authsec.webauthn_challenges.pass_expires_at',
         'authsec.webauthn_challenges.pass_hash', 'authsec.webauthn_challenges.pass_used_at',
         'authsec.webauthn_challenges.passed_at', 'authsec.webauthn_challenges.passkey_id',
         'authsec.webauthn_challenges.used_at'],
-  'svc_auth_app updates only the sign count, revocation and flag, factor state, challenge and pass use, and ticket use');
+  'svc_auth_app updates only the sign count, revocation and flag, factor state, challenge and pass use, and ticket use (its email use since 0016)');
 
 select is(
   array(select r.rolname::text from pg_roles r
@@ -477,8 +478,8 @@ select is(
     pg_temp.run13($sql$insert into authsec.passkey_tickets
       (id, user_id, setup_link_id, token_hash, expires_at)
     values ($1::uuid, $2::uuid, $3::uuid, $4::text, $5::timestamptz)$sql$, array[:'t1', :'u2', :'l2', repeat('1', 64), (now() + interval '5 minutes')::text]),
-    (pg_temp.rows13($sql$select id, user_id, expires_at, used_at from authsec.passkey_tickets
-    where token_hash = $1::text$sql$, array[repeat('1', 64)]) -> 0 ->> 'id'),
+    (pg_temp.rows13($sql$select id, user_id, expires_at, used_at, email_used_at
+    from authsec.passkey_tickets where token_hash = $1::text$sql$, array[repeat('1', 64)]) -> 0 ->> 'id'),
     pg_temp.try_as('svc_auth_app', '{"actor_kind": "system"}', format(
       $q$ insert into authsec.passkey_tickets (id, user_id, setup_link_id, token_hash, expires_at) values (gen_random_uuid(), %L, %L, repeat('2', 64), now() + interval '11 minutes') $q$, :'u2', :'l2')),
     pg_temp.try_as('svc_auth_app', '{"actor_kind": "system"}', format(
@@ -623,20 +624,23 @@ select is(
     pg_temp.run13($sql$insert into authsec.passkey_tickets
       (id, user_id, setup_link_id, token_hash, expires_at)
     values ($1::uuid, $2::uuid, $3::uuid, $4::text, $5::timestamptz)$sql$, array[:'t2', :'u2', :'l2', repeat('3', 64), (now() + interval '5 minutes')::text]),
-    (pg_temp.rows13($sql$update authsec.passkey_tickets set used_at = now()
-    where user_id = $1::uuid and used_at is null and expires_at > now()
+    (pg_temp.rows13($sql$update authsec.passkey_tickets
+    set used_at = coalesce(used_at, now()), email_used_at = coalesce(email_used_at, now())
+    where user_id = $1::uuid and (used_at is null or email_used_at is null) and expires_at > now()
     returning id$sql$, array[:'u1']))::text,
-    (pg_temp.rows13($sql$update authsec.passkey_tickets set used_at = now()
-    where user_id = $1::uuid and used_at is null and expires_at > now()
-    returning id$sql$, array[:'u2']))::text,
-    (pg_temp.rows13($sql$update authsec.passkey_tickets set used_at = now()
-    where user_id = $1::uuid and used_at is null and expires_at > now()
+    (select jsonb_agg(x order by x ->> 'id') from jsonb_array_elements(pg_temp.rows13($sql$update authsec.passkey_tickets
+    set used_at = coalesce(used_at, now()), email_used_at = coalesce(email_used_at, now())
+    where user_id = $1::uuid and (used_at is null or email_used_at is null) and expires_at > now()
+    returning id$sql$, array[:'u2'])) x)::text,
+    (pg_temp.rows13($sql$update authsec.passkey_tickets
+    set used_at = coalesce(used_at, now()), email_used_at = coalesce(email_used_at, now())
+    where user_id = $1::uuid and (used_at is null or email_used_at is null) and expires_at > now()
     returning id$sql$, array[:'u2']))::text,
     (pg_temp.rows13($sql$update authsec.passkey_tickets set used_at = now()
     where id = $1::uuid and used_at is null and expires_at > now()
     returning user_id$sql$, array[:'t2']))::text],
-  array['ok:1', '[]', jsonb_build_array(jsonb_build_object('id', :'t2'))::text, '[]', '[]'],
-  'PASSKEY_TICKETS_VOID_SQL voids only that person''s live tickets (a used one stays as it is), and a voided ticket registers nothing');
+  array['ok:1', '[]', jsonb_build_array(jsonb_build_object('id', :'t1'), jsonb_build_object('id', :'t2'))::text, '[]', '[]'],
+  'PASSKEY_TICKETS_VOID_SQL voids only that person''s live tickets (one whose passkey was registered keeps an email use, which it voids too, 0016), and a voided ticket registers nothing');
 
 select * from finish();
 rollback;

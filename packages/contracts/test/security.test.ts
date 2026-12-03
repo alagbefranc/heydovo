@@ -363,7 +363,9 @@ describe("what a browser can reach", () => {
         "admin-service.assignReviewItem <- admin-portal",
         "admin-service.listReviewItems <- admin-portal",
         "admin-service.resolveReviewItem <- admin-portal",
+        "auth-security-service.addEmail <- secure-pages",
         "auth-security-service.approveStaffAction <- admin-portal",
+        "auth-security-service.confirmEmail <- secure-pages",
         "auth-security-service.finishEmailCode <- secure-pages",
         "auth-security-service.finishPasskeyCheck <- secure-pages",
         "auth-security-service.finishPasskeyRegistration <- secure-pages",
@@ -622,7 +624,13 @@ describe("the allowed-caller tables of wallet-payments and auth-security", () =>
     expect(allow.guarded["notification-service"]).toEqual({
       [NOTIFICATION_SECURITY_ENTRYPOINT]: [...notificationMethods.sendSecurityCode.callers].sort(),
     });
-    expect(notificationMethods.sendSecurityCode.callers).toEqual(["auth-security-service"]);
+    // Every method on it (the emailed code, and the email-confirm link, D-096 item 1) has exactly
+    // that one caller, and its address-bearing fields are never logged.
+    for (const def of Object.values(notificationMethods)) {
+      expect(def.callers, def.id).toEqual(["auth-security-service"]);
+      expect(def.web, def.id).toBeUndefined();
+    }
+    expect(notificationMethods.sendEmailConfirm.sensitive).toEqual(["confirmUrl", "addressHash"]);
   });
 
   it("user-service's address entrypoint is what the binding allow-list enforces (D-095 item 1)", () => {

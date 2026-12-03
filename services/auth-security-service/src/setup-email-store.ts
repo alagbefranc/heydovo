@@ -1,0 +1,42 @@
+/**
+ * The tables behind the email given on the setup page (migration 0016; src/db.ts
+ * `postgresSetupEmailStore`, test/setup-email-helpers.ts its memory twin).
+ */
+
+export interface NewSetupEmail {
+  ticketId: string;
+  userId: string;
+  /** The email factor's id: also user-service's pending id (D-096 item 7). */
+  factorId: string;
+  factorStateId: string;
+  addressHash: string;
+  keyVersion: number;
+  linkId: string;
+  linkTokenHash: string;
+  linkMinutes: number;
+}
+
+export interface ConfirmLinkRow {
+  linkId: string;
+  userId: string;
+  expiresAt: Date;
+  usedAt: Date | undefined;
+  factorId: string;
+  /** Not confirmed, removed or cancelled yet. */
+  open: boolean;
+}
+
+export interface SetupEmailStore {
+  /**
+   * In one transaction: the ticket's email use (`used` when gone), the person's unconfirmed email
+   * replaced (a confirmed one refuses: `confirmed`), the confirm link, the email and its waiting
+   * factor. A refusal changes nothing.
+   */
+  add(email: NewSetupEmail): Promise<{ expiresAt: Date } | "used" | "confirmed">;
+  findConfirm(tokenHash: string): Promise<ConfirmLinkRow | undefined>;
+  /**
+   * In one transaction: the link used (`used` when not live), the email confirmed and counting from
+   * now (`gone` when replaced or cancelled). A refusal changes nothing.
+   */
+  confirm(linkId: string, factorId: string): Promise<"confirmed" | "used" | "gone">;
+}

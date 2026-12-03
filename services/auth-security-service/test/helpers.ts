@@ -1,5 +1,6 @@
 import { memoryEmailStore } from "./email-helpers";
 import type { MemoryEmailStore } from "./email-helpers";
+import { memorySetupEmailStore } from "./setup-email-helpers";
 import { uuidv7 } from "../src/lib/ids";
 import { createLogger } from "../src/lib/logger";
 import type { Logger } from "../src/lib/logger";
@@ -458,6 +459,11 @@ export async function testDeps(
     emails,
     // No notification-service binding by default: the emailed-code methods are UNAVAILABLE.
     emailSender: undefined,
+    // Slice 6 part 3b-1: the setup page's email. No key, user-service or sender by default.
+    setupEmails: memorySetupEmailStore(store, passkeys, emails, clock.now),
+    emailHasher: undefined,
+    emailAddresses: undefined,
+    emailConfirmSender: undefined,
     webauthn: { rpId: RP_ID, origin: ORIGIN },
     pinStore,
     hasher,

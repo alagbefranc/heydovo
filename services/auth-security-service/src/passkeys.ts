@@ -362,7 +362,10 @@ const REGISTRATION_HELD: readonly BlockKind[] = [
 export type RegistrationDeps = PasskeyDeps & Pick<PinDeps, "pinStore">;
 
 /** FORBIDDEN while Frozen or blocked, as `setPin` answers (D-093 review M-b). */
-async function refuseIfHeld(deps: RegistrationDeps, userId: string): Promise<void> {
+export async function refuseIfHeld(
+  deps: Pick<RegistrationDeps, "pinStore">,
+  userId: string,
+): Promise<void> {
   const held = await deps.pinStore.transaction((tx) => tx.activeBlocks(userId, REGISTRATION_HELD));
   if (held.length > 0) throw refuse("FORBIDDEN");
 }
