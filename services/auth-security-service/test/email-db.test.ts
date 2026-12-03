@@ -58,15 +58,23 @@ const HASH = "ab".repeat(32);
 
 describe("postgresEmailStore", () => {
   it("countingEmail reads the email that counts, read-only", async () => {
-    const db = recorder({ [EMAIL_COUNTING_SQL]: [{ id: EMAIL, address_hash: HASH }] });
+    const db = recorder({
+      [EMAIL_COUNTING_SQL]: [{ id: EMAIL, address_hash: HASH, key_version: 2 }],
+    });
     await expect(postgresEmailStore(db.connect).countingEmail(USER)).resolves.toEqual({
       id: EMAIL,
       addressHash: HASH,
+      keyVersion: 2,
     });
     expect(db.queries.find((q) => q.text === EMAIL_COUNTING_SQL)?.values).toEqual([USER]);
     expect(begins(db)).toEqual(["begin transaction read only"]);
     const none = recorder();
     await expect(postgresEmailStore(none.connect).countingEmail(USER)).resolves.toBeUndefined();
+    // A key version outside 1 to 9 is our data's fault: refused, never sent on.
+    const odd = recorder({
+      [EMAIL_COUNTING_SQL]: [{ id: EMAIL, address_hash: HASH, key_version: 10 }],
+    });
+    await expect(postgresEmailStore(odd.connect).countingEmail(USER)).rejects.toBeDefined();
   });
 
   it("locked asks with 10 wrong codes and 24 hours (D-094 item 2)", async () => {

@@ -6,7 +6,7 @@ Every contract is a **v1 draft** until its service is built. "From" says where a
 `documented` (written in the docs), `designed` (worked out in this package) or `mixed`.
 A named type such as `Uuid`, `Cents` or `E164` is defined in `src/common`.
 
-Totals: 133 methods (62 web-facing), 89 events, 22 agent tools, 48 templates.
+Totals: 136 methods (62 web-facing), 89 events, 22 agent tools, 48 templates.
 
 ## admin-service
 
@@ -184,7 +184,7 @@ Totals: 133 methods (62 web-facing), 89 events, 22 agent tools, 48 templates.
 
 | Method | Kind | Exposure | Called by | Input | Output | Never logged | From | Open question |
 |---|---|---|---|---|---|---|---|---|
-| `sendSecurityCode` | write | internal | auth-security-service | { userId: Uuid, addressHash: EmailAddressHash, purpose: EmailCodePurpose, code: OtpCode, expiresAt: IsoUtc, locale: Locale, idempotencyKey: IdempotencyKey } | { sent: true } | in: code, in: addressHash | designed | FORBIDDEN when the stored address's hash is not `addressHash`; NOT_FOUND when the person has no address. A retry with the same key sends nothing new and answers the same. Built at notification-service's own step (D-094 Status); auth-security calls it through a binding its tests fake. |
+| `sendSecurityCode` | write | internal | auth-security-service | { userId: Uuid, addressHash: EmailAddressHash, addressKeyVersion: EmailKeyVersion, purpose: EmailCodePurpose, code: OtpCode, expiresAt: IsoUtc, locale: Locale, idempotencyKey: IdempotencyKey } | { sent: true } | in: code, in: addressHash | designed | notification-service hashes the stored address with the key of `addressKeyVersion` (an unknown version is FORBIDDEN). FORBIDDEN when the stored address's hash is not `addressHash`; NOT_FOUND when the person has no address. A retry with the same key sends nothing new and answers the same. Built at notification-service's own step (D-094 Status); auth-security calls it through a binding its tests fake. |
 
 ### Events it publishes
 
@@ -288,6 +288,9 @@ Totals: 133 methods (62 web-facing), 89 events, 22 agent tools, 48 templates.
 | `setOnboardingStep` | write | internal | agent-orchestrator | { userId: Uuid, step: OnboardingStep, data?: { language?: Locale, firstName?: string, addressId?: Uuid }, idempotencyKey: IdempotencyKey } | { step: OnboardingStep, updatedAt: IsoUtc } | – | designed | VERIFIED is reached only from events (auth.phone_verified + consents + pin.set); a call that asks for VERIFIED is INVALID_TRANSITION. |
 | `exportData` | write | **web-facing** (SecurePagesApi; link: privacy, confirmed by OTP; never from the browser: userId; strict rate limit; Turnstile) | admin-service | { userId: Uuid, kind: "access" \| "portability", idempotencyKey: IdempotencyKey } | { requestId: Uuid, kind: PrivacyRequestKind, status: PrivacyRequestStatus, dueAt: IsoUtc } | – | designed | Open question: how the export reaches the user (a `privacy` link to download it, or email) is not documented. `correct` requests have no method of their own: profile and address changes, or staff [CONFIRM]. |
 | `closeAccount` | write | **web-facing** (SecurePagesApi; link: privacy, confirmed by OTP; never from the browser: userId; strict rate limit; Turnstile) | admin-service | { userId: Uuid, mode: UserCloseMode, approvalIds?: ApprovalId[], idempotencyKey: IdempotencyKey } | { closedAt: IsoUtc, refundedCents: Cents, remainderCents: Cents, erasureDueAt: IsoUtc } | in: approvalIds | mixed | user-service then calls wallet.closeWallet for the same user, passing on the staff approvals for a staff closing (the owner's own closing needs the privacy-page OTP step-up, else OTP_REQUIRED). [CONFIRM] who chooses `mode` (a deletion request or a closed account) and what each mode means per service. |
+| `saveEmailAddress` | write | internal | auth-security-service | { userId: Uuid, pendingId: Uuid, email: EmailAddress, idempotencyKey: IdempotencyKey } | { saved: true } | in: email | designed | On the `AuthSecurityProfileApi` entrypoint only auth-security binds (USER_SECURITY_ENTRYPOINT). A retry with the same key saves nothing new and answers the same. Built at user-service's own step (D-095, D-096 Status); auth-security calls it through a binding its tests fake. |
+| `confirmEmailAddress` | write | internal | auth-security-service | { userId: Uuid, pendingId: Uuid, idempotencyKey: IdempotencyKey } | { confirmed: true } | – | designed | On `AuthSecurityProfileApi` (USER_SECURITY_ENTRYPOINT). A retry with the same key answers the same. Built at user-service's own step. |
+| `getSecurityEmail` | read | internal | notification-service | { userId: Uuid, which: SecurityEmailWhich, pendingId?: Uuid } | { email: EmailAddress } | out: email | designed | On the `NotificationEmailApi` entrypoint only notification-service binds (USER_NOTIFICATION_ENTRYPOINT). Built at user-service's own step. |
 
 ### Events it publishes
 

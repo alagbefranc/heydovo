@@ -12,6 +12,7 @@ export const notificationRpcFixtures: RpcFixtures<typeof notificationMethods> = 
         {
           userId: sample.userId,
           addressHash,
+          addressKeyVersion: 1,
           purpose: "pin_reset",
           code: "123456",
           expiresAt: sample.later,
@@ -21,6 +22,7 @@ export const notificationRpcFixtures: RpcFixtures<typeof notificationMethods> = 
         {
           userId: sample.userId,
           addressHash,
+          addressKeyVersion: 1,
           purpose: "unfreeze",
           code: "000000",
           expiresAt: sample.later,
@@ -30,6 +32,36 @@ export const notificationRpcFixtures: RpcFixtures<typeof notificationMethods> = 
       ],
       invalid: [
         {},
+        // The key version that made the hash is required (D-095 item 2), 1 to 9.
+        {
+          userId: sample.userId,
+          addressHash,
+          addressKeyVersion: 10,
+          purpose: "pin_reset",
+          code: "123456",
+          expiresAt: sample.later,
+          locale: "en",
+          idempotencyKey: "email-code-1",
+        },
+        {
+          userId: sample.userId,
+          addressHash,
+          addressKeyVersion: 0,
+          purpose: "pin_reset",
+          code: "123456",
+          expiresAt: sample.later,
+          locale: "en",
+          idempotencyKey: "email-code-1",
+        },
+        {
+          userId: sample.userId,
+          addressHash,
+          purpose: "pin_reset",
+          code: "123456",
+          expiresAt: sample.later,
+          locale: "en",
+          idempotencyKey: "email-code-1",
+        },
         // An address instead of its hash.
         {
           userId: sample.userId,
@@ -53,6 +85,7 @@ export const notificationRpcFixtures: RpcFixtures<typeof notificationMethods> = 
         {
           userId: sample.userId,
           addressHash,
+          addressKeyVersion: 1,
           purpose: "setup",
           code: "123456",
           expiresAt: sample.later,
@@ -62,6 +95,7 @@ export const notificationRpcFixtures: RpcFixtures<typeof notificationMethods> = 
         {
           userId: sample.userId,
           addressHash,
+          addressKeyVersion: 1,
           purpose: "pin_reset",
           code: "12345",
           expiresAt: sample.later,

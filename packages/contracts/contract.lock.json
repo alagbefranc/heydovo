@@ -585,7 +585,7 @@
   },
   "rpc:notification-service.sendSecurityCode@1": {
     "status": "draft",
-    "fingerprint": "d578f47e1c34bd21"
+    "fingerprint": "65961b6075e423a9"
   },
   "rpc:order-booking-service.accept@1": {
     "status": "draft",
@@ -699,6 +699,10 @@
     "status": "draft",
     "fingerprint": "7a41eb30d0e7a27b"
   },
+  "rpc:user-service.confirmEmailAddress@1": {
+    "status": "draft",
+    "fingerprint": "e1b9b7a718f190a2"
+  },
   "rpc:user-service.createPending@1": {
     "status": "draft",
     "fingerprint": "29faac4d5e74badf"
@@ -723,6 +727,10 @@
     "status": "draft",
     "fingerprint": "355fc7b84991df4b"
   },
+  "rpc:user-service.getSecurityEmail@1": {
+    "status": "draft",
+    "fingerprint": "df38879328fbf081"
+  },
   "rpc:user-service.listAddresses@1": {
     "status": "draft",
     "fingerprint": "df48b36d3094fdc9"
@@ -730,6 +738,10 @@
   "rpc:user-service.recordConsent@1": {
     "status": "draft",
     "fingerprint": "faec078434de6c4a"
+  },
+  "rpc:user-service.saveEmailAddress@1": {
+    "status": "draft",
+    "fingerprint": "8b15ac61443f8888"
   },
   "rpc:user-service.setDefaultAddress@1": {
     "status": "draft",

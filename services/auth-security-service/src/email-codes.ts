@@ -50,6 +50,7 @@ const PURPOSES = ["pin_reset", "unfreeze"] as const;
 export interface EmailCodeMessage {
   userId: string;
   addressHash: string;
+  addressKeyVersion: number;
   purpose: (typeof PURPOSES)[number];
   code: string;
   expiresAt: string;
@@ -163,6 +164,7 @@ async function deliver(
       {
         userId: link.userId,
         addressHash: email.addressHash,
+        addressKeyVersion: email.keyVersion,
         purpose: link.purpose as EmailCodeMessage["purpose"],
         code: challenge.code,
         expiresAt: challenge.expiresAt.toISOString(),

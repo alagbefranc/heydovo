@@ -111,13 +111,16 @@ describe("Config", () => {
     }
   });
 
-  it("takes EMAIL_HASH_KEY as optional, with a pepper's shape (D-094 item 1)", () => {
+  it("takes EMAIL_HASH_KEY_V1 to _V9 as optional, each with a pepper's shape (D-094 item 1, D-095 item 2)", () => {
     const key = "a-made-up-email-hash-key-for-the-config-test-0123";
-    expect(problemsOf({ ...staging, EMAIL_HASH_KEY: key })).toEqual([]);
-    for (const bad of ["", "x".repeat(31), `${key} with space`]) {
-      expect(problemsOf({ ...staging, EMAIL_HASH_KEY: bad })).toEqual(["EMAIL_HASH_KEY: invalid"]);
+    for (const version of [1, 2, 9]) {
+      const name = `EMAIL_HASH_KEY_V${String(version)}`;
+      expect(problemsOf({ ...staging, [name]: key })).toEqual([]);
+      for (const bad of ["", "x".repeat(31), `${key} with space`]) {
+        expect(problemsOf({ ...staging, [name]: bad })).toEqual([`${name}: invalid`]);
+      }
+      expect(problemsOf({ ...staging, [name]: "short" }).join()).not.toContain("short");
     }
-    expect(problemsOf({ ...staging, EMAIL_HASH_KEY: "short" }).join()).not.toContain("short");
   });
 
   it("takes SECURE_LINK_BASE_URL as an https URL ending in /l/, in every environment", () => {

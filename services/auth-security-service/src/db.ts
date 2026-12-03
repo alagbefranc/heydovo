@@ -1650,7 +1650,7 @@ const EMAIL_COUNTS = `e.confirmed_at is not null and e.removed_at is null
       and f.counts_from <= now()`;
 
 /** The person's confirmed email that counts now (at most one is not removed). */
-export const EMAIL_COUNTING_SQL = `select e.id, e.address_hash from authsec.email_factors e
+export const EMAIL_COUNTING_SQL = `select e.id, e.address_hash, e.key_version from authsec.email_factors e
     join authsec.factor_state f on f.email_factor_id = e.id
     where e.user_id = $1::uuid and ${EMAIL_COUNTS}
     order by e.created_at desc, e.id desc
@@ -1732,7 +1732,11 @@ export const EMAIL_CODES_VOID_SQL = `update authsec.email_challenges
         or (pass_hash is not null and pass_used_at is null and pass_expires_at > now()))
     returning id`;
 
-const EmailRecord = z.object({ id: Id, address_hash: z.string().regex(/^[0-9a-f]{64}$/) });
+const EmailRecord = z.object({
+  id: Id,
+  address_hash: z.string().regex(/^[0-9a-f]{64}$/),
+  key_version: z.number().int().min(1).max(9),
+});
 const LockedRecord = z.object({ locked: z.boolean() });
 const EmailChallengeRecord = z.object({
   id: Id,
@@ -1763,7 +1767,7 @@ export function postgresEmailStore(connect: Connect): EmailStore {
         const { rows } = await db.query(EMAIL_COUNTING_SQL, [userId]);
         if (rows[0] === undefined) return undefined;
         const r = EmailRecord.parse(rows[0]);
-        return { id: r.id, addressHash: r.address_hash };
+        return { id: r.id, addressHash: r.address_hash, keyVersion: r.key_version };
       }),
     locked: (userId) => withSystemActor(connect, (db) => emailLocked(db, userId)),
     startChallenge: (challenge, maxSends, since) =>

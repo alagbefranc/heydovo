@@ -14,6 +14,9 @@ import {
   BACKUP_ENTRYPOINTS,
   NOTIFICATION_SECURITY_ENTRYPOINT,
   notificationMethods,
+  USER_NOTIFICATION_ENTRYPOINT,
+  USER_SECURITY_ENTRYPOINT,
+  userServiceMethods,
   WALLET_MONEY_METHODS,
   WEB_API,
   WEB_ENTRYPOINT,
@@ -620,6 +623,30 @@ describe("the allowed-caller tables of wallet-payments and auth-security", () =>
       [NOTIFICATION_SECURITY_ENTRYPOINT]: [...notificationMethods.sendSecurityCode.callers].sort(),
     });
     expect(notificationMethods.sendSecurityCode.callers).toEqual(["auth-security-service"]);
+  });
+
+  it("user-service's address entrypoint is what the binding allow-list enforces (D-095 item 1)", () => {
+    const allowFile = fileURLToPath(
+      new URL("../../../infra/bindings/allow-list.json", import.meta.url),
+    );
+    const allow = JSON.parse(readFileSync(allowFile, "utf8")) as {
+      guarded: Record<string, Record<string, string[]>>;
+    };
+    // auth-security's row, notification-service's (D-096 item 8) and api-gateway's web entrypoint
+    // (WEB_ENTRYPOINT, D-096 item 9), nothing else.
+    expect(allow.guarded["user-service"]).toEqual({
+      [USER_SECURITY_ENTRYPOINT]: ["auth-security-service"],
+      [USER_NOTIFICATION_ENTRYPOINT]: ["notification-service"],
+      [WEB_ENTRYPOINT["secure-pages"]]: ["api-gateway"],
+    });
+    expect(userServiceMethods.saveEmailAddress.callers).toEqual(["auth-security-service"]);
+    expect(userServiceMethods.confirmEmailAddress.callers).toEqual(["auth-security-service"]);
+    expect(userServiceMethods.getSecurityEmail.callers).toEqual(["notification-service"]);
+    // The address is sensitive: never in an error, a log or a trace.
+    expect(userServiceMethods.saveEmailAddress.sensitive).toEqual(["email"]);
+    expect(userServiceMethods.getSecurityEmail.sensitiveOutput).toEqual(["email"]);
+    // Never in the general profile the conversation model reads (D-096 item 8).
+    expect(Object.keys(userServiceMethods.getById.output.shape)).not.toContain("email");
   });
 
   it("are what the binding allow-list enforces (infra/bindings/allow-list.json)", () => {

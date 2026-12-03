@@ -139,10 +139,10 @@ select is(
           (%L, repeat('a', 63) || '3', %L, 'pin_reset', now() + interval '30 minutes') $q$,
       :'l1', :'u1', :'l2', :'u2', :'l3', :'u3')),
     pg_temp.as_actor('svc_auth_app', '{"actor_kind": "system"}', format(
-      $q$ insert into authsec.email_factors (id, user_id, address_hash, created_at, confirmed_at) values
-          (%L, %L, repeat('c', 64), now() - interval '2 hours', now() - interval '2 hours'),
-          (%L, %L, repeat('d', 64), now() - interval '2 hours', null),
-          (%L, %L, repeat('f', 64), now() - interval '2 hours', null) $q$,
+      $q$ insert into authsec.email_factors (id, user_id, address_hash, key_version, created_at, confirmed_at) values
+          (%L, %L, repeat('c', 64), 1, now() - interval '2 hours', now() - interval '2 hours'),
+          (%L, %L, repeat('d', 64), 1, now() - interval '2 hours', null),
+          (%L, %L, repeat('f', 64), 1, now() - interval '2 hours', null) $q$,
       :'e1', :'u1', :'e2', :'u2', :'e3', :'u3')),
     pg_temp.as_actor('svc_auth_app', '{"actor_kind": "system"}', format(
       $q$ insert into authsec.factor_state (id, user_id, kind, email_factor_id, counts_from, created_at) values
@@ -153,10 +153,10 @@ select is(
       $q$ insert into authsec.factor_state (id, user_id, kind, email_factor_id, counts_from)
           values (gen_random_uuid(), %L, 'email', %L, null) $q$, :'u2', :'e3')),
     pg_temp.as_actor('svc_auth_app', '{"actor_kind": "system"}', format(
-      $q$ insert into authsec.email_factors (id, user_id, address_hash) values (gen_random_uuid(), %L, repeat('e', 64)) $q$,
+      $q$ insert into authsec.email_factors (id, user_id, address_hash, key_version) values (gen_random_uuid(), %L, repeat('e', 64), 1) $q$,
       :'u1')),
     pg_temp.as_actor('svc_auth_app', '{"actor_kind": "system"}', format(
-      $q$ insert into authsec.email_factors (id, user_id, address_hash) values (gen_random_uuid(), %L, 'person@example.com') $q$,
+      $q$ insert into authsec.email_factors (id, user_id, address_hash, key_version) values (gen_random_uuid(), %L, 'person@example.com', 1) $q$,
       :'u3'))],
   array['ok:3', 'ok:3', 'ok:2', '23503', '23505', '23514'],
   'links, three emails (one confirmed) and their factors; a factor is its email''s person''s, one live email per person, and only a 64-hex hash is ever an address');
@@ -164,28 +164,28 @@ select is(
 -- Counting -----------------------------------------------------------------------------------------
 select is(
   array[
-    (pg_temp.rows14($sql$select e.id, e.address_hash from authsec.email_factors e
+    (pg_temp.rows14($sql$select e.id, e.address_hash, e.key_version from authsec.email_factors e
     join authsec.factor_state f on f.email_factor_id = e.id
     where e.user_id = $1::uuid and e.confirmed_at is not null and e.removed_at is null
       and f.user_id = e.user_id and f.cancelled_at is null and f.counts_from is not null
       and f.counts_from <= now()
     order by e.created_at desc, e.id desc
     limit 1$sql$, array[:'u1']) -> 0 ->> 'id'),
-    (pg_temp.rows14($sql$select e.id, e.address_hash from authsec.email_factors e
+    (pg_temp.rows14($sql$select e.id, e.address_hash, e.key_version from authsec.email_factors e
     join authsec.factor_state f on f.email_factor_id = e.id
     where e.user_id = $1::uuid and e.confirmed_at is not null and e.removed_at is null
       and f.user_id = e.user_id and f.cancelled_at is null and f.counts_from is not null
       and f.counts_from <= now()
     order by e.created_at desc, e.id desc
     limit 1$sql$, array[:'u1']) -> 0 ->> 'address_hash'),
-    (pg_temp.rows14($sql$select e.id, e.address_hash from authsec.email_factors e
+    (pg_temp.rows14($sql$select e.id, e.address_hash, e.key_version from authsec.email_factors e
     join authsec.factor_state f on f.email_factor_id = e.id
     where e.user_id = $1::uuid and e.confirmed_at is not null and e.removed_at is null
       and f.user_id = e.user_id and f.cancelled_at is null and f.counts_from is not null
       and f.counts_from <= now()
     order by e.created_at desc, e.id desc
     limit 1$sql$, array[:'u2']))::text,
-    (pg_temp.rows14($sql$select e.id, e.address_hash from authsec.email_factors e
+    (pg_temp.rows14($sql$select e.id, e.address_hash, e.key_version from authsec.email_factors e
     join authsec.factor_state f on f.email_factor_id = e.id
     where e.user_id = $1::uuid and e.confirmed_at is not null and e.removed_at is null
       and f.user_id = e.user_id and f.cancelled_at is null and f.counts_from is not null
@@ -347,7 +347,7 @@ select is(
     pg_temp.as_actor('svc_auth_app', '{"actor_kind": "user"}', 'select 1 from authsec.email_challenges'),
     pg_temp.as_actor('svc_auth_app', '{"actor_kind": "user"}', 'select 1 from authsec.email_code_failures'),
     pg_temp.try_as('svc_auth_app', '{"actor_kind": "user"}', format(
-      $q$ insert into authsec.email_factors (id, user_id, address_hash) values (gen_random_uuid(), %L, repeat('a', 64)) $q$, :'u3')),
+      $q$ insert into authsec.email_factors (id, user_id, address_hash, key_version) values (gen_random_uuid(), %L, repeat('a', 64), 1) $q$, :'u3')),
     pg_temp.try_as('svc_auth_app', '{"actor_kind": "user"}', format(
       $q$ insert into authsec.email_challenges (id, user_id, link_id, code_hash, expires_at)
           values (gen_random_uuid(), %L, %L, repeat('a', 64), now() + interval '10 minutes') $q$, :'u1', :'l1')),
@@ -368,7 +368,7 @@ select is(
     pg_temp.as_actor('svc_notify_app', '{"actor_kind": "system"}', 'select 1 from authsec.email_challenges'),
     pg_temp.as_actor('svc_notify_app', '{"actor_kind": "system"}', 'select 1 from authsec.email_code_failures'),
     pg_temp.try_as('svc_notify_app', '{"actor_kind": "system"}', format(
-      $q$ insert into authsec.email_factors (id, user_id, address_hash) values (gen_random_uuid(), %L, repeat('a', 64)) $q$, :'u3')),
+      $q$ insert into authsec.email_factors (id, user_id, address_hash, key_version) values (gen_random_uuid(), %L, repeat('a', 64), 1) $q$, :'u3')),
     pg_temp.try_as('svc_notify_app', '{"actor_kind": "system"}', format(
       $q$ update authsec.email_challenges set ended_at = now() where id = %L $q$, :'c9'))],
   array['42501', '42501', '42501', '42501', '42501'],
@@ -576,7 +576,7 @@ select is(
       and f.user_id = e.user_id and f.cancelled_at is null and f.counts_from is not null
       and f.counts_from <= now())
     returning c.id$sql$, array[:'l1', :'u1', repeat('d', 64)]))::text,
-    (pg_temp.rows14($sql$select e.id, e.address_hash from authsec.email_factors e
+    (pg_temp.rows14($sql$select e.id, e.address_hash, e.key_version from authsec.email_factors e
     join authsec.factor_state f on f.email_factor_id = e.id
     where e.user_id = $1::uuid and e.confirmed_at is not null and e.removed_at is null
       and f.user_id = e.user_id and f.cancelled_at is null and f.counts_from is not null

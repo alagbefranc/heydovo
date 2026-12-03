@@ -144,6 +144,16 @@ describe("startEmailCode: the code goes to the confirmed address only (D-081 C8,
     expect(d.logs.join("\n")).not.toContain(message?.code ?? "x");
   });
 
+  it("sends the key version that made the address's hash (D-095 item 2)", async () => {
+    const d = await deps();
+    const userId = uuidv7();
+    d.pinStore.pins.set(userId, pinRow(userId, PIN));
+    confirmedEmail(d.emails, userId, { keyVersion: 2, addressHash: "ef".repeat(32) });
+    const { token } = await link(d, userId);
+    await start(d, token);
+    expect(d.sender.sent[0]).toMatchObject({ addressHash: "ef".repeat(32), addressKeyVersion: 2 });
+  });
+
   it("answers the same and sends nothing without a confirmed email that counts (no oracle)", async () => {
     const d = await deps();
     const cases: ((userId: string) => void)[] = [
@@ -277,6 +287,7 @@ describe("emailCodeSenderFrom: notification-service's private method through the
   const message = (): EmailCodeMessage => ({
     userId: uuidv7(),
     addressHash: "ab".repeat(32),
+    addressKeyVersion: 1,
     purpose: "pin_reset",
     code: "123456",
     expiresAt: new Date(NOW).toISOString(),
@@ -301,10 +312,16 @@ describe("emailCodeSenderFrom: notification-service's private method through the
     const sender = emailCodeSenderFrom(fake.stub);
     await expect(sender.send(message(), uuidv7())).rejects.toMatchObject({ code: "FORBIDDEN" });
     const before = fake.calls.length;
-    await expect(sender.send({ ...message(), code: "12345" }, uuidv7())).rejects.toBeDefined();
-    await expect(
-      sender.send({ ...message(), addressHash: "AB".repeat(32) }, uuidv7()),
-    ).rejects.toBeDefined();
+    await expect(sender.send({ ...message(), code: "12345" }, uuidv7())).rejects.toMatchObject({
+      name: "RpcError",
+      code: "VALIDATION_FAILED",
+    });
+    for (const bad of [{ addressHash: "AB".repeat(32) }, { addressKeyVersion: 10 }]) {
+      await expect(sender.send({ ...message(), ...bad }, uuidv7())).rejects.toMatchObject({
+        name: "RpcError",
+        code: "VALIDATION_FAILED",
+      });
+    }
     expect(fake.calls).toHaveLength(before);
   });
 });

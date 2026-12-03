@@ -8,6 +8,7 @@ import {
   Bsuid,
   Cents,
   E164,
+  EmailAddress,
   IdempotencyKey,
   IsoUtc,
   Locale,
@@ -105,6 +106,24 @@ const PrivacyRequest = z.object({
   status: PrivacyRequestStatus,
   dueAt: IsoUtc,
 });
+
+/**
+ * The entrypoint auth-security binds for the person's email address (D-095 item 1); no other Worker
+ * may (infra/bindings/allow-list.json). auth-security's `getById` goes through it too.
+ */
+export const USER_SECURITY_ENTRYPOINT = "AuthSecurityProfileApi";
+
+/**
+ * The entrypoint notification-service binds to read the address it sends a security email to
+ * (D-096 item 8); no other Worker may. The address is never in `UserProfile`, so the conversation
+ * model never sees it.
+ */
+export const USER_NOTIFICATION_ENTRYPOINT = "NotificationEmailApi";
+
+/** Which of the person's addresses: the confirmed one, or the pending one being confirmed. */
+export const SecurityEmailWhich = z
+  .enum(["confirmed", "pending"])
+  .meta({ id: "SecurityEmailWhich" });
 
 export const userServiceMethods = defineMethods("user-service", {
   getByPhone: {
@@ -313,5 +332,66 @@ export const userServiceMethods = defineMethods("user-service", {
     sensitive: ["approvalIds"],
     shape: "mixed",
     note: "user-service then calls wallet.closeWallet for the same user, passing on the staff approvals for a staff closing (the owner's own closing needs the privacy-page OTP step-up, else OTP_REQUIRED). [CONFIRM] who chooses `mode` (a deletion request or a closed account) and what each mode means per service.",
+  },
+
+  /**
+   * Keeps an address the person gave as **pending** (D-095 item 1, D-096 item 7): the setup or factor
+   * page sends it to auth-security, which keeps only its keyed hash (as the email factor
+   * `pendingId`) and passes the address here. A confirmed address is never replaced by this: it,
+   * and its hash in auth-security, keep working until `confirmEmailAddress` swaps the pending one
+   * in. A newer pending address replaces an older pending one.
+   */
+  saveEmailAddress: {
+    kind: "write",
+    callers: ["auth-security-service"],
+    input: z.strictObject({
+      userId: Uuid,
+      /** auth-security's email factor this address is for; `confirmEmailAddress` names it again. */
+      pendingId: Uuid,
+      email: EmailAddress,
+      idempotencyKey: IdempotencyKey,
+    }),
+    output: z.object({ saved: z.literal(true) }),
+    errors: ["NOT_FOUND"],
+    sensitive: ["email"],
+    shape: "designed",
+    note: "On the `AuthSecurityProfileApi` entrypoint only auth-security binds (USER_SECURITY_ENTRYPOINT). A retry with the same key saves nothing new and answers the same. Built at user-service's own step (D-095, D-096 Status); auth-security calls it through a binding its tests fake.",
+  },
+
+  /**
+   * Swaps the pending address in as the confirmed one, once its confirm link is used (D-096 item
+   * 7); the old confirmed address is erased. NOT_FOUND when no pending address of that `pendingId`
+   * is held (a newer one replaced it, or it was already swapped): nothing changes then.
+   */
+  confirmEmailAddress: {
+    kind: "write",
+    callers: ["auth-security-service"],
+    input: z.strictObject({ userId: Uuid, pendingId: Uuid, idempotencyKey: IdempotencyKey }),
+    output: z.object({ confirmed: z.literal(true) }),
+    errors: ["NOT_FOUND"],
+    shape: "designed",
+    note: "On `AuthSecurityProfileApi` (USER_SECURITY_ENTRYPOINT). A retry with the same key answers the same. Built at user-service's own step.",
+  },
+
+  /**
+   * The address notification-service sends a security email to (D-096 item 8): the confirmed one
+   * (an emailed code, the email to the old address), or the pending one named by `pendingId` (its
+   * confirm message). notification-service checks its keyed hash against auth-security's before it
+   * sends. NOT_FOUND when there is none.
+   */
+  getSecurityEmail: {
+    kind: "read",
+    callers: ["notification-service"],
+    input: z
+      .strictObject({ userId: Uuid, which: SecurityEmailWhich, pendingId: Uuid.optional() })
+      .refine((v) => (v.which === "pending") === (v.pendingId !== undefined), {
+        message: "A pending address is read by its pendingId, the confirmed one without",
+        path: ["pendingId"],
+      }),
+    output: z.object({ email: EmailAddress }),
+    errors: ["NOT_FOUND"],
+    sensitiveOutput: ["email"],
+    shape: "designed",
+    note: "On the `NotificationEmailApi` entrypoint only notification-service binds (USER_NOTIFICATION_ENTRYPOINT). Built at user-service's own step.",
   },
 });

@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import {
   EmailAddressHash,
+  EmailKeyVersion,
   IdempotencyKey,
   IsoUtc,
   Locale,
@@ -38,6 +39,8 @@ export const notificationMethods = defineMethods("notification-service", {
     input: z.strictObject({
       userId: Uuid,
       addressHash: EmailAddressHash,
+      /** The `EMAIL_HASH_KEY` version that made `addressHash` (D-095 item 2). */
+      addressKeyVersion: EmailKeyVersion,
       purpose: EmailCodePurpose,
       code: OtpCode,
       expiresAt: IsoUtc,
@@ -48,6 +51,6 @@ export const notificationMethods = defineMethods("notification-service", {
     errors: ["FORBIDDEN", "NOT_FOUND"],
     sensitive: ["code", "addressHash"],
     shape: "designed",
-    note: "FORBIDDEN when the stored address's hash is not `addressHash`; NOT_FOUND when the person has no address. A retry with the same key sends nothing new and answers the same. Built at notification-service's own step (D-094 Status); auth-security calls it through a binding its tests fake.",
+    note: "notification-service hashes the stored address with the key of `addressKeyVersion` (an unknown version is FORBIDDEN). FORBIDDEN when the stored address's hash is not `addressHash`; NOT_FOUND when the person has no address. A retry with the same key sends nothing new and answers the same. Built at notification-service's own step (D-094 Status); auth-security calls it through a binding its tests fake.",
   },
 });

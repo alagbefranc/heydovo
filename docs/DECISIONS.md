@@ -1069,3 +1069,17 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
   4. **A failed send stays invisible:** the page always answers the same ("if we have your email, a code is on its way; didn't get it? use your passkey or contact support"), so it never reveals whether an email is on file.
   5. **The routes:** D-094 covers `startEmailCode` and `finishEmailCode` on `pin_reset` and `unfreeze` links and the `emailPass` field on `setPin` and `unfreeze`.
 - **Status:** Approved; items 1 and 2 built with step 6 slice 6 part 3 (user-service's side of item 1 at its own step); items 3 to 5 hold for part 2 as built.
+
+### D-096 Step 6 slice 6 part 3: the factor flows' open points
+- **Question:** the points step 6 slice 6 part 3 left open ([CONFIRM owner] from the builder and the part 3a review), including a conflict between D-079 and D-094 item 7.
+- **Decision** (the owner, 2026-12-02, "Approve", each the recommended option):
+  1. **The email-confirm message** goes out through a second private notification-service method of its own (not `sendSecurityCode` widened), callable only by auth-security-service.
+  2. **The setup page's email** is bound to the browser that set the PIN by the same one-time registration ticket `setPin` returns (D-093 item 1); no second ticket.
+  3. **The "settings changed / Not you?" text, the cancel link and the email to the old address** go out from a `security.*` event auth-security-service publishes; notification-service sends them. auth-security-service sends nothing itself.
+  4. **Links:** the factor page link is requested by agent-orchestrator when the person asks in chat; the factor-cancel link lives 72 hours; `startEmailCode` / `finishEmailCode` also serve the factor page, so a counting email can approve a change.
+  5. **The 72 hours and a freeze** (corrects D-094 item 7, which said the clock pauses during a freeze): a freeze cancels a pending factor (D-079, as built in part 1); the other blocks (the SIM-change block, the PIN lock, reset-required) pause the clock, which resumes when they are lifted.
+  6. **The undo link in the email to the old address** freezes the account (staff-only) but does not revert the change by itself; staff revert it after review, so a compromised old mailbox can lock down, never hand the account over.
+  7. **Changing a confirmed email:** user-service keeps the new address as pending beside the confirmed one and swaps them only when the confirm link is used; until then the old address, and its hash in auth-security, keep working.
+  8. **notification-service reads the address** through its own private user-service method (one new allow-list row, notification-service → user-service); the address is never added to the general profile, so the conversation model never sees it.
+  9. **user-service is guarded** (in `REQUIRED_GUARDED`, infra/CLAUDE.md): every caller needs its own allow-list row; api-gateway's existing `SecurePagesApi` binding is recorded as already in use.
+- **Status:** Approved; built with step 6 slice 6 parts 3a to 3c (user-service's and notification-service's sides at their own steps).

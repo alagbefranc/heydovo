@@ -16,6 +16,8 @@ export const EMAIL_CODE_LOCK_HOURS = 24;
 export interface CountingEmail {
   id: string;
   addressHash: string;
+  /** The EMAIL_HASH_KEY version that made `addressHash` (D-095 item 2). */
+  keyVersion: number;
 }
 
 export interface NewEmailChallenge {

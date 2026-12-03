@@ -55,6 +55,7 @@ const REQUIRED_GUARDED = [
   "messaging-gateway",
   "notification-service",
   "r2-backup",
+  "user-service",
 ];
 const APPS = ["secure-pages", "vendor-portal", "admin-portal", "website"];
 const SKIP_DIRS = new Set(["node_modules", ".git"]);

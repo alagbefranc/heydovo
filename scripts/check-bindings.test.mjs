@@ -927,6 +927,76 @@ test("notification-service stays guarded whatever the list says (D-094 item 4)",
   }
 });
 
+test("user-service stays guarded, and its address entrypoint is auth-security's alone (D-095 item 1)", () => {
+  const root = mkdtempSync(join(tmpdir(), "bindings-"));
+  try {
+    for (const path of [
+      "infra/bindings/allow-list.json",
+      "infra/terraform/modules/platform/services.json",
+    ]) {
+      mkdirSync(join(root, dirname(path)), { recursive: true });
+      cpSync(join(repo, path), join(root, path));
+    }
+    const write = (service, entrypoint) => {
+      mkdirSync(join(root, "services", service), { recursive: true });
+      writeFileSync(
+        join(root, "services", service, "wrangler.jsonc"),
+        JSON.stringify({
+          name: `heydovo-${service}`,
+          workers_dev: false,
+          preview_urls: false,
+          env: {
+            staging: {
+              workers_dev: false,
+              preview_urls: false,
+              services: [{ binding: "U", service: "heydovo-user-service-staging", entrypoint }],
+            },
+          },
+        }),
+      );
+    };
+    write("agent-orchestrator", "AuthSecurityProfileApi");
+    let problems = checkRepository(root).join("\n");
+    assert.match(problems, /may not bind user-service/);
+    rmSync(join(root, "services", "agent-orchestrator"), { recursive: true, force: true });
+    // api-gateway keeps its web entrypoint only, never auth-security's (D-096 item 9).
+    write("api-gateway", "AuthSecurityProfileApi");
+    problems = checkRepository(root).join("\n");
+    assert.match(
+      problems,
+      /api-gateway may not bind user-service entrypoint AuthSecurityProfileApi/,
+    );
+    rmSync(join(root, "services", "api-gateway"), { recursive: true, force: true });
+    // A binding with no entrypoint is refused for a guarded service.
+    write("auth-security-service", undefined);
+    problems = checkRepository(root).join("\n");
+    assert.match(problems, /user-service/);
+    // notification-service reads the address on its own entrypoint only (D-096 item 8).
+    rmSync(join(root, "services", "auth-security-service"), { recursive: true, force: true });
+    write("notification-service", "AuthSecurityProfileApi");
+    problems = checkRepository(root).join("\n");
+    assert.match(
+      problems,
+      /notification-service may not bind user-service entrypoint AuthSecurityProfileApi/,
+    );
+    rmSync(join(root, "services", "notification-service"), { recursive: true, force: true });
+    write("notification-service", "NotificationEmailApi");
+    assert.doesNotMatch(checkRepository(root).join("\n"), /user-service/);
+    rmSync(join(root, "services", "notification-service"), { recursive: true, force: true });
+    write("auth-security-service", "AuthSecurityProfileApi");
+    problems = checkRepository(root).join("\n");
+    assert.doesNotMatch(problems, /user-service/);
+    const listFile = join(root, "infra/bindings/allow-list.json");
+    const allow = JSON.parse(readFileSync(listFile, "utf8"));
+    delete allow.guarded["user-service"];
+    writeFileSync(listFile, JSON.stringify(allow));
+    problems = checkRepository(root).join("\n");
+    assert.match(problems, /user-service must stay guarded/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("Wrangler overrides are found in any script, across continued lines", () => {
   withRepo(
     {

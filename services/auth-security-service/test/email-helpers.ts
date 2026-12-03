@@ -13,6 +13,8 @@ export interface StoredEmail {
   id: string;
   userId: string;
   addressHash: string;
+  /** The EMAIL_HASH_KEY version that made the hash (D-095 item 2). */
+  keyVersion: number;
   confirmedAt: Date | undefined;
   removedAt: Date | undefined;
   /** The factor's state (factor_state): undefined while it waits. */
@@ -118,7 +120,9 @@ export function memoryEmailStore(now: () => number = () => NOW): MemoryEmailStor
     countingEmail: (userId) => {
       const email = emails.find((row) => row.userId === userId && counts(row));
       return Promise.resolve(
-        email === undefined ? undefined : { id: email.id, addressHash: email.addressHash },
+        email === undefined
+          ? undefined
+          : { id: email.id, addressHash: email.addressHash, keyVersion: email.keyVersion },
       );
     },
     locked: (userId) => Promise.resolve(isLocked(userId)),
@@ -200,6 +204,7 @@ export function confirmedEmail(
     id: uuidv7(),
     userId,
     addressHash: "cd".repeat(32),
+    keyVersion: 1,
     confirmedAt: new Date(NOW - 60_000),
     removedAt: undefined,
     countsFrom: new Date(NOW - 60_000),
