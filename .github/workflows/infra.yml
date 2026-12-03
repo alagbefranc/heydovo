@@ -24,6 +24,7 @@ on:
       - "scripts/db-test.sh"
       - "scripts/check-*.py"
       - "scripts/staff-roles.py"
+      - "scripts/db-roles.py" # loaded and tested by check-db-roles.py
       - "scripts/db-connection.sh"
       - ".github/workflows/infra.yml"
   push:
@@ -38,6 +39,7 @@ on:
       - "scripts/db-test.sh"
       - "scripts/check-*.py"
       - "scripts/staff-roles.py"
+      - "scripts/db-roles.py" # loaded and tested by check-db-roles.py
       - "scripts/db-connection.sh"
       - ".github/workflows/infra.yml"
   workflow_dispatch:
