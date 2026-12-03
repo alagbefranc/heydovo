@@ -57,7 +57,7 @@ describe("the standard error shape", () => {
   it("hides a code the method does not declare behind a generic 500", async () => {
     const world = await makeWorld();
     // A code no method declares, as a service would leak it (a driver error, for example).
-    const leaked = Object.assign(new Error("connection to db-7 refused"), {
+    const leaked = Object.assign(new Error("connection to replica-zulu refused"), {
       code: "PG_CONNECTION_REFUSED",
       status: 500,
     });
@@ -69,14 +69,16 @@ describe("the standard error shape", () => {
     const text = await response.text();
     expect(text).toContain("INTERNAL_ERROR");
     expect(text).not.toContain("PG_");
-    expect(text).not.toContain("db-7");
+    expect(text).not.toContain("replica-zulu");
   });
 
   it("logs what fell through (method, code, failing field paths), never the input or the message", async () => {
     const world = await makeWorld();
     const stub = world.fakes["ORDER_BOOKING_VENDOR_PORTAL"]?.stub as Record<string, unknown>;
     stub["listVendorOrders"] = () =>
-      Promise.reject(Object.assign(new Error("db-7 refused"), { code: "PG_REFUSED", status: 500 }));
+      Promise.reject(
+        Object.assign(new Error("replica-zulu refused"), { code: "PG_REFUSED", status: 500 }),
+      );
     expect((await world.send(route)).status).toBe(500);
     // An answer that breaks the contract: the sdk names the failing fields, never their values.
     stub["listVendorOrders"] = () => Promise.resolve({ items: "not-a-list" });
@@ -90,7 +92,8 @@ describe("the standard error shape", () => {
         fields: ["items"],
       },
     ]);
-    expect(JSON.stringify(world.logLines)).not.toContain("db-7");
+    // The markers use letters past "f", so a random hex id in the logs can never contain them.
+    expect(JSON.stringify(world.logLines)).not.toContain("replica-zulu");
     expect(JSON.stringify(world.logLines)).not.toContain("not-a-list");
   });
 

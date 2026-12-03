@@ -7,7 +7,7 @@ name: Deploy staging
 # schedules). The website goes before ops-monitor, whose staging HEALTH_URLS list it. Then
 # user-service and auth-security-service (steps 6 and 7; internal, no public route, so no /health
 # check here), user-service first since auth-security binds it. Then messaging-gateway (step 8):
-# Telnyx's webhook at messaging-staging.heydovo.com, no /health check here. None of their
+# Telnyx's webhook at messaging-staging.heydovo.com, no /health check here (ops-monitor checks it). None of their
 # secrets are set by CI: they are set once with Wrangler after the first deploy (D-107;
 # docs/PENDING.md "First staging deploy" and "First staging deploy (step 8)").
 # Needs two secrets on the GitHub environment "dev", which is the staging deploy environment (D-055):
@@ -216,8 +216,8 @@ jobs:
         run: pnpm exec wrangler deploy --env staging
       # messaging-gateway (step 8): binds no other Worker, so it needs only the binding check. Its
       # route serves Telnyx's webhook. No /health check here: the Worker refuses to serve until its
-      # secrets are set after the first deploy (docs/PENDING.md); ops-monitor's HEALTH_URLS gets it
-      # once they are.
+      # secrets are set after the first deploy (docs/PENDING.md). ops-monitor's HEALTH_URLS lists it:
+      # a later merge that adds a required secret makes it answer 503 (a DOWN email) until it is set.
       - name: Deploy messaging-gateway
         if: ${{ !cancelled() && steps.bindings.outcome == 'success' }}
         working-directory: services/messaging-gateway
