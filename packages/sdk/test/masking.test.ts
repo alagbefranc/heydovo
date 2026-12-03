@@ -287,7 +287,9 @@ describe("security review cases (2026-11-30)", () => {
     await maskSecrets("4111 ".repeat(50_000), plain, check);
     const used = process.cpuUsage(started);
     expect((used.user + used.system) / 1000).toBeLessThan(5_000);
-  });
+    // The guard is the CPU budget above; the wall-clock timeout only stops a hang, so CI's load
+    // (which can stretch this past vitest's default 5 s) does not fail it.
+  }, 60_000);
 
   it.each([
     ["pin4821", "pin[REDACTED]"],
