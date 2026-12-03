@@ -1131,3 +1131,8 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
   2. **3.6:** answered by D-094: 10 wrong emailed codes in 24 hours lock the emailed code for 24 hours.
   3. **3.11:** the daily total of 10 is D-081 C13's one total across all link purposes, which recovery links count toward; only a request that creates a link (and so sends a text) counts, since a refused request sends nothing.
 - **Status:** Approved; 3.3 and 3.11 are built with step 6's remaining slice where not already so.
+
+### D-102 auth-security's Vault part moves to step 12
+- **Question:** D-089's auth-security part (the Vault link purpose and its PIN check, read-only during a freeze, lock, SIM-change block or the 24 hours after a reset; the points used in the `pin_approve` approval; `topup` and the `close_wallet` step-up removed) was listed as step 6's remaining work, but every contract it touches changes at step 12 (docs/CONTRACTS.md, "Changes at step 12 for D-089").
+- **Decision** (the owner, 2026-12-03, "Appprove"): build it at step 12 with wallet-payments-service, in the same contract change, so the points and card-hold shapes are designed once. Step 6's remaining work is its staging deploy; step 7 (user-service) starts meanwhile.
+- **Status:** Approved.
