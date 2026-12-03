@@ -42,7 +42,8 @@ Change the schema first, version it, and keep old versions working until every c
 | message.received | messaging-gateway | agent-orchestrator, analytics | fromE164 or fromBsuid, channel, type, textRedacted, redactions? (kinds only, never the digits), buttonId?, listRowId?, location?, mediaRefs, providerMessageId |
 | message.send | agent, notification | messaging-gateway | toE164 or toBsuid, channel?, text (full plain-text version), buttons?, linkButton?, list?, locationRequest?, templateKey?, templateVars?, mediaRefs?, priority |
 | message.delivered / message.failed | messaging-gateway | agent, notification | messageId, error? |
-| messaging.opted_out / messaging.opted_in | messaging-gateway | user-service, notification | phoneE164, keyword |
+| messaging.opted_out | messaging-gateway | user-service, notification, agent-orchestrator, order-booking (D-112) | phoneE164, keyword |
+| messaging.opted_in | messaging-gateway | user-service, notification | phoneE164, keyword |
 | security.secret_exposed | messaging-gateway | auth-security, agent | phoneE164 or bsuid, kind (pin, otp, card) |
 | handoff.requested / handoff.ended | agent-orchestrator | admin-service, notification | userId, reason, conversationId |
 | user.registered / user.updated / user.verified / user.closed | user-service | agent, analytics, notification | userId, changedFields |
@@ -229,7 +230,7 @@ Decided by the owner (D-074 to D-078; design docs/design/telnyx-assistant.md sec
 
 **Settings and events**
 - `codeMaxTries` (both tries) goes with the codes (D-074; approved, D-081 A2), under a new settings key, `settings:v2`, beside `settings:v1` until every reader has moved (D-057). `simChangeHoldHours` leaves `SETTINGS_UNCONFIRMED` (D-081 A5). The relay's allowed models, token ceiling and region are fixed in code, not in settings (D-078 rule 1).
-- Still to build from D-059: how agent-orchestrator learns of a lone CANCEL opt-out during the over-cap choice (today `messaging.opted_out` goes only to user-service and notification-service).
+- Done (D-112): agent-orchestrator and order-booking-service consume `messaging.opted_out`; any opt-out during an open over-cap choice cancels that order (order-booking-service cancels; agent-orchestrator only closes the conversation's open choice).
 
 ## Changes at step 12 for D-089 (the Vault and Dovo Points; to make in packages/contracts)
 Decided by the owner (D-089; design docs/design/vault-and-points.md), not yet in packages/contracts: every contract named above stays as it is until step 12 (wallet-payments-service) and step 14 (the pages) change it, with the producers and consumers listed in that PR and test/docs-coverage.test.ts changed in the same commit. Each change is versioned and backward compatible while a reader still uses the old shape (golden rule 4). Hey Dovo holds no customer money, so the balance, top-ups, closing a wallet, refunds to balance and split balance-plus-link payments go.

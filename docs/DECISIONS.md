@@ -1212,3 +1212,9 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
   3. **`heydovo.com/stop`:** a public page in apps/website (no personal link, no login): how to come back (START / REPRENDRE) and how to reach Dovo. Built with the website work.
 - **Supersedes:** D-060's and step 8's "Dovo sends the one reply" for opt-outs (`messaging.stop_confirmed` is not sent); START / REPRENDRE and HELP / AIDE are unchanged.
 - **Status:** Approved.
+
+### D-112 Two contract changes from step 8 slice 1
+- **Decision** (the owner, 2026-12-03, "okay"):
+  1. **`messaging.opted_out` gains two consumers,** agent-orchestrator and order-booking-service, so an opt-out during an open over-cap choice also cancels that order (D-060). **Any** opt-out word cancels it, not only CANCEL, END or QUIT, because Telnyx's one STOP reply (D-111, approved wording) tells every opting-out customer that a waiting order is cancelled. order-booking-service cancels (idempotent on the event id); agent-orchestrator only closes the open choice. Additive and backward compatible; each consumer handles it at its own step. Open for slice 2: a repeat opt-out and a WhatsApp BSUID sender with no number publish nothing today.
+  2. **`checkSecretExposure` (auth-security) gains an output field saying the number has a PIN link open,** so docs/ALGORITHMS.md §15 rule (d) ("yes 4821") can run in messaging-gateway. Added, with auth-security's implementation of the method, in a short auth-security session after step 8 slice 2; until then the gateway hides every PIN or code candidate and asks no reset.
+- **Status:** Approved.
