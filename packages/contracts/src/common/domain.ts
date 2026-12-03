@@ -262,6 +262,13 @@ export const LinkPurpose = z
      * offers to freeze the account.
      */
     "factor_cancel",
+    /**
+     * "Your security settings changed. Not you?" after a factor is added while one counts, or
+     * removed (D-079, D-081 A3, C9): texted, and emailed to the confirmed address, by
+     * notification-service on `security.factor_changed`; 72 hours (D-082 3.7). Its page's only
+     * action is `freeze`, a staff-only freeze; neither copy reverts the change (D-096 item 6).
+     */
+    "factor_undo",
   ])
   .meta({ id: "LinkPurpose" });
 

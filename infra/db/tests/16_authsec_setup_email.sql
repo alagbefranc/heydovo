@@ -255,13 +255,35 @@ select is(
     join authsec.factor_state f on f.email_factor_id = e.id
     where e.user_id = $1::uuid and e.confirmed_at is not null and e.removed_at is null
       and f.user_id = e.user_id and f.cancelled_at is null and ((f.counts_from is not null and f.counts_from <= now())
-      or (f.waits_from is not null and not exists (select 1 from authsec.pins p
-          where p.user_id = f.user_id and p.reset_required_at is not null)
-        and now() - f.waits_from - (
+      or (f.waits_from is not null and now() - f.waits_from - (
         select coalesce(sum(greatest(least(b.lifted_at, b.until, now())
           - greatest(b.set_at, f.waits_from), interval '0')), interval '0')
         from authsec.blocks b where b.subject_type = 'user' and b.subject_id = f.user_id::text
-          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'))
+          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'
+        and not exists (select 1 from authsec.pins p
+          where p.user_id = f.user_id and p.reset_required_at is not null
+            and p.reset_required_at - f.waits_from - (
+            select coalesce(sum(greatest(least(b.lifted_at, b.until, p.reset_required_at)
+              - greatest(b.set_at, f.waits_from), interval '0')), interval '0')
+            from authsec.blocks b where b.subject_type = 'user' and b.subject_id = f.user_id::text
+              and b.kind in ('sim_change', 'locked', 'reset_required')) < interval '72 hours')))
+      and not exists (select 1 from authsec.email_factors ne
+        join authsec.factor_state nf on nf.email_factor_id = ne.id
+        where ne.user_id = e.user_id and (ne.created_at, ne.id) > (e.created_at, e.id)
+          and ne.confirmed_at is not null and ne.removed_at is null and nf.user_id = ne.user_id
+          and nf.cancelled_at is null and ((nf.counts_from is not null and nf.counts_from <= now())
+      or (nf.waits_from is not null and now() - nf.waits_from - (
+        select coalesce(sum(greatest(least(b.lifted_at, b.until, now())
+          - greatest(b.set_at, nf.waits_from), interval '0')), interval '0')
+        from authsec.blocks b where b.subject_type = 'user' and b.subject_id = nf.user_id::text
+          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'
+        and not exists (select 1 from authsec.pins p
+          where p.user_id = nf.user_id and p.reset_required_at is not null
+            and p.reset_required_at - nf.waits_from - (
+            select coalesce(sum(greatest(least(b.lifted_at, b.until, p.reset_required_at)
+              - greatest(b.set_at, nf.waits_from), interval '0')), interval '0')
+            from authsec.blocks b where b.subject_type = 'user' and b.subject_id = nf.user_id::text
+              and b.kind in ('sim_change', 'locked', 'reset_required')) < interval '72 hours'))))
     order by e.created_at desc, e.id desc
     limit 1$sql$, array[:'u1']) -> 0 ->> 'id')],
   array['P0001', 'P0001', :'u1', '[]', :'e1', :'f1', '[]', :'e1'],

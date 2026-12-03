@@ -47,6 +47,13 @@ export interface EmailPassUse {
 export interface EmailStore {
   /** The person's confirmed email that counts (confirmed, not removed, its factor counting). */
   countingEmail(userId: string): Promise<CountingEmail | undefined>;
+  /**
+   * The person's confirmed emails whose address user-service is to drop (D-100 item 2): superseded
+   * by a newer counting one, or cancelled (a freeze, undo or cancel). Not removed yet.
+   */
+  droppable(userId: string): Promise<string[]>;
+  /** Removes it once user-service dropped its address, so a failed drop is retried later. */
+  removeDropped(emailId: string): Promise<void>;
   /** Whether the emailed code is locked: 10 wrong codes within 24 hours, for 24 hours. */
   locked(userId: string): Promise<boolean>;
   /**

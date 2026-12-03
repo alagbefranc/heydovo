@@ -176,13 +176,35 @@ select is(
     join authsec.factor_state f on f.passkey_id = p.id
     where p.user_id = $1::uuid and p.rp_id = $2::text and p.revoked_at is null and p.flagged_at is null
       and f.user_id = p.user_id and f.cancelled_at is null and ((f.counts_from is not null and f.counts_from <= now())
-      or (f.waits_from is not null and not exists (select 1 from authsec.pins p
-          where p.user_id = f.user_id and p.reset_required_at is not null)
-        and now() - f.waits_from - (
+      or (f.waits_from is not null and now() - f.waits_from - (
         select coalesce(sum(greatest(least(b.lifted_at, b.until, now())
           - greatest(b.set_at, f.waits_from), interval '0')), interval '0')
         from authsec.blocks b where b.subject_type = 'user' and b.subject_id = f.user_id::text
-          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'))
+          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'
+        and not exists (select 1 from authsec.pins p
+          where p.user_id = f.user_id and p.reset_required_at is not null
+            and p.reset_required_at - f.waits_from - (
+            select coalesce(sum(greatest(least(b.lifted_at, b.until, p.reset_required_at)
+              - greatest(b.set_at, f.waits_from), interval '0')), interval '0')
+            from authsec.blocks b where b.subject_type = 'user' and b.subject_id = f.user_id::text
+              and b.kind in ('sim_change', 'locked', 'reset_required')) < interval '72 hours')))
+      and not exists (select 1 from authsec.passkeys np
+        join authsec.factor_state nf on nf.passkey_id = np.id
+        where np.user_id = p.user_id and np.rp_id = p.rp_id and (np.created_at, np.id) > (p.created_at, p.id)
+          and np.revoked_at is null and np.flagged_at is null and nf.user_id = np.user_id
+          and nf.cancelled_at is null and ((nf.counts_from is not null and nf.counts_from <= now())
+      or (nf.waits_from is not null and now() - nf.waits_from - (
+        select coalesce(sum(greatest(least(b.lifted_at, b.until, now())
+          - greatest(b.set_at, nf.waits_from), interval '0')), interval '0')
+        from authsec.blocks b where b.subject_type = 'user' and b.subject_id = nf.user_id::text
+          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'
+        and not exists (select 1 from authsec.pins p
+          where p.user_id = nf.user_id and p.reset_required_at is not null
+            and p.reset_required_at - nf.waits_from - (
+            select coalesce(sum(greatest(least(b.lifted_at, b.until, p.reset_required_at)
+              - greatest(b.set_at, nf.waits_from), interval '0')), interval '0')
+            from authsec.blocks b where b.subject_type = 'user' and b.subject_id = nf.user_id::text
+              and b.kind in ('sim_change', 'locked', 'reset_required')) < interval '72 hours'))))
     order by p.created_at, p.id$sql$, array[:'u1', 'secure.heydovo.test']),
     pg_temp.rows13($sql$select p.id, p.user_id, p.credential_id, p.public_key, p.sign_count::text as sign_count,
       p.rp_id, p.transports
@@ -190,13 +212,35 @@ select is(
     join authsec.factor_state f on f.passkey_id = p.id
     where p.user_id = $1::uuid and p.rp_id = $2::text and p.revoked_at is null and p.flagged_at is null
       and f.user_id = p.user_id and f.cancelled_at is null and ((f.counts_from is not null and f.counts_from <= now())
-      or (f.waits_from is not null and not exists (select 1 from authsec.pins p
-          where p.user_id = f.user_id and p.reset_required_at is not null)
-        and now() - f.waits_from - (
+      or (f.waits_from is not null and now() - f.waits_from - (
         select coalesce(sum(greatest(least(b.lifted_at, b.until, now())
           - greatest(b.set_at, f.waits_from), interval '0')), interval '0')
         from authsec.blocks b where b.subject_type = 'user' and b.subject_id = f.user_id::text
-          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'))
+          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'
+        and not exists (select 1 from authsec.pins p
+          where p.user_id = f.user_id and p.reset_required_at is not null
+            and p.reset_required_at - f.waits_from - (
+            select coalesce(sum(greatest(least(b.lifted_at, b.until, p.reset_required_at)
+              - greatest(b.set_at, f.waits_from), interval '0')), interval '0')
+            from authsec.blocks b where b.subject_type = 'user' and b.subject_id = f.user_id::text
+              and b.kind in ('sim_change', 'locked', 'reset_required')) < interval '72 hours')))
+      and not exists (select 1 from authsec.passkeys np
+        join authsec.factor_state nf on nf.passkey_id = np.id
+        where np.user_id = p.user_id and np.rp_id = p.rp_id and (np.created_at, np.id) > (p.created_at, p.id)
+          and np.revoked_at is null and np.flagged_at is null and nf.user_id = np.user_id
+          and nf.cancelled_at is null and ((nf.counts_from is not null and nf.counts_from <= now())
+      or (nf.waits_from is not null and now() - nf.waits_from - (
+        select coalesce(sum(greatest(least(b.lifted_at, b.until, now())
+          - greatest(b.set_at, nf.waits_from), interval '0')), interval '0')
+        from authsec.blocks b where b.subject_type = 'user' and b.subject_id = nf.user_id::text
+          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'
+        and not exists (select 1 from authsec.pins p
+          where p.user_id = nf.user_id and p.reset_required_at is not null
+            and p.reset_required_at - nf.waits_from - (
+            select coalesce(sum(greatest(least(b.lifted_at, b.until, p.reset_required_at)
+              - greatest(b.set_at, nf.waits_from), interval '0')), interval '0')
+            from authsec.blocks b where b.subject_type = 'user' and b.subject_id = nf.user_id::text
+              and b.kind in ('sim_change', 'locked', 'reset_required')) < interval '72 hours'))))
     order by p.created_at, p.id$sql$, array[:'u1', 'secure.heydovo.com'])],
   array[
     jsonb_build_array(jsonb_build_object('id', :'k1', 'user_id', :'u1',
@@ -396,13 +440,35 @@ select is(
       and c.pass_hash = $3::text and c.pass_used_at is null and c.pass_expires_at > now()
       and p.user_id = c.user_id and p.rp_id = $4::text and p.revoked_at is null and p.flagged_at is null
       and f.user_id = p.user_id and f.cancelled_at is null and ((f.counts_from is not null and f.counts_from <= now())
-      or (f.waits_from is not null and not exists (select 1 from authsec.pins p
-          where p.user_id = f.user_id and p.reset_required_at is not null)
-        and now() - f.waits_from - (
+      or (f.waits_from is not null and now() - f.waits_from - (
         select coalesce(sum(greatest(least(b.lifted_at, b.until, now())
           - greatest(b.set_at, f.waits_from), interval '0')), interval '0')
         from authsec.blocks b where b.subject_type = 'user' and b.subject_id = f.user_id::text
-          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'))
+          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'
+        and not exists (select 1 from authsec.pins p
+          where p.user_id = f.user_id and p.reset_required_at is not null
+            and p.reset_required_at - f.waits_from - (
+            select coalesce(sum(greatest(least(b.lifted_at, b.until, p.reset_required_at)
+              - greatest(b.set_at, f.waits_from), interval '0')), interval '0')
+            from authsec.blocks b where b.subject_type = 'user' and b.subject_id = f.user_id::text
+              and b.kind in ('sim_change', 'locked', 'reset_required')) < interval '72 hours')))
+      and not exists (select 1 from authsec.passkeys np
+        join authsec.factor_state nf on nf.passkey_id = np.id
+        where np.user_id = p.user_id and np.rp_id = p.rp_id and (np.created_at, np.id) > (p.created_at, p.id)
+          and np.revoked_at is null and np.flagged_at is null and nf.user_id = np.user_id
+          and nf.cancelled_at is null and ((nf.counts_from is not null and nf.counts_from <= now())
+      or (nf.waits_from is not null and now() - nf.waits_from - (
+        select coalesce(sum(greatest(least(b.lifted_at, b.until, now())
+          - greatest(b.set_at, nf.waits_from), interval '0')), interval '0')
+        from authsec.blocks b where b.subject_type = 'user' and b.subject_id = nf.user_id::text
+          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'
+        and not exists (select 1 from authsec.pins p
+          where p.user_id = nf.user_id and p.reset_required_at is not null
+            and p.reset_required_at - nf.waits_from - (
+            select coalesce(sum(greatest(least(b.lifted_at, b.until, p.reset_required_at)
+              - greatest(b.set_at, nf.waits_from), interval '0')), interval '0')
+            from authsec.blocks b where b.subject_type = 'user' and b.subject_id = nf.user_id::text
+              and b.kind in ('sim_change', 'locked', 'reset_required')) < interval '72 hours'))))
     ) as valid$sql$, array[:'l1', :'u1', repeat('a', 64), 'secure.heydovo.test']),
     pg_temp.rows13($sql$select exists (
       select 1 from authsec.webauthn_challenges c
@@ -412,13 +478,35 @@ select is(
       and c.pass_hash = $3::text and c.pass_used_at is null and c.pass_expires_at > now()
       and p.user_id = c.user_id and p.rp_id = $4::text and p.revoked_at is null and p.flagged_at is null
       and f.user_id = p.user_id and f.cancelled_at is null and ((f.counts_from is not null and f.counts_from <= now())
-      or (f.waits_from is not null and not exists (select 1 from authsec.pins p
-          where p.user_id = f.user_id and p.reset_required_at is not null)
-        and now() - f.waits_from - (
+      or (f.waits_from is not null and now() - f.waits_from - (
         select coalesce(sum(greatest(least(b.lifted_at, b.until, now())
           - greatest(b.set_at, f.waits_from), interval '0')), interval '0')
         from authsec.blocks b where b.subject_type = 'user' and b.subject_id = f.user_id::text
-          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'))
+          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'
+        and not exists (select 1 from authsec.pins p
+          where p.user_id = f.user_id and p.reset_required_at is not null
+            and p.reset_required_at - f.waits_from - (
+            select coalesce(sum(greatest(least(b.lifted_at, b.until, p.reset_required_at)
+              - greatest(b.set_at, f.waits_from), interval '0')), interval '0')
+            from authsec.blocks b where b.subject_type = 'user' and b.subject_id = f.user_id::text
+              and b.kind in ('sim_change', 'locked', 'reset_required')) < interval '72 hours')))
+      and not exists (select 1 from authsec.passkeys np
+        join authsec.factor_state nf on nf.passkey_id = np.id
+        where np.user_id = p.user_id and np.rp_id = p.rp_id and (np.created_at, np.id) > (p.created_at, p.id)
+          and np.revoked_at is null and np.flagged_at is null and nf.user_id = np.user_id
+          and nf.cancelled_at is null and ((nf.counts_from is not null and nf.counts_from <= now())
+      or (nf.waits_from is not null and now() - nf.waits_from - (
+        select coalesce(sum(greatest(least(b.lifted_at, b.until, now())
+          - greatest(b.set_at, nf.waits_from), interval '0')), interval '0')
+        from authsec.blocks b where b.subject_type = 'user' and b.subject_id = nf.user_id::text
+          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'
+        and not exists (select 1 from authsec.pins p
+          where p.user_id = nf.user_id and p.reset_required_at is not null
+            and p.reset_required_at - nf.waits_from - (
+            select coalesce(sum(greatest(least(b.lifted_at, b.until, p.reset_required_at)
+              - greatest(b.set_at, nf.waits_from), interval '0')), interval '0')
+            from authsec.blocks b where b.subject_type = 'user' and b.subject_id = nf.user_id::text
+              and b.kind in ('sim_change', 'locked', 'reset_required')) < interval '72 hours'))))
     ) as valid$sql$, array[:'l1', :'u1', repeat('a', 64), 'secure.heydovo.com']),
     pg_temp.rows13($sql$select exists (
       select 1 from authsec.webauthn_challenges c
@@ -428,13 +516,35 @@ select is(
       and c.pass_hash = $3::text and c.pass_used_at is null and c.pass_expires_at > now()
       and p.user_id = c.user_id and p.rp_id = $4::text and p.revoked_at is null and p.flagged_at is null
       and f.user_id = p.user_id and f.cancelled_at is null and ((f.counts_from is not null and f.counts_from <= now())
-      or (f.waits_from is not null and not exists (select 1 from authsec.pins p
-          where p.user_id = f.user_id and p.reset_required_at is not null)
-        and now() - f.waits_from - (
+      or (f.waits_from is not null and now() - f.waits_from - (
         select coalesce(sum(greatest(least(b.lifted_at, b.until, now())
           - greatest(b.set_at, f.waits_from), interval '0')), interval '0')
         from authsec.blocks b where b.subject_type = 'user' and b.subject_id = f.user_id::text
-          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'))
+          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'
+        and not exists (select 1 from authsec.pins p
+          where p.user_id = f.user_id and p.reset_required_at is not null
+            and p.reset_required_at - f.waits_from - (
+            select coalesce(sum(greatest(least(b.lifted_at, b.until, p.reset_required_at)
+              - greatest(b.set_at, f.waits_from), interval '0')), interval '0')
+            from authsec.blocks b where b.subject_type = 'user' and b.subject_id = f.user_id::text
+              and b.kind in ('sim_change', 'locked', 'reset_required')) < interval '72 hours')))
+      and not exists (select 1 from authsec.passkeys np
+        join authsec.factor_state nf on nf.passkey_id = np.id
+        where np.user_id = p.user_id and np.rp_id = p.rp_id and (np.created_at, np.id) > (p.created_at, p.id)
+          and np.revoked_at is null and np.flagged_at is null and nf.user_id = np.user_id
+          and nf.cancelled_at is null and ((nf.counts_from is not null and nf.counts_from <= now())
+      or (nf.waits_from is not null and now() - nf.waits_from - (
+        select coalesce(sum(greatest(least(b.lifted_at, b.until, now())
+          - greatest(b.set_at, nf.waits_from), interval '0')), interval '0')
+        from authsec.blocks b where b.subject_type = 'user' and b.subject_id = nf.user_id::text
+          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'
+        and not exists (select 1 from authsec.pins p
+          where p.user_id = nf.user_id and p.reset_required_at is not null
+            and p.reset_required_at - nf.waits_from - (
+            select coalesce(sum(greatest(least(b.lifted_at, b.until, p.reset_required_at)
+              - greatest(b.set_at, nf.waits_from), interval '0')), interval '0')
+            from authsec.blocks b where b.subject_type = 'user' and b.subject_id = nf.user_id::text
+              and b.kind in ('sim_change', 'locked', 'reset_required')) < interval '72 hours'))))
     ) as valid$sql$, array[:'l1', :'u2', repeat('a', 64), 'secure.heydovo.test']),
     pg_temp.rows13($sql$select exists (
       select 1 from authsec.webauthn_challenges c
@@ -444,13 +554,35 @@ select is(
       and c.pass_hash = $3::text and c.pass_used_at is null and c.pass_expires_at > now()
       and p.user_id = c.user_id and p.rp_id = $4::text and p.revoked_at is null and p.flagged_at is null
       and f.user_id = p.user_id and f.cancelled_at is null and ((f.counts_from is not null and f.counts_from <= now())
-      or (f.waits_from is not null and not exists (select 1 from authsec.pins p
-          where p.user_id = f.user_id and p.reset_required_at is not null)
-        and now() - f.waits_from - (
+      or (f.waits_from is not null and now() - f.waits_from - (
         select coalesce(sum(greatest(least(b.lifted_at, b.until, now())
           - greatest(b.set_at, f.waits_from), interval '0')), interval '0')
         from authsec.blocks b where b.subject_type = 'user' and b.subject_id = f.user_id::text
-          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'))
+          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'
+        and not exists (select 1 from authsec.pins p
+          where p.user_id = f.user_id and p.reset_required_at is not null
+            and p.reset_required_at - f.waits_from - (
+            select coalesce(sum(greatest(least(b.lifted_at, b.until, p.reset_required_at)
+              - greatest(b.set_at, f.waits_from), interval '0')), interval '0')
+            from authsec.blocks b where b.subject_type = 'user' and b.subject_id = f.user_id::text
+              and b.kind in ('sim_change', 'locked', 'reset_required')) < interval '72 hours')))
+      and not exists (select 1 from authsec.passkeys np
+        join authsec.factor_state nf on nf.passkey_id = np.id
+        where np.user_id = p.user_id and np.rp_id = p.rp_id and (np.created_at, np.id) > (p.created_at, p.id)
+          and np.revoked_at is null and np.flagged_at is null and nf.user_id = np.user_id
+          and nf.cancelled_at is null and ((nf.counts_from is not null and nf.counts_from <= now())
+      or (nf.waits_from is not null and now() - nf.waits_from - (
+        select coalesce(sum(greatest(least(b.lifted_at, b.until, now())
+          - greatest(b.set_at, nf.waits_from), interval '0')), interval '0')
+        from authsec.blocks b where b.subject_type = 'user' and b.subject_id = nf.user_id::text
+          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'
+        and not exists (select 1 from authsec.pins p
+          where p.user_id = nf.user_id and p.reset_required_at is not null
+            and p.reset_required_at - nf.waits_from - (
+            select coalesce(sum(greatest(least(b.lifted_at, b.until, p.reset_required_at)
+              - greatest(b.set_at, nf.waits_from), interval '0')), interval '0')
+            from authsec.blocks b where b.subject_type = 'user' and b.subject_id = nf.user_id::text
+              and b.kind in ('sim_change', 'locked', 'reset_required')) < interval '72 hours'))))
     ) as valid$sql$, array[:'l2', :'u1', repeat('a', 64), 'secure.heydovo.test']),
     pg_temp.rows13($sql$select exists (
       select 1 from authsec.webauthn_challenges c
@@ -460,13 +592,35 @@ select is(
       and c.pass_hash = $3::text and c.pass_used_at is null and c.pass_expires_at > now()
       and p.user_id = c.user_id and p.rp_id = $4::text and p.revoked_at is null and p.flagged_at is null
       and f.user_id = p.user_id and f.cancelled_at is null and ((f.counts_from is not null and f.counts_from <= now())
-      or (f.waits_from is not null and not exists (select 1 from authsec.pins p
-          where p.user_id = f.user_id and p.reset_required_at is not null)
-        and now() - f.waits_from - (
+      or (f.waits_from is not null and now() - f.waits_from - (
         select coalesce(sum(greatest(least(b.lifted_at, b.until, now())
           - greatest(b.set_at, f.waits_from), interval '0')), interval '0')
         from authsec.blocks b where b.subject_type = 'user' and b.subject_id = f.user_id::text
-          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'))
+          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'
+        and not exists (select 1 from authsec.pins p
+          where p.user_id = f.user_id and p.reset_required_at is not null
+            and p.reset_required_at - f.waits_from - (
+            select coalesce(sum(greatest(least(b.lifted_at, b.until, p.reset_required_at)
+              - greatest(b.set_at, f.waits_from), interval '0')), interval '0')
+            from authsec.blocks b where b.subject_type = 'user' and b.subject_id = f.user_id::text
+              and b.kind in ('sim_change', 'locked', 'reset_required')) < interval '72 hours')))
+      and not exists (select 1 from authsec.passkeys np
+        join authsec.factor_state nf on nf.passkey_id = np.id
+        where np.user_id = p.user_id and np.rp_id = p.rp_id and (np.created_at, np.id) > (p.created_at, p.id)
+          and np.revoked_at is null and np.flagged_at is null and nf.user_id = np.user_id
+          and nf.cancelled_at is null and ((nf.counts_from is not null and nf.counts_from <= now())
+      or (nf.waits_from is not null and now() - nf.waits_from - (
+        select coalesce(sum(greatest(least(b.lifted_at, b.until, now())
+          - greatest(b.set_at, nf.waits_from), interval '0')), interval '0')
+        from authsec.blocks b where b.subject_type = 'user' and b.subject_id = nf.user_id::text
+          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'
+        and not exists (select 1 from authsec.pins p
+          where p.user_id = nf.user_id and p.reset_required_at is not null
+            and p.reset_required_at - nf.waits_from - (
+            select coalesce(sum(greatest(least(b.lifted_at, b.until, p.reset_required_at)
+              - greatest(b.set_at, nf.waits_from), interval '0')), interval '0')
+            from authsec.blocks b where b.subject_type = 'user' and b.subject_id = nf.user_id::text
+              and b.kind in ('sim_change', 'locked', 'reset_required')) < interval '72 hours'))))
     ) as valid$sql$, array[:'l1', :'u1', repeat('b', 64), 'secure.heydovo.test']),
     pg_temp.rows13($sql$update authsec.webauthn_challenges c set pass_used_at = now()
     from authsec.passkeys p, authsec.factor_state f
@@ -474,13 +628,35 @@ select is(
       and c.pass_hash = $3::text and c.pass_used_at is null and c.pass_expires_at > now()
       and p.user_id = c.user_id and p.rp_id = $4::text and p.revoked_at is null and p.flagged_at is null
       and f.user_id = p.user_id and f.cancelled_at is null and ((f.counts_from is not null and f.counts_from <= now())
-      or (f.waits_from is not null and not exists (select 1 from authsec.pins p
-          where p.user_id = f.user_id and p.reset_required_at is not null)
-        and now() - f.waits_from - (
+      or (f.waits_from is not null and now() - f.waits_from - (
         select coalesce(sum(greatest(least(b.lifted_at, b.until, now())
           - greatest(b.set_at, f.waits_from), interval '0')), interval '0')
         from authsec.blocks b where b.subject_type = 'user' and b.subject_id = f.user_id::text
-          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'))
+          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'
+        and not exists (select 1 from authsec.pins p
+          where p.user_id = f.user_id and p.reset_required_at is not null
+            and p.reset_required_at - f.waits_from - (
+            select coalesce(sum(greatest(least(b.lifted_at, b.until, p.reset_required_at)
+              - greatest(b.set_at, f.waits_from), interval '0')), interval '0')
+            from authsec.blocks b where b.subject_type = 'user' and b.subject_id = f.user_id::text
+              and b.kind in ('sim_change', 'locked', 'reset_required')) < interval '72 hours')))
+      and not exists (select 1 from authsec.passkeys np
+        join authsec.factor_state nf on nf.passkey_id = np.id
+        where np.user_id = p.user_id and np.rp_id = p.rp_id and (np.created_at, np.id) > (p.created_at, p.id)
+          and np.revoked_at is null and np.flagged_at is null and nf.user_id = np.user_id
+          and nf.cancelled_at is null and ((nf.counts_from is not null and nf.counts_from <= now())
+      or (nf.waits_from is not null and now() - nf.waits_from - (
+        select coalesce(sum(greatest(least(b.lifted_at, b.until, now())
+          - greatest(b.set_at, nf.waits_from), interval '0')), interval '0')
+        from authsec.blocks b where b.subject_type = 'user' and b.subject_id = nf.user_id::text
+          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'
+        and not exists (select 1 from authsec.pins p
+          where p.user_id = nf.user_id and p.reset_required_at is not null
+            and p.reset_required_at - nf.waits_from - (
+            select coalesce(sum(greatest(least(b.lifted_at, b.until, p.reset_required_at)
+              - greatest(b.set_at, nf.waits_from), interval '0')), interval '0')
+            from authsec.blocks b where b.subject_type = 'user' and b.subject_id = nf.user_id::text
+              and b.kind in ('sim_change', 'locked', 'reset_required')) < interval '72 hours'))))
     returning c.id$sql$, array[:'l1', :'u1', repeat('a', 64), 'secure.heydovo.test']),
     pg_temp.rows13($sql$update authsec.webauthn_challenges c set pass_used_at = now()
     from authsec.passkeys p, authsec.factor_state f
@@ -488,13 +664,35 @@ select is(
       and c.pass_hash = $3::text and c.pass_used_at is null and c.pass_expires_at > now()
       and p.user_id = c.user_id and p.rp_id = $4::text and p.revoked_at is null and p.flagged_at is null
       and f.user_id = p.user_id and f.cancelled_at is null and ((f.counts_from is not null and f.counts_from <= now())
-      or (f.waits_from is not null and not exists (select 1 from authsec.pins p
-          where p.user_id = f.user_id and p.reset_required_at is not null)
-        and now() - f.waits_from - (
+      or (f.waits_from is not null and now() - f.waits_from - (
         select coalesce(sum(greatest(least(b.lifted_at, b.until, now())
           - greatest(b.set_at, f.waits_from), interval '0')), interval '0')
         from authsec.blocks b where b.subject_type = 'user' and b.subject_id = f.user_id::text
-          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'))
+          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'
+        and not exists (select 1 from authsec.pins p
+          where p.user_id = f.user_id and p.reset_required_at is not null
+            and p.reset_required_at - f.waits_from - (
+            select coalesce(sum(greatest(least(b.lifted_at, b.until, p.reset_required_at)
+              - greatest(b.set_at, f.waits_from), interval '0')), interval '0')
+            from authsec.blocks b where b.subject_type = 'user' and b.subject_id = f.user_id::text
+              and b.kind in ('sim_change', 'locked', 'reset_required')) < interval '72 hours')))
+      and not exists (select 1 from authsec.passkeys np
+        join authsec.factor_state nf on nf.passkey_id = np.id
+        where np.user_id = p.user_id and np.rp_id = p.rp_id and (np.created_at, np.id) > (p.created_at, p.id)
+          and np.revoked_at is null and np.flagged_at is null and nf.user_id = np.user_id
+          and nf.cancelled_at is null and ((nf.counts_from is not null and nf.counts_from <= now())
+      or (nf.waits_from is not null and now() - nf.waits_from - (
+        select coalesce(sum(greatest(least(b.lifted_at, b.until, now())
+          - greatest(b.set_at, nf.waits_from), interval '0')), interval '0')
+        from authsec.blocks b where b.subject_type = 'user' and b.subject_id = nf.user_id::text
+          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'
+        and not exists (select 1 from authsec.pins p
+          where p.user_id = nf.user_id and p.reset_required_at is not null
+            and p.reset_required_at - nf.waits_from - (
+            select coalesce(sum(greatest(least(b.lifted_at, b.until, p.reset_required_at)
+              - greatest(b.set_at, nf.waits_from), interval '0')), interval '0')
+            from authsec.blocks b where b.subject_type = 'user' and b.subject_id = nf.user_id::text
+              and b.kind in ('sim_change', 'locked', 'reset_required')) < interval '72 hours'))))
     returning c.id$sql$, array[:'l1', :'u1', repeat('a', 64), 'secure.heydovo.test']),
     pg_temp.rows13($sql$select exists (
       select 1 from authsec.webauthn_challenges c
@@ -504,13 +702,35 @@ select is(
       and c.pass_hash = $3::text and c.pass_used_at is null and c.pass_expires_at > now()
       and p.user_id = c.user_id and p.rp_id = $4::text and p.revoked_at is null and p.flagged_at is null
       and f.user_id = p.user_id and f.cancelled_at is null and ((f.counts_from is not null and f.counts_from <= now())
-      or (f.waits_from is not null and not exists (select 1 from authsec.pins p
-          where p.user_id = f.user_id and p.reset_required_at is not null)
-        and now() - f.waits_from - (
+      or (f.waits_from is not null and now() - f.waits_from - (
         select coalesce(sum(greatest(least(b.lifted_at, b.until, now())
           - greatest(b.set_at, f.waits_from), interval '0')), interval '0')
         from authsec.blocks b where b.subject_type = 'user' and b.subject_id = f.user_id::text
-          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'))
+          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'
+        and not exists (select 1 from authsec.pins p
+          where p.user_id = f.user_id and p.reset_required_at is not null
+            and p.reset_required_at - f.waits_from - (
+            select coalesce(sum(greatest(least(b.lifted_at, b.until, p.reset_required_at)
+              - greatest(b.set_at, f.waits_from), interval '0')), interval '0')
+            from authsec.blocks b where b.subject_type = 'user' and b.subject_id = f.user_id::text
+              and b.kind in ('sim_change', 'locked', 'reset_required')) < interval '72 hours')))
+      and not exists (select 1 from authsec.passkeys np
+        join authsec.factor_state nf on nf.passkey_id = np.id
+        where np.user_id = p.user_id and np.rp_id = p.rp_id and (np.created_at, np.id) > (p.created_at, p.id)
+          and np.revoked_at is null and np.flagged_at is null and nf.user_id = np.user_id
+          and nf.cancelled_at is null and ((nf.counts_from is not null and nf.counts_from <= now())
+      or (nf.waits_from is not null and now() - nf.waits_from - (
+        select coalesce(sum(greatest(least(b.lifted_at, b.until, now())
+          - greatest(b.set_at, nf.waits_from), interval '0')), interval '0')
+        from authsec.blocks b where b.subject_type = 'user' and b.subject_id = nf.user_id::text
+          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'
+        and not exists (select 1 from authsec.pins p
+          where p.user_id = nf.user_id and p.reset_required_at is not null
+            and p.reset_required_at - nf.waits_from - (
+            select coalesce(sum(greatest(least(b.lifted_at, b.until, p.reset_required_at)
+              - greatest(b.set_at, nf.waits_from), interval '0')), interval '0')
+            from authsec.blocks b where b.subject_type = 'user' and b.subject_id = nf.user_id::text
+              and b.kind in ('sim_change', 'locked', 'reset_required')) < interval '72 hours'))))
     ) as valid$sql$, array[:'l1', :'u1', repeat('a', 64), 'secure.heydovo.test']),
     to_jsonb(pg_temp.try_as('svc_auth_app', '{"actor_kind": "system"}', format(
       $q$ update authsec.webauthn_challenges set pass_used_at = null where id = %L $q$, :'c2')))],
@@ -576,20 +796,43 @@ select is(
     where id = $1::uuid and ticket_id = $2::uuid and ceremony = 'register' and used_at is null
       and expires_at > now()
     returning id$sql$, array[:'c6', :'t1', :'k6']) -> 0 ->> 'id'),
-    (pg_temp.rows13($sql$select p.id, p.user_id, p.credential_id, p.public_key, p.sign_count::text as sign_count,
+    (select string_agg(x ->> 'id', ',') from jsonb_array_elements(
+      pg_temp.rows13($sql$select p.id, p.user_id, p.credential_id, p.public_key, p.sign_count::text as sign_count,
       p.rp_id, p.transports
     from authsec.passkeys p
     join authsec.factor_state f on f.passkey_id = p.id
     where p.user_id = $1::uuid and p.rp_id = $2::text and p.revoked_at is null and p.flagged_at is null
       and f.user_id = p.user_id and f.cancelled_at is null and ((f.counts_from is not null and f.counts_from <= now())
-      or (f.waits_from is not null and not exists (select 1 from authsec.pins p
-          where p.user_id = f.user_id and p.reset_required_at is not null)
-        and now() - f.waits_from - (
+      or (f.waits_from is not null and now() - f.waits_from - (
         select coalesce(sum(greatest(least(b.lifted_at, b.until, now())
           - greatest(b.set_at, f.waits_from), interval '0')), interval '0')
         from authsec.blocks b where b.subject_type = 'user' and b.subject_id = f.user_id::text
-          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'))
-    order by p.created_at, p.id$sql$, array[:'u2', 'secure.heydovo.test']) -> 1 ->> 'id'),
+          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'
+        and not exists (select 1 from authsec.pins p
+          where p.user_id = f.user_id and p.reset_required_at is not null
+            and p.reset_required_at - f.waits_from - (
+            select coalesce(sum(greatest(least(b.lifted_at, b.until, p.reset_required_at)
+              - greatest(b.set_at, f.waits_from), interval '0')), interval '0')
+            from authsec.blocks b where b.subject_type = 'user' and b.subject_id = f.user_id::text
+              and b.kind in ('sim_change', 'locked', 'reset_required')) < interval '72 hours')))
+      and not exists (select 1 from authsec.passkeys np
+        join authsec.factor_state nf on nf.passkey_id = np.id
+        where np.user_id = p.user_id and np.rp_id = p.rp_id and (np.created_at, np.id) > (p.created_at, p.id)
+          and np.revoked_at is null and np.flagged_at is null and nf.user_id = np.user_id
+          and nf.cancelled_at is null and ((nf.counts_from is not null and nf.counts_from <= now())
+      or (nf.waits_from is not null and now() - nf.waits_from - (
+        select coalesce(sum(greatest(least(b.lifted_at, b.until, now())
+          - greatest(b.set_at, nf.waits_from), interval '0')), interval '0')
+        from authsec.blocks b where b.subject_type = 'user' and b.subject_id = nf.user_id::text
+          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'
+        and not exists (select 1 from authsec.pins p
+          where p.user_id = nf.user_id and p.reset_required_at is not null
+            and p.reset_required_at - nf.waits_from - (
+            select coalesce(sum(greatest(least(b.lifted_at, b.until, p.reset_required_at)
+              - greatest(b.set_at, nf.waits_from), interval '0')), interval '0')
+            from authsec.blocks b where b.subject_type = 'user' and b.subject_id = nf.user_id::text
+              and b.kind in ('sim_change', 'locked', 'reset_required')) < interval '72 hours'))))
+    order by p.created_at, p.id$sql$, array[:'u2', 'secure.heydovo.test'])) x),
     (pg_temp.rows13($sql$update authsec.passkey_tickets set used_at = now()
     where id = $1::uuid and used_at is null and expires_at > now()
     returning user_id$sql$, array[:'t1']))::text,
@@ -597,7 +840,7 @@ select is(
       $q$ update authsec.passkey_tickets set used_at = null where id = %L $q$, :'t1'))],
   array['ok:1', jsonb_build_array(jsonb_build_object('user_id', :'u2'))::text, :'k6', '[]', 'ok:1', :'c6',
         :'k6', '[]', 'P0001'],
-  'registration: the ticket used once, the passkey added once (a credential twice adds nothing), its factor counting at once, the challenge naming it; a used ticket is final');
+  'registration: the ticket used once, the passkey added once (a credential twice adds nothing), its factor counting at once (the older one superseded, D-099), the challenge naming it; a used ticket is final');
 
 -- Flagging, revoking, freezing ----------------------------------------------------------------------
 select is(
@@ -614,13 +857,35 @@ select is(
     join authsec.factor_state f on f.passkey_id = p.id
     where p.user_id = $1::uuid and p.rp_id = $2::text and p.revoked_at is null and p.flagged_at is null
       and f.user_id = p.user_id and f.cancelled_at is null and ((f.counts_from is not null and f.counts_from <= now())
-      or (f.waits_from is not null and not exists (select 1 from authsec.pins p
-          where p.user_id = f.user_id and p.reset_required_at is not null)
-        and now() - f.waits_from - (
+      or (f.waits_from is not null and now() - f.waits_from - (
         select coalesce(sum(greatest(least(b.lifted_at, b.until, now())
           - greatest(b.set_at, f.waits_from), interval '0')), interval '0')
         from authsec.blocks b where b.subject_type = 'user' and b.subject_id = f.user_id::text
-          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'))
+          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'
+        and not exists (select 1 from authsec.pins p
+          where p.user_id = f.user_id and p.reset_required_at is not null
+            and p.reset_required_at - f.waits_from - (
+            select coalesce(sum(greatest(least(b.lifted_at, b.until, p.reset_required_at)
+              - greatest(b.set_at, f.waits_from), interval '0')), interval '0')
+            from authsec.blocks b where b.subject_type = 'user' and b.subject_id = f.user_id::text
+              and b.kind in ('sim_change', 'locked', 'reset_required')) < interval '72 hours')))
+      and not exists (select 1 from authsec.passkeys np
+        join authsec.factor_state nf on nf.passkey_id = np.id
+        where np.user_id = p.user_id and np.rp_id = p.rp_id and (np.created_at, np.id) > (p.created_at, p.id)
+          and np.revoked_at is null and np.flagged_at is null and nf.user_id = np.user_id
+          and nf.cancelled_at is null and ((nf.counts_from is not null and nf.counts_from <= now())
+      or (nf.waits_from is not null and now() - nf.waits_from - (
+        select coalesce(sum(greatest(least(b.lifted_at, b.until, now())
+          - greatest(b.set_at, nf.waits_from), interval '0')), interval '0')
+        from authsec.blocks b where b.subject_type = 'user' and b.subject_id = nf.user_id::text
+          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'
+        and not exists (select 1 from authsec.pins p
+          where p.user_id = nf.user_id and p.reset_required_at is not null
+            and p.reset_required_at - nf.waits_from - (
+            select coalesce(sum(greatest(least(b.lifted_at, b.until, p.reset_required_at)
+              - greatest(b.set_at, nf.waits_from), interval '0')), interval '0')
+            from authsec.blocks b where b.subject_type = 'user' and b.subject_id = nf.user_id::text
+              and b.kind in ('sim_change', 'locked', 'reset_required')) < interval '72 hours'))))
     order by p.created_at, p.id$sql$, array[:'u1', 'secure.heydovo.test']))::text,
     pg_temp.try_as('svc_auth_app', '{"actor_kind": "system"}', format(
       $q$ update authsec.passkeys set flagged_at = null where id = %L $q$, :'k1')),
@@ -634,25 +899,35 @@ select is(
     (pg_temp.rows13($sql$update authsec.factor_state f
     set cancelled_at = now(), cancelled_by = $2::text
     where f.user_id = $1::uuid and f.cancelled_at is null and not (f.cancelled_at is null and ((f.counts_from is not null and f.counts_from <= now())
-      or (f.waits_from is not null and not exists (select 1 from authsec.pins p
-          where p.user_id = f.user_id and p.reset_required_at is not null)
-        and now() - f.waits_from - (
+      or (f.waits_from is not null and now() - f.waits_from - (
         select coalesce(sum(greatest(least(b.lifted_at, b.until, now())
           - greatest(b.set_at, f.waits_from), interval '0')), interval '0')
         from authsec.blocks b where b.subject_type = 'user' and b.subject_id = f.user_id::text
-          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours')))
+          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'
+        and not exists (select 1 from authsec.pins p
+          where p.user_id = f.user_id and p.reset_required_at is not null
+            and p.reset_required_at - f.waits_from - (
+            select coalesce(sum(greatest(least(b.lifted_at, b.until, p.reset_required_at)
+              - greatest(b.set_at, f.waits_from), interval '0')), interval '0')
+            from authsec.blocks b where b.subject_type = 'user' and b.subject_id = f.user_id::text
+              and b.kind in ('sim_change', 'locked', 'reset_required')) < interval '72 hours'))))
       and ($2::text <> 'customer' or f.waits_from is not null)
     returning f.id$sql$, array[:'u1', 'freeze']))::text,
     (pg_temp.rows13($sql$update authsec.factor_state f
     set cancelled_at = now(), cancelled_by = $2::text
     where f.user_id = $1::uuid and f.cancelled_at is null and not (f.cancelled_at is null and ((f.counts_from is not null and f.counts_from <= now())
-      or (f.waits_from is not null and not exists (select 1 from authsec.pins p
-          where p.user_id = f.user_id and p.reset_required_at is not null)
-        and now() - f.waits_from - (
+      or (f.waits_from is not null and now() - f.waits_from - (
         select coalesce(sum(greatest(least(b.lifted_at, b.until, now())
           - greatest(b.set_at, f.waits_from), interval '0')), interval '0')
         from authsec.blocks b where b.subject_type = 'user' and b.subject_id = f.user_id::text
-          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours')))
+          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'
+        and not exists (select 1 from authsec.pins p
+          where p.user_id = f.user_id and p.reset_required_at is not null
+            and p.reset_required_at - f.waits_from - (
+            select coalesce(sum(greatest(least(b.lifted_at, b.until, p.reset_required_at)
+              - greatest(b.set_at, f.waits_from), interval '0')), interval '0')
+            from authsec.blocks b where b.subject_type = 'user' and b.subject_id = f.user_id::text
+              and b.kind in ('sim_change', 'locked', 'reset_required')) < interval '72 hours'))))
       and ($2::text <> 'customer' or f.waits_from is not null)
     returning f.id$sql$, array[:'u1', 'freeze']))::text,
     pg_temp.as_actor('svc_auth_app', '{"actor_kind": "system"}', format(
@@ -670,13 +945,35 @@ select is(
     join authsec.factor_state f on f.passkey_id = p.id
     where p.user_id = $1::uuid and p.rp_id = $2::text and p.revoked_at is null and p.flagged_at is null
       and f.user_id = p.user_id and f.cancelled_at is null and ((f.counts_from is not null and f.counts_from <= now())
-      or (f.waits_from is not null and not exists (select 1 from authsec.pins p
-          where p.user_id = f.user_id and p.reset_required_at is not null)
-        and now() - f.waits_from - (
+      or (f.waits_from is not null and now() - f.waits_from - (
         select coalesce(sum(greatest(least(b.lifted_at, b.until, now())
           - greatest(b.set_at, f.waits_from), interval '0')), interval '0')
         from authsec.blocks b where b.subject_type = 'user' and b.subject_id = f.user_id::text
-          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'))
+          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'
+        and not exists (select 1 from authsec.pins p
+          where p.user_id = f.user_id and p.reset_required_at is not null
+            and p.reset_required_at - f.waits_from - (
+            select coalesce(sum(greatest(least(b.lifted_at, b.until, p.reset_required_at)
+              - greatest(b.set_at, f.waits_from), interval '0')), interval '0')
+            from authsec.blocks b where b.subject_type = 'user' and b.subject_id = f.user_id::text
+              and b.kind in ('sim_change', 'locked', 'reset_required')) < interval '72 hours')))
+      and not exists (select 1 from authsec.passkeys np
+        join authsec.factor_state nf on nf.passkey_id = np.id
+        where np.user_id = p.user_id and np.rp_id = p.rp_id and (np.created_at, np.id) > (p.created_at, p.id)
+          and np.revoked_at is null and np.flagged_at is null and nf.user_id = np.user_id
+          and nf.cancelled_at is null and ((nf.counts_from is not null and nf.counts_from <= now())
+      or (nf.waits_from is not null and now() - nf.waits_from - (
+        select coalesce(sum(greatest(least(b.lifted_at, b.until, now())
+          - greatest(b.set_at, nf.waits_from), interval '0')), interval '0')
+        from authsec.blocks b where b.subject_type = 'user' and b.subject_id = nf.user_id::text
+          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'
+        and not exists (select 1 from authsec.pins p
+          where p.user_id = nf.user_id and p.reset_required_at is not null
+            and p.reset_required_at - nf.waits_from - (
+            select coalesce(sum(greatest(least(b.lifted_at, b.until, p.reset_required_at)
+              - greatest(b.set_at, nf.waits_from), interval '0')), interval '0')
+            from authsec.blocks b where b.subject_type = 'user' and b.subject_id = nf.user_id::text
+              and b.kind in ('sim_change', 'locked', 'reset_required')) < interval '72 hours'))))
     order by p.created_at, p.id$sql$, array[:'u2', 'secure.heydovo.test']) -> 0 ->> 'id'),
     pg_temp.try_as('svc_auth_app', '{"actor_kind": "system"}', format(
       $q$ update authsec.passkeys set revoked_at = null where id = %L $q$, :'k4'))],
@@ -695,39 +992,54 @@ select is(
       join authsec.factor_state f on f.passkey_id = p.id
       where p.user_id = $1::uuid and p.rp_id = $2::text and p.revoked_at is null
         and p.flagged_at is not null and f.user_id = p.user_id and f.cancelled_at is null and ((f.counts_from is not null and f.counts_from <= now())
-      or (f.waits_from is not null and not exists (select 1 from authsec.pins p
-          where p.user_id = f.user_id and p.reset_required_at is not null)
-        and now() - f.waits_from - (
+      or (f.waits_from is not null and now() - f.waits_from - (
         select coalesce(sum(greatest(least(b.lifted_at, b.until, now())
           - greatest(b.set_at, f.waits_from), interval '0')), interval '0')
         from authsec.blocks b where b.subject_type = 'user' and b.subject_id = f.user_id::text
-          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'))
+          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'
+        and not exists (select 1 from authsec.pins p
+          where p.user_id = f.user_id and p.reset_required_at is not null
+            and p.reset_required_at - f.waits_from - (
+            select coalesce(sum(greatest(least(b.lifted_at, b.until, p.reset_required_at)
+              - greatest(b.set_at, f.waits_from), interval '0')), interval '0')
+            from authsec.blocks b where b.subject_type = 'user' and b.subject_id = f.user_id::text
+              and b.kind in ('sim_change', 'locked', 'reset_required')) < interval '72 hours')))
     ) as flagged$sql$, array[:'u1', 'secure.heydovo.test']),
     pg_temp.rows13($sql$select exists (
       select 1 from authsec.passkeys p
       join authsec.factor_state f on f.passkey_id = p.id
       where p.user_id = $1::uuid and p.rp_id = $2::text and p.revoked_at is null
         and p.flagged_at is not null and f.user_id = p.user_id and f.cancelled_at is null and ((f.counts_from is not null and f.counts_from <= now())
-      or (f.waits_from is not null and not exists (select 1 from authsec.pins p
-          where p.user_id = f.user_id and p.reset_required_at is not null)
-        and now() - f.waits_from - (
+      or (f.waits_from is not null and now() - f.waits_from - (
         select coalesce(sum(greatest(least(b.lifted_at, b.until, now())
           - greatest(b.set_at, f.waits_from), interval '0')), interval '0')
         from authsec.blocks b where b.subject_type = 'user' and b.subject_id = f.user_id::text
-          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'))
+          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'
+        and not exists (select 1 from authsec.pins p
+          where p.user_id = f.user_id and p.reset_required_at is not null
+            and p.reset_required_at - f.waits_from - (
+            select coalesce(sum(greatest(least(b.lifted_at, b.until, p.reset_required_at)
+              - greatest(b.set_at, f.waits_from), interval '0')), interval '0')
+            from authsec.blocks b where b.subject_type = 'user' and b.subject_id = f.user_id::text
+              and b.kind in ('sim_change', 'locked', 'reset_required')) < interval '72 hours')))
     ) as flagged$sql$, array[:'u1', 'secure.heydovo.com']),
     pg_temp.rows13($sql$select exists (
       select 1 from authsec.passkeys p
       join authsec.factor_state f on f.passkey_id = p.id
       where p.user_id = $1::uuid and p.rp_id = $2::text and p.revoked_at is null
         and p.flagged_at is not null and f.user_id = p.user_id and f.cancelled_at is null and ((f.counts_from is not null and f.counts_from <= now())
-      or (f.waits_from is not null and not exists (select 1 from authsec.pins p
-          where p.user_id = f.user_id and p.reset_required_at is not null)
-        and now() - f.waits_from - (
+      or (f.waits_from is not null and now() - f.waits_from - (
         select coalesce(sum(greatest(least(b.lifted_at, b.until, now())
           - greatest(b.set_at, f.waits_from), interval '0')), interval '0')
         from authsec.blocks b where b.subject_type = 'user' and b.subject_id = f.user_id::text
-          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'))
+          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'
+        and not exists (select 1 from authsec.pins p
+          where p.user_id = f.user_id and p.reset_required_at is not null
+            and p.reset_required_at - f.waits_from - (
+            select coalesce(sum(greatest(least(b.lifted_at, b.until, p.reset_required_at)
+              - greatest(b.set_at, f.waits_from), interval '0')), interval '0')
+            from authsec.blocks b where b.subject_type = 'user' and b.subject_id = f.user_id::text
+              and b.kind in ('sim_change', 'locked', 'reset_required')) < interval '72 hours')))
     ) as flagged$sql$, array[:'u2', 'secure.heydovo.test'])],
   array[
     '[{"sign_count": "0"}]'::jsonb,

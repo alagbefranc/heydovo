@@ -49,6 +49,7 @@ async function harness(resetChecks?: ResetCheckSource) {
     createFake(userServiceMethods, {
       saveEmailAddress: () => ({ saved: true as const }),
       confirmEmailAddress: () => ({ confirmed: true as const }),
+      removeEmailAddress: () => ({ removed: true as const }),
     }).stub,
   );
   const notify = createFake(notificationMethods, {
@@ -272,9 +273,11 @@ describe("cancelFactor and the freeze", () => {
       ...noRef,
       expiresAt: new Date(NOW + 72 * HOUR),
     });
+    const later: Promise<void>[] = [];
     await expect(
-      createHandlers(h.d).cancelFactor({ token: cancel.token }, meta()),
+      createHandlers(h.d).cancelFactor({ token: cancel.token }, meta(), (w) => later.push(w)),
     ).resolves.toEqual({ ok: true });
+    await Promise.all(later);
     expect(h.d.emails.emails[0]).toMatchObject({ cancelledBy: "customer" });
     expect(h.d.emails.emails[0]?.removedAt).toBeDefined();
     expect(counting.cancelledAt).toBeUndefined();
@@ -347,8 +350,11 @@ describe("cancelFactor and the freeze", () => {
       ...noRef,
       expiresAt: new Date(NOW + HOUR),
     });
-    await createHandlers(h.d).freeze({ linkToken: notMe.token }, meta());
+    const later: Promise<void>[] = [];
+    await createHandlers(h.d).freeze({ linkToken: notMe.token }, meta(), (w) => later.push(w));
+    await Promise.all(later);
     expect(h.d.emails.emails[0]).toMatchObject({ cancelledBy: "freeze" });
+    // Removed once user-service dropped its address (D-100 item 2).
     expect(h.d.emails.emails[0]?.removedAt).toBeDefined();
   });
 

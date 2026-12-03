@@ -1100,3 +1100,34 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Decision** (the owner, 2026-12-03: "if it wont break anything lets do it", then "all the issue it found can that be fixed also"): fix them all, each with a test where it is logic. This covers the contract changes it needs (`OneTimeSecret` and `EmailAddress` in the "never logged" check; `message.send` template numbers as integers within the cents bounds), staging deploys from the default branch only, and the website's staging `/start` counts in their own dataset, `heydovo_start_events_staging` (docs/ENV.md, D-052).
 - **Not covered:** deleting the live argon2 benchmark Worker (an action on the owner's Cloudflare account, still in docs/PENDING.md); the contract lock recording refinements and callers (no contract is stable yet).
 - **Status:** Approved; built.
+
+### D-099 Step 6 slice 6 part 3c: changing and removing a factor
+- **Question:** the builder's open points on part 3c and the independent review's High (confirming a changed email removed the old one while the new one waited 72 hours, leaving an email-only account with no counting factor) and Mediums (the old-address alert could reach the new address; replacing a passkey removed the new one too).
+- **Decision** (the owner, 2026-12-03, "Approve 1-6", each the recommended option):
+  1. **A change never leaves a gap:** a replaced email or passkey keeps counting until its replacement counts (72 hours, D-079), and only then is it removed. user-service keeps the previous confirmed address for those 72 hours; the change event carries the old address's keyed hash and key version, and notification-service asks user-service for the address that matches it, so the alert always reaches the old address however fast the new one is confirmed (contract change, approved here).
+  2. **Replacing a passkey** works the same way; removing passkeys removes only those that count, never one still waiting.
+  3. **The undo freeze** (`factor_undo`, staff-only) cancels a replacement still waiting, as any freeze does; nothing that counted is reverted by it (D-096 item 6).
+  4. **A passkey-only account** is not shown the change on its next secure page yet: a known limit; the "Not you?" text covers it.
+  5. **Deleting a removed email's address:** a draft user-service method `removeEmailAddress` (contract change, approved here), user-service's side at step 7.
+  6. **Removal is by kind** for the pilot; removing one passkey of several comes later.
+- **Also built with it** (already decided or the review's Lows): D-082 3.8 (a passkey added with the emailed code changes or removes no factor for 72 hours); no "removed" alert when nothing was removed; a removal's loose ends (its confirm link, its waiting factor state); pgTAP 18 asserting the total policies per table; docs aligned (D-052).
+- **Status:** Approved; built with step 6 slice 6 part 3c.
+
+### D-100 Step 6 slice 6 part 3c: the addresses during a change (D-099's re-review)
+- **Question:** the independent re-review of D-099's build: codes could not reach the old address once the new one was confirmed; user-service erased the previous address on a fixed 72 hours while the old email could still count (the wait pauses); the alert for a removed email lost its race; a replaced passkey could count again; a newer passkey supersedes the older one.
+- **Decision** (the owner, 2026-12-03, "approved", each the recommended option):
+  1. **Codes go to the address that matches:** notification-service sends a security code to user-service's confirmed or previous address, whichever matches the hash auth-security gives (contract change, approved here).
+  2. **user-service keeps the previous address until auth-security says to drop it**, not on a clock (replaces D-099 item 1's "for those 72 hours"); when a freeze or undo cancels an already confirmed replacement, auth-security asks user-service to drop that address and the previous one becomes the confirmed address again.
+  3. **A removed email's address stays readable for 72 hours for the "removed" alert only**, so the alert reaches it (contract change, approved here).
+  4. **A replaced passkey can count again** if the PIN needs a reset before its replacement counts: a known limit, no worse than before; a lost device is removed, not replaced, and the page says so.
+  5. **The newest counting passkey supersedes the older one:** accepted; a passkey added by someone else waits 72 hours and the cancel text goes at once.
+- **Also fixed:** the event's address hash marked sensitive and notification-service's CLAUDE.md aligned; removing an email no longer counts as a cancel toward 3 pages in 7 days; a stale comment.
+- **Status:** Approved; built with step 6 slice 6 part 3c.
+
+### D-101 D-082's remaining readings (3.3, 3.6, 3.11)
+- **Question:** D-082's [CONFIRM]s for step 6: where the previous PIN hash is stored (3.3); the emailed code's lock across challenges (3.6); the link cap's reach (3.11).
+- **Decision** (the owner, 2026-12-03, "use your recommendation"):
+  1. **3.3:** the previous PIN hash is kept beside the current one, on the same PIN row (one nullable column), and only where there is one (a support-approved reset, a voluntary change).
+  2. **3.6:** answered by D-094: 10 wrong emailed codes in 24 hours lock the emailed code for 24 hours.
+  3. **3.11:** the daily total of 10 is D-081 C13's one total across all link purposes, which recovery links count toward; only a request that creates a link (and so sends a text) counts, since a refused request sends nothing.
+- **Status:** Approved; 3.3 and 3.11 are built with step 6's remaining slice where not already so.

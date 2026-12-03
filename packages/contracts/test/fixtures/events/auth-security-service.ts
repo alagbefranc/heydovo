@@ -55,6 +55,31 @@ export const authSecurityEventFixtures: EventFixtures<typeof authSecurityEvents>
     ],
     invalid: [{ userId: sample.userId }, { userId: sample.userId, factor: "pin" }],
   },
+  "security.factor_changed": {
+    valid: [
+      { userId: sample.userId, factor: "passkey", change: "added" },
+      { userId: sample.userId, factor: "email", change: "removed" },
+      // The confirmed address when the change was made, which the alert goes to (D-099 item 1).
+      {
+        userId: sample.userId,
+        factor: "email",
+        change: "added",
+        addressHash: "ab".repeat(32),
+        addressKeyVersion: 1,
+      },
+    ],
+    invalid: [
+      { userId: sample.userId, factor: "email" },
+      { userId: sample.userId, factor: "email", change: "reverted" },
+      {
+        userId: sample.userId,
+        factor: "email",
+        change: "added",
+        addressHash: "person@example.com",
+        addressKeyVersion: 1,
+      },
+    ],
+  },
   "security.block_set": {
     valid: [
       block,

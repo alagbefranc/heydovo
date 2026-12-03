@@ -8,6 +8,8 @@ import {
   EMAIL_CONFIRM_SQL,
   EMAIL_COUNTS_NOW_SQL,
   EMAIL_CURRENT_SQL,
+  EMAIL_CONFIRM_LINK_VOID_SQL as LINK_VOID_SQL,
+  EMAIL_REMOVED_CANCEL_SQL,
   EMAIL_FACTOR_CANCEL_SQL,
   EMAIL_FACTOR_INSERT_SQL,
   EMAIL_FACTOR_STATE_INSERT_SQL,
@@ -15,6 +17,13 @@ import {
   EMAIL_TICKET_USE_SQL,
   PASSKEY_TICKET_FIND_SQL,
   PASSKEY_TICKETS_VOID_SQL,
+  PASSKEYS_REMOVE_SQL,
+  PASSKEYS_COUNTING_SQL,
+  EMAILS_REMOVE_SQL,
+  EMAIL_COUNTING_SQL,
+  EMAILS_DROPPABLE_SQL,
+  EMAIL_DROPPED_SQL,
+  postgresPinStore,
   postgresSetupEmailStore,
 } from "../src/db";
 import type { Connection } from "../src/db";
@@ -22,6 +31,8 @@ import { uuidv7 } from "../src/lib/ids";
 import { factorAdded } from "../src/outbox-events";
 import pgtap16 from "../../../infra/db/tests/16_authsec_setup_email.sql?raw";
 import migration16 from "../../../infra/db/migrations/0016_authsec_setup_email.sql?raw";
+import pgtap18 from "../../../infra/db/tests/18_authsec_factor_change.sql?raw";
+import migration18 from "../../../infra/db/migrations/0018_authsec_factor_change.sql?raw";
 
 /** The setup email's store on Postgres (migration 0016): its statements, arguments and outcomes. */
 
@@ -148,6 +159,20 @@ describe("postgresSetupEmailStore.add", () => {
     expect(statements(confirmed)).toEqual([EMAIL_TICKET_USE_SQL, EMAIL_CURRENT_SQL]);
     expect(texts(confirmed).at(-1)).toBe("rollback");
   });
+
+  it("from the factor page, a confirmed email stays beside the new one (D-096 item 7)", async () => {
+    const db = recorder({
+      [EMAIL_TICKET_USE_SQL]: [{ user_id: USER }],
+      [EMAIL_CURRENT_SQL]: [{ id: OLD, confirmed_at: at, confirm_link_id: null }],
+      [EMAIL_CONFIRM_LINK_INSERT_SQL]: [{ expires_at: at }],
+    });
+    const added = factorAdded(() => 0, USER, "email", FACTOR, uuidv7(), { counted: true });
+    await expect(postgresSetupEmailStore(db.connect).add({ ...newEmail, added })).resolves.toEqual({
+      expiresAt: at,
+    });
+    expect(statements(db)).not.toContain(EMAIL_REMOVE_UNCONFIRMED_SQL);
+    expect(texts(db).at(-1)).toBe("commit");
+  });
 });
 
 describe("postgresSetupEmailStore.findConfirm and confirm", () => {
@@ -255,5 +280,53 @@ describe("migration 0016 and pgTAP 16", () => {
     expect(migration16).toContain("message = 'authsec: confirmed only through its link'");
     expect(migration16).not.toMatch(/grant update \([^)]*confirm_link_id/);
     expect(migration16).not.toMatch(/create policy|drop policy|disable row level security/);
+  });
+});
+
+describe("migration 0018 and pgTAP 18 (changing and removing a factor)", () => {
+  it("pgTAP 18 runs every new statement verbatim as svc_auth_app", () => {
+    for (const sql of [
+      PASSKEYS_REMOVE_SQL,
+      EMAILS_REMOVE_SQL,
+      EMAIL_REMOVED_CANCEL_SQL,
+      EMAILS_DROPPABLE_SQL,
+      EMAIL_DROPPED_SQL,
+      EMAIL_COUNTING_SQL,
+      PASSKEYS_COUNTING_SQL,
+    ]) {
+      expect(pgtap18).toContain(`$sql$${sql}$sql$`);
+    }
+  });
+
+  it("adds factor_undo (72 hours at most) and its staff-only cause; one waiting email", () => {
+    expect(migration18).toContain("'factor_cancel',\n    'factor_undo'));");
+    expect(migration18).toContain("expires_at <= created_at + interval '72 hours'");
+    expect(migration18).toContain("check (cause in ('not_me', 'factor_cancel', 'factor_undo'))");
+    expect(migration18).not.toContain("confirmed_at is not null;");
+    expect(migration18).toContain("where removed_at is null and confirmed_at is null;");
+    expect(migration18).not.toMatch(/create policy|drop policy|grant |disable row level security/);
+  });
+
+  it("removeFactors: passkeys in one statement; emails with their confirm links and waiting factors", async () => {
+    const keys = recorder({ [PASSKEYS_REMOVE_SQL]: [{ id: OLD }, { id: FACTOR }] });
+    await expect(
+      postgresPinStore(keys.connect).transaction((tx) => tx.removeFactors(USER, "passkey")),
+    ).resolves.toBe(2);
+    expect(statements(keys)).toEqual([PASSKEYS_REMOVE_SQL]);
+    const mails = recorder({
+      [EMAILS_REMOVE_SQL]: [
+        { id: OLD, confirm_link_id: null },
+        { id: FACTOR, confirm_link_id: LINK },
+      ],
+    });
+    await expect(
+      postgresPinStore(mails.connect).transaction((tx) => tx.removeFactors(USER, "email")),
+    ).resolves.toBe(2);
+    expect(mails.queries.filter((q) => !/^(begin|commit|select set_config)/.test(q.text))).toEqual([
+      { text: EMAILS_REMOVE_SQL, values: [USER] },
+      { text: EMAIL_REMOVED_CANCEL_SQL, values: [OLD] },
+      { text: LINK_VOID_SQL, values: [LINK] },
+      { text: EMAIL_REMOVED_CANCEL_SQL, values: [FACTOR] },
+    ]);
   });
 });

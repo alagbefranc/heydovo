@@ -2,6 +2,8 @@ import { userServiceMethods } from "@heydovo/contracts";
 import { createRpcClient } from "@heydovo/sdk";
 import type { RpcStub } from "@heydovo/sdk";
 
+import type { EmailStore } from "./email-store";
+import type { Logger } from "./lib/logger";
 import type { UserProfileSource } from "./sources";
 
 /**
@@ -51,10 +53,46 @@ export interface EmailAddressSink {
     message: { userId: string; pendingId: string; idempotencyKey: string },
     correlationId: string,
   ): Promise<void>;
+  /**
+   * user-service drops addresses no longer counted: every one when the email factor is removed
+   * (D-099 item 5), or the one saved under `emailId` (D-100 item 2).
+   */
+  remove(
+    message: { userId: string; emailId?: string; idempotencyKey: string },
+    correlationId: string,
+  ): Promise<void>;
 }
 
 /**
- * user-service's `saveEmailAddress` and `confirmEmailAddress` on the `AuthSecurityProfileApi` entrypoint only this service
+ * Tells user-service to drop the addresses of these email factors (D-100 item 2: a superseded one,
+ * or a confirmed replacement a freeze, undo or cancel cancelled), and removes each here only once
+ * that succeeded. Never rejects: a failure is logged for staff (no address, no hash) and keeps the
+ * email, so the next emailed code retries it.
+ */
+export async function dropAddresses(
+  sink: EmailAddressSink | undefined,
+  emails: Pick<EmailStore, "removeDropped"> | undefined,
+  log: Logger,
+  userId: string,
+  emailIds: readonly string[],
+  correlationId: string,
+): Promise<void> {
+  for (const emailId of emailIds) {
+    try {
+      if (sink === undefined || emails === undefined) throw new Error("not configured");
+      await sink.remove(
+        { userId, emailId, idempotencyKey: `email-remove:${emailId}` },
+        correlationId,
+      );
+      await emails.removeDropped(emailId);
+    } catch (error) {
+      log.error("email_remove_failed", { error: error instanceof Error ? error.name : "unknown" });
+    }
+  }
+}
+
+/**
+ * user-service's `saveEmailAddress`, `confirmEmailAddress` and `removeEmailAddress` on the `AuthSecurityProfileApi` entrypoint only this service
  * binds (D-095 item 1, infra/bindings/allow-list.json), through the packages/sdk client: checked
  * against the contract, a timeout, the address never in an error (it is `sensitive`). Any failure
  * throws: the address was not saved, so no factor is recorded for it.
@@ -62,7 +100,7 @@ export interface EmailAddressSink {
 export function emailAddressesFrom(stub: RpcStub): EmailAddressSink {
   const client = createRpcClient(userServiceMethods, stub, {
     caller: "auth-security-service",
-    methods: ["saveEmailAddress", "confirmEmailAddress"],
+    methods: ["saveEmailAddress", "confirmEmailAddress", "removeEmailAddress"],
   });
   return {
     async save(message, correlationId) {
@@ -70,6 +108,9 @@ export function emailAddressesFrom(stub: RpcStub): EmailAddressSink {
     },
     async confirm(message, correlationId) {
       await client.confirmEmailAddress(message, { correlationId });
+    },
+    async remove(message, correlationId) {
+      await client.removeEmailAddress(message, { correlationId });
     },
   };
 }

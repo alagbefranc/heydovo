@@ -100,6 +100,9 @@ export function lifetimeMinutes(purpose: LinkPurpose, ttl: LinkTtl): number | un
       return FACTOR_LINK_MINUTES;
     case "factor_cancel":
       return FACTOR_CANCEL_MINUTES;
+    // "Not you?" after a factor change: 72 hours (D-082 3.7).
+    case "factor_undo":
+      return FACTOR_CANCEL_MINUTES;
   }
 }
 

@@ -855,11 +855,16 @@ export const authSecurityRpcFixtures: RpcFixtures<typeof authSecurityMethods> = 
   },
   startFactorAdd: {
     input: {
-      valid: [{ token, pin: "4821" }],
+      valid: [
+        { token, pin: "4821" },
+        { token, pin: "4821", passkeyPass },
+        { token, pin: "4821", emailPass: passkeyPass },
+      ],
       invalid: [
         { token },
         { pin: "4821" },
         { token, pin: "482" },
+        { token, pin: "4821", passkeyPass: "short" },
         { token, pin: "4821", userId: sample.userId },
       ],
     },
@@ -867,6 +872,22 @@ export const authSecurityRpcFixtures: RpcFixtures<typeof authSecurityMethods> = 
       valid: [{ registrationTicket: passkeyPass, registrationExpiresAt: sample.later }],
       invalid: [{ registrationTicket: "short", registrationExpiresAt: sample.later }, {}],
     },
+  },
+  removeFactor: {
+    input: {
+      valid: [
+        { token, pin: "4821", factor: "passkey", passkeyPass },
+        { token, pin: "4821", factor: "email", emailPass: passkeyPass },
+      ],
+      invalid: [
+        { token, pin: "4821" },
+        { token, pin: "4821", factor: "pin" },
+        { token, factor: "email" },
+        { token, pin: "4821", factor: "email", emailPass: "short" },
+        { token, pin: "4821", factor: "email", userId: sample.userId },
+      ],
+    },
+    output: { valid: [{ ok: true }], invalid: [{ ok: false }, {}] },
   },
   cancelFactor: {
     input: {

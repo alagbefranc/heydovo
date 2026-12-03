@@ -2,7 +2,10 @@ import { authSecurityEvents, authSecurityMethods } from "@heydovo/contracts";
 import type { BlockKind, LinkPurpose } from "@heydovo/contracts";
 
 import { liftRule } from "./lift-rules";
+import type { FreezeCause } from "./pin-store";
+import type { Defer } from "./email-codes";
 import type { EmailStore } from "./email-store";
+import type { Logger } from "./lib/logger";
 import { unfreezeFactor } from "./passkeys";
 import type { PasskeyDeps } from "./passkeys";
 import { writeOutboxEvent } from "./outbox-events";
@@ -12,6 +15,8 @@ import { refuse } from "./refuse";
 import { verifyStaffSession } from "./sessions";
 import type { SessionDeps } from "./sessions";
 import { freshTwoFactor, redeemForLift } from "./staff-approvals";
+import { dropAddresses } from "./user-service";
+import type { EmailAddressSink } from "./user-service";
 
 /**
  * Freezes and lifts (docs/ALGORITHMS.md §18; D-035, D-047, D-059, D-074, D-081 C5, D-082 3.10).
@@ -74,7 +79,11 @@ const UNFREEZE_REFUSED: readonly BlockKind[] = ["post_reset_cap", "sim_change", 
 
 export type FreezeDeps = PinDeps &
   SessionDeps &
-  Pick<PasskeyDeps, "passkeys" | "webauthn"> & { emails: EmailStore };
+  Pick<PasskeyDeps, "passkeys" | "webauthn"> & {
+    emails: EmailStore;
+    emailAddresses?: EmailAddressSink | undefined;
+    logger: (correlationId: string) => Logger;
+  };
 
 type Refusal = Parameters<typeof refuse>[0];
 const FreezeInput = authSecurityMethods.freeze.input;
@@ -86,16 +95,28 @@ export async function freeze(
   deps: FreezeDeps,
   input: unknown,
   correlationId: string,
+  defer: Defer,
 ): Promise<{ frozen: "account" }> {
   const parsed = FreezeInput.safeParse(input);
   if (!parsed.success || parsed.data.linkToken === undefined) throw refuse("VALIDATION_FAILED");
   // The factor-cancel page also offers the freeze (D-079 readings).
-  const link = await liveLink(deps, parsed.data.linkToken, ["not_me", "factor_cancel"]);
+  const link = await liveLink(deps, parsed.data.linkToken, [
+    "not_me",
+    "factor_cancel",
+    "factor_undo",
+  ]);
   const userId = link.userId;
-  // The factor-cancel page's freeze is staff-only (D-097 item 5): unfreeze refuses any cause but
-  // `not_me`, so whoever holds the texts and the PIN cannot lift it and try again.
-  const cause = link.purpose === "factor_cancel" ? "factor_cancel" : "not_me";
+  // The factor-cancel and factor-undo pages' freezes are staff-only (D-097 item 5, D-094 item 6):
+  // unfreeze refuses any cause but `not_me`, so whoever holds the texts and the PIN cannot lift it.
+  // The undo's freeze suspends the change and never reverts it by itself (D-096 item 6).
+  const cause: FreezeCause =
+    link.purpose === "factor_cancel"
+      ? "factor_cancel"
+      : link.purpose === "factor_undo"
+        ? "factor_undo"
+        : "not_me";
 
+  let cancelled: string[] = [];
   const outcome = await deps.pinStore.transaction(async (tx): Promise<Refusal | undefined> => {
     // The lock createSecureLink takes: two taps make one freeze, and no link created meanwhile
     // survives it.
@@ -126,10 +147,15 @@ export async function freeze(
     // that does not count yet is cancelled (D-079, D-081 C19).
     await tx.voidPasskeyTickets(userId);
     await tx.voidEmailCodes(userId);
-    await tx.cancelPendingFactors(userId, "freeze");
+    cancelled = await tx.cancelPendingFactors(userId, "freeze");
     return undefined;
   });
   if (outcome !== undefined) throw refuse(outcome);
+  // A cancelled replacement's address: user-service drops it, restoring the previous one (D-100).
+  if (cancelled.length > 0) {
+    const log = deps.logger(correlationId);
+    defer(dropAddresses(deps.emailAddresses, deps.emails, log, userId, cancelled, correlationId));
+  }
   return { frozen: "account" };
 }
 

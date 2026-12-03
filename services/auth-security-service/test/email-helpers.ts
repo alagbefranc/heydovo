@@ -72,19 +72,17 @@ export function cancelPendingEmails(
   userId: string,
   now: number,
   by: "freeze" | "customer",
-): number {
-  let n = 0;
+): void {
   for (const email of store.emails) {
     if (email.userId !== userId || email.cancelledAt !== undefined) continue;
     if (by === "customer" && email.waitsFrom === undefined) continue;
     if (!factorCounts(email, now)) {
       email.cancelledAt = new Date(now);
-      email.removedAt ??= new Date(now);
+      // A confirmed one waits for user-service's drop (D-100 item 2).
+      if (email.confirmedAt === undefined) email.removedAt ??= new Date(now);
       email.cancelledBy = by;
-      n += 1;
     }
   }
-  return n;
 }
 
 export function memoryEmailStore(now: () => number = () => NOW): MemoryEmailStore {
@@ -92,8 +90,14 @@ export function memoryEmailStore(now: () => number = () => NOW): MemoryEmailStor
   const challenges: StoredEmailChallenge[] = [];
   const failures: { userId: string; at: Date }[] = [];
 
-  const counts = (email: StoredEmail): boolean =>
+  const countsAlone = (email: StoredEmail): boolean =>
     email.confirmedAt !== undefined && email.removedAt === undefined && factorCounts(email, now());
+  // Superseded once a newer email of the person counts (D-099 item 1; rows in creation order).
+  const counts = (email: StoredEmail): boolean =>
+    countsAlone(email) &&
+    !emails
+      .slice(emails.indexOf(email) + 1)
+      .some((newer) => newer.userId === email.userId && countsAlone(newer));
 
   const live = (row: StoredEmailChallenge): boolean =>
     row.endedAt === undefined && row.expiresAt.getTime() > now();
@@ -125,6 +129,26 @@ export function memoryEmailStore(now: () => number = () => NOW): MemoryEmailStor
     emails,
     challenges,
     failures,
+    droppable: (userId) =>
+      Promise.resolve(
+        emails
+          .filter(
+            (row) =>
+              row.userId === userId &&
+              row.confirmedAt !== undefined &&
+              row.removedAt === undefined &&
+              (row.cancelledAt !== undefined ||
+                emails
+                  .slice(emails.indexOf(row) + 1)
+                  .some((newer) => newer.userId === userId && countsAlone(newer))),
+          )
+          .map((row) => row.id),
+      ),
+    removeDropped: (emailId) => {
+      const row = emails.find((e) => e.id === emailId);
+      if (row !== undefined) row.removedAt ??= new Date(now());
+      return Promise.resolve();
+    },
     countingEmail: (userId) => {
       const email = emails.find((row) => row.userId === userId && counts(row));
       return Promise.resolve(

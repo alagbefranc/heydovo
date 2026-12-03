@@ -291,6 +291,10 @@
     "status": "draft",
     "fingerprint": "527d30e5dbeb776f"
   },
+  "event:security.factor_changed@1": {
+    "status": "draft",
+    "fingerprint": "a3d333c2ddeb522d"
+  },
   "event:security.secret_exposed@1": {
     "status": "draft",
     "fingerprint": "ba1498a187511dcd"
@@ -397,7 +401,7 @@
   },
   "rpc:auth-security-service.createSecureLink@1": {
     "status": "draft",
-    "fingerprint": "6bd940b6c960f3f4"
+    "fingerprint": "37f1b369539b52ef"
   },
   "rpc:auth-security-service.createVendorActionLink@1": {
     "status": "draft",
@@ -405,11 +409,11 @@
   },
   "rpc:auth-security-service.finishEmailCode@1": {
     "status": "draft",
-    "fingerprint": "2d03038d643e30f1"
+    "fingerprint": "663bc51cf0cc24be"
   },
   "rpc:auth-security-service.finishPasskeyCheck@1": {
     "status": "draft",
-    "fingerprint": "8e22feb3daf7640b"
+    "fingerprint": "0bdef25fe7e86815"
   },
   "rpc:auth-security-service.finishPasskeyRegistration@1": {
     "status": "draft",
@@ -417,7 +421,7 @@
   },
   "rpc:auth-security-service.freeze@1": {
     "status": "draft",
-    "fingerprint": "831f53d721d0dfcf"
+    "fingerprint": "94b2c94924c23bf1"
   },
   "rpc:auth-security-service.getCommandPolicy@1": {
     "status": "draft",
@@ -455,13 +459,17 @@
     "status": "draft",
     "fingerprint": "54381b67a3d1182b"
   },
+  "rpc:auth-security-service.removeFactor@1": {
+    "status": "draft",
+    "fingerprint": "1453253b6056ea28"
+  },
   "rpc:auth-security-service.requireReverification@1": {
     "status": "draft",
     "fingerprint": "0eb1f991d6a6e744"
   },
   "rpc:auth-security-service.resolveLink@1": {
     "status": "draft",
-    "fingerprint": "a4979ffee0a8912d"
+    "fingerprint": "d688dbc2d7978b4c"
   },
   "rpc:auth-security-service.setPin@1": {
     "status": "draft",
@@ -469,11 +477,11 @@
   },
   "rpc:auth-security-service.startEmailCode@1": {
     "status": "draft",
-    "fingerprint": "603b776a9ccd771e"
+    "fingerprint": "3b07e3f51bf76f00"
   },
   "rpc:auth-security-service.startFactorAdd@1": {
     "status": "draft",
-    "fingerprint": "c536473b617e2090"
+    "fingerprint": "9bf0cee9b4b61eff"
   },
   "rpc:auth-security-service.startOtp@1": {
     "status": "draft",
@@ -481,7 +489,7 @@
   },
   "rpc:auth-security-service.startPasskeyCheck@1": {
     "status": "draft",
-    "fingerprint": "d05b78e7efe32e62"
+    "fingerprint": "caf99dcd5d7398dc"
   },
   "rpc:auth-security-service.startPasskeyRegistration@1": {
     "status": "draft",
@@ -609,7 +617,7 @@
   },
   "rpc:notification-service.sendSecurityCode@1": {
     "status": "draft",
-    "fingerprint": "65961b6075e423a9"
+    "fingerprint": "0ebb457b670b0b76"
   },
   "rpc:order-booking-service.accept@1": {
     "status": "draft",
@@ -753,7 +761,7 @@
   },
   "rpc:user-service.getSecurityEmail@1": {
     "status": "draft",
-    "fingerprint": "df38879328fbf081"
+    "fingerprint": "3f7923f050288172"
   },
   "rpc:user-service.listAddresses@1": {
     "status": "draft",
@@ -762,6 +770,10 @@
   "rpc:user-service.recordConsent@1": {
     "status": "draft",
     "fingerprint": "faec078434de6c4a"
+  },
+  "rpc:user-service.removeEmailAddress@1": {
+    "status": "draft",
+    "fingerprint": "d01f2ea029861eae"
   },
   "rpc:user-service.saveEmailAddress@1": {
     "status": "draft",

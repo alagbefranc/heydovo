@@ -29,6 +29,7 @@ const EXPECTED: Record<string, readonly string[]> = {
     "finishPasskeyCheck",
     "finishPasskeyRegistration",
     "freeze",
+    "removeFactor",
     "resolveLink",
     "setPin",
     "startEmailCode",

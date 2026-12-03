@@ -23,14 +23,17 @@ import { defineMethods } from "./define";
 export const NOTIFICATION_SECURITY_ENTRYPOINT = "AuthSecurityEmailApi";
 
 /** Which page the emailed code is for: the wording of the email, never what the code unlocks. */
-export const EmailCodePurpose = z.enum(["pin_reset", "unfreeze"]).meta({ id: "EmailCodePurpose" });
+export const EmailCodePurpose = z
+  .enum(["pin_reset", "unfreeze", "factor"])
+  .meta({ id: "EmailCodePurpose" });
 
 export const notificationMethods = defineMethods("notification-service", {
   /**
-   * Emails a one-time code auth-security made (D-081 C8) to the person's confirmed address. The
-   * address is user-service's (D-094 item 1): notification-service reads it, computes its keyed
-   * hash (`EmailAddressHash`) and sends only when it equals `addressHash`, so an address changed
-   * elsewhere never receives a reset code. Sent straight to Cloudflare Email Service: never
+   * Emails a one-time code auth-security made (D-081 C8) to the person's counting address. The
+   * address is user-service's (D-094 item 1): notification-service reads the confirmed and the
+   * previous one, computes their keyed hashes (`EmailAddressHash`) and sends to the one equal to
+   * `addressHash` (during a change the old address still counts, D-100 item 1), so an address
+   * changed elsewhere never receives a reset code. Sent straight to Cloudflare Email Service: never
    * through an event, a queue, its outbox or a retry queue, never through Telnyx, and nothing of
    * the code kept or logged.
    */

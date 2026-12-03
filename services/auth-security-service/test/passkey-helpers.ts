@@ -121,11 +121,17 @@ export function memoryPasskeyStore(
   const tickets: StoredTicket[] = [];
   const securityEvents: MemoryPasskeyStore["securityEvents"] = [];
   const outbox: Envelope[] = [];
-  const counts = (row: StoredPasskey, rpId: string): boolean =>
+  const countsAlone = (row: StoredPasskey, rpId: string): boolean =>
     row.rpId === rpId &&
     row.revokedAt === undefined &&
     row.flaggedAt === undefined &&
     factorCounts(row, now());
+  // Superseded once a newer passkey of the person counts (D-099 item 2; rows in creation order).
+  const counts = (row: StoredPasskey, rpId: string): boolean =>
+    countsAlone(row, rpId) &&
+    !passkeys
+      .slice(passkeys.indexOf(row) + 1)
+      .some((newer) => newer.userId === row.userId && countsAlone(newer, rpId));
   const live = (row: StoredChallenge): boolean =>
     row.usedAt === undefined && row.expiresAt.getTime() > now();
   const livePass = (use: PassUse): StoredChallenge | undefined =>

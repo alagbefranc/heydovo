@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   EMAIL_CANCELLED_REMOVE_SQL,
+  EMAILS_DROPPABLE_SQL,
   FACTOR_CANCEL_PENDING_SQL,
   FACTOR_INSERT_SQL,
   PASSKEY_FLAG_SQL,
@@ -413,16 +414,19 @@ describe("postgresPasskeyStore", () => {
     const db = recorder({
       [PASSKEY_TICKETS_VOID_SQL]: [{ id: TICKET }],
       [FACTOR_CANCEL_PENDING_SQL]: [{ id: uuidv7() }],
+      [EMAILS_DROPPABLE_SQL]: [{ id: TICKET }],
     });
     const counts = await postgresPinStore(db.connect).transaction(async (tx) => [
       await tx.voidPasskeyTickets(USER),
       await tx.cancelPendingFactors(USER, "freeze"),
     ]);
-    expect(counts).toEqual([1, 1]);
+    // The confirmed emails whose addresses user-service drops (D-100 item 2).
+    expect(counts).toEqual([1, [TICKET]]);
     expect(statements(db)).toEqual([
       PASSKEY_TICKETS_VOID_SQL,
       FACTOR_CANCEL_PENDING_SQL,
       EMAIL_CANCELLED_REMOVE_SQL,
+      EMAILS_DROPPABLE_SQL,
     ]);
     expect(db.queries.filter((q) => q.text === "commit")).toHaveLength(1);
     const values = (sql: string) => db.queries.find((q) => q.text === sql)?.values;

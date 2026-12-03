@@ -5,6 +5,8 @@ import {
   ApprovalId,
   AuthUserId,
   E164,
+  EmailAddressHash,
+  EmailKeyVersion,
   IsoUtc,
   PositiveCents,
   SummaryHash,
@@ -97,6 +99,29 @@ export const authSecurityEvents = defineEvents({
     producers,
     consumers: ["notification-service"],
     data: z.object({ userId: Uuid, factor: z.enum(["passkey", "email"]) }),
+    shape: "designed",
+  },
+  /**
+   * A factor added while another counts, or removed (D-079, D-096 item 3): notification-service
+   * texts "Your security settings changed. Not you?" with a `factor_undo` link it asks for, and
+   * emails the same to the confirmed address (for an email change, the old one: it stays confirmed
+   * until the new one is, D-096 item 7). auth-security sends nothing.
+   */
+  "security.factor_changed": {
+    producers,
+    consumers: ["notification-service"],
+    data: z.object({
+      userId: Uuid,
+      factor: z.enum(["passkey", "email"]),
+      change: z.enum(["added", "removed"]),
+      /**
+       * The confirmed address's keyed hash when the change was made, the one the alert goes to
+       * (for a changed email, the old one; D-099 item 1). Absent when no email counted.
+       */
+      addressHash: EmailAddressHash.optional(),
+      addressKeyVersion: EmailKeyVersion.optional(),
+    }),
+    sensitive: ["addressHash"],
     shape: "designed",
   },
   "security.block_lifted": {

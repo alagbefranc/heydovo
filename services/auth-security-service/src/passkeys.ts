@@ -9,6 +9,7 @@ import { sha256Hex } from "./links";
 import type { EmailStore } from "./email-store";
 import type { ChallengeOwner, LiveChallenge, PasskeyStore, TicketRow } from "./passkey-store";
 import { factorAdded } from "./outbox-events";
+import type { FactorsNow } from "./outbox-events";
 import { liveLink } from "./pins";
 import type { PinDeps, ResetCheckSource, ResetPasses } from "./pins";
 import { invariant, refuse } from "./refuse";
@@ -55,7 +56,8 @@ export interface PasskeyDeps {
   now: () => number;
 }
 
-const CHECK_PURPOSES = ["pin_reset", "unfreeze"] as const;
+// `factor`: the counting passkey approves a change on the factor page (D-079).
+const CHECK_PURPOSES = ["pin_reset", "unfreeze", "factor"] as const;
 const methods = authSecurityMethods;
 type StartOutput = z.input<typeof methods.startPasskeyCheck.output>;
 type FinishOutput = z.input<typeof methods.finishPasskeyCheck.output>;
@@ -267,6 +269,31 @@ export async function hasCountingPasskey(
 }
 
 /**
+ * Whether a passkey (or a flagged one) or a confirmed email counts now, and the confirmed address
+ * an alert about a change goes to. UNAVAILABLE without the email store, never "nothing counts".
+ */
+export async function factorsNow(
+  deps: Pick<PasskeyDeps, "passkeys" | "webauthn"> & { emails?: EmailStore | undefined },
+  userId: string,
+): Promise<FactorsNow> {
+  if (deps.emails === undefined) throw invariant("UNAVAILABLE", "factors: no email store");
+  const [passkey, email] = await Promise.all([
+    hasCountingPasskey(deps, userId),
+    deps.emails.countingEmail(userId),
+  ]);
+  return {
+    counted: passkey || email !== undefined,
+    address:
+      email === undefined
+        ? undefined
+        : { addressHash: email.addressHash, keyVersion: email.keyVersion },
+  };
+}
+
+export const anyFactorCounts = async (...args: Parameters<typeof factorsNow>): Promise<boolean> =>
+  (await factorsNow(...args)).counted;
+
+/**
  * `unfreeze` (D-093 item 2, D-082 3.10, D-081 C5, D-094): with a passkey that counts, the pass from
  * a check on that link (the texted code is no substitute: no downgrade); without one but with a
  * confirmed email that counts, the texted code and the pass of an emailed code on that link (the
@@ -355,7 +382,9 @@ export const REGISTRATION_HELD: readonly BlockKind[] = [
   "inactive_reset",
 ];
 
-export type RegistrationDeps = PasskeyDeps & Pick<PinDeps, "pinStore">;
+// `emails`: whether a factor already counts, for the event of a factor added later.
+export type RegistrationDeps = PasskeyDeps &
+  Pick<PinDeps, "pinStore"> & { emails?: EmailStore | undefined };
 
 /**
  * FORBIDDEN while Frozen or blocked, as `setPin` answers (D-093 review M-b), or reset-required,
@@ -447,6 +476,18 @@ export async function finishPasskeyRegistration(
   const challenge = matcher.matched();
   if (challenge === undefined || credential.id !== response.id) throw refuse("FORBIDDEN");
   const id = uuidv7();
+  // From the factor page it waits; the event is the cancel text, or the undo text and the email
+  // to the confirmed address when a factor already counted (a change, D-079).
+  const event = ticket.waits
+    ? factorAdded(
+        deps.now,
+        ticket.userId,
+        "passkey",
+        id,
+        correlationId,
+        await factorsNow(deps, ticket.userId),
+      )
+    : undefined;
   const outcome = await deps.passkeys.register(
     ticket.id,
     challenge.id,
@@ -459,8 +500,7 @@ export async function finishPasskeyRegistration(
       rpId: config.rpId,
       transports: [...new Set(response.response.transports ?? [])],
     },
-    // From the factor page: it waits, and the cancel text's event goes with it (D-079).
-    ticket.waits ? factorAdded(deps.now, ticket.userId, "passkey", id, correlationId) : undefined,
+    event,
   );
   if (outcome === "used") throw refuse("LINK_USED");
   if (outcome === "duplicate") throw refuse("FORBIDDEN");

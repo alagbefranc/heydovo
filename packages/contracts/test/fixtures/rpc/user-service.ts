@@ -369,16 +369,37 @@ export const userServiceRpcFixtures: RpcFixtures<typeof userServiceMethods> = {
     },
     output: { valid: [{ confirmed: true }], invalid: [{}, { confirmed: false }] },
   },
+  removeEmailAddress: {
+    input: {
+      valid: [
+        { userId: sample.userId, idempotencyKey: "email-remove-1" },
+        // One address, by the email factor it was saved under (D-100 item 2).
+        { userId: sample.userId, emailId: sample.userId, idempotencyKey: "email-remove-2" },
+      ],
+      invalid: [
+        {},
+        { userId: sample.userId },
+        // Never the address: auth-security removes the person's security email by its user.
+        { userId: sample.userId, email: "person@example.com", idempotencyKey: "email-remove-1" },
+      ],
+    },
+    output: { valid: [{ removed: true }], invalid: [{}, { removed: false }] },
+  },
   getSecurityEmail: {
     input: {
       valid: [
         { userId: sample.userId, which: "confirmed" },
+        // The address a change replaced, kept 72 hours (D-099 item 1).
+        { userId: sample.userId, which: "previous" },
+        // A dropped address, for the "removed" alert only (D-100 item 3).
+        { userId: sample.userId, which: "confirmed", removed: true },
         { userId: sample.userId, which: "pending", pendingId: sample.userId },
       ],
       invalid: [
         {},
         { userId: sample.userId },
         { userId: sample.userId, which: "other" },
+        { userId: sample.userId, which: "confirmed", removed: false },
         // A pending address is read only by the factor it is for.
         { userId: sample.userId, which: "pending" },
         { userId: sample.userId, which: "confirmed", pendingId: sample.userId },

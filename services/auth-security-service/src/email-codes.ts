@@ -14,6 +14,8 @@ import { liveLink } from "./pins";
 import { invariant, refuse } from "./refuse";
 import type { UserProfileSource } from "./sources";
 import type { AuthStore, LinkRow } from "./store";
+import { dropAddresses } from "./user-service";
+import type { EmailAddressSink } from "./user-service";
 import { base64Url, sameBytes as sameHex } from "./lib/bytes";
 
 /**
@@ -45,7 +47,8 @@ export const EMAIL_CODE_SEND_WINDOW_MINUTES = 15;
 export const EMAIL_PASS_MINUTES = 5;
 export { EMAIL_CODE_LOCK_HOURS, EMAIL_CODE_LOCK_WRONG };
 
-const PURPOSES = ["pin_reset", "unfreeze"] as const;
+// `factor`: a counting email approves a change on the factor page (D-096 item 4).
+const PURPOSES = ["pin_reset", "unfreeze", "factor"] as const;
 
 /** What notification-service's private method receives (packages/contracts `sendSecurityCode`). */
 export interface EmailCodeMessage {
@@ -67,6 +70,7 @@ export interface EmailCodeSender {
 export interface EmailCodeDeps extends Pick<PasskeyDeps, "passkeys" | "webauthn"> {
   store: AuthStore;
   emails: EmailStore;
+  emailAddresses?: EmailAddressSink | undefined;
   /** Undefined until notification-service is bound: UNAVAILABLE. */
   emailSender: EmailCodeSender | undefined;
   otpHasher: OtpHasher | undefined;
@@ -144,6 +148,16 @@ async function deliver(
   try {
     const sender = deps.emailSender;
     if (sender === undefined) return;
+    // shortcut: no scheduled job; a replaced address (or a failed earlier drop) is dropped in
+    // user-service, then here, at the person's next emailed code (D-100 item 2).
+    await dropAddresses(
+      deps.emailAddresses,
+      deps.emails,
+      deps.logger(correlationId),
+      link.userId,
+      await deps.emails.droppable(link.userId),
+      correlationId,
+    );
     const email = await eligibleEmail(deps, link.userId);
     if (email === undefined) return;
     const profile = await deps.profiles.get(link.userId, correlationId);

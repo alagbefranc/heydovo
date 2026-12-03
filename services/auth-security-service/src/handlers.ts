@@ -5,7 +5,7 @@ import { listBlocks } from "./blocks";
 import { finishEmailCode, startEmailCode } from "./email-codes";
 import type { Defer } from "./email-codes";
 import type { EmailCodeDeps } from "./email-codes";
-import { cancelFactor, startFactorAdd } from "./factor-page";
+import { cancelFactor, removeFactor, startFactorAdd } from "./factor-page";
 import { freeze, liftBlock, unfreeze } from "./freeze";
 import type { FreezeDeps } from "./freeze";
 import { AppError } from "./lib/errors";
@@ -69,6 +69,11 @@ const sqlState = (error: unknown): string | undefined => {
   if (error === null || typeof error !== "object") return undefined;
   const code = (error as Record<string, unknown>)["code"];
   return typeof code === "string" && /^[0-9A-Z]{5}$/.test(code) ? code : undefined;
+};
+
+/** Work already started runs to its end; only the Worker's `waitUntil` keeps it alive after. */
+const noDefer: Defer = (work) => {
+  void work;
 };
 
 export function createHandlers(deps: Deps) {
@@ -138,8 +143,9 @@ export function createHandlers(deps: Deps) {
       run("startOtp", meta, (correlationId) => startOtp(deps, input, correlationId, "vendor")),
     verifyVendorOtp: (input: unknown, meta: unknown) =>
       run("verifyOtp", meta, (correlationId) => verifyOtp(deps, input, correlationId, "vendor")),
-    freeze: (input: unknown, meta: unknown) =>
-      run("freeze", meta, (correlationId) => freeze(deps, input, correlationId)),
+    /** `defer`: a cancelled replacement's address is dropped in user-service after the answer. */
+    freeze: (input: unknown, meta: unknown, defer: Defer = noDefer) =>
+      run("freeze", meta, (correlationId) => freeze(deps, input, correlationId, defer)),
     unfreeze: (input: unknown, meta: unknown) =>
       run("unfreeze", meta, (correlationId) => unfreeze(deps, input, correlationId)),
     startPasskeyCheck: (input: unknown, meta: unknown) =>
@@ -162,8 +168,10 @@ export function createHandlers(deps: Deps) {
     // Slice 6 part 3b-2: a first factor added later (D-079, D-096 items 3 to 5).
     startFactorAdd: (input: unknown, meta: unknown) =>
       run("startFactorAdd", meta, (correlationId) => startFactorAdd(deps, input, correlationId)),
-    cancelFactor: (input: unknown, meta: unknown) =>
-      run("cancelFactor", meta, () => cancelFactor(deps, input)),
+    removeFactor: (input: unknown, meta: unknown, defer: Defer) =>
+      run("removeFactor", meta, (correlationId) => removeFactor(deps, input, correlationId, defer)),
+    cancelFactor: (input: unknown, meta: unknown, defer: Defer = noDefer) =>
+      run("cancelFactor", meta, (correlationId) => cancelFactor(deps, input, correlationId, defer)),
     // Slice 6 part 3b-1: the setup page's email and its confirm link (D-096 items 1, 2 and 7).
     /** `defer` is the entrypoint's `ctx.waitUntil`: the confirm email is sent after the answer. */
     addEmail: (input: unknown, meta: unknown, defer: Defer) =>

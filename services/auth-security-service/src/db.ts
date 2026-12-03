@@ -837,9 +837,24 @@ function pinTx(db: Queryable): PinTx {
       return (await db.query(PASSKEY_TICKETS_VOID_SQL, [userId])).rows.length;
     },
     async cancelPendingFactors(userId, by) {
-      const cancelled = (await db.query(FACTOR_CANCEL_PENDING_SQL, [userId, by])).rows.length;
+      await db.query(FACTOR_CANCEL_PENDING_SQL, [userId, by]);
       await db.query(EMAIL_CANCELLED_REMOVE_SQL, [userId]);
-      return cancelled;
+      return (await db.query(EMAILS_DROPPABLE_SQL, [userId])).rows.map(
+        (row) => IdRecord.parse(row).id,
+      );
+    },
+    async removeFactors(userId, factor) {
+      if (factor === "passkey") return (await db.query(PASSKEYS_REMOVE_SQL, [userId])).rows.length;
+      const removed = (await db.query(EMAILS_REMOVE_SQL, [userId])).rows.map((row) =>
+        RemovedEmailRecord.parse(row),
+      );
+      for (const row of removed) {
+        if (row.confirm_link_id !== null) {
+          await db.query(EMAIL_CONFIRM_LINK_VOID_SQL, [row.confirm_link_id]);
+        }
+        await db.query(EMAIL_REMOVED_CANCEL_SQL, [row.id]);
+      }
+      return removed.length;
     },
     async factorPagesLimited(userId) {
       const { rows } = await db.query(FACTOR_PAGES_LIMITED_SQL, [userId]);
@@ -935,6 +950,8 @@ function pinTx(db: Queryable): PinTx {
     },
   };
 }
+
+const RemovedEmailRecord = z.object({ id: Id, confirm_link_id: Id.nullable() });
 
 export function postgresPinStore(connect: Connect): PinStore {
   return {
@@ -1306,25 +1323,49 @@ export function postgresVendorStore(connect: Connect): VendorActionStore {
 
 /**
  * A factor that counts now: from its `counts_from`, or, added later (`waits_from`), once 72 hours
- * have passed outside a SIM-change block or PIN lock, and never while the PIN is reset-required
- * (D-079, D-096 item 5; a freeze cancels it instead). shortcut: overlapping blocks pause twice, so
- * the wait only grows; upgrade if that ever matters. shortcut: reset-required is a column with no
- * history (`pins.reset_required_at`), so it holds the factor back while set rather than pausing
- * the clock; time spent reset-required still counts toward the 72 hours once the PIN is reset.
- * Upgrade with a reset-required block row if D-096 item 5's pause must be exact.
+ * have passed outside a SIM-change block or PIN lock (D-079, D-096 item 5; a freeze cancels it
+ * instead). While the PIN is reset-required, only one whose 72 hours had passed when that was set
+ * counts: a waiting one is held back, and one that counted keeps counting, so a replaced factor
+ * never comes back (D-099 items 1 and 2). shortcut: overlapping blocks pause twice, so the wait
+ * only grows; upgrade if that ever matters. shortcut: reset-required is a column with no history
+ * (`pins.reset_required_at`), so it holds a waiting factor back while set rather than pausing the
+ * clock; time spent reset-required still counts toward the 72 hours once the PIN is reset.
  */
 const FACTOR_COUNTS = `f.cancelled_at is null and ((f.counts_from is not null and f.counts_from <= now())
-      or (f.waits_from is not null and not exists (select 1 from authsec.pins p
-          where p.user_id = f.user_id and p.reset_required_at is not null)
-        and now() - f.waits_from - (
+      or (f.waits_from is not null and now() - f.waits_from - (
         select coalesce(sum(greatest(least(b.lifted_at, b.until, now())
           - greatest(b.set_at, f.waits_from), interval '0')), interval '0')
         from authsec.blocks b where b.subject_type = 'user' and b.subject_id = f.user_id::text
-          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'))`;
+          and b.kind in ('sim_change', 'locked', 'reset_required')) >= interval '72 hours'
+        and not exists (select 1 from authsec.pins p
+          where p.user_id = f.user_id and p.reset_required_at is not null
+            and p.reset_required_at - f.waits_from - (
+            select coalesce(sum(greatest(least(b.lifted_at, b.until, p.reset_required_at)
+              - greatest(b.set_at, f.waits_from), interval '0')), interval '0')
+            from authsec.blocks b where b.subject_type = 'user' and b.subject_id = f.user_id::text
+              and b.kind in ('sim_change', 'locked', 'reset_required')) < interval '72 hours')))`;
 
-/** A passkey that counts: this relying party, not revoked or flagged, its factor counting. */
+/** `FACTOR_COUNTS` for a newer factor (`nf`), inside a counting statement's own rule. */
+const NEWER_FACTOR_COUNTS = FACTOR_COUNTS.replaceAll("f.", "nf.");
+
+/** A newer confirmed email of the person counts: the email `e` is superseded (D-099 item 1). */
+const EMAIL_SUPERSEDED = `exists (select 1 from authsec.email_factors ne
+        join authsec.factor_state nf on nf.email_factor_id = ne.id
+        where ne.user_id = e.user_id and (ne.created_at, ne.id) > (e.created_at, e.id)
+          and ne.confirmed_at is not null and ne.removed_at is null and nf.user_id = ne.user_id
+          and ${NEWER_FACTOR_COUNTS})`;
+
+/**
+ * A passkey that counts: this relying party, not revoked or flagged, its factor counting, and not
+ * superseded: a replaced passkey counts until a newer one does (D-099 items 1 and 2, no gap).
+ */
 const PASSKEY_COUNTS = `p.revoked_at is null and p.flagged_at is null
-      and f.user_id = p.user_id and ${FACTOR_COUNTS}`;
+      and f.user_id = p.user_id and ${FACTOR_COUNTS}
+      and not exists (select 1 from authsec.passkeys np
+        join authsec.factor_state nf on nf.passkey_id = np.id
+        where np.user_id = p.user_id and np.rp_id = p.rp_id and (np.created_at, np.id) > (p.created_at, p.id)
+          and np.revoked_at is null and np.flagged_at is null and nf.user_id = np.user_id
+          and ${NEWER_FACTOR_COUNTS})`;
 
 /** The person's passkeys that count now for this relying party. No cap (D-093 review). */
 export const PASSKEYS_COUNTING_SQL = `select p.id, p.user_id, p.credential_id, p.public_key, p.sign_count::text as sign_count,
@@ -1451,11 +1492,36 @@ export const FACTOR_CANCEL_PENDING_SQL = `update authsec.factor_state f
     where f.user_id = $1::uuid and f.cancelled_at is null and not (${FACTOR_COUNTS})
       and ($2::text <> 'customer' or f.waits_from is not null)
     returning f.id`;
-/** A cancelled email is removed too, as a replaced one is, so it never blocks the next `addEmail`. */
+/**
+ * A cancelled unconfirmed email is removed too, as a replaced one is, so it never blocks the next
+ * `addEmail`; a confirmed one waits for user-service's drop (`EMAILS_DROPPABLE_SQL`, D-100 item 2).
+ */
 export const EMAIL_CANCELLED_REMOVE_SQL = `update authsec.email_factors e set removed_at = now()
-    where e.user_id = $1::uuid and e.removed_at is null and exists (select 1 from authsec.factor_state f
+    where e.user_id = $1::uuid and e.removed_at is null and e.confirmed_at is null
+      and exists (select 1 from authsec.factor_state f
       where f.email_factor_id = e.id and f.cancelled_at is not null)
     returning e.id`;
+
+/**
+ * Removing a factor on the factor page (D-079). Passkeys: only those whose factor counts (or did,
+ * now superseded), never one still waiting (D-099 item 2).
+ */
+export const PASSKEYS_REMOVE_SQL = `update authsec.passkeys p set revoked_at = now()
+    where p.user_id = $1::uuid and p.revoked_at is null
+      and exists (select 1 from authsec.factor_state f
+        where f.passkey_id = p.id and f.user_id = p.user_id and ${FACTOR_COUNTS})
+    returning p.id`;
+/**
+ * Emails: every one, with its loose ends (its confirm link voided, a waiting factor cancelled as
+ * `replaced`, so a removal never counts toward D-081 C16's 3 pages per 7 days; D-100).
+ */
+export const EMAILS_REMOVE_SQL = `update authsec.email_factors set removed_at = now()
+    where user_id = $1::uuid and removed_at is null
+    returning id, confirm_link_id`;
+export const EMAIL_REMOVED_CANCEL_SQL = `update authsec.factor_state f
+    set cancelled_at = now(), cancelled_by = 'replaced'
+    where f.email_factor_id = $1::uuid and f.cancelled_at is null and not (${FACTOR_COUNTS})
+    returning f.id`;
 
 /**
  * D-081 C16: after a cancel, 3 factor pages (registration tickets of a `factor` link) per 7 days.
@@ -1704,11 +1770,27 @@ export function postgresPasskeyStore(connect: Connect): PasskeyStore {
 
 // --- The emailed code (step 6 slice 6 part 2; D-094; migration 0014; pgTAP infra/db/tests/14_authsec_email_codes.sql) ---
 
-/** An email that counts: confirmed, not removed, its factor counting and not cancelled. */
+/**
+ * An email that counts: confirmed, not removed, its factor counting and not cancelled, and not
+ * superseded: a replaced email counts until a newer one does (D-099 item 1, no gap).
+ */
 const EMAIL_COUNTS = `e.confirmed_at is not null and e.removed_at is null
-      and f.user_id = e.user_id and ${FACTOR_COUNTS}`;
+      and f.user_id = e.user_id and ${FACTOR_COUNTS}
+      and not ${EMAIL_SUPERSEDED}`;
 
-/** The person's confirmed email that counts now (at most one is not removed). */
+/**
+ * Confirmed emails whose address user-service is to drop (D-100 item 2): superseded, or cancelled.
+ * Removed here only once the drop succeeded (`EMAIL_DROPPED_SQL`), so a failed one is retried.
+ */
+export const EMAILS_DROPPABLE_SQL = `select e.id from authsec.email_factors e
+    where e.user_id = $1::uuid and e.removed_at is null and e.confirmed_at is not null
+      and (${EMAIL_SUPERSEDED} or exists (select 1 from authsec.factor_state f
+        where f.email_factor_id = e.id and f.cancelled_at is not null))`;
+export const EMAIL_DROPPED_SQL = `update authsec.email_factors set removed_at = now()
+    where id = $1::uuid and removed_at is null
+    returning id`;
+
+/** The person's confirmed email that counts now (one at most: the others are superseded). */
 export const EMAIL_COUNTING_SQL = `select e.id, e.address_hash, e.key_version from authsec.email_factors e
     join authsec.factor_state f on f.email_factor_id = e.id
     where e.user_id = $1::uuid and ${EMAIL_COUNTS}
@@ -1828,6 +1910,14 @@ export function postgresEmailStore(connect: Connect): EmailStore {
         const r = EmailRecord.parse(rows[0]);
         return { id: r.id, addressHash: r.address_hash, keyVersion: r.key_version };
       }),
+    droppable: (userId) =>
+      withSystemActor(connect, async (db) =>
+        (await db.query(EMAILS_DROPPABLE_SQL, [userId])).rows.map((row) => IdRecord.parse(row).id),
+      ),
+    removeDropped: (emailId) =>
+      withSystemActor(connect, async (db) => {
+        await db.query(EMAIL_DROPPED_SQL, [emailId]);
+      }),
     locked: (userId) => withSystemActor(connect, (db) => emailLocked(db, userId)),
     startChallenge: (challenge, maxSends, since) =>
       withSystemActor(
@@ -1936,7 +2026,10 @@ export const EMAIL_TICKET_USE_SQL = `update authsec.passkey_tickets set email_us
     where id = $1::uuid and email_used_at is null and expires_at > now()
     returning user_id`;
 
-/** The person's email that is not removed, locked for this transaction (at most one, 0014). */
+/**
+ * The person's emails not removed, locked for this transaction: at most one unconfirmed (0018),
+ * and the confirmed ones a change keeps until its replacement counts (D-099 item 1).
+ */
 export const EMAIL_CURRENT_SQL = `select id, confirmed_at, confirm_link_id from authsec.email_factors
     where user_id = $1::uuid and removed_at is null
     for update`;
@@ -2026,7 +2119,12 @@ export function postgresSetupEmailStore(connect: Connect): SetupEmailStore {
               CurrentEmailRecord.parse(row),
             );
             for (const row of current) {
-              if (row.confirmed_at !== null) throw new Refused("confirmed");
+              // From the factor page the confirmed email keeps working until the new one is
+              // confirmed (D-096 item 7); from setup it cannot be replaced.
+              if (row.confirmed_at !== null) {
+                if (email.added === undefined) throw new Refused("confirmed");
+                continue;
+              }
               await db.query(EMAIL_REMOVE_UNCONFIRMED_SQL, [row.id]);
               await db.query(EMAIL_FACTOR_CANCEL_SQL, [row.id]);
               if (row.confirm_link_id !== null) {

@@ -38,6 +38,7 @@ const SECRET_TYPES = [
   "ApprovalId",
   "OneTimeSecret",
   "EmailAddress",
+  "EmailAddressHash",
 ];
 
 /** A field name that suggests a secret or raw message text. In an event it must be marked sensitive. */
@@ -376,6 +377,7 @@ describe("what a browser can reach", () => {
         "auth-security-service.liftBlock <- admin-portal",
         "auth-security-service.listBlocks <- admin-portal",
         "auth-security-service.listStepUpCodes <- vendor-portal",
+        "auth-security-service.removeFactor <- secure-pages",
         "auth-security-service.resolveLink <- secure-pages",
         "auth-security-service.setPin <- secure-pages",
         "auth-security-service.startEmailCode <- secure-pages",
@@ -653,6 +655,7 @@ describe("the allowed-caller tables of wallet-payments and auth-security", () =>
     });
     expect(userServiceMethods.saveEmailAddress.callers).toEqual(["auth-security-service"]);
     expect(userServiceMethods.confirmEmailAddress.callers).toEqual(["auth-security-service"]);
+    expect(userServiceMethods.removeEmailAddress.callers).toEqual(["auth-security-service"]);
     expect(userServiceMethods.getSecurityEmail.callers).toEqual(["notification-service"]);
     // The address is sensitive: never in an error, a log or a trace.
     expect(userServiceMethods.saveEmailAddress.sensitive).toEqual(["email"]);

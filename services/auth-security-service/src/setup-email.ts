@@ -6,7 +6,8 @@ import type { EmailHasher } from "./email-hash";
 import { uuidv7 } from "./lib/ids";
 import type { Logger } from "./lib/logger";
 import { sha256Hex } from "./links";
-import { refuseIfHeld } from "./passkeys";
+import type { EmailStore } from "./email-store";
+import { factorsNow, refuseIfHeld } from "./passkeys";
 import type { RegistrationDeps } from "./passkeys";
 import { invariant, refuse } from "./refuse";
 import { factorAdded } from "./outbox-events";
@@ -55,7 +56,11 @@ export interface EmailConfirmSender {
   send(message: EmailConfirmMessage, correlationId: string): Promise<void>;
 }
 
-export interface SetupEmailDeps extends Pick<RegistrationDeps, "passkeys" | "pinStore" | "now"> {
+export interface SetupEmailDeps extends Pick<
+  RegistrationDeps,
+  "passkeys" | "pinStore" | "now" | "webauthn"
+> {
+  emails?: EmailStore | undefined;
   setupEmails: SetupEmailStore | undefined;
   emailHasher: EmailHasher | undefined;
   emailAddresses: EmailAddressSink | undefined;
@@ -115,7 +120,16 @@ export async function addEmail(
     linkTokenHash: await sha256Hex(token),
     linkMinutes: EMAIL_CONFIRM_MINUTES,
     ...(ticket.waits
-      ? { added: factorAdded(deps.now, ticket.userId, "email", factorId, correlationId) }
+      ? {
+          added: factorAdded(
+            deps.now,
+            ticket.userId,
+            "email",
+            factorId,
+            correlationId,
+            await factorsNow(deps, ticket.userId),
+          ),
+        }
       : {}),
   });
   if (added === "used") throw refuse("LINK_USED");

@@ -216,7 +216,9 @@ export class SecurePagesApi extends WorkerEntrypoint<Env> {
   }
 
   async freeze(input: unknown, meta: unknown): Promise<unknown> {
-    return handlersFor(this.env).freeze(input, meta);
+    return handlersFor(this.env).freeze(input, meta, (work) => {
+      this.ctx.waitUntil(work);
+    });
   }
 
   async unfreeze(input: unknown, meta: unknown): Promise<unknown> {
@@ -256,8 +258,17 @@ export class SecurePagesApi extends WorkerEntrypoint<Env> {
     return handlersFor(this.env).startFactorAdd(input, meta);
   }
 
+  async removeFactor(input: unknown, meta: unknown): Promise<unknown> {
+    // user-service erases a removed email's address after the answer (D-099 item 5).
+    return handlersFor(this.env).removeFactor(input, meta, (work) => {
+      this.ctx.waitUntil(work);
+    });
+  }
+
   async cancelFactor(input: unknown, meta: unknown): Promise<unknown> {
-    return handlersFor(this.env).cancelFactor(input, meta);
+    return handlersFor(this.env).cancelFactor(input, meta, (work) => {
+      this.ctx.waitUntil(work);
+    });
   }
 
   async finishEmailCode(input: unknown, meta: unknown): Promise<unknown> {

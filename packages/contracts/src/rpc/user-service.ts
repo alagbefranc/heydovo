@@ -120,9 +120,13 @@ export const USER_SECURITY_ENTRYPOINT = "AuthSecurityProfileApi";
  */
 export const USER_NOTIFICATION_ENTRYPOINT = "NotificationEmailApi";
 
-/** Which of the person's addresses: the confirmed one, or the pending one being confirmed. */
+/**
+ * Which of the person's addresses: the confirmed one, the pending one being confirmed, or the
+ * previous confirmed one a change replaced, kept until auth-security drops it (D-099 item 1,
+ * D-100 item 2).
+ */
 export const SecurityEmailWhich = z
-  .enum(["confirmed", "pending"])
+  .enum(["confirmed", "pending", "previous"])
   .meta({ id: "SecurityEmailWhich" });
 
 export const userServiceMethods = defineMethods("user-service", {
@@ -360,8 +364,11 @@ export const userServiceMethods = defineMethods("user-service", {
 
   /**
    * Swaps the pending address in as the confirmed one, once its confirm link is used (D-096 item
-   * 7); the old confirmed address is erased. NOT_FOUND when no pending address of that `pendingId`
-   * is held (a newer one replaced it, or it was already swapped): nothing changes then.
+   * 7); the old confirmed address is kept as the previous one until auth-security drops it with
+   * `removeEmailAddress`, never on a clock (D-099 item 1, D-100 item 2: it still counts in
+   * auth-security, and gets its codes, until the new one counts). NOT_FOUND when no pending
+   * address of that `pendingId` is held (a newer one replaced it, or it was already swapped):
+   * nothing changes then.
    */
   confirmEmailAddress: {
     kind: "write",
@@ -374,16 +381,49 @@ export const userServiceMethods = defineMethods("user-service", {
   },
 
   /**
+   * Drops security addresses auth-security no longer counts (D-099 item 5, D-100 items 2 and 3).
+   * Without `emailId`: every one, confirmed, previous and pending (the email factor removed).
+   * With it: only the address saved under that email factor (`pendingId`), whatever its role: a
+   * superseded previous one, or a replacement a freeze, undo or cancel cancelled; when that was the
+   * confirmed address, the previous one becomes the confirmed address again. A dropped address
+   * stays readable 72 hours through `getSecurityEmail` `removed: true`, for the "removed" alert
+   * only, then is erased. Answers the same when there is none.
+   */
+  removeEmailAddress: {
+    kind: "write",
+    callers: ["auth-security-service"],
+    input: z.strictObject({
+      userId: Uuid,
+      /** auth-security's email factor (the `pendingId` it was saved with); user-service holds no hash key. */
+      emailId: Uuid.optional(),
+      idempotencyKey: IdempotencyKey,
+    }),
+    output: z.object({ removed: z.literal(true) }),
+    errors: ["NOT_FOUND"],
+    shape: "designed",
+    note: "On `AuthSecurityProfileApi` (USER_SECURITY_ENTRYPOINT). A retry with the same key answers the same. Built at user-service's own step (D-099 item 5).",
+  },
+
+  /**
    * The address notification-service sends a security email to (D-096 item 8): the confirmed one
    * (an emailed code, the email to the old address), or the pending one named by `pendingId` (its
-   * confirm message). notification-service checks its keyed hash against auth-security's before it
-   * sends. NOT_FOUND when there is none.
+   * confirm message), or the previous one a change replaced (D-099 item 1: notification-service
+   * reads `confirmed` and `previous` and sends to the one whose keyed hash is the event's
+   * `addressHash`). With `removed: true`, the address that held that role when
+   * `removeEmailAddress` dropped it in the last 72 hours, for the "removed" alert only (D-100
+   * item 3). notification-service checks its keyed hash against auth-security's before it sends.
+   * NOT_FOUND when there is none.
    */
   getSecurityEmail: {
     kind: "read",
     callers: ["notification-service"],
     input: z
-      .strictObject({ userId: Uuid, which: SecurityEmailWhich, pendingId: Uuid.optional() })
+      .strictObject({
+        userId: Uuid,
+        which: SecurityEmailWhich,
+        pendingId: Uuid.optional(),
+        removed: z.literal(true).optional(),
+      })
       .refine((v) => (v.which === "pending") === (v.pendingId !== undefined), {
         message: "A pending address is read by its pendingId, the confirmed one without",
         path: ["pendingId"],

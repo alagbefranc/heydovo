@@ -95,7 +95,8 @@ export interface IssuedLink {
 
 /** Why a freeze was set (blocks.cause). Only the owner's own "That wasn't me" exists so far. */
 /** `factor_cancel`: the factor-cancel page's freeze, staff-only (D-097 item 5). */
-export type FreezeCause = "not_me" | "factor_cancel";
+/** `factor_undo`: the factor-undo page's freeze, staff-only (D-094 item 6). */
+export type FreezeCause = "not_me" | "factor_cancel" | "factor_undo";
 
 /** A block as a lift reads it, locked for the transaction. */
 export interface LockedBlock extends BlockRow {
@@ -242,8 +243,16 @@ export interface PinTx {
   insertSecurityEvent(event: SecurityEvent): Promise<void>;
   /** A freeze voids the person's live passkey registration tickets (D-093 review M-b). */
   voidPasskeyTickets(userId: string): Promise<number>;
-  /** Cancels the person's factors that do not count yet: a freeze, or the factor-cancel link. */
-  cancelPendingFactors(userId: string, by: "freeze" | "customer"): Promise<number>;
+  /**
+   * Cancels the person's factors that do not count yet: a freeze, or the factor-cancel link. Returns
+   * the confirmed emails whose addresses user-service is to drop (D-100 item 2).
+   */
+  cancelPendingFactors(userId: string, by: "freeze" | "customer"): Promise<string[]>;
+  /**
+   * Removes the person's factors of this kind (D-079, D-099 item 2): the passkeys that count or are
+   * superseded (never one still waiting), or every email with its loose ends. Returns how many.
+   */
+  removeFactors(userId: string, factor: "passkey" | "email"): Promise<number>;
   /** D-081 C16: 3 factor pages per 7 days once a first factor added later was cancelled. */
   factorPagesLimited(userId: string): Promise<boolean>;
   /** A freeze: the person's live emailed codes end and their unused passes are voided (D-094). */

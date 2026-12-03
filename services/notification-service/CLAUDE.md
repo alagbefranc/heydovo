@@ -24,7 +24,7 @@ Messages outside the customer's chat thread: vendor alerts (new order, reminders
 - Bounces and complaints tracked; repeated bounces disable that address.
 
 ### For the step that builds `sendSecurityCode` (from auth-security's step 6 part 2 review)
-- Compare the computed address hash with `addressHash` in constant time (`crypto.subtle.timingSafeEqual` over equal-length bytes), and answer FORBIDDEN on any mismatch, NOT_FOUND with no address; never say which part differed.
+- Read user-service's confirmed and previous address and send to the one whose hash equals `addressHash` (during a change the old address still counts, D-100 item 1). Compare each computed hash with `addressHash` in constant time (`crypto.subtle.timingSafeEqual` over equal-length bytes), and answer FORBIDDEN when neither matches, NOT_FOUND with no address; never say which part differed.
 - No retry and no outbox: one direct call to Email Service per request; a repeat with the same `idempotencyKey` sends nothing new. auth-security treats any failure as "not sent" and leaves the code live (never delivered).
 - Never log, return, store or put in an event the code, `addressHash` or the address (both are `sensitive` in the contract).
 - Do not re-implement the address normalisation (trim, NFC, lowercase) and keyed hash: auth-security's `services/auth-security-service/src/email-hash.ts` (`normaliseEmail`, `emailAddressHash`) is the one definition. Before this service uses it, move it to `packages/sdk` (a small pure module beside `guards`, Web Crypto only) and import it from both services, so the two hashes can never drift; until then, a shared test vector in both test suites.
@@ -42,3 +42,4 @@ Also: RLS tests for every table this service owns (docs/RLS_POLICIES.md, Tests).
 - Security emails carry a `not_me` link (docs/ALGORITHMS.md §18): PIN changed, Muse client linked, account frozen or unfrozen, payout account changed, the email or passkey added, changed or removed (to the old address, D-079).
 - Erasure consumer (docs/ALGORITHMS.md §22).
 - Added tests: recipients per location, one action per recipient, the reminder, the PIN-reset email with its link, erasure.
+- `security.factor_changed` (D-099 item 1, D-100 items 1 and 3): email the address whose keyed hash and key version the event carries, read from user-service (`getSecurityEmail` `confirmed` or `previous`, and with `removed: true` for a "removed" alert, the one whose hash matches); no match, no email (the text still goes). `addressHash` is `sensitive` in the event: never logged or stored.

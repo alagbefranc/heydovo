@@ -27,11 +27,11 @@ export function memorySetupEmailStore(
       const current = emails.emails.filter(
         (e) => e.userId === email.userId && e.removedAt === undefined,
       );
-      if (current.some((e) => e.confirmedAt !== undefined)) {
+      if (email.added === undefined && current.some((e) => e.confirmedAt !== undefined)) {
         return Promise.resolve("confirmed" as const);
       }
       const at = new Date(now());
-      for (const old of current) {
+      for (const old of current.filter((e) => e.confirmedAt === undefined)) {
         old.removedAt = at;
         if (old.cancelledAt === undefined) {
           old.cancelledAt = at;

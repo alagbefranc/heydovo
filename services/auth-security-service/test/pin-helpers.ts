@@ -17,7 +17,7 @@ import type {
 import type { BlockRow } from "../src/store";
 import type { MemoryStore } from "./helpers";
 import { NOW } from "./helpers";
-import { cancelPending, voidTickets } from "./passkey-helpers";
+import { cancelPending, factorCounts, voidTickets } from "./passkey-helpers";
 import type { MemoryPasskeyStore } from "./passkey-helpers";
 
 /**
@@ -458,11 +458,39 @@ export function memoryPinStore(
     voidPasskeyTickets: (userId) =>
       Promise.resolve(passkeys === undefined ? 0 : voidTickets(passkeys, userId, now())),
     // factor_state holds both kinds: one statement cancels a waiting passkey and a waiting email.
-    cancelPendingFactors: (userId, by) =>
-      Promise.resolve(
-        (passkeys === undefined ? 0 : cancelPending(passkeys, userId, now(), by)) +
-          (emails === undefined ? 0 : cancelPendingEmails(emails, userId, now(), by)),
-      ),
+    cancelPendingFactors: (userId, by) => {
+      if (passkeys !== undefined) cancelPending(passkeys, userId, now(), by);
+      if (emails === undefined) return Promise.resolve([]);
+      cancelPendingEmails(emails, userId, now(), by);
+      return emails.droppable(userId);
+    },
+    removeFactors(userId, factor) {
+      let n = 0;
+      const at = new Date(now());
+      if (factor === "passkey") {
+        // Only passkeys whose factor counts (or did, superseded), never one still waiting.
+        for (const row of passkeys?.passkeys ?? []) {
+          if (row.userId !== userId || row.revokedAt !== undefined) continue;
+          if (!factorCounts(row, now())) continue;
+          row.revokedAt = at;
+          n += 1;
+        }
+      } else {
+        // Every email, with its loose ends: the confirm link voided, a waiting factor cancelled.
+        for (const row of emails?.emails ?? []) {
+          if (row.userId !== userId || row.removedAt !== undefined) continue;
+          row.removedAt = at;
+          const link = store.links.find((l) => l.id === row.confirmLinkId);
+          if (link !== undefined && link.usedAt === undefined) link.usedAt = at;
+          if (row.cancelledAt === undefined && !factorCounts(row, now())) {
+            row.cancelledAt = at;
+            row.cancelledBy = "replaced";
+          }
+          n += 1;
+        }
+      }
+      return Promise.resolve(n);
+    },
     factorPagesLimited(userId) {
       const since = now() - 7 * 24 * 60 * 60_000;
       const cancelled = [...(passkeys?.passkeys ?? []), ...(emails?.emails ?? [])].some(
