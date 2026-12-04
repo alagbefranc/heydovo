@@ -1,0 +1,172 @@
+import { appendFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
+import { cloudflareTest } from "@cloudflare/vitest-plugin";
+import { defineConfig } from "vitest/config";
+
+import { sandboxKeys, tokenClientIs } from "./test/bindings/uber-gate";
+
+/**
+ * This Worker with its real bindings (scripts/test-pg.sh): Hyperdrive to a real Postgres as
+ * svc_orders_app, and the merged services it calls as their real Workers, each built from its
+ * source (`wrangler build`, by scripts/test-pg.sh) and run beside it on the same database as its own
+ * role: delivery-service (DELIVERY), auth-security-service (AUTH, its OrderBookingApi) and
+ * vendor-service (VENDORS, its OrderBookingApi). Uber Direct is called only in Uber's sandbox, and
+ * only with the Test app's TEST_UBER_DIRECT_* keys in the environment; without them delivery-service holds no
+ * provider, as deployed without secrets. Nothing else leaves the machine.
+ */
+const env = (name: string): string => {
+  const value = process.env[name];
+  if (value === undefined) throw new Error(`Set ${name} (scripts/test-pg.sh)`);
+  return value;
+};
+/**
+ * Uber is called only with the Test app's keys: both the customer id and the client id must equal
+ * the Test app's (test/bindings/uber-gate.ts), checked before any request; otherwise no keys reach
+ * the delivery Worker and the Uber tests are skipped; keys that are not the Test app's fail the run.
+ */
+const uber = sandboxKeys(process.env) ?? {};
+const sandbox = Object.keys(uber).length > 0;
+const testApp = uber["UBER_DIRECT_CUSTOMER_ID"];
+const testClient = uber["UBER_DIRECT_CLIENT_ID"] ?? "";
+
+/**
+ * Uber's two hosts only, only with the sandbox keys; everything else is refused. Two test-only rules on the way
+ * (owner, 2026-12-04): a delivery created from a test asks for Uber's robo courier, and every
+ * answer must be the Test app's: `live_mode: false` (a quote carries no live_mode, so it must
+ * only never say true); one that does not is refused, so its test fails.
+ * Anything a test creates it cancels itself.
+ */
+async function uberSandbox(request: Request): Promise<Response> {
+  const url = new URL(request.url);
+  if (
+    url.protocol !== "https:" ||
+    !["auth.uber.com", "api.uber.com"].includes(url.hostname) ||
+    !sandbox
+  ) {
+    return new Response("outbound blocked in tests", { status: 599 });
+  }
+  // Only the Test app's customer, whatever the delivery Worker asks.
+  const customer = /\/v1\/customers\/([^/]+)/.exec(url.pathname)?.[1];
+  if (customer !== undefined && decodeURIComponent(customer) !== testApp) {
+    return new Response("refused in tests: not the Test app's customer", { status: 599 });
+  }
+  // Re-sent from Node as plain parts (the runtime's Request is not Node's).
+  let body: string | null = request.method === "GET" ? null : await request.text();
+  // A token is asked for only with the Test app's client id, in the form body.
+  if (
+    url.hostname === "auth.uber.com" &&
+    (request.headers.has("authorization") || !tokenClientIs(body, testClient))
+  ) {
+    return new Response("refused in tests: not the Test app's client", { status: 599 });
+  }
+  if (request.method === "POST" && /\/v1\/customers\/[^/]+\/deliveries$/.test(url.pathname)) {
+    const asked = JSON.parse(body ?? "{}") as Record<string, unknown>;
+    body = JSON.stringify({
+      ...asked,
+      test_specifications: { robo_courier_specification: { mode: "auto" } },
+    });
+  }
+  // Never followed off-host (as delivery-service itself asks: redirect manual).
+  const response = await fetch(url, {
+    method: request.method,
+    headers: request.headers,
+    body,
+    redirect: "manual",
+  });
+  if (url.hostname === "api.uber.com") {
+    const answer = (await response
+      .clone()
+      .json()
+      .catch(() => undefined)) as { live_mode?: unknown } | undefined;
+    // What each answer said (the endpoint's last word and live_mode only; never ids or keys).
+    const audit = process.env["UBER_AUDIT_FILE"];
+    if (audit !== undefined) {
+      const kind = url.pathname.endsWith("/delivery_quotes")
+        ? "quote"
+        : url.pathname.endsWith("/cancel")
+          ? "cancel"
+          : url.pathname.includes("/deliveries")
+            ? "delivery"
+            : "other";
+      appendFileSync(audit, `${kind} ${response.status} live_mode=${String(answer?.live_mode)}\n`);
+    }
+    // A delivery's answer must say live_mode false; a quote's carries no live_mode (Uber's
+    // delivery_quote object has none), so it is held to never saying anything else.
+    const delivery = /\/deliveries(\/|$)/.test(url.pathname);
+    if (delivery ? answer?.live_mode !== false : (answer?.live_mode ?? false) !== false) {
+      return new Response("refused in tests: an Uber answer not in test mode", { status: 599 });
+    }
+  }
+  return response;
+}
+
+/** A service as `wrangler build` bundles it: its script and any WebAssembly module beside it. */
+function peer(service: string, options: { db: string; bindings?: Record<string, string> }) {
+  const dist = resolve(import.meta.dirname, "..", service, "dist");
+  if (!existsSync(resolve(dist, "index.js"))) {
+    throw new Error(`Build ${service} first (scripts/test-pg.sh does)`);
+  }
+  return {
+    name: `heydovo-${service}`,
+    modulesRoot: dist,
+    modules: [
+      { type: "ESModule" as const, path: resolve(dist, "index.js") },
+      ...readdirSync(dist)
+        .filter((f) => f.endsWith(".wasm"))
+        .map((f) => ({ type: "CompiledWasm" as const, path: resolve(dist, f) })),
+    ].map((m) => ({ ...m, contents: readFileSync(m.path) })),
+    compatibilityDate: "2026-11-01",
+    compatibilityFlags: ["nodejs_compat"],
+    bindings: {
+      SERVICE_NAME: service,
+      ENVIRONMENT: "local",
+      LOG_LEVEL: "warn",
+      ...options.bindings,
+    },
+    hyperdrives: { HYPERDRIVE: env(options.db) },
+    // Each Worker's own outbound fetches pass the same gate as this one's.
+    outboundService: uberSandbox,
+  };
+}
+
+export default defineConfig({
+  plugins: [
+    cloudflareTest({
+      wrangler: { configPath: "./wrangler.jsonc" },
+      miniflare: {
+        hyperdrives: { HYPERDRIVE: env("ORDERS_TEST_DATABASE_URL") },
+        // Test only: the same namespace as delivery-service's CONFIG_KV, to write its settings.
+        kvNamespaces: { DELIVERY_CONFIG_KV: "delivery-config" },
+        bindings: { UBER_SANDBOX: sandbox ? "1" : "0" },
+        workers: [
+          {
+            ...peer("delivery-service", { db: "DELIVERY_TEST_DATABASE_URL", bindings: uber }),
+            // admin-service's settings, as it publishes them (test/bindings/setup.ts writes them).
+            kvNamespaces: { CONFIG_KV: "delivery-config" },
+          },
+          peer("auth-security-service", {
+            db: "AUTH_TEST_DATABASE_URL",
+            // Made-up local values (its wrangler.jsonc's): no Supabase is called by these tests.
+            bindings: {
+              SUPABASE_URL: "http://127.0.0.1:54321",
+              SUPABASE_JWKS_URL: "http://127.0.0.1:54321/auth/v1/.well-known/jwks.json",
+              SECURE_LINK_BASE_URL: "https://heydovo.test/l/",
+            },
+          }),
+          {
+            ...peer("vendor-service", { db: "VENDOR_TEST_DATABASE_URL" }),
+            r2Buckets: ["DOCS_BUCKET"],
+          },
+        ],
+        outboundService: uberSandbox,
+      },
+    }),
+  ],
+  test: {
+    include: ["test/bindings/**/*.test.ts"],
+    setupFiles: ["test/bindings/setup.ts"],
+    testTimeout: 30_000,
+    fileParallelism: false,
+  },
+});

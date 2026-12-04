@@ -1,0 +1,109 @@
+import { bookCourier, overCapTimeout } from "./courier";
+import { SYSTEM, transition } from "./deps";
+import type { Deps } from "./deps";
+import { cancelOrder, withOrder } from "./orders";
+import type { OrderRow, Tx } from "./store";
+import { retain } from "./privacy";
+import { settle } from "./settle";
+import { autoCancel } from "./vendor";
+
+/**
+ * The timeouts and retries of `OrderWorkflow` (services/order-booking-service/CLAUDE.md), run by
+ * the minute's cron as one sweep: an unconfirmed summary or an unpaid link expires, an order not
+ * accepted in time is auto-cancelled with a full refund, a pending courier booking is retried, an
+ * over-cap choice past its time is decided (D-037), and a wallet step that failed is taken again
+ * with its own key. Each step re-checks the order under its lock, so the sweep, an event and a
+ * person acting at the same moment still change it once. One order's failure never stops the rest.
+ */
+const PAGE = 200;
+/** Pages per sweep: past this many open orders ops are told (the rest wait a minute). */
+const MAX_PAGES = 25;
+
+export async function runDue(deps: Deps, correlationId: string): Promise<void> {
+  const log = deps.logger(correlationId);
+  const settings = await deps.settings();
+  // Every open order, a page at a time by id, so no order waits behind 200 others for ever.
+  let after: string | undefined;
+  for (let page = 0; ; page++) {
+    if (page === MAX_PAGES) {
+      log.error("sweep backlog", { orders: PAGE * MAX_PAGES });
+      break;
+    }
+    const orders = await deps.store.tx(SYSTEM, (tx) => tx.openOrders(PAGE, after));
+    for (const order of orders) await step(deps, settings, order, correlationId);
+    after = orders.at(-1)?.id;
+    if (orders.length < PAGE) break;
+  }
+  // After the orders' own steps, so an order closed in this sweep is seen closed (§22).
+  try {
+    await retain(deps, correlationId);
+  } catch {
+    log.warn("retention failed");
+  }
+}
+
+async function step(
+  deps: Deps,
+  settings: Awaited<ReturnType<Deps["settings"]>>,
+  order: OrderRow,
+  correlationId: string,
+): Promise<void> {
+  const log = deps.logger(correlationId);
+  const now = deps.now();
+  try {
+    if (order.settlements.some((s) => s.done !== true)) {
+      await settle(deps, order.id, correlationId);
+    }
+    const summaryOver = order.summaryShownAt.getTime() + settings.summaryTtlMin * 60_000;
+    const expire =
+      ((order.status === "DRAFT" || order.status === "SUMMARY_SHOWN") && now > summaryOver) ||
+      (order.status === "AWAITING_PAYMENT" &&
+        order.paymentExpiresAt !== undefined &&
+        now > order.paymentExpiresAt.getTime());
+    const late =
+      order.status === "CONFIRMED" &&
+      order.acceptDeadline !== undefined &&
+      now > order.acceptDeadline.getTime();
+    const unclaimed =
+      order.status === "READY_FOR_PICKUP" &&
+      order.readyAt !== undefined &&
+      now > order.readyAt.getTime() + settings.pickupHoldMinutes * 60_000;
+    if (unclaimed) {
+      await withOrder(deps, SYSTEM, order.id, async (tx, locked) => {
+        if (locked.status === "READY_FOR_PICKUP") await unclaim(tx, deps, locked, correlationId);
+      });
+      await settle(deps, order.id, correlationId);
+    } else if (expire || late) {
+      await withOrder(deps, SYSTEM, order.id, async (tx, locked) => {
+        if (locked.status !== order.status) return;
+        if (late) await autoCancel(tx, deps, locked, correlationId);
+        else await transition(tx, deps.now, locked, "EXPIRED", { kind: "system" });
+      });
+      if (late) await settle(deps, order.id, correlationId);
+    } else if (order.status === "READY" && order.courierPending) {
+      await bookCourier(deps, order.id, correlationId);
+    } else if (order.status === "READY" && order.overCap !== undefined) {
+      await overCapTimeout(deps, order.id, correlationId);
+    }
+  } catch {
+    log.warn("sweep step failed", { orderId: order.id });
+  }
+}
+
+/**
+ * Not collected within `pickupHoldMinutes` (§5): UNCLAIMED, refunded per §12's rule after accept:
+ * the prepared items are charged to the vendor's split and the rest given back (decision 11).
+ * shortcut: the one reminder (`order.unclaimed_reminder`) is not sent yet; `order.ready` already
+ * tells the customer when the hold ends.
+ */
+async function unclaim(tx: Tx, deps: Deps, order: OrderRow, correlationId: string) {
+  await cancelOrder(tx, deps, order, {
+    to: "UNCLAIMED",
+    by: { kind: "system" },
+    reasonKind: "auto_cancelled",
+    reason: "not picked up in time",
+    actor: { kind: "system" },
+    cancelledBy: "system",
+    correlationId,
+  });
+}
