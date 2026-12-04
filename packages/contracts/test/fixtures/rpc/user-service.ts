@@ -410,15 +410,4 @@ export const userServiceRpcFixtures: RpcFixtures<typeof userServiceMethods> = {
       invalid: [{}, { email: "not an address" }, { email: "<person@example.com>" }],
     },
   },
-  getErasureTarget: {
-    input: {
-      valid: [{ userId: sample.userId }],
-      invalid: [{}, { userId: "not-a-uuid" }, { userId: sample.userId, phoneE164: sample.phone }],
-    },
-    output: {
-      // No number: an account that had none (D-119 item 2).
-      valid: [{ phoneE164: sample.phone }, {}],
-      invalid: [{ phoneE164: "2045550123" }, { phoneE164: null }],
-    },
-  },
 };

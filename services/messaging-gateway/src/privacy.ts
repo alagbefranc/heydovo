@@ -53,7 +53,7 @@ const PHOTOS_PER_MESSAGE = 10;
 /** R2 deletes at most 1000 keys a call. */
 const R2_DELETE_MAX = 1000;
 
-/** user-service's `getErasureTarget` (packages/contracts; D-119 item 2). Throws when it cannot answer. */
+/** user-service's `getErasureTarget` (planned contract, D-119 items 2 and 4). Throws when it cannot answer. */
 export interface ErasureTarget {
   get(
     userId: string,

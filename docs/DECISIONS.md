@@ -1267,7 +1267,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
   1. user-service keeps a closed account's number with its open delete request until messaging-gateway's `privacy.erasure_completed` is recorded, then nulls it. It is never put in an event.
   2. A new private user-service method, `getErasureTarget({userId})`, answers the number held for that user's open delete request (none for an account with no number); messaging-gateway is its only caller, on its own entrypoint and allow-list row. NOT_FOUND when there is no open delete request.
   3. On `user.closed`, messaging-gateway asks, erases that number's part (§22 table), then answers `privacy.erasure_completed`. While the method is not built, the gateway does not answer, so user-service's 7-day `erasure_overdue` item shows it.
-  4. The contract change is made in this session (packages/contracts, additive); user-service's side is built in a user-service session.
+  4. The contract change is made in this session (packages/contracts, additive); user-service's side is built in a user-service session. **Amended** (the owner's standing instruction of 2026-12-03, recommended option): the method goes into packages/contracts in the user-service session, together with its implementation, because every contract method must be implemented by its service in the same change (CI typechecks user-service against it; adding it alone broke CI on PR #13). messaging-gateway's stand-in does not depend on it.
 - **Status:** Approved.
 
 ### D-120 messaging-gateway erasure and retention choices
