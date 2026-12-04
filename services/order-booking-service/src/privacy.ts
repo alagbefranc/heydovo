@@ -1,0 +1,106 @@
+import { privacyEvents } from "@heydovo/contracts";
+import type { Envelope, userServiceEvents } from "@heydovo/contracts";
+import type { z } from "zod";
+
+import { emit, machineOf, SYSTEM, SYSTEM_ACTOR } from "./deps";
+import type { Deps } from "./deps";
+import { MACHINES } from "./machine";
+import type { OrderRow, Tx } from "./store";
+
+/**
+ * Erasure and retention (docs/ALGORITHMS.md §22; docs/overnight/step-13-decisions.md).
+ * - `user.closed`: every order of the user gets `eraseAfter` = closing + ERASE_AFTER_DAYS.
+ *   `privacy.erasure_completed` is answered only once no drop-off snapshot of the user is left
+ *   (at once when there is none; otherwise by the sweep that erases the last one), so user-service
+ *   never records an erasure that has not happened (decision 7, revised after review). The order,
+ *   its amounts and its status history stay under the user id (financial records, 7 years).
+ * - The sweep erases the drop-off snapshot (the address, its name and instructions) of an order
+ *   past its `eraseAfter` once it is closed and its last change is ERASE_AFTER_DAYS old; an order
+ *   not yet there has `eraseAfter` moved to that day, so it is not read again before.
+ * - Keyed answers (`orders.idempotency`, which can hold a PIN or pay link) go after
+ *   KEYED_RETENTION_DAYS (§22: used or expired links, 30 days).
+ * Logs carry counts only, never a user id or an address.
+ */
+
+/** The dispute and chargeback windows together [CONFIRM with the lawyer]: card networks allow 120. */
+export const ERASE_AFTER_DAYS = 120;
+export const KEYED_RETENTION_DAYS = 30;
+const DAY = 86_400_000;
+const BATCH = 200;
+
+type Closed = z.output<(typeof userServiceEvents)["user.closed"]["data"]>;
+
+export async function onUserClosed(deps: Deps, data: Closed, event: Envelope): Promise<void> {
+  const closedAt = Math.max(Date.parse(data.closedAt), deps.now());
+  const eraseAfter = new Date(closedAt + ERASE_AFTER_DAYS * DAY);
+  await deps.store.tx(
+    SYSTEM,
+    async (tx) => {
+      let left = false;
+      for (const order of await tx.userOrders(data.userId)) {
+        const locked = await tx.order(order.id, true);
+        if (locked === undefined) continue;
+        if (locked.dropoff !== undefined) left = true;
+        if (locked.eraseAfter !== undefined) continue;
+        locked.eraseAfter = eraseAfter;
+        await tx.saveOrder(locked);
+      }
+      if (!left) await answer(tx, deps, data.userId, event.correlationId);
+    },
+    "write",
+  );
+}
+
+/** `privacy.erasure_completed`, once per user (the outbox key). */
+async function answer(tx: Tx, deps: Deps, userId: string, correlationId: string) {
+  await emit(tx, deps.now, privacyEvents["privacy.erasure_completed"], {
+    data: { userId, service: "order-booking-service" },
+    actor: SYSTEM_ACTOR,
+    correlationId,
+    key: `${userId}:erasure_completed`,
+  });
+}
+
+const closed = (order: OrderRow): boolean =>
+  (MACHINES[machineOf(order)][order.status] ?? []).length === 0;
+
+/** One bounded pass of erasure and retention; run by the minute's sweep. */
+export async function retain(deps: Deps, correlationId: string): Promise<void> {
+  const now = deps.now();
+  const { erased, deferred } = await deps.store.tx(
+    SYSTEM,
+    async (tx) => {
+      let erased = 0;
+      let deferred = 0;
+      for (const order of await tx.ordersToErase(new Date(now), BATCH)) {
+        const locked = await tx.order(order.id, true);
+        if (locked === undefined) continue;
+        const aged = locked.updatedAt.getTime() + ERASE_AFTER_DAYS * DAY;
+        if (closed(locked) && aged <= now) {
+          locked.dropoff = undefined;
+          erased += 1;
+          await tx.saveOrder(locked);
+          // The user's last snapshot gone: the erasure is complete (§22).
+          const others = await tx.userOrders(locked.userId);
+          if (!others.some((o) => o.id !== locked.id && o.dropoff !== undefined)) {
+            await answer(tx, deps, locked.userId, correlationId);
+          }
+          continue;
+        }
+        locked.eraseAfter = new Date(Math.max(aged, now + DAY));
+        deferred += 1;
+        await tx.saveOrder(locked);
+      }
+      return { erased, deferred };
+    },
+    "write",
+  );
+  const keyed = await deps.store.tx(
+    SYSTEM,
+    (tx) => tx.deleteKeyedBefore(new Date(now - KEYED_RETENTION_DAYS * DAY), 1000),
+    "write",
+  );
+  if (erased + deferred + keyed > 0) {
+    deps.logger(correlationId).info("retention", { erased, deferred, keyed });
+  }
+}

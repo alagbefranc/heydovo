@@ -1,0 +1,22 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // order-booking-service (docs/BUILD_PLAN.md step 13). Internal: no route, never on workers.dev.
+  // No service bindings, queues or database yet: the services it calls are not merged, so every
+  // call goes to a stand-in that fails closed (src/deps.ts), and the Postgres store is an open item
+  // (CLAUDE.md, "Built (step 13)"). Staging gets its env block with its resources at deploy time.
+  "name": "heydovo-order-booking-service",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "observability": { "enabled": true },
+  "send_metrics": false,
+  "workers_dev": false,
+  "preview_urls": false,
+  // The timeout sweep (accept deadline, summary and payment expiry, the over-cap reply window).
+  "triggers": { "crons": ["* * * * *"] },
+  // Checked at start-up against `Config` (src/config.ts, docs/ENV.md); a bad value refuses to serve.
+  "vars": {
+    "SERVICE_NAME": "order-booking-service",
+    "ENVIRONMENT": "local",
+    "LOG_LEVEL": "debug",
+  },
+}

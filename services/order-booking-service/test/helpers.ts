@@ -1,0 +1,356 @@
+import {
+  authSecurityEvents,
+  authSecurityMethods,
+  catalogueQuotesMethods,
+  deliveryServiceMethods,
+  Settings,
+  userServiceMethods,
+  vendorServiceMethods,
+  walletPaymentsMethods,
+} from "@heydovo/contracts";
+import type { Address, Envelope, EventDef } from "@heydovo/contracts";
+import { buildEnvelope, createRpcClient } from "@heydovo/sdk";
+import { createFake } from "@heydovo/sdk/testing";
+import type { z } from "zod";
+
+import { CLIENT_METHODS } from "../src/deps";
+import type { Deps } from "../src/deps";
+import { createHandlers } from "../src/handlers";
+import { uuidv7 } from "../src/lib/ids";
+import { createLogger } from "../src/lib/logger";
+import type { OrderRow } from "../src/store";
+import { createMemoryStore } from "./memory-store";
+
+export const meta = () => ({ correlationId: uuidv7() });
+export const key = (label = "k") => `${label}-${uuidv7()}`;
+export function must<T>(value: T | undefined): T {
+  if (value === undefined) throw new Error("expected a value");
+  return value;
+}
+
+export const START = Date.parse("2026-12-03T12:00:00.000Z");
+export const MINUTE = 60_000;
+
+export const USER = "00000000-0000-7000-8000-0000000000a1";
+export const OTHER_USER = "00000000-0000-7000-8000-0000000000a2";
+export const VENDOR = "00000000-0000-7000-8000-0000000000b1";
+export const LOCATION = "00000000-0000-7000-8000-0000000000b2";
+export const OTHER_LOCATION = "00000000-0000-7000-8000-0000000000b3";
+export const ADDRESS_ID = "00000000-0000-7000-8000-0000000000c1";
+export const PALM = "00000000-0000-7000-8000-0000000000d1";
+export const YAM = "00000000-0000-7000-8000-0000000000d2";
+export const PLANTAIN = "00000000-0000-7000-8000-0000000000d3";
+export const STAFF_A = "00000000-0000-7000-8000-0000000000e1";
+export const STAFF_B = "00000000-0000-7000-8000-0000000000e2";
+export const APPROVAL = "AAAAAAAAAAAAAAAAAAAAAA";
+
+const STORE_ADDRESS: Address = {
+  line1: "200 Portage Ave",
+  city: "Winnipeg",
+  province: "MB",
+  postalCode: "R3C 0B1",
+  country: "CA",
+};
+export const HOME: Address = {
+  line1: "100 Main St",
+  city: "Winnipeg",
+  province: "MB",
+  postalCode: "R3C 1A1",
+  country: "CA",
+};
+
+/** Manitoba-like test rates in bps: groceries 0, prepared food 5% + 7%, fees 12%. */
+export const RATES = { items: { grocery: 0, prepared_food: 1_200 }, fees: 1_200 };
+
+export const staff = (
+  id = STAFF_A,
+  via: "portal" | "sms" | "rcs" | "whatsapp" | "link" = "portal",
+  vendorStatus: "approved" | "paused" | "closed" | "applied" = "approved",
+) => ({
+  kind: "vendor" as const,
+  id,
+  vendorId: VENDOR,
+  role: "staff" as const,
+  locationIds: [LOCATION],
+  vendorStatus,
+  via,
+});
+
+/** Everything the handlers need, in memory, with typed fakes of the services they call. */
+export function setup() {
+  let clock = START;
+  const now = () => clock;
+  const memory = createMemoryStore();
+  const lines: string[] = [];
+  const control = {
+    products: new Map([
+      [PALM, { priceCents: 899, inStock: true, taxCategory: "grocery", name: "Palm oil 1L" }],
+      [YAM, { priceCents: 1_250, inStock: true, taxCategory: "grocery", name: "Puna yam" }],
+      [
+        PLANTAIN,
+        { priceCents: 199, inStock: true, taxCategory: "prepared_food", name: "Plantain chips" },
+      ],
+    ]),
+    /** Courier fees, one per quote asked; the last repeats. */
+    quotes: [800] as number[],
+    allowance: { walletApprovals: "allowed" } as {
+      walletApprovals: "allowed" | "capped" | "blocked";
+      remainingCents?: number;
+    },
+    hasCard: true,
+    vendorStatus: "approved" as "approved" | "paused",
+    paused: false,
+  };
+  let quoteN = 0;
+  const nextFee = () => must(control.quotes[Math.min(quoteN++, control.quotes.length - 1)]);
+  const iso = (ms: number) => new Date(ms).toISOString();
+
+  const wallet = createFake(walletPaymentsMethods, {
+    hold: (input) => ({ holdId: uuidv7(now()) + (input.part === "delivery_extra" ? "" : "") }),
+    capture: (input) => ({ holdId: input.holdId, capturedCents: 1 }),
+    release: (input) => ({ holdId: input.holdId, releasedCents: input.amountCents ?? 0 }),
+    createPaymentLink: () => ({
+      url: "https://pay.example.test/l/abc",
+      expiresAt: iso(now() + 30 * MINUTE),
+    }),
+    refund: (input) => ({
+      refundId: uuidv7(now()),
+      refundedCents: input.amountCents,
+      destination: "card" as const,
+    }),
+    compensateVendor: (input) => ({
+      compensationId: uuidv7(now()),
+      amountCents: input.amountCents,
+    }),
+  });
+  const auth = createFake(authSecurityMethods, {
+    createSecureLink: () => ({
+      linkId: uuidv7(now()),
+      url: "https://pay.example.test/p/xyz",
+      expiresAt: iso(now() + 10 * MINUTE),
+    }),
+    getSpendAllowance: () => control.allowance,
+  });
+  const catalogue = createFake(catalogueQuotesMethods, {
+    getProducts: (input) => ({
+      items: input.ids.flatMap((id) => {
+        const p = control.products.get(id);
+        return p === undefined
+          ? []
+          : [{ productId: id, vendorId: VENDOR, locationId: LOCATION, active: true, ...p }];
+      }),
+    }),
+  });
+  const delivery = createFake(deliveryServiceMethods, {
+    quote: () => ({
+      best: {
+        quoteId: uuidv7(now()),
+        provider: "uber_direct" as const,
+        feeCents: nextFee(),
+        etaAt: iso(now() + 40 * MINUTE),
+        expiresAt: iso(now() + 15 * MINUTE),
+      },
+      alternatives: [],
+    }),
+    book: (input) => ({
+      deliveryId: uuidv7(now()),
+      provider: "uber_direct" as const,
+      feeCents: must(control.quotes.at(-1)),
+      status: "created" as const,
+      trackingUrl: `https://track.example.test/${input.orderId}`,
+    }),
+    cancel: () => ({ ok: true as const }),
+  });
+  const vendors = createFake(vendorServiceMethods, {
+    getVendor: () => ({
+      vendorId: VENDOR,
+      kind: "product" as const,
+      legalName: "Mama's Kitchen Ltd",
+      displayName: "Mama's Kitchen",
+      status: control.vendorStatus,
+      categories: [],
+      ratingCount: 0,
+      locations: [
+        {
+          locationId: LOCATION,
+          address: STORE_ADDRESS,
+          point: { lat: 49.89, lng: -97.14 },
+          timezone: "America/Winnipeg",
+          pickupEnabled: true,
+          deliveryEnabled: true,
+          selfDeliveryEnabled: false,
+          deliveryRadiusM: 10_000,
+          pickupHoldMinutes: 120,
+          paused: control.paused,
+          hours: [],
+          closures: [],
+        },
+      ],
+      documents: [],
+      createdAt: iso(START - 86_400_000),
+    }),
+  });
+  const users = createFake(userServiceMethods, {
+    listAddresses: () => ({
+      items: [{ addressId: ADDRESS_ID, address: HOME, isDefault: true }],
+    }),
+  });
+  const client = (
+    fake: { stub: never },
+    methods: Record<string, never>,
+    names: readonly string[],
+  ) =>
+    createRpcClient(methods as never, fake.stub, {
+      caller: "order-booking-service",
+      methods: names,
+      sleep: () => Promise.resolve(),
+    });
+
+  const deps: Deps = {
+    store: memory.store,
+    now,
+    logger: (correlationId) =>
+      createLogger({ service: "order-booking-service", correlationId, sink: (l) => lines.push(l) }),
+    clients: {
+      wallet: client(wallet as never, walletPaymentsMethods as never, CLIENT_METHODS.wallet),
+      auth: client(auth as never, authSecurityMethods as never, CLIENT_METHODS.auth),
+      catalogue: client(
+        catalogue as never,
+        catalogueQuotesMethods as never,
+        CLIENT_METHODS.catalogue,
+      ),
+      delivery: client(delivery as never, deliveryServiceMethods as never, CLIENT_METHODS.delivery),
+      vendors: client(vendors as never, vendorServiceMethods as never, CLIENT_METHODS.vendors),
+      users: client(users as never, userServiceMethods as never, CLIENT_METHODS.users),
+    },
+    vault: { hasSavedCard: () => Promise.resolve(control.hasCard) },
+    settings: () => Promise.resolve(Settings.parse({})),
+    taxRates: () => Promise.resolve(RATES),
+  };
+  const h = createHandlers(deps) as unknown as Record<
+    string,
+    (input: unknown, meta: unknown) => Promise<never>
+  > &
+    ReturnType<typeof createHandlers>;
+
+  const t = {
+    h,
+    deps,
+    memory,
+    lines,
+    control,
+    fakes: { wallet, auth, catalogue, delivery, vendors, users },
+    advance: (ms: number) => {
+      clock += ms;
+    },
+    now,
+    order: (id: string): OrderRow => must(memory.state.orders.find((o) => o.id === id)),
+    events: (type: string) => memory.state.events.filter((e) => e.type === type),
+    calls: (fake: { calls: readonly { method: string; input: unknown }[] }, method: string) =>
+      fake.calls.filter((c) => c.method === method).map((c) => c.input as Record<string, unknown>),
+    /** An event from another service, as its envelope arrives on the queue. */
+    deliver: async <Type extends string, Data extends z.ZodType>(
+      def: EventDef<Type, Data>,
+      data: z.input<Data>,
+      envelope?: Envelope,
+    ): Promise<{ envelope: Envelope; outcome: unknown }> => {
+      const e =
+        envelope ??
+        buildEnvelope(
+          def,
+          { data, actor: { kind: "system" }, correlationId: uuidv7(), idempotencyKey: key("evt") },
+          now,
+        );
+      return { envelope: e, outcome: await h.handleEvent(JSON.parse(JSON.stringify(e))) };
+    },
+  };
+  return t;
+}
+
+export type T = ReturnType<typeof setup>;
+
+export interface DraftOut {
+  draftId: string;
+  ref: string;
+  status: string;
+  summaryHash: string;
+  totals: { totalCents: number; deliveryFeeCents: number; itemsSubtotalCents: number };
+  paymentPlan: { walletCents: number; linkCents: number };
+}
+
+export async function draft(
+  t: T,
+  options: {
+    fulfilment?: "delivery" | "pickup";
+    items?: { productId: string; qty: number }[];
+  } = {},
+): Promise<DraftOut> {
+  const fulfilment = options.fulfilment ?? "delivery";
+  return (await t.h.createDraft(
+    {
+      userId: USER,
+      vendorId: VENDOR,
+      items: options.items ?? [
+        { productId: PALM, qty: 2 },
+        { productId: PLANTAIN, qty: 1 },
+      ],
+      fulfilment,
+      ...(fulfilment === "delivery"
+        ? { addressId: ADDRESS_ID, deliveryQuoteId: "00000000-0000-7000-8000-0000000000f1" }
+        : {}),
+      idempotencyKey: key("draft"),
+    },
+    meta(),
+  )) as DraftOut;
+}
+
+/** A draft confirmed with the PIN (a hold on a saved card): CONFIRMED. */
+export async function confirmed(
+  t: T,
+  options: { fulfilment?: "delivery" | "pickup" } = {},
+): Promise<DraftOut> {
+  const d = await draft(t, options);
+  await t.h.requestConfirmation(
+    { draftId: d.draftId, summaryHash: d.summaryHash, idempotencyKey: key("confirm") },
+    meta(),
+  );
+  await pinVerified(t, d.draftId, d.totals.totalCents, d.summaryHash);
+  return d;
+}
+
+export const pinVerified = (t: T, orderId: string, amountCents: number, summaryHash: string) =>
+  t.deliver(authSecurityEvents["pin.verified"], {
+    userId: USER,
+    linkId: uuidv7(t.now()),
+    approvalId: APPROVAL,
+    refType: "order",
+    refId: orderId,
+    amountCents,
+    summaryHash,
+  });
+
+/** Accepted by staff A through the portal: PREPARING. */
+export async function preparing(t: T, options: { fulfilment?: "delivery" | "pickup" } = {}) {
+  const d = await confirmed(t, options);
+  await t.h.accept({ ref: d.ref, actor: staff(), idempotencyKey: key("accept") }, meta());
+  return d;
+}
+
+/** Ready: a pickup order with its code (taken from `order.ready`), a delivery order at READY. */
+export async function ready(t: T, options: { fulfilment?: "delivery" | "pickup" } = {}) {
+  const d = await preparing(t, options);
+  await t.h.markReady({ ref: d.ref, actor: staff(), idempotencyKey: key("ready") }, meta());
+  const event = must(t.events("order.ready").at(-1));
+  return { ...d, pickupCode: (event.data as { pickupCode?: string }).pickupCode };
+}
+
+export async function refusal(
+  promise: Promise<unknown>,
+): Promise<{ code: string; details?: unknown }> {
+  try {
+    await promise;
+  } catch (error) {
+    return error as { code: string; details?: unknown };
+  }
+  throw new Error("expected a refusal");
+}
