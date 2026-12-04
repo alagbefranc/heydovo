@@ -79,7 +79,9 @@ Kinds: **secret** (encrypted Worker secret / Secrets Store), **var** (plain Wran
 | wallet-payments-service | STRIPE_SECRET_KEY | secret | Restricted key |
 | | STRIPE_WEBHOOK_SECRET | secret | Platform webhooks |
 | | STRIPE_CONNECT_WEBHOOK_SECRET | secret | Connect webhooks |
-| | PAYOUT_WORKFLOW | binding | |
+| | SECURE_PAGES_URL, VENDOR_PORTAL_URL | var | Public origins (https) where Stripe returns the customer after Checkout and the vendor owner after Connect onboarding (step 12; docs/overnight/step-12-decisions.md). The start-up check also refuses a `STRIPE_SECRET_KEY` that is not a restricted key (`rk_`) or whose mode does not match the environment (`rk_live_` only in `prod`) |
+| | PAYOUT_WORKFLOW | binding | Not bound yet: payouts run inline at step 12 (services/wallet-payments-service/CLAUDE.md, "Built") |
+| | TEST_STRIPE_KEY_FILE | test-run env | Real tests only (D-126 item 1; `pnpm test:integration`), never a Worker binding or `.dev.vars`: on the build machine, the path of a file of `NAME=value` lines holding `STRIPE_SECRET_KEY` (a `sk_test_` key). In CI the suite reads `TEST_STRIPE_SECRET_KEY` from the environment `test-providers` instead (the CI secrets table below). Either way the suite checks the key, `livemode: false` and the owner's test account before anything runs. Added under D-052 (D-126, D-127). |
 | delivery-service | UBER_DIRECT_CLIENT_ID, UBER_DIRECT_CLIENT_SECRET, UBER_DIRECT_CUSTOMER_ID | secret | |
 | | UBER_DIRECT_WEBHOOK_SIGNING_KEY | secret | Uber's webhook signing key: `x-uber-signature` is the hex HMAC-SHA256 of the raw body (Uber's docs); without it every webhook is refused |
 | | UBER_DIRECT_TOKEN_KEY | secret | 32 random bytes in base64: seals Uber's OAuth token in the UBER_TOKEN Durable Object (D-127); without it each isolate keeps its own token in memory |

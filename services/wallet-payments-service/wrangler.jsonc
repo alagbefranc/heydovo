@@ -1,0 +1,47 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // wallet-payments-service (docs/BUILD_PLAN.md step 12). Entrypoints per caller
+  // (infra/bindings/allow-list.json, packages/contracts WALLET_ENTRYPOINTS): OrderBookingApi,
+  // AdminApi, AgentReadApi, UserServiceApi, SecurePagesApi, VendorPortalApi. The default export
+  // serves the Stripe webhook (POST /webhooks/stripe) and GET /health, and runs the daily job; it
+  // has no RPC methods. Local development only (made-up ids); no staging block yet: its Hyperdrive
+  // id, webhook route and secrets come with the first deploy (services/wallet-payments-service/CLAUDE.md).
+  // STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET and STRIPE_CONNECT_WEBHOOK_SECRET are Worker secrets
+  // (docs/ENV.md); without them the Worker refuses to serve (src/config.ts).
+  "name": "heydovo-wallet-payments-service",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  // pg needs Node's APIs (net, tls via cloudflare:sockets).
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+  "send_metrics": false,
+  "workers_dev": false,
+  "preview_urls": false,
+  // The daily job: Dovo Points arriving and expiring.
+  "triggers": { "crons": ["17 5 * * *"] },
+  "vars": {
+    "SERVICE_NAME": "wallet-payments-service",
+    "ENVIRONMENT": "local",
+    "LOG_LEVEL": "debug",
+    // Where Stripe sends the customer after Checkout, and the vendor after Connect onboarding.
+    "SECURE_PAGES_URL": "https://heydovo.com",
+    "VENDOR_PORTAL_URL": "https://vendors.heydovo.com",
+  },
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "local-wallet",
+      // A local database only; "local" is a made-up password, never a real one.
+      "localConnectionString": "postgres://svc_wallet_app:local@127.0.0.1:54322/postgres",
+    },
+  ],
+  // auth-security's WalletApi (infra/bindings/allow-list.json): redeemApproval and
+  // redeemStaffApprovals. The tests run on fakes (test/), never this binding.
+  "services": [
+    {
+      "binding": "AUTH_SECURITY",
+      "service": "heydovo-auth-security-service",
+      "entrypoint": "WalletApi",
+    },
+  ],
+}
