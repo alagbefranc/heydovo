@@ -1,4 +1,14 @@
 {
-  "extends": "@heydovo/config/tsconfig/base.json",
-  "include": ["src"]
+  "extends": "@heydovo/config/tsconfig/worker.json",
+  "compilerOptions": {
+    "types": ["@cloudflare/workers-types", "@cloudflare/vitest-plugin/types"]
+  },
+  "include": [
+    "src",
+    "test",
+    "vitest.config.ts",
+    "vitest.pg.config.ts",
+    "vitest.bindings.config.ts",
+    "worker-configuration.d.ts"
+  ]
 }

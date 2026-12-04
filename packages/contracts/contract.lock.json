@@ -589,7 +589,7 @@
   },
   "rpc:delivery-service.book@1": {
     "status": "draft",
-    "fingerprint": "762ab1c934dbbd24"
+    "fingerprint": "74007726e2956e45"
   },
   "rpc:delivery-service.cancel@1": {
     "status": "draft",
@@ -925,7 +925,7 @@
   },
   "rpc:wallet-payments-service.hold@1": {
     "status": "draft",
-    "fingerprint": "cad288cbfe593e30"
+    "fingerprint": "c15c2732348ee8b9"
   },
   "rpc:wallet-payments-service.listVendorPayouts@1": {
     "status": "draft",

@@ -9,6 +9,7 @@
     "typecheck": "wrangler types --include-runtime=false --strict-vars=false --check --env-file /dev/null && tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
+    "test:integration": "vitest run --config vitest.integration.config.ts",
     "types": "wrangler types --include-runtime=false --strict-vars=false"
   },
   "dependencies": {

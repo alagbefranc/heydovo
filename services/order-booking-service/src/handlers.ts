@@ -1,0 +1,142 @@
+import { orderBookingMethods, RpcMeta } from "@heydovo/contracts";
+import type { KnownErrorCode } from "@heydovo/contracts";
+
+import { chooseOverCapOption, requestExtraConfirmation } from "./courier";
+import type { Deps } from "./deps";
+import { handleEvent } from "./events";
+import { runDue } from "./jobs";
+import { AppError } from "./lib/errors";
+import {
+  cancel,
+  createDraft,
+  getStatus,
+  requestConfirmation,
+  switchFulfilment,
+  updateDraft,
+} from "./orders";
+import { refuse } from "./refuse";
+import {
+  accept,
+  decline,
+  listVendorOrders,
+  markReady,
+  proposeSubstitution,
+  verifyPickupCode,
+} from "./vendor";
+
+/**
+ * Every method of the contract that is built, independent of how it is reached (src/index.ts puts
+ * each on its caller's entrypoint). Every call validates its input and meta and its output against
+ * packages/contracts, refuses only with the method's own codes (or those any service may answer;
+ * anything unexpected is UNAVAILABLE), and logs only the method, the code and an error's type:
+ * never the input (a pickup code, an address, a link).
+ */
+
+type Method = keyof typeof orderBookingMethods;
+type Work = (deps: Deps, input: never, correlationId: string) => Promise<unknown>;
+
+/** shortcut: the trades bookings are not built yet (CLAUDE.md, "Built (step 13)", open items). */
+type Built = Exclude<
+  Method,
+  | "createBookingDraft"
+  | "requestBookingConfirmation"
+  | "updateBookingStatus"
+  | "submitFinalQuote"
+  | "listVendorBookings"
+>;
+
+export const METHODS: Record<Built, Work> = {
+  createDraft,
+  updateDraft,
+  requestConfirmation,
+  getStatus,
+  cancel,
+  switchFulfilment,
+  accept,
+  decline,
+  proposeSubstitution,
+  markReady,
+  verifyPickupCode,
+  chooseOverCapOption,
+  requestExtraConfirmation,
+  listVendorOrders,
+};
+
+const ANY_METHOD: readonly string[] = [
+  "VALIDATION_FAILED",
+  "IDEMPOTENCY_KEY_REUSED",
+  "UNAVAILABLE",
+];
+
+export function createHandlers(deps: Deps) {
+  async function call(method: Built, input: unknown, meta: unknown): Promise<unknown> {
+    const parsedMeta = RpcMeta.safeParse(meta);
+    if (!parsedMeta.success) throw refuse("VALIDATION_FAILED");
+    const { correlationId } = parsedMeta.data;
+    const log = deps.logger(correlationId);
+    const def = orderBookingMethods[method];
+    try {
+      const parsed = def.input.safeParse(input);
+      if (!parsed.success) throw refuse("VALIDATION_FAILED");
+      const output = await METHODS[method](deps, parsed.data as never, correlationId);
+      const checked = def.output.safeParse(output);
+      if (!checked.success) {
+        log.error("output breaks its contract", { method });
+        throw refuse("INTERNAL_ERROR");
+      }
+      return checked.data;
+    } catch (error) {
+      if (error instanceof AppError) {
+        const allowed =
+          error.code === "INTERNAL_ERROR" ||
+          ANY_METHOD.includes(error.code) ||
+          (def.errors as readonly string[]).includes(error.code);
+        if (!allowed) {
+          log.error("undeclared refusal", { method, code: error.code });
+          throw refuse("UNAVAILABLE");
+        }
+        log.info("refused", { method, code: error.code });
+        throw refuse(
+          error.code as KnownErrorCode,
+          error.code === "INVALID_TRANSITION" ? error.details : undefined,
+        );
+      }
+      log.error("failed", {
+        method,
+        errorType: error instanceof Error ? error.name : typeof error,
+      });
+      throw refuse("UNAVAILABLE");
+    }
+  }
+
+  const methods = Object.fromEntries(
+    (Object.keys(METHODS) as Built[]).map((m) => [
+      m,
+      (input: unknown, meta: unknown) => call(m, input, meta),
+    ]),
+  ) as Record<Built, (input: unknown, meta: unknown) => Promise<unknown>>;
+
+  /**
+   * `cancel` with `by` pinned to the door (review finding 6): a customer's door (the agent, Meta
+   * Muse) cancels only as the customer, the admin door only as staff, so no caller can name itself
+   * staff and skip the paid-cancellation guard. Anything else is VALIDATION_FAILED.
+   */
+  const cancelAs =
+    (allowed: readonly string[]) =>
+    (input: unknown, meta: unknown): Promise<unknown> => {
+      const by = (input as { by?: unknown } | null)?.by;
+      if (typeof by !== "string" || !allowed.includes(by)) {
+        return Promise.reject(refuse("VALIDATION_FAILED"));
+      }
+      return call("cancel", input, meta);
+    };
+
+  return {
+    ...methods,
+    cancelAs,
+    handleEvent: (body: unknown) => handleEvent(deps, body),
+    runDue: (correlationId: string) => runDue(deps, correlationId),
+  };
+}
+
+export type Handlers = ReturnType<typeof createHandlers>;

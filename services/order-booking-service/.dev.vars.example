@@ -3,3 +3,5 @@
 ENVIRONMENT=local
 LOG_LEVEL=debug
 SENTRY_DSN=
+# HMAC key for a wrong pickup code's record (D-127 item 5): 32-512 printable characters, no spaces.
+PICKUP_ATTEMPT_KEY=made-up-local-pickup-attempt-key-0000000000

@@ -32,6 +32,11 @@
   ],
   // Platform settings (`settings:v1`, D-057): the ETA tolerance of the selection rule (§11).
   "kv_namespaces": [{ "binding": "CONFIG_KV", "id": "local-config" }],
+  // UBER_TOKEN: the one Durable Object keeping Uber's OAuth token for every isolate, sealed with
+  // UBER_DIRECT_TOKEN_KEY (src/token-object.ts, D-127). Without that secret each isolate keeps its
+  // own token in memory.
+  "durable_objects": { "bindings": [{ "name": "UBER_TOKEN", "class_name": "UberTokenObject" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["UberTokenObject"] }],
   // The inboxes of the services that consume our events (src/publisher.ts, from the contracts),
   // our own inbox (user.closed: 4 retries, then its dead-letter queue), and every minute the outbox
   // sweep and the snapshot scrub (src/privacy.ts).
@@ -65,6 +70,9 @@
       "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "76bd9685e14c4558b3a804ce1db63f07" }],
       // heydovo-staging-config (every service reads it).
       "kv_namespaces": [{ "binding": "CONFIG_KV", "id": "c1aeeac2786b4819bac95a4e12a48a96" }],
+      "durable_objects": {
+        "bindings": [{ "name": "UBER_TOKEN", "class_name": "UberTokenObject" }],
+      },
       "queues": {
         "producers": [
           { "binding": "TO_AGENT_ORCHESTRATOR", "queue": "heydovo-staging-agent-orchestrator" },

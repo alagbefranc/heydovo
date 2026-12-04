@@ -1,0 +1,152 @@
+import {
+  WALLET_ENTRYPOINTS,
+  WALLET_MONEY_METHODS,
+  walletPaymentsMethods,
+} from "@heydovo/contracts";
+import { exports } from "cloudflare:workers";
+import { describe, expect, it, vi } from "vitest";
+
+import allowListJson from "../../../infra/bindings/allow-list.json?raw";
+import worker, {
+  AdminApi,
+  AgentReadApi,
+  OrderBookingApi,
+  SecurePagesApi,
+  UserServiceApi,
+  VendorPortalApi,
+} from "../src/index";
+import { uuidv7 } from "../src/lib/ids";
+import { approvalId as newApprovalId, key, meta } from "./helpers";
+
+/**
+ * The allowed-caller table (services/wallet-payments-service/CLAUDE.md, docs/AUTH.md §6): each
+ * entrypoint is a row of infra/bindings/allow-list.json and of WALLET_ENTRYPOINTS, exposes exactly
+ * its own methods and nothing inherited, none the agent or the MCP connector binds moves money,
+ * and the default export has no RPC methods. Then the real configuration failing closed.
+ */
+const CLASSES = {
+  OrderBookingApi,
+  AdminApi,
+  AgentReadApi,
+  UserServiceApi,
+  SecurePagesApi,
+  VendorPortalApi,
+};
+type Name = keyof typeof WALLET_ENTRYPOINTS;
+const NAMES = Object.keys(WALLET_ENTRYPOINTS) as Name[];
+const ALL_METHODS = Object.keys(walletPaymentsMethods);
+
+type Stub = Record<string, (input: unknown, meta: unknown) => Promise<unknown>>;
+const stubs = exports as unknown as Record<string, Stub | undefined>;
+async function call(entrypoint: string, method: string, input: unknown): Promise<unknown> {
+  const fn = stubs[entrypoint]?.[method];
+  if (fn === undefined) throw new Error(`no stub for ${entrypoint}`);
+  return await fn(input, meta());
+}
+
+describe("entrypoints (the allowed-caller table)", () => {
+  it("are exactly the allow-list's rows, each bound by the contract's callers", () => {
+    const allow = JSON.parse(allowListJson) as {
+      guarded: Record<string, Record<string, string[]>>;
+    };
+    const rows = allow.guarded["wallet-payments-service"] ?? {};
+    expect(Object.keys(rows).sort()).toEqual([...NAMES].sort());
+    expect(Object.keys(CLASSES).sort()).toEqual([...NAMES].sort());
+    for (const name of NAMES) expect(rows[name]).toEqual([...WALLET_ENTRYPOINTS[name].boundBy]);
+  });
+
+  it("each exposes exactly its own methods, nothing inherited, each one its callers may call", () => {
+    for (const name of NAMES) {
+      const cls = CLASSES[name];
+      const own = Object.getOwnPropertyNames(cls.prototype)
+        .filter((k) => k !== "constructor")
+        .sort();
+      expect(own, name).toEqual([...WALLET_ENTRYPOINTS[name].methods].sort());
+      // Composition, not inheritance: the parent is the runtime's WorkerEntrypoint, nothing of ours.
+      const parent = Object.getPrototypeOf(cls.prototype) as object;
+      expect(Object.getOwnPropertyNames(parent).filter((k) => ALL_METHODS.includes(k))).toEqual([]);
+      for (const method of ALL_METHODS) {
+        expect(method in cls.prototype, `${name}.${method}`).toBe(
+          (WALLET_ENTRYPOINTS[name].methods as readonly string[]).includes(method),
+        );
+      }
+      for (const method of own) {
+        const callers = walletPaymentsMethods[method as keyof typeof walletPaymentsMethods]
+          .callers as readonly string[];
+        // api-gateway calls on behalf of the web apps; the contract names it or the web route.
+        for (const caller of WALLET_ENTRYPOINTS[name].boundBy) {
+          if (caller === "api-gateway") continue;
+          expect(callers, `${name}.${method}`).toContain(caller);
+        }
+      }
+    }
+  });
+
+  it("nothing the agent or the MCP connector binds moves money", () => {
+    for (const name of NAMES) {
+      const bound = WALLET_ENTRYPOINTS[name].boundBy as readonly string[];
+      if (!bound.includes("agent-orchestrator") && !bound.includes("mcp-connector-service"))
+        continue;
+      for (const method of WALLET_ENTRYPOINTS[name].methods) {
+        expect((WALLET_MONEY_METHODS as readonly string[]).includes(method), method).toBe(false);
+      }
+    }
+  });
+
+  it("refuses over RPC a method on an entrypoint it does not belong to", async () => {
+    for (const name of NAMES) {
+      for (const method of ALL_METHODS) {
+        if ((WALLET_ENTRYPOINTS[name].methods as readonly string[]).includes(method)) continue;
+        await expect(call(name, method, {})).rejects.toThrow(/does not implement/);
+      }
+    }
+  });
+
+  it("the default export serves HTTP and the daily job, with no RPC methods", async () => {
+    expect(Object.keys(worker).sort()).toEqual(["fetch", "scheduled"]);
+    await expect(call("default", "hold", {})).rejects.toThrow();
+    const health = await exports.default.fetch("https://wallet.test/health");
+    expect(await health.json()).toMatchObject({ status: "ok", service: "wallet-payments-service" });
+    expect((await exports.default.fetch("https://wallet.test/other")).status).toBe(404);
+    expect((await exports.default.fetch("https://wallet.test/webhooks/stripe")).status).toBe(405);
+  });
+});
+
+describe("the real configuration over RPC", () => {
+  it("keeps the contract's error code across the RPC boundary", async () => {
+    await expect(call("OrderBookingApi", "hold", { userId: "not-a-uuid" })).rejects.toMatchObject({
+      code: "VALIDATION_FAILED",
+      status: 400,
+    });
+  });
+
+  it("an unsigned webhook is refused before anything is read", async () => {
+    const res = await exports.default.fetch("https://wallet.test/webhooks/stripe", {
+      method: "POST",
+      body: JSON.stringify({ id: "evt_1", type: "charge.refunded" }),
+    });
+    expect(res.status).toBe(400);
+  });
+
+  it("fails closed when auth-security cannot answer: no hold, nothing logged of the input", async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, "log").mockImplementation((line: unknown) => {
+      lines.push(String(line));
+    });
+    const approvalId = newApprovalId();
+    const refId = uuidv7();
+    await expect(
+      call("OrderBookingApi", "hold", {
+        userId: uuidv7(),
+        refType: "order",
+        refId,
+        amountCents: 4321,
+        approvalId,
+        idempotencyKey: key(),
+      }),
+    ).rejects.toMatchObject({ code: "UNAVAILABLE" });
+    expect(lines.join("\n")).not.toContain(approvalId);
+    expect(lines.join("\n")).not.toContain(refId);
+    vi.restoreAllMocks();
+  });
+});

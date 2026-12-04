@@ -6,7 +6,7 @@ import { emit, requestHash } from "./deps";
 import type { Deps } from "./deps";
 import { uuidv7 } from "./lib/ids";
 import { ProviderRefusal } from "./provider";
-import type { ProviderName, ProviderQuote, QuoteRequest } from "./provider";
+import type { CourierDetails, ProviderName, ProviderQuote, QuoteRequest } from "./provider";
 import { refuse } from "./refuse";
 import { inRegion, rankQuotes } from "./select";
 import type { DeliveryRow, KeyedRow, QuoteRow, Tx } from "./store";
@@ -66,11 +66,20 @@ export async function quote(
   correlationId: string,
 ): Promise<Output<"quote">> {
   const log = deps.logger(correlationId);
+  // No provider has its keys (a Worker without the Uber secrets): said plainly, nothing asked.
+  if (Object.keys(deps.providers).length === 0) {
+    log.warn("provider_not_configured", {});
+    throw refuse("UNAVAILABLE");
+  }
   const configs = (await deps.store.tx((tx) => tx.providerConfigs())).filter(
     (c) => c.enabled && inRegion(c, input.pickup),
   );
   if (configs.length === 0) throw refuse("NO_COVERAGE");
-  const toleranceMin = await deps.etaToleranceMin();
+  const toleranceMin = await deps.etaToleranceMin().catch(() => {
+    // Missing or invalid platform settings (D-057): refused rather than guessed.
+    log.error("settings_unreadable", {});
+    throw refuse("UNAVAILABLE");
+  });
   const request: QuoteRequest = {
     pickup: input.pickup,
     dropoff: input.dropoff,
@@ -161,7 +170,7 @@ const REFUSED_AS = {
  * 1. Reserve: the order gets a `requested` row (one courier per order; a provider quote books
  *    once) unless the quote is unknown (NOT_FOUND), expired (QUOTE_EXPIRED: never reused, order-
  *    booking re-quotes, §19) or the order or quote is taken (CONFLICT). Nothing is reserved
- *    unless the provider is configured and the courier details are at hand. The same key resumes
+ *    unless the provider is configured and the caller passed the courier details (`courier`). The same key resumes
  *    its own `requested` row, so a retry after an unknown outcome asks the provider again with the
  *    same delivery id, which is the provider's idempotency key: never a second courier.
  * 2. Create at the provider. On a first attempt a definite refusal frees the order (`refused`)
@@ -177,10 +186,23 @@ export async function book(
   input: Input<"book">,
   correlationId: string,
 ): Promise<Output<"book">> {
-  const hash = await requestHash(input);
+  // The booking is the order and the quote: `courier` is the provider's payload, read again by a
+  // retrying caller (it may differ), and is personal data never to be kept, not even hashed.
+  const hash = await requestHash({ orderId: input.orderId, quoteId: input.quoteId });
   const key = input.idempotencyKey;
-  // Before anything is reserved: a failure here must leave no `requested` row behind.
-  const details = await deps.courierDetails.forOrder(input.orderId).catch(() => undefined);
+  // Who the courier meets and what they carry (D-128 item 1): only from the caller, never stored
+  // or logged. Without them (an older caller) nothing is reserved and the answer is UNAVAILABLE.
+  const details: CourierDetails | undefined =
+    input.courier === undefined
+      ? undefined
+      : {
+          pickupContact: { name: input.courier.storeName, phoneE164: input.courier.storePhone },
+          dropoffContact: {
+            firstName: input.courier.customerFirstName,
+            phoneE164: input.courier.customerPhone,
+          },
+          items: input.courier.items.map(({ name, quantity }) => ({ name, quantity })),
+        };
   const reserved = await deps.store.tx(async (tx) => {
     await tx.lockKey("book", key);
     const prior = replay(await tx.keyed("book", key), hash);

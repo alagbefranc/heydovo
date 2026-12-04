@@ -970,6 +970,37 @@ test("notification-service stays guarded whatever the list says (D-094 item 4)",
   }
 });
 
+test("vendor-service is guarded: each caller its own entrypoint only (D-126 item 4)", () => {
+  const caller = (owner, entrypoint) =>
+    service(owner, bind("heydovo-vendor-service-staging", entrypoint));
+  withRepo(caller("catalogue-quotes-service", "CatalogueApi"), ok);
+  withRepo(caller("notification-service", "NotificationApi"), ok);
+  // api-gateway's own fixture lacks its pinned rate limits; only the binding is checked here.
+  withRepo(caller("api-gateway", "VendorPortalApi"), (problems) =>
+    assert.doesNotMatch(problems.join("\n"), /vendor-service/),
+  );
+  withRepo(caller("catalogue-quotes-service", "AdminApi"), fails(/may not bind vendor-service/));
+  withRepo(caller("agent-orchestrator", "CatalogueApi"), fails(/may not bind vendor-service/));
+  withRepo(caller("catalogue-quotes-service"), fails(/vendor-service/));
+  const root = mkdtempSync(join(tmpdir(), "bindings-"));
+  try {
+    for (const path of [
+      "infra/bindings/allow-list.json",
+      "infra/terraform/modules/platform/services.json",
+    ]) {
+      mkdirSync(join(root, dirname(path)), { recursive: true });
+      cpSync(join(repo, path), join(root, path));
+    }
+    const listFile = join(root, "infra/bindings/allow-list.json");
+    const allow = JSON.parse(readFileSync(listFile, "utf8"));
+    delete allow.guarded["vendor-service"];
+    writeFileSync(listFile, JSON.stringify(allow));
+    assert.match(checkRepository(root).join("\n"), /vendor-service must stay guarded/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("user-service stays guarded, and its address entrypoint is auth-security's alone (D-095 item 1)", () => {
   const root = mkdtempSync(join(tmpdir(), "bindings-"));
   try {
@@ -1111,6 +1142,127 @@ test("Wrangler overrides are found in any script, across continued lines", () =>
     ["scripts/e.sh", "wrangler deploy --env staging --route evil.heydovo.com/*\n", CONFIG],
     ["scripts/f.sh", "wrangler deploy --env staging --domain pay.heydovo.com\n", CONFIG],
     ["scripts/o.sh", "wrangler cert list & wrangler deploy --env staging --name other\n", CONFIG],
+    // escaped or substituted empty values, and a second --env (final review M2)
+    ["services/x/package.json", '{"scripts":{"d":"wrangler deploy --env=\\"\\""}}\n', TOP],
+    [".github/workflows/s.yml", 'run: "wrangler deploy --env \\"\\""\n', TOP],
+    ["scripts/t.sh", 'wrangler deploy --env "``"\n', TOP],
+    ["scripts/u.sh", 'wrangler deploy --env staging --env ""\n', TOP],
+    // re-review: brackets in strings or comments, expressions after the array, bare flags
+    [
+      "services/x/test/i.ts",
+      'execFileSync("wrangler", ["deploy", "--dry-run", "--outdir", "o]", "--dry-run=false", "--env", "p"]);\n',
+      CODE,
+    ],
+    [
+      "services/x/test/j.ts",
+      'execFileSync("wrangler", ["deploy", "--dry-run", "--outdir", o /* ] */, "--no-dry-run"]);\n',
+      CODE,
+    ],
+    [
+      "services/x/test/k.ts",
+      'execFileSync("wrangler", ["deploy", "--dry-run", "--outdir", o].concat("--dry-run=false"));\n',
+      CODE,
+    ],
+    [
+      "services/x/test/l.ts",
+      'execFileSync("wrangler", ["deploy", "--dry-run", "--outdir", o].slice(0, 1));\n',
+      CODE,
+    ],
+    [
+      "services/x/test/m.ts",
+      'execFileSync("wrangler", ["deploy", "--dry-run", "--outdir", o] && ["deploy", "--env", "p"]);\n',
+      CODE,
+    ],
+    [
+      "services/x/test/n.ts",
+      'execFileSync("wrangler", ["deploy", "--dry-run", "--outdir", o, flag]);\n',
+      CODE,
+    ],
+    [
+      "services/x/test/o.py",
+      'subprocess.run(["wrangler", ["deploy", "--dry-run", "--outdir", o] + extra])\n',
+      CODE,
+    ],
+    [
+      "services/x/test/p.ts",
+      'execFileSync("wrangler", ["deploy", "--dry-run", "--outdir", "--no-dry-run"]);\n',
+      CODE,
+    ],
+    // final review: `--` ends the flags; comment-like lines that run code; a flag in a value
+    ["scripts/y.sh", "pnpm exec wrangler deploy -- --env staging\n", TOP],
+    ["services/x/test/q.ts", '/* note\n */ execFileSync("wrangler", ["deploy"]);\n', CODE],
+    ["services/x/test/r.ts", 'const x = 2\n  * run("wrangler", ["deploy"]);\n', CODE],
+    ["services/x/test/s.py", 'subprocess.run(\n    *[["wrangler", "deploy"]],\n)\n', CODE],
+    [
+      "services/x/test/t.ts",
+      'execFileSync("wrangler", ["deploy", "--dry-run", "--outdir", real ? "--dry-run=false" : o]);\n',
+      CODE,
+    ],
+    // a second env flag in other spellings (re-review M2)
+    ["scripts/v.sh", 'wrangler deploy --env staging "--env="\n', TOP],
+    ["scripts/w.sh", "wrangler deploy --env staging --e ''\n", TOP],
+    ["scripts/x.sh", "wrangler deploy --env staging --no-env\n", TOP],
+    // the packaging allowance turned into a real deploy (final review H1, H2, M1)
+    [
+      "services/x/test/a.ts",
+      'execFileSync("wrangler", ["deploy", "--dry-run", "--outdir", o, "--dry-run=false", "--env", "p"]);\n',
+      CODE,
+    ],
+    [
+      "services/x/test/b.ts",
+      'execFileSync("wrangler", ["deploy", "--dry-run", "--outdir", o, "--no-dry-run"]);\n',
+      CODE,
+    ],
+    [
+      "services/x/test/c.ts",
+      'execFileSync("wrangler", ["deploy", "--dry-run", "--outdir", o, ...extra]);\n',
+      CODE,
+    ],
+    [
+      "services/x/test/d.ts",
+      'execFileSync("wrangler", real ? ["deploy", "--env", "p"] : ["deploy", "--dry-run", "--outdir", o]);\n',
+      CODE,
+    ],
+    [
+      "services/x/test/e.ts",
+      'execFileSync("wrangler", args, { note: ["deploy", "--dry-run", "--outdir"] });\n',
+      CODE,
+    ],
+    [
+      "services/x/test/f.ts",
+      'execFileSync("wrangler", ["deploy", "--env", "p"])\nexecFileSync("wrangler", ["deploy", "--dry-run", "--outdir", o])\n',
+      CODE,
+    ],
+    [
+      "services/x/test/g.py",
+      'subprocess.run(["wrangler", "deploy", "--env", "p"])\nx = ["deploy", "--dry-run", "--outdir"]\n',
+      CODE,
+    ],
+    [
+      "services/x/test/h.ts",
+      'execSync("wrangler deploy") // "deploy", "--dry-run", "--outdir"\n',
+      TOP,
+    ],
+    // an empty environment is the top level (step 17's review)
+    ["scripts/p.sh", 'wrangler deploy --env=""\n', TOP],
+    ["scripts/q.sh", "wrangler deploy --env ''\n", TOP],
+    [".github/workflows/r.yml", 'run: wrangler deploy -e ""\n', TOP],
+    // Wrangler from code by path, and packaging that is not a dry run (D-126 item 2)
+    [
+      "services/x/test/setup.ts",
+      'execFileSync(\n  join(dir, "node_modules/.bin/wrangler"),\n  ["deploy", "--env", "staging"],\n);\n',
+      CODE,
+    ],
+    [
+      "services/x/test/setup.ts",
+      'execFileSync(\n  join(dir, "node_modules/.bin/wrangler"),\n  ["deploy", "--outdir", out, "--config", c],\n);\n',
+      CODE,
+    ],
+    [
+      "services/x/test/setup.ts",
+      'execFileSync("wrangler", ["deploy", "--dry-run", "--outdir", o]);\nexecFileSync("wrangler", ["deploy"]);\n',
+      CODE,
+    ],
   ];
   for (const [path, text, why] of caught) {
     withRepo({ ...service("user-service"), [path]: text }, (problems) =>
@@ -1141,6 +1293,22 @@ test("Wrangler overrides are found in any script, across continued lines", () =>
       "scripts/n.ts": "// wrangler deploy happens in CI\n",
       "renovate.json": JSON.stringify({ packageRules: [{ matchPackageNames: ["wrangler"] }] }),
       "knip.json": JSON.stringify({ ignoreDependencies: ["wrangler", "x"] }),
+      // the named exception (D-126 item 2): packaging a Worker for a real test, a dry run only
+      "services/user-service/test/integration/setup.ts":
+        'execFileSync(\n  join(dir, "node_modules/.bin/wrangler"),\n  [\n    "deploy",\n    "--dry-run",\n' +
+        '    "--outdir",\n    out,\n    "--config",\n    join(root, "services/vendor-service/wrangler.jsonc"),\n  ],\n);\n' +
+        'execFileSync("wrangler", ["deploy", "--dry-run", "--outdir", out]);\n', // one line, with another config and a template literal (final review L1)
+      // one line naming the vendor-service config (final review L2)
+      "services/user-service/test/integration/cfg.ts":
+        'execFileSync("wrangler", ["deploy", "--dry-run", "--outdir", out, "--config", "../vendor-service/wrangler.jsonc"]);\n',
+      "services/user-service/test/integration/note.py": '# run("wrangler", ["deploy"])\n',
+      "services/user-service/test/integration/block.ts":
+        '/*\n * run("wrangler", ["deploy"]) is how setup packages it\n */\n',
+      // a comment that names the call (re-review L3)
+      "services/user-service/test/integration/note.ts":
+        '// run("wrangler", ["deploy"]) is how setup packages it\n',
+      "services/user-service/test/integration/one.ts":
+        'execFileSync("wrangler", ["deploy", "--dry-run", "--outdir", `${d}/o`, "--config", c]);\n',
       "scripts/s.sh":
         "wrangler secrets-store secret create 0123 --name OPENAI_API_KEY --scopes workers\n" +
         "wrangler cert upload certificate-authority --ca-cert ca.pem --name supabase-ca\n",

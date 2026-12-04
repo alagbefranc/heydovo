@@ -60,6 +60,10 @@ export function hyperdriveConnect(hyperdrive: Hyperdrive): Connect {
       connectionTimeoutMillis: 5_000,
       query_timeout: 5_000,
     });
+    // A socket error with no query running (workerd's "This socket has been closed" when the
+    // socket is read after `end()`) is emitted on the client; without a listener it becomes an
+    // uncaught error. A query running at the time is rejected by pg itself, so nothing is lost.
+    client.on("error", () => undefined);
     await client.connect();
     return {
       query: async (text, values) => client.query(text, [...values]),

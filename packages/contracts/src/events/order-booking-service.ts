@@ -58,7 +58,14 @@ export const orderBookingEvents = defineEvents({
   },
   "order.confirmed": {
     producers,
-    consumers: ["notification-service", "agent-orchestrator", "analytics-service"],
+    // reviews-disputes-service keeps who the order is for and which vendor it is from, since
+    // order.completed carries neither (eligibility for a review or a dispute; step 15).
+    consumers: [
+      "notification-service",
+      "agent-orchestrator",
+      "analytics-service",
+      "reviews-disputes-service",
+    ],
     data: order.extend({
       userId: Uuid,
       vendorId: Uuid,

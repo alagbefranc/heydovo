@@ -3,7 +3,7 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 
 import { Config } from "./config";
 import { hyperdriveConnect, postgresDb, postgresStore } from "./db";
-import { noCourierDetails, refuseEveryWebhook } from "./deps";
+import { refuseEveryWebhook } from "./deps";
 import { createHandlers } from "./handlers";
 import type { Handlers } from "./handlers";
 import { correlationIdFrom } from "./lib/correlation";
@@ -14,15 +14,19 @@ import { uuidv7 } from "./lib/ids";
 import { createLogger } from "./lib/logger";
 import type { Logger } from "./lib/logger";
 import { publish } from "./publisher";
+import { uberSignatureVerifier } from "./signature";
+import type { TokenSource } from "./token-cache";
 import { QUOTE_TIMEOUT_MS, uberDirectAdapter } from "./uber-direct";
+
+export { UberTokenObject } from "./token-object";
 
 /**
  * delivery-service, step 10 (services/delivery-service/CLAUDE.md, "Built (step 10)").
  * - The default entrypoint's RPC methods `quote`, `book`, `cancel`, `get` (packages/contracts;
  *   delivery-service is not a guarded service, so callers bind it when they are built and the
  *   contract's caller tables, checked by their sdk clients, say who may call what).
- * - fetch: `GET /health` and `POST /webhooks/uber-direct` (no route yet; refused until the signing
- *   method is confirmed and built).
+ * - fetch: `GET /health` and `POST /webhooks/uber-direct` (no route yet; refused without
+ *   UBER_DIRECT_WEBHOOK_SIGNING_KEY, src/signature.ts).
  * - queue: our inbox (`user.closed`). scheduled, every minute: snapshots, erasures, the outbox.
  */
 
@@ -44,6 +48,22 @@ function handlersFor(env: Env): Handlers {
   );
   const { UBER_DIRECT_CLIENT_ID: clientId, UBER_DIRECT_CLIENT_SECRET: clientSecret } = config;
   const customerId = config.UBER_DIRECT_CUSTOMER_ID;
+  // One token for every isolate, from the UBER_TOKEN Durable Object (D-127), once its key is set.
+  const tokenSource: TokenSource | undefined =
+    config.UBER_DIRECT_TOKEN_KEY === undefined
+      ? undefined
+      : {
+          token: (refused) =>
+            env.UBER_TOKEN.get(env.UBER_TOKEN.idFromName("uber-direct")).token(refused),
+        };
+  if (clientId !== undefined && tokenSource === undefined && config.ENVIRONMENT !== "local") {
+    // D-127: without the key every isolate asks Uber for its own token (100 an hour in all).
+    createLogger({ service: config.SERVICE_NAME, correlationId: uuidv7() }).error(
+      "uber_token_not_shared",
+      {},
+    );
+  }
+  const signingKey = config.UBER_DIRECT_WEBHOOK_SIGNING_KEY;
   const handlers = createHandlers({
     store: postgresStore(hyperdriveConnect(env.HYPERDRIVE)),
     now: () => Date.now(),
@@ -58,12 +78,13 @@ function handlersFor(env: Env): Handlers {
               clientSecret,
               customerId,
               fetch: (input, init) => fetch(input, init),
+              ...(tokenSource === undefined ? {} : { tokenSource }),
             }),
           },
     quoteTimeoutMs: QUOTE_TIMEOUT_MS,
     etaToleranceMin: () => etaToleranceMin(env.CONFIG_KV),
-    courierDetails: noCourierDetails,
-    verifyWebhook: refuseEveryWebhook,
+    verifyWebhook:
+      signingKey === undefined ? refuseEveryWebhook : uberSignatureVerifier(signingKey),
   });
   handlersCache.set(env, handlers);
   return handlers;
