@@ -49,6 +49,26 @@ jobs:
       - name: Database role and network scripts (unit tests, no network)
         run: python3 -m unittest discover -s scripts -p 'test_*.py'
 
+  integration:
+    name: Integration tests (real Postgres and Workers, D-126)
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # Docker is on the runner; without it the suite fails here (CI is set), never skips. No
+      # Cloudflare credential exists in this job (Wrangler only packages, D-126 item 2).
+      - name: catalogue-quotes-service with vendor-service
+        run: pnpm --filter @heydovo/catalogue-quotes-service test:integration
+
   secrets:
     name: Secret scan (gitleaks)
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
