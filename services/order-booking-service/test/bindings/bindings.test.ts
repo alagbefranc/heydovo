@@ -32,17 +32,18 @@ describe("delivery-service through the service binding (its real Worker)", () =>
     ).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
 
+  // Made-up stops at Toronto public places (Union Station, Nathan Phillips Square).
   const HOME = {
-    line1: "100 Main St",
-    city: "Winnipeg",
-    province: "MB" as const,
-    postalCode: "R3C 1A1",
+    line1: "100 Queen St W",
+    city: "Toronto",
+    province: "ON" as const,
+    postalCode: "M5H 2N2",
     country: "CA" as const,
   };
   const quote = () =>
     boundClients(env).delivery.quote(
       {
-        pickup: { ...HOME, line1: "200 Portage Ave", postalCode: "R3C 0B1" },
+        pickup: { ...HOME, line1: "65 Front St W", postalCode: "M5J 1E6" },
         dropoff: HOME,
         orderValueCents: 3197,
         readyAt: new Date(Date.now() + 15 * 60_000).toISOString(),

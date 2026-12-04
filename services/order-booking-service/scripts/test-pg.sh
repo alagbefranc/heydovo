@@ -9,8 +9,10 @@
 #   vitest.bindings.config.ts  this Worker with Hyperdrive and the real delivery-service,
 #                              auth-security-service and vendor-service Workers, and the flows
 # and removes the container. Needs Docker and psql (on a Mac without psql, a psql wrapper that runs
-# the image's own psql in Docker, as for scripts/db-test.sh). Uber Direct: only with UBER_DIRECT_*
-# sandbox keys in the environment; without them its live test is skipped and says so.
+# the image's own psql in Docker, as for scripts/db-test.sh). Uber Direct: only with the Test app's
+# UBER_DIRECT_* keys and UBER_TEST_APP_CUSTOMER_ID (the Test app's customer id, which the customer
+# id must equal) in this process's environment (locally from the Test app's file, in CI from the
+# `test-providers` environment); without them the Uber tests are skipped and say so.
 #   sh scripts/test-pg.sh
 set -eu
 

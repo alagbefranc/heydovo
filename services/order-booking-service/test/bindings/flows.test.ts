@@ -1,4 +1,3 @@
-import { deliveryServiceEvents } from "@heydovo/contracts";
 import type { Envelope } from "@heydovo/contracts";
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
@@ -7,6 +6,7 @@ import { hyperdriveConnect, postgresStore, withActor } from "../../src/db";
 import { boundClients } from "../../src/index";
 import type { OrderRow, Store } from "../../src/store";
 import {
+  ADDRESS_ID,
   confirmed,
   draft,
   key,
@@ -276,24 +276,59 @@ describe("cancellations (§12)", () => {
   });
 });
 
-// Skipped without UBER_DIRECT_* sandbox keys: the real delivery-service then has no provider.
-describe.skipIf(!SANDBOX)("delivery, through Uber Direct's sandbox (real delivery Worker)", () => {
-  it("quoted, confirmed, ready books the courier, delivered completes", async () => {
-    const t = real();
-    const d = await preparing(t, { fulfilment: "delivery" });
-    await t.h.markReady(
-      { ref: d.ref, actor: staff(STAFF_A, "link"), idempotencyKey: key("ready") },
-      meta(),
-    );
-    const booked = await t.row(d.draftId);
-    expect(booked.deliveryId).toBeDefined();
-    await t.deliver(deliveryServiceEvents["delivery.delivered"], {
-      deliveryId: must(booked.deliveryId),
-      orderId: d.draftId,
-      provider: "uber_direct",
+// Skipped unless the Uber Direct Test app's keys are given (vitest.bindings.config.ts checks the
+// customer id is the Test app's before any request): the real delivery-service then has no provider.
+describe.skipIf(!SANDBOX)(
+  "delivery, quoted by Uber Direct's sandbox (real delivery Worker)",
+  () => {
+    it("a live sandbox quote prices the summary; at ready the courier waits for delivery-service's booking", async () => {
+      const t = real();
+      // A made-up drop-off at a Toronto public place (Nathan Phillips Square); the store is at
+      // Union Station (seed.sql). user-service has no entrypoint for this service: a stand-in.
+      (t.deps.clients as { users: unknown }).users = {
+        listAddresses: () =>
+          Promise.resolve({
+            items: [
+              {
+                addressId: ADDRESS_ID,
+                address: {
+                  line1: "100 Queen St W",
+                  city: "Toronto",
+                  province: "ON",
+                  postalCode: "M5H 2N2",
+                  country: "CA",
+                },
+                isDefault: true,
+              },
+            ],
+          }),
+      };
+      const d = await preparing(t, { fulfilment: "delivery" });
+      expect(d.totals.deliveryFeeCents).toBeGreaterThan(0);
+      const quoted = await t.row(d.draftId);
+      expect(quoted.quoteId).toBeDefined();
+      await t.h.markReady(
+        { ref: d.ref, actor: staff(STAFF_A, "link"), idempotencyKey: key("ready") },
+        meta(),
+      );
+      // delivery-service cannot book yet (the courier's details, docs/PENDING.md "Delivery"): no
+      // courier is created at Uber, and the order waits for the sweep to book it.
+      const waiting = await t.row(d.draftId);
+      expect(waiting.status).toBe("READY");
+      expect(waiting.courierPending).toBe(true);
+      expect(waiting.deliveryId).toBeUndefined();
+      // Nothing was created, so nothing is left to cancel; the order itself is cancelled by staff.
+      await t.h.cancel(
+        {
+          refId: d.draftId,
+          by: "staff",
+          reason: "test done",
+          confirm: true,
+          idempotencyKey: key(),
+        },
+        meta(),
+      );
+      expect((await t.row(d.draftId)).status).toBe("CANCELLED");
     });
-    const done = await t.row(d.draftId);
-    expect(done.status).toBe("COMPLETED");
-    expect(allDone(done)).toBe(true);
-  });
-});
+  },
+);

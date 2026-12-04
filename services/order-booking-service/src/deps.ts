@@ -66,6 +66,11 @@ export interface Deps {
   settings: () => Promise<z.output<typeof Settings>>;
   /** One province's tax rates [CONFIRM with the accountant]. Throws when it cannot answer. */
   taxRates: (province: string) => Promise<TaxRates>;
+  /**
+   * PICKUP_ATTEMPT_KEY (a Worker secret, docs/ENV.md): the HMAC key a wrong pickup code is kept
+   * under, so a retry of the same attempt counts once. Without it the hand-over is UNAVAILABLE.
+   */
+  pickupAttemptKey?: string | undefined;
 }
 
 const notYet = (what: string) => () => Promise.reject(new Error(`${what} is not built yet`));

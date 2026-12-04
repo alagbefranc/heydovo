@@ -220,6 +220,9 @@ export const PROCESSED_SQL = "select event_id from orders.processed_events where
 export const INSERT_SAVEPOINT = "savepoint order_insert";
 export const INSERT_RELEASE = "release savepoint order_insert";
 export const INSERT_ROLLBACK = "rollback to savepoint order_insert";
+export const KEY_SAVEPOINT = "savepoint key_as_system";
+export const KEY_RELEASE = "release savepoint key_as_system";
+export const KEY_ROLLBACK = "rollback to savepoint key_as_system";
 
 // --- Rows ----------------------------------------------------------------------------------------
 
@@ -538,21 +541,25 @@ export function postgresTx(db: Queryable, actor: Actor = { kind: "system" }): Tx
   const rows = async (text: string, values: readonly unknown[]) =>
     (await db.query(text, values)).rows;
   /**
-   * The key table is system only (RLS): a keyed answer is read and written as `system` inside the
-   * caller's own transaction, so it commits with the change, and the actor is set back after.
+   * The key table is system only (RLS). Inside a customer's or vendor's own transaction its one
+   * statement runs as `system` in a savepoint, so its answer commits with the change: the actor is
+   * set back before the savepoint is released, and an error rolls the savepoint back, which puts
+   * the real actor back with it (set_config is transactional) and leaves the transaction usable.
+   * Nothing else ever runs as system there (owner 2026-12-04, D-127; docs/RLS_POLICIES.md).
    */
   const asSystem = async <T>(work: () => Promise<T>): Promise<T> => {
     if (actor.kind === "system") return work();
-    await rows(SET_ACTOR_SQL, contextOf({ kind: "system" }));
+    await rows(KEY_SAVEPOINT, []);
     let result: T;
     try {
+      await rows(SET_ACTOR_SQL, contextOf({ kind: "system" }));
       result = await work();
+      await rows(SET_ACTOR_SQL, contextOf(actor));
     } catch (error) {
-      // The transaction is aborted or rolls back: the first error is the one that counts.
-      await rows(SET_ACTOR_SQL, contextOf(actor)).catch(() => undefined);
+      await rows(KEY_ROLLBACK, []);
       throw error;
     }
-    await rows(SET_ACTOR_SQL, contextOf(actor));
+    await rows(KEY_RELEASE, []);
     return result;
   };
   const orders = async (text: string, values: readonly unknown[]) =>

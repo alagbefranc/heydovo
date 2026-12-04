@@ -78,6 +78,7 @@ function handlersFor(env: Env): Handlers {
     vault: noVault,
     settings: defaultSettings,
     taxRates: noTaxRates,
+    pickupAttemptKey: config.PICKUP_ATTEMPT_KEY,
   };
   const handlers = createHandlers(deps);
   handlersCache.set(env, handlers);

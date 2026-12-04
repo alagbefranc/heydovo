@@ -228,6 +228,8 @@ export function setup() {
     vault: { hasSavedCard: () => Promise.resolve(control.hasCard) },
     settings: () => Promise.resolve(Settings.parse({})),
     taxRates: () => Promise.resolve(RATES),
+    // Made up for the tests; a real one is a Worker secret.
+    pickupAttemptKey: "test-only-pickup-attempt-key-not-a-secret",
   };
   const h = createHandlers(deps) as unknown as Record<
     string,

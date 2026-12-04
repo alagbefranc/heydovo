@@ -23,3 +23,26 @@ export function newPickupCode(): string {
 
 export const hashPickupCode = (orderId: string, code: string): Promise<string> =>
   sha256Hex(`pickup:${orderId}:${code}`);
+
+/**
+ * HMAC-SHA256 with PICKUP_ATTEMPT_KEY over a request's key, the order and the code typed (D-127
+ * item 5): tells a retry of one attempt from another attempt without keeping the code or a
+ * reversible hash of it.
+ */
+export async function attemptMac(
+  secret: string,
+  key: string,
+  orderId: string,
+  code: string,
+): Promise<string> {
+  const enc = new TextEncoder();
+  const hmac = await crypto.subtle.importKey(
+    "raw",
+    enc.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const mac = await crypto.subtle.sign("HMAC", hmac, enc.encode(`${key}\n${orderId}\n${code}`));
+  return [...new Uint8Array(mac)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}

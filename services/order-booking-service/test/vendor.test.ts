@@ -93,6 +93,20 @@ describe("one state, several doors (§17)", () => {
 });
 
 describe("ready and the pickup code (§16, D-048)", () => {
+  it("without PICKUP_ATTEMPT_KEY the hand-over fails closed and nothing changes", async () => {
+    const t = setup();
+    const d = await ready(t, { fulfilment: "pickup" });
+    (t.deps as { pickupAttemptKey?: string | undefined }).pickupAttemptKey = undefined;
+    const out = await refusal(
+      t.h.verifyPickupCode(
+        { ref: d.ref, pickupCode: d.pickupCode, actor: staff(), idempotencyKey: key() },
+        meta(),
+      ),
+    );
+    expect(out.code).toBe("UNAVAILABLE");
+    expect(t.order(d.draftId).status).toBe("READY_FOR_PICKUP");
+  });
+
   it("five wrong codes turn hand-over by text off for that order; the portal still works", async () => {
     const t = setup();
     const d = await ready(t, { fulfilment: "pickup" });

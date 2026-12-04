@@ -10,8 +10,10 @@ import {
   meta,
   PALM,
   pinVerified,
+  preparing,
   refusal,
   staff,
+  STAFF_B,
   USER,
   VENDOR,
 } from "../helpers";
@@ -183,5 +185,61 @@ pg("a crash between the work and its record (real database)", () => {
       { ref: d.ref, status: "PREPARING" },
     ]);
     expect((await t.statuses(d.draftId)).filter((s) => s === "ACCEPTED")).toHaveLength(1);
+  });
+
+  it("a wrong pickup code under its key: the same code again counts once, another code counts", async () => {
+    const t = pgSetup();
+    const d = await preparing(t, { fulfilment: "pickup" });
+    await t.h.markReady({ ref: d.ref, actor: staff(), idempotencyKey: key("ready") }, meta());
+    const [ready] = await t.outbox(d.draftId, "order.ready");
+    const code = String((ready?.data as { pickupCode?: string }).pickupCode);
+    const tries = async () => (await t.row(d.draftId)).pickupCodeTries;
+    const attempt = (pickupCode: string, idempotencyKey: string) =>
+      t.h.verifyPickupCode(
+        { ref: d.ref, pickupCode, actor: staff(STAFF_B, "sms"), idempotencyKey },
+        meta(),
+      );
+    const k = key("code");
+    expect((await refusal(attempt("ZZZZZ9", k))).code).toBe("PICKUP_CODE_INCORRECT");
+    // The same request again (a lost reply): the same refusal, not a second try.
+    expect((await refusal(attempt("ZZZZZ9", k))).code).toBe("PICKUP_CODE_INCORRECT");
+    expect(await tries()).toBe(1);
+    // Under the same key another wrong code is a new attempt; so is a new request.
+    expect((await refusal(attempt("YYYYY8", k))).code).toBe("PICKUP_CODE_INCORRECT");
+    expect(await tries()).toBe(2);
+    expect((await refusal(attempt("ZZZZZ9", key("code")))).code).toBe("PICKUP_CODE_INCORRECT");
+    expect(await tries()).toBe(3);
+    // Nothing kept under the key carries a typed code, the right one included (only a keyed hash).
+    const kept = await t.sql<Record<string, unknown>>(
+      "select idempotency_key, request_hash, response from orders.idempotency where idempotency_key like $1",
+      [`${k}%`],
+    );
+    expect(kept.length).toBeGreaterThan(0);
+    // A typo, then the right code under the same key: handed over.
+    expect(await attempt(code, k)).toEqual({ ref: d.ref, status: "COMPLETED" });
+    const all = JSON.stringify(
+      await t.sql("select idempotency_key, request_hash, response from orders.idempotency", []),
+    );
+    for (const typed of ["ZZZZZ9", "YYYYY8", code]) expect(all).not.toContain(typed);
+  });
+
+  it("one key and wrong code on two orders count on each (a miss is bound to its order)", async () => {
+    const t = pgSetup();
+    const orders = [
+      await preparing(t, { fulfilment: "pickup" }),
+      await preparing(t, { fulfilment: "pickup" }),
+    ];
+    const k = key("code");
+    for (const d of orders) {
+      await t.h.markReady({ ref: d.ref, actor: staff(), idempotencyKey: key("ready") }, meta());
+      const out = await refusal(
+        t.h.verifyPickupCode(
+          { ref: d.ref, pickupCode: "ZZZZZ9", actor: staff(STAFF_B, "sms"), idempotencyKey: k },
+          meta(),
+        ),
+      );
+      expect(out.code).toBe("PICKUP_CODE_INCORRECT");
+      expect((await t.row(d.draftId)).pickupCodeTries).toBe(1);
+    }
   });
 });

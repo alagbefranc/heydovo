@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { cloudflareTest } from "@cloudflare/vitest-plugin";
@@ -18,12 +18,80 @@ const env = (name: string): string => {
   if (value === undefined) throw new Error(`Set ${name} (scripts/test-pg.sh)`);
   return value;
 };
-const uber = Object.fromEntries(
-  ["UBER_DIRECT_CLIENT_ID", "UBER_DIRECT_CLIENT_SECRET", "UBER_DIRECT_CUSTOMER_ID"].flatMap((k) => {
-    const v = process.env[k];
-    return v === undefined ? [] : [[k, v]];
-  }),
-);
+/**
+ * Uber is called only when the customer id is the Test app's (UBER_TEST_APP_CUSTOMER_ID, from the
+ * Test app's own file or CI environment), checked before any request; otherwise no keys reach the
+ * delivery Worker and the Uber tests are skipped.
+ */
+const testApp = process.env["UBER_TEST_APP_CUSTOMER_ID"];
+const uberKeys = ["UBER_DIRECT_CLIENT_ID", "UBER_DIRECT_CLIENT_SECRET", "UBER_DIRECT_CUSTOMER_ID"];
+const sandbox =
+  testApp !== undefined &&
+  testApp === process.env["UBER_DIRECT_CUSTOMER_ID"] &&
+  uberKeys.every((k) => process.env[k] !== undefined);
+const uber: Record<string, string> = sandbox
+  ? Object.fromEntries(uberKeys.map((k) => [k, process.env[k] ?? ""]))
+  : {};
+
+/**
+ * Uber only, only with the sandbox keys; everything else is refused. Two test-only rules on the way
+ * (owner, 2026-12-04): a delivery created from a test asks for Uber's robo courier, and every
+ * answer must be the Test app's: `live_mode: false` (a quote carries no live_mode, so it must
+ * only never say true); one that does not is refused, so its test fails.
+ * Anything a test creates it cancels itself.
+ */
+async function uberSandbox(request: Request): Promise<Response> {
+  const url = new URL(request.url);
+  if (!/(^|\.)uber\.com$/.test(url.hostname) || !sandbox) {
+    return new Response("outbound blocked in tests", { status: 599 });
+  }
+  // Only the Test app's customer, whatever the delivery Worker asks.
+  const customer = /\/v1\/customers\/([^/]+)/.exec(url.pathname)?.[1];
+  if (customer !== undefined && decodeURIComponent(customer) !== testApp) {
+    return new Response("refused in tests: not the Test app's customer", { status: 599 });
+  }
+  // Re-sent from Node as plain parts (the runtime's Request is not Node's).
+  let body: string | null = request.method === "GET" ? null : await request.text();
+  if (request.method === "POST" && /\/v1\/customers\/[^/]+\/deliveries$/.test(url.pathname)) {
+    const asked = JSON.parse(body ?? "{}") as Record<string, unknown>;
+    body = JSON.stringify({
+      ...asked,
+      test_specifications: { robo_courier_specification: { mode: "auto" } },
+    });
+  }
+  // Never followed off-host (as delivery-service itself asks: redirect manual).
+  const response = await fetch(url, {
+    method: request.method,
+    headers: request.headers,
+    body,
+    redirect: "manual",
+  });
+  if (url.hostname === "api.uber.com") {
+    const answer = (await response
+      .clone()
+      .json()
+      .catch(() => undefined)) as { live_mode?: unknown } | undefined;
+    // What each answer said (the endpoint's last word and live_mode only; never ids or keys).
+    const audit = process.env["UBER_AUDIT_FILE"];
+    if (audit !== undefined) {
+      const kind = url.pathname.endsWith("/delivery_quotes")
+        ? "quote"
+        : url.pathname.endsWith("/cancel")
+          ? "cancel"
+          : url.pathname.includes("/deliveries")
+            ? "delivery"
+            : "other";
+      appendFileSync(audit, `${kind} ${response.status} live_mode=${String(answer?.live_mode)}\n`);
+    }
+    // A delivery's answer must say live_mode false; a quote's carries no live_mode (Uber's
+    // delivery_quote object has none), so it is held to never saying anything else.
+    const delivery = /\/deliveries(\/|$)/.test(url.pathname);
+    if (delivery ? answer?.live_mode !== false : (answer?.live_mode ?? false) !== false) {
+      return new Response("refused in tests: an Uber answer not in test mode", { status: 599 });
+    }
+  }
+  return response;
+}
 
 /** A service as `wrangler build` bundles it: its script and any WebAssembly module beside it. */
 function peer(service: string, options: { db: string; bindings?: Record<string, string> }) {
@@ -49,6 +117,8 @@ function peer(service: string, options: { db: string; bindings?: Record<string, 
       ...options.bindings,
     },
     hyperdrives: { HYPERDRIVE: env(options.db) },
+    // Each Worker's own outbound fetches pass the same gate as this one's.
+    outboundService: uberSandbox,
   };
 }
 
@@ -58,11 +128,14 @@ export default defineConfig({
       wrangler: { configPath: "./wrangler.jsonc" },
       miniflare: {
         hyperdrives: { HYPERDRIVE: env("ORDERS_TEST_DATABASE_URL") },
-        bindings: { UBER_SANDBOX: Object.keys(uber).length === 3 ? "1" : "0" },
+        // Test only: the same namespace as delivery-service's CONFIG_KV, to write its settings.
+        kvNamespaces: { DELIVERY_CONFIG_KV: "delivery-config" },
+        bindings: { UBER_SANDBOX: sandbox ? "1" : "0" },
         workers: [
           {
             ...peer("delivery-service", { db: "DELIVERY_TEST_DATABASE_URL", bindings: uber }),
-            kvNamespaces: ["CONFIG_KV"],
+            // admin-service's settings, as it publishes them (test/bindings/setup.ts writes them).
+            kvNamespaces: { CONFIG_KV: "delivery-config" },
           },
           peer("auth-security-service", {
             db: "AUTH_TEST_DATABASE_URL",
@@ -78,15 +151,13 @@ export default defineConfig({
             r2Buckets: ["DOCS_BUCKET"],
           },
         ],
-        outboundService: (request: Request) =>
-          /(^|\.)uber\.com$/.test(new URL(request.url).hostname) && Object.keys(uber).length === 3
-            ? fetch(request)
-            : new Response("outbound blocked in tests", { status: 599 }),
+        outboundService: uberSandbox,
       },
     }),
   ],
   test: {
     include: ["test/bindings/**/*.test.ts"],
+    setupFiles: ["test/bindings/setup.ts"],
     testTimeout: 30_000,
     fileParallelism: false,
   },

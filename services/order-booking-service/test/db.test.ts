@@ -164,6 +164,32 @@ describe("the data module", () => {
     ).rejects.toMatchObject({ code: "IDEMPOTENCY_KEY_REUSED" });
   });
 
+  it("a customer's key statement runs as system in its own savepoint, and back (D-127)", async () => {
+    const user = { kind: "user", userId: uuidv7() } as const;
+    const answer = { requestHash: "a", response: {}, createdAt: new Date() };
+    const ok = recorder();
+    await postgresTx(await ok.connect(), user).putKeyed("m", "k", answer);
+    expect(ok.queries.map((q) => q.text)).toEqual([
+      db.KEY_SAVEPOINT,
+      db.SET_ACTOR_SQL,
+      db.KEYED_INSERT_SQL,
+      db.SET_ACTOR_SQL,
+      db.KEY_RELEASE,
+    ]);
+    expect(ok.queries[1]?.values).toEqual(contextOf({ kind: "system" }));
+    expect(ok.queries[3]?.values).toEqual(contextOf(user));
+    const failed = recorder({ text: db.KEYED_INSERT_SQL, error: { code: "23505" } });
+    await expect(
+      postgresTx(await failed.connect(), user).putKeyed("m", "k", answer),
+    ).rejects.toMatchObject({ code: "IDEMPOTENCY_KEY_REUSED" });
+    expect(failed.queries.map((q) => q.text)).toEqual([
+      db.KEY_SAVEPOINT,
+      db.SET_ACTOR_SQL,
+      db.KEYED_INSERT_SQL,
+      db.KEY_ROLLBACK,
+    ]);
+  });
+
   it("locks a row only when asked, and keys under method:key", async () => {
     const r = recorder();
     const tx = postgresTx(await r.connect());

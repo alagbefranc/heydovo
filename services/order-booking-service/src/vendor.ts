@@ -6,7 +6,7 @@ import { bookCourier } from "./courier";
 import { conflict, emit, keyed, recordKey, SYSTEM, transition } from "./deps";
 import type { Deps, EnvelopeActor, Key, Mover } from "./deps";
 import { cancelOrder, complete, withOrder } from "./orders";
-import { hashPickupCode, newPickupCode } from "./pickup";
+import { attemptMac, hashPickupCode, newPickupCode } from "./pickup";
 import { refuse } from "./refuse";
 import { giveBack, settle } from "./settle";
 import type { Actor, OrderRow, Tx } from "./store";
@@ -24,6 +24,8 @@ type VActor = z.output<typeof VendorActor>;
 const TEXT_DOORS = ["sms", "rcs", "whatsapp"];
 /** Wrong well-formed pickup codes before text hand-over is off for that order (§17). */
 const PICKUP_TRIES = 5;
+/** Where a wrong pickup code is kept, under `{key}:{HMAC}` (verifyPickupCode). */
+const MISSED = "verifyPickupCodeMissed";
 
 const rlsActor = (actor: VActor): Actor => ({
   kind: "vendor",
@@ -236,7 +238,12 @@ export async function verifyPickupCode(
   correlationId: string,
 ) {
   mayWrite(input.actor);
-  return keyed(deps, rlsActor(input.actor), "verifyPickupCode", input, async (k) => {
+  // Keyed without the typed code (a 6-character code's plain hash is reversible offline): a wrong
+  // attempt is kept apart, under the key and an HMAC of the key and the code (D-127 item 5).
+  const { pickupCode, ...request } = input;
+  return keyed(deps, rlsActor(input.actor), "verifyPickupCode", request, async (k) => {
+    const secret = deps.pickupAttemptKey;
+    if (secret === undefined) throw new Error("PICKUP_ATTEMPT_KEY is not set");
     const found = await findOrder(deps, input.actor, input.ref);
     const out = await act(deps, input.actor, found, k, async (tx, order) => {
       if (order.status !== "READY_FOR_PICKUP" || order.pickupCodeHash === undefined) {
@@ -246,11 +253,26 @@ export async function verifyPickupCode(
       if (byText && order.pickupCodeTries >= PICKUP_TRIES) {
         return { error: refuse("PICKUP_CODE_LOCKED") };
       }
-      if ((await hashPickupCode(order.id, input.pickupCode)) !== order.pickupCodeHash) {
+      if ((await hashPickupCode(order.id, pickupCode)) !== order.pickupCodeHash) {
+        // The same request again (same key, same order, same code): the same refusal, not another
+        // try. The same key and code with another request (another door) reuses the key.
+        const attempt = `${k.key}:${await attemptMac(secret, k.key, order.id, pickupCode)}`;
+        const before = await tx.keyed(MISSED, attempt);
+        if (before !== undefined && before.requestHash !== k.hash) {
+          return { error: refuse("IDEMPOTENCY_KEY_REUSED") };
+        }
+        const kept = (before?.response as { refusedWith?: string } | undefined)?.refusedWith;
+        if (kept !== undefined) return { error: refuse(kept as "PICKUP_CODE_INCORRECT") };
         // Counted to 100 at most (0029's check); the portal is never locked out (§17).
         order.pickupCodeTries = Math.min(order.pickupCodeTries + 1, 100);
         const locked = byText && order.pickupCodeTries >= PICKUP_TRIES;
-        return { error: refuse(locked ? "PICKUP_CODE_LOCKED" : "PICKUP_CODE_INCORRECT") };
+        const refusedWith = locked ? "PICKUP_CODE_LOCKED" : "PICKUP_CODE_INCORRECT";
+        await tx.putKeyed(MISSED, attempt, {
+          requestHash: k.hash,
+          response: { matched: false, refusedWith, attempt: order.pickupCodeTries },
+          createdAt: new Date(deps.now()),
+        });
+        return { error: refuse(refusedWith) };
       }
       order.pickupCodeHash = undefined;
       await transition(tx, deps.now, order, "COLLECTED", mover(input.actor));

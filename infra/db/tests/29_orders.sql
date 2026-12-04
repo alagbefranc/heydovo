@@ -5,7 +5,7 @@
 -- run verbatim as svc_orders_app. Every row is added by this test and rolled back with it, and every
 -- assertion is filtered to those rows, so it can run on a database in use (--existing).
 \ir helpers.psql
-select plan(82);
+select plan(89);
 
 \set user_a 00000000-0000-7000-8000-0000000d0001
 \set user_b 00000000-0000-7000-8000-0000000d0002
@@ -461,6 +461,93 @@ select ok((pg_temp.m(pg_temp.s('KEYED_DELETE_SQL'), :'sys', array['2001-01-02T00
   @> '[{"method": "createDraft"}]'::jsonb), 'KEYED_DELETE_SQL deletes old answers');
 select is(pg_temp.m(pg_temp.s('PROCESSED_SQL'), :'sys', array[:'evt']), '[]'::jsonb,
   'PROCESSED_SQL: an event not handled yet');
+
+-- The key table inside a customer's own transaction (owner 2026-12-04, D-127 to be logged): the
+-- store sets the actor to system for the one statement on orders.idempotency and sets the real
+-- actor back right after (src/db.ts `asSystem`), so the answer commits with the change. Run here
+-- as the store runs it, every statement verbatim, in one transaction as svc_orders_app.
+create function pg_temp.sub(p_sql text, p_args text[]) returns text language plpgsql as $$
+declare
+  s text := p_sql;
+  i int;
+begin
+  for i in reverse coalesce(array_length(p_args, 1), 0)..1 loop
+    s := regexp_replace(s, '\$' || i || '(?![0-9])', coalesce(quote_literal(p_args[i]), 'NULL'), 'g');
+  end loop;
+  return s;
+end
+$$;
+create function pg_temp.switched(p_user text, p_key text) returns jsonb language plpgsql as $$
+declare
+  as_user text[] := array['user', p_user, '', '', '', ''];
+  set_actor text := pg_temp.s('SET_ACTOR_SQL');
+  keyed_insert text := pg_temp.s('KEYED_INSERT_SQL');
+  keyed text := pg_temp.s('KEYED_SQL');
+  n bigint;
+  out jsonb;
+begin
+  set local role svc_orders_app;
+  execute pg_temp.sub(set_actor, as_user);
+  execute pg_temp.sub(set_actor, array['system', '', '', '', '', '']);
+  execute pg_temp.sub(keyed_insert, array['createDraft', p_key, repeat('d', 64), '{"ok": true}',
+    '2001-01-01T00:00:00Z']);
+  get diagnostics n = row_count;
+  execute pg_temp.sub(set_actor, as_user);
+  execute format('select jsonb_build_object(''inserted'', %s, ''actor'', current_setting(''app.actor_kind''),
+    ''user'', current_setting(''app.user_id''), ''keys_seen'', (%s))', n,
+    'select count(*) from (' || pg_temp.sub(keyed, array['createDraft', p_key]) || ') k')
+    into out;
+  reset role;
+  perform set_config('app.actor_kind', '', true);
+  perform set_config('app.user_id', '', true);
+  return out;
+end
+$$;
+select pg_temp.switched(:'user_a', 'test-k-9101') as sw \gset
+select is((:'sw'::jsonb) -> 'inserted', '1'::jsonb,
+  'inside a customer''s transaction, switched to system, the store records a keyed answer');
+select is((:'sw'::jsonb) ->> 'actor', 'user', 'and the actor is the customer again right after');
+select is((:'sw'::jsonb) ->> 'user', :'user_a', 'the same customer');
+select is((:'sw'::jsonb) -> 'keys_seen', '0'::jsonb,
+  'switched back, the key table is closed to the customer again (system only)');
+-- The error path: the key statement fails (the key is taken) and the error is caught. The store
+-- runs it in a savepoint (KEY_SAVEPOINT) and rolls that back; PL/pgSQL can't issue SAVEPOINT, but
+-- an exception block is the same subtransaction. Rolled back, set_config is undone with it: the
+-- transaction is the customer's again, and an order read is scoped to them.
+create function pg_temp.failed_switch(p_user text, p_key text, p_order text) returns jsonb
+language plpgsql as $$
+declare
+  as_user text[] := array['user', p_user, '', '', '', ''];
+  set_actor text := pg_temp.s('SET_ACTOR_SQL');
+  keyed_insert text := pg_temp.s('KEYED_INSERT_SQL');
+  order_sql text := pg_temp.s('ORDER_SQL');
+  caught text := 'nothing';
+  out jsonb;
+begin
+  set local role svc_orders_app;
+  execute pg_temp.sub(set_actor, as_user);
+  begin
+    execute pg_temp.sub(set_actor, array['system', '', '', '', '', '']);
+    execute pg_temp.sub(keyed_insert, array['createDraft', p_key, repeat('d', 64), '{"ok": true}',
+      '2001-01-01T00:00:00Z']);
+  exception when others then
+    caught := sqlstate;
+  end;
+  execute format('select jsonb_build_object(''caught'', %L, ''actor'', current_setting(''app.actor_kind''),
+    ''orders_seen'', (%s))', caught,
+    'select count(*) from (' || pg_temp.sub(order_sql, array[p_order]) || ') o')
+    into out;
+  reset role;
+  perform set_config('app.actor_kind', '', true);
+  perform set_config('app.user_id', '', true);
+  return out;
+end
+$$;
+select pg_temp.failed_switch(:'user_b', 'test-k-9101', :'o_a') as fs \gset
+select is((:'fs'::jsonb) ->> 'caught', '23505', 'a taken key fails under system and is caught');
+select is((:'fs'::jsonb) ->> 'actor', 'user', 'the transaction is the customer''s again');
+select is((:'fs'::jsonb) -> 'orders_seen', '0'::jsonb,
+  'and an order read in it is scoped to them: another customer''s order is not seen');
 
 select * from finish();
 rollback;

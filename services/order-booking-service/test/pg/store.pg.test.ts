@@ -381,6 +381,40 @@ pg("the Postgres store (real database, svc_orders_app; needs ORDERS_TEST_DATABAS
     expect(await s.tx(SYSTEM, (tx) => tx.keyed("createDraft", key))).toBeUndefined();
   });
 
+  it("a key statement that fails and is caught leaves the transaction as the real actor", async () => {
+    const s = store();
+    const mine = order();
+    const theirs = order();
+    await insert(s, SYSTEM, mine);
+    await insert(s, SYSTEM, theirs);
+    const key = `k-${uuidv7()}`;
+    const answer = { requestHash: "e".repeat(64), response: { ok: true }, createdAt: new Date() };
+    await s.tx(SYSTEM, (tx) => tx.putKeyed("createDraft", key, answer), "write");
+    const seen = await s.tx(
+      user(mine.userId),
+      async (tx) => {
+        // The same key again: a unique violation under system, caught by the caller.
+        const refused = await tx.putKeyed("createDraft", key, answer).then(
+          () => "stored",
+          (error: unknown) => (error as { code?: string }).code,
+        );
+        return {
+          refused,
+          mine: (await tx.order(mine.id))?.id,
+          theirs: await tx.order(theirs.id),
+          key: await tx.keyed("createDraft", key),
+        };
+      },
+      "write",
+    );
+    expect(seen).toEqual({
+      refused: "IDEMPOTENCY_KEY_REUSED",
+      mine: mine.id,
+      theirs: undefined,
+      key: answer,
+    });
+  });
+
   it("writes events to the outbox and records handled event ids once", async () => {
     const s = store();
     const id = uuidv7();
