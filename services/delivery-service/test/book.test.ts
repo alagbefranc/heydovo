@@ -2,7 +2,17 @@ import { describe, expect, it } from "vitest";
 
 import { uuidv7 } from "../src/lib/ids";
 import { ProviderRefusal } from "../src/provider";
-import { booked, COURIER_DETAILS, getQuote, key, meta, MINUTE, setup, START } from "./helpers";
+import {
+  booked,
+  COURIER,
+  COURIER_DETAILS,
+  getQuote,
+  key,
+  meta,
+  MINUTE,
+  setup,
+  START,
+} from "./helpers";
 
 describe("book", () => {
   it("books the quote and reports the booked fee (the courier's, not the quote's)", async () => {
@@ -42,7 +52,10 @@ describe("book", () => {
     t.advance(15 * MINUTE);
     const orderId = uuidv7();
     await expect(
-      t.h.book({ orderId, quoteId: old.best.quoteId, idempotencyKey: key() }, meta()),
+      t.h.book(
+        { orderId, quoteId: old.best.quoteId, idempotencyKey: key(), courier: COURIER },
+        meta(),
+      ),
     ).rejects.toMatchObject({ code: "QUOTE_EXPIRED" });
     expect(t.uber.calls.create).toHaveLength(0);
     t.uber.control.quote = {
@@ -53,7 +66,7 @@ describe("book", () => {
     };
     const fresh = await getQuote(t);
     const out = await t.h.book(
-      { orderId, quoteId: fresh.best.quoteId, idempotencyKey: key() },
+      { orderId, quoteId: fresh.best.quoteId, idempotencyKey: key(), courier: COURIER },
       meta(),
     );
     expect(out).toMatchObject({ feeCents: 812 });
@@ -63,7 +76,12 @@ describe("book", () => {
   it("a retry with the same key answers the same and books one courier; another input is refused", async () => {
     const t = setup();
     const q = await getQuote(t);
-    const input = { orderId: uuidv7(), quoteId: q.best.quoteId, idempotencyKey: key() };
+    const input = {
+      orderId: uuidv7(),
+      quoteId: q.best.quoteId,
+      idempotencyKey: key(),
+      courier: COURIER,
+    };
     const first = await t.h.book(input, meta());
     expect(await t.h.book(input, meta())).toEqual(first);
     expect(t.uber.calls.create).toHaveLength(1);
@@ -77,10 +95,16 @@ describe("book", () => {
     const out = await booked(t);
     const q = await getQuote(t);
     await expect(
-      t.h.book({ orderId: out.orderId, quoteId: q.best.quoteId, idempotencyKey: key() }, meta()),
+      t.h.book(
+        { orderId: out.orderId, quoteId: q.best.quoteId, idempotencyKey: key(), courier: COURIER },
+        meta(),
+      ),
     ).rejects.toMatchObject({ code: "CONFLICT" });
     await expect(
-      t.h.book({ orderId: uuidv7(), quoteId: out.quoteId, idempotencyKey: key() }, meta()),
+      t.h.book(
+        { orderId: uuidv7(), quoteId: out.quoteId, idempotencyKey: key(), courier: COURIER },
+        meta(),
+      ),
     ).rejects.toMatchObject({ code: "CONFLICT" });
     expect(t.uber.calls.create).toHaveLength(1);
   });
@@ -88,7 +112,10 @@ describe("book", () => {
   it("an unknown quote is NOT_FOUND", async () => {
     const t = setup();
     await expect(
-      t.h.book({ orderId: uuidv7(), quoteId: uuidv7(), idempotencyKey: key() }, meta()),
+      t.h.book(
+        { orderId: uuidv7(), quoteId: uuidv7(), idempotencyKey: key(), courier: COURIER },
+        meta(),
+      ),
     ).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
 
@@ -102,7 +129,10 @@ describe("book", () => {
       const q = await getQuote(t);
       const orderId = uuidv7();
       await expect(
-        t.h.book({ orderId, quoteId: q.best.quoteId, idempotencyKey: key() }, meta()),
+        t.h.book(
+          { orderId, quoteId: q.best.quoteId, idempotencyKey: key(), courier: COURIER },
+          meta(),
+        ),
       ).rejects.toMatchObject({ code });
       expect(t.events("delivery.created")).toHaveLength(0);
       t.uber.control.create = {
@@ -112,7 +142,10 @@ describe("book", () => {
       };
       const again = await getQuote(t);
       await expect(
-        t.h.book({ orderId, quoteId: again.best.quoteId, idempotencyKey: key() }, meta()),
+        t.h.book(
+          { orderId, quoteId: again.best.quoteId, idempotencyKey: key(), courier: COURIER },
+          meta(),
+        ),
       ).resolves.toMatchObject({ feeCents: 800 });
     }
   });
@@ -121,7 +154,12 @@ describe("book", () => {
     const t = setup();
     t.uber.control.create = new Error("timeout");
     const q = await getQuote(t);
-    const input = { orderId: uuidv7(), quoteId: q.best.quoteId, idempotencyKey: key() };
+    const input = {
+      orderId: uuidv7(),
+      quoteId: q.best.quoteId,
+      idempotencyKey: key(),
+      courier: COURIER,
+    };
     await expect(t.h.book(input, meta())).rejects.toMatchObject({ code: "UNAVAILABLE" });
     await expect(t.h.book({ ...input, idempotencyKey: key() }, meta())).rejects.toMatchObject({
       code: "CONFLICT",
@@ -132,9 +170,8 @@ describe("book", () => {
     expect(t.uber.calls.create.map((c) => c.deliveryId)).toEqual([out.deliveryId, out.deliveryId]);
   });
 
-  it("without the courier details (order-booking not built) it is UNAVAILABLE, asks no courier and reserves nothing", async () => {
+  it("without the courier details (an older caller) it is UNAVAILABLE, asks no courier and reserves nothing", async () => {
     const t = setup();
-    t.control.details = new Error("not built");
     const q = await getQuote(t);
     const orderId = uuidv7();
     await expect(
@@ -142,10 +179,69 @@ describe("book", () => {
     ).rejects.toMatchObject({ code: "UNAVAILABLE" });
     expect(t.uber.calls.create).toHaveLength(0);
     expect(t.memory.state.deliveries).toHaveLength(0);
-    t.control.details = COURIER_DETAILS;
     await expect(
-      t.h.book({ orderId, quoteId: q.best.quoteId, idempotencyKey: key() }, meta()),
+      t.h.book(
+        { orderId, quoteId: q.best.quoteId, idempotencyKey: key(), courier: COURIER },
+        meta(),
+      ),
     ).resolves.toMatchObject({ feeCents: 812 });
+  });
+
+  it("a retry after a booking gets the kept answer even if the courier details were read again differently", async () => {
+    const t = setup();
+    const q = await getQuote(t);
+    const input = {
+      orderId: uuidv7(),
+      quoteId: q.best.quoteId,
+      idempotencyKey: key(),
+      courier: { ...COURIER, items: [...COURIER.items, { name: "Rice", quantity: 1 }] },
+    };
+    const first = await t.h.book(input, meta());
+    const reread = {
+      ...input,
+      courier: {
+        ...input.courier,
+        customerFirstName: "Anna",
+        items: [...input.courier.items].reverse(),
+      },
+    };
+    expect(await t.h.book(reread, meta())).toEqual(first);
+    expect(t.uber.calls.create).toHaveLength(1);
+  });
+
+  it("courier details that break the contract are refused before anything is asked", async () => {
+    const t = setup();
+    const q = await getQuote(t);
+    const input = { orderId: uuidv7(), quoteId: q.best.quoteId, idempotencyKey: key() };
+    for (const courier of [
+      { ...COURIER, customerPhone: "204-555-0142" },
+      { ...COURIER, items: [{ name: "Groceries", quantity: 3, unitPriceCents: 999 }] },
+      { ...COURIER, customerLastName: "Silva" },
+    ]) {
+      await expect(t.h.book({ ...input, courier }, meta())).rejects.toMatchObject({
+        code: "VALIDATION_FAILED",
+      });
+    }
+    expect(t.uber.calls.create).toHaveLength(0);
+    expect(t.memory.state.deliveries).toHaveLength(0);
+  });
+
+  it("never logs the names, phones or items it passes to the courier", async () => {
+    const t = setup();
+    await booked(t);
+    t.uber.control.create = new ProviderRefusal("rejected");
+    const q = await getQuote(t);
+    await expect(
+      t.h.book(
+        { orderId: uuidv7(), quoteId: q.best.quoteId, idempotencyKey: key(), courier: COURIER },
+        meta(),
+      ),
+    ).rejects.toMatchObject({ code: "UNAVAILABLE" });
+    const logged = t.lines.join("\n");
+    expect(t.lines.length).toBeGreaterThan(0);
+    for (const value of ["Corner Grocer", "2045550100", "Ana", "2045550142", "Groceries"]) {
+      expect(logged).not.toContain(value);
+    }
   });
 
   it("without the quote's provider configured it is UNAVAILABLE and reserves nothing", async () => {
@@ -153,7 +249,10 @@ describe("book", () => {
     const q = await getQuote(t);
     t.deps.providers = {};
     await expect(
-      t.h.book({ orderId: uuidv7(), quoteId: q.best.quoteId, idempotencyKey: key() }, meta()),
+      t.h.book(
+        { orderId: uuidv7(), quoteId: q.best.quoteId, idempotencyKey: key(), courier: COURIER },
+        meta(),
+      ),
     ).rejects.toMatchObject({ code: "UNAVAILABLE" });
     expect(t.memory.state.deliveries).toHaveLength(0);
   });
@@ -163,7 +262,7 @@ describe("book", () => {
     t.uber.control.create = new ProviderRefusal("rejected");
     const q = await getQuote(t);
     const orderId = uuidv7();
-    const input = { orderId, quoteId: q.best.quoteId, idempotencyKey: key() };
+    const input = { orderId, quoteId: q.best.quoteId, idempotencyKey: key(), courier: COURIER };
     await expect(t.h.book(input, meta())).rejects.toMatchObject({ code: "UNAVAILABLE" });
     expect(t.memory.state.deliveries.map((d) => d.status)).toEqual(["refused"]);
     t.uber.control.create = { providerDeliveryId: "del_2", status: "created", feeCents: 800 };
@@ -177,7 +276,12 @@ describe("book", () => {
     const t = setup();
     t.uber.control.create = new ProviderRefusal("not_sent");
     const q = await getQuote(t);
-    const input = { orderId: uuidv7(), quoteId: q.best.quoteId, idempotencyKey: key() };
+    const input = {
+      orderId: uuidv7(),
+      quoteId: q.best.quoteId,
+      idempotencyKey: key(),
+      courier: COURIER,
+    };
     await expect(t.h.book(input, meta())).rejects.toMatchObject({ code: "UNAVAILABLE" });
     expect(t.memory.state.deliveries.map((d) => d.status)).toEqual(["refused"]);
     t.uber.control.create = { providerDeliveryId: "del_2", status: "created", feeCents: 800 };
@@ -188,7 +292,12 @@ describe("book", () => {
     const t = setup();
     t.uber.control.create = new Error("timeout");
     const q = await getQuote(t);
-    const input = { orderId: uuidv7(), quoteId: q.best.quoteId, idempotencyKey: key() };
+    const input = {
+      orderId: uuidv7(),
+      quoteId: q.best.quoteId,
+      idempotencyKey: key(),
+      courier: COURIER,
+    };
     await expect(t.h.book(input, meta())).rejects.toMatchObject({ code: "UNAVAILABLE" });
     t.advance(20 * MINUTE);
     t.uber.control.create = new ProviderRefusal("quote_expired");
@@ -206,7 +315,10 @@ describe("book", () => {
     const t = setup();
     const q = await getQuote(t);
     t.advance(12 * MINUTE); // past the quote's ready time (12:10), before it expires (12:15)
-    await t.h.book({ orderId: uuidv7(), quoteId: q.best.quoteId, idempotencyKey: key() }, meta());
+    await t.h.book(
+      { orderId: uuidv7(), quoteId: q.best.quoteId, idempotencyKey: key(), courier: COURIER },
+      meta(),
+    );
     expect(t.uber.calls.create[0]?.readyAt.getTime()).toBe(START + 12 * MINUTE);
   });
 
@@ -223,7 +335,10 @@ describe("book", () => {
         ),
     };
     await expect(
-      t.h.book({ orderId: out.orderId, quoteId: q.best.quoteId, idempotencyKey: key() }, meta()),
+      t.h.book(
+        { orderId: out.orderId, quoteId: q.best.quoteId, idempotencyKey: key(), courier: COURIER },
+        meta(),
+      ),
     ).rejects.toMatchObject({ code: "CONFLICT" });
   });
 });
