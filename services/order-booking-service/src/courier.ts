@@ -54,18 +54,24 @@ async function book(
   again = true,
 ): Promise<void> {
   const go = await withOrder(deps, SYSTEM, orderId, (_tx, order) => {
-    if (order.status !== "READY" || !order.courierPending) return false;
+    if (order.status !== "READY" || !order.courierPending) return undefined;
     // Another caller's booking in flight (markReady and the sweep at once): never a second courier.
-    if (order.bookingQuoteId !== undefined && order.bookingQuoteId !== quoteId) return false;
+    if (order.bookingQuoteId !== undefined && order.bookingQuoteId !== quoteId) return undefined;
     order.bookingQuoteId = quoteId;
-    return true;
+    return order;
   });
-  if (!go) return;
+  if (go === undefined) return;
+  const courier = await courierDetails(deps, go, correlationId);
   const call = { correlationId, retry: "same-key-once" as const };
   let booked;
   try {
     booked = await deps.clients.delivery.book(
-      { orderId, quoteId, idempotencyKey: `${orderId}:book:${quoteId}` },
+      {
+        orderId,
+        quoteId,
+        idempotencyKey: `${orderId}:book:${quoteId}`,
+        ...(courier === undefined ? {} : { courier }),
+      },
       call,
     );
   } catch (error) {
@@ -113,6 +119,54 @@ async function book(
     if (booked.etaAt !== undefined) order.etaAt = new Date(booked.etaAt);
   });
   await settle(deps, orderId, correlationId);
+}
+
+/**
+ * Who the courier meets and what they carry (D-128 item 1), read fresh for each booking and kept
+ * nowhere: the store's display name and public phone (vendor-service), the customer's first name
+ * and phone (user-service), the items as name and quantity. Anything missing: none at all, never
+ * made up (D-129), so delivery-service books nothing (UNAVAILABLE) and the sweep tries again.
+ */
+async function courierDetails(deps: Deps, order: OrderRow, correlationId: string) {
+  // A lookup that fails counts as missing: `book` is still asked, and answers UNAVAILABLE.
+  const store = await deps
+    .storeContact(order.vendorId, order.locationId, correlationId)
+    .catch(() => undefined);
+  const profile =
+    store === undefined
+      ? undefined
+      : await deps.clients.users
+          .getById({ userId: order.userId }, { correlationId })
+          .catch(() => undefined);
+  const firstName = profile?.firstName?.trim() ?? "";
+  const items = order.lines
+    .filter((l) => l.status !== "refunded")
+    .map((l) => ({ name: l.name, quantity: l.qty }));
+  if (
+    store === undefined ||
+    profile === undefined ||
+    firstName === "" ||
+    profile.phoneE164 === undefined ||
+    items.length === 0
+  ) {
+    // Which part is missing, never its value.
+    deps.logger(correlationId).warn("courier details missing", {
+      orderId: order.id,
+      store: store !== undefined,
+      profile: profile !== undefined,
+      firstName: firstName !== "",
+      phone: profile?.phoneE164 !== undefined,
+      items: items.length,
+    });
+    return undefined;
+  }
+  return {
+    storeName: store.storeName,
+    storePhone: store.storePhone,
+    customerFirstName: firstName,
+    customerPhone: profile.phoneE164,
+    items,
+  };
 }
 
 async function absorbed(

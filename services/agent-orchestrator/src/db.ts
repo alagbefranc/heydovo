@@ -2,10 +2,10 @@ import type { SqlDb, SqlTx } from "@heydovo/sdk";
 import { Client } from "pg";
 
 /**
- * The one data module of agent-orchestrator (schema `agent`, infra/db/migrations/0031_agent.sql),
+ * The one data module of agent-orchestrator (schema `agent`, infra/db/migrations/0032_agent.sql),
  * from messaging-gateway's pattern: every unit of work is one short transaction as `system`, the
  * actor set transaction-locally, so a pooled Hyperdrive connection never carries it over.
- * Parameterised single statements only. infra/db/tests/31_agent.sql runs every statement below
+ * Parameterised single statements only. infra/db/tests/32_agent.sql runs every statement below
  * verbatim as svc_agent_app (test/db.test.ts keeps the texts equal).
  * Nothing here holds message text, a phone number, a link or a code.
  */

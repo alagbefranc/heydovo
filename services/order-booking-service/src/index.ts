@@ -9,7 +9,7 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 
 import { Config } from "./config";
 import { hyperdriveConnect, postgresStore } from "./db";
-import { CLIENT_METHODS, defaultSettings, noTaxRates, noVault } from "./deps";
+import { CLIENT_METHODS, defaultSettings, noStoreContact, noTaxRates, noVault } from "./deps";
 import type { Clients, Deps } from "./deps";
 import { createHandlers } from "./handlers";
 import type { Handlers } from "./handlers";
@@ -79,6 +79,7 @@ function handlersFor(env: Env): Handlers {
     settings: defaultSettings,
     taxRates: noTaxRates,
     pickupAttemptKey: config.PICKUP_ATTEMPT_KEY,
+    storeContact: noStoreContact,
   };
   const handlers = createHandlers(deps);
   handlersCache.set(env, handlers);
@@ -98,6 +99,10 @@ export class AgentApi extends WorkerEntrypoint<Env> {
   }
   requestConfirmation(i: unknown, m: unknown) {
     return h(this.env)["requestConfirmation"]?.(i, m);
+  }
+  /** The agent's code, after it sent the summary; never a model tool (D-128 item 2). */
+  markSummaryShown(i: unknown, m: unknown) {
+    return h(this.env)["markSummaryShown"]?.(i, m);
   }
   getStatus(i: unknown, m: unknown) {
     return h(this.env)["getStatus"]?.(i, m);

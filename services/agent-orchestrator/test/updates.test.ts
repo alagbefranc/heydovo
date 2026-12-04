@@ -5,7 +5,7 @@ import * as db from "../src/db";
 import { commitHistory, newState, RETAIN_MS } from "../src/state";
 import { parseUpdate, relativeWhen, updateFor } from "../src/updates";
 import type { UpdateEvent } from "../src/updates";
-import pgtap from "../../../infra/db/tests/31_agent.sql?raw";
+import pgtap from "../../../infra/db/tests/32_agent.sql?raw";
 
 const NOW = Date.parse("2026-12-04T15:00:00Z");
 const ORDER = "0193a4b2-0000-7000-8000-0000000000d1";
@@ -102,7 +102,7 @@ describe("Durable Object history keeps 12 months at most (§22)", () => {
   });
 });
 
-describe("src/db.ts statements are the ones pgTAP runs (infra/db/tests/31_agent.sql)", () => {
+describe("src/db.ts statements are the ones pgTAP runs (infra/db/tests/32_agent.sql)", () => {
   it("each statement appears verbatim", () => {
     const statements = Object.entries(db as Record<string, unknown>).filter(
       (entry): entry is [string, string] => entry[0].endsWith("_SQL") && typeof entry[1] === "string",

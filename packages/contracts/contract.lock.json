@@ -589,7 +589,7 @@
   },
   "rpc:delivery-service.book@1": {
     "status": "draft",
-    "fingerprint": "762ab1c934dbbd24"
+    "fingerprint": "74007726e2956e45"
   },
   "rpc:delivery-service.cancel@1": {
     "status": "draft",
@@ -666,6 +666,10 @@
   "rpc:order-booking-service.markReady@1": {
     "status": "draft",
     "fingerprint": "ddf65490ce08cf70"
+  },
+  "rpc:order-booking-service.markSummaryShown@1": {
+    "status": "draft",
+    "fingerprint": "e58186b215b43b82"
   },
   "rpc:order-booking-service.proposeSubstitution@1": {
     "status": "draft",

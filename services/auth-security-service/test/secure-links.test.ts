@@ -236,7 +236,8 @@ describe("createSecureLink", () => {
     while (made < 10) {
       d.clock.advance(31 * MIN);
       await create(d, "agent-orchestrator", {
-        purpose: made % 2 === 0 ? "unfreeze" : "setup",
+        // pin_reset shares the recovery total (D-082 3.11, D-128 item 2).
+        purpose: (["unfreeze", "setup", "pin_reset"] as const)[made % 3],
         userId,
       });
       made += 1;

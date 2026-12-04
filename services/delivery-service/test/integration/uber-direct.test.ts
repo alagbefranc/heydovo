@@ -7,7 +7,7 @@ import { refuseEveryWebhook } from "../../src/deps";
 import { createHandlers } from "../../src/handlers";
 import { uuidv7 } from "../../src/lib/ids";
 import { createLogger } from "../../src/lib/logger";
-import type { CourierDetails, CreateRequest } from "../../src/provider";
+import type { CreateRequest } from "../../src/provider";
 import {
   QUOTE_TIMEOUT_MS,
   UBER_API,
@@ -30,8 +30,9 @@ import type { Integration } from "./global-setup";
  * - every Uber answer carrying `live_mode` must say false (the counting proxy checks the Workers').
  * Two deliveries per run and one token request per run: two instances of the Worker and these
  * handlers all get it from the one UBER_TOKEN Durable Object (D-127). The courier details (names, phones,
- * items) are what order-booking will pass at step 13; until then the deployed Worker's `book`
- * answers UNAVAILABLE (src/deps.ts), so booking runs through the same handlers with them given.
+ * items: `book`'s `courier`, D-128 item 1) are made up as order-booking will fill them at
+ * `order.ready` (step 13). Booking runs through the same handlers, since only this file sends
+ * the Robo Courier; the real Worker shows that a `book` without them books nothing.
  */
 
 const setup: Integration = inject("integration");
@@ -65,11 +66,32 @@ const DROPOFF = {
   point: { lat: 43.6677, lng: -79.3948 },
   notes: "Test delivery: main entrance",
 } as const;
-const DETAILS: CourierDetails = {
-  pickupContact: { name: "Test Corner Store", phoneE164: "+14165550101" },
-  dropoffContact: { firstName: "Testy", phoneE164: "+14165550102" },
-  items: [{ name: "Test groceries", quantity: 2 }],
+/** `book`'s `courier`: made-up names and 555 numbers. */
+const COURIER = {
+  storeName: "Test Corner Store",
+  storePhone: "+14165550101",
+  customerFirstName: "Testy",
+  customerPhone: "+14165550102",
+  items: [
+    { name: "Test groceries", quantity: 2 },
+    { name: "Test bread", quantity: 1 },
+  ],
 };
+/** The same, as the adapter takes them. */
+const DETAILS = {
+  pickupContact: { name: COURIER.storeName, phoneE164: COURIER.storePhone },
+  dropoffContact: { firstName: COURIER.customerFirstName, phoneE164: COURIER.customerPhone },
+  items: COURIER.items,
+};
+
+/** What a Create Delivery request sent to Uber (the courier fields only). */
+interface CreateSent {
+  pickup_name?: unknown;
+  pickup_phone_number?: unknown;
+  dropoff_name?: unknown;
+  dropoff_phone_number?: unknown;
+  manifest_items?: unknown;
+}
 
 describe.skipIf(setup.skip !== undefined)(
   `Uber Direct test app, real Worker and database${setup.skip === undefined ? "" : ` (skipped: ${setup.skip})`}`,
@@ -78,6 +100,7 @@ describe.skipIf(setup.skip !== undefined)(
     const { uber } = setup;
     const created = new Set<string>();
     const requests: { url: string; method: string }[] = [];
+    const createsSent: CreateSent[] = [];
     let liveModeSeen = false;
 
     /**
@@ -87,6 +110,9 @@ describe.skipIf(setup.skip !== undefined)(
     const observed: typeof fetch = async (input, init) => {
       const request = new Request(input, init);
       requests.push({ url: request.url, method: request.method });
+      if (request.method === "POST" && request.url.endsWith("/deliveries")) {
+        createsSent.push(await request.clone().json<CreateSent>());
+      }
       const response = await fetch(request);
       if (request.url.startsWith(`${UBER_API}/`)) {
         const body = (await response
@@ -130,7 +156,6 @@ describe.skipIf(setup.skip !== undefined)(
       providers: { uber_direct: adapter },
       quoteTimeoutMs: QUOTE_TIMEOUT_MS,
       etaToleranceMin: () => Promise.resolve(15),
-      courierDetails: { forOrder: () => Promise.resolve(DETAILS) },
       verifyWebhook: refuseEveryWebhook,
     });
 
@@ -223,10 +248,32 @@ describe.skipIf(setup.skip !== undefined)(
       expect(row?.providerQuoteId).toMatch(/^dqt_/);
     });
 
-    it("book a quote, read its status at Uber, retry the booking, cancel it", async () => {
+    // The Worker's own requests go through the counting proxy, not `requests`: that nothing was
+    // reserved shows it asked Uber nothing (a Create follows only a reservation).
+    it("book without the courier details (an older caller): the real Worker and the handlers answer UNAVAILABLE and reserve nothing", async () => {
+      const q = (await worker["quote"]?.(quoteInput(), meta())) as { best: { quoteId: string } };
+      const before = requests.length;
+      const book = { orderId: uuidv7(), quoteId: q.best.quoteId, idempotencyKey: `it-${uuidv7()}` };
+      // Awaited inside a function, as an RPC promise left to `expect` is reported unhandled.
+      const viaWorker = async () => await worker["book"]?.(book, meta());
+      await expect(viaWorker()).rejects.toMatchObject({ code: "UNAVAILABLE" });
+      await expect(handlers.book(book, meta())).rejects.toMatchObject({ code: "UNAVAILABLE" });
+      expect(requests.length).toBe(before);
+      const row = await postgresStore(hyperdriveConnect(env.HYPERDRIVE)).tx((tx) =>
+        tx.deliveryForOrder(book.orderId),
+      );
+      expect(row).toBeUndefined();
+    });
+
+    it("book a quote with the courier details, read its status at Uber, retry the booking, cancel it", async () => {
       const q = (await handlers.quote(quoteInput(), meta())) as { best: { quoteId: string } };
       const orderId = uuidv7();
-      const book = { orderId, quoteId: q.best.quoteId, idempotencyKey: `it-${uuidv7()}` };
+      const book = {
+        orderId,
+        quoteId: q.best.quoteId,
+        idempotencyKey: `it-${uuidv7()}`,
+        courier: COURIER,
+      };
       await assertTestApp();
       const booked = (await handlers.book(book, meta())) as {
         deliveryId: string;
@@ -241,6 +288,30 @@ describe.skipIf(setup.skip !== undefined)(
       const providerId = row?.providerDeliveryId;
       expect(providerId).toBeDefined();
       expect(created.has(providerId ?? "")).toBe(true);
+
+      // Uber was sent the courier details: names, phones, and the items as name and quantity
+      // with nothing else (Uber's test app accepted them; it adds to the drop-off name in its answer).
+      const sent = createsSent.at(-1);
+      expect(sent).toMatchObject({
+        pickup_name: COURIER.storeName,
+        pickup_phone_number: COURIER.storePhone,
+        dropoff_name: COURIER.customerFirstName,
+        dropoff_phone_number: COURIER.customerPhone,
+      });
+      expect(sent?.manifest_items).toEqual(
+        COURIER.items.map((item) => ({ ...item, size: "small" })),
+      );
+      // None of it in our logs.
+      const logged = lines.join("\n");
+      for (const value of [
+        "Test Corner Store",
+        "4165550101",
+        "Testy",
+        "4165550102",
+        "Test bread",
+      ]) {
+        expect(logged).not.toContain(value);
+      }
 
       // Uber's own record of it, through the adapter.
       const atUber = await adapter.get(providerId ?? "");

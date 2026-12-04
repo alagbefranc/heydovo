@@ -232,9 +232,29 @@ export const orderBookingMethods = defineMethods("order-booking-service", {
       idempotencyKey: IdempotencyKey,
     }),
     output: AwaitingPayment,
-    errors: confirmErrors,
+    /** FIRST_NAME_REQUIRED (D-129, added after v1): a delivery for a customer with no first name. */
+    errors: [...confirmErrors, "FIRST_NAME_REQUIRED"],
     sensitiveOutput: ["pinLinkUrl", "payLinkUrl"],
     shape: "documented",
+    note: "FIRST_NAME_REQUIRED (D-129): a delivery order whose customer has no first name at user-service (an older account, or a name erased); Dovo asks for it, saves it to the profile and asks again with the same summary. Pickup orders never need it. The name is never invented.",
+  },
+
+  markSummaryShown: {
+    kind: "write",
+    callers: ["agent-orchestrator"],
+    /**
+     * The agent's code, after the summary template for this draft was sent: the summary's
+     * `summaryTtlMin` (30 minutes) counts from now (§4). Never a model tool (golden rule 8).
+     */
+    input: z.strictObject({
+      draftId: Uuid,
+      summaryHash: SummaryHash,
+      idempotencyKey: IdempotencyKey,
+    }),
+    output: z.object({ draftId: Uuid, summaryHash: SummaryHash, summaryExpiresAt: IsoUtc }),
+    errors: ["SUMMARY_CHANGED", "INVALID_TRANSITION", "NOT_FOUND"],
+    shape: "designed",
+    note: "D-128 item 2 (added after v1). SUMMARY_CHANGED when the hash is not the draft's current summary or that summary has expired (an expired summary is never brought back: the agent asks for a new one); INVALID_TRANSITION once the draft is past its summary. The draft's own answer still starts the window, so a caller that never marks (Meta Muse) keeps working.",
   },
 
   createBookingDraft: {

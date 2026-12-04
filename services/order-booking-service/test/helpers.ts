@@ -10,7 +10,7 @@ import {
 } from "@heydovo/contracts";
 import type { Address, Envelope, EventDef } from "@heydovo/contracts";
 import { buildEnvelope, createRpcClient } from "@heydovo/sdk";
-import { createFake } from "@heydovo/sdk/testing";
+import { createFake, fakeError } from "@heydovo/sdk/testing";
 import type { z } from "zod";
 
 import { CLIENT_METHODS } from "../src/deps";
@@ -102,6 +102,14 @@ export function setup() {
     linkMinutes: 30,
     vendorStatus: "approved" as "approved" | "paused",
     paused: false,
+    /** The customer's profile at user-service (made-up 555 number). */
+    profile: { firstName: "Ada", phoneE164: "+12045550123" } as {
+      firstName?: string;
+      phoneE164?: string;
+    },
+    /** The store's display name and public phone at vendor-service (made-up 555 number). */
+    storeContact: { storeName: "Mama's Kitchen", storePhone: "+12045550100" } as
+      { storeName: string; storePhone: string } | undefined,
   };
   let quoteN = 0;
   const nextFee = () => must(control.quotes[Math.min(quoteN++, control.quotes.length - 1)]);
@@ -154,13 +162,17 @@ export function setup() {
       },
       alternatives: [],
     }),
-    book: (input) => ({
-      deliveryId: uuidv7(now()),
-      provider: "uber_direct" as const,
-      feeCents: must(control.quotes.at(-1)),
-      status: "created" as const,
-      trackingUrl: `https://track.example.test/${input.orderId}`,
-    }),
+    // As delivery-service: without the courier's details nothing is booked (D-128 item 1).
+    book: (input) => {
+      if (input.courier === undefined) throw fakeError("UNAVAILABLE");
+      return {
+        deliveryId: uuidv7(now()),
+        provider: "uber_direct" as const,
+        feeCents: must(control.quotes.at(-1)),
+        status: "created" as const,
+        trackingUrl: `https://track.example.test/${input.orderId}`,
+      };
+    },
     cancel: () => ({ ok: true as const }),
   });
   const vendors = createFake(vendorServiceMethods, {
@@ -196,6 +208,14 @@ export function setup() {
     listAddresses: () => ({
       items: [{ addressId: ADDRESS_ID, address: HOME, isDefault: true }],
     }),
+    getById: (input) => ({
+      userId: input.userId,
+      ...control.profile,
+      language: "en" as const,
+      status: "active" as const,
+      onboardingStep: "ACTIVE" as const,
+      frozen: false,
+    }),
   });
   const client = (
     fake: { stub: never },
@@ -228,6 +248,7 @@ export function setup() {
     vault: { hasSavedCard: () => Promise.resolve(control.hasCard) },
     settings: () => Promise.resolve(Settings.parse({})),
     taxRates: () => Promise.resolve(RATES),
+    storeContact: () => Promise.resolve(control.storeContact),
     // Made up for the tests; a real one is a Worker secret.
     pickupAttemptKey: "test-only-pickup-attempt-key-not-a-secret",
   };

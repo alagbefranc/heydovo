@@ -71,6 +71,7 @@ Used for things like a PIN reset, a new device or number change, or an unusual p
 8. Proactive marketing-style suggestions only with CASL consent; order and safety updates always allowed.
 9. Marketing messages end with the STOP opt-out line (EN: "Reply STOP to unsubscribe", FR: "Répondez ARRÊT pour vous désabonner"); STOP/ARRÊT is honoured immediately on every channel.
 10. STOP / ARRÊT, START / REPRENDRE and HELP / AIDE stay words (carriers require them). messaging-gateway matches them itself, and each gets exactly one reply, from Dovo, not Telnyx: the opt-out confirmation (`messaging.stop_confirmed`), the opt-in reply, and HELP / AIDE answered by the agent with the customer or vendor help (D-048, D-078). If Telnyx's auto-responses cannot be turned off while the opt-out still registers [Q5], that fallback goes back to the owner before it is built (D-078).
+11. Onboarding asks for the person's first name, naturally, in its NAME step ("What should I call you?"); an account is not ACTIVE without one (docs/ALGORITHMS.md §10, D-129). If a delivery order reaches its summary for someone with no first name on file (an older account), Dovo asks for it there, before payment, and saves it; it never guesses or invents one. Pickup orders and trades bookings do not ask. **(code-enforced: user-service refuses ACTIVE without it)**
 
 ## 8. Status update templates (events → messages, EN + FR)
 Templated for reliability and cost, written in Dovo's natural voice; the person can reply to any of them conversationally.

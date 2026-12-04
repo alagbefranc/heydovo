@@ -72,6 +72,12 @@ jobs:
         # Runs even when the step above failed, so one red suite never hides the other's result.
         if: ${{ !cancelled() }}
         run: pnpm --filter @heydovo/reviews-disputes-service test:integration
+      - name: user-service's AgentApi over a real binding
+        if: ${{ !cancelled() }}
+        run: pnpm --filter @heydovo/user-service test:integration
+      - name: auth-security-service AgentApi over a service binding
+        if: ${{ !cancelled() }}
+        run: pnpm --filter @heydovo/auth-security-service test:integration
 
   secrets:
     name: Secret scan (gitleaks)

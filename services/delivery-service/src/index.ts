@@ -3,7 +3,7 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 
 import { Config } from "./config";
 import { hyperdriveConnect, postgresDb, postgresStore } from "./db";
-import { noCourierDetails, refuseEveryWebhook } from "./deps";
+import { refuseEveryWebhook } from "./deps";
 import { createHandlers } from "./handlers";
 import type { Handlers } from "./handlers";
 import { correlationIdFrom } from "./lib/correlation";
@@ -83,7 +83,6 @@ function handlersFor(env: Env): Handlers {
           },
     quoteTimeoutMs: QUOTE_TIMEOUT_MS,
     etaToleranceMin: () => etaToleranceMin(env.CONFIG_KV),
-    courierDetails: noCourierDetails,
     verifyWebhook:
       signingKey === undefined ? refuseEveryWebhook : uberSignatureVerifier(signingKey),
   });
