@@ -143,6 +143,17 @@ export const USER_AGENT_ENTRYPOINT = {
 } as const;
 
 /**
+ * The entrypoint order-booking-service binds (D-131 item 1) and the only method on it: the
+ * customer's first name and phone for the courier and the summary (D-128 item 1, D-129). No other
+ * Worker may bind it (infra/bindings/allow-list.json); built by composition.
+ */
+export const USER_ORDER_BOOKING_ENTRYPOINT = {
+  name: "OrderBookingApi",
+  boundBy: ["order-booking-service"],
+  methods: ["getCourierContact"],
+} as const;
+
+/**
  * Which of the person's addresses: the confirmed one, the pending one being confirmed, or the
  * previous confirmed one a change replaced, kept until auth-security drops it (D-099 item 1,
  * D-100 item 2).
@@ -188,6 +199,17 @@ export const userServiceMethods = defineMethods("user-service", {
     output: UserProfile,
     errors: ["NOT_FOUND"],
     shape: "designed",
+  },
+
+  getCourierContact: {
+    kind: "read",
+    callers: ["order-booking-service"],
+    input: z.strictObject({ userId: Uuid }),
+    /** Only what the courier needs (D-131 item 1); read fresh for each booking, kept nowhere. */
+    output: z.object({ firstName: text(60).optional(), phoneE164: E164 }),
+    errors: ["NOT_FOUND"],
+    shape: "designed",
+    note: "D-131 item 1 (added after v1). On the `OrderBookingApi` entrypoint only order-booking binds (USER_ORDER_BOOKING_ENTRYPOINT). `firstName` is absent when the profile has none or a blank one (D-129: order-booking asks for it, never invents it). NOT_FOUND for an unknown or closed user, or one with no phone yet (a WhatsApp user known only by BSUID) [CONFIRM D-131]. A pending, suspended or Frozen user is answered: blocking orders is not this method's job.",
   },
 
   createPending: {

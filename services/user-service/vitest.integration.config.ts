@@ -9,8 +9,9 @@ import type { Integration } from "./test/integration/global-setup";
 /**
  * test/integration: user-service's real Worker (its Wrangler bundle) against the real stack
  * (test/integration/global-setup.ts): Postgres with every migration, connected as `svc_user_app`.
- * The test Worker reaches it only through AGENT_API, a real service binding to its `AgentApi`
- * entrypoint, as agent-orchestrator will (D-128 item 2). INSPECT_DB (a superuser connection,
+ * The test Worker reaches it only through real service bindings: AGENT_API to its `AgentApi`
+ * entrypoint, as agent-orchestrator will (D-128 item 2), and ORDER_BOOKING_API to
+ * `OrderBookingApi`, as order-booking-service will (D-131 item 1). INSPECT_DB (a superuser connection,
  * tests only) reads the outbox and seeds what no AgentApi method writes. Without Docker the tests
  * are skipped with the reason. Run with `pnpm test:integration` (needs Docker; not part of
  * `pnpm test`).
@@ -26,6 +27,10 @@ export default defineConfig({
           hyperdrives: { HYPERDRIVE: it.userDb, INSPECT_DB: it.inspectDb },
           serviceBindings: {
             AGENT_API: { name: "heydovo-user-service-bundle", entrypoint: "AgentApi" },
+            ORDER_BOOKING_API: {
+              name: "heydovo-user-service-bundle",
+              entrypoint: "OrderBookingApi",
+            },
           },
           // No outbound fetch leaves the machine.
           outboundService: () => new Response("outbound blocked in tests", { status: 599 }),
