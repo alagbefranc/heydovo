@@ -4,6 +4,7 @@ import * as db from "../src/db";
 import { postgresStore, postgresTx, withActor } from "../src/db";
 import type { Connection } from "../src/db";
 import { uuidv7 } from "../src/lib/ids";
+import { createLogger } from "../src/lib/logger";
 import pgtap from "../../../infra/db/tests/19_users.sql?raw";
 
 interface Recorded {
@@ -113,5 +114,34 @@ describe("the data module", () => {
     ]);
     expect(r.queries.every((q) => q.values[0] === userId)).toBe(true);
     expect(r.queries.map((q) => q.text).join("\n")).not.toMatch(/users\.users|users\.consents/);
+  });
+});
+
+describe("the client's error listener", () => {
+  it("stays quiet once ended, and warns with the SQLSTATE and type only before that", () => {
+    const lines: string[] = [];
+    const log = createLogger({
+      service: "user-service",
+      correlationId: uuidv7(),
+      sink: (l) => lines.push(l),
+    });
+    // pg-cloudflare reports the closed socket after end() (found by test/integration).
+    db.clientErrorListener(log, () => true)(new TypeError("This socket has been closed."));
+    expect(lines).toEqual([]);
+    db.clientErrorListener(
+      log,
+      () => false,
+    )(
+      Object.assign(new Error("password authentication failed for svc_x at 10.0.0.1"), {
+        code: "28P01",
+      }),
+    );
+    expect(JSON.parse(lines[0] ?? "{}")).toMatchObject({
+      level: "warn",
+      message: "db_client_error",
+      sqlState: "28P01",
+      errorType: "Error",
+    });
+    expect(lines.join("\n")).not.toMatch(/password|10\.0\.0\.1/);
   });
 });

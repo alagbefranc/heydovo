@@ -23,6 +23,7 @@ export default defineConfig({
   test: {
     ...baseTest,
     include: ["test/**/*.test.ts"],
+    exclude: ["test/integration/**"],
     // The Workers runtime starts inside the first test of each file; slower while other packages run.
     testTimeout: 30_000,
     // Consent, the verified condition and erasure: the critical floor (docs/TESTING.md).

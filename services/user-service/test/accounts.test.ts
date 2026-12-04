@@ -480,6 +480,35 @@ describe("consents and the verified condition (D-079, D-105)", () => {
     ).resolves.toMatchObject({ step: "WALLET_OFFERED" });
   });
 
+  it("reaches ACTIVE only with a first name on the profile (D-129, §10 NAME)", async () => {
+    const t = setup();
+    const id = await pendingUser(t);
+    await saveEmail(t, id);
+    await consent(t, id, "terms");
+    await consent(t, id, "privacy");
+    await t.deliver(authSecurityEvents["pin.set"], { userId: id });
+    await t.deliver(authSecurityEvents["auth.phone_verified"], {
+      userId: id,
+      phoneE164: "+12045550142",
+    });
+    // Verified without a name: the Vault offer is fine, ACTIVE is not, nor a name only in the
+    // onboarding data (the courier reads the profile).
+    await t.h.setOnboardingStep(
+      { userId: id, step: "WALLET_OFFERED", idempotencyKey: key() },
+      meta(),
+    );
+    await expect(
+      t.h.setOnboardingStep(
+        { userId: id, step: "ACTIVE", data: { firstName: "Ada" }, idempotencyKey: key() },
+        meta(),
+      ),
+    ).rejects.toMatchObject({ code: "INVALID_TRANSITION" });
+    await t.h.updateProfile({ userId: id, firstName: "Ada", idempotencyKey: key() }, meta());
+    await expect(
+      t.h.setOnboardingStep({ userId: id, step: "ACTIVE", idempotencyKey: key() }, meta()),
+    ).resolves.toMatchObject({ step: "ACTIVE" });
+  });
+
   it("never without pin.set, wallet or not; never with terms withdrawn", async () => {
     const t = setup();
     const id = await pendingUser(t);

@@ -16,7 +16,7 @@
     "send_email: the only Workers that may send email; their bindings name no address (a recipient is a Worker secret).",
     "r2-backup (D-061): reads docs and evidence, and is the only Worker that binds the backup buckets; its two erase entrypoints are BACKUP_ENTRYPOINTS in packages/contracts (a test keeps them equal).",
     "notification-service (D-094 item 4): its AuthSecurityEmailApi entrypoint (sendSecurityCode, the emailed security code; packages/contracts NOTIFICATION_SECURITY_ENTRYPOINT) is bound by auth-security-service alone; notification-service is a guarded service, so a binding to any other of its entrypoints, or with none, is refused.",
-    "user-service (D-095 item 1): its AuthSecurityProfileApi entrypoint (saveEmailAddress and confirmEmailAddress, the person's email address, D-096 item 7, and auth-security's getById; packages/contracts USER_SECURITY_ENTRYPOINT) is bound by auth-security-service alone; its NotificationEmailApi entrypoint (getSecurityEmail, the address a security email goes to; USER_NOTIFICATION_ENTRYPOINT) is bound by notification-service alone (D-096 item 8); api-gateway keeps its web entrypoint (SecurePagesApi, already in use, D-096 item 9); user-service is a guarded service, so each other caller's binding needs its own entrypoint row here first, and one with none is refused.",
+    "user-service (D-095 item 1): its AuthSecurityProfileApi entrypoint (saveEmailAddress and confirmEmailAddress, the person's email address, D-096 item 7, and auth-security's getById; packages/contracts USER_SECURITY_ENTRYPOINT) is bound by auth-security-service alone; its NotificationEmailApi entrypoint (getSecurityEmail, the address a security email goes to; USER_NOTIFICATION_ENTRYPOINT) is bound by notification-service alone (D-096 item 8); api-gateway keeps its web entrypoint (SecurePagesApi, already in use, D-096 item 9); its AgentApi entrypoint (USER_AGENT_ENTRYPOINT: lookups, a pending user, the profile, addresses, onboarding) is bound by agent-orchestrator alone (D-128 item 2); user-service is a guarded service, so each other caller's binding needs its own entrypoint row here first, and one with none is refused.",
     "argon2-bench (D-082 item 1): a throwaway benchmark Worker; this route is approved for the benchmark only and comes out with the Worker the same day.",
     "ratelimits (D-080): the only Workers rate limiting bindings each Worker may declare, by name, with the exact limit and period each must have (the owner's values); each is { name, namespace_id, simple: { limit, period } } and a namespace id is used once across staging and production (one account)."
   ],
@@ -44,6 +44,7 @@
       "AuthSecurityEmailApi": ["auth-security-service"]
     },
     "user-service": {
+      "AgentApi": ["agent-orchestrator"],
       "AuthSecurityProfileApi": ["auth-security-service"],
       "NotificationEmailApi": ["notification-service"],
       "SecurePagesApi": ["api-gateway"]
