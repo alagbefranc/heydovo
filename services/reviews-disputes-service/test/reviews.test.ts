@@ -220,6 +220,21 @@ describe("listVendorReviews", () => {
     expect(ids).toEqual([...ids].sort().reverse());
   });
 
+  it("never shows the vendor a held review's text (it may hold a phone number)", async () => {
+    const t = setup();
+    await review(t, await order(t), { text: "call me 2045550142" });
+    t.advance(1000);
+    await review(t, await order(t), { text: "lovely" });
+    const out = (await t.h.listVendorReviews({ actor: vendor() }, meta())) as {
+      items: { status: string; text?: string }[];
+    };
+    expect(out.items.map((i) => [i.status, i.text])).toEqual([
+      ["published", "lovely"],
+      ["hidden", undefined],
+    ]);
+    expect(out.items[1]).not.toHaveProperty("text");
+  });
+
   it("filters by status and period, and refuses more than 50 a page and staff role", async () => {
     const t = setup();
     await review(t, await order(t), { text: "call 2045550142" });

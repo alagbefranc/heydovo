@@ -118,7 +118,10 @@ export const REVIEW_SAVE_SQL = `update reviews.reviews set status = $2, hidden_b
   hidden_reason = $4, vendor_reply = $5, vendor_reply_held = $6, vendor_replied_at = $7,
   replied_by = $8 where id = $1`;
 // Newest first; $5/$6 the previous page's last (created_at, id); $2 the statuses (null: all).
-export const VENDOR_REVIEWS_SQL = `select ${REVIEW_COLUMNS} from reviews.reviews
+// A held review's text never reaches the vendor: it may hold a phone number (docs/AUTH.md §7).
+export const VENDOR_REVIEWS_SQL = `select id, ref_type, ref_id, ref, user_id, vendor_id, rating,
+  case when status = 'hidden' then null else text end as text, lang, status,
+  hidden_by, hidden_reason, vendor_reply, vendor_reply_held, vendor_replied_at, replied_by, created_at from reviews.reviews
   where vendor_id = $1 and ($2::text[] is null or status = any($2::text[]))
     and ($3::timestamptz is null or created_at >= $3)
     and ($4::timestamptz is null or created_at < $4)
@@ -199,6 +202,10 @@ export const ERASE_DISPUTES_SQL = `update reviews.disputes set user_id = null, d
 export const ERASE_CHARGEBACKS_SQL =
   "update reviews.chargebacks set user_id = null where user_id = $1";
 export const ERASE_KEYED_SQL = "delete from reviews.idempotency where user_id = $1";
+/** Its unpublished events naming the customer: by them (their actor id) or about them (userId). */
+export const ERASE_OUTBOX_SQL = `delete from reviews.outbox
+  where (envelope -> 'actor' ->> 'kind' = 'user' and envelope -> 'actor' ->> 'id' = $1)
+    or envelope -> 'data' ->> 'userId' = $1`;
 export const ERASURE_REQUEST_SQL = `insert into reviews.erasures (user_id, requested_at)
   values ($1, $2) on conflict (user_id) do nothing`;
 export const ERASURE_COMPLETE_SQL = `update reviews.erasures set completed_at = $2
@@ -580,6 +587,7 @@ export function postgresTx(db: Queryable): Tx {
       await rows(ERASE_DISPUTES_SQL, [userId]);
       await rows(ERASE_CHARGEBACKS_SQL, [userId]);
       await rows(ERASE_KEYED_SQL, [userId]);
+      await rows(ERASE_OUTBOX_SQL, [userId]);
     },
     async userErased(userId) {
       const row = await one(z.object({ erased: z.boolean() }), USER_ERASED_SQL, [userId]);

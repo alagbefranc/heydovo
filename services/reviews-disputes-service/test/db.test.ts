@@ -168,6 +168,7 @@ describe("the data module", () => {
       db.ERASE_DISPUTES_SQL,
       db.ERASE_CHARGEBACKS_SQL,
       db.ERASE_KEYED_SQL,
+      db.ERASE_OUTBOX_SQL,
     ]);
     expect(r.queries.every((q) => q.values[0] === userId)).toBe(true);
     expect(db.ERASE_DISPUTES_SQL).not.toMatch(/outcome|refund_cents|liable/);

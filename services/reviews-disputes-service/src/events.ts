@@ -25,6 +25,10 @@ export const CONSUMED = {
   "booking.confirmed": orderBookingEvents["booking.confirmed"],
   "booking.completed": orderBookingEvents["booking.completed"],
   "booking.no_show": orderBookingEvents["booking.no_show"],
+  "booking.on_the_way": orderBookingEvents["booking.on_the_way"],
+  "booking.started": orderBookingEvents["booking.started"],
+  "booking.final_quote_sent": orderBookingEvents["booking.final_quote_sent"],
+  "booking.cancelled": orderBookingEvents["booking.cancelled"],
   "chargeback.opened": walletPaymentsEvents["chargeback.opened"],
   "chargeback.closed": walletPaymentsEvents["chargeback.closed"],
   "user.closed": userServiceEvents["user.closed"],
@@ -79,6 +83,8 @@ function fulfilled(refType: RefType, completed: boolean): Handler {
   };
 }
 
+const ignored: Handler = () => Promise.resolve();
+
 const HANDLERS: Record<Name, Handler> = {
   "order.confirmed": confirmed("order"),
   "booking.confirmed": confirmed("booking"),
@@ -88,6 +94,12 @@ const HANDLERS: Record<Name, Handler> = {
   "booking.completed": fulfilled("booking", true),
   // A no-show (either side) starts the booking's dispute window, so a call-out fee can be disputed.
   "booking.no_show": fulfilled("booking", false),
+  // Listed for every booking event (packages/contracts), these change nothing here: acknowledged
+  // once, so they are not dead-lettered.
+  "booking.on_the_way": ignored,
+  "booking.started": ignored,
+  "booking.final_quote_sent": ignored,
+  "booking.cancelled": ignored,
   "chargeback.opened": async (tx, _deps, event) => {
     // Waits for an erasure or an evidence deletion under way, so the hold is never half late.
     await tx.lockKey(...EVIDENCE_LOCK);

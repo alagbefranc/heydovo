@@ -6,7 +6,7 @@
 -- is added by this test and rolled back with it, and every assertion is filtered to those rows, so
 -- it can run on a database in use (--existing).
 \ir helpers.psql
-select plan(63);
+select plan(66);
 
 create temp table reviews_tables (name text primary key);
 insert into reviews_tables values ('refs'), ('reviews'), ('disputes'), ('dispute_messages'),
@@ -255,35 +255,40 @@ select is(
   array['"42501"', '"42501"', '"42501"']::jsonb[],
   'reviews_actor_update: a vendor writes its reply only, staff the hide only');
 select is(
-  array[jsonb_array_length(pg_temp.r($sql$select id, ref_type, ref_id, ref, user_id, vendor_id, rating, text, lang, status,
+  array[jsonb_array_length(pg_temp.r($sql$select id, ref_type, ref_id, ref, user_id, vendor_id, rating,
+  case when status = 'hidden' then null else text end as text, lang, status,
   hidden_by, hidden_reason, vendor_reply, vendor_reply_held, vendor_replied_at, replied_by, created_at from reviews.reviews
   where vendor_id = $1 and ($2::text[] is null or status = any($2::text[]))
     and ($3::timestamptz is null or created_at >= $3)
     and ($4::timestamptz is null or created_at < $4)
     and ($5::timestamptz is null or (created_at, id) < ($5, $6::uuid))
   order by created_at desc, id desc limit $7$sql$, :'vendor_v', array['00000000-0000-7000-8000-00000000d101', NULL, NULL, NULL, NULL, NULL, '10'])),
-        jsonb_array_length(pg_temp.r($sql$select id, ref_type, ref_id, ref, user_id, vendor_id, rating, text, lang, status,
+        jsonb_array_length(pg_temp.r($sql$select id, ref_type, ref_id, ref, user_id, vendor_id, rating,
+  case when status = 'hidden' then null else text end as text, lang, status,
   hidden_by, hidden_reason, vendor_reply, vendor_reply_held, vendor_replied_at, replied_by, created_at from reviews.reviews
   where vendor_id = $1 and ($2::text[] is null or status = any($2::text[]))
     and ($3::timestamptz is null or created_at >= $3)
     and ($4::timestamptz is null or created_at < $4)
     and ($5::timestamptz is null or (created_at, id) < ($5, $6::uuid))
   order by created_at desc, id desc limit $7$sql$, :'vendor_v', array['00000000-0000-7000-8000-00000000d101', '{hidden}', NULL, NULL, NULL, NULL, '10'])),
-        jsonb_array_length(pg_temp.r($sql$select id, ref_type, ref_id, ref, user_id, vendor_id, rating, text, lang, status,
+        jsonb_array_length(pg_temp.r($sql$select id, ref_type, ref_id, ref, user_id, vendor_id, rating,
+  case when status = 'hidden' then null else text end as text, lang, status,
   hidden_by, hidden_reason, vendor_reply, vendor_reply_held, vendor_replied_at, replied_by, created_at from reviews.reviews
   where vendor_id = $1 and ($2::text[] is null or status = any($2::text[]))
     and ($3::timestamptz is null or created_at >= $3)
     and ($4::timestamptz is null or created_at < $4)
     and ($5::timestamptz is null or (created_at, id) < ($5, $6::uuid))
   order by created_at desc, id desc limit $7$sql$, :'vendor_v', array['00000000-0000-7000-8000-00000000d101', NULL, '2026-12-02T12:00:30Z', '2026-12-03T00:00:00Z', NULL, NULL, '10'])),
-        jsonb_array_length(pg_temp.r($sql$select id, ref_type, ref_id, ref, user_id, vendor_id, rating, text, lang, status,
+        jsonb_array_length(pg_temp.r($sql$select id, ref_type, ref_id, ref, user_id, vendor_id, rating,
+  case when status = 'hidden' then null else text end as text, lang, status,
   hidden_by, hidden_reason, vendor_reply, vendor_reply_held, vendor_replied_at, replied_by, created_at from reviews.reviews
   where vendor_id = $1 and ($2::text[] is null or status = any($2::text[]))
     and ($3::timestamptz is null or created_at >= $3)
     and ($4::timestamptz is null or created_at < $4)
     and ($5::timestamptz is null or (created_at, id) < ($5, $6::uuid))
   order by created_at desc, id desc limit $7$sql$, :'vendor_v', array['00000000-0000-7000-8000-00000000d101', NULL, NULL, NULL, '2026-12-02T12:01:00Z', '00000000-0000-7000-8000-00000000d302', '10'])),
-        jsonb_array_length(pg_temp.r($sql$select id, ref_type, ref_id, ref, user_id, vendor_id, rating, text, lang, status,
+        jsonb_array_length(pg_temp.r($sql$select id, ref_type, ref_id, ref, user_id, vendor_id, rating,
+  case when status = 'hidden' then null else text end as text, lang, status,
   hidden_by, hidden_reason, vendor_reply, vendor_reply_held, vendor_replied_at, replied_by, created_at from reviews.reviews
   where vendor_id = $1 and ($2::text[] is null or status = any($2::text[]))
     and ($3::timestamptz is null or created_at >= $3)
@@ -292,7 +297,8 @@ select is(
   order by created_at desc, id desc limit $7$sql$, :'vendor_w', array['00000000-0000-7000-8000-00000000d101', '{hidden}', NULL, NULL, NULL, NULL, '10']))],
   array[2, 1, 1, 1, 0],
   'VENDOR_REVIEWS_SQL: all, by status, by period, after a cursor; another vendor sees no held one');
-select is(pg_temp.r($sql$select id, ref_type, ref_id, ref, user_id, vendor_id, rating, text, lang, status,
+select is(pg_temp.r($sql$select id, ref_type, ref_id, ref, user_id, vendor_id, rating,
+  case when status = 'hidden' then null else text end as text, lang, status,
   hidden_by, hidden_reason, vendor_reply, vendor_reply_held, vendor_replied_at, replied_by, created_at from reviews.reviews
   where vendor_id = $1 and ($2::text[] is null or status = any($2::text[]))
     and ($3::timestamptz is null or created_at >= $3)
@@ -300,6 +306,17 @@ select is(pg_temp.r($sql$select id, ref_type, ref_id, ref, user_id, vendor_id, r
     and ($5::timestamptz is null or (created_at, id) < ($5, $6::uuid))
   order by created_at desc, id desc limit $7$sql$, :'vendor_v', array['00000000-0000-7000-8000-00000000d101', NULL, NULL, NULL, NULL, NULL, '1']) -> 0 ->> 'ref',
   'D10002', 'VENDOR_REVIEWS_SQL: newest first, with the short ref');
+select is(
+  (select jsonb_agg(e -> 'text') from jsonb_array_elements(pg_temp.r($sql$select id, ref_type, ref_id, ref, user_id, vendor_id, rating,
+  case when status = 'hidden' then null else text end as text, lang, status,
+  hidden_by, hidden_reason, vendor_reply, vendor_reply_held, vendor_replied_at, replied_by, created_at from reviews.reviews
+  where vendor_id = $1 and ($2::text[] is null or status = any($2::text[]))
+    and ($3::timestamptz is null or created_at >= $3)
+    and ($4::timestamptz is null or created_at < $4)
+    and ($5::timestamptz is null or (created_at, id) < ($5, $6::uuid))
+  order by created_at desc, id desc limit $7$sql$, :'vendor_v', array['00000000-0000-7000-8000-00000000d101', NULL, NULL, NULL, NULL, NULL, '10'])) e),
+  '[null, "Good bread"]'::jsonb,
+  'VENDOR_REVIEWS_SQL: a held review''s text never reaches the vendor (it may hold a phone number)');
 
 -- Disputes ----------------------------------------------------------------------------------------
 select is(pg_temp.r($sql$insert into reviews.disputes (id, ref_type, ref_id, user_id,
@@ -598,6 +615,22 @@ select is(
   pg_temp.r($$select text, user_id from reviews.reviews where id in ('00000000-0000-7000-8000-00000000d301', '00000000-0000-7000-8000-00000000d302') order by id$$, :'sys'),
   '[{"text": "Good bread", "user_id": null}, {"text": null, "user_id": null}]'::jsonb,
   'a published review keeps its text as from a former customer; a held one loses it');
+-- Unpublished events: one by the customer, one about them, one by someone else.
+select is(pg_temp.r($$insert into reviews.outbox (id, type, envelope) values
+  ('00000000-0000-7000-8000-00000000d901', 'review.created',
+   '{"actor": {"kind": "user", "id": "00000000-0000-7000-8000-00000000d001"}, "data": {}}'),
+  ('00000000-0000-7000-8000-00000000d902', 'dispute.opened',
+   '{"actor": {"kind": "system"}, "data": {"userId": "00000000-0000-7000-8000-00000000d001"}}'),
+  ('00000000-0000-7000-8000-00000000d903', 'review.created',
+   '{"actor": {"kind": "user", "id": "00000000-0000-7000-8000-00000000d002"}, "data": {}}')$$, :'sys'),
+  '3'::jsonb, 'three unpublished events');
+select is(
+  array[pg_temp.r($sql$delete from reviews.outbox
+  where (envelope -> 'actor' ->> 'kind' = 'user' and envelope -> 'actor' ->> 'id' = $1)
+    or envelope -> 'data' ->> 'userId' = $1$sql$, :'sys', array['00000000-0000-7000-8000-00000000d001']),
+        pg_temp.r($$select id from reviews.outbox where id::text like '00000000-0000-7000-8000-00000000d90_'$$, :'sys')],
+  array['2', '[{"id": "00000000-0000-7000-8000-00000000d903"}]']::jsonb[],
+  'ERASE_OUTBOX_SQL: the unpublished events by or about the customer go, no one else''s');
 select is(
   pg_temp.r($$select outcome, refund_cents, description, resolution_note, user_id from reviews.disputes where id = '00000000-0000-7000-8000-00000000d401'$$, :'sys'),
   '[{"outcome": "partial_refund", "refund_cents": 500, "description": null, "resolution_note": null, "user_id": null}]'::jsonb,

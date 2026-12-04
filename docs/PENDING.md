@@ -218,6 +218,11 @@ A merge to the default branch that touches services/messaging-gateway, packages/
 - [ ] Claude, must fix before any vendor method that reads a quote request's photos ships: `createQuoteRequest` checks each photo key's shape only (`inbound/<message id>/<n>`, src/quotes.ts), not that the message is this customer's, so a customer could name another person's inbound photo and a vendor could then be shown it. Check ownership with messaging-gateway (or take keys only from the conversation) first (final review, Low).
 - [ ] Claude, later: NOT_ELIGIBLE for trades without a valid licence (vendor documents), vendor staff changing stock only (AUTH.md §7, no method yet), vendor calendar days in the vendor's timezone (UTC today), the platform mean rating from analytics (the shortlist's today), review.created and settings.changed consumers.
 
+### Step 15 (reviews-disputes-service; final review, 2026-12-04)
+- [ ] Claude: one evidence deletion that fails (R2 or r2-backup) throws out of the daily job, so that day's pending erasures and the keyed-answer purge are skipped too; and the job takes one batch of 100 disputes a day, oldest first, so a backlog clears slowly. Isolate each part and loop until the batch is short (src/jobs.ts `runDaily`).
+- [ ] Claude, with the owner: a legal hold (an open dispute or chargeback) pauses the customer's whole erasure, where D-059 and docs/ALGORITHMS.md §22 hold the affected records only. Erasing the rest and keeping only the held dispute or chargeback needs the owner's reading of D-059 (src/jobs.ts `eraseUser`).
+- [ ] Claude: `createReview` does not take the customer's erasure lock, so a review written in the moment an erasure runs could keep the customer's id (a narrow race). Take the lock there as `openDispute` does (src/reviews.ts).
+
 ### Step 7 (user-service, D-103, D-104)
 - [ ] Claude, at each caller's own step: the allow-list entrypoint row for agent-orchestrator, messaging-gateway, order-booking, mcp-connector, admin-service and notification-service's `getById` (D-104 item 1).
 - [ ] Claude, steps 13 and 19: closing an account keeps its fail-closed stand-ins until order-booking answers open orders (step 13) and admin-service takes review items and legal holds (step 19); until then closing is refused, never guessed (D-104 item 4).

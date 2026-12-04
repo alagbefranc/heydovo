@@ -268,6 +268,11 @@ export function createMemoryStore(now: () => number) {
         }
         for (const c of s.chargebacks) if (c.userId === userId) c.userId = undefined;
         for (const [k, v] of s.keyed) if (v.userId === userId) s.keyed.delete(k);
+        s.events = s.events.filter(
+          (e) =>
+            !(e.actor.kind === "user" && e.actor.id === userId) &&
+            (e.data as { userId?: string }).userId !== userId,
+        );
         return Promise.resolve();
       },
       userErased: (userId) =>

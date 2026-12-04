@@ -29,3 +29,7 @@ owner-decision point). None is in docs/DECISIONS.md yet; each is for the owner t
 - Checked, no change: 6 (decision 2 holds: a never-arrived order is a system refund in order-booking); 12 (the code, auth-security and D-026 agree on "above"; docs/SECURITY.md's "at or above" is a doc to align, left for the owner); 9 (`awaiting_customer` waits for a staff "ask the customer" action, later).
 - Left open for the owner: 3 (decision 6), 7 (the RLS points listed as proposed, decision 15), decision 1's contract change (additive, still "Ask before you"), the fraud-review hold, the chargeback window value.
 
+
+## Final review of 2026-12-04, and what was done
+- Fixed, test first: Medium 1 (booking.on_the_way, booking.started, booking.final_quote_sent and booking.cancelled, which the contract lists this service as consuming, are acknowledged once with no effect instead of refused and dead-lettered; a cancelled booking changes nothing here, since only a fulfilment or a no-show opens a dispute window); Medium 2 (the vendor's review list drops a hidden review's text, in VENDOR_REVIEWS_SQL and in the code; pgTAP case added); Low 3 (erasure deletes the unpublished outbox events by or about the customer, as messaging-gateway does under D-119; pgTAP case added).
+- Recorded, not fixed (docs/PENDING.md "Step 15"): Low 4 (the daily job), Low 5 (a legal hold pauses the whole erasure), Low 6 (`createReview` and the erasure lock).

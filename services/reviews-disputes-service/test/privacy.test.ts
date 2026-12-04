@@ -5,10 +5,12 @@ import { CHARGEBACK_WINDOW_MS, evidenceCutoff } from "../src/jobs";
 import { uuidv7 } from "../src/lib/ids";
 import {
   approval,
+  booking,
   DAY,
   key,
   meta,
   order,
+  OTHER_USER,
   refusal,
   setup,
   staff,
@@ -72,6 +74,38 @@ describe("events", () => {
       "VALIDATION_FAILED",
     );
     expect(await refusal(t.h.handleEvent({ type: "pin.set" }))).toBe("VALIDATION_FAILED");
+  });
+
+  it("acknowledges, once, the booking events it is listed for but does not need", async () => {
+    const t = setup();
+    const bookingId = await booking(t, { completed: false });
+    const before = structuredClone(t.memory.state.refs);
+    const ref = { bookingId, ref: "B12345" };
+    const sent = [
+      await t.deliver(orderBookingEvents["booking.on_the_way"], ref),
+      await t.deliver(orderBookingEvents["booking.started"], ref),
+      await t.deliver(orderBookingEvents["booking.final_quote_sent"], {
+        ...ref,
+        finalAmountCents: 9000,
+      }),
+      await t.deliver(orderBookingEvents["booking.cancelled"], {
+        ...ref,
+        by: "user",
+        reason: "Changed my mind",
+        refundCents: 0,
+        late: false,
+      }),
+    ];
+    expect(sent.map((s) => s.outcome)).toEqual([
+      "processed",
+      "processed",
+      "processed",
+      "processed",
+    ]);
+    for (const { envelope } of sent) {
+      expect(await t.h.handleEvent(structuredClone(envelope))).toBe("duplicate");
+    }
+    expect(t.memory.state.refs).toEqual(before);
   });
 
   it("retries a fulfilment that arrives before its confirmation, then applies it", async () => {
@@ -205,6 +239,32 @@ describe("erasure (user.closed, docs/ALGORITHMS.md §22)", () => {
     );
     await close(t);
     expect(t.memory.state.reviews.map((r) => r.text)).toEqual([undefined, undefined]);
+  });
+
+  it("deletes the unpublished events that name the customer, and only those", async () => {
+    const t = setup();
+    await decide(t, (await openWithPhoto(t)).disputeId);
+    await t.h.createReview(
+      { userId: USER, refType: "order", refId: await order(t), rating: 4, idempotencyKey: key() },
+      meta(),
+    );
+    await t.h.createReview(
+      {
+        userId: OTHER_USER,
+        refType: "order",
+        refId: await order(t, { userId: OTHER_USER }),
+        rating: 5,
+        idempotencyKey: key(),
+      },
+      meta(),
+    );
+    t.advance(CHARGEBACK_WINDOW_MS + 1);
+    await close(t);
+    expect(t.events("dispute.opened")).toHaveLength(0);
+    expect(t.events("review.created").map((e) => e.actor)).toEqual([
+      { kind: "user", id: OTHER_USER },
+    ]);
+    expect(t.events("privacy.erasure_completed")).toHaveLength(1);
   });
 
   it("keeps evidence through the chargeback window, and under an open chargeback after it", async () => {

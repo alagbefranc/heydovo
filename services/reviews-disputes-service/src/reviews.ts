@@ -168,7 +168,8 @@ export async function listVendorReviews(
       refType: row.refType,
       ref: row.ref,
       rating: row.rating,
-      ...(row.text === undefined ? {} : { text: row.text }),
+      // A held review may carry personal data such as a phone number (docs/AUTH.md §7).
+      ...(row.text === undefined || row.status === "hidden" ? {} : { text: row.text }),
       status: row.status,
       createdAt: row.createdAt.toISOString(),
       ...(row.vendorReply === undefined || row.vendorRepliedAt === undefined
