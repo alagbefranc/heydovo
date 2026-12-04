@@ -115,7 +115,7 @@ export const VendorProfile = z
     displayName: text(80),
     /**
      * The store's public contact phone, set by the owner (D-128 item 1): what a courier or a customer
-     * may call. Never a staff member's verified number (D-074): those are refused both ways.
+     * may call. Never another staff member's verified number (D-074): refused both ways; the owner's own verified number is allowed (D-132).
      */
     publicPhoneE164: E164.optional(),
     status: VendorStatus,
@@ -257,7 +257,7 @@ export const vendorServiceMethods = defineMethods("vendor-service", {
     output: VendorProfile,
     errors: ["NOT_FOUND", "FORBIDDEN", "VALIDATION_FAILED", "PHONE_IN_USE"],
     shape: "designed",
-    note: "Legal name, business and tax numbers are set in apply and change only through staff review. A display name that reads as a link is VALIDATION_FAILED (D-128 item 3). A public phone that is a staff member's verified number is PHONE_IN_USE (D-074).",
+    note: "Legal name, business and tax numbers are set in apply and change only through staff review. A display name that reads as a link is VALIDATION_FAILED (D-128 item 3). A public phone that is another staff member's verified number is PHONE_IN_USE (D-074); the owner's own is allowed (D-132).",
   },
 
   getUploadUrl: {
