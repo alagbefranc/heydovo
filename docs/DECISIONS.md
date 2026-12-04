@@ -1310,3 +1310,12 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
   2. Then the designs left out of step 14, each starting with its contract change (approved): vendor product images on order lines; the courier's position for the live map (D-123); the review link and photos on reviews; the service-booking pages (call-out approval, on the way, final price); the return-to-chat link (D8); tips for pros (D-124).
   3. Then step 16 (the agent), then real journeys on staging with test cards and made-up data.
 - **Status:** Approved.
+
+### D-126 Real tests: how they run, what happens to stand-in tests, vendor-service guarded
+- **Question:** the owner asked on 2026-12-04 for "no fake test, all test needs to be real test". Three questions followed from building the first real tests (step 11).
+- **Decision** (the owner, 2026-12-04):
+  1. Tests run against real dependencies: a real Postgres in Docker with the real migrations and each service's own role; other services as real Workers behind real service bindings; Stripe, Uber Direct and Telnyx only in test or sandbox modes, with keys from the environment. A test whose key or account is missing is skipped with its reason and reported, never faked.
+  2. Real tests may package Workers locally with Wrangler from code (`wrangler deploy --dry-run --outdir`), as a named exception to infra/CLAUDE.md: never a real deploy, never with Cloudflare credentials.
+  3. Stand-in tests (in-memory stores, typed fakes, fake Stripe) are replaced step by step: each step deletes its stand-in tests once real ones cover the same behaviour, and says which it removed.
+  4. vendor-service becomes a guarded service in infra/bindings/allow-list.json, with a row per caller and entrypoint (catalogue-quotes-service → CatalogueApi, notification-service → NotificationApi, and any others already bound).
+- **Status:** Approved. docs/TESTING.md and infra/CLAUDE.md follow this decision (D-052).
