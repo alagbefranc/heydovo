@@ -49,7 +49,7 @@ behind a feature flag that is off by default (`AGENT_ENABLED`, a var, `"false"` 
 8. **Reply filter** (§23, src/reply-filter.ts): the allow-set from the customer's own masked words and the
    tool results; allowed shapes (money, times, dates, refs, quantities with units, our number); 4–8 digit
    runs blocked otherwise; digits after a secret word always blocked; phone numbers, emails and URLs off
-   the allow-list blocked. On a block: regenerate once telling the model what was removed; again → `error.generic`.
+   blocked; every link in model text blocked, ours and Stripe's included (D-128; ALGORITHMS §23 to follow). On a block: regenerate once telling the model what was removed; again → `error.generic`.
 9. **Real tests (D-126)**: the pure modules (reply filter, pre-checks, prompt, guards, handles) as unit
    tests with no stand-ins; the DO and the queue consumer on real workerd (vitest-pool-workers) with
    messaging-gateway's real Worker (Wrangler dry-run bundle) behind the real `MESSAGING_GATEWAY` binding
@@ -93,7 +93,7 @@ built and their guards tested; they light up when the bindings do.
 | delivery quote | delivery-service `quote` | merged, but see missing list |
 | dual-role routing | vendor-service `getStaffByPhone` (`AgentApi`) | merged; vendor mode is phase 4, so not bound now |
 
-## Contract additions found missing (to ask the owner; not made here)
+## Contract additions found missing (approved by the owner 2026-12-04; built in their owning services in separate changes, not here)
 
 1. **user-service entrypoint for agent-orchestrator** (e.g. `AgentApi`): `getByPhone`, `getByBsuid`,
    `createPending`, `updateProfile`, `addAddress`, `listAddresses`, `setDefaultAddress`, `getOnboarding`,

@@ -64,12 +64,17 @@ describe("reply filter", () => {
     expect(ok("Text us at +1 437-563-3122 any time.")).toEqual({ ok: true });
   });
 
-  it("allows links only to the allow-listed hosts", () => {
-    expect(ok("Track it at https://www.ubereats.com/orders/abc").ok).toBe(false);
-    expect(ok("See evil.example/x").ok).toBe(false);
-    expect(ok("More at https://www.heydovo.com/help")).toEqual({ ok: true });
-    expect(ok("Pay at https://checkout.stripe.com/c/pay/x")).toEqual({ ok: true });
-    expect(ok("Go to https://heydovo.com.evil.io/l/abc").ok).toBe(false);
+  it("blocks every link in model text, ours and Stripe's included (D-128): only our code adds links", () => {
+    for (const reply of [
+      "Track it at https://www.ubereats.com/orders/abc",
+      "See evil.example/x",
+      "More at https://www.heydovo.com/help",
+      "See heydovo.com/help",
+      "Pay at https://checkout.stripe.com/c/pay/x",
+      "Go to https://heydovo.com.evil.io/l/abc",
+    ]) {
+      expect(ok(reply), reply).toEqual({ ok: false, blocked: ["link"] });
+    }
   });
 
   it("an allowed shape never hides an invented 5-digit run next to it", () => {

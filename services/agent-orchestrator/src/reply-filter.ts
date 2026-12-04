@@ -6,7 +6,8 @@
  * - always allowed by shape: money, times and dates, order refs, quantities with a unit, our number;
  * - a standalone run of 4 to 8 digits passes only if allowed; longer runs never (a card);
  * - digits right after a secret word are blocked whatever they are;
- * - other phone numbers, emails and links off the allow-list are blocked.
+ * - other phone numbers and emails are blocked, and every link (D-128: only our code adds links,
+ *   in templates; a model reply never carries one, ours or Stripe's).
  * The answer names what kind of thing was blocked, never the text.
  */
 
@@ -14,7 +15,6 @@ export type BlockKind = "number" | "secret_digits" | "phone" | "email" | "link";
 
 export type FilterResult = { ok: true } | { ok: false; blocked: BlockKind[] };
 
-const ALLOWED_HOSTS = ["heydovo.com", "checkout.stripe.com"];
 /** Email domains we may show (our own support address). */
 const ALLOWED_EMAIL_DOMAINS = ["heydovo.com"];
 
@@ -45,11 +45,6 @@ const DIGIT_ZEROS = [
   0x660, 0x6f0, 0x7c0, 0x966, 0x9e6, 0xa66, 0xae6, 0xb66, 0xbe6, 0xc66, 0xce6, 0xd66, 0xe50, 0xed0,
   0xf20, 0x1040, 0x17e0, 0x1810, 0xff10,
 ];
-
-function hostAllowed(host: string): boolean {
-  const h = host.toLowerCase().replace(/\.$/, "");
-  return ALLOWED_HOSTS.some((allowed) => h === allowed || h.endsWith(`.${allowed}`));
-}
 
 export function filterReply(
   reply: string,
@@ -82,21 +77,15 @@ export function filterReply(
     if (/\d/.test(after)) blocked.add("secret_digits");
   }
 
-  // Emails, then links (with or without a scheme).
+  // Emails, then every link, with or without a scheme (D-128).
   cut(/[\p{L}\p{N}._%+-]+@([\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+)/gu, (match) => {
     const domain = match.split("@")[1]?.toLowerCase() ?? "";
     return ALLOWED_EMAIL_DOMAINS.includes(domain) ? undefined : "email";
   });
-  cut(/\bhttps?:\/\/[^\s<>"]+/giu, (match) => {
-    const host = /^https?:\/\/([^/:?#\s]+)/i.exec(match)?.[1] ?? "";
-    return hostAllowed(host) ? undefined : "link";
-  });
+  cut(/\bhttps?:\/\/[^\s<>"]+/giu, () => "link");
   // A bare host: any dotted name followed by a path, or any name ending in a top-level domain of
   // two or more letters ("evil.dev", "pay.shop").
-  cut(/\b[a-z0-9-]+(?:\.[a-z0-9-]+)+\/[^\s]*|\b(?:[a-z0-9-]+\.)+[a-z]{2,24}\b/giu, (match) => {
-    const host = match.split("/")[0] ?? "";
-    return hostAllowed(host) ? undefined : "link";
-  });
+  cut(/\b[a-z0-9-]+(?:\.[a-z0-9-]+)+\/[^\s]*|\b(?:[a-z0-9-]+\.)+[a-z]{2,24}\b/giu, () => "link");
 
   // Phone numbers: digit groups joined by separators totalling 10 or 11 digits, however grouped
   // ("514 555 12 34"). Our own number is allowed.
