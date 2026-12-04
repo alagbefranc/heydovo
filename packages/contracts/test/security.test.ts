@@ -7,8 +7,11 @@ import { z } from "zod";
 import {
   ALL_EVENTS,
   ALL_METHODS,
+  AUTH_AGENT_ENTRYPOINT,
+  authSecurityMethods,
   type MethodDef,
   RPC,
+  SECURE_LINK_PURPOSES_BY_CALLER,
   ServiceName,
   WALLET_ENTRYPOINTS,
   BACKUP_ENTRYPOINTS,
@@ -672,6 +675,47 @@ describe("the allowed-caller tables of wallet-payments and auth-security", () =>
     }
     // Never in the general profile the conversation model reads (D-096 item 8).
     expect(Object.keys(userServiceMethods.getById.output.shape)).not.toContain("email");
+  });
+
+  it("auth-security's AgentApi is what the binding allow-list enforces, and moves no money (D-128 item 2)", () => {
+    const allowFile = fileURLToPath(
+      new URL("../../../infra/bindings/allow-list.json", import.meta.url),
+    );
+    const allow = JSON.parse(readFileSync(allowFile, "utf8")) as {
+      guarded: Record<string, Record<string, string[]>>;
+    };
+    const { name, boundBy, methods, linkPurposes } = AUTH_AGENT_ENTRYPOINT;
+    expect(name).toBe("AgentApi");
+    expect(allow.guarded["auth-security-service"]?.[name]).toEqual([...boundBy]);
+    expect(boundBy).toEqual(["agent-orchestrator"]);
+    expect([...methods].sort()).toEqual([
+      "createSecureLink",
+      "getCommandPolicy",
+      "issueActionCode",
+      "recordCommandSignal",
+      "verifyActionCode",
+    ]);
+    // Each method lists the agent as a caller and is no web route.
+    for (const method of methods) {
+      const def = authSecurityMethods[method];
+      expect(def.callers as readonly string[], method).toContain("agent-orchestrator");
+      expect(def.web, method).toBeUndefined();
+    }
+    // The links it may ask for: the owner's five, each one its caller entry allows; none that
+    // takes a payment, approves one or opens the Vault.
+    expect([...linkPurposes].sort()).toEqual([
+      "factor",
+      "not_me",
+      "pin_reset",
+      "setup",
+      "unfreeze",
+    ]);
+    for (const purpose of linkPurposes) {
+      expect(SECURE_LINK_PURPOSES_BY_CALLER["agent-orchestrator"], purpose).toContain(purpose);
+    }
+    for (const money of ["pin_approve", "pay_link", "topup", "muse_link", "track"] as const) {
+      expect(linkPurposes as readonly string[], money).not.toContain(money);
+    }
   });
 
   it("are what the binding allow-list enforces (infra/bindings/allow-list.json)", () => {
