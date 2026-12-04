@@ -15,7 +15,7 @@ import type { TestProject } from "vitest/node";
  *   superuser (`it_seed`) the tests use to seed what no wallet method creates (a PIN approval,
  *   staff approvals, a Connect account) and to read what they assert;
  * - auth-security-service's real Worker (WalletApi: redeemApproval, redeemStaffApprovals), bundled
- *   by `wrangler deploy --dry-run --outdir` (D-126 item 2: nothing uploaded, no Cloudflare
+ *   by a Wrangler dry run into an output folder (D-126 item 2: nothing uploaded, no Cloudflare
  *   credentials), behind the wallet's real AUTH_SECURITY binding; and the wallet's own bundle;
  * - Stripe's TEST mode, with the key from this process's environment only: TEST_STRIPE_SECRET_KEY
  *   (CI, from the GitHub secret), or TEST_STRIPE_KEY_FILE naming a file of `NAME=value` lines with
