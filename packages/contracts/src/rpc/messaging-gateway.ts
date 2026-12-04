@@ -1,12 +1,13 @@
 import { z } from "zod";
 
-import { E164, IsoUtc } from "../common/primitives";
+import { E164, IdempotencyKey, IsoUtc } from "../common/primitives";
 import { defineMethods } from "./define";
 
 /**
- * messaging-gateway: the only service that talks to Telnyx. Its one RPC method wraps Telnyx Number
+ * messaging-gateway: the only service that talks to Telnyx. `lookupNumber` wraps Telnyx Number
  * Lookup for auth-security, which blocks wallet approvals after a recent SIM change or port
- * (docs/ALGORITHMS.md §7, §18).
+ * (docs/ALGORITHMS.md §7, §18). `relayModel` is the one route to Telnyx's inference for
+ * agent-orchestrator (D-077, D-078 rule 1, D-116).
  */
 
 /**
@@ -19,6 +20,95 @@ export const NumberChangeStatus = z
 
 /** A new SIM in the same number, or the number moved to another carrier. */
 export const NumberChangeKind = z.enum(["sim", "port"]).meta({ id: "NumberChangeKind" });
+
+/**
+ * The models the relay may call on staging (D-116 item 2): Telnyx-hosted, inference in the USA.
+ * The first is the primary; the second is its fallback. Production's come from agent-orchestrator's
+ * evaluations (D-073 item 3).
+ */
+export const RELAY_MODELS = ["moonshotai/Kimi-K3", "zai-org/GLM-5.3"] as const;
+export const RelayModel = z.enum(RELAY_MODELS).meta({ id: "RelayModel" });
+export type RelayModel = z.infer<typeof RelayModel>;
+
+/**
+ * At most 800 tokens of visible reply (D-109 item 2 as amended by D-117): the model's thinking is
+ * not limited per call; a longer visible reply is refused, never cut.
+ */
+export const RELAY_MAX_REPLY_TOKENS = 800;
+/**
+ * The most `max_tokens` a request may ask for: the largest daily allowance (verified, 60,000,
+ * D-109 item 2). messaging-gateway sends the number's remaining allowance, or less if asked (D-117).
+ */
+export const RELAY_MAX_ALLOWANCE = 60_000;
+/** At most 5 tool calls per turn (D-109 item 2). */
+export const RELAY_MAX_TOOL_CALLS = 5;
+
+const RelayText = z.string().max(8_000);
+const ToolName = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
+const ToolCallId = z.string().regex(/^[A-Za-z0-9_.:-]{1,128}$/);
+
+/** A tool call in OpenAI's chat format; `arguments` is the JSON text the model wrote. */
+export const RelayToolCall = z
+  .strictObject({
+    id: ToolCallId,
+    type: z.literal("function"),
+    function: z.strictObject({ name: ToolName, arguments: z.string().max(8_000) }),
+  })
+  .meta({ id: "RelayToolCall" });
+
+const ToolCalls = z.array(RelayToolCall).min(1).max(RELAY_MAX_TOOL_CALLS);
+const hasContentOrCalls = (m: { content: string | null; tool_calls?: unknown[] | undefined }) =>
+  (m.content !== null && m.content !== "") || m.tool_calls !== undefined;
+
+/**
+ * One chat message in OpenAI's format, already masked by agent-orchestrator (never a phone
+ * number, internal id, link token, code or secret; docs/ARCHITECTURE.md). Still a person's words.
+ */
+export const RelayMessage = z
+  .discriminatedUnion("role", [
+    z.strictObject({ role: z.literal("system"), content: RelayText.min(1) }),
+    z.strictObject({ role: z.literal("user"), content: RelayText.min(1) }),
+    z
+      .strictObject({
+        role: z.literal("assistant"),
+        content: RelayText.nullable(),
+        tool_calls: ToolCalls.optional(),
+      })
+      .refine(hasContentOrCalls, { message: "content or tool_calls" }),
+    z.strictObject({ role: z.literal("tool"), tool_call_id: ToolCallId, content: RelayText }),
+  ])
+  .meta({ id: "RelayMessage" });
+
+/** A function tool in OpenAI's format (`toOpenAiFunction` builds them); no retrieval tools. */
+export const RelayTool = z
+  .strictObject({
+    type: z.literal("function"),
+    function: z.strictObject({
+      name: ToolName,
+      description: z.string().max(2_000).optional(),
+      parameters: z
+        .record(z.string(), z.unknown())
+        .refine((schema) => JSON.stringify(schema).length <= 8_000, {
+          message: "parameters over 8000 characters",
+        })
+        .optional(),
+      strict: z.boolean().optional(),
+    }),
+  })
+  .meta({ id: "RelayTool" });
+
+/** Why the relay made no model call, or got no reply (D-116 item 1). */
+export const RelayRefusal = z
+  .enum(["number_budget", "global_ceiling", "kill_switch", "model_failed"])
+  .meta({ id: "RelayRefusal" });
+
+/**
+ * The bound on one request: messages and tools together, as UTF-8 bytes of their JSON (64,000).
+ * messaging-gateway estimates a request's prompt tokens from the same count.
+ */
+export const RELAY_MAX_BYTES = 64_000;
+export const relayRequestBytes = (request: { messages: unknown; tools?: unknown }): number =>
+  new TextEncoder().encode(JSON.stringify([request.messages, request.tools ?? []])).length;
 
 export const messagingGatewayMethods = defineMethods("messaging-gateway", {
   lookupNumber: {
@@ -42,5 +132,53 @@ export const messagingGatewayMethods = defineMethods("messaging-gateway", {
     errors: ["VALIDATION_FAILED"],
     shape: "mixed",
     note: "[CONFIRM] whether Telnyx Number Lookup can report a SIM change or port for Canadian numbers. The answer works either way: if it cannot, every lookup returns `unavailable`, and auth-security decides what `unavailable` means for a PIN reset (open question). A failed lookup is `unavailable`, never an error and never `no_recent_change`.",
+  },
+
+  relayModel: {
+    // It spends the budget and may flip the kill switch, so it is a write: never retried
+    // automatically (a read would be, three times over). The key counts a turn once: a repeat of
+    // the number's last key that day is not a new turn, though its tokens count (they were spent).
+    kind: "write",
+    callers: ["agent-orchestrator"],
+    input: z
+      .strictObject({
+        /** For the per-number budget only; never sent to Telnyx (no `user` field). */
+        phoneE164: E164,
+        /** Whether the number is verified: the lower daily limits and the first ceiling (D-078). */
+        verified: z.boolean(),
+        model: RelayModel,
+        messages: z.array(RelayMessage).min(1).max(60),
+        tools: z.array(RelayTool).min(1).max(32).optional(),
+        toolChoice: z.enum(["none", "auto", "required"]).optional(),
+        /** At most this many tokens (thinking and reply); absent: the number's remaining allowance (D-117). */
+        maxTokens: z.int().min(1).max(RELAY_MAX_ALLOWANCE).optional(),
+        idempotencyKey: IdempotencyKey,
+      })
+      .refine((request) => relayRequestBytes(request) <= RELAY_MAX_BYTES, {
+        message: `messages and tools over ${String(RELAY_MAX_BYTES)} bytes`,
+        path: ["messages"],
+      }),
+    output: z.discriminatedUnion("status", [
+      z.object({
+        status: z.literal("ok"),
+        model: RelayModel,
+        message: z
+          .object({
+            content: z.string().max(16_000).nullable(),
+            tool_calls: ToolCalls.optional(),
+          })
+          .refine(hasContentOrCalls, { message: "content or tool_calls" }),
+        usage: z.object({
+          promptTokens: z.int().nonnegative(),
+          completionTokens: z.int().nonnegative(),
+        }),
+      }),
+      z.object({ status: z.literal("refused"), reason: RelayRefusal }),
+    ]),
+    errors: ["VALIDATION_FAILED", "UNAVAILABLE"],
+    sensitive: ["phoneE164", "messages"],
+    sensitiveOutput: ["message"],
+    shape: "designed",
+    note: "D-116, D-117. Models and region USA (`mode: strict`) are fixed in messaging-gateway's code. `max_tokens` sent to Telnyx is the number's remaining daily allowance less the prompt estimate (or `maxTokens` if lower), recomputed for each try, so all tries stay within the number's day; the model's thinking is not limited per call. A visible reply over 800 tokens is a bad reply. Refusals: `kill_switch` (on: no model call), `number_budget` (the number's turns, or its tokens used + this call's prompt estimate reach its daily limit: verified 40 / 60,000, unverified 10 / 15,000, D-109), `global_ceiling` (the day's spend so far, reported and estimated, has reached 70% of the day's share of the month's budget, for an unverified number, or 100%, for anyone), `model_failed` (the primary, one retry, then the fallback, D-078 rule 8; a 4xx other than 429 is not retried; a visible reply over 800 tokens). Once the spend Telnyx reported reaches 100% of the day's share the kill switch flips and stays on. More than 5 tool calls in a reply are cut to the first 5. agent-orchestrator answers a refusal with its fixed reply.",
   },
 });

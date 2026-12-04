@@ -3,6 +3,7 @@ import { z } from "zod";
 
 import { AGENT_TOOLS, toOpenAiFunction } from "../src/agent-tools";
 import type { ToolDef, ToolGuard } from "../src/agent-tools/define";
+import { RelayTool } from "../src/rpc/messaging-gateway";
 import { TOOL_FIXTURES } from "./fixtures/tools";
 
 const NAMES = [
@@ -182,5 +183,14 @@ describe.each(tools.map((def) => [def.name, def] as const))("tool %s", (name, de
     expect(GUARDS[def.guard]).toBe(true);
     expect(def.description.length).toBeGreaterThan(10);
     expect(def.description.length).toBeLessThanOrEqual(200);
+  });
+});
+
+describe("the model relay carries every tool", () => {
+  it("each tool's OpenAI function fits messaging-gateway's RelayTool", () => {
+    for (const def of Object.values(AGENT_TOOLS)) {
+      const tool = { type: "function", function: toOpenAiFunction(def) };
+      expect(RelayTool.safeParse(tool).success, def.name).toBe(true);
+    }
   });
 });

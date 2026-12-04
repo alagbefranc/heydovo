@@ -615,6 +615,10 @@
     "status": "draft",
     "fingerprint": "7d0647eb6d8203a5"
   },
+  "rpc:messaging-gateway.relayModel@1": {
+    "status": "draft",
+    "fingerprint": "cf44d3fbc0f8c0bf"
+  },
   "rpc:notification-service.sendEmailConfirm@1": {
     "status": "draft",
     "fingerprint": "516ef7d10210d410"

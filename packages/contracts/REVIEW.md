@@ -6,7 +6,7 @@ Every contract is a **v1 draft** until its service is built. "From" says where a
 `documented` (written in the docs), `designed` (worked out in this package) or `mixed`.
 A named type such as `Uuid`, `Cents` or `E164` is defined in `src/common`.
 
-Totals: 143 methods (67 web-facing), 92 events, 22 agent tools, 49 templates.
+Totals: 144 methods (67 web-facing), 92 events, 22 agent tools, 49 templates.
 
 ## admin-service
 
@@ -173,6 +173,7 @@ Totals: 143 methods (67 web-facing), 92 events, 22 agent tools, 49 templates.
 | Method | Kind | Exposure | Called by | Input | Output | Never logged | From | Open question |
 |---|---|---|---|---|---|---|---|---|
 | `lookupNumber` | read | internal | auth-security-service | { phoneE164: E164 } | { status: NumberChangeStatus, kind?: NumberChangeKind, changedAt?: IsoUtc, checkedAt: IsoUtc } | – | mixed | [CONFIRM] whether Telnyx Number Lookup can report a SIM change or port for Canadian numbers. The answer works either way: if it cannot, every lookup returns `unavailable`, and auth-security decides what `unavailable` means for a PIN reset (open question). A failed lookup is `unavailable`, never an error and never `no_recent_change`. |
+| `relayModel` | write | internal | agent-orchestrator | { phoneE164: E164, verified: boolean, model: RelayModel, messages: RelayMessage[], tools?: RelayTool[], toolChoice?: "none" \| "auto" \| "required", maxTokens?: int, idempotencyKey: IdempotencyKey } | { status: "ok", model: RelayModel, message: { content: string \| null, tool_calls?: RelayToolCall[] }, usage: { promptTokens: int, completionTokens: int } } \| { status: "refused", reason: RelayRefusal } | in: phoneE164, in: messages, out: message | designed | D-116, D-117. Models and region USA (`mode: strict`) are fixed in messaging-gateway's code. `max_tokens` sent to Telnyx is the number's remaining daily allowance less the prompt estimate (or `maxTokens` if lower), recomputed for each try, so all tries stay within the number's day; the model's thinking is not limited per call. A visible reply over 800 tokens is a bad reply. Refusals: `kill_switch` (on: no model call), `number_budget` (the number's turns, or its tokens used + this call's prompt estimate reach its daily limit: verified 40 / 60,000, unverified 10 / 15,000, D-109), `global_ceiling` (the day's spend so far, reported and estimated, has reached 70% of the day's share of the month's budget, for an unverified number, or 100%, for anyone), `model_failed` (the primary, one retry, then the fallback, D-078 rule 8; a 4xx other than 429 is not retried; a visible reply over 800 tokens). Once the spend Telnyx reported reaches 100% of the day's share the kill switch flips and stays on. More than 5 tool calls in a reply are cut to the first 5. agent-orchestrator answers a refusal with its fixed reply. |
 
 ### Events it publishes
 

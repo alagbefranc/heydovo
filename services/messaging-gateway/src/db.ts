@@ -2,15 +2,16 @@ import { postgresOutbox } from "@heydovo/sdk";
 import type { SqlDb, SqlTx } from "@heydovo/sdk";
 import { Client } from "pg";
 
+import type { RelayStore } from "./relay";
 import type { Channel, DeliveredChannel, InboundType, OutboundStatus, Store, Tx } from "./store";
 
 /**
  * The one data module of messaging-gateway (docs/SECURITY.md, Platform; docs/RLS_POLICIES.md), from
  * user-service's pattern: every query runs inside `withActor`, one short transaction with the actor
  * set transaction-locally, so a pooled Hyperdrive connection never carries it over. Parameterised
- * single statements only. The webhook acts for no known person: actor kind `system`.
- * infra/db/tests/21_messaging_inbound.sql and 22_messaging_sending.sql run every statement below
- * verbatim as svc_messaging_app (test/db.test.ts keeps the texts equal).
+ * single statements only. The webhook and the relay act for no known person: actor kind `system`.
+ * infra/db/tests/21_messaging_inbound.sql, 22_messaging_sending.sql and 23_messaging_relay.sql run
+ * every statement below verbatim as svc_messaging_app (test/db.test.ts keeps the texts equal).
  */
 
 export interface Queryable {
@@ -138,6 +139,76 @@ export const RECEIPT_SQL = `update messaging.outbound_messages set status = $2,
   where provider_message_id = $1 and status in ('sending', 'sent', 'unconfirmed', 'unknown')
     and not (status = 'unconfirmed' and $2 = 'sent')
   returning id, to_e164, channel_delivered`;
+
+// --- The model relay (src/relay.ts; migration 0023) ---------------------------------------------
+export const RELAY_KILL_SWITCH_SQL =
+  "select key from messaging.relay_flags where key = 'kill_switch'";
+/**
+ * One more turn for the number that day, atomically (the row is locked by the upsert): refused
+ * once its tokens pass $5 (its limit less this call's prompt estimate), or its turns reach their
+ * limit unless this is a repeat of its last key. Returns the tokens it has used.
+ */
+export const RELAY_RESERVE_SQL = `insert into messaging.relay_usage as u (phone_hash, day, turns,
+  tokens, last_key) values ($1, $2, 1, 0, $3)
+  on conflict (phone_hash, day) do update set
+    turns = u.turns + case when u.last_key = excluded.last_key then 0 else 1 end,
+    last_key = excluded.last_key
+  where u.tokens <= $5::int and (u.last_key = excluded.last_key or u.turns < $4::int)
+  returning turns, tokens`;
+export const RELAY_DAY_SPEND_SQL = `select micro_usd, estimated_usd from messaging.relay_spend
+  where day = $1`;
+export const RELAY_TOKENS_SQL = `update messaging.relay_usage set tokens = tokens + $3::int
+  where phone_hash = $1 and day = $2`;
+/** Reported spend in micro_usd, estimated in estimated_usd; returns the day's reported total. */
+export const RELAY_SPEND_ADD_SQL = `insert into messaging.relay_spend as s (day, micro_usd,
+  estimated_usd) values ($1, $2, $3) on conflict (day) do update set
+    micro_usd = s.micro_usd + excluded.micro_usd,
+    estimated_usd = s.estimated_usd + excluded.estimated_usd
+  returning micro_usd`;
+export const RELAY_MONTH_SQL = `select coalesce(sum(micro_usd + estimated_usd), 0)::bigint as micro_usd
+  from messaging.relay_spend where day >= $1 and day < $2`;
+/** Each flag once: the kill switch, and each month's 50% and 80% warnings. */
+export const RELAY_FLAG_SQL = `insert into messaging.relay_flags (key, at, reason)
+  values ($1, $2, $3) on conflict (key) do nothing returning key`;
+
+/** The relay's store: each call one short transaction as system. */
+export function postgresRelayStore(connect: Connect): RelayStore {
+  const rows = (db: Queryable, text: string, values: readonly unknown[]) =>
+    db.query(text, values).then((r) => r.rows as Record<string, unknown>[]);
+  return {
+    killSwitchOn: () =>
+      withSystem(connect, async (db) => (await rows(db, RELAY_KILL_SWITCH_SQL, [])).length > 0),
+    reserveTurn: (hash, day, key, maxTurns, tokenRoom) =>
+      withSystem(connect, async (db) => {
+        const row = (await rows(db, RELAY_RESERVE_SQL, [hash, day, key, maxTurns, tokenRoom]))[0];
+        return row === undefined ? undefined : Number(row["tokens"]);
+      }),
+    daySpend: (day) =>
+      withSystem(connect, async (db) => {
+        const row = (await rows(db, RELAY_DAY_SPEND_SQL, [day]))[0];
+        return {
+          reported: Number(row?.["micro_usd"] ?? 0),
+          estimated: Number(row?.["estimated_usd"] ?? 0),
+        };
+      }),
+    record: (hash, day, tokens, microUsd, reported, monthStart, nextMonth) =>
+      withSystem(connect, async (db) => {
+        await db.query(RELAY_TOKENS_SQL, [hash, day, tokens]);
+        const spend = reported ? [microUsd, 0] : [0, microUsd];
+        const dayRow = (await rows(db, RELAY_SPEND_ADD_SQL, [day, ...spend]))[0];
+        const monthRow = (await rows(db, RELAY_MONTH_SQL, [monthStart, nextMonth]))[0];
+        return {
+          day: Number(dayRow?.["micro_usd"] ?? 0),
+          month: Number(monthRow?.["micro_usd"] ?? 0),
+        };
+      }),
+    setFlag: (key, at, reason) =>
+      withSystem(
+        connect,
+        async (db) => (await rows(db, RELAY_FLAG_SQL, [key, at, reason])).length > 0,
+      ),
+  };
+}
 
 const outbox = postgresOutbox("messaging");
 

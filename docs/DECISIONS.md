@@ -1238,3 +1238,17 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Owner action:** ask Telnyx support to enable Canadian Number Lookup data on the account (docs/PENDING.md).
 - **Consequences (docs aligned, D-052):** no lookup is ever "clean", so a PIN set through the name-and-address fallback (D-082 3.2, D-091 item 2) unfreezes only through staff; and the lookup does not stop a SIM swap, so what `unavailable` allows before a reset or a first factor (docs/ALGORITHMS.md §7) is auth-security's open question for the owner [CONFIRM].
 - **Status:** Approved.
+
+### D-116 The model relay's contract; staging's models
+- **Question:** step 8 slice 4 needs the relay's contract (D-078 rule 1, docs/CONTRACTS.md "Changes for D-074 to D-078") and the models staging may use (D-073 item 3: none approved for production).
+- **Decision** (the owner, 2026-12-03):
+  1. **Contract:** one internal method, `relayModel`, on its own messaging-gateway entrypoint that agent-orchestrator alone binds (its infra/bindings/allow-list.json row included). Input: the masked messages and tool schemas, the model asked for, and the number and whether it is verified (for the budgets; never sent to Telnyx). Output: the model's reply, or a refusal naming why: the number's daily budget, the first global ceiling (unverified numbers), the kill switch, or the model failing after one retry and the fallback. In this slice the kill switch is flipped by the second global ceiling; flipping it by hand (staff) and the alert come in the next slice.
+  2. **Staging models** (Telnyx-hosted, inference in the USA): `moonshotai/Kimi-K3`, falling back to `zai-org/GLM-5.3`. Staging only; production's models still come from agent-orchestrator's evaluations.
+  3. The limits are D-109 item 2's.
+- **Status:** Approved.
+
+### D-117 The model's thinking is not limited per reply
+- **Question:** Telnyx counts a reasoning model's thinking inside `max_tokens`, so D-109 item 2's "at most 800 tokens per reply" would also cap the thinking of the staging models (D-116), which cannot be set lower or higher (`supported_reasoning_efforts` is null).
+- **Decision** (the owner, 2026-12-03, "dont limit the thinking please"): the relay does not cap thinking per call. `max_tokens` is the number's remaining daily token allowance (D-109 item 2: 60,000 verified, 15,000 unverified), capped at the model's own maximum; the daily per-number and global budgets still bound the cost. The 800-token limit applies to the visible reply only: a longer visible reply is refused as a bad reply (no truncated text is passed on).
+- **Amends:** D-109 item 2's per-reply limit.
+- **Status:** Approved.
