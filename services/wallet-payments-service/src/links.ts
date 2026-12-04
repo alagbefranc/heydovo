@@ -27,6 +27,7 @@ async function newSession(
     amountCents: number;
   },
 ) {
+  const expiresAt = Math.floor((deps.now() + SESSION_MS) / 1000);
   try {
     return await deps.stripe.createCheckoutSession({
       amountCents: link.amountCents,
@@ -38,11 +39,14 @@ async function newSession(
         refId: link.refId,
         part: link.part,
       },
-      expiresAt: Math.floor((deps.now() + SESSION_MS) / 1000),
+      expiresAt,
       successUrl: `${deps.urls.securePages}/paid`,
       cancelUrl: `${deps.urls.securePages}/pay-cancelled`,
       transferGroup: link.refId,
-      idempotencyKey: `wallet:link:${link.holdId}`,
+      // The expiry is part of the key: Stripe refuses a key sent again with other parameters, so a
+      // retry after our write was lost asks for a fresh session. The first one was never handed
+      // out (its URL is only in the answer that was lost) and closes on its own in 31 minutes.
+      idempotencyKey: `wallet:link:${link.holdId}:${expiresAt}`,
     });
   } catch (error) {
     stripeRefusal(error, "CONFLICT");

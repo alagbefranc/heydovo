@@ -263,20 +263,28 @@ export async function runPayouts(
   if (+dayEnd(input.period.to) > deps.now()) throw refuse("CONFLICT");
   const cutoff = new Date(Math.min(+dayEnd(input.period.to), deps.now() - bufferDays * DAY_MS));
   const workflowId = `payouts:${input.period.from}:${input.period.to}`;
-  const vendors = await deps.store.tx(SYSTEM, (tx) => tx.vendorsWithPayable(VENDORS_PER_RUN));
-  // More vendors than one run pays: the rest wait for the next run; finance hears of it.
-  if (vendors.length === VENDORS_PER_RUN) log.error("payout run full", { vendors: vendors.length });
-  for (const vendorId of vendors) {
-    try {
-      await payVendor(deps, vendorId, input.period, cutoff, correlationId);
-    } catch (error) {
-      log.error("payout failed", { errorType: error instanceof Error ? error.name : typeof error });
+  // A page of vendors at a time, in id order, until a short page: every vendor is reached.
+  let after = "";
+  for (;;) {
+    const page = await deps.store.tx(SYSTEM, (tx) =>
+      tx.vendorsWithPayable(after, VENDORS_PER_PAGE),
+    );
+    for (const vendorId of page) {
+      try {
+        await payVendor(deps, vendorId, input.period, cutoff, correlationId);
+      } catch (error) {
+        log.error("payout failed", {
+          errorType: error instanceof Error ? error.name : typeof error,
+        });
+      }
     }
+    if (page.length < VENDORS_PER_PAGE) break;
+    after = page.at(-1) ?? "";
   }
   return { workflowId };
 }
 
-const VENDORS_PER_RUN = 500;
+const VENDORS_PER_PAGE = 500;
 const UNSETTLED: PayoutRow["status"][] = ["pending", "failed"];
 
 /**

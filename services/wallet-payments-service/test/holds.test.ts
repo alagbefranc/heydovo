@@ -481,6 +481,22 @@ describe("capture: the charge at fulfilment, never more than approved (D-089 ite
 });
 
 describe("release (§6, §12)", () => {
+  it("a part released while Stripe captures: the capture rechecks the amount under the lock and refuses", async () => {
+    const t = harness();
+    withCard(t);
+    const { holdId } = await placeHold(t);
+    const capturePaymentIntent = t.deps.stripe.capturePaymentIntent.bind(t.deps.stripe);
+    t.deps.stripe.capturePaymentIntent = async (input) => {
+      const out = await capturePaymentIntent(input);
+      await t.h.release({ holdId, amountCents: 1000, idempotencyKey: key() }, meta());
+      return out;
+    };
+    await expect(
+      t.h.capture({ holdId, splits: splits(), idempotencyKey: key() }, meta()),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(t.db.state.posts).toHaveLength(0);
+  });
+
   it("a whole release cancels the hold at Stripe and costs nothing; a part lowers what may be charged", async () => {
     const t = harness();
     withCard(t);

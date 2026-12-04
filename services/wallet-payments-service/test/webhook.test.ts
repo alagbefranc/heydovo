@@ -89,6 +89,30 @@ describe("pay by link (D-076): Checkout Session, held when Stripe says paid", ()
     expect(t.stripe.sessions).toHaveLength(2);
   });
 
+  it("a lost database after Stripe made the session: a later retry with the same key still gets a link", async () => {
+    const t = harness();
+    const input = {
+      userId: USER,
+      refType: "order" as const,
+      refId: uuidv7(),
+      amountCents: 5182,
+      idempotencyKey: key(),
+    };
+    // The key lookup and the link lookup succeed; the write transaction after Stripe fails.
+    const original = t.db.store.tx.bind(t.db.store);
+    let n = 0;
+    t.db.store.tx = (actor, work, access) =>
+      ++n === 3 ? Promise.reject(new Error("db down")) : original(actor, work, access);
+    await expect(t.h.createPaymentLink(input, meta())).rejects.toMatchObject({
+      code: "UNAVAILABLE",
+    });
+    t.db.store.tx = original;
+    t.advance(60_000);
+    const out = (await t.h.createPaymentLink(input, meta())) as { url: string; expiresAt: string };
+    expect(Date.parse(out.expiresAt) - t.now()).toBe(31 * 60_000);
+    expect(t.db.state.links).toHaveLength(1);
+  });
+
   it("a verified completed session becomes a hold: clearing to user_hold, payment.succeeded, hold.created", async () => {
     const t = harness();
     const a = await linkFor(t);

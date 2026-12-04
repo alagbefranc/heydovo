@@ -179,9 +179,11 @@ create table wallet.refunds (
   points_returned integer not null default 0 check (points_returned >= 0),
   created_at timestamptz not null default now()
 );
--- Idempotent per ref, reason and item (§20).
+-- Idempotent per ref, reason and item (§20). A person's goodwill (or other) refund can be given
+-- more than once on the same ref: only its own idempotency key repeats it.
 create unique index refunds_once on wallet.refunds
-  (ref_type, ref_id, reason_kind, coalesce(item_id, '00000000-0000-0000-0000-000000000000'::uuid));
+  (ref_type, ref_id, reason_kind, coalesce(item_id, '00000000-0000-0000-0000-000000000000'::uuid))
+  where reason_kind not in ('goodwill', 'other');
 create index refunds_photo on wallet.refunds (user_id, created_at) where reason_kind = 'item_issue';
 alter table wallet.refunds enable row level security;
 alter table wallet.refunds force row level security;

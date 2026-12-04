@@ -46,6 +46,7 @@ export function fakeStripe() {
   const failures: { method: string; failure: StripeFailure; code?: string }[] = [];
   const answers: { method: string; status: HoldStatus }[] = [];
   const calls: string[] = [];
+  const sessionParams = new Map<string, string>();
   let expireAuthorisations = false;
 
   const failIfScripted = (method: string) => {
@@ -176,6 +177,12 @@ export function fakeStripe() {
     },
     createCheckoutSession: (input) => {
       failIfScripted("createCheckoutSession");
+      // As Stripe: a key used again with other parameters is refused (idempotency_error).
+      const params = JSON.stringify({ ...input, idempotencyKey: undefined });
+      const first = sessionParams.get(input.idempotencyKey);
+      if (first !== undefined && first !== params)
+        return Promise.reject(new StripeError("invalid", "idempotency_error"));
+      sessionParams.set(input.idempotencyKey, params);
       return once(input.idempotencyKey, () => {
         const id = next("cs_test");
         sessions.push({ id, amount: input.amountCents, metadata: { ...input.metadata } });

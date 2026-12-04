@@ -152,6 +152,15 @@ export function memoryStore() {
       return { count: rows.length, cents: rows.reduce((a, r) => a + r.amountCents, 0) };
     },
     insertRefund(row) {
+      // refunds_once (0028): one refund per ref, reason and item, except a person's goodwill/other.
+      const same = (r: typeof row) =>
+        !["goodwill", "other"].includes(row.reasonKind) &&
+        r.refType === row.refType &&
+        r.refId === row.refId &&
+        r.reasonKind === row.reasonKind &&
+        (r.itemId ?? null) === (row.itemId ?? null);
+      if (s.refunds.some(same))
+        throw Object.assign(new Error("one refund per ref, reason and item"), { code: "23505" });
       s.refunds.push(copy(row));
     },
 
@@ -205,7 +214,7 @@ export function memoryStore() {
         .filter((l) => l.account === account)
         .reduce((a, l) => a + l.amountCents, 0);
     },
-    vendorsWithPayable(limit) {
+    vendorsWithPayable(after, limit) {
       return [
         ...new Set(
           s.posts
@@ -214,6 +223,7 @@ export function memoryStore() {
             .map((l) => l.account.slice("vendor_payable:".length)),
         ),
       ]
+        .filter((v) => v > after)
         .sort()
         .slice(0, limit);
     },
@@ -234,6 +244,9 @@ export function memoryStore() {
       return true;
     },
     pointsBalance(userId, now) {
+      // Postgres rejects an extended-year ISO time ("+275760-...") as a timestamptz.
+      if (!/^\d{4}-/.test(now.toISOString()))
+        throw new Error("time zone displacement out of range");
       const mine = s.points.filter((p) => p.userId === userId);
       return {
         available: mine.filter((p) => p.availableAt <= now).reduce((a, p) => a + p.points, 0),

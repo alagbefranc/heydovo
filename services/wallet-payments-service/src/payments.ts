@@ -281,7 +281,8 @@ export async function capture(
     work: async (tx, p) => {
       const h = await tx.hold(input.holdId, true);
       if (h === undefined) throw refuse("NOT_FOUND");
-      if (h.status !== "held") throw refuse("CONFLICT");
+      // A part released since prepare read the hold: never record more than is now approved.
+      if (h.status !== "held" || p.total > h.amountCents) throw refuse("CONFLICT");
       const now = new Date(deps.now());
       const source = h.kind === "card" ? ACCOUNT.stripeClearing : userHold(h.id);
       const posted = await tx.post({

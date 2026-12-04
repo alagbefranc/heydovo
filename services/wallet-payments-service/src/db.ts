@@ -178,8 +178,8 @@ export const BALANCE_SQL = `select coalesce(sum(e.amount_cents), 0)::bigint as b
   from wallet.ledger_entries e join wallet.ledger_transactions t on t.id = e.transaction_id
   where e.account = $1 and ($2::timestamptz is null or t.created_at <= $2)`;
 export const VENDORS_WITH_PAYABLE_SQL = `select distinct substr(account, 16) as vendor_id
-  from wallet.ledger_entries where account like 'vendor\\_payable:%'
-  order by 1 limit $1`;
+  from wallet.ledger_entries where account like 'vendor\\_payable:%' and account > $1
+  order by 1 limit $2`;
 export const VENDOR_DUE_SQL = `select coalesce(-sum(e.amount_cents), 0)::bigint as due
   from wallet.ledger_entries e join wallet.ledger_transactions t on t.id = e.transaction_id
   where e.account = $1 and (e.amount_cents > 0 or t.created_at <= $2)`;
@@ -653,10 +653,13 @@ export function postgresTx(db: Queryable): Tx {
       ]),
     balance: async (account, at) =>
       (await field(z.object({ balance: Int }), BALANCE_SQL, [account, iso(at)])).balance,
-    vendorsWithPayable: async (limit) =>
-      (await many(z.object({ vendor_id: z.string() }), VENDORS_WITH_PAYABLE_SQL, [limit])).map(
-        (r) => r.vendor_id,
-      ),
+    vendorsWithPayable: async (after, limit) =>
+      (
+        await many(z.object({ vendor_id: z.string() }), VENDORS_WITH_PAYABLE_SQL, [
+          `vendor_payable:${after}`,
+          limit,
+        ])
+      ).map((r) => r.vendor_id),
     vendorPayableDue: async (vendorId, cutoff) =>
       (
         await field(z.object({ due: Int }), VENDOR_DUE_SQL, [

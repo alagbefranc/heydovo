@@ -216,8 +216,8 @@ export interface Tx {
   ): Promise<LedgerEntryView[]>;
   /** The account's balance (debits positive) from entries created at or before `at`. */
   balance(account: string, at?: Date): Promise<number>;
-  /** Accounts with a vendor payable that may be due, at most `limit`. */
-  vendorsWithPayable(limit: number): Promise<string[]>;
+  /** Vendors with a payable that may be due, ids after `after` ("" for the first), at most `limit`. */
+  vendorsWithPayable(after: string, limit: number): Promise<string[]>;
   /**
    * A vendor's payable due for payout (§13): credits up to `cutoff` (orders completed more than the
    * buffer ago) and every debit (payouts, vendor-fault refunds), as a positive amount owed.

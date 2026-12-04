@@ -27,8 +27,9 @@ async function cancelPoints(
   kind: "cancel" | "expire",
   key: string,
 ) {
-  // Every point counts here, arrived or not (the end of time as "now").
-  const { available } = await tx.pointsBalance(userId, new Date(8.64e15));
+  // Every point counts here, arrived or not.
+  const balance = await tx.pointsBalance(userId, now);
+  const available = balance.available + balance.arriving;
   if (available <= 0) return 0;
   await tx.insertPoints({
     id: await stableId(`points:${key}`),

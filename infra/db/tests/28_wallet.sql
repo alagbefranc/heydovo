@@ -7,7 +7,7 @@
 -- added by this test (ids below) and rolled back with it, and every assertion is filtered to those
 -- rows, so it can run on a database in use (--existing).
 \ir helpers.psql
-select plan(190);
+select plan(193);
 
 \set user_a 00000000-0000-7000-8000-00000000c801
 \set user_b 00000000-0000-7000-8000-00000000c802
@@ -25,6 +25,8 @@ select plan(190);
 \set tx_2 00000000-0000-7000-8000-00000000c842
 \set refund_1 00000000-0000-7000-8000-00000000c851
 \set refund_2 00000000-0000-7000-8000-00000000c852
+\set refund_3 00000000-0000-7000-8000-00000000c853
+\set refund_4 00000000-0000-7000-8000-00000000c854
 \set cb_1 00000000-0000-7000-8000-00000000c861
 \set payout_1 00000000-0000-7000-8000-00000000c871
 \set link_1 00000000-0000-7000-8000-00000000c881
@@ -483,9 +485,13 @@ select is(pg_temp.w($sql$select coalesce(sum(e.amount_cents), 0)::bigint as bala
   where e.account = $1 and ($2::timestamptz is null or t.created_at <= $2)$sql$, :'sys', array['vendor_payable:' || :'vendor_v', null]),
   '[{"balance": -3800}]'::jsonb, 'BALANCE_SQL');
 select is(pg_temp.w($sql$select distinct substr(account, 16) as vendor_id
-  from wallet.ledger_entries where account like 'vendor\_payable:%'
-  order by 1 limit $1$sql$, :'sys', array['1000']) @> jsonb_build_array(
+  from wallet.ledger_entries where account like 'vendor\_payable:%' and account > $1
+  order by 1 limit $2$sql$, :'sys', array['vendor_payable:', '1000']) @> jsonb_build_array(
   jsonb_build_object('vendor_id', :'vendor_v')), true, 'VENDORS_WITH_PAYABLE_SQL: the vendor id from the account');
+select is(pg_temp.w($sql$select distinct substr(account, 16) as vendor_id
+  from wallet.ledger_entries where account like 'vendor\_payable:%' and account > $1
+  order by 1 limit $2$sql$, :'sys', array['vendor_payable:' || :'vendor_v', '1000']) @> jsonb_build_array(
+  jsonb_build_object('vendor_id', :'vendor_v')), false, 'VENDORS_WITH_PAYABLE_SQL: the next page starts after the cursor');
 select is(pg_temp.w($sql$select coalesce(-sum(e.amount_cents), 0)::bigint as due
   from wallet.ledger_entries e join wallet.ledger_transactions t on t.id = e.transaction_id
   where e.account = $1 and (e.amount_cents > 0 or t.created_at <= $2)$sql$, :'sys', array['vendor_payable:' || :'vendor_v', (now() - interval '7 days')::text]),
@@ -611,6 +617,16 @@ select is(pg_temp.w($sql$select id, hold_id, user_id, ref_type, ref_id, item_id,
 select is(
   pg_temp.as_actor('svc_wallet_app', :'sys', format('update wallet.refunds set amount_cents = 1 where id = %L', :'refund_1')),
   '42501', 'a refund is never changed');
+select is(pg_temp.w($sql$insert into wallet.refunds (id, hold_id, user_id, ref_type, ref_id,
+  item_id, reason_kind, amount_cents, points_returned, created_at)
+  values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)$sql$, :'sys',
+  array[:'refund_3', :'hold_1', :'user_a', 'order', :'order_1', null, 'goodwill', '100', '0', now()::text]),
+  '1'::jsonb, 'REFUND_INSERT_SQL: a goodwill refund');
+select is(pg_temp.w($sql$insert into wallet.refunds (id, hold_id, user_id, ref_type, ref_id,
+  item_id, reason_kind, amount_cents, points_returned, created_at)
+  values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)$sql$, :'sys',
+  array[:'refund_4', :'hold_1', :'user_a', 'order', :'order_1', null, 'goodwill', '100', '0', now()::text]),
+  '1'::jsonb, 'a second goodwill refund on the same ref is its own refund (only its key repeats it)');
 
 -- Dovo Points (§6, D-089) ---------------------------------------------------------------------------
 select is(pg_temp.w($sql$insert into wallet.points_entries (id, user_id, kind, points,
@@ -927,8 +943,8 @@ select is(jsonb_typeof(pg_temp.param_types($sql$select user_id from wallet.custo
 select is(jsonb_typeof(pg_temp.param_types($sql$delete from wallet.saved_cards where user_id = $1$sql$)), 'array', 'VAULT_ERASE_CARDS_SQL prepares');
 select is(jsonb_typeof(pg_temp.param_types($sql$delete from wallet.customers where user_id = $1$sql$)), 'array', 'VAULT_ERASE_CUSTOMER_SQL prepares');
 select is(jsonb_typeof(pg_temp.param_types($sql$select distinct substr(account, 16) as vendor_id
-  from wallet.ledger_entries where account like 'vendor\_payable:%'
-  order by 1 limit $1$sql$)), 'array', 'VENDORS_WITH_PAYABLE_SQL prepares');
+  from wallet.ledger_entries where account like 'vendor\_payable:%' and account > $1
+  order by 1 limit $2$sql$)), 'array', 'VENDORS_WITH_PAYABLE_SQL prepares');
 select is(jsonb_typeof(pg_temp.param_types($sql$select coalesce(-sum(e.amount_cents), 0)::bigint as due
   from wallet.ledger_entries e join wallet.ledger_transactions t on t.id = e.transaction_id
   where e.account = $1 and (e.amount_cents > 0 or t.created_at <= $2)$sql$)), 'array', 'VENDOR_DUE_SQL prepares');

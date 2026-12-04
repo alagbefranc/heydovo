@@ -60,6 +60,36 @@ describe("payouts (§13): what is due after the dispute buffer, once per vendor 
     expect(isBalanced(t.db.allLines())).toBe(true);
   });
 
+  it("more vendors than one page: the run pages on, so a vendor past the first 500 is paid too", async () => {
+    const t = harness();
+    withCard(t);
+    t.db.seed.connect(VENDOR, "acct_fakeVENDOR01");
+    // 500 vendors whose ids sort before VENDOR's, each with a payable already settled.
+    const lines = Array.from({ length: 500 }, (_, i) => {
+      const account = `vendor_payable:0000${String(i).padStart(4, "0")}-0000-7000-8000-000000000000`;
+      return [
+        { account, amountCents: 100 },
+        { account, amountCents: -100 },
+      ];
+    }).flat();
+    t.db.state.posts.push({
+      id: uuidv7(),
+      kind: "adjustment",
+      entryKey: "settled-vendors",
+      lines,
+      createdAt: new Date(NOW - 30 * DAY),
+    });
+    await sale(t, 4000);
+    t.advance(9 * DAY);
+    await t.h.runPayouts(
+      { period: { from: day(NOW - DAY), to: day(NOW + DAY) }, idempotencyKey: key() },
+      meta(),
+    );
+    expect(t.stripe.transfers).toEqual([
+      expect.objectContaining({ destination: "acct_fakeVENDOR01", amount: 3800 }),
+    ]);
+  });
+
   it("no payout account yet, or nothing due: nothing is sent; a failed transfer is retried by the next run", async () => {
     const t = harness();
     withCard(t);
