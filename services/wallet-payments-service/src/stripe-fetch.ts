@@ -375,14 +375,19 @@ export function stripeOverFetch(options: { secretKey: string; fetch: Fetch }): S
       return first === undefined ? undefined : { id: first.id, amountCents: first.amount };
     },
 
-    createRecipientAccount: async ({ vendorId, idempotencyKey }) =>
+    createRecipientAccount: async ({ vendorId, contactEmail, idempotencyKey }) =>
       call(z.object({ id: StripeId("acct") }), {
         method: "POST",
         path: "/v2/core/accounts",
         json: {
+          contact_email: contactEmail,
           dashboard: "express",
           identity: { country: "ca" },
-          defaults: { currency: "cad" },
+          defaults: {
+            currency: "cad",
+            // The platform carries losses and Stripe's fees (the owner, 2026-12-04).
+            responsibilities: { fees_collector: "application", losses_collector: "application" },
+          },
           configuration: {
             recipient: {
               capabilities: { stripe_balance: { stripe_transfers: { requested: true } } },

@@ -153,9 +153,12 @@ const PLATFORM_PAYS: readonly Reason[] = ["goodwill", "other"];
 /**
  * A refund after the charge (§6, §12), money back to the card through Stripe: vendor fault from
  * the vendor's payable, goodwill from refund_expense, anything else reverses the charge's lines in
- * proportion. Proportional refunds are cumulative (the share up to `refundedBefore + refundCents`
- * minus the share up to `refundedBefore`), so refunds in pieces end exactly where one full refund
- * ends. `charged` is the charge's own lines; its first line is the source.
+ * proportion to what is still left of each. "Left" is the charged line plus what earlier refunds of
+ * this charge (`reversedBefore`, every line they posted) already took back, so no line is ever
+ * reversed past zero: a store is never charged back more than it was credited (the owner,
+ * 2026-12-04), and after a vendor-fault refund the rest comes from the platform's lines. Refunds
+ * in pieces end exactly where one full refund ends. `charged` is the charge's own lines; its first
+ * line is the source.
  */
 export function refundLines(
   charged: readonly Line[],
@@ -164,21 +167,28 @@ export function refundLines(
     refundedBefore: number;
     refundCents: number;
     chargedCents: number;
-    /** What earlier refunds of this charge already took back from the vendor's payable. */
-    vendorBorneBefore?: number;
+    /** Every line earlier refunds of this charge posted. */
+    reversedBefore: readonly Line[];
   },
 ): Line[] {
   if (r.refundCents <= 0 || r.refundedBefore + r.refundCents > r.chargedCents) {
     throw new Error("refundLines: outside what was charged");
   }
   const back = { account: ACCOUNT.stripeClearing, amountCents: -r.refundCents };
+  const rest = charged.slice(1).map((l) => ({
+    account: l.account,
+    amountCents:
+      l.amountCents +
+      r.reversedBefore
+        .filter((e) => e.account === l.account)
+        .reduce((sum, e) => sum + e.amountCents, 0),
+  }));
   if (VENDOR_FAULT.includes(r.reason)) {
-    const vendor = charged.find((l) => l.account.startsWith("vendor_payable:"));
+    const vendor = rest.find((l) => l.account.startsWith("vendor_payable:"));
     if (vendor === undefined) throw new Error("refundLines: no vendor on the charge");
-    // Never more than the vendor was credited by this charge (review Medium 10): the service fee,
+    // Never more than is left of the vendor's credit (review Medium 10): the service fee,
     // platform tax and delivery it never received are the platform's ([CONFIRM accountant]).
-    const left = Math.max(0, -vendor.amountCents - (r.vendorBorneBefore ?? 0));
-    const fromVendor = Math.min(r.refundCents, left);
+    const fromVendor = Math.min(r.refundCents, Math.max(0, -vendor.amountCents));
     return merge([
       { account: vendor.account, amountCents: fromVendor },
       { account: ACCOUNT.refundExpense, amountCents: r.refundCents - fromVendor },
@@ -188,15 +198,16 @@ export function refundLines(
   if (PLATFORM_PAYS.includes(r.reason)) {
     return [{ account: ACCOUNT.refundExpense, amountCents: r.refundCents }, back];
   }
-  const rest = charged.slice(1);
-  const values = rest.map((l) => l.amountCents);
-  const upTo = allocate(values, r.refundedBefore + r.refundCents, r.chargedCents);
-  const before = allocate(values, r.refundedBefore, r.chargedCents);
+  // Each earlier refund took back at most its own amount, so what is left covers this one.
+  const left = -rest.reduce((sum, l) => sum + l.amountCents, 0);
+  if (left < r.refundCents) throw new Error("refundLines: less left than the refund");
+  const parts = allocate(
+    rest.map((l) => l.amountCents),
+    r.refundCents,
+    left,
+  );
   return merge([
-    ...rest.map((l, i) => ({
-      account: l.account,
-      amountCents: -((upTo[i] ?? 0) - (before[i] ?? 0)),
-    })),
+    ...rest.map((l, i) => ({ account: l.account, amountCents: -(parts[i] ?? 0) })),
     back,
   ]);
 }

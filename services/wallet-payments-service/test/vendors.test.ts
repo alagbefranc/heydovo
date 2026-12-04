@@ -239,7 +239,7 @@ describe("vendor portal reads (D-028, D-047): the actor's own vendor, owner and 
 });
 
 describe("payout account (D-036): owner only, a 2FA in the last 10 minutes", () => {
-  it("creates one recipient account and an onboarding link; payout_account.changed once", async () => {
+  it("fails closed until vendor-service can give the owner's contact email: nothing at Stripe, nothing written", async () => {
     const t = harness();
     const fresh = () => new Date(t.now() - 60_000).toISOString();
     await expect(
@@ -258,6 +258,21 @@ describe("payout account (D-036): owner only, a 2FA in the last 10 minutes", () 
         meta(),
       ),
     ).rejects.toMatchObject({ code: "TWO_FACTOR_REQUIRED" });
+    await expect(
+      t.h.createConnectOnboardingLink(
+        { actor: actor(), twoFactorAt: fresh(), idempotencyKey: key() },
+        meta(),
+      ),
+    ).rejects.toMatchObject({ code: "UNAVAILABLE" });
+    expect(t.stripe.accounts).toHaveLength(0);
+    expect(t.db.eventsOf("payout_account.changed")).toHaveLength(0);
+    expect(t.logs.some((l) => l.includes("connect_onboarding_unavailable"))).toBe(true);
+  });
+
+  // Stand-in for vendor-service's contact method until it exists (D-126; docs/PENDING.md).
+  it("with the owner's contact email: one recipient account carrying it, an onboarding link; payout_account.changed once", async () => {
+    const t = harness({ payoutEmail: () => Promise.resolve("owner@example.com") });
+    const fresh = () => new Date(t.now() - 60_000).toISOString();
     const a = (await t.h.createConnectOnboardingLink(
       {
         actor: actor({ vendorStatus: "under_review" }),
@@ -271,7 +286,7 @@ describe("payout account (D-036): owner only, a 2FA in the last 10 minutes", () 
       { actor: actor(), twoFactorAt: fresh(), idempotencyKey: key() },
       meta(),
     );
-    expect(t.stripe.accounts).toHaveLength(1);
+    expect(t.stripe.accounts.map((a) => a.contactEmail)).toEqual(["owner@example.com"]);
     expect(t.db.eventsOf("payout_account.changed")).toHaveLength(1);
   });
 });

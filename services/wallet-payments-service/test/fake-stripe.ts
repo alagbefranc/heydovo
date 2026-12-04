@@ -33,7 +33,7 @@ export function fakeStripe() {
     metadata: Record<string, string>;
     expired?: boolean;
   }[] = [];
-  const accounts: string[] = [];
+  const accounts: { id: string; contactEmail: string }[] = [];
   const evidence: { disputeId: string; evidence: Record<string, string> }[] = [];
   /** Methods whose next call does its work at Stripe and then answers as a timeout. */
   const lostAnswers: string[] = [];
@@ -219,11 +219,11 @@ export function fakeStripe() {
         if (session === undefined) throw new StripeError("invalid", "resource_missing");
         session.expired = true;
       }),
-    createRecipientAccount: ({ idempotencyKey }) => {
+    createRecipientAccount: ({ contactEmail, idempotencyKey }) => {
       failIfScripted("createRecipientAccount");
       return once(idempotencyKey, () => {
         const id = next("acct");
-        accounts.push(id);
+        accounts.push({ id, contactEmail });
         return { id };
       });
     },

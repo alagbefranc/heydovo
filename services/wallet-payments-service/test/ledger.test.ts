@@ -160,6 +160,7 @@ describe("refunds after the charge (§6, §12)", () => {
       refundedBefore: 0,
       refundCents: 5182,
       chargedCents: 5182,
+      reversedBefore: [],
     });
     expect(isBalanced(lines)).toBe(true);
     const net = [...charged, ...lines];
@@ -172,12 +173,14 @@ describe("refunds after the charge (§6, §12)", () => {
       refundedBefore: 0,
       refundCents: 1001,
       chargedCents: 5182,
+      reversedBefore: [],
     });
     const b = refundLines(charged, {
       reason: "delivery_failed",
       refundedBefore: 1001,
       refundCents: 4181,
       chargedCents: 5182,
+      reversedBefore: a,
     });
     const net = [...charged, ...a, ...b];
     for (const account of new Set(net.map((l) => l.account))) expect(sumOf(net, account)).toBe(0);
@@ -189,6 +192,7 @@ describe("refunds after the charge (§6, §12)", () => {
       refundedBefore: 0,
       refundCents: 500,
       chargedCents: 5182,
+      reversedBefore: [],
     });
     expect(fault).toEqual([
       { account: `vendor_payable:${VENDOR}`, amountCents: 500 },
@@ -199,6 +203,7 @@ describe("refunds after the charge (§6, §12)", () => {
       refundedBefore: 0,
       refundCents: 500,
       chargedCents: 5182,
+      reversedBefore: [],
     });
     expect(goodwill).toEqual([
       { account: ACCOUNT.refundExpense, amountCents: 500 },
@@ -223,6 +228,7 @@ describe("refunds after the charge (§6, §12)", () => {
           refundedBefore: refunded,
           refundCents: piece,
           chargedCents: total,
+          reversedBefore: all.slice(lines.length),
         });
         expect(isBalanced(out)).toBe(true);
         expect(sumOf(out, ACCOUNT.stripeClearing)).toBe(-piece);
@@ -230,6 +236,116 @@ describe("refunds after the charge (§6, §12)", () => {
         refunded += piece;
       }
       for (const account of new Set(all.map((l) => l.account))) expect(sumOf(all, account)).toBe(0);
+    });
+  });
+});
+
+describe("a store is never charged back more than it was credited (owner, 2026-12-04)", () => {
+  /** The real case: a $35 order delivered, charged 4682; the store was credited 3325. */
+  const s = splits({ itemsSubtotalCents: 3500, commissionCents: 175 });
+  const charged = chargeLines(s, { source: ACCOUNT.stripeClearing, pointsCents: 0 });
+  const total = chargeTotal(s, 0);
+  const vendor = `vendor_payable:${VENDOR}`;
+
+  /** Runs refunds in order, each told what the earlier ones posted, as src/refunds.ts does. */
+  function run(steps: { reason: Parameters<typeof refundLines>[1]["reason"]; cents: number }[]) {
+    const posted: Line[] = [];
+    const each: Line[][] = [];
+    let refunded = 0;
+    for (const step of steps) {
+      const out = refundLines(charged, {
+        reason: step.reason,
+        refundedBefore: refunded,
+        refundCents: step.cents,
+        chargedCents: total,
+        reversedBefore: posted,
+      });
+      expect(isBalanced(out)).toBe(true);
+      expect(sumOf(out, ACCOUNT.stripeClearing)).toBe(-step.cents);
+      posted.push(...out);
+      each.push(out);
+      refunded += step.cents;
+      // Never more than the store's credit, at every step.
+      expect(sumOf(charged, vendor) + sumOf(posted, vendor)).toBeLessThanOrEqual(0);
+    }
+    return { posted, each };
+  }
+
+  it("4682 charged, 1000 refused substitution, then the rest: every line ends at zero", () => {
+    expect(total).toBe(4682);
+    expect(sumOf(charged, vendor)).toBe(-3325);
+    const { posted, each } = run([
+      { reason: "substitution_refused", cents: 1000 },
+      { reason: "customer_cancelled", cents: 3682 },
+    ]);
+    const net = [...charged, ...posted];
+    for (const account of new Set(net.map((l) => l.account))) expect(sumOf(net, account)).toBe(0);
+    // The store bore 1000 for its fault and gives back only the 2325 left of its credit.
+    expect(sumOf(each[0] ?? [], vendor)).toBe(1000);
+    expect(sumOf(each[1] ?? [], vendor)).toBe(2325);
+  });
+
+  it("the rest in two pieces after a vendor-fault refund ends at the same place", () => {
+    const { posted } = run([
+      { reason: "item_issue", cents: 1000 },
+      { reason: "delivery_failed", cents: 1 },
+      { reason: "customer_cancelled", cents: 3681 },
+    ]);
+    const net = [...charged, ...posted];
+    for (const account of new Set(net.map((l) => l.account))) expect(sumOf(net, account)).toBe(0);
+  });
+
+  it("a vendor-fault refund beyond the credit: the store goes to zero, later refunds take nothing from it", () => {
+    const { posted } = run([
+      { reason: "item_issue", cents: 4000 },
+      { reason: "customer_cancelled", cents: 682 },
+    ]);
+    expect(sumOf(charged, vendor) + sumOf(posted, vendor)).toBe(0);
+    expect(sumOf(posted, ACCOUNT.refundExpense)).toBe(675);
+  });
+
+  it("a proportional refund first, then vendor fault: the fault takes only what is left", () => {
+    const { posted } = run([
+      { reason: "customer_cancelled", cents: 2341 },
+      { reason: "vendor_declined", cents: 2341 },
+    ]);
+    const net = [...charged, ...posted];
+    expect(sumOf(net, vendor)).toBe(0);
+    expect(sumOf(posted, ACCOUNT.stripeClearing)).toBe(-4682);
+  });
+
+  it("property: any mix of reasons never takes back more than any line was charged", () => {
+    forAll(300, (r) => {
+      const rs = randomSplits(r);
+      const total = chargeTotal(rs, 0);
+      if (total <= 0) return;
+      const lines = chargeLines(rs, { source: ACCOUNT.stripeClearing, pointsCents: 0 });
+      const posted: Line[] = [];
+      let refunded = 0;
+      while (refunded < total) {
+        const piece = r.int(1, total - refunded);
+        const out = refundLines(lines, {
+          reason: r.pick([
+            "item_issue",
+            "customer_cancelled",
+            "goodwill",
+            "delivery_failed",
+          ] as const),
+          refundedBefore: refunded,
+          refundCents: piece,
+          chargedCents: total,
+          reversedBefore: posted,
+        });
+        expect(isBalanced(out)).toBe(true);
+        expect(sumOf(out, ACCOUNT.stripeClearing)).toBe(-piece);
+        posted.push(...out);
+        refunded += piece;
+        for (const line of lines.slice(1)) {
+          const net = line.amountCents + sumOf(posted, line.account);
+          // Each charged line moves toward zero and never past it.
+          expect(Math.sign(net) === 0 || Math.sign(net) === Math.sign(line.amountCents)).toBe(true);
+        }
+      }
     });
   });
 });

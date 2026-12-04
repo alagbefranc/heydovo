@@ -12,7 +12,7 @@ import { commissionFor } from "../../src/ledger";
 import type { Splits } from "../../src/ledger";
 import { uuidv7 } from "../../src/lib/ids";
 import { createLogger } from "../../src/lib/logger";
-import { stripeOverFetch } from "../../src/stripe-fetch";
+import { STRIPE_V2_API_VERSION, stripeOverFetch } from "../../src/stripe-fetch";
 import { handleStripeWebhook } from "../../src/webhook";
 import { listCards, startCardSetup } from "../../src/vault";
 import type { Integration } from "./global-setup";
@@ -366,18 +366,20 @@ describe.skipIf(setup.skip !== undefined)(
       );
       expect(unbalanced.rows).toHaveLength(0);
 
-      // Refunds to the card that paid: partial, its retry, too much, then the rest.
+      // Refunds to the card that paid: a store's fault (it bears it), its retry, too much, then
+      // the rest, which takes from the store only what is left of its 3325 credit (owner, 2026-12-04).
       const partial = {
         refType: "order" as const,
         refId: held.refId,
         amountCents: 1000,
-        reasonKind: "delivery_failed" as const,
+        reasonKind: "substitution_refused" as const,
         reason: "integration test",
         idempotencyKey: key(),
       };
       const first = (await h.refund(partial, meta())) as { refundId: string };
       expect(first).toMatchObject({ refundedCents: 1000, destination: "card" });
       expect(await h.refund(partial, meta())).toEqual(first);
+      expect(await balanceOf(`vendor_payable:${VENDOR}`, held.refId)).toBe(-2325);
       await expect(
         h.refund(
           { ...partial, amountCents: 3683, reasonKind: "auto_cancelled", idempotencyKey: key() },
@@ -399,9 +401,13 @@ describe.skipIf(setup.skip !== undefined)(
       ]);
       const charge = await api.get(`/v1/charges/${String(captured["latest_charge"])}`);
       expect(charge).toMatchObject({ amount_refunded: 4682, refunded: true });
-      // Everything back: the vendor is owed nothing for this order and the clearing account is empty.
-      expect(await balanceOf(`vendor_payable:${VENDOR}`, held.refId)).toBe(0);
-      expect(await balanceOf("stripe_clearing", held.refId)).toBe(0);
+      // Everything back: the store is owed nothing and owes nothing; every account of the order is
+      // empty, the platform's fee, tax and commission lines included.
+      const left = await db.query(
+        "select e.account, sum(e.amount_cents)::int as cents from wallet.ledger_entries e join wallet.ledger_transactions t on t.id = e.transaction_id where t.ref_id = $1 group by e.account having sum(e.amount_cents) <> 0",
+        [held.refId],
+      );
+      expect(left.rows).toEqual([]);
       expect(
         (await eventsFor("refund.issued", held.refId)).map((e) => [
           e["destination"],
@@ -609,6 +615,46 @@ describe.skipIf(setup.skip !== undefined)(
       ).toMatchObject({
         url: replaced.url,
       });
+    });
+
+    it("Connect, Accounts v2: a recipient account where the platform carries losses and fees, its retry, and Stripe's hosted onboarding link", async () => {
+      const request = {
+        vendorId: uuidv7(),
+        contactEmail: "vendor-owner@example.com",
+        idempotencyKey: key(),
+      };
+      const made = await deps.stripe.createRecipientAccount(request);
+      accounts.add(made.id);
+      expect(await deps.stripe.createRecipientAccount(request)).toEqual(made);
+      const read = await fetch(
+        `https://api.stripe.com/v2/core/accounts/${made.id}?include=defaults`,
+        {
+          headers: {
+            authorization: `Bearer ${stripeKey}`,
+            "stripe-version": STRIPE_V2_API_VERSION,
+          },
+          redirect: "manual",
+        },
+      );
+      expect(read.status).toBe(200);
+      const account = await read.json<{
+        contact_email?: string;
+        defaults?: { currency?: string; responsibilities?: Record<string, string> };
+      }>();
+      expect(account).toMatchObject({
+        contact_email: "vendor-owner@example.com",
+        defaults: {
+          currency: "cad",
+          responsibilities: { fees_collector: "application", losses_collector: "application" },
+        },
+      });
+      const link = await deps.stripe.createAccountLink({
+        accountId: made.id,
+        refreshUrl: "https://vendors.heydovo.com/settings/payouts?refresh=1",
+        returnUrl: "https://vendors.heydovo.com/settings/payouts?done=1",
+      });
+      expect(link.url.startsWith("https://connect.stripe.com/")).toBe(true);
+      expect(link.expiresAt).toBeGreaterThan(Date.now());
     });
 
     it("Connect: a trades booking at 8% is paid to the vendor's connected account once, for the subtotal less commission", async () => {

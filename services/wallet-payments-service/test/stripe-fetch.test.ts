@@ -224,46 +224,6 @@ describe("the Stripe adapter (plain fetch)", () => {
     ).rejects.toMatchObject({ failure: "unavailable" });
   });
 
-  it("creates a recipient account with Accounts v2 (JSON) and an onboarding link", async () => {
-    const f = fakeFetch((s) =>
-      s.url.endsWith("/v2/core/accounts")
-        ? ok({ id: "acct_12345678" })
-        : ok({
-            url: "https://connect.stripe.com/setup/e/acct_12345678/abc",
-            expires_at: "2026-12-04T00:00:00.000Z",
-          }),
-    );
-    expect(
-      await f.stripe.createRecipientAccount({
-        vendorId: META.userId,
-        idempotencyKey: "k-12345678",
-      }),
-    ).toEqual({ id: "acct_12345678" });
-    const account = JSON.parse(f.seen[0]?.body ?? "{}") as Record<string, unknown>;
-    expect(f.seen[0]?.headers.get("content-type")).toBe("application/json");
-    expect(account).toMatchObject({
-      dashboard: "express",
-      identity: { country: "ca" },
-      defaults: { currency: "cad" },
-      configuration: {
-        recipient: { capabilities: { stripe_balance: { stripe_transfers: { requested: true } } } },
-      },
-    });
-    const link = await f.stripe.createAccountLink({
-      accountId: "acct_12345678",
-      refreshUrl: "https://vendors.heydovo.com/payouts",
-      returnUrl: "https://vendors.heydovo.com/payouts",
-    });
-    expect(link.url).toMatch(/^https:\/\/connect\.stripe\.com\//);
-    expect(JSON.parse(f.seen[1]?.body ?? "{}")).toMatchObject({
-      account: "acct_12345678",
-      use_case: {
-        type: "account_onboarding",
-        account_onboarding: { configurations: ["recipient"] },
-      },
-    });
-  });
-
   it("reads a PaymentIntent's state, finds a payout's transfer, closes a session, stages evidence unsubmitted", async () => {
     const f = fakeFetch((s) => {
       if (s.url.includes("/v1/payment_intents/"))

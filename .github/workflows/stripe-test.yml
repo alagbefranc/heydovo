@@ -1,0 +1,54 @@
+name: Stripe test mode
+
+# wallet-payments-service against Stripe's test mode (D-126, D-127). Its own workflow so CI's
+# per-branch cancel never stops it mid-run: a cancelled run would skip the clean-up and leave
+# customers, holds and accounts in the shared sandbox.
+on:
+  push:
+    branches:
+      # The default branch is a claude/ branch today (claude/stoic-turing-tdfe7q).
+      - "claude/**"
+
+permissions:
+  contents: read
+
+# One run at a time against the one sandbox; a running one is never cancelled. GitHub keeps one
+# waiting run per group, so a newer push replaces an older waiting one (that commit shows it
+# cancelled; the newer run tests the newer code).
+concurrency:
+  group: stripe-test-mode
+  cancel-in-progress: false
+
+env:
+  WRANGLER_SEND_METRICS: "false"
+  TURBO_TELEMETRY_DISABLED: "1"
+  DO_NOT_TRACK: "1"
+
+jobs:
+  integration-stripe:
+    name: Integration tests against Stripe test mode (wallet-payments-service)
+    # The environment `test-providers` admits only claude/* and the default branch; a fork's pull
+    # request never runs this workflow (push only).
+    if: >-
+      startsWith(github.ref, 'refs/heads/claude/') ||
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    environment: test-providers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # The key reaches only this step. The suite checks it (sk_test_, livemode false, the owner's
+      # test account) before any request that writes, and fails here rather than skip (CI is set).
+      # No Cloudflare credential exists in this workflow (Wrangler only packages, D-126 item 2).
+      - name: wallet-payments-service with auth-security-service
+        env:
+          TEST_STRIPE_SECRET_KEY: ${{ secrets.TEST_STRIPE_SECRET_KEY }}
+        run: pnpm --filter @heydovo/wallet-payments-service test:integration

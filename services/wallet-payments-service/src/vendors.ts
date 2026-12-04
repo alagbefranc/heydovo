@@ -203,6 +203,14 @@ export async function createConnectOnboardingLink(
   const at = Date.parse(input.twoFactorAt);
   if (!Number.isFinite(at) || at > deps.now() + 60_000 || deps.now() - at > 10 * 60_000)
     throw refuse("TWO_FACTOR_REQUIRED");
+  const payoutEmail = deps.payoutEmail;
+  if (payoutEmail === undefined) {
+    deps.logger(correlationId).warn("connect_onboarding_unavailable", {
+      reason:
+        "no contact email source: vendor-service's contact method is not built (docs/PENDING.md)",
+    });
+    throw refuse("UNAVAILABLE");
+  }
   return keyedWrite(deps, {
     method: "createConnectOnboardingLink",
     input: { ...input },
@@ -214,6 +222,7 @@ export async function createConnectOnboardingLink(
           (
             await deps.stripe.createRecipientAccount({
               vendorId: actor.vendorId,
+              contactEmail: await payoutEmail(actor.vendorId),
               idempotencyKey: `wallet:connect:${actor.vendorId}`,
             })
           ).id;

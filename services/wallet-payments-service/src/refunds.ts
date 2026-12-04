@@ -9,6 +9,7 @@ import type { z } from "zod";
 import { DAY_MS, emit, keyedWrite, stableId, SYSTEM } from "./deps";
 import type { Deps } from "./deps";
 import { linkReturnedLines, refundLines } from "./ledger";
+import type { Line } from "./ledger";
 import { pointsBackOnRefund } from "./points";
 import { clawbackAt, returnPoints } from "./payments";
 import { refuse } from "./refuse";
@@ -207,11 +208,9 @@ export async function refund(
         const saved: HoldRow = { ...h };
         if (h.status === "captured") {
           const charged = await tx.linesOf(`charge:${h.refType}:${h.refId}:${h.part}`);
-          let vendorBorneBefore = 0;
+          const reversedBefore: Line[] = [];
           for (const earlier of await tx.refundsFor(h.refType, h.refId)) {
-            for (const line of await tx.linesOf(`refund:${earlier.id}:${h.id}`)) {
-              if (line.account.startsWith("vendor_payable:")) vendorBorneBefore += line.amountCents;
-            }
+            reversedBefore.push(...(await tx.linesOf(`refund:${earlier.id}:${h.id}`)));
           }
           await tx.post({
             id: await stableId(`tx:${p.refundId}:${h.id}`),
@@ -224,7 +223,7 @@ export async function refund(
               refundedBefore: h.refundedCents,
               refundCents: piece.cents,
               chargedCents: h.capturedCents,
-              vendorBorneBefore,
+              reversedBefore,
             }),
             createdAt: now,
           });

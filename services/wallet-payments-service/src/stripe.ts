@@ -119,10 +119,16 @@ export interface Stripe {
    * before a payout is retried, since Stripe forgets an idempotency key after 24 hours.
    */
   transferInGroup(transferGroup: string): Promise<{ id: string; amountCents: number } | undefined>;
-  /** Accounts v2, recipient configuration, Express dashboard (the recommended setup, PENDING). */
-  createRecipientAccount(input: { vendorId: string; idempotencyKey: string }): Promise<{
-    id: string;
-  }>;
+  /**
+   * Accounts v2, recipient configuration, Express dashboard (the recommended setup, PENDING). The
+   * platform carries the account's losses and Stripe's fees (the owner, 2026-12-04); Stripe needs
+   * the owner's contact email for that.
+   */
+  createRecipientAccount(input: {
+    vendorId: string;
+    contactEmail: string;
+    idempotencyKey: string;
+  }): Promise<{ id: string }>;
   /** The onboarding link for a recipient account. */
   createAccountLink(input: {
     accountId: string;

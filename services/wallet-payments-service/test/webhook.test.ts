@@ -323,7 +323,7 @@ describe("saved cards (the Vault): saved only from a verified Stripe event", () 
 });
 
 describe("chargebacks (§21; D-059, D-088 item 2, D-089)", () => {
-  async function disputed(t: Harness) {
+  async function disputed(t: Harness, disputeId = "dp_fakeDISPUTE1") {
     withCard(t);
     const s = splits({ itemsSubtotalCents: 20000, commissionCents: 1000 });
     const total = 20000 + 250 + 133 + 799;
@@ -334,7 +334,7 @@ describe("chargebacks (§21; D-059, D-088 item 2, D-089)", () => {
       type: "charge.dispute.created",
       id: "evt_fakeDISPUTE1",
       object: {
-        id: "dp_fakeDISPUTE1",
+        id: disputeId,
         payment_intent: pi,
         amount: total,
         currency: "cad",
@@ -390,6 +390,31 @@ describe("chargebacks (§21; D-059, D-088 item 2, D-089)", () => {
     expect(u.logs.some((l) => l.includes('"level":"error"') && l.includes("unreadable"))).toBe(
       true,
     );
+  });
+
+  it("Stripe's dispute ids: du_ (current) and dp_ (older) both open and close a case; another prefix is unreadable", async () => {
+    for (const id of ["du_fakeDISPUTE1", "dp_fakeDISPUTE1"]) {
+      const t = harness();
+      await disputed(t, id);
+      const closed = { type: "charge.dispute.closed", object: { id, status: "lost" } };
+      expect((await deliver(t, closed)).outcome).toBe("closed");
+    }
+    const u = harness();
+    withCard(u);
+    const { holdId } = await placeHold(u, { amountCents: 5182 });
+    await u.h.capture({ holdId, splits: splits(), idempotencyKey: key() }, meta());
+    const pi = u.db.state.holds[0]?.stripePaymentIntentId ?? "";
+    const odd = {
+      type: "charge.dispute.created",
+      object: {
+        id: "ch_fakeDISPUTE1",
+        payment_intent: pi,
+        amount: 5182,
+        currency: "cad",
+        evidence_details: { due_by: Math.floor(u.now() / 1000) + 7 * 86_400 },
+      },
+    };
+    expect((await deliver(u, odd)).outcome).toBe("unreadable");
   });
 
   it("won releases the reserve; lost books the loss; each once", async () => {

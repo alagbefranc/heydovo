@@ -7,7 +7,7 @@
 -- added by this test (ids below) and rolled back with it, and every assertion is filtered to those
 -- rows, so it can run on a database in use (--existing).
 \ir helpers.psql
-select plan(193);
+select plan(195);
 
 \set user_a 00000000-0000-7000-8000-00000000c801
 \set user_b 00000000-0000-7000-8000-00000000c802
@@ -693,6 +693,20 @@ select is(pg_temp.w($sql$insert into wallet.chargebacks (id, dispute_id, hold_id
 select is(pg_temp.w($sql$select id, dispute_id, hold_id, user_id, ref_type, ref_id, vendor_id,
   amount_cents, status, evidence_due_at, opened_at, closed_at from wallet.chargebacks
   where dispute_id = $1$sql$, :'sys', array['du_probeDispute1']) -> 0 ->> 'id', :'cb_1', 'CHARGEBACK_BY_DISPUTE_SQL');
+-- Stripe's dispute ids: du_ now (above), dp_ on older disputes; nothing else (review L5). Closed
+-- cases, so the open total below is unchanged.
+select is(pg_temp.w($sql$insert into wallet.chargebacks (id, dispute_id, hold_id, user_id,
+  ref_type, ref_id, vendor_id, amount_cents, status, evidence_due_at, opened_at, closed_at)
+  values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11)$sql$, :'sys',
+  array['00000000-0000-7000-8000-00000000c862', 'dp_probeDispute2', :'hold_1', :'user_a', 'order', :'order_1', :'vendor_v', '100', 'won',
+        now()::text, now()::text]),
+  '1'::jsonb, 'a dispute id may start dp_');
+select is(pg_temp.w($sql$insert into wallet.chargebacks (id, dispute_id, hold_id, user_id,
+  ref_type, ref_id, vendor_id, amount_cents, status, evidence_due_at, opened_at, closed_at)
+  values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11)$sql$, :'sys',
+  array['00000000-0000-7000-8000-00000000c863', 'ch_probeDispute3', :'hold_1', :'user_a', 'order', :'order_1', :'vendor_v', '100', 'won',
+        now()::text, now()::text]),
+  '"23514"'::jsonb, 'a charge id is not a dispute id');
 select is(pg_temp.w($sql$select coalesce(sum(amount_cents), 0)::bigint as cents
   from wallet.chargebacks where vendor_id = $1 and status in ('open', 'evidence_submitted')$sql$, :'sys', array[:'vendor_v']), '[{"cents": 4800}]'::jsonb,
   'OPEN_CHARGEBACKS_SQL: held back from payouts');

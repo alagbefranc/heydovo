@@ -53,6 +53,11 @@ export interface Deps {
   urls: Urls;
   /** `prod` takes only live Stripe events; every other environment only test-mode ones. */
   livemode: boolean;
+  /**
+   * The vendor owner's contact email for their payout account, from vendor-service's contract
+   * method once it exists (docs/PENDING.md). Absent, Connect onboarding fails closed.
+   */
+  payoutEmail?: (vendorId: string) => Promise<string>;
 }
 
 export const SYSTEM: Actor = { kind: "system" };

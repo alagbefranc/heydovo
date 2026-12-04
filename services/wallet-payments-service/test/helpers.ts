@@ -106,7 +106,9 @@ export function fakeAuth() {
   };
 }
 
-export function harness(options: { livemode?: boolean } = {}) {
+export function harness(
+  options: { livemode?: boolean; payoutEmail?: (vendorId: string) => Promise<string> } = {},
+) {
   const db = memoryStore();
   const stripe = fakeStripe();
   const auth = fakeAuth();
@@ -125,6 +127,7 @@ export function harness(options: { livemode?: boolean } = {}) {
       }),
     urls: { securePages: "https://heydovo.com", vendorPortal: "https://vendors.heydovo.com" },
     livemode: options.livemode ?? false,
+    ...(options.payoutEmail === undefined ? {} : { payoutEmail: options.payoutEmail }),
   };
   const h = createHandlers(deps);
   return {
