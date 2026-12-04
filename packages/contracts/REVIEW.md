@@ -6,7 +6,7 @@ Every contract is a **v1 draft** until its service is built. "From" says where a
 `documented` (written in the docs), `designed` (worked out in this package) or `mixed`.
 A named type such as `Uuid`, `Cents` or `E164` is defined in `src/common`.
 
-Totals: 147 methods (67 web-facing), 92 events, 22 agent tools, 49 templates.
+Totals: 148 methods (67 web-facing), 92 events, 22 agent tools, 49 templates.
 
 ## admin-service
 
@@ -288,6 +288,7 @@ Totals: 147 methods (67 web-facing), 92 events, 22 agent tools, 49 templates.
 | `getByPhone` | read | internal | agent-orchestrator, messaging-gateway, auth-security-service | { phoneE164: E164 } | UserProfile | – | mixed | An unknown number is NOT_FOUND; the agent then calls createPending. |
 | `getByBsuid` | read | internal | agent-orchestrator, messaging-gateway, auth-security-service | { bsuid: Bsuid } | UserProfile | – | designed | A BSUID that is not linked yet is NOT_FOUND (auth-security answers `unavailable` for it, §15). |
 | `getById` | read | internal | agent-orchestrator, auth-security-service, notification-service, mcp-connector-service, admin-service, order-booking-service | { userId: Uuid } | UserProfile | – | designed |  |
+| `getCourierContact` | read | internal | order-booking-service | { userId: Uuid } | { firstName?: string, phoneE164: E164 } | – | designed | D-131 item 1 (added after v1). On the `OrderBookingApi` entrypoint only order-booking binds (USER_ORDER_BOOKING_ENTRYPOINT). `firstName` is absent when the profile has none or a blank one (D-129: order-booking asks for it, never invents it). NOT_FOUND for an unknown or closed user, or one with no phone yet (a WhatsApp user known only by BSUID) [CONFIRM D-131]. A pending, suspended or Frozen user is answered: blocking orders is not this method's job. |
 | `createPending` | write | internal | agent-orchestrator | { phoneE164?: E164, bsuid?: Bsuid, language?: Locale, idempotencyKey: IdempotencyKey } | { user: UserProfile, created: boolean } | – | designed |  |
 | `updateProfile` | write | internal | agent-orchestrator | { userId: Uuid, firstName?: string, language?: Locale, fulfilmentDefault?: Fulfilment, idempotencyKey: IdempotencyKey } | UserProfile | – | designed | quiet_hours is left out until a flow needs it. |
 | `addAddress` | write | internal | agent-orchestrator | { userId: Uuid, address: Address, label?: string, makeDefault?: boolean, idempotencyKey: IdempotencyKey } | SavedAddress | – | mixed | Geocodes and checks the served area (documented). [CONFIRM] geocoding provider. Open question: the agent confirms the address with the user; is that before this call (a separate geocode step) or after (this returns the geocoded address to confirm)? Designed as after. NOT_SERVED also puts the user on the waitlist. |
