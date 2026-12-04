@@ -160,13 +160,23 @@ export const walletPaymentsMethods = defineMethods("wallet-payments-service", {
       approvalId: ApprovalId,
       /** Absent means "order". A second hold for the agreed extra courier cost uses "delivery_extra" (D-022). */
       part: PaymentPart.optional(),
+      /**
+       * The saved card the customer chose on the payment page, for this order only (D-089; the
+       * Vault's id, never Stripe's). Absent: the default card. Additive, step 12.
+       */
+      savedCardId: Uuid.optional(),
+      /**
+       * Dovo Points the customer chose to use, already taken off `amountCents` (the card amount):
+       * at most 3 (D-089 item 5). Absent means 0. Additive, step 12.
+       */
+      pointsUsed: z.int().min(0).max(3).optional(),
       idempotencyKey: IdempotencyKey,
     }),
     output: z.object({ holdId: Uuid }),
     errors: ["APPROVAL_INVALID", "INSUFFICIENT_FUNDS", "LIMIT_EXCEEDED", "ACCOUNT_FROZEN"],
     sensitive: ["approvalId"],
     shape: "documented",
-    note: "Documented shape kept; `part` is an optional, additive field for the extra courier cost the customer agrees to pay (D-022, approved 2026-11-30). The idempotency key and the ledger's unique key both include `part`, so the extra can never collide with the order's own hold.",
+    note: "Documented shape kept; `part` is an optional, additive field for the extra courier cost the customer agrees to pay (D-022, approved 2026-11-30). The idempotency key and the ledger's unique key both include `part`, so the extra can never collide with the order's own hold. `savedCardId` and `pointsUsed` are optional, additive fields for the Vault and Dovo Points (D-089, step 12).",
   },
 
   capture: {

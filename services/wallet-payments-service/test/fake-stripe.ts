@@ -1,0 +1,290 @@
+import { StripeError } from "../src/stripe";
+import type { HoldStatus, Stripe, StripeFailure } from "../src/stripe";
+
+/**
+ * An in-memory Stripe in test mode's shapes: PaymentIntents with manual capture, refunds, Checkout
+ * Sessions, transfers, recipient accounts. Idempotency keys behave as Stripe's: the same key
+ * answers the first answer and does nothing again. `failNext` scripts one failure.
+ */
+interface Pi {
+  id: string;
+  amount: number;
+  captured: number;
+  refunded: number;
+  status: "requires_capture" | "succeeded" | "canceled";
+  /** Stripe's `cancellation_reason`: "automatic" when the authorisation lapsed. */
+  cancellationReason?: string;
+  customerId: string;
+  paymentMethodId: string;
+  offSession: boolean;
+  metadata: Record<string, string>;
+}
+
+export function fakeStripe() {
+  let n = 0;
+  const next = (prefix: string) => `${prefix}_fake${String(++n).padStart(8, "0")}`;
+  const keys = new Map<string, unknown>();
+  const intents = new Map<string, Pi>();
+  const refunds: { id: string; pi: string; amount: number }[] = [];
+  const transfers: { id: string; destination: string; amount: number; group: string }[] = [];
+  const sessions: {
+    id: string;
+    amount: number;
+    metadata: Record<string, string>;
+    expired?: boolean;
+  }[] = [];
+  const accounts: string[] = [];
+  const evidence: { disputeId: string; evidence: Record<string, string> }[] = [];
+  /** Methods whose next call does its work at Stripe and then answers as a timeout. */
+  const lostAnswers: string[] = [];
+  const deletedCustomers: string[] = [];
+  const detached: string[] = [];
+  const paymentMethods = new Map<
+    string,
+    { customerId: string; brand: string; last4: string; expMonth: number; expYear: number }
+  >();
+  const failures: { method: string; failure: StripeFailure; code?: string }[] = [];
+  const answers: { method: string; status: HoldStatus }[] = [];
+  const calls: string[] = [];
+  let expireAuthorisations = false;
+
+  const failIfScripted = (method: string) => {
+    calls.push(method);
+    const i = failures.findIndex((f) => f.method === method);
+    if (i >= 0) {
+      const [f] = failures.splice(i, 1);
+      if (f !== undefined) throw new StripeError(f.failure, f.code);
+    }
+  };
+  const once = <T>(key: string | undefined, work: () => T, method?: string): Promise<T> =>
+    Promise.resolve().then(() => {
+      if (key !== undefined && keys.has(key)) return keys.get(key) as T;
+      const out = work();
+      if (key !== undefined) keys.set(key, out);
+      const lost = method === undefined ? -1 : lostAnswers.indexOf(method);
+      if (lost >= 0) {
+        lostAnswers.splice(lost, 1);
+        throw new StripeError("unavailable");
+      }
+      return out;
+    });
+
+  const stripe: Stripe = {
+    createCustomer: ({ idempotencyKey }) => {
+      failIfScripted("createCustomer");
+      return once(idempotencyKey, () => ({ id: next("cus") }));
+    },
+    deleteCustomer: (id) =>
+      Promise.resolve().then(() => {
+        failIfScripted("deleteCustomer");
+        if (deletedCustomers.includes(id)) throw new StripeError("invalid", "resource_missing");
+        deletedCustomers.push(id);
+      }),
+    createSetupIntent: ({ idempotencyKey }) => {
+      failIfScripted("createSetupIntent");
+      return once(idempotencyKey, () => ({
+        id: next("seti"),
+        clientSecret: `${next("seti")}_secret_fake`,
+      }));
+    },
+    getPaymentMethod: (id) =>
+      Promise.resolve().then(() => {
+        failIfScripted("getPaymentMethod");
+        const pm = paymentMethods.get(id);
+        if (pm === undefined) throw new StripeError("invalid", "resource_missing");
+        return { id, ...pm };
+      }),
+    detachPaymentMethod: (id) =>
+      Promise.resolve().then(() => {
+        failIfScripted("detachPaymentMethod");
+        detached.push(id);
+      }),
+    async createPaymentIntent(input) {
+      failIfScripted("createPaymentIntent");
+      return once(input.idempotencyKey, () => {
+        const scripted = answers.findIndex((a) => a.method === "createPaymentIntent");
+        const status: HoldStatus =
+          scripted >= 0
+            ? (answers.splice(scripted, 1)[0]?.status ?? "other")
+            : input.capture === "manual"
+              ? "requires_capture"
+              : "succeeded";
+        const id = next("pi");
+        intents.set(id, {
+          id,
+          amount: input.amountCents,
+          captured: status === "succeeded" ? input.amountCents : 0,
+          refunded: 0,
+          status: status === "succeeded" ? "succeeded" : "requires_capture",
+          customerId: input.customerId,
+          paymentMethodId: input.paymentMethodId,
+          offSession: input.offSession,
+          metadata: { ...input.metadata },
+        });
+        return { id, status, chargeId: next("ch") };
+      });
+    },
+    async capturePaymentIntent({ id, amountCents, idempotencyKey }) {
+      failIfScripted("capturePaymentIntent");
+      return once(idempotencyKey, () => {
+        const pi = intents.get(id);
+        if (pi?.status === "requires_capture" && expireAuthorisations) {
+          pi.status = "canceled";
+          pi.cancellationReason = "automatic";
+        }
+        if (pi?.status !== "requires_capture") {
+          throw new StripeError("invalid", "payment_intent_unexpected_state");
+        }
+        if (amountCents > pi.amount) throw new StripeError("invalid", "amount_too_large");
+        pi.captured = amountCents;
+        pi.status = "succeeded";
+        return { status: "succeeded" as const, chargeId: next("ch") };
+      });
+    },
+    async cancelPaymentIntent(id, key) {
+      failIfScripted("cancelPaymentIntent");
+      await once(key, () => {
+        const pi = intents.get(id);
+        if (pi === undefined) throw new StripeError("invalid", "resource_missing");
+        pi.status = "canceled";
+        return true;
+      });
+    },
+    getPaymentIntent: (id) =>
+      Promise.resolve().then(() => {
+        failIfScripted("getPaymentIntent");
+        const pi = intents.get(id);
+        if (pi === undefined) throw new StripeError("invalid", "resource_missing");
+        return {
+          status: pi.status,
+          amountReceivedCents: pi.captured,
+          cancellationReason: pi.cancellationReason,
+        };
+      }),
+    createRefund: ({ paymentIntentId, amountCents, idempotencyKey }) => {
+      failIfScripted("createRefund");
+      return once(idempotencyKey, () => {
+        const pi = intents.get(paymentIntentId);
+        if (pi === undefined) throw new StripeError("invalid", "resource_missing");
+        if (pi.refunded + amountCents > pi.captured)
+          throw new StripeError("invalid", "charge_already_refunded");
+        pi.refunded += amountCents;
+        const r = { id: next("re"), pi: paymentIntentId, amount: amountCents };
+        refunds.push(r);
+        return { id: r.id };
+      });
+    },
+    createCheckoutSession: (input) => {
+      failIfScripted("createCheckoutSession");
+      return once(input.idempotencyKey, () => {
+        const id = next("cs_test");
+        sessions.push({ id, amount: input.amountCents, metadata: { ...input.metadata } });
+        return { id, url: `https://checkout.stripe.com/c/pay/${id}`, expiresAt: input.expiresAt };
+      });
+    },
+    createTransfer: (input) => {
+      failIfScripted("createTransfer");
+      return once(
+        input.idempotencyKey,
+        () => {
+          const t = {
+            id: next("tr"),
+            destination: input.destination,
+            amount: input.amountCents,
+            group: input.transferGroup,
+          };
+          transfers.push(t);
+          return { id: t.id };
+        },
+        "createTransfer",
+      );
+    },
+    transferInGroup: (group) =>
+      Promise.resolve().then(() => {
+        failIfScripted("transferInGroup");
+        const t = transfers.find((x) => x.group === group);
+        return t === undefined ? undefined : { id: t.id, amountCents: t.amount };
+      }),
+    expireCheckoutSession: (id) =>
+      Promise.resolve().then(() => {
+        failIfScripted("expireCheckoutSession");
+        const session = sessions.find((x) => x.id === id);
+        if (session === undefined) throw new StripeError("invalid", "resource_missing");
+        session.expired = true;
+      }),
+    createRecipientAccount: ({ idempotencyKey }) => {
+      failIfScripted("createRecipientAccount");
+      return once(idempotencyKey, () => {
+        const id = next("acct");
+        accounts.push(id);
+        return { id };
+      });
+    },
+    createAccountLink: ({ accountId }) =>
+      Promise.resolve().then(() => {
+        failIfScripted("createAccountLink");
+        return {
+          url: `https://connect.stripe.com/setup/e/${accountId}/x`,
+          expiresAt: Date.now() + 300_000,
+        };
+      }),
+    async stageDisputeEvidence({ disputeId, evidence: e, idempotencyKey }) {
+      failIfScripted("stageDisputeEvidence");
+      await once(idempotencyKey, () => {
+        evidence.push({ disputeId, evidence: e });
+        return true;
+      });
+    },
+  };
+
+  /** Simulates a link payment arriving: a succeeded PaymentIntent the Checkout Session made. */
+  const paidIntent = (amount: number, metadata: Record<string, string>): string => {
+    const id = next("pi");
+    intents.set(id, {
+      id,
+      amount,
+      captured: amount,
+      refunded: 0,
+      status: "succeeded",
+      customerId: "",
+      paymentMethodId: "",
+      offSession: false,
+      metadata,
+    });
+    return id;
+  };
+
+  return {
+    stripe,
+    intents,
+    refunds,
+    transfers,
+    sessions,
+    accounts,
+    evidence,
+    deletedCustomers,
+    detached,
+    paymentMethods,
+    calls,
+    paidIntent,
+    failNext(method: string, failure: StripeFailure, code?: string) {
+      failures.push({ method, failure, ...(code === undefined ? {} : { code }) });
+    },
+    answerNext(method: string, status: HoldStatus) {
+      answers.push({ method, status });
+    },
+    expireAuthorisations(on = true) {
+      expireAuthorisations = on;
+    },
+    /** The next call of `method` happens at Stripe, but its answer is lost (a timeout). */
+    loseNextAnswer(method: string) {
+      lostAnswers.push(method);
+    },
+    /** Stripe keeps an idempotency key for 24 hours: past that, a key is new again. */
+    forgetKeys() {
+      keys.clear();
+    },
+  };
+}
+
+export type FakeStripe = ReturnType<typeof fakeStripe>;

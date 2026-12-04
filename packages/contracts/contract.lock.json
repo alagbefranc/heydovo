@@ -925,7 +925,7 @@
   },
   "rpc:wallet-payments-service.hold@1": {
     "status": "draft",
-    "fingerprint": "cad288cbfe593e30"
+    "fingerprint": "c15c2732348ee8b9"
   },
   "rpc:wallet-payments-service.listVendorPayouts@1": {
     "status": "draft",

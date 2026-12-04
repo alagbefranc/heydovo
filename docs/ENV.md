@@ -78,7 +78,8 @@ Kinds: **secret** (encrypted Worker secret / Secrets Store), **var** (plain Wran
 | wallet-payments-service | STRIPE_SECRET_KEY | secret | Restricted key |
 | | STRIPE_WEBHOOK_SECRET | secret | Platform webhooks |
 | | STRIPE_CONNECT_WEBHOOK_SECRET | secret | Connect webhooks |
-| | PAYOUT_WORKFLOW | binding | |
+| | SECURE_PAGES_URL, VENDOR_PORTAL_URL | var | Public origins (https) where Stripe returns the customer after Checkout and the vendor owner after Connect onboarding (step 12; docs/overnight/step-12-decisions.md). The start-up check also refuses a `STRIPE_SECRET_KEY` that is not a restricted key (`rk_`) or whose mode does not match the environment (`rk_live_` only in `prod`) |
+| | PAYOUT_WORKFLOW | binding | Not bound yet: payouts run inline at step 12 (services/wallet-payments-service/CLAUDE.md, "Built") |
 | delivery-service | UBER_DIRECT_CLIENT_ID, UBER_DIRECT_CLIENT_SECRET, UBER_DIRECT_CUSTOMER_ID | secret | |
 | | UBER_DIRECT_WEBHOOK_SIGNING_KEY | secret | [CONFIRM method] |
 | notification-service | EMAIL | binding | Cloudflare Email Service; also sends the emailed PIN-reset code, never through Telnyx (D-076) |
