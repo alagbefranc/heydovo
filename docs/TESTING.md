@@ -5,7 +5,7 @@
 ## Test layers (every service and app)
 1. **Unit** (Vitest): all logic. Coverage ≥ 90% for wallet, auth, order state, ranking; ≥ 80% elsewhere.
 2. **Contract**: every RPC method and event validated against `packages/contracts` (producer and consumer sides).
-3. **Integration**: each Worker run locally with Wrangler (Miniflare) against a Supabase test database and local Queues/KV/R2/DO. The test database is Supabase's own Postgres image at the version staging runs, pinned by digest (D-056); the database baseline and each service's RLS policies are tested in it with pgTAP, running SQL as each role (`sh scripts/db-test.sh`; docs/RLS_POLICIES.md, "Tests").
+3. **Integration**: each Worker run locally with Wrangler (Miniflare) against a Supabase test database and local Queues/KV/R2/DO. The test database is Supabase's own Postgres image at the version staging runs, pinned by digest (D-056); the database baseline and each service's RLS policies are tested in it with pgTAP, running SQL as each role (`sh scripts/db-test.sh`; docs/RLS_POLICIES.md, "Tests"). Test-only image (D-132 item 1): Supabase Auth itself, `supabase/gotrue` pinned by digest, runs on that database for vendor-service's integration suite (`getPayoutContact` reads a real sign-in email); it is never deployed.
 4. **E2E**: full journeys across all services in staging.
 
 ## Real tests, not stand-ins (D-126; added under D-052)

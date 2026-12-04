@@ -35,6 +35,12 @@ export interface Membership {
   write(authUserId: string, membership: { vendorIds: string[]; vendorRole: string }): Promise<void>;
 }
 
+/** A person's sign-in email from Supabase Auth, only once confirmed (D-128 item 5). */
+export interface AuthDirectory {
+  /** Undefined when the account has no email or it is not confirmed; throws when unreachable. */
+  verifiedEmail(authUserId: string): Promise<string | undefined>;
+}
+
 /** The private R2 `docs` bucket's originals, and r2-backup's copies of them (D-061). */
 export interface DocsStorage {
   deleteOriginals(keys: string[]): Promise<void>;
@@ -50,6 +56,8 @@ export interface Deps {
   otp: PhoneOtp;
   /** Undefined without the Supabase config: `apply` then answers UNAVAILABLE before any write. */
   membership: Membership | undefined;
+  /** Undefined without the Supabase config: `getPayoutContact` then answers UNAVAILABLE. */
+  directory: AuthDirectory | undefined;
   docs: DocsStorage;
 }
 

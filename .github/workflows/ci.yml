@@ -78,6 +78,9 @@ jobs:
       - name: auth-security-service AgentApi over a service binding
         if: ${{ !cancelled() }}
         run: pnpm --filter @heydovo/auth-security-service test:integration
+      - name: vendor-service with Supabase Auth
+        if: ${{ !cancelled() }}
+        run: pnpm --filter @heydovo/vendor-service test:integration
 
   secrets:
     name: Secret scan (gitleaks)
