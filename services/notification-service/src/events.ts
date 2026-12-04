@@ -1,0 +1,346 @@
+import { ALL_EVENTS, EVENTS, render, TEMPLATES } from "@heydovo/contracts";
+import type { Envelope, Locale } from "@heydovo/contracts";
+import { parseEvent, stepKey } from "@heydovo/sdk";
+
+import type { Deps, Recipient } from "./deps";
+import { emit } from "./deps";
+import { uuidv7 } from "./lib/ids";
+import { SYSTEM } from "./store";
+import type { Tx } from "./store";
+
+/**
+ * The queue consumer and the timed jobs (services/notification-service/CLAUDE.md, Events).
+ * Built: `order.confirmed` (the vendor's new-order alert, §17), its reminder at half the accept
+ * time and what ends it (`order.accepted`, `order.declined`, `order.cancelled`), `consent.changed`
+ * (the CASL marketing copy the send policy reads) and `user.closed` (§22). Every other event this
+ * service consumes is parsed and acknowledged until its step builds it ("ignored").
+ *
+ * Calls to other services run before the one transaction that records the event and writes the
+ * outbox, with keys derived from the event id (`stepKey`), so a retry repeats nothing downstream;
+ * an event already recorded is skipped before any call, so a redelivery never re-issues a button
+ * token (a new token voids the one already sent). Nothing logged names a person, a number or text.
+ */
+
+type Outcome = "processed" | "duplicate" | "ignored" | "invalid";
+
+const CONSUMED = new Set(
+  ALL_EVENTS.filter((def) => def.consumers.includes("notification-service")).map((d) => d.type),
+);
+
+const RETENTION_MS = 365 * 86_400_000;
+const ME = "notification-service" as const;
+const MINUTE = 60_000;
+
+const ITEMS_IN_DASHBOARD: Record<Locale, string> = {
+  en: "items in your dashboard",
+  fr: "articles dans votre tableau de bord",
+};
+
+const minutesLeft = (deadline: number, now: number) =>
+  Math.min(60, Math.max(1, Math.ceil((deadline - now) / MINUTE)));
+
+/** The staff member's id without dashes: a step name `stepKey` accepts. */
+const short = (id: string) => id.replaceAll("-", "");
+
+interface Prepared {
+  recipient: Recipient;
+  token: string;
+}
+
+/** One action record per recipient (§17); a frozen staff phone is skipped, never retried. */
+async function issueTokens(
+  deps: Deps,
+  orderId: string,
+  recipients: Recipient[],
+  keyOf: (staffId: string) => string,
+  correlationId: string,
+): Promise<Prepared[]> {
+  const out: Prepared[] = [];
+  for (const recipient of recipients) {
+    const answer = await deps.actions.issue(
+      {
+        phoneE164: recipient.phoneE164,
+        staffId: recipient.staffId,
+        actions: ["accept", "decline"],
+        refType: "order",
+        refId: orderId,
+        idempotencyKey: keyOf(recipient.staffId),
+      },
+      correlationId,
+    );
+    if (answer === "blocked") {
+      deps.logger(correlationId).info("recipient skipped", { reason: "blocked" });
+      continue;
+    }
+    out.push({ recipient, token: answer.buttonToken });
+  }
+  return out;
+}
+
+/** Writes one vendor text per recipient to the outbox, with its log row. */
+async function queueTexts(
+  deps: Deps,
+  tx: Tx,
+  event: { correlationId: string; step: (staffId: string) => string },
+  templateKey: "vendor.new_order" | "vendor.order_reminder",
+  prepared: Prepared[],
+  build: (locale: Locale) => {
+    text: string;
+    buttons: { kind: string; label: string }[];
+    templateVars: Record<string, string | number>;
+  },
+) {
+  for (const { recipient, token } of prepared) {
+    const locale = recipient.locale ?? "en";
+    const message = build(locale);
+    const envelope = await emit(tx, deps.now, EVENTS["message.send"], {
+      data: {
+        toE164: recipient.phoneE164,
+        text: message.text,
+        buttons: message.buttons.map((b) => ({ id: `va:${token}:${b.kind}`, label: b.label })),
+        templateKey,
+        templateVars: message.templateVars,
+        locale,
+        priority: "high",
+      },
+      actor: { kind: "system", via: "system" },
+      correlationId: event.correlationId,
+      idempotencyKey: event.step(recipient.staffId),
+    });
+    await tx.insertLog({
+      id: uuidv7(deps.now()),
+      recipientType: "vendor_staff",
+      recipientId: recipient.staffId,
+      channel: "text",
+      templateKey,
+      status: "queued",
+      providerId: envelope.id,
+      createdAt: new Date(deps.now()),
+    });
+  }
+}
+
+async function newOrderAlert(deps: Deps, event: Envelope): Promise<Outcome> {
+  const parsed = parseEvent(EVENTS["order.confirmed"], event);
+  if (!parsed.ok) return "invalid";
+  const { id, correlationId, occurredAt, data } = parsed.event;
+  const seen = await deps.store.tx(SYSTEM, async (tx) => ({
+    processed: await tx.isProcessed(id),
+    known: await tx.orderKnown(data.orderId),
+  }));
+  if (seen.processed) return "duplicate";
+  const deadline = Date.parse(data.acceptDeadline);
+  const now = deps.now();
+  // An order already alerted (a second order.confirmed) or already settled (its order.accepted,
+  // declined or cancelled processed first) gets no alert and no token.
+  const live = deadline > now && !seen.known;
+  const prepared = live
+    ? await issueTokens(
+        deps,
+        data.orderId,
+        await deps.recipients.list(data.locationId, "new_order", correlationId),
+        (staffId) => stepKey(id, `a_${short(staffId)}`),
+        correlationId,
+      )
+    : [];
+  const def = TEMPLATES["vendor.new_order"];
+  return deps.store.tx(
+    SYSTEM,
+    async (tx) => {
+      if (!(await tx.recordEvent(id))) return "duplicate";
+      if (!live || (await tx.orderKnown(data.orderId))) return "processed";
+      if (prepared.length === 0) {
+        // Nobody on duty can be reached: the paid order would wait unseen until its timeout.
+        deps.logger(correlationId).warn("new_order_unseen", { orderId: data.orderId });
+      }
+      // New-order alerts ignore quiet hours while the location is open (§17): no deferral here.
+      await queueTexts(
+        deps,
+        tx,
+        { correlationId, step: (staffId) => stepKey(id, `s_${short(staffId)}`) },
+        "vendor.new_order",
+        prepared,
+        (locale) => {
+          const vars = {
+            ref: data.ref,
+            items: data.itemsLine ?? ITEMS_IN_DASHBOARD[locale],
+            subtotalCents: data.totals.itemsSubtotalCents,
+            fulfilment: data.fulfilment,
+            acceptMinutes: minutesLeft(deadline, now),
+          };
+          const out = render(def, locale, vars);
+          return {
+            text: out.text,
+            buttons: out.rich?.buttons ?? [],
+            templateVars: vars,
+          };
+        },
+      );
+      // Half the accept time, counted from no later than now, so it stays before the deadline.
+      const from = Math.min(Date.parse(occurredAt), now);
+      await tx.insertAlert({
+        orderId: data.orderId,
+        ref: data.ref,
+        locationId: data.locationId,
+        eventId: id,
+        acceptDeadline: new Date(deadline),
+        remindAt: new Date(from + (deadline - from) / 2),
+      });
+      return "processed";
+    },
+    "write",
+  );
+}
+
+async function settle(deps: Deps, event: Envelope): Promise<Outcome> {
+  const parsed =
+    event.type === "order.accepted"
+      ? parseEvent(EVENTS["order.accepted"], event)
+      : event.type === "order.declined"
+        ? parseEvent(EVENTS["order.declined"], event)
+        : parseEvent(EVENTS["order.cancelled"], event);
+  if (!parsed.ok) return "invalid";
+  const { id, data } = parsed.event;
+  return deps.store.tx(
+    SYSTEM,
+    async (tx) => {
+      if (!(await tx.recordEvent(id))) return "duplicate";
+      await tx.settleAlert(data.orderId, new Date(deps.now()));
+      await tx.addTombstone("order", data.orderId, new Date(deps.now()));
+      return "processed";
+    },
+    "write",
+  );
+}
+
+async function consentChanged(deps: Deps, event: Envelope): Promise<Outcome> {
+  const parsed = parseEvent(EVENTS["consent.changed"], event);
+  if (!parsed.ok) return "invalid";
+  const { id, occurredAt, data } = parsed.event;
+  return deps.store.tx(
+    SYSTEM,
+    async (tx) => {
+      if (!(await tx.recordEvent(id))) return "duplicate";
+      if (data.kind === "marketing_casl" && !(await tx.hasTombstone("user", data.userId))) {
+        await tx.saveMarketingConsent(data.userId, data.granted, new Date(occurredAt));
+      }
+      return "processed";
+    },
+    "write",
+  );
+}
+
+async function userClosed(deps: Deps, event: Envelope): Promise<Outcome> {
+  const parsed = parseEvent(EVENTS["user.closed"], event);
+  if (!parsed.ok) return "invalid";
+  const { id, correlationId, data } = parsed.event;
+  return deps.store.tx(
+    SYSTEM,
+    async (tx) => {
+      if (!(await tx.recordEvent(id))) return "duplicate";
+      await tx.eraseUser(data.userId);
+      await tx.addTombstone("user", data.userId, new Date(deps.now()));
+      await emit(tx, deps.now, EVENTS["privacy.erasure_completed"], {
+        data: { userId: data.userId, service: ME },
+        actor: { kind: "system", via: "system" },
+        correlationId,
+        idempotencyKey: stepKey(id, "erased"),
+      });
+      return "processed";
+    },
+    "write",
+  );
+}
+
+export async function handleEvent(deps: Deps, body: unknown): Promise<Outcome> {
+  if (body === null || typeof body !== "object") return "invalid";
+  const type = (body as { type?: unknown }).type;
+  if (typeof type !== "string" || !CONSUMED.has(type)) return "invalid";
+  const event = body as Envelope;
+  switch (type) {
+    case "order.confirmed":
+      return newOrderAlert(deps, event);
+    case "order.accepted":
+    case "order.declined":
+    case "order.cancelled":
+      return settle(deps, event);
+    case "consent.changed":
+      return consentChanged(deps, event);
+    case "user.closed":
+      return userClosed(deps, event);
+    default: {
+      const def = ALL_EVENTS.find((d) => d.type === type);
+      return def !== undefined && parseEvent(def, event).ok ? "ignored" : "invalid";
+    }
+  }
+}
+
+/** The new-order reminders that are due (§17): the same list, fresh tokens, the minutes left. */
+export async function sendDueReminders(deps: Deps, correlationId: string): Promise<number> {
+  const now = deps.now();
+  const due = await deps.store.tx(SYSTEM, (tx) => tx.dueAlerts(new Date(now)));
+  const def = TEMPLATES["vendor.order_reminder"];
+  let sent = 0;
+  for (const alert of due) {
+    try {
+      const prepared = await issueTokens(
+        deps,
+        alert.orderId,
+        await deps.recipients.list(alert.locationId, "new_order", correlationId),
+        (staffId) => stepKey(alert.eventId, `r_${short(staffId)}`),
+        correlationId,
+      );
+      await deps.store.tx(
+        SYSTEM,
+        async (tx) => {
+          await tx.lockKey(`reminder:${alert.orderId}`);
+          const still = (await tx.dueAlerts(new Date(now))).some(
+            (a) => a.orderId === alert.orderId,
+          );
+          if (!still) return;
+          await queueTexts(
+            deps,
+            tx,
+            {
+              correlationId,
+              step: (staffId) => stepKey(alert.eventId, `rs_${short(staffId)}`),
+            },
+            "vendor.order_reminder",
+            prepared,
+            (locale) => {
+              const vars = {
+                ref: alert.ref,
+                minutesLeft: minutesLeft(alert.acceptDeadline.getTime(), now),
+              };
+              const out = render(def, locale, vars);
+              return {
+                text: out.text,
+                buttons: out.rich?.buttons ?? [],
+                templateVars: vars,
+              };
+            },
+          );
+          await tx.markReminded(alert.orderId, new Date(now));
+          sent += 1;
+        },
+        "write",
+      );
+    } catch (error) {
+      // One order's failure never stops the others; the next run tries it again while due.
+      deps.logger(correlationId).warn("reminder failed", {
+        errorType: error instanceof Error ? error.name : typeof error,
+      });
+    }
+  }
+  return sent;
+}
+
+/** Retention (§22): log entries, finished alerts and tombstones older than 12 months. */
+export async function runDaily(deps: Deps, correlationId: string): Promise<void> {
+  const purged = await deps.store.tx(
+    SYSTEM,
+    (tx) => tx.purge(new Date(deps.now() - RETENTION_MS)),
+    "write",
+  );
+  deps.logger(correlationId).info("retention", { purged });
+}

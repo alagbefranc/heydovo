@@ -177,7 +177,7 @@
   },
   "event:order.confirmed@1": {
     "status": "draft",
-    "fingerprint": "80397a09d96fe4bd"
+    "fingerprint": "0dbe84535c0427f2"
   },
   "event:order.declined@1": {
     "status": "draft",
@@ -809,7 +809,7 @@
   },
   "rpc:vendor-service.getAlertRecipients@1": {
     "status": "draft",
-    "fingerprint": "e7132f0b6f0fa321"
+    "fingerprint": "873e09da471ca23d"
   },
   "rpc:vendor-service.getApplication@1": {
     "status": "draft",

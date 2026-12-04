@@ -231,6 +231,7 @@ alter publication supabase_realtime add table notify.vendor_inbox;
 | delivery.* (step 10, below) | system, ops/owner | system | system (not provider_events, idempotency) | — |
 | notify.vendor_inbox | own vendor (browser, AAL2); rows exist only while the vendor is approved | system, approved vendors only | — | system (retention, and when the vendor stops being approved) |
 | notify.vendor_status_cache | system | system | system | system |
+| notify.notification_log, vendor_alerts, marketing_consents, tombstones (step 17, migration 0031) | system | system | system | system (erasure, retention) |
 | reviews.reviews | published to all; own user; own vendor | own user (eligible) | own vendor (reply once), support (hide) | — |
 | reviews.disputes, dispute_messages | own user, own vendor, support/ops/owner | own user, own vendor, support | support/ops/owner, system | — |
 | admin.* | staff by role | staff by role | staff by role (settings: owner) | — |

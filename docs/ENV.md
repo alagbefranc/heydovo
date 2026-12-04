@@ -83,7 +83,10 @@ Kinds: **secret** (encrypted Worker secret / Secrets Store), **var** (plain Wran
 | | UBER_DIRECT_WEBHOOK_SIGNING_KEY | secret | [CONFIRM method] |
 | notification-service | EMAIL | binding | Cloudflare Email Service; also sends the emailed PIN-reset code, never through Telnyx (D-076) |
 | | EMAIL_HASH_KEY_V1 … EMAIL_HASH_KEY_V9 | secret | The same secrets as auth-security's (D-094 item 1, D-095 item 2): to compare the stored address's keyed hash, with the key of the version auth-security names, before sending a security code |
-| | EMAIL_FROM_ADDRESSES | var | receipts@, vendors@, security@, no-reply@heydovo.com |
+| | USER_SERVICE | binding | user-service's `NotificationEmailApi` entrypoint (`getSecurityEmail`, D-096 item 8), bound by notification-service alone |
+| | HYPERDRIVE | binding | `heydovo-<env>-notify` (svc_notify_app, query caching off) |
+| | TO_MESSAGING_GATEWAY, TO_USER_SERVICE | binding | Queue producers to those inboxes for the outbox publisher (`message.send`, `privacy.erasure_completed`; step 17, wrangler.jsonc) |
+| | EMAIL_FROM_ADDRESSES | var | receipts@, vendors@, security@, no-reply@heydovo.com (not read yet: step 17 fixes the senders in `packages/contracts` `EMAIL_SENDERS`) |
 | | VAPID_PUBLIC_KEY | var | Web Push |
 | | VAPID_PRIVATE_KEY | secret | Web Push |
 | reviews-disputes-service | EVIDENCE_BUCKET | binding | R2, private |

@@ -66,18 +66,25 @@ export const orderBookingEvents = defineEvents({
       fulfilment: Fulfilment,
       totals: Totals,
       acceptDeadline: IsoUtc,
+      /**
+       * The items line of the vendor's new-order alert, "Garri 2 kg x2, Palm Oil 1 L" (step 17,
+       * additive and optional): notification-service shows it in `vendor.new_order`; without it the
+       * alert points to the dashboard for the items.
+       */
+      itemsLine: text(300).optional(),
     }),
     shape: "mixed",
   },
   "order.accepted": {
     producers,
-    consumers: ["agent-orchestrator", "analytics-service", voider],
+    // notification-service ends the new-order reminder (step 17, additive).
+    consumers: ["agent-orchestrator", "analytics-service", "notification-service", voider],
     data: order.extend({ vendorId: Uuid }),
     shape: "mixed",
   },
   "order.declined": {
     producers,
-    consumers: ["agent-orchestrator", "analytics-service", voider],
+    consumers: ["agent-orchestrator", "analytics-service", "notification-service", voider],
     data: order.extend({ vendorId: Uuid, reason: DeclineReason.optional() }),
     shape: "mixed",
   },
