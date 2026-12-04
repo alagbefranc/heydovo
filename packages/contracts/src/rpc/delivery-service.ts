@@ -4,6 +4,7 @@ import {
   Ack,
   Address,
   Cents,
+  E164,
   HttpsUrl,
   IdempotencyKey,
   IsoUtc,
@@ -39,6 +40,26 @@ export const DeliveryQuote = z
   })
   .meta({ id: "DeliveryQuote" });
 
+/**
+ * Who the courier meets and what they carry (D-128 item 1), filled by order-booking at
+ * `order.ready`. Only what the courier needs: the store's display name and public contact phone
+ * (never a staff member's number, D-074), the customer's first name and phone (Uber requires a
+ * drop-off phone), and the items as name and quantity (no prices, no notes). Shared with the
+ * courier provider, never logged.
+ */
+export const CourierDetails = z
+  .strictObject({
+    storeName: text(80),
+    storePhone: E164,
+    customerFirstName: text(60),
+    customerPhone: E164,
+    items: z
+      .array(z.strictObject({ name: text(120), quantity: z.int().min(1).max(99) }))
+      .min(1)
+      .max(50),
+  })
+  .meta({ id: "CourierDetails" });
+
 const Delivery = z.object({
   deliveryId: Uuid,
   orderId: Uuid,
@@ -73,13 +94,19 @@ export const deliveryServiceMethods = defineMethods("delivery-service", {
     output: z.object({ best: DeliveryQuote, alternatives: z.array(DeliveryQuote).max(10) }),
     errors: ["NO_COVERAGE", "UNAVAILABLE", "VALIDATION_FAILED"],
     shape: "mixed",
-    note: "[CONFIRM] how long an Uber Direct quote is valid (about 15 min). Marked `read` although it stores the quote: a repeat is a fresh quote, never a double booking. mcp-connector-service is a caller because its get_delivery_quote tool uses the same RPC clients (services/mcp-connector-service/CLAUDE.md). Open question: the courier needs the recipient's first name and delivery notes; `Address.notes` carries the notes, and nothing yet carries the first name.",
+    note: "[CONFIRM] how long an Uber Direct quote is valid (about 15 min). Marked `read` although it stores the quote: a repeat is a fresh quote, never a double booking. mcp-connector-service is a caller because its get_delivery_quote tool uses the same RPC clients (services/mcp-connector-service/CLAUDE.md). The courier's delivery notes travel in `Address.notes`; the recipient's first name and phone travel with `book`'s `courier` (D-128 item 1).",
   },
 
   book: {
     kind: "write",
     callers: ["order-booking-service"],
-    input: z.strictObject({ orderId: Uuid, quoteId: Uuid, idempotencyKey: IdempotencyKey }),
+    input: z.strictObject({
+      orderId: Uuid,
+      quoteId: Uuid,
+      idempotencyKey: IdempotencyKey,
+      /** Optional (D-128 item 1, added after v1 shipped): without it `book` answers UNAVAILABLE. */
+      courier: CourierDetails.optional(),
+    }),
     output: z.object({
       deliveryId: Uuid,
       provider: DeliveryProvider,
@@ -90,8 +117,9 @@ export const deliveryServiceMethods = defineMethods("delivery-service", {
       trackingUrl: HttpsUrl.optional(),
     }),
     errors: ["QUOTE_EXPIRED", "NO_COVERAGE", "NOT_FOUND", "CONFLICT", "UNAVAILABLE"],
+    sensitive: ["courier"],
     shape: "mixed",
-    note: "`CONFLICT` when the order already has a delivery (order_id is unique). An expired quote is refused with QUOTE_EXPIRED; order-booking re-quotes (§19).",
+    note: "`CONFLICT` when the order already has a delivery (order_id is unique). An expired quote is refused with QUOTE_EXPIRED; order-booking re-quotes (§19). Without `courier` (the store's name and public phone, the customer's first name and phone, the items) nothing is booked: UNAVAILABLE. A retry with the same key is matched on the order and the quote only, so `courier` read again (other order, an edited name) still gets the kept answer. `trackingUrl` goes to the agent's code for templates, never to the model (D-128 item 3).",
   },
 
   cancel: {

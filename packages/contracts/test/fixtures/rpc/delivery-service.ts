@@ -17,6 +17,15 @@ const quote = {
   etaAt: sample.later,
   expiresAt: "2026-11-29T15:57:00Z",
 } as const;
+const bookInput = { orderId: sample.orderId, quoteId: id(50), idempotencyKey: key } as const;
+const courier = {
+  storeName: "Corner Grocer",
+  storePhone: "+14165550101",
+  customerFirstName: "Ana",
+  customerPhone: "+14165550121",
+  items: [{ name: "Oat milk 1 L", quantity: 2 }],
+};
+const item = { name: "Rice", quantity: 1 };
 const booked = {
   deliveryId: id(51),
   provider: "uber_direct",
@@ -61,9 +70,39 @@ export const deliveryServiceRpcFixtures: RpcFixtures<typeof deliveryServiceMetho
   },
   book: {
     input: {
-      valid: [{ orderId: sample.orderId, quoteId: id(50), idempotencyKey: key }],
+      valid: [
+        bookInput,
+        { ...bookInput, courier },
+        { ...bookInput, courier: { ...courier, items: Array.from({ length: 50 }, () => item) } },
+        {
+          ...bookInput,
+          courier: {
+            ...courier,
+            storeName: "s".repeat(80),
+            customerFirstName: "c".repeat(60),
+            items: [{ name: "n".repeat(120), quantity: 99 }],
+          },
+        },
+      ],
       invalid: [
         { orderId: sample.orderId, quoteId: id(50) },
+        { ...bookInput, courier: { ...courier, storePhone: "416-555-0101" } },
+        { ...bookInput, courier: { ...courier, customerPhone: "4165550121" } },
+        { ...bookInput, courier: { ...courier, customerPhone: undefined } },
+        { ...bookInput, courier: { ...courier, storePhone: undefined } },
+        { ...bookInput, courier: { ...courier, storeName: "s".repeat(81) } },
+        { ...bookInput, courier: { ...courier, customerFirstName: "" } },
+        { ...bookInput, courier: { ...courier, customerFirstName: "c".repeat(61) } },
+        { ...bookInput, courier: { ...courier, items: [] } },
+        { ...bookInput, courier: { ...courier, items: Array.from({ length: 51 }, () => item) } },
+        { ...bookInput, courier: { ...courier, items: [{ name: "n".repeat(121), quantity: 1 }] } },
+        { ...bookInput, courier: { ...courier, items: [{ name: "Rice", quantity: 0 }] } },
+        { ...bookInput, courier: { ...courier, items: [{ name: "Rice", quantity: 100 }] } },
+        { ...bookInput, courier: { ...courier, items: [{ name: "Rice", quantity: 1.5 }] } },
+        { ...bookInput, courier: { ...courier, items: [{ ...item, unitPriceCents: 499 }] } },
+        { ...bookInput, courier: { ...courier, items: [{ ...item, notes: "no ice" }] } },
+        { ...bookInput, courier: { ...courier, customerLastName: "Silva" } },
+        { ...bookInput, courier: { ...courier, staffPhone: "+14165550199" } },
         { orderId: sample.orderId, idempotencyKey: key },
         { orderId: sample.orderId, quoteId: id(50), feeCents: 650, idempotencyKey: key },
       ],
