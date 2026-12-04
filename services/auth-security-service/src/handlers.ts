@@ -1,5 +1,5 @@
 import { RpcMeta } from "@heydovo/contracts";
-import type { ServiceName } from "@heydovo/contracts";
+import type { LinkPurpose, ServiceName } from "@heydovo/contracts";
 
 import { listBlocks } from "./blocks";
 import { finishEmailCode, startEmailCode } from "./email-codes";
@@ -132,8 +132,10 @@ export function createHandlers(deps: Deps) {
     getSpendAllowance: (input: unknown, meta: unknown) =>
       run("getSpendAllowance", meta, () => getSpendAllowance(deps, input)),
     // Slice 3. The caller of an internal method is its entrypoint's, never a field (src/index.ts).
-    createSecureLink: (caller: ServiceName) => (input: unknown, meta: unknown) =>
-      run("createSecureLink", meta, () => createSecureLink(deps, input, caller)),
+    /** `only`: the purposes this entrypoint allows, narrower than the caller's (AgentApi). */
+    createSecureLink:
+      (caller: ServiceName, only?: readonly LinkPurpose[]) => (input: unknown, meta: unknown) =>
+        run("createSecureLink", meta, () => createSecureLink(deps, input, caller, only)),
     startOtp: (input: unknown, meta: unknown) =>
       run("startOtp", meta, (correlationId) => startOtp(deps, input, correlationId, "link")),
     verifyOtp: (input: unknown, meta: unknown) =>
