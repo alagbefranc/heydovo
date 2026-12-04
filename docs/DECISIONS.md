@@ -1296,3 +1296,17 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Decision** (the owner's standing instruction of 2026-12-03, recommended option; confirmed by the owner on 2026-12-04, "Okay commit"): the same waiver as D-069, on the same readings. `.trivyignore` ignores this one finding until the same end (`exp:2026-12-07`). On or after 2026-12-05T18:48Z, cross-spawn is pinned to 7.1.0 through pnpm overrides, which fixes both, and both lines are removed. Every other finding still blocks.
 - **Readings applied:** D-069's: the package reaches the repository only through ESLint (`@heydovo/config`); CI runs on Linux; Workers cannot spawn processes. Trivy lists 7.1.0 and 6.0.7 as the fixed versions.
 - **Status:** Approved by the owner (2026-12-04); the pin is due on 2026-12-05, with D-069's (docs/OPEN_ITEMS.md).
+
+### D-124 Tips: for pros only, not couriers
+- **Question:** the owner asked for tips on the rate page (2026-12-04). Who can be tipped and where the money goes.
+- **Decision** (the owner, 2026-12-04, "Tips only for pros, not couriers"): only registered service vendors (trades: plumbers, cleaners, handypeople) can be tipped, from the rate page after the job. The tip goes to the vendor through Stripe Connect. A tip is a charge: summary shown → explicit YES → PIN (saved card) or payment link (golden rule 8), with its own idempotency key; only wallet-payments-service moves it. No courier tips until Uber Direct's support for tipping after delivery is checked.
+- **[CONFIRM]** owner: whether the platform takes anything from a tip (proposed: nothing, no service fee, no commission); lawyer and accountant: how tips show on receipts, vendor statements and taxes.
+- **Status:** Approved (direction); built after steps 11–17 are real (D-125).
+
+### D-125 Order of work after step 10; the contract changes approved
+- **Question:** steps 11–17 are built but talk only to fakes (step 13 runs on a stand-in store, step 17 is unfinished), and the owner asked for the designs left out of step 14 to be included.
+- **Decision** (the owner, 2026-12-04, "Make 11–17 real first" and "please include them"):
+  1. First make 11–17 real and merge them in order (11, 12, 13, 15, 14, 17), each with green CI and a clean independent review: 13 gets its Postgres store, 17 is finished, 11 is bound to vendor-service, 12 is run against Stripe test mode. Their contract changes are approved with them.
+  2. Then the designs left out of step 14, each starting with its contract change (approved): vendor product images on order lines; the courier's position for the live map (D-123); the review link and photos on reviews; the service-booking pages (call-out approval, on the way, final price); the return-to-chat link (D8); tips for pros (D-124).
+  3. Then step 16 (the agent), then real journeys on staging with test cards and made-up data.
+- **Status:** Approved.
