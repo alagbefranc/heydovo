@@ -87,7 +87,9 @@ A merge to the default branch that touches services/messaging-gateway, packages/
 - [x] The greeting assistant: never created (checked 2026-12-03: no `heydovo-staging-greeting` among the account's assistants; heydovo-staging has no assistant attached). Nothing to delete; step 8's gateway answers the number directly.
 
 ### Delivery (step 10, delivery-service; services/delivery-service/CLAUDE.md "Built (step 10)")
-- [ ] Owner: Uber Direct sandbox credentials (client id, secret, customer id), as Worker secrets only. Then Claude runs the adapter against the sandbox once (quote, create, cancel, a webhook) and records how long a quote is valid in docs/OPEN_ITEMS.md; until then the adapter is tested against Uber's documented shapes only.
+- [x] Owner: Uber Direct Test app credentials given 2026-12-04 (pasted in chat; rotation asked); for the real tests they are in the GitHub environment `test-providers` (D-127).
+- [ ] Owner, first: rotate the keys pasted in chat on 2026-12-04 (ENV.md rule 1, D-127): the Stripe sandbox secret key, both Uber Direct client secrets (production first). Then update the `test-providers` secrets with `gh secret set … --env test-providers` (asked for the value, never shown). The staging Worker secrets below are set only from the rotated values.
+- [ ] Claude: the same Uber Test app values as staging Worker secrets, set without displaying them (after the rotation above). Then Claude runs the adapter against the sandbox once (quote, create, cancel, a webhook) and records how long a quote is valid in docs/OPEN_ITEMS.md; until then the adapter is tested against Uber's documented shapes only.
 - [ ] [CONFIRM] Uber Direct's webhook signing method (docs/ENV.md `UBER_DIRECT_WEBHOOK_SIGNING_KEY`): until it is confirmed the webhook refuses every request. Recommendation: build the method Uber's docs give (an HMAC-SHA256 of the raw body with the signing key, in a signature header) and prove it with one sandbox webhook.
 - [ ] Owner: a public host for the webhook (for example `delivery-staging.heydovo.com`, only `POST /webhooks/uber-direct` and `/health`): a new `routes` row in infra/bindings/allow-list.json.
 - [ ] [CONFIRM] How `book` gets what the courier needs (store name and phone, the customer's first name and phone, the items): `book` carries only the order and the quote. Options: (a) optional fields on `book` (an additive contract change), (b) delivery-service asks order-booking for them (a new order-booking method), (c) a snapshot passed at `quote`. Recommendation: (a), filled by order-booking at `order.ready`. Until then `book` answers UNAVAILABLE.
@@ -104,7 +106,7 @@ A merge to the default branch that touches services/messaging-gateway, packages/
 
 ### Stripe (before step 12, the Vault and payments; details in docs/design/stripe-plan.md)
 - [ ] Decide the Connect setup: Accounts v2 **recipient** accounts with the Express dashboard and Stripe's embedded onboarding (Stripe's planner recommends it for separate charges and transfers).
-- [ ] Choose one Stripe test account: "heydovo sandbox" (where the stored test key is from) or "heydovo" (the Stripe MCP sign-in).
+- [x] (D-127: "heydovo sandbox", the account of the test keys the owner gave 2026-12-04.) Choose one Stripe test account: "heydovo sandbox" (where the stored test key is from) or "heydovo" (the Stripe MCP sign-in).
 - [ ] In the Stripe Dashboard: accept loss liability for connected accounts (Settings → Connect → platform profile); decide on Radar for Platforms.
 - [ ] Tax, with the accountant: the normal GST/HST registration and provincial ones, product tax codes, and Canada's digital-platform-operator rules for small vendors.
 - [x] The prepaid wallet, with the lawyer: answered by D-089 (no prepaid wallet: the Vault and earned-only Dovo Points, so no customer money is held). What the lawyer still checks is in "The Vault and Dovo Points" below.
