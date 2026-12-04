@@ -4,7 +4,6 @@ name: delivery-service provider tests
 # that no newer push cancels a run that has booked deliveries (ci.yml cancels superseded runs).
 on:
   push:
-  pull_request:
 
 permissions:
   contents: read
@@ -17,15 +16,11 @@ env:
 jobs:
   delivery-provider:
     name: delivery-service real tests (Uber Direct's Test app, D-126, D-127)
-    # Pushes to the default branch or a claude/* branch, and pull requests from a claude/* branch of
-    # this repository (never forks). Whether `test-providers` admits the pull-request leg is
-    # [CONFIRM] (docs/PENDING.md, Delivery).
+    # Pushes to the default branch or a claude/* branch only (the environment admits only those);
+    # every commit of a pull request is a push to its claude/* branch, so it is tested there.
     if: >-
-      (github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/claude/') ||
-      github.ref == format('refs/heads/{0}', github.event.repository.default_branch))) ||
-      (github.event_name == 'pull_request' &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      startsWith(github.head_ref, 'claude/'))
+      startsWith(github.ref, 'refs/heads/claude/') ||
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: test-providers
