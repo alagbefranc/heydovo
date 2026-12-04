@@ -1,0 +1,133 @@
+import { execFileSync } from "node:child_process";
+import { appendFileSync, readFileSync } from "node:fs";
+import { dirname } from "node:path";
+
+import { cloudflareTest } from "@cloudflare/vitest-plugin";
+import { baseTest } from "@heydovo/config/vitest";
+import { defineConfig } from "vitest/config";
+
+import type { Integration } from "./test/integration/global-setup";
+
+/**
+ * test/integration: this Worker with its real configuration against messaging-gateway's real
+ * Worker (the relay) and a real Postgres (test/integration/global-setup.ts). Run with
+ * `pnpm test:integration` (needs Docker; not part of `pnpm test`). For the live model, set
+ * TELNYX_STAGING_KEY_FILE to a file holding the staging Telnyx key: it is read here, in Node,
+ * and given only to the gateway Worker as its TELNYX_API_KEY secret, never printed.
+ *
+ * Safety (shared Telnyx account): the gateway's outbound fetch reaches only
+ * POST https://api.telnyx.com/v2/ai/openai/chat/completions (inference); every other request,
+ * a message send or a number lookup included, is refused here. Nothing consumes the gateway's
+ * inbound queue, so a `message.send` this Worker emits is never delivered.
+ */
+
+const INFERENCE = "https://api.telnyx.com/v2/ai/openai/chat/completions";
+
+// Test-only values in the gateway's own formats; never real.
+const FAKE = {
+  TELNYX_PUBLIC_KEY: "DXVQdU4IAKXSN+71gmA1dmubPloVhoqUCrKJlYeI47A=",
+  OPT_OUT_HASH_KEY: "fake-opt-out-hash-key-for-agent-tests-0000",
+  TELNYX_API_KEY: "KEYfakefakefakefakefakefakefake0000",
+  HEYDOVO_NUMBER_E164: "+12045550100",
+  TELNYX_MESSAGING_PROFILE_ID: "00000000-0000-4000-8000-0000000000aa",
+};
+
+export default defineConfig({
+  plugins: [
+    cloudflareTest(({ inject }) => {
+      const it: Integration = inject("integration");
+      if (it.skip !== undefined) return { wrangler: { configPath: "./wrangler.jsonc" } };
+      const keyFile = process.env["TELNYX_STAGING_KEY_FILE"];
+      const apiKey =
+        it.liveSkip === undefined && keyFile !== undefined
+          ? readFileSync(keyFile, "utf8").trim()
+          : FAKE.TELNYX_API_KEY;
+      return {
+        wrangler: { configPath: "./wrangler.jsonc" },
+        miniflare: {
+          bindings: { AGENT_ENABLED: "true" },
+          // The tests' only door out: flipping the relay's kill switch in the test database, as
+          // an operator would (no method flips it on by hand yet). Everything else is refused.
+          outboundService: (request: Request) => {
+            const url = new URL(request.url);
+            if (url.hostname === "test-control.invalid" && url.pathname === "/kill-switch") {
+              execFileSync("psql", ["-X", "-q", "-At", "-v", "ON_ERROR_STOP=1"], {
+                env: {
+                  ...process.env,
+                  PATH: `${it.control.bin}:${process.env["PATH"] ?? ""}`,
+                  PGHOST: "127.0.0.1",
+                  PGPORT: it.control.port,
+                  PGUSER: "supabase_admin",
+                  PGDATABASE: "postgres",
+                  PGPASSWORD: it.control.password,
+                  PGSSLMODE: "disable",
+                },
+                input:
+                  "insert into messaging.relay_flags (key, at, reason) values ('kill_switch', now(), 'test') on conflict do nothing;",
+                stdio: "pipe",
+                timeout: 60_000,
+              });
+              return new Response("ok");
+            }
+            return new Response("blocked in tests", { status: 599 });
+          },
+          workers: [
+            {
+              name: "heydovo-messaging-gateway",
+              modules: true,
+              scriptPath: it.gatewayScript,
+              modulesRoot: dirname(it.gatewayScript),
+              compatibilityDate: "2026-11-01",
+              compatibilityFlags: ["nodejs_compat"],
+              bindings: {
+                SERVICE_NAME: "messaging-gateway",
+                ENVIRONMENT: "local",
+                LOG_LEVEL: "warn",
+                ...FAKE,
+                TELNYX_API_KEY: apiKey,
+              },
+              hyperdrives: { HYPERDRIVE: it.messagingDb },
+              kvNamespaces: ["OPS_KV"],
+              r2Buckets: ["MEDIA_BUCKET"],
+              outboundService: async (request: Request) => {
+                if (
+                  request.method === "POST" &&
+                  request.url === INFERENCE &&
+                  it.liveSkip === undefined
+                ) {
+                  appendFileSync(it.counter, "call\n");
+                  // Forwarded with a buffered body; only the status (never a header) is logged.
+                  try {
+                    const response = await fetch(request.url, {
+                      method: "POST",
+                      headers: request.headers,
+                      body: await request.text(),
+                      redirect: "manual",
+                    });
+                    if (!response.ok)
+                      process.stderr.write(`[inference] HTTP ${String(response.status)}\n`);
+                    return response;
+                  } catch (error) {
+                    process.stderr.write(
+                      `[inference] ${error instanceof Error ? error.name : "error"}\n`,
+                    );
+                    return new Response("inference unreachable", { status: 502 });
+                  }
+                }
+                return new Response("blocked in tests", { status: 599 });
+              },
+            },
+          ],
+        },
+      };
+    }),
+  ],
+  test: {
+    ...baseTest,
+    include: ["test/integration/**/*.test.ts"],
+    globalSetup: ["./test/integration/global-setup.ts"],
+    fileParallelism: false,
+    testTimeout: 180_000,
+    hookTimeout: 600_000,
+  },
+});

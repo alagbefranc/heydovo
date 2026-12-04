@@ -3,6 +3,16 @@
 ## Purpose
 The brain of the conversation. One Durable Object per customer phone number (`ConversationDO`) runs the conversation and its tools in our code: it holds live state, asks the model through messaging-gateway's relay and maps tool calls to service RPC calls behind guards in code (D-077, design docs/design/telnyx-assistant.md section 1). The model is a Telnyx-hosted model (`owned_by: telnyx`) reached through Telnyx's OpenAI-compatible inference API; there is no OpenAI call and no Telnyx key here (D-078 rule 1). Read docs/CONVERSATION.md and the Agent tools table in docs/CONTRACTS.md first.
 
+## Built (step 16 phase 1, behind `AGENT_ENABLED`, off everywhere)
+PLAN-step16.md has the phases, the missing contract methods and the vendor-mode proposal.
+- `src/index.ts`: `GET /health`; the `message.received` consumer (contract-checked; flag off or a BSUID sender → acked, nothing sent) → `ConversationDO` by E.164.
+- `src/conversation.ts`: one turn at a time per number, redeliveries ignored by provider message id, replies as `message.send` (UUIDv7, idempotency key from the inbound id) to messaging-gateway's inbox.
+- `src/turn.ts`: emergency → `secret.*` → handoff → summary approval by button or obvious word (no model) → the model through the relay (≤4 calls, ≤12 tool calls) → reply filter (one regeneration, then `error.generic`). Any relay refusal or failure → `error.generic`, never model text.
+- `src/tools.ts`: phase 1 tools from `AGENT_TOOLS` (search, track, confirm, handoff); handles in place of ids; arguments parsed with the contract; `verified_user` and `confirmation` guards in code; unbound services answer `unavailable`.
+- `src/consent.ts` (sdk `decideConsent` + the isolated classifier), `src/prompt.ts` (system prompt, scrub, untrusted wrapping), `src/reply-filter.ts` (§23), `src/prechecks.ts`.
+- Tests: `pnpm test` (workerd, relay not running); `pnpm test:integration` (Docker Postgres + messaging-gateway's real Worker; with `TELNYX_STAGING_KEY_FILE` set, a small EN/FR eval on real Telnyx inference, the gateway's outbound limited to the inference endpoint).
+- Not yet: the `agent` schema and its logs, onboarding, drafts and summaries, handoff events, HELP / AIDE (needed before any real customer texts the number), proactive updates, reporting reply-filter blocks toward the kill switch (§23, D-075; its contract is missing), vendor mode, voice.
+
 ## Owns
 - Durable Object `ConversationDO` (key = E.164): recent turns, rolling summary, language, onboarding step, current draft refs, `pendingConfirmation {refType, refId, summaryHash, shownAt}`, handoff mode, tool-call counter.
 - Schema `agent`: `agent_logs` (redacted prompts, tool calls, results, model, latency, cost), `prompt_versions`, `eval_runs`.

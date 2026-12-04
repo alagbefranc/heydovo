@@ -1,0 +1,31 @@
+import { cloudflareTest } from "@cloudflare/vitest-plugin";
+import { baseTest, coverageThresholds } from "@heydovo/config/vitest";
+import { defineConfig } from "vitest/config";
+
+/**
+ * Unit and Worker tests on workerd with this Worker's real configuration. Nothing here calls the
+ * model: the relay is messaging-gateway's real Worker, reached only by test/integration
+ * (vitest.integration.config.ts). Every outbound fetch from the Worker under test ends at a stub.
+ */
+export default defineConfig({
+  plugins: [
+    cloudflareTest({
+      wrangler: { configPath: "./wrangler.jsonc" },
+      miniflare: {
+        bindings: { AGENT_ENABLED: "true" },
+        // The relay is not running in these tests: a call to it fails closed (UNAVAILABLE).
+        serviceBindings: {
+          MESSAGING_GATEWAY: () => new Response("relay not running in unit tests", { status: 503 }),
+        },
+        outboundService: () => new Response("outbound blocked in tests", { status: 599 }),
+      },
+    }),
+  ],
+  test: {
+    ...baseTest,
+    include: ["test/*.test.ts"],
+    testTimeout: 30_000,
+    // The confirmation guard and the reply filter: the critical floor (docs/TESTING.md).
+    coverage: { thresholds: coverageThresholds.critical },
+  },
+});

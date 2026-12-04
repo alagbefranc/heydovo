@@ -1,0 +1,85 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // agent-orchestrator (docs/BUILD_PLAN.md step 16, phase 1: services/agent-orchestrator/PLAN-step16.md).
+  // The message.received consumer on this service's inbox, one ConversationDO per sender, the model only
+  // through messaging-gateway's relay (AgentOrchestratorRelayApi, infra/bindings/allow-list.json, D-116),
+  // and message.send to messaging-gateway's inbox. No Telnyx or OpenAI key (D-078 rule 1). The
+  // conversation is off until AGENT_ENABLED is "true" (feature flag, off everywhere). No route.
+  "name": "heydovo-agent-orchestrator",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+  "send_metrics": false,
+  "workers_dev": false,
+  "preview_urls": false,
+  "vars": {
+    "SERVICE_NAME": "agent-orchestrator",
+    "ENVIRONMENT": "local",
+    "LOG_LEVEL": "debug",
+    "AGENT_ENABLED": "false",
+    // Hey Dovo's own number, the one number the reply filter lets through (§23); a public value.
+    "HEYDOVO_NUMBER_E164": "+14375633122",
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "CONVERSATIONS", "class_name": "ConversationDO" }],
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ConversationDO"] }],
+  "services": [
+    {
+      "binding": "MESSAGING_GATEWAY",
+      "service": "heydovo-messaging-gateway",
+      "entrypoint": "AgentOrchestratorRelayApi",
+    },
+  ],
+  "queues": {
+    "producers": [
+      { "binding": "TO_MESSAGING_GATEWAY", "queue": "heydovo-local-messaging-gateway" },
+    ],
+    "consumers": [
+      {
+        "queue": "heydovo-local-agent-orchestrator",
+        "max_batch_size": 10,
+        "max_retries": 4,
+        "dead_letter_queue": "heydovo-local-agent-orchestrator-dlq",
+      },
+    ],
+  },
+  "env": {
+    "staging": {
+      "name": "heydovo-agent-orchestrator-staging",
+      "workers_dev": false,
+      "preview_urls": false,
+      "vars": {
+        "SERVICE_NAME": "agent-orchestrator",
+        "ENVIRONMENT": "staging",
+        "LOG_LEVEL": "info",
+        "AGENT_ENABLED": "false",
+        "HEYDOVO_NUMBER_E164": "+14375633122",
+      },
+      "durable_objects": {
+        "bindings": [{ "name": "CONVERSATIONS", "class_name": "ConversationDO" }],
+      },
+      "services": [
+        {
+          "binding": "MESSAGING_GATEWAY",
+          "service": "heydovo-messaging-gateway-staging",
+          "entrypoint": "AgentOrchestratorRelayApi",
+        },
+      ],
+      "queues": {
+        "producers": [
+          { "binding": "TO_MESSAGING_GATEWAY", "queue": "heydovo-staging-messaging-gateway" },
+        ],
+        "consumers": [
+          {
+            "queue": "heydovo-staging-agent-orchestrator",
+            "max_batch_size": 10,
+            "max_retries": 4,
+            "dead_letter_queue": "heydovo-staging-agent-orchestrator-dlq",
+          },
+        ],
+      },
+    },
+  },
+}
