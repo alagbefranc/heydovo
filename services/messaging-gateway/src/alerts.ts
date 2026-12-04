@@ -1,0 +1,54 @@
+import { uuidv7 } from "./lib/ids";
+import type { Logger } from "./lib/logger";
+
+/**
+ * Alerts for the owner (D-118 item 2): this service writes one record per event in ops-monitor's KV
+ * (`OPS_KV`, heydovo-<env>-ops), and ops-monitor emails each once on its 5-minute run
+ * (infra/workers/ops-monitor src/checks.ts `sendAlerts`), then marks it sent. No new email sender.
+ * A record names the kind, a reason or setting names, and the time: never a phone number, a key,
+ * a URL or message text.
+ * - `kill_switch_on`: the persisted kill switch was just set (`global_ceiling`, src/relay.ts;
+ *   `webhook_changed` or `profile_unreadable`, src/settings.ts), or found on with no alert written
+ *   for it (`unknown`: the earlier write failed; src/settings.ts writes it on the next 5-minute run);
+ * - `drift_reapplied`: Telnyx settings had drifted and were put back, verified;
+ * - `reapply_failed`: they could not be read, put back or verified;
+ * - `not_converging`: put back 3 times that UTC day and changed again; no more writes that day.
+ */
+
+/** The key prefix ops-monitor lists; keys are `alert:messaging-gateway:<uuidv7>`. */
+export const ALERT_PREFIX = "alert:";
+/** Set once a kill-switch alert is written; removed when the switch is found off. */
+export const KILL_ALERTED_KEY = "messaging-gateway:kill_switch_alerted";
+/** An unsent record is dropped by KV after 30 days (the weekly all-clear shows the monitor runs). */
+const TTL_SECONDS = 30 * 86_400;
+
+export type KillReason = "global_ceiling" | "webhook_changed" | "profile_unreadable" | "unknown";
+
+export type Alert =
+  | { kind: "kill_switch_on"; reason: KillReason }
+  | { kind: "drift_reapplied" | "reapply_failed" | "not_converging"; settings: string[] };
+
+/** True when the record was written. */
+export type Alerter = (alert: Alert) => Promise<boolean>;
+
+/** Writes the record; a KV failure is logged (`alert_write_failed`) and reported, never thrown. */
+export function kvAlerter(kv: KVNamespace, now: () => number, log: Logger): Alerter {
+  return async (alert) => {
+    const at = now();
+    try {
+      await kv.put(
+        `${ALERT_PREFIX}messaging-gateway:${uuidv7(at)}`,
+        JSON.stringify({ source: "messaging-gateway", ...alert, at: new Date(at).toISOString() }),
+        { expirationTtl: TTL_SECONDS },
+      );
+    } catch (error) {
+      log.error("alert_write_failed", { kind: alert.kind, errorType: (error as Error).name });
+      return false;
+    }
+    if (alert.kind === "kill_switch_on") {
+      // A failure here only means the next 5-minute run writes one more ("unknown") alert.
+      await kv.put(KILL_ALERTED_KEY, new Date(at).toISOString()).catch(() => undefined);
+    }
+    return true;
+  };
+}

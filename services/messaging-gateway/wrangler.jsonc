@@ -3,7 +3,8 @@
   // messaging-gateway (docs/BUILD_PLAN.md step 8). Slices 1 and 2: the messaging profile's webhook
   // (POST /webhooks/messaging), GET /health, the message.send consumer and the outbox publisher.
   // Slice 3: the AuthSecurityLookupApi entrypoint (lookupNumber); slice 4: AgentOrchestratorRelayApi
-  // (relayModel); both on infra/bindings/allow-list.json. The top level is local development only (made-up ids); staging's
+  // (relayModel); both on infra/bindings/allow-list.json. Slice 5: the Telnyx drift check on the
+  // same cron (src/settings.ts) and alert records in OPS_KV. The top level is local development only (made-up ids); staging's
   // Hyperdrive id and media bucket are listed in infra/bindings/allow-list.json.
   // Locally, TELNYX_PUBLIC_KEY, HEYDOVO_NUMBER_E164, TELNYX_MESSAGING_PROFILE_ID,
   // TELNYX_RCS_AGENT_ID and WHATSAPP_TEMPLATES (vars) come from .dev.vars; staging's are in its
@@ -31,6 +32,9 @@
       "localConnectionString": "postgres://svc_messaging_app:local@127.0.0.1:54322/postgres",
     },
   ],
+  // Slice 5: alert records for ops-monitor to email (D-118 item 2) and the audit poll's cursor, in
+  // ops-monitor's KV (heydovo-<env>-ops; infra/bindings/allow-list.json). Made-up id locally.
+  "kv_namespaces": [{ "binding": "OPS_KV", "id": "local-ops" }],
   // Slice 2: photos (private R2), the inbox of message.send (4 retries, then its own dead-letter
   // queue: src/outbound.ts MAX_ATTEMPTS is 5 deliveries), the inboxes of the services that consume
   // our events (src/publisher.ts, from the contracts), and the outbox sweep every minute.
@@ -89,6 +93,8 @@
       // heydovo-staging-messaging (svc_messaging_app, query caching off).
       "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "c9f1a4bd43034ec18689303f7d884f7f" }],
       "r2_buckets": [{ "binding": "MEDIA_BUCKET", "bucket_name": "heydovo-staging-media" }],
+      // heydovo-staging-ops (Terraform), shared with ops-monitor and r2-backup (D-118 item 2).
+      "kv_namespaces": [{ "binding": "OPS_KV", "id": "944a4e06ae8242308ffd8136de5b4ba3" }],
       "queues": {
         "producers": [
           { "binding": "TO_AGENT_ORCHESTRATOR", "queue": "heydovo-staging-agent-orchestrator" },

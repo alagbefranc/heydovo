@@ -1252,3 +1252,11 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Decision** (the owner, 2026-12-03, "dont limit the thinking please"): the relay does not cap thinking per call. `max_tokens` is the number's remaining daily token allowance (D-109 item 2: 60,000 verified, 15,000 unverified), capped at the model's own maximum; the daily per-number and global budgets still bound the cost. The 800-token limit applies to the visible reply only: a longer visible reply is refused as a bad reply (no truncated text is passed on).
 - **Amends:** D-109 item 2's per-reply limit.
 - **Status:** Approved.
+
+### D-118 Kill-switch control and alerts until the admin portal
+- **Question:** step 8 slice 5 needs a way to flip the kill switch by hand and an alert when it flips or Telnyx settings drift (D-075, D-078; CONTRACTS.md "Changes for D-074 to D-078": which methods or events [CONFIRM]).
+- **Decision** (the owner, 2026-12-03):
+  1. **No manual switch until the admin portal is built:** until then only the automatic flips exist (the second global ceiling, D-116; a changed webhook URL, D-075). Clearing it before then is a database change by Claude with the owner's OK; the staff control comes with the admin portal.
+  2. **Alerts by email from ops-monitor** (the Worker that already emails the owner, D-061): when the kill switch flips and when a Telnyx setting drifted and was re-applied. No new email sender.
+  3. **Unexpected auto-reply rules** on Dovo's own messaging profile (any rule other than the STOP and START rules of D-111, D-113, D-114) are deleted by the drift check and emailed, named by type and country only (the owner, 2026-12-03, "Delete and email me"); other profiles are never touched.
+- **Status:** Approved.

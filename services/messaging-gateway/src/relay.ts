@@ -9,6 +9,7 @@ import {
 import type { RelayModel } from "@heydovo/contracts";
 import type { z } from "zod";
 
+import type { Alerter } from "./alerts";
 import { AppError } from "./lib/errors";
 import type { Logger } from "./lib/logger";
 import { TELNYX_API } from "./telnyx-send";
@@ -146,6 +147,8 @@ export interface RelayDeps {
   /** OPT_OUT_HASH_KEY: the number is kept as the same keyed hash as an opt-out (§22). */
   hashKey: string;
   log: Logger;
+  /** One alert record for ops-monitor when this call sets the kill switch (D-118 item 2). */
+  alert: Alerter;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -313,8 +316,10 @@ export async function relayModel(deps: RelayDeps, input: Input): Promise<Output>
   const promptEstimate = Math.ceil(relayRequestBytes(input) / 3);
   const flipAt = async (reportedDay: number) => {
     if (reportedDay < cal.share) return false;
-    if (await deps.store.setFlag("kill_switch", new Date(deps.now()), "global_ceiling"))
+    if (await deps.store.setFlag("kill_switch", new Date(deps.now()), "global_ceiling")) {
       deps.log.warn("relay_kill_switch_on", { reason: "global_ceiling" });
+      await deps.alert({ kind: "kill_switch_on", reason: "global_ceiling" });
+    }
     return true;
   };
   const spent = await deps.store.daySpend(cal.day);

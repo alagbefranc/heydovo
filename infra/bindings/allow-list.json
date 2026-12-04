@@ -74,7 +74,7 @@
       },
       "944a4e06ae8242308ffd8136de5b4ba3": {
         "name": "heydovo-staging-ops",
-        "bound_by": ["ops-monitor", "r2-backup"]
+        "bound_by": ["ops-monitor", "r2-backup", "messaging-gateway"]
       }
     },
     "r2_buckets": {

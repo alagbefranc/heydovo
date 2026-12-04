@@ -41,6 +41,12 @@ A merge to the default branch that touches either service runs "Deploy staging",
 
 - [ ] Owner: ask Telnyx support to enable Canadian Number Lookup data on the account (D-115); until then every `lookupNumber` for a Canadian number answers `unavailable`.
 
+### Telnyx drift check live checks (step 8 slice 5, D-118)
+- [ ] After the deploy: the first daily compare finds no drift (the live STOP/START texts and keywords were compared with the repository on 2026-12-03 and match) and sends no email.
+- [ ] Confirm with a harmless change on heydovo-staging only (e.g. turn AI opt-out detection on in the portal): an email arrives within about 10 minutes saying it was put back, and the setting is off again.
+- [ ] [CONFIRM] Telnyx accepts `webhook_failover_url: null`; an audit entry's `changes[].field` says `webhook_url`; whether Telnyx logs our own PATCH as a webhook change (it must not flip the kill switch).
+- [ ] Not compared yet: the number's destinations, spend limit, redaction (after Telnyx's allowlist).
+
 ### Model relay live check (step 8 slice 4, D-116, D-117)
 - [x] Before it: Database (staging) applied 0023 and the deploy carries the relay (PR #9); the owner OKed one live call (2026-12-03).
 - [x] Done 2026-12-03, Telnyx directly (agent-orchestrator does not exist yet), same parameters (USA, strict, Kimi-K3): a made-up grocery text got a real one-sentence reply (finish `stop`, about 200 tokens of thinking in `reasoning_content`), usage reported (138 in, 237 out, 64 cached), $0.0036 at our prices; `completion_tokens_details` is null, so the visible-reply check uses its UTF-8 estimate. Still to do through `relayModel` once agent-orchestrator calls it: one `relayModel` call to Kimi-K3 with a made-up message (from a local script with the staging key, or once agent-orchestrator exists): the reply is not empty (thinking within the number's allowance, D-117), usage is reported, and `relay_spend` matches Telnyx's price for it.
