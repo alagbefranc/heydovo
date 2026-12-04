@@ -7,7 +7,7 @@
 -- is added by this test and rolled back with it, and assertions are filtered to those rows, so it
 -- can run on a database in use (--existing).
 \ir helpers.psql
-select plan(202);
+select plan(213);
 
 \set va 00000000-0000-7000-8000-00000000d001
 \set vb 00000000-0000-7000-8000-00000000d002
@@ -194,36 +194,36 @@ select is(pg_temp.v($sql$insert into vendors.vendors (id, kind, legal_name, disp
 
 select is(jsonb_array_length(pg_temp.v($sql$select id, kind, legal_name, display_name, business_number, gst_hst_number, status,
   status_reason, commission_bps_override, stripe_connect_account_id, rating_avg, rating_count,
-  accept_rate, on_time_rate, legal_hold, closed_at, created_at from vendors.vendors where id = $1$sql$, :'a_owner', array[:'va'])), 1,
+  accept_rate, on_time_rate, legal_hold, closed_at, created_at, public_phone_e164 from vendors.vendors where id = $1$sql$, :'a_owner', array[:'va'])), 1,
   'VENDOR_SQL: a vendor reads itself');
 select is(pg_temp.v($sql$select id, kind, legal_name, display_name, business_number, gst_hst_number, status,
   status_reason, commission_bps_override, stripe_connect_account_id, rating_avg, rating_count,
-  accept_rate, on_time_rate, legal_hold, closed_at, created_at from vendors.vendors where id = $1$sql$, :'a_owner', array[:'vb']), '[]'::jsonb,
+  accept_rate, on_time_rate, legal_hold, closed_at, created_at, public_phone_e164 from vendors.vendors where id = $1$sql$, :'a_owner', array[:'vb']), '[]'::jsonb,
   'VENDOR_SQL: vendor A reads nothing of vendor B');
 select is(pg_temp.v($sql$select id, kind, legal_name, display_name, business_number, gst_hst_number, status,
   status_reason, commission_bps_override, stripe_connect_account_id, rating_avg, rating_count,
-  accept_rate, on_time_rate, legal_hold, closed_at, created_at from vendors.vendors where id = $1$sql$, :'nobody', array[:'va']), '[]'::jsonb,
+  accept_rate, on_time_rate, legal_hold, closed_at, created_at, public_phone_e164 from vendors.vendors where id = $1$sql$, :'nobody', array[:'va']), '[]'::jsonb,
   'VENDOR_SQL: nothing set reads no rows and raises no error');
 select is(jsonb_array_length(pg_temp.v($sql$select id, kind, legal_name, display_name, business_number, gst_hst_number, status,
   status_reason, commission_bps_override, stripe_connect_account_id, rating_avg, rating_count,
-  accept_rate, on_time_rate, legal_hold, closed_at, created_at from vendors.vendors where id = $1 for update$sql$, :'ops', array[:'vb'])), 1,
+  accept_rate, on_time_rate, legal_hold, closed_at, created_at, public_phone_e164 from vendors.vendors where id = $1 for update$sql$, :'ops', array[:'vb'])), 1,
   'VENDOR_LOCK_SQL: ops staff read and lock any vendor (review)');
 select is(pg_temp.v($sql$select id, kind, legal_name, display_name, business_number, gst_hst_number, status,
   status_reason, commission_bps_override, stripe_connect_account_id, rating_avg, rating_count,
-  accept_rate, on_time_rate, legal_hold, closed_at, created_at from vendors.vendors where id = $1$sql$, :'support', array[:'vb']), '[]'::jsonb,
+  accept_rate, on_time_rate, legal_hold, closed_at, created_at, public_phone_e164 from vendors.vendors where id = $1$sql$, :'support', array[:'vb']), '[]'::jsonb,
   'VENDOR_SQL: support staff do not');
 
 select is(pg_temp.v($sql$update vendors.vendors set display_name = $2, status = $3,
-  status_reason = $4, closed_at = $5 where id = $1$sql$, :'a_mgr', array[:'va', 'Ama''s', 'approved', null, null]),
+  status_reason = $4, closed_at = $5, public_phone_e164 = $6 where id = $1$sql$, :'a_mgr', array[:'va', 'Ama''s', 'approved', null, null, null]),
   '1'::jsonb, 'VENDOR_SAVE_SQL: a manager renames its own vendor');
 select is(pg_temp.v($sql$update vendors.vendors set display_name = $2, status = $3,
-  status_reason = $4, closed_at = $5 where id = $1$sql$, :'c_owner', array[:'vc', 'Cee', 'approved', null, null]),
+  status_reason = $4, closed_at = $5, public_phone_e164 = $6 where id = $1$sql$, :'c_owner', array[:'vc', 'Cee', 'approved', null, null, null]),
   '"42501"'::jsonb, 'VENDOR_SAVE_SQL: an applicant cannot approve itself (status stays the context''s)');
 select is(pg_temp.v($sql$update vendors.vendors set display_name = $2, status = $3,
-  status_reason = $4, closed_at = $5 where id = $1$sql$, :'a_owner', array[:'vb', 'Hijack', 'approved', null, null]),
+  status_reason = $4, closed_at = $5, public_phone_e164 = $6 where id = $1$sql$, :'a_owner', array[:'vb', 'Hijack', 'approved', null, null, null]),
   '0'::jsonb, 'VENDOR_SAVE_SQL: vendor A cannot touch vendor B');
 select is(pg_temp.v($sql$update vendors.vendors set display_name = $2, status = $3,
-  status_reason = $4, closed_at = $5 where id = $1$sql$, :'a_staff', array[:'va', 'Staff', 'approved', null, null]),
+  status_reason = $4, closed_at = $5, public_phone_e164 = $6 where id = $1$sql$, :'a_staff', array[:'va', 'Staff', 'approved', null, null, null]),
   '0'::jsonb, 'VENDOR_SAVE_SQL: the staff role cannot change the profile');
 select is(pg_temp.as_actor('svc_vendor_app', :'a_owner', format(
   'update vendors.vendors set commission_bps_override = 0 where id = %L', :'va')), '42501',
@@ -232,14 +232,39 @@ select is(pg_temp.as_actor('svc_vendor_app', :'a_owner', format(
   'update vendors.vendors set stripe_connect_account_id = %L where id = %L', 'acct_x', :'va')), '42501',
   'nor the payout account');
 select is(pg_temp.v($sql$update vendors.vendors set display_name = $2, status = $3,
-  status_reason = $4, closed_at = $5 where id = $1$sql$, :'ops', array[:'vc', 'Cee', 'under_review', 'checking', null]),
+  status_reason = $4, closed_at = $5, public_phone_e164 = $6 where id = $1$sql$, :'ops', array[:'vc', 'Cee', 'under_review', 'checking', null, null]),
   '1'::jsonb, 'VENDOR_SAVE_SQL: ops staff change the review status');
 select is(pg_temp.v($sql$update vendors.vendors set display_name = $2, status = $3,
-  status_reason = $4, closed_at = $5 where id = $1$sql$, :'ops', array[:'vc', 'Cee', 'closed', 'x', null]),
+  status_reason = $4, closed_at = $5, public_phone_e164 = $6 where id = $1$sql$, :'ops', array[:'vc', 'Cee', 'closed', 'x', null, null]),
   '"23514"'::jsonb, 'a closed vendor needs its closing date');
 select is(pg_temp.v($sql$update vendors.vendors set display_name = $2, status = $3,
-  status_reason = $4, closed_at = $5 where id = $1$sql$, :'ops', array[:'vc', 'Cee', 'applied', null, null]),
+  status_reason = $4, closed_at = $5, public_phone_e164 = $6 where id = $1$sql$, :'ops', array[:'vc', 'Cee', 'applied', null, null, null]),
   '1'::jsonb, 'VENDOR_SAVE_SQL: back to applied for the rest of the test');
+
+-- the public phone (0031, D-128 item 1): the owner only, E.164, never a staff number (D-074)
+select is(pg_temp.v($sql$update vendors.vendors set display_name = $2, status = $3,
+  status_reason = $4, closed_at = $5, public_phone_e164 = $6 where id = $1$sql$, :'a_owner', array[:'va', 'Ama''s', 'approved', null, null, '+12045550177']),
+  '1'::jsonb, 'VENDOR_SAVE_SQL: the owner sets the public phone');
+select is(pg_temp.v($sql$update vendors.vendors set display_name = $2, status = $3,
+  status_reason = $4, closed_at = $5, public_phone_e164 = $6 where id = $1$sql$, :'a_mgr', array[:'va', 'Ama''s', 'approved', null, null, '+12045550178']),
+  '"42501"'::jsonb, 'VENDOR_SAVE_SQL: a manager cannot change the public phone');
+select is(pg_temp.v($sql$update vendors.vendors set display_name = $2, status = $3,
+  status_reason = $4, closed_at = $5, public_phone_e164 = $6 where id = $1$sql$, :'a_mgr', array[:'va', 'Ama''s', 'approved', null, null, '+12045550177']),
+  '1'::jsonb, 'VENDOR_SAVE_SQL: a manager still saves the profile when the phone is unchanged');
+select is(pg_temp.v($sql$update vendors.vendors set display_name = $2, status = $3,
+  status_reason = $4, closed_at = $5, public_phone_e164 = $6 where id = $1$sql$, :'a_owner', array[:'va', 'Ama''s', 'approved', null, null, '204-555-0177']),
+  '"23514"'::jsonb, 'the public phone is E.164');
+select is(pg_temp.v($sql$select id from vendors.vendors where public_phone_e164 = $1 limit 1$sql$, :'sys', array['+12045550177']),
+  jsonb_build_array(jsonb_build_object('id', :'va')), 'PUBLIC_PHONE_VENDOR_SQL: system finds the vendor of a public phone');
+select is(pg_temp.v($sql$select id from vendors.vendors where public_phone_e164 = $1 limit 1$sql$, :'b_owner', array['+12045550177']),
+  '[]'::jsonb, 'PUBLIC_PHONE_VENDOR_SQL: another vendor does not');
+select is(pg_temp.v($sql$insert into vendors.staff_phones (phone_e164, auth_user_id)
+  select $1::text, $2::uuid where not exists (select 1 from vendors.vendors where public_phone_e164 = $1)
+  on conflict (phone_e164) do nothing$sql$, :'sys', array['+12045550177', :'person_1']), '0'::jsonb,
+  'PHONE_CLAIM_SQL: a vendor''s public phone is never claimed as a staff number');
+select is(pg_temp.v($sql$update vendors.vendors set display_name = $2, status = $3,
+  status_reason = $4, closed_at = $5, public_phone_e164 = $6 where id = $1$sql$, :'ops', array[:'va', 'Ama''s', 'approved', null, null, null]),
+  '1'::jsonb, 'VENDOR_SAVE_SQL: ops staff may clear it (back to none for the rest of the test)');
 
 -- categories and requirements --------------------------------------------------------------------
 select is(pg_temp.v($sql$insert into vendors.vendor_categories (vendor_id, category)
@@ -611,15 +636,26 @@ select is(jsonb_array_length(pg_temp.v($sql$select id, vendor_id, auth_user_id, 
   where phone_e164 = $1 order by created_at, id limit 10$sql$, :'sys', array['+12045550131'])), 2,
   'STAFF_BY_PHONE_SQL: one number, two vendors');
 select is(pg_temp.v($sql$insert into vendors.staff_phones (phone_e164, auth_user_id)
-  values ($1, $2) on conflict (phone_e164) do nothing$sql$, :'sys', array['+12045550131', :'person_1']), '1'::jsonb,
+  select $1::text, $2::uuid where not exists (select 1 from vendors.vendors where public_phone_e164 = $1)
+  on conflict (phone_e164) do nothing$sql$, :'sys', array['+12045550131', :'person_1']), '1'::jsonb,
   'PHONE_CLAIM_SQL: system claims a number for a person');
 select is(pg_temp.v($sql$insert into vendors.staff_phones (phone_e164, auth_user_id)
-  values ($1, $2) on conflict (phone_e164) do nothing$sql$, :'sys', array['+12045550131', :'person_2']), '0'::jsonb,
+  select $1::text, $2::uuid where not exists (select 1 from vendors.vendors where public_phone_e164 = $1)
+  on conflict (phone_e164) do nothing$sql$, :'sys', array['+12045550131', :'person_2']), '0'::jsonb,
   'PHONE_CLAIM_SQL: another person''s claim changes nothing');
 select is(pg_temp.v($sql$select auth_user_id from vendors.staff_phones where phone_e164 = $1$sql$, :'sys', array['+12045550131']),
   jsonb_build_array(jsonb_build_object('auth_user_id', :'person_1')), 'PHONE_HOLDER_SQL');
 select is(pg_temp.v($sql$select auth_user_id from vendors.staff_phones where phone_e164 = $1$sql$, :'a_owner', array['+12045550131']), '[]'::jsonb,
   'PHONE_HOLDER_SQL: system only');
+select is(pg_temp.as_actor('svc_vendor_app', :'sys', format(
+  'update vendors.vendors set public_phone_e164 = %L where id = %L', '+12045550166', :'va')), 'ok:1',
+  'a public phone (fixture)');
+select is(pg_temp.as_actor('svc_vendor_app', :'sys', format(
+  'insert into vendors.staff_phones (phone_e164, auth_user_id) values (%L, %L)', '+12045550166', :'person_2')), '23505',
+  'a public phone cannot be claimed as a staff number, even by a plain insert (trigger)');
+select is(pg_temp.as_actor('svc_vendor_app', :'sys', format(
+  'update vendors.vendors set public_phone_e164 = null where id = %L', :'va')), 'ok:1',
+  'back to none');
 select is(pg_temp.v($sql$delete from vendors.staff_phones p where p.phone_e164 = $1
   and p.auth_user_id = $2 and not exists (select 1 from vendors.vendor_staff s
     where s.phone_e164 = p.phone_e164 and s.auth_user_id = p.auth_user_id)$sql$, :'sys', array['+12045550131', :'person_1']), '0'::jsonb,
@@ -818,7 +854,7 @@ select is(pg_temp.v($sql$update vendors.vendor_locations set pickup_enabled = $2
   array[:'la', 'true', 'true', 'false', '5000', '120', 'false', null, null, :'va']),
   '1'::jsonb, 'LOCATION_SAVE_SQL: RESUME');
 select is(pg_temp.v($sql$update vendors.vendors set display_name = $2, status = $3,
-  status_reason = $4, closed_at = $5 where id = $1$sql$, :'ops', array[:'va', 'Ama''s', 'paused', 'review', null]),
+  status_reason = $4, closed_at = $5, public_phone_e164 = $6 where id = $1$sql$, :'ops', array[:'va', 'Ama''s', 'paused', 'review', null, null]),
   '1'::jsonb, 'staff pause vendor A');
 select ok(not pg_temp.hit('a_4990_delivery', :'va'), 'a vendor that is not approved is not a candidate');
 
@@ -838,7 +874,7 @@ select is(pg_temp.v($sql$update vendors.vendors v set
   where v.id = $1$sql$, :'sys', array[:'vb']), '1'::jsonb, 'RATING_REFRESH_SQL');
 select is((pg_temp.v($sql$select id, kind, legal_name, display_name, business_number, gst_hst_number, status,
   status_reason, commission_bps_override, stripe_connect_account_id, rating_avg, rating_count,
-  accept_rate, on_time_rate, legal_hold, closed_at, created_at from vendors.vendors where id = $1$sql$, :'sys', array[:'vb']) -> 0 ->> 'rating_avg')::numeric, 3.50,
+  accept_rate, on_time_rate, legal_hold, closed_at, created_at, public_phone_e164 from vendors.vendors where id = $1$sql$, :'sys', array[:'vb']) -> 0 ->> 'rating_avg')::numeric, 3.50,
   'the average of what counts');
 select is(pg_temp.v($sql$delete from vendors.review_ratings where review_id = $1
   returning vendor_id$sql$, :'sys', array[:'review_1']),
@@ -849,7 +885,7 @@ select is(pg_temp.v($sql$insert into vendors.review_ratings (review_id, vendor_i
 
 -- retention (§22) --------------------------------------------------------------------------------
 select is(pg_temp.v($sql$update vendors.vendors set display_name = $2, status = $3,
-  status_reason = $4, closed_at = $5 where id = $1$sql$, :'ops', array[:'vb', 'Bo Plumbing', 'closed', 'left', '2025-01-01 00:00+00']),
+  status_reason = $4, closed_at = $5, public_phone_e164 = $6 where id = $1$sql$, :'ops', array[:'vb', 'Bo Plumbing', 'closed', 'left', '2025-01-01 00:00+00', null]),
   '1'::jsonb, 'trade B closed long ago');
 select ok(exists (select 1 from jsonb_array_elements(pg_temp.v($sql$select v.id from vendors.vendors v
   where v.status = 'closed' and v.closed_at < $1 and not v.legal_hold

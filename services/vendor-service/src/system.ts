@@ -8,7 +8,14 @@ import { uuidv7 } from "./lib/ids";
 import type { Logger } from "./lib/logger";
 import type { PhoneRegistry } from "./portal";
 import { refuse } from "./refuse";
-import { createUpload, dayOf, profileOf, validTimezone } from "./shared";
+import {
+  addressLooksLikeLink,
+  createUpload,
+  dayOf,
+  looksLikeLink,
+  profileOf,
+  validTimezone,
+} from "./shared";
 import type { Actor, DocKind, DocumentRow, StaffRow, Tx, VendorRow } from "./store";
 
 /**
@@ -59,6 +66,10 @@ export async function apply(
   correlationId: string,
 ): Promise<unknown> {
   if (!validTimezone(input.location.timezone)) throw refuse("VALIDATION_FAILED");
+  // A store name that reads as a link never reaches a model (D-128 item 3, §23).
+  if (looksLikeLink(input.displayName) || addressLooksLikeLink(input.location.address)) {
+    throw refuse("VALIDATION_FAILED");
+  }
   // Without the Supabase config the owner could never sign in: refuse before writing anything.
   const { membership } = deps;
   if (membership === undefined) throw refuse("UNAVAILABLE");
@@ -350,6 +361,62 @@ export async function getPayoutAccount(deps: Deps, input: { vendorId: string }):
 }
 
 /**
+ * Where a courier or a customer picks up (D-128 items 1 and 2): the location's address, the store's
+ * display name and its public phone (never a staff member's). An approved vendor's location, or a
+ * vendor paused by Hey Dovo staff (its in-flight orders go on, D-047); any other status, or an
+ * unknown location, is NOT_FOUND.
+ */
+export async function getPickupLocation(
+  deps: Deps,
+  input: { locationId: string },
+): Promise<unknown> {
+  return deps.store.tx(SYSTEM, async (tx) => {
+    const location = await tx.location(input.locationId);
+    if (location === undefined) throw refuse("NOT_FOUND");
+    const vendor = await tx.vendor(location.vendorId);
+    if (vendor === undefined || (vendor.status !== "approved" && vendor.status !== "paused")) {
+      throw refuse("NOT_FOUND");
+    }
+    return {
+      vendorId: vendor.id,
+      locationId: location.id,
+      displayName: vendor.displayName,
+      address: {
+        line1: location.line1,
+        ...(location.line2 === undefined ? {} : { line2: location.line2 }),
+        city: location.city,
+        province: location.province,
+        postalCode: location.postalCode,
+        country: "CA",
+        ...(location.point === undefined ? {} : { point: location.point }),
+      },
+      ...(vendor.publicPhoneE164 === undefined ? {} : { publicPhoneE164: vendor.publicPhoneE164 }),
+    };
+  });
+}
+
+/**
+ * The vendor owner's verified sign-in email, for Stripe Connect onboarding (D-128 item 5; the
+ * wallet only). Read from Supabase Auth by the owner's auth id, never stored here. NOT_FOUND: no
+ * such vendor, no owner, or no verified email; FORBIDDEN: the vendor is rejected or closed.
+ * Without the Supabase config: UNAVAILABLE.
+ */
+export async function getPayoutContact(deps: Deps, input: { vendorId: string }): Promise<unknown> {
+  const { directory } = deps;
+  if (directory === undefined) throw refuse("UNAVAILABLE");
+  const owner = await deps.store.tx(SYSTEM, async (tx) => {
+    const vendor = await tx.vendor(input.vendorId);
+    if (vendor === undefined) throw refuse("NOT_FOUND");
+    if (vendor.status === "rejected" || vendor.status === "closed") throw refuse("FORBIDDEN");
+    return (await tx.staff(vendor.id)).find((s) => s.role === "owner");
+  });
+  if (owner === undefined) throw refuse("NOT_FOUND");
+  const email = await directory.verifiedEmail(owner.authUserId);
+  if (email === undefined) throw refuse("NOT_FOUND");
+  return { email };
+}
+
+/**
  * Who gets which vendor message (§17, D-059), verified numbers only: new orders go to the owner
  * and that location's managers; security, payout and statement messages to the owner; document
  * expiry to the owner and every manager. Staff opting in is not built (docs/PENDING.md).
@@ -382,6 +449,8 @@ export async function getAlertRecipients(
 export function phoneRegistry(deps: Pick<Deps, "store">): PhoneRegistry {
   return {
     holder: (phone) => deps.store.tx(SYSTEM, (tx) => tx.phoneHolder(phone)),
+    isPublic: async (phone) =>
+      (await deps.store.tx(SYSTEM, (tx) => tx.publicPhoneVendor(phone))) !== undefined,
     claim: (phone, authUserId) =>
       deps.store.tx(SYSTEM, (tx) => tx.claimPhone(phone, authUserId), "write"),
     release: (phone, authUserId) =>

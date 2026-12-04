@@ -81,6 +81,10 @@ export function hyperdriveConnect(hyperdrive: Hyperdrive): Connect {
       connectionTimeoutMillis: 5_000,
       query_timeout: 5_000,
     });
+    // pg-cloudflare reports the socket closing after `end()` as an `error` event; without a
+    // listener that is an unhandled rejection in the Worker (seen in test/integration, as in the
+    // other services). A failure during a query still rejects that query.
+    client.on("error", () => undefined);
     await client.connect();
     return {
       query: async (text, values) => client.query(text, [...values]),
@@ -93,13 +97,16 @@ export function hyperdriveConnect(hyperdrive: Hyperdrive): Connect {
 
 const VENDOR_COLUMNS = `id, kind, legal_name, display_name, business_number, gst_hst_number, status,
   status_reason, commission_bps_override, stripe_connect_account_id, rating_avg, rating_count,
-  accept_rate, on_time_rate, legal_hold, closed_at, created_at`;
+  accept_rate, on_time_rate, legal_hold, closed_at, created_at, public_phone_e164`;
 export const VENDOR_SQL = `select ${VENDOR_COLUMNS} from vendors.vendors where id = $1`;
 export const VENDOR_LOCK_SQL = `select ${VENDOR_COLUMNS} from vendors.vendors where id = $1 for update`;
 export const VENDOR_INSERT_SQL = `insert into vendors.vendors (id, kind, legal_name, display_name,
   business_number, gst_hst_number, status, created_at) values ($1, $2, $3, $4, $5, $6, $7, $8)`;
 export const VENDOR_SAVE_SQL = `update vendors.vendors set display_name = $2, status = $3,
-  status_reason = $4, closed_at = $5 where id = $1`;
+  status_reason = $4, closed_at = $5, public_phone_e164 = $6 where id = $1`;
+/** The vendor whose public phone this is (system: a staff number never doubles as one, D-074). */
+export const PUBLIC_PHONE_VENDOR_SQL =
+  "select id from vendors.vendors where public_phone_e164 = $1 limit 1";
 
 export const CATEGORIES_SQL = `select vendor_id, category, paused_at from vendors.vendor_categories
   where vendor_id = $1 order by category`;
@@ -189,7 +196,8 @@ export const STAFF_SAVE_SQL = `update vendors.vendor_staff set phone_e164 = $2,
 export const PHONE_HOLDER_SQL =
   "select auth_user_id from vendors.staff_phones where phone_e164 = $1";
 export const PHONE_CLAIM_SQL = `insert into vendors.staff_phones (phone_e164, auth_user_id)
-  values ($1, $2) on conflict (phone_e164) do nothing`;
+  select $1::text, $2::uuid where not exists (select 1 from vendors.vendors where public_phone_e164 = $1)
+  on conflict (phone_e164) do nothing`;
 export const PHONE_RELEASE_SQL = `delete from vendors.staff_phones p where p.phone_e164 = $1
   and p.auth_user_id = $2 and not exists (select 1 from vendors.vendor_staff s
     where s.phone_e164 = p.phone_e164 and s.auth_user_id = p.auth_user_id)`;
@@ -319,6 +327,7 @@ const VendorRecord = z
     legal_hold: z.boolean(),
     closed_at: Opt(Time),
     created_at: Time,
+    public_phone_e164: Opt(z.string()),
   })
   .transform((r): VendorRow => ({
     id: r.id,
@@ -338,6 +347,7 @@ const VendorRecord = z
     legalHold: r.legal_hold,
     closedAt: r.closed_at,
     createdAt: r.created_at,
+    publicPhoneE164: r.public_phone_e164,
   }));
 
 /** A GeoJSON MultiPolygon as rings of points (each ring closed; holes are never written). */
@@ -559,6 +569,7 @@ export function postgresTx(db: Queryable): Tx {
         v.status,
         v.statusReason ?? null,
         iso(v.closedAt),
+        v.publicPhoneE164 ?? null,
       ]);
     },
 
@@ -709,10 +720,19 @@ export function postgresTx(db: Queryable): Tx {
       ]);
     },
 
+    publicPhoneVendor: async (phone) =>
+      (await rows(PUBLIC_PHONE_VENDOR_SQL, [phone])).map(ids("id"))[0],
     phoneHolder: async (phone) =>
       (await rows(PHONE_HOLDER_SQL, [phone])).map(ids("auth_user_id"))[0],
     async claimPhone(phone, authUserId) {
-      await rows(PHONE_CLAIM_SQL, [phone, authUserId]);
+      try {
+        await rows(PHONE_CLAIM_SQL, [phone, authUserId]);
+      } catch (error) {
+        // 23505 from `staff_phones_not_public` (0031): a vendor's public phone, set at the same
+        // moment. The transaction is aborted; it rolls back when the work returns.
+        if ((error as { code?: unknown } | null)?.code === "23505") return false;
+        throw error;
+      }
       const [holder] = (await rows(PHONE_HOLDER_SQL, [phone])).map(ids("auth_user_id"));
       return holder === authUserId;
     },

@@ -1,7 +1,7 @@
 import { SETTINGS_DEFAULTS } from "@heydovo/contracts";
 import { WorkerEntrypoint } from "cloudflare:workers";
 
-import { r2Docs, supabaseMembership } from "./adapters";
+import { r2Docs, supabaseDirectory, supabaseMembership } from "./adapters";
 import type { DocsCopies } from "./adapters";
 import { Config } from "./config";
 import { hyperdriveConnect, postgresStore } from "./db";
@@ -24,13 +24,15 @@ import { phoneRegistry } from "./system";
  * - VendorPortalApi (api-gateway, packages/contracts WEB_ENTRYPOINT): the vendor portal's methods
  *   and the applicant routes (D-023)
  * - CatalogueApi (catalogue-quotes-service): getVendor, listCandidates, getAvailability
- * - OrderBookingApi (order-booking-service): getVendor, getAvailability, holdSlot, releaseSlot
+ * - OrderBookingApi (order-booking-service): getVendor, getAvailability, holdSlot, releaseSlot,
+ *   getPickupLocation
  * - AdminApi (admin-service): getVendor, reviewDocument, setStatus
- * - AgentApi (agent-orchestrator): getStaffByPhone, pauseLocation, resumeLocation
- * - WalletApi (wallet-payments-service): getPayoutAccount
+ * - AgentApi (agent-orchestrator): getStaffByPhone, pauseLocation, resumeLocation,
+ *   getPickupLocation, getAvailability
+ * - WalletApi (wallet-payments-service): getPayoutAccount, getPayoutContact
  * - NotificationApi (notification-service): getAlertRecipients
- * vendor-service is not a guarded service (infra/bindings/allow-list.json); each caller's binding
- * names its entrypoint. The default export answers `GET /health` and runs the daily job.
+ * vendor-service is guarded (infra/bindings/allow-list.json, D-126 item 4): each caller binds only
+ * its own entrypoint's row. The default export answers `GET /health` and runs the daily job.
  */
 
 const handlersCache = new WeakMap<object, Handlers>();
@@ -58,6 +60,10 @@ function handlersFor(env: Env): Handlers {
       url === undefined || secretKey === undefined
         ? undefined
         : supabaseMembership({ url, secretKey, fetch: (input, init) => fetch(input, init) }),
+    directory:
+      url === undefined || secretKey === undefined
+        ? undefined
+        : supabaseDirectory({ url, secretKey, fetch: (input, init) => fetch(input, init) }),
     docs: r2Docs(env.DOCS_BUCKET, env.DOCS_COPIES as unknown as DocsCopies),
     phones: phoneRegistry({ store }),
   });
@@ -127,6 +133,9 @@ export class OrderBookingApi extends WorkerEntrypoint<Env> {
   releaseSlot(input: unknown, meta: unknown) {
     return via(this.env, "releaseSlot")(input, meta);
   }
+  getPickupLocation(input: unknown, meta: unknown) {
+    return via(this.env, "getPickupLocation")(input, meta);
+  }
 }
 
 export class AdminApi extends WorkerEntrypoint<Env> {
@@ -151,11 +160,20 @@ export class AgentApi extends WorkerEntrypoint<Env> {
   resumeLocation(input: unknown, meta: unknown) {
     return via(this.env, "resumeLocation")(input, meta);
   }
+  getPickupLocation(input: unknown, meta: unknown) {
+    return via(this.env, "getPickupLocation")(input, meta);
+  }
+  getAvailability(input: unknown, meta: unknown) {
+    return via(this.env, "getAvailability")(input, meta);
+  }
 }
 
 export class WalletApi extends WorkerEntrypoint<Env> {
   getPayoutAccount(input: unknown, meta: unknown) {
     return via(this.env, "getPayoutAccount")(input, meta);
+  }
+  getPayoutContact(input: unknown, meta: unknown) {
+    return via(this.env, "getPayoutContact")(input, meta);
   }
 }
 

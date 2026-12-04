@@ -34,6 +34,39 @@ export function validArea(area: Point[][]): boolean {
   });
 }
 
+/**
+ * A name that reads as a link (docs/ALGORITHMS.md §23, D-128 item 3): a scheme (`://` after any
+ * name, or a known scheme such as `tel:` or `mailto:`), anything starting `www.`, an IPv4 address,
+ * or a bare host name ending in a top-level domain, with or without a path (`bit.ly/x`,
+ * `heydovo-secure.co`). Vendor-written text reaches the model in tool results, where the reply
+ * filter allows no link, so it is refused here instead. Fullwidth forms are folded (NFKC),
+ * invisible format characters dropped and the ideographic full stops read as dots first. Any
+ * letters after a dot count as a top-level domain (the exact list is [CONFIRM at build], §23), so
+ * "Mr.Sub" is refused while "St. Laurent Market" (a space after the dot) is not.
+ */
+export function looksLikeLink(name: string): boolean {
+  const text = name
+    .normalize("NFKC")
+    .replace(/\p{Cf}/gu, "")
+    .replace(/[\u3002\uff61]/gu, ".");
+  return (
+    /[a-z][a-z0-9+.-]*:\/\//iu.test(text) ||
+    /(?:^|[^\p{L}\p{N}])(?:https?|ftp|file|data|javascript|vbscript|tel|sms|smsto|mailto|geo|intent|market|whatsapp|sip|wss?|tg|skype):/iu.test(
+      text,
+    ) ||
+    /(?:^|[^\p{L}\p{N}])www\./iu.test(text) ||
+    /\d{1,3}(?:\.\d{1,3}){3}/u.test(text) ||
+    /[\p{L}\p{N}-]\.\p{L}{2,24}(?!\p{L})/u.test(text)
+  );
+}
+
+/** A location's address lines, as vendor-written text the model may read (§23). */
+export const addressLooksLikeLink = (address: {
+  line1: string;
+  line2?: string | undefined;
+  city: string;
+}): boolean => [address.line1, address.line2 ?? "", address.city].some(looksLikeLink);
+
 const date = (d: Date) => d.toISOString();
 
 /** The vendor's profile as the contract gives it. Locations without a point yet are left out. */
@@ -50,6 +83,7 @@ export async function profileOf(tx: Tx, vendor: VendorRow): Promise<Profile> {
     kind: vendor.kind,
     legalName: vendor.legalName,
     displayName: vendor.displayName,
+    ...(vendor.publicPhoneE164 === undefined ? {} : { publicPhoneE164: vendor.publicPhoneE164 }),
     status: vendor.status,
     categories: categories.map((c) => c.category),
     ...(vendor.businessNumber === undefined ? {} : { businessNumber: vendor.businessNumber }),
