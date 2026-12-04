@@ -1,3 +1,194 @@
-// Placeholder. This folder is built in docs/BUILD_PLAN.md step 9.
-// Read this folder's CLAUDE.md before adding code, and add a `test` script with the first code.
-export {};
+import { SETTINGS_DEFAULTS } from "@heydovo/contracts";
+import { WorkerEntrypoint } from "cloudflare:workers";
+
+import { r2Docs, supabaseMembership } from "./adapters";
+import type { DocsCopies } from "./adapters";
+import { Config } from "./config";
+import { hyperdriveConnect, postgresStore } from "./db";
+import { noOtp, noSigner } from "./deps";
+import { createHandlers } from "./handlers";
+import type { Handlers } from "./handlers";
+import { correlationIdFrom } from "./lib/correlation";
+import { loadEnv, serviceNameOf } from "./lib/env";
+import { methodNotAllowed, notFound, toErrorBody } from "./lib/errors";
+import { json } from "./lib/http";
+import { uuidv7 } from "./lib/ids";
+import { createLogger } from "./lib/logger";
+import { phoneRegistry } from "./system";
+
+/**
+ * vendor-service, step 9 (services/vendor-service/CLAUDE.md, "Built (step 9)").
+ *
+ * One named entrypoint per caller group (docs/AUTH.md §6), each exposing only its own methods (the
+ * contract's `callers` and `web` rows) and built by composition, so none inherits another's:
+ * - VendorPortalApi (api-gateway, packages/contracts WEB_ENTRYPOINT): the vendor portal's methods
+ *   and the applicant routes (D-023)
+ * - CatalogueApi (catalogue-quotes-service): getVendor, listCandidates, getAvailability
+ * - OrderBookingApi (order-booking-service): getVendor, getAvailability, holdSlot, releaseSlot
+ * - AdminApi (admin-service): getVendor, reviewDocument, setStatus
+ * - AgentApi (agent-orchestrator): getStaffByPhone, pauseLocation, resumeLocation
+ * - WalletApi (wallet-payments-service): getPayoutAccount
+ * - NotificationApi (notification-service): getAlertRecipients
+ * vendor-service is not a guarded service (infra/bindings/allow-list.json); each caller's binding
+ * names its entrypoint. The default export answers `GET /health` and runs the daily job.
+ */
+
+const handlersCache = new WeakMap<object, Handlers>();
+
+function handlersFor(env: Env): Handlers {
+  const cached = handlersCache.get(env);
+  if (cached !== undefined) return cached;
+  const config = loadEnv(
+    Config,
+    env,
+    createLogger({ service: serviceNameOf(env), correlationId: uuidv7() }),
+  );
+  const store = postgresStore(hyperdriveConnect(env.HYPERDRIVE));
+  const { SUPABASE_URL: url, SUPABASE_SECRET_KEY: secretKey } = config;
+  const handlers = createHandlers({
+    store,
+    now: () => Date.now(),
+    logger: (correlationId) =>
+      createLogger({ service: config.SERVICE_NAME, correlationId, level: config.LOG_LEVEL }),
+    // shortcut: the KV settings cache is read once admin-service owns settings (step 19).
+    settings: () => Promise.resolve(SETTINGS_DEFAULTS),
+    signer: noSigner,
+    otp: noOtp,
+    membership:
+      url === undefined || secretKey === undefined
+        ? undefined
+        : supabaseMembership({ url, secretKey, fetch: (input, init) => fetch(input, init) }),
+    docs: r2Docs(env.DOCS_BUCKET, env.DOCS_COPIES as unknown as DocsCopies),
+    phones: phoneRegistry({ store }),
+  });
+  handlersCache.set(env, handlers);
+  return handlers;
+}
+
+type Call = (input: unknown, meta: unknown) => Promise<unknown>;
+const via = (env: Env, method: keyof Handlers): Call => handlersFor(env)[method] as Call;
+
+/** api-gateway, for the vendor portal (viaVendorSession and viaApplicantSession routes). */
+export class VendorPortalApi extends WorkerEntrypoint<Env> {
+  apply(input: unknown, meta: unknown) {
+    return via(this.env, "apply")(input, meta);
+  }
+  getApplication(input: unknown, meta: unknown) {
+    return via(this.env, "getApplication")(input, meta);
+  }
+  getApplicationUploadUrl(input: unknown, meta: unknown) {
+    return via(this.env, "getApplicationUploadUrl")(input, meta);
+  }
+  getVendor(input: unknown, meta: unknown) {
+    return via(this.env, "getVendor")(input, meta);
+  }
+  updateProfile(input: unknown, meta: unknown) {
+    return via(this.env, "updateProfile")(input, meta);
+  }
+  getUploadUrl(input: unknown, meta: unknown) {
+    return via(this.env, "getUploadUrl")(input, meta);
+  }
+  startStaffPhoneVerification(input: unknown, meta: unknown) {
+    return via(this.env, "startStaffPhoneVerification")(input, meta);
+  }
+  confirmStaffPhone(input: unknown, meta: unknown) {
+    return via(this.env, "confirmStaffPhone")(input, meta);
+  }
+  pauseLocation(input: unknown, meta: unknown) {
+    return via(this.env, "pauseLocation")(input, meta);
+  }
+  resumeLocation(input: unknown, meta: unknown) {
+    return via(this.env, "resumeLocation")(input, meta);
+  }
+}
+
+export class CatalogueApi extends WorkerEntrypoint<Env> {
+  getVendor(input: unknown, meta: unknown) {
+    return via(this.env, "getVendor")(input, meta);
+  }
+  listCandidates(input: unknown, meta: unknown) {
+    return via(this.env, "listCandidates")(input, meta);
+  }
+  getAvailability(input: unknown, meta: unknown) {
+    return via(this.env, "getAvailability")(input, meta);
+  }
+}
+
+export class OrderBookingApi extends WorkerEntrypoint<Env> {
+  getVendor(input: unknown, meta: unknown) {
+    return via(this.env, "getVendor")(input, meta);
+  }
+  getAvailability(input: unknown, meta: unknown) {
+    return via(this.env, "getAvailability")(input, meta);
+  }
+  holdSlot(input: unknown, meta: unknown) {
+    return via(this.env, "holdSlot")(input, meta);
+  }
+  releaseSlot(input: unknown, meta: unknown) {
+    return via(this.env, "releaseSlot")(input, meta);
+  }
+}
+
+export class AdminApi extends WorkerEntrypoint<Env> {
+  getVendor(input: unknown, meta: unknown) {
+    return via(this.env, "getVendor")(input, meta);
+  }
+  reviewDocument(input: unknown, meta: unknown) {
+    return via(this.env, "reviewDocument")(input, meta);
+  }
+  setStatus(input: unknown, meta: unknown) {
+    return via(this.env, "setStatus")(input, meta);
+  }
+}
+
+export class AgentApi extends WorkerEntrypoint<Env> {
+  getStaffByPhone(input: unknown, meta: unknown) {
+    return via(this.env, "getStaffByPhone")(input, meta);
+  }
+  pauseLocation(input: unknown, meta: unknown) {
+    return via(this.env, "pauseLocation")(input, meta);
+  }
+  resumeLocation(input: unknown, meta: unknown) {
+    return via(this.env, "resumeLocation")(input, meta);
+  }
+}
+
+export class WalletApi extends WorkerEntrypoint<Env> {
+  getPayoutAccount(input: unknown, meta: unknown) {
+    return via(this.env, "getPayoutAccount")(input, meta);
+  }
+}
+
+export class NotificationApi extends WorkerEntrypoint<Env> {
+  getAlertRecipients(input: unknown, meta: unknown) {
+    return via(this.env, "getAlertRecipients")(input, meta);
+  }
+}
+
+export default {
+  fetch(request, env): Response {
+    const correlationId = correlationIdFrom(request);
+    let log = createLogger({ service: serviceNameOf(env), correlationId });
+    try {
+      const config = loadEnv(Config, env, log);
+      log = createLogger({ service: config.SERVICE_NAME, correlationId, level: config.LOG_LEVEL });
+      const { pathname } = new URL(request.url);
+      if (pathname !== "/health") throw notFound();
+      if (request.method !== "GET") throw methodNotAllowed();
+      return json(
+        { status: "ok", service: config.SERVICE_NAME, environment: config.ENVIRONMENT },
+        200,
+        correlationId,
+      );
+    } catch (error) {
+      const { status, body } = toErrorBody(error, correlationId);
+      if (status >= 500) log.error("request failed", { error });
+      return json(body, status, correlationId);
+    }
+  },
+
+  /** The daily jobs: document expiry and retention (§22). */
+  async scheduled(_controller, env): Promise<void> {
+    await handlersFor(env).runDaily(uuidv7());
+  },
+} satisfies ExportedHandler<Env>;

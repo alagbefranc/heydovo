@@ -1,0 +1,202 @@
+import { vendorServiceMethods, WEB_ENTRYPOINT } from "@heydovo/contracts";
+import { exports } from "cloudflare:workers";
+import { describe, expect, it } from "vitest";
+
+import { r2Docs, supabaseMembership } from "../src/adapters";
+import { Config } from "../src/config";
+import worker, {
+  AdminApi,
+  AgentApi,
+  CatalogueApi,
+  NotificationApi,
+  OrderBookingApi,
+  VendorPortalApi,
+  WalletApi,
+} from "../src/index";
+import { checkEnv } from "../src/lib/env";
+import { uuidv7 } from "../src/lib/ids";
+import adaptersSource from "../src/adapters.ts?raw";
+import dbSource from "../src/db.ts?raw";
+import depsSource from "../src/deps.ts?raw";
+import handlersSource from "../src/handlers.ts?raw";
+import indexSource from "../src/index.ts?raw";
+import portalSource from "../src/portal.ts?raw";
+import reviewSource from "../src/review.ts?raw";
+import sharedSource from "../src/shared.ts?raw";
+import storeSource from "../src/store.ts?raw";
+import systemSource from "../src/system.ts?raw";
+import { meta } from "./helpers";
+
+type Stub = Record<string, (input: unknown, meta: unknown) => Promise<unknown>>;
+const stubs = exports as unknown as Record<string, Stub | undefined>;
+async function call(entrypoint: string, method: string, input: unknown): Promise<unknown> {
+  const fn = stubs[entrypoint]?.[method];
+  if (fn === undefined) throw new Error(`no stub for ${entrypoint}`);
+  return await fn(input, meta());
+}
+
+/** Each entrypoint, the caller that binds it, and the methods it carries. */
+const ENTRYPOINTS = {
+  VendorPortalApi: { cls: VendorPortalApi, caller: "api-gateway" },
+  CatalogueApi: { cls: CatalogueApi, caller: "catalogue-quotes-service" },
+  OrderBookingApi: { cls: OrderBookingApi, caller: "order-booking-service" },
+  AdminApi: { cls: AdminApi, caller: "admin-service" },
+  AgentApi: { cls: AgentApi, caller: "agent-orchestrator" },
+  WalletApi: { cls: WalletApi, caller: "wallet-payments-service" },
+  NotificationApi: { cls: NotificationApi, caller: "notification-service" },
+} as const;
+type Name = keyof typeof vendorServiceMethods;
+
+describe("entrypoints (docs/AUTH.md §6)", () => {
+  it("each carries exactly the methods its caller may call, and every method is reachable", () => {
+    expect(WEB_ENTRYPOINT["vendor-portal"]).toBe("VendorPortalApi");
+    const reached = new Set<string>();
+    for (const [name, { cls, caller }] of Object.entries(ENTRYPOINTS)) {
+      const own = Object.getOwnPropertyNames(cls.prototype).filter((k) => k !== "constructor");
+      const expected = (Object.keys(vendorServiceMethods) as Name[]).filter((m) => {
+        const def = vendorServiceMethods[m];
+        if (caller === "api-gateway") return def.web?.entrypoint === name;
+        return (def.callers as readonly string[]).includes(caller);
+      });
+      expect(own.sort(), name).toEqual(expected.sort());
+      for (const m of own) reached.add(m);
+    }
+    expect([...reached].sort()).toEqual(Object.keys(vendorServiceMethods).sort());
+  });
+
+  it("the real configuration keeps the contract's codes over RPC and fails closed without a database", async () => {
+    await expect(
+      call("AgentApi", "getStaffByPhone", { phoneE164: "not-a-phone" }),
+    ).rejects.toMatchObject({
+      code: "VALIDATION_FAILED",
+    });
+    await expect(
+      call("AgentApi", "getStaffByPhone", { phoneE164: "+12045550100" }),
+    ).rejects.toMatchObject({
+      code: "UNAVAILABLE",
+    });
+    await expect(
+      call("WalletApi", "getStaffByPhone", { phoneE164: "+12045550100" }),
+    ).rejects.toThrow(/does not implement/);
+  });
+
+  it("GET /health answers ok; anything else is refused", () => {
+    const env = {
+      SERVICE_NAME: "vendor-service",
+      ENVIRONMENT: "local",
+      LOG_LEVEL: "info",
+    } as unknown as Env;
+    const health = worker.fetch(new Request("https://vendor.internal/health"), env);
+    expect(health.status).toBe(200);
+    expect(worker.fetch(new Request("https://vendor.internal/x"), env).status).toBe(404);
+    expect(
+      worker.fetch(new Request("https://vendor.internal/health", { method: "POST" }), env).status,
+    ).toBe(405);
+  });
+});
+
+describe("actor kind system is set by one module (docs/RLS_POLICIES.md)", () => {
+  const SOURCES: Record<string, string> = {
+    "adapters.ts": adaptersSource,
+    "db.ts": dbSource,
+    "deps.ts": depsSource,
+    "handlers.ts": handlersSource,
+    "index.ts": indexSource,
+    "portal.ts": portalSource,
+    "review.ts": reviewSource,
+    "shared.ts": sharedSource,
+    "store.ts": storeSource,
+    "system.ts": systemSource,
+  };
+
+  it("only src/system.ts builds a system actor, and the portal module does not import it", () => {
+    const builders = Object.entries(SOURCES)
+      .filter(([, text]) => /kind:\s*"system"/.test(text))
+      .map(([name]) => name);
+    // store.ts declares the type; system.ts is the one value (SYSTEM).
+    expect(builders.sort()).toEqual(["store.ts", "system.ts"]);
+    expect(storeSource.match(/kind:\s*"system"/g)).toHaveLength(1);
+    for (const name of ["portal.ts", "review.ts", "shared.ts", "deps.ts"]) {
+      expect(SOURCES[name], name).not.toMatch(/from "\.\/system"/);
+    }
+  });
+});
+
+describe("adapters", () => {
+  it("writes app_metadata (never user_metadata) with the server-side key, and throws on a refusal", async () => {
+    const seen: { url: string; init: RequestInit }[] = [];
+    let status = 200;
+    const membership = supabaseMembership({
+      url: "https://project.supabase.test",
+      secretKey: "sb_secret_fake_not_real_0000",
+      fetch: (url, init) => {
+        seen.push({ url, init });
+        return Promise.resolve(new Response("{}", { status }));
+      },
+    });
+    const vendorId = uuidv7();
+    const user = crypto.randomUUID();
+    await membership.write(user, { vendorIds: [vendorId], vendorRole: "owner" });
+    expect(seen[0]?.url).toBe(`https://project.supabase.test/auth/v1/admin/users/${user}`);
+    expect(seen[0]?.init.method).toBe("PUT");
+    expect(JSON.parse(seen[0]?.init.body as string)).toEqual({
+      app_metadata: { vendor_ids: [vendorId], vendor_role: "owner" },
+    });
+    status = 500;
+    await expect(
+      membership.write(user, { vendorIds: [vendorId], vendorRole: "owner" }),
+    ).rejects.toThrow("membership write answered 500");
+    await expect(
+      membership.write("../x", { vendorIds: [], vendorRole: "owner" }),
+    ).rejects.toThrow();
+  });
+
+  it("deletes originals from R2 and asks r2-backup to erase the copies with the contract's shape", async () => {
+    const deleted: string[][] = [];
+    const asked: unknown[] = [];
+    const docs = r2Docs(
+      {
+        delete: (keys: string[]) => (deleted.push(keys), Promise.resolve()),
+      } as unknown as R2Bucket,
+      { eraseCopies: (input) => (asked.push(input), Promise.resolve({ copiesDeleted: 1 })) },
+    );
+    await docs.deleteOriginals(["vendors/a/documents/b"]);
+    await docs.eraseCopies(["vendors/a/documents/b"], "retention:abcdefgh");
+    expect(deleted).toEqual([["vendors/a/documents/b"]]);
+    expect(asked).toEqual([
+      { keys: ["vendors/a/documents/b"], idempotencyKey: "retention:abcdefgh" },
+    ]);
+  });
+});
+
+describe("Config (docs/ENV.md)", () => {
+  const BASE = { SERVICE_NAME: "vendor-service", ENVIRONMENT: "staging", LOG_LEVEL: "info" };
+  const URL_ = "https://project.supabase.test";
+  const KEY = "sb_secret_fake_not_real_0000";
+
+  it("serves without Supabase (apply unavailable) and with both", () => {
+    expect(checkEnv(Config, BASE).SUPABASE_URL).toBeUndefined();
+    expect(
+      checkEnv(Config, { ...BASE, SUPABASE_URL: URL_, SUPABASE_SECRET_KEY: KEY }).SUPABASE_URL,
+    ).toBe(URL_);
+  });
+
+  it("refuses one without the other, a publishable key, plain http outside local, or a path", () => {
+    const bad = [
+      { SUPABASE_URL: URL_ },
+      { SUPABASE_URL: URL_, SUPABASE_SECRET_KEY: "sb_publishable_abcdefgh" },
+      { SUPABASE_URL: "http://project.supabase.test", SUPABASE_SECRET_KEY: KEY },
+      { SUPABASE_URL: `${URL_}/rest`, SUPABASE_SECRET_KEY: KEY },
+    ];
+    for (const extra of bad) {
+      expect(() => checkEnv(Config, { ...BASE, ...extra })).toThrow(/SUPABASE_(URL|SECRET_KEY)/);
+    }
+    for (const extra of bad) {
+      try {
+        checkEnv(Config, { ...BASE, ...extra });
+      } catch (error) {
+        expect((error as Error).message).not.toContain("sb_");
+      }
+    }
+  });
+});

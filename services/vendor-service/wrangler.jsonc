@@ -1,0 +1,62 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // vendor-service (docs/BUILD_PLAN.md step 9). Entrypoints per caller group (src/index.ts):
+  // VendorPortalApi (api-gateway), CatalogueApi, OrderBookingApi, AdminApi, AgentApi, WalletApi and
+  // NotificationApi. Internal: no route, never on workers.dev. The top level is local development
+  // only (made-up ids); staging's ids are listed in infra/bindings/allow-list.json.
+  "name": "heydovo-vendor-service",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  // pg needs Node's APIs (net, tls via cloudflare:sockets).
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+  "send_metrics": false,
+  "workers_dev": false,
+  "preview_urls": false,
+  // The daily jobs: document expiry reminders and pauses, and retention (docs/ALGORITHMS.md §22).
+  // 08:30 UTC is after midnight in every Canadian timezone (00:30 PST), so the UTC day the job
+  // uses is already the local day everywhere: a document expires after its printed date, never on it.
+  "triggers": { "crons": ["30 8 * * *"] },
+  // Checked at start-up against `Config` (src/config.ts, docs/ENV.md); a bad value refuses to serve.
+  "vars": {
+    "SERVICE_NAME": "vendor-service",
+    "ENVIRONMENT": "local",
+    "LOG_LEVEL": "debug",
+  },
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "local-vendors",
+      // A local database only; "local" is a made-up password, never a real one.
+      "localConnectionString": "postgres://svc_vendor_app:local@127.0.0.1:54322/postgres",
+    },
+  ],
+  "r2_buckets": [{ "binding": "DOCS_BUCKET", "bucket_name": "local-docs" }],
+  // r2-backup's DocsCopiesApi (D-061, on the allow-list for vendor-service).
+  "services": [
+    { "binding": "DOCS_COPIES", "service": "heydovo-r2-backup", "entrypoint": "DocsCopiesApi" },
+  ],
+  "env": {
+    "staging": {
+      "name": "heydovo-vendor-service-staging",
+      "workers_dev": false,
+      "preview_urls": false,
+      "triggers": { "crons": ["30 8 * * *"] },
+      "vars": {
+        "SERVICE_NAME": "vendor-service",
+        "ENVIRONMENT": "staging",
+        "LOG_LEVEL": "info",
+      },
+      // heydovo-staging-vendors (the role-password job; svc_vendor_app, query caching off).
+      "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "fe49113795ee4532a7d53fcb2304f684" }],
+      "r2_buckets": [{ "binding": "DOCS_BUCKET", "bucket_name": "heydovo-staging-docs" }],
+      "services": [
+        {
+          "binding": "DOCS_COPIES",
+          "service": "heydovo-r2-backup-staging",
+          "entrypoint": "DocsCopiesApi",
+        },
+      ],
+    },
+  },
+}
