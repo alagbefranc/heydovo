@@ -1,8 +1,8 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   // messaging-gateway (docs/BUILD_PLAN.md step 8). Slices 1 and 2: the messaging profile's webhook
-  // (POST /webhooks/messaging), GET /health, the message.send consumer and the outbox publisher;
-  // no RPC entrypoint yet. The top level is local development only (made-up ids); staging's
+  // (POST /webhooks/messaging), GET /health, the message.send consumer and the outbox publisher.
+  // Slice 3: the AuthSecurityLookupApi entrypoint (lookupNumber; infra/bindings/allow-list.json). The top level is local development only (made-up ids); staging's
   // Hyperdrive id and media bucket are listed in infra/bindings/allow-list.json.
   // Locally, TELNYX_PUBLIC_KEY, HEYDOVO_NUMBER_E164, TELNYX_MESSAGING_PROFILE_ID,
   // TELNYX_RCS_AGENT_ID and WHATSAPP_TEMPLATES (vars) come from .dev.vars; staging's are in its

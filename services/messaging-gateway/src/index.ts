@@ -1,3 +1,6 @@
+import { SETTINGS_DEFAULTS } from "@heydovo/contracts";
+import { WorkerEntrypoint } from "cloudflare:workers";
+
 import { Config } from "./config";
 import { hyperdriveConnect, postgresDb, postgresStore } from "./db";
 import { correlationIdFrom } from "./lib/correlation";
@@ -7,6 +10,7 @@ import { json } from "./lib/http";
 import { createLogger } from "./lib/logger";
 import { uuidv7 } from "./lib/ids";
 import type { Logger } from "./lib/logger";
+import { lookupRpc } from "./lookup";
 import { handleSend, reapSends } from "./outbound";
 import { publishAndReport } from "./publisher";
 import { telnyxSender } from "./telnyx-send";
@@ -22,7 +26,8 @@ import { handleWebhook, sweepMedia } from "./webhook";
  * - scheduled, every minute: ends sends left in a try (src/outbound.ts `reapSends`), publishes
  *   messages whose photo copy never finished (src/webhook.ts `sweepMedia`), then the outbox
  *   publisher (src/publisher.ts), which also runs after each commit that may have written an event.
- * No RPC entrypoint yet (lookupNumber and the relay come in later slices).
+ * - RPC, slice 3: `AuthSecurityLookupApi.lookupNumber` (src/lookup.ts), the one entrypoint, for
+ *   auth-security alone; the default export has no RPC methods. The relay comes in a later slice.
  */
 
 const keys = new WeakMap<object, Promise<CryptoKey>>();
@@ -60,6 +65,42 @@ function sender(config: ReturnType<typeof loadEnv<typeof Config>>) {
     },
     (input, init) => fetch(input, init),
   );
+}
+
+/**
+ * auth-security-service alone (packages/contracts `lookupNumber.callers`): which Worker may bind
+ * this entrypoint is infra/bindings/allow-list.json's row for it (auth-security-service only,
+ * D-115). The hold is the settings default (72 h): the settings KV is not bound to
+ * this service yet [stand-in, as auth-security's].
+ */
+export class AuthSecurityLookupApi extends WorkerEntrypoint<Env> {
+  async lookupNumber(input: unknown, meta: unknown): Promise<unknown> {
+    return lookupRpc(
+      input,
+      meta,
+      (correlationId) => {
+        const log = createLogger({ service: serviceNameOf(this.env), correlationId });
+        let config: ReturnType<typeof loadEnv<typeof Config>>;
+        try {
+          config = loadEnv(Config, this.env, log);
+        } catch {
+          return undefined;
+        }
+        return {
+          apiKey: config.TELNYX_API_KEY,
+          fetch: (url, init) => fetch(url, init),
+          now: () => Date.now(),
+          holdHours: SETTINGS_DEFAULTS.simChangeHoldHours,
+          log: createLogger({
+            service: config.SERVICE_NAME,
+            correlationId,
+            level: config.LOG_LEVEL,
+          }),
+        };
+      },
+      () => Date.now(),
+    );
+  }
 }
 
 export default {
