@@ -216,11 +216,11 @@ export interface Tx {
   /** Writes the phone and the pending challenge back. */
   saveStaff(row: StaffRow): Promise<void>;
 
-  /** The vendor whose public phone this number is (system). */
-  publicPhoneVendor(phoneE164: string): Promise<string | undefined>;
+  /** True when the number is the public phone of a vendor this person does not own (system). */
+  publicPhoneTaken(phoneE164: string, authUserId: string): Promise<boolean>;
   /** The person a verified staff number belongs to (system). */
   phoneHolder(phoneE164: string): Promise<string | undefined>;
-  /** Claims a number for a person; false when another person holds it or it is a public phone. */
+  /** Claims a number for a person; false when another person holds it or another's public phone. */
   claimPhone(phoneE164: string, authUserId: string): Promise<boolean>;
   /** Frees a number no membership of that person uses any more. */
   releasePhone(phoneE164: string, authUserId: string): Promise<void>;

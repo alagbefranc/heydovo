@@ -37,12 +37,13 @@ export function validArea(area: Point[][]): boolean {
 /**
  * A name that reads as a link (docs/ALGORITHMS.md §23, D-128 item 3): a scheme (`://` after any
  * name, or a known scheme such as `tel:` or `mailto:`), anything starting `www.`, an IPv4 address,
- * or a bare host name ending in a top-level domain, with or without a path (`bit.ly/x`,
- * `heydovo-secure.co`). Vendor-written text reaches the model in tool results, where the reply
- * filter allows no link, so it is refused here instead. Fullwidth forms are folded (NFKC),
- * invisible format characters dropped and the ideographic full stops read as dots first. Any
- * letters after a dot count as a top-level domain (the exact list is [CONFIRM at build], §23), so
- * "Mr.Sub" is refused while "St. Laurent Market" (a space after the dot) is not.
+ * or a bare host name whose ending after a dot is on the fixed list below, a punycode label
+ * (`xn--`) or a non-Latin script, with or without a path (`bit.ly/x`, `heydovo-secure.co`,
+ * `freshfood.ca`). Vendor-written text reaches the model in tool results, where the reply filter
+ * allows no link, so it is refused here instead. Fullwidth forms are folded (NFKC), invisible
+ * format characters dropped and the ideographic full stops read as dots first. Other endings are
+ * not links (D-132 item 3), so "Mr.Sub" and "St.Viateur" pass. Every label after a dot is checked,
+ * not only the last, so `evil.com.zz` is still refused.
  */
 export function looksLikeLink(name: string): boolean {
   const text = name
@@ -56,9 +57,26 @@ export function looksLikeLink(name: string): boolean {
     ) ||
     /(?:^|[^\p{L}\p{N}])www\./iu.test(text) ||
     /\d{1,3}(?:\.\d{1,3}){3}/u.test(text) ||
-    /[\p{L}\p{N}-]\.\p{L}{2,24}(?!\p{L})/u.test(text)
+    /(?<=[\p{L}\p{N}-])\.xn--/iu.test(text) ||
+    [...text.matchAll(/(?<=[\p{L}\p{N}-])\.(\p{L}{2,24})(?!\p{L})/gu)].some((m) => {
+      const ending = m[1] ?? "";
+      return /\P{Script=Latin}/u.test(ending) || TOP_LEVEL_DOMAINS.has(ending.toLowerCase());
+    })
   );
 }
+
+/**
+ * The top-level domains a bare host must end in to count as a link (D-132 item 3): the generic
+ * ones, every country code and the common new ones, so `freshfood.ca` is refused while `Mr.Sub` or
+ * `St.Viateur` pass. A fixed list on purpose; a rarer ending is not a link here.
+ */
+const TOP_LEVEL_DOMAINS = new Set(
+  (
+    "aero agency app bond buzz cfd cyou icu lol mov quebec sbs vip work zip art asia bank biz blog business cafe center click cloud club co com company coop deals delivery design dev digital edu email finance food fun gov grocery group help info int jobs kitchen life link live market media menu mil mobi money name net network news one online org page pay pro restaurant sale services shop site solutions space store support tech tel today top travel website world xyz " +
+    // Country codes.
+    "ac ad ae af ag ai al am ao aq ar as at au aw ax az ba bb bd be bf bg bh bi bj bm bn bo br bs bt bw by bz ca cc cd cf cg ch ci ck cl cm cn co cr cu cv cw cx cy cz de dj dk dm do dz ec ee eg er es et eu fi fj fk fm fo fr ga gb gd ge gf gg gh gi gl gm gn gp gq gr gs gt gu gw gy hk hm hn hr ht hu id ie il im in io iq ir is it je jm jo jp ke kg kh ki km kn kp kr kw ky kz la lb lc li lk lr ls lt lu lv ly ma mc md me mg mh mk ml mm mn mo mp mq mr ms mt mu mv mw mx my mz na nc ne nf ng ni nl no np nr nu nz om pa pe pf pg ph pk pl pm pn pr ps pt pw py qa re ro rs ru rw sa sb sc sd se sg sh si sk sl sm sn so sr ss st su sv sx sy sz tc td tf tg th tj tk tl tm tn to tr tt tv tw tz ua ug uk us uy uz va vc ve vg vi vn vu wf ws ye yt za zm zw"
+  ).split(" "),
+);
 
 /** A location's address lines, as vendor-written text the model may read (§23). */
 export const addressLooksLikeLink = (address: {

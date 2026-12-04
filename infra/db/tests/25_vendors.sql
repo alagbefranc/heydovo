@@ -7,7 +7,7 @@
 -- is added by this test and rolled back with it, and assertions are filtered to those rows, so it
 -- can run on a database in use (--existing).
 \ir helpers.psql
-select plan(213);
+select plan(216);
 
 \set va 00000000-0000-7000-8000-00000000d001
 \set vb 00000000-0000-7000-8000-00000000d002
@@ -254,14 +254,20 @@ select is(pg_temp.v($sql$update vendors.vendors set display_name = $2, status = 
 select is(pg_temp.v($sql$update vendors.vendors set display_name = $2, status = $3,
   status_reason = $4, closed_at = $5, public_phone_e164 = $6 where id = $1$sql$, :'a_owner', array[:'va', 'Ama''s', 'approved', null, null, '204-555-0177']),
   '"23514"'::jsonb, 'the public phone is E.164');
-select is(pg_temp.v($sql$select id from vendors.vendors where public_phone_e164 = $1 limit 1$sql$, :'sys', array['+12045550177']),
-  jsonb_build_array(jsonb_build_object('id', :'va')), 'PUBLIC_PHONE_VENDOR_SQL: system finds the vendor of a public phone');
-select is(pg_temp.v($sql$select id from vendors.vendors where public_phone_e164 = $1 limit 1$sql$, :'b_owner', array['+12045550177']),
-  '[]'::jsonb, 'PUBLIC_PHONE_VENDOR_SQL: another vendor does not');
+select is(pg_temp.v($sql$select v.id from vendors.vendors v
+  where v.public_phone_e164 = $1 and not exists (select 1 from vendors.vendor_staff s
+    where s.vendor_id = v.id and s.role = 'owner' and s.auth_user_id = $2::uuid) limit 1$sql$, :'sys', array['+12045550177', :'person_2']),
+  jsonb_build_array(jsonb_build_object('id', :'va')), 'PUBLIC_PHONE_TAKEN_SQL: system finds the vendor of a public phone');
+select is(pg_temp.v($sql$select v.id from vendors.vendors v
+  where v.public_phone_e164 = $1 and not exists (select 1 from vendors.vendor_staff s
+    where s.vendor_id = v.id and s.role = 'owner' and s.auth_user_id = $2::uuid) limit 1$sql$, :'b_owner', array['+12045550177', :'person_2']),
+  '[]'::jsonb, 'PUBLIC_PHONE_TAKEN_SQL: another vendor does not');
 select is(pg_temp.v($sql$insert into vendors.staff_phones (phone_e164, auth_user_id)
-  select $1::text, $2::uuid where not exists (select 1 from vendors.vendors where public_phone_e164 = $1)
-  on conflict (phone_e164) do nothing$sql$, :'sys', array['+12045550177', :'person_1']), '0'::jsonb,
-  'PHONE_CLAIM_SQL: a vendor''s public phone is never claimed as a staff number');
+  select $1::text, $2::uuid where not exists (select 1 from vendors.vendors v
+    where v.public_phone_e164 = $1 and not exists (select 1 from vendors.vendor_staff s
+      where s.vendor_id = v.id and s.role = 'owner' and s.auth_user_id = $2::uuid))
+  on conflict (phone_e164) do nothing$sql$, :'sys', array['+12045550177', :'person_2']), '0'::jsonb,
+  'PHONE_CLAIM_SQL: a vendor''s public phone is never claimed as another person''s staff number');
 select is(pg_temp.v($sql$update vendors.vendors set display_name = $2, status = $3,
   status_reason = $4, closed_at = $5, public_phone_e164 = $6 where id = $1$sql$, :'ops', array[:'va', 'Ama''s', 'approved', null, null, null]),
   '1'::jsonb, 'VENDOR_SAVE_SQL: ops staff may clear it (back to none for the rest of the test)');
@@ -636,11 +642,15 @@ select is(jsonb_array_length(pg_temp.v($sql$select id, vendor_id, auth_user_id, 
   where phone_e164 = $1 order by created_at, id limit 10$sql$, :'sys', array['+12045550131'])), 2,
   'STAFF_BY_PHONE_SQL: one number, two vendors');
 select is(pg_temp.v($sql$insert into vendors.staff_phones (phone_e164, auth_user_id)
-  select $1::text, $2::uuid where not exists (select 1 from vendors.vendors where public_phone_e164 = $1)
+  select $1::text, $2::uuid where not exists (select 1 from vendors.vendors v
+    where v.public_phone_e164 = $1 and not exists (select 1 from vendors.vendor_staff s
+      where s.vendor_id = v.id and s.role = 'owner' and s.auth_user_id = $2::uuid))
   on conflict (phone_e164) do nothing$sql$, :'sys', array['+12045550131', :'person_1']), '1'::jsonb,
   'PHONE_CLAIM_SQL: system claims a number for a person');
 select is(pg_temp.v($sql$insert into vendors.staff_phones (phone_e164, auth_user_id)
-  select $1::text, $2::uuid where not exists (select 1 from vendors.vendors where public_phone_e164 = $1)
+  select $1::text, $2::uuid where not exists (select 1 from vendors.vendors v
+    where v.public_phone_e164 = $1 and not exists (select 1 from vendors.vendor_staff s
+      where s.vendor_id = v.id and s.role = 'owner' and s.auth_user_id = $2::uuid))
   on conflict (phone_e164) do nothing$sql$, :'sys', array['+12045550131', :'person_2']), '0'::jsonb,
   'PHONE_CLAIM_SQL: another person''s claim changes nothing');
 select is(pg_temp.v($sql$select auth_user_id from vendors.staff_phones where phone_e164 = $1$sql$, :'sys', array['+12045550131']),
@@ -653,6 +663,18 @@ select is(pg_temp.as_actor('svc_vendor_app', :'sys', format(
 select is(pg_temp.as_actor('svc_vendor_app', :'sys', format(
   'insert into vendors.staff_phones (phone_e164, auth_user_id) values (%L, %L)', '+12045550166', :'person_2')), '23505',
   'a public phone cannot be claimed as a staff number, even by a plain insert (trigger)');
+select is(pg_temp.v($sql$select v.id from vendors.vendors v
+  where v.public_phone_e164 = $1 and not exists (select 1 from vendors.vendor_staff s
+    where s.vendor_id = v.id and s.role = 'owner' and s.auth_user_id = $2::uuid) limit 1$sql$, :'sys', array['+12045550166', :'person_1']),
+  '[]'::jsonb, 'PUBLIC_PHONE_TAKEN_SQL: the owner''s own number is not taken (D-132)');
+select is(pg_temp.v($sql$insert into vendors.staff_phones (phone_e164, auth_user_id)
+  select $1::text, $2::uuid where not exists (select 1 from vendors.vendors v
+    where v.public_phone_e164 = $1 and not exists (select 1 from vendors.vendor_staff s
+      where s.vendor_id = v.id and s.role = 'owner' and s.auth_user_id = $2::uuid))
+  on conflict (phone_e164) do nothing$sql$, :'sys', array['+12045550166', :'person_1']), '1'::jsonb,
+  'PHONE_CLAIM_SQL: the vendor''s owner may claim the public phone as their own number (D-132)');
+select is(pg_temp.v($sql$delete from vendors.staff_phones where phone_e164 = $1$sql$, :'sys', array['+12045550166']), '1'::jsonb,
+  'release the owner''s claim (fixture)');
 select is(pg_temp.as_actor('svc_vendor_app', :'sys', format(
   'update vendors.vendors set public_phone_e164 = null where id = %L', :'va')), 'ok:1',
   'back to none');

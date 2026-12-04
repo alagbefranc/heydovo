@@ -184,11 +184,27 @@ export function createMemoryStore() {
         s.staff.set(row.id, clone(row));
         return Promise.resolve();
       },
-      publicPhoneVendor: (phone) =>
-        Promise.resolve([...s.vendors.values()].find((v) => v.publicPhoneE164 === phone)?.id),
+      publicPhoneTaken: (phone, authUserId) =>
+        Promise.resolve(
+          [...s.vendors.values()].some(
+            (v) =>
+              v.publicPhoneE164 === phone &&
+              ![...s.staff.values()].some(
+                (m) => m.vendorId === v.id && m.role === "owner" && m.authUserId === authUserId,
+              ),
+          ),
+        ),
       phoneHolder: (phone) => Promise.resolve(s.phones.get(phone)),
       claimPhone: (phone, authUserId) => {
-        if ([...s.vendors.values()].some((v) => v.publicPhoneE164 === phone)) {
+        if (
+          [...s.vendors.values()].some(
+            (v) =>
+              v.publicPhoneE164 === phone &&
+              ![...s.staff.values()].some(
+                (m) => m.vendorId === v.id && m.role === "owner" && m.authUserId === authUserId,
+              ),
+          )
+        ) {
           return Promise.resolve(false);
         }
         if (!s.phones.has(phone)) s.phones.set(phone, authUserId);

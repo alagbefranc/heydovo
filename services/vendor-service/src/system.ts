@@ -449,8 +449,8 @@ export async function getAlertRecipients(
 export function phoneRegistry(deps: Pick<Deps, "store">): PhoneRegistry {
   return {
     holder: (phone) => deps.store.tx(SYSTEM, (tx) => tx.phoneHolder(phone)),
-    isPublic: async (phone) =>
-      (await deps.store.tx(SYSTEM, (tx) => tx.publicPhoneVendor(phone))) !== undefined,
+    publicTaken: (phone, authUserId) =>
+      deps.store.tx(SYSTEM, (tx) => tx.publicPhoneTaken(phone, authUserId)),
     claim: (phone, authUserId) =>
       deps.store.tx(SYSTEM, (tx) => tx.claimPhone(phone, authUserId), "write"),
     release: (phone, authUserId) =>

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { addressLooksLikeLink, looksLikeLink } from "../src/shared";
 
-/** docs/ALGORITHMS.md §23 and D-128 item 3: what reads as a link in a store's name. */
+/** docs/ALGORITHMS.md §23, D-128 item 3 and D-132 item 3: what reads as a link in a store's name. */
 describe("looksLikeLink", () => {
   it.each([
     "https://evil.example",
@@ -14,9 +14,15 @@ describe("looksLikeLink", () => {
     "bit.ly/x",
     "heydovo-secure.co",
     "pay.shop",
-    "Mr.Pizza",
+    "freshfood.ca",
+    "FreshFood.CA",
+    "shop.example.com",
+    "epicerie.quebec",
+    "heydovo-refund.icu",
+    "evil.xn--p1ai",
+    "evil.рф",
+    "evil.com.zz",
     "Best Food ｗｗｗ．deals", // fullwidth, folded by NFKC
-    "épicerie.québec",
     "Deals 192.0.2.1/pay",
     "1https://3232235777/x",
     "evil\u3002com",
@@ -40,6 +46,9 @@ describe("looksLikeLink", () => {
     "Taste:Africa",
     "Mon-Fri: 9-5",
     "No. 1 Market",
+    "Mr.Sub",
+    "St.Viateur",
+    "Mr.Pizza", // a real ending, but not on the fixed list (D-132 item 3)
   ])("accepts %s", (name) => {
     expect(looksLikeLink(name)).toBe(false);
   });

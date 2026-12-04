@@ -44,12 +44,13 @@ export type Integration =
     };
 
 export interface Seeded {
-  /** Approved store: owner (verified email, verified staff phone), a manager, one location. */
+  /** Approved store: owner (verified email, verified staff phone), a manager (verified phone), one location. */
   storeVendorId: string;
   storeLocationId: string;
   storeOwnerStaffId: string;
   storeManagerStaffId: string;
   storeOwnerPhone: string;
+  storeManagerPhone: string;
   /** A trade with one free slot. */
   tradeVendorId: string;
   tradeLocationId: string;
@@ -280,6 +281,7 @@ export default async function setup(project: TestProject): Promise<() => void> {
       storeOwnerStaffId: randomUUID(),
       storeManagerStaffId: randomUUID(),
       storeOwnerPhone: "+12045550101",
+      storeManagerPhone: "+12045550103",
       tradeVendorId: randomUUID(),
       tradeLocationId: randomUUID(),
       slotStartsAt,
@@ -321,14 +323,15 @@ export default async function setup(project: TestProject): Promise<() => void> {
         phone_verified_at) values
         ('${ids.storeOwnerStaffId}', '${ids.storeVendorId}', '${owner}', 'owner', '{}', '${ids.storeOwnerPhone}', now()),
         ('${ids.storeManagerStaffId}', '${ids.storeVendorId}', '${manager}', 'manager',
-          '{${ids.storeLocationId}}', null, null),
+          '{${ids.storeLocationId}}', '${ids.storeManagerPhone}', now()),
         ('${randomUUID()}', '${ids.tradeVendorId}', '${tradeOwner}', 'owner', '{}', null, null),
         ('${randomUUID()}', '${ids.unverifiedVendorId}', '${unverifiedOwner}', 'owner', '{}', null, null),
         ('${randomUUID()}', '${ids.rejectedVendorId}', '${rejectedOwner}', 'owner', '{}', null, null),
         ('${randomUUID()}', '${ids.closedVendorId}', '${closedOwner}', 'owner', '{}', null, null),
         ('${randomUUID()}', '${ids.linkNameVendorId}', '${linkOwner}', 'owner', '{}', '+12045550102', now());
       insert into vendors.staff_phones (phone_e164, auth_user_id) values
-        ('${ids.storeOwnerPhone}', '${owner}'), ('+12045550102', '${linkOwner}');
+        ('${ids.storeOwnerPhone}', '${owner}'), ('${ids.storeManagerPhone}', '${manager}'),
+        ('+12045550102', '${linkOwner}');
       insert into vendors.calendar_slots (id, vendor_id, starts_at, ends_at) values
         ('${randomUUID()}', '${ids.tradeVendorId}', '${ids.slotStartsAt}', '${ids.slotEndsAt}');
     `);

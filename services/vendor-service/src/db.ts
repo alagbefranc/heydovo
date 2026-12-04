@@ -104,9 +104,13 @@ export const VENDOR_INSERT_SQL = `insert into vendors.vendors (id, kind, legal_n
   business_number, gst_hst_number, status, created_at) values ($1, $2, $3, $4, $5, $6, $7, $8)`;
 export const VENDOR_SAVE_SQL = `update vendors.vendors set display_name = $2, status = $3,
   status_reason = $4, closed_at = $5, public_phone_e164 = $6 where id = $1`;
-/** The vendor whose public phone this is (system: a staff number never doubles as one, D-074). */
-export const PUBLIC_PHONE_VENDOR_SQL =
-  "select id from vendors.vendors where public_phone_e164 = $1 limit 1";
+/**
+ * A vendor whose public phone this is and whose owner is not this person (system): a staff number
+ * never doubles as a public phone, except the owner's own (D-074, D-132 item 2).
+ */
+export const PUBLIC_PHONE_TAKEN_SQL = `select v.id from vendors.vendors v
+  where v.public_phone_e164 = $1 and not exists (select 1 from vendors.vendor_staff s
+    where s.vendor_id = v.id and s.role = 'owner' and s.auth_user_id = $2::uuid) limit 1`;
 
 export const CATEGORIES_SQL = `select vendor_id, category, paused_at from vendors.vendor_categories
   where vendor_id = $1 order by category`;
@@ -196,7 +200,9 @@ export const STAFF_SAVE_SQL = `update vendors.vendor_staff set phone_e164 = $2,
 export const PHONE_HOLDER_SQL =
   "select auth_user_id from vendors.staff_phones where phone_e164 = $1";
 export const PHONE_CLAIM_SQL = `insert into vendors.staff_phones (phone_e164, auth_user_id)
-  select $1::text, $2::uuid where not exists (select 1 from vendors.vendors where public_phone_e164 = $1)
+  select $1::text, $2::uuid where not exists (select 1 from vendors.vendors v
+    where v.public_phone_e164 = $1 and not exists (select 1 from vendors.vendor_staff s
+      where s.vendor_id = v.id and s.role = 'owner' and s.auth_user_id = $2::uuid))
   on conflict (phone_e164) do nothing`;
 export const PHONE_RELEASE_SQL = `delete from vendors.staff_phones p where p.phone_e164 = $1
   and p.auth_user_id = $2 and not exists (select 1 from vendors.vendor_staff s
@@ -720,8 +726,8 @@ export function postgresTx(db: Queryable): Tx {
       ]);
     },
 
-    publicPhoneVendor: async (phone) =>
-      (await rows(PUBLIC_PHONE_VENDOR_SQL, [phone])).map(ids("id"))[0],
+    publicPhoneTaken: async (phone, authUserId) =>
+      (await rows(PUBLIC_PHONE_TAKEN_SQL, [phone, authUserId])).length > 0,
     phoneHolder: async (phone) =>
       (await rows(PHONE_HOLDER_SQL, [phone])).map(ids("auth_user_id"))[0],
     async claimPhone(phone, authUserId) {

@@ -41,7 +41,7 @@ describe.skipIf(setup.skip !== undefined)(
     const manager = actor("manager", ids.storeManagerStaffId);
     const PUBLIC = "+12045550199";
 
-    it("the owner sets the store's public phone; a manager cannot; a staff number is refused both ways (D-074)", async () => {
+    it("the owner sets the store's public phone; a manager cannot; another staff member's number is refused both ways (D-074, D-132)", async () => {
       await expect(
         call("VendorPortalApi", "updateProfile", {
           actor: manager,
@@ -52,10 +52,17 @@ describe.skipIf(setup.skip !== undefined)(
       await expect(
         call("VendorPortalApi", "updateProfile", {
           actor: owner,
-          publicPhoneE164: ids.storeOwnerPhone,
+          publicPhoneE164: ids.storeManagerPhone,
           idempotencyKey: key(),
         }),
       ).rejects.toMatchObject({ code: "PHONE_IN_USE" });
+      // The owner's own verified number may be the store's (a sole trader, D-132 item 2).
+      const own = (await call("VendorPortalApi", "updateProfile", {
+        actor: owner,
+        publicPhoneE164: ids.storeOwnerPhone,
+        idempotencyKey: key(),
+      })) as { publicPhoneE164?: string };
+      expect(own.publicPhoneE164).toBe(ids.storeOwnerPhone);
 
       const setKey = key();
       const set = { actor: owner, publicPhoneE164: PUBLIC, idempotencyKey: setKey };

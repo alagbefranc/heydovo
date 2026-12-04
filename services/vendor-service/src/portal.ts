@@ -22,8 +22,8 @@ export type PortalDeps = Deps & { phones: PhoneRegistry };
 export interface PhoneRegistry {
   /** The person holding a verified number, if any. */
   holder(phoneE164: string): Promise<string | undefined>;
-  /** True when the number is some vendor's public phone. */
-  isPublic(phoneE164: string): Promise<boolean>;
+  /** True when the number is the public phone of a vendor this person does not own. */
+  publicTaken(phoneE164: string, authUserId: string): Promise<boolean>;
   /** Claims the number for that person in `tx`'s own work; false when another person holds it. */
   claim(phoneE164: string, authUserId: string): Promise<boolean>;
   /** Frees a number none of that person's memberships uses any more. */
@@ -130,14 +130,17 @@ export async function updateProfile(
     method: "updateProfile",
     input,
     vendorId: actor.vendorId,
-    // Never a staff member's verified number (D-074), checked once per new key (a retry answers
-    // what the first answered). The staff side is refused in the database (0031).
+    // Never a staff member's verified number (D-074), except the owner's own (D-132 item 2),
+    // checked once per new key (a retry answers what the first answered). The staff side is
+    // refused in the database (0031).
     // shortcut: a staff claim of the same number committing between this check and the save is
     // not caught (the vendor actor cannot read staff_phones; docs/PENDING.md).
     prepare: async () => {
-      if (typeof phone === "string" && (await deps.phones.holder(phone)) !== undefined) {
-        throw refuse("PHONE_IN_USE");
-      }
+      if (typeof phone !== "string") return;
+      const holder = await deps.phones.holder(phone);
+      if (holder === undefined) return;
+      const own = await deps.store.tx(asDb(actor), (tx) => ownStaff(tx, actor));
+      if (holder !== own.authUserId) throw refuse("PHONE_IN_USE");
     },
     work: async (tx) => {
       const vendor = await liveVendor(tx, actor, true);
@@ -229,8 +232,9 @@ export async function startStaffPhoneVerification(
   const staff = await deps.store.tx(asDb(actor), (tx) => ownStaff(tx, actor));
   const holder = await deps.phones.holder(phoneE164);
   if (holder !== undefined && holder !== staff.authUserId) throw refuse("PHONE_IN_USE");
-  // A store's public phone is never also a staff number (D-074, D-128 item 1).
-  if (await deps.phones.isPublic(phoneE164)) throw refuse("PHONE_IN_USE");
+  // A store's public phone is never also a staff number (D-074, D-128 item 1), except its owner's
+  // own (D-132 item 2).
+  if (await deps.phones.publicTaken(phoneE164, staff.authUserId)) throw refuse("PHONE_IN_USE");
   return keyedWrite(deps, {
     actor: asDb(actor),
     method: "startStaffPhoneVerification",
