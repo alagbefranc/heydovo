@@ -8,7 +8,7 @@
     "wallet-payments-service alone and its OrderBookingApi (getSpendAllowance; createSecureLink for pin_approve",
     "and track) by order-booking-service alone (D-085 item 3 and reading 3, step 6 slice 3); its other entrypoints",
     "are named as they are built: until then no Worker may bind those, so a binding added early fails the check.",
-    "messaging-gateway's AuthSecurityLookupApi (lookupNumber) is bound by auth-security-service alone (D-115).",
+    "messaging-gateway's AuthSecurityLookupApi (lookupNumber) is bound by auth-security-service alone (D-115), and its AgentOrchestratorRelayApi (relayModel, the model relay) by agent-orchestrator alone (D-116).",
     "Changing this file needs the owner's approval.",
     "resources: the real KV namespaces (by id), R2 buckets (by name), Hyperdrive configs (by id) and Secrets Store secrets (by store id/secret name), each with the only Workers that may bind it ('*' = every service); env blocks may bind nothing unlisted, and the top level (local development) only made-up ids: no 32-character hex id and no heydovo- bucket. Hyperdrive ids are added after the role-password job prints them.",
     "routes: the only hostnames each Worker may serve, per environment (internal services have none, docs/AUTH.md; messaging-gateway has its Telnyx webhook host, step 8). Every Worker sets workers_dev and preview_urls to false. The website has www-staging only: heydovo.com and www.heydovo.com keep the owner's current landing page until the production cut-over (step 23).",
@@ -35,7 +35,10 @@
       "WalletApi": ["wallet-payments-service"],
       "OrderBookingApi": ["order-booking-service"]
     },
-    "messaging-gateway": { "AuthSecurityLookupApi": ["auth-security-service"] },
+    "messaging-gateway": {
+      "AuthSecurityLookupApi": ["auth-security-service"],
+      "AgentOrchestratorRelayApi": ["agent-orchestrator"]
+    },
     "notification-service": {
       "AuthSecurityEmailApi": ["auth-security-service"]
     },

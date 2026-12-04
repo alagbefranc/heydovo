@@ -2,7 +2,7 @@ import { SETTINGS_DEFAULTS } from "@heydovo/contracts";
 import { WorkerEntrypoint } from "cloudflare:workers";
 
 import { Config } from "./config";
-import { hyperdriveConnect, postgresDb, postgresStore } from "./db";
+import { hyperdriveConnect, postgresDb, postgresRelayStore, postgresStore } from "./db";
 import { correlationIdFrom } from "./lib/correlation";
 import { loadEnv, serviceNameOf } from "./lib/env";
 import { methodNotAllowed, notFound, toErrorBody } from "./lib/errors";
@@ -13,6 +13,7 @@ import type { Logger } from "./lib/logger";
 import { lookupRpc } from "./lookup";
 import { handleSend, reapSends } from "./outbound";
 import { publishAndReport } from "./publisher";
+import { relayRpc } from "./relay";
 import { telnyxSender } from "./telnyx-send";
 import { importPublicKey } from "./verify";
 import { handleWebhook, sweepMedia } from "./webhook";
@@ -26,8 +27,9 @@ import { handleWebhook, sweepMedia } from "./webhook";
  * - scheduled, every minute: ends sends left in a try (src/outbound.ts `reapSends`), publishes
  *   messages whose photo copy never finished (src/webhook.ts `sweepMedia`), then the outbox
  *   publisher (src/publisher.ts), which also runs after each commit that may have written an event.
- * - RPC, slice 3: `AuthSecurityLookupApi.lookupNumber` (src/lookup.ts), the one entrypoint, for
- *   auth-security alone; the default export has no RPC methods. The relay comes in a later slice.
+ * - RPC, slice 3: `AuthSecurityLookupApi.lookupNumber` (src/lookup.ts), for auth-security alone.
+ * - RPC, slice 4: `AgentOrchestratorRelayApi.relayModel` (src/relay.ts), the model relay, for
+ *   agent-orchestrator alone. Each entrypoint exposes one method; the default export has none.
  */
 
 const keys = new WeakMap<object, Promise<CryptoKey>>();
@@ -100,6 +102,33 @@ export class AuthSecurityLookupApi extends WorkerEntrypoint<Env> {
       },
       () => Date.now(),
     );
+  }
+}
+
+/**
+ * agent-orchestrator alone (packages/contracts `relayModel.callers`; infra/bindings/allow-list.json,
+ * D-116). Limits and budget are constants in src/relay.ts: the settings KV is not bound to this
+ * service yet [stand-in, as lookup's hold].
+ */
+export class AgentOrchestratorRelayApi extends WorkerEntrypoint<Env> {
+  async relayModel(input: unknown, meta: unknown): Promise<unknown> {
+    return relayRpc(input, meta, (correlationId) => {
+      const log = createLogger({ service: serviceNameOf(this.env), correlationId });
+      let config: ReturnType<typeof loadEnv<typeof Config>>;
+      try {
+        config = loadEnv(Config, this.env, log);
+      } catch {
+        return undefined;
+      }
+      return {
+        apiKey: config.TELNYX_API_KEY,
+        fetch: (url, init) => fetch(url, init),
+        now: () => Date.now(),
+        store: postgresRelayStore(hyperdriveConnect(this.env.HYPERDRIVE)),
+        hashKey: config.OPT_OUT_HASH_KEY,
+        log: createLogger({ service: config.SERVICE_NAME, correlationId, level: config.LOG_LEVEL }),
+      };
+    });
   }
 }
 
