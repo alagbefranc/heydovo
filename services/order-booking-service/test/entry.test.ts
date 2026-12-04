@@ -1,14 +1,16 @@
 import { env } from "cloudflare:workers";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import worker from "../src/index";
 
-/** The deployed Worker's minute cron while the Postgres store is a stand-in. */
-describe("the cron before the store exists", () => {
-  it("returns quietly every minute instead of throwing", async () => {
+/** The deployed Worker's minute cron: the sweep on the Postgres store, every minute. */
+describe("the cron", () => {
+  it("runs the sweep on the store; with the database unreachable it logs and returns", async () => {
+    // No database listens at wrangler.jsonc's local address in this run (test/pg has a real one).
+    const logs = vi.spyOn(console, "log").mockImplementation(() => undefined);
     const controller = { cron: "* * * * *", scheduledTime: Date.now(), noRetry: () => undefined };
-    const run = () => worker.scheduled(controller, env);
-    await expect(run()).resolves.toBeUndefined();
-    await expect(run()).resolves.toBeUndefined();
+    await expect(worker.scheduled(controller, env)).resolves.toBeUndefined();
+    expect(logs.mock.calls.flat().join("\n")).toContain("sweep failed");
+    logs.mockRestore();
   });
 });

@@ -51,13 +51,13 @@ export function createMemoryStore() {
   const txOf = (s: MemoryState, actor: Actor): Tx => ({
     order: (id) => Promise.resolve(copy(s.orders.find((o) => o.id === id))),
     orderByRef: (ref) => Promise.resolve(copy(s.orders.find((o) => o.ref === ref))),
-    refTaken: (ref) => Promise.resolve(s.orders.some((o) => o.ref === ref)),
     insertOrder: (row) => {
       if (s.orders.some((o) => o.id === row.id || o.idempotencyKey === row.idempotencyKey)) {
         return Promise.reject(refuse("IDEMPOTENCY_KEY_REUSED"));
       }
+      if (s.orders.some((o) => o.ref === row.ref)) return Promise.resolve(false);
       s.orders.push(copy(row));
-      return Promise.resolve();
+      return Promise.resolve(true);
     },
     saveOrder: (row) => {
       const i = s.orders.findIndex((o) => o.id === row.id);

@@ -1,5 +1,5 @@
 import { walletPaymentsEvents } from "@heydovo/contracts";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   ADDRESS_ID,
@@ -40,6 +40,29 @@ describe("createDraft (§3, §4, §19 step 1)", () => {
     expect(d.paymentPlan).toEqual({ walletCents: 3197, linkCents: 0 });
     expect(t.events("order.draft_created")).toHaveLength(1);
     expect(t.order(d.draftId).summaryHash).toBe(d.summaryHash);
+  });
+
+  it("a ref another order holds is passed over for a free one (the insert says so, §16)", async () => {
+    const t = setup();
+    const real = crypto.getRandomValues.bind(crypto);
+    const picks = [42, 42, 43];
+    const spy = vi
+      .spyOn(crypto, "getRandomValues")
+      .mockImplementation(<T extends ArrayBufferView | null>(array: T): T => {
+        if (array instanceof Uint32Array && array.length === 1) {
+          array[0] = picks.shift() ?? 7;
+          return array;
+        }
+        return real(array as never);
+      });
+    try {
+      const first = await draft(t);
+      const second = await draft(t);
+      expect(first.ref).toBe("D0042");
+      expect(second.ref).toBe("D0043");
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("a pickup draft has no delivery fee and a P ref", async () => {

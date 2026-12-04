@@ -1,0 +1,103 @@
+import { env } from "cloudflare:workers";
+import { describe, expect, it } from "vitest";
+
+import { hyperdriveConnect, postgresStore } from "../../src/db";
+import worker, { deliveryClient } from "../../src/index";
+import { uuidv7 } from "../../src/lib/ids";
+import { at, order } from "../pg/rows";
+
+/**
+ * This Worker's own wiring with its real bindings (vitest.bindings.config.ts): the Postgres store
+ * through Hyperdrive, and delivery-service's real Worker through the DELIVERY service binding.
+ */
+const meta = () => ({ correlationId: uuidv7() });
+const SANDBOX = (env as unknown as Record<string, unknown>)["UBER_SANDBOX"] === "1";
+
+describe("delivery-service through the service binding (its real Worker)", () => {
+  it("answers through the contract: an unknown delivery is NOT_FOUND from its database", async () => {
+    await expect(
+      deliveryClient(env).cancel({ deliveryId: uuidv7(), idempotencyKey: `t-${uuidv7()}` }, meta()),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  it("booking an unknown quote is NOT_FOUND", async () => {
+    await expect(
+      deliveryClient(env).book(
+        { orderId: uuidv7(), quoteId: uuidv7(), idempotencyKey: `t-${uuidv7()}` },
+        meta(),
+      ),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  const HOME = {
+    line1: "100 Main St",
+    city: "Winnipeg",
+    province: "MB" as const,
+    postalCode: "R3C 1A1",
+    country: "CA" as const,
+  };
+  const quote = () =>
+    deliveryClient(env).quote(
+      {
+        pickup: { ...HOME, line1: "200 Portage Ave", postalCode: "R3C 0B1" },
+        dropoff: HOME,
+        orderValueCents: 3197,
+        readyAt: new Date(Date.now() + 15 * 60_000).toISOString(),
+      },
+      meta(),
+    );
+
+  it.skipIf(SANDBOX)(
+    "without Uber Direct sandbox keys a quote is refused with the contract's code, never made up",
+    async () => {
+      const refused = await quote().then(
+        () => undefined,
+        (error: unknown) => (error as { code?: string }).code,
+      );
+      expect(["UNAVAILABLE", "NO_COVERAGE"]).toContain(refused);
+    },
+  );
+
+  // Skipped unless UBER_DIRECT_* sandbox keys are in the environment (scripts/test-pg.sh).
+  it.skipIf(!SANDBOX)("a live quote from Uber Direct's sandbox", async () => {
+    const answer = await quote();
+    expect(answer.best.provider).toBe("uber_direct");
+  });
+});
+
+describe("the minute cron on the real store (through Hyperdrive)", () => {
+  it("expires a stale summary and auto-cancels an order nobody accepted", async () => {
+    const store = postgresStore(hyperdriveConnect(env.HYPERDRIVE));
+    const system = { kind: "system" } as const;
+    const stale = order({
+      status: "SUMMARY_SHOWN",
+      summaryShownAt: at("2001-01-01T00:00:00.000Z"),
+    });
+    const late = order({
+      status: "CONFIRMED",
+      holdId: uuidv7(),
+      acceptDeadline: at("2001-01-01T00:10:00.000Z"),
+    });
+    await store.tx(
+      system,
+      async (tx) => {
+        await tx.insertOrder(stale);
+        await tx.insertOrder(late);
+      },
+      "write",
+    );
+    const controller = { cron: "* * * * *", scheduledTime: Date.now(), noRetry: () => undefined };
+    await worker.scheduled(controller, env);
+    const after = await store.tx(system, async (tx) => [
+      await tx.order(stale.id),
+      await tx.order(late.id),
+    ]);
+    expect(after[0]?.status).toBe("EXPIRED");
+    expect(after[1]?.status).toBe("AUTO_CANCELLED");
+    // The release is decided in the same transaction; the wallet is not bound yet, so it waits.
+    expect(after[1]?.settlements).toEqual([
+      expect.objectContaining({ kind: "release", holdId: late.holdId }),
+    ]);
+    expect(after[1]?.settlements[0]?.done).toBeUndefined();
+  });
+});

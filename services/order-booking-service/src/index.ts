@@ -1,7 +1,11 @@
+import { deliveryServiceMethods } from "@heydovo/contracts";
+import { createRpcClient } from "@heydovo/sdk";
+import type { RpcStub } from "@heydovo/sdk";
 import { WorkerEntrypoint } from "cloudflare:workers";
 
 import { Config } from "./config";
-import { defaultSettings, noTaxRates, noVault } from "./deps";
+import { hyperdriveConnect, postgresStore } from "./db";
+import { CLIENT_METHODS, defaultSettings, noTaxRates, noVault } from "./deps";
 import type { Clients, Deps } from "./deps";
 import { createHandlers } from "./handlers";
 import type { Handlers } from "./handlers";
@@ -11,25 +15,28 @@ import { methodNotAllowed, notFound, toErrorBody } from "./lib/errors";
 import { json } from "./lib/http";
 import { uuidv7 } from "./lib/ids";
 import { createLogger } from "./lib/logger";
-import type { Store } from "./store";
 
 /**
  * order-booking-service, step 13: product orders from draft to completion, vendor actions, the
  * courier and over-cap rules, cancellations and refunds (CLAUDE.md, "Built (step 13)").
  *
  * One named entrypoint per caller, each exposing only that caller's methods (packages/contracts
- * `callers`, and `web` for api-gateway), built by composition. shortcut: nothing binds them yet;
- * the services this one calls are not merged and the Postgres store is not built, so a deployed
- * Worker answers every method with UNAVAILABLE (the stand-ins below fail closed). The tests run
- * the same handlers against typed fakes and the in-memory store.
+ * `callers`, and `web` for api-gateway), built by composition. Nothing binds them yet.
+ * The Worker runs on the Postgres store (src/db.ts, through Hyperdrive as svc_orders_app) and calls
+ * delivery-service through its service binding (its default entrypoint; not a guarded service).
+ * shortcut: the other services it calls (wallet, auth-security, catalogue, vendor, user) are not
+ * bound yet, so a call to one fails closed with UNAVAILABLE through the stand-in below.
  */
 
 const notYet = (what: string) => () => Promise.reject(new Error(`${what} is not built yet`));
 const offline = new Proxy({}, { get: () => notYet("this service binding") });
-const noStore: Store = { tx: notYet("the Postgres store") };
-/** The store the Worker runs on: the stand-in until the Postgres store is built. */
-const STORE: Store = noStore;
-let toldNoStore = false;
+
+/** delivery-service through its service binding, as the contract lets this service call it. */
+export const deliveryClient = (env: Env): Clients["delivery"] =>
+  createRpcClient(deliveryServiceMethods, env.DELIVERY as unknown as RpcStub, {
+    caller: "order-booking-service",
+    methods: CLIENT_METHODS.delivery,
+  });
 
 const handlersCache = new WeakMap<object, Handlers>();
 
@@ -42,7 +49,7 @@ function handlersFor(env: Env): Handlers {
     createLogger({ service: serviceNameOf(env), correlationId: uuidv7() }),
   );
   const deps: Deps = {
-    store: STORE,
+    store: postgresStore(hyperdriveConnect(env.HYPERDRIVE)),
     now: () => Date.now(),
     logger: (correlationId) =>
       createLogger({ service: config.SERVICE_NAME, correlationId, level: config.LOG_LEVEL }),
@@ -50,7 +57,7 @@ function handlersFor(env: Env): Handlers {
       wallet: offline,
       auth: offline,
       catalogue: offline,
-      delivery: offline,
+      delivery: deliveryClient(env),
       vendors: offline,
       users: offline,
     } as unknown as Clients,
@@ -196,16 +203,14 @@ export default {
 
   /** The minute's sweep: timeouts, pending courier bookings and wallet steps (src/jobs.ts). */
   async scheduled(_controller, env): Promise<void> {
-    if (STORE === noStore) {
-      // Nothing to sweep without the store: said once per isolate, not thrown every minute.
-      if (!toldNoStore) {
-        toldNoStore = true;
-        createLogger({ service: serviceNameOf(env), correlationId: uuidv7() }).warn(
-          "sweep skipped: the Postgres store is not built yet",
-        );
-      }
-      return;
+    const correlationId = uuidv7();
+    try {
+      await handlersFor(env).runDue(correlationId);
+    } catch (error) {
+      // The database unreachable (one order's failure is caught inside): ops see it, next minute retries.
+      createLogger({ service: serviceNameOf(env), correlationId }).error("sweep failed", {
+        errorType: (error as Error).name,
+      });
     }
-    await handlersFor(env).runDue(uuidv7());
   },
 } satisfies ExportedHandler<Env>;

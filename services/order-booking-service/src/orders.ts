@@ -271,14 +271,18 @@ export async function draftOf(deps: Deps, order: OrderRow): Promise<Draft> {
   };
 }
 
-/** A short ref no active order holds: D or P, then 4 digits (5, then 6, when they run short). */
-async function newRef(tx: Tx, fulfilment: "delivery" | "pickup"): Promise<string> {
-  const prefix = fulfilment === "delivery" ? "D" : "P";
+/**
+ * Inserts the new order under a short ref no other order holds: D or P, then 4 digits (5, then 6,
+ * when they run short). The insert itself says whether the ref is taken, since under the
+ * customer's RLS another customer's order is not visible to a lookup.
+ */
+async function insertWithRef(tx: Tx, order: OrderRow): Promise<void> {
+  const prefix = order.fulfilment === "delivery" ? "D" : "P";
   for (let digits = 4; digits <= 6; digits++) {
     for (let attempt = 0; attempt < 8; attempt++) {
       const n = crypto.getRandomValues(new Uint32Array(1))[0] ?? 0;
-      const ref = prefix + String(n % 10 ** digits).padStart(digits, "0");
-      if (!(await tx.refTaken(ref))) return ref;
+      order.ref = prefix + String(n % 10 ** digits).padStart(digits, "0");
+      if (await tx.insertOrder(order)) return;
     }
   }
   throw new Error("no free order ref");
@@ -296,7 +300,7 @@ export async function createDraft(deps: Deps, input: In<"createDraft">, correlat
       async (tx) => {
         const order: OrderRow = {
           id: uuidv7(now),
-          ref: await newRef(tx, input.fulfilment),
+          ref: "",
           userId: input.userId,
           vendorId: input.vendorId,
           fulfilment: input.fulfilment,
@@ -311,7 +315,7 @@ export async function createDraft(deps: Deps, input: In<"createDraft">, correlat
           createdAt: new Date(now),
         } as unknown as OrderRow;
         applyPriced(order, priced, now);
-        await tx.insertOrder(order);
+        await insertWithRef(tx, order);
         await tx.addStatusEvent({
           refType: "order",
           refId: order.id,

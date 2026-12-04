@@ -1,16 +1,29 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   // order-booking-service (docs/BUILD_PLAN.md step 13). Internal: no route, never on workers.dev.
-  // No service bindings, queues or database yet: the services it calls are not merged, so every
-  // call goes to a stand-in that fails closed (src/deps.ts), and the Postgres store is an open item
-  // (CLAUDE.md, "Built (step 13)"). Staging gets its env block with its resources at deploy time.
+  // The Postgres store through Hyperdrive (svc_orders_app) and delivery-service's default entrypoint
+  // (not a guarded service, so no allow-list row). The other services it calls are not bound yet:
+  // those calls fail closed (src/index.ts). No queues yet (the outbox publisher and the inbox
+  // consumer are open items). The top level is local development only (made-up ids); staging gets
+  // its env block with its resources at deploy time.
   "name": "heydovo-order-booking-service",
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
+  // pg needs Node's APIs (net, tls via cloudflare:sockets).
+  "compatibility_flags": ["nodejs_compat"],
   "observability": { "enabled": true },
   "send_metrics": false,
   "workers_dev": false,
   "preview_urls": false,
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "local-orders",
+      // A local database only; "local" is a made-up password, never a real one.
+      "localConnectionString": "postgres://svc_orders_app:local@127.0.0.1:54322/postgres",
+    },
+  ],
+  "services": [{ "binding": "DELIVERY", "service": "heydovo-delivery-service" }],
   // The timeout sweep (accept deadline, summary and payment expiry, the over-cap reply window).
   "triggers": { "crons": ["* * * * *"] },
   // Checked at start-up against `Config` (src/config.ts, docs/ENV.md); a bad value refuses to serve.

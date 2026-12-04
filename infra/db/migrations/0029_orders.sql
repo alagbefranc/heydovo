@@ -9,7 +9,8 @@
 --                 question (D-022, D-037). `dropoff` and `pickup_address` are the snapshots the
 --                 courier needs, erased after the dispute and chargeback windows (§22) once
 --                 `erase_after` (set by user.closed) has passed.
---   order_items   the lines as priced (name and price snapshots), each with its own rounded tax.
+--   order_items   the lines as priced (name and price snapshots), each with its own rounded tax;
+--                 a line a draft drops is marked `removed`, never deleted.
 --   status_events append-only history: from, to, who (kind, staff id) and through which door
 --                 (§17: `via`), so a late or second actor is told who got there first.
 --   idempotency   the answer to each keyed write, so a retry answers the same (rule 9); deleted
@@ -40,7 +41,7 @@ create table orders.orders (
   delivery_fee_tax_cents integer not null check (delivery_fee_tax_cents between 0 and fees_tax_cents),
   service_fee_cents integer not null check (service_fee_cents >= 0),
   total_cents integer not null check (total_cents >= 0),
-  commission_bps integer not null check (commission_bps between 0 and 3000),
+  commission_bps integer not null check (commission_bps between 0 and 10000),
   province text not null check (province in ('AB', 'BC', 'MB', 'NB', 'NL', 'NS', 'NT', 'NU',
     'ON', 'PE', 'QC', 'SK', 'YT')),
   summary_hash text not null check (summary_hash ~ '^[0-9a-f]{64}$'),
@@ -75,6 +76,9 @@ create table orders.orders (
   pickup_code_hash text check (pickup_code_hash ~ '^[0-9a-f]{64}$'),
   pickup_code_tries integer not null default 0 check (pickup_code_tries between 0 and 100),
   settlements jsonb not null default '[]' check (jsonb_typeof(settlements) = 'array'),
+  -- A wallet step not taken yet (one without `done: true`): the sweep's index covers these rows.
+  settlements_pending boolean generated always as
+    (jsonb_path_exists(settlements, '$[*] ? (!exists(@.done ? (@ == true)))')) stored,
   -- Set by user.closed: the snapshots are erased once it has passed and the order is closed (§22).
   erase_after timestamptz,
   idempotency_key text not null unique check (char_length(idempotency_key) between 1 and 200),
@@ -93,16 +97,18 @@ create table orders.orders (
 );
 create index orders_user on orders.orders (user_id, created_at desc);
 create index orders_vendor on orders.orders (vendor_id, location_id, status, id desc);
-create index orders_open on orders.orders (status) where status in ('DRAFT', 'SUMMARY_SHOWN',
+-- The minute sweep (OPEN_ORDERS_SQL): open orders and orders with a wallet step still to take.
+create index orders_sweep on orders.orders (id) where status in ('DRAFT', 'SUMMARY_SHOWN',
   'AWAITING_PAYMENT', 'CONFIRMED', 'ACCEPTED', 'PREPARING', 'READY', 'COURIER_ASSIGNED',
-  'PICKED_UP', 'READY_FOR_PICKUP');
+  'PICKED_UP', 'READY_FOR_PICKUP') or settlements_pending;
 create index orders_erase on orders.orders (erase_after)
   where erase_after is not null and dropoff is not null;
 alter table orders.orders enable row level security;
 alter table orders.orders force row level security;
 
 create table orders.order_items (
-  id uuid primary key,
+  -- Deferred: a save may move a kept line to another position within one statement.
+  id uuid primary key deferrable initially deferred,
   order_id uuid not null references orders.orders (id),
   product_id uuid not null,
   name_snapshot text not null check (char_length(name_snapshot) between 1 and 120),
@@ -110,7 +116,9 @@ create table orders.order_items (
   unit_price_cents integer not null check (unit_price_cents >= 0),
   tax_category text not null check (tax_category ~ '^[a-z][a-z0-9_]{1,39}$'),
   tax_cents integer not null check (tax_cents >= 0),
-  status text not null default 'ok' check (status in ('ok', 'substituted', 'refunded')),
+  -- `removed`: a line taken out of a draft by updateDraft (lines are never deleted; the store
+  -- reuses positions and marks the ones past the new list removed, unseen by every read).
+  status text not null default 'ok' check (status in ('ok', 'substituted', 'refunded', 'removed')),
   proposed_substitute_id uuid,
   position smallint not null check (position between 0 and 49),
   unique (order_id, position)

@@ -11,7 +11,7 @@ import type { z } from "zod";
 
 /**
  * What the methods need from the database, one transaction at a time (test/memory-store.ts is the
- * in-memory implementation; the Postgres one is an open item, CLAUDE.md "Built (step 13)"). The
+ * in-memory implementation for the logic tests, src/db.ts the Postgres one the Worker runs). The
  * rules live in the callers; these are plain reads and writes. `order(id, true)` locks the row
  * (`for update`), which is how the first of two simultaneous actions wins (§17).
  */
@@ -175,8 +175,11 @@ export interface VendorFilter {
 export interface Tx {
   order(id: string, lock?: boolean): Promise<OrderRow | undefined>;
   orderByRef(ref: string): Promise<OrderRow | undefined>;
-  refTaken(ref: string): Promise<boolean>;
-  insertOrder(row: OrderRow): Promise<void>;
+  /**
+   * Inserts a new order and its lines; false (and nothing written) when another order holds its
+   * ref, which the caller may not see under RLS; IDEMPOTENCY_KEY_REUSED for a key or id taken.
+   */
+  insertOrder(row: OrderRow): Promise<boolean>;
   /** Writes every mutable field back, as given (it never sets `updatedAt` itself). */
   saveOrder(row: OrderRow): Promise<void>;
   /** Newest first. */
