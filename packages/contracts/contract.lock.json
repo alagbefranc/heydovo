@@ -767,6 +767,10 @@
     "status": "draft",
     "fingerprint": "b1d00976717e58b7"
   },
+  "rpc:user-service.getCourierContact@1": {
+    "status": "draft",
+    "fingerprint": "e103201837cd6d0c"
+  },
   "rpc:user-service.getOnboarding@1": {
     "status": "draft",
     "fingerprint": "355fc7b84991df4b"
