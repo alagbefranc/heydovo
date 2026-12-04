@@ -8,8 +8,9 @@ import type { Logger } from "./lib/logger";
  * A record names the kind, a reason or setting names, and the time: never a phone number, a key,
  * a URL or message text.
  * - `kill_switch_on`: the persisted kill switch was just set (`global_ceiling`, src/relay.ts;
- *   `webhook_changed` or `profile_unreadable`, src/settings.ts), or found on with no alert written
- *   for it (`unknown`: the earlier write failed; src/settings.ts writes it on the next 5-minute run);
+ *   `webhook_changed`, `number_moved` or `profile_unreadable`, src/settings.ts), or found on with
+ *   no alert written for it (`unknown`: the earlier write failed; src/settings.ts writes it on the
+ *   next 5-minute run);
  * - `drift_reapplied`: Telnyx settings had drifted and were put back, verified;
  * - `reapply_failed`: they could not be read, put back or verified;
  * - `not_converging`: put back 3 times that UTC day and changed again; no more writes that day.
@@ -22,7 +23,8 @@ export const KILL_ALERTED_KEY = "messaging-gateway:kill_switch_alerted";
 /** An unsent record is dropped by KV after 30 days (the weekly all-clear shows the monitor runs). */
 const TTL_SECONDS = 30 * 86_400;
 
-export type KillReason = "global_ceiling" | "webhook_changed" | "profile_unreadable" | "unknown";
+export type KillReason =
+  "global_ceiling" | "webhook_changed" | "number_moved" | "profile_unreadable" | "unknown";
 
 export type Alert =
   | { kind: "kill_switch_on"; reason: KillReason }

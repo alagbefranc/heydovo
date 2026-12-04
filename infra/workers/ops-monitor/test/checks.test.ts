@@ -309,10 +309,25 @@ describe("sendAlerts (messaging-gateway's records, D-118 item 2)", () => {
     expect(mailer.sent[1]?.lines).toContain("- profile.webhook_url");
     expect(mailer.sent[1]?.lines.join(" ")).toContain("heydovo-staging");
     expect(mailer.sent[2]?.lines.join(" ")).toMatch(/act now/i);
+    // D-121: tries, not confirmed writes; no pointer to the audit log as the place to look.
+    expect(mailer.sent[3]?.lines.join(" ")).toContain("tries, not all confirmed");
+    expect(mailer.sent.map((m) => m.lines.join(" ")).join(" ")).not.toContain(
+      "Account > Audit logs",
+    );
     expect([...store.data.keys()].filter((k) => k.startsWith("alert:"))).toEqual([]);
     expect(store.data.has("alert-sent:messaging-gateway:0001")).toBe(true);
     await sendAlerts({ store, mailer, now, environment });
     expect(mailer.sent).toHaveLength(5);
+  });
+
+  it("names a number moved to another profile (D-121)", async () => {
+    const store = alertStore({
+      "alert:messaging-gateway:0001": record({ kind: "kill_switch_on", reason: "number_moved" }),
+    });
+    const mailer = recordingMailer();
+    await sendAlerts({ store, mailer, now, environment });
+    expect(mailer.sent[0]?.subject).toBe("Kill switch ON (number moved to another profile)");
+    expect(mailer.sent[0]?.lines.join(" ")).not.toMatch(/could not be read/i);
   });
 
   it("names the environment it runs in", async () => {

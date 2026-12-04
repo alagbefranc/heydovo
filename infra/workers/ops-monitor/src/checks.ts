@@ -271,6 +271,7 @@ const KILL_SWITCH_REASONS: Record<string, string> = {
   global_ceiling: "second budget ceiling",
   webhook_changed: "webhook changed",
   profile_unreadable: "messaging profile unreadable",
+  number_moved: "number moved to another profile",
   unknown: "reason not recorded",
 };
 const KILL_SWITCH_WHY: Record<string, string> = {
@@ -278,7 +279,9 @@ const KILL_SWITCH_WHY: Record<string, string> = {
   webhook_changed:
     "The messaging profile's webhook URL was changed in Telnyx (D-078 rule 4); it is put back separately (see the next email).",
   profile_unreadable:
-    "The audit log showed a change to the messaging profile and the profile could not be read, so the switch failed closed.",
+    "The messaging profile was gone (404) or refused our key three times in a row, so the switch failed closed (D-121).",
+  number_moved:
+    "Our number was found on another messaging profile, which reroutes its texts; it is put back separately (see the next email).",
   unknown: "Its first alert could not be written; see the Worker's logs (relay_kill_switch_on).",
 };
 
@@ -322,7 +325,9 @@ function alertEmail(raw: string | null, environment: string): { subject: string;
   const reason = Object.hasOwn(KILL_SWITCH_REASONS, reasonKey)
     ? KILL_SWITCH_REASONS[reasonKey]
     : undefined;
-  const audit = "Check who changed what in Telnyx's audit log (Account > Audit logs).";
+  // Telnyx's audit log does not record API changes (D-121): ask who holds the key or a portal login.
+  const audit =
+    "Find who changed it: Telnyx's audit log may not show API changes (D-121), so check who holds the API key and a portal login.";
   switch (record["kind"]) {
     case "kill_switch_on":
       if (reason === undefined) return unreadable;
@@ -362,7 +367,7 @@ function alertEmail(raw: string | null, environment: string): { subject: string;
       return {
         subject: "Telnyx settings keep changing: stopped putting them back today: act now",
         lines: [
-          `These ${profile} settings were put back 3 times today and changed again (${at}); messaging-gateway`,
+          `These ${profile} settings were written back 3 times today (tries, not all confirmed) and found changed again (${at}); messaging-gateway`,
           "stops writing them until tomorrow (UTC) so it does not fight whoever is changing them:",
           ...names.map((name) => `- ${name}`),
           `Act now: find who is changing them. ${audit}`,
