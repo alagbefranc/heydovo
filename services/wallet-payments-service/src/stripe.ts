@@ -146,6 +146,14 @@ export interface Stripe {
   }): Promise<void>;
 }
 
-/** Stripe ids we store: a prefix and a safe body, never anything else. */
-export const StripeId = (prefix: string) =>
-  z.string().regex(new RegExp(`^${prefix}_[A-Za-z0-9_]{6,250}$`));
+const STRIPE_ID_BODY = /^[A-Za-z0-9_]{6,250}$/;
+
+/** Stripe ids we store: one of the literal prefixes and a safe body, never anything else. */
+export const StripeId = (...prefixes: readonly [string, ...string[]]) =>
+  z
+    .string()
+    .refine(
+      (id) =>
+        prefixes.some((p) => id.startsWith(`${p}_`) && STRIPE_ID_BODY.test(id.slice(p.length + 1))),
+      "not a Stripe id",
+    );

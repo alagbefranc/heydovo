@@ -37,7 +37,7 @@ const SessionCompleted = z.object({
 const SessionExpired = z.object({ id: StripeId("cs") });
 const SetupSucceeded = z.object({ customer: StripeId("cus"), payment_method: StripeId("pm") });
 /** Stripe names disputes `du_` (its test mode, 2026-12-04) and `dp_` (older ones): both. */
-const DisputeId = StripeId("d[pu]");
+const DisputeId = StripeId("du", "dp");
 const DisputeOpened = z.object({
   id: DisputeId,
   payment_intent: StripeId("pi"),
