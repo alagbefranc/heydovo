@@ -11,7 +11,7 @@ import { parseEvent } from "@heydovo/sdk";
 import type { z } from "zod";
 
 import { extraPaid, lateMoney } from "./courier";
-import { emit, remoteCode, SYSTEM, transition } from "./deps";
+import { emit, remoteCode, Replay, SYSTEM, transition } from "./deps";
 import type { Deps } from "./deps";
 import { canMove } from "./machine";
 import { complete, withOrder } from "./orders";
@@ -24,7 +24,8 @@ import type { OrderRow, Tx } from "./store";
  * The events this service consumes (services/order-booking-service/CLAUDE.md, "Events"). Each is
  * applied once: the handlers check the order's state under its row lock (a redelivered or late
  * event finds nothing left to do), wallet calls carry keys derived from the order, and the event id
- * is recorded when its handler has finished. No event ever moves money by itself: `pin.verified`
+ * is recorded in the transaction that makes the handler's change (`withOrder`'s `eventId`), so a
+ * crash leaves both or neither; a handler that changes nothing records it when it has finished. No event ever moves money by itself: `pin.verified`
  * only lets the wallet redeem its approval for exactly the bound order, amount and summary.
  * shortcut: built and tested, no queue consumer bound yet (the producers are not merged).
  */
@@ -109,26 +110,38 @@ const HANDLERS: { [K in Type]: Handler<K> } = {
     } catch (error) {
       if (!HOLD_REFUSED.includes(remoteCode(error) ?? "")) throw error;
       if (forOrder) {
-        await withOrder(deps, SYSTEM, order.id, async (tx, locked) => {
-          if (locked.status === "AWAITING_PAYMENT") {
-            await transition(tx, deps.now, locked, "FAILED", { kind: "system" }, "hold_refused");
-          }
-        });
+        await withOrder(
+          deps,
+          SYSTEM,
+          order.id,
+          async (tx, locked) => {
+            if (locked.status === "AWAITING_PAYMENT") {
+              await transition(tx, deps.now, locked, "FAILED", { kind: "system" }, "hold_refused");
+            }
+          },
+          { eventId: event.id },
+        );
       }
       return;
     }
     if (forExtra) {
-      await extraPaid(deps, order.id, holdId, event.correlationId);
+      await extraPaid(deps, order.id, holdId, event.correlationId, event.id);
       return;
     }
-    await withOrder(deps, SYSTEM, order.id, async (tx, locked) => {
-      if (locked.status !== "AWAITING_PAYMENT") {
-        if (locked.holdId !== holdId) lateMoney(locked, data.amountCents, holdId, "hold");
-        return;
-      }
-      locked.holdId = holdId;
-      await confirm(tx, deps, locked, event.correlationId);
-    });
+    await withOrder(
+      deps,
+      SYSTEM,
+      order.id,
+      async (tx, locked) => {
+        if (locked.status !== "AWAITING_PAYMENT") {
+          if (locked.holdId !== holdId) lateMoney(locked, data.amountCents, holdId, "hold");
+          return;
+        }
+        locked.holdId = holdId;
+        await confirm(tx, deps, locked, event.correlationId);
+      },
+      { eventId: event.id },
+    );
     await settle(deps, order.id, event.correlationId);
   },
 
@@ -147,7 +160,7 @@ const HANDLERS: { [K in Type]: Handler<K> } = {
       !(forOrder && order.status === "AWAITING_PAYMENT");
     if (forExtra) {
       // Booked if the choice is still open; refunded if it closed meanwhile.
-      await extraPaid(deps, order.id, undefined, event.correlationId);
+      await extraPaid(deps, order.id, undefined, event.correlationId, event.id);
       return;
     }
     if (!forOrder) {
@@ -158,16 +171,22 @@ const HANDLERS: { [K in Type]: Handler<K> } = {
       });
       return;
     }
-    await withOrder(deps, SYSTEM, order.id, async (tx, locked) => {
-      if (locked.paidByLink) return;
-      if (locked.status === "AWAITING_PAYMENT") {
-        locked.paidByLink = true;
-        await confirm(tx, deps, locked, event.correlationId);
-        return;
-      }
-      // Paid after the order expired, failed or was cancelled: refunded, never kept.
-      lateMoney(locked, data.amountCents, undefined, "link");
-    });
+    await withOrder(
+      deps,
+      SYSTEM,
+      order.id,
+      async (tx, locked) => {
+        if (locked.paidByLink) return;
+        if (locked.status === "AWAITING_PAYMENT") {
+          locked.paidByLink = true;
+          await confirm(tx, deps, locked, event.correlationId);
+          return;
+        }
+        // Paid after the order expired, failed or was cancelled: refunded, never kept.
+        lateMoney(locked, data.amountCents, undefined, "link");
+      },
+      { eventId: event.id },
+    );
     await settle(deps, order.id, event.correlationId);
   },
 
@@ -179,27 +198,33 @@ const HANDLERS: { [K in Type]: Handler<K> } = {
    */
   "hold.created": async (deps, data, event) => {
     if (data.refType !== "order") return;
-    await withOrder(deps, SYSTEM, data.refId, (_tx, order) => {
-      if (order.userId !== data.userId) return;
-      const extra = order.overCap;
-      if (order.holdId === data.holdId || extra?.extraHoldId === data.holdId) return;
-      if (
-        order.holdId === undefined &&
-        order.paymentPlan.linkCents > 0 &&
-        data.amountCents === order.paymentPlan.linkCents
-      ) {
-        order.holdId = data.holdId;
-        return;
-      }
-      if (
-        extra !== undefined &&
-        extra.extraHoldId === undefined &&
-        extra.extraPlan.linkCents > 0 &&
-        data.amountCents === extra.extraPlan.linkCents
-      ) {
-        extra.extraHoldId = data.holdId;
-      }
-    }).catch(ignoreMissing);
+    await withOrder(
+      deps,
+      SYSTEM,
+      data.refId,
+      (_tx, order) => {
+        if (order.userId !== data.userId) return;
+        const extra = order.overCap;
+        if (order.holdId === data.holdId || extra?.extraHoldId === data.holdId) return;
+        if (
+          order.holdId === undefined &&
+          order.paymentPlan.linkCents > 0 &&
+          data.amountCents === order.paymentPlan.linkCents
+        ) {
+          order.holdId = data.holdId;
+          return;
+        }
+        if (
+          extra !== undefined &&
+          extra.extraHoldId === undefined &&
+          extra.extraPlan.linkCents > 0 &&
+          data.amountCents === extra.extraPlan.linkCents
+        ) {
+          extra.extraHoldId = data.holdId;
+        }
+      },
+      { eventId: event.id },
+    ).catch(ignoreMissing);
     await settle(deps, data.refId, event.correlationId);
   },
 
@@ -208,17 +233,23 @@ const HANDLERS: { [K in Type]: Handler<K> } = {
    * (another user, the extra's amount, a wallet method) changes nothing; the meaning is pinned
    * with wallet-payments-service's step (docs/PENDING.md).
    */
-  "payment.failed": async (deps, data) => {
+  "payment.failed": async (deps, data, event) => {
     if (data.refType !== "order" || data.method !== "link") return;
-    await withOrder(deps, SYSTEM, data.refId, async (tx, order) => {
-      const own =
-        order.userId === data.userId &&
-        order.paymentPlan.linkCents > 0 &&
-        data.amountCents === order.paymentPlan.linkCents;
-      if (own && order.status === "AWAITING_PAYMENT") {
-        await transition(tx, deps.now, order, "FAILED", { kind: "system" }, data.reasonCode);
-      }
-    }).catch(ignoreMissing);
+    await withOrder(
+      deps,
+      SYSTEM,
+      data.refId,
+      async (tx, order) => {
+        const own =
+          order.userId === data.userId &&
+          order.paymentPlan.linkCents > 0 &&
+          data.amountCents === order.paymentPlan.linkCents;
+        if (own && order.status === "AWAITING_PAYMENT") {
+          await transition(tx, deps.now, order, "FAILED", { kind: "system" }, data.reasonCode);
+        }
+      },
+      { eventId: event.id },
+    ).catch(ignoreMissing);
   },
 
   "delivery.assigned": (deps, data, event) =>
@@ -228,43 +259,56 @@ const HANDLERS: { [K in Type]: Handler<K> } = {
 
   /** Never arrived (§12): everything back, delivery and service fees included. */
   "delivery.failed": async (deps, data, event) => {
-    await withOrder(deps, SYSTEM, data.orderId, async (tx, order) => {
-      if (order.status === "READY") {
-        await transition(tx, deps.now, order, "COURIER_ASSIGNED", { kind: "system" });
-      }
-      if (
-        !canMove("delivery", order.status, "DELIVERY_FAILED") ||
-        order.fulfilment !== "delivery"
-      ) {
-        return;
-      }
-      const extraBack = giveBackExtra(order, "delivery_failed", "never arrived");
-      const refundCents =
-        order.totals.totalCents + (extraBack.length > 0 ? (order.overCap?.extraCents ?? 0) : 0);
-      order.settlements.push(
-        ...giveBack(
+    await withOrder(
+      deps,
+      SYSTEM,
+      data.orderId,
+      async (tx, order) => {
+        if (order.status === "READY") {
+          await transition(tx, deps.now, order, "COURIER_ASSIGNED", { kind: "system" });
+        }
+        if (
+          !canMove("delivery", order.status, "DELIVERY_FAILED") ||
+          order.fulfilment !== "delivery"
+        ) {
+          return;
+        }
+        const extraBack = giveBackExtra(order, "delivery_failed", "never arrived");
+        const refundCents =
+          order.totals.totalCents + (extraBack.length > 0 ? (order.overCap?.extraCents ?? 0) : 0);
+        order.settlements.push(
+          ...giveBack(
+            order,
+            order.totals.totalCents,
+            "delivery_failed",
+            "never arrived",
+            "delivery-failed",
+          ),
+          ...extraBack,
+        );
+        await transition(
+          tx,
+          deps.now,
           order,
-          order.totals.totalCents,
-          "delivery_failed",
-          "never arrived",
-          "delivery-failed",
-        ),
-        ...extraBack,
-      );
-      await transition(tx, deps.now, order, "DELIVERY_FAILED", { kind: "system" }, data.reasonCode);
-      await emit(tx, deps.now, orderBookingEvents["order.cancelled"], {
-        data: {
-          orderId: order.id,
-          ref: order.ref,
-          by: "system",
-          reason: "delivery failed",
-          refundCents,
-        },
-        actor: { kind: "system" },
-        correlationId: event.correlationId,
-        key: `${order.id}:cancelled`,
-      });
-    }).catch(ignoreMissing);
+          "DELIVERY_FAILED",
+          { kind: "system" },
+          data.reasonCode,
+        );
+        await emit(tx, deps.now, orderBookingEvents["order.cancelled"], {
+          data: {
+            orderId: order.id,
+            ref: order.ref,
+            by: "system",
+            reason: "delivery failed",
+            refundCents,
+          },
+          actor: { kind: "system" },
+          correlationId: event.correlationId,
+          key: `${order.id}:cancelled`,
+        });
+      },
+      { eventId: event.id },
+    ).catch(ignoreMissing);
     await settle(deps, data.orderId, event.correlationId);
   },
 
@@ -297,17 +341,23 @@ const HANDLERS: { [K in Type]: Handler<K> } = {
       },
       { correlationId: event.correlationId, retry: "same-key-once" },
     );
-    await withOrder(deps, SYSTEM, order.id, (_tx, locked) => {
-      if (locked.settlements.some((s) => s.key === key)) return;
-      locked.settlements.push({
-        key,
-        kind: "refund",
-        amountCents: data.refundCents,
-        reasonKind: "dispute_outcome",
-        reason: "dispute outcome",
-        done: true,
-      });
-    });
+    await withOrder(
+      deps,
+      SYSTEM,
+      order.id,
+      (_tx, locked) => {
+        if (locked.settlements.some((s) => s.key === key)) return;
+        locked.settlements.push({
+          key,
+          kind: "refund",
+          amountCents: data.refundCents,
+          reasonKind: "dispute_outcome",
+          reason: "dispute outcome",
+          done: true,
+        });
+      },
+      { eventId: event.id },
+    );
   },
 };
 
@@ -327,24 +377,30 @@ async function courierStep(
   to: (typeof COURIER_CHAIN)[number],
   event: Envelope,
 ): Promise<void> {
-  await withOrder(deps, SYSTEM, orderId, async (tx, order) => {
-    if (order.fulfilment !== "delivery") return;
-    const at = COURIER_CHAIN.indexOf(order.status as never);
-    const target = COURIER_CHAIN.indexOf(to);
-    if (at < 0 || at >= target) return;
-    for (const step of COURIER_CHAIN.slice(at + 1, target + 1)) {
-      await transition(tx, deps.now, order, step, { kind: "system" });
-    }
-    if (to === "DELIVERED") {
-      await emit(tx, deps.now, orderBookingEvents["order.delivered"], {
-        data: { orderId: order.id, ref: order.ref },
-        actor: { kind: "system" },
-        correlationId: event.correlationId,
-        key: `${order.id}:delivered`,
-      });
-      await complete(tx, deps, order, event.correlationId);
-    }
-  }).catch(ignoreMissing);
+  await withOrder(
+    deps,
+    SYSTEM,
+    orderId,
+    async (tx, order) => {
+      if (order.fulfilment !== "delivery") return;
+      const at = COURIER_CHAIN.indexOf(order.status as never);
+      const target = COURIER_CHAIN.indexOf(to);
+      if (at < 0 || at >= target) return;
+      for (const step of COURIER_CHAIN.slice(at + 1, target + 1)) {
+        await transition(tx, deps.now, order, step, { kind: "system" });
+      }
+      if (to === "DELIVERED") {
+        await emit(tx, deps.now, orderBookingEvents["order.delivered"], {
+          data: { orderId: order.id, ref: order.ref },
+          actor: { kind: "system" },
+          correlationId: event.correlationId,
+          key: `${order.id}:delivered`,
+        });
+        await complete(tx, deps, order, event.correlationId);
+      }
+    },
+    { eventId: event.id },
+  ).catch(ignoreMissing);
   await settle(deps, orderId, event.correlationId);
 }
 
@@ -360,7 +416,14 @@ export async function handleEvent(deps: Deps, body: unknown): Promise<"processed
   if (!parsed.ok) throw refuse("VALIDATION_FAILED");
   const event = parsed.event as Envelope;
   if (await deps.store.tx(SYSTEM, (tx) => tx.isRecorded(event.id))) return "duplicate";
-  await (HANDLERS[type as Type] as Handler<Type>)(deps, event.data as never, event);
+  try {
+    await (HANDLERS[type as Type] as Handler<Type>)(deps, event.data as never, event);
+  } catch (error) {
+    // Recorded with the change by an earlier delivery (`withOrder`'s `eventId`).
+    if (error instanceof Replay) return "duplicate";
+    throw error;
+  }
+  // A handler that changed nothing recorded nothing: recorded now (a second time is a no-op).
   await deps.store.tx(SYSTEM, (tx) => tx.recordEvent(event.id), "write");
   return "processed";
 }

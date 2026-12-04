@@ -1,4 +1,8 @@
-import { deliveryServiceMethods } from "@heydovo/contracts";
+import {
+  authSecurityMethods,
+  deliveryServiceMethods,
+  vendorServiceMethods,
+} from "@heydovo/contracts";
 import { createRpcClient } from "@heydovo/sdk";
 import type { RpcStub } from "@heydovo/sdk";
 import { WorkerEntrypoint } from "cloudflare:workers";
@@ -23,20 +27,32 @@ import { createLogger } from "./lib/logger";
  * One named entrypoint per caller, each exposing only that caller's methods (packages/contracts
  * `callers`, and `web` for api-gateway), built by composition. Nothing binds them yet.
  * The Worker runs on the Postgres store (src/db.ts, through Hyperdrive as svc_orders_app) and calls
- * delivery-service through its service binding (its default entrypoint; not a guarded service).
- * shortcut: the other services it calls (wallet, auth-security, catalogue, vendor, user) are not
- * bound yet, so a call to one fails closed with UNAVAILABLE through the stand-in below.
+ * delivery-service, auth-security-service (OrderBookingApi) and vendor-service (OrderBookingApi)
+ * through their service bindings (wrangler.jsonc). shortcut: wallet-payments and catalogue-quotes
+ * are not built, and user-service has no entrypoint for this service yet, so a call to one fails
+ * closed with UNAVAILABLE through the stand-in below.
  */
 
 const notYet = (what: string) => () => Promise.reject(new Error(`${what} is not built yet`));
 const offline = new Proxy({}, { get: () => notYet("this service binding") });
 
-/** delivery-service through its service binding, as the contract lets this service call it. */
-export const deliveryClient = (env: Env): Clients["delivery"] =>
-  createRpcClient(deliveryServiceMethods, env.DELIVERY as unknown as RpcStub, {
+/** A service through its binding, limited to the methods this service calls (CLIENT_METHODS). */
+const bound = <K extends "delivery" | "auth" | "vendors">(
+  methods: object,
+  binding: unknown,
+  names: (typeof CLIENT_METHODS)[K],
+) =>
+  createRpcClient(methods as never, binding as RpcStub, {
     caller: "order-booking-service",
-    methods: CLIENT_METHODS.delivery,
-  });
+    methods: names,
+  }) as unknown as Clients[K];
+
+/** delivery-service, auth-security-service and vendor-service through their service bindings. */
+export const boundClients = (env: Env): Pick<Clients, "delivery" | "auth" | "vendors"> => ({
+  delivery: bound<"delivery">(deliveryServiceMethods, env.DELIVERY, CLIENT_METHODS.delivery),
+  auth: bound<"auth">(authSecurityMethods, env.AUTH, CLIENT_METHODS.auth),
+  vendors: bound<"vendors">(vendorServiceMethods, env.VENDORS, CLIENT_METHODS.vendors),
+});
 
 const handlersCache = new WeakMap<object, Handlers>();
 
@@ -55,11 +71,9 @@ function handlersFor(env: Env): Handlers {
       createLogger({ service: config.SERVICE_NAME, correlationId, level: config.LOG_LEVEL }),
     clients: {
       wallet: offline,
-      auth: offline,
       catalogue: offline,
-      delivery: deliveryClient(env),
-      vendors: offline,
       users: offline,
+      ...boundClients(env),
     } as unknown as Clients,
     vault: noVault,
     settings: defaultSettings,

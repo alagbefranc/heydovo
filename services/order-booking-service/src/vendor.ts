@@ -3,8 +3,8 @@ import type { VendorActor, catalogueQuotesMethods, orderBookingMethods } from "@
 import type { z } from "zod";
 
 import { bookCourier } from "./courier";
-import { conflict, emit, keyed, SYSTEM, transition } from "./deps";
-import type { Deps, EnvelopeActor, Mover } from "./deps";
+import { conflict, emit, keyed, recordKey, SYSTEM, transition } from "./deps";
+import type { Deps, EnvelopeActor, Key, Mover } from "./deps";
 import { cancelOrder, complete, withOrder } from "./orders";
 import { hashPickupCode, newPickupCode } from "./pickup";
 import { refuse } from "./refuse";
@@ -76,9 +76,20 @@ async function act<T>(
   deps: Deps,
   actor: VActor,
   order: OrderRow,
+  k: Key,
   work: (tx: Tx, order: OrderRow) => Promise<{ ok: T } | { error: Error }>,
 ): Promise<T> {
-  const result = await withOrder(deps, rlsActor(actor), order.id, work);
+  // The answer commits with the change (a refusal is not kept: it can be retried).
+  const result = await withOrder(
+    deps,
+    rlsActor(actor),
+    order.id,
+    async (tx, locked) => {
+      const r = await work(tx, locked);
+      return "ok" in r ? { ok: await recordKey(tx, k, r.ok) } : r;
+    },
+    { key: k },
+  );
   // The wallet steps the change recorded (a late reply's auto-cancel included) are taken now.
   await settle(deps, order.id, order.correlationId);
   if ("error" in result) throw result.error;
@@ -131,11 +142,11 @@ async function lateReply(deps: Deps, found: OrderRow, correlationId: string): Pr
 
 export async function accept(deps: Deps, input: In<"accept">, correlationId: string) {
   mayWrite(input.actor);
-  return keyed(deps, rlsActor(input.actor), "accept", input, async () => {
+  return keyed(deps, rlsActor(input.actor), "accept", input, async (k) => {
     const found = await findOrder(deps, input.actor, input.ref);
     // A reply after the timeout is answered with what happened (§17 `vendor.late_reply`).
     await lateReply(deps, found, correlationId);
-    const out = await act(deps, input.actor, found, async (tx, order) => {
+    const out = await act(deps, input.actor, found, k, async (tx, order) => {
       if (order.status !== "CONFIRMED") return refusal(tx, order);
       await transition(tx, deps.now, order, "ACCEPTED", mover(input.actor));
       await transition(tx, deps.now, order, "PREPARING", mover(input.actor));
@@ -153,10 +164,10 @@ export async function accept(deps: Deps, input: In<"accept">, correlationId: str
 
 export async function decline(deps: Deps, input: In<"decline">, correlationId: string) {
   mayWrite(input.actor);
-  return keyed(deps, rlsActor(input.actor), "decline", input, async () => {
+  return keyed(deps, rlsActor(input.actor), "decline", input, async (k) => {
     const found = await findOrder(deps, input.actor, input.ref);
     await lateReply(deps, found, correlationId);
-    const out = await act(deps, input.actor, found, async (tx, order) => {
+    const out = await act(deps, input.actor, found, k, async (tx, order) => {
       if (order.status !== "CONFIRMED") return refusal(tx, order);
       await cancelOrder(tx, deps, order, {
         to: "DECLINED",
@@ -181,10 +192,10 @@ export async function decline(deps: Deps, input: In<"decline">, correlationId: s
  */
 export async function markReady(deps: Deps, input: In<"markReady">, correlationId: string) {
   mayWrite(input.actor);
-  return keyed(deps, rlsActor(input.actor), "markReady", input, async () => {
+  return keyed(deps, rlsActor(input.actor), "markReady", input, async (k) => {
     const found = await findOrder(deps, input.actor, input.ref);
     if (found.fulfilment === "delivery" && input.actor.via === "sms") throw refuse("FORBIDDEN");
-    const out = await act(deps, input.actor, found, async (tx, order) => {
+    const out = await act(deps, input.actor, found, k, async (tx, order) => {
       if (order.status !== "PREPARING") return refusal(tx, order);
       order.readyAt = new Date(deps.now());
       let pickupCode: string | undefined;
@@ -225,9 +236,9 @@ export async function verifyPickupCode(
   correlationId: string,
 ) {
   mayWrite(input.actor);
-  return keyed(deps, rlsActor(input.actor), "verifyPickupCode", input, async () => {
+  return keyed(deps, rlsActor(input.actor), "verifyPickupCode", input, async (k) => {
     const found = await findOrder(deps, input.actor, input.ref);
-    const out = await act(deps, input.actor, found, async (tx, order) => {
+    const out = await act(deps, input.actor, found, k, async (tx, order) => {
       if (order.status !== "READY_FOR_PICKUP" || order.pickupCodeHash === undefined) {
         return refusal(tx, order);
       }
@@ -266,7 +277,7 @@ export async function proposeSubstitution(
   correlationId: string,
 ) {
   mayWrite(input.actor);
-  return keyed(deps, rlsActor(input.actor), "proposeSubstitution", input, async () => {
+  return keyed(deps, rlsActor(input.actor), "proposeSubstitution", input, async (k) => {
     const found = await findOrder(deps, input.actor, input.ref);
     let substitute:
       z.output<typeof catalogueQuotesMethods.getProducts.output>["items"][number] | undefined;
@@ -285,7 +296,7 @@ export async function proposeSubstitution(
       );
       if (substitute === undefined) throw refuse("OUT_OF_STOCK");
     }
-    const out = await act(deps, input.actor, found, async (tx, order) => {
+    const out = await act(deps, input.actor, found, k, async (tx, order) => {
       if (order.status !== "ACCEPTED" && order.status !== "PREPARING") return refusal(tx, order);
       const line = order.lines.find((l) => l.productId === input.productId && l.status === "ok");
       if (line === undefined) return { error: refuse("NOT_FOUND") };

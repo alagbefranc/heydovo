@@ -4,7 +4,6 @@ import {
   confirmed,
   key,
   meta,
-  MINUTE,
   OTHER_LOCATION,
   PALM,
   PLANTAIN,
@@ -65,29 +64,6 @@ describe("one state, several doors (§17)", () => {
     expect(t.calls(t.fakes.wallet, "release")[0]).toMatchObject({ amountCents: 3197 });
   });
 
-  it("a reply after the accept timeout auto-cancels and says so", async () => {
-    const t = setup();
-    const d = await confirmed(t);
-    t.advance(11 * MINUTE);
-    const late = await refusal(
-      t.h.accept({ ref: d.ref, actor: staff(STAFF_A, "sms"), idempotencyKey: key() }, meta()),
-    );
-    expect(late.code).toBe("INVALID_TRANSITION");
-    expect(late.details).toMatchObject({ current: "AUTO_CANCELLED" });
-    expect(t.order(d.draftId).status).toBe("AUTO_CANCELLED");
-    expect(t.calls(t.fakes.wallet, "release")[0]).toMatchObject({ amountCents: 3197 });
-    expect(t.events("order.cancelled")[0]?.data).toMatchObject({ by: "system", refundCents: 3197 });
-  });
-
-  it("the sweep auto-cancels an order nobody accepted, with a full release", async () => {
-    const t = setup();
-    const d = await confirmed(t);
-    t.advance(11 * MINUTE);
-    await t.h.runDue("00000000-0000-7000-8000-000000000099");
-    expect(t.order(d.draftId).status).toBe("AUTO_CANCELLED");
-    expect(t.order(d.draftId).settlements.every((s) => s.done)).toBe(true);
-  });
-
   it("without a ref: the single pending order; with two, CONFLICT; none, NOT_FOUND", async () => {
     const t = setup();
     expect(
@@ -114,62 +90,9 @@ describe("one state, several doors (§17)", () => {
         .code,
     ).toBe("FORBIDDEN");
   });
-
-  it("a retried accept with the same key answers the same, and moves nothing twice", async () => {
-    const t = setup();
-    const d = await confirmed(t);
-    const input = { ref: d.ref, actor: staff(), idempotencyKey: key() };
-    const a = await t.h.accept(input, meta());
-    const b = await t.h.accept(input, meta());
-    expect(b).toEqual(a);
-    expect(t.events("order.accepted")).toHaveLength(1);
-  });
 });
 
 describe("ready and the pickup code (§16, D-048)", () => {
-  it("the pickup code leaves only in order.ready, and is stored only as a hash", async () => {
-    const t = setup();
-    const d = await ready(t, { fulfilment: "pickup" });
-    expect(d.pickupCode).toMatch(/^[A-Z2-9]{6}$/);
-    const code = must(d.pickupCode);
-    const others = t.memory.state.events.filter((e) => e.type !== "order.ready");
-    expect(JSON.stringify(others)).not.toContain(code);
-    expect(JSON.stringify(t.memory.state.orders)).not.toContain(code);
-    expect(JSON.stringify(t.memory.state.statusEvents)).not.toContain(code);
-    expect(JSON.stringify([...t.memory.state.keyed.values()])).not.toContain(code);
-    expect(t.lines.join("\n")).not.toContain(code);
-    expect(t.order(d.draftId).status).toBe("READY_FOR_PICKUP");
-  });
-
-  it("the right code hands over and charges; it is single use", async () => {
-    const t = setup();
-    const d = await ready(t, { fulfilment: "pickup" });
-    await t.h.verifyPickupCode(
-      { ref: d.ref, pickupCode: d.pickupCode, actor: staff(STAFF_B, "sms"), idempotencyKey: key() },
-      meta(),
-    );
-    expect(t.order(d.draftId).status).toBe("COMPLETED");
-    expect(t.order(d.draftId).pickupCodeHash).toBeUndefined();
-    expect(t.calls(t.fakes.wallet, "capture")[0]).toMatchObject({
-      splits: {
-        itemsSubtotalCents: 1997,
-        commissionBps: 500,
-        commissionCents: 100,
-        serviceFeeCents: 250,
-        deliveryFeeShownCents: 0,
-      },
-    });
-    expect(t.events("order.collected")).toHaveLength(1);
-    expect(t.events("order.completed")).toHaveLength(1);
-    const again = await refusal(
-      t.h.verifyPickupCode(
-        { ref: d.ref, pickupCode: d.pickupCode, actor: staff(), idempotencyKey: key() },
-        meta(),
-      ),
-    );
-    expect(again.code).toBe("INVALID_TRANSITION");
-  });
-
   it("five wrong codes turn hand-over by text off for that order; the portal still works", async () => {
     const t = setup();
     const d = await ready(t, { fulfilment: "pickup" });

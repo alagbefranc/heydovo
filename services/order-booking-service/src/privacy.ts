@@ -2,7 +2,7 @@ import { privacyEvents } from "@heydovo/contracts";
 import type { Envelope, userServiceEvents } from "@heydovo/contracts";
 import type { z } from "zod";
 
-import { emit, machineOf, SYSTEM, SYSTEM_ACTOR } from "./deps";
+import { emit, machineOf, Replay, SYSTEM, SYSTEM_ACTOR } from "./deps";
 import type { Deps } from "./deps";
 import { MACHINES } from "./machine";
 import type { OrderRow, Tx } from "./store";
@@ -36,6 +36,8 @@ export async function onUserClosed(deps: Deps, data: Closed, event: Envelope): P
   await deps.store.tx(
     SYSTEM,
     async (tx) => {
+      // The event's id commits with the change: a redelivery after a crash is a duplicate.
+      if (!(await tx.recordEvent(event.id))) throw new Replay(undefined);
       let left = false;
       for (const order of await tx.userOrders(data.userId)) {
         const locked = await tx.order(order.id, true);

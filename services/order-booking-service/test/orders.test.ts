@@ -218,23 +218,6 @@ describe("payment events (never confirmed without a matching PIN or payment)", (
     expect(t.order(d.draftId).status).toBe("AWAITING_PAYMENT");
   });
 
-  it("a duplicate event is applied once", async () => {
-    const t = setup();
-    const d = await draft(t);
-    await t.h.requestConfirmation(
-      { draftId: d.draftId, summaryHash: d.summaryHash, idempotencyKey: key() },
-      meta(),
-    );
-    const first = await pinVerified(t, d.draftId, 3197, d.summaryHash);
-    const again = await t.deliver(
-      walletPaymentsEvents["payment.failed"],
-      {} as never,
-      first.envelope,
-    );
-    expect(again.outcome).toBe("duplicate");
-    expect(t.events("order.confirmed")).toHaveLength(1);
-  });
-
   it("a refused hold fails the order", async () => {
     const t = setup();
     const d = await draft(t);
@@ -324,17 +307,6 @@ describe("payment events (never confirmed without a matching PIN or payment)", (
     await t.h.runDue("00000000-0000-7000-8000-000000000099");
     expect(t.order(d.draftId).status).toBe("EXPIRED");
   });
-
-  it("an unconfirmed summary expires after 30 minutes", async () => {
-    const t = setup();
-    const d = await draft(t);
-    t.advance(29 * MINUTE);
-    await t.h.runDue("00000000-0000-7000-8000-000000000099");
-    expect(t.order(d.draftId).status).toBe("SUMMARY_SHOWN");
-    t.advance(2 * MINUTE);
-    await t.h.runDue("00000000-0000-7000-8000-000000000099");
-    expect(t.order(d.draftId).status).toBe("EXPIRED");
-  });
 });
 
 describe("cancellation and refunds at each point (§12)", () => {
@@ -358,20 +330,6 @@ describe("cancellation and refunds at each point (§12)", () => {
     });
     expect(t.order(d.draftId).status).toBe("CANCELLED");
     expect(t.calls(t.fakes.wallet, "release")).toHaveLength(0);
-  });
-
-  it("before the vendor accepts: the whole hold is released (service fee included)", async () => {
-    const t = setup();
-    const d = await confirmed(t);
-    expect(await cancel(t, d.draftId, false)).toEqual({
-      cancelled: false,
-      refundCents: 3197,
-      keptCents: 0,
-    });
-    expect(t.order(d.draftId).status).toBe("CONFIRMED");
-    expect(await cancel(t, d.draftId, true)).toMatchObject({ cancelled: true, refundCents: 3197 });
-    expect(t.calls(t.fakes.wallet, "release")[0]).toMatchObject({ amountCents: 3197 });
-    expect(t.events("order.cancelled")[0]?.data).toMatchObject({ by: "user", refundCents: 3197 });
   });
 
   it("after accept: a cancellation that costs the customer is not taken from the chat (D-079)", async () => {

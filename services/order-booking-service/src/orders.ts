@@ -2,8 +2,8 @@ import { orderBookingEvents } from "@heydovo/contracts";
 import type { Address, OrderDraft, orderBookingMethods } from "@heydovo/contracts";
 import type { z } from "zod";
 
-import { emit, keyed, remoteCode, SYSTEM, transition } from "./deps";
-import type { Deps, EnvelopeActor, Mover } from "./deps";
+import { claimKey, emit, keyed, recordKey, remoteCode, Replay, SYSTEM, transition } from "./deps";
+import type { Deps, EnvelopeActor, Key, Mover } from "./deps";
 import { uuidv7 } from "./lib/ids";
 import { cancelRefund, feeShown, paymentPlan, priceOrder, quoteAtConfirmation } from "./money";
 import { refuse } from "./refuse";
@@ -22,19 +22,32 @@ type Draft = z.input<typeof OrderDraft>;
 
 const MINUTE = 60_000;
 
-/** Runs `work` on the locked order and saves it; NOT_FOUND when absent (or not `userId`'s). */
+/**
+ * Runs `work` on the locked order and saves it; NOT_FOUND when absent (or not `userId`'s). With a
+ * `key`, the keyed call's claim comes first in the transaction (`claimKey`; `work` records its
+ * answer); with an `eventId`, the event is recorded first, and one handled before is `Replay`ed.
+ */
 export async function withOrder<T>(
   deps: Deps,
   actor: Actor,
   orderId: string,
   work: (tx: Tx, order: OrderRow) => T | Promise<T>,
-  userId?: string,
+  options: { userId?: string; key?: Key | undefined; eventId?: string } = {},
 ): Promise<T> {
   return deps.store.tx(
     actor,
     async (tx) => {
+      if (options.key !== undefined) await claimKey(tx, options.key);
+      // One change per delivery records its id: a second `withOrder` with the same id in one
+      // delivery would read as a duplicate (no handler does that).
+      if (options.eventId !== undefined && !(await tx.recordEvent(options.eventId))) {
+        throw new Replay(undefined);
+      }
       const order = await tx.order(orderId, true);
-      if (order === undefined || (userId !== undefined && order.userId !== userId)) {
+      if (
+        order === undefined ||
+        (options.userId !== undefined && order.userId !== options.userId)
+      ) {
         throw refuse("NOT_FOUND");
       }
       const result = await work(tx, order);
@@ -292,12 +305,13 @@ export const userActor = (userId: string): Actor => ({ kind: "user", userId });
 const userMover: Mover = { kind: "user" };
 
 export async function createDraft(deps: Deps, input: In<"createDraft">, correlationId: string) {
-  return keyed(deps, userActor(input.userId), "createDraft", input, async () => {
+  return keyed(deps, userActor(input.userId), "createDraft", input, async (k) => {
     const priced = await price(deps, correlationId, input);
     const now = deps.now();
     return deps.store.tx(
       userActor(input.userId),
       async (tx) => {
+        await claimKey(tx, k);
         const order: OrderRow = {
           id: uuidv7(now),
           ref: "",
@@ -340,7 +354,7 @@ export async function createDraft(deps: Deps, input: In<"createDraft">, correlat
           correlationId,
           key: `${order.id}:draft_created`,
         });
-        return draftOf(deps, order);
+        return recordKey(tx, k, await draftOf(deps, order));
       },
       "write",
     );
@@ -359,7 +373,7 @@ async function redraft(
   },
   correlationId: string,
 ) {
-  return keyed(deps, SYSTEM, method, input, async () => {
+  return keyed(deps, SYSTEM, method, input, async (k) => {
     const current = await deps.store.tx(SYSTEM, (tx) => tx.order(input.draftId));
     if (current === undefined) throw refuse("NOT_FOUND");
     if (current.status !== "DRAFT" && current.status !== "SUMMARY_SHOWN") {
@@ -372,18 +386,24 @@ async function redraft(
       locationId: current.locationId,
       ...next,
     });
-    return withOrder(deps, SYSTEM, input.draftId, async (tx, order) => {
-      if (order.status !== "DRAFT" && order.status !== "SUMMARY_SHOWN") {
-        throw refuse("INVALID_TRANSITION");
-      }
-      order.fulfilment = next.fulfilment;
-      order.addressId = next.fulfilment === "delivery" ? next.addressId : undefined;
-      applyPriced(order, priced, deps.now());
-      if (order.status === "DRAFT") {
-        await transition(tx, deps.now, order, "SUMMARY_SHOWN", userMover);
-      }
-      return draftOf(deps, order);
-    });
+    return withOrder(
+      deps,
+      SYSTEM,
+      input.draftId,
+      async (tx, order) => {
+        if (order.status !== "DRAFT" && order.status !== "SUMMARY_SHOWN") {
+          throw refuse("INVALID_TRANSITION");
+        }
+        order.fulfilment = next.fulfilment;
+        order.addressId = next.fulfilment === "delivery" ? next.addressId : undefined;
+        applyPriced(order, priced, deps.now());
+        if (order.status === "DRAFT") {
+          await transition(tx, deps.now, order, "SUMMARY_SHOWN", userMover);
+        }
+        return recordKey(tx, k, await draftOf(deps, order));
+      },
+      { key: k },
+    );
   });
 }
 
@@ -478,7 +498,7 @@ export async function requestConfirmation(
   input: In<"requestConfirmation">,
   correlationId: string,
 ) {
-  return keyed(deps, SYSTEM, "requestConfirmation", input, async () => {
+  return keyed(deps, SYSTEM, "requestConfirmation", input, async (k) => {
     const order = await deps.store.tx(SYSTEM, (tx) => tx.order(input.draftId));
     if (order === undefined) throw refuse("NOT_FOUND");
     if (order.status !== "SUMMARY_SHOWN") throw refuse("INVALID_TRANSITION");
@@ -529,30 +549,40 @@ export async function requestConfirmation(
       "order",
       correlationId,
     );
-    return withOrder(deps, SYSTEM, order.id, async (tx, locked) => {
-      if (locked.status !== "SUMMARY_SHOWN" || locked.summaryHash !== input.summaryHash) {
-        throw refuse("SUMMARY_CHANGED");
-      }
-      // A fresh quote within the cap keeps the fee shown (§19 step 2); its id is what is booked.
-      if (quote !== undefined) {
-        locked.quoteId = quote.quoteId;
-        locked.quoteFeeCents = quote.feeCents;
-        locked.quoteExpiresAt = quote.expiresAt;
-      }
-      locked.paymentExpiresAt = new Date(links.expiresAt);
-      await transition(tx, deps.now, locked, "AWAITING_PAYMENT", userMover);
-      await emit(tx, deps.now, orderBookingEvents["order.awaiting_payment"], {
-        data: {
-          orderId: locked.id,
-          ref: locked.ref,
-          method: locked.paymentPlan.walletCents > 0 ? "wallet" : "link",
-        },
-        actor: { kind: "user", id: locked.userId },
-        correlationId,
-        key: `${locked.id}:awaiting_payment`,
-      });
-      return { status: "AWAITING_PAYMENT" as const, paymentPlan: locked.paymentPlan, ...links };
-    });
+    return withOrder(
+      deps,
+      SYSTEM,
+      order.id,
+      async (tx, locked) => {
+        if (locked.status !== "SUMMARY_SHOWN" || locked.summaryHash !== input.summaryHash) {
+          throw refuse("SUMMARY_CHANGED");
+        }
+        // A fresh quote within the cap keeps the fee shown (§19 step 2); its id is what is booked.
+        if (quote !== undefined) {
+          locked.quoteId = quote.quoteId;
+          locked.quoteFeeCents = quote.feeCents;
+          locked.quoteExpiresAt = quote.expiresAt;
+        }
+        locked.paymentExpiresAt = new Date(links.expiresAt);
+        await transition(tx, deps.now, locked, "AWAITING_PAYMENT", userMover);
+        await emit(tx, deps.now, orderBookingEvents["order.awaiting_payment"], {
+          data: {
+            orderId: locked.id,
+            ref: locked.ref,
+            method: locked.paymentPlan.walletCents > 0 ? "wallet" : "link",
+          },
+          actor: { kind: "user", id: locked.userId },
+          correlationId,
+          key: `${locked.id}:awaiting_payment`,
+        });
+        return recordKey(tx, k, {
+          status: "AWAITING_PAYMENT" as const,
+          paymentPlan: locked.paymentPlan,
+          ...links,
+        });
+      },
+      { key: k },
+    );
   });
 }
 
@@ -681,32 +711,39 @@ export async function cancelOrder(
 }
 
 export async function cancel(deps: Deps, input: In<"cancel">, correlationId: string) {
-  const work = async () => {
-    const result = await withOrder(deps, SYSTEM, input.refId, async (tx, order) => {
-      const refund = cancelRefund({
-        status: order.status,
-        totals: order.totals,
-        deliveryFeeTaxCents: order.deliveryFeeTaxCents,
-        courierBooked: order.deliveryId !== undefined,
-      });
-      if (refund === undefined) throw refuse("INVALID_TRANSITION");
-      // A cancellation that costs the customer money is made on the PIN page (D-079), not by an
-      // RPC from the chat: refused here until that page exists (step 14).
-      if (input.by === "user" && refund.keptCents > 0 && input.confirm) {
-        throw refuse("INVALID_TRANSITION");
-      }
-      if (!input.confirm) return { cancelled: false, ...refund };
-      await cancelOrder(tx, deps, order, {
-        to: "CANCELLED",
-        by: { kind: input.by === "vendor" ? "vendor" : input.by },
-        reasonKind: input.by === "vendor" ? "vendor_declined" : "customer_cancelled",
-        reason: input.reason,
-        actor: { kind: input.by === "user" ? "user" : "system" },
-        cancelledBy: input.by,
-        correlationId,
-      });
-      return { cancelled: true, ...refund };
-    });
+  const work = async (k?: Key) => {
+    const result = await withOrder(
+      deps,
+      SYSTEM,
+      input.refId,
+      async (tx, order) => {
+        const refund = cancelRefund({
+          status: order.status,
+          totals: order.totals,
+          deliveryFeeTaxCents: order.deliveryFeeTaxCents,
+          courierBooked: order.deliveryId !== undefined,
+        });
+        if (refund === undefined) throw refuse("INVALID_TRANSITION");
+        // A cancellation that costs the customer money is made on the PIN page (D-079), not by an
+        // RPC from the chat: refused here until that page exists (step 14).
+        if (input.by === "user" && refund.keptCents > 0 && input.confirm) {
+          throw refuse("INVALID_TRANSITION");
+        }
+        if (!input.confirm) return { cancelled: false, ...refund };
+        await cancelOrder(tx, deps, order, {
+          to: "CANCELLED",
+          by: { kind: input.by === "vendor" ? "vendor" : input.by },
+          reasonKind: input.by === "vendor" ? "vendor_declined" : "customer_cancelled",
+          reason: input.reason,
+          actor: { kind: input.by === "user" ? "user" : "system" },
+          cancelledBy: input.by,
+          correlationId,
+        });
+        const out = { cancelled: true, ...refund };
+        return k === undefined ? out : recordKey(tx, k, out);
+      },
+      { key: k },
+    );
     if (result.cancelled) await settle(deps, input.refId, correlationId);
     return result;
   };

@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 
 import { hyperdriveConnect, postgresStore } from "../../src/db";
-import worker, { deliveryClient } from "../../src/index";
+import worker, { boundClients } from "../../src/index";
 import { uuidv7 } from "../../src/lib/ids";
 import { at, order } from "../pg/rows";
 
@@ -16,13 +16,16 @@ const SANDBOX = (env as unknown as Record<string, unknown>)["UBER_SANDBOX"] === 
 describe("delivery-service through the service binding (its real Worker)", () => {
   it("answers through the contract: an unknown delivery is NOT_FOUND from its database", async () => {
     await expect(
-      deliveryClient(env).cancel({ deliveryId: uuidv7(), idempotencyKey: `t-${uuidv7()}` }, meta()),
+      boundClients(env).delivery.cancel(
+        { deliveryId: uuidv7(), idempotencyKey: `t-${uuidv7()}` },
+        meta(),
+      ),
     ).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
 
   it("booking an unknown quote is NOT_FOUND", async () => {
     await expect(
-      deliveryClient(env).book(
+      boundClients(env).delivery.book(
         { orderId: uuidv7(), quoteId: uuidv7(), idempotencyKey: `t-${uuidv7()}` },
         meta(),
       ),
@@ -37,7 +40,7 @@ describe("delivery-service through the service binding (its real Worker)", () =>
     country: "CA" as const,
   };
   const quote = () =>
-    deliveryClient(env).quote(
+    boundClients(env).delivery.quote(
       {
         pickup: { ...HOME, line1: "200 Portage Ave", postalCode: "R3C 0B1" },
         dropoff: HOME,

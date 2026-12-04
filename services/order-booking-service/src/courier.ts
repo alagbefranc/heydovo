@@ -2,7 +2,7 @@ import type { orderBookingMethods } from "@heydovo/contracts";
 import { orderBookingEvents } from "@heydovo/contracts";
 import type { z } from "zod";
 
-import { emit, keyed, remoteCode, SYSTEM, transition } from "./deps";
+import { emit, keyed, recordKey, remoteCode, SYSTEM, transition } from "./deps";
 import type { Deps } from "./deps";
 import { afterRequote, compensation, noReplyOutcome, withinCap } from "./money";
 import { paymentLinks, planFor, withOrder } from "./orders";
@@ -282,7 +282,7 @@ export async function chooseOverCapOption(
     { kind: "user", userId: input.userId },
     "chooseOverCapOption",
     input,
-    async () => {
+    async (k) => {
       const out = await withOrder(
         deps,
         { kind: "user", userId: input.userId },
@@ -291,7 +291,7 @@ export async function chooseOverCapOption(
           openChoice(order);
           if (input.choice === "cancel") {
             const refundCents = await overCapCancel(tx, deps, order, "user", correlationId);
-            return { ref: order.ref, status: order.status, refundCents };
+            return recordKey(tx, k, { ref: order.ref, status: order.status, refundCents });
           }
           // READY → READY_FOR_PICKUP; the delivery fee and its tax come back (§12, `over_cap_pickup`).
           const refundCents = order.totals.deliveryFeeCents + order.deliveryFeeTaxCents;
@@ -337,9 +337,9 @@ export async function chooseOverCapOption(
             correlationId,
             key: `${order.id}:ready:pickup`,
           });
-          return { ref: order.ref, status: order.status, refundCents };
+          return recordKey(tx, k, { ref: order.ref, status: order.status, refundCents });
         },
-        input.userId,
+        { userId: input.userId, key: k },
       );
       await settle(deps, input.orderId, correlationId);
       return out;
@@ -358,7 +358,7 @@ export async function requestExtraConfirmation(
     { kind: "user", userId: input.userId },
     "requestExtraConfirmation",
     input,
-    async () => {
+    async (k) => {
       const order = await deps.store.tx(SYSTEM, (tx) => tx.order(input.orderId));
       if (order?.userId !== input.userId) throw refuse("NOT_FOUND");
       const extra = openChoice(order);
@@ -378,11 +378,21 @@ export async function requestExtraConfirmation(
         Date.parse(links.expiresAt),
         deps.now() + settings.summaryTtlMin * MINUTE,
       );
-      await withOrder(deps, SYSTEM, order.id, (_tx, locked) => {
-        const open = openChoice(locked);
-        open.payBy = new Date(payBy);
-      });
-      return { status: "AWAITING_PAYMENT" as const, paymentPlan: extra.extraPlan, ...links };
+      return withOrder(
+        deps,
+        SYSTEM,
+        order.id,
+        (tx, locked) => {
+          const open = openChoice(locked);
+          open.payBy = new Date(payBy);
+          return recordKey(tx, k, {
+            status: "AWAITING_PAYMENT" as const,
+            paymentPlan: extra.extraPlan,
+            ...links,
+          });
+        },
+        { key: k },
+      );
     },
   );
 }
@@ -397,29 +407,36 @@ export async function extraPaid(
   orderId: string,
   holdId: string | undefined,
   correlationId: string,
+  eventId?: string,
 ): Promise<void> {
-  const book = await withOrder(deps, SYSTEM, orderId, (_tx, order) => {
-    const extra = order.overCap;
-    if (extra === undefined) return false;
-    const byLink = holdId === undefined;
-    // The same payment reported again: nothing more to record.
-    if (
-      extra.extraPaid === true &&
-      (byLink ? extra.extraByLink === true : extra.extraHoldId === holdId)
-    ) {
+  const book = await withOrder(
+    deps,
+    SYSTEM,
+    orderId,
+    (_tx, order) => {
+      const extra = order.overCap;
+      if (extra === undefined) return false;
+      const byLink = holdId === undefined;
+      // The same payment reported again: nothing more to record.
+      if (
+        extra.extraPaid === true &&
+        (byLink ? extra.extraByLink === true : extra.extraHoldId === holdId)
+      ) {
+        return true;
+      }
+      const open = order.status === "READY" && extra.extraPaid !== true && extra.closed !== true;
+      if (!open) {
+        lateMoney(order, extra.extraCents, holdId, "extra");
+        return false;
+      }
+      extra.extraPaid = true;
+      extra.extraByLink = byLink;
+      if (!byLink) extra.extraHoldId = holdId;
+      order.courierPending = true;
       return true;
-    }
-    const open = order.status === "READY" && extra.extraPaid !== true && extra.closed !== true;
-    if (!open) {
-      lateMoney(order, extra.extraCents, holdId, "extra");
-      return false;
-    }
-    extra.extraPaid = true;
-    extra.extraByLink = byLink;
-    if (!byLink) extra.extraHoldId = holdId;
-    order.courierPending = true;
-    return true;
-  });
+    },
+    eventId === undefined ? {} : { eventId },
+  );
   if (book) {
     await bookCourier(deps, orderId, correlationId).catch(() => {
       deps.logger(correlationId).warn("courier booking pending", { orderId });

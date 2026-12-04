@@ -534,9 +534,27 @@ function lineArrays(lines: readonly LineRow[]): unknown[][] {
 const outbox = postgresOutbox("orders");
 const processed = postgresProcessed("orders");
 
-export function postgresTx(db: Queryable): Tx {
+export function postgresTx(db: Queryable, actor: Actor = { kind: "system" }): Tx {
   const rows = async (text: string, values: readonly unknown[]) =>
     (await db.query(text, values)).rows;
+  /**
+   * The key table is system only (RLS): a keyed answer is read and written as `system` inside the
+   * caller's own transaction, so it commits with the change, and the actor is set back after.
+   */
+  const asSystem = async <T>(work: () => Promise<T>): Promise<T> => {
+    if (actor.kind === "system") return work();
+    await rows(SET_ACTOR_SQL, contextOf({ kind: "system" }));
+    let result: T;
+    try {
+      result = await work();
+    } catch (error) {
+      // The transaction is aborted or rolls back: the first error is the one that counts.
+      await rows(SET_ACTOR_SQL, contextOf(actor)).catch(() => undefined);
+      throw error;
+    }
+    await rows(SET_ACTOR_SQL, contextOf(actor));
+    return result;
+  };
   const orders = async (text: string, values: readonly unknown[]) =>
     (await rows(text, values)).map((r) => OrderRecord.parse(r));
   const one = async (text: string, values: readonly unknown[]) => (await orders(text, values))[0];
@@ -609,24 +627,26 @@ export function postgresTx(db: Queryable): Tx {
     async lockKey(method, key) {
       await rows(KEY_LOCK_SQL, [`${method}:${key}`]);
     },
-    keyed: async (method, key) => {
-      const [row] = await rows(KEYED_SQL, [method, key]);
-      return row === undefined ? undefined : KeyedRecord.parse(row);
-    },
-    async putKeyed(method, key, row) {
-      try {
-        await rows(KEYED_INSERT_SQL, [
-          method,
-          key,
-          row.requestHash,
-          JSON.stringify(row.response),
-          row.createdAt.toISOString(),
-        ]);
-      } catch (error) {
-        if (pgError(error).code === "23505") throw refuse("IDEMPOTENCY_KEY_REUSED");
-        throw error;
-      }
-    },
+    keyed: (method, key) =>
+      asSystem(async () => {
+        const [row] = await rows(KEYED_SQL, [method, key]);
+        return row === undefined ? undefined : KeyedRecord.parse(row);
+      }),
+    putKeyed: (method, key, row) =>
+      asSystem(async () => {
+        try {
+          await rows(KEYED_INSERT_SQL, [
+            method,
+            key,
+            row.requestHash,
+            JSON.stringify(row.response),
+            row.createdAt.toISOString(),
+          ]);
+        } catch (error) {
+          if (pgError(error).code === "23505") throw refuse("IDEMPOTENCY_KEY_REUSED");
+          throw error;
+        }
+      }),
     deleteKeyedBefore: async (before, limit) =>
       (await rows(KEYED_DELETE_SQL, [before.toISOString(), limit])).length,
     writeEvent: (envelope) => outbox.insert(sql, envelope),
@@ -638,7 +658,7 @@ export function postgresTx(db: Queryable): Tx {
 export function postgresStore(connect: Connect): Store {
   return {
     tx: (actor, work, access = "read") =>
-      withActor(connect, actor, (db) => work(postgresTx(db)), access),
+      withActor(connect, actor, (db) => work(postgresTx(db, actor)), access),
   };
 }
 

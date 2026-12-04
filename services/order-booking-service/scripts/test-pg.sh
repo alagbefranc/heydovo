@@ -1,9 +1,13 @@
 #!/bin/sh
 # The tests that need a real database (test/pg, test/bindings): starts a throwaway Supabase Postgres
 # (the image scripts/db-test.sh pins), applies the repository's migrations, gives the services'
-# runtime roles (svc_orders_app, svc_delivery_app) a random password for this run only, runs
-#   vitest.pg.config.ts        the Postgres store as svc_orders_app (RLS, constraints, locks)
-#   vitest.bindings.config.ts  this Worker with Hyperdrive and the real delivery-service Worker
+# runtime roles (svc_orders_app and the peers' svc_delivery_app, svc_auth_app, svc_vendor_app) a
+# random password for this run only, seeds the peers' data the flows read (test/bindings/seed.sql),
+# builds the peers' Workers, runs
+#   vitest.pg.config.ts        the Postgres store as svc_orders_app (RLS, constraints, locks) and the
+#                              crash tests (rule 9 across a crash)
+#   vitest.bindings.config.ts  this Worker with Hyperdrive and the real delivery-service,
+#                              auth-security-service and vendor-service Workers, and the flows
 # and removes the container. Needs Docker and psql (on a Mac without psql, a psql wrapper that runs
 # the image's own psql in Docker, as for scripts/db-test.sh). Uber Direct: only with UBER_DIRECT_*
 # sandbox keys in the environment; without them its live test is skipped and says so.
@@ -46,19 +50,34 @@ done
 sh "$root/scripts/db-migrate.sh" "$root/infra/db/migrations" > /dev/null
 
 # Random, never printed; the roles keep their rights (NOBYPASSRLS, their own schema only).
-orders_pw="$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"
-delivery_pw="$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"
-psql -X -q -v ON_ERROR_STOP=1 -v o="$orders_pw" -v d="$delivery_pw" > /dev/null <<'SQL'
+pw() { head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
+orders_pw="$(pw)"
+delivery_pw="$(pw)"
+auth_pw="$(pw)"
+vendor_pw="$(pw)"
+psql -X -q -v ON_ERROR_STOP=1 -v o="$orders_pw" -v d="$delivery_pw" -v a="$auth_pw" \
+  -v v="$vendor_pw" > /dev/null <<'SQL'
 alter role svc_orders_app password :'o';
 alter role svc_delivery_app password :'d';
+alter role svc_auth_app password :'a';
+alter role svc_vendor_app password :'v';
 SQL
-ORDERS_TEST_DATABASE_URL="postgres://svc_orders_app:$orders_pw@127.0.0.1:$PGPORT/postgres"
-DELIVERY_TEST_DATABASE_URL="postgres://svc_delivery_app:$delivery_pw@127.0.0.1:$PGPORT/postgres"
-export ORDERS_TEST_DATABASE_URL DELIVERY_TEST_DATABASE_URL
+# The peers' rows, as their services would have written them (the image's superuser, this database
+# only; the services' own roles stay under RLS).
+PGUSER=supabase_admin psql -X -q -v ON_ERROR_STOP=1 -f "$here/test/bindings/seed.sql" > /dev/null
+url() { echo "postgres://$1:$2@127.0.0.1:$PGPORT/postgres"; }
+ORDERS_TEST_DATABASE_URL="$(url svc_orders_app "$orders_pw")"
+DELIVERY_TEST_DATABASE_URL="$(url svc_delivery_app "$delivery_pw")"
+AUTH_TEST_DATABASE_URL="$(url svc_auth_app "$auth_pw")"
+VENDOR_TEST_DATABASE_URL="$(url svc_vendor_app "$vendor_pw")"
+export ORDERS_TEST_DATABASE_URL DELIVERY_TEST_DATABASE_URL AUTH_TEST_DATABASE_URL
+export VENDOR_TEST_DATABASE_URL
 
-# delivery-service's Worker as it deploys (a local bundle in its gitignored dist/; nothing deployed).
-cd "$root/services/delivery-service"
-npx wrangler build > /dev/null
+# The peers' Workers as they deploy (local bundles in their gitignored dist/; nothing deployed).
+for peer in delivery-service auth-security-service vendor-service; do
+  cd "$root/services/$peer"
+  npx wrangler build > /dev/null
+done
 
 cd "$here"
 npx vitest run --config vitest.pg.config.ts

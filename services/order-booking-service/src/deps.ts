@@ -171,44 +171,83 @@ export async function requestHash(input: Record<string, unknown>): Promise<strin
   return sha256Hex(JSON.stringify(canonical(rest)));
 }
 
+/** A keyed call in progress: its method, key and request hash (`keyed`). */
+export interface Key {
+  readonly method: string;
+  readonly key: string;
+  readonly hash: string;
+  readonly now: () => number;
+  recorded: boolean;
+}
+
+/** Thrown inside a transaction to roll it back and answer `response`: done before. */
+export class Replay extends Error {
+  constructor(readonly response: unknown) {
+    super("answered before");
+    this.name = "Replay";
+  }
+}
+
+/**
+ * First in the work's own transaction: waits for a concurrent call with the same key (an advisory
+ * lock held to its commit) and, if that or an earlier call recorded an answer, rolls back and
+ * answers that (`Replay`), or refuses a different input with the same key.
+ */
+export async function claimKey(tx: Tx, k: Key): Promise<void> {
+  await tx.lockKey(k.method, k.key);
+  const prior = await tx.keyed(k.method, k.key);
+  if (prior === undefined) return;
+  if (prior.requestHash !== k.hash) throw refuse("IDEMPOTENCY_KEY_REUSED");
+  throw new Replay(prior.response);
+}
+
+/** Last in the same transaction: the answer commits with the change, or neither does. */
+export async function recordKey<T>(tx: Tx, k: Key, response: T): Promise<T> {
+  await tx.putKeyed(k.method, k.key, {
+    requestHash: k.hash,
+    response: JSON.parse(JSON.stringify(response)) as unknown,
+    createdAt: new Date(k.now()),
+  });
+  k.recorded = true;
+  return response;
+}
+
 /**
  * A keyed write (golden rule 9): a retry with the same key and input answers what the first
- * answered and changes nothing; the same key with another input is IDEMPOTENCY_KEY_REUSED. The
- * answer is recorded only when `work` succeeds, so a refusal can be retried. The key table is the
- * service's own bookkeeping, read and written as `system` (docs/RLS_POLICIES.md, orders tables).
+ * answered and changes nothing; the same key with another input is IDEMPOTENCY_KEY_REUSED. `work`
+ * claims the key (`claimKey`) and records its answer (`recordKey`) in the transaction that makes
+ * its change, so a crash leaves both or neither; a refusal records nothing and can be retried. The
+ * key table is the service's own bookkeeping, read and written as `system` (docs/RLS_POLICIES.md).
  */
 export async function keyed<T>(
   deps: Pick<Deps, "store" | "now">,
   _actor: Actor,
   method: string,
   input: Record<string, unknown> & { idempotencyKey: string },
-  work: () => Promise<T>,
+  work: (k: Key) => Promise<T>,
 ): Promise<T> {
-  const hash = await requestHash(input);
-  const prior = await deps.store.tx(SYSTEM, (tx) => tx.keyed(method, input.idempotencyKey));
-  if (prior !== undefined) {
-    if (prior.requestHash !== hash) throw refuse("IDEMPOTENCY_KEY_REUSED");
-    return prior.response as T;
+  const k: Key = {
+    method,
+    key: input.idempotencyKey,
+    hash: await requestHash(input),
+    now: deps.now,
+    recorded: false,
+  };
+  try {
+    // The common retry, answered without redoing the reads and calls before the change.
+    const prior = await deps.store.tx(SYSTEM, (tx) => tx.keyed(method, k.key));
+    if (prior !== undefined) {
+      if (prior.requestHash !== k.hash) throw refuse("IDEMPOTENCY_KEY_REUSED");
+      return prior.response as T;
+    }
+    const response = await work(k);
+    // Every success changes an order, in the transaction that records the answer.
+    if (!k.recorded) throw new Error(`${method}: answered without recording the answer`);
+    return response;
+  } catch (error) {
+    if (error instanceof Replay) return error.response as T;
+    throw error;
   }
-  const response = await work();
-  return deps.store.tx(
-    SYSTEM,
-    async (tx) => {
-      await tx.lockKey(method, input.idempotencyKey);
-      const again = await tx.keyed(method, input.idempotencyKey);
-      if (again !== undefined) {
-        if (again.requestHash !== hash) throw refuse("IDEMPOTENCY_KEY_REUSED");
-        return again.response as T;
-      }
-      await tx.putKeyed(method, input.idempotencyKey, {
-        requestHash: hash,
-        response: JSON.parse(JSON.stringify(response)) as unknown,
-        createdAt: new Date(deps.now()),
-      });
-      return response;
-    },
-    "write",
-  );
 }
 
 /** A remote refusal's code (packages/sdk RpcError), or undefined for anything else. */

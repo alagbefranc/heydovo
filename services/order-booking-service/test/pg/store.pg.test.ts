@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { postgresStore, urlConnect } from "../../src/db";
+import { KEYED_SQL, postgresStore, urlConnect, withActor } from "../../src/db";
 import { uuidv7 } from "../../src/lib/ids";
 import type { Actor, OrderRow, Store } from "../../src/store";
 import { at, order, ref } from "./rows";
@@ -354,7 +354,21 @@ pg("the Postgres store (real database, svc_orders_app; needs ORDERS_TEST_DATABAS
       "write",
     );
     expect(await s.tx(SYSTEM, (tx) => tx.keyed("createDraft", key))).toEqual(answer);
-    expect(await s.tx(user(uuidv7()), (tx) => tx.keyed("createDraft", key))).toBeUndefined();
+    // The table is system only; the store reads it as system inside any actor's transaction (so an
+    // answer commits with the change) and sets the actor back after.
+    const raw = await withActor(
+      urlConnect(URL ?? ""),
+      user(uuidv7()),
+      async (db) => (await db.query(KEYED_SQL, ["createDraft", key])).rows,
+    );
+    expect(raw).toEqual([]);
+    const other = order();
+    await insert(s, SYSTEM, other);
+    const seen = await s.tx(user(uuidv7()), async (tx) => ({
+      answer: await tx.keyed("createDraft", key),
+      order: await tx.order(other.id),
+    }));
+    expect(seen).toEqual({ answer, order: undefined });
     await expect(
       s.tx(SYSTEM, (tx) => tx.putKeyed("createDraft", key, answer), "write"),
     ).rejects.toMatchObject({ code: "IDEMPOTENCY_KEY_REUSED" });

@@ -23,7 +23,18 @@
       "localConnectionString": "postgres://svc_orders_app:local@127.0.0.1:54322/postgres",
     },
   ],
-  "services": [{ "binding": "DELIVERY", "service": "heydovo-delivery-service" }],
+  // delivery-service (its default entrypoint; not guarded), auth-security-service's OrderBookingApi
+  // (getSpendAllowance, createSecureLink; infra/bindings/allow-list.json) and vendor-service's
+  // OrderBookingApi (getVendor; not guarded).
+  "services": [
+    { "binding": "DELIVERY", "service": "heydovo-delivery-service" },
+    {
+      "binding": "AUTH",
+      "service": "heydovo-auth-security-service",
+      "entrypoint": "OrderBookingApi",
+    },
+    { "binding": "VENDORS", "service": "heydovo-vendor-service", "entrypoint": "OrderBookingApi" },
+  ],
   // The timeout sweep (accept deadline, summary and payment expiry, the over-cap reply window).
   "triggers": { "crons": ["* * * * *"] },
   // Checked at start-up against `Config` (src/config.ts, docs/ENV.md); a bad value refuses to serve.
