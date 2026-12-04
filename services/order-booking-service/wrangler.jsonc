@@ -3,7 +3,7 @@
   // order-booking-service (docs/BUILD_PLAN.md step 13). Internal: no route, never on workers.dev.
   // The Postgres store through Hyperdrive (svc_orders_app) and delivery-service's default entrypoint
   // (not a guarded service, so no allow-list row), and the other services' OrderBookingApi below.
-  // wallet-payments and catalogue-quotes are not bound yet: those calls fail closed (src/index.ts).
+  // wallet-payments is not bound yet: its calls fail closed (src/index.ts).
   // No queues yet (the outbox publisher and the inbox consumer are open items). The top level is local development only (made-up ids); staging gets
   // its env block with its resources at deploy time.
   "name": "heydovo-order-booking-service",
@@ -26,7 +26,8 @@
   // delivery-service (its default entrypoint; not guarded), auth-security-service's OrderBookingApi
   // (getSpendAllowance, createSecureLink; infra/bindings/allow-list.json), vendor-service's
   // OrderBookingApi (getVendor, getPickupLocation; guarded, its row exists) and user-service's
-  // OrderBookingApi (getCourierContact, getDeliveryAddress; guarded, its row exists; D-131, D-133).
+  // OrderBookingApi (getCourierContact, getDeliveryAddress; guarded, its row exists; D-131, D-133)
+  // and catalogue-quotes-service's OrderBookingApi (getProducts; not guarded, so no allow-list row).
   "services": [
     { "binding": "DELIVERY", "service": "heydovo-delivery-service" },
     {
@@ -36,6 +37,11 @@
     },
     { "binding": "VENDORS", "service": "heydovo-vendor-service", "entrypoint": "OrderBookingApi" },
     { "binding": "USERS", "service": "heydovo-user-service", "entrypoint": "OrderBookingApi" },
+    {
+      "binding": "CATALOGUE",
+      "service": "heydovo-catalogue-quotes-service",
+      "entrypoint": "OrderBookingApi",
+    },
   ],
   // The timeout sweep (accept deadline, summary and payment expiry, the over-cap reply window).
   "triggers": { "crons": ["* * * * *"] },

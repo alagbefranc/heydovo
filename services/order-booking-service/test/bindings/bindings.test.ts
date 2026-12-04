@@ -5,7 +5,7 @@ import { hyperdriveConnect, postgresStore } from "../../src/db";
 import { pickupStoreContact } from "../../src/deps";
 import worker, { boundClients } from "../../src/index";
 import { uuidv7 } from "../../src/lib/ids";
-import { ADDRESS_ID, LOCATION, USER, VENDOR } from "../helpers";
+import { ADDRESS_ID, LOCATION, PALM, PLANTAIN, USER, VENDOR } from "../helpers";
 import { at, order } from "../pg/rows";
 
 /**
@@ -129,5 +129,34 @@ describe("user-service and vendor-service through their OrderBookingApi (their r
       storePhone: "+14165550101",
     });
     await expect(contact(uuidv7(), LOCATION, uuidv7())).resolves.toBeUndefined();
+  });
+});
+
+describe("catalogue-quotes-service through its OrderBookingApi (its real Worker)", () => {
+  it("live price and stock from its database; an unknown id is left out", async () => {
+    const { items } = await boundClients(env).catalogue.getProducts(
+      { ids: [PALM, PLANTAIN, uuidv7()] },
+      meta(),
+    );
+    expect(items).toHaveLength(2);
+    // The query has no order: compare without it.
+    expect(items).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          productId: PALM,
+          vendorId: VENDOR,
+          locationId: LOCATION,
+          priceCents: 899,
+          taxCategory: "grocery",
+          inStock: true,
+          active: true,
+        }),
+        expect.objectContaining({
+          productId: PLANTAIN,
+          priceCents: 199,
+          taxCategory: "prepared_food",
+        }),
+      ]),
+    );
   });
 });

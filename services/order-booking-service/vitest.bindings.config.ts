@@ -11,7 +11,8 @@ import { sandboxKeys, tokenClientIs } from "./test/bindings/uber-gate";
  * svc_orders_app, and the merged services it calls as their real Workers, each built from its
  * source (`wrangler build`, by scripts/test-pg.sh) and run beside it on the same database as its own
  * role: delivery-service (DELIVERY), auth-security-service (AUTH, its OrderBookingApi),
- * vendor-service (VENDORS, its OrderBookingApi) and user-service (USERS, its OrderBookingApi; test
+ * vendor-service (VENDORS, its OrderBookingApi), catalogue-quotes-service (CATALOGUE, its
+ * OrderBookingApi) and user-service (USERS, its OrderBookingApi; test
  * only: USER_AGENT, its AgentApi, through which the flows save a first name as the agent does). Uber Direct is called only in Uber's sandbox, and
  * only with the Test app's TEST_UBER_DIRECT_* keys in the environment; without them delivery-service holds no
  * provider, as deployed without secrets. Nothing else leaves the machine.
@@ -169,6 +170,12 @@ export default defineConfig({
             ...peer("vendor-service", { db: "VENDOR_TEST_DATABASE_URL" }),
             r2Buckets: ["DOCS_BUCKET"],
           },
+          {
+            ...peer("catalogue-quotes-service", { db: "CATALOGUE_TEST_DATABASE_URL" }),
+            serviceBindings: {
+              VENDOR_SERVICE: { name: "heydovo-vendor-service", entrypoint: "CatalogueApi" },
+            },
+          },
           // No MAPS_API_KEY: nothing here geocodes (addAddress would answer UNAVAILABLE).
           peer("user-service", { db: "USER_TEST_DATABASE_URL" }),
           {
@@ -180,6 +187,10 @@ export default defineConfig({
               AUTH: { name: "heydovo-auth-security-service", entrypoint: "OrderBookingApi" },
               VENDORS: { name: "heydovo-vendor-service", entrypoint: "OrderBookingApi" },
               USERS: { name: "heydovo-user-service", entrypoint: "OrderBookingApi" },
+              CATALOGUE: {
+                name: "heydovo-catalogue-quotes-service",
+                entrypoint: "OrderBookingApi",
+              },
             },
           },
         ],

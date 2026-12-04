@@ -29,17 +29,27 @@ import {
   STAFF_A,
   STAFF_B,
   USER,
+  VENDOR,
+  ADDRESS_ID,
 } from "../helpers";
 import type { DraftOut } from "../helpers";
+
+// seed.sql (D-136): a store with no public phone, its product, and a WhatsApp-only customer.
+const QUIET = "00000000-0000-7000-8000-0000000000b4";
+const QUIET_OIL = "00000000-0000-7000-8000-0000000000d4";
+const WA_USER = "00000000-0000-7000-8000-0000000000a2";
+const WA_ADDRESS = "00000000-0000-7000-8000-0000000000c2";
 
 /**
  * The order flows end to end on the real store (Postgres through Hyperdrive as svc_orders_app),
  * calling the merged services as their real Workers on this Worker's bindings: auth-security-service
  * (the spend allowance and the PIN link), vendor-service (the store and its public phone, seeded by
  * test/bindings/seed.sql), user-service (the customer's delivery address, first name and phone;
- * D-131, D-133) and delivery-service. Stand-ins, each for a reason:
- * - wallet-payments-service and catalogue-quotes-service: not built yet (steps 12 and 11), so their
- *   calls are test/helpers.ts fakes, and the wallet's calls are what these tests read back;
+ * D-131, D-133) and delivery-service.
+ * catalogue-quotes-service (live prices and stock of seed.sql's products) is its real Worker too.
+ * Stand-ins, each for a reason:
+ * - wallet-payments-service: not bound yet, so its calls are test/helpers.ts fakes, and the wallet's
+ *   calls are what these tests read back; the tax rates are test/helpers.ts's ([CONFIRM accountant]);
  * - the events other services send (`pin.verified`, the courier's) are built here, as their
  *   producers would send them (no queue consumer is bound yet).
  * Uber Direct only in its sandbox, with the Test app's TEST_UBER_DIRECT_* keys; without them the delivery flow is
@@ -184,7 +194,7 @@ describe("D-131 item 2: the agent's door confirms only a summary marked shown (t
       );
     const doors = env as unknown as Record<string, unknown>;
     expect((await ask(doors["AGENT_DOOR"])).code).toBe("SUMMARY_CHANGED");
-    // Past the check, the bundle prices again and its catalogue is not built (fails closed):
+    // Past the check, the bundle prices again and has no tax rates yet (fails closed):
     // UNAVAILABLE here only shows the door did not refuse with SUMMARY_CHANGED. The confirmation
     // itself after a mark is proven in test/pg/summary.pg.test.ts; this proves the door's wiring.
     expect((await ask(doors["MCP_DOOR"])).code).toBe("UNAVAILABLE");
@@ -194,6 +204,69 @@ describe("D-131 item 2: the agent's door confirms only a summary marked shown (t
     );
     expect((await ask(doors["AGENT_DOOR"])).code).toBe("UNAVAILABLE");
     expect((await t.row(d.draftId)).status).toBe("SUMMARY_SHOWN");
+  });
+});
+
+describe("D-136: a delivery the courier could not reach is refused before the summary", () => {
+  const delivery = (
+    t: R,
+    input: { userId: string; vendorId: string; productId: string; addressId: string },
+  ) =>
+    refusal(
+      t.h.createDraft(
+        {
+          userId: input.userId,
+          vendorId: input.vendorId,
+          items: [{ productId: input.productId, qty: 1 }],
+          fulfilment: "delivery",
+          addressId: input.addressId,
+          deliveryQuoteId: "00000000-0000-7000-8000-0000000000f1",
+          idempotencyKey: key("draft"),
+        },
+        meta(),
+      ),
+    );
+  const ordersOf = (t: R, userId: string) =>
+    t.sql("select id from orders.orders where user_id = $1", [userId]);
+
+  it("a store with no public phone: NOT_SERVED (Dovo offers pickup), and its pickup draft is priced", async () => {
+    const t = real();
+    expect(
+      (
+        await delivery(t, {
+          userId: USER,
+          vendorId: QUIET,
+          productId: QUIET_OIL,
+          addressId: ADDRESS_ID,
+        })
+      ).code,
+    ).toBe("NOT_SERVED");
+    const pickup = (await t.h.createDraft(
+      {
+        userId: USER,
+        vendorId: QUIET,
+        items: [{ productId: QUIET_OIL, qty: 1 }],
+        fulfilment: "pickup",
+        idempotencyKey: key("draft"),
+      },
+      meta(),
+    )) as DraftOut;
+    expect(pickup).toMatchObject({ status: "SUMMARY_SHOWN", totals: { itemsSubtotalCents: 899 } });
+  });
+
+  it("a customer with no phone (WhatsApp only): PHONE_REQUIRED, nothing written", async () => {
+    const t = real();
+    expect(
+      (
+        await delivery(t, {
+          userId: WA_USER,
+          vendorId: VENDOR,
+          productId: PALM,
+          addressId: WA_ADDRESS,
+        })
+      ).code,
+    ).toBe("PHONE_REQUIRED");
+    expect(await ordersOf(t, WA_USER)).toEqual([]);
   });
 });
 

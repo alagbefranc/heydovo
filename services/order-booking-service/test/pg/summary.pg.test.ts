@@ -146,7 +146,9 @@ pg("D-129: a delivery needs the customer's first name before payment (real datab
     expect((await refusal(confirm(t, d.draftId, d.summaryHash))).code).toBe("FIRST_NAME_REQUIRED");
     expect((await t.row(d.draftId)).status).toBe("SUMMARY_SHOWN");
     expect(t.calls(t.fakes.auth, "createSecureLink")).toHaveLength(0);
+    // Once for the draft (the phone, D-136), then once per confirmation (the name).
     expect(t.calls(t.fakes.users, "getCourierContact")).toEqual([
+      { userId: USER },
       { userId: USER },
       { userId: USER },
     ]);

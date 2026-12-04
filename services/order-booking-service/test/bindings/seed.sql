@@ -24,3 +24,37 @@ insert into users.addresses (id, user_id, line1, city, province, postal_code, ge
 values ('00000000-0000-7000-8000-0000000000c1', '00000000-0000-7000-8000-0000000000a1',
   '100 Queen St W', 'Toronto', 'ON', 'M5H 2N2',
   'SRID=4326;POINT(-79.3841 43.6534)', true);
+-- D-136: a second store with no public phone (pickup only; delivery on, so the phone is the reason),
+-- and a WhatsApp-only customer (no phone, a made-up WhatsApp id) with one saved address.
+insert into vendors.vendors (id, kind, legal_name, display_name, status)
+values ('00000000-0000-7000-8000-0000000000b4', 'product', 'Quiet Corner Ltd', 'Quiet Corner',
+  'approved');
+insert into vendors.vendor_locations (id, vendor_id, line1, city, province, postal_code, geom,
+  timezone, pickup_enabled, delivery_enabled, delivery_radius_m)
+values ('00000000-0000-7000-8000-0000000000b5', '00000000-0000-7000-8000-0000000000b4',
+  '65 Front St W', 'Toronto', 'ON', 'M5J 1E6',
+  extensions.st_setsrid(extensions.st_makepoint(-79.3806, 43.6453), 4326)::extensions.geography,
+  'America/Toronto', true, true, 10000);
+insert into users.users (id, pending_bsuid)
+values ('00000000-0000-7000-8000-0000000000a2', 'wa-test-only-0001');
+insert into users.addresses (id, user_id, line1, city, province, postal_code, geom, is_default)
+values ('00000000-0000-7000-8000-0000000000c2', '00000000-0000-7000-8000-0000000000a2',
+  '100 Queen St W', 'Toronto', 'ON', 'M5H 2N2',
+  'SRID=4326;POINT(-79.3841 43.6534)', true);
+-- catalogue-quotes-service's rows (as its vendor-status consumer and the vendor portal write them):
+-- both stores approved, test/helpers.ts's three products at LOCATION at the prices the flows
+-- expect, and one product at the store with no public phone.
+insert into catalogue.vendor_signals_cache (vendor_id, kind, status, status_at)
+values ('00000000-0000-7000-8000-0000000000b1', 'product', 'approved', now()),
+  ('00000000-0000-7000-8000-0000000000b4', 'product', 'approved', now());
+insert into catalogue.products (id, vendor_id, location_id, name, category, price_cents,
+  tax_category, in_stock)
+values
+  ('00000000-0000-7000-8000-0000000000d1', '00000000-0000-7000-8000-0000000000b1',
+    '00000000-0000-7000-8000-0000000000b2', 'Palm oil 1L', 'pantry', 899, 'grocery', true),
+  ('00000000-0000-7000-8000-0000000000d2', '00000000-0000-7000-8000-0000000000b1',
+    '00000000-0000-7000-8000-0000000000b2', 'Puna yam', 'produce', 1250, 'grocery', true),
+  ('00000000-0000-7000-8000-0000000000d3', '00000000-0000-7000-8000-0000000000b1',
+    '00000000-0000-7000-8000-0000000000b2', 'Plantain chips', 'snacks', 199, 'prepared_food', true),
+  ('00000000-0000-7000-8000-0000000000d4', '00000000-0000-7000-8000-0000000000b4',
+    '00000000-0000-7000-8000-0000000000b5', 'Palm oil 1L', 'pantry', 899, 'grocery', true);
