@@ -42,9 +42,10 @@ A merge to the default branch that touches either service runs "Deploy staging",
 - [ ] Owner: ask Telnyx support to enable Canadian Number Lookup data on the account (D-115); until then every `lookupNumber` for a Canadian number answers `unavailable`.
 
 ### Telnyx drift check live checks (step 8 slice 5, D-118)
-- [ ] After the deploy: the first daily compare finds no drift (the live STOP/START texts and keywords were compared with the repository on 2026-12-03 and match) and sends no email.
+- [ ] After the deploy: the first compare finds no drift (the live STOP/START texts and keywords were compared with the repository on 2026-12-03 and match) and sends no email.
 - [ ] Confirm with a harmless change on heydovo-staging only (e.g. turn AI opt-out detection on in the portal): an email arrives within about 10 minutes saying it was put back, and the setting is off again.
-- [ ] [CONFIRM] Telnyx accepts `webhook_failover_url: null`; an audit entry's `changes[].field` says `webhook_url`; whether Telnyx logs our own PATCH as a webhook change (it must not flip the kill switch).
+- [ ] [CONFIRM] Telnyx accepts `webhook_failover_url: null`.
+- [x] An audit entry's `changes[].field` and whether Telnyx logs our own PATCH: answered by the live test of 2026-12-04 (`/audit_events` did not show API changes; the 2 entries on our resources had an empty `changes`). The audit poll is removed; the full compare runs every 5 minutes (D-121).
 - [ ] Not compared yet: the number's destinations, spend limit, redaction (after Telnyx's allowlist).
 
 ### Erasure and retention (step 8 slice 6, D-119)

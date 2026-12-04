@@ -10,27 +10,20 @@ import type { Fetch } from "./telnyx-send";
  * Hey Dovo's Telnyx settings from the repository, and the drift check (D-075, D-078 rules 4 and 6,
  * D-109 item 2, D-118; design sections 3.2 and 3.3). Fetch only (no SDK). Endpoints from Telnyx's
  * OpenAPI spec (team-telnyx/openapi spec3.json) and the skills telnyx-messaging-profiles-javascript,
- * telnyx-numbers-config-javascript, telnyx-messaging-javascript (autoresp_configs) and
- * telnyx-account-javascript (`/audit_events`: "best-effort, eventually consistent"); no
- * team-telnyx/telnyx-code-examples sample covers audit or drift.
+ * telnyx-numbers-config-javascript and telnyx-messaging-javascript (autoresp_configs); no
+ * team-telnyx/telnyx-code-examples sample covers drift.
  *
  * The account is shared (D-072, D-073 item 4): only our profile, its auto-response rules and our
- * number are ever read or written, all pinned below and checked against the Worker's vars. The
- * audit log is the account's: entries are read in memory to spot ours; nothing of the others is
- * kept or logged.
+ * number are ever read or written, all pinned below and checked against the Worker's vars.
  *
- * Every 5 minutes (D-109 item 2), `runDriftCheck`:
- * 1. a kill switch found on with no alert written for it gets one (a failed write is retried);
- * 2. `/audit_events` from the stored cursor less 5 minutes (eventually consistent [Q4]); an entry
- *    naming our profile, number or rules, more pages than it reads or no page count, runs the compare.
- *    An entry is only a trigger: what is applied comes from our repository. An entry on our profile
- *    whose `changes` name a webhook URL flips the kill switch even if the URL is already back;
- * 3. the full compare also when the last fully successful one is 24 h old or more;
- * 4. the cursor moves only when nothing was found, or the compare fully succeeded.
- * The compare: a webhook URL changed (or any failover URL) flips the persisted kill switch BEFORE the
- * write (D-078 rule 4); our profile gone (404), or, after an audit entry on it, refused (401, 403)
- * or unreadable 3 runs in a row, also flips it (fail closed). The PATCH carries only the drifted fields. The same failure is
- * emailed once per UTC day (the compare still retries each run). Then each drifted setting is written back (PATCH profile, which also detaches any
+ * Every 5 minutes (D-121; Telnyx's audit log does not show API changes, so it is not read),
+ * `runDriftCheck`: a kill switch found on with no alert written for it gets one (a failed write is
+ * retried); then the full compare (5 reads).
+ * The compare: a webhook URL changed (or any failover URL), or our number on another profile, flips
+ * the persisted kill switch BEFORE the write (D-078 rule 4; D-121); our profile gone (404), or
+ * refused (401, 403) 3 runs in a row, also flips it (fail closed); a 429, 5xx or timeout never does.
+ * The PATCH carries only the drifted fields. At most one failure email per UTC day (the compare still
+ * retries each run). Then each drifted setting is written back (PATCH profile, which also detaches any
  * assistant; PUT rule; DELETE any other rule on our profile, D-118 item 3; PATCH number) and the answer verified
  * against the repository: only a verified write is "put back". At most 3 writes per target a UTC
  * day; past that, one `not_converging` alert and no more writes until the next day. A deleted rule is
@@ -107,20 +100,23 @@ const RULES = [
   { op: "start", keywords: START_KEYWORDS, text: START_TEXT, id: (d: Desired) => d.startRuleId },
 ] as const;
 
-const CURSOR_KEY = "messaging-gateway:audit_cursor";
-const LAST_FULL_KEY = "messaging-gateway:last_full_compare";
-const DAY_MS = 86_400_000;
-const OVERLAP_MS = 5 * 60_000;
-const PAGE_SIZE = 100;
-const MAX_PAGES = 5;
 const TIMEOUT_MS = 10_000;
 /** Writes per target per UTC day before it stops and alerts `not_converging`. */
 const MAX_WRITES = 3;
-/** Our profile's consecutive failed reads; at 3 the kill switch flips (fail closed). */
+/** Our profile's consecutive refused reads (401, 403), kept a day; at 3 the switch flips. */
 const READ_MISSES_KEY = "messaging-gateway:profile_read_misses";
+/** A kill switch that could not be stored; retried first on every run until it is (D-121 item 6). */
+const PENDING_FLIP_KEY = "messaging-gateway:pending_flip";
+const KILL_REASONS: ReadonlySet<string> = new Set<KillReason>([
+  "global_ceiling",
+  "webhook_changed",
+  "number_moved",
+  "profile_unreadable",
+  "unknown",
+]);
 const MAX_READ_MISSES = 3;
 
-/** OPS_KV, for the cursor, the last full compare, write counts and the kill-switch alert marker. */
+/** OPS_KV, for write counts, read misses, failure-email markers and the kill-switch alert marker. */
 export interface DriftState {
   get(key: string): Promise<string | null>;
   put(key: string, value: string, ttlSeconds?: number): Promise<void>;
@@ -226,7 +222,6 @@ function unexpectedName(rule: Record<string, unknown>): string {
 /** Compares our profile, rules and number with the repository and puts back what drifted. */
 export async function compareAndReapply(
   deps: DriftDeps,
-  trigger: { profileHit?: boolean; webhookChanged?: boolean } = {},
 ): Promise<{ drifted: string[]; failed: string[]; ok: boolean }> {
   const { desired } = deps;
   const day = new Date(deps.now()).toISOString().slice(0, 10);
@@ -236,17 +231,24 @@ export async function compareAndReapply(
   const stuck: string[] = [];
   let held = false;
 
+  /** A switch that cannot be stored is kept as pending, so the write it guards still goes at once. */
   const flip = async (reason: KillReason) => {
     try {
       if (await deps.flagKillSwitch(reason)) {
         deps.log.warn("relay_kill_switch_on", { reason });
         await deps.alert({ kind: "kill_switch_on", reason });
       }
+      await deps.state.delete(PENDING_FLIP_KEY).catch(() => undefined);
     } catch (error) {
       deps.log.error("kill_switch_set_failed", { errorType: (error as Error).name });
       if (!failed.includes("kill_switch")) failed.push("kill_switch");
+      await deps.state.put(PENDING_FLIP_KEY, reason, 7 * 86_400).catch(() => undefined);
     }
   };
+
+  const pending = await deps.state.get(PENDING_FLIP_KEY).catch(() => null);
+  // A value we did not write (corrupted, hand-edited) still flips, as "unknown".
+  if (pending !== null) await flip(KILL_REASONS.has(pending) ? (pending as KillReason) : "unknown");
 
   /** One capped, verified write for `target`, covering `settings`. */
   const reapply = async (
@@ -269,29 +271,25 @@ export async function compareAndReapply(
     else failed.push(...settings);
   };
 
-  if (trigger.webhookChanged) await flip("webhook_changed");
-
   const profilePath = `/messaging_profiles/${encodeURIComponent(desired.profileId)}`;
   const profile = await call(deps, "GET", profilePath);
   if (!profile.ok || !isRecord(profile.data)) {
     failed.push("profile");
-    // Fail closed: a 404 (our profile is gone) always; after an audit entry on our profile, also a
-    // 401 or 403, or 3 failed reads in a row. Otherwise a failed read only sends the (daily-capped)
-    // failure email, and a single timeout, 429 or 5xx keeps the cursor (the next run reads again).
+    // Fail closed (D-121): at once on a 404 (our profile is gone); a 401 or 403 after 3 in a row.
+    // A 429, 5xx or timeout never flips: it only sends the (daily-capped) failure email.
     const status = profile.ok ? 0 : (profile.status ?? 0);
-    const misses = (Number(await deps.state.get(READ_MISSES_KEY).catch(() => null)) || 0) + 1;
-    await deps.state.put(READ_MISSES_KEY, String(misses)).catch(() => undefined);
-    if (
-      status === 404 ||
-      (trigger.profileHit === true &&
-        (status === 401 || status === 403 || misses >= MAX_READ_MISSES))
-    )
-      await flip("profile_unreadable");
+    if (status === 404) await flip("profile_unreadable");
+    else if (status === 401 || status === 403) {
+      const misses = (Number(await deps.state.get(READ_MISSES_KEY).catch(() => null)) || 0) + 1;
+      await deps.state.put(READ_MISSES_KEY, String(misses), 86_400).catch(() => undefined);
+      if (misses >= MAX_READ_MISSES) await flip("profile_unreadable");
+    }
   } else {
     await deps.state.delete(READ_MISSES_KEY).catch(() => undefined);
     const found = profileDrift(profile.data, desired);
     drifted.push(...found);
-    // Before any write, so a later failure cannot lose it (D-078 rule 4).
+    // Before any write (D-078 rule 4); if it cannot be stored, it stays pending and the URL is
+    // still put back at once (D-075).
     if (found.some((s) => WEBHOOK_SETTINGS.has(s))) await flip("webhook_changed");
     if (found.length > 0) {
       const features = isRecord(profile.data["features"]) ? profile.data["features"] : {};
@@ -369,6 +367,8 @@ export async function compareAndReapply(
   if (!number.ok || !isRecord(number.data)) failed.push("number");
   else if (number.data["messaging_profile_id"] !== desired.profileId) {
     drifted.push("number.messaging_profile_id");
+    // Before the write, like a changed webhook URL: texts were going to another profile (D-121).
+    await flip("number_moved");
     await reapply(
       "number",
       ["number.messaging_profile_id"],
@@ -379,8 +379,10 @@ export async function compareAndReapply(
 
   if (reapplied.length > 0) await deps.alert({ kind: "drift_reapplied", settings: reapplied });
   if (failed.length > 0) {
-    // The compare retries every run; the same failure is emailed once per UTC day.
-    const key = `messaging-gateway:failed_alerted:${day}:${[...failed].sort().join(",")}`;
+    // The compare retries every run; at most one failure email per UTC day (D-121), and one more
+    // for a kill switch that could not be stored, so an earlier failure cannot silence it.
+    const lane = failed.includes("kill_switch") ? ":kill_switch" : "";
+    const key = `messaging-gateway:failed_alerted:${day}${lane}`;
     if ((await deps.state.get(key).catch(() => null)) === null) {
       if (await deps.alert({ kind: "reapply_failed", settings: failed }))
         await deps.state.put(key, "1", 2 * 86_400).catch(() => undefined);
@@ -388,8 +390,6 @@ export async function compareAndReapply(
   }
   if (stuck.length > 0) await deps.alert({ kind: "not_converging", settings: stuck });
   const ok = failed.length === 0 && !held;
-  if (ok)
-    await deps.state.put(LAST_FULL_KEY, new Date(deps.now()).toISOString()).catch(() => undefined);
   deps.log[ok && drifted.length === 0 ? "info" : "warn"]("telnyx_drift", {
     drifted,
     failed,
@@ -410,97 +410,8 @@ async function reconcileKillSwitchAlert(deps: DriftDeps): Promise<void> {
   }
 }
 
-/** The audit log since the cursor: undefined when it could not be read. */
-async function pollAuditLog(
-  deps: DriftDeps,
-  started: number,
-): Promise<{ hit: boolean; profileHit: boolean; webhookChanged: boolean } | undefined> {
-  const stored = await deps.state.get(CURSOR_KEY).catch(() => null);
-  const from = stored === null ? NaN : Date.parse(stored);
-  const after = new Date(
-    Number.isFinite(from) ? from - OVERLAP_MS : started - 2 * OVERLAP_MS,
-  ).toISOString();
-  const { desired } = deps;
-  const ours = new Set([
-    desired.profileId,
-    desired.numberE164,
-    desired.stopRuleId,
-    desired.startRuleId,
-  ]);
-  const found = { hit: false, profileHit: false, webhookChanged: false };
-  for (let page = 1; page <= MAX_PAGES; page += 1) {
-    const query = new URLSearchParams({
-      "filter[created_after]": after,
-      sort: "asc",
-      "page[size]": String(PAGE_SIZE),
-      "page[number]": String(page),
-    });
-    let json: unknown;
-    try {
-      const response = await deps.fetch(`${TELNYX_API}/audit_events?${query.toString()}`, {
-        method: "GET",
-        headers: { authorization: `Bearer ${deps.apiKey}`, accept: "application/json" },
-        redirect: "manual",
-        signal: AbortSignal.timeout(TIMEOUT_MS),
-      });
-      if (response.status !== 200) {
-        await response.body?.cancel();
-        deps.log.warn("audit_poll_failed", { httpStatus: response.status });
-        return undefined;
-      }
-      json = await response.json();
-    } catch (error) {
-      deps.log.warn("audit_poll_failed", { errorType: (error as Error).name });
-      return undefined;
-    }
-    const data = isRecord(json) && Array.isArray(json["data"]) ? json["data"] : [];
-    for (const entry of data) {
-      if (!isRecord(entry)) continue;
-      if (
-        !ours.has(String(entry["resource_id"])) &&
-        !ours.has(String(entry["alternate_resource_id"]))
-      )
-        continue;
-      found.hit = true;
-      if (entry["resource_id"] !== desired.profileId) continue;
-      found.profileHit = true;
-      // Read only as a trigger: the values in `changes` are never applied.
-      const changes = Array.isArray(entry["changes"]) ? entry["changes"] : [];
-      if (
-        changes.some(
-          (c) => isRecord(c) && /(^|\.)webhook_(failover_)?url$/.test(String(c["field"])),
-        )
-      )
-        found.webhookChanged = true;
-    }
-    const meta = isRecord(json) && isRecord(json["meta"]) ? json["meta"] : {};
-    const pages = meta["total_pages"];
-    // No page count, or more pages than it reads: compare rather than miss one.
-    if (typeof pages !== "number" || (page === MAX_PAGES && pages > MAX_PAGES)) {
-      found.hit = true;
-      break;
-    }
-    if (page >= pages) break;
-  }
-  return found;
-}
-
 /** The 5-minute run. Never throws. */
 export async function runDriftCheck(deps: DriftDeps): Promise<void> {
-  const started = deps.now();
   await reconcileKillSwitchAlert(deps);
-  const lastFull = await deps.state.get(LAST_FULL_KEY).catch(() => null);
-  const lastAt = lastFull === null ? NaN : Date.parse(lastFull);
-  const due = !(started - lastAt < DAY_MS);
-  const audit = await pollAuditLog(deps, started);
-  deps.log.info("audit_poll", { read: audit !== undefined, ours: audit?.hit ?? false, due });
-  if (audit === undefined) {
-    if (due) await compareAndReapply(deps);
-    return;
-  }
-  const result = audit.hit || due ? await compareAndReapply(deps, audit) : undefined;
-  if (!audit.hit || result?.ok === true)
-    await deps.state.put(CURSOR_KEY, new Date(started).toISOString()).catch((error: unknown) => {
-      deps.log.warn("audit_cursor_failed", { errorType: (error as Error).name });
-    });
+  await compareAndReapply(deps);
 }

@@ -22,18 +22,16 @@ import type { Fetch } from "../src/telnyx-send";
 import { asWorkerd } from "./helpers";
 import { FAKE_OUR_NUMBER, FAKE_PROFILE_ID, FAKE_TELNYX_API_KEY } from "./fake-keys";
 
-const API = "https://api.telnyx.com/v2";
 const WEBHOOK = "https://messaging-test.heydovo.com/webhooks/messaging";
 const STOP_ID = "00000000-0000-4000-8000-0000000000b1";
 const START_ID = "00000000-0000-4000-8000-0000000000b2";
 const EXTRA_ID = "00000000-0000-4000-8000-0000000000b3";
 const OTHER_PROFILE = "00000000-0000-4000-8000-0000000000ff";
 const NOW = Date.parse("2026-12-03T12:05:00Z");
+const PENDING_FLIP_KEY = "messaging-gateway:pending_flip";
 const PROFILE_PATH = `/messaging_profiles/${FAKE_PROFILE_ID}`;
 const RULES_PATH = `${PROFILE_PATH}/autoresp_configs`;
 const NUMBER_PATH = `/phone_numbers/${encodeURIComponent(FAKE_OUR_NUMBER)}/messaging`;
-const CURSOR = "messaging-gateway:audit_cursor";
-const LAST_FULL = "messaging-gateway:last_full_compare";
 
 /** Telnyx's live state for our resources, as the tests set it. */
 function liveState() {
@@ -70,8 +68,6 @@ function liveState() {
       phone_number: FAKE_OUR_NUMBER,
       messaging_profile_id: FAKE_PROFILE_ID as string | null,
     },
-    audit: [] as Record<string, unknown>[],
-    auditMeta: { total_pages: 1 } as Record<string, unknown>,
     /** Telnyx answers 200 to a write but keeps the old values. */
     ignoreWrites: false,
   };
@@ -88,7 +84,7 @@ interface Call {
   redirect: RequestInit["redirect"];
 }
 
-/** A Telnyx stand-in for our profile, its rules, our number and the audit log. */
+/** A Telnyx stand-in for our profile, its rules and our number. */
 function telnyx(live: Live, fail: (method: string, path: string) => Failure) {
   const calls: Call[] = [];
   const fetcher: Fetch = (input, init) => {
@@ -113,12 +109,6 @@ function telnyx(live: Live, fail: (method: string, path: string) => Failure) {
       Promise.resolve(new Response(JSON.stringify(data === undefined ? {} : { data }), { status }));
     if (failure !== undefined) return answer(failure);
     const write = method !== "GET" && !live.ignoreWrites;
-    if (path === "/audit_events") {
-      const page = Number(url.searchParams.get("page[number]") ?? "1");
-      return Promise.resolve(
-        new Response(JSON.stringify({ data: page === 1 ? live.audit : [], meta: live.auditMeta })),
-      );
-    }
     if (path === PROFILE_PATH) {
       if (write) Object.assign(live.profile, body);
       return answer(200, live.profile);
@@ -158,9 +148,7 @@ function setup(
   const t = telnyx(live, options.fail ?? (() => undefined));
   const alerts: Alert[] = [];
   const lines: string[] = [];
-  const kv = new Map(
-    Object.entries({ [LAST_FULL]: new Date(NOW - 3_600_000).toISOString(), ...options.kv }),
-  );
+  const kv = new Map(Object.entries(options.kv ?? {}));
   const state = { killSwitch: options.killSwitchOn ?? false, flagCalls: 0 };
   const deps: DriftDeps = {
     apiKey: FAKE_TELNYX_API_KEY,
@@ -207,14 +195,6 @@ function setup(
   const writes = () => t.calls.filter((c) => c.method !== "GET");
   return { deps, live, calls: t.calls, writes, alerts, lines, state, kv };
 }
-
-const auditEvent = (fields: Record<string, unknown>) => ({
-  id: uuidv7(),
-  record_type: "audit_event",
-  change_type: "update",
-  created_at: "2026-12-03T12:02:00Z",
-  ...fields,
-});
 
 describe("the desired Telnyx state (in the repository)", () => {
   it("staging: our profile, number, the Worker's own route as webhook, and the two rules' ids", () => {
@@ -277,7 +257,6 @@ describe("compare and re-apply", () => {
       ].sort(),
     );
     for (const call of s.calls) expect(call.auth).toBe(`Bearer ${FAKE_TELNYX_API_KEY}`);
-    expect(s.kv.get(LAST_FULL)).toBe(new Date(NOW).toISOString());
   });
 
   it("an attached assistant and AI opt-out detection on: detached and off, verified, one alert", async () => {
@@ -311,7 +290,6 @@ describe("compare and re-apply", () => {
     const result = await compareAndReapply(s.deps);
     expect(result).toMatchObject({ failed: ["profile.ai_assistant_id"], ok: false });
     expect(s.alerts).toEqual([{ kind: "reapply_failed", settings: ["profile.ai_assistant_id"] }]);
-    expect(s.kv.get(LAST_FULL)).toBe(new Date(NOW - 3_600_000).toISOString());
   });
 
   it("a changed webhook URL: the kill switch flips BEFORE the write, then the URL is put back, one switch alert", async () => {
@@ -355,7 +333,33 @@ describe("compare and re-apply", () => {
     const result = await compareAndReapply(s.deps);
     expect(result.ok).toBe(false);
     expect(result.failed).toContain("kill_switch");
-    expect(s.alerts).toContainEqual({ kind: "reapply_failed", settings: ["kill_switch"] });
+    expect(s.alerts).toContainEqual({
+      kind: "reapply_failed",
+      settings: ["kill_switch"],
+    });
+  });
+
+  it("a failed flip still puts the setting back at once, and the next run flips from a pending marker (D-078 rule 4)", async () => {
+    for (const [moved, reason] of [
+      [false, "webhook_changed"],
+      [true, "number_moved"],
+    ] as const) {
+      const options = { flagFails: true };
+      const s = setup(options);
+      if (moved) s.live.number.messaging_profile_id = OTHER_PROFILE;
+      else s.live.profile.webhook_url = "https://attacker.example/hook";
+      await compareAndReapply(s.deps);
+      expect(s.state.killSwitch).toBe(false);
+      // Put back at once, without waiting for the switch (D-075).
+      expect(s.live.profile.webhook_url).toBe(WEBHOOK);
+      expect(s.live.number.messaging_profile_id).toBe(FAKE_PROFILE_ID);
+      expect(s.kv.get(PENDING_FLIP_KEY)).toBe(reason);
+      options.flagFails = false;
+      await compareAndReapply(s.deps);
+      expect(s.state.killSwitch).toBe(true);
+      expect(s.alerts).toContainEqual({ kind: "kill_switch_on", reason });
+      expect(s.kv.has(PENDING_FLIP_KEY)).toBe(false);
+    }
   });
 
   it("a changed rule text or keywords: PUT back on our rule's own id, verified", async () => {
@@ -419,7 +423,7 @@ describe("compare and re-apply", () => {
     });
   });
 
-  it("the same failure emails once per UTC day; a different set, or the next day, emails again", async () => {
+  it("at most one failure email per UTC day, whatever the failed settings; the next day emails again", async () => {
     const s = setup({
       fail: (method, path) => (method === "GET" && path === NUMBER_PATH ? 503 : undefined),
     });
@@ -428,16 +432,51 @@ describe("compare and re-apply", () => {
     expect(s.alerts).toEqual([{ kind: "reapply_failed", settings: ["number"] }]);
     s.live.rules[START_ID] = undefined;
     await compareAndReapply(s.deps);
-    expect(s.alerts).toHaveLength(2);
+    expect(s.alerts).toHaveLength(1);
     s.deps.now = () => NOW + 86_400_000;
     await compareAndReapply(s.deps);
-    expect(s.alerts).toHaveLength(3);
+    expect(s.alerts).toHaveLength(2);
   });
 
-  it("our number moved to another profile: moved back, only our number", async () => {
+  it("a pending flip with a value we did not write still flips, as unknown", async () => {
+    const s = setup({ kv: { [PENDING_FLIP_KEY]: "Bad Value!" } });
+    await compareAndReapply(s.deps);
+    expect(s.state.killSwitch).toBe(true);
+    expect(s.alerts).toContainEqual({ kind: "kill_switch_on", reason: "unknown" });
+    expect(s.kv.has(PENDING_FLIP_KEY)).toBe(false);
+  });
+
+  it("a failed kill switch has its own daily email: an earlier failure that day does not silence it", async () => {
+    const options = {
+      flagFails: false,
+      fail: (method: string, path: string): Failure =>
+        method === "GET" && path === NUMBER_PATH ? 503 : undefined,
+    };
+    const s = setup(options);
+    await compareAndReapply(s.deps);
+    expect(s.alerts).toEqual([{ kind: "reapply_failed", settings: ["number"] }]);
+    options.flagFails = true;
+    s.live.profile.webhook_url = "https://attacker.example/hook";
+    await compareAndReapply(s.deps);
+    await compareAndReapply(s.deps);
+    const failures = s.alerts.filter((a) => a.kind === "reapply_failed");
+    expect(failures).toHaveLength(2);
+    expect((failures[1] as { settings: string[] }).settings).toContain("kill_switch");
+    expect(s.live.profile.webhook_url).toBe(WEBHOOK);
+  });
+
+  it("our number moved to another profile: the kill switch flips BEFORE it is moved back, only our number", async () => {
     const s = setup();
+    let switchAtWrite: boolean | undefined;
+    const fetcher = s.deps.fetch;
+    s.deps.fetch = (url, init) => {
+      if (init.method === "PATCH") switchAtWrite = s.state.killSwitch;
+      return fetcher(url, init);
+    };
     s.live.number.messaging_profile_id = OTHER_PROFILE;
     const result = await compareAndReapply(s.deps);
+    expect(switchAtWrite).toBe(true);
+    expect(s.alerts[0]).toEqual({ kind: "kill_switch_on", reason: "number_moved" });
     expect(result.drifted).toEqual(["number.messaging_profile_id"]);
     expect(s.writes()).toEqual([
       expect.objectContaining({
@@ -484,6 +523,7 @@ describe("compare and re-apply", () => {
     const result = await compareAndReapply(s.deps);
     expect(result.failed).toEqual(["autoresp.stop"]);
     expect(s.alerts).toEqual([
+      { kind: "kill_switch_on", reason: "number_moved" },
       { kind: "drift_reapplied", settings: ["number.messaging_profile_id"] },
       { kind: "reapply_failed", settings: ["autoresp.stop"] },
     ]);
@@ -526,151 +566,73 @@ describe("compare and re-apply", () => {
   });
 });
 
-describe("the 5-minute run (audit poll, daily compare, kill-switch alert)", () => {
-  it("no event on our resources and a recent full compare: no compare, the cursor moves", async () => {
-    const s = setup({ kv: { [CURSOR]: "2026-12-03T12:00:00.000Z" } });
-    s.live.audit = [auditEvent({ resource_id: OTHER_PROFILE, alternate_resource_id: null })];
-    await runDriftCheck(s.deps);
-    expect(s.calls.map((c) => c.path.split("?")[0])).toEqual(["/audit_events"]);
-    expect(s.kv.get(CURSOR)).toBe(new Date(NOW).toISOString());
-    const query = new URL(`${API}${s.calls[0]?.path ?? ""}`).searchParams;
-    expect(query.get("filter[created_after]")).toBe("2026-12-03T11:55:00.000Z");
-    expect(query.get("sort")).toBe("asc");
-  });
+describe("the 5-minute run (full compare, kill-switch alert; D-121)", () => {
+  const profileFails = (status: Failure) => (method: string, path: string) =>
+    method === "GET" && path === PROFILE_PATH ? status : undefined;
 
-  it("first run, no cursor: looks back 10 minutes", async () => {
+  it("a drift is found and put back on the next 5-minute run; no audit call, 5 reads a run", async () => {
     const s = setup();
     await runDriftCheck(s.deps);
-    const query = new URL(`${API}${s.calls[0]?.path ?? ""}`).searchParams;
-    expect(query.get("filter[created_after]")).toBe("2026-12-03T11:55:00.000Z");
+    expect(s.calls).toHaveLength(5);
+    expect(s.writes()).toEqual([]);
+    s.live.profile.features = { ...s.live.profile.features, ai_opt_out_detection_enabled: true };
+    await runDriftCheck(s.deps);
+    expect(s.live.profile.features["ai_opt_out_detection_enabled"]).toBe(false);
+    expect(s.alerts).toEqual([
+      { kind: "drift_reapplied", settings: ["profile.ai_opt_out_detection"] },
+    ]);
+    expect(s.calls.filter((c) => c.path.startsWith("/audit_events"))).toEqual([]);
   });
 
-  it("an event on our profile, number or rule: compare and re-apply at once", async () => {
-    for (const event of [
-      { resource_id: FAKE_PROFILE_ID },
-      { resource_id: "1293384261075731499", alternate_resource_id: FAKE_OUR_NUMBER },
-      { resource_id: STOP_ID },
-    ]) {
-      const s = setup();
-      s.live.audit = [auditEvent(event)];
-      s.live.profile.ai_assistant_id = "assistant-x";
-      await runDriftCheck(s.deps);
-      expect(s.live.profile.ai_assistant_id).toBeNull();
-    }
-  });
-
-  it("an audit entry changing our webhook flips the switch even if it is already back", async () => {
-    const s = setup();
-    s.live.audit = [
-      auditEvent({
-        resource_id: FAKE_PROFILE_ID,
-        changes: [{ field: "webhook_url", from: WEBHOOK, to: "https://attacker.example/x" }],
-      }),
-    ];
+  it("our profile gone (404): fail closed at once", async () => {
+    const s = setup({ fail: profileFails(404) });
     await runDriftCheck(s.deps);
     expect(s.state.killSwitch).toBe(true);
-    expect(s.writes()).toEqual([]); // the values in `changes` are never applied
-    expect(s.alerts).toEqual([{ kind: "kill_switch_on", reason: "webhook_changed" }]);
+    expect(s.alerts).toContainEqual({ kind: "kill_switch_on", reason: "profile_unreadable" });
   });
 
-  it("our profile refused or gone (401, 403, 404): fail closed at once (kill switch), cursor kept", async () => {
-    for (const status of [401, 403, 404]) {
-      const s = setup({
-        kv: { [CURSOR]: "2026-12-03T12:00:00.000Z" },
-        fail: (method, path) => (method === "GET" && path === PROFILE_PATH ? status : undefined),
-      });
-      s.live.audit = [auditEvent({ resource_id: FAKE_PROFILE_ID })];
-      await runDriftCheck(s.deps);
-      expect(s.state.killSwitch).toBe(true);
-      expect(s.alerts).toContainEqual({ kind: "kill_switch_on", reason: "profile_unreadable" });
-      expect(s.kv.get(CURSOR)).toBe("2026-12-03T12:00:00.000Z");
-    }
-  });
-
-  it("a timeout, 429 or 5xx on our profile: cursor kept; the switch only after 3 failed reads in a row", async () => {
-    for (const failure of [500, 429, "throw"] as const) {
+  it("a refused read (401, 403): the switch after 3 in a row; a good read resets the count", async () => {
+    for (const status of [401, 403]) {
       let failing = true;
-      const s = setup({
-        kv: { [CURSOR]: "2026-12-03T12:00:00.000Z" },
-        fail: (method, path) =>
-          failing && method === "GET" && path === PROFILE_PATH ? failure : undefined,
-      });
-      s.live.audit = [auditEvent({ resource_id: FAKE_PROFILE_ID })];
+      const s = setup({ fail: (m, p) => (failing ? profileFails(status)(m, p) : undefined) });
       await runDriftCheck(s.deps);
       await runDriftCheck(s.deps);
       expect(s.state.killSwitch).toBe(false);
-      expect(s.kv.get(CURSOR)).toBe("2026-12-03T12:00:00.000Z");
-      // A good read resets the count.
       failing = false;
       await runDriftCheck(s.deps);
       failing = true;
       await runDriftCheck(s.deps);
       await runDriftCheck(s.deps);
       expect(s.state.killSwitch).toBe(false);
+      expect(s.alerts).toEqual([{ kind: "reapply_failed", settings: ["profile"] }]);
       await runDriftCheck(s.deps);
       expect(s.state.killSwitch).toBe(true);
+      expect(s.alerts).toContainEqual({ kind: "kill_switch_on", reason: "profile_unreadable" });
     }
   });
 
-  it("without an audit hit (the 24-hour compare): 3 failed reads or a 401 never flip; a 404 does", async () => {
-    for (const status of [500, 401]) {
-      const s = setup({
-        kv: { [LAST_FULL]: new Date(NOW - 86_400_000).toISOString() },
-        fail: (method, path) => (method === "GET" && path === PROFILE_PATH ? status : undefined),
-      });
-      for (let run = 0; run < 4; run += 1) await runDriftCheck(s.deps);
+  it("a 429, 5xx or timeout on our profile never flips it, however many runs: one failure email a day", async () => {
+    for (const failure of [429, 500, 503, "throw"] as const) {
+      const s = setup({ fail: profileFails(failure) });
+      for (let run = 0; run < 5; run += 1) await runDriftCheck(s.deps);
       expect(s.state.killSwitch).toBe(false);
-      // Only the failure email, once that day.
       expect(s.alerts).toEqual([{ kind: "reapply_failed", settings: ["profile"] }]);
     }
-    const gone = setup({
-      kv: { [LAST_FULL]: new Date(NOW - 86_400_000).toISOString() },
-      fail: (method, path) => (method === "GET" && path === PROFILE_PATH ? 404 : undefined),
-    });
-    await runDriftCheck(gone.deps);
-    expect(gone.state.killSwitch).toBe(true);
-    expect(gone.alerts).toContainEqual({ kind: "kill_switch_on", reason: "profile_unreadable" });
   });
 
-  it("the kill switch failing to persist: the cursor is kept so the next run retries", async () => {
-    const s = setup({ kv: { [CURSOR]: "2026-12-03T12:00:00.000Z" }, flagFails: true });
-    s.live.audit = [auditEvent({ resource_id: FAKE_PROFILE_ID })];
-    s.live.profile.webhook_url = "https://attacker.example/hook";
+  it("the refused-read count expires after a day", async () => {
+    const s = setup({ fail: profileFails(401) });
+    const ttls: (number | undefined)[] = [];
+    const { state } = s.deps;
+    s.deps.state = {
+      ...state,
+      put: (key, value, ttl) => {
+        if (key === "messaging-gateway:profile_read_misses") ttls.push(ttl);
+        return state.put(key, value, ttl);
+      },
+    };
     await runDriftCheck(s.deps);
-    expect(s.kv.get(CURSOR)).toBe("2026-12-03T12:00:00.000Z");
-  });
-
-  it("more pages than it reads, or no total_pages: compares anyway", async () => {
-    for (const meta of [{ total_pages: 50 }, {}]) {
-      const s = setup();
-      s.live.auditMeta = meta;
-      await runDriftCheck(s.deps);
-      expect(s.calls.some((c) => c.path === NUMBER_PATH)).toBe(true);
-    }
-  });
-
-  it("the daily compare runs when the last full one is 24 h old, whatever the minute", async () => {
-    const s = setup({ kv: { [LAST_FULL]: new Date(NOW - 86_400_000).toISOString() } });
-    await runDriftCheck(s.deps);
-    expect(s.calls.some((c) => c.path === NUMBER_PATH)).toBe(true);
-    expect(s.kv.get(LAST_FULL)).toBe(new Date(NOW).toISOString());
-    const never = setup({ kv: { [LAST_FULL]: "" } });
-    never.kv.delete(LAST_FULL);
-    await runDriftCheck(never.deps);
-    expect(never.calls.some((c) => c.path === NUMBER_PATH)).toBe(true);
-  });
-
-  it("the audit log failing: logged, cursor kept, no alert, never throws", async () => {
-    for (const failure of [500, 403, "throw"] as const) {
-      const s = setup({
-        kv: { [CURSOR]: "2026-12-03T12:00:00.000Z" },
-        fail: (_m, path) => (path === "/audit_events" ? failure : undefined),
-      });
-      await runDriftCheck(s.deps);
-      expect(s.kv.get(CURSOR)).toBe("2026-12-03T12:00:00.000Z");
-      expect(s.alerts).toEqual([]);
-      expect(s.lines.join("\n")).toContain("audit_poll_failed");
-    }
+    expect(ttls).toEqual([86_400]);
   });
 
   it("a kill-switch alert that could not be written is written by the next run, once", async () => {

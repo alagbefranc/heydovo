@@ -72,7 +72,7 @@ Assistants, profile and number are defined in the repository. Never allowed, and
 - must hold: recording off, `disable_dtmf` on, `privacy_settings.data_retention` false [Q10], our URLs, model and instructions;
 - profile: no assistant after step 8, webhook URLs, destinations, spend limit, redaction, auto-responses, `ai_opt_out_detection_enabled` off; number: profile and voice connection.
 
-The check polls `/audit_events` for our resources often (it names the user; best-effort [Q4]) and compares everything daily. On drift: alert and re-apply at once (D-075), webhook URLs and profile settings always; only re-attaching an assistant waits while the kill switch is on. Approved (D-078): a changed tool, start or profile webhook URL also flips the kill switch, after the URL is put back. A start webhook without our `assistant_id` fails closed.
+The check compares everything every 5 minutes (D-121: `/audit_events` does not show API changes, so it is not polled). On drift: alert and re-apply at once (D-075), webhook URLs and profile settings always; only re-attaching an assistant waits while the kill switch is on. Approved (D-078): a changed tool, start or profile webhook URL also flips the kill switch, after the URL is put back. A start webhook without our `assistant_id` fails closed.
 
 ### 3.3 The kill switch (D-075)
 Texts: a flag in our code; no model call, a fixed reply; it no longer depends on Telnyx. Calls: our code detaches the voice assistant and the tool endpoint refuses everything [Q11]. Greeting: the profile's assistant set to null. It flips by hand, at the second budget ceiling (section 2, approved in D-078: at the first, only unverified numbers get the fixed reply), or on filter blocks from several numbers.
@@ -142,7 +142,7 @@ Approved (D-075), attached to `+14375633122` through the profile once the key is
 1. The model relay in messaging-gateway (the only holder of the key).
 2. D-060's $50 as a code limit; lower limits for unverified numbers; the kill switch at the global budget, unverified numbers first.
 3. Voice: section 3.1's rules (call in progress, per-call token, attestation limits, customers only, no pickup code by voice).
-4. The kill switch on a changed URL; a regular audit-log poll (its interval set at step 8).
+4. The kill switch on a changed URL; a regular audit-log poll (its interval set at step 8). Superseded by D-121: a full compare every 5 minutes, no audit-log poll.
 5. Deleting voice conversations at Telnyx.
 6. The gateway applying assistant, profile and number settings with the key.
 7. `report_not_me` (resends the alert's link).
