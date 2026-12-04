@@ -8,7 +8,7 @@ import { createHandlers } from "./handlers";
 import type { Handlers } from "./handlers";
 import { correlationIdFrom } from "./lib/correlation";
 import { loadEnv, serviceNameOf } from "./lib/env";
-import { methodNotAllowed, notFound, toErrorBody } from "./lib/errors";
+import { AppError, methodNotAllowed, notFound, toErrorBody } from "./lib/errors";
 import { json } from "./lib/http";
 import { uuidv7 } from "./lib/ids";
 import { createLogger } from "./lib/logger";
@@ -25,7 +25,8 @@ import { createLogger } from "./lib/logger";
  *   replyToReview, listVendorReviews, addDisputeMessage (the verified vendor actor)
  * reviews-disputes-service is not a guarded service (infra/bindings/allow-list.json), so these
  * need no allow-list rows; each caller binds its own when it is built.
- * The default export answers `GET /health` and runs the timers and the daily job; no route.
+ * The default export answers `GET /health`, runs the timers and the daily job, and takes the
+ * consumed events (`queue`, no queue bound yet); no route.
  */
 
 const handlersCache = new WeakMap<object, Handlers>();
@@ -70,7 +71,16 @@ function handlersFor(env: Env): Handlers {
     createLogger({ service: serviceNameOf(env), correlationId: uuidv7() }),
   );
   const handlers = createHandlers({
-    store: postgresStore(hyperdriveConnect(env.HYPERDRIVE)),
+    store: postgresStore(
+      hyperdriveConnect(
+        env.HYPERDRIVE,
+        createLogger({
+          service: config.SERVICE_NAME,
+          correlationId: uuidv7(),
+          level: config.LOG_LEVEL,
+        }),
+      ),
+    ),
     now: () => Date.now(),
     logger: (correlationId) =>
       createLogger({ service: config.SERVICE_NAME, correlationId, level: config.LOG_LEVEL }),
@@ -150,6 +160,36 @@ export default {
       const { status, body } = toErrorBody(error, correlationId);
       if (status >= 500) log.error("request failed", { error });
       return json(body, status, correlationId);
+    }
+  },
+
+  /**
+   * The events this service consumes (src/events.ts): processed or a duplicate is acknowledged;
+   * anything else is retried (an event that arrived before the one it follows, a database that
+   * is down, a message that breaks its contract), so after the queue's retries it ends in the
+   * dead-letter queue. No body is logged. shortcut: no consumer queue is bound in wrangler.jsonc
+   * yet (CLAUDE.md, Open items); until then nothing delivers here but the tests.
+   */
+  async queue(batch, env): Promise<void> {
+    const log = createLogger({ service: serviceNameOf(env), correlationId: uuidv7() });
+    let handlers: Handlers;
+    try {
+      handlers = handlersFor(env);
+    } catch {
+      batch.retryAll({ delaySeconds: 30 });
+      return;
+    }
+    for (const message of batch.messages) {
+      try {
+        await handlers.handleEvent(message.body);
+        message.ack();
+      } catch (error) {
+        log.error("event_failed", {
+          errorType: error instanceof Error ? error.name : typeof error,
+          code: error instanceof AppError ? error.code : undefined,
+        });
+        message.retry({ delaySeconds: 30 });
+      }
     }
   },
 

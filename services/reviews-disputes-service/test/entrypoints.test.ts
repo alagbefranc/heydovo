@@ -1,5 +1,5 @@
 import { reviewsDisputesMethods, WEB_ENTRYPOINT } from "@heydovo/contracts";
-import { exports } from "cloudflare:workers";
+import { env, exports } from "cloudflare:workers";
 import { describe, expect, it, vi } from "vitest";
 
 import worker, {
@@ -98,7 +98,7 @@ describe("entrypoints", () => {
   });
 
   it("the default export serves HTTP and the jobs, with no RPC methods", async () => {
-    expect(Object.keys(worker).sort()).toEqual(["fetch", "scheduled"]);
+    expect(Object.keys(worker).sort()).toEqual(["fetch", "queue", "scheduled"]);
     const health = await exports.default.fetch("https://reviews.test/health");
     expect(await health.json()).toMatchObject({
       status: "ok",
@@ -125,6 +125,36 @@ describe("the real configuration over RPC", () => {
       }),
     ).rejects.toMatchObject({ code: "UNAVAILABLE", status: 503 });
     expect(lines.join("\n")).not.toContain("secret words");
+    vi.restoreAllMocks();
+  });
+});
+
+describe("the queue handler", () => {
+  it("retries a message that breaks its contract, logging no body", async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, "log").mockImplementation((line: unknown) => {
+      lines.push(String(line));
+    });
+    const outcomes: string[] = [];
+    const message = (body: unknown) => ({
+      id: uuidv7(),
+      timestamp: new Date(),
+      body,
+      attempts: 1,
+      ack: () => outcomes.push("ack"),
+      retry: () => outcomes.push("retry"),
+    });
+    await worker.queue(
+      {
+        queue: "unit",
+        messages: [message({ type: "order.confirmed", data: { secret: "words" } }), message(null)],
+        ackAll: () => undefined,
+        retryAll: () => undefined,
+      } as never,
+      env,
+    );
+    expect(outcomes).toEqual(["retry", "retry"]);
+    expect(lines.join("\n")).not.toContain("words");
     vi.restoreAllMocks();
   });
 });
