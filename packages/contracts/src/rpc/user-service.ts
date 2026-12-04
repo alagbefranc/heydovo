@@ -14,6 +14,7 @@ import {
   Locale,
   page,
   PageRequest,
+  Point,
   text,
   Uuid,
 } from "../common/primitives";
@@ -143,14 +144,15 @@ export const USER_AGENT_ENTRYPOINT = {
 } as const;
 
 /**
- * The entrypoint order-booking-service binds (D-131 item 1) and the only method on it: the
- * customer's first name and phone for the courier and the summary (D-128 item 1, D-129). No other
- * Worker may bind it (infra/bindings/allow-list.json); built by composition.
+ * The entrypoint order-booking-service binds (D-131 item 1, D-133) and its methods: the customer's
+ * first name and phone for the courier and the summary (D-128 item 1, D-129), and the one address
+ * chosen for the order. No other Worker may bind it (infra/bindings/allow-list.json); built by
+ * composition.
  */
 export const USER_ORDER_BOOKING_ENTRYPOINT = {
   name: "OrderBookingApi",
   boundBy: ["order-booking-service"],
-  methods: ["getCourierContact"],
+  methods: ["getCourierContact", "getDeliveryAddress"],
 } as const;
 
 /**
@@ -209,7 +211,18 @@ export const userServiceMethods = defineMethods("user-service", {
     output: z.object({ firstName: text(60).optional(), phoneE164: E164 }),
     errors: ["NOT_FOUND"],
     shape: "designed",
-    note: "D-131 item 1 (added after v1). On the `OrderBookingApi` entrypoint only order-booking binds (USER_ORDER_BOOKING_ENTRYPOINT). `firstName` is absent when the profile has none or a blank one (D-129: order-booking asks for it, never invents it). NOT_FOUND for an unknown or closed user, or one with no phone yet (a WhatsApp user known only by BSUID) [CONFIRM D-131]. A pending, suspended or Frozen user is answered: blocking orders is not this method's job.",
+    note: "D-131 item 1 (added after v1). On the `OrderBookingApi` entrypoint only order-booking binds (USER_ORDER_BOOKING_ENTRYPOINT). `firstName` is absent when the profile has none or a blank one (D-129: order-booking asks for it, never invents it). NOT_FOUND for an unknown or closed user, or one with no phone yet (a WhatsApp user known only by BSUID; settled by D-133). A pending, suspended or Frozen user is answered: blocking orders is not this method's job.",
+  },
+
+  getDeliveryAddress: {
+    kind: "read",
+    callers: ["order-booking-service"],
+    input: z.strictObject({ userId: Uuid, addressId: Uuid }),
+    /** The one address chosen for the order, as geocoded: `point` is always present. */
+    output: Address.extend({ point: Point }),
+    errors: ["NOT_FOUND"],
+    shape: "designed",
+    note: "D-133 (added after v1). On the `OrderBookingApi` entrypoint only order-booking binds (USER_ORDER_BOOKING_ENTRYPOINT): order-booking reads only the address chosen for the order, never the list. NOT_FOUND for an unknown or closed user, or an address that is not that user's or no longer exists.",
   },
 
   createPending: {

@@ -82,6 +82,16 @@ export const userServiceRpcFixtures: RpcFixtures<typeof userServiceMethods> = {
       invalid: [{ firstName: "Ama" }, { firstName: "Ama", phoneE164: "4165550121" }],
     },
   },
+  getDeliveryAddress: {
+    input: {
+      valid: [{ userId: sample.userId, addressId: sample.addressId }],
+      invalid: [{ userId: sample.userId }, { userId: sample.userId, addressId: "a-1" }],
+    },
+    output: {
+      valid: [geocoded],
+      invalid: [sample.address, { ...geocoded, line1: undefined }],
+    },
+  },
   createPending: {
     input: {
       valid: [

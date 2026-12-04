@@ -47,8 +47,8 @@ const EXPECTED: Record<string, readonly string[]> = {
     "saveEmailAddress",
   ],
   NotificationEmailApi: ["getSecurityEmail"],
-  // D-131 item 1: the courier's contact, name and phone only.
-  OrderBookingApi: ["getCourierContact"],
+  // D-131 item 1, D-133: the courier's contact (name and phone only) and the order's one address.
+  OrderBookingApi: ["getCourierContact", "getDeliveryAddress"],
   SecurePagesApi: ["closeAccount", "exportData", "recordConsent"],
 };
 const CALLERS: Record<string, string> = {

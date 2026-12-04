@@ -12,7 +12,7 @@ import {
   setOnboardingStep,
   updateProfile,
 } from "./accounts";
-import { addAddress, listAddresses, setDefaultAddress } from "./addresses";
+import { addAddress, getDeliveryAddress, listAddresses, setDefaultAddress } from "./addresses";
 import type { Deps } from "./deps";
 import {
   confirmEmailAddress,
@@ -44,6 +44,7 @@ const METHODS: Record<Method, Work> = {
   getByBsuid,
   getById,
   getCourierContact,
+  getDeliveryAddress,
   createPending,
   updateProfile,
   addAddress,
