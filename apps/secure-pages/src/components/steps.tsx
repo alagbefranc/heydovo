@@ -1,5 +1,6 @@
 "use client";
 
+import { Banner } from "@astryxdesign/core/Banner";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
 import { newIdempotencyKey } from "../lib/api";
@@ -12,7 +13,17 @@ import {
   requestOptions,
 } from "../lib/webauthn";
 import { useAction, usePage } from "./context";
-import { CodeField, MainButton, Notice, PinField, QuietButton, Screen, StepForm } from "./ui";
+import {
+  ActionBar,
+  CodeField,
+  MainButton,
+  Notice,
+  PinField,
+  QuietButton,
+  Screen,
+  type SketchName,
+  StepForm,
+} from "./ui";
 
 /** The words for an inline error code. */
 export function errorText(code: string | undefined, t: Messages): string | undefined {
@@ -66,9 +77,11 @@ export function OtpStep({ onDone }: { onDone: () => void }): ReactNode {
 
   if (challengeId === null) {
     return (
-      <Screen title={t.otpTitle} lede={t.otpBody}>
+      <Screen title={t.otpTitle} lede={t.otpBody} art="ask">
         <StepForm onSubmit={send}>
-          <MainButton label={t.otpSend} busy={busy} />
+          <ActionBar>
+            <MainButton label={t.otpSend} busy={busy} />
+          </ActionBar>
         </StepForm>
       </Screen>
     );
@@ -83,7 +96,7 @@ export function OtpStep({ onDone }: { onDone: () => void }): ReactNode {
   };
 
   return (
-    <Screen title={t.otpTitle} lede={t.otpHint}>
+    <Screen title={t.otpTitle} lede={t.otpHint} art="ask">
       <StepForm onSubmit={verify}>
         <CodeField
           id="otp"
@@ -94,8 +107,10 @@ export function OtpStep({ onDone }: { onDone: () => void }): ReactNode {
             code.current = v;
           }}
         />
-        <MainButton label={t.otpVerify} busy={busy} />
-        <QuietButton label={t.otpResend} onClick={send} disabled={busy} />
+        <ActionBar>
+          <MainButton label={t.otpVerify} busy={busy} />
+          <QuietButton label={t.otpResend} onClick={send} disabled={busy} />
+        </ActionBar>
       </StepForm>
     </Screen>
   );
@@ -149,7 +164,7 @@ export function NewPinStep({
 
   const error = localError ?? serverError;
   return (
-    <Screen title={title} lede={lede}>
+    <Screen title={title} lede={lede} art="key">
       <StepForm onSubmit={submit}>
         <PinField
           id="pin-new"
@@ -170,7 +185,9 @@ export function NewPinStep({
             confirm.current = v;
           }}
         />
-        <MainButton label={t.pinSave} busy={busy} />
+        <ActionBar>
+          <MainButton label={t.pinSave} busy={busy} />
+        </ActionBar>
       </StepForm>
     </Screen>
   );
@@ -217,8 +234,10 @@ export function PinStep({
           pin.current = v;
         }}
       />
-      <MainButton label={action} busy={busy} />
-      {children}
+      <ActionBar>
+        <MainButton label={action} busy={busy} />
+        {children}
+      </ActionBar>
     </StepForm>
   );
 }
@@ -319,7 +338,7 @@ export function FactorCheck({
       );
     };
     return (
-      <Screen title={t.emailCodeTitle} lede={t.emailCodeBody}>
+      <Screen title={t.emailCodeTitle} lede={t.emailCodeBody} art="envelope">
         <StepForm onSubmit={verify}>
           <CodeField
             id="email-code"
@@ -331,16 +350,19 @@ export function FactorCheck({
               code.current = v;
             }}
           />
-          <MainButton label={t.continue} busy={busy} />
-          <QuietButton label={t.otpResend} onClick={sendEmail} disabled={busy} />
+          <ActionBar>
+            <MainButton label={t.continue} busy={busy} />
+            <QuietButton label={t.otpResend} onClick={sendEmail} disabled={busy} />
+          </ActionBar>
         </StepForm>
       </Screen>
     );
   }
 
   return (
-    <Screen title={title} lede={lede}>
-      <div className="sp-actions">
+    <Screen title={title} lede={lede} art="key">
+      {passkeyFailed ? <Notice>{t.passkeyFailed}</Notice> : null}
+      <ActionBar>
         {options === "none" ? null : (
           <MainButton
             type="button"
@@ -349,19 +371,32 @@ export function FactorCheck({
             onClick={usePasskey}
           />
         )}
-        {passkeyFailed ? <Notice>{t.passkeyFailed}</Notice> : null}
         <QuietButton label={t.resetUseEmail} onClick={sendEmail} disabled={busy} />
         <QuietButton label={t.resetNeither} onClick={onNeither} disabled={busy} />
-      </div>
+      </ActionBar>
     </Screen>
   );
 }
 
 /** The last screen of a page: what happened, then back to the chat (no deep link yet, D8). */
-export function Done({ title, body }: { title: string; body: string }): ReactNode {
+export function Done({
+  title,
+  body,
+  art = "approve",
+  notice,
+}: {
+  title: string;
+  body?: string;
+  art?: SketchName;
+  /** What the person must know next (the 24-hour limit after a reset), as an info Banner. */
+  notice?: { title: string; description: string };
+}): ReactNode {
   const { t } = usePage();
   return (
-    <Screen title={title} lede={body}>
+    <Screen title={title} lede={body} art={art} centred>
+      {notice === undefined ? null : (
+        <Banner status="info" title={notice.title} description={notice.description} />
+      )}
       <p className="sp-back">{t.backToChat}</p>
     </Screen>
   );

@@ -47,6 +47,80 @@ test("every page response carries the security headers and a per-request nonce",
   expect((await request.get("/")).status()).toBe(404);
 });
 
+/** The screen's sketch: one, decorative, served from this origin and actually loaded. */
+async function expectSketch(page: Page): Promise<void> {
+  const art = page.locator("main img.sp-art");
+  await expect(art).toHaveCount(1);
+  await expect(art).toHaveAttribute("alt", "");
+  await expect(art).toHaveAttribute("src", /^\/l\/sketches\/[a-z]+\.webp$/);
+  await expect
+    .poll(() => art.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0))
+    .toBe(true);
+}
+
+test("while the link resolves: the page's shape in grey, sized, and no CSP violation", async ({
+  page,
+}) => {
+  const csp = await watchCsp(page);
+  let answer: () => void = () => undefined;
+  const held = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  await fakeServices(page, {
+    [`${AUTH}/resolveLink`]: view("pin_approve", { amountCents: 4069 }),
+    "order-booking-service/getStatus": { body: ORDER },
+  });
+  // Registered last, so it answers first: resolveLink waits until the test lets it go.
+  await page.route("**/l/api/auth-security-service/resolveLink", async (route) => {
+    await held;
+    await route.fallback();
+  });
+  await page.goto(PAGE);
+  await expect(page.getByRole("status").filter({ hasText: en.loading })).toBeAttached();
+  const shapes = page.locator(".sp-sk");
+  await expect(shapes.first()).toBeVisible();
+  for (const shape of await shapes.all()) {
+    const box = await shape.boundingBox();
+    expect(box?.width ?? 0).toBeGreaterThan(0);
+    expect(box?.height ?? 0).toBeGreaterThan(0);
+  }
+  answer();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.approveTitle);
+  await expect(shapes).toHaveCount(0);
+  await expectNoCspViolations(page, csp);
+});
+
+test("no element of a page carries a style attribute from the server", async ({ request }) => {
+  const html = await (await request.get(PAGE)).text();
+  expect(html).not.toMatch(/<[a-z][^>]*\sstyle="/);
+});
+
+test("a long order keeps its main action in view, in the bar at the bottom", async ({ page }) => {
+  await fakeServices(page, {
+    [`${AUTH}/resolveLink`]: view("pin_approve", { amountCents: 4069 }),
+    "order-booking-service/getStatus": {
+      body: {
+        ...ORDER,
+        lines: Array.from({ length: 30 }, (_, i) => ({
+          ...ORDER.lines[0],
+          name: `Item ${String(i)}`,
+          qty: 1,
+        })),
+      },
+    },
+  });
+  await page.goto(PAGE);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.approveTitle);
+  await expectSketch(page);
+  // Order lines carry no image yet: no picture per line.
+  await expect(page.locator(".sp-summary img")).toHaveCount(0);
+  const button = page.getByRole("button", { name: "Approve $40.69" });
+  const viewport = page.viewportSize();
+  const box = await button.boundingBox();
+  expect(box).not.toBeNull();
+  expect((box?.y ?? 0) + (box?.height ?? 0)).toBeLessThanOrEqual(viewport?.height ?? 0);
+});
+
 test.describe("link states", () => {
   for (const [code, title] of [
     ["LINK_EXPIRED", en.expiredTitle],
@@ -59,6 +133,7 @@ test.describe("link states", () => {
       await fakeServices(page, { [`${AUTH}/resolveLink`]: err(code, 410) });
       await page.goto(PAGE);
       await expect(page.getByRole("heading", { level: 1 })).toHaveText(title);
+      await expectSketch(page);
       await expectAccessible(page);
       await expectNoCspViolations(page, csp);
     });
@@ -96,6 +171,7 @@ test.describe("PIN approve", () => {
     await expectAccessible(page);
     await page.getByRole("button", { name: "Approve $40.69" }).click();
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.approvePinTitle);
+    await expectSketch(page);
     await expectAccessible(page);
 
     const pin = page.getByLabel(en.pinLabel, { exact: true });
@@ -332,6 +408,7 @@ test("track never shows a pickup code, whatever arrives", async ({ page }) => {
   });
   await page.goto(PAGE);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Order D4821");
+  await expectSketch(page);
   expect(await page.content()).not.toContain("K7Q2");
   await expectAccessible(page);
   await expectNoCspViolations(page, csp);
@@ -418,6 +495,7 @@ test("not me: one button freezes, once", async ({ page }) => {
   await expectAccessible(page);
   await page.getByRole("button", { name: en.notMeButton }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.frozenDoneTitle);
+  await expectSketch(page);
   expect(gw.calls.filter((c) => c.path === `${AUTH}/freeze`)).toHaveLength(1);
 });
 

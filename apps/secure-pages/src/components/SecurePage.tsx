@@ -27,7 +27,7 @@ import {
   VendorActionFlow,
 } from "./flows-simple";
 import { OtpStep } from "./steps";
-import { MainButton, Notice, StateScreen } from "./ui";
+import { LoadingScreen, MainButton, type SketchName, StateScreen } from "./ui";
 
 /**
  * Inlined at build time (docs/ENV.md: a public value). Empty means no call can be made, so a
@@ -48,6 +48,20 @@ const STATE_TEXT: Readonly<Record<FailureState, [keyof Messages, keyof Messages]
   retry: ["retryTitle", "retryBody"],
 };
 
+/** Each state's sketch: time ran out, locked, closed, unplugged… */
+const STATE_ART: Readonly<Record<FailureState, SketchName>> = {
+  expired: "hourglass",
+  used: "padlock",
+  invalid: "unplugged",
+  frozen: "closed",
+  locked: "padlock",
+  reset_required: "key",
+  reset_hold: "hourglass",
+  blocked: "closed",
+  slow_down: "hourglass",
+  retry: "unplugged",
+};
+
 function FailureScreen({
   state,
   t,
@@ -59,9 +73,9 @@ function FailureScreen({
 }): ReactNode {
   const [title, body] = STATE_TEXT[state];
   if (canRequestReset && (state === "locked" || state === "reset_required")) {
-    return <ResetLinkScreen title={t[title]} body={t[body]} />;
+    return <ResetLinkScreen title={t[title]} body={t[body]} art={STATE_ART[state]} />;
   }
-  return <StateScreen title={t[title]} body={t[body]} />;
+  return <StateScreen title={t[title]} body={t[body]} art={STATE_ART[state]} />;
 }
 
 function Page({ view }: { view: LinkView }): ReactNode {
@@ -98,9 +112,9 @@ function Page({ view }: { view: LinkView }): ReactNode {
     case "factor":
       return <FactorFlow />;
     case "retired":
-      return <StateScreen title={t.retiredTitle} body={t.retiredBody} />;
+      return <StateScreen title={t.retiredTitle} body={t.retiredBody} art="wallet" />;
     case "invalid":
-      return <StateScreen title={t.invalidTitle} body={t.invalidBody} />;
+      return <StateScreen title={t.invalidTitle} body={t.invalidBody} art="unplugged" />;
   }
 }
 
@@ -187,7 +201,7 @@ export function SecurePage({ initialLocale }: { initialLocale: Locale }): ReactN
   if (failure !== null && canRetry) {
     const [title, text] = STATE_TEXT[failure];
     body = (
-      <StateScreen title={t[title]} body={t[text]}>
+      <StateScreen title={t[title]} body={t[text]} art={STATE_ART[failure]}>
         <MainButton
           type="button"
           label={t.tryAgain}
@@ -204,7 +218,7 @@ export function SecurePage({ initialLocale }: { initialLocale: Locale }): ReactN
       <FailureScreen state={failure} t={t} canRequestReset={view?.purpose === "pin_approve"} />
     );
   } else if (ctx === null) {
-    body = <Notice>{t.loading}</Notice>;
+    body = <LoadingScreen label={t.loading} />;
   } else {
     // The page (and the code step over it) stay mounted under the "try again" screen, so their
     // idempotency keys survive a dropped answer.
@@ -212,7 +226,7 @@ export function SecurePage({ initialLocale }: { initialLocale: Locale }): ReactN
     body = (
       <>
         {paused === null || pausedTitle === undefined || pausedBody === undefined ? null : (
-          <StateScreen title={t[pausedTitle]} body={t[pausedBody]}>
+          <StateScreen title={t[pausedTitle]} body={t[pausedBody]} art={STATE_ART[paused.state]}>
             <MainButton
               type="button"
               label={t.tryAgain}
@@ -225,7 +239,7 @@ export function SecurePage({ initialLocale }: { initialLocale: Locale }): ReactN
           </StateScreen>
         )}
         {otpRetry === null ? null : (
-          <div hidden={paused !== null}>
+          <div className="sp-layer" hidden={paused !== null}>
             <OtpStep
               onDone={() => {
                 const retry = otpRetry;
@@ -235,7 +249,7 @@ export function SecurePage({ initialLocale }: { initialLocale: Locale }): ReactN
             />
           </div>
         )}
-        <div hidden={otpRetry !== null || paused !== null}>
+        <div className="sp-layer" hidden={otpRetry !== null || paused !== null}>
           <Page view={ctx.view} />
         </div>
       </>

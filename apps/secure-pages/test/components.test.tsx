@@ -1,9 +1,21 @@
+import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { OrderSummary } from "../src/components/OrderSummary";
 import { StatusTimeline } from "../src/components/StatusTimeline";
-import { CodeField, PinField, StateScreen } from "../src/components/ui";
+import {
+  ActionBar,
+  CodeField,
+  LoadingScreen,
+  MainButton,
+  PinField,
+  SKETCHES,
+  Screen,
+  StateScreen,
+} from "../src/components/ui";
 import { MESSAGES } from "../src/lib/i18n";
 
 const en = MESSAGES.en;
@@ -48,12 +60,71 @@ describe("CodeField", () => {
 });
 
 describe("StateScreen", () => {
+  const html = renderToStaticMarkup(
+    <StateScreen title={en.expiredTitle} body={en.expiredBody} art="hourglass" />,
+  );
+
   it("is a titled region with its message", () => {
-    const html = renderToStaticMarkup(
-      <StateScreen title={en.expiredTitle} body={en.expiredBody} />,
-    );
     expect(html).toContain("<h1");
     expect(html).toContain(en.expiredTitle);
+    expect(html).toContain(en.expiredBody);
+  });
+
+  it("shows its sketch, decorative, from this origin under /l/", () => {
+    expect(html).toMatch(/<img[^>]*src="\/l\/sketches\/hourglass\.webp"/);
+    expect(html).toMatch(/<img[^>]*alt=""/);
+    expect(html).toContain("sp-screen--state");
+  });
+
+  it("puts its actions in the bottom bar", () => {
+    const withAction = renderToStaticMarkup(
+      <StateScreen title={en.retryTitle} body={en.retryBody} art="unplugged">
+        <MainButton type="button" label={en.tryAgain} />
+      </StateScreen>,
+    );
+    expect(withAction).toMatch(/class="sp-bar"[^>]*>.*Try again/s);
+  });
+});
+
+describe("Screen", () => {
+  it("shows the kicker, the title as the only h1, the sub line and the sketch beside them", () => {
+    const html = renderToStaticMarkup(
+      <Screen kicker="Order D4821" title={en.approveTitle} lede={en.approveBody} art="bag">
+        <ActionBar>
+          <MainButton label="Approve $40.69" />
+        </ActionBar>
+      </Screen>,
+    );
+    expect(html.match(/<h1/g)?.length).toBe(1);
+    expect(html).toContain("Order D4821");
+    expect(html).toContain(en.approveBody);
+    expect(html).toContain("sp-hero--art");
+    expect(html).toMatch(/src="\/l\/sketches\/bag\.webp"/);
+  });
+
+  it("has no sketch when none is given", () => {
+    const html = renderToStaticMarkup(<Screen title={en.consentTitle} />);
+    expect(html).not.toContain("<img");
+  });
+});
+
+describe("sketches", () => {
+  it.each(SKETCHES)("%s is shipped in public/sketches", (name) => {
+    const file = fileURLToPath(new URL(`../public/sketches/${name}.webp`, import.meta.url));
+    expect(existsSync(file)).toBe(true);
+  });
+});
+
+describe("LoadingScreen", () => {
+  const html = renderToStaticMarkup(<LoadingScreen label={en.loading} />);
+
+  it("tells screen readers the page is loading", () => {
+    expect(html).toContain('role="status"');
+    expect(html).toContain(en.loading);
+  });
+
+  it("puts no skeleton in the server's HTML (their style attribute breaks the CSP)", () => {
+    expect(html).not.toContain("sp-sk");
   });
 });
 
@@ -104,6 +175,10 @@ describe("OrderSummary", () => {
     expect(html.match(/<li/g)?.length).toBe(50);
   });
 
+  it("shows no picture per line (order lines carry no image yet)", () => {
+    expect(html).not.toContain("<img");
+  });
+
   it("says pickup and shows no delivery line for a pickup order", () => {
     expect(html).toContain("Pickup");
     expect(html).not.toContain(">Delivery<");
@@ -144,5 +219,20 @@ describe("StatusTimeline", () => {
       <StatusTimeline status={{ ...STATUS, timeline: [] }} t={en} locale="en" />,
     );
     expect(html).toContain(en.trackEmpty);
+  });
+});
+
+describe("no inline styles", () => {
+  // The CSP (style-src 'self') refuses style attributes in the server's HTML. StatusTimeline
+  // (Astryx Stepper) sets custom properties through the style object: it is drawn only in the
+  // browser, after getStatus answers, where React sets them through the CSSOM, which the CSP
+  // allows (the E2E CSP watch checks it on the track page).
+  it.each([
+    ["StateScreen", <StateScreen key="s" title="t" body="b" art="padlock" />],
+    ["Screen", <Screen key="c" kicker="k" title="t" lede="l" art="key" />],
+    ["OrderSummary", <OrderSummary key="o" status={STATUS as never} t={en} locale="en" />],
+    ["LoadingScreen", <LoadingScreen key="l" label={en.loading} />],
+  ])("%s renders no style attribute", (_name, element) => {
+    expect(renderToStaticMarkup(element)).not.toMatch(/\sstyle="/);
   });
 });

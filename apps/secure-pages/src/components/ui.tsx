@@ -1,7 +1,17 @@
 "use client";
 
 import { Button } from "@astryxdesign/core/Button";
-import { type ReactNode, type SyntheticEvent, type Ref, useEffect, useId, useRef } from "react";
+import { Skeleton } from "@astryxdesign/core/Skeleton";
+import { Heading, Text } from "@astryxdesign/core/Text";
+import {
+  type ReactNode,
+  type Ref,
+  type SyntheticEvent,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 
 import { digitsOnly } from "../lib/flow";
 
@@ -12,14 +22,65 @@ import { digitsOnly } from "../lib/flow";
  * would put the PIN into the page's DOM (docs/overnight/step-14-decisions.md D6).
  */
 
-/** One step of a page: its heading takes focus when the step changes, so a screen reader reads it. */
+/** The hand-drawn ink sketches (public/sketches, served under /l/): one per screen, decorative. */
+export const SKETCHES = [
+  "approve",
+  "ask",
+  "bag",
+  "closed",
+  "envelope",
+  "hourglass",
+  "key",
+  "padlock",
+  "shopfront",
+  "unplugged",
+  "wallet",
+] as const;
+export type SketchName = (typeof SKETCHES)[number];
+
+/** A sketch: decorative (alt="", hidden from screen readers); multiply makes its paper disappear. */
+export function Sketch({ name, className }: { name: SketchName; className: string }): ReactNode {
+  return (
+    <img
+      className={className}
+      src={`/l/sketches/${name}.webp`}
+      alt=""
+      aria-hidden="true"
+      width={360}
+      height={360}
+      decoding="async"
+      draggable={false}
+    />
+  );
+}
+
+/** Mounted in the browser: what must not be in the server's HTML (it would break the CSP) waits. */
+function useMounted(): boolean {
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+  return mounted;
+}
+
+/**
+ * One step of a page: a muted kicker, the left-aligned display title, one sub line and the
+ * screen's sketch to the right; `centred` for a full-page state (sketch above, title, one line).
+ * The heading takes focus when the step changes, so a screen reader reads it.
+ */
 export function Screen({
   title,
   lede,
+  kicker,
+  art,
+  centred = false,
   children,
 }: {
   title: string;
   lede?: string | undefined;
+  kicker?: string | undefined;
+  art?: SketchName | undefined;
+  centred?: boolean;
   children?: ReactNode;
 }): ReactNode {
   const heading = useRef<HTMLHeadingElement>(null);
@@ -29,30 +90,93 @@ export function Screen({
     heading.current?.focus({ preventScroll: false });
   }, [title]);
   return (
-    <section className="sp-screen" aria-labelledby={titleId}>
-      <h1 id={titleId} ref={heading} tabIndex={-1} className="sp-title">
-        {title}
-      </h1>
-      {lede === undefined ? null : <p className="sp-lede">{lede}</p>}
+    <section
+      className={centred ? "sp-screen sp-screen--state" : "sp-screen"}
+      aria-labelledby={titleId}
+    >
+      <div className={art === undefined || centred ? "sp-hero" : "sp-hero sp-hero--art"}>
+        {centred && art !== undefined ? (
+          <Sketch name={art} className="sp-art sp-art--state" />
+        ) : null}
+        <div className="sp-hero__text">
+          {kicker === undefined ? null : (
+            <Text as="p" color="secondary" weight="medium" className="sp-kicker">
+              {kicker}
+            </Text>
+          )}
+          <Heading level={1} id={titleId} ref={heading} tabIndex={-1} className="sp-title">
+            {title}
+          </Heading>
+          {lede === undefined ? null : (
+            <Text as="p" color="secondary" className="sp-lede">
+              {lede}
+            </Text>
+          )}
+        </div>
+        {!centred && art !== undefined ? <Sketch name={art} className="sp-art" /> : null}
+      </div>
       {children}
     </section>
   );
 }
 
-/** A full-page state (expired, used, frozen…), with at most one action. */
+/** A full-page state (expired, used, frozen…): the sketch, a title, one line, at most two actions. */
 export function StateScreen({
   title,
   body,
+  art,
   children,
 }: {
   title: string;
   body: string;
+  art: SketchName;
   children?: ReactNode;
 }): ReactNode {
   return (
-    <Screen title={title} lede={body}>
-      {children}
+    <Screen title={title} lede={body} art={art} centred>
+      {children === undefined ? null : <ActionBar>{children}</ActionBar>}
     </Screen>
+  );
+}
+
+/**
+ * The bottom bar: one lime main action, an optional quiet one and a short status line. It sticks to the
+ * bottom of the screen while the page scrolls, so the action is always in reach.
+ */
+export function ActionBar({ children }: { children: ReactNode }): ReactNode {
+  return <div className="sp-bar">{children}</div>;
+}
+
+/**
+ * Loading: the page's shape in grey (a heading, three rows, the action), and the words for screen
+ * readers. Skeletons are drawn once in the browser: Astryx sizes them with a style attribute, which
+ * the CSP refuses in the server's HTML; here their sizes come from classes.
+ */
+export function LoadingScreen({ label }: { label: string }): ReactNode {
+  const mounted = useMounted();
+  return (
+    <div className="sp-loading" role="status">
+      <span className="sp-visually-hidden">{label}</span>
+      {mounted ? (
+        <div className="sp-loading__shape" aria-hidden="true">
+          <Skeleton className="sp-sk sp-sk--kicker" />
+          <Skeleton className="sp-sk sp-sk--title" index={1} />
+          <Skeleton className="sp-sk sp-sk--line" index={2} />
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="sp-sk-row">
+              <div className="sp-sk-col">
+                <Skeleton className="sp-sk sp-sk--name" index={3 + i} />
+                <Skeleton className="sp-sk sp-sk--note" index={3 + i} />
+              </div>
+              <Skeleton className="sp-sk sp-sk--amount" index={3 + i} />
+            </div>
+          ))}
+          <div className="sp-bar">
+            <Skeleton className="sp-sk sp-sk--button" radius="rounded" index={6} />
+          </div>
+        </div>
+      ) : null}
+    </div>
   );
 }
 

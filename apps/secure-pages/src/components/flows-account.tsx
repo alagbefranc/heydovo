@@ -15,7 +15,7 @@ import {
 } from "../lib/webauthn";
 import { useAction, usePage } from "./context";
 import { Done, FactorCheck, type FactorPass, NewPinStep, OtpStep, PinStep } from "./steps";
-import { MainButton, Notice, QuietButton, Screen, StepForm } from "./ui";
+import { ActionBar, LoadingScreen, MainButton, Notice, QuietButton, Screen, StepForm } from "./ui";
 
 /**
  * Registers one passkey and/or one email with a registration ticket (`setPin` on setup,
@@ -68,7 +68,7 @@ function PasskeyOffer({
   }, [options, onNext]);
   if (options === "none" || ticketApi === undefined) return null;
   // No offer flashes up before it is known it can be made.
-  if (options === "loading" && !failed) return <Notice>{t.loading}</Notice>;
+  if (options === "loading" && !failed) return <LoadingScreen label={t.loading} />;
   const add = () => {
     if (options === "loading") return;
     setFailed(false);
@@ -99,15 +99,15 @@ function PasskeyOffer({
       });
   };
   return (
-    <Screen title={title} lede={t.passkeyBody}>
-      <div className="sp-actions">
+    <Screen title={title} lede={t.passkeyBody} art="approve" centred>
+      {failed ? <Notice>{t.passkeyFailed}</Notice> : null}
+      <ActionBar>
         <MainButton
           type="button"
           label={t.passkeyAdd}
           busy={busy || options === "loading"}
           onClick={add}
         />
-        {failed ? <Notice>{t.passkeyFailed}</Notice> : null}
         <QuietButton
           label={t.passkeySkip}
           onClick={() => {
@@ -115,7 +115,7 @@ function PasskeyOffer({
           }}
           disabled={busy}
         />
-      </div>
+      </ActionBar>
     </Screen>
   );
 }
@@ -143,14 +143,20 @@ function EmailOffer({
   if (ticketApi === undefined) return null;
   if (result !== null) {
     return (
-      <Screen title={t.emailTitle} lede={result === "sent" ? t.emailSent : t.emailNotAdded}>
-        <MainButton
-          type="button"
-          label={t.continue}
-          onClick={() => {
-            onNext(result === "sent");
-          }}
-        />
+      <Screen
+        title={t.emailTitle}
+        lede={result === "sent" ? t.emailSent : t.emailNotAdded}
+        art="envelope"
+      >
+        <ActionBar>
+          <MainButton
+            type="button"
+            label={t.continue}
+            onClick={() => {
+              onNext(result === "sent");
+            }}
+          />
+        </ActionBar>
       </Screen>
     );
   }
@@ -169,7 +175,7 @@ function EmailOffer({
     );
   };
   return (
-    <Screen title={t.emailTitle} lede={t.emailBody}>
+    <Screen title={t.emailTitle} lede={t.emailBody} art="envelope">
       <StepForm onSubmit={submit}>
         <TextInput
           type="email"
@@ -187,14 +193,16 @@ function EmailOffer({
           width="100%"
           {...(invalid ? { status: { type: "error" as const, message: t.emailInvalid } } : {})}
         />
-        <MainButton label={t.emailAdd} busy={busy} disabled={email.trim() === ""} />
-        <QuietButton
-          label={t.emailSkip}
-          onClick={() => {
-            onNext(false);
-          }}
-          disabled={busy}
-        />
+        <ActionBar>
+          <MainButton label={t.emailAdd} busy={busy} disabled={email.trim() === ""} />
+          <QuietButton
+            label={t.emailSkip}
+            onClick={() => {
+              onNext(false);
+            }}
+            disabled={busy}
+          />
+        </ActionBar>
       </StepForm>
     </Screen>
   );
@@ -287,7 +295,9 @@ export function SetupFlow(): ReactNode {
               {t.consentRequired}
             </p>
           ) : null}
-          <MainButton label={t.continue} busy={busy} />
+          <ActionBar>
+            <MainButton label={t.continue} busy={busy} />
+          </ActionBar>
         </StepForm>
       </Screen>
     );
@@ -347,8 +357,15 @@ export function ResetFlow(): ReactNode {
   const { busy, error, run } = useAction();
   const [pass, setPass] = useState<FactorPass | null>(null);
   const [step, setStep] = useState<"factor" | "pin" | "support" | "done">("factor");
-  if (step === "support") return <Done title={t.supportTitle} body={t.supportBody} />;
-  if (step === "done") return <Done title={t.resetDoneTitle} body={t.resetDoneBody} />;
+  if (step === "support") return <Done title={t.supportTitle} body={t.supportBody} art="closed" />;
+  if (step === "done") {
+    return (
+      <Done
+        title={t.resetDoneTitle}
+        notice={{ title: t.resetDoneNotice, description: t.resetDoneBody }}
+      />
+    );
+  }
   if (step === "factor" || pass === null) {
     return (
       <FactorCheck
@@ -431,7 +448,9 @@ export function UnfreezeFlow(): ReactNode {
         }}
       />
     );
-  if (step === "support") return <Done title={t.unfreezeTitle} body={t.unfreezeNotLiftable} />;
+  if (step === "support") {
+    return <Done title={t.unfreezeTitle} body={t.unfreezeNotLiftable} art="closed" />;
+  }
   if (step === "done") return <Done title={t.unfreezeDoneTitle} body={t.backToChat} />;
   if (step === "factor") {
     return (
@@ -450,7 +469,7 @@ export function UnfreezeFlow(): ReactNode {
     );
   }
   return (
-    <Screen title={t.unfreezeTitle} lede={t.factorPinBody}>
+    <Screen title={t.unfreezeTitle} lede={t.factorPinBody} art="padlock">
       <PinStep
         action={t.unfreezeButton}
         busy={busy}
@@ -492,7 +511,7 @@ export function MuseFlow(): ReactNode {
     );
   if (step === "done") return <Done title={t.museDoneTitle} body={t.museDoneBody} />;
   return (
-    <Screen title={t.museTitle} lede={t.museBody}>
+    <Screen title={t.museTitle} lede={t.museBody} art="key">
       <PinStep
         action={t.museButton}
         busy={busy}
@@ -550,7 +569,7 @@ export function FactorFlow(): ReactNode {
       setStep("factor");
     };
     return (
-      <Screen title={t.factorTitle} lede={t.factorBody}>
+      <Screen title={t.factorTitle} lede={t.factorBody} art="key">
         <div className="sp-actions">
           <QuietButton label={t.factorAddPasskey} onClick={pick("addPasskey")} />
           <QuietButton label={t.factorAddEmail} onClick={pick("addEmail")} />
@@ -636,7 +655,7 @@ export function FactorFlow(): ReactNode {
     );
   };
   return (
-    <Screen title={t.factorTitle} lede={t.factorPinBody}>
+    <Screen title={t.factorTitle} lede={t.factorPinBody} art="key">
       <PinStep action={t.continue} busy={busy} serverError={error} onSubmit={submit} />
     </Screen>
   );

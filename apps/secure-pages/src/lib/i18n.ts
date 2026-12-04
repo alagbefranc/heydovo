@@ -146,6 +146,7 @@ const en = {
   supportBody:
     "Without a passkey or a confirmed email, a person on our team confirms your identity first. Your current PIN stays until then. Reply in chat to start.",
   resetDoneTitle: "Your new PIN is saved",
+  resetDoneNotice: "Card approvals limited for 24 hours",
   resetDoneBody:
     "For your safety, card approvals with your PIN are limited for the next 24 hours. You can still pay with a payment link.",
 
@@ -425,6 +426,7 @@ const fr: Messages = {
   supportBody:
     "Sans clé d’accès ni courriel confirmé, une personne de notre équipe confirme d’abord votre identité. Votre NIP actuel reste en place d’ici là. Répondez dans la conversation pour commencer.",
   resetDoneTitle: "Votre nouveau NIP est enregistré",
+  resetDoneNotice: "Approbations par carte limitées pendant 24\u00a0heures",
   resetDoneBody:
     "Pour votre sécurité, les approbations par carte avec votre NIP sont limitées pendant 24 heures. Vous pouvez quand même payer avec un lien de paiement.",
 

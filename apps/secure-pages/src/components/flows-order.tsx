@@ -1,5 +1,6 @@
 "use client";
 
+import { Card } from "@astryxdesign/core/Card";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { newIdempotencyKey } from "../lib/api";
@@ -9,7 +10,17 @@ import { useAction, usePage } from "./context";
 import { OrderSummary, type OrderStatusView } from "./OrderSummary";
 import { StatusTimeline } from "./StatusTimeline";
 import { Done, PinStep } from "./steps";
-import { MainButton, Notice, QuietButton, Screen, StateScreen, StepForm } from "./ui";
+import {
+  ActionBar,
+  LoadingScreen,
+  MainButton,
+  Notice,
+  QuietButton,
+  Screen,
+  type SketchName,
+  StateScreen,
+  StepForm,
+} from "./ui";
 
 /** Loads the order bound to the link (order-booking getStatus) once, on open. Reading changes nothing. */
 function useOrder(): OrderStatusView | null {
@@ -27,7 +38,7 @@ function useOrder(): OrderStatusView | null {
 
 function Loading(): ReactNode {
   const { t } = usePage();
-  return <Notice>{t.loading}</Notice>;
+  return <LoadingScreen label={t.loading} />;
 }
 
 /**
@@ -35,7 +46,15 @@ function Loading(): ReactNode {
  * the reset link; the page learns only its expiry. Once sent, the whole screen becomes the "check
  * your messages" one (one heading per page).
  */
-export function ResetLinkScreen({ title, body }: { title: string; body: string }): ReactNode {
+export function ResetLinkScreen({
+  title,
+  body,
+  art = "padlock",
+}: {
+  title: string;
+  body: string;
+  art?: SketchName;
+}): ReactNode {
   const { api, t, locale } = usePage();
   const { busy, run } = useAction();
   const key = useRef(newIdempotencyKey());
@@ -45,11 +64,12 @@ export function ResetLinkScreen({ title, body }: { title: string; body: string }
       <Done
         title={t.resetSentTitle}
         body={fill(t.resetSentBody, { time: formatTime(until, locale) })}
+        art="ask"
       />
     );
   }
   return (
-    <Screen title={title} lede={body}>
+    <Screen title={title} lede={body} art={art} centred>
       <StepForm
         onSubmit={() =>
           void run(
@@ -60,7 +80,9 @@ export function ResetLinkScreen({ title, body }: { title: string; body: string }
           )
         }
       >
-        <MainButton label={t.lockedAction} busy={busy} />
+        <ActionBar>
+          <MainButton label={t.lockedAction} busy={busy} />
+        </ActionBar>
       </StepForm>
     </Screen>
   );
@@ -69,7 +91,7 @@ export function ResetLinkScreen({ title, body }: { title: string; body: string }
 /** The order's total no longer matches what the link was made for: nothing goes ahead. */
 function NotApprovable(): ReactNode {
   const { t } = usePage();
-  return <StateScreen title={t.notApprovableTitle} body={t.notApprovableBody} />;
+  return <StateScreen title={t.notApprovableTitle} body={t.notApprovableBody} art="closed" />;
 }
 
 /**
@@ -93,20 +115,23 @@ export function ApproveFlow(): ReactNode {
   }
   if (step === "review") {
     return (
-      <Screen title={t.approveTitle} lede={t.approveBody}>
-        <OrderSummary status={order} t={t} locale={locale} />
+      <Screen title={t.approveTitle} lede={t.approveBody} art="bag">
+        {/* The summary is inside the form, so the bar stays stuck to the bottom while it scrolls. */}
         <StepForm
           onSubmit={() => {
             setStep("pin");
           }}
         >
-          <MainButton label={fill(t.approveButton, { amount })} />
+          <OrderSummary status={order} t={t} locale={locale} />
+          <ActionBar>
+            <MainButton label={fill(t.approveButton, { amount })} />
+          </ActionBar>
         </StepForm>
       </Screen>
     );
   }
   return (
-    <Screen title={t.approvePinTitle} lede={fill(t.approvePinBody, { amount })}>
+    <Screen title={t.approvePinTitle} lede={fill(t.approvePinBody, { amount })} art="key">
       <PinStep
         action={fill(t.approvePinButton, { amount })}
         busy={busy}
@@ -163,18 +188,34 @@ export function PayFlow(): ReactNode {
       },
     );
   return (
-    <Screen title={t.payTitle} lede={t.payBody}>
-      <OrderSummary status={order} t={t} locale={locale} />
+    <Screen title={t.payTitle} lede={t.payBody} art="wallet">
       <StepForm onSubmit={pay}>
-        <MainButton
-          label={fill(t.payButton, { amount: formatCad(amount, locale) })}
-          busy={busy || leaving}
-        />
-        {leaving ? <Notice>{t.payRedirecting}</Notice> : null}
+        <OrderSummary status={order} t={t} locale={locale} />
+        <ActionBar>
+          <MainButton
+            label={fill(t.payButton, { amount: formatCad(amount, locale) })}
+            busy={busy || leaving}
+          />
+          {leaving ? <Notice>{t.payRedirecting}</Notice> : null}
+        </ActionBar>
       </StepForm>
     </Screen>
   );
 }
+
+/** The statuses that end an order without it reaching the customer. */
+const ENDED: ReadonlySet<OrderStatusView["status"]> = new Set<OrderStatusView["status"]>([
+  "EXPIRED",
+  "FAILED",
+  "DECLINED",
+  "AUTO_CANCELLED",
+  "CANCELLED",
+  "DELIVERY_FAILED",
+  "UNCLAIMED",
+  "CANCELLED_LATE",
+  "VENDOR_CANCELLED",
+  "NO_SHOW",
+]);
 
 /** Track: read-only. Never the pickup code (the contract does not carry it, §16). */
 export function TrackFlow(): ReactNode {
@@ -183,7 +224,11 @@ export function TrackFlow(): ReactNode {
   if (order === null) return <Loading />;
   const latest = order.timeline.at(-1)?.status ?? order.status;
   return (
-    <Screen title={fill(t.trackTitle, { ref: order.ref })} lede={t[`status_${latest}`]}>
+    <Screen
+      title={fill(t.trackTitle, { ref: order.ref })}
+      lede={t[`status_${latest}`]}
+      art={ENDED.has(latest) ? "closed" : "bag"}
+    >
       {order.etaAt === undefined ? null : (
         <p className="sp-eta">{fill(t.trackEta, { time: formatTime(order.etaAt, locale) })}</p>
       )}
@@ -197,9 +242,10 @@ export function TrackFlow(): ReactNode {
           {t.trackCourier}
         </a>
       )}
-      <h2 className="sp-subtitle">{t.trackTimeline}</h2>
       <StatusTimeline status={order} t={t} locale={locale} />
-      <OrderSummary status={order} t={t} locale={locale} />
+      <Card className="sp-track-card">
+        <OrderSummary status={order} t={t} locale={locale} />
+      </Card>
     </Screen>
   );
 }

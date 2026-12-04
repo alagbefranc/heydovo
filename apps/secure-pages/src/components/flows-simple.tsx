@@ -6,7 +6,16 @@ import { type Output, newIdempotencyKey } from "../lib/api";
 import { fill } from "../lib/i18n";
 import { useAction, usePage } from "./context";
 import { Done, OtpStep } from "./steps";
-import { MainButton, Notice, QuietButton, Screen, StepForm } from "./ui";
+import {
+  ActionBar,
+  LoadingScreen,
+  MainButton,
+  Notice,
+  QuietButton,
+  Screen,
+  type SketchName,
+  StepForm,
+} from "./ui";
 
 /**
  * A page whose only action is one button (D-075): opening the link does nothing, the POST happens
@@ -16,7 +25,7 @@ function OneButton({
   title,
   body,
   label,
-  destructive = false,
+  art,
   onTap,
   busy,
   children,
@@ -24,20 +33,18 @@ function OneButton({
   title: string;
   body: string;
   label: string;
-  destructive?: boolean;
+  art: SketchName;
   onTap: () => void;
   busy: boolean;
   children?: ReactNode;
 }): ReactNode {
   return (
-    <Screen title={title} lede={body}>
+    <Screen title={title} lede={body} art={art} centred>
       <StepForm onSubmit={onTap}>
-        {destructive ? (
-          <QuietButton label={label} destructive onClick={onTap} disabled={busy} />
-        ) : (
-          <MainButton label={label} busy={busy} />
-        )}
         {children}
+        <ActionBar>
+          <MainButton label={label} busy={busy} />
+        </ActionBar>
       </StepForm>
     </Screen>
   );
@@ -53,6 +60,7 @@ export function FreezeFlow({ title, body }: { title: string; body: string }): Re
       <Done
         title={t.frozenDoneTitle}
         body={frozen === "staff_phone" ? t.staffFrozenDoneBody : t.frozenDoneBody}
+        art="padlock"
       />
     );
   }
@@ -61,6 +69,7 @@ export function FreezeFlow({ title, body }: { title: string; body: string }): Re
       title={title}
       body={body}
       label={t.notMeButton}
+      art="closed"
       busy={busy}
       onTap={() =>
         void run(
@@ -87,6 +96,7 @@ export function FactorCancelFlow(): ReactNode {
       title={t.factorCancelTitle}
       body={t.factorCancelBody}
       label={t.factorCancelButton}
+      art="closed"
       busy={busy}
       onTap={() =>
         void run(
@@ -111,6 +121,7 @@ export function EmailConfirmFlow(): ReactNode {
       title={t.emailConfirmTitle}
       body={t.emailConfirmBody}
       label={t.emailConfirmButton}
+      art="envelope"
       busy={busy}
       onTap={() =>
         void run(
@@ -134,7 +145,9 @@ export function VendorActionFlow(): ReactNode {
   const { t, view } = usePage();
   const [tapped, setTapped] = useState(false);
   const action = view.vendorAction;
-  if (action === undefined) return <Done title={t.invalidTitle} body={t.invalidBody} />;
+  if (action === undefined) {
+    return <Done title={t.invalidTitle} body={t.invalidBody} art="unplugged" />;
+  }
   const ready = action.action === "ready";
   const ref = action.orderRef ?? "";
   return (
@@ -146,6 +159,7 @@ export function VendorActionFlow(): ReactNode {
       }
       body={ready ? fill(t.vendorReadyBody, { store: action.storeName }) : t.vendorPauseBody}
       label={ready ? fill(t.vendorReadyButton, { ref }) : t.vendorPauseButton}
+      art="shopfront"
       busy={false}
       onTap={() => {
         setTapped(true);
@@ -182,13 +196,13 @@ export function ClientsFlow(): ReactNode {
       },
     );
   }, [api, run]);
-  if (clients === null) return <Notice>{t.loading}</Notice>;
+  if (clients === null) return <LoadingScreen label={t.loading} />;
   const date = (iso: string) =>
     new Intl.DateTimeFormat(locale === "fr" ? "fr-CA" : "en-CA", { dateStyle: "medium" }).format(
       new Date(iso),
     );
   return (
-    <Screen title={t.clientsTitle} lede={t.clientsBody}>
+    <Screen title={t.clientsTitle} lede={t.clientsBody} art="ask">
       {clients.length === 0 ? (
         <p className="sp-hint">{t.clientsEmpty}</p>
       ) : (
@@ -259,8 +273,20 @@ export function PrivacyFlow(): ReactNode {
     );
   if (step === "confirmClose") {
     return (
-      <Screen title={t.privacyCloseConfirmTitle} lede={t.privacyCloseConfirmBody}>
-        <div className="sp-actions">
+      <Screen
+        title={t.privacyCloseConfirmTitle}
+        lede={t.privacyCloseConfirmBody}
+        art="closed"
+        centred
+      >
+        <ActionBar>
+          <MainButton
+            type="button"
+            label={t.privacyCancel}
+            onClick={() => {
+              setStep("choose");
+            }}
+          />
           <QuietButton
             label={t.privacyCloseConfirm}
             destructive
@@ -275,19 +301,12 @@ export function PrivacyFlow(): ReactNode {
               )
             }
           />
-          <MainButton
-            type="button"
-            label={t.privacyCancel}
-            onClick={() => {
-              setStep("choose");
-            }}
-          />
-        </div>
+        </ActionBar>
       </Screen>
     );
   }
   return (
-    <Screen title={t.privacyTitle} lede={t.privacyBody}>
+    <Screen title={t.privacyTitle} lede={t.privacyBody} art="padlock">
       <div className="sp-actions">
         <QuietButton label={t.privacyAccess} onClick={request("access")} disabled={busy} />
         <QuietButton
