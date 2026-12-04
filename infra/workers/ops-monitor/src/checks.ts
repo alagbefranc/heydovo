@@ -6,7 +6,9 @@
  *   comes back;
  * - the daily checks: the database (D-059: the extension list and the `public` schema) and the
  *   backups (r2-backup's last complete pass per bucket, and its failures);
- * - the weekly all-clear, so silence means the monitor itself stopped.
+ * - the weekly all-clear, so silence means the monitor itself stopped;
+ * - messaging-gateway's alert records (D-118 item 2: the kill switch, Telnyx settings drift), each
+ *   emailed once on the 5-minute run.
  * Emails name hostnames, states, extension names and `public` object names: never a secret or
  * personal data. The state is written only after its email went out, so a failed send is retried.
  */
@@ -31,7 +33,14 @@ export const REQUIRED_EXTENSIONS = ["pg_trgm", "postgis", "vector"] as const;
 
 export interface Store {
   get(key: string): Promise<string | null>;
-  put(key: string, value: string): Promise<void>;
+  /** `ttlSeconds`: KV drops the key after it (at least 60). */
+  put(key: string, value: string, ttlSeconds?: number): Promise<void>;
+}
+
+/** The store with KV's prefix listing and delete, for other Workers' alert records. */
+export interface AlertStore extends Store {
+  list(prefix: string): Promise<string[]>;
+  delete(key: string): Promise<void>;
 }
 
 export interface Mailer {
@@ -248,4 +257,152 @@ export async function sendWeekly(
   lines.push(`- database check: ${db}`);
   const clean = uptimeClean && dbClean && backups.length === 0;
   await deps.mailer.send(clean ? "Weekly: all clear" : "Weekly: needs a look", lines);
+}
+
+/** messaging-gateway's records (its src/alerts.ts): `alert:<source>:<id>` in this Worker's KV. */
+export const ALERT_PREFIX = "alert:";
+const SENT_PREFIX = "alert-sent:";
+/** Sent markers outlive any record still listed by KV's eventually consistent list. */
+const SENT_TTL_SECONDS = 30 * 86_400;
+/** At most this many emails a run; the rest wait for the next. */
+const ALERTS_PER_RUN = 20;
+
+const KILL_SWITCH_REASONS: Record<string, string> = {
+  global_ceiling: "second budget ceiling",
+  webhook_changed: "webhook changed",
+  profile_unreadable: "messaging profile unreadable",
+  unknown: "reason not recorded",
+};
+const KILL_SWITCH_WHY: Record<string, string> = {
+  global_ceiling: "The day's model spend reached the second ceiling (D-109 item 2).",
+  webhook_changed:
+    "The messaging profile's webhook URL was changed in Telnyx (D-078 rule 4); it is put back separately (see the next email).",
+  profile_unreadable:
+    "The audit log showed a change to the messaging profile and the profile could not be read, so the switch failed closed.",
+  unknown: "Its first alert could not be written; see the Worker's logs (relay_kill_switch_on).",
+};
+
+/**
+ * The email for one record, from fixed words: a value that is not one we expect (a reason not on
+ * the list, a setting name not of the form `profile.webhook_url`) gives "could not be read", so a
+ * record can never put its own text, a number or a header into an email. "Put back" only for
+ * messaging-gateway's verified re-apply; anything else says to act now.
+ */
+function alertEmail(raw: string | null, environment: string): { subject: string; lines: string[] } {
+  const worker = `heydovo-messaging-gateway-${environment}`;
+  const profile = `heydovo-${environment}`;
+  const unreadable = {
+    subject: "An alert could not be read",
+    lines: [
+      "An alert record from messaging-gateway could not be read.",
+      `See the Worker's logs (Workers & Pages > ${worker} > Logs).`,
+    ],
+  };
+  let record: Record<string, unknown>;
+  try {
+    const parsed: unknown = JSON.parse(raw ?? "");
+    if (parsed === null || typeof parsed !== "object") return unreadable;
+    record = parsed as Record<string, unknown>;
+  } catch {
+    return unreadable;
+  }
+  const at =
+    typeof record["at"] === "string" && !Number.isNaN(Date.parse(record["at"]))
+      ? new Date(record["at"]).toISOString()
+      : "an unknown time";
+  const settings = record["settings"];
+  const names =
+    Array.isArray(settings) &&
+    settings.length > 0 &&
+    settings.length <= 20 &&
+    settings.every((s) => typeof s === "string" && /^[a-z_]{1,30}(\.[a-z_]{1,40})?$/.test(s))
+      ? (settings as string[])
+      : undefined;
+  const reasonKey = String(record["reason"]);
+  const reason = Object.hasOwn(KILL_SWITCH_REASONS, reasonKey)
+    ? KILL_SWITCH_REASONS[reasonKey]
+    : undefined;
+  const audit = "Check who changed what in Telnyx's audit log (Account > Audit logs).";
+  switch (record["kind"]) {
+    case "kill_switch_on":
+      if (reason === undefined) return unreadable;
+      return {
+        subject: `Kill switch ON (${reason})`,
+        lines: [
+          `messaging-gateway turned the model kill switch on at ${at}: ${reason}.`,
+          KILL_SWITCH_WHY[reasonKey] ?? "",
+          "Texts get the fixed reply and no model call until it is cleared. Until the admin portal,",
+          "clearing it is a database change by Claude with your OK (D-118 item 1).",
+          audit,
+        ],
+      };
+    case "drift_reapplied":
+      if (names === undefined) return unreadable;
+      return {
+        subject: "Telnyx settings drifted and were put back",
+        lines: [
+          `messaging-gateway found these ${profile} settings changed in Telnyx at ${at}, put back the repository's values and read them back:`,
+          ...names.map((name) => `- ${name}`),
+          audit,
+        ],
+      };
+    case "reapply_failed":
+      if (names === undefined) return unreadable;
+      return {
+        subject: "Telnyx settings could not be put back: act now",
+        lines: [
+          `messaging-gateway could not read, put back or confirm these ${profile} settings at ${at}:`,
+          ...names.map((name) => `- ${name}`),
+          "They may still be wrong. Act now: check them in the Telnyx portal and the Worker's logs",
+          `(Workers & Pages > ${worker} > Logs, telnyx_drift).`,
+        ],
+      };
+    case "not_converging":
+      if (names === undefined) return unreadable;
+      return {
+        subject: "Telnyx settings keep changing: stopped putting them back today: act now",
+        lines: [
+          `These ${profile} settings were put back 3 times today and changed again (${at}); messaging-gateway`,
+          "stops writing them until tomorrow (UTC) so it does not fight whoever is changing them:",
+          ...names.map((name) => `- ${name}`),
+          `Act now: find who is changing them. ${audit}`,
+        ],
+      };
+    default:
+      return unreadable;
+  }
+}
+
+/**
+ * Emails each new alert record once (the 5-minute run): skipped when its sent marker exists, else
+ * emailed, then marked sent and removed. A failed email keeps the record for the next run. If the
+ * marker cannot be written the record is still removed, so it is not sent again; only when both the
+ * marker and the removal fail can the next run send it once more.
+ */
+export async function sendAlerts(deps: {
+  store: AlertStore;
+  mailer: Mailer;
+  now: Date;
+  environment: string;
+}): Promise<{ sent: number; unsent: number }> {
+  let sent = 0;
+  let unsent = 0;
+  const keys = (await deps.store.list(ALERT_PREFIX)).slice(0, ALERTS_PER_RUN);
+  for (const key of keys) {
+    const marker = SENT_PREFIX + key.slice(ALERT_PREFIX.length);
+    try {
+      if ((await deps.store.get(marker)) === null) {
+        const { subject, lines } = alertEmail(await deps.store.get(key), deps.environment);
+        await deps.mailer.send(subject, lines);
+        sent += 1;
+        await deps.store
+          .put(marker, deps.now.toISOString(), SENT_TTL_SECONDS)
+          .catch(() => undefined);
+      }
+      await deps.store.delete(key);
+    } catch {
+      unsent += 1;
+    }
+  }
+  return { sent, unsent };
 }

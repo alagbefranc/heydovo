@@ -3,13 +3,14 @@ import { Client } from "pg";
 import { z } from "zod";
 
 import {
+  type AlertStore,
   type Catalog,
   type Mailer,
   runBackupCheck,
   runDbCheck,
   runUptime,
+  sendAlerts,
   sendWeekly,
-  type Store,
 } from "./checks";
 import { BaseEnv, checkEnv } from "./env";
 import { createLogger } from "./logger";
@@ -17,7 +18,8 @@ import { buildRaw } from "./mail";
 
 /**
  * ops-monitor (D-061, infra/CLAUDE.md "Monitoring"): uptime of every `/health`, the daily database
- * check through its own read-only login, and the weekly all-clear. It has no RPC entrypoint and
+ * check through its own read-only login, the weekly all-clear, and messaging-gateway's alert records
+ * (D-118 item 2) on the 5-minute run. It has no RPC entrypoint and
  * answers only its own `/health`. Alerts go by Email Routing's send_email binding to the owner's
  * verified inbox, which is the Worker secret ALERT_TO and never written in the repository.
  */
@@ -72,10 +74,13 @@ export interface MonitorEnv {
   [name: string]: unknown;
 }
 
-function storeOf(kv: KVNamespace): Store {
+function storeOf(kv: KVNamespace): AlertStore {
   return {
     get: (key) => kv.get(key),
-    put: (key, value) => kv.put(key, value),
+    put: (key, value, ttlSeconds) =>
+      kv.put(key, value, ttlSeconds === undefined ? undefined : { expirationTtl: ttlSeconds }),
+    list: async (prefix) => (await kv.list({ prefix })).keys.map((key) => key.name),
+    delete: (key) => kv.delete(key),
   };
 }
 
@@ -142,13 +147,31 @@ export default {
 
     const job = jobOf(controller.cron);
     if (job === "uptime") {
-      const { down, unsent } = await runUptime(config.HEALTH_URLS, {
-        fetcher: fetch,
-        store,
-        mailer,
-        now,
-      });
-      log.info("uptime checked", { checked: config.HEALTH_URLS.length, down: down.length, unsent });
+      // Two independent parts: an uptime failure never skips the alert emails.
+      try {
+        const { down, unsent } = await runUptime(config.HEALTH_URLS, {
+          fetcher: fetch,
+          store,
+          mailer,
+          now,
+        });
+        log.info("uptime checked", {
+          checked: config.HEALTH_URLS.length,
+          down: down.length,
+          unsent,
+        });
+      } catch (error) {
+        log.error("uptime check failed", {
+          error: error instanceof Error ? error.name : "unknown",
+        });
+      }
+      // messaging-gateway's alert records (D-118 item 2), on the same 5-minute run.
+      try {
+        const alerts = await sendAlerts({ store, mailer, now, environment: config.ENVIRONMENT });
+        log.info("alerts sent", alerts);
+      } catch (error) {
+        log.error("alerts failed", { error: error instanceof Error ? error.name : "unknown" });
+      }
     } else if (job === "database") {
       // Two independent checks: one failing (an email or KV error) never skips the other.
       const catalog = catalogOf(env.HYPERDRIVE);

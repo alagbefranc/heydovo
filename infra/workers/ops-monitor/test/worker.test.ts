@@ -130,6 +130,78 @@ describe("scheduled", () => {
     expect(sent).toEqual([{ from: "monitor@heydovo.com", to: "someone@example.com" }]);
   });
 
+  it("the 5-minute run emails a messaging-gateway alert record once, and never again", async () => {
+    const kv = (env as unknown as { OPS_KV: KVNamespace }).OPS_KV;
+    await kv.put(
+      "alert:messaging-gateway:0190a1b2-0000-7000-8000-000000000001",
+      JSON.stringify({
+        source: "messaging-gateway",
+        kind: "kill_switch_on",
+        reason: "webhook_changed",
+        at: "2026-12-07T13:20:00.000Z",
+      }),
+    );
+    const sent: string[] = [];
+    const monitorEnv = {
+      ...good,
+      HEALTH_URLS: "[]",
+      OPS_KV: kv,
+      HYPERDRIVE: {} as Hyperdrive,
+      EMAIL: {
+        send: (message: { to: string }) => {
+          sent.push(message.to);
+          return Promise.resolve();
+        },
+      } as unknown as SendEmail,
+    };
+    const run = () =>
+      worker.scheduled(
+        {
+          cron: CRON.uptime,
+          scheduledTime: Date.parse("2026-12-07T13:25:00Z"),
+          noRetry: () => undefined,
+        },
+        monitorEnv,
+      );
+    await run();
+    await run();
+    // No health URLs, so the one email is the alert's (its wording: test/checks.test.ts).
+    expect(sent).toEqual(["someone@example.com"]);
+    expect((await kv.list({ prefix: "alert:" })).keys).toEqual([]);
+  });
+
+  it("an uptime failure does not skip the alert emails", async () => {
+    const real = (env as unknown as { OPS_KV: KVNamespace }).OPS_KV;
+    await real.put(
+      "alert:messaging-gateway:0190a1b2-0000-7000-8000-000000000002",
+      JSON.stringify({ source: "messaging-gateway", kind: "reapply_failed", settings: ["number"] }),
+    );
+    const kv = {
+      get: real.get.bind(real),
+      list: real.list.bind(real),
+      delete: real.delete.bind(real),
+      put: (key: string, value: string, options?: KVNamespacePutOptions) =>
+        key === "uptime:lastRun" ? Promise.reject(new Error("kv")) : real.put(key, value, options),
+    } as unknown as KVNamespace;
+    const sent: string[] = [];
+    await worker.scheduled(
+      { cron: CRON.uptime, scheduledTime: Date.now(), noRetry: () => undefined },
+      {
+        ...good,
+        HEALTH_URLS: "[]",
+        OPS_KV: kv,
+        HYPERDRIVE: {} as Hyperdrive,
+        EMAIL: {
+          send: (message: { to: string }) => {
+            sent.push(message.to);
+            return Promise.resolve();
+          },
+        } as unknown as SendEmail,
+      },
+    );
+    expect(sent).toEqual(["someone@example.com"]);
+  });
+
   it("refuses to run with a missing secret, and sends nothing", async () => {
     const { ALERT_TO: _unused, ...rest } = good;
     await expect(

@@ -12,7 +12,9 @@ import {
   runBackupCheck,
   runDbCheck,
   runUptime,
+  sendAlerts,
   sendWeekly,
+  type AlertStore,
   type Store,
 } from "../src/checks";
 
@@ -256,5 +258,138 @@ describe("sendWeekly", () => {
       "Weekly: needs a look",
       "Weekly: needs a look",
     ]);
+  });
+});
+
+/** The memory store with KV's list and delete, for messaging-gateway's alert records. */
+function alertStore(
+  initial: Record<string, string> = {},
+): AlertStore & { data: Map<string, string> } {
+  const base = memoryStore(initial);
+  return {
+    ...base,
+    list: (prefix) => Promise.resolve([...base.data.keys()].filter((k) => k.startsWith(prefix))),
+    delete: (key) => {
+      base.data.delete(key);
+      return Promise.resolve();
+    },
+  };
+}
+
+const record = (fields: Record<string, unknown>) =>
+  JSON.stringify({ source: "messaging-gateway", at: "2026-12-01T09:55:00.000Z", ...fields });
+
+describe("sendAlerts (messaging-gateway's records, D-118 item 2)", () => {
+  const environment = "staging";
+
+  it("emails each record once with wording per outcome, then marks it sent and removes it", async () => {
+    const store = alertStore({
+      "alert:messaging-gateway:0001": record({ kind: "kill_switch_on", reason: "webhook_changed" }),
+      "alert:messaging-gateway:0002": record({
+        kind: "drift_reapplied",
+        settings: ["profile.webhook_url", "autoresp_unexpected.start_any"],
+      }),
+      "alert:messaging-gateway:0003": record({ kind: "reapply_failed", settings: ["number"] }),
+      "alert:messaging-gateway:0004": record({
+        kind: "not_converging",
+        settings: ["profile.ai_assistant_id"],
+      }),
+      "alert:messaging-gateway:0005": record({ kind: "kill_switch_on", reason: "unknown" }),
+      "uptime:lastRun": "x",
+    });
+    const mailer = recordingMailer();
+    expect(await sendAlerts({ store, mailer, now, environment })).toEqual({ sent: 5, unsent: 0 });
+    expect(mailer.sent.map((m) => m.subject)).toEqual([
+      "Kill switch ON (webhook changed)",
+      "Telnyx settings drifted and were put back",
+      "Telnyx settings could not be put back: act now",
+      "Telnyx settings keep changing: stopped putting them back today: act now",
+      "Kill switch ON (reason not recorded)",
+    ]);
+    expect(mailer.sent[1]?.lines).toContain("- profile.webhook_url");
+    expect(mailer.sent[1]?.lines.join(" ")).toContain("heydovo-staging");
+    expect(mailer.sent[2]?.lines.join(" ")).toMatch(/act now/i);
+    expect([...store.data.keys()].filter((k) => k.startsWith("alert:"))).toEqual([]);
+    expect(store.data.has("alert-sent:messaging-gateway:0001")).toBe(true);
+    await sendAlerts({ store, mailer, now, environment });
+    expect(mailer.sent).toHaveLength(5);
+  });
+
+  it("names the environment it runs in", async () => {
+    const store = alertStore({
+      "alert:messaging-gateway:0001": record({ kind: "reapply_failed", settings: ["profile"] }),
+    });
+    const mailer = recordingMailer();
+    await sendAlerts({ store, mailer, now, environment: "prod" });
+    const text = mailer.sent[0]?.lines.join(" ") ?? "";
+    expect(text).toContain("heydovo-prod");
+    expect(text).not.toContain("staging");
+  });
+
+  it("never twice: a record still listed after it was sent (KV is eventually consistent) is only removed", async () => {
+    const store = alertStore({
+      "alert:messaging-gateway:0001": record({ kind: "kill_switch_on", reason: "global_ceiling" }),
+      "alert-sent:messaging-gateway:0001": now.toISOString(),
+    });
+    const mailer = recordingMailer();
+    expect(await sendAlerts({ store, mailer, now, environment })).toEqual({ sent: 0, unsent: 0 });
+    expect(mailer.sent).toEqual([]);
+    expect(store.data.has("alert:messaging-gateway:0001")).toBe(false);
+  });
+
+  it("a sent marker that cannot be written still removes the record, so it is not sent again", async () => {
+    const store = alertStore({
+      "alert:messaging-gateway:0001": record({ kind: "kill_switch_on", reason: "global_ceiling" }),
+    });
+    store.put = (key, value) => {
+      if (key.startsWith("alert-sent:")) return Promise.reject(new Error("kv"));
+      store.data.set(key, value);
+      return Promise.resolve();
+    };
+    const mailer = recordingMailer();
+    await sendAlerts({ store, mailer, now, environment });
+    await sendAlerts({ store, mailer, now, environment });
+    expect(mailer.sent).toHaveLength(1);
+    expect(store.data.has("alert:messaging-gateway:0001")).toBe(false);
+  });
+
+  it("a failed email keeps the record for the next run", async () => {
+    const store = alertStore({
+      "alert:messaging-gateway:0001": record({ kind: "kill_switch_on", reason: "global_ceiling" }),
+    });
+    const failing: Mailer = { send: () => Promise.reject(new Error("send failed")) };
+    expect(await sendAlerts({ store, mailer: failing, now, environment })).toEqual({
+      sent: 0,
+      unsent: 1,
+    });
+    expect(store.data.has("alert:messaging-gateway:0001")).toBe(true);
+    const mailer = recordingMailer();
+    await sendAlerts({ store, mailer, now, environment });
+    expect(mailer.sent.map((m) => m.subject)).toEqual(["Kill switch ON (second budget ceiling)"]);
+  });
+
+  it("an unreadable or unexpected record is reported as such, never its raw content", async () => {
+    const store = alertStore({
+      "alert:messaging-gateway:0001": "{oops",
+      "alert:messaging-gateway:0002": record({
+        kind: "drift_reapplied",
+        settings: ["+12045550100"],
+      }),
+      "alert:messaging-gateway:0003": record({
+        kind: "kill_switch_on",
+        reason: "Bcc: x@example.com",
+      }),
+    });
+    const mailer = recordingMailer();
+    await sendAlerts({ store, mailer, now, environment });
+    expect(mailer.sent.map((m) => m.subject)).toEqual([
+      "An alert could not be read",
+      "An alert could not be read",
+      "An alert could not be read",
+    ]);
+    const all = JSON.stringify(mailer.sent);
+    expect(all).not.toContain("+12045550100");
+    expect(all).not.toContain("example.com");
+    expect(all).not.toContain("oops");
   });
 });

@@ -6,6 +6,7 @@ import worker, { AgentOrchestratorRelayApi, AuthSecurityLookupApi } from "../src
 import { uuidv7 } from "../src/lib/ids";
 import { createLogger } from "../src/lib/logger";
 import { relayModel, relayRpc } from "../src/relay";
+import type { Alert } from "../src/alerts";
 import type { RelayDeps, RelayInput, RelayStore } from "../src/relay";
 import type { Fetch } from "../src/telnyx-send";
 import { phoneHash } from "../src/webhook";
@@ -103,6 +104,7 @@ function setup(replies: Reply[] = [ok("Hi! What can I get you?")], now = NOW, st
     clock.now += stepMs;
   });
   const lines: string[] = [];
+  const alerts: Alert[] = [];
   const deps: RelayDeps = {
     apiKey: FAKE_TELNYX_API_KEY,
     fetch: t.fetcher,
@@ -114,8 +116,12 @@ function setup(replies: Reply[] = [ok("Hi! What can I get you?")], now = NOW, st
       correlationId: uuidv7(),
       sink: (l) => lines.push(l),
     }),
+    alert: (a) => {
+      alerts.push(a);
+      return Promise.resolve(true);
+    },
   };
-  return { deps, mem, requests: t.requests, lines };
+  return { deps, mem, requests: t.requests, lines, alerts };
 }
 
 /** The relay's prompt estimate: UTF-8 bytes of [messages, tools] / 3, rounded up. */
@@ -581,6 +587,8 @@ describe("relayModel: the global budget (D-060 item 7, D-078 rule 2, D-109 item 
     });
     expect(s.requests).toHaveLength(0);
     expect(s.lines.filter((l) => l.includes("relay_kill_switch_on"))).toHaveLength(1);
+    // One alert record for ops-monitor (D-118 item 2), only when this call set the switch.
+    expect(s.alerts).toEqual([{ kind: "kill_switch_on", reason: "global_ceiling" }]);
   });
 
   it("a call that crosses 100% flips the switch when its spend is recorded", async () => {
@@ -590,6 +598,7 @@ describe("relayModel: the global budget (D-060 item 7, D-078 rule 2, D-109 item 
     expect((await relayModel(s.deps, input())).status).toBe("ok");
     expect(s.mem.spend.get(DAY)?.reported).toBe(SHARE - 1 + Math.ceil(1_000 * 2.7 + 800 * 13.5));
     expect(s.mem.flags.has("kill_switch")).toBe(true);
+    expect(s.alerts).toEqual([{ kind: "kill_switch_on", reason: "global_ceiling" }]);
   });
 
   it("the kill switch refuses before anything is counted", async () => {

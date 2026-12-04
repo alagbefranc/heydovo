@@ -1,6 +1,7 @@
 import { SETTINGS_DEFAULTS } from "@heydovo/contracts";
 import { WorkerEntrypoint } from "cloudflare:workers";
 
+import { kvAlerter } from "./alerts";
 import { Config } from "./config";
 import { hyperdriveConnect, postgresDb, postgresRelayStore, postgresStore } from "./db";
 import { correlationIdFrom } from "./lib/correlation";
@@ -14,6 +15,8 @@ import { lookupRpc } from "./lookup";
 import { handleSend, reapSends } from "./outbound";
 import { publishAndReport } from "./publisher";
 import { relayRpc } from "./relay";
+import { desiredFor, driftDue, runDriftCheck } from "./settings";
+import type { DriftDeps } from "./settings";
 import { telnyxSender } from "./telnyx-send";
 import { importPublicKey } from "./verify";
 import { handleWebhook, sweepMedia } from "./webhook";
@@ -30,6 +33,8 @@ import { handleWebhook, sweepMedia } from "./webhook";
  * - RPC, slice 3: `AuthSecurityLookupApi.lookupNumber` (src/lookup.ts), for auth-security alone.
  * - RPC, slice 4: `AgentOrchestratorRelayApi.relayModel` (src/relay.ts), the model relay, for
  *   agent-orchestrator alone. Each entrypoint exposes one method; the default export has none.
+ * - slice 5, on the same cron: the Telnyx drift check (src/settings.ts) and alert records in OPS_KV
+ *   for ops-monitor (src/alerts.ts, D-118 item 2).
  */
 
 const keys = new WeakMap<object, Promise<CryptoKey>>();
@@ -55,6 +60,55 @@ function publishLater(
         log.warn("outbox_publish_failed", { errorType: (error as Error).name });
       }),
   );
+}
+
+/**
+ * The Telnyx drift check on the minute cron (src/settings.ts), every 5 minutes. Off locally; refuses
+ * to run when the vars differ from the repository's pinned profile or number. Never throws.
+ */
+async function checkDrift(env: Env, scheduledTime: number, base: Logger): Promise<void> {
+  if (!driftDue(scheduledTime)) return;
+  let log = base;
+  try {
+    const config = loadEnv(Config, env, log);
+    log = createLogger({
+      service: config.SERVICE_NAME,
+      correlationId: uuidv7(),
+      level: config.LOG_LEVEL,
+    });
+    const desired = desiredFor(
+      config.ENVIRONMENT,
+      config.TELNYX_MESSAGING_PROFILE_ID,
+      config.HEYDOVO_NUMBER_E164,
+    );
+    if (desired === "off") return;
+    if (typeof desired === "string") {
+      // "missing" (no desired state for a hosted environment) or "mismatch" (vars ≠ repository).
+      log.error("telnyx_drift_refused", { reason: desired });
+      return;
+    }
+    const relayStore = postgresRelayStore(hyperdriveConnect(env.HYPERDRIVE));
+    const kv = env.OPS_KV;
+    const deps: DriftDeps = {
+      apiKey: config.TELNYX_API_KEY,
+      fetch: (url, init) => fetch(url, init),
+      now: () => Date.now(),
+      log,
+      desired,
+      state: {
+        get: (key) => kv.get(key),
+        put: (key, value, ttlSeconds) =>
+          kv.put(key, value, ttlSeconds === undefined ? undefined : { expirationTtl: ttlSeconds }),
+        delete: (key) => kv.delete(key),
+      },
+      killSwitchOn: () => relayStore.killSwitchOn(),
+      flagKillSwitch: (reason) => relayStore.setFlag("kill_switch", new Date(), reason),
+      alert: kvAlerter(kv, () => Date.now(), log),
+    };
+    await runDriftCheck(deps);
+  } catch (error) {
+    log.error("telnyx_drift_failed", { errorType: (error as Error).name });
+  }
 }
 
 function sender(config: ReturnType<typeof loadEnv<typeof Config>>) {
@@ -113,20 +167,22 @@ export class AuthSecurityLookupApi extends WorkerEntrypoint<Env> {
 export class AgentOrchestratorRelayApi extends WorkerEntrypoint<Env> {
   async relayModel(input: unknown, meta: unknown): Promise<unknown> {
     return relayRpc(input, meta, (correlationId) => {
-      const log = createLogger({ service: serviceNameOf(this.env), correlationId });
+      let log = createLogger({ service: serviceNameOf(this.env), correlationId });
       let config: ReturnType<typeof loadEnv<typeof Config>>;
       try {
         config = loadEnv(Config, this.env, log);
       } catch {
         return undefined;
       }
+      log = createLogger({ service: config.SERVICE_NAME, correlationId, level: config.LOG_LEVEL });
       return {
         apiKey: config.TELNYX_API_KEY,
         fetch: (url, init) => fetch(url, init),
         now: () => Date.now(),
         store: postgresRelayStore(hyperdriveConnect(this.env.HYPERDRIVE)),
         hashKey: config.OPT_OUT_HASH_KEY,
-        log: createLogger({ service: config.SERVICE_NAME, correlationId, level: config.LOG_LEVEL }),
+        log,
+        alert: kvAlerter(this.env.OPS_KV, () => Date.now(), log),
       };
     });
   }
@@ -222,15 +278,21 @@ export default {
     publishLater(env, ctx, deps.log);
   },
 
-  async scheduled(_controller, env): Promise<void> {
+  async scheduled(controller, env): Promise<void> {
     const log = createLogger({ service: serviceNameOf(env), correlationId: uuidv7() });
     const deps = {
       store: postgresStore(hyperdriveConnect(env.HYPERDRIVE)),
       now: () => Date.now(),
       log,
     };
-    await reapSends(deps);
-    await sweepMedia(deps);
-    await publishNow(env, log);
+    // Independent of the sweeps: started first, never rejects, awaited whatever they do.
+    const drift = checkDrift(env, controller.scheduledTime, log);
+    try {
+      await reapSends(deps);
+      await sweepMedia(deps);
+      await publishNow(env, log);
+    } finally {
+      await drift;
+    }
   },
 } satisfies ExportedHandler<Env>;
