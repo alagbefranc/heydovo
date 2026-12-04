@@ -9,3 +9,9 @@
 # cross-spawn is pinned to 7.1.0 (pnpm overrides) and this line removed. The waiver covers
 # 2026-12-06 too, and ends at the start of 2026-12-07.
 CVE-2026-137199 exp:2026-12-07
+
+# D-122: cross-spawn 7.0.6, argument injection on Windows (a sister finding to D-069's, published after
+# it). Same package, same reach (ESLint only, CI on Linux, Workers cannot spawn processes), same fix
+# (7.1.0, allowed by the 7-day rule from 2026-12-05T18:48Z) and the same end: pinned then, this line
+# removed with D-069's.
+CVE-2026-137198 exp:2026-12-07

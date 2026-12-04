@@ -593,6 +593,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Decision** (the owner, 2026-12-01): a time-boxed waiver. `.trivyignore` ignores this one finding until 2026-12-06 (read as through that day: `exp:2026-12-07`, the date from which Trivy reports it again). On or after 2026-12-05, cross-spawn is pinned to 7.1.0 through pnpm overrides and the waiver is removed. Every other finding still blocks.
 - **Readings applied:** the npm package cross-spawn reaches the repository only through developer tools (ESLint, in `@heydovo/config`); Next.js keeps its own vendored copy, which the Worker does not bundle, and Workers cannot spawn processes; CI runs on Linux. 7.1.0 passes the release-age rule from 2026-12-05T18:48Z.
 - **Status:** Waiver applied; the pin is due on 2026-12-05 (docs/OPEN_ITEMS.md).
+- **Note (2026-12-04):** a second cross-spawn finding, CVE-2026-137198, has the same waiver and end (D-122).
 - **Note (2026-12-02):** the same pattern was applied, without a waiver, to CVE-2026-140009 (HIGH, ws 8.21.0, memory exhaustion through automatic pong replies; ws reaches the repository through miniflare under wrangler, @opennextjs/cloudflare and @cloudflare/vitest-plugin): pnpm-workspace.yaml's `overrides` pins ws 8.x to 8.23.0, which passed the 7-day rule (published 2026-11-12). `pnpm check` and the website's staging build passed. Reported to the owner the same day; the pin goes once miniflare ships a fixed ws.
 
 ### D-070 Local stores for every community, not "African grocers"
@@ -1289,3 +1290,9 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
   6. **A kill switch that cannot be stored (final review High):** the setting is still put back at once (D-075, docs/SECURITY.md), and the switch's reason is kept in OPS_KV (`messaging-gateway:pending_flip`, 7 days) and retried first on every run until it is stored (D-078 rule 4); the failure is emailed (item 2). If OPS_KV is down too, the flip is lost and only that day's failure email remains. ops-monitor names `number_moved` and no longer points to the audit log.
 - **Amends:** D-109 item 2 ("Telnyx's audit log polled every 5 minutes, beside the daily comparison"): the 5-minute interval now applies to the full comparison, and there is no audit-log poll; step 8 slice 5's design (services/messaging-gateway/CLAUDE.md).
 - **Status:** Approved.
+
+### D-122 The same time-boxed waiver for a second cross-spawn CVE
+- **Question:** on 2026-12-04, CI's Trivy scan began blocking every pull request on CVE-2026-137198 (high), argument injection in cross-spawn 7.0.6 on Windows, published after D-069. D-069 waives only CVE-2026-137199, and every other finding still blocks.
+- **Decision** (the owner's standing instruction of 2026-12-03, recommended option; confirmed by the owner on 2026-12-04, "Okay commit"): the same waiver as D-069, on the same readings. `.trivyignore` ignores this one finding until the same end (`exp:2026-12-07`). On or after 2026-12-05T18:48Z, cross-spawn is pinned to 7.1.0 through pnpm overrides, which fixes both, and both lines are removed. Every other finding still blocks.
+- **Readings applied:** D-069's: the package reaches the repository only through ESLint (`@heydovo/config`); CI runs on Linux; Workers cannot spawn processes. Trivy lists 7.1.0 and 6.0.7 as the fixed versions.
+- **Status:** Approved by the owner (2026-12-04); the pin is due on 2026-12-05, with D-069's (docs/OPEN_ITEMS.md).
