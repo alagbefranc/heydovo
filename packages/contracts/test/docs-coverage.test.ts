@@ -36,7 +36,7 @@ const METHODS: Record<string, string> = {
   "catalogue-quotes-service":
     "searchProducts searchServices getProducts upsertProduct bulkUpload upsertService createQuoteRequest submitQuote acceptQuote getRankingWeights listVendorProducts listVendorServices",
   "order-booking-service":
-    "createDraft updateDraft requestConfirmation createBookingDraft requestBookingConfirmation getStatus cancel switchFulfilment accept decline proposeSubstitution markReady verifyPickupCode updateBookingStatus submitFinalQuote chooseOverCapOption requestExtraConfirmation listVendorOrders listVendorBookings",
+    "createDraft updateDraft requestConfirmation markSummaryShown createBookingDraft requestBookingConfirmation getStatus cancel switchFulfilment accept decline proposeSubstitution markReady verifyPickupCode updateBookingStatus submitFinalQuote chooseOverCapOption requestExtraConfirmation listVendorOrders listVendorBookings",
   "wallet-payments-service":
     "getBalance createTopUpLink hold capture release createPaymentLink refund getLedger runPayouts createConnectOnboardingLink closeWallet getVendorStatement getCheckoutUrl getChargebackCase submitChargebackEvidence compensateVendor listVendorPayouts getVendorEarnings",
   "messaging-gateway": "lookupNumber relayModel",
@@ -73,9 +73,9 @@ describe("the registry holds exactly what the docs list", () => {
     expect(sorted(ALL_EVENTS.map((def) => def.type))).toEqual(sorted(words(EVENTS)));
   });
 
-  it("146 RPC methods across 12 services", () => {
-    expect(Object.values(METHODS).flatMap(words)).toHaveLength(146);
-    expect(ALL_METHODS).toHaveLength(146);
+  it("147 RPC methods across 12 services", () => {
+    expect(Object.values(METHODS).flatMap(words)).toHaveLength(147);
+    expect(ALL_METHODS).toHaveLength(147);
     expect(sorted(Object.keys(RPC))).toEqual(sorted(Object.keys(METHODS)));
     for (const [service, names] of Object.entries(METHODS)) {
       const registered = ALL_METHODS.filter((def) => def.service === service).map(

@@ -667,6 +667,10 @@
     "status": "draft",
     "fingerprint": "ddf65490ce08cf70"
   },
+  "rpc:order-booking-service.markSummaryShown@1": {
+    "status": "draft",
+    "fingerprint": "e58186b215b43b82"
+  },
   "rpc:order-booking-service.proposeSubstitution@1": {
     "status": "draft",
     "fingerprint": "c2672d9072081715"

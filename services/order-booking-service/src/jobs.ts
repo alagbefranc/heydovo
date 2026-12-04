@@ -76,6 +76,10 @@ async function step(
     } else if (expire || late) {
       await withOrder(deps, SYSTEM, order.id, async (tx, locked) => {
         if (locked.status !== order.status) return;
+        // Marked shown again meanwhile (markSummaryShown): it lives on.
+        if (!late && now <= locked.summaryShownAt.getTime() + settings.summaryTtlMin * 60_000) {
+          if (locked.status === "DRAFT" || locked.status === "SUMMARY_SHOWN") return;
+        }
         if (late) await autoCancel(tx, deps, locked, correlationId);
         else await transition(tx, deps.now, locked, "EXPIRED", { kind: "system" });
       });

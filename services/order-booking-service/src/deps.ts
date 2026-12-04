@@ -32,7 +32,7 @@ export interface Clients {
   catalogue: RpcClient<typeof catalogueQuotesMethods, "getProducts">;
   delivery: RpcClient<typeof deliveryServiceMethods, "quote" | "book" | "cancel">;
   vendors: RpcClient<typeof vendorServiceMethods, "getVendor">;
-  users: RpcClient<typeof userServiceMethods, "listAddresses">;
+  users: RpcClient<typeof userServiceMethods, "listAddresses" | "getById">;
 }
 
 export const CLIENT_METHODS = {
@@ -48,7 +48,7 @@ export const CLIENT_METHODS = {
   catalogue: ["getProducts"] as const,
   delivery: ["quote", "book", "cancel"] as const,
   vendors: ["getVendor"] as const,
-  users: ["listAddresses"] as const,
+  users: ["listAddresses", "getById"] as const,
 };
 
 /** Whether the customer has a card saved in the Vault (wallet step 12; no contract method yet). */
@@ -71,6 +71,15 @@ export interface Deps {
    * under, so a retry of the same attempt counts once. Without it the hand-over is UNAVAILABLE.
    */
   pickupAttemptKey?: string | undefined;
+  /**
+   * The store's display name and public contact phone for the courier (D-128 item 1; never a staff
+   * member's number, D-074), from vendor-service. Undefined when it cannot say (no public phone).
+   */
+  storeContact: (
+    vendorId: string,
+    locationId: string,
+    correlationId: string,
+  ) => Promise<{ storeName: string; storePhone: string } | undefined>;
 }
 
 const notYet = (what: string) => () => Promise.reject(new Error(`${what} is not built yet`));
@@ -81,6 +90,11 @@ const notYet = (what: string) => () => Promise.reject(new Error(`${what} is not 
  */
 export const noTaxRates: Deps["taxRates"] = notYet("the tax-rate config");
 export const noVault: Vault = { hasSavedCard: () => Promise.resolve(false) };
+/**
+ * shortcut: vendor-service's method for the store's public phone is being built (D-128 item 1).
+ * Until it is bound, no courier details: delivery-service's `book` answers UNAVAILABLE as before.
+ */
+export const noStoreContact: Deps["storeContact"] = () => Promise.resolve(undefined);
 export const defaultSettings: Deps["settings"] = () => Promise.resolve(Settings.parse({}));
 
 export const SYSTEM: Actor = { kind: "system" };

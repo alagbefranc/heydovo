@@ -1,4 +1,4 @@
-import { authSecurityMethods, WEB_ENTRYPOINT } from "@heydovo/contracts";
+import { AUTH_AGENT_ENTRYPOINT, authSecurityMethods, WEB_ENTRYPOINT } from "@heydovo/contracts";
 import { createExecutionContext } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { describe, expect, it, vi } from "vitest";
@@ -7,6 +7,7 @@ import allowListJson from "../../../infra/bindings/allow-list.json?raw";
 import wranglerText from "../wrangler.jsonc?raw";
 import worker, {
   AdminPortalApi,
+  AgentApi,
   OrderBookingApi,
   SecurePagesApi,
   VendorPortalApi,
@@ -50,13 +51,23 @@ const EXPECTED: Record<string, readonly string[]> = {
   WalletApi: ["createSecureLink", "redeemApproval", "redeemStaffApprovals"],
   // Slice 5: order-booking's ready link joins its entrypoint (D-085 reading 3).
   OrderBookingApi: ["createSecureLink", "createVendorActionLink", "getSpendAllowance"],
+  // D-128 item 2: agent-orchestrator's, exactly the contract's AUTH_AGENT_ENTRYPOINT.
+  AgentApi: [...AUTH_AGENT_ENTRYPOINT.methods].sort(),
 };
 /** Who binds each internal entrypoint: the contract's single caller of its methods. */
 const CALLERS: Record<string, string> = {
   WalletApi: "wallet-payments-service",
   OrderBookingApi: "order-booking-service",
+  AgentApi: "agent-orchestrator",
 };
-const CLASSES = { SecurePagesApi, VendorPortalApi, AdminPortalApi, WalletApi, OrderBookingApi };
+const CLASSES = {
+  SecurePagesApi,
+  VendorPortalApi,
+  AdminPortalApi,
+  WalletApi,
+  OrderBookingApi,
+  AgentApi,
+};
 const ALL_METHODS = Object.keys(authSecurityMethods);
 const SLICE_METHODS = Object.values(EXPECTED).flat();
 
@@ -232,6 +243,76 @@ describe("the real configuration over RPC", () => {
     ).rejects.toMatchObject({ code: "UNAVAILABLE" });
     await expect(
       call("SecurePagesApi", "useVendorActionLink", { token: newLinkToken() }),
+    ).rejects.toMatchObject({ code: "UNAVAILABLE" });
+  });
+
+  it("AgentApi over RPC: only the agent's five link purposes; every other is refused before anything is asked (D-128 item 2)", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const userId = uuidv7();
+    const link = (purpose: string) =>
+      call("AgentApi", "createSecureLink", {
+        purpose,
+        userId,
+        idempotencyKey: `link:agent-${purpose}`,
+      });
+    // Allowed: reached the handler, which fails closed here (no link base URL in the test config).
+    for (const purpose of AUTH_AGENT_ENTRYPOINT.linkPurposes) {
+      await expect(link(purpose), purpose).rejects.toMatchObject({ code: "UNAVAILABLE" });
+    }
+    // Everything else, money and the Vault first: FORBIDDEN, before the configuration is read.
+    for (const purpose of [
+      "pin_approve",
+      "pay_link",
+      "topup",
+      "track",
+      "muse_link",
+      "privacy",
+      "clients",
+      "vendor_action",
+      "passkey_register",
+      "email_confirm",
+      "factor_cancel",
+      "factor_undo",
+    ]) {
+      await expect(link(purpose), purpose).rejects.toMatchObject({ code: "FORBIDDEN" });
+    }
+    await expect(
+      call("AgentApi", "createSecureLink", {
+        purpose: "pin_approve",
+        userId,
+        refType: "order",
+        refId: uuidv7(),
+        amountCents: 4250,
+        summaryHash: "a".repeat(64),
+        idempotencyKey: "link:agent-approve",
+      }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    // The other four reach their handlers and fail closed without a database.
+    const phoneE164 = "+14165550167";
+    await expect(call("AgentApi", "getCommandPolicy", { phoneE164 })).rejects.toMatchObject({
+      code: "UNAVAILABLE",
+    });
+    await expect(
+      call("AgentApi", "recordCommandSignal", {
+        phoneE164,
+        kind: "plain_decline",
+        idempotencyKey: "signal:agent",
+      }),
+    ).rejects.toMatchObject({ code: "UNAVAILABLE" });
+    await expect(
+      call("AgentApi", "issueActionCode", {
+        phoneE164,
+        staffId: uuidv7(),
+        actions: ["accept"],
+        idempotencyKey: "action:agent",
+      }),
+    ).rejects.toMatchObject({ code: "UNAVAILABLE" });
+    await expect(
+      call("AgentApi", "verifyActionCode", {
+        phoneE164,
+        action: "accept",
+        buttonToken: "A".repeat(22),
+      }),
     ).rejects.toMatchObject({ code: "UNAVAILABLE" });
   });
 

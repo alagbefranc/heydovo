@@ -66,6 +66,8 @@ export const ERROR_CODES = {
   PICKUP_CODE_INCORRECT: 400,
   PICKUP_CODE_LOCKED: 423,
   NOT_ELIGIBLE: 409,
+  /** A delivery needs the customer's first name for the courier; Dovo asks and saves it (D-129). */
+  FIRST_NAME_REQUIRED: 422,
 
   // Money (wallet-payments)
   INSUFFICIENT_FUNDS: 402,

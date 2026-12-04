@@ -509,6 +509,14 @@ export async function requestConfirmation(
     ) {
       throw refuse("SUMMARY_CHANGED");
     }
+    // D-129: the courier needs the customer's first name; Dovo asks for it before payment and
+    // saves it to the profile, then asks again with this summary. Never invented; pickup never asks.
+    if (
+      order.fulfilment === "delivery" &&
+      !(await hasFirstName(deps, order.userId, correlationId))
+    ) {
+      throw refuse("FIRST_NAME_REQUIRED");
+    }
     const fresh = await price(deps, correlationId, {
       userId: order.userId,
       vendorId: order.vendorId,
@@ -554,7 +562,11 @@ export async function requestConfirmation(
       SYSTEM,
       order.id,
       async (tx, locked) => {
-        if (locked.status !== "SUMMARY_SHOWN" || locked.summaryHash !== input.summaryHash) {
+        if (
+          locked.status !== "SUMMARY_SHOWN" ||
+          locked.summaryHash !== input.summaryHash ||
+          deps.now() > locked.summaryShownAt.getTime() + settings.summaryTtlMin * MINUTE
+        ) {
           throw refuse("SUMMARY_CHANGED");
         }
         // A fresh quote within the cap keeps the fee shown (§19 step 2); its id is what is booked.
@@ -584,6 +596,55 @@ export async function requestConfirmation(
       { key: k },
     );
   });
+}
+
+/** Whether user-service holds a first name (not blank) for the customer (D-129). */
+async function hasFirstName(deps: Deps, userId: string, correlationId: string): Promise<boolean> {
+  const profile = await deps.clients.users.getById({ userId }, { correlationId });
+  return (profile.firstName?.trim() ?? "") !== "";
+}
+
+/**
+ * The agent's code sent the summary (D-128 item 2): its `summaryTtlMin` counts from now (§4), so
+ * requestConfirmation's "shown less than 30 minutes ago" is checked against when it was sent. Only
+ * the current summary, and only while it lives: an expired one is never brought back.
+ */
+export async function markSummaryShown(
+  deps: Deps,
+  input: In<"markSummaryShown">,
+  _correlationId: string,
+) {
+  return keyed(deps, SYSTEM, "markSummaryShown", input, (k) =>
+    withOrder(
+      deps,
+      SYSTEM,
+      input.draftId,
+      async (tx, order) => {
+        if (order.status !== "SUMMARY_SHOWN") throw refuse("INVALID_TRANSITION");
+        const settings = await deps.settings();
+        // Marked only within `summaryTtlMin` of being priced (`updatedAt`: the draft's last change,
+        // which a mark leaves alone), so a summary never lives more than twice that, however often
+        // it is marked; and only while it lives.
+        const ttl = settings.summaryTtlMin * MINUTE;
+        if (
+          order.summaryHash !== input.summaryHash ||
+          deps.now() > order.summaryShownAt.getTime() + ttl ||
+          deps.now() > order.updatedAt.getTime() + ttl
+        ) {
+          throw refuse("SUMMARY_CHANGED");
+        }
+        order.summaryShownAt = new Date(deps.now());
+        return recordKey(tx, k, {
+          draftId: order.id,
+          summaryHash: order.summaryHash,
+          summaryExpiresAt: new Date(
+            order.summaryShownAt.getTime() + settings.summaryTtlMin * MINUTE,
+          ).toISOString(),
+        });
+      },
+      { key: k },
+    ),
+  );
 }
 
 /** Never the pickup code, nor anything that would let someone collect the order (§16). */
