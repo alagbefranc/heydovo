@@ -1,0 +1,159 @@
+import type { Envelope } from "@heydovo/contracts";
+
+import { refuse } from "../src/refuse";
+import type { Actor, KeyedRow, OrderRow, StatusEventRow, Store, Tx } from "../src/store";
+
+/**
+ * An in-memory Store for the logic tests. Transactions run one at a time (as the row lock makes
+ * two actions on one order take turns) and a transaction that throws leaves nothing behind, as a
+ * rollback would.
+ */
+export interface MemoryState {
+  orders: OrderRow[];
+  statusEvents: StatusEventRow[];
+  keyed: Map<string, KeyedRow>;
+  events: Envelope[];
+  seen: Set<string>;
+}
+
+const OPEN = [
+  "DRAFT",
+  "SUMMARY_SHOWN",
+  "AWAITING_PAYMENT",
+  "CONFIRMED",
+  "ACCEPTED",
+  "PREPARING",
+  "READY",
+  "COURIER_ASSIGNED",
+  "PICKED_UP",
+  "READY_FOR_PICKUP",
+];
+
+export function createMemoryStore() {
+  let state: MemoryState = {
+    orders: [],
+    statusEvents: [],
+    keyed: new Map(),
+    events: [],
+    seen: new Set(),
+  };
+  const actors: Actor[] = [];
+  let queue: Promise<unknown> = Promise.resolve();
+  const copy = <T>(value: T): T => structuredClone(value);
+  const clone = (s: MemoryState): MemoryState => ({
+    orders: copy(s.orders),
+    statusEvents: copy(s.statusEvents),
+    keyed: new Map(s.keyed),
+    events: [...s.events],
+    seen: new Set(s.seen),
+  });
+
+  const txOf = (s: MemoryState, actor: Actor): Tx => ({
+    order: (id) => Promise.resolve(copy(s.orders.find((o) => o.id === id))),
+    orderByRef: (ref) => Promise.resolve(copy(s.orders.find((o) => o.ref === ref))),
+    insertOrder: (row) => {
+      if (s.orders.some((o) => o.id === row.id || o.idempotencyKey === row.idempotencyKey)) {
+        return Promise.reject(refuse("IDEMPOTENCY_KEY_REUSED"));
+      }
+      if (s.orders.some((o) => o.ref === row.ref)) return Promise.resolve(false);
+      s.orders.push(copy(row));
+      return Promise.resolve(true);
+    },
+    saveOrder: (row) => {
+      const i = s.orders.findIndex((o) => o.id === row.id);
+      if (i < 0) return Promise.reject(new Error("no such order"));
+      s.orders[i] = copy(row);
+      return Promise.resolve();
+    },
+    vendorOrders: (f) => {
+      let rows = s.orders
+        .filter(
+          (o) =>
+            o.vendorId === f.vendorId &&
+            (f.locationIds === undefined || f.locationIds.includes(o.locationId)) &&
+            (f.statuses === undefined || f.statuses.includes(o.status)) &&
+            (f.from === undefined || o.createdAt >= f.from) &&
+            (f.to === undefined || o.createdAt < f.to),
+        )
+        .sort((a, b) => (a.id < b.id ? 1 : -1));
+      if (f.after !== undefined) rows = rows.filter((o) => f.after === undefined || o.id < f.after);
+      return Promise.resolve(copy(rows.slice(0, f.limit)));
+    },
+    openOrders: (limit, after) =>
+      Promise.resolve(
+        copy(
+          s.orders
+            .filter((o) => OPEN.includes(o.status) || o.settlements.some((x) => x.done !== true))
+            .filter((o) => after === undefined || o.id > after)
+            .sort((a, b) => (a.id < b.id ? -1 : 1))
+            .slice(0, limit),
+        ),
+      ),
+    userOrders: (userId) => Promise.resolve(copy(s.orders.filter((o) => o.userId === userId))),
+    ordersToErase: (at, limit) =>
+      Promise.resolve(
+        copy(
+          s.orders
+            .filter(
+              (o) => o.eraseAfter !== undefined && o.eraseAfter <= at && o.dropoff !== undefined,
+            )
+            .slice(0, limit),
+        ),
+      ),
+    addStatusEvent: (row) => {
+      // 0029's status_events_insert: a customer or vendor records only its own change (42501).
+      if (actor.kind !== "system" && row.actorKind !== actor.kind) {
+        return Promise.reject(new Error("RLS: status event as another actor"));
+      }
+      s.statusEvents.push(copy(row));
+      return Promise.resolve();
+    },
+    statusEvents: (refType, refId) =>
+      Promise.resolve(
+        copy(s.statusEvents.filter((e) => e.refType === refType && e.refId === refId)),
+      ),
+    lockKey: () => Promise.resolve(),
+    keyed: (method, key) => Promise.resolve(copy(s.keyed.get(`${method}:${key}`))),
+    putKeyed: (method, key, row) => {
+      if (s.keyed.has(`${method}:${key}`)) return Promise.reject(refuse("IDEMPOTENCY_KEY_REUSED"));
+      s.keyed.set(`${method}:${key}`, copy(row));
+      return Promise.resolve();
+    },
+    deleteKeyedBefore: (before, limit) => {
+      const old = [...s.keyed].filter(([, row]) => row.createdAt < before).slice(0, limit);
+      for (const [k] of old) s.keyed.delete(k);
+      return Promise.resolve(old.length);
+    },
+    writeEvent: (envelope) => {
+      s.events.push(copy(envelope));
+      return Promise.resolve();
+    },
+    isRecorded: (id) => Promise.resolve(s.seen.has(id)),
+    recordEvent: (id) => {
+      const first = !s.seen.has(id);
+      s.seen.add(id);
+      return Promise.resolve(first);
+    },
+  });
+
+  const store: Store = {
+    tx<T>(actor: Actor, work: (tx: Tx) => Promise<T>): Promise<T> {
+      const run = queue.then(async () => {
+        actors.push(actor);
+        const draft = clone(state);
+        const result = await work(txOf(draft, actor));
+        state = draft;
+        return result;
+      });
+      queue = run.catch(() => undefined);
+      return run;
+    },
+  };
+  return {
+    store,
+    actors,
+    get state(): MemoryState {
+      return state;
+    },
+  };
+}

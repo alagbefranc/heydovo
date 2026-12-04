@@ -75,6 +75,7 @@ Kinds: **secret** (encrypted Worker secret / Secrets Store), **var** (plain Wran
 | | PRODUCT_IMAGES, IMAGES | binding | R2 + Cloudflare Images |
 | order-booking-service | ORDER_WORKFLOW, BOOKING_WORKFLOW | binding | Cloudflare Workflows |
 | | Bindings to wallet `OrderBookingApi`, delivery, catalogue, auth, vendor | binding | |
+| | PICKUP_ATTEMPT_KEY | secret | HMAC key for a wrong pickup code's record (D-127 item 5): the record keeps an HMAC of the request key, the order and the typed code, never the code; 32 to 512 printable characters with no spaces (any other value stops the Worker's start-up config check), random, this service's own (never another service's), never logged. Without it `verifyPickupCode` answers UNAVAILABLE. Local: a made-up value in `.dev.vars` (`.dev.vars.example`); tests: a made-up value |
 | wallet-payments-service | STRIPE_SECRET_KEY | secret | Restricted key |
 | | STRIPE_WEBHOOK_SECRET | secret | Platform webhooks |
 | | STRIPE_CONNECT_WEBHOOK_SECRET | secret | Connect webhooks |
@@ -89,6 +90,7 @@ Kinds: **secret** (encrypted Worker secret / Secrets Store), **var** (plain Wran
 | | VAPID_PUBLIC_KEY | var | Web Push |
 | | VAPID_PRIVATE_KEY | secret | Web Push |
 | reviews-disputes-service | EVIDENCE_BUCKET | binding | R2, private |
+| | EVIDENCE_COPIES | binding | r2-backup's `EvidenceCopiesApi` (docs/CONTRACTS.md; D-061): erases the backup copies of deleted evidence |
 | mcp-connector-service | OAUTH_KV | binding | OAuth provider storage |
 | | OAUTH_COOKIE_KEY | secret | [CONFIRM per OAuth library] |
 | admin-service | ACCESS_TEAM_DOMAIN, ACCESS_AUD | var | |
@@ -128,7 +130,7 @@ A third environment, `test-providers` (D-127), holds the provider test keys for 
 | SENTRY_AUTH_TOKEN | Release uploads |
 | SNYK_TOKEN | If Snyk is used |
 | TEST_STRIPE_SECRET_KEY / TEST_STRIPE_PUBLISHABLE_KEY | Environment `test-providers` only: Stripe sandbox "heydovo sandbox" test keys for the real tests (D-126, D-127); must start `sk_test_`/`pk_test_`; a restricted test key is [CONFIRM] |
-| TEST_UBER_DIRECT_CUSTOMER_ID / _CLIENT_ID / _CLIENT_SECRET | Environment `test-providers` only: Uber Direct's Test app, for the real tests (D-127); every answer that carries a mode flag must say `live_mode: false`; a run needs the customer id and client id to equal the environment variables `TEST_UBER_DIRECT_EXPECTED_CUSTOMER_ID` and `TEST_UBER_DIRECT_EXPECTED_CLIENT_ID`, checked before any Uber request |
+| TEST_UBER_DIRECT_CUSTOMER_ID / _CLIENT_ID / _CLIENT_SECRET | Environment `test-providers` only: Uber Direct's Test app, for the real tests (D-127); every answer that carries a mode flag must say `live_mode: false`; a request needs the customer id and the client id to equal the environment variables `TEST_UBER_DIRECT_EXPECTED_CUSTOMER_ID` and `TEST_UBER_DIRECT_EXPECTED_CLIENT_ID` (the Test app's ids, which differ from production's), checked before any request |
 
 ## Not in any app
 Telnyx, Stripe, Meta Business, Cloudflare, Supabase and Uber dashboard logins: in the team password manager, each with 2FA, owner-only where possible. The Telnyx account is shared with the owner's other projects (D-073 item 4): its users can read Hey Dovo's message records, links and one-time codes included, so keep them few, each with 2FA (docs/design/telnyx-assistant.md 3.4). The Supabase dashboard login is owner-only, since Supabase's platform roles read every schema (D-059). The Google login method for the admin portal's Zero Trust Access is added by the owner in the Zero Trust dashboard, so its client secret is never in Terraform state or the repository; Terraform refers to it by id (D-060).

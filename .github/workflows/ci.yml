@@ -68,6 +68,10 @@ jobs:
       # Cloudflare credential exists in this job (Wrangler only packages, D-126 item 2).
       - name: catalogue-quotes-service with vendor-service
         run: pnpm --filter @heydovo/catalogue-quotes-service test:integration
+      - name: reviews-disputes-service with r2-backup
+        # Runs even when the step above failed, so one red suite never hides the other's result.
+        if: ${{ !cancelled() }}
+        run: pnpm --filter @heydovo/reviews-disputes-service test:integration
 
   secrets:
     name: Secret scan (gitleaks)
