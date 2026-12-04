@@ -36,8 +36,7 @@ const notYet = (what: string) => () => Promise.reject(new Error(`${what} is not 
  * - Courier details: the names, phones and items a courier needs are not in `book`'s input and no
  *   contract carries them yet (owner question; order-booking is step 13), so book answers
  *   UNAVAILABLE in a deployed Worker.
- * - The Uber Direct webhook's signing method is [CONFIRM] (docs/ENV.md, OPEN_ITEMS), so every
- *   webhook is refused (401) until it is confirmed and built.
+ * - Without UBER_DIRECT_WEBHOOK_SIGNING_KEY every webhook is refused (401); with it, src/signature.ts.
  */
 export const noCourierDetails: CourierDetailsSource = {
   forOrder: notYet("courier details for an order"),

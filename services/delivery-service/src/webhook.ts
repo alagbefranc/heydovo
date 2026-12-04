@@ -10,17 +10,22 @@ import { uberStatus } from "./uber-direct";
 
 /**
  * Uber Direct's delivery status webhook (POST /webhooks/uber-direct; docs/THREAT_MODEL.md, the
- * provider boundary). Verified first (`deps.verifyWebhook`; the method is [CONFIRM], so the
- * deployed Worker refuses every request until it is built), 64 KiB at most, parsed with zod, then
+ * provider boundary). Verified first on the raw body (`deps.verifyWebhook`: src/signature.ts with
+ * UBER_DIRECT_WEBHOOK_SIGNING_KEY; without the key every request is refused), 64 KiB at most, parsed with zod, then
  * in one transaction: deduped by Uber's event id, mapped to our status and applied only forward
  * (a late or repeated event never moves a delivery back; an ended one never changes), with its
  * event. Kept from the payload: the status, the ETA, an https tracking link and the courier's
  * first name; never the courier's phone, the addresses or the rest.
- * A delivery we do not know yet (its booking not recorded yet) answers 404 without recording the
- * event, so Uber delivers it again. Other kinds (courier location updates) are acknowledged.
+ * A delivery we do not know yet (its booking not recorded yet) answers 503, after the signature
+ * check and without recording the event id (a recorded id would dedupe Uber's retry away): Uber
+ * sends a webhook again only after a 5xx or a timeout (3 sends at most). An event older than 24
+ * hours ([CONFIRM], D-127) is answered 200 and logged; what is still missing is for the reconcile
+ * pass (not built yet, docs/PENDING.md). Other kinds (courier location updates) are acknowledged.
  */
 
 const MAX_BODY_BYTES = 64 * 1024;
+/** An unknown delivery's event is answered 503 (Uber retries) until it is this old. */
+const UNKNOWN_DELIVERY_RETRY_MS = 24 * 3_600_000;
 const Id = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 
 const Event = z.looseObject({
@@ -28,6 +33,7 @@ const Event = z.looseObject({
   id: Id.optional(),
   delivery_id: Id.optional(),
   status: z.string().max(60).optional(),
+  created: z.iso.datetime({ offset: true }).optional().catch(undefined),
   data: z
     .looseObject({
       dropoff_eta: z.iso.datetime({ offset: true }).optional().catch(undefined),
@@ -94,8 +100,14 @@ export async function handleWebhook(
   return deps.store.tx(async (tx) => {
     const row = await tx.deliveryByProviderId("uber_direct", providerDeliveryId);
     if (row === undefined) {
+      // [CONFIRM] the bound (D-127): after 24 hours Uber's retries are not worth asking for.
+      const created = event.created === undefined ? undefined : Date.parse(event.created);
+      if (created !== undefined && deps.now() - created > UNKNOWN_DELIVERY_RETRY_MS) {
+        log.warn("webhook_unknown_delivery_dropped", { provider: "uber_direct" });
+        return 200;
+      }
       log.warn("webhook_unknown_delivery", { provider: "uber_direct" });
-      return 404;
+      return 503;
     }
     const fresh = await tx.recordProviderEvent({
       provider: "uber_direct",

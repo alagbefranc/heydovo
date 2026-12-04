@@ -1,0 +1,56 @@
+name: delivery-service provider tests
+
+# delivery-service's real tests against Uber Direct's Test app (D-126, D-127). Its own workflow so
+# that no newer push cancels a run that has booked deliveries (ci.yml cancels superseded runs).
+on:
+  push:
+
+permissions:
+  contents: read
+
+env:
+  WRANGLER_SEND_METRICS: "false"
+  TURBO_TELEMETRY_DISABLED: "1"
+  DO_NOT_TRACK: "1"
+
+jobs:
+  delivery-provider:
+    name: delivery-service real tests (Uber Direct's Test app, D-126, D-127)
+    # Pushes to the default branch or a claude/* branch only (the environment admits only those);
+    # every commit of a pull request is a push to its claude/* branch, so it is tested there.
+    if: >-
+      startsWith(github.ref, 'refs/heads/claude/') ||
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: test-providers
+    # One run at a time against the Test app (200 requests per 10 minutes). A newer push never
+    # cancels a running job, so its afterAll cancels the deliveries it made (ci.yml's workflow-level
+    # group would, so the job is not there); a newer run may replace one still waiting, which then
+    # shows as cancelled having booked nothing. A timeout or a manual cancel can still leave a
+    # Test-app delivery uncancelled.
+    concurrency:
+      group: uber-direct-test-app
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # CI is set: without Docker, the secrets or the variables, or when an id is not the Test
+      # app's, the suite fails before any Uber request (never skips). A run asks for one token and
+      # books two deliveries, each cancelled and checked; every answer must say live_mode false.
+      - name: delivery-service against Uber Direct's Test app
+        # The secrets only in this step, never in the install step's scripts.
+        env:
+          TEST_UBER_DIRECT_CUSTOMER_ID: ${{ secrets.TEST_UBER_DIRECT_CUSTOMER_ID }}
+          TEST_UBER_DIRECT_CLIENT_ID: ${{ secrets.TEST_UBER_DIRECT_CLIENT_ID }}
+          TEST_UBER_DIRECT_CLIENT_SECRET: ${{ secrets.TEST_UBER_DIRECT_CLIENT_SECRET }}
+          TEST_UBER_DIRECT_EXPECTED_CUSTOMER_ID: ${{ vars.TEST_UBER_DIRECT_EXPECTED_CUSTOMER_ID }}
+          TEST_UBER_DIRECT_EXPECTED_CLIENT_ID: ${{ vars.TEST_UBER_DIRECT_EXPECTED_CLIENT_ID }}
+        run: pnpm --filter @heydovo/delivery-service test:integration
