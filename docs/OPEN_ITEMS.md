@@ -120,4 +120,4 @@ Accepted by choice, to keep the conversation low-friction:
 - When a mapped sign-in's email differs from its stored `staff_roles.email`, the workflow stops and never changes the stored email. Whether it should update it instead. [CONFIRM] (infra/CLAUDE.md, D-084 reading 4)
 
 ## Dependencies
-- On or after 2026-12-05: pin cross-spawn to 7.1.0 (pnpm overrides in `pnpm-workspace.yaml`), check `pnpm why cross-spawn -r` shows only 7.1.0, and remove the CVE-2026-137199 line from `.trivyignore` (D-069). The waiver ends at the start of 2026-12-07 either way.
+- On or after 2026-12-05: pin cross-spawn to 7.1.0 (pnpm overrides in `pnpm-workspace.yaml`), check `pnpm why cross-spawn -r` shows only 7.1.0, and remove the CVE-2026-137199 (D-069) and CVE-2026-137198 (D-122) lines from `.trivyignore`. The waiver ends at the start of 2026-12-07 either way.
