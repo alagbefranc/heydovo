@@ -60,7 +60,7 @@ Change the schema first, version it, and keep old versions working until every c
 | quote.requested / quote.sent / quote.accepted / quote.expired | catalogue | agent, order-booking, notification | quoteId, userId, vendorId, amountCents |
 | order.draft_created | order-booking | analytics | orderId, totals |
 | order.awaiting_payment | order-booking | agent | orderId, method, linkUrl? |
-| order.confirmed | order-booking | notification (vendor), agent, analytics | orderId, vendorId, fulfilment, totals |
+| order.confirmed | order-booking | notification (vendor), agent, analytics, reviews (eligibility, step 15) | orderId, vendorId, fulfilment, totals |
 | order.accepted / order.declined | order-booking | agent, analytics | orderId, reason? |
 | order.substitution_proposed / order.item_refunded | order-booking | agent | orderId, items |
 | order.ready | order-booking | agent | orderId, readyAt, pickupCode? (pickup orders only; never logged or stored by the consumer) |
