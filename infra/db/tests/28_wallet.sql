@@ -687,12 +687,12 @@ select is(pg_temp.w($sql$select user_id, carry_cents, completed_orders, last_com
 select is(pg_temp.w($sql$insert into wallet.chargebacks (id, dispute_id, hold_id, user_id,
   ref_type, ref_id, vendor_id, amount_cents, status, evidence_due_at, opened_at)
   values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)$sql$, :'sys',
-  array[:'cb_1', 'dp_probeDispute1', :'hold_1', :'user_a', 'order', :'order_1', :'vendor_v', '4800', 'open',
+  array[:'cb_1', 'du_probeDispute1', :'hold_1', :'user_a', 'order', :'order_1', :'vendor_v', '4800', 'open',
         (now() + interval '7 days')::text, now()::text]),
   '1'::jsonb, 'CHARGEBACK_INSERT_SQL');
 select is(pg_temp.w($sql$select id, dispute_id, hold_id, user_id, ref_type, ref_id, vendor_id,
   amount_cents, status, evidence_due_at, opened_at, closed_at from wallet.chargebacks
-  where dispute_id = $1$sql$, :'sys', array['dp_probeDispute1']) -> 0 ->> 'id', :'cb_1', 'CHARGEBACK_BY_DISPUTE_SQL');
+  where dispute_id = $1$sql$, :'sys', array['du_probeDispute1']) -> 0 ->> 'id', :'cb_1', 'CHARGEBACK_BY_DISPUTE_SQL');
 select is(pg_temp.w($sql$select coalesce(sum(amount_cents), 0)::bigint as cents
   from wallet.chargebacks where vendor_id = $1 and status in ('open', 'evidence_submitted')$sql$, :'sys', array[:'vendor_v']), '[{"cents": 4800}]'::jsonb,
   'OPEN_CHARGEBACKS_SQL: held back from payouts');

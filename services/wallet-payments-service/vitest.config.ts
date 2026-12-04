@@ -35,6 +35,8 @@ export default defineConfig({
   test: {
     ...baseTest,
     include: ["test/**/*.test.ts"],
+    // test/integration needs Docker and a Stripe test key: vitest.integration.config.ts.
+    exclude: ["test/integration/**"],
     // The Workers runtime starts inside the first test of each file; slower while other packages run.
     testTimeout: 30_000,
     // The only service that moves money: the critical floor (docs/TESTING.md).

@@ -218,7 +218,7 @@ alter table wallet.points_progress force row level security;
 
 create table wallet.chargebacks (
   id uuid primary key,
-  dispute_id text not null unique check (dispute_id ~ '^dp_[A-Za-z0-9_]{6,250}$'),
+  dispute_id text not null unique check (dispute_id ~ '^d[pu]_[A-Za-z0-9_]{6,250}$'),
   hold_id uuid not null references wallet.holds (id),
   user_id uuid not null,
   ref_type text not null check (ref_type in ('order', 'booking')),

@@ -19,14 +19,9 @@ function withSecondCard(t: Harness) {
 }
 
 describe("the Vault: saved cards kept by Stripe (D-089)", () => {
-  it("one Stripe Customer per customer; each setup a SetupIntent whose secret goes only to the page", async () => {
+  // One Customer per customer and real SetupIntents: test/integration (D-126).
+  it("a Stripe failure while setting up a card records nothing and is UNAVAILABLE", async () => {
     const t = harness();
-    const first = await startCardSetup(t.deps, { userId: USER, idempotencyKey: key() });
-    const second = await startCardSetup(t.deps, { userId: USER, idempotencyKey: key() });
-    expect(first.clientSecret).toMatch(/_secret_/);
-    expect(second.clientSecret).not.toBe(first.clientSecret);
-    expect(t.stripe.calls.filter((c) => c === "createCustomer")).toHaveLength(1);
-    expect(t.db.state.customers.size).toBe(1);
     // A Stripe failure records nothing and is ours, never the customer's card.
     t.stripe.failNext("createSetupIntent", "unavailable");
     await expect(

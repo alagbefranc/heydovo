@@ -67,28 +67,6 @@ const completed = (session: { id: string; amount: number }, pi = "pi_fakePAID000
 });
 
 describe("pay by link (D-076): Checkout Session, held when Stripe says paid", () => {
-  it("makes one Checkout Session per ref and part, 31 minutes, metadata naming the order", async () => {
-    const t = harness();
-    const a = await linkFor(t);
-    expect(a.url.startsWith("https://checkout.stripe.com/")).toBe(true);
-    expect(Date.parse(a.expiresAt) - t.now()).toBe(31 * 60_000);
-    expect(a.session.metadata).toMatchObject({
-      purpose: "order_link",
-      refId: a.refId,
-      userId: USER,
-      part: "order",
-    });
-    // Asked again (another key) while it is live: the same link, no new session.
-    const again = (await t.h.createPaymentLink(
-      { userId: USER, refType: "order", refId: a.refId, amountCents: 5182, idempotencyKey: key() },
-      meta(),
-    )) as { url: string };
-    expect(again.url).toBe(a.url);
-    expect(t.stripe.sessions).toHaveLength(1);
-    await linkFor(t, 300, "delivery_extra", a.refId);
-    expect(t.stripe.sessions).toHaveLength(2);
-  });
-
   it("a lost database after Stripe made the session: a later retry with the same key still gets a link", async () => {
     const t = harness();
     const input = {
@@ -319,16 +297,11 @@ describe("links replaced, raced or failed (review Medium 4, 5, 6)", () => {
 });
 
 describe("saved cards (the Vault): saved only from a verified Stripe event", () => {
-  it("setup_intent.succeeded saves the card's brand, last 4 and expiry, the first as default", async () => {
+  // A real SetupIntent's event saving the card: test/integration (D-126). Stripe never sends one
+  // whose card is another customer's, so that refusal stays here.
+  it("setup_intent.succeeded for a card that is not this customer's saves nothing", async () => {
     const t = harness();
     t.db.state.customers.set(USER, "cus_fakeVAULT001");
-    t.stripe.paymentMethods.set("pm_fakeVISA0001", {
-      customerId: "cus_fakeVAULT001",
-      brand: "visa",
-      last4: "4242",
-      expMonth: 4,
-      expYear: 2030,
-    });
     t.stripe.paymentMethods.set("pm_fakeOTHER001", {
       customerId: "cus_fakeSOMEONE1",
       brand: "visa",
@@ -336,14 +309,6 @@ describe("saved cards (the Vault): saved only from a verified Stripe event", () 
       expMonth: 4,
       expYear: 2030,
     });
-    expect(
-      (
-        await deliver(t, {
-          type: "setup_intent.succeeded",
-          object: { customer: "cus_fakeVAULT001", payment_method: "pm_fakeVISA0001" },
-        })
-      ).outcome,
-    ).toBe("card_saved");
     // A payment method that is not this customer's: never saved.
     expect(
       (
@@ -353,9 +318,7 @@ describe("saved cards (the Vault): saved only from a verified Stripe event", () 
         })
       ).outcome,
     ).toBe("ignored");
-    expect(t.db.state.cards).toEqual([
-      expect.objectContaining({ userId: USER, brand: "visa", last4: "4242", isDefault: true }),
-    ]);
+    expect(t.db.state.cards).toEqual([]);
   });
 });
 
@@ -395,45 +358,6 @@ describe("chargebacks (§21; D-059, D-088 item 2, D-089)", () => {
       reservedCents: total,
     });
     expect(isBalanced(t.db.allLines())).toBe(true);
-  });
-
-  it("evidence goes to Stripe only with two different staff approvals bound to the case", async () => {
-    const t = harness();
-    const { caseId } = await disputed(t);
-    const bound = {
-      action: "chargeback_evidence" as const,
-      refType: "chargeback" as const,
-      refId: caseId,
-    };
-    const input = (approvalIds: string[]) => ({
-      caseId,
-      evidenceKeys: ["evidence/receipt.pdf"],
-      approvalIds,
-      idempotencyKey: key(),
-    });
-    await expect(
-      t.h.submitChargebackEvidence(input([t.auth.staffApprove("s1", bound)]), meta()),
-    ).rejects.toMatchObject({ code: "STAFF_APPROVAL_REQUIRED" });
-    await expect(
-      t.h.submitChargebackEvidence(
-        input([
-          t.auth.staffApprove("s1", bound),
-          t.auth.staffApprove("s2", { ...bound, refId: uuidv7() }),
-        ]),
-        meta(),
-      ),
-    ).rejects.toMatchObject({ code: "APPROVAL_INVALID" });
-    expect(t.stripe.evidence).toHaveLength(0);
-    expect(
-      await t.h.submitChargebackEvidence(
-        input([t.auth.staffApprove("s1", bound), t.auth.staffApprove("s2", bound)]),
-        meta(),
-      ),
-    ).toEqual({ ok: true });
-    expect(t.stripe.evidence).toHaveLength(1);
-    // Staged, not submitted (review High 3): staff attach the files and submit at Stripe, so the
-    // case stays open and Stripe's one submission is never spent on a placeholder.
-    expect(await t.h.getChargebackCase({ caseId }, meta())).toMatchObject({ status: "open" });
   });
 
   it("a dispute closed with any other status releases the reserve; a close before the open is retried; an unreadable dispute is logged for finance", async () => {

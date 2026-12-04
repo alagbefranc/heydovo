@@ -1,0 +1,124 @@
+import { dirname } from "node:path";
+
+import { cloudflareTest } from "@cloudflare/vitest-plugin";
+import { baseTest } from "@heydovo/config/vitest";
+import { defineConfig } from "vitest/config";
+
+import type { Integration } from "./test/integration/global-setup";
+
+/**
+ * test/integration (D-126): the wallet's own code against the real stack
+ * (test/integration/global-setup.ts): Postgres with every migration (as `svc_wallet_app`),
+ * auth-security-service's real Worker behind the wallet's real AUTH_SECURITY binding (as
+ * `svc_auth_app`), the wallet's own bundle (WALLET_IT), and Stripe's TEST mode over the network.
+ * Nothing is faked. Without Docker or a Stripe test key the tests are skipped with the reason
+ * (in CI they fail). Run with `pnpm test:integration` (not part of `pnpm test`).
+ */
+export default defineConfig({
+  plugins: [
+    cloudflareTest(({ inject }) => {
+      const it: Integration = inject("integration");
+      if (it.skip !== undefined) {
+        // Nothing runs: auth-security is not started, so its binding answers nothing.
+        return {
+          wrangler: { configPath: "./wrangler.jsonc" },
+          miniflare: {
+            serviceBindings: {
+              AUTH_SECURITY: () => new Response("not running", { status: 503 }),
+            },
+          },
+        };
+      }
+      return {
+        wrangler: { configPath: "./wrangler.jsonc" },
+        miniflare: {
+          hyperdrives: { HYPERDRIVE: it.walletDb, SEED: it.seedDb },
+          serviceBindings: {
+            WALLET_IT: "heydovo-wallet-payments-service-it",
+            WALLET_IT_RK: "heydovo-wallet-payments-service-it-rk",
+          },
+          workers: [
+            {
+              // The name the AUTH_SECURITY binding in wrangler.jsonc names; its local values.
+              name: "heydovo-auth-security-service",
+              // The bundle and its Argon2 (PIN hashing) WebAssembly module beside it.
+              modules: [
+                { type: "ESModule", path: it.authScript },
+                ...it.authWasm.map((path) => ({ type: "CompiledWasm" as const, path })),
+              ],
+              modulesRoot: dirname(it.authScript),
+              compatibilityDate: "2026-11-01",
+              compatibilityFlags: ["nodejs_compat"],
+              bindings: {
+                SERVICE_NAME: "auth-security-service",
+                ENVIRONMENT: "local",
+                LOG_LEVEL: "info",
+                SUPABASE_URL: "http://127.0.0.1:54321",
+                SUPABASE_JWKS_URL: "http://127.0.0.1:54321/auth/v1/.well-known/jwks.json",
+              },
+              hyperdrives: { HYPERDRIVE: it.authDb },
+              // user-service is not part of these tests (redeeming approvals never asks it).
+              serviceBindings: {
+                USER_SERVICE: () => new Response("user-service not running", { status: 503 }),
+              },
+            },
+            {
+              // The wallet as Wrangler deploys it, with a made-up secret key (`sk_test_`): refused.
+              name: "heydovo-wallet-payments-service-it",
+              modules: true,
+              scriptPath: it.walletScript,
+              modulesRoot: dirname(it.walletScript),
+              compatibilityDate: "2026-11-01",
+              compatibilityFlags: ["nodejs_compat"],
+              bindings: {
+                SERVICE_NAME: "wallet-payments-service",
+                ENVIRONMENT: "local",
+                LOG_LEVEL: "info",
+                SECURE_PAGES_URL: "https://heydovo.com",
+                VENDOR_PORTAL_URL: "https://vendors.heydovo.com",
+                STRIPE_SECRET_KEY: `sk_test_${"0".repeat(24)}`,
+                STRIPE_WEBHOOK_SECRET: `whsec_it${"0".repeat(24)}`,
+                STRIPE_CONNECT_WEBHOOK_SECRET: `whsec_it${"1".repeat(24)}`,
+              },
+              hyperdrives: { HYPERDRIVE: it.walletDb },
+              serviceBindings: {
+                AUTH_SECURITY: { name: "heydovo-auth-security-service", entrypoint: "WalletApi" },
+              },
+            },
+            {
+              // The control: the same, with a made-up restricted key (`rk_test_`): serves /health.
+              name: "heydovo-wallet-payments-service-it-rk",
+              modules: true,
+              scriptPath: it.walletScript,
+              modulesRoot: dirname(it.walletScript),
+              compatibilityDate: "2026-11-01",
+              compatibilityFlags: ["nodejs_compat"],
+              bindings: {
+                SERVICE_NAME: "wallet-payments-service",
+                ENVIRONMENT: "local",
+                LOG_LEVEL: "info",
+                SECURE_PAGES_URL: "https://heydovo.com",
+                VENDOR_PORTAL_URL: "https://vendors.heydovo.com",
+                STRIPE_SECRET_KEY: `rk_test_${"0".repeat(24)}`,
+                STRIPE_WEBHOOK_SECRET: `whsec_it${"0".repeat(24)}`,
+                STRIPE_CONNECT_WEBHOOK_SECRET: `whsec_it${"1".repeat(24)}`,
+              },
+              hyperdrives: { HYPERDRIVE: it.walletDb },
+              serviceBindings: {
+                AUTH_SECURITY: { name: "heydovo-auth-security-service", entrypoint: "WalletApi" },
+              },
+            },
+          ],
+        },
+      };
+    }),
+  ],
+  test: {
+    ...baseTest,
+    include: ["test/integration/**/*.test.ts"],
+    globalSetup: ["./test/integration/global-setup.ts"],
+    fileParallelism: false,
+    testTimeout: 90_000,
+    hookTimeout: 300_000,
+  },
+});

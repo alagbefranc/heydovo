@@ -32,40 +32,6 @@ const system = (
 });
 
 describe("refunds: only to the card that paid, never above what was paid (§12, §20, D-089)", () => {
-  it("a system refund after the charge goes back to the card at Stripe and reverses the split", async () => {
-    const t = harness();
-    withCard(t);
-    const { refId, total } = await charged(t);
-    const out = await t.h.refund(system(refId, total), meta());
-    expect(out).toMatchObject({ refundedCents: total, destination: "card" });
-    expect(t.stripe.refunds.map((r) => r.amount)).toEqual([total]);
-    expect(isBalanced(t.db.allLines())).toBe(true);
-    // A full refund leaves the vendor owed nothing and the clearing account empty.
-    expect(t.db.balanceOf(`vendor_payable:${VENDOR}`)).toBe(0);
-    expect(t.db.balanceOf("stripe_clearing")).toBe(0);
-    expect(t.db.eventsOf("refund.issued")[0]?.data).toMatchObject({
-      destination: "card",
-      amountCents: total,
-    });
-  });
-
-  it("never above what was charged: REFUND_EXCEEDS_PAID, nothing moves", async () => {
-    const t = harness();
-    withCard(t);
-    const { refId, total } = await charged(t);
-    await expect(t.h.refund(system(refId, total + 1), meta())).rejects.toMatchObject({
-      code: "REFUND_EXCEEDS_PAID",
-    });
-    await t.h.refund(system(refId, 1000, "delivery_failed"), meta());
-    await expect(
-      t.h.refund(system(refId, total - 999, "customer_cancelled"), meta()),
-    ).rejects.toMatchObject({ code: "REFUND_EXCEEDS_PAID" });
-    expect(t.stripe.refunds.map((r) => r.amount)).toEqual([1000]);
-    await expect(t.h.refund(system(uuidv7(), 100), meta())).rejects.toMatchObject({
-      code: "NOT_FOUND",
-    });
-  });
-
   it("before the charge a refund lowers or releases the card hold; nothing is charged to give back", async () => {
     const t = harness();
     withCard(t);

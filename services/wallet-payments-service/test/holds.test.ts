@@ -2,48 +2,12 @@ import { describe, expect, it } from "vitest";
 
 import { isBalanced } from "../src/ledger";
 import { uuidv7 } from "../src/lib/ids";
-import {
-  CARD,
-  harness,
-  key,
-  meta,
-  NOW,
-  OTHER_USER,
-  placeHold,
-  splits,
-  USER,
-  VENDOR,
-  withCard,
-} from "./helpers";
+import { harness, key, meta, NOW, OTHER_USER, placeHold, splits, USER, withCard } from "./helpers";
 import { forAll } from "./prng";
 
 const DAY = 86_400_000;
 
 describe("hold: a PIN-approved hold on a saved card (D-089, docs/ALGORITHMS.md §8)", () => {
-  it("redeems the approval first, then holds the order total on the default card at Stripe", async () => {
-    const t = harness();
-    withCard(t);
-    const { holdId, refId } = await placeHold(t);
-    expect(t.auth.calls).toEqual(["redeemApproval"]);
-    const [pi] = [...t.stripe.intents.values()];
-    expect(pi).toMatchObject({
-      amount: 5182,
-      status: "requires_capture",
-      paymentMethodId: `pm_fake${CARD.slice(-8)}`,
-    });
-    expect(pi?.metadata).toMatchObject({ holdId, refId, userId: USER, part: "order" });
-    const [event] = t.db.eventsOf("hold.created");
-    expect(event?.data).toEqual({
-      holdId,
-      userId: USER,
-      refType: "order",
-      refId,
-      amountCents: 5182,
-    });
-    // A card hold posts nothing: the money stays the customer's until the charge (§6).
-    expect(t.db.state.posts).toHaveLength(0);
-  });
-
   it("no hold without a valid approval: missing, expired, reused, wrong amount, wrong user, wrong order", async () => {
     const t = harness();
     withCard(t);
@@ -154,15 +118,10 @@ describe("hold: a PIN-approved hold on a saved card (D-089, docs/ALGORITHMS.md �
     expect(t.auth.calls).toEqual([]);
   });
 
-  it("a declined card, or a bank asking for 3-D Secure: no hold, nothing left open at Stripe", async () => {
+  // A decline and 3-D Secure run against Stripe's test cards in test/integration (D-126).
+  it("Stripe unreachable: UNAVAILABLE (ours, not the customer's card), no hold", async () => {
     const t = harness();
     withCard(t);
-    t.stripe.failNext("createPaymentIntent", "card_declined", "card_declined");
-    await expect(placeHold(t)).rejects.toMatchObject({ code: "INSUFFICIENT_FUNDS" });
-    t.stripe.answerNext("createPaymentIntent", "requires_action");
-    await expect(placeHold(t)).rejects.toMatchObject({ code: "INSUFFICIENT_FUNDS" });
-    expect([...t.stripe.intents.values()].map((p) => p.status)).toEqual(["canceled"]);
-    expect(t.db.state.holds).toHaveLength(0);
     t.stripe.failNext("createPaymentIntent", "unavailable");
     await expect(placeHold(t)).rejects.toMatchObject({ code: "UNAVAILABLE" });
   });
@@ -251,55 +210,6 @@ describe("points are spent under a lock on the customer (review Medium 7)", () =
 });
 
 describe("capture: the charge at fulfilment, never more than approved (D-089 item 3)", () => {
-  it("charges the final amount at Stripe and posts the balanced split", async () => {
-    const t = harness();
-    withCard(t);
-    const { holdId } = await placeHold(t);
-    const out = await t.h.capture({ holdId, splits: splits(), idempotencyKey: key() }, meta());
-    expect(out).toEqual({ holdId, capturedCents: 5182 });
-    expect([...t.stripe.intents.values()][0]).toMatchObject({
-      captured: 5182,
-      status: "succeeded",
-    });
-    expect(isBalanced(t.db.allLines())).toBe(true);
-    expect(t.db.balanceOf(`vendor_payable:${VENDOR}`)).toBe(-3800);
-    expect(t.db.balanceOf("stripe_clearing")).toBe(5182);
-    expect(t.db.eventsOf("hold.captured")).toHaveLength(1);
-  });
-
-  it("substitutions and a cheaper courier reduce the charge; the rest is never taken", async () => {
-    const t = harness();
-    withCard(t);
-    const { holdId } = await placeHold(t);
-    const out = await t.h.capture(
-      {
-        holdId,
-        splits: splits({ itemsSubtotalCents: 3000, commissionCents: 150 }),
-        idempotencyKey: key(),
-      },
-      meta(),
-    );
-    expect(out).toEqual({ holdId, capturedCents: 4182 });
-    expect([...t.stripe.intents.values()][0]?.captured).toBe(4182);
-  });
-
-  it("more than approved: refused, nothing charged or posted (a new summary and consent are needed)", async () => {
-    const t = harness();
-    withCard(t);
-    const { holdId } = await placeHold(t, { amountCents: 5000 });
-    await expect(
-      t.h.capture({ holdId, splits: splits(), idempotencyKey: key() }, meta()),
-    ).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
-    await expect(
-      t.h.capture(
-        { holdId, splits: splits({ commissionCents: 1 }), idempotencyKey: key() },
-        meta(),
-      ),
-    ).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
-    expect(t.db.state.posts).toHaveLength(0);
-    expect([...t.stripe.intents.values()][0]?.captured).toBe(0);
-  });
-
   it("a captured or released hold cannot be captured again; an unknown hold is NOT_FOUND", async () => {
     const t = harness();
     withCard(t);
