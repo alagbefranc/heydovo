@@ -104,6 +104,7 @@ export function fakeProvider() {
       calls.cancel.push(id);
       await answer(control.cancel);
     },
+    get: () => Promise.reject(new Error("get is not used by the service yet")),
   };
   return { provider, calls, control };
 }

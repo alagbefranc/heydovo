@@ -82,13 +82,16 @@ Kinds: **secret** (encrypted Worker secret / Secrets Store), **var** (plain Wran
 | | PAYOUT_WORKFLOW | binding | Not bound yet: payouts run inline at step 12 (services/wallet-payments-service/CLAUDE.md, "Built") |
 | | TEST_STRIPE_KEY_FILE | test-run env | Real tests only (D-126 item 1; `pnpm test:integration`), never a Worker binding or `.dev.vars`: on the build machine, the path of a file of `NAME=value` lines holding `STRIPE_SECRET_KEY` (a `sk_test_` key). In CI the suite reads `TEST_STRIPE_SECRET_KEY` from the environment `test-providers` instead (the CI secrets table below). Either way the suite checks the key, `livemode: false` and the owner's test account before anything runs. Added under D-052 (D-126, D-127). |
 | delivery-service | UBER_DIRECT_CLIENT_ID, UBER_DIRECT_CLIENT_SECRET, UBER_DIRECT_CUSTOMER_ID | secret | |
-| | UBER_DIRECT_WEBHOOK_SIGNING_KEY | secret | [CONFIRM method] |
+| | UBER_DIRECT_WEBHOOK_SIGNING_KEY | secret | Uber's webhook signing key: `x-uber-signature` is the hex HMAC-SHA256 of the raw body (Uber's docs); without it every webhook is refused |
+| | UBER_DIRECT_TOKEN_KEY | secret | 32 random bytes in base64: seals Uber's OAuth token in the UBER_TOKEN Durable Object (D-127); without it each isolate keeps its own token in memory |
+| | UBER_TOKEN | binding | Durable Object `UberTokenObject` (delivery-service's own): the one place that keeps and refreshes Uber's OAuth token for every isolate, one refresh at a time (D-127) |
 | notification-service | EMAIL | binding | Cloudflare Email Service; also sends the emailed PIN-reset code, never through Telnyx (D-076) |
 | | EMAIL_HASH_KEY_V1 … EMAIL_HASH_KEY_V9 | secret | The same secrets as auth-security's (D-094 item 1, D-095 item 2): to compare the stored address's keyed hash, with the key of the version auth-security names, before sending a security code |
 | | EMAIL_FROM_ADDRESSES | var | receipts@, vendors@, security@, no-reply@heydovo.com |
 | | VAPID_PUBLIC_KEY | var | Web Push |
 | | VAPID_PRIVATE_KEY | secret | Web Push |
 | reviews-disputes-service | EVIDENCE_BUCKET | binding | R2, private |
+| | EVIDENCE_COPIES | binding | r2-backup's `EvidenceCopiesApi` (docs/CONTRACTS.md; D-061): erases the backup copies of deleted evidence |
 | mcp-connector-service | OAUTH_KV | binding | OAuth provider storage |
 | | OAUTH_COOKIE_KEY | secret | [CONFIRM per OAuth library] |
 | admin-service | ACCESS_TEAM_DOMAIN, ACCESS_AUD | var | |
@@ -124,10 +127,11 @@ A third environment, `test-providers` (D-127), holds the provider test keys for 
 | TF_STATE_ACCESS_KEY_ID / _SECRET | `-infra` only: Terraform state backend (R2 bucket `heydovo-tfstate`), encrypted at rest; an R2 key scoped to that bucket (D-057) |
 | OWNER_INBOX | `-infra` only: the owner's own inbox, where Email Routing forwards `ops@heydovo.com` (alerts, D-060), `support@`, `privacy@` and `vendors@heydovo.com` (D-062), and `admin@heydovo.com` (D-063); set by the owner, never written in the repository; it must be a verified destination address in Email Routing |
 | ADMIN_EMAILS | `-infra` only: the Google addresses of the staff allowed through Zero Trust Access to the admin portal, comma-separated; staff addresses are usually personal data, so a secret (D-060, D-063): never written in the repository, masked in CI logs (D-060) |
+| TEST_UBER_DIRECT_EXPECTED_CUSTOMER_ID / TEST_UBER_DIRECT_EXPECTED_CLIENT_ID | Environment `test-providers`, **variables** (not secrets): the Test app's customer id and client id; the tests stop before any Uber request unless the TEST_UBER_DIRECT_* secrets equal them (D-127). Locally the tests read UBER_DIRECT_* from the shell and check them against the owner's test-app file named by UBER_DIRECT_TEST_APP_FILE |
 | SENTRY_AUTH_TOKEN | Release uploads |
 | SNYK_TOKEN | If Snyk is used |
 | TEST_STRIPE_SECRET_KEY / TEST_STRIPE_PUBLISHABLE_KEY | Environment `test-providers` only: Stripe sandbox "heydovo sandbox" test keys for the real tests (D-126, D-127); must start `sk_test_`/`pk_test_`; a restricted test key is [CONFIRM] |
-| TEST_UBER_DIRECT_CUSTOMER_ID / _CLIENT_ID / _CLIENT_SECRET | Environment `test-providers` only: Uber Direct's Test app, for the real tests (D-127); every answer that carries a mode flag must say `live_mode: false`; a booking needs the customer id to equal the environment variable `TEST_UBER_DIRECT_EXPECTED_CUSTOMER_ID` |
+| TEST_UBER_DIRECT_CUSTOMER_ID / _CLIENT_ID / _CLIENT_SECRET | Environment `test-providers` only: Uber Direct's Test app, for the real tests (D-127); every answer that carries a mode flag must say `live_mode: false`; a run needs the customer id and client id to equal the environment variables `TEST_UBER_DIRECT_EXPECTED_CUSTOMER_ID` and `TEST_UBER_DIRECT_EXPECTED_CLIENT_ID`, checked before any Uber request |
 
 ## Not in any app
 Telnyx, Stripe, Meta Business, Cloudflare, Supabase and Uber dashboard logins: in the team password manager, each with 2FA, owner-only where possible. The Telnyx account is shared with the owner's other projects (D-073 item 4): its users can read Hey Dovo's message records, links and one-time codes included, so keep them few, each with 2FA (docs/design/telnyx-assistant.md 3.4). The Supabase dashboard login is owner-only, since Supabase's platform roles read every schema (D-059). The Google login method for the admin portal's Zero Trust Access is added by the owner in the Zero Trust dashboard, so its client secret is never in Terraform state or the repository; Terraform refers to it by id (D-060).

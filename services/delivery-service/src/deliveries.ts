@@ -66,11 +66,20 @@ export async function quote(
   correlationId: string,
 ): Promise<Output<"quote">> {
   const log = deps.logger(correlationId);
+  // No provider has its keys (a Worker without the Uber secrets): said plainly, nothing asked.
+  if (Object.keys(deps.providers).length === 0) {
+    log.warn("provider_not_configured", {});
+    throw refuse("UNAVAILABLE");
+  }
   const configs = (await deps.store.tx((tx) => tx.providerConfigs())).filter(
     (c) => c.enabled && inRegion(c, input.pickup),
   );
   if (configs.length === 0) throw refuse("NO_COVERAGE");
-  const toleranceMin = await deps.etaToleranceMin();
+  const toleranceMin = await deps.etaToleranceMin().catch(() => {
+    // Missing or invalid platform settings (D-057): refused rather than guessed.
+    log.error("settings_unreadable", {});
+    throw refuse("UNAVAILABLE");
+  });
   const request: QuoteRequest = {
     pickup: input.pickup,
     dropoff: input.dropoff,

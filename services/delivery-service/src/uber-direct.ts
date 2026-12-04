@@ -5,6 +5,7 @@ import { z } from "zod";
 
 import { readTextCapped } from "./lib/bytes";
 import { ProviderRefusal } from "./provider";
+import type { CachedToken, TokenSource } from "./token-cache";
 import type { DeliveryProvider, ProviderDelivery, RefusalKind, Status } from "./provider";
 
 /**
@@ -18,8 +19,9 @@ import type { DeliveryProvider, ProviderDelivery, RefusalKind, Status } from "./
  * token, a 429, the breaker open) is a `not_sent` refusal; anything else throws and the service
  * answers UNAVAILABLE. The token, the secret and Uber's error messages are never logged or
  * put in an error. Money must be CAD in whole cents.
- * shortcut: the error codes below and the answer shapes follow Uber's API reference; they are
- * checked against the sandbox once the owner's sandbox credentials exist (docs/PENDING.md).
+ * Quote, Create, Get, Cancel and a retried Create (409 `duplicate_delivery`) are checked against
+ * Uber's test app (test/integration, D-126). shortcut: the refusal codes below follow Uber's
+ * OpenAPI (Direct API 1.0.1) and are not produced in the test app.
  */
 
 export const UBER_TOKEN_URL = "https://auth.uber.com/oauth/v2/token";
@@ -55,6 +57,10 @@ const Cents = z.int().min(0).max(1_000_000);
 const Time = z.iso.datetime({ offset: true }).transform((value) => new Date(value));
 const Cad = z.string().refine((value) => value.toLowerCase() === "cad");
 
+const DELIVERY_ID = /^[A-Za-z0-9_-]{1,128}$/;
+/** A retried Create adopts Uber's delivery only while a courier is still on the way. */
+const ADOPTABLE = new Set<Status>(["created", "assigned", "picked_up"]);
+
 const QuoteAnswer = z.looseObject({
   id: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
   fee: Cents,
@@ -69,8 +75,13 @@ const DeliveryAnswer = z.looseObject({
   currency: Cad,
   dropoff_eta: Time.optional(),
   tracking_url: z.string().optional(),
+  external_id: z.string().optional(),
 });
 const ErrorAnswer = z.looseObject({ code: z.string().max(100) });
+const Duplicate = z.looseObject({
+  code: z.literal("duplicate_delivery"),
+  metadata: z.looseObject({ delivery_id: z.string().regex(DELIVERY_ID) }),
+});
 const TokenAnswer = z.looseObject({
   access_token: z.string().min(1).max(4096),
   expires_in: z.int().min(60),
@@ -98,6 +109,14 @@ class UberFailed extends Error {
   override readonly name = "UberFailed";
 }
 
+/** Uber already has a delivery for this idempotency key: its id. */
+class DuplicateDelivery extends Error {
+  override readonly name = "DuplicateDelivery";
+  constructor(readonly deliveryId: string) {
+    super("duplicate delivery");
+  }
+}
+
 async function readCapped(response: Response): Promise<unknown> {
   if (Number(response.headers.get("content-length") ?? 0) > MAX_BODY_BYTES) {
     await response.body?.cancel().catch(() => undefined);
@@ -118,13 +137,78 @@ export interface UberDirectOptions {
   customerId: string;
   fetch: typeof fetch;
   now?: () => number;
+  /**
+   * Uber's `test_specifications` (the Robo Courier, test app only), sent on every Create. Only
+   * test/integration sets it: src/index.ts never does, so a deployed Worker never sends it.
+   */
+  testSpecifications?: Record<string, unknown>;
+  /** One token shared by every isolate (the UBER_TOKEN Durable Object); without it, one each. */
+  tokenSource?: TokenSource;
+}
+
+type Send = (url: string, init: RequestInit, timeoutMs: number) => Promise<Response>;
+
+/** The token source answers in time or the call goes on without it (`not_sent`). */
+function withDeadline<T>(work: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(new UberFailed("token source timed out"));
+    }, ms);
+  });
+  return Promise.race([work, late]).finally(() => {
+    clearTimeout(timer);
+  });
+}
+
+/**
+ * A new token from Uber's OAuth endpoint (client credentials, `eats.deliveries`; 100 requests an
+ * hour for the whole app, a token lasts 30 days). Refreshed in the last tenth of its life, at most
+ * an hour early. Used by the UBER_TOKEN Durable Object, or by an adapter without one.
+ */
+export async function requestToken(
+  send: Send,
+  credentials: { clientId: string; clientSecret: string },
+  now: () => number,
+): Promise<CachedToken> {
+  const response = await send(
+    UBER_TOKEN_URL,
+    {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        client_id: credentials.clientId,
+        client_secret: credentials.clientSecret,
+        grant_type: "client_credentials",
+        scope: "eats.deliveries",
+      }).toString(),
+    },
+    WRITE_TIMEOUT_MS,
+  );
+  if (response.status !== 200) {
+    await response.body?.cancel().catch(() => undefined);
+    throw new UberFailed(`token status ${String(response.status)}`);
+  }
+  const parsed = TokenAnswer.safeParse(await readCapped(response));
+  if (!parsed.success) throw new UberFailed("token malformed");
+  const lifetime = (parsed.data.expires_in - 60) * 1000;
+  return {
+    value: parsed.data.access_token,
+    until: now() + lifetime,
+    refreshAt: now() + lifetime - Math.min(3_600_000, lifetime / 10),
+  };
 }
 
 export function uberDirectAdapter(options: UberDirectOptions): DeliveryProvider {
   const now = options.now ?? Date.now;
   const breaker = createBreaker({ provider: "uber_direct", now });
   const base = `${UBER_API}/v1/customers/${encodeURIComponent(options.customerId)}`;
-  let token: { value: string; until: number } | undefined;
+  /** This isolate's copy of the token; the source (when given) shares one across isolates. */
+  let token: CachedToken | undefined;
+  /** The one token request of this isolate in flight: concurrent calls wait for it. */
+  let pending: Promise<string> | undefined;
+  /** The token Uber just refused (401): the source replaces it unless it already has. */
+  let refused: string | undefined;
 
   /** A 429 or the breaker open: Uber did nothing with the request, a definite `not_sent`. */
   async function send(url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
@@ -152,37 +236,27 @@ export function uberDirectAdapter(options: UberDirectOptions): DeliveryProvider 
     }
   }
 
+  const fresh = (t: CachedToken | undefined) => t !== undefined && t.refreshAt > now();
+
+  /** This isolate's token, from the shared source when there is one; one request at a time. */
   async function bearer(): Promise<string> {
-    if (token !== undefined && token.until > now()) return token.value;
-    const response = await send(
-      UBER_TOKEN_URL,
-      {
-        method: "POST",
-        headers: { "content-type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({
-          client_id: options.clientId,
-          client_secret: options.clientSecret,
-          grant_type: "client_credentials",
-          scope: "eats.deliveries",
-        }).toString(),
-      },
-      WRITE_TIMEOUT_MS,
-    );
-    if (response.status !== 200) {
-      await response.body?.cancel().catch(() => undefined);
-      throw new UberFailed(`token status ${String(response.status)}`);
-    }
-    const parsed = TokenAnswer.safeParse(await readCapped(response));
-    if (!parsed.success) throw new UberFailed("token malformed");
-    token = {
-      value: parsed.data.access_token,
-      until: now() + (parsed.data.expires_in - 60) * 1000,
-    };
-    return token.value;
+    if (token !== undefined && fresh(token)) return token.value;
+    pending ??= (async () => {
+      const bad = refused;
+      refused = undefined;
+      token =
+        options.tokenSource === undefined
+          ? await requestToken(send, options, now)
+          : await withDeadline(options.tokenSource.token(bad), WRITE_TIMEOUT_MS);
+      return token.value;
+    })().finally(() => {
+      pending = undefined;
+    });
+    return pending;
   }
 
-  /** POSTs JSON to Uber and returns the parsed 200 answer; a known 4xx code is a refusal. */
-  async function post<T extends z.ZodType>(
+  /** Calls Uber (a POST of JSON, or a GET) and returns the parsed 200 answer; a known 4xx code is a refusal. */
+  async function call<T extends z.ZodType>(
     path: string,
     body: unknown,
     answer: T,
@@ -194,21 +268,34 @@ export function uberDirectAdapter(options: UberDirectOptions): DeliveryProvider 
     });
     const response = await send(
       `${base}${path}`,
-      {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${auth}`,
-          "content-type": "application/json",
-          accept: "application/json",
-        },
-        body: JSON.stringify(body),
-      },
+      body === undefined
+        ? {
+            method: "GET",
+            headers: { authorization: `Bearer ${auth}`, accept: "application/json" },
+          }
+        : {
+            method: "POST",
+            headers: {
+              authorization: `Bearer ${auth}`,
+              "content-type": "application/json",
+              accept: "application/json",
+            },
+            body: JSON.stringify(body),
+          },
       timeoutMs,
     );
-    if (response.status === 401) token = undefined;
-    // 409 (a conflict, such as the same idempotency key still in progress) leaves the outcome
-    // unknown, as 408 does (the breaker throws on it before here; on a 429, `not_sent`); any
-    // other 4xx is a definite "no": nothing was created.
+    if (response.status === 401) {
+      refused = auth;
+      token = undefined;
+    }
+    // A Create sent again with the same idempotency key: Uber answers 409 `duplicate_delivery`
+    // naming the delivery it already has (seen in the test app, 2026-12-04).
+    if (response.status === 409 && path === "/deliveries") {
+      const parsed = Duplicate.safeParse(await readCapped(response).catch(() => undefined));
+      if (parsed.success) throw new DuplicateDelivery(parsed.data.metadata.delivery_id);
+    }
+    // Any other 409 leaves the outcome unknown, as 408 does (the breaker throws on it before
+    // here; on a 429, `not_sent`); any other 4xx is a definite "no": nothing was created.
     if (response.status === 408 || response.status === 409) {
       await response.body?.cancel().catch(() => undefined);
       throw new UberFailed(`status ${String(response.status)}`);
@@ -245,7 +332,7 @@ export function uberDirectAdapter(options: UberDirectOptions): DeliveryProvider 
     name: "uber_direct",
 
     async quote(request) {
-      const q = await post(
+      const q = await call(
         "/delivery_quotes",
         {
           pickup_address: uberAddress(request.pickup),
@@ -267,42 +354,80 @@ export function uberDirectAdapter(options: UberDirectOptions): DeliveryProvider 
     },
 
     async create(request) {
-      const d = await post(
-        "/deliveries",
-        {
-          quote_id: request.providerQuoteId,
-          idempotency_key: request.deliveryId,
-          external_id: request.orderId,
-          pickup_name: request.pickupContact.name,
-          pickup_address: uberAddress(request.pickup),
-          pickup_phone_number: request.pickupContact.phoneE164,
-          ...points("pickup", request.pickup),
-          pickup_ready_dt: request.readyAt.toISOString(),
-          dropoff_name: request.dropoffContact.firstName,
-          dropoff_address: uberAddress(request.dropoff),
-          dropoff_phone_number: request.dropoffContact.phoneE164,
-          ...points("dropoff", request.dropoff),
-          ...(request.dropoff.notes === undefined ? {} : { dropoff_notes: request.dropoff.notes }),
-          manifest_items: request.items.map((item) => ({
-            name: item.name,
-            quantity: item.quantity,
-            size: "small",
-          })),
-          manifest_total_value: request.orderValueCents,
-        },
-        DeliveryAnswer,
-        WRITE_TIMEOUT_MS,
-      );
-      return toDelivery(d);
+      const send = () =>
+        call(
+          "/deliveries",
+          {
+            quote_id: request.providerQuoteId,
+            idempotency_key: request.deliveryId,
+            external_id: request.orderId,
+            pickup_name: request.pickupContact.name,
+            pickup_address: uberAddress(request.pickup),
+            pickup_phone_number: request.pickupContact.phoneE164,
+            ...points("pickup", request.pickup),
+            pickup_ready_dt: request.readyAt.toISOString(),
+            dropoff_name: request.dropoffContact.firstName,
+            dropoff_address: uberAddress(request.dropoff),
+            dropoff_phone_number: request.dropoffContact.phoneE164,
+            ...points("dropoff", request.dropoff),
+            ...(request.dropoff.notes === undefined
+              ? {}
+              : { dropoff_notes: request.dropoff.notes }),
+            manifest_items: request.items.map((item) => ({
+              name: item.name,
+              quantity: item.quantity,
+              size: "small",
+            })),
+            manifest_total_value: request.orderValueCents,
+            ...(options.testSpecifications === undefined
+              ? {}
+              : { test_specifications: options.testSpecifications }),
+          },
+          DeliveryAnswer,
+          WRITE_TIMEOUT_MS,
+        );
+      try {
+        return toDelivery(await send());
+      } catch (error) {
+        if (!(error instanceof DuplicateDelivery)) throw error;
+        // A retry of a Create that went through: the delivery Uber already has, once it is
+        // this order's (our order id is its `external_id`); anything else stays unknown.
+        // A delivery exists: any failure reading it is an unknown outcome, never a refusal.
+        const existing = await call(
+          `/deliveries/${error.deliveryId}`,
+          undefined,
+          DeliveryAnswer,
+          WRITE_TIMEOUT_MS,
+        ).catch(() => {
+          throw new UberFailed("duplicate unread");
+        });
+        if (existing.external_id !== request.orderId) throw new UberFailed("duplicate of another");
+        const delivery = toDelivery(existing);
+        // Already over at Uber (cancelled, delivered, returned): never announced as booked.
+        if (!ADOPTABLE.has(delivery.status)) throw new UberFailed("duplicate is over");
+        return delivery;
+      }
     },
 
     async cancel(providerDeliveryId) {
-      if (!/^[A-Za-z0-9_-]{1,128}$/.test(providerDeliveryId)) throw new UberFailed("bad id");
-      await post(
+      if (!DELIVERY_ID.test(providerDeliveryId)) throw new UberFailed("bad id");
+      await call(
         `/deliveries/${providerDeliveryId}/cancel`,
         {},
         z.looseObject({}),
         WRITE_TIMEOUT_MS,
+      );
+    },
+
+    async get(providerDeliveryId) {
+      if (!DELIVERY_ID.test(providerDeliveryId)) throw new UberFailed("bad id");
+      return toDelivery(
+        await call(
+          `/deliveries/${providerDeliveryId}`,
+          undefined,
+          DeliveryAnswer,
+          QUOTE_TIMEOUT_MS,
+        ),
       );
     },
   };
