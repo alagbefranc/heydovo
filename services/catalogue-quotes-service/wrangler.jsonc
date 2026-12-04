@@ -4,9 +4,9 @@
   // AgentOrchestratorApi, McpConnectorApi, OrderBookingApi, AdminApi and VendorPortalApi
   // (api-gateway). Internal: no route, never on workers.dev. The top level is local development
   // only (made-up ids); staging's ids are listed in infra/bindings/allow-list.json.
-  // Not bound yet (each its own change): vendor-service and delivery-service (steps 9 and 10, not
-  // built), the inbox queue's consumer and the outbox publisher, the product-images bucket and
-  // AI Gateway for embeddings (the model is [CONFIRM]).
+  // Bound: vendor-service's CatalogueApi (listCandidates, getVendor, getAvailability). Not bound yet
+  // (each its own change): delivery-service, the inbox queue's consumer and the outbox publisher,
+  // the product-images bucket and AI Gateway for embeddings (the model is [CONFIRM]).
   "name": "heydovo-catalogue-quotes-service",
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
@@ -32,6 +32,14 @@
       "localConnectionString": "postgres://svc_catalogue_app:local@127.0.0.1:54322/postgres",
     },
   ],
+  // vendor-service's entrypoint for this caller (not a guarded service, infra/bindings/allow-list.json).
+  "services": [
+    {
+      "binding": "VENDOR_SERVICE",
+      "service": "heydovo-vendor-service",
+      "entrypoint": "CatalogueApi",
+    },
+  ],
   "env": {
     "staging": {
       "name": "heydovo-catalogue-quotes-service-staging",
@@ -45,6 +53,13 @@
       },
       // heydovo-staging-catalogue (the role-password job; svc_catalogue_app, query caching off).
       "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "b2a52b339d154211a7390548f2980d37" }],
+      "services": [
+        {
+          "binding": "VENDOR_SERVICE",
+          "service": "heydovo-vendor-service-staging",
+          "entrypoint": "CatalogueApi",
+        },
+      ],
     },
   },
 }

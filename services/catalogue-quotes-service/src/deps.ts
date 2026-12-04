@@ -1,6 +1,7 @@
-import type { Envelope, EventDef, vendorServiceMethods, VendorActor } from "@heydovo/contracts";
-import { buildEnvelope } from "@heydovo/sdk";
-import type { RpcClient } from "@heydovo/sdk";
+import { vendorServiceMethods } from "@heydovo/contracts";
+import type { Envelope, EventDef, VendorActor } from "@heydovo/contracts";
+import { buildEnvelope, createRpcClient } from "@heydovo/sdk";
+import type { RpcClient, RpcStub } from "@heydovo/sdk";
 import type { z } from "zod";
 
 import { hex } from "./lib/bytes";
@@ -33,18 +34,17 @@ export interface Deps {
   embedder: Embedder | undefined;
 }
 
-const notYet = (what: string) => () => Promise.reject(new Error(`${what} is not built yet`));
-
 /**
- * shortcut: vendor-service is built at step 9 and not bound yet (its binding is its own change):
- * every call fails closed, so search answers UNAVAILABLE in a deployed Worker until then. The
- * tests use packages/sdk's typed fake of vendor-service.
+ * vendor-service through its `CatalogueApi` binding (wrangler.jsonc, VENDOR_SERVICE), with
+ * packages/sdk's client: input and output checked against packages/contracts, this service's
+ * caller table, a timeout and the retries the sdk allows for a read. A failure throws: search
+ * answers UNAVAILABLE, never a list without vendor-service's filter.
  */
-export const noVendors: Vendors = {
-  listCandidates: notYet("vendor-service"),
-  getVendor: notYet("vendor-service"),
-  getAvailability: notYet("vendor-service"),
-};
+export const vendorsFrom = (stub: RpcStub): Vendors =>
+  createRpcClient(vendorServiceMethods, stub, {
+    caller: "catalogue-quotes-service",
+    methods: ["listCandidates", "getVendor", "getAvailability"],
+  });
 
 export const SYSTEM: Actor = { kind: "system" };
 export const userActor = (userId?: string): Actor => ({ kind: "user", userId });

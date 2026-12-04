@@ -1,8 +1,9 @@
+import type { RpcStub } from "@heydovo/sdk";
 import { WorkerEntrypoint } from "cloudflare:workers";
 
 import { Config } from "./config";
 import { hyperdriveConnect, postgresStore } from "./db";
-import { noVendors } from "./deps";
+import { vendorsFrom } from "./deps";
 import { createHandlers } from "./handlers";
 import type { Handlers } from "./handlers";
 import { correlationIdFrom } from "./lib/correlation";
@@ -47,7 +48,7 @@ function handlersFor(env: Env): Handlers {
     now: () => Date.now(),
     logger: (correlationId) =>
       createLogger({ service: config.SERVICE_NAME, correlationId, level: config.LOG_LEVEL }),
-    vendors: noVendors,
+    vendors: vendorsFrom(env.VENDOR_SERVICE as unknown as RpcStub),
     embedder: undefined,
   });
   handlersCache.set(env, handlers);
