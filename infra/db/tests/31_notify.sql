@@ -75,7 +75,6 @@ insert into stmt values
   where idempotency_key = $1$sql$),
   ('LOG_DROP_CLAIM_SQL', $sql$delete from notify.notification_log
   where idempotency_key = $1 and status = 'sending'$sql$),
-  ('PROCESSED_SQL', $sql$select event_id from notify.processed_events where event_id = $1$sql$),
   ('ALERT_INSERT_SQL', $sql$insert into notify.vendor_alerts (order_id, ref, location_id, event_id, accept_deadline, remind_at,
   reminded_at, settled_at)
   values ($1, $2, $3, $4, $5, $6, null, null) on conflict (order_id) do nothing$sql$),
@@ -176,8 +175,6 @@ select is(
           'email.email_confirm', 'sending', null, 'sendEmailConfirm:k-3', :'hash_1', '2001-01-01T00:00:00Z']),
         pg_temp.n(pg_temp.s('LOG_DROP_CLAIM_SQL'), :'sys', array['sendEmailConfirm:k-3'])],
   array['1', '1']::jsonb[], 'LOG_DROP_CLAIM_SQL: a failed send''s claim goes');
-select is(pg_temp.n(pg_temp.s('PROCESSED_SQL'), :'sys', array[:'event_1']), '[]'::jsonb,
-  'PROCESSED_SQL: an event not seen is not processed');
 
 -- Vendor alerts --------------------------------------------------------------------------------------
 select is(pg_temp.n(pg_temp.s('ALERT_INSERT_SQL'), :'sys', array[:'order_1', 'D4821', :'loc_1', :'event_1',
@@ -248,6 +245,14 @@ select is(pg_temp.n(pg_temp.s('PURGE_ALERTS_SQL'), :'sys', array['2001-01-02T00:
   'PURGE_ALERTS_SQL: an alert past retention goes');
 select is(pg_temp.n(pg_temp.s('PURGE_TOMBSTONES_SQL'), :'sys', array['2001-01-02T00:00:00Z']), '2'::jsonb,
   'PURGE_TOMBSTONES_SQL: tombstones past retention go');
+-- The sdk's prune (postgresProcessed('notify').prune; test/db.test.ts keeps the text equal).
+select is(
+  array[pg_temp.n('insert into notify.processed_events (event_id, processed_at) values ($1, $2)', :'sys',
+          array[:'event_1', '2001-01-01T00:00:00Z']),
+        pg_temp.n($sql$delete from notify.processed_events where processed_at < now() - ($1 * interval '1 millisecond') returning event_id$sql$,
+          :'sys', array['31536000000'])],
+  array['1'::jsonb, jsonb_build_array(jsonb_build_object('event_id', :'event_1'))],
+  'processed_events prune: system forgets event ids past retention');
 
 select * from finish();
 rollback;

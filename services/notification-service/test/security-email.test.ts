@@ -122,7 +122,7 @@ describe("sendSecurityCode", () => {
     expect(t.sent).toHaveLength(1);
   });
 
-  it("a failed send is UNAVAILABLE and leaves no claim, so a retry with the same key can send", async () => {
+  it("a send Email Service refused is UNAVAILABLE and leaves no claim, so a retry with the same key can send", async () => {
     const t = setup();
     const userId = uuidv7();
     t.address(userId, "confirmed", "ada@example.com");
@@ -133,6 +133,19 @@ describe("sendSecurityCode", () => {
     t.control.mailFails = false;
     await expect(t.h.sendSecurityCode(input, meta())).resolves.toEqual({ sent: true });
     expect(t.sent).toHaveLength(1);
+  });
+
+  it("a send with no clear answer (a timeout) keeps the claim: UNAVAILABLE, and a retry with that key sends nothing (decision 8)", async () => {
+    const t = setup();
+    const userId = uuidv7();
+    t.address(userId, "confirmed", "ada@example.com");
+    const input = await codeInput(userId, "ada@example.com");
+    t.control.mailTimesOut = true;
+    expect(await errorOf(t.h.sendSecurityCode(input, meta()))).toBe("UNAVAILABLE");
+    expect(t.state().log[0]?.status).toBe("sending");
+    t.control.mailTimesOut = false;
+    expect(await errorOf(t.h.sendSecurityCode(input, meta()))).toBe("UNAVAILABLE");
+    expect(t.sent).toEqual([]);
   });
 
   it("a claim left 'sending' (the send's record failed after Email Service took it): the email counts as sent; a retry with that key is UNAVAILABLE and sends nothing (decision 8)", async () => {

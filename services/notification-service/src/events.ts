@@ -15,10 +15,13 @@ import type { Tx } from "./store";
  * (the CASL marketing copy the send policy reads) and `user.closed` (§22). Every other event this
  * service consumes is parsed and acknowledged until its step builds it ("ignored").
  *
- * Calls to other services run before the one transaction that records the event and writes the
- * outbox, with keys derived from the event id (`stepKey`), so a retry repeats nothing downstream;
- * an event already recorded is skipped before any call, so a redelivery never re-issues a button
- * token (a new token voids the one already sent). Nothing logged names a person, a number or text.
+ * An order's alert, reminder and settling run under one advisory lock per order (`order:<id>`),
+ * so none of them misses another's write. The alert and the reminder ask for their recipients and
+ * button tokens inside that transaction, after the lock and the check that the event is new or the
+ * reminder still due, so two deliveries or two cron runs at once never issue a second token (a new
+ * token voids the one already sent). Their keys derive from the event id (`stepKey`): a rolled-back
+ * try re-issues under the same key, and only its replacement's texts are sent. Nothing logged names
+ * a person, a number or text.
  */
 
 type Outcome = "processed" | "duplicate" | "ignored" | "invalid";
@@ -124,31 +127,24 @@ async function newOrderAlert(deps: Deps, event: Envelope): Promise<Outcome> {
   const parsed = parseEvent(EVENTS["order.confirmed"], event);
   if (!parsed.ok) return "invalid";
   const { id, correlationId, occurredAt, data } = parsed.event;
-  const seen = await deps.store.tx(SYSTEM, async (tx) => ({
-    processed: await tx.isProcessed(id),
-    known: await tx.orderKnown(data.orderId),
-  }));
-  if (seen.processed) return "duplicate";
   const deadline = Date.parse(data.acceptDeadline);
   const now = deps.now();
-  // An order already alerted (a second order.confirmed) or already settled (its order.accepted,
-  // declined or cancelled processed first) gets no alert and no token.
-  const live = deadline > now && !seen.known;
-  const prepared = live
-    ? await issueTokens(
+  const def = TEMPLATES["vendor.new_order"];
+  return deps.store.tx(
+    SYSTEM,
+    async (tx) => {
+      await tx.lockKey(`order:${data.orderId}`);
+      if (!(await tx.recordEvent(id))) return "duplicate";
+      // An order already alerted (a second order.confirmed) or already settled (its order.accepted,
+      // declined or cancelled processed first) gets no alert and no token.
+      if (deadline <= now || (await tx.orderKnown(data.orderId))) return "processed";
+      const prepared = await issueTokens(
         deps,
         data.orderId,
         await deps.recipients.list(data.locationId, "new_order", correlationId),
         (staffId) => stepKey(id, `a_${short(staffId)}`),
         correlationId,
-      )
-    : [];
-  const def = TEMPLATES["vendor.new_order"];
-  return deps.store.tx(
-    SYSTEM,
-    async (tx) => {
-      if (!(await tx.recordEvent(id))) return "duplicate";
-      if (!live || (await tx.orderKnown(data.orderId))) return "processed";
+      );
       if (prepared.length === 0) {
         // Nobody on duty can be reached: the paid order would wait unseen until its timeout.
         deps.logger(correlationId).warn("new_order_unseen", { orderId: data.orderId });
@@ -204,6 +200,7 @@ async function settle(deps: Deps, event: Envelope): Promise<Outcome> {
   return deps.store.tx(
     SYSTEM,
     async (tx) => {
+      await tx.lockKey(`order:${data.orderId}`);
       if (!(await tx.recordEvent(id))) return "duplicate";
       await tx.settleAlert(data.orderId, new Date(deps.now()));
       await tx.addTombstone("order", data.orderId, new Date(deps.now()));
@@ -283,21 +280,21 @@ export async function sendDueReminders(deps: Deps, correlationId: string): Promi
   let sent = 0;
   for (const alert of due) {
     try {
-      const prepared = await issueTokens(
-        deps,
-        alert.orderId,
-        await deps.recipients.list(alert.locationId, "new_order", correlationId),
-        (staffId) => stepKey(alert.eventId, `r_${short(staffId)}`),
-        correlationId,
-      );
       await deps.store.tx(
         SYSTEM,
         async (tx) => {
-          await tx.lockKey(`reminder:${alert.orderId}`);
+          await tx.lockKey(`order:${alert.orderId}`);
           const still = (await tx.dueAlerts(new Date(now))).some(
             (a) => a.orderId === alert.orderId,
           );
           if (!still) return;
+          const prepared = await issueTokens(
+            deps,
+            alert.orderId,
+            await deps.recipients.list(alert.locationId, "new_order", correlationId),
+            (staffId) => stepKey(alert.eventId, `r_${short(staffId)}`),
+            correlationId,
+          );
           await queueTexts(
             deps,
             tx,
@@ -335,11 +332,14 @@ export async function sendDueReminders(deps: Deps, correlationId: string): Promi
   return sent;
 }
 
-/** Retention (§22): log entries, finished alerts and tombstones older than 12 months. */
+/** Retention (§22): log entries, alerts, tombstones and processed event ids older than 12 months. */
 export async function runDaily(deps: Deps, correlationId: string): Promise<void> {
   const purged = await deps.store.tx(
     SYSTEM,
-    (tx) => tx.purge(new Date(deps.now() - RETENTION_MS)),
+    async (tx) => {
+      await tx.pruneProcessed(RETENTION_MS);
+      return tx.purge(new Date(deps.now() - RETENTION_MS));
+    },
     "write",
   );
   deps.logger(correlationId).info("retention", { purged });

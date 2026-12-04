@@ -175,6 +175,27 @@ describe("order.confirmed: the vendor's new-order alert", () => {
     expect(t.issued).toHaveLength(1);
   });
 
+  it("two deliveries of one event at once ask auth-security once per recipient (a second token would void the first)", async () => {
+    const t = setup();
+    t.recipients.set(LOCATION, [OWNER]);
+    const event = confirmed();
+    await Promise.all([t.h.handleEvent(event), t.h.handleEvent(event)]);
+    expect(t.issued).toHaveLength(1);
+    expect(sends(t)).toHaveLength(1);
+  });
+
+  it("order.confirmed, its settling event and the reminder take the same per-order lock (no alert or reminder for a settled order)", async () => {
+    const t = setup();
+    t.recipients.set(LOCATION, [OWNER]);
+    const event = confirmed();
+    const { orderId, vendorId } = event.data as { orderId: string; vendorId: string };
+    await t.h.handleEvent(event);
+    t.advance(5 * MINUTE);
+    await t.h.sendDueReminders(uuidv7());
+    await t.h.handleEvent(envelope(EVENTS["order.accepted"], { orderId, ref: "D4821", vendorId }));
+    expect(t.locks).toEqual([`order:${orderId}`, `order:${orderId}`, `order:${orderId}`]);
+  });
+
   it("vendor-service failing: the event fails (the queue retries), nothing half-sent", async () => {
     const t = setup();
     t.control.recipientsFail = true;
@@ -232,6 +253,16 @@ describe("the reminder at half the accept time (§17)", () => {
     t.advance(MINUTE);
     await t.h.sendDueReminders(uuidv7());
     expect(sends(t)).toHaveLength(4);
+  });
+
+  it("two reminder runs at once issue one set of fresh tokens", async () => {
+    const t = setup();
+    t.recipients.set(LOCATION, [OWNER]);
+    await t.h.handleEvent(confirmed());
+    t.advance(5 * MINUTE);
+    await Promise.all([t.h.sendDueReminders(uuidv7()), t.h.sendDueReminders(uuidv7())]);
+    expect(t.issued).toHaveLength(2);
+    expect(sends(t)).toHaveLength(2);
   });
 
   for (const type of ["order.accepted", "order.declined", "order.cancelled"] as const) {
@@ -353,5 +384,26 @@ describe("retention (§22)", () => {
     t.state().log.push(row(400), row(10));
     await t.h.runDaily(uuidv7());
     expect(t.state().log).toHaveLength(1);
+  });
+
+  it("the daily job forgets processed event ids older than 12 months, never newer ones", async () => {
+    const t = setup();
+    const old = envelope(EVENTS["consent.changed"], {
+      userId: uuidv7(),
+      kind: "terms",
+      granted: true,
+      version: "v1",
+    });
+    await t.h.handleEvent(old);
+    t.advance(366 * 86_400_000);
+    const recent = envelope(EVENTS["consent.changed"], {
+      userId: uuidv7(),
+      kind: "terms",
+      granted: true,
+      version: "v1",
+    });
+    await t.h.handleEvent(recent);
+    await t.h.runDaily(uuidv7());
+    expect([...t.state().seen.keys()]).toEqual([recent.id]);
   });
 });

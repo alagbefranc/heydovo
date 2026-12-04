@@ -10,7 +10,8 @@ import type { AlertRow, LogRow, Store, Tx } from "../src/store";
 export interface MemoryState {
   log: LogRow[];
   events: Envelope[];
-  seen: Set<string>;
+  /** Processed event id → when it was recorded. */
+  seen: Map<string, number>;
   alerts: AlertRow[];
   consents: Map<string, { granted: boolean; at: Date }>;
   /** `<kind>:<id>` → when (a settled order, an erased person). */
@@ -20,27 +21,32 @@ export interface MemoryState {
 const clone = (state: MemoryState): MemoryState => ({
   log: state.log.map((row) => ({ ...row })),
   events: [...state.events],
-  seen: new Set(state.seen),
+  seen: new Map(state.seen),
   alerts: state.alerts.map((row) => ({ ...row })),
   consents: new Map(state.consents),
   tombstones: new Map(state.tombstones),
 });
 
-export function createMemoryStore() {
+export function createMemoryStore(now: () => number = Date.now) {
   let state: MemoryState = {
     log: [],
     events: [],
-    seen: new Set(),
+    seen: new Map(),
     alerts: [],
     consents: new Map(),
     tombstones: new Map(),
   };
   /** Methods that fail (as a database error would) while listed. */
   const faults = new Set<keyof Tx>();
+  /** Every advisory lock key taken, in order (Postgres serialises on them; this store runs one transaction at a time). */
+  const locks: string[] = [];
 
   const txFor = (s: MemoryState): Tx =>
     withFaults({
-      lockKey: () => Promise.resolve(),
+      lockKey(key) {
+        locks.push(key);
+        return Promise.resolve();
+      },
       logByKey: (key) => Promise.resolve(s.log.find((row) => row.idempotencyKey === key)),
       insertLog(row) {
         if (
@@ -68,10 +74,14 @@ export function createMemoryStore() {
       },
       recordEvent(id) {
         if (s.seen.has(id)) return Promise.resolve(false);
-        s.seen.add(id);
+        s.seen.set(id, now());
         return Promise.resolve(true);
       },
-      isProcessed: (id) => Promise.resolve(s.seen.has(id)),
+      pruneProcessed(olderThanMs) {
+        const before = s.seen.size;
+        for (const [id, at] of s.seen) if (at < now() - olderThanMs) s.seen.delete(id);
+        return Promise.resolve(before - s.seen.size);
+      },
       insertAlert(row) {
         if (!s.alerts.some((a) => a.orderId === row.orderId)) s.alerts.push({ ...row });
         return Promise.resolve();
@@ -156,5 +166,5 @@ export function createMemoryStore() {
     },
   };
 
-  return { store, state: () => state, faults };
+  return { store, state: () => state, faults, locks };
 }

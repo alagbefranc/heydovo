@@ -7,6 +7,7 @@ import { emailHasherFromConfig } from "../src/email-hash";
 import { createHandlers } from "../src/handlers";
 import { uuidv7 } from "../src/lib/ids";
 import { createLogger } from "../src/lib/logger";
+import { MailRefused } from "../src/mailer";
 import { createMemoryStore } from "./memory-store";
 
 export const meta = () => ({ correlationId: uuidv7() });
@@ -21,7 +22,7 @@ export const KEY_V2 = "a-made-up-email-hash-key-for-tests-v2-000000000";
 /** Everything the handlers need, in memory, with fakes that record what they were asked. */
 export function setup() {
   let clock = START;
-  const memory = createMemoryStore();
+  const memory = createMemoryStore(() => clock);
   const lines: string[] = [];
   const sent: Email[] = [];
   const addressReads: { userId: string; which: Which; pendingId?: string; removed?: true }[] = [];
@@ -36,6 +37,8 @@ export function setup() {
   }[] = [];
   const control = {
     mailFails: false,
+    /** Email Service gave no clear answer (a timeout): it may have taken the email. */
+    mailTimesOut: false,
     bookFails: false,
     blockedPhones: new Set<string>(),
     recipientsFail: false,
@@ -48,7 +51,8 @@ export function setup() {
     hasher: emailHasherFromConfig({ EMAIL_HASH_KEY_V1: KEY_V1, EMAIL_HASH_KEY_V2: KEY_V2 }),
     mailer: {
       send(email) {
-        if (control.mailFails) return Promise.reject(new Error("email service down"));
+        if (control.mailFails) return Promise.reject(new MailRefused("E_RATE_LIMIT_EXCEEDED"));
+        if (control.mailTimesOut) return Promise.reject(new Error("timed out"));
         sent.push(email);
         return Promise.resolve({ messageId: `m-${String(sent.length)}@heydovo.com` });
       },
@@ -86,6 +90,7 @@ export function setup() {
     deps,
     state: memory.state,
     faults: memory.faults,
+    locks: memory.locks,
     lines,
     sent,
     addressReads,

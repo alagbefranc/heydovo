@@ -191,6 +191,9 @@ A merge to the default branch that touches services/messaging-gateway, packages/
 - [ ] Owner (final review L8): vendor-service is not a guarded service on infra/bindings/allow-list.json. Recommended: guard it (each caller's entrypoint row) before any caller binds `AdminApi`.
 - [ ] Claude, later: staff opting in to alerts and an on-duty list beyond the D-059 defaults; erasing one staff member's data on request (no event names a vendor staff member, §22); the queue consumer for `review.*` and the outbox publisher; the interleaved-requests RLS test through real Hyperdrive on staging; the staging Hyperdrive config with query caching off.
 
+### Step 17 (notification-service; choices in docs/overnight/step-17-decisions.md)
+- [ ] Owner, then Claude (a packages/contracts session): `EMAIL_TEMPLATES` (packages/contracts/src/templates/email.ts, step 17 decision 1) is not in `contract.lock.json`, so a change to an email's wording or variables passes the lock check unseen. Decide whether the lock covers it (as it covers events and RPC methods), then add its entries there; notification-service's step does not edit contracts.
+
 ### Step 7 (user-service, D-103, D-104)
 - [ ] Claude, at each caller's own step: the allow-list entrypoint row for agent-orchestrator, messaging-gateway, order-booking, mcp-connector, admin-service and notification-service's `getById` (D-104 item 1).
 - [ ] Claude, steps 13 and 19: closing an account keeps its fail-closed stand-ins until order-booking answers open orders (step 13) and admin-service takes review items and legal holds (step 19); until then closing is refused, never guessed (D-104 item 4).

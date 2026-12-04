@@ -83,8 +83,6 @@ export const LOG_SENT_SQL = `update notify.notification_log set status = 'sent',
 export const LOG_DROP_CLAIM_SQL = `delete from notify.notification_log
   where idempotency_key = $1 and status = 'sending'`;
 
-export const PROCESSED_SQL = "select event_id from notify.processed_events where event_id = $1";
-
 const ALERT_COLUMNS = `order_id, ref, location_id, event_id, accept_deadline, remind_at,
   reminded_at, settled_at`;
 export const ALERT_INSERT_SQL = `insert into notify.vendor_alerts (${ALERT_COLUMNS})
@@ -214,7 +212,7 @@ export function postgresTx(db: Queryable): Tx {
 
     writeEvent: (envelope) => outbox.insert(sql, envelope),
     recordEvent: (eventId) => processed.recordOnce(sql, eventId),
-    isProcessed: async (eventId) => (await rows(PROCESSED_SQL, [eventId])).length === 1,
+    pruneProcessed: (olderThanMs) => processed.prune(sql, olderThanMs),
 
     async insertAlert(a) {
       await rows(ALERT_INSERT_SQL, [

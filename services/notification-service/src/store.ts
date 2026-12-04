@@ -61,8 +61,8 @@ export interface Tx {
   writeEvent(envelope: Envelope): Promise<void>;
   /** True the first time this event id is seen (packages/sdk processOnce). */
   recordEvent(eventId: string): Promise<boolean>;
-  /** Read before an event's RPCs, so a redelivery issues no new token (which voids the first). */
-  isProcessed(eventId: string): Promise<boolean>;
+  /** Forgets processed event ids older than `olderThanMs` (the sdk's prune); returns how many. */
+  pruneProcessed(olderThanMs: number): Promise<number>;
 
   insertAlert(row: AlertRow): Promise<void>;
   /** Marks an order's alert settled; a no-op when there is none. */

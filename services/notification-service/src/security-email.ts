@@ -5,6 +5,7 @@ import type { Deps, Which } from "./deps";
 import { requestHash } from "./deps";
 import { sameBytes } from "./lib/bytes";
 import { uuidv7 } from "./lib/ids";
+import { MailRefused } from "./mailer";
 import { refuse } from "./refuse";
 import { SYSTEM } from "./store";
 
@@ -16,8 +17,9 @@ import { SYSTEM } from "./store";
  *   `addressHash` (compared in constant time; FORBIDDEN otherwise, NOT_FOUND with no address,
  *   an unknown key version FORBIDDEN), never saying which part differed;
  * - goes straight to Cloudflare Email Service: never an event, a queue or the outbox, no retry;
- * - sends once per idempotency key: the key is claimed before the send and the claim dropped if
- *   the send fails (so auth-security's retry may send); a claim left by a crash mid-send answers
+ * - sends once per idempotency key: the key is claimed before the send and the claim dropped only
+ *   if Email Service definitely refused it (so auth-security's retry may send); an unclear failure
+ *   (a timeout) keeps the claim, as does a crash mid-send: such a claim answers
  *   UNAVAILABLE for good rather than risk a second email (auth-security then makes a new code);
  *   a send Email Service took whose record then fails still answers `sent` (the claim stays);
  * - states the time left from `expiresAt` and never sends one already expired (VALIDATION_FAILED);
@@ -108,7 +110,12 @@ async function directSend(deps: Deps, send: DirectSend, correlationId: string) {
       subject: rendered.subject,
       text: rendered.text,
     }));
-  } catch {
+  } catch (error) {
+    if (!(error instanceof MailRefused)) {
+      // Email Service may have taken it: the claim stays, so this key never sends a second email.
+      log.warn("email_send_unclear", { method: send.method });
+      throw refuse("UNAVAILABLE");
+    }
     log.warn("email not sent", { method: send.method });
     await deps.store
       .tx(SYSTEM, (tx) => tx.dropClaim(key), "write")

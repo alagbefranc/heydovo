@@ -16,7 +16,10 @@ export interface Email {
 }
 
 export interface Mailer {
-  /** Throws when Email Service refuses or fails: the email was not sent. */
+  /**
+   * Throws `MailRefused` (src/mailer.ts) when Email Service definitely did not take the email; any
+   * other throw is unclear (it may have been taken).
+   */
   send(email: Email): Promise<{ messageId: string }>;
 }
 

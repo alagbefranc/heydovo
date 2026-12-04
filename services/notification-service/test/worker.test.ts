@@ -7,7 +7,7 @@ import wranglerJsonc from "../wrangler.jsonc?raw";
 import { Config } from "../src/config";
 import worker, { AuthSecurityEmailApi, CRON } from "../src/index";
 import { checkEnv } from "../src/lib/env";
-import { cloudflareMailer } from "../src/mailer";
+import { cloudflareMailer, MailRefused } from "../src/mailer";
 import { meta } from "./helpers";
 
 /**
@@ -152,5 +152,30 @@ describe("cloudflareMailer", () => {
       ).rejects.toThrow();
     }
     expect(sent).toEqual([]);
+  });
+
+  it("a definite refusal is MailRefused; a timeout or an internal error is not (Email Service may have taken it)", async () => {
+    const failing = (error: Error) => ({ send: () => Promise.reject(error) });
+    const email = { from: "security@heydovo.com", to: "a@example.com", subject: "s", text: "t" };
+    const refused = Object.assign(new Error("rate"), { code: "E_RATE_LIMIT_EXCEEDED" });
+    await expect(cloudflareMailer(failing(refused)).send(email)).rejects.toBeInstanceOf(
+      MailRefused,
+    );
+    await expect(
+      cloudflareMailer(failing(new TypeError("bad"))).send(email),
+    ).rejects.toBeInstanceOf(MailRefused);
+    await expect(
+      cloudflareMailer(binding().fake).send({ ...email, subject: "s\r\nBcc: b@example.com" }),
+    ).rejects.toBeInstanceOf(MailRefused);
+    for (const unclear of [
+      Object.assign(new Error("internal"), { code: "E_INTERNAL_SERVER_ERROR" }),
+      Object.assign(new Error("delivery"), { code: "E_DELIVERY_FAILED" }),
+      new Error("timed out"),
+    ]) {
+      const error: unknown = await cloudflareMailer(failing(unclear))
+        .send(email)
+        .catch((e: unknown) => e);
+      expect(error).toBe(unclear);
+    }
   });
 });

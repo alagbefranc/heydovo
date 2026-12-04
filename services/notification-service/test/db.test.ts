@@ -37,7 +37,7 @@ const STATEMENTS = Object.entries(db as Record<string, unknown>).filter(
 
 describe("the data module", () => {
   it("pgTAP 31 runs every statement verbatim as svc_notify_app", () => {
-    expect(STATEMENTS.length).toBe(20);
+    expect(STATEMENTS.length).toBe(19);
     for (const [name, sql] of STATEMENTS) {
       expect(pgtap.includes(`('${name}', $sql$${sql}$sql$)`), name).toBe(true);
     }
@@ -81,6 +81,15 @@ describe("the data module", () => {
       { text: db.PURGE_ALERTS_SQL, values: [before.toISOString()] },
       { text: db.PURGE_TOMBSTONES_SQL, values: [before.toISOString()] },
     ]);
+  });
+
+  it("forgets processed event ids with the sdk's prune, the statement pgTAP 31 runs", async () => {
+    const r = recorder();
+    await postgresTx(await r.connect()).pruneProcessed(1_000);
+    expect(r.queries).toHaveLength(1);
+    expect(r.queries[0]?.values).toEqual([1_000]);
+    expect(r.queries[0]?.text).toMatch(/^delete from notify\.processed_events /);
+    expect(pgtap.includes(`$sql$${r.queries[0]?.text ?? "none"}$sql$`)).toBe(true);
   });
 
   it("tombstones: added once, read by kind and id; an order is known by its alert or its tombstone", async () => {
