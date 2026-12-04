@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import { createHandlers } from "../src/handlers";
+
 import {
   ADDRESS,
   actorOf,
@@ -53,6 +55,27 @@ describe("apply (D-023)", () => {
     await expect(t.h.apply({ ...input, displayName: "Other" }, meta())).rejects.toMatchObject({
       code: "IDEMPOTENCY_KEY_REUSED",
     });
+  });
+
+  it("without the Supabase config it answers UNAVAILABLE before writing anything", async () => {
+    const t = setup();
+    const h = createHandlers({ ...t.deps, membership: undefined });
+    await expect(
+      h.apply(
+        {
+          authUserId: crypto.randomUUID(),
+          kind: "product",
+          legalName: "Ama Foods Inc.",
+          displayName: "Ama Foods",
+          categories: ["bakery"],
+          location: { address: ADDRESS, timezone: "America/Winnipeg" },
+          idempotencyKey: key("apply"),
+        },
+        meta(),
+      ),
+    ).rejects.toMatchObject({ code: "UNAVAILABLE" });
+    expect(t.memory.state.vendors.size).toBe(0);
+    expect(t.memory.state.staff.size).toBe(0);
   });
 
   it("one open application per account; staff of another vendor apply with another account", async () => {

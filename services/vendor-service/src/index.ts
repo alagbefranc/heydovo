@@ -56,7 +56,7 @@ function handlersFor(env: Env): Handlers {
     otp: noOtp,
     membership:
       url === undefined || secretKey === undefined
-        ? { write: () => Promise.reject(new Error("SUPABASE_URL is not set")) }
+        ? undefined
         : supabaseMembership({ url, secretKey, fetch: (input, init) => fetch(input, init) }),
     docs: r2Docs(env.DOCS_BUCKET, env.DOCS_COPIES as unknown as DocsCopies),
     phones: phoneRegistry({ store }),

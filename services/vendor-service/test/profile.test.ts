@@ -103,7 +103,7 @@ describe("updateProfile", () => {
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 
-  it("refuses an open ring, hours that end before they start, and a closure that ends first", async () => {
+  it("refuses an open ring, hours that end before they start or repeat, and a closure that ends first", async () => {
     const t = setup();
     const v = await approvedVendor(t);
     const actor = actorOf(t, v.ownerStaffId);
@@ -119,6 +119,12 @@ describe("updateProfile", () => {
         ],
       },
       { hours: [{ weekday: 1, opens: "17:00", closes: "09:00" }] },
+      {
+        hours: [
+          { weekday: 1, opens: "09:00", closes: "12:00" },
+          { weekday: 1, opens: "09:00", closes: "17:00" },
+        ],
+      },
       { closures: [{ startsAt: "2026-12-26T00:00:00.000Z", endsAt: "2026-12-25T00:00:00.000Z" }] },
     ];
     for (const location of bad) {

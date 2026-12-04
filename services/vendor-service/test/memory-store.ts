@@ -127,6 +127,10 @@ export function createMemoryStore() {
       },
       hours: (ids) => Promise.resolve(clone(s.hours.filter((h) => ids.includes(h.locationId)))),
       replaceHours: (locationId, rows) => {
+        // The primary key (location_id, weekday, opens).
+        if (new Set(rows.map((h) => `${String(h.weekday)} ${h.opens}`)).size < rows.length) {
+          return Promise.reject(Object.assign(new Error("duplicate key"), { code: "23505" }));
+        }
         s.hours = [...s.hours.filter((h) => h.locationId !== locationId), ...clone(rows)];
         return Promise.resolve();
       },
@@ -214,7 +218,9 @@ export function createMemoryStore() {
         if (slot === undefined) return Promise.resolve(undefined);
         const open =
           slot.status === "free" ||
-          (slot.status === "held" && (slot.holdExpiresAt?.getTime() ?? 0) <= now.getTime());
+          (slot.status === "held" &&
+            ((slot.holdExpiresAt?.getTime() ?? 0) <= now.getTime() ||
+              slot.bookingId === bookingId));
         if (!open) return Promise.resolve("taken" as const);
         Object.assign(slot, { status: "held", bookingId, holdExpiresAt: until });
         return Promise.resolve(clone(slot));

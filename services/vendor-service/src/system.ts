@@ -59,6 +59,9 @@ export async function apply(
   correlationId: string,
 ): Promise<unknown> {
   if (!validTimezone(input.location.timezone)) throw refuse("VALIDATION_FAILED");
+  // Without the Supabase config the owner could never sign in: refuse before writing anything.
+  const { membership } = deps;
+  if (membership === undefined) throw refuse("UNAVAILABLE");
   const vendorId = uuidv7(deps.now());
   const ownerStaffId = uuidv7(deps.now());
   const answer = await keyedWrite(deps, {
@@ -143,7 +146,7 @@ export async function apply(
   // point app_metadata back at it after a newer application.
   const current = await deps.store.tx(SYSTEM, (tx) => ownedVendor(tx, input.authUserId));
   if (current?.id === answer.vendorId) {
-    await deps.membership.write(input.authUserId, {
+    await membership.write(input.authUserId, {
       vendorIds: [answer.vendorId],
       vendorRole: "owner",
     });

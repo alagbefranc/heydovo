@@ -48,7 +48,8 @@ export interface Deps {
   settings: () => Promise<Settings>;
   signer: UploadSigner;
   otp: PhoneOtp;
-  membership: Membership;
+  /** Undefined without the Supabase config: `apply` then answers UNAVAILABLE before any write. */
+  membership: Membership | undefined;
   docs: DocsStorage;
 }
 

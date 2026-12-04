@@ -199,11 +199,12 @@ export const SLOTS_FREE_SQL = `select ${SLOT_COLUMNS} from vendors.calendar_slot
   where vendor_id = $1 and starts_at >= $2 and starts_at < $3
     and (status = 'free' or (status = 'held' and hold_expires_at <= $4))
   order by starts_at limit 200`;
-// One statement, so two holds of one slot cannot both win: only a free slot or an expired hold.
+// One statement, so two holds of one slot cannot both win: only a free slot, an expired hold, or
+// the same booking's own hold (a new summary extends it).
 export const SLOT_HOLD_SQL = `update vendors.calendar_slots set status = 'held', booking_id = $4,
   hold_expires_at = $5
   where vendor_id = $1 and starts_at = $2 and ends_at = $3
-    and (status = 'free' or (status = 'held' and hold_expires_at <= $6))
+    and (status = 'free' or (status = 'held' and (hold_expires_at <= $6 or booking_id = $4)))
   returning ${SLOT_COLUMNS}`;
 export const SLOT_FIND_SQL = `select ${SLOT_COLUMNS} from vendors.calendar_slots
   where vendor_id = $1 and starts_at = $2 and ends_at = $3`;

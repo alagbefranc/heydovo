@@ -7,7 +7,7 @@
 -- is added by this test and rolled back with it, and assertions are filtered to those rows, so it
 -- can run on a database in use (--existing).
 \ir helpers.psql
-select plan(201);
+select plan(202);
 
 \set va 00000000-0000-7000-8000-00000000d001
 \set vb 00000000-0000-7000-8000-00000000d002
@@ -637,24 +637,31 @@ select is(jsonb_array_length(pg_temp.v($sql$select id, vendor_id, starts_at, end
 select is(jsonb_array_length(pg_temp.v($sql$update vendors.calendar_slots set status = 'held', booking_id = $4,
   hold_expires_at = $5
   where vendor_id = $1 and starts_at = $2 and ends_at = $3
-    and (status = 'free' or (status = 'held' and hold_expires_at <= $6))
+    and (status = 'free' or (status = 'held' and (hold_expires_at <= $6 or booking_id = $4)))
   returning id, vendor_id, starts_at, ends_at, status, booking_id, hold_expires_at$sql$, :'sys',
   array[:'vb', '2026-12-05 15:00+00', '2026-12-05 16:00+00', :'booking_1', '2026-12-03 12:30+00', '2026-12-03 12:00+00'])),
   1, 'SLOT_HOLD_SQL: the first hold wins');
 select is(pg_temp.v($sql$update vendors.calendar_slots set status = 'held', booking_id = $4,
   hold_expires_at = $5
   where vendor_id = $1 and starts_at = $2 and ends_at = $3
-    and (status = 'free' or (status = 'held' and hold_expires_at <= $6))
+    and (status = 'free' or (status = 'held' and (hold_expires_at <= $6 or booking_id = $4)))
   returning id, vendor_id, starts_at, ends_at, status, booking_id, hold_expires_at$sql$, :'sys',
   array[:'vb', '2026-12-05 15:00+00', '2026-12-05 16:00+00', :'booking_2', '2026-12-03 12:31+00', '2026-12-03 12:01+00']),
   '[]'::jsonb, 'SLOT_HOLD_SQL: a second hold before it expires changes nothing');
 select is(pg_temp.v($sql$select id, vendor_id, starts_at, ends_at, status, booking_id, hold_expires_at from vendors.calendar_slots
   where vendor_id = $1 and starts_at = $2 and ends_at = $3$sql$, :'sys', array[:'vb', '2026-12-05 15:00+00', '2026-12-05 16:00+00']) -> 0 ->> 'booking_id',
   :'booking_1', 'SLOT_FIND_SQL: still the first booking''s');
+select is(pg_temp.v($sql$update vendors.calendar_slots set status = 'held', booking_id = $4,
+  hold_expires_at = $5
+  where vendor_id = $1 and starts_at = $2 and ends_at = $3
+    and (status = 'free' or (status = 'held' and (hold_expires_at <= $6 or booking_id = $4)))
+  returning id, vendor_id, starts_at, ends_at, status, booking_id, hold_expires_at$sql$, :'sys',
+  array[:'vb', '2026-12-05 15:00+00', '2026-12-05 16:00+00', :'booking_1', '2026-12-03 12:20+00', '2026-12-03 12:05+00']) -> 0 ->> 'booking_id',
+  :'booking_1', 'SLOT_HOLD_SQL: the same booking re-holds its slot, extending the hold');
 select is(jsonb_array_length(pg_temp.v($sql$update vendors.calendar_slots set status = 'held', booking_id = $4,
   hold_expires_at = $5
   where vendor_id = $1 and starts_at = $2 and ends_at = $3
-    and (status = 'free' or (status = 'held' and hold_expires_at <= $6))
+    and (status = 'free' or (status = 'held' and (hold_expires_at <= $6 or booking_id = $4)))
   returning id, vendor_id, starts_at, ends_at, status, booking_id, hold_expires_at$sql$, :'sys',
   array[:'vb', '2026-12-05 15:00+00', '2026-12-05 16:00+00', :'booking_2', '2026-12-03 13:00+00', '2026-12-03 12:30+00'])),
   1, 'SLOT_HOLD_SQL: an expired hold can be taken');
@@ -665,7 +672,7 @@ select is(pg_temp.v($sql$select id, vendor_id, starts_at, ends_at, status, booki
 select is(pg_temp.v($sql$update vendors.calendar_slots set status = 'held', booking_id = $4,
   hold_expires_at = $5
   where vendor_id = $1 and starts_at = $2 and ends_at = $3
-    and (status = 'free' or (status = 'held' and hold_expires_at <= $6))
+    and (status = 'free' or (status = 'held' and (hold_expires_at <= $6 or booking_id = $4)))
   returning id, vendor_id, starts_at, ends_at, status, booking_id, hold_expires_at$sql$, :'b_owner',
   array[:'vb', '2026-12-05 15:00+00', '2026-12-05 16:00+00', :'booking_1', '2026-12-03 12:30+00', '2026-12-03 12:00+00']),
   '[]'::jsonb, 'SLOT_HOLD_SQL: not as a vendor');

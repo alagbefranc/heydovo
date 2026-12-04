@@ -99,7 +99,14 @@ export async function updateProfile(
   if (patch?.serviceArea !== undefined && !validArea(patch.serviceArea)) {
     throw refuse("VALIDATION_FAILED");
   }
-  if (patch?.hours?.some((h) => h.opens >= h.closes) === true) throw refuse("VALIDATION_FAILED");
+  const hours = patch?.hours ?? [];
+  // A repeated (weekday, opens) would break the primary key mid-write.
+  if (
+    hours.some((h) => h.opens >= h.closes) ||
+    new Set(hours.map((h) => `${String(h.weekday)} ${h.opens}`)).size < hours.length
+  ) {
+    throw refuse("VALIDATION_FAILED");
+  }
   if (patch?.closures?.some((c) => c.startsAt >= c.endsAt) === true)
     throw refuse("VALIDATION_FAILED");
   // Hours and closures are operational rows: an approved vendor only (docs/RLS_POLICIES.md).

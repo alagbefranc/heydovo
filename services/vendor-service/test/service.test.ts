@@ -72,7 +72,7 @@ describe("listCandidates", () => {
 });
 
 describe("slots", () => {
-  it("a free slot is held for the confirmation window, then taken; an expired hold is free again", async () => {
+  it("a free slot is held for the confirmation window, then taken; its own booking extends it; an expired hold is free again", async () => {
     const t = setup();
     const v = await approvedVendor(t, { kind: "service", categories: ["plumbing"] });
     const slot = addSlot(t, v.vendorId, AT);
@@ -92,6 +92,11 @@ describe("slots", () => {
       holdExpiresAt: new Date(t.now() + 30 * 60_000).toISOString(),
     });
     await expect(hold()).rejects.toMatchObject({ code: "SLOT_TAKEN" });
+    t.advance(10 * 60_000);
+    await expect(hold(must(t.memory.state.slots.get(slot)).bookingId)).resolves.toEqual({
+      slotId: slot,
+      holdExpiresAt: new Date(t.now() + 30 * 60_000).toISOString(),
+    });
     await expect(
       t.h.getAvailability(
         {
