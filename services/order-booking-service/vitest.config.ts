@@ -1,0 +1,32 @@
+import { cloudflareTest } from "@cloudflare/vitest-plugin";
+import { baseTest, coverageThresholds } from "@heydovo/config/vitest";
+import { defineConfig } from "vitest/config";
+
+export default defineConfig({
+  plugins: [
+    cloudflareTest({
+      wrangler: { configPath: "./wrangler.jsonc" },
+      miniflare: {
+        // No database here (test/pg and test/bindings have a real one): a closed local port, so
+        // a developer's own local database is never swept by these tests.
+        hyperdrives: { HYPERDRIVE: "postgres://nobody:none@127.0.0.1:9/none" },
+        // The services themselves run in vitest.bindings.config.ts (scripts/test-pg.sh).
+        serviceBindings: {
+          DELIVERY: () => new Response("not running in these tests", { status: 503 }),
+          AUTH: () => new Response("not running in these tests", { status: 503 }),
+          VENDORS: () => new Response("not running in these tests", { status: 503 }),
+        },
+        // Every outbound fetch from the Worker under test ends here: nothing leaves the machine.
+        outboundService: () => new Response("outbound blocked in tests", { status: 599 }),
+      },
+    }),
+  ],
+  test: {
+    ...baseTest,
+    // test/pg runs against a real Postgres (vitest.pg.config.ts, scripts/test-pg.sh).
+    include: ["test/*.test.ts"],
+    testTimeout: 30_000,
+    // Order state and money: the critical floor (docs/TESTING.md).
+    coverage: { thresholds: coverageThresholds.critical },
+  },
+});

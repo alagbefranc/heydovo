@@ -1,0 +1,774 @@
+import { orderBookingEvents } from "@heydovo/contracts";
+import type { Address, OrderDraft, orderBookingMethods } from "@heydovo/contracts";
+import type { z } from "zod";
+
+import { claimKey, emit, keyed, recordKey, remoteCode, Replay, SYSTEM, transition } from "./deps";
+import type { Deps, EnvelopeActor, Key, Mover } from "./deps";
+import { uuidv7 } from "./lib/ids";
+import { cancelRefund, feeShown, paymentPlan, priceOrder, quoteAtConfirmation } from "./money";
+import { refuse } from "./refuse";
+import { captureAll, giveBack, giveBackExtra, settle, splitsOf } from "./settle";
+import type { Actor, LineRow, OrderRow, Settlement, Tx } from "./store";
+import { summaryHash } from "./summary";
+
+/**
+ * Product orders from draft to payment, the customer's status read and cancellation
+ * (docs/ALGORITHMS.md §3, §4, §5, §12, §19 steps 1 and 2). The agent and Meta Muse call these.
+ */
+
+type M = typeof orderBookingMethods;
+type In<K extends keyof M> = z.output<M[K]["input"]>;
+type Draft = z.input<typeof OrderDraft>;
+
+const MINUTE = 60_000;
+
+/**
+ * Runs `work` on the locked order and saves it; NOT_FOUND when absent (or not `userId`'s). With a
+ * `key`, the keyed call's claim comes first in the transaction (`claimKey`; `work` records its
+ * answer); with an `eventId`, the event is recorded first, and one handled before is `Replay`ed.
+ */
+export async function withOrder<T>(
+  deps: Deps,
+  actor: Actor,
+  orderId: string,
+  work: (tx: Tx, order: OrderRow) => T | Promise<T>,
+  options: { userId?: string; key?: Key | undefined; eventId?: string } = {},
+): Promise<T> {
+  return deps.store.tx(
+    actor,
+    async (tx) => {
+      if (options.key !== undefined) await claimKey(tx, options.key);
+      // One change per delivery records its id: a second `withOrder` with the same id in one
+      // delivery would read as a duplicate (no handler does that).
+      if (options.eventId !== undefined && !(await tx.recordEvent(options.eventId))) {
+        throw new Replay(undefined);
+      }
+      const order = await tx.order(orderId, true);
+      if (
+        order === undefined ||
+        (options.userId !== undefined && order.userId !== options.userId)
+      ) {
+        throw refuse("NOT_FOUND");
+      }
+      const result = await work(tx, order);
+      await tx.saveOrder(order);
+      return result;
+    },
+    "write",
+  );
+}
+
+/** A remote refusal mapped onto this method's own codes; anything else is rethrown (UNAVAILABLE). */
+function mapRemote(error: unknown, map: Record<string, string>): never {
+  const code = remoteCode(error);
+  const mine = code === undefined ? undefined : map[code];
+  if (mine !== undefined) throw refuse(mine as never);
+  throw error;
+}
+
+interface Priced {
+  vendorName: string;
+  locationId: string;
+  province: string;
+  pickupAddress: Address;
+  commissionBps: number;
+  lines: LineRow[];
+  dropoff?: Address | undefined;
+  quote?: { quoteId: string; feeCents: number; expiresAt: Date; etaAt: Date } | undefined;
+  totals: OrderRow["totals"];
+  deliveryFeeTaxCents: number;
+  paymentPlan: OrderRow["paymentPlan"];
+  summaryHash: string;
+}
+
+/**
+ * Builds a draft's summary from live data (§3, §4, §19 step 1): the vendor and its store, live
+ * prices and stock, a fresh courier quote for delivery, the tax rates, the spend allowance after a
+ * PIN reset (§7) and the Vault, so the summary already shows how it will be paid.
+ */
+async function price(
+  deps: Deps,
+  correlationId: string,
+  input: {
+    userId: string;
+    vendorId: string;
+    locationId?: string | undefined;
+    items: { productId: string; qty: number }[];
+    fulfilment: "delivery" | "pickup";
+    addressId?: string | undefined;
+    /** false: the courier quote is still valid, so none is asked (§19 step 2). */
+    requote?: boolean;
+  },
+): Promise<Priced> {
+  const call = { correlationId };
+  const settings = await deps.settings();
+  const vendor = await deps.clients.vendors
+    .getVendor({ vendorId: input.vendorId }, call)
+    .catch((error: unknown) => mapRemote(error, { NOT_FOUND: "VENDOR_CLOSED" }));
+  if (vendor.status !== "approved" || vendor.kind !== "product") throw refuse("VENDOR_CLOSED");
+
+  const ids = [...new Set(input.items.map((i) => i.productId))];
+  const { items: live } = await deps.clients.catalogue.getProducts({ ids }, call);
+  const locationId = input.locationId ?? live[0]?.locationId;
+  const location = vendor.locations.find((l) => l.locationId === locationId);
+  if (location === undefined || location.paused) throw refuse("VENDOR_CLOSED");
+  if (input.fulfilment === "pickup" ? !location.pickupEnabled : !location.deliveryEnabled) {
+    throw refuse("NOT_SERVED");
+  }
+  const lines: LineRow[] = input.items.map((item) => {
+    const product = live.find((p) => p.productId === item.productId);
+    if (
+      product?.vendorId !== vendor.vendorId ||
+      product.locationId !== location.locationId ||
+      !product.active ||
+      !product.inStock ||
+      (product.stockQty !== undefined && product.stockQty < item.qty)
+    ) {
+      throw refuse("OUT_OF_STOCK");
+    }
+    return {
+      id: uuidv7(deps.now()),
+      productId: product.productId,
+      name: product.name,
+      qty: item.qty,
+      unitPriceCents: product.priceCents,
+      taxCategory: product.taxCategory,
+      taxCents: 0,
+      status: "ok",
+    };
+  });
+  const subtotal = lines.reduce((sum, l) => sum + l.unitPriceCents * l.qty, 0);
+
+  let dropoff: Address | undefined;
+  let quote: Priced["quote"];
+  if (input.fulfilment === "delivery") {
+    const { items: addresses } = await deps.clients.users.listAddresses(
+      { userId: input.userId, page: { limit: 50 } },
+      call,
+    );
+    dropoff = addresses.find((a) => a.addressId === input.addressId)?.address;
+    if (dropoff === undefined) throw refuse("NOT_SERVED");
+  }
+  if (input.fulfilment === "delivery" && dropoff !== undefined && input.requote !== false) {
+    const { best } = await deps.clients.delivery
+      .quote(
+        {
+          pickup: location.address,
+          dropoff,
+          orderValueCents: subtotal,
+          readyAt: new Date(deps.now()).toISOString(),
+        },
+        call,
+      )
+      .catch((error: unknown) => mapRemote(error, { NO_COVERAGE: "NOT_SERVED" }));
+    quote = {
+      quoteId: best.quoteId,
+      feeCents: best.feeCents,
+      expiresAt: new Date(best.expiresAt),
+      etaAt: new Date(best.etaAt),
+    };
+  }
+
+  const rates = await deps.taxRates(location.address.province);
+  const deliveryFee =
+    quote === undefined ? 0 : feeShown(quote.feeCents, settings.deliveryFeeAdjustmentBps);
+  for (const line of lines) {
+    line.taxCents = priceOrder({
+      lines: [line],
+      deliveryFeeCents: 0,
+      serviceFeeCents: 0,
+      rates,
+    }).totals.itemsTaxCents;
+  }
+  const { totals, deliveryFeeTaxCents } = priceOrder({
+    lines,
+    deliveryFeeCents: deliveryFee,
+    serviceFeeCents: settings.serviceFeeCents,
+    rates,
+  });
+  const plan = await planFor(deps, input.userId, totals.totalCents, correlationId);
+  const commissionBps = vendor.commissionBpsOverride ?? settings.commissionBps.goods;
+  const hash = await summaryHash({
+    vendorId: vendor.vendorId,
+    locationId: location.locationId,
+    fulfilment: input.fulfilment,
+    items: lines.map((l) => ({
+      productId: l.productId,
+      qty: l.qty,
+      unitPriceCents: l.unitPriceCents,
+    })),
+    addressId: input.fulfilment === "delivery" ? (input.addressId ?? null) : null,
+    deliveryFeeCents: totals.deliveryFeeCents,
+    serviceFeeCents: totals.serviceFeeCents,
+    taxCents: totals.taxCents,
+    totalCents: totals.totalCents,
+    paymentPlan: plan,
+  });
+  return {
+    vendorName: vendor.displayName,
+    locationId: location.locationId,
+    province: location.address.province,
+    pickupAddress: location.address,
+    commissionBps,
+    lines,
+    dropoff,
+    quote,
+    totals,
+    deliveryFeeTaxCents,
+    paymentPlan: plan,
+    summaryHash: hash,
+  };
+}
+
+/** The payment plan for an amount (D-089 item 4; §7's allowance after a PIN reset). */
+export async function planFor(
+  deps: Deps,
+  userId: string,
+  amountCents: number,
+  correlationId: string,
+): Promise<OrderRow["paymentPlan"]> {
+  const allowance = await deps.clients.auth
+    .getSpendAllowance({ userId }, { correlationId })
+    .catch((error: unknown) => mapRemote(error, { NOT_FOUND: "USER_NOT_VERIFIED" }));
+  const hasCard =
+    allowance.walletApprovals !== "blocked" && (await deps.vault.hasSavedCard(userId));
+  return paymentPlan(amountCents, allowance, hasCard);
+}
+
+function applyPriced(order: OrderRow, priced: Priced, now: number): void {
+  Object.assign(order, {
+    vendorName: priced.vendorName,
+    locationId: priced.locationId,
+    province: priced.province,
+    pickupAddress: priced.pickupAddress,
+    commissionBps: priced.commissionBps,
+    lines: priced.lines,
+    dropoff: priced.dropoff,
+    quoteId: priced.quote?.quoteId,
+    quoteFeeCents: priced.quote?.feeCents,
+    quoteExpiresAt: priced.quote?.expiresAt,
+    etaAt: priced.quote?.etaAt,
+    totals: priced.totals,
+    deliveryFeeTaxCents: priced.deliveryFeeTaxCents,
+    paymentPlan: priced.paymentPlan,
+    summaryHash: priced.summaryHash,
+    summaryShownAt: new Date(now),
+    updatedAt: new Date(now),
+  });
+}
+
+export async function draftOf(deps: Deps, order: OrderRow): Promise<Draft> {
+  const settings = await deps.settings();
+  return {
+    draftId: order.id,
+    ref: order.ref,
+    status: order.status,
+    vendorId: order.vendorId,
+    vendorName: order.vendorName,
+    fulfilment: order.fulfilment,
+    lines: order.lines
+      .filter((l) => l.status !== "refunded")
+      .map((l) => ({
+        productId: l.productId,
+        name: l.name,
+        qty: l.qty,
+        unitPriceCents: l.unitPriceCents,
+      })),
+    totals: order.totals,
+    paymentPlan: order.paymentPlan,
+    summaryHash: order.summaryHash,
+    summaryExpiresAt: new Date(
+      order.summaryShownAt.getTime() + settings.summaryTtlMin * MINUTE,
+    ).toISOString(),
+    ...(order.etaAt === undefined ? {} : { etaAt: order.etaAt.toISOString() }),
+  };
+}
+
+/**
+ * Inserts the new order under a short ref no other order holds: D or P, then 4 digits (5, then 6,
+ * when they run short). The insert itself says whether the ref is taken, since under the
+ * customer's RLS another customer's order is not visible to a lookup.
+ */
+async function insertWithRef(tx: Tx, order: OrderRow): Promise<void> {
+  const prefix = order.fulfilment === "delivery" ? "D" : "P";
+  for (let digits = 4; digits <= 6; digits++) {
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const n = crypto.getRandomValues(new Uint32Array(1))[0] ?? 0;
+      order.ref = prefix + String(n % 10 ** digits).padStart(digits, "0");
+      if (await tx.insertOrder(order)) return;
+    }
+  }
+  throw new Error("no free order ref");
+}
+
+export const userActor = (userId: string): Actor => ({ kind: "user", userId });
+const userMover: Mover = { kind: "user" };
+
+export async function createDraft(deps: Deps, input: In<"createDraft">, correlationId: string) {
+  return keyed(deps, userActor(input.userId), "createDraft", input, async (k) => {
+    const priced = await price(deps, correlationId, input);
+    const now = deps.now();
+    return deps.store.tx(
+      userActor(input.userId),
+      async (tx) => {
+        await claimKey(tx, k);
+        const order: OrderRow = {
+          id: uuidv7(now),
+          ref: "",
+          userId: input.userId,
+          vendorId: input.vendorId,
+          fulfilment: input.fulfilment,
+          status: "DRAFT",
+          addressId: input.fulfilment === "delivery" ? input.addressId : undefined,
+          paidByLink: false,
+          courierPending: false,
+          pickupCodeTries: 0,
+          settlements: [],
+          idempotencyKey: input.idempotencyKey,
+          correlationId,
+          createdAt: new Date(now),
+        } as unknown as OrderRow;
+        applyPriced(order, priced, now);
+        await insertWithRef(tx, order);
+        await tx.addStatusEvent({
+          refType: "order",
+          refId: order.id,
+          from: null,
+          to: "DRAFT",
+          actorKind: "user",
+          at: new Date(now),
+        });
+        // The summary goes to the customer with this answer.
+        await transition(tx, deps.now, order, "SUMMARY_SHOWN", userMover);
+        await tx.saveOrder(order);
+        await emit(tx, deps.now, orderBookingEvents["order.draft_created"], {
+          data: {
+            orderId: order.id,
+            ref: order.ref,
+            userId: order.userId,
+            vendorId: order.vendorId,
+            fulfilment: order.fulfilment,
+            totals: order.totals,
+          },
+          actor: { kind: "user", id: order.userId },
+          correlationId,
+          key: `${order.id}:draft_created`,
+        });
+        return recordKey(tx, k, await draftOf(deps, order));
+      },
+      "write",
+    );
+  });
+}
+
+/** Re-prices an open draft (new items, address or fulfilment): a new summary replaces the old. */
+async function redraft(
+  deps: Deps,
+  method: string,
+  input: { draftId: string; idempotencyKey: string } & Record<string, unknown>,
+  change: (order: OrderRow) => {
+    fulfilment: "delivery" | "pickup";
+    items: { productId: string; qty: number }[];
+    addressId?: string | undefined;
+  },
+  correlationId: string,
+) {
+  return keyed(deps, SYSTEM, method, input, async (k) => {
+    const current = await deps.store.tx(SYSTEM, (tx) => tx.order(input.draftId));
+    if (current === undefined) throw refuse("NOT_FOUND");
+    if (current.status !== "DRAFT" && current.status !== "SUMMARY_SHOWN") {
+      throw refuse("INVALID_TRANSITION");
+    }
+    const next = change(current);
+    const priced = await price(deps, correlationId, {
+      userId: current.userId,
+      vendorId: current.vendorId,
+      locationId: current.locationId,
+      ...next,
+    });
+    return withOrder(
+      deps,
+      SYSTEM,
+      input.draftId,
+      async (tx, order) => {
+        if (order.status !== "DRAFT" && order.status !== "SUMMARY_SHOWN") {
+          throw refuse("INVALID_TRANSITION");
+        }
+        order.fulfilment = next.fulfilment;
+        order.addressId = next.fulfilment === "delivery" ? next.addressId : undefined;
+        applyPriced(order, priced, deps.now());
+        if (order.status === "DRAFT") {
+          await transition(tx, deps.now, order, "SUMMARY_SHOWN", userMover);
+        }
+        return recordKey(tx, k, await draftOf(deps, order));
+      },
+      { key: k },
+    );
+  });
+}
+
+const itemsOf = (order: OrderRow) =>
+  order.lines.map((l) => ({ productId: l.productId, qty: l.qty }));
+
+export const updateDraft = (deps: Deps, input: In<"updateDraft">, correlationId: string) =>
+  redraft(
+    deps,
+    "updateDraft",
+    input,
+    (order) => ({
+      fulfilment: order.fulfilment,
+      items: input.items ?? itemsOf(order),
+      addressId: input.addressId ?? order.addressId,
+    }),
+    correlationId,
+  );
+
+/** Allowed only before the payment step (§5); the over-cap pickup is chooseOverCapOption. */
+export const switchFulfilment = (
+  deps: Deps,
+  input: In<"switchFulfilment">,
+  correlationId: string,
+) =>
+  redraft(
+    deps,
+    "switchFulfilment",
+    input,
+    (order) => ({
+      fulfilment: input.fulfilment,
+      items: itemsOf(order),
+      addressId: input.addressId,
+    }),
+    correlationId,
+  );
+
+/** Creates the PIN link (a saved card) or the payment link for an amount, bound to its summary. */
+export async function paymentLinks(
+  deps: Deps,
+  order: OrderRow,
+  plan: OrderRow["paymentPlan"],
+  hash: string,
+  part: "order" | "delivery_extra",
+  correlationId: string,
+): Promise<{ pinLinkUrl?: string; payLinkUrl?: string; expiresAt: string }> {
+  const call = { correlationId, retry: "same-key-once" as const };
+  if (plan.walletCents > 0) {
+    const link = await deps.clients.auth
+      .createSecureLink(
+        {
+          purpose: "pin_approve",
+          userId: order.userId,
+          refType: "order",
+          refId: order.id,
+          amountCents: plan.walletCents,
+          summaryHash: hash,
+          idempotencyKey: `${order.id}:${part}:pin:${hash}`,
+        },
+        call,
+      )
+      .catch((error: unknown) =>
+        mapRemote(error, {
+          PIN_LOCKED: "PIN_LOCKED",
+          PIN_RESET_HOLD: "PIN_RESET_REQUIRED",
+          ACCOUNT_FROZEN: "ACCOUNT_FROZEN",
+        }),
+      );
+    return { pinLinkUrl: link.url, expiresAt: link.expiresAt };
+  }
+  const link = await deps.clients.wallet.createPaymentLink(
+    {
+      userId: order.userId,
+      refType: "order",
+      refId: order.id,
+      amountCents: plan.linkCents,
+      part,
+      idempotencyKey: `${order.id}:${part}:link:${hash}`,
+    },
+    call,
+  );
+  return { payLinkUrl: link.url, expiresAt: link.expiresAt };
+}
+
+/**
+ * The YES (§4): the hash must match the current draft, shown less than `summaryTtlMin` ago, and
+ * live prices, stock, the store, the courier fee (§19 step 2) and the payment plan unchanged;
+ * otherwise SUMMARY_CHANGED and the agent shows a new summary. Then the PIN or payment link.
+ */
+export async function requestConfirmation(
+  deps: Deps,
+  input: In<"requestConfirmation">,
+  correlationId: string,
+) {
+  return keyed(deps, SYSTEM, "requestConfirmation", input, async (k) => {
+    const order = await deps.store.tx(SYSTEM, (tx) => tx.order(input.draftId));
+    if (order === undefined) throw refuse("NOT_FOUND");
+    if (order.status !== "SUMMARY_SHOWN") throw refuse("INVALID_TRANSITION");
+    const settings = await deps.settings();
+    if (
+      order.summaryHash !== input.summaryHash ||
+      deps.now() > order.summaryShownAt.getTime() + settings.summaryTtlMin * MINUTE
+    ) {
+      throw refuse("SUMMARY_CHANGED");
+    }
+    const fresh = await price(deps, correlationId, {
+      userId: order.userId,
+      vendorId: order.vendorId,
+      locationId: order.locationId,
+      items: itemsOf(order),
+      fulfilment: order.fulfilment,
+      addressId: order.addressId,
+      requote: (order.quoteExpiresAt?.getTime() ?? 0) <= deps.now(),
+    });
+    const samePrices = fresh.lines.every(
+      (l, i) => l.unitPriceCents === order.lines[i]?.unitPriceCents,
+    );
+    let quote: { quoteId: string; feeCents: number; expiresAt: Date } | undefined;
+    if (order.fulfilment === "delivery" && fresh.quote !== undefined) {
+      const expired = (order.quoteExpiresAt?.getTime() ?? 0) <= deps.now();
+      if (expired) {
+        const { changed } = quoteAtConfirmation(
+          order.totals.deliveryFeeCents,
+          fresh.totals.deliveryFeeCents,
+          settings,
+        );
+        if (changed) throw refuse("SUMMARY_CHANGED");
+        quote = fresh.quote;
+      }
+    }
+    // A PIN reset since the summary changes how it is paid: a new summary (§7, D-089 item 4).
+    const plan = await planFor(deps, order.userId, order.totals.totalCents, correlationId);
+    const samePlan =
+      plan.walletCents === order.paymentPlan.walletCents &&
+      plan.linkCents === order.paymentPlan.linkCents;
+    if (!samePrices || !samePlan) throw refuse("SUMMARY_CHANGED");
+
+    const links = await paymentLinks(
+      deps,
+      order,
+      order.paymentPlan,
+      order.summaryHash,
+      "order",
+      correlationId,
+    );
+    return withOrder(
+      deps,
+      SYSTEM,
+      order.id,
+      async (tx, locked) => {
+        if (locked.status !== "SUMMARY_SHOWN" || locked.summaryHash !== input.summaryHash) {
+          throw refuse("SUMMARY_CHANGED");
+        }
+        // A fresh quote within the cap keeps the fee shown (§19 step 2); its id is what is booked.
+        if (quote !== undefined) {
+          locked.quoteId = quote.quoteId;
+          locked.quoteFeeCents = quote.feeCents;
+          locked.quoteExpiresAt = quote.expiresAt;
+        }
+        locked.paymentExpiresAt = new Date(links.expiresAt);
+        await transition(tx, deps.now, locked, "AWAITING_PAYMENT", userMover);
+        await emit(tx, deps.now, orderBookingEvents["order.awaiting_payment"], {
+          data: {
+            orderId: locked.id,
+            ref: locked.ref,
+            method: locked.paymentPlan.walletCents > 0 ? "wallet" : "link",
+          },
+          actor: { kind: "user", id: locked.userId },
+          correlationId,
+          key: `${locked.id}:awaiting_payment`,
+        });
+        return recordKey(tx, k, {
+          status: "AWAITING_PAYMENT" as const,
+          paymentPlan: locked.paymentPlan,
+          ...links,
+        });
+      },
+      { key: k },
+    );
+  });
+}
+
+/** Never the pickup code, nor anything that would let someone collect the order (§16). */
+export async function getStatus(deps: Deps, input: In<"getStatus">) {
+  return deps.store.tx(SYSTEM, async (tx) => {
+    const order =
+      input.refId !== undefined
+        ? await tx.order(input.refId)
+        : await tx.orderByRef(input.ref ?? "");
+    if (order === undefined || (input.userId !== undefined && order.userId !== input.userId)) {
+      throw refuse("NOT_FOUND");
+    }
+    const timeline = (await tx.statusEvents("order", order.id)).slice(-40);
+    return {
+      refType: "order" as const,
+      refId: order.id,
+      ref: order.ref,
+      status: order.status,
+      vendorName: order.vendorName,
+      fulfilment: order.fulfilment,
+      lines: order.lines
+        .filter((l) => l.status !== "refunded")
+        .map((l) => ({
+          productId: l.productId,
+          name: l.name,
+          qty: l.qty,
+          unitPriceCents: l.unitPriceCents,
+        })),
+      totals: order.totals,
+      ...(order.etaAt === undefined ? {} : { etaAt: order.etaAt.toISOString() }),
+      ...(order.trackingUrl === undefined ? {} : { courierTrackingUrl: order.trackingUrl }),
+      timeline: timeline.map((e) => ({
+        status: e.to as OrderRow["status"],
+        at: e.at.toISOString(),
+      })),
+    };
+  });
+}
+
+/**
+ * Cancels with the refund of §12 and records the wallet steps: a smaller hold or a refund, the
+ * kept part charged with its splits, and a booked courier cancelled. Shared by `cancel`, the
+ * vendor's decline and the timeouts.
+ */
+export async function cancelOrder(
+  tx: Tx,
+  deps: Deps,
+  order: OrderRow,
+  options: {
+    to: "CANCELLED" | "DECLINED" | "AUTO_CANCELLED" | "UNCLAIMED";
+    by: Mover;
+    reasonKind: "customer_cancelled" | "vendor_declined" | "auto_cancelled";
+    reason: string;
+    actor: EnvelopeActor;
+    cancelledBy: "user" | "vendor" | "staff" | "system";
+    correlationId: string;
+  },
+): Promise<number> {
+  const refund = cancelRefund({
+    status: order.status,
+    totals: order.totals,
+    deliveryFeeTaxCents: order.deliveryFeeTaxCents,
+    courierBooked: order.deliveryId !== undefined,
+  });
+  if (refund === undefined) throw refuse("INVALID_TRANSITION");
+  const steps: Settlement[] = giveBack(
+    order,
+    refund.refundCents,
+    options.reasonKind,
+    options.reason,
+    "cancel",
+  );
+  if (refund.keptCents > 0 && (order.holdId !== undefined || order.paidByLink)) {
+    // The hold (a card hold made smaller, or a link payment's hold after its refund, §6) now holds
+    // only the kept part: charged to the vendor (and courier) at once.
+    steps.push({
+      key: `${order.id}:capture-kept`,
+      kind: "capture",
+      holdId: order.holdId,
+      part: "order",
+      splits: splitsOf(order, {
+        items: true,
+        service: false,
+        delivery: order.deliveryId !== undefined,
+      }),
+    });
+  }
+  // The customer's money first: the courier's cancel comes last.
+  steps.push(...giveBackExtra(order, options.reasonKind, options.reason));
+  if (order.deliveryId !== undefined) {
+    steps.push({
+      key: `${order.id}:cancel-delivery`,
+      kind: "cancel_delivery",
+      deliveryId: order.deliveryId,
+    });
+  }
+  await transition(tx, deps.now, order, options.to, options.by, options.reason);
+  order.settlements.push(...steps);
+  order.courierPending = false;
+  order.bookingQuoteId = undefined;
+  // The code is good only at the counter (§16; 0029 `orders_pickup_code`).
+  order.pickupCodeHash = undefined;
+  if (options.to === "DECLINED") {
+    await emit(tx, deps.now, orderBookingEvents["order.declined"], {
+      data: { orderId: order.id, ref: order.ref, vendorId: order.vendorId },
+      actor: options.actor,
+      correlationId: options.correlationId,
+      key: `${order.id}:declined`,
+    });
+  } else {
+    await emit(tx, deps.now, orderBookingEvents["order.cancelled"], {
+      data: {
+        orderId: order.id,
+        ref: order.ref,
+        by: options.cancelledBy,
+        reason: options.reason,
+        refundCents: refund.refundCents,
+      },
+      actor: options.actor,
+      correlationId: options.correlationId,
+      key: `${order.id}:cancelled`,
+    });
+  }
+  return refund.refundCents;
+}
+
+export async function cancel(deps: Deps, input: In<"cancel">, correlationId: string) {
+  const work = async (k?: Key) => {
+    const result = await withOrder(
+      deps,
+      SYSTEM,
+      input.refId,
+      async (tx, order) => {
+        const refund = cancelRefund({
+          status: order.status,
+          totals: order.totals,
+          deliveryFeeTaxCents: order.deliveryFeeTaxCents,
+          courierBooked: order.deliveryId !== undefined,
+        });
+        if (refund === undefined) throw refuse("INVALID_TRANSITION");
+        // A cancellation that costs the customer money is made on the PIN page (D-079), not by an
+        // RPC from the chat: refused here until that page exists (step 14).
+        if (input.by === "user" && refund.keptCents > 0 && input.confirm) {
+          throw refuse("INVALID_TRANSITION");
+        }
+        if (!input.confirm) return { cancelled: false, ...refund };
+        await cancelOrder(tx, deps, order, {
+          to: "CANCELLED",
+          by: { kind: input.by === "vendor" ? "vendor" : input.by },
+          reasonKind: input.by === "vendor" ? "vendor_declined" : "customer_cancelled",
+          reason: input.reason,
+          actor: { kind: input.by === "user" ? "user" : "system" },
+          cancelledBy: input.by,
+          correlationId,
+        });
+        const out = { cancelled: true, ...refund };
+        return k === undefined ? out : recordKey(tx, k, out);
+      },
+      { key: k },
+    );
+    if (result.cancelled) await settle(deps, input.refId, correlationId);
+    return result;
+  };
+  // A preview changes nothing and is not kept under the key.
+  return input.confirm ? keyed(deps, SYSTEM, "cancel", input, work) : work();
+}
+
+/**
+ * DELIVERED or COLLECTED → COMPLETED, and the charge with its splits (§5, §6). `by` is whoever's
+ * transaction this is: a hand-over at the counter completes as the vendor's change, since RLS lets
+ * a vendor record only its own changes (0029 `status_events_insert`).
+ */
+export async function complete(
+  tx: Tx,
+  deps: Deps,
+  order: OrderRow,
+  correlationId: string,
+  by: Mover = { kind: "system" },
+): Promise<void> {
+  await transition(tx, deps.now, order, "COMPLETED", by);
+  order.settlements.push(...captureAll(order));
+  await emit(tx, deps.now, orderBookingEvents["order.completed"], {
+    data: { orderId: order.id, ref: order.ref },
+    actor: { kind: "system" },
+    correlationId,
+    key: `${order.id}:completed`,
+  });
+}
