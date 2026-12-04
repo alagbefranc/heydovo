@@ -1,0 +1,369 @@
+/*
+ * The secure pages' own styles, on the Hey Dovo tokens (packages/ui). One task per screen, left
+ * aligned (Revolut "Confirm PIN"), unboxed hairline rows for money (Trustly), one lime action.
+ * Mobile first: opened from a text message on a phone (apps/secure-pages/CLAUDE.md "References").
+ */
+@layer reset, astryx-base, astryx-theme, hd-components, hd-app;
+
+@layer hd-app {
+  html {
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior: none;
+  }
+
+  ::selection {
+    background: var(--color-tint);
+    color: var(--color-ink);
+  }
+
+  .sp-shell {
+    min-height: 100dvh;
+    display: grid;
+    grid-template-rows: auto 1fr auto;
+    max-width: 30rem;
+    margin-inline: auto;
+    padding-inline: max(20px, env(safe-area-inset-left, 0px))
+      max(20px, env(safe-area-inset-right, 0px));
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  .sp-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding-top: max(12px, env(safe-area-inset-top, 0px));
+    min-height: 56px;
+  }
+
+  .sp-lang {
+    min-height: var(--size-touch);
+    min-width: var(--size-touch);
+    padding: 0 14px;
+    border: 1px solid var(--color-hairline);
+    border-radius: var(--radius-pill);
+    background: var(--color-canvas);
+    color: var(--color-ink);
+    font: inherit;
+    font-size: 15px;
+    cursor: pointer;
+    touch-action: manipulation;
+    user-select: none;
+  }
+
+  .sp-body {
+    padding-block: 24px 32px;
+    min-width: 0;
+  }
+
+  /* A step enters once, on its own: a short fade and lift (state change, not decoration). */
+  .sp-screen {
+    display: grid;
+    gap: 20px;
+    min-width: 0;
+    opacity: 1;
+    transform: translateY(0);
+    transition:
+      opacity var(--duration-default) var(--ease-out),
+      transform var(--duration-default) var(--ease-out);
+
+    @starting-style {
+      opacity: 0;
+      transform: translateY(8px);
+    }
+  }
+
+  .sp-title {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: clamp(28px, 7.5vw, 34px);
+    font-weight: 600;
+    line-height: 1.12;
+    letter-spacing: -0.01em;
+    color: var(--color-ink);
+    text-wrap: balance;
+    overflow-wrap: anywhere;
+  }
+
+  .sp-title:focus {
+    outline: none;
+  }
+
+  .sp-title--second {
+    font-size: 22px;
+    margin-top: 16px;
+  }
+
+  .sp-subtitle {
+    margin: 8px 0 0;
+    font-family: var(--font-display);
+    font-size: 18px;
+    font-weight: 600;
+  }
+
+  .sp-lede,
+  .sp-back,
+  .sp-eta {
+    margin: 0;
+    font-size: 17px;
+    line-height: 1.5;
+    color: var(--color-text-muted);
+    text-wrap: pretty;
+  }
+
+  .sp-form,
+  .sp-actions {
+    display: grid;
+    gap: 12px;
+    margin: 0;
+  }
+
+  .sp-field {
+    display: grid;
+    gap: 8px;
+  }
+
+  .sp-label {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--color-ink);
+  }
+
+  .sp-input {
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 56px;
+    padding: 0 16px;
+    border: 1px solid transparent;
+    border-radius: var(--radius-card);
+    background: var(--color-soft);
+    color: var(--color-ink);
+    caret-color: var(--color-wayfinding-strong);
+    font-family: var(--font-body);
+    /* 16px or more: iOS never zooms into the field. */
+    font-size: 24px;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.4em;
+    touch-action: manipulation;
+  }
+
+  .sp-input:focus-visible,
+  .sp-input:focus {
+    outline: var(--focus-width) solid var(--color-wayfinding-strong);
+    outline-offset: 0;
+    background: var(--color-canvas);
+    border-color: var(--color-hairline);
+  }
+
+  .sp-input[aria-invalid="true"] {
+    border-color: var(--color-border-error);
+  }
+
+  .sp-hint,
+  .sp-notice {
+    margin: 0;
+    font-size: 15px;
+    line-height: 1.45;
+    color: var(--color-text-muted);
+  }
+
+  .sp-error {
+    margin: 0;
+    font-size: 15px;
+    line-height: 1.45;
+    color: var(--color-text-error);
+  }
+
+  .sp-link {
+    justify-self: start;
+    min-height: var(--size-touch);
+    display: inline-flex;
+    align-items: center;
+    color: var(--color-wayfinding-strong);
+    font-size: 15px;
+  }
+
+  .sp-consent {
+    display: grid;
+    gap: 2px;
+    padding-block: 8px;
+    border-bottom: 1px solid var(--color-hairline);
+  }
+
+  /* Press feedback: the one tactile cue (120ms, the theme's ease-out). */
+  .sp-main-action,
+  .sp-quiet-action {
+    min-height: var(--size-touch-main);
+    touch-action: manipulation;
+    user-select: none;
+    -webkit-user-select: none;
+    transition: transform var(--duration-fast) var(--ease-out);
+  }
+
+  .sp-main-action:active,
+  .sp-quiet-action:active {
+    transform: scale(0.97);
+  }
+
+  /* Order summary: unboxed hairline rows, tabular figures, amounts never truncated. */
+  .sp-summary {
+    display: grid;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .sp-summary__title {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--color-text-muted);
+  }
+
+  .sp-summary__store {
+    margin: 0;
+    font-size: 17px;
+    font-weight: 600;
+    color: var(--color-ink);
+    overflow-wrap: anywhere;
+  }
+
+  .sp-lines,
+  .sp-totals,
+  .sp-clients,
+  .sp-timeline {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+
+  .sp-row {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    padding-block: 10px;
+    border-bottom: 1px solid var(--color-hairline);
+    font-size: 15px;
+  }
+
+  .sp-row dt,
+  .sp-row dd {
+    margin: 0;
+  }
+
+  .sp-row__label {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .sp-row__qty {
+    color: var(--color-text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .sp-row__amount {
+    flex-shrink: 0;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .sp-row--total {
+    border-bottom: 0;
+    font-size: 18px;
+    font-weight: 600;
+    color: var(--color-ink);
+  }
+
+  /* Tracking: a vertical list, the current step marked by a filled dot and weight. */
+  .sp-timeline__item {
+    display: grid;
+    grid-template-columns: 12px 1fr auto;
+    align-items: baseline;
+    gap: 12px;
+    padding-block: 10px;
+    color: var(--color-text-muted);
+  }
+
+  .sp-timeline__mark {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    border: 2px solid var(--color-hairline);
+    box-sizing: border-box;
+  }
+
+  .sp-timeline__item--current {
+    color: var(--color-ink);
+    font-weight: 600;
+  }
+
+  .sp-timeline__item--current .sp-timeline__mark {
+    background: var(--color-ink);
+    border-color: var(--color-ink);
+  }
+
+  .sp-timeline__time {
+    font-size: 14px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .sp-client {
+    display: grid;
+    gap: 4px;
+    padding-block: 12px;
+    border-bottom: 1px solid var(--color-hairline);
+  }
+
+  .sp-client__name {
+    margin: 0;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+
+  .sp-footer {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 20px;
+    padding-block: 16px 24px;
+    border-top: 1px solid var(--color-hairline);
+  }
+
+  .sp-footer a {
+    min-height: var(--size-touch);
+    display: inline-flex;
+    align-items: center;
+    font-size: 14px;
+    color: var(--color-text-muted);
+  }
+
+  .sp-turnstile:empty {
+    display: none;
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .sp-lang:hover {
+      background: var(--color-soft);
+    }
+
+    .sp-footer a:hover {
+      color: var(--color-ink);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .sp-screen {
+      transition: opacity var(--duration-default) var(--ease-out);
+
+      @starting-style {
+        opacity: 0;
+        transform: none;
+      }
+    }
+
+    .sp-main-action:active,
+    .sp-quiet-action:active {
+      transform: none;
+    }
+  }
+}

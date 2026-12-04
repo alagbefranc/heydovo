@@ -1,0 +1,802 @@
+import { type Page, expect, test } from "@playwright/test";
+
+import { MESSAGES } from "../src/lib/i18n";
+import {
+  CHALLENGE,
+  DROPPED,
+  ORDER,
+  PAGE,
+  TOKEN,
+  err,
+  expectAccessible,
+  expectNoCspViolations,
+  fakeServices,
+  view,
+  watchCsp,
+} from "./fake";
+
+/**
+ * The secure pages end to end, on the real Worker build: each purpose's happy path and its
+ * failure states, EN and FR, axe AA on every screen reached, CSP violations failing the test, and
+ * the PIN and the token never leaving where they belong.
+ */
+
+const en = MESSAGES.en;
+const fr = MESSAGES.fr;
+const AUTH = "auth-security-service";
+
+test("every page response carries the security headers and a per-request nonce", async ({
+  request,
+}) => {
+  const a = await request.get(PAGE);
+  const b = await request.get(PAGE);
+  expect(a.status()).toBe(200);
+  const h = a.headers();
+  expect(h["cache-control"]).toBe("no-store, no-transform");
+  expect(h["referrer-policy"]).toBe("no-referrer");
+  expect(h["x-frame-options"]).toBe("DENY");
+  expect(h["x-robots-tag"]).toBe("noindex, nofollow");
+  expect(h["set-cookie"]).toBeUndefined();
+  const csp = h["content-security-policy"] ?? "";
+  expect(csp).toMatch(/script-src 'self' 'nonce-[A-Za-z0-9+/=]+' 'strict-dynamic'/);
+  expect(csp).not.toContain("unsafe-inline");
+  expect(csp).not.toContain("unsafe-eval");
+  expect(csp).toContain("frame-ancestors 'none'");
+  expect(b.headers()["content-security-policy"]).not.toBe(csp);
+  // Nothing outside /l/ is served.
+  expect((await request.get("/")).status()).toBe(404);
+});
+
+test.describe("link states", () => {
+  for (const [code, title] of [
+    ["LINK_EXPIRED", en.expiredTitle],
+    ["LINK_USED", en.usedTitle],
+    ["LINK_INVALID", en.invalidTitle],
+    ["ACCOUNT_FROZEN", en.frozenTitle],
+  ] as const) {
+    test(`${code} shows its own state`, async ({ page }) => {
+      const csp = await watchCsp(page);
+      await fakeServices(page, { [`${AUTH}/resolveLink`]: err(code, 410) });
+      await page.goto(PAGE);
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText(title);
+      await expectAccessible(page);
+      await expectNoCspViolations(page, csp);
+    });
+  }
+
+  test("a tampered token is refused without any call", async ({ page }) => {
+    const gw = await fakeServices(page, {});
+    await page.goto(`/l/${TOKEN.slice(0, 20)}`);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.invalidTitle);
+    expect(gw.calls).toEqual([]);
+  });
+
+  test("a topup link says it is no longer used (D-089)", async ({ page }) => {
+    await fakeServices(page, { [`${AUTH}/resolveLink`]: view("topup") });
+    await page.goto(PAGE);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.retiredTitle);
+  });
+});
+
+test.describe("PIN approve", () => {
+  test("summary and an explicit Approve, then a wrong PIN stays on the step, the right one approves", async ({
+    page,
+  }) => {
+    const csp = await watchCsp(page);
+    const gw = await fakeServices(page, {
+      [`${AUTH}/resolveLink`]: view("pin_approve", { amountCents: 4069 }),
+      "order-booking-service/getStatus": { body: ORDER },
+      [`${AUTH}/verifyPin`]: (_b, n) => (n === 1 ? err("PIN_INCORRECT") : { body: { ok: true } }),
+    });
+    await page.goto(PAGE);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.approveTitle);
+    await expect(page.getByText("Wiśniewska-Kowalczyk", { exact: false })).toBeVisible();
+    // The summary comes first, with no PIN field: the Approve tap is the explicit YES (D4).
+    await expect(page.getByLabel(en.pinLabel, { exact: true })).toHaveCount(0);
+    await expectAccessible(page);
+    await page.getByRole("button", { name: "Approve $40.69" }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.approvePinTitle);
+    await expectAccessible(page);
+
+    const pin = page.getByLabel(en.pinLabel, { exact: true });
+    await expect(pin).toHaveAttribute("type", "password");
+    await expect(pin).toHaveAttribute("inputmode", "numeric");
+    await expect(pin).toHaveAttribute("autocomplete", "off");
+    const approve = page.getByRole("button", { name: "Confirm $40.69" });
+
+    await pin.fill("2580");
+    await approve.click();
+    await expect(page.getByText(en.pinIncorrect)).toBeVisible();
+    // The PIN is cleared from the field and never mirrored into the page.
+    await expect(pin).toHaveValue("");
+    expect(await page.content()).not.toContain("2580");
+
+    await pin.fill("4826");
+    await approve.click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.approveDoneTitle);
+    await expectAccessible(page);
+
+    const pinCalls = gw.calls.filter((c) => c.path === `${AUTH}/verifyPin`);
+    expect(pinCalls.map((c) => c.body)).toEqual([{ pin: "2580" }, { pin: "4826" }]);
+    for (const c of gw.calls) {
+      expect(c.headers["x-link-token"]).toBe(TOKEN);
+      expect(c.headers["x-turnstile-token"]).toMatch(/^ts-/);
+      expect(c.url).not.toContain(TOKEN);
+      expect(JSON.stringify(c.body)).not.toContain(TOKEN);
+      expect(c.headers["cookie"]).toBeUndefined();
+    }
+    const stored = await page.evaluate(() => [
+      localStorage.length,
+      sessionStorage.length,
+      document.cookie,
+    ]);
+    expect(stored).toEqual([0, 0, ""]);
+    await expectNoCspViolations(page, csp);
+  });
+
+  test("a locked PIN shows the reset path, which texts a link", async ({ page }) => {
+    const gw = await fakeServices(page, {
+      [`${AUTH}/resolveLink`]: view("pin_approve", { pinState: "locked" }),
+      [`${AUTH}/startPinReset`]: { body: { expiresAt: "2026-12-04T23:00:00Z" } },
+    });
+    await page.goto(PAGE);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.lockedTitle);
+    await expectAccessible(page);
+    await page.getByRole("button", { name: en.lockedAction }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.resetSentTitle);
+    expect(gw.calls.some((c) => c.path === "order-booking-service/getStatus")).toBe(false);
+  });
+
+  test("forgot PIN leads to one reset screen, then one sent screen", async ({ page }) => {
+    await fakeServices(page, {
+      [`${AUTH}/resolveLink`]: view("pin_approve", { amountCents: 4069 }),
+      "order-booking-service/getStatus": { body: ORDER },
+      [`${AUTH}/startPinReset`]: { body: { expiresAt: "2026-12-04T23:00:00Z" } },
+    });
+    await page.goto(PAGE);
+    await page.getByRole("button", { name: "Approve $40.69" }).click();
+    await page.getByRole("button", { name: en.forgotPin }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.resetTitle);
+    await page.getByRole("button", { name: en.lockedAction }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.resetSentTitle);
+    await expectAccessible(page);
+  });
+
+  test("a PIN locked on this try turns the page into the locked state", async ({ page }) => {
+    await fakeServices(page, {
+      [`${AUTH}/resolveLink`]: view("pin_approve", { amountCents: 4069 }),
+      "order-booking-service/getStatus": { body: ORDER },
+      [`${AUTH}/verifyPin`]: err("PIN_LOCKED", 423),
+    });
+    await page.goto(PAGE);
+    await page.getByRole("button", { name: "Approve $40.69" }).click();
+    await page.getByLabel(en.pinLabel, { exact: true }).fill("1357");
+    await page.getByRole("button", { name: /Confirm/ }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.lockedTitle);
+  });
+
+  test("the PIN can be entered and approved with the keyboard only", async ({ page }) => {
+    await fakeServices(page, {
+      [`${AUTH}/resolveLink`]: view("pin_approve", { amountCents: 4069 }),
+      "order-booking-service/getStatus": { body: ORDER },
+      [`${AUTH}/verifyPin`]: { body: { ok: true } },
+    });
+    await page.goto(PAGE);
+    await page.getByRole("button", { name: "Approve $40.69" }).focus();
+    await page.keyboard.press("Enter");
+    await page.getByLabel(en.pinLabel, { exact: true }).focus();
+    await page.keyboard.type("4826");
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.approveDoneTitle);
+  });
+
+  for (const [name, linkAmount, order] of [
+    ["a total that changed after the link was sent", 3999, ORDER],
+    ["a link with no amount", undefined, ORDER],
+    ["an order that no longer awaits payment", 4069, { ...ORDER, status: "CONFIRMED" }],
+    ["an order with no totals", 4069, { ...ORDER, totals: undefined }],
+  ] as const) {
+    test(`refuses ${name}: no PIN is asked (golden rule 8)`, async ({ page }) => {
+      const gw = await fakeServices(page, {
+        [`${AUTH}/resolveLink`]: view("pin_approve", { amountCents: linkAmount }),
+        "order-booking-service/getStatus": { body: order },
+      });
+      await page.goto(PAGE);
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.notApprovableTitle);
+      await expect(page.getByLabel(en.pinLabel, { exact: true })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: /Approve/ })).toHaveCount(0);
+      await expectAccessible(page);
+      expect(gw.calls.some((c) => c.path === `${AUTH}/verifyPin`)).toBe(false);
+    });
+  }
+
+  test("a PIN that needs the texted code first asks for a reverify code, then approves", async ({
+    page,
+  }) => {
+    const gw = await fakeServices(page, {
+      [`${AUTH}/resolveLink`]: view("pin_approve", { amountCents: 4069 }),
+      "order-booking-service/getStatus": { body: ORDER },
+      [`${AUTH}/verifyPin`]: (_b, n) =>
+        n === 1 ? err("OTP_REQUIRED", 403) : { body: { ok: true } },
+      [`${AUTH}/startOtp`]: CHALLENGE,
+      [`${AUTH}/verifyOtp`]: { body: { verified: true } },
+    });
+    await page.goto(PAGE);
+    await page.getByRole("button", { name: "Approve $40.69" }).click();
+    await page.getByLabel(en.pinLabel, { exact: true }).fill("4826");
+    await page.getByRole("button", { name: "Confirm $40.69" }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.otpTitle);
+    await expectAccessible(page);
+    await page.getByRole("button", { name: en.otpSend }).click();
+    await page.getByLabel(en.otpLabel).fill("123456");
+    await page.getByRole("button", { name: en.otpVerify }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.approveDoneTitle);
+    const start = gw.calls.find((c) => c.path === `${AUTH}/startOtp`);
+    expect((start?.body as { purpose: string }).purpose).toBe("reverify");
+    expect(gw.calls.filter((c) => c.path === `${AUTH}/verifyPin`)).toHaveLength(2);
+  });
+
+  test("a dropped answer keeps the step: Try again sends the same call", async ({ page }) => {
+    const gw = await fakeServices(page, {
+      [`${AUTH}/resolveLink`]: view("pin_approve", { amountCents: 4069 }),
+      "order-booking-service/getStatus": (_b, n) => (n === 1 ? DROPPED : { body: ORDER }),
+    });
+    await page.goto(PAGE);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.retryTitle);
+    await expectAccessible(page);
+    await page.getByRole("button", { name: en.tryAgain }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.approveTitle);
+    expect(gw.calls.filter((c) => c.path === "order-booking-service/getStatus")).toHaveLength(2);
+  });
+});
+
+test.describe("pay link", () => {
+  test("shows the summary first, then leaves only for Stripe's checkout", async ({ page }) => {
+    const csp = await watchCsp(page);
+    await page.route("https://checkout.stripe.com/**", (r) =>
+      r.fulfill({ contentType: "text/html", body: "<title>stripe</title>" }),
+    );
+    await fakeServices(page, {
+      [`${AUTH}/resolveLink`]: view("pay_link"),
+      "order-booking-service/getStatus": { body: ORDER },
+      "wallet-payments-service/getCheckoutUrl": {
+        body: { url: "https://checkout.stripe.com/c/pay/cs_test_e2e" },
+      },
+    });
+    await page.goto(PAGE);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.payTitle);
+    await expectAccessible(page);
+    await expectNoCspViolations(page, csp);
+    await page.getByRole("button", { name: "Pay $40.69" }).click();
+    await page.waitForURL("https://checkout.stripe.com/c/pay/cs_test_e2e");
+  });
+
+  test("a dropped checkout call is tried again with the same idempotency key", async ({ page }) => {
+    await page.route("https://checkout.stripe.com/**", (r) =>
+      r.fulfill({ contentType: "text/html", body: "<title>stripe</title>" }),
+    );
+    const gw = await fakeServices(page, {
+      [`${AUTH}/resolveLink`]: view("pay_link"),
+      "order-booking-service/getStatus": { body: ORDER },
+      "wallet-payments-service/getCheckoutUrl": (_b, n) =>
+        n === 1 ? DROPPED : { body: { url: "https://checkout.stripe.com/c/pay/cs_test_e2e" } },
+    });
+    await page.goto(PAGE);
+    await page.getByRole("button", { name: "Pay $40.69" }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.retryTitle);
+    await page.getByRole("button", { name: en.tryAgain }).click();
+    await page.waitForURL("https://checkout.stripe.com/c/pay/cs_test_e2e");
+    const keys = gw.calls
+      .filter((c) => c.path === "wallet-payments-service/getCheckoutUrl")
+      .map((c) => (c.body as { idempotencyKey: string }).idempotencyKey);
+    expect(keys).toHaveLength(2);
+    expect(keys[1]).toBe(keys[0]);
+  });
+
+  test("refuses a pay link whose order total differs from the link's amount", async ({ page }) => {
+    const gw = await fakeServices(page, {
+      [`${AUTH}/resolveLink`]: view("pay_link", { amountCents: 3999 }),
+      "order-booking-service/getStatus": { body: ORDER },
+    });
+    await page.goto(PAGE);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.notApprovableTitle);
+    expect(gw.calls.some((c) => c.path.endsWith("getCheckoutUrl"))).toBe(false);
+  });
+
+  test("refuses to send the browser anywhere but Stripe", async ({ page }) => {
+    await fakeServices(page, {
+      [`${AUTH}/resolveLink`]: view("pay_link"),
+      "order-booking-service/getStatus": { body: ORDER },
+      "wallet-payments-service/getCheckoutUrl": { body: { url: "https://evil.example/pay" } },
+    });
+    await page.goto(PAGE);
+    await page.getByRole("button", { name: /Pay/ }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.retryTitle);
+    expect(page.url()).toContain(PAGE);
+  });
+});
+
+test("track never shows a pickup code, whatever arrives", async ({ page }) => {
+  const csp = await watchCsp(page);
+  await fakeServices(page, {
+    [`${AUTH}/resolveLink`]: view("track"),
+    "order-booking-service/getStatus": {
+      body: {
+        ...ORDER,
+        fulfilment: "pickup",
+        status: "READY_FOR_PICKUP",
+        timeline: [...ORDER.timeline, { status: "READY_FOR_PICKUP", at: "2026-12-04T15:40:00Z" }],
+        pickupCode: "K7Q2",
+      },
+    },
+  });
+  await page.goto(PAGE);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Order D4821");
+  expect(await page.content()).not.toContain("K7Q2");
+  await expectAccessible(page);
+  await expectNoCspViolations(page, csp);
+});
+
+test("setup: code, agreements, PIN twice, offers skipped, done (D-079)", async ({ page }) => {
+  const csp = await watchCsp(page);
+  const gw = await fakeServices(page, {
+    [`${AUTH}/resolveLink`]: view("setup", { pinState: "not_set", firstName: "Amélie" }),
+    [`${AUTH}/startOtp`]: {
+      body: {
+        challengeId: "01936b2e-7c4a-7d3e-9f21-5a6b7c8d9e0f",
+        expiresAt: "2026-12-04T23:00:00Z",
+      },
+    },
+    [`${AUTH}/verifyOtp`]: (_b, n) => (n === 1 ? err("OTP_INCORRECT") : { body: { ok: true } }),
+    "user-service/recordConsent": { body: { ok: true } },
+    [`${AUTH}/setPin`]: (_b, n) =>
+      n === 1 ? err("PIN_WEAK") : { body: { ok: true, registrationTicket: "t".repeat(43) } },
+  });
+  await page.goto(PAGE);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.otpTitle);
+  await expectAccessible(page);
+  await page.getByRole("button", { name: en.otpSend }).click();
+  const code = page.getByLabel(en.otpLabel);
+  await expect(code).toHaveAttribute("autocomplete", "one-time-code");
+  await code.fill("111111");
+  await page.getByRole("button", { name: en.otpVerify }).click();
+  await expect(page.getByText(en.otpIncorrect)).toBeVisible();
+  await code.fill("123456");
+  await page.getByRole("button", { name: en.otpVerify }).click();
+
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.consentTitle);
+  await expectAccessible(page);
+  await page.getByRole("button", { name: en.continue }).click();
+  await expect(page.locator("main").getByRole("alert")).toHaveText(en.consentRequired);
+  expect(gw.calls.some((c) => c.path === "user-service/recordConsent")).toBe(false);
+  await page.getByText(en.consentTerms).click();
+  await page.getByText(en.consentPrivacy).click();
+  await page.getByRole("button", { name: en.continue }).click();
+
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.pinNewTitle);
+  await expectAccessible(page);
+  await page.getByLabel(en.pinLabel, { exact: true }).fill("1234");
+  await page.getByLabel(en.pinConfirmLabel).fill("1234");
+  await page.getByRole("button", { name: en.pinSave }).click();
+  await expect(page.getByText(en.pinWeak)).toBeVisible();
+  await page.getByLabel(en.pinLabel, { exact: true }).fill("4826");
+  await page.getByLabel(en.pinConfirmLabel).fill("4862");
+  await page.getByRole("button", { name: en.pinSave }).click();
+  await expect(page.getByText(en.pinMismatch)).toBeVisible();
+  await page.getByLabel(en.pinLabel, { exact: true }).fill("4826");
+  await page.getByLabel(en.pinConfirmLabel).fill("4826");
+  await page.getByRole("button", { name: en.pinSave }).click();
+
+  // No passkey options (none offered by this fake, or a browser without passkeys): no offer.
+  const heading = page.getByRole("heading", { level: 1 });
+  await expect(heading).toHaveText(en.emailTitle);
+  await expectAccessible(page);
+  await page.getByRole("button", { name: en.emailSkip }).click();
+  await expect(heading).toHaveText(en.setupDoneTitle);
+
+  const consents = gw.calls.filter((c) => c.path === "user-service/recordConsent");
+  expect(consents.map((c) => (c.body as { kind: string; granted: boolean }).kind)).toEqual([
+    "terms",
+    "privacy",
+    "marketing_casl",
+  ]);
+  // The marketing choice starts unticked and stays so (CASL).
+  expect((consents[2]?.body as { granted: boolean }).granted).toBe(false);
+  expect(await page.content()).not.toContain("4826");
+  await expectNoCspViolations(page, csp);
+});
+
+test("not me: one button freezes, once", async ({ page }) => {
+  const gw = await fakeServices(page, {
+    [`${AUTH}/resolveLink`]: view("not_me"),
+    [`${AUTH}/freeze`]: { body: { frozen: "account" } },
+  });
+  await page.goto(PAGE);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.notMeTitle);
+  // Opening the link changed nothing.
+  expect(gw.calls.map((c) => c.path)).toEqual([`${AUTH}/resolveLink`]);
+  await expectAccessible(page);
+  await page.getByRole("button", { name: en.notMeButton }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.frozenDoneTitle);
+  expect(gw.calls.filter((c) => c.path === `${AUTH}/freeze`)).toHaveLength(1);
+});
+
+test.describe("French", () => {
+  test.use({ locale: "fr-CA" });
+
+  test("the link's locale sets the page, with French amounts", async ({ page }) => {
+    const csp = await watchCsp(page);
+    await fakeServices(page, {
+      [`${AUTH}/resolveLink`]: view("pin_approve", { locale: "fr", amountCents: 4069 }),
+      "order-booking-service/getStatus": { body: ORDER },
+    });
+    await page.goto(PAGE);
+    await expect(page.locator("html")).toHaveAttribute("lang", "fr-CA");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(fr.approveTitle);
+    await expect(page.getByRole("button", { name: /40,69\s\$/ })).toBeVisible();
+    await expectAccessible(page);
+    await expectNoCspViolations(page, csp);
+  });
+
+  test("a French browser sees French states before the link answers", async ({ page }) => {
+    await fakeServices(page, { [`${AUTH}/resolveLink`]: err("LINK_EXPIRED", 410) });
+    await page.goto(PAGE);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(fr.expiredTitle);
+    await expectAccessible(page);
+  });
+
+  test("the language switch changes the page", async ({ page }) => {
+    await fakeServices(page, { [`${AUTH}/resolveLink`]: view("not_me", { locale: "fr" }) });
+    await page.goto(PAGE);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(fr.notMeTitle);
+    await page.getByRole("button", { name: fr.switchTo }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.notMeTitle);
+    await expect(page.locator("html")).toHaveAttribute("lang", "en-CA");
+  });
+});
+
+/** Sends the texted code and enters it (every page that starts with the code). */
+async function passCode(page: Page): Promise<void> {
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.otpTitle);
+  await page.getByRole("button", { name: en.otpSend }).click();
+  await page.getByLabel(en.otpLabel).fill("123456");
+  await page.getByRole("button", { name: en.otpVerify }).click();
+}
+
+const CODE_ROUTES = {
+  [`${AUTH}/startOtp`]: CHALLENGE,
+  [`${AUTH}/verifyOtp`]: { body: { verified: true } },
+};
+
+const purposeSent = (calls: { path: string; body: unknown }[]) =>
+  (calls.find((c) => c.path === `${AUTH}/startOtp`)?.body as { purpose?: string }).purpose;
+
+test.describe("setup, the rest", () => {
+  const routes = {
+    [`${AUTH}/resolveLink`]: view("setup", { pinState: "not_set" }),
+    ...CODE_ROUTES,
+    "user-service/recordConsent": { body: { ok: true } },
+  };
+
+  test("a dropped PIN call keeps the PIN step: Try again finishes it, never back to the code", async ({
+    page,
+  }) => {
+    const gw = await fakeServices(page, {
+      ...routes,
+      [`${AUTH}/setPin`]: (_b, n) => (n === 1 ? DROPPED : { body: { ok: true } }),
+    });
+    await page.goto(PAGE);
+    await passCode(page);
+    await page.getByText(en.consentTerms).click();
+    await page.getByText(en.consentPrivacy).click();
+    await page.getByRole("button", { name: en.continue }).click();
+    await page.getByLabel(en.pinLabel, { exact: true }).fill("4826");
+    await page.getByLabel(en.pinConfirmLabel).fill("4826");
+    await page.getByRole("button", { name: en.pinSave }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.retryTitle);
+    await page.getByRole("button", { name: en.tryAgain }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.setupDoneTitle);
+    expect(gw.calls.filter((c) => c.path === `${AUTH}/startOtp`)).toHaveLength(1);
+    expect(purposeSent(gw.calls)).toBe("setup");
+  });
+
+  test("an email the service refuses as invalid stays on the step; a refused one says so", async ({
+    page,
+  }) => {
+    await fakeServices(page, {
+      ...routes,
+      [`${AUTH}/setPin`]: { body: { ok: true, registrationTicket: "t".repeat(43) } },
+      [`${AUTH}/addEmail`]: (_b, n) => (n === 1 ? err("VALIDATION_FAILED") : err("FORBIDDEN", 403)),
+    });
+    await page.goto(PAGE);
+    await passCode(page);
+    await page.getByText(en.consentTerms).click();
+    await page.getByText(en.consentPrivacy).click();
+    await page.getByRole("button", { name: en.continue }).click();
+    await page.getByLabel(en.pinLabel, { exact: true }).fill("4826");
+    await page.getByLabel(en.pinConfirmLabel).fill("4826");
+    await page.getByRole("button", { name: en.pinSave }).click();
+    const heading = page.getByRole("heading", { level: 1 });
+    await expect(heading).toHaveText(en.emailTitle);
+    const email = page.getByRole("textbox", { name: en.emailLabel });
+    await email.fill("amelie@exmaple");
+    await page.getByRole("button", { name: en.emailAdd }).click();
+    await expect(page.getByRole("alert").filter({ hasText: en.emailInvalid })).toBeVisible();
+    await expect(heading).toHaveText(en.emailTitle);
+    await expectAccessible(page);
+    await email.fill("amelie@example.com");
+    await page.getByRole("button", { name: en.emailAdd }).click();
+    await expect(page.getByText(en.emailNotAdded)).toBeVisible();
+    await page.getByRole("button", { name: en.continue }).click();
+    await expect(heading).toHaveText(en.setupDoneTitle);
+  });
+});
+
+test.describe("factor page (D-079)", () => {
+  test("the code is a reverify code; then the PIN; adding an email waits 72 hours", async ({
+    page,
+  }) => {
+    const csp = await watchCsp(page);
+    const gw = await fakeServices(page, {
+      [`${AUTH}/resolveLink`]: view("factor"),
+      ...CODE_ROUTES,
+      [`${AUTH}/startEmailCode`]: { body: { expiresAt: "2026-12-04T23:00:00Z" } },
+      [`${AUTH}/startFactorAdd`]: {
+        body: { registrationTicket: "t".repeat(43), registrationExpiresAt: "2026-12-04T23:00:00Z" },
+      },
+      [`${AUTH}/addEmail`]: { body: { ok: true } },
+    });
+    await page.goto(PAGE);
+    await passCode(page);
+    expect(purposeSent(gw.calls)).toBe("reverify");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.factorTitle);
+    await expectAccessible(page);
+    await page.getByRole("button", { name: en.factorAddEmail }).click();
+    // No counting factor yet: "I have neither" goes straight to the PIN.
+    await page.getByRole("button", { name: en.resetNeither }).click();
+    await page.getByLabel(en.pinLabel, { exact: true }).fill("4826");
+    await page.getByRole("button", { name: en.continue }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.emailTitle);
+    await page.getByRole("textbox", { name: en.emailLabel }).fill("amelie@example.com");
+    await page.getByRole("button", { name: en.emailAdd }).click();
+    await page.getByRole("button", { name: en.continue }).click();
+    await expect(page.getByText(en.factorWait)).toBeVisible();
+    // The ticket, not the link, carries the email call.
+    const add = gw.calls.find((c) => c.path === `${AUTH}/addEmail`);
+    expect(add?.headers["x-link-token"]).toBe("t".repeat(43));
+    await expectNoCspViolations(page, csp);
+  });
+
+  test("an email the service refuses never says it counts after 72 hours", async ({ page }) => {
+    await fakeServices(page, {
+      [`${AUTH}/resolveLink`]: view("factor"),
+      ...CODE_ROUTES,
+      [`${AUTH}/startFactorAdd`]: {
+        body: { registrationTicket: "t".repeat(43), registrationExpiresAt: "2026-12-04T23:00:00Z" },
+      },
+      [`${AUTH}/addEmail`]: err("FORBIDDEN", 403),
+    });
+    await page.goto(PAGE);
+    await passCode(page);
+    await page.getByRole("button", { name: en.factorAddEmail }).click();
+    await page.getByRole("button", { name: en.resetNeither }).click();
+    await page.getByLabel(en.pinLabel, { exact: true }).fill("4826");
+    await page.getByRole("button", { name: en.continue }).click();
+    await page.getByRole("textbox", { name: en.emailLabel }).fill("amelie@example.com");
+    await page.getByRole("button", { name: en.emailAdd }).click();
+    await page.getByRole("button", { name: en.continue }).click();
+    await expect(page.getByText(en.factorRefused)).toBeVisible();
+    await expect(page.getByText(en.factorWait)).toHaveCount(0);
+  });
+});
+
+test.describe("PIN reset (D-076)", () => {
+  test("with an emailed code: new PIN twice, then the 24-hour notice", async ({ page }) => {
+    const gw = await fakeServices(page, {
+      [`${AUTH}/resolveLink`]: view("pin_reset"),
+      [`${AUTH}/startEmailCode`]: { body: { expiresAt: "2026-12-04T23:00:00Z" } },
+      [`${AUTH}/finishEmailCode`]: {
+        body: { emailPass: "p".repeat(43), expiresAt: "2026-12-04T23:00:00Z" },
+      },
+      [`${AUTH}/setPin`]: { body: { ok: true } },
+    });
+    await page.goto(PAGE);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.resetTitle);
+    await expectAccessible(page);
+    await page.getByRole("button", { name: en.resetUseEmail }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.emailCodeTitle);
+    await page.getByLabel(en.emailCodeLabel).fill("654321");
+    await page.getByRole("button", { name: en.continue }).click();
+    await page.getByLabel(en.pinLabel, { exact: true }).fill("4826");
+    await page.getByLabel(en.pinConfirmLabel).fill("4826");
+    await page.getByRole("button", { name: en.pinSave }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.resetDoneTitle);
+    await expect(page.getByText(en.resetDoneBody)).toBeVisible();
+    await expectAccessible(page);
+    const set = gw.calls.find((c) => c.path === `${AUTH}/setPin`);
+    expect(set?.body).toEqual({ pin: "4826", pinConfirm: "4826", emailPass: "p".repeat(43) });
+  });
+
+  test("with neither factor: the support message, and no PIN is set", async ({ page }) => {
+    const gw = await fakeServices(page, { [`${AUTH}/resolveLink`]: view("pin_reset") });
+    await page.goto(PAGE);
+    await page.getByRole("button", { name: en.resetNeither }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.supportTitle);
+    expect(gw.calls.some((c) => c.path === `${AUTH}/setPin`)).toBe(false);
+  });
+});
+
+test("unfreeze: the code, then the PIN, lifts the freeze", async ({ page }) => {
+  const gw = await fakeServices(page, {
+    [`${AUTH}/resolveLink`]: view("unfreeze"),
+    ...CODE_ROUTES,
+    [`${AUTH}/unfreeze`]: { body: { ok: true } },
+  });
+  await page.goto(PAGE);
+  await passCode(page);
+  expect(purposeSent(gw.calls)).toBe("unfreeze");
+  await page.getByRole("button", { name: en.resetNeither }).click();
+  await page.getByLabel(en.pinLabel, { exact: true }).fill("4826");
+  await page.getByRole("button", { name: en.unfreezeButton }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.unfreezeDoneTitle);
+  await expectAccessible(page);
+});
+
+test("Muse link: the code, what Muse may do, then the PIN", async ({ page }) => {
+  const gw = await fakeServices(page, {
+    [`${AUTH}/resolveLink`]: view("muse_link"),
+    ...CODE_ROUTES,
+    [`${AUTH}/verifyPin`]: { body: { ok: true } },
+  });
+  await page.goto(PAGE);
+  await passCode(page);
+  expect(purposeSent(gw.calls)).toBe("muse_link");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.museTitle);
+  await expectAccessible(page);
+  await page.getByLabel(en.pinLabel, { exact: true }).fill("4826");
+  await page.getByRole("button", { name: en.museButton }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.museDoneTitle);
+});
+
+test("clients: the list, and unlinking one removes it", async ({ page }) => {
+  const client = {
+    clientId: "01936b2e-7c4a-7d3e-9f21-5a6b7c8d9e0f",
+    clientName: "Meta Muse",
+    scopes: ["read", "order"],
+    linkedAt: "2026-12-01T15:00:00Z",
+  };
+  const gw = await fakeServices(page, {
+    [`${AUTH}/resolveLink`]: view("clients"),
+    "mcp-connector-service/listClients": { body: { clients: [client] } },
+    "mcp-connector-service/unlinkClient": (_b, n) => (n === 1 ? DROPPED : { body: { ok: true } }),
+  });
+  await page.goto(PAGE);
+  await expect(page.locator(".sp-client__name")).toHaveText("Meta Muse");
+  await expectAccessible(page);
+  await page.getByRole("button", { name: /Meta Muse/ }).click();
+  await page.getByRole("button", { name: en.tryAgain }).click();
+  await expect(page.getByText(en.clientsEmpty)).toBeVisible();
+  const keys = gw.calls
+    .filter((c) => c.path === "mcp-connector-service/unlinkClient")
+    .map((c) => (c.body as { idempotencyKey: string }).idempotencyKey);
+  expect(keys).toHaveLength(2);
+  expect(keys[1]).toBe(keys[0]);
+});
+
+test("factor cancel: cancels, then offers the freeze", async ({ page }) => {
+  const gw = await fakeServices(page, {
+    [`${AUTH}/resolveLink`]: view("factor_cancel"),
+    [`${AUTH}/cancelFactor`]: { body: { ok: true } },
+    [`${AUTH}/freeze`]: { body: { frozen: "account" } },
+  });
+  await page.goto(PAGE);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.factorCancelTitle);
+  expect(gw.calls.map((c) => c.path)).toEqual([`${AUTH}/resolveLink`]);
+  await page.getByRole("button", { name: en.factorCancelButton }).click();
+  await expect(page.getByText(en.factorCancelDone)).toBeVisible();
+  await expectAccessible(page);
+  await page.getByRole("button", { name: en.notMeButton }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.frozenDoneTitle);
+});
+
+test("email confirm: opening does nothing, the button confirms", async ({ page }) => {
+  const gw = await fakeServices(page, {
+    [`${AUTH}/resolveLink`]: view("email_confirm"),
+    [`${AUTH}/confirmEmail`]: { body: { ok: true } },
+  });
+  await page.goto(PAGE);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.emailConfirmTitle);
+  expect(gw.calls.map((c) => c.path)).toEqual([`${AUTH}/resolveLink`]);
+  await page.getByRole("button", { name: en.emailConfirmButton }).click();
+  await expect(page.getByText(en.emailConfirmDone)).toBeVisible();
+  await expectAccessible(page);
+});
+
+test("privacy: the code, then an access request", async ({ page }) => {
+  const gw = await fakeServices(page, {
+    [`${AUTH}/resolveLink`]: view("privacy"),
+    ...CODE_ROUTES,
+    "user-service/exportData": { body: { ok: true } },
+  });
+  await page.goto(PAGE);
+  await passCode(page);
+  expect(purposeSent(gw.calls)).toBe("privacy");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.privacyTitle);
+  await expectAccessible(page);
+  await page.getByRole("button", { name: en.privacyAccess }).click();
+  await expect(page.getByText(en.privacyRequested)).toBeVisible();
+});
+
+test("vendor action: names the order, opening and tapping change nothing (D5)", async ({
+  page,
+}) => {
+  const gw = await fakeServices(page, {
+    [`${AUTH}/resolveLink`]: view("vendor_action", {
+      vendorAction: { action: "ready", orderRef: "D4821", storeName: "Main St" },
+    }),
+  });
+  await page.goto(PAGE);
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("D4821");
+  await expectAccessible(page);
+  await page.getByRole("button", { name: /D4821/ }).click();
+  await expect(page.getByText(en.vendorUnavailable)).toBeVisible();
+  expect(gw.calls.map((c) => c.path)).toEqual([`${AUTH}/resolveLink`]);
+});
+
+test("setup passkey: the prompt opens from the tap and only the public key is sent (Chromium virtual authenticator)", async ({
+  page,
+  browserName,
+  baseURL,
+}) => {
+  test.skip(browserName !== "chromium", "WebAuthn virtual authenticators are Chromium-only");
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("WebAuthn.enable");
+  await cdp.send("WebAuthn.addVirtualAuthenticator", {
+    options: {
+      protocol: "ctap2",
+      transport: "internal",
+      hasResidentKey: true,
+      hasUserVerification: true,
+      isUserVerified: true,
+    },
+  });
+  const gw = await fakeServices(page, {
+    [`${AUTH}/resolveLink`]: view("setup", { pinState: "not_set" }),
+    ...CODE_ROUTES,
+    "user-service/recordConsent": { body: { ok: true } },
+    [`${AUTH}/setPin`]: { body: { ok: true, registrationTicket: "t".repeat(43) } },
+    [`${AUTH}/startPasskeyRegistration`]: {
+      body: {
+        options: {
+          challenge: "Y2hhbGxlbmdlLWNoYWxsZW5nZS1jaGFsbGVuZ2U",
+          timeout: 60000,
+          rp: { id: "localhost", name: "Hey Dovo" },
+          user: { id: "dXNlci1oYW5kbGU", name: "dXNlci1oYW5kbGU", displayName: "Hey Dovo" },
+          pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+          attestation: "none",
+          authenticatorSelection: { residentKey: "required", userVerification: "required" },
+        },
+        expiresAt: "2026-12-04T23:00:00Z",
+      },
+    },
+    [`${AUTH}/finishPasskeyRegistration`]: { body: { ok: true } },
+  });
+  // A WebAuthn relying party is a domain, never an IP address.
+  await page.goto(`${(baseURL ?? "").replace("127.0.0.1", "localhost")}${PAGE}`);
+  await passCode(page);
+  await page.getByText(en.consentTerms).click();
+  await page.getByText(en.consentPrivacy).click();
+  await page.getByRole("button", { name: en.continue }).click();
+  await page.getByLabel(en.pinLabel, { exact: true }).fill("4826");
+  await page.getByLabel(en.pinConfirmLabel).fill("4826");
+  await page.getByRole("button", { name: en.pinSave }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.passkeyTitle);
+  await expectAccessible(page);
+  await page.getByRole("button", { name: en.passkeyAdd }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.emailTitle);
+  const finish = gw.calls.find((c) => c.path === `${AUTH}/finishPasskeyRegistration`);
+  const body = JSON.stringify(finish?.body);
+  expect(body).toContain("attestationObject");
+  expect(body).not.toContain("privateKey");
+  expect(finish?.headers["x-link-token"]).toBe("t".repeat(43));
+});

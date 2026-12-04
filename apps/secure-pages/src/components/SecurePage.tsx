@@ -1,0 +1,256 @@
+"use client";
+
+import type { Locale } from "@heydovo/contracts";
+import { Wordmark } from "@heydovo/ui";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+
+import { createApi } from "../lib/api";
+import {
+  type FailureState,
+  PAGE_FOR_PURPOSE,
+  entryState,
+  failureState,
+  tokenFromPath,
+} from "../lib/flow";
+import { MESSAGES, type Messages, legalHref } from "../lib/i18n";
+import { createTurnstile } from "../lib/turnstile";
+import { Ctx, type LinkView, type PageContext } from "./context";
+import { FactorFlow, MuseFlow, ResetFlow, SetupFlow, UnfreezeFlow } from "./flows-account";
+import { ApproveFlow, PayFlow, ResetLinkScreen, TrackFlow } from "./flows-order";
+import {
+  ClientsFlow,
+  EmailConfirmFlow,
+  FactorCancelFlow,
+  FreezeFlow,
+  PrivacyFlow,
+  VendorActionFlow,
+} from "./flows-simple";
+import { OtpStep } from "./steps";
+import { MainButton, Notice, StateScreen } from "./ui";
+
+/** Inlined at build time (docs/ENV.md: a public value). Empty means no call can be made. */
+const SITE_KEY = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? "";
+
+const STATE_TEXT: Readonly<Record<FailureState, [keyof Messages, keyof Messages]>> = {
+  expired: ["expiredTitle", "expiredBody"],
+  used: ["usedTitle", "usedBody"],
+  invalid: ["invalidTitle", "invalidBody"],
+  frozen: ["frozenTitle", "frozenBody"],
+  locked: ["lockedTitle", "lockedBody"],
+  reset_required: ["resetRequiredTitle", "resetRequiredBody"],
+  reset_hold: ["resetHoldTitle", "resetHoldBody"],
+  blocked: ["blockedTitle", "blockedBody"],
+  slow_down: ["slowDownTitle", "slowDownBody"],
+  retry: ["retryTitle", "retryBody"],
+};
+
+function FailureScreen({
+  state,
+  t,
+  canRequestReset,
+}: {
+  state: FailureState;
+  t: Messages;
+  canRequestReset: boolean;
+}): ReactNode {
+  const [title, body] = STATE_TEXT[state];
+  if (canRequestReset && (state === "locked" || state === "reset_required")) {
+    return <ResetLinkScreen title={t[title]} body={t[body]} />;
+  }
+  return <StateScreen title={t[title]} body={t[body]} />;
+}
+
+function Page({ view }: { view: LinkView }): ReactNode {
+  const t = MESSAGES[view.locale];
+  switch (PAGE_FOR_PURPOSE[view.purpose]) {
+    case "setup":
+      return <SetupFlow />;
+    case "approve":
+      return <ApproveFlow />;
+    case "reset":
+      return <ResetFlow />;
+    case "pay":
+      return <PayFlow />;
+    case "track":
+      return <TrackFlow />;
+    case "privacy":
+      return <PrivacyFlow />;
+    case "not_me":
+      return <FreezeFlow title={t.notMeTitle} body={t.notMeBody} />;
+    case "factor_undo":
+      return <FreezeFlow title={t.factorUndoTitle} body={t.factorUndoBody} />;
+    case "factor_cancel":
+      return <FactorCancelFlow />;
+    case "email_confirm":
+      return <EmailConfirmFlow />;
+    case "unfreeze":
+      return <UnfreezeFlow />;
+    case "muse":
+      return <MuseFlow />;
+    case "clients":
+      return <ClientsFlow />;
+    case "vendor_action":
+      return <VendorActionFlow />;
+    case "factor":
+      return <FactorFlow />;
+    case "retired":
+      return <StateScreen title={t.retiredTitle} body={t.retiredBody} />;
+    case "invalid":
+      return <StateScreen title={t.invalidTitle} body={t.invalidBody} />;
+  }
+}
+
+/**
+ * The secure page in the browser: reads the token from the path (never sent anywhere but the
+ * `x-link-token` header), resolves the link, then shows the page for its purpose. Nothing is
+ * stored: a reload starts again from the link.
+ */
+export function SecurePage({ initialLocale }: { initialLocale: Locale }): ReactNode {
+  const [locale, setLocale] = useState<Locale>(initialLocale);
+  const [view, setView] = useState<LinkView | null>(null);
+  const [failure, setFailure] = useState<FailureState | null>(null);
+  const [otpRetry, setOtpRetry] = useState<(() => void) | null>(null);
+  const [paused, setPaused] = useState<{ state: FailureState; retry: () => void } | null>(null);
+  const widget = useRef<HTMLDivElement>(null);
+  const t = MESSAGES[locale];
+
+  const token = useMemo(
+    () => (typeof window === "undefined" ? null : tokenFromPath(window.location.pathname)),
+    [],
+  );
+  // The widget keeps the language the page started with.
+  const widgetLocale = useRef(initialLocale);
+  const turnstile = useMemo(() => {
+    let solve: (() => Promise<string>) | undefined;
+    return () => {
+      if (widget.current === null) return Promise.reject(new Error("No widget"));
+      solve ??= createTurnstile({
+        siteKey: SITE_KEY,
+        container: widget.current,
+        locale: widgetLocale.current,
+      });
+      return solve();
+    };
+  }, []);
+  const api = useMemo(
+    () => (token === null ? null : createApi({ token, turnstile })),
+    [token, turnstile],
+  );
+
+  useEffect(() => {
+    document.documentElement.lang = locale === "fr" ? "fr-CA" : "en-CA";
+  }, [locale]);
+
+  useEffect(() => {
+    if (api === null) {
+      setFailure("invalid");
+      return;
+    }
+    void api.call("resolveLink", {}).then((result) => {
+      if (!result.ok) {
+        setFailure(failureState(result.code));
+        return;
+      }
+      setLocale(result.data.locale);
+      setView(result.data);
+      const entry = entryState(result.data);
+      if (entry !== "page") setFailure(entry);
+    });
+  }, [api]);
+
+  const fail = useCallback((state: FailureState) => {
+    setFailure(state);
+  }, []);
+  const requireOtp = useCallback((retry: () => void) => {
+    setOtpRetry(() => retry);
+  }, []);
+  const pause = useCallback((state: FailureState, retry: () => void) => {
+    setPaused({ state, retry });
+  }, []);
+
+  const ctx: PageContext | null =
+    api === null || view === null
+      ? null
+      : { api, turnstile, t, locale, view: { ...view, locale }, fail, requireOtp, pause };
+
+  let body: ReactNode;
+  if (failure !== null) {
+    body = (
+      <FailureScreen state={failure} t={t} canRequestReset={view?.purpose === "pin_approve"} />
+    );
+  } else if (ctx === null) {
+    body = <Notice>{t.loading}</Notice>;
+  } else {
+    // The page (and the code step over it) stay mounted under the "try again" screen, so their
+    // idempotency keys survive a dropped answer.
+    const [pausedTitle, pausedBody] = paused === null ? [] : STATE_TEXT[paused.state];
+    body = (
+      <>
+        {paused === null || pausedTitle === undefined || pausedBody === undefined ? null : (
+          <StateScreen title={t[pausedTitle]} body={t[pausedBody]}>
+            <MainButton
+              type="button"
+              label={t.tryAgain}
+              onClick={() => {
+                const { retry } = paused;
+                setPaused(null);
+                retry();
+              }}
+            />
+          </StateScreen>
+        )}
+        {otpRetry === null ? null : (
+          <div hidden={paused !== null}>
+            <OtpStep
+              onDone={() => {
+                const retry = otpRetry;
+                setOtpRetry(null);
+                retry();
+              }}
+            />
+          </div>
+        )}
+        <div hidden={otpRetry !== null || paused !== null}>
+          <Page view={ctx.view} />
+        </div>
+      </>
+    );
+  }
+
+  return (
+    <Ctx.Provider value={ctx}>
+      <div className="sp-shell">
+        <header className="sp-header">
+          <span className="sp-brand">
+            <Wordmark />
+          </span>
+          <button
+            type="button"
+            className="sp-lang"
+            lang={t.switchToLang}
+            onClick={() => {
+              setLocale(locale === "en" ? "fr" : "en");
+            }}
+          >
+            {t.switchTo}
+          </button>
+        </header>
+        <main id="main" className="sp-body" aria-busy={view === null && failure === null}>
+          {body}
+        </main>
+        <div ref={widget} className="sp-turnstile" />
+        <footer className="sp-footer">
+          <a href={legalHref("terms", locale)} rel="noopener noreferrer" target="_blank">
+            {t.legalTerms}
+          </a>
+          <a href={legalHref("privacy", locale)} rel="noopener noreferrer" target="_blank">
+            {t.legalPrivacy}
+          </a>
+          <a href={legalHref("refunds", locale)} rel="noopener noreferrer" target="_blank">
+            {t.legalRefunds}
+          </a>
+        </footer>
+      </div>
+    </Ctx.Provider>
+  );
+}
