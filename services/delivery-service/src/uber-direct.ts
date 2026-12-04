@@ -1,0 +1,284 @@
+import type { Address } from "@heydovo/contracts";
+import { HttpsUrl } from "@heydovo/contracts";
+import { createBreaker } from "@heydovo/sdk";
+import { z } from "zod";
+
+import { readTextCapped } from "./lib/bytes";
+import { ProviderRefusal } from "./provider";
+import type { DeliveryProvider, ProviderDelivery, RefusalKind, Status } from "./provider";
+
+/**
+ * The Uber Direct adapter (D-003; https://developer.uber.com/docs/deliveries/overview). Plain fetch,
+ * no SDK: OAuth client credentials (scope `eats.deliveries`) for a bearer token kept in memory until
+ * a minute before it expires; Get Delivery Quote, Create Delivery and Cancel Delivery under our
+ * customer id. Every call goes through the sdk breaker (a timeout, 5xx, 429 or network error counts
+ * against Uber; a quote waits 3 s at most, §11). Only a 200 whose body parses (zod, 64 KiB at most)
+ * counts; a 4xx is a `ProviderRefusal` (a known Uber error code names its kind, any other is
+ * `rejected`) except 408, 409 and 429, whose outcome is unknown; anything else throws and the service
+ * answers UNAVAILABLE. The token, the secret and Uber's error messages are never logged or
+ * put in an error. Money must be CAD in whole cents.
+ * shortcut: the error codes below and the answer shapes follow Uber's API reference; they are
+ * checked against the sandbox once the owner's sandbox credentials exist (docs/PENDING.md).
+ */
+
+export const UBER_TOKEN_URL = "https://auth.uber.com/oauth/v2/token";
+export const UBER_API = "https://api.uber.com";
+export const QUOTE_TIMEOUT_MS = 3_000;
+const WRITE_TIMEOUT_MS = 10_000;
+const MAX_BODY_BYTES = 64 * 1024;
+
+const REFUSALS: Record<string, RefusalKind> = {
+  address_undeliverable: "no_coverage",
+  address_undeliverable_limited_couriers: "no_coverage",
+  unknown_location: "no_coverage",
+  expired_quote: "quote_expired",
+  noncancelable_delivery: "not_cancellable",
+};
+
+const STATUSES: Record<string, Status> = {
+  pending: "created",
+  pickup: "assigned",
+  pickup_complete: "picked_up",
+  dropoff: "picked_up",
+  delivered: "delivered",
+  canceled: "cancelled",
+  returned: "failed",
+};
+
+/** Uber's delivery status as ours; `undefined` for one we do not act on. */
+export function uberStatus(status: string): Status | undefined {
+  return Object.hasOwn(STATUSES, status) ? STATUSES[status] : undefined;
+}
+
+const Cents = z.int().min(0).max(1_000_000);
+const Time = z.iso.datetime({ offset: true }).transform((value) => new Date(value));
+const Cad = z.string().refine((value) => value.toLowerCase() === "cad");
+
+const QuoteAnswer = z.looseObject({
+  id: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
+  fee: Cents,
+  currency: Cad,
+  dropoff_eta: Time,
+  expires: Time,
+});
+const DeliveryAnswer = z.looseObject({
+  id: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
+  status: z.string(),
+  fee: Cents,
+  currency: Cad,
+  dropoff_eta: Time.optional(),
+  tracking_url: z.string().optional(),
+});
+const ErrorAnswer = z.looseObject({ code: z.string().max(100) });
+const TokenAnswer = z.looseObject({
+  access_token: z.string().min(1).max(4096),
+  expires_in: z.int().min(60),
+});
+
+/** Uber wants an address as a JSON string. */
+function uberAddress(address: Address): string {
+  return JSON.stringify({
+    street_address: address.line2 === undefined ? [address.line1] : [address.line1, address.line2],
+    city: address.city,
+    state: address.province,
+    zip_code: address.postalCode,
+    country: address.country,
+  });
+}
+
+function points(prefix: "pickup" | "dropoff", address: Address): Record<string, number> {
+  return address.point === undefined
+    ? {}
+    : { [`${prefix}_latitude`]: address.point.lat, [`${prefix}_longitude`]: address.point.lng };
+}
+
+/** A failure that says only what kind: never a URL, a token or Uber's message. */
+class UberFailed extends Error {
+  override readonly name = "UberFailed";
+}
+
+async function readCapped(response: Response): Promise<unknown> {
+  if (Number(response.headers.get("content-length") ?? 0) > MAX_BODY_BYTES) {
+    await response.body?.cancel().catch(() => undefined);
+    throw new UberFailed("too large");
+  }
+  const text = await readTextCapped(response.body, MAX_BODY_BYTES);
+  if (text === undefined) throw new UberFailed("too large");
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new UberFailed("malformed");
+  }
+}
+
+export interface UberDirectOptions {
+  clientId: string;
+  clientSecret: string;
+  customerId: string;
+  fetch: typeof fetch;
+  now?: () => number;
+}
+
+export function uberDirectAdapter(options: UberDirectOptions): DeliveryProvider {
+  const now = options.now ?? Date.now;
+  const breaker = createBreaker({ provider: "uber_direct", now });
+  const base = `${UBER_API}/v1/customers/${encodeURIComponent(options.customerId)}`;
+  let token: { value: string; until: number } | undefined;
+
+  const send = (url: string, init: RequestInit, timeoutMs: number) =>
+    breaker.call((signal) => options.fetch(url, { ...init, redirect: "manual", signal }), {
+      timeoutMs,
+      fallback: "throw",
+    });
+
+  async function bearer(): Promise<string> {
+    if (token !== undefined && token.until > now()) return token.value;
+    const response = await send(
+      UBER_TOKEN_URL,
+      {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          client_id: options.clientId,
+          client_secret: options.clientSecret,
+          grant_type: "client_credentials",
+          scope: "eats.deliveries",
+        }).toString(),
+      },
+      WRITE_TIMEOUT_MS,
+    );
+    if (response.status !== 200) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new UberFailed(`token status ${String(response.status)}`);
+    }
+    const parsed = TokenAnswer.safeParse(await readCapped(response));
+    if (!parsed.success) throw new UberFailed("token malformed");
+    token = {
+      value: parsed.data.access_token,
+      until: now() + (parsed.data.expires_in - 60) * 1000,
+    };
+    return token.value;
+  }
+
+  /** POSTs JSON to Uber and returns the parsed 200 answer; a known 4xx code is a refusal. */
+  async function post<T extends z.ZodType>(
+    path: string,
+    body: unknown,
+    answer: T,
+    timeoutMs: number,
+  ): Promise<z.output<T>> {
+    const response = await send(
+      `${base}${path}`,
+      {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${await bearer()}`,
+          "content-type": "application/json",
+          accept: "application/json",
+        },
+        body: JSON.stringify(body),
+      },
+      timeoutMs,
+    );
+    if (response.status === 401) token = undefined;
+    // 409 (a conflict, such as the same idempotency key still in progress) leaves the outcome
+    // unknown, as 408 and 429 do (the breaker throws on those before here); any other 4xx is a
+    // definite "no": nothing was created.
+    if (response.status === 408 || response.status === 409) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new UberFailed(`status ${String(response.status)}`);
+    }
+    if (response.status >= 400 && response.status < 500) {
+      const parsed = ErrorAnswer.safeParse(await readCapped(response).catch(() => undefined));
+      const code = parsed.success ? parsed.data.code : "";
+      const kind = Object.hasOwn(REFUSALS, code) ? REFUSALS[code] : undefined;
+      throw new ProviderRefusal(kind ?? "rejected");
+    }
+    if (response.status !== 200) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new UberFailed(`status ${String(response.status)}`);
+    }
+    const parsed = answer.safeParse(await readCapped(response));
+    if (!parsed.success) throw new UberFailed("malformed");
+    return parsed.data;
+  }
+
+  const toDelivery = (d: z.output<typeof DeliveryAnswer>): ProviderDelivery => {
+    const status = uberStatus(d.status);
+    if (status === undefined) throw new UberFailed("unknown status");
+    const tracking = HttpsUrl.safeParse(d.tracking_url);
+    return {
+      providerDeliveryId: d.id,
+      status,
+      feeCents: d.fee,
+      etaAt: d.dropoff_eta,
+      trackingUrl: tracking.success ? tracking.data : undefined,
+    };
+  };
+
+  return {
+    name: "uber_direct",
+
+    async quote(request) {
+      const q = await post(
+        "/delivery_quotes",
+        {
+          pickup_address: uberAddress(request.pickup),
+          dropoff_address: uberAddress(request.dropoff),
+          ...points("pickup", request.pickup),
+          ...points("dropoff", request.dropoff),
+          pickup_ready_dt: request.readyAt.toISOString(),
+          manifest_total_value: request.orderValueCents,
+        },
+        QuoteAnswer,
+        QUOTE_TIMEOUT_MS,
+      );
+      return {
+        providerQuoteId: q.id,
+        feeCents: q.fee,
+        etaAt: q.dropoff_eta,
+        expiresAt: q.expires,
+      };
+    },
+
+    async create(request) {
+      const d = await post(
+        "/deliveries",
+        {
+          quote_id: request.providerQuoteId,
+          idempotency_key: request.deliveryId,
+          external_id: request.orderId,
+          pickup_name: request.pickupContact.name,
+          pickup_address: uberAddress(request.pickup),
+          pickup_phone_number: request.pickupContact.phoneE164,
+          ...points("pickup", request.pickup),
+          pickup_ready_dt: request.readyAt.toISOString(),
+          dropoff_name: request.dropoffContact.firstName,
+          dropoff_address: uberAddress(request.dropoff),
+          dropoff_phone_number: request.dropoffContact.phoneE164,
+          ...points("dropoff", request.dropoff),
+          ...(request.dropoff.notes === undefined ? {} : { dropoff_notes: request.dropoff.notes }),
+          manifest_items: request.items.map((item) => ({
+            name: item.name,
+            quantity: item.quantity,
+            size: "small",
+          })),
+          manifest_total_value: request.orderValueCents,
+        },
+        DeliveryAnswer,
+        WRITE_TIMEOUT_MS,
+      );
+      return toDelivery(d);
+    },
+
+    async cancel(providerDeliveryId) {
+      if (!/^[A-Za-z0-9_-]{1,128}$/.test(providerDeliveryId)) throw new UberFailed("bad id");
+      await post(
+        `/deliveries/${providerDeliveryId}/cancel`,
+        {},
+        z.looseObject({}),
+        WRITE_TIMEOUT_MS,
+      );
+    },
+  };
+}

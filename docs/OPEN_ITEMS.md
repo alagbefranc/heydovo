@@ -29,7 +29,7 @@ Search the repo for `[CONFIRM]` too. Resolve these before the related build step
 - Cloudflare Zero Trust identity provider for staff; OpenAI key stored in Worker secret vs AI Gateway provider keys. (Partly done: Google is the login method for the admin portal's Zero Trust Access, added by the owner in the Zero Trust dashboard, D-060. The conversation needs no OpenAI key: its model is reached through messaging-gateway's relay with the Telnyx key, D-077, D-078. Still open: where the OpenAI key for search embeddings (catalogue-quotes-service) is stored.)
 - PIN-reset cooldown amount (default $50) and support identity-check procedure.
 - Policy numbers in brackets in the legal drafts (refund windows, notice periods).
-- Delivery fee wording: the customer pays the fee quoted, and the platform absorbs increases and keeps decreases (legal check); how long an Uber Direct quote stays valid.
+- Delivery fee wording: the customer pays the fee quoted, and the platform absorbs increases and keeps decreases (legal check); how long an Uber Direct quote stays valid (step 10: delivery-service uses each quote's own `expires` from Uber, never a constant; the length is read once with sandbox credentials, docs/PENDING.md "Delivery (step 10)").
 - Uber Direct billing cycle for reconciling delivery payables.
 - Existing landing page: where it lives. (Done: the page live at heydovo.com, imported at step 4, D-064, D-065.)
 - Website: what each provider needs to see on it for approval (RCS brand verification, WhatsApp business verification, Stripe, SMS sender registration); security.txt contact address; analytics consent under Law 25.
