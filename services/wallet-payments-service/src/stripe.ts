@@ -1,0 +1,159 @@
+import { z } from "zod";
+
+/**
+ * Stripe, through plain fetch (no SDK; docs/overnight/step-12-decisions.md). Everything the wallet
+ * asks of Stripe goes through the `Stripe` port below; src/stripe-fetch.ts is the real adapter and
+ * test/fake-stripe.ts the in-memory one. Every write carries an Idempotency-Key derived from the
+ * caller's own key, so a retry can never charge, refund or transfer twice (golden rule 9).
+ * Only Stripe's references are kept: never a card number (docs/SECURITY.md, Payments).
+ */
+
+export type StripeFailure =
+  /** The bank declined the card (or insufficient funds): a customer-facing refusal. */
+  | "card_declined"
+  /** The bank asks for 3-D Secure, which needs the customer on our page (step 14). */
+  | "authentication_required"
+  /** The object does not exist or is not in a state for this (an expired authorisation). */
+  | "invalid"
+  /** Stripe could not be reached, timed out, or answered 5xx / 429: the outcome may be unknown. */
+  | "unavailable";
+
+export class StripeError extends Error {
+  readonly failure: StripeFailure;
+  /** Stripe's own short code (`card_declined`, `resource_missing`), never its message. */
+  readonly stripeCode: string | undefined;
+
+  constructor(failure: StripeFailure, stripeCode?: string) {
+    super(`stripe ${failure}`);
+    this.name = "StripeError";
+    this.failure = failure;
+    this.stripeCode = stripeCode;
+  }
+}
+
+/** Metadata Stripe keeps on the PaymentIntent or Checkout Session: ids only, never personal data. */
+export interface PaymentMetadata {
+  purpose: "order_hold" | "order_link" | "order_charge";
+  holdId: string;
+  userId: string;
+  refType: string;
+  refId: string;
+  part: string;
+}
+
+export type HoldStatus = "requires_capture" | "succeeded" | "requires_action" | "other";
+
+export interface Stripe {
+  createCustomer(input: { userId: string; idempotencyKey: string }): Promise<{ id: string }>;
+  deleteCustomer(customerId: string): Promise<void>;
+  createSetupIntent(input: {
+    customerId: string;
+    idempotencyKey: string;
+  }): Promise<{ id: string; clientSecret: string }>;
+  getPaymentMethod(id: string): Promise<{
+    id: string;
+    customerId: string | undefined;
+    brand: string;
+    last4: string;
+    expMonth: number;
+    expYear: number;
+  }>;
+  detachPaymentMethod(id: string, idempotencyKey: string): Promise<void>;
+  /**
+   * A PaymentIntent on the platform's account, confirmed at once with the saved card: a hold
+   * (`capture: "manual"`) after the PIN, or an off-session charge (`capture: "automatic"`,
+   * `offSession: true`) at a trades job's end under the booking's agreement (D-089 item 3).
+   */
+  createPaymentIntent(input: {
+    amountCents: number;
+    customerId: string;
+    paymentMethodId: string;
+    capture: "manual" | "automatic";
+    offSession: boolean;
+    metadata: PaymentMetadata;
+    transferGroup: string;
+    idempotencyKey: string;
+  }): Promise<{ id: string; status: HoldStatus; chargeId: string | undefined }>;
+  capturePaymentIntent(input: {
+    id: string;
+    amountCents: number;
+    idempotencyKey: string;
+  }): Promise<{ status: HoldStatus; chargeId: string | undefined }>;
+  cancelPaymentIntent(id: string, idempotencyKey: string): Promise<void>;
+  /**
+   * A PaymentIntent's state, read when a capture is refused: was it already captured (and for how
+   * much), or cancelled, and why (`automatic`: the authorisation lapsed).
+   */
+  getPaymentIntent(id: string): Promise<{
+    status: string;
+    amountReceivedCents: number;
+    cancellationReason: string | undefined;
+  }>;
+  createRefund(input: {
+    paymentIntentId: string;
+    amountCents: number;
+    idempotencyKey: string;
+    refundId: string;
+  }): Promise<{ id: string }>;
+  /** A Checkout Session (pay by link, D-076), paid at once (no manual capture), CAD. */
+  createCheckoutSession(input: {
+    amountCents: number;
+    metadata: PaymentMetadata;
+    expiresAt: number;
+    successUrl: string;
+    cancelUrl: string;
+    transferGroup: string;
+    idempotencyKey: string;
+  }): Promise<{ id: string; url: string; expiresAt: number }>;
+  /** Closes an open Checkout Session so it can no longer be paid (a link replaced by a new amount). */
+  expireCheckoutSession(id: string): Promise<void>;
+  createTransfer(input: {
+    destination: string;
+    amountCents: number;
+    transferGroup: string;
+    idempotencyKey: string;
+    payoutId: string;
+  }): Promise<{ id: string }>;
+  /**
+   * The transfer already made for a payout, if any (its `transfer_group` names the payout): asked
+   * before a payout is retried, since Stripe forgets an idempotency key after 24 hours.
+   */
+  transferInGroup(transferGroup: string): Promise<{ id: string; amountCents: number } | undefined>;
+  /**
+   * Accounts v2, recipient configuration, Express dashboard (the recommended setup, PENDING). The
+   * platform carries the account's losses and Stripe's fees (the owner, 2026-12-04); Stripe needs
+   * the owner's contact email for that.
+   */
+  createRecipientAccount(input: {
+    vendorId: string;
+    contactEmail: string;
+    idempotencyKey: string;
+  }): Promise<{ id: string }>;
+  /** The onboarding link for a recipient account. */
+  createAccountLink(input: {
+    accountId: string;
+    refreshUrl: string;
+    returnUrl: string;
+  }): Promise<{ url: string; expiresAt: number }>;
+  /**
+   * Stages evidence on a dispute without submitting it (`submit=false`): Stripe takes evidence
+   * once, so staff attach the files and submit in Stripe's dashboard (docs/overnight decision 16).
+   */
+  stageDisputeEvidence(input: {
+    disputeId: string;
+    evidence: Record<string, string>;
+    idempotencyKey: string;
+  }): Promise<void>;
+}
+
+const STRIPE_ID_BODY = /^[A-Za-z0-9_]{6,250}$/;
+
+/** Stripe ids we store: one of the literal prefixes and a safe body, never anything else. */
+export const StripeId = (...prefixes: readonly [string, ...string[]]) =>
+  z
+    .string()
+    .refine(
+      (id) =>
+        prefixes.some((p) => id.startsWith(`${p}_`) && STRIPE_ID_BODY.test(id.slice(p.length + 1))),
+      "not a Stripe id",
+    );

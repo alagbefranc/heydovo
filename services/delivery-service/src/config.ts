@@ -14,6 +14,13 @@ export const Config = BaseEnv.extend({
     .optional(),
   UBER_DIRECT_CLIENT_SECRET: z.string().min(8).max(500).optional(),
   UBER_DIRECT_CUSTOMER_ID: z.uuid().optional(),
+  /** Seals Uber's token in the UBER_TOKEN Durable Object (D-127): 32 bytes in base64. */
+  UBER_DIRECT_TOKEN_KEY: z
+    .string()
+    .regex(/^[A-Za-z0-9+/]{43}=$/)
+    .optional(),
+  /** Uber Direct's webhook signing key: without it every webhook is refused. */
+  UBER_DIRECT_WEBHOOK_SIGNING_KEY: z.string().min(16).max(500).optional(),
 });
 
 export type Config = z.output<typeof Config>;

@@ -54,6 +54,8 @@ export interface DeliveryProvider {
   quote(request: QuoteRequest): Promise<ProviderQuote>;
   create(request: CreateRequest): Promise<ProviderDelivery>;
   cancel(providerDeliveryId: string): Promise<void>;
+  /** The provider's own record of a delivery. */
+  get(providerDeliveryId: string): Promise<ProviderDelivery>;
 }
 
 /**

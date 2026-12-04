@@ -21,7 +21,7 @@ describe("the Worker", () => {
     );
   });
 
-  it("refuses every Uber Direct webhook until its signing method is built", async () => {
+  it("refuses every Uber Direct webhook without the signing key", async () => {
     const response = await exports.default.fetch("https://delivery.test/webhooks/uber-direct", {
       method: "POST",
       body: JSON.stringify({ kind: "event.delivery_status", id: "evt_1" }),

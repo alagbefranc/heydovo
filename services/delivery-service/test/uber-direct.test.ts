@@ -8,9 +8,12 @@ import { COURIER_DETAILS, DROPOFF, PICKUP, START } from "./helpers";
 
 /**
  * The Uber Direct adapter against the request and answer shapes of Uber's Direct API (Get
- * Delivery Quote, Create Delivery, Cancel Delivery; OAuth client credentials, scope
- * eats.deliveries). Fake fetch only: the live sandbox run waits for the owner's credentials
- * (docs/PENDING.md). Each request is rebuilt as workerd builds it, so an option it refuses fails.
+ * Delivery Quote, Create Delivery, Cancel Delivery, Get Delivery; OAuth client credentials,
+ * scope eats.deliveries), fake fetch: only what the real run against Uber's test app
+ * (test/integration/uber-direct.test.ts) cannot reach safely: answers Uber gives only on a bad day
+ * (5xx, timeouts, redirects, oversized or malformed bodies, rate limits, the breaker), a token's
+ * expiry, refusals after pickup, and what is NOT sent. What Uber really accepts and answers is
+ * checked there (D-126). Each request is rebuilt as workerd builds it, so an option it refuses fails.
  */
 
 const CUSTOMER = "6a8e5c1e-3f0a-4d2b-9c9e-1b2c3d4e5f60";
@@ -47,6 +50,7 @@ function setup(
   respond: Respond,
   tokenAnswer: Respond = () =>
     Response.json({ access_token: "fake-access-token", expires_in: 3600 }),
+  testSpecifications?: Record<string, unknown>,
 ) {
   const requests: Request[] = [];
   const bodies: string[] = [];
@@ -64,6 +68,7 @@ function setup(
     customerId: CUSTOMER,
     fetch: fakeFetch,
     now: () => clock,
+    ...(testSpecifications === undefined ? {} : { testSpecifications }),
   });
   return {
     adapter,
@@ -94,55 +99,20 @@ const error = (status: number, code: string) =>
   Response.json({ kind: "error", code, message: "fake" }, { status });
 
 describe("Uber Direct adapter", () => {
-  it("gets a token once (client credentials, eats.deliveries) and reuses it until it expires", async () => {
+  it("reuses its token, and gets a new one once the old one expires (a minute early)", async () => {
     const t = setup(() => Response.json(QUOTE_ANSWER));
     await t.adapter.quote(quoteRequest);
     await t.adapter.quote(quoteRequest);
-    const tokenCalls = t.requests.filter((r) => r.url === UBER_TOKEN_URL);
-    expect(tokenCalls).toHaveLength(1);
-    const form = new URLSearchParams(t.bodies[0]);
-    expect(Object.fromEntries(form)).toEqual({
-      client_id: "fake-client-id",
-      client_secret: SECRET,
-      grant_type: "client_credentials",
-      scope: "eats.deliveries",
-    });
-    t.advance(3_600_000);
+    expect(t.requests.filter((r) => r.url === UBER_TOKEN_URL)).toHaveLength(1);
+    t.advance(3_600_000 - 60_000);
     await t.adapter.quote(quoteRequest);
     expect(t.requests.filter((r) => r.url === UBER_TOKEN_URL)).toHaveLength(2);
   });
 
-  it("asks for a quote with both addresses, points, the ready time and the order value", async () => {
+  it("asks for a quote with nothing about the person: no name, phone or notes", async () => {
     const t = setup(() => Response.json(QUOTE_ANSWER));
-    const quote = await t.adapter.quote(quoteRequest);
-    expect(quote).toEqual({
-      providerQuoteId: "dqt_fakeQuote123",
-      feeCents: 799,
-      etaAt: new Date("2026-12-03T12:45:00Z"),
-      expiresAt: new Date("2026-12-03T12:15:00Z"),
-    });
-    const call = t.requests[1];
-    expect(call?.url).toBe(`${UBER_API}/v1/customers/${CUSTOMER}/delivery_quotes`);
-    expect(call?.method).toBe("POST");
-    expect(call?.headers.get("authorization")).toBe("Bearer fake-access-token");
-    expect(call?.redirect).toBe("manual");
-    const body = JSON.parse(t.bodies[1] ?? "") as Record<string, unknown>;
-    expect(JSON.parse(String(body["dropoff_address"]))).toEqual({
-      street_address: ["200 Broadway", "Unit 4"],
-      city: "Winnipeg",
-      state: "MB",
-      zip_code: "R3C 0R8",
-      country: "CA",
-    });
-    expect(body).toMatchObject({
-      pickup_latitude: 49.8951,
-      pickup_longitude: -97.1384,
-      dropoff_latitude: 49.889,
-      dropoff_longitude: -97.142,
-      pickup_ready_dt: "2026-12-03T12:10:00.000Z",
-      manifest_total_value: 4_250,
-    });
-    // Nothing about the person at quote time: no name, phone or notes.
+    await t.adapter.quote(quoteRequest);
+    expect(t.requests[1]?.redirect).toBe("manual");
     expect(t.bodies[1]).not.toMatch(/phone|name|notes|Leave at door/);
   });
 
@@ -185,15 +155,7 @@ describe("Uber Direct adapter", () => {
 
   it("creates the delivery with the quote, our id as the idempotency key, and only what the courier needs", async () => {
     const t = setup(() => Response.json(DELIVERY_ANSWER));
-    const delivery = await t.adapter.create(createRequest);
-    expect(delivery).toEqual({
-      providerDeliveryId: "del_fakeDelivery123",
-      status: "created",
-      feeCents: 812,
-      etaAt: new Date("2026-12-03T12:50:00Z"),
-      trackingUrl: "https://www.ubereats.com/orders/fake-tracking",
-    });
-    expect(t.requests[1]?.url).toBe(`${UBER_API}/v1/customers/${CUSTOMER}/deliveries`);
+    await t.adapter.create(createRequest);
     const body = JSON.parse(t.bodies[1] ?? "") as Record<string, unknown>;
     expect(body).toMatchObject({
       quote_id: "dqt_fakeQuote123",
@@ -230,6 +192,59 @@ describe("Uber Direct adapter", () => {
     );
   });
 
+  it("sends test_specifications only when the adapter is given them (tests; never src/index.ts)", async () => {
+    const t = setup(() => Response.json(DELIVERY_ANSWER), undefined, {
+      robo_courier_specification: { mode: "auto" },
+    });
+    await t.adapter.create(createRequest);
+    expect(JSON.parse(t.bodies[1] ?? "")).toMatchObject({
+      test_specifications: { robo_courier_specification: { mode: "auto" } },
+    });
+  });
+
+  it("a duplicate_delivery is the delivery Uber has only when it is this order's; else unknown", async () => {
+    const duplicate = () =>
+      Response.json(
+        {
+          code: "duplicate_delivery",
+          kind: "error",
+          metadata: { delivery_id: "del_fakeDelivery123" },
+        },
+        { status: 409 },
+      );
+    const ours = setup((request) =>
+      request.method === "GET"
+        ? Response.json({ ...DELIVERY_ANSWER, external_id: createRequest.orderId })
+        : duplicate(),
+    );
+    expect((await ours.adapter.create(createRequest)).providerDeliveryId).toBe(
+      "del_fakeDelivery123",
+    );
+    expect(ours.requests[2]?.url).toBe(
+      `${UBER_API}/v1/customers/${CUSTOMER}/deliveries/del_fakeDelivery123`,
+    );
+    for (const read of [
+      () => Response.json({ ...DELIVERY_ANSWER, external_id: "another-order" }),
+      // Already over at Uber: never announced as booked; left to the reconcile pass.
+      () =>
+        Response.json({
+          ...DELIVERY_ANSWER,
+          external_id: createRequest.orderId,
+          status: "canceled",
+        }),
+      () =>
+        Response.json({
+          ...DELIVERY_ANSWER,
+          external_id: createRequest.orderId,
+          status: "delivered",
+        }),
+      () => error(404, "delivery_not_found"),
+    ]) {
+      const t = setup((request) => (request.method === "GET" ? read() : duplicate()));
+      await expect(t.adapter.create(createRequest)).rejects.not.toBeInstanceOf(ProviderRefusal);
+    }
+  });
+
   it("an expired quote at creation is QUOTE_EXPIRED; a link that is not https is dropped", async () => {
     const expired = setup(() => error(400, "expired_quote"));
     await expect(expired.adapter.create(createRequest)).rejects.toMatchObject({
@@ -242,18 +257,15 @@ describe("Uber Direct adapter", () => {
     expect(delivery.trackingUrl).toBeUndefined();
   });
 
-  it("cancels by the provider's id; after pickup Uber refuses and so do we", async () => {
-    const t = setup(() => Response.json({ ...DELIVERY_ANSWER, status: "canceled" }));
-    await t.adapter.cancel("del_fakeDelivery123");
-    expect(t.requests[1]?.url).toBe(
-      `${UBER_API}/v1/customers/${CUSTOMER}/deliveries/del_fakeDelivery123/cancel`,
-    );
+  it("after pickup Uber refuses a cancel and so do we; an id that is not Uber's is never sent", async () => {
     const late = setup(() => error(400, "noncancelable_delivery"));
     await expect(late.adapter.cancel("del_fakeDelivery123")).rejects.toMatchObject({
       kind: "not_cancellable",
     });
     const odd = setup(() => Response.json({}));
     await expect(odd.adapter.cancel("../evil")).rejects.toThrow();
+    await expect(odd.adapter.get("../evil")).rejects.toThrow();
+    expect(odd.requests).toHaveLength(0);
   });
 
   it("maps Uber's statuses to ours, and ignores the rest", () => {
