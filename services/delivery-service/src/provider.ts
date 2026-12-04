@@ -1,0 +1,79 @@
+import type { Address, DeliveryStatus } from "@heydovo/contracts";
+import type { z } from "zod";
+
+/**
+ * The provider-neutral courier interface (CLAUDE.md "Interface", docs/ALGORITHMS.md §11). Uber
+ * Direct is the only adapter at launch (src/uber-direct.ts); a second courier or in-house drivers
+ * implement the same four parts. Errors: `ProviderRefusal` for a definite answer from the
+ * provider; anything else thrown (a timeout, an outage, a broken answer) is "unavailable".
+ */
+
+export type ProviderName = "uber_direct";
+
+export interface QuoteRequest {
+  pickup: Address;
+  dropoff: Address;
+  orderValueCents: number;
+  readyAt: Date;
+}
+
+export interface ProviderQuote {
+  providerQuoteId: string;
+  feeCents: number;
+  etaAt: Date;
+  expiresAt: Date;
+}
+
+/** Who the courier meets at each end (only what the provider requires, CLAUDE.md "Key logic"). */
+export interface CourierDetails {
+  pickupContact: { name: string; phoneE164: string };
+  dropoffContact: { firstName: string; phoneE164: string };
+  items: { name: string; quantity: number }[];
+}
+
+export interface CreateRequest extends QuoteRequest, CourierDetails {
+  providerQuoteId: string;
+  /** Our delivery id: the provider's idempotency key, so a retry never books a second courier. */
+  deliveryId: string;
+  orderId: string;
+}
+
+/** Our status, or `undefined` for a provider status we do not act on. */
+export type Status = z.infer<typeof DeliveryStatus>;
+
+export interface ProviderDelivery {
+  providerDeliveryId: string;
+  status: Status;
+  feeCents: number;
+  etaAt?: Date | undefined;
+  trackingUrl?: string | undefined;
+}
+
+export interface DeliveryProvider {
+  readonly name: ProviderName;
+  quote(request: QuoteRequest): Promise<ProviderQuote>;
+  create(request: CreateRequest): Promise<ProviderDelivery>;
+  cancel(providerDeliveryId: string): Promise<void>;
+  /** The provider's own record of a delivery. */
+  get(providerDeliveryId: string): Promise<ProviderDelivery>;
+}
+
+/**
+ * `rejected`: any other definite "no" (the request was refused, so nothing was created or
+ * cancelled); `not_sent`: the request never reached the provider (no token, rate limited, our
+ * breaker open), so nothing was done either. As against an unknown outcome (a timeout, an
+ * outage, a conflict), which throws.
+ */
+export type RefusalKind =
+  "no_coverage" | "quote_expired" | "not_cancellable" | "rejected" | "not_sent";
+
+/** A definite "no" from the provider. Carries no message from the provider (it can hold input). */
+export class ProviderRefusal extends Error {
+  override readonly name = "ProviderRefusal";
+  readonly kind: RefusalKind;
+
+  constructor(kind: RefusalKind) {
+    super(`provider refused: ${kind}`);
+    this.kind = kind;
+  }
+}

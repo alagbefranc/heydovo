@@ -1,0 +1,497 @@
+import type { orderBookingMethods } from "@heydovo/contracts";
+import { orderBookingEvents } from "@heydovo/contracts";
+import type { z } from "zod";
+
+import { emit, keyed, recordKey, remoteCode, SYSTEM, transition } from "./deps";
+import type { Deps } from "./deps";
+import { afterRequote, compensation, noReplyOutcome, withinCap } from "./money";
+import { paymentLinks, planFor, withOrder } from "./orders";
+import { hashPickupCode, newPickupCode } from "./pickup";
+import { refuse } from "./refuse";
+import { giveBack, giveBackExtra, settle } from "./settle";
+import type { OrderRow, Tx } from "./store";
+import { extraSummaryHash } from "./summary";
+
+/**
+ * The courier at ready and the over-cap rules (docs/ALGORITHMS.md §19 step 3; D-022, D-037,
+ * D-060): book within the fee shown plus the cap; otherwise re-quote once; still above, absorb up
+ * to the cap and ask the customer only about the part above it (absorbed without asking under
+ * `deliveryAskMinCents`). No choice in time: absorb a rise up to `deliveryAbsorbMaxCents`, else
+ * cancel with a full refund and pay the vendor for the prepared items. Never charged more without
+ * consent; staff are not in the loop.
+ */
+
+type M = typeof orderBookingMethods;
+type In<K extends keyof M> = z.output<M[K]["input"]>;
+const MINUTE = 60_000;
+
+async function quote(deps: Deps, order: OrderRow, correlationId: string) {
+  if (order.dropoff === undefined) throw new Error("a delivery order without its drop-off");
+  const { best } = await deps.clients.delivery.quote(
+    {
+      pickup: order.pickupAddress,
+      dropoff: order.dropoff,
+      orderValueCents: order.totals.itemsSubtotalCents,
+      readyAt: new Date(deps.now()).toISOString(),
+    },
+    { correlationId },
+  );
+  return best;
+}
+
+/**
+ * Books the courier for `quoteId` and records the booked fee. The quote is written on the order
+ * first (`bookingQuoteId`), so a retry after a lost answer books that same quote under the same
+ * key (rule 9) and never a second courier. An expired quote is never replaced without a check:
+ * after an over-cap decision a fresh quote is booked only at or under the agreed fee; otherwise
+ * the whole decision (§19 step 3) is taken again. A failure leaves `courierPending` for the sweep.
+ */
+async function book(
+  deps: Deps,
+  orderId: string,
+  quoteId: string,
+  correlationId: string,
+  again = true,
+): Promise<void> {
+  const go = await withOrder(deps, SYSTEM, orderId, (_tx, order) => {
+    if (order.status !== "READY" || !order.courierPending) return false;
+    // Another caller's booking in flight (markReady and the sweep at once): never a second courier.
+    if (order.bookingQuoteId !== undefined && order.bookingQuoteId !== quoteId) return false;
+    order.bookingQuoteId = quoteId;
+    return true;
+  });
+  if (!go) return;
+  const call = { correlationId, retry: "same-key-once" as const };
+  let booked;
+  try {
+    booked = await deps.clients.delivery.book(
+      { orderId, quoteId, idempotencyKey: `${orderId}:book:${quoteId}` },
+      call,
+    );
+  } catch (error) {
+    if (remoteCode(error) !== "QUOTE_EXPIRED") throw error;
+    // Never booked: the next attempt starts from a fresh quote.
+    const order = await withOrder(deps, SYSTEM, orderId, (_tx, locked) => {
+      if (locked.bookingQuoteId === quoteId) locked.bookingQuoteId = undefined;
+      return locked;
+    });
+    if (!again || order.status !== "READY") return;
+    const agreed = order.overCap;
+    if (agreed === undefined) {
+      await bookCourier(deps, orderId, correlationId, false);
+      return;
+    }
+    const fresh = await quote(deps, order, correlationId);
+    if (fresh.feeCents > agreed.quoteCents) {
+      // Above what was agreed or absorbed: never booked without a decision; the sweep tries again
+      // with a fresh quote each minute, and ops are told.
+      deps.logger(correlationId).error("courier above the agreed fee", { orderId });
+      return;
+    }
+    await withOrder(deps, SYSTEM, orderId, (_tx, locked) => {
+      if (locked.overCap !== undefined) locked.overCap.quoteId = fresh.quoteId;
+    });
+    await book(deps, orderId, fresh.quoteId, correlationId, false);
+    return;
+  }
+  await withOrder(deps, SYSTEM, orderId, (_tx, order) => {
+    order.courierPending = false;
+    order.bookingQuoteId = undefined;
+    if (order.status !== "READY") {
+      // Cancelled meanwhile: the courier goes too.
+      order.settlements.push({
+        key: `${order.id}:cancel-delivery`,
+        kind: "cancel_delivery",
+        deliveryId: booked.deliveryId,
+      });
+      return;
+    }
+    order.deliveryId = booked.deliveryId;
+    order.deliveryBookedFeeCents = booked.feeCents;
+    order.deliveryProvider = booked.provider;
+    order.trackingUrl = booked.trackingUrl;
+    if (booked.etaAt !== undefined) order.etaAt = new Date(booked.etaAt);
+  });
+  await settle(deps, orderId, correlationId);
+}
+
+async function absorbed(
+  tx: Tx,
+  deps: Deps,
+  order: OrderRow,
+  absorbedCents: number,
+  cause: "no_reply" | "payment_not_completed" | "below_ask_minimum",
+  correlationId: string,
+) {
+  const settings = await deps.settings();
+  await emit(tx, deps.now, orderBookingEvents["delivery.absorbed_over_cap"], {
+    data: {
+      orderId: order.id,
+      ref: order.ref,
+      absorbedCents,
+      capCents: settings.deliveryAbsorbCapCents,
+      cause,
+    },
+    actor: { kind: "system" },
+    correlationId,
+    key: `${order.id}:absorbed_over_cap`,
+  });
+}
+
+/**
+ * At ready (D-060): quote, book or ask (§19 step 3). Retried by the sweep while pending: a booking
+ * already asked for is asked again for the same quote; after an over-cap decision (the extra paid,
+ * or absorbed) the agreed quote is booked.
+ */
+export async function bookCourier(
+  deps: Deps,
+  orderId: string,
+  correlationId: string,
+  again = true,
+) {
+  const settings = await deps.settings();
+  const order = await deps.store.tx(SYSTEM, (tx) => tx.order(orderId));
+  if (order?.status !== "READY" || !order.courierPending) return;
+  if (order.bookingQuoteId !== undefined) {
+    await book(deps, orderId, order.bookingQuoteId, correlationId, again);
+    return;
+  }
+  if (order.overCap !== undefined) {
+    // Waiting for the customer, or decided: the agreed quote.
+    if (order.overCap.extraPaid === true || order.overCap.closed === true) {
+      await book(deps, orderId, order.overCap.quoteId, correlationId, again);
+    }
+    return;
+  }
+  const shown = order.totals.deliveryFeeCents;
+  let best = await quote(deps, order, correlationId);
+  if (!withinCap(shown, best.feeCents, settings)) {
+    // Prices move: one re-quote of every provider (`overCapRequoteWaitMinutes`).
+    best = await quote(deps, order, correlationId);
+  }
+  const decision = afterRequote(shown, best.feeCents, settings);
+  if (decision.kind === "ask") {
+    const plan = await planFor(deps, order.userId, decision.extraCents, correlationId);
+    const hash = await extraSummaryHash({
+      orderId: order.id,
+      quoteId: best.quoteId,
+      extraCents: decision.extraCents,
+      paymentPlan: plan,
+    });
+    await withOrder(deps, SYSTEM, orderId, async (tx, locked) => {
+      if (!undecided(locked)) return;
+      locked.courierPending = false;
+      locked.overCap = {
+        quoteId: best.quoteId,
+        quoteCents: best.feeCents,
+        extraCents: decision.extraCents,
+        extraSummaryHash: hash,
+        extraPlan: plan,
+        replyBy: new Date(deps.now() + settings.overCapReplyMinutes * MINUTE),
+      };
+      await emit(tx, deps.now, orderBookingEvents["delivery.over_cap"], {
+        data: {
+          orderId: locked.id,
+          ref: locked.ref,
+          userId: locked.userId,
+          feeShownCents: shown,
+          quoteCents: best.feeCents,
+          extraCents: decision.extraCents,
+          extraSummaryHash: hash,
+          replyBy: locked.overCap.replyBy.toISOString(),
+        },
+        actor: { kind: "system" },
+        correlationId,
+        key: `${locked.id}:over_cap`,
+      });
+    });
+    return;
+  }
+  // The quote is claimed under the lock, so a booking made meanwhile by another caller wins.
+  const claimed = await withOrder(deps, SYSTEM, orderId, async (tx, locked) => {
+    if (!undecided(locked)) return false;
+    locked.bookingQuoteId = best.quoteId;
+    if (decision.kind === "absorb_below_ask") {
+      await absorbed(tx, deps, locked, decision.absorbedCents, "below_ask_minimum", correlationId);
+    }
+    return true;
+  });
+  if (claimed) await book(deps, orderId, best.quoteId, correlationId, again);
+}
+
+/** Still waiting for its first booking decision: no booking in flight, done or asked about. */
+const undecided = (order: OrderRow) =>
+  order.status === "READY" &&
+  order.courierPending &&
+  order.bookingQuoteId === undefined &&
+  order.deliveryId === undefined &&
+  order.overCap === undefined;
+
+/** The open over-cap choice of `userId`'s order, or INVALID_TRANSITION. */
+function openChoice(order: OrderRow) {
+  const open =
+    order.status === "READY" &&
+    order.overCap !== undefined &&
+    order.overCap.extraPaid !== true &&
+    order.overCap.closed !== true;
+  if (!open || order.overCap === undefined) throw refuse("INVALID_TRANSITION");
+  return order.overCap;
+}
+
+/**
+ * Cancels an over-cap order: everything back to the customer, the vendor paid for the prepared
+ * items (items subtotal minus the normal commission; tax [CONFIRM with the accountant]).
+ */
+async function overCapCancel(
+  tx: Tx,
+  deps: Deps,
+  order: OrderRow,
+  by: "user" | "system",
+  correlationId: string,
+): Promise<number> {
+  const refundCents = order.totals.totalCents;
+  order.settlements.push(
+    ...giveBack(order, refundCents, "over_cap_cancel", "courier above the cap", "overcap-cancel"),
+    {
+      key: `${order.id}:compensate`,
+      kind: "compensate",
+      amountCents: compensation(order.totals.itemsSubtotalCents, order.commissionBps),
+    },
+  );
+  order.settlements.push(...giveBackExtra(order, "over_cap_cancel", "courier above the cap"));
+  if (order.overCap !== undefined) order.overCap.closed = true;
+  order.courierPending = false;
+  await transition(tx, deps.now, order, "CANCELLED", { kind: by }, "over_cap_cancel");
+  await emit(tx, deps.now, orderBookingEvents["order.cancelled"], {
+    data: { orderId: order.id, ref: order.ref, by, reason: "courier above the cap", refundCents },
+    actor: by === "user" ? { kind: "user", id: order.userId } : { kind: "system" },
+    correlationId,
+    key: `${order.id}:cancelled`,
+  });
+  return refundCents;
+}
+
+/** Switch to pickup or cancel, from the over-cap page (D-074; one tap, no PIN, D-079). */
+export async function chooseOverCapOption(
+  deps: Deps,
+  input: In<"chooseOverCapOption">,
+  correlationId: string,
+) {
+  return keyed(
+    deps,
+    { kind: "user", userId: input.userId },
+    "chooseOverCapOption",
+    input,
+    async (k) => {
+      const out = await withOrder(
+        deps,
+        { kind: "user", userId: input.userId },
+        input.orderId,
+        async (tx, order) => {
+          openChoice(order);
+          if (input.choice === "cancel") {
+            const refundCents = await overCapCancel(tx, deps, order, "user", correlationId);
+            return recordKey(tx, k, { ref: order.ref, status: order.status, refundCents });
+          }
+          // READY → READY_FOR_PICKUP; the delivery fee and its tax come back (§12, `over_cap_pickup`).
+          const refundCents = order.totals.deliveryFeeCents + order.deliveryFeeTaxCents;
+          order.settlements.push(
+            ...giveBack(
+              order,
+              refundCents,
+              "over_cap_pickup",
+              "switched to pickup",
+              "overcap-pickup",
+            ),
+          );
+          await transition(
+            tx,
+            deps.now,
+            order,
+            "READY_FOR_PICKUP",
+            { kind: "user" },
+            "over_cap_pickup",
+          );
+          const t = order.totals;
+          t.feesTaxCents -= order.deliveryFeeTaxCents;
+          t.taxCents -= order.deliveryFeeTaxCents;
+          t.totalCents -= refundCents;
+          t.deliveryFeeCents = 0;
+          order.deliveryFeeTaxCents = 0;
+          order.fulfilment = "pickup";
+          // Kept, closed: an extra's payment link paid after this goes back (events.ts).
+          if (order.overCap !== undefined) order.overCap.closed = true;
+          // The pickup hold (`pickupHoldMinutes`) counts from now.
+          order.readyAt = new Date(deps.now());
+          const pickupCode = newPickupCode();
+          order.pickupCodeHash = await hashPickupCode(order.id, pickupCode);
+          await emit(tx, deps.now, orderBookingEvents["order.ready"], {
+            data: {
+              orderId: order.id,
+              ref: order.ref,
+              readyAt: order.readyAt.toISOString(),
+              fulfilment: "pickup",
+              pickupCode,
+            },
+            actor: { kind: "user", id: order.userId },
+            correlationId,
+            key: `${order.id}:ready:pickup`,
+          });
+          return recordKey(tx, k, { ref: order.ref, status: order.status, refundCents });
+        },
+        { userId: input.userId, key: k },
+      );
+      await settle(deps, input.orderId, correlationId);
+      return out;
+    },
+  );
+}
+
+/** YES to paying the extra (D-022): the extra's own summary, then its PIN or payment link. */
+export async function requestExtraConfirmation(
+  deps: Deps,
+  input: In<"requestExtraConfirmation">,
+  correlationId: string,
+) {
+  return keyed(
+    deps,
+    { kind: "user", userId: input.userId },
+    "requestExtraConfirmation",
+    input,
+    async (k) => {
+      const order = await deps.store.tx(SYSTEM, (tx) => tx.order(input.orderId));
+      if (order?.userId !== input.userId) throw refuse("NOT_FOUND");
+      const extra = openChoice(order);
+      if (extra.extraSummaryHash !== input.summaryHash) throw refuse("SUMMARY_CHANGED");
+      if (deps.now() > extra.replyBy.getTime()) throw refuse("INVALID_TRANSITION");
+      const links = await paymentLinks(
+        deps,
+        order,
+        extra.extraPlan,
+        extra.extraSummaryHash,
+        "delivery_extra",
+        correlationId,
+      );
+      const settings = await deps.settings();
+      // Never longer than a summary lives (`summaryTtlMin`), whatever the link says.
+      const payBy = Math.min(
+        Date.parse(links.expiresAt),
+        deps.now() + settings.summaryTtlMin * MINUTE,
+      );
+      return withOrder(
+        deps,
+        SYSTEM,
+        order.id,
+        (tx, locked) => {
+          const open = openChoice(locked);
+          open.payBy = new Date(payBy);
+          return recordKey(tx, k, {
+            status: "AWAITING_PAYMENT" as const,
+            paymentPlan: extra.extraPlan,
+            ...links,
+          });
+        },
+        { key: k },
+      );
+    },
+  );
+}
+
+/**
+ * The agreed extra was paid (a `delivery_extra` card hold, or a link payment): book the courier.
+ * Paid after the choice closed (switched to pickup, cancelled, absorbed, or the order moved on):
+ * it goes straight back, never kept. A booking that fails is left to the sweep.
+ */
+export async function extraPaid(
+  deps: Deps,
+  orderId: string,
+  holdId: string | undefined,
+  correlationId: string,
+  eventId?: string,
+): Promise<void> {
+  const book = await withOrder(
+    deps,
+    SYSTEM,
+    orderId,
+    (_tx, order) => {
+      const extra = order.overCap;
+      if (extra === undefined) return false;
+      const byLink = holdId === undefined;
+      // The same payment reported again: nothing more to record.
+      if (
+        extra.extraPaid === true &&
+        (byLink ? extra.extraByLink === true : extra.extraHoldId === holdId)
+      ) {
+        return true;
+      }
+      const open = order.status === "READY" && extra.extraPaid !== true && extra.closed !== true;
+      if (!open) {
+        lateMoney(order, extra.extraCents, holdId, "extra");
+        return false;
+      }
+      extra.extraPaid = true;
+      extra.extraByLink = byLink;
+      if (!byLink) extra.extraHoldId = holdId;
+      order.courierPending = true;
+      return true;
+    },
+    eventId === undefined ? {} : { eventId },
+  );
+  if (book) {
+    await bookCourier(deps, orderId, correlationId).catch(() => {
+      deps.logger(correlationId).warn("courier booking pending", { orderId });
+    });
+  }
+  await settle(deps, orderId, correlationId);
+}
+
+/** Money taken for something no longer waiting for it: it goes straight back, once. */
+export function lateMoney(
+  order: OrderRow,
+  amountCents: number,
+  holdId: string | undefined,
+  tag: string,
+): void {
+  const key = `${order.id}:late:${tag}`;
+  if (order.settlements.some((s) => s.key === key)) return;
+  order.settlements.push(
+    holdId === undefined
+      ? {
+          key,
+          kind: "refund",
+          amountCents,
+          reasonKind: "customer_cancelled",
+          reason: "payment after the order closed",
+        }
+      : { key, kind: "release", holdId },
+  );
+}
+
+/** No choice in time, or an agreed extra not paid by its link's expiry (D-037). */
+export async function overCapTimeout(deps: Deps, orderId: string, correlationId: string) {
+  const settings = await deps.settings();
+  const decided = await withOrder(deps, SYSTEM, orderId, async (tx, order) => {
+    const extra = order.overCap;
+    if (order.status !== "READY" || extra === undefined) return;
+    if (extra.extraPaid === true || extra.closed === true) return;
+    if (deps.now() <= (extra.payBy ?? extra.replyBy).getTime()) return;
+    const cause = extra.payBy === undefined ? "no_reply" : "payment_not_completed";
+    const outcome = noReplyOutcome(order.totals.deliveryFeeCents, extra.quoteCents, settings);
+    if (outcome.kind === "absorb") {
+      extra.closed = true; // nothing more is asked of the customer
+      order.courierPending = true; // booked now, or by the sweep if this booking fails
+      await absorbed(tx, deps, order, outcome.riseCents, cause, correlationId);
+      return { book: extra.quoteId };
+    }
+    const refundCents = await overCapCancel(tx, deps, order, "system", correlationId);
+    await emit(tx, deps.now, orderBookingEvents["delivery.over_cap_cancelled"], {
+      data: { orderId: order.id, ref: order.ref, riseCents: outcome.riseCents, refundCents, cause },
+      actor: { kind: "system" },
+      correlationId,
+      key: `${order.id}:over_cap_cancelled`,
+    });
+    return { book: undefined };
+  });
+  if (decided?.book !== undefined) await bookCourier(deps, orderId, correlationId);
+  else if (decided !== undefined) await settle(deps, orderId, correlationId);
+}

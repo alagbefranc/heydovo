@@ -9,7 +9,7 @@ Every key the system needs, what kind it is, and where it lives.
 3. **Browser = public only.** Only `NEXT_PUBLIC_*` variables reach the browser, and only values that are safe to publish: URLs, Supabase publishable key, Turnstile site key, Stripe publishable key, Sentry DSN. Never a secret key, a Supabase secret/service-role key, the Stripe secret key, Telnyx, OpenAI, courier or maps keys.
 4. **No database passwords in Workers.** Each service gets a Hyperdrive binding; the connection string (with that service's own role) is stored in the Hyperdrive config by a CI job outside Terraform, which generates the role's password and sets it through the Supabase Management API, so no password is ever in Terraform state or a log (D-054). Each run also resets the role's settings, and Supabase network restrictions accept database connections only from Cloudflare's IP ranges (Hyperdrive connects from them; other Cloudflare customers share them) and the running CI job's own address (D-059).
 5. **Separate values per environment** (staging, prod; D-053). Production secrets never go on laptops.
-6. **Least privilege**: Stripe restricted keys (only needed permissions), Cloudflare API tokens scoped per CI job and environment, one Telnyx API key per environment, held only by messaging-gateway (D-078 rule 1). A Telnyx key reaches the whole shared Telnyx account, which the owner accepted (D-073 item 4); whether a key can be limited to inference or to Hey Dovo's resources is asked of Telnyx [Q4 in docs/design/telnyx-assistant.md]. A second Telnyx key in agent-orchestrator is not approved (D-078).
+6. **Least privilege**: Stripe restricted keys (only needed permissions), Cloudflare API tokens scoped per CI job and environment, one Telnyx API key per environment, held only by messaging-gateway (D-078 rule 1). A Telnyx key reaches the whole shared Telnyx account, which the owner accepted (D-073 item 4); whether a key can be limited to inference or to Hey Dovo's resources is asked of Telnyx [Q4 in docs/design/telnyx-assistant.md]. A second Telnyx key in agent-orchestrator is not approved (D-078). Exception (D-127): the Stripe **test** key in the GitHub environment `test-providers` is a full test key until a restricted one is made [CONFIRM].
 7. **Rotation**: every 90 days and immediately on any suspicion. Peppers are versioned (`PIN_PEPPER_V1`, `_V2`): verify with the version stored next to the hash, re-hash with the newest on the next successful PIN.
 8. **Fail closed**: each Worker validates its env with zod at start-up and refuses to serve if anything is missing or malformed. Error messages name the variable, never its value.
 9. **Leak prevention**: gitleaks in pre-commit and CI; Wrangler's `.dev.vars` and Next's `.env*` ignored; logs redact any value that looks like a key.
@@ -75,18 +75,24 @@ Kinds: **secret** (encrypted Worker secret / Secrets Store), **var** (plain Wran
 | | PRODUCT_IMAGES, IMAGES | binding | R2 + Cloudflare Images |
 | order-booking-service | ORDER_WORKFLOW, BOOKING_WORKFLOW | binding | Cloudflare Workflows |
 | | Bindings to wallet `OrderBookingApi`, delivery, catalogue, auth, vendor | binding | |
+| | PICKUP_ATTEMPT_KEY | secret | HMAC key for a wrong pickup code's record (D-127 item 5): the record keeps an HMAC of the request key, the order and the typed code, never the code; 32 to 512 printable characters with no spaces (any other value stops the Worker's start-up config check), random, this service's own (never another service's), never logged. Without it `verifyPickupCode` answers UNAVAILABLE. Local: a made-up value in `.dev.vars` (`.dev.vars.example`); tests: a made-up value |
 | wallet-payments-service | STRIPE_SECRET_KEY | secret | Restricted key |
 | | STRIPE_WEBHOOK_SECRET | secret | Platform webhooks |
 | | STRIPE_CONNECT_WEBHOOK_SECRET | secret | Connect webhooks |
-| | PAYOUT_WORKFLOW | binding | |
+| | SECURE_PAGES_URL, VENDOR_PORTAL_URL | var | Public origins (https) where Stripe returns the customer after Checkout and the vendor owner after Connect onboarding (step 12; docs/overnight/step-12-decisions.md). The start-up check also refuses a `STRIPE_SECRET_KEY` that is not a restricted key (`rk_`) or whose mode does not match the environment (`rk_live_` only in `prod`) |
+| | PAYOUT_WORKFLOW | binding | Not bound yet: payouts run inline at step 12 (services/wallet-payments-service/CLAUDE.md, "Built") |
+| | TEST_STRIPE_KEY_FILE | test-run env | Real tests only (D-126 item 1; `pnpm test:integration`), never a Worker binding or `.dev.vars`: on the build machine, the path of a file of `NAME=value` lines holding `STRIPE_SECRET_KEY` (a `sk_test_` key). In CI the suite reads `TEST_STRIPE_SECRET_KEY` from the environment `test-providers` instead (the CI secrets table below). Either way the suite checks the key, `livemode: false` and the owner's test account before anything runs. Added under D-052 (D-126, D-127). |
 | delivery-service | UBER_DIRECT_CLIENT_ID, UBER_DIRECT_CLIENT_SECRET, UBER_DIRECT_CUSTOMER_ID | secret | |
-| | UBER_DIRECT_WEBHOOK_SIGNING_KEY | secret | [CONFIRM method] |
+| | UBER_DIRECT_WEBHOOK_SIGNING_KEY | secret | Uber's webhook signing key: `x-uber-signature` is the hex HMAC-SHA256 of the raw body (Uber's docs); without it every webhook is refused |
+| | UBER_DIRECT_TOKEN_KEY | secret | 32 random bytes in base64: seals Uber's OAuth token in the UBER_TOKEN Durable Object (D-127); without it each isolate keeps its own token in memory |
+| | UBER_TOKEN | binding | Durable Object `UberTokenObject` (delivery-service's own): the one place that keeps and refreshes Uber's OAuth token for every isolate, one refresh at a time (D-127) |
 | notification-service | EMAIL | binding | Cloudflare Email Service; also sends the emailed PIN-reset code, never through Telnyx (D-076) |
 | | EMAIL_HASH_KEY_V1 … EMAIL_HASH_KEY_V9 | secret | The same secrets as auth-security's (D-094 item 1, D-095 item 2): to compare the stored address's keyed hash, with the key of the version auth-security names, before sending a security code |
 | | EMAIL_FROM_ADDRESSES | var | receipts@, vendors@, security@, no-reply@heydovo.com |
 | | VAPID_PUBLIC_KEY | var | Web Push |
 | | VAPID_PRIVATE_KEY | secret | Web Push |
 | reviews-disputes-service | EVIDENCE_BUCKET | binding | R2, private |
+| | EVIDENCE_COPIES | binding | r2-backup's `EvidenceCopiesApi` (docs/CONTRACTS.md; D-061): erases the backup copies of deleted evidence |
 | mcp-connector-service | OAUTH_KV | binding | OAuth provider storage |
 | | OAUTH_COOKIE_KEY | secret | [CONFIRM per OAuth library] |
 | admin-service | ACCESS_TEAM_DOMAIN, ACCESS_AUD | var | |
@@ -112,7 +118,7 @@ Kinds: **secret** (encrypted Worker secret / Secrets Store), **var** (plain Wran
 | website (D-066, D-067) | None. The Cloudflare Web Analytics site tag is public and is a constant in `src/config/site.ts`, unset (beacon off) until production | `ENVIRONMENT` var (`local`, `staging` or `production`; the Worker refuses to serve when it differs from the environment the build was made for, `HEYDOVO_BUILD_ENVIRONMENT`, set at build time); `START_EVENTS` Analytics Engine binding (dataset `heydovo_start_events`, and `heydovo_start_events_staging` on staging so test scans never mix with real ones, D-098: `/start` opens by device type, with the campaign tag as a value; tags never name a person, and a phone-like tag is stored as none). No secrets. |
 
 ## CI / infrastructure (GitHub Actions environment secrets, per environment)
-Two GitHub environments for staging (D-054): `dev` deploys Workers to staging (its own Cloudflare token, Workers only; the name is the owner's choice, D-055); `staging-infra` runs Terraform, migrations and the role-password job. Production's are set up at step 23.
+A third environment, `test-providers` (D-127), holds the provider test keys for the real tests and admits only `claude/*` branches and the default branch. Two GitHub environments for staging (D-054): `dev` deploys Workers to staging (its own Cloudflare token, Workers only; the name is the owner's choice, D-055); `staging-infra` runs Terraform, migrations and the role-password job. Production's are set up at step 23.
 | Name | Notes |
 |------|-------|
 | CLOUDFLARE_API_TOKEN | Scoped per job + environment: in `dev` (staging deploys), Workers deploys only; in `staging-infra`, the Terraform token |
@@ -122,8 +128,11 @@ Two GitHub environments for staging (D-054): `dev` deploys Workers to staging (i
 | TF_STATE_ACCESS_KEY_ID / _SECRET | `-infra` only: Terraform state backend (R2 bucket `heydovo-tfstate`), encrypted at rest; an R2 key scoped to that bucket (D-057) |
 | OWNER_INBOX | `-infra` only: the owner's own inbox, where Email Routing forwards `ops@heydovo.com` (alerts, D-060), `support@`, `privacy@` and `vendors@heydovo.com` (D-062), and `admin@heydovo.com` (D-063); set by the owner, never written in the repository; it must be a verified destination address in Email Routing |
 | ADMIN_EMAILS | `-infra` only: the Google addresses of the staff allowed through Zero Trust Access to the admin portal, comma-separated; staff addresses are usually personal data, so a secret (D-060, D-063): never written in the repository, masked in CI logs (D-060) |
+| TEST_UBER_DIRECT_EXPECTED_CUSTOMER_ID / TEST_UBER_DIRECT_EXPECTED_CLIENT_ID | Environment `test-providers`, **variables** (not secrets): the Test app's customer id and client id; the tests stop before any Uber request unless the TEST_UBER_DIRECT_* secrets equal them (D-127). Locally the tests read UBER_DIRECT_* from the shell and check them against the owner's test-app file named by UBER_DIRECT_TEST_APP_FILE |
 | SENTRY_AUTH_TOKEN | Release uploads |
 | SNYK_TOKEN | If Snyk is used |
+| TEST_STRIPE_SECRET_KEY / TEST_STRIPE_PUBLISHABLE_KEY | Environment `test-providers` only: Stripe sandbox "heydovo sandbox" test keys for the real tests (D-126, D-127); must start `sk_test_`/`pk_test_`; a restricted test key is [CONFIRM] |
+| TEST_UBER_DIRECT_CUSTOMER_ID / _CLIENT_ID / _CLIENT_SECRET | Environment `test-providers` only: Uber Direct's Test app, for the real tests (D-127); every answer that carries a mode flag must say `live_mode: false`; a request needs the customer id and the client id to equal the environment variables `TEST_UBER_DIRECT_EXPECTED_CUSTOMER_ID` and `TEST_UBER_DIRECT_EXPECTED_CLIENT_ID` (the Test app's ids, which differ from production's), checked before any request |
 
 ## Not in any app
 Telnyx, Stripe, Meta Business, Cloudflare, Supabase and Uber dashboard logins: in the team password manager, each with 2FA, owner-only where possible. The Telnyx account is shared with the owner's other projects (D-073 item 4): its users can read Hey Dovo's message records, links and one-time codes included, so keep them few, each with 2FA (docs/design/telnyx-assistant.md 3.4). The Supabase dashboard login is owner-only, since Supabase's platform roles read every schema (D-059). The Google login method for the admin portal's Zero Trust Access is added by the owner in the Zero Trust dashboard, so its client secret is never in Terraform state or the repository; Terraform refers to it by id (D-060).

@@ -1,0 +1,64 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // reviews-disputes-service (docs/BUILD_PLAN.md step 15). Entrypoints per caller (src/index.ts):
+  // AgentReviewsApi (agent-orchestrator), AdminReviewsApi (admin-service) and VendorPortalApi
+  // (api-gateway, the vendor portal). Internal: no route, never on workers.dev. The top level is
+  // local development only (made-up ids); staging's ids are listed in infra/bindings/allow-list.json.
+  "name": "heydovo-reviews-disputes-service",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  // pg needs Node's APIs (net, tls via cloudflare:sockets).
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+  "send_metrics": false,
+  "workers_dev": false,
+  "preview_urls": false,
+  // The dispute timers every 15 minutes; the daily privacy job (evidence retention, erasures).
+  "triggers": { "crons": ["*/15 * * * *", "23 5 * * *"] },
+  // Checked at start-up against `Config` (src/config.ts, docs/ENV.md); a bad value refuses to serve.
+  "vars": {
+    "SERVICE_NAME": "reviews-disputes-service",
+    "ENVIRONMENT": "local",
+    "LOG_LEVEL": "debug",
+  },
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "local-reviews",
+      // A local database only; "local" is a made-up password, never a real one.
+      "localConnectionString": "postgres://svc_reviews_app:local@127.0.0.1:54322/postgres",
+    },
+  ],
+  "r2_buckets": [{ "binding": "EVIDENCE_BUCKET", "bucket_name": "local-evidence" }],
+  // r2-backup's erase entrypoint for evidence copies (D-061), bound by this service alone.
+  "services": [
+    {
+      "binding": "EVIDENCE_COPIES",
+      "service": "heydovo-r2-backup",
+      "entrypoint": "EvidenceCopiesApi",
+    },
+  ],
+  "env": {
+    "staging": {
+      "name": "heydovo-reviews-disputes-service-staging",
+      "workers_dev": false,
+      "preview_urls": false,
+      "triggers": { "crons": ["*/15 * * * *", "23 5 * * *"] },
+      "vars": {
+        "SERVICE_NAME": "reviews-disputes-service",
+        "ENVIRONMENT": "staging",
+        "LOG_LEVEL": "info",
+      },
+      // heydovo-staging-reviews (the role-password job; svc_reviews_app, query caching off).
+      "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "349d244147504353a0553726284f07f8" }],
+      "r2_buckets": [{ "binding": "EVIDENCE_BUCKET", "bucket_name": "heydovo-staging-evidence" }],
+      "services": [
+        {
+          "binding": "EVIDENCE_COPIES",
+          "service": "heydovo-r2-backup-staging",
+          "entrypoint": "EvidenceCopiesApi",
+        },
+      ],
+    },
+  },
+}

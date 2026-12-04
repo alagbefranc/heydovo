@@ -1,0 +1,94 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // delivery-service (docs/BUILD_PLAN.md step 10). Internal: no route, never on workers.dev, so the
+  // Uber Direct webhook (POST /webhooks/uber-direct) is built but not reachable until the owner
+  // approves its host on infra/bindings/allow-list.json `routes` (its signing method is [CONFIRM]).
+  // RPC callers (order-booking, agent-orchestrator, catalogue-quotes, mcp-connector) bind the default
+  // entrypoint when they are built; delivery-service is not a guarded service. The top level is
+  // local development only (made-up ids); staging's ids are listed in infra/bindings/allow-list.json.
+  // UBER_DIRECT_CLIENT_ID, UBER_DIRECT_CLIENT_SECRET and UBER_DIRECT_CUSTOMER_ID are Worker secrets
+  // (docs/ENV.md), never in this file; without them quote and book answer UNAVAILABLE.
+  "name": "heydovo-delivery-service",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  // pg needs Node's APIs (net, tls via cloudflare:sockets).
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+  "send_metrics": false,
+  "workers_dev": false,
+  "preview_urls": false,
+  "vars": {
+    "SERVICE_NAME": "delivery-service",
+    "ENVIRONMENT": "local",
+    "LOG_LEVEL": "debug",
+  },
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "local-delivery",
+      // A local database only; "local" is a made-up password, never a real one.
+      "localConnectionString": "postgres://svc_delivery_app:local@127.0.0.1:54322/postgres",
+    },
+  ],
+  // Platform settings (`settings:v1`, D-057): the ETA tolerance of the selection rule (§11).
+  "kv_namespaces": [{ "binding": "CONFIG_KV", "id": "local-config" }],
+  // UBER_TOKEN: the one Durable Object keeping Uber's OAuth token for every isolate, sealed with
+  // UBER_DIRECT_TOKEN_KEY (src/token-object.ts, D-127). Without that secret each isolate keeps its
+  // own token in memory.
+  "durable_objects": { "bindings": [{ "name": "UBER_TOKEN", "class_name": "UberTokenObject" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["UberTokenObject"] }],
+  // The inboxes of the services that consume our events (src/publisher.ts, from the contracts),
+  // our own inbox (user.closed: 4 retries, then its dead-letter queue), and every minute the outbox
+  // sweep and the snapshot scrub (src/privacy.ts).
+  "queues": {
+    "producers": [
+      { "binding": "TO_AGENT_ORCHESTRATOR", "queue": "heydovo-local-agent-orchestrator" },
+      { "binding": "TO_ORDER_BOOKING", "queue": "heydovo-local-order-booking-service" },
+      { "binding": "TO_USER_SERVICE", "queue": "heydovo-local-user-service" },
+    ],
+    "consumers": [
+      {
+        "queue": "heydovo-local-delivery-service",
+        "max_batch_size": 10,
+        "max_retries": 4,
+        "dead_letter_queue": "heydovo-local-delivery-service-dlq",
+      },
+    ],
+  },
+  "triggers": { "crons": ["* * * * *"] },
+  "env": {
+    "staging": {
+      "name": "heydovo-delivery-service-staging",
+      "workers_dev": false,
+      "preview_urls": false,
+      "vars": {
+        "SERVICE_NAME": "delivery-service",
+        "ENVIRONMENT": "staging",
+        "LOG_LEVEL": "info",
+      },
+      // heydovo-staging-delivery (svc_delivery_app, query caching off).
+      "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "76bd9685e14c4558b3a804ce1db63f07" }],
+      // heydovo-staging-config (every service reads it).
+      "kv_namespaces": [{ "binding": "CONFIG_KV", "id": "c1aeeac2786b4819bac95a4e12a48a96" }],
+      "durable_objects": {
+        "bindings": [{ "name": "UBER_TOKEN", "class_name": "UberTokenObject" }],
+      },
+      "queues": {
+        "producers": [
+          { "binding": "TO_AGENT_ORCHESTRATOR", "queue": "heydovo-staging-agent-orchestrator" },
+          { "binding": "TO_ORDER_BOOKING", "queue": "heydovo-staging-order-booking-service" },
+          { "binding": "TO_USER_SERVICE", "queue": "heydovo-staging-user-service" },
+        ],
+        "consumers": [
+          {
+            "queue": "heydovo-staging-delivery-service",
+            "max_batch_size": 10,
+            "max_retries": 4,
+            "dead_letter_queue": "heydovo-staging-delivery-service-dlq",
+          },
+        ],
+      },
+      "triggers": { "crons": ["* * * * *"] },
+    },
+  },
+}

@@ -1,0 +1,597 @@
+import { walletPaymentsEvents } from "@heydovo/contracts";
+import type { RefType } from "@heydovo/contracts";
+
+import { DAY_MS, emit, keyedWrite, stableId, SYSTEM } from "./deps";
+import type { Deps } from "./deps";
+import {
+  ACCOUNT,
+  chargeLines,
+  chargeTotal,
+  compensationLines,
+  linkReturnedLines,
+  splitsProblem,
+  userHold,
+} from "./ledger";
+import { AppError } from "./lib/errors";
+import { earnFromOrder, POINT_CENTS, POINTS_RULES, spendableAtHold } from "./points";
+import { refuse } from "./refuse";
+import { StripeError } from "./stripe";
+import type { Splits } from "./ledger";
+import type { CardRow, HoldRow, Part, Tx } from "./store";
+
+/**
+ * Holds, the charge at fulfilment, releases and the vendor's compensation (docs/ALGORITHMS.md §6,
+ * §8; D-089). A card hold is a Stripe PaymentIntent with manual capture placed only after
+ * auth-security redeemed the customer's one-time PIN approval; it posts nothing until the charge.
+ * Money paid by link is held in `user_hold:{holdId}` until the charge (src/links.ts).
+ */
+
+/** A Stripe failure as the caller's refusal: a decline is the customer's card, anything else is ours. */
+export function stripeRefusal(error: unknown, declined: "INSUFFICIENT_FUNDS" | "CONFLICT"): never {
+  if (error instanceof StripeError) {
+    if (error.failure === "unavailable") throw refuse("UNAVAILABLE");
+    throw refuse(declined);
+  }
+  throw error;
+}
+
+const PART = (part: Part | undefined): Part => part ?? "order";
+
+interface HoldInput {
+  userId: string;
+  refType: RefType;
+  refId: string;
+  amountCents: number;
+  approvalId: string;
+  part?: Part | undefined;
+  savedCardId?: string | undefined;
+  pointsUsed?: number | undefined;
+  idempotencyKey: string;
+}
+
+const pickCard = (cards: CardRow[], chosen: string | undefined): CardRow | undefined =>
+  chosen === undefined
+    ? (cards.find((c) => c.isDefault) ?? cards[0])
+    : cards.find((c) => c.id === chosen);
+
+export async function hold(deps: Deps, input: HoldInput, correlationId: string) {
+  const part = PART(input.part);
+  const points = input.pointsUsed ?? 0;
+  /** A PaymentIntent this call created that a refusal must not leave holding the customer's money. */
+  let heldAtStripe: string | undefined;
+  try {
+    return await keyedWrite(deps, {
+      method: `hold:${part}`,
+      input: { ...input },
+      prepare: async () => {
+        const holdId = await stableId(`hold:${part}:${input.idempotencyKey}`);
+        const now = new Date(deps.now());
+        const pre = await deps.store.tx(SYSTEM, async (tx) => ({
+          live: (await tx.holdsFor(input.refType, input.refId)).some(
+            (h) => h.part === part && h.status !== "released",
+          ),
+          customer: await tx.customer(input.userId),
+          cards: await tx.cards(input.userId),
+          points: await tx.pointsBalance(input.userId, now),
+        }));
+        // Checked before the approval is spent: one live hold per order part (the extra courier
+        // cost is its own part, D-022), a saved card of this customer, points they have.
+        if (pre.live) throw refuse("LIMIT_EXCEEDED");
+        const card = pickCard(pre.cards, input.savedCardId);
+        if (card === undefined || pre.customer === undefined) throw refuse("INSUFFICIENT_FUNDS");
+        if (
+          !spendableAtHold({
+            requested: points,
+            available: pre.points.available,
+            amountCents: input.amountCents,
+          })
+        ) {
+          throw refuse("LIMIT_EXCEEDED");
+        }
+        // No approval, no hold (§8). The key is the caller's, so a retry gets the same yes.
+        await deps.auth.redeemApproval(
+          {
+            approvalId: input.approvalId,
+            bound: {
+              userId: input.userId,
+              refType: input.refType,
+              refId: input.refId,
+              amountCents: input.amountCents,
+            },
+            idempotencyKey: input.idempotencyKey,
+          },
+          correlationId,
+        );
+        let pi;
+        try {
+          pi = await deps.stripe.createPaymentIntent({
+            amountCents: input.amountCents,
+            customerId: pre.customer,
+            paymentMethodId: card.paymentMethodId,
+            capture: "manual",
+            offSession: false,
+            metadata: {
+              purpose: "order_hold",
+              holdId,
+              userId: input.userId,
+              refType: input.refType,
+              refId: input.refId,
+              part,
+            },
+            transferGroup: input.refId,
+            idempotencyKey: `wallet:hold:${holdId}`,
+          });
+        } catch (error) {
+          stripeRefusal(error, "INSUFFICIENT_FUNDS");
+        }
+        if (pi.status !== "requires_capture") {
+          // 3-D Secure needs the customer on our page (step 14): never leave it half placed.
+          await deps.stripe
+            .cancelPaymentIntent(pi.id, `wallet:hold-cancel:${holdId}`)
+            .catch(() => undefined);
+          throw refuse("INSUFFICIENT_FUNDS");
+        }
+        heldAtStripe = pi.id;
+        return { holdId, card, paymentIntentId: pi.id };
+      },
+      work: async (tx, p) => {
+        const now = new Date(deps.now());
+        if (points > 0) {
+          // One customer's holds spend points one at a time (review Medium 7).
+          await tx.lockKey("points", input.userId);
+          const balance = await tx.pointsBalance(input.userId, now);
+          if (balance.available < points) throw refuse("LIMIT_EXCEEDED");
+          await tx.insertPoints({
+            id: await stableId(`points:spend:${p.holdId}`),
+            userId: input.userId,
+            kind: "spend",
+            points: -points,
+            refType: input.refType,
+            refId: input.refId,
+            entryKey: `spend:${p.holdId}`,
+            availableAt: now,
+            createdAt: now,
+          });
+        }
+        const row: HoldRow = {
+          id: p.holdId,
+          userId: input.userId,
+          refType: input.refType,
+          refId: input.refId,
+          part,
+          kind: "card",
+          heldCents: input.amountCents,
+          amountCents: input.amountCents,
+          pointsUsed: points,
+          savedCardId: p.card.id,
+          stripePaymentIntentId: p.paymentIntentId,
+          status: "held",
+          capturedCents: 0,
+          refundedCents: 0,
+          pointsReturned: 0,
+          pointsEarned: 0,
+          pointsClawedBack: 0,
+          itemsSubtotalCents: 0,
+          vendorTaxCents: 0,
+          commissionCents: 0,
+          createdAt: now,
+        };
+        try {
+          await tx.insertHold(row);
+        } catch (error) {
+          if ((error as { code?: unknown }).code === "23505") throw refuse("LIMIT_EXCEEDED");
+          throw error;
+        }
+        await emit(tx, deps.now, walletPaymentsEvents["hold.created"], {
+          data: {
+            holdId: row.id,
+            userId: row.userId,
+            refType: row.refType,
+            refId: row.refId,
+            amountCents: row.amountCents,
+          },
+          correlationId,
+          idempotencyKey: `hold.created:${row.id}`,
+        });
+        return { holdId: row.id };
+      },
+    });
+  } catch (error) {
+    // A refusal after Stripe held (points spent meanwhile, a second hold): give the hold back. A
+    // database failure keeps it: the retry finds Stripe's same hold under the same key.
+    if (heldAtStripe !== undefined && error instanceof AppError && error.code !== "UNAVAILABLE") {
+      await deps.stripe
+        .cancelPaymentIntent(heldAtStripe, `wallet:hold-cancel:${heldAtStripe}`)
+        .catch(() => undefined);
+    }
+    throw error;
+  }
+}
+
+async function liveHold(deps: Deps, holdId: string): Promise<HoldRow> {
+  const h = await deps.store.tx(SYSTEM, (tx) => tx.hold(holdId));
+  if (h === undefined) throw refuse("NOT_FOUND");
+  if (h.status !== "held") throw refuse("CONFLICT");
+  return h;
+}
+
+export async function capture(
+  deps: Deps,
+  input: { holdId: string; splits: Splits; idempotencyKey: string },
+  correlationId: string,
+) {
+  return keyedWrite(deps, {
+    method: "capture",
+    input: { ...input },
+    prepare: async () => {
+      const h = await liveHold(deps, input.holdId);
+      const pointsCents = h.pointsUsed * POINT_CENTS;
+      if (splitsProblem(input.splits, pointsCents) !== undefined) throw refuse("VALIDATION_FAILED");
+      const total = chargeTotal(input.splits, pointsCents);
+      // Never more than approved (D-089): anything above needs a new summary and consent.
+      if (total > h.amountCents) throw refuse("VALIDATION_FAILED");
+      let paymentIntentId = h.stripePaymentIntentId;
+      if (h.kind === "card") {
+        try {
+          await deps.stripe.capturePaymentIntent({
+            id: h.stripePaymentIntentId ?? "",
+            amountCents: total,
+            idempotencyKey: `wallet:capture:${h.id}`,
+          });
+        } catch (error) {
+          if (!(error instanceof StripeError) || error.failure !== "invalid") {
+            stripeRefusal(error, "CONFLICT");
+          }
+          // Stripe refused the capture: read why before anything else moves (review High 2).
+          let pi;
+          try {
+            pi = await deps.stripe.getPaymentIntent(h.stripePaymentIntentId ?? "");
+          } catch (readError) {
+            stripeRefusal(readError, "CONFLICT");
+          }
+          if (pi.status === "succeeded" && pi.amountReceivedCents === total) {
+            // Captured already (our write after it was lost): record it, never charge again.
+          } else if (
+            pi.status === "canceled" &&
+            pi.cancellationReason === "automatic" &&
+            h.refType === "booking"
+          ) {
+            // A card hold lasts about 7 days. A trades booking past it is charged off-session
+            // under the agreement given with the PIN at booking (D-089 item 3); an order never is.
+            paymentIntentId = await chargeOffSession(deps, h, total);
+          } else {
+            throw refuse("CONFLICT");
+          }
+        }
+      } else if (h.amountCents > total) {
+        // Paid by link: what is not charged goes back to the card now.
+        try {
+          await deps.stripe.createRefund({
+            paymentIntentId: h.stripePaymentIntentId ?? "",
+            amountCents: h.amountCents - total,
+            idempotencyKey: `wallet:capture-rest:${h.id}`,
+            refundId: h.id,
+          });
+        } catch (error) {
+          stripeRefusal(error, "CONFLICT");
+        }
+      }
+      return { total, paymentIntentId };
+    },
+    work: async (tx, p) => {
+      const h = await tx.hold(input.holdId, true);
+      if (h === undefined) throw refuse("NOT_FOUND");
+      // A part released since prepare read the hold: never record more than is now approved.
+      if (h.status !== "held" || p.total > h.amountCents) throw refuse("CONFLICT");
+      const now = new Date(deps.now());
+      const source = h.kind === "card" ? ACCOUNT.stripeClearing : userHold(h.id);
+      const posted = await tx.post({
+        id: await stableId(`tx:charge:${h.id}`),
+        kind: "charge",
+        refType: h.refType,
+        refId: h.refId,
+        entryKey: `charge:${h.refType}:${h.refId}:${h.part}`,
+        lines: chargeLines(input.splits, { source, pointsCents: h.pointsUsed * POINT_CENTS }),
+        createdAt: now,
+      });
+      if (!posted) throw refuse("CONFLICT");
+      if (h.kind === "link" && h.amountCents > p.total) {
+        await tx.post({
+          id: await stableId(`tx:charge-rest:${h.id}`),
+          kind: "link_returned",
+          refType: h.refType,
+          refId: h.refId,
+          entryKey: `charge-rest:${h.refType}:${h.refId}:${h.part}`,
+          lines: linkReturnedLines(h.id, h.amountCents - p.total),
+          createdAt: now,
+        });
+      }
+      const s = input.splits;
+      const saved: HoldRow = {
+        ...h,
+        status: "captured",
+        capturedCents: p.total,
+        vendorId: s.vendorId,
+        itemsSubtotalCents: s.itemsSubtotalCents,
+        vendorTaxCents: s.vendorCollectedTaxCents,
+        commissionCents: s.commissionCents,
+        stripePaymentIntentId: p.paymentIntentId,
+        capturedAt: now,
+        pointsEarned: h.part === "order" ? await earnPoints(tx, h, s.itemsSubtotalCents, now) : 0,
+      };
+      await tx.saveHold(saved);
+      await emit(tx, deps.now, walletPaymentsEvents["hold.captured"], {
+        data: {
+          holdId: h.id,
+          userId: h.userId,
+          refType: h.refType,
+          refId: h.refId,
+          amountCents: p.total,
+        },
+        correlationId,
+        idempotencyKey: `hold.captured:${h.id}`,
+      });
+      return { holdId: h.id, capturedCents: p.total };
+    },
+  });
+}
+
+async function chargeOffSession(deps: Deps, h: HoldRow, total: number): Promise<string> {
+  const { customer, card } = await deps.store.tx(SYSTEM, async (tx) => ({
+    customer: await tx.customer(h.userId),
+    card: (await tx.cards(h.userId)).find((c) => c.id === h.savedCardId),
+  }));
+  if (customer === undefined || card === undefined) throw refuse("CONFLICT");
+  let pi;
+  try {
+    pi = await deps.stripe.createPaymentIntent({
+      amountCents: total,
+      customerId: customer,
+      paymentMethodId: card.paymentMethodId,
+      capture: "automatic",
+      offSession: true,
+      metadata: {
+        purpose: "order_charge",
+        holdId: h.id,
+        userId: h.userId,
+        refType: h.refType,
+        refId: h.refId,
+        part: h.part,
+      },
+      transferGroup: h.refId,
+      idempotencyKey: `wallet:charge:${h.id}`,
+    });
+  } catch (error) {
+    stripeRefusal(error, "CONFLICT");
+  }
+  if (pi.status !== "succeeded") throw refuse("CONFLICT");
+  return pi.id;
+}
+
+/**
+ * Points the order earns at completion (§6): 1 per $100 of pre-tax subtotal with progress carried,
+ * 2 welcome points at the second completed order; all arrive 7 days later. The monthly budget is
+ * not enforced yet (its amount is [CONFIRM owner]).
+ */
+async function earnPoints(tx: Tx, h: HoldRow, subtotalCents: number, now: Date): Promise<number> {
+  const progress = (await tx.progress(h.userId, true)) ?? {
+    userId: h.userId,
+    carryCents: 0,
+    completedOrders: 0,
+  };
+  const earned = earnFromOrder({ carryCents: progress.carryCents, subtotalCents });
+  const completedOrders = progress.completedOrders + 1;
+  await tx.saveProgress({
+    userId: h.userId,
+    carryCents: earned.carryCents,
+    completedOrders,
+    lastCompletedAt: now,
+  });
+  const availableAt = new Date(+now + POINTS_RULES.arriveAfterDays * DAY_MS);
+  if (earned.points > 0) {
+    await tx.insertPoints({
+      id: await stableId(`points:earn:${h.id}`),
+      userId: h.userId,
+      kind: "earn",
+      points: earned.points,
+      refType: h.refType,
+      refId: h.refId,
+      entryKey: `earn:${h.id}`,
+      availableAt,
+      createdAt: now,
+    });
+  }
+  if (completedOrders === POINTS_RULES.welcomeAfterOrders) {
+    await tx.insertPoints({
+      id: await stableId(`points:welcome:${h.userId}`),
+      userId: h.userId,
+      kind: "welcome",
+      points: POINTS_RULES.welcomePoints,
+      entryKey: `welcome:${h.userId}`,
+      availableAt,
+      createdAt: now,
+    });
+  }
+  return earned.points;
+}
+
+export async function release(
+  deps: Deps,
+  input: { holdId: string; amountCents?: number | undefined; idempotencyKey: string },
+  correlationId: string,
+) {
+  return keyedWrite(deps, {
+    method: "release",
+    input: { ...input },
+    prepare: async () => {
+      const h = await liveHold(deps, input.holdId);
+      const cents = Math.min(input.amountCents ?? h.amountCents, h.amountCents);
+      const whole = cents === h.amountCents;
+      try {
+        if (h.kind === "card" && whole) {
+          await deps.stripe.cancelPaymentIntent(
+            h.stripePaymentIntentId ?? "",
+            `wallet:release:${h.id}`,
+          );
+        } else if (h.kind === "link") {
+          await deps.stripe.createRefund({
+            paymentIntentId: h.stripePaymentIntentId ?? "",
+            amountCents: cents,
+            idempotencyKey: `wallet:release:${input.idempotencyKey}`,
+            refundId: h.id,
+          });
+        }
+      } catch (error) {
+        stripeRefusal(error, "CONFLICT");
+      }
+      // A part of a card hold needs no call: the charge simply takes less (Stripe cannot shrink
+      // an authorisation), and the rest is released when the charge is made.
+      return { cents, whole, amountBefore: h.amountCents };
+    },
+    work: async (tx, p) => {
+      const h = await tx.hold(input.holdId, true);
+      if (h === undefined) throw refuse("NOT_FOUND");
+      if (h.status !== "held" || h.amountCents !== p.amountBefore) throw refuse("CONFLICT");
+      const now = new Date(deps.now());
+      if (h.kind === "link") {
+        await tx.post({
+          id: await stableId(`tx:release:${input.idempotencyKey}`),
+          kind: "link_returned",
+          refType: h.refType,
+          refId: h.refId,
+          entryKey: `release:${h.id}:${input.idempotencyKey}`,
+          lines: linkReturnedLines(h.id, p.cents),
+          createdAt: now,
+        });
+      }
+      const saved: HoldRow = {
+        ...h,
+        amountCents: h.amountCents - p.cents,
+        status: p.whole ? "released" : "held",
+      };
+      if (p.whole)
+        saved.pointsReturned = await returnPoints(
+          tx,
+          h,
+          h.pointsUsed - h.pointsReturned,
+          `return:${h.id}:release`,
+          now,
+        );
+      await tx.saveHold(saved);
+      await emit(tx, deps.now, walletPaymentsEvents["hold.released"], {
+        data: {
+          holdId: h.id,
+          userId: h.userId,
+          refType: h.refType,
+          refId: h.refId,
+          amountCents: p.cents,
+        },
+        correlationId,
+        idempotencyKey: `hold.released:${h.id}:${input.idempotencyKey}`,
+      });
+      return { holdId: h.id, releasedCents: p.cents };
+    },
+  });
+}
+
+/** Points spent on the order come back as points (D-089 item 6). Returns the hold's new total. */
+export async function returnPoints(
+  tx: Tx,
+  h: HoldRow,
+  points: number,
+  entryKey: string,
+  now: Date,
+): Promise<number> {
+  if (points <= 0) return h.pointsReturned;
+  const fresh = await tx.insertPoints({
+    id: await stableId(`points:${entryKey}`),
+    userId: h.userId,
+    kind: "return",
+    points,
+    refType: h.refType,
+    refId: h.refId,
+    entryKey,
+    availableAt: now,
+    createdAt: now,
+  });
+  return fresh ? h.pointsReturned + points : h.pointsReturned;
+}
+
+/**
+ * The vendor is paid for prepared items after an over-cap cancel (§6, D-022): refund_expense →
+ * vendor_payable, once per order, bounded by what the order held (the items subtotal is not known
+ * to the wallet before a charge; docs/overnight/step-12-decisions.md).
+ */
+export async function compensateVendor(
+  deps: Deps,
+  input: {
+    refType: RefType;
+    refId: string;
+    vendorId: string;
+    amountCents: number;
+    reasonKind: "over_cap_cancel";
+    idempotencyKey: string;
+  },
+  _correlationId: string,
+) {
+  return keyedWrite(deps, {
+    method: "compensateVendor",
+    input: { ...input },
+    work: async (tx) => {
+      const holds = (await tx.holdsFor(input.refType, input.refId, true)).filter(
+        (h) => h.part === "order",
+      );
+      const order = holds.at(-1);
+      if (order === undefined) throw refuse("NOT_FOUND");
+      if (input.amountCents > order.heldCents) throw refuse("REFUND_EXCEEDS_PAID");
+      const compensationId = await stableId(`compensation:${input.refType}:${input.refId}`);
+      const posted = await tx.post({
+        id: compensationId,
+        kind: "vendor_compensation",
+        refType: input.refType,
+        refId: input.refId,
+        entryKey: `compensation:${input.refType}:${input.refId}:order`,
+        lines: compensationLines(input.vendorId, input.amountCents),
+        createdAt: new Date(deps.now()),
+      });
+      if (!posted) throw refuse("CONFLICT");
+      return { compensationId, amountCents: input.amountCents };
+    },
+  });
+}
+
+/** No customer balance (D-089): always zero. Kept until the contract change removes it. */
+export function getBalance(): Promise<{ balanceCents: number; availableCents: number }> {
+  return Promise.resolve({ balanceCents: 0, availableCents: 0 });
+}
+
+/** Top-ups are gone (D-089): the top-up limit is zero. Kept until the contract change removes it. */
+export function createTopUpLink(): Promise<never> {
+  return Promise.reject(refuse("LIMIT_EXCEEDED"));
+}
+
+/**
+ * Closing a wallet (D-089): there is no balance, so nothing is refunded and no remainder exists;
+ * an open card hold still refuses (an order in flight). Kept until the contract change removes it.
+ * Removing the saved cards and cancelling the points happens on `user.closed` (src/privacy.ts).
+ */
+export async function closeWallet(deps: Deps, input: { userId: string }) {
+  const open = await deps.store.tx(SYSTEM, (tx) => tx.openHoldCount(input.userId));
+  if (open > 0) throw refuse("OPEN_HOLDS");
+  return { refundedCents: 0, remainderCents: 0 };
+}
+
+/** The customer's Dovo Points: arrived and still arriving (the Vault page, step 14). */
+export async function pointsOf(deps: Deps, userId: string) {
+  return deps.store.tx(SYSTEM, (tx) => tx.pointsBalance(userId, new Date(deps.now())));
+}
+
+/**
+ * When points taken back count: with the earned points while those have not arrived yet (they are
+ * cancelled first, §6), else at once (the balance may go below zero; later earnings fill it).
+ */
+export function clawbackAt(h: HoldRow, now: Date): Date {
+  const arrives =
+    h.capturedAt === undefined ? 0 : +h.capturedAt + POINTS_RULES.arriveAfterDays * DAY_MS;
+  return new Date(Math.max(+now, arrives));
+}

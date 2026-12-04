@@ -1,0 +1,214 @@
+import type {
+  Address,
+  CaptureSplits,
+  Envelope,
+  OrderStatus,
+  PaymentPlan,
+  RefundReasonKind,
+  Totals,
+} from "@heydovo/contracts";
+import type { z } from "zod";
+
+/**
+ * What the methods need from the database, one transaction at a time (test/memory-store.ts is the
+ * in-memory implementation for the logic tests, src/db.ts the Postgres one the Worker runs). The
+ * rules live in the callers; these are plain reads and writes. `order(id, true)` locks the row
+ * (`for update`), which is how the first of two simultaneous actions wins (§17).
+ */
+
+/** RLS actor (docs/RLS_POLICIES.md): the customer, a vendor, staff, or the service's own work. */
+export type Actor =
+  | { kind: "user"; userId: string }
+  | { kind: "vendor"; vendorId: string; vendorStatus: string; vendorRole: string }
+  | { kind: "staff"; staffRole: string }
+  | { kind: "system" };
+
+export interface LineRow {
+  id: string;
+  productId: string;
+  name: string;
+  qty: number;
+  unitPriceCents: number;
+  taxCategory: string;
+  /** This line's item tax, rounded on its own (§3). */
+  taxCents: number;
+  status: "ok" | "substituted" | "refunded";
+  /** A substitute the vendor offered and the customer has not answered yet. */
+  proposedSubstituteId?: string | undefined;
+}
+
+/**
+ * A money step the wallet still has to take, recorded in the transaction that decided it and taken
+ * after commit (src/settle.ts); one that fails stays undone and the sweep tries it again with the
+ * same idempotency key, so it is taken once.
+ */
+export type Settlement = {
+  key: string;
+  done?: boolean;
+  /** Refused for good by the other service (never retried; ops told by an error log). */
+  refused?: boolean;
+} & (
+  | { kind: "release"; holdId: string; amountCents?: number | undefined }
+  | {
+      kind: "capture";
+      /**
+       * Absent for a pay-by-link payment whose hold wallet has not reported yet (`hold.created`):
+       * taken from the order (`holdId`, or the extra's `extraHoldId` for `delivery_extra`) when
+       * known, and waited for until then.
+       */
+      holdId?: string | undefined;
+      part?: "order" | "delivery_extra" | undefined;
+      splits: z.input<typeof CaptureSplits>;
+    }
+  | {
+      kind: "refund";
+      amountCents: number;
+      reasonKind: z.infer<typeof RefundReasonKind>;
+      reason: string;
+      approvalIds?: string[] | undefined;
+    }
+  | { kind: "compensate"; amountCents: number }
+  | { kind: "cancel_delivery"; deliveryId: string }
+);
+
+/** The open over-cap question (D-022, D-037): only the part above the cap is asked. */
+export interface OverCap {
+  quoteId: string;
+  quoteCents: number;
+  extraCents: number;
+  extraSummaryHash: string;
+  extraPlan: z.infer<typeof PaymentPlan>;
+  replyBy: Date;
+  /** Set when the customer said YES to the extra: by when it must be paid. */
+  payBy?: Date | undefined;
+  /** The extra's hold: a card hold (pin.verified), or a link payment's (hold.created). */
+  extraHoldId?: string | undefined;
+  extraPaid?: boolean | undefined;
+  /** Paid through the extra's payment link (so it is refunded, not released, if given back). */
+  extraByLink?: boolean | undefined;
+  /** Closed without the extra being paid (absorbed, switched to pickup, cancelled). */
+  closed?: boolean | undefined;
+}
+
+export interface OrderRow {
+  id: string;
+  ref: string;
+  userId: string;
+  vendorId: string;
+  vendorName: string;
+  locationId: string;
+  fulfilment: "delivery" | "pickup";
+  status: z.infer<typeof OrderStatus>;
+  lines: LineRow[];
+  totals: z.infer<typeof Totals>;
+  deliveryFeeTaxCents: number;
+  commissionBps: number;
+  /** The tax rates' province (the store's). */
+  province: string;
+  summaryHash: string;
+  summaryShownAt: Date;
+  paymentPlan: z.infer<typeof PaymentPlan>;
+  addressId?: string | undefined;
+  /** Snapshots for the courier, erased after the dispute and chargeback windows (§22). */
+  dropoff?: Address | undefined;
+  pickupAddress: Address;
+  quoteId?: string | undefined;
+  quoteFeeCents?: number | undefined;
+  quoteExpiresAt?: Date | undefined;
+  etaAt?: Date | undefined;
+  paymentExpiresAt?: Date | undefined;
+  /** The card hold (PIN), or the link payment's hold in `user_hold` (from `hold.created`, §6). */
+  holdId?: string | undefined;
+  paidByLink: boolean;
+  acceptDeadline?: Date | undefined;
+  readyAt?: Date | undefined;
+  deliveryId?: string | undefined;
+  deliveryBookedFeeCents?: number | undefined;
+  deliveryProvider?: string | undefined;
+  trackingUrl?: string | undefined;
+  /** The courier still has to be booked (set at ready, cleared once booked or decided). */
+  courierPending: boolean;
+  /** The quote a booking was asked for: a retry books it again under the same key (rule 9). */
+  bookingQuoteId?: string | undefined;
+  overCap?: OverCap | undefined;
+  pickupCodeHash?: string | undefined;
+  pickupCodeTries: number;
+  settlements: Settlement[];
+  /** Set by `user.closed`: the snapshots go once this has passed and the order is closed (§22). */
+  eraseAfter?: Date | undefined;
+  /** createDraft's key: unique, so two racing retries cannot make two drafts (rule 9). */
+  idempotencyKey: string;
+  correlationId: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface StatusEventRow {
+  refType: "order" | "booking";
+  refId: string;
+  from: string | null;
+  to: string;
+  actorKind: "user" | "vendor" | "staff" | "system";
+  staffId?: string | undefined;
+  via?: string | undefined;
+  reason?: string | undefined;
+  at: Date;
+}
+
+export interface KeyedRow {
+  requestHash: string;
+  response: unknown;
+  createdAt: Date;
+}
+
+export interface VendorFilter {
+  vendorId: string;
+  locationIds?: readonly string[] | undefined;
+  statuses?: readonly string[] | undefined;
+  from?: Date | undefined;
+  to?: Date | undefined;
+  /** The previous page's last id (newest first). */
+  after?: string | undefined;
+  limit: number;
+}
+
+export interface Tx {
+  order(id: string, lock?: boolean): Promise<OrderRow | undefined>;
+  orderByRef(ref: string): Promise<OrderRow | undefined>;
+  /**
+   * Inserts a new order and its lines; false (and nothing written) when another order holds its
+   * ref, which the caller may not see under RLS; IDEMPOTENCY_KEY_REUSED for a key or id taken.
+   */
+  insertOrder(row: OrderRow): Promise<boolean>;
+  /** Writes every mutable field back, as given (it never sets `updatedAt` itself). */
+  saveOrder(row: OrderRow): Promise<void>;
+  /** Newest first. */
+  vendorOrders(filter: VendorFilter): Promise<OrderRow[]>;
+  /** Orders the sweep may have work on (open, or a settlement not done), by id, after `after`. */
+  openOrders(limit: number, after?: string): Promise<OrderRow[]>;
+
+  /** Every order of one user (erasure, §22). */
+  userOrders(userId: string): Promise<OrderRow[]>;
+  /** Orders whose `eraseAfter` is at or before `at` and that still hold a drop-off snapshot. */
+  ordersToErase(at: Date, limit: number): Promise<OrderRow[]>;
+
+  addStatusEvent(row: StatusEventRow): Promise<void>;
+  /** Oldest first. */
+  statusEvents(refType: "order" | "booking", refId: string): Promise<StatusEventRow[]>;
+
+  lockKey(method: string, key: string): Promise<void>;
+  keyed(method: string, key: string): Promise<KeyedRow | undefined>;
+  putKeyed(method: string, key: string, row: KeyedRow): Promise<void>;
+  /** Deletes keyed answers created before `before`, at most `limit`; returns how many. */
+  deleteKeyedBefore(before: Date, limit: number): Promise<number>;
+
+  writeEvent(envelope: Envelope): Promise<void>;
+  /** Whether this event id was handled already. */
+  isRecorded(eventId: string): Promise<boolean>;
+  /** Records a handled event id; true the first time (packages/sdk processOnce). */
+  recordEvent(eventId: string): Promise<boolean>;
+}
+
+export interface Store {
+  tx<T>(actor: Actor, work: (tx: Tx) => Promise<T>, access?: "read" | "write"): Promise<T>;
+}
