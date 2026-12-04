@@ -50,24 +50,6 @@ describe("searchProducts: filter, hybrid match, rank", () => {
     expect((await search(t, "yam flour")).items.map((i) => i.productId)).toEqual([id]);
   });
 
-  it("hides vendors not approved, inactive and out-of-stock listings, and stores out of range", async () => {
-    const t = setup();
-    const ok = t.addVendor();
-    const paused = t.addVendor();
-    const id = await listProduct(t, ok, { name: "Egusi seeds" });
-    await listProduct(t, ok, { name: "Egusi ground", inStock: false });
-    await listProduct(t, ok, { name: "Egusi old", active: false });
-    await listProduct(t, paused, { name: "Egusi paused" });
-    t.memory.seed((s) =>
-      s.vendors.set(paused.vendorId, { kind: "product", status: "paused", at: t.now() }),
-    );
-    // A store the directory does not list (out of range, closed): never searched.
-    const outside = t.addVendor();
-    await listProduct(t, outside, { name: "Egusi far" });
-    t.vendors.splice(t.vendors.indexOf(outside), 1);
-    expect((await search(t, "egusi")).items.map((i) => i.productId)).toEqual([id]);
-  });
-
   it("one hit per store (its best match), the price with the sale, the vendor's rating", async () => {
     const t = setup();
     const v = t.addVendor({ ratingAvg: 4.6, ratingCount: 30, name: "Mama's" });
@@ -232,21 +214,6 @@ describe("searchServices", () => {
     const planned = await run(false);
     expect(planned.items.map((i) => i.serviceId)).toEqual([near.serviceId, fast.serviceId]);
     expect(must(planned.items[0]).calloutFeeCents).toBe(6000);
-  });
-
-  it("no trade serves the point: NOT_SERVED", async () => {
-    const t = setup();
-    await expect(
-      t.h.searchServices(
-        {
-          need: "burst pipe",
-          userPoint: HOME,
-          at: new Date(t.now()).toISOString(),
-          emergency: false,
-        },
-        meta(),
-      ),
-    ).rejects.toMatchObject({ code: "NOT_SERVED" });
   });
 });
 

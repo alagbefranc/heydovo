@@ -44,7 +44,16 @@ function handlersFor(env: Env): Handlers {
     createLogger({ service: serviceNameOf(env), correlationId: uuidv7() }),
   );
   const handlers = createHandlers({
-    store: postgresStore(hyperdriveConnect(env.HYPERDRIVE)),
+    store: postgresStore(
+      hyperdriveConnect(
+        env.HYPERDRIVE,
+        createLogger({
+          service: config.SERVICE_NAME,
+          correlationId: uuidv7(),
+          level: config.LOG_LEVEL,
+        }),
+      ),
+    ),
     now: () => Date.now(),
     logger: (correlationId) =>
       createLogger({ service: config.SERVICE_NAME, correlationId, level: config.LOG_LEVEL }),

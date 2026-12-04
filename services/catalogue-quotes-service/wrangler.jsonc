@@ -32,7 +32,7 @@
       "localConnectionString": "postgres://svc_catalogue_app:local@127.0.0.1:54322/postgres",
     },
   ],
-  // vendor-service's entrypoint for this caller (not a guarded service, infra/bindings/allow-list.json).
+  // vendor-service's entrypoint for this caller (its row on infra/bindings/allow-list.json, D-126 item 4).
   "services": [
     {
       "binding": "VENDOR_SERVICE",

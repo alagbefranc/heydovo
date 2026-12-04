@@ -3,6 +3,7 @@ import type { SqlTx } from "@heydovo/sdk";
 import { Client } from "pg";
 import { z } from "zod";
 
+import type { Logger } from "./lib/logger";
 import { refuse } from "./refuse";
 import type { Actor, Entity, JobClaim, ProductRow, QuoteRow, ServiceRow, Store, Tx } from "./store";
 
@@ -64,22 +65,46 @@ export async function withActor<T>(
   }
 }
 
+/**
+ * The client's `error` listener. pg-cloudflare reports the socket closing after `end()` as an
+ * `error` event (with no listener, an unhandled rejection in the Worker; found by
+ * test/integration): quiet once ended. Before that, a connection-level error is logged at warn with
+ * its SQLSTATE and type only, never its message (it can carry a host, a role or a statement). A
+ * failure during a query still rejects that query.
+ */
+export function clientErrorListener(log: Logger, ended: () => boolean) {
+  return (error: unknown): void => {
+    if (ended()) return;
+    const code = (error as { code?: unknown } | null)?.code;
+    log.warn("db_client_error", {
+      // A SQLSTATE has a digit; a socket code (EPIPE) is not one.
+      sqlState: typeof code === "string" && /^(?=.*\d)[0-9A-Z]{5}$/.test(code) ? code : undefined,
+      // A name is a class name; anything longer or odder is not logged.
+      errorType: error instanceof Error && /^\w{1,40}$/.test(error.name) ? error.name : "unknown",
+    });
+  };
+}
+
 /** A Hyperdrive connection (one per call; Hyperdrive pools them), bounded in time. */
-export function hyperdriveConnect(hyperdrive: Hyperdrive): Connect {
+export function hyperdriveConnect(hyperdrive: Hyperdrive, log: Logger): Connect {
   return async () => {
     const client = new Client({
       connectionString: hyperdrive.connectionString,
       connectionTimeoutMillis: 5_000,
       query_timeout: 5_000,
     });
-    // pg-cloudflare's read loop reports the socket closing after `end()` as an `error` event; with
-    // no listener that is an unhandled rejection in the Worker (seen in test/integration). A
-    // failure during a query still rejects that query, so nothing is hidden here.
-    client.on("error", () => undefined);
+    let ended = false;
+    client.on(
+      "error",
+      clientErrorListener(log, () => ended),
+    );
     await client.connect();
     return {
       query: async (text, values) => client.query(text, [...values]),
-      end: () => client.end(),
+      end: () => {
+        ended = true;
+        return client.end();
+      },
     };
   };
 }

@@ -5,8 +5,8 @@
 //     (wrangler.json, wrangler.toml and wrangler.<x>.jsonc are refused, so none can hide);
 //   - a Worker whose `name` is not heydovo-<its folder> (heydovo-<folder>-<env> in env blocks),
 //     a service folder outside services/, or two Workers claiming one name;
-//   - a service binding to a guarded service (wallet-payments-service, auth-security-service,
-//     messaging-gateway) that names no entrypoint or one the Worker is not listed for in
+//   - a service binding to a guarded service (REQUIRED_GUARDED below and every service the
+//     allow-list guards) that names no entrypoint or one the Worker is not listed for in
 //     infra/bindings/allow-list.json, a binding to a heydovo Worker this check does not know, and
 //     any binding whose environment is not the block's own (staging binds staging);
 //   - any other reference to a guarded Worker (a Durable Object or Workflow `script_name`), and
@@ -56,6 +56,7 @@ const REQUIRED_GUARDED = [
   "notification-service",
   "r2-backup",
   "user-service",
+  "vendor-service",
 ];
 const APPS = ["secure-pages", "vendor-portal", "admin-portal", "website"];
 const SKIP_DIRS = new Set(["node_modules", ".git"]);
@@ -707,7 +708,16 @@ export function checkWranglerOverrides(root) {
       (command) => {
         const found = deploy.exec(command);
         // --env must come after the deploy itself, not in an earlier command or tool.
-        return found && !/\s(?:--env|-e)[\s=]\S/.test(command.slice(found.index + found[0].length));
+        // An empty value (`--env=""`, `-e ''`, escaped or substituted quotes) is the top level
+        // too (step 17's review), and so is a second --env after a real one.
+        // Everything after a standalone `--` is positional to Wrangler, never a flag.
+        const after = command
+          .slice(found?.index ?? 0)
+          .slice(found?.[0].length ?? 0)
+          .split(/(?:^|\s)--(?=\s|$)/)[0];
+        const flags = after.match(/(?:^|[\s"'])(?:--(?:no-)?env|--?e)(?=[=\s"']|$)/g) ?? [];
+        const env = /\s(?:--env|-e)(?:=|\s+)["']?[A-Za-z0-9]/;
+        return found && (flags.length !== 1 || !env.test(after));
       },
       "wrangler deploy without --env (the top level is local only)",
     ],
@@ -720,12 +730,90 @@ export function checkWranglerOverrides(root) {
       (command) => /cloudflare\/wrangler-action/.test(command),
       "wrangler-action (deploy only with wrangler in the deploy workflow)",
     ],
-    [
-      // In code, "wrangler" as a list item or argument (a call wrapped over lines included).
-      (command, file) => code.test(file) && /["'`]wrangler["'`]\s*[,)\]]/.test(command),
-      "Wrangler started from code (deploy only from the deploy workflow)",
-    ],
   ];
+  // In code, Wrangler named as an argument ("wrangler", or a path ending in /wrangler). The one
+  // form allowed is packaging a Worker for a real test (D-126 item 2): the call's next argument is
+  // the array literal itself, opening with "deploy", "--dry-run", "--outdir", with no second or
+  // negated dry-run flag, no --env and no spread anywhere in it. Its other flags (another Worker's
+  // --config) only shape the bundle. Anything else is refused.
+  const fromCode = /["'`](?:[^"'`\s]*\/)?wrangler["'`]\s*[,)\]]/g;
+  const packagingAt = (text, end) => {
+    const open = /^\s*,?\s*\[/.exec(text.slice(end, end + 200));
+    if (!open) return false;
+    // Read the array element by element, knowing strings: a comment, a spread or a nested
+    // bracket inside it, or anything but `,` or `)` after it, and it is not the packaging form.
+    const elements = [];
+    let current = "";
+    let depth = 0;
+    let i = end + open[0].length;
+    for (; i < text.length && i < end + 3000; i++) {
+      const c = text[i];
+      if (c === '"' || c === "'" || c === "`") {
+        let j = i + 1;
+        while (j < text.length && text[j] !== c) j += text[j] === "\\" ? 2 : 1;
+        current += text.slice(i, j + 1);
+        i = j;
+      } else if (c === "/" && (text[i + 1] === "/" || text[i + 1] === "*")) {
+        return false;
+      } else if (c === "#" && depth === 0 && !current.trim()) {
+        return false;
+      } else if (c === "[" || c === "{") {
+        return false;
+      } else if (c === "(") {
+        depth++;
+        current += c;
+      } else if (c === ")") {
+        depth--;
+        current += c;
+      } else if (c === "," && depth === 0) {
+        elements.push(current.trim());
+        current = "";
+      } else if (c === "]" && depth === 0) {
+        if (current.trim()) elements.push(current.trim());
+        break;
+      } else {
+        current += c;
+      }
+    }
+    if (text[i] !== "]" || !/^\s*[,)]/.test(text.slice(i + 1, i + 50))) return false;
+    const literal = (value) => /^(["'`])[^"'`$\\]*\1$/.test(value) && value.slice(1, -1);
+    // A value is one argument whatever it holds (a path or a call building one), never a spread
+    // and never a literal flag.
+    const plain = (value) => value !== "" && !/\.\.\./.test(value);
+    const valueOk = (value) => plain(value) && !/["'`]\s*-|\/["'`]/.test(value);
+    if (literal(elements[0]) !== "deploy" || literal(elements[1]) !== "--dry-run") return false;
+    if (literal(elements[2]) !== "--outdir" || !valueOk(elements[3] ?? "")) return false;
+    // After the out directory, only `--config <value>` pairs.
+    for (let k = 4; k < elements.length; k += 2) {
+      if (literal(elements[k]) !== "--config" || !valueOk(elements[k + 1] ?? "")) return false;
+    }
+    return true;
+  };
+  const fromCodeProblems = (text, python) => {
+    const found = [];
+    for (const match of text.matchAll(fromCode)) {
+      // A comment runs nothing: a `//` line (`#` in Python), or the inside of a block comment
+      // that opened at the start of a line and has not closed before the mention.
+      const before = text.slice(0, match.index);
+      const lineHead = before.slice(before.lastIndexOf("\n") + 1);
+      if ((python ? /^\s*#/ : /^\s*\/\//).test(lineHead)) continue;
+      const opened = [...before.matchAll(/^\s*\/\*/gm)].at(-1)?.index ?? -1;
+      if (!python && opened > before.lastIndexOf("*/")) continue;
+      if (packagingAt(text, match.index + match[0].length)) continue;
+      const line = text.slice(0, match.index).split("\n").length;
+      found.push([line, "Wrangler started from code (deploy only from the deploy workflow)"]);
+    }
+    return found;
+  };
+  /** A line whose only Wrangler is an allowed packaging call: the command rules do not apply. */
+  const packagingOnly = (command) => {
+    const mentions = [...command.matchAll(fromCode)];
+    return (
+      mentions.length > 0 &&
+      mentions.every((m) => packagingAt(command, m.index + m[0].length)) &&
+      (command.match(/\bwrangler\b(?!\.jsonc?\b)/g) ?? []).length === mentions.length
+    );
+  };
   for (const rel of filesToScan(root)) {
     if (/\.md$/i.test(rel) || rel.endsWith("pnpm-lock.yaml")) continue;
     if (rel === "scripts/check-bindings.mjs" || rel === "scripts/check-bindings.test.mjs") continue;
@@ -739,11 +827,16 @@ export function checkWranglerOverrides(root) {
     if (!stats.isFile() || stats.size > 1_000_000) continue;
     const text = readFileSync(path, "utf8");
     if (text.includes("\u0000")) continue; // binary
-    for (const [line, command] of commands(text, code.test(rel))) {
+    const isCode = code.test(rel);
+    for (const [line, command] of commands(text, isCode)) {
+      if (isCode && packagingOnly(command)) continue;
       for (const [rule, why] of rules) {
         if (rule(command, rel)) problems.push(`${rel}:${line}: ${why}`);
       }
     }
+    if (isCode)
+      for (const [line, why] of fromCodeProblems(text, rel.endsWith(".py")))
+        problems.push(`${rel}:${line}: ${why}`);
   }
   return [...new Set(problems)];
 }

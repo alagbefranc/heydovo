@@ -4,6 +4,7 @@ import * as db from "../src/db";
 import { postgresStore, postgresTx, withActor } from "../src/db";
 import type { Connection } from "../src/db";
 import { uuidv7 } from "../src/lib/ids";
+import { createLogger } from "../src/lib/logger";
 import pgtap from "../../../infra/db/tests/27_catalogue.sql?raw";
 
 interface Recorded {
@@ -92,5 +93,46 @@ describe("the data module", () => {
         { requestHash: "0".repeat(64), response: {} },
       ),
     ).rejects.toMatchObject({ code: "IDEMPOTENCY_KEY_REUSED" });
+  });
+});
+
+describe("the Hyperdrive client's error listener", () => {
+  const capture = () => {
+    const lines: string[] = [];
+    const log = createLogger({
+      service: "catalogue-quotes-service",
+      correlationId: uuidv7(),
+      sink: (line) => lines.push(line),
+    });
+    return { lines, log };
+  };
+
+  it("warns with the SQLSTATE and the error's type only, never its message", () => {
+    const { lines, log } = capture();
+    const onError = db.clientErrorListener(log, () => false);
+    onError(
+      Object.assign(new Error("password authentication failed for svc_x at 10.0.0.1"), {
+        code: "28P01",
+      }),
+    );
+    onError(new TypeError("connection to 10.0.0.1 lost: select * from catalogue.products"));
+    expect(JSON.parse(lines[0] ?? "{}")).toMatchObject({
+      level: "warn",
+      message: "db_client_error",
+      sqlState: "28P01",
+      errorType: "Error",
+    });
+    expect(JSON.parse(lines[1] ?? "{}")).toMatchObject({ errorType: "TypeError" });
+    onError(Object.assign(new Error("x"), { name: "Error at 10.0.0.1: role svc_x" }));
+    expect(JSON.parse(lines[2] ?? "{}")).toMatchObject({ errorType: "unknown" });
+    onError(Object.assign(new Error("write EPIPE"), { code: "EPIPE" }));
+    expect(JSON.parse(lines[3] ?? "{}")).not.toHaveProperty("sqlState");
+    expect(lines.join("\n")).not.toMatch(/password|10\.0\.0\.1|select/);
+  });
+
+  it("stays quiet once the client was ended (pg-cloudflare reports the closed socket)", () => {
+    const { lines, log } = capture();
+    db.clientErrorListener(log, () => true)(new TypeError("This socket has been closed."));
+    expect(lines).toEqual([]);
   });
 });
