@@ -114,9 +114,14 @@ export interface MemoryStore extends Store {
   contacts: Map<string, Contact>;
   outbound: OutboundRecord[];
   events: Envelope[];
+  /** relay_usage rows (slice 4's table; the relay's own tests use their own store). */
+  relayUsage: { phoneHash: string; day: string }[];
   /** Makes the next transaction fail with this SQLSTATE (08006: an outage; 23514: a check). */
   failNext: string | false;
 }
+
+/** The statuses retention may delete (src/db.ts RETAIN_OUTBOUND_SQL): never sending or sent. */
+const FINAL = new Set<OutboundStatus>(["delivered", "failed", "unconfirmed", "refused", "unknown"]);
 
 /** The in-memory store: a transaction applies all of its writes or none. */
 export function memoryStore(): MemoryStore {
@@ -126,6 +131,7 @@ export function memoryStore(): MemoryStore {
     contacts: new Map(),
     outbound: [],
     events: [],
+    relayUsage: [],
     failNext: false,
     async tx(work) {
       const failure = store.failNext;
@@ -133,11 +139,12 @@ export function memoryStore(): MemoryStore {
         store.failNext = false;
         throw Object.assign(new Error("database error"), { code: failure });
       }
-      const inbound = [...store.inbound];
+      let inbound = [...store.inbound];
       const optOuts = new Map(store.optOuts);
       const contacts = new Map(store.contacts);
-      const outbound = store.outbound.map((r) => ({ ...r }));
-      const events = [...store.events];
+      let outbound = store.outbound.map((r) => ({ ...r }));
+      let events = [...store.events];
+      let relayUsage = [...store.relayUsage];
       const byId = (id: string) => outbound.find((r) => r.id === id);
       const tx: Tx = {
         insertInbound(row) {
@@ -302,6 +309,100 @@ export function memoryStore(): MemoryStore {
           events.push(envelope);
           return Promise.resolve();
         },
+        inboundFrom(phone, closedAt) {
+          return Promise.resolve(
+            inbound
+              .filter((r) => r.fromE164 === phone && r.receivedAt <= closedAt)
+              .map((r) => ({
+                providerMessageId: r.providerMessageId,
+                mediaPending: r.mediaPending,
+              })),
+          );
+        },
+        eraseNumber(phone, hash, { closedAt, outboundUntil }) {
+          const mine = (r: InboundRow) => r.fromE164 === phone && r.receivedAt <= closedAt;
+          const gone = inbound.filter(mine);
+          const goneIds = new Set(gone.map((r) => r.providerMessageId));
+          inbound = inbound.filter((r) => !mine(r));
+          const outboundBefore = outbound.length;
+          outbound = outbound.filter((r) => !(r.toE164 === phone && r.createdAt <= outboundUntil));
+          const contact = contacts.get(phone);
+          const contactGone = contact !== undefined && contact.lastInboundAt <= closedAt;
+          if (contactGone) contacts.delete(phone);
+          const usageBefore = relayUsage.length;
+          relayUsage = relayUsage.filter(
+            (r) => !(r.phoneHash === hash && r.day <= closedAt.toISOString().slice(0, 10)),
+          );
+          const eventsBefore = events.length;
+          events = events.filter((e) => {
+            const data = e.data as {
+              fromE164?: string;
+              phoneE164?: string;
+              providerMessageId?: string;
+            };
+            const received =
+              e.type === "message.received" &&
+              data.fromE164 === phone &&
+              goneIds.has(data.providerMessageId ?? "");
+            const exposed =
+              e.type === "security.secret_exposed" &&
+              data.phoneE164 === phone &&
+              Date.parse(e.occurredAt) <= closedAt.getTime();
+            return !(received || exposed);
+          });
+          return Promise.resolve({
+            inbound: gone.length,
+            inboundIds: [...goneIds],
+            outbound: outboundBefore - outbound.length,
+            contacts: contactGone ? 1 : 0,
+            relayUsage: usageBefore - relayUsage.length,
+            outbox: eventsBefore - events.length,
+          });
+        },
+        oldInbound(before, limit) {
+          return Promise.resolve(
+            inbound
+              .filter((r) => r.receivedAt < before && !r.mediaPending)
+              .sort((a, b) => a.receivedAt.getTime() - b.receivedAt.getTime())
+              .slice(0, limit)
+              .map((r) => r.providerMessageId),
+          );
+        },
+        deleteInbound(ids, before) {
+          const n = inbound.length;
+          inbound = inbound.filter(
+            (r) => !(ids.includes(r.providerMessageId) && r.receivedAt < before && !r.mediaPending),
+          );
+          return Promise.resolve(n - inbound.length);
+        },
+        deleteOldOutbound(before, limit) {
+          const doomed = new Set(
+            outbound
+              .filter((r) => r.createdAt < before && FINAL.has(r.status))
+              .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+              .slice(0, limit),
+          );
+          outbound = outbound.filter((r) => !doomed.has(r));
+          return Promise.resolve(doomed.size);
+        },
+        deleteOldContacts(before, limit) {
+          const doomed = [...contacts.entries()]
+            .filter(([, c]) => c.lastInboundAt < before)
+            .sort((a, b) => a[1].lastInboundAt.getTime() - b[1].lastInboundAt.getTime())
+            .slice(0, limit);
+          for (const [phone] of doomed) contacts.delete(phone);
+          return Promise.resolve(doomed.length);
+        },
+        deleteOldRelayUsage(beforeDay, limit) {
+          const doomed = new Set(
+            relayUsage
+              .filter((r) => r.day < beforeDay)
+              .sort((a, b) => a.day.localeCompare(b.day))
+              .slice(0, limit),
+          );
+          relayUsage = relayUsage.filter((r) => !doomed.has(r));
+          return Promise.resolve(doomed.size);
+        },
       };
       const result = await work(tx);
       store.inbound = inbound;
@@ -309,6 +410,7 @@ export function memoryStore(): MemoryStore {
       store.contacts = contacts;
       store.outbound = outbound;
       store.events = events;
+      store.relayUsage = relayUsage;
       return result;
     },
   };
@@ -328,13 +430,24 @@ export function capturedLogger(): { lines: string[]; logger: Logger } {
   };
 }
 
-/** A bucket that keeps what is put, for tests that do not need real R2. */
-export function memoryBucket(): MediaDeps["bucket"] & { objects: Map<string, Uint8Array> } {
+/** A bucket that keeps what is put, for tests that do not need real R2; `deletes` records each delete call's keys. */
+export function memoryBucket(): MediaDeps["bucket"] & {
+  objects: Map<string, Uint8Array>;
+  deletes: string[][];
+  delete(keys: string[]): Promise<void>;
+} {
   const objects = new Map<string, Uint8Array>();
+  const deletes: string[][] = [];
   return {
     objects,
+    deletes,
     put(key, value) {
       objects.set(key, value);
+      return Promise.resolve();
+    },
+    delete(keys) {
+      deletes.push([...keys]);
+      for (const key of keys) objects.delete(key);
       return Promise.resolve();
     },
   };

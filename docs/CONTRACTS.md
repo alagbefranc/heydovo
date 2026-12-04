@@ -150,6 +150,7 @@ Build these in `packages/contracts` with everything above. Each is `internal` un
 - **delivery-service**: `quote` returns `expiresAt`; the booked fee comes back from `book` (§19).
 - **admin-service**: review items (`listReviewItems`, `assignReviewItem`, `resolveReviewItem`), chargeback evidence gathering, the delivery subsidy report, the yearly seller report (docs/LAUNCH.md).
 - **user-service**: erasure tracking per service (§22).
+- **user-service** (D-119): `getErasureTarget({userId})` → `{phoneE164?}` (`phoneE164` sensitive output), for messaging-gateway only, on its own entrypoint (its allow-list row comes with user-service's side): the number a closed account's open delete request still holds, so messaging-gateway, which keeps messages by number, can erase its part on `user.closed` (docs/ALGORITHMS.md §22); none for an account with no number; NOT_FOUND with no open delete request. user-service keeps the number until messaging-gateway's `privacy.erasure_completed` is recorded, then nulls it; it is never put in an event. Not yet in packages/contracts: the method is added with user-service's implementation, in its session (a contract method must be implemented by its service in the same change, D-119 item 4 as amended); until then messaging-gateway does not answer, so the 7-day `erasure_overdue` item shows it.
 - **mcp-connector-service**: linked clients (`listClients`, `unlinkClient`), reached from a secure page with a `clients` link token.
 
 **Events**

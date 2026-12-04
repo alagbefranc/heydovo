@@ -1,3 +1,5 @@
+import { userServiceEvents } from "@heydovo/contracts";
+import { buildEnvelope } from "@heydovo/sdk";
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 
@@ -59,5 +61,34 @@ describe("the Worker", () => {
       ctx as unknown as ExecutionContext,
     );
     expect(retried).toEqual([{ delaySeconds: 30 }]);
+  });
+
+  it("user.closed on the inbox goes to erasure: the stand-in fails closed, retried later, nothing answered", async () => {
+    const closed = buildEnvelope(userServiceEvents["user.closed"], {
+      data: {
+        userId: "00000000-0000-7000-8000-00000000c105",
+        mode: "delete",
+        closedAt: new Date().toISOString(),
+        erasureDueAt: new Date().toISOString(),
+      },
+      correlationId: "00000000-0000-7000-8000-0000000000c0",
+      idempotencyKey: "close-key-0001",
+      actor: { kind: "system" },
+    });
+    const outcomes: unknown[] = [];
+    const message = (body: unknown) => ({
+      body,
+      attempts: 1,
+      ack: () => outcomes.push("ack"),
+      retry: (options: unknown) => outcomes.push(options),
+    });
+    const batch = {
+      messages: [message(closed), message({ ...closed, data: {} })],
+      retryAll: () => undefined,
+      ackAll: () => undefined,
+    };
+    await worker.queue(batch as unknown as MessageBatch, env, ctx as unknown as ExecutionContext);
+    // Erasure retries are spaced (ERASURE_RETRY_SECONDS); a malformed one too, into the DLQ.
+    expect(outcomes).toEqual([{ delaySeconds: 900 }, { delaySeconds: 900 }]);
   });
 });

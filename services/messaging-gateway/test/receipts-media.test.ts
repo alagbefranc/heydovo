@@ -307,6 +307,9 @@ describe("the outbox publisher", () => {
     expect(names(r, "messaging.opted_out")).toEqual(["users", "notify", "agent", "orders"]);
     expect(names(r, "security.secret_exposed")).toEqual(["auth", "agent"]);
     expect(r["message.send"]).toBeUndefined();
+    // Slice 6: the erasure answer goes to user-service alone (privacy events, D-119).
+    expect(names(r, "privacy.erasure_completed")).toEqual(["users"]);
+    expect(r["user.closed"]).toBeUndefined();
     const { TO_ANALYTICS: _gone, ...partial } = all;
     expect(names(routes(partial), "message.received")).toEqual([]);
     expect(names(routes(partial), "message.delivered")).toEqual(["agent", "notify"]);

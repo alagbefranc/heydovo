@@ -90,21 +90,21 @@ select results_eq(
        and roles = array['svc_messaging_app']::name[] and permissive = 'PERMISSIVE'
        and coalesce(qual, with_check) = '(( SELECT ctx.actor_kind() AS actor_kind) = ''system''::text)'
      order by 1, 2 $$,
-  $$ values ('inbound_messages', 'INSERT'), ('inbound_messages', 'SELECT'),
-            ('inbound_messages', 'UPDATE'),
+  $$ values ('inbound_messages', 'DELETE'), ('inbound_messages', 'INSERT'),
+            ('inbound_messages', 'SELECT'), ('inbound_messages', 'UPDATE'),
             ('opt_outs', 'DELETE'), ('opt_outs', 'INSERT'), ('opt_outs', 'SELECT') $$,
-  'svc_messaging_app: exactly these policies, one per command, system only (UPDATE from 0022)');
+  'svc_messaging_app: exactly these policies, one per command, system only (UPDATE from 0022, DELETE from 0024)');
 
 select is(
   (select count(*)::int from pg_policies
    where schemaname = 'messaging' and tablename in ('inbound_messages', 'opt_outs')),
-  6, 'no other role has a policy on them');
+  7, 'no other role has a policy on them');
 
 select ok(
   not has_table_privilege('svc_messaging_app', 'messaging.inbound_messages', 'update')
-  and not has_table_privilege('svc_messaging_app', 'messaging.inbound_messages', 'delete')
+  and has_table_privilege('svc_messaging_app', 'messaging.inbound_messages', 'delete')
   and not has_table_privilege('svc_messaging_app', 'messaging.opt_outs', 'update'),
-  'no update on either table; no delete on inbound_messages');
+  'no update on either table (the photo columns only, 0022); delete on inbound_messages from 0024');
 
 select ok(
   not has_table_privilege('svc_user_app', 'messaging.inbound_messages', 'select')

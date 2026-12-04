@@ -94,25 +94,26 @@ select results_eq(
        and roles = array['svc_messaging_app']::name[] and permissive = 'PERMISSIVE'
        and qual is not distinct from (case when cmd = 'INSERT' then null else
          '(( SELECT ctx.actor_kind() AS actor_kind) = ''system''::text)' end)
-       and with_check is not distinct from (case when cmd = 'SELECT' then null else
+       and with_check is not distinct from (case when cmd in ('SELECT', 'DELETE') then null else
          '(( SELECT ctx.actor_kind() AS actor_kind) = ''system''::text)' end)
      order by 1, 2 $$,
   $$ values ('relay_flags', 'INSERT'), ('relay_flags', 'SELECT'),
             ('relay_spend', 'INSERT'), ('relay_spend', 'SELECT'), ('relay_spend', 'UPDATE'),
-            ('relay_usage', 'INSERT'), ('relay_usage', 'SELECT'), ('relay_usage', 'UPDATE') $$,
-  'svc_messaging_app: exactly these policies, one per command, system only');
+            ('relay_usage', 'DELETE'), ('relay_usage', 'INSERT'), ('relay_usage', 'SELECT'),
+            ('relay_usage', 'UPDATE') $$,
+  'svc_messaging_app: exactly these policies, one per command, system only (DELETE from 0024)');
 
 select is(
   (select count(*)::int from pg_policies
    where schemaname = 'messaging' and tablename like 'relay\_%'),
-  8, 'no other role has a policy on them');
+  9, 'no other role has a policy on them');
 
 select ok(
-  not has_table_privilege('svc_messaging_app', 'messaging.relay_usage', 'delete')
+  has_table_privilege('svc_messaging_app', 'messaging.relay_usage', 'delete')
   and not has_table_privilege('svc_messaging_app', 'messaging.relay_spend', 'delete')
   and not has_table_privilege('svc_messaging_app', 'messaging.relay_flags', 'delete')
   and not has_table_privilege('svc_messaging_app', 'messaging.relay_flags', 'update'),
-  'no delete on any (retention comes with its job), no update on the flags (each set once)');
+  'delete on relay_usage only (0024: erasure and retention), no update on the flags (each set once)');
 
 select ok(
   not has_table_privilege('svc_agent_app', 'messaging.relay_usage', 'select')

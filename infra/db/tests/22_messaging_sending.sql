@@ -136,23 +136,24 @@ select results_eq(
        and roles = array['svc_messaging_app']::name[] and permissive = 'PERMISSIVE'
        and qual is not distinct from (case when cmd = 'INSERT' then null else
          '(( SELECT ctx.actor_kind() AS actor_kind) = ''system''::text)' end)
-       and with_check is not distinct from (case when cmd = 'SELECT' then null else
+       and with_check is not distinct from (case when cmd in ('SELECT', 'DELETE') then null else
          '(( SELECT ctx.actor_kind() AS actor_kind) = ''system''::text)' end)
      order by 1, 2 $$,
-  $$ values ('contact_channels', 'INSERT'), ('contact_channels', 'SELECT'),
-            ('contact_channels', 'UPDATE'), ('outbound_messages', 'INSERT'),
+  $$ values ('contact_channels', 'DELETE'), ('contact_channels', 'INSERT'),
+            ('contact_channels', 'SELECT'), ('contact_channels', 'UPDATE'),
+            ('outbound_messages', 'DELETE'), ('outbound_messages', 'INSERT'),
             ('outbound_messages', 'SELECT'), ('outbound_messages', 'UPDATE') $$,
-  'svc_messaging_app: exactly these policies, one per command, system only');
+  'svc_messaging_app: exactly these policies, one per command, system only (DELETE from 0024)');
 
 select is(
   (select count(*)::int from pg_policies
    where schemaname = 'messaging' and tablename in ('contact_channels', 'outbound_messages')),
-  6, 'no other role has a policy on them');
+  8, 'no other role has a policy on them');
 
 select ok(
-  not has_table_privilege('svc_messaging_app', 'messaging.contact_channels', 'delete')
-  and not has_table_privilege('svc_messaging_app', 'messaging.outbound_messages', 'delete'),
-  'no delete on either table (retention comes with its job)');
+  has_table_privilege('svc_messaging_app', 'messaging.contact_channels', 'delete')
+  and has_table_privilege('svc_messaging_app', 'messaging.outbound_messages', 'delete'),
+  'delete on both tables from 0024 (erasure and retention, 24_messaging_retention.sql)');
 
 select ok(
   not has_table_privilege('svc_user_app', 'messaging.outbound_messages', 'select')
