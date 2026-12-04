@@ -12,7 +12,7 @@ import type { TestProject } from "vitest/node";
  * - a throwaway Supabase Postgres in Docker (the image scripts/db-test.sh pins) with every
  *   migration applied by scripts/db-migrate.sh and a password on `svc_delivery_app`, so the Worker
  *   connects as its own role under RLS;
- * - delivery-service's real Worker, bundled by `wrangler deploy --dry-run --outdir` (D-126 item 2:
+ * - delivery-service's real Worker, bundled by a Wrangler dry run into an output folder (D-126 item 2:
  *   no upload, no Cloudflare credentials) and run beside the test Worker;
  * - Uber Direct's test app, its credentials from this process's environment only and checked
  *   against the test app's ids before any request (`uberCredentials` below). No value is printed.
