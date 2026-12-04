@@ -589,7 +589,7 @@
   },
   "rpc:delivery-service.book@1": {
     "status": "draft",
-    "fingerprint": "762ab1c934dbbd24"
+    "fingerprint": "74007726e2956e45"
   },
   "rpc:delivery-service.cancel@1": {
     "status": "draft",
