@@ -6,7 +6,7 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 
 import { LEGAL_VERSION } from "../config/legal";
 import { createApi, newIdempotencyKey } from "../lib/api";
-import { fill, legalHref } from "../lib/i18n";
+import { type Messages, fill, legalHref } from "../lib/i18n";
 import {
   type RegistrationOptions,
   attestationToJson,
@@ -36,7 +36,8 @@ function PasskeyOffer({
   title,
 }: {
   ticket: string;
-  onNext: () => void;
+  /** `added`: a passkey was registered (not skipped, failed or offered). */
+  onNext: (added: boolean) => void;
   title: string;
 }): ReactNode {
   const { t } = usePage();
@@ -63,7 +64,7 @@ function PasskeyOffer({
     loadOptions();
   }, [options, loadOptions]);
   useEffect(() => {
-    if (options === "none") onNext();
+    if (options === "none") onNext(false);
   }, [options, onNext]);
   if (options === "none" || ticketApi === undefined) return null;
   // No offer flashes up before it is known it can be made.
@@ -86,7 +87,9 @@ function PasskeyOffer({
         );
         await run(
           () => ticketApi.call("finishPasskeyRegistration", { response }),
-          onNext,
+          () => {
+            onNext(true);
+          },
           ["FORBIDDEN"],
           () => {
             setFailed(true);
@@ -105,7 +108,13 @@ function PasskeyOffer({
           onClick={add}
         />
         {failed ? <Notice>{t.passkeyFailed}</Notice> : null}
-        <QuietButton label={t.passkeySkip} onClick={onNext} disabled={busy} />
+        <QuietButton
+          label={t.passkeySkip}
+          onClick={() => {
+            onNext(false);
+          }}
+          disabled={busy}
+        />
       </div>
     </Screen>
   );
@@ -379,12 +388,41 @@ export function ResetFlow(): ReactNode {
   );
 }
 
+/**
+ * The second factor's pass for a PIN call. auth-security spends it before it looks at the PIN
+ * (its src/freeze.ts `unfreeze`, src/factor-page.ts `beforePin`), so after a wrong PIN, or a
+ * FORBIDDEN while one is held (spent, run out, or sent again by a retried call), the pass is
+ * dropped and the check runs again. A FORBIDDEN after one such re-check is a real refusal: no loop.
+ */
+function useFactorPass(setError: (code: string | undefined) => void) {
+  const [pass, setPass] = useState<FactorPass | null>(null);
+  const [rechecked, setRechecked] = useState(false);
+  const spent: readonly string[] =
+    pass === null ? [] : rechecked ? ["PIN_INCORRECT"] : ["PIN_INCORRECT", "FORBIDDEN"];
+  const take = (p: FactorPass) => {
+    setError(undefined);
+    setPass(p);
+  };
+  /** Drops the spent pass; a wrong PIN stays said on the check. */
+  const drop = (code: string) => {
+    setPass(null);
+    if (code === "FORBIDDEN") setRechecked(true);
+    setError(code === "PIN_INCORRECT" ? code : undefined);
+  };
+  return { pass: pass ?? {}, spent, take, drop };
+}
+
+/** The check's words: after a wrong PIN, that first. */
+function factorLede(error: string | undefined, t: Messages): string {
+  return error === "PIN_INCORRECT" ? `${t.pinIncorrect} ${t.resetFactorBody}` : t.resetFactorBody;
+}
+
 /** Unfreeze (§18): the texted code, the second factor when one counts, then the PIN. */
 export function UnfreezeFlow(): ReactNode {
   const { api, t } = usePage();
-  const { busy, error, run } = useAction();
+  const { busy, error, setError, run } = useAction();
   const [step, setStep] = useState<"otp" | "factor" | "pin" | "support" | "done">("otp");
-  const [pass, setPass] = useState<FactorPass | Record<string, never>>({});
+  const { pass, spent, take, drop } = useFactorPass(setError);
   if (step === "otp")
     return (
       <OtpStep
@@ -399,9 +437,9 @@ export function UnfreezeFlow(): ReactNode {
     return (
       <FactorCheck
         title={t.unfreezeTitle}
-        lede={t.resetFactorBody}
+        lede={factorLede(error, t)}
         onPass={(p) => {
-          setPass(p);
+          take(p);
           setStep("pin");
         }}
         // With neither factor, the code alone (the gateway decides, D-081).
@@ -423,9 +461,14 @@ export function UnfreezeFlow(): ReactNode {
             () => {
               setStep("done");
             },
-            ["BLOCK_NOT_LIFTABLE"],
-            () => {
-              setStep("support");
+            ["BLOCK_NOT_LIFTABLE", ...spent],
+            (code) => {
+              if (code === "BLOCK_NOT_LIFTABLE") {
+                setStep("support");
+                return;
+              }
+              drop(code);
+              setStep("factor");
             },
           )
         }
@@ -473,14 +516,14 @@ export function MuseFlow(): ReactNode {
  */
 export function FactorFlow(): ReactNode {
   const { api, t } = usePage();
-  const { busy, error, run } = useAction();
+  const { busy, error, setError, run } = useAction();
   const [choice, setChoice] = useState<
     "addPasskey" | "addEmail" | "removePasskey" | "removeEmail" | null
   >(null);
   const [step, setStep] = useState<"otp" | "choose" | "factor" | "pin" | "register" | "done">(
     "otp",
   );
-  const [pass, setPass] = useState<FactorPass | Record<string, never>>({});
+  const { pass, spent, take, drop } = useFactorPass(setError);
   const [ticket, setTicket] = useState<string | undefined>(undefined);
   const [result, setResult] = useState<"wait" | "removed" | "refused">("wait");
 
@@ -521,9 +564,9 @@ export function FactorFlow(): ReactNode {
     return (
       <FactorCheck
         title={t.factorTitle}
-        lede={t.resetFactorBody}
+        lede={factorLede(error, t)}
         onPass={(p) => {
-          setPass(p);
+          take(p);
           setStep("pin");
         }}
         onNeither={() => {
@@ -537,7 +580,9 @@ export function FactorFlow(): ReactNode {
       <PasskeyOffer
         ticket={ticket}
         title={t.factorAddPasskey}
-        onNext={() => {
+        onNext={(added) => {
+          // A passkey skipped or not registered adds nothing: never "counts after 72 hours".
+          setResult(added ? "wait" : "refused");
           setStep("done");
         }}
       />
@@ -552,7 +597,12 @@ export function FactorFlow(): ReactNode {
       />
     );
   }
-  const refused = () => {
+  const refused = (code: string) => {
+    if (spent.includes(code)) {
+      drop(code);
+      setStep("factor");
+      return;
+    }
     setResult("refused");
     setStep("done");
   };
@@ -569,7 +619,7 @@ export function FactorFlow(): ReactNode {
           setResult("removed");
           setStep("done");
         },
-        ["FORBIDDEN"],
+        ["FORBIDDEN", ...spent],
         refused,
       );
       return;
@@ -581,7 +631,7 @@ export function FactorFlow(): ReactNode {
         setResult("wait");
         setStep("register");
       },
-      ["FORBIDDEN", "RATE_LIMITED"],
+      ["FORBIDDEN", "RATE_LIMITED", ...spent],
       refused,
     );
   };

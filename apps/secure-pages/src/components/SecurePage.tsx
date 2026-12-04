@@ -11,6 +11,7 @@ import {
   entryState,
   failureState,
   tokenFromPath,
+  transient,
 } from "../lib/flow";
 import { MESSAGES, type Messages, legalHref } from "../lib/i18n";
 import { createTurnstile } from "../lib/turnstile";
@@ -28,7 +29,10 @@ import {
 import { OtpStep } from "./steps";
 import { MainButton, Notice, StateScreen } from "./ui";
 
-/** Inlined at build time (docs/ENV.md: a public value). Empty means no call can be made. */
+/**
+ * Inlined at build time (docs/ENV.md: a public value). Empty means no call can be made, so a
+ * staging or production build without it is refused (next.config.ts, src/config/site-key.ts).
+ */
 const SITE_KEY = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? "";
 
 const STATE_TEXT: Readonly<Record<FailureState, [keyof Messages, keyof Messages]>> = {
@@ -109,6 +113,8 @@ export function SecurePage({ initialLocale }: { initialLocale: Locale }): ReactN
   const [locale, setLocale] = useState<Locale>(initialLocale);
   const [view, setView] = useState<LinkView | null>(null);
   const [failure, setFailure] = useState<FailureState | null>(null);
+  // The first answer dropped (network, Turnstile, the gateway busy): the failure offers Try again.
+  const [canRetry, setCanRetry] = useState(false);
   const [otpRetry, setOtpRetry] = useState<(() => void) | null>(null);
   const [paused, setPaused] = useState<{ state: FailureState; retry: () => void } | null>(null);
   const widget = useRef<HTMLDivElement>(null);
@@ -141,13 +147,14 @@ export function SecurePage({ initialLocale }: { initialLocale: Locale }): ReactN
     document.documentElement.lang = locale === "fr" ? "fr-CA" : "en-CA";
   }, [locale]);
 
-  useEffect(() => {
+  const resolve = useCallback(() => {
     if (api === null) {
       setFailure("invalid");
       return;
     }
     void api.call("resolveLink", {}).then((result) => {
       if (!result.ok) {
+        setCanRetry(transient(result.code));
         setFailure(failureState(result.code));
         return;
       }
@@ -157,6 +164,9 @@ export function SecurePage({ initialLocale }: { initialLocale: Locale }): ReactN
       if (entry !== "page") setFailure(entry);
     });
   }, [api]);
+  useEffect(() => {
+    resolve();
+  }, [resolve]);
 
   const fail = useCallback((state: FailureState) => {
     setFailure(state);
@@ -174,7 +184,22 @@ export function SecurePage({ initialLocale }: { initialLocale: Locale }): ReactN
       : { api, turnstile, t, locale, view: { ...view, locale }, fail, requireOtp, pause };
 
   let body: ReactNode;
-  if (failure !== null) {
+  if (failure !== null && canRetry) {
+    const [title, text] = STATE_TEXT[failure];
+    body = (
+      <StateScreen title={t[title]} body={t[text]}>
+        <MainButton
+          type="button"
+          label={t.tryAgain}
+          onClick={() => {
+            setCanRetry(false);
+            setFailure(null);
+            resolve();
+          }}
+        />
+      </StateScreen>
+    );
+  } else if (failure !== null) {
     body = (
       <FailureScreen state={failure} t={t} canRequestReset={view?.purpose === "pin_approve"} />
     );

@@ -642,6 +642,158 @@ test("unfreeze: the code, then the PIN, lifts the freeze", async ({ page }) => {
   await expectAccessible(page);
 });
 
+/** The emailed-code check (FactorCheck): each pass it hands out is new ("p1", "p2", ...). */
+const EMAIL_PASS_ROUTES = {
+  [`${AUTH}/startEmailCode`]: { body: { expiresAt: "2026-12-04T23:00:00Z" } },
+  [`${AUTH}/finishEmailCode`]: (_b: unknown, n: number) => ({
+    body: { emailPass: `p${String(n)}`.padEnd(43, "p"), expiresAt: "2026-12-04T23:00:00Z" },
+  }),
+};
+const emailPass = (n: number) => `p${String(n)}`.padEnd(43, "p");
+
+async function passEmailCheck(page: Page): Promise<void> {
+  await page.getByRole("button", { name: en.resetUseEmail }).click();
+  await page.getByLabel(en.emailCodeLabel).fill("654321");
+  await page.getByRole("button", { name: en.continue }).click();
+}
+
+test("unfreeze: a wrong PIN spent the pass, so the check runs again before the next try", async ({
+  page,
+}) => {
+  const gw = await fakeServices(page, {
+    [`${AUTH}/resolveLink`]: view("unfreeze"),
+    ...CODE_ROUTES,
+    ...EMAIL_PASS_ROUTES,
+    [`${AUTH}/unfreeze`]: (_b, n) => (n === 1 ? err("PIN_INCORRECT") : { body: { ok: true } }),
+  });
+  await page.goto(PAGE);
+  await passCode(page);
+  await passEmailCheck(page);
+  await page.getByLabel(en.pinLabel, { exact: true }).fill("2580");
+  await page.getByRole("button", { name: en.unfreezeButton }).click();
+  // Back to the check, told why: the PIN field is gone until a new pass is taken.
+  await expect(page.getByText(en.pinIncorrect)).toBeVisible();
+  await expect(page.getByRole("button", { name: en.resetUseEmail })).toBeVisible();
+  await expectAccessible(page);
+  await passEmailCheck(page);
+  await page.getByLabel(en.pinLabel, { exact: true }).fill("4826");
+  await page.getByRole("button", { name: en.unfreezeButton }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.unfreezeDoneTitle);
+  const sent = gw.calls.filter((c) => c.path === `${AUTH}/unfreeze`).map((c) => c.body);
+  expect(sent).toEqual([
+    { pin: "2580", emailPass: emailPass(1) },
+    { pin: "4826", emailPass: emailPass(2) },
+  ]);
+});
+
+test.describe("factor page: a spent pass", () => {
+  test("a retried call whose pass was spent goes back to the check, then adds", async ({
+    page,
+  }) => {
+    const gw = await fakeServices(page, {
+      [`${AUTH}/resolveLink`]: view("factor"),
+      ...CODE_ROUTES,
+      ...EMAIL_PASS_ROUTES,
+      [`${AUTH}/startFactorAdd`]: (_b, n) =>
+        n === 1
+          ? DROPPED
+          : n === 2
+            ? err("FORBIDDEN", 403)
+            : {
+                body: {
+                  registrationTicket: "t".repeat(43),
+                  registrationExpiresAt: "2026-12-04T23:00:00Z",
+                },
+              },
+    });
+    await page.goto(PAGE);
+    await passCode(page);
+    await page.getByRole("button", { name: en.factorAddEmail }).click();
+    await passEmailCheck(page);
+    await page.getByLabel(en.pinLabel, { exact: true }).fill("4826");
+    await page.getByRole("button", { name: en.continue }).click();
+    await page.getByRole("button", { name: en.tryAgain }).click();
+    await expect(page.getByRole("button", { name: en.resetUseEmail })).toBeVisible();
+    await passEmailCheck(page);
+    await page.getByLabel(en.pinLabel, { exact: true }).fill("4826");
+    await page.getByRole("button", { name: en.continue }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.emailTitle);
+    const passes = gw.calls
+      .filter((c) => c.path === `${AUTH}/startFactorAdd`)
+      .map((c) => (c.body as { emailPass?: string }).emailPass);
+    expect(passes).toEqual([emailPass(1), emailPass(1), emailPass(2)]);
+  });
+
+  test("a wrong PIN and one FORBIDDEN go back to the check; a second FORBIDDEN is refused", async ({
+    page,
+  }) => {
+    const gw = await fakeServices(page, {
+      [`${AUTH}/resolveLink`]: view("factor"),
+      ...CODE_ROUTES,
+      ...EMAIL_PASS_ROUTES,
+      [`${AUTH}/removeFactor`]: (_b, n) => (n === 1 ? err("PIN_INCORRECT") : err("FORBIDDEN", 403)),
+    });
+    await page.goto(PAGE);
+    await passCode(page);
+    await page.getByRole("button", { name: en.factorRemoveEmail }).click();
+    for (const pin of ["2580", "4826"]) {
+      await passEmailCheck(page);
+      await page.getByLabel(en.pinLabel, { exact: true }).fill(pin);
+      await page.getByRole("button", { name: en.continue }).click();
+      await expect(page.getByRole("button", { name: en.resetUseEmail })).toBeVisible();
+    }
+    await passEmailCheck(page);
+    await page.getByLabel(en.pinLabel, { exact: true }).fill("4826");
+    await page.getByRole("button", { name: en.continue }).click();
+    await expect(page.getByText(en.factorRefused)).toBeVisible();
+    expect(gw.calls.filter((c) => c.path === `${AUTH}/removeFactor`)).toHaveLength(3);
+  });
+
+  test("a passkey not added (Not now) never says it counts after 72 hours", async ({ page }) => {
+    await fakeServices(page, {
+      [`${AUTH}/resolveLink`]: view("factor"),
+      ...CODE_ROUTES,
+      [`${AUTH}/startFactorAdd`]: {
+        body: { registrationTicket: "t".repeat(43), registrationExpiresAt: "2026-12-04T23:00:00Z" },
+      },
+      [`${AUTH}/startPasskeyRegistration`]: {
+        body: {
+          options: {
+            challenge: "Y2hhbGxlbmdlLWNoYWxsZW5nZS1jaGFsbGVuZ2U",
+            timeout: 60000,
+            rp: { id: "localhost", name: "Hey Dovo" },
+            user: { id: "dXNlci1oYW5kbGU", name: "dXNlci1oYW5kbGU", displayName: "Hey Dovo" },
+            pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+            attestation: "none",
+            authenticatorSelection: { residentKey: "required", userVerification: "required" },
+          },
+          expiresAt: "2026-12-04T23:00:00Z",
+        },
+      },
+    });
+    await page.goto(PAGE);
+    await passCode(page);
+    await page.getByRole("button", { name: en.factorAddPasskey }).click();
+    await page.getByRole("button", { name: en.resetNeither }).click();
+    await page.getByLabel(en.pinLabel, { exact: true }).fill("4826");
+    await page.getByRole("button", { name: en.continue }).click();
+    await page.getByRole("button", { name: en.passkeySkip }).click();
+    await expect(page.getByText(en.factorRefused)).toBeVisible();
+    await expect(page.getByText(en.factorWait)).toHaveCount(0);
+  });
+});
+
+test("a dropped first answer offers Try again, which loads the page", async ({ page }) => {
+  await fakeServices(page, {
+    [`${AUTH}/resolveLink`]: (_b, n) => (n === 1 ? DROPPED : view("not_me")),
+  });
+  await page.goto(PAGE);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.retryTitle);
+  await expectAccessible(page);
+  await page.getByRole("button", { name: en.tryAgain }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.notMeTitle);
+});
+
 test("Muse link: the code, what Muse may do, then the PIN", async ({ page }) => {
   const gw = await fakeServices(page, {
     [`${AUTH}/resolveLink`]: view("muse_link"),

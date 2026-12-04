@@ -2,7 +2,8 @@
 
 Taken under the owner's standing instruction of 2026-12-03 (until 7am 2026-12-04): at each decision
 point, the option I would mark Recommended, recorded here for the owner to confirm or reverse.
-Nothing here edits docs/DECISIONS.md, docs/PENDING.md, a contract or a protected doc.
+Nothing here edits docs/DECISIONS.md, docs/PENDING.md or a protected doc; one contract edit is
+made, additive only: D19 adds `factor` to the `startOtp`/`verifyOtp` web routes' link purposes.
 
 | # | Question | Options | Chosen | Why |
 |---|---|---|---|---|
