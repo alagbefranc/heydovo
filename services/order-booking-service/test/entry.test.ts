@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { describe, expect, it, vi } from "vitest";
 
-import worker from "../src/index";
+import worker, { AdminApi, AgentApi, McpApi, WebApi } from "../src/index";
 
 /** The deployed Worker's minute cron: the sweep on the Postgres store, every minute. */
 describe("the cron", () => {
@@ -12,5 +12,15 @@ describe("the cron", () => {
     await expect(worker.scheduled(controller, env)).resolves.toBeUndefined();
     expect(logs.mock.calls.flat().join("\n")).toContain("sweep failed");
     logs.mockRestore();
+  });
+});
+
+/** markSummaryShown is the agent's code's alone (D-128 item 2): never on Meta Muse's door. */
+describe("the entrypoints", () => {
+  it("markSummaryShown is on AgentApi only", () => {
+    expect(typeof AgentApi.prototype.markSummaryShown).toBe("function");
+    for (const door of [McpApi, AdminApi, WebApi]) {
+      expect("markSummaryShown" in door.prototype).toBe(false);
+    }
   });
 });

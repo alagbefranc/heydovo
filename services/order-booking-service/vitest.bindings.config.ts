@@ -67,10 +67,13 @@ async function uberSandbox(request: Request): Promise<Response> {
       test_specifications: { robo_courier_specification: { mode: "auto" } },
     });
   }
+  // The body may have been rewritten above: its length is the new body's, never the old header's.
+  const headers = new Headers(request.headers);
+  headers.delete("content-length");
   // Never followed off-host (as delivery-service itself asks: redirect manual).
   const response = await fetch(url, {
     method: request.method,
-    headers: request.headers,
+    headers,
     body,
     redirect: "manual",
   });

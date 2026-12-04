@@ -180,6 +180,9 @@ export const userServiceMethods = defineMethods("user-service", {
       "notification-service",
       "mcp-connector-service",
       "admin-service",
+      // The customer's first name and phone: before a delivery is paid (D-129) and for the courier
+      // at ready (D-128 item 1).
+      "order-booking-service",
     ],
     input: z.strictObject({ userId: Uuid }),
     output: UserProfile,
