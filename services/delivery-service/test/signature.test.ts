@@ -27,11 +27,12 @@ const headers = (signature?: string) =>
   new Headers(signature === undefined ? {} : { "x-uber-signature": signature });
 
 describe("uberSignatureVerifier", () => {
-  it("accepts the HMAC-SHA256 hex of the raw body, and nothing else", async () => {
+  it("accepts the lowercase hex HMAC-SHA256 of the raw body, and nothing else", async () => {
     const verify = uberSignatureVerifier(KEY);
     const good = await sign(KEY, BODY);
     expect(await verify(BODY, headers(good))).toBe(true);
-    expect(await verify(BODY, headers(good.toUpperCase()))).toBe(true);
+    // Lowercase hex only, as Uber's docs give it.
+    expect(await verify(BODY, headers(good.toUpperCase()))).toBe(false);
     expect(await verify(`${BODY} `, headers(good))).toBe(false);
     expect(await verify(BODY, headers(await sign("another-key-entirely", BODY)))).toBe(false);
     expect(await verify(BODY, headers())).toBe(false);

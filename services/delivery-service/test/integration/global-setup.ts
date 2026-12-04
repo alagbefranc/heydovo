@@ -73,9 +73,10 @@ function docker(args: string[], env?: NodeJS.ProcessEnv): string {
  * The Uber test app's credentials, or why there are none. Checked before anything is sent to Uber,
  * without printing any value; a mismatch throws (never a skip):
  * - in CI (GitHub environment `test-providers`): the secrets TEST_UBER_DIRECT_CUSTOMER_ID,
- *   TEST_UBER_DIRECT_CLIENT_ID and TEST_UBER_DIRECT_CLIENT_SECRET, and the environment variable
- *   TEST_UBER_DIRECT_EXPECTED_CUSTOMER_ID, which the customer id must equal (the production app's
- *   customer id is another, so swapped credentials stop here);
+ *   TEST_UBER_DIRECT_CLIENT_ID and TEST_UBER_DIRECT_CLIENT_SECRET, and the environment
+ *   variables TEST_UBER_DIRECT_EXPECTED_CUSTOMER_ID and TEST_UBER_DIRECT_EXPECTED_CLIENT_ID, which
+ *   the customer id and the client id must equal (the production app's are others, so swapped
+ *   credentials stop here);
  * - locally: UBER_DIRECT_CUSTOMER_ID, UBER_DIRECT_CLIENT_ID and UBER_DIRECT_CLIENT_SECRET, and
  *   UBER_DIRECT_TEST_APP_FILE (the owner's test-app file, lines `NAME=value`), whose customer id
  *   and client id they must equal.
@@ -83,17 +84,25 @@ function docker(args: string[], env?: NodeJS.ProcessEnv): string {
 export function uberCredentials(env: NodeJS.ProcessEnv): UberCredentials | string {
   const ci = env["CI"] !== undefined;
   const prefix = ci ? "TEST_UBER_DIRECT_" : "UBER_DIRECT_";
-  const clientId = env[`${prefix}CLIENT_ID`];
-  const clientSecret = env[`${prefix}CLIENT_SECRET`];
-  const customerId = env[`${prefix}CUSTOMER_ID`];
+  // GitHub renders a missing secret or variable as "", so "" counts as not set.
+  const read = (name: string): string | undefined => (env[name] === "" ? undefined : env[name]);
+  const clientId = read(`${prefix}CLIENT_ID`);
+  const clientSecret = read(`${prefix}CLIENT_SECRET`);
+  const customerId = read(`${prefix}CUSTOMER_ID`);
   if (clientId === undefined || clientSecret === undefined || customerId === undefined) {
     return `the Uber Direct test app's credentials (${prefix}*) are not set`;
   }
   if (ci) {
-    const expected = env["TEST_UBER_DIRECT_EXPECTED_CUSTOMER_ID"];
+    const expected = read("TEST_UBER_DIRECT_EXPECTED_CUSTOMER_ID");
     if (expected === undefined || expected !== customerId) {
       throw new Error(
         "TEST_UBER_DIRECT_CUSTOMER_ID is not TEST_UBER_DIRECT_EXPECTED_CUSTOMER_ID (the test app's)",
+      );
+    }
+    // The client id too (it, not the customer id, tells the test app's keys from production's).
+    if (read("TEST_UBER_DIRECT_EXPECTED_CLIENT_ID") !== clientId) {
+      throw new Error(
+        "TEST_UBER_DIRECT_CLIENT_ID is not TEST_UBER_DIRECT_EXPECTED_CLIENT_ID (the test app's)",
       );
     }
     return { clientId, clientSecret, customerId, testAppCustomerId: expected };

@@ -92,7 +92,7 @@ A merge to the default branch that touches services/messaging-gateway, packages/
 - [ ] Claude: the same Uber Test app values as staging Worker secrets, set without displaying them (after the rotation above).
 - [x] Owner: Uber Direct test-app credentials (2026-12-04, "heydovoo's Test App", test mode). Done: the real run (services/delivery-service/test/integration, D-126) against Uber's test app with Toronto addresses: token once per isolate, quote through the bundled Worker, book, Get Delivery, a retried book, cancel, and Uber's idempotency key (a retried Create answers 409 `duplicate_delivery`, now read as the delivery Uber has). Every delivery answer is checked for `live_mode: false` and every delivery created is cancelled and checked. Quotes expire within 16 minutes of issue (Uber's docs: 15). Still to run: a webhook (no signing key yet).
 - [x] Uber's OAuth token shared by every isolate (D-127, built 2026-12-04): the UBER_TOKEN Durable Object keeps it sealed (UBER_DIRECT_TOKEN_KEY) and refreshes it one request at a time; the real run counts one token request for two Worker instances and the handlers. Before deploy: set UBER_DIRECT_TOKEN_KEY on staging (`openssl rand -base64 32` piped to `wrangler secret put`); the Durable Object's migration (`v1`, wrangler.jsonc) is applied by the deploy itself.
-- [ ] Owner: Uber's webhook signing key as the staging secret UBER_DIRECT_WEBHOOK_SIGNING_KEY. Built (2026-12-04): the check Uber's docs give (`x-uber-signature`, hex HMAC-SHA256 of the raw body, compared in constant time), proven with a key made up per run against the real Worker; a webhook sent by Uber itself is still to be seen once the key and the public host exist.
+- [ ] Owner: Uber's webhook signing key as the staging secret UBER_DIRECT_WEBHOOK_SIGNING_KEY. Built (2026-12-04): the check Uber's docs give (`x-uber-signature`, lowercase hex HMAC-SHA256 of the raw body, compared in constant time), proven with a key made up per run against the real Worker; a webhook sent by Uber itself is still to be seen once the key and the public host exist.
 - [ ] Owner: a public host for the webhook (for example `delivery-staging.heydovo.com`, only `POST /webhooks/uber-direct` and `/health`): a new `routes` row in infra/bindings/allow-list.json.
 - [ ] [CONFIRM] How `book` gets what the courier needs (store name and phone, the customer's first name and phone, the items): `book` carries only the order and the quote. Options: (a) optional fields on `book` (an additive contract change), (b) delivery-service asks order-booking for them (a new order-booking method), (c) a snapshot passed at `quote`. Recommendation: (a), filled by order-booking at `order.ready`. Until then `book` answers UNAVAILABLE.
 - [ ] Lawyer: Uber Direct requires a drop-off phone number, so the customer's phone goes to Uber at booking; the Privacy Policy must say so (CLAUDE.md "Share only the data couriers need").
@@ -102,39 +102,14 @@ A merge to the default branch that touches services/messaging-gateway, packages/
 - [x] Webhook retries (D-127, built 2026-12-04): a delivery not recorded yet answers 503 after the signature check and without recording the event id, so Uber's retry (only after a 5xx or a timeout, 3 sends) is not deduped away. [CONFIRM] the bound: an event older than 24 hours is answered 200 and logged (`webhook_unknown_delivery_dropped`). Still open: `event.courier_update` (every 20 s, the courier's location: the live map's feed, D-123) is acknowledged and dropped.
 - [ ] Claude: the reconcile pass (D-127: bookings whose outcome is unknown wait for it; it also settles deliveries whose webhooks were dropped): not built.
 - [ ] Owner [CONFIRM] (found 2026-12-04, step 13's binding tests): every refusal a service throws from an RPC method (its contract codes, on purpose) is logged by workerd as `uncaught exception; source = Uncaught (in promise)` in that service's output. Root cause, checked with a bare Worker: workerd logs any exception that leaves a JS RPC method this way, whether thrown, returned rejected, an Error or a plain object; it is not delivery-service's code and affects every service. The sdk reads the code from the thrown error (packages/sdk `remoteCode`), so the only way to stop the lines is a returned refusal (for example `{ error: { code, status } }`) that the sdk client turns into its RpcError: a change to packages/sdk and every service's entrypoints (rule 4, contracts first). Recommendation: decide once for all services; until then the lines are noise, not failures.
-- [ ] Infra session: the CI job for delivery-service's real tests (D-126, D-127), not written by this session (.github is infra's). Add to `.github/workflows/ci.yml`:
-  ```yaml
-  delivery-real:
-    name: delivery-service real tests (Uber Direct test app, Postgres in Docker)
-    # The environment admits only claude/* branches and the default branch (D-127 item 1).
-    if: github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/claude/') || github.ref_name == github.event.repository.default_branch)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    environment: test-providers
-    concurrency:
-      group: uber-direct-test-app
-      cancel-in-progress: false
-    env:
-      TEST_UBER_DIRECT_CUSTOMER_ID: ${{ secrets.TEST_UBER_DIRECT_CUSTOMER_ID }}
-      TEST_UBER_DIRECT_CLIENT_ID: ${{ secrets.TEST_UBER_DIRECT_CLIENT_ID }}
-      TEST_UBER_DIRECT_CLIENT_SECRET: ${{ secrets.TEST_UBER_DIRECT_CLIENT_SECRET }}
-      TEST_UBER_DIRECT_EXPECTED_CUSTOMER_ID: ${{ vars.TEST_UBER_DIRECT_EXPECTED_CUSTOMER_ID }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: .node-version
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @heydovo/delivery-service test:integration
-  ```
-  GitHub sets `CI`, so the tests read the `TEST_UBER_DIRECT_*` names and fail (never skip) without Docker, the secrets or the variable, or when the customer id is not the expected one. Pushes only, never forks or pull requests from forks (secrets); one run at a time against the test app (200 requests per 10 minutes); a run creates 2 deliveries and cancels them, and asks for 1 token.
+- [x] CI job `delivery-provider` (its own workflow, .github/workflows/delivery-provider.yml, D-126, D-127, 2026-12-04): `environment: test-providers`; the three TEST_UBER_DIRECT_* secrets and the variables TEST_UBER_DIRECT_EXPECTED_CUSTOMER_ID and TEST_UBER_DIRECT_EXPECTED_CLIENT_ID, only in the test step; pushes to the default branch and `claude/*`, and pull requests from `claude/*` branches of this repository; one run at a time, a running one never cancelled (ci.yml's group would cancel it on a new push, so it is not there).
+- [ ] Owner: create the variable TEST_UBER_DIRECT_EXPECTED_CLIENT_ID in `test-providers` (until then the job fails before any Uber request).
+- [ ] Claude: a unit test of `uberCredentials` (test/integration/global-setup.ts): it imports node modules, so it needs a Node test project beside the Workers pool; checked by hand 2026-12-04 (both ids pinned, each swapped, each variable missing or "").
+- [ ] Owner [CONFIRM]: the pull-request leg of `delivery-provider`. A `claude/*` branch with an open pull request runs it twice per commit (push and pull_request: two tokens, four deliveries), and on `pull_request` GitHub may check the environment's branch rule against `refs/pull/N/merge`, which `test-providers` does not admit, leaving a red check. Recommendation: drop the pull-request leg (the push leg already runs every commit of those branches), or keep it only after one real pull request shows the environment admits it.
+- [ ] Owner [CONFIRM] (SECURITY.md webhooks): Uber's signature has no timestamp, so a captured signed update for a delivery not yet recorded can be replayed (once, forward only). Recommendation: accept, since statuses only move forward and recorded events are deduped.
 - [ ] [CONFIRM] Caller checks on delivery-service's RPC methods: today only infra/bindings/allow-list.json and its CI decide who binds it (not a guarded service). Option: make it guarded (an allow-list change). Recommendation: make it guarded when order-booking binds it (step 13).
 - [ ] Claude: a retention job for `delivery.idempotency` (never pruned yet, like the other services' keys); the period is [CONFIRM] (recommendation: 30 days, longer than any retry).
-- [ ] Not met yet, step 10 "Done when": verified webhooks, and the self-delivery and pickup fallback (the caller's, steps 13 and later) are not run and not passing.
+- [ ] Not met yet, step 10 "Done when": a webhook sent by Uber itself (signing key and public host), and the self-delivery and pickup fallback (the caller's, steps 13 and later) are not run and not passing.
 - [ ] Claude (with the sandbox): check what Uber Direct does with a `pickup_ready_dt` in the past. `quote` and `book` both send it clamped to now, so it should not happen, but Uber's answer to one is unchecked.
 - [ ] Known test gap: the racing-reservation test's in-memory store enforces only one delivery per order, so "a provider quote books once" under a race (the partial unique index on `quote_id`) rests on pgTAP (infra/db/tests/26_delivery.sql) alone.
 - [ ] Before the first deploy: "Database (staging)" applies 0026; Terraform's inboxes exist (`heydovo-staging-delivery-service`, its `-dlq`, and the three it sends to); the Worker secrets are set once the sandbox credentials exist.
