@@ -1,9 +1,10 @@
-import { AGENT_TOOLS } from "@heydovo/contracts";
+import { AGENT_TOOLS, render, TEMPLATES } from "@heydovo/contracts";
 import { describe, expect, it } from "vitest";
 
 import { CLASSIFIER_PROMPT, checkConsent, classifierMessages, parseVerdict } from "../src/consent";
 import { servicesFrom } from "../src/services";
-import { PHASE1_TOOLS, relayTools, runTool } from "../src/tools";
+import { startFresh } from "../src/state";
+import { PHASE1_TOOLS, productSummaryVars, relayTools, runTool } from "../src/tools";
 import type { ToolContext } from "../src/tools";
 import { HASH, OTHER_HASH, silentLog, withSummary } from "./helpers";
 
@@ -178,6 +179,27 @@ describe("tool registry", () => {
     });
   });
 
+  it("an item handle inside a list must be one this conversation was given", async () => {
+    const { state } = withSummary(NOW);
+    state.handles["store_1"] = "019a0000-0000-7000-8000-000000000001";
+    state.handles["location_1"] = "019a0000-0000-7000-8000-000000000002";
+    const ctx = context({ state, message: text("2 please") });
+    const args = (item: string) =>
+      JSON.stringify({
+        vendorId: "store_1",
+        items: [{ productId: item, qty: 2 }],
+        fulfilment: "pickup",
+        addressId: null,
+        deliveryQuoteId: null,
+      });
+    expect((await runTool("create_order_draft", args("item_7"), ctx)).result).toMatchObject({
+      error: "unknown_reference",
+    });
+    expect((await runTool("create_order_draft", args("store_1"), ctx)).result).toMatchObject({
+      error: "unknown_reference",
+    });
+  });
+
   it("search and track need a verified account: unknown or unreachable fails closed", async () => {
     const { state } = withSummary(NOW);
     const ctx = context({ state, message: text("rice") });
@@ -246,5 +268,74 @@ describe("tool registry", () => {
       context({ state, message: text("a person please") }),
     );
     expect(out.result).toMatchObject({ error: "no_person_available_yet" });
+  });
+});
+
+describe("the product summary from order-booking's draft (D-134)", () => {
+  const draft = {
+    draftId: "019a0000-0000-7000-8000-0000000000d1",
+    ref: "P4822",
+    status: "SUMMARY_SHOWN",
+    vendorId: "019a0000-0000-7000-8000-000000000001",
+    vendorName: "Real Store",
+    fulfilment: "pickup",
+    lines: [
+      {
+        productId: "019a0000-0000-7000-8000-0000000000a1",
+        name: "Garri",
+        qty: 2,
+        unitPriceCents: 1299,
+        taxCents: 0,
+      },
+    ],
+    totals: {
+      itemsSubtotalCents: 2598,
+      itemsTaxCents: 0,
+      feesTaxCents: 0,
+      taxCents: 0,
+      deliveryFeeCents: 0,
+      serviceFeeCents: 250,
+      totalCents: 2848,
+    },
+    paymentPlan: { walletCents: 0, linkCents: 2848 },
+    summaryHash: HASH,
+    summaryExpiresAt: new Date(NOW + 1_800_000).toISOString(),
+    etaAt: new Date(NOW + 20 * 60_000).toISOString(),
+  } as never;
+
+  it("a pickup by link: the store's address, the ready time and 'Pay by secure link'", () => {
+    const vars = productSummaryVars(draft, { line1: "1 Main St", city: "Winnipeg" }, "en", NOW);
+    const text = render(TEMPLATES["summary.product"], "en", vars as never).text;
+    expect(text).toContain("Garri x2 at $12.99 each");
+    expect(text).toContain("1 Main St, Winnipeg");
+    expect(text).toContain("in about 20 min");
+    expect(text).toContain("Total $28.48. Pay by secure link.");
+  });
+
+  it("a card plan has no summary until the card's brand and last four are known", () => {
+    const card = {
+      ...(draft as object),
+      paymentPlan: { walletCents: 2848, linkCents: 0 },
+    } as never;
+    expect(
+      productSummaryVars(card, { line1: "1 Main St", city: "Winnipeg" }, "en", NOW),
+    ).toBeUndefined();
+  });
+});
+
+describe("a number that changes hands (D-135 item 3)", () => {
+  it("starts fresh: no history, summary, offer, handles, handoff or welcome carry over", () => {
+    const { state } = withSummary(NOW);
+    state.history = [{ role: "user", content: "old" }];
+    state.handoff = true;
+    state.welcomed = true;
+    state.prices = { a: { priceCents: 1, locationId: "l", vendorId: "v" } };
+    state.recent = ["msg-1"];
+    startFresh(state, "019a0000-0000-7000-8000-0000000000e2");
+    expect(state).toMatchObject({ history: [], handles: {}, handoff: false, recent: ["msg-1"] });
+    expect(state.pending).toBeUndefined();
+    expect(state.prices).toBeUndefined();
+    expect(state.welcomed).toBeUndefined();
+    expect(state.userId).toBe("019a0000-0000-7000-8000-0000000000e2");
   });
 });

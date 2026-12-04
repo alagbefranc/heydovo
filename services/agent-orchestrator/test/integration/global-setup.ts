@@ -41,10 +41,12 @@ export type Integration =
       /** This Worker's own database role, and its real peers (catalogue, vendor, orders). */
       agentDb: string;
       peers: Record<
-        "catalogue" | "vendor" | "orders" | "users" | "auth",
+        "catalogue" | "vendor" | "orders" | "users" | "auth" | "delivery",
         { db: string; script: string }
       >;
       seed: Seed;
+      /** Why delivery-service has no Uber Direct test app (UBER_DIRECT_TEST_APP_FILE unset or missing). */
+      uberSkip?: string;
       /** For the kill-switch control in vitest.integration.config.ts (Node side only). */
       control: { bin: string; port: string; password: string };
       /** Why the live-model tests are skipped, or undefined when the staging key is there. */
@@ -67,6 +69,8 @@ export interface Seed {
   draftHash: string;
   /** A pending user (+16135550176) with a first name and a saved address: ready for the setup link. */
   readyUserId: string;
+  /** A verified, active customer (+16135550178) with a default address near the store. */
+  shopperId: string;
 }
 
 const IMAGE =
@@ -170,6 +174,7 @@ export default function setup(project: TestProject): () => void {
       orders: hex(16),
       users: hex(16),
       auth: hex(16),
+      delivery: hex(16),
     };
     const appPassword = pw.messaging;
     const seed: Seed = {
@@ -184,6 +189,7 @@ export default function setup(project: TestProject): () => void {
       draftId: uuidv7(),
       draftHash: "b".repeat(64),
       readyUserId: uuidv7(),
+      shopperId: uuidv7(),
     };
     // Other services' rows, as they would have written them: as the image's superuser (no RLS).
     execFileSync("psql", ["-X", "-q", "-At", "-v", "ON_ERROR_STOP=1"], {
@@ -196,6 +202,7 @@ export default function setup(project: TestProject): () => void {
         alter role svc_orders_app password '${pw.orders}';
         alter role svc_user_app password '${pw.users}';
         alter role svc_auth_app password '${pw.auth}';
+        alter role svc_delivery_app password '${pw.delivery}';
         insert into vendors.vendors (id, kind, legal_name, display_name, status, rating_avg, rating_count)
           values ('${seed.vendorId}', 'product', 'Real Store Inc.', 'Real Store', 'approved', 4.50, 12);
         insert into vendors.vendor_categories (vendor_id, category) values ('${seed.vendorId}', 'groceries');
@@ -226,6 +233,18 @@ export default function setup(project: TestProject): () => void {
           values ('${seed.readyUserId}', '+16135550176', 'Ama', 'pending', 'ADDRESS');
         insert into users.addresses (id, user_id, line1, city, province, postal_code, geom, is_default)
           values ('${uuidv7()}', '${seed.readyUserId}', '100 Test Ave', 'Winnipeg', 'MB', 'R3C 2B2',
+          'SRID=4326;POINT(-97.1384 49.8951)', true);
+        -- The owner of order D4821, on the number bindings.test.ts texts from (D-135 item 3).
+        insert into users.users (id, phone_e164, first_name, status, onboarding_step,
+          phone_verified_at, pin_set_at, email_saved_at, verified_at)
+          values ('${seed.userId}', '+16135550161', 'Efua', 'active', 'ACTIVE',
+          now(), now(), now(), now());
+        insert into users.users (id, phone_e164, first_name, status, onboarding_step,
+          phone_verified_at, pin_set_at, email_saved_at, verified_at)
+          values ('${seed.shopperId}', '+16135550178', 'Kofi', 'active', 'ACTIVE',
+          now(), now(), now(), now());
+        insert into users.addresses (id, user_id, line1, city, province, postal_code, geom, is_default)
+          values ('${uuidv7()}', '${seed.shopperId}', '100 Test Ave', 'Winnipeg', 'MB', 'R3C 2B2',
           'SRID=4326;POINT(-97.1384 49.8951)', true);
         insert into orders.orders (id, ref, user_id, vendor_id, vendor_name, location_id, fulfilment,
           status, items_subtotal_cents, items_tax_cents, fees_tax_cents, tax_cents, delivery_fee_cents,
@@ -281,6 +300,7 @@ export default function setup(project: TestProject): () => void {
       orders: { db: db("svc_orders_app", pw.orders), script: bundle("order-booking-service") },
       users: { db: db("svc_user_app", pw.users), script: bundle("user-service") },
       auth: { db: db("svc_auth_app", pw.auth), script: bundle("auth-security-service") },
+      delivery: { db: db("svc_delivery_app", pw.delivery), script: bundle("delivery-service") },
     };
 
     const keyFile = process.env["TELNYX_STAGING_KEY_FILE"];
@@ -291,6 +311,14 @@ export default function setup(project: TestProject): () => void {
           ? undefined
           : "TELNYX_STAGING_KEY_FILE names no file: no live model calls";
 
+    const uberFile = process.env["UBER_DIRECT_TEST_APP_FILE"];
+    const uberSkip =
+      uberFile === undefined || uberFile === ""
+        ? "UBER_DIRECT_TEST_APP_FILE is not set: no Uber Direct quotes"
+        : existsSync(uberFile)
+          ? undefined
+          : "UBER_DIRECT_TEST_APP_FILE names no file: no Uber Direct quotes";
+
     project.provide("integration", {
       messagingDb: db("svc_messaging_app", appPassword),
       gatewayScript,
@@ -299,6 +327,7 @@ export default function setup(project: TestProject): () => void {
       seed,
       control: { bin, port, password },
       ...(liveSkip === undefined ? {} : { liveSkip }),
+      ...(uberSkip === undefined ? {} : { uberSkip }),
       counter,
     });
   } catch (error) {

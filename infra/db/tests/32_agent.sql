@@ -5,7 +5,7 @@
 -- Every row is added by this test and rolled back with it (ids and do keys of its own, dates in 2000
 -- and 2001, cutoffs in 2001), so it can run on a database in use.
 \ir helpers.psql
-select plan(36);
+select plan(40);
 
 \set user_a '00000000-0000-7000-8000-00000031aa01'
 \set user_b '00000000-0000-7000-8000-00000031bb01'
@@ -76,8 +76,10 @@ insert into stmt values
   latency_ms) values ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::text[], $10, $11, $12)$sql$),
   ('ROUTE_INSERT_SQL', $sql$insert into agent.routes (ref_id, ref_type, ref, conversation_id,
   created_at) values ($1, $2, $3, $4, $5) on conflict (ref_id) do nothing$sql$),
-  ('ROUTE_SELECT_SQL', $sql$select r.ref, r.ref_type, c.do_key from agent.routes r
+  ('ROUTE_SELECT_SQL', $sql$select r.ref, r.ref_type, c.do_key, c.user_id from agent.routes r
   join agent.conversations c on c.id = r.conversation_id where r.ref_id = $1$sql$),
+  ('DETACH_CONVERSATION_SQL', $sql$delete from agent.conversations
+  where do_key = $1 and user_id <> $2 returning id$sql$),
   ('USER_CONVERSATIONS_SQL', $sql$select id, do_key from agent.conversations where user_id = $1 order by id$sql$),
   ('ERASE_LOGS_SQL', $sql$delete from agent.agent_logs where conversation_id in
   (select id from agent.conversations where user_id = $1) returning id$sql$),
@@ -201,8 +203,9 @@ select is(pg_temp.m(pg_temp.s('ROUTE_INSERT_SQL'), :'sys',
   array[:'order_c', 'order', 'P1234', :'conv_c', '2000-01-01T00:00:00Z']), '1'::jsonb,
   'an old route for conversation C');
 select is(pg_temp.m(pg_temp.s('ROUTE_SELECT_SQL'), :'sys', array[:'order_a']),
-  jsonb_build_array(jsonb_build_object('ref', 'D4821', 'ref_type', 'order', 'do_key', :'key_a')),
-  'an order''s route leads to its conversation');
+  jsonb_build_array(jsonb_build_object('ref', 'D4821', 'ref_type', 'order', 'do_key', :'key_a',
+    'user_id', :'user_a')),
+  'an order''s route leads to its conversation and its person');
 select is(pg_temp.m(pg_temp.s('ROUTE_SELECT_SQL'), :'nobody', array[:'order_a']), '[]'::jsonb,
   'no context reads no route');
 select is(pg_temp.m(pg_temp.s('USER_CONVERSATIONS_SQL'), :'sys', array[:'user_a']),
@@ -229,5 +232,17 @@ select is(pg_temp.m(pg_temp.s('RETAIN_ROUTES_SQL'), :'sys', array['2001-01-01T00
 select is(pg_temp.m(pg_temp.s('RETAIN_CONVERSATIONS_SQL'), :'sys', array['2001-04-01T00:00:00Z']),
   jsonb_build_array(jsonb_build_object('id', :'conv_c')),
   'an old conversation with nothing pointing at it goes; B, with a log, stays');
+
+-- The number changes hands (D-135 item 3) --------------------------------------------------------
+select is(pg_temp.m(pg_temp.s('ROUTE_INSERT_SQL'), :'sys',
+  array[:'order_a', 'order', 'D4821', :'conv_b', '2001-06-01T00:00:00Z']), '1'::jsonb,
+  'a route for user B''s order');
+select is(pg_temp.m(pg_temp.s('DETACH_CONVERSATION_SQL'), :'sys', array[:'key_b', :'user_b']),
+  '[]'::jsonb, 'the same person keeps their conversation');
+select is(pg_temp.m(pg_temp.s('DETACH_CONVERSATION_SQL'), :'sys', array[:'key_b', :'user_a']),
+  jsonb_build_array(jsonb_build_object('id', :'conv_b')), 'a new person: the earlier one''s row goes');
+select ok(not exists (select 1 from agent.agent_logs where conversation_id = :'conv_b')
+  and not exists (select 1 from agent.routes where ref_id = :'order_a'),
+  'with its logs and routes');
 
 select * from finish();

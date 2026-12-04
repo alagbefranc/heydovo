@@ -11,7 +11,7 @@ import { buildMessages, customerTurn, untrusted } from "./prompt";
 import type { AccountNote } from "./prompt";
 import { allowSetFrom, filterReply } from "./reply-filter";
 import type { Relay, Services } from "./services";
-import { commitHistory } from "./state";
+import { commitHistory, startFresh } from "./state";
 import type { ConversationState } from "./state";
 import { cancelConfirmed, confirm, PHASE1_TOOLS, relayTools, runTool } from "./tools";
 import type { RouteNote, ToolContext } from "./tools";
@@ -82,6 +82,8 @@ export interface TurnLogFacts {
   handoffEnded?: { userId: string };
   /** The sender's user id, once user-service answered (agent.conversations.user_id). */
   userId?: string;
+  /** This turn found a new person on the number (D-135 item 3): the earlier one's rows leave. */
+  ownerChanged?: boolean;
 }
 
 /**
@@ -105,7 +107,7 @@ export async function runTurn(
   state.seq += 1;
   const seq = state.seq;
   // A cancel offer answers only the very next message, whatever path this turn takes (D-075).
-  const offer = state.pendingCancel;
+  let offer = state.pendingCancel;
   delete state.pendingCancel;
   const text = inbound.textRedacted;
   if (text !== "") state.locale = detectLocale(text, state.locale);
@@ -128,7 +130,16 @@ export async function runTurn(
   let cachedAccount: Promise<Account> | undefined;
   const account = () => {
     cachedAccount ??= loadAccount(deps, state.locale).then((found) => {
-      if (found.profile !== undefined) facts.userId = found.profile.userId;
+      const owner = found.profile?.userId;
+      if (owner === undefined) return found;
+      // Someone else now has this number (D-135 item 3): they start a fresh conversation.
+      if (state.userId !== undefined && state.userId !== owner) {
+        startFresh(state, owner);
+        offer = undefined;
+        facts.ownerChanged = true;
+      }
+      state.userId = owner;
+      facts.userId = owner;
       return found;
     });
     return cachedAccount;
@@ -152,6 +163,8 @@ export async function runTurn(
     if (helpWord === "aide") state.locale = "fr";
     return done("help", [fromTemplate("messaging.help", state.locale, {})]);
   }
+  // A new person on the number is noticed before a handoff can mute them (D-135 item 3).
+  if (state.handoff && state.userId !== undefined) await account();
   if (state.handoff) {
     if (now - (state.handoffSince ?? 0) < HANDOFF_TIMEOUT_MS) return done("handoff_active", []);
     // No staff reply ended it in time: the agent answers again (handoff.ended, timed_out).
@@ -414,7 +427,8 @@ async function loadAccount(deps: TurnDeps, locale: Locale): Promise<Account> {
       { phoneE164: deps.phoneE164, language: locale, idempotencyKey: `${deps.keyBase}:pending` },
       meta,
     );
-    // A closed account is never brought back here: no profile (re-signup is [CONFIRM owner]).
+    // Closing an account frees its number (user-service), so a closed person who texts again gets
+    // a fresh NEW account here (D-135 item 2); a closed answer is still never used as a profile.
     if (out.user.status === "closed") return { created: false };
     return { profile: out.user, created: out.created };
   } catch (error) {

@@ -7,7 +7,7 @@ import type { Logger } from "./lib/logger";
 import { fromTemplate } from "./messages";
 import type { Outgoing } from "./messages";
 import type { Services } from "./services";
-import { handleFor, idFor } from "./state";
+import { handleFor, idFor, keepPrice } from "./state";
 import type { ConversationState } from "./state";
 import type { RelayTool, UserProfile } from "./types";
 
@@ -27,6 +27,8 @@ export const PHASE1_TOOLS = [
   "send_setup_link",
   "search_products",
   "search_services",
+  "get_delivery_quote",
+  "create_order_draft",
   "track",
   "cancel",
   "confirm_order",
@@ -73,10 +75,20 @@ export interface ToolResult {
 
 const fail = (error: string): ToolResult => ({ result: { ok: false, error } });
 
-/** Handles in the model's arguments → ids, per tool. A field it does not know stays as written. */
+/**
+ * Handles in the model's arguments → ids, per tool (`items[].productId`: in each element). A null
+ * stays null (the contract says where null is allowed); a field it does not know stays as written.
+ */
 const HANDLE_FIELDS: Partial<Record<Phase1Tool, Record<string, string>>> = {
   confirm_order: { draftId: "draft" },
   confirm_booking: { draftId: "draft" },
+  get_delivery_quote: { locationId: "location", addressId: "address", "items[].productId": "item" },
+  create_order_draft: {
+    vendorId: "store",
+    addressId: "address",
+    deliveryQuoteId: "quote",
+    "items[].productId": "item",
+  },
 };
 
 function mapHandles(
@@ -84,10 +96,25 @@ function mapHandles(
   args: Record<string, unknown>,
   state: ConversationState,
 ): Record<string, unknown> | undefined {
-  const fields = HANDLE_FIELDS[name] ?? {};
+  const one = (value: unknown, prefix: string) =>
+    value === null ? null : idFor(state, prefix, value);
   const out = { ...args };
-  for (const [field, prefix] of Object.entries(fields)) {
-    const id = idFor(state, prefix, args[field]);
+  for (const [field, prefix] of Object.entries(HANDLE_FIELDS[name] ?? {})) {
+    const [list, inner] = field.split("[].");
+    if (inner !== undefined && list !== undefined) {
+      const items = args[list];
+      if (!Array.isArray(items)) continue;
+      const mapped: Record<string, unknown>[] = [];
+      for (const item of items as unknown[]) {
+        if (item === null || typeof item !== "object") return undefined;
+        const id = one((item as Record<string, unknown>)[inner], prefix);
+        if (id === undefined) return undefined;
+        mapped.push({ ...item, [inner]: id });
+      }
+      out[list] = mapped;
+      continue;
+    }
+    const id = one(args[field], prefix);
     if (id === undefined) return undefined;
     out[field] = id;
   }
@@ -196,6 +223,10 @@ const cleanName = (name: string) =>
  * marked within 30 minutes). An expired or changed summary is dropped: a new one is needed.
  */
 export async function showSummaryAgain(ctx: ToolContext): Promise<ToolResult> {
+  return sendSummary(ctx, "summary_sent_again");
+}
+
+async function sendSummary(ctx: ToolContext, status: string): Promise<ToolResult> {
   const pending = ctx.state.pending;
   const draftId = pending === undefined ? undefined : ctx.state.handles[pending.draft];
   if (pending === undefined || draftId === undefined) return fail("no_summary");
@@ -236,7 +267,79 @@ export async function showSummaryAgain(ctx: ToolContext): Promise<ToolResult> {
   pending.shownAt = ctx.now;
   pending.seq = ctx.message.seq + ctx.outgoing.length;
   delete pending.needsName;
-  return { result: { ok: true, status: "summary_sent_again" }, endTurn: true };
+  return { result: { ok: true, status }, endTurn: true };
+}
+
+type Draft = Awaited<ReturnType<NonNullable<Services["orders"]>["createDraft"]>>;
+
+/**
+ * summary.product's variables from order-booking's draft (§4): its own lines, totals and plan.
+ * D-134 names a saved card by brand and last four digits, which no method gives us yet, so a
+ * card plan has no summary (undefined) and every summary is a payment link until one does.
+ */
+export function productSummaryVars(
+  draft: Draft,
+  pickup: { line1: string; city: string } | undefined,
+  locale: "en" | "fr",
+  now: number,
+): Record<string, unknown> | undefined {
+  if (draft.paymentPlan.walletCents > 0 || draft.lines.length > 10) return undefined;
+  if (draft.fulfilment === "pickup" && pickup === undefined) return undefined;
+  const fr = locale === "fr";
+  const t = draft.totals;
+  const min = draft.etaAt === undefined ? undefined : minutesUntil(draft.etaAt, now);
+  const about =
+    min === undefined
+      ? fr
+        ? "bientôt"
+        : "soon"
+      : `${fr ? "environ" : "about"} ${String(min)} min`;
+  return {
+    vendorName: draft.vendorName.slice(0, 80),
+    items: draft.lines.map((l) => ({ name: l.name, qty: l.qty, unitPriceCents: l.unitPriceCents })),
+    fulfilment:
+      pickup === undefined
+        ? { kind: "delivery", feeCents: t.deliveryFeeCents, eta: about }
+        : {
+            kind: "pickup",
+            address: `${pickup.line1}, ${pickup.city}`.slice(0, 160),
+            ready: min === undefined ? about : `${fr ? "dans" : "in"} ${about}`,
+          },
+    serviceFeeCents: t.serviceFeeCents,
+    taxCents: t.taxCents,
+    totalCents: t.totalCents,
+    payment: { kind: "link" },
+  };
+}
+
+const minutesUntil = (iso: string, now: number) =>
+  Math.max(1, Math.min(1440, Math.round((Date.parse(iso) - now) / 60_000)));
+
+/** The order value of items from this conversation's search results, all at one location. */
+function orderValue(
+  ctx: ToolContext,
+  items: readonly { productId: string; qty: number }[],
+  locationId: string,
+): number | undefined {
+  let sum = 0;
+  for (const item of items) {
+    const known = ctx.state.prices?.[item.productId];
+    if (known?.locationId !== locationId) return undefined;
+    sum += known.priceCents * item.qty;
+  }
+  return sum;
+}
+
+/** One of the customer's saved addresses, or the default one for null. */
+async function addressOf(ctx: ToolContext, userId: string, addressId: string | null) {
+  if (ctx.services.user === undefined) return undefined;
+  const page = await ctx.services.user.listAddresses(
+    { userId, page: { limit: 50 } },
+    { correlationId: ctx.correlationId },
+  );
+  return addressId === null
+    ? (page.items.find((a) => a.isDefault) ?? page.items[0])
+    : page.items.find((a) => a.addressId === addressId);
 }
 
 const RUNNERS: { [N in Phase1Tool]: (args: Args<N>, ctx: ToolContext) => Promise<ToolResult> } = {
@@ -363,17 +466,25 @@ const RUNNERS: { [N in Phase1Tool]: (args: Args<N>, ctx: ToolContext) => Promise
     return {
       result: {
         ok: true,
-        items: out.items.map((hit) => ({
-          item: handleFor(ctx.state, "item", hit.productId),
-          store: handleFor(ctx.state, "store", hit.vendorId),
-          storeName: hit.vendorName,
-          name: hit.name,
-          size: hit.sizeLabel ?? null,
-          price: dollars(hit.priceCents),
-          inStock: hit.inStock,
-          distanceKm: Math.round(hit.distanceM / 100) / 10,
-          etaMinutes: hit.etaMinutes ?? null,
-        })),
+        items: out.items.map((hit) => {
+          keepPrice(ctx.state, hit.productId, {
+            priceCents: hit.priceCents,
+            locationId: hit.locationId,
+            vendorId: hit.vendorId,
+          });
+          return {
+            item: handleFor(ctx.state, "item", hit.productId),
+            store: handleFor(ctx.state, "store", hit.vendorId),
+            location: handleFor(ctx.state, "location", hit.locationId),
+            storeName: hit.vendorName,
+            name: hit.name,
+            size: hit.sizeLabel ?? null,
+            price: dollars(hit.priceCents),
+            inStock: hit.inStock,
+            distanceKm: Math.round(hit.distanceM / 100) / 10,
+            etaMinutes: hit.etaMinutes ?? null,
+          };
+        }),
       },
     };
   },
@@ -409,6 +520,115 @@ const RUNNERS: { [N in Phase1Tool]: (args: Args<N>, ctx: ToolContext) => Promise
         })),
       },
     };
+  },
+
+  async get_delivery_quote(args, ctx) {
+    const profile = await verified(ctx);
+    if (!isProfile(profile)) return profile;
+    const { vendor, delivery } = ctx.services;
+    if (vendor === undefined || delivery === undefined) return fail("unavailable");
+    const value = orderValue(ctx, args.items, args.locationId);
+    if (value === undefined) return fail("search_first");
+    const dropoff = await addressOf(ctx, profile.userId, args.addressId);
+    if (dropoff === undefined) return fail("no_address");
+    const meta = { correlationId: ctx.correlationId };
+    const pickup = await vendor.getPickupLocation({ locationId: args.locationId }, meta);
+    try {
+      const { best } = await delivery.quote(
+        {
+          pickup: pickup.address,
+          dropoff: dropoff.address,
+          orderValueCents: value,
+          readyAt: new Date(ctx.now).toISOString(),
+        },
+        meta,
+      );
+      return {
+        result: {
+          ok: true,
+          quote: handleFor(ctx.state, "quote", best.quoteId),
+          address: handleFor(ctx.state, "address", dropoff.addressId),
+          // No fee: the courier's is before the platform's adjustment; the summary has the real one.
+          arrivesInMinutes: minutesUntil(best.etaAt, ctx.now),
+        },
+      };
+    } catch (error) {
+      if (error instanceof RpcError && error.code === "NO_COVERAGE")
+        return fail("no_delivery_here");
+      throw error;
+    }
+  },
+
+  async create_order_draft(args, ctx) {
+    const profile = await verified(ctx);
+    if (!isProfile(profile)) return profile;
+    if (ctx.services.orders === undefined || ctx.services.vendor === undefined)
+      return fail("unavailable");
+    // One store and one location per order, from the customer's own search results.
+    const known = args.items.map((item) => ctx.state.prices?.[item.productId]);
+    const first = known[0];
+    if (first === undefined || known.some((k) => k === undefined)) return fail("search_first");
+    if (known.some((k) => k?.vendorId !== args.vendorId || k.locationId !== first.locationId))
+      return fail("one_store_per_order");
+    let addressId: string | undefined;
+    if (args.fulfilment === "delivery") {
+      if (args.deliveryQuoteId === null) return fail("quote_first");
+      addressId = (await addressOf(ctx, profile.userId, args.addressId))?.addressId;
+      if (addressId === undefined) return fail("no_address");
+    }
+    const meta = { correlationId: ctx.correlationId };
+    let draft;
+    try {
+      draft = await ctx.services.orders.createDraft(
+        {
+          userId: profile.userId,
+          vendorId: args.vendorId,
+          locationId: first.locationId,
+          items: args.items,
+          fulfilment: args.fulfilment,
+          ...(addressId === undefined ? {} : { addressId }),
+          ...(args.deliveryQuoteId === null ? {} : { deliveryQuoteId: args.deliveryQuoteId }),
+          idempotencyKey: `${ctx.keyBase}:draft`,
+        },
+        meta,
+      );
+    } catch (error) {
+      const known = [
+        "OUT_OF_STOCK",
+        "VENDOR_CLOSED",
+        "NOT_SERVED",
+        "QUOTE_EXPIRED",
+        "RESTRICTED_ITEM",
+      ];
+      if (error instanceof RpcError && known.includes(error.code))
+        return fail(error.code.toLowerCase());
+      throw error;
+    }
+    let pickup;
+    if (draft.fulfilment === "pickup") {
+      pickup = (await ctx.services.vendor.getPickupLocation({ locationId: first.locationId }, meta))
+        .address;
+    }
+    const vars = productSummaryVars(draft, pickup, ctx.state.locale, ctx.now);
+    if (vars === undefined) return fail("unavailable");
+    const summary = fromTemplate("summary.product", ctx.state.locale, vars);
+    const t = draft.totals;
+    ctx.state.pending = {
+      refType: "order",
+      draft: handleFor(ctx.state, "draft", draft.draftId),
+      ref: draft.ref,
+      summaryHash: draft.summaryHash,
+      shownAt: ctx.now,
+      seq: ctx.message.seq,
+      summaryText: summary.text,
+      totalCents: t.totalCents,
+    };
+    delete ctx.state.pendingCancel;
+    // Never left behind for a summary that did not go out (a failed mark).
+    return sendSummary(ctx, "summary_sent").catch((error: unknown) => {
+      delete ctx.state.pending;
+      throw error;
+    });
   },
 
   async track(args, ctx) {

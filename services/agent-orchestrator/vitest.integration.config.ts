@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { appendFileSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
@@ -43,6 +44,65 @@ const peer = (service: string, p: { db: string; script: string }) => ({
 
 const INFERENCE = "https://api.telnyx.com/v2/ai/openai/chat/completions";
 
+/**
+ * The Uber Direct test app (UBER_DIRECT_TEST_APP_FILE: lines `NAME=value`, the owner's test-app
+ * file), for delivery-service's quotes only; without it delivery-service has no Uber keys and
+ * answers UNAVAILABLE. Its outbound fetch reaches only Uber's token and quote URLs, and an answer
+ * that is not test mode (`live_mode` other than false) is refused.
+ */
+function uberTestApp(): Record<string, string> {
+  const file = process.env["UBER_DIRECT_TEST_APP_FILE"];
+  if (file === undefined || file === "") return {};
+  const lines = readFileSync(file, "utf8").split("\n");
+  const value = (name: string) =>
+    lines
+      .find((l) => l.startsWith(`${name}=`))
+      ?.slice(name.length + 1)
+      .trim();
+  const out: Record<string, string> = {};
+  for (const name of [
+    "UBER_DIRECT_CLIENT_ID",
+    "UBER_DIRECT_CLIENT_SECRET",
+    "UBER_DIRECT_CUSTOMER_ID",
+  ]) {
+    const v = value(name);
+    if (v !== undefined) out[name] = v;
+  }
+  return Object.keys(out).length === 3 ? out : {};
+}
+
+async function uberQuotesOnly(request: Request): Promise<Response> {
+  const url = new URL(request.url);
+  const allowed =
+    request.method === "POST" &&
+    ((url.hostname === "auth.uber.com" && url.pathname === "/oauth/v2/token") ||
+      (url.hostname === "api.uber.com" &&
+        /^\/v1\/customers\/[^/]+\/delivery_quotes$/.test(url.pathname)));
+  if (!allowed) return new Response("blocked in tests", { status: 599 });
+  // Forwarded with a buffered body (as the inference proxy does); only a status is ever logged.
+  const response = await fetch(request.url, {
+    method: "POST",
+    headers: request.headers,
+    body: await request.text(),
+    redirect: "manual",
+  }).catch(() => new Response("uber unreachable", { status: 502 }));
+  if (!response.ok) process.stderr.write(`[uber] HTTP ${String(response.status)}\n`);
+  if (url.hostname === "api.uber.com") {
+    const body: unknown = await response
+      .clone()
+      .json()
+      .catch(() => undefined);
+    if (
+      body !== null &&
+      typeof body === "object" &&
+      "live_mode" in body &&
+      body.live_mode !== false
+    )
+      return new Response("not the test app", { status: 599 });
+  }
+  return response;
+}
+
 // Test-only values in the gateway's own formats; never real.
 const FAKE = {
   TELNYX_PUBLIC_KEY: "DXVQdU4IAKXSN+71gmA1dmubPloVhoqUCrKJlYeI47A=",
@@ -67,6 +127,7 @@ export default defineConfig({
         miniflare: {
           bindings: { AGENT_ENABLED: "true" },
           hyperdrives: { HYPERDRIVE: it.agentDb },
+          kvNamespaces: { DELIVERY_CONFIG_IT: "delivery-config" },
           // The tests' only door out: flipping the relay's kill switch in the test database, as
           // an operator would (no method flips it on by hand yet). Everything else is refused.
           outboundService: (request: Request) => {
@@ -116,6 +177,26 @@ export default defineConfig({
               },
             },
             peer("user-service", it.peers.users),
+            {
+              ...peer("delivery-service", it.peers.delivery),
+              bindings: {
+                SERVICE_NAME: "delivery-service",
+                ENVIRONMENT: "local",
+                LOG_LEVEL: "warn",
+                ...uberTestApp(),
+                // Made up for this run: seals Uber's token in its Durable Object.
+                UBER_DIRECT_TOKEN_KEY: randomBytes(32).toString("base64"),
+              },
+              // Shared with the test Worker's DELIVERY_CONFIG_IT, so a test seeds its settings.
+              kvNamespaces: { CONFIG_KV: "delivery-config" },
+              durableObjects: { UBER_TOKEN: "UberTokenObject" },
+              queueProducers: {
+                TO_AGENT_ORCHESTRATOR: "heydovo-it-unused-1",
+                TO_ORDER_BOOKING: "heydovo-it-unused-2",
+                TO_USER_SERVICE: "heydovo-it-unused-3",
+              },
+              outboundService: uberQuotesOnly,
+            },
             {
               ...peer("auth-security-service", it.peers.auth),
               // Made-up local values (its wrangler.jsonc's and its unit tests'): no Supabase is

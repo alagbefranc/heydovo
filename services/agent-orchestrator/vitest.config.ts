@@ -23,6 +23,8 @@ export default defineConfig({
           ORDER_BOOKING: () => new Response("not running in unit tests", { status: 503 }),
           USER_SERVICE: () => new Response("not running in unit tests", { status: 503 }),
           AUTH_SECURITY: () => new Response("not running in unit tests", { status: 503 }),
+          VENDOR_SERVICE: () => new Response("not running in unit tests", { status: 503 }),
+          DELIVERY: () => new Response("not running in unit tests", { status: 503 }),
         },
         outboundService: () => new Response("outbound blocked in tests", { status: 599 }),
       },

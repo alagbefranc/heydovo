@@ -121,15 +121,30 @@ describe.skipIf(skip !== undefined)(`real bindings and database (${skip ?? "real
       } as never,
       () => Date.now(),
     );
-    expect(await deliver(event)).toEqual(["ack"]);
-    // Sent once (order-booking's real getStatus gave the store and the arrival time); a
-    // redelivery is a duplicate. (The model's history only keeps messages after a customer's own,
-    // so this HELP-only conversation shows the mark, not the history.)
+    const owner = (userId: string) =>
+      db().transaction((tx) =>
+        touchConversation(tx, {
+          id: String(conversation?.["id"]),
+          doKey,
+          userId,
+          at: new Date(),
+        }),
+      );
     const seen = async () =>
       runInDurableObject(stub, async (_i: ConversationDO, ctx) => {
         const s = await ctx.storage.get<{ recent: string[]; seq: number }>("state");
         return { marked: s?.recent.filter((r) => r === `ev:${event.id}`).length, seq: s?.seq };
       });
+    // The conversation's person is not the order's (D-135 item 3): order-booking answers NOT_FOUND
+    // to getStatus with their id, and nothing is sent.
+    await owner(uuidv7());
+    expect(await deliver(event)).toEqual(["ack"]);
+    expect((await seen()).marked).toBe(0);
+    await owner(seed.userId);
+    expect(await deliver(event)).toEqual(["ack"]);
+    // Sent once (order-booking's real getStatus gave the store and the arrival time); a
+    // redelivery is a duplicate. (The model's history only keeps messages after a customer's own,
+    // so this HELP-only conversation shows the mark, not the history.)
     const first = await seen();
     expect(first.marked).toBe(1);
     expect(await deliver(event)).toEqual(["ack"]);

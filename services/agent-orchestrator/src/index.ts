@@ -1,4 +1,5 @@
 import { envelopeFor, EVENTS } from "@heydovo/contracts";
+import { RpcError } from "@heydovo/sdk";
 
 import { Config } from "./config";
 import { hyperdriveConnect, postgresDb, routeFor } from "./db";
@@ -161,7 +162,8 @@ async function handleReceived(
 /**
  * A status update (src/updates.ts): the order's route → its conversation; the facts the event lacks
  * from order-booking's `getStatus(refId)`. No route (an order this conversation never handled) or
- * the flag off: acked, nothing sent. order-booking unreachable: retried.
+ * the flag off: acked, nothing sent. order-booking or user-service failing: retried; either unbound:
+ * acked, nothing sent (the owner cannot be checked, D-135 item 3).
  */
 async function handleUpdate(
   message: QueueMessage,
@@ -186,24 +188,35 @@ async function handleUpdate(
     message.ack();
     return;
   }
+  // Only to the order's own person (D-135 item 3): order-booking answers NOT_FOUND for anyone else.
   const orders = servicesFrom(env).orders;
-  const status =
-    orders === undefined
-      ? undefined
-      : await orders.getStatus({ refId: event.refId }, { correlationId: event.correlationId });
-  const facts: StatusFacts | undefined =
-    status === undefined
-      ? undefined
-      : {
-          vendorName: status.vendorName,
-          ...(status.fulfilment === undefined ? {} : { fulfilment: status.fulfilment }),
-          ...(status.etaAt === undefined ? {} : { etaAt: status.etaAt }),
-          ...(status.courierTrackingUrl === undefined
-            ? {}
-            : { courierTrackingUrl: status.courierTrackingUrl }),
-        };
+  if (orders === undefined || route.userId === undefined) {
+    log.warn("update_owner_unchecked", { type: event.type });
+    message.ack();
+    return;
+  }
+  let status;
+  try {
+    status = await orders.getStatus(
+      { refId: event.refId, userId: route.userId },
+      { correlationId: event.correlationId },
+    );
+  } catch (error) {
+    if (!(error instanceof RpcError) || error.code !== "NOT_FOUND") throw error;
+    log.warn("update_not_owner", { type: event.type });
+    message.ack();
+    return;
+  }
+  const facts: StatusFacts = {
+    vendorName: status.vendorName,
+    ...(status.fulfilment === undefined ? {} : { fulfilment: status.fulfilment }),
+    ...(status.etaAt === undefined ? {} : { etaAt: status.etaAt }),
+    ...(status.courierTrackingUrl === undefined
+      ? {}
+      : { courierTrackingUrl: status.courierTrackingUrl }),
+  };
   const stub = env.CONVERSATIONS.get(env.CONVERSATIONS.idFromString(route.doKey));
-  const out = await stub.notify({ event, ref: route.ref, facts });
+  const out = await stub.notify({ event, ref: route.ref, facts, ownerId: route.userId });
   log.info("update", { type: event.type, outcome: out });
   message.ack();
 }

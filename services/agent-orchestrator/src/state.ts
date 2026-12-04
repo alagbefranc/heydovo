@@ -47,11 +47,15 @@ export interface ConversationState {
   pendingCancel?: PendingCancel;
   /** handle → id, and the reverse, so the model never sees an id. */
   handles: Record<string, string>;
+  /** Product id → its price and store from the latest search: a quote's order value (D-128). */
+  prices?: Record<string, { priceCents: number; locationId: string; vendorId: string }>;
   /** A person has taken over: no model, no reply from Dovo. */
   handoff: boolean;
   /** When the handoff started (ms), and for which user: the timeout ends it (src/turn.ts). */
   handoffSince?: number;
   handoffUserId?: string;
+  /** The person this conversation is with (user-service's id), to notice a new owner (D-135). */
+  userId?: string;
   /** Our code sent `onboarding.welcome` (once per conversation, §10). */
   welcomed?: boolean;
   /** The provider message ids already handled, so a redelivered event is a no-op. */
@@ -66,6 +70,16 @@ export const newState = (): ConversationState => ({
   handoff: false,
   recent: [],
 });
+
+/**
+ * The number now belongs to someone else (D-135 item 3): nothing of the earlier person's
+ * conversation carries over (history, summary, cancel offer, handles, handoff, welcome).
+ */
+export function startFresh(state: ConversationState, userId: string): void {
+  const keep = { seq: state.seq, locale: state.locale, recent: state.recent };
+  for (const key of Object.keys(state)) Reflect.deleteProperty(state, key);
+  Object.assign(state, newState(), keep, { userId });
+}
 
 const MAX_HANDLES = 300;
 
@@ -93,6 +107,18 @@ export function idFor(
 ): string | undefined {
   if (typeof handle !== "string" || !handle.startsWith(`${prefix}_`)) return undefined;
   return Object.hasOwn(state.handles, handle) ? state.handles[handle] : undefined;
+}
+
+const MAX_PRICES = 60;
+
+/** Keeps a search result's price and store for a product (the latest search wins). */
+export function keepPrice(
+  state: ConversationState,
+  productId: string,
+  price: { priceCents: number; locationId: string; vendorId: string },
+): void {
+  const entries = Object.entries(state.prices ?? {}).filter(([id]) => id !== productId);
+  state.prices = Object.fromEntries([...entries.slice(-(MAX_PRICES - 1)), [productId, price]]);
 }
 
 /** At most this many history messages are kept; the oldest go first, never splitting a tool step. */

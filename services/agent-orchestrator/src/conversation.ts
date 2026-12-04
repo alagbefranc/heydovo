@@ -1,11 +1,18 @@
 import { DurableObject } from "cloudflare:workers";
 
 import { agentOrchestratorEvents, envelopeFor, EVENTS } from "@heydovo/contracts";
-import { writeEvent } from "@heydovo/sdk";
+import { RpcError, writeEvent } from "@heydovo/sdk";
 import type { SqlDb } from "@heydovo/sdk";
 
 import { Config } from "./config";
-import { hyperdriveConnect, insertLog, insertRoute, postgresDb, touchConversation } from "./db";
+import {
+  detachEarlierOwner,
+  hyperdriveConnect,
+  insertLog,
+  insertRoute,
+  postgresDb,
+  touchConversation,
+} from "./db";
 import { loadEnv, serviceNameOf } from "./lib/env";
 import { uuidv7 } from "./lib/ids";
 import { createLogger } from "./lib/logger";
@@ -51,9 +58,11 @@ export interface NotifyInput {
   event: UpdateEvent;
   ref: string;
   facts: StatusFacts | undefined;
+  /** The order's person (order-booking's getStatus found it for them). */
+  ownerId: string;
 }
 
-export type NotifyResult = "sent" | "duplicate" | "nothing_to_send" | "no_number";
+export type NotifyResult = "sent" | "duplicate" | "nothing_to_send" | "no_number" | "not_owner";
 
 /** A key-safe digest of the provider's message id (any characters) for idempotency keys. */
 export async function keyBaseFor(providerMessageId: string): Promise<string> {
@@ -190,6 +199,15 @@ export class ConversationDO extends DurableObject<Env> {
       const sha = await promptSha256();
       const events = await db.transaction(async (tx) => {
         const at = new Date();
+        // A new person on this number (D-135 item 3): the earlier one's row goes (with its logs
+        // and routes), on every turn that knows the person, so a turn whose record failed is
+        // caught up by the next; this conversation then gets a row of its own.
+        if (
+          facts.userId !== undefined &&
+          (await detachEarlierOwner(tx, this.ctx.id.toString(), facts.userId))
+        ) {
+          conversationId = uuidv7();
+        }
         // The row's id wins: after an alarm or a failed erase the DO may hold a newer one.
         const rowId = await touchConversation(tx, {
           id: conversationId,
@@ -265,6 +283,16 @@ export class ConversationDO extends DurableObject<Env> {
     ) {
       return "duplicate";
     }
+    // The number may have changed hands since (D-135 item 3): it must still be that person's.
+    const user = servicesFrom(this.env).user;
+    if (user === undefined) return "not_owner";
+    const holder = await user
+      .getByPhone({ phoneE164: phone }, { correlationId: input.event.correlationId })
+      .catch((error: unknown) => {
+        if (error instanceof RpcError && error.code === "NOT_FOUND") return undefined;
+        throw error;
+      });
+    if (holder?.userId !== input.ownerId || holder.status === "closed") return "not_owner";
     const update = updateFor(input.event, input.facts, input.ref, Date.now(), state.locale);
     if (update === undefined) return "nothing_to_send";
     const message = fromTemplate(update.key, state.locale, update.vars);

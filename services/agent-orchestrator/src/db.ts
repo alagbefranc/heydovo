@@ -82,8 +82,15 @@ export const LOG_INSERT_SQL = `insert into agent.agent_logs (id, conversation_id
 /** The first conversation to send the link keeps the route. */
 export const ROUTE_INSERT_SQL = `insert into agent.routes (ref_id, ref_type, ref, conversation_id,
   created_at) values ($1, $2, $3, $4, $5) on conflict (ref_id) do nothing`;
-export const ROUTE_SELECT_SQL = `select r.ref, r.ref_type, c.do_key from agent.routes r
+export const ROUTE_SELECT_SQL = `select r.ref, r.ref_type, c.do_key, c.user_id from agent.routes r
   join agent.conversations c on c.id = r.conversation_id where r.ref_id = $1`;
+/**
+ * The number changed hands (D-135 item 3): the earlier person's conversation row is deleted, and
+ * with it (cascade) their logs and routes, so none of it carries over and none of their orders'
+ * updates reaches the new person. No-op for the same person (or a row with no known person).
+ */
+export const DETACH_CONVERSATION_SQL = `delete from agent.conversations
+  where do_key = $1 and user_id <> $2 returning id`;
 export const USER_CONVERSATIONS_SQL =
   "select id, do_key from agent.conversations where user_id = $1 order by id";
 export const ERASE_LOGS_SQL = `delete from agent.agent_logs where conversation_id in
@@ -173,6 +180,8 @@ export interface Route {
   ref: string;
   refType: "order" | "booking";
   doKey: string;
+  /** The conversation's person: an update is sent only if the order is theirs (D-135 item 3). */
+  userId?: string;
 }
 
 export async function routeFor(tx: SqlTx, refId: string): Promise<Route | undefined> {
@@ -182,7 +191,13 @@ export async function routeFor(tx: SqlTx, refId: string): Promise<Route | undefi
     ref: String(row["ref"]),
     refType: row["ref_type"] === "booking" ? "booking" : "order",
     doKey: String(row["do_key"]),
+    ...(typeof row["user_id"] === "string" ? { userId: row["user_id"] } : {}),
   };
+}
+
+/** D-135 item 3: the earlier person's row leaves this Durable Object. True if one did. */
+export async function detachEarlierOwner(tx: SqlTx, doKey: string, userId: string) {
+  return (await tx.query(DETACH_CONVERSATION_SQL, [doKey, userId])).length > 0;
 }
 
 export async function conversationsOf(tx: SqlTx, userId: string): Promise<string[]> {

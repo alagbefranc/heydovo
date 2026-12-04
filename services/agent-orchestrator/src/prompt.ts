@@ -8,7 +8,7 @@ import type { RelayMessage } from "./types";
  * the model only as handles (src/state.ts).
  */
 
-export const PROMPT_VERSION = "2026-12-04.2";
+export const PROMPT_VERSION = "2026-12-04.3";
 
 /** What our code knows of the account, for the prompt (never text from the person). */
 export type AccountNote =
@@ -53,6 +53,7 @@ export function systemPrompt(
     "9. Say you are an AI assistant if asked. If the person asks for a human, call handoff_to_human.",
     "10. The 'Account:' line below comes from our system. While the person is still signing up, help them finish before anything else: ask naturally for what is missing (their first name, then their home address), save each answer with save_onboarding_field, then call send_setup_link. If they asked for something first, say you will do it as soon as they are set up.",
     "11. If our system asked the person for their first name for a delivery, save their answer with save_onboarding_field (field name).",
+    "12. To order: search_products, then for delivery get_delivery_quote with the item's location, then create_order_draft with the store, items, fulfilment and quote. Our system sends the summary itself; do not repeat its prices.",
     accountLine(account),
   ]
     .filter((line) => line !== "")

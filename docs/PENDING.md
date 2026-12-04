@@ -180,6 +180,11 @@ A merge to the default branch that touches services/messaging-gateway, packages/
 
 ## For Claude (engineering)
 
+### Step 16 (agent-orchestrator)
+- [ ] Claude, user-service + contracts (owner first: a new method): the waitlist for an area not served yet (D-135 item 1); `onboarding.not_served` then offers it.
+- [ ] Owner, then Claude: where agent-orchestrator reads a saved card's brand and last four digits for the summary's payment line (D-134). Until a method gives them (order-booking's draft or wallet-payments), a card plan gets no summary and every summary is a payment link.
+- [ ] Claude, order-booking-service (its own session): `createDraft` prices with catalogue-quotes' `getProducts`, whose client is still offline, so no draft can be made for real; agent-orchestrator's `create_order_draft` answers "unavailable" until it is bound. Trades bookings (`createBookingDraft`) are not built either, so `create_booking_draft` is not exposed.
+
 ### Step 13 (order-booking-service)
 - [ ] Claude, delivery-service (its own session): its `src/db.ts` creates the pg `Client` without an `'error'` listener. Once a connection is ended, pg-cloudflare's socket reader can emit "This socket has been closed" with nobody listening, an unhandled error in the Worker (seen when order-booking's tests run the real delivery Worker). The fix is the one order-booking's `urlConnect` has: `client.on("error", () => undefined)` before `connect()` (an error during a query still rejects that query), and `end()` the client if `connect()` fails.
 - [ ] Claude, delivery-service (its own session): with no settings in its CONFIG_KV (admin-service not built), `quote` fails with a ZodError (`Settings.parse(null)`) and answers UNAVAILABLE, before any provider is asked; order-booking's tests write the contract's defaults there first. Options: fall back to the contract's defaults when the key is absent (as order-booking's `defaultSettings` does), or seed the KV at deploy. Recommendation: the defaults.

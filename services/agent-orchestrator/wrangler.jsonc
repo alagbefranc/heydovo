@@ -50,6 +50,9 @@
     },
     { "binding": "ORDER_BOOKING", "service": "heydovo-order-booking-service", "entrypoint": "AgentApi" },
     { "binding": "USER_SERVICE", "service": "heydovo-user-service", "entrypoint": "AgentApi" },
+    { "binding": "VENDOR_SERVICE", "service": "heydovo-vendor-service", "entrypoint": "AgentApi" },
+    // delivery-service is not guarded: its default entrypoint (quote; D-128).
+    { "binding": "DELIVERY", "service": "heydovo-delivery-service" },
     {
       "binding": "AUTH_SECURITY",
       "service": "heydovo-auth-security-service",
@@ -112,6 +115,12 @@
           "service": "heydovo-auth-security-service-staging",
           "entrypoint": "AgentApi",
         },
+        {
+          "binding": "VENDOR_SERVICE",
+          "service": "heydovo-vendor-service-staging",
+          "entrypoint": "AgentApi",
+        },
+        { "binding": "DELIVERY", "service": "heydovo-delivery-service-staging" },
       ],
       "queues": {
         "producers": [

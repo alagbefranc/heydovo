@@ -1,9 +1,11 @@
 import {
   authSecurityMethods,
   catalogueQuotesMethods,
+  deliveryServiceMethods,
   messagingGatewayMethods,
   orderBookingMethods,
   userServiceMethods,
+  vendorServiceMethods,
 } from "@heydovo/contracts";
 import type { RelayModel } from "@heydovo/contracts";
 import { createRpcClient } from "@heydovo/sdk";
@@ -14,7 +16,9 @@ import type { RelayMessage, RelayRefusal, RelayTool, RelayToolCall } from "./typ
  * The other services, through packages/sdk's typed clients (contract input and output, the caller
  * table, timeouts, retries). Bound: messaging-gateway's relay (AgentOrchestratorRelayApi),
  * catalogue-quotes (CATALOGUE → AgentOrchestratorApi), order-booking (ORDER_BOOKING → AgentApi),
- * user-service (USER_SERVICE → AgentApi) and auth-security (AUTH_SECURITY → AgentApi; links only).
+ * user-service (USER_SERVICE → AgentApi), auth-security (AUTH_SECURITY → AgentApi; links only),
+ * vendor-service (VENDOR_SERVICE → AgentApi: pickup locations) and delivery-service (DELIVERY, its
+ * default entrypoint: quotes).
  * A binding that is missing is `undefined`, and every tool that needs it answers "unavailable".
  */
 
@@ -26,7 +30,17 @@ const clients = (bindings: Record<string, unknown>) => {
   const auth = stub("AUTH_SECURITY");
   const catalogue = stub("CATALOGUE");
   const orders = stub("ORDER_BOOKING");
+  const vendor = stub("VENDOR_SERVICE");
+  const delivery = stub("DELIVERY");
   return {
+    vendor:
+      vendor &&
+      createRpcClient(vendorServiceMethods, vendor, {
+        caller,
+        methods: ["getPickupLocation", "getAvailability"],
+      }),
+    delivery:
+      delivery && createRpcClient(deliveryServiceMethods, delivery, { caller, methods: ["quote"] }),
     user:
       user &&
       createRpcClient(userServiceMethods, user, {
@@ -53,6 +67,7 @@ const clients = (bindings: Record<string, unknown>) => {
       createRpcClient(orderBookingMethods, orders, {
         caller,
         methods: [
+          "createDraft",
           "requestConfirmation",
           "requestBookingConfirmation",
           "markSummaryShown",
