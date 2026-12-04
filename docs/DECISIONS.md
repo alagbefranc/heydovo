@@ -1357,3 +1357,11 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Question:** Uber Direct needs a drop-off name (D-128 item 1), and user-service keeps the first name optional. What happens when a customer has none?
 - **Decision** (the owner, 2026-12-04: "yes they should this shoud already be captured from onboarding"): the first name is captured at onboarding (docs/ALGORITHMS.md §10, the NAME step) and is required to reach ACTIVE. If a delivery order reaches the summary for a customer without one (an older account, or a name erased), Dovo asks for it there, before payment, and saves it to the profile; it is never invented. Pickup orders and trades bookings do not need it.
 - **Status:** Approved. Still to change with the work: user-service (NAME required before ACTIVE; the contract keeps the field optional for older accounts), order-booking at the summary (step 13), CONVERSATION.md's onboarding wording, and their tests.
+
+### D-130 PIN reset without a PIN, typed secrets in chat for now, the email bounce source
+- **Question:** open items from building auth-security's AgentApi (D-128 item 2) and step 17, 2026-12-04.
+- **Decision** (the owner, 2026-12-04):
+  1. **A PIN reset asked by someone who never set a PIN** ("ok" to the recommendation): agent-orchestrator sends the `setup` link instead of `pin_reset`, since that person has not finished signing up. auth-security's behaviour is unchanged.
+  2. **A one-time code or PIN typed in chat** ("ok" to the recommendation): the typed-secret link stays unbuilt until after the owner's first end-to-end test; until then Dovo never treats a typed code as approval and replies, from a fixed template, never to text a code and to use the secure page. Its purpose, lifetime and page are decided before it is built (ALGORITHMS.md §8, §15, §23).
+  3. **The email bounce source** ("va[id and bounce source give me one"): Cloudflare Email Service, the existing sender (notification-service); no new provider. If it reports no bounces, step 17 stops and asks before anything else is added. The staging VAPID keys the owner supplied are staging only; production gets a fresh pair.
+- **Status:** Approved. Still to change with the work: agent-orchestrator (items 1 and 2, step 16), notification-service and ENV.md (item 3, step 17), PENDING.md.

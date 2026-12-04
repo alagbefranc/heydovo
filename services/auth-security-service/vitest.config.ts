@@ -37,8 +37,9 @@ export default defineConfig({
   test: {
     ...baseTest,
     include: ["test/**/*.test.ts"],
-    // test/isolated runs alone, after this suite (vitest.isolated.config.ts).
-    exclude: ["test/isolated/**"],
+    // test/isolated runs alone, after this suite (vitest.isolated.config.ts); test/integration needs
+    // Docker (vitest.integration.config.ts, `pnpm test:integration`).
+    exclude: ["test/isolated/**", "test/integration/**"],
     // The Workers runtime starts inside the first test of each file; while other packages' tests
     // run in parallel (pnpm check, CI) that can take longer than Vitest's 5 s default.
     testTimeout: 30_000,

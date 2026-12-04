@@ -8,6 +8,7 @@
     "test",
     "vitest.config.ts",
     "vitest.isolated.config.ts",
+    "vitest.integration.config.ts",
     "worker-configuration.d.ts"
   ]
 }
