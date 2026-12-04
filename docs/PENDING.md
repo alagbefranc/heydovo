@@ -42,10 +42,10 @@ A merge to the default branch that touches either service runs "Deploy staging",
 - [ ] Owner: ask Telnyx support to enable Canadian Number Lookup data on the account (D-115); until then every `lookupNumber` for a Canadian number answers `unavailable`.
 
 ### Model relay live check (step 8 slice 4, D-116, D-117)
-- [ ] Before it: Database (staging) applies 0023; the deploy carries the relay; the owner OKs one live call (a few cents).
-- [ ] One `relayModel` call to Kimi-K3 with a made-up message (from a local script with the staging key, or once agent-orchestrator exists): the reply is not empty (thinking within the number's allowance, D-117), usage is reported, and `relay_spend` matches Telnyx's price for it.
-- [ ] Measure Kimi-K3's generation rate and set `TIMEOUT_TOKEN_CAP` (assumed 100 tokens/s × 30 s = 3,000) [CONFIRM].
-- [ ] Ask Telnyx (or test): does inference stop, and stop billing, when the client disconnects? If not, timeouts can cost up to the try's `max_tokens`, about 15× what is recorded (review of 2026-12-03); then stream, or lower the per-try allowance.
+- [x] Before it: Database (staging) applied 0023 and the deploy carries the relay (PR #9); the owner OKed one live call (2026-12-03).
+- [x] Done 2026-12-03, Telnyx directly (agent-orchestrator does not exist yet), same parameters (USA, strict, Kimi-K3): a made-up grocery text got a real one-sentence reply (finish `stop`, about 200 tokens of thinking in `reasoning_content`), usage reported (138 in, 237 out, 64 cached), $0.0036 at our prices; `completion_tokens_details` is null, so the visible-reply check uses its UTF-8 estimate. Still to do through `relayModel` once agent-orchestrator calls it: one `relayModel` call to Kimi-K3 with a made-up message (from a local script with the staging key, or once agent-orchestrator exists): the reply is not empty (thinking within the number's allowance, D-117), usage is reported, and `relay_spend` matches Telnyx's price for it.
+- [x] Kimi-K3's rate measured 2026-12-03: about 41 tokens/s end to end (237 tokens in 5.7 s), so 30 s yields about 1,200 tokens; `TIMEOUT_TOKEN_CAP` stays 3,000, an over-count on the safe side.
+- [ ] Owner, in the Telnyx support request: does inference stop, and stop billing, when the client disconnects? If not, timeouts can cost up to the try's `max_tokens`, about 15× what is recorded (review of 2026-12-03); then stream, or lower the per-try allowance.
 - [ ] Accepted for staging: about 13 calls that all time out in one UTC day refuse everyone until midnight (estimated spend reaches the day's share); it never latches the kill switch.
 
 ### First staging deploy (step 8, messaging-gateway)
