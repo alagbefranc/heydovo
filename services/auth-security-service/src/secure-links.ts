@@ -15,7 +15,9 @@ import { base64Url } from "./lib/bytes";
  * - The token is 32 random bytes, base64url (43 characters); only its SHA-256 is stored. The URL is
  *   SECURE_LINK_BASE_URL + token, returned once to the caller that texts it, never logged.
  * - Each caller may create only its own purposes (`SECURE_LINK_PURPOSES_BY_CALLER`); the caller is
- *   the entrypoint the call came through, never a field.
+ *   the entrypoint the call came through, never a field. An entrypoint may narrow that further
+ *   (`only`: AgentApi's `AUTH_AGENT_ENTRYPOINT.linkPurposes`, D-128 item 2), checked before
+ *   anything else, so another purpose is FORBIDDEN whatever else the input holds.
  * - Bound to purpose and user; a `pin_approve` link also to ref, amount and summary hash (the
  *   contract requires them). Lifetimes from `linkTtl` (§8); `pay_link` and `privacy` 30 minutes
  *   each (D-087 item 4).
@@ -28,8 +30,8 @@ import { base64Url } from "./lib/bytes";
  * - The cap on links texted on words nobody verified (D-081 C13), as far as it is decided: links
  *   agent-orchestrator asks for (each answers something a person wrote) count, 5 per user per hour
  *   per purpose (RATE_LIMITED); links the system raises for its own alerts (notification-service)
- *   never count. Recovery links (`unfreeze`, `setup` asked for again; `pin_reset` comes from
- *   `startPinReset`): while a live one of that purpose exists, a request neither voids it nor
+ *   never count. Recovery links (`unfreeze`, `setup` asked for again, `pin_reset`, D-082 3.11):
+ *   while a live one of that purpose exists, a request neither voids it nor
  *   creates another (CONFLICT), and at most 10 per user per day in total across them (RATE_LIMITED:
  *   the caller sends the person to support, D-082 3.11). Only links created are counted.
  *   [CONFIRM] whether the 10 is C13's total across every purpose or a separate recovery total, the
@@ -110,7 +112,7 @@ export function lifetimeMinutes(purpose: LinkPurpose, ttl: LinkTtl): number | un
 const ON_WORDS: ReadonlySet<string> = new Set(["agent-orchestrator"]);
 export const LINKS_PER_HOUR = 5;
 export const RECOVERY_LINKS_PER_DAY = 10;
-const RECOVERY: readonly LinkPurpose[] = ["unfreeze", "setup"];
+const RECOVERY: readonly LinkPurpose[] = ["unfreeze", "setup", "pin_reset"];
 /** New links of these purposes are refused while Frozen (§18: the freeze voids them). */
 const FROZEN_REFUSES: ReadonlySet<LinkPurpose> = new Set<LinkPurpose>([
   "muse_link",
@@ -119,6 +121,8 @@ const FROZEN_REFUSES: ReadonlySet<LinkPurpose> = new Set<LinkPurpose>([
   "privacy",
   "clients",
   "factor",
+  // A freeze voids it and setPin refuses a reset while Frozen (src/freeze.ts, src/pins.ts).
+  "pin_reset",
 ]);
 
 export function newLinkToken(): string {
@@ -131,13 +135,21 @@ export async function createSecureLink(
   deps: LinkCreationDeps,
   input: unknown,
   caller: ServiceName,
+  only?: readonly LinkPurpose[],
 ): Promise<Output> {
+  if (only !== undefined) {
+    const purpose: unknown =
+      input !== null && typeof input === "object" ? Reflect.get(input, "purpose") : undefined;
+    if (!(only as readonly unknown[]).includes(purpose)) throw refuse("FORBIDDEN");
+  }
   const parsed = def.input.safeParse(input);
   if (!parsed.success) throw refuse("VALIDATION_FAILED");
   const link = parsed.data;
   if ((link.refType === undefined) !== (link.refId === undefined)) {
     throw refuse("VALIDATION_FAILED");
   }
+  // Again on the parsed value: the first read and the parse could differ (an in-process getter).
+  if (only !== undefined && !only.includes(link.purpose)) throw refuse("FORBIDDEN");
   if (!(SECURE_LINK_PURPOSES_BY_CALLER[caller] ?? []).includes(link.purpose)) {
     throw refuse("FORBIDDEN");
   }
