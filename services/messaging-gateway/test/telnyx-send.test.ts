@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { telnyxSender } from "../src/telnyx-send";
 import type { Fetch, SenderConfig } from "../src/telnyx-send";
 import { FAKE_OUR_NUMBER, FAKE_PROFILE_ID, FAKE_TELNYX_API_KEY } from "./fake-keys";
-import { NUMBER } from "./helpers";
+import { NUMBER, asWorkerd } from "./helpers";
 
 const LINK = "https://heydovo.com/l/abcdefghijABCDEFGHIJ0123456789_-abcdefghijk";
 const CONFIG: SenderConfig = {
@@ -20,7 +20,7 @@ function recorder(status = 200, body: unknown = { data: { id: "tx-1", type: "RCS
     requests.push({ url, init, json: JSON.parse(init.body as string) as Record<string, unknown> });
     return Promise.resolve(new Response(JSON.stringify(body), { status }));
   };
-  return { requests, fetcher };
+  return { requests, fetcher: asWorkerd(fetcher) };
 }
 
 describe("RCS with SMS fallback", () => {
@@ -185,6 +185,15 @@ describe("Telnyx's answers", () => {
       transient: false,
       ambiguous: true,
     });
+  });
+
+  it("never follows a redirect: the body and key go only to api.telnyx.com; a 3xx is a plain failure", async () => {
+    const moved = recorder(301, {});
+    const outcome = await telnyxSender(CONFIG, moved.fetcher).sms({ to: NUMBER, text: "x" });
+    expect(outcome).toEqual({ ok: false, code: "http_301", transient: false });
+    expect(moved.requests).toHaveLength(1);
+    expect(new URL(moved.requests[0]?.url ?? "").host).toBe("api.telnyx.com");
+    expect(moved.requests[0]?.init.redirect).toBe("manual");
   });
 
   it("accepted without a readable id is still sent (its receipts cannot be matched)", async () => {

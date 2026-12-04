@@ -11,7 +11,7 @@ import type { RelayDeps, RelayInput, RelayStore } from "../src/relay";
 import type { Fetch } from "../src/telnyx-send";
 import { phoneHash } from "../src/webhook";
 import { FAKE_OPT_OUT_HASH_KEY, FAKE_TELNYX_API_KEY } from "./fake-keys";
-import { NOW, NUMBER } from "./helpers";
+import { NOW, NUMBER, asWorkerd } from "./helpers";
 
 const KIMI = "moonshotai/Kimi-K3";
 const GLM = "zai-org/GLM-5.3";
@@ -94,7 +94,7 @@ function telnyx(replies: Reply[], onRequest: () => void = () => undefined) {
       new Response(JSON.stringify(reply.body ?? {}), { status: reply.status ?? 200 }),
     );
   };
-  return { requests, fetcher };
+  return { requests, fetcher: asWorkerd(fetcher) };
 }
 
 function setup(replies: Reply[] = [ok("Hi! What can I get you?")], now = NOW, stepMs = 0) {
@@ -165,7 +165,7 @@ describe("relayModel: the request to Telnyx", () => {
     const [r] = s.requests;
     expect(r?.url).toBe(URL_);
     expect(r?.init.method).toBe("POST");
-    expect(r?.init.redirect).toBe("error");
+    expect(r?.init.redirect).toBe("manual");
     expect(r?.init.signal).toBeInstanceOf(AbortSignal);
     expect(new Headers(r?.init.headers).get("authorization")).toBe(`Bearer ${FAKE_TELNYX_API_KEY}`);
     expect(Object.keys(r?.body ?? {}).sort()).toEqual(
@@ -288,6 +288,18 @@ describe("relayModel: failure (D-078 rule 8)", () => {
     const out = await relayModel(s.deps, input());
     expect(out).toEqual({ status: "refused", reason: "model_failed" });
     expect(s.requests).toHaveLength(3);
+  });
+
+  it("a 301 is never followed, not retried and not charged: model_failed at once", async () => {
+    const s = setup([{ status: 301 }]);
+    expect(await relayModel(s.deps, input())).toEqual({
+      status: "refused",
+      reason: "model_failed",
+    });
+    expect(s.requests.map((r) => new URL(r.url).host)).toEqual(["api.telnyx.com"]);
+    expect(s.requests[0]?.init.redirect).toBe("manual");
+    expect(s.mem.spend.size).toBe(0);
+    expect(s.lines.join("\n")).toContain('"httpStatus":301');
   });
 
   it.each([400, 401, 403, 422])(

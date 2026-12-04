@@ -166,7 +166,7 @@ async function call(
         ...(body === undefined ? {} : { "content-type": "application/json" }),
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      redirect: "error",
+      redirect: "manual",
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     if (response.status !== 200) {
@@ -440,7 +440,7 @@ async function pollAuditLog(
       const response = await deps.fetch(`${TELNYX_API}/audit_events?${query.toString()}`, {
         method: "GET",
         headers: { authorization: `Bearer ${deps.apiKey}`, accept: "application/json" },
-        redirect: "error",
+        redirect: "manual",
         signal: AbortSignal.timeout(TIMEOUT_MS),
       });
       if (response.status !== 200) {

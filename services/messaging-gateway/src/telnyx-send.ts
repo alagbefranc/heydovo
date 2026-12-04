@@ -117,6 +117,9 @@ export function telnyxSender(config: SenderConfig, fetcher: Fetch): Sender {
           accept: "application/json",
         },
         body: JSON.stringify(body),
+        // Never follow: the number, text and key go only to api.telnyx.com; a 3xx is a plain
+        // failure ("error" is not supported by workerd).
+        redirect: "manual",
         signal: AbortSignal.timeout(TIMEOUT_MS),
       });
     } catch {

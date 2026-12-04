@@ -12,6 +12,7 @@ import type {
   Store,
   Tx,
 } from "../src/store";
+import type { Fetch } from "../src/telnyx-send";
 import { FAKE_SIGNING_SEED_HEX } from "./fake-keys";
 
 /** Fake numbers in the reserved 555-01xx range. */
@@ -339,16 +340,32 @@ export function memoryBucket(): MediaDeps["bucket"] & { objects: Map<string, Uin
   };
 }
 
+/**
+ * A test fetch that first builds the Request workerd would, so an init the Workers runtime refuses
+ * (`redirect: "error"`, for one) fails here as it does in production, as a rejected fetch.
+ */
+export function asWorkerd(fetcher: Fetch): Fetch {
+  return (input, init) => {
+    try {
+      new Request(input, init);
+    } catch (error) {
+      return Promise.reject(error instanceof Error ? error : new TypeError(String(error)));
+    }
+    return fetcher(input, init);
+  };
+}
+
 /** Media deps whose fetch refuses everything unless a test gives its own. */
 export function mediaDeps(
   overrides: Partial<MediaDeps> = {},
 ): MediaDeps & { bucket: ReturnType<typeof memoryBucket> } {
+  const { fetch, ...rest } = overrides;
   return {
     bucket: memoryBucket(),
-    fetch: () => Promise.reject(new Error("no network in tests")),
+    fetch: asWorkerd(fetch ?? (() => Promise.reject(new Error("no network in tests")))),
     apiKey: "KEYfakefakefakefakefakefakefake0000",
     ourNumber: OUR_NUMBER,
     log: { warn: () => undefined },
-    ...overrides,
+    ...rest,
   } as MediaDeps & { bucket: ReturnType<typeof memoryBucket> };
 }

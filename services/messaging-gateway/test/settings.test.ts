@@ -19,6 +19,7 @@ import {
 } from "../src/settings";
 import type { DriftDeps } from "../src/settings";
 import type { Fetch } from "../src/telnyx-send";
+import { asWorkerd } from "./helpers";
 import { FAKE_OUR_NUMBER, FAKE_PROFILE_ID, FAKE_TELNYX_API_KEY } from "./fake-keys";
 
 const API = "https://api.telnyx.com/v2";
@@ -83,6 +84,8 @@ interface Call {
   path: string;
   body?: Record<string, unknown>;
   auth: string | null;
+  host: string;
+  redirect: RequestInit["redirect"];
 }
 
 /** A Telnyx stand-in for our profile, its rules, our number and the audit log. */
@@ -101,6 +104,8 @@ function telnyx(live: Live, fail: (method: string, path: string) => Failure) {
       path: path + url.search,
       ...(body ? { body } : {}),
       auth: new Headers(init.headers).get("authorization"),
+      host: url.host,
+      redirect: init.redirect,
     });
     const failure = fail(method, path);
     if (failure === "throw") return Promise.reject(new TypeError("network"));
@@ -137,7 +142,7 @@ function telnyx(live: Live, fail: (method: string, path: string) => Failure) {
     }
     return answer(404);
   };
-  return { calls, fetcher };
+  return { calls, fetcher: asWorkerd(fetcher) };
 }
 
 function setup(
@@ -457,6 +462,18 @@ describe("compare and re-apply", () => {
       for (const call of s.calls)
         expect(call.path.startsWith(PROFILE_PATH) || call.path === NUMBER_PATH).toBe(true);
     }
+  });
+
+  it("a 301 is never followed: the call failed, every request to api.telnyx.com with redirect manual", async () => {
+    const s = setup({ fail: () => 301 });
+    const result = await compareAndReapply(s.deps);
+    expect(result.failed).toContain("profile");
+    expect(s.calls.length).toBeGreaterThan(0);
+    for (const call of s.calls) {
+      expect(call.host).toBe("api.telnyx.com");
+      expect(call.redirect).toBe("manual");
+    }
+    expect(s.writes()).toEqual([]);
   });
 
   it("a read that fails is reported by setting, and the rest is still checked", async () => {
