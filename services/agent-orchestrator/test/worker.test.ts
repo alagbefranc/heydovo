@@ -196,7 +196,11 @@ describe("HELP / AIDE and the cancellation guard, no model", () => {
     // A status update was sent after the offer (the sequence moved on).
     const stub = stubFor("+16135550119");
     await runInDurableObject(stub, async (_i: ConversationDO, ctx) => {
-      await ctx.storage.put("state", { ...newState(), seq: 2, pendingCancel: offer(Date.now() - 60_000) });
+      await ctx.storage.put("state", {
+        ...newState(),
+        seq: 2,
+        pendingCancel: offer(Date.now() - 60_000),
+      });
     });
     expect((await send("+16135550119", { textRedacted: "ok" })).path).not.toBe("cancel_fast_path");
   });

@@ -40,7 +40,12 @@ async function help(phone: string) {
   const out = await stub.receive({
     phoneE164: phone,
     correlationId: uuidv7(),
-    inbound: { providerMessageId: `msg-${uuidv7()}`, type: "text", textRedacted: "HELP", redactions: [] },
+    inbound: {
+      providerMessageId: `msg-${uuidv7()}`,
+      type: "text",
+      textRedacted: "HELP",
+      redactions: [],
+    },
   });
   expect(out.path).toBe("help");
   return stub;
@@ -91,9 +96,10 @@ describe.skipIf(skip !== undefined)(`real bindings and database (${skip ?? "real
       [doKey],
     );
     expect(conversation?.["user_id"]).toBeNull();
-    const logs = await rows("select path, model_calls from agent.agent_logs where conversation_id = $1", [
-      conversation?.["id"],
-    ]);
+    const logs = await rows(
+      "select path, model_calls from agent.agent_logs where conversation_id = $1",
+      [conversation?.["id"]],
+    );
     expect(logs).toEqual([{ path: "help", model_calls: 0 }]);
 
     await db().transaction((tx) =>
@@ -154,14 +160,19 @@ describe.skipIf(skip !== undefined)(`real bindings and database (${skip ?? "real
       log: silentLog,
     };
     // Someone else's order is not found (order-booking checks the owner).
-    const other = await runTool(
-      "cancel",
-      JSON.stringify({ ref: seed.orderRef, reason: null }),
-      { ...ctx, outgoing: [], routes: [], profile: () => Promise.resolve({ ...profile, userId: uuidv7() }) },
-    );
+    const other = await runTool("cancel", JSON.stringify({ ref: seed.orderRef, reason: null }), {
+      ...ctx,
+      outgoing: [],
+      routes: [],
+      profile: () => Promise.resolve({ ...profile, userId: uuidv7() }),
+    });
     expect(other.result).toEqual({ ok: false, error: "not_found" });
 
-    const quote = await runTool("cancel", JSON.stringify({ ref: seed.orderRef, reason: null }), ctx);
+    const quote = await runTool(
+      "cancel",
+      JSON.stringify({ ref: seed.orderRef, reason: null }),
+      ctx,
+    );
     expect(quote).toMatchObject({ result: { ok: true, status: "refund_shown" }, endTurn: true });
     expect(ctx.outgoing.map((m) => m.source)).toEqual(["cancel.confirm"]);
     expect(ctx.routes).toEqual([{ refId: seed.orderId, refType: "order", ref: seed.orderRef }]);
@@ -209,8 +220,9 @@ describe.skipIf(skip !== undefined)(`real bindings and database (${skip ?? "real
     );
     expect(await deliver(event)).toEqual(["ack"]);
     expect(await rows("select 1 from agent.conversations where do_key = $1", [doKey])).toEqual([]);
-    const left = await runInDurableObject(stub, async (_i: ConversationDO, ctx) =>
-      (await ctx.storage.list()).size,
+    const left = await runInDurableObject(
+      stub,
+      async (_i: ConversationDO, ctx) => (await ctx.storage.list()).size,
     );
     expect(left).toBe(0);
     // Once per event.
@@ -221,7 +233,9 @@ describe.skipIf(skip !== undefined)(`real bindings and database (${skip ?? "real
     const stub = await help("+16135550163");
     const doKey = stub.id.toString();
     await runRetention(db(), Date.now(), silentLog);
-    expect(await rows("select 1 from agent.conversations where do_key = $1", [doKey])).toHaveLength(1);
+    expect(await rows("select 1 from agent.conversations where do_key = $1", [doKey])).toHaveLength(
+      1,
+    );
     await runRetention(db(), Date.now() + RETAIN_MS + 60_000, silentLog);
     expect(await rows("select 1 from agent.conversations where do_key = $1", [doKey])).toEqual([]);
   });

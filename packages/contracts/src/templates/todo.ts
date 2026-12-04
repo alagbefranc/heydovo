@@ -19,34 +19,10 @@ export const TEMPLATE_TODO: readonly TemplateTodo[] = [
     why: "auth-security texts the one-time code (§9); also used for vendor staff phones and Muse linking.",
   },
   {
-    key: "onboarding.welcome",
-    audience: "customer",
-    step: 16,
-    why: "First reply to a new number: who Dovo is (an AI assistant) and the language choice (§10, LANGUAGE).",
-  },
-  {
-    key: "onboarding.ask_name",
-    audience: "customer",
-    step: 16,
-    why: "Onboarding NAME step (§10).",
-  },
-  {
     key: "onboarding.ask_address",
     audience: "customer",
     step: 16,
     why: "Onboarding ADDRESS step, with the WhatsApp location request (§10, CONVERSATION 'Channel rendering').",
-  },
-  {
-    key: "onboarding.not_served",
-    audience: "customer",
-    step: 16,
-    why: "Address outside the served area: offer the waitlist (§10).",
-  },
-  {
-    key: "onboarding.setup_link",
-    audience: "customer",
-    step: 16,
-    why: "SETUP_LINK_SENT: the secure setup link (OTP, terms, PIN) (§10).",
   },
   {
     key: "onboarding.reminder",

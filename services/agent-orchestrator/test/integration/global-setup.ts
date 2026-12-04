@@ -17,8 +17,9 @@ import type { TestProject } from "vitest/node";
  *   Nothing consumes its outbound queue and its outbound fetch reaches only Telnyx's inference
  *   endpoint (vitest.integration.config.ts), so no text or call can be sent;
  * - catalogue-quotes-service, vendor-service and order-booking-service as their real Workers
- *   behind CATALOGUE and ORDER_BOOKING, each as its own role, with one store, one listing and one
- *   confirmed order seeded as those services would have written them; and this Worker's own
+ *   behind CATALOGUE and ORDER_BOOKING, and user-service and auth-security-service behind
+ *   USER_SERVICE and AUTH_SECURITY, each as its own role, with one store, one listing, one confirmed
+ *   order and one shown pickup draft seeded as those services would have written them; and this Worker's own
  *   `svc_agent_app` (agent schema, RLS).
  * The model is real only when TELNYX_STAGING_KEY_FILE names a file holding the staging key (read
  * in Node, never printed, never passed to the tests); otherwise the model tests are skipped with
@@ -39,7 +40,10 @@ export type Integration =
       gatewayScript: string;
       /** This Worker's own database role, and its real peers (catalogue, vendor, orders). */
       agentDb: string;
-      peers: Record<"catalogue" | "vendor" | "orders", { db: string; script: string }>;
+      peers: Record<
+        "catalogue" | "vendor" | "orders" | "users" | "auth",
+        { db: string; script: string }
+      >;
       seed: Seed;
       /** For the kill-switch control in vitest.integration.config.ts (Node side only). */
       control: { bin: string; port: string; password: string };
@@ -58,6 +62,11 @@ export interface Seed {
   orderId: string;
   orderRef: string;
   orderTotalCents: number;
+  /** A pickup draft whose summary was shown (SUMMARY_SHOWN), for markSummaryShown. */
+  draftId: string;
+  draftHash: string;
+  /** A pending user (+16135550176) with a first name and a saved address: ready for the setup link. */
+  readyUserId: string;
 }
 
 const IMAGE =
@@ -153,7 +162,15 @@ export default function setup(project: TestProject): () => void {
       stdio: "pipe",
       timeout: LIMIT_MS,
     });
-    const pw = { messaging: hex(16), agent: hex(16), catalogue: hex(16), vendor: hex(16), orders: hex(16) };
+    const pw = {
+      messaging: hex(16),
+      agent: hex(16),
+      catalogue: hex(16),
+      vendor: hex(16),
+      orders: hex(16),
+      users: hex(16),
+      auth: hex(16),
+    };
     const appPassword = pw.messaging;
     const seed: Seed = {
       vendorId: uuidv7(),
@@ -164,6 +181,9 @@ export default function setup(project: TestProject): () => void {
       orderRef: "D4821",
       // 1299 items + 0 tax + 499 delivery + 250 service.
       orderTotalCents: 2048,
+      draftId: uuidv7(),
+      draftHash: "b".repeat(64),
+      readyUserId: uuidv7(),
     };
     // Other services' rows, as they would have written them: as the image's superuser (no RLS).
     execFileSync("psql", ["-X", "-q", "-At", "-v", "ON_ERROR_STOP=1"], {
@@ -174,6 +194,8 @@ export default function setup(project: TestProject): () => void {
         alter role svc_catalogue_app password '${pw.catalogue}';
         alter role svc_vendor_app password '${pw.vendor}';
         alter role svc_orders_app password '${pw.orders}';
+        alter role svc_user_app password '${pw.users}';
+        alter role svc_auth_app password '${pw.auth}';
         insert into vendors.vendors (id, kind, legal_name, display_name, status, rating_avg, rating_count)
           values ('${seed.vendorId}', 'product', 'Real Store Inc.', 'Real Store', 'approved', 4.50, 12);
         insert into vendors.vendor_categories (vendor_id, category) values ('${seed.vendorId}', 'groceries');
@@ -200,6 +222,23 @@ export default function setup(project: TestProject): () => void {
           'it-seed-order', '${uuidv7()}',
           '{"line1": "1 Main St", "city": "Winnipeg", "province": "MB", "postalCode": "R3C 1A1", "country": "CA"}',
           '{"line1": "100 Test Ave", "city": "Winnipeg", "province": "MB", "postalCode": "R3C 2B2", "country": "CA"}', now() + interval '30 minutes');
+        insert into users.users (id, phone_e164, first_name, status, onboarding_step)
+          values ('${seed.readyUserId}', '+16135550176', 'Ama', 'pending', 'ADDRESS');
+        insert into users.addresses (id, user_id, line1, city, province, postal_code, geom, is_default)
+          values ('${uuidv7()}', '${seed.readyUserId}', '100 Test Ave', 'Winnipeg', 'MB', 'R3C 2B2',
+          'SRID=4326;POINT(-97.1384 49.8951)', true);
+        insert into orders.orders (id, ref, user_id, vendor_id, vendor_name, location_id, fulfilment,
+          status, items_subtotal_cents, items_tax_cents, fees_tax_cents, tax_cents, delivery_fee_cents,
+          delivery_fee_tax_cents, service_fee_cents, total_cents, commission_bps, province,
+          summary_hash, summary_shown_at, payment_plan, idempotency_key, correlation_id,
+          pickup_address) values ('${seed.draftId}', 'P4822', '${uuidv7()}', '${seed.vendorId}',
+          'Real Store', '${seed.locationId}', 'pickup', 'SUMMARY_SHOWN', 1299, 0, 0, 0, 0, 0, 250,
+          1549, 500, 'MB', '${seed.draftHash}', now(), '{"walletCents": 0, "linkCents": 1549}',
+          'it-seed-draft', '${uuidv7()}',
+          '{"line1": "1 Main St", "city": "Winnipeg", "province": "MB", "postalCode": "R3C 1A1", "country": "CA"}');
+        insert into orders.order_items (id, order_id, product_id, name_snapshot, qty,
+          unit_price_cents, tax_category, tax_cents, position) values ('${uuidv7()}',
+          '${seed.draftId}', '${seed.productId}', 'Garri (white)', 1, 1299, 'basic_grocery', 0, 0);
         insert into orders.order_items (id, order_id, product_id, name_snapshot, qty,
           unit_price_cents, tax_category, tax_cents, position) values ('${uuidv7()}',
           '${seed.orderId}', '${seed.productId}', 'Garri (white)', 1, 1299, 'basic_grocery', 0, 0);
@@ -218,7 +257,14 @@ export default function setup(project: TestProject): () => void {
       const out = join(work, name);
       execFileSync(
         join(service, "node_modules/.bin/wrangler"),
-        ["deploy", "--dry-run", "--outdir", out, "--config", join(root, `services/${name}/wrangler.jsonc`)],
+        [
+          "deploy",
+          "--dry-run",
+          "--outdir",
+          out,
+          "--config",
+          join(root, `services/${name}/wrangler.jsonc`),
+        ],
         { cwd: join(root, `services/${name}`), stdio: "pipe", env: childEnv, timeout: LIMIT_MS },
       );
       return join(out, "index.js");
@@ -227,9 +273,14 @@ export default function setup(project: TestProject): () => void {
     const db = (role: string, password: string) =>
       `postgres://${role}:${password}@127.0.0.1:${port}/postgres`;
     const peers = {
-      catalogue: { db: db("svc_catalogue_app", pw.catalogue), script: bundle("catalogue-quotes-service") },
+      catalogue: {
+        db: db("svc_catalogue_app", pw.catalogue),
+        script: bundle("catalogue-quotes-service"),
+      },
       vendor: { db: db("svc_vendor_app", pw.vendor), script: bundle("vendor-service") },
       orders: { db: db("svc_orders_app", pw.orders), script: bundle("order-booking-service") },
+      users: { db: db("svc_user_app", pw.users), script: bundle("user-service") },
+      auth: { db: db("svc_auth_app", pw.auth), script: bundle("auth-security-service") },
     };
 
     const keyFile = process.env["TELNYX_STAGING_KEY_FILE"];

@@ -37,6 +37,9 @@ export function routes(
   return out;
 }
 
-export function publish(db: SqlDb, bindings: Readonly<Record<string, unknown>>): Promise<FlushResult> {
+export function publish(
+  db: SqlDb,
+  bindings: Readonly<Record<string, unknown>>,
+): Promise<FlushResult> {
   return flushOutbox({ db, store: outbox, send: queueSender(routes(bindings)) });
 }

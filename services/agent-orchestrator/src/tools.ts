@@ -1,5 +1,5 @@
 import { AGENT_TOOLS, CategorySlug, toOpenAiFunction } from "@heydovo/contracts";
-import { RpcError } from "@heydovo/sdk";
+import { normalize, RpcError } from "@heydovo/sdk";
 import type { IncomingMessage } from "@heydovo/sdk";
 
 import { checkConsent } from "./consent";
@@ -23,6 +23,8 @@ import type { RelayTool, UserProfile } from "./types";
  * a contract or a binding).
  */
 export const PHASE1_TOOLS = [
+  "save_onboarding_field",
+  "send_setup_link",
   "search_products",
   "search_services",
   "track",
@@ -157,7 +159,192 @@ async function homePoint(ctx: ToolContext, userId: string) {
   return home?.address.point;
 }
 
+/** user-service's onboarding steps still being collected in chat (§10). */
+const COLLECTING = new Set(["NEW", "LANGUAGE", "NAME", "ADDRESS"]);
+
+/** Moves the onboarding step on; a step user-service refuses (already past it) is not an error. */
+async function stepTo(
+  ctx: ToolContext,
+  userId: string,
+  step: "NAME" | "ADDRESS" | "SETUP_LINK_SENT",
+  data: { language?: "en" | "fr"; firstName?: string; addressId?: string },
+): Promise<boolean> {
+  if (ctx.services.user === undefined) return false;
+  try {
+    await ctx.services.user.setOnboardingStep(
+      { userId, step, data, idempotencyKey: `${ctx.keyBase}:step_${step.toLowerCase()}` },
+      { correlationId: ctx.correlationId },
+    );
+    return true;
+  } catch (error) {
+    if (error instanceof RpcError && error.code === "INVALID_TRANSITION") return false;
+    throw error;
+  }
+}
+
+/** A first name as a person writes it: letters, spaces, apostrophes and hyphens only. */
+const cleanName = (name: string) =>
+  name
+    .replace(/[^\p{L}\p{M}' -]/gu, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 60);
+
+/**
+ * The summary our code sent, sent again (after the first name was saved, D-129), and marked shown
+ * at order-booking (D-128 item 2, D-131: a confirmation is refused unless the current summary was
+ * marked within 30 minutes). An expired or changed summary is dropped: a new one is needed.
+ */
+export async function showSummaryAgain(ctx: ToolContext): Promise<ToolResult> {
+  const pending = ctx.state.pending;
+  const draftId = pending === undefined ? undefined : ctx.state.handles[pending.draft];
+  if (pending === undefined || draftId === undefined) return fail("no_summary");
+  if (ctx.services.orders === undefined) return fail("unavailable");
+  try {
+    await ctx.services.orders.markSummaryShown(
+      { draftId, summaryHash: pending.summaryHash, idempotencyKey: `${ctx.keyBase}:shown` },
+      { correlationId: ctx.correlationId },
+    );
+  } catch (error) {
+    if (
+      error instanceof RpcError &&
+      ["SUMMARY_CHANGED", "INVALID_TRANSITION", "NOT_FOUND"].includes(error.code)
+    ) {
+      delete ctx.state.pending;
+      return fail("summary_expired");
+    }
+    throw error;
+  }
+  const fr = ctx.state.locale === "fr";
+  ctx.outgoing.push({
+    text: pending.summaryText,
+    source: pending.refType === "order" ? "summary.product" : "summary.booking",
+    buttons: [
+      {
+        id: `confirm:${pending.summaryHash}`,
+        label:
+          pending.refType === "order"
+            ? fr
+              ? "Passer la commande"
+              : "Place order"
+            : fr
+              ? "Oui, réserver"
+              : "Yes, book",
+      },
+    ],
+  });
+  pending.shownAt = ctx.now;
+  pending.seq = ctx.message.seq + ctx.outgoing.length;
+  delete pending.needsName;
+  return { result: { ok: true, status: "summary_sent_again" }, endTurn: true };
+}
+
 const RUNNERS: { [N in Phase1Tool]: (args: Args<N>, ctx: ToolContext) => Promise<ToolResult> } = {
+  /**
+   * `onboarding_only`: a person still signing up (not verified), or the first name a delivery
+   * summary needs (D-129). Each answer goes to user-service; the step moves on in code.
+   */
+  async save_onboarding_field(args, ctx) {
+    const profile = await ctx.profile();
+    if (profile === undefined) return fail("account_unavailable");
+    const forSummary = args.field === "name" && ctx.state.pending?.needsName === true;
+    if (profile.verifiedAt !== undefined && !forSummary) return fail("already_set_up");
+    if (ctx.services.user === undefined) return fail("unavailable");
+    const meta = { correlationId: ctx.correlationId };
+    const userId = profile.userId;
+    const key = `${ctx.keyBase}:onb_${args.field}`;
+    const collecting = COLLECTING.has(profile.onboardingStep) && profile.verifiedAt === undefined;
+    if (args.field === "language" && args.language !== null) {
+      await ctx.services.user.updateProfile(
+        { userId, language: args.language, idempotencyKey: key },
+        meta,
+      );
+      ctx.state.locale = args.language;
+      if (collecting) await stepTo(ctx, userId, "NAME", { language: args.language });
+      return { result: { ok: true, status: "saved" } };
+    }
+    if (args.field === "name" && args.name !== null) {
+      const firstName = cleanName(args.name);
+      // Never invented (D-129): the name must be in the person's own latest message.
+      const own = ctx.message.kind === "text" ? normalize(ctx.message.text) : "";
+      if (firstName === "" || !own.includes(normalize(firstName))) return fail("invalid_name");
+      await ctx.services.user.updateProfile({ userId, firstName, idempotencyKey: key }, meta);
+      if (forSummary) return showSummaryAgain(ctx);
+      if (collecting) await stepTo(ctx, userId, "ADDRESS", { firstName });
+      return { result: { ok: true, status: "saved" } };
+    }
+    if (args.field === "address" && args.address !== null) {
+      const a = args.address;
+      try {
+        const saved = await ctx.services.user.addAddress(
+          {
+            userId,
+            address: {
+              line1: a.line1,
+              ...(a.line2 === null ? {} : { line2: a.line2 }),
+              city: a.city,
+              province: a.province,
+              postalCode: a.postalCode,
+              country: "CA",
+              ...(a.notes === null ? {} : { notes: a.notes }),
+            },
+            makeDefault: true,
+            idempotencyKey: key,
+          },
+          meta,
+        );
+        if (collecting) await stepTo(ctx, userId, "ADDRESS", { addressId: saved.addressId });
+        return {
+          result: {
+            ok: true,
+            status: "saved",
+            address: handleFor(ctx.state, "address", saved.addressId),
+          },
+        };
+      } catch (error) {
+        if (error instanceof RpcError && error.code === "NOT_SERVED") {
+          ctx.outgoing.push(fromTemplate("onboarding.not_served", ctx.state.locale, {}));
+          return { result: { ok: false, error: "not_served" }, endTurn: true };
+        }
+        if (error instanceof RpcError && error.code === "VALIDATION_FAILED")
+          return fail("address_not_found");
+        throw error;
+      }
+    }
+    return fail("invalid_arguments");
+  },
+
+  /** `onboarding_only`: the `setup` link (OTP, terms, PIN, email), texted by our code (§10). */
+  async send_setup_link(_args, ctx) {
+    const profile = await ctx.profile();
+    if (profile === undefined) return fail("account_unavailable");
+    if (profile.verifiedAt !== undefined) return fail("already_set_up");
+    if (ctx.services.auth === undefined || ctx.services.user === undefined)
+      return fail("unavailable");
+    // The chat steps first (§10): a first name and a saved address. user-service does not check it.
+    if (profile.firstName === undefined) return fail("missing_steps");
+    const addresses = await ctx.services.user.listAddresses(
+      { userId: profile.userId, page: {} },
+      { correlationId: ctx.correlationId },
+    );
+    if (addresses.items.length === 0) return fail("missing_steps");
+    if (
+      profile.onboardingStep !== "SETUP_LINK_SENT" &&
+      !(await stepTo(ctx, profile.userId, "SETUP_LINK_SENT", {}))
+    ) {
+      return fail("missing_steps");
+    }
+    const link = await ctx.services.auth.createSecureLink(
+      { purpose: "setup", userId: profile.userId, idempotencyKey: `${ctx.keyBase}:setup` },
+      { correlationId: ctx.correlationId },
+    );
+    ctx.outgoing.push({
+      ...fromTemplate("onboarding.setup_link", ctx.state.locale, { url: link.url }),
+      linkButton: { label: ctx.state.locale === "fr" ? "Ouvrir" : "Open", url: link.url },
+    });
+    return { result: { ok: true, status: "link_sent" }, endTurn: true };
+  },
+
   async search_products(args, ctx) {
     const profile = await verified(ctx);
     if (!isProfile(profile)) return profile;
@@ -396,10 +583,23 @@ export async function confirm(
     idempotencyKey: `${ctx.keyBase}:confirm`,
   };
   const meta = { correlationId: ctx.correlationId };
-  const out =
-    refType === "order"
-      ? await ctx.services.orders.requestConfirmation(input, meta)
-      : await ctx.services.orders.requestBookingConfirmation(input, meta);
+  let out;
+  try {
+    out =
+      refType === "order"
+        ? await ctx.services.orders.requestConfirmation(input, meta)
+        : await ctx.services.orders.requestBookingConfirmation(input, meta);
+  } catch (error) {
+    // A delivery for a customer with no first name (D-129): ask for it; the same summary follows.
+    if (error instanceof RpcError && error.code === "FIRST_NAME_REQUIRED") {
+      pending.needsName = true;
+      ctx.outgoing.push(
+        fromTemplate("onboarding.ask_name", ctx.state.locale, { forDelivery: true }),
+      );
+      return { result: { ok: false, error: "first_name_needed" }, endTurn: true };
+    }
+    throw error;
+  }
   const left = Math.round((Date.parse(out.expiresAt) - ctx.now) / 60_000);
   const minutes = Number.isFinite(left) ? Math.max(1, Math.min(120, left)) : 15;
   const url = out.pinLinkUrl ?? out.payLinkUrl;

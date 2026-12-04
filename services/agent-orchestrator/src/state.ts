@@ -21,6 +21,8 @@ export interface PendingSummary {
   /** The summary as sent, plain text: all the consent classifier may see. */
   summaryText: string;
   totalCents: number;
+  /** order-booking answered FIRST_NAME_REQUIRED (D-129): the name is asked, then this summary again. */
+  needsName?: boolean;
 }
 
 /** A refund amount our code showed for a cancellation (docs/ALGORITHMS.md §14; D-075). */
@@ -50,6 +52,8 @@ export interface ConversationState {
   /** When the handoff started (ms), and for which user: the timeout ends it (src/turn.ts). */
   handoffSince?: number;
   handoffUserId?: string;
+  /** Our code sent `onboarding.welcome` (once per conversation, §10). */
+  welcomed?: boolean;
   /** The provider message ids already handled, so a redelivered event is a no-op. */
   recent: string[];
 }

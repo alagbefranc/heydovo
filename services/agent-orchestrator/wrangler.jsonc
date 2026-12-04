@@ -49,6 +49,12 @@
       "entrypoint": "AgentOrchestratorApi",
     },
     { "binding": "ORDER_BOOKING", "service": "heydovo-order-booking-service", "entrypoint": "AgentApi" },
+    { "binding": "USER_SERVICE", "service": "heydovo-user-service", "entrypoint": "AgentApi" },
+    {
+      "binding": "AUTH_SECURITY",
+      "service": "heydovo-auth-security-service",
+      "entrypoint": "AgentApi",
+    },
   ],
   "queues": {
     "producers": [
@@ -96,6 +102,16 @@
           "entrypoint": "AgentOrchestratorApi",
         },
         // ORDER_BOOKING comes with order-booking-service's staging block (it has none yet).
+        {
+          "binding": "USER_SERVICE",
+          "service": "heydovo-user-service-staging",
+          "entrypoint": "AgentApi",
+        },
+        {
+          "binding": "AUTH_SECURITY",
+          "service": "heydovo-auth-security-service-staging",
+          "entrypoint": "AgentApi",
+        },
       ],
       "queues": {
         "producers": [

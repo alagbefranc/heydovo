@@ -259,7 +259,10 @@ export class ConversationDO extends DurableObject<Env> {
     if (state === undefined || phone === undefined) return "no_number";
     const mark = `ev:${input.event.id}`;
     if (state.recent.includes(mark)) return "duplicate";
-    if (state.recent.includes(`cancelled:${input.event.refId}`) && input.event.type === "order.cancelled") {
+    if (
+      state.recent.includes(`cancelled:${input.event.refId}`) &&
+      input.event.type === "order.cancelled"
+    ) {
       return "duplicate";
     }
     const update = updateFor(input.event, input.facts, input.ref, Date.now(), state.locale);

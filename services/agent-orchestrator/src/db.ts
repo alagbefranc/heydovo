@@ -152,7 +152,13 @@ export async function insertLog(tx: SqlTx, conversationId: string, log: TurnLog)
 
 export async function insertRoute(
   tx: SqlTx,
-  route: { refId: string; refType: "order" | "booking"; ref: string; conversationId: string; at: Date },
+  route: {
+    refId: string;
+    refType: "order" | "booking";
+    ref: string;
+    conversationId: string;
+    at: Date;
+  },
 ): Promise<void> {
   await tx.query(ROUTE_INSERT_SQL, [
     route.refId,

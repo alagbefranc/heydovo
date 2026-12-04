@@ -21,6 +21,8 @@ export default defineConfig({
           MESSAGING_GATEWAY: () => new Response("relay not running in unit tests", { status: 503 }),
           CATALOGUE: () => new Response("not running in unit tests", { status: 503 }),
           ORDER_BOOKING: () => new Response("not running in unit tests", { status: 503 }),
+          USER_SERVICE: () => new Response("not running in unit tests", { status: 503 }),
+          AUTH_SECURITY: () => new Response("not running in unit tests", { status: 503 }),
         },
         outboundService: () => new Response("outbound blocked in tests", { status: 599 }),
       },

@@ -78,7 +78,9 @@ const minutesUntil = (at: string | undefined, now: number): number | undefined =
 export function relativeWhen(at: string | undefined, now: number, locale: Locale) {
   const minutes = minutesUntil(at, now);
   if (minutes === undefined || minutes > 120) return undefined;
-  return locale === "fr" ? `dans environ ${String(minutes)} min` : `in about ${String(minutes)} min`;
+  return locale === "fr"
+    ? `dans environ ${String(minutes)} min`
+    : `in about ${String(minutes)} min`;
 }
 
 /** order-booking's own cancellation reasons (src/vendor.ts, src/jobs.ts, src/events.ts). */
@@ -92,7 +94,8 @@ const DECLINE_REASONS = new Set(["out_of_stock", "too_busy", "closing_soon", "ot
 function cancelReason(by: unknown, reason: unknown): string | undefined {
   if (by === "user") return "customer";
   if (by === "staff") return "support";
-  if (by === "vendor") return DECLINE_REASONS.has(String(reason)) ? "vendor_declined" : "vendor_cancelled";
+  if (by === "vendor")
+    return DECLINE_REASONS.has(String(reason)) ? "vendor_declined" : "vendor_cancelled";
   return SYSTEM_REASONS[String(reason)];
 }
 
@@ -156,7 +159,15 @@ export function updateFor(
     case "refund.issued": {
       // A cancellation's refund is already in order.cancelled; only the other refunds are told.
       const kind = d["reasonKind"];
-      if (["customer_cancelled", "vendor_declined", "auto_cancelled", "delivery_failed", "over_cap_cancel"].includes(String(kind)))
+      if (
+        [
+          "customer_cancelled",
+          "vendor_declined",
+          "auto_cancelled",
+          "delivery_failed",
+          "over_cap_cancel",
+        ].includes(String(kind))
+      )
         return undefined;
       return {
         key: "refund.issued",

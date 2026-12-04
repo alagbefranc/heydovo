@@ -6,7 +6,7 @@ Every contract is a **v1 draft** until its service is built. "From" says where a
 `documented` (written in the docs), `designed` (worked out in this package) or `mixed`.
 A named type such as `Uuid`, `Cents` or `E164` is defined in `src/common`.
 
-Totals: 145 methods (67 web-facing), 92 events, 22 agent tools, 50 templates.
+Totals: 145 methods (67 web-facing), 92 events, 22 agent tools, 54 templates.
 
 ## admin-service
 
@@ -467,6 +467,10 @@ French copy reviewed by a native speaker: **no**. Words to confirm: RAMASSAGE, P
 | `muse.link_sent` | customer | { clientName: string, purpose: "link" \| "order" \| "booking" \| "topup" \| "cancel", ref?: OrderRef, url: HttpsUrl, expiresMinutes: int } | open_link | yes | – |
 | `delivery.short_delay` | customer | { ref: OrderRef } | – | yes | – |
 | `marketing.footer_stop` | customer | {} | – | – | – |
+| `onboarding.welcome` | customer | {} | – | – | – |
+| `onboarding.ask_name` | customer | { forDelivery: boolean } | – | – | – |
+| `onboarding.not_served` | customer | {} | – | – | – |
+| `onboarding.setup_link` | customer | { url: HttpsUrl } | – | – | – |
 | `messaging.help` | customer | {} | – | – | – |
 | `messaging.start_confirmed` | customer | {} | – | – | – |
 | `vendor.new_order` | vendor | { ref: OrderRef, items: string, subtotalCents: PositiveCents, fulfilment: "delivery" \| "pickup", acceptMinutes: int } | accept, decline | yes | – |
@@ -490,11 +494,7 @@ French copy reviewed by a native speaker: **no**. Words to confirm: RAMASSAGE, P
 | Key | For | Written at step | Why |
 |---|---|---|---|
 | `otp.code` | customer | 6 | auth-security texts the one-time code (§9); also used for vendor staff phones and Muse linking. |
-| `onboarding.welcome` | customer | 16 | First reply to a new number: who Dovo is (an AI assistant) and the language choice (§10, LANGUAGE). |
-| `onboarding.ask_name` | customer | 16 | Onboarding NAME step (§10). |
 | `onboarding.ask_address` | customer | 16 | Onboarding ADDRESS step, with the WhatsApp location request (§10, CONVERSATION 'Channel rendering'). |
-| `onboarding.not_served` | customer | 16 | Address outside the served area: offer the waitlist (§10). |
-| `onboarding.setup_link` | customer | 16 | SETUP_LINK_SENT: the secure setup link (OTP, terms, PIN) (§10). |
 | `onboarding.reminder` | customer | 16 | The single reminder after 24 h of unfinished onboarding (§10). |
 | `onboarding.wallet_offer` | customer | 16 | WALLET_OFFERED step with a top-up link (§10). |
 | `wallet.topup_link` | customer | 16 | create_topup_link sends a secure top-up link; wallet.low_balance tells the user to ask for one. |

@@ -1069,6 +1069,64 @@ export const customerTemplates = defineTemplates({
     vars: z.strictObject({}),
     text: { en: () => STOP_LINE_EN, fr: () => STOP_LINE_FR },
   }),
+  "onboarding.welcome": template({
+    audience: "customer",
+    /**
+     * The first reply to a new number (§10): who Dovo is (an AI assistant) and what it needs to set
+     * the person up. Sent by agent-orchestrator's code when user-service creates the pending user.
+     */
+    vars: z.strictObject({}),
+    text: {
+      en: () =>
+        "Hi, I'm Dovo, Hey Dovo's AI assistant. I can order from local stores and book tradespeople for you. To set you up, what's your first name? You can write in English or French.",
+      fr: () =>
+        "Bonjour, je suis Dovo, l'assistant IA de Hey Dovo. Je peux commander dans les commerces du quartier et réserver des gens de métier pour vous. Pour commencer, quel est votre prénom? Vous pouvez m'écrire en français ou en anglais.",
+    },
+  }),
+  "onboarding.ask_name": template({
+    audience: "customer",
+    /**
+     * The first name, asked by our code: at onboarding's NAME step, or at a delivery summary when
+     * order-booking answers FIRST_NAME_REQUIRED (D-129: the courier needs it; never invented).
+     */
+    vars: z.strictObject({ forDelivery: z.boolean() }),
+    text: {
+      en: (v) =>
+        v.forDelivery
+          ? "Before I place it: what first name should the driver ask for?"
+          : "What's your first name?",
+      fr: (v) =>
+        v.forDelivery
+          ? "Avant de passer la commande : quel prénom le livreur doit-il demander?"
+          : "Quel est votre prénom?",
+    },
+  }),
+  "onboarding.not_served": template({
+    audience: "customer",
+    /** The address is outside the served area (§10): no waitlist method exists yet, so no promise. */
+    vars: z.strictObject({}),
+    text: {
+      en: () =>
+        "Sorry, Hey Dovo doesn't serve that address yet. If you have another address in Canada, send it and I'll check it.",
+      fr: () =>
+        "Désolé, Hey Dovo ne dessert pas encore cette adresse. Si vous avez une autre adresse au Canada, envoyez-la-moi et je vérifierai.",
+    },
+  }),
+  "onboarding.setup_link": template({
+    audience: "customer",
+    /**
+     * SETUP_LINK_SENT (§10): the secure `setup` link, where the person confirms a code, accepts the
+     * terms, sets a PIN and adds an email. Also sent in place of a PIN reset to someone who never
+     * set a PIN (D-130 item 1).
+     */
+    vars: z.strictObject({ url: HttpsUrl }),
+    text: {
+      en: (v) =>
+        `Almost done. Finish setting up your account on this secure page (it takes a minute): ${v.url} Your PIN is only ever entered there, never in chat.`,
+      fr: (v) =>
+        `C'est presque fini. Terminez la création de votre compte sur cette page sécurisée (une minute) : ${v.url} Votre NIP s'entre seulement là, jamais dans la conversation.`,
+    },
+  }),
   "messaging.help": template({
     audience: "customer",
     /**

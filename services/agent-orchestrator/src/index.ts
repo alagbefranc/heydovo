@@ -92,7 +92,9 @@ export default {
             return;
           }
           // Not ours to act on yet (PLAN-step16.md: the events still to handle): never retried.
-          log.info("event_ignored", { type: typeof type === "string" ? type.slice(0, 60) : "none" });
+          log.info("event_ignored", {
+            type: typeof type === "string" ? type.slice(0, 60) : "none",
+          });
           message.ack();
         } catch (error) {
           log.error("event_failed", { errorType: error instanceof Error ? error.name : "unknown" });

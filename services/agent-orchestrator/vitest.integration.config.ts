@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { appendFileSync, readFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { appendFileSync, readdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 import { cloudflareTest } from "@cloudflare/vitest-plugin";
 import { baseTest } from "@heydovo/config/vitest";
@@ -27,9 +27,14 @@ const notRunning = (name: string) => () =>
 /** A peer's real Worker as Wrangler bundled it (global-setup.ts), on its own database role. */
 const peer = (service: string, p: { db: string; script: string }) => ({
   name: `heydovo-${service}`,
-  modules: true,
-  scriptPath: p.script,
   modulesRoot: dirname(p.script),
+  // The bundle and any WebAssembly beside it (auth-security's argon2).
+  modules: [
+    { type: "ESModule" as const, path: p.script },
+    ...readdirSync(dirname(p.script))
+      .filter((f) => f.endsWith(".wasm"))
+      .map((f) => ({ type: "CompiledWasm" as const, path: join(dirname(p.script), f) })),
+  ].map((m) => ({ ...m, contents: readFileSync(m.path) })),
   compatibilityDate: "2026-11-01",
   compatibilityFlags: ["nodejs_compat"],
   bindings: { SERVICE_NAME: service, ENVIRONMENT: "local", LOG_LEVEL: "warn" },
@@ -108,6 +113,26 @@ export default defineConfig({
                 DELIVERY: notRunning("delivery-service"),
                 AUTH: notRunning("auth-security-service"),
                 VENDORS: { name: "heydovo-vendor-service", entrypoint: "OrderBookingApi" },
+              },
+            },
+            peer("user-service", it.peers.users),
+            {
+              ...peer("auth-security-service", it.peers.auth),
+              // Made-up local values (its wrangler.jsonc's and its unit tests'): no Supabase is
+              // called; links are made under a test host.
+              bindings: {
+                SERVICE_NAME: "auth-security-service",
+                ENVIRONMENT: "local",
+                LOG_LEVEL: "warn",
+                SUPABASE_URL: "http://127.0.0.1:54321",
+                SUPABASE_JWKS_URL: "http://127.0.0.1:54321/auth/v1/.well-known/jwks.json",
+                SECURE_LINK_BASE_URL: "https://heydovo.test/l/",
+              },
+              serviceBindings: {
+                USER_SERVICE: {
+                  name: "heydovo-user-service",
+                  entrypoint: "AuthSecurityProfileApi",
+                },
               },
             },
             {

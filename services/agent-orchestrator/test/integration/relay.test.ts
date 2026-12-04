@@ -4,7 +4,10 @@ import { describe, expect, inject, it } from "vitest";
 
 import { classifierMessages, parseVerdict } from "../../src/consent";
 import type { ConversationDO, ReceiveResult } from "../../src/conversation";
-import { relayFrom } from "../../src/services";
+import { uuidv7 } from "../../src/lib/ids";
+import { relayFrom, servicesFrom } from "../../src/services";
+import { newState } from "../../src/state";
+import type { ConversationState } from "../../src/state";
 import { received, withSummary } from "../helpers";
 import type { Integration } from "./global-setup";
 
@@ -20,6 +23,19 @@ const skip = it_.skip;
 const liveSkip = it_.skip ?? it_.liveSkip;
 
 async function send(phone: string, text: string): Promise<ReceiveResult> {
+  // Not a new number (that gets the onboarding welcome, no model): its user exists at user-service
+  // and was already welcomed.
+  await servicesFrom(env).user?.createPending(
+    { phoneE164: phone, idempotencyKey: `it-pending-${phone.slice(-4)}` },
+    { correlationId: uuidv7() },
+  );
+  await runInDurableObject(
+    env.CONVERSATIONS.get(env.CONVERSATIONS.idFromName(phone)),
+    async (_i: ConversationDO, ctx) => {
+      const state = (await ctx.storage.get<ConversationState>("state")) ?? newState();
+      await ctx.storage.put("state", { ...state, welcomed: true });
+    },
+  );
   const event = received({}, { fromE164: phone, textRedacted: text });
   return env.CONVERSATIONS.get(env.CONVERSATIONS.idFromName(phone)).receive({
     phoneE164: phone,

@@ -8,9 +8,28 @@ import type { RelayMessage } from "./types";
  * the model only as handles (src/state.ts).
  */
 
-export const PROMPT_VERSION = "2026-12-04.1";
+export const PROMPT_VERSION = "2026-12-04.2";
 
-export function systemPrompt(locale: Locale, firstName?: string): string {
+/** What our code knows of the account, for the prompt (never text from the person). */
+export type AccountNote =
+  { kind: "ready" } | { kind: "signing_up"; step: string; hasName: boolean } | { kind: "unknown" };
+
+function accountLine(account: AccountNote): string {
+  switch (account.kind) {
+    case "ready":
+      return "Account: set up.";
+    case "signing_up":
+      return `Account: still signing up (step ${account.step.replace(/[^A-Z_]/g, "")}; first name ${account.hasName ? "saved" : "missing"}).`;
+    case "unknown":
+      return "Account: unknown (our system could not check it just now).";
+  }
+}
+
+export function systemPrompt(
+  locale: Locale,
+  firstName?: string,
+  account: AccountNote = { kind: "unknown" },
+): string {
   const language = locale === "fr" ? "French (Canadian)" : "English";
   // The customer chose their name: letters, spaces, apostrophes and hyphens only, never instructions.
   const name = (firstName ?? "")
@@ -32,6 +51,9 @@ export function systemPrompt(locale: Locale, firstName?: string): string {
     "7. Never tell the person to type a keyword such as YES or STOP; ask naturally, for example 'Want me to place it?'.",
     "8. If someone is in danger (gas, fire, sparks, carbon monoxide), tell them to leave and call 911 first.",
     "9. Say you are an AI assistant if asked. If the person asks for a human, call handoff_to_human.",
+    "10. The 'Account:' line below comes from our system. While the person is still signing up, help them finish before anything else: ask naturally for what is missing (their first name, then their home address), save each answer with save_onboarding_field, then call send_setup_link. If they asked for something first, say you will do it as soon as they are set up.",
+    "11. If our system asked the person for their first name for a delivery, save their answer with save_onboarding_field (field name).",
+    accountLine(account),
   ]
     .filter((line) => line !== "")
     .join("\n");
@@ -68,8 +90,9 @@ export function buildMessages(
   locale: Locale,
   history: readonly RelayMessage[],
   firstName?: string,
+  account?: AccountNote,
 ): RelayMessage[] {
-  return [{ role: "system", content: systemPrompt(locale, firstName) }, ...history];
+  return [{ role: "system", content: systemPrompt(locale, firstName, account) }, ...history];
 }
 
 /** A customer's message as it enters the history: masked by the gateway, scrubbed again here. */

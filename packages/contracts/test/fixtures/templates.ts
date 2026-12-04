@@ -442,6 +442,22 @@ export const TEMPLATE_FIXTURES: {
     valid: [{}],
     invalid: [{ keyword: "HELP" }, null],
   },
+  "onboarding.welcome": {
+    valid: [{}],
+    invalid: [{ name: "Ada" }, null],
+  },
+  "onboarding.ask_name": {
+    valid: [{ forDelivery: true }, { forDelivery: false }],
+    invalid: [{}, { forDelivery: "yes" }],
+  },
+  "onboarding.not_served": {
+    valid: [{}],
+    invalid: [{ city: "Iqaluit" }, null],
+  },
+  "onboarding.setup_link": {
+    valid: [{ url: "https://heydovo.com/l/abc123" }],
+    invalid: [{}, { url: "http://heydovo.com/l/abc123" }],
+  },
 
   // --- Vendor -----------------------------------------------------------------------------------
   "vendor.new_order": {

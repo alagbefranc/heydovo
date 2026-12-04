@@ -13,10 +13,9 @@ import type { RelayMessage, RelayRefusal, RelayTool, RelayToolCall } from "./typ
 /**
  * The other services, through packages/sdk's typed clients (contract input and output, the caller
  * table, timeouts, retries). Bound: messaging-gateway's relay (AgentOrchestratorRelayApi),
- * catalogue-quotes (CATALOGUE → AgentOrchestratorApi) and order-booking (ORDER_BOOKING → AgentApi).
- * user-service and auth-security are bound once their entrypoint for this service is merged and
- * infra/bindings/allow-list.json lists it (both guarded): services/agent-orchestrator/PLAN-step16.md.
- * Until then each is `undefined`, and every tool that needs it answers "unavailable" (fails closed).
+ * catalogue-quotes (CATALOGUE → AgentOrchestratorApi), order-booking (ORDER_BOOKING → AgentApi),
+ * user-service (USER_SERVICE → AgentApi) and auth-security (AUTH_SECURITY → AgentApi; links only).
+ * A binding that is missing is `undefined`, and every tool that needs it answers "unavailable".
  */
 
 const caller = "agent-orchestrator" as const;
@@ -53,7 +52,13 @@ const clients = (bindings: Record<string, unknown>) => {
       orders &&
       createRpcClient(orderBookingMethods, orders, {
         caller,
-        methods: ["requestConfirmation", "requestBookingConfirmation", "getStatus", "cancel"],
+        methods: [
+          "requestConfirmation",
+          "requestBookingConfirmation",
+          "markSummaryShown",
+          "getStatus",
+          "cancel",
+        ],
       }),
   };
 };

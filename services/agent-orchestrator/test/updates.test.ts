@@ -28,11 +28,16 @@ describe("status updates: one template per event, no model (src/updates.ts)", ()
 
   it("order.confirmed and order.accepted name the store and a relative time", () => {
     expect(
-      rendered(updateFor(event("order.confirmed", { fulfilment: "pickup" }), facts, "D4821", NOW, "en")),
+      rendered(
+        updateFor(event("order.confirmed", { fulfilment: "pickup" }), facts, "D4821", NOW, "en"),
+      ),
     ).toContain("Order D4821 from Real Store is confirmed");
     const etaAt = new Date(NOW + 20 * 60_000).toISOString();
     expect(
-      rendered(updateFor(event("order.accepted", {}), { ...facts, etaAt }, "D4821", NOW, "fr"), "fr"),
+      rendered(
+        updateFor(event("order.accepted", {}), { ...facts, etaAt }, "D4821", NOW, "fr"),
+        "fr",
+      ),
     ).toContain("dans environ 20 min");
     // No arrival time: nothing rather than an invented one.
     expect(updateFor(event("order.accepted", {}), facts, "D4821", NOW, "en")).toBeUndefined();
@@ -40,13 +45,21 @@ describe("status updates: one template per event, no model (src/updates.ts)", ()
 
   it("order.cancelled names only reasons order-booking really gives; refunds go to the card", () => {
     const cancelled = (by: string, reason: string) =>
-      updateFor(event("order.cancelled", { by, reason, refundCents: 3447 }), facts, "D4821", NOW, "en");
+      updateFor(
+        event("order.cancelled", { by, reason, refundCents: 3447 }),
+        facts,
+        "D4821",
+        NOW,
+        "en",
+      );
     expect(rendered(cancelled("system", "not accepted in time"))).toContain(
       "did not accept it in time",
     );
     expect(rendered(cancelled("vendor", "out_of_stock"))).toContain("could not take it");
     expect(rendered(cancelled("staff", "anything"))).toContain("support team");
-    expect(rendered(cancelled("user", "customer asked"))).toContain("$34.47 goes back to your card");
+    expect(rendered(cancelled("user", "customer asked"))).toContain(
+      "$34.47 goes back to your card",
+    );
     expect(cancelled("system", "courier above the cap")).toBeUndefined();
   });
 
@@ -62,7 +75,9 @@ describe("status updates: one template per event, no model (src/updates.ts)", ()
       ),
     );
     expect(text).toContain("in about 30 min");
-    expect(updateFor(event("delivery.picked_up", { etaAt }), facts, "D4821", NOW, "en")).toBeUndefined();
+    expect(
+      updateFor(event("delivery.picked_up", { etaAt }), facts, "D4821", NOW, "en"),
+    ).toBeUndefined();
     const refund = (reasonKind: string) =>
       updateFor(
         event("refund.issued", { refId: ORDER, amountCents: 500, reasonKind }),
@@ -76,7 +91,9 @@ describe("status updates: one template per event, no model (src/updates.ts)", ()
   });
 
   it("relative times only up to two hours (the customer's time zone is not known)", () => {
-    expect(relativeWhen(new Date(NOW + 5 * 60_000).toISOString(), NOW, "en")).toBe("in about 5 min");
+    expect(relativeWhen(new Date(NOW + 5 * 60_000).toISOString(), NOW, "en")).toBe(
+      "in about 5 min",
+    );
     expect(relativeWhen(new Date(NOW + 3 * 3_600_000).toISOString(), NOW, "en")).toBeUndefined();
     expect(relativeWhen(undefined, NOW, "en")).toBeUndefined();
   });
@@ -105,7 +122,8 @@ describe("Durable Object history keeps 12 months at most (§22)", () => {
 describe("src/db.ts statements are the ones pgTAP runs (infra/db/tests/32_agent.sql)", () => {
   it("each statement appears verbatim", () => {
     const statements = Object.entries(db as Record<string, unknown>).filter(
-      (entry): entry is [string, string] => entry[0].endsWith("_SQL") && typeof entry[1] === "string",
+      (entry): entry is [string, string] =>
+        entry[0].endsWith("_SQL") && typeof entry[1] === "string",
     );
     expect(statements.length).toBeGreaterThan(10);
     for (const [name, sql] of statements) {

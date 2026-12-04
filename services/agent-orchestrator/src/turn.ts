@@ -1,5 +1,5 @@
-import type { Locale } from "@heydovo/contracts";
-import { cancelDecision, decideConsent, normalize, SUMMARY_TTL_MS } from "@heydovo/sdk";
+import type { Locale, TemplateKey } from "@heydovo/contracts";
+import { cancelDecision, decideConsent, normalize, RpcError, SUMMARY_TTL_MS } from "@heydovo/sdk";
 import type { IncomingMessage } from "@heydovo/sdk";
 
 import { classifierMessages, parseVerdict } from "./consent";
@@ -8,6 +8,7 @@ import { fromTemplate } from "./messages";
 import type { Outgoing } from "./messages";
 import { detectLocale, emergencyHazard, redactionReply } from "./prechecks";
 import { buildMessages, customerTurn, untrusted } from "./prompt";
+import type { AccountNote } from "./prompt";
 import { allowSetFrom, filterReply } from "./reply-filter";
 import type { Relay, Services } from "./services";
 import { commitHistory } from "./state";
@@ -53,6 +54,7 @@ export interface TurnOutcome {
     | "emergency"
     | "secret"
     | "help"
+    | "onboarding"
     | "cancel_fast_path"
     | "handoff_active"
     | "unsupported"
@@ -121,6 +123,16 @@ export async function runTurn(
   };
   const now = deps.now();
   const generic = () => fromTemplate("error.generic", locale, {});
+  // The sender's account, loaded once per turn: user-service's profile, or a pending user created
+  // for a new number (§10), so the conversation knows its user id (agent.conversations, erasure).
+  let cachedAccount: Promise<Account> | undefined;
+  const account = () => {
+    cachedAccount ??= loadAccount(deps, state.locale).then((found) => {
+      if (found.profile !== undefined) facts.userId = found.profile.userId;
+      return found;
+    });
+    return cachedAccount;
+  };
 
   // 1. No model: an emergency, then a hidden secret, then a person in charge.
   const hazard = emergencyHazard(text);
@@ -128,8 +140,13 @@ export async function runTurn(
     return done("emergency", [fromTemplate("emergency.safety_first", locale, { hazard })]);
   }
   const secret = redactionReply(inbound.redactions);
-  if (secret !== undefined) return done("secret", [fromTemplate(secret.key, locale, secret.vars)]);
-  const helpWord = normalize(text).replace(/[.!?]+$/, "").trim();
+  if (secret !== undefined) {
+    const reply = await secretWithLink(secret, (await account()).profile, deps, locale);
+    return done("secret", [reply]);
+  }
+  const helpWord = normalize(text)
+    .replace(/[.!?]+$/, "")
+    .trim();
   if (HELP_WORDS.has(helpWord)) {
     // AIDE is the French keyword: answer it in French whatever the stored language.
     if (helpWord === "aide") state.locale = "fr";
@@ -153,7 +170,6 @@ export async function runTurn(
       ? { from: "customer", seq, kind: "button", id: inbound.buttonId }
       : { from: "customer", seq, kind: "text", text };
   let modelCalls = 0;
-  let cachedProfile: Promise<UserProfile | undefined> | undefined;
   const ctx: ToolContext = {
     state,
     services: deps.services,
@@ -178,14 +194,23 @@ export async function runTurn(
       );
       return out.kind === "ok" ? parseVerdict(out.content) : undefined;
     },
-    profile: () => {
-      cachedProfile ??= loadProfile(deps).then((profile) => {
-        if (profile !== undefined) facts.userId = profile.userId;
-        return profile;
-      });
-      return cachedProfile;
-    },
+    profile: async () => (await account()).profile,
   };
+
+  // A new number (its pending user at step NEW): our code introduces Dovo (an AI assistant) and
+  // asks for the first missing step, once per conversation (a retried turn or a first message that
+  // was a hidden secret still gets it); the request, if any, stays in the history.
+  const opening = (await account()).profile;
+  if (
+    state.welcomed !== true &&
+    opening !== undefined &&
+    opening.verifiedAt === undefined &&
+    opening.onboardingStep === "NEW"
+  ) {
+    state.welcomed = true;
+    commitHistory(state, [...state.history, customerTurn(text || "(tapped a button)")], now);
+    return done("onboarding", [fromTemplate("onboarding.welcome", locale, {})]);
+  }
 
   // 2a. A cancellation whose full refund our code showed: its button or a confirming word only,
   //     in the very next message, within 30 minutes (D-075). Anything else closes it.
@@ -244,8 +269,19 @@ export async function runTurn(
   let toolCalls = 0;
   let regenerated = false;
   let note: RelayMessage | undefined;
-  const firstName = (await ctx.profile())?.firstName;
-  const verified = isVerified(await ctx.profile());
+  const profile = await ctx.profile();
+  const firstName = profile?.firstName;
+  const verified = isVerified(profile);
+  const accountNote: AccountNote =
+    profile === undefined
+      ? { kind: "unknown" }
+      : verified
+        ? { kind: "ready" }
+        : {
+            kind: "signing_up",
+            step: profile.onboardingStep,
+            hasName: profile.firstName !== undefined,
+          };
 
   while (modelCalls < MAX_MODEL_CALLS) {
     modelCalls += 1;
@@ -253,6 +289,7 @@ export async function runTurn(
       locale,
       note === undefined ? history : [...history, note],
       firstName,
+      accountNote,
     );
     const out = await deps.relay(
       {
@@ -350,14 +387,75 @@ function outcomeOf(result: Record<string, unknown>): string {
 const isVerified = (profile: UserProfile | undefined) =>
   profile?.verifiedAt !== undefined && profile.status === "active";
 
-async function loadProfile(deps: TurnDeps): Promise<UserProfile | undefined> {
-  if (deps.services.user === undefined) return undefined;
+interface Account {
+  profile?: UserProfile;
+  /** The pending user was created by this turn: a new number. */
+  created: boolean;
+}
+
+/** getByPhone; an unknown number gets its pending user (§10). Unreachable → no profile. */
+async function loadAccount(deps: TurnDeps, locale: Locale): Promise<Account> {
+  const user = deps.services.user;
+  if (user === undefined) return { created: false };
+  const meta = { correlationId: deps.correlationId };
   try {
-    return await deps.services.user.getByPhone(
-      { phoneE164: deps.phoneE164 },
+    const profile = await user.getByPhone({ phoneE164: deps.phoneE164 }, meta);
+    return profile.status === "closed" ? { created: false } : { profile, created: false };
+  } catch (error) {
+    if (!(error instanceof RpcError) || error.code !== "NOT_FOUND") {
+      deps.log.warn("profile_unavailable", {
+        code: error instanceof RpcError ? error.code : "unexpected",
+      });
+      return { created: false };
+    }
+  }
+  try {
+    const out = await user.createPending(
+      { phoneE164: deps.phoneE164, language: locale, idempotencyKey: `${deps.keyBase}:pending` },
+      meta,
+    );
+    // A closed account is never brought back here: no profile (re-signup is [CONFIRM owner]).
+    if (out.user.status === "closed") return { created: false };
+    return { profile: out.user, created: out.created };
+  } catch (error) {
+    deps.log.warn("pending_user_failed", {
+      code: error instanceof RpcError ? error.code : "unexpected",
+    });
+    return { created: false };
+  }
+}
+
+/**
+ * A hidden PIN with a link to change it: `pin_reset` for an account with a PIN, or the `setup` link
+ * for someone who never set one (D-130 item 1). Any failure keeps the reply without a link.
+ */
+async function secretWithLink(
+  secret: { key: TemplateKey; vars: Record<string, unknown> },
+  profile: UserProfile | undefined,
+  deps: TurnDeps,
+  locale: Locale,
+): Promise<Outgoing> {
+  const plain = fromTemplate(secret.key, locale, secret.vars);
+  const auth = deps.services.auth;
+  if (secret.key !== "secret.exposed_warning" || secret.vars["kind"] !== "pin") return plain;
+  if (profile === undefined || auth === undefined) return plain;
+  const hasPin = profile.verifiedAt !== undefined;
+  try {
+    const link = await auth.createSecureLink(
+      {
+        purpose: hasPin ? "pin_reset" : "setup",
+        userId: profile.userId,
+        idempotencyKey: `${deps.keyBase}:secret_link`,
+      },
       { correlationId: deps.correlationId },
     );
-  } catch {
-    return undefined;
+    return hasPin
+      ? fromTemplate("secret.exposed_warning", locale, { kind: "pin", resetUrl: link.url })
+      : fromTemplate("secret.reminder", locale, { setupUrl: link.url });
+  } catch (error) {
+    deps.log.warn("secret_link_failed", {
+      code: error instanceof RpcError ? error.code : "unexpected",
+    });
+    return plain;
   }
 }
