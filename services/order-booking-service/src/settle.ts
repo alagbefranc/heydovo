@@ -1,4 +1,5 @@
 import type { CaptureSplits, RefundReasonKind } from "@heydovo/contracts";
+import { remoteCode } from "@heydovo/sdk";
 import type { z } from "zod";
 
 import { SYSTEM } from "./deps";
@@ -140,7 +141,21 @@ export function captureAll(order: OrderRow): Settlement[] {
   return out;
 }
 
-/** Takes every undone step of the order, in order; stops at the first failure (retried later). */
+/**
+ * A definite refusal that sending again cannot change (a 4xx answer other than 429), as opposed
+ * to an outage, a timeout or a rate limit, which pass.
+ */
+function refusedForGood(error: unknown): string | undefined {
+  const remote = remoteCode(error);
+  if (remote === undefined || remote.status < 400 || remote.status >= 500) return undefined;
+  return remote.status === 429 ? undefined : remote.code;
+}
+
+/**
+ * Takes every undone step of the order, in order; stops at the first failure that may pass (retried
+ * later). A step refused for good is marked done and `refused`, ops are told, and the rest go on,
+ * so one refusal never holds back the customer's money.
+ */
 export async function settle(deps: Deps, orderId: string, correlationId: string): Promise<void> {
   const order = await deps.store.tx(SYSTEM, (tx) => tx.order(orderId));
   if (order === undefined) return;
@@ -148,6 +163,7 @@ export async function settle(deps: Deps, orderId: string, correlationId: string)
   const call = { correlationId, retry: "same-key-once" as const };
   for (const step of order.settlements) {
     if (step.done === true) continue;
+    let refused = false;
     try {
       const idempotencyKey = step.key;
       switch (step.kind) {
@@ -204,9 +220,14 @@ export async function settle(deps: Deps, orderId: string, correlationId: string)
           await deps.clients.delivery.cancel({ deliveryId: step.deliveryId, idempotencyKey }, call);
           break;
       }
-    } catch {
-      log.warn("settlement pending", { orderId: order.id, step: step.kind });
-      return;
+    } catch (error) {
+      const code = refusedForGood(error);
+      if (code === undefined) {
+        log.warn("settlement pending", { orderId: order.id, step: step.kind });
+        return;
+      }
+      log.error("settlement refused", { orderId: order.id, step: step.kind, code });
+      refused = true;
     }
     await deps.store.tx(
       SYSTEM,
@@ -215,6 +236,7 @@ export async function settle(deps: Deps, orderId: string, correlationId: string)
         const mine = fresh?.settlements.find((s) => s.key === step.key);
         if (fresh === undefined || mine === undefined) return;
         mine.done = true;
+        if (refused) mine.refused = true;
         // An approval id is one-use proof (§20): not kept once the wallet has it.
         if (mine.kind === "refund") delete mine.approvalIds;
         await tx.saveOrder(fresh);

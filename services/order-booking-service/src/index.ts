@@ -27,6 +27,9 @@ import type { Store } from "./store";
 const notYet = (what: string) => () => Promise.reject(new Error(`${what} is not built yet`));
 const offline = new Proxy({}, { get: () => notYet("this service binding") });
 const noStore: Store = { tx: notYet("the Postgres store") };
+/** The store the Worker runs on: the stand-in until the Postgres store is built. */
+const STORE: Store = noStore;
+let toldNoStore = false;
 
 const handlersCache = new WeakMap<object, Handlers>();
 
@@ -39,7 +42,7 @@ function handlersFor(env: Env): Handlers {
     createLogger({ service: serviceNameOf(env), correlationId: uuidv7() }),
   );
   const deps: Deps = {
-    store: noStore,
+    store: STORE,
     now: () => Date.now(),
     logger: (correlationId) =>
       createLogger({ service: config.SERVICE_NAME, correlationId, level: config.LOG_LEVEL }),
@@ -193,6 +196,16 @@ export default {
 
   /** The minute's sweep: timeouts, pending courier bookings and wallet steps (src/jobs.ts). */
   async scheduled(_controller, env): Promise<void> {
+    if (STORE === noStore) {
+      // Nothing to sweep without the store: said once per isolate, not thrown every minute.
+      if (!toldNoStore) {
+        toldNoStore = true;
+        createLogger({ service: serviceNameOf(env), correlationId: uuidv7() }).warn(
+          "sweep skipped: the Postgres store is not built yet",
+        );
+      }
+      return;
+    }
     await handlersFor(env).runDue(uuidv7());
   },
 } satisfies ExportedHandler<Env>;

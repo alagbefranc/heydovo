@@ -203,10 +203,19 @@ const HANDLERS: { [K in Type]: Handler<K> } = {
     await settle(deps, data.refId, event.correlationId);
   },
 
+  /**
+   * The order's own link payment failed for good (its user, its amount): FAILED. Anything else
+   * (another user, the extra's amount, a wallet method) changes nothing; the meaning is pinned
+   * with wallet-payments-service's step (docs/PENDING.md).
+   */
   "payment.failed": async (deps, data) => {
-    if (data.refType !== "order") return;
+    if (data.refType !== "order" || data.method !== "link") return;
     await withOrder(deps, SYSTEM, data.refId, async (tx, order) => {
-      if (order.status === "AWAITING_PAYMENT") {
+      const own =
+        order.userId === data.userId &&
+        order.paymentPlan.linkCents > 0 &&
+        data.amountCents === order.paymentPlan.linkCents;
+      if (own && order.status === "AWAITING_PAYMENT") {
         await transition(tx, deps.now, order, "FAILED", { kind: "system" }, data.reasonCode);
       }
     }).catch(ignoreMissing);

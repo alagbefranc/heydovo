@@ -265,6 +265,30 @@ describe("payment events (never confirmed without a matching PIN or payment)", (
     });
   });
 
+  it("payment.failed fails the order only for its own link payment (its user, its amount)", async () => {
+    const t = setup();
+    t.control.hasCard = false;
+    const d = await draft(t);
+    await t.h.requestConfirmation(
+      { draftId: d.draftId, summaryHash: d.summaryHash, idempotencyKey: key() },
+      meta(),
+    );
+    const failed = {
+      userId: USER,
+      refType: "order" as const,
+      refId: d.draftId,
+      amountCents: 3197,
+      method: "link" as const,
+      reasonCode: "card_declined",
+    };
+    await t.deliver(walletPaymentsEvents["payment.failed"], { ...failed, userId: OTHER_USER });
+    await t.deliver(walletPaymentsEvents["payment.failed"], { ...failed, amountCents: 200 });
+    await t.deliver(walletPaymentsEvents["payment.failed"], { ...failed, method: "wallet" });
+    expect(t.order(d.draftId).status).toBe("AWAITING_PAYMENT");
+    await t.deliver(walletPaymentsEvents["payment.failed"], failed);
+    expect(t.order(d.draftId).status).toBe("FAILED");
+  });
+
   it("the payment link expires unpaid: EXPIRED by the sweep", async () => {
     const t = setup();
     t.control.hasCard = false;

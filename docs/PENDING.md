@@ -151,6 +151,9 @@ A merge to the default branch that touches services/messaging-gateway, packages/
 
 ## For Claude (engineering)
 
+### Step 13 (order-booking-service)
+- [ ] Claude, step 12 (wallet-payments): pin what `payment.failed` means. order-booking reads it as "this order's own link payment failed for good" (its user, `method: "link"`, the order's link amount) and fails an order still AWAITING_PAYMENT; anything else changes nothing. The wallet publishes it only then (not for one declined try on a link the customer can still pay), or says otherwise and the consumer changes with it.
+
 ### Telnyx (D-072)
 - [x] The redesign: docs/design/telnyx-assistant.md, rewritten for Telnyx's omnichannel pattern (D-077). Approved with its eight new rules (D-078); aligning the docs it changes is the item below.
 - [x] ~~The greeting-only assistant (D-075)~~: superseded by step 8 (the gateway went live on the number first, 2026-12-03); it was never created.

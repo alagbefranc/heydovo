@@ -98,6 +98,8 @@ export function setup() {
       remainingCents?: number;
     },
     hasCard: true,
+    /** How long the wallet's payment links live. */
+    linkMinutes: 30,
     vendorStatus: "approved" as "approved" | "paused",
     paused: false,
   };
@@ -111,7 +113,7 @@ export function setup() {
     release: (input) => ({ holdId: input.holdId, releasedCents: input.amountCents ?? 0 }),
     createPaymentLink: () => ({
       url: "https://pay.example.test/l/abc",
-      expiresAt: iso(now() + 30 * MINUTE),
+      expiresAt: iso(now() + control.linkMinutes * MINUTE),
     }),
     refund: (input) => ({
       refundId: uuidv7(now()),

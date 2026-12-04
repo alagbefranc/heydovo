@@ -42,7 +42,12 @@ export interface LineRow {
  * after commit (src/settle.ts); one that fails stays undone and the sweep tries it again with the
  * same idempotency key, so it is taken once.
  */
-export type Settlement = { key: string; done?: boolean } & (
+export type Settlement = {
+  key: string;
+  done?: boolean;
+  /** Refused for good by the other service (never retried; ops told by an error log). */
+  refused?: boolean;
+} & (
   | { kind: "release"; holdId: string; amountCents?: number | undefined }
   | {
       kind: "capture";

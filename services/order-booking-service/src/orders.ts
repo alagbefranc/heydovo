@@ -637,6 +637,8 @@ export async function cancelOrder(
       }),
     });
   }
+  // The customer's money first: the courier's cancel comes last.
+  steps.push(...giveBackExtra(order, options.reasonKind, options.reason));
   if (order.deliveryId !== undefined) {
     steps.push({
       key: `${order.id}:cancel-delivery`,
@@ -644,7 +646,6 @@ export async function cancelOrder(
       deliveryId: order.deliveryId,
     });
   }
-  steps.push(...giveBackExtra(order, options.reasonKind, options.reason));
   await transition(tx, deps.now, order, options.to, options.by, options.reason);
   order.settlements.push(...steps);
   order.courierPending = false;

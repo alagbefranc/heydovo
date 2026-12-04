@@ -77,3 +77,10 @@ Verified and fixed, test-first (test/review.test.ts unless noted):
 
 ## 14. The sweep's size
 - **Chosen:** 200 orders a page, at most 25 pages a minute (5,000 open orders); past that an error log for ops. Replaced by Workflows when the owner decides decision 2.
+
+## 15. The final review's findings (2026-12-04)
+- **Two bookings at once:** the quote is claimed under the order's lock (with any below-ask absorb); a caller never overwrites another's `bookingQuoteId` and never asks about the cap while a booking is in flight or done.
+- **A step refused for good:** a 4xx answer other than 429 marks the step done and `refused`, logs an error for ops and goes on; an outage, a timeout or a 429 still stops and waits for the sweep. A cancellation's refunds come before the courier's cancel. Chosen over going past every failure, since some steps depend on the one before (a hold made smaller before the kept part is captured).
+- **`payment.failed`:** applies only to the order's own link payment (its user, `link`, its amount); its meaning is for wallet-payments' step to pin (docs/PENDING.md).
+- **The extra's link wait:** at most `summaryTtlMin` (30) from the YES, whatever the link's expiry.
+- **The cron on the stand-in store:** skipped with one warning per isolate until the Postgres store exists.

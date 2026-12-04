@@ -55,6 +55,8 @@ async function book(
 ): Promise<void> {
   const go = await withOrder(deps, SYSTEM, orderId, (_tx, order) => {
     if (order.status !== "READY" || !order.courierPending) return false;
+    // Another caller's booking in flight (markReady and the sweep at once): never a second courier.
+    if (order.bookingQuoteId !== undefined && order.bookingQuoteId !== quoteId) return false;
     order.bookingQuoteId = quoteId;
     return true;
   });
@@ -177,7 +179,7 @@ export async function bookCourier(
       paymentPlan: plan,
     });
     await withOrder(deps, SYSTEM, orderId, async (tx, locked) => {
-      if (locked.status !== "READY" || locked.overCap !== undefined) return;
+      if (!undecided(locked)) return;
       locked.courierPending = false;
       locked.overCap = {
         quoteId: best.quoteId,
@@ -205,15 +207,25 @@ export async function bookCourier(
     });
     return;
   }
-  if (decision.kind === "absorb_below_ask") {
-    await deps.store.tx(
-      SYSTEM,
-      (tx) => absorbed(tx, deps, order, decision.absorbedCents, "below_ask_minimum", correlationId),
-      "write",
-    );
-  }
-  await book(deps, orderId, best.quoteId, correlationId, again);
+  // The quote is claimed under the lock, so a booking made meanwhile by another caller wins.
+  const claimed = await withOrder(deps, SYSTEM, orderId, async (tx, locked) => {
+    if (!undecided(locked)) return false;
+    locked.bookingQuoteId = best.quoteId;
+    if (decision.kind === "absorb_below_ask") {
+      await absorbed(tx, deps, locked, decision.absorbedCents, "below_ask_minimum", correlationId);
+    }
+    return true;
+  });
+  if (claimed) await book(deps, orderId, best.quoteId, correlationId, again);
 }
+
+/** Still waiting for its first booking decision: no booking in flight, done or asked about. */
+const undecided = (order: OrderRow) =>
+  order.status === "READY" &&
+  order.courierPending &&
+  order.bookingQuoteId === undefined &&
+  order.deliveryId === undefined &&
+  order.overCap === undefined;
 
 /** The open over-cap choice of `userId`'s order, or INVALID_TRANSITION. */
 function openChoice(order: OrderRow) {
@@ -360,9 +372,15 @@ export async function requestExtraConfirmation(
         "delivery_extra",
         correlationId,
       );
+      const settings = await deps.settings();
+      // Never longer than a summary lives (`summaryTtlMin`), whatever the link says.
+      const payBy = Math.min(
+        Date.parse(links.expiresAt),
+        deps.now() + settings.summaryTtlMin * MINUTE,
+      );
       await withOrder(deps, SYSTEM, order.id, (_tx, locked) => {
         const open = openChoice(locked);
-        open.payBy = new Date(links.expiresAt);
+        open.payBy = new Date(payBy);
       });
       return { status: "AWAITING_PAYMENT" as const, paymentPlan: extra.extraPlan, ...links };
     },

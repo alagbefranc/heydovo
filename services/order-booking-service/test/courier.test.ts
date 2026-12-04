@@ -6,6 +6,7 @@ import {
 } from "@heydovo/contracts";
 import { describe, expect, it } from "vitest";
 
+import { bookCourier } from "../src/courier";
 import {
   APPROVAL,
   key,
@@ -101,6 +102,42 @@ describe("booking the courier at ready (§19 step 3)", () => {
     expect(t.order(d.draftId).courierPending).toBe(true);
     await t.h.runDue(SWEEP);
     expect(t.order(d.draftId).deliveryBookedFeeCents).toBe(900);
+  });
+
+  it("two bookings at once (markReady and the sweep): one courier, never also a question", async () => {
+    const t = setup();
+    t.fakes.delivery.failNext("book", { code: "UNAVAILABLE" });
+    t.fakes.delivery.failNext("book", { code: "UNAVAILABLE" });
+    const d = await readyWith(t, [900]);
+    // That quote expired (cleared, as `book` does): the next attempt starts from a fresh quote.
+    t.order(d.draftId).bookingQuoteId = undefined;
+    // The next quotes: one within the cap, then one above it (and its re-quote).
+    t.control.quotes = [800, 900, 900, 1500, 1500];
+    await Promise.all([
+      bookCourier(t.deps, d.draftId, meta().correlationId),
+      bookCourier(t.deps, d.draftId, meta().correlationId),
+    ]);
+    const booked = new Set(t.calls(t.fakes.delivery, "book").map((c) => c["quoteId"]));
+    expect(booked.size).toBe(2); // the quote whose booking failed, then one more only
+    expect(t.order(d.draftId).deliveryId).toBeDefined();
+    expect(t.events("delivery.over_cap")).toHaveLength(0);
+    expect(t.order(d.draftId).overCap).toBeUndefined();
+  });
+
+  it("two bookings at once, both within the cap: one quote booked, never two couriers", async () => {
+    const t = setup();
+    t.fakes.delivery.failNext("book", { code: "UNAVAILABLE" });
+    t.fakes.delivery.failNext("book", { code: "UNAVAILABLE" });
+    const d = await readyWith(t, [900]);
+    t.order(d.draftId).bookingQuoteId = undefined;
+    t.control.quotes = [800, 900, 900, 1000];
+    await Promise.all([
+      bookCourier(t.deps, d.draftId, meta().correlationId),
+      bookCourier(t.deps, d.draftId, meta().correlationId),
+    ]);
+    const booked = new Set(t.calls(t.fakes.delivery, "book").map((c) => c["quoteId"]));
+    expect(booked.size).toBe(2); // the quote whose booking failed, then one more only
+    expect(t.order(d.draftId).settlements.filter((s) => s.kind === "cancel_delivery")).toEqual([]);
   });
 });
 
@@ -281,6 +318,23 @@ describe("the customer's over-cap choices (D-022, D-074, D-079)", () => {
     });
     expect(t.calls(t.fakes.wallet, "refund").at(-1)).toMatchObject({ amountCents: 200 });
   });
+
+  it("a long-lived payment link never holds the extra's wait past the summary's life", async () => {
+    const t = setup();
+    t.control.hasCard = false;
+    const d = await readyWithLink(t);
+    const oc = overCap(t);
+    t.control.linkMinutes = 600;
+    await t.h.requestExtraConfirmation(
+      { orderId: d.draftId, userId: USER, summaryHash: oc.extraSummaryHash, idempotencyKey: key() },
+      meta(),
+    );
+    t.advance(31 * MINUTE); // summaryTtlMin is 30
+    await t.h.runDue(SWEEP);
+    expect(t.events("delivery.absorbed_over_cap")[0]?.data).toMatchObject({
+      cause: "payment_not_completed",
+    });
+  });
 });
 
 /** A payment-link order at READY with an open over-cap choice (extra 200). */
@@ -340,6 +394,67 @@ describe("after the courier (§5, §12, §20)", () => {
     );
     expect(out).toMatchObject({ refundCents: 3197 - 1997 - 24 - 800 - 96 });
     expect(t.calls(t.fakes.delivery, "cancel")).toHaveLength(1);
+  });
+
+  it("a courier cancel refused for good never holds back the customer's money; a passing failure is retried", async () => {
+    const t = setup();
+    const d = await readyWith(t, [1500, 1500]);
+    const oc = overCap(t);
+    await t.h.requestExtraConfirmation(
+      { orderId: d.draftId, userId: USER, summaryHash: oc.extraSummaryHash, idempotencyKey: key() },
+      meta(),
+    );
+    await t.deliver(authSecurityEvents["pin.verified"], {
+      userId: USER,
+      linkId: "00000000-0000-7000-8000-000000000077",
+      approvalId: APPROVAL,
+      refType: "order",
+      refId: d.draftId,
+      amountCents: 200,
+      summaryHash: oc.extraSummaryHash,
+    });
+    const extraHold = must(t.order(d.draftId).overCap?.extraHoldId);
+    await deliver(t, "delivery.assigned", d.draftId);
+    // The courier has the bag already: delivery-service refuses the cancel, for good.
+    t.fakes.delivery.failNext("cancel", { code: "INVALID_TRANSITION" });
+    await t.h.cancel(
+      {
+        refId: d.draftId,
+        by: "staff",
+        reason: "customer called",
+        confirm: true,
+        idempotencyKey: key(),
+      },
+      meta(),
+    );
+    expect(t.calls(t.fakes.wallet, "release").some((r) => r["holdId"] === extraHold)).toBe(true);
+    expect(t.order(d.draftId).settlements.every((s) => s.done === true)).toBe(true);
+    expect(t.lines.some((l) => l.includes("settlement refused"))).toBe(true);
+    await t.h.runDue(SWEEP);
+    expect(t.calls(t.fakes.delivery, "cancel")).toHaveLength(1);
+
+    // UNAVAILABLE (twice: the call and its one retry) passes: still pending, the sweep takes it.
+    const u = setup();
+    const e = await readyWith(u, [900]);
+    await deliver(u, "delivery.assigned", e.draftId);
+    u.fakes.delivery.failNext("cancel", { code: "UNAVAILABLE" });
+    u.fakes.delivery.failNext("cancel", { code: "UNAVAILABLE" });
+    await u.h.cancel(
+      {
+        refId: e.draftId,
+        by: "staff",
+        reason: "customer called",
+        confirm: true,
+        idempotencyKey: key(),
+      },
+      meta(),
+    );
+    const step = () =>
+      must(u.order(e.draftId).settlements.find((s) => s.kind === "cancel_delivery"));
+    expect(step().done).not.toBe(true);
+    await u.h.runDue(SWEEP);
+    expect(step().done).toBe(true);
+    expect(u.calls(u.fakes.delivery, "cancel")).toHaveLength(3);
   });
 
   it("a dispute's refund after completion carries the staff approvals to the wallet", async () => {
