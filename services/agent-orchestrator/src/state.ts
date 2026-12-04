@@ -11,6 +11,8 @@ export interface PendingSummary {
   refType: "order" | "booking";
   /** The draft's handle (`draft_1`), mapped to its id in `handles`. */
   draft: string;
+  /** The draft's ref (D4821), from order-booking's draft: the route for its status updates. */
+  ref?: string;
   summaryHash: string;
   /** When our code sent the summary (ms). */
   shownAt: number;
@@ -21,17 +23,33 @@ export interface PendingSummary {
   totalCents: number;
 }
 
+/** A refund amount our code showed for a cancellation (docs/ALGORITHMS.md §14; D-075). */
+export interface PendingCancel {
+  ref: string;
+  refId: string;
+  refundCents: number;
+  paidCents: number;
+  shownAt: number;
+  seq: number;
+}
+
 export interface ConversationState {
   /** Increases by one for every message in or out. */
   seq: number;
   locale: Locale;
   /** Recent model-visible history (no system message): masked, scrubbed, untrusted parts wrapped. */
   history: RelayMessage[];
+  /** When each history message was added (ms), for the 12-month retention (§22). */
+  historyAt?: number[];
   pending?: PendingSummary;
+  pendingCancel?: PendingCancel;
   /** handle → id, and the reverse, so the model never sees an id. */
   handles: Record<string, string>;
   /** A person has taken over: no model, no reply from Dovo. */
   handoff: boolean;
+  /** When the handoff started (ms), and for which user: the timeout ends it (src/turn.ts). */
+  handoffSince?: number;
+  handoffUserId?: string;
   /** The provider message ids already handled, so a redelivered event is a no-op. */
   recent: string[];
 }
@@ -91,4 +109,21 @@ export function trimHistory(history: RelayMessage[]): RelayMessage[] {
   const first = out.findIndex((message) => message.role === "user");
   out = first < 0 ? [] : out.slice(first);
   return out;
+}
+
+/** Conversations, agent logs and Durable Object history are kept 12 months (docs/ALGORITHMS.md §22). */
+export const RETAIN_MS = 365 * 24 * 60 * 60 * 1000;
+
+/**
+ * Stores `history` (the current one plus what this turn added) with each message's time, trimmed
+ * (`trimHistory`) and without anything over 12 months old.
+ */
+export function commitHistory(state: ConversationState, history: RelayMessage[], now: number) {
+  const known = state.historyAt?.length === state.history.length ? state.historyAt : undefined;
+  const at = history.map((_, i) => known?.[i] ?? now);
+  let start = 0;
+  while (start < at.length && (at[start] ?? now) < now - RETAIN_MS) start++;
+  const kept = trimHistory(history.slice(start));
+  state.history = kept;
+  state.historyAt = at.slice(at.length - kept.length);
 }

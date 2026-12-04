@@ -1,5 +1,5 @@
 import type { Locale } from "@heydovo/contracts";
-import { decideConsent } from "@heydovo/sdk";
+import { cancelDecision, decideConsent, normalize, SUMMARY_TTL_MS } from "@heydovo/sdk";
 import type { IncomingMessage } from "@heydovo/sdk";
 
 import { classifierMessages, parseVerdict } from "./consent";
@@ -10,10 +10,10 @@ import { detectLocale, emergencyHazard, redactionReply } from "./prechecks";
 import { buildMessages, customerTurn, untrusted } from "./prompt";
 import { allowSetFrom, filterReply } from "./reply-filter";
 import type { Relay, Services } from "./services";
-import { trimHistory } from "./state";
+import { commitHistory } from "./state";
 import type { ConversationState } from "./state";
-import { confirm, relayTools, runTool } from "./tools";
-import type { ToolContext } from "./tools";
+import { cancelConfirmed, confirm, PHASE1_TOOLS, relayTools, runTool } from "./tools";
+import type { RouteNote, ToolContext } from "./tools";
 import type { RedactionKind, RelayMessage, UserProfile } from "./types";
 
 /**
@@ -52,6 +52,8 @@ export interface TurnOutcome {
   path:
     | "emergency"
     | "secret"
+    | "help"
+    | "cancel_fast_path"
     | "handoff_active"
     | "unsupported"
     | "consent_fast_path"
@@ -61,7 +63,34 @@ export interface TurnOutcome {
     | "tool_template"
     | "filter_blocked";
   modelCalls: number;
+  /** For agent_logs (src/db.ts): names and codes only. */
+  log?: TurnLogFacts;
 }
+
+export interface TurnLogFacts {
+  tools: { name: string; outcome: string }[];
+  blocks: string[];
+  model?: string;
+  promptTokens: number;
+  completionTokens: number;
+  /** Orders and bookings this turn learned about, for status updates (agent.routes). */
+  routes: RouteNote[];
+  /** A handoff this turn started (handoff.requested), or the one its timeout ended (handoff.ended). */
+  handoff?: { userId: string; reason: "user_asked" | "clarification_failed" | "frustration" };
+  handoffEnded?: { userId: string };
+  /** The sender's user id, once user-service answered (agent.conversations.user_id). */
+  userId?: string;
+}
+
+/**
+ * A human takeover with no word from staff ends after this long and the agent answers again
+ * (handoff.ended, reason timed_out). [CONFIRM owner]: no duration is decided; admin-service (step 19)
+ * has no way yet to end one itself.
+ */
+export const HANDOFF_TIMEOUT_MS = 24 * 60 * 60 * 1000;
+
+/** A message that is only HELP or AIDE (D-048): the carrier-required help, no model. */
+const HELP_WORDS = new Set(["help", "aide"]);
 
 const MAX_MODEL_CALLS = 4;
 const MAX_TOOL_CALLS = 12;
@@ -73,13 +102,24 @@ export async function runTurn(
 ): Promise<TurnOutcome> {
   state.seq += 1;
   const seq = state.seq;
+  // A cancel offer answers only the very next message, whatever path this turn takes (D-075).
+  const offer = state.pendingCancel;
+  delete state.pendingCancel;
   const text = inbound.textRedacted;
   if (text !== "") state.locale = detectLocale(text, state.locale);
   const locale: Locale = state.locale;
+  const facts: TurnLogFacts = {
+    tools: [],
+    blocks: [],
+    promptTokens: 0,
+    completionTokens: 0,
+    routes: [],
+  };
   const done = (path: TurnOutcome["path"], outgoing: Outgoing[], modelCalls = 0): TurnOutcome => {
     state.seq += outgoing.length;
-    return { outgoing, path, modelCalls };
+    return { outgoing, path, modelCalls, log: facts };
   };
+  const now = deps.now();
   const generic = () => fromTemplate("error.generic", locale, {});
 
   // 1. No model: an emergency, then a hidden secret, then a person in charge.
@@ -89,7 +129,20 @@ export async function runTurn(
   }
   const secret = redactionReply(inbound.redactions);
   if (secret !== undefined) return done("secret", [fromTemplate(secret.key, locale, secret.vars)]);
-  if (state.handoff) return done("handoff_active", []);
+  const helpWord = normalize(text).replace(/[.!?]+$/, "").trim();
+  if (HELP_WORDS.has(helpWord)) {
+    // AIDE is the French keyword: answer it in French whatever the stored language.
+    if (helpWord === "aide") state.locale = "fr";
+    return done("help", [fromTemplate("messaging.help", state.locale, {})]);
+  }
+  if (state.handoff) {
+    if (now - (state.handoffSince ?? 0) < HANDOFF_TIMEOUT_MS) return done("handoff_active", []);
+    // No staff reply ended it in time: the agent answers again (handoff.ended, timed_out).
+    if (state.handoffUserId !== undefined) facts.handoffEnded = { userId: state.handoffUserId };
+    state.handoff = false;
+    delete state.handoffSince;
+    delete state.handoffUserId;
+  }
   if (inbound.type !== "text" && inbound.type !== "button") {
     // Photos need a vision model (none approved) and go to a person (D-078 rule 8), not built yet.
     return done("unsupported", [generic()]);
@@ -104,11 +157,12 @@ export async function runTurn(
   const ctx: ToolContext = {
     state,
     services: deps.services,
-    now: deps.now(),
+    now,
     correlationId: deps.correlationId,
     keyBase: deps.keyBase,
     message,
     outgoing: [],
+    routes: facts.routes,
     log: deps.log,
     classify: async (summaryText, customerMessage) => {
       modelCalls += 1;
@@ -125,12 +179,44 @@ export async function runTurn(
       return out.kind === "ok" ? parseVerdict(out.content) : undefined;
     },
     profile: () => {
-      cachedProfile ??= loadProfile(deps);
+      cachedProfile ??= loadProfile(deps).then((profile) => {
+        if (profile !== undefined) facts.userId = profile.userId;
+        return profile;
+      });
       return cachedProfile;
     },
   };
 
-  // 2. An approval the code can read alone: the summary's own button or an obvious word.
+  // 2a. A cancellation whose full refund our code showed: its button or a confirming word only,
+  //     in the very next message, within 30 minutes (D-075). Anything else closes it.
+  if (offer !== undefined) {
+    // Nothing (an update, another reply) was sent between the offer and this message.
+    const fresh = now - offer.shownAt < SUMMARY_TTL_MS && seq === offer.seq + 1;
+    const button = inbound.type === "button" ? inbound.buttonId : undefined;
+    const approved =
+      fresh &&
+      offer.refundCents === offer.paidCents &&
+      (button === undefined
+        ? cancelDecision({
+            text,
+            channel: "sms",
+            refundCents: offer.refundCents,
+            paidCents: offer.paidCents,
+          }).kind === "approved"
+        : button === `cancel:${offer.ref}`);
+    if (approved) {
+      const out = await cancelConfirmed(offer, ctx).catch((error: unknown) => {
+        deps.log.warn("cancel_failed", {
+          errorType: error instanceof Error ? error.name : "unknown",
+        });
+        return undefined;
+      });
+      commitHistory(state, [...state.history, customerTurn(text || "(tapped Cancel order)")], now);
+      return done("cancel_fast_path", out ?? [generic()]);
+    }
+  }
+
+  // 2b. An approval the code can read alone: the summary's own button or an obvious word.
   if (state.pending !== undefined) {
     const decision = decideConsent({
       pending: state.pending,
@@ -147,7 +233,7 @@ export async function runTurn(
         });
         return { result: {}, endTurn: false };
       });
-      state.history = trimHistory([...state.history, customerTurn(text || "(tapped the button)")]);
+      commitHistory(state, [...state.history, customerTurn(text || "(tapped the button)")], now);
       return done("consent_fast_path", result.endTurn === true ? ctx.outgoing : [generic()]);
     }
   }
@@ -192,6 +278,9 @@ export async function runTurn(
       );
     }
     if (out.kind === "failed") return done("model_failed", [generic()], modelCalls);
+    facts.model = out.model;
+    facts.promptTokens += out.usage.promptTokens;
+    facts.completionTokens += out.usage.completionTokens;
 
     const calls = out.toolCalls ?? [];
     if (calls.length > 0) {
@@ -203,13 +292,21 @@ export async function runTurn(
           toolCalls > MAX_TOOL_CALLS
             ? { result: { ok: false, error: "tool_limit" } }
             : await runTool(call.function.name, call.function.arguments, ctx);
+        facts.tools.push({
+          // Only our own tool names are logged: a made-up name is model text.
+          name: (PHASE1_TOOLS as readonly string[]).includes(call.function.name)
+            ? call.function.name
+            : "unknown",
+          outcome: outcomeOf(result.result),
+        });
+        if (result.handoff !== undefined) facts.handoff = result.handoff;
         const content = untrusted(`tool:${call.function.name}`, JSON.stringify(result.result));
         allowTexts.push(content);
         history.push({ role: "tool", tool_call_id: call.id, content });
         if (result.endTurn === true) endTurn = true;
       }
       if (endTurn) {
-        state.history = trimHistory(history);
+        commitHistory(state, history, now);
         return done("tool_template", ctx.outgoing, modelCalls);
       }
       continue;
@@ -222,7 +319,7 @@ export async function runTurn(
     });
     if (verdict.ok && reply !== "") {
       history.push({ role: "assistant", content: reply });
-      state.history = trimHistory(history);
+      commitHistory(state, history, now);
       return done(
         "model",
         [...ctx.outgoing, { text: reply.slice(0, 1_600), source: "model" }],
@@ -230,6 +327,7 @@ export async function runTurn(
       );
     }
     deps.log.warn("reply_filter_blocked", { kinds: verdict.ok ? ["empty"] : verdict.blocked });
+    facts.blocks.push(...(verdict.ok ? ["empty"] : verdict.blocked));
     if (regenerated) break;
     regenerated = true;
     note = {
@@ -237,8 +335,15 @@ export async function runTurn(
       content: `Your last reply was not sent because it contained: ${(verdict.ok ? ["no text"] : verdict.blocked).join(", ")}. Write it again without that.`,
     };
   }
-  state.history = trimHistory(history);
+  commitHistory(state, history, now);
   return done(regenerated ? "filter_blocked" : "model_failed", [generic()], modelCalls);
+}
+
+/** A tool's outcome as a code for the log: "ok" or its error code, never a value. */
+function outcomeOf(result: Record<string, unknown>): string {
+  if (result["ok"] === true) return "ok";
+  const error = result["error"];
+  return typeof error === "string" && /^[a-z_]{1,40}$/.test(error) ? error : "failed";
 }
 
 /** The relay's verified budget only for an active, verified account (as the tools' guard). */

@@ -58,7 +58,7 @@ wallet.low_balance pin.locked pin.reset_hold cancel.confirm
 secret.exposed_warning secret.otp_in_chat secret.reminder secret.number_hidden
 emergency.safety_first handoff.started error.generic
 security.was_this_you security.frozen security.unfrozen security.not_me_link muse.linked muse.link_sent delivery.short_delay
-marketing.footer_stop messaging.start_confirmed
+marketing.footer_stop messaging.start_confirmed messaging.help
 vendor.new_order vendor.new_booking vendor.order_reminder vendor.accepted_ready_prompt vendor.already_done
 vendor.late_reply vendor.order_cancelled vendor.pause_confirm vendor.paused vendor.resumed vendor.stepup_code_required
 vendor.help vendor.which_do_you_mean vendor.payout_sent vendor.document_expiring
@@ -90,8 +90,8 @@ describe("the registry holds exactly what the docs list", () => {
     expect(words(TOOLS)).toHaveLength(22);
   });
 
-  it("49 message templates, 15 of them for vendors", () => {
-    expect(words(TEMPLATE_KEYS)).toHaveLength(49);
+  it("50 message templates, 15 of them for vendors", () => {
+    expect(words(TEMPLATE_KEYS)).toHaveLength(50);
     expect(sorted(Object.keys(TEMPLATES))).toEqual(sorted(words(TEMPLATE_KEYS)));
     expect(Object.keys(TEMPLATES).filter((key) => key.startsWith("vendor."))).toHaveLength(15);
   });

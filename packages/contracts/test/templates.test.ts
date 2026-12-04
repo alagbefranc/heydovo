@@ -47,6 +47,7 @@ const CUSTOMER_KEYS = [
   "delivery.short_delay",
   "marketing.footer_stop",
   "messaging.start_confirmed",
+  "messaging.help",
 ];
 
 const VENDOR_KEYS = [
@@ -164,9 +165,9 @@ function allTexts(def: TemplateDef): string[] {
 }
 
 describe("template registry", () => {
-  it("has exactly the 49 documented keys", () => {
+  it("has exactly the 50 documented keys", () => {
     expect(Object.keys(TEMPLATES).sort()).toEqual([...CUSTOMER_KEYS, ...VENDOR_KEYS].sort());
-    expect(ALL_TEMPLATES).toHaveLength(49);
+    expect(ALL_TEMPLATES).toHaveLength(50);
   });
 
   it("puts each key in the right audience", () => {

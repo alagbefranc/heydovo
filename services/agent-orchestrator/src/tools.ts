@@ -26,6 +26,7 @@ export const PHASE1_TOOLS = [
   "search_products",
   "search_services",
   "track",
+  "cancel",
   "confirm_order",
   "confirm_booking",
   "handoff_to_human",
@@ -48,7 +49,15 @@ export interface ToolContext {
   /** The sender's account; undefined when it is unknown or user-service cannot be reached. */
   profile: () => Promise<UserProfile | undefined>;
   outgoing: Outgoing[];
+  /** Orders and bookings of this customer learned this turn (agent.routes, for status updates). */
+  routes: RouteNote[];
   log: Logger;
+}
+
+export interface RouteNote {
+  refId: string;
+  refType: "order" | "booking";
+  ref: string;
 }
 
 export interface ToolResult {
@@ -56,6 +65,8 @@ export interface ToolResult {
   result: Record<string, unknown>;
   /** Our code sent a template (a link): the turn ends without more model text. */
   endTurn?: boolean;
+  /** A handoff to a person was started (handoff.requested is written with the turn's log). */
+  handoff?: { userId: string; reason: "user_asked" | "clarification_failed" | "frustration" };
 }
 
 const fail = (error: string): ToolResult => ({ result: { ok: false, error } });
@@ -223,6 +234,8 @@ const RUNNERS: { [N in Phase1Tool]: (args: Args<N>, ctx: ToolContext) => Promise
       { ref: args.ref, userId: profile.userId },
       { correlationId: ctx.correlationId },
     );
+    // Found with the customer's own user id: theirs, so its updates may come to this number.
+    ctx.routes.push({ refId: out.refId, refType: out.refType, ref: out.ref });
     // Never the courier's tracking link: links are our templates, not model text.
     return {
       result: {
@@ -235,12 +248,121 @@ const RUNNERS: { [N in Phase1Tool]: (args: Args<N>, ctx: ToolContext) => Promise
     };
   },
 
+  async cancel(args, ctx) {
+    const profile = await verified(ctx);
+    if (!isProfile(profile)) return profile;
+    if (ctx.services.orders === undefined) return fail("unavailable");
+    const meta = { correlationId: ctx.correlationId };
+    // own_orders_cancel: found by ref with the customer's own user id, or NOT_FOUND.
+    const status = await ctx.services.orders
+      .getStatus({ ref: args.ref, userId: profile.userId }, meta)
+      .catch((error: unknown) => {
+        if (error instanceof RpcError && error.code === "NOT_FOUND") return undefined;
+        throw error;
+      });
+    if (status === undefined) return fail("not_found");
+    ctx.routes.push({ refId: status.refId, refType: status.refType, ref: status.ref });
+    // Only works out the refund (confirm: false); nothing is cancelled here.
+    const quote = await ctx.services.orders.cancel(
+      {
+        refId: status.refId,
+        by: "user",
+        reason: args.reason ?? "customer asked",
+        confirm: false,
+        idempotencyKey: `${ctx.keyBase}:cancel_quote`,
+      },
+      meta,
+    );
+    const paidCents = quote.refundCents + quote.keptCents;
+    if (paidCents <= 0) return fail("nothing_paid");
+    if (quote.keptCents > 0) {
+      // Costs the customer money: confirmed only on a secure page our code texts (D-074). No link
+      // purpose exists for it yet (PLAN-step16.md), so nothing is offered in chat.
+      return {
+        result: {
+          ok: false,
+          error: "paid_cancellation_needs_secure_page",
+          refund: dollars(quote.refundCents),
+          paid: dollars(paidCents),
+        },
+      };
+    }
+    // A full refund: our code shows the amount; the customer's next message decides (src/turn.ts).
+    ctx.outgoing.push(
+      fromTemplate(
+        "cancel.confirm",
+        ctx.state.locale,
+        { ref: status.ref, refundCents: quote.refundCents, paidCents, refundTo: "card" },
+        { confirm: `cancel:${status.ref}`, keep: `keep:${status.ref}` },
+      ),
+    );
+    ctx.state.pendingCancel = {
+      ref: status.ref,
+      refId: status.refId,
+      refundCents: quote.refundCents,
+      paidCents,
+      shownAt: ctx.now,
+      // The offer is the next message our code sends after the customer's.
+      seq: ctx.message.seq + 1,
+    };
+    return { result: { ok: true, status: "refund_shown" }, endTurn: true };
+  },
+
   confirm_order: async (args, ctx) => confirm("order", args.draftId, ctx),
   confirm_booking: async (args, ctx) => confirm("booking", args.draftId, ctx),
 
-  // admin-service (step 19) receives handoffs; until then no person can take over.
-  handoff_to_human: () => Promise.resolve(fail("no_person_available_yet")),
+  /**
+   * handoff.requested needs the user's id (packages/contracts): an unknown sender has none
+   * (PLAN-step16.md item 9), and no user id is known until user-service's entrypoint for this
+   * service exists, so it answers that no person can take over. With one: human mode, the
+   * `handoff.started` template, and the event written with the turn (src/conversation.ts).
+   */
+  async handoff_to_human(args, ctx) {
+    const profile = await ctx.profile();
+    if (profile === undefined) return fail("no_person_available_yet");
+    ctx.state.handoff = true;
+    ctx.state.handoffSince = ctx.now;
+    ctx.state.handoffUserId = profile.userId;
+    ctx.outgoing.push(fromTemplate("handoff.started", ctx.state.locale, {}));
+    return {
+      result: { ok: true, status: "person_asked" },
+      endTurn: true,
+      handoff: { userId: profile.userId, reason: args.reason },
+    };
+  },
 };
+
+/**
+ * The cancellation the customer confirmed in chat (src/turn.ts, a full refund only): order-booking
+ * cancels as `user`, and our code says so. The key is the offer's, so a repeat cancels once.
+ */
+export async function cancelConfirmed(
+  offer: { ref: string; refId: string; shownAt: number },
+  ctx: ToolContext,
+): Promise<Outgoing[] | undefined> {
+  if (ctx.services.orders === undefined) return undefined;
+  const out = await ctx.services.orders.cancel(
+    {
+      refId: offer.refId,
+      by: "user",
+      reason: "customer asked",
+      confirm: true,
+      idempotencyKey: `ao-cancel-${offer.refId}-${String(offer.shownAt)}`,
+    },
+    { correlationId: ctx.correlationId },
+  );
+  if (!out.cancelled) return undefined;
+  // order.cancelled from order-booking says the same: the DO skips it for this ref (src/conversation.ts).
+  ctx.state.recent = [...ctx.state.recent, `cancelled:${offer.refId}`].slice(-50);
+  return [
+    fromTemplate("order.cancelled", ctx.state.locale, {
+      ref: offer.ref,
+      reason: "customer",
+      refundCents: out.refundCents,
+      refundTo: "card",
+    }),
+  ];
+}
 
 /**
  * `confirm_order` / `confirm_booking` (guard `confirmation`). The draft must be the one our code
@@ -283,6 +405,9 @@ export async function confirm(
   const url = out.pinLinkUrl ?? out.payLinkUrl;
   if (url === undefined) return fail("unavailable");
   const key = out.pinLinkUrl === undefined ? "confirm.pay_link" : "confirm.pin_link";
+  if (pending.ref !== undefined) {
+    ctx.routes.push({ refId: draftId, refType, ref: pending.ref });
+  }
   const message = fromTemplate(key, ctx.state.locale, {
     url,
     amountCents: pending.totalCents,

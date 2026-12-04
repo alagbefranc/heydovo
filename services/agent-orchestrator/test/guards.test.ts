@@ -141,13 +141,14 @@ function context(
     classify: mustNotClassify,
     profile: () => Promise.resolve(undefined),
     outgoing: [],
+    routes: [],
     log: silentLog,
     ...overrides,
   };
 }
 
 describe("tool registry", () => {
-  it("exposes only the phase 1 tools, each in OpenAI strict form from the contract", () => {
+  it("exposes only the tools built so far, each in OpenAI strict form from the contract", () => {
     const tools = relayTools();
     expect(tools.map((t) => t.function.name)).toEqual([...PHASE1_TOOLS]);
     for (const tool of tools) expect(tool.function.strict).toBe(true);

@@ -6,7 +6,7 @@ Every contract is a **v1 draft** until its service is built. "From" says where a
 `documented` (written in the docs), `designed` (worked out in this package) or `mixed`.
 A named type such as `Uuid`, `Cents` or `E164` is defined in `src/common`.
 
-Totals: 144 methods (67 web-facing), 92 events, 22 agent tools, 49 templates.
+Totals: 144 methods (67 web-facing), 92 events, 22 agent tools, 50 templates.
 
 ## admin-service
 
@@ -466,6 +466,7 @@ French copy reviewed by a native speaker: **no**. Words to confirm: RAMASSAGE, P
 | `muse.link_sent` | customer | { clientName: string, purpose: "link" \| "order" \| "booking" \| "topup" \| "cancel", ref?: OrderRef, url: HttpsUrl, expiresMinutes: int } | open_link | yes | – |
 | `delivery.short_delay` | customer | { ref: OrderRef } | – | yes | – |
 | `marketing.footer_stop` | customer | {} | – | – | – |
+| `messaging.help` | customer | {} | – | – | – |
 | `messaging.start_confirmed` | customer | {} | – | – | – |
 | `vendor.new_order` | vendor | { ref: OrderRef, items: string, subtotalCents: PositiveCents, fulfilment: "delivery" \| "pickup", acceptMinutes: int } | accept, decline | yes | – |
 | `vendor.new_booking` | vendor | { ref: OrderRef, service: string, slot: string, area: string, calloutCents: Cents, acceptMinutes: int } | accept, decline | yes | – |
@@ -513,7 +514,6 @@ French copy reviewed by a native speaker: **no**. Words to confirm: RAMASSAGE, P
 | `muse.unlinked` | customer | 22 | Confirmation after the owner texts UNLINK or unlinks a client on the clients page (§24). |
 | `vendor.block_lifted` | vendor | 19 | §18: the owner is told by text when staff lift a block; security.unfrozen covers customers, staff-phone and command-lock lifts have no key. |
 | `messaging.stop_confirmed` | customer | 8 | Reply to STOP / ARRÊT (opt-out) handled in messaging-gateway. |
-| `messaging.help` | customer | 8 | Carrier-required reply to HELP / AIDE handled in messaging-gateway before the agent. |
 | `wallet.closed` | customer | 12 | closeWallet / wallet.closed: the refunded amount and any remainder. |
 | `privacy.erasure_done` | customer | 7 | Confirmation that the account was deleted or anonymised (§22). |
 | `vendor.decline_reasons` | vendor | 17 | After a Decline tap, the reason list Out of stock / Too busy / Closing soon / Other (§17, WhatsApp). |

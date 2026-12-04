@@ -21,6 +21,21 @@ import type { Integration } from "./test/integration/global-setup";
  * inbound queue, so a `message.send` this Worker emits is never delivered.
  */
 
+const notRunning = (name: string) => () =>
+  new Response(`${name} is not running in these tests`, { status: 503 });
+
+/** A peer's real Worker as Wrangler bundled it (global-setup.ts), on its own database role. */
+const peer = (service: string, p: { db: string; script: string }) => ({
+  name: `heydovo-${service}`,
+  modules: true,
+  scriptPath: p.script,
+  modulesRoot: dirname(p.script),
+  compatibilityDate: "2026-11-01",
+  compatibilityFlags: ["nodejs_compat"],
+  bindings: { SERVICE_NAME: service, ENVIRONMENT: "local", LOG_LEVEL: "warn" },
+  hyperdrives: { HYPERDRIVE: p.db },
+});
+
 const INFERENCE = "https://api.telnyx.com/v2/ai/openai/chat/completions";
 
 // Test-only values in the gateway's own formats; never real.
@@ -46,6 +61,7 @@ export default defineConfig({
         wrangler: { configPath: "./wrangler.jsonc" },
         miniflare: {
           bindings: { AGENT_ENABLED: "true" },
+          hyperdrives: { HYPERDRIVE: it.agentDb },
           // The tests' only door out: flipping the relay's kill switch in the test database, as
           // an operator would (no method flips it on by hand yet). Everything else is refused.
           outboundService: (request: Request) => {
@@ -72,6 +88,28 @@ export default defineConfig({
             return new Response("blocked in tests", { status: 599 });
           },
           workers: [
+            {
+              ...peer("catalogue-quotes-service", it.peers.catalogue),
+              serviceBindings: {
+                VENDOR_SERVICE: { name: "heydovo-vendor-service", entrypoint: "CatalogueApi" },
+              },
+            },
+            {
+              ...peer("vendor-service", it.peers.vendor),
+              r2Buckets: ["DOCS_BUCKET"],
+              // r2-backup is not part of these tests.
+              serviceBindings: { DOCS_COPIES: notRunning("r2-backup") },
+            },
+            {
+              ...peer("order-booking-service", it.peers.orders),
+              // Not called by what these tests do (a status read and a full-refund cancellation
+              // before a courier is booked); a call would fail closed, as when the peer is down.
+              serviceBindings: {
+                DELIVERY: notRunning("delivery-service"),
+                AUTH: notRunning("auth-security-service"),
+                VENDORS: { name: "heydovo-vendor-service", entrypoint: "OrderBookingApi" },
+              },
+            },
             {
               name: "heydovo-messaging-gateway",
               modules: true,

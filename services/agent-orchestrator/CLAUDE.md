@@ -11,7 +11,15 @@ PLAN-step16.md has the phases, the missing contract methods and the vendor-mode 
 - `src/tools.ts`: phase 1 tools from `AGENT_TOOLS` (search, track, confirm, handoff); handles in place of ids; arguments parsed with the contract; `verified_user` and `confirmation` guards in code; unbound services answer `unavailable`.
 - `src/consent.ts` (sdk `decideConsent` + the isolated classifier), `src/prompt.ts` (system prompt, scrub, untrusted wrapping), `src/reply-filter.ts` (§23), `src/prechecks.ts`.
 - Tests: `pnpm test` (workerd, relay not running); `pnpm test:integration` (Docker Postgres + messaging-gateway's real Worker; with `TELNYX_STAGING_KEY_FILE` set, a small EN/FR eval on real Telnyx inference, the gateway's outbound limited to the inference endpoint).
-- Not yet: the `agent` schema and its logs, onboarding, drafts and summaries, handoff events, HELP / AIDE (needed before any real customer texts the number), proactive updates, reporting reply-filter blocks toward the kill switch (§23, D-075; its contract is missing), vendor mode, voice.
+- Step 16 phases 2–3 (as far as merged contracts allow):
+  - `agent` schema (migration 0031, pgTAP 31_agent.sql; `src/db.ts`): conversations (DO id, never the number), per-turn logs (codes and counts only, no text), prompt versions, routes (order/booking id → conversation), eval runs. Each turn writes its log, routes and handoff events in one transaction (`src/conversation.ts`), events through the outbox (`src/publisher.ts`).
+  - Erasure on `user.closed` whatever the flag, and a daily retention job (cron) for logs, routes and conversations; each DO deletes itself after 12 months idle (alarm) (`src/privacy.ts`). History older than 12 months is dropped from the DO.
+  - HELP / AIDE (whole message) → `messaging.help` in its language, no model. A typed code or PIN gets only the fixed `secret.*` reply and never counts as approval (D-130).
+  - Handoff: `handoff.requested` when a user id is known (none yet: user-service's entrypoint is not merged), human mode, `handoff.ended` after 24 h [CONFIRM owner].
+  - `cancel` tool: order-booking's refund quote; a full refund is offered with `cancel.confirm` and confirmed in chat (button or obvious yes, within 30 min); a paid cancellation needs a secure-page link purpose that does not exist yet.
+  - Status updates (`src/updates.ts`): order.confirmed / accepted / delivered / cancelled, booking.on_the_way, delivery.picked_up, refund.issued → templates, routed by `agent.routes`, once per event. Updates are not added to the model's history (they carry vendor-written text).
+  - Bindings: CATALOGUE (catalogue-quotes `AgentOrchestratorApi`), ORDER_BOOKING (order-booking `AgentApi`; no staging block yet). Integration tests run them as real Workers (`test/integration/bindings.test.ts`).
+- Not yet: onboarding, drafts and summaries (waiting on user-service and auth-security entrypoints, vendor pickup address and slots, markSummaryShown), order.ready, pin.* and payment.* updates, staff ending a handoff, reporting reply-filter blocks toward the kill switch (§23, D-075; its contract is missing), vendor mode, voice.
 
 ## Owns
 - Durable Object `ConversationDO` (key = E.164): recent turns, rolling summary, language, onboarding step, current draft refs, `pendingConfirmation {refType, refId, summaryHash, shownAt}`, handoff mode, tool-call counter.

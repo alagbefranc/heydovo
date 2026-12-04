@@ -14,8 +14,13 @@ export default defineConfig({
       miniflare: {
         bindings: { AGENT_ENABLED: "true" },
         // The relay is not running in these tests: a call to it fails closed (UNAVAILABLE).
+        // The other services are not running either: every call fails closed (UNAVAILABLE). The
+        // real ones are in test/integration. HYPERDRIVE points at a closed local port: logging fails
+        // and the turn still answers.
         serviceBindings: {
           MESSAGING_GATEWAY: () => new Response("relay not running in unit tests", { status: 503 }),
+          CATALOGUE: () => new Response("not running in unit tests", { status: 503 }),
+          ORDER_BOOKING: () => new Response("not running in unit tests", { status: 503 }),
         },
         outboundService: () => new Response("outbound blocked in tests", { status: 599 }),
       },

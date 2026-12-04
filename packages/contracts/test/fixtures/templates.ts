@@ -438,6 +438,10 @@ export const TEMPLATE_FIXTURES: {
     valid: [{}],
     invalid: [{ keyword: "START" }, null],
   },
+  "messaging.help": {
+    valid: [{}],
+    invalid: [{ keyword: "HELP" }, null],
+  },
 
   // --- Vendor -----------------------------------------------------------------------------------
   "vendor.new_order": {

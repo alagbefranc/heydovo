@@ -12,11 +12,11 @@ import type { RelayMessage, RelayRefusal, RelayTool, RelayToolCall } from "./typ
 
 /**
  * The other services, through packages/sdk's typed clients (contract input and output, the caller
- * table, timeouts, retries). Only messaging-gateway's relay is bound in phase 1. The others are
- * bound once their entrypoint for this service exists and infra/bindings/allow-list.json lists it
- * (user-service, auth-security: guarded) or the service is merged (catalogue-quotes,
- * order-booking): services/agent-orchestrator/PLAN-step16.md. Until then each is `undefined`, and
- * every tool that needs it answers "unavailable" (fails closed).
+ * table, timeouts, retries). Bound: messaging-gateway's relay (AgentOrchestratorRelayApi),
+ * catalogue-quotes (CATALOGUE → AgentOrchestratorApi) and order-booking (ORDER_BOOKING → AgentApi).
+ * user-service and auth-security are bound once their entrypoint for this service is merged and
+ * infra/bindings/allow-list.json lists it (both guarded): services/agent-orchestrator/PLAN-step16.md.
+ * Until then each is `undefined`, and every tool that needs it answers "unavailable" (fails closed).
  */
 
 const caller = "agent-orchestrator" as const;
@@ -53,7 +53,7 @@ const clients = (bindings: Record<string, unknown>) => {
       orders &&
       createRpcClient(orderBookingMethods, orders, {
         caller,
-        methods: ["requestConfirmation", "requestBookingConfirmation", "getStatus"],
+        methods: ["requestConfirmation", "requestBookingConfirmation", "getStatus", "cancel"],
       }),
   };
 };
@@ -66,7 +66,13 @@ export const servicesFrom = (env: object): Services => clients(env as Record<str
 export const MODEL: RelayModel = "moonshotai/Kimi-K3";
 
 export type RelayOutcome =
-  | { kind: "ok"; content: string | null; toolCalls: RelayToolCall[] | undefined }
+  | {
+      kind: "ok";
+      content: string | null;
+      toolCalls: RelayToolCall[] | undefined;
+      model: string;
+      usage: { promptTokens: number; completionTokens: number };
+    }
   | { kind: "refused"; reason: RelayRefusal }
   /** UNAVAILABLE, a timeout, or an answer outside the contract. */
   | { kind: "failed" };
@@ -94,7 +100,13 @@ export function relayFrom(binding: unknown): Relay {
     try {
       const out = await client.relayModel({ ...request, model: MODEL }, { correlationId });
       if (out.status === "refused") return { kind: "refused", reason: out.reason };
-      return { kind: "ok", content: out.message.content, toolCalls: out.message.tool_calls };
+      return {
+        kind: "ok",
+        content: out.message.content,
+        toolCalls: out.message.tool_calls,
+        model: out.model,
+        usage: out.usage,
+      };
     } catch {
       return { kind: "failed" };
     }

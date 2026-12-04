@@ -63,6 +63,8 @@ built and their guards tested; they light up when the bindings do.
 
 ## Later phases
 
+Done at step 16's second session (CLAUDE.md, "Built"): the `agent` schema, erasure and retention, HELP / AIDE, handoff events as far as a user id allows, the catalogue-quotes and order-booking bindings, the cancel tool's full-refund chat path, and the status updates listed there. Still open below: anything that needs user-service's or auth-security's entrypoints, vendor-service's pickup address and slots, or order-booking's markSummaryShown.
+
 - **Phase 2**: bindings to user-service and auth-security once their agent entrypoints and allow-list rows
   exist (onboarding §10, `get_profile`, the verified guard, setup and `pin_reset` links in the `secret.*`
   replies, `report_not_me`, `secret_typed`); the `agent` schema (`agent_logs`, `prompt_versions`,
@@ -119,6 +121,13 @@ built and their guards tested; they light up when the bindings do.
 8. **Fixed reply key** for the kill switch and budget refusals (CONTRACTS.md [CONFIRM]): `error.generic` used.
 9. **Handoff without a user id**: `handoff.requested` needs `userId`; an unknown sender has none.
 10. **The typed-secret link for an OTP** (D-075): no link purpose yet [CONFIRM].
+
+## Open from the step 16 review (for the owner)
+
+1. **Erasure finds a conversation only by its user id** (`agent.conversations.user_id`), which is set only once user-service answers for the number (not merged yet). Until then `user.closed` erases nothing here and still answers `privacy.erasure_completed`; the DO's own 12-month alarm is the only cleanup. Finding the DO from the user's phone needs the phone on `user.closed` or a lookup [CONFIRM owner].
+2. **A number that changes hands**: the conversation's user id is replaced by the new user's, so the old user's later erasure misses it, and status updates routed to that DO are not checked against the order's user (order events and getStatus carry no user id). Needs a rule for recycled numbers [CONFIRM owner].
+3. **A turn retried after its record committed** (the send failed) writes its log and handoff event again with new ids; and if the record fails on a turn whose handoff timed out, `handoff.ended` is never written.
+4. Erasure leaves unsent `handoff.*` outbox rows (they hold the user id); `erasure_completed` waits for the daily cron when its publish fails; `handoff_to_human` (model-started) mutes replies for 24 h with no reminder; two `cancel` calls in one turn share the preview key.
 
 ## Vendor mode (D-047): proposal for the owner, not built
 

@@ -1069,6 +1069,22 @@ export const customerTemplates = defineTemplates({
     vars: z.strictObject({}),
     text: { en: () => STOP_LINE_EN, fr: () => STOP_LINE_FR },
   }),
+  "messaging.help": template({
+    audience: "customer",
+    /**
+     * The reply to a message that is only HELP or AIDE (D-048, carriers require one): who we are,
+     * and how to reach a person. Sent by agent-orchestrator with no model call. No STOP line: only
+     * marketing.footer_stop and messaging.start_confirmed show a keyword (D-039, D-113). Whether
+     * carriers need the opt-out line in this reply too, and the wording, are [CONFIRM owner and lawyer].
+     */
+    vars: z.strictObject({}),
+    text: {
+      en: () =>
+        `Dovo: Hey Dovo's AI assistant for groceries and home services. Just tell me what you need, or ask for a person. Email support@heydovo.com. Msg & data rates may apply.`,
+      fr: () =>
+        `Dovo : l'assistant IA de Hey Dovo pour l'épicerie et les services à domicile. Dites-moi simplement ce qu'il vous faut, ou demandez à parler à une personne. Courriel : support@heydovo.com. Des frais de messagerie peuvent s'appliquer.`,
+    },
+  }),
   "messaging.start_confirmed": template({
     audience: "customer",
     /** Telnyx's one reply to START / UNSTOP from an opted-out number; wording of record for its rule (D-113, D-114). */

@@ -5,6 +5,9 @@
   // through messaging-gateway's relay (AgentOrchestratorRelayApi, infra/bindings/allow-list.json, D-116),
   // and message.send to messaging-gateway's inbox. No Telnyx or OpenAI key (D-078 rule 1). The
   // conversation is off until AGENT_ENABLED is "true" (feature flag, off everywhere). No route.
+  // Phase 2 and 3: the `agent` schema through Hyperdrive (svc_agent_app), catalogue-quotes
+  // (AgentOrchestratorApi) and order-booking (AgentApi), neither guarded; handoff.* to admin-service
+  // and notification-service, privacy.erasure_completed to user-service; retention daily.
   "name": "heydovo-agent-orchestrator",
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
@@ -25,16 +28,34 @@
     "bindings": [{ "name": "CONVERSATIONS", "class_name": "ConversationDO" }],
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ConversationDO"] }],
+  "triggers": { "crons": ["23 5 * * *"] },
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "local-agent",
+      // A local database only; "local" is a made-up password, never a real one.
+      "localConnectionString": "postgres://svc_agent_app:local@127.0.0.1:54322/postgres",
+    },
+  ],
   "services": [
     {
       "binding": "MESSAGING_GATEWAY",
       "service": "heydovo-messaging-gateway",
       "entrypoint": "AgentOrchestratorRelayApi",
     },
+    {
+      "binding": "CATALOGUE",
+      "service": "heydovo-catalogue-quotes-service",
+      "entrypoint": "AgentOrchestratorApi",
+    },
+    { "binding": "ORDER_BOOKING", "service": "heydovo-order-booking-service", "entrypoint": "AgentApi" },
   ],
   "queues": {
     "producers": [
       { "binding": "TO_MESSAGING_GATEWAY", "queue": "heydovo-local-messaging-gateway" },
+      { "binding": "TO_USER_SERVICE", "queue": "heydovo-local-user-service" },
+      { "binding": "TO_ADMIN", "queue": "heydovo-local-admin-service" },
+      { "binding": "TO_NOTIFICATION", "queue": "heydovo-local-notification-service" },
     ],
     "consumers": [
       {
@@ -60,16 +81,28 @@
       "durable_objects": {
         "bindings": [{ "name": "CONVERSATIONS", "class_name": "ConversationDO" }],
       },
+      "triggers": { "crons": ["23 5 * * *"] },
+      // heydovo-staging-agent (svc_agent_app, query caching off).
+      "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "bcb2c5b71abf41f791dd47c7e5491995" }],
       "services": [
         {
           "binding": "MESSAGING_GATEWAY",
           "service": "heydovo-messaging-gateway-staging",
           "entrypoint": "AgentOrchestratorRelayApi",
         },
+        {
+          "binding": "CATALOGUE",
+          "service": "heydovo-catalogue-quotes-service-staging",
+          "entrypoint": "AgentOrchestratorApi",
+        },
+        // ORDER_BOOKING comes with order-booking-service's staging block (it has none yet).
       ],
       "queues": {
         "producers": [
           { "binding": "TO_MESSAGING_GATEWAY", "queue": "heydovo-staging-messaging-gateway" },
+          { "binding": "TO_USER_SERVICE", "queue": "heydovo-staging-user-service" },
+          { "binding": "TO_ADMIN", "queue": "heydovo-staging-admin-service" },
+          { "binding": "TO_NOTIFICATION", "queue": "heydovo-staging-notification-service" },
         ],
         "consumers": [
           {

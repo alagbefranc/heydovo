@@ -15,7 +15,11 @@ import type { TestProject } from "vitest/node";
  * - messaging-gateway's real Worker, bundled by Wrangler (dry run, no Cloudflare credentials),
  *   run beside this one behind the real MESSAGING_GATEWAY binding (AgentOrchestratorRelayApi).
  *   Nothing consumes its outbound queue and its outbound fetch reaches only Telnyx's inference
- *   endpoint (vitest.integration.config.ts), so no text or call can be sent.
+ *   endpoint (vitest.integration.config.ts), so no text or call can be sent;
+ * - catalogue-quotes-service, vendor-service and order-booking-service as their real Workers
+ *   behind CATALOGUE and ORDER_BOOKING, each as its own role, with one store, one listing and one
+ *   confirmed order seeded as those services would have written them; and this Worker's own
+ *   `svc_agent_app` (agent schema, RLS).
  * The model is real only when TELNYX_STAGING_KEY_FILE names a file holding the staging key (read
  * in Node, never printed, never passed to the tests); otherwise the model tests are skipped with
  * the reason. Without Docker everything is skipped with the reason; in CI that is a failure.
@@ -33,6 +37,10 @@ export type Integration =
       skip?: undefined;
       messagingDb: string;
       gatewayScript: string;
+      /** This Worker's own database role, and its real peers (catalogue, vendor, orders). */
+      agentDb: string;
+      peers: Record<"catalogue" | "vendor" | "orders", { db: string; script: string }>;
+      seed: Seed;
       /** For the kill-switch control in vitest.integration.config.ts (Node side only). */
       control: { bin: string; port: string; password: string };
       /** Why the live-model tests are skipped, or undefined when the staging key is there. */
@@ -41,12 +49,32 @@ export type Integration =
       counter: string;
     };
 
+/** What the tests read back: a store at Winnipeg with one listing, and one confirmed order. */
+export interface Seed {
+  vendorId: string;
+  locationId: string;
+  productId: string;
+  userId: string;
+  orderId: string;
+  orderRef: string;
+  orderTotalCents: number;
+}
+
 const IMAGE =
   "supabase/postgres:17.12.0.002@sha256:0b64586fb84124b9070525a6528616594a1aa84a75d84cd4c3d43acc8de3ba92";
 const here = dirname(fileURLToPath(import.meta.url));
 const service = resolve(here, "../..");
 const root = resolve(service, "../..");
 const hex = (bytes: number) => randomBytes(bytes).toString("hex");
+/** A UUIDv7, the contracts' id format (RFC 9562: 48-bit ms time, version 7, variant 10). */
+function uuidv7(): string {
+  const b = randomBytes(16);
+  b.writeUIntBE(Date.now(), 0, 6);
+  b[6] = ((b[6] ?? 0) & 0x0f) | 0x70;
+  b[8] = ((b[8] ?? 0) & 0x3f) | 0x80;
+  const h = b.toString("hex");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
 const LIMIT_MS = 600_000;
 
 function docker(args: string[], env?: NodeJS.ProcessEnv): string {
@@ -125,36 +153,84 @@ export default function setup(project: TestProject): () => void {
       stdio: "pipe",
       timeout: LIMIT_MS,
     });
-    const appPassword = hex(16);
+    const pw = { messaging: hex(16), agent: hex(16), catalogue: hex(16), vendor: hex(16), orders: hex(16) };
+    const appPassword = pw.messaging;
+    const seed: Seed = {
+      vendorId: uuidv7(),
+      locationId: uuidv7(),
+      productId: uuidv7(),
+      userId: uuidv7(),
+      orderId: uuidv7(),
+      orderRef: "D4821",
+      // 1299 items + 0 tax + 499 delivery + 250 service.
+      orderTotalCents: 2048,
+    };
+    // Other services' rows, as they would have written them: as the image's superuser (no RLS).
     execFileSync("psql", ["-X", "-q", "-At", "-v", "ON_ERROR_STOP=1"], {
       env: { ...env, PGUSER: "supabase_admin" },
-      input: `alter role svc_messaging_app password '${appPassword}';`,
+      input: `
+        alter role svc_messaging_app password '${pw.messaging}';
+        alter role svc_agent_app password '${pw.agent}';
+        alter role svc_catalogue_app password '${pw.catalogue}';
+        alter role svc_vendor_app password '${pw.vendor}';
+        alter role svc_orders_app password '${pw.orders}';
+        insert into vendors.vendors (id, kind, legal_name, display_name, status, rating_avg, rating_count)
+          values ('${seed.vendorId}', 'product', 'Real Store Inc.', 'Real Store', 'approved', 4.50, 12);
+        insert into vendors.vendor_categories (vendor_id, category) values ('${seed.vendorId}', 'groceries');
+        insert into vendors.vendor_locations (id, vendor_id, line1, city, province, postal_code, geom,
+          timezone, pickup_enabled, delivery_enabled, delivery_radius_m, service_area) values
+          ('${seed.locationId}', '${seed.vendorId}', '1 Main St', 'Winnipeg', 'MB', 'R3C 1A1',
+          'SRID=4326;POINT(-97.1384 49.9041)', 'America/Winnipeg', true, true, 8000, null);
+        insert into vendors.vendor_hours (location_id, weekday, opens, closes)
+          select '${seed.locationId}', d, '00:00', '23:59:59' from generate_series(0, 6) d;
+        insert into catalogue.vendor_signals_cache (vendor_id, kind, status, status_at)
+          values ('${seed.vendorId}', 'product', 'approved', now() - interval '1 day');
+        insert into catalogue.products (id, vendor_id, location_id, name, category, price_cents,
+          tax_category, in_stock) values ('${seed.productId}', '${seed.vendorId}', '${seed.locationId}',
+          'Garri (white)', 'groceries', 1299, 'basic_grocery', true);
+        insert into orders.orders (id, ref, user_id, vendor_id, vendor_name, location_id, fulfilment,
+          status, items_subtotal_cents, items_tax_cents, fees_tax_cents, tax_cents, delivery_fee_cents,
+          delivery_fee_tax_cents, service_fee_cents, total_cents, commission_bps, province,
+          summary_hash, summary_shown_at, payment_plan, hold_id, idempotency_key, correlation_id,
+          pickup_address, dropoff, eta_at)
+          values ('${seed.orderId}', '${seed.orderRef}', '${seed.userId}', '${seed.vendorId}',
+          'Real Store', '${seed.locationId}', 'delivery', 'CONFIRMED', 1299, 0, 0, 0, 499, 0, 250,
+          ${String(seed.orderTotalCents)}, 500, 'MB', '${"a".repeat(64)}', now(),
+          '{"walletCents": ${String(seed.orderTotalCents)}, "linkCents": 0}', '${uuidv7()}',
+          'it-seed-order', '${uuidv7()}',
+          '{"line1": "1 Main St", "city": "Winnipeg", "province": "MB", "postalCode": "R3C 1A1", "country": "CA"}',
+          '{"line1": "100 Test Ave", "city": "Winnipeg", "province": "MB", "postalCode": "R3C 2B2", "country": "CA"}', now() + interval '30 minutes');
+        insert into orders.order_items (id, order_id, product_id, name_snapshot, qty,
+          unit_price_cents, tax_category, tax_cents, position) values ('${uuidv7()}',
+          '${seed.orderId}', '${seed.productId}', 'Garri (white)', 1, 1299, 'basic_grocery', 0, 0);
+      `,
       stdio: "pipe",
       timeout: LIMIT_MS,
     });
 
-    const childEnv = { ...process.env, CI: "1" };
+    // Each peer's real Worker, bundled as Wrangler deploys it (`--dry-run` uploads nothing; the
+    // child gets no Cloudflare or Telnyx credentials).
+    const childEnv = { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false" };
     for (const name of Object.keys(childEnv)) {
       if (/^(?:CLOUDFLARE_|CF_|TELNYX_)/.test(name)) Reflect.deleteProperty(childEnv, name);
     }
-    const out = join(work, "messaging-gateway");
-    execFileSync(
-      join(service, "node_modules/.bin/wrangler"),
-      [
-        "deploy",
-        "--dry-run",
-        "--outdir",
-        out,
-        "--config",
-        join(root, "services/messaging-gateway/wrangler.jsonc"),
-      ],
-      {
-        cwd: join(root, "services/messaging-gateway"),
-        stdio: "pipe",
-        env: childEnv,
-        timeout: LIMIT_MS,
-      },
-    );
+    const bundle = (name: string) => {
+      const out = join(work, name);
+      execFileSync(
+        join(service, "node_modules/.bin/wrangler"),
+        ["deploy", "--dry-run", "--outdir", out, "--config", join(root, `services/${name}/wrangler.jsonc`)],
+        { cwd: join(root, `services/${name}`), stdio: "pipe", env: childEnv, timeout: LIMIT_MS },
+      );
+      return join(out, "index.js");
+    };
+    const gatewayScript = bundle("messaging-gateway");
+    const db = (role: string, password: string) =>
+      `postgres://${role}:${password}@127.0.0.1:${port}/postgres`;
+    const peers = {
+      catalogue: { db: db("svc_catalogue_app", pw.catalogue), script: bundle("catalogue-quotes-service") },
+      vendor: { db: db("svc_vendor_app", pw.vendor), script: bundle("vendor-service") },
+      orders: { db: db("svc_orders_app", pw.orders), script: bundle("order-booking-service") },
+    };
 
     const keyFile = process.env["TELNYX_STAGING_KEY_FILE"];
     const liveSkip =
@@ -165,8 +241,11 @@ export default function setup(project: TestProject): () => void {
           : "TELNYX_STAGING_KEY_FILE names no file: no live model calls";
 
     project.provide("integration", {
-      messagingDb: `postgres://svc_messaging_app:${appPassword}@127.0.0.1:${port}/postgres`,
-      gatewayScript: join(out, "index.js"),
+      messagingDb: db("svc_messaging_app", appPassword),
+      gatewayScript,
+      agentDb: db("svc_agent_app", pw.agent),
+      peers,
+      seed,
       control: { bin, port, password },
       ...(liveSkip === undefined ? {} : { liveSkip }),
       counter,
