@@ -61,7 +61,7 @@ export async function lookupNumber(deps: LookupDeps, phoneE164: string): Promise
     response = await deps.fetch(`${TELNYX_API}/number_lookup/${encodeURIComponent(phoneE164)}`, {
       method: "GET",
       headers: { authorization: `Bearer ${deps.apiKey}`, accept: "application/json" },
-      redirect: "error",
+      redirect: "manual",
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
   } catch (error) {

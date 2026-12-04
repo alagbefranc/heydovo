@@ -256,7 +256,7 @@ async function callModel(
         accept: "application/json",
       },
       body,
-      redirect: "error",
+      redirect: "manual",
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (error) {

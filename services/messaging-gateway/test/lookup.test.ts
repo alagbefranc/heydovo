@@ -9,7 +9,7 @@ import { lookupNumber } from "../src/lookup";
 import type { LookupDeps } from "../src/lookup";
 import type { Fetch } from "../src/telnyx-send";
 import { FAKE_TELNYX_API_KEY } from "./fake-keys";
-import { NOW, NUMBER } from "./helpers";
+import { NOW, NUMBER, asWorkerd } from "./helpers";
 
 const DAY = 86_400_000;
 
@@ -21,7 +21,7 @@ function telnyx(status: number, body: unknown) {
     const text = typeof body === "string" ? body : JSON.stringify(body);
     return Promise.resolve(new Response(text, { status }));
   };
-  return { requests, fetcher };
+  return { requests, fetcher: asWorkerd(fetcher) };
 }
 
 function deps(fetcher: Fetch, now = NOW) {
@@ -108,6 +108,13 @@ describe("lookupNumber: the mapping", () => {
     expect(lines.join("\n")).toContain(`"httpStatus":${status}`);
   });
 
+  it("a 301 is unavailable and never followed: one request, to api.telnyx.com only", async () => {
+    const { out, requests } = await run(301, "");
+    expect(out).toEqual({ status: "unavailable", checkedAt: new Date(NOW).toISOString() });
+    expect(requests.map((r) => new URL(r.url).host)).toEqual(["api.telnyx.com"]);
+    expect(requests[0]?.init.redirect).toBe("manual");
+  });
+
   it("a timeout or a lost connection is unavailable, never an error", async () => {
     for (const error of [new DOMException("timed out", "TimeoutError"), new TypeError("network")]) {
       const { d } = deps(() => Promise.reject(error));
@@ -130,7 +137,7 @@ describe("lookupNumber: the request", () => {
       `Bearer ${FAKE_TELNYX_API_KEY}`,
     );
     expect(request?.init.signal).toBeInstanceOf(AbortSignal);
-    expect(request?.init.redirect).toBe("error");
+    expect(request?.init.redirect).toBe("manual");
   });
 
   it("logs the outcome only: never the number, the key or the body", async () => {
