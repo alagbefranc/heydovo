@@ -14,6 +14,7 @@ import {
   UBER_TOKEN_URL,
   uberDirectAdapter,
 } from "../../src/uber-direct";
+import type { UberTokenObject } from "../../src/token-object";
 import type { Integration } from "./global-setup";
 
 /**
@@ -26,7 +27,9 @@ import type { Integration } from "./global-setup";
  *   the run fails;
  * - the Robo Courier drives each delivery (`test_specifications`, sent only by this file);
  * - every delivery created here is cancelled in `afterAll`, whatever happened.
- * Two deliveries per run, one token per Worker isolate. The courier details (names, phones,
+ * - every Uber answer carrying `live_mode` must say false (the counting proxy checks the Workers').
+ * Two deliveries per run and one token request per run: two instances of the Worker and these
+ * handlers all get it from the one UBER_TOKEN Durable Object (D-127). The courier details (names, phones,
  * items) are what order-booking will pass at step 13; until then the deployed Worker's `book`
  * answers UNAVAILABLE (src/deps.ts), so booking runs through the same handlers with them given.
  */
@@ -34,7 +37,14 @@ import type { Integration } from "./global-setup";
 const setup: Integration = inject("integration");
 
 type Rpc = (input: unknown, meta: unknown) => Promise<unknown>;
-const worker = (env as unknown as { DELIVERY_IT: Record<string, Rpc> }).DELIVERY_IT;
+interface Bindings {
+  DELIVERY_IT: Record<string, Rpc> & { fetch: typeof fetch };
+  DELIVERY_IT_2: Record<string, Rpc>;
+  COUNTER: { tokenRequests(): Promise<number>; liveAnswers(): Promise<number> };
+  UBER_TOKEN_IT: DurableObjectNamespace<UberTokenObject>;
+}
+const bound = env as unknown as Bindings;
+const worker = bound.DELIVERY_IT;
 const meta = () => ({ correlationId: uuidv7() });
 
 /** CN Tower and the Royal Ontario Museum: public places about 3 km apart. */
@@ -78,21 +88,22 @@ describe.skipIf(setup.skip !== undefined)(
       const request = new Request(input, init);
       requests.push({ url: request.url, method: request.method });
       const response = await fetch(request);
-      if (
-        request.url.startsWith(`${UBER_API}/v1/customers/`) &&
-        request.url.includes("/deliveries")
-      ) {
+      if (request.url.startsWith(`${UBER_API}/`)) {
         const body = (await response
           .clone()
           .json()
           .catch(() => undefined)) as { id?: unknown; live_mode?: unknown } | undefined;
         const id = typeof body?.id === "string" ? body.id : undefined;
-        if (id !== undefined && response.status === 200) {
-          created.add(id);
+        const delivery = request.url.includes("/deliveries") && response.status === 200;
+        if (delivery && id !== undefined) created.add(id);
+        // Every answer that carries the flag, and every delivery answer, must say test mode.
+        if ((body !== undefined && "live_mode" in body) || (delivery && id !== undefined)) {
           if (body?.live_mode !== false) {
             liveModeSeen = true;
-            if (!request.url.endsWith("/cancel")) await adapter.cancel(id).catch(() => undefined);
-            throw new Error("Uber answered a delivery outside test mode: cancelled, run stopped");
+            if (delivery && id !== undefined && !request.url.endsWith("/cancel")) {
+              await adapter.cancel(id).catch(() => undefined);
+            }
+            throw new Error("Uber answered outside test mode: cancelled, run stopped");
           }
         }
       }
@@ -105,6 +116,10 @@ describe.skipIf(setup.skip !== undefined)(
       customerId: uber.customerId,
       fetch: observed,
       testSpecifications: { robo_courier_specification: { mode: "auto" } },
+      tokenSource: {
+        token: (refused) =>
+          bound.UBER_TOKEN_IT.get(bound.UBER_TOKEN_IT.idFromName("uber-direct")).token(refused),
+      },
     });
     const lines: string[] = [];
     const handlers = createHandlers({
@@ -119,10 +134,16 @@ describe.skipIf(setup.skip !== undefined)(
       verifyWebhook: refuseEveryWebhook,
     });
 
-    /** Stops before any delivery unless the customer id is the test app's (no value printed). */
-    const assertTestApp = () => {
+    /**
+     * Before any delivery: the customer id is the test app's (no value printed), and no answer so
+     * far (the token request and the quotes, through either Worker) has said live mode.
+     */
+    const assertTestApp = async () => {
       if (uber.customerId !== uber.testAppCustomerId) {
         throw new Error("the customer id is not the Uber Direct test app's: nothing created");
+      }
+      if (liveModeSeen || (await bound.COUNTER.liveAnswers()) !== 0) {
+        throw new Error("an Uber answer said live mode: nothing created");
       }
     };
 
@@ -140,10 +161,53 @@ describe.skipIf(setup.skip !== undefined)(
       for (const id of created) expect((await adapter.get(id)).status).toBe("cancelled");
       expect(created.size).toBeLessThanOrEqual(2);
       expect(liveModeSeen).toBe(false);
+      expect(await bound.COUNTER.liveAnswers()).toBe(0);
+      // One token for the whole run: both Worker instances and these handlers.
+      expect(await bound.COUNTER.tokenRequests()).toBe(1);
+      expect(requests.filter((r) => r.url === UBER_TOKEN_URL)).toHaveLength(0);
     });
 
-    it("the real Worker quotes through Uber (its own token) and stores the quote", async () => {
+    /** A webhook as Uber would send it, signed with this run's made-up key. */
+    const webhook = async (body: unknown, key = setup.webhookKey) => {
+      const raw = JSON.stringify(body);
+      const k = await crypto.subtle.importKey(
+        "raw",
+        new TextEncoder().encode(key),
+        { name: "HMAC", hash: "SHA-256" },
+        false,
+        ["sign"],
+      );
+      const mac = new Uint8Array(
+        await crypto.subtle.sign("HMAC", k, new TextEncoder().encode(raw)),
+      );
+      const signature = [...mac].map((b) => b.toString(16).padStart(2, "0")).join("");
+      return worker.fetch("https://delivery.test/webhooks/uber-direct", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-uber-signature": signature },
+        body: raw,
+      });
+    };
+    const statusEvent = (deliveryId: string, status: string) => ({
+      kind: "event.delivery_status",
+      id: `evt_${uuidv7().replaceAll("-", "")}`,
+      delivery_id: deliveryId,
+      status,
+      created: new Date().toISOString(),
+      data: { id: deliveryId, status, courier: { name: "Robo Courier" } },
+    });
+
+    it("token: many quotes at once on two Worker instances cause one token request", async () => {
       await env.CONFIG_KV.put(SETTINGS_KV_KEY, "{}");
+      const outs = await Promise.all(
+        [worker, bound.DELIVERY_IT_2, worker, bound.DELIVERY_IT_2].map(
+          (w) => w["quote"]?.(quoteInput(), meta()) as Promise<{ best: { provider: string } }>,
+        ),
+      );
+      expect(outs.map((o) => o.best.provider)).toEqual(Array(4).fill("uber_direct"));
+      expect(await bound.COUNTER.tokenRequests()).toBe(1);
+    });
+
+    it("the real Worker quotes through Uber and stores the quote", async () => {
       const out = (await worker["quote"]?.(quoteInput(), meta())) as {
         best: { quoteId: string; provider: string; feeCents: number; expiresAt: string };
       };
@@ -159,20 +223,11 @@ describe.skipIf(setup.skip !== undefined)(
       expect(row?.providerQuoteId).toMatch(/^dqt_/);
     });
 
-    it("token: fetched once and reused for every later call", async () => {
-      const before = requests.length;
-      await adapter.quote({ ...quoteInput(), readyAt: new Date(Date.now() + 5 * 60_000) });
-      await adapter.quote({ ...quoteInput(), readyAt: new Date(Date.now() + 5 * 60_000) });
-      const mine = requests.slice(before);
-      expect(mine.filter((r) => r.url === UBER_TOKEN_URL)).toHaveLength(1);
-      expect(mine.filter((r) => r.url.endsWith("/delivery_quotes"))).toHaveLength(2);
-    });
-
     it("book a quote, read its status at Uber, retry the booking, cancel it", async () => {
       const q = (await handlers.quote(quoteInput(), meta())) as { best: { quoteId: string } };
       const orderId = uuidv7();
       const book = { orderId, quoteId: q.best.quoteId, idempotencyKey: `it-${uuidv7()}` };
-      assertTestApp();
+      await assertTestApp();
       const booked = (await handlers.book(book, meta())) as {
         deliveryId: string;
         status: string;
@@ -191,6 +246,14 @@ describe.skipIf(setup.skip !== undefined)(
       const atUber = await adapter.get(providerId ?? "");
       expect(atUber.providerDeliveryId).toBe(providerId);
       expect(["created", "assigned"]).toContain(atUber.status);
+
+      // The real Worker's webhook: signature first, then a known delivery moves forward.
+      const event = statusEvent(providerId ?? "", "pickup");
+      expect((await webhook(event, "not-the-signing-key-of-this-run")).status).toBe(401);
+      expect((await webhook(event)).status).toBe(200);
+      expect(
+        (await handlers.get({ deliveryId: booked.deliveryId }, meta())) as Record<string, unknown>,
+      ).toMatchObject({ status: "assigned", courierFirstName: "Robo" });
 
       // The same key again: the kept answer, and Uber is not asked to create another courier.
       const creates = () =>
@@ -222,7 +285,7 @@ describe.skipIf(setup.skip !== undefined)(
         deliveryId: uuidv7(),
         orderId: uuidv7(),
       };
-      assertTestApp();
+      await assertTestApp();
       const first = await adapter.create(request);
       try {
         const again = await adapter.create(request);
@@ -235,8 +298,14 @@ describe.skipIf(setup.skip !== undefined)(
       expect((await adapter.get(first.providerDeliveryId)).status).toBe("cancelled");
     });
 
-    it.skip("webhooks (skipped: Uber Direct's webhook signing key is not available yet)", () => {
-      // The verifier refuses every webhook until the key exists (src/deps.ts).
+    it("webhook for a delivery not recorded yet: 503, and the event is not recorded, so Uber's retry counts", async () => {
+      const event = statusEvent("del_notRecordedYet", "pickup");
+      expect((await webhook(event)).status).toBe(503);
+      expect((await webhook(event)).status).toBe(503);
+    });
+
+    it.skip("a webhook sent by Uber itself (skipped: Uber's signing key and a public webhook host are not set up yet)", () => {
+      // Signed with this run's own key above; Uber's real signature is checked once its key exists.
     });
   },
 );

@@ -80,7 +80,9 @@ Kinds: **secret** (encrypted Worker secret / Secrets Store), **var** (plain Wran
 | | STRIPE_CONNECT_WEBHOOK_SECRET | secret | Connect webhooks |
 | | PAYOUT_WORKFLOW | binding | |
 | delivery-service | UBER_DIRECT_CLIENT_ID, UBER_DIRECT_CLIENT_SECRET, UBER_DIRECT_CUSTOMER_ID | secret | |
-| | UBER_DIRECT_WEBHOOK_SIGNING_KEY | secret | [CONFIRM method] |
+| | UBER_DIRECT_WEBHOOK_SIGNING_KEY | secret | Uber's webhook signing key: `x-uber-signature` is the hex HMAC-SHA256 of the raw body (Uber's docs); without it every webhook is refused |
+| | UBER_DIRECT_TOKEN_KEY | secret | 32 random bytes in base64: seals Uber's OAuth token in the UBER_TOKEN Durable Object (D-127); without it each isolate keeps its own token in memory |
+| | UBER_TOKEN | binding | Durable Object `UberTokenObject` (delivery-service's own): the one place that keeps and refreshes Uber's OAuth token for every isolate, one refresh at a time (D-127) |
 | notification-service | EMAIL | binding | Cloudflare Email Service; also sends the emailed PIN-reset code, never through Telnyx (D-076) |
 | | EMAIL_HASH_KEY_V1 … EMAIL_HASH_KEY_V9 | secret | The same secrets as auth-security's (D-094 item 1, D-095 item 2): to compare the stored address's keyed hash, with the key of the version auth-security names, before sending a security code |
 | | EMAIL_FROM_ADDRESSES | var | receipts@, vendors@, security@, no-reply@heydovo.com |
@@ -122,6 +124,8 @@ A third environment, `test-providers` (D-127), holds the provider test keys for 
 | TF_STATE_ACCESS_KEY_ID / _SECRET | `-infra` only: Terraform state backend (R2 bucket `heydovo-tfstate`), encrypted at rest; an R2 key scoped to that bucket (D-057) |
 | OWNER_INBOX | `-infra` only: the owner's own inbox, where Email Routing forwards `ops@heydovo.com` (alerts, D-060), `support@`, `privacy@` and `vendors@heydovo.com` (D-062), and `admin@heydovo.com` (D-063); set by the owner, never written in the repository; it must be a verified destination address in Email Routing |
 | ADMIN_EMAILS | `-infra` only: the Google addresses of the staff allowed through Zero Trust Access to the admin portal, comma-separated; staff addresses are usually personal data, so a secret (D-060, D-063): never written in the repository, masked in CI logs (D-060) |
+| TEST_UBER_DIRECT_CUSTOMER_ID / _CLIENT_ID / _CLIENT_SECRET | Environment `test-providers` only: Uber Direct's **test** app, for delivery-service's integration tests (D-126, D-127); never the production app's |
+| TEST_UBER_DIRECT_EXPECTED_CUSTOMER_ID | Environment `test-providers`, a **variable** (not secret): the test app's customer id; the tests stop before any Uber request unless TEST_UBER_DIRECT_CUSTOMER_ID equals it (D-127). Locally the tests read UBER_DIRECT_* from the shell and check them against the owner's test-app file named by UBER_DIRECT_TEST_APP_FILE |
 | SENTRY_AUTH_TOKEN | Release uploads |
 | SNYK_TOKEN | If Snyk is used |
 | TEST_STRIPE_SECRET_KEY / TEST_STRIPE_PUBLISHABLE_KEY | Environment `test-providers` only: Stripe sandbox "heydovo sandbox" test keys for the real tests (D-126, D-127); must start `sk_test_`/`pk_test_`; a restricted test key is [CONFIRM] |

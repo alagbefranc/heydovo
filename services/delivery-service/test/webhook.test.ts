@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { booked, key, meta, setup } from "./helpers";
+import { booked, key, meta, setup, START } from "./helpers";
 import type { Setup } from "./helpers";
 
 /** Uber Direct's delivery status webhook (event.delivery_status), as Uber posts it. */
@@ -84,15 +84,29 @@ describe("the Uber Direct webhook", () => {
     expect(t.events("delivery.failed")[0]?.data).toMatchObject({ reasonCode: "returned" });
   });
 
-  it("other kinds and unknown statuses are acknowledged and ignored; a delivery we do not know yet is retried by Uber", async () => {
+  it("other kinds and unknown statuses are acknowledged and ignored; a delivery we do not know yet answers 503, so Uber retries (it retries only on a 5xx or a timeout)", async () => {
     const t = setup();
     await booked(t);
     expect((await post(t, { kind: "event.courier_update", id: "evt_c" })).status).toBe(200);
     expect((await post(t, statusEvent("evt_x", "something_new"))).status).toBe(200);
     const unknown = { ...statusEvent("evt_u", "pickup"), delivery_id: "del_unknown" };
-    expect((await post(t, unknown)).status).toBe(404);
+    expect((await post(t, unknown)).status).toBe(503);
     expect(t.memory.state.providerEvents.map((e) => e.providerEventId)).toEqual(["evt_x"]);
     expect(t.memory.state.deliveries[0]?.status).toBe("created");
+  });
+
+  it("an unknown delivery's event older than 24 hours is acknowledged (200) and logged, never recorded", async () => {
+    const t = setup();
+    const old = {
+      ...statusEvent("evt_old", "pickup"),
+      delivery_id: "del_unknown",
+      created: new Date(START - 24 * 3_600_000 - 1).toISOString(),
+    };
+    expect((await post(t, old)).status).toBe(200);
+    const recent = { ...old, id: "evt_recent", created: new Date(START - 3_600_000).toISOString() };
+    expect((await post(t, recent)).status).toBe(503);
+    expect(t.memory.state.providerEvents).toHaveLength(0);
+    expect(t.lines.join("\n")).toContain('"message":"webhook_unknown_delivery_dropped"');
   });
 
   it("a provider cancel landing during an order's cancel is reported once, as order_cancelled", async () => {

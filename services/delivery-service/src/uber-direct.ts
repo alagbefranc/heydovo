@@ -5,6 +5,7 @@ import { z } from "zod";
 
 import { readTextCapped } from "./lib/bytes";
 import { ProviderRefusal } from "./provider";
+import type { CachedToken, TokenSource } from "./token-cache";
 import type { DeliveryProvider, ProviderDelivery, RefusalKind, Status } from "./provider";
 
 /**
@@ -141,13 +142,73 @@ export interface UberDirectOptions {
    * test/integration sets it: src/index.ts never does, so a deployed Worker never sends it.
    */
   testSpecifications?: Record<string, unknown>;
+  /** One token shared by every isolate (the UBER_TOKEN Durable Object); without it, one each. */
+  tokenSource?: TokenSource;
+}
+
+type Send = (url: string, init: RequestInit, timeoutMs: number) => Promise<Response>;
+
+/** The token source answers in time or the call goes on without it (`not_sent`). */
+function withDeadline<T>(work: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(new UberFailed("token source timed out"));
+    }, ms);
+  });
+  return Promise.race([work, late]).finally(() => {
+    clearTimeout(timer);
+  });
+}
+
+/**
+ * A new token from Uber's OAuth endpoint (client credentials, `eats.deliveries`; 100 requests an
+ * hour for the whole app, a token lasts 30 days). Refreshed in the last tenth of its life, at most
+ * an hour early. Used by the UBER_TOKEN Durable Object, or by an adapter without one.
+ */
+export async function requestToken(
+  send: Send,
+  credentials: { clientId: string; clientSecret: string },
+  now: () => number,
+): Promise<CachedToken> {
+  const response = await send(
+    UBER_TOKEN_URL,
+    {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        client_id: credentials.clientId,
+        client_secret: credentials.clientSecret,
+        grant_type: "client_credentials",
+        scope: "eats.deliveries",
+      }).toString(),
+    },
+    WRITE_TIMEOUT_MS,
+  );
+  if (response.status !== 200) {
+    await response.body?.cancel().catch(() => undefined);
+    throw new UberFailed(`token status ${String(response.status)}`);
+  }
+  const parsed = TokenAnswer.safeParse(await readCapped(response));
+  if (!parsed.success) throw new UberFailed("token malformed");
+  const lifetime = (parsed.data.expires_in - 60) * 1000;
+  return {
+    value: parsed.data.access_token,
+    until: now() + lifetime,
+    refreshAt: now() + lifetime - Math.min(3_600_000, lifetime / 10),
+  };
 }
 
 export function uberDirectAdapter(options: UberDirectOptions): DeliveryProvider {
   const now = options.now ?? Date.now;
   const breaker = createBreaker({ provider: "uber_direct", now });
   const base = `${UBER_API}/v1/customers/${encodeURIComponent(options.customerId)}`;
-  let token: { value: string; until: number } | undefined;
+  /** This isolate's copy of the token; the source (when given) shares one across isolates. */
+  let token: CachedToken | undefined;
+  /** The one token request of this isolate in flight: concurrent calls wait for it. */
+  let pending: Promise<string> | undefined;
+  /** The token Uber just refused (401): the source replaces it unless it already has. */
+  let refused: string | undefined;
 
   /** A 429 or the breaker open: Uber did nothing with the request, a definite `not_sent`. */
   async function send(url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
@@ -175,33 +236,23 @@ export function uberDirectAdapter(options: UberDirectOptions): DeliveryProvider 
     }
   }
 
+  const fresh = (t: CachedToken | undefined) => t !== undefined && t.refreshAt > now();
+
+  /** This isolate's token, from the shared source when there is one; one request at a time. */
   async function bearer(): Promise<string> {
-    if (token !== undefined && token.until > now()) return token.value;
-    const response = await send(
-      UBER_TOKEN_URL,
-      {
-        method: "POST",
-        headers: { "content-type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({
-          client_id: options.clientId,
-          client_secret: options.clientSecret,
-          grant_type: "client_credentials",
-          scope: "eats.deliveries",
-        }).toString(),
-      },
-      WRITE_TIMEOUT_MS,
-    );
-    if (response.status !== 200) {
-      await response.body?.cancel().catch(() => undefined);
-      throw new UberFailed(`token status ${String(response.status)}`);
-    }
-    const parsed = TokenAnswer.safeParse(await readCapped(response));
-    if (!parsed.success) throw new UberFailed("token malformed");
-    token = {
-      value: parsed.data.access_token,
-      until: now() + (parsed.data.expires_in - 60) * 1000,
-    };
-    return token.value;
+    if (token !== undefined && fresh(token)) return token.value;
+    pending ??= (async () => {
+      const bad = refused;
+      refused = undefined;
+      token =
+        options.tokenSource === undefined
+          ? await requestToken(send, options, now)
+          : await withDeadline(options.tokenSource.token(bad), WRITE_TIMEOUT_MS);
+      return token.value;
+    })().finally(() => {
+      pending = undefined;
+    });
+    return pending;
   }
 
   /** Calls Uber (a POST of JSON, or a GET) and returns the parsed 200 answer; a known 4xx code is a refusal. */
@@ -233,7 +284,10 @@ export function uberDirectAdapter(options: UberDirectOptions): DeliveryProvider 
           },
       timeoutMs,
     );
-    if (response.status === 401) token = undefined;
+    if (response.status === 401) {
+      refused = auth;
+      token = undefined;
+    }
     // A Create sent again with the same idempotency key: Uber answers 409 `duplicate_delivery`
     // naming the delivery it already has (seen in the test app, 2026-12-04).
     if (response.status === 409 && path === "/deliveries") {

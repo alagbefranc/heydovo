@@ -14,11 +14,8 @@ import type { TestProject } from "vitest/node";
  *   connects as its own role under RLS;
  * - delivery-service's real Worker, bundled by `wrangler deploy --dry-run --outdir` (D-126 item 2:
  *   no upload, no Cloudflare credentials) and run beside the test Worker;
- * - Uber Direct's test app: UBER_DIRECT_CLIENT_ID, UBER_DIRECT_CLIENT_SECRET and
- *   UBER_DIRECT_CUSTOMER_ID from this process's environment (never a file in the repository), and
- *   UBER_DIRECT_TEST_APP_FILE, the owner's file for the test app (lines `NAME=value`): the
- *   customer id in the environment must be the one in that file, or the run stops before any
- *   request (a swapped key never books a real courier). No value is ever printed.
+ * - Uber Direct's test app, its credentials from this process's environment only and checked
+ *   against the test app's ids before any request (`uberCredentials` below). No value is printed.
  * Without Docker or the credentials the tests are skipped with the reason; in CI they fail.
  */
 
@@ -32,7 +29,7 @@ export interface UberCredentials {
   clientId: string;
   clientSecret: string;
   customerId: string;
-  /** The test app's customer id, read from UBER_DIRECT_TEST_APP_FILE. */
+  /** The test app's customer id (UBER_DIRECT_TEST_APP_FILE, or the CI variable). */
   testAppCustomerId: string;
 }
 
@@ -43,6 +40,9 @@ export type Integration =
       deliveryDb: string;
       deliveryScript: string;
       uber: UberCredentials;
+      /** Made up for this run: seals the token (UBER_DIRECT_TOKEN_KEY) and signs webhooks. */
+      tokenKey: string;
+      webhookKey: string;
     };
 
 const IMAGE =
@@ -57,7 +57,7 @@ const hex = (bytes: number) => randomBytes(bytes).toString("hex");
 function childEnvironment(): NodeJS.ProcessEnv {
   const env = { ...process.env };
   for (const name of Object.keys(env)) {
-    if (/^(?:CLOUDFLARE_|CF_|UBER_)/.test(name)) Reflect.deleteProperty(env, name);
+    if (/^(?:CLOUDFLARE_|CF_|UBER_|TEST_UBER_)/.test(name)) Reflect.deleteProperty(env, name);
   }
   return env;
 }
@@ -69,13 +69,34 @@ function docker(args: string[], env?: NodeJS.ProcessEnv): string {
   return execFileSync("docker", args, { encoding: "utf8", stdio: "pipe", env, timeout: LIMIT_MS });
 }
 
-/** The Uber test app's credentials, or why there are none. Throws on a mismatch: never skipped. */
+/**
+ * The Uber test app's credentials, or why there are none. Checked before anything is sent to Uber,
+ * without printing any value; a mismatch throws (never a skip):
+ * - in CI (GitHub environment `test-providers`): the secrets TEST_UBER_DIRECT_CUSTOMER_ID,
+ *   TEST_UBER_DIRECT_CLIENT_ID and TEST_UBER_DIRECT_CLIENT_SECRET, and the environment variable
+ *   TEST_UBER_DIRECT_EXPECTED_CUSTOMER_ID, which the customer id must equal (the production app's
+ *   customer id is another, so swapped credentials stop here);
+ * - locally: UBER_DIRECT_CUSTOMER_ID, UBER_DIRECT_CLIENT_ID and UBER_DIRECT_CLIENT_SECRET, and
+ *   UBER_DIRECT_TEST_APP_FILE (the owner's test-app file, lines `NAME=value`), whose customer id
+ *   and client id they must equal.
+ */
 export function uberCredentials(env: NodeJS.ProcessEnv): UberCredentials | string {
-  const clientId = env["UBER_DIRECT_CLIENT_ID"];
-  const clientSecret = env["UBER_DIRECT_CLIENT_SECRET"];
-  const customerId = env["UBER_DIRECT_CUSTOMER_ID"];
+  const ci = env["CI"] !== undefined;
+  const prefix = ci ? "TEST_UBER_DIRECT_" : "UBER_DIRECT_";
+  const clientId = env[`${prefix}CLIENT_ID`];
+  const clientSecret = env[`${prefix}CLIENT_SECRET`];
+  const customerId = env[`${prefix}CUSTOMER_ID`];
   if (clientId === undefined || clientSecret === undefined || customerId === undefined) {
-    return "the Uber Direct test app's credentials (UBER_DIRECT_*) are not set";
+    return `the Uber Direct test app's credentials (${prefix}*) are not set`;
+  }
+  if (ci) {
+    const expected = env["TEST_UBER_DIRECT_EXPECTED_CUSTOMER_ID"];
+    if (expected === undefined || expected !== customerId) {
+      throw new Error(
+        "TEST_UBER_DIRECT_CUSTOMER_ID is not TEST_UBER_DIRECT_EXPECTED_CUSTOMER_ID (the test app's)",
+      );
+    }
+    return { clientId, clientSecret, customerId, testAppCustomerId: expected };
   }
   const file = env["UBER_DIRECT_TEST_APP_FILE"];
   if (file === undefined) {
@@ -88,8 +109,6 @@ export function uberCredentials(env: NodeJS.ProcessEnv): UberCredentials | strin
       ?.slice(name.length + 1)
       .trim();
   const testAppCustomerId = value("UBER_DIRECT_CUSTOMER_ID");
-  // Compared without printing any value. The client id too: it, not the customer id, is what
-  // tells the test app from production.
   if (testAppCustomerId === undefined || testAppCustomerId !== customerId) {
     throw new Error("UBER_DIRECT_CUSTOMER_ID is not the Uber Direct test app's customer id");
   }
@@ -196,6 +215,8 @@ export default function setup(project: TestProject): () => void {
       deliveryDb: `postgres://svc_delivery_app:${appPassword}@127.0.0.1:${port}/postgres`,
       deliveryScript: join(out, "index.js"),
       uber,
+      tokenKey: randomBytes(32).toString("base64"),
+      webhookKey: hex(32),
     });
   } catch (error) {
     cleanup();

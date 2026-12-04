@@ -150,10 +150,21 @@ describe("quote", () => {
     await expect(t.h.quote(QUOTE_INPUT, meta())).rejects.toMatchObject({ code: "UNAVAILABLE" });
   });
 
-  it("without the settings (the ETA tolerance) it refuses rather than guess", async () => {
+  it("without the settings (the ETA tolerance) it refuses rather than guess, saying why", async () => {
     const t = setup();
     t.control.tolerance = new Error("no settings");
     await expect(t.h.quote(QUOTE_INPUT, meta())).rejects.toMatchObject({ code: "UNAVAILABLE" });
+    expect(t.lines.join("\n")).toContain('"message":"settings_unreadable"');
+    expect(t.lines.join("\n")).not.toContain('"message":"failed"');
+  });
+
+  it("without a configured provider (no Uber keys) it answers UNAVAILABLE as not configured, asking nothing", async () => {
+    const t = setup();
+    const h = createHandlers({ ...t.deps, providers: {} });
+    await expect(h.quote(QUOTE_INPUT, meta())).rejects.toMatchObject({ code: "UNAVAILABLE" });
+    expect(t.lines.join("\n")).toContain('"message":"provider_not_configured"');
+    expect(t.lines.join("\n")).not.toContain('"message":"failed"');
+    expect(t.memory.state.events).toHaveLength(0);
   });
 
   it("refuses a malformed request without calling the provider", async () => {

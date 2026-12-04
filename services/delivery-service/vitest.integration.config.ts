@@ -14,6 +14,28 @@ import type { Integration } from "./test/integration/global-setup";
  * reason. Run with `pnpm test:integration` (not part of `pnpm test`); services/delivery-service
  * CLAUDE.md says how the credentials are given.
  */
+/**
+ * Every outbound request of the bundled Workers (and of their Durable Object) passes through this
+ * Worker to the network unchanged: it counts Uber's token requests and records any Uber answer that
+ * carries `live_mode` other than false. Read by the tests over the COUNTER binding.
+ */
+const COUNTER = `import { WorkerEntrypoint } from "cloudflare:workers";
+let tokens = 0;
+let live = 0;
+export default class extends WorkerEntrypoint {
+  async fetch(request) {
+    if (request.url === "https://auth.uber.com/oauth/v2/token") tokens += 1;
+    const response = await fetch(request);
+    if (request.url.startsWith("https://api.uber.com/")) {
+      const body = await response.clone().json().catch(() => undefined);
+      if (body !== null && typeof body === "object" && "live_mode" in body && body.live_mode !== false) live += 1;
+    }
+    return response;
+  }
+  tokenRequests() { return tokens; }
+  liveAnswers() { return live; }
+}`;
+
 export default defineConfig({
   plugins: [
     cloudflareTest(({ inject }) => {
@@ -23,10 +45,28 @@ export default defineConfig({
         wrangler: { configPath: "./wrangler.jsonc" },
         miniflare: {
           hyperdrives: { HYPERDRIVE: it.deliveryDb },
-          serviceBindings: { DELIVERY_IT: "heydovo-delivery-service-it" },
+          serviceBindings: {
+            DELIVERY_IT: "heydovo-delivery-service-it",
+            DELIVERY_IT_2: "heydovo-delivery-service-it-2",
+            COUNTER: "uber-counter",
+          },
+          // The bundled Worker's token object, for the handlers run in the test Worker.
+          durableObjects: {
+            UBER_TOKEN_IT: {
+              className: "UberTokenObject",
+              scriptName: "heydovo-delivery-service-it",
+            },
+          },
           workers: [
             {
-              name: "heydovo-delivery-service-it",
+              name: "uber-counter",
+              modules: true,
+              script: COUNTER,
+              compatibilityDate: "2026-11-01",
+            },
+            ...["heydovo-delivery-service-it", "heydovo-delivery-service-it-2"].map((name, i) => ({
+              // Two instances of the bundled Worker; the second uses the first's token object.
+              name,
               modules: true,
               scriptPath: it.deliveryScript,
               // Without its folder as the root, workerd cannot load the bundle.
@@ -40,16 +80,25 @@ export default defineConfig({
                 UBER_DIRECT_CLIENT_ID: it.uber.clientId,
                 UBER_DIRECT_CLIENT_SECRET: it.uber.clientSecret,
                 UBER_DIRECT_CUSTOMER_ID: it.uber.customerId,
+                UBER_DIRECT_TOKEN_KEY: it.tokenKey,
+                UBER_DIRECT_WEBHOOK_SIGNING_KEY: it.webhookKey,
               },
               hyperdrives: { HYPERDRIVE: it.deliveryDb },
               // The same namespace as the test Worker's (wrangler.jsonc), so a test can seed it.
               kvNamespaces: { CONFIG_KV: "local-config" },
+              durableObjects: {
+                UBER_TOKEN:
+                  i === 0
+                    ? "UberTokenObject"
+                    : { className: "UberTokenObject", scriptName: "heydovo-delivery-service-it" },
+              },
               queueProducers: {
                 TO_AGENT_ORCHESTRATOR: "heydovo-local-agent-orchestrator",
                 TO_ORDER_BOOKING: "heydovo-local-order-booking-service",
                 TO_USER_SERVICE: "heydovo-local-user-service",
               },
-            },
+              outboundService: "uber-counter",
+            })),
           ],
         },
       };
