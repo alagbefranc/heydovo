@@ -233,7 +233,7 @@ Totals: 144 methods (67 web-facing), 92 events, 22 agent tools, 49 templates.
 |---|---|---|---|---|---|
 | `order.draft_created` | analytics-service | { orderId: Uuid, ref: OrderRef, userId: Uuid, vendorId: Uuid, fulfilment: Fulfilment, totals: Totals } | – | mixed |  |
 | `order.awaiting_payment` | agent-orchestrator | { orderId: Uuid, ref: OrderRef, method: "wallet" \| "link" \| "split", linkUrl?: HttpsUrl } | linkUrl | mixed |  |
-| `order.confirmed` | notification-service, agent-orchestrator, analytics-service | { orderId: Uuid, ref: OrderRef, userId: Uuid, vendorId: Uuid, locationId: Uuid, fulfilment: Fulfilment, totals: Totals, acceptDeadline: IsoUtc } | – | mixed |  |
+| `order.confirmed` | notification-service, agent-orchestrator, analytics-service, reviews-disputes-service | { orderId: Uuid, ref: OrderRef, userId: Uuid, vendorId: Uuid, locationId: Uuid, fulfilment: Fulfilment, totals: Totals, acceptDeadline: IsoUtc } | – | mixed |  |
 | `order.accepted` | agent-orchestrator, analytics-service, auth-security-service | { orderId: Uuid, ref: OrderRef, vendorId: Uuid } | – | mixed |  |
 | `order.declined` | agent-orchestrator, analytics-service, auth-security-service | { orderId: Uuid, ref: OrderRef, vendorId: Uuid, reason?: DeclineReason } | – | mixed |  |
 | `order.substitution_proposed` | agent-orchestrator, auth-security-service | { orderId: Uuid, ref: OrderRef, items: ({ productId: Uuid, name: string, substitute: OrderLine \| null })[] } | – | mixed |  |
