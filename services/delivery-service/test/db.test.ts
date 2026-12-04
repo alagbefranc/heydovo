@@ -4,7 +4,7 @@ import * as db from "../src/db";
 import { postgresDb, postgresStore, postgresTx, withSystem } from "../src/db";
 import type { Connection } from "../src/db";
 import { uuidv7 } from "../src/lib/ids";
-import pgtap from "../../../infra/db/tests/25_delivery.sql?raw";
+import pgtap from "../../../infra/db/tests/26_delivery.sql?raw";
 import { DROPOFF, PICKUP, START } from "./helpers";
 
 interface Recorded {

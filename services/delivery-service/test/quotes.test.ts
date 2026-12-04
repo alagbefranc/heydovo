@@ -75,6 +75,20 @@ describe("quote", () => {
     ]);
   });
 
+  it("the ready time asked of the provider is never in the past", async () => {
+    const t = setup();
+    t.advance(20 * MINUTE); // past QUOTE_INPUT's ready time (12:10)
+    t.uber.control.quote = {
+      providerQuoteId: "dqt_fake2",
+      feeCents: 799,
+      etaAt: at(65),
+      expiresAt: at(35),
+    };
+    await getQuote(t);
+    expect(t.uber.calls.quote[0]?.readyAt.getTime()).toBe(at(20).getTime());
+    expect(t.memory.state.quotes[0]?.readyAt.getTime()).toBe(at(20).getTime());
+  });
+
   it("asking again is a new quote from the provider, never a cached one", async () => {
     const t = setup();
     const first = await getQuote(t);

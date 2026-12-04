@@ -1,6 +1,6 @@
 import type { Address } from "@heydovo/contracts";
 import { HttpsUrl } from "@heydovo/contracts";
-import { createBreaker } from "@heydovo/sdk";
+import { classifyResponse, createBreaker, ProviderUnavailableError } from "@heydovo/sdk";
 import { z } from "zod";
 
 import { readTextCapped } from "./lib/bytes";
@@ -14,7 +14,8 @@ import type { DeliveryProvider, ProviderDelivery, RefusalKind, Status } from "./
  * customer id. Every call goes through the sdk breaker (a timeout, 5xx, 429 or network error counts
  * against Uber; a quote waits 3 s at most, §11). Only a 200 whose body parses (zod, 64 KiB at most)
  * counts; a 4xx is a `ProviderRefusal` (a known Uber error code names its kind, any other is
- * `rejected`) except 408, 409 and 429, whose outcome is unknown; anything else throws and the service
+ * `rejected`) except 408 and 409, whose outcome is unknown; a request that never reached Uber (no
+ * token, a 429, the breaker open) is a `not_sent` refusal; anything else throws and the service
  * answers UNAVAILABLE. The token, the secret and Uber's error messages are never logged or
  * put in an error. Money must be CAD in whole cents.
  * shortcut: the error codes below and the answer shapes follow Uber's API reference; they are
@@ -125,11 +126,31 @@ export function uberDirectAdapter(options: UberDirectOptions): DeliveryProvider 
   const base = `${UBER_API}/v1/customers/${encodeURIComponent(options.customerId)}`;
   let token: { value: string; until: number } | undefined;
 
-  const send = (url: string, init: RequestInit, timeoutMs: number) =>
-    breaker.call((signal) => options.fetch(url, { ...init, redirect: "manual", signal }), {
-      timeoutMs,
-      fallback: "throw",
-    });
+  /** A 429 or the breaker open: Uber did nothing with the request, a definite `not_sent`. */
+  async function send(url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
+    let status: number | undefined;
+    try {
+      return await breaker.call(
+        (signal) => options.fetch(url, { ...init, redirect: "manual", signal }),
+        {
+          timeoutMs,
+          fallback: "throw",
+          classify: (response) => {
+            status = response.status;
+            return classifyResponse(response);
+          },
+        },
+      );
+    } catch (error) {
+      if (
+        error instanceof ProviderUnavailableError &&
+        (error.reason === "open" || status === 429)
+      ) {
+        throw new ProviderRefusal("not_sent");
+      }
+      throw error;
+    }
+  }
 
   async function bearer(): Promise<string> {
     if (token !== undefined && token.until > now()) return token.value;
@@ -167,12 +188,16 @@ export function uberDirectAdapter(options: UberDirectOptions): DeliveryProvider 
     answer: T,
     timeoutMs: number,
   ): Promise<z.output<T>> {
+    // Without a token nothing is sent: whatever went wrong getting one, Uber did nothing.
+    const auth = await bearer().catch(() => {
+      throw new ProviderRefusal("not_sent");
+    });
     const response = await send(
       `${base}${path}`,
       {
         method: "POST",
         headers: {
-          authorization: `Bearer ${await bearer()}`,
+          authorization: `Bearer ${auth}`,
           "content-type": "application/json",
           accept: "application/json",
         },
@@ -182,8 +207,8 @@ export function uberDirectAdapter(options: UberDirectOptions): DeliveryProvider 
     );
     if (response.status === 401) token = undefined;
     // 409 (a conflict, such as the same idempotency key still in progress) leaves the outcome
-    // unknown, as 408 and 429 do (the breaker throws on those before here); any other 4xx is a
-    // definite "no": nothing was created.
+    // unknown, as 408 does (the breaker throws on it before here; on a 429, `not_sent`); any
+    // other 4xx is a definite "no": nothing was created.
     if (response.status === 408 || response.status === 409) {
       await response.body?.cancel().catch(() => undefined);
       throw new UberFailed(`status ${String(response.status)}`);

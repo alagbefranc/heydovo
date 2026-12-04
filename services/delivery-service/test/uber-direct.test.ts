@@ -43,7 +43,11 @@ const DELIVERY_ANSWER = {
 
 type Respond = (request: Request) => Response | Promise<Response>;
 
-function setup(respond: Respond) {
+function setup(
+  respond: Respond,
+  tokenAnswer: Respond = () =>
+    Response.json({ access_token: "fake-access-token", expires_in: 3600 }),
+) {
   const requests: Request[] = [];
   const bodies: string[] = [];
   let clock = START;
@@ -51,9 +55,7 @@ function setup(respond: Respond) {
     const request = new Request(input, init);
     requests.push(request);
     bodies.push(await request.clone().text());
-    if (request.url === UBER_TOKEN_URL) {
-      return Response.json({ access_token: "fake-access-token", expires_in: 3600 });
-    }
+    if (request.url === UBER_TOKEN_URL) return tokenAnswer(request);
     return respond(request);
   }) as typeof fetch;
   const adapter = uberDirectAdapter({
@@ -271,7 +273,7 @@ describe("Uber Direct adapter", () => {
     expect(uberStatus("something_new")).toBeUndefined();
   });
 
-  it("any other 4xx is a definite refusal (nothing was created); 408, 409 and 429 are unknown", async () => {
+  it("any other 4xx is a definite refusal (nothing was created); 408, 409, 5xx and network errors are unknown", async () => {
     for (const [status, code] of [
       [400, "invalid_params"],
       [400, ""],
@@ -285,10 +287,37 @@ describe("Uber Direct adapter", () => {
     await expect(garbled.adapter.create(createRequest)).rejects.toMatchObject({
       kind: "rejected",
     });
-    for (const status of [408, 409, 429]) {
+    for (const status of [408, 409, 500, 503]) {
       const t = setup(() => error(status, "conflict"));
       await expect(t.adapter.create(createRequest)).rejects.not.toBeInstanceOf(ProviderRefusal);
     }
+    const dropped = setup(() => Promise.reject(new TypeError("network")));
+    await expect(dropped.adapter.create(createRequest)).rejects.not.toBeInstanceOf(ProviderRefusal);
+  });
+
+  it("a Create that never reached Uber (no token, a 429, the breaker open) is a refusal: not_sent", async () => {
+    const noToken = [
+      () => error(500, "internal"),
+      () => error(401, "invalid_client"),
+      () => Response.json({ access_token: "" }),
+      () => Promise.reject(new TypeError("network")),
+    ];
+    for (const tokenAnswer of noToken) {
+      const t = setup(() => Response.json(DELIVERY_ANSWER), tokenAnswer);
+      await expect(t.adapter.create(createRequest)).rejects.toMatchObject({ kind: "not_sent" });
+      expect(t.requests.filter((r) => r.url !== UBER_TOKEN_URL)).toHaveLength(0);
+    }
+    const limited = setup(() => error(429, "rate_limited"));
+    await expect(limited.adapter.create(createRequest)).rejects.toMatchObject({
+      kind: "not_sent",
+    });
+    const down = setup(() => error(500, "internal"));
+    for (let i = 0; i < 5; i += 1) {
+      await expect(down.adapter.create(createRequest)).rejects.not.toBeInstanceOf(ProviderRefusal);
+    }
+    const sent = down.requests.length;
+    await expect(down.adapter.create(createRequest)).rejects.toMatchObject({ kind: "not_sent" });
+    expect(down.requests).toHaveLength(sent);
   });
 
   it("a body over 64 KiB is refused by its bytes, without a content-length too", async () => {

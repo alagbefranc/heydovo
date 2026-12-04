@@ -98,7 +98,9 @@ A merge to the default branch that touches services/messaging-gateway, packages/
 - [ ] [CONFIRM] Caller checks on delivery-service's RPC methods: today only infra/bindings/allow-list.json and its CI decide who binds it (not a guarded service). Option: make it guarded (an allow-list change). Recommendation: make it guarded when order-booking binds it (step 13).
 - [ ] Claude: a retention job for `delivery.idempotency` (never pruned yet, like the other services' keys); the period is [CONFIRM] (recommendation: 30 days, longer than any retry).
 - [ ] Not met yet, step 10 "Done when": sandbox contract run, verified webhooks, and the self-delivery and pickup fallback (the caller's, steps 13 and later) are not run and not passing.
-- [ ] Before the first deploy: "Database (staging)" applies 0025; Terraform's inboxes exist (`heydovo-staging-delivery-service`, its `-dlq`, and the three it sends to); the Worker secrets are set once the sandbox credentials exist.
+- [ ] Claude (with the sandbox): check what Uber Direct does with a `pickup_ready_dt` in the past. `quote` and `book` both send it clamped to now, so it should not happen, but Uber's answer to one is unchecked.
+- [ ] Known test gap: the racing-reservation test's in-memory store enforces only one delivery per order, so "a provider quote books once" under a race (the partial unique index on `quote_id`) rests on pgTAP (infra/db/tests/26_delivery.sql) alone.
+- [ ] Before the first deploy: "Database (staging)" applies 0026; Terraform's inboxes exist (`heydovo-staging-delivery-service`, its `-dlq`, and the three it sends to); the Worker secrets are set once the sandbox credentials exist.
 
 ### Stripe (before step 12, the Vault and payments; details in docs/design/stripe-plan.md)
 - [ ] Decide the Connect setup: Accounts v2 **recipient** accounts with the Express dashboard and Stripe's embedded onboarding (Stripe's planner recommends it for separate charges and transfers).

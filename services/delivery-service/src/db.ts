@@ -11,7 +11,7 @@ import type { DeliveryRow, ProviderConfigRow, QuoteRow, Store, Tx } from "./stor
  * every query runs inside `withSystem`, one short transaction with the actor `system` set
  * transaction-locally, so a pooled Hyperdrive connection never carries it over. Parameterised
  * single statements only; rows are checked with zod before they are used.
- * infra/db/tests/25_delivery.sql runs every statement below verbatim as svc_delivery_app
+ * infra/db/tests/26_delivery.sql runs every statement below verbatim as svc_delivery_app
  * (test/db.test.ts keeps the texts equal).
  */
 

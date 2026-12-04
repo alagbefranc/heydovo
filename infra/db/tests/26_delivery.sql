@@ -1,4 +1,4 @@
--- delivery-service, step 10 (0025): provider_config, quotes, deliveries, provider_events,
+-- delivery-service, step 10 (0026): provider_config, quotes, deliveries, provider_events,
 -- idempotency, erasures. Shape, RLS (SELECT system or staff ops/owner, INSERT and UPDATE system,
 -- no DELETE), who can reach the tables, the constraints the service relies on, and every statement
 -- of services/delivery-service/src/db.ts run verbatim as svc_delivery_app with the context

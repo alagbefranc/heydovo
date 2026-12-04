@@ -173,6 +173,17 @@ describe("book", () => {
     expect(first?.deliveryId).not.toBe(second?.deliveryId);
   });
 
+  it("a Create that never reached the provider (no token, breaker open, 429) frees the order: UNAVAILABLE", async () => {
+    const t = setup();
+    t.uber.control.create = new ProviderRefusal("not_sent");
+    const q = await getQuote(t);
+    const input = { orderId: uuidv7(), quoteId: q.best.quoteId, idempotencyKey: key() };
+    await expect(t.h.book(input, meta())).rejects.toMatchObject({ code: "UNAVAILABLE" });
+    expect(t.memory.state.deliveries.map((d) => d.status)).toEqual(["refused"]);
+    t.uber.control.create = { providerDeliveryId: "del_2", status: "created", feeCents: 800 };
+    await expect(t.h.book(input, meta())).resolves.toMatchObject({ feeCents: 800 });
+  });
+
   it("a refusal after an unknown outcome is not taken as definite: the order stays reserved", async () => {
     const t = setup();
     t.uber.control.create = new Error("timeout");
@@ -273,6 +284,15 @@ describe("cancel", () => {
     await expect(late.h.cancel(again, meta())).rejects.toMatchObject({
       code: "INVALID_TRANSITION",
     });
+  });
+
+  it("reads the delivery with its row lock, so a webhook's change committing meanwhile is not overwritten", async () => {
+    const t = setup();
+    const out = await booked(t);
+    t.memory.deliveryReads.length = 0;
+    await t.h.cancel({ deliveryId: out.deliveryId, idempotencyKey: key() }, meta());
+    expect(t.memory.deliveryReads.length).toBeGreaterThan(0);
+    expect(t.memory.deliveryReads.filter((r) => !r.lock)).toEqual([]);
   });
 
   it("any other definite refusal of a cancel is UNAVAILABLE and does not make a retry unresolved", async () => {

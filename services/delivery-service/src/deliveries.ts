@@ -75,7 +75,8 @@ export async function quote(
     pickup: input.pickup,
     dropoff: input.dropoff,
     orderValueCents: input.orderValueCents,
-    readyAt: new Date(input.readyAt),
+    // The courier is never asked to come in the past, as at booking.
+    readyAt: new Date(Math.max(new Date(input.readyAt).getTime(), deps.now())),
   };
   const outcomes = await Promise.all(
     configs.map(async (config): Promise<Outcome> => {
@@ -151,6 +152,7 @@ const REFUSED_AS = {
   quote_expired: "QUOTE_EXPIRED",
   not_cancellable: "UNAVAILABLE",
   rejected: "UNAVAILABLE",
+  not_sent: "UNAVAILABLE",
 } as const;
 
 /**
@@ -163,7 +165,8 @@ const REFUSED_AS = {
  *    its own `requested` row, so a retry after an unknown outcome asks the provider again with the
  *    same delivery id, which is the provider's idempotency key: never a second courier.
  * 2. Create at the provider. On a first attempt a definite refusal frees the order (`refused`)
- *    and answers NO_COVERAGE, QUOTE_EXPIRED or UNAVAILABLE (any other 4xx). After an unknown
+ *    and answers NO_COVERAGE, QUOTE_EXPIRED or UNAVAILABLE (any other 4xx, or a request that
+ *    never reached the provider: no token, a 429, the breaker open). After an unknown
  *    outcome a refusal is not trusted (the first try may have booked a courier): the row stays
  *    reserved and answers UNAVAILABLE (`book_unresolved`; reconciling it needs the provider's
  *    own record, docs/PENDING.md). Anything else leaves it reserved and answers UNAVAILABLE.
@@ -327,7 +330,8 @@ export async function cancel(
     await tx.lockKey("cancel", key);
     const prior = replay(await tx.keyed("cancel", key), hash);
     if (prior !== undefined) return prior;
-    const row = await visible(tx, input.deliveryId);
+    // Locked: the whole row is written back below, so a webhook's change must not slip in between.
+    const row = await visible(tx, input.deliveryId, true);
     // Still being booked: its outcome is unknown, so there is nothing to cancel yet. Retry.
     if (row.status === "requested") throw refuse("UNAVAILABLE");
     if (row.status === "cancelled") {

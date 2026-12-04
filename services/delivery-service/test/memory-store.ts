@@ -12,7 +12,7 @@ import type {
 
 /**
  * An in-memory Store for the logic tests: the same plain reads and writes as src/db.ts (whose SQL
- * runs against Postgres in infra/db/tests/25_delivery.sql). A transaction that throws leaves
+ * runs against Postgres in infra/db/tests/26_delivery.sql). A transaction that throws leaves
  * nothing behind, as a rollback would.
  */
 export interface MemoryState {
@@ -29,6 +29,8 @@ export interface MemoryState {
 const IN_FLIGHT = new Set(["requested"]);
 
 export function createMemoryStore() {
+  /** Every read of a delivery and whether it asked for the row lock (FOR UPDATE in src/db.ts). */
+  const deliveryReads: { id: string; lock: boolean }[] = [];
   let state: MemoryState = {
     configs: [{ provider: "uber_direct", enabled: true, priority: 1 }],
     quotes: [],
@@ -54,7 +56,10 @@ export function createMemoryStore() {
         return Promise.resolve();
       },
       quote: (id) => Promise.resolve(copy(s.quotes.find((q) => q.id === id))),
-      delivery: (id) => Promise.resolve(copy(s.deliveries.find((d) => d.id === id))),
+      delivery: (id, lock = false) => {
+        deliveryReads.push({ id, lock });
+        return Promise.resolve(copy(s.deliveries.find((d) => d.id === id)));
+      },
       deliveryForOrder: (orderId) =>
         Promise.resolve(
           copy(s.deliveries.find((d) => d.orderId === orderId && d.status !== "refused")),
@@ -148,6 +153,7 @@ export function createMemoryStore() {
   };
   return {
     store,
+    deliveryReads,
     get state() {
       return state;
     },

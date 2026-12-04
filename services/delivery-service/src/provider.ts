@@ -58,9 +58,12 @@ export interface DeliveryProvider {
 
 /**
  * `rejected`: any other definite "no" (the request was refused, so nothing was created or
- * cancelled), as against an unknown outcome (a timeout, an outage, a conflict), which throws.
+ * cancelled); `not_sent`: the request never reached the provider (no token, rate limited, our
+ * breaker open), so nothing was done either. As against an unknown outcome (a timeout, an
+ * outage, a conflict), which throws.
  */
-export type RefusalKind = "no_coverage" | "quote_expired" | "not_cancellable" | "rejected";
+export type RefusalKind =
+  "no_coverage" | "quote_expired" | "not_cancellable" | "rejected" | "not_sent";
 
 /** A definite "no" from the provider. Carries no message from the provider (it can hold input). */
 export class ProviderRefusal extends Error {
