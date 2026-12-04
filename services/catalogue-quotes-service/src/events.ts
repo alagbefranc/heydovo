@@ -19,6 +19,9 @@ import type { Tx } from "./store";
  *   service is not yet among `user.closed`'s consumers nor `privacy.erasure_completed`'s producers
  *   in packages/contracts (a contract change, owner's OK first), so the handler is built and
  *   tested but no queue delivers it, and it answers no `privacy.erasure_completed` yet.
+ * - vendor.document_expiring / vendor.document_expired: acknowledged, nothing to do here:
+ *   listCandidates (vendor-service) already leaves out a vendor whose required documents are not
+ *   valid (§1 step 1), and the categories it pauses are vendor-service's to change.
  * Not consumed (shortcut): review.created (ratings come from vendor-service's profile, which keeps
  * the stats) and settings.changed (weights are read from this service's own table each search).
  * No queue consumer is bound yet (as user-service): wrangler.jsonc names none.
@@ -33,7 +36,16 @@ const VENDOR_EVENTS = [
   vendorServiceEvents["vendor.updated"],
 ] as const;
 
-export const CONSUMED = [...VENDOR_EVENTS.map((d) => d.type), "user.closed"] as const;
+const DOCUMENT_EVENTS = [
+  vendorServiceEvents["vendor.document_expiring"],
+  vendorServiceEvents["vendor.document_expired"],
+] as const;
+
+export const CONSUMED = [
+  ...VENDOR_EVENTS.map((d) => d.type),
+  ...DOCUMENT_EVENTS.map((d) => d.type),
+  "user.closed",
+] as const;
 
 type Handler = (tx: Tx, deps: Deps, event: Envelope) => Promise<void>;
 
@@ -58,11 +70,21 @@ const userClosed: Handler = async (tx, deps, event) => {
   deps.logger(event.correlationId).info("erasure_done", { eventId: event.id, erased, keys });
 };
 
+// Nothing to change here (see above); recorded once, so it is not retried and dead-lettered.
+const acknowledged: Handler = () => Promise.resolve();
+
 const HANDLERS = new Map<
   string,
-  { def: (typeof VENDOR_EVENTS)[number] | (typeof userServiceEvents)["user.closed"]; run: Handler }
+  {
+    def:
+      | (typeof VENDOR_EVENTS)[number]
+      | (typeof DOCUMENT_EVENTS)[number]
+      | (typeof userServiceEvents)["user.closed"];
+    run: Handler;
+  }
 >([
   ...VENDOR_EVENTS.map((def) => [def.type, { def, run: vendorStatus }] as const),
+  ...DOCUMENT_EVENTS.map((def) => [def.type, { def, run: acknowledged }] as const),
   ["user.closed", { def: userServiceEvents["user.closed"], run: userClosed }],
 ]);
 

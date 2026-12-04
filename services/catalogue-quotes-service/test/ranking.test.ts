@@ -133,6 +133,23 @@ describe("rank", () => {
     expect(out.map((r) => r.id)).toEqual(["many", "one-review", "low"]);
   });
 
+  it("an unrated vendor gets the platform mean (n = 0), not the worst rating", () => {
+    const out = rank(
+      [
+        c("new", {}),
+        c("top", { rating: { avg: 4.9, count: 50 } }),
+        c("poor", { rating: { avg: 3, count: 50 } }),
+      ],
+      { ...ZERO, rating: 1 },
+    );
+    expect(out.map((r) => r.id)).toEqual(["top", "new", "poor"]);
+    const score = Object.fromEntries(out.map((r) => [r.id, r.score]));
+    // Mean (4.9·50 + 3·50) / 100 = 3.95; Bayesian top (39.5 + 245) / 60 = 4.7417, poor
+    // (39.5 + 150) / 60 = 3.1583, so new sits halfway: (3.95 − 3.1583) / (4.7417 − 3.1583).
+    expect(score["new"]).toBeCloseTo(0.5, 6);
+    expect(score["poor"]).toBe(0);
+  });
+
   it("reliability is 0.5·accept_rate + 0.5·on_time_rate; familiarity counts", () => {
     const out = rank(
       [

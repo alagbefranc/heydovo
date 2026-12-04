@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { parseCsv } from "../src/bulk";
+import { uuidv7 } from "../src/lib/ids";
 import { key, listProduct, meta, setup } from "./helpers";
 
 const b64 = (text: string) => btoa(String.fromCharCode(...new TextEncoder().encode(text)));
@@ -179,6 +180,34 @@ describe("bulkUpload (all or nothing, row-level errors)", () => {
       errors: [{ row: 2, field: "saleEndsAt", message: "must be after the start" }],
     });
     expect(t.memory.state.products.map((p) => p.priceCents)).toEqual([899]);
+  });
+
+  it("a product id of the vendor's other store is a row error, never moved", async () => {
+    const t = setup();
+    const v = t.addVendor();
+    const other = { ...v, locationId: uuidv7() };
+    const theirs = await listProduct(t, other);
+    const csv = [header, `Moved,groceries,100,basic_grocery,true,,${theirs}`].join("\n");
+    await expect(
+      t.h.bulkUpload(
+        {
+          actor: t.actorOf(v, { locationIds: [v.locationId, other.locationId] }),
+          locationId: v.locationId,
+          format: "csv",
+          contentBase64: b64(csv),
+          idempotencyKey: key(),
+        },
+        meta(),
+      ),
+    ).resolves.toEqual({
+      applied: false,
+      created: 0,
+      updated: 0,
+      errors: [{ row: 2, field: "productId", message: "belongs to another location" }],
+    });
+    expect(t.memory.state.products.map((p) => [p.name, p.locationId])).toEqual([
+      ["Garri (white)", other.locationId],
+    ]);
   });
 
   it("another vendor's product id in a row is NOT_FOUND for the whole file", async () => {

@@ -34,9 +34,9 @@ export function livePrice(p: ProductRow, now: Date): number {
   return p.salePriceCents;
 }
 
-/** A sale rule a listing breaks: the column to name and why (bulk upload's row error). */
-export interface SaleProblem {
-  field: "priceCents" | "saleEndsAt";
+/** A rule a listing breaks: the column to name and why (bulk upload's row error). */
+export interface RowProblem {
+  field: "priceCents" | "saleEndsAt" | "productId";
   message: string;
 }
 
@@ -46,7 +46,7 @@ export function saleProblem(p: {
   salePriceCents?: number | undefined;
   saleStartsAt?: Date | undefined;
   saleEndsAt?: Date | undefined;
-}): SaleProblem | undefined {
+}): RowProblem | undefined {
   if (p.salePriceCents !== undefined && p.salePriceCents >= p.priceCents) {
     return { field: "priceCents", message: "must be above the sale price" };
   }
@@ -131,6 +131,17 @@ export async function writeProduct(
     const held = await tx.product(fields.productId, true);
     if (held?.vendorId !== actor.vendorId || !actor.locationIds.includes(held.locationId)) {
       throw refuse("NOT_FOUND");
+    }
+    // A file is for one location: a row naming the vendor's product at another is refused, not
+    // moved (upsertProduct, which names the location itself, may move it).
+    if (named !== undefined && held.locationId !== fields.locationId) {
+      const problem: RowProblem = { field: "productId", message: "belongs to another location" };
+      throw new AppError(
+        "VALIDATION_FAILED",
+        ERROR_CODES.VALIDATION_FAILED,
+        GENERIC_MESSAGE,
+        problem,
+      );
     }
     const keep = (k: keyof Mutable): boolean =>
       named === undefined

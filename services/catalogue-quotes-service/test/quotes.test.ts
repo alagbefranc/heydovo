@@ -319,6 +319,26 @@ describe("vendor status from vendor-service's events", () => {
     }
   });
 
+  it("vendor.document_expiring and vendor.document_expired are acknowledged and change nothing", async () => {
+    const t = setup();
+    const document = {
+      vendorId: uuidv7(),
+      documentId: uuidv7(),
+      docKind: "licence_electrical" as const,
+      expiresAt: "2026-12-31",
+    };
+    const expiring = await t.deliver(vendorServiceEvents["vendor.document_expiring"], {
+      ...document,
+      daysLeft: 7,
+    });
+    const expired = await t.deliver(vendorServiceEvents["vendor.document_expired"], {
+      ...document,
+      pausedCategories: ["electrical"],
+    });
+    expect([expiring.outcome, expired.outcome]).toEqual(["processed", "processed"]);
+    expect(t.memory.state.vendors.size).toBe(0);
+  });
+
   it("an event that breaks its contract is VALIDATION_FAILED (dead-lettered), changing nothing", async () => {
     const t = setup();
     await expect(t.h.handleEvent({ type: "vendor.approved", data: {} })).rejects.toMatchObject({

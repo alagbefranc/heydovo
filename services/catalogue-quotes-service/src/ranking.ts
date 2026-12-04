@@ -104,8 +104,9 @@ const SIGNALS = Object.keys(DEFAULT_WEIGHTS) as (keyof Weights)[];
 
 export function rank(candidates: readonly Candidate[], weights: Weights): Ranked[] {
   const mean = platformMean(candidates.map((c) => c.rating));
+  // An unrated vendor (n = 0) gets the mean, as §1 says, not the bottom of the shortlist.
   const ratings = candidates.map((c) =>
-    mean === undefined || c.rating === undefined ? undefined : bayesianRating(c.rating, mean),
+    mean === undefined ? undefined : bayesianRating(c.rating, mean),
   );
   const signals: Record<keyof Weights, number[]> = {
     proximity: normalise(

@@ -2,7 +2,7 @@ import { catalogueQuotesMethods } from "@heydovo/contracts";
 import type { z } from "zod";
 
 import { saleProblem, writeProduct } from "./catalogue";
-import type { ProductFields, SaleProblem } from "./catalogue";
+import type { ProductFields, RowProblem } from "./catalogue";
 import { AppError } from "./lib/errors";
 import { keyedWrite, mayWrite, vendorActor } from "./deps";
 import type { Deps } from "./deps";
@@ -231,7 +231,7 @@ export async function bulkUpload(
             );
           } catch (error) {
             if (error instanceof AppError && error.details !== undefined) {
-              throw new RowRefused({ row: index + 2, ...(error.details as SaleProblem) });
+              throw new RowRefused({ row: index + 2, ...(error.details as RowProblem) });
             }
             throw error;
           }
