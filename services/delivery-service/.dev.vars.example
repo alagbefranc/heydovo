@@ -1,9 +1,7 @@
 # Copy to .dev.vars for local development. Fake values only. Never commit .dev.vars.
-# Full list and rules: docs/ENV.md
-ENVIRONMENT=local
-LOG_LEVEL=debug
+# Full list and rules: docs/ENV.md. ENVIRONMENT and LOG_LEVEL are vars in wrangler.jsonc.
+# UBER_DIRECT_CLIENT_ID, UBER_DIRECT_CLIENT_SECRET and UBER_DIRECT_CUSTOMER_ID are Worker secrets:
+# leave them unset locally unless you hold Uber Direct sandbox credentials of your own; without
+# them `quote` and `book` answer UNAVAILABLE. UBER_DIRECT_WEBHOOK_SIGNING_KEY is not read yet: the
+# signing method is [CONFIRM], so the webhook refuses every request until it is built.
 SENTRY_DSN=
-UBER_DIRECT_CLIENT_ID=fake
-UBER_DIRECT_CLIENT_SECRET=fake
-UBER_DIRECT_CUSTOMER_ID=fake
-UBER_DIRECT_WEBHOOK_SIGNING_KEY=fake
