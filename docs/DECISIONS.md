@@ -1260,3 +1260,20 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
   2. **Alerts by email from ops-monitor** (the Worker that already emails the owner, D-061): when the kill switch flips and when a Telnyx setting drifted and was re-applied. No new email sender.
   3. **Unexpected auto-reply rules** on Dovo's own messaging profile (any rule other than the STOP and START rules of D-111, D-113, D-114) are deleted by the drift check and emailed, named by type and country only (the owner, 2026-12-03, "Delete and email me"); other profiles are never touched.
 - **Status:** Approved.
+
+### D-119 How messaging-gateway finds a closed account's messages
+- **Question:** step 8 slice 6 (erasure, docs/ALGORITHMS.md §22): messaging-gateway stores messages by phone number and never by user id; `user.closed` carries only the user id, and user-service nulls the number in the same transaction that writes it. The gateway cannot tell which messages to erase.
+- **Decision** (the owner, 2026-12-03, "Gateway asks first"):
+  1. user-service keeps a closed account's number with its open delete request until messaging-gateway's `privacy.erasure_completed` is recorded, then nulls it. It is never put in an event.
+  2. A new private user-service method, `getErasureTarget({userId})`, answers the number held for that user's open delete request (none for an account with no number); messaging-gateway is its only caller, on its own entrypoint and allow-list row. NOT_FOUND when there is no open delete request.
+  3. On `user.closed`, messaging-gateway asks, erases that number's part (§22 table), then answers `privacy.erasure_completed`. While the method is not built, the gateway does not answer, so user-service's 7-day `erasure_overdue` item shows it.
+  4. The contract change is made in this session (packages/contracts, additive); user-service's side is built in a user-service session.
+- **Status:** Approved.
+
+### D-120 messaging-gateway erasure and retention choices
+- **Question:** step 8 slice 6 (docs/ALGORITHMS.md §22, D-119): three choices the build made that §22 leaves open.
+- **Decision** (the owner, 2026-12-03):
+  1. **A closed account's messages are deleted whole** (time, channel and number too), not kept as text-less metadata until the 12-month cleanup: that metadata still holds the number.
+  2. **`relay_usage`** (the per-number daily budget counts, a keyed hash of the number) is **kept 30 days**.
+  3. **Dovo's own copies of texts sent to the number up to 24 hours after closing** (the closing confirmation, for example) are erased with the rest; inbound messages, the contact row and `relay_usage` stay bounded at the closing time (D-119).
+- **Status:** Approved.

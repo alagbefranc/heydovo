@@ -1,4 +1,4 @@
-import { messagingGatewayEvents } from "@heydovo/contracts";
+import { messagingGatewayEvents, privacyEvents } from "@heydovo/contracts";
 import { flushOutbox, postgresOutbox, queueSender } from "@heydovo/sdk";
 import type { FlushResult, OutboxStore, QueueLike, SqlDb } from "@heydovo/sdk";
 
@@ -27,12 +27,15 @@ export const INBOX_BINDINGS = {
   "user-service": "TO_USER_SERVICE",
 } as const;
 
+/** Every event this service may publish: its own, and the erasure answer (slice 6, D-119). */
+const PUBLISHED = { ...messagingGatewayEvents, ...privacyEvents };
+
 /** Each event type this service publishes → the queues of its consumers (from the contracts). */
 export function routes(
   bindings: Readonly<Record<string, unknown>>,
 ): Record<string, readonly QueueLike[]> {
   const out: Record<string, QueueLike[]> = {};
-  for (const [type, def] of Object.entries(messagingGatewayEvents)) {
+  for (const [type, def] of Object.entries(PUBLISHED)) {
     if (!def.producers.includes("messaging-gateway")) continue;
     const queues = def.consumers.map((consumer) => {
       const name = (INBOX_BINDINGS as Record<string, string | undefined>)[consumer];

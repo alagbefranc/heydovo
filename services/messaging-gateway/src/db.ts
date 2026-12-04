@@ -10,8 +10,9 @@ import type { Channel, DeliveredChannel, InboundType, OutboundStatus, Store, Tx 
  * user-service's pattern: every query runs inside `withActor`, one short transaction with the actor
  * set transaction-locally, so a pooled Hyperdrive connection never carries it over. Parameterised
  * single statements only. The webhook and the relay act for no known person: actor kind `system`.
- * infra/db/tests/21_messaging_inbound.sql, 22_messaging_sending.sql and 23_messaging_relay.sql run
- * every statement below verbatim as svc_messaging_app (test/db.test.ts keeps the texts equal).
+ * infra/db/tests/21_messaging_inbound.sql, 22_messaging_sending.sql, 23_messaging_relay.sql and
+ * 24_messaging_retention.sql run every statement below verbatim as svc_messaging_app
+ * (test/db.test.ts keeps the texts equal).
  */
 
 export interface Queryable {
@@ -170,6 +171,56 @@ export const RELAY_MONTH_SQL = `select coalesce(sum(micro_usd + estimated_usd), 
 /** Each flag once: the kill switch, and each month's 50% and 80% warnings. */
 export const RELAY_FLAG_SQL = `insert into messaging.relay_flags (key, at, reason)
   values ($1, $2, $3) on conflict (key) do nothing returning key`;
+
+// --- Erasure and retention (src/privacy.ts, src/retention.ts; migration 0024) -----------------
+/** The number's inbound messages up to the closing: Telnyx ids (photo keys), photos pending. */
+export const INBOUND_FROM_SQL = `select provider_message_id, media_pending
+  from messaging.inbound_messages where from_e164 = $1 and received_at <= $2`;
+/**
+ * Erasure (D-119): the number's part up to the closing ($2; relay_usage up to its UTC day,
+ * outbound copies up to closedAt + 24 h), whole rows, never its opt-out, never anything later
+ * (the number may be someone's again).
+ */
+export const ERASE_INBOUND_SQL = `delete from messaging.inbound_messages
+  where from_e164 = $1 and received_at <= $2 returning provider_message_id`;
+export const ERASE_OUTBOUND_SQL = `delete from messaging.outbound_messages
+  where to_e164 = $1 and created_at <= $2 returning id`;
+export const ERASE_CONTACT_SQL = `delete from messaging.contact_channels
+  where phone_e164 = $1 and last_inbound_at <= $2 returning phone_e164`;
+export const ERASE_RELAY_USAGE_SQL = `delete from messaging.relay_usage
+  where phone_hash = $1 and day <= $2 returning day`;
+/**
+ * Its unpublished events carrying the number: `message.received` of the inbound messages just
+ * erased ($3, Telnyx ids; however late a photo's copy wrote it) and `security.secret_exposed`
+ * written up to the closing ($2). Opt-out and opt-in events stay.
+ */
+export const ERASE_OUTBOX_SQL = `delete from messaging.outbox
+  where (type = 'message.received' and envelope -> 'data' ->> 'fromE164' = $1
+      and envelope -> 'data' ->> 'providerMessageId' = any($3::text[]))
+    or (type = 'security.secret_exposed' and envelope -> 'data' ->> 'phoneE164' = $1
+      and created_at <= $2)
+  returning id`;
+/** Retention (§22): the oldest messages past 12 months whose photos are settled. */
+export const RETAIN_INBOUND_SELECT_SQL = `select provider_message_id from messaging.inbound_messages
+  where received_at < $1 and not media_pending order by received_at limit $2`;
+export const RETAIN_INBOUND_DELETE_SQL = `delete from messaging.inbound_messages
+  where provider_message_id = any($1::text[]) and received_at < $2 and not media_pending
+  returning provider_message_id`;
+/** Final statuses only: never a send still `sending` or `sent` (awaiting its receipt). */
+export const RETAIN_OUTBOUND_SQL = `delete from messaging.outbound_messages where id in (
+    select id from messaging.outbound_messages where created_at < $1
+      and status in ('delivered', 'failed', 'unconfirmed', 'refused', 'unknown')
+    order by created_at limit $2)
+  and status in ('delivered', 'failed', 'unconfirmed', 'refused', 'unknown')
+  returning id`;
+/** Re-checked on delete, so a number that wrote meanwhile keeps its row. */
+export const RETAIN_CONTACTS_SQL = `delete from messaging.contact_channels where phone_e164 in (
+    select phone_e164 from messaging.contact_channels where last_inbound_at < $1
+    order by last_inbound_at limit $2)
+  and last_inbound_at < $1 returning phone_e164`;
+export const RETAIN_RELAY_USAGE_SQL = `delete from messaging.relay_usage where (phone_hash, day) in (
+    select phone_hash, day from messaging.relay_usage where day < $1 order by day limit $2)
+  returning day`;
 
 /** The relay's store: each call one short transaction as system. */
 export function postgresRelayStore(connect: Connect): RelayStore {
@@ -344,6 +395,50 @@ export function postgresTx(db: Queryable): Tx {
         : { id: row.id, toE164: row.to_e164, channel: row.channel_delivered ?? undefined };
     },
     writeEvent: (envelope) => outbox.insert(sql, envelope),
+    inboundFrom: async (phoneE164, closedAt) =>
+      (
+        (await db.query(INBOUND_FROM_SQL, [phoneE164, closedAt])).rows as {
+          provider_message_id: string;
+          media_pending: boolean;
+        }[]
+      ).map((row) => ({
+        providerMessageId: row.provider_message_id,
+        mediaPending: row.media_pending,
+      })),
+    eraseNumber: async (phoneE164, phoneHash, { closedAt, outboundUntil }) => {
+      const inbound = (await db.query(ERASE_INBOUND_SQL, [phoneE164, closedAt])).rows as {
+        provider_message_id: string;
+      }[];
+      const outbound = (await db.query(ERASE_OUTBOUND_SQL, [phoneE164, outboundUntil])).rows.length;
+      const contacts = (await db.query(ERASE_CONTACT_SQL, [phoneE164, closedAt])).rows.length;
+      const relayUsage = (
+        await db.query(ERASE_RELAY_USAGE_SQL, [phoneHash, closedAt.toISOString().slice(0, 10)])
+      ).rows.length;
+      const ids = inbound.map((row) => row.provider_message_id);
+      const outbox = (await db.query(ERASE_OUTBOX_SQL, [phoneE164, closedAt, ids])).rows.length;
+      return {
+        inbound: inbound.length,
+        inboundIds: ids,
+        outbound,
+        contacts,
+        relayUsage,
+        outbox,
+      };
+    },
+    oldInbound: async (before, limit) =>
+      (
+        (await db.query(RETAIN_INBOUND_SELECT_SQL, [before, limit])).rows as {
+          provider_message_id: string;
+        }[]
+      ).map((row) => row.provider_message_id),
+    deleteInbound: async (ids, before) =>
+      (await db.query(RETAIN_INBOUND_DELETE_SQL, [ids, before])).rows.length,
+    deleteOldOutbound: async (before, limit) =>
+      (await db.query(RETAIN_OUTBOUND_SQL, [before, limit])).rows.length,
+    deleteOldContacts: async (before, limit) =>
+      (await db.query(RETAIN_CONTACTS_SQL, [before, limit])).rows.length,
+    deleteOldRelayUsage: async (beforeDay, limit) =>
+      (await db.query(RETAIN_RELAY_USAGE_SQL, [beforeDay, limit])).rows.length,
   };
 }
 

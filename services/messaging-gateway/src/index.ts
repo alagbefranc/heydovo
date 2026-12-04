@@ -13,8 +13,10 @@ import { uuidv7 } from "./lib/ids";
 import type { Logger } from "./lib/logger";
 import { lookupRpc } from "./lookup";
 import { handleSend, reapSends } from "./outbound";
+import { handleClosed, unbuiltErasureTarget } from "./privacy";
 import { publishAndReport } from "./publisher";
 import { relayRpc } from "./relay";
+import { runRetention } from "./retention";
 import { desiredFor, driftDue, runDriftCheck } from "./settings";
 import type { DriftDeps } from "./settings";
 import { telnyxSender } from "./telnyx-send";
@@ -26,7 +28,8 @@ import { handleWebhook, sweepMedia } from "./webhook";
  * - `POST /webhooks/messaging`: the messaging profile's webhook (src/webhook.ts): inbound messages
  *   and the receipts of our sends.
  * - `GET /health`.
- * - queue: this service's inbox, `message.send` only (src/outbound.ts).
+ * - queue: this service's inbox: `message.send` (src/outbound.ts) and, slice 6, `user.closed`
+ *   (erasure, src/privacy.ts; D-119).
  * - scheduled, every minute: ends sends left in a try (src/outbound.ts `reapSends`), publishes
  *   messages whose photo copy never finished (src/webhook.ts `sweepMedia`), then the outbox
  *   publisher (src/publisher.ts), which also runs after each commit that may have written an event.
@@ -35,7 +38,15 @@ import { handleWebhook, sweepMedia } from "./webhook";
  *   agent-orchestrator alone. Each entrypoint exposes one method; the default export has none.
  * - slice 5, on the same cron: the Telnyx drift check (src/settings.ts) and alert records in OPS_KV
  *   for ops-monitor (src/alerts.ts, D-118 item 2).
+ * - slice 6, on the same cron: the daily retention job (src/retention.ts, docs/ALGORITHMS.md §22).
  */
+
+/**
+ * Erasure waits on user-service (or on a photo copy, or a message arriving meanwhile): spaced out,
+ * so its 5 deliveries (wrangler.jsonc max_retries 4) cover about an hour before the dead-letter
+ * queue.
+ */
+const ERASURE_RETRY_SECONDS = 900;
 
 const keys = new WeakMap<object, Promise<CryptoKey>>();
 
@@ -60,6 +71,22 @@ function publishLater(
         log.warn("outbox_publish_failed", { errorType: (error as Error).name });
       }),
   );
+}
+
+/** The daily retention job on the minute cron (src/retention.ts). Never throws. */
+async function retain(env: Env, log: Logger): Promise<void> {
+  try {
+    const kv = env.OPS_KV;
+    await runRetention({
+      store: postgresStore(hyperdriveConnect(env.HYPERDRIVE)),
+      media: env.MEDIA_BUCKET,
+      state: { get: (key) => kv.get(key), put: (key, value) => kv.put(key, value) },
+      now: () => Date.now(),
+      log,
+    });
+  } catch (error) {
+    log.error("retention_failed", { errorType: (error as Error).name });
+  }
 }
 
 /**
@@ -265,14 +292,29 @@ export default {
       sender: sender(config),
       templates: config.WHATSAPP_TEMPLATES,
     };
+    const erasure = {
+      store: deps.store,
+      // shortcut: user-service's getErasureTarget is not built yet (D-119 item 3): fails closed.
+      target: unbuiltErasureTarget,
+      media: env.MEDIA_BUCKET,
+      hashKey: config.OPT_OUT_HASH_KEY,
+      now: deps.now,
+      log: deps.log,
+    };
     for (const message of batch.messages) {
+      const closed = (message.body as { type?: unknown } | null)?.type === "user.closed";
+      const delaySeconds = closed ? ERASURE_RETRY_SECONDS : 30;
       try {
-        const decision = await handleSend(deps, message.body, message.attempts);
+        const decision = closed
+          ? await handleClosed(erasure, message.body)
+          : await handleSend(deps, message.body, message.attempts);
         if (decision === "ack") message.ack();
-        else message.retry({ delaySeconds: 30 });
+        else message.retry({ delaySeconds });
       } catch (error) {
-        deps.log.error("send_store_failed", { errorType: (error as Error).name });
-        message.retry({ delaySeconds: 30 });
+        deps.log.error(closed ? "erasure_failed" : "send_store_failed", {
+          errorType: (error as Error).name,
+        });
+        message.retry({ delaySeconds });
       }
     }
     publishLater(env, ctx, deps.log);
@@ -293,6 +335,8 @@ export default {
       await publishNow(env, log);
     } finally {
       await drift;
+      // After the sweeps, whatever they did; never fails them.
+      await retain(env, log);
     }
   },
 } satisfies ExportedHandler<Env>;

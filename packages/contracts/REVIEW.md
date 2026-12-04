@@ -6,7 +6,7 @@ Every contract is a **v1 draft** until its service is built. "From" says where a
 `documented` (written in the docs), `designed` (worked out in this package) or `mixed`.
 A named type such as `Uuid`, `Cents` or `E164` is defined in `src/common`.
 
-Totals: 144 methods (67 web-facing), 92 events, 22 agent tools, 49 templates.
+Totals: 145 methods (67 web-facing), 92 events, 22 agent tools, 49 templates.
 
 ## admin-service
 
@@ -301,6 +301,7 @@ Totals: 144 methods (67 web-facing), 92 events, 22 agent tools, 49 templates.
 | `confirmEmailAddress` | write | internal | auth-security-service | { userId: Uuid, pendingId: Uuid, idempotencyKey: IdempotencyKey } | { confirmed: true } | – | designed | On `AuthSecurityProfileApi` (USER_SECURITY_ENTRYPOINT). A retry with the same key answers the same. Built at user-service's own step. |
 | `removeEmailAddress` | write | internal | auth-security-service | { userId: Uuid, emailId?: Uuid, idempotencyKey: IdempotencyKey } | { removed: true } | – | designed | On `AuthSecurityProfileApi` (USER_SECURITY_ENTRYPOINT). A retry with the same key answers the same. Built at user-service's own step (D-099 item 5). |
 | `getSecurityEmail` | read | internal | notification-service | { userId: Uuid, which: SecurityEmailWhich, pendingId?: Uuid, removed?: true } | { email: EmailAddress } | out: email | designed | On the `NotificationEmailApi` entrypoint only notification-service binds (USER_NOTIFICATION_ENTRYPOINT). Built at user-service's own step. |
+| `getErasureTarget` | read | internal | messaging-gateway | { userId: Uuid } | { phoneE164?: E164 } | out: phoneE164 | designed | D-119. On its own entrypoint only messaging-gateway binds (its allow-list row comes with user-service's side). Built at user-service's own step; until then messaging-gateway fails closed and does not answer. |
 
 ### Events it publishes
 

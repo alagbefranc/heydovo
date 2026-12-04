@@ -434,4 +434,24 @@ export const userServiceMethods = defineMethods("user-service", {
     shape: "designed",
     note: "On the `NotificationEmailApi` entrypoint only notification-service binds (USER_NOTIFICATION_ENTRYPOINT). Built at user-service's own step.",
   },
+
+  /**
+   * The number a closed account's open delete request still holds (D-119 item 2), so
+   * messaging-gateway, which keeps messages by number and never by user id, can erase its part on
+   * `user.closed` (docs/ALGORITHMS.md §22). No `phoneE164` for an account that had no number.
+   * NOT_FOUND when there is no open delete request. user-service nulls the number once
+   * messaging-gateway's `privacy.erasure_completed` is recorded (D-119 item 1); the number is never
+   * put in an event.
+   */
+  getErasureTarget: {
+    kind: "read",
+    callers: ["messaging-gateway"],
+    input: z.strictObject({ userId: Uuid }),
+    output: z.object({ phoneE164: E164.optional() }),
+    errors: ["NOT_FOUND"],
+    sensitiveOutput: ["phoneE164"],
+    shape: "designed",
+    status: "draft",
+    note: "D-119. On its own entrypoint only messaging-gateway binds (its allow-list row comes with user-service's side). Built at user-service's own step; until then messaging-gateway fails closed and does not answer.",
+  },
 });

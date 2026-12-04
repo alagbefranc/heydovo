@@ -134,6 +134,55 @@ export interface Tx {
     at: Date,
   ): Promise<Receipt | undefined>;
   writeEvent(envelope: Envelope): Promise<void>;
+
+  // --- Erasure and retention (slice 6, src/privacy.ts; docs/ALGORITHMS.md §22) ----------------
+  /**
+   * The number's inbound messages received up to the closing: Telnyx's id (its photos' key
+   * prefix) and whether its photos are still being copied.
+   */
+  inboundFrom(
+    phoneE164: string,
+    closedAt: Date,
+  ): Promise<{ providerMessageId: string; mediaPending: boolean }[]>;
+  /**
+   * Deletes this number's part up to the closing (never its opt-out, never anything later: the
+   * number may be someone's again): inbound messages received up to `closedAt`, outbound messages
+   * created up to `outboundUntil` (our own copies; closedAt + 24 h), its contact_channels row if
+   * its last inbound message was up to `closedAt`, its relay_usage rows (by the keyed hash) up to
+   * closedAt's UTC day, and its unpublished outbox events: `message.received` of the
+   * inbound messages deleted here (by Telnyx's id, however late the photo copy wrote it) and
+   * `security.secret_exposed` written up to `closedAt`; its opt-out and opt-in events are kept
+   * for their consumers. The inbound rows' Telnyx ids.
+   */
+  eraseNumber(
+    phoneE164: string,
+    phoneHash: string,
+    bounds: ErasureBounds,
+  ): Promise<ErasedCounts & { inboundIds: string[] }>;
+  /** Telnyx ids of the oldest inbound messages received before `before`, photos settled. */
+  oldInbound(before: Date, limit: number): Promise<string[]>;
+  /** Deletes those of `ids` still received before `before` with photos settled; how many. */
+  deleteInbound(ids: readonly string[], before: Date): Promise<number>;
+  /** Deletes up to `limit` sends created before `before` in a final status; how many. */
+  deleteOldOutbound(before: Date, limit: number): Promise<number>;
+  /** Deletes up to `limit` contact_channels rows whose last inbound was before `before`; how many. */
+  deleteOldContacts(before: Date, limit: number): Promise<number>;
+  /** Deletes up to `limit` relay_usage rows of days before `beforeDay` (YYYY-MM-DD); how many. */
+  deleteOldRelayUsage(beforeDay: string, limit: number): Promise<number>;
+}
+
+export interface ErasureBounds {
+  closedAt: Date;
+  /** Outbound copies up to here: closedAt + 24 h (src/privacy.ts OUTBOUND_AFTER_CLOSE_MS). */
+  outboundUntil: Date;
+}
+
+export interface ErasedCounts {
+  inbound: number;
+  outbound: number;
+  contacts: number;
+  relayUsage: number;
+  outbox: number;
 }
 
 export interface Store {

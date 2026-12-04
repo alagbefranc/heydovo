@@ -763,6 +763,10 @@
     "status": "draft",
     "fingerprint": "b1d00976717e58b7"
   },
+  "rpc:user-service.getErasureTarget@1": {
+    "status": "draft",
+    "fingerprint": "e3aa89fc1dac0a49"
+  },
   "rpc:user-service.getOnboarding@1": {
     "status": "draft",
     "fingerprint": "355fc7b84991df4b"

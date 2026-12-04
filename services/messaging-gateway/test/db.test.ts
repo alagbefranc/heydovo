@@ -6,6 +6,7 @@ import type { Connection } from "../src/db";
 import pgtap from "../../../infra/db/tests/21_messaging_inbound.sql?raw";
 import pgtap22 from "../../../infra/db/tests/22_messaging_sending.sql?raw";
 import pgtap23 from "../../../infra/db/tests/23_messaging_relay.sql?raw";
+import pgtap24 from "../../../infra/db/tests/24_messaging_retention.sql?raw";
 
 interface Recorded {
   text: string;
@@ -47,12 +48,15 @@ const ROW = {
 };
 
 describe("the data module", () => {
-  it("pgTAP 21, 22 and 23 run every statement verbatim as svc_messaging_app", () => {
-    expect(STATEMENTS.length).toBe(25);
+  it("pgTAP 21 to 24 run every statement verbatim as svc_messaging_app", () => {
+    expect(STATEMENTS.length).toBe(36);
     for (const [name, sql] of STATEMENTS) {
       const quoted = `$sql$${sql}$sql$`;
       expect(
-        pgtap.includes(quoted) || pgtap22.includes(quoted) || pgtap23.includes(quoted),
+        pgtap.includes(quoted) ||
+          pgtap22.includes(quoted) ||
+          pgtap23.includes(quoted) ||
+          pgtap24.includes(quoted),
         name,
       ).toBe(true);
     }
@@ -157,5 +161,80 @@ describe("the data module", () => {
       40,
       60_000,
     ]);
+  });
+
+  it("erasure: the number's rows in one transaction, the Telnyx ids and counts read back", async () => {
+    const r = recorder({
+      [db.ERASE_INBOUND_SQL]: [{ provider_message_id: "tx-1" }, { provider_message_id: "tx-2" }],
+      [db.ERASE_OUTBOUND_SQL]: [{ id: ROW.id }],
+      [db.ERASE_CONTACT_SQL]: [{ phone_e164: ROW.fromE164 }],
+      [db.ERASE_RELAY_USAGE_SQL]: [{ day: "2026-12-03" }, { day: "2026-12-02" }],
+      [db.INBOUND_FROM_SQL]: [{ provider_message_id: "tx-1", media_pending: false }],
+      [db.ERASE_OUTBOX_SQL]: [{ id: ROW.id }],
+    });
+    const closedAt = new Date(0);
+    const store = postgresStore(r.connect);
+    const hash = "a".repeat(64);
+    expect(await store.tx((tx) => tx.inboundFrom(ROW.fromE164, closedAt))).toEqual([
+      { providerMessageId: "tx-1", mediaPending: false },
+    ]);
+    expect(
+      await store.tx((tx) =>
+        tx.eraseNumber(ROW.fromE164, hash, {
+          closedAt,
+          outboundUntil: new Date(86_400_000),
+        }),
+      ),
+    ).toEqual({
+      inbound: 2,
+      inboundIds: ["tx-1", "tx-2"],
+      outbound: 1,
+      contacts: 1,
+      relayUsage: 2,
+      outbox: 1,
+    });
+    const texts = r.queries.map((q) => q.text);
+    const at = texts.indexOf(db.ERASE_INBOUND_SQL);
+    expect(texts.slice(at, at + 6)).toEqual([
+      db.ERASE_INBOUND_SQL,
+      db.ERASE_OUTBOUND_SQL,
+      db.ERASE_CONTACT_SQL,
+      db.ERASE_RELAY_USAGE_SQL,
+      db.ERASE_OUTBOX_SQL,
+      "commit",
+    ]);
+    const values = (text: string) => r.queries.find((q) => q.text === text)?.values;
+    // Every erase is bounded by the closing (High 1 of the review).
+    expect(values(db.INBOUND_FROM_SQL)).toEqual([ROW.fromE164, closedAt]);
+    expect(values(db.ERASE_INBOUND_SQL)).toEqual([ROW.fromE164, closedAt]);
+    expect(values(db.ERASE_OUTBOUND_SQL)).toEqual([ROW.fromE164, new Date(86_400_000)]);
+    expect(values(db.ERASE_CONTACT_SQL)).toEqual([ROW.fromE164, closedAt]);
+    expect(values(db.ERASE_RELAY_USAGE_SQL)).toEqual([hash, "1970-01-01"]);
+    expect(values(db.ERASE_OUTBOX_SQL)).toEqual([ROW.fromE164, closedAt, ["tx-1", "tx-2"]]);
+    // Never the opt-outs.
+    expect(texts.some((t) => t.includes("opt_outs"))).toBe(false);
+  });
+
+  it("retention: bounded statements with their cutoffs and limits", async () => {
+    const r = recorder({
+      [db.RETAIN_INBOUND_SELECT_SQL]: [{ provider_message_id: "tx-1" }],
+      [db.RETAIN_INBOUND_DELETE_SQL]: [{ provider_message_id: "tx-1" }],
+      [db.RETAIN_OUTBOUND_SQL]: [{ id: ROW.id }],
+      [db.RETAIN_CONTACTS_SQL]: [],
+      [db.RETAIN_RELAY_USAGE_SQL]: [{ day: "2026-01-01" }],
+    });
+    const store = postgresStore(r.connect);
+    const before = new Date(0);
+    expect(await store.tx((tx) => tx.oldInbound(before, 100))).toEqual(["tx-1"]);
+    expect(await store.tx((tx) => tx.deleteInbound(["tx-1"], before))).toBe(1);
+    expect(await store.tx((tx) => tx.deleteOldOutbound(before, 1000))).toBe(1);
+    expect(await store.tx((tx) => tx.deleteOldContacts(before, 1000))).toBe(0);
+    expect(await store.tx((tx) => tx.deleteOldRelayUsage("2026-11-03", 1000))).toBe(1);
+    const values = (text: string) => r.queries.find((q) => q.text === text)?.values;
+    expect(values(db.RETAIN_INBOUND_SELECT_SQL)).toEqual([before, 100]);
+    expect(values(db.RETAIN_INBOUND_DELETE_SQL)).toEqual([["tx-1"], before]);
+    expect(values(db.RETAIN_OUTBOUND_SQL)).toEqual([before, 1000]);
+    expect(values(db.RETAIN_CONTACTS_SQL)).toEqual([before, 1000]);
+    expect(values(db.RETAIN_RELAY_USAGE_SQL)).toEqual(["2026-11-03", 1000]);
   });
 });
