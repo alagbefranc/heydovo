@@ -17,6 +17,7 @@ import {
   BACKUP_ENTRYPOINTS,
   NOTIFICATION_SECURITY_ENTRYPOINT,
   notificationMethods,
+  USER_AGENT_ENTRYPOINT,
   USER_NOTIFICATION_ENTRYPOINT,
   USER_SECURITY_ENTRYPOINT,
   userServiceMethods,
@@ -652,6 +653,7 @@ describe("the allowed-caller tables of wallet-payments and auth-security", () =>
     // auth-security's row, notification-service's (D-096 item 8) and api-gateway's web entrypoint
     // (WEB_ENTRYPOINT, D-096 item 9), nothing else.
     expect(allow.guarded["user-service"]).toEqual({
+      [USER_AGENT_ENTRYPOINT.name]: [...USER_AGENT_ENTRYPOINT.boundBy],
       [USER_SECURITY_ENTRYPOINT]: ["auth-security-service"],
       [USER_NOTIFICATION_ENTRYPOINT]: ["notification-service"],
       [WEB_ENTRYPOINT["secure-pages"]]: ["api-gateway"],
@@ -663,6 +665,14 @@ describe("the allowed-caller tables of wallet-payments and auth-security", () =>
     // The address is sensitive: never in an error, a log or a trace.
     expect(userServiceMethods.saveEmailAddress.sensitive).toEqual(["email"]);
     expect(userServiceMethods.getSecurityEmail.sensitiveOutput).toEqual(["email"]);
+    // The agent's entrypoint (D-128 item 2): only methods that list it, none web-facing, no address.
+    for (const method of USER_AGENT_ENTRYPOINT.methods) {
+      const def = userServiceMethods[method];
+      expect(def.callers, method).toContain("agent-orchestrator");
+      expect(def.web, method).toBeUndefined();
+      expect(def.sensitive, method).toEqual([]);
+      expect(def.sensitiveOutput, method).toEqual([]);
+    }
     // Never in the general profile the conversation model reads (D-096 item 8).
     expect(Object.keys(userServiceMethods.getById.output.shape)).not.toContain("email");
   });

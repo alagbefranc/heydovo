@@ -24,9 +24,12 @@ import { mapboxGeocoder } from "./mapbox";
  * - NotificationEmailApi (notification-service, USER_NOTIFICATION_ENTRYPOINT): getSecurityEmail
  * - SecurePagesApi (api-gateway, WEB_ENTRYPOINT): recordConsent (the setup page), exportData and
  *   closeAccount (the privacy page, confirmed with an OTP)
- * The other callers (agent-orchestrator, messaging-gateway, order-booking, mcp-connector,
- * admin-service, and notification-service's getById) need a guarded entrypoint row each, which
- * the owner approves first: until then their methods are built and on no entrypoint.
+ * - AgentApi (agent-orchestrator, USER_AGENT_ENTRYPOINT, D-128 item 2): getByPhone, getByBsuid,
+ *   createPending, updateProfile, addAddress, listAddresses, setDefaultAddress, getOnboarding,
+ *   setOnboardingStep
+ * The other callers (messaging-gateway, order-booking, mcp-connector, admin-service, and
+ * notification-service's getById) need a guarded entrypoint row each, which the owner approves
+ * first: until then their methods are built and on no entrypoint.
  * The default export answers `GET /health` and runs the daily job; the Worker has no route.
  */
 
@@ -44,7 +47,7 @@ function handlersFor(env: Env): Handlers {
     createLogger({ service: config.SERVICE_NAME, correlationId, level: config.LOG_LEVEL });
   const token = config.MAPS_API_KEY;
   const handlers = createHandlers({
-    store: postgresStore(hyperdriveConnect(env.HYPERDRIVE)),
+    store: postgresStore(hyperdriveConnect(env.HYPERDRIVE, logger(uuidv7()))),
     now: () => Date.now(),
     logger,
     // Without MAPS_API_KEY only addAddress answers UNAVAILABLE (logged at error).
@@ -58,6 +61,48 @@ function handlersFor(env: Env): Handlers {
   });
   handlersCache.set(env, handlers);
   return handlers;
+}
+
+/**
+ * agent-orchestrator alone (D-128 item 2; packages/contracts USER_AGENT_ENTRYPOINT): the sender's
+ * lookup, a pending user, the profile, addresses and onboarding.
+ */
+export class AgentApi extends WorkerEntrypoint<Env> {
+  async getByPhone(input: unknown, meta: unknown): Promise<unknown> {
+    return handlersFor(this.env).getByPhone(input, meta);
+  }
+
+  async getByBsuid(input: unknown, meta: unknown): Promise<unknown> {
+    return handlersFor(this.env).getByBsuid(input, meta);
+  }
+
+  async createPending(input: unknown, meta: unknown): Promise<unknown> {
+    return handlersFor(this.env).createPending(input, meta);
+  }
+
+  async updateProfile(input: unknown, meta: unknown): Promise<unknown> {
+    return handlersFor(this.env).updateProfile(input, meta);
+  }
+
+  async addAddress(input: unknown, meta: unknown): Promise<unknown> {
+    return handlersFor(this.env).addAddress(input, meta);
+  }
+
+  async listAddresses(input: unknown, meta: unknown): Promise<unknown> {
+    return handlersFor(this.env).listAddresses(input, meta);
+  }
+
+  async setDefaultAddress(input: unknown, meta: unknown): Promise<unknown> {
+    return handlersFor(this.env).setDefaultAddress(input, meta);
+  }
+
+  async getOnboarding(input: unknown, meta: unknown): Promise<unknown> {
+    return handlersFor(this.env).getOnboarding(input, meta);
+  }
+
+  async setOnboardingStep(input: unknown, meta: unknown): Promise<unknown> {
+    return handlersFor(this.env).setOnboardingStep(input, meta);
+  }
 }
 
 /** auth-security-service alone (D-095 item 1, D-096 item 7, D-099, D-100). */

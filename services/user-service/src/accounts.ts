@@ -17,7 +17,10 @@ type In<M extends keyof typeof userServiceMethods> = z.output<
   (typeof userServiceMethods)[M]["input"]
 >;
 
-/** §10's order. VERIFIED is reached only from events; WALLET_OFFERED and ACTIVE only after it. */
+/**
+ * §10's order. VERIFIED is reached only from events; WALLET_OFFERED and ACTIVE only after it, and
+ * ACTIVE only with a first name on the profile (D-129).
+ */
 export const STEPS = [
   "NEW",
   "LANGUAGE",
@@ -117,6 +120,8 @@ export const updateProfile = (deps: Deps, input: In<"updateProfile">, correlatio
       const user = await changeable(tx, input.userId);
       const changed: z.input<typeof UserProfileField>[] = [];
       if (input.firstName !== undefined) {
+        // A blank name is no name (D-129: the courier's drop-off name is never empty).
+        if (input.firstName.trim() === "") throw refuse("VALIDATION_FAILED");
         user.firstName = input.firstName;
         changed.push("firstName");
       }
@@ -161,7 +166,12 @@ export const setOnboardingStep = (deps: Deps, input: In<"setOnboardingStep">) =>
       if (
         input.step === "VERIFIED" ||
         target < STEPS.indexOf(user.onboardingStep) ||
-        (target > VERIFIED_AT && user.verifiedAt === undefined)
+        (target > VERIFIED_AT && user.verifiedAt === undefined) ||
+        // D-129: the courier needs a first name, so reaching ACTIVE needs one on the profile (§10
+        // NAME). An older account already ACTIVE without one is asked at a delivery summary instead.
+        (input.step === "ACTIVE" &&
+          user.onboardingStep !== "ACTIVE" &&
+          (user.firstName ?? "").trim() === "")
       ) {
         throw refuse("INVALID_TRANSITION");
       }

@@ -121,6 +121,28 @@ export const USER_SECURITY_ENTRYPOINT = "AuthSecurityProfileApi";
 export const USER_NOTIFICATION_ENTRYPOINT = "NotificationEmailApi";
 
 /**
+ * The entrypoint agent-orchestrator binds (D-128 item 2) and the only methods on it: the sender's
+ * lookup, a pending user, the profile, addresses and onboarding (docs/ALGORITHMS.md §10). No other
+ * Worker may bind it (infra/bindings/allow-list.json); built by composition, never by extending a
+ * class that holds other callers' methods. recordConsent stays on the setup page (SecurePagesApi).
+ */
+export const USER_AGENT_ENTRYPOINT = {
+  name: "AgentApi",
+  boundBy: ["agent-orchestrator"],
+  methods: [
+    "getByPhone",
+    "getByBsuid",
+    "createPending",
+    "updateProfile",
+    "addAddress",
+    "listAddresses",
+    "setDefaultAddress",
+    "getOnboarding",
+    "setOnboardingStep",
+  ],
+} as const;
+
+/**
  * Which of the person's addresses: the confirmed one, the pending one being confirmed, or the
  * previous confirmed one a change replaced, kept until auth-security drops it (D-099 item 1,
  * D-100 item 2).
