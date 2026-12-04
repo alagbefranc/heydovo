@@ -437,8 +437,8 @@ French copy reviewed by a native speaker: **no**. Words to confirm: RAMASSAGE, P
 
 | Key | For | Variables | Buttons | WhatsApp UTILITY | Masked in the stored copy |
 |---|---|---|---|---|---|
-| `summary.product` | customer | { vendorName: string, items: ({ name: string, qty: int, unitPriceCents: Cents })[], fulfilment: { kind: "delivery", feeCents: Cents, eta: string } \| { kind: "pickup", address: string, ready: string }, serviceFeeCents: Cents, taxCents: Cents, totalCents: PositiveCents, payment: { kind: "wallet", balanceCents: Cents } \| { kind: "link" } \| { kind: "split", walletCents: PositiveCents, linkCents: PositiveCents } } | confirm, change, cancel | – | – |
-| `summary.booking` | customer | { vendorName: string, service: string, slot: string, calloutFeeCents: Cents, serviceFeeCents: Cents, taxCents: Cents, totalCents: PositiveCents, payment: { kind: "wallet", balanceCents: Cents } \| { kind: "link" } \| { kind: "split", walletCents: PositiveCents, linkCents: PositiveCents } } | confirm, change, cancel | – | – |
+| `summary.product` | customer | { vendorName: string, items: ({ name: string, qty: int, unitPriceCents: Cents })[], fulfilment: { kind: "delivery", feeCents: Cents, eta: string } \| { kind: "pickup", address: string, ready: string }, serviceFeeCents: Cents, taxCents: Cents, totalCents: PositiveCents, payment: { kind: "card", brand: string, last4: string } \| { kind: "link" }, pointsCents?: PositiveCents } | confirm, change, cancel | – | – |
+| `summary.booking` | customer | { vendorName: string, service: string, slot: string, calloutFeeCents: Cents, serviceFeeCents: Cents, taxCents: Cents, totalCents: PositiveCents, payment: { kind: "card", brand: string, last4: string } \| { kind: "link" }, pointsCents?: PositiveCents } | confirm, change, cancel | – | – |
 | `confirm.pin_link` | customer | { url: HttpsUrl, amountCents: PositiveCents, expiresMinutes: int } | open_link | – | – |
 | `confirm.pay_link` | customer | { url: HttpsUrl, amountCents: PositiveCents, expiresMinutes: int } | open_link | – | – |
 | `order.confirmed` | customer | { ref: OrderRef, vendorName: string, fulfilment: "delivery" \| "pickup" } | – | yes | – |
@@ -448,7 +448,7 @@ French copy reviewed by a native speaker: **no**. Words to confirm: RAMASSAGE, P
 | `delivery.arriving` | customer | { ref: OrderRef, minutes: int } | – | yes | – |
 | `order.delivered` | customer | { ref: OrderRef } | – | yes | – |
 | `booking.on_the_way` | customer | { ref: OrderRef, vendorName: string, eta: string } | – | yes | – |
-| `booking.final_quote` | customer | { ref: OrderRef, vendorName: string, work: string, priceCents: PositiveCents, taxCents: Cents, totalCents: PositiveCents, payment: { kind: "wallet", balanceCents: Cents } \| { kind: "link" } \| { kind: "split", walletCents: PositiveCents, linkCents: PositiveCents } } | confirm, decline | yes | – |
+| `booking.final_quote` | customer | { ref: OrderRef, vendorName: string, work: string, priceCents: PositiveCents, taxCents: Cents, totalCents: PositiveCents, payment: { kind: "card", brand: string, last4: string } \| { kind: "link" }, pointsCents?: PositiveCents } | confirm, decline | yes | – |
 | `order.cancelled` | customer | { ref: OrderRef, reason: "customer" \| "vendor_declined" \| "not_accepted" \| "vendor_cancelled" \| "delivery_failed" \| "unclaimed" \| "support", refundCents: Cents, refundTo: "wallet" \| "card" } | – | yes | – |
 | `refund.issued` | customer | { ref: OrderRef, amountCents: PositiveCents, refundTo: "wallet" \| "card" } | – | yes | – |
 | `wallet.low_balance` | customer | { balanceCents: Cents } | – | yes | – |

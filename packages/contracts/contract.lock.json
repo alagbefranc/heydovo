@@ -965,7 +965,7 @@
   },
   "template:booking.final_quote": {
     "status": "draft",
-    "fingerprint": "1ad6bb1f19cd4baa"
+    "fingerprint": "9c4484907ce051aa"
   },
   "template:booking.on_the_way": {
     "status": "draft",
@@ -1109,11 +1109,11 @@
   },
   "template:summary.booking": {
     "status": "draft",
-    "fingerprint": "bcc4405d58a281bc"
+    "fingerprint": "a313b904ee4c9345"
   },
   "template:summary.product": {
     "status": "draft",
-    "fingerprint": "29f2570ccdf40211"
+    "fingerprint": "e45c5223bc6a7c02"
   },
   "template:vendor.accepted_ready_prompt": {
     "status": "draft",
