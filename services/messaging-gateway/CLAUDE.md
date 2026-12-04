@@ -17,7 +17,7 @@ Connects Hey Dovo to **Telnyx**, our single provider for messaging and voice: RC
 - **SMS/MMS**: Canadian long code (or toll-free) on a Telnyx messaging profile; used as the RCS fallback and when a user texts us by SMS. Complete any Canadian sender registration Telnyx requires [CONFIRM].
 - **WhatsApp** (see "WhatsApp details" below): WhatsApp Business Platform through Telnyx on the same number. SMS and voice keep working on that number.
 - **Voice**: the same number receives calls; a Telnyx voice assistant answers as Dovo, with our services as its webhook tools (see "Voice" below, step 21).
-- **Number lookup**: RPC `lookupNumber(phoneE164)` wraps Telnyx Number Lookup and reports a recent SIM change or port. Called only by auth-security before a PIN reset [CONFIRM availability in Canada].
+- **Number lookup**: RPC `lookupNumber(phoneE164)` wraps Telnyx Number Lookup and reports a recent port (Number Lookup has no SIM-swap data, so `kind` is only ever `port`). Called only by auth-security before a PIN reset. Canadian numbers get `unavailable` until Telnyx support enables Canadian data for the account (Telnyx answers 422 "… is a Canadian number" until then) [CONFIRM with Telnyx]. Built in slice 3, below.
 - **Model relay**: the one route to Telnyx's inference API, for agent-orchestrator only (see "Model relay" below).
 - Docs: https://developers.telnyx.com (Messaging, RCS, WhatsApp, Voice AI, Inference). The Telnyx skills in `.claude/skills` are reference, not decisions.
 
@@ -88,7 +88,15 @@ No event or RPC change; one template added in packages/contracts by the owner's 
 - **Outbox publisher** (src/publisher.ts): after each commit and every minute; each event goes to every consumer the contract lists, and the row is deleted once sent. A missing queue keeps the row (NO_ROUTE), so a live `va:` token can linger only while a consumer's queue is missing; each run logs the oldest row's age, and warns `outbox_stale` past 15 minutes (with the failed count).
 - Database: migration 0022 (with a partial index for the send sweeps), pgTAP infra/db/tests/22_messaging_sending.sql (49 assertions; 21 now expects the inbound update policy).
 - **Not built, open:** outbound media; BSUID senders and replies; `rcs_capable`; a receipt arriving before the send is recorded is dropped; a WhatsApp failure reported only in a receipt does not fall back.
-- **Later slices:** Number Lookup, the model relay, Telnyx settings, erasure and retention.
+- **Later slices:** the model relay, Telnyx settings, erasure and retention.
+
+## Built (step 8 slice 3, number lookup; 2026-12-03)
+No contract change, no dependency, no new config (the existing `TELNYX_API_KEY`).
+- **`AuthSecurityLookupApi.lookupNumber`** (src/index.ts → src/lookup.ts): the one RPC entrypoint, exposing only `lookupNumber`, for auth-security alone (the contract's callers); the default export has no RPC methods. Input and `RpcMeta` checked against packages/contracts; the only refusal is `VALIDATION_FAILED`. infra/bindings/allow-list.json lets auth-security-service alone bind it (D-115).
+- **Telnyx call**: `GET https://api.telnyx.com/v2/number_lookup/<URL-encoded E.164>` (base lookup, no `type`), fetch only, 5 s timeout, no redirects; the key goes only to api.telnyx.com. Samples: `phone-number-lookup-nodejs`, `number-lookup-fraud-screener-python`, skill telnyx-verify-javascript.
+- **Mapping**: `data.portability.ported_status` "Y" with `ported_date` (YYYY-MM-DD) → `recent_change`, kind `port`, `changedAt` the day at 00:00Z, while now < that day + 1 day + `simChangeHoldHours` (the date has no time, so a late-day port is never cut short); "N", or "Y" older → `unavailable` (D-115: Number Lookup cannot see a SIM swap, so this service never answers `no_recent_change`). Anything else (422 for Canada, any non-200, timeout, network error, no portability, an unknown status, a missing or unparsable date, a bad body, no valid config) → `unavailable`, never an error and never `no_recent_change`.
+- **Hold**: `SETTINGS_DEFAULTS.simChangeHoldHours` (72 h, D-059 [CONFIRM]); the settings KV is not bound to this service yet [stand-in, as auth-security's].
+- **Logs**: `number_lookup` with the outcome, a reason and the HTTP status only; never the number or Telnyx's body.
 
 ## Deploying (staging)
 `.github/workflows/deploy-staging.yml` deploys `heydovo-messaging-gateway-staging` on default-branch pushes touching this folder, packages/contracts or packages/sdk; CI sets no secret. Its one route, `messaging-staging.heydovo.com` (custom domain, on infra/bindings/allow-list.json `routes`), is the messaging profile's webhook host. Staging's public vars are in wrangler.jsonc (`TELNYX_PUBLIC_KEY` is in wrangler.jsonc's staging vars (read from Telnyx 2026-12-03)); `OPT_OUT_HASH_KEY` and `TELNYX_API_KEY` are set once with Wrangler after it. Runbook and live checks: docs/PENDING.md "First staging deploy (step 8, messaging-gateway)".
