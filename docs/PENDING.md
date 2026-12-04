@@ -192,6 +192,11 @@ A merge to the default branch that touches services/messaging-gateway, packages/
 - [ ] Claude, later: staff opting in to alerts and an on-duty list beyond the D-059 defaults; erasing one staff member's data on request (no event names a vendor staff member, §22); the queue consumer for `review.*` and the outbox publisher; the interleaved-requests RLS test through real Hyperdrive on staging; the staging Hyperdrive config with query caching off.
 
 ### Step 17 (notification-service; choices in docs/overnight/step-17-decisions.md)
+- [ ] Claude (auth-security session), then owner (allow-list row): an auth-security entrypoint notification-service binds for `issueActionCode` and `createSecureLink` (`not_me`); until then the new-order alerts stay behind `NEW_ORDER_ALERTS=off` and the PIN-reset email, the Mark-ready buttons and the one-tap link are not built.
+- [ ] Claude (packages/contracts session; approved by D-125): `push_subscriptions` and `preferences` methods for the portals; an `email.pin_reset` template with its `not_me` link; `vendor_action` in notification-service's `createSecureLink` purposes. Owner [CONFIRM]: who sends `vendor.accepted_ready_prompt` (with Mark ready) after an accept, this service or agent-orchestrator.
+- [ ] Owner: the bounce and complaint source for Cloudflare Email Service (a DSN mailbox through Email Routing or a provider event) before bounce handling is built; the VAPID key pair and `VAPID_SUBJECT` per environment (docs/ENV.md) before any push is sent.
+- [ ] Claude (CI): a job with Docker that runs `sh services/notification-service/scripts/integration.sh` (the real-dependency tests; not in CI yet).
+- [ ] Claude (vendor-service and user-service sessions): their `hyperdriveConnect` has the same missing pg `error` listener notification-service's had (an unhandled rejection when the socket closes after `end()`; found by notification-service's real-dependency tests).
 - [ ] Owner, then Claude (a packages/contracts session): `EMAIL_TEMPLATES` (packages/contracts/src/templates/email.ts, step 17 decision 1) is not in `contract.lock.json`, so a change to an email's wording or variables passes the lock check unseen. Decide whether the lock covers it (as it covers events and RPC methods), then add its entries there; notification-service's step does not edit contracts.
 
 ### Step 7 (user-service, D-103, D-104)

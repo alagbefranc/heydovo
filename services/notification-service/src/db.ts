@@ -60,6 +60,10 @@ export function hyperdriveConnect(hyperdrive: Hyperdrive): Connect {
       connectionTimeoutMillis: 5_000,
       query_timeout: 5_000,
     });
+    // pg-cloudflare reports its socket's close after `end()` as a client 'error'; with no listener
+    // that is an unhandled rejection in the isolate (found by test/integration). A failure during
+    // a query still rejects that query.
+    client.on("error", () => undefined);
     await client.connect();
     return {
       query: async (text, values) => client.query(text, [...values]),

@@ -21,6 +21,9 @@
     "SERVICE_NAME": "notification-service",
     "ENVIRONMENT": "local",
     "LOG_LEVEL": "debug",
+    // The new-order alerts' feature flag (src/config.ts): off until auth-security's action tokens
+    // are bound here.
+    "NEW_ORDER_ALERTS": "off",
   },
   "hyperdrive": [
     {
@@ -32,12 +35,18 @@
   ],
   // Cloudflare Email Service (D-076): the security emails, never through Telnyx. No address here.
   "send_email": [{ "name": "EMAIL" }],
-  // user-service's getSecurityEmail, on the entrypoint only this Worker binds (D-096 item 8).
+  // user-service's getSecurityEmail, on the entrypoint only this Worker binds (D-096 item 8);
+  // vendor-service's getAlertRecipients on its NotificationApi entrypoint (§17).
   "services": [
     {
       "binding": "USER_SERVICE",
       "service": "heydovo-user-service",
       "entrypoint": "NotificationEmailApi",
+    },
+    {
+      "binding": "VENDOR_SERVICE",
+      "service": "heydovo-vendor-service",
+      "entrypoint": "NotificationApi",
     },
   ],
   // The outbox publisher (src/publisher.ts): the inboxes of the services that consume our events,
@@ -59,6 +68,7 @@
         "SERVICE_NAME": "notification-service",
         "ENVIRONMENT": "staging",
         "LOG_LEVEL": "info",
+        "NEW_ORDER_ALERTS": "off",
       },
       // heydovo-staging-notify (the role-password job; svc_notify_app, query caching off).
       "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "6a13527b5d3c4bb3b43702b3422164f6" }],
@@ -68,6 +78,11 @@
           "binding": "USER_SERVICE",
           "service": "heydovo-user-service-staging",
           "entrypoint": "NotificationEmailApi",
+        },
+        {
+          "binding": "VENDOR_SERVICE",
+          "service": "heydovo-vendor-service-staging",
+          "entrypoint": "NotificationApi",
         },
       ],
       "queues": {

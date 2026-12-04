@@ -62,7 +62,17 @@ export interface ActionTokens {
   ): Promise<{ buttonToken: string } | "blocked">;
 }
 
+/**
+ * Feature flags (definition of done: new behaviour ships off). Worker variables until
+ * admin-service's flags exist (step 19); read once per isolate.
+ */
+export interface Flags {
+  /** NEW_ORDER_ALERTS: the vendor's new-order alert and its reminder (§17). Off by default. */
+  newOrderAlerts: boolean;
+}
+
 export interface Deps {
+  flags: Flags;
   store: Store;
   now: () => number;
   logger: (correlationId: string) => Logger;
@@ -78,12 +88,11 @@ export interface Deps {
 const notYet = (what: string) => () => Promise.reject(new Error(`${what} is not built yet`));
 
 /**
- * shortcut: stand-ins until the services they ask expose an entrypoint to this Worker
- * (vendor-service, step 9; auth-security's issueActionCode entrypoint for notification-service,
- * an allow-list row the owner approves first). Each fails closed: a new-order event is retried by
- * the queue and dead-lettered, never half-sent.
+ * shortcut: a stand-in until auth-security exposes `issueActionCode` on an entrypoint this Worker
+ * may bind (an allow-list row the owner approves first, and auth-security's own step). It fails
+ * closed: a new-order event is retried by the queue and dead-lettered, never half-sent; the
+ * NEW_ORDER_ALERTS flag stays off until it is replaced.
  */
-export const noRecipients: AlertRecipients = { list: notYet("vendor-service's recipients") };
 export const noActionTokens: ActionTokens = { issue: notYet("auth-security's action tokens") };
 
 /** Writes an event to the outbox in the transaction that made the change. */

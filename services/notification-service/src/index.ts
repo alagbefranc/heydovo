@@ -3,7 +3,7 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 
 import { Config } from "./config";
 import { hyperdriveConnect, postgresDb, postgresStore } from "./db";
-import { noActionTokens, noRecipients } from "./deps";
+import { noActionTokens } from "./deps";
 import { emailHasherFromConfig } from "./email-hash";
 import { createHandlers } from "./handlers";
 import type { Handlers } from "./handlers";
@@ -18,6 +18,7 @@ import { cloudflareMailer } from "./mailer";
 import { publishAndReport } from "./publisher";
 import { consume } from "./queue";
 import { userServiceAddressBook } from "./user-service";
+import { vendorAlertRecipients } from "./vendor-service";
 
 /**
  * notification-service, step 17 (services/notification-service/CLAUDE.md, "Built (step 17)").
@@ -41,6 +42,7 @@ function handlersFor(env: Env): Handlers {
     createLogger({ service: serviceNameOf(env), correlationId: uuidv7() }),
   );
   const handlers = createHandlers({
+    flags: { newOrderAlerts: config.NEW_ORDER_ALERTS === "on" },
     store: postgresStore(hyperdriveConnect(env.HYPERDRIVE)),
     now: () => Date.now(),
     logger: (correlationId) =>
@@ -48,7 +50,7 @@ function handlersFor(env: Env): Handlers {
     hasher: emailHasherFromConfig(config),
     mailer: cloudflareMailer(env.EMAIL),
     addresses: userServiceAddressBook(env.USER_SERVICE as unknown as RpcStub),
-    recipients: noRecipients,
+    recipients: vendorAlertRecipients(env.VENDOR_SERVICE as unknown as RpcStub),
     actions: noActionTokens,
   });
   handlersCache.set(env, handlers);

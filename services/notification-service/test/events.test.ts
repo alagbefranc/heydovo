@@ -232,6 +232,34 @@ describe("order.confirmed: the vendor's new-order alert", () => {
   });
 });
 
+describe("the new-order alerts feature flag (NEW_ORDER_ALERTS)", () => {
+  it("off: order.confirmed is acknowledged, nobody is asked, nothing is sent, no reminder is set", async () => {
+    const t = setup({ newOrderAlerts: false });
+    t.recipients.set(LOCATION, [OWNER]);
+    await expect(t.h.handleEvent(confirmed())).resolves.toBe("ignored");
+    expect(t.issued).toEqual([]);
+    expect(sends(t)).toEqual([]);
+    t.advance(6 * MINUTE);
+    await expect(t.h.sendDueReminders(uuidv7())).resolves.toBe(0);
+    expect(t.issued).toEqual([]);
+  });
+
+  it("off: a malformed order.confirmed is still invalid (dead-lettered)", async () => {
+    const t = setup({ newOrderAlerts: false });
+    await expect(t.h.handleEvent({ ...confirmed(), data: {} })).resolves.toBe("invalid");
+  });
+
+  it("off after an alert was sent: its reminder is not sent while off", async () => {
+    const t = setup();
+    t.recipients.set(LOCATION, [OWNER]);
+    await t.h.handleEvent(confirmed());
+    t.flags.newOrderAlerts = false;
+    t.advance(6 * MINUTE);
+    await expect(t.h.sendDueReminders(uuidv7())).resolves.toBe(0);
+    expect(t.issued).toHaveLength(1);
+  });
+});
+
 describe("the reminder at half the accept time (§17)", () => {
   it("goes to the same list at half the time, with fresh tokens and the minutes left, once", async () => {
     const t = setup();

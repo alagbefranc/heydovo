@@ -15,6 +15,7 @@ export default defineConfig({
         // over RPC, so the real configuration fails closed; the logic tests use fakes.
         serviceBindings: {
           USER_SERVICE: () => new Response("not running in tests", { status: 503 }),
+          VENDOR_SERVICE: () => new Response("not running in tests", { status: 503 }),
         },
         outboundService: () => new Response("outbound blocked in tests", { status: 599 }),
       },
@@ -23,6 +24,8 @@ export default defineConfig({
   test: {
     ...baseTest,
     include: ["test/**/*.test.ts"],
+    // The real-dependency tests need a database and the other Workers: scripts/integration.sh.
+    exclude: ["test/integration/**"],
     // The Workers runtime starts inside the first test of each file; slower while other packages run.
     testTimeout: 30_000,
     // The emailed security code: the critical floor (docs/TESTING.md).

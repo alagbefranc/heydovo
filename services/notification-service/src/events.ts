@@ -126,6 +126,8 @@ async function queueTexts(
 async function newOrderAlert(deps: Deps, event: Envelope): Promise<Outcome> {
   const parsed = parseEvent(EVENTS["order.confirmed"], event);
   if (!parsed.ok) return "invalid";
+  // Off: acknowledged like an event not built yet; no recipient asked, no token, no reminder.
+  if (!deps.flags.newOrderAlerts) return "ignored";
   const { id, correlationId, occurredAt, data } = parsed.event;
   const deadline = Date.parse(data.acceptDeadline);
   const now = deps.now();
@@ -274,6 +276,7 @@ export async function handleEvent(deps: Deps, body: unknown): Promise<Outcome> {
 
 /** The new-order reminders that are due (§17): the same list, fresh tokens, the minutes left. */
 export async function sendDueReminders(deps: Deps, correlationId: string): Promise<number> {
+  if (!deps.flags.newOrderAlerts) return 0;
   const now = deps.now();
   const due = await deps.store.tx(SYSTEM, (tx) => tx.dueAlerts(new Date(now)));
   const def = TEMPLATES["vendor.order_reminder"];

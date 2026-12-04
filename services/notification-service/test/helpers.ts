@@ -20,7 +20,8 @@ export const KEY_V1 = "a-made-up-email-hash-key-for-tests-v1-000000000";
 export const KEY_V2 = "a-made-up-email-hash-key-for-tests-v2-000000000";
 
 /** Everything the handlers need, in memory, with fakes that record what they were asked. */
-export function setup() {
+export function setup(options: { newOrderAlerts?: boolean } = {}) {
+  const flags = { newOrderAlerts: options.newOrderAlerts ?? true };
   let clock = START;
   const memory = createMemoryStore(() => clock);
   const lines: string[] = [];
@@ -44,6 +45,7 @@ export function setup() {
     recipientsFail: false,
   };
   const deps: Deps = {
+    flags,
     store: memory.store,
     now: () => clock,
     logger: (correlationId) =>
@@ -96,6 +98,7 @@ export function setup() {
     addressReads,
     issued,
     control,
+    flags,
     recipients,
     /** Puts an address in the fake user-service. */
     address(

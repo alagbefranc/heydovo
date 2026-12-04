@@ -8,6 +8,7 @@
     "typecheck": "wrangler types --include-runtime=false --strict-vars=false --check --env-file /dev/null && tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
+    "test:integration": "sh scripts/integration.sh",
     "types": "wrangler types --include-runtime=false --strict-vars=false"
   },
   "dependencies": {

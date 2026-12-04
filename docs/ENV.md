@@ -84,11 +84,14 @@ Kinds: **secret** (encrypted Worker secret / Secrets Store), **var** (plain Wran
 | notification-service | EMAIL | binding | Cloudflare Email Service; also sends the emailed PIN-reset code, never through Telnyx (D-076) |
 | | EMAIL_HASH_KEY_V1 … EMAIL_HASH_KEY_V9 | secret | The same secrets as auth-security's (D-094 item 1, D-095 item 2): to compare the stored address's keyed hash, with the key of the version auth-security names, before sending a security code |
 | | USER_SERVICE | binding | user-service's `NotificationEmailApi` entrypoint (`getSecurityEmail`, D-096 item 8), bound by notification-service alone |
+| | VENDOR_SERVICE | binding | vendor-service's `NotificationApi` entrypoint (`getAlertRecipients`, §17; step 17) |
+| | NEW_ORDER_ALERTS | var | `on` or `off` (default `off`; another value refuses to serve): the feature flag for the vendor's new-order alert and its reminder (step 17). Stays `off` until auth-security's `issueActionCode` is bound to this Worker; moves to admin-service's flags at step 19 |
 | | HYPERDRIVE | binding | `heydovo-<env>-notify` (svc_notify_app, query caching off) |
 | | TO_MESSAGING_GATEWAY, TO_USER_SERVICE | binding | Queue producers to those inboxes for the outbox publisher (`message.send`, `privacy.erasure_completed`; step 17, wrangler.jsonc) |
 | | EMAIL_FROM_ADDRESSES | var | receipts@, vendors@, security@, no-reply@heydovo.com (not read yet: step 17 fixes the senders in `packages/contracts` `EMAIL_SENDERS`) |
-| | VAPID_PUBLIC_KEY | var | Web Push |
-| | VAPID_PRIVATE_KEY | secret | Web Push |
+| | VAPID_PUBLIC_KEY | var | Web Push (RFC 8292): our P-256 public key, uncompressed, base64url; the portals subscribe with it. The owner's to make and set per environment (never in the repo); not read yet: src/web-push.ts builds the request, nothing sends a push until subscriptions exist (a contract change) |
+| | VAPID_PRIVATE_KEY | secret | Web Push: that key's private scalar `d`, base64url. The owner's to set (`wrangler secret put`); never committed, logged or shared with another Worker |
+| | VAPID_SUBJECT | var | Web Push: the contact the push services may use, `mailto:` or `https:` (proposed `mailto:` an ops address [CONFIRM]); the owner's to set |
 | reviews-disputes-service | EVIDENCE_BUCKET | binding | R2, private |
 | mcp-connector-service | OAUTH_KV | binding | OAuth provider storage |
 | | OAUTH_COOKIE_KEY | secret | [CONFIRM per OAuth library] |
