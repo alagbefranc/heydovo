@@ -40,6 +40,19 @@ export const getById = (deps: Deps, input: In<"getById">) =>
     return profileOf(user);
   });
 
+/**
+ * order-booking's read for the courier and the summary (D-131 item 1): the first name (absent when
+ * missing or blank, D-129) and the phone, nothing else. A closed user or one with no phone yet
+ * (known only by BSUID) is NOT_FOUND.
+ */
+export const getCourierContact = (deps: Deps, input: In<"getCourierContact">) =>
+  deps.store.tx(userActor(input.userId), async (tx) => {
+    const user = live(await tx.user(input.userId));
+    if (user.phoneE164 === undefined) throw refuse("NOT_FOUND");
+    const firstName = user.firstName?.trim() ?? "";
+    return { ...(firstName === "" ? {} : { firstName }), phoneE164: user.phoneE164 };
+  });
+
 export const getByPhone = (deps: Deps, input: In<"getByPhone">) =>
   deps.store.tx(SYSTEM, async (tx) => profileOf(live(await tx.userByPhone(input.phoneE164))));
 

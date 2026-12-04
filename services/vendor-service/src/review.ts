@@ -5,7 +5,7 @@ import { emit, keyedWrite } from "./deps";
 import type { Deps } from "./deps";
 import { uuidv7 } from "./lib/ids";
 import { refuse } from "./refuse";
-import { dayOf, emitUpdated } from "./shared";
+import { dayOf, emitUpdated, looksLikeLink } from "./shared";
 import type { Actor, Tx, VendorRow } from "./store";
 
 /**
@@ -98,7 +98,8 @@ export async function reviewDocument(
 /**
  * The vendor's review status. Approval needs the owner's phone verified by OTP
  * (PHONE_NOT_VERIFIED, D-023) and, for every category, the documents it requires approved and
- * unexpired (DOCUMENT_INVALID; trades: liability insurance and the trade's licence).
+ * unexpired (DOCUMENT_INVALID; trades: liability insurance and the trade's licence), and a display
+ * name that does not read as a link (VALIDATION_FAILED, D-128 item 3).
  */
 export async function setStatus(
   deps: Deps,
@@ -122,6 +123,8 @@ export async function setStatus(
       const previous = vendor.status;
       if (!TRANSITIONS[previous].includes(input.status)) throw refuse("INVALID_TRANSITION");
       if (input.status === "approved") {
+        // A store name that reads as a link is refused at review (D-128 item 3, §23).
+        if (looksLikeLink(vendor.displayName)) throw refuse("VALIDATION_FAILED");
         const owner = (await tx.staff(vendor.id)).find((s) => s.role === "owner");
         if (owner?.phoneVerifiedAt === undefined) throw refuse("PHONE_NOT_VERIFIED");
         const categories = await coveredCategories(tx, vendor, dayOf(deps.now()));

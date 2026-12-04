@@ -18,6 +18,7 @@ import {
   NOTIFICATION_SECURITY_ENTRYPOINT,
   notificationMethods,
   USER_AGENT_ENTRYPOINT,
+  USER_ORDER_BOOKING_ENTRYPOINT,
   USER_NOTIFICATION_ENTRYPOINT,
   USER_SECURITY_ENTRYPOINT,
   userServiceMethods,
@@ -654,6 +655,7 @@ describe("the allowed-caller tables of wallet-payments and auth-security", () =>
     // (WEB_ENTRYPOINT, D-096 item 9), nothing else.
     expect(allow.guarded["user-service"]).toEqual({
       [USER_AGENT_ENTRYPOINT.name]: [...USER_AGENT_ENTRYPOINT.boundBy],
+      [USER_ORDER_BOOKING_ENTRYPOINT.name]: [...USER_ORDER_BOOKING_ENTRYPOINT.boundBy],
       [USER_SECURITY_ENTRYPOINT]: ["auth-security-service"],
       [USER_NOTIFICATION_ENTRYPOINT]: ["notification-service"],
       [WEB_ENTRYPOINT["secure-pages"]]: ["api-gateway"],
@@ -673,6 +675,18 @@ describe("the allowed-caller tables of wallet-payments and auth-security", () =>
       expect(def.sensitive, method).toEqual([]);
       expect(def.sensitiveOutput, method).toEqual([]);
     }
+    // order-booking's entrypoint (D-131 item 1): the courier's contact alone, name and phone only.
+    expect(USER_ORDER_BOOKING_ENTRYPOINT).toEqual({
+      name: "OrderBookingApi",
+      boundBy: ["order-booking-service"],
+      methods: ["getCourierContact"],
+    });
+    expect(userServiceMethods.getCourierContact.callers).toEqual(["order-booking-service"]);
+    expect(userServiceMethods.getCourierContact.web).toBeUndefined();
+    expect(Object.keys(userServiceMethods.getCourierContact.output.shape).sort()).toEqual([
+      "firstName",
+      "phoneE164",
+    ]);
     // Never in the general profile the conversation model reads (D-096 item 8).
     expect(Object.keys(userServiceMethods.getById.output.shape)).not.toContain("email");
   });

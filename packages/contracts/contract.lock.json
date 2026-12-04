@@ -767,6 +767,10 @@
     "status": "draft",
     "fingerprint": "b1d00976717e58b7"
   },
+  "rpc:user-service.getCourierContact@1": {
+    "status": "draft",
+    "fingerprint": "e103201837cd6d0c"
+  },
   "rpc:user-service.getOnboarding@1": {
     "status": "draft",
     "fingerprint": "355fc7b84991df4b"
@@ -831,6 +835,14 @@
     "status": "draft",
     "fingerprint": "269a60ca436a9270"
   },
+  "rpc:vendor-service.getPayoutContact@1": {
+    "status": "draft",
+    "fingerprint": "ab3f7a4d60a1f6c1"
+  },
+  "rpc:vendor-service.getPickupLocation@1": {
+    "status": "draft",
+    "fingerprint": "aa6f531f649149ae"
+  },
   "rpc:vendor-service.getStaffByPhone@1": {
     "status": "draft",
     "fingerprint": "3443852f56baed88"
@@ -841,7 +853,7 @@
   },
   "rpc:vendor-service.getVendor@1": {
     "status": "draft",
-    "fingerprint": "768472a29b52db2c"
+    "fingerprint": "91a3f2dd6ef3a4c5"
   },
   "rpc:vendor-service.holdSlot@1": {
     "status": "draft",
@@ -877,7 +889,7 @@
   },
   "rpc:vendor-service.updateProfile@1": {
     "status": "draft",
-    "fingerprint": "76a6a1495dee7848"
+    "fingerprint": "e25df55016a61889"
   },
   "rpc:wallet-payments-service.capture@1": {
     "status": "draft",
