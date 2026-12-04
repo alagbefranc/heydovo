@@ -187,15 +187,13 @@ export const userServiceMethods = defineMethods("user-service", {
 
   getById: {
     kind: "read",
+    // order-booking reads only getCourierContact and getDeliveryAddress (D-131 item 1, D-133).
     callers: [
       "agent-orchestrator",
       "auth-security-service",
       "notification-service",
       "mcp-connector-service",
       "admin-service",
-      // The customer's first name and phone: before a delivery is paid (D-129) and for the courier
-      // at ready (D-128 item 1).
-      "order-booking-service",
     ],
     input: z.strictObject({ userId: Uuid }),
     output: UserProfile,
@@ -287,7 +285,7 @@ export const userServiceMethods = defineMethods("user-service", {
 
   listAddresses: {
     kind: "read",
-    callers: ["agent-orchestrator", "order-booking-service", "mcp-connector-service"],
+    callers: ["agent-orchestrator", "mcp-connector-service"],
     input: z.strictObject({ userId: Uuid, page: PageRequest.prefault({}) }),
     output: page(SavedAddress),
     errors: ["NOT_FOUND"],

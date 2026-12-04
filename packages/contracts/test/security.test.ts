@@ -684,6 +684,17 @@ describe("the allowed-caller tables of wallet-payments and auth-security", () =>
     expect(userServiceMethods.getCourierContact.callers).toEqual(["order-booking-service"]);
     expect(userServiceMethods.getDeliveryAddress.callers).toEqual(["order-booking-service"]);
     expect(userServiceMethods.getDeliveryAddress.web).toBeUndefined();
+    // The one address alone (D-133): never a label, a default flag or the list.
+    expect(Object.keys(userServiceMethods.getDeliveryAddress.output.shape).sort()).toEqual([
+      "city",
+      "country",
+      "line1",
+      "line2",
+      "notes",
+      "point",
+      "postalCode",
+      "province",
+    ]);
     expect(userServiceMethods.getCourierContact.web).toBeUndefined();
     expect(Object.keys(userServiceMethods.getCourierContact.output.shape).sort()).toEqual([
       "firstName",

@@ -204,18 +204,18 @@ export function setup() {
       createdAt: iso(START - 86_400_000),
     }),
   });
+  // user-service's OrderBookingApi (D-131 item 1, D-133): NOT_FOUND as it answers for an address
+  // not the customer's, and for a customer with no phone.
   const users = createFake(userServiceMethods, {
-    listAddresses: () => ({
-      items: [{ addressId: ADDRESS_ID, address: HOME, isDefault: true }],
-    }),
-    getById: (input) => ({
-      userId: input.userId,
-      ...control.profile,
-      language: "en" as const,
-      status: "active" as const,
-      onboardingStep: "ACTIVE" as const,
-      frozen: false,
-    }),
+    getDeliveryAddress: (input) => {
+      if (input.addressId !== ADDRESS_ID) throw fakeError("NOT_FOUND");
+      return { ...HOME, point: { lat: 49.8951, lng: -97.1384 } };
+    },
+    getCourierContact: () => {
+      const { firstName, phoneE164 } = control.profile;
+      if (phoneE164 === undefined) throw fakeError("NOT_FOUND");
+      return { ...(firstName === undefined ? {} : { firstName }), phoneE164 };
+    },
   });
   const client = (
     fake: { stub: never },
