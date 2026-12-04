@@ -42,6 +42,16 @@ export const DROPOFF: Address = {
   notes: "Leave at door",
 };
 
+/** `book`'s `courier` field, as order-booking fills it at `order.ready` (D-128 item 1). */
+export const COURIER = {
+  storeName: "Corner Grocer",
+  storePhone: "+12045550100",
+  customerFirstName: "Ana",
+  customerPhone: "+12045550142",
+  items: [{ name: "Groceries", quantity: 3 }],
+};
+
+/** The same details as the provider receives them. */
 export const COURIER_DETAILS: CourierDetails = {
   pickupContact: { name: "Corner Grocer", phoneE164: "+12045550100" },
   dropoffContact: { firstName: "Ana", phoneE164: "+12045550142" },
@@ -118,7 +128,6 @@ export function setup() {
   const uber = fakeProvider();
   const control = {
     tolerance: 15 as number | Error,
-    details: COURIER_DETAILS as CourierDetails | Error,
     verified: true,
   };
   const deps: Deps = {
@@ -132,12 +141,6 @@ export function setup() {
       control.tolerance instanceof Error
         ? Promise.reject(control.tolerance)
         : Promise.resolve(control.tolerance),
-    courierDetails: {
-      forOrder: () =>
-        control.details instanceof Error
-          ? Promise.reject(control.details)
-          : Promise.resolve(control.details),
-    },
     verifyWebhook: () => Promise.resolve(control.verified),
   };
   const h = createHandlers(deps);
@@ -190,7 +193,7 @@ export async function booked(t: Setup) {
   const q = await getQuote(t);
   const orderId = uuidv7();
   const out = (await t.h.book(
-    { orderId, quoteId: q.best.quoteId, idempotencyKey: key("book") },
+    { orderId, quoteId: q.best.quoteId, idempotencyKey: key("book"), courier: COURIER },
     meta(),
   )) as BookOut;
   return { ...out, orderId, quoteId: q.best.quoteId };

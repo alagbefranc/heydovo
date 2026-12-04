@@ -2,7 +2,7 @@ import { userServiceEvents } from "@heydovo/contracts";
 import { describe, expect, it } from "vitest";
 
 import { uuidv7 } from "../src/lib/ids";
-import { booked, getQuote, key, meta, MINUTE, setup, START } from "./helpers";
+import { booked, COURIER, getQuote, key, meta, MINUTE, setup, START } from "./helpers";
 
 const closed = (userId: string, at = START) => ({
   userId,
@@ -19,7 +19,15 @@ describe("erasure and retention (§22)", () => {
     t.uber.control.create = new Error("timeout");
     const pending = await getQuote(t);
     await expect(
-      t.h.book({ orderId: uuidv7(), quoteId: pending.best.quoteId, idempotencyKey: key() }, meta()),
+      t.h.book(
+        {
+          orderId: uuidv7(),
+          quoteId: pending.best.quoteId,
+          idempotencyKey: key(),
+          courier: COURIER,
+        },
+        meta(),
+      ),
     ).rejects.toMatchObject({ code: "UNAVAILABLE" });
     t.advance(15 * MINUTE);
     await t.h.runMinutely(uuidv7());
