@@ -1,4 +1,6 @@
 import type { Envelope } from "@heydovo/contracts";
+import { deliveryServiceMethods } from "@heydovo/contracts";
+import { createRpcClient } from "@heydovo/sdk";
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 
@@ -21,6 +23,7 @@ import {
   staff,
   STAFF_A,
   STAFF_B,
+  USER,
 } from "../helpers";
 import type { DraftOut } from "../helpers";
 
@@ -32,11 +35,14 @@ import type { DraftOut } from "../helpers";
  * - wallet-payments-service and catalogue-quotes-service: not built yet (steps 12 and 11), so their
  *   calls are test/helpers.ts fakes, and the wallet's calls are what these tests read back;
  * - user-service: it has no entrypoint for this service yet (a user-service change and an
- *   allow-list row, the owner's), so listAddresses is a fake;
+ *   allow-list row, the owner's), so listAddresses and getById are fakes;
+ * - the store's public phone for the courier: vendor-service's method is not merged yet
+ *   (`storeContact`, D-128 item 1);
  * - the events other services send (`pin.verified`, the courier's) are built here, as their
  *   producers would send them (no queue consumer is bound yet).
  * Uber Direct only in its sandbox, with the Test app's TEST_UBER_DIRECT_* keys; without them the delivery flow is
- * skipped and says so (the real delivery-service then quotes nothing).
+ * skipped and says so (the real delivery-service then quotes nothing). The courier it books is
+ * Uber's robo courier, and the test cancels it.
  */
 const SANDBOX = (env as unknown as Record<string, unknown>)["UBER_SANDBOX"] === "1";
 const SYSTEM = { kind: "system" } as const;
@@ -279,12 +285,14 @@ describe("cancellations (§12)", () => {
 // Skipped unless the Uber Direct Test app's keys are given (vitest.bindings.config.ts checks the
 // customer id is the Test app's before any request): the real delivery-service then has no provider.
 describe.skipIf(!SANDBOX)(
-  "delivery, quoted by Uber Direct's sandbox (real delivery Worker)",
+  "delivery, quoted and booked by Uber Direct's Test app (real delivery Worker)",
   () => {
-    it("a live sandbox quote prices the summary; at ready the courier waits for delivery-service's booking", async () => {
+    it("summary marked shown, the first name asked before payment, a Test-app courier booked at ready with its details, then cancelled", async () => {
       const t = real();
       // A made-up drop-off at a Toronto public place (Nathan Phillips Square); the store is at
-      // Union Station (seed.sql). user-service has no entrypoint for this service: a stand-in.
+      // Union Station (seed.sql). Stand-ins: user-service has no entrypoint for this service, and
+      // vendor-service's store phone method is not merged yet (made-up 555 numbers).
+      const profile: { firstName?: string } = {};
       (t.deps.clients as { users: unknown }).users = {
         listAddresses: () =>
           Promise.resolve({
@@ -302,22 +310,55 @@ describe.skipIf(!SANDBOX)(
               },
             ],
           }),
+        getById: () =>
+          Promise.resolve({
+            userId: USER,
+            phoneE164: "+14165550102",
+            ...profile,
+            language: "en",
+            status: "active",
+            onboardingStep: "ACTIVE",
+            frozen: false,
+          }),
       };
-      const d = await preparing(t, { fulfilment: "delivery" });
+      (t.deps as { storeContact: unknown }).storeContact = () =>
+        Promise.resolve({ storeName: "Test Store", storePhone: "+14165550101" });
+
+      const d = await draft(t, { fulfilment: "delivery" });
       expect(d.totals.deliveryFeeCents).toBeGreaterThan(0);
-      const quoted = await t.row(d.draftId);
-      expect(quoted.quoteId).toBeDefined();
+      await t.h.markSummaryShown(
+        { draftId: d.draftId, summaryHash: d.summaryHash, idempotencyKey: key("shown") },
+        meta(),
+      );
+      const confirm = () =>
+        t.h.requestConfirmation(
+          { draftId: d.draftId, summaryHash: d.summaryHash, idempotencyKey: key("c") },
+          meta(),
+        );
+      // D-129: no first name, no payment step; once saved, the same summary goes on.
+      expect((await refusal(confirm())).code).toBe("FIRST_NAME_REQUIRED");
+      profile.firstName = "Ada";
+      expect(await confirm()).toMatchObject({ status: "AWAITING_PAYMENT" });
+      await pinVerified(t, d.draftId, d.totals.totalCents, d.summaryHash);
+      await accept(t, d.ref);
       await t.h.markReady(
         { ref: d.ref, actor: staff(STAFF_A, "link"), idempotencyKey: key("ready") },
         meta(),
       );
-      // delivery-service cannot book yet (the courier's details, docs/PENDING.md "Delivery"): no
-      // courier is created at Uber, and the order waits for the sweep to book it.
-      const waiting = await t.row(d.draftId);
-      expect(waiting.status).toBe("READY");
-      expect(waiting.courierPending).toBe(true);
-      expect(waiting.deliveryId).toBeUndefined();
-      // Nothing was created, so nothing is left to cancel; the order itself is cancelled by staff.
+      // Booked at Uber's Test app through the real delivery Worker, with the courier's details.
+      const booked = await t.row(d.draftId);
+      expect(booked).toMatchObject({ status: "READY", courierPending: false });
+      const deliveryId = must(booked.deliveryId);
+      expect(booked.deliveryBookedFeeCents).toBeGreaterThan(0);
+      const delivery = createRpcClient(deliveryServiceMethods, env.DELIVERY as never, {
+        caller: "order-booking-service",
+        methods: ["get"],
+      });
+      expect(await delivery.get({ deliveryId }, meta())).toMatchObject({
+        orderId: d.draftId,
+        provider: "uber_direct",
+      });
+      // Every Test-app delivery is cancelled: staff cancel the order, which cancels the courier.
       await t.h.cancel(
         {
           refId: d.draftId,
@@ -328,7 +369,12 @@ describe.skipIf(!SANDBOX)(
         },
         meta(),
       );
-      expect((await t.row(d.draftId)).status).toBe("CANCELLED");
+      const cancelled = await t.row(d.draftId);
+      expect(cancelled.status).toBe("CANCELLED");
+      expect(cancelled.settlements).toContainEqual(
+        expect.objectContaining({ kind: "cancel_delivery", deliveryId, done: true }),
+      );
+      expect(await delivery.get({ deliveryId }, meta())).toMatchObject({ status: "cancelled" });
     });
   },
 );

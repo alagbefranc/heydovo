@@ -142,6 +142,22 @@ export const orderBookingRpcFixtures: RpcFixtures<typeof orderBookingMethods> = 
       ],
     },
   },
+  markSummaryShown: {
+    input: { valid: [confirm], invalid: badConfirm },
+    output: {
+      valid: [
+        {
+          draftId: sample.orderId,
+          summaryHash: sample.summaryHash,
+          summaryExpiresAt: sample.later,
+        },
+      ],
+      invalid: [
+        { draftId: sample.orderId, summaryHash: sample.summaryHash },
+        { draftId: sample.orderId, summaryHash: "yes", summaryExpiresAt: sample.later },
+      ],
+    },
+  },
   createBookingDraft: {
     input: {
       valid: [
