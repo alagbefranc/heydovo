@@ -4,13 +4,15 @@ import { resolve } from "node:path";
 import { cloudflareTest } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
 
+import { sandboxKeys, tokenClientIs } from "./test/bindings/uber-gate";
+
 /**
  * This Worker with its real bindings (scripts/test-pg.sh): Hyperdrive to a real Postgres as
  * svc_orders_app, and the merged services it calls as their real Workers, each built from its
  * source (`wrangler build`, by scripts/test-pg.sh) and run beside it on the same database as its own
  * role: delivery-service (DELIVERY), auth-security-service (AUTH, its OrderBookingApi) and
  * vendor-service (VENDORS, its OrderBookingApi). Uber Direct is called only in Uber's sandbox, and
- * only with UBER_DIRECT_* sandbox keys in the environment; without them delivery-service holds no
+ * only with the Test app's TEST_UBER_DIRECT_* keys in the environment; without them delivery-service holds no
  * provider, as deployed without secrets. Nothing else leaves the machine.
  */
 const env = (name: string): string => {
@@ -19,22 +21,17 @@ const env = (name: string): string => {
   return value;
 };
 /**
- * Uber is called only when the customer id is the Test app's (UBER_TEST_APP_CUSTOMER_ID, from the
- * Test app's own file or CI environment), checked before any request; otherwise no keys reach the
- * delivery Worker and the Uber tests are skipped.
+ * Uber is called only with the Test app's keys: both the customer id and the client id must equal
+ * the Test app's (test/bindings/uber-gate.ts), checked before any request; otherwise no keys reach
+ * the delivery Worker and the Uber tests are skipped; keys that are not the Test app's fail the run.
  */
-const testApp = process.env["UBER_TEST_APP_CUSTOMER_ID"];
-const uberKeys = ["UBER_DIRECT_CLIENT_ID", "UBER_DIRECT_CLIENT_SECRET", "UBER_DIRECT_CUSTOMER_ID"];
-const sandbox =
-  testApp !== undefined &&
-  testApp === process.env["UBER_DIRECT_CUSTOMER_ID"] &&
-  uberKeys.every((k) => process.env[k] !== undefined);
-const uber: Record<string, string> = sandbox
-  ? Object.fromEntries(uberKeys.map((k) => [k, process.env[k] ?? ""]))
-  : {};
+const uber = sandboxKeys(process.env) ?? {};
+const sandbox = Object.keys(uber).length > 0;
+const testApp = uber["UBER_DIRECT_CUSTOMER_ID"];
+const testClient = uber["UBER_DIRECT_CLIENT_ID"] ?? "";
 
 /**
- * Uber only, only with the sandbox keys; everything else is refused. Two test-only rules on the way
+ * Uber's two hosts only, only with the sandbox keys; everything else is refused. Two test-only rules on the way
  * (owner, 2026-12-04): a delivery created from a test asks for Uber's robo courier, and every
  * answer must be the Test app's: `live_mode: false` (a quote carries no live_mode, so it must
  * only never say true); one that does not is refused, so its test fails.
@@ -42,7 +39,11 @@ const uber: Record<string, string> = sandbox
  */
 async function uberSandbox(request: Request): Promise<Response> {
   const url = new URL(request.url);
-  if (!/(^|\.)uber\.com$/.test(url.hostname) || !sandbox) {
+  if (
+    url.protocol !== "https:" ||
+    !["auth.uber.com", "api.uber.com"].includes(url.hostname) ||
+    !sandbox
+  ) {
     return new Response("outbound blocked in tests", { status: 599 });
   }
   // Only the Test app's customer, whatever the delivery Worker asks.
@@ -52,6 +53,13 @@ async function uberSandbox(request: Request): Promise<Response> {
   }
   // Re-sent from Node as plain parts (the runtime's Request is not Node's).
   let body: string | null = request.method === "GET" ? null : await request.text();
+  // A token is asked for only with the Test app's client id, in the form body.
+  if (
+    url.hostname === "auth.uber.com" &&
+    (request.headers.has("authorization") || !tokenClientIs(body, testClient))
+  ) {
+    return new Response("refused in tests: not the Test app's client", { status: 599 });
+  }
   if (request.method === "POST" && /\/v1\/customers\/[^/]+\/deliveries$/.test(url.pathname)) {
     const asked = JSON.parse(body ?? "{}") as Record<string, unknown>;
     body = JSON.stringify({

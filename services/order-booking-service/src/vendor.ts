@@ -239,7 +239,7 @@ export async function verifyPickupCode(
 ) {
   mayWrite(input.actor);
   // Keyed without the typed code (a 6-character code's plain hash is reversible offline): a wrong
-  // attempt is kept apart, under the key and an HMAC of the key and the code (D-127 item 5).
+  // attempt is kept apart, under the key and an HMAC of the key, the order and the code (D-127 item 5).
   const { pickupCode, ...request } = input;
   return keyed(deps, rlsActor(input.actor), "verifyPickupCode", request, async (k) => {
     const secret = deps.pickupAttemptKey;

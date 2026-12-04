@@ -462,7 +462,7 @@ select ok((pg_temp.m(pg_temp.s('KEYED_DELETE_SQL'), :'sys', array['2001-01-02T00
 select is(pg_temp.m(pg_temp.s('PROCESSED_SQL'), :'sys', array[:'evt']), '[]'::jsonb,
   'PROCESSED_SQL: an event not handled yet');
 
--- The key table inside a customer's own transaction (owner 2026-12-04, D-127 to be logged): the
+-- The key table inside a customer's own transaction (owner 2026-12-04, D-127): the
 -- store sets the actor to system for the one statement on orders.idempotency and sets the real
 -- actor back right after (src/db.ts `asSystem`), so the answer commits with the change. Run here
 -- as the store runs it, every statement verbatim, in one transaction as svc_orders_app.

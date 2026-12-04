@@ -35,7 +35,7 @@ import type { DraftOut } from "../helpers";
  *   allow-list row, the owner's), so listAddresses is a fake;
  * - the events other services send (`pin.verified`, the courier's) are built here, as their
  *   producers would send them (no queue consumer is bound yet).
- * Uber Direct only in its sandbox, with UBER_DIRECT_* keys; without them the delivery flow is
+ * Uber Direct only in its sandbox, with the Test app's TEST_UBER_DIRECT_* keys; without them the delivery flow is
  * skipped and says so (the real delivery-service then quotes nothing).
  */
 const SANDBOX = (env as unknown as Record<string, unknown>)["UBER_SANDBOX"] === "1";

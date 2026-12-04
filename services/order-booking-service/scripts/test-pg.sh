@@ -10,9 +10,11 @@
 #                              auth-security-service and vendor-service Workers, and the flows
 # and removes the container. Needs Docker and psql (on a Mac without psql, a psql wrapper that runs
 # the image's own psql in Docker, as for scripts/db-test.sh). Uber Direct: only with the Test app's
-# UBER_DIRECT_* keys and UBER_TEST_APP_CUSTOMER_ID (the Test app's customer id, which the customer
-# id must equal) in this process's environment (locally from the Test app's file, in CI from the
-# `test-providers` environment); without them the Uber tests are skipped and say so.
+# TEST_UBER_DIRECT_CUSTOMER_ID / _CLIENT_ID / _CLIENT_SECRET (the Test app's keys) and
+# TEST_UBER_DIRECT_EXPECTED_CUSTOMER_ID / _CLIENT_ID (the Test app's ids, which both ids must equal,
+# D-127) in this process's environment (locally from the Test app's file, in CI from the
+# `test-providers` environment); without any of them the Uber tests are skipped and say so; keys given
+# only in part, or without the expected ids or with other ids, fail the run.
 #   sh scripts/test-pg.sh
 set -eu
 

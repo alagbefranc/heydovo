@@ -62,7 +62,7 @@ describe("delivery-service through the service binding (its real Worker)", () =>
     },
   );
 
-  // Skipped unless UBER_DIRECT_* sandbox keys are in the environment (scripts/test-pg.sh).
+  // Skipped unless the Uber Test app's TEST_UBER_DIRECT_* keys are in the environment (scripts/test-pg.sh).
   it.skipIf(!SANDBOX)("a live quote from Uber Direct's sandbox", async () => {
     const answer = await quote();
     expect(answer.best.provider).toBe("uber_direct");
