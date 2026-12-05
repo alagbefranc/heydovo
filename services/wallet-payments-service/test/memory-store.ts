@@ -113,6 +113,27 @@ export function memoryStore() {
           .sort((a, b) => +b.createdAt - +a.createdAt)[0],
       ),
     linkBySession: (id) => copy(s.links.find((l) => l.sessionId === id)),
+    linkByPaymentIntent: (pi) => copy(s.links.find((l) => l.paymentIntentId === pi)),
+    closeLink(id, status) {
+      const link = s.links.find((l) => l.id === id);
+      if (link?.status !== "open") return false;
+      link.status = status;
+      return true;
+    },
+    countLinkFailure(id) {
+      const link = s.links.find((l) => l.id === id);
+      if (link?.status !== "open") return undefined;
+      link.failedAttempts += 1;
+      return link.failedAttempts;
+    },
+    expiredIntentLinks: (before, limit) =>
+      s.links
+        .filter(
+          (l) => l.status === "open" && l.paymentIntentId !== undefined && +l.expiresAt < +before,
+        )
+        .sort((a, b) => +a.expiresAt - +b.expiresAt)
+        .slice(0, limit)
+        .map((l) => copy(l)),
     insertLink(row) {
       s.links.push(copy(row));
     },

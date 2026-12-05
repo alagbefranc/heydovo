@@ -97,7 +97,7 @@ export function hyperdriveConnect(hyperdrive: Hyperdrive): Connect {
 const HOLD_COLUMNS = `id, user_id, ref_type, ref_id, part, kind, held_cents, amount_cents,
   points_used, saved_card_id, stripe_payment_intent_id, status, vendor_id, captured_cents,
   refunded_cents, points_returned, points_earned, points_clawed_back, items_subtotal_cents,
-  vendor_tax_cents, commission_cents, created_at, captured_at`;
+  vendor_tax_cents, commission_cents, created_at, captured_at, capture_before`;
 
 export const HOLD_SQL = `select ${HOLD_COLUMNS} from wallet.holds where id = $1`;
 export const HOLD_LOCK_SQL = `select ${HOLD_COLUMNS} from wallet.holds where id = $1 for update`;
@@ -111,21 +111,31 @@ export const OPEN_HOLDS_SQL = `select count(*)::int as n from wallet.holds
   where user_id = $1 and status = 'held'`;
 export const HOLD_INSERT_SQL = `insert into wallet.holds (id, user_id, ref_type, ref_id, part, kind,
   held_cents, amount_cents, points_used, saved_card_id, stripe_payment_intent_id, status,
-  created_at) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`;
+  created_at, capture_before) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`;
 export const HOLD_SAVE_SQL = `update wallet.holds set amount_cents = $2, status = $3, vendor_id = $4,
   captured_cents = $5, refunded_cents = $6, points_returned = $7, points_earned = $8,
   points_clawed_back = $9, items_subtotal_cents = $10, vendor_tax_cents = $11,
   commission_cents = $12, stripe_payment_intent_id = $13, captured_at = $14 where id = $1`;
 
 const LINK_COLUMNS = `id, hold_id, user_id, ref_type, ref_id, part, amount_cents, session_id, url,
-  status, expires_at, created_at`;
+  status, expires_at, created_at, payment_intent_id, hold_kind, failed_attempts, summary_hash`;
 export const LINK_FOR_SQL = `select ${LINK_COLUMNS} from wallet.payment_links
   where ref_type = $1 and ref_id = $2 and part = $3 order by created_at desc, id desc limit 1`;
 export const LINK_BY_SESSION_SQL = `select ${LINK_COLUMNS} from wallet.payment_links
   where session_id = $1`;
+export const LINK_BY_INTENT_SQL = `select ${LINK_COLUMNS} from wallet.payment_links
+  where payment_intent_id = $1`;
+export const LINK_FAILURE_SQL = `update wallet.payment_links set failed_attempts = failed_attempts + 1
+  where id = $1 and status = 'open' returning failed_attempts`;
+export const LINK_CLOSE_SQL = `update wallet.payment_links set status = $2
+  where id = $1 and status = 'open' returning id`;
+export const LINKS_EXPIRED_SQL = `select ${LINK_COLUMNS} from wallet.payment_links
+  where status = 'open' and payment_intent_id is not null and expires_at < $1
+  order by expires_at, id limit $2`;
 export const LINK_INSERT_SQL = `insert into wallet.payment_links (id, hold_id, user_id, ref_type,
-  ref_id, part, amount_cents, session_id, url, status, expires_at, created_at)
-  values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`;
+  ref_id, part, amount_cents, session_id, url, status, expires_at, created_at, payment_intent_id,
+  hold_kind, summary_hash) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
+  $15)`;
 export const LINK_STATUS_SQL = "update wallet.payment_links set status = $2 where id = $1";
 
 export const CUSTOMER_SQL = "select stripe_customer_id from wallet.customers where user_id = $1";
@@ -269,7 +279,7 @@ const HoldRecord = z
     ref_type: RefTypeCol,
     ref_id: z.string(),
     part: PartCol,
-    kind: z.enum(["card", "link"]),
+    kind: z.enum(["card", "link", "link_auth"]),
     held_cents: Int,
     amount_cents: Int,
     points_used: Int,
@@ -287,6 +297,7 @@ const HoldRecord = z
     commission_cents: Int,
     created_at: z.date(),
     captured_at: optional(z.date()),
+    capture_before: optional(z.date()),
   })
   .transform((r): HoldRow => ({
     id: r.id,
@@ -312,6 +323,7 @@ const HoldRecord = z
     commissionCents: r.commission_cents,
     createdAt: r.created_at,
     capturedAt: r.captured_at,
+    captureBefore: r.capture_before,
   }));
 
 const LinkRecord = z
@@ -323,11 +335,15 @@ const LinkRecord = z
     ref_id: z.string(),
     part: PartCol,
     amount_cents: Int,
-    session_id: z.string(),
+    session_id: optional(z.string()),
     url: z.string(),
     status: z.enum(["open", "paid", "expired"]),
     expires_at: z.date(),
     created_at: z.date(),
+    payment_intent_id: optional(z.string()),
+    hold_kind: z.enum(["link", "link_auth"]),
+    failed_attempts: Int,
+    summary_hash: optional(z.string()),
   })
   .transform((r): LinkRow => ({
     id: r.id,
@@ -338,6 +354,10 @@ const LinkRecord = z
     part: r.part,
     amountCents: r.amount_cents,
     sessionId: r.session_id,
+    paymentIntentId: r.payment_intent_id,
+    holdKind: r.hold_kind,
+    failedAttempts: r.failed_attempts,
+    summaryHash: r.summary_hash,
     url: r.url,
     status: r.status,
     expiresAt: r.expires_at,
@@ -533,6 +553,7 @@ export function postgresTx(db: Queryable): Tx {
         h.stripePaymentIntentId ?? null,
         h.status,
         h.createdAt.toISOString(),
+        iso(h.captureBefore),
       ]);
     },
     async saveHold(h) {
@@ -556,6 +577,12 @@ export function postgresTx(db: Queryable): Tx {
 
     linkFor: (refType, refId, part) => one(LinkRecord, LINK_FOR_SQL, [refType, refId, part]),
     linkBySession: (sessionId) => one(LinkRecord, LINK_BY_SESSION_SQL, [sessionId]),
+    linkByPaymentIntent: (pi) => one(LinkRecord, LINK_BY_INTENT_SQL, [pi]),
+    countLinkFailure: async (id) =>
+      (await one(z.object({ failed_attempts: Int }), LINK_FAILURE_SQL, [id]))?.failed_attempts,
+    closeLink: async (id, status) => (await rows(LINK_CLOSE_SQL, [id, status])).length === 1,
+    expiredIntentLinks: (before, limit) =>
+      many(LinkRecord, LINKS_EXPIRED_SQL, [before.toISOString(), limit]),
     async insertLink(l) {
       await rows(LINK_INSERT_SQL, [
         l.id,
@@ -565,11 +592,14 @@ export function postgresTx(db: Queryable): Tx {
         l.refId,
         l.part,
         l.amountCents,
-        l.sessionId,
+        l.sessionId ?? null,
         l.url,
         l.status,
         l.expiresAt.toISOString(),
         l.createdAt.toISOString(),
+        l.paymentIntentId ?? null,
+        l.holdKind,
+        l.summaryHash ?? null,
       ]);
     },
     async saveLinkStatus(id, status) {

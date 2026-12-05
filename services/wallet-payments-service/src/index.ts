@@ -33,7 +33,7 @@ import type { WebhookSecrets } from "./webhook";
  *   submitChargebackEvidence, getBalance
  * - AgentReadApi: getBalance, createTopUpLink (both answer as D-089's wallet that holds nothing)
  * - UserServiceApi: getBalance, closeWallet
- * - SecurePagesApi: createTopUpLink, getCheckoutUrl, closeWallet
+ * - SecurePagesApi: createTopUpLink, getCheckoutUrl, getPaymentSession, closeWallet
  * - VendorPortalApi: getVendorStatement, listVendorPayouts, getVendorEarnings,
  *   createConnectOnboardingLink
  * The default export has no RPC methods: `GET /health`, `POST /webhooks/stripe`, the daily job and
@@ -69,6 +69,7 @@ function build(env: Env): Built {
     now: () => Date.now(),
     logger,
     urls: { securePages: config.SECURE_PAGES_URL, vendorPortal: config.VENDOR_PORTAL_URL },
+    payLinkMode: config.PAY_LINK_MODE,
     livemode: config.ENVIRONMENT === "prod",
   };
   const built: Built = {
@@ -256,6 +257,11 @@ export class SecurePagesApi extends WorkerEntrypoint<Env> {
       });
   }
 
+  /** The pay page's card form (D-152): a read, nothing to publish. */
+  async getPaymentSession(input: unknown, meta: unknown): Promise<unknown> {
+    return h(this.env).getPaymentSession(input, meta);
+  }
+
   async closeWallet(input: unknown, meta: unknown): Promise<unknown> {
     return h(this.env)
       .closeWallet(input, meta)
@@ -332,14 +338,25 @@ export default {
   },
 
   /**
-   * Every minute the outbox publisher; at DAILY_CRON first the daily job, points expiry (D-089
-   * item 7). Payouts are started by admin-service for now.
+   * Every minute the sweep of expired links on our pay page (D-152) and the outbox publisher; at
+   * DAILY_CRON first the daily job, points expiry (D-089 item 7). Payouts are started by
+   * admin-service for now.
    */
   async scheduled(controller, env): Promise<void> {
     const correlationId = uuidv7();
     const log = createLogger({ service: serviceNameOf(env), correlationId });
     try {
       if (controller.cron === DAILY_CRON) await h(env).runDaily(correlationId);
+      else {
+        // Logged, not thrown: the publisher below still runs (it needs no Stripe configuration).
+        try {
+          await h(env).sweepLinks(correlationId);
+        } catch (error) {
+          log.warn("link_sweep_failed", {
+            errorType: error instanceof Error ? error.name : typeof error,
+          });
+        }
+      }
     } finally {
       // Logged, not thrown: a daily job's own error is never hidden by a failed publish.
       await publishNow(env, log).catch((error: unknown) => {

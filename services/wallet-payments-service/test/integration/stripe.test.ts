@@ -31,7 +31,9 @@ import { newApprovalId, seedDb, sha256Hex, signed, stripeApi, stripeEvent } from
  * handlers are what every entrypoint calls (src/index.ts), with the same adapter and binding.
  *
  * Stripe has no API to pay a Checkout Session, so `checkout.session.completed` stays covered by
- * test/webhook.test.ts; disputes come from Stripe's own dispute test card.
+ * test/webhook.test.ts; disputes come from Stripe's own dispute test card. A link on our pay page
+ * (D-152) is paid for real: the PaymentIntent confirmed with a test card as Stripe.js would, and
+ * Stripe's own events delivered, signed, to the webhook.
  * Clean-up: every hold still open is cancelled, every customer and connected account deleted.
  */
 
@@ -61,6 +63,8 @@ describe.skipIf(setup.skip !== undefined)(
       AUTH_SECURITY: unknown;
       WALLET_IT: Fetcher;
       WALLET_IT_RK: Fetcher;
+      /** auth-security's real SecurePagesApi (test only): resolves our pay_link as the gateway does. */
+      AUTH_PAGES: { resolveLink(input: unknown, meta: unknown): Promise<unknown> };
     };
     const depsAt = (now: () => number): Deps => ({
       store: postgresStore(hyperdriveConnect(bindings.HYPERDRIVE)),
@@ -74,10 +78,13 @@ describe.skipIf(setup.skip !== undefined)(
           sink: (line) => logs.push(line),
         }),
       urls: { securePages: "https://heydovo.com", vendorPortal: "https://vendors.heydovo.com" },
+      payLinkMode: "checkout",
       livemode: false,
     });
     const deps = depsAt(() => Date.now());
     const h = createHandlers(deps);
+    // PAY_LINK_MODE=embedded (D-152): the same handlers and stack, links on our pay page.
+    const he = createHandlers({ ...deps, payLinkMode: "embedded" });
     const started = Date.now();
     let db: Awaited<ReturnType<typeof seedDb>>;
 
@@ -230,7 +237,9 @@ describe.skipIf(setup.skip !== undefined)(
       const made = await db.query<{ c: string | null; pi: string | null }>(
         `select stripe_customer_id c, null pi from wallet.customers
          union all select null, stripe_payment_intent_id from wallet.holds
-           where stripe_payment_intent_id is not null`,
+           where stripe_payment_intent_id is not null
+         union all select null, payment_intent_id from wallet.payment_links
+           where payment_intent_id is not null`,
       );
       for (const row of made.rows) {
         if (row.c !== null) customers.add(row.c);
@@ -238,7 +247,7 @@ describe.skipIf(setup.skip !== undefined)(
       }
       for (const pi of intents) {
         const p = await api.get(`/v1/payment_intents/${pi}`).catch(() => undefined);
-        if (p?.["status"] === "requires_capture") {
+        if (p?.["status"] === "requires_capture" || p?.["status"] === "requires_payment_method") {
           await api.post(`/v1/payment_intents/${pi}/cancel`, {}).catch(() => undefined);
         }
       }
@@ -887,6 +896,324 @@ describe.skipIf(setup.skip !== undefined)(
       );
       expect(dispute["status"]).toBe("needs_response");
       expect(await h.getChargebackCase({ caseId }, meta())).toMatchObject({ status: "open" });
+    });
+
+    // --- D-152: payment links authorised on our pay page (PAY_LINK_MODE=embedded) ---------------
+
+    /** Our pay_link link and its PaymentIntent, made by the embedded mode. */
+    async function payLink(
+      refType: "order" | "booking",
+      amountCents: number,
+      extra: Record<string, unknown> = {},
+    ) {
+      const refId = uuidv7();
+      const input = {
+        userId: USER,
+        refType,
+        refId,
+        amountCents,
+        summaryHash: "b".repeat(64),
+        idempotencyKey: key(),
+        ...extra,
+      };
+      const link = (await he.createPaymentLink(input, meta())) as {
+        url: string;
+        expiresAt: string;
+      };
+      const row = await db.query<{ pi: string; hold: string }>(
+        "select payment_intent_id pi, hold_id hold from wallet.payment_links where ref_id = $1 and status = 'open'",
+        [refId],
+      );
+      const pi = row.rows[0]?.pi ?? "";
+      intents.add(pi);
+      return { link, refId, input, pi, holdId: row.rows[0]?.hold ?? "" };
+    }
+
+    /** The customer's browser confirming with a test card (what Stripe.js does on our page). */
+    const confirmWith = (pi: string, pm: string) =>
+      api.post(`/v1/payment_intents/${pi}/confirm`, { payment_method: pm });
+
+    /** Every event of `type` for one object, at least `count` of them, oldest first. */
+    async function eventsOf(type: string, objectId: string, count: number) {
+      for (let i = 0; i < 30; i++) {
+        const page = await api.get(
+          `/v1/events?type=${type}&limit=100&created[gte]=${String(Math.floor(started / 1000) - 5)}`,
+        );
+        const found = (page["data"] as Record<string, unknown>[])
+          .filter((e) => (e["data"] as { object: { id: string } }).object.id === objectId)
+          .reverse();
+        if (found.length >= count) return found;
+        await new Promise((r) => setTimeout(r, 2000));
+      }
+      throw new Error(`fewer than ${String(count)} ${type} events within a minute`);
+    }
+
+    const session = (refId: string, refType: "order" | "booking" = "order", userId = USER) =>
+      he.getPaymentSession({ userId, refType, refId }, meta());
+
+    it("embedded: our pay_link link and an unconfirmed manual-capture PaymentIntent; the page gets its client secret, nobody stores it", async () => {
+      const { link, refId, input, pi, holdId } = await payLink("order", 3000);
+      // Our link, minted by auth-security's real Worker, never Stripe's URL.
+      expect(link.url).toMatch(/^https:\/\/heydovo\.com\/l\/[A-Za-z0-9_-]{43}$/);
+      expect(Date.parse(link.expiresAt) - Date.now()).toBeGreaterThan(29 * 60_000);
+      expect(Date.parse(link.expiresAt) - Date.now()).toBeLessThanOrEqual(30 * 60_000);
+      const view = await bindings.AUTH_PAGES.resolveLink(
+        { token: link.url.split("/l/")[1] },
+        meta(),
+      );
+      expect(view).toMatchObject({
+        purpose: "pay_link",
+        userId: USER,
+        refType: "order",
+        refId,
+        amountCents: 3000,
+      });
+      const intent = await api.get(`/v1/payment_intents/${pi}`);
+      expect(intent).toMatchObject({
+        status: "requires_payment_method",
+        amount: 3000,
+        currency: "cad",
+        capture_method: "manual",
+        payment_method_types: ["card"],
+        transfer_group: refId,
+        customer: null,
+        livemode: false,
+      });
+      expect(intent["metadata"]).toMatchObject({
+        purpose: "order_link",
+        hold_id: holdId,
+        ref_id: refId,
+        user_id: USER,
+        part: "order",
+      });
+      // A retry, and a new key while it is live: the same link, no second PaymentIntent.
+      expect(await he.createPaymentLink(input, meta())).toEqual(link);
+      expect(await he.createPaymentLink({ ...input, idempotencyKey: key() }, meta())).toEqual(link);
+      expect(
+        (await db.query("select 1 from wallet.payment_links where ref_id = $1", [refId])).rowCount,
+      ).toBe(1);
+
+      const paid = (await session(refId)) as { clientSecret: string; amountCents: number };
+      expect(paid).toEqual({
+        clientSecret: intent["client_secret"],
+        amountCents: 3000,
+        expiresAt: link.expiresAt,
+      });
+      await expect(session(refId, "order", uuidv7())).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await expect(session(uuidv7())).rejects.toMatchObject({ code: "NOT_FOUND" });
+      // The secret is in no row of the wallet (links, answers, events) and in no log line.
+      const leaked = await db.query(
+        `select 1 from wallet.payment_links where position($1 in url) > 0
+         union all select 1 from wallet.idempotency where position($1 in response::text) > 0
+         union all select 1 from wallet.outbox where position($1 in envelope::text) > 0`,
+        [paid.clientSecret],
+      );
+      expect(leaked.rowCount).toBe(0);
+      expect(logs.join("\n").includes(paid.clientSecret)).toBe(false);
+
+      // One open link per ref (Fable L3): the extra part waits while the order's link is open.
+      await expect(
+        he.createPaymentLink(
+          { ...input, part: "delivery_extra", amountCents: 300, idempotencyKey: key() },
+          meta(),
+        ),
+      ).rejects.toMatchObject({ code: "LIMIT_EXCEEDED" });
+      // A new amount cancels the old PaymentIntent at Stripe first.
+      const replaced = (await he.createPaymentLink(
+        { ...input, amountCents: 3500, idempotencyKey: key() },
+        meta(),
+      )) as { url: string };
+      expect(replaced.url).not.toBe(link.url);
+      expect((await api.get(`/v1/payment_intents/${pi}`))["status"]).toBe("canceled");
+      expect(await session(refId)).toMatchObject({ amountCents: 3500 });
+      // The same amount under a new summary (items swapped) is a new link too (§8, review M4).
+      const third = await db.query<{ pi: string }>(
+        "select payment_intent_id pi from wallet.payment_links where ref_id = $1 and status = 'open'",
+        [refId],
+      );
+      const resummed = (await he.createPaymentLink(
+        { ...input, amountCents: 3500, summaryHash: "c".repeat(64), idempotencyKey: key() },
+        meta(),
+      )) as { url: string };
+      expect(resummed.url).not.toBe(replaced.url);
+      expect((await api.get(`/v1/payment_intents/${third.rows[0]?.pi ?? ""}`))["status"]).toBe(
+        "canceled",
+      );
+    });
+
+    it("embedded: the signed amount_capturable_updated, re-read from Stripe, makes one link_auth hold; capture charges at Stripe; nothing sits in user_hold", async () => {
+      const { refId, pi, holdId } = await payLink("order", 5182);
+      expect(await confirmWith(pi, "pm_card_visa")).toMatchObject({ status: "requires_capture" });
+      const [event] = await eventsOf("payment_intent.amount_capturable_updated", pi, 1);
+      if (event === undefined) throw new Error("no event");
+      expect(await deliver(event)).toEqual({ status: 200, outcome: "held" });
+      expect(await deliver(event)).toEqual({ status: 200, outcome: "duplicate" });
+      const row = await db.query<{ kind: string; capture_before: Date | null }>(
+        "select kind, capture_before from wallet.holds where id = $1",
+        [holdId],
+      );
+      expect(row.rows[0]?.kind).toBe("link_auth");
+      const before = row.rows[0]?.capture_before?.getTime() ?? 0;
+      expect(before - Date.now()).toBeGreaterThan(6 * 86_400_000);
+      expect(before - Date.now()).toBeLessThanOrEqual(7 * 86_400_000);
+      expect(await eventsFor("payment.succeeded", refId)).toEqual([
+        { userId: USER, refType: "order", refId, amountCents: 5182, method: "link" },
+      ]);
+      expect(await eventsFor("hold.created", refId)).toHaveLength(1);
+      // An authorisation posts nothing: the money stays on the customer's card (D-089, D-152).
+      expect(await balanceOf("stripe_clearing", refId)).toBe(0);
+      await expect(session(refId)).rejects.toMatchObject({ code: "CONFLICT" });
+
+      // The charge at fulfilment captures less than authorised; the rest is released by Stripe.
+      const s = productSplits(3500);
+      const total = 4682; // 3500 + 250 + 133 + 799, below the 5182 authorised
+      expect(await h.capture({ holdId, splits: s, idempotencyKey: key() }, meta())).toEqual({
+        holdId,
+        capturedCents: total,
+      });
+      expect(await api.get(`/v1/payment_intents/${pi}`)).toMatchObject({
+        status: "succeeded",
+        amount_received: total,
+      });
+      expect(await balanceOf(`user_hold:${holdId}`, refId)).toBe(0);
+      expect(await balanceOf("stripe_clearing", refId)).toBe(total);
+    });
+
+    it("embedded: a release voids the authorisation at Stripe (no refund); a PIN hold's event is not a link's", async () => {
+      const { pi, holdId } = await payLink("order", 2000);
+      await confirmWith(pi, "pm_card_visa");
+      const [event] = await eventsOf("payment_intent.amount_capturable_updated", pi, 1);
+      if (event === undefined) throw new Error("no event");
+      expect(await deliver(event)).toEqual({ status: 200, outcome: "held" });
+      expect(await h.release({ holdId, idempotencyKey: key() }, meta())).toEqual({
+        holdId,
+        releasedCents: 2000,
+      });
+      const voided = await api.get(`/v1/payment_intents/${pi}`);
+      expect(voided["status"]).toBe("canceled");
+      expect(voided["amount_received"]).toBe(0);
+      const refunds = await api.get(`/v1/refunds?payment_intent=${pi}`);
+      expect(refunds["data"]).toEqual([]);
+
+      const card = await hold(USER, "order", 1500);
+      const [cardEvent] = await eventsOf("payment_intent.amount_capturable_updated", card.pi, 1);
+      if (cardEvent === undefined) throw new Error("no event");
+      expect(await deliver(cardEvent)).toEqual({ status: 200, outcome: "ignored" });
+    });
+
+    it("embedded: an amount changed at Stripe, or an authorisation after the link expired, is voided and confirms nothing", async () => {
+      const wrong = await payLink("order", 3000);
+      await api.post(`/v1/payment_intents/${wrong.pi}`, { amount: "2999" });
+      await confirmWith(wrong.pi, "pm_card_visa");
+      const [e1] = await eventsOf("payment_intent.amount_capturable_updated", wrong.pi, 1);
+      if (e1 === undefined) throw new Error("no event");
+      expect(await deliver(e1)).toEqual({ status: 200, outcome: "sent_back" });
+      expect((await api.get(`/v1/payment_intents/${wrong.pi}`))["status"]).toBe("canceled");
+      expect(await eventsFor("payment.succeeded", wrong.refId)).toEqual([]);
+
+      const late = await payLink("order", 3100);
+      // The link's 30 minutes passed before the bank authorised (its page was still open).
+      await db.query(
+        "update wallet.payment_links set expires_at = now() - interval '1 minute' where ref_id = $1",
+        [late.refId],
+      );
+      await confirmWith(late.pi, "pm_card_visa");
+      const [e2] = await eventsOf("payment_intent.amount_capturable_updated", late.pi, 1);
+      if (e2 === undefined) throw new Error("no event");
+      expect(await deliver(e2)).toEqual({ status: 200, outcome: "sent_back" });
+      expect((await api.get(`/v1/payment_intents/${late.pi}`))["status"]).toBe("canceled");
+      expect(
+        (await db.query("select 1 from wallet.holds where ref_id = $1", [late.refId])).rowCount,
+      ).toBe(0);
+      await expect(session(late.refId)).rejects.toMatchObject({ code: "LINK_EXPIRED" });
+    });
+
+    it("embedded: five declines cancel the PaymentIntent (card testing); a cancelled PaymentIntent closes its link; the sweep voids expired ones", async () => {
+      const tested = await payLink("order", 1200);
+      for (let i = 0; i < 5; i++) {
+        await confirmWith(tested.pi, "pm_card_visa_chargeDeclined").catch(() => undefined);
+      }
+      const failed = await eventsOf("payment_intent.payment_failed", tested.pi, 5);
+      const outcomes = [];
+      for (const e of failed) outcomes.push((await deliver(e)).outcome);
+      expect(outcomes).toEqual(["counted", "counted", "counted", "counted", "cancelled"]);
+      expect((await api.get(`/v1/payment_intents/${tested.pi}`))["status"]).toBe("canceled");
+      expect(await eventsFor("payment.failed", tested.refId)).toEqual([
+        {
+          userId: USER,
+          refType: "order",
+          refId: tested.refId,
+          amountCents: 1200,
+          method: "link",
+          reasonCode: "too_many_declines",
+        },
+      ]);
+      await expect(session(tested.refId)).rejects.toMatchObject({ code: "LINK_EXPIRED" });
+
+      const dropped = await payLink("order", 1300);
+      await api.post(`/v1/payment_intents/${dropped.pi}/cancel`, {});
+      const [c] = await eventsOf("payment_intent.canceled", dropped.pi, 1);
+      if (c === undefined) throw new Error("no event");
+      expect(await deliver(c)).toEqual({ status: 200, outcome: "expired" });
+      await expect(session(dropped.refId)).rejects.toMatchObject({ code: "LINK_EXPIRED" });
+
+      // A 3-D Secure challenge left open keeps its secret on reload (review L2), and is swept
+      // like an untouched one (reviews M3, security M2).
+      const stale = await payLink("order", 1400);
+      const challenged = await payLink("order", 1500);
+      await confirmWith(challenged.pi, "pm_card_authenticationRequired").catch(() => undefined);
+      expect((await api.get(`/v1/payment_intents/${challenged.pi}`))["status"]).toBe(
+        "requires_action",
+      );
+      expect(await session(challenged.refId)).toMatchObject({ amountCents: 1500 });
+      await db.query(
+        "update wallet.payment_links set expires_at = now() - interval '1 minute' where ref_id = any($1)",
+        [[stale.refId, challenged.refId]],
+      );
+      expect(await he.sweepLinks(uuidv7())).toBeGreaterThanOrEqual(2);
+      for (const swept of [stale, challenged]) {
+        expect((await api.get(`/v1/payment_intents/${swept.pi}`))["status"]).toBe("canceled");
+        const st = await db.query<{ status: string }>(
+          "select status from wallet.payment_links where ref_id = $1",
+          [swept.refId],
+        );
+        expect(st.rows[0]?.status).toBe("expired");
+      }
+    });
+
+    it("embedded: a trades booking whose slot ends more than 5 days out, or names no slot, is charged at once (held in user_hold, a release is a refund); within 5 days, or past, it is authorised", async () => {
+      const inDays = (d: number) => new Date(Date.now() + d * 86_400_000).toISOString();
+      for (const extra of [{ slotEndsAt: inDays(4) }, { slotEndsAt: inDays(-1) }]) {
+        const soon = await payLink("booking", 7000, extra);
+        expect((await api.get(`/v1/payment_intents/${soon.pi}`))["capture_method"]).toBe("manual");
+        const k = await db.query<{ k: string }>(
+          "select hold_kind k from wallet.payment_links where ref_id = $1",
+          [soon.refId],
+        );
+        expect(k.rows[0]?.k).toBe("link_auth");
+      }
+      const noSlot = await payLink("booking", 6000);
+      expect((await api.get(`/v1/payment_intents/${noSlot.pi}`))["capture_method"]).toBe(
+        "automatic",
+      );
+      const { refId, pi, holdId } = await payLink("booking", 8000, { slotEndsAt: inDays(10) });
+      expect((await api.get(`/v1/payment_intents/${pi}`))["capture_method"]).toBe("automatic");
+      expect(await confirmWith(pi, "pm_card_visa")).toMatchObject({ status: "succeeded" });
+      const [event] = await eventsOf("payment_intent.succeeded", pi, 1);
+      if (event === undefined) throw new Error("no event");
+      expect(await deliver(event)).toEqual({ status: 200, outcome: "held" });
+      const kind = await db.query<{ kind: string }>("select kind from wallet.holds where id = $1", [
+        holdId,
+      ]);
+      expect(kind.rows[0]?.kind).toBe("link");
+      expect(await balanceOf(`user_hold:${holdId}`, refId)).toBe(-8000);
+      expect(await h.release({ holdId, idempotencyKey: key() }, meta())).toEqual({
+        holdId,
+        releasedCents: 8000,
+      });
+      const refunds = await api.get(`/v1/refunds?payment_intent=${pi}`);
+      expect((refunds["data"] as { amount: number }[]).map((r) => r.amount)).toEqual([8000]);
+      expect(await balanceOf(`user_hold:${holdId}`, refId)).toBe(0);
     });
 
     it("erasure (user.closed): the Stripe Customer is deleted, which removes its cards at Stripe, and the Vault rows go", async () => {

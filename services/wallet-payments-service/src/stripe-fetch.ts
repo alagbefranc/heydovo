@@ -258,6 +258,62 @@ export function stripeOverFetch(options: { secretKey: string; fetch: Fetch }): S
       return { id: out.id, status: piStatus(out.status), chargeId: out.latest_charge ?? undefined };
     },
 
+    createLinkIntent: async (input) =>
+      call(z.object({ id: StripeId("pi") }), {
+        method: "POST",
+        path: "/v1/payment_intents",
+        form: {
+          amount: input.amountCents,
+          currency: "cad",
+          capture_method: input.capture,
+          // Cards only: Apple Pay and Google Pay ride on card; no Link, no redirect methods.
+          payment_method_types: ["card"],
+          transfer_group: input.transferGroup,
+          metadata: metadataOf(input.metadata),
+        },
+        idempotencyKey: input.idempotencyKey,
+      }),
+
+    async readLinkIntent(id) {
+      const out = await call(
+        z.object({
+          id: StripeId("pi"),
+          status: z.string().max(40),
+          amount: z.int().min(0),
+          amount_capturable: z.int().min(0),
+          amount_received: z.int().min(0),
+          currency: z.string().max(10),
+          capture_method: z.string().max(40),
+          client_secret: z
+            .string()
+            .max(200)
+            .regex(/^pi_.+_secret_.+$/),
+          metadata: z.record(z.string(), z.string()),
+          latest_charge: z.union([z.object({ created: z.int() }), z.null()]).optional(),
+        }),
+        {
+          method: "GET",
+          path: `/v1/payment_intents/${pathId(id)}?expand[]=latest_charge`,
+        },
+      );
+      return {
+        id: out.id,
+        status: out.status,
+        amountCents: out.amount,
+        amountCapturableCents: out.amount_capturable,
+        amountReceivedCents: out.amount_received,
+        currency: out.currency,
+        captureMethod: out.capture_method,
+        purpose: out.metadata["purpose"],
+        holdId: out.metadata["hold_id"],
+        clientSecret: out.client_secret,
+        authorisedAt:
+          out.latest_charge === null || out.latest_charge === undefined
+            ? undefined
+            : out.latest_charge.created * 1000,
+      };
+    },
+
     async capturePaymentIntent({ id, amountCents, idempotencyKey }) {
       const out = await call(PaymentIntentBody, {
         method: "POST",
