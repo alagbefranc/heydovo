@@ -162,6 +162,10 @@ export const VendorBookingRow = z
   })
   .meta({ id: "VendorBookingRow" });
 
+/** D-136 (added after v1): a delivery draft the courier could not reach, refused before the summary. */
+const D136 =
+  "D-136 (added after v1): a delivery draft is refused before its summary when the courier could not reach one end. The store has no public phone: NOT_SERVED, and Dovo offers pickup. The customer has no phone at user-service (WhatsApp only): PHONE_REQUIRED (added after v1), and Dovo asks for a phone or offers pickup. Pickup drafts never need either. Nothing is written.";
+
 /** Any staff member of the order's location may act; the service checks the location itself. */
 const vendorDoor = viaVendorSession(["owner", "manager", "staff"], { supplied: ["actor"] });
 const vendorErrors = ["INVALID_TRANSITION", "NOT_FOUND", "FORBIDDEN"] as const;
@@ -196,8 +200,10 @@ export const orderBookingMethods = defineMethods("order-booking-service", {
       "QUOTE_EXPIRED",
       "RESTRICTED_ITEM",
       "USER_NOT_VERIFIED",
+      "PHONE_REQUIRED",
     ],
     shape: "mixed",
+    note: D136,
   },
 
   updateDraft: {
@@ -218,8 +224,10 @@ export const orderBookingMethods = defineMethods("order-booking-service", {
       "QUOTE_EXPIRED",
       "INVALID_TRANSITION",
       "NOT_FOUND",
+      "PHONE_REQUIRED",
     ],
     shape: "designed",
+    note: D136,
   },
 
   requestConfirmation: {
@@ -236,7 +244,7 @@ export const orderBookingMethods = defineMethods("order-booking-service", {
     errors: [...confirmErrors, "FIRST_NAME_REQUIRED"],
     sensitiveOutput: ["pinLinkUrl", "payLinkUrl"],
     shape: "documented",
-    note: "FIRST_NAME_REQUIRED (D-129): a delivery order whose customer has no first name at user-service (an older account, or a name erased); Dovo asks for it, saves it to the profile and asks again with the same summary. Pickup orders never need it. The name is never invented.",
+    note: "FIRST_NAME_REQUIRED (D-129): a delivery order whose customer has no first name at user-service (an older account, or a name erased); Dovo asks for it, saves it to the profile and asks again with the same summary. Pickup orders never need it. The name is never invented. On the agent's door (AgentApi, D-131 item 2) SUMMARY_CHANGED also means the current summary was not marked shown (`markSummaryShown`) in its 30 minutes: the agent's code sends the summary again and marks it. Meta Muse's door does not require the mark.",
   },
 
   markSummaryShown: {
@@ -380,8 +388,9 @@ export const orderBookingMethods = defineMethods("order-booking-service", {
       ),
     /** A new summary: the old one no longer counts. */
     output: OrderDraft,
-    errors: ["INVALID_TRANSITION", "NOT_SERVED", "QUOTE_EXPIRED", "NOT_FOUND"],
+    errors: ["INVALID_TRANSITION", "NOT_SERVED", "QUOTE_EXPIRED", "NOT_FOUND", "PHONE_REQUIRED"],
     shape: "designed",
+    note: D136,
   },
 
   accept: {

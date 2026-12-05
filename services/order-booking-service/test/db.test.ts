@@ -4,7 +4,10 @@ import * as db from "../src/db";
 import { contextOf, postgresDb, postgresStore, postgresTx, withActor } from "../src/db";
 import type { Connection } from "../src/db";
 import { uuidv7 } from "../src/lib/ids";
-import pgtap from "../../../infra/db/tests/29_orders.sql?raw";
+import pgtap29 from "../../../infra/db/tests/29_orders.sql?raw";
+import pgtap33 from "../../../infra/db/tests/33_bookings.sql?raw";
+
+const pgtap = pgtap29 + pgtap33;
 
 /**
  * The data module's own rules, on a connection that records every statement. What the statements
@@ -54,8 +57,8 @@ const order = () =>
   }) as never;
 
 describe("the data module", () => {
-  it("pgTAP 29 runs every statement verbatim as svc_orders_app", () => {
-    expect(STATEMENTS.length).toBe(20);
+  it("pgTAP 29 and 33 run every statement verbatim as svc_orders_app", () => {
+    expect(STATEMENTS.length).toBe(22);
     for (const [name, sql] of STATEMENTS) {
       expect(pgtap.includes(`('${name}', $sql$${sql}$sql$)`), name).toBe(true);
     }
@@ -102,6 +105,33 @@ describe("the data module", () => {
     ).rejects.toThrow("pg");
     expect(r.queries.at(-1)?.text).toBe("rollback");
     expect(r.ended()).toBe(1);
+  });
+
+  it("a booking: a ref taken answers false, a key taken is IDEMPOTENCY_KEY_REUSED", async () => {
+    const booking = {
+      ...(order() as object),
+      slotStart: new Date(),
+      slotEnd: new Date(),
+      photoKeys: [],
+      address: {},
+    } as never;
+    const ref = recorder({
+      text: db.BOOKING_INSERT_SQL,
+      error: { code: "23505", constraint: "bookings_ref_key" },
+    });
+    expect(await postgresTx(await ref.connect()).insertBooking(booking)).toBe(false);
+    expect(ref.queries.map((q) => q.text)).toEqual([
+      db.INSERT_SAVEPOINT,
+      db.BOOKING_INSERT_SQL,
+      db.INSERT_ROLLBACK,
+    ]);
+    const k = recorder({
+      text: db.BOOKING_INSERT_SQL,
+      error: { code: "23505", constraint: "bookings_idempotency_key_key" },
+    });
+    await expect(postgresTx(await k.connect()).insertBooking(booking)).rejects.toMatchObject({
+      code: "IDEMPOTENCY_KEY_REUSED",
+    });
   });
 
   it("a ref taken answers false and undoes only the insert; a key taken is IDEMPOTENCY_KEY_REUSED", async () => {

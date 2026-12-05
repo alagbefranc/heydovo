@@ -216,6 +216,16 @@ export const KEYED_DELETE_SQL = `delete from orders.idempotency
 
 export const PROCESSED_SQL = "select event_id from orders.processed_events where event_id = $1";
 
+/** A trades booking as drafted (D-138 item 2, migration 0033); the order's savepoint is reused. */
+export const BOOKING_INSERT_SQL = `insert into orders.bookings (id, ref, user_id, vendor_id,
+  vendor_name, service_id, service_name, quote_id, slot_start, slot_end, emergency, address_id,
+  address, notes, photo_keys, status, callout_fee_cents, items_tax_cents, fees_tax_cents, tax_cents,
+  service_fee_cents, total_cents, commission_bps, province, summary_hash, summary_shown_at,
+  payment_plan, idempotency_key, correlation_id, created_at, updated_at)
+  values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::text[], $16, $17, $18,
+    $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31)`;
+export const USER_HAS_BOOKINGS_SQL = `select exists (select 1 from orders.bookings
+  where user_id = $1) as has`;
 /** Around the order's insert: a ref another order holds is given back as `false` (not an error). */
 export const INSERT_SAVEPOINT = "savepoint order_insert";
 export const INSERT_RELEASE = "release savepoint order_insert";
@@ -615,7 +625,59 @@ export function postgresTx(db: Queryable, actor: Actor = { kind: "system" }): Tx
       ]),
     openOrders: (limit, after) => orders(OPEN_ORDERS_SQL, [nul(after), limit]),
     userOrders: (userId) => orders(USER_ORDERS_SQL, [userId]),
+    userHasBookings: async (userId) =>
+      ((await rows(USER_HAS_BOOKINGS_SQL, [userId]))[0] as { has?: unknown } | undefined)?.has ===
+      true,
     ordersToErase: (at, limit) => orders(ORDERS_TO_ERASE_SQL, [at.toISOString(), limit]),
+    async insertBooking(b) {
+      await rows(INSERT_SAVEPOINT, []);
+      try {
+        await rows(BOOKING_INSERT_SQL, [
+          b.id,
+          b.ref,
+          b.userId,
+          b.vendorId,
+          b.vendorName,
+          b.serviceId,
+          b.serviceName,
+          null,
+          b.slotStart.toISOString(),
+          b.slotEnd.toISOString(),
+          b.emergency,
+          b.addressId,
+          JSON.stringify(b.address),
+          nul(b.notes),
+          b.photoKeys,
+          b.status,
+          b.calloutFeeCents,
+          b.totals.itemsTaxCents,
+          b.totals.feesTaxCents,
+          b.totals.taxCents,
+          b.totals.serviceFeeCents,
+          b.totals.totalCents,
+          b.commissionBps,
+          b.province,
+          b.summaryHash,
+          b.summaryShownAt.toISOString(),
+          JSON.stringify(b.paymentPlan),
+          b.idempotencyKey,
+          b.correlationId,
+          b.createdAt.toISOString(),
+          b.updatedAt.toISOString(),
+        ]);
+      } catch (error) {
+        const { code, constraint } = pgError(error);
+        if (code !== "23505") throw error;
+        await rows(INSERT_ROLLBACK, []);
+        if (constraint === "bookings_ref_key") return false;
+        if (constraint === "bookings_idempotency_key_key" || constraint === "bookings_pkey") {
+          throw refuse("IDEMPOTENCY_KEY_REUSED");
+        }
+        throw error;
+      }
+      await rows(INSERT_RELEASE, []);
+      return true;
+    },
     async addStatusEvent(e) {
       await rows(STATUS_EVENT_INSERT_SQL, [
         e.refType,

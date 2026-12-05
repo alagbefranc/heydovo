@@ -2,9 +2,9 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   // order-booking-service (docs/BUILD_PLAN.md step 13). Internal: no route, never on workers.dev.
   // The Postgres store through Hyperdrive (svc_orders_app) and delivery-service's default entrypoint
-  // (not a guarded service, so no allow-list row). The other services it calls are not bound yet:
-  // those calls fail closed (src/index.ts). No queues yet (the outbox publisher and the inbox
-  // consumer are open items). The top level is local development only (made-up ids); staging gets
+  // (not a guarded service, so no allow-list row), and the other services' OrderBookingApi below.
+  // wallet-payments is not bound yet: its calls fail closed (src/index.ts).
+  // No queues yet (the outbox publisher and the inbox consumer are open items). The top level is local development only (made-up ids); staging gets
   // its env block with its resources at deploy time.
   "name": "heydovo-order-booking-service",
   "main": "src/index.ts",
@@ -24,8 +24,10 @@
     },
   ],
   // delivery-service (its default entrypoint; not guarded), auth-security-service's OrderBookingApi
-  // (getSpendAllowance, createSecureLink; infra/bindings/allow-list.json) and vendor-service's
-  // OrderBookingApi (getVendor; not guarded).
+  // (getSpendAllowance, createSecureLink; infra/bindings/allow-list.json), vendor-service's
+  // OrderBookingApi (getVendor, getPickupLocation; guarded, its row exists) and user-service's
+  // OrderBookingApi (getCourierContact, getDeliveryAddress; guarded, its row exists; D-131, D-133)
+  // and catalogue-quotes-service's OrderBookingApi (getProducts; not guarded, so no allow-list row).
   "services": [
     { "binding": "DELIVERY", "service": "heydovo-delivery-service" },
     {
@@ -34,6 +36,12 @@
       "entrypoint": "OrderBookingApi",
     },
     { "binding": "VENDORS", "service": "heydovo-vendor-service", "entrypoint": "OrderBookingApi" },
+    { "binding": "USERS", "service": "heydovo-user-service", "entrypoint": "OrderBookingApi" },
+    {
+      "binding": "CATALOGUE",
+      "service": "heydovo-catalogue-quotes-service",
+      "entrypoint": "OrderBookingApi",
+    },
   ],
   // The timeout sweep (accept deadline, summary and payment expiry, the over-cap reply window).
   "triggers": { "crons": ["* * * * *"] },
@@ -42,5 +50,48 @@
     "SERVICE_NAME": "order-booking-service",
     "ENVIRONMENT": "local",
     "LOG_LEVEL": "debug",
+    // D-138 item 1: the published GST/HST/PST (and QST) rates, UNCONFIRMED by the accountant, in
+    // basis points per province; local and staging only (src/config.ts refuses it in production).
+    "TAX_RATES_UNCONFIRMED": "{\"unconfirmed\":true,\"zeroRated\":[\"grocery\"],\"taxed\":[\"prepared_food\",\"general\",\"trade_service\"],\"provinces\":{\"AB\":500,\"BC\":1200,\"MB\":1200,\"NB\":1500,\"NL\":1500,\"NS\":1400,\"NT\":500,\"NU\":500,\"ON\":1300,\"PE\":1500,\"QC\":1497.5,\"SK\":1100,\"YT\":500}}",
+  },
+  "env": {
+    "staging": {
+      "name": "heydovo-order-booking-service-staging",
+      "workers_dev": false,
+      "preview_urls": false,
+      "triggers": { "crons": ["* * * * *"] },
+      "vars": {
+        "SERVICE_NAME": "order-booking-service",
+        "ENVIRONMENT": "staging",
+        "LOG_LEVEL": "info",
+        // The same unconfirmed table as above (D-138 item 1); never in a production block.
+        "TAX_RATES_UNCONFIRMED": "{\"unconfirmed\":true,\"zeroRated\":[\"grocery\"],\"taxed\":[\"prepared_food\",\"general\",\"trade_service\"],\"provinces\":{\"AB\":500,\"BC\":1200,\"MB\":1200,\"NB\":1500,\"NL\":1500,\"NS\":1400,\"NT\":500,\"NU\":500,\"ON\":1300,\"PE\":1500,\"QC\":1497.5,\"SK\":1100,\"YT\":500}}",
+      },
+      // heydovo-staging-orders (the role-password job; svc_orders_app, query caching off).
+      "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "f612bb8612bd40178e590c38b15376b0" }],
+      "services": [
+        { "binding": "DELIVERY", "service": "heydovo-delivery-service-staging" },
+        {
+          "binding": "AUTH",
+          "service": "heydovo-auth-security-service-staging",
+          "entrypoint": "OrderBookingApi",
+        },
+        {
+          "binding": "VENDORS",
+          "service": "heydovo-vendor-service-staging",
+          "entrypoint": "OrderBookingApi",
+        },
+        {
+          "binding": "USERS",
+          "service": "heydovo-user-service-staging",
+          "entrypoint": "OrderBookingApi",
+        },
+        {
+          "binding": "CATALOGUE",
+          "service": "heydovo-catalogue-quotes-service-staging",
+          "entrypoint": "OrderBookingApi",
+        },
+      ],
+    },
   },
 }

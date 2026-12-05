@@ -27,9 +27,9 @@ import { mapboxGeocoder } from "./mapbox";
  * - AgentApi (agent-orchestrator, USER_AGENT_ENTRYPOINT, D-128 item 2): getByPhone, getByBsuid,
  *   createPending, updateProfile, addAddress, listAddresses, setDefaultAddress, getOnboarding,
  *   setOnboardingStep
- * - OrderBookingApi (order-booking-service, USER_ORDER_BOOKING_ENTRYPOINT, D-131 item 1):
- *   getCourierContact
- * The other callers (messaging-gateway, order-booking's listAddresses, mcp-connector,
+ * - OrderBookingApi (order-booking-service, USER_ORDER_BOOKING_ENTRYPOINT, D-131 item 1, D-133):
+ *   getCourierContact, getDeliveryAddress
+ * The other callers (messaging-gateway, mcp-connector,
  * admin-service, and notification-service's getById) need a guarded entrypoint row each, which the owner approves
  * first: until then their methods are built and on no entrypoint.
  * The default export answers `GET /health` and runs the daily job; the Worker has no route.
@@ -107,10 +107,17 @@ export class AgentApi extends WorkerEntrypoint<Env> {
   }
 }
 
-/** order-booking-service alone (D-131 item 1): the courier's contact, name and phone only. */
+/**
+ * order-booking-service alone (D-131 item 1, D-133): the courier's contact (name and phone only)
+ * and the one address chosen for an order.
+ */
 export class OrderBookingApi extends WorkerEntrypoint<Env> {
   async getCourierContact(input: unknown, meta: unknown): Promise<unknown> {
     return handlersFor(this.env).getCourierContact(input, meta);
+  }
+
+  async getDeliveryAddress(input: unknown, meta: unknown): Promise<unknown> {
+    return handlersFor(this.env).getDeliveryAddress(input, meta);
   }
 }
 

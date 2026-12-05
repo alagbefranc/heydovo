@@ -43,8 +43,9 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       # CI is set: without Docker, the secrets or the variables, or when an id is not the Test
-      # app's, the suite fails before any Uber request (never skips). A run asks for one token and
-      # books two deliveries, each cancelled and checked; every answer must say live_mode false.
+      # app's, the suite fails before any Uber request. One skip (D-137): Uber answering that all
+      # couriers are busy on the test route, shown as a warning. A run asks for two tokens (one for
+      # that check) and books two deliveries, each cancelled and checked; every answer must say live_mode false.
       - name: delivery-service against Uber Direct's Test app
         # The secrets only in this step, never in the install step's scripts.
         env:

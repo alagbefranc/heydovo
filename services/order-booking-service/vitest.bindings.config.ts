@@ -2,6 +2,7 @@ import { appendFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { cloudflareTest } from "@cloudflare/vitest-plugin";
+import { unstable_readConfig } from "wrangler";
 import { defineConfig } from "vitest/config";
 
 import { sandboxKeys, tokenClientIs } from "./test/bindings/uber-gate";
@@ -10,8 +11,10 @@ import { sandboxKeys, tokenClientIs } from "./test/bindings/uber-gate";
  * This Worker with its real bindings (scripts/test-pg.sh): Hyperdrive to a real Postgres as
  * svc_orders_app, and the merged services it calls as their real Workers, each built from its
  * source (`wrangler build`, by scripts/test-pg.sh) and run beside it on the same database as its own
- * role: delivery-service (DELIVERY), auth-security-service (AUTH, its OrderBookingApi) and
- * vendor-service (VENDORS, its OrderBookingApi). Uber Direct is called only in Uber's sandbox, and
+ * role: delivery-service (DELIVERY), auth-security-service (AUTH, its OrderBookingApi),
+ * vendor-service (VENDORS, its OrderBookingApi), catalogue-quotes-service (CATALOGUE, its
+ * OrderBookingApi) and user-service (USERS, its OrderBookingApi; test
+ * only: USER_AGENT, its AgentApi, through which the flows save a first name as the agent does). Uber Direct is called only in Uber's sandbox, and
  * only with the Test app's TEST_UBER_DIRECT_* keys in the environment; without them delivery-service holds no
  * provider, as deployed without secrets. Nothing else leaves the machine.
  */
@@ -104,6 +107,15 @@ async function uberSandbox(request: Request): Promise<Response> {
   return response;
 }
 
+/** wrangler.jsonc's unconfirmed tax table (D-138 item 1), as this Worker gets it locally. */
+function taxTable(): string {
+  const value = unstable_readConfig({ config: "./wrangler.jsonc" }, { hideWarnings: true }).vars[
+    "TAX_RATES_UNCONFIRMED"
+  ];
+  if (typeof value !== "string") throw new Error("TAX_RATES_UNCONFIRMED missing in wrangler.jsonc");
+  return value;
+}
+
 /** A service as `wrangler build` bundles it: its script and any WebAssembly module beside it. */
 function peer(service: string, options: { db: string; bindings?: Record<string, string> }) {
   const dist = resolve(import.meta.dirname, "..", service, "dist");
@@ -142,6 +154,13 @@ export default defineConfig({
         // Test only: the same namespace as delivery-service's CONFIG_KV, to write its settings.
         kvNamespaces: { DELIVERY_CONFIG_KV: "delivery-config" },
         bindings: { UBER_SANDBOX: sandbox ? "1" : "0" },
+        serviceBindings: {
+          // Test only: user-service's AgentApi, as agent-orchestrator saves a first name (D-129).
+          USER_AGENT: { name: "heydovo-user-service", entrypoint: "AgentApi" },
+          // This service's own bundle, reached through its doors as its callers will (D-131 item 2).
+          AGENT_DOOR: { name: "heydovo-order-booking-service-bundle", entrypoint: "AgentApi" },
+          MCP_DOOR: { name: "heydovo-order-booking-service-bundle", entrypoint: "McpApi" },
+        },
         workers: [
           {
             ...peer("delivery-service", { db: "DELIVERY_TEST_DATABASE_URL", bindings: uber }),
@@ -160,6 +179,35 @@ export default defineConfig({
           {
             ...peer("vendor-service", { db: "VENDOR_TEST_DATABASE_URL" }),
             r2Buckets: ["DOCS_BUCKET"],
+          },
+          {
+            ...peer("catalogue-quotes-service", { db: "CATALOGUE_TEST_DATABASE_URL" }),
+            serviceBindings: {
+              VENDOR_SERVICE: { name: "heydovo-vendor-service", entrypoint: "CatalogueApi" },
+            },
+          },
+          // No MAPS_API_KEY: nothing here geocodes (addAddress would answer UNAVAILABLE).
+          peer("user-service", { db: "USER_TEST_DATABASE_URL" }),
+          {
+            // This Worker as `wrangler build` bundles it, on the same database and peers.
+            ...peer("order-booking-service", {
+              db: "ORDERS_TEST_DATABASE_URL",
+              // The unconfirmed staging tax table, as wrangler.jsonc gives it (D-138 item 1).
+              bindings: {
+                TAX_RATES_UNCONFIRMED: taxTable(),
+              },
+            }),
+            name: "heydovo-order-booking-service-bundle",
+            serviceBindings: {
+              DELIVERY: "heydovo-delivery-service",
+              AUTH: { name: "heydovo-auth-security-service", entrypoint: "OrderBookingApi" },
+              VENDORS: { name: "heydovo-vendor-service", entrypoint: "OrderBookingApi" },
+              USERS: { name: "heydovo-user-service", entrypoint: "OrderBookingApi" },
+              CATALOGUE: {
+                name: "heydovo-catalogue-quotes-service",
+                entrypoint: "OrderBookingApi",
+              },
+            },
           },
         ],
         outboundService: uberSandbox,

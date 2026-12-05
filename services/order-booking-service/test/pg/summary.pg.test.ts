@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { draft, key, meta, MINUTE, preparing, refusal, staff, USER } from "../helpers";
+import { draft, key, meta, MINUTE, PALM, preparing, refusal, staff, USER } from "../helpers";
+import type { DraftOut } from "../helpers";
 import { pgSetup, URL } from "./real";
 import type { PgT } from "./real";
 
@@ -83,10 +84,54 @@ pg("markSummaryShown: the summary's 30 minutes count from when it was sent (real
     const first = await mark(t, d.draftId, d.summaryHash, k);
     t.advance(MINUTE);
     expect(await mark(t, d.draftId, d.summaryHash, k)).toEqual(first);
-    expect((await t.row(d.draftId)).summaryShownAt.getTime()).toBe(t.now() - MINUTE);
+    // Marked in the millisecond it was priced: kept 1 ms later, so the mark shows (D-131 item 2).
+    expect((await t.row(d.draftId)).summaryShownAt.getTime()).toBe(t.now() - MINUTE + 1);
     expect((await refusal(mark(t, d.draftId, "e".repeat(64), k))).code).toBe(
       "IDEMPOTENCY_KEY_REUSED",
     );
+  });
+});
+
+pg("D-131 item 2: the agent's door confirms only a summary marked shown (real database)", () => {
+  const agentConfirm = (t: PgT, draftId: string, summaryHash: string) =>
+    t.h.requestConfirmationMarked({ draftId, summaryHash, idempotencyKey: key("c") }, meta());
+
+  it("unmarked: SUMMARY_CHANGED, nothing asked or changed; Meta Muse's door is unchanged", async () => {
+    const t = pgSetup();
+    const d = await draft(t, { fulfilment: "pickup" });
+    expect((await refusal(agentConfirm(t, d.draftId, d.summaryHash))).code).toBe("SUMMARY_CHANGED");
+    expect((await t.row(d.draftId)).status).toBe("SUMMARY_SHOWN");
+    expect(t.calls(t.fakes.auth, "createSecureLink")).toHaveLength(0);
+    expect(await confirm(t, d.draftId, d.summaryHash)).toMatchObject({
+      status: "AWAITING_PAYMENT",
+    });
+  });
+
+  it("marked (even in the millisecond it was priced): confirmed; a new summary needs its own mark", async () => {
+    const t = pgSetup();
+    const d = await draft(t, { fulfilment: "pickup" });
+    await mark(t, d.draftId, d.summaryHash);
+    const next = (await t.h.updateDraft(
+      { draftId: d.draftId, items: [{ productId: PALM, qty: 1 }], idempotencyKey: key("u") },
+      meta(),
+    )) as DraftOut;
+    expect((await refusal(agentConfirm(t, d.draftId, next.summaryHash))).code).toBe(
+      "SUMMARY_CHANGED",
+    );
+    t.advance(MINUTE);
+    await mark(t, d.draftId, next.summaryHash);
+    expect(await agentConfirm(t, d.draftId, next.summaryHash)).toMatchObject({
+      status: "AWAITING_PAYMENT",
+    });
+  });
+
+  it("a mark's window ends too: 30 minutes after it (the usual summary check)", async () => {
+    const t = pgSetup();
+    const d = await draft(t, { fulfilment: "pickup" });
+    t.advance(MINUTE);
+    await mark(t, d.draftId, d.summaryHash);
+    t.advance(30 * MINUTE + 1);
+    expect((await refusal(agentConfirm(t, d.draftId, d.summaryHash))).code).toBe("SUMMARY_CHANGED");
   });
 });
 
@@ -101,7 +146,12 @@ pg("D-129: a delivery needs the customer's first name before payment (real datab
     expect((await refusal(confirm(t, d.draftId, d.summaryHash))).code).toBe("FIRST_NAME_REQUIRED");
     expect((await t.row(d.draftId)).status).toBe("SUMMARY_SHOWN");
     expect(t.calls(t.fakes.auth, "createSecureLink")).toHaveLength(0);
-    expect(t.calls(t.fakes.users, "getById")).toEqual([{ userId: USER }, { userId: USER }]);
+    // Once for the draft (the phone, D-136), then once per confirmation (the name).
+    expect(t.calls(t.fakes.users, "getCourierContact")).toEqual([
+      { userId: USER },
+      { userId: USER },
+      { userId: USER },
+    ]);
 
     t.control.profile = { firstName: "Ada", phoneE164: "+12045550123" };
     expect(await confirm(t, d.draftId, d.summaryHash)).toMatchObject({
@@ -116,7 +166,7 @@ pg("D-129: a delivery needs the customer's first name before payment (real datab
     expect(await confirm(t, d.draftId, d.summaryHash)).toMatchObject({
       status: "AWAITING_PAYMENT",
     });
-    expect(t.calls(t.fakes.users, "getById")).toHaveLength(0);
+    expect(t.calls(t.fakes.users, "getCourierContact")).toHaveLength(0);
   });
 });
 
@@ -171,7 +221,7 @@ pg("D-128 item 1: the courier's details at ready (real database)", () => {
       "user-service cannot be asked",
       (t: PgT) =>
         ((t.deps.clients as { users: unknown }).users = {
-          getById: () => Promise.reject(new Error("unavailable")),
+          getCourierContact: () => Promise.reject(new Error("unavailable")),
         }),
     ],
   ] as const) {

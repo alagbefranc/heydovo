@@ -29,10 +29,13 @@ export interface Clients {
     "hold" | "capture" | "release" | "createPaymentLink" | "refund" | "compensateVendor"
   >;
   auth: RpcClient<typeof authSecurityMethods, "createSecureLink" | "getSpendAllowance">;
-  catalogue: RpcClient<typeof catalogueQuotesMethods, "getProducts">;
+  catalogue: RpcClient<typeof catalogueQuotesMethods, "getProducts" | "getService">;
   delivery: RpcClient<typeof deliveryServiceMethods, "quote" | "book" | "cancel">;
-  vendors: RpcClient<typeof vendorServiceMethods, "getVendor">;
-  users: RpcClient<typeof userServiceMethods, "listAddresses" | "getById">;
+  vendors: RpcClient<
+    typeof vendorServiceMethods,
+    "getVendor" | "getPickupLocation" | "getAvailability"
+  >;
+  users: RpcClient<typeof userServiceMethods, "getCourierContact" | "getDeliveryAddress">;
 }
 
 export const CLIENT_METHODS = {
@@ -45,10 +48,10 @@ export const CLIENT_METHODS = {
     "compensateVendor",
   ] as const,
   auth: ["createSecureLink", "getSpendAllowance"] as const,
-  catalogue: ["getProducts"] as const,
+  catalogue: ["getProducts", "getService"] as const,
   delivery: ["quote", "book", "cancel"] as const,
-  vendors: ["getVendor"] as const,
-  users: ["listAddresses", "getById"] as const,
+  vendors: ["getVendor", "getPickupLocation", "getAvailability"] as const,
+  users: ["getCourierContact", "getDeliveryAddress"] as const,
 };
 
 /** Whether the customer has a card saved in the Vault (wallet step 12; no contract method yet). */
@@ -91,10 +94,17 @@ const notYet = (what: string) => () => Promise.reject(new Error(`${what} is not 
 export const noTaxRates: Deps["taxRates"] = notYet("the tax-rate config");
 export const noVault: Vault = { hasSavedCard: () => Promise.resolve(false) };
 /**
- * shortcut: vendor-service's method for the store's public phone is being built (D-128 item 1).
- * Until it is bound, no courier details: delivery-service's `book` answers UNAVAILABLE as before.
+ * The store's display name and public phone from vendor-service's `getPickupLocation` (D-128 item
+ * 1): only for the order's own vendor (a location answered for another vendor counts as none), and
+ * none without a public phone.
  */
-export const noStoreContact: Deps["storeContact"] = () => Promise.resolve(undefined);
+export const pickupStoreContact =
+  (vendors: Pick<Clients["vendors"], "getPickupLocation">): Deps["storeContact"] =>
+  async (vendorId, locationId, correlationId) => {
+    const found = await vendors.getPickupLocation({ locationId }, { correlationId });
+    if (found.vendorId !== vendorId || found.publicPhoneE164 === undefined) return undefined;
+    return { storeName: found.displayName, storePhone: found.publicPhoneE164 };
+  };
 export const defaultSettings: Deps["settings"] = () => Promise.resolve(Settings.parse({}));
 
 export const SYSTEM: Actor = { kind: "system" };
