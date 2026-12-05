@@ -41,8 +41,9 @@ function parseJsonc(text: string): unknown {
 
 const config = parseJsonc(
   readFileSync(join(dirname(fileURLToPath(import.meta.url)), "wrangler.jsonc"), "utf8"),
-) as { services?: ServiceBinding[] };
+) as { services?: ServiceBinding[]; env?: { staging?: { services?: ServiceBinding[] } } };
 const services = config.services ?? [];
+const stagingServices = config.env?.staging?.services ?? [];
 
 /**
  * The services the gateway binds do not run in its tests: each binding declared in wrangler.jsonc
@@ -71,7 +72,7 @@ export default defineConfig({
     // The Workers runtime starts inside the first test of each file; while other packages' tests
     // run in parallel (pnpm check, CI) that can take longer than Vitest's 5 s default.
     testTimeout: 20_000,
-    provide: { wranglerServices: services },
+    provide: { wranglerServices: services, wranglerStagingServices: stagingServices },
     // The gateway enforces auth for every web request: the critical floor (docs/TESTING.md).
     coverage: { thresholds: coverageThresholds.critical },
   },

@@ -358,6 +358,12 @@ async function payVendor(
     }
   } catch (error) {
     const reasonCode = error instanceof StripeError ? error.failure : "error";
+    // Stripe's short code (e.g. balance_insufficient), never its message: the only trace of why.
+    // "failed", not "refused": a timeout (`unavailable`) may still have moved the money.
+    deps.logger(correlationId).warn("payout_transfer_failed", {
+      failure: reasonCode,
+      reason: error instanceof StripeError ? (error.stripeCode ?? null) : null,
+    });
     await deps.store.tx(
       SYSTEM,
       async (tx) => {

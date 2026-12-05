@@ -105,6 +105,22 @@ describe("payouts (§13): what is due after the dispute buffer, once per vendor 
     await t.h.runPayouts({ period, idempotencyKey: key() }, meta());
     expect(t.stripe.transfers.map((x) => x.amount)).toEqual([3800]);
   });
+
+  it("a failed transfer logs Stripe's short code and failure kind, so a failure can be diagnosed", async () => {
+    const t = harness();
+    withCard(t);
+    await sale(t);
+    t.advance(10 * DAY);
+    t.db.seed.connect(VENDOR, "acct_fakeVENDOR01");
+    t.stripe.failNext("createTransfer", "invalid", "balance_insufficient");
+    await t.h.runPayouts(
+      { period: { from: day(NOW - DAY), to: day(NOW + DAY) }, idempotencyKey: key() },
+      meta(),
+    );
+    const line = t.logs.find((l) => l.includes("payout_transfer_failed"));
+    expect(line).toContain('"reason":"balance_insufficient"');
+    expect(line).toContain('"failure":"invalid"');
+  });
 });
 
 describe("payouts never pay twice (review High 1)", () => {
