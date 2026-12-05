@@ -156,7 +156,8 @@ export interface BookingRow {
   slotEnd: Date;
   emergency: boolean;
   addressId: string;
-  address: Address;
+  /** Absent once erased (§22). */
+  address?: Address | undefined;
   notes?: string | undefined;
   photoKeys: string[];
   status: string;
@@ -167,6 +168,10 @@ export interface BookingRow {
   summaryHash: string;
   summaryShownAt: Date;
   paymentPlan: OrderRow["paymentPlan"];
+  /** When the PIN or payment link of AWAITING_PAYMENT ends. */
+  paymentExpiresAt?: Date | undefined;
+  /** The wallet's hold once paid. */
+  holdId?: string | undefined;
   idempotencyKey: string;
   correlationId: string;
   createdAt: Date;
@@ -226,6 +231,12 @@ export interface Tx {
 
   /** False when the ref is taken (the caller draws another); a key or id taken is IDEMPOTENCY_KEY_REUSED. */
   insertBooking(row: BookingRow): Promise<boolean>;
+  booking(id: string, lock?: boolean): Promise<BookingRow | undefined>;
+  bookingByRef(ref: string): Promise<BookingRow | undefined>;
+  /** Writes status, summaryShownAt, paymentExpiresAt, holdId and updatedAt back. */
+  saveBooking(row: BookingRow): Promise<void>;
+  /** Bookings the sweep may expire (DRAFT, SUMMARY_SHOWN, AWAITING_PAYMENT), by id, after `after`. */
+  openBookings(limit: number, after?: string): Promise<BookingRow[]>;
   addStatusEvent(row: StatusEventRow): Promise<void>;
   /** Oldest first. */
   statusEvents(refType: "order" | "booking", refId: string): Promise<StatusEventRow[]>;

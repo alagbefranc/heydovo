@@ -23,9 +23,21 @@ export const Config = BaseEnv.extend({
     })
     .pipe(UnconfirmedTaxTable)
     .optional(),
-}).refine((env) => env.ENVIRONMENT !== "prod" || env.TAX_RATES_UNCONFIRMED === undefined, {
-  path: ["TAX_RATES_UNCONFIRMED"],
-  message: "not in production",
-});
+  // D-141: staging's sample shops that accept on their own (comma-separated vendor ids, src/auto.ts);
+  // ignored anywhere but staging, refused in production.
+  AUTO_ACCEPT_VENDOR_IDS: z
+    .string()
+    .transform((text) => text.split(",").map((id) => id.trim()))
+    .pipe(z.array(z.uuid()).min(1).max(20))
+    .optional(),
+})
+  .refine((env) => env.ENVIRONMENT !== "prod" || env.TAX_RATES_UNCONFIRMED === undefined, {
+    path: ["TAX_RATES_UNCONFIRMED"],
+    message: "not in production",
+  })
+  .refine((env) => env.ENVIRONMENT !== "prod" || env.AUTO_ACCEPT_VENDOR_IDS === undefined, {
+    path: ["AUTO_ACCEPT_VENDOR_IDS"],
+    message: "not in production",
+  });
 
 export type Config = z.output<typeof Config>;

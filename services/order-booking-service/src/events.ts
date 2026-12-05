@@ -1,6 +1,7 @@
 import {
   authSecurityEvents,
   deliveryServiceEvents,
+  EVENTS,
   orderBookingEvents,
   reviewsDisputesEvents,
   userServiceEvents,
@@ -10,6 +11,7 @@ import type { Envelope, EventDef } from "@heydovo/contracts";
 import { parseEvent } from "@heydovo/sdk";
 import type { z } from "zod";
 
+import { bookingPaid } from "./bookings";
 import { extraPaid, lateMoney } from "./courier";
 import { emit, remoteCode, Replay, SYSTEM, transition } from "./deps";
 import type { Deps } from "./deps";
@@ -27,7 +29,7 @@ import type { OrderRow, Tx } from "./store";
  * is recorded in the transaction that makes the handler's change (`withOrder`'s `eventId`), so a
  * crash leaves both or neither; a handler that changes nothing records it when it has finished. No event ever moves money by itself: `pin.verified`
  * only lets the wallet redeem its approval for exactly the bound order, amount and summary.
- * shortcut: built and tested, no queue consumer bound yet (the producers are not merged).
+ * The Worker's queue consumer (src/index.ts) takes them from our inbox and the private lanes.
  */
 export const CONSUMED = {
   "pin.verified": authSecurityEvents["pin.verified"],
@@ -146,6 +148,12 @@ const HANDLERS: { [K in Type]: Handler<K> } = {
   },
 
   "payment.succeeded": async (deps, data, event) => {
+    if (data.refType === "booking" && data.method === "link") {
+      await bookingPaid(deps, data.refId, data.userId, data.amountCents, undefined, event).catch(
+        ignoreMissing,
+      );
+      return;
+    }
     if (data.refType !== "order" || data.method !== "link") return;
     const order = await deps.store.tx(SYSTEM, (tx) => tx.order(data.refId));
     if (order?.userId !== data.userId) return;
@@ -197,7 +205,12 @@ const HANDLERS: { [K in Type]: Handler<K> } = {
    * already known from `wallet.hold`.
    */
   "hold.created": async (deps, data, event) => {
-    if (data.refType !== "order") return;
+    if (data.refType === "booking") {
+      await bookingPaid(deps, data.refId, data.userId, data.amountCents, data.holdId, event).catch(
+        ignoreMissing,
+      );
+      return;
+    }
     await withOrder(
       deps,
       SYSTEM,
@@ -404,13 +417,47 @@ async function courierStep(
   await settle(deps, orderId, event.correlationId);
 }
 
+/** The private lane of each sender whose events travel only there (D-058, private-lanes.json). */
+const LANES: Readonly<Record<string, string>> = {
+  "auth-security-service": "-from-auth-security",
+  "wallet-payments-service": "-from-wallet",
+};
+
+/**
+ * D-058: an event only auth-security or the wallet may publish (a PIN approval, a payment) is taken
+ * only from that sender's private lane, which only it can send to; a lane carries nothing else.
+ * Anything else, and a type this service does not consume, belongs on the ordinary inbox.
+ */
+/**
+ * An event the contracts send this service that it does not act on yet (`hold.captured`,
+ * `settings.changed`, …): acknowledged and dropped, so it never fills the dead-letter queue and
+ * hides a real failure there. It changes nothing here, so where it came from does not matter.
+ */
+export function notActedOn(body: unknown): string | undefined {
+  const type = (body as { type?: unknown } | null)?.type;
+  if (typeof type !== "string" || Object.hasOwn(CONSUMED, type) || !Object.hasOwn(EVENTS, type)) {
+    return undefined;
+  }
+  const def = EVENTS[type as keyof typeof EVENTS];
+  return (def.consumers as readonly string[]).includes("order-booking-service") ? type : undefined;
+}
+
+export function onItsQueue(queue: string, body: unknown): boolean {
+  const type = (body as { type?: unknown } | null)?.type;
+  const def =
+    typeof type === "string" && Object.hasOwn(CONSUMED, type) ? CONSUMED[type as Type] : undefined;
+  const only = def?.producers.length === 1 ? def.producers[0] : undefined;
+  const lane = only === undefined ? undefined : LANES[only];
+  return lane === Object.values(LANES).find((suffix) => queue.endsWith(suffix));
+}
+
 /**
  * A queue message: VALIDATION_FAILED for one that breaks its contract (dead-letter it); a duplicate
  * is skipped; an error is thrown so the queue retries.
  */
 export async function handleEvent(deps: Deps, body: unknown): Promise<"processed" | "duplicate"> {
   const type = (body as { type?: unknown } | null)?.type;
-  if (typeof type !== "string" || !(type in CONSUMED)) throw refuse("VALIDATION_FAILED");
+  if (typeof type !== "string" || !Object.hasOwn(CONSUMED, type)) throw refuse("VALIDATION_FAILED");
   const def = CONSUMED[type as Type] as EventDef;
   const parsed = parseEvent(def, body);
   if (!parsed.ok) throw refuse("VALIDATION_FAILED");
