@@ -321,8 +321,11 @@ describe("tool registry", () => {
         )
       ).result,
     ).toMatchObject({
-      error: "no_summary_for_this_draft",
+      // Nothing confirmed: the model is pointed at the booking that waits (its own tool).
+      error: "summary_waiting_for_another_draft",
+      waiting: { kind: "booking", draftId: draft },
     });
+    expect(ctx.outgoing).toEqual([]);
   });
 
   it("a chat yes gets past the guard to order-booking (unbound here: unavailable), and texts nothing itself", async () => {
