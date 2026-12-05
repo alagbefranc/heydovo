@@ -94,6 +94,10 @@ export const DELIVERY_FOR_QUOTE_SQL = `select ${DELIVERY_COLUMNS} from delivery.
   where quote_id = $1 and status <> 'refused'`;
 export const DELIVERY_BY_PROVIDER_SQL = `select ${DELIVERY_COLUMNS} from delivery.deliveries
   where provider = $1 and provider_delivery_id = $2 for update`;
+export const DELIVERIES_TO_POLL_SQL = `select ${DELIVERY_COLUMNS} from delivery.deliveries
+  where status in ('created', 'assigned', 'picked_up') and provider_delivery_id is not null
+    and created_at >= $1
+  order by updated_at limit $2`;
 export const DELIVERY_INSERT_SQL = `insert into delivery.deliveries (${DELIVERY_COLUMNS})
   values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`;
 export const DELIVERY_SAVE_SQL = `update delivery.deliveries set status = $2,
@@ -264,6 +268,10 @@ export function postgresTx(db: Queryable): Tx {
     deliveryForQuote: (quoteId) => one(DeliveryRecord, DELIVERY_FOR_QUOTE_SQL, [quoteId]),
     deliveryByProviderId: (provider, id) =>
       one(DeliveryRecord, DELIVERY_BY_PROVIDER_SQL, [provider, id]),
+    deliveriesToPoll: async (since, limit) =>
+      (await rows(DELIVERIES_TO_POLL_SQL, [since.toISOString(), limit])).map((r) =>
+        DeliveryRecord.parse(r),
+      ),
     async insertDelivery(d) {
       await rows(DELIVERY_INSERT_SQL, [
         d.id,

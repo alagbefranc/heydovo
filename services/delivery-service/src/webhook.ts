@@ -4,8 +4,9 @@ import { z } from "zod";
 import { emit } from "./deps";
 import type { Deps } from "./deps";
 import { readTextCapped } from "./lib/bytes";
+import { firstName } from "./provider";
 import type { Status } from "./provider";
-import type { RowStatus } from "./store";
+import type { DeliveryRow, RowStatus, Tx } from "./store";
 import { uberStatus } from "./uber-direct";
 
 /**
@@ -21,6 +22,7 @@ import { uberStatus } from "./uber-direct";
  * sends a webhook again only after a 5xx or a timeout (3 sends at most). An event older than 24
  * hours ([CONFIRM], D-127) is answered 200 and logged; what is still missing is for the reconcile
  * pass (not built yet, docs/PENDING.md). Other kinds (courier location updates) are acknowledged.
+ * The status itself goes through `applyStatus`, the path staging's poll uses too (D-151).
  */
 
 const MAX_BODY_BYTES = 64 * 1024;
@@ -65,10 +67,102 @@ const EVENT = {
   failed: "delivery.failed",
 } as const;
 
-const firstName = (name: string | undefined) => {
-  const first = name?.trim().split(/\s+/)[0];
-  return first === undefined || first === "" ? undefined : first.slice(0, 40);
-};
+export interface StatusUpdate {
+  /** The provider's event id (the webhook's), or the poll's own (src/poll.ts): deduped. */
+  eventId: string;
+  /** What `provider_events` records: the kind and the provider's status as reported. */
+  type: string;
+  providerStatus: string;
+  /** Ours, mapped; `undefined` for a provider status we do not act on. */
+  status: Status | undefined;
+  etaAt?: Date | undefined;
+  trackingUrl?: string | undefined;
+  courierFirstName?: string | undefined;
+  /**
+   * Whether a new courier on an assigned delivery is published again. Only the webhook's: the
+   * poll reads Uber before its transaction, so its name may be older than a reassignment.
+   */
+  mayReassign: boolean;
+}
+
+/**
+ * The one path a provider's status takes into a delivery, from the webhook or staging's poll
+ * (D-151): in the caller's transaction, on the row read with its lock, recorded once under its
+ * event id, then applied only forward (never after an end; an assigned delivery's new courier is
+ * published again), with its event in the same transaction. Two reports of one move (the webhook
+ * and the poll) publish it once: whichever comes second finds the row already there.
+ * True when the row changed.
+ */
+export async function applyStatus(
+  deps: Deps,
+  tx: Tx,
+  row: DeliveryRow,
+  update: StatusUpdate,
+  correlationId: string,
+): Promise<boolean> {
+  const fresh = await tx.recordProviderEvent({
+    provider: row.provider,
+    providerEventId: update.eventId,
+    deliveryId: row.id,
+    type: update.type,
+    status: update.providerStatus,
+    at: new Date(deps.now()),
+  });
+  const next = update.status;
+  const courier = update.courierFirstName;
+  // Another courier on an assigned delivery (reassigned): the new name, published again.
+  const reassigned =
+    update.mayReassign &&
+    next === "assigned" &&
+    row.status === "assigned" &&
+    courier !== undefined &&
+    courier !== row.courierFirstName;
+  if (!fresh || next === undefined || RANK[row.status] >= 3) return false;
+  if (RANK[next] <= RANK[row.status] && !reassigned) return false;
+  const tracking = HttpsUrl.safeParse(update.trackingUrl);
+  row.status = next;
+  row.updatedAt = new Date(deps.now());
+  if (update.etaAt !== undefined) row.etaAt = update.etaAt;
+  if (tracking.success) row.trackingUrl = tracking.data;
+  if (next === "assigned") row.courierFirstName = courier;
+  await tx.saveDelivery(row);
+  if (next === "created") return true;
+  const common = {
+    deliveryId: row.id,
+    orderId: row.orderId,
+    provider: row.provider,
+    ...(row.etaAt === undefined ? {} : { etaAt: row.etaAt.toISOString() }),
+    ...(row.trackingUrl === undefined ? {} : { trackingUrl: row.trackingUrl }),
+  };
+  const meta = { correlationId, idempotencyKey: `${row.provider}:${update.eventId}` };
+  const type = EVENT[next];
+  if (type === "delivery.assigned") {
+    await emit(tx, deps.now, deliveryServiceEvents[type], {
+      ...meta,
+      data: {
+        ...common,
+        ...(row.courierFirstName === undefined ? {} : { courierFirstName: row.courierFirstName }),
+      },
+    });
+  } else if (type === "delivery.cancelled") {
+    await emit(tx, deps.now, deliveryServiceEvents[type], {
+      ...meta,
+      // Our own cancel may land here first (its webhook before its answer): still ours.
+      data: {
+        ...common,
+        reasonCode: row.cancelRequestedAt === undefined ? "provider_cancelled" : "order_cancelled",
+      },
+    });
+  } else if (type === "delivery.failed") {
+    await emit(tx, deps.now, deliveryServiceEvents[type], {
+      ...meta,
+      data: { ...common, reasonCode: "returned" },
+    });
+  } else {
+    await emit(tx, deps.now, deliveryServiceEvents[type], { ...meta, data: common });
+  }
+  return true;
+}
 
 export async function handleWebhook(
   deps: Deps,
@@ -109,67 +203,22 @@ export async function handleWebhook(
       log.warn("webhook_unknown_delivery", { provider: "uber_direct" });
       return 503;
     }
-    const fresh = await tx.recordProviderEvent({
-      provider: "uber_direct",
-      providerEventId: eventId,
-      deliveryId: row.id,
-      type: event.kind,
-      status,
-      at: new Date(deps.now()),
-    });
-    const next: Status | undefined = uberStatus(status);
-    const courier = firstName(data?.courier?.name ?? undefined);
-    // Another courier on an assigned delivery (reassigned): the new name, published again.
-    const reassigned =
-      next === "assigned" &&
-      row.status === "assigned" &&
-      courier !== undefined &&
-      courier !== row.courierFirstName;
-    if (!fresh || next === undefined || RANK[row.status] >= 3) return 200;
-    if (RANK[next] <= RANK[row.status] && !reassigned) return 200;
-    const tracking = HttpsUrl.safeParse(data?.tracking_url);
-    row.status = next;
-    row.updatedAt = new Date(deps.now());
-    if (data?.dropoff_eta !== undefined) row.etaAt = new Date(data.dropoff_eta);
-    if (tracking.success) row.trackingUrl = tracking.data;
-    if (next === "assigned") row.courierFirstName = courier;
-    await tx.saveDelivery(row);
-    if (next === "created") return 200;
-    const common = {
-      deliveryId: row.id,
-      orderId: row.orderId,
-      provider: row.provider,
-      ...(row.etaAt === undefined ? {} : { etaAt: row.etaAt.toISOString() }),
-      ...(row.trackingUrl === undefined ? {} : { trackingUrl: row.trackingUrl }),
-    };
-    const meta = { correlationId, idempotencyKey: `uber_direct:${eventId}` };
-    const type = EVENT[next];
-    if (type === "delivery.assigned") {
-      await emit(tx, deps.now, deliveryServiceEvents[type], {
-        ...meta,
-        data: {
-          ...common,
-          ...(row.courierFirstName === undefined ? {} : { courierFirstName: row.courierFirstName }),
-        },
-      });
-    } else if (type === "delivery.cancelled") {
-      await emit(tx, deps.now, deliveryServiceEvents[type], {
-        ...meta,
-        // Our own cancel may land here first (its webhook before its answer): still ours.
-        data: {
-          ...common,
-          reasonCode:
-            row.cancelRequestedAt === undefined ? "provider_cancelled" : "order_cancelled",
-        },
-      });
-    } else if (type === "delivery.failed") {
-      await emit(tx, deps.now, deliveryServiceEvents[type], {
-        ...meta,
-        data: { ...common, reasonCode: "returned" },
-      });
-    } else {
-      await emit(tx, deps.now, deliveryServiceEvents[type], { ...meta, data: common });
-    }
+    await applyStatus(
+      deps,
+      tx,
+      row,
+      {
+        eventId,
+        type: event.kind,
+        providerStatus: status,
+        status: uberStatus(status),
+        etaAt: data?.dropoff_eta === undefined ? undefined : new Date(data.dropoff_eta),
+        trackingUrl: data?.tracking_url,
+        courierFirstName: firstName(data?.courier?.name ?? undefined),
+        mayReassign: true,
+      },
+      correlationId,
+    );
     return 200;
   }, "write");
 }

@@ -85,6 +85,11 @@ export interface Tx {
     provider: ProviderName,
     providerDeliveryId: string,
   ): Promise<DeliveryRow | undefined>;
+  /**
+   * Staging's poll (D-151): deliveries not finished (created, assigned, picked up) with the
+   * provider's id, booked since `since`, the least recently changed first, `limit` at most.
+   */
+  deliveriesToPoll(since: Date, limit: number): Promise<DeliveryRow[]>;
   insertDelivery(row: DeliveryRow): Promise<void>;
   /** Writes every mutable column back. */
   saveDelivery(row: DeliveryRow): Promise<void>;

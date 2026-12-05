@@ -4,6 +4,7 @@ import type { KnownErrorCode } from "@heydovo/contracts";
 import { book, cancel, get, quote } from "./deliveries";
 import type { Deps } from "./deps";
 import { AppError } from "./lib/errors";
+import { pollDeliveries } from "./poll";
 import { handleEvent, runMinutely } from "./privacy";
 import { refuse } from "./refuse";
 import { handleWebhook } from "./webhook";
@@ -86,8 +87,15 @@ export function createHandlers(deps: Deps) {
     /** The provider's webhook: the HTTP status to answer. */
     webhook: async (request: Request, correlationId = crypto.randomUUID()) =>
       new Response(null, { status: await handleWebhook(deps, request, correlationId) }),
-    runMinutely: (correlationId: string) =>
-      runMinutely(deps, deps.logger(correlationId), correlationId),
+    /** Retention every minute; on staging also the poll (D-151), even when retention fails. */
+    runMinutely: async (correlationId: string) => {
+      const log = deps.logger(correlationId);
+      try {
+        await runMinutely(deps, log, correlationId);
+      } finally {
+        if (deps.pollDeliveries === true) await pollDeliveries(deps, log, correlationId);
+      }
+    },
   };
 }
 

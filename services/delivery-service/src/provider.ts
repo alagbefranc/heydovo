@@ -47,6 +47,14 @@ export interface ProviderDelivery {
   feeCents: number;
   etaAt?: Date | undefined;
   trackingUrl?: string | undefined;
+  /** The courier's first name only, when one is assigned (never the phone). */
+  courierFirstName?: string | undefined;
+}
+
+/** A courier's first name only, at most 40 characters. */
+export function firstName(name: string | undefined): string | undefined {
+  const first = name?.trim().split(/\s+/)[0];
+  return first === undefined || first === "" ? undefined : first.slice(0, 40);
 }
 
 export interface DeliveryProvider {

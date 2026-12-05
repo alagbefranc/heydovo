@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { ProviderRefusal } from "../src/provider";
 import type { CreateRequest } from "../src/provider";
 import { UBER_API, UBER_TOKEN_URL, uberDirectAdapter, uberStatus } from "../src/uber-direct";
+import type { UberDirectOptions } from "../src/uber-direct";
 import { COURIER_DETAILS, DROPOFF, PICKUP, START } from "./helpers";
 
 /**
@@ -50,7 +51,7 @@ function setup(
   respond: Respond,
   tokenAnswer: Respond = () =>
     Response.json({ access_token: "fake-access-token", expires_in: 3600 }),
-  testSpecifications?: Record<string, unknown>,
+  extra: Pick<UberDirectOptions, "testSpecifications" | "requireTestMode"> = {},
 ) {
   const requests: Request[] = [];
   const bodies: string[] = [];
@@ -68,7 +69,7 @@ function setup(
     customerId: CUSTOMER,
     fetch: fakeFetch,
     now: () => clock,
-    ...(testSpecifications === undefined ? {} : { testSpecifications }),
+    ...extra,
   });
   return {
     adapter,
@@ -194,7 +195,7 @@ describe("Uber Direct adapter", () => {
 
   it("sends test_specifications only when the adapter is given them (tests; never src/index.ts)", async () => {
     const t = setup(() => Response.json(DELIVERY_ANSWER), undefined, {
-      robo_courier_specification: { mode: "auto" },
+      testSpecifications: { robo_courier_specification: { mode: "auto" } },
     });
     await t.adapter.create(createRequest);
     expect(JSON.parse(t.bodies[1] ?? "")).toMatchObject({
