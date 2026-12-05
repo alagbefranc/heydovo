@@ -484,13 +484,17 @@ describe("setPin", () => {
       expect(d.hasher.hashes).toBe(0);
     }); // prettier-ignore
 
-    it("RESET_REQUIRED and Frozen refuse before any hash, and the link stays", async () => {
+    it("RESET_REQUIRED, Frozen, a SIM-change block and inactive_reset refuse before any hash, and the link stays", async () => {
       const r = await resumed({ resetRequiredAt: new Date(NOW - DAY) });
       await expect(r.h.setPin({ token: r.token, pin: PIN, pinConfirm: PIN }, meta())).rejects.toMatchObject({ code: "PIN_RESET_REQUIRED" });
-      const f = await resumed();
-      f.d.store.blocks.push(block({ subjectId: f.link.userId, kind: "frozen" }));
-      await expect(f.h.setPin({ token: f.token, pin: PIN, pinConfirm: PIN }, meta())).rejects.toMatchObject({ code: "FORBIDDEN" });
-      for (const { d } of [r, f]) {
+      const held = [];
+      for (const kind of ["frozen", "sim_change", "inactive_reset"] as const) {
+        const f = await resumed();
+        f.d.store.blocks.push(block({ subjectId: f.link.userId, kind }));
+        await expect(f.h.setPin({ token: f.token, pin: PIN, pinConfirm: PIN }, meta())).rejects.toMatchObject({ code: "FORBIDDEN" });
+        held.push(f);
+      }
+      for (const { d } of [r, ...held]) {
         expect(d.hasher.verifies + d.hasher.hashes).toBe(0);
         expect(d.store.links[0]?.usedAt).toBeUndefined();
         expect(types(d)).toEqual([]);

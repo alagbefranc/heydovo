@@ -334,8 +334,9 @@ function boundOf(used: UsedLink, userId: string): z.output<typeof BoundLink> {
 
 /**
  * `setPin` on a `setup` link (the first PIN, at onboarding; D-079: everyone) or a `pin_reset` link.
- * - setup: the one-time code verified on this link (`otp_verified_at`), and no PIN yet; otherwise
- *   FORBIDDEN. The first PIN is not a reset: no cooldown (§7).
+ * - setup: the one-time code verified on this link (`otp_verified_at`; otherwise FORBIDDEN). With
+ *   no PIN yet, the first PIN (not a reset: no cooldown, §7); with one, the existing PIN only
+ *   (`resumeSetup`, D-147), never a new one.
  * - pin_reset: only after the link's second factor (and, with the emailed code, the texted code)
  *   passed (`ResetCheckSource`, not built yet: FORBIDDEN until then, D-076), and never while Frozen
  *   (FORBIDDEN, §18). The new PIN must differ from the old one (PIN_REUSED). It clears
@@ -447,8 +448,8 @@ export async function setPin(
 /**
  * `setPin` on a `setup` link whose person already has a PIN (D-147): the existing PIN uses the link
  * and answers the same registration ticket a new PIN would, so the passkey and email steps go on.
- * In one transaction with the PIN row locked, as `verifyPin`: Frozen (FORBIDDEN, as a first PIN),
- * LOCKED and RESET_REQUIRED are refused before any hash; a wrong PIN counts toward the same lock
+ * In one transaction with the PIN row locked, as `verifyPin`: Frozen, a SIM-change block and
+ * `inactive_reset` (FORBIDDEN, as registration), LOCKED and RESET_REQUIRED are refused before any hash; a wrong PIN counts toward the same lock
  * (`recordWrongPin`) and leaves the link usable; the right one resets the count (not a spend),
  * re-hashes an old pepper and uses the link once. The PIN is never replaced, and no `pin.set` is
  * written again (user-service already has `pinSetAt`).
@@ -463,7 +464,10 @@ async function resumeSetup(
   const outcome = await deps.pinStore.transaction(async (tx): Promise<Refused | { ok: true }> => {
     const pin = await tx.pinForUpdate(link.userId);
     if (pin === undefined) throw invariant("UNAVAILABLE", "setup PIN gone after it was read");
-    if ((await tx.activeBlocks(link.userId, ["frozen"])).length > 0) return refused("FORBIDDEN");
+    // The blocks that hold a factor's registration (src/passkeys.ts REGISTRATION_HELD; LOCKED and
+    // RESET_REQUIRED have their own codes below), refused before any hash as verifyPin does.
+    const held = await tx.activeBlocks(link.userId, ["frozen", "sim_change", "inactive_reset"]);
+    if (held.length > 0) return refused("FORBIDDEN");
     if (pin.lockedAt !== undefined) return refused("PIN_LOCKED");
     if (pin.resetRequiredAt !== undefined) return refused("PIN_RESET_REQUIRED");
     if (!(await hasher.verify(pin.pinHash, pin.pepperVersion, typed))) {
