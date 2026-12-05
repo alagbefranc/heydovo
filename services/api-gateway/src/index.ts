@@ -1,5 +1,5 @@
 import { createAccessVerifier } from "./access";
-import { GatewayEnv, hostsByApp, parseOrigins } from "./config";
+import { GatewayEnv, STAGING_OPTIONAL, hostsByApp, parseOrigins } from "./config";
 import { createGateway } from "./gateway";
 import { correlationIdFrom } from "./lib/correlation";
 import { loadEnv, serviceNameOf } from "./lib/env";
@@ -51,6 +51,31 @@ export function gatewayFromEnv(env: object, overrides: GatewayOverrides = {}): H
           Object.entries(LIMITER_BINDINGS).map(([rateClass, name]) => [rateClass, bindings[name]]),
         ) as unknown as Limiters;
         const origins = parseOrigins(config.ALLOWED_ORIGINS, config.ENVIRONMENT);
+        // Staging may lack the parts in STAGING_OPTIONAL (D-143 item 1; src/config.ts refuses
+        // that anywhere else): their routes, and every admin route without Access, answer
+        // UNAVAILABLE before anything else is done.
+        const present = BINDINGS.filter((spec) => bindings[spec.name] !== undefined);
+        const presentNames = new Set(present.map((spec) => spec.name));
+        const teamDomain = config.ACCESS_TEAM_DOMAIN;
+        const audience = config.ACCESS_AUD;
+        const hasAccess = teamDomain !== undefined && audience !== undefined;
+        const absent = [...STAGING_OPTIONAL].filter((name) => bindings[name] === undefined);
+        if (absent.length > 0) {
+          // Names only, never values: what this staging gateway answers UNAVAILABLE for.
+          createLogger({ service: config.SERVICE_NAME, correlationId }).warn(
+            "starting without parts not on staging (D-143)",
+            { absent },
+          );
+        }
+        const unavailableRoutes = new Set(
+          [...ROUTES.values()]
+            .filter(
+              (route) =>
+                !presentNames.has(route.binding) ||
+                (!hasAccess && route.web.app === "admin-portal"),
+            )
+            .map((route) => route.id),
+        );
         built = createGateway({
           serviceName: config.SERVICE_NAME,
           environment: config.ENVIRONMENT,
@@ -58,13 +83,11 @@ export function gatewayFromEnv(env: object, overrides: GatewayOverrides = {}): H
           allowedOrigins: origins,
           appHosts: hostsByApp(origins),
           routes: ROUTES,
-          upstream: createUpstream(BINDINGS, bindings),
-          access: createAccessVerifier({
-            teamDomain: config.ACCESS_TEAM_DOMAIN,
-            audience: config.ACCESS_AUD,
-            fetch: outbound,
-            now,
-          }),
+          unavailableRoutes,
+          upstream: createUpstream(present, bindings),
+          access: hasAccess
+            ? createAccessVerifier({ teamDomain, audience, fetch: outbound, now })
+            : { verify: () => Promise.reject(refusal("UNAVAILABLE")) },
           turnstile: createTurnstileVerifier({
             secret: config.TURNSTILE_SECRET_KEY,
             environment: config.ENVIRONMENT,
