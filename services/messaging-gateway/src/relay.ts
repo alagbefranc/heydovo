@@ -45,7 +45,7 @@ import { phoneHash } from "./webhook";
  * switch (persisted); reported + estimated at 100% refuses everyone (`global_ceiling`, not
  * persisted), at 70% unverified numbers; so an outage's estimates cannot latch the kill switch →
  * the number's turn, reserved atomically (D-109: verified 40 turns / 60,000 tokens a UTC day,
- * unverified 10 / 15,000), refused once its tokens used + this call's prompt estimate reach the
+ * unverified 10 / 40,000, D-145), refused once its tokens used + this call's prompt estimate reach the
  * limit; a global refusal burns no turn → the model: the asked model, one retry, then GLM-5.3 once
  * if Kimi-K3 was asked (D-078 rule 8) → `model_failed`. A 4xx other than 429 is not charged and not
  * tried again. Each other try is recorded after it, tokens for the number and spend for the day,
@@ -81,7 +81,7 @@ const CHAT_URL = `${TELNYX_API}/ai/openai/chat/completions`;
 /** D-109 item 2 [stand-in: "adjustable in settings"; the settings KV is not bound here yet]. */
 const LIMITS = {
   verified: { turns: 40, tokens: 60_000 },
-  unverified: { turns: 10, tokens: 15_000 },
+  unverified: { turns: 10, tokens: 40_000 }, // D-145 (was 15,000, D-109 item 2)
 } as const;
 /** Staging's $50 a month (D-060 item 7, D-078 rule 2), in micro-USD [stand-in, as LIMITS]. */
 const MONTHLY_BUDGET = 50_000_000;

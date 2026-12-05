@@ -458,27 +458,30 @@ describe("relayModel: per-number budgets (D-109 item 2)", () => {
 
   it.each([
     [true, 60_000],
-    [false, 15_000],
+    [false, 40_000],
   ])("verified %s: %i tokens a day, prompt and completion together", async (verified, tokens) => {
-    const s = setup([ok("ok", {}, [tokens - 100, 100])]);
+    const e = estimate(input({ verified }));
+    // One token short of the limit with the next prompt: still sent; then refused.
+    const s = setup([ok("a", {}, [tokens - e - 1, 0]), ok("b", {}, [e, 0])]);
+    expect((await relayModel(s.deps, input({ verified }))).status).toBe("ok");
     expect((await relayModel(s.deps, input({ verified }))).status).toBe("ok");
     const hash = await phoneHash(FAKE_OPT_OUT_HASH_KEY, NUMBER);
-    expect(s.mem.usage.get(`${hash}|${DAY}`)?.tokens).toBe(tokens);
+    expect(s.mem.usage.get(`${hash}|${DAY}`)?.tokens).toBe(tokens - 1);
     expect(await relayModel(s.deps, input({ verified }))).toEqual({
       status: "refused",
       reason: "number_budget",
     });
-    expect(s.requests).toHaveLength(1);
+    expect(s.requests).toHaveLength(2);
   });
 
   it("refuses only when used + the prompt estimate reach the limit; else sends what is left", async () => {
     const e = estimate(input());
-    const s = setup([ok("a", {}, [15_000 - e - 10, 0]), ok("b", {}, [e, 5])]);
+    const s = setup([ok("a", {}, [40_000 - e - 10, 0]), ok("b", {}, [e, 5])]);
     expect((await relayModel(s.deps, input({ verified: false }))).status).toBe("ok");
-    // 15,000 - e - 10 used: the next call gets max_tokens 10, so prompt + reply fit what is left.
+    // 40,000 - e - 10 used: the next call gets max_tokens 10, so prompt + reply fit what is left.
     expect((await relayModel(s.deps, input({ verified: false }))).status).toBe("ok");
     expect(s.requests[1]?.body["max_tokens"]).toBe(10);
-    // 14,995 used: used + e reaches 15,000.
+    // 39,995 used: used + e reaches 40,000 (D-145).
     expect(await relayModel(s.deps, input({ verified: false }))).toEqual({
       status: "refused",
       reason: "number_budget",
@@ -499,9 +502,10 @@ describe("relayModel: per-number budgets (D-109 item 2)", () => {
   });
 
   it("estimates the prompt from UTF-8 bytes, not characters", async () => {
-    // 3 x 8,000 "é" are 48,000 bytes: an estimate over 16,000 reaches 15,000. By characters
-    // (24,000 / 3 = 8,000) it would pass.
-    const s = setup();
+    // 28,000 used leaves 12,000. 3 x 8,000 "é" are 48,000 bytes: an estimate of 16,000 reaches
+    // it. By characters (24,000 / 3 = 8,000) it would pass. Both within the contract's bounds.
+    const s = setup([ok("a", {}, [28_000, 0])]);
+    expect((await relayModel(s.deps, input({ verified: false }))).status).toBe("ok");
     const french = input({
       verified: false,
       messages: Array.from({ length: 3 }, () => ({
@@ -513,8 +517,7 @@ describe("relayModel: per-number budgets (D-109 item 2)", () => {
       status: "refused",
       reason: "number_budget",
     });
-    expect(s.requests).toHaveLength(0);
-    expect(s.mem.usage.size).toBe(0);
+    expect(s.requests).toHaveLength(1);
   });
 
   it("stores the number only as its keyed hash, per UTC day; a new day starts again", async () => {
