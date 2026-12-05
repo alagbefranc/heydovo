@@ -98,6 +98,8 @@ export function setup() {
       remainingCents?: number;
     },
     hasCard: true,
+    /** auth-security refuses every link (a remote failure). */
+    authFails: false,
     /** How long the wallet's payment links live. */
     linkMinutes: 30,
     vendorStatus: "approved" as "approved" | "paused",
@@ -134,11 +136,14 @@ export function setup() {
     }),
   });
   const auth = createFake(authSecurityMethods, {
-    createSecureLink: () => ({
-      linkId: uuidv7(now()),
-      url: "https://pay.example.test/p/xyz",
-      expiresAt: iso(now() + 10 * MINUTE),
-    }),
+    createSecureLink: () => {
+      if (control.authFails) throw fakeError("FORBIDDEN");
+      return {
+        linkId: uuidv7(now()),
+        url: "https://pay.example.test/p/xyz",
+        expiresAt: iso(now() + 10 * MINUTE),
+      };
+    },
     getSpendAllowance: () => control.allowance,
   });
   const catalogue = createFake(catalogueQuotesMethods, {

@@ -9,7 +9,7 @@ import { cancelRefund, feeShown, paymentPlan, priceOrder, quoteAtConfirmation } 
 import { refuse } from "./refuse";
 import { captureAll, giveBack, giveBackExtra, settle, splitsOf } from "./settle";
 import type { Actor, BookingRow, LineRow, OrderRow, Settlement, Tx } from "./store";
-import { summaryHash } from "./summary";
+import { sha256Hex, summaryHash } from "./summary";
 
 /**
  * Product orders from draft to payment, the customer's status read and cancellation
@@ -492,6 +492,8 @@ export async function paymentLinks(
       refId: order.id,
       amountCents: plan.linkCents,
       part,
+      // D-152: the wallet binds it into the `pay_link` link, so the pay page shows this summary.
+      summaryHash: hash,
       idempotencyKey: `${order.id}:${part}:link:${hash}`,
     },
     call,
@@ -757,6 +759,31 @@ export async function getStatus(
       })),
     };
   });
+}
+
+/**
+ * The short `track` link agent-orchestrator texts when the courier picks the order up (D-153), in
+ * place of the courier's raw URL: only for the user's own delivery order (else NOT_FOUND), made by
+ * auth-security (7 days, multi-use, read-only). Kept nowhere here and never logged. The caller's
+ * key goes to auth-security, hashed into this method's own namespace there: a retry gets the same
+ * link (with a new token); any failure there is UNAVAILABLE (handlers.ts).
+ */
+export async function getTrackLink(deps: Deps, input: In<"getTrackLink">, correlationId: string) {
+  const order = await deps.store.tx(SYSTEM, (tx) => tx.order(input.refId));
+  if (order?.userId !== input.userId || order.fulfilment !== "delivery") {
+    throw refuse("NOT_FOUND");
+  }
+  const link = await deps.clients.auth.createSecureLink(
+    {
+      purpose: "track",
+      userId: order.userId,
+      refType: "order",
+      refId: order.id,
+      idempotencyKey: `track:${await sha256Hex(input.idempotencyKey)}`,
+    },
+    { correlationId, retry: "same-key-once" },
+  );
+  return { url: link.url, expiresAt: link.expiresAt };
 }
 
 /** A trades booking's status (a `B` ref or a booking's id): no address, notes or photos. */

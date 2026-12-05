@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { describe, expect, it, vi } from "vitest";
 
-import worker, { AdminApi, AgentApi, McpApi, WebApi } from "../src/index";
+import worker, { AdminApi, AgentApi, McpApi, SecurePagesApi, WebApi } from "../src/index";
 
 /** The deployed Worker's minute cron: the sweep on the Postgres store, every minute. */
 describe("the cron", () => {
@@ -21,6 +21,13 @@ describe("the entrypoints", () => {
     expect(typeof AgentApi.prototype.markSummaryShown).toBe("function");
     for (const door of [McpApi, AdminApi, WebApi]) {
       expect("markSummaryShown" in door.prototype).toBe(false);
+    }
+  });
+
+  it("getTrackLink is on AgentApi only (D-153: callers agent-orchestrator)", () => {
+    expect(typeof AgentApi.prototype.getTrackLink).toBe("function");
+    for (const door of [McpApi, AdminApi, WebApi, SecurePagesApi]) {
+      expect("getTrackLink" in door.prototype).toBe(false);
     }
   });
 });
