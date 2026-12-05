@@ -1,14 +1,40 @@
 import { z } from "zod";
 
-import { E164, IdempotencyKey, IsoUtc } from "../common/primitives";
+import { OtpPurpose } from "../common/domain";
+import { E164, IdempotencyKey, IsoUtc, Locale, OtpCode } from "../common/primitives";
 import { defineMethods } from "./define";
 
 /**
  * messaging-gateway: the only service that talks to Telnyx. `lookupNumber` wraps Telnyx Number
  * Lookup for auth-security, which blocks wallet approvals after a recent SIM change or port
  * (docs/ALGORITHMS.md §7, §18). `relayModel` is the one route to Telnyx's inference for
- * agent-orchestrator (D-077, D-078 rule 1, D-116).
+ * agent-orchestrator (D-077, D-078 rule 1, D-116). `sendOneTimeCode` texts a one-time code that
+ * auth-security made (D-142 item 1).
  */
+
+/**
+ * The entrypoint auth-security binds to text a one-time code (`sendOneTimeCode`); no other Worker
+ * may (infra/bindings/allow-list.json, D-142 item 1).
+ */
+export const MESSAGING_CODE_ENTRYPOINT = "AuthSecurityCodeApi";
+
+/**
+ * Why a one-time code was not sent. `provider_unavailable`: Telnyx did not take it (429, 503), so
+ * the same key may try again. `send_unknown`: no answer, so it may have been sent; never sent again
+ * under that key. `opted_out`: Telnyx refused the number for a STOP. `provider_refused`: any other
+ * refusal. `in_flight`: another call with the same key is sending it now. `not_sent`: an earlier
+ * call with the same key ended without sending it.
+ */
+export const OtpSendRefusal = z
+  .enum([
+    "provider_unavailable",
+    "send_unknown",
+    "opted_out",
+    "provider_refused",
+    "in_flight",
+    "not_sent",
+  ])
+  .meta({ id: "OtpSendRefusal" });
 
 /**
  * What the lookup found. `unavailable` covers every case where no answer could be had (Telnyx
@@ -180,5 +206,28 @@ export const messagingGatewayMethods = defineMethods("messaging-gateway", {
     sensitiveOutput: ["message"],
     shape: "designed",
     note: "D-116, D-117. Models and region USA (`mode: strict`) are fixed in messaging-gateway's code. `max_tokens` sent to Telnyx is the number's remaining daily allowance less the prompt estimate (or `maxTokens` if lower), recomputed for each try, so all tries stay within the number's day; the model's thinking is not limited per call. A visible reply over 800 tokens is a bad reply. Refusals: `kill_switch` (on: no model call), `number_budget` (the number's turns, or its tokens used + this call's prompt estimate reach its daily limit: verified 40 / 60,000, unverified 10 / 15,000, D-109), `global_ceiling` (the day's spend so far, reported and estimated, has reached 70% of the day's share of the month's budget, for an unverified number, or 100%, for anyone), `model_failed` (the primary, one retry, then the fallback, D-078 rule 8; a 4xx other than 429 is not retried; a visible reply over 800 tokens). Once the spend Telnyx reported reaches 100% of the day's share the kill switch flips and stays on. More than 5 tool calls in a reply are cut to the first 5. agent-orchestrator answers a refusal with its fixed reply.",
+  },
+
+  sendOneTimeCode: {
+    // A text to a person: a write, never retried automatically; the key sends it once.
+    kind: "write",
+    callers: ["auth-security-service"],
+    input: z.strictObject({
+      /** The number auth-security sends the code to (the link's user's, or the vendor staff phone). */
+      phoneE164: E164,
+      /** Made and verified by auth-security only; messaging-gateway never stores or logs it. */
+      code: OtpCode,
+      purpose: OtpPurpose,
+      locale: Locale,
+      idempotencyKey: IdempotencyKey,
+    }),
+    output: z.discriminatedUnion("status", [
+      z.object({ status: z.literal("sent") }),
+      z.object({ status: z.literal("refused"), reason: OtpSendRefusal }),
+    ]),
+    errors: ["VALIDATION_FAILED", "UNAVAILABLE"],
+    sensitive: ["phoneE164", "code"],
+    shape: "designed",
+    note: "D-142 item 1. One fixed text in English or French with the code as its only variable (no free text), sent on messaging-gateway's own Telnyx path (RCS with SMS fallback; SMS until the RCS agent is approved). The key is scoped to the number and must be unique per code (auth-security's challenge id): a repeat of a sent key answers `sent` and sends nothing, even with another code; a repeat after `provider_unavailable` may send. The stored copy masks the code. `sent` means Telnyx took it, not that it was delivered. UNAVAILABLE when its config or database fails before the send.",
   },
 });

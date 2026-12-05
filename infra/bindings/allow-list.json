@@ -8,7 +8,7 @@
     "wallet-payments-service alone and its OrderBookingApi (getSpendAllowance; createSecureLink for pin_approve",
     "and track) by order-booking-service alone (D-085 item 3 and reading 3, step 6 slice 3); its AgentApi (createSecureLink for setup, pin_reset, not_me, unfreeze and factor; the command policy and signals; action records: packages/contracts AUTH_AGENT_ENTRYPOINT) by agent-orchestrator alone (D-128 item 2); its other entrypoints",
     "are named as they are built: until then no Worker may bind those, so a binding added early fails the check.",
-    "messaging-gateway's AuthSecurityLookupApi (lookupNumber) is bound by auth-security-service alone (D-115), and its AgentOrchestratorRelayApi (relayModel, the model relay) by agent-orchestrator alone (D-116).",
+    "messaging-gateway's AuthSecurityLookupApi (lookupNumber) is bound by auth-security-service alone (D-115), its AuthSecurityCodeApi (sendOneTimeCode, the texted one-time code; packages/contracts MESSAGING_CODE_ENTRYPOINT) by auth-security-service alone (D-142 item 1), and its AgentOrchestratorRelayApi (relayModel, the model relay) by agent-orchestrator alone (D-116).",
     "vendor-service is guarded since D-126 item 4: api-gateway binds its VendorPortalApi, catalogue-quotes-service its CatalogueApi, notification-service its NotificationApi; OrderBookingApi to order-booking-service (its caller, bound since step 13; D-126 item 4); AgentApi to agent-orchestrator and WalletApi to wallet-payments-service (D-128 items 2 and 5: getPickupLocation, getAvailability; getPayoutContact); AdminApi gets a row when admin-service binds it.",
     "Changing this file needs the owner's approval.",
     "resources: the real KV namespaces (by id), R2 buckets (by name), Hyperdrive configs (by id) and Secrets Store secrets (by store id/secret name), each with the only Workers that may bind it ('*' = every service); env blocks may bind nothing unlisted, and the top level (local development) only made-up ids: no 32-character hex id and no heydovo- bucket. Hyperdrive ids are added after the role-password job prints them.",
@@ -39,6 +39,7 @@
     },
     "messaging-gateway": {
       "AuthSecurityLookupApi": ["auth-security-service"],
+      "AuthSecurityCodeApi": ["auth-security-service"],
       "AgentOrchestratorRelayApi": ["agent-orchestrator"]
     },
     "notification-service": {

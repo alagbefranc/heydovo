@@ -146,4 +146,64 @@ export const messagingGatewayRpcFixtures: RpcFixtures<typeof messagingGatewayMet
       ],
     },
   },
+  sendOneTimeCode: {
+    input: {
+      valid: [
+        {
+          phoneE164: sample.phone,
+          code: "123456",
+          purpose: "setup",
+          locale: "en",
+          idempotencyKey: sample.idempotencyKey,
+        },
+        {
+          phoneE164: sample.phone,
+          code: "000000",
+          purpose: "vendor_staff_phone",
+          locale: "fr",
+          idempotencyKey: "otp-send-2",
+        },
+      ],
+      invalid: [
+        {},
+        {
+          phoneE164: sample.phone,
+          code: "12345",
+          purpose: "setup",
+          locale: "en",
+          idempotencyKey: sample.idempotencyKey,
+        },
+        {
+          phoneE164: sample.phone,
+          code: "123456",
+          purpose: "setup",
+          locale: "en",
+          idempotencyKey: sample.idempotencyKey,
+          text: "Your code is 123456",
+        },
+        {
+          phoneE164: "416-555-0121",
+          code: "123456",
+          purpose: "setup",
+          locale: "en",
+          idempotencyKey: sample.idempotencyKey,
+        },
+        {
+          userId: sample.userId,
+          code: "123456",
+          purpose: "login",
+          locale: "es",
+          idempotencyKey: sample.idempotencyKey,
+        },
+      ],
+    },
+    output: {
+      valid: [{ status: "sent" }, { status: "refused", reason: "opted_out" }],
+      invalid: [
+        { status: "refused" },
+        { status: "refused", reason: "busy" },
+        { status: "delivered" },
+      ],
+    },
+  },
 };

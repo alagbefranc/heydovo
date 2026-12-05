@@ -623,6 +623,10 @@
     "status": "draft",
     "fingerprint": "cf44d3fbc0f8c0bf"
   },
+  "rpc:messaging-gateway.sendOneTimeCode@1": {
+    "status": "draft",
+    "fingerprint": "188a341454b7b0a5"
+  },
   "rpc:notification-service.sendEmailConfirm@1": {
     "status": "draft",
     "fingerprint": "516ef7d10210d410"
