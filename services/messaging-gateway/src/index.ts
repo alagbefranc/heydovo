@@ -12,6 +12,7 @@ import { createLogger } from "./lib/logger";
 import { uuidv7 } from "./lib/ids";
 import type { Logger } from "./lib/logger";
 import { lookupRpc } from "./lookup";
+import { otpRpc } from "./otp";
 import { handleSend, reapSends } from "./outbound";
 import { handleClosed, unbuiltErasureTarget } from "./privacy";
 import { publishAndReport } from "./publisher";
@@ -36,6 +37,8 @@ import { handleWebhook, sweepMedia } from "./webhook";
  * - RPC, slice 3: `AuthSecurityLookupApi.lookupNumber` (src/lookup.ts), for auth-security alone.
  * - RPC, slice 4: `AgentOrchestratorRelayApi.relayModel` (src/relay.ts), the model relay, for
  *   agent-orchestrator alone. Each entrypoint exposes one method; the default export has none.
+ * - RPC, D-142 item 1: `AuthSecurityCodeApi.sendOneTimeCode` (src/otp.ts), texts auth-security's
+ *   one-time code, for auth-security alone.
  * - slice 5, on the same cron: the Telnyx drift check (src/settings.ts) and alert records in OPS_KV
  *   for ops-monitor (src/alerts.ts, D-118 item 2).
  * - slice 6, on the same cron: the daily retention job (src/retention.ts, docs/ALGORITHMS.md §22).
@@ -183,6 +186,32 @@ export class AuthSecurityLookupApi extends WorkerEntrypoint<Env> {
       },
       () => Date.now(),
     );
+  }
+}
+
+/**
+ * auth-security-service alone (packages/contracts `sendOneTimeCode.callers` and
+ * `MESSAGING_CODE_ENTRYPOINT`; infra/bindings/allow-list.json, D-142 item 1).
+ */
+export class AuthSecurityCodeApi extends WorkerEntrypoint<Env> {
+  async sendOneTimeCode(input: unknown, meta: unknown): Promise<unknown> {
+    return otpRpc(input, meta, (correlationId) => {
+      let log = createLogger({ service: serviceNameOf(this.env), correlationId });
+      let config: ReturnType<typeof loadEnv<typeof Config>>;
+      try {
+        config = loadEnv(Config, this.env, log);
+      } catch {
+        return undefined;
+      }
+      log = createLogger({ service: config.SERVICE_NAME, correlationId, level: config.LOG_LEVEL });
+      return {
+        store: postgresStore(hyperdriveConnect(this.env.HYPERDRIVE)),
+        sender: sender(config),
+        optOutKey: config.OPT_OUT_HASH_KEY,
+        now: () => Date.now(),
+        log,
+      };
+    });
   }
 }
 

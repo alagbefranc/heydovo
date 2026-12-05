@@ -39,7 +39,7 @@ const METHODS: Record<string, string> = {
     "createDraft updateDraft requestConfirmation markSummaryShown createBookingDraft requestBookingConfirmation getStatus cancel switchFulfilment accept decline proposeSubstitution markReady verifyPickupCode updateBookingStatus submitFinalQuote chooseOverCapOption requestExtraConfirmation listVendorOrders listVendorBookings",
   "wallet-payments-service":
     "getBalance createTopUpLink hold capture release createPaymentLink refund getLedger runPayouts createConnectOnboardingLink closeWallet getVendorStatement getCheckoutUrl getChargebackCase submitChargebackEvidence compensateVendor listVendorPayouts getVendorEarnings",
-  "messaging-gateway": "lookupNumber relayModel",
+  "messaging-gateway": "lookupNumber relayModel sendOneTimeCode",
   "notification-service": "sendSecurityCode sendEmailConfirm",
   "delivery-service": "quote book cancel get",
   "reviews-disputes-service":
@@ -74,9 +74,9 @@ describe("the registry holds exactly what the docs list", () => {
     expect(sorted(ALL_EVENTS.map((def) => def.type))).toEqual(sorted(words(EVENTS)));
   });
 
-  it("150 RPC methods across 12 services", () => {
-    expect(Object.values(METHODS).flatMap(words)).toHaveLength(150);
-    expect(ALL_METHODS).toHaveLength(150);
+  it("151 RPC methods across 12 services", () => {
+    expect(Object.values(METHODS).flatMap(words)).toHaveLength(151);
+    expect(ALL_METHODS).toHaveLength(151);
     expect(sorted(Object.keys(RPC))).toEqual(sorted(Object.keys(METHODS)));
     for (const [service, names] of Object.entries(METHODS)) {
       const registered = ALL_METHODS.filter((def) => def.service === service).map(
