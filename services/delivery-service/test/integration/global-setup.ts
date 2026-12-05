@@ -7,6 +7,8 @@ import { fileURLToPath } from "node:url";
 
 import type { TestProject } from "vitest/node";
 
+import { couriersBusy } from "./uber-busy";
+
 /**
  * The real stack for test/integration (no fakes, D-126):
  * - a throwaway Supabase Postgres in Docker (the image scripts/db-test.sh pins) with every
@@ -16,7 +18,9 @@ import type { TestProject } from "vitest/node";
  *   no upload, no Cloudflare credentials) and run beside the test Worker;
  * - Uber Direct's test app, its credentials from this process's environment only and checked
  *   against the test app's ids before any request (`uberCredentials` below). No value is printed.
- * Without Docker or the credentials the tests are skipped with the reason; in CI they fail.
+ * Without Docker or the credentials the tests are skipped with the reason; in CI they fail. One
+ * exception (D-137): when Uber answers that all couriers are busy on the test route, the suite is
+ * skipped with that reason, in CI too, and a warning says so.
  */
 
 declare module "vitest" {
@@ -127,7 +131,69 @@ export function uberCredentials(env: NodeJS.ProcessEnv): UberCredentials | strin
   return { clientId, clientSecret, customerId, testAppCustomerId };
 }
 
-export default function setup(project: TestProject): () => void {
+/**
+ * One quote for the suite's own made-up route (CN Tower to the ROM), asked before anything starts:
+ * true when Uber answers that all couriers are busy there (D-137). One token request; the answer
+ * is read only for its code, and nothing is printed but that.
+ */
+async function uberCouriersBusy(uber: UberCredentials): Promise<boolean> {
+  const form = new URLSearchParams({
+    client_id: uber.clientId,
+    client_secret: uber.clientSecret,
+    grant_type: "client_credentials",
+    scope: "eats.deliveries",
+  });
+  const token = await fetch("https://auth.uber.com/oauth/v2/token", {
+    method: "POST",
+    body: form,
+    redirect: "error",
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!token.ok) return false; // the suite then fails on its own, as before
+  // Never quote a token body in an error: a malformed one reads as no token.
+  const parsed: { access_token?: string } = await token
+    .json<{ access_token?: string }>()
+    .catch(() => ({}));
+  const accessToken = parsed.access_token;
+  const address = (street: string, zip: string) =>
+    JSON.stringify({
+      street_address: [street],
+      city: "Toronto",
+      state: "ON",
+      zip_code: zip,
+      country: "CA",
+    });
+  const quote = await fetch(
+    `https://api.uber.com/v1/customers/${encodeURIComponent(uber.customerId)}/delivery_quotes`,
+    {
+      method: "POST",
+      headers: { authorization: `Bearer ${accessToken ?? ""}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        pickup_address: address("290 Bremner Blvd", "M5V 3L9"),
+        dropoff_address: address("100 Queens Park", "M5S 2C6"),
+        pickup_latitude: 43.6426,
+        pickup_longitude: -79.3871,
+        dropoff_latitude: 43.6677,
+        dropoff_longitude: -79.3948,
+      }),
+      redirect: "error",
+      signal: AbortSignal.timeout(15_000),
+    },
+  );
+  const body: unknown = await quote.json().catch(() => null);
+  // D-127: an answer that says live mode stops the run, the probe's too.
+  if (
+    typeof body === "object" &&
+    body !== null &&
+    "live_mode" in body &&
+    body.live_mode !== false
+  ) {
+    throw new Error("Uber answered in live mode: stopped before anything ran (D-127)");
+  }
+  return couriersBusy(body);
+}
+
+export default async function setup(project: TestProject): Promise<() => void> {
   const uber = uberCredentials(process.env);
   const skip =
     spawnSync("docker", ["info"], { stdio: "ignore" }).status !== 0
@@ -139,6 +205,24 @@ export default function setup(project: TestProject): () => void {
     // In CI a missing dependency is a broken runner, never a green run with nothing tested.
     if (process.env["CI"] !== undefined) throw new Error(`integration tests cannot run: ${skip}`);
     project.provide("integration", { skip: skip ?? "no credentials" });
+    return () => undefined;
+  }
+  // Uber's own "all couriers are busy" (D-137, the owner 2026-12-04): skipped with that reason,
+  // in CI too; every other condition runs the suite as before.
+  // A network error or timeout here runs the suite, which fails or passes on its own (D-137);
+  // only the live-mode stop is thrown.
+  const busy = await uberCouriersBusy(uber).catch((error: unknown) => {
+    if (error instanceof Error && error.message.includes("live mode")) throw error;
+    return false;
+  });
+  if (busy) {
+    const reason =
+      "Uber's test app answers that all couriers are currently busy on the test route (D-137)";
+    // Printed (a warning annotation in CI): a skipped file shows no title, so the reason goes here.
+    process.stderr.write(
+      `${process.env["CI"] === undefined ? "" : "::warning::"}skipped: ${reason}\n`,
+    );
+    project.provide("integration", { skip: reason });
     return () => undefined;
   }
   const container = `heydovo-delivery-it-${hex(4)}`;
