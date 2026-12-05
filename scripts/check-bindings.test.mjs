@@ -648,6 +648,25 @@ test("no public address: workers_dev and preview_urls off, routes only as listed
     service("wallet-payments-service", { routes: ["heydovo.com/l/*"] }),
     fails(/route heydovo.com\/l\/\* is not on the allow-list for wallet-payments-service/),
   );
+  // The wallet's Stripe webhook host (D-140): staging only, never production or another Worker.
+  const walletHost = [{ pattern: "wallet-staging.heydovo.com", custom_domain: true }];
+  withRepo(service("wallet-payments-service", { routes: walletHost }), ok);
+  withRepo(
+    {
+      "services/wallet-payments-service/wrangler.jsonc": JSON.stringify({
+        name: "heydovo-wallet-payments-service",
+        ...PRIVATE,
+        env: { prod: { ...PRIVATE, routes: walletHost } },
+      }),
+    },
+    fails(
+      /route wallet-staging.heydovo.com is not on the allow-list for wallet-payments-service in prod/,
+    ),
+  );
+  withRepo(
+    service("order-booking-service", { routes: walletHost }),
+    fails(/route wallet-staging.heydovo.com is not on the allow-list for order-booking-service/),
+  );
   withRepo(
     service("user-service", {
       routes: [{ pattern: "template-staging.heydovo.com", custom_domain: true }],
