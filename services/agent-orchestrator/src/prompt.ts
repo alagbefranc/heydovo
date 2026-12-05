@@ -8,7 +8,7 @@ import type { RelayMessage } from "./types";
  * the model only as handles (src/state.ts).
  */
 
-export const PROMPT_VERSION = "2026-12-05.2";
+export const PROMPT_VERSION = "2026-12-05.3";
 
 /** What our code knows of the account, for the prompt (never text from the person). */
 export type AccountNote =
@@ -25,10 +25,33 @@ function accountLine(account: AccountNote): string {
   }
 }
 
+/**
+ * What our code knows of this conversation's orders, for the prompt (never vendor or customer
+ * text): whether a summary waits for approval (sent under 30 minutes ago), and the latest order or
+ * booking whose secure link our code texted. Status updates never reach the history (they carry
+ * vendor text), so the model is told to ask `track` (staging 2026-12-05: a delivered order's
+ * "Thanks" was met with a request to approve its summary again).
+ */
+export interface ConversationNote {
+  waiting: "order" | "booking" | undefined;
+  latest: { refType: "order" | "booking"; ref: string } | undefined;
+}
+
+export function conversationLines(note: ConversationNote): string {
+  const summary =
+    note.waiting === undefined
+      ? "Summary: none is waiting for approval."
+      : `Summary: a${note.waiting === "order" ? "n order" : " booking"} summary was sent and waits for the person's approval.`;
+  if (note.latest === undefined) return summary;
+  const ref = note.latest.ref.replace(/[^A-Za-z0-9]/g, "").slice(0, 12);
+  return `${summary}\nLatest: ${note.latest.refType} ${ref} (its secure link was sent; its status may have changed since, so call track before saying anything about how it is going).`;
+}
+
 export function systemPrompt(
   locale: Locale,
   firstName?: string,
   account: AccountNote = { kind: "unknown" },
+  conversation?: ConversationNote,
 ): string {
   const language = locale === "fr" ? "French (Canadian)" : "English";
   // The customer chose their name: letters, spaces, apostrophes and hyphens only, never instructions.
@@ -56,7 +79,9 @@ export function systemPrompt(
     "12. To order: search_products, then for delivery get_delivery_quote with the item's location, then create_order_draft with the store, items, fulfilment and quote. Our system sends the summary itself; do not repeat its prices. If delivery is refused (no_delivery_offer_pickup), offer pickup; if it needs a phone number (phone_required_offer_pickup), say plainly that saving one by chat is not possible yet and offer pickup.",
     "13. To book a tradesperson: search_services, then create_booking_draft with the pro, the service and a time in UTC, worked out from the 'now' search_services gives (local time and its offset). If that time is taken, offer the free times the tool gives, naming each by its 'when', and pass its 'at' back as given.",
     "14. When the person says they paid, or asks how an order or booking is going, call track (ref null for the latest one, or the ref they give) and answer from its status; never call confirm_order or confirm_booking for that. If a confirm tool answers already_confirmed, tell them its status plainly and never ask them to approve it again; awaiting_payment means it is not paid yet and the secure link already sent is still the way to pay; cancelled or summary_expired means it will not go ahead, so offer to start again. summary_waiting_for_another_draft means you named the wrong draft: only if the person's latest message approves that waiting summary, call the confirm tool of its kind (confirm_order for an order, confirm_booking for a booking) with the waiting draftId; if they said they paid or asked how something is going, call track instead. A status answer's kind says whether it is an order or a booking.",
+    "15. The 'Summary:' and 'Latest:' lines below come from our system. Never ask the person to approve a summary unless the 'Summary:' line says one is waiting (if none is and they still want it, make a new draft); once approved, our system sends the secure link and its status updates itself.",
     accountLine(account),
+    conversation === undefined ? "" : conversationLines(conversation),
   ]
     .filter((line) => line !== "")
     .join("\n");
@@ -94,8 +119,12 @@ export function buildMessages(
   history: readonly RelayMessage[],
   firstName?: string,
   account?: AccountNote,
+  conversation?: ConversationNote,
 ): RelayMessage[] {
-  return [{ role: "system", content: systemPrompt(locale, firstName, account) }, ...history];
+  return [
+    { role: "system", content: systemPrompt(locale, firstName, account, conversation) },
+    ...history,
+  ];
 }
 
 /** A customer's message as it enters the history: masked by the gateway, scrubbed again here. */

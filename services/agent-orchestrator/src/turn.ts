@@ -283,15 +283,44 @@ export async function runTurn(
       now: ctx.now,
     });
     if (decision.result === "approved") {
-      const draftId = state.handles[state.pending.draft] ?? "";
+      const { draft, refType } = state.pending;
+      const draftId = state.handles[draft] ?? "";
       // order-booking failing (CONFLICT, UNAVAILABLE, a bad answer) is error.generic, never silence.
-      const result = await confirm(state.pending.refType, draftId, ctx).catch((error: unknown) => {
+      const result = await confirm(refType, draftId, ctx).catch((error: unknown) => {
         deps.log.warn("confirm_failed", {
           errorType: error instanceof Error ? error.name : "unknown",
         });
-        return { result: {}, endTurn: false };
+        return { result: { ok: false, error: "failed" }, endTurn: false };
       });
-      commitHistory(state, [...state.history, customerTurn(text || "(tapped the button)")], now);
+      // The history keeps the confirm call and its result as the model path does, so a later
+      // turn knows the summary was approved and what came of it (staging 2026-12-05: with only
+      // "Yes" kept, the model asked for approval again after the order was delivered).
+      const name = refType === "order" ? "confirm_order" : "confirm_booking";
+      const callId = `fast_${String(seq)}`;
+      commitHistory(
+        state,
+        [
+          ...state.history,
+          customerTurn(text || "(tapped the button)"),
+          {
+            role: "assistant",
+            content: null,
+            tool_calls: [
+              {
+                id: callId,
+                type: "function",
+                function: { name, arguments: JSON.stringify({ draftId: draft }) },
+              },
+            ],
+          },
+          {
+            role: "tool",
+            tool_call_id: callId,
+            content: untrusted(`tool:${name}`, JSON.stringify(result.result)),
+          },
+        ],
+        now,
+      );
       return done("consent_fast_path", result.endTurn === true ? ctx.outgoing : [generic()]);
     }
   }
@@ -318,11 +347,24 @@ export async function runTurn(
 
   while (modelCalls < MAX_MODEL_CALLS) {
     modelCalls += 1;
+    // Read at each call: a tool this turn may have sent a summary or a link.
+    const pending = state.pending;
+    const latest = state.refs?.at(-1);
     const messages = buildMessages(
       locale,
       note === undefined ? history : [...history, note],
       firstName,
       accountNote,
+      {
+        waiting:
+          // A summary waiting for a first name (D-129) is asked for the name, not approval.
+          pending !== undefined &&
+          pending.needsName !== true &&
+          now - pending.shownAt < SUMMARY_TTL_MS
+            ? pending.refType
+            : undefined,
+        latest: latest === undefined ? undefined : { refType: latest.refType, ref: latest.ref },
+      },
     );
     const out = await deps.relay(
       {
