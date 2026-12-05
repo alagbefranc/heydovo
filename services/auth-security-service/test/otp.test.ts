@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { createHandlers } from "../src/handlers";
 import { uuidv7 } from "../src/lib/ids";
-import { LINK_OTP_PURPOSE, newOtpCode, noOtpSender, otpHasherFrom } from "../src/otp";
+import { LINK_OTP_PURPOSE, newOtpCode, noOtpSender, OtpNotSent, otpHasherFrom } from "../src/otp";
 import { addLink, block, meta, NOW } from "./helpers";
 import { pinRow } from "./pin-helpers";
 import type { TestDeps } from "./helpers";
@@ -53,7 +53,14 @@ describe("startOtp", () => {
     const out = await start(d, token);
     expect(out).toMatchObject({ expiresAt: new Date(NOW + 5 * MIN).toISOString(), sendsLeft: 2 });
     expect(d.otpSender.sent).toHaveLength(1);
-    expect(d.otpSender.sent[0]).toMatchObject({ toE164: PHONE, purpose: "setup", locale: "fr" });
+    expect(d.otpSender.sent[0]).toMatchObject({
+      toE164: PHONE,
+      purpose: "setup",
+      locale: "fr",
+      // The challenge id is messaging-gateway's key: unique per code (D-142 item 1).
+      idempotencyKey: out.challengeId,
+    });
+    expect(d.otpSender.sent[0]?.correlationId).toMatch(/^[0-9a-f-]{36}$/);
     expect(d.otpSender.sent[0]?.code).toMatch(/^\d{6}$/);
     const row = d.pinStore.otps[0];
     expect(row).toMatchObject({ id: out.challengeId, linkId: link.id, userId: link.userId });
@@ -173,6 +180,20 @@ describe("startOtp", () => {
     d.otpSender.fail = true;
     await expect(start(d, token)).rejects.toMatchObject({ code: "UNAVAILABLE" });
     expect(d.pinStore.otps[0]?.consumedAt).toBeDefined();
+  });
+
+  it("logs why messaging-gateway did not send (the contract's reason), never the code", async () => {
+    const d = await deps();
+    const { token } = await linkOf(d);
+    const codes: string[] = [];
+    d.otpSender.send = (message) => {
+      codes.push(message.code);
+      return Promise.reject(new OtpNotSent("opted_out"));
+    };
+    await expect(start(d, token)).rejects.toMatchObject({ code: "UNAVAILABLE" });
+    const logs = d.logs.join("\n");
+    expect(logs).toContain("one-time code not sent: opted_out");
+    expect(logs).not.toContain(codes[0] ?? "none");
   });
 
   it("a page never names a phone; vendor-service only names one, for its own purpose", async () => {

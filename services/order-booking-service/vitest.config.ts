@@ -24,6 +24,7 @@ export default defineConfig({
           VENDORS: () => new Response("not running in these tests", { status: 503 }),
           USERS: () => new Response("not running in these tests", { status: 503 }),
           CATALOGUE: () => new Response("not running in these tests", { status: 503 }),
+          WALLET: () => new Response("not running in these tests", { status: 503 }),
         },
         // Test only: the staging block's tax table, so test/tax.test.ts checks it too (D-138).
         bindings: {

@@ -8,7 +8,7 @@ import { uuidv7 } from "./lib/ids";
 import { cancelRefund, feeShown, paymentPlan, priceOrder, quoteAtConfirmation } from "./money";
 import { refuse } from "./refuse";
 import { captureAll, giveBack, giveBackExtra, settle, splitsOf } from "./settle";
-import type { Actor, LineRow, OrderRow, Settlement, Tx } from "./store";
+import type { Actor, BookingRow, LineRow, OrderRow, Settlement, Tx } from "./store";
 import { summaryHash } from "./summary";
 
 /**
@@ -454,11 +454,12 @@ export const switchFulfilment = (
 /** Creates the PIN link (a saved card) or the payment link for an amount, bound to its summary. */
 export async function paymentLinks(
   deps: Deps,
-  order: OrderRow,
+  order: { id: string; userId: string },
   plan: OrderRow["paymentPlan"],
   hash: string,
   part: "order" | "delivery_extra",
   correlationId: string,
+  refType: "order" | "booking" = "order",
 ): Promise<{ pinLinkUrl?: string; payLinkUrl?: string; expiresAt: string }> {
   const call = { correlationId, retry: "same-key-once" as const };
   if (plan.walletCents > 0) {
@@ -467,7 +468,7 @@ export async function paymentLinks(
         {
           purpose: "pin_approve",
           userId: order.userId,
-          refType: "order",
+          refType,
           refId: order.id,
           amountCents: plan.walletCents,
           summaryHash: hash,
@@ -487,7 +488,7 @@ export async function paymentLinks(
   const link = await deps.clients.wallet.createPaymentLink(
     {
       userId: order.userId,
-      refType: "order",
+      refType,
       refId: order.id,
       amountCents: plan.linkCents,
       part,
@@ -623,62 +624,114 @@ async function hasFirstName(deps: Deps, userId: string, correlationId: string): 
  * `updatedAt`; a new summary (updateDraft, switchFulfilment) sets both again, so an old mark never
  * counts for it. Its 30 minutes are the usual window on `summaryShownAt`.
  */
-const markedShown = (order: OrderRow) => order.summaryShownAt.getTime() > order.updatedAt.getTime();
+export const markedShown = (draft: { summaryShownAt: Date; updatedAt: Date }) =>
+  draft.summaryShownAt.getTime() > draft.updatedAt.getTime();
 
 /**
  * The agent's code sent the summary (D-128 item 2): its `summaryTtlMin` counts from now (§4), so
  * requestConfirmation's "shown less than 30 minutes ago" is checked against when it was sent. Only
- * the current summary, and only while it lives: an expired one is never brought back.
+ * the current summary, and only while it lives: an expired one is never brought back. An order's
+ * or a trades booking's draft (D-131): the draft id says which.
  */
 export async function markSummaryShown(
   deps: Deps,
   input: In<"markSummaryShown">,
   _correlationId: string,
 ) {
-  return keyed(deps, SYSTEM, "markSummaryShown", input, (k) =>
-    withOrder(
+  return keyed(deps, SYSTEM, "markSummaryShown", input, async (k) => {
+    const settings = await deps.settings();
+    const isOrder = (await deps.store.tx(SYSTEM, (tx) => tx.order(input.draftId))) !== undefined;
+    if (isOrder) {
+      return withOrder(
+        deps,
+        SYSTEM,
+        input.draftId,
+        (tx, order) => recordKey(tx, k, markShown(deps, order, input.summaryHash, settings)),
+        { key: k },
+      );
+    }
+    return withBooking(
       deps,
-      SYSTEM,
       input.draftId,
-      async (tx, order) => {
-        if (order.status !== "SUMMARY_SHOWN") throw refuse("INVALID_TRANSITION");
-        const settings = await deps.settings();
-        // Marked only within `summaryTtlMin` of being priced (`updatedAt`: the draft's last change,
-        // which a mark leaves alone), so a summary never lives more than twice that, however often
-        // it is marked; and only while it lives.
-        const ttl = settings.summaryTtlMin * MINUTE;
-        if (
-          order.summaryHash !== input.summaryHash ||
-          deps.now() > order.summaryShownAt.getTime() + ttl ||
-          deps.now() > order.updatedAt.getTime() + ttl
-        ) {
-          throw refuse("SUMMARY_CHANGED");
-        }
-        // Always past `updatedAt`, so the mark is seen even within the millisecond of pricing.
-        order.summaryShownAt = new Date(Math.max(deps.now(), order.updatedAt.getTime() + 1));
-        return recordKey(tx, k, {
-          draftId: order.id,
-          summaryHash: order.summaryHash,
-          summaryExpiresAt: new Date(
-            order.summaryShownAt.getTime() + settings.summaryTtlMin * MINUTE,
-          ).toISOString(),
-        });
-      },
-      { key: k },
-    ),
+      (tx, booking) => recordKey(tx, k, markShown(deps, booking, input.summaryHash, settings)),
+      k,
+    );
+  });
+}
+
+/** The mark itself, on a locked draft (an order's or a booking's). */
+function markShown(
+  deps: Deps,
+  draft: { id: string; status: string; summaryHash: string; summaryShownAt: Date; updatedAt: Date },
+  summaryHash: string,
+  settings: { summaryTtlMin: number },
+) {
+  if (draft.status !== "SUMMARY_SHOWN") throw refuse("INVALID_TRANSITION");
+  // Marked only within `summaryTtlMin` of being priced (`updatedAt`: the draft's last change,
+  // which a mark leaves alone), so a summary never lives more than twice that, however often
+  // it is marked; and only while it lives.
+  const ttl = settings.summaryTtlMin * MINUTE;
+  if (
+    draft.summaryHash !== summaryHash ||
+    deps.now() > draft.summaryShownAt.getTime() + ttl ||
+    deps.now() > draft.updatedAt.getTime() + ttl
+  ) {
+    throw refuse("SUMMARY_CHANGED");
+  }
+  // Always past `updatedAt`, so the mark is seen even within the millisecond of pricing.
+  draft.summaryShownAt = new Date(Math.max(deps.now(), draft.updatedAt.getTime() + 1));
+  return {
+    draftId: draft.id,
+    summaryHash: draft.summaryHash,
+    summaryExpiresAt: new Date(draft.summaryShownAt.getTime() + ttl).toISOString(),
+  };
+}
+
+/**
+ * Runs `work` on the locked booking and saves it, the keyed call's claim first; NOT_FOUND when
+ * absent. As system: the agent's and Meta Muse's doors act for the customer (as orders' `withOrder`).
+ */
+export async function withBooking<T>(
+  deps: Deps,
+  bookingId: string,
+  work: (tx: Tx, booking: BookingRow) => T | Promise<T>,
+  key?: Key,
+  eventId?: string,
+): Promise<T> {
+  return deps.store.tx(
+    SYSTEM,
+    async (tx) => {
+      if (key !== undefined) await claimKey(tx, key);
+      if (eventId !== undefined && !(await tx.recordEvent(eventId))) throw new Replay(undefined);
+      const booking = await tx.booking(bookingId, true);
+      if (booking === undefined) throw refuse("NOT_FOUND");
+      const result = await work(tx, booking);
+      await tx.saveBooking(booking);
+      return result;
+    },
+    "write",
   );
 }
 
 /** Never the pickup code, nor anything that would let someone collect the order (§16). */
-export async function getStatus(deps: Deps, input: In<"getStatus">) {
+export async function getStatus(
+  deps: Deps,
+  input: In<"getStatus">,
+  _correlationId?: string,
+  door: { linkOwner?: boolean } = {},
+) {
+  // The secure pages (D-142 item 1): the link's own order or booking, for the link's own person,
+  // both from the verified link; without either nothing is shown.
+  if (door.linkOwner === true && (input.refId === undefined || input.userId === undefined)) {
+    throw refuse("NOT_FOUND");
+  }
   return deps.store.tx(SYSTEM, async (tx) => {
     const order =
       input.refId !== undefined
         ? await tx.order(input.refId)
         : await tx.orderByRef(input.ref ?? "");
-    if (order === undefined || (input.userId !== undefined && order.userId !== input.userId)) {
-      throw refuse("NOT_FOUND");
-    }
+    if (order === undefined) return bookingStatus(tx, input);
+    if (input.userId !== undefined && order.userId !== input.userId) throw refuse("NOT_FOUND");
     const timeline = (await tx.statusEvents("order", order.id)).slice(-40);
     return {
       refType: "order" as const,
@@ -704,6 +757,27 @@ export async function getStatus(deps: Deps, input: In<"getStatus">) {
       })),
     };
   });
+}
+
+/** A trades booking's status (a `B` ref or a booking's id): no address, notes or photos. */
+async function bookingStatus(tx: Tx, input: In<"getStatus">) {
+  const booking =
+    input.refId !== undefined
+      ? await tx.booking(input.refId)
+      : await tx.bookingByRef(input.ref ?? "");
+  if (booking === undefined || (input.userId !== undefined && booking.userId !== input.userId)) {
+    throw refuse("NOT_FOUND");
+  }
+  const timeline = (await tx.statusEvents("booking", booking.id)).slice(-40);
+  return {
+    refType: "booking" as const,
+    refId: booking.id,
+    ref: booking.ref,
+    status: booking.status as OrderRow["status"],
+    vendorName: booking.vendorName,
+    totals: booking.totals,
+    timeline: timeline.map((e) => ({ status: e.to as OrderRow["status"], at: e.at.toISOString() })),
+  };
 }
 
 /**

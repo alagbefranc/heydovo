@@ -399,7 +399,14 @@ export function captureLogs(): { lines: string[]; logger: (correlationId: string
 /** The test double the brief allows (D-082 item 4): it keeps what it was asked to send, in memory. */
 export interface FakeOtpSender extends OtpSender {
   ready: boolean;
-  sent: { toE164: string; code: string; purpose: string; locale: string }[];
+  sent: {
+    toE164: string;
+    code: string;
+    purpose: string;
+    locale: string;
+    idempotencyKey: string;
+    correlationId: string;
+  }[];
   fail: boolean;
 }
 
@@ -408,9 +415,9 @@ export function fakeOtpSender(): FakeOtpSender {
     ready: true,
     sent: [],
     fail: false,
-    send(message) {
+    send(message, correlationId) {
       if (sender.fail) return Promise.reject(new Error("send failed"));
-      sender.sent.push({ ...message });
+      sender.sent.push({ ...message, correlationId });
       return Promise.resolve();
     },
   };

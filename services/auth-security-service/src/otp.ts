@@ -37,26 +37,42 @@ import { hex, sameBytes as sameHex } from "./lib/bytes";
  *   (`otp_verified_at`, which `resolveLink` reports and a `stepUp: "otp"` route needs).
  * - vendor-service names a phone, for `vendor_staff_phone` only (no link). Its entrypoint is not
  *   built: a new guarded entrypoint needs the owner (the caller table's row).
- * - Codes have no sender until messaging-gateway (step 8, D-082 item 4). No event may carry a
- *   one-time code (packages/contracts CLAUDE.md, "Secrets"), so the code is never put in the outbox
- *   as `message.send`: it goes to `OtpSender`, whose only implementation for now is a test double.
- *   The deployed Worker has `noOtpSender`, so `startOtp` answers UNAVAILABLE before anything is
- *   written. No method, error or log ever carries a code.
+ * - No event may carry a one-time code (packages/contracts CLAUDE.md, "Secrets"), so the code is
+ *   never put in the outbox as `message.send`: it goes to `OtpSender`, messaging-gateway's
+ *   `sendOneTimeCode` over the MESSAGING_CODE binding (src/messaging-gateway.ts, D-142 item 1).
+ *   Without that binding the Worker has `noOtpSender`, so `startOtp` answers UNAVAILABLE before
+ *   anything is written. No method, error or log ever carries a code.
  */
 
 /** Delivers a one-time code. Never logs or returns it. */
 export interface OtpSender {
   /** False while no sender exists: `startOtp` refuses before writing anything. */
   readonly ready: boolean;
-  send(message: {
-    toE164: string;
-    code: string;
-    purpose: OtpPurposeName;
-    locale: Locale;
-  }): Promise<void>;
+  /** `idempotencyKey`: the challenge id, unique per code (D-142 item 1). Throws unless sent. */
+  send(
+    message: {
+      toE164: string;
+      code: string;
+      purpose: OtpPurposeName;
+      locale: Locale;
+      idempotencyKey: string;
+    },
+    correlationId: string,
+  ): Promise<void>;
 }
 
-/** The deployed stand-in until messaging-gateway exists (step 8): there is no sender. */
+/**
+ * messaging-gateway answered but did not send: its reason is the contract's fixed enum
+ * (`OtpSendRefusal`), so it may be logged; never the code or the number.
+ */
+export class OtpNotSent extends Error {
+  constructor(readonly reason: string) {
+    super("one-time code not sent");
+    this.name = "OtpNotSent";
+  }
+}
+
+/** Without messaging-gateway's MESSAGING_CODE binding there is no sender (src/index.ts). */
 export const noOtpSender: OtpSender = {
   ready: false,
   send: () => Promise.reject(new Error("no one-time code sender")),
@@ -273,12 +289,18 @@ export async function startOtp(
   if ("retry" in outcome) return outcome.retry;
 
   try {
-    await deps.otpSender.send({ toE164: phoneE164, code: outcome.code, purpose, locale });
-  } catch {
-    // Not sent: end the challenge so no code is left waiting, then fail closed. It still counts
-    // toward the send limit, so a failing sender cannot be used to send without a limit.
+    await deps.otpSender.send(
+      { toE164: phoneE164, code: outcome.code, purpose, locale, idempotencyKey: outcome.id },
+      correlationId,
+    );
+  } catch (error) {
+    // Not sent (a refusal, `send_unknown` or no reply counts as not sent): end the challenge so
+    // no code is left waiting, then fail closed. It still counts toward the send limit, so a
+    // failing sender cannot be used to send without a limit. The log names the contract's reason
+    // (`opted_out` is not an outage); any other failure is logged without its text.
     await deps.pinStore.transaction((tx) => tx.otpConsume(outcome.id)).catch(() => undefined);
-    throw invariant("UNAVAILABLE", "one-time code not sent");
+    const why = error instanceof OtpNotSent ? `: ${error.reason}` : "";
+    throw invariant("UNAVAILABLE", `one-time code not sent${why}`);
   }
   return {
     challengeId: outcome.id,

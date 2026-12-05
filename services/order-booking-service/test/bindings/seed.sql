@@ -70,6 +70,13 @@ insert into vendors.calendar_slots (id, vendor_id, starts_at, ends_at)
 values ('00000000-0000-7000-8000-0000000000e9', '00000000-0000-7000-8000-0000000000b6',
   date_trunc('hour', now()) + interval '2 days',
   date_trunc('hour', now()) + interval '2 days 2 hours'),
+  -- Two more, later, for the confirmation tests (holdSlot keeps them); the first stays free.
+  ('00000000-0000-7000-8000-0000000000eb', '00000000-0000-7000-8000-0000000000b6',
+  date_trunc('hour', now()) + interval '3 days',
+  date_trunc('hour', now()) + interval '3 days 2 hours'),
+  ('00000000-0000-7000-8000-0000000000ec', '00000000-0000-7000-8000-0000000000b6',
+  date_trunc('hour', now()) + interval '4 days',
+  date_trunc('hour', now()) + interval '4 days 2 hours'),
   -- A free slot already started: getAvailability still lists it; the draft must not take it.
   ('00000000-0000-7000-8000-0000000000ea', '00000000-0000-7000-8000-0000000000b6',
   date_trunc('hour', now()) - interval '1 hour', date_trunc('hour', now()) + interval '1 hour');
