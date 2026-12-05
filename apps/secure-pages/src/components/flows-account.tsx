@@ -6,6 +6,7 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 
 import { LEGAL_VERSION } from "../config/legal";
 import { createApi, newIdempotencyKey } from "../lib/api";
+import { setupPinStep } from "../lib/flow";
 import { type Messages, fill, legalHref } from "../lib/i18n";
 import {
   type RegistrationOptions,
@@ -299,6 +300,32 @@ export function SetupFlow(): ReactNode {
             <MainButton label={t.continue} busy={busy} />
           </ActionBar>
         </StepForm>
+      </Screen>
+    );
+  }
+
+  if (step === "pin" && setupPinStep(view.pinState) === "existing") {
+    // Setup resumed (D-147): the PIN already chosen, once; a wrong one stays on the step, a lock
+    // turns the page into the lock screen (useAction).
+    return (
+      <Screen title={t.pinExistingTitle} lede={t.pinExistingBody} art="key">
+        <PinStep
+          action={t.continue}
+          busy={busy}
+          serverError={error}
+          onSubmit={(pin) =>
+            void run(
+              () => api.call("setPin", { pin, pinConfirm: pin }),
+              (data) => {
+                setTicket(data.registrationTicket);
+                setStep(data.registrationTicket === undefined ? "done" : "passkey");
+              },
+              [],
+              undefined,
+              PIN_CALL,
+            )
+          }
+        />
       </Screen>
     );
   }

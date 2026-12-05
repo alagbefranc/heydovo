@@ -550,6 +550,56 @@ const CODE_ROUTES = {
 const purposeSent = (calls: { path: string; body: unknown }[]) =>
   (calls.find((c) => c.path === `${AUTH}/startOtp`)?.body as { purpose?: string }).purpose;
 
+test.describe("setup resumed with the existing PIN (D-147)", () => {
+  const routes = {
+    [`${AUTH}/resolveLink`]: view("setup", { pinState: "ok" }),
+    ...CODE_ROUTES,
+    "user-service/recordConsent": { body: { ok: true } },
+  };
+  const agree = async (page: Page) => {
+    await passCode(page);
+    await page.getByText(en.consentTerms).click();
+    await page.getByText(en.consentPrivacy).click();
+    await page.getByRole("button", { name: en.continue }).click();
+  };
+
+  test("asks for the PIN once (one field), a wrong one says so, the right one goes on", async ({
+    page,
+  }) => {
+    const gw = await fakeServices(page, {
+      ...routes,
+      [`${AUTH}/setPin`]: (_b, n) => (n === 1 ? err("PIN_INCORRECT") : { body: { ok: true } }),
+    });
+    await page.goto(PAGE);
+    await agree(page);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.pinExistingTitle);
+    await expect(page.getByLabel(en.pinConfirmLabel)).toHaveCount(0);
+    await expectAccessible(page);
+    await page.getByLabel(en.pinLabel, { exact: true }).fill("4826");
+    await page.getByRole("button", { name: en.continue }).click();
+    await expect(page.getByText(en.pinIncorrect)).toBeVisible();
+    await page.getByLabel(en.pinLabel, { exact: true }).fill("4862");
+    await page.getByRole("button", { name: en.continue }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.setupDoneTitle);
+    const bodies = gw.calls
+      .filter((c) => c.path === `${AUTH}/setPin`)
+      .map((c) => c.body as { pin: string; pinConfirm: string });
+    expect(bodies.map((b) => [b.pin, b.pinConfirm])).toEqual([
+      ["4826", "4826"],
+      ["4862", "4862"],
+    ]);
+  });
+
+  test("a PIN locked on this try shows the lock screen", async ({ page }) => {
+    await fakeServices(page, { ...routes, [`${AUTH}/setPin`]: err("PIN_LOCKED", 423) });
+    await page.goto(PAGE);
+    await agree(page);
+    await page.getByLabel(en.pinLabel, { exact: true }).fill("4826");
+    await page.getByRole("button", { name: en.continue }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.lockedTitle);
+  });
+});
+
 test.describe("setup, the rest", () => {
   const routes = {
     [`${AUTH}/resolveLink`]: view("setup", { pinState: "not_set" }),
