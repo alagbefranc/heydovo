@@ -402,6 +402,65 @@ describe.skipIf(skip !== undefined)(`shopping over real bindings (${skip ?? "rea
     },
   );
 
+  it("a chat yes to a real summary: the fast path keeps its confirm call and order-booking's answer in the history", async () => {
+    // A real shown draft of the shopper's (create_order_draft against order-booking).
+    const { ctx, item, store } = await searched();
+    const drafted = await runTool(
+      "create_order_draft",
+      JSON.stringify({
+        vendorId: store,
+        items: [{ productId: item, qty: 1 }],
+        fulfilment: "pickup",
+        addressId: null,
+        deliveryQuoteId: null,
+      }),
+      ctx,
+    );
+    expect(drafted.result).toEqual({ ok: true, status: "summary_sent" });
+    const draft = ctx.state.pending?.draft;
+    // Its own fictional number, already welcomed, the summary its latest message: the fast path.
+    const phone = "+16135550128";
+    const stub = env.CONVERSATIONS.get(env.CONVERSATIONS.idFromName(phone));
+    await runInDurableObject(stub, async (_i: ConversationDO, c) => {
+      await c.storage.put("state", {
+        ...ctx.state,
+        seq: ctx.state.pending?.seq ?? 0,
+        welcomed: true,
+      } satisfies ConversationState);
+    });
+    const out = await stub.receive({
+      phoneE164: phone,
+      correlationId: uuidv7(),
+      inbound: {
+        providerMessageId: `msg-${uuidv7()}`,
+        type: "text",
+        textRedacted: "Yes",
+        redactions: [],
+      },
+    });
+    expect(out).toMatchObject({ path: "consent_fast_path", modelCalls: 0 });
+    const state = await runInDurableObject(stub, async (_i: ConversationDO, c) =>
+      c.storage.get<ConversationState>("state"),
+    );
+    const [yes, call, result] = state?.history.slice(-3) ?? [];
+    expect(yes).toEqual({ role: "user", content: "Yes" });
+    expect(call).toMatchObject({
+      role: "assistant",
+      tool_calls: [
+        { function: { name: "confirm_order", arguments: `{"draftId":"${String(draft)}"}` } },
+      ],
+    });
+    expect(result).toMatchObject({ role: "tool" });
+    // order-booking's real answer is what is recorded. wallet-payments (Stripe) is not running in
+    // these tests, so order-booking cannot make the payment link: the failure is recorded and the
+    // summary stays open. The link_sent branch needs wallet-payments with a Stripe sandbox here
+    // (not yet wired; reported as open).
+    expect(out.outgoing.map((m) => m.source)).toEqual(["error.generic"]);
+    expect(result?.content).toContain('"ok":false');
+    expect(result?.content).not.toContain("link_sent");
+    expect(state?.pending?.draft).toBe(draft);
+  });
+
   it("a number that changes hands starts fresh, and the earlier person's row, logs and routes go (D-135)", async () => {
     const stub = env.CONVERSATIONS.get(env.CONVERSATIONS.idFromName(SHOPPER));
     const doKey = stub.id.toString();
