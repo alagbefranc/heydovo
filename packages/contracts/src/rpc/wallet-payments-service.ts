@@ -219,23 +219,30 @@ export const walletPaymentsMethods = defineMethods("wallet-payments-service", {
   createPaymentLink: {
     kind: "write",
     callers: ["order-booking-service"],
-    input: z.strictObject({
-      userId: Uuid,
-      refType: RefType,
-      refId: Uuid,
-      amountCents: PositiveCents,
-      part: PaymentPart.optional(),
-      /** The summary the customer said YES to, bound into the `pay_link` secure link (D-152, §8). */
-      summaryHash: SummaryHash.optional(),
-      idempotencyKey: IdempotencyKey,
-    }),
+    input: z
+      .strictObject({
+        userId: Uuid,
+        refType: RefType,
+        refId: Uuid,
+        amountCents: PositiveCents,
+        part: PaymentPart.optional(),
+        /** The summary the customer said YES to, bound into the `pay_link` secure link (D-152, §8). */
+        summaryHash: SummaryHash.optional(),
+        /** Bookings only: when the booked slot ends, for the 5-day rule (D-152). Left out for orders. */
+        slotEndsAt: IsoUtc.optional(),
+        idempotencyKey: IdempotencyKey,
+      })
+      .refine((input) => input.refType === "booking" || input.slotEndsAt === undefined, {
+        message: "Only a booking carries slotEndsAt",
+        path: ["slotEndsAt"],
+      }),
     // With PAY_LINK_MODE=embedded the URL is a Hey Dovo `pay_link` secure link (it carries a link
     // token), never a Stripe URL; in checkout mode it is still Stripe Checkout's (D-152).
     output: z.object({ url: HttpsUrl, expiresAt: IsoUtc }),
     errors: ["LIMIT_EXCEEDED", "NOT_FOUND"],
     sensitiveOutput: ["url"],
     shape: "mixed",
-    note: "D-152: with PAY_LINK_MODE=embedded the URL is our `pay_link` link (PaymentIntent, manual capture), texted by our code; in checkout mode (the default) it is still Stripe Checkout's; `summaryHash` is optional while order-booking does not pass it yet.",
+    note: "D-152: with PAY_LINK_MODE=embedded the URL is our `pay_link` link (PaymentIntent, manual capture), texted by our code; in checkout mode (the default) it is still Stripe Checkout's; `summaryHash` is optional while order-booking does not pass it yet. `slotEndsAt` (bookings only, the booked slot's end; refused on an order; optional while order-booking does not pass it yet): a booking whose slot ends more than 5 days after payment is charged at once, otherwise the link payment is an authorisation captured at fulfilment (D-152, amended 2026-12-05).",
   },
 
   refund: {

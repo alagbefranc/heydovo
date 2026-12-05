@@ -20,7 +20,7 @@ Owner decisions (2026-12-05):
 | 2 | services/wallet-payments-service (+ its migration in infra/db/migrations, pgTAP, RLS_POLICIES) | PaymentIntent link flow, mint the pay_link, new webhook events, flag PAY_LINK_MODE. |
 | 3 | services/api-gateway | Route getPaymentSession and getTrackLink as needed; tests. |
 | 4 | apps/secure-pages | Embedded PayFlow, CSP + Permissions-Policy, publishable key, e2e, design. |
-| 5 | services/order-booking-service | D-153 getTrackLink; pass summaryHash to createPaymentLink; 5-day rule input if needed. |
+| 5 | services/order-booking-service | D-153 getTrackLink; pass summaryHash to createPaymentLink; pass `slotEndsAt` (the booked slot's end) for bookings, the 5-day rule's input. |
 | 6 | services/delivery-service | D-153 host allow-list on tracking URLs. |
 | 7 | services/agent-orchestrator | D-153: text the track link on delivery.picked_up. |
 | 8 | apps/secure-pages | D-153: TrackFlow forwards to Uber. |
@@ -29,6 +29,7 @@ Owner decisions (2026-12-05):
 ## Contract changes (additive, draft v1; regenerate REVIEW.md and contract.lock.json; docs/CONTRACTS.md; test/docs-coverage.test.ts)
 wallet-payments-service:
 - `createPaymentLink`: input gains optional `summaryHash: SummaryHash` (bound into the secure link); `sensitiveOutput: ["url"]`; note: URL is a Hey Dovo pay_link link.
+- `createPaymentLink`: input gains optional `slotEndsAt: IsoUtc` (bookings only, the booked slot's end; refused on an order), so the wallet applies the 5-day rule: slot ending more than 5 days after payment, charge at once; otherwise authorise and capture at fulfilment (owner, 2026-12-05).
 - New `getPaymentSession`: kind read, callers [], `web: viaLink(["pay_link"], { supplied: ["userId","refType","refId"] })`, strict rate limit, Turnstile on; input {userId, refType, refId}; output { clientSecret: string(max 200, /^pi_.+_secret_.+$/), amountCents: PositiveCents, expiresAt: IsoUtc }, sensitiveOutput ["clientSecret"]; errors NOT_FOUND, FORBIDDEN, CONFLICT (already paid), LINK_EXPIRED; added to SecurePagesApi.
 - `getCheckoutUrl` stays, deprecated with a date, for in-flight links.
 order-booking-service (D-153):
