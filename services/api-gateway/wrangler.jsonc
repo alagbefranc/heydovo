@@ -1,9 +1,8 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   // api-gateway (docs/BUILD_PLAN.md step 5). This top level is local development only: no route,
-  // no real resource. The staging block (api-staging.heydovo.com, its vars, bindings and rate limit
-  // namespaces) is added when the gateway is first deployed, once auth-security exists (step 6, D-080);
-  // see services/api-gateway/CLAUDE.md, "Deploying".
+  // no real resource. `env.staging` is api-staging.heydovo.com (D-108, D-142 item 1); see
+  // services/api-gateway/CLAUDE.md, "Deploying".
   "name": "heydovo-api-gateway",
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
@@ -108,4 +107,90 @@
     },
     { "name": "RATE_LIMIT_SIGNUP", "namespace_id": "1003", "simple": { "limit": 5, "period": 60 } },
   ],
+  "env": {
+    "staging": {
+      "name": "heydovo-api-gateway-staging",
+      "workers_dev": false,
+      "preview_urls": false,
+      // D-108: the gateway's staging host. Cloudflare creates the DNS record and certificate
+      // (custom domain); the secure pages reach it over their API_GATEWAY service binding.
+      "routes": [{ "pattern": "api-staging.heydovo.com", "custom_domain": true }],
+      // Public values (docs/ENV.md). ALLOWED_ORIGINS: D-107 item 1 and D-054.
+      // ACCESS_TEAM_DOMAIN and ACCESS_AUD are left out until the admin portal's Access application
+      // exists (infra output `admin_access.aud`, docs/PENDING.md): without them the start-up check
+      // refuses every request (503), as it does for the three bindings left out below.
+      // TURNSTILE_SECRET_KEY is a Worker secret (`wrangler secret put --env staging`), never here.
+      "vars": {
+        "SERVICE_NAME": "api-gateway",
+        "ENVIRONMENT": "staging",
+        "LOG_LEVEL": "info",
+        "ALLOWED_ORIGINS": "secure_pages=https://staging.heydovo.com,vendor_portal=https://vendors-staging.heydovo.com,admin_portal=https://admin-staging.heydovo.com",
+      },
+      // As the top level, to the -staging Workers, minus those whose target is not on staging
+      // yet (test/env.test.ts NOT_ON_STAGING): ADMIN_ADMIN_PORTAL (admin-service has no Worker),
+      // MCP_CONNECTOR_SECURE_PAGES (mcp-connector-service has none), REVIEWS_DISPUTES_VENDOR_PORTAL
+      // (reviews-disputes-service is not deployed to staging), ORDER_BOOKING_SECURE_PAGES and
+      // ORDER_BOOKING_VENDOR_PORTAL (order-booking-service exports neither entrypoint yet).
+      "services": [
+        {
+          "binding": "AUTH_SECURITY_ADMIN_PORTAL",
+          "service": "heydovo-auth-security-service-staging",
+          "entrypoint": "AdminPortalApi",
+        },
+        {
+          "binding": "AUTH_SECURITY_SECURE_PAGES",
+          "service": "heydovo-auth-security-service-staging",
+          "entrypoint": "SecurePagesApi",
+        },
+        {
+          "binding": "AUTH_SECURITY_VENDOR_PORTAL",
+          "service": "heydovo-auth-security-service-staging",
+          "entrypoint": "VendorPortalApi",
+        },
+        {
+          "binding": "CATALOGUE_QUOTES_VENDOR_PORTAL",
+          "service": "heydovo-catalogue-quotes-service-staging",
+          "entrypoint": "VendorPortalApi",
+        },
+        {
+          "binding": "USER_SECURE_PAGES",
+          "service": "heydovo-user-service-staging",
+          "entrypoint": "SecurePagesApi",
+        },
+        {
+          "binding": "VENDOR_VENDOR_PORTAL",
+          "service": "heydovo-vendor-service-staging",
+          "entrypoint": "VendorPortalApi",
+        },
+        {
+          "binding": "WALLET_PAYMENTS_SECURE_PAGES",
+          "service": "heydovo-wallet-payments-service-staging",
+          "entrypoint": "SecurePagesApi",
+        },
+        {
+          "binding": "WALLET_PAYMENTS_VENDOR_PORTAL",
+          "service": "heydovo-wallet-payments-service-staging",
+          "entrypoint": "VendorPortalApi",
+        },
+      ],
+      // Staging's own namespaces (a namespace id is used once across staging and production).
+      "ratelimits": [
+        {
+          "name": "RATE_LIMIT_STANDARD",
+          "namespace_id": "1011",
+          "simple": { "limit": 60, "period": 60 },
+        },
+        {
+          "name": "RATE_LIMIT_STRICT",
+          "namespace_id": "1012",
+          "simple": { "limit": 10, "period": 60 },
+        },
+        {
+          "name": "RATE_LIMIT_SIGNUP",
+          "namespace_id": "1013",
+          "simple": { "limit": 5, "period": 60 },
+        },
+      ],
+    },
+  },
 }

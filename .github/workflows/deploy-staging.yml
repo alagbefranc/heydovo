@@ -289,11 +289,22 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: pnpm exec wrangler deploy --env staging
+      # api-gateway (D-108, D-142 item 1): after every Worker it binds that is on staging, before the
+      # secure pages, which bind it. Its route is api-staging.heydovo.com. No /health check: it answers
+      # 503 until TURNSTILE_SECRET_KEY and the Access values are set and the bindings it still lacks
+      # exist (services/api-gateway/CLAUDE.md, "Deploying").
+      - name: Deploy api-gateway
+        id: api-gateway
+        if: ${{ !cancelled() && steps.auth-security-service.outcome == 'success' && steps.user-service.outcome == 'success' && steps.vendor-service.outcome == 'success' && steps.catalogue-quotes-service.outcome == 'success' && steps.wallet-payments-service.outcome == 'success' && steps.order-booking-service.outcome == 'success' }}
+        working-directory: services/api-gateway
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: pnpm exec wrangler deploy --env staging
       # The secure pages (apps/secure-pages, staging.heydovo.com/l/*, D-107 item 1, D-139), last:
       # they bind api-gateway's staging Worker (API_GATEWAY), which binds the services above, so
       # they deploy only once a step with the id `api-gateway`, placed after its callees and before
-      # this block, has deployed it in this run (D-108; that step is the gateway's own task and is
-      # not here yet). Until then these steps are skipped and the last step says so. Built for
+      # this block, has deployed it in this run (D-108). If it did not, these steps are skipped and the
+      # last step says so. Built for
       # staging with the staging Turnstile widget's site key, a public value (docs/PENDING.md,
       # D-107 item 3), and stamped as the website's build is.
       - name: Build the secure pages for staging
