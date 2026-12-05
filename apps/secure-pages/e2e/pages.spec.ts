@@ -121,36 +121,17 @@ test("a long order keeps its main action in view, in the bar at the bottom", asy
   expect((box?.y ?? 0) + (box?.height ?? 0)).toBeLessThanOrEqual(viewport?.height ?? 0);
 });
 
-test.describe("link states", () => {
-  for (const [code, title] of [
-    ["LINK_EXPIRED", en.expiredTitle],
-    ["LINK_USED", en.usedTitle],
-    ["LINK_INVALID", en.invalidTitle],
-    ["ACCOUNT_FROZEN", en.frozenTitle],
-  ] as const) {
-    test(`${code} shows its own state`, async ({ page }) => {
-      const csp = await watchCsp(page);
-      await fakeServices(page, { [`${AUTH}/resolveLink`]: err(code, 410) });
-      await page.goto(PAGE);
-      await expect(page.getByRole("heading", { level: 1 })).toHaveText(title);
-      await expectSketch(page);
-      await expectAccessible(page);
-      await expectNoCspViolations(page, csp);
-    });
-  }
-
-  test("a tampered token is refused without any call", async ({ page }) => {
-    const gw = await fakeServices(page, {});
-    await page.goto(`/l/${TOKEN.slice(0, 20)}`);
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.invalidTitle);
-    expect(gw.calls).toEqual([]);
-  });
-
-  test("a topup link says it is no longer used (D-089)", async ({ page }) => {
-    await fakeServices(page, { [`${AUTH}/resolveLink`]: view("topup") });
-    await page.goto(PAGE);
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.retiredTitle);
-  });
+// Expired, used, invalid, tampered and topup links run against the real stack (e2e-real, D-126).
+// Stand-in: auth-security's resolveLink never answers ACCOUNT_FROZEN (a freeze uses the link up),
+// so this state is reached only through a faked answer until a method returns it.
+test("ACCOUNT_FROZEN shows its own state (stand-in)", async ({ page }) => {
+  const csp = await watchCsp(page);
+  await fakeServices(page, { [`${AUTH}/resolveLink`]: err("ACCOUNT_FROZEN", 410) });
+  await page.goto(PAGE);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.frozenTitle);
+  await expectSketch(page);
+  await expectAccessible(page);
+  await expectNoCspViolations(page, csp);
 });
 
 test.describe("PIN approve", () => {
@@ -483,21 +464,7 @@ test("setup: code, agreements, PIN twice, offers skipped, done (D-079)", async (
   await expectNoCspViolations(page, csp);
 });
 
-test("not me: one button freezes, once", async ({ page }) => {
-  const gw = await fakeServices(page, {
-    [`${AUTH}/resolveLink`]: view("not_me"),
-    [`${AUTH}/freeze`]: { body: { frozen: "account" } },
-  });
-  await page.goto(PAGE);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.notMeTitle);
-  // Opening the link changed nothing.
-  expect(gw.calls.map((c) => c.path)).toEqual([`${AUTH}/resolveLink`]);
-  await expectAccessible(page);
-  await page.getByRole("button", { name: en.notMeButton }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.frozenDoneTitle);
-  await expectSketch(page);
-  expect(gw.calls.filter((c) => c.path === `${AUTH}/freeze`)).toHaveLength(1);
-});
+// Not me runs against the real stack (e2e-real/pages.spec.ts, D-126).
 
 test.describe("French", () => {
   test.use({ locale: "fr-CA" });
@@ -515,22 +482,7 @@ test.describe("French", () => {
     await expectAccessible(page);
     await expectNoCspViolations(page, csp);
   });
-
-  test("a French browser sees French states before the link answers", async ({ page }) => {
-    await fakeServices(page, { [`${AUTH}/resolveLink`]: err("LINK_EXPIRED", 410) });
-    await page.goto(PAGE);
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText(fr.expiredTitle);
-    await expectAccessible(page);
-  });
-
-  test("the language switch changes the page", async ({ page }) => {
-    await fakeServices(page, { [`${AUTH}/resolveLink`]: view("not_me", { locale: "fr" }) });
-    await page.goto(PAGE);
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText(fr.notMeTitle);
-    await page.getByRole("button", { name: fr.switchTo }).click();
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.notMeTitle);
-    await expect(page.locator("html")).toHaveAttribute("lang", "en-CA");
-  });
+  // A French browser and the language switch run against the real stack (e2e-real, D-126).
 });
 
 /** Sends the texted code and enters it (every page that starts with the code). */
