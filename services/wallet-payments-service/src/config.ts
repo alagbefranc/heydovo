@@ -10,7 +10,8 @@ import { BaseEnv } from "./lib/env";
  * - STRIPE_WEBHOOK_SECRET, STRIPE_CONNECT_WEBHOOK_SECRET: the two endpoints' signing secrets.
  * - SECURE_PAGES_URL, VENDOR_PORTAL_URL: where Stripe returns the customer and the vendor owner.
  * - PAY_LINK_MODE (D-152): `checkout` (the default; production until the owner flips it) or
- *   `embedded` (our pay page with Stripe's Payment Element; staging). Anything else refuses.
+ *   `embedded` (our pay page with Stripe's Payment Element; staging from the secure-pages step).
+ *   Anything else refuses.
  * None is ever logged (src/lib/logger.ts redacts every key that names a secret).
  */
 export const Config = BaseEnv.extend({

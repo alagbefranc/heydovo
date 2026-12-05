@@ -99,8 +99,9 @@
         // The secure pages on staging (D-107 item 1) and the vendor portal's staging host (D-054).
         "SECURE_PAGES_URL": "https://staging.heydovo.com",
         "VENDOR_PORTAL_URL": "https://vendors-staging.heydovo.com",
-        // Our pay page with Stripe's card form (D-152).
-        "PAY_LINK_MODE": "embedded",
+        // Stripe Checkout until the secure pages can call getPaymentSession: the secure-pages
+        // step flips staging to `embedded` (D-152 rollout: the wallet ships with the flag off).
+        "PAY_LINK_MODE": "checkout",
       },
       // heydovo-staging-wallet (the role-password job; svc_wallet_app, query caching off).
       "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "70fbe851f31b40ddba18268be741aa03" }],
