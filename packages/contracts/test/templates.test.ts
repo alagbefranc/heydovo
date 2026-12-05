@@ -38,6 +38,7 @@ const CUSTOMER_KEYS = [
   "secret.number_hidden",
   "emergency.safety_first",
   "handoff.started",
+  "handoff.ended",
   "error.generic",
   "security.was_this_you",
   "security.frozen",
@@ -194,9 +195,9 @@ describe("template registry", () => {
     ).toBe(false);
   });
 
-  it("has exactly the 55 documented keys", () => {
+  it("has exactly the 56 documented keys", () => {
     expect(Object.keys(TEMPLATES).sort()).toEqual([...CUSTOMER_KEYS, ...VENDOR_KEYS].sort());
-    expect(ALL_TEMPLATES).toHaveLength(55);
+    expect(ALL_TEMPLATES).toHaveLength(56);
   });
 
   it("puts each key in the right audience", () => {

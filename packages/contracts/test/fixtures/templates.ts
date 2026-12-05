@@ -391,6 +391,10 @@ export const TEMPLATE_FIXTURES: {
     valid: [{}, { wait: "within 10 min" }],
     invalid: [{ wait: "" }, { wait: "x".repeat(41) }],
   },
+  "handoff.ended": {
+    valid: [{}],
+    invalid: [{ wait: "soon" }, null],
+  },
   "error.generic": {
     valid: [{}],
     invalid: [{ detail: "stack trace" }, 42],

@@ -10,6 +10,7 @@ import worker from "../../src/index";
 import { uuidv7 } from "../../src/lib/ids";
 import { servicesFrom } from "../../src/services";
 import { handleFor, newState } from "../../src/state";
+import type { ConversationState } from "../../src/state";
 import { runTool, showSummaryAgain } from "../../src/tools";
 import type { ToolContext } from "../../src/tools";
 import { silentLog } from "../helpers";
@@ -237,6 +238,52 @@ describe.skipIf(skip !== undefined)(
         error: "summary_expired",
       });
       expect(stale.pending).toBeUndefined();
+    });
+
+    it("a handoff the customer ends (D-150): silent until 'back to Dovo', then handoff.ended and Dovo's fixed reply, no model", async () => {
+      const phone = "+16135550179";
+      await send(phone, "hi");
+      const userId = (await servicesFrom(env).user?.getByPhone({ phoneE164: phone }, meta()))
+        ?.userId;
+      if (userId === undefined) throw new Error("user-service made no pending user");
+      const stub = env.CONVERSATIONS.get(env.CONVERSATIONS.idFromName(phone));
+      await runInDurableObject(stub, async (_i: ConversationDO, ctx) => {
+        const state = (await ctx.storage.get<ConversationState>("state")) ?? newState();
+        await ctx.storage.put("state", {
+          ...state,
+          handoff: true,
+          handoffSince: Date.now(),
+          handoffUserId: userId,
+        } satisfies ConversationState);
+      });
+
+      for (const text of ["Dovo is useless", "don't talk to dovo"]) {
+        expect(await send(phone, text), text).toMatchObject({
+          path: "handoff_active",
+          outgoing: [],
+          modelCalls: 0,
+        });
+      }
+      const back = await send(phone, "Back to Dovo, please!");
+      expect(back).toMatchObject({ path: "handoff_ended", modelCalls: 0 });
+      expect(back.outgoing.map((m) => m.source)).toEqual(["handoff.ended"]);
+      const state = await runInDurableObject(stub, async (_i: ConversationDO, ctx) =>
+        ctx.storage.get<ConversationState>("state"),
+      );
+      expect(state?.handoff).toBe(false);
+      expect(state?.handoffUserId).toBeUndefined();
+      // The turn's log and its handoff.ended were written in one transaction (src/conversation.ts).
+      const logged = await rows(
+        `select l.path from agent.agent_logs l join agent.conversations c on c.id = l.conversation_id
+          where c.do_key = $1 order by l.at`,
+        [stub.id.toString()],
+      );
+      expect(logged.map((r) => r["path"])).toEqual([
+        "onboarding",
+        "handoff_active",
+        "handoff_active",
+        "handoff_ended",
+      ]);
     });
   },
 );

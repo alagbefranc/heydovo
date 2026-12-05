@@ -148,6 +148,7 @@ export class ConversationDO extends DurableObject<Env> {
       await this.ctx.storage.put("phone", input.phoneE164);
     }
     const keyBase = await keyBaseFor(input.inbound.providerMessageId);
+    const handoffBefore = { since: state.handoffSince, userId: state.handoffUserId };
     const outcome = await runTurn(state, input.inbound, {
       relay: relayFrom(this.env.MESSAGING_GATEWAY),
       services: servicesFrom(this.env),
@@ -164,6 +165,13 @@ export class ConversationDO extends DurableObject<Env> {
       state.handoff = false;
       delete state.handoffSince;
       delete state.handoffUserId;
+      outcome.outgoing = [fromTemplate("error.generic", state.locale, {})];
+    }
+    if (!recorded && outcome.log?.handoffEnded?.reason === "user_ended") {
+      // Staff would never learn it ended (D-150): the handoff stays, and asking again retries it.
+      state.handoff = true;
+      if (handoffBefore.since !== undefined) state.handoffSince = handoffBefore.since;
+      if (handoffBefore.userId !== undefined) state.handoffUserId = handoffBefore.userId;
       outcome.outgoing = [fromTemplate("error.generic", state.locale, {})];
     }
     // Sent before the state is stored: if a send fails, the event is retried and the turn runs
@@ -241,7 +249,11 @@ export class ConversationDO extends DurableObject<Env> {
         const actor = { kind: "agent" as const };
         if (facts.handoffEnded !== undefined) {
           await writeEvent(tx, outbox, agentOrchestratorEvents["handoff.ended"], {
-            data: { userId: facts.handoffEnded.userId, conversationId, reason: "timed_out" },
+            data: {
+              userId: facts.handoffEnded.userId,
+              conversationId,
+              reason: facts.handoffEnded.reason,
+            },
             actor,
             correlationId,
             idempotencyKey: `${keyBase}:handoff_ended`,

@@ -6,7 +6,7 @@ Every contract is a **v1 draft** until its service is built. "From" says where a
 `documented` (written in the docs), `designed` (worked out in this package) or `mixed`.
 A named type such as `Uuid`, `Cents` or `E164` is defined in `src/common`.
 
-Totals: 151 methods (67 web-facing), 92 events, 22 agent tools, 55 templates.
+Totals: 151 methods (67 web-facing), 92 events, 22 agent tools, 56 templates.
 
 ## admin-service
 
@@ -465,6 +465,7 @@ French copy reviewed by a native speaker: **no**. Words to confirm: RAMASSAGE, P
 | `secret.number_hidden` | customer | { changePinUrl?: HttpsUrl, changePinLater?: boolean } | – | – | – |
 | `emergency.safety_first` | customer | { hazard: "gas" \| "fire" \| "electrical" \| "carbon_monoxide" } | – | – | – |
 | `handoff.started` | customer | { wait?: string } | – | – | – |
+| `handoff.ended` | customer | {} | – | – | – |
 | `error.generic` | customer | {} | – | – | – |
 | `security.was_this_you` | customer | { event: "pin_reset" \| "new_device" \| "number_change" \| "unusual_payment", at: string, notMeUrl: HttpsUrl } | was_me, not_me | yes | – |
 | `security.frozen` | customer | { unfreezeUrl: HttpsUrl } | open_link | yes | – |

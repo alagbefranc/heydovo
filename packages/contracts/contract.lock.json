@@ -113,7 +113,7 @@
   },
   "event:handoff.ended@1": {
     "status": "draft",
-    "fingerprint": "776b435093c92bdd"
+    "fingerprint": "f95e6091315abccd"
   },
   "event:handoff.requested@1": {
     "status": "draft",
@@ -1016,6 +1016,10 @@
     "fingerprint": "e9bc53fbd011e168"
   },
   "template:error.generic": {
+    "status": "draft",
+    "fingerprint": "294283c210a9749a"
+  },
+  "template:handoff.ended": {
     "status": "draft",
     "fingerprint": "294283c210a9749a"
   },

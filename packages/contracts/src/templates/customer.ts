@@ -933,9 +933,22 @@ export const customerTemplates = defineTemplates({
     }),
     text: {
       en: (v) =>
-        `I'm bringing in a person from the Hey Dovo team. They'll reply right here${v.wait === undefined ? "" : `, usually ${v.wait}`}.`,
+        `I'm bringing in a person from the Hey Dovo team. They'll reply right here${v.wait === undefined ? "" : `, usually ${v.wait}`}. To talk to me again, just say "back to Dovo".`,
       fr: (v) =>
-        `Je fais appel à une personne de l'équipe Hey Dovo. Elle vous répondra ici même${v.wait === undefined ? "" : `, en général ${v.wait}`}.`,
+        `Je fais appel à une personne de l'équipe Hey Dovo. Elle vous répondra ici même${v.wait === undefined ? "" : `, en général ${v.wait}`}. Pour me reparler, dites simplement « retour à Dovo ».`,
+    },
+  }),
+
+  "handoff.ended": template({
+    audience: "customer",
+    /**
+     * The reply when the customer asks for Dovo back during a handoff (D-150): sent by
+     * agent-orchestrator with no model call, with the handoff.ended event (reason user_ended).
+     */
+    vars: z.strictObject({}),
+    text: {
+      en: () => "Dovo here again. What can I do for you?",
+      fr: () => "Dovo est de retour. Qu'est-ce que je peux faire pour vous ?",
     },
   }),
 
