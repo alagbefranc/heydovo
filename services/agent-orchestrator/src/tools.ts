@@ -177,7 +177,11 @@ export async function runTool(
   if (!parsed.success) {
     // The schema's own field names only (a path never holds a value), so the model can fix them.
     const fields = [
-      ...new Set(parsed.error.issues.map((issue) => issue.path.join(".")).filter((p) => /^[A-Za-z0-9.]+$/.test(p))),
+      ...new Set(
+        parsed.error.issues
+          .map((issue) => issue.path.join("."))
+          .filter((p) => /^[A-Za-z0-9.]+$/.test(p)),
+      ),
     ].slice(0, 5);
     return {
       result: { ok: false, error: "invalid_arguments", ...(fields.length > 0 ? { fields } : {}) },
