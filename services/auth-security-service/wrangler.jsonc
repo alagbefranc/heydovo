@@ -35,12 +35,18 @@
     },
   ],
   // user-service's AuthSecurityProfileApi (infra/bindings/allow-list.json; D-104 item 3): the
-  // person's profile and email addresses. The tests run on fakes (test/), never this binding.
+  // person's profile and email addresses. messaging-gateway's AuthSecurityCodeApi (D-142 item 1):
+  // texts the one-time code. The unit tests run on fakes (test/), never these bindings.
   "services": [
     {
       "binding": "USER_SERVICE",
       "service": "heydovo-user-service",
       "entrypoint": "AuthSecurityProfileApi",
+    },
+    {
+      "binding": "MESSAGING_CODE",
+      "service": "heydovo-messaging-gateway",
+      "entrypoint": "AuthSecurityCodeApi",
     },
   ],
   "env": {
@@ -73,6 +79,11 @@
           "binding": "USER_SERVICE",
           "service": "heydovo-user-service-staging",
           "entrypoint": "AuthSecurityProfileApi",
+        },
+        {
+          "binding": "MESSAGING_CODE",
+          "service": "heydovo-messaging-gateway-staging",
+          "entrypoint": "AuthSecurityCodeApi",
         },
       ],
     },

@@ -1,3 +1,5 @@
+import { join } from "node:path";
+
 import { cloudflareTest } from "@cloudflare/vitest-plugin";
 import { baseTest } from "@heydovo/config/vitest";
 import { defineConfig } from "vitest/config";
@@ -13,6 +15,41 @@ import type { Integration } from "./test/integration/global-setup";
  * skipped with the reason. Run with `pnpm test:integration` (needs Docker; not part of `pnpm test`).
  */
 const COMPATIBILITY_DATE = "2026-11-01";
+
+/**
+ * D-142 item 1: what messaging-gateway asked Telnyx for, and every line the Workers printed. Telnyx
+ * is never reached: no live send in tests (Telnyx has no messaging sandbox in use here, and a
+ * made-up number would still be a real request), so messaging-gateway's request stops here with a
+ * 599 (a 5xx: `send_unknown`, not sent). The test Worker reads this through CAPTURE, to check the
+ * code reached the request and nowhere else (no log line holds it).
+ */
+const telnyx: { host: string; path: string; to: unknown; code: string | undefined }[] = [];
+let printed = "";
+for (const stream of [process.stdout, process.stderr]) {
+  const write = stream.write.bind(stream) as (...args: unknown[]) => boolean;
+  const decoder = new TextDecoder();
+  stream.write = (chunk: unknown, ...rest: unknown[]) => {
+    printed += typeof chunk === "string" ? chunk : decoder.decode(chunk as Uint8Array);
+    return write(chunk, ...rest);
+  };
+}
+async function telnyxBlocked(request: Request): Promise<Response> {
+  const url = new URL(request.url);
+  const body = (await request.json().catch(() => ({}))) as { to?: unknown };
+  const code = /(?:is|est) (\d{6})\./.exec(JSON.stringify(body))?.[1];
+  telnyx.push({ host: url.hostname, path: url.pathname, to: body.to, code });
+  return new Response("outbound blocked in tests", { status: 599 });
+}
+const blocked = () => new Response("outbound blocked in tests", { status: 599 });
+const peer = (name: string, root: string, db: string, bindings: Record<string, string>) => ({
+  name,
+  modules: [{ type: "ESModule" as const, path: join(root, "index.js") }],
+  modulesRoot: root,
+  compatibilityDate: COMPATIBILITY_DATE,
+  compatibilityFlags: ["nodejs_compat"],
+  bindings,
+  hyperdrives: { HYPERDRIVE: db },
+});
 
 export default defineConfig({
   plugins: [
@@ -30,13 +67,17 @@ export default defineConfig({
           // The one binding agent-orchestrator gets (infra/bindings/allow-list.json).
           serviceBindings: {
             AGENT_API: { name: "heydovo-auth-security-service", entrypoint: "AgentApi" },
+            // The secure page's methods, as api-gateway reaches them (startOtp, D-142 item 1).
+            SECURE_PAGES: { name: "heydovo-auth-security-service", entrypoint: "SecurePagesApi" },
+            CAPTURE: () => Response.json({ telnyx, printed }),
           },
           // No outbound fetch leaves the machine.
           outboundService: () => new Response("outbound blocked in tests", { status: 599 }),
           workers: [
             {
               // wrangler.jsonc's name, date and flags; its local variables, plus a made-up link
-              // base (no real host) so links are made. No pepper: nothing here hashes a PIN.
+              // base (no real host) so links are made, and a made-up OTP pepper (test only) so
+              // codes are made. No PIN pepper: nothing here hashes a PIN.
               name: "heydovo-auth-security-service",
               modulesRoot: it.authRoot,
               modules: it.authModules,
@@ -49,13 +90,45 @@ export default defineConfig({
                 SUPABASE_URL: "http://127.0.0.1:54321",
                 SUPABASE_JWKS_URL: "http://127.0.0.1:54321/auth/v1/.well-known/jwks.json",
                 SECURE_LINK_BASE_URL: "https://links.example.test/l/",
+                OTP_PEPPER: "it-otp-pepper-made-up-not-real-0123456789",
               },
               hyperdrives: { HYPERDRIVE: it.authDb },
-              // user-service is not needed by AgentApi's methods; its binding answers nothing.
+              // As wrangler.jsonc binds them: user-service's and messaging-gateway's real Workers.
               serviceBindings: {
-                USER_SERVICE: () => new Response("user-service not running", { status: 503 }),
+                USER_SERVICE: {
+                  name: "heydovo-user-service",
+                  entrypoint: "AuthSecurityProfileApi",
+                },
+                MESSAGING_CODE: {
+                  name: "heydovo-messaging-gateway",
+                  entrypoint: "AuthSecurityCodeApi",
+                },
               },
-              outboundService: () => new Response("outbound blocked in tests", { status: 599 }),
+              outboundService: blocked,
+            },
+            {
+              ...peer("heydovo-user-service", it.userRoot, it.userDb, {
+                SERVICE_NAME: "user-service",
+                ENVIRONMENT: "local",
+                LOG_LEVEL: "info",
+              }),
+              outboundService: blocked,
+            },
+            {
+              // Its local variables; the Telnyx key and hash key are made up (test only).
+              ...peer("heydovo-messaging-gateway", it.messagingRoot, it.messagingDb, {
+                SERVICE_NAME: "messaging-gateway",
+                ENVIRONMENT: "local",
+                LOG_LEVEL: "debug",
+                TELNYX_PUBLIC_KEY: "A".repeat(43) + "=",
+                OPT_OUT_HASH_KEY: "it-opt-out-key-made-up-not-real-0123456789",
+                TELNYX_API_KEY: "it-telnyx-key-made-up-not-real",
+                HEYDOVO_NUMBER_E164: "+14165550100",
+                TELNYX_MESSAGING_PROFILE_ID: "00000000-0000-4000-8000-000000000000",
+                TELNYX_RCS_AGENT_ID: "",
+                WHATSAPP_TEMPLATES: "{}",
+              }),
+              outboundService: telnyxBlocked,
             },
           ],
         },

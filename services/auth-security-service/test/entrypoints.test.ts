@@ -1,4 +1,9 @@
-import { AUTH_AGENT_ENTRYPOINT, authSecurityMethods, WEB_ENTRYPOINT } from "@heydovo/contracts";
+import {
+  AUTH_AGENT_ENTRYPOINT,
+  authSecurityMethods,
+  MESSAGING_CODE_ENTRYPOINT,
+  WEB_ENTRYPOINT,
+} from "@heydovo/contracts";
 import { createExecutionContext } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { describe, expect, it, vi } from "vitest";
@@ -166,6 +171,19 @@ describe("entrypoints", () => {
     expect("USER_SERVICE" in env).toBe(true);
   });
 
+  it("binds messaging-gateway's AuthSecurityCodeApi as MESSAGING_CODE, locally and in staging (D-142 item 1)", () => {
+    const rows = [
+      ...wranglerText.matchAll(
+        /"binding": "MESSAGING_CODE",\s*"service": "([^"]+)",\s*"entrypoint": "([^"]+)"/g,
+      ),
+    ].map((m) => [m[1], m[2]]);
+    expect(rows).toEqual([
+      ["heydovo-messaging-gateway", MESSAGING_CODE_ENTRYPOINT],
+      ["heydovo-messaging-gateway-staging", MESSAGING_CODE_ENTRYPOINT],
+    ]);
+    expect("MESSAGING_CODE" in env).toBe(true);
+  });
+
   it("the default export serves HTTP only, with no RPC methods", async () => {
     expect(Object.keys(worker)).toEqual(["fetch"]);
     for (const method of SLICE_METHODS) {
@@ -321,7 +339,7 @@ describe("the real configuration over RPC", () => {
     vi.spyOn(console, "log").mockImplementation((line: unknown) => {
       lines.push(String(line));
     });
-    // No sender until messaging-gateway (D-082 item 4), and no OTP pepper in the test config.
+    // No OTP pepper in the test config, and MESSAGING_CODE is a stub that answers nothing.
     await expect(
       call("SecurePagesApi", "startOtp", {
         purpose: "setup",

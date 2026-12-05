@@ -11,10 +11,11 @@ export default defineConfig({
   plugins: [
     cloudflareTest({
       wrangler: { configPath: "./wrangler.jsonc" },
-      // user-service does not run here (as in vitest.config.ts).
+      // user-service and messaging-gateway do not run here (as in vitest.config.ts).
       miniflare: {
         serviceBindings: {
           USER_SERVICE: () => new Response("not running in tests", { status: 503 }),
+          MESSAGING_CODE: () => new Response("not running in tests", { status: 503 }),
         },
       },
     }),

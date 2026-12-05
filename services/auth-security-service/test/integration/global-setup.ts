@@ -15,7 +15,9 @@ import type { TestProject } from "vitest/node";
  *   the test Worker uses only to look at rows and to seed what no AgentApi method can make (a
  *   freeze, a frozen staff phone);
  * - this service's real Worker, bundled by Wrangler from wrangler.jsonc as it is deployed, run
- *   beside the test Worker, which reaches its AgentApi through a real service binding.
+ *   beside the test Worker, which reaches its AgentApi through a real service binding; and
+ *   messaging-gateway's and user-service's real Workers, bundled the same way, each on its own
+ *   runtime role, bound to this service as deployed (MESSAGING_CODE, USER_SERVICE; D-142 item 1).
  * Without Docker nothing starts and the tests are skipped with the reason (never in CI).
  */
 
@@ -33,6 +35,11 @@ export type Integration =
       inspectDb: string;
       authRoot: string;
       authModules: Module[];
+      /** messaging-gateway (MESSAGING_CODE, D-142 item 1) and user-service (USER_SERVICE). */
+      messagingDb: string;
+      messagingRoot: string;
+      userDb: string;
+      userRoot: string;
     };
 
 /** One file of the bundle: the entry first, then the argon2 `.wasm` it imports. */
@@ -135,8 +142,12 @@ export default function setup(project: TestProject): () => void {
 
     const appPassword = hex(16);
     const inspectPassword = hex(16);
+    const messagingPassword = hex(16);
+    const userPassword = hex(16);
     psql(`
       alter role svc_auth_app password '${appPassword}';
+      alter role svc_messaging_app password '${messagingPassword}';
+      alter role svc_user_app password '${userPassword}';
       create role it_inspect login superuser password '${inspectPassword}';
     `);
 
@@ -150,17 +161,27 @@ export default function setup(project: TestProject): () => void {
       if (/^(?:CLOUDFLARE_|CF_|WRANGLER_)/.test(name)) Reflect.deleteProperty(childEnv, name);
     }
     Reflect.set(childEnv, "WRANGLER_SEND_METRICS", "false");
-    const out = join(work, "auth-security-service");
-    execFileSync(
-      join(service, "node_modules/.bin/wrangler"),
-      ["deploy", "--dry-run", "--outdir", out, "--config", join(service, "wrangler.jsonc")],
-      { cwd: work, stdio: "pipe", env: childEnv, timeout: LIMIT_MS },
-    );
+    const bundle = (name: string): string => {
+      const dir = resolve(root, "services", name);
+      const out = join(work, name);
+      execFileSync(
+        join(dir, "node_modules/.bin/wrangler"),
+        ["deploy", "--dry-run", "--outdir", out, "--config", join(dir, "wrangler.jsonc")],
+        { cwd: work, stdio: "pipe", env: childEnv, timeout: LIMIT_MS },
+      );
+      return out;
+    };
+    const out = bundle("auth-security-service");
+    const db = (role: string, pw: string) => `postgres://${role}:${pw}@127.0.0.1:${port}/postgres`;
 
     const wasm = readdirSync(out).filter((name) => name.endsWith(".wasm"));
     project.provide("integration", {
-      authDb: `postgres://svc_auth_app:${appPassword}@127.0.0.1:${port}/postgres`,
-      inspectDb: `postgres://it_inspect:${inspectPassword}@127.0.0.1:${port}/postgres`,
+      authDb: db("svc_auth_app", appPassword),
+      inspectDb: db("it_inspect", inspectPassword),
+      messagingDb: db("svc_messaging_app", messagingPassword),
+      messagingRoot: bundle("messaging-gateway"),
+      userDb: db("svc_user_app", userPassword),
+      userRoot: bundle("user-service"),
       authRoot: out,
       authModules: [
         { type: "ESModule", path: join(out, "index.js") },

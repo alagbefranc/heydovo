@@ -22,6 +22,7 @@ import { uuidv7 } from "./lib/ids";
 import { createLogger } from "./lib/logger";
 import { createLiveSessionCheck, unconfiguredLiveSessions } from "./live-session";
 import type { LiveSessionCheck } from "./live-session";
+import { otpSenderFrom } from "./messaging-gateway";
 import { noOtpSender, otpHasherFrom } from "./otp";
 import { pinHasherFromConfig } from "./pin-hash";
 import { noResetChecks } from "./pins";
@@ -116,6 +117,12 @@ function notificationServiceOf(env: Env): RpcStub | undefined {
   return binding !== null && typeof binding === "object" ? (binding as RpcStub) : undefined;
 }
 
+/** messaging-gateway's `AuthSecurityCodeApi` binding (D-142 item 1): texts the one-time code. */
+function messagingCodeOf(env: Env): RpcStub | undefined {
+  const binding = (env as unknown as Record<string, unknown>)["MESSAGING_CODE"];
+  return binding !== null && typeof binding === "object" ? (binding as RpcStub) : undefined;
+}
+
 const handlersCache = new WeakMap<object, Handlers>();
 
 function handlersFor(env: Env): Handlers {
@@ -133,6 +140,7 @@ function handlersFor(env: Env): Handlers {
   const passkeys = postgresPasskeyStore(connect);
   const emails = postgresEmailStore(connect);
   const notificationService = notificationServiceOf(env);
+  const messagingCode = messagingCodeOf(env);
   // Without the secure pages' origin and host the passkey methods answer UNAVAILABLE, no passkey
   // counts, and setPin answers no registration ticket.
   const webauthn =
@@ -176,8 +184,9 @@ function handlersFor(env: Env): Handlers {
     linkTtl: SETTINGS_DEFAULTS.linkTtl,
     // Without OTP_PEPPER only the one-time code methods answer UNAVAILABLE (logged at error).
     otpHasher: otpHasherFrom(config.OTP_PEPPER),
-    // No sender until messaging-gateway (step 8, D-082 item 4): startOtp answers UNAVAILABLE.
-    otpSender: noOtpSender,
+    // messaging-gateway's sendOneTimeCode (D-142 item 1); without the binding startOtp answers
+    // UNAVAILABLE before writing anything.
+    otpSender: messagingCode === undefined ? noOtpSender : otpSenderFrom(messagingCode),
     linkBaseUrl: config.SECURE_LINK_BASE_URL,
     // Slice 6 part 3b-1: the setup page's email (D-096 items 1, 2 and 7). Without the address key,
     // user-service's or notification-service's binding, addEmail and confirmEmail answer UNAVAILABLE.

@@ -24,6 +24,8 @@ export default defineConfig({
         // that need answers use fakes.
         serviceBindings: {
           USER_SERVICE: () => new Response("not running in tests", { status: 503 }),
+          // messaging-gateway likewise (D-142 item 1): a stub, so no code is ever texted here.
+          MESSAGING_CODE: () => new Response("not running in tests", { status: 503 }),
         },
         bindings: {
           // Made up for the tests only (never a real pepper): the Worker's real configuration
