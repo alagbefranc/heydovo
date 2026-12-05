@@ -21,6 +21,8 @@ export interface Deps {
   /** Platform settings (`settings:v1` in CONFIG_KV, D-057). Throws when unreadable: fail closed. */
   etaToleranceMin: () => Promise<number>;
   verifyWebhook: WebhookVerifier;
+  /** Staging only (D-151, src/staging.ts): the minute job asks the provider (src/poll.ts). */
+  pollDeliveries?: boolean;
 }
 
 /**

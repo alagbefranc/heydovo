@@ -21,6 +21,24 @@ describe("the Worker", () => {
     );
   });
 
+  it("on its public host (delivery-staging.heydovo.com, D-151) answers only the webhook and /health", async () => {
+    const at = (path: string, init?: RequestInit) =>
+      exports.default.fetch(`https://delivery-staging.heydovo.com${path}`, init);
+    expect((await at("/health")).status).toBe(200);
+    for (const path of [
+      "/",
+      "/quote",
+      "/book",
+      "/cancel",
+      "/get",
+      "/webhooks",
+      "/webhooks/stripe",
+    ]) {
+      expect((await at(path, { method: "POST", body: "{}" })).status, path).toBe(404);
+    }
+    expect((await at("/webhooks/uber-direct", { method: "POST", body: "{}" })).status).toBe(401);
+  });
+
   it("refuses every Uber Direct webhook without the signing key", async () => {
     const response = await exports.default.fetch("https://delivery.test/webhooks/uber-direct", {
       method: "POST",

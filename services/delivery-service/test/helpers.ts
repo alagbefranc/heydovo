@@ -73,11 +73,13 @@ export function fakeProvider() {
     quote: [] as QuoteRequest[],
     create: [] as CreateRequest[],
     cancel: [] as string[],
+    get: [] as string[],
   };
   const control: {
     quote: Answer<ProviderQuote>;
     create: Answer<ProviderDelivery>;
     cancel: Answer<undefined>;
+    get: Answer<ProviderDelivery>;
   } = {
     quote: {
       providerQuoteId: "dqt_fake1",
@@ -93,6 +95,7 @@ export function fakeProvider() {
       trackingUrl: "https://www.ubereats.com/orders/fake",
     },
     cancel: undefined,
+    get: new Error("get not set by this test"),
   };
   const answer = <T>(value: Answer<T>): Promise<T> =>
     value instanceof Error
@@ -114,7 +117,10 @@ export function fakeProvider() {
       calls.cancel.push(id);
       await answer(control.cancel);
     },
-    get: () => Promise.reject(new Error("get is not used by the service yet")),
+    get: (id) => {
+      calls.get.push(id);
+      return answer(control.get);
+    },
   };
   return { provider, calls, control };
 }

@@ -8,6 +8,7 @@ import { createHandlers } from "../../src/handlers";
 import { uuidv7 } from "../../src/lib/ids";
 import { createLogger } from "../../src/lib/logger";
 import type { CreateRequest } from "../../src/provider";
+import { uberTestMode } from "../../src/staging";
 import {
   QUOTE_TIMEOUT_MS,
   UBER_API,
@@ -25,10 +26,11 @@ import type { Integration } from "./global-setup";
  * - before any delivery is created, the configured customer id must be the test app's;
  * - every delivery answer must say `live_mode: false`, or the delivery is cancelled at once and
  *   the run fails;
- * - the Robo Courier drives each delivery (`test_specifications`, sent only by this file);
+ * - the Robo Courier drives each delivery (`test_specifications`, sent by these handlers as the
+ *   staging Worker sends it, D-151; the bundled Worker here is local and never sends it);
  * - every delivery created here is cancelled in `afterAll`, whatever happened.
  * - every Uber answer carrying `live_mode` must say false (the counting proxy checks the Workers').
- * Two deliveries per run and one token request per run: two instances of the Worker and these
+ * Three deliveries per run and one token request per run: two instances of the Worker and these
  * handlers all get it from the one UBER_TOKEN Durable Object (D-127). The courier details (names, phones,
  * items: `book`'s `courier`, D-128 item 1) are made up as order-booking will fill them at
  * `order.ready` (step 13). Booking runs through the same handlers, since only this file sends
@@ -141,7 +143,8 @@ describe.skipIf(setup.skip !== undefined)(
       clientSecret: uber.clientSecret,
       customerId: uber.customerId,
       fetch: observed,
-      testSpecifications: { robo_courier_specification: { mode: "auto" } },
+      // Staging's own options (D-151): the Robo Courier, and test mode on every answer.
+      ...uberTestMode("staging"),
       tokenSource: {
         token: (refused) =>
           bound.UBER_TOKEN_IT.get(bound.UBER_TOKEN_IT.idFromName("uber-direct")).token(refused),
@@ -157,6 +160,8 @@ describe.skipIf(setup.skip !== undefined)(
       quoteTimeoutMs: QUOTE_TIMEOUT_MS,
       etaToleranceMin: () => Promise.resolve(15),
       verifyWebhook: refuseEveryWebhook,
+      // As on staging (D-151): the minute job asks Uber for unfinished deliveries.
+      pollDeliveries: true,
     });
 
     /**
@@ -184,7 +189,7 @@ describe.skipIf(setup.skip !== undefined)(
       // cancelled may answer a refusal), then checked at Uber; a handful per run at most.
       for (const id of created) await adapter.cancel(id).catch(() => undefined);
       for (const id of created) expect((await adapter.get(id)).status).toBe("cancelled");
-      expect(created.size).toBeLessThanOrEqual(2);
+      expect(created.size).toBeLessThanOrEqual(3);
       expect(liveModeSeen).toBe(false);
       expect(await bound.COUNTER.liveAnswers()).toBe(0);
       // One token for the whole run: both Worker instances and these handlers.
@@ -368,6 +373,43 @@ describe.skipIf(setup.skip !== undefined)(
       }
       expect((await adapter.get(first.providerDeliveryId)).status).toBe("cancelled");
     });
+
+    // D-151 item 2: staging's poll, with nothing but Uber's Get Delivery: the Robo Courier moves
+    // the delivery and the minute job carries it past `created`, through the webhook's path.
+    // In auto mode the Robo Courier is assigned at `pickup_ready_dt` (Uber's "Automated Delivery
+    // Testing" guide), then moves every 30 seconds: ready in 30 seconds, as at `order.ready`.
+    it("the poll moves a Robo Courier delivery past created, then it is cancelled", async () => {
+      const readyAt = new Date(Date.now() + 30_000).toISOString();
+      const q = (await handlers.quote({ ...quoteInput(), readyAt }, meta())) as {
+        best: { quoteId: string };
+      };
+      const book = {
+        orderId: uuidv7(),
+        quoteId: q.best.quoteId,
+        idempotencyKey: `it-${uuidv7()}`,
+        courier: COURIER,
+      };
+      await assertTestApp();
+      const booked = (await handlers.book(book, meta())) as { deliveryId: string };
+      const status = async () =>
+        ((await handlers.get({ deliveryId: booked.deliveryId }, meta())) as { status: string })
+          .status;
+      // Stops at the first move, so the cancel below comes before the courier's pickup.
+      const deadline = Date.now() + 150_000;
+      while ((await status()) === "created" && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 5_000));
+        await handlers.runMinutely(uuidv7());
+      }
+      expect(await status()).toBe("assigned");
+      // Polled again at once: nothing moves back, nothing is published twice.
+      await handlers.runMinutely(uuidv7());
+      expect(lines.join("\n")).toContain('"message":"deliveries_polled"');
+      await handlers.cancel(
+        { deliveryId: booked.deliveryId, idempotencyKey: `it-${uuidv7()}` },
+        meta(),
+      );
+      expect(await status()).toBe("cancelled");
+    }, 300_000);
 
     it("webhook for a delivery not recorded yet: 503, and the event is not recorded, so Uber's retry counts", async () => {
       const event = statusEvent("del_notRecordedYet", "pickup");

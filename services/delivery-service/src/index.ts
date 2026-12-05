@@ -4,6 +4,7 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import { Config } from "./config";
 import { hyperdriveConnect, postgresDb, postgresStore } from "./db";
 import { refuseEveryWebhook } from "./deps";
+import type { Deps } from "./deps";
 import { createHandlers } from "./handlers";
 import type { Handlers } from "./handlers";
 import { correlationIdFrom } from "./lib/correlation";
@@ -15,6 +16,7 @@ import { createLogger } from "./lib/logger";
 import type { Logger } from "./lib/logger";
 import { publish } from "./publisher";
 import { uberSignatureVerifier } from "./signature";
+import { pollsProvider, uberTestMode } from "./staging";
 import type { TokenSource } from "./token-cache";
 import { QUOTE_TIMEOUT_MS, uberDirectAdapter } from "./uber-direct";
 
@@ -25,9 +27,11 @@ export { UberTokenObject } from "./token-object";
  * - The default entrypoint's RPC methods `quote`, `book`, `cancel`, `get` (packages/contracts;
  *   delivery-service is not a guarded service, so callers bind it when they are built and the
  *   contract's caller tables, checked by their sdk clients, say who may call what).
- * - fetch: `GET /health` and `POST /webhooks/uber-direct` (no route yet; refused without
- *   UBER_DIRECT_WEBHOOK_SIGNING_KEY, src/signature.ts).
- * - queue: our inbox (`user.closed`). scheduled, every minute: snapshots, erasures, the outbox.
+ * - fetch: `GET /health` and `POST /webhooks/uber-direct` (every other path 404; on staging at
+ *   delivery-staging.heydovo.com, D-151; refused without UBER_DIRECT_WEBHOOK_SIGNING_KEY,
+ *   src/signature.ts).
+ * - queue: our inbox (`user.closed`). scheduled, every minute: snapshots, erasures, the outbox,
+ *   and on staging only the poll of unfinished deliveries (src/poll.ts, D-151).
  */
 
 const handlersCache = new WeakMap<object, Handlers>();
@@ -46,8 +50,7 @@ function handlersFor(env: Env): Handlers {
     env,
     createLogger({ service: serviceNameOf(env), correlationId: uuidv7() }),
   );
-  const { UBER_DIRECT_CLIENT_ID: clientId, UBER_DIRECT_CLIENT_SECRET: clientSecret } = config;
-  const customerId = config.UBER_DIRECT_CUSTOMER_ID;
+  const clientId = config.UBER_DIRECT_CLIENT_ID;
   // One token for every isolate, from the UBER_TOKEN Durable Object (D-127), once its key is set.
   const tokenSource: TokenSource | undefined =
     config.UBER_DIRECT_TOKEN_KEY === undefined
@@ -69,6 +72,28 @@ function handlersFor(env: Env): Handlers {
     now: () => Date.now(),
     logger: (correlationId) =>
       createLogger({ service: config.SERVICE_NAME, correlationId, level: config.LOG_LEVEL }),
+    ...providerWiring(config, (input, init) => fetch(input, init), tokenSource),
+    quoteTimeoutMs: QUOTE_TIMEOUT_MS,
+    etaToleranceMin: () => etaToleranceMin(env.CONFIG_KV),
+    verifyWebhook:
+      signingKey === undefined ? refuseEveryWebhook : uberSignatureVerifier(signingKey),
+  });
+  handlersCache.set(env, handlers);
+  return handlers;
+}
+
+/**
+ * The configured providers and whether the minute job polls them, from the Worker's config:
+ * the Robo Courier, test mode and the poll on staging only (D-151, src/staging.ts).
+ */
+export function providerWiring(
+  config: Config,
+  fetchFn: typeof fetch,
+  tokenSource: TokenSource | undefined,
+): Pick<Deps, "providers" | "pollDeliveries"> {
+  const { UBER_DIRECT_CLIENT_ID: clientId, UBER_DIRECT_CLIENT_SECRET: clientSecret } = config;
+  const customerId = config.UBER_DIRECT_CUSTOMER_ID;
+  return {
     providers:
       clientId === undefined || clientSecret === undefined || customerId === undefined
         ? {}
@@ -77,17 +102,13 @@ function handlersFor(env: Env): Handlers {
               clientId,
               clientSecret,
               customerId,
-              fetch: (input, init) => fetch(input, init),
+              fetch: fetchFn,
               ...(tokenSource === undefined ? {} : { tokenSource }),
+              ...uberTestMode(config.ENVIRONMENT),
             }),
           },
-    quoteTimeoutMs: QUOTE_TIMEOUT_MS,
-    etaToleranceMin: () => etaToleranceMin(env.CONFIG_KV),
-    verifyWebhook:
-      signingKey === undefined ? refuseEveryWebhook : uberSignatureVerifier(signingKey),
-  });
-  handlersCache.set(env, handlers);
-  return handlers;
+    pollDeliveries: pollsProvider(config.ENVIRONMENT),
+  };
 }
 
 const publishNow = (env: Env, log: Logger) =>

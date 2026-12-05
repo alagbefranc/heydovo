@@ -6,7 +6,7 @@
 -- put in as untyped literals, as node-postgres sends them. Every row is added by this test (dated
 -- 2001, so a database in use has none like them) and rolled back with it.
 \ir helpers.psql
-select plan(47);
+select plan(49);
 
 \set q1 00000000-0000-7000-8000-00000000e001
 \set q2 00000000-0000-7000-8000-00000000e002
@@ -87,6 +87,11 @@ insert into stmt values
   ('DELIVERY_BY_PROVIDER_SQL', $sql$select id, order_id, provider, quote_id, book_key, status, provider_delivery_id,
   fee_cents, eta_at, tracking_url, courier_first_name, cancel_requested_at, created_at, updated_at from delivery.deliveries
   where provider = $1 and provider_delivery_id = $2 for update$sql$),
+  ('DELIVERIES_TO_POLL_SQL', $sql$select id, order_id, provider, quote_id, book_key, status, provider_delivery_id,
+  fee_cents, eta_at, tracking_url, courier_first_name, cancel_requested_at, created_at, updated_at from delivery.deliveries
+  where status in ('created', 'assigned', 'picked_up') and provider_delivery_id is not null
+    and created_at >= $1
+  order by updated_at limit $2$sql$),
   ('DELIVERY_INSERT_SQL', $sql$insert into delivery.deliveries (id, order_id, provider, quote_id, book_key, status, provider_delivery_id,
   fee_cents, eta_at, tracking_url, courier_first_name, cancel_requested_at, created_at, updated_at)
   values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)$sql$),
@@ -254,6 +259,15 @@ select is(
   pg_temp.m(pg_temp.s('DELIVERY_BY_PROVIDER_SQL'), :'sys', array['uber_direct', 'del_test1'])
     -> 0 ->> 'id',
   :'d1', 'DELIVERY_BY_PROVIDER_SQL finds it by the provider''s id');
+
+select is(
+  pg_temp.m(pg_temp.s('DELIVERIES_TO_POLL_SQL'), :'sys', array['2001-01-01T12:00:00Z', '20'])
+    -> 0 ->> 'id',
+  :'d1', 'DELIVERIES_TO_POLL_SQL lists an unfinished booked delivery since a time (D-151)');
+
+select is(
+  pg_temp.m(pg_temp.s('DELIVERIES_TO_POLL_SQL'), :'sys', array['2001-01-01T12:30:00Z', '20']),
+  '[]'::jsonb, 'DELIVERIES_TO_POLL_SQL leaves out one booked before the window');
 
 select is(
   pg_temp.m(pg_temp.s('PROVIDER_EVENT_SQL'), :'sys', array['uber_direct', 'evt_test1', :'d1',

@@ -51,7 +51,7 @@ const quoteRecord = {
 
 describe("the data module", () => {
   it("pgTAP 25 runs every statement verbatim as svc_delivery_app", () => {
-    expect(STATEMENTS.length).toBe(19);
+    expect(STATEMENTS.length).toBe(20);
     for (const [name, sql] of STATEMENTS) {
       expect(pgtap.includes(`('${name}', $sql$${sql}$sql$)`), name).toBe(true);
     }
@@ -129,6 +129,31 @@ describe("the data module", () => {
       createdAt: at,
     });
     expect(r.queries[0]?.values.slice(3, 5)).toEqual([JSON.stringify(PICKUP), null]);
+  });
+
+  it("lists the deliveries to poll since a time, bounded (D-151)", async () => {
+    const row = {
+      id: uuidv7(),
+      order_id: uuidv7(),
+      provider: "uber_direct",
+      quote_id: uuidv7(),
+      book_key: "k",
+      status: "assigned",
+      provider_delivery_id: "del_1",
+      fee_cents: "812",
+      eta_at: null,
+      tracking_url: null,
+      courier_first_name: "Robo",
+      cancel_requested_at: null,
+      created_at: at,
+      updated_at: at.toISOString(),
+    };
+    const r = recorder({ [db.DELIVERIES_TO_POLL_SQL]: [row] });
+    const tx = postgresTx(await r.connect());
+    expect(await tx.deliveriesToPoll(at, 20)).toEqual([
+      expect.objectContaining({ id: row.id, status: "assigned", providerDeliveryId: "del_1" }),
+    ]);
+    expect(r.queries[0]?.values).toEqual([at.toISOString(), 20]);
   });
 
   it("locks a delivery only when asked, and keys under method:key", async () => {

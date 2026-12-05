@@ -1,8 +1,8 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  // delivery-service (docs/BUILD_PLAN.md step 10). Internal: no route, never on workers.dev, so the
-  // Uber Direct webhook (POST /webhooks/uber-direct) is built but not reachable until the owner
-  // approves its host on infra/bindings/allow-list.json `routes` (its signing method is [CONFIRM]).
+  // delivery-service (docs/BUILD_PLAN.md step 10). Never on workers.dev; locally no route. On
+  // staging the Uber Direct webhook (POST /webhooks/uber-direct) and /health are served at
+  // delivery-staging.heydovo.com (D-151, its row in infra/bindings/allow-list.json `routes`).
   // RPC callers (order-booking, agent-orchestrator, catalogue-quotes, mcp-connector) bind the default
   // entrypoint when they are built; delivery-service is not a guarded service. The top level is
   // local development only (made-up ids); staging's ids are listed in infra/bindings/allow-list.json.
@@ -61,6 +61,12 @@
       "name": "heydovo-delivery-service-staging",
       "workers_dev": false,
       "preview_urls": false,
+      // The Uber Direct webhook host (D-151, docs/THREAT_MODEL.md boundary 6): Uber posts to
+      // https://delivery-staging.heydovo.com/webhooks/uber-direct; only that path and GET /health
+      // answer, every other path 404 (src/index.ts), and without UBER_DIRECT_WEBHOOK_SIGNING_KEY
+      // every webhook is refused. Staging only: no production route. Cloudflare creates the DNS
+      // record and certificate (custom domain).
+      "routes": [{ "pattern": "delivery-staging.heydovo.com", "custom_domain": true }],
       "vars": {
         "SERVICE_NAME": "delivery-service",
         "ENVIRONMENT": "staging",

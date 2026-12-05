@@ -70,6 +70,20 @@ export function createMemoryStore() {
         ),
       deliveryByProviderId: (provider, id) =>
         Promise.resolve(copy(s.deliveries.find((d) => d.providerDeliveryId === id))),
+      deliveriesToPoll: (since, limit) =>
+        Promise.resolve(
+          copy(
+            s.deliveries
+              .filter(
+                (d) =>
+                  ["created", "assigned", "picked_up"].includes(d.status) &&
+                  d.providerDeliveryId !== undefined &&
+                  d.createdAt >= since,
+              )
+              .sort((a, b) => a.updatedAt.getTime() - b.updatedAt.getTime())
+              .slice(0, limit),
+          ),
+        ),
       insertDelivery: (row) => {
         if (s.deliveries.some((d) => d.orderId === row.orderId && d.status !== "refused")) {
           return Promise.reject(Object.assign(new Error("unique"), { code: "23505" }));

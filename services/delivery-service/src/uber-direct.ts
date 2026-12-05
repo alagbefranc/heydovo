@@ -4,7 +4,7 @@ import { classifyResponse, createBreaker, ProviderUnavailableError } from "@heyd
 import { z } from "zod";
 
 import { readTextCapped } from "./lib/bytes";
-import { ProviderRefusal } from "./provider";
+import { firstName, ProviderRefusal } from "./provider";
 import type { CachedToken, TokenSource } from "./token-cache";
 import type { DeliveryProvider, ProviderDelivery, RefusalKind, Status } from "./provider";
 
@@ -67,6 +67,7 @@ const QuoteAnswer = z.looseObject({
   currency: Cad,
   dropoff_eta: Time,
   expires: Time,
+  live_mode: z.unknown().optional(),
 });
 const DeliveryAnswer = z.looseObject({
   id: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
@@ -76,6 +77,12 @@ const DeliveryAnswer = z.looseObject({
   dropoff_eta: Time.optional(),
   tracking_url: z.string().optional(),
   external_id: z.string().optional(),
+  live_mode: z.unknown().optional(),
+  courier: z
+    .looseObject({ name: z.string().max(200).optional() })
+    .nullable()
+    .optional()
+    .catch(undefined),
 });
 const ErrorAnswer = z.looseObject({ code: z.string().max(100) });
 const Duplicate = z.looseObject({
@@ -109,6 +116,16 @@ class UberFailed extends Error {
   override readonly name = "UberFailed";
 }
 
+/** Staging (D-151): an answer from Uber that is not in test mode; never used. */
+class UberLiveMode extends Error {
+  override readonly name = "UberLiveMode";
+}
+
+/** The same, and the cancel of the courier just booked failed: one may still be on its way. */
+class UberLiveModeNotCancelled extends Error {
+  override readonly name = "UberLiveModeNotCancelled";
+}
+
 /** Uber already has a delivery for this idempotency key: its id. */
 class DuplicateDelivery extends Error {
   override readonly name = "DuplicateDelivery";
@@ -139,9 +156,14 @@ export interface UberDirectOptions {
   now?: () => number;
   /**
    * Uber's `test_specifications` (the Robo Courier, test app only), sent on every Create. Only
-   * test/integration sets it: src/index.ts never does, so a deployed Worker never sends it.
+   * test/integration and staging (src/staging.ts, D-151) set it; production never does.
    */
   testSpecifications?: Record<string, unknown>;
+  /**
+   * Staging (D-151): every delivery answer must say `live_mode: false` and a quote carrying the
+   * flag must too; otherwise the answer is never used (a delivery just created is cancelled).
+   */
+  requireTestMode?: boolean;
   /** One token shared by every isolate (the UBER_TOKEN Durable Object); without it, one each. */
   tokenSource?: TokenSource;
 }
@@ -315,7 +337,10 @@ export function uberDirectAdapter(options: UberDirectOptions): DeliveryProvider 
     return parsed.data;
   }
 
+  const testOnly = options.requireTestMode === true;
+
   const toDelivery = (d: z.output<typeof DeliveryAnswer>): ProviderDelivery => {
+    if (testOnly && d.live_mode !== false) throw new UberLiveMode("live mode");
     const status = uberStatus(d.status);
     if (status === undefined) throw new UberFailed("unknown status");
     const tracking = HttpsUrl.safeParse(d.tracking_url);
@@ -325,8 +350,14 @@ export function uberDirectAdapter(options: UberDirectOptions): DeliveryProvider 
       feeCents: d.fee,
       etaAt: d.dropoff_eta,
       trackingUrl: tracking.success ? tracking.data : undefined,
+      courierFirstName: firstName(d.courier?.name),
     };
   };
+
+  async function cancelAt(providerDeliveryId: string): Promise<void> {
+    if (!DELIVERY_ID.test(providerDeliveryId)) throw new UberFailed("bad id");
+    await call(`/deliveries/${providerDeliveryId}/cancel`, {}, z.looseObject({}), WRITE_TIMEOUT_MS);
+  }
 
   return {
     name: "uber_direct",
@@ -345,6 +376,9 @@ export function uberDirectAdapter(options: UberDirectOptions): DeliveryProvider 
         QuoteAnswer,
         QUOTE_TIMEOUT_MS,
       );
+      if (testOnly && q.live_mode !== undefined && q.live_mode !== false) {
+        throw new UberLiveMode("live mode");
+      }
       return {
         providerQuoteId: q.id,
         feeCents: q.fee,
@@ -386,38 +420,45 @@ export function uberDirectAdapter(options: UberDirectOptions): DeliveryProvider 
           DeliveryAnswer,
           WRITE_TIMEOUT_MS,
         );
-      try {
-        return toDelivery(await send());
-      } catch (error) {
-        if (!(error instanceof DuplicateDelivery)) throw error;
-        // A retry of a Create that went through: the delivery Uber already has, once it is
-        // this order's (our order id is its `external_id`); anything else stays unknown.
-        // A delivery exists: any failure reading it is an unknown outcome, never a refusal.
-        const existing = await call(
-          `/deliveries/${error.deliveryId}`,
-          undefined,
-          DeliveryAnswer,
-          WRITE_TIMEOUT_MS,
-        ).catch(() => {
-          throw new UberFailed("duplicate unread");
-        });
-        if (existing.external_id !== request.orderId) throw new UberFailed("duplicate of another");
-        const delivery = toDelivery(existing);
-        // Already over at Uber (cancelled, delivered, returned): never announced as booked.
-        if (!ADOPTABLE.has(delivery.status)) throw new UberFailed("duplicate is over");
-        return delivery;
+      const created = await send().then(
+        (answer) => ({ answer, adopted: false }),
+        async (error: unknown) => {
+          if (!(error instanceof DuplicateDelivery)) throw error;
+          // A retry of a Create that went through: the delivery Uber already has, once it is
+          // this order's (our order id is its `external_id`); anything else stays unknown.
+          // A delivery exists: any failure reading it is an unknown outcome, never a refusal.
+          const existing = await call(
+            `/deliveries/${error.deliveryId}`,
+            undefined,
+            DeliveryAnswer,
+            WRITE_TIMEOUT_MS,
+          ).catch(() => {
+            throw new UberFailed("duplicate unread");
+          });
+          if (existing.external_id !== request.orderId) {
+            throw new UberFailed("duplicate of another");
+          }
+          return { answer: existing, adopted: true };
+        },
+      );
+      // Staging (D-151): a courier booked outside test mode is cancelled at once, never used.
+      if (testOnly && created.answer.live_mode !== false) {
+        const cancelled = await cancelAt(created.answer.id).then(
+          () => true,
+          () => false,
+        );
+        // A courier outside test mode may still be booked: its own name in the logs.
+        throw cancelled ? new UberLiveMode("live mode") : new UberLiveModeNotCancelled("live mode");
       }
+      const delivery = toDelivery(created.answer);
+      // Already over at Uber (cancelled, delivered, returned): never announced as booked.
+      if (created.adopted && !ADOPTABLE.has(delivery.status)) {
+        throw new UberFailed("duplicate is over");
+      }
+      return delivery;
     },
 
-    async cancel(providerDeliveryId) {
-      if (!DELIVERY_ID.test(providerDeliveryId)) throw new UberFailed("bad id");
-      await call(
-        `/deliveries/${providerDeliveryId}/cancel`,
-        {},
-        z.looseObject({}),
-        WRITE_TIMEOUT_MS,
-      );
-    },
+    cancel: cancelAt,
 
     async get(providerDeliveryId) {
       if (!DELIVERY_ID.test(providerDeliveryId)) throw new UberFailed("bad id");
