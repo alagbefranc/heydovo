@@ -771,6 +771,10 @@
     "status": "draft",
     "fingerprint": "e103201837cd6d0c"
   },
+  "rpc:user-service.getDeliveryAddress@1": {
+    "status": "draft",
+    "fingerprint": "3cc44f5b1c5978a2"
+  },
   "rpc:user-service.getOnboarding@1": {
     "status": "draft",
     "fingerprint": "355fc7b84991df4b"

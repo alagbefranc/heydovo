@@ -34,7 +34,12 @@ import {
  */
 
 type Method = keyof typeof orderBookingMethods;
-type Work = (deps: Deps, input: never, correlationId: string) => Promise<unknown>;
+type Work = (
+  deps: Deps,
+  input: never,
+  correlationId: string,
+  door?: { markedOnly?: boolean },
+) => Promise<unknown>;
 
 /** shortcut: the trades bookings are not built yet (CLAUDE.md, "Built (step 13)", open items). */
 type Built = Exclude<
@@ -71,7 +76,12 @@ const ANY_METHOD: readonly string[] = [
 ];
 
 export function createHandlers(deps: Deps) {
-  async function call(method: Built, input: unknown, meta: unknown): Promise<unknown> {
+  async function call(
+    method: Built,
+    input: unknown,
+    meta: unknown,
+    door: { markedOnly?: boolean } = {},
+  ): Promise<unknown> {
     const parsedMeta = RpcMeta.safeParse(meta);
     if (!parsedMeta.success) throw refuse("VALIDATION_FAILED");
     const { correlationId } = parsedMeta.data;
@@ -80,7 +90,7 @@ export function createHandlers(deps: Deps) {
     try {
       const parsed = def.input.safeParse(input);
       if (!parsed.success) throw refuse("VALIDATION_FAILED");
-      const output = await METHODS[method](deps, parsed.data as never, correlationId);
+      const output = await METHODS[method](deps, parsed.data as never, correlationId, door);
       const checked = def.output.safeParse(output);
       if (!checked.success) {
         log.error("output breaks its contract", { method });
@@ -136,6 +146,13 @@ export function createHandlers(deps: Deps) {
   return {
     ...methods,
     cancelAs,
+    /**
+     * `requestConfirmation` on the agent's door (D-131 item 2): only a summary the agent's code
+     * marked shown (`markSummaryShown`) within its 30 minutes; otherwise SUMMARY_CHANGED, and the
+     * agent sends the summary again. Meta Muse's door keeps the plain method.
+     */
+    requestConfirmationMarked: (input: unknown, meta: unknown) =>
+      call("requestConfirmation", input, meta, { markedOnly: true }),
     handleEvent: (body: unknown) => handleEvent(deps, body),
     runDue: (correlationId: string) => runDue(deps, correlationId),
   };

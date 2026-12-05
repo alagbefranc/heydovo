@@ -1,14 +1,19 @@
 import type { Envelope } from "@heydovo/contracts";
-import { deliveryServiceMethods } from "@heydovo/contracts";
+import {
+  deliveryServiceMethods,
+  orderBookingMethods,
+  USER_AGENT_ENTRYPOINT,
+  userServiceMethods,
+} from "@heydovo/contracts";
 import { createRpcClient } from "@heydovo/sdk";
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 
 import { hyperdriveConnect, postgresStore, withActor } from "../../src/db";
+import { pickupStoreContact } from "../../src/deps";
 import { boundClients } from "../../src/index";
 import type { OrderRow, Store } from "../../src/store";
 import {
-  ADDRESS_ID,
   confirmed,
   draft,
   key,
@@ -30,14 +35,11 @@ import type { DraftOut } from "../helpers";
 /**
  * The order flows end to end on the real store (Postgres through Hyperdrive as svc_orders_app),
  * calling the merged services as their real Workers on this Worker's bindings: auth-security-service
- * (the spend allowance and the PIN link), vendor-service (the store, seeded by
- * test/bindings/seed.sql) and delivery-service. Stand-ins, each for a reason:
+ * (the spend allowance and the PIN link), vendor-service (the store and its public phone, seeded by
+ * test/bindings/seed.sql), user-service (the customer's delivery address, first name and phone;
+ * D-131, D-133) and delivery-service. Stand-ins, each for a reason:
  * - wallet-payments-service and catalogue-quotes-service: not built yet (steps 12 and 11), so their
  *   calls are test/helpers.ts fakes, and the wallet's calls are what these tests read back;
- * - user-service: it has no entrypoint for this service yet (a user-service change and an
- *   allow-list row, the owner's), so listAddresses and getById are fakes;
- * - the store's public phone for the courier: vendor-service's method is not merged yet
- *   (`storeContact`, D-128 item 1);
  * - the events other services send (`pin.verified`, the courier's) are built here, as their
  *   producers would send them (no queue consumer is bound yet).
  * Uber Direct only in its sandbox, with the Test app's TEST_UBER_DIRECT_* keys; without them the delivery flow is
@@ -52,7 +54,9 @@ function real() {
   const connect = hyperdriveConnect(env.HYPERDRIVE);
   const store = postgresStore(connect);
   (t.deps as { store: Store }).store = store;
-  Object.assign(t.deps.clients, boundClients(env));
+  const clients = boundClients(env);
+  Object.assign(t.deps.clients, clients);
+  (t.deps as { storeContact: unknown }).storeContact = pickupStoreContact(clients.vendors);
   return {
     ...t,
     row: async (id: string): Promise<OrderRow> =>
@@ -156,6 +160,40 @@ describe("pickup, from the summary to the hand-over (real store, auth and vendor
       ),
     );
     expect(again.code).toBe("INVALID_TRANSITION");
+  });
+});
+
+describe("D-131 item 2: the agent's door confirms only a summary marked shown (this Worker's bundle)", () => {
+  it("unmarked: refused at the agent's door, not at Meta Muse's; marked: let through", async () => {
+    const t = real();
+    // The bundle runs on the real clock: draft now, so its summary is fresh there.
+    t.advance(Date.now() - t.now());
+    const d = await draft(t, { fulfilment: "pickup" });
+    const door = (binding: unknown) =>
+      createRpcClient(orderBookingMethods, binding as never, {
+        caller: "agent-orchestrator",
+        methods: ["requestConfirmation"],
+        sleep: () => Promise.resolve(),
+      });
+    const ask = (binding: unknown) =>
+      refusal(
+        door(binding).requestConfirmation(
+          { draftId: d.draftId, summaryHash: d.summaryHash, idempotencyKey: key("c") },
+          meta(),
+        ),
+      );
+    const doors = env as unknown as Record<string, unknown>;
+    expect((await ask(doors["AGENT_DOOR"])).code).toBe("SUMMARY_CHANGED");
+    // Past the check, the bundle prices again and its catalogue is not built (fails closed):
+    // UNAVAILABLE here only shows the door did not refuse with SUMMARY_CHANGED. The confirmation
+    // itself after a mark is proven in test/pg/summary.pg.test.ts; this proves the door's wiring.
+    expect((await ask(doors["MCP_DOOR"])).code).toBe("UNAVAILABLE");
+    await t.h.markSummaryShown(
+      { draftId: d.draftId, summaryHash: d.summaryHash, idempotencyKey: key("shown") },
+      meta(),
+    );
+    expect((await ask(doors["AGENT_DOOR"])).code).toBe("UNAVAILABLE");
+    expect((await t.row(d.draftId)).status).toBe("SUMMARY_SHOWN");
   });
 });
 
@@ -289,41 +327,8 @@ describe.skipIf(!SANDBOX)(
   () => {
     it("summary marked shown, the first name asked before payment, a Test-app courier booked at ready with its details, then cancelled", async () => {
       const t = real();
-      // A made-up drop-off at a Toronto public place (Nathan Phillips Square); the store is at
-      // Union Station (seed.sql). Stand-ins: user-service has no entrypoint for this service, and
-      // vendor-service's store phone method is not merged yet (made-up 555 numbers).
-      const profile: { firstName?: string } = {};
-      (t.deps.clients as { users: unknown }).users = {
-        listAddresses: () =>
-          Promise.resolve({
-            items: [
-              {
-                addressId: ADDRESS_ID,
-                address: {
-                  line1: "100 Queen St W",
-                  city: "Toronto",
-                  province: "ON",
-                  postalCode: "M5H 2N2",
-                  country: "CA",
-                },
-                isDefault: true,
-              },
-            ],
-          }),
-        getById: () =>
-          Promise.resolve({
-            userId: USER,
-            phoneE164: "+14165550102",
-            ...profile,
-            language: "en",
-            status: "active",
-            onboardingStep: "ACTIVE",
-            frozen: false,
-          }),
-      };
-      (t.deps as { storeContact: unknown }).storeContact = () =>
-        Promise.resolve({ storeName: "Test Store", storePhone: "+14165550101" });
-
+      // The drop-off (Nathan Phillips Square), the customer (no first name yet) and the store's
+      // public phone are seed.sql's, read through the real user-service and vendor-service Workers.
       const d = await draft(t, { fulfilment: "delivery" });
       expect(d.totals.deliveryFeeCents).toBeGreaterThan(0);
       await t.h.markSummaryShown(
@@ -337,7 +342,15 @@ describe.skipIf(!SANDBOX)(
         );
       // D-129: no first name, no payment step; once saved, the same summary goes on.
       expect((await refusal(confirm())).code).toBe("FIRST_NAME_REQUIRED");
-      profile.firstName = "Ada";
+      // Saved as the agent does, through user-service's AgentApi (test-only binding).
+      await createRpcClient(
+        userServiceMethods,
+        (env as unknown as Record<string, unknown>)["USER_AGENT"] as never,
+        {
+          caller: "agent-orchestrator",
+          methods: USER_AGENT_ENTRYPOINT.methods,
+        },
+      ).updateProfile({ userId: USER, firstName: "Ada", idempotencyKey: key("name") }, meta());
       expect(await confirm()).toMatchObject({ status: "AWAITING_PAYMENT" });
       await pinVerified(t, d.draftId, d.totals.totalCents, d.summaryHash);
       await accept(t, d.ref);

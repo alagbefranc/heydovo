@@ -132,30 +132,23 @@ async function courierDetails(deps: Deps, order: OrderRow, correlationId: string
   const store = await deps
     .storeContact(order.vendorId, order.locationId, correlationId)
     .catch(() => undefined);
-  const profile =
+  const contact =
     store === undefined
       ? undefined
       : await deps.clients.users
-          .getById({ userId: order.userId }, { correlationId })
+          .getCourierContact({ userId: order.userId }, { correlationId })
           .catch(() => undefined);
-  const firstName = profile?.firstName?.trim() ?? "";
+  const firstName = contact?.firstName?.trim() ?? "";
   const items = order.lines
     .filter((l) => l.status !== "refunded")
     .map((l) => ({ name: l.name, quantity: l.qty }));
-  if (
-    store === undefined ||
-    profile === undefined ||
-    firstName === "" ||
-    profile.phoneE164 === undefined ||
-    items.length === 0
-  ) {
+  if (store === undefined || contact === undefined || firstName === "" || items.length === 0) {
     // Which part is missing, never its value.
     deps.logger(correlationId).warn("courier details missing", {
       orderId: order.id,
       store: store !== undefined,
-      profile: profile !== undefined,
+      contact: contact !== undefined,
       firstName: firstName !== "",
-      phone: profile?.phoneE164 !== undefined,
       items: items.length,
     });
     return undefined;
@@ -164,7 +157,7 @@ async function courierDetails(deps: Deps, order: OrderRow, correlationId: string
     storeName: store.storeName,
     storePhone: store.storePhone,
     customerFirstName: firstName,
-    customerPhone: profile.phoneE164,
+    customerPhone: contact.phoneE164,
     items,
   };
 }
