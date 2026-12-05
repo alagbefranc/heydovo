@@ -1,6 +1,7 @@
 import { join } from "node:path";
 
 import { cloudflareTest } from "@cloudflare/vitest-plugin";
+import { unstable_readConfig } from "wrangler";
 import { baseTest } from "@heydovo/config/vitest";
 import { defineConfig } from "vitest/config";
 
@@ -40,6 +41,33 @@ async function telnyxBlocked(request: Request): Promise<Response> {
   telnyx.push({ host: url.hostname, path: url.pathname, to: body.to, code });
   return new Response("outbound blocked in tests", { status: 599 });
 }
+/**
+ * The outbox publisher's lanes (D-058), as wrangler.jsonc binds them locally: real Miniflare queues
+ * from this service's real Worker; a small sink Worker consumes them all and hands each message to
+ * Node, which the test Worker reads through CAPTURE (`lanes`).
+ */
+const lanes: { queue: string; id: string; type: string; envelope: unknown }[] = [];
+const producers = (unstable_readConfig({ config: "./wrangler.jsonc" }, { hideWarnings: true })
+  .queues.producers ?? []) as { binding: string; queue: string }[];
+const SINK = `export default {
+  async queue(batch, env) {
+    for (const m of batch.messages) {
+      await env.SINK.fetch("http://sink/", {
+        method: "POST",
+        body: JSON.stringify({ queue: batch.queue, envelope: m.body }),
+      });
+      m.ack();
+    }
+  },
+};`;
+async function sink(request: Request): Promise<Response> {
+  const { queue, envelope } = await request.json<{
+    queue: string;
+    envelope: { id: string; type: string };
+  }>();
+  lanes.push({ queue, id: envelope.id, type: envelope.type, envelope });
+  return new Response(null, { status: 204 });
+}
 const blocked = () => new Response("outbound blocked in tests", { status: 599 });
 const peer = (name: string, root: string, db: string, bindings: Record<string, string>) => ({
   name,
@@ -69,7 +97,9 @@ export default defineConfig({
             AGENT_API: { name: "heydovo-auth-security-service", entrypoint: "AgentApi" },
             // The secure page's methods, as api-gateway reaches them (startOtp, D-142 item 1).
             SECURE_PAGES: { name: "heydovo-auth-security-service", entrypoint: "SecurePagesApi" },
-            CAPTURE: () => Response.json({ telnyx, printed }),
+            CAPTURE: () => Response.json({ telnyx, printed, lanes }),
+            // The default export, for its cron (the outbox publisher).
+            AUTH_WORKER: { name: "heydovo-auth-security-service" },
           },
           // No outbound fetch leaves the machine.
           outboundService: () => new Response("outbound blocked in tests", { status: 599 }),
@@ -104,7 +134,20 @@ export default defineConfig({
                   entrypoint: "AuthSecurityCodeApi",
                 },
               },
+              queueProducers: Object.fromEntries(
+                producers.map((p) => [p.binding, { queueName: p.queue }]),
+              ),
               outboundService: blocked,
+            },
+            {
+              name: "lane-sink",
+              modules: true,
+              script: SINK,
+              compatibilityDate: COMPATIBILITY_DATE,
+              serviceBindings: { SINK: sink },
+              queueConsumers: Object.fromEntries(
+                producers.map((p) => [p.queue, { maxBatchTimeout: 1 }]),
+              ),
             },
             {
               ...peer("heydovo-user-service", it.userRoot, it.userDb, {

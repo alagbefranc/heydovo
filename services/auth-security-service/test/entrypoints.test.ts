@@ -184,8 +184,9 @@ describe("entrypoints", () => {
     expect("MESSAGING_CODE" in env).toBe(true);
   });
 
-  it("the default export serves HTTP only, with no RPC methods", async () => {
-    expect(Object.keys(worker)).toEqual(["fetch"]);
+  it("the default export serves HTTP and the cron only, with no RPC methods", async () => {
+    // HTTP, and the minute's cron that publishes the outbox (src/publisher.ts).
+    expect(Object.keys(worker)).toEqual(["fetch", "scheduled"]);
     for (const method of SLICE_METHODS) {
       await expect(call("default", method, {})).rejects.toThrow();
     }
