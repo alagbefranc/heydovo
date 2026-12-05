@@ -1,5 +1,5 @@
 import { postgresOutbox, postgresProcessed } from "@heydovo/sdk";
-import type { SqlTx } from "@heydovo/sdk";
+import type { SqlDb, SqlTx } from "@heydovo/sdk";
 import { Client } from "pg";
 import { z } from "zod";
 
@@ -805,5 +805,22 @@ export function postgresStore(connect: Connect): Store {
   return {
     tx: (actor, work, access = "read") =>
       withActor(connect, actor, (db) => work(postgresTx(db)), access),
+  };
+}
+
+/** The sdk's database interface (the outbox publisher), as system, one transaction per call. */
+export function postgresDb(connect: Connect): SqlDb {
+  return {
+    transaction: (fn) =>
+      withActor(
+        connect,
+        { kind: "system" },
+        (db) =>
+          fn({
+            query: async (text, params = []) =>
+              (await db.query(text, params)).rows as Record<string, unknown>[],
+          }),
+        "write",
+      ),
   };
 }
