@@ -5,9 +5,10 @@
 -- withActor sets (test/db.test.ts keeps each text equal to the one in src/db.ts). Parameters are
 -- put in as untyped literals, as node-postgres sends them. Every row is added by this test (ids
 -- below) and rolled back with it, and assertions are filtered to those rows where the database
--- may hold others, so it can run on a database in use (--existing).
+-- may hold others, so it can run on a database in use (--existing). One exception: before the
+-- system claim, other due embedding jobs are moved out of the window, undone by the rollback.
 \ir helpers.psql
-select plan(126);
+select plan(128);
 
 \set va 00000000-0000-7000-8000-0000000b0001
 \set vb 00000000-0000-7000-8000-0000000b0002
@@ -641,6 +642,14 @@ select is(pg_temp.c($sql$update catalogue.embedding_jobs j
   where j.entity = d.entity and j.entity_id = d.entity_id
   returning j.entity, j.entity_id, j.requested_at$sql$, :'ven_a', array[now()::text, (now() + interval '10 minutes')::text, '20']),
   '[]'::jsonb, 'JOBS_CLAIM_SQL: a vendor claims nothing');
+-- On a database in use (--existing), other due jobs (staging's seeded listings, D-139) would fill
+-- the claim's limit: move them out of the window; the rollback undoes it.
+select ok(pg_temp.as_actor('svc_catalogue_app', :'sys', format(
+  'update catalogue.embedding_jobs set next_at = now() + interval ''1 day'' where id not in (%L, %L)',
+  :'j1', :'j2')) like 'ok:%', 'other due jobs are moved out of the claim window');
+select is(jsonb_array_length(pg_temp.c($sql$select id from catalogue.embedding_jobs
+  where next_at <= $1 and id not in ($2, $3)$sql$, :'sys', array[now()::text, :'j1', :'j2'])),
+  0, 'only this test''s jobs are due before the system claims');
 select is(jsonb_array_length(pg_temp.c($sql$update catalogue.embedding_jobs j
   set next_at = $2, attempts = j.attempts + 1
   from (select distinct on (entity, entity_id) entity, entity_id from catalogue.embedding_jobs
