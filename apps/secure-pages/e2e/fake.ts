@@ -1,0 +1,158 @@
+import AxeBuilder from "@axe-core/playwright";
+import { type Page, type Request, expect } from "@playwright/test";
+
+/**
+ * The E2E harness (docs/TESTING.md): the real Worker build (OpenNext under `wrangler dev`) serves
+ * the pages; the browser's calls to `/l/api/*` and Cloudflare's Turnstile script are answered here,
+ * inside the browser, so no live third-party or gateway call is made.
+ */
+
+/** A well-formed link token (43 base64url characters). */
+export const TOKEN = "e2eTokenAbcdefghijklmnopqrstuvwxyz0123456_-";
+export const PAGE = `/l/${TOKEN}`;
+
+export interface Answer {
+  status?: number;
+  body: unknown;
+  /** No answer at all (the network dropped): the browser's fetch fails. */
+  abort?: true;
+}
+
+/** A dropped connection: the call never answers. */
+export const DROPPED: Answer = { body: null, abort: true };
+/** `service/method` → the answer, or a function of the call's JSON body and the count so far. */
+export type Routes = Record<string, Answer | ((body: unknown, n: number) => Answer)>;
+
+export interface Gateway {
+  calls: { path: string; body: unknown; headers: Record<string, string>; url: string }[];
+}
+
+export const err = (code: string, status = 400): Answer => ({
+  status,
+  body: { error: { code, message: "x", requestId: "01936b2e-7c4a-7d3e-9f21-5a6b7c8d9e0f" } },
+});
+
+export const CHALLENGE = {
+  body: { challengeId: "01936b2e-7c4a-7d3e-9f21-5a6b7c8d9e0f", expiresAt: "2026-12-04T23:00:00Z" },
+};
+
+export function view(purpose: string, extra: Record<string, unknown> = {}): Answer {
+  return {
+    body: {
+      purpose,
+      locale: "en",
+      expiresAt: "2026-12-04T23:00:00Z",
+      pinState: "ok",
+      ...extra,
+    },
+  };
+}
+
+/** An order waiting for the customer's approval (the approve and pay pages' state). */
+export const ORDER = {
+  refType: "order",
+  refId: "01936b2e-7c4a-7d3e-9f21-5a6b7c8d9e0f",
+  ref: "D4821",
+  status: "AWAITING_PAYMENT",
+  vendorName: "Épicerie Fine Aleksandra Wiśniewska-Kowalczyk & Fils, Marché Jean-Talon",
+  fulfilment: "delivery",
+  lines: [
+    {
+      productId: "01936b2e-7c4a-7d3e-9f21-5a6b7c8d9e0f",
+      name: "Fromage à pâte molle et à croûte fleurie au lait cru, affiné 60 jours",
+      qty: 2,
+      unitPriceCents: 1450,
+    },
+  ],
+  totals: {
+    itemsSubtotalCents: 2900,
+    itemsTaxCents: 0,
+    feesTaxCents: 120,
+    taxCents: 120,
+    deliveryFeeCents: 799,
+    serviceFeeCents: 250,
+    totalCents: 4069,
+  },
+  timeline: [{ status: "AWAITING_PAYMENT", at: "2026-12-04T15:00:00Z" }],
+} as const;
+
+/** A stand-in for Cloudflare's script: renders nothing, answers each execute with a token. */
+const FAKE_TURNSTILE = `
+window.turnstile = {
+  render(el, o) { window.__ts = o; return "w1"; },
+  reset() {},
+  execute() { const o = window.__ts; setTimeout(() => o.callback("ts-" + Math.random().toString(36).slice(2)), 0); },
+};`;
+
+export async function fakeServices(page: Page, routes: Routes): Promise<Gateway> {
+  const gateway: Gateway = { calls: [] };
+  const counts = new Map<string, number>();
+  await page.route("https://challenges.cloudflare.com/**", (route) =>
+    route.fulfill({ contentType: "text/javascript", body: FAKE_TURNSTILE }),
+  );
+  await page.route("**/l/api/**", async (route, request: Request) => {
+    const url = new URL(request.url());
+    const path = url.pathname.replace(/^\/l\/api\//, "");
+    const body: unknown = request.postDataJSON();
+    gateway.calls.push({ path, body, headers: request.headers(), url: request.url() });
+    const n = (counts.get(path) ?? 0) + 1;
+    counts.set(path, n);
+    const entry = routes[path];
+    const answer: Answer =
+      entry === undefined
+        ? err("NOT_FOUND", 404)
+        : typeof entry === "function"
+          ? entry(body, n)
+          : entry;
+    if (answer.abort === true) {
+      await route.abort("connectionreset");
+      return;
+    }
+    await route.fulfill({
+      status: answer.status ?? 200,
+      contentType: "application/json",
+      body: JSON.stringify(answer.body),
+    });
+  });
+  return gateway;
+}
+
+declare global {
+  interface Window {
+    __cspViolations?: string[];
+  }
+}
+
+/** Collects CSP violations from the page; `expectNoCspViolations` fails the test on any. */
+export async function watchCsp(page: Page): Promise<string[]> {
+  const fromConsole: string[] = [];
+  await page.addInitScript(() => {
+    window.__cspViolations = [];
+    document.addEventListener("securitypolicyviolation", (e) => {
+      window.__cspViolations?.push(`${e.violatedDirective} ${e.blockedURI}`);
+    });
+  });
+  page.on("console", (msg) => {
+    if (/Content[- ]Security[- ]Policy|Refused to (load|execute|apply)/i.test(msg.text())) {
+      fromConsole.push(msg.text());
+    }
+  });
+  return fromConsole;
+}
+
+export async function expectNoCspViolations(page: Page, fromConsole: string[]): Promise<void> {
+  const inPage = await page.evaluate(() => window.__cspViolations ?? []);
+  expect([...inPage, ...fromConsole]).toEqual([]);
+}
+
+/** WCAG 2.x A and AA (docs/TESTING.md: axe AA on every page). */
+export async function expectAccessible(page: Page): Promise<void> {
+  // A step enters with a 200 ms fade (docs/overnight D7): measure contrast once it has settled.
+  await page.waitForFunction(() =>
+    document.getAnimations().every((a) => a.playState !== "running"),
+  );
+  const results = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+    .analyze();
+  expect(results.violations.map((v) => `${v.id}: ${v.nodes.length}`)).toEqual([]);
+}

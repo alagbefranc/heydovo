@@ -1,0 +1,297 @@
+"use client";
+
+import type { Locale } from "@heydovo/contracts";
+import { Wordmark } from "@heydovo/ui";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+
+import { createApi } from "../lib/api";
+import {
+  type FailureState,
+  PAGE_FOR_PURPOSE,
+  entryState,
+  failureState,
+  tokenFromPath,
+  transient,
+} from "../lib/flow";
+import { MESSAGES, type Messages, legalHref } from "../lib/i18n";
+import { createTurnstile } from "../lib/turnstile";
+import { Ctx, type LinkView, type PageContext } from "./context";
+import { FactorFlow, MuseFlow, ResetFlow, SetupFlow, UnfreezeFlow } from "./flows-account";
+import { ApproveFlow, PayFlow, ResetLinkScreen, TrackFlow } from "./flows-order";
+import {
+  ClientsFlow,
+  EmailConfirmFlow,
+  FactorCancelFlow,
+  FreezeFlow,
+  PrivacyFlow,
+  VendorActionFlow,
+} from "./flows-simple";
+import { OtpStep } from "./steps";
+import { LoadingScreen, MainButton, type SketchName, StateScreen } from "./ui";
+
+/**
+ * Inlined at build time (docs/ENV.md: a public value). Empty means no call can be made, so a
+ * staging or production build without it is refused (next.config.ts, src/config/site-key.ts).
+ */
+const SITE_KEY = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? "";
+
+const STATE_TEXT: Readonly<Record<FailureState, [keyof Messages, keyof Messages]>> = {
+  expired: ["expiredTitle", "expiredBody"],
+  used: ["usedTitle", "usedBody"],
+  invalid: ["invalidTitle", "invalidBody"],
+  frozen: ["frozenTitle", "frozenBody"],
+  locked: ["lockedTitle", "lockedBody"],
+  reset_required: ["resetRequiredTitle", "resetRequiredBody"],
+  reset_hold: ["resetHoldTitle", "resetHoldBody"],
+  blocked: ["blockedTitle", "blockedBody"],
+  slow_down: ["slowDownTitle", "slowDownBody"],
+  retry: ["retryTitle", "retryBody"],
+};
+
+/** Each state's sketch: time ran out, locked, closed, unplugged… */
+const STATE_ART: Readonly<Record<FailureState, SketchName>> = {
+  expired: "hourglass",
+  used: "padlock",
+  invalid: "unplugged",
+  frozen: "closed",
+  locked: "padlock",
+  reset_required: "key",
+  reset_hold: "hourglass",
+  blocked: "closed",
+  slow_down: "hourglass",
+  retry: "unplugged",
+};
+
+function FailureScreen({
+  state,
+  t,
+  canRequestReset,
+}: {
+  state: FailureState;
+  t: Messages;
+  canRequestReset: boolean;
+}): ReactNode {
+  const [title, body] = STATE_TEXT[state];
+  if (canRequestReset && (state === "locked" || state === "reset_required")) {
+    return <ResetLinkScreen title={t[title]} body={t[body]} art={STATE_ART[state]} />;
+  }
+  return <StateScreen title={t[title]} body={t[body]} art={STATE_ART[state]} />;
+}
+
+function Page({ view }: { view: LinkView }): ReactNode {
+  const t = MESSAGES[view.locale];
+  switch (PAGE_FOR_PURPOSE[view.purpose]) {
+    case "setup":
+      return <SetupFlow />;
+    case "approve":
+      return <ApproveFlow />;
+    case "reset":
+      return <ResetFlow />;
+    case "pay":
+      return <PayFlow />;
+    case "track":
+      return <TrackFlow />;
+    case "privacy":
+      return <PrivacyFlow />;
+    case "not_me":
+      return <FreezeFlow title={t.notMeTitle} body={t.notMeBody} />;
+    case "factor_undo":
+      return <FreezeFlow title={t.factorUndoTitle} body={t.factorUndoBody} />;
+    case "factor_cancel":
+      return <FactorCancelFlow />;
+    case "email_confirm":
+      return <EmailConfirmFlow />;
+    case "unfreeze":
+      return <UnfreezeFlow />;
+    case "muse":
+      return <MuseFlow />;
+    case "clients":
+      return <ClientsFlow />;
+    case "vendor_action":
+      return <VendorActionFlow />;
+    case "factor":
+      return <FactorFlow />;
+    case "retired":
+      return <StateScreen title={t.retiredTitle} body={t.retiredBody} art="wallet" />;
+    case "invalid":
+    default:
+      // A purpose this build does not know (an answer newer than the page): never a blank page.
+      return <StateScreen title={t.invalidTitle} body={t.invalidBody} art="unplugged" />;
+  }
+}
+
+/**
+ * The secure page in the browser: reads the token from the path (never sent anywhere but the
+ * `x-link-token` header), resolves the link, then shows the page for its purpose. Nothing is
+ * stored: a reload starts again from the link.
+ */
+export function SecurePage({ initialLocale }: { initialLocale: Locale }): ReactNode {
+  const [locale, setLocale] = useState<Locale>(initialLocale);
+  const [view, setView] = useState<LinkView | null>(null);
+  const [failure, setFailure] = useState<FailureState | null>(null);
+  // The first answer dropped (network, Turnstile, the gateway busy): the failure offers Try again.
+  const [canRetry, setCanRetry] = useState(false);
+  const [otpRetry, setOtpRetry] = useState<(() => void) | null>(null);
+  const [paused, setPaused] = useState<{ state: FailureState; retry: () => void } | null>(null);
+  const widget = useRef<HTMLDivElement>(null);
+  const t = MESSAGES[locale];
+
+  const token = useMemo(
+    () => (typeof window === "undefined" ? null : tokenFromPath(window.location.pathname)),
+    [],
+  );
+  // The widget keeps the language the page started with.
+  const widgetLocale = useRef(initialLocale);
+  const turnstile = useMemo(() => {
+    let solve: (() => Promise<string>) | undefined;
+    return () => {
+      if (widget.current === null) return Promise.reject(new Error("No widget"));
+      solve ??= createTurnstile({
+        siteKey: SITE_KEY,
+        container: widget.current,
+        locale: widgetLocale.current,
+      });
+      return solve();
+    };
+  }, []);
+  const api = useMemo(
+    () => (token === null ? null : createApi({ token, turnstile })),
+    [token, turnstile],
+  );
+
+  useEffect(() => {
+    document.documentElement.lang = locale === "fr" ? "fr-CA" : "en-CA";
+  }, [locale]);
+
+  const resolve = useCallback(() => {
+    if (api === null) {
+      setFailure("invalid");
+      return;
+    }
+    void api.call("resolveLink", {}).then((result) => {
+      if (!result.ok) {
+        setCanRetry(transient(result.code));
+        setFailure(failureState(result.code));
+        return;
+      }
+      setLocale(result.data.locale);
+      setView(result.data);
+      const entry = entryState(result.data);
+      if (entry !== "page") setFailure(entry);
+    });
+  }, [api]);
+  useEffect(() => {
+    resolve();
+  }, [resolve]);
+
+  const fail = useCallback((state: FailureState) => {
+    setFailure(state);
+  }, []);
+  const requireOtp = useCallback((retry: () => void) => {
+    setOtpRetry(() => retry);
+  }, []);
+  const pause = useCallback((state: FailureState, retry: () => void) => {
+    setPaused({ state, retry });
+  }, []);
+
+  const ctx: PageContext | null =
+    api === null || view === null
+      ? null
+      : { api, turnstile, t, locale, view: { ...view, locale }, fail, requireOtp, pause };
+
+  let body: ReactNode;
+  if (failure !== null && canRetry) {
+    const [title, text] = STATE_TEXT[failure];
+    body = (
+      <StateScreen title={t[title]} body={t[text]} art={STATE_ART[failure]}>
+        <MainButton
+          type="button"
+          label={t.tryAgain}
+          onClick={() => {
+            setCanRetry(false);
+            setFailure(null);
+            resolve();
+          }}
+        />
+      </StateScreen>
+    );
+  } else if (failure !== null) {
+    body = (
+      <FailureScreen state={failure} t={t} canRequestReset={view?.purpose === "pin_approve"} />
+    );
+  } else if (ctx === null) {
+    body = <LoadingScreen label={t.loading} />;
+  } else {
+    // The page (and the code step over it) stay mounted under the "try again" screen, so their
+    // idempotency keys survive a dropped answer.
+    const [pausedTitle, pausedBody] = paused === null ? [] : STATE_TEXT[paused.state];
+    body = (
+      <>
+        {paused === null || pausedTitle === undefined || pausedBody === undefined ? null : (
+          <StateScreen title={t[pausedTitle]} body={t[pausedBody]} art={STATE_ART[paused.state]}>
+            <MainButton
+              type="button"
+              label={t.tryAgain}
+              onClick={() => {
+                const { retry } = paused;
+                setPaused(null);
+                retry();
+              }}
+            />
+          </StateScreen>
+        )}
+        {otpRetry === null ? null : (
+          <div className="sp-layer" hidden={paused !== null}>
+            <OtpStep
+              onDone={() => {
+                const retry = otpRetry;
+                setOtpRetry(null);
+                retry();
+              }}
+            />
+          </div>
+        )}
+        <div className="sp-layer" hidden={otpRetry !== null || paused !== null}>
+          <Page view={ctx.view} />
+        </div>
+      </>
+    );
+  }
+
+  return (
+    <Ctx.Provider value={ctx}>
+      <div className="sp-shell">
+        <header className="sp-header">
+          <span className="sp-brand">
+            <Wordmark />
+          </span>
+          <button
+            type="button"
+            className="sp-lang"
+            lang={t.switchToLang}
+            onClick={() => {
+              setLocale(locale === "en" ? "fr" : "en");
+            }}
+          >
+            {t.switchTo}
+          </button>
+        </header>
+        <main id="main" className="sp-body" aria-busy={view === null && failure === null}>
+          {body}
+        </main>
+        <div ref={widget} className="sp-turnstile" />
+        <footer className="sp-footer">
+          <a href={legalHref("terms", locale)} rel="noopener noreferrer" target="_blank">
+            {t.legalTerms}
+          </a>
+          <a href={legalHref("privacy", locale)} rel="noopener noreferrer" target="_blank">
+            {t.legalPrivacy}
+          </a>
+          <a href={legalHref("refunds", locale)} rel="noopener noreferrer" target="_blank">
+            {t.legalRefunds}
+          </a>
+        </footer>
+      </div>
+    </Ctx.Provider>
+  );
+}

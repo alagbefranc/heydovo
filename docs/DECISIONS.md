@@ -1443,3 +1443,10 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
   2. **(b) "Auto-accept on staging (Recommended)":** the sample shops accept orders at once on staging. Built in order-booking-service on another branch.
   3. **(c) "Yes, that's fine (Recommended)":** confirms D-139's reading: the staging seed logs in as the database owner, then uses `SET LOCAL ROLE` into each service's runtime role (no superuser, no BYPASSRLS).
 - **Status:** Approved. Item (a) built 2026-12-04 in user-service (src/config.ts, `servedAreaFor` in src/deps.ts, the geocoded city and province from src/mapbox.ts; unit tests and the real addAddress test against Postgres) and docs/ENV.md under D-052. Item (b) in order-booking-service (its own branch); item (c) needs no code here.
+
+### D-142 Finishing sign-up and paying on staging; the nonce CSP on the secure pages
+- **Question:** the secure pages (step 14) are built, but on staging the setup page stops at the texted code and the approve and pay pages cannot load the order; and their per-request nonce CSP was allowed on `apps/website` only (docs/SECURITY.md).
+- **Decision** (the owner, 2026-12-04, each answer quoted):
+  1. **"Build all three (Recommended)":** api-gateway on staging; a new messaging-gateway method that texts the one-time code, called by auth-security-service's `otpSender`; a new order-booking `SecurePagesApi` (`getStatus`) so the approve and pay pages show the order. Each its own builder and pull request; the two new methods are additive contract changes.
+  2. **"Allow it (Recommended)":** the secure pages may use the website's rule: a script carrying a nonce made for that one request, never `'unsafe-inline'` or `'unsafe-eval'`. docs/SECURITY.md follows.
+- **Status:** Approved. Item 2 done 2026-12-04 (docs/SECURITY.md). Item 1 in progress.
