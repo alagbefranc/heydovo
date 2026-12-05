@@ -2169,18 +2169,21 @@ export function postgresSetupEmailStore(connect: Connect): SetupEmailStore {
                 await db.query(EMAIL_CONFIRM_LINK_VOID_SQL, [row.confirm_link_id]);
               }
             }
-            const link = await db.query(EMAIL_CONFIRM_LINK_INSERT_SQL, [
-              email.linkId,
-              email.linkTokenHash,
-              email.userId,
-              email.linkMinutes,
-            ]);
+            const link =
+              email.link === undefined
+                ? undefined
+                : await db.query(EMAIL_CONFIRM_LINK_INSERT_SQL, [
+                    email.link.id,
+                    email.link.tokenHash,
+                    email.userId,
+                    email.link.minutes,
+                  ]);
             await db.query(EMAIL_FACTOR_INSERT_SQL, [
               email.factorId,
               email.userId,
               email.addressHash,
               email.keyVersion,
-              email.linkId,
+              email.link?.id ?? null,
             ]);
             await db.query(EMAIL_FACTOR_STATE_INSERT_SQL, [
               email.factorStateId,
@@ -2189,7 +2192,12 @@ export function postgresSetupEmailStore(connect: Connect): SetupEmailStore {
               email.added !== undefined,
             ]);
             if (email.added !== undefined) await authsecOutbox.insert(sqlOf(db), email.added);
-            return { expiresAt: z.object({ expires_at: z.date() }).parse(link.rows[0]).expires_at };
+            return {
+              expiresAt:
+                link === undefined
+                  ? undefined
+                  : z.object({ expires_at: z.date() }).parse(link.rows[0]).expires_at,
+            };
           },
           "write",
         );

@@ -272,11 +272,10 @@ describe("addEmail: the setup page's email, bound to the browser that set the PI
     expect((await h.d.emails.countingEmail(userId))?.id).toBe(current?.id);
   });
 
-  it("fails closed: without the key, user-service, notification-service, the link base or the store, UNAVAILABLE and the ticket unused", async () => {
+  it("fails closed: without the key, user-service, the link base or the store, UNAVAILABLE and the ticket unused", async () => {
     for (const missing of [
       "emailHasher",
       "emailAddresses",
-      "emailConfirmSender",
       "linkBaseUrl",
       "setupEmails",
     ] as const) {
@@ -287,6 +286,51 @@ describe("addEmail: the setup page's email, bound to the browser that set the PI
       expect(h.d.passkeys.tickets[0]?.emailUsedAt, missing).toBeUndefined();
       expect(h.users.calls, missing).toEqual([]);
     }
+  });
+
+  it("without notification-service (D-146): saved here and at user-service, no confirm link, logged at warn, and it never counts", async () => {
+    const h = await harness();
+    const { userId, ticket } = await ticketFor(h.d);
+    h.d.emailConfirmSender = undefined;
+    await expect(add(h, ticket)).resolves.toEqual({ ok: true });
+    await h.settle();
+
+    const [email] = h.d.emails.emails;
+    expect(h.d.emails.emails).toHaveLength(1);
+    expect(email).toMatchObject({ userId, confirmedAt: undefined, countsFrom: undefined });
+    expect(email?.confirmLinkId).toBeUndefined();
+    expect(h.d.passkeys.tickets[0]?.emailUsedAt).toBeDefined();
+    expect(h.users.calls).toEqual([
+      {
+        method: "saveEmailAddress",
+        input: {
+          userId,
+          pendingId: email?.id,
+          email: ADDRESS,
+          idempotencyKey: `email-save:${email?.id ?? ""}`,
+        },
+        correlationId: expect.any(String) as unknown,
+      },
+    ]);
+    // No link nobody receives.
+    expect(h.d.store.links.filter((l) => l.purpose === "email_confirm")).toEqual([]);
+    const logs = h.d.logs.join("\n");
+    expect(logs).toMatch(/warn.*email_confirm_skipped|email_confirm_skipped.*warn/);
+    expect(logs).not.toMatch(/example\.com/i);
+    expect(logs).not.toContain(userId);
+    expect(await h.d.emails.countingEmail(userId)).toBeUndefined();
+  });
+
+  it("without notification-service, user-service refusing the save: the same answer, logged as a failed save", async () => {
+    const h = await harness({ userFails: "save" });
+    const { ticket } = await ticketFor(h.d);
+    h.d.emailConfirmSender = undefined;
+    await expect(add(h, ticket)).resolves.toEqual({ ok: true });
+    await h.settle();
+    const logs = h.d.logs.join("\n");
+    expect(logs).toContain("email_confirm_skipped");
+    expect(logs).toContain("email_save_failed");
+    expect(logs).not.toMatch(/example\.com/i);
   });
 
   it("user-service refusing the save: the same answer, logged, and the email waits unsent (as a failed send)", async () => {
