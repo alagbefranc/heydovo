@@ -47,7 +47,7 @@ test("every page response carries the security headers and a per-request nonce",
   expect((await request.get("/")).status()).toBe(404);
 });
 
-test("Stripe's return pages are their own pages, with a query string, and call nothing", async ({
+test("Stripe's return pages and not-found: the app's shell, both languages, no call", async ({
   page,
 }) => {
   const calls: string[] = [];
@@ -55,16 +55,20 @@ test("Stripe's return pages are their own pages, with a query string, and call n
     if (r.url().includes("/l/api/")) calls.push(r.url());
   });
   const csp = await watchCsp(page);
-  for (const [path, title] of [
-    ["/l/paid?session_id=cs_test_1", en.paidTitle],
-    ["/l/pay-cancelled", en.payCancelledTitle],
+  for (const [path, title, status] of [
+    ["/l/paid?session_id=cs_test_1", en.paidTitle, 200],
+    ["/l/pay-cancelled", en.payCancelledTitle, 200],
+    ["/l/_not-found", en.invalidTitle, 404],
   ] as const) {
     const res = await page.goto(path);
-    expect(res?.status()).toBe(200);
+    expect(res?.status()).toBe(status);
     expect(res?.headers()["content-security-policy"]).toMatch(/'nonce-/);
     expect(res?.headers()["cache-control"]).toBe("no-store, no-transform");
+    // The app's shell: the wordmark in the header, the state's sketch, English then French.
+    await expect(page.locator("header .hd-wordmark")).toBeVisible();
+    await expectSketch(page);
     await expect(page.locator("h1")).toHaveText(title);
-    await expect(page.locator("h2[lang='fr-CA']")).toBeVisible();
+    await expect(page.locator("[lang='fr-CA'] h2")).toBeVisible();
     await expectAccessible(page);
     await expectNoCspViolations(page, csp);
   }

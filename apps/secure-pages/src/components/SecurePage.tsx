@@ -13,7 +13,7 @@ import {
   tokenFromPath,
   transient,
 } from "../lib/flow";
-import { MESSAGES, type Messages, legalHref } from "../lib/i18n";
+import { MESSAGES, type Messages } from "../lib/i18n";
 import { createTurnstile } from "../lib/turnstile";
 import { Ctx, type LinkView, type PageContext } from "./context";
 import { FactorFlow, MuseFlow, ResetFlow, SetupFlow, UnfreezeFlow } from "./flows-account";
@@ -27,7 +27,7 @@ import {
   VendorActionFlow,
 } from "./flows-simple";
 import { OtpStep } from "./steps";
-import { LoadingScreen, MainButton, type SketchName, StateScreen } from "./ui";
+import { LegalLinks, LoadingScreen, MainButton, type SketchName, StateScreen } from "./ui";
 
 /**
  * Inlined at build time (docs/ENV.md: a public value). Empty means no call can be made, so a
@@ -281,15 +281,7 @@ export function SecurePage({ initialLocale }: { initialLocale: Locale }): ReactN
         </main>
         <div ref={widget} className="sp-turnstile" />
         <footer className="sp-footer">
-          <a href={legalHref("terms", locale)} rel="noopener noreferrer" target="_blank">
-            {t.legalTerms}
-          </a>
-          <a href={legalHref("privacy", locale)} rel="noopener noreferrer" target="_blank">
-            {t.legalPrivacy}
-          </a>
-          <a href={legalHref("refunds", locale)} rel="noopener noreferrer" target="_blank">
-            {t.legalRefunds}
-          </a>
+          <LegalLinks locale={locale} />
         </footer>
       </div>
     </Ctx.Provider>

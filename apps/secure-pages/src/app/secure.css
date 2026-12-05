@@ -512,6 +512,14 @@
     border-top: 1px solid var(--color-hairline);
   }
 
+  /* A page in both languages (BothLanguages): each language's links on their own row. */
+  .sp-footer__lang {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 20px;
+    width: 100%;
+  }
+
   .sp-footer a {
     min-height: var(--size-touch);
     display: inline-flex;
