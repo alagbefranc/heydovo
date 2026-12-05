@@ -521,9 +521,13 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
       "LINK_EXPIRED",
       "LINK_USED",
       "FORBIDDEN",
+      "PIN_INCORRECT",
+      "PIN_LOCKED",
+      "PIN_RESET_REQUIRED",
     ],
     sensitive: ["token", "pin", "pinConfirm", "passkeyPass", "emailPass"],
     sensitiveOutput: ["registrationTicket"],
+    note: "D-147: on a `setup` link whose code is verified and whose person already has a PIN (`resolveLink` answers `pinState` other than `not_set`), the page asks for that PIN and sends it as both `pin` and `pinConfirm`. The right PIN uses the link and answers the same registration ticket a new PIN would; nothing is replaced and `pin.set` is not sent again. A wrong PIN counts toward the same lock as `verifyPin` (PIN_INCORRECT, then PIN_LOCKED); a locked or reset-required PIN is refused before any hash. A setup link never replaces an existing PIN.",
     shape: "documented",
   },
 
