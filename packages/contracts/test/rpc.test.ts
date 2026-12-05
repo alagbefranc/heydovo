@@ -123,3 +123,12 @@ describe("the RPC registry", () => {
     if (internal !== undefined) expect(() => webInput(internal)).toThrow(/internal/);
   });
 });
+
+describe("setPin on a setup link whose PIN already exists (D-147)", () => {
+  it("may answer the existing PIN's refusals, so the page shows the wrong-PIN or lock state", () => {
+    const def = ALL_METHODS.find((m) => m.id === "auth-security-service.setPin");
+    expect(def?.errors).toEqual(
+      expect.arrayContaining(["PIN_INCORRECT", "PIN_LOCKED", "PIN_RESET_REQUIRED"]),
+    );
+  });
+});
