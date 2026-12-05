@@ -73,9 +73,9 @@ describe("the registry holds exactly what the docs list", () => {
     expect(sorted(ALL_EVENTS.map((def) => def.type))).toEqual(sorted(words(EVENTS)));
   });
 
-  it("149 RPC methods across 12 services", () => {
-    expect(Object.values(METHODS).flatMap(words)).toHaveLength(149);
-    expect(ALL_METHODS).toHaveLength(149);
+  it("150 RPC methods across 12 services", () => {
+    expect(Object.values(METHODS).flatMap(words)).toHaveLength(150);
+    expect(ALL_METHODS).toHaveLength(150);
     expect(sorted(Object.keys(RPC))).toEqual(sorted(Object.keys(METHODS)));
     for (const [service, names] of Object.entries(METHODS)) {
       const registered = ALL_METHODS.filter((def) => def.service === service).map(

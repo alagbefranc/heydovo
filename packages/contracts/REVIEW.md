@@ -6,7 +6,7 @@ Every contract is a **v1 draft** until its service is built. "From" says where a
 `documented` (written in the docs), `designed` (worked out in this package) or `mixed`.
 A named type such as `Uuid`, `Cents` or `E164` is defined in `src/common`.
 
-Totals: 149 methods (67 web-facing), 92 events, 22 agent tools, 49 templates.
+Totals: 150 methods (67 web-facing), 92 events, 22 agent tools, 49 templates.
 
 ## admin-service
 
