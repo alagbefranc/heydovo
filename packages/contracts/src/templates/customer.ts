@@ -27,15 +27,17 @@ const Minutes = z.int().min(1).max(120);
 
 const RefundTo = z.enum(["wallet", "card"]);
 
-/** How the total is paid (docs/ALGORITHMS.md §7: a wallet cap can split it). */
+/**
+ * How the total is paid (D-134; a saved card or a link, never both, D-089 item 4): the saved card
+ * by brand and last four digits, approved with the PIN, or a secure payment link.
+ */
 const Payment = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("wallet"), balanceCents: Cents }),
-  z.strictObject({ kind: z.literal("link") }),
   z.strictObject({
-    kind: z.literal("split"),
-    walletCents: PositiveCents,
-    linkCents: PositiveCents,
+    kind: z.literal("card"),
+    brand: text(20),
+    last4: z.string().regex(/^\d{4}$/),
   }),
+  z.strictObject({ kind: z.literal("link") }),
 ]);
 type Payment = z.output<typeof Payment>;
 
@@ -55,26 +57,20 @@ const ProductFulfilment = z.discriminatedUnion("kind", [
 
 // --- Shared wording ------------------------------------------------------------------------------
 
-function paymentEn(payment: Payment): string {
-  switch (payment.kind) {
-    case "wallet":
-      return `Pay from wallet (balance ${money(payment.balanceCents, "en")}).`;
-    case "link":
-      return "Pay by card with a secure link.";
-    case "split":
-      return `Your wallet pays ${money(payment.walletCents, "en")} and you pay the remaining ${money(payment.linkCents, "en")} by secure link.`;
-  }
+function paymentEn(payment: Payment, pointsCents?: number): string {
+  const how =
+    payment.kind === "card"
+      ? `Pay with ${payment.brand} •••• ${payment.last4}, approved with your PIN.`
+      : "Pay by secure link.";
+  return pointsCents === undefined ? how : `Points used: ${money(pointsCents, "en")}. ${how}`;
 }
 
-function paymentFr(payment: Payment): string {
-  switch (payment.kind) {
-    case "wallet":
-      return `Paiement par portefeuille (solde ${money(payment.balanceCents, "fr")}).`;
-    case "link":
-      return "Paiement par carte avec un lien sécurisé.";
-    case "split":
-      return `Votre portefeuille paie ${money(payment.walletCents, "fr")} et vous payez le reste, ${money(payment.linkCents, "fr")}, par lien sécurisé.`;
-  }
+function paymentFr(payment: Payment, pointsCents?: number): string {
+  const how =
+    payment.kind === "card"
+      ? `Paiement avec ${payment.brand} •••• ${payment.last4}, approuvé avec votre NIP.`
+      : "Paiement par lien sécurisé.";
+  return pointsCents === undefined ? how : `Points utilisés : ${money(pointsCents, "fr")}. ${how}`;
 }
 
 function itemsEn(items: readonly LineItem[]): string {
@@ -159,6 +155,8 @@ const SummaryProductVars = z.strictObject({
   taxCents: Cents,
   totalCents: PositiveCents,
   payment: Payment,
+  /** Dovo Points used toward the total (D-089), on their own line (D-134). */
+  pointsCents: PositiveCents.optional(),
 });
 type SummaryProductVars = z.output<typeof SummaryProductVars>;
 
@@ -168,7 +166,7 @@ function summaryProductEn(v: SummaryProductVars): string {
     f.kind === "delivery"
       ? `Delivery ${money(f.feeCents, "en")}, ${f.eta}.`
       : `Pickup at ${f.address}, ready ${f.ready}. No delivery fee.`;
-  return `${v.vendorName}: ${itemsEn(v.items)}. ${how} Service fee ${money(v.serviceFeeCents, "en")}. Tax ${money(v.taxCents, "en")}. Total ${money(v.totalCents, "en")}. ${paymentEn(v.payment)}`;
+  return `${v.vendorName}: ${itemsEn(v.items)}. ${how} Service fee ${money(v.serviceFeeCents, "en")}. Tax ${money(v.taxCents, "en")}. Total ${money(v.totalCents, "en")}. ${paymentEn(v.payment, v.pointsCents)}`;
 }
 
 function summaryProductFr(v: SummaryProductVars): string {
@@ -177,7 +175,7 @@ function summaryProductFr(v: SummaryProductVars): string {
     f.kind === "delivery"
       ? `Livraison ${money(f.feeCents, "fr")}, ${f.eta}.`
       : `Ramassage au ${f.address}, prête ${f.ready}. Pas de frais de livraison.`;
-  return `${v.vendorName} : ${itemsFr(v.items)}. ${how} Frais de service ${money(v.serviceFeeCents, "fr")}. Taxes ${money(v.taxCents, "fr")}. Total ${money(v.totalCents, "fr")}. ${paymentFr(v.payment)}`;
+  return `${v.vendorName} : ${itemsFr(v.items)}. ${how} Frais de service ${money(v.serviceFeeCents, "fr")}. Taxes ${money(v.taxCents, "fr")}. Total ${money(v.totalCents, "fr")}. ${paymentFr(v.payment, v.pointsCents)}`;
 }
 
 const PLACE_ORDER_EN = "Want me to place the order?";
@@ -206,15 +204,17 @@ const SummaryBookingVars = z.strictObject({
   taxCents: Cents,
   totalCents: PositiveCents,
   payment: Payment,
+  /** Dovo Points used toward the total (D-089), on their own line (D-134). */
+  pointsCents: PositiveCents.optional(),
 });
 type SummaryBookingVars = z.output<typeof SummaryBookingVars>;
 
 function summaryBookingEn(v: SummaryBookingVars): string {
-  return `${v.vendorName} will come to you for: ${v.service}, ${v.slot}. Call-out fee ${money(v.calloutFeeCents, "en")}, held when you book. Any extra work is quoted on site and needs your OK. No delivery fee. Service fee ${money(v.serviceFeeCents, "en")}. Tax ${money(v.taxCents, "en")}. Total ${money(v.totalCents, "en")}. ${paymentEn(v.payment)}`;
+  return `${v.vendorName} will come to you for: ${v.service}, ${v.slot}. Call-out fee ${money(v.calloutFeeCents, "en")}, held when you book. Any extra work is quoted on site and needs your OK. No delivery fee. Service fee ${money(v.serviceFeeCents, "en")}. Tax ${money(v.taxCents, "en")}. Total ${money(v.totalCents, "en")}. ${paymentEn(v.payment, v.pointsCents)}`;
 }
 
 function summaryBookingFr(v: SummaryBookingVars): string {
-  return `${v.vendorName} viendra chez vous pour : ${v.service}, ${v.slot}. Frais de déplacement ${money(v.calloutFeeCents, "fr")}, retenus à la réservation. Tout travail en plus est estimé sur place et demande votre accord. Pas de frais de livraison. Frais de service ${money(v.serviceFeeCents, "fr")}. Taxes ${money(v.taxCents, "fr")}. Total ${money(v.totalCents, "fr")}. ${paymentFr(v.payment)}`;
+  return `${v.vendorName} viendra chez vous pour : ${v.service}, ${v.slot}. Frais de déplacement ${money(v.calloutFeeCents, "fr")}, retenus à la réservation. Tout travail en plus est estimé sur place et demande votre accord. Pas de frais de livraison. Frais de service ${money(v.serviceFeeCents, "fr")}. Taxes ${money(v.taxCents, "fr")}. Total ${money(v.totalCents, "fr")}. ${paymentFr(v.payment, v.pointsCents)}`;
 }
 
 const BOOK_IT_EN = "Shall I book it?";
@@ -232,15 +232,17 @@ const FinalQuoteVars = z.strictObject({
   taxCents: Cents,
   totalCents: PositiveCents,
   payment: Payment,
+  /** Dovo Points used toward the total (D-089), on their own line (D-134). */
+  pointsCents: PositiveCents.optional(),
 });
 type FinalQuoteVars = z.output<typeof FinalQuoteVars>;
 
 function finalQuoteEn(v: FinalQuoteVars): string {
-  return `${v.vendorName} sent the final quote for booking ${v.ref}: ${v.work}. Price ${money(v.priceCents, "en")}. Tax ${money(v.taxCents, "en")}. Total ${money(v.totalCents, "en")}. ${paymentEn(v.payment)} Nothing more is charged without your OK.`;
+  return `${v.vendorName} sent the final quote for booking ${v.ref}: ${v.work}. Price ${money(v.priceCents, "en")}. Tax ${money(v.taxCents, "en")}. Total ${money(v.totalCents, "en")}. ${paymentEn(v.payment, v.pointsCents)} Nothing more is charged without your OK.`;
 }
 
 function finalQuoteFr(v: FinalQuoteVars): string {
-  return `${v.vendorName} a envoyé le prix final pour la réservation ${v.ref} : ${v.work}. Prix ${money(v.priceCents, "fr")}. Taxes ${money(v.taxCents, "fr")}. Total ${money(v.totalCents, "fr")}. ${paymentFr(v.payment)} Rien de plus n'est facturé sans votre accord.`;
+  return `${v.vendorName} a envoyé le prix final pour la réservation ${v.ref} : ${v.work}. Prix ${money(v.priceCents, "fr")}. Taxes ${money(v.taxCents, "fr")}. Total ${money(v.totalCents, "fr")}. ${paymentFr(v.payment, v.pointsCents)} Rien de plus n'est facturé sans votre accord.`;
 }
 
 // --- Cancellation --------------------------------------------------------------------------------
@@ -1068,6 +1070,80 @@ export const customerTemplates = defineTemplates({
     /** Appended to every marketing message; never to order, safety or security updates. */
     vars: z.strictObject({}),
     text: { en: () => STOP_LINE_EN, fr: () => STOP_LINE_FR },
+  }),
+  "onboarding.welcome": template({
+    audience: "customer",
+    /**
+     * The first reply to a new number (§10): who Dovo is (an AI assistant) and what it needs to set
+     * the person up. Sent by agent-orchestrator's code when user-service creates the pending user.
+     */
+    vars: z.strictObject({}),
+    text: {
+      en: () =>
+        "Hi, I'm Dovo, Hey Dovo's AI assistant. I can order from local stores and book tradespeople for you. To set you up, what's your first name? You can write in English or French.",
+      fr: () =>
+        "Bonjour, je suis Dovo, l'assistant IA de Hey Dovo. Je peux commander dans les commerces du quartier et réserver des gens de métier pour vous. Pour commencer, quel est votre prénom? Vous pouvez m'écrire en français ou en anglais.",
+    },
+  }),
+  "onboarding.ask_name": template({
+    audience: "customer",
+    /**
+     * The first name, asked by our code: at onboarding's NAME step, or at a delivery summary when
+     * order-booking answers FIRST_NAME_REQUIRED (D-129: the courier needs it; never invented).
+     */
+    vars: z.strictObject({ forDelivery: z.boolean() }),
+    text: {
+      en: (v) =>
+        v.forDelivery
+          ? "Before I place it: what first name should the driver ask for?"
+          : "What's your first name?",
+      fr: (v) =>
+        v.forDelivery
+          ? "Avant de passer la commande : quel prénom le livreur doit-il demander?"
+          : "Quel est votre prénom?",
+    },
+  }),
+  "onboarding.not_served": template({
+    audience: "customer",
+    /** The address is outside the served area (§10): no waitlist method exists yet, so no promise. */
+    vars: z.strictObject({}),
+    text: {
+      en: () =>
+        "Sorry, Hey Dovo doesn't serve that address yet. If you have another address in Canada, send it and I'll check it.",
+      fr: () =>
+        "Désolé, Hey Dovo ne dessert pas encore cette adresse. Si vous avez une autre adresse au Canada, envoyez-la-moi et je vérifierai.",
+    },
+  }),
+  "onboarding.setup_link": template({
+    audience: "customer",
+    /**
+     * SETUP_LINK_SENT (§10): the secure `setup` link, where the person confirms a code, accepts the
+     * terms, sets a PIN and adds an email. Also sent in place of a PIN reset to someone who never
+     * set a PIN (D-130 item 1).
+     */
+    vars: z.strictObject({ url: HttpsUrl }),
+    text: {
+      en: (v) =>
+        `Almost done. Finish setting up your account on this secure page (it takes a minute): ${v.url} Your PIN is only ever entered there, never in chat.`,
+      fr: (v) =>
+        `C'est presque fini. Terminez la création de votre compte sur cette page sécurisée (une minute) : ${v.url} Votre NIP s'entre seulement là, jamais dans la conversation.`,
+    },
+  }),
+  "messaging.help": template({
+    audience: "customer",
+    /**
+     * The reply to a message that is only HELP or AIDE (D-048, carriers require one): who we are,
+     * and how to reach a person. Sent by agent-orchestrator with no model call. No STOP line: only
+     * marketing.footer_stop and messaging.start_confirmed show a keyword (D-039, D-113). Whether
+     * carriers need the opt-out line in this reply too, and the wording, are [CONFIRM owner and lawyer].
+     */
+    vars: z.strictObject({}),
+    text: {
+      en: () =>
+        `Dovo: Hey Dovo's AI assistant for groceries and home services. Just tell me what you need, or ask for a person. Email support@heydovo.com. Msg & data rates may apply.`,
+      fr: () =>
+        `Dovo : l'assistant IA de Hey Dovo pour l'épicerie et les services à domicile. Dites-moi simplement ce qu'il vous faut, ou demandez à parler à une personne. Courriel : support@heydovo.com. Des frais de messagerie peuvent s'appliquer.`,
+    },
   }),
   "messaging.start_confirmed": template({
     audience: "customer",

@@ -47,6 +47,11 @@ const CUSTOMER_KEYS = [
   "delivery.short_delay",
   "marketing.footer_stop",
   "messaging.start_confirmed",
+  "messaging.help",
+  "onboarding.welcome",
+  "onboarding.ask_name",
+  "onboarding.not_served",
+  "onboarding.setup_link",
 ];
 
 const VENDOR_KEYS = [
@@ -164,9 +169,33 @@ function allTexts(def: TemplateDef): string[] {
 }
 
 describe("template registry", () => {
-  it("has exactly the 49 documented keys", () => {
+  it("summary payment line (D-134): the saved card by brand and last four, a link, and points on their own", () => {
+    const base = {
+      vendorName: "Mama's Market",
+      items: [{ name: "Garri", qty: 1, unitPriceCents: 899 }],
+      fulfilment: { kind: "pickup" as const, address: "1 Main St", ready: "in about 20 min" },
+      serviceFeeCents: 250,
+      taxCents: 0,
+      totalCents: 1149,
+    };
+    const t = TEMPLATES["summary.product"];
+    expect(
+      render(t, "en", { ...base, payment: { kind: "card", brand: "Visa", last4: "4242" } }).text,
+    ).toContain("Pay with Visa •••• 4242, approved with your PIN.");
+    expect(render(t, "fr", { ...base, payment: { kind: "link" }, pointsCents: 300 }).text).toMatch(
+      /Points utilisés : 3,00\s\$\. Paiement par lien sécurisé\./u,
+    );
+    expect(
+      t.vars.safeParse({ ...base, payment: { kind: "card", brand: "Visa", last4: "42" } }).success,
+    ).toBe(false);
+    expect(
+      t.vars.safeParse({ ...base, payment: { kind: "wallet", balanceCents: 6000 } }).success,
+    ).toBe(false);
+  });
+
+  it("has exactly the 54 documented keys", () => {
     expect(Object.keys(TEMPLATES).sort()).toEqual([...CUSTOMER_KEYS, ...VENDOR_KEYS].sort());
-    expect(ALL_TEMPLATES).toHaveLength(49);
+    expect(ALL_TEMPLATES).toHaveLength(54);
   });
 
   it("puts each key in the right audience", () => {
@@ -415,7 +444,7 @@ describe("customer templates", () => {
             expect(t).toContain(v.fulfilment.ready);
             expect(t).toMatch(locale === "en" ? /No delivery fee/ : /Pas de frais de livraison/);
           }
-          expect(t).toMatch(locale === "en" ? /wallet|card/ : /portefeuille|carte/);
+          expect(t).toMatch(locale === "en" ? /PIN|secure link/ : /NIP|lien sécurisé/);
           expect(t.trimEnd()).toMatch(/\?$/);
           expect(t).not.toMatch(KEYWORD);
         }
@@ -433,7 +462,7 @@ describe("customer templates", () => {
 
   it("summary.product renders the documented delivery sample naturally", () => {
     expect(renderAny(TEMPLATES["summary.product"], "en", validOf("summary.product")[0]).text).toBe(
-      "Mama's Market: Garri 2 kg x2 at $8.99 each, Palm Oil 1 L at $7.49. Delivery $6.50, about 45 min. Service fee $2.50. Tax $1.17. Total $35.64. Pay from wallet (balance $60.00). If you'd rather pick it up yourself, change something or not go ahead, just say so. Want me to place the order?",
+      "Mama's Market: Garri 2 kg x2 at $8.99 each, Palm Oil 1 L at $7.49. Delivery $6.50, about 45 min. Service fee $2.50. Tax $1.17. Total $35.64. Pay with Visa •••• 4242, approved with your PIN. If you'd rather pick it up yourself, change something or not go ahead, just say so. Want me to place the order?",
     );
   });
 
@@ -449,7 +478,7 @@ describe("customer templates", () => {
           }
           expect(t).toMatch(locale === "en" ? /No delivery fee/ : /Pas de frais de livraison/);
           expect(t).toMatch(locale === "en" ? /needs your OK/ : /demande votre accord/);
-          expect(t).toMatch(locale === "en" ? /wallet|card/ : /portefeuille|carte/);
+          expect(t).toMatch(locale === "en" ? /PIN|secure link/ : /NIP|lien sécurisé/);
           expect(t.trimEnd()).toMatch(/\?$/);
         }
         expect(out.text).toMatch(locale === "en" ? /change something/ : /changer quelque chose/);

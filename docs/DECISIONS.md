@@ -1388,6 +1388,19 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
   2. **"As proposed (Recommended)":** `getCourierContact` answers NOT_FOUND for a closed user or one with no phone; a pending, suspended or Frozen user is answered, so an order in progress can finish. D-131 item 1's [CONFIRM] readings are settled. `getDeliveryAddress` follows the same rule.
 - **Status:** Approved. Built 2026-12-04: user-service (`getDeliveryAddress`, real test over the binding) and order-booking (binds `OrderBookingApi`, `getCourierContact` and `getDeliveryAddress` in place of `getById` and `listAddresses`; D-131 item 2).
 
+### D-134 The summary's payment line: the saved card or the link
+- **Question:** `summary.product` and `summary.booking` still described a wallet balance and a wallet/link split, which D-089 removed (no balance; a saved card or a link, never both). How does a summary name the payment? (Raised at step 16, 2026-12-04.)
+- **Decision** (the owner, 2026-12-04: "Card + PIN (Recommended)"): a saved card reads "Pay with <brand> •••• <last4>, approved with your PIN" (French: "Paiement avec <brand> •••• <last4>, approuvé avec votre NIP"); a payment link reads "Pay by secure link" ("Paiement par lien sécurisé"); Dovo Points used are their own line ("Points used: $X" / "Points utilisés : X $"), shown only when points are used. The same line is used by `booking.final_quote`.
+- **Status:** Approved. Changed: packages/contracts (the `Payment` variable of the three templates: `card` with brand and last four digits, or `link`; an optional `pointsCents`; the wallet and split forms removed), its tests, docs/CONVERSATION.md §4 and docs/CONTRACTS.md (D-052). Still to come: where agent-orchestrator reads a saved card's brand and last four digits (no method gives them to it yet), PENDING.md.
+
+### D-135 An area not served yet, a closed account texting again, a number that changes hands
+- **Question:** open items from the step 16 reviews (2026-12-04): §10's "not served → waitlist" has no waitlist method; may a closed account's number sign up again; what happens when a number changes owner (review M1).
+- **Decision** (the owner, 2026-12-04: "2yes 3 yes 1 yes waitlist later"):
+  1. **Not served:** a waitlist is wanted, later. For now `onboarding.not_served` says the area is not served yet and promises no waitlist; the waitlist method is a PENDING item.
+  2. **A closed account that texts again** may sign up fresh, as a NEW account, never re-linked to the closed one (closing frees the number in user-service, so `createPending` makes a new user).
+  3. **A number that changes owner:** the new person's conversation starts fresh: no history, summary, cancel offer or routes of the earlier person carry over, and every status update is checked against the order's owner before it is sent.
+- **Status:** Approved. Changed: agent-orchestrator (the Durable Object starts fresh when user-service names another person for the number; the earlier person's `agent.conversations` row is deleted with its logs and routes; an update is sent only when order-booking's `getStatus` finds the order for the conversation's person and user-service still has the number under that person; pgTAP 32_agent.sql), its CLAUDE.md and PLAN-step16.md; PENDING.md (the waitlist).
+
 ### D-136 A delivery the courier could not reach: refused before the summary
 - **Question:** open item of D-133's review (docs/PENDING.md, 2026-12-04): a store with no public phone takes delivery orders that then wait at ready (no `courier`, D-128 item 1), and a customer with no phone (a WhatsApp user known only by BSUID) gets UNAVAILABLE on every delivery confirmation, a code the agent cannot act on.
 - **Decision** (the owner, 2026-12-04, each answer quoted):

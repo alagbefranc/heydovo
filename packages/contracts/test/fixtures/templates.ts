@@ -7,8 +7,8 @@ const LINK = "https://heydovo.com/l/Zq3v8Kp2LmN4rT6wY9bX1cD5fG7hJ0kAeSuVxBtQoMi"
 const TRACK = "https://heydovo.com/t/D4821";
 const HTTP_LINK = "http://heydovo.com/l/Zq3v8Kp2LmN4rT6wY9bX1cD5fG7hJ0kAeSuVxBtQoMi";
 
-const walletPay = { kind: "wallet", balanceCents: 6000 } as const;
-const splitPay = { kind: "split", walletCents: 1500, linkCents: 2710 } as const;
+const cardPay = { kind: "card", brand: "Visa", last4: "4242" } as const;
+const linkPay = { kind: "link" } as const;
 
 /** Valid and invalid examples of every template's variables. */
 export const TEMPLATE_FIXTURES: {
@@ -27,7 +27,7 @@ export const TEMPLATE_FIXTURES: {
         serviceFeeCents: 250,
         taxCents: 117,
         totalCents: 3564,
-        payment: walletPay,
+        payment: cardPay,
       },
       {
         vendorName: "Mama's Market",
@@ -45,7 +45,8 @@ export const TEMPLATE_FIXTURES: {
         serviceFeeCents: 250,
         taxCents: 160,
         totalCents: 4410,
-        payment: splitPay,
+        payment: linkPay,
+        pointsCents: 500,
       },
     ],
     invalid: [
@@ -56,7 +57,7 @@ export const TEMPLATE_FIXTURES: {
         serviceFeeCents: 250,
         taxCents: 117,
         totalCents: 3564,
-        payment: walletPay,
+        payment: cardPay,
       },
       {
         vendorName: "Mama's Market",
@@ -65,7 +66,7 @@ export const TEMPLATE_FIXTURES: {
         serviceFeeCents: 250,
         taxCents: 117,
         totalCents: 3564,
-        payment: walletPay,
+        payment: cardPay,
       },
       {
         vendorName: "Mama's Market",
@@ -74,7 +75,7 @@ export const TEMPLATE_FIXTURES: {
         serviceFeeCents: 250,
         taxCents: 117,
         totalCents: 3564,
-        payment: walletPay,
+        payment: cardPay,
       },
     ],
   },
@@ -88,7 +89,7 @@ export const TEMPLATE_FIXTURES: {
         serviceFeeCents: 250,
         taxCents: 1268,
         totalCents: 11018,
-        payment: walletPay,
+        payment: cardPay,
       },
     ],
     invalid: [
@@ -100,7 +101,7 @@ export const TEMPLATE_FIXTURES: {
         serviceFeeCents: 250,
         taxCents: 0,
         totalCents: 249,
-        payment: walletPay,
+        payment: cardPay,
       },
       {
         vendorName: "FixRight Plumbing",
@@ -230,7 +231,7 @@ export const TEMPLATE_FIXTURES: {
         priceCents: 18000,
         taxCents: 2340,
         totalCents: 20340,
-        payment: walletPay,
+        payment: cardPay,
       },
       {
         ref: "B4821",
@@ -239,7 +240,7 @@ export const TEMPLATE_FIXTURES: {
         priceCents: 9000,
         taxCents: 1170,
         totalCents: 10170,
-        payment: splitPay,
+        payment: linkPay,
       },
     ],
     invalid: [
@@ -250,7 +251,7 @@ export const TEMPLATE_FIXTURES: {
         priceCents: 0,
         taxCents: 0,
         totalCents: 0,
-        payment: walletPay,
+        payment: cardPay,
       },
       {
         ref: "B4821",
@@ -259,7 +260,7 @@ export const TEMPLATE_FIXTURES: {
         priceCents: 9000,
         taxCents: 1170,
         totalCents: 10170,
-        payment: walletPay,
+        payment: cardPay,
       },
     ],
   },
@@ -437,6 +438,26 @@ export const TEMPLATE_FIXTURES: {
   "messaging.start_confirmed": {
     valid: [{}],
     invalid: [{ keyword: "START" }, null],
+  },
+  "messaging.help": {
+    valid: [{}],
+    invalid: [{ keyword: "HELP" }, null],
+  },
+  "onboarding.welcome": {
+    valid: [{}],
+    invalid: [{ name: "Ada" }, null],
+  },
+  "onboarding.ask_name": {
+    valid: [{ forDelivery: true }, { forDelivery: false }],
+    invalid: [{}, { forDelivery: "yes" }],
+  },
+  "onboarding.not_served": {
+    valid: [{}],
+    invalid: [{ city: "Iqaluit" }, null],
+  },
+  "onboarding.setup_link": {
+    valid: [{ url: "https://heydovo.com/l/abc123" }],
+    invalid: [{}, { url: "http://heydovo.com/l/abc123" }],
   },
 
   // --- Vendor -----------------------------------------------------------------------------------

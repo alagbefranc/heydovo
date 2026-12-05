@@ -185,6 +185,14 @@ A merge to the default branch that touches services/messaging-gateway, packages/
 
 ## For Claude (engineering)
 
+### Step 16 (agent-orchestrator)
+- [ ] Claude, user-service + contracts (owner first: a new method): the waitlist for an area not served yet (D-135 item 1); `onboarding.not_served` then offers it.
+- [ ] Owner, then Claude: where agent-orchestrator reads a saved card's brand and last four digits for the summary's payment line (D-134). Until a method gives them (order-booking's draft or wallet-payments), a card plan gets no summary and every summary is a payment link.
+- [ ] Claude, order-booking-service (its own session): `markSummaryShown` finds orders only, so a booking draft answers NOT_FOUND (agent-orchestrator sends the booking summary anyway and logs `booking_summary_unmarked`); mark bookings too before `requestBookingConfirmation` is built (D-131).
+- [ ] Claude, order-booking-service (its own session): `requestBookingConfirmation` has no handler yet, so a customer who says yes to a booking summary gets the generic error and the summary stays pending. Build it before AGENT_ENABLED is turned on with `create_booking_draft` (review of step 16, 2026-12-04).
+- [ ] Owner first (a contract change), then Claude: `summary.booking` shows neither the address nor whether the call-out fee is the emergency one. Add both lines, and have order-booking check the trade serves the booking address (today it uses the address only for tax).
+- [ ] Claude, agent-orchestrator: the time zone comes from the address's province (one zone per province), so Labrador, north-west Ontario, eastern Quebec, the Mountain-time parts of BC and Nunavut get the wrong zone. Use the address's point once a zone lookup exists. An emergency for "right now" never matches a slot that has already started (here and in order-booking); offer the trade's next slot.
+
 ### Step 13 (order-booking-service)
 - [ ] Claude, delivery-service (its own session): its `src/db.ts` creates the pg `Client` without an `'error'` listener. Once a connection is ended, pg-cloudflare's socket reader can emit "This socket has been closed" with nobody listening, an unhandled error in the Worker (seen when order-booking's tests run the real delivery Worker). The fix is the one order-booking's `urlConnect` has: `client.on("error", () => undefined)` before `connect()` (an error during a query still rejects that query), and `end()` the client if `connect()` fails.
 - [ ] Claude, delivery-service (its own session): with no settings in its CONFIG_KV (admin-service not built), `quote` fails with a ZodError (`Settings.parse(null)`) and answers UNAVAILABLE, before any provider is asked; order-booking's tests write the contract's defaults there first. Options: fall back to the contract's defaults when the key is absent (as order-booking's `defaultSettings` does), or seed the KV at deploy. Recommendation: the defaults.

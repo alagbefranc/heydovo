@@ -6,7 +6,7 @@ Every contract is a **v1 draft** until its service is built. "From" says where a
 `documented` (written in the docs), `designed` (worked out in this package) or `mixed`.
 A named type such as `Uuid`, `Cents` or `E164` is defined in `src/common`.
 
-Totals: 150 methods (67 web-facing), 92 events, 22 agent tools, 49 templates.
+Totals: 150 methods (67 web-facing), 92 events, 22 agent tools, 54 templates.
 
 ## admin-service
 
@@ -439,8 +439,8 @@ French copy reviewed by a native speaker: **no**. Words to confirm: RAMASSAGE, P
 
 | Key | For | Variables | Buttons | WhatsApp UTILITY | Masked in the stored copy |
 |---|---|---|---|---|---|
-| `summary.product` | customer | { vendorName: string, items: ({ name: string, qty: int, unitPriceCents: Cents })[], fulfilment: { kind: "delivery", feeCents: Cents, eta: string } \| { kind: "pickup", address: string, ready: string }, serviceFeeCents: Cents, taxCents: Cents, totalCents: PositiveCents, payment: { kind: "wallet", balanceCents: Cents } \| { kind: "link" } \| { kind: "split", walletCents: PositiveCents, linkCents: PositiveCents } } | confirm, change, cancel | – | – |
-| `summary.booking` | customer | { vendorName: string, service: string, slot: string, calloutFeeCents: Cents, serviceFeeCents: Cents, taxCents: Cents, totalCents: PositiveCents, payment: { kind: "wallet", balanceCents: Cents } \| { kind: "link" } \| { kind: "split", walletCents: PositiveCents, linkCents: PositiveCents } } | confirm, change, cancel | – | – |
+| `summary.product` | customer | { vendorName: string, items: ({ name: string, qty: int, unitPriceCents: Cents })[], fulfilment: { kind: "delivery", feeCents: Cents, eta: string } \| { kind: "pickup", address: string, ready: string }, serviceFeeCents: Cents, taxCents: Cents, totalCents: PositiveCents, payment: { kind: "card", brand: string, last4: string } \| { kind: "link" }, pointsCents?: PositiveCents } | confirm, change, cancel | – | – |
+| `summary.booking` | customer | { vendorName: string, service: string, slot: string, calloutFeeCents: Cents, serviceFeeCents: Cents, taxCents: Cents, totalCents: PositiveCents, payment: { kind: "card", brand: string, last4: string } \| { kind: "link" }, pointsCents?: PositiveCents } | confirm, change, cancel | – | – |
 | `confirm.pin_link` | customer | { url: HttpsUrl, amountCents: PositiveCents, expiresMinutes: int } | open_link | – | – |
 | `confirm.pay_link` | customer | { url: HttpsUrl, amountCents: PositiveCents, expiresMinutes: int } | open_link | – | – |
 | `order.confirmed` | customer | { ref: OrderRef, vendorName: string, fulfilment: "delivery" \| "pickup" } | – | yes | – |
@@ -450,7 +450,7 @@ French copy reviewed by a native speaker: **no**. Words to confirm: RAMASSAGE, P
 | `delivery.arriving` | customer | { ref: OrderRef, minutes: int } | – | yes | – |
 | `order.delivered` | customer | { ref: OrderRef } | – | yes | – |
 | `booking.on_the_way` | customer | { ref: OrderRef, vendorName: string, eta: string } | – | yes | – |
-| `booking.final_quote` | customer | { ref: OrderRef, vendorName: string, work: string, priceCents: PositiveCents, taxCents: Cents, totalCents: PositiveCents, payment: { kind: "wallet", balanceCents: Cents } \| { kind: "link" } \| { kind: "split", walletCents: PositiveCents, linkCents: PositiveCents } } | confirm, decline | yes | – |
+| `booking.final_quote` | customer | { ref: OrderRef, vendorName: string, work: string, priceCents: PositiveCents, taxCents: Cents, totalCents: PositiveCents, payment: { kind: "card", brand: string, last4: string } \| { kind: "link" }, pointsCents?: PositiveCents } | confirm, decline | yes | – |
 | `order.cancelled` | customer | { ref: OrderRef, reason: "customer" \| "vendor_declined" \| "not_accepted" \| "vendor_cancelled" \| "delivery_failed" \| "unclaimed" \| "support", refundCents: Cents, refundTo: "wallet" \| "card" } | – | yes | – |
 | `refund.issued` | customer | { ref: OrderRef, amountCents: PositiveCents, refundTo: "wallet" \| "card" } | – | yes | – |
 | `wallet.low_balance` | customer | { balanceCents: Cents } | – | yes | – |
@@ -472,6 +472,11 @@ French copy reviewed by a native speaker: **no**. Words to confirm: RAMASSAGE, P
 | `muse.link_sent` | customer | { clientName: string, purpose: "link" \| "order" \| "booking" \| "topup" \| "cancel", ref?: OrderRef, url: HttpsUrl, expiresMinutes: int } | open_link | yes | – |
 | `delivery.short_delay` | customer | { ref: OrderRef } | – | yes | – |
 | `marketing.footer_stop` | customer | {} | – | – | – |
+| `onboarding.welcome` | customer | {} | – | – | – |
+| `onboarding.ask_name` | customer | { forDelivery: boolean } | – | – | – |
+| `onboarding.not_served` | customer | {} | – | – | – |
+| `onboarding.setup_link` | customer | { url: HttpsUrl } | – | – | – |
+| `messaging.help` | customer | {} | – | – | – |
 | `messaging.start_confirmed` | customer | {} | – | – | – |
 | `vendor.new_order` | vendor | { ref: OrderRef, items: string, subtotalCents: PositiveCents, fulfilment: "delivery" \| "pickup", acceptMinutes: int } | accept, decline | yes | – |
 | `vendor.new_booking` | vendor | { ref: OrderRef, service: string, slot: string, area: string, calloutCents: Cents, acceptMinutes: int } | accept, decline | yes | – |
@@ -494,11 +499,7 @@ French copy reviewed by a native speaker: **no**. Words to confirm: RAMASSAGE, P
 | Key | For | Written at step | Why |
 |---|---|---|---|
 | `otp.code` | customer | 6 | auth-security texts the one-time code (§9); also used for vendor staff phones and Muse linking. |
-| `onboarding.welcome` | customer | 16 | First reply to a new number: who Dovo is (an AI assistant) and the language choice (§10, LANGUAGE). |
-| `onboarding.ask_name` | customer | 16 | Onboarding NAME step (§10). |
 | `onboarding.ask_address` | customer | 16 | Onboarding ADDRESS step, with the WhatsApp location request (§10, CONVERSATION 'Channel rendering'). |
-| `onboarding.not_served` | customer | 16 | Address outside the served area: offer the waitlist (§10). |
-| `onboarding.setup_link` | customer | 16 | SETUP_LINK_SENT: the secure setup link (OTP, terms, PIN) (§10). |
 | `onboarding.reminder` | customer | 16 | The single reminder after 24 h of unfinished onboarding (§10). |
 | `onboarding.wallet_offer` | customer | 16 | WALLET_OFFERED step with a top-up link (§10). |
 | `wallet.topup_link` | customer | 16 | create_topup_link sends a secure top-up link; wallet.low_balance tells the user to ask for one. |
@@ -519,7 +520,6 @@ French copy reviewed by a native speaker: **no**. Words to confirm: RAMASSAGE, P
 | `muse.unlinked` | customer | 22 | Confirmation after the owner texts UNLINK or unlinks a client on the clients page (§24). |
 | `vendor.block_lifted` | vendor | 19 | §18: the owner is told by text when staff lift a block; security.unfrozen covers customers, staff-phone and command-lock lifts have no key. |
 | `messaging.stop_confirmed` | customer | 8 | Reply to STOP / ARRÊT (opt-out) handled in messaging-gateway. |
-| `messaging.help` | customer | 8 | Carrier-required reply to HELP / AIDE handled in messaging-gateway before the agent. |
 | `wallet.closed` | customer | 12 | closeWallet / wallet.closed: the refunded amount and any remainder. |
 | `privacy.erasure_done` | customer | 7 | Confirmation that the account was deleted or anonymised (§22). |
 | `vendor.decline_reasons` | vendor | 17 | After a Decline tap, the reason list Out of stock / Too busy / Closing soon / Other (§17, WhatsApp). |
