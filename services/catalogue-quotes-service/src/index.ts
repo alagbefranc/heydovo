@@ -23,7 +23,7 @@ import { createLogger } from "./lib/logger";
  * - AgentOrchestratorApi (agent-orchestrator): searchProducts, searchServices,
  *   createQuoteRequest, acceptQuote
  * - McpConnectorApi (mcp-connector-service): searchProducts, searchServices
- * - OrderBookingApi (order-booking-service): getProducts
+ * - OrderBookingApi (order-booking-service): getProducts, getService (D-138)
  * - AdminApi (admin-service): getRankingWeights
  * - VendorPortalApi (api-gateway, WEB_ENTRYPOINT): upsertProduct, bulkUpload, upsertService,
  *   listVendorProducts, listVendorServices, submitQuote
@@ -98,6 +98,10 @@ export class McpConnectorApi extends WorkerEntrypoint<Env> {
 export class OrderBookingApi extends WorkerEntrypoint<Env> {
   async getProducts(input: unknown, meta: unknown): Promise<unknown> {
     return handlersFor(this.env).getProducts(input, meta);
+  }
+
+  async getService(input: unknown, meta: unknown): Promise<unknown> {
+    return handlersFor(this.env).getService(input, meta);
   }
 }
 
