@@ -27,7 +27,7 @@ import type { OrderRow, Tx } from "./store";
  * is recorded in the transaction that makes the handler's change (`withOrder`'s `eventId`), so a
  * crash leaves both or neither; a handler that changes nothing records it when it has finished. No event ever moves money by itself: `pin.verified`
  * only lets the wallet redeem its approval for exactly the bound order, amount and summary.
- * shortcut: built and tested, no queue consumer bound yet (the producers are not merged).
+ * The Worker's queue consumer (src/index.ts) takes them from our inbox and the private lanes.
  */
 export const CONSUMED = {
   "pin.verified": authSecurityEvents["pin.verified"],
@@ -404,13 +404,33 @@ async function courierStep(
   await settle(deps, orderId, event.correlationId);
 }
 
+/** The private lane of each sender whose events travel only there (D-058, private-lanes.json). */
+const LANES: Readonly<Record<string, string>> = {
+  "auth-security-service": "-from-auth-security",
+  "wallet-payments-service": "-from-wallet",
+};
+
+/**
+ * D-058: an event only auth-security or the wallet may publish (a PIN approval, a payment) is taken
+ * only from that sender's private lane, which only it can send to; a lane carries nothing else.
+ * Anything else, and a type this service does not consume, belongs on the ordinary inbox.
+ */
+export function onItsQueue(queue: string, body: unknown): boolean {
+  const type = (body as { type?: unknown } | null)?.type;
+  const def =
+    typeof type === "string" && Object.hasOwn(CONSUMED, type) ? CONSUMED[type as Type] : undefined;
+  const only = def?.producers.length === 1 ? def.producers[0] : undefined;
+  const lane = only === undefined ? undefined : LANES[only];
+  return lane === Object.values(LANES).find((suffix) => queue.endsWith(suffix));
+}
+
 /**
  * A queue message: VALIDATION_FAILED for one that breaks its contract (dead-letter it); a duplicate
  * is skipped; an error is thrown so the queue retries.
  */
 export async function handleEvent(deps: Deps, body: unknown): Promise<"processed" | "duplicate"> {
   const type = (body as { type?: unknown } | null)?.type;
-  if (typeof type !== "string" || !(type in CONSUMED)) throw refuse("VALIDATION_FAILED");
+  if (typeof type !== "string" || !Object.hasOwn(CONSUMED, type)) throw refuse("VALIDATION_FAILED");
   const def = CONSUMED[type as Type] as EventDef;
   const parsed = parseEvent(def, body);
   if (!parsed.ok) throw refuse("VALIDATION_FAILED");

@@ -6,12 +6,14 @@ import {
   userServiceMethods,
 } from "@heydovo/contracts";
 import { createRpcClient } from "@heydovo/sdk";
+import { createExecutionContext, createMessageBatch, getQueueResult } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 
 import { hyperdriveConnect, postgresStore, withActor } from "../../src/db";
 import { pickupStoreContact } from "../../src/deps";
-import { boundClients } from "../../src/index";
+import worker, { boundClients } from "../../src/index";
+import { uuidv7 } from "../../src/lib/ids";
 import type { OrderRow, Store } from "../../src/store";
 import {
   confirmed,
@@ -255,7 +257,14 @@ describe(`pay by link through the real wallet Worker${STRIPE ? "" : " (Stripe sk
   const doors = env as unknown as Record<string, unknown>;
   const agent = createRpcClient(orderBookingMethods, doors["AGENT_DOOR"] as never, {
     caller: "agent-orchestrator",
-    methods: ["createDraft", "markSummaryShown", "requestConfirmation"],
+    methods: [
+      "createDraft",
+      "markSummaryShown",
+      "requestConfirmation",
+      "accept",
+      "markReady",
+      "verifyPickupCode",
+    ],
     sleep: () => Promise.resolve(),
   });
   /** Stripe's test API; the gate (test/bindings/stripe-gate.ts) puts the test key on it. */
@@ -264,10 +273,64 @@ describe(`pay by link through the real wallet Worker${STRIPE ? "" : " (Stripe sk
     expect(r.status).toBe(200);
     return await r.json<Record<string, unknown>>();
   };
+  const hex = (bytes: ArrayBuffer) =>
+    [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  /**
+   * Stripe's `checkout.session.completed` for the session, signed as Stripe signs it with this
+   * run's endpoint secret (Stripe has no API to pay a Checkout Session); the wallet checks it itself.
+   */
+  async function paidAtStripe(session: string, amountCents: number): Promise<Response> {
+    const body = JSON.stringify({
+      id: `evt_${uuidv7().replaceAll("-", "")}`,
+      type: "checkout.session.completed",
+      livemode: false,
+      data: {
+        object: {
+          id: session,
+          payment_status: "paid",
+          payment_intent: `pi_${uuidv7().replaceAll("-", "")}`,
+          amount_total: amountCents,
+          currency: "cad",
+        },
+      },
+    });
+    const t = String(Math.floor(Date.now() / 1000));
+    const key = await crypto.subtle.importKey(
+      "raw",
+      new TextEncoder().encode(doors["STRIPE_TEST_WEBHOOK_SECRET"] as string),
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["sign"],
+    );
+    const v1 = hex(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`${t}.${body}`)));
+    return (doors["WALLET_WEBHOOK"] as Fetcher).fetch("https://wallet.test/webhooks/stripe", {
+      method: "POST",
+      headers: { "content-type": "application/json", "stripe-signature": `t=${t},v1=${v1}` },
+      body,
+    });
+  }
+  /** The wallet's own rows, read as its own role (it has no outbox publisher yet). */
+  const wallet = (text: string, values: unknown[]) =>
+    withActor(
+      hyperdriveConnect(doors["WALLET_DB"] as Hyperdrive),
+      SYSTEM,
+      async (db) => (await db.query(text, values)).rows,
+    );
+  /** Events through this Worker's own queue consumer (src/index.ts), as Cloudflare Queues delivers them. */
+  async function deliver(queue: string, events: unknown[]) {
+    const batch = createMessageBatch(
+      queue,
+      events.map((body, n) => ({ id: `m${String(n)}`, timestamp: Date.now(), attempts: 1, body })),
+    );
+    const ctx = createExecutionContext();
+    await worker.queue(batch, env, ctx);
+    return getQueueResult(batch, ctx);
+  }
 
   it.skipIf(!STRIPE)(
-    "a YES through the agent's door: Stripe's Checkout link for the total, in test mode; a retry, the same link",
+    "a YES through the agent's door to the hand-over: Stripe's link, paid, confirmed from the wallet's lane only, captured once",
     async () => {
+      const t = real();
       const d = await agent.createDraft(
         {
           userId: USER,
@@ -289,6 +352,7 @@ describe(`pay by link through the real wallet Worker${STRIPE ? "" : " (Stripe sk
       expect(await agent.requestConfirmation(yes, meta())).toEqual(out);
       const session = must(/cs_test_[A-Za-z0-9]+/.exec(must(out.payLinkUrl))?.[0]);
       try {
+        // Stripe's own record: test mode, CAD, the total, for this order.
         expect(await stripe(`/v1/checkout/sessions/${session}`)).toMatchObject({
           livemode: false,
           currency: "cad",
@@ -296,7 +360,50 @@ describe(`pay by link through the real wallet Worker${STRIPE ? "" : " (Stripe sk
           status: "open",
           metadata: { purpose: "order_link", ref_type: "order", ref_id: d.draftId, user_id: USER },
         });
-        expect((await real().row(d.draftId)).status).toBe("AWAITING_PAYMENT");
+
+        // Paid: the wallet's real webhook holds the money and writes its two events.
+        expect((await paidAtStripe(session, d.totals.totalCents)).status).toBe(200);
+        const events = (
+          (await wallet(
+            `select envelope from wallet.outbox where envelope->'data'->>'refId' = $1 order by id`,
+            [d.draftId],
+          )) as { envelope: Envelope }[]
+        ).map((r) => r.envelope);
+        expect(events.map((e) => e.type)).toEqual(["payment.succeeded", "hold.created"]);
+
+        // D-058: on the ordinary inbox they are refused (retried, then dead-lettered), nothing changes.
+        const inbox = await deliver("heydovo-local-order-booking-service", events);
+        expect(inbox.explicitAcks).toEqual([]);
+        expect(inbox.retryMessages).toHaveLength(2);
+        expect((await t.row(d.draftId)).status).toBe("AWAITING_PAYMENT");
+        // From the wallet's lane: confirmed with the wallet's hold, and order.confirmed sent on.
+        const lane = await deliver("heydovo-local-order-booking-service-from-wallet", events);
+        expect(lane.explicitAcks.sort()).toEqual(["m0", "m1"]);
+        const holdId = (events[1]?.data as { holdId: string }).holdId;
+        expect(await t.row(d.draftId)).toMatchObject({ status: "CONFIRMED", holdId });
+        expect(await t.outbox(d.draftId, "order.confirmed")).toEqual([]);
+        // A redelivery is a duplicate: acked, nothing done twice.
+        expect(
+          (await deliver("heydovo-local-order-booking-service-from-wallet", events)).explicitAcks,
+        ).toHaveLength(2);
+
+        await agent.accept({ ref: d.ref, actor: staff(), idempotencyKey: key("accept") }, meta());
+        await agent.markReady({ ref: d.ref, actor: staff(), idempotencyKey: key("ready") }, meta());
+        const [ready] = await t.outbox(d.draftId, "order.ready");
+        const code = must((ready?.data as { pickupCode?: string }).pickupCode);
+        await agent.verifyPickupCode(
+          { ref: d.ref, pickupCode: code, actor: staff(STAFF_B, "sms"), idempotencyKey: key() },
+          meta(),
+        );
+        const done = await t.row(d.draftId);
+        expect(done.status).toBe("COMPLETED");
+        expect(allDone(done)).toBe(true);
+        // Charged once, at the wallet, for the hold the link paid.
+        expect(
+          await wallet("select status, kind, amount_cents from wallet.holds where ref_id = $1", [
+            d.draftId,
+          ]),
+        ).toEqual([{ status: "captured", kind: "link", amount_cents: d.totals.totalCents }]);
       } finally {
         await stripe(`/v1/checkout/sessions/${session}/expire`, "POST");
       }

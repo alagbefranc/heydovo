@@ -11,9 +11,10 @@ import type { RpcStub } from "@heydovo/sdk";
 import { WorkerEntrypoint } from "cloudflare:workers";
 
 import { Config } from "./config";
-import { hyperdriveConnect, postgresStore } from "./db";
+import { hyperdriveConnect, postgresDb, postgresStore } from "./db";
 import { CLIENT_METHODS, defaultSettings, noTaxRates, noVault, pickupStoreContact } from "./deps";
 import type { Clients, Deps } from "./deps";
+import { onItsQueue } from "./events";
 import { createHandlers } from "./handlers";
 import type { Handlers } from "./handlers";
 import { correlationIdFrom } from "./lib/correlation";
@@ -22,6 +23,8 @@ import { methodNotAllowed, notFound, toErrorBody } from "./lib/errors";
 import { json } from "./lib/http";
 import { uuidv7 } from "./lib/ids";
 import { createLogger } from "./lib/logger";
+import type { Logger } from "./lib/logger";
+import { publish } from "./publisher";
 import { unconfirmedTaxRates } from "./tax";
 
 /**
@@ -35,7 +38,8 @@ import { unconfirmedTaxRates } from "./tax";
  * OrderBookingApi but delivery's), catalogue-quotes-service's and wallet-payments-service's
  * OrderBookingApi through their service bindings (wrangler.jsonc). Pricing in production fails
  * closed until the accountant confirms the tax rates (`noTaxRates`; staging and local use
- * TAX_RATES_UNCONFIRMED, D-138).
+ * TAX_RATES_UNCONFIRMED, D-138). Events: the outbox is published after every write and every
+ * minute (src/publisher.ts); the queue consumer takes our inbox and the two private lanes (D-058).
  */
 
 /** A service through its binding, limited to the methods this service calls (CLIENT_METHODS). */
@@ -94,85 +98,117 @@ function handlersFor(env: Env): Handlers {
 type Call = (input: unknown, meta: unknown) => Promise<unknown>;
 const h = (env: Env) => handlersFor(env) as unknown as Record<string, Call>;
 
+const publishNow = (env: Env, log: Logger) =>
+  publish(
+    postgresDb(hyperdriveConnect(env.HYPERDRIVE)),
+    env as unknown as Record<string, unknown>,
+    log,
+  );
+
+/** The publisher after a write: never fails the call; the minute's cron retries. */
+function publishLater(env: Env, ctx: ExecutionContext): void {
+  const log = createLogger({ service: serviceNameOf(env), correlationId: uuidv7() });
+  ctx.waitUntil(
+    publishNow(env, log).catch((error: unknown) => {
+      log.warn("outbox_publish_failed", { errorType: (error as Error).name });
+    }),
+  );
+}
+
+/** A write: its events leave at once (the customer's status texts), not at the next minute. */
+async function write(
+  env: Env,
+  ctx: ExecutionContext,
+  work: Call | undefined,
+  i: unknown,
+  m: unknown,
+): Promise<unknown> {
+  try {
+    return await work?.(i, m);
+  } finally {
+    publishLater(env, ctx);
+  }
+}
+
 /** agent-orchestrator: the customer's order tools and the vendor tools (text doors). */
 export class AgentApi extends WorkerEntrypoint<Env> {
   createDraft(i: unknown, m: unknown) {
-    return h(this.env)["createDraft"]?.(i, m);
+    return write(this.env, this.ctx, h(this.env)["createDraft"], i, m);
   }
   createBookingDraft(i: unknown, m: unknown) {
-    return h(this.env)["createBookingDraft"]?.(i, m);
+    return write(this.env, this.ctx, h(this.env)["createBookingDraft"], i, m);
   }
   updateDraft(i: unknown, m: unknown) {
-    return h(this.env)["updateDraft"]?.(i, m);
+    return write(this.env, this.ctx, h(this.env)["updateDraft"], i, m);
   }
   /** Only a summary the agent's code marked shown in the last 30 minutes (D-131 item 2). */
   requestConfirmation(i: unknown, m: unknown) {
-    return handlersFor(this.env).requestConfirmationMarked(i, m);
+    return write(this.env, this.ctx, handlersFor(this.env).requestConfirmationMarked, i, m);
   }
   /** The agent's code, after it sent the summary; never a model tool (D-128 item 2). */
   markSummaryShown(i: unknown, m: unknown) {
-    return h(this.env)["markSummaryShown"]?.(i, m);
+    return write(this.env, this.ctx, h(this.env)["markSummaryShown"], i, m);
   }
   getStatus(i: unknown, m: unknown) {
     return h(this.env)["getStatus"]?.(i, m);
   }
   cancel(i: unknown, m: unknown) {
-    return handlersFor(this.env).cancelAs(["user"])(i, m);
+    return write(this.env, this.ctx, handlersFor(this.env).cancelAs(["user"]), i, m);
   }
   switchFulfilment(i: unknown, m: unknown) {
-    return h(this.env)["switchFulfilment"]?.(i, m);
+    return write(this.env, this.ctx, h(this.env)["switchFulfilment"], i, m);
   }
   chooseOverCapOption(i: unknown, m: unknown) {
-    return h(this.env)["chooseOverCapOption"]?.(i, m);
+    return write(this.env, this.ctx, h(this.env)["chooseOverCapOption"], i, m);
   }
   requestExtraConfirmation(i: unknown, m: unknown) {
-    return h(this.env)["requestExtraConfirmation"]?.(i, m);
+    return write(this.env, this.ctx, h(this.env)["requestExtraConfirmation"], i, m);
   }
   accept(i: unknown, m: unknown) {
-    return h(this.env)["accept"]?.(i, m);
+    return write(this.env, this.ctx, h(this.env)["accept"], i, m);
   }
   decline(i: unknown, m: unknown) {
-    return h(this.env)["decline"]?.(i, m);
+    return write(this.env, this.ctx, h(this.env)["decline"], i, m);
   }
   proposeSubstitution(i: unknown, m: unknown) {
-    return h(this.env)["proposeSubstitution"]?.(i, m);
+    return write(this.env, this.ctx, h(this.env)["proposeSubstitution"], i, m);
   }
   markReady(i: unknown, m: unknown) {
-    return h(this.env)["markReady"]?.(i, m);
+    return write(this.env, this.ctx, h(this.env)["markReady"], i, m);
   }
   verifyPickupCode(i: unknown, m: unknown) {
-    return h(this.env)["verifyPickupCode"]?.(i, m);
+    return write(this.env, this.ctx, h(this.env)["verifyPickupCode"], i, m);
   }
 }
 
 /** mcp-connector-service (Meta Muse): the customer's order tools only, never a vendor action. */
 export class McpApi extends WorkerEntrypoint<Env> {
   createDraft(i: unknown, m: unknown) {
-    return h(this.env)["createDraft"]?.(i, m);
+    return write(this.env, this.ctx, h(this.env)["createDraft"], i, m);
   }
   createBookingDraft(i: unknown, m: unknown) {
-    return h(this.env)["createBookingDraft"]?.(i, m);
+    return write(this.env, this.ctx, h(this.env)["createBookingDraft"], i, m);
   }
   updateDraft(i: unknown, m: unknown) {
-    return h(this.env)["updateDraft"]?.(i, m);
+    return write(this.env, this.ctx, h(this.env)["updateDraft"], i, m);
   }
   requestConfirmation(i: unknown, m: unknown) {
-    return h(this.env)["requestConfirmation"]?.(i, m);
+    return write(this.env, this.ctx, h(this.env)["requestConfirmation"], i, m);
   }
   getStatus(i: unknown, m: unknown) {
     return h(this.env)["getStatus"]?.(i, m);
   }
   cancel(i: unknown, m: unknown) {
-    return handlersFor(this.env).cancelAs(["user"])(i, m);
+    return write(this.env, this.ctx, handlersFor(this.env).cancelAs(["user"]), i, m);
   }
   switchFulfilment(i: unknown, m: unknown) {
-    return h(this.env)["switchFulfilment"]?.(i, m);
+    return write(this.env, this.ctx, h(this.env)["switchFulfilment"], i, m);
   }
   chooseOverCapOption(i: unknown, m: unknown) {
-    return h(this.env)["chooseOverCapOption"]?.(i, m);
+    return write(this.env, this.ctx, h(this.env)["chooseOverCapOption"], i, m);
   }
   requestExtraConfirmation(i: unknown, m: unknown) {
-    return h(this.env)["requestExtraConfirmation"]?.(i, m);
+    return write(this.env, this.ctx, h(this.env)["requestExtraConfirmation"], i, m);
   }
 }
 
@@ -182,7 +218,7 @@ export class AdminApi extends WorkerEntrypoint<Env> {
     return h(this.env)["getStatus"]?.(i, m);
   }
   cancel(i: unknown, m: unknown) {
-    return handlersFor(this.env).cancelAs(["staff"])(i, m);
+    return write(this.env, this.ctx, handlersFor(this.env).cancelAs(["staff"]), i, m);
   }
 }
 
@@ -192,19 +228,19 @@ export class WebApi extends WorkerEntrypoint<Env> {
     return h(this.env)["getStatus"]?.(i, m);
   }
   accept(i: unknown, m: unknown) {
-    return h(this.env)["accept"]?.(i, m);
+    return write(this.env, this.ctx, h(this.env)["accept"], i, m);
   }
   decline(i: unknown, m: unknown) {
-    return h(this.env)["decline"]?.(i, m);
+    return write(this.env, this.ctx, h(this.env)["decline"], i, m);
   }
   proposeSubstitution(i: unknown, m: unknown) {
-    return h(this.env)["proposeSubstitution"]?.(i, m);
+    return write(this.env, this.ctx, h(this.env)["proposeSubstitution"], i, m);
   }
   markReady(i: unknown, m: unknown) {
-    return h(this.env)["markReady"]?.(i, m);
+    return write(this.env, this.ctx, h(this.env)["markReady"], i, m);
   }
   verifyPickupCode(i: unknown, m: unknown) {
-    return h(this.env)["verifyPickupCode"]?.(i, m);
+    return write(this.env, this.ctx, h(this.env)["verifyPickupCode"], i, m);
   }
   listVendorOrders(i: unknown, m: unknown) {
     return h(this.env)["listVendorOrders"]?.(i, m);
@@ -233,16 +269,46 @@ export default {
     }
   },
 
-  /** The minute's sweep: timeouts, pending courier bookings and wallet steps (src/jobs.ts). */
+  /**
+   * Our inbox and the two private lanes (D-058): an event only auth-security or the wallet
+   * publishes is taken only from its sender's lane, and a lane carries nothing else; anything
+   * refused, malformed or failing is retried, then dead-lettered (wrangler.jsonc).
+   */
+  async queue(batch, env, ctx): Promise<void> {
+    const log = createLogger({ service: serviceNameOf(env), correlationId: uuidv7() });
+    for (const message of batch.messages) {
+      try {
+        if (!onItsQueue(batch.queue, message.body)) {
+          log.error("event_on_wrong_queue", { queue: batch.queue });
+          throw new Error("event on the wrong queue");
+        }
+        await handlersFor(env).handleEvent(message.body);
+        message.ack();
+      } catch (error) {
+        log.warn("event_retried", {
+          errorType: error instanceof Error ? error.name : typeof error,
+          attempts: message.attempts,
+        });
+        message.retry({ delaySeconds: 30 });
+      }
+    }
+    publishLater(env, ctx);
+  },
+
+  /** The minute's sweep: timeouts, pending courier bookings and wallet steps (src/jobs.ts); then the outbox. */
   async scheduled(_controller, env): Promise<void> {
     const correlationId = uuidv7();
+    const log = createLogger({ service: serviceNameOf(env), correlationId });
     try {
       await handlersFor(env).runDue(correlationId);
     } catch (error) {
       // The database unreachable (one order's failure is caught inside): ops see it, next minute retries.
-      createLogger({ service: serviceNameOf(env), correlationId }).error("sweep failed", {
-        errorType: (error as Error).name,
-      });
+      log.error("sweep failed", { errorType: (error as Error).name });
+    }
+    try {
+      await publishNow(env, log);
+    } catch (error) {
+      log.error("outbox_publish_failed", { errorType: (error as Error).name });
     }
   },
 } satisfies ExportedHandler<Env>;

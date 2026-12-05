@@ -48,6 +48,40 @@
       "entrypoint": "OrderBookingApi",
     },
   ],
+  // The inboxes of the services that consume our events (src/publisher.ts, from the contracts), and
+  // ours: the inbox and the private lanes from auth-security and the wallet (D-058), each 4
+  // retries, then our dead-letter queue.
+  "queues": {
+    "producers": [
+      { "binding": "TO_ADMIN", "queue": "heydovo-local-admin-service" },
+      { "binding": "TO_AGENT_ORCHESTRATOR", "queue": "heydovo-local-agent-orchestrator" },
+      { "binding": "TO_ANALYTICS", "queue": "heydovo-local-analytics-service" },
+      { "binding": "TO_AUTH_SECURITY", "queue": "heydovo-local-auth-security-service" },
+      { "binding": "TO_NOTIFICATION", "queue": "heydovo-local-notification-service" },
+      { "binding": "TO_REVIEWS_DISPUTES", "queue": "heydovo-local-reviews-disputes-service" },
+      { "binding": "TO_USER_SERVICE", "queue": "heydovo-local-user-service" },
+    ],
+    "consumers": [
+      {
+        "queue": "heydovo-local-order-booking-service",
+        "max_batch_size": 10,
+        "max_retries": 4,
+        "dead_letter_queue": "heydovo-local-order-booking-service-dlq",
+      },
+      {
+        "queue": "heydovo-local-order-booking-service-from-auth-security",
+        "max_batch_size": 10,
+        "max_retries": 4,
+        "dead_letter_queue": "heydovo-local-order-booking-service-dlq",
+      },
+      {
+        "queue": "heydovo-local-order-booking-service-from-wallet",
+        "max_batch_size": 10,
+        "max_retries": 4,
+        "dead_letter_queue": "heydovo-local-order-booking-service-dlq",
+      },
+    ],
+  },
   // The timeout sweep (accept deadline, summary and payment expiry, the over-cap reply window).
   "triggers": { "crons": ["* * * * *"] },
   // Checked at start-up against `Config` (src/config.ts, docs/ENV.md); a bad value refuses to serve.
@@ -71,6 +105,37 @@
         "LOG_LEVEL": "info",
         // The same unconfirmed table as above (D-138 item 1); never in a production block.
         "TAX_RATES_UNCONFIRMED": "{\"unconfirmed\":true,\"zeroRated\":[\"grocery\"],\"taxed\":[\"prepared_food\",\"general\",\"trade_service\"],\"provinces\":{\"AB\":500,\"BC\":1200,\"MB\":1200,\"NB\":1500,\"NL\":1500,\"NS\":1400,\"NT\":500,\"NU\":500,\"ON\":1300,\"PE\":1500,\"QC\":1497.5,\"SK\":1100,\"YT\":500}}",
+      },
+      "queues": {
+        "producers": [
+          { "binding": "TO_ADMIN", "queue": "heydovo-staging-admin-service" },
+          { "binding": "TO_AGENT_ORCHESTRATOR", "queue": "heydovo-staging-agent-orchestrator" },
+          { "binding": "TO_ANALYTICS", "queue": "heydovo-staging-analytics-service" },
+          { "binding": "TO_AUTH_SECURITY", "queue": "heydovo-staging-auth-security-service" },
+          { "binding": "TO_NOTIFICATION", "queue": "heydovo-staging-notification-service" },
+          { "binding": "TO_REVIEWS_DISPUTES", "queue": "heydovo-staging-reviews-disputes-service" },
+          { "binding": "TO_USER_SERVICE", "queue": "heydovo-staging-user-service" },
+        ],
+        "consumers": [
+          {
+            "queue": "heydovo-staging-order-booking-service",
+            "max_batch_size": 10,
+            "max_retries": 4,
+            "dead_letter_queue": "heydovo-staging-order-booking-service-dlq",
+          },
+          {
+            "queue": "heydovo-staging-order-booking-service-from-auth-security",
+            "max_batch_size": 10,
+            "max_retries": 4,
+            "dead_letter_queue": "heydovo-staging-order-booking-service-dlq",
+          },
+          {
+            "queue": "heydovo-staging-order-booking-service-from-wallet",
+            "max_batch_size": 10,
+            "max_retries": 4,
+            "dead_letter_queue": "heydovo-staging-order-booking-service-dlq",
+          },
+        ],
       },
       // heydovo-staging-orders (the role-password job; svc_orders_app, query caching off).
       "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "f612bb8612bd40178e590c38b15376b0" }],

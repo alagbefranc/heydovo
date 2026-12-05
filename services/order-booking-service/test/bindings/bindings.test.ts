@@ -1,10 +1,13 @@
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 
-import { hyperdriveConnect, postgresStore } from "../../src/db";
+import { orderBookingEvents, privacyEvents } from "@heydovo/contracts";
+
+import { hyperdriveConnect, postgresStore, withActor } from "../../src/db";
 import { pickupStoreContact } from "../../src/deps";
 import worker, { boundClients } from "../../src/index";
 import { uuidv7 } from "../../src/lib/ids";
+import { routes } from "../../src/publisher";
 import { ADDRESS_ID, LOCATION, PALM, PLANTAIN, USER, VENDOR } from "../helpers";
 import { at, order } from "../pg/rows";
 
@@ -110,6 +113,27 @@ describe("the minute cron on the real store (through Hyperdrive)", () => {
         refused: true,
       }),
     ]);
+    // Then the outbox: the auto-cancel's order.cancelled went to its consumers' inboxes.
+    const left = await withActor(
+      hyperdriveConnect(env.HYPERDRIVE),
+      system,
+      async (db) =>
+        (
+          await db.query(
+            `select type from orders.outbox where envelope->'data'->>'orderId' = $1 and type = $2`,
+            [late.id, "order.cancelled"],
+          )
+        ).rows,
+    );
+    expect(left).toEqual([]);
+  });
+
+  it("routes every event this service publishes to each consumer's inbox the contract names (wrangler.jsonc)", () => {
+    const routed = routes(env as unknown as Record<string, unknown>);
+    for (const [type, def] of Object.entries({ ...orderBookingEvents, ...privacyEvents })) {
+      if (!(def.producers as readonly string[]).includes("order-booking-service")) continue;
+      expect(routed[type], type).toHaveLength(def.consumers.length);
+    }
   });
 });
 
