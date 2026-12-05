@@ -49,12 +49,6 @@ export const TEMPLATE_TODO: readonly TemplateTodo[] = [
     why: "Answer to the BALANCE / SOLDE shortcut (CONVERSATION core rule 4).",
   },
   {
-    key: "booking.confirmed",
-    audience: "customer",
-    step: 13,
-    why: "Booking confirmed after PIN or payment; order.confirmed covers products only.",
-  },
-  {
     key: "booking.started",
     audience: "customer",
     step: 13,

@@ -215,6 +215,27 @@ export const TEMPLATE_FIXTURES: {
     valid: [{ ref: "D4821" }],
     invalid: [{ ref: "X4821" }, { ref: "D4821", extra: true }],
   },
+  "booking.confirmed": {
+    valid: [
+      {
+        ref: "B4821",
+        vendorName: "FixRight Plumbing",
+        service: "Leak repair",
+        slot: "Sat, Dec 6, 2:00 p.m.–4:00 p.m.",
+      },
+    ],
+    invalid: [
+      { ref: "D4821x", vendorName: "FixRight Plumbing", service: "Leak repair", slot: "Sat" },
+      { ref: "B4821", vendorName: "FixRight Plumbing", slot: "Sat, Dec 6, 2:00 p.m.–4:00 p.m." },
+      {
+        ref: "B4821",
+        vendorName: "FixRight Plumbing",
+        service: "Leak repair",
+        slot: "Sat, Dec 6",
+        totalCents: 11470,
+      },
+    ],
+  },
   "booking.on_the_way": {
     valid: [{ ref: "B4821", vendorName: "FixRight Plumbing", eta: "around 8:15 pm" }],
     invalid: [

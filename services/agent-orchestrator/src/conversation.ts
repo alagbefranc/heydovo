@@ -293,7 +293,17 @@ export class ConversationDO extends DurableObject<Env> {
         throw error;
       });
     if (holder?.userId !== input.ownerId || holder.status === "closed") return "not_owner";
-    const update = updateFor(input.event, input.facts, input.ref, Date.now(), state.locale);
+    // A booking's service and time zone, kept when our code texted its link (src/tools.ts).
+    const kept = state.refs?.find((r) => r.refId === input.event.refId);
+    const facts =
+      input.facts === undefined
+        ? undefined
+        : {
+            ...input.facts,
+            ...(kept?.service === undefined ? {} : { service: kept.service }),
+            ...(kept?.zone === undefined ? {} : { zone: kept.zone }),
+          };
+    const update = updateFor(input.event, facts, input.ref, Date.now(), state.locale);
     if (update === undefined) return "nothing_to_send";
     const message = fromTemplate(update.key, state.locale, update.vars);
     const keyBase = `ao-ev-${input.event.id}`;

@@ -75,6 +75,10 @@ export interface Seed {
   tradeId: string;
   tradeServiceId: string;
   tradeLocationId: string;
+  /** The shopper's booking B4823 with Fix-It, paid by link (BOOKED). */
+  bookingId: string;
+  /** The shopper's booking B4824, its link texted and not paid (AWAITING_PAYMENT). */
+  unpaidBookingId: string;
 }
 
 const IMAGE =
@@ -197,6 +201,8 @@ export default function setup(project: TestProject): () => void {
       tradeId: uuidv7(),
       tradeServiceId: uuidv7(),
       tradeLocationId: uuidv7(),
+      bookingId: uuidv7(),
+      unpaidBookingId: uuidv7(),
     };
     // Other services' rows, as they would have written them: as the image's superuser (no RLS).
     execFileSync("psql", ["-X", "-q", "-At", "-v", "ON_ERROR_STOP=1"], {
@@ -294,6 +300,20 @@ export default function setup(project: TestProject): () => void {
         insert into orders.order_items (id, order_id, product_id, name_snapshot, qty,
           unit_price_cents, tax_category, tax_cents, position) values ('${uuidv7()}',
           '${seed.draftId}', '${seed.productId}', 'Garri (white)', 1, 1299, 'basic_grocery', 0, 0);
+        insert into orders.bookings (id, ref, user_id, vendor_id, vendor_name, service_id,
+          service_name, slot_start, slot_end, emergency, address_id, status, callout_fee_cents,
+          items_tax_cents, fees_tax_cents, tax_cents, service_fee_cents, total_cents, commission_bps,
+          province, summary_hash, summary_shown_at, payment_plan, idempotency_key, correlation_id)
+          values ('${seed.bookingId}', 'B4823', '${seed.shopperId}', '${seed.tradeId}', 'Fix-It',
+          '${seed.tradeServiceId}', 'Leak repair', now() + interval '3 days',
+          now() + interval '3 days 2 hours', false, '${uuidv7()}', 'BOOKED', 9900, 0, 0, 0, 250,
+          10150, 800, 'MB', '${"c".repeat(64)}', now() - interval '20 minutes',
+          '{"walletCents": 0, "linkCents": 10150}', 'it-seed-booking', '${uuidv7()}'),
+          ('${seed.unpaidBookingId}', 'B4824', '${seed.shopperId}', '${seed.tradeId}', 'Fix-It',
+          '${seed.tradeServiceId}', 'Leak repair', now() + interval '4 days',
+          now() + interval '4 days 2 hours', false, '${uuidv7()}', 'AWAITING_PAYMENT', 9900, 0, 0, 0,
+          250, 10150, 800, 'MB', '${"d".repeat(64)}', now() - interval '5 minutes',
+          '{"walletCents": 0, "linkCents": 10150}', 'it-seed-booking-unpaid', '${uuidv7()}');
         insert into orders.order_items (id, order_id, product_id, name_snapshot, qty,
           unit_price_cents, tax_category, tax_cents, position) values ('${uuidv7()}',
           '${seed.orderId}', '${seed.productId}', 'Garri (white)', 1, 1299, 'basic_grocery', 0, 0);

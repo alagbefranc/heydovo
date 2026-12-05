@@ -23,6 +23,17 @@ export interface PendingSummary {
   totalCents: number;
   /** order-booking answered FIRST_NAME_REQUIRED (D-129): the name is asked, then this summary again. */
   needsName?: boolean;
+  /** A booking's service and the customer's time zone, for its `booking.confirmed` text. */
+  booking?: { service: string; zone: string };
+}
+
+/** An order or booking whose secure link our code texted: `track`'s latest, and its updates' facts. */
+export interface RefNote {
+  refId: string;
+  refType: "order" | "booking";
+  ref: string;
+  service?: string;
+  zone?: string;
 }
 
 /** A refund amount our code showed for a cancellation (docs/ALGORITHMS.md §14; D-075). */
@@ -45,6 +56,8 @@ export interface ConversationState {
   historyAt?: number[];
   pending?: PendingSummary;
   pendingCancel?: PendingCancel;
+  /** The latest orders and bookings whose link our code texted, newest last (at most 10). */
+  refs?: RefNote[];
   /** handle → id, and the reverse, so the model never sees an id. */
   handles: Record<string, string>;
   /** Product id → its price and store from the latest search: a quote's order value (D-128). */

@@ -658,6 +658,25 @@ export const customerTemplates = defineTemplates({
     whatsappUtility: true,
   }),
 
+  /** The booking's payment went through (order-booking's `booking.confirmed`); no amounts, as order.confirmed. */
+  "booking.confirmed": template({
+    audience: "customer",
+    vars: z.strictObject({
+      ref: OrderRef,
+      vendorName: text(80),
+      service: text(120),
+      /** "Sat, Dec 6, 2:00 p.m.–4:00 p.m.", in the customer's time zone. */
+      slot: When,
+    }),
+    text: {
+      en: (v) =>
+        `Done. Booking ${v.ref} is confirmed: ${v.vendorName} will come to you on ${v.slot} for ${v.service}. I'll text you when they are on the way.`,
+      fr: (v) =>
+        `C'est fait. La réservation ${v.ref} est confirmée : ${v.vendorName} viendra chez vous le ${v.slot} pour ${v.service}. Je vous écrirai quand le professionnel sera en route.`,
+    },
+    whatsappUtility: true,
+  }),
+
   "booking.on_the_way": template({
     audience: "customer",
     vars: z.strictObject({
