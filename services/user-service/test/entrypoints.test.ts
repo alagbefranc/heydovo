@@ -124,8 +124,8 @@ describe("entrypoints", () => {
     }
   });
 
-  it("the default export serves HTTP and the daily job, with no RPC methods", async () => {
-    expect(Object.keys(worker).sort()).toEqual(["fetch", "scheduled"]);
+  it("the default export serves HTTP, the queues and the daily job, with no RPC methods", async () => {
+    expect(Object.keys(worker).sort()).toEqual(["fetch", "queue", "scheduled"]);
     await expect(call("default", "getById", { userId: uuidv7() })).rejects.toThrow();
     const health = await exports.default.fetch("https://user-service.test/health");
     expect(await health.json()).toMatchObject({ status: "ok", service: "user-service" });

@@ -1,10 +1,11 @@
-import { authSecurityEvents, privacyEvents, userServiceEvents } from "@heydovo/contracts";
+import { authSecurityEvents, EVENTS, privacyEvents, userServiceEvents } from "@heydovo/contracts";
 import type { Envelope, EventDef } from "@heydovo/contracts";
 import { parseEvent, stepKey } from "@heydovo/sdk";
 
 import { verifyIfComplete } from "./accounts";
 import { emit, isFrozen, SYSTEM } from "./deps";
 import type { Deps } from "./deps";
+import type { Logger } from "./lib/logger";
 import { recordErasureAnswer, tombstone } from "./privacy";
 import { refuse } from "./refuse";
 import type { Tx, UserRow } from "./store";
@@ -14,7 +15,7 @@ import type { Tx, UserRow } from "./store";
  * own transaction, packages/sdk `processOnce`), in any order (no handler relies on another's).
  * Every one lists user-service as a consumer in packages/contracts (the block events since D-104
  * item 2); auth-security's arrive on the `user-service-from-auth-security` lane (D-058).
- * shortcut: the handlers are built, no queue consumer is bound yet (as auth-security's).
+ * The Worker's queue consumer (src/index.ts, `consume` below) takes them from the inbox and lanes.
  */
 export const CONSUMED = {
   "auth.phone_verified": authSecurityEvents["auth.phone_verified"],
@@ -151,4 +152,83 @@ export async function handleEvent(deps: Deps, body: unknown): Promise<"processed
     },
     "write",
   );
+}
+
+/** The private lane of each sender whose events travel only there (D-058, private-lanes.json). */
+const LANES: Readonly<Record<string, string>> = {
+  "auth-security-service": "-from-auth-security",
+  "wallet-payments-service": "-from-wallet",
+};
+
+/**
+ * An event the contracts send this service that it does not act on yet (`pin.reset`,
+ * `messaging.opted_in`, `wallet.closed`, …): acknowledged and dropped, so it never fills the
+ * dead-letter queue and hides a real failure there. It changes nothing here, so where it came from
+ * does not matter.
+ */
+export function notActedOn(body: unknown): string | undefined {
+  const type = (body as { type?: unknown } | null)?.type;
+  if (typeof type !== "string" || Object.hasOwn(CONSUMED, type) || !Object.hasOwn(EVENTS, type)) {
+    return undefined;
+  }
+  const def = EVENTS[type as keyof typeof EVENTS];
+  return (def.consumers as readonly string[]).includes("user-service") ? type : undefined;
+}
+
+/**
+ * D-058: an event only auth-security (or the wallet) may publish is taken only from that sender's
+ * private lane, which only it can send to; a lane carries nothing else. Anything else, and a type
+ * this service does not consume, belongs on the ordinary inbox.
+ */
+export function onItsQueue(queue: string, body: unknown): boolean {
+  const type = (body as { type?: unknown } | null)?.type;
+  const def =
+    typeof type === "string" && Object.hasOwn(CONSUMED, type)
+      ? CONSUMED[type as keyof typeof CONSUMED]
+      : undefined;
+  const only = def?.producers.length === 1 ? def.producers[0] : undefined;
+  const lane = only === undefined ? undefined : LANES[only];
+  return lane === Object.values(LANES).find((suffix) => queue.endsWith(suffix));
+}
+
+interface QueueMessage {
+  readonly body: unknown;
+  readonly attempts: number;
+  ack(): void;
+  retry(options?: { delaySeconds?: number }): void;
+}
+
+/**
+ * One batch from the inbox or a private lane (src/index.ts `queue`): a contract event this service
+ * does not act on is acked; one on the wrong queue, malformed or failing is retried, then
+ * dead-lettered (wrangler.jsonc); a duplicate is acked (handleEvent applies each id once).
+ */
+export async function consume(
+  queue: string,
+  messages: readonly QueueMessage[],
+  handle: (body: unknown) => Promise<unknown>,
+  log: Logger,
+): Promise<void> {
+  for (const message of messages) {
+    try {
+      const ignored = notActedOn(message.body);
+      if (ignored !== undefined) {
+        log.info("event_not_acted_on", { type: ignored });
+        message.ack();
+        continue;
+      }
+      if (!onItsQueue(queue, message.body)) {
+        log.error("event_on_wrong_queue", { queue });
+        throw new Error("event on the wrong queue");
+      }
+      await handle(message.body);
+      message.ack();
+    } catch (error) {
+      log.warn("event_retried", {
+        errorType: error instanceof Error ? error.name : typeof error,
+        attempts: message.attempts,
+      });
+      message.retry({ delaySeconds: 30 });
+    }
+  }
 }

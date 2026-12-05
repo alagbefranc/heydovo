@@ -3,6 +3,7 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import { Config } from "./config";
 import { hyperdriveConnect, postgresStore } from "./db";
 import { noOpenOrders, noReviewItems, servedAreaFor } from "./deps";
+import { consume } from "./events";
 import { createHandlers } from "./handlers";
 import type { Handlers } from "./handlers";
 import { correlationIdFrom } from "./lib/correlation";
@@ -190,6 +191,16 @@ export default {
       if (status >= 500) log.error("request failed", { error });
       return json(body, status, correlationId);
     }
+  },
+
+  /**
+   * Our inbox and the two private lanes (D-058, src/events.ts `consume`): an event only
+   * auth-security or the wallet publishes is taken only from its sender's lane, and a lane carries
+   * nothing else; anything refused, malformed or failing is retried, then dead-lettered.
+   */
+  async queue(batch, env): Promise<void> {
+    const log = createLogger({ service: serviceNameOf(env), correlationId: uuidv7() });
+    await consume(batch.queue, batch.messages, (body) => handlersFor(env).handleEvent(body), log);
   },
 
   /** The daily erasure job (docs/ALGORITHMS.md §22, D-100 item 3). */
