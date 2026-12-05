@@ -80,6 +80,9 @@ SQL
 # The peers' rows, as their services would have written them (the image's superuser, this database
 # only; the services' own roles stay under RLS).
 PGUSER=supabase_admin psql -X -q -v ON_ERROR_STOP=1 -f "$here/test/bindings/seed.sql" > /dev/null
+# The staging seed (scripts/staging-seed.py, D-139), written as the services' own runtime roles;
+# test/bindings/staging-seed.test.ts reads it through the real Workers.
+python3 "$root/scripts/check-staging-seed.py"
 url() { echo "postgres://$1:$2@127.0.0.1:$PGPORT/postgres"; }
 ORDERS_TEST_DATABASE_URL="$(url svc_orders_app "$orders_pw")"
 DELIVERY_TEST_DATABASE_URL="$(url svc_delivery_app "$delivery_pw")"

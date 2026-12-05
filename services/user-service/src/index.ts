@@ -2,7 +2,7 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 
 import { Config } from "./config";
 import { hyperdriveConnect, postgresStore } from "./db";
-import { noOpenOrders, noReviewItems, noServedArea } from "./deps";
+import { noOpenOrders, noReviewItems, servedAreaFor } from "./deps";
 import { createHandlers } from "./handlers";
 import type { Handlers } from "./handlers";
 import { correlationIdFrom } from "./lib/correlation";
@@ -57,7 +57,7 @@ function handlersFor(env: Env): Handlers {
       token === undefined
         ? undefined
         : mapboxGeocoder({ token, fetch: (input, init) => fetch(input, init) }),
-    servedArea: noServedArea,
+    servedArea: servedAreaFor(config),
     openOrders: noOpenOrders,
     reviewItems: noReviewItems,
   });

@@ -489,7 +489,7 @@
   },
   "rpc:auth-security-service.startOtp@1": {
     "status": "draft",
-    "fingerprint": "f5cbabbfabe8542b"
+    "fingerprint": "7d7cf4cc4394371e"
   },
   "rpc:auth-security-service.startPasskeyCheck@1": {
     "status": "draft",
@@ -521,7 +521,7 @@
   },
   "rpc:auth-security-service.verifyOtp@1": {
     "status": "draft",
-    "fingerprint": "cc429e56d4a83011"
+    "fingerprint": "6f16592300fb1412"
   },
   "rpc:auth-security-service.verifyPin@1": {
     "status": "draft",

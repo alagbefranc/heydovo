@@ -26,7 +26,7 @@ import { newApprovalId, seedDb, sha256Hex, signed, stripeApi, stripeEvent } from
  * documented test PaymentMethods (pm_card_*), never a card number. Made-up ids, no personal data.
  *
  * Why the handlers and not the Worker's entrypoints: the Worker accepts only a restricted key
- * (`rk_test_`, src/config.ts, docs/ENV.md rule 6), and the test key is a secret key (`sk_test_`);
+ * outside staging (`rk_test_` locally, src/config.ts, docs/ENV.md rule 6, D-140), and the test key is a secret key (`sk_test_`);
  * the first test checks, through the Worker as Wrangler bundles it, that it refuses that key. The
  * handlers are what every entrypoint calls (src/index.ts), with the same adapter and binding.
  *
@@ -254,7 +254,7 @@ describe.skipIf(setup.skip !== undefined)(
       expect(logs.join("\n").includes(stripeKey)).toBe(false);
     });
 
-    it("the Worker as Wrangler bundles it refuses a secret key (rk_test_ only, docs/ENV.md rule 6), naming no value", async () => {
+    it("the Worker as Wrangler bundles it refuses a secret key locally (rk_test_ only outside staging, D-140), naming no value", async () => {
       // The same bundle and values, only the key's shape differs (made-up keys: no Stripe call).
       const refused = await bindings.WALLET_IT.fetch("https://wallet.test/health");
       expect(refused.status).toBe(503);

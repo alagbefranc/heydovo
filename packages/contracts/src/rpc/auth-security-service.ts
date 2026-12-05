@@ -416,9 +416,14 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
   startOtp: {
     kind: "write",
     callers: ["vendor-service"],
-    web: viaLink(["setup", "pin_reset", "muse_link", "privacy", "pin_approve", "unfreeze"], {
-      supplied: ["token", "phoneE164"],
-    }),
+    // `factor`: the factor page's texted code is a `reverify` code (D-097 item 1), as auth-security
+    // already accepts (LINK_OTP_PURPOSE); added to the route at step 14 (docs/overnight/step-14).
+    web: viaLink(
+      ["setup", "pin_reset", "muse_link", "privacy", "pin_approve", "unfreeze", "factor"],
+      {
+        supplied: ["token", "phoneE164"],
+      },
+    ),
     /** vendor-service names the phone; a secure page names its link and the code goes to that user's phone. */
     input: z
       .strictObject({
@@ -442,9 +447,12 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
     kind: "write",
     idempotency: "token",
     callers: ["vendor-service"],
-    web: viaLink(["setup", "pin_reset", "muse_link", "privacy", "pin_approve", "unfreeze"], {
-      supplied: ["token"],
-    }),
+    web: viaLink(
+      ["setup", "pin_reset", "muse_link", "privacy", "pin_approve", "unfreeze", "factor"],
+      {
+        supplied: ["token"],
+      },
+    ),
     input: z.strictObject({
       challengeId: Uuid,
       code: OtpCode,

@@ -50,7 +50,7 @@ export async function addAddress(deps: Deps, input: In<"addAddress">, correlatio
       deps.logger(correlationId),
     );
     if (found === undefined) throw refuse("VALIDATION_FAILED");
-    if (!(await deps.servedArea.contains(found.point))) {
+    if (!(await deps.servedArea.contains(found))) {
       // As system: only system reads the waitlist, and its ON CONFLICT needs that (pgTAP 19).
       await deps.store.tx(
         SYSTEM,

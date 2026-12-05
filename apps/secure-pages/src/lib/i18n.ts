@@ -1,0 +1,574 @@
+import type { Locale } from "@heydovo/contracts";
+
+/**
+ * Every word the secure pages show, in English and French (test/i18n.test.ts keeps the keys and
+ * placeholders equal). French puts U+00A0 before ? ! : ; (packages/ui fonts have no U+202F). The
+ * French copy is not yet reviewed by a native speaker (as the contracts' FRENCH_COPY).
+ */
+
+const en = {
+  // Shell
+  languageLabel: "Language",
+  switchTo: "Français",
+  switchToLang: "fr",
+  homeLabel: "Hey Dovo",
+  loading: "Checking your link…",
+  working: "One moment…",
+  backToChat: "You can close this page and go back to your chat with Dovo.",
+  legalTerms: "Terms",
+  legalPrivacy: "Privacy",
+  legalRefunds: "Refunds",
+  stepOf: "Step {n} of {total}",
+  continue: "Continue",
+  tryAgain: "Try again",
+
+  // Full-page states
+  expiredTitle: "This link has expired",
+  expiredBody:
+    "Links work for a short time to keep your account safe. Ask Dovo in chat for a new one.",
+  usedTitle: "This link was already used",
+  usedBody: "Each link works once. If that wasn't you, tell Dovo in chat right away.",
+  invalidTitle: "This link doesn't work",
+  invalidBody: "Check that you opened the whole link from your message, or ask Dovo for a new one.",
+  frozenTitle: "Your account is frozen",
+  frozenBody:
+    "Nothing can be paid or changed until support checks it with you. Reply in chat or write to support@heydovo.com.",
+  lockedTitle: "Your PIN is locked",
+  lockedBody:
+    "Too many wrong tries. Reset your PIN to use your saved card again. Payment links still work.",
+  lockedAction: "Text me a reset link",
+  resetSentTitle: "Check your messages",
+  resetSentBody: "We texted you a link to reset your PIN. It works until {time}.",
+  resetRequiredTitle: "Your PIN needs a reset",
+  resetRequiredBody:
+    "For your safety, set a new PIN before you approve with your saved card. Payment links still work.",
+  resetHoldTitle: "Your new PIN isn't active yet",
+  resetHoldBody:
+    "Card approvals with a PIN are limited for 24 hours after a reset. You can still pay with a payment link.",
+  blockedTitle: "We can't do this right now",
+  blockedBody:
+    "A security check is in progress on your account. Support will reach out, or write to support@heydovo.com.",
+  slowDownTitle: "Please wait a little",
+  slowDownBody: "There have been too many tries. Wait a few minutes, then try again.",
+  retryTitle: "Something went wrong",
+  retryBody: "Nothing was charged or changed. Check your connection and try again.",
+  retiredTitle: "This link is no longer used",
+  retiredBody:
+    "Hey Dovo doesn't keep a balance any more. Your saved card in the Vault is charged only when an order is fulfilled.",
+
+  // OTP
+  otpTitle: "Confirm it's you",
+  otpBody: "We'll text a 6-digit code to the number this link was sent to.",
+  otpSend: "Text me a code",
+  otpLabel: "6-digit code",
+  otpHint: "Sent by text just now.",
+  otpVerify: "Confirm code",
+  otpResend: "Send a new code",
+  otpIncorrect: "That code isn't right. Check it and try again.",
+  otpExpired: "That code has expired. Send a new one.",
+
+  // PIN
+  pinLabel: "PIN",
+  pinHint: "4 to 6 digits.",
+  pinNewTitle: "Choose your PIN",
+  pinNewBody:
+    "You'll use it to approve payments with your saved card. Never share it, not even with Dovo.",
+  pinConfirmLabel: "Enter the same PIN again",
+  pinSave: "Save PIN",
+  pinMismatch: "The two PINs don't match.",
+  pinWeak: "That PIN is too easy to guess. Avoid repeats and sequences like 1234.",
+  pinReused: "Choose a PIN you haven't used before.",
+  pinIncorrect: "That PIN isn't right. Try again.",
+  pinResend: "That didn't go through. Enter your PIN again.",
+  pinFormat: "Enter 4 to 6 digits.",
+
+  // Setup
+  setupTitle: "Set up Hey Dovo",
+  setupGreeting: "Hi {name}, let's set up your account.",
+  consentTitle: "A few agreements",
+  consentTerms: "I agree to the Terms of Service",
+  consentPrivacy: "I agree to the Privacy Policy",
+  consentMarketing: "Send me occasional offers by text (optional)",
+  consentRequired: "Agree to the Terms and the Privacy Policy to continue.",
+  passkeyTitle: "Add Face ID or fingerprint",
+  passkeyBody:
+    "If you ever forget your PIN, this lets you reset it safely without waiting for support.",
+  passkeyAdd: "Add passkey",
+  passkeySkip: "Not now",
+  passkeyFailed: "That didn't work. You can try again or skip for now.",
+  emailTitle: "Add an email for PIN resets",
+  emailBody: "Optional. We'll send a link to confirm it. It's only used to reset your PIN.",
+  emailLabel: "Email",
+  emailAdd: "Send confirmation",
+  emailSkip: "Skip",
+  emailSent: "Check your inbox and tap the link to confirm.",
+  emailInvalid: "Check the email address and try again.",
+  emailNotAdded: "This email couldn't be added right now. You can add it later from your chat.",
+  setupDoneTitle: "You're all set",
+  setupDoneBody: "Your PIN is saved. Go back to your chat and tell Dovo what you need.",
+
+  // Order summary
+  summaryTitle: "Your order",
+  summaryFrom: "From {store}",
+  summaryRef: "Order {ref}",
+  summarySubtotal: "Items",
+  summaryTax: "Taxes",
+  summaryDelivery: "Delivery",
+  summaryService: "Service fee",
+  summaryTotal: "Total",
+  summaryPickup: "Pickup",
+  summaryQty: "{qty} ×",
+
+  // Approve
+  approveTitle: "Approve your order",
+  approveBody:
+    "Check your order, then approve it. Your saved card is held now and charged only when the order is fulfilled.",
+  approveButton: "Approve {amount}",
+  approvePinTitle: "Enter your PIN",
+  approvePinBody: "Your PIN approves {amount} for this order.",
+  approvePinButton: "Confirm {amount}",
+  notApprovableTitle: "This order can't be approved here",
+  notApprovableBody:
+    "Its total or status changed after this link was sent, so nothing was charged. Go back to your chat and ask Dovo for a new summary.",
+  approveDoneTitle: "Approved",
+  approveDoneBody: "Dovo is sending your order to the store. You'll get updates in chat.",
+  forgotPin: "Forgot your PIN?",
+
+  // Reset
+  resetTitle: "Reset your PIN",
+  resetFactorBody: "To keep your account safe, confirm it's you with something only you have.",
+  resetUsePasskey: "Use Face ID or fingerprint",
+  resetUseEmail: "Email me a code",
+  resetNeither: "I have neither",
+  emailCodeTitle: "Check your email",
+  emailCodeBody: "We sent a 6-digit code to the email you confirmed. It works for 10 minutes.",
+  emailCodeLabel: "Code from your email",
+  supportTitle: "Support will check it's you",
+  supportBody:
+    "Without a passkey or a confirmed email, a person on our team confirms your identity first. Your current PIN stays until then. Reply in chat to start.",
+  resetDoneTitle: "Your new PIN is saved",
+  resetDoneNotice: "Card approvals limited for 24 hours",
+  resetDoneBody:
+    "For your safety, card approvals with your PIN are limited for the next 24 hours. You can still pay with a payment link.",
+
+  // Pay link
+  payTitle: "Review and pay",
+  payBody: "Check your order, then pay securely with Stripe.",
+  payButton: "Pay {amount}",
+  payRedirecting: "Opening secure checkout…",
+
+  // Track
+  trackTitle: "Order {ref}",
+  trackEta: "Expected around {time}",
+  trackCourier: "Follow the courier",
+  trackTimeline: "Progress",
+  trackEmpty: "No updates yet.",
+
+  // Privacy
+  privacyTitle: "Your privacy",
+  privacyBody: "Choose what you'd like to do with your information.",
+  privacyAccess: "Send me a copy of my data",
+  privacyPortability: "Send my data in a portable file",
+  privacyClose: "Close my account",
+  privacyCorrect: "To correct your details, just tell Dovo in chat.",
+  privacyCloseConfirmTitle: "Close your account?",
+  privacyCloseConfirmBody:
+    "Your account and saved card are removed. Orders already placed finish first. This can't be undone.",
+  privacyCloseConfirm: "Yes, close my account",
+  privacyCancel: "Keep my account",
+  privacyRequested: "Request received. We'll text you when it's ready, within 30 days.",
+  privacyClosed: "Your account is closed. Your data will be erased within 30 days.",
+  privacyOpenOrders: "You have orders in progress. Close your account once they're done.",
+
+  // Not me
+  notMeTitle: "Wasn't you?",
+  notMeBody:
+    "Freeze your account now. Nothing can be paid or changed until support checks it with you. You can undo it later.",
+  notMeButton: "Freeze my account",
+  frozenDoneTitle: "Your account is frozen",
+  frozenDoneBody:
+    "No payments or changes can happen now. Support will contact you by text to check what happened.",
+  staffFrozenDoneBody:
+    "This phone can no longer act for the store. Your store's owner and our support team have been told.",
+
+  // Unfreeze
+  unfreezeTitle: "Unfreeze your account",
+  unfreezeBody: "Confirm it's you, then enter your PIN.",
+  unfreezeButton: "Unfreeze",
+  unfreezeDoneTitle: "Your account is active again",
+  unfreezeNotLiftable: "This freeze can only be lifted by support. Reply in chat and we'll help.",
+
+  // Muse
+  museTitle: "Link Meta Muse",
+  museBody:
+    "Muse will be able to see your orders and start new ones. Every payment still needs your approval on a page like this one.",
+  museButton: "Link Muse",
+  museDoneTitle: "Muse is linked",
+  museDoneBody: "You can unlink it any time from the link Dovo sends when you ask.",
+
+  // Clients
+  clientsTitle: "Linked apps",
+  clientsBody: "These apps can act for you. Unlinking stops them at once.",
+  clientsEmpty: "No apps are linked.",
+  clientsUnlink: "Unlink {name}",
+  clientsScopeRead: "Can see your orders",
+  clientsScopeOrder: "Can start orders",
+  clientsLinked: "Linked {date}",
+
+  // Vendor action
+  vendorReadyTitle: "Mark order {ref} ready",
+  vendorReadyBody: "{store}. A courier is booked when you confirm.",
+  vendorReadyButton: "Mark {ref} ready",
+  vendorPauseTitle: "Pause {store}",
+  vendorPauseBody: "New orders stop until you resume the store.",
+  vendorPauseButton: "Pause store",
+  vendorUnavailable: "This action isn't available from a link yet. Use the vendor dashboard.",
+
+  // Factor
+  factorTitle: "Your security settings",
+  factorBody: "Add or remove the passkey or email you use to reset your PIN.",
+  factorAddPasskey: "Add a passkey",
+  factorAddEmail: "Add an email",
+  factorRemovePasskey: "Remove passkey",
+  factorRemoveEmail: "Remove email",
+  factorPinBody: "Enter your current PIN to confirm.",
+  factorWait:
+    "Your new setting counts for PIN resets after 72 hours. We texted you a link to cancel it if it wasn't you.",
+  factorRemoved: "Removed. We texted you a link to undo it if it wasn't you.",
+  factorRefused: "This can't be changed from here right now. Support will help: reply in chat.",
+
+  // Factor cancel / undo, email confirm
+  factorCancelTitle: "Cancel the new security setting?",
+  factorCancelBody:
+    "Someone added a passkey or email to your account. If it wasn't you, cancel it.",
+  factorCancelButton: "Cancel it",
+  factorCancelDone: "Cancelled. If you think someone else has your phone, freeze your account too.",
+  factorUndoTitle: "Your security settings changed",
+  factorUndoBody: "If it wasn't you, freeze your account now. Support will help you put it right.",
+  emailConfirmTitle: "Confirm your email",
+  emailConfirmBody: "Confirm this address so you can use it to reset your PIN.",
+  emailConfirmButton: "Confirm email",
+  emailConfirmDone: "Your email is confirmed.",
+  doneTitle: "Done",
+
+  // Order statuses (timeline)
+  status_DRAFT: "Draft",
+  status_SUMMARY_SHOWN: "Summary shown",
+  status_AWAITING_PAYMENT: "Waiting for payment",
+  status_CONFIRMED: "Confirmed",
+  status_ACCEPTED: "Accepted by the store",
+  status_PREPARING: "Being prepared",
+  status_READY: "Ready",
+  status_COURIER_ASSIGNED: "Courier on the way to the store",
+  status_PICKED_UP: "On its way to you",
+  status_DELIVERED: "Delivered",
+  status_READY_FOR_PICKUP: "Ready for pickup",
+  status_COLLECTED: "Picked up",
+  status_COMPLETED: "Completed",
+  status_EXPIRED: "Expired",
+  status_FAILED: "Didn't go through",
+  status_DECLINED: "Declined by the store",
+  status_AUTO_CANCELLED: "Cancelled automatically",
+  status_CANCELLED: "Cancelled",
+  status_DELIVERY_FAILED: "Delivery failed",
+  status_UNCLAIMED: "Not picked up",
+  status_BOOKED: "Booked",
+  status_ON_THE_WAY: "On the way",
+  status_STARTED: "Started",
+  status_FINAL_QUOTE_PENDING: "Final price to approve",
+  status_FINAL_APPROVED: "Final price approved",
+  status_DONE: "Done",
+  status_CANCELLED_LATE: "Cancelled late",
+  status_VENDOR_CANCELLED: "Cancelled by the pro",
+  status_NO_SHOW: "Missed appointment",
+};
+
+export type MessageKey = keyof typeof en;
+export type Messages = Readonly<Record<MessageKey, string>>;
+
+const fr: Messages = {
+  languageLabel: "Langue",
+  switchTo: "English",
+  switchToLang: "en",
+  homeLabel: "Hey Dovo",
+  loading: "Vérification de votre lien…",
+  working: "Un instant…",
+  backToChat: "Vous pouvez fermer cette page et revenir à votre conversation avec Dovo.",
+  legalTerms: "Conditions",
+  legalPrivacy: "Confidentialité",
+  legalRefunds: "Remboursements",
+  stepOf: "Étape {n} sur {total}",
+  continue: "Continuer",
+  tryAgain: "Réessayer",
+
+  expiredTitle: "Ce lien a expiré",
+  expiredBody:
+    "Les liens fonctionnent peu de temps pour protéger votre compte. Demandez-en un nouveau à Dovo.",
+  usedTitle: "Ce lien a déjà été utilisé",
+  usedBody:
+    "Chaque lien ne fonctionne qu’une fois. Si ce n’était pas vous, dites-le à Dovo tout de suite.",
+  invalidTitle: "Ce lien ne fonctionne pas",
+  invalidBody:
+    "Vérifiez que vous avez ouvert le lien complet de votre message, ou demandez-en un nouveau à Dovo.",
+  frozenTitle: "Votre compte est gelé",
+  frozenBody:
+    "Aucun paiement ni changement n’est possible avant que le soutien vérifie avec vous. Répondez dans la conversation ou écrivez à support@heydovo.com.",
+  lockedTitle: "Votre NIP est verrouillé",
+  lockedBody:
+    "Trop d’essais incorrects. Réinitialisez votre NIP pour utiliser de nouveau votre carte enregistrée. Les liens de paiement fonctionnent toujours.",
+  lockedAction: "M’envoyer un lien de réinitialisation",
+  resetSentTitle: "Consultez vos messages",
+  resetSentBody:
+    "Nous vous avons texté un lien pour réinitialiser votre NIP. Il fonctionne jusqu’à {time}.",
+  resetRequiredTitle: "Votre NIP doit être réinitialisé",
+  resetRequiredBody:
+    "Pour votre sécurité, choisissez un nouveau NIP avant d’approuver avec votre carte enregistrée. Les liens de paiement fonctionnent toujours.",
+  resetHoldTitle: "Votre nouveau NIP n’est pas encore actif",
+  resetHoldBody:
+    "Les approbations par carte avec un NIP sont limitées pendant 24 heures après une réinitialisation. Vous pouvez quand même payer avec un lien de paiement.",
+  blockedTitle: "Impossible pour le moment",
+  blockedBody:
+    "Une vérification de sécurité est en cours sur votre compte. Le soutien vous contactera, ou écrivez à support@heydovo.com.",
+  slowDownTitle: "Patientez un peu",
+  slowDownBody: "Il y a eu trop d’essais. Attendez quelques minutes, puis réessayez.",
+  retryTitle: "Un problème est survenu",
+  retryBody: "Rien n’a été facturé ni modifié. Vérifiez votre connexion et réessayez.",
+  retiredTitle: "Ce lien n’est plus utilisé",
+  retiredBody:
+    "Hey Dovo ne garde plus de solde. Votre carte enregistrée dans le coffre n’est débitée qu’une fois la commande livrée.",
+
+  otpTitle: "Confirmez que c’est vous",
+  otpBody: "Nous allons texter un code à 6 chiffres au numéro qui a reçu ce lien.",
+  otpSend: "M’envoyer un code",
+  otpLabel: "Code à 6 chiffres",
+  otpHint: "Envoyé par texto à l’instant.",
+  otpVerify: "Confirmer le code",
+  otpResend: "Envoyer un nouveau code",
+  otpIncorrect: "Ce code n’est pas le bon. Vérifiez-le et réessayez.",
+  otpExpired: "Ce code a expiré. Demandez-en un nouveau.",
+
+  pinLabel: "NIP",
+  pinHint: "De 4 à 6 chiffres.",
+  pinNewTitle: "Choisissez votre NIP",
+  pinNewBody:
+    "Il sert à approuver les paiements avec votre carte enregistrée. Ne le partagez jamais, même pas avec Dovo.",
+  pinConfirmLabel: "Entrez le même NIP de nouveau",
+  pinSave: "Enregistrer le NIP",
+  pinMismatch: "Les deux NIP ne correspondent pas.",
+  pinWeak: "Ce NIP est trop facile à deviner. Évitez les répétitions et les suites comme 1234.",
+  pinReused: "Choisissez un NIP que vous n’avez jamais utilisé.",
+  pinIncorrect: "Ce NIP n’est pas le bon. Réessayez.",
+  pinResend: "Ça n’a pas fonctionné. Entrez votre NIP de nouveau.",
+  pinFormat: "Entrez de 4 à 6 chiffres.",
+
+  setupTitle: "Configurer Hey Dovo",
+  setupGreeting: "Bonjour {name}, configurons votre compte.",
+  consentTitle: "Quelques accords",
+  consentTerms: "J’accepte les conditions d’utilisation",
+  consentPrivacy: "J’accepte la politique de confidentialité",
+  consentMarketing: "M’envoyer des offres par texto de temps en temps (facultatif)",
+  consentRequired: "Acceptez les conditions et la politique de confidentialité pour continuer.",
+  passkeyTitle: "Ajouter Face ID ou l’empreinte",
+  passkeyBody:
+    "Si vous oubliez votre NIP, vous pourrez le réinitialiser en toute sécurité sans attendre le soutien.",
+  passkeyAdd: "Ajouter une clé d’accès",
+  passkeySkip: "Pas maintenant",
+  passkeyFailed: "Ça n’a pas fonctionné. Réessayez ou passez cette étape.",
+  emailTitle: "Ajouter un courriel pour réinitialiser le NIP",
+  emailBody:
+    "Facultatif. Nous enverrons un lien pour le confirmer. Il ne sert qu’à réinitialiser votre NIP.",
+  emailLabel: "Courriel",
+  emailAdd: "Envoyer la confirmation",
+  emailSkip: "Passer",
+  emailSent: "Consultez votre boîte de réception et touchez le lien pour confirmer.",
+  emailInvalid: "Vérifiez l’adresse courriel et réessayez.",
+  emailNotAdded:
+    "Ce courriel n’a pas pu être ajouté pour l’instant. Vous pourrez l’ajouter plus tard dans la conversation.",
+  setupDoneTitle: "Tout est prêt",
+  setupDoneBody:
+    "Votre NIP est enregistré. Revenez à la conversation et dites à Dovo ce qu’il vous faut.",
+
+  summaryTitle: "Votre commande",
+  summaryFrom: "De {store}",
+  summaryRef: "Commande {ref}",
+  summarySubtotal: "Articles",
+  summaryTax: "Taxes",
+  summaryDelivery: "Livraison",
+  summaryService: "Frais de service",
+  summaryTotal: "Total",
+  summaryPickup: "Ramassage",
+  summaryQty: "{qty} ×",
+
+  approveTitle: "Approuvez votre commande",
+  approveBody:
+    "Vérifiez votre commande, puis approuvez-la. Votre carte enregistrée est bloquée maintenant et débitée seulement à la livraison de la commande.",
+  approveButton: "Approuver {amount}",
+  approvePinTitle: "Entrez votre NIP",
+  approvePinBody: "Votre NIP approuve {amount} pour cette commande.",
+  approvePinButton: "Confirmer {amount}",
+  notApprovableTitle: "Cette commande ne peut pas être approuvée ici",
+  notApprovableBody:
+    "Son total ou son statut a changé après l’envoi de ce lien, donc rien n’a été facturé. Retournez à la conversation et demandez un nouveau récapitulatif à Dovo.",
+  approveDoneTitle: "Approuvée",
+  approveDoneBody:
+    "Dovo envoie votre commande au commerce. Vous recevrez les mises à jour dans la conversation.",
+  forgotPin: "NIP oublié ?",
+
+  resetTitle: "Réinitialiser votre NIP",
+  resetFactorBody:
+    "Pour protéger votre compte, confirmez que c’est vous avec ce que vous seul possédez.",
+  resetUsePasskey: "Utiliser Face ID ou l’empreinte",
+  resetUseEmail: "M’envoyer un code par courriel",
+  resetNeither: "Je n’ai ni l’un ni l’autre",
+  emailCodeTitle: "Consultez vos courriels",
+  emailCodeBody:
+    "Nous avons envoyé un code à 6 chiffres au courriel confirmé. Il fonctionne 10 minutes.",
+  emailCodeLabel: "Code reçu par courriel",
+  supportTitle: "Le soutien vérifiera que c’est vous",
+  supportBody:
+    "Sans clé d’accès ni courriel confirmé, une personne de notre équipe confirme d’abord votre identité. Votre NIP actuel reste en place d’ici là. Répondez dans la conversation pour commencer.",
+  resetDoneTitle: "Votre nouveau NIP est enregistré",
+  resetDoneNotice: "Approbations par carte limitées pendant 24\u00a0heures",
+  resetDoneBody:
+    "Pour votre sécurité, les approbations par carte avec votre NIP sont limitées pendant 24 heures. Vous pouvez quand même payer avec un lien de paiement.",
+
+  payTitle: "Vérifier et payer",
+  payBody: "Vérifiez votre commande, puis payez en toute sécurité avec Stripe.",
+  payButton: "Payer {amount}",
+  payRedirecting: "Ouverture du paiement sécurisé…",
+
+  trackTitle: "Commande {ref}",
+  trackEta: "Prévue vers {time}",
+  trackCourier: "Suivre le livreur",
+  trackTimeline: "Progression",
+  trackEmpty: "Aucune mise à jour pour l’instant.",
+
+  privacyTitle: "Vos renseignements personnels",
+  privacyBody: "Choisissez ce que vous voulez faire de vos renseignements.",
+  privacyAccess: "M’envoyer une copie de mes données",
+  privacyPortability: "M’envoyer mes données dans un fichier transférable",
+  privacyClose: "Fermer mon compte",
+  privacyCorrect: "Pour corriger vos renseignements, dites-le simplement à Dovo.",
+  privacyCloseConfirmTitle: "Fermer votre compte ?",
+  privacyCloseConfirmBody:
+    "Votre compte et votre carte enregistrée seront supprimés. Les commandes déjà passées se terminent d’abord. C’est irréversible.",
+  privacyCloseConfirm: "Oui, fermer mon compte",
+  privacyCancel: "Garder mon compte",
+  privacyRequested: "Demande reçue. Nous vous texterons quand ce sera prêt, d’ici 30 jours.",
+  privacyClosed: "Votre compte est fermé. Vos données seront effacées d’ici 30 jours.",
+  privacyOpenOrders:
+    "Vous avez des commandes en cours. Fermez votre compte une fois qu’elles sont terminées.",
+
+  notMeTitle: "Ce n’était pas vous ?",
+  notMeBody:
+    "Gelez votre compte maintenant. Aucun paiement ni changement n’est possible avant que le soutien vérifie avec vous. Vous pourrez l’annuler plus tard.",
+  notMeButton: "Geler mon compte",
+  frozenDoneTitle: "Votre compte est gelé",
+  frozenDoneBody:
+    "Aucun paiement ni changement ne peut avoir lieu. Le soutien vous contactera par texto pour vérifier ce qui s’est passé.",
+  staffFrozenDoneBody:
+    "Ce téléphone ne peut plus agir pour le commerce. Le propriétaire et notre équipe de soutien ont été avisés.",
+
+  unfreezeTitle: "Dégeler votre compte",
+  unfreezeBody: "Confirmez que c’est vous, puis entrez votre NIP.",
+  unfreezeButton: "Dégeler",
+  unfreezeDoneTitle: "Votre compte est de nouveau actif",
+  unfreezeNotLiftable:
+    "Seul le soutien peut lever ce gel. Répondez dans la conversation et nous vous aiderons.",
+
+  museTitle: "Lier Meta Muse",
+  museBody:
+    "Muse pourra voir vos commandes et en commencer de nouvelles. Chaque paiement demandera toujours votre approbation sur une page comme celle-ci.",
+  museButton: "Lier Muse",
+  museDoneTitle: "Muse est lié",
+  museDoneBody: "Vous pouvez le délier en tout temps avec le lien que Dovo envoie sur demande.",
+
+  clientsTitle: "Applications liées",
+  clientsBody: "Ces applications peuvent agir pour vous. Les délier les arrête aussitôt.",
+  clientsEmpty: "Aucune application n’est liée.",
+  clientsUnlink: "Délier {name}",
+  clientsScopeRead: "Peut voir vos commandes",
+  clientsScopeOrder: "Peut commencer des commandes",
+  clientsLinked: "Liée le {date}",
+
+  vendorReadyTitle: "Marquer la commande {ref} comme prête",
+  vendorReadyBody: "{store}. Un livreur est réservé quand vous confirmez.",
+  vendorReadyButton: "Marquer {ref} prête",
+  vendorPauseTitle: "Mettre {store} en pause",
+  vendorPauseBody: "Les nouvelles commandes s’arrêtent jusqu’à la reprise.",
+  vendorPauseButton: "Mettre en pause",
+  vendorUnavailable:
+    "Cette action n’est pas encore offerte par lien. Utilisez le tableau de bord commerçant.",
+
+  factorTitle: "Vos paramètres de sécurité",
+  factorBody:
+    "Ajoutez ou retirez la clé d’accès ou le courriel qui sert à réinitialiser votre NIP.",
+  factorAddPasskey: "Ajouter une clé d’accès",
+  factorAddEmail: "Ajouter un courriel",
+  factorRemovePasskey: "Retirer la clé d’accès",
+  factorRemoveEmail: "Retirer le courriel",
+  factorPinBody: "Entrez votre NIP actuel pour confirmer.",
+  factorWait:
+    "Le nouveau paramètre comptera pour les réinitialisations après 72 heures. Nous vous avons texté un lien pour l’annuler si ce n’était pas vous.",
+  factorRemoved: "Retiré. Nous vous avons texté un lien pour l’annuler si ce n’était pas vous.",
+  factorRefused:
+    "Impossible de le changer ici pour le moment. Le soutien vous aidera : répondez dans la conversation.",
+
+  factorCancelTitle: "Annuler le nouveau paramètre de sécurité ?",
+  factorCancelBody:
+    "Quelqu’un a ajouté une clé d’accès ou un courriel à votre compte. Si ce n’était pas vous, annulez-le.",
+  factorCancelButton: "L’annuler",
+  factorCancelDone:
+    "Annulé. Si vous croyez que quelqu’un a votre téléphone, gelez aussi votre compte.",
+  factorUndoTitle: "Vos paramètres de sécurité ont changé",
+  factorUndoBody:
+    "Si ce n’était pas vous, gelez votre compte maintenant. Le soutien vous aidera à tout remettre en ordre.",
+  emailConfirmTitle: "Confirmez votre courriel",
+  emailConfirmBody:
+    "Confirmez cette adresse pour pouvoir l’utiliser afin de réinitialiser votre NIP.",
+  emailConfirmButton: "Confirmer le courriel",
+  emailConfirmDone: "Votre courriel est confirmé.",
+  doneTitle: "Terminé",
+
+  status_DRAFT: "Brouillon",
+  status_SUMMARY_SHOWN: "Résumé affiché",
+  status_AWAITING_PAYMENT: "En attente du paiement",
+  status_CONFIRMED: "Confirmée",
+  status_ACCEPTED: "Acceptée par le commerce",
+  status_PREPARING: "En préparation",
+  status_READY: "Prête",
+  status_COURIER_ASSIGNED: "Livreur en route vers le commerce",
+  status_PICKED_UP: "En route vers vous",
+  status_DELIVERED: "Livrée",
+  status_READY_FOR_PICKUP: "Prête pour le ramassage",
+  status_COLLECTED: "Ramassée",
+  status_COMPLETED: "Terminée",
+  status_EXPIRED: "Expirée",
+  status_FAILED: "N’a pas abouti",
+  status_DECLINED: "Refusée par le commerce",
+  status_AUTO_CANCELLED: "Annulée automatiquement",
+  status_CANCELLED: "Annulée",
+  status_DELIVERY_FAILED: "Livraison échouée",
+  status_UNCLAIMED: "Non ramassée",
+  status_BOOKED: "Réservé",
+  status_ON_THE_WAY: "En route",
+  status_STARTED: "Commencé",
+  status_FINAL_QUOTE_PENDING: "Prix final à approuver",
+  status_FINAL_APPROVED: "Prix final approuvé",
+  status_DONE: "Terminé",
+  status_CANCELLED_LATE: "Annulé tardivement",
+  status_VENDOR_CANCELLED: "Annulé par le professionnel",
+  status_NO_SHOW: "Rendez-vous manqué",
+};
+
+export const MESSAGES: Readonly<Record<Locale, Messages>> = { en, fr };
+
+/** Puts values into `{name}` placeholders; an unknown placeholder is left as it is. */
+export function fill(text: string, values: Readonly<Record<string, string>>): string {
+  return text.replace(/\{(\w+)\}/g, (whole, name: string) => values[name] ?? whole);
+}
+
+/** The legal pages on the public website (apps/website), in the page's language. */
+export function legalHref(page: "terms" | "privacy" | "refunds", locale: Locale): string {
+  return `https://www.heydovo.com${locale === "fr" ? "/fr" : ""}/${page}`;
+}
