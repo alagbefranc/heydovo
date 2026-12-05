@@ -91,6 +91,14 @@ describe("pay by link (D-076): Checkout Session, held when Stripe says paid", ()
     expect(t.db.state.links).toHaveLength(1);
   });
 
+  it("Stripe returns the customer to secure-pages under its /l base path", async () => {
+    const { session } = await linkFor(harness());
+    expect(session).toMatchObject({
+      successUrl: "https://heydovo.com/l/paid",
+      cancelUrl: "https://heydovo.com/l/pay-cancelled",
+    });
+  });
+
   it("a verified completed session becomes a hold: clearing to user_hold, payment.succeeded, hold.created", async () => {
     const t = harness();
     const a = await linkFor(t);

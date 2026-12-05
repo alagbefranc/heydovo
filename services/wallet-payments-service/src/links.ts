@@ -40,8 +40,8 @@ async function newSession(
         part: link.part,
       },
       expiresAt,
-      successUrl: `${deps.urls.securePages}/paid`,
-      cancelUrl: `${deps.urls.securePages}/pay-cancelled`,
+      successUrl: `${deps.urls.securePages}/l/paid`,
+      cancelUrl: `${deps.urls.securePages}/l/pay-cancelled`,
       transferGroup: link.refId,
       // The expiry is part of the key: Stripe refuses a key sent again with other parameters, so a
       // retry after our write was lost asks for a fresh session. The first one was never handed
