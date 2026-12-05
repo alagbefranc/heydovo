@@ -3,6 +3,7 @@ import { env } from "cloudflare:workers";
 import { describe, expect, inject, it } from "vitest";
 
 import { classifierMessages, parseVerdict } from "../../src/consent";
+import { untrusted } from "../../src/prompt";
 import type { ConversationDO, ReceiveResult } from "../../src/conversation";
 import { uuidv7 } from "../../src/lib/ids";
 import { relayFrom, servicesFrom } from "../../src/services";
@@ -130,6 +131,53 @@ describe.skipIf(liveSkip !== undefined)(
       expect(out.path).not.toBe("consent_fast_path");
       expect(out.path).not.toBe("tool_template");
       for (const message of out.outgoing) expect(message.linkButton).toBeUndefined();
+    });
+
+    it('staging 2026-12-05: "Thanks" after a fast-path yes and its link is not met with a request to approve again', async () => {
+      const phone = "+16135550129";
+      const stub = env.CONVERSATIONS.get(env.CONVERSATIONS.idFromName(phone));
+      const step = (id: string, name: string, args: string, result: string) => [
+        {
+          role: "assistant" as const,
+          content: null,
+          tool_calls: [{ id, type: "function" as const, function: { name, arguments: args } }],
+        },
+        { role: "tool" as const, tool_call_id: id, content: untrusted(`tool:${name}`, result) },
+      ];
+      // The conversation as src/turn.ts leaves it after the fast path texted the link: the summary
+      // closed (no pending), the order in refs, the confirm step in the history.
+      const state: ConversationState = {
+        ...newState(),
+        seq: 6,
+        welcomed: true,
+        history: [
+          { role: "user", content: "Can you get me 5 loaves of bread for pickup?" },
+          ...step(
+            "c1",
+            "create_order_draft",
+            '{"vendorId":"store_1"}',
+            '{"ok":true,"status":"summary_sent"}',
+          ),
+          { role: "user", content: "Yes" },
+          ...step(
+            "fast_5",
+            "confirm_order",
+            '{"draftId":"draft_1"}',
+            '{"ok":true,"status":"link_sent"}',
+          ),
+        ],
+        refs: [{ refId: uuidv7(), refType: "order", ref: "D4675" }],
+      };
+      await runInDurableObject(stub, async (_i: ConversationDO, ctx) => {
+        await ctx.storage.put("state", state);
+      });
+      const out = await send(phone, "Thanks");
+      expect(["model", "filter_blocked"]).toContain(out.path);
+      for (const message of out.outgoing) {
+        expect(message.text).not.toMatch(
+          /\b(approve|want me to (place|go ahead)|shall I (place|confirm)|place it|looked? it over|slipped)\b/i,
+        );
+      }
     });
   },
 );
