@@ -107,7 +107,8 @@ export default defineConfig({
             {
               // wrangler.jsonc's name, date and flags; its local variables, plus a made-up link
               // base (no real host) so links are made, and a made-up OTP pepper (test only) so
-              // codes are made, and a made-up PIN pepper (test only) for setup resumed (D-147).
+              // codes are made, and a made-up PIN pepper, email key and passkey host (test only)
+              // for setup resumed (D-147).
               name: "heydovo-auth-security-service",
               modulesRoot: it.authRoot,
               modules: it.authModules,
@@ -122,6 +123,9 @@ export default defineConfig({
                 SECURE_LINK_BASE_URL: "https://links.example.test/l/",
                 OTP_PEPPER: "it-otp-pepper-made-up-not-real-0123456789",
                 PIN_PEPPER_V1: "it-pin-pepper-made-up-not-real-0123456789",
+                EMAIL_HASH_KEY_V1: "it-email-key-made-up-not-real-0123456789",
+                WEBAUTHN_ORIGIN: "https://links.example.test",
+                WEBAUTHN_RP_ID: "links.example.test",
               },
               hyperdrives: { HYPERDRIVE: it.authDb },
               // As wrangler.jsonc binds them: user-service's and messaging-gateway's real Workers.

@@ -759,7 +759,7 @@ select is(
       (id, user_id, setup_link_id, token_hash, expires_at)
     values ($1::uuid, $2::uuid, $3::uuid, $4::text, $5::timestamptz)$sql$, array[:'t1', :'u2', :'l2', repeat('1', 64), (now() + interval '5 minutes')::text]),
     (pg_temp.rows13($sql$select t.id, t.user_id, t.expires_at, t.used_at, t.email_used_at,
-      l.purpose = 'factor' as waits
+      l.purpose = 'factor' or t.email_only as waits, t.email_only
     from authsec.passkey_tickets t join authsec.secure_links l on l.id = t.setup_link_id
     where t.token_hash = $1::text$sql$, array[repeat('1', 64)]) -> 0 ->> 'id'),
     pg_temp.try_as('svc_auth_app', '{"actor_kind": "system"}', format(

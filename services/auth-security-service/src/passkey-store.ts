@@ -72,6 +72,11 @@ export interface NewTicket {
   /** SHA-256 (hex) of the ticket handed to the setup page. */
   tokenHash: string;
   expiresAt: Date;
+  /**
+   * A resumed setup while a factor already counts (D-147): the ticket registers no passkey, and the
+   * email it gives waits 72 hours, as one from the factor page.
+   */
+  emailOnly?: boolean;
 }
 
 export interface TicketRow {
@@ -81,8 +86,10 @@ export interface TicketRow {
   usedAt: Date | undefined;
   /** The ticket's email use (D-096 item 2): the setup page also gives one email with it. */
   emailUsedAt: Date | undefined;
-  /** From the factor page: what it adds waits 72 hours (D-079). */
+  /** From the factor page, or `emailOnly`: what it adds waits 72 hours (D-079, D-147). */
   waits: boolean;
+  /** A resumed setup while a factor already counts: no passkey, its email waits (D-147). */
+  emailOnly: boolean;
 }
 
 export interface NewPasskey {

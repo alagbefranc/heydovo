@@ -46,7 +46,8 @@ async function deps(): Promise<TestDeps> {
     findTicketByHash: (hash) => passkeyLinkSource(d).findTicketByHash(hash),
     hasCountingPasskey: (userId) => passkeyLinkSource(d).hasCountingPasskey(userId),
   };
-  d.registrationTickets = (userId, linkId) => issueRegistrationTicket(d, userId, linkId);
+  d.registrationTickets = (userId, linkId, resumed) =>
+    issueRegistrationTicket(d, userId, linkId, { resumed });
   return d;
 }
 
@@ -896,4 +897,55 @@ describe("the security re-pass (2026-12-02)", () => {
     expect(store.securityEvents).toEqual([]);
     expect(row.signCount).toBe(7);
   });
+});
+
+describe('setup resumed with the existing PIN (D-147, the owner\'s "email only, with wait")', () => {
+  /** A person with a PIN (and a counting passkey or not) whose new setup link takes that PIN. */
+  async function resumed(d: TestDeps, withPasskey: boolean) {
+    const userId = uuidv7();
+    d.pinStore.pins.set(userId, pinRow(userId, PIN));
+    if (withPasskey) enrol(d.passkeys, userId, await softwarePasskey());
+    const setup = await addLink(d.store, {
+      userId,
+      purpose: "setup",
+      ...noRef,
+      expiresAt: new Date(NOW + 30 * MIN),
+      otpVerifiedAt: new Date(NOW - 1000),
+    });
+    const out = await createHandlers(d).setPin({ token: setup.token, pin: PIN, pinConfirm: PIN }, meta());
+    return { userId, ticket: out.registrationTicket ?? "" };
+  } // prettier-ignore
+  const registration = async (d: TestDeps, ticket: string, challenge: string) =>
+    (await softwarePasskey()).register({ challenge, origin: ORIGIN, rpId: RP_ID });
+
+  it("with a counting passkey: the ticket registers no passkey (start and finish FORBIDDEN, server-side)", async () => {
+    const d = await deps();
+    const { userId, ticket } = await resumed(d, true);
+    expect(ticket).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    await expect(createHandlers(d).startPasskeyRegistration({ token: ticket }, meta())).rejects.toMatchObject({ code: "FORBIDDEN" });
+    // Even with a live registration challenge on the ticket (seeded: start never makes one here).
+    const challenge = "A".repeat(43);
+    await d.passkeys.startChallenge({
+      id: uuidv7(),
+      userId,
+      owner: { ticketId: d.passkeys.tickets.at(-1)?.id ?? "" },
+      ceremony: "register",
+      challengeHash: await sha256HexOf(challenge),
+      expiresAt: new Date(NOW + MIN),
+    });
+    const response = await registration(d, ticket, challenge);
+    await expect(createHandlers(d).finishPasskeyRegistration({ token: ticket, response }, meta())).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(d.passkeys.passkeys.filter((p) => p.userId === userId)).toHaveLength(1);
+    expect(d.passkeys.challenges.filter((c) => c.usedAt !== undefined)).toHaveLength(0);
+  }); // prettier-ignore
+
+  it("with no factor counting yet: a resume registers a passkey that counts at once, as a first setup", async () => {
+    const d = await deps();
+    const { userId, ticket } = await resumed(d, false);
+    const started = (await createHandlers(d).startPasskeyRegistration({ token: ticket }, meta())) as { options: { challenge: string } };
+    const response = await registration(d, ticket, started.options.challenge);
+    await expect(createHandlers(d).finishPasskeyRegistration({ token: ticket, response }, meta())).resolves.toEqual({ ok: true });
+    expect(await d.passkeys.countingPasskeys(userId, RP_ID)).toHaveLength(1);
+    expect(d.passkeys.outbox).toEqual([]);
+  }); // prettier-ignore
 });

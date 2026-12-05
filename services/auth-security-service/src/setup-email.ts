@@ -105,7 +105,8 @@ export async function addEmail(
   const ticket = await liveEmailTicket(deps, parsed.data.token);
   // D-146 covers the setup page only: an email from the factor page with no sender would announce
   // a factor (`security.factor_added`/`_changed`) that can never be confirmed.
-  if (ticket.waits && emailConfirmSender === undefined) {
+  // A resumed setup's email is saved as on the setup page (D-147), with or without a sender.
+  if (ticket.waits && !ticket.emailOnly && emailConfirmSender === undefined) {
     throw invariant("UNAVAILABLE", "factor page email: no confirm sender");
   }
   await refuseIfHeld(deps, ticket.userId);
@@ -130,6 +131,7 @@ export async function addEmail(
     addressHash,
     keyVersion,
     link,
+    ...(ticket.emailOnly ? { keepConfirmed: true } : {}),
     ...(ticket.waits
       ? {
           added: factorAdded(

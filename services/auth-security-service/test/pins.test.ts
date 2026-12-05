@@ -437,8 +437,9 @@ describe("setPin", () => {
     async function resumed(overrides: Parameters<typeof pinRow>[2] = {}) {
       const d = await deps();
       const tickets: string[] = [];
-      d.registrationTickets = (_userId, linkId) => {
-        tickets.push(linkId);
+      // The ticket is asked for as a resumed one (D-147: email only, with wait, when a factor counts).
+      d.registrationTickets = (_userId, linkId, resumed) => {
+        if (resumed === true) tickets.push(linkId);
         return Promise.resolve(TICKET);
       };
       const { token, link } = await setupLink(d);

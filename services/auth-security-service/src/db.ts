@@ -1472,9 +1472,17 @@ export const PASSKEY_TICKET_INSERT_SQL = `insert into authsec.passkey_tickets
       (id, user_id, setup_link_id, token_hash, expires_at)
     values ($1::uuid, $2::uuid, $3::uuid, $4::text, $5::timestamptz)`;
 
-/** `waits`: the ticket came from the factor page, so what it adds waits (D-079). */
+/** A resumed setup's ticket while a factor counts: no passkey, its email waits (D-147; 0034). */
+export const PASSKEY_TICKET_INSERT_EMAIL_ONLY_SQL = `insert into authsec.passkey_tickets
+      (id, user_id, setup_link_id, token_hash, expires_at, email_only)
+    values ($1::uuid, $2::uuid, $3::uuid, $4::text, $5::timestamptz, true)`;
+
+/**
+ * `waits`: the ticket came from the factor page, or is a resumed setup's while a factor counted
+ * (`email_only`, D-147), so what it adds waits (D-079).
+ */
 export const PASSKEY_TICKET_FIND_SQL = `select t.id, t.user_id, t.expires_at, t.used_at, t.email_used_at,
-      l.purpose = 'factor' as waits
+      l.purpose = 'factor' or t.email_only as waits, t.email_only
     from authsec.passkey_tickets t join authsec.secure_links l on l.id = t.setup_link_id
     where t.token_hash = $1::text`;
 
@@ -1579,6 +1587,7 @@ const TicketRecord = z.object({
   used_at: z.date().nullable(),
   email_used_at: z.date().nullable(),
   waits: z.boolean(),
+  email_only: z.boolean(),
 });
 
 /** Rolls a pass back when the sign count went back. */
@@ -1721,7 +1730,11 @@ export function postgresPasskeyStore(connect: Connect): PasskeyStore {
       withSystemActor(
         connect,
         async (db) => {
-          await db.query(PASSKEY_TICKET_INSERT_SQL, [
+          const insert =
+            ticket.emailOnly === true
+              ? PASSKEY_TICKET_INSERT_EMAIL_ONLY_SQL
+              : PASSKEY_TICKET_INSERT_SQL;
+          await db.query(insert, [
             ticket.id,
             ticket.userId,
             ticket.setupLinkId,
@@ -1743,6 +1756,7 @@ export function postgresPasskeyStore(connect: Connect): PasskeyStore {
           usedAt: r.used_at ?? undefined,
           emailUsedAt: r.email_used_at ?? undefined,
           waits: r.waits,
+          emailOnly: r.email_only,
         };
       }),
     register: async (ticketId, challengeId, passkey, factorEvent) => {
@@ -2160,7 +2174,9 @@ export function postgresSetupEmailStore(connect: Connect): SetupEmailStore {
               // From the factor page the confirmed email keeps working until the new one is
               // confirmed (D-096 item 7); from setup it cannot be replaced.
               if (row.confirmed_at !== null) {
-                if (email.added === undefined) throw new Refused("confirmed");
+                if (email.added === undefined || email.keepConfirmed === true) {
+                  throw new Refused("confirmed");
+                }
                 continue;
               }
               await db.query(EMAIL_REMOVE_UNCONFIRMED_SQL, [row.id]);

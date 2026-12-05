@@ -99,6 +99,8 @@ export interface PinDeps extends LinkDeps {
   registrationTickets?: (
     userId: string,
     setupLinkId: string,
+    /** A resumed setup (D-147): email only, with wait, while a factor already counts. */
+    resumed?: boolean,
   ) => Promise<{ registrationTicket: string; registrationExpiresAt: string } | undefined>;
 }
 
@@ -482,7 +484,9 @@ async function resumeSetup(
     return { ok: true };
   });
   if (isRefused(outcome)) throw refuse(outcome.refused);
-  const ticket = await deps.registrationTickets?.(link.userId, link.id).catch(() => undefined);
+  const ticket = await deps
+    .registrationTickets?.(link.userId, link.id, true)
+    .catch(() => undefined);
   return ticket === undefined ? { ok: true } : { ok: true, ...ticket };
 }
 

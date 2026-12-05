@@ -28,7 +28,10 @@ export function memorySetupEmailStore(
       const current = emails.emails.filter(
         (e) => e.userId === email.userId && e.removedAt === undefined,
       );
-      if (email.added === undefined && current.some((e) => e.confirmedAt !== undefined)) {
+      if (
+        (email.added === undefined || email.keepConfirmed === true) &&
+        current.some((e) => e.confirmedAt !== undefined)
+      ) {
         return Promise.resolve("confirmed" as const);
       }
       // A replacement still waiting (beside another confirmed email), as EMAIL_WAITING_SQL.

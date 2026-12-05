@@ -450,11 +450,11 @@ select is(
           (gen_random_uuid(), %L, %L, repeat('a', 64), now() + interval '5 minutes') $q$,
       :'u1', :'l1', :'u1', :'l1', :'u1', :'l1', :'u3', :'l2')),
     pg_temp.rows17($sql$select t.id, t.user_id, t.expires_at, t.used_at, t.email_used_at,
-      l.purpose = 'factor' as waits
+      l.purpose = 'factor' or t.email_only as waits, t.email_only
     from authsec.passkey_tickets t join authsec.secure_links l on l.id = t.setup_link_id
     where t.token_hash = $1::text$sql$, array[repeat('7', 64)]) -> 0 ->> 'waits',
     pg_temp.rows17($sql$select t.id, t.user_id, t.expires_at, t.used_at, t.email_used_at,
-      l.purpose = 'factor' as waits
+      l.purpose = 'factor' or t.email_only as waits, t.email_only
     from authsec.passkey_tickets t join authsec.secure_links l on l.id = t.setup_link_id
     where t.token_hash = $1::text$sql$, array[repeat('a', 64)]) -> 0 ->> 'waits'],
   array['ok:2', 'ok:4', 'true', 'false'],

@@ -10,7 +10,8 @@ import type { Integration } from "./global-setup";
  * api-gateway calls it; the real argon2id hasher) against a real Postgres as `svc_auth_app`, with
  * user-service's real Worker for the phone. A person sets a PIN on a first setup link; a second
  * setup link takes that PIN, never a new one: a wrong PIN counts, the right one uses the link once,
- * and the stored hash never changes.
+ * and the stored hash never changes. While a factor already counts, the resumed ticket registers no
+ * passkey and the email it gives waits 72 hours (D-147, "email only, with wait").
  */
 
 const setup: Integration = inject("integration");
@@ -111,6 +112,63 @@ describe.skipIf(setup.skip !== undefined)(
         [userId],
       );
       expect(used.map((r) => r.used)).toEqual([true, true]);
+    });
+
+    it("with a counting passkey, a resumed ticket registers no passkey and its email waits", async () => {
+      const userId = uuidv7();
+      await sql(
+        "insert into users.users (id, phone_e164, first_name, language) values ($1, $2, 'Test', 'en')",
+        [userId, "+14165550144"],
+      );
+      await expect(
+        rpc(bindings.SECURE_PAGES, "setPin", {
+          token: await verifiedSetupLink(userId),
+          pin: PIN,
+          pinConfirm: PIN,
+        }),
+      ).resolves.toMatchObject({ ok: true });
+      // A passkey that counts now (made up; registering one needs a browser).
+      const passkeyId = uuidv7();
+      await sql(
+        `insert into authsec.passkeys (id, user_id, credential_id, public_key, rp_id)
+          values ($1, $2, $3, decode(repeat('01', 77), 'hex'), 'links.example.test')`,
+        [passkeyId, userId, `cred${passkeyId.replaceAll("-", "")}`],
+      );
+      await sql(
+        `insert into authsec.factor_state (id, user_id, kind, passkey_id, counts_from)
+          values ($1, $2, 'passkey', $3, now())`,
+        [uuidv7(), userId, passkeyId],
+      );
+
+      const resumed = (await rpc(bindings.SECURE_PAGES, "setPin", {
+        token: await verifiedSetupLink(userId),
+        pin: PIN,
+        pinConfirm: PIN,
+      })) as { ok: true; registrationTicket?: string };
+      const ticket = resumed.registrationTicket;
+      expect(ticket).toBeTypeOf("string");
+      await expect(
+        rpc(bindings.SECURE_PAGES, "startPasskeyRegistration", { token: ticket }),
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+      const challenges = await sql("select 1 from authsec.webauthn_challenges where user_id = $1", [
+        userId,
+      ]);
+      expect(challenges).toHaveLength(0);
+
+      await expect(
+        rpc(bindings.SECURE_PAGES, "addEmail", { token: ticket, email: "resume@example.test" }),
+      ).resolves.toMatchObject({ ok: true });
+      const [email] = await sql<{ waiting: boolean; counting: boolean }>(
+        `select f.waits_from is not null as waiting, f.counts_from is not null as counting
+          from authsec.factor_state f where f.user_id = $1 and f.kind = 'email'`,
+        [userId],
+      );
+      expect(email).toEqual({ waiting: true, counting: false });
+      const outbox = await sql<{ type: string }>(
+        "select type from authsec.outbox where envelope->'data'->>'userId' = $1",
+        [userId],
+      );
+      expect(outbox.map((r) => r.type)).toContain("security.factor_changed");
     });
   },
 );

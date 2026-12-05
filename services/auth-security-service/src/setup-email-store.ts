@@ -17,6 +17,8 @@ export interface NewSetupEmail {
   link: { id: string; tokenHash: string; minutes: number } | undefined;
   /** From the factor page: the email waits, and this `security.factor_added` goes to the outbox. */
   added?: Envelope;
+  /** A resumed setup's ticket (D-147): it waits, but never replaces a confirmed email. */
+  keepConfirmed?: boolean;
 }
 
 export interface ConfirmLinkRow {

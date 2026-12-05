@@ -176,8 +176,15 @@ function handlersFor(env: Env): Handlers {
       notificationService === undefined ? undefined : emailCodeSenderFrom(notificationService),
     webauthn,
     passkeyLinks: passkeyLinkSource({ passkeys, webauthn }),
-    registrationTickets: (userId, linkId) =>
-      issueRegistrationTicket({ passkeys, webauthn, now: () => Date.now() }, userId, linkId),
+    registrationTickets: (userId, linkId, resumed) =>
+      issueRegistrationTicket(
+        { passkeys, webauthn, emails, now: () => Date.now() },
+        userId,
+        linkId,
+        {
+          resumed,
+        },
+      ),
     // The settings KV is not bound to this service yet: the contract's defaults [stand-in].
     pinSettings: SETTINGS_DEFAULTS,
     // The refund threshold and the per-staff daily cap (D-026), from the same defaults [stand-in].
