@@ -29,7 +29,7 @@ Kinds: **secret** (encrypted Worker secret / Secrets Store), **var** (plain Wran
 ## Per service
 | Service | Name | Kind | Notes |
 |---------|------|------|-------|
-| api-gateway | ACCESS_TEAM_DOMAIN, ACCESS_AUD | var | Verify Zero Trust Access JWT on admin routes (a placeholder ACCESS_AUD is refused outside local). No Supabase variable: auth-security verifies vendor, applicant and staff sessions (D-080) |
+| api-gateway | ACCESS_TEAM_DOMAIN, ACCESS_AUD | var | Verify Zero Trust Access JWT on admin routes (a placeholder ACCESS_AUD is refused outside local). On staging only, both may be absent until the Access application exists: every admin route then answers UNAVAILABLE (D-143 item 1). No Supabase variable: auth-security verifies vendor, applicant and staff sessions (D-080) |
 | | ALLOWED_ORIGINS | var | The three app origins, each bound to its app: `secure_pages=<origin>,vendor_portal=<origin>,admin_portal=<origin>` (exact `scheme://host[:port]`, https outside local); a browser on one app reaches only that app's routes, and Turnstile tokens must come from that app's host (step 5, D-080) |
 | | RATE_LIMIT_STANDARD, RATE_LIMIT_STRICT, RATE_LIMIT_SIGNUP | binding | Workers rate limiting, one binding per route class (packages/contracts `WebRoute.rateLimit`): 60, 10 and 5 a minute (D-080); listed on infra/bindings/allow-list.json `ratelimits`, each namespace id used once across staging and production |
 | | TURNSTILE_SECRET_KEY | secret | Turnstile siteverify on every route marked `turnstile` (step 5, D-080); Cloudflare's dummy test secrets are allowed only in local development, refused in staging and prod |

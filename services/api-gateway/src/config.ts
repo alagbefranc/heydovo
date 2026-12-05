@@ -22,7 +22,21 @@ import { TURNSTILE_TEST_SECRET } from "./turnstile";
  *   never switch Turnstile off on a deployed gateway.
  * - RATE_LIMIT_STANDARD / _STRICT / _SIGNUP: Workers rate limiting bindings, one per class.
  * - One service binding per service and web app (src/routes.ts `BINDINGS`).
+ * On staging only (D-143 item 1), the names in STAGING_OPTIONAL may be absent: a route whose
+ * binding is absent answers UNAVAILABLE, and without the Access values (both or neither) so does
+ * every admin route. Local and production still require every one of them.
  */
+
+/** What staging may start without, by name (D-143 item 1). Nothing else is ever optional. */
+export const STAGING_OPTIONAL: ReadonlySet<string> = new Set([
+  "ADMIN_ADMIN_PORTAL",
+  "MCP_CONNECTOR_SECURE_PAGES",
+  "REVIEWS_DISPUTES_VENDOR_PORTAL",
+  "ORDER_BOOKING_SECURE_PAGES",
+  "ORDER_BOOKING_VENDOR_PORTAL",
+  "ACCESS_TEAM_DOMAIN",
+  "ACCESS_AUD",
+]);
 
 const MAX_ORIGINS = 10;
 /** A placeholder audience tag: one character repeated (the local config uses zeros). */
@@ -78,26 +92,47 @@ const isObject = (value: unknown): value is object => typeof value === "object" 
 const isLimiter = (value: unknown): value is RateLimit =>
   isObject(value) && typeof (value as { limit?: unknown }).limit === "function";
 
+/** Optional in the schema only where listed; the refinement below requires them outside staging. */
+const optionalOnStaging = <T extends z.ZodType>(name: string, schema: T) =>
+  STAGING_OPTIONAL.has(name) ? schema.optional() : schema;
+
 const bindingSchemas = Object.fromEntries([
   ...Object.values(LIMITER_BINDINGS).map((name) => [name, z.custom<RateLimit>(isLimiter)]),
-  ...BINDINGS.map((spec) => [spec.name, z.custom<object>(isObject)]),
+  ...BINDINGS.map((spec) => [spec.name, optionalOnStaging(spec.name, z.custom<object>(isObject))]),
 ]) as Record<string, z.ZodType>;
 
 export const GatewayEnv = BaseEnv.extend({
   ACCESS_TEAM_DOMAIN: z
     .string()
-    .regex(/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.cloudflareaccess\.com$/),
-  ACCESS_AUD: z.string().regex(/^[a-f0-9]{64}$/),
+    .regex(/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.cloudflareaccess\.com$/)
+    .optional(),
+  ACCESS_AUD: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
   ALLOWED_ORIGINS: z.string().min(1).max(2_000),
   TURNSTILE_SECRET_KEY: z.string().min(1).max(512),
   ...bindingSchemas,
 }).superRefine((env, ctx) => {
+  const values = env as Record<string, unknown>;
+  for (const name of STAGING_OPTIONAL) {
+    if (values[name] === undefined && env.ENVIRONMENT !== "staging") {
+      ctx.addIssue({ code: "custom", path: [name], message: "required" });
+    }
+  }
+  if ((env.ACCESS_TEAM_DOMAIN === undefined) !== (env.ACCESS_AUD === undefined)) {
+    ctx.addIssue({ code: "custom", path: ["ACCESS_AUD"], message: "both or neither" });
+  }
   try {
     parseOrigins(env.ALLOWED_ORIGINS, env.ENVIRONMENT);
   } catch {
     ctx.addIssue({ code: "custom", path: ["ALLOWED_ORIGINS"], message: "invalid" });
   }
-  if (env.ENVIRONMENT !== "local" && PLACEHOLDER_AUD.test(env.ACCESS_AUD)) {
+  if (
+    env.ENVIRONMENT !== "local" &&
+    env.ACCESS_AUD !== undefined &&
+    PLACEHOLDER_AUD.test(env.ACCESS_AUD)
+  ) {
     ctx.addIssue({ code: "custom", path: ["ACCESS_AUD"], message: "invalid" });
   }
   if (env.ENVIRONMENT !== "local" && TURNSTILE_TEST_SECRET.test(env.TURNSTILE_SECRET_KEY)) {

@@ -54,6 +54,8 @@ export interface GatewayDeps {
   /** The hosts each app is served from, for Turnstile's `hostname`. */
   appHosts: ReadonlyMap<WebApp, ReadonlySet<string>>;
   routes: ReadonlyMap<string, Route>;
+  /** Route ids answered UNAVAILABLE at once: their part is not on staging yet (D-143 item 1). */
+  unavailableRoutes?: ReadonlySet<string>;
   upstream: Upstream;
   access: AccessVerifier;
   turnstile: TurnstileVerifier;
@@ -217,6 +219,7 @@ export function createGateway(deps: GatewayDeps): (request: Request) => Promise<
         extra["allow"] = `${WEB_API.method}, OPTIONS`;
         throw refusal("METHOD_NOT_ALLOWED");
       }
+      if (deps.unavailableRoutes?.has(route.id) === true) throw unavailable();
 
       const limiter = deps.limiters[route.web.rateLimit];
       // Counted per IP only when Cloudflare's edge vouches for it (src/ratelimit.ts).

@@ -1,7 +1,7 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   // api-gateway (docs/BUILD_PLAN.md step 5). This top level is local development only: no route,
-  // no real resource. `env.staging` is api-staging.heydovo.com (D-108, D-142 item 1); see
+  // no real resource. `env.staging` is reached over service bindings only (D-142 item 1, D-143); see
   // services/api-gateway/CLAUDE.md, "Deploying".
   "name": "heydovo-api-gateway",
   "main": "src/index.ts",
@@ -112,14 +112,13 @@
       "name": "heydovo-api-gateway-staging",
       "workers_dev": false,
       "preview_urls": false,
-      // D-108: the gateway's staging host. Cloudflare creates the DNS record and certificate
-      // (custom domain); the secure pages reach it over their API_GATEWAY service binding.
-      "routes": [{ "pattern": "api-staging.heydovo.com", "custom_domain": true }],
+      // No route (D-143 item 2): no public address yet; the secure pages reach the gateway over
+      // their API_GATEWAY service binding.
       // Public values (docs/ENV.md). ALLOWED_ORIGINS: D-107 item 1 and D-054.
       // ACCESS_TEAM_DOMAIN and ACCESS_AUD are left out until the admin portal's Access application
-      // exists (infra output `admin_access.aud`, docs/PENDING.md): without them the start-up check
-      // refuses every request (503), as it does for the three bindings left out below.
-      // TURNSTILE_SECRET_KEY is a Worker secret (`wrangler secret put --env staging`), never here.
+      // exists (infra output `admin_access.aud`): staging starts without them and every admin
+      // route answers UNAVAILABLE (D-143 item 1, src/config.ts STAGING_OPTIONAL).
+      // TURNSTILE_SECRET_KEY is a Worker secret, set by the owner (D-143 item 3), never here.
       "vars": {
         "SERVICE_NAME": "api-gateway",
         "ENVIRONMENT": "staging",
@@ -127,7 +126,7 @@
         "ALLOWED_ORIGINS": "secure_pages=https://staging.heydovo.com,vendor_portal=https://vendors-staging.heydovo.com,admin_portal=https://admin-staging.heydovo.com",
       },
       // As the top level, to the -staging Workers, minus those whose target is not on staging
-      // yet (test/env.test.ts NOT_ON_STAGING): ADMIN_ADMIN_PORTAL (admin-service has no Worker),
+      // yet (test/env.test.ts NOT_ON_STAGING; their routes answer UNAVAILABLE, D-143 item 1): ADMIN_ADMIN_PORTAL (admin-service has no Worker),
       // MCP_CONNECTOR_SECURE_PAGES (mcp-connector-service has none), REVIEWS_DISPUTES_VENDOR_PORTAL
       // (reviews-disputes-service is not deployed to staging), ORDER_BOOKING_SECURE_PAGES and
       // ORDER_BOOKING_VENDOR_PORTAL (order-booking-service exports neither entrypoint yet).
