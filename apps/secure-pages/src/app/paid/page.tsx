@@ -10,5 +10,5 @@ import { BothLanguages } from "../../components/BothLanguages";
  * `[token]` (a token is 43 base64url characters, src/lib/flow.ts; "paid" never is one).
  */
 export default function PaidPage(): ReactNode {
-  return <BothLanguages title="paidTitle" body="paidBody" />;
+  return <BothLanguages title="paidTitle" body="paidBody" art="approve" />;
 }

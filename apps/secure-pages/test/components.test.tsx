@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import PaidPage from "../src/app/paid/page";
+import NotFound from "../src/app/not-found";
 import PayCancelledPage from "../src/app/pay-cancelled/page";
 import { OrderSummary } from "../src/components/OrderSummary";
 import { StatusTimeline } from "../src/components/StatusTimeline";
@@ -224,19 +225,39 @@ describe("StatusTimeline", () => {
   });
 });
 
-describe("Stripe return pages", () => {
+describe("Stripe return pages and not-found", () => {
   it.each([
-    ["/l/paid", <PaidPage key="p" />, "paidTitle", "paidBody"],
-    ["/l/pay-cancelled", <PayCancelledPage key="c" />, "payCancelledTitle", "payCancelledBody"],
+    ["/l/paid", <PaidPage key="p" />, "paidTitle", "paidBody", "approve"],
+    [
+      "/l/pay-cancelled",
+      <PayCancelledPage key="c" />,
+      "payCancelledTitle",
+      "payCancelledBody",
+      "wallet",
+    ],
+    ["not-found", <NotFound key="n" />, "invalidTitle", "invalidBody", "unplugged"],
   ] as const)(
-    "%s shows both languages, French marked fr-CA, no style attribute",
-    (_p, el, t, b) => {
+    "%s is a state screen in the app's shell, in both languages, with no style attribute",
+    (_p, el, t, b, art) => {
       const html = renderToStaticMarkup(el);
       for (const text of [en[t], en[b], fr[t], fr[b]]) {
         expect(html).toContain(text.replace(/'/g, "&#x27;"));
       }
-      expect(html).toContain('lang="fr-CA"');
-      expect(html).toContain('<h1 class="sp-title" lang="en-CA">');
+      // The shell: the header with the wordmark, then the centred state screen with its sketch.
+      expect(html).toContain('class="sp-shell"');
+      expect(html).toMatch(/<header class="sp-header">(?:(?!<\/header>).)*hd-wordmark/);
+      expect(html).toContain('class="sp-screen sp-screen--state"');
+      expect(html).toContain(`src="/l/sketches/${art}.webp"`);
+      expect(html.match(/<img /g)).toHaveLength(1);
+      // English first, then French, each block marked with its language.
+      expect(html.indexOf('lang="en-CA"')).toBeGreaterThan(-1);
+      expect(html.indexOf('lang="fr-CA"')).toBeGreaterThan(html.indexOf('lang="en-CA"'));
+      expect(html).toMatch(/<h1[^>]*>[^<]*<\/h1>/);
+      expect(html.match(/<h1/g)).toHaveLength(1);
+      expect(html).toMatch(/<h2[^>]*class="[^"]*sp-title--second/);
+      // Both languages' legal links in the footer.
+      expect(html).toContain('href="https://www.heydovo.com/terms"');
+      expect(html).toContain('href="https://www.heydovo.com/fr/terms"');
       expect(html).not.toMatch(/\sstyle="/);
     },
   );

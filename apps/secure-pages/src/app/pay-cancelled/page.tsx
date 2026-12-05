@@ -8,5 +8,5 @@ import { BothLanguages } from "../../components/BothLanguages";
  * static segment, so it wins over `[token]` (a token is 43 base64url characters).
  */
 export default function PayCancelledPage(): ReactNode {
-  return <BothLanguages title="payCancelledTitle" body="payCancelledBody" />;
+  return <BothLanguages title="payCancelledTitle" body="payCancelledBody" art="wallet" />;
 }

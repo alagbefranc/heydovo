@@ -13,7 +13,10 @@ import {
   useState,
 } from "react";
 
+import type { Locale } from "@heydovo/contracts";
+
 import { digitsOnly } from "../lib/flow";
+import { MESSAGES, legalHref } from "../lib/i18n";
 
 /**
  * The secure pages' building blocks. Buttons, text inputs and checkboxes are Astryx (themed by
@@ -54,6 +57,28 @@ export function Sketch({ name, className }: { name: SketchName; className: strin
   );
 }
 
+/** The footer's legal links (pages on www.heydovo.com) in one language, each marked with it. */
+export function LegalLinks({ locale }: { locale: Locale }): ReactNode {
+  const t = MESSAGES[locale];
+  const lang = locale === "fr" ? "fr-CA" : "en-CA";
+  const pages = [
+    ["terms", t.legalTerms],
+    ["privacy", t.legalPrivacy],
+    ["refunds", t.legalRefunds],
+  ] as const;
+  return pages.map(([page, label]) => (
+    <a
+      key={page}
+      href={legalHref(page, locale)}
+      lang={lang}
+      rel="noopener noreferrer"
+      target="_blank"
+    >
+      {label}
+    </a>
+  ));
+}
+
 /** Mounted in the browser: what must not be in the server's HTML (it would break the CSP) waits. */
 function useMounted(): boolean {
   const [mounted, setMounted] = useState(false);
@@ -67,6 +92,7 @@ function useMounted(): boolean {
  * One step of a page: a muted kicker, the left-aligned display title, one sub line and the
  * screen's sketch to the right; `centred` for a full-page state (sketch above, title, one line).
  * The heading takes focus when the step changes, so a screen reader reads it.
+ * BothLanguages draws the same centred markup for its static pages: change both together.
  */
 export function Screen({
   title,
