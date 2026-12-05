@@ -1,0 +1,116 @@
+import { env } from "cloudflare:workers";
+import { Client } from "pg";
+import { describe, expect, inject, it } from "vitest";
+
+import { uuidv7 } from "../../src/lib/ids";
+import type { Integration } from "./global-setup";
+
+/**
+ * Setup resumed with the existing PIN (D-147), on this service's real Worker (SecurePagesApi, as
+ * api-gateway calls it; the real argon2id hasher) against a real Postgres as `svc_auth_app`, with
+ * user-service's real Worker for the phone. A person sets a PIN on a first setup link; a second
+ * setup link takes that PIN, never a new one: a wrong PIN counts, the right one uses the link once,
+ * and the stored hash never changes.
+ */
+
+const setup: Integration = inject("integration");
+
+type Rpc = Record<string, (input: unknown, meta: unknown) => Promise<unknown>>;
+interface ItEnv {
+  AGENT_API: Rpc;
+  SECURE_PAGES: Rpc;
+  INSPECT_DB: Hyperdrive;
+}
+const bindings = env as unknown as ItEnv;
+const meta = () => ({ correlationId: uuidv7() });
+const LINK_BASE = "https://links.example.test/l/";
+
+async function rpc(api: Rpc, method: string, input: unknown): Promise<unknown> {
+  const fn = api[method];
+  if (fn === undefined) throw new Error(`no ${method}`);
+  return await fn(input, meta());
+}
+
+async function sql<T = Record<string, unknown>>(
+  text: string,
+  values: unknown[] = [],
+): Promise<T[]> {
+  const client = new Client({ connectionString: bindings.INSPECT_DB.connectionString });
+  client.on("error", () => undefined);
+  await client.connect();
+  try {
+    return (await client.query(text, values)).rows as T[];
+  } finally {
+    await client.end();
+  }
+}
+
+/** A setup link with its one-time code marked verified (the code's own path is otp-sender's). */
+async function verifiedSetupLink(userId: string): Promise<string> {
+  const { url, linkId } = (await rpc(bindings.AGENT_API, "createSecureLink", {
+    purpose: "setup",
+    userId,
+    idempotencyKey: `link:${uuidv7()}`,
+  })) as { url: string; linkId: string };
+  await sql("update authsec.secure_links set otp_verified_at = now() where id = $1", [linkId]);
+  return url.slice(LINK_BASE.length);
+}
+
+/** Made up: a reserved fictional number and a PIN that passes the weak-PIN rule for it. */
+const PHONE = "+14165550143";
+const PIN = "482913";
+const WRONG = "590417";
+
+describe.skipIf(setup.skip !== undefined)(
+  `setPin on a setup link resumes with the existing PIN, real Worker and Postgres${setup.skip === undefined ? "" : ` (skipped: ${setup.skip})`}`,
+  () => {
+    it("a wrong PIN counts, the right one succeeds once, and the hash is never overwritten", async () => {
+      const userId = uuidv7();
+      await sql(
+        "insert into users.users (id, phone_e164, first_name, language) values ($1, $2, 'Test', 'en')",
+        [userId, PHONE],
+      );
+      const first = await verifiedSetupLink(userId);
+      await expect(
+        rpc(bindings.SECURE_PAGES, "setPin", { token: first, pin: PIN, pinConfirm: PIN }),
+      ).resolves.toMatchObject({ ok: true });
+      const [before] = await sql<{ pin_hash: string; set_at: Date }>(
+        "select pin_hash, set_at from authsec.pins where user_id = $1",
+        [userId],
+      );
+
+      const second = await verifiedSetupLink(userId);
+      await expect(
+        rpc(bindings.SECURE_PAGES, "setPin", { token: second, pin: WRONG, pinConfirm: WRONG }),
+      ).rejects.toMatchObject({ code: "PIN_INCORRECT" });
+      const [afterWrong] = await sql<{ failed_attempts: number; pin_hash: string }>(
+        "select failed_attempts, pin_hash from authsec.pins where user_id = $1",
+        [userId],
+      );
+      expect(afterWrong).toMatchObject({ failed_attempts: 1, pin_hash: before?.pin_hash });
+
+      await expect(
+        rpc(bindings.SECURE_PAGES, "setPin", { token: second, pin: PIN, pinConfirm: PIN }),
+      ).resolves.toMatchObject({ ok: true });
+      await expect(
+        rpc(bindings.SECURE_PAGES, "setPin", { token: second, pin: PIN, pinConfirm: PIN }),
+      ).rejects.toMatchObject({ code: "LINK_USED" });
+
+      const [after] = await sql<{ pin_hash: string; set_at: Date; failed_attempts: number }>(
+        "select pin_hash, set_at, failed_attempts from authsec.pins where user_id = $1",
+        [userId],
+      );
+      expect(after).toMatchObject({
+        pin_hash: before?.pin_hash,
+        set_at: before?.set_at,
+        failed_attempts: 0,
+      });
+      const used = await sql<{ used: boolean }>(
+        `select used_at is not null as used from authsec.secure_links
+          where user_id = $1 and purpose = 'setup' order by created_at`,
+        [userId],
+      );
+      expect(used.map((r) => r.used)).toEqual([true, true]);
+    });
+  },
+);

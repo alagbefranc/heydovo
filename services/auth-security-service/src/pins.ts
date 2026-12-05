@@ -367,6 +367,10 @@ export async function setPin(
     throw refuse("FORBIDDEN");
   }
   if (!sameDigits(pin, pinConfirm)) throw refuse("PIN_MISMATCH");
+  // Setup resumed (D-147): the person stopped after setting a PIN; the existing PIN, never a new one.
+  if (link.purpose === "setup" && (await deps.pinStore.findPin(link.userId)) !== undefined) {
+    return resumeSetup(deps, hasher, link, pin, correlationId);
+  }
   const profile = await deps.profiles.get(link.userId, correlationId);
   if (profile === undefined) throw invariant("UNAVAILABLE", "user profile unavailable");
   // A phone first (D-085 item 4): a customer known only by a WhatsApp id adds and verifies a phone
@@ -438,6 +442,44 @@ export async function setPin(
       `pin.reset:${key}`); // prettier-ignore
   });
   return { ok: true };
+}
+
+/**
+ * `setPin` on a `setup` link whose person already has a PIN (D-147): the existing PIN uses the link
+ * and answers the same registration ticket a new PIN would, so the passkey and email steps go on.
+ * In one transaction with the PIN row locked, as `verifyPin`: Frozen (FORBIDDEN, as a first PIN),
+ * LOCKED and RESET_REQUIRED are refused before any hash; a wrong PIN counts toward the same lock
+ * (`recordWrongPin`) and leaves the link usable; the right one resets the count (not a spend),
+ * re-hashes an old pepper and uses the link once. The PIN is never replaced, and no `pin.set` is
+ * written again (user-service already has `pinSetAt`).
+ */
+async function resumeSetup(
+  deps: PinDeps,
+  hasher: PinHasher,
+  link: LinkRow,
+  typed: string,
+  correlationId: string,
+): Promise<{ ok: true; registrationTicket?: string; registrationExpiresAt?: string }> {
+  const outcome = await deps.pinStore.transaction(async (tx): Promise<Refused | { ok: true }> => {
+    const pin = await tx.pinForUpdate(link.userId);
+    if (pin === undefined) throw invariant("UNAVAILABLE", "setup PIN gone after it was read");
+    if ((await tx.activeBlocks(link.userId, ["frozen"])).length > 0) return refused("FORBIDDEN");
+    if (pin.lockedAt !== undefined) return refused("PIN_LOCKED");
+    if (pin.resetRequiredAt !== undefined) return refused("PIN_RESET_REQUIRED");
+    if (!(await hasher.verify(pin.pinHash, pin.pepperVersion, typed))) {
+      return refused(await recordWrongPin(tx, deps, pin.userId, correlationId));
+    }
+    if ((await tx.useLink(link.id)) === undefined) return refused("LINK_USED");
+    await tx.recordSuccess(pin.userId, false);
+    if (pin.pepperVersion !== hasher.currentVersion) {
+      const next = await hasher.hash(typed);
+      await tx.rehash(pin.userId, next.phc, next.pepperVersion, pin.pepperVersion);
+    }
+    return { ok: true };
+  });
+  if (isRefused(outcome)) throw refuse(outcome.refused);
+  const ticket = await deps.registrationTickets?.(link.userId, link.id).catch(() => undefined);
+  return ticket === undefined ? { ok: true } : { ok: true, ...ticket };
 }
 
 // redeemApproval ----------------------------------------------------------------------------------
