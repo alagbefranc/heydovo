@@ -48,7 +48,11 @@
       "service": "heydovo-catalogue-quotes-service",
       "entrypoint": "AgentOrchestratorApi",
     },
-    { "binding": "ORDER_BOOKING", "service": "heydovo-order-booking-service", "entrypoint": "AgentApi" },
+    {
+      "binding": "ORDER_BOOKING",
+      "service": "heydovo-order-booking-service",
+      "entrypoint": "AgentApi",
+    },
     { "binding": "USER_SERVICE", "service": "heydovo-user-service", "entrypoint": "AgentApi" },
     { "binding": "VENDOR_SERVICE", "service": "heydovo-vendor-service", "entrypoint": "AgentApi" },
     // delivery-service is not guarded: its default entrypoint (quote; D-128).
