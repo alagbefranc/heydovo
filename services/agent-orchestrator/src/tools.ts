@@ -635,13 +635,15 @@ const RUNNERS: { [N in Phase1Tool]: (args: Args<N>, ctx: ToolContext) => Promise
     let out;
     let categorySetAside = false;
     try {
-      // The model guesses the category (no list is given to it): one no pro uses finds no one,
-      // so search again on the need alone.
-      out = await search(category.success ? category.data : undefined).catch((error: unknown) => {
+      try {
+        out = await search(category.success ? category.data : undefined);
+      } catch (error) {
+        // The model guesses the category (no list is given to it): one no pro uses finds no one,
+        // so search again on the need alone.
         if (!category.success || !notServed(error)) throw error;
         categorySetAside = true;
-        return search();
-      });
+        out = await search();
+      }
     } catch (error) {
       // No pro is offered at the address at that time (out of area, closed, no free slot, paused
       // or documents expired then): say so, never "unavailable". An old emergency search ends here.
