@@ -663,6 +663,10 @@
     "status": "draft",
     "fingerprint": "c93c939fbb93a247"
   },
+  "rpc:order-booking-service.getTrackLink@1": {
+    "status": "draft",
+    "fingerprint": "053a28d5780e9011"
+  },
   "rpc:order-booking-service.listVendorBookings@1": {
     "status": "draft",
     "fingerprint": "46f2f53cc14e0952"
@@ -921,7 +925,7 @@
   },
   "rpc:wallet-payments-service.createPaymentLink@1": {
     "status": "draft",
-    "fingerprint": "6e0927de2b16ca61"
+    "fingerprint": "4536596f13b18674"
   },
   "rpc:wallet-payments-service.createTopUpLink@1": {
     "status": "draft",
@@ -937,11 +941,15 @@
   },
   "rpc:wallet-payments-service.getCheckoutUrl@1": {
     "status": "draft",
-    "fingerprint": "9eba31004d4b74ab"
+    "fingerprint": "a27cf638b1a09671"
   },
   "rpc:wallet-payments-service.getLedger@1": {
     "status": "draft",
     "fingerprint": "5cb6a57d1bc224ac"
+  },
+  "rpc:wallet-payments-service.getPaymentSession@1": {
+    "status": "draft",
+    "fingerprint": "7e43c3baa7898314"
   },
   "rpc:wallet-payments-service.getVendorEarnings@1": {
     "status": "draft",

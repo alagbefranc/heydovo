@@ -585,4 +585,27 @@ export const orderBookingRpcFixtures: RpcFixtures<typeof orderBookingMethods> = 
       ],
     },
   },
+  getTrackLink: {
+    input: {
+      valid: [{ refId: sample.orderId, userId: sample.userId, idempotencyKey: key }],
+      invalid: [
+        { refId: sample.orderId, userId: sample.userId },
+        { refId: sample.orderRef, userId: sample.userId, idempotencyKey: key },
+        { refId: sample.orderId, idempotencyKey: key },
+      ],
+    },
+    output: {
+      valid: [
+        {
+          url: "https://heydovo.com/l/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          expiresAt: sample.later,
+        },
+      ],
+      invalid: [
+        { url: "http://heydovo.com/l/AAAA", expiresAt: sample.later },
+        { url: "https://heydovo.com/l/AAAA" },
+        {},
+      ],
+    },
+  },
 };

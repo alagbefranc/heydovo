@@ -14,10 +14,22 @@ import {
   Period,
   PositiveCents,
   SignedCents,
+  SummaryHash,
   text,
   Uuid,
 } from "../common/primitives";
 import { defineMethods, VendorPageRequest, viaLink, viaVendorSession } from "./define";
+
+/**
+ * A Stripe PaymentIntent's client secret (`pi_…_secret_…`), handed only to the holder of a
+ * `pay_link` link so Stripe's Payment Element can confirm that one payment (D-152). Never logged,
+ * stored or put in a URL.
+ */
+export const PaymentClientSecret = z
+  .string()
+  .max(200)
+  .regex(/^pi_.+_secret_.+$/)
+  .meta({ id: "PaymentClientSecret" });
 
 /**
  * wallet-payments-service: the only service that moves money (docs/ALGORITHMS.md §3, §6, §12, §13,
@@ -213,11 +225,17 @@ export const walletPaymentsMethods = defineMethods("wallet-payments-service", {
       refId: Uuid,
       amountCents: PositiveCents,
       part: PaymentPart.optional(),
+      /** The summary the customer said YES to, bound into the `pay_link` secure link (D-152, §8). */
+      summaryHash: SummaryHash.optional(),
       idempotencyKey: IdempotencyKey,
     }),
+    // With PAY_LINK_MODE=embedded the URL is a Hey Dovo `pay_link` secure link (it carries a link
+    // token), never a Stripe URL; in checkout mode it is still Stripe Checkout's (D-152).
     output: z.object({ url: HttpsUrl, expiresAt: IsoUtc }),
     errors: ["LIMIT_EXCEEDED", "NOT_FOUND"],
+    sensitiveOutput: ["url"],
     shape: "mixed",
+    note: "D-152: with PAY_LINK_MODE=embedded the URL is our `pay_link` link (PaymentIntent, manual capture), texted by our code; in checkout mode (the default) it is still Stripe Checkout's; `summaryHash` is optional while order-booking does not pass it yet.",
   },
 
   refund: {
@@ -411,7 +429,27 @@ export const walletPaymentsMethods = defineMethods("wallet-payments-service", {
     output: z.object({ url: HttpsUrl, expiresAt: IsoUtc }),
     errors: ["NOT_FOUND", "FORBIDDEN", "CONFLICT"],
     shape: "mixed",
-    note: "The top-up page does not use this: it calls createTopUpLink, which returns the Checkout URL.",
+    deprecated: { since: "2026-12-05", use: "getPaymentSession" },
+    note: "D-152: kept only for pay links opened in Checkout mode (PAY_LINK_MODE=checkout) until none is open; the page tries getPaymentSession first and falls back to this on NOT_FOUND. The top-up page does not use this: it calls createTopUpLink, which returns the Checkout URL.",
+  },
+
+  getPaymentSession: {
+    kind: "read",
+    callers: [],
+    // The embedded pay page (D-152): api-gateway resolves the `pay_link` token and supplies the user
+    // and the ref bound to it; Turnstile and the strict limit as on every pay route. The wallet reads
+    // the PaymentIntent's client secret from Stripe on every call and never stores or logs it.
+    web: viaLink(["pay_link"], { supplied: ["userId", "refType", "refId"] }),
+    input: z.strictObject({ userId: Uuid, refType: RefType, refId: Uuid }),
+    output: z.object({
+      clientSecret: PaymentClientSecret,
+      amountCents: PositiveCents,
+      expiresAt: IsoUtc,
+    }),
+    errors: ["NOT_FOUND", "FORBIDDEN", "CONFLICT", "LINK_EXPIRED"],
+    sensitiveOutput: ["clientSecret"],
+    shape: "designed",
+    note: "D-152. CONFLICT: already paid (authorised or captured); LINK_EXPIRED: past the link's 30 minutes, ask Dovo for a new link; NOT_FOUND: no embedded-mode link for this ref (the page falls back to getCheckoutUrl). The ref has no `part`: the wallet answers for the open link bound to that ref (the order's own or its `delivery_extra`), and session 2 must keep one open link per ref or bind the part into the link. The browser confirms with Stripe's Payment Element; only the webhook confirms the order.",
   },
 
   listVendorPayouts: {
@@ -542,7 +580,7 @@ export const WALLET_ENTRYPOINTS = {
   UserServiceApi: { boundBy: ["user-service"], methods: ["getBalance", "closeWallet"] },
   SecurePagesApi: {
     boundBy: ["api-gateway"],
-    methods: ["createTopUpLink", "getCheckoutUrl", "closeWallet"],
+    methods: ["createTopUpLink", "getCheckoutUrl", "getPaymentSession", "closeWallet"],
   },
   VendorPortalApi: {
     boundBy: ["api-gateway"],

@@ -46,6 +46,7 @@ const SECRET_TYPES = [
   "OneTimeSecret",
   "EmailAddress",
   "EmailAddressHash",
+  "PaymentClientSecret",
 ];
 
 /** A field name that suggests a secret or raw message text. In an event it must be marked sensitive. */
@@ -166,6 +167,7 @@ describe("what a browser can reach", () => {
       "createConnectOnboardingLink",
       "createTopUpLink",
       "getCheckoutUrl",
+      "getPaymentSession",
       "getVendorEarnings",
       "getVendorStatement",
       "listVendorPayouts",
@@ -434,6 +436,7 @@ describe("what a browser can reach", () => {
         "wallet-payments-service.createConnectOnboardingLink <- vendor-portal",
         "wallet-payments-service.createTopUpLink <- secure-pages",
         "wallet-payments-service.getCheckoutUrl <- secure-pages",
+        "wallet-payments-service.getPaymentSession <- secure-pages",
         "wallet-payments-service.getVendorEarnings <- vendor-portal",
         "wallet-payments-service.getVendorStatement <- vendor-portal",
         "wallet-payments-service.listVendorPayouts <- vendor-portal",
@@ -472,6 +475,61 @@ describe("what a page gets back, and the web API's shape (D-080)", () => {
     expect(webPath(RPC["wallet-payments-service"].getCheckoutUrl)).toBe(
       "/api/wallet-payments-service/getCheckoutUrl",
     );
+  });
+
+  it("the embedded pay page gets a client secret only through a pay_link, Turnstile and the strict limit (D-152)", () => {
+    const session = RPC["wallet-payments-service"].getPaymentSession;
+    expect(session.kind).toBe("read");
+    expect(session.callers).toEqual([]);
+    expect(session.web?.proof).toEqual({ kind: "link", purposes: ["pay_link"] });
+    expect(session.web?.turnstile).toBe(true);
+    expect(session.web?.rateLimit).toBe("strict");
+    expect([...(session.web?.supplied ?? [])].sort()).toEqual(["refId", "refType", "userId"]);
+    expect(session.sensitiveOutput).toEqual(["clientSecret"]);
+    expect([...session.errors].sort()).toEqual([
+      "CONFLICT",
+      "FORBIDDEN",
+      "LINK_EXPIRED",
+      "NOT_FOUND",
+    ]);
+    expect(WALLET_ENTRYPOINTS.SecurePagesApi.methods).toContain("getPaymentSession");
+    expect(Object.keys((session.output as z.ZodObject).shape).sort()).toEqual([
+      "amountCents",
+      "clientSecret",
+      "expiresAt",
+    ]);
+  });
+
+  it("the payment link our code texts is a sensitive output, and only getCheckoutUrl is deprecated (D-152)", () => {
+    const wallet = RPC["wallet-payments-service"];
+    expect(wallet.createPaymentLink.sensitiveOutput).toEqual(["url"]);
+    expect(wallet.createPaymentLink.exposure).toBe("internal");
+    const deprecated = ALL_METHODS.filter((def) => def.deprecated !== undefined).map(
+      (def) => def.id,
+    );
+    expect(deprecated).toEqual(["wallet-payments-service.getCheckoutUrl"]);
+    expect(wallet.getCheckoutUrl.deprecated).toEqual({
+      since: "2026-12-05",
+      use: "getPaymentSession",
+    });
+    for (const def of ALL_METHODS) {
+      if (def.deprecated === undefined) continue;
+      expect(def.deprecated.since, def.id).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+      const successor = ALL_METHODS.find(
+        (other) => other.service === def.service && other.name === def.deprecated?.use,
+      );
+      expect(successor, `${def.id}: its successor must exist`).toBeDefined();
+      expect(successor?.deprecated, `${def.id}: its successor is not deprecated`).toBeUndefined();
+    }
+  });
+
+  it("the short tracking link is internal, for agent-orchestrator alone, and its URL is sensitive (D-153)", () => {
+    const track = RPC["order-booking-service"].getTrackLink;
+    expect(track.exposure).toBe("internal");
+    expect(track.callers).toEqual(["agent-orchestrator"]);
+    expect(track.kind).toBe("write");
+    expect(track.idempotency).toBe("key");
+    expect(track.sensitiveOutput).toEqual(["url"]);
   });
 
   it("staff and applicant session checks return the email the gateway needs (D-080)", () => {
