@@ -44,6 +44,9 @@ describe("prompt assembly", () => {
     const prompt = systemPrompt("en");
     expect(prompt).toMatch(/says they paid[^\n]*call track/);
     expect(prompt).toMatch(/already_confirmed[^\n]*never ask them to approve it again/);
+    expect(prompt).toMatch(
+      /summary_waiting_for_another_draft[^\n]*only if the person's latest message approves[^\n]*call track instead/,
+    );
     expect(prompt).toMatch(/awaiting_payment means it is not paid yet/);
   });
 

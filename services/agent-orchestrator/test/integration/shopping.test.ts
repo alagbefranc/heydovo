@@ -283,6 +283,7 @@ describe.skipIf(skip !== undefined)(`shopping over real bindings (${skip ?? "rea
     expect(out.result).toEqual({
       ok: false,
       error: "already_confirmed",
+      kind: "booking",
       ref: "B4823",
       status: "BOOKED",
       store: "Fix-It",
@@ -310,6 +311,53 @@ describe.skipIf(skip !== undefined)(`shopping over real bindings (${skip ?? "rea
       ctx,
     );
     expect(theirs.result).toEqual({ ok: false, error: "no_summary_for_this_draft" });
+
+    // Staging 2026-12-05: an order's summary was waiting and the model named the paid booking's
+    // draft in confirm_order. Never another kind's status: confirm_order is about orders.
+    const wrongKind = await runTool(
+      "confirm_order",
+      JSON.stringify({ draftId: draft, summaryHash: "c".repeat(64) }),
+      ctx,
+    );
+    // With no summary waiting, the wrong tool still gets the real status, with its kind.
+    expect(wrongKind.result).toMatchObject({
+      error: "already_confirmed",
+      kind: "booking",
+      ref: "B4823",
+    });
+    // With a summary waiting, the model is pointed at that draft, not told another one's status.
+    ctx.state.pending = {
+      refType: "order",
+      draft: handleFor(ctx.state, "draft", seed.draftId),
+      ref: "D3185",
+      summaryHash: "e".repeat(64),
+      shownAt: Date.now(),
+      seq: 1,
+      summaryText: "summary",
+      totalCents: 2512,
+    };
+    for (const tool of ["confirm_order", "confirm_booking"]) {
+      const misnamed = await runTool(
+        tool,
+        JSON.stringify({ draftId: draft, summaryHash: "c".repeat(64) }),
+        ctx,
+      );
+      expect(misnamed.result).toEqual({
+        ok: false,
+        error: "summary_waiting_for_another_draft",
+        waiting: { kind: "order", draftId: ctx.state.pending.draft, ref: "D3185" },
+      });
+    }
+    // A summary past its 30 minutes no longer hides the named booking's status.
+    ctx.state.pending.shownAt = Date.now() - 31 * 60_000;
+    const stale = await runTool(
+      "confirm_booking",
+      JSON.stringify({ draftId: draft, summaryHash: "c".repeat(64) }),
+      ctx,
+    );
+    expect(stale.result).toMatchObject({ error: "already_confirmed", kind: "booking" });
+    delete ctx.state.pending;
+    expect(ctx.outgoing).toEqual([]);
 
     // track with no ref: the latest order or booking this conversation texted a link for.
     expect((await runTool("track", '{"ref":null}', ctx)).result).toEqual({

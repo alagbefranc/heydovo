@@ -1,5 +1,5 @@
 import { AGENT_TOOLS, CategorySlug, toOpenAiFunction } from "@heydovo/contracts";
-import { normalize, RpcError } from "@heydovo/sdk";
+import { normalize, RpcError, SUMMARY_TTL_MS } from "@heydovo/sdk";
 import type { IncomingMessage } from "@heydovo/sdk";
 
 import { checkConsent } from "./consent";
@@ -1054,7 +1054,11 @@ export function rememberRef(
  * is already past its summary, the model gets its status as `track` gives it, so it reports that
  * instead of asking for approval again. Nothing is confirmed or sent here.
  */
-async function pastSummary(refId: string, ctx: ToolContext): Promise<ToolResult> {
+async function pastSummary(
+  refType: "order" | "booking",
+  refId: string,
+  ctx: ToolContext,
+): Promise<ToolResult> {
   const none = fail("no_summary_for_this_draft");
   // As `track`: a verified, active account only.
   const profile = await verified(ctx);
@@ -1071,6 +1075,8 @@ async function pastSummary(refId: string, ctx: ToolContext): Promise<ToolResult>
     result: {
       ok: false,
       error: pastSummaryCode(out.status),
+      // The model may have used the other kind's tool: the kind says which one this is.
+      kind: out.refType,
       ref: out.ref,
       status: out.status,
       store: out.vendorName,
@@ -1092,7 +1098,23 @@ export async function confirm(
 ): Promise<ToolResult> {
   const pending = ctx.state.pending;
   if (pending?.refType !== refType || idFor(ctx.state, "draft", pending.draft) !== draftId) {
-    return pastSummary(draftId, ctx);
+    // A live summary is waiting for another draft (staging 2026-12-05: confirm_order named the
+    // paid booking): point the model at it, never report another draft's status as this one's.
+    // An expired summary, or one whose handle is gone, no longer hides the named draft's status.
+    if (
+      pending !== undefined &&
+      ctx.now - pending.shownAt < SUMMARY_TTL_MS &&
+      idFor(ctx.state, "draft", pending.draft) !== undefined
+    ) {
+      return {
+        result: {
+          ok: false,
+          error: "summary_waiting_for_another_draft",
+          waiting: { kind: pending.refType, draftId: pending.draft, ref: pending.ref ?? null },
+        },
+      };
+    }
+    return pastSummary(refType, draftId, ctx);
   }
   const decision = await checkConsent({
     pending,
