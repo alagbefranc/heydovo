@@ -192,6 +192,10 @@ export default defineConfig({
           // This service's own bundle, reached through its doors as its callers will (D-131 item 2).
           AGENT_DOOR: { name: "heydovo-order-booking-service-bundle", entrypoint: "AgentApi" },
           MCP_DOOR: { name: "heydovo-order-booking-service-bundle", entrypoint: "McpApi" },
+          SECURE_DOOR: {
+            name: "heydovo-order-booking-service-bundle",
+            entrypoint: "SecurePagesApi",
+          },
         },
         workers: [
           {

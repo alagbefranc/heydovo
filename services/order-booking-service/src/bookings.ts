@@ -1,12 +1,13 @@
+import { orderBookingEvents } from "@heydovo/contracts";
 import type { BookingDraft, orderBookingMethods } from "@heydovo/contracts";
 import type { z } from "zod";
 
-import { claimKey, keyed, recordKey } from "./deps";
+import { claimKey, emit, keyed, recordKey, SYSTEM } from "./deps";
 import type { Deps } from "./deps";
 import { uuidv7 } from "./lib/ids";
 import { move } from "./machine";
 import { priceOrder } from "./money";
-import { mapRemote, planFor, userActor } from "./orders";
+import { mapRemote, markedShown, paymentLinks, planFor, userActor, withBooking } from "./orders";
 import { refuse } from "./refuse";
 import type { BookingRow, Tx } from "./store";
 import { bookingSummaryHash } from "./summary";
@@ -17,7 +18,7 @@ import { bookingSummaryHash } from "./summary";
  * the customer's address, plus the service fee (§3: no delivery fee for trades), and shows the
  * summary. The service, its fee and whether its trade is approved come from catalogue-quotes'
  * `getService`; the trade from vendor-service (approved, a service vendor); the slot must be one of
- * the trade's free slots (`getAvailability`); it is held at confirmation (`holdSlot`, not built).
+ * the trade's free slots (`getAvailability`); it is held at confirmation (`holdSlot`).
  */
 
 type In = z.output<(typeof orderBookingMethods)["createBookingDraft"]["input"]>;
@@ -182,4 +183,161 @@ export async function createBookingDraft(
       "write",
     );
   });
+}
+
+/** A booking's status change, recorded in its history (the booking machine, src/machine.ts). */
+export async function moveBooking(
+  tx: Tx,
+  now: () => number,
+  booking: BookingRow,
+  to: string,
+  actorKind: "user" | "system",
+  reason?: string,
+): Promise<void> {
+  const from = booking.status;
+  booking.status = move("booking", from, to);
+  booking.updatedAt = new Date(now());
+  await tx.addStatusEvent({
+    refType: "booking",
+    refId: booking.id,
+    from,
+    to,
+    actorKind,
+    reason,
+    at: new Date(now()),
+  });
+}
+
+/**
+ * The YES to a booking's summary (§4): the hash must be the booking's, shown less than
+ * `summaryTtlMin` ago (on the agent's door, marked shown), and the payment plan unchanged (a PIN
+ * reset since changes it: SUMMARY_CHANGED). Then the slot is held at vendor-service (`holdSlot`;
+ * taken meanwhile: SLOT_TAKEN) and the PIN or payment link made, as for an order. The customer pays
+ * exactly the summary's total; the call-out fee is not priced again.
+ */
+export async function requestBookingConfirmation(
+  deps: Deps,
+  input: z.output<(typeof orderBookingMethods)["requestBookingConfirmation"]["input"]>,
+  correlationId: string,
+  door: { markedOnly?: boolean } = {},
+) {
+  return keyed(deps, SYSTEM, "requestBookingConfirmation", input, async (k) => {
+    const settings = await deps.settings();
+    const ttl = settings.summaryTtlMin * MINUTE;
+    const check = (b: BookingRow | undefined): BookingRow => {
+      if (b === undefined) throw refuse("NOT_FOUND");
+      if (b.status !== "SUMMARY_SHOWN") throw refuse("INVALID_TRANSITION");
+      if (
+        b.summaryHash !== input.summaryHash ||
+        deps.now() > b.summaryShownAt.getTime() + ttl ||
+        (door.markedOnly === true && !markedShown(b))
+      ) {
+        throw refuse("SUMMARY_CHANGED");
+      }
+      return b;
+    };
+    const booking = check(await deps.store.tx(SYSTEM, (tx) => tx.booking(input.draftId)));
+    const plan = await planFor(deps, booking.userId, booking.totals.totalCents, correlationId);
+    if (
+      plan.walletCents !== booking.paymentPlan.walletCents ||
+      plan.linkCents !== booking.paymentPlan.linkCents
+    ) {
+      throw refuse("SUMMARY_CHANGED");
+    }
+    await deps.clients.vendors
+      .holdSlot(
+        {
+          vendorId: booking.vendorId,
+          startsAt: booking.slotStart.toISOString(),
+          endsAt: booking.slotEnd.toISOString(),
+          bookingId: booking.id,
+          idempotencyKey: `${booking.id}:slot`,
+        },
+        { correlationId, retry: "same-key-once" },
+      )
+      .catch(
+        mapped({
+          SLOT_TAKEN: "SLOT_TAKEN",
+          // The slot has started since the draft: no longer bookable.
+          VALIDATION_FAILED: "SLOT_TAKEN",
+          NOT_FOUND: "VENDOR_CLOSED",
+          VENDOR_CLOSED: "VENDOR_CLOSED",
+        }),
+      );
+    const links = await paymentLinks(
+      deps,
+      booking,
+      booking.paymentPlan,
+      booking.summaryHash,
+      "order",
+      correlationId,
+      "booking",
+    );
+    return withBooking(
+      deps,
+      booking.id,
+      async (tx, locked) => {
+        check(locked);
+        locked.paymentExpiresAt = new Date(links.expiresAt);
+        await moveBooking(tx, deps.now, locked, "AWAITING_PAYMENT", "user");
+        return recordKey(tx, k, {
+          status: "AWAITING_PAYMENT" as const,
+          paymentPlan: locked.paymentPlan,
+          ...links,
+        });
+      },
+      k,
+    );
+  });
+}
+
+/**
+ * Paid (the link's `payment.succeeded`, or a PIN hold): BOOKED and `booking.confirmed`, which
+ * books the slot at vendor-service and tells the customer. Money for a booking no longer awaiting
+ * it is logged for ops (never kept silently; its refund is part of the BookingWorkflow, not built).
+ */
+export async function bookingPaid(
+  deps: Deps,
+  bookingId: string,
+  userId: string,
+  amountCents: number,
+  holdId: string | undefined,
+  event: { id: string; correlationId: string },
+): Promise<void> {
+  await withBooking(
+    deps,
+    bookingId,
+    async (tx, booking) => {
+      if (booking.userId !== userId) return;
+      const plan = booking.paymentPlan;
+      if (amountCents !== plan.linkCents + plan.walletCents) return;
+      if (holdId !== undefined && booking.holdId === undefined) booking.holdId = holdId;
+      if (booking.status !== "AWAITING_PAYMENT") {
+        if (booking.status !== "BOOKED") {
+          deps.logger(event.correlationId).error("unmatched payment", {
+            bookingId: booking.id,
+            amountCents,
+          });
+        }
+        return;
+      }
+      await moveBooking(tx, deps.now, booking, "BOOKED", "system");
+      await emit(tx, deps.now, orderBookingEvents["booking.confirmed"], {
+        data: {
+          bookingId: booking.id,
+          ref: booking.ref,
+          userId: booking.userId,
+          vendorId: booking.vendorId,
+          slotStart: booking.slotStart.toISOString(),
+          slotEnd: booking.slotEnd.toISOString(),
+          emergency: booking.emergency,
+        },
+        actor: { kind: "system" },
+        correlationId: event.correlationId,
+        key: `${booking.id}:confirmed`,
+      });
+    },
+    undefined,
+    event.id,
+  );
 }

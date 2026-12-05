@@ -105,6 +105,9 @@
         "LOG_LEVEL": "info",
         // The same unconfirmed table as above (D-138 item 1); never in a production block.
         "TAX_RATES_UNCONFIRMED": "{\"unconfirmed\":true,\"zeroRated\":[\"grocery\"],\"taxed\":[\"prepared_food\",\"general\",\"trade_service\"],\"provinces\":{\"AB\":500,\"BC\":1200,\"MB\":1200,\"NB\":1500,\"NL\":1500,\"NS\":1400,\"NT\":500,\"NU\":500,\"ON\":1300,\"PE\":1500,\"QC\":1497.5,\"SK\":1100,\"YT\":500}}",
+        // D-141: staging's sample shops (scripts/staging-seed.py: the grocer and the plumber) accept a
+        // paid order on their own and get it ready two minutes on (src/auto.ts); staging only.
+        "AUTO_ACCEPT_VENDOR_IDS": "00000000-0000-7000-8000-5eed000000a1,00000000-0000-7000-8000-5eed000000b1",
       },
       "queues": {
         "producers": [

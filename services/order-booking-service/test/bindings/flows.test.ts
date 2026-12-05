@@ -11,6 +11,7 @@ import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 
 import { hyperdriveConnect, postgresStore, withActor } from "../../src/db";
+import { AUTO_READY_AFTER_MS } from "../../src/auto";
 import { pickupStoreContact } from "../../src/deps";
 import worker, { boundClients } from "../../src/index";
 import { uuidv7 } from "../../src/lib/ids";
@@ -253,14 +254,47 @@ describe("this Worker's own bundle, through its doors (D-131 item 2, D-138 item 
   });
 });
 
+// seed.sql: Fix-It (a trade) and its leak repair; slots 2, 3 and 4 days ahead (the 2-day one stays free).
+const FIXIT_ID = "00000000-0000-7000-8000-0000000000b6";
+const LEAK_ID = "00000000-0000-7000-8000-0000000000f6";
+/** Fix-It's seeded slot `days` days ahead, as vendor-service offers it. */
+async function slotIn(days: number) {
+  const from = new Date();
+  const { slots } = await boundClients(env).vendors.getAvailability(
+    {
+      vendorId: FIXIT_ID,
+      range: {
+        from: from.toISOString(),
+        to: new Date(from.getTime() + 7 * 86_400_000).toISOString(),
+      },
+    },
+    meta(),
+  );
+  const ahead = (s: { startsAt: string }) => (Date.parse(s.startsAt) - from.getTime()) / 86_400_000;
+  return must(slots.find((s) => ahead(s) > days - 1 && ahead(s) <= days));
+}
+const bookingInput = (slot: { startsAt: string; endsAt: string }) => ({
+  userId: USER,
+  vendorId: FIXIT_ID,
+  serviceId: LEAK_ID,
+  slotStart: slot.startsAt,
+  slotEnd: slot.endsAt,
+  emergency: false,
+  addressId: ADDRESS_ID,
+  idempotencyKey: key("booking"),
+});
+
 describe(`pay by link through the real wallet Worker${STRIPE ? "" : " (Stripe skipped: no TEST_STRIPE_SECRET_KEY or TEST_STRIPE_KEY_FILE)"}`, () => {
   const doors = env as unknown as Record<string, unknown>;
   const agent = createRpcClient(orderBookingMethods, doors["AGENT_DOOR"] as never, {
     caller: "agent-orchestrator",
     methods: [
       "createDraft",
+      "createBookingDraft",
       "markSummaryShown",
       "requestConfirmation",
+      "requestBookingConfirmation",
+      "getStatus",
       "accept",
       "markReady",
       "verifyPickupCode",
@@ -406,6 +440,69 @@ describe(`pay by link through the real wallet Worker${STRIPE ? "" : " (Stripe sk
         ).toEqual([{ status: "captured", kind: "link", amount_cents: d.totals.totalCents }]);
       } finally {
         await stripe(`/v1/checkout/sessions/${session}/expire`, "POST");
+      }
+    },
+  );
+  it.skipIf(!STRIPE)(
+    "a booking's YES through the agent's door: the slot held, Stripe's link, paid, BOOKED from the wallet's lane",
+    async () => {
+      const t = real();
+      const slot = await slotIn(4);
+      const d = await agent.createBookingDraft(bookingInput(slot), meta());
+      const shown = { draftId: d.draftId, summaryHash: d.summaryHash };
+      await agent.markSummaryShown({ ...shown, idempotencyKey: key("shown") }, meta());
+      const yes = { ...shown, idempotencyKey: key("yes") };
+      const out = await agent.requestBookingConfirmation(yes, meta());
+      expect(out).toMatchObject({
+        status: "AWAITING_PAYMENT",
+        paymentPlan: { walletCents: 0, linkCents: d.totals.totalCents },
+      });
+      expect(await agent.requestBookingConfirmation(yes, meta())).toEqual(out);
+      const session = must(/cs_test_[A-Za-z0-9]+/.exec(must(out.payLinkUrl))?.[0]);
+      try {
+        expect(await stripe(`/v1/checkout/sessions/${session}`)).toMatchObject({
+          livemode: false,
+          currency: "cad",
+          amount_total: d.totals.totalCents,
+          metadata: { ref_type: "booking", ref_id: d.draftId, user_id: USER },
+        });
+        expect((await paidAtStripe(session, d.totals.totalCents)).status).toBe(200);
+        const events = (
+          (await wallet(
+            `select envelope from wallet.outbox where envelope->'data'->>'refId' = $1 order by id`,
+            [d.draftId],
+          )) as { envelope: Envelope }[]
+        ).map((r) => r.envelope);
+        expect(events.map((e) => e.type)).toEqual(["payment.succeeded", "hold.created"]);
+        const lane = await deliver("heydovo-local-order-booking-service-from-wallet", events);
+        expect(lane.explicitAcks.sort()).toEqual(["m0", "m1"]);
+        const holdId = (events[1]?.data as { holdId: string }).holdId;
+        expect(
+          await t.sql("select status, hold_id from orders.bookings where id = $1", [d.draftId]),
+        ).toEqual([{ status: "BOOKED", hold_id: holdId }]);
+        // booking.confirmed was written and published (its row left the outbox).
+        expect(
+          await t.sql("select 1 from orders.outbox where envelope->'data'->>'bookingId' = $1", [
+            d.draftId,
+          ]),
+        ).toEqual([]);
+        expect(
+          await t.sql(
+            "select to_status from orders.status_events where ref_type = 'booking' and ref_id = $1 order by id",
+            [d.draftId],
+          ),
+        ).toEqual(
+          ["DRAFT", "SUMMARY_SHOWN", "AWAITING_PAYMENT", "BOOKED"].map((to_status) => ({
+            to_status,
+          })),
+        );
+        expect(await agent.getStatus({ ref: d.ref, userId: USER }, meta())).toMatchObject({
+          refType: "booking",
+          refId: d.draftId,
+          status: "BOOKED",
+        });
+      } finally {
+        await stripe(`/v1/checkout/sessions/${session}/expire`, "POST").catch(() => undefined);
       }
     },
   );
@@ -570,6 +667,110 @@ describe("createBookingDraft (D-138 item 2), through this Worker's own bundle", 
       ]),
     ).toEqual([]);
   });
+  it("a booking's YES holds the slot at vendor-service (a second booking of it: SLOT_TAKEN), B refs are found, and the sweep expires what is not paid", async () => {
+    const t = real();
+    const slot = await slotIn(3);
+    interface Drafted {
+      draftId: string;
+      ref: string;
+      summaryHash: string;
+    }
+    // Ontario's 13% as staging's unconfirmed table (the logic deps' rates have no trade_service),
+    // and the wallet's typed fake for the link (Stripe is the next describe's).
+    (t.deps as { taxRates: unknown }).taxRates = () =>
+      Promise.resolve({ items: { trade_service: 1_300 }, fees: 1_300 });
+    t.control.hasCard = false;
+    const first = (await t.h.createBookingDraft(bookingInput(slot), meta())) as Drafted;
+    const second = (await t.h.createBookingDraft(bookingInput(slot), meta())) as Drafted;
+    expect(await t.h.getStatus({ ref: first.ref, userId: USER }, meta())).toMatchObject({
+      refType: "booking",
+      refId: first.draftId,
+      status: "SUMMARY_SHOWN",
+    });
+    expect((await refusal(t.h.getStatus({ ref: first.ref, userId: STAFF_A }, meta()))).code).toBe(
+      "NOT_FOUND",
+    );
+    const yes = (d: { draftId: string; summaryHash: string }) => ({
+      draftId: d.draftId,
+      summaryHash: d.summaryHash,
+      idempotencyKey: key("yes"),
+    });
+    // The agent's door: only a summary its code marked shown.
+    expect((await refusal(t.h.requestBookingConfirmationMarked(yes(first), meta()))).code).toBe(
+      "SUMMARY_CHANGED",
+    );
+    await t.h.markSummaryShown({ ...yes(first), idempotencyKey: key("shown") }, meta());
+    const out = (await t.h.requestBookingConfirmationMarked(yes(first), meta())) as {
+      expiresAt: string;
+    };
+    expect(out).toMatchObject({ status: "AWAITING_PAYMENT" });
+    // The slot is held for the first: the second's YES is refused and changes nothing.
+    expect((await refusal(t.h.requestBookingConfirmation(yes(second), meta()))).code).toBe(
+      "SLOT_TAKEN",
+    );
+    const status = async (id: string) =>
+      (await t.sql("select status from orders.bookings where id = $1", [id]))[0];
+    expect(await status(second.draftId)).toEqual({ status: "SUMMARY_SHOWN" });
+    // Both end 30 minutes on (the summary's window, the link's life): live up to that moment, then
+    // EXPIRED by the sweep.
+    expect(Date.parse(out.expiresAt)).toBe(t.now() + 30 * MINUTE);
+    t.advance(30 * MINUTE);
+    await t.h.runDue(SWEEP);
+    expect(await status(second.draftId)).toEqual({ status: "SUMMARY_SHOWN" });
+    expect(await status(first.draftId)).toEqual({ status: "AWAITING_PAYMENT" });
+    t.advance(1);
+    await t.h.runDue(SWEEP);
+    expect(await status(second.draftId)).toEqual({ status: "EXPIRED" });
+    expect(await status(first.draftId)).toEqual({ status: "EXPIRED" });
+  });
+});
+
+describe("the secure pages' status (D-142 item 1), through this Worker's own SecurePagesApi", () => {
+  const doors = env as unknown as Record<string, unknown>;
+  const pages = createRpcClient(orderBookingMethods, doors["SECURE_DOOR"] as never, {
+    caller: "api-gateway",
+    methods: ["getStatus"],
+    sleep: () => Promise.resolve(),
+  });
+  const agent = createRpcClient(orderBookingMethods, doors["AGENT_DOOR"] as never, {
+    caller: "agent-orchestrator",
+    methods: ["createDraft", "createBookingDraft"],
+    sleep: () => Promise.resolve(),
+  });
+
+  it("answers the link's own order or booking to the link's person only, never by a typed ref", async () => {
+    const order = await agent.createDraft(
+      {
+        userId: USER,
+        vendorId: VENDOR,
+        items: [{ productId: PALM, qty: 1 }],
+        fulfilment: "pickup",
+        idempotencyKey: key("draft"),
+      },
+      meta(),
+    );
+    const booking = await agent.createBookingDraft(bookingInput(await slotIn(2)), meta());
+    for (const [refType, d] of [
+      ["order", order],
+      ["booking", booking],
+    ] as const) {
+      expect(await pages.getStatus({ refId: d.draftId, userId: USER }, meta())).toMatchObject({
+        refType,
+        refId: d.draftId,
+        ref: d.ref,
+        status: "SUMMARY_SHOWN",
+        totals: d.totals,
+      });
+      // Another person's link, no person, or a typed ref in place of the link's id: nothing.
+      for (const input of [
+        { refId: d.draftId, userId: WA_USER },
+        { refId: d.draftId },
+        { ref: d.ref, userId: USER },
+      ]) {
+        expect((await refusal(pages.getStatus(input, meta()))).code).toBe("NOT_FOUND");
+      }
+    }
+  });
 });
 
 describe("D-136: a delivery the courier could not reach is refused before the summary", () => {
@@ -671,6 +872,40 @@ describe("nobody accepts in time (§5)", () => {
     t.advance(2 * MINUTE);
     await t.h.runDue(SWEEP);
     expect((await t.row(shown.draftId)).status).toBe("EXPIRED");
+  });
+});
+
+describe("D-141: staging's sample shops accept and get ready on their own, after the payment", () => {
+  it("a listed shop's paid order is accepted by the sweep and ready two minutes on, each once; an unlisted shop's waits", async () => {
+    const t = real();
+    t.deps.autoAcceptVendorIds = [VENDOR];
+    const d = await confirmed(t, { fulfilment: "pickup" });
+    // Not before the payment (rule 8): a draft awaiting its YES is left alone.
+    const unpaid = await draft(t, { fulfilment: "pickup" });
+    await t.h.runDue(SWEEP);
+    expect((await t.row(d.draftId)).status).toBe("PREPARING");
+    expect((await t.row(unpaid.draftId)).status).toBe("SUMMARY_SHOWN");
+    t.advance(AUTO_READY_AFTER_MS - 1);
+    await t.h.runDue(SWEEP);
+    expect((await t.row(d.draftId)).status).toBe("PREPARING");
+    t.advance(1);
+    await t.h.runDue(SWEEP);
+    await t.h.runDue(SWEEP);
+    expect((await t.row(d.draftId)).status).toBe("READY_FOR_PICKUP");
+    // The vendor's own path: its events once each, the pickup code in order.ready.
+    expect(await t.outbox(d.draftId, "order.accepted")).toHaveLength(1);
+    const ready = await t.outbox(d.draftId, "order.ready");
+    expect(ready).toHaveLength(1);
+    expect(ready[0]?.data).toHaveProperty("pickupCode");
+    expect(await t.statuses(d.draftId)).toEqual(
+      expect.arrayContaining(["CONFIRMED", "ACCEPTED", "PREPARING", "READY_FOR_PICKUP"]),
+    );
+
+    const other = real();
+    other.deps.autoAcceptVendorIds = ["00000000-0000-7000-8000-5eed000000a1"];
+    const waits = await confirmed(other, { fulfilment: "pickup" });
+    await other.h.runDue(SWEEP);
+    expect((await other.row(waits.draftId)).status).toBe("CONFIRMED");
   });
 });
 

@@ -15,6 +15,7 @@ import { hyperdriveConnect, postgresDb, postgresStore } from "./db";
 import { CLIENT_METHODS, defaultSettings, noTaxRates, noVault, pickupStoreContact } from "./deps";
 import type { Clients, Deps } from "./deps";
 import { onItsQueue } from "./events";
+import { autoAcceptVendors } from "./auto";
 import { createHandlers } from "./handlers";
 import type { Handlers } from "./handlers";
 import { correlationIdFrom } from "./lib/correlation";
@@ -89,6 +90,7 @@ function handlersFor(env: Env): Handlers {
         : unconfirmedTaxRates(config.TAX_RATES_UNCONFIRMED),
     pickupAttemptKey: config.PICKUP_ATTEMPT_KEY,
     storeContact: pickupStoreContact(clients.vendors),
+    autoAcceptVendorIds: autoAcceptVendors(config),
   };
   const handlers = createHandlers(deps);
   handlersCache.set(env, handlers);
@@ -145,6 +147,10 @@ export class AgentApi extends WorkerEntrypoint<Env> {
   requestConfirmation(i: unknown, m: unknown) {
     return write(this.env, this.ctx, handlersFor(this.env).requestConfirmationMarked, i, m);
   }
+  /** Only a booking summary the agent's code marked shown in the last 30 minutes (D-131 item 2). */
+  requestBookingConfirmation(i: unknown, m: unknown) {
+    return write(this.env, this.ctx, handlersFor(this.env).requestBookingConfirmationMarked, i, m);
+  }
   /** The agent's code, after it sent the summary; never a model tool (D-128 item 2). */
   markSummaryShown(i: unknown, m: unknown) {
     return write(this.env, this.ctx, h(this.env)["markSummaryShown"], i, m);
@@ -195,6 +201,9 @@ export class McpApi extends WorkerEntrypoint<Env> {
   requestConfirmation(i: unknown, m: unknown) {
     return write(this.env, this.ctx, h(this.env)["requestConfirmation"], i, m);
   }
+  requestBookingConfirmation(i: unknown, m: unknown) {
+    return write(this.env, this.ctx, h(this.env)["requestBookingConfirmation"], i, m);
+  }
   getStatus(i: unknown, m: unknown) {
     return h(this.env)["getStatus"]?.(i, m);
   }
@@ -244,6 +253,17 @@ export class WebApi extends WorkerEntrypoint<Env> {
   }
   listVendorOrders(i: unknown, m: unknown) {
     return h(this.env)["listVendorOrders"]?.(i, m);
+  }
+}
+
+/**
+ * api-gateway for the secure pages (approve, pay, track; D-142 item 1): `getStatus` of the link's
+ * own order or booking, the gateway supplying its refId and userId from the verified link; never
+ * the pickup code (the contract's output).
+ */
+export class SecurePagesApi extends WorkerEntrypoint<Env> {
+  getStatus(i: unknown, m: unknown) {
+    return handlersFor(this.env).getStatusForLink(i, m);
   }
 }
 

@@ -5,7 +5,7 @@
 -- status_events following the booking's visibility. Every row is added by this test and rolled
 -- back with it, and every assertion is filtered to those rows, so it can run on a database in use.
 \ir helpers.psql
-select plan(46);
+select plan(55);
 
 \set user_a 00000000-0000-7000-8000-0000000e0001
 \set user_b 00000000-0000-7000-8000-0000000e0002
@@ -154,6 +154,14 @@ select is(pg_temp.try_as('svc_orders_app', :'sys', format(
 -- them untyped (the photo keys as an array's text form).
 create temp table stmt (name text primary key, sql text not null);
 insert into stmt values
+  ('BOOKING_SQL', $sql$select * from orders.bookings where id = $1$sql$),
+  ('BOOKING_LOCK_SQL', $sql$select * from orders.bookings where id = $1 for update$sql$),
+  ('BOOKING_BY_REF_SQL', $sql$select * from orders.bookings where ref = $1$sql$),
+  ('BOOKING_SAVE_SQL', $sql$update orders.bookings set status = $2, summary_shown_at = $3,
+  payment_expires_at = $4, hold_id = $5, updated_at = $6 where id = $1 returning id$sql$),
+  ('OPEN_BOOKINGS_SQL', $sql$select * from orders.bookings
+  where status in ('DRAFT', 'SUMMARY_SHOWN', 'AWAITING_PAYMENT') and ($1::uuid is null or id > $1)
+  order by id limit $2$sql$),
   ('USER_HAS_BOOKINGS_SQL', $sql$select exists (select 1 from orders.bookings
   where user_id = $1) as has$sql$),
   ('BOOKING_INSERT_SQL', $sql$insert into orders.bookings (id, ref, user_id, vendor_id,
@@ -198,6 +206,34 @@ select is(pg_temp.try_as('svc_orders_app', :'as_a', pg_temp.bind('BOOKING_INSERT
 select is(pg_temp.as_actor('svc_orders_app', :'sys', format('select has from (%s) q where has',
   pg_temp.bind('USER_HAS_BOOKINGS_SQL', array[:'user_a']))),
   'ok:1', 'USER_HAS_BOOKINGS_SQL: the erasure sees a customer''s booking as system');
+
+-- The booking's reads, its save and the sweep's list (requestBookingConfirmation, the mark, expiry).
+\set bk_3 00000000-0000-7000-8000-0000000e0033
+select is(pg_temp.as_actor('svc_orders_app', :'sys', pg_temp.bind('BOOKING_SQL', array[:'bk_3'])),
+  'ok:1', 'BOOKING_SQL: system reads a booking');
+select is(pg_temp.as_actor('svc_orders_app', :'as_b', pg_temp.bind('BOOKING_SQL', array[:'bk_3'])),
+  'ok:0', 'BOOKING_SQL: not another customer''s');
+select is(pg_temp.as_actor('svc_orders_app', :'sys', pg_temp.bind('BOOKING_LOCK_SQL', array[:'bk_3'])),
+  'ok:1', 'BOOKING_LOCK_SQL: system locks it');
+select is(pg_temp.as_actor('svc_orders_app', :'sys', pg_temp.bind('BOOKING_BY_REF_SQL', array['B9003'])),
+  'ok:1', 'BOOKING_BY_REF_SQL: found by its B ref');
+select is(pg_temp.try_as('svc_orders_app', :'as_b', pg_temp.bind('BOOKING_SAVE_SQL',
+  array[:'bk_3', 'EXPIRED', '2001-01-01T12:05:00Z', null, null, '2001-01-01T12:05:00Z'])),
+  'ok:0', 'BOOKING_SAVE_SQL: another customer changes nothing');
+select is(pg_temp.as_actor('svc_orders_app', :'sys', pg_temp.bind('BOOKING_SAVE_SQL',
+  array[:'bk_3', 'AWAITING_PAYMENT', '2001-01-01T12:05:00Z', '2001-01-01T12:36:00Z', null,
+    '2001-01-01T12:05:00Z'])),
+  'ok:1', 'BOOKING_SAVE_SQL: system moves it to AWAITING_PAYMENT with its link''s expiry');
+select is(pg_temp.as_actor('svc_orders_app', :'sys', format('select 1 from (%s) q where id = %L',
+  pg_temp.bind('OPEN_BOOKINGS_SQL', array[null, '1000']), :'bk_3')),
+  'ok:1', 'OPEN_BOOKINGS_SQL: the sweep sees a booking awaiting payment');
+select is(pg_temp.as_actor('svc_orders_app', :'sys', pg_temp.bind('BOOKING_SAVE_SQL',
+  array[:'bk_3', 'EXPIRED', '2001-01-01T12:05:00Z', '2001-01-01T12:36:00Z', null,
+    '2001-01-01T12:40:00Z'])),
+  'ok:1', 'BOOKING_SAVE_SQL: expired');
+select is(pg_temp.as_actor('svc_orders_app', :'sys', format('select 1 from (%s) q where id = %L',
+  pg_temp.bind('OPEN_BOOKINGS_SQL', array[null, '1000']), :'bk_3')),
+  'ok:0', 'OPEN_BOOKINGS_SQL: not an expired one');
 
 select is((select array_agg(conname::text order by conname) from pg_constraint
   where conrelid = 'orders.bookings'::regclass and contype in ('p', 'u')),

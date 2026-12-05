@@ -10,6 +10,7 @@ import type { Envelope, EventDef } from "@heydovo/contracts";
 import { parseEvent } from "@heydovo/sdk";
 import type { z } from "zod";
 
+import { bookingPaid } from "./bookings";
 import { extraPaid, lateMoney } from "./courier";
 import { emit, remoteCode, Replay, SYSTEM, transition } from "./deps";
 import type { Deps } from "./deps";
@@ -146,6 +147,12 @@ const HANDLERS: { [K in Type]: Handler<K> } = {
   },
 
   "payment.succeeded": async (deps, data, event) => {
+    if (data.refType === "booking" && data.method === "link") {
+      await bookingPaid(deps, data.refId, data.userId, data.amountCents, undefined, event).catch(
+        ignoreMissing,
+      );
+      return;
+    }
     if (data.refType !== "order" || data.method !== "link") return;
     const order = await deps.store.tx(SYSTEM, (tx) => tx.order(data.refId));
     if (order?.userId !== data.userId) return;
@@ -197,7 +204,12 @@ const HANDLERS: { [K in Type]: Handler<K> } = {
    * already known from `wallet.hold`.
    */
   "hold.created": async (deps, data, event) => {
-    if (data.refType !== "order") return;
+    if (data.refType === "booking") {
+      await bookingPaid(deps, data.refId, data.userId, data.amountCents, data.holdId, event).catch(
+        ignoreMissing,
+      );
+      return;
+    }
     await withOrder(
       deps,
       SYSTEM,

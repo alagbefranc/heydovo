@@ -5,7 +5,7 @@ import { chooseOverCapOption, requestExtraConfirmation } from "./courier";
 import type { Deps } from "./deps";
 import { handleEvent } from "./events";
 import { runDue } from "./jobs";
-import { createBookingDraft } from "./bookings";
+import { createBookingDraft, requestBookingConfirmation } from "./bookings";
 import { AppError } from "./lib/errors";
 import {
   cancel,
@@ -39,18 +39,16 @@ type Work = (
   deps: Deps,
   input: never,
   correlationId: string,
-  door?: { markedOnly?: boolean },
+  door?: { markedOnly?: boolean; linkOwner?: boolean },
 ) => Promise<unknown>;
 
 /** shortcut: the rest of the trades bookings are not built yet (CLAUDE.md, open items). */
-type Built = Exclude<
-  Method,
-  "requestBookingConfirmation" | "updateBookingStatus" | "submitFinalQuote" | "listVendorBookings"
->;
+type Built = Exclude<Method, "updateBookingStatus" | "submitFinalQuote" | "listVendorBookings">;
 
 export const METHODS: Record<Built, Work> = {
   createDraft,
   createBookingDraft,
+  requestBookingConfirmation,
   updateDraft,
   requestConfirmation,
   markSummaryShown,
@@ -78,7 +76,7 @@ export function createHandlers(deps: Deps) {
     method: Built,
     input: unknown,
     meta: unknown,
-    door: { markedOnly?: boolean } = {},
+    door: { markedOnly?: boolean; linkOwner?: boolean } = {},
   ): Promise<unknown> {
     const parsedMeta = RpcMeta.safeParse(meta);
     if (!parsedMeta.success) throw refuse("VALIDATION_FAILED");
@@ -151,6 +149,12 @@ export function createHandlers(deps: Deps) {
      */
     requestConfirmationMarked: (input: unknown, meta: unknown) =>
       call("requestConfirmation", input, meta, { markedOnly: true }),
+    /** The secure pages' status (D-142 item 1): only with the link's refId and userId. */
+    getStatusForLink: (input: unknown, meta: unknown) =>
+      call("getStatus", input, meta, { linkOwner: true }),
+    /** The same on the agent's door for a booking's summary (D-131 item 2). */
+    requestBookingConfirmationMarked: (input: unknown, meta: unknown) =>
+      call("requestBookingConfirmation", input, meta, { markedOnly: true }),
     handleEvent: (body: unknown) => handleEvent(deps, body),
     runDue: (correlationId: string) => runDue(deps, correlationId),
   };
