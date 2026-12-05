@@ -592,9 +592,10 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Question:** CI's Trivy scan blocks on CVE-2026-137199 (critical), command injection in cross-spawn 7.0.6 when spawning batch files on Windows. The fix, 7.1.0, was published on 2026-11-28, so the workspace's 7-day release-age rule (`pnpm-workspace.yaml`) blocks it until 2026-12-05.
 - **Decision** (the owner, 2026-12-01): a time-boxed waiver. `.trivyignore` ignores this one finding until 2026-12-06 (read as through that day: `exp:2026-12-07`, the date from which Trivy reports it again). On or after 2026-12-05, cross-spawn is pinned to 7.1.0 through pnpm overrides and the waiver is removed. Every other finding still blocks.
 - **Readings applied:** the npm package cross-spawn reaches the repository only through developer tools (ESLint, in `@heydovo/config`); Next.js keeps its own vendored copy, which the Worker does not bundle, and Workers cannot spawn processes; CI runs on Linux. 7.1.0 passes the release-age rule from 2026-12-05T18:48Z.
-- **Status:** Waiver applied; the pin is due on 2026-12-05 (docs/OPEN_ITEMS.md).
+- **Status:** Applied: cross-spawn pinned to 7.1.0 and the waiver removed on 2026-12-05 (note below).
 - **Note (2026-12-04):** a second cross-spawn finding, CVE-2026-137198, has the same waiver and end (D-122).
 - **Note (2026-12-02):** the same pattern was applied, without a waiver, to CVE-2026-140009 (HIGH, ws 8.21.0, memory exhaustion through automatic pong replies; ws reaches the repository through miniflare under wrangler, @opennextjs/cloudflare and @cloudflare/vitest-plugin): pnpm-workspace.yaml's `overrides` pins ws 8.x to 8.23.0, which passed the 7-day rule (published 2026-11-12). `pnpm check` and the website's staging build passed. Reported to the owner the same day; the pin goes once miniflare ships a fixed ws.
+- **Note (2026-12-05): done.** cross-spawn is pinned to 7.1.0 through pnpm overrides (every copy resolves to it), and this waiver's line is removed from `.trivyignore`, with D-122's.
 
 ### D-070 Local stores for every community, not "African grocers"
 - **Question:** the website's headline and copy said "your African grocer" (from the design research's brief and the root CLAUDE.md "focus: African and specialty grocers").
@@ -1295,7 +1296,8 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Question:** on 2026-12-04, CI's Trivy scan began blocking every pull request on CVE-2026-137198 (high), argument injection in cross-spawn 7.0.6 on Windows, published after D-069. D-069 waives only CVE-2026-137199, and every other finding still blocks.
 - **Decision** (the owner's standing instruction of 2026-12-03, recommended option; confirmed by the owner on 2026-12-04, "Okay commit"): the same waiver as D-069, on the same readings. `.trivyignore` ignores this one finding until the same end (`exp:2026-12-07`). On or after 2026-12-05T18:48Z, cross-spawn is pinned to 7.1.0 through pnpm overrides, which fixes both, and both lines are removed. Every other finding still blocks.
 - **Readings applied:** D-069's: the package reaches the repository only through ESLint (`@heydovo/config`); CI runs on Linux; Workers cannot spawn processes. Trivy lists 7.1.0 and 6.0.7 as the fixed versions.
-- **Status:** Approved by the owner (2026-12-04); the pin is due on 2026-12-05, with D-069's (docs/OPEN_ITEMS.md).
+- **Status:** Applied: approved by the owner (2026-12-04); cross-spawn pinned to 7.1.0 and the waiver removed on 2026-12-05 (note below).
+- **Note (2026-12-05): done.** The 7.1.0 pin fixes this finding too; its `.trivyignore` line is removed with D-069's.
 
 ### D-123 The tracking page's map: a Mapbox static image through our own origin
 - **Question:** the owner asked for tracking like Uber Eats: a map with the courier moving and a live arrival time (2026-12-04). Mapbox is already the maps provider (D-103, geocoding; travel times, D-104 item 6). Showing a map is a new use. Two ways: (A) a Mapbox Static Images picture fetched by our server and served from `heydovo.com/l/`, with our own route, courier dot and markers drawn over it in code; (B) Mapbox GL JS in the browser.

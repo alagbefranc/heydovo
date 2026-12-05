@@ -397,7 +397,7 @@ A merge to the default branch that touches services/messaging-gateway, packages/
 - [ ] Send the test alert once `ALERT_TO` is set: an unused `https://alert-test.heydovo.com/health` added to ops-monitor's staging `HEALTH_URLS` for one deploy, then removed; done when the owner confirms the email arrived (D-064).
 - [ ] Rehearse one restore in staging and record it (infra/runbooks/restore.md).
 - [ ] Create the admin portal's Access application once the Google login method id arrives (`access_google_idp_id` in infra/terraform/envs/staging/main.tf, then a Terraform apply).
-- [ ] On or after 2026-12-05: pin cross-spawn to 7.1.0, remove its two `.trivyignore` lines (D-069, D-122). A reminder is scheduled for 2026-12-05; the waiver ends on 2026-12-07 either way.
+- [x] cross-spawn pinned to 7.1.0 on 2026-12-05; the D-069 and D-122 waivers removed from `.trivyignore`.
 
 ### Step 4
 - [ ] CI: run the website's Playwright suite on Chromium, WebKit and Firefox at 390 and 1440 px (a job in `.github/workflows/ci.yml` that installs the browsers for @playwright/test 1.63.0); fix what WebKit and Firefox turn up.

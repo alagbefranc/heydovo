@@ -119,6 +119,3 @@ Accepted by choice, to keep the conversation low-friction:
 ## Staff records on staging (step 6, D-084)
 - The workflow's 6a gate ("Confirm email" and "Secure email change" on, no other sign-in providers) is a required tick box the person starting the run sets; it is not verified. Reading Supabase's auth settings through the Management API with the existing `SUPABASE_ACCESS_TOKEN` would verify it, but that is a new outbound call. [CONFIRM] (infra/CLAUDE.md, D-084 reading 4)
 - When a mapped sign-in's email differs from its stored `staff_roles.email`, the workflow stops and never changes the stored email. Whether it should update it instead. [CONFIRM] (infra/CLAUDE.md, D-084 reading 4)
-
-## Dependencies
-- On or after 2026-12-05: pin cross-spawn to 7.1.0 (pnpm overrides in `pnpm-workspace.yaml`), check `pnpm why cross-spawn -r` shows only 7.1.0, and remove the CVE-2026-137199 (D-069) and CVE-2026-137198 (D-122) lines from `.trivyignore`. The waiver ends at the start of 2026-12-07 either way.
