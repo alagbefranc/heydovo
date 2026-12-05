@@ -153,9 +153,50 @@ export const walletPaymentsRpcFixtures: RpcFixtures<typeof walletPaymentsMethods
           amountCents: 2710,
           idempotencyKey: key,
         },
+        {
+          userId: sample.userId,
+          refType: "order",
+          refId: sample.orderId,
+          amountCents: 2710,
+          summaryHash: sample.summaryHash,
+          idempotencyKey: key,
+        },
+        {
+          userId: sample.userId,
+          refType: "booking",
+          refId: sample.bookingId,
+          amountCents: 12000,
+          summaryHash: sample.summaryHash,
+          slotEndsAt: "2026-12-12T18:00:00.000Z",
+          idempotencyKey: key,
+        },
       ],
       invalid: [
         { userId: sample.userId, refType: "order", refId: sample.orderId, amountCents: 2710 },
+        {
+          userId: sample.userId,
+          refType: "booking",
+          refId: sample.bookingId,
+          amountCents: 12000,
+          slotEndsAt: "next Friday 6pm",
+          idempotencyKey: key,
+        },
+        {
+          userId: sample.userId,
+          refType: "order",
+          refId: sample.orderId,
+          amountCents: 2710,
+          slotEndsAt: "2026-12-12T18:00:00.000Z",
+          idempotencyKey: key,
+        },
+        {
+          userId: sample.userId,
+          refType: "order",
+          refId: sample.orderId,
+          amountCents: 2710,
+          summaryHash: "not-a-hash",
+          idempotencyKey: key,
+        },
         {
           userId: sample.userId,
           refType: "gift",
@@ -396,6 +437,38 @@ export const walletPaymentsRpcFixtures: RpcFixtures<typeof walletPaymentsMethods
     output: {
       valid: [{ url: "https://checkout.stripe.com/c/pay/cs_test_abc", expiresAt: sample.later }],
       invalid: [{ url: "javascript:alert(1)", expiresAt: sample.later }, {}],
+    },
+  },
+  getPaymentSession: {
+    input: {
+      valid: [{ userId: sample.userId, refType: "order", refId: sample.orderId }],
+      invalid: [
+        { linkToken: sample.linkToken },
+        { refType: "order", refId: sample.orderId },
+        { userId: sample.userId, refType: "topup", refId: sample.orderId },
+        { userId: sample.userId, refType: "order", refId: "D4821" },
+      ],
+    },
+    output: {
+      valid: [
+        {
+          clientSecret: "pi_000_secret_000",
+          amountCents: 2710,
+          expiresAt: sample.later,
+        },
+      ],
+      invalid: [
+        { clientSecret: "seti_123_secret_abc", amountCents: 2710, expiresAt: sample.later },
+        { clientSecret: "pi_123", amountCents: 2710, expiresAt: sample.later },
+        { clientSecret: "sk_test_123", amountCents: 2710, expiresAt: sample.later },
+        {
+          clientSecret: `pi_1_secret_${"a".repeat(200)}`,
+          amountCents: 2710,
+          expiresAt: sample.later,
+        },
+        { clientSecret: "pi_000_secret_000", amountCents: 0, expiresAt: sample.later },
+        {},
+      ],
     },
   },
   listVendorPayouts: {

@@ -3,7 +3,7 @@ import {
   WALLET_MONEY_METHODS,
   walletPaymentsMethods,
 } from "@heydovo/contracts";
-import { exports } from "cloudflare:workers";
+import { env, exports } from "cloudflare:workers";
 import { describe, expect, it, vi } from "vitest";
 
 import allowListJson from "../../../infra/bindings/allow-list.json?raw";
@@ -103,12 +103,38 @@ describe("entrypoints (the allowed-caller table)", () => {
   });
 
   it("the default export serves HTTP and the daily job, with no RPC methods", async () => {
-    expect(Object.keys(worker).sort()).toEqual(["fetch", "scheduled"]);
+    expect(Object.keys(worker).sort()).toEqual(["fetch", "queue", "scheduled"]);
     await expect(call("default", "hold", {})).rejects.toThrow();
     const health = await exports.default.fetch("https://wallet.test/health");
     expect(await health.json()).toMatchObject({ status: "ok", service: "wallet-payments-service" });
     expect((await exports.default.fetch("https://wallet.test/other")).status).toBe(404);
     expect((await exports.default.fetch("https://wallet.test/webhooks/stripe")).status).toBe(405);
+  });
+
+  it("the queue takes only security.block_set from auth-security's lane; anything else is retried (D-152)", async () => {
+    const outcomes: string[] = [];
+    const message = (body: unknown) => ({
+      id: uuidv7(),
+      timestamp: new Date(),
+      attempts: 1,
+      body,
+      ack: () => outcomes.push("ack"),
+      retry: () => outcomes.push("retry"),
+    });
+    const lane = "heydovo-local-wallet-payments-service-from-auth-security";
+    const batch = (queue: string, bodies: unknown[]) =>
+      ({
+        queue,
+        messages: bodies.map(message),
+        retryAll: () => undefined,
+        ackAll: () => undefined,
+      }) as unknown as MessageBatch;
+    await worker.queue(
+      batch("heydovo-local-wallet-payments-service", [{ type: "security.block_set" }]),
+      env,
+    );
+    await worker.queue(batch(lane, [{ type: "user.closed" }, null]), env);
+    expect(outcomes).toEqual(["retry", "retry", "retry"]);
   });
 });
 

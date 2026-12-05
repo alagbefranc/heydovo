@@ -23,7 +23,9 @@ import type { CardRow, HoldRow, Part, Tx } from "./store";
  * Holds, the charge at fulfilment, releases and the vendor's compensation (docs/ALGORITHMS.md §6,
  * §8; D-089). A card hold is a Stripe PaymentIntent with manual capture placed only after
  * auth-security redeemed the customer's one-time PIN approval; it posts nothing until the charge.
- * Money paid by link is held in `user_hold:{holdId}` until the charge (src/links.ts).
+ * Money paid at once by link (`link`) is held in `user_hold:{holdId}` until the charge; a link
+ * authorised on our pay page (`link_auth`, D-152) is a PaymentIntent with manual capture, captured
+ * and released exactly as a card hold (src/links.ts).
  */
 
 /** A Stripe failure as the caller's refusal: a decline is the customer's card, anything else is ours. */
@@ -231,7 +233,7 @@ export async function capture(
       // Never more than approved (D-089): anything above needs a new summary and consent.
       if (total > h.amountCents) throw refuse("VALIDATION_FAILED");
       let paymentIntentId = h.stripePaymentIntentId;
-      if (h.kind === "card") {
+      if (h.kind !== "link") {
         try {
           await deps.stripe.capturePaymentIntent({
             id: h.stripePaymentIntentId ?? "",
@@ -254,10 +256,12 @@ export async function capture(
           } else if (
             pi.status === "canceled" &&
             pi.cancellationReason === "automatic" &&
-            h.refType === "booking"
+            h.refType === "booking" &&
+            h.kind === "card"
           ) {
             // A card hold lasts about 7 days. A trades booking past it is charged off-session
-            // under the agreement given with the PIN at booking (D-089 item 3); an order never is.
+            // under the agreement given with the PIN at booking (D-089 item 3); an order never is,
+            // nor a link authorisation (no saved card; a booking's link is charged at once, D-152).
             paymentIntentId = await chargeOffSession(deps, h, total);
           } else {
             throw refuse("CONFLICT");
@@ -284,7 +288,7 @@ export async function capture(
       // A part released since prepare read the hold: never record more than is now approved.
       if (h.status !== "held" || p.total > h.amountCents) throw refuse("CONFLICT");
       const now = new Date(deps.now());
-      const source = h.kind === "card" ? ACCOUNT.stripeClearing : userHold(h.id);
+      const source = h.kind === "link" ? userHold(h.id) : ACCOUNT.stripeClearing;
       const posted = await tx.post({
         id: await stableId(`tx:charge:${h.id}`),
         kind: "charge",
@@ -428,7 +432,7 @@ export async function release(
       const cents = Math.min(input.amountCents ?? h.amountCents, h.amountCents);
       const whole = cents === h.amountCents;
       try {
-        if (h.kind === "card" && whole) {
+        if (h.kind !== "link" && whole) {
           await deps.stripe.cancelPaymentIntent(
             h.stripePaymentIntentId ?? "",
             `wallet:release:${h.id}`,
@@ -444,8 +448,8 @@ export async function release(
       } catch (error) {
         stripeRefusal(error, "CONFLICT");
       }
-      // A part of a card hold needs no call: the charge simply takes less (Stripe cannot shrink
-      // an authorisation), and the rest is released when the charge is made.
+      // A part of a card hold or link authorisation needs no call: the charge simply takes less
+      // (Stripe cannot shrink an authorisation), and the rest is released when the charge is made.
       return { cents, whole, amountBefore: h.amountCents };
     },
     work: async (tx, p) => {

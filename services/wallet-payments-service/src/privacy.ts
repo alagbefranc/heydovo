@@ -1,8 +1,9 @@
-import { privacyEvents, userServiceEvents } from "@heydovo/contracts";
+import { authSecurityEvents, privacyEvents, userServiceEvents } from "@heydovo/contracts";
 import type { Envelope, EventDef } from "@heydovo/contracts";
 import { parseEvent } from "@heydovo/sdk";
 
 import { emit, stableId, SYSTEM } from "./deps";
+import { freezeLinks } from "./links";
 import type { Deps } from "./deps";
 import type { Logger } from "./lib/logger";
 import { POINTS_RULES } from "./points";
@@ -18,7 +19,11 @@ import type { Tx } from "./store";
  * (financial records). shortcut: built, no queue consumer bound yet (as user-service's).
  */
 
-export const CONSUMED = { "user.closed": userServiceEvents["user.closed"] } as const;
+/** The events this service consumes; a freeze closes the customer's pay-page links (D-152). */
+export const CONSUMED = {
+  "user.closed": userServiceEvents["user.closed"],
+  "security.block_set": authSecurityEvents["security.block_set"],
+} as const;
 
 async function cancelPoints(
   tx: Tx,
@@ -43,7 +48,10 @@ async function cancelPoints(
   return available;
 }
 
-export async function handleEvent(deps: Deps, body: unknown): Promise<"processed" | "duplicate"> {
+export async function handleEvent(
+  deps: Deps,
+  body: unknown,
+): Promise<"processed" | "duplicate" | "ignored"> {
   const type =
     body !== null && typeof body === "object"
       ? (body as Record<string, unknown>)["type"]
@@ -52,6 +60,12 @@ export async function handleEvent(deps: Deps, body: unknown): Promise<"processed
   const parsed = parseEvent(CONSUMED[type as keyof typeof CONSUMED] as EventDef, body);
   if (!parsed.ok) throw refuse("VALIDATION_FAILED");
   const event = parsed.event as Envelope;
+  if (event.type === "security.block_set")
+    return freezeLinks(deps, {
+      id: event.id,
+      occurredAt: event.occurredAt,
+      data: event.data as { subjectType: string; subjectId: string; kind: string },
+    });
   const userId = (event.data as { userId: string }).userId;
   // Stripe first, outside the transaction: a failure leaves the event to be retried.
   const customer = await deps.store.tx(SYSTEM, (tx) => tx.customer(userId));

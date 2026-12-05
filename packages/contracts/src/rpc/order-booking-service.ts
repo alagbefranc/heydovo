@@ -576,4 +576,18 @@ export const orderBookingMethods = defineMethods("order-booking-service", {
     errors: ["FORBIDDEN"],
     shape: "designed",
   },
+
+  getTrackLink: {
+    kind: "write",
+    // On order-booking's AgentApi (D-153): agent-orchestrator texts our short `track` link when the
+    // courier picks the order up, never the courier's raw URL. order-booking checks the order is the
+    // user's and a delivery, then asks auth-security for a `track` link (7 days, read-only).
+    callers: ["agent-orchestrator"],
+    input: z.strictObject({ refId: Uuid, userId: Uuid, idempotencyKey: IdempotencyKey }),
+    output: z.object({ url: HttpsUrl, expiresAt: IsoUtc }),
+    errors: ["NOT_FOUND", "UNAVAILABLE"],
+    sensitiveOutput: ["url"],
+    shape: "designed",
+    note: "D-153. NOT_FOUND: not this user's order, or not a delivery. On any failure the agent sends no link rather than the raw courier URL.",
+  },
 });

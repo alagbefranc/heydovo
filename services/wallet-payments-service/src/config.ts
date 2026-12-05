@@ -9,6 +9,8 @@ import { BaseEnv } from "./lib/env";
  *   takes a full test key (`sk_test_`, D-140); a full live key (`sk_live_`) is refused everywhere.
  * - STRIPE_WEBHOOK_SECRET, STRIPE_CONNECT_WEBHOOK_SECRET: the two endpoints' signing secrets.
  * - SECURE_PAGES_URL, VENDOR_PORTAL_URL: where Stripe returns the customer and the vendor owner.
+ * - PAY_LINK_MODE (D-152): `checkout` (the default; production until the owner flips it) or
+ *   `embedded` (our pay page with Stripe's Payment Element; staging). Anything else refuses.
  * None is ever logged (src/lib/logger.ts redacts every key that names a secret).
  */
 export const Config = BaseEnv.extend({
@@ -17,6 +19,7 @@ export const Config = BaseEnv.extend({
   STRIPE_CONNECT_WEBHOOK_SECRET: z.string().regex(/^whsec_[A-Za-z0-9_]{10,250}$/),
   SECURE_PAGES_URL: z.url({ protocol: /^https$/ }),
   VENDOR_PORTAL_URL: z.url({ protocol: /^https$/ }),
+  PAY_LINK_MODE: z.enum(["checkout", "embedded"]).default("checkout"),
 }).refine(
   (env) =>
     env.STRIPE_SECRET_KEY.startsWith(env.ENVIRONMENT === "prod" ? "rk_live_" : "rk_test_") ||

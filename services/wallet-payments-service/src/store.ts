@@ -20,8 +20,13 @@ export interface HoldRow {
   refType: RefType;
   refId: string;
   part: Part;
-  /** `card`: a PIN-approved hold on a saved card (D-089). `link`: paid by a payment link. */
-  kind: "card" | "link";
+  /**
+   * `card`: a PIN-approved hold on a saved card (D-089). `link`: paid at once by a payment link
+   * (Checkout, or a trades booking charged at once; the money sits in `user_hold`, released by
+   * refund). `link_auth`: a payment link authorised on our page (D-152), captured at fulfilment and
+   * voided on release like a card hold.
+   */
+  kind: "card" | "link" | "link_auth";
   /** The amount first held (approved, or paid by link). */
   heldCents: number;
   /** What may still be charged: the held amount less anything released or refunded before the charge. */
@@ -43,6 +48,8 @@ export interface HoldRow {
   commissionCents: number;
   createdAt: Date;
   capturedAt?: Date | undefined;
+  /** A link authorisation (`link_auth`): when it lapses at the bank (about 7 days). */
+  captureBefore?: Date | undefined;
 }
 
 export interface LinkRow {
@@ -54,8 +61,18 @@ export interface LinkRow {
   refId: string;
   part: Part;
   amountCents: number;
-  sessionId: string;
-  url: string;
+  /** A Checkout link (before D-152, or PAY_LINK_MODE=checkout); else `paymentIntentId`. */
+  sessionId?: string | undefined;
+  /** A link the pay page confirms with Stripe's Payment Element (D-152). */
+  paymentIntentId?: string | undefined;
+  /** What a payment becomes: `link` (paid at once) or `link_auth` (authorised, D-152). */
+  holdKind: "link" | "link_auth";
+  /** Declines on this link (card testing: cancelled after LINK_MAX_FAILURES). */
+  failedAttempts: number;
+  /** The summary bound into our `pay_link` link (D-152); a new summary is a new link. */
+  summaryHash?: string | undefined;
+  /** Checkout's URL; none for a link on our page (its `pay_link` token is kept nowhere here). */
+  url?: string | undefined;
   status: "open" | "paid" | "expired";
   expiresAt: Date;
   createdAt: Date;
@@ -187,6 +204,23 @@ export interface Tx {
   /** The ref's latest link for the part, any status. */
   linkFor(refType: RefType, refId: string, part: Part): Promise<LinkRow | undefined>;
   linkBySession(sessionId: string): Promise<LinkRow | undefined>;
+  linkByPaymentIntent(paymentIntentId: string): Promise<LinkRow | undefined>;
+  /** Counts one more decline on the link; returns the new count. */
+  /** One more decline on an open link; undefined when the link is no longer open. */
+  countLinkFailure(id: string): Promise<number | undefined>;
+  /**
+   * open → paid or expired, only if still open (waits for and loses to a concurrent change), so
+   * a link is paid or closed once, and a PaymentIntent is cancelled at Stripe only after its link
+   * closed here (review H1).
+   */
+  closeLink(id: string, status: "paid" | "expired"): Promise<boolean>;
+  /**
+   * A customer's PaymentIntent links made by `madeBy` (the freeze), not paid and within their 30
+   * minutes (D-152); a link made after the freeze is never touched by its redelivery.
+   */
+  liveIntentLinks(userId: string, now: Date, madeBy: Date): Promise<LinkRow[]>;
+  /** Open PaymentIntent links that expired before `before`, oldest first. */
+  expiredIntentLinks(before: Date, limit: number): Promise<LinkRow[]>;
   insertLink(row: LinkRow): Promise<void>;
   saveLinkStatus(id: string, status: LinkRow["status"]): Promise<void>;
 

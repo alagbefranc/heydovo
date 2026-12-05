@@ -5,8 +5,16 @@ import { walletPaymentsEvents } from "@heydovo/contracts";
 import { disputeClosed, DisputeNotOpenYet, disputeOpened } from "./chargebacks";
 import { emit, stableId, SYSTEM } from "./deps";
 import type { Deps } from "./deps";
-import { linkFailed, linkPaid, paymentFate, SendBackLater } from "./links";
+import {
+  AWAITING_CARD,
+  linkDeclined,
+  linkFailed,
+  linkPaid,
+  paymentFate,
+  SendBackLater,
+} from "./links";
 import { StripeId } from "./stripe";
+import type { LinkIntent } from "./stripe";
 import { verifyStripeSignature } from "./stripe-signature";
 
 /**
@@ -35,6 +43,18 @@ const SessionCompleted = z.object({
   currency: z.literal("cad"),
 });
 const SessionExpired = z.object({ id: StripeId("cs") });
+/** A link PaymentIntent's event (D-152): only ours (`purpose: order_link`) is read further. */
+const LinkIntentEvent = z.object({
+  id: StripeId("pi"),
+  metadata: z.object({ purpose: z.literal("order_link") }),
+});
+/** The PaymentIntent event a link's payment arrives with, by what the link's hold will be. */
+const PAID_EVENT = {
+  "payment_intent.amount_capturable_updated": { kind: "link_auth", status: "requires_capture" },
+  "payment_intent.succeeded": { kind: "link", status: "succeeded" },
+} as const;
+const isPaidEvent = (type: string): type is keyof typeof PAID_EVENT =>
+  Object.hasOwn(PAID_EVENT, type);
 const SetupSucceeded = z.object({ customer: StripeId("cus"), payment_method: StripeId("pm") });
 /** Stripe names disputes `du_` (its test mode, 2026-12-04) and `dp_` (older ones): both. */
 const DisputeId = StripeId("du", "dp");
@@ -136,6 +156,57 @@ export async function handleStripeWebhook(
   }
   // A payment on our link that cannot be held goes straight back to the card, never kept.
   let sentBack = false;
+  // A link PaymentIntent (D-152): re-read from Stripe, checked against the link, before anything.
+  let intent: { pi: LinkIntent; ok: boolean } | undefined;
+  const linkIntent = event.type.startsWith("payment_intent.")
+    ? LinkIntentEvent.safeParse(event.data.object)
+    : undefined;
+  if (linkIntent?.success === true && isPaidEvent(event.type)) {
+    const expected = PAID_EVENT[event.type];
+    const link = await deps.store.tx(SYSTEM, (tx) => tx.linkByPaymentIntent(linkIntent.data.id));
+    if (link?.holdKind === expected.kind) {
+      let pi: LinkIntent;
+      try {
+        pi = await deps.stripe.readLinkIntent(link.paymentIntentId ?? "");
+      } catch {
+        return { status: 500, outcome: "retry" };
+      }
+      // Stale (an authorisation since captured or cancelled): nothing to do.
+      if (pi.status === expected.status) {
+        const amount =
+          expected.kind === "link_auth" ? pi.amountCapturableCents : pi.amountReceivedCents;
+        const ok =
+          pi.amountCents === link.amountCents &&
+          amount === link.amountCents &&
+          pi.currency === "cad" &&
+          pi.holdId === link.holdId;
+        intent = { pi, ok };
+        const paid = {
+          paymentIntentId: pi.id,
+          amountCents: ok ? link.amountCents : -1,
+          authorisedAt: pi.authorisedAt,
+        };
+        if ((await paymentFate(deps, paid)) === "send_back") {
+          try {
+            if (expected.kind === "link_auth") {
+              await deps.stripe.cancelPaymentIntent(pi.id, `wallet:send-back:${pi.id}`);
+            } else {
+              await deps.stripe.createRefund({
+                paymentIntentId: pi.id,
+                amountCents: pi.amountReceivedCents,
+                idempotencyKey: `wallet:send-back:${pi.id}`,
+                refundId: event.id,
+              });
+            }
+          } catch {
+            return { status: 500, outcome: "retry" };
+          }
+          log.error("payment sent back", { reason: "not_holdable", type: event.type });
+          sentBack = true;
+        }
+      }
+    }
+  }
   if (
     event.type === "checkout.session.completed" ||
     event.type === "checkout.session.async_payment_succeeded"
@@ -170,7 +241,14 @@ export async function handleStripeWebhook(
       SYSTEM,
       async (tx) => {
         if (!(await tx.recordStripeEvent(event.id, event.type))) return "duplicate";
-        if (sentBack) return "sent_back";
+        if (sentBack) {
+          // Its link is spent: closed, so the sweep does not wait on it (security review M2).
+          if (intent !== undefined) {
+            const link = await tx.linkByPaymentIntent(intent.pi.id);
+            if (link !== undefined) await tx.closeLink(link.id, "expired");
+          }
+          return "sent_back";
+        }
         const o = event.data.object;
         switch (event.type) {
           case "checkout.session.completed":
@@ -187,6 +265,31 @@ export async function handleStripeWebhook(
               },
               correlationId,
             );
+          }
+          case "payment_intent.amount_capturable_updated":
+          case "payment_intent.succeeded": {
+            if (intent === undefined) return "ignored";
+            return linkPaid(
+              tx,
+              deps,
+              {
+                paymentIntentId: intent.pi.id,
+                amountCents: intent.ok ? intent.pi.amountCents : -1,
+                authorisedAt: intent.pi.authorisedAt,
+              },
+              correlationId,
+            );
+          }
+          case "payment_intent.payment_failed": {
+            if (linkIntent?.success !== true) return "ignored";
+            return linkDeclined(tx, deps, linkIntent.data.id, correlationId);
+          }
+          case "payment_intent.canceled": {
+            // Cancelled at Stripe (the sweep, a replaced amount, declines, the dashboard).
+            if (linkIntent?.success !== true) return "ignored";
+            const link = await tx.linkByPaymentIntent(linkIntent.data.id);
+            if (link === undefined || !(await tx.closeLink(link.id, "expired"))) return "ignored";
+            return "expired";
           }
           case "checkout.session.expired": {
             const s = SessionExpired.safeParse(o);
@@ -280,6 +383,21 @@ export async function handleStripeWebhook(
       return { status: 500, outcome: "retry" };
     }
     throw error;
+  }
+  // Card testing (D-152): a decline on a closed link (its 5th decline above, under the row's lock,
+  // or a close whose cancel at Stripe failed) cancels its PaymentIntent now, and again on a
+  // redelivery until Stripe confirms (reviews M1).
+  if (linkIntent?.success === true && event.type === "payment_intent.payment_failed") {
+    try {
+      const link = await deps.store.tx(SYSTEM, (tx) => tx.linkByPaymentIntent(linkIntent.data.id));
+      if (link?.status === "expired") {
+        const pi = await deps.stripe.readLinkIntent(linkIntent.data.id);
+        if (AWAITING_CARD.has(pi.status))
+          await deps.stripe.cancelPaymentIntent(pi.id, `wallet:link-cancel:${link.holdId}`);
+      }
+    } catch {
+      return { status: 500, outcome: "retry" };
+    }
   }
   log.info("stripe webhook", { type: event.type, outcome });
   return { status: 200, outcome };
