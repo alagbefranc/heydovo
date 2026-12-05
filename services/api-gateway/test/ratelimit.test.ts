@@ -203,24 +203,38 @@ describe("the real Workers rate limiting binding", () => {
     const gateway = gatewayFromEnv(env, {
       fetch: () => Promise.reject(new Error("no network in tests")),
     });
+    // The limiter counts in fixed 60 s windows aligned to the wall clock (miniflare's
+    // RateLimiterObject: epoch = floor(now / period)), so a run that crosses a minute starts
+    // counting from zero mid-run and proves nothing either way. Such a run is discarded and run
+    // again with a fresh IP. A run takes well under a second; workerd's clock moves only on I/O, so
+    // the first reading can be stale and discard a run needlessly, never accept a crossing one.
+    const minute = () => Math.floor(Date.now() / 60_000);
     // A fresh IP each run, so a re-run within the limiter's minute starts from zero.
-    const ip = `192.0.2.${String(1 + Math.floor(Math.random() * 250))}`;
-    const statuses: number[] = [];
-    for (let i = 0; i < 12; i++) {
-      const response = await gateway(
-        new Request("https://api.heydovo.test/api/auth-security-service/verifyPin", {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            "cf-connecting-ip": ip,
-          },
-          body: JSON.stringify({ pin: "4821" }),
-          // As Cloudflare's edge sets it, so the IP is trusted and counted.
-          cf: { country: "CA" },
-        }),
-      );
-      statuses.push(response.status);
+    const firstIp = 1 + Math.floor(Math.random() * 240);
+    let statuses: number[] = [];
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const ip = `192.0.2.${String(firstIp + attempt)}`;
+      const startedIn = minute();
+      statuses = [];
+      for (let i = 0; i < 12; i++) {
+        const response = await gateway(
+          new Request("https://api.heydovo.test/api/auth-security-service/verifyPin", {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              "cf-connecting-ip": ip,
+            },
+            body: JSON.stringify({ pin: "4821" }),
+            // As Cloudflare's edge sets it, so the IP is trusted and counted.
+            cf: { country: "CA" },
+          }),
+        );
+        statuses.push(response.status);
+      }
+      if (minute() === startedIn) break;
+      statuses = [];
     }
+    expect(statuses, "every attempt crossed a minute boundary").not.toHaveLength(0);
     expect(statuses).toEqual([...Array<number>(10).fill(403), 429, 429]);
   });
 });
