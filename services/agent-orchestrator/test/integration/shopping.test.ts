@@ -164,6 +164,48 @@ describe.skipIf(skip !== undefined)(`shopping over real bindings (${skip ?? "rea
     expect(ctx.state.pending).toBeUndefined();
   });
 
+  it("search_services finds the trade when the model guesses a category no pro uses (not 'service down')", async () => {
+    const ctx = shopper();
+    const search = (category: string | null) =>
+      runTool(
+        "search_services",
+        JSON.stringify({
+          need: "leak under the kitchen sink",
+          category,
+          at: null,
+          emergency: false,
+        }),
+        ctx,
+      );
+    for (const category of ["plumbing", "plumber", null]) {
+      const out = await search(category);
+      expect(out.result).toMatchObject({ ok: true });
+      // Only a category that was set aside says so; each pro names its own trade.
+      expect(out.result["categorySetAside"]).toBe(category === "plumber" ? true : undefined);
+      expect(out.result["pros"]).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ proName: "Fix-It", category: "plumbing" }),
+        ]),
+      );
+    }
+  });
+
+  it("no pro offered at that time is 'no_pros_found', and ends an earlier emergency search", async () => {
+    const ctx = shopper();
+    ctx.state.emergency = { serviceIds: [seed.tradeServiceId], until: Date.now() + 3_600_000 };
+    // In two years the trade's documents (one year) have expired, so vendor-service offers no one.
+    const at = new Date(Date.now() + 2 * 365 * 86_400_000).toISOString();
+    for (const category of ["plumbing", "plumber"]) {
+      const out = await runTool(
+        "search_services",
+        JSON.stringify({ need: "leak under the kitchen sink", category, at, emergency: false }),
+        ctx,
+      );
+      expect(out.result).toEqual({ ok: false, error: "no_pros_found" });
+    }
+    expect(ctx.state.emergency).toBeUndefined();
+  });
+
   it("create_booking_draft: the trade's free slot, order-booking's priced booking, summary.booking", async () => {
     const ctx = shopper();
     const pro = handleFor(ctx.state, "pro", seed.tradeId);

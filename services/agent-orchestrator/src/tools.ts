@@ -619,16 +619,40 @@ const RUNNERS: { [N in Phase1Tool]: (args: Args<N>, ctx: ToolContext) => Promise
     const point = home?.address.point;
     if (zone === undefined || point === undefined) return fail("no_address");
     const category = CategorySlug.safeParse(args.category);
-    const out = await ctx.services.catalogue.searchServices(
-      {
-        need: args.need,
-        ...(category.success ? { category: category.data } : {}),
-        userPoint: point,
-        at: args.at ?? new Date(ctx.now).toISOString(),
-        emergency: args.emergency,
-      },
-      { correlationId: ctx.correlationId },
-    );
+    const catalogue = ctx.services.catalogue;
+    const search = (slug?: string) =>
+      catalogue.searchServices(
+        {
+          need: args.need,
+          ...(slug === undefined ? {} : { category: slug }),
+          userPoint: point,
+          at: args.at ?? new Date(ctx.now).toISOString(),
+          emergency: args.emergency,
+        },
+        { correlationId: ctx.correlationId },
+      );
+    const notServed = (error: unknown) => error instanceof RpcError && error.code === "NOT_SERVED";
+    let out;
+    let categorySetAside = false;
+    try {
+      try {
+        out = await search(category.success ? category.data : undefined);
+      } catch (error) {
+        // The model guesses the category (no list is given to it): one no pro uses finds no one,
+        // so search again on the need alone.
+        if (!category.success || !notServed(error)) throw error;
+        categorySetAside = true;
+        out = await search();
+      }
+    } catch (error) {
+      // No pro is offered at the address at that time (out of area, closed, no free slot, paused
+      // or documents expired then): say so, never "unavailable". An old emergency search ends here.
+      if (notServed(error)) {
+        delete ctx.state.emergency;
+        return fail("no_pros_found");
+      }
+      throw error;
+    }
     // A booking of one of these services soon after is an emergency one (the call-out fee differs).
     if (args.emergency)
       ctx.state.emergency = {
@@ -640,11 +664,14 @@ const RUNNERS: { [N in Phase1Tool]: (args: Args<N>, ctx: ToolContext) => Promise
       result: {
         ok: true,
         now: localNow(ctx.now, zone),
+        // The category was set aside: these may be another trade, named by each pro's category.
+        ...(categorySetAside ? { categorySetAside: true } : {}),
         pros: out.items.map((hit) => ({
           service: handleFor(ctx.state, "service", hit.serviceId),
           pro: handleFor(ctx.state, "pro", hit.vendorId),
           proName: hit.vendorName,
           name: hit.name,
+          category: hit.category,
           calloutFee: dollars(hit.calloutFeeCents),
           arrivesAt: hit.arrivalAt ?? null,
           rating: hit.rating ?? null,

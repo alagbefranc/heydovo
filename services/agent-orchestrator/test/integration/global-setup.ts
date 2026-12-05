@@ -74,6 +74,7 @@ export interface Seed {
   /** A trade (service vendor) with one service and one free slot two days ahead. */
   tradeId: string;
   tradeServiceId: string;
+  tradeLocationId: string;
 }
 
 const IMAGE =
@@ -195,6 +196,7 @@ export default function setup(project: TestProject): () => void {
       shopperId: uuidv7(),
       tradeId: uuidv7(),
       tradeServiceId: uuidv7(),
+      tradeLocationId: uuidv7(),
     };
     // Other services' rows, as they would have written them: as the image's superuser (no RLS).
     execFileSync("psql", ["-X", "-q", "-At", "-v", "ON_ERROR_STOP=1"], {
@@ -250,6 +252,20 @@ export default function setup(project: TestProject): () => void {
           hourly_rate_cents, callout_fee_cents, emergency_callout_fee_cents)
           values ('${seed.tradeServiceId}', '${seed.tradeId}', 'plumbing', 'Leak repair', 'hourly',
           9000, 9900, 14900);
+        -- What vendor-service needs to offer the trade (D-147 era fix: search_services over real bindings).
+        insert into vendors.vendor_categories (vendor_id, category) values ('${seed.tradeId}', 'plumbing');
+        insert into vendors.vendor_locations (id, vendor_id, line1, city, province, postal_code, geom,
+          timezone, pickup_enabled, delivery_enabled, delivery_radius_m, service_area) values
+          ('${seed.tradeLocationId}', '${seed.tradeId}', '3 Main St', 'Winnipeg', 'MB', 'R3C 1A3',
+          'SRID=4326;POINT(-97.1484 49.8951)', 'America/Winnipeg', false, false, 0,
+          'SRID=4326;MULTIPOLYGON(((-97.3 49.8,-97.0 49.8,-97.0 50.0,-97.3 50.0,-97.3 49.8)))');
+        insert into vendors.vendor_hours (location_id, weekday, opens, closes)
+          select '${seed.tradeLocationId}', d, '00:00', '23:59:59' from generate_series(0, 6) d;
+        insert into vendors.vendor_documents (id, vendor_id, kind, r2_key, content_type, size_bytes,
+          expires_at, status, reviewed_by, reviewed_at)
+          select id, '${seed.tradeId}', kind, 'vendors/${seed.tradeId}/documents/' || id, 'application/pdf',
+            1000, (now() + interval '1 year')::date, 'approved', '${uuidv7()}', now()
+          from (values ('${uuidv7()}'::uuid, 'insurance_liability'), ('${uuidv7()}'::uuid, 'licence_plumbing')) d(id, kind);
         -- The owner of order D4821, on the number bindings.test.ts texts from (D-135 item 3).
         insert into users.users (id, phone_e164, first_name, status, onboarding_step,
           phone_verified_at, pin_set_at, email_saved_at, verified_at)
