@@ -174,7 +174,19 @@ export async function runTool(
   const mapped = mapHandles(name, args as Record<string, unknown>, ctx.state);
   if (mapped === undefined) return fail("unknown_reference");
   const parsed = AGENT_TOOLS[name].input.safeParse(mapped);
-  if (!parsed.success) return fail("invalid_arguments");
+  if (!parsed.success) {
+    // The schema's own field names only (a path never holds a value), so the model can fix them.
+    const fields = [
+      ...new Set(
+        parsed.error.issues
+          .map((issue) => issue.path.join("."))
+          .filter((p) => /^[A-Za-z0-9.]+$/.test(p)),
+      ),
+    ].slice(0, 5);
+    return {
+      result: { ok: false, error: "invalid_arguments", ...(fields.length > 0 ? { fields } : {}) },
+    };
+  }
   try {
     return await RUNNERS[name](parsed.data as never, ctx);
   } catch (error) {

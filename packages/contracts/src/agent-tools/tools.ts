@@ -12,7 +12,7 @@ import {
   text,
   Uuid,
 } from "../common/primitives";
-import { defineTools } from "./define";
+import { defineTools, MODEL_HINTS } from "./define";
 
 /**
  * The agent's tools (docs/CONTRACTS.md, "Agent tools"). `input` is only what the model supplies.
@@ -30,7 +30,10 @@ const ToolAddress = z.strictObject({
   line2: text(120).nullable(),
   city: text(80),
   province: Province,
-  postalCode: PostalCode,
+  // Strict mode drops the pattern, so the model is told the format (owner, 2026-12-05).
+  postalCode: PostalCode.clone().register(MODEL_HINTS, {
+    description: "Canadian postal code written like K1A 0B1 (with the space)",
+  }),
   notes: text(200).nullable(),
 });
 

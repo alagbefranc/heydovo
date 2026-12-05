@@ -194,3 +194,39 @@ describe("the model relay carries every tool", () => {
     }
   });
 });
+
+describe("what the model is told about an address (owner, 2026-12-05)", () => {
+  it("the postal code's format is described, since strict mode drops the pattern", () => {
+    const fn = toOpenAiFunction(AGENT_TOOLS.save_onboarding_field) as unknown as {
+      parameters: {
+        properties: {
+          address: { anyOf: { properties?: Record<string, { description?: string }> }[] };
+        };
+      };
+    };
+    const address = fn.parameters.properties.address.anyOf.find((s) => s.properties !== undefined);
+    expect(address?.properties?.["postalCode"]?.description).toContain("K1A 0B1");
+  });
+
+  it("the only descriptions inside any tool's parameters are the postal hint", () => {
+    const found: string[] = [];
+    const walk = (node: unknown): void => {
+      if (Array.isArray(node)) node.forEach(walk);
+      else if (node !== null && typeof node === "object")
+        for (const [key, value] of Object.entries(node)) {
+          if (key === "description" && typeof value === "string") found.push(value);
+          else walk(value);
+        }
+    };
+    const withHint: string[] = [];
+    for (const def of Object.values(AGENT_TOOLS)) {
+      const before = found.length;
+      walk(toOpenAiFunction(def).parameters);
+      if (found.length > before) withHint.push(def.name);
+    }
+    expect(new Set(found)).toEqual(
+      new Set(["Canadian postal code written like K1A 0B1 (with the space)"]),
+    );
+    expect(withHint.sort()).toEqual(["save_onboarding_field", "update_address"]);
+  });
+});

@@ -114,12 +114,19 @@ export interface OpenAiFunction {
 }
 
 /**
+ * Descriptions written for the model, on a tool field whose format strict mode cannot carry (a
+ * pattern is dropped). The only metadata the model sees: the shared schemas' ids and notes never
+ * reach it.
+ */
+export const MODEL_HINTS = z.registry<{ description: string }>();
+
+/**
  * The function definition to give OpenAI, in strict mode. Formats, patterns and ranges are left
  * out of it on purpose: the model's arguments are untrusted and are always validated again with
  * the tool's own zod schema (`def.input`) before anything is called.
  */
 export function toOpenAiFunction(def: ToolDef): OpenAiFunction {
-  const schema = z.toJSONSchema(def.input, { metadata: z.registry() });
+  const schema = z.toJSONSchema(def.input, { metadata: MODEL_HINTS });
   return {
     name: def.name,
     description: def.description,
