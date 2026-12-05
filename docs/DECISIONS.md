@@ -1395,6 +1395,11 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
   2. **"Before the summary (Recommended)":** a delivery draft for a customer with no phone at user-service (`getCourierContact` NOT_FOUND) is refused before the summary with PHONE_REQUIRED (422; a new error code, additive, on those three methods), so Dovo asks for a phone or offers pickup. Pickup drafts never need either; nothing is written.
 - **Status:** Approved. Built 2026-12-04 in order-booking-service (the store's phone through vendor-service's `getPickupLocation`, the customer's through user-service's `getCourierContact`, both read before the courier is quoted; real tests through the vendor-service and user-service Workers, test/bindings/flows.test.ts).
 
+### D-137 The real Uber suite when Uber's test couriers are busy
+- **Question:** on the evening of 2026-12-04 Uber Direct's test app answered every quote on the suite's test route with `address_undeliverable_limited_couriers` ("all couriers are currently busy"), so the real Uber suite failed on every branch with no change of ours. D-126 says a missing dependency fails in CI rather than skipping.
+- **Decision** (the owner, 2026-12-04, "Skip with reason (Recommended)"): before the suite starts, one quote on its own made-up route is asked; when Uber answers exactly that code, the suite is skipped with that reason, in CI too. Every other answer, error or failure runs the suite and fails it as before. An exception to D-126 for this one provider-side condition only.
+- **Status:** Approved. Built in delivery-service's test/integration (global-setup probe, test/uber-busy.test.ts); the skip prints a warning; a probe answer in live mode stops the run (D-127). docs/TESTING.md, the delivery-service CLAUDE.md and the workflow comment follow it.
+
 ### D-138 Unconfirmed tax rates on staging, and what trades bookings need
 - **Question:** open items of D-136's build (docs/PENDING.md, 2026-12-04): order-booking prices no draft anywhere, since the tax rates wait on the accountant; and `createBookingDraft` needs the service's name and call-out fee, which no catalogue-quotes method gives order-booking, and a table for bookings.
 - **Decision** (the owner, 2026-12-04, each answer quoted):
