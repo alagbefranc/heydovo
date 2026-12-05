@@ -6,8 +6,8 @@ name: Staging seed (staging)
 # and refuses any database but the staging project. Idempotent: a re-run adds only what is missing
 # (the plumber's slots for days not yet seeded). Output: counts. Started by hand from the default
 # branch, in `staging-infra` (the owner approves each run), with the same connection and network
-# steps as "Database (staging)". delivery-service's settings (`scripts/staging-seed.py kv`) are a
-# Wrangler step run separately: this environment's token is not scoped to KV.
+# steps as "Database (staging)". delivery-service's `settings:v1` is Terraform's
+# (infra/CLAUDE.md, KV), not this seed's.
 on:
   workflow_dispatch:
 

@@ -16,20 +16,15 @@
        Idempotent: a row already there is never changed; a re-run adds only what is missing (and
        the slots of days not yet seeded). Nothing is seeded in user-service: its served-area check
        is a stand-in that fails closed until admin-service exists (docs/PENDING.md).
-  kv   delivery-service's settings (`settings:v1` in staging's CONFIG_KV) from
-       infra/terraform/modules/platform/settings-defaults.json (the contract's defaults, kept equal
-       by a packages/contracts test), only when the key is absent: admin-service owns it after.
 
 Refuses anything but the staging project (ref below) over verified TLS, before connecting.
 Credentials only from the environment: PGHOST (the session pooler), PGUSER
-(postgres.<staging ref>), PGPASSWORD, PGSSLMODE=verify-full, PGSSLROOTCERT; `kv` runs Wrangler,
-which reads CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID or its own login. Prints counts only.
+(postgres.<staging ref>), PGPASSWORD, PGSSLMODE=verify-full, PGSSLROOTCERT. Prints counts only.
+delivery-service's `settings:v1` is not seeded here: Terraform writes it (infra/CLAUDE.md, KV).
 
   python3 scripts/staging-seed.py db     (.github/workflows/staging-seed.yml runs it)
-  python3 scripts/staging-seed.py kv
 """
 import argparse
-import json
 import os
 import re
 import subprocess
@@ -38,8 +33,6 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # heydovo-staging; not secret (it is part of every URL of the project).
 STAGING_REF = "ednytqndxmqbiuuukxbr"
-SETTINGS_FILE = os.path.join(ROOT, "infra", "terraform", "modules", "platform", "settings-defaults.json")
-SETTINGS_KEY = "settings:v1"
 TIMEZONE = "America/Toronto"
 
 
@@ -345,38 +338,10 @@ def require_staging(env) -> None:
         raise SystemExit("Set PGPASSWORD")
 
 
-def ensure_settings() -> None:
-    """delivery-service's settings in staging's CONFIG_KV, only when absent."""
-    cwd = os.path.join(ROOT, "services", "delivery-service")
-    flags = ["--binding", "CONFIG_KV", "--env", "staging", "--remote"]
-    listed = subprocess.run(["npx", "--no-install", "wrangler", "kv", "key", "list", "--prefix", SETTINGS_KEY, *flags],
-                            cwd=cwd, text=True, capture_output=True)
-    if listed.returncode != 0:
-        print(listed.stderr.strip(), file=sys.stderr)
-        raise SystemExit("Could not list staging's CONFIG_KV; nothing written")
-    out = listed.stdout
-    try:
-        keys, _ = json.JSONDecoder().raw_decode(out[out.index("["):])
-    except ValueError:
-        raise SystemExit("Wrangler's key list was not JSON; nothing written") from None
-    if any(isinstance(k, dict) and k.get("name") == SETTINGS_KEY for k in keys):
-        print(f"{SETTINGS_KEY}: already set, kept")
-        return
-    put = subprocess.run(["npx", "--no-install", "wrangler", "kv", "key", "put", SETTINGS_KEY, "--path", SETTINGS_FILE,
-                          *flags], cwd=cwd, text=True, capture_output=True)
-    if put.returncode != 0:
-        print(put.stderr.strip(), file=sys.stderr)
-        raise SystemExit(f"{SETTINGS_KEY} was not written")
-    print(f"{SETTINGS_KEY}: written from settings-defaults.json")
-
-
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="The staging seed (D-139)")
-    parser.add_argument("part", choices=["db", "kv"])
+    parser.add_argument("part", choices=["db"])
     args = parser.parse_args(argv)
-    if args.part == "kv":
-        ensure_settings()
-        return 0
     require_staging(os.environ)
     for line in seed_database():
         print(line)

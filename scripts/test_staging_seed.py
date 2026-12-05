@@ -6,7 +6,6 @@ Workers, in services/order-booking-service (scripts/test-pg.sh).
   python3 -m unittest discover -s scripts -p 'test_*.py'
 """
 import importlib.util
-import json
 import os
 import re
 import unittest
@@ -127,40 +126,6 @@ class MadeUpData(unittest.TestCase):
         self.assertEqual(seed.lit(12), "12")
         with self.assertRaises(ValueError):
             seed.lit("a\\b")
-
-
-class Settings(unittest.TestCase):
-    def test_the_checked_in_defaults_are_json(self):
-        with open(seed.SETTINGS_FILE, encoding="utf-8") as f:
-            self.assertEqual(json.load(f)["serviceFeeCents"], 250)
-
-    def test_writes_only_when_absent(self):
-        calls = []
-
-        def run(argv, **_):
-            calls.append(argv)
-            out = "[]" if "list" in argv else ""
-            return mock.Mock(returncode=0, stdout=out, stderr="")
-
-        with mock.patch.object(seed.subprocess, "run", side_effect=run):
-            seed.ensure_settings()
-        self.assertEqual(len(calls), 2)
-        put = calls[1]
-        self.assertEqual(put[:6], ["npx", "--no-install", "wrangler", "kv", "key", "put"])
-        for flag in ("--binding", "CONFIG_KV", "--env", "staging", "--remote", "--path", seed.SETTINGS_FILE):
-            self.assertIn(flag, put)
-
-    def test_leaves_an_existing_value(self):
-        calls = []
-
-        def run(argv, **_):
-            calls.append(argv)
-            return mock.Mock(returncode=0, stdout=json.dumps([{"name": "settings:v1"}]), stderr="")
-
-        with mock.patch.object(seed.subprocess, "run", side_effect=run):
-            seed.ensure_settings()
-        self.assertEqual(len(calls), 1)
-        self.assertIn("list", calls[0])
 
 
 if __name__ == "__main__":
