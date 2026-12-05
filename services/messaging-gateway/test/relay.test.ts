@@ -182,8 +182,9 @@ describe("relayModel: the request to Telnyx", () => {
     );
     expect(r?.body).toMatchObject({
       model: KIMI,
-      // D-117: the number's remaining allowance less the prompt estimate; thinking is not capped.
-      max_tokens: 60_000 - estimate(i),
+      // D-117: the number's remaining allowance less the prompt estimate, capped at the model's
+      // 64,000; a fresh verified number (200,000 a day, D-148) gets the model cap.
+      max_tokens: 64_000,
       region: "USA",
       mode: "strict",
       stream: false,
@@ -208,12 +209,13 @@ describe("relayModel: the request to Telnyx", () => {
     expect(s.requests[0]?.body["max_tokens"]).toBe(120);
   });
 
-  it("the contract refuses another model, maxTokens over 60,000, a region or a user field", () => {
+  it("the contract refuses another model, maxTokens over 64,000, a region or a user field", () => {
     const schema = messagingGatewayMethods.relayModel.input;
     expect(schema.safeParse(input()).success).toBe(true);
+    expect(schema.safeParse(input({ maxTokens: 64_000 })).success).toBe(true);
     for (const bad of [
       { model: "meta-llama/Llama-3.3-70B-Instruct" },
-      { maxTokens: 60_001 },
+      { maxTokens: 64_001 },
       { region: "EU" },
       { user: "u-1" },
     ]) {
@@ -324,7 +326,7 @@ describe("relayModel: failure (D-078 rule 8)", () => {
     "%s: the model most likely never ran: charged the prompt estimate at the input price, then the retry and fallback",
     async (_n, reply) => {
       const s = setup([reply]);
-      const i = input();
+      const i = input({ verified: false });
       expect(await relayModel(s.deps, i)).toEqual({ status: "refused", reason: "model_failed" });
       expect(s.requests.map((r) => r.body["model"])).toEqual([KIMI, KIMI, GLM]);
       const e = estimate(i);
@@ -335,9 +337,9 @@ describe("relayModel: failure (D-078 rule 8)", () => {
       expect([...s.mem.usage.values()][0]?.tokens).toBe(3 * e);
       // Each later try's max_tokens is recomputed from what the earlier ones were charged.
       expect(s.requests.map((r) => r.body["max_tokens"])).toEqual([
-        60_000 - e,
-        60_000 - 2 * e,
-        60_000 - 3 * e,
+        40_000 - e,
+        40_000 - 2 * e,
+        40_000 - 3 * e,
       ]);
     },
   );
@@ -350,13 +352,13 @@ describe("relayModel: failure (D-078 rule 8)", () => {
     "%s: charged the prompt estimate + min(max_tokens, 3,000) as an estimate, then the retry",
     async (_n, reply) => {
       const s = setup([reply, ok("Hello")]);
-      const i = input();
+      const i = input({ verified: false });
       expect((await relayModel(s.deps, i)).status).toBe("ok");
       const e = estimate(i);
       expect(s.mem.spend.get(DAY)?.estimated).toBe(
         Math.ceil((e * 2_700_000 + 3_000 * 13_500_000) / 1e6),
       );
-      expect(s.requests[1]?.body["max_tokens"]).toBe(60_000 - (e + 3_000) - e);
+      expect(s.requests[1]?.body["max_tokens"]).toBe(40_000 - (e + 3_000) - e);
     },
   );
 
@@ -457,7 +459,7 @@ describe("relayModel: per-number budgets (D-109 item 2)", () => {
   );
 
   it.each([
-    [true, 60_000],
+    [true, 200_000], // D-148 (was 60,000, D-109 item 2)
     [false, 40_000],
   ])("verified %s: %i tokens a day, prompt and completion together", async (verified, tokens) => {
     const e = estimate(input({ verified }));
@@ -493,12 +495,27 @@ describe("relayModel: per-number budgets (D-109 item 2)", () => {
     const e = estimate(input());
     // Bad replies that Telnyx billed 3,000 and then 500 tokens, then an answer.
     const s = setup([ok("", {}, [1_000, 2_000]), ok("", {}, [400, 100]), ok("Salut")]);
+    expect((await relayModel(s.deps, input({ verified: false }))).status).toBe("ok");
+    expect(s.requests.map((r) => r.body["max_tokens"])).toEqual([
+      40_000 - e,
+      40_000 - 3_000 - e,
+      40_000 - 3_000 - 500 - e,
+    ]);
+  });
+
+  it("a verified number (200,000 a day, D-148) with 100,000 used is still served; max_tokens never above 64,000", async () => {
+    const e = estimate(input());
+    // 100,000 used, then 150,000: the model cap binds first, then what is left of the day.
+    const s = setup([ok("a", {}, [100_000, 0]), ok("b", {}, [50_000, 0]), ok("c", {}, [e, 0])]);
+    expect((await relayModel(s.deps, input())).status).toBe("ok");
+    expect((await relayModel(s.deps, input())).status).toBe("ok");
     expect((await relayModel(s.deps, input())).status).toBe("ok");
     expect(s.requests.map((r) => r.body["max_tokens"])).toEqual([
-      60_000 - e,
-      60_000 - 3_000 - e,
-      60_000 - 3_000 - 500 - e,
+      64_000,
+      64_000,
+      200_000 - 150_000 - e,
     ]);
+    for (const r of s.requests) expect(r.body["max_tokens"]).toBeLessThanOrEqual(64_000);
   });
 
   it("estimates the prompt from UTF-8 bytes, not characters", async () => {
