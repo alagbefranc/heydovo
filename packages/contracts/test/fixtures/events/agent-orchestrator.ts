@@ -17,6 +17,7 @@ export const agentOrchestratorEventFixtures: EventFixtures<typeof agentOrchestra
     valid: [
       { ...handoff, reason: "staff_ended" },
       { ...handoff, reason: "timed_out" },
+      { ...handoff, reason: "user_ended" },
     ],
     invalid: [handoff, { userId: sample.userId, reason: "staff_ended" }],
   },

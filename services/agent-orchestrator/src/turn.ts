@@ -6,7 +6,7 @@ import { classifierMessages, parseVerdict } from "./consent";
 import type { Logger } from "./lib/logger";
 import { fromTemplate } from "./messages";
 import type { Outgoing } from "./messages";
-import { detectLocale, emergencyHazard, redactionReply } from "./prechecks";
+import { asksForDovo, detectLocale, emergencyHazard, redactionReply } from "./prechecks";
 import { buildMessages, customerTurn, untrusted } from "./prompt";
 import type { AccountNote } from "./prompt";
 import { allowSetFrom, filterReply } from "./reply-filter";
@@ -19,7 +19,8 @@ import type { RedactionKind, RelayMessage, UserProfile } from "./types";
 
 /**
  * One customer turn (this folder's CLAUDE.md, "Flow per inbound message"), in this order:
- * 1. the checks that need no model: emergency words, the `secret.*` templates, a human takeover;
+ * 1. the checks that need no model: emergency words, the `secret.*` templates, a human takeover
+ *    (silent, unless the whole message asks for Dovo back, D-150);
  * 2. a summary approved by its button or an obvious word: our code texts the link, no model;
  * 3. the model through the relay; a refusal (the kill switch, a budget) gets the fixed reply and
  *    a failure `error.generic` (D-075, D-078 rule 8), with no model text;
@@ -57,6 +58,7 @@ export interface TurnOutcome {
     | "onboarding"
     | "cancel_fast_path"
     | "handoff_active"
+    | "handoff_ended"
     | "unsupported"
     | "consent_fast_path"
     | "fixed_reply"
@@ -77,9 +79,12 @@ export interface TurnLogFacts {
   completionTokens: number;
   /** Orders and bookings this turn learned about, for status updates (agent.routes). */
   routes: RouteNote[];
-  /** A handoff this turn started (handoff.requested), or the one its timeout ended (handoff.ended). */
+  /**
+   * A handoff this turn started (handoff.requested), or the one it ended (handoff.ended): by its
+   * timeout, or by the customer asking for Dovo back (D-150).
+   */
   handoff?: { userId: string; reason: "user_asked" | "clarification_failed" | "frustration" };
-  handoffEnded?: { userId: string };
+  handoffEnded?: { userId: string; reason: HandoffEnd };
   /** The sender's user id, once user-service answered (agent.conversations.user_id). */
   userId?: string;
   /** This turn found a new person on the number (D-135 item 3): the earlier one's rows leave. */
@@ -92,6 +97,9 @@ export interface TurnLogFacts {
  * has no way yet to end one itself.
  */
 export const HANDOFF_TIMEOUT_MS = 24 * 60 * 60 * 1000;
+
+/** How a handoff ended here (packages/contracts `HandoffEndReason`; `staff_ended` is admin's). */
+type HandoffEnd = "timed_out" | "user_ended";
 
 /** A message that is only HELP or AIDE (D-048): the carrier-required help, no model. */
 const HELP_WORDS = new Set(["help", "aide"]);
@@ -166,12 +174,24 @@ export async function runTurn(
   // A new person on the number is noticed before a handoff can mute them (D-135 item 3).
   if (state.handoff && state.userId !== undefined) await account();
   if (state.handoff) {
+    const endHandoff = (reason: HandoffEnd) => {
+      if (state.handoffUserId !== undefined) {
+        facts.handoffEnded = { userId: state.handoffUserId, reason };
+      }
+      state.handoff = false;
+      delete state.handoffSince;
+      delete state.handoffUserId;
+    };
+    // The customer asks for Dovo back (D-150): the handoff ends and our code says so, no model.
+    const back = inbound.type === "text" ? asksForDovo(text) : undefined;
+    if (back !== undefined) {
+      if (back !== "either") state.locale = back;
+      endHandoff("user_ended");
+      return done("handoff_ended", [fromTemplate("handoff.ended", state.locale, {})]);
+    }
     if (now - (state.handoffSince ?? 0) < HANDOFF_TIMEOUT_MS) return done("handoff_active", []);
     // No staff reply ended it in time: the agent answers again (handoff.ended, timed_out).
-    if (state.handoffUserId !== undefined) facts.handoffEnded = { userId: state.handoffUserId };
-    state.handoff = false;
-    delete state.handoffSince;
-    delete state.handoffUserId;
+    endHandoff("timed_out");
   }
   if (inbound.type !== "text" && inbound.type !== "button") {
     // Photos need a vision model (none approved) and go to a person (D-078 rule 8), not built yet.

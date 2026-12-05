@@ -17,8 +17,9 @@ export const HandoffReason = z
   ])
   .meta({ id: "HandoffReason" });
 
+/** `user_ended`: the customer asked for Dovo back during the handoff (D-150). */
 export const HandoffEndReason = z
-  .enum(["staff_ended", "timed_out"])
+  .enum(["staff_ended", "timed_out", "user_ended"])
   .meta({ id: "HandoffEndReason" });
 
 export const agentOrchestratorEvents = defineEvents({

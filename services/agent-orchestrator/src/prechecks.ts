@@ -1,5 +1,5 @@
 import type { Locale, TemplateKey } from "@heydovo/contracts";
-import { normalize, templateFor } from "@heydovo/sdk";
+import { hasQuestionOrNegation, normalize, templateFor } from "@heydovo/sdk";
 import type { RedactionKind } from "./types";
 
 /**
@@ -72,4 +72,41 @@ export function detectLocale(text: string, current: Locale): Locale {
   if (fr && !en) return "fr";
   if (en && !fr) return "en";
   return current;
+}
+
+/**
+ * Asks for Dovo back during a handoff (D-150): the whole message, normalised (case, accents,
+ * punctuation, spaces, quotes), is one of these, with at most a trailing "please". A small explicit
+ * list: "Dovo is useless", "don't talk to Dovo" or a greeting ("Hi Dovo", meant for the person
+ * waited for) are not in it, and a "no" sign ("Dovo 👎") refuses. Matched in code, like HELP / AIDE.
+ */
+const DOVO_BACK: Readonly<Record<string, Locale | "either">> = {
+  dovo: "either",
+  "talk to dovo": "en",
+  "talk to dovo again": "en",
+  "can i talk to dovo": "en",
+  "back to dovo": "en",
+  "go back to dovo": "en",
+  "i want to talk to dovo": "en",
+  "i want dovo back": "en",
+  "bring back dovo": "en",
+  "parler a dovo": "fr",
+  "reparler a dovo": "fr",
+  "retour a dovo": "fr",
+  "revenir a dovo": "fr",
+  "retourner a dovo": "fr",
+  "je veux parler a dovo": "fr",
+};
+const POLITE = / (please|pls|svp|stp|s'il vous plait|s'il te plait)$/;
+/** The sdk's "no" signs; a question mark alone ("Dovo?") still asks for Dovo. */
+const QUESTION_MARKS = /[?？؟¿⸮]/gu;
+
+/** The language of a message asking for Dovo back ("either" for a bare "Dovo"), else undefined. */
+export function asksForDovo(text: string): Locale | "either" | undefined {
+  if (hasQuestionOrNegation(text.replace(QUESTION_MARKS, ""))) return undefined;
+  const asked = normalize(text)
+    .replace(/^'+|'+$/g, "")
+    .trim()
+    .replace(POLITE, "");
+  return Object.hasOwn(DOVO_BACK, asked) ? DOVO_BACK[asked] : undefined;
 }

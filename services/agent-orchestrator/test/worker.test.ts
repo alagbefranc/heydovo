@@ -70,6 +70,31 @@ describe("ConversationDO: the checks before any model call", () => {
     expect(out.outgoing[0]?.text).toMatch(/J'ai masqué ce code/);
   });
 
+  it("during a handoff: a hidden PIN still gets its secret reply; 'back to Dovo' whose handoff.ended cannot be written keeps the handoff (D-150)", async () => {
+    const phone = "+16135550127";
+    const since = Date.now() - 60_000;
+    const userId = "019a0000-0000-7000-8000-0000000000e2";
+    await runInDurableObject(stubFor(phone), async (_i: ConversationDO, ctx) => {
+      await ctx.storage.put("state", {
+        ...newState(),
+        handoff: true,
+        handoffSince: since,
+        handoffUserId: userId,
+      } satisfies ConversationState);
+    });
+    const secret = await send(phone, { textRedacted: "[REDACTED]", redactions: ["pin"] });
+    expect(secret.path).toBe("secret");
+    // The database is unreachable in these tests (vitest.config.ts): the event cannot be written,
+    // so staff would never learn the handoff ended; it stays, and the customer can ask again.
+    const back = await send(phone, { textRedacted: "back to Dovo" });
+    expect(back.path).toBe("handoff_ended");
+    expect(back.outgoing.map((m) => m.source)).toEqual(["error.generic"]);
+    const after = await runInDurableObject(stubFor(phone), async (_i: ConversationDO, ctx) =>
+      ctx.storage.get<ConversationState>("state"),
+    );
+    expect(after).toMatchObject({ handoff: true, handoffSince: since, handoffUserId: userId });
+  });
+
   it("a typed code with a yes is never an approval: the fixed secret reply, the summary still open (D-130)", async () => {
     const phone = "+16135550109";
     const { state } = withSummary(Date.now());
