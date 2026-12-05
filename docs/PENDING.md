@@ -213,6 +213,7 @@ A merge to the default branch that touches services/messaging-gateway, packages/
 ## For Claude (engineering)
 
 ### Step 16 (agent-orchestrator)
+- [ ] Claude, on staging (D-141 review M1): add one real downtown Toronto address and one in a former borough (Scarborough, North York, Etobicoke) through `addAddress`, and check Mapbox names both `Toronto` (`context.place.name`); if a borough comes back under its own name, list it in `SERVED_CITIES_STAGING` or ask the owner. Also open (review L3): nothing tests that src/index.ts passes the Worker's own config to `servedAreaFor`.
 - [ ] Claude, user-service + contracts (owner first: a new method): the waitlist for an area not served yet (D-135 item 1); `onboarding.not_served` then offers it.
 - [ ] Owner, then Claude: where agent-orchestrator reads a saved card's brand and last four digits for the summary's payment line (D-134). Until a method gives them (order-booking's draft or wallet-payments), a card plan gets no summary and every summary is a payment link.
 - [ ] Claude, order-booking-service (its own session): `markSummaryShown` finds orders only, so a booking draft answers NOT_FOUND (agent-orchestrator sends the booking summary anyway and logs `booking_summary_unmarked`); mark bookings too before `requestBookingConfirmation` is built (D-131).

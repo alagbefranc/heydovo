@@ -34,6 +34,9 @@ export const REAL_PORT = 8799;
 const LIMIT_MS = 600_000;
 const hex = (bytes: number) => randomBytes(bytes).toString("hex");
 /** Cloudflare's documented always-pass Turnstile secret (local only; the gateway refuses it elsewhere). */
+// Cloudflare's published Turnstile test secret ("always passes"), not a credential; api-gateway
+// refuses it outside local (src/config.ts).
+// nosemgrep: generic.secrets.security.detected-generic-secret.detected-generic-secret
 const TURNSTILE_TEST_SECRET = "1x0000000000000000000000000000000AA";
 
 export default async function setup(): Promise<() => void> {
