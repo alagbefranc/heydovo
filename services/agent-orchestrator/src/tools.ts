@@ -133,6 +133,24 @@ function mapHandles(
 const isTool = (name: string): name is Phase1Tool =>
   (PHASE1_TOOLS as readonly string[]).includes(name);
 
+/**
+ * People type "r3v0a6" or "R3V-0A6"; the contract takes "R3V 0A6". Only spacing, dashes and case
+ * change here; the contract's pattern still decides whether it is a postal code. An empty unit
+ * line or note means none (the contract takes null, not "").
+ */
+function tidyAddress(args: Record<string, unknown>): void {
+  const address = args["address"];
+  if (address === null || typeof address !== "object" || Array.isArray(address)) return;
+  const fields = address as Record<string, unknown>;
+  for (const optional of ["line2", "notes"])
+    if (typeof fields[optional] === "string" && fields[optional].trim() === "")
+      fields[optional] = null;
+  const typed = fields["postalCode"];
+  if (typeof typed !== "string") return;
+  const bare = typed.replace(/[\s-]/g, "").toUpperCase();
+  if (bare.length === 6) fields["postalCode"] = `${bare.slice(0, 3)} ${bare.slice(3)}`;
+}
+
 export async function runTool(
   name: string,
   rawArgs: string,
@@ -147,6 +165,7 @@ export async function runTool(
   }
   if (args === null || typeof args !== "object" || Array.isArray(args))
     return fail("invalid_arguments");
+  tidyAddress(args as Record<string, unknown>);
   // The model never sees a summary hash; our code fills it from the summary it sent.
   if (name === "confirm_order" || name === "confirm_booking") {
     (args as Record<string, unknown>)["summaryHash"] =
