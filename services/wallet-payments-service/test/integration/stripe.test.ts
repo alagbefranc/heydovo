@@ -752,7 +752,13 @@ describe.skipIf(setup.skip !== undefined)(
         [TRADE],
       );
       expect(row.rows).toHaveLength(1);
-      expect(row.rows[0]).toMatchObject({ amount_cents: sub - commission, status: "sent" });
+      // A failed transfer is logged with Stripe's short code (never its message): name it here,
+      // so an intermittent failure can be diagnosed from the CI log.
+      const why = logs.filter((l) => l.includes("payout_transfer_failed")).join("\n");
+      expect(
+        row.rows[0],
+        `payout not sent; ${why || "no payout_transfer_failed line"}`,
+      ).toMatchObject({ amount_cents: sub - commission, status: "sent" });
       const transfers = await api.get(
         `/v1/transfers?transfer_group=payout:${row.rows[0]?.id ?? ""}`,
       );
