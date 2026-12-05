@@ -21,7 +21,7 @@ import { HOME, key, meta } from "./helpers";
 const EXPECTED: Record<string, readonly string[]> = {
   AgentOrchestratorApi: ["acceptQuote", "createQuoteRequest", "searchProducts", "searchServices"],
   McpConnectorApi: ["searchProducts", "searchServices"],
-  OrderBookingApi: ["getProducts"],
+  OrderBookingApi: ["getProducts", "getService"],
   AdminApi: ["getRankingWeights"],
   VendorPortalApi: [
     "bulkUpload",

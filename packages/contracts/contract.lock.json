@@ -559,6 +559,10 @@
     "status": "draft",
     "fingerprint": "43aa72b2a831f827"
   },
+  "rpc:catalogue-quotes-service.getService@1": {
+    "status": "draft",
+    "fingerprint": "0f4f53adb312a25e"
+  },
   "rpc:catalogue-quotes-service.listVendorProducts@1": {
     "status": "draft",
     "fingerprint": "767ca805eb6c8f00"

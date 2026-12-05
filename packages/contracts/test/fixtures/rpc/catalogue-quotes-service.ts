@@ -181,6 +181,49 @@ export const catalogueQuotesRpcFixtures: RpcFixtures<typeof catalogueQuotesMetho
       ],
     },
   },
+  getService: {
+    input: {
+      valid: [{ serviceId }],
+      invalid: [{}, { serviceId: "plumbing" }, { serviceId, vendorId: sample.vendorId }],
+    },
+    output: {
+      valid: [
+        {
+          serviceId,
+          vendorId: sample.vendorId,
+          name: "Emergency leak repair",
+          calloutFeeCents: 9500,
+          emergencyCalloutFeeCents: 15000,
+          vendorApproved: true,
+        },
+        {
+          serviceId,
+          vendorId: sample.vendorId,
+          name: "Réparation de fuite",
+          calloutFeeCents: 0,
+          emergencyCalloutFeeCents: null,
+          vendorApproved: false,
+        },
+      ],
+      invalid: [
+        {
+          serviceId,
+          vendorId: sample.vendorId,
+          name: "Emergency leak repair",
+          calloutFeeCents: -1,
+          emergencyCalloutFeeCents: null,
+          vendorApproved: true,
+        },
+        {
+          serviceId,
+          vendorId: sample.vendorId,
+          name: "Emergency leak repair",
+          calloutFeeCents: 9500,
+          vendorApproved: true,
+        },
+      ],
+    },
+  },
   upsertProduct: {
     input: {
       valid: [
