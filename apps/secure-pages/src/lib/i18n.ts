@@ -30,6 +30,12 @@ const en = {
   usedBody: "Each link works once. If that wasn't you, tell Dovo in chat right away.",
   invalidTitle: "This link doesn't work",
   invalidBody: "Check that you opened the whole link from your message, or ask Dovo for a new one.",
+  // Stripe Checkout's return pages (/l/paid, /l/pay-cancelled): no link, so nothing about an order.
+  paidTitle: "Thanks for paying",
+  paidBody: "Dovo will text you to confirm. You can close this page.",
+  payCancelledTitle: "No payment was taken",
+  payCancelledBody:
+    "You can close this page. To pay or make a change, reply to Dovo's text and ask for a new link.",
   frozenTitle: "Your account is frozen",
   frozenBody:
     "Nothing can be paid or changed until support checks it with you. Reply in chat or write to support@heydovo.com.",
@@ -312,6 +318,11 @@ const fr: Messages = {
   invalidTitle: "Ce lien ne fonctionne pas",
   invalidBody:
     "Vérifiez que vous avez ouvert le lien complet de votre message, ou demandez-en un nouveau à Dovo.",
+  paidTitle: "Merci pour votre paiement",
+  paidBody: "Dovo vous écrira par texto pour confirmer. Vous pouvez fermer cette page.",
+  payCancelledTitle: "Aucun paiement n’a été effectué",
+  payCancelledBody:
+    "Vous pouvez fermer cette page. Pour payer ou faire un changement, répondez au texto de Dovo et demandez un nouveau lien.",
   frozenTitle: "Votre compte est gelé",
   frozenBody:
     "Aucun paiement ni changement n’est possible avant que le soutien vérifie avec vous. Répondez dans la conversation ou écrivez à support@heydovo.com.",

@@ -621,7 +621,7 @@
   },
   "rpc:messaging-gateway.relayModel@1": {
     "status": "draft",
-    "fingerprint": "cf44d3fbc0f8c0bf"
+    "fingerprint": "7a48106f0b24a7cf"
   },
   "rpc:messaging-gateway.sendOneTimeCode@1": {
     "status": "draft",

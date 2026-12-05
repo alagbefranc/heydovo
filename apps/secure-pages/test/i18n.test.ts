@@ -39,6 +39,16 @@ describe("MESSAGES", () => {
   });
 });
 
+describe("Stripe return pages (/l/paid, /l/pay-cancelled)", () => {
+  it.each(["paidTitle", "paidBody", "payCancelledTitle", "payCancelledBody"])(
+    "%s exists in English and French",
+    (key) => {
+      expect((MESSAGES.en as Record<string, string>)[key]?.trim()).toBeTruthy();
+      expect((MESSAGES.fr as Record<string, string>)[key]?.trim()).toBeTruthy();
+    },
+  );
+});
+
 describe("fill", () => {
   it("puts values into their placeholders and leaves text otherwise alone", () => {
     expect(fill("Approve {amount}", { amount: "$4.00" })).toBe("Approve $4.00");
