@@ -10,7 +10,7 @@ import {
 } from "@heydovo/contracts";
 import type { Address, Envelope, EventDef } from "@heydovo/contracts";
 import { buildEnvelope, createRpcClient } from "@heydovo/sdk";
-import { createFake } from "@heydovo/sdk/testing";
+import { createFake, fakeError } from "@heydovo/sdk/testing";
 import type { z } from "zod";
 
 import { CLIENT_METHODS } from "../src/deps";
@@ -102,6 +102,14 @@ export function setup() {
     linkMinutes: 30,
     vendorStatus: "approved" as "approved" | "paused",
     paused: false,
+    /** The customer's profile at user-service (made-up 555 number). */
+    profile: { firstName: "Ada", phoneE164: "+12045550123" } as {
+      firstName?: string;
+      phoneE164?: string;
+    },
+    /** The store's display name and public phone at vendor-service (made-up 555 number). */
+    storeContact: { storeName: "Mama's Kitchen", storePhone: "+12045550100" } as
+      { storeName: string; storePhone: string } | undefined,
   };
   let quoteN = 0;
   const nextFee = () => must(control.quotes[Math.min(quoteN++, control.quotes.length - 1)]);
@@ -154,13 +162,17 @@ export function setup() {
       },
       alternatives: [],
     }),
-    book: (input) => ({
-      deliveryId: uuidv7(now()),
-      provider: "uber_direct" as const,
-      feeCents: must(control.quotes.at(-1)),
-      status: "created" as const,
-      trackingUrl: `https://track.example.test/${input.orderId}`,
-    }),
+    // As delivery-service: without the courier's details nothing is booked (D-128 item 1).
+    book: (input) => {
+      if (input.courier === undefined) throw fakeError("UNAVAILABLE");
+      return {
+        deliveryId: uuidv7(now()),
+        provider: "uber_direct" as const,
+        feeCents: must(control.quotes.at(-1)),
+        status: "created" as const,
+        trackingUrl: `https://track.example.test/${input.orderId}`,
+      };
+    },
     cancel: () => ({ ok: true as const }),
   });
   const vendors = createFake(vendorServiceMethods, {
@@ -192,10 +204,18 @@ export function setup() {
       createdAt: iso(START - 86_400_000),
     }),
   });
+  // user-service's OrderBookingApi (D-131 item 1, D-133): NOT_FOUND as it answers for an address
+  // not the customer's, and for a customer with no phone.
   const users = createFake(userServiceMethods, {
-    listAddresses: () => ({
-      items: [{ addressId: ADDRESS_ID, address: HOME, isDefault: true }],
-    }),
+    getDeliveryAddress: (input) => {
+      if (input.addressId !== ADDRESS_ID) throw fakeError("NOT_FOUND");
+      return { ...HOME, point: { lat: 49.8951, lng: -97.1384 } };
+    },
+    getCourierContact: () => {
+      const { firstName, phoneE164 } = control.profile;
+      if (phoneE164 === undefined) throw fakeError("NOT_FOUND");
+      return { ...(firstName === undefined ? {} : { firstName }), phoneE164 };
+    },
   });
   const client = (
     fake: { stub: never },
@@ -228,6 +248,7 @@ export function setup() {
     vault: { hasSavedCard: () => Promise.resolve(control.hasCard) },
     settings: () => Promise.resolve(Settings.parse({})),
     taxRates: () => Promise.resolve(RATES),
+    storeContact: () => Promise.resolve(control.storeContact),
     // Made up for the tests; a real one is a Worker secret.
     pickupAttemptKey: "test-only-pickup-attempt-key-not-a-secret",
   };

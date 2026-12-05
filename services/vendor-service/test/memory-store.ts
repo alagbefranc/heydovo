@@ -89,6 +89,7 @@ export function createMemoryStore() {
         if (v !== undefined) {
           Object.assign(v, {
             displayName: row.displayName,
+            publicPhoneE164: row.publicPhoneE164,
             status: row.status,
             statusReason: row.statusReason,
             closedAt: row.closedAt,
@@ -183,8 +184,29 @@ export function createMemoryStore() {
         s.staff.set(row.id, clone(row));
         return Promise.resolve();
       },
+      publicPhoneTaken: (phone, authUserId) =>
+        Promise.resolve(
+          [...s.vendors.values()].some(
+            (v) =>
+              v.publicPhoneE164 === phone &&
+              ![...s.staff.values()].some(
+                (m) => m.vendorId === v.id && m.role === "owner" && m.authUserId === authUserId,
+              ),
+          ),
+        ),
       phoneHolder: (phone) => Promise.resolve(s.phones.get(phone)),
       claimPhone: (phone, authUserId) => {
+        if (
+          [...s.vendors.values()].some(
+            (v) =>
+              v.publicPhoneE164 === phone &&
+              ![...s.staff.values()].some(
+                (m) => m.vendorId === v.id && m.role === "owner" && m.authUserId === authUserId,
+              ),
+          )
+        ) {
+          return Promise.resolve(false);
+        }
         if (!s.phones.has(phone)) s.phones.set(phone, authUserId);
         return Promise.resolve(s.phones.get(phone) === authUserId);
       },

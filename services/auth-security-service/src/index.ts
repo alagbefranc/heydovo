@@ -1,5 +1,5 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
-import { SETTINGS_DEFAULTS } from "@heydovo/contracts";
+import { AUTH_AGENT_ENTRYPOINT, SETTINGS_DEFAULTS } from "@heydovo/contracts";
 import type { RpcStub } from "@heydovo/sdk";
 
 import { Config } from "./config";
@@ -53,12 +53,13 @@ import { emailHasherFromConfig } from "./email-hash";
  *   (topup, pay_link)
  * - OrderBookingApi (order-booking-service): getSpendAllowance, createSecureLink (pin_approve, track),
  *   createVendorActionLink (ready)
- * The other callers of createSecureLink, startOtp and verifyOtp (agent-orchestrator,
- * notification-service, mcp-connector-service, vendor-service) need a new guarded entrypoint each,
- * which the owner approves first: until then those methods are built and on no entrypoint. The same
- * holds for slice 5's vendor-service pause link and agent-orchestrator's issueActionCode,
- * verifyActionCode, getCommandPolicy and recordCommandSignal (and notification-service's
- * issueActionCode).
+ * - AgentApi (agent-orchestrator, D-128 item 2; packages/contracts AUTH_AGENT_ENTRYPOINT):
+ *   createSecureLink (setup, pin_reset, not_me, unfreeze, factor only), getCommandPolicy,
+ *   recordCommandSignal, issueActionCode, verifyActionCode
+ * The other callers of createSecureLink, startOtp and verifyOtp (notification-service,
+ * mcp-connector-service, vendor-service) need a new guarded entrypoint each, which the owner
+ * approves first: until then those methods are built and on no entrypoint. The same holds for
+ * slice 5's vendor-service pause link and notification-service's issueActionCode.
  * The default export answers `GET /health` only and has no RPC methods; the Worker has no route.
  */
 
@@ -325,6 +326,36 @@ export class OrderBookingApi extends WorkerEntrypoint<Env> {
   /** Slice 5: the vendor's ready link (D-081 C10). */
   async createVendorActionLink(input: unknown, meta: unknown): Promise<unknown> {
     return handlersFor(this.env).createVendorActionLink("order-booking-service")(input, meta);
+  }
+}
+
+/**
+ * agent-orchestrator alone (D-128 item 2; infra/bindings/allow-list.json). Nothing here takes a
+ * payment, approves one or opens the Vault: createSecureLink serves only the agent's five purposes.
+ */
+export class AgentApi extends WorkerEntrypoint<Env> {
+  async createSecureLink(input: unknown, meta: unknown): Promise<unknown> {
+    return handlersFor(this.env).createSecureLink(
+      "agent-orchestrator",
+      AUTH_AGENT_ENTRYPOINT.linkPurposes,
+    )(input, meta);
+  }
+
+  async getCommandPolicy(input: unknown, meta: unknown): Promise<unknown> {
+    return handlersFor(this.env).getCommandPolicy(input, meta);
+  }
+
+  async recordCommandSignal(input: unknown, meta: unknown): Promise<unknown> {
+    return handlersFor(this.env).recordCommandSignal(input, meta);
+  }
+
+  /** The action record for one staff phone and its button token (D-074, D-081 A2). */
+  async issueActionCode(input: unknown, meta: unknown): Promise<unknown> {
+    return handlersFor(this.env).issueActionCode("agent-orchestrator")(input, meta);
+  }
+
+  async verifyActionCode(input: unknown, meta: unknown): Promise<unknown> {
+    return handlersFor(this.env).verifyActionCode(input, meta);
   }
 }
 

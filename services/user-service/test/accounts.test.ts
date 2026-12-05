@@ -282,6 +282,55 @@ describe("createPending and the lookups", () => {
   });
 });
 
+describe("getCourierContact (D-131 item 1)", () => {
+  it("answers only the first name and phone, the name absent when missing or blank", async () => {
+    const t = setup();
+    const id = await pendingUser(t, PHONE);
+    await expect(t.h.getCourierContact({ userId: id }, meta())).resolves.toEqual({
+      phoneE164: PHONE,
+    });
+    await t.h.updateProfile({ userId: id, firstName: " Ama ", idempotencyKey: key() }, meta());
+    await expect(t.h.getCourierContact({ userId: id }, meta())).resolves.toEqual({
+      firstName: "Ama",
+      phoneE164: PHONE,
+    });
+    must(t.memory.state.users.find((u) => u.id === id)).firstName = "   ";
+    await expect(t.h.getCourierContact({ userId: id }, meta())).resolves.toEqual({
+      phoneE164: PHONE,
+    });
+    // Suspended or Frozen: still answered (a paid order is still delivered; blocking orders is not
+    // this method's job).
+    const row = must(t.memory.state.users.find((u) => u.id === id));
+    Object.assign(row, { firstName: "Ama", status: "suspended", frozenCount: 1 });
+    await expect(t.h.getCourierContact({ userId: id }, meta())).resolves.toEqual({
+      firstName: "Ama",
+      phoneE164: PHONE,
+    });
+    expect(t.lines.join("\n")).not.toMatch(/Ama|5550142/);
+  });
+
+  it("is NOT_FOUND for an unknown user, a closed one, or one with no phone yet", async () => {
+    const t = setup();
+    await expect(t.h.getCourierContact({ userId: uuidv7() }, meta())).rejects.toMatchObject({
+      code: "NOT_FOUND",
+    });
+    const bsuidOnly = (
+      (await t.h.createPending({ bsuid: "CA.bsuid-9", idempotencyKey: key() }, meta())) as {
+        user: { userId: string };
+      }
+    ).user.userId;
+    await expect(t.h.getCourierContact({ userId: bsuidOnly }, meta())).rejects.toMatchObject({
+      code: "NOT_FOUND",
+    });
+    const id = await pendingUser(t, PHONE);
+    must(t.memory.state.users.find((u) => u.id === id)).status = "closed";
+    await expect(t.h.getCourierContact({ userId: id }, meta())).rejects.toMatchObject({
+      code: "NOT_FOUND",
+    });
+    expect(t.lines.join("\n")).not.toContain("5550142");
+  });
+});
+
 describe("keyed writes (golden rule 9)", () => {
   it("a retry answers the same and changes nothing; the key with other input is refused", async () => {
     const t = setup();
@@ -478,6 +527,35 @@ describe("consents and the verified condition (D-079, D-105)", () => {
     await expect(
       t.h.setOnboardingStep({ userId: id, step: "WALLET_OFFERED", idempotencyKey: key() }, meta()),
     ).resolves.toMatchObject({ step: "WALLET_OFFERED" });
+  });
+
+  it("reaches ACTIVE only with a first name on the profile (D-129, §10 NAME)", async () => {
+    const t = setup();
+    const id = await pendingUser(t);
+    await saveEmail(t, id);
+    await consent(t, id, "terms");
+    await consent(t, id, "privacy");
+    await t.deliver(authSecurityEvents["pin.set"], { userId: id });
+    await t.deliver(authSecurityEvents["auth.phone_verified"], {
+      userId: id,
+      phoneE164: "+12045550142",
+    });
+    // Verified without a name: the Vault offer is fine, ACTIVE is not, nor a name only in the
+    // onboarding data (the courier reads the profile).
+    await t.h.setOnboardingStep(
+      { userId: id, step: "WALLET_OFFERED", idempotencyKey: key() },
+      meta(),
+    );
+    await expect(
+      t.h.setOnboardingStep(
+        { userId: id, step: "ACTIVE", data: { firstName: "Ada" }, idempotencyKey: key() },
+        meta(),
+      ),
+    ).rejects.toMatchObject({ code: "INVALID_TRANSITION" });
+    await t.h.updateProfile({ userId: id, firstName: "Ada", idempotencyKey: key() }, meta());
+    await expect(
+      t.h.setOnboardingStep({ userId: id, step: "ACTIVE", idempotencyKey: key() }, meta()),
+    ).resolves.toMatchObject({ step: "ACTIVE" });
   });
 
   it("never without pin.set, wallet or not; never with terms withdrawn", async () => {

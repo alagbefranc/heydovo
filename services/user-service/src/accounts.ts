@@ -17,7 +17,10 @@ type In<M extends keyof typeof userServiceMethods> = z.output<
   (typeof userServiceMethods)[M]["input"]
 >;
 
-/** §10's order. VERIFIED is reached only from events; WALLET_OFFERED and ACTIVE only after it. */
+/**
+ * §10's order. VERIFIED is reached only from events; WALLET_OFFERED and ACTIVE only after it, and
+ * ACTIVE only with a first name on the profile (D-129).
+ */
 export const STEPS = [
   "NEW",
   "LANGUAGE",
@@ -35,6 +38,19 @@ export const getById = (deps: Deps, input: In<"getById">) =>
     const user = await tx.user(input.userId);
     if (user === undefined) throw refuse("NOT_FOUND");
     return profileOf(user);
+  });
+
+/**
+ * order-booking's read for the courier and the summary (D-131 item 1): the first name (absent when
+ * missing or blank, D-129) and the phone, nothing else. A closed user or one with no phone yet
+ * (known only by BSUID) is NOT_FOUND.
+ */
+export const getCourierContact = (deps: Deps, input: In<"getCourierContact">) =>
+  deps.store.tx(userActor(input.userId), async (tx) => {
+    const user = live(await tx.user(input.userId));
+    if (user.phoneE164 === undefined) throw refuse("NOT_FOUND");
+    const firstName = user.firstName?.trim() ?? "";
+    return { ...(firstName === "" ? {} : { firstName }), phoneE164: user.phoneE164 };
   });
 
 export const getByPhone = (deps: Deps, input: In<"getByPhone">) =>
@@ -117,6 +133,8 @@ export const updateProfile = (deps: Deps, input: In<"updateProfile">, correlatio
       const user = await changeable(tx, input.userId);
       const changed: z.input<typeof UserProfileField>[] = [];
       if (input.firstName !== undefined) {
+        // A blank name is no name (D-129: the courier's drop-off name is never empty).
+        if (input.firstName.trim() === "") throw refuse("VALIDATION_FAILED");
         user.firstName = input.firstName;
         changed.push("firstName");
       }
@@ -161,7 +179,12 @@ export const setOnboardingStep = (deps: Deps, input: In<"setOnboardingStep">) =>
       if (
         input.step === "VERIFIED" ||
         target < STEPS.indexOf(user.onboardingStep) ||
-        (target > VERIFIED_AT && user.verifiedAt === undefined)
+        (target > VERIFIED_AT && user.verifiedAt === undefined) ||
+        // D-129: the courier needs a first name, so reaching ACTIVE needs one on the profile (§10
+        // NAME). An older account already ACTIVE without one is asked at a delivery summary instead.
+        (input.step === "ACTIVE" &&
+          user.onboardingStep !== "ACTIVE" &&
+          (user.firstName ?? "").trim() === "")
       ) {
         throw refuse("INVALID_TRANSITION");
       }

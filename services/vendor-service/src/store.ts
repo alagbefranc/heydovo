@@ -35,6 +35,8 @@ export interface VendorRow {
   kind: Kind;
   legalName: string;
   displayName: string;
+  /** The store's public contact phone (D-128 item 1); never a staff member's verified number. */
+  publicPhoneE164?: string | undefined;
   businessNumber?: string | undefined;
   gstHstNumber?: string | undefined;
   status: Status;
@@ -168,7 +170,7 @@ export interface Tx {
   /** `lock`: `for update`, so one vendor's writes take turns. */
   vendor(id: string, lock?: boolean): Promise<VendorRow | undefined>;
   insertVendor(row: VendorRow): Promise<void>;
-  /** Writes display name, status, reason, rating and closing back. */
+  /** Writes display name, public phone, status, reason and closing back. */
   saveVendor(row: VendorRow): Promise<void>;
 
   categories(vendorId: string): Promise<CategoryRow[]>;
@@ -214,9 +216,11 @@ export interface Tx {
   /** Writes the phone and the pending challenge back. */
   saveStaff(row: StaffRow): Promise<void>;
 
+  /** True when the number is the public phone of a vendor this person does not own (system). */
+  publicPhoneTaken(phoneE164: string, authUserId: string): Promise<boolean>;
   /** The person a verified staff number belongs to (system). */
   phoneHolder(phoneE164: string): Promise<string | undefined>;
-  /** Claims a number for a person; false when another person holds it. */
+  /** Claims a number for a person; false when another person holds it or another's public phone. */
   claimPhone(phoneE164: string, authUserId: string): Promise<boolean>;
   /** Frees a number no membership of that person uses any more. */
   releasePhone(phoneE164: string, authUserId: string): Promise<void>;

@@ -59,9 +59,9 @@ export async function withOrder<T>(
 }
 
 /** A remote refusal mapped onto this method's own codes; anything else is rethrown (UNAVAILABLE). */
-function mapRemote(error: unknown, map: Record<string, string>): never {
+export function mapRemote(error: unknown, map: Record<string, string>): never {
   const code = remoteCode(error);
-  const mine = code === undefined ? undefined : map[code];
+  const mine = code === undefined || !Object.hasOwn(map, code) ? undefined : map[code];
   if (mine !== undefined) throw refuse(mine as never);
   throw error;
 }
@@ -142,12 +142,22 @@ async function price(
   let dropoff: Address | undefined;
   let quote: Priced["quote"];
   if (input.fulfilment === "delivery") {
-    const { items: addresses } = await deps.clients.users.listAddresses(
-      { userId: input.userId, page: { limit: 50 } },
-      call,
-    );
-    dropoff = addresses.find((a) => a.addressId === input.addressId)?.address;
-    if (dropoff === undefined) throw refuse("NOT_SERVED");
+    // Only the address chosen for the order (D-133). user-service's NOT_FOUND (not this customer's,
+    // gone, or the customer unknown or closed) is NOT_SERVED: nothing to deliver to.
+    if (input.addressId === undefined) throw refuse("NOT_SERVED");
+    dropoff = await deps.clients.users
+      .getDeliveryAddress({ userId: input.userId, addressId: input.addressId }, call)
+      .catch((error: unknown) => mapRemote(error, { NOT_FOUND: "NOT_SERVED" }));
+    // D-136: the courier must reach both ends, so refuse before the summary. A store with no public
+    // phone delivers nothing (NOT_SERVED: Dovo offers pickup); a customer with no phone at
+    // user-service (WhatsApp only, NOT_FOUND) gets PHONE_REQUIRED: Dovo asks for one or offers pickup.
+    const store = await deps
+      .storeContact(vendor.vendorId, location.locationId, correlationId)
+      .catch((error: unknown) => mapRemote(error, { NOT_FOUND: "NOT_SERVED" }));
+    if (store === undefined) throw refuse("NOT_SERVED");
+    await deps.clients.users
+      .getCourierContact({ userId: input.userId }, call)
+      .catch((error: unknown) => mapRemote(error, { NOT_FOUND: "PHONE_REQUIRED" }));
   }
   if (input.fulfilment === "delivery" && dropoff !== undefined && input.requote !== false) {
     const { best } = await deps.clients.delivery
@@ -497,6 +507,7 @@ export async function requestConfirmation(
   deps: Deps,
   input: In<"requestConfirmation">,
   correlationId: string,
+  door: { markedOnly?: boolean } = {},
 ) {
   return keyed(deps, SYSTEM, "requestConfirmation", input, async (k) => {
     const order = await deps.store.tx(SYSTEM, (tx) => tx.order(input.draftId));
@@ -505,9 +516,18 @@ export async function requestConfirmation(
     const settings = await deps.settings();
     if (
       order.summaryHash !== input.summaryHash ||
-      deps.now() > order.summaryShownAt.getTime() + settings.summaryTtlMin * MINUTE
+      deps.now() > order.summaryShownAt.getTime() + settings.summaryTtlMin * MINUTE ||
+      (door.markedOnly === true && !markedShown(order))
     ) {
       throw refuse("SUMMARY_CHANGED");
+    }
+    // D-129: the courier needs the customer's first name; Dovo asks for it before payment and
+    // saves it to the profile, then asks again with this summary. Never invented; pickup never asks.
+    if (
+      order.fulfilment === "delivery" &&
+      !(await hasFirstName(deps, order.userId, correlationId))
+    ) {
+      throw refuse("FIRST_NAME_REQUIRED");
     }
     const fresh = await price(deps, correlationId, {
       userId: order.userId,
@@ -554,7 +574,12 @@ export async function requestConfirmation(
       SYSTEM,
       order.id,
       async (tx, locked) => {
-        if (locked.status !== "SUMMARY_SHOWN" || locked.summaryHash !== input.summaryHash) {
+        if (
+          locked.status !== "SUMMARY_SHOWN" ||
+          locked.summaryHash !== input.summaryHash ||
+          deps.now() > locked.summaryShownAt.getTime() + settings.summaryTtlMin * MINUTE ||
+          (door.markedOnly === true && !markedShown(locked))
+        ) {
           throw refuse("SUMMARY_CHANGED");
         }
         // A fresh quote within the cap keeps the fee shown (§19 step 2); its id is what is booked.
@@ -584,6 +609,64 @@ export async function requestConfirmation(
       { key: k },
     );
   });
+}
+
+/** Whether user-service holds a first name (not blank) for the customer (D-129, D-131 item 1). */
+async function hasFirstName(deps: Deps, userId: string, correlationId: string): Promise<boolean> {
+  const contact = await deps.clients.users.getCourierContact({ userId }, { correlationId });
+  return (contact.firstName?.trim() ?? "") !== "";
+}
+
+/**
+ * Whether the agent's code marked the current summary shown (D-131 item 2): pricing sets
+ * `summaryShownAt` and `updatedAt` together and a mark moves only `summaryShownAt`, always past
+ * `updatedAt`; a new summary (updateDraft, switchFulfilment) sets both again, so an old mark never
+ * counts for it. Its 30 minutes are the usual window on `summaryShownAt`.
+ */
+const markedShown = (order: OrderRow) => order.summaryShownAt.getTime() > order.updatedAt.getTime();
+
+/**
+ * The agent's code sent the summary (D-128 item 2): its `summaryTtlMin` counts from now (§4), so
+ * requestConfirmation's "shown less than 30 minutes ago" is checked against when it was sent. Only
+ * the current summary, and only while it lives: an expired one is never brought back.
+ */
+export async function markSummaryShown(
+  deps: Deps,
+  input: In<"markSummaryShown">,
+  _correlationId: string,
+) {
+  return keyed(deps, SYSTEM, "markSummaryShown", input, (k) =>
+    withOrder(
+      deps,
+      SYSTEM,
+      input.draftId,
+      async (tx, order) => {
+        if (order.status !== "SUMMARY_SHOWN") throw refuse("INVALID_TRANSITION");
+        const settings = await deps.settings();
+        // Marked only within `summaryTtlMin` of being priced (`updatedAt`: the draft's last change,
+        // which a mark leaves alone), so a summary never lives more than twice that, however often
+        // it is marked; and only while it lives.
+        const ttl = settings.summaryTtlMin * MINUTE;
+        if (
+          order.summaryHash !== input.summaryHash ||
+          deps.now() > order.summaryShownAt.getTime() + ttl ||
+          deps.now() > order.updatedAt.getTime() + ttl
+        ) {
+          throw refuse("SUMMARY_CHANGED");
+        }
+        // Always past `updatedAt`, so the mark is seen even within the millisecond of pricing.
+        order.summaryShownAt = new Date(Math.max(deps.now(), order.updatedAt.getTime() + 1));
+        return recordKey(tx, k, {
+          draftId: order.id,
+          summaryHash: order.summaryHash,
+          summaryExpiresAt: new Date(
+            order.summaryShownAt.getTime() + settings.summaryTtlMin * MINUTE,
+          ).toISOString(),
+        });
+      },
+      { key: k },
+    ),
+  );
 }
 
 /** Never the pickup code, nor anything that would let someone collect the order (§16). */

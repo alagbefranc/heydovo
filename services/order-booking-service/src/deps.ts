@@ -29,10 +29,13 @@ export interface Clients {
     "hold" | "capture" | "release" | "createPaymentLink" | "refund" | "compensateVendor"
   >;
   auth: RpcClient<typeof authSecurityMethods, "createSecureLink" | "getSpendAllowance">;
-  catalogue: RpcClient<typeof catalogueQuotesMethods, "getProducts">;
+  catalogue: RpcClient<typeof catalogueQuotesMethods, "getProducts" | "getService">;
   delivery: RpcClient<typeof deliveryServiceMethods, "quote" | "book" | "cancel">;
-  vendors: RpcClient<typeof vendorServiceMethods, "getVendor">;
-  users: RpcClient<typeof userServiceMethods, "listAddresses">;
+  vendors: RpcClient<
+    typeof vendorServiceMethods,
+    "getVendor" | "getPickupLocation" | "getAvailability"
+  >;
+  users: RpcClient<typeof userServiceMethods, "getCourierContact" | "getDeliveryAddress">;
 }
 
 export const CLIENT_METHODS = {
@@ -45,10 +48,10 @@ export const CLIENT_METHODS = {
     "compensateVendor",
   ] as const,
   auth: ["createSecureLink", "getSpendAllowance"] as const,
-  catalogue: ["getProducts"] as const,
+  catalogue: ["getProducts", "getService"] as const,
   delivery: ["quote", "book", "cancel"] as const,
-  vendors: ["getVendor"] as const,
-  users: ["listAddresses"] as const,
+  vendors: ["getVendor", "getPickupLocation", "getAvailability"] as const,
+  users: ["getCourierContact", "getDeliveryAddress"] as const,
 };
 
 /** Whether the customer has a card saved in the Vault (wallet step 12; no contract method yet). */
@@ -71,6 +74,15 @@ export interface Deps {
    * under, so a retry of the same attempt counts once. Without it the hand-over is UNAVAILABLE.
    */
   pickupAttemptKey?: string | undefined;
+  /**
+   * The store's display name and public contact phone for the courier (D-128 item 1; never a staff
+   * member's number, D-074), from vendor-service. Undefined when it cannot say (no public phone).
+   */
+  storeContact: (
+    vendorId: string,
+    locationId: string,
+    correlationId: string,
+  ) => Promise<{ storeName: string; storePhone: string } | undefined>;
 }
 
 const notYet = (what: string) => () => Promise.reject(new Error(`${what} is not built yet`));
@@ -81,6 +93,18 @@ const notYet = (what: string) => () => Promise.reject(new Error(`${what} is not 
  */
 export const noTaxRates: Deps["taxRates"] = notYet("the tax-rate config");
 export const noVault: Vault = { hasSavedCard: () => Promise.resolve(false) };
+/**
+ * The store's display name and public phone from vendor-service's `getPickupLocation` (D-128 item
+ * 1): only for the order's own vendor (a location answered for another vendor counts as none), and
+ * none without a public phone.
+ */
+export const pickupStoreContact =
+  (vendors: Pick<Clients["vendors"], "getPickupLocation">): Deps["storeContact"] =>
+  async (vendorId, locationId, correlationId) => {
+    const found = await vendors.getPickupLocation({ locationId }, { correlationId });
+    if (found.vendorId !== vendorId || found.publicPhoneE164 === undefined) return undefined;
+    return { storeName: found.displayName, storePhone: found.publicPhoneE164 };
+  };
 export const defaultSettings: Deps["settings"] = () => Promise.resolve(Settings.parse({}));
 
 export const SYSTEM: Actor = { kind: "system" };

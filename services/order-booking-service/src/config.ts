@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { BaseEnv } from "./lib/env";
+import { UnconfirmedTaxTable } from "./tax";
 
 /** This Worker's variables (docs/ENV.md, order-booking-service), checked at start-up (rule 8). */
 export const Config = BaseEnv.extend({
@@ -9,6 +10,22 @@ export const Config = BaseEnv.extend({
     .string()
     .regex(/^[\x21-\x7e]{32,512}$/)
     .optional(),
+  // D-138 item 1: the unconfirmed tax table (JSON, src/tax.ts); never in production.
+  TAX_RATES_UNCONFIRMED: z
+    .string()
+    .transform((text, ctx) => {
+      try {
+        return JSON.parse(text) as unknown;
+      } catch {
+        ctx.addIssue({ code: "custom", message: "invalid" });
+        return z.NEVER;
+      }
+    })
+    .pipe(UnconfirmedTaxTable)
+    .optional(),
+}).refine((env) => env.ENVIRONMENT !== "prod" || env.TAX_RATES_UNCONFIRMED === undefined, {
+  path: ["TAX_RATES_UNCONFIRMED"],
+  message: "not in production",
 });
 
 export type Config = z.output<typeof Config>;

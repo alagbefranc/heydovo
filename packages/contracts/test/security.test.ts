@@ -7,13 +7,18 @@ import { z } from "zod";
 import {
   ALL_EVENTS,
   ALL_METHODS,
+  AUTH_AGENT_ENTRYPOINT,
+  authSecurityMethods,
   type MethodDef,
   RPC,
+  SECURE_LINK_PURPOSES_BY_CALLER,
   ServiceName,
   WALLET_ENTRYPOINTS,
   BACKUP_ENTRYPOINTS,
   NOTIFICATION_SECURITY_ENTRYPOINT,
   notificationMethods,
+  USER_AGENT_ENTRYPOINT,
+  USER_ORDER_BOOKING_ENTRYPOINT,
   USER_NOTIFICATION_ENTRYPOINT,
   USER_SECURITY_ENTRYPOINT,
   userServiceMethods,
@@ -649,6 +654,8 @@ describe("the allowed-caller tables of wallet-payments and auth-security", () =>
     // auth-security's row, notification-service's (D-096 item 8) and api-gateway's web entrypoint
     // (WEB_ENTRYPOINT, D-096 item 9), nothing else.
     expect(allow.guarded["user-service"]).toEqual({
+      [USER_AGENT_ENTRYPOINT.name]: [...USER_AGENT_ENTRYPOINT.boundBy],
+      [USER_ORDER_BOOKING_ENTRYPOINT.name]: [...USER_ORDER_BOOKING_ENTRYPOINT.boundBy],
       [USER_SECURITY_ENTRYPOINT]: ["auth-security-service"],
       [USER_NOTIFICATION_ENTRYPOINT]: ["notification-service"],
       [WEB_ENTRYPOINT["secure-pages"]]: ["api-gateway"],
@@ -660,8 +667,82 @@ describe("the allowed-caller tables of wallet-payments and auth-security", () =>
     // The address is sensitive: never in an error, a log or a trace.
     expect(userServiceMethods.saveEmailAddress.sensitive).toEqual(["email"]);
     expect(userServiceMethods.getSecurityEmail.sensitiveOutput).toEqual(["email"]);
+    // The agent's entrypoint (D-128 item 2): only methods that list it, none web-facing, no address.
+    for (const method of USER_AGENT_ENTRYPOINT.methods) {
+      const def = userServiceMethods[method];
+      expect(def.callers, method).toContain("agent-orchestrator");
+      expect(def.web, method).toBeUndefined();
+      expect(def.sensitive, method).toEqual([]);
+      expect(def.sensitiveOutput, method).toEqual([]);
+    }
+    // order-booking's entrypoint (D-131 item 1): the courier's contact alone, name and phone only.
+    expect(USER_ORDER_BOOKING_ENTRYPOINT).toEqual({
+      name: "OrderBookingApi",
+      boundBy: ["order-booking-service"],
+      methods: ["getCourierContact", "getDeliveryAddress"],
+    });
+    expect(userServiceMethods.getCourierContact.callers).toEqual(["order-booking-service"]);
+    expect(userServiceMethods.getDeliveryAddress.callers).toEqual(["order-booking-service"]);
+    expect(userServiceMethods.getDeliveryAddress.web).toBeUndefined();
+    // The one address alone (D-133): never a label, a default flag or the list.
+    expect(Object.keys(userServiceMethods.getDeliveryAddress.output.shape).sort()).toEqual([
+      "city",
+      "country",
+      "line1",
+      "line2",
+      "notes",
+      "point",
+      "postalCode",
+      "province",
+    ]);
+    expect(userServiceMethods.getCourierContact.web).toBeUndefined();
+    expect(Object.keys(userServiceMethods.getCourierContact.output.shape).sort()).toEqual([
+      "firstName",
+      "phoneE164",
+    ]);
     // Never in the general profile the conversation model reads (D-096 item 8).
     expect(Object.keys(userServiceMethods.getById.output.shape)).not.toContain("email");
+  });
+
+  it("auth-security's AgentApi is what the binding allow-list enforces, and moves no money (D-128 item 2)", () => {
+    const allowFile = fileURLToPath(
+      new URL("../../../infra/bindings/allow-list.json", import.meta.url),
+    );
+    const allow = JSON.parse(readFileSync(allowFile, "utf8")) as {
+      guarded: Record<string, Record<string, string[]>>;
+    };
+    const { name, boundBy, methods, linkPurposes } = AUTH_AGENT_ENTRYPOINT;
+    expect(name).toBe("AgentApi");
+    expect(allow.guarded["auth-security-service"]?.[name]).toEqual([...boundBy]);
+    expect(boundBy).toEqual(["agent-orchestrator"]);
+    expect([...methods].sort()).toEqual([
+      "createSecureLink",
+      "getCommandPolicy",
+      "issueActionCode",
+      "recordCommandSignal",
+      "verifyActionCode",
+    ]);
+    // Each method lists the agent as a caller and is no web route.
+    for (const method of methods) {
+      const def = authSecurityMethods[method];
+      expect(def.callers as readonly string[], method).toContain("agent-orchestrator");
+      expect(def.web, method).toBeUndefined();
+    }
+    // The links it may ask for: the owner's five, each one its caller entry allows; none that
+    // takes a payment, approves one or opens the Vault.
+    expect([...linkPurposes].sort()).toEqual([
+      "factor",
+      "not_me",
+      "pin_reset",
+      "setup",
+      "unfreeze",
+    ]);
+    for (const purpose of linkPurposes) {
+      expect(SECURE_LINK_PURPOSES_BY_CALLER["agent-orchestrator"], purpose).toContain(purpose);
+    }
+    for (const money of ["pin_approve", "pay_link", "topup", "muse_link", "track"] as const) {
+      expect(linkPurposes as readonly string[], money).not.toContain(money);
+    }
   });
 
   it("are what the binding allow-list enforces (infra/bindings/allow-list.json)", () => {

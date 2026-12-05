@@ -559,6 +559,10 @@
     "status": "draft",
     "fingerprint": "43aa72b2a831f827"
   },
+  "rpc:catalogue-quotes-service.getService@1": {
+    "status": "draft",
+    "fingerprint": "0f4f53adb312a25e"
+  },
   "rpc:catalogue-quotes-service.listVendorProducts@1": {
     "status": "draft",
     "fingerprint": "767ca805eb6c8f00"
@@ -667,6 +671,10 @@
     "status": "draft",
     "fingerprint": "ddf65490ce08cf70"
   },
+  "rpc:order-booking-service.markSummaryShown@1": {
+    "status": "draft",
+    "fingerprint": "e58186b215b43b82"
+  },
   "rpc:order-booking-service.proposeSubstitution@1": {
     "status": "draft",
     "fingerprint": "c2672d9072081715"
@@ -763,6 +771,14 @@
     "status": "draft",
     "fingerprint": "b1d00976717e58b7"
   },
+  "rpc:user-service.getCourierContact@1": {
+    "status": "draft",
+    "fingerprint": "e103201837cd6d0c"
+  },
+  "rpc:user-service.getDeliveryAddress@1": {
+    "status": "draft",
+    "fingerprint": "3cc44f5b1c5978a2"
+  },
   "rpc:user-service.getOnboarding@1": {
     "status": "draft",
     "fingerprint": "355fc7b84991df4b"
@@ -827,6 +843,14 @@
     "status": "draft",
     "fingerprint": "269a60ca436a9270"
   },
+  "rpc:vendor-service.getPayoutContact@1": {
+    "status": "draft",
+    "fingerprint": "ab3f7a4d60a1f6c1"
+  },
+  "rpc:vendor-service.getPickupLocation@1": {
+    "status": "draft",
+    "fingerprint": "aa6f531f649149ae"
+  },
   "rpc:vendor-service.getStaffByPhone@1": {
     "status": "draft",
     "fingerprint": "3443852f56baed88"
@@ -837,7 +861,7 @@
   },
   "rpc:vendor-service.getVendor@1": {
     "status": "draft",
-    "fingerprint": "768472a29b52db2c"
+    "fingerprint": "91a3f2dd6ef3a4c5"
   },
   "rpc:vendor-service.holdSlot@1": {
     "status": "draft",
@@ -873,7 +897,7 @@
   },
   "rpc:vendor-service.updateProfile@1": {
     "status": "draft",
-    "fingerprint": "76a6a1495dee7848"
+    "fingerprint": "e25df55016a61889"
   },
   "rpc:wallet-payments-service.capture@1": {
     "status": "draft",
@@ -949,7 +973,7 @@
   },
   "template:booking.final_quote": {
     "status": "draft",
-    "fingerprint": "1ad6bb1f19cd4baa"
+    "fingerprint": "9c4484907ce051aa"
   },
   "template:booking.on_the_way": {
     "status": "draft",
@@ -995,6 +1019,10 @@
     "status": "draft",
     "fingerprint": "294283c210a9749a"
   },
+  "template:messaging.help": {
+    "status": "draft",
+    "fingerprint": "294283c210a9749a"
+  },
   "template:messaging.start_confirmed": {
     "status": "draft",
     "fingerprint": "294283c210a9749a"
@@ -1006,6 +1034,22 @@
   "template:muse.linked": {
     "status": "draft",
     "fingerprint": "e637f2d6099b059d"
+  },
+  "template:onboarding.ask_name": {
+    "status": "draft",
+    "fingerprint": "daf6cdb57829be0d"
+  },
+  "template:onboarding.not_served": {
+    "status": "draft",
+    "fingerprint": "294283c210a9749a"
+  },
+  "template:onboarding.setup_link": {
+    "status": "draft",
+    "fingerprint": "3d5a76030562ffbd"
+  },
+  "template:onboarding.welcome": {
+    "status": "draft",
+    "fingerprint": "294283c210a9749a"
   },
   "template:order.accepted": {
     "status": "draft",
@@ -1073,11 +1117,11 @@
   },
   "template:summary.booking": {
     "status": "draft",
-    "fingerprint": "bcc4405d58a281bc"
+    "fingerprint": "a313b904ee4c9345"
   },
   "template:summary.product": {
     "status": "draft",
-    "fingerprint": "29f2570ccdf40211"
+    "fingerprint": "e45c5223bc6a7c02"
   },
   "template:vendor.accepted_ready_prompt": {
     "status": "draft",

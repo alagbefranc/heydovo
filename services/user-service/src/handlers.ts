@@ -5,13 +5,14 @@ import {
   createPending,
   getById,
   getByBsuid,
+  getCourierContact,
   getByPhone,
   getOnboarding,
   recordConsent,
   setOnboardingStep,
   updateProfile,
 } from "./accounts";
-import { addAddress, listAddresses, setDefaultAddress } from "./addresses";
+import { addAddress, getDeliveryAddress, listAddresses, setDefaultAddress } from "./addresses";
 import type { Deps } from "./deps";
 import {
   confirmEmailAddress,
@@ -42,6 +43,8 @@ const METHODS: Record<Method, Work> = {
   getByPhone,
   getByBsuid,
   getById,
+  getCourierContact,
+  getDeliveryAddress,
   createPending,
   updateProfile,
   addAddress,

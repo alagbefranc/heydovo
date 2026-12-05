@@ -280,6 +280,25 @@ export async function getProducts(
   });
 }
 
+/**
+ * One service for a booking summary (D-138): an unknown service or an inactive listing is
+ * NOT_FOUND; a vendor not approved is answered with `vendorApproved: false` for order-booking to refuse.
+ */
+export async function getService(deps: Deps, input: In<"getService">): Promise<Out<"getService">> {
+  return deps.store.tx(SYSTEM, async (tx) => {
+    const s = await tx.service(input.serviceId);
+    if (!s?.active) throw refuse("NOT_FOUND");
+    return {
+      serviceId: s.id,
+      vendorId: s.vendorId,
+      name: s.name,
+      calloutFeeCents: s.calloutFeeCents,
+      emergencyCalloutFeeCents: s.emergencyCalloutFeeCents ?? null,
+      vendorApproved: (await tx.vendorStatus(s.vendorId)) === "approved",
+    };
+  });
+}
+
 // --- Vendor pages (D-028) -------------------------------------------------------------------------
 
 function encodeCursor(row: { updatedAt: Date; id: string }): string {

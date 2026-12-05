@@ -43,38 +43,13 @@ describe.skipIf(setup.skip !== undefined)(
       via: "portal",
     });
 
-    const list = async (vendorId: string, locationId: string, over: Record<string, unknown> = {}) =>
-      (await call("VendorPortalApi", "upsertProduct", {
-        actor: owner(vendorId, [locationId]),
-        locationId,
-        name: "Garri (white)",
-        category: "groceries",
-        priceCents: 899,
-        taxCategory: "basic_grocery",
-        inStock: true,
-        idempotencyKey: `it-${uuidv7()}`,
-        ...over,
-      })) as { productId: string };
-
-    it("searchProducts: real candidates and profile; hides a paused vendor, a store out of range, inactive and out-of-stock listings", async () => {
-      const shown = await list(ids.storeVendorId, ids.storeLocationId);
-      await list(ids.storeVendorId, ids.storeLocationId, { name: "Garri old", active: false });
-      await list(ids.storeVendorId, ids.storeLocationId, { name: "Garri yellow", inStock: false });
-      await list(ids.pausedVendorId, ids.pausedLocationId);
-      await list(ids.farVendorId, ids.farLocationId);
-      // Listed while approved, then paused by vendor-service's event through this Worker's real
-      // queue handler (no Queue is bound yet): its own RLS hides it, though listCandidates lists it.
-      await list(ids.cachedPausedVendorId, ids.cachedPausedLocationId);
+    /** vendor-service's `vendor.status_changed` to paused, through this Worker's real queue handler. */
+    const pause = async (vendorId: string, kind: "product" | "service") => {
       const outcomes: string[] = [];
       const event = buildEnvelope(
         vendorServiceEvents["vendor.status_changed"],
         {
-          data: {
-            vendorId: ids.cachedPausedVendorId,
-            kind: "product",
-            status: "paused",
-            previous: "approved",
-          },
+          data: { vendorId, kind, status: "paused", previous: "approved" },
           actor: { kind: "system" },
           correlationId: uuidv7(),
           idempotencyKey: `it-${uuidv7()}`,
@@ -100,6 +75,31 @@ describe.skipIf(setup.skip !== undefined)(
         env,
       );
       expect(outcomes).toEqual(["ack"]);
+    };
+
+    const list = async (vendorId: string, locationId: string, over: Record<string, unknown> = {}) =>
+      (await call("VendorPortalApi", "upsertProduct", {
+        actor: owner(vendorId, [locationId]),
+        locationId,
+        name: "Garri (white)",
+        category: "groceries",
+        priceCents: 899,
+        taxCategory: "basic_grocery",
+        inStock: true,
+        idempotencyKey: `it-${uuidv7()}`,
+        ...over,
+      })) as { productId: string };
+
+    it("searchProducts: real candidates and profile; hides a paused vendor, a store out of range, inactive and out-of-stock listings", async () => {
+      const shown = await list(ids.storeVendorId, ids.storeLocationId);
+      await list(ids.storeVendorId, ids.storeLocationId, { name: "Garri old", active: false });
+      await list(ids.storeVendorId, ids.storeLocationId, { name: "Garri yellow", inStock: false });
+      await list(ids.pausedVendorId, ids.pausedLocationId);
+      await list(ids.farVendorId, ids.farLocationId);
+      // Listed while approved, then paused by vendor-service's event through this Worker's real
+      // queue handler (no Queue is bound yet): its own RLS hides it, though listCandidates lists it.
+      await list(ids.cachedPausedVendorId, ids.cachedPausedLocationId);
+      await pause(ids.cachedPausedVendorId, "product");
       const out = (await call("AgentOrchestratorApi", "searchProducts", {
         query: "garri",
         userPoint: HOME,
@@ -178,6 +178,46 @@ describe.skipIf(setup.skip !== undefined)(
         vendorName: "Real Plumbing",
         arrivalAt: ids.slotStartsAt,
       });
+    });
+
+    // Last: it pauses the trade vendor, which the searchServices test above needs approved.
+    it("getService (D-138): a booking summary's fees from the real database; NOT_FOUND for unknown or inactive; a paused vendor reported", async () => {
+      const upsert = async (over: Record<string, unknown>) =>
+        (await call("VendorPortalApi", "upsertService", {
+          actor: owner(ids.tradeVendorId, []),
+          category: "plumbing",
+          name: "Réparation de fuite",
+          pricingType: "hourly",
+          hourlyRateCents: 9000,
+          calloutFeeCents: 5000,
+          idempotencyKey: `it-${uuidv7()}`,
+          ...over,
+        })) as { serviceId: string };
+      const withEmergency = await upsert({ emergencyCalloutFeeCents: 12000 });
+      const plain = await upsert({ name: "Drain cleaning" });
+      const inactive = await upsert({ name: "Old listing", active: false });
+      await expect(
+        call("OrderBookingApi", "getService", { serviceId: withEmergency.serviceId }),
+      ).resolves.toEqual({
+        serviceId: withEmergency.serviceId,
+        vendorId: ids.tradeVendorId,
+        name: "Réparation de fuite",
+        calloutFeeCents: 5000,
+        emergencyCalloutFeeCents: 12000,
+        vendorApproved: true,
+      });
+      await expect(
+        call("OrderBookingApi", "getService", { serviceId: plain.serviceId }),
+      ).resolves.toMatchObject({ name: "Drain cleaning", emergencyCalloutFeeCents: null });
+      for (const serviceId of [inactive.serviceId, uuidv7()]) {
+        await expect(call("OrderBookingApi", "getService", { serviceId })).rejects.toMatchObject({
+          code: "NOT_FOUND",
+        });
+      }
+      await pause(ids.tradeVendorId, "service");
+      await expect(
+        call("OrderBookingApi", "getService", { serviceId: plain.serviceId }),
+      ).resolves.toMatchObject({ vendorApproved: false });
     });
   },
 );

@@ -46,3 +46,18 @@ export const extraSummaryHash = (fields: {
   extraCents: number;
   paymentPlan: { walletCents: number; linkCents: number };
 }): Promise<string> => sha256Hex(canonicalJson({ part: "delivery_extra", ...fields }));
+
+/** A trades booking's summary (D-138 item 2): what the customer agrees to and confirmation re-checks. */
+export const bookingSummaryHash = (fields: {
+  vendorId: string;
+  serviceId: string;
+  slotStart: string;
+  slotEnd: string;
+  emergency: boolean;
+  addressId: string;
+  calloutFeeCents: number;
+  serviceFeeCents: number;
+  taxCents: number;
+  totalCents: number;
+  paymentPlan: { walletCents: number; linkCents: number };
+}): Promise<string> => sha256Hex(canonicalJson({ kind: "booking", ...fields }));

@@ -28,15 +28,15 @@ payout_account.changed refund.review_required vendor.status_changed
 
 const METHODS: Record<string, string> = {
   "user-service":
-    "getByPhone getByBsuid getById createPending updateProfile addAddress listAddresses setDefaultAddress recordConsent getOnboarding setOnboardingStep exportData closeAccount saveEmailAddress confirmEmailAddress removeEmailAddress getSecurityEmail",
+    "getByPhone getByBsuid getById getCourierContact getDeliveryAddress createPending updateProfile addAddress listAddresses setDefaultAddress recordConsent getOnboarding setOnboardingStep exportData closeAccount saveEmailAddress confirmEmailAddress removeEmailAddress getSecurityEmail",
   "auth-security-service":
     "createSecureLink resolveLink startOtp verifyOtp setPin verifyPin startPinReset getSpendAllowance redeemApproval issueActionCode verifyActionCode verifyStaffSession verifyVendorSession verifyApplicantSession requireReverification checkSecretExposure getCommandPolicy recordCommandSignal approveStaffAction redeemStaffApprovals listBlocks liftBlock freeze unfreeze verifyStepUp createVendorActionLink useVendorActionLink listStepUpCodes startPasskeyCheck finishPasskeyCheck startPasskeyRegistration finishPasskeyRegistration startEmailCode finishEmailCode addEmail confirmEmail startFactorAdd removeFactor cancelFactor",
   "vendor-service":
-    "apply getVendor updateProfile getUploadUrl reviewDocument setStatus listCandidates getAvailability holdSlot releaseSlot getStaffByPhone getPayoutAccount startStaffPhoneVerification confirmStaffPhone getAlertRecipients pauseLocation resumeLocation getApplication getApplicationUploadUrl",
+    "apply getVendor updateProfile getUploadUrl reviewDocument setStatus listCandidates getAvailability holdSlot releaseSlot getStaffByPhone getPayoutAccount startStaffPhoneVerification confirmStaffPhone getAlertRecipients pauseLocation resumeLocation getApplication getApplicationUploadUrl getPickupLocation getPayoutContact",
   "catalogue-quotes-service":
-    "searchProducts searchServices getProducts upsertProduct bulkUpload upsertService createQuoteRequest submitQuote acceptQuote getRankingWeights listVendorProducts listVendorServices",
+    "searchProducts searchServices getProducts getService upsertProduct bulkUpload upsertService createQuoteRequest submitQuote acceptQuote getRankingWeights listVendorProducts listVendorServices",
   "order-booking-service":
-    "createDraft updateDraft requestConfirmation createBookingDraft requestBookingConfirmation getStatus cancel switchFulfilment accept decline proposeSubstitution markReady verifyPickupCode updateBookingStatus submitFinalQuote chooseOverCapOption requestExtraConfirmation listVendorOrders listVendorBookings",
+    "createDraft updateDraft requestConfirmation markSummaryShown createBookingDraft requestBookingConfirmation getStatus cancel switchFulfilment accept decline proposeSubstitution markReady verifyPickupCode updateBookingStatus submitFinalQuote chooseOverCapOption requestExtraConfirmation listVendorOrders listVendorBookings",
   "wallet-payments-service":
     "getBalance createTopUpLink hold capture release createPaymentLink refund getLedger runPayouts createConnectOnboardingLink closeWallet getVendorStatement getCheckoutUrl getChargebackCase submitChargebackEvidence compensateVendor listVendorPayouts getVendorEarnings",
   "messaging-gateway": "lookupNumber relayModel",
@@ -58,7 +58,8 @@ wallet.low_balance pin.locked pin.reset_hold cancel.confirm
 secret.exposed_warning secret.otp_in_chat secret.reminder secret.number_hidden
 emergency.safety_first handoff.started error.generic
 security.was_this_you security.frozen security.unfrozen security.not_me_link muse.linked muse.link_sent delivery.short_delay
-marketing.footer_stop messaging.start_confirmed
+marketing.footer_stop messaging.start_confirmed messaging.help
+onboarding.welcome onboarding.ask_name onboarding.not_served onboarding.setup_link
 vendor.new_order vendor.new_booking vendor.order_reminder vendor.accepted_ready_prompt vendor.already_done
 vendor.late_reply vendor.order_cancelled vendor.pause_confirm vendor.paused vendor.resumed vendor.stepup_code_required
 vendor.help vendor.which_do_you_mean vendor.payout_sent vendor.document_expiring
@@ -73,9 +74,9 @@ describe("the registry holds exactly what the docs list", () => {
     expect(sorted(ALL_EVENTS.map((def) => def.type))).toEqual(sorted(words(EVENTS)));
   });
 
-  it("144 RPC methods across 12 services", () => {
-    expect(Object.values(METHODS).flatMap(words)).toHaveLength(144);
-    expect(ALL_METHODS).toHaveLength(144);
+  it("150 RPC methods across 12 services", () => {
+    expect(Object.values(METHODS).flatMap(words)).toHaveLength(150);
+    expect(ALL_METHODS).toHaveLength(150);
     expect(sorted(Object.keys(RPC))).toEqual(sorted(Object.keys(METHODS)));
     for (const [service, names] of Object.entries(METHODS)) {
       const registered = ALL_METHODS.filter((def) => def.service === service).map(
@@ -90,8 +91,8 @@ describe("the registry holds exactly what the docs list", () => {
     expect(words(TOOLS)).toHaveLength(22);
   });
 
-  it("49 message templates, 15 of them for vendors", () => {
-    expect(words(TEMPLATE_KEYS)).toHaveLength(49);
+  it("54 message templates, 15 of them for vendors", () => {
+    expect(words(TEMPLATE_KEYS)).toHaveLength(54);
     expect(sorted(Object.keys(TEMPLATES))).toEqual(sorted(words(TEMPLATE_KEYS)));
     expect(Object.keys(TEMPLATES).filter((key) => key.startsWith("vendor."))).toHaveLength(15);
   });

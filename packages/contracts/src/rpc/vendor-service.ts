@@ -13,6 +13,7 @@ import {
   Address,
   Bps,
   E164,
+  EmailAddress,
   HttpsUrl,
   IdempotencyKey,
   IsoDate,
@@ -112,6 +113,11 @@ export const VendorProfile = z
     kind: VendorKind,
     legalName: text(160),
     displayName: text(80),
+    /**
+     * The store's public contact phone, set by the owner (D-128 item 1): what a courier or a customer
+     * may call. Never another staff member's verified number (D-074): refused both ways; the owner's own verified number is allowed (D-132).
+     */
+    publicPhoneE164: E164.optional(),
     status: VendorStatus,
     categories: z.array(CategorySlug).max(20),
     businessNumber: text(30).optional(),
@@ -243,13 +249,15 @@ export const vendorServiceMethods = defineMethods("vendor-service", {
     input: z.strictObject({
       actor: VendorActor,
       displayName: text(80).optional(),
+      /** The owner only (FORBIDDEN otherwise); null removes it (D-128 item 1). */
+      publicPhoneE164: E164.nullable().optional(),
       location: LocationPatch.optional(),
       idempotencyKey: IdempotencyKey,
     }),
     output: VendorProfile,
-    errors: ["NOT_FOUND", "FORBIDDEN", "VALIDATION_FAILED"],
+    errors: ["NOT_FOUND", "FORBIDDEN", "VALIDATION_FAILED", "PHONE_IN_USE"],
     shape: "designed",
-    note: "Legal name, business and tax numbers are set in apply and change only through staff review.",
+    note: "Legal name, business and tax numbers are set in apply and change only through staff review. A display name that reads as a link is VALIDATION_FAILED (D-128 item 3). A public phone that is another staff member's verified number is PHONE_IN_USE (D-074); the owner's own is allowed (D-132).",
   },
 
   getUploadUrl: {
@@ -331,7 +339,8 @@ export const vendorServiceMethods = defineMethods("vendor-service", {
 
   getAvailability: {
     kind: "read",
-    callers: ["catalogue-quotes-service", "order-booking-service"],
+    // agent-orchestrator: a trade's open slots for create_booking_draft (D-128 item 2).
+    callers: ["catalogue-quotes-service", "order-booking-service", "agent-orchestrator"],
     input: z.strictObject({ vendorId: Uuid, range: TimeRange }),
     /** Free slots only. */
     output: z.object({
@@ -388,6 +397,41 @@ export const vendorServiceMethods = defineMethods("vendor-service", {
     }),
     errors: ["NOT_FOUND", "PAYOUT_ACCOUNT_MISSING"],
     shape: "designed",
+  },
+
+  getPickupLocation: {
+    kind: "read",
+    callers: ["order-booking-service", "agent-orchestrator"],
+    input: z.strictObject({ locationId: Uuid }),
+    /**
+     * Where a courier or a customer picks up: the location's address (with its point when it has
+     * one), the store's display name and its public phone when the owner set one. An approved or
+     * paused (by Hey Dovo staff, D-047: in-flight orders go on) vendor's location only.
+     */
+    output: z.object({
+      vendorId: Uuid,
+      locationId: Uuid,
+      displayName: text(80),
+      address: Address,
+      publicPhoneE164: E164.optional(),
+    }),
+    errors: ["NOT_FOUND"],
+    shape: "designed",
+    version: 1,
+    note: "Added by D-128 items 1 and 2: order-booking at `order.ready` (delivery `book`'s courier details) and agent-orchestrator (the pickup address for `delivery.quote`). Never a staff member's number. A staff-paused vendor still answers (for in-flight orders): the agent starts new orders only from search results, which leave paused vendors out.",
+  },
+
+  getPayoutContact: {
+    kind: "read",
+    callers: ["wallet-payments-service"],
+    input: z.strictObject({ vendorId: Uuid }),
+    /** The vendor owner's verified sign-in email (Supabase Auth), for Stripe Connect onboarding. */
+    output: z.object({ email: EmailAddress }),
+    errors: ["NOT_FOUND", "FORBIDDEN"],
+    sensitiveOutput: ["email"],
+    shape: "designed",
+    version: 1,
+    note: "Added by D-128 item 5. NOT_FOUND: no such vendor, or its owner has no verified email. FORBIDDEN: the vendor is rejected or closed.",
   },
 
   startStaffPhoneVerification: {

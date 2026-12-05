@@ -1,0 +1,358 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import type { TestProject } from "vitest/node";
+
+/**
+ * The real stack for test/integration (no fakes, D-126), as catalogue-quotes-service's:
+ * - a throwaway Supabase Postgres in Docker (the image scripts/db-test.sh pins) with every
+ *   migration, so messaging-gateway's relay keeps its budgets and kill switch as
+ *   `svc_messaging_app` under RLS;
+ * - messaging-gateway's real Worker, bundled by Wrangler (dry run, no Cloudflare credentials),
+ *   run beside this one behind the real MESSAGING_GATEWAY binding (AgentOrchestratorRelayApi).
+ *   Nothing consumes its outbound queue and its outbound fetch reaches only Telnyx's inference
+ *   endpoint (vitest.integration.config.ts), so no text or call can be sent;
+ * - catalogue-quotes-service, vendor-service and order-booking-service as their real Workers
+ *   behind CATALOGUE and ORDER_BOOKING, and user-service and auth-security-service behind
+ *   USER_SERVICE and AUTH_SECURITY, each as its own role, with one store, one listing, one confirmed
+ *   order and one shown pickup draft seeded as those services would have written them; and this Worker's own
+ *   `svc_agent_app` (agent schema, RLS).
+ * The model is real only when TELNYX_STAGING_KEY_FILE names a file holding the staging key (read
+ * in Node, never printed, never passed to the tests); otherwise the model tests are skipped with
+ * the reason. Without Docker everything is skipped with the reason; in CI that is a failure.
+ */
+
+declare module "vitest" {
+  interface ProvidedContext {
+    integration: Integration;
+  }
+}
+
+export type Integration =
+  | { skip: string }
+  | {
+      skip?: undefined;
+      messagingDb: string;
+      gatewayScript: string;
+      /** This Worker's own database role, and its real peers (catalogue, vendor, orders). */
+      agentDb: string;
+      peers: Record<
+        "catalogue" | "vendor" | "orders" | "users" | "auth" | "delivery",
+        { db: string; script: string }
+      >;
+      seed: Seed;
+      /** Why delivery-service has no Uber Direct test app (UBER_DIRECT_TEST_APP_FILE unset or missing). */
+      uberSkip?: string;
+      /** For the kill-switch control in vitest.integration.config.ts (Node side only). */
+      control: { bin: string; port: string; password: string };
+      /** Why the live-model tests are skipped, or undefined when the staging key is there. */
+      liveSkip?: string;
+      /** A file the Node side counts Telnyx inference calls in. */
+      counter: string;
+    };
+
+/** What the tests read back: a store at Winnipeg with one listing, and one confirmed order. */
+export interface Seed {
+  vendorId: string;
+  locationId: string;
+  productId: string;
+  userId: string;
+  orderId: string;
+  orderRef: string;
+  orderTotalCents: number;
+  /** A pickup draft whose summary was shown (SUMMARY_SHOWN), for markSummaryShown. */
+  draftId: string;
+  draftHash: string;
+  /** A pending user (+16135550176) with a first name and a saved address: ready for the setup link. */
+  readyUserId: string;
+  /** A verified, active customer (+16135550178) with a default address near the store. */
+  shopperId: string;
+  /** A trade (service vendor) with one service and one free slot two days ahead. */
+  tradeId: string;
+  tradeServiceId: string;
+}
+
+const IMAGE =
+  "supabase/postgres:17.12.0.002@sha256:0b64586fb84124b9070525a6528616594a1aa84a75d84cd4c3d43acc8de3ba92";
+const here = dirname(fileURLToPath(import.meta.url));
+const service = resolve(here, "../..");
+const root = resolve(service, "../..");
+const hex = (bytes: number) => randomBytes(bytes).toString("hex");
+/** A UUIDv7, the contracts' id format (RFC 9562: 48-bit ms time, version 7, variant 10). */
+function uuidv7(): string {
+  const b = randomBytes(16);
+  b.writeUIntBE(Date.now(), 0, 6);
+  b[6] = ((b[6] ?? 0) & 0x0f) | 0x70;
+  b[8] = ((b[8] ?? 0) & 0x3f) | 0x80;
+  const h = b.toString("hex");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+const LIMIT_MS = 600_000;
+
+function docker(args: string[], env?: NodeJS.ProcessEnv): string {
+  return execFileSync("docker", args, { encoding: "utf8", stdio: "pipe", env, timeout: LIMIT_MS });
+}
+
+export default function setup(project: TestProject): () => void {
+  if (spawnSync("docker", ["info"], { stdio: "ignore" }).status !== 0) {
+    if (process.env["CI"] !== undefined) throw new Error("Docker is not available in CI");
+    project.provide("integration", { skip: "Docker is not available on this machine" });
+    return () => undefined;
+  }
+  const container = `heydovo-agent-it-${hex(4)}`;
+  const work = mkdtempSync(join(tmpdir(), "agent-it-"));
+  const counter = join(work, "telnyx-calls");
+  writeFileSync(counter, "");
+  const cleanup = () => {
+    const calls = existsSync(counter)
+      ? execFileSync("wc", ["-l", counter], { encoding: "utf8" }).trim().split(/\s+/)[0]
+      : "0";
+    // The count of real Telnyx inference calls this run made (the brief asks for it).
+    process.stdout.write(
+      `\n[agent-orchestrator integration] Telnyx inference calls: ${calls ?? "0"}\n`,
+    );
+    spawnSync("docker", ["rm", "-f", container], { stdio: "ignore" });
+    rmSync(work, { recursive: true, force: true });
+  };
+  try {
+    const password = hex(16);
+    docker(
+      [
+        "run",
+        "-d",
+        "--rm",
+        "--name",
+        container,
+        "-e",
+        "POSTGRES_PASSWORD",
+        "-p",
+        "127.0.0.1::5432",
+        IMAGE,
+      ],
+      { ...process.env, POSTGRES_PASSWORD: password },
+    );
+    const port = docker(["port", container, "5432/tcp"]).trim().split("\n")[0]?.split(":").pop();
+    if (port === undefined || port === "") throw new Error("no port for the test database");
+
+    const bin = join(work, "bin");
+    execFileSync("mkdir", ["-p", bin]);
+    writeFileSync(
+      join(bin, "psql"),
+      `#!/bin/sh\nexec docker exec -i -e PGPASSWORD -e PGUSER -e PGDATABASE -e PGSSLMODE ` +
+        `-e PGHOST=127.0.0.1 -e PGPORT=5432 ${container} psql "$@"\n`,
+    );
+    chmodSync(join(bin, "psql"), 0o755);
+    const env = {
+      ...process.env,
+      PATH: `${bin}:${process.env["PATH"] ?? ""}`,
+      PGHOST: "127.0.0.1",
+      PGPORT: port,
+      PGUSER: "postgres",
+      PGDATABASE: "postgres",
+      PGPASSWORD: password,
+      PGSSLMODE: "disable",
+    };
+    let ready = 0;
+    for (let i = 0; i < 90 && ready < 3; i++) {
+      const ok = spawnSync("psql", ["-X", "-q", "-c", "select 1"], { env, stdio: "ignore" });
+      ready = ok.status === 0 ? ready + 1 : 0;
+      if (ready < 3) execFileSync("sleep", ["2"]);
+    }
+    if (ready < 3) throw new Error("the test database did not start");
+
+    execFileSync("sh", [join(root, "scripts/db-migrate.sh"), join(root, "infra/db/migrations")], {
+      env,
+      stdio: "pipe",
+      timeout: LIMIT_MS,
+    });
+    const pw = {
+      messaging: hex(16),
+      agent: hex(16),
+      catalogue: hex(16),
+      vendor: hex(16),
+      orders: hex(16),
+      users: hex(16),
+      auth: hex(16),
+      delivery: hex(16),
+    };
+    const appPassword = pw.messaging;
+    const seed: Seed = {
+      vendorId: uuidv7(),
+      locationId: uuidv7(),
+      productId: uuidv7(),
+      userId: uuidv7(),
+      orderId: uuidv7(),
+      orderRef: "D4821",
+      // 1299 items + 0 tax + 499 delivery + 250 service.
+      orderTotalCents: 2048,
+      draftId: uuidv7(),
+      draftHash: "b".repeat(64),
+      readyUserId: uuidv7(),
+      shopperId: uuidv7(),
+      tradeId: uuidv7(),
+      tradeServiceId: uuidv7(),
+    };
+    // Other services' rows, as they would have written them: as the image's superuser (no RLS).
+    execFileSync("psql", ["-X", "-q", "-At", "-v", "ON_ERROR_STOP=1"], {
+      env: { ...env, PGUSER: "supabase_admin" },
+      input: `
+        alter role svc_messaging_app password '${pw.messaging}';
+        alter role svc_agent_app password '${pw.agent}';
+        alter role svc_catalogue_app password '${pw.catalogue}';
+        alter role svc_vendor_app password '${pw.vendor}';
+        alter role svc_orders_app password '${pw.orders}';
+        alter role svc_user_app password '${pw.users}';
+        alter role svc_auth_app password '${pw.auth}';
+        alter role svc_delivery_app password '${pw.delivery}';
+        insert into vendors.vendors (id, kind, legal_name, display_name, status, rating_avg, rating_count)
+          values ('${seed.vendorId}', 'product', 'Real Store Inc.', 'Real Store', 'approved', 4.50, 12);
+        insert into vendors.vendor_categories (vendor_id, category) values ('${seed.vendorId}', 'groceries');
+        insert into vendors.vendor_locations (id, vendor_id, line1, city, province, postal_code, geom,
+          timezone, pickup_enabled, delivery_enabled, delivery_radius_m, service_area) values
+          ('${seed.locationId}', '${seed.vendorId}', '1 Main St', 'Winnipeg', 'MB', 'R3C 1A1',
+          'SRID=4326;POINT(-97.1384 49.9041)', 'America/Winnipeg', true, true, 8000, null);
+        insert into vendors.vendor_hours (location_id, weekday, opens, closes)
+          select '${seed.locationId}', d, '00:00', '23:59:59' from generate_series(0, 6) d;
+        insert into catalogue.vendor_signals_cache (vendor_id, kind, status, status_at)
+          values ('${seed.vendorId}', 'product', 'approved', now() - interval '1 day');
+        insert into catalogue.products (id, vendor_id, location_id, name, category, price_cents,
+          tax_category, in_stock) values ('${seed.productId}', '${seed.vendorId}', '${seed.locationId}',
+          'Garri (white)', 'groceries', 1299, 'grocery', true);
+        insert into orders.orders (id, ref, user_id, vendor_id, vendor_name, location_id, fulfilment,
+          status, items_subtotal_cents, items_tax_cents, fees_tax_cents, tax_cents, delivery_fee_cents,
+          delivery_fee_tax_cents, service_fee_cents, total_cents, commission_bps, province,
+          summary_hash, summary_shown_at, payment_plan, hold_id, idempotency_key, correlation_id,
+          pickup_address, dropoff, eta_at)
+          values ('${seed.orderId}', '${seed.orderRef}', '${seed.userId}', '${seed.vendorId}',
+          'Real Store', '${seed.locationId}', 'delivery', 'CONFIRMED', 1299, 0, 0, 0, 499, 0, 250,
+          ${String(seed.orderTotalCents)}, 500, 'MB', '${"a".repeat(64)}', now(),
+          '{"walletCents": ${String(seed.orderTotalCents)}, "linkCents": 0}', '${uuidv7()}',
+          'it-seed-order', '${uuidv7()}',
+          '{"line1": "1 Main St", "city": "Winnipeg", "province": "MB", "postalCode": "R3C 1A1", "country": "CA"}',
+          '{"line1": "100 Test Ave", "city": "Winnipeg", "province": "MB", "postalCode": "R3C 2B2", "country": "CA"}', now() + interval '30 minutes');
+        insert into users.users (id, phone_e164, first_name, status, onboarding_step)
+          values ('${seed.readyUserId}', '+16135550176', 'Ama', 'pending', 'ADDRESS');
+        insert into users.addresses (id, user_id, line1, city, province, postal_code, geom, is_default)
+          values ('${uuidv7()}', '${seed.readyUserId}', '100 Test Ave', 'Winnipeg', 'MB', 'R3C 2B2',
+          'SRID=4326;POINT(-97.1384 49.8951)', true);
+        insert into vendors.vendors (id, kind, legal_name, display_name, status)
+          values ('${seed.tradeId}', 'service', 'Fix-It Ltd', 'Fix-It', 'approved');
+        insert into vendors.calendar_slots (id, vendor_id, starts_at, ends_at)
+          values ('${uuidv7()}', '${seed.tradeId}', date_trunc('hour', now()) + interval '2 days',
+          date_trunc('hour', now()) + interval '2 days 2 hours');
+        insert into catalogue.vendor_signals_cache (vendor_id, kind, status, status_at)
+          values ('${seed.tradeId}', 'service', 'approved', now());
+        insert into catalogue.services_offered (id, vendor_id, category, name, pricing_type,
+          hourly_rate_cents, callout_fee_cents, emergency_callout_fee_cents)
+          values ('${seed.tradeServiceId}', '${seed.tradeId}', 'plumbing', 'Leak repair', 'hourly',
+          9000, 9900, 14900);
+        -- The owner of order D4821, on the number bindings.test.ts texts from (D-135 item 3).
+        insert into users.users (id, phone_e164, first_name, status, onboarding_step,
+          phone_verified_at, pin_set_at, email_saved_at, verified_at)
+          values ('${seed.userId}', '+16135550161', 'Efua', 'active', 'ACTIVE',
+          now(), now(), now(), now());
+        insert into users.users (id, phone_e164, first_name, status, onboarding_step,
+          phone_verified_at, pin_set_at, email_saved_at, verified_at)
+          values ('${seed.shopperId}', '+16135550178', 'Kofi', 'active', 'ACTIVE',
+          now(), now(), now(), now());
+        -- The shopper's PIN at auth-security (a made-up hash in the stored format; nothing here
+        -- verifies it): getSpendAllowance answers for them.
+        insert into authsec.pins (user_id, pin_hash, pepper_version) values ('${seed.shopperId}',
+          '$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHRzYWx0$aGFzaGhhc2hoYXNoaGFzaGhhc2hoYXNoaGFzaA', 1);
+        insert into users.addresses (id, user_id, line1, city, province, postal_code, geom, is_default)
+          values ('${uuidv7()}', '${seed.shopperId}', '100 Test Ave', 'Winnipeg', 'MB', 'R3C 2B2',
+          'SRID=4326;POINT(-97.1384 49.8951)', true);
+        insert into orders.orders (id, ref, user_id, vendor_id, vendor_name, location_id, fulfilment,
+          status, items_subtotal_cents, items_tax_cents, fees_tax_cents, tax_cents, delivery_fee_cents,
+          delivery_fee_tax_cents, service_fee_cents, total_cents, commission_bps, province,
+          summary_hash, summary_shown_at, payment_plan, idempotency_key, correlation_id,
+          pickup_address) values ('${seed.draftId}', 'P4822', '${uuidv7()}', '${seed.vendorId}',
+          'Real Store', '${seed.locationId}', 'pickup', 'SUMMARY_SHOWN', 1299, 0, 0, 0, 0, 0, 250,
+          1549, 500, 'MB', '${seed.draftHash}', now(), '{"walletCents": 0, "linkCents": 1549}',
+          'it-seed-draft', '${uuidv7()}',
+          '{"line1": "1 Main St", "city": "Winnipeg", "province": "MB", "postalCode": "R3C 1A1", "country": "CA"}');
+        insert into orders.order_items (id, order_id, product_id, name_snapshot, qty,
+          unit_price_cents, tax_category, tax_cents, position) values ('${uuidv7()}',
+          '${seed.draftId}', '${seed.productId}', 'Garri (white)', 1, 1299, 'basic_grocery', 0, 0);
+        insert into orders.order_items (id, order_id, product_id, name_snapshot, qty,
+          unit_price_cents, tax_category, tax_cents, position) values ('${uuidv7()}',
+          '${seed.orderId}', '${seed.productId}', 'Garri (white)', 1, 1299, 'basic_grocery', 0, 0);
+      `,
+      stdio: "pipe",
+      timeout: LIMIT_MS,
+    });
+
+    // Each peer's real Worker, bundled as Wrangler deploys it (`--dry-run` uploads nothing; the
+    // child gets no Cloudflare or Telnyx credentials).
+    const childEnv = { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false" };
+    for (const name of Object.keys(childEnv)) {
+      if (/^(?:CLOUDFLARE_|CF_|TELNYX_)/.test(name)) Reflect.deleteProperty(childEnv, name);
+    }
+    const bundle = (name: string) => {
+      const out = join(work, name);
+      execFileSync(
+        join(service, "node_modules/.bin/wrangler"),
+        [
+          "deploy",
+          "--dry-run",
+          "--outdir",
+          out,
+          "--config",
+          join(root, `services/${name}/wrangler.jsonc`),
+        ],
+        { cwd: join(root, `services/${name}`), stdio: "pipe", env: childEnv, timeout: LIMIT_MS },
+      );
+      return join(out, "index.js");
+    };
+    const gatewayScript = bundle("messaging-gateway");
+    const db = (role: string, password: string) =>
+      `postgres://${role}:${password}@127.0.0.1:${port}/postgres`;
+    const peers = {
+      catalogue: {
+        db: db("svc_catalogue_app", pw.catalogue),
+        script: bundle("catalogue-quotes-service"),
+      },
+      vendor: { db: db("svc_vendor_app", pw.vendor), script: bundle("vendor-service") },
+      orders: { db: db("svc_orders_app", pw.orders), script: bundle("order-booking-service") },
+      users: { db: db("svc_user_app", pw.users), script: bundle("user-service") },
+      auth: { db: db("svc_auth_app", pw.auth), script: bundle("auth-security-service") },
+      delivery: { db: db("svc_delivery_app", pw.delivery), script: bundle("delivery-service") },
+    };
+
+    const keyFile = process.env["TELNYX_STAGING_KEY_FILE"];
+    const liveSkip =
+      keyFile === undefined || keyFile === ""
+        ? "TELNYX_STAGING_KEY_FILE is not set: no live model calls"
+        : existsSync(keyFile)
+          ? undefined
+          : "TELNYX_STAGING_KEY_FILE names no file: no live model calls";
+
+    const uberFile = process.env["UBER_DIRECT_TEST_APP_FILE"];
+    const uberSkip =
+      uberFile === undefined || uberFile === ""
+        ? "UBER_DIRECT_TEST_APP_FILE is not set: no Uber Direct quotes"
+        : existsSync(uberFile)
+          ? undefined
+          : "UBER_DIRECT_TEST_APP_FILE names no file: no Uber Direct quotes";
+
+    project.provide("integration", {
+      messagingDb: db("svc_messaging_app", appPassword),
+      gatewayScript,
+      agentDb: db("svc_agent_app", pw.agent),
+      peers,
+      seed,
+      control: { bin, port, password },
+      ...(liveSkip === undefined ? {} : { liveSkip }),
+      ...(uberSkip === undefined ? {} : { uberSkip }),
+      counter,
+    });
+  } catch (error) {
+    cleanup();
+    throw error;
+  }
+  return cleanup;
+}

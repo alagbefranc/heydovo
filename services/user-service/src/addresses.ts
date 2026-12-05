@@ -2,7 +2,7 @@ import type { userServiceMethods } from "@heydovo/contracts";
 import type { z } from "zod";
 
 import { changeable, updated } from "./accounts";
-import { keyedWrite, live, SYSTEM, userActor } from "./deps";
+import { isFrozen, keyedWrite, live, SYSTEM, userActor } from "./deps";
 import type { Deps } from "./deps";
 import { isUuid, uuidv7 } from "./lib/ids";
 import { refuse } from "./refuse";
@@ -37,7 +37,12 @@ const savedOf = (a: AddressRow) => ({
 export async function addAddress(deps: Deps, input: In<"addAddress">, correlationId: string) {
   const actor = userActor(input.userId);
   const ready = async () => {
-    const user = await deps.store.tx(actor, (tx) => changeable(tx, input.userId));
+    // A plain read (no lock) in a read-only transaction; `work` locks and checks again.
+    const user = await deps.store.tx(actor, async (tx) => {
+      const found = live(await tx.user(input.userId));
+      if (isFrozen(found)) throw refuse("ACCOUNT_FROZEN");
+      return found;
+    });
     if (deps.geocoder === undefined) throw new Error("no geocoder configured");
     const found = await deps.geocoder.geocode(
       input.address,
@@ -109,6 +114,19 @@ export const listAddresses = (deps: Deps, input: In<"listAddresses">) =>
       items: items.map(savedOf),
       ...(rows.length > input.page.limit ? { nextCursor: items.at(-1)?.id } : {}),
     };
+  });
+
+/**
+ * order-booking's read of the one address chosen for an order (D-133), with its point; never the
+ * list. NOT_FOUND for an unknown or closed user or an address not that user's. A Frozen or
+ * suspended user is answered, so an order in progress can finish.
+ */
+export const getDeliveryAddress = (deps: Deps, input: In<"getDeliveryAddress">) =>
+  deps.store.tx(userActor(input.userId), async (tx) => {
+    live(await tx.user(input.userId));
+    const row = await tx.address(input.userId, input.addressId);
+    if (row === undefined) throw refuse("NOT_FOUND");
+    return savedOf(row).address;
   });
 
 export const setDefaultAddress = (

@@ -143,6 +143,36 @@ export interface OrderRow {
   updatedAt: Date;
 }
 
+/** A trades booking as drafted (D-138 item 2; orders.bookings, migration 0033). */
+export interface BookingRow {
+  id: string;
+  ref: string;
+  userId: string;
+  vendorId: string;
+  vendorName: string;
+  serviceId: string;
+  serviceName: string;
+  slotStart: Date;
+  slotEnd: Date;
+  emergency: boolean;
+  addressId: string;
+  address: Address;
+  notes?: string | undefined;
+  photoKeys: string[];
+  status: string;
+  calloutFeeCents: number;
+  totals: OrderRow["totals"];
+  commissionBps: number;
+  province: string;
+  summaryHash: string;
+  summaryShownAt: Date;
+  paymentPlan: OrderRow["paymentPlan"];
+  idempotencyKey: string;
+  correlationId: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
 export interface StatusEventRow {
   refType: "order" | "booking";
   refId: string;
@@ -189,9 +219,13 @@ export interface Tx {
 
   /** Every order of one user (erasure, §22). */
   userOrders(userId: string): Promise<OrderRow[]>;
+  /** Whether the user has any booking (their erasure is not built yet: never answered complete). */
+  userHasBookings(userId: string): Promise<boolean>;
   /** Orders whose `eraseAfter` is at or before `at` and that still hold a drop-off snapshot. */
   ordersToErase(at: Date, limit: number): Promise<OrderRow[]>;
 
+  /** False when the ref is taken (the caller draws another); a key or id taken is IDEMPOTENCY_KEY_REUSED. */
+  insertBooking(row: BookingRow): Promise<boolean>;
   addStatusEvent(row: StatusEventRow): Promise<void>;
   /** Oldest first. */
   statusEvents(refType: "order" | "booking", refId: string): Promise<StatusEventRow[]>;

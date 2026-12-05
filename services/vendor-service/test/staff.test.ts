@@ -65,6 +65,23 @@ describe("staff phone verification (§17)", () => {
     ).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
 
+  it("the store's public phone: its owner may verify it as their own; anyone else is PHONE_IN_USE (D-074, D-132)", async () => {
+    const t = setup();
+    const v = await applyAs(t);
+    must(t.memory.state.vendors.get(v.vendorId)).publicPhoneE164 = PHONE;
+    const staffId = addStaff(t, v.vendorId, "manager", [], crypto.randomUUID());
+    await expect(
+      t.h.startStaffPhoneVerification(
+        { actor: actorOf(t, staffId), phoneE164: PHONE, idempotencyKey: key() },
+        meta(),
+      ),
+    ).rejects.toMatchObject({ code: "PHONE_IN_USE" });
+    await expect(verifyPhone(t, v.ownerStaffId, PHONE)).resolves.toMatchObject({
+      phoneE164: PHONE,
+    });
+    expect(t.memory.state.phones.get(PHONE)).toBe(v.authUserId);
+  });
+
   it("a number another person holds is PHONE_IN_USE; the same person at a second vendor keeps it (D-059)", async () => {
     const t = setup();
     const a = await approvedVendor(t);

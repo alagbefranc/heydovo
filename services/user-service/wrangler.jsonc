@@ -1,8 +1,9 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   // user-service (docs/BUILD_PLAN.md step 7). Entrypoints per caller (infra/bindings/allow-list.json):
-  // AuthSecurityProfileApi (auth-security), NotificationEmailApi (notification-service) and
-  // SecurePagesApi (api-gateway). Internal: no route, never on workers.dev. The top level is local
+  // AuthSecurityProfileApi (auth-security), NotificationEmailApi (notification-service),
+  // SecurePagesApi (api-gateway), AgentApi (agent-orchestrator, D-128 item 2) and OrderBookingApi
+  // (order-booking-service, D-131 item 1). Internal: no route, never on workers.dev. The top level is local
   // development only (made-up ids); staging's ids are listed in infra/bindings/allow-list.json.
   "name": "heydovo-user-service",
   "main": "src/index.ts",

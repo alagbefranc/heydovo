@@ -1,6 +1,7 @@
-import { ERASE_COPIES } from "@heydovo/contracts";
+import { EmailAddress, ERASE_COPIES } from "@heydovo/contracts";
+import { z } from "zod";
 
-import type { DocsStorage, Membership } from "./deps";
+import type { AuthDirectory, DocsStorage, Membership } from "./deps";
 
 /**
  * The providers behind `Deps`: Supabase Auth's admin API for a vendor owner's `app_metadata`, and
@@ -43,6 +44,59 @@ export function supabaseMembership(options: {
     },
   };
 }
+
+/**
+ * Reads a person's sign-in email from Supabase Auth's admin API with the server-side key (D-128
+ * item 5): the address only once confirmed (`email_confirmed_at`), so an unverified or pending
+ * address is never given to Stripe. 10 seconds at most; 404 is no such account (undefined), any
+ * other answer but 2xx throws (UNAVAILABLE) with only the status in the error. Never logs the
+ * address.
+ */
+export function supabaseDirectory(options: {
+  url: string;
+  secretKey: string;
+  fetch: Fetch;
+}): AuthDirectory {
+  return {
+    async verifiedEmail(authUserId) {
+      if (!/^[0-9a-f-]{36}$/i.test(authUserId)) throw new Error("not an auth user id");
+      const response = await options.fetch(
+        `${options.url.replace(/\/$/, "")}/auth/v1/admin/users/${authUserId}`,
+        {
+          method: "GET",
+          headers: { apikey: options.secretKey, authorization: `Bearer ${options.secretKey}` },
+          redirect: "manual",
+          signal: AbortSignal.timeout(10_000),
+        },
+      );
+      if (response.status === 404) {
+        await response.body?.cancel();
+        return undefined;
+      }
+      if (!response.ok) {
+        await response.body?.cancel();
+        throw new Error(`user read answered ${String(response.status)}`);
+      }
+      const user = AuthUser.parse(await response.json());
+      if (user.id !== authUserId) throw new Error("user read answered another account");
+      if (user.email_confirmed_at === null) return undefined;
+      // An address Supabase took but the contract's shape refuses (one address, no list) is no
+      // usable contact: NOT_FOUND, never passed on.
+      const email = EmailAddress.safeParse(user.email);
+      return email.success ? email.data : undefined;
+    },
+  };
+}
+
+/** The fields of Supabase Auth's user object this service reads. */
+const AuthUser = z.object({
+  id: z.string(),
+  email: z
+    .union([EmailAddress, z.literal("")])
+    .optional()
+    .default(""),
+  email_confirmed_at: z.string().nullable().optional().default(null),
+});
 
 /** What r2-backup's DocsCopiesApi entrypoint exposes (packages/contracts ERASE_COPIES). */
 export interface DocsCopies {

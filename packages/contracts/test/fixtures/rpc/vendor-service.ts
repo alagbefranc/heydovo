@@ -33,6 +33,7 @@ const vendor: Out<"getVendor"> = {
   kind: "product",
   legalName: "Mama Ada Foods Inc.",
   displayName: "Mama Ada African Market",
+  publicPhoneE164: "+14165550188",
   status: "approved",
   categories: ["groceries_african"],
   ratingAvg: 4.7,
@@ -194,6 +195,8 @@ export const vendorServiceRpcFixtures: RpcFixtures<typeof vendorServiceMethods> 
           displayName: "Mama Ada",
           idempotencyKey: key,
         },
+        { actor: portalActor, publicPhoneE164: "+14165550188", idempotencyKey: key },
+        { actor: portalActor, publicPhoneE164: null, idempotencyKey: key },
         {
           actor: portalActor,
           location: {
@@ -216,6 +219,7 @@ export const vendorServiceRpcFixtures: RpcFixtures<typeof vendorServiceMethods> 
           location: { locationId: sample.locationId, deliveryRadiusM: -1 },
           idempotencyKey: key,
         },
+        { actor: portalActor, publicPhoneE164: "416-555-0188", idempotencyKey: key },
         {
           vendorId: sample.vendorId,
           actor: { ...portalActor, via: "voice" },
@@ -401,6 +405,50 @@ export const vendorServiceRpcFixtures: RpcFixtures<typeof vendorServiceMethods> 
         { items: [{ ...staffMatch, role: "admin" }] },
         { items: [{ ...staffMatch, phoneVerifiedAt: undefined }] },
       ],
+    },
+  },
+  getPickupLocation: {
+    input: {
+      valid: [{ locationId: sample.locationId }],
+      invalid: [
+        {},
+        { locationId: "main-st" },
+        { locationId: sample.locationId, vendorId: sample.vendorId },
+      ],
+    },
+    output: {
+      valid: [
+        {
+          vendorId: sample.vendorId,
+          locationId: sample.locationId,
+          displayName: "Mama Ada African Market",
+          address: { ...sample.address, point: sample.point },
+          publicPhoneE164: "+14165550188",
+        },
+        {
+          vendorId: sample.vendorId,
+          locationId: sample.locationId,
+          displayName: "Mama Ada African Market",
+          address: sample.address,
+        },
+      ],
+      invalid: [
+        { vendorId: sample.vendorId, locationId: sample.locationId, address: sample.address },
+        {
+          vendorId: sample.vendorId,
+          locationId: sample.locationId,
+          displayName: "Mama Ada African Market",
+          address: sample.address,
+          publicPhoneE164: "4165550188",
+        },
+      ],
+    },
+  },
+  getPayoutContact: {
+    input: { valid: [{ vendorId: sample.vendorId }], invalid: [{}, { vendorId: "v1" }] },
+    output: {
+      valid: [{ email: "owner@example.com" }],
+      invalid: [{}, { email: "not an email" }, { email: "a@b.ca, c@d.ca" }],
     },
   },
   getPayoutAccount: {

@@ -1,0 +1,475 @@
+import type { Locale, TemplateKey } from "@heydovo/contracts";
+import { cancelDecision, decideConsent, normalize, RpcError, SUMMARY_TTL_MS } from "@heydovo/sdk";
+import type { IncomingMessage } from "@heydovo/sdk";
+
+import { classifierMessages, parseVerdict } from "./consent";
+import type { Logger } from "./lib/logger";
+import { fromTemplate } from "./messages";
+import type { Outgoing } from "./messages";
+import { detectLocale, emergencyHazard, redactionReply } from "./prechecks";
+import { buildMessages, customerTurn, untrusted } from "./prompt";
+import type { AccountNote } from "./prompt";
+import { allowSetFrom, filterReply } from "./reply-filter";
+import type { Relay, Services } from "./services";
+import { commitHistory, startFresh } from "./state";
+import type { ConversationState } from "./state";
+import { cancelConfirmed, confirm, PHASE1_TOOLS, relayTools, runTool } from "./tools";
+import type { RouteNote, ToolContext } from "./tools";
+import type { RedactionKind, RelayMessage, UserProfile } from "./types";
+
+/**
+ * One customer turn (this folder's CLAUDE.md, "Flow per inbound message"), in this order:
+ * 1. the checks that need no model: emergency words, the `secret.*` templates, a human takeover;
+ * 2. a summary approved by its button or an obvious word: our code texts the link, no model;
+ * 3. the model through the relay; a refusal (the kill switch, a budget) gets the fixed reply and
+ *    a failure `error.generic` (D-075, D-078 rule 8), with no model text;
+ * 4. tool calls through the registry (at most 12 a turn, 4 model calls);
+ * 5. the reply filter on model text: one regeneration, then `error.generic` (§23).
+ */
+
+export interface Inbound {
+  providerMessageId: string;
+  type: "text" | "button" | "list" | "location" | "media" | "flow";
+  textRedacted: string;
+  redactions: readonly RedactionKind[];
+  buttonId?: string;
+}
+
+export interface TurnDeps {
+  relay: Relay;
+  services: Services;
+  phoneE164: string;
+  ourNumber: string;
+  now: () => number;
+  log: Logger;
+  correlationId: string;
+  /** For idempotency keys: a stable, key-safe digest of the inbound message id. */
+  keyBase: string;
+}
+
+export interface TurnOutcome {
+  outgoing: Outgoing[];
+  /** What decided the turn, for the log and the tests: never text. */
+  path:
+    | "emergency"
+    | "secret"
+    | "help"
+    | "onboarding"
+    | "cancel_fast_path"
+    | "handoff_active"
+    | "unsupported"
+    | "consent_fast_path"
+    | "fixed_reply"
+    | "model_failed"
+    | "model"
+    | "tool_template"
+    | "filter_blocked";
+  modelCalls: number;
+  /** For agent_logs (src/db.ts): names and codes only. */
+  log?: TurnLogFacts;
+}
+
+export interface TurnLogFacts {
+  tools: { name: string; outcome: string }[];
+  blocks: string[];
+  model?: string;
+  promptTokens: number;
+  completionTokens: number;
+  /** Orders and bookings this turn learned about, for status updates (agent.routes). */
+  routes: RouteNote[];
+  /** A handoff this turn started (handoff.requested), or the one its timeout ended (handoff.ended). */
+  handoff?: { userId: string; reason: "user_asked" | "clarification_failed" | "frustration" };
+  handoffEnded?: { userId: string };
+  /** The sender's user id, once user-service answered (agent.conversations.user_id). */
+  userId?: string;
+  /** This turn found a new person on the number (D-135 item 3): the earlier one's rows leave. */
+  ownerChanged?: boolean;
+}
+
+/**
+ * A human takeover with no word from staff ends after this long and the agent answers again
+ * (handoff.ended, reason timed_out). [CONFIRM owner]: no duration is decided; admin-service (step 19)
+ * has no way yet to end one itself.
+ */
+export const HANDOFF_TIMEOUT_MS = 24 * 60 * 60 * 1000;
+
+/** A message that is only HELP or AIDE (D-048): the carrier-required help, no model. */
+const HELP_WORDS = new Set(["help", "aide"]);
+
+const MAX_MODEL_CALLS = 4;
+const MAX_TOOL_CALLS = 12;
+
+export async function runTurn(
+  state: ConversationState,
+  inbound: Inbound,
+  deps: TurnDeps,
+): Promise<TurnOutcome> {
+  state.seq += 1;
+  const seq = state.seq;
+  // A cancel offer answers only the very next message, whatever path this turn takes (D-075).
+  let offer = state.pendingCancel;
+  delete state.pendingCancel;
+  const text = inbound.textRedacted;
+  if (text !== "") state.locale = detectLocale(text, state.locale);
+  const locale: Locale = state.locale;
+  const facts: TurnLogFacts = {
+    tools: [],
+    blocks: [],
+    promptTokens: 0,
+    completionTokens: 0,
+    routes: [],
+  };
+  const done = (path: TurnOutcome["path"], outgoing: Outgoing[], modelCalls = 0): TurnOutcome => {
+    state.seq += outgoing.length;
+    return { outgoing, path, modelCalls, log: facts };
+  };
+  const now = deps.now();
+  const generic = () => fromTemplate("error.generic", locale, {});
+  // The sender's account, loaded once per turn: user-service's profile, or a pending user created
+  // for a new number (§10), so the conversation knows its user id (agent.conversations, erasure).
+  let cachedAccount: Promise<Account> | undefined;
+  const account = () => {
+    cachedAccount ??= loadAccount(deps, state.locale).then((found) => {
+      const owner = found.profile?.userId;
+      if (owner === undefined) return found;
+      // Someone else now has this number (D-135 item 3): they start a fresh conversation.
+      if (state.userId !== undefined && state.userId !== owner) {
+        startFresh(state, owner);
+        offer = undefined;
+        facts.ownerChanged = true;
+      }
+      state.userId = owner;
+      facts.userId = owner;
+      return found;
+    });
+    return cachedAccount;
+  };
+
+  // 1. No model: an emergency, then a hidden secret, then a person in charge.
+  const hazard = emergencyHazard(text);
+  if (hazard !== undefined) {
+    return done("emergency", [fromTemplate("emergency.safety_first", locale, { hazard })]);
+  }
+  const secret = redactionReply(inbound.redactions);
+  if (secret !== undefined) {
+    const reply = await secretWithLink(secret, (await account()).profile, deps, locale);
+    return done("secret", [reply]);
+  }
+  const helpWord = normalize(text)
+    .replace(/[.!?]+$/, "")
+    .trim();
+  if (HELP_WORDS.has(helpWord)) {
+    // AIDE is the French keyword: answer it in French whatever the stored language.
+    if (helpWord === "aide") state.locale = "fr";
+    return done("help", [fromTemplate("messaging.help", state.locale, {})]);
+  }
+  // A new person on the number is noticed before a handoff can mute them (D-135 item 3).
+  if (state.handoff && state.userId !== undefined) await account();
+  if (state.handoff) {
+    if (now - (state.handoffSince ?? 0) < HANDOFF_TIMEOUT_MS) return done("handoff_active", []);
+    // No staff reply ended it in time: the agent answers again (handoff.ended, timed_out).
+    if (state.handoffUserId !== undefined) facts.handoffEnded = { userId: state.handoffUserId };
+    state.handoff = false;
+    delete state.handoffSince;
+    delete state.handoffUserId;
+  }
+  if (inbound.type !== "text" && inbound.type !== "button") {
+    // Photos need a vision model (none approved) and go to a person (D-078 rule 8), not built yet.
+    return done("unsupported", [generic()]);
+  }
+
+  const message: IncomingMessage =
+    inbound.type === "button" && inbound.buttonId !== undefined
+      ? { from: "customer", seq, kind: "button", id: inbound.buttonId }
+      : { from: "customer", seq, kind: "text", text };
+  let modelCalls = 0;
+  const ctx: ToolContext = {
+    state,
+    services: deps.services,
+    now,
+    correlationId: deps.correlationId,
+    keyBase: deps.keyBase,
+    message,
+    outgoing: [],
+    routes: facts.routes,
+    log: deps.log,
+    classify: async (summaryText, customerMessage) => {
+      modelCalls += 1;
+      const out = await deps.relay(
+        {
+          phoneE164: deps.phoneE164,
+          verified: isVerified(await ctx.profile()),
+          messages: classifierMessages(summaryText, customerMessage),
+          toolChoice: "none",
+          idempotencyKey: deps.keyBase,
+        },
+        deps.correlationId,
+      );
+      return out.kind === "ok" ? parseVerdict(out.content) : undefined;
+    },
+    profile: async () => (await account()).profile,
+  };
+
+  // A new number (its pending user at step NEW): our code introduces Dovo (an AI assistant) and
+  // asks for the first missing step, once per conversation (a retried turn or a first message that
+  // was a hidden secret still gets it); the request, if any, stays in the history.
+  const opening = (await account()).profile;
+  if (
+    state.welcomed !== true &&
+    opening !== undefined &&
+    opening.verifiedAt === undefined &&
+    opening.onboardingStep === "NEW"
+  ) {
+    state.welcomed = true;
+    commitHistory(state, [...state.history, customerTurn(text || "(tapped a button)")], now);
+    return done("onboarding", [fromTemplate("onboarding.welcome", locale, {})]);
+  }
+
+  // 2a. A cancellation whose full refund our code showed: its button or a confirming word only,
+  //     in the very next message, within 30 minutes (D-075). Anything else closes it.
+  if (offer !== undefined) {
+    // Nothing (an update, another reply) was sent between the offer and this message.
+    const fresh = now - offer.shownAt < SUMMARY_TTL_MS && seq === offer.seq + 1;
+    const button = inbound.type === "button" ? inbound.buttonId : undefined;
+    const approved =
+      fresh &&
+      offer.refundCents === offer.paidCents &&
+      (button === undefined
+        ? cancelDecision({
+            text,
+            channel: "sms",
+            refundCents: offer.refundCents,
+            paidCents: offer.paidCents,
+          }).kind === "approved"
+        : button === `cancel:${offer.ref}`);
+    if (approved) {
+      const out = await cancelConfirmed(offer, ctx).catch((error: unknown) => {
+        deps.log.warn("cancel_failed", {
+          errorType: error instanceof Error ? error.name : "unknown",
+        });
+        return undefined;
+      });
+      commitHistory(state, [...state.history, customerTurn(text || "(tapped Cancel order)")], now);
+      return done("cancel_fast_path", out ?? [generic()]);
+    }
+  }
+
+  // 2b. An approval the code can read alone: the summary's own button or an obvious word.
+  if (state.pending !== undefined) {
+    const decision = decideConsent({
+      pending: state.pending,
+      message,
+      latestCustomerSeq: seq,
+      now: ctx.now,
+    });
+    if (decision.result === "approved") {
+      const draftId = state.handles[state.pending.draft] ?? "";
+      // order-booking failing (CONFLICT, UNAVAILABLE, a bad answer) is error.generic, never silence.
+      const result = await confirm(state.pending.refType, draftId, ctx).catch((error: unknown) => {
+        deps.log.warn("confirm_failed", {
+          errorType: error instanceof Error ? error.name : "unknown",
+        });
+        return { result: {}, endTurn: false };
+      });
+      commitHistory(state, [...state.history, customerTurn(text || "(tapped the button)")], now);
+      return done("consent_fast_path", result.endTurn === true ? ctx.outgoing : [generic()]);
+    }
+  }
+
+  // 3–5. The model.
+  const history: RelayMessage[] = [...state.history, customerTurn(text || "(tapped a button)")];
+  const allowTexts = history.filter((m) => m.role === "user").map((m) => m.content);
+  let toolCalls = 0;
+  let regenerated = false;
+  let note: RelayMessage | undefined;
+  const profile = await ctx.profile();
+  const firstName = profile?.firstName;
+  const verified = isVerified(profile);
+  const accountNote: AccountNote =
+    profile === undefined
+      ? { kind: "unknown" }
+      : verified
+        ? { kind: "ready" }
+        : {
+            kind: "signing_up",
+            step: profile.onboardingStep,
+            hasName: profile.firstName !== undefined,
+          };
+
+  while (modelCalls < MAX_MODEL_CALLS) {
+    modelCalls += 1;
+    const messages = buildMessages(
+      locale,
+      note === undefined ? history : [...history, note],
+      firstName,
+      accountNote,
+    );
+    const out = await deps.relay(
+      {
+        phoneE164: deps.phoneE164,
+        verified,
+        messages,
+        tools: relayTools(),
+        toolChoice: "auto",
+        // One key for every model call of this customer turn (and its queue retries): the relay
+        // counts a repeat of the number's last key as the same turn (relayModel contract).
+        idempotencyKey: deps.keyBase,
+      },
+      deps.correlationId,
+    );
+    if (out.kind === "refused") {
+      deps.log.info("relay_refused", { reason: out.reason });
+      // The model failed on every try (D-078 rule 8), or the kill switch or a budget: the fixed
+      // reply, no model text (D-075, D-078 rule 2).
+      return done(
+        out.reason === "model_failed" ? "model_failed" : "fixed_reply",
+        [generic()],
+        modelCalls,
+      );
+    }
+    if (out.kind === "failed") return done("model_failed", [generic()], modelCalls);
+    facts.model = out.model;
+    facts.promptTokens += out.usage.promptTokens;
+    facts.completionTokens += out.usage.completionTokens;
+
+    const calls = out.toolCalls ?? [];
+    if (calls.length > 0) {
+      history.push({ role: "assistant", content: out.content, tool_calls: calls });
+      let endTurn = false;
+      for (const call of calls) {
+        toolCalls += 1;
+        const result =
+          toolCalls > MAX_TOOL_CALLS
+            ? { result: { ok: false, error: "tool_limit" } }
+            : await runTool(call.function.name, call.function.arguments, ctx);
+        facts.tools.push({
+          // Only our own tool names are logged: a made-up name is model text.
+          name: (PHASE1_TOOLS as readonly string[]).includes(call.function.name)
+            ? call.function.name
+            : "unknown",
+          outcome: outcomeOf(result.result),
+        });
+        if (result.handoff !== undefined) facts.handoff = result.handoff;
+        const content = untrusted(`tool:${call.function.name}`, JSON.stringify(result.result));
+        allowTexts.push(content);
+        history.push({ role: "tool", tool_call_id: call.id, content });
+        if (result.endTurn === true) endTurn = true;
+      }
+      if (endTurn) {
+        commitHistory(state, history, now);
+        return done("tool_template", ctx.outgoing, modelCalls);
+      }
+      continue;
+    }
+
+    const reply = (out.content ?? "").trim();
+    const verdict = filterReply(reply, {
+      allow: allowSetFrom(allowTexts),
+      ourNumber: deps.ourNumber,
+    });
+    if (verdict.ok && reply !== "") {
+      history.push({ role: "assistant", content: reply });
+      commitHistory(state, history, now);
+      return done(
+        "model",
+        [...ctx.outgoing, { text: reply.slice(0, 1_600), source: "model" }],
+        modelCalls,
+      );
+    }
+    deps.log.warn("reply_filter_blocked", { kinds: verdict.ok ? ["empty"] : verdict.blocked });
+    facts.blocks.push(...(verdict.ok ? ["empty"] : verdict.blocked));
+    if (regenerated) break;
+    regenerated = true;
+    note = {
+      role: "system",
+      content: `Your last reply was not sent because it contained: ${(verdict.ok ? ["no text"] : verdict.blocked).join(", ")}. Write it again without that.`,
+    };
+  }
+  commitHistory(state, history, now);
+  return done(regenerated ? "filter_blocked" : "model_failed", [generic()], modelCalls);
+}
+
+/** A tool's outcome as a code for the log: "ok" or its error code, never a value. */
+function outcomeOf(result: Record<string, unknown>): string {
+  if (result["ok"] === true) return "ok";
+  const error = result["error"];
+  return typeof error === "string" && /^[a-z_]{1,40}$/.test(error) ? error : "failed";
+}
+
+/** The relay's verified budget only for an active, verified account (as the tools' guard). */
+const isVerified = (profile: UserProfile | undefined) =>
+  profile?.verifiedAt !== undefined && profile.status === "active";
+
+interface Account {
+  profile?: UserProfile;
+  /** The pending user was created by this turn: a new number. */
+  created: boolean;
+}
+
+/** getByPhone; an unknown number gets its pending user (§10). Unreachable → no profile. */
+async function loadAccount(deps: TurnDeps, locale: Locale): Promise<Account> {
+  const user = deps.services.user;
+  if (user === undefined) return { created: false };
+  const meta = { correlationId: deps.correlationId };
+  try {
+    const profile = await user.getByPhone({ phoneE164: deps.phoneE164 }, meta);
+    return profile.status === "closed" ? { created: false } : { profile, created: false };
+  } catch (error) {
+    if (!(error instanceof RpcError) || error.code !== "NOT_FOUND") {
+      deps.log.warn("profile_unavailable", {
+        code: error instanceof RpcError ? error.code : "unexpected",
+      });
+      return { created: false };
+    }
+  }
+  try {
+    const out = await user.createPending(
+      { phoneE164: deps.phoneE164, language: locale, idempotencyKey: `${deps.keyBase}:pending` },
+      meta,
+    );
+    // Closing an account frees its number (user-service), so a closed person who texts again gets
+    // a fresh NEW account here (D-135 item 2); a closed answer is still never used as a profile.
+    if (out.user.status === "closed") return { created: false };
+    return { profile: out.user, created: out.created };
+  } catch (error) {
+    deps.log.warn("pending_user_failed", {
+      code: error instanceof RpcError ? error.code : "unexpected",
+    });
+    return { created: false };
+  }
+}
+
+/**
+ * A hidden PIN with a link to change it: `pin_reset` for an account with a PIN, or the `setup` link
+ * for someone who never set one (D-130 item 1). Any failure keeps the reply without a link.
+ */
+async function secretWithLink(
+  secret: { key: TemplateKey; vars: Record<string, unknown> },
+  profile: UserProfile | undefined,
+  deps: TurnDeps,
+  locale: Locale,
+): Promise<Outgoing> {
+  const plain = fromTemplate(secret.key, locale, secret.vars);
+  const auth = deps.services.auth;
+  if (secret.key !== "secret.exposed_warning" || secret.vars["kind"] !== "pin") return plain;
+  if (profile === undefined || auth === undefined) return plain;
+  const hasPin = profile.verifiedAt !== undefined;
+  try {
+    const link = await auth.createSecureLink(
+      {
+        purpose: hasPin ? "pin_reset" : "setup",
+        userId: profile.userId,
+        idempotencyKey: `${deps.keyBase}:secret_link`,
+      },
+      { correlationId: deps.correlationId },
+    );
+    return hasPin
+      ? fromTemplate("secret.exposed_warning", locale, { kind: "pin", resetUrl: link.url })
+      : fromTemplate("secret.reminder", locale, { setupUrl: link.url });
+  } catch (error) {
+    deps.log.warn("secret_link_failed", {
+      code: error instanceof RpcError ? error.code : "unexpected",
+    });
+    return plain;
+  }
+}

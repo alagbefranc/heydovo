@@ -1,13 +1,16 @@
 #!/bin/sh
 # The tests that need a real database (test/pg, test/bindings): starts a throwaway Supabase Postgres
 # (the image scripts/db-test.sh pins), applies the repository's migrations, gives the services'
-# runtime roles (svc_orders_app and the peers' svc_delivery_app, svc_auth_app, svc_vendor_app) a
+# runtime roles (svc_orders_app and the peers' svc_delivery_app, svc_auth_app, svc_vendor_app,
+# svc_user_app, svc_catalogue_app) a
 # random password for this run only, seeds the peers' data the flows read (test/bindings/seed.sql),
 # builds the peers' Workers, runs
 #   vitest.pg.config.ts        the Postgres store as svc_orders_app (RLS, constraints, locks) and the
 #                              crash tests (rule 9 across a crash)
 #   vitest.bindings.config.ts  this Worker with Hyperdrive and the real delivery-service,
-#                              auth-security-service and vendor-service Workers, and the flows
+#                              auth-security-service, vendor-service, user-service and
+#                              catalogue-quotes-service Workers,
+#                              and the flows
 # and removes the container. Needs Docker and psql (on a Mac without psql, a psql wrapper that runs
 # the image's own psql in Docker, as for scripts/db-test.sh). Uber Direct: only with the Test app's
 # TEST_UBER_DIRECT_CUSTOMER_ID / _CLIENT_ID / _CLIENT_SECRET (the Test app's keys) and
@@ -59,12 +62,16 @@ orders_pw="$(pw)"
 delivery_pw="$(pw)"
 auth_pw="$(pw)"
 vendor_pw="$(pw)"
+user_pw="$(pw)"
+catalogue_pw="$(pw)"
 psql -X -q -v ON_ERROR_STOP=1 -v o="$orders_pw" -v d="$delivery_pw" -v a="$auth_pw" \
-  -v v="$vendor_pw" > /dev/null <<'SQL'
+  -v v="$vendor_pw" -v u="$user_pw" -v c="$catalogue_pw" > /dev/null <<'SQL'
 alter role svc_orders_app password :'o';
 alter role svc_delivery_app password :'d';
 alter role svc_auth_app password :'a';
 alter role svc_vendor_app password :'v';
+alter role svc_user_app password :'u';
+alter role svc_catalogue_app password :'c';
 SQL
 # The peers' rows, as their services would have written them (the image's superuser, this database
 # only; the services' own roles stay under RLS).
@@ -74,11 +81,15 @@ ORDERS_TEST_DATABASE_URL="$(url svc_orders_app "$orders_pw")"
 DELIVERY_TEST_DATABASE_URL="$(url svc_delivery_app "$delivery_pw")"
 AUTH_TEST_DATABASE_URL="$(url svc_auth_app "$auth_pw")"
 VENDOR_TEST_DATABASE_URL="$(url svc_vendor_app "$vendor_pw")"
+USER_TEST_DATABASE_URL="$(url svc_user_app "$user_pw")"
+CATALOGUE_TEST_DATABASE_URL="$(url svc_catalogue_app "$catalogue_pw")"
 export ORDERS_TEST_DATABASE_URL DELIVERY_TEST_DATABASE_URL AUTH_TEST_DATABASE_URL
-export VENDOR_TEST_DATABASE_URL
+export VENDOR_TEST_DATABASE_URL USER_TEST_DATABASE_URL CATALOGUE_TEST_DATABASE_URL
 
 # The peers' Workers as they deploy (local bundles in their gitignored dist/; nothing deployed).
-for peer in delivery-service auth-security-service vendor-service; do
+# This Worker's own bundle too: the flows reach its doors (AgentApi, McpApi) through it.
+for peer in delivery-service auth-security-service vendor-service user-service \
+  catalogue-quotes-service order-booking-service; do
   cd "$root/services/$peer"
   npx wrangler build > /dev/null
 done

@@ -1,5 +1,7 @@
 import {
+  USER_AGENT_ENTRYPOINT,
   USER_NOTIFICATION_ENTRYPOINT,
+  USER_ORDER_BOOKING_ENTRYPOINT,
   USER_SECURITY_ENTRYPOINT,
   userServiceMethods,
   WEB_ENTRYPOINT,
@@ -8,7 +10,13 @@ import { exports } from "cloudflare:workers";
 import { describe, expect, it, vi } from "vitest";
 
 import allowListJson from "../../../infra/bindings/allow-list.json?raw";
-import worker, { AuthSecurityProfileApi, NotificationEmailApi, SecurePagesApi } from "../src/index";
+import worker, {
+  AgentApi,
+  AuthSecurityProfileApi,
+  NotificationEmailApi,
+  OrderBookingApi,
+  SecurePagesApi,
+} from "../src/index";
 import { uuidv7 } from "../src/lib/ids";
 import { key, meta } from "./helpers";
 
@@ -18,6 +26,18 @@ import { key, meta } from "./helpers";
  * configuration (no database in tests) failing closed.
  */
 const EXPECTED: Record<string, readonly string[]> = {
+  // D-128 item 2: exactly what agent-orchestrator needs for onboarding and the profile.
+  AgentApi: [
+    "addAddress",
+    "createPending",
+    "getByBsuid",
+    "getByPhone",
+    "getOnboarding",
+    "listAddresses",
+    "setDefaultAddress",
+    "setOnboardingStep",
+    "updateProfile",
+  ],
   AuthSecurityProfileApi: [
     "confirmEmailAddress",
     "getByBsuid",
@@ -27,14 +47,24 @@ const EXPECTED: Record<string, readonly string[]> = {
     "saveEmailAddress",
   ],
   NotificationEmailApi: ["getSecurityEmail"],
+  // D-131 item 1, D-133: the courier's contact (name and phone only) and the order's one address.
+  OrderBookingApi: ["getCourierContact", "getDeliveryAddress"],
   SecurePagesApi: ["closeAccount", "exportData", "recordConsent"],
 };
 const CALLERS: Record<string, string> = {
+  AgentApi: "agent-orchestrator",
   AuthSecurityProfileApi: "auth-security-service",
   NotificationEmailApi: "notification-service",
+  OrderBookingApi: "order-booking-service",
   SecurePagesApi: "api-gateway",
 };
-const CLASSES = { AuthSecurityProfileApi, NotificationEmailApi, SecurePagesApi };
+const CLASSES = {
+  AgentApi,
+  AuthSecurityProfileApi,
+  NotificationEmailApi,
+  OrderBookingApi,
+  SecurePagesApi,
+};
 const ALL_METHODS = Object.keys(userServiceMethods);
 type Name = keyof typeof userServiceMethods;
 
@@ -49,6 +79,10 @@ async function call(entrypoint: string, method: string, input: unknown): Promise
 describe("entrypoints", () => {
   it("are the contract's names and exactly the allow-list's rows, each bound by its one caller", () => {
     expect(USER_SECURITY_ENTRYPOINT).toBe("AuthSecurityProfileApi");
+    expect(USER_AGENT_ENTRYPOINT.name).toBe("AgentApi");
+    expect([...USER_AGENT_ENTRYPOINT.methods].sort()).toEqual(EXPECTED["AgentApi"]);
+    expect(USER_ORDER_BOOKING_ENTRYPOINT.name).toBe("OrderBookingApi");
+    expect([...USER_ORDER_BOOKING_ENTRYPOINT.methods]).toEqual(EXPECTED["OrderBookingApi"]);
     expect(USER_NOTIFICATION_ENTRYPOINT).toBe("NotificationEmailApi");
     expect(WEB_ENTRYPOINT["secure-pages"]).toBe("SecurePagesApi");
     const allow = JSON.parse(allowListJson) as {

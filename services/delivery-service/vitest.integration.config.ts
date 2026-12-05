@@ -11,7 +11,7 @@ import type { Integration } from "./test/integration/global-setup";
  * DELIVERY_IT binding of the test Worker, both against a real Postgres (every migration, as
  * `svc_delivery_app`) and Uber Direct's test app over the network (test/integration/global-setup.ts).
  * Nothing is faked. Without Docker or the test app's credentials the tests are skipped with the
- * reason. Run with `pnpm test:integration` (not part of `pnpm test`); services/delivery-service
+ * reason (in CI they fail); when Uber says all couriers are busy, skipped in CI too (D-137). Run with `pnpm test:integration` (not part of `pnpm test`); services/delivery-service
  * CLAUDE.md says how the credentials are given.
  */
 /**

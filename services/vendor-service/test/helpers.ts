@@ -101,6 +101,8 @@ export function setup() {
         return Promise.resolve();
       },
     },
+    // The Supabase Auth read is tested only for real (test/integration, D-126).
+    directory: undefined,
     docs: {
       deleteOriginals(keys) {
         if (control.r2Fails) return Promise.reject(new Error("down"));

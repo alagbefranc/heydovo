@@ -47,6 +47,8 @@ export async function onUserClosed(deps: Deps, data: Closed, event: Envelope): P
         locked.eraseAfter = eraseAfter;
         await tx.saveOrder(locked);
       }
+      // A booking's snapshot (address, notes, photos) has no erasure yet: never answer complete.
+      if (await tx.userHasBookings(data.userId)) left = true;
       if (!left) await answer(tx, deps, data.userId, event.correlationId);
     },
     "write",
@@ -84,7 +86,10 @@ export async function retain(deps: Deps, correlationId: string): Promise<void> {
           await tx.saveOrder(locked);
           // The user's last snapshot gone: the erasure is complete (§22).
           const others = await tx.userOrders(locked.userId);
-          if (!others.some((o) => o.id !== locked.id && o.dropoff !== undefined)) {
+          if (
+            !others.some((o) => o.id !== locked.id && o.dropoff !== undefined) &&
+            !(await tx.userHasBookings(locked.userId))
+          ) {
             await answer(tx, deps, locked.userId, correlationId);
           }
           continue;

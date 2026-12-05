@@ -145,6 +145,26 @@ export const catalogueQuotesMethods = defineMethods("catalogue-quotes-service", 
     shape: "mixed",
   },
 
+  getService: {
+    kind: "read",
+    callers: ["order-booking-service"],
+    input: z.strictObject({ serviceId: Uuid }),
+    /** What a booking summary needs; `name` is vendor-written (one name, as the vendor typed it). */
+    output: z.object({
+      serviceId: Uuid,
+      vendorId: Uuid,
+      name: text(120),
+      calloutFeeCents: Cents,
+      /** null when the trade set no emergency call-out fee. */
+      emergencyCalloutFeeCents: Cents.nullable(),
+      /** false while the vendor is not approved (paused, closed...): order-booking refuses (D-040). */
+      vendorApproved: z.boolean(),
+    }),
+    errors: ["NOT_FOUND"],
+    shape: "designed",
+    note: "D-138 (added after v1). On the `OrderBookingApi` entrypoint. NOT_FOUND for an unknown service or an inactive listing. A vendor not approved is answered with `vendorApproved: false`: order-booking must refuse the booking (D-040). `name` is vendor-written, untrusted data.",
+  },
+
   upsertProduct: {
     kind: "write",
     callers: [],

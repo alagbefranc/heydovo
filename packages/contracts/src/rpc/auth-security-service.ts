@@ -54,10 +54,44 @@ export const SECURE_LINK_PURPOSES_BY_CALLER: Partial<Record<ServiceName, readonl
   {
     "order-booking-service": ["pin_approve", "track"],
     "wallet-payments-service": ["topup", "pay_link"],
-    "agent-orchestrator": ["setup", "privacy", "not_me", "clients", "unfreeze", "factor"],
+    // `pin_reset`: "I forgot my PIN" and the change-PIN link after a typed PIN (D-075, D-128 item 2).
+    "agent-orchestrator": [
+      "setup",
+      "privacy",
+      "not_me",
+      "clients",
+      "unfreeze",
+      "factor",
+      "pin_reset",
+    ],
     "notification-service": ["not_me", "factor_cancel", "factor_undo"],
     "mcp-connector-service": ["muse_link"],
   };
+
+/**
+ * auth-security's entrypoint for agent-orchestrator (D-128 item 2): only these methods, and
+ * `createSecureLink` only for these purposes, a subset of the agent's entry above (`privacy` and
+ * `clients` stay designed, on no entrypoint, until a step needs them). Nothing on it takes a
+ * payment, approves one or opens the Vault. Bound by agent-orchestrator alone
+ * (infra/bindings/allow-list.json); built by composition, never by extending another entrypoint.
+ */
+export const AUTH_AGENT_ENTRYPOINT = {
+  name: "AgentApi",
+  boundBy: ["agent-orchestrator"],
+  methods: [
+    "createSecureLink",
+    "getCommandPolicy",
+    "recordCommandSignal",
+    "issueActionCode",
+    "verifyActionCode",
+  ],
+  linkPurposes: ["setup", "pin_reset", "not_me", "unfreeze", "factor"],
+} as const satisfies {
+  name: string;
+  boundBy: readonly ServiceName[];
+  methods: readonly string[];
+  linkPurposes: readonly LinkPurpose[];
+};
 
 /**
  * Which vendor action link each caller may create (D-081 C10): order-booking the ready link (when

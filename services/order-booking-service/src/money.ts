@@ -39,8 +39,11 @@ export function priceOrder(input: {
   let itemsSubtotalCents = 0;
   let itemsTaxCents = 0;
   for (const line of input.lines) {
-    const rate = input.rates.items[line.taxCategory];
-    if (rate === undefined) throw new Error("no tax rate for an item's category");
+    // Own keys only: a category named like an Object member ("constructor") has no rate.
+    const rate = Object.hasOwn(input.rates.items, line.taxCategory)
+      ? input.rates.items[line.taxCategory]
+      : undefined;
+    if (typeof rate !== "number") throw new Error("no tax rate for an item's category");
     const amount = line.unitPriceCents * line.qty;
     itemsSubtotalCents += amount;
     itemsTaxCents += bpsOf(amount, rate);

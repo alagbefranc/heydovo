@@ -4,6 +4,7 @@ import type { KnownErrorCode } from "@heydovo/contracts";
 import { bulkUpload } from "./bulk";
 import {
   getProducts,
+  getService,
   listVendorProducts,
   listVendorServices,
   upsertProduct,
@@ -35,6 +36,7 @@ const METHODS: Record<Method, Work> = {
   searchProducts,
   searchServices,
   getProducts,
+  getService,
   upsertProduct,
   bulkUpload,
   upsertService,

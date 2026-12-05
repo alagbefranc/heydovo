@@ -72,6 +72,26 @@ export const userServiceRpcFixtures: RpcFixtures<typeof userServiceMethods> = {
       ],
     },
   },
+  getCourierContact: {
+    input: {
+      valid: [{ userId: sample.userId }],
+      invalid: [{}, { userId: "user-1" }, { userId: sample.userId, phoneE164: sample.phone }],
+    },
+    output: {
+      valid: [{ firstName: "Ama", phoneE164: sample.phone }, { phoneE164: sample.phone }],
+      invalid: [{ firstName: "Ama" }, { firstName: "Ama", phoneE164: "4165550121" }],
+    },
+  },
+  getDeliveryAddress: {
+    input: {
+      valid: [{ userId: sample.userId, addressId: sample.addressId }],
+      invalid: [{ userId: sample.userId }, { userId: sample.userId, addressId: "a-1" }],
+    },
+    output: {
+      valid: [geocoded],
+      invalid: [sample.address, { ...geocoded, line1: undefined }],
+    },
+  },
   createPending: {
     input: {
       valid: [
