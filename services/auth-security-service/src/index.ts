@@ -5,6 +5,7 @@ import type { RpcStub } from "@heydovo/sdk";
 import { Config } from "./config";
 import {
   hyperdriveConnect,
+  withSystemActor,
   postgresEmailStore,
   postgresPasskeyStore,
   postgresPinStore,
@@ -23,6 +24,7 @@ import { createLogger } from "./lib/logger";
 import { createLiveSessionCheck, unconfiguredLiveSessions } from "./live-session";
 import type { LiveSessionCheck } from "./live-session";
 import { otpSenderFrom } from "./messaging-gateway";
+import { publish } from "./publisher";
 import { noOtpSender, otpHasherFrom } from "./otp";
 import { pinHasherFromConfig } from "./pin-hash";
 import { noResetChecks } from "./pins";
@@ -205,17 +207,57 @@ function handlersFor(env: Env): Handlers {
   return handlers;
 }
 
+/** The outbox publisher (src/publisher.ts): as the system actor, in its own transactions. */
+const publishNow = (env: Env, log: ReturnType<typeof createLogger>) =>
+  publish(
+    {
+      transaction: (fn) =>
+        withSystemActor(
+          hyperdriveConnect(env.HYPERDRIVE),
+          (db) =>
+            fn({
+              query: async (text, params = []) =>
+                (await db.query(text, params)).rows as Record<string, unknown>[],
+            }),
+          "write",
+        ),
+    },
+    env as unknown as Record<string, unknown>,
+    log,
+  );
+
+/**
+ * After a method that can write an event: publish once the answer is given, never failing the
+ * call (the minute's cron retries). The events leave at once (order-booking waits on
+ * `pin.verified`), not at the next minute.
+ */
+async function written<T>(env: Env, ctx: ExecutionContext, work: Promise<T>): Promise<T> {
+  try {
+    return await work;
+  } finally {
+    const log = createLogger({ service: serviceNameOf(env), correlationId: uuidv7() });
+    ctx.waitUntil(
+      publishNow(env, log).then(
+        () => undefined,
+        (error: unknown) => {
+          log.warn("outbox_publish_failed", { errorType: (error as Error).name });
+        },
+      ),
+    );
+  }
+}
+
 export class SecurePagesApi extends WorkerEntrypoint<Env> {
   async resolveLink(input: unknown, meta: unknown): Promise<unknown> {
     return handlersFor(this.env).resolveLink(input, meta);
   }
 
   async setPin(input: unknown, meta: unknown): Promise<unknown> {
-    return handlersFor(this.env).setPin(input, meta);
+    return written(this.env, this.ctx, handlersFor(this.env).setPin(input, meta));
   }
 
   async verifyPin(input: unknown, meta: unknown): Promise<unknown> {
-    return handlersFor(this.env).verifyPin(input, meta);
+    return written(this.env, this.ctx, handlersFor(this.env).verifyPin(input, meta));
   }
 
   async startOtp(input: unknown, meta: unknown): Promise<unknown> {
@@ -223,17 +265,21 @@ export class SecurePagesApi extends WorkerEntrypoint<Env> {
   }
 
   async verifyOtp(input: unknown, meta: unknown): Promise<unknown> {
-    return handlersFor(this.env).verifyOtp(input, meta);
+    return written(this.env, this.ctx, handlersFor(this.env).verifyOtp(input, meta));
   }
 
   async freeze(input: unknown, meta: unknown): Promise<unknown> {
-    return handlersFor(this.env).freeze(input, meta, (work) => {
-      this.ctx.waitUntil(work);
-    });
+    return written(
+      this.env,
+      this.ctx,
+      handlersFor(this.env).freeze(input, meta, (work) => {
+        this.ctx.waitUntil(work);
+      }),
+    );
   }
 
   async unfreeze(input: unknown, meta: unknown): Promise<unknown> {
-    return handlersFor(this.env).unfreeze(input, meta);
+    return written(this.env, this.ctx, handlersFor(this.env).unfreeze(input, meta));
   }
 
   /** Slice 6: the passkey check on the `pin_reset` and `unfreeze` pages (D-081 A3, B2). */
@@ -255,31 +301,43 @@ export class SecurePagesApi extends WorkerEntrypoint<Env> {
 
   async addEmail(input: unknown, meta: unknown): Promise<unknown> {
     // The confirm email is sent after the answer (the page answers the same either way).
-    return handlersFor(this.env).addEmail(input, meta, (work) => {
-      this.ctx.waitUntil(work);
-    });
+    return written(
+      this.env,
+      this.ctx,
+      handlersFor(this.env).addEmail(input, meta, (work) => {
+        this.ctx.waitUntil(work);
+      }),
+    );
   }
 
   async confirmEmail(input: unknown, meta: unknown): Promise<unknown> {
-    return handlersFor(this.env).confirmEmail(input, meta);
+    return written(this.env, this.ctx, handlersFor(this.env).confirmEmail(input, meta));
   }
 
   /** Slice 6 part 3b-2: the factor page and the factor-cancel page (D-079, D-096 items 3 to 5). */
   async startFactorAdd(input: unknown, meta: unknown): Promise<unknown> {
-    return handlersFor(this.env).startFactorAdd(input, meta);
+    return written(this.env, this.ctx, handlersFor(this.env).startFactorAdd(input, meta));
   }
 
   async removeFactor(input: unknown, meta: unknown): Promise<unknown> {
     // user-service erases a removed email's address after the answer (D-099 item 5).
-    return handlersFor(this.env).removeFactor(input, meta, (work) => {
-      this.ctx.waitUntil(work);
-    });
+    return written(
+      this.env,
+      this.ctx,
+      handlersFor(this.env).removeFactor(input, meta, (work) => {
+        this.ctx.waitUntil(work);
+      }),
+    );
   }
 
   async cancelFactor(input: unknown, meta: unknown): Promise<unknown> {
-    return handlersFor(this.env).cancelFactor(input, meta, (work) => {
-      this.ctx.waitUntil(work);
-    });
+    return written(
+      this.env,
+      this.ctx,
+      handlersFor(this.env).cancelFactor(input, meta, (work) => {
+        this.ctx.waitUntil(work);
+      }),
+    );
   }
 
   async finishEmailCode(input: unknown, meta: unknown): Promise<unknown> {
@@ -291,7 +349,11 @@ export class SecurePagesApi extends WorkerEntrypoint<Env> {
   }
 
   async finishPasskeyRegistration(input: unknown, meta: unknown): Promise<unknown> {
-    return handlersFor(this.env).finishPasskeyRegistration(input, meta);
+    return written(
+      this.env,
+      this.ctx,
+      handlersFor(this.env).finishPasskeyRegistration(input, meta),
+    );
   }
 
   /**
@@ -355,7 +417,7 @@ export class AgentApi extends WorkerEntrypoint<Env> {
   }
 
   async recordCommandSignal(input: unknown, meta: unknown): Promise<unknown> {
-    return handlersFor(this.env).recordCommandSignal(input, meta);
+    return written(this.env, this.ctx, handlersFor(this.env).recordCommandSignal(input, meta));
   }
 
   /** The action record for one staff phone and its button token (D-074, D-081 A2). */
@@ -388,7 +450,7 @@ export class AdminPortalApi extends WorkerEntrypoint<Env> {
   }
 
   async liftBlock(input: unknown, meta: unknown): Promise<unknown> {
-    return handlersFor(this.env).liftBlock(input, meta);
+    return written(this.env, this.ctx, handlersFor(this.env).liftBlock(input, meta));
   }
 
   /** Slice 4: a staff member's approval, with a fresh 2FA (§20, AUTH.md §4). */
@@ -416,6 +478,16 @@ export default {
       const { status, body } = toErrorBody(error, correlationId);
       if (status >= 500) log.error("request failed", { error });
       return json(body, status, correlationId);
+    }
+  },
+
+  /** Every minute: the outbox, for what a write's own publish missed (src/publisher.ts). */
+  async scheduled(_controller, env): Promise<void> {
+    const log = createLogger({ service: serviceNameOf(env), correlationId: uuidv7() });
+    try {
+      await publishNow(env, log);
+    } catch (error) {
+      log.error("outbox_publish_failed", { errorType: (error as Error).name });
     }
   },
 } satisfies ExportedHandler<Env>;

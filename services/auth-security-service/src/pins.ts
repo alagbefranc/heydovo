@@ -42,10 +42,9 @@ import { base64Url, sameBytes as sameDigits } from "./lib/bytes";
  * pepper when the stored version is older, and writes `pin.verified` to the outbox in the same
  * transaction.
  *
- * Events go to `authsec.outbox` in the same transaction as the change (packages/sdk outbox). Nothing
- * sends them yet: the outbox publisher and the queue producer binding (`from-auth-security`) are
- * not built, so `pin.set`, `pin.reset`, `pin.verified`, `pin.failed`, `pin.locked`,
- * `security.block_set` and `security.block_lifted` wait in the outbox.
+ * Events go to `authsec.outbox` in the same transaction as the change (packages/sdk outbox);
+ * src/publisher.ts sends them to each consumer's private lane (`-from-auth-security`) after the
+ * write and on the minute's cron, and deletes each row once sent.
  */
 
 /** 5 consecutive failures lock the PIN (§7). */
