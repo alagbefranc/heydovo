@@ -1550,7 +1550,8 @@ export const EMAIL_REMOVED_CANCEL_SQL = `update authsec.factor_state f
     returning f.id`;
 
 /**
- * D-081 C16: after a cancel, 3 factor pages (registration tickets of a `factor` link) per 7 days.
+ * D-081 C16: after a cancel, 3 factor pages (registration tickets of a `factor` link, or a resumed
+ * setup's email-only ticket, D-147) per 7 days.
  * A cancel is a factor added later cancelled by the customer, a freeze or staff; an email replaced
  * while unconfirmed (a typo, `replaced`) is not one.
  */
@@ -1561,7 +1562,8 @@ export const FACTOR_PAGES_LIMITED_SQL = `select exists (
     ) and (
       select count(*) from authsec.passkey_tickets t
       join authsec.secure_links l on l.id = t.setup_link_id
-      where t.user_id = $1::uuid and l.purpose = 'factor' and t.created_at > now() - interval '7 days'
+      where t.user_id = $1::uuid and (l.purpose = 'factor' or t.email_only)
+        and t.created_at > now() - interval '7 days'
     ) >= 3 as limited`;
 
 const PasskeyRecord = z.object({

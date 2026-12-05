@@ -439,7 +439,7 @@ describe("setPin", () => {
       const tickets: string[] = [];
       // The ticket is asked for as a resumed one (D-147: email only, with wait, when a factor counts).
       d.registrationTickets = (_userId, linkId, resumed) => {
-        if (resumed === true) tickets.push(linkId);
+        if (resumed !== undefined) tickets.push(linkId);
         return Promise.resolve(TICKET);
       };
       const { token, link } = await setupLink(d);

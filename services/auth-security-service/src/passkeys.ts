@@ -347,13 +347,15 @@ export async function issueRegistrationTicket(
   deps: Pick<PasskeyDeps, "passkeys" | "webauthn" | "now"> & { emails?: EmailStore | undefined },
   userId: string,
   setupLinkId: string,
-  options: { resumed?: boolean | undefined } = {},
+  options: { resumed?: boolean | undefined; limited?: boolean | undefined } = {},
 ): Promise<{ registrationTicket: string; registrationExpiresAt: string } | undefined> {
   if (deps.webauthn === undefined) return undefined;
   // A resumed setup (D-147, "email only, with wait"): while a factor already counts, the ticket
   // registers no passkey and its email waits 72 hours with its event, as from the factor page.
   // With none counting yet, a resume is a first setup.
   const emailOnly = options.resumed === true && (await factorsNow(deps, userId)).counted;
+  // The 3-per-7-days limit after a cancel (D-081 C16) refuses an email-only ticket too.
+  if (emailOnly && options.limited === true) return undefined;
   const ticket = secret();
   const expiresAt = new Date(deps.now() + REGISTRATION_TICKET_MINUTES * 60_000);
   await deps.passkeys.issueTicket({

@@ -181,9 +181,7 @@ function handlersFor(env: Env): Handlers {
         { passkeys, webauthn, emails, now: () => Date.now() },
         userId,
         linkId,
-        {
-          resumed,
-        },
+        { resumed: resumed !== undefined, limited: resumed?.limited },
       ),
     // The settings KV is not bound to this service yet: the contract's defaults [stand-in].
     pinSettings: SETTINGS_DEFAULTS,

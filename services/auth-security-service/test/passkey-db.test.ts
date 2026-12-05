@@ -16,6 +16,7 @@ import {
   PASSKEY_TICKET_FIND_SQL,
   PASSKEY_TICKET_INSERT_SQL,
   PASSKEY_TICKET_INSERT_EMAIL_ONLY_SQL,
+  FACTOR_PAGES_LIMITED_SQL,
   PASSKEY_TICKET_USE_SQL,
   PASSKEYS_COUNTING_SQL,
   postgresPasskeyStore,
@@ -337,7 +338,11 @@ describe("postgresPasskeyStore", () => {
     expect(db.queries.find((q) => q.text === PASSKEY_TICKET_INSERT_EMAIL_ONLY_SQL)?.values).toEqual(
       [TICKET, USER, LINK, "bb".repeat(32), expiresAt.toISOString()],
     );
-    for (const sql of [PASSKEY_TICKET_INSERT_EMAIL_ONLY_SQL, PASSKEY_TICKET_FIND_SQL]) {
+    for (const sql of [
+      PASSKEY_TICKET_INSERT_EMAIL_ONLY_SQL,
+      PASSKEY_TICKET_FIND_SQL,
+      FACTOR_PAGES_LIMITED_SQL,
+    ]) {
       expect(pgtap34).toContain(`$sql$${sql}$sql$`);
     }
     expect(migration34).toContain(

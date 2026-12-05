@@ -47,7 +47,10 @@ async function deps(): Promise<TestDeps> {
     hasCountingPasskey: (userId) => passkeyLinkSource(d).hasCountingPasskey(userId),
   };
   d.registrationTickets = (userId, linkId, resumed) =>
-    issueRegistrationTicket(d, userId, linkId, { resumed });
+    issueRegistrationTicket(d, userId, linkId, {
+      resumed: resumed !== undefined,
+      limited: resumed?.limited,
+    });
   return d;
 }
 
@@ -947,5 +950,31 @@ describe('setup resumed with the existing PIN (D-147, the owner\'s "email only, 
     await expect(createHandlers(d).finishPasskeyRegistration({ token: ticket, response }, meta())).resolves.toEqual({ ok: true });
     expect(await d.passkeys.countingPasskeys(userId, RP_ID)).toHaveLength(1);
     expect(d.passkeys.outbox).toEqual([]);
+  }); // prettier-ignore
+
+  it("after a cancel, resumed tickets count toward 3 per 7 days and the fourth gives none (D-081 C16)", async () => {
+    const d = await deps();
+    const userId = uuidv7();
+    d.pinStore.pins.set(userId, pinRow(userId, PIN));
+    enrol(d.passkeys, userId, await softwarePasskey());
+    // A factor added later that the person cancelled an hour ago.
+    enrol(d.passkeys, userId, await softwarePasskey(), {
+      countsFrom: undefined,
+      waitsFrom: new Date(NOW - 2 * 60 * MIN),
+      cancelledAt: new Date(NOW - 60 * MIN),
+      cancelledBy: "customer",
+    });
+    const resume = async () => {
+      const setup = await addLink(d.store, { userId, purpose: "setup", ...noRef, expiresAt: new Date(NOW + 30 * MIN), otpVerifiedAt: new Date(NOW - 1000) });
+      return createHandlers(d).setPin({ token: setup.token, pin: PIN, pinConfirm: PIN }, meta());
+    };
+    for (let i = 0; i < 3; i += 1) {
+      expect((await resume()).registrationTicket).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    }
+    // The PIN still finishes setup; the addition is refused: no ticket.
+    await expect(resume()).resolves.toEqual({ ok: true });
+    expect(d.passkeys.tickets.filter((t) => t.userId === userId)).toHaveLength(3);
+    // And the factor page sees them too.
+    await expect(d.pinStore.transaction((tx) => tx.factorPagesLimited(userId))).resolves.toBe(true);
   }); // prettier-ignore
 });

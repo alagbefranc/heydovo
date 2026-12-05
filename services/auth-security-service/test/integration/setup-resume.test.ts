@@ -170,5 +170,52 @@ describe.skipIf(setup.skip !== undefined)(
       );
       expect(outbox.map((r) => r.type)).toContain("security.factor_changed");
     });
+
+    it("after a cancel, resumed tickets count toward 3 per 7 days and the fourth gives none (D-081 C16)", async () => {
+      const userId = uuidv7();
+      await sql(
+        "insert into users.users (id, phone_e164, first_name, language) values ($1, $2, 'Test', 'en')",
+        [userId, "+14165550145"],
+      );
+      const resume = async () =>
+        (await rpc(bindings.SECURE_PAGES, "setPin", {
+          token: await verifiedSetupLink(userId),
+          pin: PIN,
+          pinConfirm: PIN,
+        })) as { ok: true; registrationTicket?: string };
+      await resume();
+      // A passkey that counts, and a factor added later that the person cancelled (made up).
+      for (const [state, hex] of [
+        ["counts_from", "01"],
+        ["waits_from", "02"],
+      ] as const) {
+        const passkeyId = uuidv7();
+        await sql(
+          `insert into authsec.passkeys (id, user_id, credential_id, public_key, rp_id)
+            values ($1, $2, $3, decode(repeat($4, 77), 'hex'), 'links.example.test')`,
+          [passkeyId, userId, `cred${passkeyId.replaceAll("-", "")}`, hex],
+        );
+        await sql(
+          `insert into authsec.factor_state (id, user_id, kind, passkey_id, ${state})
+            values ($1, $2, 'passkey', $3, now())`,
+          [uuidv7(), userId, passkeyId],
+        );
+      }
+      await sql(
+        `update authsec.factor_state set cancelled_at = now(), cancelled_by = 'customer'
+          where user_id = $1 and waits_from is not null`,
+        [userId],
+      );
+      for (let i = 0; i < 3; i += 1) {
+        expect((await resume()).registrationTicket).toBeTypeOf("string");
+      }
+      await expect(resume()).resolves.toEqual({ ok: true });
+      const tickets = await sql<{ email_only: boolean }>(
+        "select email_only from authsec.passkey_tickets where user_id = $1 order by created_at",
+        [userId],
+      );
+      // The first setup's ticket, then three email-only ones; none for the fourth.
+      expect(tickets.map((t) => t.email_only)).toEqual([false, true, true, true]);
+    });
   },
 );

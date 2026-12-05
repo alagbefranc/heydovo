@@ -99,8 +99,11 @@ export interface PinDeps extends LinkDeps {
   registrationTickets?: (
     userId: string,
     setupLinkId: string,
-    /** A resumed setup (D-147): email only, with wait, while a factor already counts. */
-    resumed?: boolean,
+    /**
+     * A resumed setup (D-147): email only, with wait, while a factor already counts; `limited`: the
+     * 3-per-7-days limit after a cancel (D-081 C16) is reached, so no email-only ticket.
+     */
+    resumed?: { limited: boolean },
   ) => Promise<{ registrationTicket: string; registrationExpiresAt: string } | undefined>;
 }
 
@@ -463,29 +466,33 @@ async function resumeSetup(
   typed: string,
   correlationId: string,
 ): Promise<{ ok: true; registrationTicket?: string; registrationExpiresAt?: string }> {
-  const outcome = await deps.pinStore.transaction(async (tx): Promise<Refused | { ok: true }> => {
-    const pin = await tx.pinForUpdate(link.userId);
-    if (pin === undefined) throw invariant("UNAVAILABLE", "setup PIN gone after it was read");
-    // The blocks that hold a factor's registration (src/passkeys.ts REGISTRATION_HELD; LOCKED and
-    // RESET_REQUIRED have their own codes below), refused before any hash as verifyPin does.
-    const held = await tx.activeBlocks(link.userId, ["frozen", "sim_change", "inactive_reset"]);
-    if (held.length > 0) return refused("FORBIDDEN");
-    if (pin.lockedAt !== undefined) return refused("PIN_LOCKED");
-    if (pin.resetRequiredAt !== undefined) return refused("PIN_RESET_REQUIRED");
-    if (!(await hasher.verify(pin.pinHash, pin.pepperVersion, typed))) {
-      return refused(await recordWrongPin(tx, deps, pin.userId, correlationId));
-    }
-    if ((await tx.useLink(link.id)) === undefined) return refused("LINK_USED");
-    await tx.recordSuccess(pin.userId, false);
-    if (pin.pepperVersion !== hasher.currentVersion) {
-      const next = await hasher.hash(typed);
-      await tx.rehash(pin.userId, next.phc, next.pepperVersion, pin.pepperVersion);
-    }
-    return { ok: true };
-  });
+  const outcome = await deps.pinStore.transaction(
+    async (tx): Promise<Refused | { ok: true; limited: boolean }> => {
+      const pin = await tx.pinForUpdate(link.userId);
+      if (pin === undefined) throw invariant("UNAVAILABLE", "setup PIN gone after it was read");
+      // The blocks that hold a factor's registration (src/passkeys.ts REGISTRATION_HELD; LOCKED and
+      // RESET_REQUIRED have their own codes below), refused before any hash as verifyPin does.
+      const held = await tx.activeBlocks(link.userId, ["frozen", "sim_change", "inactive_reset"]);
+      if (held.length > 0) return refused("FORBIDDEN");
+      if (pin.lockedAt !== undefined) return refused("PIN_LOCKED");
+      if (pin.resetRequiredAt !== undefined) return refused("PIN_RESET_REQUIRED");
+      if (!(await hasher.verify(pin.pinHash, pin.pepperVersion, typed))) {
+        return refused(await recordWrongPin(tx, deps, pin.userId, correlationId));
+      }
+      if ((await tx.useLink(link.id)) === undefined) return refused("LINK_USED");
+      await tx.recordSuccess(pin.userId, false);
+      if (pin.pepperVersion !== hasher.currentVersion) {
+        const next = await hasher.hash(typed);
+        await tx.rehash(pin.userId, next.phc, next.pepperVersion, pin.pepperVersion);
+      }
+      // D-081 C16, as the factor page counts it: an email-only ticket counts toward it, and once it
+      // is reached the PIN still finishes setup but no email-only ticket is given (owner, D-147).
+      return { ok: true, limited: await tx.factorPagesLimited(pin.userId) };
+    },
+  );
   if (isRefused(outcome)) throw refuse(outcome.refused);
   const ticket = await deps
-    .registrationTickets?.(link.userId, link.id, true)
+    .registrationTickets?.(link.userId, link.id, { limited: outcome.limited })
     .catch(() => undefined);
   return ticket === undefined ? { ok: true } : { ok: true, ...ticket };
 }

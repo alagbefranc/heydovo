@@ -526,7 +526,7 @@ describe('addEmail on a resumed setup (D-147, the owner\'s "email only, with wai
     h.d.pinStore.pins.set(userId, pinRow(userId, PIN));
     if (withPasskey) enrol(h.d.passkeys, userId, await softwarePasskey());
     h.d.registrationTickets = (u, linkId, again) =>
-      issueRegistrationTicket(h.d, u, linkId, { resumed: again });
+      issueRegistrationTicket(h.d, u, linkId, { resumed: again !== undefined, limited: again?.limited });
     const setup = await addLink(h.d.store, {
       userId,
       purpose: "setup",
@@ -571,7 +571,7 @@ describe('addEmail on a resumed setup (D-147, the owner\'s "email only, with wai
       countsFrom: new Date(NOW - 2 * MIN), cancelledAt: undefined, cancelledBy: undefined,
     });
     h.d.pinStore.pins.set(userId, pinRow(userId, PIN));
-    h.d.registrationTickets = (u, linkId, again) => issueRegistrationTicket(h.d, u, linkId, { resumed: again });
+    h.d.registrationTickets = (u, linkId, again) => issueRegistrationTicket(h.d, u, linkId, { resumed: again !== undefined, limited: again?.limited });
     const setup = await addLink(h.d.store, { userId, purpose: "setup", ...noRef, otpVerifiedAt: new Date(NOW - MIN) });
     const out = await createHandlers(h.d).setPin({ token: setup.token, pin: PIN, pinConfirm: PIN }, meta());
     await expect(add(h, out.registrationTicket ?? "")).rejects.toMatchObject({ code: "FORBIDDEN" });
