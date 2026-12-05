@@ -17,9 +17,16 @@ import type { Integration } from "./global-setup";
 const setup: Integration = inject("integration");
 
 type Rpc = Record<string, (input: unknown, meta: unknown) => Promise<unknown>>;
+interface Lane {
+  queue: string;
+  type: string;
+  envelope: { data: { userId?: unknown; factor?: unknown; change?: unknown } };
+}
 interface ItEnv {
   AGENT_API: Rpc;
   SECURE_PAGES: Rpc;
+  /** The publisher's lanes as the sink Worker read them (vitest.integration.config.ts). */
+  CAPTURE: Fetcher;
   INSPECT_DB: Hyperdrive;
 }
 const bindings = env as unknown as ItEnv;
@@ -55,6 +62,34 @@ async function verifiedSetupLink(userId: string): Promise<string> {
   })) as { url: string; linkId: string };
   await sql("update authsec.secure_links set otp_verified_at = now() where id = $1", [linkId]);
   return url.slice(LINK_BASE.length);
+}
+
+/**
+ * Whether `security.factor_changed` (an email added) was written for this user: still in the outbox,
+ * or already published to notification-service's lane, since the publisher runs after the answer
+ * and deletes the row it sent (src/index.ts `written`). Polled every 100 ms for at most 30 s.
+ */
+async function factorChangedWritten(userId: string): Promise<boolean> {
+  const match = (data: { userId?: unknown; factor?: unknown; change?: unknown }) =>
+    data.userId === userId && data.factor === "email" && data.change === "added";
+  for (let i = 0; i < 300; i++) {
+    const rows = await sql<{ data: { userId?: unknown; factor?: unknown; change?: unknown } }>(
+      "select envelope->'data' as data from authsec.outbox where type = 'security.factor_changed'",
+    );
+    if (rows.some((r) => match(r.data))) return true;
+    const { lanes } = await (
+      await bindings.CAPTURE.fetch("http://capture/")
+    ).json<{ lanes: Lane[] }>();
+    const sent = lanes.some(
+      (m) =>
+        m.queue === "heydovo-local-notification-service-from-auth-security" &&
+        m.type === "security.factor_changed" &&
+        match(m.envelope.data),
+    );
+    if (sent) return true;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  return false;
 }
 
 /** Made up: a reserved fictional number and a PIN that passes the weak-PIN rule for it. */
@@ -164,11 +199,7 @@ describe.skipIf(setup.skip !== undefined)(
         [userId],
       );
       expect(email).toEqual({ waiting: true, counting: false });
-      const outbox = await sql<{ type: string }>(
-        "select type from authsec.outbox where envelope->'data'->>'userId' = $1",
-        [userId],
-      );
-      expect(outbox.map((r) => r.type)).toContain("security.factor_changed");
+      expect(await factorChangedWritten(userId)).toBe(true);
     });
 
     it("after a cancel, resumed tickets count toward 3 per 7 days and the fourth gives none (D-081 C16)", async () => {
