@@ -151,6 +151,27 @@ describe("the Worker as wrangler.jsonc configures it", () => {
     );
   });
 
+  it("binds the same on staging, to the -staging Workers, minus the targets not there yet", () => {
+    // Each comes back once its Worker (and entrypoint) is on staging (CLAUDE.md, "Deploying").
+    const NOT_ON_STAGING = new Set([
+      "ADMIN_ADMIN_PORTAL",
+      "MCP_CONNECTOR_SECURE_PAGES",
+      "ORDER_BOOKING_SECURE_PAGES",
+      "ORDER_BOOKING_VENDOR_PORTAL",
+      "REVIEWS_DISPUTES_VENDOR_PORTAL",
+    ]);
+    const declared = inject("wranglerStagingServices")
+      .map((binding) => ({ ...binding }))
+      .sort((a, b) => a.binding.localeCompare(b.binding));
+    expect(declared).toEqual(
+      BINDINGS.filter((spec) => !NOT_ON_STAGING.has(spec.name)).map((spec) => ({
+        binding: spec.name,
+        service: `${spec.worker}-staging`,
+        entrypoint: spec.entrypoint,
+      })),
+    );
+  });
+
   it("serves /health with the test config's env", async () => {
     const response = await exports.default.fetch(new Request("https://api.heydovo.test/health"));
     expect(response.status).toBe(200);
