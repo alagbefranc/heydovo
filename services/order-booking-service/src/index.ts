@@ -1,6 +1,7 @@
 import {
   authSecurityMethods,
   deliveryServiceMethods,
+  userServiceMethods,
   vendorServiceMethods,
 } from "@heydovo/contracts";
 import { createRpcClient } from "@heydovo/sdk";
@@ -9,7 +10,7 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 
 import { Config } from "./config";
 import { hyperdriveConnect, postgresStore } from "./db";
-import { CLIENT_METHODS, defaultSettings, noStoreContact, noTaxRates, noVault } from "./deps";
+import { CLIENT_METHODS, defaultSettings, noTaxRates, noVault, pickupStoreContact } from "./deps";
 import type { Clients, Deps } from "./deps";
 import { createHandlers } from "./handlers";
 import type { Handlers } from "./handlers";
@@ -27,17 +28,17 @@ import { createLogger } from "./lib/logger";
  * One named entrypoint per caller, each exposing only that caller's methods (packages/contracts
  * `callers`, and `web` for api-gateway), built by composition. Nothing binds them yet.
  * The Worker runs on the Postgres store (src/db.ts, through Hyperdrive as svc_orders_app) and calls
- * delivery-service, auth-security-service (OrderBookingApi) and vendor-service (OrderBookingApi)
- * through their service bindings (wrangler.jsonc). shortcut: wallet-payments and catalogue-quotes
- * are not built, and user-service has no entrypoint for this service yet, so a call to one fails
- * closed with UNAVAILABLE through the stand-in below.
+ * delivery-service, auth-security-service, vendor-service and user-service (each one's
+ * OrderBookingApi but delivery's) through their service bindings (wrangler.jsonc). shortcut:
+ * wallet-payments and catalogue-quotes are not built, so a call to one fails closed with
+ * UNAVAILABLE through the stand-in below.
  */
 
 const notYet = (what: string) => () => Promise.reject(new Error(`${what} is not built yet`));
 const offline = new Proxy({}, { get: () => notYet("this service binding") });
 
 /** A service through its binding, limited to the methods this service calls (CLIENT_METHODS). */
-const bound = <K extends "delivery" | "auth" | "vendors">(
+const bound = <K extends "delivery" | "auth" | "vendors" | "users">(
   methods: object,
   binding: unknown,
   names: (typeof CLIENT_METHODS)[K],
@@ -47,11 +48,14 @@ const bound = <K extends "delivery" | "auth" | "vendors">(
     methods: names,
   }) as unknown as Clients[K];
 
-/** delivery-service, auth-security-service and vendor-service through their service bindings. */
-export const boundClients = (env: Env): Pick<Clients, "delivery" | "auth" | "vendors"> => ({
+/** delivery, auth-security, vendor and user services through their service bindings. */
+export const boundClients = (
+  env: Env,
+): Pick<Clients, "delivery" | "auth" | "vendors" | "users"> => ({
   delivery: bound<"delivery">(deliveryServiceMethods, env.DELIVERY, CLIENT_METHODS.delivery),
   auth: bound<"auth">(authSecurityMethods, env.AUTH, CLIENT_METHODS.auth),
   vendors: bound<"vendors">(vendorServiceMethods, env.VENDORS, CLIENT_METHODS.vendors),
+  users: bound<"users">(userServiceMethods, env.USERS, CLIENT_METHODS.users),
 });
 
 const handlersCache = new WeakMap<object, Handlers>();
@@ -64,22 +68,22 @@ function handlersFor(env: Env): Handlers {
     env,
     createLogger({ service: serviceNameOf(env), correlationId: uuidv7() }),
   );
+  const clients = {
+    wallet: offline,
+    catalogue: offline,
+    ...boundClients(env),
+  } as unknown as Clients;
   const deps: Deps = {
     store: postgresStore(hyperdriveConnect(env.HYPERDRIVE)),
     now: () => Date.now(),
     logger: (correlationId) =>
       createLogger({ service: config.SERVICE_NAME, correlationId, level: config.LOG_LEVEL }),
-    clients: {
-      wallet: offline,
-      catalogue: offline,
-      users: offline,
-      ...boundClients(env),
-    } as unknown as Clients,
+    clients,
     vault: noVault,
     settings: defaultSettings,
     taxRates: noTaxRates,
     pickupAttemptKey: config.PICKUP_ATTEMPT_KEY,
-    storeContact: noStoreContact,
+    storeContact: pickupStoreContact(clients.vendors),
   };
   const handlers = createHandlers(deps);
   handlersCache.set(env, handlers);
@@ -97,8 +101,9 @@ export class AgentApi extends WorkerEntrypoint<Env> {
   updateDraft(i: unknown, m: unknown) {
     return h(this.env)["updateDraft"]?.(i, m);
   }
+  /** Only a summary the agent's code marked shown in the last 30 minutes (D-131 item 2). */
   requestConfirmation(i: unknown, m: unknown) {
-    return h(this.env)["requestConfirmation"]?.(i, m);
+    return handlersFor(this.env).requestConfirmationMarked(i, m);
   }
   /** The agent's code, after it sent the summary; never a model tool (D-128 item 2). */
   markSummaryShown(i: unknown, m: unknown) {

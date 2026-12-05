@@ -28,7 +28,7 @@ payout_account.changed refund.review_required vendor.status_changed
 
 const METHODS: Record<string, string> = {
   "user-service":
-    "getByPhone getByBsuid getById getCourierContact createPending updateProfile addAddress listAddresses setDefaultAddress recordConsent getOnboarding setOnboardingStep exportData closeAccount saveEmailAddress confirmEmailAddress removeEmailAddress getSecurityEmail",
+    "getByPhone getByBsuid getById getCourierContact getDeliveryAddress createPending updateProfile addAddress listAddresses setDefaultAddress recordConsent getOnboarding setOnboardingStep exportData closeAccount saveEmailAddress confirmEmailAddress removeEmailAddress getSecurityEmail",
   "auth-security-service":
     "createSecureLink resolveLink startOtp verifyOtp setPin verifyPin startPinReset getSpendAllowance redeemApproval issueActionCode verifyActionCode verifyStaffSession verifyVendorSession verifyApplicantSession requireReverification checkSecretExposure getCommandPolicy recordCommandSignal approveStaffAction redeemStaffApprovals listBlocks liftBlock freeze unfreeze verifyStepUp createVendorActionLink useVendorActionLink listStepUpCodes startPasskeyCheck finishPasskeyCheck startPasskeyRegistration finishPasskeyRegistration startEmailCode finishEmailCode addEmail confirmEmail startFactorAdd removeFactor cancelFactor",
   "vendor-service":

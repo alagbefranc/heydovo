@@ -236,7 +236,7 @@ export const orderBookingMethods = defineMethods("order-booking-service", {
     errors: [...confirmErrors, "FIRST_NAME_REQUIRED"],
     sensitiveOutput: ["pinLinkUrl", "payLinkUrl"],
     shape: "documented",
-    note: "FIRST_NAME_REQUIRED (D-129): a delivery order whose customer has no first name at user-service (an older account, or a name erased); Dovo asks for it, saves it to the profile and asks again with the same summary. Pickup orders never need it. The name is never invented.",
+    note: "FIRST_NAME_REQUIRED (D-129): a delivery order whose customer has no first name at user-service (an older account, or a name erased); Dovo asks for it, saves it to the profile and asks again with the same summary. Pickup orders never need it. The name is never invented. On the agent's door (AgentApi, D-131 item 2) SUMMARY_CHANGED also means the current summary was not marked shown (`markSummaryShown`) in its 30 minutes: the agent's code sends the summary again and marks it. Meta Muse's door does not require the mark.",
   },
 
   markSummaryShown: {

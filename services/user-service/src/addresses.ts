@@ -116,6 +116,19 @@ export const listAddresses = (deps: Deps, input: In<"listAddresses">) =>
     };
   });
 
+/**
+ * order-booking's read of the one address chosen for an order (D-133), with its point; never the
+ * list. NOT_FOUND for an unknown or closed user or an address not that user's. A Frozen or
+ * suspended user is answered, so an order in progress can finish.
+ */
+export const getDeliveryAddress = (deps: Deps, input: In<"getDeliveryAddress">) =>
+  deps.store.tx(userActor(input.userId), async (tx) => {
+    live(await tx.user(input.userId));
+    const row = await tx.address(input.userId, input.addressId);
+    if (row === undefined) throw refuse("NOT_FOUND");
+    return savedOf(row).address;
+  });
+
 export const setDefaultAddress = (
   deps: Deps,
   input: In<"setDefaultAddress">,

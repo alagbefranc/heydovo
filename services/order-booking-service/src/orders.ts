@@ -142,12 +142,12 @@ async function price(
   let dropoff: Address | undefined;
   let quote: Priced["quote"];
   if (input.fulfilment === "delivery") {
-    const { items: addresses } = await deps.clients.users.listAddresses(
-      { userId: input.userId, page: { limit: 50 } },
-      call,
-    );
-    dropoff = addresses.find((a) => a.addressId === input.addressId)?.address;
-    if (dropoff === undefined) throw refuse("NOT_SERVED");
+    // Only the address chosen for the order (D-133). user-service's NOT_FOUND (not this customer's,
+    // gone, or the customer unknown or closed) is NOT_SERVED: nothing to deliver to.
+    if (input.addressId === undefined) throw refuse("NOT_SERVED");
+    dropoff = await deps.clients.users
+      .getDeliveryAddress({ userId: input.userId, addressId: input.addressId }, call)
+      .catch((error: unknown) => mapRemote(error, { NOT_FOUND: "NOT_SERVED" }));
   }
   if (input.fulfilment === "delivery" && dropoff !== undefined && input.requote !== false) {
     const { best } = await deps.clients.delivery
@@ -497,6 +497,7 @@ export async function requestConfirmation(
   deps: Deps,
   input: In<"requestConfirmation">,
   correlationId: string,
+  door: { markedOnly?: boolean } = {},
 ) {
   return keyed(deps, SYSTEM, "requestConfirmation", input, async (k) => {
     const order = await deps.store.tx(SYSTEM, (tx) => tx.order(input.draftId));
@@ -505,7 +506,8 @@ export async function requestConfirmation(
     const settings = await deps.settings();
     if (
       order.summaryHash !== input.summaryHash ||
-      deps.now() > order.summaryShownAt.getTime() + settings.summaryTtlMin * MINUTE
+      deps.now() > order.summaryShownAt.getTime() + settings.summaryTtlMin * MINUTE ||
+      (door.markedOnly === true && !markedShown(order))
     ) {
       throw refuse("SUMMARY_CHANGED");
     }
@@ -565,7 +567,8 @@ export async function requestConfirmation(
         if (
           locked.status !== "SUMMARY_SHOWN" ||
           locked.summaryHash !== input.summaryHash ||
-          deps.now() > locked.summaryShownAt.getTime() + settings.summaryTtlMin * MINUTE
+          deps.now() > locked.summaryShownAt.getTime() + settings.summaryTtlMin * MINUTE ||
+          (door.markedOnly === true && !markedShown(locked))
         ) {
           throw refuse("SUMMARY_CHANGED");
         }
@@ -598,11 +601,19 @@ export async function requestConfirmation(
   });
 }
 
-/** Whether user-service holds a first name (not blank) for the customer (D-129). */
+/** Whether user-service holds a first name (not blank) for the customer (D-129, D-131 item 1). */
 async function hasFirstName(deps: Deps, userId: string, correlationId: string): Promise<boolean> {
-  const profile = await deps.clients.users.getById({ userId }, { correlationId });
-  return (profile.firstName?.trim() ?? "") !== "";
+  const contact = await deps.clients.users.getCourierContact({ userId }, { correlationId });
+  return (contact.firstName?.trim() ?? "") !== "";
 }
+
+/**
+ * Whether the agent's code marked the current summary shown (D-131 item 2): pricing sets
+ * `summaryShownAt` and `updatedAt` together and a mark moves only `summaryShownAt`, always past
+ * `updatedAt`; a new summary (updateDraft, switchFulfilment) sets both again, so an old mark never
+ * counts for it. Its 30 minutes are the usual window on `summaryShownAt`.
+ */
+const markedShown = (order: OrderRow) => order.summaryShownAt.getTime() > order.updatedAt.getTime();
 
 /**
  * The agent's code sent the summary (D-128 item 2): its `summaryTtlMin` counts from now (§4), so
@@ -633,7 +644,8 @@ export async function markSummaryShown(
         ) {
           throw refuse("SUMMARY_CHANGED");
         }
-        order.summaryShownAt = new Date(deps.now());
+        // Always past `updatedAt`, so the mark is seen even within the millisecond of pricing.
+        order.summaryShownAt = new Date(Math.max(deps.now(), order.updatedAt.getTime() + 1));
         return recordKey(tx, k, {
           draftId: order.id,
           summaryHash: order.summaryHash,

@@ -2,8 +2,10 @@ import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 
 import { hyperdriveConnect, postgresStore } from "../../src/db";
+import { pickupStoreContact } from "../../src/deps";
 import worker, { boundClients } from "../../src/index";
 import { uuidv7 } from "../../src/lib/ids";
+import { ADDRESS_ID, LOCATION, USER, VENDOR } from "../helpers";
 import { at, order } from "../pg/rows";
 
 /**
@@ -103,5 +105,29 @@ describe("the minute cron on the real store (through Hyperdrive)", () => {
       expect.objectContaining({ kind: "release", holdId: late.holdId }),
     ]);
     expect(after[1]?.settlements[0]?.done).toBeUndefined();
+  });
+});
+
+describe("user-service and vendor-service through their OrderBookingApi (their real Workers)", () => {
+  it("user-service answers only the order's one address, and the courier's contact", async () => {
+    const { users } = boundClients(env);
+    await expect(
+      users.getDeliveryAddress({ userId: USER, addressId: ADDRESS_ID }, meta()),
+    ).resolves.toMatchObject({ line1: "100 Queen St W", point: { lat: 43.6534, lng: -79.3841 } });
+    await expect(
+      users.getDeliveryAddress({ userId: USER, addressId: uuidv7() }, meta()),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(users.getCourierContact({ userId: USER }, meta())).resolves.toMatchObject({
+      phoneE164: "+14165550102",
+    });
+  });
+
+  it("the store's name and public phone, only for the order's own vendor", async () => {
+    const contact = pickupStoreContact(boundClients(env).vendors);
+    await expect(contact(VENDOR, LOCATION, uuidv7())).resolves.toEqual({
+      storeName: "Mama's Kitchen",
+      storePhone: "+14165550101",
+    });
+    await expect(contact(uuidv7(), LOCATION, uuidv7())).resolves.toBeUndefined();
   });
 });

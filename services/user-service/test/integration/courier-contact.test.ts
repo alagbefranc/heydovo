@@ -13,10 +13,11 @@ import { uuidv7 } from "../../src/lib/ids";
 import type { Integration } from "./global-setup";
 
 /**
- * order-booking's entrypoint (D-131 item 1) over a real service binding to user-service's real
+ * order-booking's entrypoint (D-131 item 1, D-133) over a real service binding to user-service's real
  * Worker (its Wrangler bundle), against Postgres as `svc_user_app` under RLS, through the
- * packages/sdk client order-booking builds. Users are made over AGENT_API; a blank name and a
- * closing are seeded as the superuser (tests only, D-126): no method writes either.
+ * packages/sdk client order-booking builds. Users are made over AGENT_API; a blank name, a closing,
+ * a freeze and saved addresses are seeded as the superuser (tests only, D-126): over the binding no
+ * method writes them (addAddress has no Mapbox token in the bundle).
  */
 
 const setup: Integration = inject("integration");
@@ -108,6 +109,62 @@ describe.skipIf(setup.skip !== undefined)(
         [userId],
       );
       expect(await refusal(o.getCourierContact({ userId }, call()))).toBe("NOT_FOUND");
+    });
+
+    it("getDeliveryAddress answers that user's one address with its point, nothing else", async () => {
+      const o = orders();
+      const userId = await pending(phone());
+      const other = await pending(phone());
+      const home = uuidv7();
+      await sql(
+        `insert into users.addresses (id, user_id, label, line1, line2, city, province, postal_code,
+           geom, delivery_notes, is_default)
+         values ($1, $2, 'Home', '100 Main St', 'Unit 4', 'Winnipeg', 'MB', 'R3C 1A1',
+           'SRID=4326;POINT(-97.1384 49.8951)', 'Side door', true)`,
+        [home, userId],
+      );
+      const theirs = uuidv7();
+      await sql(
+        `insert into users.addresses (id, user_id, line1, city, province, postal_code, geom, is_default)
+         values ($1, $2, '1 Portage Ave', 'Winnipeg', 'MB', 'R3B 2B9',
+           'SRID=4326;POINT(-97.14 49.9)', true)`,
+        [theirs, other],
+      );
+      await expect(o.getDeliveryAddress({ userId, addressId: home }, call())).resolves.toEqual({
+        line1: "100 Main St",
+        line2: "Unit 4",
+        city: "Winnipeg",
+        province: "MB",
+        postalCode: "R3C 1A1",
+        country: "CA",
+        point: { lat: 49.8951, lng: -97.1384 },
+        notes: "Side door",
+      });
+      // Frozen or suspended: still answered, so an order in progress can finish (D-133).
+      await sql("update users.users set status = 'suspended', frozen_count = 1 where id = $1", [
+        userId,
+      ]);
+      await expect(
+        o.getDeliveryAddress({ userId, addressId: home }, call()),
+      ).resolves.toMatchObject({ line1: "100 Main St" });
+      // Another user's address, an unknown one, an unknown user: NOT_FOUND.
+      expect(await refusal(o.getDeliveryAddress({ userId, addressId: theirs }, call()))).toBe(
+        "NOT_FOUND",
+      );
+      expect(await refusal(o.getDeliveryAddress({ userId, addressId: uuidv7() }, call()))).toBe(
+        "NOT_FOUND",
+      );
+      expect(
+        await refusal(o.getDeliveryAddress({ userId: uuidv7(), addressId: home }, call())),
+      ).toBe("NOT_FOUND");
+      // A closed user's address, even before the erasure removes it: NOT_FOUND.
+      await sql(
+        "update users.users set status = 'closed', closed_at = now(), close_mode = 'delete' where id = $1",
+        [other],
+      );
+      expect(
+        await refusal(o.getDeliveryAddress({ userId: other, addressId: theirs }, call())),
+      ).toBe("NOT_FOUND");
     });
   },
 );

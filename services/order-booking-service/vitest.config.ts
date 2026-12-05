@@ -15,6 +15,7 @@ export default defineConfig({
           DELIVERY: () => new Response("not running in these tests", { status: 503 }),
           AUTH: () => new Response("not running in these tests", { status: 503 }),
           VENDORS: () => new Response("not running in these tests", { status: 503 }),
+          USERS: () => new Response("not running in these tests", { status: 503 }),
         },
         // Every outbound fetch from the Worker under test ends here: nothing leaves the machine.
         outboundService: () => new Response("outbound blocked in tests", { status: 599 }),
