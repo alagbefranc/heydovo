@@ -277,20 +277,8 @@ export async function handleSend(
     if (!owned && outcome.ok && outcome.providerMessageId !== undefined) {
       await tx.setProviderId(id, outcome.providerMessageId);
     }
-    if (!outcome.ok && outcome.stop === true && (await tx.optOut(hash, OPTED_OUT, done))) {
-      // As an opt-out word would (src/webhook.ts): every consumer learns of it.
-      await tx.writeEvent(
-        buildEnvelope(
-          messagingGatewayEvents["messaging.opted_out"],
-          {
-            data: { phoneE164: to, keyword: OPTED_OUT },
-            correlationId: event.correlationId,
-            idempotencyKey: stepKey(id, "opted_out"),
-            actor: { kind: "system" },
-          },
-          deps.now,
-        ),
-      );
+    if (!outcome.ok && outcome.stop === true) {
+      await recordStop(tx, { hash, to, id, correlationId: event.correlationId, now: deps.now });
     }
     if (!owned) return false;
     if (!outcome.ok) await failed(tx, id, result.error ?? "failed");
@@ -301,6 +289,29 @@ export async function handleSend(
     log.info("send_sent", { channel: outcome.channel, requested: start.requested });
   } else log.warn("send_failed", { error: result.error });
   return "ack";
+}
+
+/**
+ * Telnyx's synchronous STOP refusal of send `id` (40300, titled STOP): records the opt-out and, the
+ * first time, publishes `messaging.opted_out`, as an opt-out word would (src/webhook.ts).
+ */
+export async function recordStop(
+  tx: Tx,
+  stop: { hash: string; to: string; id: string; correlationId: string; now: () => number },
+): Promise<void> {
+  if (!(await tx.optOut(stop.hash, OPTED_OUT, new Date(stop.now())))) return;
+  await tx.writeEvent(
+    buildEnvelope(
+      messagingGatewayEvents["messaging.opted_out"],
+      {
+        data: { phoneE164: stop.to, keyword: OPTED_OUT },
+        correlationId: stop.correlationId,
+        idempotencyKey: stepKey(stop.id, "opted_out"),
+        actor: { kind: "system" },
+      },
+      stop.now,
+    ),
+  );
 }
 
 function failedEvent(id: string, error: string, correlationId: string, now: () => number) {

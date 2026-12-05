@@ -15,6 +15,8 @@ import {
   ServiceName,
   WALLET_ENTRYPOINTS,
   BACKUP_ENTRYPOINTS,
+  MESSAGING_CODE_ENTRYPOINT,
+  messagingGatewayMethods,
   NOTIFICATION_SECURITY_ENTRYPOINT,
   notificationMethods,
   USER_AGENT_ENTRYPOINT,
@@ -642,6 +644,28 @@ describe("the allowed-caller tables of wallet-payments and auth-security", () =>
       expect(def.web, def.id).toBeUndefined();
     }
     expect(notificationMethods.sendEmailConfirm.sensitive).toEqual(["confirmUrl", "addressHash"]);
+  });
+
+  it("messaging-gateway's texted-code entrypoint is bound by auth-security alone (D-142 item 1)", () => {
+    const allowFile = fileURLToPath(
+      new URL("../../../infra/bindings/allow-list.json", import.meta.url),
+    );
+    const allow = JSON.parse(readFileSync(allowFile, "utf8")) as {
+      guarded: Record<string, Record<string, string[]>>;
+    };
+    const def = messagingGatewayMethods.sendOneTimeCode;
+    expect(def.callers).toEqual(["auth-security-service"]);
+    expect(def.web).toBeUndefined();
+    expect(allow.guarded["messaging-gateway"]?.[MESSAGING_CODE_ENTRYPOINT]).toEqual([
+      ...def.callers,
+    ]);
+    // The code is its only variable: no free text can ride along with it.
+    expect(
+      fieldsOf(def.input)
+        .map(([field]) => field)
+        .sort(),
+    ).toEqual(["code", "idempotencyKey", "locale", "phoneE164", "purpose"]);
+    expect(def.sensitive).toEqual(["phoneE164", "code"]);
   });
 
   it("user-service's address entrypoint is what the binding allow-list enforces (D-095 item 1)", () => {

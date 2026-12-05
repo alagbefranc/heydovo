@@ -3,7 +3,8 @@
   // messaging-gateway (docs/BUILD_PLAN.md step 8). Slices 1 and 2: the messaging profile's webhook
   // (POST /webhooks/messaging), GET /health, the message.send consumer and the outbox publisher.
   // Slice 3: the AuthSecurityLookupApi entrypoint (lookupNumber); slice 4: AgentOrchestratorRelayApi
-  // (relayModel); both on infra/bindings/allow-list.json. Slice 5: the Telnyx drift check on the
+  // (relayModel); D-142 item 1: AuthSecurityCodeApi (sendOneTimeCode); all on
+  // infra/bindings/allow-list.json. Slice 5: the Telnyx drift check on the
   // same cron (src/settings.ts) and alert records in OPS_KV. The top level is local development only (made-up ids); staging's
   // Hyperdrive id and media bucket are listed in infra/bindings/allow-list.json.
   // Locally, TELNYX_PUBLIC_KEY, HEYDOVO_NUMBER_E164, TELNYX_MESSAGING_PROFILE_ID,
