@@ -144,6 +144,11 @@ if [ "$mode" = "throwaway" ]; then
   if ! python3 "$root/scripts/check-staff-roles.py"; then
     failed=1
   fi
+  # The staging seed (scripts/staging-seed.py, D-139): as the services' runtime roles, twice.
+  echo "# staging seed"
+  if ! python3 "$root/scripts/check-staging-seed.py"; then
+    failed=1
+  fi
 fi
 
 # The migration runner's own safeguards, on the throwaway database only: a migration that ends its
