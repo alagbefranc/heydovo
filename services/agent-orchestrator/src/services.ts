@@ -68,6 +68,7 @@ const clients = (bindings: Record<string, unknown>) => {
         caller,
         methods: [
           "createDraft",
+          "createBookingDraft",
           "requestConfirmation",
           "requestBookingConfirmation",
           "markSummaryShown",

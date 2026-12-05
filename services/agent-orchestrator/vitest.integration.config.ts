@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { cloudflareTest } from "@cloudflare/vitest-plugin";
 import { baseTest } from "@heydovo/config/vitest";
 import { defineConfig } from "vitest/config";
+import { unstable_readConfig } from "wrangler";
 
 import type { Integration } from "./test/integration/global-setup";
 
@@ -43,6 +44,16 @@ const peer = (service: string, p: { db: string; script: string }) => ({
 });
 
 const INFERENCE = "https://api.telnyx.com/v2/ai/openai/chat/completions";
+
+/** order-booking's unconfirmed staging tax table from its own wrangler.jsonc (D-138 item 1). */
+function orderBookingTaxTable(): string {
+  const value = unstable_readConfig(
+    { config: "../order-booking-service/wrangler.jsonc" },
+    { hideWarnings: true },
+  ).vars["TAX_RATES_UNCONFIRMED"];
+  if (typeof value !== "string") throw new Error("TAX_RATES_UNCONFIRMED missing");
+  return value;
+}
 
 /**
  * The Uber Direct test app (UBER_DIRECT_TEST_APP_FILE: lines `NAME=value`, the owner's test-app
@@ -168,12 +179,22 @@ export default defineConfig({
             },
             {
               ...peer("order-booking-service", it.peers.orders),
-              // Not called by what these tests do (a status read and a full-refund cancellation
-              // before a courier is booked); a call would fail closed, as when the peer is down.
+              // The unconfirmed staging tax table, as its wrangler.jsonc gives it (D-138 item 1).
+              bindings: {
+                SERVICE_NAME: "order-booking-service",
+                ENVIRONMENT: "local",
+                LOG_LEVEL: "warn",
+                TAX_RATES_UNCONFIRMED: orderBookingTaxTable(),
+              },
               serviceBindings: {
-                DELIVERY: notRunning("delivery-service"),
-                AUTH: notRunning("auth-security-service"),
+                DELIVERY: "heydovo-delivery-service",
+                AUTH: { name: "heydovo-auth-security-service", entrypoint: "OrderBookingApi" },
                 VENDORS: { name: "heydovo-vendor-service", entrypoint: "OrderBookingApi" },
+                USERS: { name: "heydovo-user-service", entrypoint: "OrderBookingApi" },
+                CATALOGUE: {
+                  name: "heydovo-catalogue-quotes-service",
+                  entrypoint: "OrderBookingApi",
+                },
               },
             },
             peer("user-service", it.peers.users),

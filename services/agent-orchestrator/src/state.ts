@@ -56,6 +56,8 @@ export interface ConversationState {
   handoffUserId?: string;
   /** The person this conversation is with (user-service's id), to notice a new owner (D-135). */
   userId?: string;
+  /** The latest search_services asked for an emergency: booking one of its services soon is one too. */
+  emergency?: { serviceIds: string[]; until: number };
   /** Our code sent `onboarding.welcome` (once per conversation, §10). */
   welcomed?: boolean;
   /** The provider message ids already handled, so a redelivered event is a no-op. */

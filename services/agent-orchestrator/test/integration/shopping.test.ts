@@ -27,6 +27,16 @@ const db = () => postgresDb(hyperdriveConnect(env.HYPERDRIVE));
 const rows = async (sql: string, params: unknown[] = []) =>
   db().transaction(async (tx) => tx.query(sql, params));
 
+/** order-booking's own answer for a draft of the shopper's. */
+async function statusOf(refId: string, userId: string) {
+  const out = await servicesFrom(env).orders?.getStatus(
+    { refId, userId },
+    { correlationId: uuidv7() },
+  );
+  if (out === undefined) throw new Error("ORDER_BOOKING is not bound");
+  return out;
+}
+
 function shopper(state = newState()): ToolContext {
   const services = servicesFrom(env);
   return {
@@ -101,11 +111,109 @@ describe.skipIf(skip !== undefined)(`shopping over real bindings (${skip ?? "rea
       ok: false,
       error: "quote_first",
     });
-    // order-booking prices a draft with catalogue-quotes' getProducts, which it does not call yet
-    // (its CLAUDE.md, shortcut): the draft fails closed and no summary is sent.
-    const out = await draft({});
-    expect(out.result).toEqual({ ok: false, error: "unavailable" });
+    // A pickup: order-booking prices it (catalogue's live price, the staging tax rates, D-138) and
+    // our code sends summary.product from the draft, marked shown (D-131).
+    const outgoing: ToolContext["outgoing"] = [];
+    const out = await runTool(
+      "create_order_draft",
+      JSON.stringify({
+        vendorId: store,
+        items: [{ productId: item, qty: 2 }],
+        fulfilment: "pickup",
+        addressId: null,
+        deliveryQuoteId: null,
+      }),
+      { ...ctx, outgoing },
+    );
+    expect(out.result).toEqual({ ok: true, status: "summary_sent" });
+    expect(out.endTurn).toBe(true);
+    const pending = ctx.state.pending;
+    expect(pending).toMatchObject({ refType: "order", draft: "draft_1" });
+    // The draft as order-booking holds it (its own getStatus, for this customer).
+    const row = await statusOf(String(ctx.state.handles["draft_1"]), seed.shopperId);
+    expect(row).toMatchObject({ refType: "order", status: "SUMMARY_SHOWN" });
+    expect(pending?.totalCents).toBe(row.totals?.totalCents);
+    const [summary] = outgoing;
+    expect(summary?.source).toBe("summary.product");
+    expect(summary?.buttons).toEqual([
+      { id: `confirm:${String(pending?.summaryHash)}`, label: "Place order" },
+    ]);
+    expect(summary?.text).toContain("Garri (white) x2 at $12.99 each");
+    expect(summary?.text).toContain("1 Main St, Winnipeg");
+    expect(summary?.text).toContain(
+      `Total $${(Number(row.totals?.totalCents) / 100).toFixed(2)}. Pay by secure link.`,
+    );
+    expect(summary?.text).toBe(pending?.summaryText);
+  });
+
+  it("a delivery from a store with no public phone is refused before the summary: offer pickup (D-136)", async () => {
+    const { ctx, item, store } = await searched();
+    const quote = handleFor(ctx.state, "quote", uuidv7());
+    const out = await runTool(
+      "create_order_draft",
+      JSON.stringify({
+        vendorId: store,
+        items: [{ productId: item, qty: 1 }],
+        fulfilment: "delivery",
+        addressId: null,
+        deliveryQuoteId: quote,
+      }),
+      ctx,
+    );
+    expect(out.result).toMatchObject({ ok: false, error: "no_delivery_offer_pickup" });
     expect(ctx.state.pending).toBeUndefined();
+  });
+
+  it("create_booking_draft: the trade's free slot, order-booking's priced booking, summary.booking", async () => {
+    const ctx = shopper();
+    const pro = handleFor(ctx.state, "pro", seed.tradeId);
+    const service = handleFor(ctx.state, "service", seed.tradeServiceId);
+    const { slots } = (await servicesFrom(env).vendor?.getAvailability(
+      {
+        vendorId: seed.tradeId,
+        range: {
+          from: new Date().toISOString(),
+          to: new Date(Date.now() + 7 * 86_400_000).toISOString(),
+        },
+      },
+      { correlationId: uuidv7() },
+    )) ?? { slots: [] };
+    const slot = slots.find((s) => Date.parse(s.startsAt) > Date.now());
+    if (slot === undefined) throw new Error("no free slot");
+    const book = (at: string) =>
+      runTool(
+        "create_booking_draft",
+        JSON.stringify({
+          vendorId: pro,
+          serviceId: service,
+          at,
+          addressId: null,
+          description: "The kitchen sink leaks under the cabinet.",
+          quoteId: null,
+        }),
+        ctx,
+      );
+    // A time with no free slot: the trade's free times instead, nothing written.
+    const taken = await book(new Date(Date.now() + 3_600_000).toISOString());
+    expect(taken.result).toMatchObject({ ok: false, error: "slot_taken" });
+    expect((taken.result["freeSlots"] as unknown[]).length).toBeGreaterThan(0);
+
+    // An emergency search that found another service: this booking is not an emergency one.
+    ctx.state.emergency = { serviceIds: [uuidv7()], until: Date.now() + 3_600_000 };
+    const out = await book(slot.startsAt);
+    expect(out.result).toEqual({ ok: true, status: "summary_sent" });
+    expect(out.endTurn).toBe(true);
+    const pending = ctx.state.pending;
+    expect(pending).toMatchObject({ refType: "booking" });
+    const summary = ctx.outgoing.at(-1);
+    expect(summary?.source).toBe("summary.booking");
+    expect(summary?.text).toContain("Fix-It will come to you for: Leak repair");
+    expect(summary?.text).toContain("Call-out fee $99.00");
+    // The call-out fee taxed at the staging rate of the customer's province (MB, D-138).
+    expect(summary?.text).toContain(
+      `Total $${(Number(pending?.totalCents) / 100).toFixed(2)}. Pay by secure link.`,
+    );
+    expect(summary?.text).toBe(pending?.summaryText);
   });
 
   it.skipIf(setup.uberSkip !== undefined)(

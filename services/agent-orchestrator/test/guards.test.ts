@@ -4,7 +4,16 @@ import { describe, expect, it } from "vitest";
 import { CLASSIFIER_PROMPT, checkConsent, classifierMessages, parseVerdict } from "../src/consent";
 import { servicesFrom } from "../src/services";
 import { startFresh } from "../src/state";
-import { PHASE1_TOOLS, productSummaryVars, relayTools, runTool } from "../src/tools";
+import {
+  bookingSummaryVars,
+  emergencyFor,
+  localNow,
+  PHASE1_TOOLS,
+  productSummaryVars,
+  relayTools,
+  runTool,
+  slotLabel,
+} from "../src/tools";
 import type { ToolContext } from "../src/tools";
 import { HASH, OTHER_HASH, silentLog, withSummary } from "./helpers";
 
@@ -337,5 +346,52 @@ describe("a number that changes hands (D-135 item 3)", () => {
     expect(state.prices).toBeUndefined();
     expect(state.welcomed).toBeUndefined();
     expect(state.userId).toBe("019a0000-0000-7000-8000-0000000000e2");
+  });
+});
+
+describe("the booking summary (D-134) in the customer's time zone", () => {
+  it("names the slot in local time and pays by link; a card plan has no summary", () => {
+    const start = "2026-12-06T20:00:00.000Z";
+    const end = "2026-12-06T22:00:00.000Z";
+    expect(slotLabel(start, end, "America/Toronto", "en")).toMatch(
+      /^Sun, Dec 6, 3:00.p\.m\.–5:00.p\.m\.$/u,
+    );
+    expect(slotLabel(start, end, "America/Toronto", "fr").length).toBeLessThanOrEqual(40);
+    const draft = {
+      vendorName: "Fix-It",
+      serviceName: "Leak repair",
+      slotStart: start,
+      slotEnd: end,
+      calloutFeeCents: 9900,
+      totals: { serviceFeeCents: 250, taxCents: 1320, totalCents: 11470 },
+      paymentPlan: { walletCents: 0, linkCents: 11470 },
+    } as never;
+    const text = render(
+      TEMPLATES["summary.booking"],
+      "en",
+      bookingSummaryVars(draft, "America/Toronto", "en") as never,
+    ).text;
+    expect(text).toContain("Fix-It will come to you for: Leak repair, Sun, Dec 6, 3:00");
+    expect(text).toContain("Total $114.70. Pay by secure link.");
+    const card = {
+      ...(draft as object),
+      paymentPlan: { walletCents: 11470, linkCents: 0 },
+    } as never;
+    expect(bookingSummaryVars(card, "America/Winnipeg", "en")).toBeUndefined();
+  });
+
+  it("gives the model the local time and its UTC offset, so it can write a time in UTC", () => {
+    expect(localNow(Date.parse("2026-12-04T20:12:00Z"), "America/Toronto")).toMatch(
+      /^Fri, Dec 4, 3:12.p\.m\. GMT-05:00$/u,
+    );
+  });
+
+  it("an emergency fee only for a service the emergency search found, within two hours", () => {
+    const now = 1_000_000_000;
+    const state = { emergency: { serviceIds: ["svc-a"], until: now + 7_200_000 } } as never;
+    expect(emergencyFor(state, "svc-a", now)).toBe(true);
+    expect(emergencyFor(state, "svc-b", now)).toBe(false);
+    expect(emergencyFor(state, "svc-a", now + 7_200_001)).toBe(false);
+    expect(emergencyFor({} as never, "svc-a", now)).toBe(false);
   });
 });

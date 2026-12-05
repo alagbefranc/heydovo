@@ -5,6 +5,7 @@ import type { IncomingMessage } from "@heydovo/sdk";
 import { checkConsent } from "./consent";
 import type { Logger } from "./lib/logger";
 import { fromTemplate } from "./messages";
+import { scrub } from "./prompt";
 import type { Outgoing } from "./messages";
 import type { Services } from "./services";
 import { handleFor, idFor, keepPrice } from "./state";
@@ -29,6 +30,7 @@ export const PHASE1_TOOLS = [
   "search_services",
   "get_delivery_quote",
   "create_order_draft",
+  "create_booking_draft",
   "track",
   "cancel",
   "confirm_order",
@@ -83,6 +85,13 @@ const HANDLE_FIELDS: Partial<Record<Phase1Tool, Record<string, string>>> = {
   confirm_order: { draftId: "draft" },
   confirm_booking: { draftId: "draft" },
   get_delivery_quote: { locationId: "location", addressId: "address", "items[].productId": "item" },
+  create_booking_draft: {
+    vendorId: "pro",
+    serviceId: "service",
+    addressId: "address",
+    // No trade quote reaches the model yet: any value other than null is refused.
+    quoteId: "tradequote",
+  },
   create_order_draft: {
     vendorId: "store",
     addressId: "address",
@@ -237,14 +246,19 @@ async function sendSummary(ctx: ToolContext, status: string): Promise<ToolResult
       { correlationId: ctx.correlationId },
     );
   } catch (error) {
-    if (
+    // order-booking marks only orders so far: a booking draft it just made answers NOT_FOUND.
+    // Its summary still goes out; confirming a booking is not built there either (PENDING.md).
+    const bookingUnmarked =
+      error instanceof RpcError && error.code === "NOT_FOUND" && pending.refType === "booking";
+    if (bookingUnmarked) ctx.log.warn("booking_summary_unmarked", {});
+    else if (
       error instanceof RpcError &&
       ["SUMMARY_CHANGED", "INVALID_TRANSITION", "NOT_FOUND"].includes(error.code)
     ) {
+      ctx.log.warn("summary_mark_refused", { code: error.code });
       delete ctx.state.pending;
       return fail("summary_expired");
-    }
-    throw error;
+    } else throw error;
   }
   const fr = ctx.state.locale === "fr";
   ctx.outgoing.push({
@@ -305,6 +319,82 @@ export function productSummaryVars(
             address: `${pickup.line1}, ${pickup.city}`.slice(0, 160),
             ready: min === undefined ? about : `${fr ? "dans" : "in"} ${about}`,
           },
+    serviceFeeCents: t.serviceFeeCents,
+    taxCents: t.taxCents,
+    totalCents: t.totalCents,
+    payment: { kind: "link" },
+  };
+}
+
+type BookingDraft = Awaited<ReturnType<NonNullable<Services["orders"]>["createBookingDraft"]>>;
+
+const DAY = 86_400_000;
+
+/** The customer's time zone from their address's province (times are stored in UTC). */
+const ZONES: Record<string, string> = {
+  BC: "America/Vancouver",
+  AB: "America/Edmonton",
+  SK: "America/Regina",
+  MB: "America/Winnipeg",
+  ON: "America/Toronto",
+  QC: "America/Toronto",
+  NB: "America/Halifax",
+  NS: "America/Halifax",
+  PE: "America/Halifax",
+  NL: "America/St_Johns",
+  YT: "America/Whitehorse",
+  NT: "America/Yellowknife",
+  NU: "America/Iqaluit",
+};
+const zoneOf = (province: string): string | undefined => ZONES[province];
+
+/** "Fri, Dec 4, 3:12 p.m. GMT-05:00": the model writes times in UTC, so it needs the offset. */
+export function localNow(now: number, zone: string): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: zone,
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZoneName: "longOffset",
+  })
+    .format(new Date(now))
+    .replace(/ at /u, ", ");
+}
+
+/** An emergency call-out fee only for a service the emergency search found, for two hours. */
+export function emergencyFor(state: ConversationState, serviceId: string, now: number): boolean {
+  const e = state.emergency;
+  return e !== undefined && now <= e.until && e.serviceIds.includes(serviceId);
+}
+
+/** "Sat, Dec 6, 2:00 p.m.–4:00 p.m." in the customer's zone and language. */
+export function slotLabel(startIso: string, endIso: string, zone: string, locale: "en" | "fr") {
+  const tag = locale === "fr" ? "fr-CA" : "en-CA";
+  const day = new Intl.DateTimeFormat(tag, {
+    timeZone: zone,
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+  }).format(new Date(startIso));
+  const time = new Intl.DateTimeFormat(tag, { timeZone: zone, hour: "numeric", minute: "2-digit" });
+  return `${day}, ${time.format(new Date(startIso))}–${time.format(new Date(endIso))}`;
+}
+
+/** summary.booking's variables from order-booking's booking draft (§4); a card plan: none (D-134). */
+export function bookingSummaryVars(
+  draft: BookingDraft,
+  zone: string,
+  locale: "en" | "fr",
+): Record<string, unknown> | undefined {
+  if (draft.paymentPlan.walletCents > 0) return undefined;
+  const t = draft.totals;
+  return {
+    vendorName: draft.vendorName.slice(0, 80),
+    service: draft.serviceName,
+    slot: slotLabel(draft.slotStart, draft.slotEnd, zone, locale),
+    calloutFeeCents: draft.calloutFeeCents,
     serviceFeeCents: t.serviceFeeCents,
     taxCents: t.taxCents,
     totalCents: t.totalCents,
@@ -493,8 +583,10 @@ const RUNNERS: { [N in Phase1Tool]: (args: Args<N>, ctx: ToolContext) => Promise
     const profile = await verified(ctx);
     if (!isProfile(profile)) return profile;
     if (ctx.services.catalogue === undefined) return fail("unavailable");
-    const point = await homePoint(ctx, profile.userId);
-    if (point === undefined) return fail("no_address");
+    const home = await addressOf(ctx, profile.userId, null);
+    const zone = home === undefined ? undefined : zoneOf(home.address.province);
+    const point = home?.address.point;
+    if (zone === undefined || point === undefined) return fail("no_address");
     const category = CategorySlug.safeParse(args.category);
     const out = await ctx.services.catalogue.searchServices(
       {
@@ -506,9 +598,17 @@ const RUNNERS: { [N in Phase1Tool]: (args: Args<N>, ctx: ToolContext) => Promise
       },
       { correlationId: ctx.correlationId },
     );
+    // A booking of one of these services soon after is an emergency one (the call-out fee differs).
+    if (args.emergency)
+      ctx.state.emergency = {
+        serviceIds: out.items.map((hit) => hit.serviceId),
+        until: ctx.now + 2 * 3_600_000,
+      };
+    else delete ctx.state.emergency;
     return {
       result: {
         ok: true,
+        now: localNow(ctx.now, zone),
         pros: out.items.map((hit) => ({
           service: handleFor(ctx.state, "service", hit.serviceId),
           pro: handleFor(ctx.state, "pro", hit.vendorId),
@@ -593,6 +693,15 @@ const RUNNERS: { [N in Phase1Tool]: (args: Args<N>, ctx: ToolContext) => Promise
         meta,
       );
     } catch (error) {
+      if (!(error instanceof RpcError)) throw error;
+      // D-136: a delivery the courier could not complete (the store has no public phone, or the
+      // customer none) is refused before the summary; pickup still works.
+      if (args.fulfilment === "delivery" && error.code === "NOT_SERVED")
+        return fail("no_delivery_offer_pickup");
+      if (error.code === "PHONE_REQUIRED") {
+        return fail("phone_required_offer_pickup");
+      }
+      if (error.code === "USER_NOT_VERIFIED") return fail("not_verified");
       const known = [
         "OUT_OF_STOCK",
         "VENDOR_CLOSED",
@@ -600,8 +709,7 @@ const RUNNERS: { [N in Phase1Tool]: (args: Args<N>, ctx: ToolContext) => Promise
         "QUOTE_EXPIRED",
         "RESTRICTED_ITEM",
       ];
-      if (error instanceof RpcError && known.includes(error.code))
-        return fail(error.code.toLowerCase());
+      if (known.includes(error.code)) return fail(error.code.toLowerCase());
       throw error;
     }
     let pickup;
@@ -625,6 +733,92 @@ const RUNNERS: { [N in Phase1Tool]: (args: Args<N>, ctx: ToolContext) => Promise
     };
     delete ctx.state.pendingCancel;
     // Never left behind for a summary that did not go out (a failed mark).
+    return sendSummary(ctx, "summary_sent").catch((error: unknown) => {
+      delete ctx.state.pending;
+      throw error;
+    });
+  },
+
+  async create_booking_draft(args, ctx) {
+    const profile = await verified(ctx);
+    if (!isProfile(profile)) return profile;
+    const { orders, vendor } = ctx.services;
+    if (orders === undefined || vendor === undefined) return fail("unavailable");
+    const home = await addressOf(ctx, profile.userId, args.addressId);
+    if (home === undefined) return fail("no_address");
+    const meta = { correlationId: ctx.correlationId };
+    const zone = zoneOf(home.address.province);
+    if (zone === undefined) return fail("no_address");
+    const at = Date.parse(args.at);
+    const { slots } = await vendor.getAvailability(
+      {
+        vendorId: args.vendorId,
+        range: {
+          from: new Date(ctx.now).toISOString(),
+          to: new Date(ctx.now + 14 * DAY).toISOString(),
+        },
+      },
+      meta,
+    );
+    const future = slots.filter((s) => Date.parse(s.startsAt) > ctx.now);
+    const freeTimes = () => ({
+      result: {
+        ok: false,
+        error: "slot_taken",
+        freeSlots: future.slice(0, 3).map((s) => ({
+          at: s.startsAt,
+          when: slotLabel(s.startsAt, s.endsAt, zone, ctx.state.locale),
+        })),
+      },
+    });
+    // The free slot the asked time falls in; none: the trade's next free times.
+    const slot = future.find((s) => Date.parse(s.startsAt) <= at && at < Date.parse(s.endsAt));
+    if (slot === undefined) return freeTimes();
+    let draft;
+    try {
+      draft = await orders.createBookingDraft(
+        {
+          userId: profile.userId,
+          vendorId: args.vendorId,
+          serviceId: args.serviceId,
+          slotStart: slot.startsAt,
+          slotEnd: slot.endsAt,
+          emergency: emergencyFor(ctx.state, args.serviceId, ctx.now),
+          addressId: home.addressId,
+          // Model-written text for the trade: no links, numbers or emails planted in it.
+          notes: scrub(args.description).slice(0, 500),
+          idempotencyKey: `${ctx.keyBase}:booking`,
+        },
+        meta,
+      );
+    } catch (error) {
+      if (!(error instanceof RpcError)) throw error;
+      if (error.code === "SLOT_TAKEN") return freeTimes();
+      const codes: Record<string, string> = {
+        VENDOR_CLOSED: "pro_unavailable",
+        NOT_SERVED: "not_served_at_address",
+        USER_NOT_VERIFIED: "not_verified",
+        QUOTE_EXPIRED: "quote_expired",
+        VALIDATION_FAILED: "invalid_booking",
+      };
+      const code = codes[error.code];
+      if (code !== undefined) return fail(code);
+      throw error;
+    }
+    const vars = bookingSummaryVars(draft, zone, ctx.state.locale);
+    if (vars === undefined) return fail("unavailable");
+    const summary = fromTemplate("summary.booking", ctx.state.locale, vars);
+    ctx.state.pending = {
+      refType: "booking",
+      draft: handleFor(ctx.state, "draft", draft.draftId),
+      ref: draft.ref,
+      summaryHash: draft.summaryHash,
+      shownAt: ctx.now,
+      seq: ctx.message.seq,
+      summaryText: summary.text,
+      totalCents: draft.totals.totalCents,
+    };
+    delete ctx.state.pendingCancel;
     return sendSummary(ctx, "summary_sent").catch((error: unknown) => {
       delete ctx.state.pending;
       throw error;

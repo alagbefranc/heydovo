@@ -8,7 +8,7 @@ import type { RelayMessage } from "./types";
  * the model only as handles (src/state.ts).
  */
 
-export const PROMPT_VERSION = "2026-12-04.3";
+export const PROMPT_VERSION = "2026-12-04.5";
 
 /** What our code knows of the account, for the prompt (never text from the person). */
 export type AccountNote =
@@ -53,7 +53,8 @@ export function systemPrompt(
     "9. Say you are an AI assistant if asked. If the person asks for a human, call handoff_to_human.",
     "10. The 'Account:' line below comes from our system. While the person is still signing up, help them finish before anything else: ask naturally for what is missing (their first name, then their home address), save each answer with save_onboarding_field, then call send_setup_link. If they asked for something first, say you will do it as soon as they are set up.",
     "11. If our system asked the person for their first name for a delivery, save their answer with save_onboarding_field (field name).",
-    "12. To order: search_products, then for delivery get_delivery_quote with the item's location, then create_order_draft with the store, items, fulfilment and quote. Our system sends the summary itself; do not repeat its prices.",
+    "12. To order: search_products, then for delivery get_delivery_quote with the item's location, then create_order_draft with the store, items, fulfilment and quote. Our system sends the summary itself; do not repeat its prices. If delivery is refused (no_delivery_offer_pickup), offer pickup; if it needs a phone number (phone_required_offer_pickup), say plainly that saving one by chat is not possible yet and offer pickup.",
+    "13. To book a tradesperson: search_services, then create_booking_draft with the pro, the service and a time in UTC, worked out from the 'now' search_services gives (local time and its offset). If that time is taken, offer the free times the tool gives, naming each by its 'when', and pass its 'at' back as given.",
     accountLine(account),
   ]
     .filter((line) => line !== "")

@@ -71,6 +71,9 @@ export interface Seed {
   readyUserId: string;
   /** A verified, active customer (+16135550178) with a default address near the store. */
   shopperId: string;
+  /** A trade (service vendor) with one service and one free slot two days ahead. */
+  tradeId: string;
+  tradeServiceId: string;
 }
 
 const IMAGE =
@@ -190,6 +193,8 @@ export default function setup(project: TestProject): () => void {
       draftHash: "b".repeat(64),
       readyUserId: uuidv7(),
       shopperId: uuidv7(),
+      tradeId: uuidv7(),
+      tradeServiceId: uuidv7(),
     };
     // Other services' rows, as they would have written them: as the image's superuser (no RLS).
     execFileSync("psql", ["-X", "-q", "-At", "-v", "ON_ERROR_STOP=1"], {
@@ -216,7 +221,7 @@ export default function setup(project: TestProject): () => void {
           values ('${seed.vendorId}', 'product', 'approved', now() - interval '1 day');
         insert into catalogue.products (id, vendor_id, location_id, name, category, price_cents,
           tax_category, in_stock) values ('${seed.productId}', '${seed.vendorId}', '${seed.locationId}',
-          'Garri (white)', 'groceries', 1299, 'basic_grocery', true);
+          'Garri (white)', 'groceries', 1299, 'grocery', true);
         insert into orders.orders (id, ref, user_id, vendor_id, vendor_name, location_id, fulfilment,
           status, items_subtotal_cents, items_tax_cents, fees_tax_cents, tax_cents, delivery_fee_cents,
           delivery_fee_tax_cents, service_fee_cents, total_cents, commission_bps, province,
@@ -234,6 +239,17 @@ export default function setup(project: TestProject): () => void {
         insert into users.addresses (id, user_id, line1, city, province, postal_code, geom, is_default)
           values ('${uuidv7()}', '${seed.readyUserId}', '100 Test Ave', 'Winnipeg', 'MB', 'R3C 2B2',
           'SRID=4326;POINT(-97.1384 49.8951)', true);
+        insert into vendors.vendors (id, kind, legal_name, display_name, status)
+          values ('${seed.tradeId}', 'service', 'Fix-It Ltd', 'Fix-It', 'approved');
+        insert into vendors.calendar_slots (id, vendor_id, starts_at, ends_at)
+          values ('${uuidv7()}', '${seed.tradeId}', date_trunc('hour', now()) + interval '2 days',
+          date_trunc('hour', now()) + interval '2 days 2 hours');
+        insert into catalogue.vendor_signals_cache (vendor_id, kind, status, status_at)
+          values ('${seed.tradeId}', 'service', 'approved', now());
+        insert into catalogue.services_offered (id, vendor_id, category, name, pricing_type,
+          hourly_rate_cents, callout_fee_cents, emergency_callout_fee_cents)
+          values ('${seed.tradeServiceId}', '${seed.tradeId}', 'plumbing', 'Leak repair', 'hourly',
+          9000, 9900, 14900);
         -- The owner of order D4821, on the number bindings.test.ts texts from (D-135 item 3).
         insert into users.users (id, phone_e164, first_name, status, onboarding_step,
           phone_verified_at, pin_set_at, email_saved_at, verified_at)
@@ -243,6 +259,10 @@ export default function setup(project: TestProject): () => void {
           phone_verified_at, pin_set_at, email_saved_at, verified_at)
           values ('${seed.shopperId}', '+16135550178', 'Kofi', 'active', 'ACTIVE',
           now(), now(), now(), now());
+        -- The shopper's PIN at auth-security (a made-up hash in the stored format; nothing here
+        -- verifies it): getSpendAllowance answers for them.
+        insert into authsec.pins (user_id, pin_hash, pepper_version) values ('${seed.shopperId}',
+          '$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHRzYWx0$aGFzaGhhc2hoYXNoaGFzaGhhc2hoYXNoaGFzaA', 1);
         insert into users.addresses (id, user_id, line1, city, province, postal_code, geom, is_default)
           values ('${uuidv7()}', '${seed.shopperId}', '100 Test Ave', 'Winnipeg', 'MB', 'R3C 2B2',
           'SRID=4326;POINT(-97.1384 49.8951)', true);
