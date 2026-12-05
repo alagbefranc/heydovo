@@ -179,7 +179,7 @@ Double-entry. Every transaction's entries sum to zero (enforced by a deferred co
 
 ## 9. OTP (auth-security-service)
 6 digits, hashed at rest, TTL 5 min, 5 attempts, max 3 sends per 15 min per number, sent via `message.send` to the same number. Never reuse codes.
-- One-time codes have no sender until messaging-gateway is built (step 8); until then integration tests use a test double, and no endpoint or log ever returns a code (D-082 item 4).
+- One-time codes are texted by messaging-gateway's `sendOneTimeCode`, a private method only auth-security calls, never through `message.send` or any event (D-082 item 4, D-142 item 1); a send that is not confirmed ends the code, and no endpoint or log ever returns a code.
 - One-time codes stay texted (D-075). They are typed only on our secure page or in the dashboard, never to Dovo in chat (D-074); a code typed in chat is hidden and cancelled (§15).
 - A texted code passes through the shared Telnyx account, where its users can read it (D-073 item 4), so a PIN reset also needs a factor that never goes through Telnyx (§7, D-076). A texted link and code cannot add a factor that counts at once either: adding or changing one needs the existing one, and with neither, a first one added later counts only after 72 hours (§7, D-079). A SIM-swap thief receives the texts, so for them the SIM-change lookup before a first factor is accepted is what stops it (§7, D-079). Number Lookup cannot see a SIM swap (D-115): it catches a port only, and a swap leaves it `unavailable`, so what `unavailable` allows here decides whether a swap is stopped [CONFIRM].
 
