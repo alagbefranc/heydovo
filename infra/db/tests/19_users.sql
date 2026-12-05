@@ -4,7 +4,7 @@
 -- (test/db.test.ts keeps each text equal to the one in src/db.ts). Parameters are put in as
 -- untyped literals, as node-postgres sends them (text, type unknown). Every row is added by this
 -- test (ids below) and rolled back with it, and every assertion is filtered to those rows, so it
--- can run on a database in use (--existing).
+-- can run on a database in use (--existing); the email purge's two deletes count the real rows instead.
 \ir helpers.psql
 select plan(124);
 
@@ -506,12 +506,21 @@ select is(pg_temp.u($sql$insert into users.idempotency (method, idempotency_key,
 select is(pg_temp.u($sql$delete from users.idempotency
   where method = 'saveEmailAddress' and created_at <= $1$sql$, :'as_a', array[(now() + interval '1 hour')::text]),
   '0'::jsonb, 'KEYED_EMAILS_PURGE_SQL: system only');
+-- On a database in use (--existing), real saved addresses' answers count too (users.idempotency
+-- has no update policy, so they cannot be moved aside): expect them in each delete's count; -1 if
+-- they cannot be counted. A real write between the count and the delete fails the run; rerun it.
+select coalesce((pg_temp.u($sql$select count(*)::int as n from users.idempotency
+  where method = 'saveEmailAddress' and created_at <= now() - interval '72 hours'$sql$, :'sys')
+  -> 0 ->> 'n')::int, -1) as old_saved \gset
 select is(pg_temp.u($sql$delete from users.idempotency
   where method = 'saveEmailAddress' and created_at <= $1$sql$, :'sys', array[(now() - interval '72 hours')::text]),
-  '0'::jsonb, 'KEYED_EMAILS_PURGE_SQL: not a recent one');
+  to_jsonb(:old_saved), 'KEYED_EMAILS_PURGE_SQL: not a recent one');
+select coalesce((pg_temp.u($sql$select count(*)::int as n from users.idempotency
+  where method = 'saveEmailAddress' and idempotency_key <> 'probe-key-4'$sql$, :'sys') -> 0 ->> 'n')::int,
+  -1) as other_saved \gset
 select is(pg_temp.u($sql$delete from users.idempotency
   where method = 'saveEmailAddress' and created_at <= $1$sql$, :'sys', array[(now() + interval '1 hour')::text]),
-  '1'::jsonb, 'KEYED_EMAILS_PURGE_SQL: a saved address''s answer past the cutoff, no other method''s');
+  to_jsonb(1 + :other_saved), 'KEYED_EMAILS_PURGE_SQL: a saved address''s answer past the cutoff, no other method''s');
 
 -- security_emails ----------------------------------------------------------------------------------
 select is(pg_temp.u($sql$insert into users.security_emails (id, user_id, email, role, created_at)
