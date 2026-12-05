@@ -454,7 +454,7 @@ export const switchFulfilment = (
 /** Creates the PIN link (a saved card) or the payment link for an amount, bound to its summary. */
 export async function paymentLinks(
   deps: Deps,
-  order: { id: string; userId: string },
+  order: { id: string; userId: string; slotEnd?: Date },
   plan: OrderRow["paymentPlan"],
   hash: string,
   part: "order" | "delivery_extra",
@@ -485,6 +485,10 @@ export async function paymentLinks(
       );
     return { pinLinkUrl: link.url, expiresAt: link.expiresAt };
   }
+  // A booking's link without its slot's end would skip the wallet's 5-day rule: fail closed.
+  if (refType === "booking" && order.slotEnd === undefined) {
+    throw new Error("a booking's payment link needs its slot end");
+  }
   const link = await deps.clients.wallet.createPaymentLink(
     {
       userId: order.userId,
@@ -494,6 +498,10 @@ export async function paymentLinks(
       part,
       // D-152: the wallet binds it into the `pay_link` link, so the pay page shows this summary.
       summaryHash: hash,
+      // D-152 (amended): a booking's slot end, for the wallet's 5-day rule; never on an order.
+      ...(refType === "booking" && order.slotEnd !== undefined
+        ? { slotEndsAt: order.slotEnd.toISOString() }
+        : {}),
       idempotencyKey: `${order.id}:${part}:link:${hash}`,
     },
     call,

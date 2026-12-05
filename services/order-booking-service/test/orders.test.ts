@@ -147,6 +147,8 @@ describe("requestConfirmation (§4)", () => {
       part: "order",
       summaryHash: d.summaryHash,
     });
+    // Only a booking carries its slot's end (the contract refuses it on an order).
+    expect(t.calls(t.fakes.wallet, "createPaymentLink")[0]).not.toHaveProperty("slotEndsAt");
   });
 
   it("SUMMARY_CHANGED: another hash, a summary older than 30 minutes, a new price, a PIN reset", async () => {

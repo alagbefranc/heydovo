@@ -486,6 +486,7 @@ describe(`pay by link through the real wallet Worker${STRIPE ? "" : " (Stripe sk
         status: "AWAITING_PAYMENT",
         paymentPlan: { walletCents: 0, linkCents: d.totals.totalCents },
       });
+      // The real wallet accepted the booking's link with its summaryHash and slotEndsAt (D-152).
       expect(await agent.requestBookingConfirmation(yes, meta())).toEqual(out);
       const session = must(/cs_test_[A-Za-z0-9]+/.exec(must(out.payLinkUrl))?.[0]);
       try {
@@ -740,6 +741,8 @@ describe("createBookingDraft (D-138 item 2), through this Worker's own bundle", 
       refId: first.draftId,
       amountCents: first.totals.totalCents,
       summaryHash: first.summaryHash,
+      // D-152 amended: the booked slot's end, for the wallet's 5-day rule.
+      slotEndsAt: new Date(slot.endsAt).toISOString(),
     });
     // The slot is held for the first: the second's YES is refused and changes nothing.
     expect((await refusal(t.h.requestBookingConfirmation(yes(second), meta()))).code).toBe(
