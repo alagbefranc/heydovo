@@ -2,8 +2,9 @@
 -- design"; services/wallet-payments-service/CLAUDE.md).
 --   payment_links  a link is either a Stripe Checkout Session (`session_id`, links opened before
 --                  D-152 or with PAY_LINK_MODE=checkout) or a PaymentIntent the pay page confirms
---                  (`payment_intent_id`); exactly one. `url` is Checkout's for the first, our
---                  `pay_link` secure link (https://<host>/l/<43-character token>) for the second.
+--                  (`payment_intent_id`); exactly one. `url` is Checkout's for the first and
+--                  null for the second: our `pay_link` link carries a live token, kept nowhere
+--                  here (auth-security keeps only its hash; D-152, the owner 2026-12-05).
 --                  `hold_kind` is what a payment becomes: `link_auth` (manual capture, captured at
 --                  fulfilment, voided on release) or `link` (paid at once: Checkout, or a trades
 --                  booking charged at once). `failed_attempts` counts declines (card testing: the
@@ -17,6 +18,7 @@ set local role svc_wallet_owner;
 
 alter table wallet.payment_links
   alter column session_id drop not null,
+  alter column url drop not null,
   drop constraint payment_links_url_check,
   add column payment_intent_id text unique check (payment_intent_id ~ '^pi_[A-Za-z0-9_]{6,250}$'),
   add column hold_kind text not null default 'link' check (hold_kind in ('link', 'link_auth')),
@@ -24,11 +26,13 @@ alter table wallet.payment_links
   add column summary_hash text check (summary_hash ~ '^[a-f0-9]{64}$'),
   add constraint payment_links_one_way check ((session_id is null) <> (payment_intent_id is null)),
   add constraint payment_links_url check (
-    char_length(url) <= 2000 and (
-      (session_id is not null and url ~ '^https://checkout\.stripe\.com/')
-      or (payment_intent_id is not null and url ~ '^https://[a-z0-9.-]+/l/[A-Za-z0-9_-]{43}$'))),
+    (session_id is not null and char_length(url) <= 2000 and url ~ '^https://checkout\.stripe\.com/')
+    or (payment_intent_id is not null and url is null)),
   -- A link authorisation is always a PaymentIntent the page confirms.
   add constraint payment_links_auth_intent check (hold_kind = 'link' or payment_intent_id is not null);
+-- A freeze (security.block_set): the customer's PaymentIntent links still within their 30 minutes.
+create index payment_links_user_intents on wallet.payment_links (user_id, expires_at)
+  where payment_intent_id is not null;
 -- The wallet's sweep: open PaymentIntent links past their expiry.
 create index payment_links_open_intents on wallet.payment_links (expires_at)
   where status = 'open' and payment_intent_id is not null;

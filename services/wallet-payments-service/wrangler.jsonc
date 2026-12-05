@@ -40,6 +40,16 @@
       { "binding": "LANE_USER_SERVICE", "queue": "heydovo-local-user-service-from-wallet" },
       { "binding": "TO_USER_SERVICE", "queue": "heydovo-local-user-service" },
     ],
+    // A freeze from auth-security's private lane (D-058, D-152): links on our pay page close.
+    // Local only until the lane exists on staging (docs/PENDING.md).
+    "consumers": [
+      {
+        "queue": "heydovo-local-wallet-payments-service-from-auth-security",
+        "max_batch_size": 10,
+        "max_retries": 4,
+        "dead_letter_queue": "heydovo-local-wallet-payments-service-dlq",
+      },
+    ],
   },
   // Every minute: the outbox publisher. 05:17 UTC: the daily job (Dovo Points arriving and expiring).
   "triggers": { "crons": ["* * * * *", "17 5 * * *"] },
@@ -125,6 +135,9 @@
           { "binding": "LANE_USER_SERVICE", "queue": "heydovo-staging-user-service-from-wallet" },
           { "binding": "TO_USER_SERVICE", "queue": "heydovo-staging-user-service" },
         ],
+        // The freeze lane's consumer (heydovo-staging-wallet-payments-service-from-auth-security) is
+        // added with the lane itself: infra private-lanes.json and the contract's consumer line land
+        // with auth-security's producer binding (D-152 amendment, docs/PENDING.md).
       },
     },
   },

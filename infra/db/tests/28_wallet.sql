@@ -7,7 +7,7 @@
 -- added by this test (ids below) and rolled back with it, and every assertion is filtered to those
 -- rows, so it can run on a database in use (--existing).
 \ir helpers.psql
-select plan(218);
+select plan(220);
 
 \set user_a 00000000-0000-7000-8000-00000000c801
 \set user_b 00000000-0000-7000-8000-00000000c802
@@ -591,15 +591,15 @@ select is(pg_temp.w($sql$select id, hold_id, user_id, ref_type, ref_id, part, am
   status, expires_at, created_at, payment_intent_id, hold_kind, failed_attempts, summary_hash from wallet.payment_links
   where session_id = $1$sql$, :'as_v', array['cs_test_probe01']), '[]'::jsonb, 'a vendor reads no link');
 
--- Pay on our page (D-152, 0035): a link is a Checkout Session or a PaymentIntent, never both; its
--- URL is then our pay_link (https://<host>/l/<43-character token>); an authorisation is a hold of
--- kind link_auth (a PaymentIntent, no saved card) with the time it lapses.
+-- Pay on our page (D-152, 0035): a link is a Checkout Session or a PaymentIntent, never both; a
+-- PaymentIntent link keeps no URL (our pay_link token is kept nowhere here, the owner 2026-12-05);
+-- an authorisation is a hold of kind link_auth (a PaymentIntent, no saved card) with the time it lapses.
 select 'https://heydovo.com/l/' || repeat('A', 43) as our_url \gset
 select is(pg_temp.w($sql$insert into wallet.payment_links (id, hold_id, user_id, ref_type,
   ref_id, part, amount_cents, session_id, url, status, expires_at, created_at, payment_intent_id,
   hold_kind, summary_hash) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
   $15)$sql$, :'sys',
-  array[:'link_2', :'hold_5', :'user_b', 'order', :'order_3', 'order', '1200', null, :'our_url',
+  array[:'link_2', :'hold_5', :'user_b', 'order', :'order_3', 'order', '1200', null, null,
         'open', (now() - interval '1 minute')::text, now()::text, 'pi_probeLink01', 'link_auth', repeat('b', 64)]),
   '1'::jsonb, 'LINK_INSERT_SQL: a link on our pay page (D-152)');
 select is(pg_temp.w($sql$select id, hold_id, user_id, ref_type, ref_id, part, amount_cents, session_id, url,
@@ -617,14 +617,20 @@ select is(pg_temp.w($sql$update wallet.payment_links set failed_attempts = faile
 select is(
   pg_temp.as_actor('svc_wallet_app', :'sys', format(
     $$insert into wallet.payment_links (id, hold_id, user_id, ref_type, ref_id, part, amount_cents, payment_intent_id, url, status, expires_at, hold_kind, summary_hash)
-      values (gen_random_uuid(), gen_random_uuid(), %L, 'order', %L, 'order', 900, 'pi_probeLink07', %L, 'open', now(), 'link_auth', 'not-a-hash')$$,
-    :'user_b', :'order_3', :'our_url')),
+      values (gen_random_uuid(), gen_random_uuid(), %L, 'order', %L, 'order', 900, 'pi_probeLink07', null, 'open', now(), 'link_auth', 'not-a-hash')$$,
+    :'user_b', :'order_3')),
   '23514', 'a summary hash is 64 lowercase hex characters');
 select ok(pg_temp.w($sql$select id, hold_id, user_id, ref_type, ref_id, part, amount_cents, session_id, url,
   status, expires_at, created_at, payment_intent_id, hold_kind, failed_attempts, summary_hash from wallet.payment_links
   where status = 'open' and payment_intent_id is not null and expires_at < $1
   order by expires_at, id limit $2$sql$, :'sys', array[now()::text, '100'])
   @> jsonb_build_array(jsonb_build_object('id', :'link_2')), 'LINKS_EXPIRED_SQL finds the expired open link');
+select is(pg_temp.w($sql$select id, hold_id, user_id, ref_type, ref_id, part, amount_cents, session_id, url,
+  status, expires_at, created_at, payment_intent_id, hold_kind, failed_attempts, summary_hash from wallet.payment_links
+  where user_id = $1 and payment_intent_id is not null and status <> 'paid' and expires_at > $2
+    and created_at <= $3
+  order by expires_at, id limit 50$sql$, :'sys', array[:'user_b', (now() - interval '2 minutes')::text, now()::text])
+  #>> '{0,id}', :'link_2', 'LINKS_LIVE_FOR_USER_SQL: a freeze finds the customer''s live link (D-152)');
 select is(pg_temp.w($sql$update wallet.payment_links set status = $2
   where id = $1 and status = 'open' returning id$sql$, :'sys', array[:'link_2', 'expired']),
   jsonb_build_array(jsonb_build_object('id', :'link_2')), 'LINK_CLOSE_SQL closes an open link once');
@@ -639,13 +645,13 @@ select is(
     $$insert into wallet.payment_links (id, hold_id, user_id, ref_type, ref_id, part, amount_cents, payment_intent_id, url, status, expires_at, hold_kind)
       values (gen_random_uuid(), gen_random_uuid(), %L, 'order', %L, 'order', 900, 'pi_probeLink02', 'https://checkout.stripe.com/c/pay/x', 'open', now(), 'link_auth')$$,
     :'user_b', :'order_3')),
-  '23514', 'a PaymentIntent link''s URL is ours, never Checkout''s');
+  '23514', 'a PaymentIntent link never keeps Checkout''s URL');
 select is(
   pg_temp.as_actor('svc_wallet_app', :'sys', format(
     $$insert into wallet.payment_links (id, hold_id, user_id, ref_type, ref_id, part, amount_cents, payment_intent_id, url, status, expires_at, hold_kind)
       values (gen_random_uuid(), gen_random_uuid(), %L, 'order', %L, 'order', 900, 'pi_probeLink03', %L, 'open', now(), 'link_auth')$$,
-    :'user_b', :'order_3', 'https://heydovo.com/l/' || repeat('A', 42))),
-  '23514', 'our URL carries a whole 43-character token');
+    :'user_b', :'order_3', :'our_url')),
+  '23514', 'a PaymentIntent link never keeps our pay_link URL (its token is kept nowhere, D-152)');
 select is(
   pg_temp.as_actor('svc_wallet_app', :'sys', format(
     $$insert into wallet.payment_links (id, hold_id, user_id, ref_type, ref_id, part, amount_cents, session_id, payment_intent_id, url, status, expires_at)
@@ -1010,6 +1016,11 @@ select is(jsonb_typeof(pg_temp.param_types($sql$select id, hold_id, user_id, ref
   where payment_intent_id = $1$sql$)), 'array', 'LINK_BY_INTENT_SQL prepares');
 select is(jsonb_typeof(pg_temp.param_types($sql$update wallet.payment_links set failed_attempts = failed_attempts + 1
   where id = $1 and status = 'open' returning failed_attempts$sql$)), 'array', 'LINK_FAILURE_SQL prepares');
+select is(jsonb_typeof(pg_temp.param_types($sql$select id, hold_id, user_id, ref_type, ref_id, part, amount_cents, session_id, url,
+  status, expires_at, created_at, payment_intent_id, hold_kind, failed_attempts, summary_hash from wallet.payment_links
+  where user_id = $1 and payment_intent_id is not null and status <> 'paid' and expires_at > $2
+    and created_at <= $3
+  order by expires_at, id limit 50$sql$)), 'array', 'LINKS_LIVE_FOR_USER_SQL prepares');
 select is(jsonb_typeof(pg_temp.param_types($sql$select id, hold_id, user_id, ref_type, ref_id, part, amount_cents, session_id, url,
   status, expires_at, created_at, payment_intent_id, hold_kind, failed_attempts, summary_hash from wallet.payment_links
   where status = 'open' and payment_intent_id is not null and expires_at < $1

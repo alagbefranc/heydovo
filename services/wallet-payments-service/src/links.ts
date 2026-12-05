@@ -128,7 +128,24 @@ export async function createPaymentLink(
 ) {
   const part = input.part ?? "order";
   const embedded = deps.payLinkMode === "embedded";
-  return keyedWrite(deps, {
+  // Our `pay_link` link carries a live token: it is kept nowhere here, neither in the link row nor
+  // in the keyed answer (the owner, D-152 amendment; SECURITY.md: tokens hashed at rest). The answer
+  // keeps the hold id, and a retry or a reuse mints the link again under the same key: auth-security
+  // re-keys it (the earlier token stops working) and keeps its expiry.
+  const payLink = (holdId: string) =>
+    deps.auth.createPayLink(
+      {
+        userId: input.userId,
+        refType: input.refType,
+        refId: input.refId,
+        amountCents: input.amountCents,
+        summaryHash: input.summaryHash,
+        idempotencyKey: `paylink:${holdId}`,
+      },
+      correlationId,
+    );
+  let minted: { holdId: string; url: string } | undefined;
+  const answer: { url?: string; expiresAt: string; holdId?: string } = await keyedWrite(deps, {
     method: `createPaymentLink:${part}`,
     input: { ...input },
     prepare: async () => {
@@ -200,29 +217,23 @@ export async function createPaymentLink(
       }
       // A failure here leaves an unconfirmed PaymentIntent nobody can pay (its secret is never
       // handed out without a link row); a retry under the same key finds the same one.
-      const link = await deps.auth.createPayLink(
-        {
-          userId: input.userId,
-          refType: input.refType,
-          refId: input.refId,
-          amountCents: input.amountCents,
-          summaryHash: input.summaryHash,
-          idempotencyKey: `paylink:${holdId}`,
-        },
-        correlationId,
-      );
+      const link = await payLink(holdId);
+      minted = { holdId, url: link.url };
       const made = {
         sessionId: undefined,
         paymentIntentId: pi.id,
         holdKind,
-        url: link.url,
+        url: undefined,
         expiresAt: link.expiresAt,
       };
       return { reuse: undefined, made, holdId, replaced: replaced?.id };
     },
     work: async (tx, p) => {
+      const expiresAt = (p.reuse ?? p.made).expiresAt.toISOString();
       if (p.reuse !== undefined)
-        return { url: p.reuse.url, expiresAt: p.reuse.expiresAt.toISOString() };
+        return p.reuse.url === undefined
+          ? { expiresAt, holdId: p.reuse.holdId }
+          : { url: p.reuse.url, expiresAt };
       const made = p.made;
       if (p.replaced !== undefined) await tx.closeLink(p.replaced, "expired");
       await tx.insertLink({
@@ -243,9 +254,16 @@ export async function createPaymentLink(
         expiresAt: made.expiresAt,
         createdAt: new Date(deps.now()),
       });
-      return { url: made.url, expiresAt: made.expiresAt.toISOString() };
+      return made.url === undefined
+        ? { expiresAt, holdId: p.holdId }
+        : { url: made.url, expiresAt };
     },
   });
+  if (answer.url !== undefined) return { url: answer.url, expiresAt: answer.expiresAt };
+  const holdId = answer.holdId;
+  if (holdId === undefined) throw new Error("a keyed link answer without its hold id");
+  const url = minted?.holdId === holdId ? minted.url : (await payLink(holdId)).url;
+  return { url, expiresAt: answer.expiresAt };
 }
 
 /** The ref's latest link of either part (the pay page names the ref, not the part). */
@@ -581,4 +599,56 @@ export async function sweepLinks(deps: Deps, correlationId: string): Promise<num
     closed += 1;
   }
   return closed;
+}
+
+/**
+ * A freeze (`security.block_set`, kind `frozen`, on a user; D-152, the owner 2026-12-05): the
+ * customer's links on our page that are not paid and still within their 30 minutes are closed here
+ * first, then their PaymentIntents cancelled at Stripe if still waiting for a card (one already
+ * authorised goes back through its webhook: its link is closed). The event is recorded only after
+ * Stripe answered, so a failure is redelivered and a link closed by the first try is cancelled then.
+ * Any other block changes nothing here.
+ */
+export async function freezeLinks(
+  deps: Deps,
+  event: {
+    id: string;
+    occurredAt: string;
+    data: { subjectType: string; subjectId: string; kind: string };
+  },
+): Promise<"processed" | "duplicate" | "ignored"> {
+  const { subjectType, subjectId, kind } = event.data;
+  if (kind !== "frozen" || subjectType !== "user") return "ignored";
+  const links = await deps.store.tx(
+    SYSTEM,
+    async (tx) => {
+      // Only links made by the freeze: a redelivery or a replay later never closes a link the
+      // customer opened after it (pay by link works while Frozen; security review M1).
+      const live = await tx.liveIntentLinks(
+        subjectId,
+        new Date(deps.now()),
+        new Date(event.occurredAt),
+      );
+      for (const link of live) await tx.closeLink(link.id, "expired");
+      return live;
+    },
+    "write",
+  );
+  // Every link is tried; one failing at Stripe never holds the others back (review M4).
+  let failed: Error | undefined;
+  for (const link of links) {
+    try {
+      const pi = await deps.stripe.readLinkIntent(link.paymentIntentId ?? "");
+      if (AWAITING_CARD.has(pi.status))
+        await deps.stripe.cancelPaymentIntent(pi.id, `wallet:link-freeze:${link.holdId}`);
+    } catch (error) {
+      failed ??= error instanceof Error ? error : new Error("freeze cancel failed");
+    }
+  }
+  if (failed !== undefined) throw failed;
+  return deps.store.tx(
+    SYSTEM,
+    async (tx) => ((await tx.recordEvent(event.id)) ? "processed" : "duplicate"),
+    "write",
+  );
 }

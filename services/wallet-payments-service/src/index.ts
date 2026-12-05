@@ -15,6 +15,9 @@ import { uuidv7 } from "./lib/ids";
 import { createLogger } from "./lib/logger";
 import type { Logger } from "./lib/logger";
 import { DAILY_CRON } from "./privacy";
+
+/** The one queue this Worker consumes: `heydovo-<env>-wallet-payments-service-from-auth-security`. */
+const FREEZE_LANE = "-wallet-payments-service-from-auth-security";
 import { publish } from "./publisher";
 import { stripeOverFetch } from "./stripe-fetch";
 import { handleStripeWebhook } from "./webhook";
@@ -364,6 +367,31 @@ export default {
           errorType: error instanceof Error ? error.name : typeof error,
         });
       });
+    }
+  },
+
+  /**
+   * auth-security's private lane to the wallet (D-058): a freeze (`security.block_set`) closes the
+   * customer's links on our pay page at once (D-152, src/links.ts `freezeLinks`). The lane carries
+   * nothing else; anything else, or a failure, is retried, then dead-lettered.
+   */
+  async queue(batch, env): Promise<void> {
+    const log = createLogger({ service: serviceNameOf(env), correlationId: uuidv7() });
+    for (const message of batch.messages) {
+      try {
+        const body = message.body as { type?: unknown } | null;
+        if (!batch.queue.endsWith(FREEZE_LANE) || body?.type !== "security.block_set")
+          throw new Error("event on the wrong queue");
+        const outcome = await h(env).handleEvent(message.body);
+        log.info("event", { type: body.type, outcome });
+        message.ack();
+      } catch (error) {
+        log.warn("event_retried", {
+          errorType: error instanceof Error ? error.name : typeof error,
+          attempts: message.attempts,
+        });
+        message.retry({ delaySeconds: 30 });
+      }
     }
   },
 } satisfies ExportedHandler<Env>;

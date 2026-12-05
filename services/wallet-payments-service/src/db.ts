@@ -127,6 +127,10 @@ export const LINK_BY_INTENT_SQL = `select ${LINK_COLUMNS} from wallet.payment_li
   where payment_intent_id = $1`;
 export const LINK_FAILURE_SQL = `update wallet.payment_links set failed_attempts = failed_attempts + 1
   where id = $1 and status = 'open' returning failed_attempts`;
+export const LINKS_LIVE_FOR_USER_SQL = `select ${LINK_COLUMNS} from wallet.payment_links
+  where user_id = $1 and payment_intent_id is not null and status <> 'paid' and expires_at > $2
+    and created_at <= $3
+  order by expires_at, id limit 50`;
 export const LINK_CLOSE_SQL = `update wallet.payment_links set status = $2
   where id = $1 and status = 'open' returning id`;
 export const LINKS_EXPIRED_SQL = `select ${LINK_COLUMNS} from wallet.payment_links
@@ -336,7 +340,7 @@ const LinkRecord = z
     part: PartCol,
     amount_cents: Int,
     session_id: optional(z.string()),
-    url: z.string(),
+    url: optional(z.string()),
     status: z.enum(["open", "paid", "expired"]),
     expires_at: z.date(),
     created_at: z.date(),
@@ -580,6 +584,8 @@ export function postgresTx(db: Queryable): Tx {
     linkByPaymentIntent: (pi) => one(LinkRecord, LINK_BY_INTENT_SQL, [pi]),
     countLinkFailure: async (id) =>
       (await one(z.object({ failed_attempts: Int }), LINK_FAILURE_SQL, [id]))?.failed_attempts,
+    liveIntentLinks: (userId, now, madeBy) =>
+      many(LinkRecord, LINKS_LIVE_FOR_USER_SQL, [userId, now.toISOString(), madeBy.toISOString()]),
     closeLink: async (id, status) => (await rows(LINK_CLOSE_SQL, [id, status])).length === 1,
     expiredIntentLinks: (before, limit) =>
       many(LinkRecord, LINKS_EXPIRED_SQL, [before.toISOString(), limit]),
@@ -593,7 +599,7 @@ export function postgresTx(db: Queryable): Tx {
         l.part,
         l.amountCents,
         l.sessionId ?? null,
-        l.url,
+        l.url ?? null,
         l.status,
         l.expiresAt.toISOString(),
         l.createdAt.toISOString(),

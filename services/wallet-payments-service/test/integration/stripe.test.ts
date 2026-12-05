@@ -1,4 +1,4 @@
-import { userServiceEvents } from "@heydovo/contracts";
+import { authSecurityEvents, userServiceEvents } from "@heydovo/contracts";
 import type { RpcStub } from "@heydovo/sdk";
 import { buildEnvelope } from "@heydovo/sdk";
 import { env } from "cloudflare:workers";
@@ -986,9 +986,53 @@ describe.skipIf(setup.skip !== undefined)(
         user_id: USER,
         part: "order",
       });
-      // A retry, and a new key while it is live: the same link, no second PaymentIntent.
-      expect(await he.createPaymentLink(input, meta())).toEqual(link);
-      expect(await he.createPaymentLink({ ...input, idempotencyKey: key() }, meta())).toEqual(link);
+      // Whoever holds the texted link reads the PaymentIntent through its client secret: no personal
+      // data on it, only ids (gateway review, D-152).
+      expect(intent).toMatchObject({
+        receipt_email: null,
+        shipping: null,
+        description: null,
+        customer: null,
+        payment_method: null,
+      });
+      expect(Object.keys(intent["metadata"] as object).sort()).toEqual(
+        ["hold_id", "part", "purpose", "ref_id", "ref_type", "user_id"].sort(),
+      );
+      // The token is kept nowhere here (the owner, D-152 amendment): no row, no keyed answer.
+      const token = link.url.split("/l/")[1] ?? "";
+      const kept = await db.query(
+        `select 1 from wallet.payment_links where position($1 in coalesce(url, '')) > 0
+         union all select 1 from wallet.idempotency where position($1 in response::text) > 0`,
+        [token],
+      );
+      expect(kept.rowCount).toBe(0);
+      const row = await db.query<{ url: string | null }>(
+        "select url from wallet.payment_links where ref_id = $1",
+        [refId],
+      );
+      expect(row.rows).toEqual([{ url: null }]);
+      // A retry, and a new key while it is live: the same link and PaymentIntent, a fresh token
+      // (the old one stops working), the same expiry.
+      const resolve = (url: string) =>
+        bindings.AUTH_PAGES.resolveLink({ token: url.split("/l/")[1] }, meta());
+      // The RPC promise's rejection is caught on the promise itself, else it is reported unhandled.
+      const refused = (url: string) =>
+        resolve(url).then(
+          () => undefined,
+          (e: unknown) => e,
+        );
+      const retried = (await he.createPaymentLink(input, meta())) as typeof link;
+      expect(retried.expiresAt).toBe(link.expiresAt);
+      expect(retried.url).not.toBe(link.url);
+      expect(await refused(link.url)).toMatchObject({ code: "LINK_INVALID" });
+      expect(await resolve(retried.url)).toMatchObject({ refId, amountCents: 3000 });
+      const reused = (await he.createPaymentLink(
+        { ...input, idempotencyKey: key() },
+        meta(),
+      )) as typeof link;
+      expect(reused.expiresAt).toBe(link.expiresAt);
+      expect(await refused(retried.url)).toMatchObject({ code: "LINK_INVALID" });
+      expect(await resolve(reused.url)).toMatchObject({ refId, amountCents: 3000 });
       expect(
         (await db.query("select 1 from wallet.payment_links where ref_id = $1", [refId])).rowCount,
       ).toBe(1);
@@ -1003,7 +1047,7 @@ describe.skipIf(setup.skip !== undefined)(
       await expect(session(uuidv7())).rejects.toMatchObject({ code: "NOT_FOUND" });
       // The secret is in no row of the wallet (links, answers, events) and in no log line.
       const leaked = await db.query(
-        `select 1 from wallet.payment_links where position($1 in url) > 0
+        `select 1 from wallet.payment_links where position($1 in coalesce(url, '')) > 0
          union all select 1 from wallet.idempotency where position($1 in response::text) > 0
          union all select 1 from wallet.outbox where position($1 in envelope::text) > 0`,
         [paid.clientSecret],
@@ -1214,6 +1258,33 @@ describe.skipIf(setup.skip !== undefined)(
       const refunds = await api.get(`/v1/refunds?payment_intent=${pi}`);
       expect((refunds["data"] as { amount: number }[]).map((r) => r.amount)).toEqual([8000]);
       expect(await balanceOf(`user_hold:${holdId}`, refId)).toBe(0);
+    });
+
+    it("embedded: a freeze (security.block_set) closes the customer's open links and cancels their PaymentIntents at once (D-152); a redelivery is a duplicate", async () => {
+      const waiting = await payLink("order", 1600);
+      const challenged = await payLink("order", 1700);
+      await confirmWith(challenged.pi, "pm_card_authenticationRequired").catch(() => undefined);
+      const event = buildEnvelope(
+        authSecurityEvents["security.block_set"],
+        {
+          data: { subjectType: "user", subjectId: USER, kind: "frozen", cause: "not_me" },
+          correlationId: uuidv7(),
+          idempotencyKey: key(),
+          actor: { kind: "user", id: USER },
+        },
+        () => Date.now(),
+      );
+      expect(await he.handleEvent(event)).toBe("processed");
+      for (const frozen of [waiting, challenged]) {
+        expect((await api.get(`/v1/payment_intents/${frozen.pi}`))["status"]).toBe("canceled");
+        const st = await db.query<{ status: string }>(
+          "select status from wallet.payment_links where ref_id = $1",
+          [frozen.refId],
+        );
+        expect(st.rows[0]?.status).toBe("expired");
+        await expect(session(frozen.refId)).rejects.toMatchObject({ code: "LINK_EXPIRED" });
+      }
+      expect(await he.handleEvent(event)).toBe("duplicate");
     });
 
     it("erasure (user.closed): the Stripe Customer is deleted, which removes its cards at Stripe, and the Vault rows go", async () => {

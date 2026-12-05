@@ -114,6 +114,17 @@ export function memoryStore() {
       ),
     linkBySession: (id) => copy(s.links.find((l) => l.sessionId === id)),
     linkByPaymentIntent: (pi) => copy(s.links.find((l) => l.paymentIntentId === pi)),
+    liveIntentLinks: (userId, now, madeBy) =>
+      s.links
+        .filter(
+          (l) =>
+            l.userId === userId &&
+            l.paymentIntentId !== undefined &&
+            l.status !== "paid" &&
+            +l.expiresAt > +now &&
+            +l.createdAt <= +madeBy,
+        )
+        .map((l) => copy(l)),
     closeLink(id, status) {
       const link = s.links.find((l) => l.id === id);
       if (link?.status !== "open") return false;

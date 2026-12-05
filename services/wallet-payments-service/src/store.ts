@@ -71,8 +71,8 @@ export interface LinkRow {
   failedAttempts: number;
   /** The summary bound into our `pay_link` link (D-152); a new summary is a new link. */
   summaryHash?: string | undefined;
-  /** Checkout's URL, or our `pay_link` secure link. */
-  url: string;
+  /** Checkout's URL; none for a link on our page (its `pay_link` token is kept nowhere here). */
+  url?: string | undefined;
   status: "open" | "paid" | "expired";
   expiresAt: Date;
   createdAt: Date;
@@ -214,6 +214,11 @@ export interface Tx {
    * closed here (review H1).
    */
   closeLink(id: string, status: "paid" | "expired"): Promise<boolean>;
+  /**
+   * A customer's PaymentIntent links made by `madeBy` (the freeze), not paid and within their 30
+   * minutes (D-152); a link made after the freeze is never touched by its redelivery.
+   */
+  liveIntentLinks(userId: string, now: Date, madeBy: Date): Promise<LinkRow[]>;
   /** Open PaymentIntent links that expired before `before`, oldest first. */
   expiredIntentLinks(before: Date, limit: number): Promise<LinkRow[]>;
   insertLink(row: LinkRow): Promise<void>;
