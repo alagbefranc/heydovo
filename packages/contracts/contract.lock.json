@@ -975,6 +975,10 @@
     "status": "draft",
     "fingerprint": "cf98077bbb233f8b"
   },
+  "template:booking.confirmed": {
+    "status": "draft",
+    "fingerprint": "8f621a4e066981d3"
+  },
   "template:booking.final_quote": {
     "status": "draft",
     "fingerprint": "9c4484907ce051aa"

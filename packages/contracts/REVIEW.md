@@ -6,7 +6,7 @@ Every contract is a **v1 draft** until its service is built. "From" says where a
 `documented` (written in the docs), `designed` (worked out in this package) or `mixed`.
 A named type such as `Uuid`, `Cents` or `E164` is defined in `src/common`.
 
-Totals: 151 methods (67 web-facing), 92 events, 22 agent tools, 54 templates.
+Totals: 151 methods (67 web-facing), 92 events, 22 agent tools, 55 templates.
 
 ## admin-service
 
@@ -450,6 +450,7 @@ French copy reviewed by a native speaker: **no**. Words to confirm: RAMASSAGE, P
 | `delivery.picked_up` | customer | { ref: OrderRef, eta: string, trackUrl: HttpsUrl } | – | yes | – |
 | `delivery.arriving` | customer | { ref: OrderRef, minutes: int } | – | yes | – |
 | `order.delivered` | customer | { ref: OrderRef } | – | yes | – |
+| `booking.confirmed` | customer | { ref: OrderRef, vendorName: string, service: string, slot: string } | – | yes | – |
 | `booking.on_the_way` | customer | { ref: OrderRef, vendorName: string, eta: string } | – | yes | – |
 | `booking.final_quote` | customer | { ref: OrderRef, vendorName: string, work: string, priceCents: PositiveCents, taxCents: Cents, totalCents: PositiveCents, payment: { kind: "card", brand: string, last4: string } \| { kind: "link" }, pointsCents?: PositiveCents } | confirm, decline | yes | – |
 | `order.cancelled` | customer | { ref: OrderRef, reason: "customer" \| "vendor_declined" \| "not_accepted" \| "vendor_cancelled" \| "delivery_failed" \| "unclaimed" \| "support", refundCents: Cents, refundTo: "wallet" \| "card" } | – | yes | – |
@@ -505,7 +506,6 @@ French copy reviewed by a native speaker: **no**. Words to confirm: RAMASSAGE, P
 | `onboarding.wallet_offer` | customer | 16 | WALLET_OFFERED step with a top-up link (§10). |
 | `wallet.topup_link` | customer | 16 | create_topup_link sends a secure top-up link; wallet.low_balance tells the user to ask for one. |
 | `wallet.balance` | customer | 16 | Answer to the BALANCE / SOLDE shortcut (CONVERSATION core rule 4). |
-| `booking.confirmed` | customer | 13 | Booking confirmed after PIN or payment; order.confirmed covers products only. |
 | `booking.started` | customer | 13 | Trades proactive update 'started' (CONVERSATION core rule 5). |
 | `booking.done` | customer | 13 | Trades proactive update 'done' (CONVERSATION §8). |
 | `booking.reminder` | customer | 17 | messaging-gateway lists the UTILITY template booking_reminder; no key sends it yet. |

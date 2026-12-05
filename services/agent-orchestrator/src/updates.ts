@@ -6,13 +6,16 @@ import {
 import type { Locale, TemplateKey } from "@heydovo/contracts";
 import { parseEvent } from "@heydovo/sdk";
 
+import { slotLabel } from "./tools";
+
 /**
  * Proactive status updates (this folder's CLAUDE.md, "Proactive updates"): an order, booking,
  * delivery or refund event becomes one template, with no model call. The order or booking is found
  * by its route (src/db.ts: recorded when our code texted its secure link or the customer asked
  * about it), so an event never names the number. Pure: the facts an event lacks (the store's name,
  * an arrival time, a tracking link) come from order-booking's `getStatus`, read by the caller.
- * Times are relative ("in about 20 min"): the customer's time zone is not known here.
+ * Times are relative ("in about 20 min"), except a booking's slot: shown in the customer's time
+ * zone, which this conversation kept with the booking when it texted the link (state `refs`).
  */
 
 export const UPDATE_EVENTS = {
@@ -20,6 +23,7 @@ export const UPDATE_EVENTS = {
   "order.accepted": orderBookingEvents["order.accepted"],
   "order.delivered": orderBookingEvents["order.delivered"],
   "order.cancelled": orderBookingEvents["order.cancelled"],
+  "booking.confirmed": orderBookingEvents["booking.confirmed"],
   "booking.on_the_way": orderBookingEvents["booking.on_the_way"],
   "delivery.picked_up": deliveryServiceEvents["delivery.picked_up"],
   "refund.issued": walletPaymentsEvents["refund.issued"],
@@ -61,6 +65,9 @@ export interface StatusFacts {
   fulfilment?: "delivery" | "pickup";
   etaAt?: string;
   courierTrackingUrl?: string;
+  /** A booking's service and the customer's time zone, kept by this conversation when it sent the link. */
+  service?: string;
+  zone?: string;
 }
 
 export interface Update {
@@ -142,6 +149,17 @@ export function updateFor(
         vars: { ref, reason, refundCents: d["refundCents"], refundTo: "card" },
       };
     }
+    case "booking.confirmed":
+      if (facts?.service === undefined || facts.zone === undefined) return undefined;
+      return {
+        key: "booking.confirmed",
+        vars: {
+          ref,
+          vendorName: facts.vendorName.slice(0, 80),
+          service: facts.service.slice(0, 120),
+          slot: slotLabel(d["slotStart"] as string, d["slotEnd"] as string, facts.zone, locale),
+        },
+      };
     case "booking.on_the_way": {
       const eta = relativeWhen(d["etaAt"] as string | undefined, now, locale);
       if (facts === undefined || eta === undefined) return undefined;

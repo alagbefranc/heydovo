@@ -9,7 +9,7 @@ import { scrub } from "./prompt";
 import type { Outgoing } from "./messages";
 import type { Services } from "./services";
 import { handleFor, idFor, keepPrice } from "./state";
-import type { ConversationState } from "./state";
+import type { ConversationState, PendingSummary } from "./state";
 import type { RelayTool, UserProfile } from "./types";
 
 /**
@@ -875,6 +875,7 @@ const RUNNERS: { [N in Phase1Tool]: (args: Args<N>, ctx: ToolContext) => Promise
       seq: ctx.message.seq,
       summaryText: summary.text,
       totalCents: draft.totals.totalCents,
+      booking: { service: draft.serviceName, zone },
     };
     delete ctx.state.pendingCancel;
     return sendSummary(ctx, "summary_sent").catch((error: unknown) => {
@@ -887,10 +888,13 @@ const RUNNERS: { [N in Phase1Tool]: (args: Args<N>, ctx: ToolContext) => Promise
     const profile = await verified(ctx);
     if (!isProfile(profile)) return profile;
     if (ctx.services.orders === undefined) return fail("unavailable");
-    // order-booking has no "latest order" lookup; the customer's ref is needed.
-    if (args.ref === null) return fail("ref_needed");
+    // order-booking has no "latest order" lookup: null is the latest this conversation texted a link for.
+    const latest = ctx.state.refs?.at(-1);
+    if (args.ref === null && latest === undefined) return fail("ref_needed");
     const out = await ctx.services.orders.getStatus(
-      { ref: args.ref, userId: profile.userId },
+      args.ref === null
+        ? { refId: latest?.refId, userId: profile.userId }
+        : { ref: args.ref, userId: profile.userId },
       { correlationId: ctx.correlationId },
     );
     // Found with the customer's own user id: theirs, so its updates may come to this number.
@@ -1023,6 +1027,58 @@ export async function cancelConfirmed(
   ];
 }
 
+/** Statuses at which a draft still waits for its summary's approval. */
+const BEFORE_APPROVAL = new Set(["DRAFT", "SUMMARY_SHOWN"]);
+/** What the model is told for a draft past its summary: only BOOKED onwards is "confirmed". */
+function pastSummaryCode(status: string): string {
+  if (status === "AWAITING_PAYMENT") return "awaiting_payment";
+  if (status === "EXPIRED" || status === "FAILED") return "summary_expired";
+  if (/CANCELLED|DECLINED|NO_SHOW|UNCLAIMED|DELIVERY_FAILED/.test(status)) return "cancelled";
+  return "already_confirmed";
+}
+
+/** The order or booking whose link our code texted: `track`'s latest, and a booking's text facts. */
+export function rememberRef(
+  state: ConversationState,
+  refId: string,
+  pending: Pick<PendingSummary, "refType" | "ref" | "booking">,
+): void {
+  if (pending.ref === undefined) return;
+  const note = { refId, refType: pending.refType, ref: pending.ref, ...pending.booking };
+  state.refs = [...(state.refs ?? []).filter((r) => r.refId !== refId), note].slice(-10);
+}
+
+/**
+ * A confirm call for a draft with no summary waiting (staging, 2026-12-05: a customer who had paid
+ * said "paid" and the model confirmed again). If order-booking says that draft, the customer's own,
+ * is already past its summary, the model gets its status as `track` gives it, so it reports that
+ * instead of asking for approval again. Nothing is confirmed or sent here.
+ */
+async function pastSummary(refId: string, ctx: ToolContext): Promise<ToolResult> {
+  const none = fail("no_summary_for_this_draft");
+  // As `track`: a verified, active account only.
+  const profile = await verified(ctx);
+  if (!isProfile(profile) || ctx.services.orders === undefined) return none;
+  const out = await ctx.services.orders
+    .getStatus({ refId, userId: profile.userId }, { correlationId: ctx.correlationId })
+    .catch((error: unknown) => {
+      if (error instanceof RpcError && error.code === "NOT_FOUND") return undefined;
+      throw error;
+    });
+  if (out === undefined || BEFORE_APPROVAL.has(out.status)) return none;
+  ctx.routes.push({ refId: out.refId, refType: out.refType, ref: out.ref });
+  return {
+    result: {
+      ok: false,
+      error: pastSummaryCode(out.status),
+      ref: out.ref,
+      status: out.status,
+      store: out.vendorName,
+      etaAt: out.etaAt ?? null,
+    },
+  };
+}
+
 /**
  * `confirm_order` / `confirm_booking` (guard `confirmation`). The draft must be the one our code
  * sent a summary for, of that kind; then the consent check on the customer's own latest message.
@@ -1036,7 +1092,7 @@ export async function confirm(
 ): Promise<ToolResult> {
   const pending = ctx.state.pending;
   if (pending?.refType !== refType || idFor(ctx.state, "draft", pending.draft) !== draftId) {
-    return fail("no_summary_for_this_draft");
+    return pastSummary(draftId, ctx);
   }
   const decision = await checkConsent({
     pending,
@@ -1080,6 +1136,7 @@ export async function confirm(
   if (pending.ref !== undefined) {
     ctx.routes.push({ refId: draftId, refType, ref: pending.ref });
   }
+  rememberRef(ctx.state, draftId, pending);
   const message = fromTemplate(key, ctx.state.locale, {
     url,
     amountCents: pending.totalCents,

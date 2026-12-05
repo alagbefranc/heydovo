@@ -40,6 +40,13 @@ describe("prompt assembly", () => {
     expect(JSON.stringify(messages)).not.toMatch(/\+1\d{10}|https?:/);
   });
 
+  it("a person who says they paid, or asks about an order or booking, is answered with track", () => {
+    const prompt = systemPrompt("en");
+    expect(prompt).toMatch(/says they paid[^\n]*call track/);
+    expect(prompt).toMatch(/already_confirmed[^\n]*never ask them to approve it again/);
+    expect(prompt).toMatch(/awaiting_payment means it is not paid yet/);
+  });
+
   it("handles map back only with their own prefix, and history never starts with a tool result", () => {
     const state = newState();
     const handle = handleFor(state, "store", "0193a4b2-1c3d-7e4f-8a5b-6c7d8e9f0a1b");

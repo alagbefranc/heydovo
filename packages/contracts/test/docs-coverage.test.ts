@@ -53,7 +53,7 @@ const TOOLS =
 
 const TEMPLATE_KEYS = `
 summary.product summary.booking confirm.pin_link confirm.pay_link order.confirmed order.accepted order.ready_pickup
-delivery.picked_up delivery.arriving order.delivered booking.on_the_way booking.final_quote order.cancelled refund.issued
+delivery.picked_up delivery.arriving order.delivered booking.confirmed booking.on_the_way booking.final_quote order.cancelled refund.issued
 wallet.low_balance pin.locked pin.reset_hold cancel.confirm
 secret.exposed_warning secret.otp_in_chat secret.reminder secret.number_hidden
 emergency.safety_first handoff.started error.generic
@@ -91,8 +91,8 @@ describe("the registry holds exactly what the docs list", () => {
     expect(words(TOOLS)).toHaveLength(22);
   });
 
-  it("54 message templates, 15 of them for vendors", () => {
-    expect(words(TEMPLATE_KEYS)).toHaveLength(54);
+  it("55 message templates, 15 of them for vendors", () => {
+    expect(words(TEMPLATE_KEYS)).toHaveLength(55);
     expect(sorted(Object.keys(TEMPLATES))).toEqual(sorted(words(TEMPLATE_KEYS)));
     expect(Object.keys(TEMPLATES).filter((key) => key.startsWith("vendor."))).toHaveLength(15);
   });

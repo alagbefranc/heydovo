@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import * as db from "../src/db";
 import { commitHistory, newState, RETAIN_MS } from "../src/state";
+import { rememberRef } from "../src/tools";
 import { parseUpdate, relativeWhen, updateFor } from "../src/updates";
 import type { UpdateEvent } from "../src/updates";
 import pgtap from "../../../infra/db/tests/32_agent.sql?raw";
@@ -90,6 +91,60 @@ describe("status updates: one template per event, no model (src/updates.ts)", ()
     expect(rendered(refund("item_issue"))).toContain("I refunded $5.00 for order D4821");
   });
 
+  it("booking.confirmed names the pro, the service and the slot in the customer's zone, no amount", () => {
+    const booked = event("booking.confirmed", {
+      bookingId: ORDER,
+      ref: "B4821",
+      slotStart: "2026-12-06T20:00:00Z",
+      slotEnd: "2026-12-06T22:00:00Z",
+    });
+    // Regina: UTC-6 all year, so the expected time never moves with daylight time rules.
+    const known = { vendorName: "Fix-It", service: "Leak repair", zone: "America/Regina" };
+    const en = rendered(updateFor(booked, known, "B4821", NOW, "en"));
+    expect(en).toBe(
+      "Done. Booking B4821 is confirmed: Fix-It will come to you on Sun, Dec 6, 2:00 p.m.–4:00 p.m. for Leak repair. I'll text you when they are on the way.",
+    );
+    expect(en).not.toContain("$");
+    const fr = rendered(updateFor(booked, known, "B4821", NOW, "fr"), "fr");
+    expect(fr).toContain(
+      "La réservation B4821 est confirmée : Fix-It viendra chez vous le dim. 6 déc.",
+    );
+    // Without the service or the zone our code kept for it, nothing rather than a wrong time.
+    expect(
+      updateFor(booked, { vendorName: "Fix-It", service: "Leak repair" }, "B4821", NOW, "en"),
+    ).toBeUndefined();
+    expect(
+      updateFor(booked, { vendorName: "Fix-It", zone: "America/Regina" }, "B4821", NOW, "en"),
+    ).toBeUndefined();
+    expect(updateFor(booked, undefined, "B4821", NOW, "en")).toBeUndefined();
+  });
+
+  it("the link texted is remembered: a booking with its service and zone, newest last, ten at most", () => {
+    const state = newState();
+    rememberRef(state, ORDER, {
+      refType: "booking",
+      ref: "B4821",
+      booking: { service: "Leak repair", zone: "America/Winnipeg" },
+    });
+    expect(state.refs).toEqual([
+      {
+        refId: ORDER,
+        refType: "booking",
+        ref: "B4821",
+        service: "Leak repair",
+        zone: "America/Winnipeg",
+      },
+    ]);
+    for (let i = 0; i < 12; i++) {
+      rememberRef(state, `order-${String(i)}`, { refType: "order", ref: `D${String(5000 + i)}` });
+    }
+    expect(state.refs).toHaveLength(10);
+    expect(state.refs?.at(-1)).toEqual({ refId: "order-11", refType: "order", ref: "D5011" });
+    // A draft with no ref (none from order-booking) is not remembered.
+    rememberRef(state, "x", { refType: "order" });
+    expect(state.refs?.at(-1)?.refId).toBe("order-11");
+  });
+
   it("relative times only up to two hours (the customer's time zone is not known)", () => {
     expect(relativeWhen(new Date(NOW + 5 * 60_000).toISOString(), NOW, "en")).toBe(
       "in about 5 min",
@@ -101,6 +156,7 @@ describe("status updates: one template per event, no model (src/updates.ts)", ()
   it("an event is checked against its contract; other types are not updates", () => {
     expect(parseUpdate({ type: "order.accepted", data: {} })).toHaveProperty("invalid");
     expect(parseUpdate({ type: "message.received" })).toBeUndefined();
+    expect(parseUpdate({ type: "booking.confirmed", data: {} })).toHaveProperty("invalid");
   });
 });
 

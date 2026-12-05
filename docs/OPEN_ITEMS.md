@@ -52,7 +52,7 @@ Search the repo for `[CONFIRM]` too. Resolve these before the related build step
 ## WhatsApp templates to submit to Meta
 Outside WhatsApp's 24-hour window a message must be a Meta-approved UTILITY template, in English and French. Approval takes 24 to 48 hours per template and a rejected name cannot be reused for 30 days, so submit these as soon as the WhatsApp Business Account exists (docs/LAUNCH.md), well before step 8. The text of each is in `packages/contracts/src/templates`; the French still needs a native speaker's check before it is submitted.
 
-Text written (30 keys, 29 Meta templates):
+Text written (31 keys, 30 Meta templates):
 
 | Template key | Meta template name | Note |
 |--------------|--------------------|------|
@@ -65,6 +65,7 @@ Text written (30 keys, 29 Meta templates):
 | `delivery.short_delay` | `delivery_short_delay` | new name |
 | `order.cancelled` | `order_cancelled_refund` |  |
 | `refund.issued` | `refund_issued` |  |
+| `booking.confirmed` | `booking_confirmed` | new name (D-149) |
 | `booking.on_the_way` | `booking_on_the_way` |  |
 | `booking.final_quote` | `final_quote_ready` |  |
 | `wallet.low_balance` (goes at step 12, D-089) | `wallet_low_balance` |  |
@@ -88,7 +89,7 @@ Text written (30 keys, 29 Meta templates):
 
 "New name" means the name is not yet in the list in services/messaging-gateway/CLAUDE.md.
 
-Text not written yet, but Meta approval will be needed (written at the step shown, `packages/contracts/src/templates/todo.ts`): `booking.reminder` (`booking_reminder`, step 17) and `review.request` (`review_request`, step 15), which the messaging-gateway list already names; and `booking.confirmed`, `booking.started`, `booking.done`, `order.vendor_declined`, `order.substitution_offer`, `order.unclaimed_reminder`, `delivery.failed` (step 13), `dispute.update` (step 15), `vendor.payout_failed`, `vendor.payout_account_changed`, `vendor.phone_frozen`, `vendor.staff_alert`, `vendor.approved` (step 17), `vendor.block_lifted` (step 19), `muse.unlinked` (step 22), and `delivery.over_cap_offer` (`delivery_over_cap_offer`, step 13, D-022). To keep the 24 to 48 hours off the critical path, write and submit each of these one step ahead of the step that sends it.
+Text not written yet, but Meta approval will be needed (written at the step shown, `packages/contracts/src/templates/todo.ts`): `booking.reminder` (`booking_reminder`, step 17) and `review.request` (`review_request`, step 15), which the messaging-gateway list already names; and `booking.started`, `booking.done`, `order.vendor_declined`, `order.substitution_offer`, `order.unclaimed_reminder`, `delivery.failed` (step 13), `dispute.update` (step 15), `vendor.payout_failed`, `vendor.payout_account_changed`, `vendor.phone_frozen`, `vendor.staff_alert`, `vendor.approved` (step 17), `vendor.block_lifted` (step 19), `muse.unlinked` (step 22), and `delivery.over_cap_offer` (`delivery_over_cap_offer`, step 13, D-022). To keep the 24 to 48 hours off the critical path, write and submit each of these one step ahead of the step that sends it.
 
 A one-time code is not a UTILITY message: if codes are ever sent by WhatsApp they need an AUTHENTICATION template. `marketing.footer_stop` is not a template of its own: it is the last line of MARKETING templates (CASL), which need marketing consent.
 

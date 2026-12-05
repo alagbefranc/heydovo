@@ -23,6 +23,7 @@ const CUSTOMER_KEYS = [
   "delivery.picked_up",
   "delivery.arriving",
   "order.delivered",
+  "booking.confirmed",
   "booking.on_the_way",
   "booking.final_quote",
   "order.cancelled",
@@ -193,9 +194,9 @@ describe("template registry", () => {
     ).toBe(false);
   });
 
-  it("has exactly the 54 documented keys", () => {
+  it("has exactly the 55 documented keys", () => {
     expect(Object.keys(TEMPLATES).sort()).toEqual([...CUSTOMER_KEYS, ...VENDOR_KEYS].sort());
-    expect(ALL_TEMPLATES).toHaveLength(54);
+    expect(ALL_TEMPLATES).toHaveLength(55);
   });
 
   it("puts each key in the right audience", () => {

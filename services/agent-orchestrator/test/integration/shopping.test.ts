@@ -1,10 +1,12 @@
-import { SETTINGS_KV_KEY } from "@heydovo/contracts";
+import { orderBookingEvents, SETTINGS_KV_KEY } from "@heydovo/contracts";
+import { buildEnvelope } from "@heydovo/sdk";
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { describe, expect, inject, it } from "vitest";
 
 import type { ConversationDO } from "../../src/conversation";
 import { hyperdriveConnect, insertRoute, postgresDb, touchConversation } from "../../src/db";
+import worker from "../../src/index";
 import { uuidv7 } from "../../src/lib/ids";
 import { servicesFrom } from "../../src/services";
 import { handleFor, newState } from "../../src/state";
@@ -256,6 +258,72 @@ describe.skipIf(skip !== undefined)(`shopping over real bindings (${skip ?? "rea
       `Total $${(Number(pending?.totalCents) / 100).toFixed(2)}. Pay by secure link.`,
     );
     expect(summary?.text).toBe(pending?.summaryText);
+    expect(pending?.booking).toEqual({ service: "Leak repair", zone: "America/Winnipeg" });
+
+    // The model confirming a draft whose summary is not waiting (still SUMMARY_SHOWN at
+    // order-booking): no status to report, nothing confirmed.
+    delete ctx.state.pending;
+    const again = await runTool(
+      "confirm_booking",
+      JSON.stringify({ draftId: pending?.draft, summaryHash: "c".repeat(64) }),
+      ctx,
+    );
+    expect(again.result).toEqual({ ok: false, error: "no_summary_for_this_draft" });
+  });
+
+  it('"paid": confirm_booking again answers the booking\'s real status, and track(null) the latest', async () => {
+    const ctx = shopper();
+    const draft = handleFor(ctx.state, "draft", seed.bookingId);
+    const out = await runTool(
+      "confirm_booking",
+      JSON.stringify({ draftId: draft, summaryHash: "c".repeat(64) }),
+      ctx,
+    );
+    // order-booking's real getStatus for the shopper's own booking; nothing confirmed or sent.
+    expect(out.result).toEqual({
+      ok: false,
+      error: "already_confirmed",
+      ref: "B4823",
+      status: "BOOKED",
+      store: "Fix-It",
+      etaAt: null,
+    });
+    expect(ctx.outgoing).toEqual([]);
+    expect(ctx.routes).toEqual([{ refId: seed.bookingId, refType: "booking", ref: "B4823" }]);
+
+    // Its link texted but not paid: not "confirmed", the link already sent is the way to pay.
+    const unpaid = await runTool(
+      "confirm_booking",
+      JSON.stringify({
+        draftId: handleFor(ctx.state, "draft", seed.unpaidBookingId),
+        summaryHash: "d".repeat(64),
+      }),
+      ctx,
+    );
+    expect(unpaid.result).toMatchObject({ error: "awaiting_payment", status: "AWAITING_PAYMENT" });
+
+    // Someone else's order behind a handle is not found for the shopper: the old answer.
+    const other = handleFor(ctx.state, "draft", seed.draftId);
+    const theirs = await runTool(
+      "confirm_order",
+      JSON.stringify({ draftId: other, summaryHash: "c".repeat(64) }),
+      ctx,
+    );
+    expect(theirs.result).toEqual({ ok: false, error: "no_summary_for_this_draft" });
+
+    // track with no ref: the latest order or booking this conversation texted a link for.
+    expect((await runTool("track", '{"ref":null}', ctx)).result).toEqual({
+      ok: false,
+      error: "ref_needed",
+    });
+    ctx.state.refs = [{ refId: seed.bookingId, refType: "booking", ref: "B4823" }];
+    expect((await runTool("track", '{"ref":null}', ctx)).result).toEqual({
+      ok: true,
+      ref: "B4823",
+      status: "BOOKED",
+      store: "Fix-It",
+      etaAt: null,
+    });
   });
 
   it.skipIf(setup.uberSkip !== undefined)(
@@ -337,5 +405,102 @@ describe.skipIf(skip !== undefined)(`shopping over real bindings (${skip ?? "rea
       doKey,
     ]);
     expect(current?.["user_id"]).toBe(seed.shopperId);
+  });
+
+  // After the change of hands above, which needs this number's conversation not to exist yet.
+  it("booking.confirmed texts the customer once, through agent.routes and order-booking's getStatus", async () => {
+    const stub = env.CONVERSATIONS.get(env.CONVERSATIONS.idFromName(SHOPPER));
+    // A hidden PIN: a path that loads the account (the conversation's person) and calls no model.
+    await stub.receive({
+      phoneE164: SHOPPER,
+      correlationId: uuidv7(),
+      inbound: {
+        providerMessageId: `msg-${uuidv7()}`,
+        type: "text",
+        textRedacted: "[PIN]",
+        redactions: ["pin"],
+      },
+    });
+    const conversationId = await runInDurableObject(stub, async (_i: ConversationDO, ctx) =>
+      ctx.storage.get<string>("conversationId"),
+    );
+    await db().transaction((tx) =>
+      insertRoute(tx, {
+        refId: seed.bookingId,
+        refType: "booking",
+        ref: "B4823",
+        conversationId: String(conversationId),
+        at: new Date(),
+      }),
+    );
+    const slotStart = new Date(Date.now() + 3 * 86_400_000).toISOString();
+    const event = buildEnvelope(
+      orderBookingEvents["booking.confirmed"],
+      {
+        data: {
+          bookingId: seed.bookingId,
+          ref: "B4823",
+          userId: seed.shopperId,
+          vendorId: seed.tradeId,
+          slotStart,
+          slotEnd: new Date(Date.parse(slotStart) + 7_200_000).toISOString(),
+          emergency: false,
+        },
+        actor: { kind: "system" },
+        correlationId: uuidv7(),
+        idempotencyKey: `it-${uuidv7()}`,
+      } as never,
+      () => Date.now(),
+    );
+    const marks = async () =>
+      runInDurableObject(stub, async (_i: ConversationDO, ctx) => {
+        const s = await ctx.storage.get<ConversationState>("state");
+        return s?.recent.filter((r) => r === `ev:${event.id}`).length;
+      });
+    const deliver = async () => {
+      const outcomes: string[] = [];
+      await worker.queue(
+        {
+          queue: "it",
+          messages: [
+            {
+              id: uuidv7(),
+              timestamp: new Date(),
+              body: JSON.parse(JSON.stringify(event)) as unknown,
+              attempts: 1,
+              ack: () => outcomes.push("ack"),
+              retry: () => outcomes.push("retry"),
+            },
+          ],
+          ackAll: () => undefined,
+          retryAll: () => undefined,
+        } as never,
+        env,
+      );
+      return outcomes;
+    };
+    // The service and time zone are the ones our code kept when it texted the link: without them,
+    // nothing rather than a time in the wrong zone.
+    expect(await deliver()).toEqual(["ack"]);
+    expect(await marks()).toBe(0);
+    await runInDurableObject(stub, async (_i: ConversationDO, ctx) => {
+      const s = await ctx.storage.get<ConversationState>("state");
+      if (s === undefined) throw new Error("no state");
+      s.refs = [
+        {
+          refId: seed.bookingId,
+          refType: "booking",
+          ref: "B4823",
+          service: "Leak repair",
+          zone: "America/Winnipeg",
+        },
+      ];
+      await ctx.storage.put("state", s);
+    });
+    expect(await deliver()).toEqual(["ack"]);
+    expect(await marks()).toBe(1);
+    // A redelivery is a duplicate: one text per event.
+    expect(await deliver()).toEqual(["ack"]);
+    expect(await marks()).toBe(1);
   });
 });
