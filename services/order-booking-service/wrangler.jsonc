@@ -3,9 +3,7 @@
   // order-booking-service (docs/BUILD_PLAN.md step 13). Internal: no route, never on workers.dev.
   // The Postgres store through Hyperdrive (svc_orders_app) and delivery-service's default entrypoint
   // (not a guarded service, so no allow-list row), and the other services' OrderBookingApi below.
-  // wallet-payments is not bound yet: its calls fail closed (src/index.ts).
-  // No queues yet (the outbox publisher and the inbox consumer are open items). The top level is local development only (made-up ids); staging's ids are
-  // listed in infra/bindings/allow-list.json.
+  // The top level is local development only (made-up ids); staging gets its env block below.
   "name": "heydovo-order-booking-service",
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
@@ -27,7 +25,9 @@
   // (getSpendAllowance, createSecureLink; infra/bindings/allow-list.json), vendor-service's
   // OrderBookingApi (getVendor, getPickupLocation; guarded, its row exists) and user-service's
   // OrderBookingApi (getCourierContact, getDeliveryAddress; guarded, its row exists; D-131, D-133)
-  // and catalogue-quotes-service's OrderBookingApi (getProducts; not guarded, so no allow-list row).
+  // and catalogue-quotes-service's OrderBookingApi (getProducts; not guarded, so no allow-list row)
+  // and wallet-payments-service's OrderBookingApi (hold, capture, release, createPaymentLink,
+  // refund, compensateVendor; guarded, its row exists).
   "services": [
     { "binding": "DELIVERY", "service": "heydovo-delivery-service" },
     {
@@ -42,7 +42,46 @@
       "service": "heydovo-catalogue-quotes-service",
       "entrypoint": "OrderBookingApi",
     },
+    {
+      "binding": "WALLET",
+      "service": "heydovo-wallet-payments-service",
+      "entrypoint": "OrderBookingApi",
+    },
   ],
+  // The inboxes of the services that consume our events (src/publisher.ts, from the contracts), and
+  // ours: the inbox and the private lanes from auth-security and the wallet (D-058), each 4
+  // retries, then our dead-letter queue.
+  "queues": {
+    "producers": [
+      { "binding": "TO_ADMIN", "queue": "heydovo-local-admin-service" },
+      { "binding": "TO_AGENT_ORCHESTRATOR", "queue": "heydovo-local-agent-orchestrator" },
+      { "binding": "TO_ANALYTICS", "queue": "heydovo-local-analytics-service" },
+      { "binding": "TO_AUTH_SECURITY", "queue": "heydovo-local-auth-security-service" },
+      { "binding": "TO_NOTIFICATION", "queue": "heydovo-local-notification-service" },
+      { "binding": "TO_REVIEWS_DISPUTES", "queue": "heydovo-local-reviews-disputes-service" },
+      { "binding": "TO_USER_SERVICE", "queue": "heydovo-local-user-service" },
+    ],
+    "consumers": [
+      {
+        "queue": "heydovo-local-order-booking-service",
+        "max_batch_size": 10,
+        "max_retries": 4,
+        "dead_letter_queue": "heydovo-local-order-booking-service-dlq",
+      },
+      {
+        "queue": "heydovo-local-order-booking-service-from-auth-security",
+        "max_batch_size": 10,
+        "max_retries": 4,
+        "dead_letter_queue": "heydovo-local-order-booking-service-dlq",
+      },
+      {
+        "queue": "heydovo-local-order-booking-service-from-wallet",
+        "max_batch_size": 10,
+        "max_retries": 4,
+        "dead_letter_queue": "heydovo-local-order-booking-service-dlq",
+      },
+    ],
+  },
   // The timeout sweep (accept deadline, summary and payment expiry, the over-cap reply window).
   "triggers": { "crons": ["* * * * *"] },
   // Checked at start-up against `Config` (src/config.ts, docs/ENV.md); a bad value refuses to serve.
@@ -66,6 +105,40 @@
         "LOG_LEVEL": "info",
         // The same unconfirmed table as above (D-138 item 1); never in a production block.
         "TAX_RATES_UNCONFIRMED": "{\"unconfirmed\":true,\"zeroRated\":[\"grocery\"],\"taxed\":[\"prepared_food\",\"general\",\"trade_service\"],\"provinces\":{\"AB\":500,\"BC\":1200,\"MB\":1200,\"NB\":1500,\"NL\":1500,\"NS\":1400,\"NT\":500,\"NU\":500,\"ON\":1300,\"PE\":1500,\"QC\":1497.5,\"SK\":1100,\"YT\":500}}",
+        // D-141: staging's sample shops (scripts/staging-seed.py: the grocer and the plumber) accept a
+        // paid order on their own and get it ready two minutes on (src/auto.ts); staging only.
+        "AUTO_ACCEPT_VENDOR_IDS": "00000000-0000-7000-8000-5eed000000a1,00000000-0000-7000-8000-5eed000000b1",
+      },
+      "queues": {
+        "producers": [
+          { "binding": "TO_ADMIN", "queue": "heydovo-staging-admin-service" },
+          { "binding": "TO_AGENT_ORCHESTRATOR", "queue": "heydovo-staging-agent-orchestrator" },
+          { "binding": "TO_ANALYTICS", "queue": "heydovo-staging-analytics-service" },
+          { "binding": "TO_AUTH_SECURITY", "queue": "heydovo-staging-auth-security-service" },
+          { "binding": "TO_NOTIFICATION", "queue": "heydovo-staging-notification-service" },
+          { "binding": "TO_REVIEWS_DISPUTES", "queue": "heydovo-staging-reviews-disputes-service" },
+          { "binding": "TO_USER_SERVICE", "queue": "heydovo-staging-user-service" },
+        ],
+        "consumers": [
+          {
+            "queue": "heydovo-staging-order-booking-service",
+            "max_batch_size": 10,
+            "max_retries": 4,
+            "dead_letter_queue": "heydovo-staging-order-booking-service-dlq",
+          },
+          {
+            "queue": "heydovo-staging-order-booking-service-from-auth-security",
+            "max_batch_size": 10,
+            "max_retries": 4,
+            "dead_letter_queue": "heydovo-staging-order-booking-service-dlq",
+          },
+          {
+            "queue": "heydovo-staging-order-booking-service-from-wallet",
+            "max_batch_size": 10,
+            "max_retries": 4,
+            "dead_letter_queue": "heydovo-staging-order-booking-service-dlq",
+          },
+        ],
       },
       // heydovo-staging-orders (the role-password job; svc_orders_app, query caching off).
       "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "f612bb8612bd40178e590c38b15376b0" }],
@@ -89,6 +162,11 @@
         {
           "binding": "CATALOGUE",
           "service": "heydovo-catalogue-quotes-service-staging",
+          "entrypoint": "OrderBookingApi",
+        },
+        {
+          "binding": "WALLET",
+          "service": "heydovo-wallet-payments-service-staging",
           "entrypoint": "OrderBookingApi",
         },
       ],

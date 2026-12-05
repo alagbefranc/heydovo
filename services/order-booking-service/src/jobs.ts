@@ -1,8 +1,10 @@
+import { autoStep } from "./auto";
 import { bookCourier, overCapTimeout } from "./courier";
 import { SYSTEM, transition } from "./deps";
 import type { Deps } from "./deps";
-import { cancelOrder, withOrder } from "./orders";
-import type { OrderRow, Tx } from "./store";
+import { moveBooking } from "./bookings";
+import { cancelOrder, withBooking, withOrder } from "./orders";
+import type { BookingRow, OrderRow, Tx } from "./store";
 import { retain } from "./privacy";
 import { settle } from "./settle";
 import { autoCancel } from "./vendor";
@@ -30,10 +32,16 @@ export async function runDue(deps: Deps, correlationId: string): Promise<void> {
       break;
     }
     const orders = await deps.store.tx(SYSTEM, (tx) => tx.openOrders(PAGE, after));
-    for (const order of orders) await step(deps, settings, order, correlationId);
+    for (const order of orders) {
+      await step(deps, settings, order, correlationId);
+      await autoStep(deps, order, correlationId).catch(() => {
+        log.warn("sweep step failed", { orderId: order.id });
+      });
+    }
     after = orders.at(-1)?.id;
     if (orders.length < PAGE) break;
   }
+  await expireBookings(deps, settings, correlationId);
   // After the orders' own steps, so an order closed in this sweep is seen closed (§22).
   try {
     await retain(deps, correlationId);
@@ -92,6 +100,44 @@ async function step(
   } catch {
     log.warn("sweep step failed", { orderId: order.id });
   }
+}
+
+/**
+ * A booking's summary or payment link past its time (§5): EXPIRED, re-checked under the lock (a
+ * mark or a payment meanwhile wins). Its slot hold ends on its own at vendor-service; nothing is
+ * released from here (docs/PENDING.md, `releaseSlot`).
+ */
+async function expireBookings(
+  deps: Deps,
+  settings: Awaited<ReturnType<Deps["settings"]>>,
+  correlationId: string,
+): Promise<void> {
+  const ttl = settings.summaryTtlMin * 60_000;
+  const due = (b: BookingRow, now: number) =>
+    ((b.status === "DRAFT" || b.status === "SUMMARY_SHOWN") &&
+      now > b.summaryShownAt.getTime() + ttl) ||
+    (b.status === "AWAITING_PAYMENT" &&
+      b.paymentExpiresAt !== undefined &&
+      now > b.paymentExpiresAt.getTime());
+  let after: string | undefined;
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const bookings = await deps.store.tx(SYSTEM, (tx) => tx.openBookings(PAGE, after));
+    for (const booking of bookings) {
+      if (!due(booking, deps.now())) continue;
+      try {
+        await withBooking(deps, booking.id, async (tx, locked) => {
+          if (due(locked, deps.now())) {
+            await moveBooking(tx, deps.now, locked, "EXPIRED", "system");
+          }
+        });
+      } catch {
+        deps.logger(correlationId).warn("sweep step failed", { bookingId: booking.id });
+      }
+    }
+    after = bookings.at(-1)?.id;
+    if (bookings.length < PAGE) return;
+  }
+  deps.logger(correlationId).error("sweep backlog", { bookings: PAGE * MAX_PAGES });
 }
 
 /**

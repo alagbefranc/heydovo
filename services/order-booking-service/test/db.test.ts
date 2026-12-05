@@ -58,7 +58,7 @@ const order = () =>
 
 describe("the data module", () => {
   it("pgTAP 29 and 33 run every statement verbatim as svc_orders_app", () => {
-    expect(STATEMENTS.length).toBe(22);
+    expect(STATEMENTS.length).toBe(27);
     for (const [name, sql] of STATEMENTS) {
       expect(pgtap.includes(`('${name}', $sql$${sql}$sql$)`), name).toBe(true);
     }

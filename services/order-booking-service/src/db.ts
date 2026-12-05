@@ -7,6 +7,7 @@ import { z } from "zod";
 import { refuse } from "./refuse";
 import type {
   Actor,
+  BookingRow,
   KeyedRow,
   LineRow,
   OrderRow,
@@ -224,6 +225,16 @@ export const BOOKING_INSERT_SQL = `insert into orders.bookings (id, ref, user_id
   payment_plan, idempotency_key, correlation_id, created_at, updated_at)
   values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::text[], $16, $17, $18,
     $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31)`;
+export const BOOKING_SQL = "select * from orders.bookings where id = $1";
+export const BOOKING_LOCK_SQL = "select * from orders.bookings where id = $1 for update";
+export const BOOKING_BY_REF_SQL = "select * from orders.bookings where ref = $1";
+/** The fields a booking changes before it is booked (confirmation, the mark, expiry). */
+export const BOOKING_SAVE_SQL = `update orders.bookings set status = $2, summary_shown_at = $3,
+  payment_expires_at = $4, hold_id = $5, updated_at = $6 where id = $1 returning id`;
+/** Bookings the sweep may expire, by id, after $1 (the sweep's partial index covers them). */
+export const OPEN_BOOKINGS_SQL = `select * from orders.bookings
+  where status in ('DRAFT', 'SUMMARY_SHOWN', 'AWAITING_PAYMENT') and ($1::uuid is null or id > $1)
+  order by id limit $2`;
 export const USER_HAS_BOOKINGS_SQL = `select exists (select 1 from orders.bookings
   where user_id = $1) as has`;
 /** Around the order's insert: a ref another order holds is given back as `false` (not an error). */
@@ -379,6 +390,80 @@ const OrderRecord = z
     pickupCodeTries: r.pickup_code_tries,
     settlements: r.settlements,
     eraseAfter: r.erase_after,
+    idempotencyKey: r.idempotency_key,
+    correlationId: r.correlation_id,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  }));
+
+const BookingRecord = z
+  .object({
+    id: z.uuid(),
+    ref: z.string(),
+    user_id: z.uuid(),
+    vendor_id: z.uuid(),
+    vendor_name: z.string(),
+    service_id: z.uuid(),
+    service_name: z.string(),
+    slot_start: Time,
+    slot_end: Time,
+    emergency: z.boolean(),
+    address_id: z.uuid(),
+    address: Opt(Json(Address)),
+    notes: Opt(z.string()),
+    photo_keys: z.array(z.string()),
+    status: z.string(),
+    callout_fee_cents: Int,
+    items_tax_cents: Int,
+    fees_tax_cents: Int,
+    tax_cents: Int,
+    service_fee_cents: Int,
+    total_cents: Int,
+    commission_bps: Int,
+    province: z.string(),
+    summary_hash: z.string(),
+    summary_shown_at: Time,
+    payment_plan: Json(PaymentPlan),
+    payment_expires_at: Opt(Time),
+    hold_id: Opt(z.uuid()),
+    idempotency_key: z.string(),
+    correlation_id: z.uuid(),
+    created_at: Time,
+    updated_at: Time,
+  })
+  .transform((r): BookingRow => ({
+    id: r.id,
+    ref: r.ref,
+    userId: r.user_id,
+    vendorId: r.vendor_id,
+    vendorName: r.vendor_name,
+    serviceId: r.service_id,
+    serviceName: r.service_name,
+    slotStart: r.slot_start,
+    slotEnd: r.slot_end,
+    emergency: r.emergency,
+    addressId: r.address_id,
+    address: r.address,
+    notes: r.notes,
+    photoKeys: r.photo_keys,
+    status: r.status,
+    calloutFeeCents: r.callout_fee_cents,
+    totals: Totals.parse({
+      itemsSubtotalCents: r.callout_fee_cents,
+      itemsTaxCents: r.items_tax_cents,
+      feesTaxCents: r.fees_tax_cents,
+      taxCents: r.tax_cents,
+      deliveryFeeCents: 0,
+      serviceFeeCents: r.service_fee_cents,
+      totalCents: r.total_cents,
+    }),
+    commissionBps: r.commission_bps,
+    province: r.province,
+    summaryHash: r.summary_hash,
+    summaryShownAt: r.summary_shown_at,
+    paymentPlan: r.payment_plan,
+    paymentExpiresAt: r.payment_expires_at,
+    holdId: r.hold_id,
     idempotencyKey: r.idempotency_key,
     correlationId: r.correlation_id,
     createdAt: r.created_at,
@@ -575,6 +660,8 @@ export function postgresTx(db: Queryable, actor: Actor = { kind: "system" }): Tx
   const orders = async (text: string, values: readonly unknown[]) =>
     (await rows(text, values)).map((r) => OrderRecord.parse(r));
   const one = async (text: string, values: readonly unknown[]) => (await orders(text, values))[0];
+  const bookings = async (text: string, values: readonly unknown[]) =>
+    (await rows(text, values)).map((r) => BookingRecord.parse(r));
   const sql: SqlTx = {
     query: async (text, params = []) =>
       (await db.query(text, params)).rows as Record<string, unknown>[],
@@ -645,7 +732,7 @@ export function postgresTx(db: Queryable, actor: Actor = { kind: "system" }): Tx
           b.slotEnd.toISOString(),
           b.emergency,
           b.addressId,
-          JSON.stringify(b.address),
+          json(b.address),
           nul(b.notes),
           b.photoKeys,
           b.status,
@@ -678,6 +765,21 @@ export function postgresTx(db: Queryable, actor: Actor = { kind: "system" }): Tx
       await rows(INSERT_RELEASE, []);
       return true;
     },
+    booking: async (id, lock = false) =>
+      (await bookings(lock ? BOOKING_LOCK_SQL : BOOKING_SQL, [id]))[0],
+    bookingByRef: async (ref) => (await bookings(BOOKING_BY_REF_SQL, [ref]))[0],
+    async saveBooking(b) {
+      const saved = await rows(BOOKING_SAVE_SQL, [
+        b.id,
+        b.status,
+        b.summaryShownAt.toISOString(),
+        iso(b.paymentExpiresAt),
+        nul(b.holdId),
+        b.updatedAt.toISOString(),
+      ]);
+      if (saved.length !== 1) throw new Error("booking not saved: not found or not this actor's");
+    },
+    openBookings: (limit, after) => bookings(OPEN_BOOKINGS_SQL, [nul(after), limit]),
     async addStatusEvent(e) {
       await rows(STATUS_EVENT_INSERT_SQL, [
         e.refType,

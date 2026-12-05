@@ -33,7 +33,7 @@ export interface Clients {
   delivery: RpcClient<typeof deliveryServiceMethods, "quote" | "book" | "cancel">;
   vendors: RpcClient<
     typeof vendorServiceMethods,
-    "getVendor" | "getPickupLocation" | "getAvailability"
+    "getVendor" | "getPickupLocation" | "getAvailability" | "holdSlot"
   >;
   users: RpcClient<typeof userServiceMethods, "getCourierContact" | "getDeliveryAddress">;
 }
@@ -50,7 +50,7 @@ export const CLIENT_METHODS = {
   auth: ["createSecureLink", "getSpendAllowance"] as const,
   catalogue: ["getProducts", "getService"] as const,
   delivery: ["quote", "book", "cancel"] as const,
-  vendors: ["getVendor", "getPickupLocation", "getAvailability"] as const,
+  vendors: ["getVendor", "getPickupLocation", "getAvailability", "holdSlot"] as const,
   users: ["getCourierContact", "getDeliveryAddress"] as const,
 };
 
@@ -83,6 +83,8 @@ export interface Deps {
     locationId: string,
     correlationId: string,
   ) => Promise<{ storeName: string; storePhone: string } | undefined>;
+  /** Staging's sample shops that accept and get ready on their own (D-141; src/auto.ts). */
+  autoAcceptVendorIds?: readonly string[] | undefined;
 }
 
 const notYet = (what: string) => () => Promise.reject(new Error(`${what} is not built yet`));

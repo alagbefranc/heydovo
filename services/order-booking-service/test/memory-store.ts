@@ -78,6 +78,27 @@ export function createMemoryStore() {
       s.bookings.push(copy(row));
       return Promise.resolve(true);
     },
+    booking: (id) => Promise.resolve(copy(s.bookings.find((b) => b.id === id))),
+    bookingByRef: (ref) => Promise.resolve(copy(s.bookings.find((b) => b.ref === ref))),
+    saveBooking: (row) => {
+      const i = s.bookings.findIndex((b) => b.id === row.id);
+      if (i < 0) return Promise.reject(new Error("no such booking"));
+      s.bookings[i] = copy(row);
+      return Promise.resolve();
+    },
+    openBookings: (limit, after) =>
+      Promise.resolve(
+        copy(
+          s.bookings
+            .filter(
+              (b) =>
+                ["DRAFT", "SUMMARY_SHOWN", "AWAITING_PAYMENT"].includes(b.status) &&
+                (after === undefined || b.id > after),
+            )
+            .sort((a, b) => (a.id < b.id ? -1 : 1))
+            .slice(0, limit),
+        ),
+      ),
     saveOrder: (row) => {
       const i = s.orders.findIndex((o) => o.id === row.id);
       if (i < 0) return Promise.reject(new Error("no such order"));
