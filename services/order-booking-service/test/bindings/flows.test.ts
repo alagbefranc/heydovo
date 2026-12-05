@@ -486,6 +486,7 @@ describe(`pay by link through the real wallet Worker${STRIPE ? "" : " (Stripe sk
         status: "AWAITING_PAYMENT",
         paymentPlan: { walletCents: 0, linkCents: d.totals.totalCents },
       });
+      // The real wallet accepted the booking's link with its summaryHash and slotEndsAt (D-152).
       expect(await agent.requestBookingConfirmation(yes, meta())).toEqual(out);
       const session = must(/cs_test_[A-Za-z0-9]+/.exec(must(out.payLinkUrl))?.[0]);
       try {
@@ -734,6 +735,15 @@ describe("createBookingDraft (D-138 item 2), through this Worker's own bundle", 
       expiresAt: string;
     };
     expect(out).toMatchObject({ status: "AWAITING_PAYMENT" });
+    // D-152: the link is bound to the summary the customer said YES to.
+    expect(t.calls(t.fakes.wallet, "createPaymentLink")[0]).toMatchObject({
+      refType: "booking",
+      refId: first.draftId,
+      amountCents: first.totals.totalCents,
+      summaryHash: first.summaryHash,
+      // D-152 amended: the booked slot's end, for the wallet's 5-day rule.
+      slotEndsAt: new Date(slot.endsAt).toISOString(),
+    });
     // The slot is held for the first: the second's YES is refused and changes nothing.
     expect((await refusal(t.h.requestBookingConfirmation(yes(second), meta()))).code).toBe(
       "SLOT_TAKEN",
@@ -807,6 +817,72 @@ describe("the secure pages' status (D-142 item 1), through this Worker's own Sec
       ]) {
         expect((await refusal(pages.getStatus(input, meta()))).code).toBe("NOT_FOUND");
       }
+    }
+  });
+});
+
+describe("getTrackLink (D-153), through this Worker's AgentApi and the real auth-security Worker", () => {
+  const doors = env as unknown as Record<string, unknown>;
+  const agent = createRpcClient(orderBookingMethods, doors["AGENT_DOOR"] as never, {
+    caller: "agent-orchestrator",
+    methods: ["createDraft", "createBookingDraft", "getTrackLink"],
+    sleep: () => Promise.resolve(),
+  });
+  const pickup = () =>
+    agent.createDraft(
+      {
+        userId: USER,
+        vendorId: VENDOR,
+        items: [{ productId: PALM, qty: 1 }],
+        fulfilment: "pickup",
+        idempotencyKey: key("draft"),
+      },
+      meta(),
+    );
+
+  it("the customer's delivery order: a 7-day `track` link, a retry the same link; else NOT_FOUND", async () => {
+    const t = real();
+    // A delivery order without Uber's sandbox: a pickup draft made a delivery in the database.
+    const order = await pickup();
+    const row = await t.row(order.draftId);
+    await t.deps.store.tx(
+      SYSTEM,
+      (tx) => tx.saveOrder({ ...row, fulfilment: "delivery" }),
+      "write",
+    );
+    expect((await t.row(order.draftId)).fulfilment).toBe("delivery");
+    const input = { refId: order.draftId, userId: USER, idempotencyKey: key("track") };
+    const before = Date.now();
+    const link = await agent.getTrackLink(input, meta());
+    // auth-security's own link (SECURE_LINK_BASE_URL + a 43-character token), 7 days (§8).
+    expect(link.url).toMatch(/^https:\/\/heydovo\.test\/l\/[A-Za-z0-9_-]{43}$/);
+    const days = (Date.parse(link.expiresAt) - before) / (24 * 60 * MINUTE);
+    expect(days).toBeGreaterThan(6.99);
+    expect(days).toBeLessThan(7.01);
+    // The same key: the same link (auth-security gives it a new token), never a second one.
+    const again = await agent.getTrackLink(input, meta());
+    expect(again.expiresAt).toBe(link.expiresAt);
+    // Kept nowhere here: not in the order, its events or its keyed answers.
+    const stored = JSON.stringify([
+      await t.row(order.draftId),
+      await t.outbox(order.draftId),
+      await t.sql("select response from orders.idempotency", []),
+    ]);
+    for (const url of [link.url, again.url]) expect(stored).not.toContain(url.slice(-43));
+
+    // Another person's order, a pickup order, a booking, an unknown id: NOT_FOUND.
+    const pickupOrder = await pickup();
+    const booking = await agent.createBookingDraft(bookingInput(await slotIn(2)), meta());
+    for (const refused of [
+      { refId: order.draftId, userId: WA_USER },
+      { refId: pickupOrder.draftId, userId: USER },
+      { refId: booking.draftId, userId: USER },
+      { refId: uuidv7(), userId: USER },
+    ]) {
+      const code = (
+        await refusal(agent.getTrackLink({ ...refused, idempotencyKey: key("track") }, meta()))
+      ).code;
+      expect(code).toBe("NOT_FOUND");
     }
   });
 });

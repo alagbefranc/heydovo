@@ -158,6 +158,10 @@ export class AgentApi extends WorkerEntrypoint<Env> {
   getStatus(i: unknown, m: unknown) {
     return h(this.env)["getStatus"]?.(i, m);
   }
+  /** The short `track` link texted at pick-up (D-153); it writes nothing here, so no publish. */
+  getTrackLink(i: unknown, m: unknown) {
+    return h(this.env)["getTrackLink"]?.(i, m);
+  }
   cancel(i: unknown, m: unknown) {
     return write(this.env, this.ctx, handlersFor(this.env).cancelAs(["user"]), i, m);
   }
