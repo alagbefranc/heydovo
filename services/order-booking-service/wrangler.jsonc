@@ -3,9 +3,7 @@
   // order-booking-service (docs/BUILD_PLAN.md step 13). Internal: no route, never on workers.dev.
   // The Postgres store through Hyperdrive (svc_orders_app) and delivery-service's default entrypoint
   // (not a guarded service, so no allow-list row), and the other services' OrderBookingApi below.
-  // wallet-payments is not bound yet: its calls fail closed (src/index.ts).
-  // No queues yet (the outbox publisher and the inbox consumer are open items). The top level is local development only (made-up ids); staging gets
-  // its env block with its resources at deploy time.
+  // The top level is local development only (made-up ids); staging gets its env block below.
   "name": "heydovo-order-booking-service",
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
@@ -27,7 +25,9 @@
   // (getSpendAllowance, createSecureLink; infra/bindings/allow-list.json), vendor-service's
   // OrderBookingApi (getVendor, getPickupLocation; guarded, its row exists) and user-service's
   // OrderBookingApi (getCourierContact, getDeliveryAddress; guarded, its row exists; D-131, D-133)
-  // and catalogue-quotes-service's OrderBookingApi (getProducts; not guarded, so no allow-list row).
+  // and catalogue-quotes-service's OrderBookingApi (getProducts; not guarded, so no allow-list row)
+  // and wallet-payments-service's OrderBookingApi (hold, capture, release, createPaymentLink,
+  // refund, compensateVendor; guarded, its row exists).
   "services": [
     { "binding": "DELIVERY", "service": "heydovo-delivery-service" },
     {
@@ -40,6 +40,11 @@
     {
       "binding": "CATALOGUE",
       "service": "heydovo-catalogue-quotes-service",
+      "entrypoint": "OrderBookingApi",
+    },
+    {
+      "binding": "WALLET",
+      "service": "heydovo-wallet-payments-service",
       "entrypoint": "OrderBookingApi",
     },
   ],
@@ -89,6 +94,11 @@
         {
           "binding": "CATALOGUE",
           "service": "heydovo-catalogue-quotes-service-staging",
+          "entrypoint": "OrderBookingApi",
+        },
+        {
+          "binding": "WALLET",
+          "service": "heydovo-wallet-payments-service-staging",
           "entrypoint": "OrderBookingApi",
         },
       ],

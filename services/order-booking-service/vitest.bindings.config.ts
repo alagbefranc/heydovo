@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { appendFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -5,6 +6,7 @@ import { cloudflareTest } from "@cloudflare/vitest-plugin";
 import { unstable_readConfig } from "wrangler";
 import { defineConfig } from "vitest/config";
 
+import { stripeOutbound, stripeTestKey } from "./test/bindings/stripe-gate";
 import { sandboxKeys, tokenClientIs } from "./test/bindings/uber-gate";
 
 /**
@@ -13,10 +15,14 @@ import { sandboxKeys, tokenClientIs } from "./test/bindings/uber-gate";
  * source (`wrangler build`, by scripts/test-pg.sh) and run beside it on the same database as its own
  * role: delivery-service (DELIVERY), auth-security-service (AUTH, its OrderBookingApi),
  * vendor-service (VENDORS, its OrderBookingApi), catalogue-quotes-service (CATALOGUE, its
- * OrderBookingApi) and user-service (USERS, its OrderBookingApi; test
- * only: USER_AGENT, its AgentApi, through which the flows save a first name as the agent does). Uber Direct is called only in Uber's sandbox, and
+ * OrderBookingApi), user-service (USERS, its OrderBookingApi; test
+ * only: USER_AGENT, its AgentApi, through which the flows save a first name as the agent does) and
+ * wallet-payments-service (WALLET, its OrderBookingApi; test only: WALLET_WEBHOOK, its Stripe
+ * webhook, and WALLET_DB, its outbox read as its own role). Uber Direct is called only in Uber's sandbox, and
  * only with the Test app's TEST_UBER_DIRECT_* keys in the environment; without them delivery-service holds no
- * provider, as deployed without secrets. Nothing else leaves the machine.
+ * provider, as deployed without secrets. Stripe only in the owner's test account, in test mode
+ * (test/bindings/stripe-gate.ts); without a test key the wallet reaches no Stripe. Nothing else
+ * leaves the machine.
  */
 const env = (name: string): string => {
   const value = process.env[name];
@@ -107,6 +113,22 @@ async function uberSandbox(request: Request): Promise<Response> {
   return response;
 }
 
+/** Stripe's test mode for the wallet Worker, only with the test key (test/bindings/stripe-gate.ts). */
+const stripeKey = stripeTestKey(process.env);
+const stripe = stripeKey === undefined ? undefined : stripeOutbound(stripeKey);
+/** The webhook's signing secret for this run only (the tests sign Stripe's events with it). */
+const webhookSecret = `whsec_${randomBytes(24).toString("hex")}`;
+
+/** Every Worker's outbound fetches: Stripe's API through its gate, all else through Uber's. */
+function outbound(request: Request): Promise<Response> {
+  if (new URL(request.url).hostname === "api.stripe.com") {
+    return stripe === undefined
+      ? Promise.resolve(new Response("outbound blocked in tests", { status: 599 }))
+      : stripe(request);
+  }
+  return uberSandbox(request);
+}
+
 /** wrangler.jsonc's unconfirmed tax table (D-138 item 1), as this Worker gets it locally. */
 function taxTable(): string {
   const value = unstable_readConfig({ config: "./wrangler.jsonc" }, { hideWarnings: true }).vars[
@@ -141,7 +163,7 @@ function peer(service: string, options: { db: string; bindings?: Record<string, 
     },
     hyperdrives: { HYPERDRIVE: env(options.db) },
     // Each Worker's own outbound fetches pass the same gate as this one's.
-    outboundService: uberSandbox,
+    outboundService: outbound,
   };
 }
 
@@ -150,13 +172,23 @@ export default defineConfig({
     cloudflareTest({
       wrangler: { configPath: "./wrangler.jsonc" },
       miniflare: {
-        hyperdrives: { HYPERDRIVE: env("ORDERS_TEST_DATABASE_URL") },
+        hyperdrives: {
+          HYPERDRIVE: env("ORDERS_TEST_DATABASE_URL"),
+          // Test only: the wallet's outbox, read as its own role (it has no publisher yet).
+          WALLET_DB: env("WALLET_TEST_DATABASE_URL"),
+        },
         // Test only: the same namespace as delivery-service's CONFIG_KV, to write its settings.
         kvNamespaces: { DELIVERY_CONFIG_KV: "delivery-config" },
-        bindings: { UBER_SANDBOX: sandbox ? "1" : "0" },
+        bindings: {
+          UBER_SANDBOX: sandbox ? "1" : "0",
+          STRIPE_SANDBOX: stripe === undefined ? "0" : "1",
+          STRIPE_TEST_WEBHOOK_SECRET: webhookSecret,
+        },
         serviceBindings: {
           // Test only: user-service's AgentApi, as agent-orchestrator saves a first name (D-129).
           USER_AGENT: { name: "heydovo-user-service", entrypoint: "AgentApi" },
+          // Test only: the wallet's Stripe webhook (POST /webhooks/stripe), as Stripe calls it.
+          WALLET_WEBHOOK: "heydovo-wallet-payments-service",
           // This service's own bundle, reached through its doors as its callers will (D-131 item 2).
           AGENT_DOOR: { name: "heydovo-order-booking-service-bundle", entrypoint: "AgentApi" },
           MCP_DOOR: { name: "heydovo-order-booking-service-bundle", entrypoint: "McpApi" },
@@ -189,12 +221,31 @@ export default defineConfig({
           // No MAPS_API_KEY: nothing here geocodes (addAddress would answer UNAVAILABLE).
           peer("user-service", { db: "USER_TEST_DATABASE_URL" }),
           {
+            ...peer("wallet-payments-service", {
+              db: "WALLET_TEST_DATABASE_URL",
+              // A made-up restricted key (the Worker takes only `rk_test_`); Stripe gets the test
+              // key from the gate above. The two webhook secrets are this run's.
+              bindings: {
+                SECURE_PAGES_URL: "https://heydovo.test",
+                VENDOR_PORTAL_URL: "https://vendors.heydovo.test",
+                STRIPE_SECRET_KEY: `rk_test_${"0".repeat(24)}`,
+                STRIPE_WEBHOOK_SECRET: webhookSecret,
+                STRIPE_CONNECT_WEBHOOK_SECRET: `whsec_${randomBytes(24).toString("hex")}`,
+              },
+            }),
+            serviceBindings: {
+              AUTH_SECURITY: { name: "heydovo-auth-security-service", entrypoint: "WalletApi" },
+            },
+          },
+          {
             // This Worker as `wrangler build` bundles it, on the same database and peers.
             ...peer("order-booking-service", {
               db: "ORDERS_TEST_DATABASE_URL",
               // The unconfirmed staging tax table, as wrangler.jsonc gives it (D-138 item 1).
               bindings: {
                 TAX_RATES_UNCONFIRMED: taxTable(),
+                // Made up for this run: the hand-over needs one (D-127 item 5).
+                PICKUP_ATTEMPT_KEY: randomBytes(24).toString("hex"),
               },
             }),
             name: "heydovo-order-booking-service-bundle",
@@ -207,10 +258,11 @@ export default defineConfig({
                 name: "heydovo-catalogue-quotes-service",
                 entrypoint: "OrderBookingApi",
               },
+              WALLET: { name: "heydovo-wallet-payments-service", entrypoint: "OrderBookingApi" },
             },
           },
         ],
-        outboundService: uberSandbox,
+        outboundService: outbound,
       },
     }),
   ],

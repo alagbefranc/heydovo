@@ -4,6 +4,7 @@ import {
   deliveryServiceMethods,
   userServiceMethods,
   vendorServiceMethods,
+  walletPaymentsMethods,
 } from "@heydovo/contracts";
 import { createRpcClient } from "@heydovo/sdk";
 import type { RpcStub } from "@heydovo/sdk";
@@ -31,17 +32,14 @@ import { unconfirmedTaxRates } from "./tax";
  * `callers`, and `web` for api-gateway), built by composition. Nothing binds them yet.
  * The Worker runs on the Postgres store (src/db.ts, through Hyperdrive as svc_orders_app) and calls
  * delivery-service, auth-security-service, vendor-service and user-service (each one's
- * OrderBookingApi but delivery's) and catalogue-quotes-service's OrderBookingApi through their
- * service bindings (wrangler.jsonc). shortcut: wallet-payments is not bound, so a call to it fails
- * closed with UNAVAILABLE through the stand-in below; so does pricing in production, until the
- * accountant confirms the tax rates (`noTaxRates`; staging and local use TAX_RATES_UNCONFIRMED, D-138).
+ * OrderBookingApi but delivery's), catalogue-quotes-service's and wallet-payments-service's
+ * OrderBookingApi through their service bindings (wrangler.jsonc). Pricing in production fails
+ * closed until the accountant confirms the tax rates (`noTaxRates`; staging and local use
+ * TAX_RATES_UNCONFIRMED, D-138).
  */
 
-const notYet = (what: string) => () => Promise.reject(new Error(`${what} is not built yet`));
-const offline = new Proxy({}, { get: () => notYet("this service binding") });
-
 /** A service through its binding, limited to the methods this service calls (CLIENT_METHODS). */
-const bound = <K extends "delivery" | "auth" | "vendors" | "users" | "catalogue">(
+const bound = <K extends keyof Clients>(
   methods: object,
   binding: unknown,
   names: (typeof CLIENT_METHODS)[K],
@@ -51,15 +49,14 @@ const bound = <K extends "delivery" | "auth" | "vendors" | "users" | "catalogue"
     methods: names,
   }) as unknown as Clients[K];
 
-/** delivery, auth-security, vendor, user and catalogue services through their service bindings. */
-export const boundClients = (
-  env: Env,
-): Pick<Clients, "delivery" | "auth" | "vendors" | "users" | "catalogue"> => ({
+/** Every service this one calls, through its service binding. */
+export const boundClients = (env: Env): Clients => ({
   delivery: bound<"delivery">(deliveryServiceMethods, env.DELIVERY, CLIENT_METHODS.delivery),
   auth: bound<"auth">(authSecurityMethods, env.AUTH, CLIENT_METHODS.auth),
   vendors: bound<"vendors">(vendorServiceMethods, env.VENDORS, CLIENT_METHODS.vendors),
   users: bound<"users">(userServiceMethods, env.USERS, CLIENT_METHODS.users),
   catalogue: bound<"catalogue">(catalogueQuotesMethods, env.CATALOGUE, CLIENT_METHODS.catalogue),
+  wallet: bound<"wallet">(walletPaymentsMethods, env.WALLET, CLIENT_METHODS.wallet),
 });
 
 const handlersCache = new WeakMap<object, Handlers>();
@@ -72,10 +69,7 @@ function handlersFor(env: Env): Handlers {
     env,
     createLogger({ service: serviceNameOf(env), correlationId: uuidv7() }),
   );
-  const clients = {
-    wallet: offline,
-    ...boundClients(env),
-  } as unknown as Clients;
+  const clients = boundClients(env);
   const deps: Deps = {
     store: postgresStore(hyperdriveConnect(env.HYPERDRIVE)),
     now: () => Date.now(),

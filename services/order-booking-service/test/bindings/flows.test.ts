@@ -48,9 +48,13 @@ const WA_ADDRESS = "00000000-0000-7000-8000-0000000000c2";
  * test/bindings/seed.sql), user-service (the customer's delivery address, first name and phone;
  * D-131, D-133) and delivery-service.
  * catalogue-quotes-service (live prices and stock of seed.sql's products) is its real Worker too.
+ * wallet-payments-service is its real Worker on Stripe's test mode in the pay-by-link flow (the
+ * deployed Worker's only plan: its Vault stand-in says no saved card).
  * Stand-ins, each for a reason:
- * - wallet-payments-service: not bound yet, so its calls are test/helpers.ts fakes, and the wallet's
- *   calls are what these tests read back; the tax rates are test/helpers.ts's ([CONFIRM accountant]);
+ * - the wallet in the PIN-hold flows (`real()`): a real hold needs a card saved in the Vault and a
+ *   PIN approval, and nothing on this Worker can tell yet that a card is saved (no contract method;
+ *   CLAUDE.md "Fakes in use"), so those flows read back test/helpers.ts's wallet fake; the tax
+ *   rates are test/helpers.ts's ([CONFIRM accountant]);
  * - the events other services send (`pin.verified`, the courier's) are built here, as their
  *   producers would send them (no queue consumer is bound yet).
  * Uber Direct only in its sandbox, with the Test app's TEST_UBER_DIRECT_* keys; without them the delivery flow is
@@ -58,6 +62,7 @@ const WA_ADDRESS = "00000000-0000-7000-8000-0000000000c2";
  * Uber's robo courier, and the test cancels it.
  */
 const SANDBOX = (env as unknown as Record<string, unknown>)["UBER_SANDBOX"] === "1";
+const STRIPE = (env as unknown as Record<string, unknown>)["STRIPE_SANDBOX"] === "1";
 const SYSTEM = { kind: "system" } as const;
 
 function real() {
@@ -65,7 +70,8 @@ function real() {
   const connect = hyperdriveConnect(env.HYPERDRIVE);
   const store = postgresStore(connect);
   (t.deps as { store: Store }).store = store;
-  const clients = boundClients(env);
+  // Every real client but the wallet: these flows hold by PIN (see above).
+  const clients = { ...boundClients(env), wallet: t.deps.clients.wallet };
   Object.assign(t.deps.clients, clients);
   (t.deps as { storeContact: unknown }).storeContact = pickupStoreContact(clients.vendors);
   return {
@@ -230,17 +236,72 @@ describe("this Worker's own bundle, through its doors (D-131 item 2, D-138 item 
         ),
       );
     expect((await ask("AGENT_DOOR")).code).toBe("SUMMARY_CHANGED");
-    // Past the check, the payment link is the wallet's, which is not bound (fails closed):
-    // UNAVAILABLE here only shows the door did not refuse with SUMMARY_CHANGED. The confirmation
-    // itself after a mark is proven in test/pg/summary.pg.test.ts; this proves the door's wiring.
-    expect((await ask("MCP_DOOR")).code).toBe("UNAVAILABLE");
     await door("AGENT_DOOR").markSummaryShown(
       { draftId: d.draftId, summaryHash: d.summaryHash, idempotencyKey: key("shown") },
       meta(),
     );
-    expect((await ask("AGENT_DOOR")).code).toBe("UNAVAILABLE");
     expect((await real().row(d.draftId)).status).toBe("SUMMARY_SHOWN");
+    // Past the check, the wallet's real Worker makes the payment link (below, with Stripe); without
+    // Stripe it cannot, and the YES fails closed with nothing changed.
+    if (!STRIPE) {
+      expect((await ask("MCP_DOOR")).code).toBe("UNAVAILABLE");
+      expect((await ask("AGENT_DOOR")).code).toBe("UNAVAILABLE");
+      expect((await real().row(d.draftId)).status).toBe("SUMMARY_SHOWN");
+    }
   });
+});
+
+describe(`pay by link through the real wallet Worker${STRIPE ? "" : " (Stripe skipped: no TEST_STRIPE_SECRET_KEY or TEST_STRIPE_KEY_FILE)"}`, () => {
+  const doors = env as unknown as Record<string, unknown>;
+  const agent = createRpcClient(orderBookingMethods, doors["AGENT_DOOR"] as never, {
+    caller: "agent-orchestrator",
+    methods: ["createDraft", "markSummaryShown", "requestConfirmation"],
+    sleep: () => Promise.resolve(),
+  });
+  /** Stripe's test API; the gate (test/bindings/stripe-gate.ts) puts the test key on it. */
+  const stripe = async (path: string, method = "GET") => {
+    const r = await fetch(`https://api.stripe.com${path}`, { method });
+    expect(r.status).toBe(200);
+    return await r.json<Record<string, unknown>>();
+  };
+
+  it.skipIf(!STRIPE)(
+    "a YES through the agent's door: Stripe's Checkout link for the total, in test mode; a retry, the same link",
+    async () => {
+      const d = await agent.createDraft(
+        {
+          userId: USER,
+          vendorId: VENDOR,
+          items: [{ productId: PALM, qty: 1 }],
+          fulfilment: "pickup",
+          idempotencyKey: key("draft"),
+        },
+        meta(),
+      );
+      const shown = { draftId: d.draftId, summaryHash: d.summaryHash };
+      await agent.markSummaryShown({ ...shown, idempotencyKey: key("shown") }, meta());
+      const yes = { ...shown, idempotencyKey: key("yes") };
+      const out = await agent.requestConfirmation(yes, meta());
+      expect(out).toMatchObject({
+        status: "AWAITING_PAYMENT",
+        paymentPlan: { walletCents: 0, linkCents: d.totals.totalCents },
+      });
+      expect(await agent.requestConfirmation(yes, meta())).toEqual(out);
+      const session = must(/cs_test_[A-Za-z0-9]+/.exec(must(out.payLinkUrl))?.[0]);
+      try {
+        expect(await stripe(`/v1/checkout/sessions/${session}`)).toMatchObject({
+          livemode: false,
+          currency: "cad",
+          amount_total: d.totals.totalCents,
+          status: "open",
+          metadata: { purpose: "order_link", ref_type: "order", ref_id: d.draftId, user_id: USER },
+        });
+        expect((await real().row(d.draftId)).status).toBe("AWAITING_PAYMENT");
+      } finally {
+        await stripe(`/v1/checkout/sessions/${session}/expire`, "POST");
+      }
+    },
+  );
 });
 
 describe("createBookingDraft (D-138 item 2), through this Worker's own bundle", () => {

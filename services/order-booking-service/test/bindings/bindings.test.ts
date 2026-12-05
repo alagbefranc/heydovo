@@ -100,11 +100,16 @@ describe("the minute cron on the real store (through Hyperdrive)", () => {
     ]);
     expect(after[0]?.status).toBe("EXPIRED");
     expect(after[1]?.status).toBe("AUTO_CANCELLED");
-    // The release is decided in the same transaction; the wallet is not bound yet, so it waits.
+    // The release is decided in the same transaction and taken through the real wallet Worker,
+    // which never made this hold: refused for good (NOT_FOUND), marked so, never retried.
     expect(after[1]?.settlements).toEqual([
-      expect.objectContaining({ kind: "release", holdId: late.holdId }),
+      expect.objectContaining({
+        kind: "release",
+        holdId: late.holdId,
+        done: true,
+        refused: true,
+      }),
     ]);
-    expect(after[1]?.settlements[0]?.done).toBeUndefined();
   });
 });
 
