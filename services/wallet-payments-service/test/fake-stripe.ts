@@ -31,6 +31,8 @@ export function fakeStripe() {
     id: string;
     amount: number;
     metadata: Record<string, string>;
+    successUrl: string;
+    cancelUrl: string;
     expired?: boolean;
   }[] = [];
   const accounts: { id: string; contactEmail: string }[] = [];
@@ -185,7 +187,13 @@ export function fakeStripe() {
       sessionParams.set(input.idempotencyKey, params);
       return once(input.idempotencyKey, () => {
         const id = next("cs_test");
-        sessions.push({ id, amount: input.amountCents, metadata: { ...input.metadata } });
+        sessions.push({
+          id,
+          amount: input.amountCents,
+          metadata: { ...input.metadata },
+          successUrl: input.successUrl,
+          cancelUrl: input.cancelUrl,
+        });
         return { id, url: `https://checkout.stripe.com/c/pay/${id}`, expiresAt: input.expiresAt };
       });
     },

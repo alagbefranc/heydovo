@@ -581,6 +581,10 @@ describe.skipIf(setup.skip !== undefined)(
         purpose: "order_link",
       });
       expect(session["expires_at"]).toBe(Math.floor(Date.parse(link.expiresAt) / 1000));
+      expect(session).toMatchObject({
+        success_url: "https://heydovo.com/l/paid",
+        cancel_url: "https://heydovo.com/l/pay-cancelled",
+      });
       // The agreed extra courier cost (D-022) is its own part: its own session beside the order's.
       const extra = (await h.createPaymentLink(
         { ...input, part: "delivery_extra", amountCents: 300, idempotencyKey: key() },
