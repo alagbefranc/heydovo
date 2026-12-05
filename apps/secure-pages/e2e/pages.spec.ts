@@ -47,6 +47,30 @@ test("every page response carries the security headers and a per-request nonce",
   expect((await request.get("/")).status()).toBe(404);
 });
 
+test("Stripe's return pages are their own pages, with a query string, and call nothing", async ({
+  page,
+}) => {
+  const calls: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().includes("/l/api/")) calls.push(r.url());
+  });
+  const csp = await watchCsp(page);
+  for (const [path, title] of [
+    ["/l/paid?session_id=cs_test_1", en.paidTitle],
+    ["/l/pay-cancelled", en.payCancelledTitle],
+  ] as const) {
+    const res = await page.goto(path);
+    expect(res?.status()).toBe(200);
+    expect(res?.headers()["content-security-policy"]).toMatch(/'nonce-/);
+    expect(res?.headers()["cache-control"]).toBe("no-store, no-transform");
+    await expect(page.locator("h1")).toHaveText(title);
+    await expect(page.locator("h2[lang='fr-CA']")).toBeVisible();
+    await expectAccessible(page);
+    await expectNoCspViolations(page, csp);
+  }
+  expect(calls).toEqual([]);
+});
+
 /** The screen's sketch: one, decorative, served from this origin and actually loaded. */
 async function expectSketch(page: Page): Promise<void> {
   const art = page.locator("main img.sp-art");

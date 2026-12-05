@@ -4,6 +4,8 @@ import { fileURLToPath } from "node:url";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
+import PaidPage from "../src/app/paid/page";
+import PayCancelledPage from "../src/app/pay-cancelled/page";
 import { OrderSummary } from "../src/components/OrderSummary";
 import { StatusTimeline } from "../src/components/StatusTimeline";
 import {
@@ -220,6 +222,24 @@ describe("StatusTimeline", () => {
     );
     expect(html).toContain(en.trackEmpty);
   });
+});
+
+describe("Stripe return pages", () => {
+  it.each([
+    ["/l/paid", <PaidPage key="p" />, "paidTitle", "paidBody"],
+    ["/l/pay-cancelled", <PayCancelledPage key="c" />, "payCancelledTitle", "payCancelledBody"],
+  ] as const)(
+    "%s shows both languages, French marked fr-CA, no style attribute",
+    (_p, el, t, b) => {
+      const html = renderToStaticMarkup(el);
+      for (const text of [en[t], en[b], fr[t], fr[b]]) {
+        expect(html).toContain(text.replace(/'/g, "&#x27;"));
+      }
+      expect(html).toContain('lang="fr-CA"');
+      expect(html).toContain('<h1 class="sp-title" lang="en-CA">');
+      expect(html).not.toMatch(/\sstyle="/);
+    },
+  );
 });
 
 describe("no inline styles", () => {
