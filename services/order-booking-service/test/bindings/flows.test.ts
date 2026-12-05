@@ -21,6 +21,7 @@ import {
   MINUTE,
   must,
   PALM,
+  PLANTAIN,
   pinVerified,
   preparing,
   refusal,
@@ -173,37 +174,72 @@ describe("pickup, from the summary to the hand-over (real store, auth and vendor
   });
 });
 
-describe("D-131 item 2: the agent's door confirms only a summary marked shown (this Worker's bundle)", () => {
+describe("this Worker's own bundle, through its doors (D-131 item 2, D-138 item 1)", () => {
+  const doors = env as unknown as Record<string, unknown>;
+  const door = (binding: unknown) =>
+    createRpcClient(orderBookingMethods, doors[binding as string] as never, {
+      caller: "agent-orchestrator",
+      methods: ["createDraft", "markSummaryShown", "requestConfirmation"],
+      sleep: () => Promise.resolve(),
+    });
+
+  it("prices a draft with the unconfirmed staging rates (Ontario 13%), live prices from the catalogue", async () => {
+    const d = await door("AGENT_DOOR").createDraft(
+      {
+        userId: USER,
+        vendorId: VENDOR,
+        items: [
+          { productId: PALM, qty: 2 },
+          { productId: PLANTAIN, qty: 1 },
+        ],
+        fulfilment: "pickup",
+        idempotencyKey: key("draft"),
+      },
+      meta(),
+    );
+    // Groceries zero-rated; the chips (prepared_food) and the $2.50 fee at 13%, rounded per line.
+    expect(d.totals).toEqual({
+      itemsSubtotalCents: 1997,
+      itemsTaxCents: 26,
+      feesTaxCents: 33,
+      taxCents: 59,
+      deliveryFeeCents: 0,
+      serviceFeeCents: 250,
+      totalCents: 2306,
+    });
+    // The bundle's Vault stand-in says no saved card: the whole total by payment link.
+    expect(d.paymentPlan).toEqual({ walletCents: 0, linkCents: 2306 });
+  });
+
   it("unmarked: refused at the agent's door, not at Meta Muse's; marked: let through", async () => {
-    const t = real();
-    // The bundle runs on the real clock: draft now, so its summary is fresh there.
-    t.advance(Date.now() - t.now());
-    const d = await draft(t, { fulfilment: "pickup" });
-    const door = (binding: unknown) =>
-      createRpcClient(orderBookingMethods, binding as never, {
-        caller: "agent-orchestrator",
-        methods: ["requestConfirmation"],
-        sleep: () => Promise.resolve(),
-      });
-    const ask = (binding: unknown) =>
+    const d = await door("AGENT_DOOR").createDraft(
+      {
+        userId: USER,
+        vendorId: VENDOR,
+        items: [{ productId: PALM, qty: 1 }],
+        fulfilment: "pickup",
+        idempotencyKey: key("draft"),
+      },
+      meta(),
+    );
+    const ask = (binding: string) =>
       refusal(
         door(binding).requestConfirmation(
           { draftId: d.draftId, summaryHash: d.summaryHash, idempotencyKey: key("c") },
           meta(),
         ),
       );
-    const doors = env as unknown as Record<string, unknown>;
-    expect((await ask(doors["AGENT_DOOR"])).code).toBe("SUMMARY_CHANGED");
-    // Past the check, the bundle prices again and has no tax rates yet (fails closed):
+    expect((await ask("AGENT_DOOR")).code).toBe("SUMMARY_CHANGED");
+    // Past the check, the payment link is the wallet's, which is not bound (fails closed):
     // UNAVAILABLE here only shows the door did not refuse with SUMMARY_CHANGED. The confirmation
     // itself after a mark is proven in test/pg/summary.pg.test.ts; this proves the door's wiring.
-    expect((await ask(doors["MCP_DOOR"])).code).toBe("UNAVAILABLE");
-    await t.h.markSummaryShown(
+    expect((await ask("MCP_DOOR")).code).toBe("UNAVAILABLE");
+    await door("AGENT_DOOR").markSummaryShown(
       { draftId: d.draftId, summaryHash: d.summaryHash, idempotencyKey: key("shown") },
       meta(),
     );
-    expect((await ask(doors["AGENT_DOOR"])).code).toBe("UNAVAILABLE");
-    expect((await t.row(d.draftId)).status).toBe("SUMMARY_SHOWN");
+    expect((await ask("AGENT_DOOR")).code).toBe("UNAVAILABLE");
+    expect((await real().row(d.draftId)).status).toBe("SUMMARY_SHOWN");
   });
 });
 

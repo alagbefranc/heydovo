@@ -2,6 +2,7 @@ import { appendFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { cloudflareTest } from "@cloudflare/vitest-plugin";
+import { unstable_readConfig } from "wrangler";
 import { defineConfig } from "vitest/config";
 
 import { sandboxKeys, tokenClientIs } from "./test/bindings/uber-gate";
@@ -106,6 +107,15 @@ async function uberSandbox(request: Request): Promise<Response> {
   return response;
 }
 
+/** wrangler.jsonc's unconfirmed tax table (D-138 item 1), as this Worker gets it locally. */
+function taxTable(): string {
+  const value = unstable_readConfig({ config: "./wrangler.jsonc" }, { hideWarnings: true }).vars[
+    "TAX_RATES_UNCONFIRMED"
+  ];
+  if (typeof value !== "string") throw new Error("TAX_RATES_UNCONFIRMED missing in wrangler.jsonc");
+  return value;
+}
+
 /** A service as `wrangler build` bundles it: its script and any WebAssembly module beside it. */
 function peer(service: string, options: { db: string; bindings?: Record<string, string> }) {
   const dist = resolve(import.meta.dirname, "..", service, "dist");
@@ -180,7 +190,13 @@ export default defineConfig({
           peer("user-service", { db: "USER_TEST_DATABASE_URL" }),
           {
             // This Worker as `wrangler build` bundles it, on the same database and peers.
-            ...peer("order-booking-service", { db: "ORDERS_TEST_DATABASE_URL" }),
+            ...peer("order-booking-service", {
+              db: "ORDERS_TEST_DATABASE_URL",
+              // The unconfirmed staging tax table, as wrangler.jsonc gives it (D-138 item 1).
+              bindings: {
+                TAX_RATES_UNCONFIRMED: taxTable(),
+              },
+            }),
             name: "heydovo-order-booking-service-bundle",
             serviceBindings: {
               DELIVERY: "heydovo-delivery-service",

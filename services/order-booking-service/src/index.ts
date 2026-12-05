@@ -21,6 +21,7 @@ import { methodNotAllowed, notFound, toErrorBody } from "./lib/errors";
 import { json } from "./lib/http";
 import { uuidv7 } from "./lib/ids";
 import { createLogger } from "./lib/logger";
+import { unconfirmedTaxRates } from "./tax";
 
 /**
  * order-booking-service, step 13: product orders from draft to completion, vendor actions, the
@@ -32,8 +33,8 @@ import { createLogger } from "./lib/logger";
  * delivery-service, auth-security-service, vendor-service and user-service (each one's
  * OrderBookingApi but delivery's) and catalogue-quotes-service's OrderBookingApi through their
  * service bindings (wrangler.jsonc). shortcut: wallet-payments is not bound, so a call to it fails
- * closed with UNAVAILABLE through the stand-in below; so does pricing, until the tax rates exist
- * ([CONFIRM accountant], `noTaxRates`).
+ * closed with UNAVAILABLE through the stand-in below; so does pricing in production, until the
+ * accountant confirms the tax rates (`noTaxRates`; staging and local use TAX_RATES_UNCONFIRMED, D-138).
  */
 
 const notYet = (what: string) => () => Promise.reject(new Error(`${what} is not built yet`));
@@ -83,7 +84,11 @@ function handlersFor(env: Env): Handlers {
     clients,
     vault: noVault,
     settings: defaultSettings,
-    taxRates: noTaxRates,
+    // D-138 item 1: the unconfirmed published rates, staging and local only; production refuses.
+    taxRates:
+      config.TAX_RATES_UNCONFIRMED === undefined
+        ? noTaxRates
+        : unconfirmedTaxRates(config.TAX_RATES_UNCONFIRMED),
     pickupAttemptKey: config.PICKUP_ATTEMPT_KEY,
     storeContact: pickupStoreContact(clients.vendors),
   };
