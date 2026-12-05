@@ -4,8 +4,8 @@
   // The Postgres store through Hyperdrive (svc_orders_app) and delivery-service's default entrypoint
   // (not a guarded service, so no allow-list row), and the other services' OrderBookingApi below.
   // wallet-payments is not bound yet: its calls fail closed (src/index.ts).
-  // No queues yet (the outbox publisher and the inbox consumer are open items). The top level is local development only (made-up ids); staging gets
-  // its env block with its resources at deploy time.
+  // No queues yet (the outbox publisher and the inbox consumer are open items). The top level is local development only (made-up ids); staging's ids are
+  // listed in infra/bindings/allow-list.json.
   "name": "heydovo-order-booking-service",
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
