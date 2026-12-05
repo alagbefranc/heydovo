@@ -58,3 +58,30 @@ values
     '00000000-0000-7000-8000-0000000000b2', 'Plantain chips', 'snacks', 199, 'prepared_food', true),
   ('00000000-0000-7000-8000-0000000000d4', '00000000-0000-7000-8000-0000000000b4',
     '00000000-0000-7000-8000-0000000000b5', 'Palm oil 1L', 'pantry', 899, 'grocery', true);
+-- D-138 item 2, trades bookings: an approved trade (Fix-It) with one free slot two days ahead and a
+-- service with a call-out fee and an emergency one; a trade (Slow Fix) approved in vendor-service
+-- but paused in catalogue's signals, so only getService's vendorApproved: false refuses it.
+insert into vendors.vendors (id, kind, legal_name, display_name, status)
+values ('00000000-0000-7000-8000-0000000000b6', 'service', 'Fix-It Ltd', 'Fix-It', 'approved'),
+  ('00000000-0000-7000-8000-0000000000b7', 'service', 'Slow Fix Ltd', 'Slow Fix', 'approved'),
+  -- Paused Fix: paused in vendor-service, still approved in catalogue's signals (only getVendor refuses).
+  ('00000000-0000-7000-8000-0000000000b8', 'service', 'Paused Fix Ltd', 'Paused Fix', 'paused');
+insert into vendors.calendar_slots (id, vendor_id, starts_at, ends_at)
+values ('00000000-0000-7000-8000-0000000000e9', '00000000-0000-7000-8000-0000000000b6',
+  date_trunc('hour', now()) + interval '2 days',
+  date_trunc('hour', now()) + interval '2 days 2 hours'),
+  -- A free slot already started: getAvailability still lists it; the draft must not take it.
+  ('00000000-0000-7000-8000-0000000000ea', '00000000-0000-7000-8000-0000000000b6',
+  date_trunc('hour', now()) - interval '1 hour', date_trunc('hour', now()) + interval '1 hour');
+insert into catalogue.vendor_signals_cache (vendor_id, kind, status, status_at)
+values ('00000000-0000-7000-8000-0000000000b6', 'service', 'approved', now()),
+  ('00000000-0000-7000-8000-0000000000b7', 'service', 'paused', now()),
+  ('00000000-0000-7000-8000-0000000000b8', 'service', 'approved', now());
+insert into catalogue.services_offered (id, vendor_id, category, name, pricing_type,
+  hourly_rate_cents, callout_fee_cents, emergency_callout_fee_cents)
+values ('00000000-0000-7000-8000-0000000000f6', '00000000-0000-7000-8000-0000000000b6',
+  'plumbing', 'Leak repair', 'hourly', 9000, 9900, 14900),
+  ('00000000-0000-7000-8000-0000000000f7', '00000000-0000-7000-8000-0000000000b7',
+  'plumbing', 'Leak repair', 'hourly', 9000, 9900, null),
+  ('00000000-0000-7000-8000-0000000000f8', '00000000-0000-7000-8000-0000000000b8',
+  'plumbing', 'Leak repair', 'hourly', 9000, 9900, null);

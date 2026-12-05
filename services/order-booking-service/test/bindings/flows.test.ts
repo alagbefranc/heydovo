@@ -243,6 +243,167 @@ describe("this Worker's own bundle, through its doors (D-131 item 2, D-138 item 
   });
 });
 
+describe("createBookingDraft (D-138 item 2), through this Worker's own bundle", () => {
+  // seed.sql: Fix-It's one free slot, its service (call-out $99, emergency $149), and a paused trade.
+  const FIXIT = "00000000-0000-7000-8000-0000000000b6";
+  const SLOWFIX = "00000000-0000-7000-8000-0000000000b7";
+  const LEAK = "00000000-0000-7000-8000-0000000000f6";
+  const SLOW_LEAK = "00000000-0000-7000-8000-0000000000f7";
+  const PAUSEDFIX = "00000000-0000-7000-8000-0000000000b8";
+  const PAUSED_LEAK = "00000000-0000-7000-8000-0000000000f8";
+  const doors = env as unknown as Record<string, unknown>;
+  const agent = createRpcClient(orderBookingMethods, doors["AGENT_DOOR"] as never, {
+    caller: "agent-orchestrator",
+    methods: ["createBookingDraft"],
+    sleep: () => Promise.resolve(),
+  });
+  const freeSlot = async () => {
+    const from = new Date();
+    const { slots } = await boundClients(env).vendors.getAvailability(
+      {
+        vendorId: FIXIT,
+        range: {
+          from: from.toISOString(),
+          to: new Date(from.getTime() + 7 * 86_400_000).toISOString(),
+        },
+      },
+      meta(),
+    );
+    return must(slots[0]);
+  };
+  const book = (input: {
+    vendorId?: string;
+    serviceId?: string;
+    emergency?: boolean;
+    key?: string;
+    slot: { startsAt: string; endsAt: string };
+    extra?: { quoteId?: string; photoKeys?: string[]; notes?: string };
+  }) =>
+    agent.createBookingDraft(
+      {
+        userId: USER,
+        vendorId: input.vendorId ?? FIXIT,
+        serviceId: input.serviceId ?? LEAK,
+        slotStart: input.slot.startsAt,
+        slotEnd: input.slot.endsAt,
+        emergency: input.emergency ?? false,
+        addressId: ADDRESS_ID,
+        idempotencyKey: input.key ?? key("booking"),
+        ...input.extra,
+      },
+      meta(),
+    );
+
+  it("prices the call-out fee with the staging rates at the customer's address (Ontario), and keeps it", async () => {
+    const slot = await freeSlot();
+    const k = key("booking");
+    const d = await book({ slot, key: k });
+    // Rule 9: the same key answers the same draft, and keeps one booking.
+    expect(await book({ slot, key: k })).toEqual(d);
+    expect((await refusal(book({ slot, key: k, emergency: true }))).code).toBe(
+      "IDEMPOTENCY_KEY_REUSED",
+    );
+    expect(
+      await real().sql("select 1 from orders.bookings where idempotency_key = $1", [k]),
+    ).toHaveLength(1);
+    expect(d).toMatchObject({
+      status: "SUMMARY_SHOWN",
+      vendorName: "Fix-It",
+      serviceName: "Leak repair",
+      slotStart: slot.startsAt,
+      emergency: false,
+      calloutFeeCents: 9900,
+      totals: {
+        itemsSubtotalCents: 9900,
+        itemsTaxCents: 1287,
+        feesTaxCents: 33,
+        taxCents: 1320,
+        deliveryFeeCents: 0,
+        serviceFeeCents: 250,
+        totalCents: 11470,
+      },
+      // The bundle's Vault stand-in says no saved card: by payment link.
+      paymentPlan: { walletCents: 0, linkCents: 11470 },
+    });
+    expect(d.ref).toMatch(/^B[0-9]{4,6}$/);
+    const t = real();
+    expect(
+      await t.sql(
+        "select status, total_cents, commission_bps, user_id from orders.bookings where id = $1",
+        [d.draftId],
+      ),
+    ).toEqual([
+      { status: "SUMMARY_SHOWN", total_cents: 11470, commission_bps: 800, user_id: USER },
+    ]);
+    expect(
+      (
+        await t.sql(
+          "select to_status from orders.status_events where ref_type = 'booking' and ref_id = $1 order by id",
+          [d.draftId],
+        )
+      ).map((r) => (r as { to_status: string }).to_status),
+    ).toEqual(["DRAFT", "SUMMARY_SHOWN"]);
+  });
+
+  it("an emergency charges the emergency call-out fee, under its own summary", async () => {
+    const slot = await freeSlot();
+    const d = await book({ slot, emergency: true });
+    expect(d.summaryHash).not.toBe((await book({ slot })).summaryHash);
+    expect(d).toMatchObject({
+      calloutFeeCents: 14900,
+      totals: { totalCents: 14900 + 1937 + 250 + 33 },
+    });
+  });
+
+  it("refuses a slot that is not free (SLOT_TAKEN), a trade not approved and a service of another trade (VENDOR_CLOSED), what is not built (VALIDATION_FAILED)", async () => {
+    const slot = await freeSlot();
+    const later = {
+      startsAt: new Date(Date.parse(slot.startsAt) + 3_600_000).toISOString(),
+      endsAt: new Date(Date.parse(slot.endsAt) + 3_600_000).toISOString(),
+    };
+    expect((await refusal(book({ slot: later }))).code).toBe("SLOT_TAKEN");
+    // The free slot's start, but not its end: only a whole free slot is offered.
+    const shorter = {
+      startsAt: slot.startsAt,
+      endsAt: new Date(Date.parse(slot.endsAt) - 3_600_000).toISOString(),
+    };
+    expect((await refusal(book({ slot: shorter }))).code).toBe("SLOT_TAKEN");
+    // catalogue answers vendorApproved: false for the paused trade's service.
+    expect((await refusal(book({ vendorId: SLOWFIX, serviceId: SLOW_LEAK, slot }))).code).toBe(
+      "VENDOR_CLOSED",
+    );
+    expect((await refusal(book({ vendorId: SLOWFIX, slot }))).code).toBe("VENDOR_CLOSED");
+    // Approved in catalogue's signals, paused in vendor-service: getVendor refuses.
+    expect((await refusal(book({ vendorId: PAUSEDFIX, serviceId: PAUSED_LEAK, slot }))).code).toBe(
+      "VENDOR_CLOSED",
+    );
+    // A free slot already started (seed.sql), though getAvailability lists it.
+    const now = Date.now();
+    const hour = Math.floor(now / 3_600_000) * 3_600_000;
+    const started = {
+      startsAt: new Date(hour - 3_600_000).toISOString(),
+      endsAt: new Date(hour + 3_600_000).toISOString(),
+    };
+    expect((await refusal(book({ slot: started }))).code).toBe("SLOT_TAKEN");
+    // Not built yet, so refused rather than kept unchecked: a quote, a photo not the customer's
+    // inbound one, a slot that ends before it starts.
+    expect((await refusal(book({ slot, extra: { quoteId: SLOW_LEAK } }))).code).toBe(
+      "VALIDATION_FAILED",
+    );
+    expect(
+      (await refusal(book({ slot, extra: { photoKeys: ["vendor-docs/b6/licence.pdf"] } }))).code,
+    ).toBe("VALIDATION_FAILED");
+    expect(
+      (await refusal(book({ slot: { startsAt: slot.endsAt, endsAt: slot.startsAt } }))).code,
+    ).toBe("VALIDATION_FAILED");
+    expect(
+      await real().sql("select 1 from orders.bookings where vendor_id = any($1)", [
+        [SLOWFIX, PAUSEDFIX],
+      ]),
+    ).toEqual([]);
+  });
+});
+
 describe("D-136: a delivery the courier could not reach is refused before the summary", () => {
   const delivery = (
     t: R,

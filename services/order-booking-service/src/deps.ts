@@ -29,9 +29,12 @@ export interface Clients {
     "hold" | "capture" | "release" | "createPaymentLink" | "refund" | "compensateVendor"
   >;
   auth: RpcClient<typeof authSecurityMethods, "createSecureLink" | "getSpendAllowance">;
-  catalogue: RpcClient<typeof catalogueQuotesMethods, "getProducts">;
+  catalogue: RpcClient<typeof catalogueQuotesMethods, "getProducts" | "getService">;
   delivery: RpcClient<typeof deliveryServiceMethods, "quote" | "book" | "cancel">;
-  vendors: RpcClient<typeof vendorServiceMethods, "getVendor" | "getPickupLocation">;
+  vendors: RpcClient<
+    typeof vendorServiceMethods,
+    "getVendor" | "getPickupLocation" | "getAvailability"
+  >;
   users: RpcClient<typeof userServiceMethods, "getCourierContact" | "getDeliveryAddress">;
 }
 
@@ -45,9 +48,9 @@ export const CLIENT_METHODS = {
     "compensateVendor",
   ] as const,
   auth: ["createSecureLink", "getSpendAllowance"] as const,
-  catalogue: ["getProducts"] as const,
+  catalogue: ["getProducts", "getService"] as const,
   delivery: ["quote", "book", "cancel"] as const,
-  vendors: ["getVendor", "getPickupLocation"] as const,
+  vendors: ["getVendor", "getPickupLocation", "getAvailability"] as const,
   users: ["getCourierContact", "getDeliveryAddress"] as const,
 };
 

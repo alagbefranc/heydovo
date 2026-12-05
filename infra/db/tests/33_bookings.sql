@@ -5,7 +5,7 @@
 -- status_events following the booking's visibility. Every row is added by this test and rolled
 -- back with it, and every assertion is filtered to those rows, so it can run on a database in use.
 \ir helpers.psql
-select plan(40);
+select plan(46);
 
 \set user_a 00000000-0000-7000-8000-0000000e0001
 \set user_b 00000000-0000-7000-8000-0000000e0002
@@ -148,5 +148,60 @@ select is(pg_temp.try_as('svc_orders_app', :'sys', format('update orders.booking
 select is(pg_temp.try_as('svc_orders_app', :'sys', format(
   'with u as (update orders.bookings set settlements = ''[{"kind": "release"}]'' where id = %L returning settlements_pending) select 1 from u where settlements_pending', :'bk_1')),
   'ok:1', 'a wallet step not taken marks the booking for the sweep');
+
+-- BOOKING_INSERT_SQL of services/order-booking-service/src/db.ts, verbatim (test/db.test.ts keeps
+-- the text equal), run as svc_orders_app; its $n replaced by quoted literals, as node-postgres sends
+-- them untyped (the photo keys as an array's text form).
+create temp table stmt (name text primary key, sql text not null);
+insert into stmt values
+  ('USER_HAS_BOOKINGS_SQL', $sql$select exists (select 1 from orders.bookings
+  where user_id = $1) as has$sql$),
+  ('BOOKING_INSERT_SQL', $sql$insert into orders.bookings (id, ref, user_id, vendor_id,
+  vendor_name, service_id, service_name, quote_id, slot_start, slot_end, emergency, address_id,
+  address, notes, photo_keys, status, callout_fee_cents, items_tax_cents, fees_tax_cents, tax_cents,
+  service_fee_cents, total_cents, commission_bps, province, summary_hash, summary_shown_at,
+  payment_plan, idempotency_key, correlation_id, created_at, updated_at)
+  values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::text[], $16, $17, $18,
+    $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31)$sql$);
+create function pg_temp.bind(p_name text, p_args text[]) returns text language plpgsql as $$
+declare
+  s text := (select sql from stmt where name = p_name);
+begin
+  for i in reverse array_length(p_args, 1)..1 loop
+    s := regexp_replace(s, '\$' || i || '(?![0-9])', coalesce(quote_literal(p_args[i]), 'NULL'), 'g');
+  end loop;
+  return s;
+end $$;
+-- Its values for a booking draft of `p_user` (call-out 9900, total 11470), dated 2001.
+create function pg_temp.bk_args(p_id uuid, p_user uuid, p_ref text, p_key text) returns text[]
+language sql as $$
+  select array[p_id::text, p_ref, p_user::text, '00000000-0000-7000-8000-0000000e0011',
+    'Fix-It Ltd', '00000000-0000-7000-8000-0000000e0061', 'Leak repair', null,
+    '2001-01-02T15:00:00Z', '2001-01-02T17:00:00Z', 'false', '00000000-0000-7000-8000-0000000e0071',
+    '{"line1": "1 King St W", "city": "Toronto", "province": "ON", "postalCode": "M5H 1A1", "country": "CA"}',
+    null, '{}', 'SUMMARY_SHOWN', '9900', '1287', '33', '1320', '250', '11470', '800', 'ON',
+    repeat('c', 64), '2001-01-01T12:00:00Z', '{"walletCents": 0, "linkCents": 11470}', p_key,
+    p_id::text, '2001-01-01T12:00:00Z', '2001-01-01T12:00:00Z']
+$$;
+select is(pg_temp.as_actor('svc_orders_app', :'as_a', pg_temp.bind('BOOKING_INSERT_SQL',
+  pg_temp.bk_args('00000000-0000-7000-8000-0000000e0033', :'user_a', 'B9003', 'bk-key-3'))),
+  'ok:1', 'BOOKING_INSERT_SQL: the customer inserts their booking draft');
+select is(pg_temp.try_as('svc_orders_app', :'as_b', pg_temp.bind('BOOKING_INSERT_SQL',
+  pg_temp.bk_args('00000000-0000-7000-8000-0000000e0034', :'user_a', 'B9004', 'bk-key-4'))),
+  '42501', 'BOOKING_INSERT_SQL: not for another customer');
+select is(pg_temp.try_as('svc_orders_app', :'as_b', pg_temp.bind('BOOKING_INSERT_SQL',
+  pg_temp.bk_args('00000000-0000-7000-8000-0000000e0035', :'user_b', 'B9003', 'bk-key-5'))),
+  '23505', 'a booking ref another customer holds is refused though unseen (the store draws again)');
+select is(pg_temp.try_as('svc_orders_app', :'as_a', pg_temp.bind('BOOKING_INSERT_SQL',
+  pg_temp.bk_args('00000000-0000-7000-8000-0000000e0036', :'user_a', 'B9006', 'bk-key-3'))),
+  '23505', 'a key already used is refused (IDEMPOTENCY_KEY_REUSED)');
+select is(pg_temp.as_actor('svc_orders_app', :'sys', format('select has from (%s) q where has',
+  pg_temp.bind('USER_HAS_BOOKINGS_SQL', array[:'user_a']))),
+  'ok:1', 'USER_HAS_BOOKINGS_SQL: the erasure sees a customer''s booking as system');
+
+select is((select array_agg(conname::text order by conname) from pg_constraint
+  where conrelid = 'orders.bookings'::regclass and contype in ('p', 'u')),
+  array['bookings_idempotency_key_key', 'bookings_pkey', 'bookings_ref_key'],
+  'the unique constraints src/db.ts tells apart by name');
 
 select * from finish();

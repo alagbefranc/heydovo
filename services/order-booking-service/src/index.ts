@@ -105,6 +105,9 @@ export class AgentApi extends WorkerEntrypoint<Env> {
   createDraft(i: unknown, m: unknown) {
     return h(this.env)["createDraft"]?.(i, m);
   }
+  createBookingDraft(i: unknown, m: unknown) {
+    return h(this.env)["createBookingDraft"]?.(i, m);
+  }
   updateDraft(i: unknown, m: unknown) {
     return h(this.env)["updateDraft"]?.(i, m);
   }
@@ -152,6 +155,9 @@ export class AgentApi extends WorkerEntrypoint<Env> {
 export class McpApi extends WorkerEntrypoint<Env> {
   createDraft(i: unknown, m: unknown) {
     return h(this.env)["createDraft"]?.(i, m);
+  }
+  createBookingDraft(i: unknown, m: unknown) {
+    return h(this.env)["createBookingDraft"]?.(i, m);
   }
   updateDraft(i: unknown, m: unknown) {
     return h(this.env)["updateDraft"]?.(i, m);

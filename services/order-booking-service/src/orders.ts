@@ -59,9 +59,9 @@ export async function withOrder<T>(
 }
 
 /** A remote refusal mapped onto this method's own codes; anything else is rethrown (UNAVAILABLE). */
-function mapRemote(error: unknown, map: Record<string, string>): never {
+export function mapRemote(error: unknown, map: Record<string, string>): never {
   const code = remoteCode(error);
-  const mine = code === undefined ? undefined : map[code];
+  const mine = code === undefined || !Object.hasOwn(map, code) ? undefined : map[code];
   if (mine !== undefined) throw refuse(mine as never);
   throw error;
 }
