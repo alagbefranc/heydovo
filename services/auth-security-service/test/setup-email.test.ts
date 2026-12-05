@@ -11,6 +11,8 @@ import { EMAIL_CONFIRM_MINUTES } from "../src/setup-email";
 import { emailAddressesFrom } from "../src/user-service";
 import { addLink, LINK_BASE_URL, meta, NOW, sha256HexOf, testDeps } from "./helpers";
 import type { TestDeps } from "./helpers";
+import { enrol, softwarePasskey } from "./passkey-helpers";
+import { pinRow } from "./pin-helpers";
 
 /**
  * The email on the setup page and its confirm link (slice 6 part 3b-1; D-079, D-081 C8, C15,
@@ -514,4 +516,77 @@ describe("confirmEmail: the confirm page's button", () => {
       await expect(confirm(h, token), missing).rejects.toMatchObject({ code: "UNAVAILABLE" });
     }
   });
+});
+
+describe('addEmail on a resumed setup (D-147, the owner\'s "email only, with wait")', () => {
+  const PIN = "482913";
+  /** A person with a PIN, and a counting passkey or not, whose new setup link takes that PIN. */
+  async function resumed(h: Harness, withPasskey: boolean) {
+    const userId = uuidv7();
+    h.d.pinStore.pins.set(userId, pinRow(userId, PIN));
+    if (withPasskey) enrol(h.d.passkeys, userId, await softwarePasskey());
+    h.d.registrationTickets = (u, linkId, again) =>
+      issueRegistrationTicket(h.d, u, linkId, { resumed: again !== undefined, limited: again?.limited });
+    const setup = await addLink(h.d.store, {
+      userId,
+      purpose: "setup",
+      ...noRef,
+      otpVerifiedAt: new Date(NOW - MIN),
+    });
+    const out = await createHandlers(h.d).setPin({ token: setup.token, pin: PIN, pinConfirm: PIN }, meta());
+    return { userId, ticket: out.registrationTicket ?? "" };
+  } // prettier-ignore
+
+  it("with a counting passkey: saved as today, but it waits 72 hours, even once confirmed, with its event", async () => {
+    const h = await harness();
+    const { userId, ticket } = await resumed(h, true);
+    await expect(add(h, ticket)).resolves.toEqual({ ok: true });
+    await h.settle();
+    const [email] = h.d.emails.emails;
+    expect(email).toMatchObject({ userId, waitsFrom: new Date(NOW), countsFrom: undefined });
+    expect(h.users.calls.map((c) => c.method)).toEqual(["saveEmailAddress"]);
+    // The factor page's event for an addition while a factor counts (the undo text, D-099).
+    expect(h.d.passkeys.outbox.map((e) => [e.type, (e.data as { change?: string }).change])).toEqual([["security.factor_changed", "added"]]);
+    await confirm(h, confirmToken(h));
+    expect(await h.d.emails.countingEmail(userId)).toBeUndefined();
+  }); // prettier-ignore
+
+  it("with a counting passkey and no notification-service (D-146): still saved, waiting, with its event", async () => {
+    const h = await harness();
+    h.d.emailConfirmSender = undefined;
+    const { userId, ticket } = await resumed(h, true);
+    await expect(add(h, ticket)).resolves.toEqual({ ok: true });
+    await h.settle();
+    expect(h.d.emails.emails[0]).toMatchObject({ userId, waitsFrom: new Date(NOW) });
+    expect(h.users.calls.map((c) => c.method)).toEqual(["saveEmailAddress"]);
+    expect(h.d.passkeys.outbox).toHaveLength(1);
+  }); // prettier-ignore
+
+  it("with a counting confirmed email: never replaced from a resumed ticket (FORBIDDEN)", async () => {
+    const h = await harness();
+    const userId = uuidv7();
+    h.d.emails.emails.push({
+      id: uuidv7(), userId, addressHash: "a".repeat(64), keyVersion: 2,
+      confirmedAt: new Date(NOW - 2 * MIN), removedAt: undefined,
+      countsFrom: new Date(NOW - 2 * MIN), cancelledAt: undefined, cancelledBy: undefined,
+    });
+    h.d.pinStore.pins.set(userId, pinRow(userId, PIN));
+    h.d.registrationTickets = (u, linkId, again) => issueRegistrationTicket(h.d, u, linkId, { resumed: again !== undefined, limited: again?.limited });
+    const setup = await addLink(h.d.store, { userId, purpose: "setup", ...noRef, otpVerifiedAt: new Date(NOW - MIN) });
+    const out = await createHandlers(h.d).setPin({ token: setup.token, pin: PIN, pinConfirm: PIN }, meta());
+    await expect(add(h, out.registrationTicket ?? "")).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(h.d.emails.emails).toHaveLength(1);
+    expect(h.users.calls).toEqual([]);
+  }); // prettier-ignore
+
+  it("with no factor counting yet: as a first setup, the email counts once confirmed, no event", async () => {
+    const h = await harness();
+    const { userId, ticket } = await resumed(h, false);
+    await add(h, ticket);
+    await h.settle();
+    expect(h.d.emails.emails[0]?.waitsFrom).toBeUndefined();
+    await confirm(h, confirmToken(h));
+    expect(await h.d.emails.countingEmail(userId)).toBeDefined();
+    expect(h.d.passkeys.outbox).toEqual([]);
+  }); // prettier-ignore
 });

@@ -75,6 +75,17 @@ export function tokenFromPath(pathname: string): string | null {
   return TOKEN_PATH.exec(pathname)?.[1] ?? null;
 }
 
+/**
+ * The setup page's PIN step (D-147): a new PIN, twice, only when none is set; otherwise the
+ * existing PIN, once (a person who stopped partway and got a new setup link). A setup link never
+ * replaces a PIN; a locked or reset-required one is refused by the service with its own state.
+ */
+export function setupPinStep(
+  pinState: "ok" | "locked" | "reset_required" | "not_set",
+): "new" | "existing" {
+  return pinState === "not_set" ? "new" : "existing";
+}
+
 /** What the approve page shows first: the PIN pad only while the PIN can be used. */
 export function entryState(view: {
   purpose: LinkPurpose;

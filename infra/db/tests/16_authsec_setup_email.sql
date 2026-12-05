@@ -151,7 +151,7 @@ select is(
     where id = $1::uuid and used_at is null and expires_at > now()
     returning user_id$sql$, array[:'k1']) -> 0 ->> 'user_id'),
     ((pg_temp.rows16($sql$select t.id, t.user_id, t.expires_at, t.used_at, t.email_used_at,
-      l.purpose = 'factor' as waits
+      l.purpose = 'factor' or t.email_only as waits, t.email_only
     from authsec.passkey_tickets t join authsec.secure_links l on l.id = t.setup_link_id
     where t.token_hash = $1::text$sql$, array[repeat('6', 64)]) -> 0 ->> 'email_used_at') is not null)::text],
   array['ok:1', 'ok:1', :'u1', '[]', :'u1', 'true'],

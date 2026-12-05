@@ -56,7 +56,7 @@ export interface StoredTicket extends NewTicket {
   usedAt: Date | undefined;
   /** The ticket's email use (D-096 item 2; 0016). */
   emailUsedAt: Date | undefined;
-  /** Its link is a `factor` link (0017). */
+  /** Its link is a `factor` link (0017), or `emailOnly` (0034). */
   waits: boolean;
 }
 
@@ -240,7 +240,7 @@ export function memoryPasskeyStore(
         createdAt: new Date(now()),
         usedAt: undefined,
         emailUsedAt: undefined,
-        waits: purposeOf(ticket.setupLinkId) === "factor",
+        waits: purposeOf(ticket.setupLinkId) === "factor" || ticket.emailOnly === true,
       });
       return Promise.resolve();
     },
@@ -256,6 +256,7 @@ export function memoryPasskeyStore(
               usedAt: row.usedAt,
               emailUsedAt: row.emailUsedAt,
               waits: row.waits,
+              emailOnly: row.emailOnly === true,
             },
       );
     },

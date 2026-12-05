@@ -5,6 +5,7 @@ import {
   PAGE_FOR_PURPOSE,
   digitsOnly,
   entryState,
+  setupPinStep,
   failureState,
   formatCad,
   inlineError,
@@ -44,6 +45,17 @@ describe("PAGE_FOR_PURPOSE", () => {
   it("never offers a page for a link that is never texted (passkey_register) or retired (topup)", () => {
     expect(PAGE_FOR_PURPOSE.passkey_register).toBe("invalid");
     expect(PAGE_FOR_PURPOSE.topup).toBe("retired");
+  });
+});
+
+describe("setupPinStep (D-147)", () => {
+  it("asks for a new PIN only when none is set", () => {
+    expect(setupPinStep("not_set")).toBe("new");
+  });
+  it("asks for the existing PIN whenever one exists, whatever its state", () => {
+    for (const state of ["ok", "locked", "reset_required"] as const) {
+      expect(setupPinStep(state)).toBe("existing");
+    }
   });
 });
 

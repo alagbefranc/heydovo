@@ -15,6 +15,8 @@ import {
   PASSKEY_SIGN_COUNT_SQL,
   PASSKEY_TICKET_FIND_SQL,
   PASSKEY_TICKET_INSERT_SQL,
+  PASSKEY_TICKET_INSERT_EMAIL_ONLY_SQL,
+  FACTOR_PAGES_LIMITED_SQL,
   PASSKEY_TICKET_USE_SQL,
   PASSKEYS_COUNTING_SQL,
   postgresPasskeyStore,
@@ -32,6 +34,8 @@ import { uuidv7 } from "../src/lib/ids";
 import { factorAdded } from "../src/outbox-events";
 import pgtap13 from "../../../infra/db/tests/13_authsec_passkeys.sql?raw";
 import migration13 from "../../../infra/db/migrations/0013_authsec_passkeys.sql?raw";
+import pgtap34 from "../../../infra/db/tests/34_authsec_resume_ticket.sql?raw";
+import migration34 from "../../../infra/db/migrations/0034_authsec_resume_ticket.sql?raw";
 
 /** The passkey store on Postgres (migration 0013): its statements, their arguments, the mapping. */
 
@@ -286,6 +290,7 @@ describe("postgresPasskeyStore", () => {
           used_at: null,
           email_used_at: expiresAt,
           waits: false,
+          email_only: false,
         },
       ],
     });
@@ -311,10 +316,38 @@ describe("postgresPasskeyStore", () => {
       usedAt: undefined,
       emailUsedAt: expiresAt,
       waits: false,
+      emailOnly: false,
     });
     await expect(
       postgresPasskeyStore(recorder().connect).findTicketByHash("aa".repeat(32)),
     ).resolves.toBe(undefined);
+  });
+
+  it("an email-only ticket (a resumed setup while a factor counts, D-147) has its own insert", async () => {
+    const expiresAt = new Date(Date.UTC(2026, 11, 5, 12, 5));
+    const db = recorder();
+    await postgresPasskeyStore(db.connect).issueTicket({
+      id: TICKET,
+      userId: USER,
+      setupLinkId: LINK,
+      tokenHash: "bb".repeat(32),
+      expiresAt,
+      emailOnly: true,
+    });
+    expect(db.queries.some((q) => q.text === PASSKEY_TICKET_INSERT_SQL)).toBe(false);
+    expect(db.queries.find((q) => q.text === PASSKEY_TICKET_INSERT_EMAIL_ONLY_SQL)?.values).toEqual(
+      [TICKET, USER, LINK, "bb".repeat(32), expiresAt.toISOString()],
+    );
+    for (const sql of [
+      PASSKEY_TICKET_INSERT_EMAIL_ONLY_SQL,
+      PASSKEY_TICKET_FIND_SQL,
+      FACTOR_PAGES_LIMITED_SQL,
+    ]) {
+      expect(pgtap34).toContain(`$sql$${sql}$sql$`);
+    }
+    expect(migration34).toContain(
+      "alter table authsec.passkey_tickets add column email_only boolean not null default false;",
+    );
   });
 
   it("registers in one transaction (ticket, passkey, factor, challenge) and rolls back on a refusal", async () => {

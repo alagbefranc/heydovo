@@ -344,11 +344,18 @@ export async function unfreezeFactor(
  * only the hash kept, 5 minutes. None without a configured relying party.
  */
 export async function issueRegistrationTicket(
-  deps: Pick<PasskeyDeps, "passkeys" | "webauthn" | "now">,
+  deps: Pick<PasskeyDeps, "passkeys" | "webauthn" | "now"> & { emails?: EmailStore | undefined },
   userId: string,
   setupLinkId: string,
+  options: { resumed?: boolean | undefined; limited?: boolean | undefined } = {},
 ): Promise<{ registrationTicket: string; registrationExpiresAt: string } | undefined> {
   if (deps.webauthn === undefined) return undefined;
+  // A resumed setup (D-147, "email only, with wait"): while a factor already counts, the ticket
+  // registers no passkey and its email waits 72 hours with its event, as from the factor page.
+  // With none counting yet, a resume is a first setup.
+  const emailOnly = options.resumed === true && (await factorsNow(deps, userId)).counted;
+  // The 3-per-7-days limit after a cancel (D-081 C16) refuses an email-only ticket too.
+  if (emailOnly && options.limited === true) return undefined;
   const ticket = secret();
   const expiresAt = new Date(deps.now() + REGISTRATION_TICKET_MINUTES * 60_000);
   await deps.passkeys.issueTicket({
@@ -357,6 +364,7 @@ export async function issueRegistrationTicket(
     setupLinkId,
     tokenHash: await sha256Hex(ticket),
     expiresAt,
+    ...(emailOnly ? { emailOnly } : {}),
   });
   return { registrationTicket: ticket, registrationExpiresAt: expiresAt.toISOString() };
 }
@@ -411,6 +419,8 @@ export async function startPasskeyRegistration(
   if (!parsed.success) throw refuse("VALIDATION_FAILED");
   const config = configOf(deps);
   const ticket = await liveTicket(deps, parsed.data.token);
+  // A resumed setup's ticket while a factor counts registers no passkey (D-147).
+  if (ticket.emailOnly) throw refuse("FORBIDDEN");
   await refuseIfHeld(deps, ticket.userId);
   const { challenge, expiresAt } = await newChallenge(
     deps,
@@ -448,6 +458,7 @@ export async function finishPasskeyRegistration(
   if (!parsed.success) throw refuse("VALIDATION_FAILED");
   const config = configOf(deps);
   const ticket = await liveTicket(deps, parsed.data.token);
+  if (ticket.emailOnly) throw refuse("FORBIDDEN");
   // A freeze in between voids the ticket in its own transaction, so `register` then finds it used.
   await refuseIfHeld(deps, ticket.userId);
   const response = parsed.data.response;

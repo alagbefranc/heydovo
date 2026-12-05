@@ -450,11 +450,11 @@ select is(
           (gen_random_uuid(), %L, %L, repeat('a', 64), now() + interval '5 minutes') $q$,
       :'u1', :'l1', :'u1', :'l1', :'u1', :'l1', :'u3', :'l2')),
     pg_temp.rows17($sql$select t.id, t.user_id, t.expires_at, t.used_at, t.email_used_at,
-      l.purpose = 'factor' as waits
+      l.purpose = 'factor' or t.email_only as waits, t.email_only
     from authsec.passkey_tickets t join authsec.secure_links l on l.id = t.setup_link_id
     where t.token_hash = $1::text$sql$, array[repeat('7', 64)]) -> 0 ->> 'waits',
     pg_temp.rows17($sql$select t.id, t.user_id, t.expires_at, t.used_at, t.email_used_at,
-      l.purpose = 'factor' as waits
+      l.purpose = 'factor' or t.email_only as waits, t.email_only
     from authsec.passkey_tickets t join authsec.secure_links l on l.id = t.setup_link_id
     where t.token_hash = $1::text$sql$, array[repeat('a', 64)]) -> 0 ->> 'waits'],
   array['ok:2', 'ok:4', 'true', 'false'],
@@ -471,7 +471,8 @@ select is(
     ) and (
       select count(*) from authsec.passkey_tickets t
       join authsec.secure_links l on l.id = t.setup_link_id
-      where t.user_id = $1::uuid and l.purpose = 'factor' and t.created_at > now() - interval '7 days'
+      where t.user_id = $1::uuid and (l.purpose = 'factor' or t.email_only)
+        and t.created_at > now() - interval '7 days'
     ) >= 3 as limited$sql$, array[:'u1']) -> 0 ->> 'limited',
     pg_temp.rows17($sql$select exists (
       select 1 from authsec.factor_state
@@ -480,7 +481,8 @@ select is(
     ) and (
       select count(*) from authsec.passkey_tickets t
       join authsec.secure_links l on l.id = t.setup_link_id
-      where t.user_id = $1::uuid and l.purpose = 'factor' and t.created_at > now() - interval '7 days'
+      where t.user_id = $1::uuid and (l.purpose = 'factor' or t.email_only)
+        and t.created_at > now() - interval '7 days'
     ) >= 3 as limited$sql$, array[:'u3']) -> 0 ->> 'limited',
     pg_temp.as_actor('svc_auth_app', '{"actor_kind": "system"}', format(
       $q$ insert into authsec.passkeys (id, user_id, credential_id, public_key, rp_id) values
@@ -507,7 +509,8 @@ select is(
     ) and (
       select count(*) from authsec.passkey_tickets t
       join authsec.secure_links l on l.id = t.setup_link_id
-      where t.user_id = $1::uuid and l.purpose = 'factor' and t.created_at > now() - interval '7 days'
+      where t.user_id = $1::uuid and (l.purpose = 'factor' or t.email_only)
+        and t.created_at > now() - interval '7 days'
     ) >= 3 as limited$sql$, array[:'u6']) -> 0 ->> 'limited'],
   array['true', 'false', 'ok:1', 'ok:1', 'ok:1', 'ok:1', 'ok:3', 'false'],
   'FACTOR_PAGES_LIMITED_SQL: 3 factor pages in 7 days after a cancel are the limit; none without one, and a replaced email is not one');

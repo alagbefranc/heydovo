@@ -99,6 +99,11 @@ export interface PinDeps extends LinkDeps {
   registrationTickets?: (
     userId: string,
     setupLinkId: string,
+    /**
+     * A resumed setup (D-147): email only, with wait, while a factor already counts; `limited`: the
+     * 3-per-7-days limit after a cancel (D-081 C16) is reached, so no email-only ticket.
+     */
+    resumed?: { limited: boolean },
   ) => Promise<{ registrationTicket: string; registrationExpiresAt: string } | undefined>;
 }
 
@@ -334,8 +339,9 @@ function boundOf(used: UsedLink, userId: string): z.output<typeof BoundLink> {
 
 /**
  * `setPin` on a `setup` link (the first PIN, at onboarding; D-079: everyone) or a `pin_reset` link.
- * - setup: the one-time code verified on this link (`otp_verified_at`), and no PIN yet; otherwise
- *   FORBIDDEN. The first PIN is not a reset: no cooldown (§7).
+ * - setup: the one-time code verified on this link (`otp_verified_at`; otherwise FORBIDDEN). With
+ *   no PIN yet, the first PIN (not a reset: no cooldown, §7); with one, the existing PIN only
+ *   (`resumeSetup`, D-147), never a new one.
  * - pin_reset: only after the link's second factor (and, with the emailed code, the texted code)
  *   passed (`ResetCheckSource`, not built yet: FORBIDDEN until then, D-076), and never while Frozen
  *   (FORBIDDEN, §18). The new PIN must differ from the old one (PIN_REUSED). It clears
@@ -367,6 +373,10 @@ export async function setPin(
     throw refuse("FORBIDDEN");
   }
   if (!sameDigits(pin, pinConfirm)) throw refuse("PIN_MISMATCH");
+  // Setup resumed (D-147): the person stopped after setting a PIN; the existing PIN, never a new one.
+  if (link.purpose === "setup" && (await deps.pinStore.findPin(link.userId)) !== undefined) {
+    return resumeSetup(deps, hasher, link, pin, correlationId);
+  }
   const profile = await deps.profiles.get(link.userId, correlationId);
   if (profile === undefined) throw invariant("UNAVAILABLE", "user profile unavailable");
   // A phone first (D-085 item 4): a customer known only by a WhatsApp id adds and verifies a phone
@@ -438,6 +448,53 @@ export async function setPin(
       `pin.reset:${key}`); // prettier-ignore
   });
   return { ok: true };
+}
+
+/**
+ * `setPin` on a `setup` link whose person already has a PIN (D-147): the existing PIN uses the link
+ * and answers the same registration ticket a new PIN would, so the passkey and email steps go on.
+ * In one transaction with the PIN row locked, as `verifyPin`: Frozen, a SIM-change block and
+ * `inactive_reset` (FORBIDDEN, as registration), LOCKED and RESET_REQUIRED are refused before any hash; a wrong PIN counts toward the same lock
+ * (`recordWrongPin`) and leaves the link usable; the right one resets the count (not a spend),
+ * re-hashes an old pepper and uses the link once. The PIN is never replaced, and no `pin.set` is
+ * written again (user-service already has `pinSetAt`).
+ */
+async function resumeSetup(
+  deps: PinDeps,
+  hasher: PinHasher,
+  link: LinkRow,
+  typed: string,
+  correlationId: string,
+): Promise<{ ok: true; registrationTicket?: string; registrationExpiresAt?: string }> {
+  const outcome = await deps.pinStore.transaction(
+    async (tx): Promise<Refused | { ok: true; limited: boolean }> => {
+      const pin = await tx.pinForUpdate(link.userId);
+      if (pin === undefined) throw invariant("UNAVAILABLE", "setup PIN gone after it was read");
+      // The blocks that hold a factor's registration (src/passkeys.ts REGISTRATION_HELD; LOCKED and
+      // RESET_REQUIRED have their own codes below), refused before any hash as verifyPin does.
+      const held = await tx.activeBlocks(link.userId, ["frozen", "sim_change", "inactive_reset"]);
+      if (held.length > 0) return refused("FORBIDDEN");
+      if (pin.lockedAt !== undefined) return refused("PIN_LOCKED");
+      if (pin.resetRequiredAt !== undefined) return refused("PIN_RESET_REQUIRED");
+      if (!(await hasher.verify(pin.pinHash, pin.pepperVersion, typed))) {
+        return refused(await recordWrongPin(tx, deps, pin.userId, correlationId));
+      }
+      if ((await tx.useLink(link.id)) === undefined) return refused("LINK_USED");
+      await tx.recordSuccess(pin.userId, false);
+      if (pin.pepperVersion !== hasher.currentVersion) {
+        const next = await hasher.hash(typed);
+        await tx.rehash(pin.userId, next.phc, next.pepperVersion, pin.pepperVersion);
+      }
+      // D-081 C16, as the factor page counts it: an email-only ticket counts toward it, and once it
+      // is reached the PIN still finishes setup but no email-only ticket is given (owner, D-147).
+      return { ok: true, limited: await tx.factorPagesLimited(pin.userId) };
+    },
+  );
+  if (isRefused(outcome)) throw refuse(outcome.refused);
+  const ticket = await deps
+    .registrationTickets?.(link.userId, link.id, { limited: outcome.limited })
+    .catch(() => undefined);
+  return ticket === undefined ? { ok: true } : { ok: true, ...ticket };
 }
 
 // redeemApproval ----------------------------------------------------------------------------------

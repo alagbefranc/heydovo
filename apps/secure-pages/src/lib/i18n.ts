@@ -73,6 +73,8 @@ const en = {
   pinNewTitle: "Choose your PIN",
   pinNewBody:
     "You'll use it to approve payments with your saved card. Never share it, not even with Dovo.",
+  pinExistingTitle: "Enter your Hey Dovo PIN",
+  pinExistingBody: "You already chose a PIN. Enter it to finish setting up.",
   pinConfirmLabel: "Enter the same PIN again",
   pinSave: "Save PIN",
   pinMismatch: "The two PINs don't match.",
@@ -352,6 +354,8 @@ const fr: Messages = {
   pinNewTitle: "Choisissez votre NIP",
   pinNewBody:
     "Il sert à approuver les paiements avec votre carte enregistrée. Ne le partagez jamais, même pas avec Dovo.",
+  pinExistingTitle: "Entrez votre NIP Hey Dovo",
+  pinExistingBody: "Vous avez déjà choisi un NIP. Entrez-le pour terminer la configuration.",
   pinConfirmLabel: "Entrez le même NIP de nouveau",
   pinSave: "Enregistrer le NIP",
   pinMismatch: "Les deux NIP ne correspondent pas.",

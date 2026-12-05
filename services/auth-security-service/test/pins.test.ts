@@ -421,16 +421,95 @@ describe("setPin", () => {
     );
   }); // prettier-ignore
 
-  it("refuses without the one-time code on the link, and when a PIN already exists, before hashing", async () => {
+  it("refuses without the one-time code on the link, before hashing", async () => {
     const d = await deps();
     const noOtp = await setupLink(d, false);
     await expect(createHandlers(d).setPin({ token: noOtp.token, pin: PIN, pinConfirm: PIN }, meta())).rejects.toMatchObject({ code: "FORBIDDEN" });
-    const again = await setupLink(d);
-    withPin(d, again.link.userId);
-    await expect(createHandlers(d).setPin({ token: again.token, pin: "590417", pinConfirm: "590417" }, meta())).rejects.toMatchObject({ code: "FORBIDDEN" });
-    expect(d.hasher.hashes).toBe(0);
-    expect(d.pinStore.pins.get(again.link.userId)?.pinHash).toBe(`fake:v1:${PIN}`);
+    const withExisting = await setupLink(d, false);
+    withPin(d, withExisting.link.userId);
+    await expect(createHandlers(d).setPin({ token: withExisting.token, pin: PIN, pinConfirm: PIN }, meta())).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(d.hasher.hashes + d.hasher.verifies).toBe(0);
   }); // prettier-ignore
+
+  describe("when the person already has a PIN (setup resumed, D-147)", () => {
+    const TICKET = { registrationTicket: "t".repeat(43), registrationExpiresAt: new Date(NOW + 5 * 60_000).toISOString() }; // prettier-ignore
+
+    async function resumed(overrides: Parameters<typeof pinRow>[2] = {}) {
+      const d = await deps();
+      const tickets: string[] = [];
+      // The ticket is asked for as a resumed one (D-147: email only, with wait, when a factor counts).
+      d.registrationTickets = (_userId, linkId, resumed) => {
+        if (resumed !== undefined) tickets.push(linkId);
+        return Promise.resolve(TICKET);
+      };
+      const { token, link } = await setupLink(d);
+      withPin(d, link.userId, overrides);
+      return { d, token, link, tickets, h: createHandlers(d) };
+    }
+
+    it("the right PIN uses the link once and answers the ticket; nothing replaced, no pin.set", async () => {
+      const { d, token, link, tickets, h } = await resumed({ failedAttempts: 2 });
+      await expect(h.setPin({ token, pin: PIN, pinConfirm: PIN }, meta())).resolves.toEqual({ ok: true, ...TICKET });
+      expect(tickets).toEqual([link.id]);
+      expect(d.store.links[0]?.usedAt).toEqual(new Date(NOW));
+      expect(pinOf(d, link.userId)).toMatchObject({ pinHash: `fake:v1:${PIN}`, failedAttempts: 0 });
+      expect(pinOf(d, link.userId).lastSpendAt).toBeUndefined();
+      expect(d.hasher.hashes).toBe(0);
+      expect(types(d)).toEqual([]);
+      await expect(h.setPin({ token, pin: PIN, pinConfirm: PIN }, meta())).rejects.toMatchObject({ code: "LINK_USED" });
+    }); // prettier-ignore
+
+    it("a wrong PIN counts like verifyPin, keeps the link, and never overwrites the hash; 5 lock it", async () => {
+      const { d, token, link, tickets, h } = await resumed();
+      for (let i = 1; i < MAX_PIN_TRIES; i += 1) {
+        await expect(h.setPin({ token, pin: "590417", pinConfirm: "590417" }, meta())).rejects.toMatchObject({ code: "PIN_INCORRECT" });
+      }
+      expect(d.store.links[0]?.usedAt).toBeUndefined();
+      await expect(h.setPin({ token, pin: "590417", pinConfirm: "590417" }, meta())).rejects.toMatchObject({ code: "PIN_LOCKED" });
+      expect(pinOf(d, link.userId)).toMatchObject({ pinHash: `fake:v1:${PIN}`, failedAttempts: 5, lockedAt: new Date(NOW) });
+      expect(types(d)).toEqual(["pin.failed", "pin.failed", "pin.failed", "pin.failed", "security.block_set", "pin.locked"]);
+      expect(d.store.blocks.map((b) => b.kind)).toEqual(["locked"]);
+      // Locked: the right PIN is refused too, with no hashing at all.
+      const verifies = d.hasher.verifies;
+      await expect(h.setPin({ token, pin: PIN, pinConfirm: PIN }, meta())).rejects.toMatchObject({ code: "PIN_LOCKED" });
+      expect(d.hasher.verifies).toBe(verifies);
+      expect(d.hasher.hashes).toBe(0);
+      expect(tickets).toEqual([]);
+      expect(d.store.links[0]?.usedAt).toBeUndefined();
+    }); // prettier-ignore
+
+    it("a weak-looking existing PIN is not judged again; a typed mismatch is still PIN_MISMATCH", async () => {
+      const { d, token, h } = await resumed({ pinHash: "fake:v1:1234" });
+      await expect(h.setPin({ token, pin: "1234", pinConfirm: "1243" }, meta())).rejects.toMatchObject({ code: "PIN_MISMATCH" });
+      await expect(h.setPin({ token, pin: "1234", pinConfirm: "1234" }, meta())).resolves.toMatchObject({ ok: true });
+      expect(d.hasher.hashes).toBe(0);
+    }); // prettier-ignore
+
+    it("RESET_REQUIRED, Frozen, a SIM-change block and inactive_reset refuse before any hash, and the link stays", async () => {
+      const r = await resumed({ resetRequiredAt: new Date(NOW - DAY) });
+      await expect(r.h.setPin({ token: r.token, pin: PIN, pinConfirm: PIN }, meta())).rejects.toMatchObject({ code: "PIN_RESET_REQUIRED" });
+      const held = [];
+      for (const kind of ["frozen", "sim_change", "inactive_reset"] as const) {
+        const f = await resumed();
+        f.d.store.blocks.push(block({ subjectId: f.link.userId, kind }));
+        await expect(f.h.setPin({ token: f.token, pin: PIN, pinConfirm: PIN }, meta())).rejects.toMatchObject({ code: "FORBIDDEN" });
+        held.push(f);
+      }
+      for (const { d } of [r, ...held]) {
+        expect(d.hasher.verifies + d.hasher.hashes).toBe(0);
+        expect(d.store.links[0]?.usedAt).toBeUndefined();
+        expect(types(d)).toEqual([]);
+      }
+    }); // prettier-ignore
+
+    it("re-hashes an old pepper after the right PIN", async () => {
+      const { d, token, link } = await resumed();
+      const { fakeHasher } = await import("./pin-helpers");
+      d.pinHasher = fakeHasher(2);
+      await createHandlers(d).setPin({ token, pin: PIN, pinConfirm: PIN }, meta());
+      expect(pinOf(d, link.userId)).toMatchObject({ pepperVersion: 2, pinHash: `fake:v2:${PIN}` });
+    }); // prettier-ignore
+  });
 
   it("refuses a confirmation that differs, and weak PINs (sequence, same digit, the phone's last 4, the list)", async () => {
     const d = await deps();
