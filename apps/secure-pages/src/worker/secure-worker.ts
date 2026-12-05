@@ -89,7 +89,12 @@ async function forwardToGateway(request: Request, env: SecurePagesEnv): Promise<
     return errorResponse(503, "UNAVAILABLE", "The request could not be completed");
   }
   const target = new URL(url.pathname.slice(BASE_PATH.length), url);
-  return env.API_GATEWAY.fetch(new Request(target, request));
+  try {
+    return await env.API_GATEWAY.fetch(new Request(target, request));
+  } catch {
+    // The gateway unreachable (not deployed, failing): our own answer, with our headers.
+    return errorResponse(503, "UNAVAILABLE", "The request could not be completed");
+  }
 }
 
 function log(entry: Record<string, string>): void {

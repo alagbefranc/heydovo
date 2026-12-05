@@ -79,6 +79,7 @@ const en = {
   pinWeak: "That PIN is too easy to guess. Avoid repeats and sequences like 1234.",
   pinReused: "Choose a PIN you haven't used before.",
   pinIncorrect: "That PIN isn't right. Try again.",
+  pinResend: "That didn't go through. Enter your PIN again.",
   pinFormat: "Enter 4 to 6 digits.",
 
   // Setup
@@ -357,6 +358,7 @@ const fr: Messages = {
   pinWeak: "Ce NIP est trop facile à deviner. Évitez les répétitions et les suites comme 1234.",
   pinReused: "Choisissez un NIP que vous n’avez jamais utilisé.",
   pinIncorrect: "Ce NIP n’est pas le bon. Réessayez.",
+  pinResend: "Ça n’a pas fonctionné. Entrez votre NIP de nouveau.",
   pinFormat: "Entrez de 4 à 6 chiffres.",
 
   setupTitle: "Configurer Hey Dovo",

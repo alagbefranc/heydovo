@@ -114,6 +114,8 @@ function Page({ view }: { view: LinkView }): ReactNode {
     case "retired":
       return <StateScreen title={t.retiredTitle} body={t.retiredBody} art="wallet" />;
     case "invalid":
+    default:
+      // A purpose this build does not know (an answer newer than the page): never a blank page.
       return <StateScreen title={t.invalidTitle} body={t.invalidBody} art="unplugged" />;
   }
 }

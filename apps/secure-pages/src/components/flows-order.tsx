@@ -6,7 +6,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { newIdempotencyKey } from "../lib/api";
 import { approvableAmount, formatCad, formatTime, isStripeCheckoutUrl } from "../lib/flow";
 import { fill } from "../lib/i18n";
-import { useAction, usePage } from "./context";
+import { PIN_CALL, useAction, usePage } from "./context";
 import { OrderSummary, type OrderStatusView } from "./OrderSummary";
 import { StatusTimeline } from "./StatusTimeline";
 import { Done, PinStep } from "./steps";
@@ -142,6 +142,9 @@ export function ApproveFlow(): ReactNode {
             () => {
               setStep("done");
             },
+            [],
+            undefined,
+            PIN_CALL,
           )
         }
       >

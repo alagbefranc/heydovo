@@ -36,6 +36,8 @@ export function errorText(code: string | undefined, t: Messages): string | undef
       return t.otpExpired;
     case "PIN_INCORRECT":
       return t.pinIncorrect;
+    case "PIN_RESEND":
+      return t.pinResend;
     case "PIN_WEAK":
       return t.pinWeak;
     case "PIN_MISMATCH":

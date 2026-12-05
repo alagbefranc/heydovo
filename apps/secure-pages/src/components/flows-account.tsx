@@ -13,7 +13,7 @@ import {
   creationOptions,
   passkeysSupported,
 } from "../lib/webauthn";
-import { useAction, usePage } from "./context";
+import { PIN_CALL, useAction, usePage } from "./context";
 import { Done, FactorCheck, type FactorPass, NewPinStep, OtpStep, PinStep } from "./steps";
 import { ActionBar, LoadingScreen, MainButton, Notice, QuietButton, Screen, StepForm } from "./ui";
 
@@ -317,6 +317,9 @@ export function SetupFlow(): ReactNode {
               setTicket(data.registrationTicket);
               setStep(data.registrationTicket === undefined ? "done" : "passkey");
             },
+            [],
+            undefined,
+            PIN_CALL,
           )
         }
       />
@@ -399,6 +402,7 @@ export function ResetFlow(): ReactNode {
             setPass(null);
             setStep("factor");
           },
+          PIN_CALL,
         )
       }
     />
@@ -489,6 +493,7 @@ export function UnfreezeFlow(): ReactNode {
               drop(code);
               setStep("factor");
             },
+            PIN_CALL,
           )
         }
       />
@@ -522,6 +527,9 @@ export function MuseFlow(): ReactNode {
             () => {
               setStep("done");
             },
+            [],
+            undefined,
+            PIN_CALL,
           )
         }
       />
@@ -640,6 +648,7 @@ export function FactorFlow(): ReactNode {
         },
         ["FORBIDDEN", ...spent],
         refused,
+        PIN_CALL,
       );
       return;
     }
@@ -652,6 +661,7 @@ export function FactorFlow(): ReactNode {
       },
       ["FORBIDDEN", "RATE_LIMITED", ...spent],
       refused,
+      PIN_CALL,
     );
   };
   return (

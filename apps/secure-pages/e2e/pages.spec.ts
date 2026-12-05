@@ -310,6 +310,29 @@ test.describe("PIN approve", () => {
     expect(gw.calls.filter((c) => c.path === `${AUTH}/verifyPin`)).toHaveLength(2);
   });
 
+  test("a dropped PIN answer is not sent again: the PIN step asks for it again", async ({
+    page,
+  }) => {
+    const gw = await fakeServices(page, {
+      [`${AUTH}/resolveLink`]: view("pin_approve", { amountCents: 4069 }),
+      "order-booking-service/getStatus": { body: ORDER },
+      [`${AUTH}/verifyPin`]: (_b, n) => (n === 1 ? DROPPED : { body: { ok: true } }),
+    });
+    await page.goto(PAGE);
+    await page.getByRole("button", { name: "Approve $40.69" }).click();
+    const pin = page.getByLabel(en.pinLabel, { exact: true });
+    await pin.fill("4826");
+    await page.getByRole("button", { name: "Confirm $40.69" }).click();
+    await expect(page.getByText(en.pinResend)).toBeVisible();
+    await expect(pin).toHaveValue("");
+    await expectAccessible(page);
+    expect(gw.calls.filter((c) => c.path === `${AUTH}/verifyPin`)).toHaveLength(1);
+    await pin.fill("4826");
+    await page.getByRole("button", { name: "Confirm $40.69" }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.approveDoneTitle);
+    expect(gw.calls.filter((c) => c.path === `${AUTH}/verifyPin`)).toHaveLength(2);
+  });
+
   test("a dropped answer keeps the step: Try again sends the same call", async ({ page }) => {
     const gw = await fakeServices(page, {
       [`${AUTH}/resolveLink`]: view("pin_approve", { amountCents: 4069 }),
@@ -534,7 +557,7 @@ test.describe("setup, the rest", () => {
     "user-service/recordConsent": { body: { ok: true } },
   };
 
-  test("a dropped PIN call keeps the PIN step: Try again finishes it, never back to the code", async ({
+  test("a dropped PIN call is never sent again by itself: the PIN step asks for it again, never back to the code", async ({
     page,
   }) => {
     const gw = await fakeServices(page, {
@@ -549,9 +572,16 @@ test.describe("setup, the rest", () => {
     await page.getByLabel(en.pinLabel, { exact: true }).fill("4826");
     await page.getByLabel(en.pinConfirmLabel).fill("4826");
     await page.getByRole("button", { name: en.pinSave }).click();
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.retryTitle);
-    await page.getByRole("button", { name: en.tryAgain }).click();
+    // No "Try again" holding the PIN: the step stays, empty, and says to enter it again.
+    await expect(page.getByText(en.pinResend)).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.pinNewTitle);
+    await expect(page.getByLabel(en.pinLabel, { exact: true })).toHaveValue("");
+    expect(gw.calls.filter((c) => c.path === `${AUTH}/setPin`)).toHaveLength(1);
+    await page.getByLabel(en.pinLabel, { exact: true }).fill("4826");
+    await page.getByLabel(en.pinConfirmLabel).fill("4826");
+    await page.getByRole("button", { name: en.pinSave }).click();
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.setupDoneTitle);
+    expect(gw.calls.filter((c) => c.path === `${AUTH}/setPin`)).toHaveLength(2);
     expect(gw.calls.filter((c) => c.path === `${AUTH}/startOtp`)).toHaveLength(1);
     expect(purposeSent(gw.calls)).toBe("setup");
   });
@@ -743,7 +773,7 @@ test("unfreeze: a wrong PIN spent the pass, so the check runs again before the n
 });
 
 test.describe("factor page: a spent pass", () => {
-  test("a retried call whose pass was spent goes back to the check, then adds", async ({
+  test("a PIN sent again after a dropped answer, whose pass was spent, goes back to the check, then adds", async ({
     page,
   }) => {
     const gw = await fakeServices(page, {
@@ -768,7 +798,10 @@ test.describe("factor page: a spent pass", () => {
     await passEmailCheck(page);
     await page.getByLabel(en.pinLabel, { exact: true }).fill("4826");
     await page.getByRole("button", { name: en.continue }).click();
-    await page.getByRole("button", { name: en.tryAgain }).click();
+    // A dropped answer to a PIN call is never sent again by itself: the PIN is asked for again.
+    await expect(page.getByText(en.pinResend)).toBeVisible();
+    await page.getByLabel(en.pinLabel, { exact: true }).fill("4826");
+    await page.getByRole("button", { name: en.continue }).click();
     await expect(page.getByRole("button", { name: en.resetUseEmail })).toBeVisible();
     await passEmailCheck(page);
     await page.getByLabel(en.pinLabel, { exact: true }).fill("4826");

@@ -114,6 +114,15 @@ describe("secureWorker", () => {
     expect(((await res.json()) as { error: { code: string } }).error.code).toBe("UNAVAILABLE");
   });
 
+  it("answers UNAVAILABLE (503) with the headers when the gateway binding throws", async () => {
+    const { worker, env, gateway } = setup();
+    gateway.fetch.mockRejectedValueOnce(new Error("no such service"));
+    const res = await worker.fetch(apiRequest("auth-security-service/resolveLink"), env, {});
+    expect(res.status).toBe(503);
+    expect(res.headers.get("Cache-Control")).toBe("no-store, no-transform");
+    expect(((await res.json()) as { error: { code: string } }).error.code).toBe("UNAVAILABLE");
+  });
+
   it("puts the page headers on every page and a script-less CSP where a page has none", async () => {
     const { worker, env } = setup();
     const res = await worker.fetch(new Request(`https://heydovo.com/l/${TOKEN}`), env, {});

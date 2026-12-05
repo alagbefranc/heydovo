@@ -41,6 +41,18 @@ export function usePage(): PageContext {
  * answer offers to send the same call again (same body, same idempotency key); anything else
  * becomes a full-page state, unless the step handles that code itself (`handled`).
  */
+/**
+ * `carriesPin`: the call sends a PIN. A dropped answer is then never sent again by itself (the PIN
+ * would wait in a retry, and a replay could count a second wrong try or meet a link the first one
+ * used): the step stays, its field empty, and asks for the PIN again (PIN_RESEND).
+ */
+export interface RunOptions {
+  carriesPin?: boolean;
+}
+
+/** For a call that sends a PIN (RunOptions). */
+export const PIN_CALL: RunOptions = { carriesPin: true };
+
 export function useAction() {
   const { fail, requireOtp, pause } = usePage();
   const [busy, setBusy] = useState(false);
@@ -52,6 +64,7 @@ export function useAction() {
       onOk: (data: T) => void,
       handled: readonly string[] = [],
       onHandled?: (code: string) => void,
+      options: RunOptions = {},
     ): Promise<boolean> => {
       setBusy(true);
       setError(undefined);
@@ -64,6 +77,7 @@ export function useAction() {
       const { code } = result;
       if (handled.includes(code)) onHandled?.(code);
       else if (code === "OTP_REQUIRED") requireOtp(() => void run(call, onOk, handled, onHandled));
+      else if (transient(code) && options.carriesPin === true) setError("PIN_RESEND");
       else if (transient(code))
         pause(failureState(code), () => void run(call, onOk, handled, onHandled));
       else if (inlineError(code)) setError(code);
