@@ -33,6 +33,9 @@ locals {
   # auth-security-service. Each queue keeps a message 12 hours from when it arrives there:
   # retried for up to 12 hours, then 12 more in the dead-letter queue, never more than 24 in all.
   recheck_retention_seconds = 43200
+
+  # D-144: private lanes keep a message 14 days (the maximum), not the 4-day default.
+  lane_retention_seconds = 1209600
 }
 
 resource "cloudflare_queue" "inbox" {
@@ -54,6 +57,11 @@ resource "cloudflare_queue" "lane" {
 
   account_id = var.cloudflare_account_id
   queue_name = "${local.queue_prefix}-${each.key}"
+  # D-144: the sender deletes its outbox row once sent, so a lane whose receiver does not consume
+  # it yet keeps the event only this long: Cloudflare's maximum, 14 days.
+  settings = {
+    message_retention_period = local.lane_retention_seconds
+  }
 }
 
 resource "cloudflare_queue" "secret_recheck" {

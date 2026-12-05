@@ -3,7 +3,7 @@ import type { RpcStub } from "@heydovo/sdk";
 
 import { authSecurityFrom } from "./auth-security";
 import { Config } from "./config";
-import { hyperdriveConnect, postgresStore } from "./db";
+import { hyperdriveConnect, postgresDb, postgresStore } from "./db";
 import type { Deps } from "./deps";
 import { createHandlers } from "./handlers";
 import type { Handlers } from "./handlers";
@@ -13,6 +13,9 @@ import { methodNotAllowed, notFound, toErrorBody } from "./lib/errors";
 import { json } from "./lib/http";
 import { uuidv7 } from "./lib/ids";
 import { createLogger } from "./lib/logger";
+import type { Logger } from "./lib/logger";
+import { DAILY_CRON } from "./privacy";
+import { publish } from "./publisher";
 import { stripeOverFetch } from "./stripe-fetch";
 import { handleStripeWebhook } from "./webhook";
 import type { WebhookSecrets } from "./webhook";
@@ -33,7 +36,8 @@ import type { WebhookSecrets } from "./webhook";
  * - SecurePagesApi: createTopUpLink, getCheckoutUrl, closeWallet
  * - VendorPortalApi: getVendorStatement, listVendorPayouts, getVendorEarnings,
  *   createConnectOnboardingLink
- * The default export has no RPC methods: `GET /health`, `POST /webhooks/stripe` and the daily job.
+ * The default export has no RPC methods: `GET /health`, `POST /webhooks/stripe`, the daily job and
+ * the outbox publisher every minute (also after each call or webhook that may write an event).
  */
 
 interface Built {
@@ -81,31 +85,78 @@ function build(env: Env): Built {
 
 const h = (env: Env) => build(env).handlers;
 
+/**
+ * The outbox publisher (src/publisher.ts) needs only the database and the queues, never the Stripe
+ * configuration, so events already written still go out while a secret is missing.
+ */
+const publishNow = (env: Env, log: Logger) =>
+  publish(
+    postgresDb(hyperdriveConnect(env.HYPERDRIVE)),
+    env as unknown as Record<string, unknown>,
+    log,
+  );
+
+/** The publisher after a call that may write events: never fails the call; the minute sweep retries. */
+function publishLater(env: Env, ctx: ExecutionContext): void {
+  const log = createLogger({ service: serviceNameOf(env), correlationId: uuidv7() });
+  ctx.waitUntil(
+    publishNow(env, log).catch((error: unknown) => {
+      log.warn("outbox_publish_failed", {
+        errorType: error instanceof Error ? error.name : typeof error,
+      });
+    }),
+  );
+}
+
 /** order-booking-service alone. */
 export class OrderBookingApi extends WorkerEntrypoint<Env> {
   async hold(input: unknown, meta: unknown): Promise<unknown> {
-    return h(this.env).hold(input, meta);
+    return h(this.env)
+      .hold(input, meta)
+      .finally(() => {
+        publishLater(this.env, this.ctx);
+      });
   }
 
   async capture(input: unknown, meta: unknown): Promise<unknown> {
-    return h(this.env).capture(input, meta);
+    return h(this.env)
+      .capture(input, meta)
+      .finally(() => {
+        publishLater(this.env, this.ctx);
+      });
   }
 
   async release(input: unknown, meta: unknown): Promise<unknown> {
-    return h(this.env).release(input, meta);
+    return h(this.env)
+      .release(input, meta)
+      .finally(() => {
+        publishLater(this.env, this.ctx);
+      });
   }
 
   async createPaymentLink(input: unknown, meta: unknown): Promise<unknown> {
-    return h(this.env).createPaymentLink(input, meta);
+    return h(this.env)
+      .createPaymentLink(input, meta)
+      .finally(() => {
+        publishLater(this.env, this.ctx);
+      });
   }
 
   /** System reasons and dispute_outcome only. */
   async refund(input: unknown, meta: unknown): Promise<unknown> {
-    return h(this.env).refund(input, meta);
+    return h(this.env)
+      .refund(input, meta)
+      .finally(() => {
+        publishLater(this.env, this.ctx);
+      });
   }
 
   async compensateVendor(input: unknown, meta: unknown): Promise<unknown> {
-    return h(this.env).compensateVendor(input, meta);
+    return h(this.env)
+      .compensateVendor(input, meta)
+      .finally(() => {
+        publishLater(this.env, this.ctx);
+      });
   }
 
   async getBalance(input: unknown, meta: unknown): Promise<unknown> {
@@ -120,16 +171,28 @@ export class AdminApi extends WorkerEntrypoint<Env> {
   }
 
   async runPayouts(input: unknown, meta: unknown): Promise<unknown> {
-    return h(this.env).runPayouts(input, meta);
+    return h(this.env)
+      .runPayouts(input, meta)
+      .finally(() => {
+        publishLater(this.env, this.ctx);
+      });
   }
 
   /** goodwill and other only, always with staff approvals. */
   async refund(input: unknown, meta: unknown): Promise<unknown> {
-    return h(this.env).refundAdmin(input, meta);
+    return h(this.env)
+      .refundAdmin(input, meta)
+      .finally(() => {
+        publishLater(this.env, this.ctx);
+      });
   }
 
   async closeWallet(input: unknown, meta: unknown): Promise<unknown> {
-    return h(this.env).closeWallet(input, meta);
+    return h(this.env)
+      .closeWallet(input, meta)
+      .finally(() => {
+        publishLater(this.env, this.ctx);
+      });
   }
 
   async getChargebackCase(input: unknown, meta: unknown): Promise<unknown> {
@@ -137,7 +200,11 @@ export class AdminApi extends WorkerEntrypoint<Env> {
   }
 
   async submitChargebackEvidence(input: unknown, meta: unknown): Promise<unknown> {
-    return h(this.env).submitChargebackEvidence(input, meta);
+    return h(this.env)
+      .submitChargebackEvidence(input, meta)
+      .finally(() => {
+        publishLater(this.env, this.ctx);
+      });
   }
 
   async getBalance(input: unknown, meta: unknown): Promise<unknown> {
@@ -163,22 +230,38 @@ export class UserServiceApi extends WorkerEntrypoint<Env> {
   }
 
   async closeWallet(input: unknown, meta: unknown): Promise<unknown> {
-    return h(this.env).closeWallet(input, meta);
+    return h(this.env)
+      .closeWallet(input, meta)
+      .finally(() => {
+        publishLater(this.env, this.ctx);
+      });
   }
 }
 
 /** api-gateway, for the secure pages (D-021: it resolved the link; never a token here). */
 export class SecurePagesApi extends WorkerEntrypoint<Env> {
   async createTopUpLink(input: unknown, meta: unknown): Promise<unknown> {
-    return h(this.env).createTopUpLink(input, meta);
+    return h(this.env)
+      .createTopUpLink(input, meta)
+      .finally(() => {
+        publishLater(this.env, this.ctx);
+      });
   }
 
   async getCheckoutUrl(input: unknown, meta: unknown): Promise<unknown> {
-    return h(this.env).getCheckoutUrl(input, meta);
+    return h(this.env)
+      .getCheckoutUrl(input, meta)
+      .finally(() => {
+        publishLater(this.env, this.ctx);
+      });
   }
 
   async closeWallet(input: unknown, meta: unknown): Promise<unknown> {
-    return h(this.env).closeWallet(input, meta);
+    return h(this.env)
+      .closeWallet(input, meta)
+      .finally(() => {
+        publishLater(this.env, this.ctx);
+      });
   }
 }
 
@@ -197,12 +280,16 @@ export class VendorPortalApi extends WorkerEntrypoint<Env> {
   }
 
   async createConnectOnboardingLink(input: unknown, meta: unknown): Promise<unknown> {
-    return h(this.env).createConnectOnboardingLink(input, meta);
+    return h(this.env)
+      .createConnectOnboardingLink(input, meta)
+      .finally(() => {
+        publishLater(this.env, this.ctx);
+      });
   }
 }
 
 export default {
-  async fetch(request, env): Promise<Response> {
+  async fetch(request, env, ctx): Promise<Response> {
     const correlationId = correlationIdFrom(request);
     let log = createLogger({ service: serviceNameOf(env), correlationId });
     try {
@@ -226,6 +313,7 @@ export default {
           request,
           correlationId,
         );
+        if (status === 200) publishLater(env, ctx);
         return json(
           { received: status === 200, outcome: status === 200 ? outcome : undefined },
           status,
@@ -243,8 +331,22 @@ export default {
     }
   },
 
-  /** The daily job: points expiry (D-089 item 7). Payouts are started by admin-service for now. */
-  async scheduled(_controller, env): Promise<void> {
-    await h(env).runDaily(uuidv7());
+  /**
+   * Every minute the outbox publisher; at DAILY_CRON first the daily job, points expiry (D-089
+   * item 7). Payouts are started by admin-service for now.
+   */
+  async scheduled(controller, env): Promise<void> {
+    const correlationId = uuidv7();
+    const log = createLogger({ service: serviceNameOf(env), correlationId });
+    try {
+      if (controller.cron === DAILY_CRON) await h(env).runDaily(correlationId);
+    } finally {
+      // Logged, not thrown: a daily job's own error is never hidden by a failed publish.
+      await publishNow(env, log).catch((error: unknown) => {
+        log.warn("outbox_publish_failed", {
+          errorType: error instanceof Error ? error.name : typeof error,
+        });
+      });
+    }
   },
 } satisfies ExportedHandler<Env>;

@@ -86,6 +86,12 @@ export async function handleEvent(deps: Deps, body: unknown): Promise<"processed
 }
 
 /**
+ * The daily job's cron (wrangler.jsonc, 05:17 UTC); every other run only publishes the outbox. Not
+ * exported from src/index.ts: a Worker's main module may export only handlers.
+ */
+export const DAILY_CRON = "17 5 * * *";
+
+/**
  * The daily job: points expire only after 12 months without a completed order (D-089 item 7).
  * shortcut: the 60-day warning text needs a points event in packages/contracts (open).
  */

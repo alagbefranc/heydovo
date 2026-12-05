@@ -17,8 +17,32 @@
   "send_metrics": false,
   "workers_dev": false,
   "preview_urls": false,
-  // The daily job: Dovo Points arriving and expiring.
-  "triggers": { "crons": ["17 5 * * *"] },
+  // The outbox publisher (src/publisher.ts, from the contracts): the events only the wallet
+  // publishes go to each receiver's private lane `-from-wallet` (D-058), the erasure answer to
+  // user-service's inbox.
+  "queues": {
+    "producers": [
+      { "binding": "LANE_ADMIN", "queue": "heydovo-local-admin-service-from-wallet" },
+      {
+        "binding": "LANE_AGENT_ORCHESTRATOR",
+        "queue": "heydovo-local-agent-orchestrator-from-wallet",
+      },
+      { "binding": "LANE_ANALYTICS", "queue": "heydovo-local-analytics-service-from-wallet" },
+      { "binding": "LANE_NOTIFICATION", "queue": "heydovo-local-notification-service-from-wallet" },
+      {
+        "binding": "LANE_ORDER_BOOKING",
+        "queue": "heydovo-local-order-booking-service-from-wallet",
+      },
+      {
+        "binding": "LANE_REVIEWS_DISPUTES",
+        "queue": "heydovo-local-reviews-disputes-service-from-wallet",
+      },
+      { "binding": "LANE_USER_SERVICE", "queue": "heydovo-local-user-service-from-wallet" },
+      { "binding": "TO_USER_SERVICE", "queue": "heydovo-local-user-service" },
+    ],
+  },
+  // Every minute: the outbox publisher. 05:17 UTC: the daily job (Dovo Points arriving and expiring).
+  "triggers": { "crons": ["* * * * *", "17 5 * * *"] },
   "vars": {
     "SERVICE_NAME": "wallet-payments-service",
     "ENVIRONMENT": "local",
@@ -55,7 +79,7 @@
       // production route. Cloudflare creates the DNS record and certificate (custom domain).
       // The three Stripe secrets are set with Wrangler; staging may take a `sk_test_` key (D-140).
       "routes": [{ "pattern": "wallet-staging.heydovo.com", "custom_domain": true }],
-      "triggers": { "crons": ["17 5 * * *"] },
+      "triggers": { "crons": ["* * * * *", "17 5 * * *"] },
       "vars": {
         "SERVICE_NAME": "wallet-payments-service",
         "ENVIRONMENT": "staging",
@@ -73,6 +97,31 @@
           "entrypoint": "WalletApi",
         },
       ],
+      // The private lanes and user-service's inbox on staging (infra/terraform, queues.tf).
+      "queues": {
+        "producers": [
+          { "binding": "LANE_ADMIN", "queue": "heydovo-staging-admin-service-from-wallet" },
+          {
+            "binding": "LANE_AGENT_ORCHESTRATOR",
+            "queue": "heydovo-staging-agent-orchestrator-from-wallet",
+          },
+          { "binding": "LANE_ANALYTICS", "queue": "heydovo-staging-analytics-service-from-wallet" },
+          {
+            "binding": "LANE_NOTIFICATION",
+            "queue": "heydovo-staging-notification-service-from-wallet",
+          },
+          {
+            "binding": "LANE_ORDER_BOOKING",
+            "queue": "heydovo-staging-order-booking-service-from-wallet",
+          },
+          {
+            "binding": "LANE_REVIEWS_DISPUTES",
+            "queue": "heydovo-staging-reviews-disputes-service-from-wallet",
+          },
+          { "binding": "LANE_USER_SERVICE", "queue": "heydovo-staging-user-service-from-wallet" },
+          { "binding": "TO_USER_SERVICE", "queue": "heydovo-staging-user-service" },
+        ],
+      },
     },
   },
 }

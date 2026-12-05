@@ -17,9 +17,10 @@ output "lanes" {
   description = "Private lanes (D-058): queue name, the only sender allowed and the receiver."
   value = {
     for name, lane in local.lanes : name => {
-      queue    = cloudflare_queue.lane[name].queue_name
-      sender   = lane.sender
-      receiver = lane.receiver
+      queue             = cloudflare_queue.lane[name].queue_name
+      sender            = lane.sender
+      receiver          = lane.receiver
+      retention_seconds = cloudflare_queue.lane[name].settings.message_retention_period
     }
   }
 }
