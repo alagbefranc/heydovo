@@ -239,7 +239,10 @@ export const walletPaymentsMethods = defineMethods("wallet-payments-service", {
     // With PAY_LINK_MODE=embedded the URL is a Hey Dovo `pay_link` secure link (it carries a link
     // token), never a Stripe URL; in checkout mode it is still Stripe Checkout's (D-152).
     output: z.object({ url: HttpsUrl, expiresAt: IsoUtc }),
-    errors: ["LIMIT_EXCEEDED", "NOT_FOUND"],
+    // LINK_EXPIRED (terminal for that key, D-152 amended 2026-12-05): the `pay_link` link was used,
+    // voided or expired at auth-security, so it cannot be minted again. A new key opens a new link
+    // once the old one is closed in the wallet (at most its 30 minutes; a reuse of it answers the same).
+    errors: ["LIMIT_EXCEEDED", "NOT_FOUND", "LINK_EXPIRED"],
     sensitiveOutput: ["url"],
     shape: "mixed",
     note: "D-152: with PAY_LINK_MODE=embedded the URL is our `pay_link` link (PaymentIntent, manual capture), texted by our code; in checkout mode (the default) it is still Stripe Checkout's; `summaryHash` is optional while order-booking does not pass it yet. `slotEndsAt` (bookings only, the booked slot's end; refused on an order; optional while order-booking does not pass it yet): a booking whose slot ends more than 5 days after payment is charged at once, otherwise the link payment is an authorisation captured at fulfilment (D-152, amended 2026-12-05).",

@@ -29,11 +29,15 @@ export function authSecurityFrom(stub: RpcStub): AuthSecurity {
       await client.redeemStaffApprovals(input, { correlationId }).catch(passOn);
     },
     async createPayLink(input, correlationId) {
-      // Any refusal (a frozen account is not one for pay_link, §18) means no link: UNAVAILABLE.
+      // The wallet asks again under the same key to re-mint its own link: a refused re-key
+      // (IDEMPOTENCY_KEY_REUSED: used, voided or expired there; or, after a lost write, a retry with
+      // other bindings under the wallet's key) is LINK_EXPIRED, terminal for that key (D-152
+      // amendment). Any other refusal or failure means no link: UNAVAILABLE.
       const out = await client
         .createSecureLink({ purpose: "pay_link", ...input }, { correlationId })
-        .catch(() => {
-          throw refuse("UNAVAILABLE");
+        .catch((error: unknown) => {
+          const code = (error as { code?: unknown } | null)?.code;
+          throw refuse(code === "IDEMPOTENCY_KEY_REUSED" ? "LINK_EXPIRED" : "UNAVAILABLE");
         });
       return { url: out.url, expiresAt: new Date(out.expiresAt) };
     },

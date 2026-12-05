@@ -1036,6 +1036,15 @@ describe.skipIf(setup.skip !== undefined)(
       expect(
         (await db.query("select 1 from wallet.payment_links where ref_id = $1", [refId])).rowCount,
       ).toBe(1);
+      // Once auth-security has used, voided or expired the link it cannot be minted again: a
+      // same-key retry answers LINK_EXPIRED, terminal, not UNAVAILABLE (the owner, D-152 amendment).
+      await db.query(
+        "update authsec.secure_links set used_at = now() where purpose = 'pay_link' and ref_id = $1",
+        [refId],
+      );
+      await expect(he.createPaymentLink(input, meta())).rejects.toMatchObject({
+        code: "LINK_EXPIRED",
+      });
 
       const paid = (await session(refId)) as { clientSecret: string; amountCents: number };
       expect(paid).toEqual({
