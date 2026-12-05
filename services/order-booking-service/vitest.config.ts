@@ -1,6 +1,13 @@
 import { cloudflareTest } from "@cloudflare/vitest-plugin";
 import { baseTest, coverageThresholds } from "@heydovo/config/vitest";
 import { defineConfig } from "vitest/config";
+import { unstable_readConfig } from "wrangler";
+
+const stagingTaxTable = unstable_readConfig(
+  { config: "./wrangler.jsonc", env: "staging" },
+  { hideWarnings: true },
+).vars["TAX_RATES_UNCONFIRMED"];
+if (typeof stagingTaxTable !== "string") throw new Error("the staging block has no tax table");
 
 export default defineConfig({
   plugins: [
@@ -16,6 +23,11 @@ export default defineConfig({
           AUTH: () => new Response("not running in these tests", { status: 503 }),
           VENDORS: () => new Response("not running in these tests", { status: 503 }),
           USERS: () => new Response("not running in these tests", { status: 503 }),
+          CATALOGUE: () => new Response("not running in these tests", { status: 503 }),
+        },
+        // Test only: the staging block's tax table, so test/tax.test.ts checks it too (D-138).
+        bindings: {
+          STAGING_TAX_RATES: stagingTaxTable,
         },
         // Every outbound fetch from the Worker under test ends here: nothing leaves the machine.
         outboundService: () => new Response("outbound blocked in tests", { status: 599 }),

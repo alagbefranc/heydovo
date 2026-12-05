@@ -21,6 +21,7 @@ import {
   MINUTE,
   must,
   PALM,
+  PLANTAIN,
   pinVerified,
   preparing,
   refusal,
@@ -29,17 +30,27 @@ import {
   STAFF_A,
   STAFF_B,
   USER,
+  VENDOR,
+  ADDRESS_ID,
 } from "../helpers";
 import type { DraftOut } from "../helpers";
+
+// seed.sql (D-136): a store with no public phone, its product, and a WhatsApp-only customer.
+const QUIET = "00000000-0000-7000-8000-0000000000b4";
+const QUIET_OIL = "00000000-0000-7000-8000-0000000000d4";
+const WA_USER = "00000000-0000-7000-8000-0000000000a2";
+const WA_ADDRESS = "00000000-0000-7000-8000-0000000000c2";
 
 /**
  * The order flows end to end on the real store (Postgres through Hyperdrive as svc_orders_app),
  * calling the merged services as their real Workers on this Worker's bindings: auth-security-service
  * (the spend allowance and the PIN link), vendor-service (the store and its public phone, seeded by
  * test/bindings/seed.sql), user-service (the customer's delivery address, first name and phone;
- * D-131, D-133) and delivery-service. Stand-ins, each for a reason:
- * - wallet-payments-service and catalogue-quotes-service: not built yet (steps 12 and 11), so their
- *   calls are test/helpers.ts fakes, and the wallet's calls are what these tests read back;
+ * D-131, D-133) and delivery-service.
+ * catalogue-quotes-service (live prices and stock of seed.sql's products) is its real Worker too.
+ * Stand-ins, each for a reason:
+ * - wallet-payments-service: not bound yet, so its calls are test/helpers.ts fakes, and the wallet's
+ *   calls are what these tests read back; the tax rates are test/helpers.ts's ([CONFIRM accountant]);
  * - the events other services send (`pin.verified`, the courier's) are built here, as their
  *   producers would send them (no queue consumer is bound yet).
  * Uber Direct only in its sandbox, with the Test app's TEST_UBER_DIRECT_* keys; without them the delivery flow is
@@ -163,37 +174,296 @@ describe("pickup, from the summary to the hand-over (real store, auth and vendor
   });
 });
 
-describe("D-131 item 2: the agent's door confirms only a summary marked shown (this Worker's bundle)", () => {
+describe("this Worker's own bundle, through its doors (D-131 item 2, D-138 item 1)", () => {
+  const doors = env as unknown as Record<string, unknown>;
+  const door = (binding: unknown) =>
+    createRpcClient(orderBookingMethods, doors[binding as string] as never, {
+      caller: "agent-orchestrator",
+      methods: ["createDraft", "markSummaryShown", "requestConfirmation"],
+      sleep: () => Promise.resolve(),
+    });
+
+  it("prices a draft with the unconfirmed staging rates (Ontario 13%), live prices from the catalogue", async () => {
+    const d = await door("AGENT_DOOR").createDraft(
+      {
+        userId: USER,
+        vendorId: VENDOR,
+        items: [
+          { productId: PALM, qty: 2 },
+          { productId: PLANTAIN, qty: 1 },
+        ],
+        fulfilment: "pickup",
+        idempotencyKey: key("draft"),
+      },
+      meta(),
+    );
+    // Groceries zero-rated; the chips (prepared_food) and the $2.50 fee at 13%, rounded per line.
+    expect(d.totals).toEqual({
+      itemsSubtotalCents: 1997,
+      itemsTaxCents: 26,
+      feesTaxCents: 33,
+      taxCents: 59,
+      deliveryFeeCents: 0,
+      serviceFeeCents: 250,
+      totalCents: 2306,
+    });
+    // The bundle's Vault stand-in says no saved card: the whole total by payment link.
+    expect(d.paymentPlan).toEqual({ walletCents: 0, linkCents: 2306 });
+  });
+
   it("unmarked: refused at the agent's door, not at Meta Muse's; marked: let through", async () => {
-    const t = real();
-    // The bundle runs on the real clock: draft now, so its summary is fresh there.
-    t.advance(Date.now() - t.now());
-    const d = await draft(t, { fulfilment: "pickup" });
-    const door = (binding: unknown) =>
-      createRpcClient(orderBookingMethods, binding as never, {
-        caller: "agent-orchestrator",
-        methods: ["requestConfirmation"],
-        sleep: () => Promise.resolve(),
-      });
-    const ask = (binding: unknown) =>
+    const d = await door("AGENT_DOOR").createDraft(
+      {
+        userId: USER,
+        vendorId: VENDOR,
+        items: [{ productId: PALM, qty: 1 }],
+        fulfilment: "pickup",
+        idempotencyKey: key("draft"),
+      },
+      meta(),
+    );
+    const ask = (binding: string) =>
       refusal(
         door(binding).requestConfirmation(
           { draftId: d.draftId, summaryHash: d.summaryHash, idempotencyKey: key("c") },
           meta(),
         ),
       );
-    const doors = env as unknown as Record<string, unknown>;
-    expect((await ask(doors["AGENT_DOOR"])).code).toBe("SUMMARY_CHANGED");
-    // Past the check, the bundle prices again and its catalogue is not built (fails closed):
+    expect((await ask("AGENT_DOOR")).code).toBe("SUMMARY_CHANGED");
+    // Past the check, the payment link is the wallet's, which is not bound (fails closed):
     // UNAVAILABLE here only shows the door did not refuse with SUMMARY_CHANGED. The confirmation
     // itself after a mark is proven in test/pg/summary.pg.test.ts; this proves the door's wiring.
-    expect((await ask(doors["MCP_DOOR"])).code).toBe("UNAVAILABLE");
-    await t.h.markSummaryShown(
+    expect((await ask("MCP_DOOR")).code).toBe("UNAVAILABLE");
+    await door("AGENT_DOOR").markSummaryShown(
       { draftId: d.draftId, summaryHash: d.summaryHash, idempotencyKey: key("shown") },
       meta(),
     );
-    expect((await ask(doors["AGENT_DOOR"])).code).toBe("UNAVAILABLE");
-    expect((await t.row(d.draftId)).status).toBe("SUMMARY_SHOWN");
+    expect((await ask("AGENT_DOOR")).code).toBe("UNAVAILABLE");
+    expect((await real().row(d.draftId)).status).toBe("SUMMARY_SHOWN");
+  });
+});
+
+describe("createBookingDraft (D-138 item 2), through this Worker's own bundle", () => {
+  // seed.sql: Fix-It's one free slot, its service (call-out $99, emergency $149), and a paused trade.
+  const FIXIT = "00000000-0000-7000-8000-0000000000b6";
+  const SLOWFIX = "00000000-0000-7000-8000-0000000000b7";
+  const LEAK = "00000000-0000-7000-8000-0000000000f6";
+  const SLOW_LEAK = "00000000-0000-7000-8000-0000000000f7";
+  const PAUSEDFIX = "00000000-0000-7000-8000-0000000000b8";
+  const PAUSED_LEAK = "00000000-0000-7000-8000-0000000000f8";
+  const doors = env as unknown as Record<string, unknown>;
+  const agent = createRpcClient(orderBookingMethods, doors["AGENT_DOOR"] as never, {
+    caller: "agent-orchestrator",
+    methods: ["createBookingDraft"],
+    sleep: () => Promise.resolve(),
+  });
+  const freeSlot = async () => {
+    const from = new Date();
+    const { slots } = await boundClients(env).vendors.getAvailability(
+      {
+        vendorId: FIXIT,
+        range: {
+          from: from.toISOString(),
+          to: new Date(from.getTime() + 7 * 86_400_000).toISOString(),
+        },
+      },
+      meta(),
+    );
+    return must(slots[0]);
+  };
+  const book = (input: {
+    vendorId?: string;
+    serviceId?: string;
+    emergency?: boolean;
+    key?: string;
+    slot: { startsAt: string; endsAt: string };
+    extra?: { quoteId?: string; photoKeys?: string[]; notes?: string };
+  }) =>
+    agent.createBookingDraft(
+      {
+        userId: USER,
+        vendorId: input.vendorId ?? FIXIT,
+        serviceId: input.serviceId ?? LEAK,
+        slotStart: input.slot.startsAt,
+        slotEnd: input.slot.endsAt,
+        emergency: input.emergency ?? false,
+        addressId: ADDRESS_ID,
+        idempotencyKey: input.key ?? key("booking"),
+        ...input.extra,
+      },
+      meta(),
+    );
+
+  it("prices the call-out fee with the staging rates at the customer's address (Ontario), and keeps it", async () => {
+    const slot = await freeSlot();
+    const k = key("booking");
+    const d = await book({ slot, key: k });
+    // Rule 9: the same key answers the same draft, and keeps one booking.
+    expect(await book({ slot, key: k })).toEqual(d);
+    expect((await refusal(book({ slot, key: k, emergency: true }))).code).toBe(
+      "IDEMPOTENCY_KEY_REUSED",
+    );
+    expect(
+      await real().sql("select 1 from orders.bookings where idempotency_key = $1", [k]),
+    ).toHaveLength(1);
+    expect(d).toMatchObject({
+      status: "SUMMARY_SHOWN",
+      vendorName: "Fix-It",
+      serviceName: "Leak repair",
+      slotStart: slot.startsAt,
+      emergency: false,
+      calloutFeeCents: 9900,
+      totals: {
+        itemsSubtotalCents: 9900,
+        itemsTaxCents: 1287,
+        feesTaxCents: 33,
+        taxCents: 1320,
+        deliveryFeeCents: 0,
+        serviceFeeCents: 250,
+        totalCents: 11470,
+      },
+      // The bundle's Vault stand-in says no saved card: by payment link.
+      paymentPlan: { walletCents: 0, linkCents: 11470 },
+    });
+    expect(d.ref).toMatch(/^B[0-9]{4,6}$/);
+    const t = real();
+    expect(
+      await t.sql(
+        "select status, total_cents, commission_bps, user_id from orders.bookings where id = $1",
+        [d.draftId],
+      ),
+    ).toEqual([
+      { status: "SUMMARY_SHOWN", total_cents: 11470, commission_bps: 800, user_id: USER },
+    ]);
+    expect(
+      (
+        await t.sql(
+          "select to_status from orders.status_events where ref_type = 'booking' and ref_id = $1 order by id",
+          [d.draftId],
+        )
+      ).map((r) => (r as { to_status: string }).to_status),
+    ).toEqual(["DRAFT", "SUMMARY_SHOWN"]);
+  });
+
+  it("an emergency charges the emergency call-out fee, under its own summary", async () => {
+    const slot = await freeSlot();
+    const d = await book({ slot, emergency: true });
+    expect(d.summaryHash).not.toBe((await book({ slot })).summaryHash);
+    expect(d).toMatchObject({
+      calloutFeeCents: 14900,
+      totals: { totalCents: 14900 + 1937 + 250 + 33 },
+    });
+  });
+
+  it("refuses a slot that is not free (SLOT_TAKEN), a trade not approved and a service of another trade (VENDOR_CLOSED), what is not built (VALIDATION_FAILED)", async () => {
+    const slot = await freeSlot();
+    const later = {
+      startsAt: new Date(Date.parse(slot.startsAt) + 3_600_000).toISOString(),
+      endsAt: new Date(Date.parse(slot.endsAt) + 3_600_000).toISOString(),
+    };
+    expect((await refusal(book({ slot: later }))).code).toBe("SLOT_TAKEN");
+    // The free slot's start, but not its end: only a whole free slot is offered.
+    const shorter = {
+      startsAt: slot.startsAt,
+      endsAt: new Date(Date.parse(slot.endsAt) - 3_600_000).toISOString(),
+    };
+    expect((await refusal(book({ slot: shorter }))).code).toBe("SLOT_TAKEN");
+    // catalogue answers vendorApproved: false for the paused trade's service.
+    expect((await refusal(book({ vendorId: SLOWFIX, serviceId: SLOW_LEAK, slot }))).code).toBe(
+      "VENDOR_CLOSED",
+    );
+    expect((await refusal(book({ vendorId: SLOWFIX, slot }))).code).toBe("VENDOR_CLOSED");
+    // Approved in catalogue's signals, paused in vendor-service: getVendor refuses.
+    expect((await refusal(book({ vendorId: PAUSEDFIX, serviceId: PAUSED_LEAK, slot }))).code).toBe(
+      "VENDOR_CLOSED",
+    );
+    // A free slot already started (seed.sql), though getAvailability lists it.
+    const now = Date.now();
+    const hour = Math.floor(now / 3_600_000) * 3_600_000;
+    const started = {
+      startsAt: new Date(hour - 3_600_000).toISOString(),
+      endsAt: new Date(hour + 3_600_000).toISOString(),
+    };
+    expect((await refusal(book({ slot: started }))).code).toBe("SLOT_TAKEN");
+    // Not built yet, so refused rather than kept unchecked: a quote, a photo not the customer's
+    // inbound one, a slot that ends before it starts.
+    expect((await refusal(book({ slot, extra: { quoteId: SLOW_LEAK } }))).code).toBe(
+      "VALIDATION_FAILED",
+    );
+    expect(
+      (await refusal(book({ slot, extra: { photoKeys: ["vendor-docs/b6/licence.pdf"] } }))).code,
+    ).toBe("VALIDATION_FAILED");
+    expect(
+      (await refusal(book({ slot: { startsAt: slot.endsAt, endsAt: slot.startsAt } }))).code,
+    ).toBe("VALIDATION_FAILED");
+    expect(
+      await real().sql("select 1 from orders.bookings where vendor_id = any($1)", [
+        [SLOWFIX, PAUSEDFIX],
+      ]),
+    ).toEqual([]);
+  });
+});
+
+describe("D-136: a delivery the courier could not reach is refused before the summary", () => {
+  const delivery = (
+    t: R,
+    input: { userId: string; vendorId: string; productId: string; addressId: string },
+  ) =>
+    refusal(
+      t.h.createDraft(
+        {
+          userId: input.userId,
+          vendorId: input.vendorId,
+          items: [{ productId: input.productId, qty: 1 }],
+          fulfilment: "delivery",
+          addressId: input.addressId,
+          deliveryQuoteId: "00000000-0000-7000-8000-0000000000f1",
+          idempotencyKey: key("draft"),
+        },
+        meta(),
+      ),
+    );
+  const ordersOf = (t: R, userId: string) =>
+    t.sql("select id from orders.orders where user_id = $1", [userId]);
+
+  it("a store with no public phone: NOT_SERVED (Dovo offers pickup), and its pickup draft is priced", async () => {
+    const t = real();
+    expect(
+      (
+        await delivery(t, {
+          userId: USER,
+          vendorId: QUIET,
+          productId: QUIET_OIL,
+          addressId: ADDRESS_ID,
+        })
+      ).code,
+    ).toBe("NOT_SERVED");
+    const pickup = (await t.h.createDraft(
+      {
+        userId: USER,
+        vendorId: QUIET,
+        items: [{ productId: QUIET_OIL, qty: 1 }],
+        fulfilment: "pickup",
+        idempotencyKey: key("draft"),
+      },
+      meta(),
+    )) as DraftOut;
+    expect(pickup).toMatchObject({ status: "SUMMARY_SHOWN", totals: { itemsSubtotalCents: 899 } });
+  });
+
+  it("a customer with no phone (WhatsApp only): PHONE_REQUIRED, nothing written", async () => {
+    const t = real();
+    expect(
+      (
+        await delivery(t, {
+          userId: WA_USER,
+          vendorId: VENDOR,
+          productId: PALM,
+          addressId: WA_ADDRESS,
+        })
+      ).code,
+    ).toBe("PHONE_REQUIRED");
+    expect(await ordersOf(t, WA_USER)).toEqual([]);
   });
 });
 

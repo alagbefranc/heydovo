@@ -1,7 +1,15 @@
 import type { Envelope } from "@heydovo/contracts";
 
 import { refuse } from "../src/refuse";
-import type { Actor, KeyedRow, OrderRow, StatusEventRow, Store, Tx } from "../src/store";
+import type {
+  Actor,
+  BookingRow,
+  KeyedRow,
+  OrderRow,
+  StatusEventRow,
+  Store,
+  Tx,
+} from "../src/store";
 
 /**
  * An in-memory Store for the logic tests. Transactions run one at a time (as the row lock makes
@@ -11,6 +19,7 @@ import type { Actor, KeyedRow, OrderRow, StatusEventRow, Store, Tx } from "../sr
 export interface MemoryState {
   orders: OrderRow[];
   statusEvents: StatusEventRow[];
+  bookings: BookingRow[];
   keyed: Map<string, KeyedRow>;
   events: Envelope[];
   seen: Set<string>;
@@ -33,6 +42,7 @@ export function createMemoryStore() {
   let state: MemoryState = {
     orders: [],
     statusEvents: [],
+    bookings: [],
     keyed: new Map(),
     events: [],
     seen: new Set(),
@@ -43,6 +53,7 @@ export function createMemoryStore() {
   const clone = (s: MemoryState): MemoryState => ({
     orders: copy(s.orders),
     statusEvents: copy(s.statusEvents),
+    bookings: copy(s.bookings),
     keyed: new Map(s.keyed),
     events: [...s.events],
     seen: new Set(s.seen),
@@ -57,6 +68,14 @@ export function createMemoryStore() {
       }
       if (s.orders.some((o) => o.ref === row.ref)) return Promise.resolve(false);
       s.orders.push(copy(row));
+      return Promise.resolve(true);
+    },
+    insertBooking: (row) => {
+      if (s.bookings.some((b) => b.id === row.id || b.idempotencyKey === row.idempotencyKey)) {
+        return Promise.reject(refuse("IDEMPOTENCY_KEY_REUSED"));
+      }
+      if (s.bookings.some((b) => b.ref === row.ref)) return Promise.resolve(false);
+      s.bookings.push(copy(row));
       return Promise.resolve(true);
     },
     saveOrder: (row) => {
@@ -90,6 +109,7 @@ export function createMemoryStore() {
         ),
       ),
     userOrders: (userId) => Promise.resolve(copy(s.orders.filter((o) => o.userId === userId))),
+    userHasBookings: (userId) => Promise.resolve(s.bookings.some((b) => b.userId === userId)),
     ordersToErase: (at, limit) =>
       Promise.resolve(
         copy(

@@ -5,6 +5,7 @@ import { chooseOverCapOption, requestExtraConfirmation } from "./courier";
 import type { Deps } from "./deps";
 import { handleEvent } from "./events";
 import { runDue } from "./jobs";
+import { createBookingDraft } from "./bookings";
 import { AppError } from "./lib/errors";
 import {
   cancel,
@@ -41,18 +42,15 @@ type Work = (
   door?: { markedOnly?: boolean },
 ) => Promise<unknown>;
 
-/** shortcut: the trades bookings are not built yet (CLAUDE.md, "Built (step 13)", open items). */
+/** shortcut: the rest of the trades bookings are not built yet (CLAUDE.md, open items). */
 type Built = Exclude<
   Method,
-  | "createBookingDraft"
-  | "requestBookingConfirmation"
-  | "updateBookingStatus"
-  | "submitFinalQuote"
-  | "listVendorBookings"
+  "requestBookingConfirmation" | "updateBookingStatus" | "submitFinalQuote" | "listVendorBookings"
 >;
 
 export const METHODS: Record<Built, Work> = {
   createDraft,
+  createBookingDraft,
   updateDraft,
   requestConfirmation,
   markSummaryShown,

@@ -59,9 +59,9 @@ export async function withOrder<T>(
 }
 
 /** A remote refusal mapped onto this method's own codes; anything else is rethrown (UNAVAILABLE). */
-function mapRemote(error: unknown, map: Record<string, string>): never {
+export function mapRemote(error: unknown, map: Record<string, string>): never {
   const code = remoteCode(error);
-  const mine = code === undefined ? undefined : map[code];
+  const mine = code === undefined || !Object.hasOwn(map, code) ? undefined : map[code];
   if (mine !== undefined) throw refuse(mine as never);
   throw error;
 }
@@ -148,6 +148,16 @@ async function price(
     dropoff = await deps.clients.users
       .getDeliveryAddress({ userId: input.userId, addressId: input.addressId }, call)
       .catch((error: unknown) => mapRemote(error, { NOT_FOUND: "NOT_SERVED" }));
+    // D-136: the courier must reach both ends, so refuse before the summary. A store with no public
+    // phone delivers nothing (NOT_SERVED: Dovo offers pickup); a customer with no phone at
+    // user-service (WhatsApp only, NOT_FOUND) gets PHONE_REQUIRED: Dovo asks for one or offers pickup.
+    const store = await deps
+      .storeContact(vendor.vendorId, location.locationId, correlationId)
+      .catch((error: unknown) => mapRemote(error, { NOT_FOUND: "NOT_SERVED" }));
+    if (store === undefined) throw refuse("NOT_SERVED");
+    await deps.clients.users
+      .getCourierContact({ userId: input.userId }, call)
+      .catch((error: unknown) => mapRemote(error, { NOT_FOUND: "PHONE_REQUIRED" }));
   }
   if (input.fulfilment === "delivery" && dropoff !== undefined && input.requote !== false) {
     const { best } = await deps.clients.delivery
