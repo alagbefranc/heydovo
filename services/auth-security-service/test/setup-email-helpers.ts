@@ -53,20 +53,23 @@ export function memorySetupEmailStore(
         if (link !== undefined && link.usedAt === undefined) link.usedAt = at;
       }
       ticket.emailUsedAt = at;
-      const expiresAt = new Date(now() + email.linkMinutes * 60_000);
-      store.links.push({
-        id: email.linkId,
-        userId: email.userId,
-        purpose: "email_confirm",
-        refType: undefined,
-        refId: undefined,
-        amountCents: undefined,
-        expiresAt,
-        usedAt: undefined,
-        otpRequired: false,
-        otpVerifiedAt: undefined,
-      });
-      store.linkHashes.set(email.linkId, email.linkTokenHash);
+      const { link } = email;
+      const expiresAt = link === undefined ? undefined : new Date(now() + link.minutes * 60_000);
+      if (link !== undefined && expiresAt !== undefined) {
+        store.links.push({
+          id: link.id,
+          userId: email.userId,
+          purpose: "email_confirm",
+          refType: undefined,
+          refId: undefined,
+          amountCents: undefined,
+          expiresAt,
+          usedAt: undefined,
+          otpRequired: false,
+          otpVerifiedAt: undefined,
+        });
+        store.linkHashes.set(link.id, link.tokenHash);
+      }
       emails.emails.push({
         id: email.factorId,
         userId: email.userId,
@@ -78,7 +81,7 @@ export function memorySetupEmailStore(
         ...(email.added === undefined ? {} : { waitsFrom: new Date(now()) }),
         cancelledAt: undefined,
         cancelledBy: undefined,
-        confirmLinkId: email.linkId,
+        ...(link === undefined ? {} : { confirmLinkId: link.id }),
       });
       if (email.added !== undefined) passkeys.outbox.push(email.added);
       return Promise.resolve({ expiresAt });

@@ -34,8 +34,11 @@ import type { EmailAddressSink } from "./user-service";
  *   (changing it is the factor page's, part 3c), and while an email from the factor page still
  *   waits its 72 hours, confirmed or not (one change at a time, D-104 item 7). A freeze voids the ticket's email use and the confirm link and
  *   cancels the waiting email (src/freeze.ts).
- * Fails closed: without the address key, user-service, notification-service, the link base URL or
- * the store, UNAVAILABLE.
+ * - Save now, confirm later (D-146): without notification-service (until step 17) the address is
+ *   still saved, here and at user-service, but no confirm link is made (nobody would receive it)
+ *   and none is sent; the skip is logged at warn. The email stays unconfirmed and counts for
+ *   nothing (D-105 items 1 and 3) until a confirmation is sent and used (docs/PENDING.md).
+ * Fails closed: without the address key, user-service, the link base URL or the store, UNAVAILABLE.
  */
 
 export const EMAIL_CONFIRM_MINUTES = 24 * 60;
@@ -95,12 +98,16 @@ export async function addEmail(
     setupEmails === undefined ||
     emailHasher === undefined ||
     emailAddresses === undefined ||
-    emailConfirmSender === undefined ||
     linkBaseUrl === undefined
   ) {
     throw invariant("UNAVAILABLE", "setup email: not configured");
   }
   const ticket = await liveEmailTicket(deps, parsed.data.token);
+  // D-146 covers the setup page only: an email from the factor page with no sender would announce
+  // a factor (`security.factor_added`/`_changed`) that can never be confirmed.
+  if (ticket.waits && emailConfirmSender === undefined) {
+    throw invariant("UNAVAILABLE", "factor page email: no confirm sender");
+  }
   await refuseIfHeld(deps, ticket.userId);
   const { addressHash, keyVersion } = await emailHasher.hash(parsed.data.email);
 
@@ -108,8 +115,13 @@ export async function addEmail(
   // keeps one pending slot). The save and the send run after the answer; either failing leaves
   // an email that waits and never counts, as a failed send does.
   const factorId = uuidv7();
-  const token = newLinkToken();
+  const token = emailConfirmSender === undefined ? undefined : newLinkToken();
   const linkId = uuidv7();
+  // No sender (D-146): no link nobody receives.
+  const link =
+    token === undefined
+      ? undefined
+      : { id: linkId, tokenHash: await sha256Hex(token), minutes: EMAIL_CONFIRM_MINUTES };
   const added = await setupEmails.add({
     ticketId: ticket.id,
     userId: ticket.userId,
@@ -117,9 +129,7 @@ export async function addEmail(
     factorStateId: uuidv7(),
     addressHash,
     keyVersion,
-    linkId,
-    linkTokenHash: await sha256Hex(token),
-    linkMinutes: EMAIL_CONFIRM_MINUTES,
+    link,
     ...(ticket.waits
       ? {
           added: factorAdded(
@@ -138,6 +148,14 @@ export async function addEmail(
   // at a time, D-104 item 7: the customer cancels the waiting one first, with its cancel link).
   if (added === "confirmed" || added === "waiting") throw refuse("FORBIDDEN");
 
+  if (emailConfirmSender === undefined || token === undefined) {
+    defer(
+      saveOnly(deps, emailAddresses, parsed.data.email, ticket.userId, factorId, correlationId),
+    );
+    return { ok: true };
+  }
+  const { expiresAt } = added;
+  if (expiresAt === undefined) throw invariant("UNAVAILABLE", "setup email: link without expiry");
   defer(
     saveAndSend(
       deps,
@@ -150,13 +168,38 @@ export async function addEmail(
         addressHash,
         addressKeyVersion: keyVersion,
         confirmUrl: `${linkBaseUrl}${token}`,
-        expiresAt: added.expiresAt.toISOString(),
+        expiresAt: expiresAt.toISOString(),
         idempotencyKey: `email-confirm:${linkId}`,
       },
       correlationId,
     ),
   );
   return { ok: true };
+}
+
+/**
+ * After the answer, with no sender (D-146): the skipped confirmation logged at warn, then the address
+ * to user-service as pending (a failure logged as `email_save_failed`). Never rejects; logs never name the person, the address or its hash.
+ */
+async function saveOnly(
+  deps: SetupEmailDeps,
+  addresses: EmailAddressSink,
+  email: string,
+  userId: string,
+  pendingId: string,
+  correlationId: string,
+): Promise<void> {
+  deps.logger(correlationId).warn("email_confirm_skipped", { reason: "no_sender" });
+  try {
+    await addresses.save(
+      { userId, pendingId, email, idempotencyKey: `email-save:${pendingId}` },
+      correlationId,
+    );
+  } catch (error) {
+    deps.logger(correlationId).error("email_save_failed", {
+      error: error instanceof Error ? error.name : "unknown",
+    });
+  }
 }
 
 /**

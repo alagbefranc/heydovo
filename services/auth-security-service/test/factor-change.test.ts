@@ -232,6 +232,25 @@ async function changeTicket(h: Harness): Promise<string> {
   return registrationTicket;
 }
 
+/** Nothing is deferred: the call refuses before any work. */
+const noDefer = (work: Promise<void>) => void work;
+
+describe("the factor page without notification-service (D-146 covers the setup page only)", () => {
+  it("an email from the factor page is UNAVAILABLE: nothing saved, no event, the ticket unused", async () => {
+    const h = await harness();
+    confirmedEmail(h.d.emails, h.userId);
+    const ticket = await changeTicket(h);
+    h.d.emailConfirmSender = undefined;
+    const before = h.d.emails.emails.length;
+    await expect(
+      createHandlers(h.d).addEmail({ token: ticket, email: "new@example.com" }, meta(), noDefer),
+    ).rejects.toMatchObject({ code: "UNAVAILABLE" });
+    expect(h.d.emails.emails).toHaveLength(before);
+    expect(events(h.d, "security.factor_changed")).toEqual([]);
+    expect(events(h.d, "security.factor_added")).toEqual([]);
+  });
+});
+
 describe("changing a factor never leaves a gap (D-096 item 7, D-099 items 1 and 2)", () => {
   it("an email-only account: the old email counts, and gets the codes, until the new one counts", async () => {
     const h = await harness();

@@ -72,9 +72,7 @@ const newEmail = {
   factorStateId: STATE,
   addressHash: HASH,
   keyVersion: 2,
-  linkId: LINK,
-  linkTokenHash: "cd".repeat(32),
-  linkMinutes: 1440,
+  link: { id: LINK, tokenHash: "cd".repeat(32), minutes: 1440 },
 };
 
 describe("postgresSetupEmailStore.add", () => {
@@ -109,6 +107,23 @@ describe("postgresSetupEmailStore.add", () => {
     expect(values(EMAIL_CONFIRM_LINK_INSERT_SQL)).toEqual([LINK, "cd".repeat(32), USER, 1440]);
     expect(values(EMAIL_FACTOR_INSERT_SQL)).toEqual([FACTOR, USER, HASH, 2, LINK]);
     expect(values(EMAIL_FACTOR_STATE_INSERT_SQL)).toEqual([STATE, USER, FACTOR, false]);
+  });
+
+  it("without a confirm link (no sender yet, D-146): no link row, the email names none, no expiry", async () => {
+    const db = recorder({ [EMAIL_TICKET_USE_SQL]: [{ user_id: USER }] });
+    await expect(
+      postgresSetupEmailStore(db.connect).add({ ...newEmail, link: undefined }),
+    ).resolves.toEqual({ expiresAt: undefined });
+    expect(statements(db)).toEqual([
+      EMAIL_TICKET_USE_SQL,
+      EMAIL_CURRENT_SQL,
+      EMAIL_WAITING_SQL,
+      EMAIL_FACTOR_INSERT_SQL,
+      EMAIL_FACTOR_STATE_INSERT_SQL,
+    ]);
+    const values = (sql: string) => db.queries.find((q) => q.text === sql)?.values;
+    expect(values(EMAIL_FACTOR_INSERT_SQL)).toEqual([FACTOR, USER, HASH, 2, null]);
+    expect(texts(db).at(-1)).toBe("commit");
   });
 
   it("from the factor page: waits, and its security.factor_added row commits or rolls back with it", async () => {
