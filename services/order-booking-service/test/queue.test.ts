@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { onItsQueue } from "../src/events";
+import { notActedOn, onItsQueue } from "../src/events";
 
 /** D-058: a PIN approval or a payment is taken only from its sender's private lane. */
 describe("onItsQueue", () => {
@@ -31,5 +31,24 @@ describe("onItsQueue", () => {
     }
     expect(onItsQueue(inbox, null)).toBe(true);
     expect(on(inbox, "constructor")).toBe(true);
+  });
+});
+
+describe("notActedOn", () => {
+  it("drops what the contracts send this service but it does not act on, and nothing else", () => {
+    for (const type of ["hold.captured", "hold.released", "settings.changed"]) {
+      expect(notActedOn({ type })).toBe(type);
+    }
+    // Acted on, not sent to this service, unknown, or not an event: kept for the lane check.
+    for (const body of [
+      { type: "payment.succeeded" },
+      { type: "pin.verified" },
+      { type: "order.confirmed" },
+      { type: "constructor" },
+      { type: 3 },
+      null,
+    ]) {
+      expect(notActedOn(body)).toBeUndefined();
+    }
   });
 });

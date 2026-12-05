@@ -135,8 +135,9 @@ async function expireBookings(
       }
     }
     after = bookings.at(-1)?.id;
-    if (bookings.length < PAGE) break;
+    if (bookings.length < PAGE) return;
   }
+  deps.logger(correlationId).error("sweep backlog", { bookings: PAGE * MAX_PAGES });
 }
 
 /**

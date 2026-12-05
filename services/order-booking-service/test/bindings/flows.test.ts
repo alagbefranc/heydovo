@@ -2,10 +2,11 @@ import type { Envelope } from "@heydovo/contracts";
 import {
   deliveryServiceMethods,
   orderBookingMethods,
+  walletPaymentsEvents,
   USER_AGENT_ENTRYPOINT,
   userServiceMethods,
 } from "@heydovo/contracts";
-import { createRpcClient } from "@heydovo/sdk";
+import { buildEnvelope, createRpcClient } from "@heydovo/sdk";
 import { createExecutionContext, createMessageBatch, getQueueResult } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
@@ -272,6 +273,34 @@ async function slotIn(days: number) {
   );
   const ahead = (s: { startsAt: string }) => (Date.parse(s.startsAt) - from.getTime()) / 86_400_000;
   return must(slots.find((s) => ahead(s) > days - 1 && ahead(s) <= days));
+}
+/** A wallet event about a booking, as the wallet's lane delivers it to this Worker's queue(). */
+async function walletPaid(data: {
+  userId: string;
+  refId: string;
+  amountCents: number;
+}): Promise<string[]> {
+  const envelope = buildEnvelope(
+    walletPaymentsEvents["payment.succeeded"],
+    {
+      data: { ...data, refType: "booking", method: "link" },
+      actor: { kind: "system" },
+      correlationId: uuidv7(),
+      idempotencyKey: key("evt"),
+    },
+    Date.now,
+  );
+  const batch = createMessageBatch("heydovo-local-order-booking-service-from-wallet", [
+    {
+      id: "m0",
+      timestamp: Date.now(),
+      attempts: 1,
+      body: JSON.parse(JSON.stringify(envelope)) as unknown,
+    },
+  ]);
+  const ctx = createExecutionContext();
+  await worker.queue(batch, env, ctx);
+  return (await getQueueResult(batch, ctx)).explicitAcks;
 }
 const bookingInput = (slot: { startsAt: string; endsAt: string }) => ({
   userId: USER,
@@ -674,6 +703,7 @@ describe("createBookingDraft (D-138 item 2), through this Worker's own bundle", 
       draftId: string;
       ref: string;
       summaryHash: string;
+      totals: { totalCents: number };
     }
     // Ontario's 13% as staging's unconfirmed table (the logic deps' rates have no trade_service),
     // and the wallet's typed fake for the link (Stripe is the next describe's).
@@ -711,6 +741,11 @@ describe("createBookingDraft (D-138 item 2), through this Worker's own bundle", 
     const status = async (id: string) =>
       (await t.sql("select status from orders.bookings where id = $1", [id]))[0];
     expect(await status(second.draftId)).toEqual({ status: "SUMMARY_SHOWN" });
+    // Money that is not the booking's (another amount, another person) confirms nothing (rule 8).
+    const paid = { userId: USER, refId: first.draftId, amountCents: first.totals.totalCents };
+    expect(await walletPaid({ ...paid, amountCents: paid.amountCents - 1 })).toEqual(["m0"]);
+    expect(await walletPaid({ ...paid, userId: WA_USER })).toEqual(["m0"]);
+    expect(await status(first.draftId)).toEqual({ status: "AWAITING_PAYMENT" });
     // Both end 30 minutes on (the summary's window, the link's life): live up to that moment, then
     // EXPIRED by the sweep.
     expect(Date.parse(out.expiresAt)).toBe(t.now() + 30 * MINUTE);
@@ -721,6 +756,9 @@ describe("createBookingDraft (D-138 item 2), through this Worker's own bundle", 
     t.advance(1);
     await t.h.runDue(SWEEP);
     expect(await status(second.draftId)).toEqual({ status: "EXPIRED" });
+    expect(await status(first.draftId)).toEqual({ status: "EXPIRED" });
+    // Paid too late: not brought back (logged for ops; its return is not built).
+    expect(await walletPaid(paid)).toEqual(["m0"]);
     expect(await status(first.draftId)).toEqual({ status: "EXPIRED" });
   });
 });

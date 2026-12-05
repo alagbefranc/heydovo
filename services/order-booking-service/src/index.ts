@@ -14,7 +14,7 @@ import { Config } from "./config";
 import { hyperdriveConnect, postgresDb, postgresStore } from "./db";
 import { CLIENT_METHODS, defaultSettings, noTaxRates, noVault, pickupStoreContact } from "./deps";
 import type { Clients, Deps } from "./deps";
-import { onItsQueue } from "./events";
+import { notActedOn, onItsQueue } from "./events";
 import { autoAcceptVendors } from "./auto";
 import { createHandlers } from "./handlers";
 import type { Handlers } from "./handlers";
@@ -298,6 +298,12 @@ export default {
     const log = createLogger({ service: serviceNameOf(env), correlationId: uuidv7() });
     for (const message of batch.messages) {
       try {
+        const ignored = notActedOn(message.body);
+        if (ignored !== undefined) {
+          log.info("event_not_acted_on", { type: ignored });
+          message.ack();
+          continue;
+        }
         if (!onItsQueue(batch.queue, message.body)) {
           log.error("event_on_wrong_queue", { queue: batch.queue });
           throw new Error("event on the wrong queue");

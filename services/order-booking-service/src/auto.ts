@@ -1,6 +1,7 @@
 import type { VendorActor } from "@heydovo/contracts";
 import type { z } from "zod";
 
+import { SYSTEM } from "./deps";
 import type { Deps } from "./deps";
 import type { OrderRow } from "./store";
 import { accept, markReady } from "./vendor";
@@ -32,6 +33,11 @@ export async function autoStep(deps: Deps, order: OrderRow, correlationId: strin
     order.status === "CONFIRMED" ||
     (order.status === "PREPARING" && deps.now() >= order.updatedAt.getTime() + AUTO_READY_AFTER_MS);
   if (!due) return;
+  // Ready only after the sample shop's own accept, never one a person made (D-141: accept, then ready).
+  if (order.status === "PREPARING") {
+    const events = await deps.store.tx(SYSTEM, (tx) => tx.statusEvents("order", order.id));
+    if (events.at(-1)?.staffId !== AUTO_STAFF_ID) return;
+  }
   // The vendor's status from vendor-service, as for a person's tap (D-040).
   const vendor = await deps.clients.vendors.getVendor(
     { vendorId: order.vendorId },

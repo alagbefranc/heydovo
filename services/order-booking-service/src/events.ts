@@ -1,6 +1,7 @@
 import {
   authSecurityEvents,
   deliveryServiceEvents,
+  EVENTS,
   orderBookingEvents,
   reviewsDisputesEvents,
   userServiceEvents,
@@ -427,6 +428,20 @@ const LANES: Readonly<Record<string, string>> = {
  * only from that sender's private lane, which only it can send to; a lane carries nothing else.
  * Anything else, and a type this service does not consume, belongs on the ordinary inbox.
  */
+/**
+ * An event the contracts send this service that it does not act on yet (`hold.captured`,
+ * `settings.changed`, …): acknowledged and dropped, so it never fills the dead-letter queue and
+ * hides a real failure there. It changes nothing here, so where it came from does not matter.
+ */
+export function notActedOn(body: unknown): string | undefined {
+  const type = (body as { type?: unknown } | null)?.type;
+  if (typeof type !== "string" || Object.hasOwn(CONSUMED, type) || !Object.hasOwn(EVENTS, type)) {
+    return undefined;
+  }
+  const def = EVENTS[type as keyof typeof EVENTS];
+  return (def.consumers as readonly string[]).includes("order-booking-service") ? type : undefined;
+}
+
 export function onItsQueue(queue: string, body: unknown): boolean {
   const type = (body as { type?: unknown } | null)?.type;
   const def =

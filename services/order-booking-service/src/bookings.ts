@@ -7,7 +7,7 @@ import type { Deps } from "./deps";
 import { uuidv7 } from "./lib/ids";
 import { move } from "./machine";
 import { priceOrder } from "./money";
-import { mapRemote, markedShown, paymentLinks, planFor, userActor, withBooking } from "./orders";
+import { mapRemote, markedShown, paymentLinks, userActor, withBooking } from "./orders";
 import { refuse } from "./refuse";
 import type { BookingRow, Tx } from "./store";
 import { bookingSummaryHash } from "./summary";
@@ -44,6 +44,12 @@ async function insertWithRef(tx: Tx, booking: BookingRow): Promise<void> {
   }
   throw new Error("no free booking ref");
 }
+
+/**
+ * A booking is paid by payment link only for now: a PIN hold for a booking has no `pin.verified`
+ * path yet (docs/PENDING.md), so a PIN link would leave the customer with nothing happening.
+ */
+const linkOnly = (totalCents: number) => ({ walletCents: 0, linkCents: totalCents });
 
 export async function createBookingDraft(
   deps: Deps,
@@ -99,7 +105,7 @@ export async function createBookingDraft(
       serviceFeeCents: settings.serviceFeeCents,
       rates,
     });
-    const paymentPlan = await planFor(deps, input.userId, totals.totalCents, correlationId);
+    const paymentPlan = linkOnly(totals.totalCents);
     const summaryHash = await bookingSummaryHash({
       vendorId: input.vendorId,
       serviceId: input.serviceId,
@@ -237,13 +243,8 @@ export async function requestBookingConfirmation(
       return b;
     };
     const booking = check(await deps.store.tx(SYSTEM, (tx) => tx.booking(input.draftId)));
-    const plan = await planFor(deps, booking.userId, booking.totals.totalCents, correlationId);
-    if (
-      plan.walletCents !== booking.paymentPlan.walletCents ||
-      plan.linkCents !== booking.paymentPlan.linkCents
-    ) {
-      throw refuse("SUMMARY_CHANGED");
-    }
+    // Link only (below); a draft priced otherwise is not confirmed.
+    if (booking.paymentPlan.walletCents !== 0) throw refuse("SUMMARY_CHANGED");
     await deps.clients.vendors
       .holdSlot(
         {
@@ -292,9 +293,11 @@ export async function requestBookingConfirmation(
 }
 
 /**
- * Paid (the link's `payment.succeeded`, or a PIN hold): BOOKED and `booking.confirmed`, which
- * books the slot at vendor-service and tells the customer. Money for a booking no longer awaiting
- * it is logged for ops (never kept silently; its refund is part of the BookingWorkflow, not built).
+ * Paid (the link's `payment.succeeded`, or its `hold.created`): BOOKED and `booking.confirmed`,
+ * which tells the customer. The slot is not booked at vendor-service: no consumer there yet, so its
+ * hold lapses after 30 minutes (docs/PENDING.md, a contract change for the owner). Money that does
+ * not match (another user, another amount) or arrives for a booking no longer awaiting it is logged
+ * as an error for ops; its automatic return is not built (docs/PENDING.md).
  */
 export async function bookingPaid(
   deps: Deps,
@@ -308,17 +311,21 @@ export async function bookingPaid(
     deps,
     bookingId,
     async (tx, booking) => {
-      if (booking.userId !== userId) return;
+      const unmatched = (why: string) => {
+        deps.logger(event.correlationId).error("unmatched payment", {
+          bookingId: booking.id,
+          amountCents,
+          why,
+        });
+      };
       const plan = booking.paymentPlan;
-      if (amountCents !== plan.linkCents + plan.walletCents) return;
+      if (booking.userId !== userId || amountCents !== plan.linkCents + plan.walletCents) {
+        unmatched(booking.userId !== userId ? "user" : "amount");
+        return;
+      }
       if (holdId !== undefined && booking.holdId === undefined) booking.holdId = holdId;
       if (booking.status !== "AWAITING_PAYMENT") {
-        if (booking.status !== "BOOKED") {
-          deps.logger(event.correlationId).error("unmatched payment", {
-            bookingId: booking.id,
-            amountCents,
-          });
-        }
+        if (booking.status !== "BOOKED") unmatched("status");
         return;
       }
       await moveBooking(tx, deps.now, booking, "BOOKED", "system");
