@@ -50,7 +50,7 @@ Kinds: **secret** (encrypted Worker secret / Secrets Store), **var** (plain Wran
 | | AGENT_VOICE | binding | agent-orchestrator voice entrypoint |
 | agent-orchestrator | No model provider variables | — | No Telnyx key and no OpenAI variables for the conversation (D-077, D-078 rule 1): the model, the consent classifier included, is reached only through messaging-gateway's relay. `AI_GATEWAY_URL`, `CF_AIG_TOKEN`, `OPENAI_API_KEY`, `OPENAI_MODEL` and `OPENAI_FALLBACK_MODEL` were removed from this service |
 | | Binding to messaging-gateway's relay entrypoint | binding | The model relay (D-078 rule 1); agent-orchestrator is its only caller |
-| | AGENT_ENABLED | var | The step 16 feature flag: `"true"` turns the conversation on; anything else acks every `message.received` and sends nothing. `"false"` in wrangler.jsonc for local and staging |
+| | AGENT_ENABLED | var | The step 16 feature flag: `"true"` turns the conversation on; anything else acks every `message.received` and sends nothing. `"false"` in wrangler.jsonc for local, `"true"` for staging (D-139 item 2) |
 | | HEYDOVO_NUMBER_E164 | var | Hey Dovo's own number (public), the one phone number the reply filter lets through (docs/ALGORITHMS.md §23) |
 | | CONVERSATION | binding | Durable Object namespace |
 | | Bindings to user, auth, vendor, catalogue, order-booking, delivery, reviews, wallet `AgentReadApi` | binding | Never wallet money entrypoints |

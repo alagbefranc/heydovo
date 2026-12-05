@@ -281,7 +281,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: pnpm exec wrangler deploy --env staging
       # Binds messaging-gateway's relay, catalogue, order-booking, user, vendor, delivery and
-      # auth-security. AGENT_ENABLED stays "false" in its wrangler.jsonc: deployed, it acks and sends nothing.
+      # auth-security. AGENT_ENABLED is "true" in its env.staging (D-139 item 2): deployed, it answers whoever texts the staging number.
       - name: Deploy agent-orchestrator
         id: agent-orchestrator
         if: ${{ !cancelled() && steps.messaging-gateway.outcome == 'success' && steps.catalogue-quotes-service.outcome == 'success' && steps.order-booking-service.outcome == 'success' && steps.user-service.outcome == 'success' && steps.vendor-service.outcome == 'success' && steps.delivery-service.outcome == 'success' && steps.auth-security-service.outcome == 'success' }}

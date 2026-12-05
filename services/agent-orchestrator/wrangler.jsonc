@@ -4,7 +4,7 @@
   // The message.received consumer on this service's inbox, one ConversationDO per sender, the model only
   // through messaging-gateway's relay (AgentOrchestratorRelayApi, infra/bindings/allow-list.json, D-116),
   // and message.send to messaging-gateway's inbox. No Telnyx or OpenAI key (D-078 rule 1). The
-  // conversation is off until AGENT_ENABLED is "true" (feature flag, off everywhere). No route.
+  // conversation is off until AGENT_ENABLED is "true" (feature flag: on for staging only, D-139; off elsewhere). No route.
   // Phase 2 and 3: the `agent` schema through Hyperdrive (svc_agent_app), catalogue-quotes
   // (AgentOrchestratorApi) and order-booking (AgentApi), neither guarded; handoff.* to admin-service
   // and notification-service, privacy.erasure_completed to user-service; retention daily.
@@ -88,7 +88,8 @@
         "SERVICE_NAME": "agent-orchestrator",
         "ENVIRONMENT": "staging",
         "LOG_LEVEL": "info",
-        "AGENT_ENABLED": "false",
+        // D-139 item 2: on staging the agent answers whoever texts the staging number.
+        "AGENT_ENABLED": "true",
         "HEYDOVO_NUMBER_E164": "+14375633122",
       },
       "durable_objects": {
