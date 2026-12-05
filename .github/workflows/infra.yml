@@ -24,6 +24,9 @@ on:
       - "scripts/db-test.sh"
       - "scripts/check-*.py"
       - "scripts/staff-roles.py"
+      - "scripts/staging-seed.py" # loaded and run by check-staging-seed.py
+      - "services/vendor-service/src/db.ts" # its statements run by the staging seed
+      - "services/catalogue-quotes-service/src/db.ts"
       - "scripts/db-roles.py" # loaded and tested by check-db-roles.py
       - "scripts/db-connection.sh"
       - ".github/workflows/infra.yml"
@@ -39,6 +42,9 @@ on:
       - "scripts/db-test.sh"
       - "scripts/check-*.py"
       - "scripts/staff-roles.py"
+      - "scripts/staging-seed.py" # loaded and run by check-staging-seed.py
+      - "services/vendor-service/src/db.ts" # its statements run by the staging seed
+      - "services/catalogue-quotes-service/src/db.ts"
       - "scripts/db-roles.py" # loaded and tested by check-db-roles.py
       - "scripts/db-connection.sh"
       - ".github/workflows/infra.yml"
