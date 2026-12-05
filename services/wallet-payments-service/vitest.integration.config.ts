@@ -63,7 +63,7 @@ export default defineConfig({
               },
             },
             {
-              // The wallet as Wrangler deploys it, with a made-up secret key (`sk_test_`): refused.
+              // The wallet as Wrangler deploys it, with a made-up secret key (`sk_test_`), as `local`: refused (only staging takes one, D-140).
               name: "heydovo-wallet-payments-service-it",
               modules: true,
               scriptPath: it.walletScript,

@@ -49,9 +49,12 @@
       "name": "heydovo-wallet-payments-service-staging",
       "workers_dev": false,
       "preview_urls": false,
-      // No route yet: the Stripe webhook's host (POST /webhooks/stripe) needs a `routes` row on
-      // infra/bindings/allow-list.json, which is the owner's approval (docs/PENDING.md "Second
-      // staging deploy"). The three Stripe secrets are set with Wrangler after the first deploy.
+      // The Stripe webhook host (D-140, docs/THREAT_MODEL.md boundary 1): Stripe's platform and
+      // Connect endpoints both post to https://wallet-staging.heydovo.com/webhooks/stripe; only
+      // that path and GET /health answer, every other path 404 (src/index.ts). Staging only: no
+      // production route. Cloudflare creates the DNS record and certificate (custom domain).
+      // The three Stripe secrets are set with Wrangler; staging may take a `sk_test_` key (D-140).
+      "routes": [{ "pattern": "wallet-staging.heydovo.com", "custom_domain": true }],
       "triggers": { "crons": ["17 5 * * *"] },
       "vars": {
         "SERVICE_NAME": "wallet-payments-service",
