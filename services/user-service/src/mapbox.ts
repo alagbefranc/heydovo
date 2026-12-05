@@ -17,6 +17,8 @@ import type { Geocoder } from "./deps";
  *   included) throws, so addAddress answers UNAVAILABLE.
  * - A match counts only if it is an address in Canada with `exact` or `high` confidence; anything
  *   else is no match (`undefined`): addAddress answers VALIDATION_FAILED and the agent asks again.
+ * - The match's own city (`context.place.name`) and province (`context.region.region_code`), when
+ *   given, are answered with it for the served-area check (D-141).
  */
 
 export const MAPBOX_URL = "https://api.mapbox.com/search/geocode/v6/forward";
@@ -36,6 +38,8 @@ const Feature = z.looseObject({
     context: z
       .looseObject({
         country: z.looseObject({ country_code: z.string().max(5) }).optional(),
+        region: z.looseObject({ region_code: z.string().max(10).nullish() }).nullish(),
+        place: z.looseObject({ name: z.string().max(200).nullish() }).nullish(),
       })
       .optional(),
   }),
@@ -160,7 +164,14 @@ export function mapboxGeocoder(options: MapboxOptions): Geocoder {
           return undefined;
         }
         const [lng, lat] = match.geometry.coordinates;
-        return { point: { lat, lng }, placeId: match.properties.mapbox_id };
+        const city = match.properties.context.place?.name ?? undefined;
+        const province = match.properties.context.region?.region_code ?? undefined;
+        return {
+          point: { lat, lng },
+          placeId: match.properties.mapbox_id,
+          ...(city === undefined ? {} : { city }),
+          ...(province === undefined ? {} : { province }),
+        };
       } catch (error) {
         const reason = error instanceof GeocodeFailed ? error.reason : "malformed";
         log.error(MAPBOX_FAILED, { reason, status });
