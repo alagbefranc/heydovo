@@ -40,6 +40,9 @@
         "SERVICE_NAME": "user-service",
         "ENVIRONMENT": "staging",
         "LOG_LEVEL": "info",
+        // D-141: the cities addAddress serves on staging (PROVINCE:city, comma-separated). Read on
+        // staging only; production and local refuse until admin-service's launch regions exist.
+        "SERVED_CITIES_STAGING": "ON:toronto",
       },
       // heydovo-staging-users (the role-password job; svc_user_app, query caching off).
       "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "06e5316a6875429d8da5d570d6162c34" }],

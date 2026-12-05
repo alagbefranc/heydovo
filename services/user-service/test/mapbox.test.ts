@@ -87,6 +87,44 @@ describe("the Mapbox geocoder", () => {
     expect(new URL(must(t.requests[0]).url).searchParams.get("language")).toBe("en");
   });
 
+  it("answers the geocoded city and province from the match's context (D-141)", async () => {
+    const t = setup(() =>
+      json({
+        type: "FeatureCollection",
+        features: [
+          feature({
+            context: {
+              country: { country_code: "CA" },
+              region: { name: "Ontario", region_code: "ON" },
+              place: { name: "Toronto" },
+            },
+          }),
+        ],
+      }),
+    );
+    await expect(t.geocoder.geocode(ADDRESS, "en")).resolves.toMatchObject({
+      city: "Toronto",
+      province: "ON",
+    });
+  });
+
+  it("a place without a name or a null region code is still a match, with no city or province", async () => {
+    const t = setup(() =>
+      json({
+        type: "FeatureCollection",
+        features: [
+          feature({
+            context: { country: { country_code: "CA" }, region: { region_code: null }, place: {} },
+          }),
+        ],
+      }),
+    );
+    const found = await t.geocoder.geocode(ADDRESS, "en");
+    expect(found).toBeDefined();
+    expect(found).not.toHaveProperty("city");
+    expect(found).not.toHaveProperty("province");
+  });
+
   it("a high-confidence match counts; medium, low, none, or not an address is no match", async () => {
     for (const [body, expected] of [
       [{ features: [feature({}, "high")] }, true],

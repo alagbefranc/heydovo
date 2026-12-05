@@ -2,6 +2,7 @@ import type { Address, Envelope, EventDef, Locale, Point, UserProfile } from "@h
 import { buildEnvelope } from "@heydovo/sdk";
 import type { z } from "zod";
 
+import type { Config } from "./config";
 import { hex } from "./lib/bytes";
 import type { Logger } from "./lib/logger";
 import { refuse } from "./refuse";
@@ -14,12 +15,19 @@ export interface Geocoder {
     address: Address,
     language: Locale,
     log: Logger,
-  ): Promise<{ point: Point; placeId?: string } | undefined>;
+  ): Promise<(Place & { placeId?: string }) | undefined>;
+}
+
+/** Where a geocoded address is: its point, and Mapbox's city and province when it gave them. */
+export interface Place {
+  point: Point;
+  city?: string;
+  province?: string;
 }
 
 /** admin-service's launch regions (step 19). Throws when it cannot answer: fail closed. */
 export interface ServedArea {
-  contains(point: Point): Promise<boolean>;
+  contains(place: Place): Promise<boolean>;
 }
 
 /** order-booking's open orders and bookings for a user (step 13). Throws when it cannot answer. */
@@ -51,6 +59,24 @@ const notYet = (what: string) => () => Promise.reject(new Error(`${what} is not 
  * stays unflagged (logged at error each day) in a deployed Worker until then.
  */
 export const noServedArea: ServedArea = { contains: notYet("the served-area check") };
+
+/**
+ * D-141 item (a): on staging only, the cities in SERVED_CITIES_STAGING, matched on the geocoded
+ * city and province (not what the user typed); a place without both is not served. Production and
+ * local keep the fail-closed stand-in until admin-service exists, whatever the setting says.
+ */
+export function servedAreaFor(config: Config): ServedArea {
+  const cities = config.SERVED_CITIES_STAGING;
+  if (config.ENVIRONMENT !== "staging" || cities === undefined) return noServedArea;
+  return {
+    contains: ({ city, province }) =>
+      Promise.resolve(
+        city !== undefined &&
+          province !== undefined &&
+          cities.includes(`${province}:${city.normalize("NFC").trim().toLowerCase()}`),
+      ),
+  };
+}
 export const noOpenOrders: OpenOrders = { hasOpen: notYet("the open-orders check") };
 export const noReviewItems: ReviewItems = { openErasureOverdue: notYet("the review queue") };
 
