@@ -73,7 +73,7 @@ export function setup(options: { geocoded?: { lat: number; lng: number } | null 
       },
     },
     servedArea: {
-      contains(point) {
+      contains({ point }) {
         if (control.servedFails) return Promise.reject(new Error("down"));
         return Promise.resolve(metresBetween(point, CENTRE) <= RADIUS_M);
       },
