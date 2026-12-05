@@ -64,6 +64,10 @@ run "private_lanes_for_pin_and_money_events" {
     )
     error_message = "order-booking gets payment and PIN approval events only through private lanes."
   }
+  assert {
+    condition     = alltrue([for lane in module.platform.lanes : lane.retention_seconds == 1209600])
+    error_message = "Every private lane keeps a message 14 days, the maximum (D-144)."
+  }
 }
 
 run "the_recheck_queue_keeps_nothing_past_24_hours" {
