@@ -188,6 +188,51 @@ describe("tool registry", () => {
     });
   });
 
+  it("reads a postal code as people type it (no space, lower case, a dash); not a made-up one", async () => {
+    const { state } = withSummary(NOW);
+    const ctx = context({ state, message: text("R3V0A6") });
+    const address = (postalCode: string) =>
+      JSON.stringify({
+        field: "address",
+        language: null,
+        name: null,
+        address: {
+          line1: "1 Main St",
+          line2: null,
+          city: "Toronto",
+          province: "ON",
+          postalCode,
+          notes: null,
+        },
+      });
+    // Past the arguments check: no profile here, so the runner answers account_unavailable.
+    for (const typed of ["R3V0A6", "r3v 0a6", "R3V-0A6", " m5v3l9 "])
+      expect((await runTool("save_onboarding_field", address(typed), ctx)).result).toMatchObject({
+        error: "account_unavailable",
+      });
+    // An empty unit line or note means none, as null does.
+    const blanks = JSON.stringify({
+      field: "address",
+      language: null,
+      name: null,
+      address: {
+        line1: "1 Main St",
+        line2: "",
+        city: "Toronto",
+        province: "ON",
+        postalCode: "M5V3L9",
+        notes: " ",
+      },
+    });
+    expect((await runTool("save_onboarding_field", blanks, ctx)).result).toMatchObject({
+      error: "account_unavailable",
+    });
+    for (const typed of ["12345", "R3V0A", "R3V0A66", "D3V0A6", 123456 as unknown as string])
+      expect((await runTool("save_onboarding_field", address(typed), ctx)).result).toMatchObject({
+        error: "invalid_arguments",
+      });
+  });
+
   it("an item handle inside a list must be one this conversation was given", async () => {
     const { state } = withSummary(NOW);
     state.handles["store_1"] = "019a0000-0000-7000-8000-000000000001";
