@@ -108,7 +108,11 @@
           "service": "heydovo-catalogue-quotes-service-staging",
           "entrypoint": "AgentOrchestratorApi",
         },
-        // ORDER_BOOKING comes with order-booking-service's staging block (it has none yet).
+        {
+          "binding": "ORDER_BOOKING",
+          "service": "heydovo-order-booking-service-staging",
+          "entrypoint": "AgentApi",
+        },
         {
           "binding": "USER_SERVICE",
           "service": "heydovo-user-service-staging",

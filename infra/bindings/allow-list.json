@@ -12,7 +12,7 @@
     "vendor-service is guarded since D-126 item 4: api-gateway binds its VendorPortalApi, catalogue-quotes-service its CatalogueApi, notification-service its NotificationApi; OrderBookingApi to order-booking-service (its caller, bound since step 13; D-126 item 4); AgentApi to agent-orchestrator and WalletApi to wallet-payments-service (D-128 items 2 and 5: getPickupLocation, getAvailability; getPayoutContact); AdminApi gets a row when admin-service binds it.",
     "Changing this file needs the owner's approval.",
     "resources: the real KV namespaces (by id), R2 buckets (by name), Hyperdrive configs (by id) and Secrets Store secrets (by store id/secret name), each with the only Workers that may bind it ('*' = every service); env blocks may bind nothing unlisted, and the top level (local development) only made-up ids: no 32-character hex id and no heydovo- bucket. Hyperdrive ids are added after the role-password job prints them.",
-    "routes: the only hostnames each Worker may serve, per environment (internal services have none, docs/AUTH.md; messaging-gateway has its Telnyx webhook host, step 8). Every Worker sets workers_dev and preview_urls to false. The website has www-staging only: heydovo.com and www.heydovo.com keep the owner's current landing page until the production cut-over (step 23).",
+    "routes: the only hostnames each Worker may serve, per environment (internal services have none, docs/AUTH.md; messaging-gateway has its Telnyx webhook host, step 8; wallet-payments-service its Stripe webhook host on staging only, D-140). Every Worker sets workers_dev and preview_urls to false. The website has www-staging only: heydovo.com and www.heydovo.com keep the owner's current landing page until the production cut-over (step 23).",
     "send_email: the only Workers that may send email; their bindings name no address (a recipient is a Worker secret).",
     "r2-backup (D-061): reads docs and evidence, and is the only Worker that binds the backup buckets; its two erase entrypoints are BACKUP_ENTRYPOINTS in packages/contracts (a test keeps them equal).",
     "notification-service (D-094 item 4): its AuthSecurityEmailApi entrypoint (sendSecurityCode, the emailed security code; packages/contracts NOTIFICATION_SECURITY_ENTRYPOINT) is bound by auth-security-service alone; notification-service is a guarded service, so a binding to any other of its entrypoints, or with none, is refused.",
@@ -181,6 +181,9 @@
     },
     "messaging-gateway": {
       "staging": ["messaging-staging.heydovo.com"]
+    },
+    "wallet-payments-service": {
+      "staging": ["wallet-staging.heydovo.com"]
     }
   },
   "send_email": ["ops-monitor"],

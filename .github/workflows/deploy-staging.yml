@@ -7,9 +7,12 @@ name: Deploy staging
 # schedules). The website goes before ops-monitor, whose staging HEALTH_URLS list it. Then
 # user-service and auth-security-service (steps 6 and 7; internal, no public route, so no /health
 # check here), user-service first since auth-security binds it. Then messaging-gateway (step 8):
-# Telnyx's webhook at messaging-staging.heydovo.com, no /health check here (ops-monitor checks it). None of their
+# Telnyx's webhook at messaging-staging.heydovo.com, no /health check here (ops-monitor checks it).
+# Then the services the conversation calls, callees before callers: vendor-service,
+# catalogue-quotes-service, delivery-service, wallet-payments-service, order-booking-service and
+# agent-orchestrator (steps 9 to 13 and 16; internal, no route, no /health check). None of their
 # secrets are set by CI: they are set once with Wrangler after the first deploy (D-107;
-# docs/PENDING.md "First staging deploy" and "First staging deploy (step 8)").
+# docs/PENDING.md "First staging deploy", "First staging deploy (step 8)" and "Second staging deploy").
 # Needs two secrets on the GitHub environment "dev", which is the staging deploy environment (D-055):
 # CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID. The GitHub name `dev` is the owner's choice; it is not a
 # hosted dev environment (there is none, D-053), so do not rename it without the owner.
@@ -36,6 +39,12 @@ on:
       - "services/user-service/**"
       - "services/auth-security-service/**"
       - "services/messaging-gateway/**"
+      - "services/vendor-service/**"
+      - "services/catalogue-quotes-service/**"
+      - "services/delivery-service/**"
+      - "services/wallet-payments-service/**"
+      - "services/order-booking-service/**"
+      - "services/agent-orchestrator/**"
       - "pnpm-lock.yaml"
       - ".github/workflows/deploy-staging.yml"
 
@@ -188,6 +197,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: pnpm exec wrangler deploy --env staging
       - name: Deploy r2-backup
+        id: r2-backup
         if: ${{ !cancelled() && steps.bindings.outcome == 'success' }}
         working-directory: infra/workers/r2-backup
         env:
@@ -209,6 +219,7 @@ jobs:
         working-directory: services/auth-security-service
         run: sha256sum --check --strict argon2.wasm.sha256
       - name: Deploy auth-security-service
+        id: auth-security-service
         if: ${{ !cancelled() && steps.argon2-wasm.outcome == 'success' }}
         working-directory: services/auth-security-service
         env:
@@ -219,8 +230,61 @@ jobs:
       # secrets are set after the first deploy (docs/PENDING.md). ops-monitor's HEALTH_URLS lists it:
       # a later merge that adds a required secret makes it answer 503 (a DOWN email) until it is set.
       - name: Deploy messaging-gateway
+        id: messaging-gateway
         if: ${{ !cancelled() && steps.bindings.outcome == 'success' }}
         working-directory: services/messaging-gateway
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: pnpm exec wrangler deploy --env staging
+      # The services the conversation calls (steps 9 to 13 and 16): internal, no route, so no
+      # /health over HTTP, as user-service and auth-security above. Callees before callers: a step
+      # runs only once every Worker it binds deployed in this run, so a caller never deploys against
+      # a callee that failed. Their secrets are set with Wrangler after the first deploy (D-107;
+      # docs/PENDING.md "Second staging deploy"); none is set by CI.
+      # vendor-service binds r2-backup's DocsCopiesApi.
+      - name: Deploy vendor-service
+        id: vendor-service
+        if: ${{ !cancelled() && steps.r2-backup.outcome == 'success' }}
+        working-directory: services/vendor-service
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: pnpm exec wrangler deploy --env staging
+      - name: Deploy catalogue-quotes-service
+        id: catalogue-quotes-service
+        if: ${{ !cancelled() && steps.vendor-service.outcome == 'success' }}
+        working-directory: services/catalogue-quotes-service
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: pnpm exec wrangler deploy --env staging
+      - name: Deploy delivery-service
+        id: delivery-service
+        if: ${{ !cancelled() && steps.bindings.outcome == 'success' }}
+        working-directory: services/delivery-service
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: pnpm exec wrangler deploy --env staging
+      # Binds auth-security's WalletApi. Route: wallet-staging.heydovo.com for Stripe's webhooks (D-140).
+      - name: Deploy wallet-payments-service
+        id: wallet-payments-service
+        if: ${{ !cancelled() && steps.auth-security-service.outcome == 'success' }}
+        working-directory: services/wallet-payments-service
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: pnpm exec wrangler deploy --env staging
+      # Binds delivery, auth-security, vendor, user and catalogue (not the wallet yet).
+      - name: Deploy order-booking-service
+        id: order-booking-service
+        if: ${{ !cancelled() && steps.delivery-service.outcome == 'success' && steps.auth-security-service.outcome == 'success' && steps.vendor-service.outcome == 'success' && steps.user-service.outcome == 'success' && steps.catalogue-quotes-service.outcome == 'success' }}
+        working-directory: services/order-booking-service
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: pnpm exec wrangler deploy --env staging
+      # Binds messaging-gateway's relay, catalogue, order-booking, user, vendor, delivery and
+      # auth-security. AGENT_ENABLED stays "false" in its wrangler.jsonc: deployed, it acks and sends nothing.
+      - name: Deploy agent-orchestrator
+        id: agent-orchestrator
+        if: ${{ !cancelled() && steps.messaging-gateway.outcome == 'success' && steps.catalogue-quotes-service.outcome == 'success' && steps.order-booking-service.outcome == 'success' && steps.user-service.outcome == 'success' && steps.vendor-service.outcome == 'success' && steps.delivery-service.outcome == 'success' && steps.auth-security-service.outcome == 'success' }}
+        working-directory: services/agent-orchestrator
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: pnpm exec wrangler deploy --env staging
