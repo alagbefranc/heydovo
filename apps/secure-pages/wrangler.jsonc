@@ -2,7 +2,8 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   // apps/secure-pages on Cloudflare Workers through OpenNext (as apps/website, D-066). Local only
   // for now: the staging environment (staging.heydovo.com/l/*, D-107) comes with its deploy, with
-  // its route row in infra/bindings/allow-list.json (docs/overnight/step-14-decisions.md).
+  // its route row in infra/bindings/allow-list.json (D-107, D-139); deployed only by
+  // .github/workflows/deploy-staging.yml after `ENVIRONMENT=staging pnpm build:worker`.
   "name": "heydovo-secure-pages",
   // OpenNext's Worker wrapped so `/l/api/*` reaches api-gateway and every response carries the
   // security headers (worker.ts, src/worker/secure-worker.ts).
@@ -20,4 +21,20 @@
   "send_metrics": false,
   "workers_dev": false,
   "preview_urls": false,
+  "env": {
+    // `main`, `compatibility_*`, `assets` and `observability` are inherited from the top level;
+    // `vars` and `services` are not (Wrangler's config schema), so both are repeated here.
+    "staging": {
+      "name": "heydovo-secure-pages-staging",
+      "workers_dev": false,
+      "preview_urls": false,
+      // D-107 item 1: the staging twin of the apex, whose only content is the pages under /l/
+      // (anything else is a 404 from this Worker). Cloudflare creates the DNS record and
+      // certificate; the hostname is listed in infra/bindings/allow-list.json.
+      "routes": [{ "pattern": "staging.heydovo.com", "custom_domain": true }],
+      // Must equal the build stamp: the deploy builds with ENVIRONMENT=staging.
+      "vars": { "ENVIRONMENT": "staging" },
+      "services": [{ "binding": "API_GATEWAY", "service": "heydovo-api-gateway-staging" }],
+    },
+  },
 }

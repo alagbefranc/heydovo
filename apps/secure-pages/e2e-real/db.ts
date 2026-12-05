@@ -1,5 +1,15 @@
 import { execFileSync } from "node:child_process";
-import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomInt } from "node:crypto";
+
+/** A UUIDv7 (the contracts' Uuid): 48-bit milliseconds, version 7, variant 10, random rest. */
+export function uuidv7(): string {
+  const b = randomBytes(16);
+  b.writeUIntBE(Date.now(), 0, 6);
+  b[6] = ((b[6] ?? 0) & 0x0f) | 0x70;
+  b[8] = ((b[8] ?? 0) & 0x3f) | 0x80;
+  const h = b.toString("hex");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
 
 /**
  * Seeds and reads for e2e-real, on the real test database (global-setup.ts), as the image's
@@ -32,7 +42,7 @@ export function sql(query: string): string {
 }
 
 export function seedUser(language: "en" | "fr" = "en", firstName = "Ada"): string {
-  const id = randomUUID();
+  const id = uuidv7();
   // A made-up number (area code 555 is not assigned), random enough that two never collide.
   const phone = `+1555${String(randomInt(10_000_000)).padStart(7, "0")}`;
   sql(`insert into users.users (id, phone_e164, first_name, language, status, onboarding_step,
@@ -53,7 +63,7 @@ export function seedLink(
 ): Link {
   const token = randomBytes(32).toString("base64url");
   const hash = createHash("sha256").update(token).digest("hex");
-  const id = randomUUID();
+  const id = uuidv7();
   const created =
     expiresInMin > 0 ? "now()" : `now() - interval '${String(1 - expiresInMin)} minutes'`;
   sql(`insert into authsec.secure_links (id, token_hash, user_id, purpose, created_at, expires_at, used_at)

@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { seedLink, seedUser } from "./db";
+
 /**
  * The real stack for e2e-real (D-126, no fakes):
  * - a throwaway Supabase Postgres in Docker (the image scripts/db-test.sh pins), every migration
@@ -208,31 +210,33 @@ export default async function setup(): Promise<() => void> {
     });
     children.push(spawn("pnpm", ["e2e:real:serve"], { cwd: app, env: baseEnv, stdio: log }));
 
-    // Ready once the gateway resolves a link end to end (every Worker up and bound): an unknown
-    // token is LINK_INVALID from auth-security, never a 503 from a binding not yet connected.
+    // Ready once the gateway resolves a real link end to end (every Worker up and bound): a
+    // seeded `not_me` link answers its view, never a 503 from a binding not yet connected.
+    process.env["E2E_REAL_DB_CONTAINER"] = container;
     const deadline = Date.now() + 240_000;
     for (;;) {
       if (children.some((child) => child.exitCode !== null)) {
         throw new Error("a wrangler dev session exited; run with E2E_REAL_LOG=1");
       }
-      const code = await fetch(`${origin}/l/api/auth-security-service/resolveLink`, {
+      const answer = await fetch(`${origin}/l/api/auth-security-service/resolveLink`, {
         method: "POST",
         headers: {
           "content-type": "application/json",
           origin,
-          "x-link-token": randomBytes(32).toString("base64url"),
+          // A new link each try: the gateway counts each link's user.
+          "x-link-token": seedLink(seedUser(), "not_me").token,
           "x-turnstile-token": "XXXX.DUMMY.TOKEN.XXXX",
         },
         body: "{}",
+        signal: AbortSignal.timeout(20_000),
       }).then(
-        async (r) => ((await r.json()) as { error?: { code?: string } }).error?.code,
-        () => undefined,
+        async (r) => JSON.stringify(await r.json()),
+        (error: unknown) => String(error),
       );
-      if (code === "LINK_INVALID") break;
-      if (Date.now() > deadline) throw new Error(`the stack did not start (last: ${String(code)})`);
+      if (answer.includes('"purpose":"not_me"')) break;
+      if (Date.now() > deadline) throw new Error(`the stack did not start (last: ${answer})`);
       await new Promise((r) => setTimeout(r, 2_000));
     }
-    process.env["E2E_REAL_DB_CONTAINER"] = container;
     process.env["E2E_REAL_BASE_URL"] = origin;
   } catch (error) {
     cleanup();

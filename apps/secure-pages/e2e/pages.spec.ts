@@ -121,9 +121,26 @@ test("a long order keeps its main action in view, in the bar at the bottom", asy
   expect((box?.y ?? 0) + (box?.height ?? 0)).toBeLessThanOrEqual(viewport?.height ?? 0);
 });
 
-// Expired, used, invalid, tampered and topup links run against the real stack (e2e-real, D-126).
-// Stand-in: auth-security's resolveLink never answers ACCOUNT_FROZEN (a freeze uses the link up),
-// so this state is reached only through a faked answer until a method returns it.
+// Tampered and topup links run against the real stack (e2e-real, D-126). Stand-ins: expired,
+// used and invalid links, until a refusal comes back across the real suite's Workers
+// (e2e-real/pages.spec.ts REFUSALS_HANG); and ACCOUNT_FROZEN, which resolveLink never answers (a
+// freeze uses the link up), so it is reached only through a faked answer.
+for (const [code, title] of [
+  ["LINK_EXPIRED", en.expiredTitle],
+  ["LINK_USED", en.usedTitle],
+  ["LINK_INVALID", en.invalidTitle],
+] as const) {
+  test(`${code} shows its own state (stand-in)`, async ({ page }) => {
+    const csp = await watchCsp(page);
+    await fakeServices(page, { [`${AUTH}/resolveLink`]: err(code, 410) });
+    await page.goto(PAGE);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(title);
+    await expectSketch(page);
+    await expectAccessible(page);
+    await expectNoCspViolations(page, csp);
+  });
+}
+
 test("ACCOUNT_FROZEN shows its own state (stand-in)", async ({ page }) => {
   const csp = await watchCsp(page);
   await fakeServices(page, { [`${AUTH}/resolveLink`]: err("ACCOUNT_FROZEN", 410) });
@@ -482,7 +499,16 @@ test.describe("French", () => {
     await expectAccessible(page);
     await expectNoCspViolations(page, csp);
   });
-  // A French browser and the language switch run against the real stack (e2e-real, D-126).
+  // The language switch runs against the real stack (e2e-real, D-126); the French browser's
+  // states stay here until a refusal comes back across it (REFUSALS_HANG).
+  test("a French browser sees French states before the link answers (stand-in)", async ({
+    page,
+  }) => {
+    await fakeServices(page, { [`${AUTH}/resolveLink`]: err("LINK_EXPIRED", 410) });
+    await page.goto(PAGE);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(fr.expiredTitle);
+    await expectAccessible(page);
+  });
 });
 
 /** Sends the texted code and enters it (every page that starts with the code). */
