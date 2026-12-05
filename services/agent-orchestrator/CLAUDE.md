@@ -3,7 +3,7 @@
 ## Purpose
 The brain of the conversation. One Durable Object per customer phone number (`ConversationDO`) runs the conversation and its tools in our code: it holds live state, asks the model through messaging-gateway's relay and maps tool calls to service RPC calls behind guards in code (D-077, design docs/design/telnyx-assistant.md section 1). The model is a Telnyx-hosted model (`owned_by: telnyx`) reached through Telnyx's OpenAI-compatible inference API; there is no OpenAI call and no Telnyx key here (D-078 rule 1). Read docs/CONVERSATION.md and the Agent tools table in docs/CONTRACTS.md first.
 
-## Built (step 16 phase 1, behind `AGENT_ENABLED`, off everywhere)
+## Built (step 16 phase 1, behind `AGENT_ENABLED`: on for staging only since 2026-12-04, D-139 item 2; off elsewhere)
 PLAN-step16.md has the phases, the missing contract methods and the vendor-mode proposal.
 - `src/index.ts`: `GET /health`; the `message.received` consumer (contract-checked; flag off or a BSUID sender → acked, nothing sent) → `ConversationDO` by E.164.
 - `src/conversation.ts`: one turn at a time per number, redeliveries ignored by provider message id, replies as `message.send` (UUIDv7, idempotency key from the inbound id) to messaging-gateway's inbox.

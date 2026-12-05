@@ -10,7 +10,7 @@ DECISIONS.md (D-047, D-074 to D-078, D-116, D-117, D-126), CONVERSATION.md, ALGO
 The owner texts Dovo and runs a whole journey as a new customer: sign up, save a test card, order from a
 sample grocer, book a sample plumber. That needs this service plus steps 11 to 15 and 17 merged, and
 the allow-list rows below. This step is cut into phases; **phase 1** is the smallest end-to-end slice
-behind a feature flag that is off by default (`AGENT_ENABLED`, a var, `"false"` everywhere).
+behind a feature flag that is off by default (`AGENT_ENABLED`, a var, `"false"` everywhere; since 2026-12-04 `"true"` on staging, D-139 item 2).
 
 ## Phase 1 (this session)
 

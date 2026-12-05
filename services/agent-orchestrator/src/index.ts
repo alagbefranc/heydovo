@@ -23,7 +23,7 @@ export { ConversationDO } from "./conversation";
  * - order.*, booking.*, delivery.*, refund.* status events → a templated update (src/updates.ts);
  * - anything else: acked, logged by type.
  * The Worker has no route and no RPC entrypoint yet (the voice session is step 21).
- * With AGENT_ENABLED off (the default everywhere) nothing is sent to anyone.
+ * With AGENT_ENABLED off (the default; on only for staging, D-139) nothing is sent to anyone.
  */
 
 const MessageReceived = envelopeFor(EVENTS["message.received"]);
