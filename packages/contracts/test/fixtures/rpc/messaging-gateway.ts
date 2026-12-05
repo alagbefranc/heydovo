@@ -72,9 +72,9 @@ export const messagingGatewayRpcFixtures: RpcFixtures<typeof messagingGatewayMet
       ],
       invalid: [
         {},
-        // A model not fixed in code (D-116), max_tokens above the largest daily allowance (D-117).
+        // A model not fixed in code (D-116), max_tokens above the models' maximum, 64,000 (D-117, D-148).
         { ...relayInput, model: "meta-llama/Llama-3.3-70B-Instruct" },
-        { ...relayInput, maxTokens: 60_001 },
+        { ...relayInput, maxTokens: 64_001 },
         { ...relayInput, maxTokens: 0 },
         // Nothing else rides along: no user or conversation id to pass on to Telnyx.
         { ...relayInput, user: sample.userId },

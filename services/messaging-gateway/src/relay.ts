@@ -44,8 +44,8 @@ import { phoneHash } from "./webhook";
  * item 2): Telnyx's reported spend at 100% of the day's share of the month's $50 flips the kill
  * switch (persisted); reported + estimated at 100% refuses everyone (`global_ceiling`, not
  * persisted), at 70% unverified numbers; so an outage's estimates cannot latch the kill switch →
- * the number's turn, reserved atomically (D-109: verified 40 turns / 60,000 tokens a UTC day,
- * unverified 10 / 40,000, D-145), refused once its tokens used + this call's prompt estimate reach the
+ * the number's turn, reserved atomically (D-109: verified 40 turns / 200,000 tokens a UTC day,
+ * D-148, unverified 10 / 40,000, D-145), refused once its tokens used + this call's prompt estimate reach the
  * limit; a global refusal burns no turn → the model: the asked model, one retry, then GLM-5.3 once
  * if Kimi-K3 was asked (D-078 rule 8) → `model_failed`. A 4xx other than 429 is not charged and not
  * tried again. Each other try is recorded after it, tokens for the number and spend for the day,
@@ -72,15 +72,15 @@ const DEADLINE_MS = 75_000;
 const TIMEOUT_TOKEN_CAP = 3_000;
 /**
  * The most completion tokens each model accepts (Telnyx's model list, read 2026-12-03: Kimi-K3
- * 64,000; GLM-5.3 null, so the same 64,000). Neither binds today: the largest daily allowance is
- * 60,000 (D-117 sends the number's remaining allowance).
+ * 64,000; GLM-5.3 null, so the same 64,000). D-117 sends the number's remaining allowance, capped
+ * here: a verified number's 200,000 a day (D-148) is more than one call may ask for.
  */
 const MODEL_MAX_TOKENS: Record<RelayModel, number> = { [KIMI]: 64_000, [GLM]: 64_000 };
 const CHAT_URL = `${TELNYX_API}/ai/openai/chat/completions`;
 
 /** D-109 item 2 [stand-in: "adjustable in settings"; the settings KV is not bound here yet]. */
 const LIMITS = {
-  verified: { turns: 40, tokens: 60_000 },
+  verified: { turns: 40, tokens: 200_000 }, // D-148 (was 60,000, D-109 item 2)
   unverified: { turns: 10, tokens: 40_000 }, // D-145 (was 15,000, D-109 item 2)
 } as const;
 /** Staging's $50 a month (D-060 item 7, D-078 rule 2), in micro-USD [stand-in, as LIMITS]. */
