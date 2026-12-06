@@ -7,6 +7,7 @@ import type { PinHasher } from "../src/pin-hash";
 import type {
   NewApproval,
   NewStaffApproval,
+  NewVaultPass,
   OtpRow,
   PinRow,
   PinStore,
@@ -27,6 +28,15 @@ import type { MemoryPasskeyStore } from "./passkey-helpers";
  */
 
 export interface StoredApproval extends Omit<NewApproval, "validMinutes"> {
+  createdAt: Date;
+  expiresAt: Date;
+  redeemedAt: Date | undefined;
+  redeemKey: string | undefined;
+  voidedAt: Date | undefined;
+}
+
+/** `vault_passes` (D-156; infra/db/migrations/0036): the row as it is stored. */
+export interface StoredVaultPass extends Omit<NewVaultPass, "validMinutes"> {
   createdAt: Date;
   expiresAt: Date;
   redeemedAt: Date | undefined;
@@ -68,6 +78,9 @@ export interface MemoryPinStore extends PinStore {
   locks: string[];
   approvals: StoredApproval[];
   staffApprovals: StoredStaffApproval[];
+  vaultPasses: StoredVaultPass[];
+  /** `secure_links.wrong_pins`: the wrong tries typed on each `vault` link (D-156 item 10). */
+  vaultWrongPins: Map<string, number>;
   outbox: Envelope[];
   /** The summary hash each pin_approve link is bound to (LinkRow does not carry it). */
   summaryHashes: Map<string, string>;
@@ -161,7 +174,13 @@ export function memoryPinStore(
     recordSuccess(userId, spend) {
       const row = pins.pins.get(userId);
       if (row !== undefined) {
-        row.failedAttempts = 0;
+        // As PIN_VERIFIED_SQL: the tries kept on the user's live vault links stay (D-156 item 10).
+        const kept = store.links
+          .filter(
+            (l) => l.userId === userId && l.purpose === "vault" && l.expiresAt.getTime() > now(),
+          )
+          .reduce((n, l) => n + (pins.vaultWrongPins.get(l.id) ?? 0), 0);
+        row.failedAttempts = Math.min(kept, 4);
         row.lastVerifiedAt = new Date(now());
         if (spend) row.lastSpendAt = new Date(now());
       }
@@ -225,6 +244,49 @@ export function memoryPinStore(
       for (const a of pins.approvals) {
         if (a.userId === userId && a.redeemedAt === undefined && a.voidedAt === undefined) {
           a.voidedAt = new Date(now());
+          count += 1;
+        }
+      }
+      return Promise.resolve(count);
+    },
+    countVaultWrongPin(linkId) {
+      const link = store.links.find((l) => l.id === linkId);
+      if (link?.purpose !== "vault") return Promise.reject(new Error("not a vault link"));
+      pins.vaultWrongPins.set(linkId, Math.min((pins.vaultWrongPins.get(linkId) ?? 0) + 1, 5));
+      return Promise.resolve();
+    },
+    insertVaultPass(pass) {
+      const { validMinutes, ...rest } = pass;
+      const expiresAt = new Date(now() + validMinutes * 60_000);
+      pins.vaultPasses.push({
+        ...rest,
+        createdAt: new Date(now()),
+        expiresAt,
+        redeemedAt: undefined,
+        redeemKey: undefined,
+        voidedAt: undefined,
+      });
+      return Promise.resolve({ expiresAt });
+    },
+    voidVaultPasses(userId) {
+      let count = 0;
+      for (const p of pins.vaultPasses) {
+        if (p.userId === userId && p.voidedAt === undefined && p.expiresAt.getTime() > now()) {
+          p.voidedAt = new Date(now());
+          count += 1;
+        }
+      }
+      return Promise.resolve(count);
+    },
+    clearVaultWrongPins(userId) {
+      let count = 0;
+      for (const link of store.links) {
+        if (
+          link.userId === userId &&
+          link.purpose === "vault" &&
+          (pins.vaultWrongPins.get(link.id) ?? 0) > 0
+        ) {
+          pins.vaultWrongPins.set(link.id, 0);
           count += 1;
         }
       }
@@ -701,11 +763,14 @@ export function memoryPinStore(
     locks: [],
     approvals: [],
     staffApprovals: [],
+    vaultPasses: [],
+    vaultWrongPins: new Map(),
     outbox: [],
     summaryHashes: new Map(),
     transactions: 0,
     failNext: false,
-    findPin: (userId) => Promise.resolve(clone(pins.pins.get(userId))),
+    // `user_id = $1::uuid` ignores the case of the hex digits; the map's keys are lower-case.
+    findPin: (userId) => Promise.resolve(clone(pins.pins.get(userId.toLowerCase()))),
     async transaction(work) {
       pins.transactions += 1;
       if (pins.failNext) {
@@ -721,6 +786,8 @@ export function memoryPinStore(
         pins: clone(pins.pins),
         approvals: clone(pins.approvals),
         staffApprovals: clone(pins.staffApprovals),
+        vaultPasses: clone(pins.vaultPasses),
+        vaultWrongPins: clone(pins.vaultWrongPins),
         outbox: clone(pins.outbox),
         blocks: clone(store.blocks),
         links: clone(store.links),
@@ -737,6 +804,8 @@ export function memoryPinStore(
         pins.pins = saved.pins;
         pins.approvals = saved.approvals;
         pins.staffApprovals = saved.staffApprovals;
+        pins.vaultPasses = saved.vaultPasses;
+        pins.vaultWrongPins = saved.vaultWrongPins;
         pins.outbox = saved.outbox;
         store.blocks.splice(0, store.blocks.length, ...saved.blocks);
         store.links.splice(0, store.links.length, ...saved.links);
@@ -750,7 +819,9 @@ export function memoryPinStore(
         row.userId === bound.userId &&
         row.refType === bound.refType &&
         row.refId === bound.refId &&
-        row.amountCents === bound.amountCents;
+        row.amountCents === bound.amountCents &&
+        row.pointsUsed === bound.pointsUsed &&
+        row.savedCardId === bound.savedCardId;
       const pin = pins.pins.get(row.userId);
       const frozen = store.blocks.some(
         (b) =>
@@ -762,6 +833,38 @@ export function memoryPinStore(
       const usable = pin?.lockedAt === undefined && pin?.resetRequiredAt === undefined && !frozen;
       if (!matches || row.voidedAt !== undefined || !usable) return Promise.resolve(false);
       if (row.redeemedAt === undefined && row.expiresAt.getTime() > now()) {
+        row.redeemedAt = new Date(now());
+        row.redeemKey = redeemKey;
+        return Promise.resolve(true);
+      }
+      return Promise.resolve(row.redeemKey === redeemKey);
+    },
+    redeemVaultPass(passHash, bound, redeemKey) {
+      const row = pins.vaultPasses.find((p) => p.passHash === passHash);
+      if (row === undefined) return Promise.resolve(false);
+      const matches =
+        row.userId === bound.userId && row.action === bound.action && row.cardId === bound.cardId;
+      const pin = pins.pins.get(row.userId);
+      // Mirrors src/db.ts VAULT_REDEEMABLE: two kinds close the Vault, two more stop a change.
+      const refusing: BlockKind[] =
+        row.action === "open"
+          ? ["sim_change", "inactive_reset"]
+          : ["frozen", "sim_change", "inactive_reset", "post_reset_cap"];
+      const blocked = store.blocks.some(
+        (b) =>
+          b.subjectType === "user" &&
+          b.subjectId === row.userId &&
+          refusing.includes(b.kind) &&
+          isLive(b),
+      );
+      const usable =
+        pin !== undefined &&
+        pin.lockedAt === undefined &&
+        pin.resetRequiredAt === undefined &&
+        !blocked;
+      const live = row.voidedAt === undefined && row.expiresAt.getTime() > now();
+      if (!matches || !live || !usable) return Promise.resolve(false);
+      if (row.redeemedAt === undefined) {
         row.redeemedAt = new Date(now());
         row.redeemKey = redeemKey;
         return Promise.resolve(true);

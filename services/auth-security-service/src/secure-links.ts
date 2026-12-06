@@ -112,8 +112,15 @@ export function lifetimeMinutes(purpose: LinkPurpose, ttl: LinkTtl): number | un
   }
 }
 
-/** Issuers whose links answer words nobody verified (D-081 C13). */
-const ON_WORDS: ReadonlySet<string> = new Set(["agent-orchestrator"]);
+/**
+ * Links that answer words nobody verified (D-081 C13): every link agent-orchestrator asks for, and
+ * the wallet's `vault` link, which it mints when the agent asks for the Vault (D-156 item 2).
+ */
+function onWords(caller: string, purpose: LinkPurpose): boolean {
+  return (
+    caller === "agent-orchestrator" || (caller === "wallet-payments-service" && purpose === "vault")
+  );
+}
 export const LINKS_PER_HOUR = 5;
 export const RECOVERY_LINKS_PER_DAY = 10;
 const RECOVERY: readonly LinkPurpose[] = ["unfreeze", "setup", "pin_reset"];
@@ -198,11 +205,20 @@ export async function createSecureLink(
         ) {
           return "PIN_RESET_HOLD";
         }
+      } else if (link.purpose === "vault") {
+        // The Vault opens only with the PIN, so no link while it cannot (D-156 item 6: Dovo offers
+        // the reset instead). A freeze and the cap still get one (the customer can look), and so do
+        // a SIM-change block and a long-inactive reset, whose page then refuses to open with
+        // BLOCKED (item 15), so the customer is told why.
+        const pin = await tx.pinForUpdate(userId);
+        if (pin === undefined) return "NOT_FOUND";
+        if (pin.lockedAt !== undefined) return "PIN_LOCKED";
+        if (pin.resetRequiredAt !== undefined) return "PIN_RESET_REQUIRED";
       } else if (FROZEN_REFUSES.has(link.purpose)) {
         if ((await tx.activeBlocks(userId, ["frozen"])).length > 0) return "ACCOUNT_FROZEN";
       }
 
-      if (ON_WORDS.has(caller)) {
+      if (onWords(caller, link.purpose)) {
         if ((await tx.countLinks(userId, [link.purpose], caller, 60)) >= LINKS_PER_HOUR) {
           return "RATE_LIMITED";
         }

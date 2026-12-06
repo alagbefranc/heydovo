@@ -686,22 +686,94 @@ describe("redeemApproval", () => {
     await expect(h.redeemApproval({ approvalId: id, bound, idempotencyKey: key }, meta())).rejects.toMatchObject({ code: "APPROVAL_INVALID" });
   }); // prettier-ignore
 
-  // D-156 item 5: the contract now names `savedCardId` and `pointsUsed`, but this service does not
-  // carry or check them yet, so it refuses them rather than approve an amount it did not bind.
-  it("D-156: verifyPin refuses the card and points fields and the link stays usable; redeemApproval refuses them and spends nothing", async () => {
+  // D-156 item 1 and the security pass: the card and the points travel with the approval, and the
+  // wallet redeems it only with the very same card and points, both ways.
+  it("D-156: verifyPin carries the card and the points, the approval holding the card amount; redeemApproval binds both exactly", async () => {
     const d = await deps();
     const h = createHandlers(d);
-    const { token } = await approveLink(d);
-    for (const extra of [{ pointsUsed: 3 }, { savedCardId: uuidv7() }]) {
-      await expect(h.verifyPin({ token, pin: PIN, ...extra }, meta())).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
-    }
-    await expect(h.verifyPin({ token, pin: PIN }, meta())).resolves.toEqual({ ok: true });
-    const { id, bound } = await approved(d);
+    const { token, link } = await approveLink(d);
+    const savedCardId = uuidv7();
+    await expect(h.verifyPin({ token, pin: PIN, savedCardId, pointsUsed: 2 }, meta())).resolves.toEqual({ ok: true });
+    expect(d.pinStore.approvals[0]).toMatchObject({ amountCents: 4050, pointsUsed: 2, savedCardId });
+    const data = d.pinStore.outbox.find((e) => e.type === "pin.verified")?.data ?? {};
+    expect(data).toMatchObject({ amountCents: 4050, pointsUsed: 2, savedCardId });
+    const id = String(data["approvalId"]);
+    const bound = { userId: link.userId, refType: "order", refId: link.refId, amountCents: 4050 };
     const key = "hold:order-d156";
-    for (const extra of [{ pointsUsed: 1 }, { savedCardId: uuidv7() }]) {
-      await expect(h.redeemApproval({ approvalId: id, bound: { ...bound, ...extra }, idempotencyKey: key }, meta())).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
+    for (const wrong of [
+      bound,
+      { ...bound, pointsUsed: 2 },
+      { ...bound, savedCardId },
+      { ...bound, pointsUsed: 1, savedCardId },
+      { ...bound, pointsUsed: 2, savedCardId: uuidv7() },
+      { ...bound, amountCents: 4250, pointsUsed: 2, savedCardId },
+    ]) {
+      await expect(h.redeemApproval({ approvalId: id, bound: wrong, idempotencyKey: key }, meta())).rejects.toMatchObject({ code: "APPROVAL_INVALID" });
     }
+    await expect(h.redeemApproval({ approvalId: id, bound: { ...bound, pointsUsed: 2, savedCardId }, idempotencyKey: key }, meta())).resolves.toEqual({ approved: true });
+  }); // prettier-ignore
+
+  // The final review's L3: the wallet finds the chosen card by string equality, so the event and
+  // the approval carry the card id in the one form Postgres writes it (lower case).
+  it("D-156: verifyPin writes the card id in lower case, whatever case the page sent", async () => {
+    const d = await deps();
+    const h = createHandlers(d);
+    const { token, link } = await approveLink(d);
+    const savedCardId = uuidv7();
+    await expect(h.verifyPin({ token, pin: PIN, savedCardId: savedCardId.toUpperCase() }, meta())).resolves.toEqual({ ok: true });
+    expect(d.pinStore.approvals[0]).toMatchObject({ savedCardId });
+    const data = d.pinStore.outbox.find((e) => e.type === "pin.verified")?.data ?? {};
+    expect(data["savedCardId"]).toBe(savedCardId);
+    const bound = { userId: link.userId, refType: "order", refId: link.refId, amountCents: link.amountCents, savedCardId };
+    await expect(h.redeemApproval({ approvalId: String(data["approvalId"]), bound, idempotencyKey: "hold:order-case" }, meta())).resolves.toEqual({ approved: true });
+  }); // prettier-ignore
+
+  it("D-156: an approval with neither is redeemed only with neither (absent and 0 points are the same)", async () => {
+    const d = await deps();
+    const h = createHandlers(d);
+    const { id, bound } = await approved(d);
+    expect(d.pinStore.approvals[0]).toMatchObject({ pointsUsed: 0, savedCardId: undefined });
+    const data = d.pinStore.outbox.find((e) => e.type === "pin.verified")?.data ?? {};
+    expect(data).not.toHaveProperty("pointsUsed");
+    expect(data).not.toHaveProperty("savedCardId");
+    const key = "hold:order-plain";
+    for (const wrong of [{ pointsUsed: 1 }, { savedCardId: uuidv7() }]) {
+      await expect(h.redeemApproval({ approvalId: id, bound: { ...bound, ...wrong }, idempotencyKey: key }, meta())).rejects.toMatchObject({ code: "APPROVAL_INVALID" });
+    }
+    await expect(h.redeemApproval({ approvalId: id, bound: { ...bound, pointsUsed: 0 }, idempotencyKey: key }, meta())).resolves.toEqual({ approved: true });
     await expect(h.redeemApproval({ approvalId: id, bound, idempotencyKey: key }, meta())).resolves.toEqual({ approved: true });
+  }); // prettier-ignore
+
+  it("D-156: points worth the whole amount are refused before any hash and the link stays usable; more than 3 are invalid", async () => {
+    const d = await deps();
+    const h = createHandlers(d);
+    const { token } = await approveLink(d, { amountCents: 300 });
+    await expect(h.verifyPin({ token, pin: PIN, pointsUsed: 3 }, meta())).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
+    await expect(h.verifyPin({ token, pin: PIN, pointsUsed: 4 }, meta())).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
+    expect(d.hasher.verifies).toBe(0);
+    await expect(h.verifyPin({ token, pin: PIN, pointsUsed: 2 }, meta())).resolves.toEqual({ ok: true });
+    expect(d.pinStore.approvals[0]).toMatchObject({ amountCents: 100, pointsUsed: 2 });
+  }); // prettier-ignore
+
+  it("D-156: the post-reset cap counts the card amount, after the points", async () => {
+    const d = await deps();
+    const h = createHandlers(d);
+    const userId = uuidv7();
+    withPin(d, userId);
+    d.store.blocks.push(block({ kind: "post_reset_cap", subjectId: userId, setAt: new Date(NOW - HOUR), until: new Date(NOW + 23 * HOUR) }));
+    const capped = await approveLink(d, { userId, amountCents: 5_100 });
+    await expect(h.verifyPin({ token: capped.token, pin: PIN }, meta())).rejects.toMatchObject({ code: "PIN_RESET_HOLD" });
+    await expect(h.verifyPin({ token: capped.token, pin: PIN, pointsUsed: 1 }, meta())).resolves.toEqual({ ok: true });
+  }); // prettier-ignore
+
+  it("D-156: a muse_link refuses the card and the points (VALIDATION_FAILED)", async () => {
+    const d = await deps();
+    const userId = uuidv7();
+    withPin(d, userId);
+    const { token } = await addLink(d.store, { userId, purpose: "muse_link", refType: undefined, refId: undefined, amountCents: undefined, expiresAt: new Date(NOW + 10 * 60_000) });
+    for (const extra of [{ pointsUsed: 1 }, { savedCardId: uuidv7() }, { pointsUsed: 0 }]) {
+      await expect(createHandlers(d).verifyPin({ token, pin: PIN, ...extra }, meta())).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
+    }
   }); // prettier-ignore
 });
 

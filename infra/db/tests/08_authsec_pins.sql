@@ -45,7 +45,7 @@ begin
     execute 'set local role svc_auth_app';
     perform set_config('app.actor_kind', coalesce(p_kind, ''), true);
     execute format('with q as (%s) select coalesce(jsonb_agg(to_jsonb(q)), ''[]''::jsonb) from q', p_sql)
-      into out using p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8], p[9];
+      into out using p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8], p[9], p[10], p[11];
   exception when others then
     out := to_jsonb(sqlstate);
   end;
@@ -89,7 +89,9 @@ select results_eq(
             ('created_at', 'timestamp with time zone', true),
             ('expires_at', 'timestamp with time zone', true),
             ('redeemed_at', 'timestamp with time zone', false),
-            ('voided_at', 'timestamp with time zone', false), ('redeem_key', 'text', false) $$,
+            ('voided_at', 'timestamp with time zone', false), ('redeem_key', 'text', false),
+            -- Added by 0036 (D-156): the points and the saved card, bound with the approval.
+            ('points_used', 'smallint', true), ('saved_card_id', 'uuid', false) $$,
   'pin_approvals: the approval id''s hash (never the id), the bound fields, expiry, voiding and redemption');
 
 -- Indexes, read by position (indkey is an int2vector, subscripts from 0).
@@ -138,9 +140,9 @@ select is(
   array(select t || ':' || p from unnest(array['pins', 'pin_approvals']) t,
         unnest(array['select', 'insert', 'update', 'delete', 'truncate']) p
         where has_table_privilege('svc_auth_app', format('authsec.%I', t), p) order by 1),
-  array['pin_approvals:insert', 'pin_approvals:select', 'pin_approvals:update',
+  array['pin_approvals:insert', 'pin_approvals:select',
         'pins:insert', 'pins:select', 'pins:update'],
-  'svc_auth_app selects, inserts and updates both, and never deletes or truncates');
+  'svc_auth_app selects, inserts and updates pins, selects and inserts approvals (since 0036 it updates only their redemption and voiding, pgTAP 36), and never deletes or truncates');
 
 -- Constraints (as svc_auth_app, system) ----------------------------------------------------------
 select is(
@@ -289,10 +291,16 @@ select is(
 
 select is(
   array[
-    pg_temp.pin_rows($sql$update authsec.pins set failed_attempts = 0, last_verified_at = now(),
+    pg_temp.pin_rows($sql$update authsec.pins set failed_attempts = least(4,
+    (select coalesce(sum(l.wrong_pins), 0)::int from authsec.secure_links l
+      where l.user_id = $1::uuid and l.purpose = 'vault' and l.expires_at > now())),
+  last_verified_at = now(),
   last_spend_at = case when $2::boolean then now() else last_spend_at end
   where user_id = $1::uuid returning user_id$sql$, 'system', array[:'probe_user', 'false']),
-    pg_temp.pin_rows($sql$update authsec.pins set failed_attempts = 0, last_verified_at = now(),
+    pg_temp.pin_rows($sql$update authsec.pins set failed_attempts = least(4,
+    (select coalesce(sum(l.wrong_pins), 0)::int from authsec.secure_links l
+      where l.user_id = $1::uuid and l.purpose = 'vault' and l.expires_at > now())),
+  last_verified_at = now(),
   last_spend_at = case when $2::boolean then now() else last_spend_at end
   where user_id = $1::uuid returning user_id$sql$, 'system', array[:'probe_user', 'true'])],
   array[jsonb_build_array(jsonb_build_object('user_id', :'probe_user')),
@@ -346,21 +354,21 @@ select is(
 
 select is(
   pg_temp.pin_rows($sql$insert into authsec.pin_approvals (id, approval_hash, link_id,
-  user_id, ref_type, ref_id, amount_cents, summary_hash, expires_at)
+  user_id, ref_type, ref_id, amount_cents, summary_hash, expires_at, points_used, saved_card_id)
   values ($1::uuid, $2::text, $3::uuid, $4::uuid, $5::text, $6::uuid, $7::int, $8::text,
-    now() + make_interval(mins => $9::int))
+    now() + make_interval(mins => $9::int), $10::int, $11::uuid)
   returning expires_at$sql$, 'system', array[:'probe_approval', :'hash_a',
-    :'probe_link', :'probe_user', 'order', :'probe_ref', '4250', :'summary', '10']),
+    :'probe_link', :'probe_user', 'order', :'probe_ref', '4250', :'summary', '10', '0']),
   jsonb_build_array(jsonb_build_object('expires_at', now() + interval '10 minutes')),
   'APPROVAL_INSERT_SQL records the approval for 10 minutes');
 
 select is(
   pg_temp.pin_rows($sql$insert into authsec.pin_approvals (id, approval_hash, link_id,
-  user_id, ref_type, ref_id, amount_cents, summary_hash, expires_at)
+  user_id, ref_type, ref_id, amount_cents, summary_hash, expires_at, points_used, saved_card_id)
   values ($1::uuid, $2::text, $3::uuid, $4::uuid, $5::text, $6::uuid, $7::int, $8::text,
-    now() + make_interval(mins => $9::int))
+    now() + make_interval(mins => $9::int), $10::int, $11::uuid)
   returning expires_at$sql$, 'system', array[:'probe_approval_x', :'hash_b',
-    :'probe_link', :'probe_user', 'order', :'probe_ref', '100', :'summary', '10']),
+    :'probe_link', :'probe_user', 'order', :'probe_ref', '100', :'summary', '10', '0']),
   to_jsonb('23505'::text), 'APPROVAL_INSERT_SQL: one approval per link');
 
 -- An approval that expired unredeemed (written directly, with older times).
@@ -406,6 +414,7 @@ select is(
     pg_temp.pin_rows($sql$update authsec.pin_approvals set redeemed_at = now(), redeem_key = $6::text
   where approval_hash = $1::text and user_id = $2::uuid and ref_type = $3::text
     and ref_id = $4::uuid and amount_cents = $5::int
+    and points_used = $7::int and saved_card_id is not distinct from $8::uuid
     and redeemed_at is null and voided_at is null and expires_at > now()
     and not exists (select 1 from authsec.pins p where p.user_id = $2::uuid
       and (p.locked_at is not null or p.reset_required_at is not null))
@@ -413,10 +422,11 @@ select is(
       and b.subject_id = $2::text and b.kind = 'frozen' and b.lifted_at is null
       and (b.until is null or b.until > now()))
   returning id$sql$, 'system',
-      array[:'hash_a', :'probe_user', 'order', :'probe_ref', '4251', 'hold:key-1']),
+      array[:'hash_a', :'probe_user', 'order', :'probe_ref', '4251', 'hold:key-1', '0']),
     pg_temp.pin_rows($sql$update authsec.pin_approvals set redeemed_at = now(), redeem_key = $6::text
   where approval_hash = $1::text and user_id = $2::uuid and ref_type = $3::text
     and ref_id = $4::uuid and amount_cents = $5::int
+    and points_used = $7::int and saved_card_id is not distinct from $8::uuid
     and redeemed_at is null and voided_at is null and expires_at > now()
     and not exists (select 1 from authsec.pins p where p.user_id = $2::uuid
       and (p.locked_at is not null or p.reset_required_at is not null))
@@ -424,10 +434,11 @@ select is(
       and b.subject_id = $2::text and b.kind = 'frozen' and b.lifted_at is null
       and (b.until is null or b.until > now()))
   returning id$sql$, 'system',
-      array[:'hash_a', :'probe_user', 'booking', :'probe_ref', '4250', 'hold:key-1']),
+      array[:'hash_a', :'probe_user', 'booking', :'probe_ref', '4250', 'hold:key-1', '0']),
     pg_temp.pin_rows($sql$update authsec.pin_approvals set redeemed_at = now(), redeem_key = $6::text
   where approval_hash = $1::text and user_id = $2::uuid and ref_type = $3::text
     and ref_id = $4::uuid and amount_cents = $5::int
+    and points_used = $7::int and saved_card_id is not distinct from $8::uuid
     and redeemed_at is null and voided_at is null and expires_at > now()
     and not exists (select 1 from authsec.pins p where p.user_id = $2::uuid
       and (p.locked_at is not null or p.reset_required_at is not null))
@@ -435,10 +446,11 @@ select is(
       and b.subject_id = $2::text and b.kind = 'frozen' and b.lifted_at is null
       and (b.until is null or b.until > now()))
   returning id$sql$, 'system',
-      array[:'hash_a', :'probe_user2', 'order', :'probe_ref', '4250', 'hold:key-1']),
+      array[:'hash_a', :'probe_user2', 'order', :'probe_ref', '4250', 'hold:key-1', '0']),
     pg_temp.pin_rows($sql$update authsec.pin_approvals set redeemed_at = now(), redeem_key = $6::text
   where approval_hash = $1::text and user_id = $2::uuid and ref_type = $3::text
     and ref_id = $4::uuid and amount_cents = $5::int
+    and points_used = $7::int and saved_card_id is not distinct from $8::uuid
     and redeemed_at is null and voided_at is null and expires_at > now()
     and not exists (select 1 from authsec.pins p where p.user_id = $2::uuid
       and (p.locked_at is not null or p.reset_required_at is not null))
@@ -446,7 +458,7 @@ select is(
       and b.subject_id = $2::text and b.kind = 'frozen' and b.lifted_at is null
       and (b.until is null or b.until > now()))
   returning id$sql$, 'system',
-      array[:'hash_b', :'probe_user', 'order', :'probe_ref', '900', 'hold:key-1'])],
+      array[:'hash_b', :'probe_user', 'order', :'probe_ref', '900', 'hold:key-1', '0'])],
   array['[]', '[]', '[]', '[]']::jsonb[],
   'APPROVAL_REDEEM_SQL refuses a wrong amount, ref type or user, and an expired approval');
 
@@ -459,6 +471,7 @@ select is(
     pg_temp.pin_rows($sql$update authsec.pin_approvals set redeemed_at = now(), redeem_key = $6::text
   where approval_hash = $1::text and user_id = $2::uuid and ref_type = $3::text
     and ref_id = $4::uuid and amount_cents = $5::int
+    and points_used = $7::int and saved_card_id is not distinct from $8::uuid
     and redeemed_at is null and voided_at is null and expires_at > now()
     and not exists (select 1 from authsec.pins p where p.user_id = $2::uuid
       and (p.locked_at is not null or p.reset_required_at is not null))
@@ -466,19 +479,21 @@ select is(
       and b.subject_id = $2::text and b.kind = 'frozen' and b.lifted_at is null
       and (b.until is null or b.until > now()))
   returning id$sql$, 'system',
-      array[:'hash_a', :'probe_user', 'order', :'probe_ref', '4250', 'hold:key-1']),
+      array[:'hash_a', :'probe_user', 'order', :'probe_ref', '4250', 'hold:key-1', '0']),
     pg_temp.pin_rows($sql$select id from authsec.pin_approvals
   where approval_hash = $1::text and user_id = $2::uuid and ref_type = $3::text
     and ref_id = $4::uuid and amount_cents = $5::int and redeem_key = $6::text
+    and points_used = $7::int and saved_card_id is not distinct from $8::uuid
     and voided_at is null and not exists (select 1 from authsec.pins p where p.user_id = $2::uuid
       and (p.locked_at is not null or p.reset_required_at is not null))
     and not exists (select 1 from authsec.blocks b where b.subject_type = 'user'
       and b.subject_id = $2::text and b.kind = 'frozen' and b.lifted_at is null
       and (b.until is null or b.until > now()))$sql$, 'system',
-      array[:'hash_a', :'probe_user', 'order', :'probe_ref', '4250', 'hold:key-1']),
+      array[:'hash_a', :'probe_user', 'order', :'probe_ref', '4250', 'hold:key-1', '0']),
     pg_temp.pin_rows($sql$update authsec.pin_approvals set redeemed_at = now(), redeem_key = $6::text
   where approval_hash = $1::text and user_id = $2::uuid and ref_type = $3::text
     and ref_id = $4::uuid and amount_cents = $5::int
+    and points_used = $7::int and saved_card_id is not distinct from $8::uuid
     and redeemed_at is null and voided_at is null and expires_at > now()
     and not exists (select 1 from authsec.pins p where p.user_id = $2::uuid
       and (p.locked_at is not null or p.reset_required_at is not null))
@@ -486,16 +501,17 @@ select is(
       and b.subject_id = $2::text and b.kind = 'frozen' and b.lifted_at is null
       and (b.until is null or b.until > now()))
   returning id$sql$, 'system',
-      array[:'hash_a', :'probe_user', 'order', :'probe_ref', '4250', 'hold:key-2']),
+      array[:'hash_a', :'probe_user', 'order', :'probe_ref', '4250', 'hold:key-2', '0']),
     pg_temp.pin_rows($sql$select id from authsec.pin_approvals
   where approval_hash = $1::text and user_id = $2::uuid and ref_type = $3::text
     and ref_id = $4::uuid and amount_cents = $5::int and redeem_key = $6::text
+    and points_used = $7::int and saved_card_id is not distinct from $8::uuid
     and voided_at is null and not exists (select 1 from authsec.pins p where p.user_id = $2::uuid
       and (p.locked_at is not null or p.reset_required_at is not null))
     and not exists (select 1 from authsec.blocks b where b.subject_type = 'user'
       and b.subject_id = $2::text and b.kind = 'frozen' and b.lifted_at is null
       and (b.until is null or b.until > now()))$sql$, 'system',
-      array[:'hash_a', :'probe_user', 'order', :'probe_ref', '4250', 'hold:key-2'])],
+      array[:'hash_a', :'probe_user', 'order', :'probe_ref', '4250', 'hold:key-2', '0'])],
   array[jsonb_build_array(jsonb_build_object('id', :'probe_approval')),
         jsonb_build_array(jsonb_build_object('id', :'probe_approval')), '[]'::jsonb, '[]'::jsonb],
   'APPROVAL_REDEEM_SQL redeems once (one row); APPROVAL_RETRY_SQL answers a retry with the same key; another key gets nothing');
@@ -577,11 +593,11 @@ select is(
 select is(
   array[
     pg_temp.pin_rows($sql$insert into authsec.pin_approvals (id, approval_hash, link_id,
-  user_id, ref_type, ref_id, amount_cents, summary_hash, expires_at)
+  user_id, ref_type, ref_id, amount_cents, summary_hash, expires_at, points_used, saved_card_id)
   values ($1::uuid, $2::text, $3::uuid, $4::uuid, $5::text, $6::uuid, $7::int, $8::text,
-    now() + make_interval(mins => $9::int))
+    now() + make_interval(mins => $9::int), $10::int, $11::uuid)
   returning expires_at$sql$, 'system', array[:'probe_approval_x', :'hash_c',
-      :'probe_link2', :'probe_user', 'order', :'probe_ref', '750', :'summary', '10']) -> 0 ? 'expires_at',
+      :'probe_link2', :'probe_user', 'order', :'probe_ref', '750', :'summary', '10', '0']) -> 0 ? 'expires_at',
     pg_temp.as_actor('svc_auth_app', '{"actor_kind": "system"}', format(
       'update authsec.pins set reset_required_at = now() where user_id = %L', :'probe_user'))
       = 'ok:1'],
@@ -592,6 +608,7 @@ select is(
     pg_temp.pin_rows($sql$update authsec.pin_approvals set redeemed_at = now(), redeem_key = $6::text
   where approval_hash = $1::text and user_id = $2::uuid and ref_type = $3::text
     and ref_id = $4::uuid and amount_cents = $5::int
+    and points_used = $7::int and saved_card_id is not distinct from $8::uuid
     and redeemed_at is null and voided_at is null and expires_at > now()
     and not exists (select 1 from authsec.pins p where p.user_id = $2::uuid
       and (p.locked_at is not null or p.reset_required_at is not null))
@@ -599,16 +616,17 @@ select is(
       and b.subject_id = $2::text and b.kind = 'frozen' and b.lifted_at is null
       and (b.until is null or b.until > now()))
   returning id$sql$, 'system',
-      array[:'hash_c', :'probe_user', 'order', :'probe_ref', '750', 'hold:key-3']),
+      array[:'hash_c', :'probe_user', 'order', :'probe_ref', '750', 'hold:key-3', '0']),
     pg_temp.pin_rows($sql$select id from authsec.pin_approvals
   where approval_hash = $1::text and user_id = $2::uuid and ref_type = $3::text
     and ref_id = $4::uuid and amount_cents = $5::int and redeem_key = $6::text
+    and points_used = $7::int and saved_card_id is not distinct from $8::uuid
     and voided_at is null and not exists (select 1 from authsec.pins p where p.user_id = $2::uuid
       and (p.locked_at is not null or p.reset_required_at is not null))
     and not exists (select 1 from authsec.blocks b where b.subject_type = 'user'
       and b.subject_id = $2::text and b.kind = 'frozen' and b.lifted_at is null
       and (b.until is null or b.until > now()))$sql$, 'system',
-      array[:'hash_a', :'probe_user', 'order', :'probe_ref', '4250', 'hold:key-1'])],
+      array[:'hash_a', :'probe_user', 'order', :'probe_ref', '4250', 'hold:key-1', '0'])],
   array['[]', '[]']::jsonb[],
   'while RESET_REQUIRED neither a redemption nor a retry is answered');
 
@@ -625,6 +643,7 @@ select is(
   pg_temp.pin_rows($sql$update authsec.pin_approvals set redeemed_at = now(), redeem_key = $6::text
   where approval_hash = $1::text and user_id = $2::uuid and ref_type = $3::text
     and ref_id = $4::uuid and amount_cents = $5::int
+    and points_used = $7::int and saved_card_id is not distinct from $8::uuid
     and redeemed_at is null and voided_at is null and expires_at > now()
     and not exists (select 1 from authsec.pins p where p.user_id = $2::uuid
       and (p.locked_at is not null or p.reset_required_at is not null))
@@ -632,7 +651,7 @@ select is(
       and b.subject_id = $2::text and b.kind = 'frozen' and b.lifted_at is null
       and (b.until is null or b.until > now()))
   returning id$sql$, 'system',
-    array[:'hash_c', :'probe_user', 'order', :'probe_ref', '750', 'hold:key-3']),
+    array[:'hash_c', :'probe_user', 'order', :'probe_ref', '750', 'hold:key-3', '0']),
   '[]'::jsonb, 'while Frozen no approval is redeemed');
 
 select is(
@@ -648,6 +667,7 @@ select is(
   pg_temp.pin_rows($sql$update authsec.pin_approvals set redeemed_at = now(), redeem_key = $6::text
   where approval_hash = $1::text and user_id = $2::uuid and ref_type = $3::text
     and ref_id = $4::uuid and amount_cents = $5::int
+    and points_used = $7::int and saved_card_id is not distinct from $8::uuid
     and redeemed_at is null and voided_at is null and expires_at > now()
     and not exists (select 1 from authsec.pins p where p.user_id = $2::uuid
       and (p.locked_at is not null or p.reset_required_at is not null))
@@ -655,19 +675,20 @@ select is(
       and b.subject_id = $2::text and b.kind = 'frozen' and b.lifted_at is null
       and (b.until is null or b.until > now()))
   returning id$sql$, 'system',
-    array[:'hash_c', :'probe_user', 'order', :'probe_ref', '750', 'hold:key-3']),
+    array[:'hash_c', :'probe_user', 'order', :'probe_ref', '750', 'hold:key-3', '0']),
   '[]'::jsonb, 'a voided approval is never redeemed');
 
 select is(
   pg_temp.pin_rows($sql$select id from authsec.pin_approvals
   where approval_hash = $1::text and user_id = $2::uuid and ref_type = $3::text
     and ref_id = $4::uuid and amount_cents = $5::int and redeem_key = $6::text
+    and points_used = $7::int and saved_card_id is not distinct from $8::uuid
     and voided_at is null and not exists (select 1 from authsec.pins p where p.user_id = $2::uuid
       and (p.locked_at is not null or p.reset_required_at is not null))
     and not exists (select 1 from authsec.blocks b where b.subject_type = 'user'
       and b.subject_id = $2::text and b.kind = 'frozen' and b.lifted_at is null
       and (b.until is null or b.until > now()))$sql$, 'system',
-    array[:'hash_a', :'probe_user', 'order', :'probe_ref', '4250', 'hold:key-1']),
+    array[:'hash_a', :'probe_user', 'order', :'probe_ref', '4250', 'hold:key-1', '0']),
   jsonb_build_array(jsonb_build_object('id', :'probe_approval')),
   'with the PIN usable and no freeze, the earlier redemption''s retry is answered again');
 
@@ -715,6 +736,7 @@ select is(
     pg_temp.pin_rows($sql$update authsec.pin_approvals set redeemed_at = now(), redeem_key = $6::text
   where approval_hash = $1::text and user_id = $2::uuid and ref_type = $3::text
     and ref_id = $4::uuid and amount_cents = $5::int
+    and points_used = $7::int and saved_card_id is not distinct from $8::uuid
     and redeemed_at is null and voided_at is null and expires_at > now()
     and not exists (select 1 from authsec.pins p where p.user_id = $2::uuid
       and (p.locked_at is not null or p.reset_required_at is not null))
@@ -722,7 +744,7 @@ select is(
       and b.subject_id = $2::text and b.kind = 'frozen' and b.lifted_at is null
       and (b.until is null or b.until > now()))
   returning id$sql$, null,
-      array[:'hash_a', :'probe_user', 'order', :'probe_ref', '4250', 'hold:key-1']),
+      array[:'hash_a', :'probe_user', 'order', :'probe_ref', '4250', 'hold:key-1', '0']),
     pg_temp.pin_rows($sql$update authsec.blocks set lifted_at = now()
   where subject_type = 'user' and subject_id = $1::text and kind = any($2::text[])
     and lifted_at is null and (until is null or until > now())
@@ -736,11 +758,11 @@ select is(
   values ($1::uuid, $2::text, $3::int)
   on conflict (user_id) do nothing returning user_id$sql$, null, array[:'probe_user2', :'phc', '1']),
     pg_temp.pin_rows($sql$insert into authsec.pin_approvals (id, approval_hash, link_id,
-  user_id, ref_type, ref_id, amount_cents, summary_hash, expires_at)
+  user_id, ref_type, ref_id, amount_cents, summary_hash, expires_at, points_used, saved_card_id)
   values ($1::uuid, $2::text, $3::uuid, $4::uuid, $5::text, $6::uuid, $7::int, $8::text,
-    now() + make_interval(mins => $9::int))
+    now() + make_interval(mins => $9::int), $10::int, $11::uuid)
   returning expires_at$sql$, 'user', array[:'probe_approval_x', :'hash_b',
-      :'probe_link2', :'probe_user', 'order', :'probe_ref', '750', :'summary', '10']),
+      :'probe_link2', :'probe_user', 'order', :'probe_ref', '750', :'summary', '10', '0']),
     pg_temp.pin_rows($sql$insert into authsec.blocks (id, subject_type, subject_id, kind, until)
   values ($1::uuid, 'user', $2::text, $3::text, $4::timestamptz) returning id$sql$, null,
       array[:'probe_approval_x', :'probe_user', 'locked', null])],

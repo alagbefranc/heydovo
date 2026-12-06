@@ -45,6 +45,9 @@ describe("the vault link (D-156 item 2, D-091 item 2)", () => {
 
   it("is minted by createVaultLink, for agent-orchestrator alone, with the URL kept from the page and the logs", () => {
     const def = wallet.createVaultLink;
+    // Still made during a SIM-change block or a long-inactive reset: the page refuses to open then
+    // (BLOCKED, D-156 item 15), so the customer hears why instead of getting no link.
+    expect(def.note).toMatch(/a SIM-change block or a long-inactive reset closes it/);
     expect(def.exposure).toBe("internal");
     expect(def.callers).toEqual(["agent-orchestrator"]);
     expect(def.kind).toBe("write");
@@ -213,6 +216,13 @@ describe("the PIN on the Vault page (D-156 item 3)", () => {
       "LINK_EXPIRED",
     ] as const)
       expect(verify.errors, code).toContain(code);
+    // A long-inactive reset is read-only too (D-156 item 14); it and a SIM-change block close the
+    // Vault, opening included, since its cards answer support's identity check (item 15).
+    expect(verify.note).toMatch(/closes it, opening included \(BLOCKED; D-156 items 14 and 15/);
+    expect(verify.note).toMatch(
+      /opens while the Vault is read-only during a freeze or the 24 hours after a PIN reset/,
+    );
+    expect(verify.note).not.toMatch(/CONFIRM/);
   });
 
   it("binds a pass to one action, and to the card for a removal or a new default", () => {
@@ -248,6 +258,35 @@ describe("the PIN on the Vault page (D-156 item 3)", () => {
       /once the PIN is locked or needs a reset since the PIN \(D-156 item 6\)/,
     );
     expect(redeem.note).toMatch(/or was reset or changed since the PIN \(D-156 item 11\)/);
+    expect(redeem.note).toMatch(
+      /or a SIM-change block or a long-inactive reset is active \(the Vault closed, D-156 item 15\)/,
+    );
+  });
+
+  it("getVaultChangeState tells the wallet alone whether the Vault may still change (item 12)", () => {
+    const read = auth.getVaultChangeState;
+    expect(read.kind).toBe("read");
+    expect(read.exposure).toBe("internal");
+    expect(read.callers).toEqual(["wallet-payments-service"]);
+    expect(read.errors).toEqual([]);
+    const ok = { userId: UUID, since: "2026-12-06T15:00:00.000Z" };
+    expect(read.input.safeParse(ok).success).toBe(true);
+    expect(read.input.safeParse({ userId: UUID }).success).toBe(false);
+    expect(read.input.safeParse({ ...ok, since: "yesterday" }).success).toBe(false);
+    expect(read.input.safeParse({ ...ok, extra: true }).success).toBe(false);
+    expect(read.output.safeParse({ mayChange: true }).success).toBe(true);
+    expect(read.output.safeParse({ mayChange: "yes" }).success).toBe(false);
+    // The read-only states right now, a lock, and a PIN reset or change since `since`; no PIN at all
+    // answers false, so the webhook saves nothing (D-156 item 12 and readings).
+    expect(read.note).toMatch(
+      /a freeze, a SIM-change block, a reset after 90\+ days still waiting for support's identity check, the 24 hours after a PIN reset/,
+    );
+    expect(read.note).toMatch(/locked or needs a reset/);
+    expect(read.note).toMatch(/reset or changed at or after `since`/);
+    // A reset racing the pass's redemption can be stamped just before `since` (the final review's L1).
+    expect(read.note).toMatch(/a reset stamped up to 5 minutes before `since` counts too/);
+    expect(read.note).toMatch(/taken before the wallet redeems its `add_card` pass/);
+    expect(read.note).toMatch(/no PIN/);
   });
 });
 

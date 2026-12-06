@@ -48,12 +48,13 @@ import { emailHasherFromConfig } from "./email-hash";
  * (RPC exposes inherited methods, so no entrypoint extends another):
  * - SecurePagesApi (api-gateway for secure-pages): resolveLink, setPin, verifyPin, startOtp,
  *   verifyOtp, freeze, unfreeze, useVendorActionLink (slice 5, internal: the gateway's), the passkey
- *   and emailed-code methods (slice 6), addEmail and confirmEmail (slice 6 part 3b-1)
+ *   and emailed-code methods (slice 6), addEmail and confirmEmail (slice 6 part 3b-1),
+ *   verifyVaultPin (D-156)
  * - VendorPortalApi (api-gateway for the vendor portal): verifyVendorSession, verifyApplicantSession
  * - AdminPortalApi (api-gateway for the admin portal): verifyStaffSession, listBlocks, liftBlock,
  *   approveStaffAction
  * - WalletApi (wallet-payments-service): redeemApproval, redeemStaffApprovals, createSecureLink
- *   (topup, pay_link)
+ *   (topup, pay_link, vault), redeemVaultPass and getVaultChangeState (D-156)
  * - OrderBookingApi (order-booking-service): getSpendAllowance, createSecureLink (pin_approve, track),
  *   createVendorActionLink (ready)
  * - AgentApi (agent-orchestrator, D-128 item 2; packages/contracts AUTH_AGENT_ENTRYPOINT):
@@ -265,6 +266,11 @@ export class SecurePagesApi extends WorkerEntrypoint<Env> {
     return written(this.env, this.ctx, handlersFor(this.env).verifyPin(input, meta));
   }
 
+  /** The Vault page's PIN (D-156 items 3, 9, 10): a one-time pass for one action. */
+  async verifyVaultPin(input: unknown, meta: unknown): Promise<unknown> {
+    return written(this.env, this.ctx, handlersFor(this.env).verifyVaultPin(input, meta));
+  }
+
   async startOtp(input: unknown, meta: unknown): Promise<unknown> {
     return handlersFor(this.env).startOtp(input, meta);
   }
@@ -377,12 +383,22 @@ export class WalletApi extends WorkerEntrypoint<Env> {
     return handlersFor(this.env).redeemApproval(input, meta);
   }
 
+  /** The Vault page's one-time pass, redeemed before the wallet shows or changes anything (D-156). */
+  async redeemVaultPass(input: unknown, meta: unknown): Promise<unknown> {
+    return handlersFor(this.env).redeemVaultPass(input, meta);
+  }
+
+  /** The card-saving webhook's read: whether the Vault may still change (D-156 item 12). */
+  async getVaultChangeState(input: unknown, meta: unknown): Promise<unknown> {
+    return handlersFor(this.env).getVaultChangeState(input, meta);
+  }
+
   /** Slice 4: staff approvals for a refund, a wallet closing or chargeback evidence (§20). */
   async redeemStaffApprovals(input: unknown, meta: unknown): Promise<unknown> {
     return handlersFor(this.env).redeemStaffApprovals(input, meta);
   }
 
-  /** `topup` (and `pay_link`, once its lifetime is decided). */
+  /** `topup`, `pay_link` and `vault` (D-156 item 2). */
   async createSecureLink(input: unknown, meta: unknown): Promise<unknown> {
     return handlersFor(this.env).createSecureLink("wallet-payments-service")(input, meta);
   }

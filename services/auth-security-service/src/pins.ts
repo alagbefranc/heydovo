@@ -1,10 +1,6 @@
 import {
-  ApprovalId,
   authSecurityEvents,
   authSecurityMethods,
-  IdempotencyKey,
-  LinkToken,
-  Pin,
   PositiveCents,
   RefType,
   SummaryHash,
@@ -51,6 +47,8 @@ import { base64Url, sameBytes as sameDigits } from "./lib/bytes";
 export const MAX_PIN_TRIES = 5;
 /** A one-time approval lives 10 minutes (§8). */
 export const APPROVAL_MINUTES = 10;
+/** A Dovo Point takes 100 cents off the card amount (D-156, D-102). */
+export const POINT_CENTS = 100;
 
 export type PinSettings = Pick<
   Settings,
@@ -108,17 +106,8 @@ export interface PinDeps extends LinkDeps {
 }
 
 const SetPinInput = authSecurityMethods.setPin.input;
-const VerifyPinInput = z.strictObject({ token: LinkToken, pin: Pin });
-const RedeemInput = z.strictObject({
-  approvalId: ApprovalId,
-  bound: z.strictObject({
-    userId: Uuid,
-    refType: RefType,
-    refId: Uuid,
-    amountCents: PositiveCents,
-  }),
-  idempotencyKey: IdempotencyKey,
-});
+const VerifyPinInput = authSecurityMethods.verifyPin.input;
+const RedeemInput = authSecurityMethods.redeemApproval.input;
 const AllowanceInput = z.strictObject({ userId: Uuid });
 const BoundLink = z.object({
   refType: RefType,
@@ -263,10 +252,24 @@ export async function verifyPin(
   const parsed = VerifyPinInput.safeParse(input);
   if (!parsed.success) throw refuse("VALIDATION_FAILED");
   const hasher = hasherOf(deps);
+  // One form for the card id: the approval's uuid column and the event both carry it lower case,
+  // as the wallet compares it by string (the final review's L3).
+  const savedCardId = parsed.data.savedCardId?.toLowerCase();
+  const pointsUsed = parsed.data.pointsUsed ?? 0;
   const link = await liveLink(deps, parsed.data.token, ["pin_approve", "muse_link"]);
+  // The card and the points are a `pin_approve` link's only (D-156 item 1).
+  if (
+    link.purpose === "muse_link" &&
+    (savedCardId !== undefined || parsed.data.pointsUsed !== undefined)
+  ) {
+    throw refuse("VALIDATION_FAILED");
+  }
   // Muse linking (§24: OTP then PIN on the muse_link page) is built with mcp-connector-service.
   if (link.purpose === "muse_link") throw invariant("UNAVAILABLE", "muse_link PIN not built");
   const purpose = link.purpose as "pin_approve";
+  // The card pays what the points leave, never nothing: points worth the whole amount are refused
+  // before any hash (order-booking caps them at the service fee plus commission, D-089 item 5).
+  if (cardAmount(link.amountCents ?? 0, pointsUsed) <= 0) throw refuse("VALIDATION_FAILED");
 
   const state = await deps.pinStates.get(link.userId);
   if (
@@ -287,7 +290,8 @@ export async function verifyPin(
     if (allowance.walletApprovals === "blocked") {
       return refused(ALLOWANCE_REFUSAL[allowance.blockKind] ?? "BLOCKED");
     }
-    const amount = link.amountCents ?? 0;
+    // The post-reset cap counts what the card pays (APPROVAL_SPENT_SQL sums the card amounts).
+    const amount = cardAmount(link.amountCents ?? 0, pointsUsed);
     if (allowance.walletApprovals === "capped" && amount > allowance.remainingCents) {
       return refused("PIN_RESET_HOLD");
     }
@@ -298,7 +302,9 @@ export async function verifyPin(
 
     const used = await tx.useLink(link.id);
     if (used === undefined) return refused("LINK_USED");
-    const bound = boundOf(used, link.userId);
+    const linkBound = boundOf(used, link.userId);
+    const bound = { ...linkBound, amountCents: cardAmount(linkBound.amountCents, pointsUsed) };
+    if (bound.amountCents <= 0) throw invariant("LINK_INVALID", "used link's amount changed");
     await tx.recordSuccess(pin.userId, true);
     if (pin.pepperVersion !== hasher.currentVersion) {
       const next = await hasher.hash(parsed.data.pin);
@@ -311,13 +317,22 @@ export async function verifyPin(
       linkId: used.id,
       userId: pin.userId,
       ...bound,
+      pointsUsed,
+      savedCardId,
       validMinutes: APPROVAL_MINUTES,
     });
     await event(
       tx,
       deps,
       authSecurityEvents["pin.verified"],
-      { userId: pin.userId, linkId: used.id, approvalId: id, ...bound },
+      {
+        userId: pin.userId,
+        linkId: used.id,
+        approvalId: id,
+        ...bound,
+        ...(savedCardId === undefined ? {} : { savedCardId }),
+        ...(pointsUsed === 0 ? {} : { pointsUsed }),
+      },
       pin.userId,
       correlationId,
       `pin.verified:${used.id}`,
@@ -326,6 +341,24 @@ export async function verifyPin(
   });
   if (isRefused(outcome)) throw refuse(outcome.refused);
   return outcome;
+}
+
+/** The card amount: the approved total less 100 cents a point (D-156). */
+function cardAmount(totalCents: number, pointsUsed: number): number {
+  return totalCents - pointsUsed * POINT_CENTS;
+}
+
+/**
+ * What a PIN replaced (a reset; a voluntary change, once built, D-081 C4) ends in the same
+ * transaction: an approval made with the old PIN (it clears LOCKED and RESET_REQUIRED, which
+ * redeemApproval would otherwise stop on), every live Vault pass (D-156 item 11), and the wrong tries
+ * kept on the person's `vault` links (D-156 item 13: a link still live then gives up to 4 more
+ * against the new PIN).
+ */
+export async function pinReplacedIn(tx: PinTx, userId: string): Promise<void> {
+  await tx.voidApprovals(userId);
+  await tx.voidVaultPasses(userId);
+  await tx.clearVaultWrongPins(userId);
 }
 
 function boundOf(used: UsedLink, userId: string): z.output<typeof BoundLink> {
@@ -420,9 +453,8 @@ export async function setPin(
     }
     const next = await hasher.hash(pin);
     await tx.replacePin(link.userId, next.phc, next.pepperVersion);
-    // An approval made with the old PIN never survives the reset (it clears LOCKED and
-    // RESET_REQUIRED, which redeemApproval would otherwise stop on).
-    await tx.voidApprovals(link.userId);
+    // Nothing made with the old PIN survives the reset: approvals, Vault passes, kept tries.
+    await pinReplacedIn(tx, link.userId);
     const key = link.id;
     for (const kind of await tx.liftBlocks(link.userId, ["locked", "reset_required"])) {
       await event(tx, deps, authSecurityEvents["security.block_lifted"],
@@ -511,7 +543,19 @@ export async function redeemApproval(
   const parsed = RedeemInput.safeParse(input);
   if (!parsed.success) throw refuse("VALIDATION_FAILED");
   const { approvalId: id, bound, idempotencyKey } = parsed.data;
-  const ok = await deps.pinStore.redeemApproval(await sha256Hex(id), bound, idempotencyKey);
+  // Bound exactly, both ways: absent points are 0, an absent card is the default (D-156).
+  const ok = await deps.pinStore.redeemApproval(
+    await sha256Hex(id),
+    {
+      userId: bound.userId,
+      refType: bound.refType,
+      refId: bound.refId,
+      amountCents: bound.amountCents,
+      pointsUsed: bound.pointsUsed ?? 0,
+      savedCardId: bound.savedCardId,
+    },
+    idempotencyKey,
+  );
   if (!ok) throw refuse("APPROVAL_INVALID");
   return { approved: true };
 }

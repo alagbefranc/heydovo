@@ -18,6 +18,12 @@ import {
   PIN_SQL,
   PIN_VERIFIED_SQL,
   postgresPinStore,
+  VAULT_PASS_INSERT_SQL,
+  VAULT_PASS_REDEEM_SQL,
+  VAULT_PASS_RETRY_SQL,
+  VAULT_PASSES_VOID_SQL,
+  VAULT_WRONG_PIN_SQL,
+  VAULT_WRONG_PINS_CLEAR_SQL,
   BLOCKS_OF_KINDS_SQL,
   BLOCKS_SQL,
   LINK_SQL,
@@ -34,12 +40,16 @@ import { uuidv7 } from "../src/lib/ids";
 import pgtap from "../../../infra/db/tests/06_authsec_queries.sql?raw";
 import pgtap1b from "../../../infra/db/tests/07_authsec_slice1b.sql?raw";
 import pgtap2 from "../../../infra/db/tests/08_authsec_pins.sql?raw";
+import pgtapVault from "../../../infra/db/tests/36_authsec_vault.sql?raw";
+import migrationVault from "../../../infra/db/migrations/0036_authsec_vault.sql?raw";
 import migration2 from "../../../infra/db/migrations/0008_authsec_pins.sql?raw";
 import pgtap3 from "../../../infra/db/tests/09_authsec_slice3.sql?raw";
 import migration3 from "../../../infra/db/migrations/0009_authsec_slice3.sql?raw";
 import pgtap4 from "../../../infra/db/tests/10_authsec_staff_approvals.sql?raw";
 import migration4 from "../../../infra/db/migrations/0010_authsec_staff_approvals.sql?raw";
 import { APPROVAL_MINUTES, MAX_PIN_TRIES } from "../src/pins";
+import { VAULT_LINK_MINUTES } from "../src/secure-links";
+import { VAULT_PASS_MINUTES } from "../src/vault";
 import {
   BLOCK_FOR_UPDATE_SQL,
   BLOCK_LIFT_SQL,
@@ -447,6 +457,7 @@ describe("postgresPinStore (slice 2)", () => {
   const userId = uuidv7();
   const linkId = uuidv7();
   const refId = uuidv7();
+  const cardId = uuidv7();
   const phc = "$argon2id$v=19$m=19456,t=2,p=1$MDEyMzQ1Njc4OWFiY2RlZg$" + "A".repeat(43);
   const summary = "ab".repeat(32);
   const pinRecord = {
@@ -517,8 +528,10 @@ describe("postgresPinStore (slice 2)", () => {
         userId,
         refType: "order" as const,
         refId,
-        amountCents: 4250,
+        amountCents: 4050,
         summaryHash: summary,
+        pointsUsed: 2,
+        savedCardId: cardId,
         validMinutes: 10,
       };
       expect(await tx.insertApproval(approval)).toEqual({ expiresAt: new Date(NOW + 600_000) });
@@ -545,9 +558,11 @@ describe("postgresPinStore (slice 2)", () => {
       userId,
       "order",
       refId,
-      4250,
+      4050,
       summary,
       10,
+      2,
+      cardId,
     ]);
     expect(values(BLOCK_INSERT_SQL)?.slice(1)).toEqual([
       userId,
@@ -583,7 +598,14 @@ describe("postgresPinStore (slice 2)", () => {
 
   it("redeems with the update first, then answers a retry with the second statement", async () => {
     const approvalHash = "d".repeat(64);
-    const bound = { userId, refType: "order" as const, refId, amountCents: 4250 };
+    const bound = {
+      userId,
+      refType: "order" as const,
+      refId,
+      amountCents: 4250,
+      pointsUsed: 0,
+      savedCardId: undefined,
+    };
     const first = recorder({ "set redeemed_at": [{ id: uuidv7() }] });
     const store = postgresPinStore(first.connect);
     expect(await store.redeemApproval(approvalHash, bound, "hold:k-1")).toBe(true);
@@ -596,6 +618,8 @@ describe("postgresPinStore (slice 2)", () => {
       refId,
       4250,
       "hold:k-1",
+      0,
+      null,
     ]);
     const retry = recorder({ "and redeem_key =": [{ id: uuidv7() }] });
     expect(
@@ -604,6 +628,90 @@ describe("postgresPinStore (slice 2)", () => {
     const none = postgresPinStore(recorder().connect);
     expect(await none.redeemApproval(approvalHash, bound, "hold:k-1")).toBe(false);
   });
+});
+
+describe("postgresPinStore, the Vault (D-156)", () => {
+  const userId = uuidv7();
+  const linkId = uuidv7();
+  const cardId = uuidv7();
+  const passHash = "e".repeat(64);
+
+  it("counts a wrong try on a vault link, stores a pass, voids passes and clears kept tries", async () => {
+    const db = recorder({
+      "set wrong_pins = least": [{ id: linkId }],
+      "insert into authsec.vault_passes": [{ expires_at: new Date(NOW + 300_000) }],
+      "update authsec.vault_passes set voided_at": [{ id: uuidv7() }, { id: uuidv7() }],
+      "set wrong_pins = 0": [{ id: linkId }],
+    });
+    await postgresPinStore(db.connect).transaction(async (tx) => {
+      await tx.countVaultWrongPin(linkId);
+      const pass = { id: uuidv7(), passHash, linkId, userId, action: "remove_card" as const, cardId, validMinutes: 5 };
+      expect(await tx.insertVaultPass(pass)).toEqual({ expiresAt: new Date(NOW + 300_000) });
+      await tx.insertVaultPass({ ...pass, action: "open", cardId: undefined });
+      expect(await tx.voidVaultPasses(userId)).toBe(2);
+      expect(await tx.clearVaultWrongPins(userId)).toBe(1);
+    });
+    const all = (sql: string) => db.queries.filter((q) => q.text === sql).map((q) => q.values);
+    expect(all(VAULT_WRONG_PIN_SQL)).toEqual([[linkId]]);
+    expect(all(VAULT_PASS_INSERT_SQL).map((v) => v.slice(1))).toEqual([
+      [passHash, linkId, userId, "remove_card", cardId, 5],
+      [passHash, linkId, userId, "open", null, 5],
+    ]);
+    expect(all(VAULT_PASSES_VOID_SQL)).toEqual([[userId]]);
+    expect(all(VAULT_WRONG_PINS_CLEAR_SQL)).toEqual([[userId]]);
+  }); // prettier-ignore
+
+  it("refuses to count a wrong try on a link that is not a vault link (no row), so the try's transaction fails", async () => {
+    const db = recorder();
+    await expect(
+      postgresPinStore(db.connect).transaction((tx) => tx.countVaultWrongPin(linkId)),
+    ).rejects.toThrow("no vault link");
+    expect(db.queries.at(-1)?.text).toBe("rollback");
+  });
+
+  it("redeems a pass with the update first, then answers a retry with the second statement", async () => {
+    const bound = { userId, action: "set_default" as const, cardId };
+    const first = recorder({ "set redeemed_at": [{ id: uuidv7() }] });
+    expect(await postgresPinStore(first.connect).redeemVaultPass(passHash, bound, "vault:k-1")).toBe(true);
+    expect(first.queries[0]?.text).toBe("begin transaction read write");
+    expect(first.queries.some((q) => q.text === VAULT_PASS_RETRY_SQL)).toBe(false);
+    expect(first.queries.find((q) => q.text === VAULT_PASS_REDEEM_SQL)?.values).toEqual([passHash, userId, "set_default", cardId, "vault:k-1"]);
+    const retry = recorder({ "and redeem_key =": [{ id: uuidv7() }] });
+    expect(await postgresPinStore(retry.connect).redeemVaultPass(passHash, { userId, action: "open", cardId: undefined }, "vault:k-1")).toBe(true);
+    expect(retry.queries.find((q) => q.text === VAULT_PASS_RETRY_SQL)?.values).toEqual([passHash, userId, "open", null, "vault:k-1"]);
+    expect(await postgresPinStore(recorder().connect).redeemVaultPass(passHash, bound, "vault:k-1")).toBe(false);
+  }); // prettier-ignore
+
+  it("is exactly what infra/db/tests/36_authsec_vault.sql runs as svc_auth_app", () => {
+    for (const sql of [
+      VAULT_WRONG_PIN_SQL,
+      VAULT_WRONG_PINS_CLEAR_SQL,
+      VAULT_PASS_INSERT_SQL,
+      VAULT_PASSES_VOID_SQL,
+      VAULT_PASS_REDEEM_SQL,
+      VAULT_PASS_RETRY_SQL,
+      PIN_VERIFIED_SQL,
+      APPROVAL_INSERT_SQL,
+      APPROVAL_REDEEM_SQL,
+      APPROVAL_RETRY_SQL,
+    ]) {
+      expect(pgtapVault).toContain(`$sql$${sql}$sql$`);
+    }
+  });
+
+  it("0036's limits are the service's: the vault link 15 minutes, a pass 5, tries at most 5, points at most 3", () => {
+    expect(VAULT_LINK_MINUTES).toBe(15);
+    expect(VAULT_PASS_MINUTES).toBe(5);
+    expect(migrationVault).toContain("purpose <> 'vault' or expires_at <= created_at + interval '15 minutes'");
+    expect(migrationVault).toContain("expires_at <= created_at + interval '5 minutes'");
+    expect(migrationVault).toContain("wrong_pins between 0 and 5");
+    expect(migrationVault).toContain("points_used between 0 and 3");
+    expect(migrationVault).toContain("revoke update, delete on authsec.vault_passes from svc_auth_app");
+    expect(migrationVault).toContain("grant update (redeemed_at, redeem_key, voided_at) on authsec.vault_passes to svc_auth_app");
+    for (const action of ["open", "add_card", "set_default", "remove_card"]) {
+      expect(migrationVault).toContain(`'${action}'`);
+    }
+  }); // prettier-ignore
 });
 
 const SLICE3_SQL = [
