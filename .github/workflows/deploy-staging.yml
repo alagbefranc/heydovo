@@ -46,6 +46,7 @@ on:
       - "services/wallet-payments-service/**"
       - "services/order-booking-service/**"
       - "services/agent-orchestrator/**"
+      - "services/api-gateway/**"
       - "pnpm-lock.yaml"
       - ".github/workflows/deploy-staging.yml"
 
