@@ -451,10 +451,16 @@ describe.skipIf(skip !== undefined)(`shopping over real bindings (${skip ?? "rea
       ],
     });
     expect(result).toMatchObject({ role: "tool" });
-    // order-booking's real answer is what is recorded. wallet-payments (Stripe) is not running in
-    // these tests, so order-booking cannot make the payment link: the failure is recorded and the
-    // summary stays open. The link_sent branch needs wallet-payments with a Stripe sandbox here
-    // (not yet wired; reported as open).
+    // order-booking's real answer is what is recorded: with Stripe's test mode, the real wallet's
+    // link on our pay page (D-152) and the summary closed.
+    if ((env as unknown as Record<string, unknown>)["STRIPE_SANDBOX"] === "1") {
+      expect(out.outgoing.map((m) => m.source)).toEqual(["confirm.pay_link"]);
+      expect(result?.content).toContain('"status":"link_sent"');
+      expect(state?.pending).toBeUndefined();
+      return;
+    }
+    // Without a Stripe test key the wallet reaches no Stripe, so order-booking cannot make the
+    // link: the failure is recorded and the summary stays open.
     expect(out.outgoing.map((m) => m.source)).toEqual(["error.generic"]);
     expect(result?.content).toContain('"ok":false');
     expect(result?.content).not.toContain("link_sent");

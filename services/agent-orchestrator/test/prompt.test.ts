@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { buildMessages, customerTurn, scrub, systemPrompt, untrusted } from "../src/prompt";
+import {
+  buildMessages,
+  customerTurn,
+  PROMPT_VERSION,
+  scrub,
+  systemPrompt,
+  untrusted,
+} from "../src/prompt";
 import { handleFor, idFor, newState, trimHistory } from "../src/state";
 
 /** Prompt assembly: never a phone number, internal id, link token, code or secret (§10). */
@@ -48,6 +55,17 @@ describe("prompt assembly", () => {
       /summary_waiting_for_another_draft[^\n]*only if the person's latest message approves[^\n]*call track instead/,
     );
     expect(prompt).toMatch(/awaiting_payment means it is not paid yet/);
+  });
+
+  it("summary_changed (D-152): a new draft of the same order or booking at once, approved again", () => {
+    expect(PROMPT_VERSION).toBe("2026-12-05.4");
+    const prompt = systemPrompt("en");
+    expect(prompt).toMatch(/summary_changed[^\n]*Our system makes a new draft[^\n]*itself/);
+    expect(prompt).toMatch(
+      /summary_changed[^\n]*newDraft failed otherwise[^\n]*create_order_draft[^\n]*create_booking_draft[^\n]*straight away/,
+    );
+    expect(prompt).toMatch(/summary_changed[^\n]*only the person's approval of that new summary/);
+    expect(prompt).toMatch(/summary_changed[^\n]*slot_taken[^\n]*up to 30 minutes[^\n]*free times/);
   });
 
   it("handles map back only with their own prefix, and history never starts with a tool result", () => {

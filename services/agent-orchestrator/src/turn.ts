@@ -275,6 +275,7 @@ export async function runTurn(
   }
 
   // 2b. An approval the code can read alone: the summary's own button or an obvious word.
+  let fastStep: RelayMessage[] | undefined;
   if (state.pending !== undefined) {
     const decision = decideConsent({
       pending: state.pending,
@@ -297,37 +298,45 @@ export async function runTurn(
       // "Yes" kept, the model asked for approval again after the order was delivered).
       const name = refType === "order" ? "confirm_order" : "confirm_booking";
       const callId = `fast_${String(seq)}`;
-      commitHistory(
-        state,
-        [
-          ...state.history,
-          customerTurn(text || "(tapped the button)"),
-          {
-            role: "assistant",
-            content: null,
-            tool_calls: [
-              {
-                id: callId,
-                type: "function",
-                function: { name, arguments: JSON.stringify({ draftId: draft }) },
-              },
-            ],
-          },
-          {
-            role: "tool",
-            tool_call_id: callId,
-            content: untrusted(`tool:${name}`, JSON.stringify(result.result)),
-          },
-        ],
-        now,
-      );
-      return done("consent_fast_path", result.endTurn === true ? ctx.outgoing : [generic()]);
+      fastStep = [
+        customerTurn(text || "(tapped the button)"),
+        {
+          role: "assistant",
+          content: null,
+          tool_calls: [
+            {
+              id: callId,
+              type: "function",
+              function: { name, arguments: JSON.stringify({ draftId: draft }) },
+            },
+          ],
+        },
+        {
+          role: "tool",
+          tool_call_id: callId,
+          content: untrusted(`tool:${name}`, JSON.stringify(result.result)),
+        },
+      ];
+      // Kept even if the model below fails, so the next turn knows what came of the yes.
+      commitHistory(state, [...state.history, ...fastStep], now);
+      // The summary was dropped (D-152: it changed, or its draft is past it): the model goes on
+      // from the result in this turn, making a new draft whose summary needs a new approval.
+      // (ctx.state is `state`, read again: the confirm may have dropped the summary.)
+      if (result.endTurn === true || ctx.state.pending !== undefined) {
+        return done("consent_fast_path", result.endTurn === true ? ctx.outgoing : [generic()]);
+      }
     }
   }
 
   // 3–5. The model.
-  const history: RelayMessage[] = [...state.history, customerTurn(text || "(tapped a button)")];
+  const history: RelayMessage[] =
+    fastStep === undefined
+      ? [...state.history, customerTurn(text || "(tapped a button)")]
+      : [...state.history];
   const allowTexts = history.filter((m) => m.role === "user").map((m) => m.content);
+  // This turn's tool results count, as the model path's own (below).
+  const fastResult = fastStep?.at(-1)?.content;
+  if (typeof fastResult === "string") allowTexts.push(fastResult);
   let toolCalls = 0;
   let regenerated = false;
   let note: RelayMessage | undefined;
