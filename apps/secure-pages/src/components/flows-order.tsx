@@ -183,6 +183,9 @@ export function PayFlow(): ReactNode {
   const [stage, setStage] = useState<PayStage>("review");
   const [clientSecret, setClientSecret] = useState<string | null>(null);
   const [leaving, setLeaving] = useState(false);
+  // Stripe authorised the card on this page (not only a CONFLICT from the wallet): only then does
+  // the page say the card was approved.
+  const [authorised, setAuthorised] = useState(false);
 
   useEffect(() => {
     if (stage !== "confirming") return;
@@ -209,7 +212,13 @@ export function PayFlow(): ReactNode {
   }, [stage, api]);
 
   if (stage === "done") return <Done title={t.payDoneTitle} body={t.payDoneBody} />;
-  if (stage === "pending") return <Done title={t.payPendingTitle} body={t.payPendingBody} />;
+  if (stage === "pending") {
+    return authorised ? (
+      <Done title={t.payPendingTitle} body={t.payPendingBody} />
+    ) : (
+      <Done title={t.payUncheckedTitle} body={t.payUncheckedBody} />
+    );
+  }
   if (stage === "ended") {
     return <StateScreen title={t.payEndedTitle} body={t.payEndedBody} art="closed" />;
   }
@@ -257,9 +266,11 @@ export function PayFlow(): ReactNode {
           clientSecret={clientSecret}
           payLabel={payLabel}
           onAuthorised={() => {
+            setAuthorised(true);
             setStage("confirming");
           }}
           onFailed={pay}
+          checking={busy}
         >
           {summary}
         </PayForm>

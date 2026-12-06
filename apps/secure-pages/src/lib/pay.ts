@@ -54,6 +54,9 @@ const ENDED = new Set([
  * After Stripe authorised the card (or the wallet answered CONFLICT), the page polls the order's
  * status: only Stripe's signed webhook (through the wallet) confirms it, never the browser.
  */
+// It reads the order's status, so it can tell only the payment that moves the order out of
+// AWAITING_PAYMENT: a later link on a confirmed order (a `delivery_extra`) would read as done at
+// once. The approvable-amount gate allows only AWAITING_PAYMENT today; change both together.
 export function pollStep(status: string): "wait" | "done" | "ended" {
   if (DONE.has(status)) return "done";
   return ENDED.has(status) ? "ended" : "wait";

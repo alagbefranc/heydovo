@@ -497,6 +497,24 @@ test.describe("pay link", () => {
     });
   });
 
+  test("after CONFLICT, a status the page cannot read never says the card was approved", async ({
+    page,
+  }) => {
+    await fakeServices(page, {
+      [`${AUTH}/resolveLink`]: view("pay_link"),
+      "order-booking-service/getStatus": (_body, n) =>
+        n === 1 ? { body: ORDER } : err("LINK_EXPIRED", 410),
+      "wallet-payments-service/getPaymentSession": err("CONFLICT", 409),
+    });
+    await page.goto(PAGE);
+    await page.getByRole("button", { name: "Pay $40.69" }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.payUncheckedTitle, {
+      timeout: 15_000,
+    });
+    await expect(page.getByText(en.payPendingBody)).toHaveCount(0);
+    await expectAccessible(page);
+  });
+
   test("a session for another amount than the total shown is refused (golden rule 8)", async ({
     page,
   }) => {

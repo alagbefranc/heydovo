@@ -7,7 +7,9 @@ import {
   type StripeApi,
   type StripeFactory,
   PAYMENT_ELEMENT_OPTIONS,
+  TOKEN_FREE_PATH,
   confirmOutcome,
+  hideTokenFromAddress,
   mountPaymentElement,
   stripeAppearance,
   stripeLocale,
@@ -100,6 +102,7 @@ describe("mountPaymentElement", () => {
       locale: "fr",
       appearance,
       container,
+      hide: () => undefined,
       load: () => Promise.resolve(s.factory),
     });
     // Stripe's sandbox testing assistant (a floating overlay with autofill) never shows here.
@@ -126,6 +129,7 @@ describe("mountPaymentElement", () => {
       locale: "en",
       appearance: stripeAppearance(read),
       container: {} as HTMLElement,
+      hide: () => undefined,
       load: () => Promise.resolve(s.factory),
     });
     expect(await form.confirm("https://heydovo.com")).toEqual({ kind: "confirming" });
@@ -134,6 +138,24 @@ describe("mountPaymentElement", () => {
       redirect: "if_required",
       confirmParams: { return_url: "https://heydovo.com/l/paid" },
     });
+  });
+
+  it("takes the link token out of the address before Stripe.js loads (D-152 amendment)", async () => {
+    const s = fakeStripe({});
+    const order: string[] = [];
+    await mountPaymentElement({
+      publishableKey: KEY,
+      clientSecret: SECRET,
+      locale: "en",
+      appearance: stripeAppearance(read),
+      container: {} as HTMLElement,
+      hide: () => order.push("hide"),
+      load: () => {
+        order.push("load");
+        return Promise.resolve(s.factory);
+      },
+    });
+    expect(order).toEqual(["hide", "load"]);
   });
 
   it("refuses to start without a publishable key", async () => {
@@ -147,6 +169,17 @@ describe("mountPaymentElement", () => {
         load: () => Promise.reject(new Error("must not load")),
       }),
     ).rejects.toThrow();
+  });
+});
+
+describe("hideTokenFromAddress", () => {
+  it("replaces the address with a token-free path under /l/, without a new history entry", () => {
+    const replaceState = vi.fn();
+    hideTokenFromAddress({ history: { replaceState } } as unknown as Window);
+    expect(replaceState).toHaveBeenCalledWith(null, "", TOKEN_FREE_PATH);
+    expect(TOKEN_FREE_PATH).toMatch(/^\/l\/[a-z]+$/);
+    // Never a token (43 base64url characters), so a reload shows the invalid link.
+    expect(TOKEN_FREE_PATH.length).toBeLessThan(43);
   });
 });
 

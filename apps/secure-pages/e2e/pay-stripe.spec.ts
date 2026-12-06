@@ -86,7 +86,12 @@ test.afterAll(async () => {
 });
 
 /** The pay page with a real PaymentIntent behind getPaymentSession; the order flips when told. */
-async function openPayPage(page: Page, locale: "en" | "fr") {
+async function openPayPage(
+  page: Page,
+  locale: "en" | "fr",
+  /** The wallet's answer to getPaymentSession after the first (the page asking again). */
+  later?: Answer,
+) {
   const intent = await createIntent(ORDER.totals.totalCents);
   intents.push(intent.id);
   const state = { paid: false };
@@ -95,13 +100,16 @@ async function openPayPage(page: Page, locale: "en" | "fr") {
     "order-booking-service/getStatus": (): Answer => ({
       body: state.paid ? { ...ORDER, status: "CONFIRMED" } : ORDER,
     }),
-    "wallet-payments-service/getPaymentSession": {
-      body: {
-        clientSecret: intent.client_secret,
-        amountCents: ORDER.totals.totalCents,
-        expiresAt: new Date(Date.now() + 30 * 60_000).toISOString(),
-      },
-    },
+    "wallet-payments-service/getPaymentSession": (_body, n): Answer =>
+      n > 1 && later !== undefined
+        ? later
+        : {
+            body: {
+              clientSecret: intent.client_secret,
+              amountCents: ORDER.totals.totalCents,
+              expiresAt: new Date(Date.now() + 30 * 60_000).toISOString(),
+            },
+          },
   });
   return { intent, state, gw };
 }
@@ -122,6 +130,15 @@ async function fillCard(page: Page, number: string): Promise<void> {
   // The country is Canada by default (en-CA / fr-CA); a postal code only when Stripe asks for one.
   const postal = frame.locator('input[name="postalCode"]');
   if (await postal.isVisible()) await postal.fill("H2S 3L5");
+}
+
+/** A body URL-decoded, or as it is when it is not URL-encoded. */
+function safeDecode(body: string): string {
+  try {
+    return decodeURIComponent(body);
+  } catch {
+    return body;
+  }
 }
 
 async function readIntent(id: string): Promise<Intent> {
@@ -195,29 +212,87 @@ test.describe("pay link: Stripe's card form (test mode)", () => {
     });
   }
 
-  test("the link token stays on our origin: not in Stripe's frames or requests", async ({
+  test("the link token stays on our origin: not in the address, Stripe's frames or requests", async ({
     page,
   }) => {
-    // Seen 2026-12-05: Stripe.js writes the page's address, with the token in its path, into the
-    // fragment of its frames' URLs (js.stripe.com, m.stripe.network). docs/THREAT_MODEL.md says the
-    // token never leaves our origin. The fix (take the token out of the address before Stripe.js
-    // loads, which breaks a reload) or accepting it (Stripe as processor, a 30-minute pay-only
-    // link) is the owner's decision.
-    test.fixme(true, "Stripe.js reads the token from the address: owner decision pending");
+    // D-152 amendment (the owner, 2026-12-05): Stripe.js reads the page's address into its frames
+    // (js.stripe.com, m.stripe.network), so the page takes the token out of the address before
+    // Stripe.js loads and keeps it only in memory for its calls; a reload shows the invalid link.
+    // Everything Stripe gets, for the whole test: every frame URL as it navigates (the fragment is
+    // where Stripe.js writes the address), every request's URL, referrer and body (also decoded).
     const toStripe: string[] = [];
-    page.on("request", (r) => {
-      if (new URL(r.url()).hostname.endsWith("stripe.com"))
-        toStripe.push(r.url(), r.postData() ?? "");
+    let addressAtStripe: string | undefined;
+    page.on("framenavigated", (f) => {
+      if (f !== page.mainFrame()) toStripe.push(f.url());
     });
-    await openPayPage(page, "en");
+    page.on("request", (r) => {
+      const host = new URL(r.url()).hostname;
+      if (!/(^|\.)(stripe\.com|stripe\.network|stripecdn\.com)$/.test(host)) return;
+      addressAtStripe ??= new URL(page.url()).pathname;
+      const body = r.postData() ?? "";
+      toStripe.push(r.url(), r.headers()["referer"] ?? "", body, safeDecode(body));
+      if (/^[A-Za-z0-9+/=]+$/.test(body)) toStripe.push(Buffer.from(body, "base64").toString());
+    });
+    const { state, gw } = await openPayPage(page, "en");
     await page.goto(PAGE);
     await page.getByRole("button", { name: "Pay $40.69" }).click();
     await expect(page.getByRole("button", { name: "Pay $40.69" })).toBeEnabled({ timeout: 30_000 });
-    const frames = page
-      .frames()
-      .filter((f) => f !== page.mainFrame())
-      .map((f) => f.url());
-    expect([...frames, ...toStripe].filter((s) => s.includes(TOKEN))).toEqual([]);
+    expect(new URL(page.url()).pathname).toBe("/l/pay");
+    await fillCard(page, "4242 4242 4242 4242");
+    await page.getByRole("button", { name: "Pay $40.69" }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+      MESSAGES.en.payConfirmingTitle,
+      { timeout: 30_000 },
+    );
+    state.paid = true;
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(MESSAGES.en.payDoneTitle, {
+      timeout: 15_000,
+    });
+    // The address was already token-free when Stripe was first asked for anything.
+    expect(addressAtStripe).toBe("/l/pay");
+    // The detector looks where Stripe writes the address: it finds the token-free one there.
+    const seen = toStripe.join("\n");
+    expect(seen.includes("l%2Fpay") || seen.includes("/l/pay")).toBe(true);
+    expect(
+      toStripe.filter((s) => s.includes(TOKEN) || s.includes(encodeURIComponent(TOKEN))),
+    ).toEqual([]);
+    // The flow's calls after the address changed still carry the token, in the header only.
+    const polls = gw.calls.filter((c) => c.path.endsWith("getStatus"));
+    expect(polls.length).toBeGreaterThan(1);
+    for (const call of polls) expect(call.headers["x-link-token"]).toBe(TOKEN);
+    // A reload has no token: the invalid link (ask Dovo for a new one).
+    await page.reload();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(MESSAGES.en.invalidTitle);
+  });
+
+  test("a payment Stripe refuses for another reason asks the wallet again: an expired link says so", async ({
+    page,
+  }) => {
+    // The link expired while the form was open: the wallet cancelled the PaymentIntent at Stripe
+    // and now answers LINK_EXPIRED. Stripe refuses the confirmation (not a decline), so the page
+    // asks the wallet again and shows the expired state (ask Dovo for a new link).
+    const csp = await watchCsp(page);
+    const { intent, gw } = await openPayPage(page, "en", {
+      status: 410,
+      body: { error: { code: "LINK_EXPIRED", message: "x", requestId: "r" } },
+    });
+    await page.goto(PAGE);
+    await page.getByRole("button", { name: "Pay $40.69" }).click();
+    await expect(page.getByRole("button", { name: "Pay $40.69" })).toBeEnabled({ timeout: 30_000 });
+    await fillCard(page, "4242 4242 4242 4242");
+    await stripeApi(`payment_intents/${intent.id}/cancel`, {});
+    await page.getByRole("button", { name: "Pay $40.69" }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(MESSAGES.en.expiredTitle, {
+      timeout: 30_000,
+    });
+    const sessions = gw.calls.filter((c) => c.path.endsWith("getPaymentSession"));
+    expect(sessions).toHaveLength(2);
+    expect(sessions[1]?.headers["x-turnstile-token"]).not.toBe(
+      sessions[0]?.headers["x-turnstile-token"],
+    );
+    expect((await readIntent(intent.id)).status).toBe("canceled");
+    await expectAccessible(page);
+    await expectNoCspViolations(page, csp);
   });
 
   test("a 3D Secure card is authenticated in Stripe's frame, then authorised", async ({ page }) => {
@@ -249,7 +324,8 @@ test.describe("pay link: Stripe's card form (test mode)", () => {
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(MESSAGES.en.payDoneTitle, {
       timeout: 15_000,
     });
-    expect(page.url()).toContain(PAGE);
+    // No redirect: still our page, at its token-free address.
+    expect(new URL(page.url()).pathname).toBe("/l/pay");
     await expectNoCspViolations(page, csp);
   });
 });

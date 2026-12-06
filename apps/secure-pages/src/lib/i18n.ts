@@ -176,6 +176,9 @@ const en = {
   payPendingTitle: "Almost done",
   payPendingBody:
     "Your card was approved. Dovo will text you once the payment is confirmed. You can close this page.",
+  payUncheckedTitle: "We'll text you",
+  payUncheckedBody:
+    "We couldn't confirm this payment from here. Dovo will text you about it. You can close this page.",
   payEndedTitle: "This order was closed",
   payEndedBody:
     "It closed before the payment was confirmed, so any hold on your card for it is released, or the payment refunded. Reply to Dovo's text to start again.",
@@ -477,6 +480,9 @@ const fr: Messages = {
   payPendingTitle: "C’est presque fini",
   payPendingBody:
     "Votre carte a été acceptée. Dovo vous enverra un texto dès que le paiement sera confirmé. Vous pouvez fermer cette page.",
+  payUncheckedTitle: "Nous vous écrirons",
+  payUncheckedBody:
+    "Nous n’avons pas pu confirmer ce paiement ici. Dovo vous enverra un texto à ce sujet. Vous pouvez fermer cette page.",
   payEndedTitle: "Cette commande a été fermée",
   payEndedBody:
     "Elle a été fermée avant la confirmation du paiement, donc toute retenue sur votre carte pour celle-ci est libérée, ou le paiement remboursé. Répondez au texto de Dovo pour recommencer.",

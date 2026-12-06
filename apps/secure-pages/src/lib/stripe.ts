@@ -107,6 +107,20 @@ export function loadStripeScript(): Promise<StripeFactory> {
   return scriptPromise;
 }
 
+/**
+ * The address the pay page shows once Stripe.js is about to load (D-152 amendment, the owner
+ * 2026-12-05): Stripe.js reads the page's address into its frames, and the link token is in the
+ * path, so the token leaves the address first and lives on only in memory (the API client) for the
+ * flow's calls. Not a token (43 characters), so a reload shows the invalid link: ask Dovo for a new
+ * one.
+ */
+export const TOKEN_FREE_PATH = "/l/pay";
+
+/** Replaces the address without a new history entry (Back never shows the token again here). */
+export function hideTokenFromAddress(win: Window = window): void {
+  win.history.replaceState(null, "", TOKEN_FREE_PATH);
+}
+
 export function stripeLocale(locale: Locale): StripeLocale {
   return locale === "fr" ? "fr-CA" : "en";
 }
@@ -231,6 +245,7 @@ export interface MountOptions {
   appearance: Appearance;
   container: HTMLElement;
   load?: () => Promise<StripeFactory>;
+  hide?: () => void;
 }
 
 /** Starts Stripe.js and mounts one Payment Element for the PaymentIntent in `container`. */
@@ -241,8 +256,11 @@ export async function mountPaymentElement({
   appearance,
   container,
   load = loadStripeScript,
+  hide = hideTokenFromAddress,
 }: MountOptions): Promise<PaymentForm> {
   if (publishableKey === "") throw new Error("No Stripe publishable key in this build");
+  // Before Stripe.js exists on the page: it never sees the token in the address.
+  hide();
   const Stripe = await load();
   const stripe = Stripe(publishableKey, {
     locale: stripeLocale(locale),

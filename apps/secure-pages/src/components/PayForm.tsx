@@ -42,6 +42,7 @@ export function PayForm({
   payLabel,
   onAuthorised,
   onFailed,
+  checking,
   children,
 }: {
   clientSecret: string;
@@ -53,6 +54,8 @@ export function PayForm({
    * PaymentIntent may replace this one).
    */
   onFailed: () => void;
+  /** The flow is asking the wallet again: no new confirmation meanwhile. */
+  checking: boolean;
   /** The order's summary, above the card form inside the same form (the bar stays in view). */
   children: ReactNode;
 }): ReactNode {
@@ -104,6 +107,8 @@ export function PayForm({
       }
       mounted = f;
       form.current = f;
+      // A language switch while Stripe.js loaded.
+      f.setLocale(currentLocale.current);
       f.onReady(() => {
         if (!live) return;
         setReady(true);
@@ -126,7 +131,7 @@ export function PayForm({
 
   const submit = () => {
     const f = form.current;
-    if (f === null || confirming.current || !ready) return;
+    if (f === null || confirming.current || checking || !ready) return;
     confirming.current = true;
     setBusy(true);
     setError(undefined);
@@ -167,7 +172,7 @@ export function PayForm({
         )}
       </section>
       <ActionBar>
-        <MainButton label={payLabel} busy={busy} disabled={!ready} />
+        <MainButton label={payLabel} busy={busy || checking} disabled={!ready} />
       </ActionBar>
     </StepForm>
   );
