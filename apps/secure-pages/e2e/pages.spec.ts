@@ -59,6 +59,8 @@ test("Stripe's return pages and not-found: the app's shell, both languages, no c
   for (const [path, title, status] of [
     ["/l/paid?session_id=cs_test_1", en.paidTitle, 200],
     ["/l/pay-cancelled", en.payCancelledTitle, 200],
+    // The pay page's address once the token is out of it, as a reload finds it (D-152 amendment).
+    ["/l/pay", en.payReloadTitle, 200],
     ["/l/_not-found", en.invalidTitle, 404],
   ] as const) {
     const res = await page.goto(path);
@@ -74,6 +76,30 @@ test("Stripe's return pages and not-found: the app's shell, both languages, no c
     await expectNoCspViolations(page, csp);
   }
   expect(calls).toEqual([]);
+});
+
+test("/l/pay after a reload: its own state in English and French, nothing to pay with", async ({
+  page,
+}) => {
+  const stripe: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().includes("stripe.com") || r.url().includes("/l/api/")) stripe.push(r.url());
+  });
+  const csp = await watchCsp(page);
+  const res = await page.goto("/l/pay");
+  expect(res?.status()).toBe(200);
+  const english = page.locator("[lang='en-CA']");
+  const french = page.locator("[lang='fr-CA']");
+  await expect(english.getByRole("heading", { level: 1 })).toHaveText(en.payReloadTitle);
+  await expect(english.getByText(en.payReloadBody)).toBeVisible();
+  await expect(french.getByRole("heading", { level: 2 })).toHaveText(fr.payReloadTitle);
+  await expect(french.getByText(fr.payReloadBody)).toBeVisible();
+  // Never the generic invalid link, and nothing that starts a payment.
+  await expect(page.getByText(en.invalidTitle)).toHaveCount(0);
+  await expect(page.locator("main button, main form, main input")).toHaveCount(0);
+  await expectAccessible(page);
+  await expectNoCspViolations(page, csp);
+  expect(stripe).toEqual([]);
 });
 
 /** The screen's sketch: one, decorative, served from this origin and actually loaded. */

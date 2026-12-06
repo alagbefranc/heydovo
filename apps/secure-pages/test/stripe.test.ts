@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 import { describe, expect, it, vi } from "vitest";
@@ -178,6 +178,12 @@ describe("hideTokenFromAddress", () => {
     hideTokenFromAddress({ history: { replaceState } } as unknown as Window);
     expect(replaceState).toHaveBeenCalledWith(null, "", TOKEN_FREE_PATH);
     expect(TOKEN_FREE_PATH).toMatch(/^\/l\/[a-z]+$/);
+    // A reload lands on a page of its own at that address (src/app/pay/page.tsx), never the invalid link.
+    expect(
+      existsSync(
+        fileURLToPath(new URL(`../src/app/${TOKEN_FREE_PATH.slice(3)}/page.tsx`, import.meta.url)),
+      ),
+    ).toBe(true);
     // Never a token (43 base64url characters), so a reload shows the invalid link.
     expect(TOKEN_FREE_PATH.length).toBeLessThan(43);
   });
