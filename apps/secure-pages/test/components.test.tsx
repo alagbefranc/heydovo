@@ -208,21 +208,72 @@ describe("OrderSummary", () => {
 });
 
 describe("StatusTimeline", () => {
-  it("lists each status in order, the current one marked, and never a pickup code", () => {
+  it("shows the four customer steps, the current one marked, and never a pickup code", () => {
     const html = renderToStaticMarkup(
       <StatusTimeline status={STATUS as never} t={en} locale="en" />,
     );
-    expect(html).toContain("Confirmed");
-    expect(html).toContain("Ready for pickup");
+    expect(html).toContain(">Paid<");
+    expect(html).toContain(">Ready for pickup<");
+    expect(html).toContain(">Picked up<");
+    expect(html).not.toContain("Confirmed");
     expect(html).toContain('aria-current="step"');
     expect(html).not.toContain("K7Q2");
   });
 
   it("says there are no updates yet for an empty timeline", () => {
     const html = renderToStaticMarkup(
-      <StatusTimeline status={{ ...STATUS, timeline: [] }} t={en} locale="en" />,
+      <StatusTimeline
+        status={{ ...STATUS, status: "AWAITING_PAYMENT", timeline: [] } as never}
+        t={en}
+        locale="en"
+      />,
     );
     expect(html).toContain(en.trackEmpty);
+  });
+
+  it("ticks every step of a delivered order and names how a stopped one ended", () => {
+    const done = renderToStaticMarkup(
+      <StatusTimeline
+        status={
+          {
+            ...STATUS,
+            status: "COMPLETED",
+            fulfilment: "delivery",
+            timeline: [
+              { status: "CONFIRMED", at: "2026-12-03T15:00:00Z" },
+              { status: "DELIVERED", at: "2026-12-03T15:40:00Z" },
+              { status: "COMPLETED", at: "2026-12-03T15:40:00Z" },
+            ],
+          } as never
+        }
+        t={en}
+        locale="en"
+      />,
+    );
+    expect(done.match(/data-progress="completed"/g)?.length).toBeGreaterThanOrEqual(4);
+    expect(done).not.toContain('aria-current="step"');
+    const stopped = renderToStaticMarkup(
+      <StatusTimeline
+        status={
+          {
+            ...STATUS,
+            status: "CANCELLED",
+            fulfilment: "delivery",
+            timeline: [
+              { status: "CONFIRMED", at: "2026-12-03T15:00:00Z" },
+              { status: "CANCELLED", at: "2026-12-03T15:10:00Z" },
+            ],
+          } as never
+        }
+        t={en}
+        locale="en"
+      />,
+    );
+    expect(stopped).toContain(">Paid<");
+    expect(stopped).toContain(">Cancelled<");
+    expect(stopped).not.toContain(">Delivered<");
+    expect(stopped).toContain('data-color="error"');
+    expect(stopped).not.toContain('aria-current="step"');
   });
 });
 
