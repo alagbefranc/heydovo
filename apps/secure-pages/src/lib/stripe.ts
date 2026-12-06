@@ -111,8 +111,8 @@ export function loadStripeScript(): Promise<StripeFactory> {
  * The address the pay page shows once Stripe.js is about to load (D-152 amendment, the owner
  * 2026-12-05): Stripe.js reads the page's address into its frames, and the link token is in the
  * path, so the token leaves the address first and lives on only in memory (the API client) for the
- * flow's calls. Not a token (43 characters), so a reload shows the invalid link: ask Dovo for a new
- * one.
+ * flow's calls. Not a token (43 characters), so a reload lands on the static page at this path
+ * (src/app/pay/page.tsx, "if you already paid, Dovo will text you"): move both together.
  */
 export const TOKEN_FREE_PATH = "/l/pay";
 

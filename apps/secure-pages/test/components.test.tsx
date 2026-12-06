@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import PaidPage from "../src/app/paid/page";
 import NotFound from "../src/app/not-found";
 import PayCancelledPage from "../src/app/pay-cancelled/page";
+import PayReloadPage from "../src/app/pay/page";
 import { OrderSummary } from "../src/components/OrderSummary";
 import { StatusTimeline } from "../src/components/StatusTimeline";
 import {
@@ -235,6 +236,8 @@ describe("Stripe return pages and not-found", () => {
       "payCancelledBody",
       "wallet",
     ],
+    // The pay page's token-free address after a reload (D-152 owner amendment): no payment button.
+    ["/l/pay", <PayReloadPage key="r" />, "payReloadTitle", "payReloadBody", "wallet"],
     ["not-found", <NotFound key="n" />, "invalidTitle", "invalidBody", "unplugged"],
   ] as const)(
     "%s is a state screen in the app's shell, in both languages, with no style attribute",
@@ -259,6 +262,8 @@ describe("Stripe return pages and not-found", () => {
       expect(html).toContain('href="https://www.heydovo.com/terms"');
       expect(html).toContain('href="https://www.heydovo.com/fr/terms"');
       expect(html).not.toMatch(/\sstyle="/);
+      // A state only: nothing here can start a payment (or anything else).
+      expect(html).not.toMatch(/<button|<form/);
     },
   );
 });

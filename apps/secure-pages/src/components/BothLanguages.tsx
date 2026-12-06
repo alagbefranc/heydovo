@@ -6,8 +6,8 @@ import { MESSAGES, type MessageKey } from "../lib/i18n";
 import { LegalLinks, Sketch, type SketchName } from "./ui";
 
 /**
- * A page with no link, so no known language (not-found, and the Stripe return pages /l/paid and
- * /l/pay-cancelled): the app's shell (header with the wordmark, footer with the legal links) around
+ * A page with no link, so no known language (not-found, the Stripe return pages /l/paid and
+ * /l/pay-cancelled, and /l/pay, the pay page after a reload): the app's shell (header with the wordmark, footer with the legal links) around
  * a full-page state drawn as StateScreen draws it (the sketch centred above the title and one
  * line), in English, then French, each block marked with its language. Static and server-rendered:
  * no language switch (both are shown) and nothing that needs the browser.

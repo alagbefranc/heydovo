@@ -36,6 +36,10 @@ const en = {
   payCancelledTitle: "No payment was taken",
   payCancelledBody:
     "You can close this page. To pay or make a change, reply to Dovo's text and ask for a new link.",
+  // /l/pay: the pay page reloaded after its token left the address (D-152 owner amendment).
+  payReloadTitle: "Check with Dovo",
+  payReloadBody:
+    "If you already paid, Dovo will text you to confirm. If not, ask Dovo for a new link.",
   frozenTitle: "Your account is frozen",
   frozenBody:
     "Nothing can be paid or changed until support checks it with you. Reply in chat or write to support@heydovo.com.",
@@ -341,6 +345,9 @@ const fr: Messages = {
   payCancelledTitle: "Aucun paiement n’a été effectué",
   payCancelledBody:
     "Vous pouvez fermer cette page. Pour payer ou faire un changement, répondez au texto de Dovo et demandez un nouveau lien.",
+  payReloadTitle: "Vérifiez auprès de Dovo",
+  payReloadBody:
+    "Si vous avez déjà payé, Dovo vous écrira pour confirmer. Sinon, demandez un nouveau lien à Dovo.",
   frozenTitle: "Votre compte est gelé",
   frozenBody:
     "Aucun paiement ni changement n’est possible avant que le soutien vérifie avec vous. Répondez dans la conversation ou écrivez à support@heydovo.com.",

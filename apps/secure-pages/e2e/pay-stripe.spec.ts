@@ -217,7 +217,7 @@ test.describe("pay link: Stripe's card form (test mode)", () => {
   }) => {
     // D-152 amendment (the owner, 2026-12-05): Stripe.js reads the page's address into its frames
     // (js.stripe.com, m.stripe.network), so the page takes the token out of the address before
-    // Stripe.js loads and keeps it only in memory for its calls; a reload shows the invalid link.
+    // Stripe.js loads and keeps it only in memory for its calls; a reload shows /l/pay's own state.
     // Everything Stripe gets, for the whole test: every frame URL as it navigates (the fragment is
     // where Stripe.js writes the address), every request's URL, referrer and body (also decoded).
     const toStripe: string[] = [];
@@ -260,9 +260,9 @@ test.describe("pay link: Stripe's card form (test mode)", () => {
     const polls = gw.calls.filter((c) => c.path.endsWith("getStatus"));
     expect(polls.length).toBeGreaterThan(1);
     for (const call of polls) expect(call.headers["x-link-token"]).toBe(TOKEN);
-    // A reload has no token: the invalid link (ask Dovo for a new one).
+    // A reload has no token: /l/pay's own state (paid already? Dovo texts; if not, a new link).
     await page.reload();
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText(MESSAGES.en.invalidTitle);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(MESSAGES.en.payReloadTitle);
   });
 
   test("a payment Stripe refuses for another reason asks the wallet again: an expired link says so", async ({
