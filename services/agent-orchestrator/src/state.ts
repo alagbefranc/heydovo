@@ -25,6 +25,11 @@ export interface PendingSummary {
   needsName?: boolean;
   /** A booking's service and the customer's time zone, for its `booking.confirmed` text. */
   booking?: { service: string; zone: string };
+  /**
+   * The draft tool call that made this summary, its arguments as the model gave them (handles,
+   * never ids): our code makes the same draft again when the summary changes under a yes (D-152).
+   */
+  redraft?: { tool: "create_order_draft" | "create_booking_draft"; args: string };
 }
 
 /** An order or booking whose secure link our code texted: `track`'s latest, and its updates' facts. */

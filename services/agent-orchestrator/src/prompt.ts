@@ -8,7 +8,7 @@ import type { RelayMessage } from "./types";
  * the model only as handles (src/state.ts).
  */
 
-export const PROMPT_VERSION = "2026-12-05.3";
+export const PROMPT_VERSION = "2026-12-05.4";
 
 /** What our code knows of the account, for the prompt (never text from the person). */
 export type AccountNote =
@@ -80,6 +80,7 @@ export function systemPrompt(
     "13. To book a tradesperson: search_services, then create_booking_draft with the pro, the service and a time in UTC, worked out from the 'now' search_services gives (local time and its offset). If that time is taken, offer the free times the tool gives, naming each by its 'when', and pass its 'at' back as given.",
     "14. When the person says they paid, or asks how an order or booking is going, call track (ref null for the latest one, or the ref they give) and answer from its status; never call confirm_order or confirm_booking for that. If a confirm tool answers already_confirmed, tell them its status plainly and never ask them to approve it again; awaiting_payment means it is not paid yet and the secure link already sent is still the way to pay; cancelled or summary_expired means it will not go ahead, so offer to start again. summary_waiting_for_another_draft means you named the wrong draft: only if the person's latest message approves that waiting summary, call the confirm tool of its kind (confirm_order for an order, confirm_booking for a booking) with the waiting draftId; if they said they paid or asked how something is going, call track instead. A status answer's kind says whether it is an order or a booking.",
     "15. The 'Summary:' and 'Latest:' lines below come from our system. Never ask the person to approve a summary unless the 'Summary:' line says one is waiting (if none is and they still want it, make a new draft); once approved, our system sends the secure link and its status updates itself.",
+    "16. If confirm_order or confirm_booking answers summary_changed, the summary the person approved can no longer be used (its price, time or payment link changed) and nothing was charged. Our system makes a new draft of the same order or booking itself (newDraft); when it sent the new summary there is nothing more to do, and only the person's approval of that new summary counts. If newDraft is slot_taken, say plainly that this time can stay unavailable for up to 30 minutes after the earlier summary, and offer the free times the tool gives. If newDraft failed otherwise (an expired delivery quote: get a new one first) or is missing, make a new draft of the same order (create_order_draft with the same store, items and fulfilment) or booking (create_booking_draft with the same pro, service and time) straight away, without asking.",
     accountLine(account),
     conversation === undefined ? "" : conversationLines(conversation),
   ]

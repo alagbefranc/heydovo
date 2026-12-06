@@ -19,7 +19,9 @@ import type { TestProject } from "vitest/node";
  * - catalogue-quotes-service, vendor-service and order-booking-service as their real Workers
  *   behind CATALOGUE and ORDER_BOOKING, and user-service and auth-security-service behind
  *   USER_SERVICE and AUTH_SECURITY, each as its own role, with one store, one listing, one confirmed
- *   order and one shown pickup draft seeded as those services would have written them; and this Worker's own
+ *   order and one shown pickup draft seeded as those services would have written them;
+ *   wallet-payments-service behind order-booking's WALLET (links on our pay page, Stripe's test
+ *   mode only with a test key, vitest.integration.config.ts); and this Worker's own
  *   `svc_agent_app` (agent schema, RLS).
  * The model is real only when TELNYX_STAGING_KEY_FILE names a file holding the staging key (read
  * in Node, never printed, never passed to the tests); otherwise the model tests are skipped with
@@ -41,7 +43,7 @@ export type Integration =
       /** This Worker's own database role, and its real peers (catalogue, vendor, orders). */
       agentDb: string;
       peers: Record<
-        "catalogue" | "vendor" | "orders" | "users" | "auth" | "delivery",
+        "catalogue" | "vendor" | "orders" | "users" | "auth" | "delivery" | "wallet",
         { db: string; script: string }
       >;
       seed: Seed;
@@ -71,6 +73,8 @@ export interface Seed {
   readyUserId: string;
   /** A verified, active customer (+16135550178) with a default address near the store. */
   shopperId: string;
+  /** Another verified customer (+16135550191), as the shopper; summary-changed.test.ts only. */
+  payerId: string;
   /** A trade (service vendor) with one service and one free slot two days ahead. */
   tradeId: string;
   tradeServiceId: string;
@@ -183,6 +187,7 @@ export default function setup(project: TestProject): () => void {
       users: hex(16),
       auth: hex(16),
       delivery: hex(16),
+      wallet: hex(16),
     };
     const appPassword = pw.messaging;
     const seed: Seed = {
@@ -198,6 +203,7 @@ export default function setup(project: TestProject): () => void {
       draftHash: "b".repeat(64),
       readyUserId: uuidv7(),
       shopperId: uuidv7(),
+      payerId: uuidv7(),
       tradeId: uuidv7(),
       tradeServiceId: uuidv7(),
       tradeLocationId: uuidv7(),
@@ -216,6 +222,7 @@ export default function setup(project: TestProject): () => void {
         alter role svc_user_app password '${pw.users}';
         alter role svc_auth_app password '${pw.auth}';
         alter role svc_delivery_app password '${pw.delivery}';
+        alter role svc_wallet_app password '${pw.wallet}';
         insert into vendors.vendors (id, kind, legal_name, display_name, status, rating_avg, rating_count)
           values ('${seed.vendorId}', 'product', 'Real Store Inc.', 'Real Store', 'approved', 4.50, 12);
         insert into vendors.vendor_categories (vendor_id, category) values ('${seed.vendorId}', 'groceries');
@@ -251,7 +258,10 @@ export default function setup(project: TestProject): () => void {
           values ('${seed.tradeId}', 'service', 'Fix-It Ltd', 'Fix-It', 'approved');
         insert into vendors.calendar_slots (id, vendor_id, starts_at, ends_at)
           values ('${uuidv7()}', '${seed.tradeId}', date_trunc('hour', now()) + interval '2 days',
-          date_trunc('hour', now()) + interval '2 days 2 hours');
+          date_trunc('hour', now()) + interval '2 days 2 hours'),
+          -- A second free slot, for the booking whose link expires (summary-changed.test.ts).
+          ('${uuidv7()}', '${seed.tradeId}', date_trunc('hour', now()) + interval '5 days',
+          date_trunc('hour', now()) + interval '5 days 2 hours');
         insert into catalogue.vendor_signals_cache (vendor_id, kind, status, status_at)
           values ('${seed.tradeId}', 'service', 'approved', now());
         insert into catalogue.services_offered (id, vendor_id, category, name, pricing_type,
@@ -287,6 +297,16 @@ export default function setup(project: TestProject): () => void {
           '$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHRzYWx0$aGFzaGhhc2hoYXNoaGFzaGhhc2hoYXNoaGFzaA', 1);
         insert into users.addresses (id, user_id, line1, city, province, postal_code, geom, is_default)
           values ('${uuidv7()}', '${seed.shopperId}', '100 Test Ave', 'Winnipeg', 'MB', 'R3C 2B2',
+          'SRID=4326;POINT(-97.1384 49.8951)', true);
+        -- A second verified customer (+16135550191), as the shopper, for summary-changed.test.ts.
+        insert into users.users (id, phone_e164, first_name, status, onboarding_step,
+          phone_verified_at, pin_set_at, email_saved_at, verified_at)
+          values ('${seed.payerId}', '+16135550191', 'Yaw', 'active', 'ACTIVE',
+          now(), now(), now(), now());
+        insert into authsec.pins (user_id, pin_hash, pepper_version) values ('${seed.payerId}',
+          '$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHRzYWx0$aGFzaGhhc2hoYXNoaGFzaGhhc2hoYXNoaGFzaA', 1);
+        insert into users.addresses (id, user_id, line1, city, province, postal_code, geom, is_default)
+          values ('${uuidv7()}', '${seed.payerId}', '100 Test Ave', 'Winnipeg', 'MB', 'R3C 2B2',
           'SRID=4326;POINT(-97.1384 49.8951)', true);
         insert into orders.orders (id, ref, user_id, vendor_id, vendor_name, location_id, fulfilment,
           status, items_subtotal_cents, items_tax_cents, fees_tax_cents, tax_cents, delivery_fee_cents,
@@ -357,6 +377,7 @@ export default function setup(project: TestProject): () => void {
       users: { db: db("svc_user_app", pw.users), script: bundle("user-service") },
       auth: { db: db("svc_auth_app", pw.auth), script: bundle("auth-security-service") },
       delivery: { db: db("svc_delivery_app", pw.delivery), script: bundle("delivery-service") },
+      wallet: { db: db("svc_wallet_app", pw.wallet), script: bundle("wallet-payments-service") },
     };
 
     const keyFile = process.env["TELNYX_STAGING_KEY_FILE"];

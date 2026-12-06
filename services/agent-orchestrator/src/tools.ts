@@ -75,7 +75,9 @@ export interface ToolResult {
   handoff?: { userId: string; reason: "user_asked" | "clarification_failed" | "frustration" };
 }
 
-const fail = (error: string): ToolResult => ({ result: { ok: false, error } });
+const fail = (error: string, facts: Record<string, unknown> = {}): ToolResult => ({
+  result: { ok: false, error, ...facts },
+});
 
 /**
  * Handles in the model's arguments → ids, per tool (`items[].productId`: in each element). A null
@@ -188,7 +190,13 @@ export async function runTool(
     };
   }
   try {
-    return await RUNNERS[name](parsed.data as never, ctx);
+    const out = await RUNNERS[name](parsed.data as never, ctx);
+    // A summary sent: kept with the call that made it, to make it again if it changes (D-152).
+    const drafted = name === "create_order_draft" || name === "create_booking_draft";
+    if (drafted && out.result["status"] === "summary_sent" && ctx.state.pending !== undefined) {
+      ctx.state.pending.redraft = { tool: name, args: rawArgs };
+    }
+    return out;
   } catch (error) {
     ctx.log.warn("tool_failed", {
       tool: name,
@@ -1086,6 +1094,29 @@ async function pastSummary(
 }
 
 /**
+ * The summary changed under the customer's yes (D-152): dropped, and the same draft call made
+ * again under this turn's own key, so a new summary goes out (its own approval needed: it is sent
+ * after the yes). Its failure (a slot still held: slot_taken; an expired quote) goes to the model.
+ */
+async function summaryChanged(
+  refType: "order" | "booking",
+  redraft: PendingSummary["redraft"],
+  ctx: ToolContext,
+): Promise<ToolResult> {
+  delete ctx.state.pending;
+  ctx.log.warn("summary_changed", { kind: refType, redraft: redraft !== undefined });
+  if (redraft === undefined) return fail("summary_changed", { kind: refType });
+  const again = await runTool(redraft.tool, redraft.args, {
+    ...ctx,
+    keyBase: `${ctx.keyBase}:redraft`,
+  });
+  return {
+    result: { ok: false, error: "summary_changed", kind: refType, newDraft: again.result },
+    ...(again.endTurn === true ? { endTurn: true } : {}),
+  };
+}
+
+/**
  * `confirm_order` / `confirm_booking` (guard `confirmation`). The draft must be the one our code
  * sent a summary for, of that kind; then the consent check on the customer's own latest message.
  * Only `approved` calls order-booking, and our code texts the link from its answer. The model is
@@ -1147,6 +1178,22 @@ export async function confirm(
         fromTemplate("onboarding.ask_name", ctx.state.locale, { forDelivery: true }),
       );
       return { result: { ok: false, error: "first_name_needed" }, endTurn: true };
+    }
+    // D-152: the summary can no longer be confirmed (re-priced, past its mark, or its link expired
+    // and order-booking closed it). Never kept: our code makes the same draft again and sends its
+    // summary for a new approval (prompt rule 16). INVALID_TRANSITION (a summary already closed:
+    // a second yes, a lost earlier try) is the same case when the draft is EXPIRED; otherwise its
+    // status, as for a draft with no summary waiting. A failed status read keeps the summary.
+    if (error instanceof RpcError && error.code === "SUMMARY_CHANGED") {
+      return summaryChanged(refType, pending.redraft, ctx);
+    }
+    if (error instanceof RpcError && error.code === "INVALID_TRANSITION") {
+      const past = await pastSummary(refType, draftId, ctx);
+      if (past.result["status"] === "EXPIRED") {
+        return summaryChanged(refType, pending.redraft, ctx);
+      }
+      delete ctx.state.pending;
+      return past;
     }
     throw error;
   }
