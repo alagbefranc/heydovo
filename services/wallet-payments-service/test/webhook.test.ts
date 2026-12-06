@@ -350,12 +350,103 @@ describe("card testing on our pay page (D-152, reviews M1 and M2)", () => {
   });
 });
 
-describe("saved cards (the Vault): saved only from a verified Stripe event", () => {
-  // A real SetupIntent's event saving the card: test/integration (D-126). Stripe never sends one
-  // whose card is another customer's, so that refusal stays here.
-  it("setup_intent.succeeded for a card that is not this customer's saves nothing", async () => {
+describe("saved cards (the Vault): saved only from a verified Stripe event, and only while the Vault may change (D-156 item 12)", () => {
+  // A real SetupIntent's event saving the card, a freeze and a reset refusing it, and the 10-card
+  // cap: test/integration (D-126). What the real run cannot reach stays here: a card that is not
+  // the customer's, auth-security or Stripe failing mid-way, a redelivery after the state changed,
+  // and two events racing for the last place.
+  const CUSTOMER = "cus_fakeVAULT001";
+  const BEGAN = "2026-12-03T11:59:00.000Z";
+
+  const OURS = { purpose: "vault_card", user_id: USER, setup_began_at: BEGAN };
+
+  /** A SetupIntent's event; `metadata: null` is one with none of ours. */
+  function setupEvent(
+    t: Harness,
+    pm: string,
+    options: { metadata?: Record<string, string> | null; id?: string } = {},
+  ) {
+    const metadata = options.metadata === undefined ? OURS : options.metadata;
+    const id = options.id;
+    t.db.state.customers.set(USER, CUSTOMER);
+    if (!t.stripe.paymentMethods.has(pm)) {
+      t.stripe.paymentMethods.set(pm, {
+        customerId: CUSTOMER,
+        brand: "visa",
+        last4: "4242",
+        expMonth: 4,
+        expYear: 2030,
+      });
+    }
+    return {
+      type: "setup_intent.succeeded",
+      ...(id === undefined ? {} : { id }),
+      object: {
+        id: `seti_fake${pm.slice(-6)}`,
+        customer: CUSTOMER,
+        payment_method: pm,
+        ...(metadata === null ? {} : { metadata }),
+      },
+    };
+  }
+
+  /** Nine or ten saved cards already (D-156 item 7: at most 10). */
+  function savedCards(t: Harness, count: number) {
+    for (let i = 0; i < count; i++) {
+      t.db.state.cards.push({
+        id: uuidv7(),
+        userId: USER,
+        paymentMethodId: `pm_fakeSAVED${String(i).padStart(2, "0")}`,
+        brand: "visa",
+        last4: "4242",
+        expMonth: 4,
+        expYear: 2030,
+        isDefault: i === 0,
+        createdAt: new Date(t.now() - 1000 * (count - i)),
+      });
+    }
+  }
+
+  /** Records, in order, each event row written and each lock taken inside the store's transactions. */
+  function traceTx(t: Harness): string[] {
+    const order: string[] = [];
+    const inner = t.deps.store;
+    t.deps.store = {
+      tx: (actor, work, access) =>
+        inner.tx(
+          actor,
+          (tx) =>
+            work({
+              ...tx,
+              recordStripeEvent: (id, type) => {
+                order.push("event");
+                return tx.recordStripeEvent(id, type);
+              },
+              lockKey: (method, k) => {
+                order.push(`lock:${method}`);
+                return tx.lockKey(method, k);
+              },
+            }),
+          access,
+        ),
+    };
+    return order;
+  }
+
+  /** A saved card's payment method as Stripe now has it: on another customer, or on none. */
+  function movePaymentMethod(t: Harness, pm: string, customerId: string | undefined) {
+    t.stripe.paymentMethods.set(pm, {
+      customerId,
+      brand: "visa",
+      last4: "4242",
+      expMonth: 4,
+      expYear: 2030,
+    });
+  }
+
+  it("setup_intent.succeeded for a card that is not this customer's saves nothing and asks no one", async () => {
     const t = harness();
-    t.db.state.customers.set(USER, "cus_fakeVAULT001");
+    const event = setupEvent(t, "pm_fakeOTHER001");
     t.stripe.paymentMethods.set("pm_fakeOTHER001", {
       customerId: "cus_fakeSOMEONE1",
       brand: "visa",
@@ -363,16 +454,277 @@ describe("saved cards (the Vault): saved only from a verified Stripe event", () 
       expMonth: 4,
       expYear: 2030,
     });
-    // A payment method that is not this customer's: never saved.
-    expect(
-      (
-        await deliver(t, {
-          type: "setup_intent.succeeded",
-          object: { customer: "cus_fakeVAULT001", payment_method: "pm_fakeOTHER001" },
-        })
-      ).outcome,
-    ).toBe("ignored");
+    expect((await deliver(t, event)).outcome).toBe("ignored");
     expect(t.db.state.cards).toEqual([]);
+    expect(t.auth.calls).toEqual([]);
+    expect(t.stripe.detached).toEqual([]);
+  });
+
+  it("a SetupIntent the Vault did not start (no metadata of ours, or another user's) saves nothing and detaches nothing", async () => {
+    const t = harness();
+    for (const metadata of [
+      null,
+      { ...OURS, purpose: "something_else" },
+      { ...OURS, user_id: "0193a000-0000-7000-8000-000000000102" },
+      { ...OURS, setup_began_at: "yesterday" },
+    ]) {
+      expect((await deliver(t, setupEvent(t, "pm_fakeNOTOURS1", { metadata }))).outcome).toBe(
+        "ignored",
+      );
+    }
+    expect(t.db.state.cards).toEqual([]);
+    expect(t.auth.calls).toEqual([]);
+    expect(t.stripe.detached).toEqual([]);
+  });
+
+  it("asks auth-security with the user and when the setup began; saves the card only when the Vault may change", async () => {
+    const t = harness();
+    expect(await deliver(t, setupEvent(t, "pm_fakeSAVEME01"))).toEqual({
+      status: 200,
+      outcome: "card_saved",
+    });
+    expect(t.auth.changeQueries).toEqual([{ userId: USER, since: BEGAN }]);
+    expect(t.db.state.cards).toEqual([
+      expect.objectContaining({
+        userId: USER,
+        paymentMethodId: "pm_fakeSAVEME01",
+        isDefault: true,
+      }),
+    ]);
+  });
+
+  it("auth-security cannot answer: 500 so Stripe redelivers, nothing saved, nothing detached; the redelivery saves it", async () => {
+    const t = harness();
+    t.auth.setMayChange("down");
+    const ours = setupEvent(t, "pm_fakeLATER001", { id: "evt_fakeSETUPDOWN" });
+    expect(await deliver(t, ours)).toEqual({ status: 500, outcome: "retry" });
+    expect(t.db.state.cards).toEqual([]);
+    expect(t.stripe.detached).toEqual([]);
+    t.auth.setMayChange(true);
+    expect(await deliver(t, ours)).toEqual({ status: 200, outcome: "card_saved" });
+  });
+
+  it("the Vault may not change: no card, the payment method detached at Stripe; Stripe failing to detach is a 500, retried on redelivery", async () => {
+    const t = harness();
+    t.auth.setMayChange(false);
+    const ours = setupEvent(t, "pm_fakeREFUSE01", { id: "evt_fakeSETUPREFUSE" });
+    t.stripe.failNext("detachPaymentMethod", "unavailable");
+    expect(await deliver(t, ours)).toEqual({ status: 500, outcome: "retry" });
+    expect(t.stripe.detached).toEqual([]);
+    expect(await deliver(t, ours)).toEqual({ status: 200, outcome: "card_refused" });
+    expect(t.stripe.detached).toEqual(["pm_fakeREFUSE01"]);
+    expect(t.db.state.cards).toEqual([]);
+    // Once detached it is no customer's card: a further redelivery is ignored, nothing asked.
+    const asked = t.auth.changeQueries.length;
+    expect(await deliver(t, ours)).toEqual({ status: 200, outcome: "ignored" });
+    expect(t.auth.changeQueries).toHaveLength(asked);
+    expect(t.stripe.detached).toEqual(["pm_fakeREFUSE01"]);
+  });
+
+  it("a refusal whose detach Stripe made but whose answer was lost: read back, the refusal recorded", async () => {
+    const t = harness();
+    t.auth.setMayChange(false);
+    t.stripe.loseNextAnswer("detachPaymentMethod");
+    expect(await deliver(t, setupEvent(t, "pm_fakeLOSTANS1"))).toEqual({
+      status: 200,
+      outcome: "card_refused",
+    });
+    expect(t.stripe.detached).toEqual(["pm_fakeLOSTANS1"]);
+    expect(t.db.state.cards).toEqual([]);
+  });
+
+  it("the same card saved by another delivery of the event while auth-security was asked: never detached, a duplicate", async () => {
+    const t = harness();
+    t.auth.setMayChange(false);
+    t.auth.onMayChange(() => {
+      t.db.state.cards.push({
+        id: uuidv7(),
+        userId: USER,
+        paymentMethodId: "pm_fakeSAVEDBY1",
+        brand: "visa",
+        last4: "4242",
+        expMonth: 4,
+        expYear: 2030,
+        isDefault: true,
+        createdAt: new Date(t.now()),
+      });
+    });
+    expect(await deliver(t, setupEvent(t, "pm_fakeSAVEDBY1"))).toEqual({
+      status: 200,
+      outcome: "duplicate",
+    });
+    expect(t.stripe.detached).toEqual([]);
+    expect(t.db.state.cards).toHaveLength(1);
+  });
+
+  it("the same card saved by another delivery just after the refusal read the cards again: the refusal's transaction removes that row, whose payment method it detached", async () => {
+    const t = harness();
+    const event = setupEvent(t, "pm_fakeLATESAV1", { id: "evt_fakeLATESAVE" });
+    t.auth.setMayChange(false);
+    // Delivery A is told the Vault may change and saves the card while delivery B detaches.
+    const inner = t.deps.stripe;
+    let saved: unknown;
+    t.deps.stripe = {
+      ...inner,
+      detachPaymentMethod: async (id, idempotencyKey) => {
+        if (saved === undefined) {
+          t.auth.setMayChange(true);
+          saved = await deliver(t, event);
+        }
+        return inner.detachPaymentMethod(id, idempotencyKey);
+      },
+    };
+    expect(await deliver(t, event)).toEqual({ status: 200, outcome: "duplicate" });
+    expect(saved).toEqual({ status: 200, outcome: "card_saved" });
+    expect(t.stripe.detached).toEqual(["pm_fakeLATESAV1"]);
+    expect(t.db.state.cards).toEqual([]);
+  });
+
+  it("a refusal and a save each record the event before taking the cards lock (one order, so two deliveries of one event never wait on each other)", async () => {
+    for (const mayChange of [false, true]) {
+      const t = harness();
+      t.auth.setMayChange(mayChange);
+      const order = traceTx(t);
+      const outcome = (await deliver(t, setupEvent(t, "pm_fakeORDER001"))).outcome;
+      expect(outcome).toBe(mayChange ? "card_saved" : "card_refused");
+      expect(order.indexOf("lock:vault:cards")).toBeGreaterThan(order.indexOf("event"));
+      expect(order.indexOf("event")).toBeGreaterThanOrEqual(0);
+    }
+  });
+
+  it("a saved card whose payment method Stripe has detached (a refusal whose transaction failed after its detach): the event's redelivery removes that row, and the default moves", async () => {
+    const t = harness();
+    savedCards(t, 3);
+    movePaymentMethod(t, "pm_fakeSAVED00", undefined);
+    const order = traceTx(t);
+    expect(await deliver(t, setupEvent(t, "pm_fakeSAVED00"))).toEqual({
+      status: 200,
+      outcome: "ignored",
+    });
+    // The oldest card left becomes the default.
+    expect(t.db.state.cards.map((c) => [c.paymentMethodId, c.isDefault])).toEqual([
+      ["pm_fakeSAVED01", true],
+      ["pm_fakeSAVED02", false],
+    ]);
+    expect(t.auth.calls).toEqual([]);
+    // This path takes only the cards lock and records no event (so no lock-order cycle with it).
+    expect(order).toEqual(["lock:vault:cards"]);
+  });
+
+  it("a detached payment method removes no row when the event's customer is not the metadata's user's", async () => {
+    const t = harness();
+    savedCards(t, 2);
+    const event = setupEvent(t, "pm_fakeSAVED00");
+    // The customer in the event belongs to someone else; the metadata's user has another customer.
+    t.db.state.customers.set(USER, "cus_fakeVAULT002");
+    t.db.state.customers.set("0193a000-0000-7000-8000-000000000102", CUSTOMER);
+    movePaymentMethod(t, "pm_fakeSAVED00", undefined);
+    expect(await deliver(t, event)).toEqual({ status: 200, outcome: "ignored" });
+    expect(t.db.state.cards.map((c) => c.paymentMethodId)).toEqual([
+      "pm_fakeSAVED00",
+      "pm_fakeSAVED01",
+    ]);
+    expect(t.stripe.detached).toEqual([]);
+  });
+
+  it("a payment method now on another customer removes no row of this customer's that names it", async () => {
+    const t = harness();
+    savedCards(t, 2);
+    const event = setupEvent(t, "pm_fakeSAVED00");
+    movePaymentMethod(t, "pm_fakeSAVED00", "cus_fakeSOMEONE1");
+    expect(await deliver(t, event)).toEqual({ status: 200, outcome: "ignored" });
+    expect(t.db.state.cards.map((c) => [c.paymentMethodId, c.isDefault])).toEqual([
+      ["pm_fakeSAVED00", true],
+      ["pm_fakeSAVED01", false],
+    ]);
+    expect(t.stripe.detached).toEqual([]);
+  });
+
+  it("a dead row's removal failing is a 500 (Stripe redelivers) and leaves the row as it was", async () => {
+    const t = harness();
+    savedCards(t, 2);
+    const event = setupEvent(t, "pm_fakeSAVED00");
+    movePaymentMethod(t, "pm_fakeSAVED00", undefined);
+    const inner = t.deps.store;
+    t.deps.store = {
+      tx: (actor, work, access) =>
+        inner.tx(
+          actor,
+          (tx) =>
+            work({
+              ...tx,
+              deleteCard: async (id) => {
+                await tx.deleteCard(id);
+                throw new Error("connection lost");
+              },
+            }),
+          access,
+        ),
+    };
+    expect(await deliver(t, event)).toEqual({ status: 500, outcome: "retry" });
+    expect(t.db.state.cards.map((c) => [c.paymentMethodId, c.isDefault])).toEqual([
+      ["pm_fakeSAVED00", true],
+      ["pm_fakeSAVED01", false],
+    ]);
+    // Logged for operations by its reason alone: no payment method, customer or user named.
+    const logs = t.logs.join("\n");
+    expect(logs).toContain('"reason":"dead_card_removal"');
+    for (const id of ["pm_fakeSAVED00", CUSTOMER, USER]) expect(logs).not.toContain(id);
+    // Redelivered once the database answers: the row goes and the default moves.
+    t.deps.store = inner;
+    expect(await deliver(t, event)).toEqual({ status: 200, outcome: "ignored" });
+    expect(t.db.state.cards.map((c) => [c.paymentMethodId, c.isDefault])).toEqual([
+      ["pm_fakeSAVED01", true],
+    ]);
+  });
+
+  it("a refusal's detach whose 500 Stripe keeps for its key (24 hours): the redelivery tries under a new key and refuses the card", async () => {
+    const t = harness();
+    t.auth.setMayChange(false);
+    const ours = setupEvent(t, "pm_fakeKEPT5001", { id: "evt_fakeKEPT500" });
+    t.stripe.failNextAndKeep("detachPaymentMethod");
+    expect(await deliver(t, ours)).toEqual({ status: 500, outcome: "retry" });
+    expect(await deliver(t, ours)).toEqual({ status: 200, outcome: "card_refused" });
+    expect(t.stripe.detached).toEqual(["pm_fakeKEPT5001"]);
+    expect(t.db.state.cards).toEqual([]);
+  });
+
+  it("an event for a card already saved, redelivered after a freeze, is a duplicate: the saved card is never detached", async () => {
+    const t = harness();
+    const ours = setupEvent(t, "pm_fakeKEEP0001", { id: "evt_fakeSETUPKEEP" });
+    expect((await deliver(t, ours)).outcome).toBe("card_saved");
+    t.auth.setMayChange(false);
+    expect(await deliver(t, ours)).toEqual({ status: 200, outcome: "duplicate" });
+    expect(t.stripe.detached).toEqual([]);
+    expect(t.db.state.cards).toHaveLength(1);
+  });
+
+  it("ten cards already: no 11th, detached at Stripe (two setups started together cannot pass the cap)", async () => {
+    const t = harness();
+    savedCards(t, 10);
+    expect(await deliver(t, setupEvent(t, "pm_fakeELEVEN01"))).toEqual({
+      status: 200,
+      outcome: "card_refused",
+    });
+    expect(t.stripe.detached).toEqual(["pm_fakeELEVEN01"]);
+    expect(t.db.state.cards).toHaveLength(10);
+  });
+
+  it("two events racing for the 10th place: one saved; the other rolls back with a 500 and its redelivery detaches it", async () => {
+    const t = harness();
+    savedCards(t, 9);
+    const ea = setupEvent(t, "pm_fakeRACEA001", { id: "evt_fakeRACEA" });
+    const eb = setupEvent(t, "pm_fakeRACEB001", { id: "evt_fakeRACEB" });
+    // Both have read nine cards and asked auth-security before either transaction runs.
+    t.auth.holdMayChangeUntil(2);
+    const answers = await Promise.all([deliver(t, ea), deliver(t, eb)]);
+    expect(answers.map((r) => r.outcome).sort()).toEqual(["card_saved", "retry"]);
+    expect(t.db.state.cards).toHaveLength(10);
+    expect(t.stripe.detached).toEqual([]);
+    const lost = answers[0].outcome === "retry" ? ea : eb;
+    expect(await deliver(t, lost)).toEqual({ status: 200, outcome: "card_refused" });
+    expect(t.stripe.detached).toEqual([lost.object.payment_method]);
+    expect(t.db.state.cards).toHaveLength(10);
   });
 });
 

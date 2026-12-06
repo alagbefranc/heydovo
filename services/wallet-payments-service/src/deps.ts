@@ -1,4 +1,4 @@
-import type { Envelope, EventDef, StaffApprovalAction } from "@heydovo/contracts";
+import type { Envelope, EventDef, StaffApprovalAction, VaultAction } from "@heydovo/contracts";
 import { buildEnvelope } from "@heydovo/sdk";
 import type { z } from "zod";
 
@@ -17,11 +17,50 @@ export interface AuthSecurity {
   redeemApproval(
     input: {
       approvalId: string;
-      bound: { userId: string; refType: "order" | "booking"; refId: string; amountCents: number };
+      /**
+       * What the PIN approved, the card chosen on the approve page and the points included: both
+       * are bound both ways (D-156 item 5), so each is passed exactly as the hold received it.
+       */
+      bound: {
+        userId: string;
+        refType: "order" | "booking";
+        refId: string;
+        amountCents: number;
+        savedCardId?: string | undefined;
+        pointsUsed?: number | undefined;
+      };
       idempotencyKey: string;
     },
     correlationId: string,
   ): Promise<void>;
+  /**
+   * The Vault page's one-time pass (D-156 item 3), redeemed before anything is shown or changed:
+   * yes once for its user, action and card, or APPROVAL_INVALID. The key is the wallet's own, one
+   * per call, so only the wallet's retry of that one redemption answers yes again.
+   */
+  redeemVaultPass(
+    input: {
+      vaultPass: string;
+      bound: { userId: string; action: VaultAction; cardId?: string | undefined };
+      idempotencyKey: string;
+    },
+    correlationId: string,
+  ): Promise<void>;
+  /**
+   * May the person's Vault still change (D-156 item 12, `getVaultChangeState`)? `since` is when the
+   * card's setup began. A failure throws UNAVAILABLE: the card-saving webhook then answers 500.
+   */
+  vaultMayChange(input: { userId: string; since: string }, correlationId: string): Promise<boolean>;
+  /**
+   * The `vault` secure link agent-orchestrator asks for (D-156 item 2): 15 minutes. Refusals
+   * PIN_LOCKED, PIN_RESET_REQUIRED, NOT_FOUND (no PIN) and RATE_LIMITED (auth-security's cap on
+   * links texted on words nobody verified, D-081 C13) pass on; the URL carries the link token and
+   * is never logged or stored.
+   */
+  createVaultLink(
+    input: { userId: string; idempotencyKey: string },
+    correlationId: string,
+  ): Promise<{ url: string; expiresAt: Date }>;
   redeemStaffApprovals(
     input: {
       approvalIds: string[];

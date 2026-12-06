@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 
 import { authSecurityFrom } from "../../src/auth-security";
 import { hyperdriveConnect, postgresStore } from "../../src/db";
+import { SYSTEM } from "../../src/deps";
 import type { Deps } from "../../src/deps";
 import { createHandlers } from "../../src/handlers";
 import { commissionFor } from "../../src/ledger";
@@ -14,9 +15,16 @@ import { uuidv7 } from "../../src/lib/ids";
 import { createLogger } from "../../src/lib/logger";
 import { STRIPE_V2_API_VERSION, stripeOverFetch } from "../../src/stripe-fetch";
 import { handleStripeWebhook } from "../../src/webhook";
-import { listCards, startCardSetup } from "../../src/vault";
 import type { Integration } from "./global-setup";
-import { newApprovalId, seedDb, sha256Hex, signed, stripeApi, stripeEvent } from "./support";
+import {
+  newApprovalId,
+  newVaultPass,
+  seedDb,
+  sha256Hex,
+  signed,
+  stripeApi,
+  stripeEvent,
+} from "./support";
 
 /**
  * The wallet against Stripe's TEST mode, for real (D-126): the wallet's own handlers and webhook,
@@ -34,6 +42,11 @@ import { newApprovalId, seedDb, sha256Hex, signed, stripeApi, stripeEvent } from
  * test/webhook.test.ts; disputes come from Stripe's own dispute test card. A link on our pay page
  * (D-152) is paid for real: the PaymentIntent confirmed with a test card as Stripe.js would, and
  * Stripe's own events delivered, signed, to the webhook.
+ * The Vault (D-156): a right PIN on the Vault page leaves a one-time pass in auth-security's table,
+ * beside the PIN's row; both are seeded here as that page would leave them (the PIN page needs a
+ * browser: the accepted exception for approvals, in the service's CLAUDE.md), and redeeming the
+ * pass, minting the `vault` link and answering whether the Vault may change are auth-security's
+ * own code, for real.
  * Clean-up: every hold still open is cancelled, every customer and connected account deleted.
  */
 
@@ -99,18 +112,22 @@ describe.skipIf(setup.skip !== undefined)(
     const VENDOR = uuidv7();
     const TRADE = uuidv7();
 
-    /** A redeemable PIN approval in auth-security's table, as its PIN page would leave it. */
+    /**
+     * A redeemable PIN approval in auth-security's table, as its PIN page would leave it: bound to
+     * the card chosen on the approve page and the points, when there are (D-156 item 5).
+     */
     async function approve(
       userId: string,
       refType: "order" | "booking",
       refId: string,
       amountCents: number,
+      chosen: { savedCardId?: string | undefined; pointsUsed?: number } = {},
     ) {
       const id = newApprovalId();
       await db.query(
         `insert into authsec.pin_approvals (id, approval_hash, link_id, user_id, ref_type, ref_id,
-           amount_cents, summary_hash, expires_at)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, now() + interval '5 minutes')`,
+           amount_cents, summary_hash, expires_at, points_used, saved_card_id)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, now() + interval '5 minutes', $9, $10)`,
         [
           uuidv7(),
           await sha256Hex(id),
@@ -120,20 +137,65 @@ describe.skipIf(setup.skip !== undefined)(
           refId,
           amountCents,
           "a".repeat(64),
+          chosen.pointsUsed ?? 0,
+          chosen.savedCardId ?? null,
         ],
       );
       return id;
     }
 
-    /** The Vault's real path: a SetupIntent, confirmed with a test card, saved by its real event. */
-    async function saveCard(userId: string, testCard: string) {
-      const out = await startCardSetup(deps, { userId, idempotencyKey: key() });
+    /** A PIN's row as auth-security's setup page leaves it: a hash of the right shape, never checked. */
+    const PIN_HASH = `$argon2id$v=19$m=19456,t=2,p=1$${"c2FsdA".padEnd(22, "A")}$${"aGFzaA".padEnd(43, "A")}`;
+    async function withPin(userId: string) {
+      await db.query(
+        `insert into authsec.pins (user_id, pin_hash, pepper_version, set_at)
+         values ($1, $2, 1, now() - interval '30 days') on conflict (user_id) do nothing`,
+        [userId, PIN_HASH],
+      );
+    }
+
+    type VaultAction = "open" | "add_card" | "set_default" | "remove_card";
+    /** A right PIN on the Vault page: the one-time pass `verifyVaultPin` leaves (D-156 item 3). */
+    async function vaultPass(userId: string, action: VaultAction, cardId?: string) {
+      await withPin(userId);
+      const pass = newVaultPass();
+      await db.query(
+        `insert into authsec.vault_passes (id, pass_hash, link_id, user_id, action, card_id, expires_at)
+         values ($1, $2, $3, $4, $5, $6, now() + interval '5 minutes')`,
+        [uuidv7(), await sha256Hex(pass), uuidv7(), userId, action, cardId ?? null],
+      );
+      return pass;
+    }
+
+    interface Card {
+      cardId: string;
+      brand: string;
+      last4: string;
+      isDefault: boolean;
+    }
+    /** The approve page's card list (listCards, through the contract-checked handler). */
+    async function cardsOf(userId: string): Promise<Card[]> {
+      return ((await h.listCards({ userId }, meta())) as { cards: Card[] }).cards;
+    }
+
+    /** The Vault page's add-card step after a right PIN: a SetupIntent for Stripe's card form. */
+    async function beginSetup(userId: string) {
+      const out = (await h.startCardSetup(
+        { userId, vaultPass: await vaultPass(userId, "add_card") },
+        meta(),
+      )) as { clientSecret: string };
       const setupId = out.clientSecret.split("_secret_")[0] ?? "";
       const known = await db.query<{ c: string }>(
         "select stripe_customer_id c from wallet.customers where user_id = $1",
         [userId],
       );
-      customers.add(known.rows[0]?.c ?? "");
+      const customer = known.rows[0]?.c ?? "";
+      customers.add(customer);
+      return { setupId, customer };
+    }
+
+    /** The card form confirming the SetupIntent with a test card, and Stripe's signed event for it. */
+    async function confirmSetup(setupId: string, testCard: string) {
       const confirmed = await api.post(`/v1/setup_intents/${setupId}/confirm`, {
         payment_method: testCard,
       });
@@ -141,11 +203,32 @@ describe.skipIf(setup.skip !== undefined)(
       const event = await stripeEvent(api, "setup_intent.succeeded", (o) => o["id"] === setupId, {
         since: started,
       });
+      return { confirmed, event, paymentMethod: String(confirmed["payment_method"]) };
+    }
+
+    /** The Vault's real path: a pass, a SetupIntent confirmed with a test card, its real event. */
+    async function saveCard(userId: string, testCard: string) {
+      const { setupId, customer } = await beginSetup(userId);
+      const { confirmed, event, paymentMethod } = await confirmSetup(setupId, testCard);
       const answer = await deliver(event);
       expect(answer).toEqual({ status: 200, outcome: "card_saved" });
       // Every setup for this user is on the one Stripe Customer the wallet keeps for them.
-      expect(confirmed["customer"]).toBe(known.rows[0]?.c);
-      return { event, paymentMethod: String(confirmed["payment_method"]) };
+      expect(confirmed["customer"]).toBe(customer);
+      return { event, paymentMethod };
+    }
+
+    /** A payment method's customer at Stripe: null once detached. */
+    async function customerOfPm(pm: string) {
+      return (await api.get(`/v1/payment_methods/${pm}`))["customer"];
+    }
+
+    /** Whether any keyed answer the wallet stored holds this text. */
+    async function keptInKeyed(text: string) {
+      const r = await db.query(
+        "select 1 from wallet.idempotency where position($1 in response::text) > 0",
+        [text],
+      );
+      return (r.rowCount ?? 0) > 0;
     }
 
     async function deliver(event: Record<string, unknown>, secret = SECRET) {
@@ -288,7 +371,7 @@ describe.skipIf(setup.skip !== undefined)(
 
     it("the Vault: a SetupIntent confirmed with pm_card_visa is saved by its real, signed event; a replay and a forgery change nothing", async () => {
       const { event } = await saveCard(USER, "pm_card_visa");
-      const cards = await listCards(deps, { userId: USER });
+      const cards = await cardsOf(USER);
       expect(cards).toEqual([
         expect.objectContaining({ brand: "visa", last4: "4242", isDefault: true }),
       ]);
@@ -300,7 +383,332 @@ describe.skipIf(setup.skip !== undefined)(
         status: 400,
         outcome: "bad_signature",
       });
-      expect(await listCards(deps, { userId: USER })).toHaveLength(1);
+      expect(await cardsOf(USER)).toHaveLength(1);
+    });
+
+    it("the Vault link (D-156 item 2): auth-security's real Worker mints a 15-minute `vault` link; the agent's retry re-keys it, another person's never meets it, and a retry after it expired is IDEMPOTENCY_KEY_REUSED; none without a PIN, while it is locked or must be reset; the 6th in an hour is RATE_LIMITED", async () => {
+      interface Link {
+        url: string;
+        expiresAt: string;
+      }
+      const link = (userId: string, idempotencyKey = key()) =>
+        h.createVaultLink({ userId, idempotencyKey }, meta()) as Promise<Link>;
+      const tokenOf = (url: string) => url.split("/l/")[1] ?? "";
+      const view = (url: string) =>
+        bindings.AUTH_PAGES.resolveLink({ token: tokenOf(url) }, meta());
+      // The RPC promise's rejection is caught on the promise itself, else it is reported unhandled.
+      const refused = (url: string) =>
+        view(url).then(
+          () => undefined,
+          (e: unknown) => e,
+        );
+
+      const u = uuidv7();
+      await withPin(u);
+      const agentKey = key();
+      const first = await link(u, agentKey);
+      expect(first.url).toMatch(/^https:\/\/heydovo\.com\/l\/[A-Za-z0-9_-]{43}$/);
+      expect(Date.parse(first.expiresAt) - Date.now()).toBeGreaterThan(14 * 60_000);
+      expect(Date.parse(first.expiresAt) - Date.now()).toBeLessThanOrEqual(15 * 60_000);
+      expect(await view(first.url)).toMatchObject({ purpose: "vault", userId: u });
+      // The agent's retry with its key: the same link under a new token; the first stops working.
+      const again = await link(u, agentKey);
+      expect(again.expiresAt).toBe(first.expiresAt);
+      expect(again.url).not.toBe(first.url);
+      expect(await refused(first.url)).toMatchObject({ code: "LINK_INVALID" });
+      expect(await view(again.url)).toMatchObject({ purpose: "vault", userId: u });
+      // The agent's key for another person is that person's own link: the user is part of the key,
+      // so no answer tells of someone else's link.
+      const someoneElse = uuidv7();
+      await withPin(someoneElse);
+      const theirs = await link(someoneElse, agentKey);
+      expect(await view(theirs.url)).toMatchObject({ purpose: "vault", userId: someoneElse });
+      expect(await view(again.url)).toMatchObject({ purpose: "vault", userId: u });
+      // The token is neither logged nor kept here.
+      expect(logs.join("\n")).not.toContain(tokenOf(again.url));
+      expect(await keptInKeyed(tokenOf(again.url))).toBe(false);
+      // A retry once the link has expired cannot re-key it: refused as it is, so the agent takes a
+      // new key (the link's times moved back as the test-only superuser).
+      await db.query(
+        `update authsec.secure_links set created_at = now() - interval '20 minutes',
+           expires_at = now() - interval '5 minutes' where user_id = $1 and purpose = 'vault'`,
+        [u],
+      );
+      await expect(link(u, agentKey)).rejects.toMatchObject({ code: "IDEMPOTENCY_KEY_REUSED" });
+      // Four more new links make five in the hour; the sixth is refused (D-081 C13).
+      for (let i = 0; i < 4; i++) await link(u);
+      await expect(link(u)).rejects.toMatchObject({ code: "RATE_LIMITED" });
+
+      // No PIN: Dovo offers to set one up instead. A lock or a required reset: no link either.
+      await expect(link(uuidv7())).rejects.toMatchObject({ code: "NOT_FOUND" });
+      const locked = uuidv7();
+      await withPin(locked);
+      await db.query(
+        "update authsec.pins set failed_attempts = 5, locked_at = now() where user_id = $1",
+        [locked],
+      );
+      await expect(link(locked)).rejects.toMatchObject({ code: "PIN_LOCKED" });
+      const mustReset = uuidv7();
+      await withPin(mustReset);
+      await db.query("update authsec.pins set reset_required_at = now() where user_id = $1", [
+        mustReset,
+      ]);
+      await expect(link(mustReset)).rejects.toMatchObject({ code: "PIN_RESET_REQUIRED" });
+    });
+
+    it("getVault after a right PIN: the cards with expiry and the points, once; the same pass again, or a pass for another action or person, is APPROVAL_INVALID; nothing kept", async () => {
+      interface Vault {
+        cards: Record<string, unknown>[];
+        points: { balance: number; arriving: unknown[] };
+      }
+      const open = (vaultPass: string) =>
+        h.getVault({ userId: USER, vaultPass }, meta()) as Promise<Vault>;
+      const pass = await vaultPass(USER, "open");
+      const out = await open(pass);
+      // Brand, last 4, expiry and the default only (D-091 item 7).
+      expect(out.cards).toHaveLength(1);
+      expect(out.cards[0]).toMatchObject({ brand: "visa", last4: "4242", isDefault: true });
+      expect(Object.keys(out.cards[0] ?? {}).sort()).toEqual(
+        ["brand", "cardId", "expMonth", "expYear", "isDefault", "last4"].sort(),
+      );
+      expect(typeof out.cards[0]?.["expYear"]).toBe("number");
+      expect(out.points).toEqual({ balance: 0, arriving: [] });
+      // Used once: a replayed request shows nothing, and the page asks for the PIN again.
+      await expect(open(pass)).rejects.toMatchObject({ code: "APPROVAL_INVALID" });
+      await expect(open(await vaultPass(USER, "add_card"))).rejects.toMatchObject({
+        code: "APPROVAL_INVALID",
+      });
+      await expect(open(await vaultPass(uuidv7(), "open"))).rejects.toMatchObject({
+        code: "APPROVAL_INVALID",
+      });
+      // Redeemed under the wallet's own key, never anything the page sent.
+      const redeemed = await db.query<{ k: string }>(
+        "select redeem_key k from authsec.vault_passes where pass_hash = $1",
+        [await sha256Hex(pass)],
+      );
+      expect(redeemed.rows[0]?.k).toMatch(/^vault:[0-9a-f-]{36}$/);
+      expect(logs.join("\n")).not.toContain(pass);
+      expect(
+        (await db.query("select 1 from wallet.idempotency where method = 'getVault'")).rowCount,
+      ).toBe(0);
+    });
+
+    it("startCardSetup after a right PIN: a SetupIntent on the customer's one Stripe Customer naming the Vault, the user and when the setup began; the pass once; its secret neither kept nor logged", async () => {
+      const before = Date.now();
+      const pass = await vaultPass(USER, "add_card");
+      const out = (await h.startCardSetup({ userId: USER, vaultPass: pass }, meta())) as {
+        clientSecret: string;
+      };
+      const setupId = out.clientSecret.split("_secret_")[0] ?? "";
+      const customer = (
+        await db.query<{ c: string }>(
+          "select stripe_customer_id c from wallet.customers where user_id = $1",
+          [USER],
+        )
+      ).rows[0]?.c;
+      const setup = await api.get(`/v1/setup_intents/${setupId}`);
+      expect(setup).toMatchObject({
+        customer,
+        status: "requires_payment_method",
+        usage: "off_session",
+        payment_method_types: ["card"],
+        livemode: false,
+      });
+      const metadata = setup["metadata"] as Record<string, string>;
+      expect(Object.keys(metadata).sort()).toEqual(["purpose", "setup_began_at", "user_id"]);
+      expect(metadata).toMatchObject({ purpose: "vault_card", user_id: USER });
+      expect(metadata["setup_began_at"]).toMatch(/^\d{4}-\d\d-\d\dT[\d:.]+Z$/);
+      const began = Date.parse(metadata["setup_began_at"] ?? "");
+      expect(began).toBeGreaterThanOrEqual(before);
+      expect(began).toBeLessThanOrEqual(Date.now());
+      await expect(
+        h.startCardSetup({ userId: USER, vaultPass: pass }, meta()),
+      ).rejects.toMatchObject({ code: "APPROVAL_INVALID" });
+      expect(logs.join("\n")).not.toContain(out.clientSecret);
+      expect(await keptInKeyed(out.clientSecret)).toBe(false);
+      expect(
+        (await db.query("select 1 from wallet.idempotency where method = 'startCardSetup'"))
+          .rowCount,
+      ).toBe(0);
+      await api.post(`/v1/setup_intents/${setupId}/cancel`, {});
+    });
+
+    it("a freeze after the setup began (D-156 item 12): Stripe's real event saves no card and the payment method leaves the customer at Stripe; its redelivery is ignored", async () => {
+      const u = uuidv7();
+      const { setupId } = await beginSetup(u);
+      const { event, paymentMethod } = await confirmSetup(setupId, "pm_card_visa");
+      await db.query(
+        `insert into authsec.blocks (id, subject_type, subject_id, kind, reason)
+         values ($1, 'user', $2, 'frozen', 'test: frozen after the setup began')`,
+        [uuidv7(), u],
+      );
+      expect(await deliver(event)).toEqual({ status: 200, outcome: "card_refused" });
+      expect(await customerOfPm(paymentMethod)).toBeNull();
+      expect(await cardsOf(u)).toEqual([]);
+      // Redelivered: the payment method is no customer's any more, so it is ignored (nothing asked,
+      // nothing detached again).
+      expect(await deliver(event)).toEqual({ status: 200, outcome: "ignored" });
+      expect(await cardsOf(u)).toEqual([]);
+    });
+
+    it("a PIN reset after the setup began (D-156 items 11 and 12): no card, the payment method detached at Stripe", async () => {
+      const u = uuidv7();
+      const { setupId } = await beginSetup(u);
+      await db.query("update authsec.pins set reset_at = now() where user_id = $1", [u]);
+      const { event, paymentMethod } = await confirmSetup(setupId, "pm_card_visa");
+      expect(await deliver(event)).toEqual({ status: 200, outcome: "card_refused" });
+      expect(await customerOfPm(paymentMethod)).toBeNull();
+      expect(await cardsOf(u)).toEqual([]);
+    });
+
+    it("ten cards (D-156 item 7): an 11th setup is refused after its pass is used, and Stripe's event for a setup begun before the tenth is refused and detached", async () => {
+      const u = uuidv7();
+      const { setupId } = await beginSetup(u);
+      const { event, paymentMethod } = await confirmSetup(setupId, "pm_card_visa");
+      // Ten cards saved meanwhile, written as the webhook writes them (the wallet's own store).
+      await deps.store.tx(
+        SYSTEM,
+        async (tx) => {
+          for (let i = 0; i < 10; i++) {
+            await tx.insertCard({
+              id: uuidv7(),
+              userId: u,
+              paymentMethodId: `pm_fakeTEN${uuidv7().replaceAll("-", "")}`,
+              brand: "visa",
+              last4: "4242",
+              expMonth: 12,
+              expYear: 2034,
+              isDefault: i === 0,
+              createdAt: new Date(),
+            });
+          }
+        },
+        "write",
+      );
+      const pass = await vaultPass(u, "add_card");
+      await expect(h.startCardSetup({ userId: u, vaultPass: pass }, meta())).rejects.toMatchObject({
+        code: "LIMIT_EXCEEDED",
+      });
+      // The pass was used before the count was read, so a link without the PIN learns nothing.
+      await expect(h.startCardSetup({ userId: u, vaultPass: pass }, meta())).rejects.toMatchObject({
+        code: "APPROVAL_INVALID",
+      });
+      expect(await deliver(event)).toEqual({ status: 200, outcome: "card_refused" });
+      expect(await customerOfPm(paymentMethod)).toBeNull();
+      expect(await cardsOf(u)).toHaveLength(10);
+    });
+
+    it("setDefaultCard and removeCard after a right PIN: each pass bound to its card; a same-key repeat answers without redeeming again; the default moved there and back; a removed card is detached at Stripe and the next becomes the default; one Stripe already detached is removed too", async () => {
+      const u = uuidv7();
+      const visa = await saveCard(u, "pm_card_visa");
+      const mastercard = await saveCard(u, "pm_card_mastercard");
+      const [first, second] = await cardsOf(u);
+      expect(first).toMatchObject({ last4: "4242", isDefault: true });
+      expect(second).toMatchObject({ last4: "4444", isDefault: false });
+      const firstId = first?.cardId ?? "";
+      const secondId = second?.cardId ?? "";
+      // A pass given for one card changes no other.
+      await expect(
+        h.setDefaultCard(
+          {
+            userId: u,
+            cardId: secondId,
+            vaultPass: await vaultPass(u, "set_default", firstId),
+            idempotencyKey: key(),
+          },
+          meta(),
+        ),
+      ).rejects.toMatchObject({ code: "APPROVAL_INVALID" });
+      const setPass = await vaultPass(u, "set_default", secondId);
+      const set = { userId: u, cardId: secondId, vaultPass: setPass, idempotencyKey: key() };
+      expect(await h.setDefaultCard(set, meta())).toEqual({ ok: true });
+      // The pass is spent: only the stored answer can say yes again.
+      expect(await h.setDefaultCard(set, meta())).toEqual({ ok: true });
+      expect((await cardsOf(u)).map((c) => [c.last4, c.isDefault])).toEqual([
+        ["4242", false],
+        ["4444", true],
+      ]);
+      // And back to the older card: Postgres checks the one-default index row by row, so the old
+      // default is cleared before the new one is set.
+      const back = {
+        userId: u,
+        cardId: firstId,
+        vaultPass: await vaultPass(u, "set_default", firstId),
+        idempotencyKey: key(),
+      };
+      expect(await h.setDefaultCard(back, meta())).toEqual({ ok: true });
+      expect((await cardsOf(u)).map((c) => [c.last4, c.isDefault])).toEqual([
+        ["4242", true],
+        ["4444", false],
+      ]);
+      // Removing the default: detached at Stripe, and the other card becomes the default.
+      const remove = {
+        userId: u,
+        cardId: firstId,
+        vaultPass: await vaultPass(u, "remove_card", firstId),
+        idempotencyKey: key(),
+      };
+      expect(await h.removeCard(remove, meta())).toEqual({ ok: true });
+      expect(await h.removeCard(remove, meta())).toEqual({ ok: true });
+      expect(await customerOfPm(visa.paymentMethod)).toBeNull();
+      expect(await customerOfPm(mastercard.paymentMethod)).not.toBeNull();
+      expect(await cardsOf(u)).toEqual([
+        expect.objectContaining({ cardId: secondId, last4: "4444", isDefault: true }),
+      ]);
+      // A card Stripe already detached (an earlier try past Stripe's 24-hour key): Stripe refuses a
+      // second detach, the payment method is read back as no customer's, and the row goes.
+      await api.post(`/v1/payment_methods/${mastercard.paymentMethod}/detach`, {});
+      expect(await customerOfPm(mastercard.paymentMethod)).toBeNull();
+      expect(
+        await h.removeCard(
+          {
+            userId: u,
+            cardId: secondId,
+            vaultPass: await vaultPass(u, "remove_card", secondId),
+            idempotencyKey: key(),
+          },
+          meta(),
+        ),
+      ).toEqual({ ok: true });
+      expect(await cardsOf(u)).toEqual([]);
+      expect(logs.join("\n")).not.toContain(setPass);
+      expect(await keptInKeyed(setPass)).toBe(false);
+    });
+
+    it("a hold on the card chosen on the approve page (D-156 item 5): auth-security redeems the approval only for that card, and Stripe holds on it", async () => {
+      const u = uuidv7();
+      await saveCard(u, "pm_card_visa");
+      const chosen = await saveCard(u, "pm_card_mastercard");
+      const cards = await cardsOf(u);
+      const visaId = cards.find((c) => c.last4 === "4242")?.cardId;
+      const mastercardId = cards.find((c) => c.last4 === "4444")?.cardId;
+      const refId = uuidv7();
+      const input = {
+        userId: u,
+        refType: "order",
+        refId,
+        amountCents: 1800,
+        approvalId: await approve(u, "order", refId, 1800, { savedCardId: mastercardId }),
+      };
+      // Without the choice (the default card) or with another card: refused, nothing held.
+      await expect(h.hold({ ...input, idempotencyKey: key() }, meta())).rejects.toMatchObject({
+        code: "APPROVAL_INVALID",
+      });
+      await expect(
+        h.hold({ ...input, savedCardId: visaId, idempotencyKey: key() }, meta()),
+      ).rejects.toMatchObject({ code: "APPROVAL_INVALID" });
+      const out = (await h.hold(
+        { ...input, savedCardId: mastercardId, idempotencyKey: key() },
+        meta(),
+      )) as { holdId: string };
+      const pi = await piOf(out.holdId);
+      intents.add(pi);
+      expect(await api.get(`/v1/payment_intents/${pi}`)).toMatchObject({
+        status: "requires_capture",
+        amount: 1800,
+        payment_method: chosen.paymentMethod,
+      });
+      await h.release({ holdId: out.holdId, idempotencyKey: key() }, meta());
     });
 
     it("hold after the PIN: a manual-capture PaymentIntent for the approved amount; a retry is the same hold; the approval is used once", async () => {
@@ -477,7 +885,7 @@ describe.skipIf(setup.skip !== undefined)(
 
     it("a card the bank declines (pm_card_chargeCustomerFail) and a card that needs 3-D Secure: INSUFFICIENT_FUNDS, nothing left held", async () => {
       await saveCard(USER, "pm_card_chargeCustomerFail");
-      const declining = (await listCards(deps, { userId: USER })).find((c) => c.last4 === "0341");
+      const declining = (await cardsOf(USER)).find((c) => c.last4 === "0341");
       // Two setups, one Stripe Customer; the first card stays the default.
       expect(
         await db.query("select 1 from wallet.customers where user_id = $1", [USER]),
@@ -493,7 +901,9 @@ describe.skipIf(setup.skip !== undefined)(
             refId,
             amountCents: 1500,
             savedCardId: declining?.cardId,
-            approvalId: await approve(USER, "order", refId, 1500),
+            approvalId: await approve(USER, "order", refId, 1500, {
+              savedCardId: declining?.cardId,
+            }),
             idempotencyKey: key(),
           },
           meta(),
@@ -530,7 +940,7 @@ describe.skipIf(setup.skip !== undefined)(
             refId: ref3,
             amountCents: 1500,
             savedCardId: cardId,
-            approvalId: await approve(USER, "order", ref3, 1500),
+            approvalId: await approve(USER, "order", ref3, 1500, { savedCardId: cardId }),
             idempotencyKey: key(),
           },
           meta(),
@@ -1321,7 +1731,7 @@ describe.skipIf(setup.skip !== undefined)(
       );
       expect(await h.handleEvent(event)).toBe("processed");
       expect(await api.get(`/v1/customers/${customer}`)).toMatchObject({ deleted: true });
-      expect(await listCards(deps, { userId: USER })).toEqual([]);
+      expect(await cardsOf(USER)).toEqual([]);
     });
   },
 );

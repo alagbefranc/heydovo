@@ -27,23 +27,71 @@ interface Approval {
   expired?: boolean;
 }
 
+/** An approval's binding, the card and points absent and 0 alike (D-156: bound both ways). */
+interface ApprovalBound {
+  userId: string;
+  refType: "order" | "booking";
+  refId: string;
+  amountCents: number;
+  savedCardId?: string | undefined;
+  pointsUsed?: number | undefined;
+}
+const boundKey = (b: ApprovalBound) =>
+  JSON.stringify([
+    b.userId,
+    b.refType,
+    b.refId,
+    b.amountCents,
+    b.savedCardId ?? null,
+    b.pointsUsed ?? 0,
+  ]);
+
+/** A Vault pass's binding (D-156): the user, the action and, to remove or make default, the card. */
+interface PassBound {
+  userId: string;
+  action: "open" | "add_card" | "set_default" | "remove_card";
+  cardId?: string | undefined;
+}
+const passKey = (b: PassBound) => JSON.stringify([b.userId, b.action, b.cardId ?? null]);
+
+/** A 43-character one-time pass, as auth-security makes a Vault pass (32 random bytes). */
+export const vaultPassValue = () => {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return btoa(String.fromCharCode(...bytes))
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replace(/=+$/, "");
+};
+
 /**
  * auth-security's WalletApi as its contract and docs/ALGORITHMS.md §8, §20 describe it: an
  * approval says yes once, only for exactly what it is bound to, and a retry with the same key gets
- * the same yes; staff approvals need two different approvers above $100.
+ * the same yes; staff approvals need two different approvers above $100; a Vault pass says yes
+ * once, only for its user, action and card, and only to the wallet's own retry of that redemption
+ * (D-156 item 3); the change read answers what the test sets (D-156 item 12).
  */
 export function fakeAuth() {
   const approvals = new Map<string, Approval>();
   const staff = new Map<string, { staffId: string; bound: string; redeemedWith?: string }>();
+  const passes = new Map<string, { bound: string; redeemedWith?: string }>();
+  /** The keys each Vault redemption was made under, in order. */
+  const redeemKeys: string[] = [];
+  /** What the webhook asked the change read. */
+  const changeQueries: { userId: string; since: string }[] = [];
   const calls: string[] = [];
   let down = false;
+  let mayChange: boolean | "down" = true;
+  let onRedeem: (() => void) | undefined;
+  let onMayChange: (() => void) | undefined;
+  /** Holds each change read until this many have arrived (two webhooks racing). */
+  let barrier: { size: number; waiting: (() => void)[] } | undefined;
   const auth: AuthSecurity = {
     redeemApproval: (input) =>
       Promise.resolve().then(() => {
         calls.push("redeemApproval");
         if (down) throw refuse("UNAVAILABLE");
         const a = approvals.get(input.approvalId);
-        const bound = JSON.stringify(input.bound);
+        const bound = boundKey(input.bound);
         if (a === undefined || a.expired === true || a.bound !== bound)
           throw refuse("APPROVAL_INVALID");
         if (a.redeemedWith !== undefined && a.redeemedWith !== input.idempotencyKey)
@@ -74,17 +122,46 @@ export function fakeAuth() {
       }),
     // pay_link links (D-152) are minted by auth-security's real Worker (test/integration) only.
     createPayLink: () => Promise.reject(refuse("UNAVAILABLE")),
+    redeemVaultPass: (input) =>
+      Promise.resolve().then(() => {
+        calls.push("redeemVaultPass");
+        onRedeem?.();
+        if (down) throw refuse("UNAVAILABLE");
+        redeemKeys.push(input.idempotencyKey);
+        const p = passes.get(input.vaultPass);
+        if (p?.bound !== passKey(input.bound)) throw refuse("APPROVAL_INVALID");
+        if (p.redeemedWith !== undefined && p.redeemedWith !== input.idempotencyKey)
+          throw refuse("APPROVAL_INVALID");
+        p.redeemedWith = input.idempotencyKey;
+      }),
+    vaultMayChange: async (input) => {
+      calls.push("vaultMayChange");
+      changeQueries.push(input);
+      onMayChange?.();
+      const b = barrier;
+      if (b !== undefined) {
+        await new Promise<void>((resolve) => {
+          b.waiting.push(resolve);
+          if (b.waiting.length < b.size) return;
+          barrier = undefined;
+          for (const go of b.waiting) go();
+        });
+      }
+      if (down || mayChange === "down") throw refuse("UNAVAILABLE");
+      return mayChange;
+    },
+    // `vault` links are minted by auth-security's real Worker (test/integration) only.
+    createVaultLink: () => Promise.reject(refuse("UNAVAILABLE")),
   };
   return {
     auth,
     calls,
-    approve(
-      bound: { userId: string; refType: "order" | "booking"; refId: string; amountCents: number },
-      options: { expired?: boolean } = {},
-    ) {
+    redeemKeys,
+    changeQueries,
+    approve(bound: ApprovalBound, options: { expired?: boolean } = {}) {
       const id = approvalId();
       approvals.set(id, {
-        bound: JSON.stringify(bound),
+        bound: boundKey(bound),
         ...(options.expired === true ? { expired: true } : {}),
       });
       return id;
@@ -101,6 +178,28 @@ export function fakeAuth() {
       const id = approvalId();
       staff.set(id, { staffId, bound: JSON.stringify(bound) });
       return id;
+    },
+    /** A pass the Vault page would hold after a right PIN for this action (and card). */
+    vaultPass(bound: PassBound) {
+      const pass = vaultPassValue();
+      passes.set(pass, { bound: passKey(bound) });
+      return pass;
+    },
+    /** What the change read answers from now on: may the Vault change, or auth-security down. */
+    setMayChange(value: boolean | "down") {
+      mayChange = value;
+    },
+    /** The next `size` change reads all answer together, once the last of them has asked. */
+    holdMayChangeUntil(size: number) {
+      barrier = { size, waiting: [] };
+    },
+    /** Runs at the start of every Vault redemption (to move the clock during one). */
+    onRedeem(work: (() => void) | undefined) {
+      onRedeem = work;
+    },
+    /** Runs at the start of every change read (another delivery landing meanwhile). */
+    onMayChange(work: (() => void) | undefined) {
+      onMayChange = work;
     },
     setDown(value: boolean) {
       down = value;
@@ -198,13 +297,21 @@ export async function placeHold(
     refType?: "order" | "booking";
     refId?: string;
     pointsUsed?: number;
+    savedCardId?: string;
     part?: "order" | "delivery_extra";
   } = {},
 ) {
   const refId = options.refId ?? uuidv7();
   const refType = options.refType ?? "order";
   const amountCents = options.amountCents ?? 5182;
-  const approval = t.auth.approve({ userId: USER, refType, refId, amountCents });
+  const approval = t.auth.approve({
+    userId: USER,
+    refType,
+    refId,
+    amountCents,
+    pointsUsed: options.pointsUsed,
+    savedCardId: options.savedCardId,
+  });
   const out = (await t.h.hold(
     {
       userId: USER,
@@ -214,6 +321,7 @@ export async function placeHold(
       approvalId: approval,
       ...(options.part === undefined ? {} : { part: options.part }),
       ...(options.pointsUsed === undefined ? {} : { pointsUsed: options.pointsUsed }),
+      ...(options.savedCardId === undefined ? {} : { savedCardId: options.savedCardId }),
       idempotencyKey: key(),
     },
     meta(),
