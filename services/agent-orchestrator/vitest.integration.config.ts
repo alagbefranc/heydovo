@@ -8,6 +8,7 @@ import { baseTest } from "@heydovo/config/vitest";
 import { defineConfig } from "vitest/config";
 import { unstable_readConfig } from "wrangler";
 
+import { stripeOutbound, stripeTestKey } from "../order-booking-service/test/bindings/stripe-gate";
 import type { Integration } from "./test/integration/global-setup";
 
 /**
@@ -114,6 +115,15 @@ async function uberQuotesOnly(request: Request): Promise<Response> {
   return response;
 }
 
+/**
+ * Stripe for wallet-payments-service's real Worker: only the owner's test account in test mode,
+ * through order-booking's gate (TEST_STRIPE_SECRET_KEY, or TEST_STRIPE_KEY_FILE locally; read here
+ * in Node, never printed). Without a key the wallet reaches no Stripe and the link tests skip.
+ */
+const stripeKey = stripeTestKey(process.env);
+const stripe = stripeKey === undefined ? undefined : stripeOutbound(stripeKey);
+const blocked = () => Promise.resolve(new Response("blocked in tests", { status: 599 }));
+
 // Test-only values in the gateway's own formats; never real.
 const FAKE = {
   TELNYX_PUBLIC_KEY: "DXVQdU4IAKXSN+71gmA1dmubPloVhoqUCrKJlYeI47A=",
@@ -136,8 +146,14 @@ export default defineConfig({
       return {
         wrangler: { configPath: "./wrangler.jsonc" },
         miniflare: {
-          bindings: { AGENT_ENABLED: "true" },
-          hyperdrives: { HYPERDRIVE: it.agentDb },
+          // STRIPE_SANDBOX: whether the wallet reaches Stripe's test mode (the link tests skip if not).
+          bindings: { AGENT_ENABLED: "true", STRIPE_SANDBOX: stripe === undefined ? "0" : "1" },
+          // Test only: auth-security's links as its own role, to use a `pay_link` link up (D-152).
+          hyperdrives: { HYPERDRIVE: it.agentDb, AUTH_DB: it.peers.auth.db },
+          // Test only: the wallet as order-booking calls it, for a link whose answer was lost.
+          serviceBindings: {
+            WALLET_IT: { name: "heydovo-wallet-payments-service", entrypoint: "OrderBookingApi" },
+          },
           kvNamespaces: { DELIVERY_CONFIG_IT: "delivery-config" },
           // The tests' only door out: flipping the relay's kill switch in the test database, as
           // an operator would (no method flips it on by hand yet). Everything else is refused.
@@ -195,7 +211,29 @@ export default defineConfig({
                   name: "heydovo-catalogue-quotes-service",
                   entrypoint: "OrderBookingApi",
                 },
+                WALLET: { name: "heydovo-wallet-payments-service", entrypoint: "OrderBookingApi" },
               },
+            },
+            {
+              // Links on our pay page (PAY_LINK_MODE=embedded, D-152), as staging after the flip.
+              ...peer("wallet-payments-service", it.peers.wallet),
+              bindings: {
+                SERVICE_NAME: "wallet-payments-service",
+                ENVIRONMENT: "local",
+                LOG_LEVEL: "warn",
+                PAY_LINK_MODE: "embedded",
+                SECURE_PAGES_URL: "https://heydovo.test",
+                VENDOR_PORTAL_URL: "https://vendors.heydovo.test",
+                // Made up for this run: the Worker takes only `rk_test_`, and the gate puts the
+                // test key on its calls to Stripe. No webhook is sent in these tests.
+                STRIPE_SECRET_KEY: `rk_test_${"0".repeat(24)}`,
+                STRIPE_WEBHOOK_SECRET: `whsec_${randomBytes(24).toString("hex")}`,
+                STRIPE_CONNECT_WEBHOOK_SECRET: `whsec_${randomBytes(24).toString("hex")}`,
+              },
+              serviceBindings: {
+                AUTH_SECURITY: { name: "heydovo-auth-security-service", entrypoint: "WalletApi" },
+              },
+              outboundService: stripe ?? blocked,
             },
             peer("user-service", it.peers.users),
             {
