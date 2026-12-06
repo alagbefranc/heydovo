@@ -272,6 +272,8 @@ describe("StatusTimeline", () => {
     expect(stopped).toContain(">Paid<");
     expect(stopped).toContain(">Cancelled<");
     expect(stopped).not.toContain(">Delivered<");
+    expect(stopped).toContain('data-color="error"');
+    expect(stopped).not.toContain('aria-current="step"');
   });
 });
 

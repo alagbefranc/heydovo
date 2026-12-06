@@ -6,7 +6,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { newIdempotencyKey } from "../lib/api";
 import { approvableAmount, formatCad, formatTime } from "../lib/flow";
 import { fill, type MessageKey } from "../lib/i18n";
-import { milestones } from "../lib/milestones";
+import { trackHeadline } from "../lib/milestones";
 import { pollStep, startPayment } from "../lib/pay";
 import { PIN_CALL, useAction, usePage } from "./context";
 import { OrderSummary, type OrderStatusView } from "./OrderSummary";
@@ -297,23 +297,19 @@ export function TrackFlow(): ReactNode {
   const { t, locale } = usePage();
   const order = useOrder();
   if (order === null) return <Loading />;
-  const m = milestones(order);
-  const last = m.steps.at(-1);
-  // The headline is the outcome: when it ended, when it arrived, or the step it is at.
+  const h = trackHeadline(order);
   const lede =
-    m.ended !== undefined
-      ? t[`status_${m.ended.status}` as MessageKey]
-      : m.finished && last?.at !== undefined
-        ? fill(t[`trackAt_${last.key}` as MessageKey], { time: formatTime(last.at, locale) })
-        : m.current >= 0
-          ? t[`trackStep_${m.steps[m.current]?.key}` as MessageKey]
-          : t[`status_${order.status}`];
-  const live = m.ended === undefined && !m.finished;
+    h.kind === "at"
+      ? fill(t[`trackAt_${h.key}` as MessageKey], { time: formatTime(h.at, locale) })
+      : h.kind === "step"
+        ? t[`trackStep_${h.key}` as MessageKey]
+        : t[`status_${h.status}` as MessageKey];
+  const { live } = h;
   return (
     <Screen
       title={fill(t.trackTitle, { ref: order.ref })}
       lede={lede}
-      art={m.ended === undefined ? "bag" : "closed"}
+      art={h.kind === "status" && !h.live ? "closed" : "bag"}
     >
       {!live || order.etaAt === undefined ? null : (
         <p className="sp-eta">{fill(t.trackEta, { time: formatTime(order.etaAt, locale) })}</p>

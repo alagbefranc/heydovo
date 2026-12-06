@@ -65,17 +65,22 @@ export interface Milestones {
   ended?: { status: string; at?: string };
 }
 
-export function milestones(view: {
+export interface TrackView {
+  refType?: string | undefined;
   status: string;
   fulfilment?: string | undefined;
   timeline: readonly { status: string; at: string }[];
-}): Milestones {
+}
+
+export function milestones(view: TrackView): Milestones {
   const seen = [view.status, ...view.timeline.map((e) => e.status)];
-  const plan = seen.some((s) => BOOKING_ONLY.has(s))
-    ? BOOKING
-    : view.fulfilment === "pickup"
-      ? PICKUP
-      : DELIVERY;
+  // refType is exact; the statuses are the fallback for a view without it.
+  const plan =
+    (view.refType ?? (seen.some((s) => BOOKING_ONLY.has(s)) ? "booking" : "order")) === "booking"
+      ? BOOKING
+      : view.fulfilment === "pickup"
+        ? PICKUP
+        : DELIVERY;
   const steps = plan.map(([key, statuses]) => {
     const at = view.timeline.find((e) => statuses.includes(e.status))?.at;
     return at === undefined ? { key } : { key, at };
@@ -94,4 +99,26 @@ export function milestones(view: {
     finished: ended === undefined && current === plan.length - 1,
     ...(ended === undefined ? {} : { ended }),
   };
+}
+
+/** What the tracking page's headline says, and whether the ETA and courier link still apply. */
+export type Headline =
+  | { kind: "at"; key: MilestoneKey; at: string; live: false }
+  | { kind: "step"; key: MilestoneKey; live: boolean }
+  | { kind: "status"; status: string; live: boolean };
+
+export function trackHeadline(view: TrackView): Headline {
+  const m = milestones(view);
+  if (m.ended !== undefined) return { kind: "status", status: m.ended.status, live: false };
+  // A final price waiting for the customer is said as it is, not folded into "Work in progress".
+  if (view.status === "FINAL_QUOTE_PENDING")
+    return { kind: "status", status: view.status, live: true };
+  const step = m.steps[m.current];
+  if (m.finished && step !== undefined) {
+    return step.at === undefined
+      ? { kind: "step", key: step.key, live: false }
+      : { kind: "at", key: step.key, at: step.at, live: false };
+  }
+  if (step !== undefined) return { kind: "step", key: step.key, live: true };
+  return { kind: "status", status: view.status, live: true };
 }

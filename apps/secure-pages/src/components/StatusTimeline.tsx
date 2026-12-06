@@ -25,7 +25,9 @@ export function StatusTimeline({
 }): ReactNode {
   const m = milestones(status);
   if (m.current === -1 && m.ended === undefined) return <p className="sp-hint">{t.trackEmpty}</p>;
-  const rows = (m.ended === undefined ? m.steps : m.steps.slice(0, m.current + 1)).map((s) => ({
+  const rows: { id: string; label: string; at: string | undefined; error: boolean }[] = (
+    m.ended === undefined ? m.steps : m.steps.slice(0, m.current + 1)
+  ).map((s) => ({
     id: s.key,
     label: t[`trackStep_${s.key}` as MessageKey],
     at: s.at,
@@ -33,13 +35,15 @@ export function StatusTimeline({
   }));
   if (m.ended !== undefined) {
     rows.push({
-      id: "ended" as never,
+      id: "ended",
       label: t[`status_${m.ended.status}` as MessageKey],
       at: m.ended.at,
       error: true,
     });
   }
-  const active = m.finished ? rows.length : m.ended === undefined ? m.current : rows.length - 1;
+  // Past the last row when it finished or stopped: Astryx draws the error mark only on a step
+  // that is not the current one, and nothing is "current" any more.
+  const active = m.finished || m.ended !== undefined ? rows.length : m.current;
   return (
     <Stepper
       activeStep={active}

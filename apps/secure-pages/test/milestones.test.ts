@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { milestones } from "../src/lib/milestones";
+import { milestones, trackHeadline } from "../src/lib/milestones";
 
 const at = (m: number) => `2026-12-06T13:${String(m).padStart(2, "0")}:00Z`;
 const tl = (...s: string[]) => s.map((status, i) => ({ status, at: at(i) }));
@@ -43,7 +43,7 @@ describe("milestones", () => {
     expect(m.steps[2]?.at).toBeUndefined();
   });
 
-  it("counts a skipped step as passed (a store that went straight to ready)", () => {
+  it("counts a skipped step as passed (a courier picked it up with no store update)", () => {
     const m = milestones({
       status: "PICKED_UP",
       fulfilment: "delivery",
@@ -90,5 +90,80 @@ describe("milestones", () => {
       timeline: tl("DRAFT", "SUMMARY_SHOWN", "AWAITING_PAYMENT"),
     });
     expect(m.current).toBe(-1);
+  });
+});
+
+describe("trackHeadline", () => {
+  const base = { fulfilment: "delivery", etaAt: at(30), courierTrackingUrl: "https://x" };
+
+  it("says when it arrived and hides the ETA and courier link once delivered", () => {
+    const h = trackHeadline({
+      ...base,
+      refType: "order",
+      status: "COMPLETED",
+      timeline: tl("CONFIRMED", "DELIVERED", "COMPLETED"),
+    });
+    expect(h).toEqual({ kind: "at", key: "delivered", at: at(1), live: false });
+  });
+
+  it("names the step and stays live while on the way", () => {
+    const h = trackHeadline({
+      ...base,
+      refType: "order",
+      status: "PICKED_UP",
+      timeline: tl("CONFIRMED", "PICKED_UP"),
+    });
+    expect(h).toEqual({ kind: "step", key: "onTheWay", live: true });
+  });
+
+  it("names how it ended and is not live", () => {
+    const h = trackHeadline({
+      ...base,
+      refType: "order",
+      status: "DELIVERY_FAILED",
+      timeline: tl("CONFIRMED", "PICKED_UP", "DELIVERY_FAILED"),
+    });
+    expect(h).toEqual({ kind: "status", status: "DELIVERY_FAILED", live: false });
+  });
+
+  it("tells the customer a final price waits for them", () => {
+    const h = trackHeadline({
+      refType: "booking",
+      status: "FINAL_QUOTE_PENDING",
+      timeline: tl("BOOKED", "STARTED", "FINAL_QUOTE_PENDING"),
+    });
+    expect(h).toEqual({ kind: "status", status: "FINAL_QUOTE_PENDING", live: true });
+  });
+
+  it("falls back to the status before payment", () => {
+    const h = trackHeadline({
+      ...base,
+      refType: "order",
+      status: "AWAITING_PAYMENT",
+      timeline: [],
+    });
+    expect(h).toEqual({ kind: "status", status: "AWAITING_PAYMENT", live: true });
+  });
+});
+
+describe("milestones by type", () => {
+  it("uses the booking steps from refType, and ends a booking with how it ended", () => {
+    const m = milestones({
+      refType: "booking",
+      status: "NO_SHOW",
+      timeline: tl("BOOKED", "NO_SHOW"),
+    });
+    expect(m.steps[0]?.key).toBe("booked");
+    expect(m.ended?.status).toBe("NO_SHOW");
+  });
+
+  it("finishes a pickup order once collected", () => {
+    const m = milestones({
+      refType: "order",
+      status: "COLLECTED",
+      fulfilment: "pickup",
+      timeline: tl("CONFIRMED", "READY_FOR_PICKUP", "COLLECTED"),
+    });
+    expect(m.finished).toBe(true);
   });
 });
