@@ -520,6 +520,21 @@
     color: var(--color-ink);
   }
 
+  /* The tracking steps in ink, like the sketches (2026-12-06, owner): the brand blue is for links
+     and small marks only, never a fill (packages/ui tokens), and Astryx's Stepper fills its ticks
+     and track with the accent. Only inside the timeline. */
+  .sp-timeline {
+    --color-accent: var(--color-ink);
+    --color-icon-accent: var(--color-ink);
+    --color-text-accent: var(--color-ink);
+    --color-on-accent: var(--color-on-dark);
+  }
+
+  /* A thin line, not a bar: the Stepper sizes its track with --spacing-1. */
+  .sp-timeline .astryx-step-bar {
+    --spacing-1: 2px;
+  }
+
   .sp-track-card {
     min-width: 0;
   }

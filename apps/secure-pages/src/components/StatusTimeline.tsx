@@ -4,12 +4,15 @@ import type { ReactNode } from "react";
 
 import { formatTime } from "../lib/flow";
 import type { MessageKey, Messages } from "../lib/i18n";
+import { milestones } from "../lib/milestones";
 import type { OrderStatusView } from "./OrderSummary";
 
 /**
- * The tracking timeline, an Astryx vertical Stepper: each status the order passed, oldest first,
- * the latest the active step. It reads only `timeline[].status` and `.at`: whatever else arrives
- * (never a pickup code, which the contract does not carry) is not shown.
+ * The tracking timeline, an Astryx vertical Stepper drawn in ink (secure.css `.sp-timeline`): the
+ * four customer steps (src/lib/milestones.ts), each with the time it was reached; a finished order
+ * shows every step ticked; an order that stopped shows the steps it reached, then how it ended. It
+ * reads only `status`, `fulfilment` and `timeline[]`: whatever else arrives (never a pickup code,
+ * which the contract does not carry) is not shown.
  */
 export function StatusTimeline({
   status,
@@ -20,21 +23,37 @@ export function StatusTimeline({
   t: Messages;
   locale: Locale;
 }): ReactNode {
-  const entries = status.timeline;
-  if (entries.length === 0) return <p className="sp-hint">{t.trackEmpty}</p>;
+  const m = milestones(status);
+  if (m.current === -1 && m.ended === undefined) return <p className="sp-hint">{t.trackEmpty}</p>;
+  const rows = (m.ended === undefined ? m.steps : m.steps.slice(0, m.current + 1)).map((s) => ({
+    id: s.key,
+    label: t[`trackStep_${s.key}` as MessageKey],
+    at: s.at,
+    error: false,
+  }));
+  if (m.ended !== undefined) {
+    rows.push({
+      id: "ended" as never,
+      label: t[`status_${m.ended.status}` as MessageKey],
+      at: m.ended.at,
+      error: true,
+    });
+  }
+  const active = m.finished ? rows.length : m.ended === undefined ? m.current : rows.length - 1;
   return (
     <Stepper
-      activeStep={entries.length - 1}
+      activeStep={active}
       orientation="vertical"
       label={t.trackTimeline}
       className="sp-timeline"
     >
-      {entries.map((entry, i) => (
+      {rows.map((row, i) => (
         <Step
-          key={`${entry.status}-${entry.at}`}
+          key={row.id}
           step={i}
-          label={t[`status_${entry.status}` as MessageKey]}
-          description={formatTime(entry.at, locale)}
+          label={row.label}
+          {...(row.at === undefined ? {} : { description: formatTime(row.at, locale) })}
+          {...(row.error ? { status: "error" as const } : {})}
         />
       ))}
     </Stepper>

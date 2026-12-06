@@ -5,7 +5,8 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { newIdempotencyKey } from "../lib/api";
 import { approvableAmount, formatCad, formatTime } from "../lib/flow";
-import { fill } from "../lib/i18n";
+import { fill, type MessageKey } from "../lib/i18n";
+import { milestones } from "../lib/milestones";
 import { pollStep, startPayment } from "../lib/pay";
 import { PIN_CALL, useAction, usePage } from "./context";
 import { OrderSummary, type OrderStatusView } from "./OrderSummary";
@@ -291,36 +292,33 @@ export function PayFlow(): ReactNode {
   );
 }
 
-/** The statuses that end an order without it reaching the customer. */
-const ENDED: ReadonlySet<OrderStatusView["status"]> = new Set<OrderStatusView["status"]>([
-  "EXPIRED",
-  "FAILED",
-  "DECLINED",
-  "AUTO_CANCELLED",
-  "CANCELLED",
-  "DELIVERY_FAILED",
-  "UNCLAIMED",
-  "CANCELLED_LATE",
-  "VENDOR_CANCELLED",
-  "NO_SHOW",
-]);
-
 /** Track: read-only. Never the pickup code (the contract does not carry it, §16). */
 export function TrackFlow(): ReactNode {
   const { t, locale } = usePage();
   const order = useOrder();
   if (order === null) return <Loading />;
-  const latest = order.timeline.at(-1)?.status ?? order.status;
+  const m = milestones(order);
+  const last = m.steps.at(-1);
+  // The headline is the outcome: when it ended, when it arrived, or the step it is at.
+  const lede =
+    m.ended !== undefined
+      ? t[`status_${m.ended.status}` as MessageKey]
+      : m.finished && last?.at !== undefined
+        ? fill(t[`trackAt_${last.key}` as MessageKey], { time: formatTime(last.at, locale) })
+        : m.current >= 0
+          ? t[`trackStep_${m.steps[m.current]?.key}` as MessageKey]
+          : t[`status_${order.status}`];
+  const live = m.ended === undefined && !m.finished;
   return (
     <Screen
       title={fill(t.trackTitle, { ref: order.ref })}
-      lede={t[`status_${latest}`]}
-      art={ENDED.has(latest) ? "closed" : "bag"}
+      lede={lede}
+      art={m.ended === undefined ? "bag" : "closed"}
     >
-      {order.etaAt === undefined ? null : (
+      {!live || order.etaAt === undefined ? null : (
         <p className="sp-eta">{fill(t.trackEta, { time: formatTime(order.etaAt, locale) })}</p>
       )}
-      {order.courierTrackingUrl === undefined ? null : (
+      {!live || order.courierTrackingUrl === undefined ? null : (
         <a
           className="sp-link"
           href={order.courierTrackingUrl}
