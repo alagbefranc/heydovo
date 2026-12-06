@@ -10,7 +10,7 @@ const STEP_POSES = [MASCOT.texting, MASCOT.receipt, MASCOT.flying] as const;
 
 /**
  * "Ask, see the price, approve.": the heading and intro, then three numbered steps as white cards
- * on the cream page, each with the dove above its title.
+ * on the white page, each with the dove above its title.
  */
 export function HowItWorks({ copy }: { copy: LandingCopy }): ReactNode {
   const { how } = copy;

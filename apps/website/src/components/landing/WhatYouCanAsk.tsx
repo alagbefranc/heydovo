@@ -30,7 +30,7 @@ export function WhatYouCanAsk({ copy }: { copy: LandingCopy }): ReactNode {
         <div className="ask__grid">
           <AskCard
             image={MASCOT.grocer}
-            tone="apricot"
+            tone="tint"
             title={ask.groceries.title}
             quote={ask.groceries.quote}
             body={ask.groceries.body}
@@ -41,7 +41,7 @@ export function WhatYouCanAsk({ copy }: { copy: LandingCopy }): ReactNode {
           />
           <AskCard
             image={MASCOT.trades}
-            tone="lilac"
+            tone="soft"
             title={ask.trades.title}
             quote={ask.trades.quote}
             body={ask.trades.body}
@@ -67,7 +67,7 @@ function AskCard({
   href,
 }: {
   image: MascotImage;
-  tone: "apricot" | "lilac";
+  tone: "tint" | "soft";
   title: string;
   quote: string;
   body: string;

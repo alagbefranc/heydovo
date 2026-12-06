@@ -14,7 +14,7 @@ import { Mascot } from "./Mascot";
 import { PhoneConversation } from "./PhoneConversation";
 
 /**
- * The hero (D-155): the centred two-tone headline on the cream page, the sentence with Dovo's
+ * The hero (D-155): the centred two-tone headline on the white page, the sentence with Dovo's
  * number, the actions and the row of ways to reach Dovo (channels-v1.md §1, D-071), then the stage:
  * the example order in an iPhone's Messages (PhoneConversation), Dovo the dove waving beside it,
  * and on wide screens the two notes about the price and the PIN pinned to the phone's side.

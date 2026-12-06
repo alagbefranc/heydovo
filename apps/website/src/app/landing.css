@@ -1,66 +1,34 @@
 /*
  * The website's look (D-155, replacing D-065's look and D-071's sketch style on the site): twin.so's
- * feel in Hey Dovo's own colours. A cream page, Funnel Display headings, Dovo the dove (a felt
- * carrier dove) instead of photographs, the example order in an iPhone's Messages, rounded white
- * cards with apricot and lilac wells, a bounded espresso panel for money, white question cards and an
- * apricot closing band. Phones first; `min-width: 768px` is the wide layout, `min-width: 1024px`
- * moves the hero dove beside the phone and the flying dove into the band's right, and
- * `min-width: 1181px` pins the hero's notes beside the phone. No dot grid; one photograph, inside
- * the phone's order card.
+ * layout and feel in Hey Dovo's brand colours (D-065; the owner chose them again over D-155's warm
+ * palette, 2026-12-06). A white page, Funnel Display headings, Dovo the dove (a felt carrier dove)
+ * instead of photographs, the example order in an iPhone's Messages, rounded white cards with light
+ * blue and light grey wells, a bounded near-black panel for money, white question cards and a light
+ * grey closing band. Phones first; `min-width: 768px` is the wide layout, `min-width: 1024px` moves
+ * the hero dove beside the phone and the flying dove into the band's right, and `min-width: 1181px`
+ * pins the hero's notes beside the phone. No dot grid; one photograph, inside the phone's order card.
  *
- * The palette overrides the theme's tokens for this app only (packages/ui keeps D-065's values for
- * the portals). Every colour is a `light-dark()` pair, so the money panel's nested dark Theme
- * resolves to the espresso set with nothing else to change; test/palette.test.ts checks each text
- * and background pair against WCAG AA. Role rules: lime only on the top bar's "Text Dovo"; every
- * other action is the dark pill; coral is the request bubble in the Ask cards (the example phone has
- * its own iOS colours, `--ios-*`); apricot and lilac are wells and bands that never carry muted
- * text.
+ * Colours are packages/ui's tokens as they are (research.md §4.0): this file sets none of them, only
+ * the dark pill's lip and the phone's own iOS colours (`--ios-*`). Every token is a `light-dark()`
+ * pair, so the money panel's nested dark Theme takes the brand's dark set; test/palette.test.ts
+ * checks each text and background pair against WCAG AA. Role rules: lime only on the top bar's
+ * "Text Dovo"; every other action is the dark pill. The surfaces follow research.md §4.0's roles as
+ * Claude read them (D-155 item 4): the light blue tint (`--color-tint`, walkthrough and preview
+ * panels) for the first and third step wells, the Groceries well (§5's tinted "What you can ask"
+ * panel) and the phone's avatar disc; `--color-message` for the Ask cards' request bubble (with its
+ * hairline); the light grey (`--color-soft`, quiet bands) for the closing band and, alternating with
+ * the tint, the second step well and the Trades well (a stretch of its role, for the owner).
  */
 
 @layer reset, astryx-base, astryx-theme, hd-components, hd-app;
 
 @layer hd-app {
-  /* ---- Palette (D-155) ----------------------------------------------------------------------- */
+  /* ---- Colours and shapes -------------------------------------------------------------------- */
+  /* The colours are the brand theme's (packages/ui, D-065): nothing here overrides them. */
   [data-astryx-theme="heydovo"] {
-    --color-canvas: light-dark(#fbf4e9, #2a2118);
-    --color-surface: light-dark(#ffffff, #3a2d22);
-    --color-soft: light-dark(#f3e7d6, #3a2d22);
-    --color-tint: light-dark(#f3e7d6, #3a2d22);
-    --color-ink: light-dark(#2a2118, #2a2118);
-    --color-ink-raised: light-dark(#3d3126, #3d3126);
-    --color-text: light-dark(#2a2118, #fbf4e9);
-    --color-text-muted: light-dark(#6b5a49, #d9cbb8);
-    --color-text-echo: light-dark(#8f7a65, #bba88f);
-    --color-on-dark: light-dark(#ffffff, #ffffff);
-    --color-on-dark-muted: light-dark(#d9cbb8, #d9cbb8);
-    --color-hairline: light-dark(#e6d8c3, #4d3e31);
-    --color-control-border: light-dark(#8c7660, #a8937b);
-    --color-wayfinding: light-dark(#f0643c, #ff9a7a);
-    --color-wayfinding-strong: light-dark(#9a3412, #ffb89e);
-    --color-link-on-dark: light-dark(#ffb89e, #ffb89e);
-    --color-message: light-dark(#ff8c69, #ff8c69);
-    --hd-apricot: light-dark(#ffc7a6, #ffc7a6);
-    --hd-lilac: light-dark(#e7e0f4, #e7e0f4);
-    --hd-lip: light-dark(#140f0a, #140f0a);
-
-    /* Astryx's own names, so its Link, Badge and focus ring follow the palette. */
-    --color-accent: var(--color-wayfinding-strong);
-    --color-text-accent: var(--color-wayfinding-strong);
-    --color-icon-accent: var(--color-wayfinding-strong);
-    --color-on-accent: light-dark(#ffffff, #2a2118);
-    --focus-outline-color: var(--color-wayfinding-strong);
-    --color-background-body: var(--color-canvas);
-    --color-background-surface: var(--color-surface);
-    --color-background-card: var(--color-surface);
-    --color-background-popover: var(--color-surface);
-    --color-background-muted: var(--color-soft);
-    --color-background-inverted: light-dark(#2a2118, #fbf4e9);
-    --color-text-primary: var(--color-text);
-    --color-text-secondary: var(--color-text-muted);
-    --color-icon-primary: var(--color-text);
-    --color-icon-secondary: var(--color-text-muted);
-    --color-border: var(--color-hairline);
-    --color-border-emphasized: var(--color-control-border);
+    /* The 2 px lip under the pills (the Refero research's pressable pill), black: it shows under the
+       lime pill but barely under the near-black one (left to the owner, docs/PENDING.md). */
+    --hd-lip: light-dark(#000000, #000000);
 
     --radius-card: 24px;
     --radius-panel: 32px;
@@ -454,7 +422,7 @@
       0 0 0 1.5px var(--ios-titanium),
       0 0 0 4px var(--ios-edge),
       0 0 0 5px #1c1c1e,
-      0 40px 70px -30px rgb(42 33 24 / 50%);
+      0 40px 70px -30px rgb(15 15 15 / 45%);
   }
 
   .phone__button {
@@ -579,11 +547,14 @@
     stroke-width: 2.6;
   }
 
+  /* Dovo's face on the brand's light blue disc, outlined by a hairline ring (decorative). */
   .ios-nav__avatar {
     width: 46px;
     height: 46px;
     border-radius: 50%;
-    background: var(--hd-lilac);
+    background: var(--color-tint);
+    outline: 1px solid var(--color-hairline);
+    outline-offset: -1px;
   }
 
   .ios-nav__name {
@@ -967,6 +938,7 @@
     align-items: center;
     gap: 0 12px;
     padding: 10px 10px 28px;
+    border: 1px solid var(--color-hairline);
     border-radius: var(--radius-panel);
     background: var(--color-surface);
   }
@@ -979,15 +951,15 @@
     height: 184px;
     margin-bottom: 22px;
     border-radius: var(--radius-card);
-    background: var(--hd-apricot);
+    background: var(--color-tint);
   }
 
   .steps__item:nth-child(2) .steps__well {
-    background: var(--hd-lilac);
+    background: var(--color-soft);
   }
 
   .steps__item:nth-child(3) .steps__well {
-    background: var(--color-soft);
+    background: var(--color-tint);
   }
 
   .steps__dove {
@@ -1044,6 +1016,7 @@
     display: flex;
     flex-direction: column;
     padding: 10px 10px 28px;
+    border: 1px solid var(--color-hairline);
     border-radius: var(--radius-panel);
     background: var(--color-surface);
   }
@@ -1056,12 +1029,12 @@
     border-radius: var(--radius-card);
   }
 
-  .ask__well--apricot {
-    background: var(--hd-apricot);
+  .ask__well--tint {
+    background: var(--color-tint);
   }
 
-  .ask__well--lilac {
-    background: var(--hd-lilac);
+  .ask__well--soft {
+    background: var(--color-soft);
   }
 
   .ask__dove {
@@ -1082,13 +1055,15 @@
     color: var(--color-text);
   }
 
-  /* The request, as the customer would text it: a coral bubble. */
+  /* The request, as the customer would text it: the brand's light blue message bubble, with the
+     1 px hairline research.md §4.0 gives every bubble (the tint is about 1.1:1 on white). */
   .ask__quote {
     width: fit-content;
     max-width: 100%;
     box-sizing: border-box;
     margin: 16px 0 0;
     padding: 12px 16px;
+    border: 1px solid var(--color-hairline);
     border-radius: var(--radius-bubble) var(--radius-bubble) 4px var(--radius-bubble);
     background: var(--color-message);
     font-size: 17px;
@@ -1116,7 +1091,7 @@
     margin: 24px 14px 0;
   }
 
-  /* ---- Your money: a bounded espresso panel (a nested dark Theme) --------------------------- */
+  /* ---- Your money: a bounded near-black panel (a nested dark Theme) --------------------------- */
   .money {
     margin-inline: var(--page-gutter);
     border-radius: var(--radius-panel);
@@ -1202,6 +1177,7 @@
 
   .vendors__panel {
     padding: 32px 22px;
+    border: 1px solid var(--color-hairline);
     border-radius: var(--radius-panel);
     background: var(--color-surface);
   }
@@ -1250,7 +1226,7 @@
     gap: 4px;
   }
 
-  /* ---- Questions: white cards ---------------------------------------------------------------- */
+  /* ---- Questions: white cards with a hairline ---------------------------------------------- */
   .faq .h2 {
     margin-top: 0;
   }
@@ -1271,6 +1247,7 @@
 
   .faq__item {
     padding: 0 18px;
+    border: 1px solid var(--color-hairline);
     border-radius: var(--radius-card);
     background: var(--color-surface);
   }
@@ -1322,7 +1299,7 @@
     color: var(--color-text-muted);
   }
 
-  /* ---- Closing: the apricot band ------------------------------------------------------------- */
+  /* ---- Closing: the light grey band (the brand's soft surface, for quiet bands) ------------ */
   .close {
     padding-bottom: 72px;
   }
@@ -1334,7 +1311,7 @@
     flex-direction: column;
     padding: 40px 24px 0;
     border-radius: var(--radius-panel);
-    background: var(--hd-apricot);
+    background: var(--color-soft);
     color: var(--color-ink);
   }
 
@@ -1354,7 +1331,8 @@
     color: var(--color-ink);
   }
 
-  /* On apricot the placeholder marks take the ink, never the muted brown (AA). */
+  /* On the band the placeholder marks take the ink, as the band's own text does (a style choice:
+     the muted grey would also pass AA on the soft surface). */
   .close .placeholder__value {
     text-decoration-color: var(--color-ink);
   }

@@ -275,6 +275,52 @@ for (const target of PAGES) {
       expect(dove.x).toBeGreaterThanOrEqual(0);
     });
 
+    test("uses the brand's colours: a white page, hairline cards, a light grey band", async ({
+      page,
+    }) => {
+      // D-065's palette (the owner chose it again over D-155's warm one, 2026-12-06).
+      await expect(page.locator("body")).toHaveCSS("background-color", "rgb(255, 255, 255)");
+      // White cards on the white page, and the light blue request bubbles, keep their edge with the
+      // brand's 1 px hairline (research.md §4.0).
+      for (const card of [
+        ".steps__item",
+        ".ask__card",
+        ".ask__quote",
+        ".vendors__panel",
+        ".faq__item",
+      ]) {
+        const edges = await page
+          .locator(card)
+          .evaluateAll((els) =>
+            els.map(
+              (el) =>
+                `${getComputedStyle(el).borderTopWidth} ${getComputedStyle(el).borderTopColor}`,
+            ),
+          );
+        expect(edges.length, card).toBeGreaterThan(0);
+        for (const edge of edges) expect(edge, card).toBe("1px rgb(219, 219, 219)");
+      }
+      // The closing band is the brand's soft surface ("quiet bands").
+      await expect(page.locator(".close__panel")).toHaveCSS(
+        "background-color",
+        "rgb(239, 239, 239)",
+      );
+      // The money panel is the brand's dark set: near-black, white text.
+      await expect(page.locator(".money")).toHaveCSS("background-color", "rgb(15, 15, 15)");
+      await expect(page.locator(".money")).toHaveCSS("color", "rgb(255, 255, 255)");
+      // Lime is the top bar's "Text Dovo" and no other button or pill on the page.
+      const lime = "rgb(220, 245, 143)";
+      await expect(page.locator(".hd-header__actions .astryx-button")).toHaveCSS(
+        "background-color",
+        lime,
+      );
+      const others = await page
+        .locator("main .astryx-button, main .pill, footer .astryx-button, footer .pill")
+        .evaluateAll((els) => els.map((el) => getComputedStyle(el).backgroundColor));
+      expect(others.length).toBeGreaterThanOrEqual(5);
+      expect(others).not.toContain(lime);
+    });
+
     test("shows the example order in an iPhone's Messages that scrolls inside its screen", async ({
       page,
     }) => {
@@ -459,3 +505,17 @@ for (const target of PAGES) {
     });
   });
 }
+
+test("/start, a legal page and the 404 are on the brand's white page too (D-155 item 4)", async ({
+  page,
+}) => {
+  for (const [path, status] of [
+    ["/start", 200],
+    ["/terms", 200],
+    ["/fr/nothing-here", 404],
+  ] as const) {
+    const response = await page.goto(path, { waitUntil: "load" });
+    expect(response?.status(), path).toBe(status);
+    await expect(page.locator("body"), path).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  }
+});

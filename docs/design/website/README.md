@@ -2,7 +2,7 @@
 
 The design direction for `apps/website` and the `packages/ui` theme, researched and decided on 2026-12-01 (D-065). The step 4 session builds from these files.
 
-**Since 2026-12-06 the website's look is D-155** (twin.so's feel in Hey Dovo's colours, Funnel Display headings, Dovo the dove in place of the photographs and line drawings; `mascot/README.md`). It replaces D-065's look and D-071's illustration style on the website; `packages/ui` and the portals keep D-065's values. The files below stay as the record of how the earlier look was made.
+**Since 2026-12-06 the website's look is D-155** (twin.so's layout and feel in Hey Dovo's brand colours as packages/ui defines them (D-065; a first, warm cream palette was replaced the same day, D-155 item 4), Funnel Display headings, Dovo the dove in place of the photographs and line drawings; `mascot/README.md`). It replaces D-065's look and D-071's illustration style on the website; `packages/ui` and the portals keep D-065's values. The files below stay as the record of how the earlier look was made.
 
 | File | What it is |
 | --- | --- |

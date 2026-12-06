@@ -6,9 +6,9 @@ import type { LandingCopy } from "../../content/types";
 import { PATHS } from "../../lib/paths";
 
 /**
- * The page's one dark chapter (research.md §5.1 row 6), as a bounded espresso panel on the cream
- * page (D-155). It is a nested Hey Dovo Theme in dark mode, so the tokens resolve to the dark set,
- * which landing.css warms to espresso and cream for this panel. No lime here.
+ * The page's one dark chapter (research.md §5.1 row 6), as a bounded near-black panel on the white
+ * page (D-155, in the brand's colours). It is a nested Hey Dovo Theme in dark mode, so the tokens
+ * resolve to the brand's dark set (research.md §4.0). No lime here.
  */
 export function MoneyChapter({ copy }: { copy: LandingCopy }): ReactNode {
   const { money } = copy;

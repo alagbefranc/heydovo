@@ -10,7 +10,7 @@ import { Placeholder } from "../Placeholder";
 import { ArrowUpRight } from "./icons";
 
 /**
- * For stores and trades (research.md §5.4): a white rounded panel on the cream page (D-155), the
+ * For stores and trades (research.md §5.4): a white rounded panel with the 1 px hairline on the white page (D-155), the
  * heading and points in two columns on wide screens, and the dark pill to the vendor portal sign-up.
  */
 export function VendorCallout({ copy }: { copy: LandingCopy }): ReactNode {

@@ -17,7 +17,7 @@ function leadingPunctuation(phrase: string): [string, string] {
 }
 
 /**
- * One sentence about what Dovo is, in large type on the cream page (D-155), with Dovo the dove
+ * One sentence about what Dovo is, in large type on the white page (D-155), with Dovo the dove
  * tucked into the line twice: in its apron after the grocers, in its hard hat after the trades.
  * The pictures are decorative and sit inside the sentence about a capital and a half tall, so they
  * read as punctuation and never replace a word; each is kept on the line of the word before it and

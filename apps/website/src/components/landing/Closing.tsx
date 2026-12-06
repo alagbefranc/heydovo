@@ -8,7 +8,7 @@ import { PhoneNumber } from "../Placeholder";
 import { Mascot } from "./Mascot";
 
 /**
- * The closing band (D-155): an apricot panel with the number itself in display type, left-aligned
+ * The closing band (D-155): a light grey panel (the brand's soft surface, for quiet bands) with the number itself in display type, left-aligned
  * (critique.md items 1 and 11), and Dovo the dove flying in with a paper grocery bag (at the band's right from 1024 px).
  */
 export function Closing({ copy }: { copy: LandingCopy }): ReactNode {
