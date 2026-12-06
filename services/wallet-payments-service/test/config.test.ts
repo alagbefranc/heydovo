@@ -66,8 +66,8 @@ describe("PAY_LINK_MODE at start-up (D-152)", () => {
     for (const bad of ["", "Embedded", "elements", "true"]) expect(parse(bad).success).toBe(false);
   });
 
-  it("wrangler.jsonc: checkout at the top level (local) and on staging until the secure-pages step flips it", () => {
+  it("wrangler.jsonc: checkout at the top level (local), embedded on staging (the secure pages call getPaymentSession)", () => {
     const modes = [...wranglerText.matchAll(/"PAY_LINK_MODE": "([a-z]+)"/g)].map((m) => m[1]);
-    expect(modes).toEqual(["checkout", "checkout"]);
+    expect(modes).toEqual(["checkout", "embedded"]);
   });
 });
