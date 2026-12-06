@@ -451,7 +451,12 @@ export const switchFulfilment = (
     correlationId,
   );
 
-/** Creates the PIN link (a saved card) or the payment link for an amount, bound to its summary. */
+/**
+ * Creates the PIN link (a saved card) or the payment link for an amount, bound to its summary.
+ * The wallet's LINK_EXPIRED (D-152, amended 2026-12-05) is terminal for the link's key, which is
+ * fixed by the ref, part and summary: it answers SUMMARY_CHANGED, after `onLinkExpired` closed
+ * that summary, so only a new one (a new draft, so a new key) is asked for again.
+ */
 export async function paymentLinks(
   deps: Deps,
   order: { id: string; userId: string; slotEnd?: Date },
@@ -460,6 +465,7 @@ export async function paymentLinks(
   part: "order" | "delivery_extra",
   correlationId: string,
   refType: "order" | "booking" = "order",
+  onLinkExpired?: () => Promise<void>,
 ): Promise<{ pinLinkUrl?: string; payLinkUrl?: string; expiresAt: string }> {
   const call = { correlationId, retry: "same-key-once" as const };
   if (plan.walletCents > 0) {
@@ -489,23 +495,29 @@ export async function paymentLinks(
   if (refType === "booking" && order.slotEnd === undefined) {
     throw new Error("a booking's payment link needs its slot end");
   }
-  const link = await deps.clients.wallet.createPaymentLink(
-    {
-      userId: order.userId,
-      refType,
-      refId: order.id,
-      amountCents: plan.linkCents,
-      part,
-      // D-152: the wallet binds it into the `pay_link` link, so the pay page shows this summary.
-      summaryHash: hash,
-      // D-152 (amended): a booking's slot end, for the wallet's 5-day rule; never on an order.
-      ...(refType === "booking" && order.slotEnd !== undefined
-        ? { slotEndsAt: order.slotEnd.toISOString() }
-        : {}),
-      idempotencyKey: `${order.id}:${part}:link:${hash}`,
-    },
-    call,
-  );
+  const link = await deps.clients.wallet
+    .createPaymentLink(
+      {
+        userId: order.userId,
+        refType,
+        refId: order.id,
+        amountCents: plan.linkCents,
+        part,
+        // D-152: the wallet binds it into the `pay_link` link, so the pay page shows this summary.
+        summaryHash: hash,
+        // D-152 (amended): a booking's slot end, for the wallet's 5-day rule; never on an order.
+        ...(refType === "booking" && order.slotEnd !== undefined
+          ? { slotEndsAt: order.slotEnd.toISOString() }
+          : {}),
+        idempotencyKey: `${order.id}:${part}:link:${hash}`,
+      },
+      call,
+    )
+    .catch(async (error: unknown) => {
+      if (remoteCode(error) !== "LINK_EXPIRED") throw error;
+      await onLinkExpired?.();
+      throw refuse("SUMMARY_CHANGED");
+    });
   return { payLinkUrl: link.url, expiresAt: link.expiresAt };
 }
 
@@ -579,6 +591,14 @@ export async function requestConfirmation(
       order.summaryHash,
       "order",
       correlationId,
+      "order",
+      () =>
+        withOrder(deps, SYSTEM, order.id, async (tx, locked) => {
+          // Only the summary whose link it was, if nothing moved it meanwhile.
+          if (locked.status === "SUMMARY_SHOWN" && locked.summaryHash === order.summaryHash) {
+            await transition(tx, deps.now, locked, "EXPIRED", { kind: "system" }, "link_expired");
+          }
+        }),
     );
     return withOrder(
       deps,

@@ -102,6 +102,10 @@ export function setup() {
     authFails: false,
     /** How long the wallet's payment links live. */
     linkMinutes: 30,
+    /** The wallet refuses every payment link with this code (D-152: LINK_EXPIRED). */
+    linkRefusal: undefined as string | undefined,
+    /** Runs as the wallet answers a payment link (another call acting meanwhile). */
+    onLink: undefined as (() => void) | undefined,
     vendorStatus: "approved" as "approved" | "paused",
     paused: false,
     /** The customer's profile at user-service (made-up 555 number). */
@@ -121,10 +125,14 @@ export function setup() {
     hold: (input) => ({ holdId: uuidv7(now()) + (input.part === "delivery_extra" ? "" : "") }),
     capture: (input) => ({ holdId: input.holdId, capturedCents: 1 }),
     release: (input) => ({ holdId: input.holdId, releasedCents: input.amountCents ?? 0 }),
-    createPaymentLink: () => ({
-      url: "https://pay.example.test/l/abc",
-      expiresAt: iso(now() + control.linkMinutes * MINUTE),
-    }),
+    createPaymentLink: () => {
+      control.onLink?.();
+      if (control.linkRefusal !== undefined) throw fakeError(control.linkRefusal as never);
+      return {
+        url: "https://pay.example.test/l/abc",
+        expiresAt: iso(now() + control.linkMinutes * MINUTE),
+      };
+    },
     refund: (input) => ({
       refundId: uuidv7(now()),
       refundedCents: input.amountCents,

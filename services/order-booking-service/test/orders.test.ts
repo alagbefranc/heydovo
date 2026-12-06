@@ -186,6 +186,40 @@ describe("requestConfirmation (§4)", () => {
     expect((await refusal(confirm(u, e.draftId, e.summaryHash))).code).toBe("SUMMARY_CHANGED");
   });
 
+  it("the wallet's LINK_EXPIRED (D-152): SUMMARY_CHANGED, the summary expired, so a new draft gets a fresh link", async () => {
+    const t = setup();
+    t.control.hasCard = false;
+    const d = await draft(t);
+    t.control.linkRefusal = "LINK_EXPIRED";
+    expect((await refusal(confirm(t, d.draftId, d.summaryHash))).code).toBe("SUMMARY_CHANGED");
+    // Terminal for this order and summary: the same YES can never mint it again.
+    expect(t.order(d.draftId).status).toBe("EXPIRED");
+    expect((await refusal(confirm(t, d.draftId, d.summaryHash))).code).toBe("INVALID_TRANSITION");
+    // A new summary (a new draft) is asked under a new key, and gets its link.
+    t.control.linkRefusal = undefined;
+    const again = await draft(t);
+    expect(await confirm(t, again.draftId, again.summaryHash)).toMatchObject({
+      status: "AWAITING_PAYMENT",
+    });
+    const keys = t.calls(t.fakes.wallet, "createPaymentLink").map((c) => c["idempotencyKey"]);
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+
+  it("LINK_EXPIRED never expires an order another call moved on meanwhile (paying, or a new summary)", async () => {
+    for (const moved of [
+      { status: "AWAITING_PAYMENT" as const },
+      { summaryHash: "1".repeat(64) },
+    ]) {
+      const t = setup();
+      t.control.hasCard = false;
+      const d = await draft(t);
+      t.control.linkRefusal = "LINK_EXPIRED";
+      t.control.onLink = () => Object.assign(t.order(d.draftId), moved);
+      expect((await refusal(confirm(t, d.draftId, d.summaryHash))).code).toBe("SUMMARY_CHANGED");
+      expect(t.order(d.draftId)).toMatchObject({ status: "SUMMARY_SHOWN", ...moved });
+    }
+  });
+
   it("out of stock between summary and YES is OUT_OF_STOCK", async () => {
     const t = setup();
     const d = await draft(t);

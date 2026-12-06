@@ -319,6 +319,21 @@ describe("the customer's over-cap choices (D-022, D-074, D-079)", () => {
     expect(t.calls(t.fakes.wallet, "refund").at(-1)).toMatchObject({ amountCents: 200 });
   });
 
+  it("the wallet's LINK_EXPIRED for the extra (D-152): SUMMARY_CHANGED, the choice left to the page or the no-reply rule", async () => {
+    const t = setup();
+    t.control.hasCard = false;
+    const d = await readyWithLink(t);
+    const oc = overCap(t);
+    t.control.linkRefusal = "LINK_EXPIRED";
+    const yes = { orderId: d.draftId, userId: USER, summaryHash: oc.extraSummaryHash };
+    expect(
+      (await refusal(t.h.requestExtraConfirmation({ ...yes, idempotencyKey: key() }, meta()))).code,
+    ).toBe("SUMMARY_CHANGED");
+    // Nothing changed: the order waits for the choice, which the no-reply rule closes in time.
+    expect(t.order(d.draftId)).toMatchObject({ status: "READY" });
+    expect(t.order(d.draftId).overCap?.payBy).toBeUndefined();
+  });
+
   it("a long-lived payment link never holds the extra's wait past the summary's life", async () => {
     const t = setup();
     t.control.hasCard = false;

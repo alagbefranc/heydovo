@@ -18,7 +18,8 @@ import { sandboxKeys, tokenClientIs } from "./test/bindings/uber-gate";
  * OrderBookingApi), user-service (USERS, its OrderBookingApi; test
  * only: USER_AGENT, its AgentApi, through which the flows save a first name as the agent does) and
  * wallet-payments-service (WALLET, its OrderBookingApi; test only: WALLET_WEBHOOK, its Stripe
- * webhook, and WALLET_DB, its outbox read as its own role). Uber Direct is called only in Uber's sandbox, and
+ * webhook; WALLET_DB, its outbox read as its own role; WALLET_EMBEDDED, a second wallet Worker
+ * with PAY_LINK_MODE=embedded, D-152; AUTH_DB, auth-security's links as its own role). Uber Direct is called only in Uber's sandbox, and
  * only with the Test app's TEST_UBER_DIRECT_* keys in the environment; without them delivery-service holds no
  * provider, as deployed without secrets. Stripe only in the owner's test account, in test mode
  * (test/bindings/stripe-gate.ts); without a test key the wallet reaches no Stripe. Nothing else
@@ -167,6 +168,26 @@ function peer(service: string, options: { db: string; bindings?: Record<string, 
   };
 }
 
+/** The wallet Worker on its own role and Stripe's test mode; `vars` adds to its bindings. */
+const walletPeer = (vars: Record<string, string> = {}) => ({
+  ...peer("wallet-payments-service", {
+    db: "WALLET_TEST_DATABASE_URL",
+    // A made-up restricted key (the Worker takes only `rk_test_`); Stripe gets the test
+    // key from the gate above. The two webhook secrets are this run's.
+    bindings: {
+      SECURE_PAGES_URL: "https://heydovo.test",
+      VENDOR_PORTAL_URL: "https://vendors.heydovo.test",
+      STRIPE_SECRET_KEY: `rk_test_${"0".repeat(24)}`,
+      STRIPE_WEBHOOK_SECRET: webhookSecret,
+      STRIPE_CONNECT_WEBHOOK_SECRET: `whsec_${randomBytes(24).toString("hex")}`,
+      ...vars,
+    },
+  }),
+  serviceBindings: {
+    AUTH_SECURITY: { name: "heydovo-auth-security-service", entrypoint: "WalletApi" },
+  },
+});
+
 export default defineConfig({
   plugins: [
     cloudflareTest({
@@ -176,6 +197,8 @@ export default defineConfig({
           HYPERDRIVE: env("ORDERS_TEST_DATABASE_URL"),
           // Test only: the wallet's outbox, read as its own role (it has no publisher yet).
           WALLET_DB: env("WALLET_TEST_DATABASE_URL"),
+          // Test only: auth-security's links, as its own role, to use up a `pay_link` link (D-152).
+          AUTH_DB: env("AUTH_TEST_DATABASE_URL"),
         },
         // Test only: the same namespace as delivery-service's CONFIG_KV, to write its settings.
         kvNamespaces: { DELIVERY_CONFIG_KV: "delivery-config" },
@@ -189,6 +212,11 @@ export default defineConfig({
           USER_AGENT: { name: "heydovo-user-service", entrypoint: "AgentApi" },
           // Test only: the wallet's Stripe webhook (POST /webhooks/stripe), as Stripe calls it.
           WALLET_WEBHOOK: "heydovo-wallet-payments-service",
+          // Test only: the wallet on our pay page (PAY_LINK_MODE=embedded, D-152).
+          WALLET_EMBEDDED: {
+            name: "heydovo-wallet-payments-service-embedded",
+            entrypoint: "OrderBookingApi",
+          },
           // This service's own bundle, reached through its doors as its callers will (D-131 item 2).
           AGENT_DOOR: { name: "heydovo-order-booking-service-bundle", entrypoint: "AgentApi" },
           MCP_DOOR: { name: "heydovo-order-booking-service-bundle", entrypoint: "McpApi" },
@@ -224,22 +252,11 @@ export default defineConfig({
           },
           // No MAPS_API_KEY: nothing here geocodes (addAddress would answer UNAVAILABLE).
           peer("user-service", { db: "USER_TEST_DATABASE_URL" }),
+          walletPeer(),
           {
-            ...peer("wallet-payments-service", {
-              db: "WALLET_TEST_DATABASE_URL",
-              // A made-up restricted key (the Worker takes only `rk_test_`); Stripe gets the test
-              // key from the gate above. The two webhook secrets are this run's.
-              bindings: {
-                SECURE_PAGES_URL: "https://heydovo.test",
-                VENDOR_PORTAL_URL: "https://vendors.heydovo.test",
-                STRIPE_SECRET_KEY: `rk_test_${"0".repeat(24)}`,
-                STRIPE_WEBHOOK_SECRET: webhookSecret,
-                STRIPE_CONNECT_WEBHOOK_SECRET: `whsec_${randomBytes(24).toString("hex")}`,
-              },
-            }),
-            serviceBindings: {
-              AUTH_SECURITY: { name: "heydovo-auth-security-service", entrypoint: "WalletApi" },
-            },
+            // The same wallet with links on our pay page (D-152), for the LINK_EXPIRED flow.
+            ...walletPeer({ PAY_LINK_MODE: "embedded" }),
+            name: "heydovo-wallet-payments-service-embedded",
           },
           {
             // This Worker as `wrangler build` bundles it, on the same database and peers.
