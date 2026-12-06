@@ -307,13 +307,16 @@ jobs:
       # this block, has deployed it in this run (D-108). If it did not, these steps are skipped and the
       # last step says so. Built for
       # staging with the staging Turnstile widget's site key, a public value (docs/PENDING.md,
-      # D-107 item 3), and stamped as the website's build is.
+      # D-107 item 3), and the Stripe sandbox "heydovo sandbox"'s publishable key, a public test
+      # key for the pay page's card form (D-152, docs/ENV.md; a pk_live_ key only in a production
+      # build), and stamped as the website's build is.
       - name: Build the secure pages for staging
         id: secure-pages-build
         if: ${{ !cancelled() && steps.api-gateway.outcome == 'success' }}
         env:
           ENVIRONMENT: staging
           NEXT_PUBLIC_TURNSTILE_SITE_KEY: 0x4AAAAAAGeeYKYR0plesXqn
+          NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: pk_test_51UiDqELPeZc9Td8xWBt64kZJI0Z7u0lEbQbvlA9nLjvx7n0Ef4xHEMdh50O9J6esNFz7V5hSWfsjSyzkea6ZOMsP00OQ8TaaT2 # gitleaks:allow (a publishable key, public by design)
           NEXT_TELEMETRY_DISABLED: "1"
         run: pnpm --filter @heydovo/secure-pages build:worker
       - name: Check the secure pages build is for staging

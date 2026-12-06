@@ -133,6 +133,9 @@ export async function watchCsp(page: Page): Promise<string[]> {
     });
   });
   page.on("console", (msg) => {
+    // Our pages only: a third party's frame (Stripe's test bank) reports its own policy's refusals.
+    const from = URL.parse(msg.location().url);
+    if (from !== null && from.origin !== URL.parse(page.url())?.origin) return;
     if (/Content[- ]Security[- ]Policy|Refused to (load|execute|apply)/i.test(msg.text())) {
       fromConsole.push(msg.text());
     }

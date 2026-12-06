@@ -125,6 +125,16 @@ function Page({ view }: { view: LinkView }): ReactNode {
  * `x-link-token` header), resolves the link, then shows the page for its purpose. Nothing is
  * stored: a reload starts again from the link.
  */
+/**
+ * The link token, read once per page load: the pay page takes it out of the address before
+ * Stripe.js loads (D-152 amendment), so a later read of the address has none.
+ */
+let tokenAtLoad: string | null | undefined;
+function linkToken(): string | null {
+  tokenAtLoad ??= tokenFromPath(window.location.pathname);
+  return tokenAtLoad;
+}
+
 export function SecurePage({ initialLocale }: { initialLocale: Locale }): ReactNode {
   const [locale, setLocale] = useState<Locale>(initialLocale);
   const [view, setView] = useState<LinkView | null>(null);
@@ -136,10 +146,7 @@ export function SecurePage({ initialLocale }: { initialLocale: Locale }): ReactN
   const widget = useRef<HTMLDivElement>(null);
   const t = MESSAGES[locale];
 
-  const token = useMemo(
-    () => (typeof window === "undefined" ? null : tokenFromPath(window.location.pathname)),
-    [],
-  );
+  const token = useMemo(() => (typeof window === "undefined" ? null : linkToken()), []);
   // The widget keeps the language the page started with.
   const widgetLocale = useRef(initialLocale);
   const turnstile = useMemo(() => {

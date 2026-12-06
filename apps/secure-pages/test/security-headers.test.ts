@@ -4,6 +4,10 @@ import {
   NON_HTML_CSP,
   PAGE_HEADERS,
   STATIC_SECURITY_HEADERS,
+  STRIPE_API,
+  STRIPE_FRAMES,
+  STRIPE_JS,
+  STRIPE_SCRIPT,
   TURNSTILE_ORIGIN,
   buildCsp,
   createNonce,
@@ -23,25 +27,41 @@ function directives(csp: string): Map<string, string[]> {
 describe("buildCsp", () => {
   const csp = directives(buildCsp({ nonce: NONCE }));
 
-  it("runs scripts only under the request's nonce, plus Turnstile", () => {
+  it("runs scripts only under the request's nonce, plus Turnstile and Stripe.js (D-152)", () => {
     expect(csp.get("script-src")).toEqual([
       "'self'",
       `'nonce-${NONCE}'`,
       "'strict-dynamic'",
       TURNSTILE_ORIGIN,
+      "https://js.stripe.com",
+      "https://*.js.stripe.com",
     ]);
+    expect(STRIPE_JS).toEqual(["https://js.stripe.com", "https://*.js.stripe.com"]);
+    expect(STRIPE_SCRIPT).toBe("https://js.stripe.com/clover/stripe.js");
   });
 
   it("has no unsafe-inline or unsafe-eval outside next dev", () => {
     expect(buildCsp({ nonce: NONCE })).not.toMatch(/unsafe-(inline|eval)/);
   });
 
-  it("calls only its own origin (api-gateway through this Worker) and Turnstile", () => {
-    expect(csp.get("connect-src")).toEqual(["'self'", TURNSTILE_ORIGIN]);
+  it("calls only its own origin (api-gateway through this Worker), Turnstile and Stripe's API", () => {
+    expect(csp.get("connect-src")).toEqual(["'self'", TURNSTILE_ORIGIN, STRIPE_API]);
+    expect(STRIPE_API).toBe("https://api.stripe.com");
   });
 
-  it("frames only Turnstile, is never framed, posts no form and registers no worker", () => {
-    expect(csp.get("frame-src")).toEqual([TURNSTILE_ORIGIN]);
+  it("keeps styles to its own files: Stripe's frames style themselves (style-src 'self')", () => {
+    expect(csp.get("style-src")).toEqual(["'self'"]);
+    expect(csp.get("img-src")).toEqual(["'self'", "data:"]);
+  });
+
+  it("frames only Turnstile and Stripe, is never framed, posts no form and registers no worker", () => {
+    expect(csp.get("frame-src")).toEqual([
+      TURNSTILE_ORIGIN,
+      "https://js.stripe.com",
+      "https://*.js.stripe.com",
+      "https://hooks.stripe.com",
+    ]);
+    expect(STRIPE_FRAMES).toEqual([...STRIPE_JS, "https://hooks.stripe.com"]);
     expect(csp.get("frame-ancestors")).toEqual(["'none'"]);
     expect(csp.get("form-action")).toEqual(["'none'"]);
     expect(csp.get("worker-src")).toEqual(["'none'"]);
@@ -70,12 +90,15 @@ describe("headers", () => {
     expect(STATIC_SECURITY_HEADERS["X-Content-Type-Options"]).toBe("nosniff");
   });
 
-  it("lets the page use passkeys and nothing else of the device", () => {
+  it("lets the page use passkeys, and payments only for itself and Stripe.js (Apple Pay, Google Pay)", () => {
     const policy = STATIC_SECURITY_HEADERS["Permissions-Policy"] ?? "";
     expect(policy).toContain("publickey-credentials-get=(self)");
     expect(policy).toContain("publickey-credentials-create=(self)");
     expect(policy).toContain("camera=()");
-    expect(policy).toContain("payment=()");
+    expect(policy).toContain("microphone=()");
+    expect(policy).toContain("geolocation=()");
+    expect(policy).toContain('payment=(self "https://js.stripe.com" "https://*.js.stripe.com")');
+    expect(policy).not.toContain("payment=()");
   });
 
   it("is never cached, never transformed and never indexed", () => {

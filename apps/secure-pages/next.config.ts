@@ -5,6 +5,7 @@ import type { NextConfig } from "next";
 import { isBuildEnvironment } from "./src/config/environment";
 import { LEGAL_VERSION, legalVersionProblem } from "./src/config/legal";
 import { siteKeyProblem } from "./src/config/site-key";
+import { publishableKeyProblem } from "./src/config/stripe-key";
 
 // The build names its environment (ENVIRONMENT=local, staging or production; `next dev` is local),
 // fail closed, as the website's (apps/website/CLAUDE.md "Build stamp").
@@ -21,6 +22,13 @@ if (legalProblem !== undefined) throw new Error(legalProblem);
 // No Turnstile site key, no call from the page: a staging or production build is refused.
 const siteKey = siteKeyProblem(environment, process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY);
 if (siteKey !== undefined) throw new Error(siteKey);
+
+// The pay page's Stripe key (D-152): one per build, a live key only in a production build.
+const stripeKey = publishableKeyProblem(
+  environment,
+  process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY,
+);
+if (stripeKey !== undefined) throw new Error(stripeKey);
 
 /** The monorepo root: Turbopack and file tracing must see packages/ui and the pnpm store. */
 const workspaceRoot = fileURLToPath(new URL("../..", import.meta.url));
