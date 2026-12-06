@@ -156,7 +156,6 @@ describe("the Worker as wrangler.jsonc configures it", () => {
     const NOT_ON_STAGING = new Set([
       "ADMIN_ADMIN_PORTAL",
       "MCP_CONNECTOR_SECURE_PAGES",
-      "ORDER_BOOKING_SECURE_PAGES",
       "ORDER_BOOKING_VENDOR_PORTAL",
       "REVIEWS_DISPUTES_VENDOR_PORTAL",
     ]);
