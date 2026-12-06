@@ -273,6 +273,13 @@ export async function requestBookingConfirmation(
       "order",
       correlationId,
       "booking",
+      () =>
+        withBooking(deps, booking.id, async (tx, locked) => {
+          // Only the summary whose link it was, if nothing moved it meanwhile.
+          if (locked.status === "SUMMARY_SHOWN" && locked.summaryHash === booking.summaryHash) {
+            await moveBooking(tx, deps.now, locked, "EXPIRED", "system", "link_expired");
+          }
+        }),
     );
     return withBooking(
       deps,

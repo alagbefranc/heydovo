@@ -77,6 +77,10 @@ values ('00000000-0000-7000-8000-0000000000e9', '00000000-0000-7000-8000-0000000
   ('00000000-0000-7000-8000-0000000000ec', '00000000-0000-7000-8000-0000000000b6',
   date_trunc('hour', now()) + interval '4 days',
   date_trunc('hour', now()) + interval '4 days 2 hours'),
+  -- For the wallet's LINK_EXPIRED (D-152): its hold lapses unpaid.
+  ('00000000-0000-7000-8000-0000000000ed', '00000000-0000-7000-8000-0000000000b6',
+  date_trunc('hour', now()) + interval '5 days',
+  date_trunc('hour', now()) + interval '5 days 2 hours'),
   -- A free slot already started: getAvailability still lists it; the draft must not take it.
   ('00000000-0000-7000-8000-0000000000ea', '00000000-0000-7000-8000-0000000000b6',
   date_trunc('hour', now()) - interval '1 hour', date_trunc('hour', now()) + interval '1 hour');

@@ -538,6 +538,154 @@ describe(`pay by link through the real wallet Worker${STRIPE ? "" : " (Stripe sk
   );
 });
 
+describe(`the wallet's LINK_EXPIRED on our pay page (D-152, amended)${STRIPE ? "" : " (Stripe skipped: no TEST_STRIPE_SECRET_KEY or TEST_STRIPE_KEY_FILE)"}`, () => {
+  const doors = env as unknown as Record<string, unknown>;
+  /** The real wallet Worker with PAY_LINK_MODE=embedded, as staging will run it after the flip. */
+  const embedded = { ...env, WALLET: doors["WALLET_EMBEDDED"] } as typeof env;
+  const walletClient = boundClients(embedded).wallet;
+  const authDb = (text: string, values: unknown[]) =>
+    withActor(
+      hyperdriveConnect(doors["AUTH_DB"] as Hyperdrive),
+      SYSTEM,
+      async (db) => (await db.query(text, values)).rows,
+      "write",
+    );
+  const walletDb = (text: string, values: unknown[]) =>
+    withActor(
+      hyperdriveConnect(doors["WALLET_DB"] as Hyperdrive),
+      SYSTEM,
+      async (db) => (await db.query(text, values)).rows,
+    );
+  function onOurPage() {
+    const t = real();
+    t.control.hasCard = false;
+    Object.assign(t.deps.clients, { wallet: walletClient });
+    return t;
+  }
+  /**
+   * An earlier YES whose link the wallet made but whose answer never reached the order (a lost
+   * write): the wallet holds the key, and auth-security's `pay_link` link was used since, so the
+   * wallet can no longer mint it again under that key.
+   */
+  async function linkUsedUp(
+    ref: { refType: "order" | "booking"; refId: string },
+    d: {
+      amountCents: number;
+      summaryHash: string;
+      slotEndsAt?: string;
+    },
+  ) {
+    await walletClient.createPaymentLink(
+      {
+        userId: USER,
+        ...ref,
+        amountCents: d.amountCents,
+        part: "order",
+        summaryHash: d.summaryHash,
+        ...(d.slotEndsAt === undefined ? {} : { slotEndsAt: d.slotEndsAt }),
+        idempotencyKey: `${ref.refId}:order:link:${d.summaryHash}`,
+      },
+      meta(),
+    );
+    const used = await authDb(
+      `update authsec.secure_links set used_at = now()
+       where purpose = 'pay_link' and ref_id = $1 and used_at is null returning id`,
+      [ref.refId],
+    );
+    expect(used).toHaveLength(1);
+  }
+  const cancelIntents = async (refId: string) => {
+    const rows = (await walletDb(
+      "select payment_intent_id from wallet.payment_links where ref_id = $1",
+      [refId],
+    )) as { payment_intent_id: string | null }[];
+    for (const { payment_intent_id: pi } of rows) {
+      if (pi !== null) {
+        await fetch(`https://api.stripe.com/v1/payment_intents/${pi}/cancel`, { method: "POST" });
+      }
+    }
+  };
+
+  it.skipIf(!STRIPE)(
+    "an order: SUMMARY_CHANGED, the summary expired, and a new summary's YES gets a fresh link on our page",
+    async () => {
+      const t = onOurPage();
+      const d = await draft(t, { fulfilment: "pickup" });
+      const again = await draft(t, { fulfilment: "pickup" });
+      try {
+        await linkUsedUp(
+          { refType: "order", refId: d.draftId },
+          { amountCents: d.totals.totalCents, summaryHash: d.summaryHash },
+        );
+        const yes = { draftId: d.draftId, summaryHash: d.summaryHash };
+        expect(
+          (await refusal(t.h.requestConfirmation({ ...yes, idempotencyKey: key("yes") }, meta())))
+            .code,
+        ).toBe("SUMMARY_CHANGED");
+        expect(await t.statuses(d.draftId)).toEqual(["DRAFT", "SUMMARY_SHOWN", "EXPIRED"]);
+        // Never asked again under the dead key: the same summary is past.
+        expect(
+          (await refusal(t.h.requestConfirmation({ ...yes, idempotencyKey: key("yes") }, meta())))
+            .code,
+        ).toBe("INVALID_TRANSITION");
+
+        // The summary shown again (a new draft of the same basket): the YES gets a live link.
+        const out = (await t.h.requestConfirmation(
+          { draftId: again.draftId, summaryHash: again.summaryHash, idempotencyKey: key("yes") },
+          meta(),
+        )) as { payLinkUrl: string };
+        expect(out.payLinkUrl).toMatch(/^https:\/\/heydovo\.test\/l\/[A-Za-z0-9_-]+$/);
+        expect((await t.row(again.draftId)).status).toBe("AWAITING_PAYMENT");
+      } finally {
+        await cancelIntents(d.draftId);
+        await cancelIntents(again.draftId);
+      }
+    },
+  );
+
+  it.skipIf(!STRIPE)("a booking: SUMMARY_CHANGED and the booking's summary expired", async () => {
+    const t = onOurPage();
+    const slot = await slotIn(5);
+    // Through the bundle's door: priced with the staging tax table, which has the call-out's rate.
+    const d = await createRpcClient(orderBookingMethods, doors["AGENT_DOOR"] as never, {
+      caller: "agent-orchestrator",
+      methods: ["createBookingDraft"],
+    }).createBookingDraft(bookingInput(slot), meta());
+    try {
+      await linkUsedUp(
+        { refType: "booking", refId: d.draftId },
+        {
+          amountCents: d.totals.totalCents,
+          summaryHash: d.summaryHash,
+          slotEndsAt: new Date(slot.endsAt).toISOString(),
+        },
+      );
+      expect(
+        (
+          await refusal(
+            t.h.requestBookingConfirmation(
+              { draftId: d.draftId, summaryHash: d.summaryHash, idempotencyKey: key("yes") },
+              meta(),
+            ),
+          )
+        ).code,
+      ).toBe("SUMMARY_CHANGED");
+      expect(
+        await t.sql(
+          "select to_status, reason from orders.status_events where ref_type = 'booking' and ref_id = $1 order by id",
+          [d.draftId],
+        ),
+      ).toEqual([
+        { to_status: "DRAFT", reason: null },
+        { to_status: "SUMMARY_SHOWN", reason: null },
+        { to_status: "EXPIRED", reason: "link_expired" },
+      ]);
+    } finally {
+      await cancelIntents(d.draftId);
+    }
+  });
+});
+
 describe("createBookingDraft (D-138 item 2), through this Worker's own bundle", () => {
   // seed.sql: Fix-It's one free slot, its service (call-out $99, emergency $149), and a paused trade.
   const FIXIT = "00000000-0000-7000-8000-0000000000b6";
