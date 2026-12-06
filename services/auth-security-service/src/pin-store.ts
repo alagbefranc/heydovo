@@ -6,6 +6,7 @@ import type {
   RefType,
   StaffApprovalAction as StaffApprovalActionSchema,
   StaffRole,
+  VaultAction,
 } from "@heydovo/contracts";
 import type { z } from "zod";
 
@@ -51,8 +52,13 @@ export interface NewApproval {
   userId: string;
   refType: RefType;
   refId: string;
+  /** The card amount: the link's amount less 100 cents a point used (D-156). */
   amountCents: number;
   summaryHash: string;
+  /** The Dovo Points the PIN approved, 0 to 3 (D-156, D-102). */
+  pointsUsed: number;
+  /** The saved card chosen on the page; undefined: the default card (D-156). */
+  savedCardId: string | undefined;
   validMinutes: number;
 }
 
@@ -61,6 +67,25 @@ export interface ApprovalBound {
   refType: RefType;
   refId: string;
   amountCents: number;
+  /** 0 when the caller named no points: absent and 0 are the same (D-156). */
+  pointsUsed: number;
+  savedCardId: string | undefined;
+}
+
+/** What a Vault pass is bound to (D-156 item 3): the user, the action and, for two, the card. */
+export interface VaultPassBound {
+  userId: string;
+  action: VaultAction;
+  cardId: string | undefined;
+}
+
+/** A Vault pass as `verifyVaultPin` stores it (infra/db/migrations/0036). */
+export interface NewVaultPass extends VaultPassBound {
+  id: string;
+  /** SHA-256 (hex) of the pass: the pass itself is never stored. */
+  passHash: string;
+  linkId: string;
+  validMinutes: number;
 }
 
 export type OtpPurpose = z.infer<typeof OtpPurposeSchema>;
@@ -188,6 +213,10 @@ export interface PinTx {
     userId: string,
     lockAt: number,
   ): Promise<{ failedAttempts: number; locked: boolean }>;
+  /**
+   * A right PIN: the count drops to the wrong tries still kept on the user's live `vault` links
+   * (D-156 item 10; 0 when there are none), never below them.
+   */
   recordSuccess(userId: string, spend: boolean): Promise<void>;
   /** The pepper-rotation re-hash, only if the row still has `fromVersion`. */
   rehash(userId: string, phc: string, pepperVersion: number, fromVersion: number): Promise<void>;
@@ -198,6 +227,18 @@ export interface PinTx {
   insertApproval(approval: NewApproval): Promise<{ expiresAt: Date }>;
   /** Voids the user's unredeemed, unvoided approvals (a reset); returns how many. */
   voidApprovals(userId: string): Promise<number>;
+
+  // The Vault (D-156; infra/db/migrations/0036).
+  /** One more wrong try typed on this `vault` link: kept in §7's count until it expires (item 10). */
+  countVaultWrongPin(linkId: string): Promise<void>;
+  insertVaultPass(pass: NewVaultPass): Promise<{ expiresAt: Date }>;
+  /**
+   * Voids the user's Vault passes still within their 5 minutes, redeemed or not, so neither a
+   * redemption nor a same-key retry answers yes after a PIN reset (item 11); how many.
+   */
+  voidVaultPasses(userId: string): Promise<number>;
+  /** Clears the wrong tries kept on the user's `vault` links (a PIN reset, item 13); how many links. */
+  clearVaultWrongPins(userId: string): Promise<number>;
   insertBlock(userId: string, kind: BlockKind, until: Date | undefined): Promise<void>;
   /** Lifts the user's active blocks of these kinds; returns the kinds lifted. */
   liftBlocks(userId: string, kinds: readonly BlockKind[]): Promise<BlockKind[]>;
@@ -316,4 +357,13 @@ export interface PinStore {
    * cases only while the user's PIN is not LOCKED or RESET_REQUIRED and no freeze is active.
    */
   redeemApproval(approvalHash: string, bound: ApprovalBound, redeemKey: string): Promise<boolean>;
+  /**
+   * Redeems a Vault pass once (D-156): true when it was live, unredeemed and not voided and bound to
+   * this user, action and card (it is then redeemed with `redeemKey`), or when it was redeemed with
+   * this same `redeemKey` and bound the same and is still within its 5 minutes (the wallet's retry);
+   * in both cases only while the PIN is not LOCKED or RESET_REQUIRED and no SIM-change block or
+   * `inactive_reset` is active (D-156 item 15), and, for a change, while no freeze or post-reset cap
+   * is active either (item 14).
+   */
+  redeemVaultPass(passHash: string, bound: VaultPassBound, redeemKey: string): Promise<boolean>;
 }

@@ -236,7 +236,7 @@ export const walletPaymentsMethods = defineMethods("wallet-payments-service", {
     errors: ["PIN_LOCKED", "PIN_RESET_REQUIRED", "NOT_FOUND", "RATE_LIMITED"],
     sensitiveOutput: ["url"],
     shape: "designed",
-    note: "D-156. 15 minutes (D-091 item 2). Made while the Vault is read-only too (a freeze, a block, after a reset: the customer can still look); refused when the PIN is locked or never set, since the Vault opens only with the PIN (PIN_LOCKED, PIN_RESET_REQUIRED: Dovo offers the reset instead; D-156 item 6: a locked PIN keeps the Vault closed until the reset). Capped like every link texted on words nobody verified (D-081 C13: RATE_LIMITED), so a model asked again and again cannot flood the customer with live links.",
+    note: "D-156. 15 minutes (D-091 item 2). Made while the Vault is read-only too (a freeze, after a reset: the customer can still look), and while a SIM-change block or a long-inactive reset closes it (D-156 item 15: the page then refuses to open, BLOCKED, and the customer hears why); refused when the PIN is locked or never set, since the Vault opens only with the PIN (PIN_LOCKED, PIN_RESET_REQUIRED: Dovo offers the reset instead; D-156 item 6: a locked PIN keeps the Vault closed until the reset). Capped like every link texted on words nobody verified (D-081 C13: RATE_LIMITED), so a model asked again and again cannot flood the customer with live links.",
   },
 
   getVault: {
@@ -271,7 +271,7 @@ export const walletPaymentsMethods = defineMethods("wallet-payments-service", {
     sensitive: ["vaultPass"],
     sensitiveOutput: ["clientSecret"],
     shape: "designed",
-    note: "D-156. A customer keeps at most 10 saved cards (D-156 item 7): an 11th is refused here (LIMIT_EXCEEDED). The webhook checks the cap again, so two setups started together cannot pass the cap, and asks auth-security whether the Vault may still change (D-156 item 12): when it may not right now (a freeze, a SIM-change block, the 24 hours after a reset, a lock) or the PIN was reset or changed since the setup began, it saves no card and detaches the payment method at Stripe; when auth-security cannot answer, it answers 500 so Stripe redelivers, saving and detaching nothing. The card is saved only by the verified `setup_intent.succeeded` webhook, never by the page. The pass is used once: a repeat is APPROVAL_INVALID, and after a lost answer the page asks for the PIN again (a SetupIntent left unconfirmed adds nothing). The client secret is never logged or stored.",
+    note: "D-156. A customer keeps at most 10 saved cards (D-156 item 7): an 11th is refused here (LIMIT_EXCEEDED). The webhook checks the cap again, so two setups started together cannot pass the cap, and asks auth-security whether the Vault may still change (D-156 item 12): when it may not right now (a freeze, a SIM-change block, a long-inactive reset, the 24 hours after a reset, a lock) or the PIN was reset or changed since the setup began, it saves no card and detaches the payment method at Stripe; when auth-security cannot answer, it answers 500 so Stripe redelivers, saving and detaching nothing. The card is saved only by the verified `setup_intent.succeeded` webhook, never by the page. The pass is used once: a repeat is APPROVAL_INVALID, and after a lost answer the page asks for the PIN again (a SetupIntent left unconfirmed adds nothing). The client secret is never logged or stored.",
   },
 
   setDefaultCard: {

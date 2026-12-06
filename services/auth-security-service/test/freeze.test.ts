@@ -92,6 +92,8 @@ describe("freeze (the not_me page)", () => {
       refId: uuidv7(),
       amountCents: 100,
       summaryHash: "b".repeat(64),
+      pointsUsed: 0,
+      savedCardId: undefined,
       createdAt: new Date(NOW),
       expiresAt: new Date(NOW + 10 * MIN),
       redeemedAt: undefined,

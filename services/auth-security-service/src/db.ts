@@ -307,7 +307,15 @@ export const PIN_FAILED_SQL = `update authsec.pins set failed_attempts = failed_
   locked_at = case when failed_attempts + 1 >= $2::int then now() else null end
   where user_id = $1::uuid and locked_at is null
   returning failed_attempts, locked_at is not null as locked`;
-export const PIN_VERIFIED_SQL = `update authsec.pins set failed_attempts = 0, last_verified_at = now(),
+/**
+ * A right PIN: the count drops to the wrong tries kept on the user's live `vault` links (D-156
+ * item 10: they stay until the link expires; 0 with none). At most 4: a fifth wrong try locks, so
+ * the kept tries of a PIN that is not locked are never more (`least` only keeps the row valid).
+ */
+export const PIN_VERIFIED_SQL = `update authsec.pins set failed_attempts = least(4,
+    (select coalesce(sum(l.wrong_pins), 0)::int from authsec.secure_links l
+      where l.user_id = $1::uuid and l.purpose = 'vault' and l.expires_at > now())),
+  last_verified_at = now(),
   last_spend_at = case when $2::boolean then now() else last_spend_at end
   where user_id = $1::uuid returning user_id`;
 /** The pepper-rotation re-hash, only while the row still has the version it was verified with. */
@@ -320,10 +328,11 @@ export const PIN_REPLACE_SQL = `update authsec.pins set pin_hash = $2::text, pep
 export const LINK_USE_SQL = `update authsec.secure_links set used_at = now()
   where id = $1::uuid and used_at is null and expires_at > now()
   returning id, user_id, ref_type, ref_id, amount_cents, summary_hash`;
+/** $7 the card amount, $10 the points (0 to 3), $11 the saved card or null (D-156). */
 export const APPROVAL_INSERT_SQL = `insert into authsec.pin_approvals (id, approval_hash, link_id,
-  user_id, ref_type, ref_id, amount_cents, summary_hash, expires_at)
+  user_id, ref_type, ref_id, amount_cents, summary_hash, expires_at, points_used, saved_card_id)
   values ($1::uuid, $2::text, $3::uuid, $4::uuid, $5::text, $6::uuid, $7::int, $8::text,
-    now() + make_interval(mins => $9::int))
+    now() + make_interval(mins => $9::int), $10::int, $11::uuid)
   returning expires_at`;
 /**
  * At redeem time the user ($2) still has a usable PIN (not LOCKED, not RESET_REQUIRED) and no
@@ -335,7 +344,8 @@ export const REDEEMABLE_USER = `not exists (select 1 from authsec.pins p where p
       and b.subject_id = $2::text and b.kind = 'frozen' and b.lifted_at is null
       and (b.until is null or b.until > now()))`;
 /**
- * Redeem once (§8): $1 the approval id's hash, $2 to $5 the bound fields, $6 the idempotency key.
+ * Redeem once (§8): $1 the approval id's hash, $2 to $5 the bound fields, $6 the idempotency key,
+ * $7 the points and $8 the saved card (null: none), both bound exactly, both ways (D-156).
  * Redeems a live, unredeemed, unvoided approval whose bound fields all match, for a user who may
  * still spend (REDEEMABLE_USER; the retry checks the same). When it returns no row,
  * APPROVAL_RETRY_SQL answers a retry: the same key and the same bound fields as the redemption
@@ -345,12 +355,14 @@ export const REDEEMABLE_USER = `not exists (select 1 from authsec.pins p where p
 export const APPROVAL_REDEEM_SQL = `update authsec.pin_approvals set redeemed_at = now(), redeem_key = $6::text
   where approval_hash = $1::text and user_id = $2::uuid and ref_type = $3::text
     and ref_id = $4::uuid and amount_cents = $5::int
+    and points_used = $7::int and saved_card_id is not distinct from $8::uuid
     and redeemed_at is null and voided_at is null and expires_at > now()
     and ${REDEEMABLE_USER}
   returning id`;
 export const APPROVAL_RETRY_SQL = `select id from authsec.pin_approvals
   where approval_hash = $1::text and user_id = $2::uuid and ref_type = $3::text
     and ref_id = $4::uuid and amount_cents = $5::int and redeem_key = $6::text
+    and points_used = $7::int and saved_card_id is not distinct from $8::uuid
     and voided_at is null and ${REDEEMABLE_USER}`;
 /** What the post-reset cap counts since $2: approvals redeemed, or still live. */
 export const APPROVAL_SPENT_SQL = `select coalesce(sum(amount_cents), 0)::int as spent
@@ -370,6 +382,61 @@ export const ACTIVE_BLOCKS_SQL = `select id, subject_type, subject_id, kind, set
 export const APPROVALS_VOID_SQL = `update authsec.pin_approvals set voided_at = now()
   where user_id = $1::uuid and redeemed_at is null and voided_at is null
   returning id`;
+
+// The Vault (D-156; infra/db/migrations/0036; infra/db/tests/36_authsec_vault.sql runs each
+// verbatim).
+
+/** One more wrong try typed on a `vault` link, kept until it expires (D-156 item 10). */
+export const VAULT_WRONG_PIN_SQL = `update authsec.secure_links set wrong_pins = least(wrong_pins + 1, 5)
+  where id = $1::uuid and purpose = 'vault' returning id`;
+/** A PIN reset clears the tries kept on the user's `vault` links (D-156 item 13). */
+export const VAULT_WRONG_PINS_CLEAR_SQL = `update authsec.secure_links set wrong_pins = 0
+  where user_id = $1::uuid and purpose = 'vault' and wrong_pins > 0 returning id`;
+export const VAULT_PASS_INSERT_SQL = `insert into authsec.vault_passes (id, pass_hash, link_id,
+  user_id, action, card_id, expires_at)
+  values ($1::uuid, $2::text, $3::uuid, $4::uuid, $5::text, $6::uuid,
+    now() + make_interval(mins => $7::int))
+  returning expires_at`;
+/**
+ * A PIN reset voids the user's Vault passes still within their 5 minutes (D-156 item 11): unredeemed
+ * ones, and redeemed ones too, so their same-key retry answers no once the PIN was reset since.
+ */
+export const VAULT_PASSES_VOID_SQL = `update authsec.vault_passes set voided_at = now()
+  where user_id = $1::uuid and voided_at is null and expires_at > now()
+  returning id`;
+/**
+ * At redeem time the user ($2) has a PIN that is neither LOCKED nor RESET_REQUIRED (D-156 item 6),
+ * no active SIM-change block or `inactive_reset` closes the Vault (D-156 item 15, any action), and
+ * for a change ($3 not `open`) the Vault is not read-only: no active freeze or post-reset cap either
+ * (D-089 readings, D-156 item 14; src/vault.ts `READ_ONLY`, `VAULT_CLOSED_KINDS`). The blocks are
+ * matched on the uuid's own text (`($2::uuid)::text`, lower-case), as they are stored, so the case
+ * of the id given never matters.
+ */
+export const VAULT_REDEEMABLE = `exists (select 1 from authsec.pins p where p.user_id = $2::uuid
+      and p.locked_at is null and p.reset_required_at is null)
+    and not exists (select 1 from authsec.blocks b
+      where b.subject_type = 'user' and b.subject_id = ($2::uuid)::text
+      and (b.kind in ('sim_change', 'inactive_reset')
+        or ($3::text <> 'open' and b.kind in ('frozen', 'post_reset_cap')))
+      and b.lifted_at is null and (b.until is null or b.until > now()))`;
+/**
+ * Redeem a Vault pass once: $1 the pass's hash, $2 the user, $3 the action, $4 the card (null for
+ * `open` and `add_card`), $5 the wallet's key. When it returns no row, VAULT_PASS_RETRY_SQL answers
+ * the wallet's retry with the same key, only within the pass's 5 minutes. Both run in one
+ * transaction, as the approval's pair.
+ */
+export const VAULT_PASS_REDEEM_SQL = `update authsec.vault_passes set redeemed_at = now(), redeem_key = $5::text
+  where pass_hash = $1::text and user_id = $2::uuid and action = $3::text
+    and card_id is not distinct from $4::uuid
+    and redeemed_at is null and voided_at is null and expires_at > now()
+    and ${VAULT_REDEEMABLE}
+  returning id`;
+export const VAULT_PASS_RETRY_SQL = `select id from authsec.vault_passes
+  where pass_hash = $1::text and user_id = $2::uuid and action = $3::text
+    and card_id is not distinct from $4::uuid and redeem_key = $5::text
+    and voided_at is null and expires_at > now()
+    and ${VAULT_REDEEMABLE}`;
+
 export const BLOCK_INSERT_SQL = `insert into authsec.blocks (id, subject_type, subject_id, kind, until)
   values ($1::uuid, 'user', $2::text, $3::text, $4::timestamptz) returning id`;
 export const BLOCKS_LIFT_SQL = `update authsec.blocks set lifted_at = now()
@@ -719,11 +786,37 @@ function pinTx(db: Queryable): PinTx {
         approval.amountCents,
         approval.summaryHash,
         approval.validMinutes,
+        approval.pointsUsed,
+        approval.savedCardId ?? null,
       ]);
       return { expiresAt: ExpiresRecord.parse(rows[0]).expires_at };
     },
     async voidApprovals(userId) {
       const { rows } = await db.query(APPROVALS_VOID_SQL, [userId]);
+      return rows.length;
+    },
+    async countVaultWrongPin(linkId) {
+      const { rows } = await db.query(VAULT_WRONG_PIN_SQL, [linkId]);
+      if (rows.length !== 1) throw new Error("authsec: no vault link to count on");
+    },
+    async insertVaultPass(pass) {
+      const { rows } = await db.query(VAULT_PASS_INSERT_SQL, [
+        pass.id,
+        pass.passHash,
+        pass.linkId,
+        pass.userId,
+        pass.action,
+        pass.cardId ?? null,
+        pass.validMinutes,
+      ]);
+      return { expiresAt: ExpiresRecord.parse(rows[0]).expires_at };
+    },
+    async voidVaultPasses(userId) {
+      const { rows } = await db.query(VAULT_PASSES_VOID_SQL, [userId]);
+      return rows.length;
+    },
+    async clearVaultWrongPins(userId) {
+      const { rows } = await db.query(VAULT_WRONG_PINS_CLEAR_SQL, [userId]);
       return rows.length;
     },
     async insertBlock(userId, kind, until) {
@@ -991,9 +1084,21 @@ export function postgresPinStore(connect: Connect): PinStore {
             bound.refId,
             bound.amountCents,
             redeemKey,
+            bound.pointsUsed,
+            bound.savedCardId ?? null,
           ];
           if ((await db.query(APPROVAL_REDEEM_SQL, values)).rows.length === 1) return true;
           return (await db.query(APPROVAL_RETRY_SQL, values)).rows.length === 1;
+        },
+        "write",
+      ),
+    redeemVaultPass: (passHash, bound, redeemKey) =>
+      withSystemActor(
+        connect,
+        async (db) => {
+          const values = [passHash, bound.userId, bound.action, bound.cardId ?? null, redeemKey];
+          if ((await db.query(VAULT_PASS_REDEEM_SQL, values)).rows.length === 1) return true;
+          return (await db.query(VAULT_PASS_RETRY_SQL, values)).rows.length === 1;
         },
         "write",
       ),

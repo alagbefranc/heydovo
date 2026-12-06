@@ -160,6 +160,27 @@ describe("createSecureLink", () => {
     expect(d.store.links).toHaveLength(1);
   });
 
+  it("refuses a vault link while the Vault cannot open: no PIN, locked, or a reset needed (D-156 item 6); read-only states still get one", async () => {
+    const d = await deps();
+    const vault = (userId: string) => ({ purpose: "vault", userId });
+    await expect(create(d, "wallet-payments-service", vault(uuidv7()))).rejects.toMatchObject({ code: "NOT_FOUND" });
+    const locked = withPin(d, { failedAttempts: 5, lockedAt: new Date(NOW - HOUR) });
+    await expect(create(d, "wallet-payments-service", vault(locked))).rejects.toMatchObject({ code: "PIN_LOCKED" });
+    const exposed = withPin(d, { resetRequiredAt: new Date(NOW - HOUR) });
+    await expect(create(d, "wallet-payments-service", vault(exposed))).rejects.toMatchObject({ code: "PIN_RESET_REQUIRED" });
+    expect(d.store.links).toHaveLength(0);
+    // Read-only or closed by a block, the link is still sent: the page says why (a freeze and the
+    // cap let the customer look; a SIM-change block and a long-inactive reset refuse at the PIN,
+    // D-156 items 14 and 15).
+    for (const kind of ["frozen", "sim_change", "inactive_reset", "post_reset_cap"] as const) {
+      const userId = withPin(d);
+      const noEnd = kind === "frozen" || kind === "inactive_reset";
+      d.store.blocks.push(block({ kind, subjectId: userId, until: noEnd ? undefined : new Date(NOW + 10 * HOUR) }));
+      const out = await create(d, "wallet-payments-service", vault(userId));
+      expect(d.store.links.find((row) => row.id === out.linkId)).toMatchObject({ userId, purpose: "vault" });
+    }
+  }); // prettier-ignore
+
   it("while Frozen no new topup or Muse link; a track link is still made", async () => {
     const d = await deps();
     const userId = uuidv7();
@@ -222,6 +243,22 @@ describe("createSecureLink", () => {
     d.clock.advance(HOUR + 1);
     await expect(
       create(d, "agent-orchestrator", { purpose: "clients", userId }),
+    ).resolves.toBeDefined();
+  });
+
+  it("caps the wallet's vault links like every link texted on unverified words: 5 per hour (D-081 C13)", async () => {
+    const d = await deps();
+    const userId = withPin(d);
+    for (let i = 0; i < 5; i += 1) {
+      await create(d, "wallet-payments-service", { purpose: "vault", userId });
+    }
+    await expect(
+      create(d, "wallet-payments-service", { purpose: "vault", userId }),
+    ).rejects.toMatchObject({ code: "RATE_LIMITED" });
+    expect(d.store.links).toHaveLength(5);
+    d.clock.advance(HOUR + 1);
+    await expect(
+      create(d, "wallet-payments-service", { purpose: "vault", userId }),
     ).resolves.toBeDefined();
   });
 

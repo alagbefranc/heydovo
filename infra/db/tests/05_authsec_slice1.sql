@@ -32,7 +32,9 @@ select results_eq(
             ('amount_cents'), ('summary_hash'), ('otp_required'), ('otp_verified_at'),
             ('created_at'), ('expires_at'), ('used_at'),
             -- Added by 0009 (slice 3): the issuer, its idempotency key, and when it was voided.
-            ('issued_by'), ('idempotency_key'), ('voided_at') $$,
+            ('issued_by'), ('idempotency_key'), ('voided_at'),
+            -- Added by 0036 (D-156 item 10): the wrong PINs typed on a `vault` link.
+            ('wrong_pins') $$,
   'secure_links holds the token''s hash only: no column for the raw token');
 
 -- A one-column unique index on token_hash. indkey is an int2vector, whose subscripts start at 0,

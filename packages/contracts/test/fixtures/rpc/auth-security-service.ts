@@ -1036,6 +1036,20 @@ export const authSecurityRpcFixtures: RpcFixtures<typeof authSecurityMethods> = 
     },
     output: { valid: [{ approved: true }], invalid: [{ approved: false }, {}] },
   },
+  getVaultChangeState: {
+    input: {
+      valid: [{ userId: sample.userId, since: sample.time }],
+      invalid: [
+        { userId: sample.userId },
+        { userId: sample.userId, since: "yesterday" },
+        { userId: sample.userId, since: sample.time, idempotencyKey: key },
+      ],
+    },
+    output: {
+      valid: [{ mayChange: true }, { mayChange: false }],
+      invalid: [{}, { mayChange: "no" }],
+    },
+  },
 
   issueActionCode: {
     input: {

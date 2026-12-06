@@ -13,6 +13,7 @@ import { resolveLink } from "./links";
 import { startOtp, verifyOtp } from "./otp";
 import type { OtpDeps } from "./otp";
 import { getSpendAllowance, redeemApproval, setPin, verifyPin } from "./pins";
+import { getVaultChangeState, redeemVaultPass, verifyVaultPin } from "./vault";
 import type { PinDeps } from "./pins";
 import {
   finishPasskeyCheck,
@@ -131,6 +132,12 @@ export function createHandlers(deps: Deps) {
       run("redeemApproval", meta, () => redeemApproval(deps, input)),
     getSpendAllowance: (input: unknown, meta: unknown) =>
       run("getSpendAllowance", meta, () => getSpendAllowance(deps, input)),
+    verifyVaultPin: (input: unknown, meta: unknown) =>
+      run("verifyVaultPin", meta, (correlationId) => verifyVaultPin(deps, input, correlationId)),
+    redeemVaultPass: (input: unknown, meta: unknown) =>
+      run("redeemVaultPass", meta, () => redeemVaultPass(deps, input)),
+    getVaultChangeState: (input: unknown, meta: unknown) =>
+      run("getVaultChangeState", meta, () => getVaultChangeState(deps, input)),
     // Slice 3. The caller of an internal method is its entrypoint's, never a field (src/index.ts).
     /** `only`: the purposes this entrypoint allows, narrower than the caller's (AgentApi). */
     createSecureLink:

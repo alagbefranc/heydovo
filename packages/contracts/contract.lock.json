@@ -435,6 +435,10 @@
     "status": "draft",
     "fingerprint": "06f8019d3df8dcf4"
   },
+  "rpc:auth-security-service.getVaultChangeState@1": {
+    "status": "draft",
+    "fingerprint": "a5f44ef5feb07cf5"
+  },
   "rpc:auth-security-service.issueActionCode@1": {
     "status": "draft",
     "fingerprint": "736f8dfeec781ce8"

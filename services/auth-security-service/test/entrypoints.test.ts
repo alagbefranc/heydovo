@@ -48,12 +48,21 @@ const EXPECTED: Record<string, readonly string[]> = {
     "useVendorActionLink",
     "verifyOtp",
     "verifyPin",
+    // D-156: the Vault page's PIN (the `vault` purpose).
+    "verifyVaultPin",
   ],
   VendorPortalApi: ["verifyApplicantSession", "verifyVendorSession"],
   AdminPortalApi: ["approveStaffAction", "liftBlock", "listBlocks", "verifyStaffSession"],
   // createSecureLink has five callers (one entrypoint each); only these two rows exist (D-085
   // reading 3), so the other three callers' purposes are on no entrypoint yet.
-  WalletApi: ["createSecureLink", "redeemApproval", "redeemStaffApprovals"],
+  // D-156: the wallet redeems a Vault pass and asks whether the Vault may still change (item 12).
+  WalletApi: [
+    "createSecureLink",
+    "getVaultChangeState",
+    "redeemApproval",
+    "redeemStaffApprovals",
+    "redeemVaultPass",
+  ],
   // Slice 5: order-booking's ready link joins its entrypoint (D-085 reading 3).
   OrderBookingApi: ["createSecureLink", "createVendorActionLink", "getSpendAllowance"],
   // D-128 item 2: agent-orchestrator's, exactly the contract's AUTH_AGENT_ENTRYPOINT.
@@ -237,6 +246,34 @@ describe("the real configuration over RPC", () => {
       code: "VALIDATION_FAILED",
     });
   });
+
+  it("serves the Vault (D-156): the page's PIN, the wallet's pass and change read, failing closed without a database", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    await expect(
+      call("SecurePagesApi", "verifyVaultPin", { token: newLinkToken(), pin: "590417", action: "open" }),
+    ).rejects.toMatchObject({ code: "UNAVAILABLE", status: 503 });
+    await expect(
+      call("WalletApi", "redeemVaultPass", {
+        vaultPass: newLinkToken(),
+        bound: { userId: uuidv7(), action: "remove_card", cardId: uuidv7() },
+        idempotencyKey: "vault:entrypoint-test",
+      }),
+    ).rejects.toMatchObject({ code: "UNAVAILABLE" });
+    await expect(
+      call("WalletApi", "getVaultChangeState", {
+        userId: uuidv7(),
+        since: "2026-12-06T12:00:00.000Z",
+      }),
+    ).rejects.toMatchObject({ code: "UNAVAILABLE" });
+    // A removal must name its card, before anything is asked.
+    await expect(
+      call("WalletApi", "redeemVaultPass", {
+        vaultPass: newLinkToken(),
+        bound: { userId: uuidv7(), action: "remove_card" },
+        idempotencyKey: "vault:entrypoint-test",
+      }),
+    ).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
+  }); // prettier-ignore
 
   it("slice 5 over RPC: order-booking asks only for the ready link; the page's use fails closed without a database", async () => {
     vi.spyOn(console, "log").mockImplementation(() => undefined);
