@@ -78,6 +78,7 @@ export const ERROR_CODES = {
   /** Over an automatic limit: nothing moved, and a person decides (never an automatic denial). */
   REVIEW_REQUIRED: 409,
   OPEN_HOLDS: 409,
+  /** Goes with closing a wallet (D-089, D-156) once no method returns it. */
   WALLET_NOT_EMPTY: 409,
   PAYOUT_ACCOUNT_MISSING: 409,
 

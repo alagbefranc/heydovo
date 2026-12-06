@@ -31,12 +31,16 @@ import type { WebhookSecrets } from "./webhook";
  * infra/bindings/allow-list.json), each exposing only its own methods and built by composition
  * (RPC exposes inherited methods, so none extends another):
  * - OrderBookingApi: hold, capture, release, createPaymentLink, refund (system reasons and
- *   dispute_outcome), compensateVendor, getBalance
+ *   dispute_outcome), compensateVendor, getBalance, getDefaultCard (UNAVAILABLE until built,
+ *   D-156 item 5)
  * - AdminApi: getLedger, runPayouts, refund (goodwill, other), closeWallet, getChargebackCase,
  *   submitChargebackEvidence, getBalance
  * - AgentReadApi: getBalance, createTopUpLink (both answer as D-089's wallet that holds nothing)
+ * - AgentApi: createVaultLink (agent-orchestrator alone, D-156; UNAVAILABLE until built)
  * - UserServiceApi: getBalance, closeWallet
- * - SecurePagesApi: createTopUpLink, getCheckoutUrl, getPaymentSession, closeWallet
+ * - SecurePagesApi: createTopUpLink, getCheckoutUrl, getPaymentSession, closeWallet, and the
+ *   Vault page's getVault, startCardSetup, setDefaultCard, removeCard, listCards (UNAVAILABLE
+ *   until built, D-156 item 5)
  * - VendorPortalApi: getVendorStatement, listVendorPayouts, getVendorEarnings,
  *   createConnectOnboardingLink
  * The default export has no RPC methods: `GET /health`, `POST /webhooks/stripe`, the daily job and
@@ -166,6 +170,11 @@ export class OrderBookingApi extends WorkerEntrypoint<Env> {
   async getBalance(input: unknown, meta: unknown): Promise<unknown> {
     return h(this.env).getBalance(input, meta);
   }
+
+  /** The Vault's default card for the summary (D-156; UNAVAILABLE until built). */
+  async getDefaultCard(input: unknown, meta: unknown): Promise<unknown> {
+    return h(this.env).getDefaultCard(input, meta);
+  }
 }
 
 /** admin-service alone. */
@@ -213,6 +222,13 @@ export class AdminApi extends WorkerEntrypoint<Env> {
 
   async getBalance(input: unknown, meta: unknown): Promise<unknown> {
     return h(this.env).getBalance(input, meta);
+  }
+}
+
+/** agent-orchestrator alone (D-156 item 2): the Vault link, which never goes to Muse. */
+export class AgentApi extends WorkerEntrypoint<Env> {
+  async createVaultLink(input: unknown, meta: unknown): Promise<unknown> {
+    return h(this.env).createVaultLink(input, meta);
   }
 }
 
@@ -271,6 +287,26 @@ export class SecurePagesApi extends WorkerEntrypoint<Env> {
       .finally(() => {
         publishLater(this.env, this.ctx);
       });
+  }
+
+  async getVault(input: unknown, meta: unknown): Promise<unknown> {
+    return h(this.env).getVault(input, meta);
+  }
+
+  async startCardSetup(input: unknown, meta: unknown): Promise<unknown> {
+    return h(this.env).startCardSetup(input, meta);
+  }
+
+  async setDefaultCard(input: unknown, meta: unknown): Promise<unknown> {
+    return h(this.env).setDefaultCard(input, meta);
+  }
+
+  async removeCard(input: unknown, meta: unknown): Promise<unknown> {
+    return h(this.env).removeCard(input, meta);
+  }
+
+  async listCards(input: unknown, meta: unknown): Promise<unknown> {
+    return h(this.env).listCards(input, meta);
   }
 }
 

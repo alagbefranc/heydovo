@@ -39,7 +39,10 @@ export const OnboardingStep = z
     "ADDRESS",
     "SETUP_LINK_SENT",
     "VERIFIED",
+    /** Going (D-156): replaced by VAULT_OFFERED once user-service and its table have moved. */
     "WALLET_OFFERED",
+    /** The optional "save a card to your Vault" offer the customer can skip (D-091 item 3, D-156). */
+    "VAULT_OFFERED",
     "ACTIVE",
   ])
   .meta({ id: "OnboardingStep" });

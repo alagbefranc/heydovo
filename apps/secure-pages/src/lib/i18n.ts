@@ -65,6 +65,9 @@ const en = {
   retiredTitle: "This link is no longer used",
   retiredBody:
     "Hey Dovo doesn't keep a balance any more. Your saved card in the Vault is charged only when an order is fulfilled.",
+  notReadyTitle: "Your Vault is not ready yet",
+  notReadyBody:
+    "We're still finishing this page. Nothing on your account has changed, and you can keep paying by secure link.",
 
   // OTP
   otpTitle: "Confirm it's you",
@@ -386,6 +389,9 @@ const fr: Messages = {
   retiredTitle: "Ce lien n’est plus utilisé",
   retiredBody:
     "Hey Dovo ne garde plus de solde. Votre carte enregistrée dans le coffre n’est débitée qu’une fois la commande livrée.",
+  notReadyTitle: "Votre coffre n’est pas encore prêt",
+  notReadyBody:
+    "Nous terminons encore cette page. Rien n’a changé sur votre compte, et vous pouvez continuer à payer par lien sécurisé.",
 
   otpTitle: "Confirmez que c’est vous",
   otpBody: "Nous allons texter un code à 6 chiffres au numéro qui a reçu ce lien.",

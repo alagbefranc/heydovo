@@ -78,6 +78,8 @@ describe("createSecureLink", () => {
     // D-087 item 4: 30 minutes each (no settings key holds them yet).
     expect(lifetimeMinutes("pay_link", ttl)).toBe(30);
     expect(lifetimeMinutes("privacy", ttl)).toBe(30);
+    // D-091 item 2, D-156: the Vault page 15 minutes, a constant like the factor page's.
+    expect(lifetimeMinutes("vault", ttl)).toBe(15);
     const d = await deps();
     const out = await create(d, "agent-orchestrator", { purpose: "not_me", userId: uuidv7() });
     expect(out.expiresAt).toBe(new Date(NOW + 72 * HOUR).toISOString());

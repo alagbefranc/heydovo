@@ -30,7 +30,7 @@ const METHODS: Record<string, string> = {
   "user-service":
     "getByPhone getByBsuid getById getCourierContact getDeliveryAddress createPending updateProfile addAddress listAddresses setDefaultAddress recordConsent getOnboarding setOnboardingStep exportData closeAccount saveEmailAddress confirmEmailAddress removeEmailAddress getSecurityEmail",
   "auth-security-service":
-    "createSecureLink resolveLink startOtp verifyOtp setPin verifyPin startPinReset getSpendAllowance redeemApproval issueActionCode verifyActionCode verifyStaffSession verifyVendorSession verifyApplicantSession requireReverification checkSecretExposure getCommandPolicy recordCommandSignal approveStaffAction redeemStaffApprovals listBlocks liftBlock freeze unfreeze verifyStepUp createVendorActionLink useVendorActionLink listStepUpCodes startPasskeyCheck finishPasskeyCheck startPasskeyRegistration finishPasskeyRegistration startEmailCode finishEmailCode addEmail confirmEmail startFactorAdd removeFactor cancelFactor",
+    "createSecureLink resolveLink startOtp verifyOtp setPin verifyPin verifyVaultPin startPinReset getSpendAllowance redeemApproval redeemVaultPass issueActionCode verifyActionCode verifyStaffSession verifyVendorSession verifyApplicantSession requireReverification checkSecretExposure getCommandPolicy recordCommandSignal approveStaffAction redeemStaffApprovals listBlocks liftBlock freeze unfreeze verifyStepUp createVendorActionLink useVendorActionLink listStepUpCodes startPasskeyCheck finishPasskeyCheck startPasskeyRegistration finishPasskeyRegistration startEmailCode finishEmailCode addEmail confirmEmail startFactorAdd removeFactor cancelFactor",
   "vendor-service":
     "apply getVendor updateProfile getUploadUrl reviewDocument setStatus listCandidates getAvailability holdSlot releaseSlot getStaffByPhone getPayoutAccount startStaffPhoneVerification confirmStaffPhone getAlertRecipients pauseLocation resumeLocation getApplication getApplicationUploadUrl getPickupLocation getPayoutContact",
   "catalogue-quotes-service":
@@ -38,7 +38,7 @@ const METHODS: Record<string, string> = {
   "order-booking-service":
     "createDraft updateDraft requestConfirmation markSummaryShown createBookingDraft requestBookingConfirmation getStatus cancel switchFulfilment accept decline proposeSubstitution markReady verifyPickupCode updateBookingStatus submitFinalQuote chooseOverCapOption requestExtraConfirmation listVendorOrders listVendorBookings getTrackLink",
   "wallet-payments-service":
-    "getBalance createTopUpLink hold capture release createPaymentLink refund getLedger runPayouts createConnectOnboardingLink closeWallet getVendorStatement getCheckoutUrl getPaymentSession getChargebackCase submitChargebackEvidence compensateVendor listVendorPayouts getVendorEarnings",
+    "getBalance createTopUpLink hold capture release createPaymentLink refund getLedger runPayouts createConnectOnboardingLink closeWallet getVendorStatement getCheckoutUrl getPaymentSession getChargebackCase submitChargebackEvidence compensateVendor listVendorPayouts getVendorEarnings createVaultLink getVault startCardSetup setDefaultCard removeCard listCards getDefaultCard",
   "messaging-gateway": "lookupNumber relayModel sendOneTimeCode",
   "notification-service": "sendSecurityCode sendEmailConfirm",
   "delivery-service": "quote book cancel get",
@@ -49,7 +49,7 @@ const METHODS: Record<string, string> = {
 };
 
 const TOOLS =
-  "get_profile save_onboarding_field send_setup_link search_products search_services get_delivery_quote create_order_draft update_order_draft create_booking_draft request_quote confirm_order confirm_booking get_balance create_topup_link track cancel switch_fulfilment open_dispute leave_review update_address set_language handoff_to_human";
+  "get_profile save_onboarding_field send_setup_link search_products search_services get_delivery_quote create_order_draft update_order_draft create_booking_draft request_quote confirm_order confirm_booking get_balance create_topup_link show_vault track cancel switch_fulfilment open_dispute leave_review update_address set_language handoff_to_human";
 
 const TEMPLATE_KEYS = `
 summary.product summary.booking confirm.pin_link confirm.pay_link order.confirmed order.accepted order.ready_pickup
@@ -59,7 +59,7 @@ secret.exposed_warning secret.otp_in_chat secret.reminder secret.number_hidden
 emergency.safety_first handoff.started handoff.ended error.generic
 security.was_this_you security.frozen security.unfrozen security.not_me_link muse.linked muse.link_sent delivery.short_delay
 marketing.footer_stop messaging.start_confirmed messaging.help
-onboarding.welcome onboarding.ask_name onboarding.not_served onboarding.setup_link
+onboarding.welcome onboarding.ask_name onboarding.not_served onboarding.setup_link onboarding.vault_offer vault.link
 vendor.new_order vendor.new_booking vendor.order_reminder vendor.accepted_ready_prompt vendor.already_done
 vendor.late_reply vendor.order_cancelled vendor.pause_confirm vendor.paused vendor.resumed vendor.stepup_code_required
 vendor.help vendor.which_do_you_mean vendor.payout_sent vendor.document_expiring
@@ -74,9 +74,9 @@ describe("the registry holds exactly what the docs list", () => {
     expect(sorted(ALL_EVENTS.map((def) => def.type))).toEqual(sorted(words(EVENTS)));
   });
 
-  it("153 RPC methods across 12 services", () => {
-    expect(Object.values(METHODS).flatMap(words)).toHaveLength(153);
-    expect(ALL_METHODS).toHaveLength(153);
+  it("162 RPC methods across 12 services", () => {
+    expect(Object.values(METHODS).flatMap(words)).toHaveLength(162);
+    expect(ALL_METHODS).toHaveLength(162);
     expect(sorted(Object.keys(RPC))).toEqual(sorted(Object.keys(METHODS)));
     for (const [service, names] of Object.entries(METHODS)) {
       const registered = ALL_METHODS.filter((def) => def.service === service).map(
@@ -86,13 +86,13 @@ describe("the registry holds exactly what the docs list", () => {
     }
   });
 
-  it("22 agent tools", () => {
+  it("23 agent tools", () => {
     expect(sorted(Object.keys(AGENT_TOOLS))).toEqual(sorted(words(TOOLS)));
-    expect(words(TOOLS)).toHaveLength(22);
+    expect(words(TOOLS)).toHaveLength(23);
   });
 
-  it("56 message templates, 15 of them for vendors", () => {
-    expect(words(TEMPLATE_KEYS)).toHaveLength(56);
+  it("58 message templates, 15 of them for vendors", () => {
+    expect(words(TEMPLATE_KEYS)).toHaveLength(58);
     expect(sorted(Object.keys(TEMPLATES))).toEqual(sorted(words(TEMPLATE_KEYS)));
     expect(Object.keys(TEMPLATES).filter((key) => key.startsWith("vendor."))).toHaveLength(15);
   });

@@ -47,6 +47,7 @@ const SECRET_TYPES = [
   "EmailAddress",
   "EmailAddressHash",
   "PaymentClientSecret",
+  "SetupClientSecret",
 ];
 
 /** A field name that suggests a secret or raw message text. In an event it must be marked sensitive. */
@@ -168,9 +169,14 @@ describe("what a browser can reach", () => {
       "createTopUpLink",
       "getCheckoutUrl",
       "getPaymentSession",
+      "getVault",
       "getVendorEarnings",
       "getVendorStatement",
+      "listCards",
       "listVendorPayouts",
+      "removeCard",
+      "setDefaultCard",
+      "startCardSetup",
     ]);
   });
 
@@ -398,6 +404,7 @@ describe("what a browser can reach", () => {
         "auth-security-service.unfreeze <- secure-pages",
         "auth-security-service.verifyOtp <- secure-pages",
         "auth-security-service.verifyPin <- secure-pages",
+        "auth-security-service.verifyVaultPin <- secure-pages",
         "catalogue-quotes-service.bulkUpload <- vendor-portal",
         "catalogue-quotes-service.listVendorProducts <- vendor-portal",
         "catalogue-quotes-service.listVendorServices <- vendor-portal",
@@ -437,9 +444,14 @@ describe("what a browser can reach", () => {
         "wallet-payments-service.createTopUpLink <- secure-pages",
         "wallet-payments-service.getCheckoutUrl <- secure-pages",
         "wallet-payments-service.getPaymentSession <- secure-pages",
+        "wallet-payments-service.getVault <- secure-pages",
         "wallet-payments-service.getVendorEarnings <- vendor-portal",
         "wallet-payments-service.getVendorStatement <- vendor-portal",
+        "wallet-payments-service.listCards <- secure-pages",
         "wallet-payments-service.listVendorPayouts <- vendor-portal",
+        "wallet-payments-service.removeCard <- secure-pages",
+        "wallet-payments-service.setDefaultCard <- secure-pages",
+        "wallet-payments-service.startCardSetup <- secure-pages",
       ]
     `);
   });
@@ -500,14 +512,19 @@ describe("what a page gets back, and the web API's shape (D-080)", () => {
     ]);
   });
 
-  it("the payment link our code texts is a sensitive output, and only getCheckoutUrl is deprecated (D-152)", () => {
+  it("the payment link our code texts is a sensitive output; getCheckoutUrl and the wallet's old pieces are deprecated (D-152, D-156)", () => {
     const wallet = RPC["wallet-payments-service"];
     expect(wallet.createPaymentLink.sensitiveOutput).toEqual(["url"]);
     expect(wallet.createPaymentLink.exposure).toBe("internal");
     const deprecated = ALL_METHODS.filter((def) => def.deprecated !== undefined).map(
       (def) => def.id,
     );
-    expect(deprecated).toEqual(["wallet-payments-service.getCheckoutUrl"]);
+    expect(deprecated.sort()).toEqual([
+      "wallet-payments-service.closeWallet",
+      "wallet-payments-service.createTopUpLink",
+      "wallet-payments-service.getBalance",
+      "wallet-payments-service.getCheckoutUrl",
+    ]);
     expect(wallet.getCheckoutUrl.deprecated).toEqual({
       since: "2026-12-05",
       use: "getPaymentSession",
@@ -515,6 +532,11 @@ describe("what a page gets back, and the web API's shape (D-080)", () => {
     for (const def of ALL_METHODS) {
       if (def.deprecated === undefined) continue;
       expect(def.deprecated.since, def.id).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+      // A method going with nothing in its place names none, and says why in its note.
+      if (def.deprecated.use === undefined) {
+        expect(def.note, `${def.id}: say why it goes`).toMatch(/D-\d{3}/);
+        continue;
+      }
       const successor = ALL_METHODS.find(
         (other) => other.service === def.service && other.name === def.deprecated?.use,
       );
@@ -569,19 +591,25 @@ describe("the allowed-caller tables of wallet-payments and auth-security", () =>
     ]);
     expect(callers(wallet.createConnectOnboardingLink)).toEqual([]);
     expect(callers(wallet.closeWallet)).toEqual(["admin-service", "user-service"]);
+    expect(callers(wallet.createVaultLink)).toEqual(["agent-orchestrator"]);
+    expect(callers(wallet.getDefaultCard)).toEqual(["order-booking-service"]);
   });
 
-  it("the agent and the MCP connector reach only getBalance and createTopUpLink on the wallet", () => {
+  it("the agent and the MCP connector reach only getBalance, createTopUpLink and createVaultLink on the wallet", () => {
     for (const def of Object.values(wallet)) {
       const reachable =
         def.callers.includes("agent-orchestrator") || def.callers.includes("mcp-connector-service");
-      expect(reachable, def.id).toBe(def.name === "getBalance" || def.name === "createTopUpLink");
+      expect(reachable, def.id).toBe(
+        ["getBalance", "createTopUpLink", "createVaultLink"].includes(def.name),
+      );
     }
+    expect(callers(wallet.createVaultLink)).not.toContain("mcp-connector-service");
   });
 
   it("auth-security: services/auth-security-service/CLAUDE.md", () => {
     expect(callers(auth.getSpendAllowance)).toEqual(["order-booking-service"]);
     expect(callers(auth.redeemApproval)).toEqual(["wallet-payments-service"]);
+    expect(callers(auth.redeemVaultPass)).toEqual(["wallet-payments-service"]);
     expect(callers(auth.redeemStaffApprovals)).toEqual(["wallet-payments-service"]);
     expect(callers(auth.checkSecretExposure)).toEqual([
       "mcp-connector-service",
@@ -612,6 +640,7 @@ describe("the allowed-caller tables of wallet-payments and auth-security", () =>
       "resolveLink",
       "setPin",
       "verifyPin",
+      "verifyVaultPin",
       "approveStaffAction",
       "listBlocks",
       "liftBlock",
@@ -822,7 +851,14 @@ describe("the allowed-caller tables of wallet-payments and auth-security", () =>
     for (const purpose of linkPurposes) {
       expect(SECURE_LINK_PURPOSES_BY_CALLER["agent-orchestrator"], purpose).toContain(purpose);
     }
-    for (const money of ["pin_approve", "pay_link", "topup", "muse_link", "track"] as const) {
+    for (const money of [
+      "pin_approve",
+      "pay_link",
+      "topup",
+      "muse_link",
+      "track",
+      "vault",
+    ] as const) {
       expect(linkPurposes as readonly string[], money).not.toContain(money);
     }
   });

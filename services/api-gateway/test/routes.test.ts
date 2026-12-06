@@ -15,7 +15,8 @@ const internal = ALL_METHODS.filter((def) => def.web === undefined);
 describe("the table holds exactly the web-facing methods", () => {
   it("one route per web-facing method, at /api/<service>/<method>", () => {
     expect(ROUTES.size).toBe(webFacing.length);
-    expect(ROUTES.size).toBe(68);
+    // D-156: the Vault page's five wallet methods and auth-security's verifyVaultPin.
+    expect(ROUTES.size).toBe(74);
     for (const def of webFacing) {
       const route = ROUTES.get(`/api/${def.service}/${def.name}`);
       expect(route?.id, def.id).toBe(def.id);
@@ -24,7 +25,7 @@ describe("the table holds exactly the web-facing methods", () => {
   });
 
   it("no internal method has a route", () => {
-    expect(internal.length).toBe(ALL_METHODS.length - 68);
+    expect(internal.length).toBe(ALL_METHODS.length - 74);
     const routed = new Set([...ROUTES.values()].map((route) => route.id));
     for (const def of internal) expect(routed.has(def.id), def.id).toBe(false);
   });
@@ -175,7 +176,18 @@ describe("every route reaches its own method on its own web entrypoint", () => {
   it("the wallet's two bindings are exactly its SecurePagesApi and VendorPortalApi rows", () => {
     const wallet = BINDINGS.filter((spec) => spec.service === "wallet-payments-service");
     expect(Object.fromEntries(wallet.map((spec) => [spec.entrypoint, spec.methods]))).toEqual({
-      SecurePagesApi: ["closeWallet", "createTopUpLink", "getCheckoutUrl", "getPaymentSession"],
+      SecurePagesApi: [
+        "closeWallet",
+        "createTopUpLink",
+        "getCheckoutUrl",
+        "getPaymentSession",
+        // D-156: the Vault page (UNAVAILABLE at the wallet until its own PR, D-156 item 5).
+        "getVault",
+        "listCards",
+        "removeCard",
+        "setDefaultCard",
+        "startCardSetup",
+      ],
       VendorPortalApi: [
         "createConnectOnboardingLink",
         "getVendorEarnings",

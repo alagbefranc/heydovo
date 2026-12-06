@@ -43,7 +43,7 @@ What the wallet gave customers is kept: paying an order with a PIN on our page, 
 
 **Protection:** opening the Vault, and adding, removing or changing the default card, each need the customer's PIN on that page (the PIN rules of docs/ALGORITHMS.md §7, lockout included). Someone holding the phone, or reading the texted link in the shared Telnyx account (D-073 item 4), cannot add their own card or remove the customer's.
 
-**When the Vault is read-only** (our call): during a freeze, a PIN lock, a SIM-change block, or the 24 hours after a PIN reset, the customer can see the Vault but cannot add, remove or change the default card. Someone who has just reset the PIN therefore cannot put in their own card or take out the owner's.
+**When the Vault is read-only** (our call): during a freeze, a SIM-change block, or the 24 hours after a PIN reset, the customer can see the Vault but cannot add, remove or change the default card. During a PIN lock it stays closed until the PIN is reset, since opening it needs the PIN (D-156 item 6). Someone who has just reset the PIN therefore cannot put in their own card or take out the owner's.
 
 ## Paying for an order
 
@@ -100,7 +100,7 @@ Removed: the wallet balance, top-ups (`topup` links, `createTopUpLink`), wallet 
 - Spent points on a refunded order come back as points; the card gets back only the cash part.
 - Above the post-reset cap, the whole order goes by payment link.
 
-Marked "our call" in the text: the Vault being read-only during a freeze, lock, SIM-change block or the 24 hours after a reset; points applied before the PIN; a card chosen on the payment page being for that order only, and saving a new one needing a tick; referral codes; a points balance going below zero after a clawback; how the monthly budget counts. The owner may change any of them.
+Marked "our call" in the text: the Vault being read-only during a freeze, SIM-change block or the 24 hours after a reset (closed during a lock, D-156 item 6); points applied before the PIN; a card chosen on the payment page being for that order only, and saving a new one needing a tick; referral codes; a points balance going below zero after a clawback; how the monthly budget counts. The owner may change any of them.
 
 ## Left to the builder, or to confirm
 

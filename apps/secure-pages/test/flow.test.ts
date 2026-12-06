@@ -49,6 +49,9 @@ describe("PAGE_FOR_PURPOSE", () => {
     expect(PAGE_FOR_PURPOSE.passkey_register).toBe("invalid");
     expect(PAGE_FOR_PURPOSE.topup).toBe("retired");
   });
+  it("opens a Vault link on a 'not ready yet' page until the Vault page is built (D-156 item 5)", () => {
+    expect(PAGE_FOR_PURPOSE.vault).toBe("not_ready");
+  });
 });
 
 describe("setupPinStep (D-147)", () => {
@@ -164,7 +167,7 @@ describe("otpPurposeFor (the code a link's page asks for, as auth-security's LIN
     expect(otpPurposeFor(purpose)).toBe(otp);
   });
   it("gives no code for a link that cannot take one (never a guessed purpose)", () => {
-    for (const purpose of ["track", "pay_link", "clients", "not_me", "topup"] as const)
+    for (const purpose of ["track", "pay_link", "clients", "not_me", "topup", "vault"] as const)
       expect(otpPurposeFor(purpose)).toBeUndefined();
   });
 });

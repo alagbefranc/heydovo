@@ -79,8 +79,11 @@ export interface MethodSpec<
   /**
    * How a repeated write stays safe. "key": the input carries `idempotencyKey` (the default for
    * writes). "token": a single-use token, code or approval in the input already makes it safe.
+   * "counted": a PIN check on a link that is not single-use, whose every repeat is a new try,
+   * checked and counted toward the lock, so a repeat is never free and no key may skip it
+   * (verifyVaultPin, D-156 item 9).
    */
-  idempotency?: "key" | "token";
+  idempotency?: "key" | "token" | "counted";
   /** Services allowed to call it directly. For wallet and auth-security this is the caller table. */
   callers: readonly ServiceName[];
   /** Omit for an internal method (the default). */
@@ -101,10 +104,13 @@ export interface MethodSpec<
   deprecated?: Deprecation;
 }
 
-/** `since` is a calendar date (YYYY-MM-DD); `use` names the method that replaces it. */
+/**
+ * `since` is a calendar date (YYYY-MM-DD); `use` names the method that replaces it. A method going
+ * with nothing in its place (D-156: the wallet's balance and closing) names none, and its note says why.
+ */
 export interface Deprecation {
   since: string;
-  use: string;
+  use?: string;
 }
 
 export interface MethodDef<
@@ -118,7 +124,7 @@ export interface MethodDef<
   version: number;
   status: ContractStatus;
   kind: "read" | "write";
-  idempotency: "key" | "token" | "none";
+  idempotency: "key" | "token" | "counted" | "none";
   exposure: "internal" | "web-facing";
   callers: readonly ServiceName[];
   web: WebRoute | undefined;

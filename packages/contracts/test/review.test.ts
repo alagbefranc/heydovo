@@ -65,7 +65,9 @@ function methodsTable(service: string): string[] {
         ? "read"
         : def.idempotency === "key"
           ? "write"
-          : "write (single-use token)";
+          : def.idempotency === "counted"
+            ? "write (no key: every try counted)"
+            : "write (single-use token)";
     const secrets = [
       ...def.sensitive.map((f) => `in: ${f}`),
       ...def.sensitiveOutput.map((f) => `out: ${f}`),
@@ -73,7 +75,9 @@ function methodsTable(service: string): string[] {
     const deprecated =
       def.deprecated === undefined
         ? ""
-        : `**Deprecated since ${def.deprecated.since}: use \`${def.deprecated.use}\`.** `;
+        : def.deprecated.use === undefined
+          ? `**Deprecated since ${def.deprecated.since}, nothing in its place.** `
+          : `**Deprecated since ${def.deprecated.since}: use \`${def.deprecated.use}\`.** `;
     return `| \`${def.name}\` | ${safety} | ${cell(exposure(def))} | ${list(def.callers)} | ${cell(describeSchema(def.input))} | ${cell(describeSchema(def.output))} | ${list(secrets)} | ${def.shape} | ${cell(deprecated + (def.note ?? ""))} |`;
   });
   return [

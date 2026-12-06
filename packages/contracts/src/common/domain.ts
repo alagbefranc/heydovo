@@ -159,7 +159,11 @@ export const BookingStatus = z
   ])
   .meta({ id: "BookingStatus" });
 
-/** How the total is paid: the wallet part (approved with the PIN) and the payment-link part. */
+/**
+ * How the total is paid: the part approved with the PIN (`walletCents`, now a hold on a saved card,
+ * D-089) and the payment-link part. Never both since D-089 item 4. Going (D-156): it becomes a
+ * saved-card hold or a payment link, plus the points used, once every reader has moved.
+ */
 export const PaymentPlan = z
   .strictObject({ walletCents: Cents, linkCents: Cents })
   .meta({ id: "PaymentPlan" });
@@ -269,8 +273,26 @@ export const LinkPurpose = z
      * action is `freeze`, a staff-only freeze; neither copy reverts the change (D-096 item 6).
      */
     "factor_undo",
+    /**
+     * The Vault page (D-089 item 2, D-091 item 2, D-156): the customer's saved cards and Dovo
+     * Points. Made only by wallet-payments-service (`createVaultLink`), texted by our code when the
+     * customer asks; 15 minutes. Opening it and every change need the PIN (`verifyVaultPin`), each
+     * PIN giving a one-time pass for that one action. `topup` goes once no caller makes one (D-156).
+     */
+    "vault",
   ])
   .meta({ id: "LinkPurpose" });
+
+/**
+ * What a PIN on the Vault page allows (D-156 item 3): opening it, starting to add a card, making a
+ * card the default, removing one. Each PIN gives a one-time pass for one action (and one card).
+ */
+export const VaultAction = z
+  .enum(["open", "add_card", "set_default", "remove_card"])
+  .meta({ id: "VaultAction" });
+
+/** The two Vault actions that name a card. */
+export const VAULT_CARD_ACTIONS = ["set_default", "remove_card"] as const;
 
 export const OtpPurpose = z
   .enum([
@@ -311,6 +333,7 @@ export const VendorStaffRole = z
 
 /** What a staff approval can be for (§20). */
 export const StaffApprovalAction = z
+  // `close_wallet` goes with closing a wallet (D-089, D-156) once no caller asks for it.
   .enum(["refund", "lift_block", "chargeback_evidence", "close_wallet"])
   .meta({ id: "StaffApprovalAction" });
 
@@ -330,6 +353,7 @@ export const ReviewItemKind = z
     "inactive_reset",
     /** A photo refund past the per-customer limits: staff review it, it is not refused (2026-11-30). */
     "photo_refund_review",
+    /** Goes with closing a wallet (D-089, D-156) once no item of this kind is open. */
     "wallet_close_remainder",
     "erasure_overdue",
   ])
@@ -350,6 +374,7 @@ export type BookingStatus = z.infer<typeof BookingStatus>;
 export type Totals = z.infer<typeof Totals>;
 export type PaymentPlan = z.infer<typeof PaymentPlan>;
 export type LinkPurpose = z.infer<typeof LinkPurpose>;
+export type VaultAction = z.infer<typeof VaultAction>;
 export type BlockKind = z.infer<typeof BlockKind>;
 export type StaffRole = z.infer<typeof StaffRole>;
 export type VendorStaffRole = z.infer<typeof VendorStaffRole>;

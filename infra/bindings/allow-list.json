@@ -4,7 +4,7 @@
     "Checked against every Worker's wrangler.jsonc by scripts/check-bindings.mjs in CI. The wallet's rows are",
     "WALLET_ENTRYPOINTS in packages/contracts (a test there keeps them equal). auth-security's three web",
     "entrypoints (SecurePagesApi, VendorPortalApi, AdminPortalApi: packages/contracts WEB_ENTRYPOINT) are bound",
-    "by api-gateway alone (step 5); its WalletApi (redeemApproval; createSecureLink for topup and pay_link) by",
+    "by api-gateway alone (step 5); its WalletApi (redeemApproval; createSecureLink for topup, pay_link and vault, D-156) by",
     "wallet-payments-service alone and its OrderBookingApi (getSpendAllowance; createSecureLink for pin_approve",
     "and track) by order-booking-service alone (D-085 item 3 and reading 3, step 6 slice 3); its AgentApi (createSecureLink for setup, pin_reset, not_me, unfreeze and factor; the command policy and signals; action records: packages/contracts AUTH_AGENT_ENTRYPOINT) by agent-orchestrator alone (D-128 item 2); its other entrypoints",
     "are named as they are built: until then no Worker may bind those, so a binding added early fails the check.",
@@ -25,6 +25,7 @@
       "OrderBookingApi": ["order-booking-service"],
       "AdminApi": ["admin-service"],
       "AgentReadApi": ["agent-orchestrator", "mcp-connector-service"],
+      "AgentApi": ["agent-orchestrator"],
       "UserServiceApi": ["user-service"],
       "SecurePagesApi": ["api-gateway"],
       "VendorPortalApi": ["api-gateway"]

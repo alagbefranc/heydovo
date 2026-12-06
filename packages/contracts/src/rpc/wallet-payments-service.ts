@@ -9,6 +9,7 @@ import {
   HttpsUrl,
   IdempotencyKey,
   IsoUtc,
+  OneTimeSecret,
   page,
   PageRequest,
   Period,
@@ -30,6 +31,65 @@ export const PaymentClientSecret = z
   .max(200)
   .regex(/^pi_.+_secret_.+$/)
   .meta({ id: "PaymentClientSecret" });
+
+/**
+ * A Stripe SetupIntent's client secret (`seti_…_secret_…`), handed only to the Vault page that
+ * started adding a card, so Stripe's card form can save it (D-089, D-156). Never logged, stored or
+ * put in a URL; the card is saved by the verified `setup_intent.succeeded` webhook, never by a page.
+ */
+export const SetupClientSecret = z
+  .string()
+  .max(200)
+  .regex(/^seti_.+_secret_.+$/)
+  .meta({ id: "SetupClientSecret" });
+
+/**
+ * A saved card as anyone outside Stripe sees it (D-089, D-091 item 7): the Vault's own id, the
+ * brand, the last 4 digits and the expiry. Never a card number or a Stripe id.
+ */
+export const SavedCard = z
+  .object({
+    cardId: Uuid,
+    /** Stripe's brand name, for example "visa" or "mastercard". */
+    brand: text(20),
+    last4: z.string().regex(/^\d{4}$/),
+    expMonth: z.int().min(1).max(12),
+    expYear: z.int().min(2000).max(2100),
+  })
+  .meta({ id: "SavedCard" });
+
+/**
+ * The customer's saved cards in the Vault, after the PIN; at most one is the default. The cap of 10
+ * (D-156 item 7) is kept where a card is saved, never by this list: a Vault over it (a card saved
+ * before the cap) still opens, so a card can be removed.
+ */
+const SavedCards = z
+  .array(SavedCard.extend({ isDefault: z.boolean() }))
+  .refine((cards) => cards.filter((card) => card.isDefault).length <= 1, {
+    message: "At most one default card",
+  });
+
+/**
+ * The saved cards on the approve page, before the PIN: brand and last 4 only. The expiry month is
+ * support's identity check (docs/AUTH.md §2, D-091 item 1), so it stays behind the PIN (getVault)
+ * and never shows on a link alone.
+ */
+const CardChoices = z
+  .array(
+    SavedCard.pick({ cardId: true, brand: true, last4: true }).extend({ isDefault: z.boolean() }),
+  )
+  .refine((cards) => cards.filter((card) => card.isDefault).length <= 1, {
+    message: "At most one default card",
+  });
+
+/**
+ * The Dovo Points the Vault shows (D-089 item 5): the balance (below zero after a clawback, our
+ * call) and the points still arriving, 7 days after an order completes.
+ */
+const VaultPoints = z.object({
+  balance: z.int().min(-10_000).max(10_000),
+  arriving: z.array(z.object({ points: z.int().min(1).max(1000), arrivesAt: IsoUtc })).max(50),
+});
 
 /**
  * wallet-payments-service: the only service that moves money (docs/ALGORITHMS.md §3, §6, §12, §13,
@@ -129,6 +189,9 @@ const StatementLine = z.object({
 
 export const walletPaymentsMethods = defineMethods("wallet-payments-service", {
   getBalance: {
+    // D-156: no balance any more (D-089); answers 0 until its callers move. The points balance
+    // comes with the points work.
+    deprecated: { since: "2026-12-06" },
     kind: "read",
     callers: [
       "agent-orchestrator",
@@ -142,10 +205,12 @@ export const walletPaymentsMethods = defineMethods("wallet-payments-service", {
     output: z.object({ balanceCents: Cents, availableCents: Cents }),
     errors: ["NOT_FOUND"],
     shape: "mixed",
+    note: "D-156: deprecated with nothing in its place: Hey Dovo holds no balance (D-089). It answers 0 until agent-orchestrator, order-booking and user-service stop calling it; the Dovo Points balance is the points work's read.",
   },
 
   createTopUpLink: {
     kind: "write",
+    deprecated: { since: "2026-12-06", use: "createVaultLink" },
     callers: ["agent-orchestrator", "mcp-connector-service"],
     // The top-up page calls the same method: api-gateway resolves the page's link token through
     // auth-security (purpose `topup`) and supplies the user. The wallet never sees the token.
@@ -158,7 +223,116 @@ export const walletPaymentsMethods = defineMethods("wallet-payments-service", {
     output: z.object({ url: HttpsUrl, expiresAt: IsoUtc }),
     errors: ["LIMIT_EXCEEDED", "ACCOUNT_FROZEN", "USER_NOT_VERIFIED"],
     shape: "mixed",
-    note: "One name, two destinations: from the agent the URL is the secure top-up page; from that page it is Stripe Checkout. Confirm at the wallet step.",
+    note: "D-156: deprecated for createVaultLink; refuses LIMIT_EXCEEDED since D-089 (no top-ups). One name, two destinations: from the agent the URL is the secure top-up page; from that page it is Stripe Checkout.",
+  },
+
+  createVaultLink: {
+    kind: "write",
+    callers: ["agent-orchestrator"],
+    // D-156 item 2: the agent asks ("show my Vault"); the wallet mints the `vault` link at
+    // auth-security and our code texts it. The URL never goes to the model or to Muse.
+    input: z.strictObject({ userId: Uuid, idempotencyKey: IdempotencyKey }),
+    output: z.object({ url: HttpsUrl, expiresAt: IsoUtc }),
+    errors: ["PIN_LOCKED", "PIN_RESET_REQUIRED", "NOT_FOUND", "RATE_LIMITED"],
+    sensitiveOutput: ["url"],
+    shape: "designed",
+    note: "D-156. 15 minutes (D-091 item 2). Made while the Vault is read-only too (a freeze, a block, after a reset: the customer can still look); refused when the PIN is locked or never set, since the Vault opens only with the PIN (PIN_LOCKED, PIN_RESET_REQUIRED: Dovo offers the reset instead; D-156 item 6: a locked PIN keeps the Vault closed until the reset). Capped like every link texted on words nobody verified (D-081 C13: RATE_LIMITED), so a model asked again and again cannot flood the customer with live links.",
+  },
+
+  getVault: {
+    // A write: it redeems the one-time pass, which makes a repeat safe by itself (used once, D-156
+    // item 3): a repeat is APPROVAL_INVALID, and after a lost answer the page asks for the PIN again.
+    kind: "write",
+    idempotency: "token",
+    callers: [],
+    // The Vault page, after the PIN (D-156 item 3): the gateway resolves the `vault` link and
+    // supplies the user; the wallet redeems the pass (action `open`) with auth-security first.
+    web: viaLink(["vault"], { supplied: ["userId"] }),
+    input: z.strictObject({ userId: Uuid, vaultPass: OneTimeSecret }),
+    output: z.object({ cards: SavedCards, points: VaultPoints }),
+    errors: ["APPROVAL_INVALID"],
+    sensitive: ["vaultPass"],
+    shape: "designed",
+    note: "D-156. Only brand, last 4, expiry and the default of each card (D-091 item 7). The pass is used once (D-156 item 3): a repeat with it is APPROVAL_INVALID, so a replayed request shows nothing, and after a lost answer the page asks for the PIN again. Nothing of the answer is stored. The referral code shown in the Vault (D-089) comes with the points work.",
+  },
+
+  startCardSetup: {
+    // Made safe by its pass, as getVault (used once, D-156 item 3): a repeat is APPROVAL_INVALID,
+    // so the SetupIntent's secret is never stored for a replay to collect.
+    kind: "write",
+    idempotency: "token",
+    callers: [],
+    // Adding a card (D-156 item 3): a Stripe Customer if needed and a SetupIntent; the page confirms
+    // it with Stripe's card form. The pass's action is `add_card`.
+    web: viaLink(["vault"], { supplied: ["userId"] }),
+    input: z.strictObject({ userId: Uuid, vaultPass: OneTimeSecret }),
+    output: z.object({ clientSecret: SetupClientSecret }),
+    errors: ["APPROVAL_INVALID", "LIMIT_EXCEEDED"],
+    sensitive: ["vaultPass"],
+    sensitiveOutput: ["clientSecret"],
+    shape: "designed",
+    note: "D-156. A customer keeps at most 10 saved cards (D-156 item 7): an 11th is refused here (LIMIT_EXCEEDED). The webhook checks the cap again, so two setups started together cannot pass the cap. The card is saved only by the verified `setup_intent.succeeded` webhook, never by the page. The pass is used once: a repeat is APPROVAL_INVALID, and after a lost answer the page asks for the PIN again (a SetupIntent left unconfirmed adds nothing). The client secret is never logged or stored.",
+  },
+
+  setDefaultCard: {
+    kind: "write",
+    callers: [],
+    web: viaLink(["vault"], { supplied: ["userId"] }),
+    input: z.strictObject({
+      userId: Uuid,
+      cardId: Uuid,
+      vaultPass: OneTimeSecret,
+      idempotencyKey: IdempotencyKey,
+    }),
+    output: Ack,
+    errors: ["APPROVAL_INVALID", "NOT_FOUND"],
+    sensitive: ["vaultPass"],
+    shape: "designed",
+    note: "D-156. The pass's action is `set_default`, bound to this card. A same-key repeat gets the wallet's stored answer once the change was made, the pass not redeemed again; if it was not made, nothing is stored and the repeat redeems the pass anew, which is refused (APPROVAL_INVALID) once the pass was used, and the page asks for the PIN again. The answer stays `Ack`, with no card data, since it is kept for that repeat.",
+  },
+
+  removeCard: {
+    kind: "write",
+    callers: [],
+    web: viaLink(["vault"], { supplied: ["userId"] }),
+    input: z.strictObject({
+      userId: Uuid,
+      cardId: Uuid,
+      vaultPass: OneTimeSecret,
+      idempotencyKey: IdempotencyKey,
+    }),
+    output: Ack,
+    errors: ["APPROVAL_INVALID", "NOT_FOUND", "OPEN_HOLDS"],
+    sensitive: ["vaultPass"],
+    shape: "designed",
+    note: "D-156. The pass's action is `remove_card`, bound to this card. Refused while any hold of the customer's is open (OPEN_HOLDS; the wallet's rule since step 12, services/wallet-payments-service/src/vault.ts); removing the default makes the next card the default. A same-key repeat gets the wallet's stored answer once the change was made, the pass not redeemed again; if it was not made, nothing is stored and the repeat redeems the pass anew, which is refused (APPROVAL_INVALID) once the pass was used, and the page asks for the PIN again. The answer stays `Ack`, with no card data, since it is kept for that repeat.",
+  },
+
+  listCards: {
+    kind: "read",
+    callers: [],
+    // The approve page (D-156 item 1, D-089 "Paying for an order"): "Paying with Visa •••• 4242 ·
+    // change" before the PIN; the gateway resolves the `pin_approve` link and supplies the user.
+    web: viaLink(["pin_approve"], { supplied: ["userId"] }),
+    input: z.strictObject({ userId: Uuid }),
+    output: z.object({ cards: CardChoices }),
+    errors: [],
+    shape: "designed",
+    note: "D-156. The card chosen here is for this order only and travels with the PIN (`verifyPin.savedCardId`, bound by `redeemApproval`). Brand, last 4 and the default only: no expiry before the PIN (docs/AUTH.md §2's identity check).",
+  },
+
+  getDefaultCard: {
+    kind: "read",
+    callers: ["order-booking-service"],
+    // D-156 item 1: order-booking chooses PIN or pay link (a saved card is needed for the PIN) and
+    // names the card in the summary's payment line (D-134).
+    input: z.strictObject({ userId: Uuid }),
+    output: z.object({
+      card: SavedCard.pick({ cardId: true, brand: true, last4: true }).nullable(),
+    }),
+    errors: [],
+    shape: "designed",
+    note: "D-156. `card: null` when the customer has no saved card (every plan is then a pay link). The id, brand and last 4 only: the summary needs no more (`DraftCard`), and the expiry month is support's identity check (docs/AUTH.md §2), kept by the wallet.",
   },
 
   hold: {
@@ -378,6 +552,8 @@ export const walletPaymentsMethods = defineMethods("wallet-payments-service", {
 
   closeWallet: {
     kind: "write",
+    // D-156: no wallet to close (D-089); closing an account removes the saved cards (D-091 item 4).
+    deprecated: { since: "2026-12-06" },
     callers: ["user-service", "admin-service"],
     // The owner's own request from the privacy page: api-gateway calls it only when the page's link
     // was confirmed with an OTP (D-021, AUTH.md §2), and supplies the verified user.
@@ -399,7 +575,7 @@ export const walletPaymentsMethods = defineMethods("wallet-payments-service", {
     ],
     sensitive: ["approvalIds"],
     shape: "mixed",
-    note: "The owner's own closing (the privacy page, or user-service closing the account): the wallet first confirms the OTP step with auth-security.verifyStepUp(userId, close_wallet), else OTP_REQUIRED; it never sees a link token (D-038). A staff closing needs no step-up: the redeemed approvals are its proof, whether admin-service calls directly or user-service passes the approvals on for a staff account closing.",
+    note: "D-156: deprecated with nothing in its place: there is no wallet to close (D-089); closing an account removes the saved cards at Stripe and cancels the points (D-091 item 4). It refunds nothing until user-service and admin-service stop calling it. The owner's own closing (the privacy page, or user-service closing the account): the wallet first confirms the OTP step with auth-security.verifyStepUp(userId, close_wallet), else OTP_REQUIRED; it never sees a link token (D-038). A staff closing needs no step-up: the redeemed approvals are its proof, whether admin-service calls directly or user-service passes the approvals on for a staff account closing.",
   },
 
   getVendorStatement: {
@@ -568,6 +744,7 @@ export const WALLET_ENTRYPOINTS = {
       "refund",
       "compensateVendor",
       "getBalance",
+      "getDefaultCard",
     ],
   },
   AdminApi: {
@@ -587,10 +764,23 @@ export const WALLET_ENTRYPOINTS = {
     boundBy: ["agent-orchestrator", "mcp-connector-service"],
     methods: ["getBalance", "createTopUpLink"],
   },
+  // D-156 item 2: the Vault link, for agent-orchestrator alone (no link goes to Muse), so not on
+  // AgentReadApi, which the MCP connector also binds.
+  AgentApi: { boundBy: ["agent-orchestrator"], methods: ["createVaultLink"] },
   UserServiceApi: { boundBy: ["user-service"], methods: ["getBalance", "closeWallet"] },
   SecurePagesApi: {
     boundBy: ["api-gateway"],
-    methods: ["createTopUpLink", "getCheckoutUrl", "getPaymentSession", "closeWallet"],
+    methods: [
+      "createTopUpLink",
+      "getCheckoutUrl",
+      "getPaymentSession",
+      "closeWallet",
+      "getVault",
+      "startCardSetup",
+      "setDefaultCard",
+      "removeCard",
+      "listCards",
+    ],
   },
   VendorPortalApi: {
     boundBy: ["api-gateway"],

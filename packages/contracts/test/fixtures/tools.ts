@@ -52,6 +52,10 @@ export const TOOL_FIXTURES: {
       { ...onboarding, userId: sample.userId },
     ],
   },
+  show_vault: {
+    valid: [{}],
+    invalid: [{ userId: sample.userId }, { url: "https://heydovo.com/l/abc123" }],
+  },
   send_setup_link: {
     valid: [{}],
     invalid: [{ phone: sample.phone }, { purpose: "pin_reset" }],

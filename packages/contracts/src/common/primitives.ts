@@ -111,6 +111,17 @@ export const ButtonToken = z
   .regex(/^[A-Za-z0-9_-]{22}$/)
   .meta({ id: "ButtonToken" });
 
+/**
+ * A one-time secret of 32 random bytes, base64url, handed to one browser only: the pass of a
+ * passkey check (`finishPasskeyCheck`) or of an emailed code (`finishEmailCode`), the ticket that
+ * registers a passkey (`setPin` on a `setup` link), or the pass of a PIN on the Vault page
+ * (`verifyVaultPin`, D-156). Only its SHA-256 is kept; it lives 5 minutes and is used once (D-093).
+ */
+export const OneTimeSecret = z
+  .string()
+  .regex(/^[A-Za-z0-9_-]{43}$/)
+  .meta({ id: "OneTimeSecret" });
+
 /** A transaction PIN. Travels only from the secure page to auth-security (§7). */
 export const Pin = z
   .string()

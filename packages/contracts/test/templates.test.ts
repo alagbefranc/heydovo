@@ -54,6 +54,8 @@ const CUSTOMER_KEYS = [
   "onboarding.ask_name",
   "onboarding.not_served",
   "onboarding.setup_link",
+  "onboarding.vault_offer",
+  "vault.link",
 ];
 
 const VENDOR_KEYS = [
@@ -195,9 +197,9 @@ describe("template registry", () => {
     ).toBe(false);
   });
 
-  it("has exactly the 56 documented keys", () => {
+  it("has exactly the 58 documented keys", () => {
     expect(Object.keys(TEMPLATES).sort()).toEqual([...CUSTOMER_KEYS, ...VENDOR_KEYS].sort());
-    expect(ALL_TEMPLATES).toHaveLength(56);
+    expect(ALL_TEMPLATES).toHaveLength(58);
   });
 
   it("puts each key in the right audience", () => {

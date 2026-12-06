@@ -21,9 +21,15 @@ describe("retry policy", () => {
     }
   });
 
-  it("single-use token writes are never retried, checkSecretExposure included", () => {
+  it("single-use token writes and counted PIN checks are never retried, checkSecretExposure included", () => {
     expect(auth.checkSecretExposure.idempotency).toBe("token");
-    for (const def of ALL_METHODS.filter((method) => method.idempotency === "token")) {
+    // A counted PIN check (D-156 item 9): a second try would count a wrong PIN twice.
+    expect(auth.verifyVaultPin.idempotency).toBe("counted");
+    const unkeyed = ALL_METHODS.filter(
+      (m) => m.idempotency === "token" || m.idempotency === "counted",
+    );
+    expect(unkeyed).toContain(auth.verifyVaultPin);
+    for (const def of unkeyed) {
       expect(retryPolicy(def, "same-key-once").retries, def.id).toBe(0);
     }
     expect(retryPolicy(auth.verifyPin).retries).toBe(0);

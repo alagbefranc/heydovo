@@ -21,6 +21,7 @@ const NAMES = [
   "confirm_booking",
   "get_balance",
   "create_topup_link",
+  "show_vault",
   "track",
   "cancel",
   "switch_fulfilment",
@@ -103,7 +104,7 @@ function fieldNames(schema: unknown, out: string[] = []): string[] {
 }
 
 describe("the agent tools", () => {
-  it("are exactly the 22 tools of docs/CONTRACTS.md", () => {
+  it("are exactly the 23 tools of docs/CONTRACTS.md", () => {
     expect(Object.keys(AGENT_TOOLS).sort()).toEqual([...NAMES].sort());
     for (const [name, def] of Object.entries(AGENT_TOOLS)) expect(def.name).toBe(name);
   });
@@ -112,12 +113,16 @@ describe("the agent tools", () => {
     for (const name of Object.keys(fixtures)) expect(NAMES).toContain(name);
   });
 
-  it("reach only getBalance and createTopUpLink in the wallet", () => {
+  it("reach only getBalance, createTopUpLink and createVaultLink in the wallet (D-156)", () => {
     const wallet = tools
       .flatMap((def) => def.calls)
       .filter((call) => call.startsWith("wallet-payments-service."));
     expect(new Set(wallet)).toEqual(
-      new Set(["wallet-payments-service.getBalance", "wallet-payments-service.createTopUpLink"]),
+      new Set([
+        "wallet-payments-service.getBalance",
+        "wallet-payments-service.createTopUpLink",
+        "wallet-payments-service.createVaultLink",
+      ]),
     );
   });
 });

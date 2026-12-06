@@ -43,6 +43,12 @@ import {
 type Method = keyof typeof walletPaymentsMethods;
 type Work = (deps: Deps, input: never, correlationId: string) => Promise<unknown>;
 
+/**
+ * The Vault's methods are in the contract (D-156) but not built here yet: each answers UNAVAILABLE
+ * until this service's own PR puts src/vault.ts behind them (D-156 item 5, the handoff's Task 1).
+ */
+const notBuiltYet: Work = () => Promise.reject(refuse("UNAVAILABLE"));
+
 const METHODS: Record<Method, Work> = {
   getBalance: () => getBalance(),
   createTopUpLink: () => createTopUpLink(),
@@ -70,6 +76,13 @@ const METHODS: Record<Method, Work> = {
     getVendorEarnings(deps, input),
   getChargebackCase: (deps, input: { caseId: string }) => getChargebackCase(deps, input),
   submitChargebackEvidence,
+  createVaultLink: notBuiltYet,
+  getVault: notBuiltYet,
+  startCardSetup: notBuiltYet,
+  setDefaultCard: notBuiltYet,
+  removeCard: notBuiltYet,
+  listCards: notBuiltYet,
+  getDefaultCard: notBuiltYet,
 };
 
 const ANY_METHOD: readonly string[] = [
