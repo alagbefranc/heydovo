@@ -271,7 +271,7 @@ export const walletPaymentsMethods = defineMethods("wallet-payments-service", {
     sensitive: ["vaultPass"],
     sensitiveOutput: ["clientSecret"],
     shape: "designed",
-    note: "D-156. A customer keeps at most 10 saved cards (D-156 item 7): an 11th is refused here (LIMIT_EXCEEDED). The webhook checks the cap again, so two setups started together cannot pass the cap. The card is saved only by the verified `setup_intent.succeeded` webhook, never by the page. The pass is used once: a repeat is APPROVAL_INVALID, and after a lost answer the page asks for the PIN again (a SetupIntent left unconfirmed adds nothing). The client secret is never logged or stored.",
+    note: "D-156. A customer keeps at most 10 saved cards (D-156 item 7): an 11th is refused here (LIMIT_EXCEEDED). The webhook checks the cap again, so two setups started together cannot pass the cap, and asks auth-security whether the Vault may still change (D-156 item 12): when it may not right now (a freeze, a SIM-change block, the 24 hours after a reset, a lock) or the PIN was reset or changed since the setup began, it saves no card and detaches the payment method at Stripe; when auth-security cannot answer, it answers 500 so Stripe redelivers, saving and detaching nothing. The card is saved only by the verified `setup_intent.succeeded` webhook, never by the page. The pass is used once: a repeat is APPROVAL_INVALID, and after a lost answer the page asks for the PIN again (a SetupIntent left unconfirmed adds nothing). The client secret is never logged or stored.",
   },
 
   setDefaultCard: {

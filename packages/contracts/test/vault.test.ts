@@ -125,8 +125,17 @@ describe("the Vault page (D-156 items 1 and 3)", () => {
     // Saving happens in the webhook, which counts again; the secret goes to the page only.
     expect(wallet.startCardSetup.note).toMatch(/The webhook checks the cap again/);
     expect(wallet.startCardSetup.note).toMatch(/never logged or stored/);
-    // How the webhook enforces the read-only Vault for an earlier secret is open (docs/PENDING.md).
-    expect(wallet.startCardSetup.note).not.toMatch(/state again|saves no card/);
+    // A secret given out earlier saves no card once the Vault may no longer change (D-156 item 12).
+    expect(wallet.startCardSetup.note).toMatch(
+      /asks auth-security whether the Vault may still change \(D-156 item 12\)/,
+    );
+    // Right now (a freeze, a SIM-change block, the 24 hours after a reset, a lock), or a PIN reset
+    // or change since the setup began; and closed when auth-security cannot answer (D-156 readings).
+    expect(wallet.startCardSetup.note).toMatch(
+      /the 24 hours after a reset, a lock\) or the PIN was reset or changed since the setup began/,
+    );
+    expect(wallet.startCardSetup.note).toMatch(/saves no card and detaches the payment method/);
+    expect(wallet.startCardSetup.note).toMatch(/answers 500 so Stripe redelivers/);
     const cards = (wallet.getVault.output as z.ZodObject).shape["cards"] as z.ZodType;
     const card = (n: number) => ({ cardId: id(500 + n), brand: "visa", last4: "4242", expMonth: 1, expYear: 2030, isDefault: n === 0 });
     expect(cards.safeParse(Array.from({ length: 10 }, (_, n) => card(n))).success).toBe(true);
@@ -180,10 +189,13 @@ describe("the PIN on the Vault page (D-156 item 3)", () => {
     );
     expect(verify.note).toMatch(/a right PIN clears the count but not them \(D-156 item 10\)/);
     // Per link: links live at the same time share the count, links one after another do not (final
-    // check M1); whether a PIN reset clears them is the owner's (docs/PENDING.md, final check M2).
+    // check M1); a PIN reset clears them (D-156 item 13).
     expect(verify.note).toMatch(/at most 4 wrong tries per link that do not lock the PIN/);
+    // A reset starts the count afresh, so a live link gives up to 4 more against the new PIN.
+    expect(verify.note).toMatch(/up to 4 more against the new PIN/);
     expect(verify.note).toMatch(/links live at the same time share those 4/);
-    expect(verify.note).not.toMatch(/however many links|PIN reset clears them/);
+    expect(verify.note).not.toMatch(/however many links/);
+    expect(verify.note).toMatch(/A PIN reset clears them \(D-156 item 13\)/);
     expect([...verify.sensitive].sort()).toEqual(["pin", "token"]);
     expect(verify.sensitiveOutput).toEqual(["vaultPass"]);
     expect(keys(verify.output)).toEqual(["expiresAt", "vaultPass"]);
@@ -229,13 +241,13 @@ describe("the PIN on the Vault page (D-156 item 3)", () => {
       redeem.input.safeParse({ ...ok, bound: { userId: UUID, action: "set_default" } }).success,
     ).toBe(false);
     // A pass redeems once: the wallet keys a redemption by its own call, so a page's repeat is
-    // refused; and a lock since the PIN refuses every action (D-156 item 6). Whether a reset or a
-    // change since the PIN voids a pass is the owner's (docs/PENDING.md), so the note does not say.
+    // refused; a lock since the PIN refuses every action (D-156 item 6), and so does a PIN reset or
+    // change since it (D-156 item 11).
     expect(redeem.note).toMatch(/never by a value the page sends/);
     expect(redeem.note).toMatch(
       /once the PIN is locked or needs a reset since the PIN \(D-156 item 6\)/,
     );
-    expect(redeem.note).not.toMatch(/changed or reset since/);
+    expect(redeem.note).toMatch(/or was reset or changed since the PIN \(D-156 item 11\)/);
   });
 });
 
