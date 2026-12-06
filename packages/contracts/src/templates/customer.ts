@@ -546,16 +546,16 @@ export const customerTemplates = defineTemplates({
     vars: z.strictObject({ url: HttpsUrl, amountCents: PositiveCents, expiresMinutes: Minutes }),
     text: {
       en: (v) =>
-        `Pay ${money(v.amountCents, "en")} by card on this secure page: ${v.url} (expires in ${v.expiresMinutes} min).`,
+        `Review your order and pay ${money(v.amountCents, "en")} here: ${v.url} (expires in ${v.expiresMinutes} min).`,
       fr: (v) =>
-        `Payez ${money(v.amountCents, "fr")} par carte sur cette page sécurisée : ${v.url} (expire dans ${v.expiresMinutes} min).`,
+        `Vérifiez votre commande et payez ${money(v.amountCents, "fr")} ici : ${v.url} (expire dans ${v.expiresMinutes} min).`,
     },
     rich: {
       text: {
         en: (v) =>
-          `Pay ${money(v.amountCents, "en")} by card on our secure page. The link expires in ${v.expiresMinutes} min.`,
+          `Review your order and pay ${money(v.amountCents, "en")} on our secure page. The link expires in ${v.expiresMinutes} min.`,
         fr: (v) =>
-          `Payez ${money(v.amountCents, "fr")} par carte sur notre page sécurisée. Le lien expire dans ${v.expiresMinutes} min.`,
+          `Vérifiez votre commande et payez ${money(v.amountCents, "fr")} sur notre page sécurisée. Le lien expire dans ${v.expiresMinutes} min.`,
       },
       buttons: [{ kind: "open_link", label: { en: "Pay now", fr: "Payer" } }],
     },

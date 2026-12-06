@@ -1,20 +1,34 @@
 import { walletPaymentsEvents } from "@heydovo/contracts";
 import type { RefType } from "@heydovo/contracts";
 
-import { emit, keyedWrite, stableId, SYSTEM } from "./deps";
+import { DAY_MS, emit, keyedWrite, stableId, SYSTEM } from "./deps";
 import type { Deps } from "./deps";
 import { linkPaidLines } from "./ledger";
 import { stripeRefusal } from "./payments";
 import { refuse } from "./refuse";
-import type { LinkRow, Part, Tx } from "./store";
+import { StripeError } from "./stripe";
+import type { HoldRow, LinkRow, Part, Tx } from "./store";
 
 /**
- * Pay by link (D-076): a Stripe Checkout Session on the platform's account, CAD, with the order's
- * ids as metadata and `transfer_group` set to the order. Paid at once; the wallet holds the money
- * in `user_hold:{holdId}` until the charge at fulfilment (§6). The session lives 30 minutes and a
- * minute (Stripe's minimum is 30), in step with the `pay_link` link's 30 minutes (D-087 item 4).
+ * Pay by link. Two ways, chosen by PAY_LINK_MODE (D-152):
+ * - `checkout` (D-076, and every link opened before D-152): a Stripe Checkout Session on the
+ *   platform's account, CAD, with the order's ids as metadata and `transfer_group` set to the
+ *   order. Paid at once; the wallet holds the money in `user_hold:{holdId}` until the charge at
+ *   fulfilment (§6). The session lives 30 minutes and a minute (Stripe's minimum is 30), in step
+ *   with the `pay_link` link's 30 minutes (D-087 item 4).
+ * - `embedded` (D-152): an unconfirmed PaymentIntent the pay page confirms with Stripe's Payment
+ *   Element, and our own `pay_link` secure link (minted by auth-security, bound to the summary
+ *   hash) as the URL Dovo texts. An order's link is authorised (manual capture, hold kind
+ *   `link_auth`): captured at fulfilment, voided on release, nothing posted until the charge. A
+ *   trades booking whose slot ends more than 5 days out, or names none, is charged at once (hold
+ *   kind `link`, as Checkout), since an authorisation lasts about 7 days; one within 5 days is
+ *   authorised like an order (the 5-day rule, D-152 amendment).
  */
 const SESSION_MS = 31 * 60_000;
+/** Declines on one link before its PaymentIntent is cancelled (card testing, D-152). */
+export const LINK_MAX_FAILURES = 5;
+/** A card authorisation lasts about 7 days (customer-initiated, Stripe's default window). */
+const AUTH_WINDOW_MS = 7 * DAY_MS;
 
 async function newSession(
   deps: Deps,
@@ -53,8 +67,49 @@ async function newSession(
   }
 }
 
+/** A PaymentIntent still waiting for a card (3-D Secure included): its secret may be handed out. */
+export const AWAITING_CARD = new Set([
+  "requires_payment_method",
+  "requires_confirmation",
+  "requires_action",
+]);
+
 const live = (link: LinkRow | undefined, now: number): link is LinkRow =>
   link?.status === "open" && +link.expiresAt > now + 60_000;
+
+/**
+ * Closes an open link so it can no longer be paid. A Checkout session is expired at Stripe (which
+ * refuses a paid one: its event lands first). A PaymentIntent is closed here first, then cancelled
+ * at Stripe: Stripe cancels even an authorised one, so an authorisation that won the race (its
+ * link already paid) is never voided under its order, and one that lands after goes back (`fate`;
+ * review H1).
+ */
+async function closeAtStripe(deps: Deps, link: LinkRow) {
+  try {
+    if (link.sessionId !== undefined) {
+      await deps.stripe.expireCheckoutSession(link.sessionId);
+      return;
+    }
+    const closed = await deps.store.tx(SYSTEM, (tx) => tx.closeLink(link.id, "expired"), "write");
+    if (!closed && (await linkStatus(deps, link)) === "paid") throw refuse("LIMIT_EXCEEDED");
+    await deps.stripe.cancelPaymentIntent(
+      link.paymentIntentId ?? "",
+      `wallet:link-cancel:${link.holdId}`,
+    );
+  } catch (error) {
+    // Already paid or closed at Stripe: let its event land first.
+    stripeRefusal(error, "CONFLICT");
+  }
+}
+
+const linkStatus = (deps: Deps, link: LinkRow) =>
+  deps.store.tx(
+    SYSTEM,
+    async (tx) => (await tx.linkByPaymentIntent(link.paymentIntentId ?? ""))?.status,
+  );
+
+/** More than this before the slot ends, a booking's link is charged at once (D-152, the owner). */
+const CHARGE_AT_ONCE_MS = 5 * DAY_MS;
 
 export async function createPaymentLink(
   deps: Deps,
@@ -64,11 +119,33 @@ export async function createPaymentLink(
     refId: string;
     amountCents: number;
     part?: Part | undefined;
+    summaryHash?: string | undefined;
+    /** A booking's slot end (ISO UTC; bookings only, D-152 amendment). */
+    slotEndsAt?: string | undefined;
     idempotencyKey: string;
   },
+  correlationId: string,
 ) {
   const part = input.part ?? "order";
-  return keyedWrite(deps, {
+  const embedded = deps.payLinkMode === "embedded";
+  // Our `pay_link` link carries a live token: it is kept nowhere here, neither in the link row nor
+  // in the keyed answer (the owner, D-152 amendment; SECURITY.md: tokens hashed at rest). The answer
+  // keeps the hold id, and a retry or a reuse mints the link again under the same key: auth-security
+  // re-keys it (the earlier token stops working) and keeps its expiry.
+  const payLink = (holdId: string) =>
+    deps.auth.createPayLink(
+      {
+        userId: input.userId,
+        refType: input.refType,
+        refId: input.refId,
+        amountCents: input.amountCents,
+        summaryHash: input.summaryHash,
+        idempotencyKey: `paylink:${holdId}`,
+      },
+      correlationId,
+    );
+  let minted: { holdId: string; url: string } | undefined;
+  const answer: { url?: string; expiresAt: string; holdId?: string } = await keyedWrite(deps, {
     method: `createPaymentLink:${part}`,
     input: { ...input },
     prepare: async () => {
@@ -77,71 +154,135 @@ export async function createPaymentLink(
           (h) => h.part === part && h.status !== "released",
         ),
         link: await tx.linkFor(input.refType, input.refId, part),
+        other: await tx.linkFor(
+          input.refType,
+          input.refId,
+          part === "order" ? "delivery_extra" : "order",
+        ),
       }));
       // Already held or paid for this part: one payment per part (D-022's extra is its own part).
       if (pre.paid) throw refuse("LIMIT_EXCEEDED");
+      // The pay page answers for the ref, not the part: one open link per ref (contracts, Fable
+      // L3), so the other part's live link must be paid or expire first.
+      if (embedded && live(pre.other, deps.now())) throw refuse("LIMIT_EXCEEDED");
+      // The 5-day rule (D-152 amendment, the owner 2026-12-05), on our clock at link creation: a
+      // booking whose slot ends more than 5 days out, or that names no slot, is charged at once (a
+      // cancellation is a refund); an order, or a booking within 5 days (a past slot included), is
+      // authorised and captured at fulfilment. Checkout is always paid at once.
+      const atOnce =
+        !embedded ||
+        (input.refType === "booking" &&
+          (input.slotEndsAt === undefined ||
+            Date.parse(input.slotEndsAt) > deps.now() + CHARGE_AT_ONCE_MS));
+      const holdKind = atOnce ? ("link" as const) : ("link_auth" as const);
       if (
         live(pre.link, deps.now()) &&
         pre.link.userId === input.userId &&
-        pre.link.amountCents === input.amountCents
+        pre.link.amountCents === input.amountCents &&
+        pre.link.holdKind === holdKind &&
+        // The link is bound to the summary the customer said YES to (§8): a new one, a new link.
+        pre.link.summaryHash === input.summaryHash
       ) {
-        return {
-          reuse: pre.link,
-          session: undefined,
-          holdId: pre.link.holdId,
-          replaced: undefined,
-        };
+        return { reuse: pre.link, made: undefined, holdId: pre.link.holdId, replaced: undefined };
       }
       // A link still open for another amount or customer is closed at Stripe first, so it can
       // no longer be paid (review Medium 4); a payment that lands anyway goes back (`fate`).
       const replaced = pre.link?.status === "open" ? pre.link : undefined;
-      if (replaced !== undefined) {
-        try {
-          await deps.stripe.expireCheckoutSession(replaced.sessionId);
-        } catch (error) {
-          // Already paid or closed at Stripe: let its event land first.
-          stripeRefusal(error, "CONFLICT");
-        }
-      }
+      if (replaced !== undefined) await closeAtStripe(deps, replaced);
       const holdId = await stableId(`link:${part}:${input.idempotencyKey}`);
-      const session = await newSession(deps, {
-        holdId,
-        userId: input.userId,
-        refType: input.refType,
-        refId: input.refId,
-        part,
-        amountCents: input.amountCents,
-      });
-      return { reuse: undefined, session, holdId, replaced: replaced?.id };
+      const ids = { holdId, userId: input.userId, refType: input.refType, refId: input.refId };
+      if (!embedded) {
+        const session = await newSession(deps, { ...ids, part, amountCents: input.amountCents });
+        const made = {
+          sessionId: session.id,
+          paymentIntentId: undefined,
+          holdKind: "link" as const,
+          url: session.url,
+          expiresAt: new Date(session.expiresAt * 1000),
+        };
+        return { reuse: undefined, made, holdId, replaced: replaced?.id };
+      }
+      let pi;
+      try {
+        pi = await deps.stripe.createLinkIntent({
+          amountCents: input.amountCents,
+          capture: holdKind === "link" ? "automatic" : "manual",
+          metadata: { purpose: "order_link", ...ids, part },
+          transferGroup: input.refId,
+          // The capture mode is in the key: a retry across the 5-day line asks for a new one.
+          idempotencyKey: `wallet:link-pi:${holdId}:${holdKind}`,
+        });
+      } catch (error) {
+        stripeRefusal(error, "CONFLICT");
+      }
+      // A failure here leaves an unconfirmed PaymentIntent nobody can pay (its secret is never
+      // handed out without a link row); a retry under the same key finds the same one.
+      const link = await payLink(holdId);
+      minted = { holdId, url: link.url };
+      const made = {
+        sessionId: undefined,
+        paymentIntentId: pi.id,
+        holdKind,
+        url: undefined,
+        expiresAt: link.expiresAt,
+      };
+      return { reuse: undefined, made, holdId, replaced: replaced?.id };
     },
     work: async (tx, p) => {
+      const expiresAt = (p.reuse ?? p.made).expiresAt.toISOString();
       if (p.reuse !== undefined)
-        return { url: p.reuse.url, expiresAt: p.reuse.expiresAt.toISOString() };
-      const session = p.session;
-      if (p.replaced !== undefined) await tx.saveLinkStatus(p.replaced, "expired");
-      const expiresAt = new Date(session.expiresAt * 1000);
+        return p.reuse.url === undefined
+          ? { expiresAt, holdId: p.reuse.holdId }
+          : { url: p.reuse.url, expiresAt };
+      const made = p.made;
+      if (p.replaced !== undefined) await tx.closeLink(p.replaced, "expired");
       await tx.insertLink({
-        id: await stableId(`linkrow:${session.id}`),
+        id: await stableId(`linkrow:${made.sessionId ?? made.paymentIntentId}`),
         holdId: p.holdId,
         userId: input.userId,
         refType: input.refType,
         refId: input.refId,
         part,
         amountCents: input.amountCents,
-        sessionId: session.id,
-        url: session.url,
+        sessionId: made.sessionId,
+        paymentIntentId: made.paymentIntentId,
+        holdKind: made.holdKind,
+        failedAttempts: 0,
+        summaryHash: input.summaryHash,
+        url: made.url,
         status: "open",
-        expiresAt,
+        expiresAt: made.expiresAt,
         createdAt: new Date(deps.now()),
       });
-      return { url: session.url, expiresAt: expiresAt.toISOString() };
+      return made.url === undefined
+        ? { expiresAt, holdId: p.holdId }
+        : { url: made.url, expiresAt };
     },
+  });
+  if (answer.url !== undefined) return { url: answer.url, expiresAt: answer.expiresAt };
+  const holdId = answer.holdId;
+  if (holdId === undefined) throw new Error("a keyed link answer without its hold id");
+  const url = minted?.holdId === holdId ? minted.url : (await payLink(holdId)).url;
+  return { url, expiresAt: answer.expiresAt };
+}
+
+/** The ref's latest link of either part (the pay page names the ref, not the part). */
+async function latestLink(deps: Deps, refType: RefType, refId: string) {
+  return deps.store.tx(SYSTEM, async (tx: Tx) => {
+    const both = [
+      await tx.linkFor(refType, refId, "order"),
+      await tx.linkFor(refType, refId, "delivery_extra"),
+    ];
+    return both
+      .filter((l): l is LinkRow => l !== undefined)
+      .sort((a, b) => +b.createdAt - +a.createdAt)[0];
   });
 }
 
 /**
  * The pay page (api-gateway resolved the `pay_link` token and passes its user and ref, D-021):
  * the Checkout URL for this user's payment of that ref; a fresh session when the old one expired.
+ * Only a Checkout link: a link on our page (D-152) is NOT_FOUND here (getPaymentSession serves it).
  */
 export async function getCheckoutUrl(
   deps: Deps,
@@ -151,16 +292,8 @@ export async function getCheckoutUrl(
     method: "getCheckoutUrl",
     input: { ...input },
     prepare: async () => {
-      const link = await deps.store.tx(SYSTEM, async (tx: Tx) => {
-        const both = [
-          await tx.linkFor(input.refType, input.refId, "order"),
-          await tx.linkFor(input.refType, input.refId, "delivery_extra"),
-        ];
-        return both
-          .filter((l): l is LinkRow => l !== undefined)
-          .sort((a, b) => +b.createdAt - +a.createdAt)[0];
-      });
-      if (link === undefined) throw refuse("NOT_FOUND");
+      const link = await latestLink(deps, input.refType, input.refId);
+      if (link?.sessionId === undefined) throw refuse("NOT_FOUND");
       if (link.userId !== input.userId) throw refuse("FORBIDDEN");
       if (link.status === "paid") throw refuse("CONFLICT");
       // `live` narrows its argument, so it gets a copy: `link` stays a LinkRow below.
@@ -190,18 +323,64 @@ export async function getCheckoutUrl(
 }
 
 /**
- * A verified `checkout.session.completed` (src/webhook.ts): the money becomes a hold in the ledger
- * (stripe_clearing → user_hold) and order-booking hears `payment.succeeded`. No PIN approval: the
- * payment itself is the customer's YES on Stripe's page (§8). The amount is Stripe's, checked
- * against ours (src/webhook.ts sends back any payment that cannot be held, `paymentFate`).
+ * The pay page's card form (D-152; api-gateway resolved the `pay_link` token, D-021): the
+ * PaymentIntent's client secret for this user's open link on that ref, read from Stripe on every
+ * call and never stored or logged. NOT_FOUND: no link on our page for the ref (the page falls back
+ * to getCheckoutUrl); CONFLICT: already paid or authorised; LINK_EXPIRED: past its 30 minutes, or
+ * closed (a new amount, declines, a freeze's sweep): ask Dovo for a new link.
+ */
+export async function getPaymentSession(
+  deps: Deps,
+  input: { userId: string; refType: RefType; refId: string },
+) {
+  const link = await latestLink(deps, input.refType, input.refId);
+  if (link?.paymentIntentId === undefined) throw refuse("NOT_FOUND");
+  if (link.userId !== input.userId) throw refuse("FORBIDDEN");
+  if (link.status === "paid") throw refuse("CONFLICT");
+  if (link.status === "expired" || +link.expiresAt <= deps.now()) throw refuse("LINK_EXPIRED");
+  let pi;
+  try {
+    pi = await deps.stripe.readLinkIntent(link.paymentIntentId);
+  } catch (error) {
+    stripeRefusal(error, "CONFLICT");
+  }
+  if (pi.status === "canceled") throw refuse("LINK_EXPIRED");
+  // Paid or authorised, its webhook not handled yet: the page waits for the order's status.
+  if (!AWAITING_CARD.has(pi.status)) throw refuse("CONFLICT");
+  // Never hand out a secret for anything but this link's own amount.
+  if (pi.amountCents !== link.amountCents || pi.currency !== "cad" || pi.holdId !== link.holdId)
+    throw refuse("CONFLICT");
+  return {
+    clientSecret: pi.clientSecret,
+    amountCents: link.amountCents,
+    expiresAt: link.expiresAt.toISOString(),
+  };
+}
+
+/**
+ * A verified payment on one of our links (src/webhook.ts): a Checkout session paid
+ * (`checkout.session.completed`), or a link PaymentIntent authorised or paid on our page and
+ * re-read from Stripe (D-152). It becomes the link's hold and order-booking hears
+ * `payment.succeeded`. No PIN approval: paying is the customer's YES on our summary page (§8).
+ * Money paid at once (`link`) sits in `user_hold` (stripe_clearing → user_hold); an authorisation
+ * (`link_auth`) posts nothing until the charge. Any payment that cannot be held goes back
+ * (src/webhook.ts, `paymentFate`).
  */
 export async function linkPaid(
   tx: Tx,
   deps: Deps,
-  event: { sessionId: string; paymentIntentId: string; amountCents: number },
+  event: {
+    sessionId?: string | undefined;
+    paymentIntentId: string;
+    amountCents: number;
+    authorisedAt?: number | undefined;
+  },
   correlationId: string,
 ): Promise<"held" | "ignored"> {
-  const link = await tx.linkBySession(event.sessionId);
+  const link =
+    event.sessionId === undefined
+      ? await tx.linkByPaymentIntent(event.paymentIntentId)
+      : await tx.linkBySession(event.sessionId);
   if (link === undefined) return "ignored";
   const decided = await fate(tx, link, event);
   // Decided "hold" outside, "send_back" now (a second payment or a hold landed meanwhile): the
@@ -210,14 +389,16 @@ export async function linkPaid(
   if (decided === "send_back") throw new SendBackLater();
   if (decided !== "hold") return "ignored";
   const now = new Date(deps.now());
-  await tx.saveLinkStatus(link.id, "paid");
-  await tx.insertHold({
+  // Closed meanwhile (a new amount, the sweep, declines): its PaymentIntent is being cancelled,
+  // so the payment goes back on redelivery (review H1).
+  if (!(await tx.closeLink(link.id, "paid"))) throw new SendBackLater();
+  const row: HoldRow = {
     id: link.holdId,
     userId: link.userId,
     refType: link.refType,
     refId: link.refId,
     part: link.part,
-    kind: "link",
+    kind: link.holdKind,
     heldCents: link.amountCents,
     amountCents: link.amountCents,
     pointsUsed: 0,
@@ -232,16 +413,21 @@ export async function linkPaid(
     vendorTaxCents: 0,
     commissionCents: 0,
     createdAt: now,
-  });
-  await tx.post({
-    id: await stableId(`tx:linkpaid:${link.holdId}`),
-    kind: "link_paid",
-    refType: link.refType,
-    refId: link.refId,
-    entryKey: `link_paid:${link.refType}:${link.refId}:${link.part}:${link.holdId}`,
-    lines: linkPaidLines(link.holdId, link.amountCents),
-    createdAt: now,
-  });
+  };
+  if (link.holdKind === "link_auth")
+    row.captureBefore = new Date((event.authorisedAt ?? +now) + AUTH_WINDOW_MS);
+  await tx.insertHold(row);
+  if (link.holdKind === "link") {
+    await tx.post({
+      id: await stableId(`tx:linkpaid:${link.holdId}`),
+      kind: "link_paid",
+      refType: link.refType,
+      refId: link.refId,
+      entryKey: `link_paid:${link.refType}:${link.refId}:${link.part}:${link.holdId}`,
+      lines: linkPaidLines(link.holdId, link.amountCents),
+      createdAt: now,
+    });
+  }
   const ids = {
     userId: link.userId,
     refType: link.refType,
@@ -271,6 +457,29 @@ export class SendBackLater extends Error {
   }
 }
 
+/** The link closes and order-booking hears `payment.failed`. */
+async function closeFailed(
+  tx: Tx,
+  deps: Deps,
+  link: LinkRow,
+  reasonCode: string,
+  correlationId: string,
+) {
+  await tx.saveLinkStatus(link.id, "expired");
+  await emit(tx, deps.now, walletPaymentsEvents["payment.failed"], {
+    data: {
+      userId: link.userId,
+      refType: link.refType,
+      refId: link.refId,
+      amountCents: link.amountCents,
+      method: "link",
+      reasonCode,
+    },
+    correlationId,
+    idempotencyKey: `payment.failed:${link.id}`,
+  });
+}
+
 /**
  * A delayed link payment failed at the bank (`checkout.session.async_payment_failed`): the link
  * closes and order-booking hears `payment.failed` (review Medium 6).
@@ -283,49 +492,163 @@ export async function linkFailed(
 ): Promise<"failed" | "ignored"> {
   const link = await tx.linkBySession(sessionId);
   if (link?.status !== "open") return "ignored";
-  await tx.saveLinkStatus(link.id, "expired");
-  await emit(tx, deps.now, walletPaymentsEvents["payment.failed"], {
-    data: {
-      userId: link.userId,
-      refType: link.refType,
-      refId: link.refId,
-      amountCents: link.amountCents,
-      method: "link",
-      reasonCode: "async_payment_failed",
-    },
-    correlationId,
-    idempotencyKey: `payment.failed:${link.id}`,
-  });
+  await closeFailed(tx, deps, link, "async_payment_failed", correlationId);
   return "failed";
 }
 
 /**
- * What a paid session on one of our links becomes: its hold; nothing (`same`: the payment already
- * held, Stripe telling us again); or `send_back`: the link is no longer open (replaced by a newer
- * session), the part is already paid another way, or Stripe's amount is not the link's.
+ * `payment_intent.payment_failed` on a link (D-152): each decline counts; at LINK_MAX_FAILURES
+ * the webhook has already cancelled the PaymentIntent at Stripe (card testing), and the link
+ * closes with `payment.failed`.
+ */
+export async function linkDeclined(
+  tx: Tx,
+  deps: Deps,
+  paymentIntentId: string,
+  correlationId: string,
+): Promise<"counted" | "cancelled" | "ignored"> {
+  const link = await tx.linkByPaymentIntent(paymentIntentId);
+  if (link?.status !== "open") return "ignored";
+  // Counted under the row's lock, only while open: concurrent declines each see the true count.
+  const count = await tx.countLinkFailure(link.id);
+  if (count === undefined) return "ignored";
+  if (count < LINK_MAX_FAILURES) return "counted";
+  await closeFailed(tx, deps, link, "too_many_declines", correlationId);
+  return "cancelled";
+}
+
+/**
+ * What a payment on one of our links becomes: its hold; nothing (`same`: the payment already
+ * held, Stripe telling us again); or `send_back`: the link is no longer open (replaced, expired),
+ * the part is already paid another way, Stripe's amount is not the link's, or (a PaymentIntent on
+ * our page) it was authorised after the link expired.
  */
 async function fate(
   tx: Tx,
   link: LinkRow,
-  event: { paymentIntentId: string; amountCents: number },
+  event: { paymentIntentId: string; amountCents: number; authorisedAt?: number | undefined },
 ): Promise<Fate> {
   const holds = (await tx.holdsFor(link.refType, link.refId)).filter((h) => h.part === link.part);
   if (holds.some((h) => h.stripePaymentIntentId === event.paymentIntentId)) return "same";
   if (link.status !== "open" || event.amountCents !== link.amountCents) return "send_back";
+  if (
+    link.paymentIntentId !== undefined &&
+    (event.authorisedAt === undefined || event.authorisedAt > +link.expiresAt)
+  )
+    return "send_back";
   return holds.some((h) => h.status !== "released") ? "send_back" : "hold";
 }
 
 /**
  * Asked by the webhook before its transaction: a payment that must go back to the card. Such
- * money is never kept; it is refunded at once and logged for finance (the payment and its refund
- * both stay out of the ledger; docs/overnight/step-12-decisions.md). Unknown sessions are not ours.
+ * money is never kept; it is refunded (or, an authorisation, voided) at once and logged for
+ * finance (the payment and its reversal both stay out of the ledger;
+ * docs/overnight/step-12-decisions.md). Unknown sessions and PaymentIntents are not ours.
  */
 export async function paymentFate(
   deps: Deps,
-  event: { sessionId: string; paymentIntentId: string; amountCents: number },
+  event: {
+    sessionId?: string | undefined;
+    paymentIntentId: string;
+    amountCents: number;
+    authorisedAt?: number | undefined;
+  },
 ): Promise<Fate | "unknown"> {
   return deps.store.tx(SYSTEM, async (tx) => {
-    const link = await tx.linkBySession(event.sessionId);
+    const link =
+      event.sessionId === undefined
+        ? await tx.linkByPaymentIntent(event.paymentIntentId)
+        : await tx.linkBySession(event.sessionId);
     return link === undefined ? "unknown" : fate(tx, link, event);
   });
+}
+
+/**
+ * The every-minute sweep (D-152): open links on our page past their expiry. Stripe is read first:
+ * a PaymentIntent already authorised or paid is left to its webhook (which voids it if it came
+ * late); any other is cancelled at Stripe, then the link closes. Returns how many it closed.
+ */
+export async function sweepLinks(deps: Deps, correlationId: string): Promise<number> {
+  const log = deps.logger(correlationId);
+  const due = await deps.store.tx(SYSTEM, (tx) => tx.expiredIntentLinks(new Date(deps.now()), 50));
+  let closed = 0;
+  for (const link of due) {
+    const pi = link.paymentIntentId ?? "";
+    try {
+      const now = await deps.stripe.readLinkIntent(pi);
+      if (now.status !== "canceled" && !AWAITING_CARD.has(now.status)) {
+        // Authorised or paid: its webhook holds it, or sends it back if late. Never cancelled
+        // here: Stripe would void an authorisation whose order is confirmed (review H1).
+        // Its webhook is late or missing (the endpoint's events?): finance and ops look (Open).
+        log.error("link sweep waits for its webhook", { status: now.status });
+        continue;
+      }
+      // Closed here first: an authorisation that lands after goes back (`fate`).
+      if (!(await deps.store.tx(SYSTEM, (tx) => tx.closeLink(link.id, "expired"), "write")))
+        continue;
+      if (now.status !== "canceled")
+        await deps.stripe.cancelPaymentIntent(pi, `wallet:link-expire:${link.holdId}`);
+    } catch (error) {
+      log.warn("link sweep skipped one", {
+        failure: error instanceof StripeError ? error.failure : "other",
+      });
+      // Stripe down: stop here, the outbox publisher runs after the sweep (security review L1).
+      if (error instanceof StripeError && error.failure === "unavailable") break;
+      continue;
+    }
+    closed += 1;
+  }
+  return closed;
+}
+
+/**
+ * A freeze (`security.block_set`, kind `frozen`, on a user; D-152, the owner 2026-12-05): the
+ * customer's links on our page that are not paid and still within their 30 minutes are closed here
+ * first, then their PaymentIntents cancelled at Stripe if still waiting for a card (one already
+ * authorised goes back through its webhook: its link is closed). The event is recorded only after
+ * Stripe answered, so a failure is redelivered and a link closed by the first try is cancelled then.
+ * Any other block changes nothing here.
+ */
+export async function freezeLinks(
+  deps: Deps,
+  event: {
+    id: string;
+    occurredAt: string;
+    data: { subjectType: string; subjectId: string; kind: string };
+  },
+): Promise<"processed" | "duplicate" | "ignored"> {
+  const { subjectType, subjectId, kind } = event.data;
+  if (kind !== "frozen" || subjectType !== "user") return "ignored";
+  const links = await deps.store.tx(
+    SYSTEM,
+    async (tx) => {
+      // Only links made by the freeze: a redelivery or a replay later never closes a link the
+      // customer opened after it (pay by link works while Frozen; security review M1).
+      const live = await tx.liveIntentLinks(
+        subjectId,
+        new Date(deps.now()),
+        new Date(event.occurredAt),
+      );
+      for (const link of live) await tx.closeLink(link.id, "expired");
+      return live;
+    },
+    "write",
+  );
+  // Every link is tried; one failing at Stripe never holds the others back (review M4).
+  let failed: Error | undefined;
+  for (const link of links) {
+    try {
+      const pi = await deps.stripe.readLinkIntent(link.paymentIntentId ?? "");
+      if (AWAITING_CARD.has(pi.status))
+        await deps.stripe.cancelPaymentIntent(pi.id, `wallet:link-freeze:${link.holdId}`);
+    } catch (error) {
+      failed ??= error instanceof Error ? error : new Error("freeze cancel failed");
+    }
+  }
+  if (failed !== undefined) throw failed;
+  return deps.store.tx(
+    SYSTEM,
+    async (tx) => ((await tx.recordEvent(event.id)) ? "processed" : "duplicate"),
+    "write",
+  );
 }

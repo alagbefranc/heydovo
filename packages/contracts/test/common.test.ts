@@ -8,11 +8,13 @@ import {
   ApprovalId,
   Cents,
   CorrelationId,
+  COURIER_TRACKING_HOSTS,
   E164,
   Envelope,
   ErrorBody,
   ERROR_CODES,
   IdempotencyKey,
+  isCourierTrackingUrl,
   IsoUtc,
   LinkToken,
   Money,
@@ -229,5 +231,72 @@ describe("error codes", () => {
     ]) {
       expect(ERROR_CODES).toHaveProperty(code);
     }
+  });
+});
+
+describe("courier tracking hosts (D-153): only exact listed hosts over https", () => {
+  it("lists the exact host staging's Uber deliveries carry and Uber's customer site", () => {
+    expect([...COURIER_TRACKING_HOSTS].sort()).toEqual([
+      "direct-order.uber.com",
+      "www.ubereats.com",
+    ]);
+  });
+
+  it.each([
+    "https://direct-order.uber.com/orders/abc123?ps=1",
+    "https://www.ubereats.com/orders/7b3c",
+    "https://DIRECT-ORDER.UBER.COM/x",
+    "https://direct-order.uber.com:443/x",
+  ])("accepts %s", (url) => {
+    expect(isCourierTrackingUrl(url)).toBe(true);
+  });
+
+  it.each([
+    "http://direct-order.uber.com/x",
+    "https://direct-order.uber.com.evil.com/x",
+    "https://evil.com/direct-order.uber.com",
+    "https://evil.com/?u=https://direct-order.uber.com",
+    "https://user@direct-order.uber.com/x",
+    "https://user:pw@direct-order.uber.com/x",
+    "https://user@direct-order.uber.com@evil.com/x",
+    "https://direct-order.uber.com@evil.com/x",
+    "https://direct-order.uber.com:8443/x",
+    "https://direct-order.uber.com./x",
+    "https://evil-direct-order.uber.com/x",
+    "https://order.uber.com/x",
+    "https://uber.com/x",
+    "https://ubereats.com/x",
+    "https://direct-order.ubеr.com/x", // Cyrillic е
+    "https://xn--direct-order.ubr-6ve.com/x",
+    "https://www.ubereats.com\\@evil.com/x",
+    " https://direct-order.uber.com/x",
+    "https://direct-order.uber.com/x\n",
+    "https://direct-\torder.uber.com/x",
+    "//direct-order.uber.com/x",
+    "direct-order.uber.com/x",
+    "javascript:alert(1)//direct-order.uber.com",
+    "data:text/html,https://direct-order.uber.com",
+    "",
+    `https://direct-order.uber.com/${"a".repeat(2048)}`,
+    // Percent-encoded or IDNA-mapped hosts a parser would turn into a listed host (review M1).
+    "https://direct%2Dorder.uber.com/x",
+    "https://www.%75bereats.com/",
+    "https://www.ubereat%C5%BF.com/",
+    "https://www.ubereats.c%E2%84%B4m/",
+    "https://%EF%BD%97ww.ubereats.com/",
+    "https://www.ubereats%E3%80%82com/",
+    "https://direct-order.uber.com%E2%80%8B/",
+    "https://www.ubereats.com%C2%AD/",
+    "https:////direct-order.uber.com/x",
+    "https://@direct-order.uber.com/x",
+    "https://:@direct-order.uber.com/x",
+    "https://direct-order.uber.com:0443/x",
+  ])("refuses %j", (url) => {
+    expect(isCourierTrackingUrl(url)).toBe(false);
+  });
+
+  it("refuses anything that is not a string", () => {
+    for (const value of [undefined, null, 1, {}, new URL("https://direct-order.uber.com/x")])
+      expect(isCourierTrackingUrl(value)).toBe(false);
   });
 });

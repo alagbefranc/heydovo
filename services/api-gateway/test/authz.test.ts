@@ -7,14 +7,17 @@ import {
   isoAt,
   makeWorld,
   MINUTE,
+  ORDER_A,
   routeOf,
   routesBy,
   STAFF_ID,
   TURNSTILE_OK,
   TURNSTILE_VENDOR,
+  USER_A,
   VENDOR_A,
   VENDOR_B,
 } from "./helpers";
+import { BINDINGS, ROUTES } from "../src/routes";
 import type { Route } from "../src/routes";
 
 /**
@@ -679,6 +682,204 @@ describe("sessions: what auth-security answers, and failing closed", () => {
     const world = await makeWorld();
     const response = await world.post(route, bodyFor(route), { "x-link-token": world.link() });
     expect(response.status).toBe(401);
+    expect(world.calls()).toHaveLength(0);
+  });
+});
+
+describe("the embedded pay page: wallet getPaymentSession (D-152)", () => {
+  const route = routeOf("wallet-payments-service.getPaymentSession");
+  const SECRET = "pi_000_secret_000";
+
+  it("is a secure-pages route on a pay_link link, Turnstile and the strict limit, user and ref from the link", () => {
+    expect(route.web.app).toBe("secure-pages");
+    expect(route.web.proof).toEqual({ kind: "link", purposes: ["pay_link"] });
+    expect(route.web.turnstile).toBe(true);
+    expect(route.web.rateLimit).toBe("strict");
+    expect([...route.web.supplied].sort()).toEqual(["refId", "refType", "userId"]);
+    expect(route.sensitive).toBe(true);
+  });
+
+  it.each(LinkPurpose.options.filter((purpose) => purpose !== "pay_link"))(
+    "a %s link cannot get a payment session",
+    async (purpose) => {
+      const world = await makeWorld();
+      const response = await world.send(route, { purpose });
+      expect(response.status).toBe(404);
+      expect((await errorOf(response)).code).toBe("LINK_INVALID");
+      expect(reached(world, route)).toHaveLength(0);
+    },
+  );
+
+  it("calls the wallet with exactly the link's user and ref, and the page gets the client secret, never stored by a cache", async () => {
+    const world = await makeWorld();
+    const token = world.link({ purpose: "pay_link" });
+    const response = await world.post(
+      route,
+      {},
+      {
+        "x-link-token": token,
+        "x-turnstile-token": TURNSTILE_OK,
+      },
+    );
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect((await response.json<{ clientSecret: string }>()).clientSecret).toBe(SECRET);
+    const [call] = reached(world, route);
+    expect(call?.input).toEqual({ userId: USER_A, refType: "order", refId: ORDER_A });
+  });
+
+  it("takes a booking link's own user and ref, whatever they are", async () => {
+    const world = await makeWorld();
+    const userId = "0193a5b0-7c3e-7d2a-9f41-000000001777";
+    const refId = "0193a5b0-7c3e-7d2a-9f41-000000005777";
+    const token = world.link({ purpose: "pay_link", userId, refType: "booking", refId });
+    const response = await world.post(
+      route,
+      {},
+      { "x-link-token": token, "x-turnstile-token": TURNSTILE_OK },
+    );
+    expect(response.status).toBe(200);
+    expect(reached(world, route)[0]?.input).toEqual({ userId, refType: "booking", refId });
+  });
+
+  it.each([
+    ["userId", { userId: "0193a5b0-7c3e-7d2a-9f41-000000009999" }],
+    ["refType", { refType: "booking" }],
+    ["refId", { refId: "0193a5b0-7c3e-7d2a-9f41-000000009999" }],
+    ["all three", { userId: USER_A, refType: "order", refId: ORDER_A }],
+    ["a case variant", { UserId: USER_A }],
+    ["a prototype key", JSON.parse(`{"__proto__":{"userId":"${USER_A}"}}`) as object],
+  ])("refuses %s sent by the browser, even matching the link's", async (_, body) => {
+    const world = await makeWorld();
+    const response = await world.send(route, { body });
+    expect(response.status).toBe(400);
+    expect((await errorOf(response)).code).toBe("VALIDATION_FAILED");
+    expect(reached(world, route)).toHaveLength(0);
+  });
+
+  it("refuses a pay_link with no order or booking bound to it as LINK_INVALID", async () => {
+    const world = await makeWorld();
+    const token = world.link({ purpose: "pay_link", noRef: true });
+    const response = await world.post(
+      route,
+      {},
+      {
+        "x-link-token": token,
+        "x-turnstile-token": TURNSTILE_OK,
+      },
+    );
+    expect(response.status).toBe(404);
+    expect((await errorOf(response)).code).toBe("LINK_INVALID");
+    expect(world.serviceCalls()).toHaveLength(0);
+  });
+
+  it("answers OTP_REQUIRED, reaching no wallet, while a link that needs the code has none", async () => {
+    const world = await makeWorld();
+    const response = await world.send(route, { otpRequired: true, otpVerified: false });
+    expect(response.status).toBe(403);
+    expect((await errorOf(response)).code).toBe("OTP_REQUIRED");
+    expect(reached(world, route)).toHaveLength(0);
+  });
+
+  it("runs once a link that needs the code has it", async () => {
+    const world = await makeWorld();
+    const response = await world.send(route, { otpRequired: true, otpVerified: true });
+    expect(response.status).toBe(200);
+    expect(reached(world, route)).toHaveLength(1);
+  });
+
+  it("needs Turnstile", async () => {
+    const world = await makeWorld();
+    const response = await world.send(route, { turnstile: null });
+    expect(response.status).toBe(403);
+    expect((await errorOf(response)).code).toBe("TURNSTILE_FAILED");
+    expect(world.calls()).toHaveLength(0);
+  });
+
+  it("is counted on the strict limit per IP and per link user", async () => {
+    const world = await makeWorld({ limits: { strict: 1 } });
+    expect((await world.send(route)).status).toBe(200);
+    const refused = await world.send(route);
+    expect(refused.status).toBe(429);
+    expect(refused.headers.get("cache-control")).toBe("no-store");
+    // The same link user from another IP: refused by the per-subject count.
+    const token = world.link({ purpose: "pay_link" });
+    const other = await world.post(
+      route,
+      {},
+      {
+        "x-link-token": token,
+        "x-turnstile-token": TURNSTILE_OK,
+        "cf-connecting-ip": "198.51.100.9",
+      },
+    );
+    expect(other.status).toBe(429);
+    expect(world.limiters.strict.keys).toContain(
+      `wallet-payments-service.getPaymentSession|sub|user:${USER_A}`,
+    );
+    expect(reached(world, route)).toHaveLength(1);
+  });
+
+  it.each([
+    ["CONFLICT", 409],
+    ["LINK_EXPIRED", 410],
+    ["NOT_FOUND", 404],
+    ["FORBIDDEN", 403],
+  ] as const)("passes on the wallet's %s with the one generic message", async (code, status) => {
+    const world = await makeWorld();
+    world.fakes["WALLET_PAYMENTS_SECURE_PAGES"]?.failNext("getPaymentSession", { code });
+    const response = await world.send(route);
+    expect(response.status).toBe(status);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    const error = await errorOf(response);
+    expect(error.code).toBe(code);
+    expect(error.message).toBe("The request could not be completed");
+  });
+
+  it("never writes the client secret or the link token to a log line", async () => {
+    const world = await makeWorld({ env: { LOG_LEVEL: "debug" } });
+    const token = world.link({ purpose: "pay_link" });
+    const response = await world.post(
+      route,
+      {},
+      {
+        "x-link-token": token,
+        "x-turnstile-token": TURNSTILE_OK,
+      },
+    );
+    expect(response.status).toBe(200);
+    expect(world.logLines.length).toBeGreaterThan(0);
+    const logged = JSON.stringify(world.logLines);
+    expect(logged).not.toContain(SECRET);
+    expect(logged).not.toContain(token);
+  });
+
+  it("never logs a client secret the wallet sent in an answer that breaks the contract", async () => {
+    const world = await makeWorld({ env: { LOG_LEVEL: "debug" } });
+    const leaked = "pi_000_secret_zzzleakedzzz";
+    const stub = world.fakes["WALLET_PAYMENTS_SECURE_PAGES"]?.stub as Record<string, unknown>;
+    stub["getPaymentSession"] = () =>
+      Promise.resolve({ clientSecret: leaked, amountCents: -1, expiresAt: "soon" });
+    const response = await world.send(route);
+    expect(response.status).toBe(500);
+    expect(await response.text()).not.toContain(leaked);
+    expect(world.logLines.some((line) => line["message"] === "upstream_failed")).toBe(true);
+    expect(JSON.stringify(world.logLines)).not.toContain("zzzleaked");
+  });
+});
+
+describe("the short tracking link (D-153): order-booking getTrackLink is the agent's only", () => {
+  it("has no route and is on no binding the gateway holds", async () => {
+    expect([...ROUTES.values()].some((r) => r.name === "getTrackLink")).toBe(false);
+    for (const spec of BINDINGS) expect(spec.methods).not.toContain("getTrackLink");
+    const world = await makeWorld();
+    const response = await world.post(
+      "/api/order-booking-service/getTrackLink",
+      { refId: ORDER_A, userId: USER_A, idempotencyKey: "0193a5b0-7c3e-7d2a-9f41-00000000a001" },
+      { "x-link-token": world.link({ purpose: "track" }), "x-turnstile-token": TURNSTILE_OK },
+    );
+    expect(response.status).toBe(404);
+    expect((await errorOf(response)).code).toBe("NOT_FOUND");
     expect(world.calls()).toHaveLength(0);
   });
 });

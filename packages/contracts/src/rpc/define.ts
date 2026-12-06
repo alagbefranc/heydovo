@@ -97,6 +97,14 @@ export interface MethodSpec<
   note?: string;
   status?: ContractStatus;
   version?: number;
+  /** A method kept only for callers still in flight: the date it was deprecated and its successor. */
+  deprecated?: Deprecation;
+}
+
+/** `since` is a calendar date (YYYY-MM-DD); `use` names the method that replaces it. */
+export interface Deprecation {
+  since: string;
+  use: string;
 }
 
 export interface MethodDef<
@@ -121,6 +129,7 @@ export interface MethodDef<
   sensitiveOutput: readonly string[];
   shape: ShapeOrigin;
   note: string | undefined;
+  deprecated: Deprecation | undefined;
 }
 
 type Defs<Specs extends Record<string, MethodSpec>> = {
@@ -155,6 +164,7 @@ export function defineMethods<const Specs extends Record<string, MethodSpec>>(
       sensitiveOutput: spec.sensitiveOutput ?? [],
       shape: spec.shape,
       note: spec.note,
+      deprecated: spec.deprecated,
     };
   }
   return out as Defs<Specs>;

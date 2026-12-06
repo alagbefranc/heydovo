@@ -35,7 +35,26 @@ export interface AuthSecurity {
     },
     correlationId: string,
   ): Promise<void>;
+  /**
+   * A `pay_link` secure link for a payment link (D-152, §8): bound to the customer, the ref, the
+   * amount and the summary they said YES to; 30 minutes. The URL carries the link token: it goes
+   * back to order-booking to be texted, and is never logged.
+   */
+  createPayLink(
+    input: {
+      userId: string;
+      refType: "order" | "booking";
+      refId: string;
+      amountCents: number;
+      summaryHash?: string | undefined;
+      idempotencyKey: string;
+    },
+    correlationId: string,
+  ): Promise<{ url: string; expiresAt: Date }>;
 }
+
+/** How a payment link is paid (PAY_LINK_MODE, D-152): Stripe Checkout, or our page's card form. */
+export type PayLinkMode = "checkout" | "embedded";
 
 export interface Urls {
   /** The secure pages' origin: where Checkout returns the customer (step 14 names the pages). */
@@ -51,6 +70,7 @@ export interface Deps {
   now: () => number;
   logger: (correlationId: string) => Logger;
   urls: Urls;
+  payLinkMode: PayLinkMode;
   /** `prod` takes only live Stripe events; every other environment only test-mode ones. */
   livemode: boolean;
   /**

@@ -15,7 +15,7 @@ Single source of truth for every shape that crosses a boundary: RPC inputs/outpu
 
 ## Rules
 - zod for runtime validation; export inferred TS types. No runtime dependency besides zod.
-- Every contract is `status: "draft"` (v1 draft) until its owning service is built and the owner has reviewed its table in `REVIEW.md`. Then it becomes `"stable"`: a stable contract never changes; add a new version alongside it and deprecate the old one with a date. The lock test enforces this.
+- Every contract is `status: "draft"` (v1 draft) until its owning service is built and the owner has reviewed its table in `REVIEW.md`. Then it becomes `"stable"`: a stable contract never changes; add a new version alongside it and deprecate the old one with a date. The lock test enforces this. An RPC method kept only for callers in flight carries `deprecated: { since, use }` (shown in REVIEW.md; first: `getCheckoutUrl`, D-152).
 - RPC: one input object (`z.strictObject`, unknown fields rejected) and one output object per method. `correlationId` travels beside the input (`RpcMeta`), never inside it. Every write carries `idempotencyKey`, unless a single-use token, code or approval already makes a repeat safe (`idempotency: "token"`).
 - Every RPC method is `internal` (the default) or `web-facing`. A web-facing method names its proof (link purpose, vendor session, staff session), its rate-limit class, and the fields a browser can never send (`supplied`): identity always comes from the verified proof. api-gateway routes only web-facing methods and validates bodies with `webInput`.
 - Events: `data` is `z.object` (unknown fields dropped, so an added field never breaks an old consumer). `producers` is the allow-list for Queue producer bindings.

@@ -141,10 +141,14 @@ describe("requestConfirmation (§4)", () => {
     const d = await draft(t);
     const out = (await confirm(t, d.draftId, d.summaryHash)) as { payLinkUrl?: string };
     expect(out.payLinkUrl).toMatch(/^https:/);
+    // D-152: bound to the summary the customer said YES to, for the pay page to show.
     expect(t.calls(t.fakes.wallet, "createPaymentLink")[0]).toMatchObject({
       amountCents: 3197,
       part: "order",
+      summaryHash: d.summaryHash,
     });
+    // Only a booking carries its slot's end (the contract refuses it on an order).
+    expect(t.calls(t.fakes.wallet, "createPaymentLink")[0]).not.toHaveProperty("slotEndsAt");
   });
 
   it("SUMMARY_CHANGED: another hash, a summary older than 30 minutes, a new price, a PIN reset", async () => {
@@ -187,6 +191,25 @@ describe("requestConfirmation (§4)", () => {
     const d = await draft(t);
     t.control.products.set(PLANTAIN, { ...must(t.control.products.get(PLANTAIN)), inStock: false });
     expect((await refusal(confirm(t, d.draftId, d.summaryHash))).code).toBe("OUT_OF_STOCK");
+  });
+});
+
+describe("getTrackLink (D-153)", () => {
+  // The real `track` link from auth-security's Worker: test/bindings/flows.test.ts. Here, the
+  // remote failure the real one cannot be made to give.
+  it("UNAVAILABLE when auth-security fails, the link never in the logs", async () => {
+    const t = setup();
+    const d = await draft(t);
+    const input = { refId: d.draftId, userId: USER, idempotencyKey: key("track") };
+    expect(await t.h.getTrackLink(input, meta())).toEqual({
+      url: "https://pay.example.test/p/xyz",
+      expiresAt: expect.any(String) as unknown,
+    });
+    t.control.authFails = true;
+    expect(
+      (await refusal(t.h.getTrackLink({ ...input, idempotencyKey: key("t2") }, meta()))).code,
+    ).toBe("UNAVAILABLE");
+    expect(t.lines.join("\n")).not.toContain("pay.example.test");
   });
 });
 

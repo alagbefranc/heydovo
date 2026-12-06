@@ -36,6 +36,8 @@ export default defineConfig({
           serviceBindings: {
             WALLET_IT: "heydovo-wallet-payments-service-it",
             WALLET_IT_RK: "heydovo-wallet-payments-service-it-rk",
+            // Test only (no wrangler.jsonc binding): resolves our pay_link as api-gateway would.
+            AUTH_PAGES: { name: "heydovo-auth-security-service", entrypoint: "SecurePagesApi" },
           },
           workers: [
             {
@@ -55,6 +57,8 @@ export default defineConfig({
                 LOG_LEVEL: "info",
                 SUPABASE_URL: "http://127.0.0.1:54321",
                 SUPABASE_JWKS_URL: "http://127.0.0.1:54321/auth/v1/.well-known/jwks.json",
+                // Where a pay_link's token goes (the wallet mints them, D-152).
+                SECURE_LINK_BASE_URL: "https://heydovo.com/l/",
               },
               hyperdrives: { HYPERDRIVE: it.authDb },
               // user-service is not part of these tests (redeeming approvals never asks it).

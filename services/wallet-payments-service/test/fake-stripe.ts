@@ -220,6 +220,9 @@ export function fakeStripe() {
         const t = transfers.find((x) => x.group === group);
         return t === undefined ? undefined : { id: t.id, amountCents: t.amount };
       }),
+    // Links on our pay page (D-152) run only against Stripe's test mode (test/integration).
+    createLinkIntent: () => Promise.reject(new StripeError("unavailable")),
+    readLinkIntent: () => Promise.reject(new StripeError("unavailable")),
     expireCheckoutSession: (id) =>
       Promise.resolve().then(() => {
         failIfScripted("expireCheckoutSession");

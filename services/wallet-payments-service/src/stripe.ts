@@ -95,6 +95,24 @@ export interface Stripe {
     idempotencyKey: string;
     refundId: string;
   }): Promise<{ id: string }>;
+  /**
+   * A payment link's PaymentIntent (D-152), left unconfirmed for the pay page's Payment Element:
+   * CAD, cards only (Apple and Google Pay ride on card), no customer, `capture: "manual"` (an
+   * authorisation captured at fulfilment) or `"automatic"` (a trades booking charged at once).
+   */
+  createLinkIntent(input: {
+    amountCents: number;
+    capture: "manual" | "automatic";
+    metadata: PaymentMetadata;
+    transferGroup: string;
+    idempotencyKey: string;
+  }): Promise<{ id: string }>;
+  /**
+   * A link PaymentIntent as Stripe has it now: what the webhook checks before an order is
+   * confirmed, and the client secret the pay page needs (never stored or logged). `authorisedAt`:
+   * when its latest charge was made (ms), if any.
+   */
+  readLinkIntent(id: string): Promise<LinkIntent>;
   /** A Checkout Session (pay by link, D-076), paid at once (no manual capture), CAD. */
   createCheckoutSession(input: {
     amountCents: number;
@@ -144,6 +162,21 @@ export interface Stripe {
     evidence: Record<string, string>;
     idempotencyKey: string;
   }): Promise<void>;
+}
+
+export interface LinkIntent {
+  id: string;
+  status: string;
+  amountCents: number;
+  amountCapturableCents: number;
+  amountReceivedCents: number;
+  currency: string;
+  captureMethod: string;
+  /** metadata.purpose and metadata.hold_id, as the wallet set them. */
+  purpose: string | undefined;
+  holdId: string | undefined;
+  clientSecret: string;
+  authorisedAt: number | undefined;
 }
 
 const STRIPE_ID_BODY = /^[A-Za-z0-9_]{6,250}$/;

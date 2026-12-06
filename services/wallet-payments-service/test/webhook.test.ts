@@ -304,6 +304,52 @@ describe("links replaced, raced or failed (review Medium 4, 5, 6)", () => {
   });
 });
 
+describe("card testing on our pay page (D-152, reviews M1 and M2)", () => {
+  // The real five declines and Stripe's cancel: test/integration/stripe.test.ts. Here, the order
+  // of the steps when Stripe cannot be reached (the fake refuses every link PaymentIntent call).
+  it("counts under the link's lock, closes it at the 5th, and retries the cancel until Stripe answers", async () => {
+    const t = harness();
+    const link = {
+      id: uuidv7(),
+      holdId: uuidv7(),
+      userId: USER,
+      refType: "order" as const,
+      refId: uuidv7(),
+      part: "order" as const,
+      amountCents: 5182,
+      paymentIntentId: "pi_fakeDeclines01",
+      holdKind: "link_auth" as const,
+      failedAttempts: 3,
+      url: "https://heydovo.com/l/" + "A".repeat(43),
+      status: "open" as const,
+      expiresAt: new Date(t.now() + 30 * 60_000),
+      createdAt: new Date(t.now()),
+    };
+    await t.db.store.tx(SYSTEM, async (tx) => tx.insertLink(link));
+    const decline = (id: string) =>
+      deliver(t, {
+        id,
+        type: "payment_intent.payment_failed",
+        object: { id: link.paymentIntentId, metadata: { purpose: "order_link" } },
+      });
+    // Two declines at once: each counted, the 5th closes the link, nothing cancelled early.
+    const [fourth, fifth] = await Promise.all([
+      decline("evt_fakeDecline04"),
+      decline("evt_fakeDecline05"),
+    ]);
+    expect(fourth).toEqual({ status: 200, outcome: "counted" });
+    expect(fifth).toEqual({ status: 500, outcome: "retry" });
+    expect(t.db.state.links[0]).toMatchObject({ status: "expired", failedAttempts: 5 });
+    expect(t.db.eventsOf("payment.failed")[0]?.data).toMatchObject({
+      reasonCode: "too_many_declines",
+    });
+    // Redelivered (a duplicate now): the cancel is tried again, not skipped; the 4th's is a no-op.
+    expect(await decline("evt_fakeDecline05")).toEqual({ status: 500, outcome: "retry" });
+    expect(await decline("evt_fakeDecline04")).toEqual({ status: 500, outcome: "retry" });
+    expect(t.db.eventsOf("payment.failed")).toHaveLength(1);
+  });
+});
+
 describe("saved cards (the Vault): saved only from a verified Stripe event", () => {
   // A real SetupIntent's event saving the card: test/integration (D-126). Stripe never sends one
   // whose card is another customer's, so that refusal stays here.

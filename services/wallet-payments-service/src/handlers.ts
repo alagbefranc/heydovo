@@ -4,7 +4,7 @@ import type { KnownErrorCode } from "@heydovo/contracts";
 import { getChargebackCase, submitChargebackEvidence } from "./chargebacks";
 import type { Deps } from "./deps";
 import { AppError } from "./lib/errors";
-import { createPaymentLink, getCheckoutUrl } from "./links";
+import { createPaymentLink, getCheckoutUrl, getPaymentSession, sweepLinks } from "./links";
 import {
   capture,
   closeWallet,
@@ -49,8 +49,8 @@ const METHODS: Record<Method, Work> = {
   hold,
   capture,
   release,
-  createPaymentLink: (deps, input: Parameters<typeof createPaymentLink>[1]) =>
-    createPaymentLink(deps, input),
+  createPaymentLink: (deps, input: Parameters<typeof createPaymentLink>[1], correlationId) =>
+    createPaymentLink(deps, input, correlationId),
   refund: (deps, input: RefundInput, correlationId) =>
     refund(deps, input, correlationId, ORDER_BOOKING_REASONS),
   compensateVendor,
@@ -62,6 +62,8 @@ const METHODS: Record<Method, Work> = {
     getVendorStatement(deps, input),
   getCheckoutUrl: (deps, input: Parameters<typeof getCheckoutUrl>[1]) =>
     getCheckoutUrl(deps, input),
+  getPaymentSession: (deps, input: Parameters<typeof getPaymentSession>[1]) =>
+    getPaymentSession(deps, input),
   listVendorPayouts: (deps, input: Parameters<typeof listVendorPayouts>[1]) =>
     listVendorPayouts(deps, input),
   getVendorEarnings: (deps, input: Parameters<typeof getVendorEarnings>[1]) =>
@@ -138,6 +140,8 @@ export function createHandlers(deps: Deps) {
     /** A queue message: VALIDATION_FAILED for one that breaks its contract (dead-letter it). */
     handleEvent: (body: unknown) => handleEvent(deps, body),
     runDaily: (correlationId: string) => runDaily(deps, deps.logger(correlationId)),
+    /** Every minute: open links on our pay page past their expiry are voided (D-152). */
+    sweepLinks: (correlationId: string) => sweepLinks(deps, correlationId),
   };
 }
 

@@ -72,6 +72,8 @@ export function fakeAuth() {
           if (s !== undefined) s.redeemedWith = input.idempotencyKey;
         }
       }),
+    // pay_link links (D-152) are minted by auth-security's real Worker (test/integration) only.
+    createPayLink: () => Promise.reject(refuse("UNAVAILABLE")),
   };
   return {
     auth,
@@ -126,6 +128,7 @@ export function harness(
         sink: (l) => lines.push(l),
       }),
     urls: { securePages: "https://heydovo.com", vendorPortal: "https://vendors.heydovo.com" },
+    payLinkMode: "checkout",
     livemode: options.livemode ?? false,
     ...(options.payoutEmail === undefined ? {} : { payoutEmail: options.payoutEmail }),
   };

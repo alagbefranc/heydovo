@@ -70,7 +70,11 @@ function methodsTable(service: string): string[] {
       ...def.sensitive.map((f) => `in: ${f}`),
       ...def.sensitiveOutput.map((f) => `out: ${f}`),
     ];
-    return `| \`${def.name}\` | ${safety} | ${cell(exposure(def))} | ${list(def.callers)} | ${cell(describeSchema(def.input))} | ${cell(describeSchema(def.output))} | ${list(secrets)} | ${def.shape} | ${cell(def.note ?? "")} |`;
+    const deprecated =
+      def.deprecated === undefined
+        ? ""
+        : `**Deprecated since ${def.deprecated.since}: use \`${def.deprecated.use}\`.** `;
+    return `| \`${def.name}\` | ${safety} | ${cell(exposure(def))} | ${list(def.callers)} | ${cell(describeSchema(def.input))} | ${cell(describeSchema(def.output))} | ${list(secrets)} | ${def.shape} | ${cell(deprecated + (def.note ?? ""))} |`;
   });
   return [
     "### Methods",
@@ -200,7 +204,12 @@ function buildLock(): Record<string, LockEntry> {
     };
   }
   for (const def of ALL_METHODS) {
-    const extra = JSON.stringify([def.kind, def.idempotency, def.web ?? null]);
+    // A deprecation is part of the fingerprint, so adding or dropping one shows in the lock diff.
+    const extra = JSON.stringify(
+      def.deprecated === undefined
+        ? [def.kind, def.idempotency, def.web ?? null]
+        : [def.kind, def.idempotency, def.web ?? null, def.deprecated],
+    );
     lock[`rpc:${def.id}@${def.version}`] = {
       status: def.status,
       fingerprint: fingerprint(z.object({ input: def.input, output: def.output }), extra),

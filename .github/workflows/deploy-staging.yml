@@ -272,10 +272,11 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: pnpm exec wrangler deploy --env staging
-      # Binds delivery, auth-security, vendor, user and catalogue (not the wallet yet).
+      # Binds delivery, auth-security, vendor, user, catalogue and the wallet. After the wallet: it
+      # sends createPaymentLink's summaryHash and slotEndsAt (D-152), which an older wallet refuses.
       - name: Deploy order-booking-service
         id: order-booking-service
-        if: ${{ !cancelled() && steps.delivery-service.outcome == 'success' && steps.auth-security-service.outcome == 'success' && steps.vendor-service.outcome == 'success' && steps.user-service.outcome == 'success' && steps.catalogue-quotes-service.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.delivery-service.outcome == 'success' && steps.auth-security-service.outcome == 'success' && steps.vendor-service.outcome == 'success' && steps.user-service.outcome == 'success' && steps.catalogue-quotes-service.outcome == 'success' && steps.wallet-payments-service.outcome == 'success' }}
         working-directory: services/order-booking-service
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

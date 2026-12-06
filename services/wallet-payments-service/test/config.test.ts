@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { Config } from "../src/config";
+import wranglerText from "../wrangler.jsonc?raw";
 import { FAKE_CONNECT_WEBHOOK_SECRET, FAKE_WEBHOOK_SECRET } from "./fake-keys";
 
 /**
@@ -43,5 +44,30 @@ describe("the Stripe key at start-up", () => {
     expect(accepts("prod", fake("rk_test"))).toBe(false);
     expect(accepts("staging", fake("rk_live"))).toBe(false);
     expect(accepts("local", fake("rk_live"))).toBe(false);
+  });
+});
+
+describe("PAY_LINK_MODE at start-up (D-152)", () => {
+  const parse = (mode: unknown) =>
+    Config.safeParse({
+      SERVICE_NAME: "wallet-payments-service",
+      ENVIRONMENT: "staging",
+      STRIPE_SECRET_KEY: fake("rk_test"),
+      STRIPE_WEBHOOK_SECRET: FAKE_WEBHOOK_SECRET,
+      STRIPE_CONNECT_WEBHOOK_SECRET: FAKE_CONNECT_WEBHOOK_SECRET,
+      SECURE_PAGES_URL: "https://staging.heydovo.com",
+      VENDOR_PORTAL_URL: "https://vendors-staging.heydovo.com",
+      ...(mode === undefined ? {} : { PAY_LINK_MODE: mode }),
+    });
+
+  it("is checkout unless set, embedded when set; anything else refuses to start", () => {
+    expect(parse(undefined).data?.PAY_LINK_MODE).toBe("checkout");
+    expect(parse("embedded").data?.PAY_LINK_MODE).toBe("embedded");
+    for (const bad of ["", "Embedded", "elements", "true"]) expect(parse(bad).success).toBe(false);
+  });
+
+  it("wrangler.jsonc: checkout at the top level (local) and on staging until the secure-pages step flips it", () => {
+    const modes = [...wranglerText.matchAll(/"PAY_LINK_MODE": "([a-z]+)"/g)].map((m) => m[1]);
+    expect(modes).toEqual(["checkout", "checkout"]);
   });
 });
