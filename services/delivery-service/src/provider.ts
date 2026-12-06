@@ -1,5 +1,8 @@
+import { isCourierTrackingUrl } from "@heydovo/contracts";
 import type { Address, DeliveryStatus } from "@heydovo/contracts";
 import type { z } from "zod";
+
+import type { Logger } from "./lib/logger";
 
 /**
  * The provider-neutral courier interface (CLAUDE.md "Interface", docs/ALGORITHMS.md §11). Uber
@@ -46,9 +49,27 @@ export interface ProviderDelivery {
   status: Status;
   feeCents: number;
   etaAt?: Date | undefined;
+  /** The provider's link as sent (untrusted): kept only through `courierTrackingUrl` (D-153). */
   trackingUrl?: string | undefined;
   /** The courier's first name only, when one is assigned (never the phone). */
   courierFirstName?: string | undefined;
+}
+
+/**
+ * A provider's tracking URL, kept only on a listed courier host (D-153, `isCourierTrackingUrl`);
+ * any other is dropped (never stored or published) and only its host is logged, never the URL.
+ */
+export function courierTrackingUrl(url: string | undefined, log: Logger): string | undefined {
+  if (url === undefined || url === "") return undefined;
+  if (isCourierTrackingUrl(url)) return url;
+  let host = "";
+  try {
+    host = new URL(url).hostname.slice(0, 253);
+  } catch {
+    // Not a URL: nothing to name.
+  }
+  log.warn("tracking_url_dropped", { host: host === "" ? "unparsed" : host });
+  return undefined;
 }
 
 /** A courier's first name only, at most 40 characters. */

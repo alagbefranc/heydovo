@@ -1,10 +1,10 @@
-import { deliveryServiceEvents, HttpsUrl } from "@heydovo/contracts";
+import { deliveryServiceEvents } from "@heydovo/contracts";
 import { z } from "zod";
 
 import { emit } from "./deps";
 import type { Deps } from "./deps";
 import { readTextCapped } from "./lib/bytes";
-import { firstName } from "./provider";
+import { courierTrackingUrl, firstName } from "./provider";
 import type { Status } from "./provider";
 import type { DeliveryRow, RowStatus, Tx } from "./store";
 import { uberStatus } from "./uber-direct";
@@ -15,7 +15,8 @@ import { uberStatus } from "./uber-direct";
  * UBER_DIRECT_WEBHOOK_SIGNING_KEY; without the key every request is refused), 64 KiB at most, parsed with zod, then
  * in one transaction: deduped by Uber's event id, mapped to our status and applied only forward
  * (a late or repeated event never moves a delivery back; an ended one never changes), with its
- * event. Kept from the payload: the status, the ETA, an https tracking link and the courier's
+ * event. Kept from the payload: the status, the ETA, a tracking link on a listed courier host
+ * (D-153) and the courier's
  * first name; never the courier's phone, the addresses or the rest.
  * A delivery we do not know yet (its booking not recorded yet) answers 503, after the signature
  * check and without recording the event id (a recorded id would dedupe Uber's retry away): Uber
@@ -119,11 +120,11 @@ export async function applyStatus(
     courier !== row.courierFirstName;
   if (!fresh || next === undefined || RANK[row.status] >= 3) return false;
   if (RANK[next] <= RANK[row.status] && !reassigned) return false;
-  const tracking = HttpsUrl.safeParse(update.trackingUrl);
+  const tracking = courierTrackingUrl(update.trackingUrl, deps.logger(correlationId));
   row.status = next;
   row.updatedAt = new Date(deps.now());
   if (update.etaAt !== undefined) row.etaAt = update.etaAt;
-  if (tracking.success) row.trackingUrl = tracking.data;
+  if (tracking !== undefined) row.trackingUrl = tracking;
   if (next === "assigned") row.courierFirstName = courier;
   await tx.saveDelivery(row);
   if (next === "created") return true;

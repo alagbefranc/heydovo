@@ -1,4 +1,4 @@
-import { SETTINGS_KV_KEY } from "@heydovo/contracts";
+import { isCourierTrackingUrl, SETTINGS_KV_KEY } from "@heydovo/contracts";
 import { env } from "cloudflare:workers";
 import { afterAll, describe, expect, inject, it } from "vitest";
 
@@ -293,6 +293,9 @@ describe.skipIf(setup.skip !== undefined)(
       const providerId = row?.providerDeliveryId;
       expect(providerId).toBeDefined();
       expect(created.has(providerId ?? "")).toBe(true);
+      // D-153: the test app's real tracking link is on a listed courier host, so it is kept.
+      expect(isCourierTrackingUrl(row?.trackingUrl)).toBe(true);
+      expect(lines.join("\n")).not.toContain("tracking_url_dropped");
 
       // Uber was sent the courier details: names, phones, and the items as name and quantity
       // with nothing else (Uber's test app accepted them; it adds to the drop-off name in its answer).
