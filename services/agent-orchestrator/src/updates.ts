@@ -13,7 +13,8 @@ import { slotLabel } from "./tools";
  * delivery or refund event becomes one template, with no model call. The order or booking is found
  * by its route (src/db.ts: recorded when our code texted its secure link or the customer asked
  * about it), so an event never names the number. Pure: the facts an event lacks (the store's name,
- * an arrival time, a tracking link) come from order-booking's `getStatus`, read by the caller.
+ * an arrival time) come from order-booking's `getStatus`, read by the caller; a pick-up's link is
+ * our `track` link from order-booking's `getTrackLink` (D-153), made by the caller.
  * Times are relative ("in about 20 min"), except a booking's slot: shown in the customer's time
  * zone, which this conversation kept with the booking when it texted the link (state `refs`).
  */
@@ -64,7 +65,8 @@ export interface StatusFacts {
   vendorName: string;
   fulfilment?: "delivery" | "pickup";
   etaAt?: string;
-  courierTrackingUrl?: string;
+  /** Our short `track` link (order-booking's getTrackLink, D-153), never the courier's URL. */
+  trackUrl?: string;
   /** A booking's service and the customer's time zone, kept by this conversation when it sent the link. */
   service?: string;
   zone?: string;
@@ -89,6 +91,14 @@ export function relativeWhen(at: string | undefined, now: number, locale: Locale
     ? `dans environ ${String(minutes)} min`
     : `in about ${String(minutes)} min`;
 }
+
+const pickupEta = (event: UpdateEvent, facts: StatusFacts | undefined) =>
+  (event.data["etaAt"] as string | undefined) ?? facts?.etaAt;
+
+/** A pick-up whose text would go (it has an arrival time): only then is our track link made. */
+export const wantsTrackLink = (event: UpdateEvent, facts: StatusFacts | undefined, now: number) =>
+  event.type === "delivery.picked_up" &&
+  relativeWhen(pickupEta(event, facts), now, "en") !== undefined;
 
 /** order-booking's own cancellation reasons (src/vendor.ts, src/jobs.ts, src/events.ts). */
 const SYSTEM_REASONS: Record<string, string> = {
@@ -169,8 +179,9 @@ export function updateFor(
       };
     }
     case "delivery.picked_up": {
-      const eta = relativeWhen((d["etaAt"] as string | undefined) ?? facts?.etaAt, now, locale);
-      const trackUrl = (d["trackingUrl"] as string | undefined) ?? facts?.courierTrackingUrl;
+      // D-153: only our `track` link; the courier's own URL (event or getStatus) is never texted.
+      const eta = relativeWhen(pickupEta(event, facts), now, locale);
+      const trackUrl = facts?.trackUrl;
       if (eta === undefined || trackUrl === undefined) return undefined;
       return { key: "delivery.picked_up", vars: { ref, eta, trackUrl } };
     }

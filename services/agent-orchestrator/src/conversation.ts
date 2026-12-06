@@ -26,7 +26,7 @@ import { newState, RETAIN_MS } from "./state";
 import type { ConversationState } from "./state";
 import { runTurn } from "./turn";
 import type { Inbound, TurnOutcome } from "./turn";
-import { updateFor } from "./updates";
+import { updateFor, wantsTrackLink } from "./updates";
 import type { StatusFacts, UpdateEvent } from "./updates";
 
 /**
@@ -45,6 +45,8 @@ import type { StatusFacts, UpdateEvent } from "./updates";
 
 const MessageSend = envelopeFor(EVENTS["message.send"]);
 const RECENT_IDS = 50;
+/** How long a sent pick-up stays marked: past its `track` link's 7 days. */
+const TRACK_SENT_MS = 8 * 24 * 60 * 60 * 1000;
 
 export interface ReceiveInput {
   phoneE164: string;
@@ -290,6 +292,12 @@ export class ConversationDO extends DurableObject<Env> {
     const mark = `ev:${input.event.id}`;
     if (state.recent.includes(mark)) return "duplicate";
     if (
+      input.event.type === "delivery.picked_up" &&
+      (await this.ctx.storage.get(`track-sent:${input.event.id}`)) !== undefined
+    ) {
+      return "duplicate";
+    }
+    if (
       state.recent.includes(`cancelled:${input.event.refId}`) &&
       input.event.type === "order.cancelled"
     ) {
@@ -304,7 +312,11 @@ export class ConversationDO extends DurableObject<Env> {
         if (error instanceof RpcError && error.code === "NOT_FOUND") return undefined;
         throw error;
       });
-    if (holder?.userId !== input.ownerId || holder.status === "closed") return "not_owner";
+    const linkKey = `track:${input.event.id}`;
+    if (holder?.userId !== input.ownerId || holder.status === "closed") {
+      await this.ctx.storage.delete(linkKey);
+      return "not_owner";
+    }
     // A booking's service and time zone, kept when our code texted its link (src/tools.ts).
     const kept = state.refs?.find((r) => r.refId === input.event.refId);
     const facts =
@@ -315,8 +327,16 @@ export class ConversationDO extends DurableObject<Env> {
             ...(kept?.service === undefined ? {} : { service: kept.service }),
             ...(kept?.zone === undefined ? {} : { zone: kept.zone }),
           };
-    const update = updateFor(input.event, facts, input.ref, Date.now(), state.locale);
-    if (update === undefined) return "nothing_to_send";
+    const now = Date.now();
+    if (facts !== undefined && wantsTrackLink(input.event, facts, now)) {
+      const trackUrl = await this.trackLink(input, linkKey);
+      if (trackUrl !== undefined) facts.trackUrl = trackUrl;
+    }
+    const update = updateFor(input.event, facts, input.ref, now, state.locale);
+    if (update === undefined) {
+      await this.ctx.storage.delete(linkKey);
+      return "nothing_to_send";
+    }
     const message = fromTemplate(update.key, state.locale, update.vars);
     const keyBase = `ao-ev-${input.event.id}`;
     await this.send(phone, input.event.correlationId, [message], keyBase, state.locale);
@@ -324,9 +344,60 @@ export class ConversationDO extends DurableObject<Env> {
     // would read as Dovo's own words; the model asks `track` for the status instead.
     state.seq += 1;
     state.recent = [...state.recent, mark].slice(-RECENT_IDS);
-    await this.ctx.storage.put("state", state);
+    // A pick-up's own mark outlives the rolling `recent` (the link lives 7 days): a redelivery
+    // after 50 other messages must not call getTrackLink again and kill the texted link.
+    const stale =
+      update.key === "delivery.picked_up"
+        ? [...(await this.ctx.storage.list<number>({ prefix: "track-sent:" }))]
+            .filter(([, at]) => at < now - TRACK_SENT_MS)
+            .map(([key]) => key)
+        : [];
+    // One write (no await between): the event marked and its kept link gone together.
+    const stored = [
+      this.ctx.storage.put("state", state),
+      this.ctx.storage.delete([linkKey, ...stale]),
+      ...(update.key === "delivery.picked_up"
+        ? [this.ctx.storage.put(`track-sent:${input.event.id}`, now)]
+        : []),
+    ];
+    await Promise.all(stored);
     await this.ctx.storage.setAlarm(Date.now() + RETAIN_MS);
     return "sent";
+  }
+
+  /**
+   * Our `track` link for a pick-up (D-153), or undefined (NOT_FOUND, unbound): then nothing is
+   * texted, never the courier's URL; other failures throw (the event is retried). A same-key call to getTrackLink makes a new token and kills the earlier URL
+   * (order-booking's CLAUDE.md), so the link is kept here until the event is marked sent: a retry
+   * after a failed send texts the same link, whose idempotency key makes a repeat a no-op at the
+   * gateway. Kept only until then (and erased with everything else, §22); never logged.
+   */
+  private async trackLink(input: NotifyInput, linkKey: string): Promise<string | undefined> {
+    const kept = await this.ctx.storage.get<string>(linkKey);
+    if (kept !== undefined) return kept;
+    const orders = servicesFrom(this.env).orders;
+    if (orders === undefined) return undefined;
+    const { event } = input;
+    const out = await orders
+      .getTrackLink(
+        {
+          refId: event.refId,
+          userId: input.ownerId,
+          idempotencyKey: `${event.refId}:track:${event.id}`,
+        },
+        { correlationId: event.correlationId },
+      )
+      .catch((error: unknown) => {
+        const code = error instanceof RpcError ? error.code : "unknown";
+        this.logger(event.correlationId).warn("track_link_failed", { code });
+        // Not this person's delivery: no link, ever. Anything else is retried by the queue: no
+        // text has gone out, so a same-key call only replaces a token nobody holds.
+        if (code === "NOT_FOUND") return undefined;
+        throw error;
+      });
+    if (out === undefined) return undefined;
+    await this.ctx.storage.put(linkKey, out.url);
+    return out.url;
   }
 
   /** Each reply as `message.send` to messaging-gateway's inbox, checked against the contract. */

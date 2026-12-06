@@ -163,7 +163,8 @@ async function handleReceived(
  * A status update (src/updates.ts): the order's route → its conversation; the facts the event lacks
  * from order-booking's `getStatus(refId)`. No route (an order this conversation never handled) or
  * the flag off: acked, nothing sent. order-booking or user-service failing: retried; either unbound:
- * acked, nothing sent (the owner cannot be checked, D-135 item 3).
+ * acked, nothing sent (the owner cannot be checked, D-135 item 3). A pick-up's `track` link
+ * (src/conversation.ts): NOT_FOUND is acked with nothing sent; other failures are retried.
  */
 async function handleUpdate(
   message: QueueMessage,
@@ -211,9 +212,6 @@ async function handleUpdate(
     vendorName: status.vendorName,
     ...(status.fulfilment === undefined ? {} : { fulfilment: status.fulfilment }),
     ...(status.etaAt === undefined ? {} : { etaAt: status.etaAt }),
-    ...(status.courierTrackingUrl === undefined
-      ? {}
-      : { courierTrackingUrl: status.courierTrackingUrl }),
   };
   const stub = env.CONVERSATIONS.get(env.CONVERSATIONS.idFromString(route.doKey));
   const out = await stub.notify({ event, ref: route.ref, facts, ownerId: route.userId });

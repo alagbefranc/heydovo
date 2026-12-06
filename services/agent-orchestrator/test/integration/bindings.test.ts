@@ -1,4 +1,4 @@
-import { orderBookingEvents, userServiceEvents } from "@heydovo/contracts";
+import { deliveryServiceEvents, orderBookingEvents, userServiceEvents } from "@heydovo/contracts";
 import { buildEnvelope } from "@heydovo/sdk";
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
@@ -149,6 +149,104 @@ describe.skipIf(skip !== undefined)(`real bindings and database (${skip ?? "real
     expect(first.marked).toBe(1);
     expect(await deliver(event)).toEqual(["ack"]);
     expect(await seen()).toEqual(first);
+  });
+
+  /** A conversation for `phone`, owned by `userId`, with `refId`'s route; and its sends captured. */
+  async function routed(phone: string, userId: string, refId: string, ref: string) {
+    const stub = await help(phone);
+    const doKey = stub.id.toString();
+    const [row] = await rows("select id from agent.conversations where do_key = $1", [doKey]);
+    const conversationId = String(row?.["id"]);
+    await db().transaction(async (tx) => {
+      await touchConversation(tx, { id: conversationId, doKey, userId, at: new Date() });
+      await tx.query("delete from agent.routes where ref_id = $1", [refId]);
+      await insertRoute(tx, { refId, refType: "order", ref, conversationId, at: new Date() });
+    });
+    // The gateway's inbox: nothing consumes it in these tests, so its sends are read here.
+    const sent: { idempotencyKey: string; text: string }[] = [];
+    let failNext = false;
+    await runInDurableObject(stub, (instance: ConversationDO) => {
+      const self = instance as unknown as { env: Env };
+      self.env = {
+        ...self.env,
+        TO_MESSAGING_GATEWAY: {
+          send: (m: { idempotencyKey: string; data: { text: string } }) => {
+            if (failNext) {
+              failNext = false;
+              return Promise.reject(new Error("queue down"));
+            }
+            sent.push({ idempotencyKey: m.idempotencyKey, text: m.data.text });
+            return Promise.resolve();
+          },
+        },
+      } as unknown as Env;
+    });
+    const stored = () =>
+      runInDurableObject(stub, async (_i: ConversationDO, ctx) => [
+        ...(await ctx.storage.list<string>({ prefix: "track:" })).entries(),
+      ]);
+    return { stub, sent, stored, failSend: () => (failNext = true) };
+  }
+
+  const pickedUp = (orderId: string) =>
+    buildEnvelope(
+      deliveryServiceEvents["delivery.picked_up"],
+      {
+        data: {
+          deliveryId: uuidv7(),
+          orderId,
+          provider: "uber_direct",
+          etaAt: new Date(Date.now() + 25 * 60_000).toISOString(),
+          trackingUrl: "https://direct-order.uber.com/raw-courier-link",
+        },
+        actor: { kind: "system" },
+        correlationId: uuidv7(),
+        idempotencyKey: `it-${uuidv7()}`,
+      } as never,
+      () => Date.now(),
+    );
+
+  it("D-153: delivery.picked_up texts our track link (order-booking's real getTrackLink), never the courier's; a retry after a failed send texts the same link", async () => {
+    const c = await routed("+16135550161", seed.userId, seed.orderId, seed.orderRef);
+    const event = pickedUp(seed.orderId);
+    // The link is made, then the send fails: retried, and the link is kept for the retry.
+    c.failSend();
+    expect(await deliver(event)).toEqual(["retry"]);
+    expect(c.sent).toEqual([]);
+    const kept = await c.stored();
+    expect(kept.map(([key]) => key)).toEqual([`track:${event.id}`]);
+    const url = kept[0]?.[1] ?? "none";
+    expect(url).toMatch(/^https:\/\/heydovo\.test\/l\/[A-Za-z0-9_-]{43}$/);
+    // The retry texts that same link (no second getTrackLink, which would kill it), once.
+    expect(await deliver(event)).toEqual(["ack"]);
+    expect(c.sent).toHaveLength(1);
+    const text = c.sent[0]?.text ?? "";
+    expect(text.endsWith(`Track it here: ${url}`)).toBe(true);
+    expect(text).not.toContain("uber");
+    expect(c.sent[0]?.idempotencyKey).toBe(`ao-ev-${event.id}:out0`);
+    expect(await c.stored()).toEqual([]);
+    // A redelivery is a duplicate: no text, no new link.
+    expect(await deliver(event)).toEqual(["ack"]);
+    expect(c.sent).toHaveLength(1);
+    // Still one after its mark has left the rolling `recent` (50 later messages): getTrackLink is
+    // not called again, which would kill the link the customer holds.
+    await runInDurableObject(c.stub, async (_i: ConversationDO, ctx) => {
+      const s = await ctx.storage.get<{ recent: string[] }>("state");
+      if (s === undefined) throw new Error("no state");
+      s.recent = s.recent.filter((r) => r !== `ev:${event.id}`);
+      await ctx.storage.put("state", s);
+    });
+    expect(await deliver(event)).toEqual(["ack"]);
+    expect(c.sent).toHaveLength(1);
+    expect(await c.stored()).toEqual([]);
+  });
+
+  it("D-153: when getTrackLink refuses (not a delivery order), nothing is texted, never the raw courier link", async () => {
+    // B4823 is the shopper's booking: getStatus finds it for them, getTrackLink answers NOT_FOUND.
+    const c = await routed("+16135550178", seed.shopperId, seed.bookingId, "B4823");
+    expect(await deliver(pickedUp(seed.bookingId))).toEqual(["ack"]);
+    expect(c.sent).toEqual([]);
+    expect(await c.stored()).toEqual([]);
   });
 
   it("cancel: order-booking's real refund quote, then the confirmed cancellation (full refund)", async () => {
