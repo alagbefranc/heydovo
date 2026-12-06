@@ -25,11 +25,11 @@ overrides:
   # which pins ws 8.21.0 exactly. 8.23.0 is the first fixed 8.x release that passes the 7-day
   # release-age rule (published 2026-11-12). Remove this pin once miniflare ships a fixed ws.
   "ws@>=8.0.0 <8.23.0": 8.23.0
-  # CVE-2026-137199 (D-069) and CVE-2026-137198 (D-122): cross-spawn 7.0.6, command and argument
-  # injection when spawning on Windows. Reaches us only through ESLint (@heydovo/config). 7.1.0 fixes
-  # both and passed the 7-day release-age rule on 2026-12-05 (published 2026-11-28). Remove this pin
-  # once ESLint's own dependency range resolves cross-spawn 7.1.0 or later.
-  "cross-spawn@>=7.0.0 <7.1.0": 7.1.0
+  # CVE-2026-137199 (D-069), CVE-2026-137198 (D-122) and CVE-2026-137197 (D-154): cross-spawn,
+  # command and argument injection when spawning on Windows. Reaches us only through ESLint
+  # (@heydovo/config). 7.1.1 fixes all three and passed the 7-day release-age rule on 2026-12-05
+  # (published 2026-11-28). Remove this pin once ESLint's own dependency range resolves 7.1.1 or later.
+  "cross-spawn@>=7.0.0 <7.1.1": 7.1.1
 # Only these packages may run install scripts (pnpm blocks all others).
 onlyBuiltDependencies:
   - esbuild
