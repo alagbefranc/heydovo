@@ -95,10 +95,14 @@ export function placeholdersInUse(): string[] {
   return values.filter(([, isPlaceholder]) => isPlaceholder).map(([name]) => name);
 }
 
+/** The landing page's placements that open `/start` (each tag matches `/start`'s `src` rule). */
+export type StartPlacement = "nav" | "hero" | "ask-groceries" | "ask-trades" | "close";
+
 /**
- * Where "Text Dovo" goes: the device-aware entry page `/start` in the page's language, tagged by
- * placement. `lang` is required, so no caller can send French visitors to the English page.
+ * Where "Text Dovo" and the cards' "Ask Dovo" go: the device-aware entry page `/start` in the
+ * page's language, tagged by placement. `lang` is required, so no caller can send French visitors
+ * to the English page.
  */
-export function startHref(src: "nav" | "hero" | "close", lang: Language): string {
+export function startHref(src: StartPlacement, lang: Language): string {
   return `${PATHS[lang].start}?src=${src}`;
 }

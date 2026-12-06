@@ -14,6 +14,7 @@ import { HowItWorks } from "./HowItWorks";
 import { MoneyChapter } from "./MoneyChapter";
 import { Questions } from "./Questions";
 import { ServiceAreaNote } from "./ServiceAreaNote";
+import { Statement } from "./Statement";
 import { VendorCallout } from "./VendorCallout";
 import { WhatYouCanAsk } from "./WhatYouCanAsk";
 
@@ -50,6 +51,7 @@ export function LandingPage({
       />
       <main id="main" tabIndex={-1}>
         <Hero copy={copy} channels={channels} />
+        <Statement copy={copy} />
         <HowItWorks copy={copy} />
         <WhatYouCanAsk copy={copy} />
         <MoneyChapter copy={copy} />

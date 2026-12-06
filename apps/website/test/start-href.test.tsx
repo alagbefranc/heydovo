@@ -12,11 +12,13 @@ describe("Text Dovo opens /start in the page's language", () => {
     expect(startHref("close", "en")).toBe("/start?src=close");
     expect(startHref("hero", "fr")).toBe("/fr/start?src=hero");
     expect(startHref("close", "fr")).toBe("/fr/start?src=close");
+    expect(startHref("ask-groceries", "fr")).toBe("/fr/start?src=ask-groceries");
+    expect(startHref("ask-trades", "en")).toBe("/start?src=ask-trades");
   });
 
   it("the French page's Text Dovo links (top bar, hero, closing) all go to /fr/start", () => {
     const html = renderToStaticMarkup(<LandingPage copy={fr} />);
-    for (const src of ["nav", "hero", "close"]) {
+    for (const src of ["nav", "hero", "ask-groceries", "ask-trades", "close"]) {
       expect(html).toContain(`href="/fr/start?src=${src}"`);
       expect(html).not.toContain(`href="/start?src=${src}"`);
     }
@@ -31,6 +33,8 @@ describe("Text Dovo opens /start in the page's language", () => {
 
   it("the English page's Text Dovo links go to /start", () => {
     const html = renderToStaticMarkup(<LandingPage copy={en} />);
-    for (const src of ["nav", "hero", "close"]) expect(html).toContain(`href="/start?src=${src}"`);
+    for (const src of ["nav", "hero", "ask-groceries", "ask-trades", "close"]) {
+      expect(html).toContain(`href="/start?src=${src}"`);
+    }
   });
 });

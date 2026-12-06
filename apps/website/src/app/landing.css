@@ -1,16 +1,88 @@
 /*
- * The landing page's own layout, from the owner-approved mockup (claude.ai Design canvas, D-065):
- * phones take the 390 px artboard's values, `min-width: 768px` the 1440 px artboard's, and
- * `min-width: 1181px` pins the hero photographs in the margins (below that they sit under the
- * thread). Colours, fonts and radii are the Hey Dovo theme's tokens (research.md §4.0). Line drawings
- * (docs/design/website/images-v2.md §2) sit straight on the page: no card, frame or shadow; on phones
- * they stay at 96 px or less, beside or above their text, never pushing it into an empty row.
+ * The website's look (D-155, replacing D-065's look and D-071's sketch style on the site): twin.so's
+ * feel in Hey Dovo's own colours. A cream page, Funnel Display headings, Dovo the dove (a felt
+ * carrier dove) instead of photographs, the example order in an iPhone's Messages, rounded white
+ * cards with apricot and lilac wells, a bounded espresso panel for money, white question cards and an
+ * apricot closing band. Phones first; `min-width: 768px` is the wide layout, `min-width: 1024px`
+ * moves the hero dove beside the phone and the flying dove into the band's right, and
+ * `min-width: 1181px` pins the hero's notes beside the phone. No dot grid; one photograph, inside
+ * the phone's order card.
+ *
+ * The palette overrides the theme's tokens for this app only (packages/ui keeps D-065's values for
+ * the portals). Every colour is a `light-dark()` pair, so the money panel's nested dark Theme
+ * resolves to the espresso set with nothing else to change; test/palette.test.ts checks each text
+ * and background pair against WCAG AA. Role rules: lime only on the top bar's "Text Dovo"; every
+ * other action is the dark pill; coral is the request bubble in the Ask cards (the example phone has
+ * its own iOS colours, `--ios-*`); apricot and lilac are wells and bands that never carry muted
+ * text.
  */
 
 @layer reset, astryx-base, astryx-theme, hd-components, hd-app;
 
 @layer hd-app {
-  /* ---- Shared ------------------------------------------------------------------------------ */
+  /* ---- Palette (D-155) ----------------------------------------------------------------------- */
+  [data-astryx-theme="heydovo"] {
+    --color-canvas: light-dark(#fbf4e9, #2a2118);
+    --color-surface: light-dark(#ffffff, #3a2d22);
+    --color-soft: light-dark(#f3e7d6, #3a2d22);
+    --color-tint: light-dark(#f3e7d6, #3a2d22);
+    --color-ink: light-dark(#2a2118, #2a2118);
+    --color-ink-raised: light-dark(#3d3126, #3d3126);
+    --color-text: light-dark(#2a2118, #fbf4e9);
+    --color-text-muted: light-dark(#6b5a49, #d9cbb8);
+    --color-text-echo: light-dark(#8f7a65, #bba88f);
+    --color-on-dark: light-dark(#ffffff, #ffffff);
+    --color-on-dark-muted: light-dark(#d9cbb8, #d9cbb8);
+    --color-hairline: light-dark(#e6d8c3, #4d3e31);
+    --color-control-border: light-dark(#8c7660, #a8937b);
+    --color-wayfinding: light-dark(#f0643c, #ff9a7a);
+    --color-wayfinding-strong: light-dark(#9a3412, #ffb89e);
+    --color-link-on-dark: light-dark(#ffb89e, #ffb89e);
+    --color-message: light-dark(#ff8c69, #ff8c69);
+    --hd-apricot: light-dark(#ffc7a6, #ffc7a6);
+    --hd-lilac: light-dark(#e7e0f4, #e7e0f4);
+    --hd-lip: light-dark(#140f0a, #140f0a);
+
+    /* Astryx's own names, so its Link, Badge and focus ring follow the palette. */
+    --color-accent: var(--color-wayfinding-strong);
+    --color-text-accent: var(--color-wayfinding-strong);
+    --color-icon-accent: var(--color-wayfinding-strong);
+    --color-on-accent: light-dark(#ffffff, #2a2118);
+    --focus-outline-color: var(--color-wayfinding-strong);
+    --color-background-body: var(--color-canvas);
+    --color-background-surface: var(--color-surface);
+    --color-background-card: var(--color-surface);
+    --color-background-popover: var(--color-surface);
+    --color-background-muted: var(--color-soft);
+    --color-background-inverted: light-dark(#2a2118, #fbf4e9);
+    --color-text-primary: var(--color-text);
+    --color-text-secondary: var(--color-text-muted);
+    --color-icon-primary: var(--color-text);
+    --color-icon-secondary: var(--color-text-muted);
+    --color-border: var(--color-hairline);
+    --color-border-emphasized: var(--color-control-border);
+
+    --radius-card: 24px;
+    --radius-panel: 32px;
+    --radius-bubble: 20px;
+  }
+
+  /* ---- Type -------------------------------------------------------------------------------- */
+  /* Headings stay in Funnel Display 500, the brand's face (the owner kept it, D-155). */
+  .hd-two-tone,
+  .h2,
+  .steps__title,
+  .ask__label,
+  .facts dt,
+  .missing__subtitle,
+  .statement__text,
+  .close__title,
+  .close__number {
+    font-family: var(--font-display);
+    font-weight: 500;
+  }
+
+  /* ---- Shared -------------------------------------------------------------------------------- */
   #main:focus {
     outline: none;
   }
@@ -29,9 +101,9 @@
 
   .h2 {
     margin: 16px 0 0;
-    font-size: 32px;
-    line-height: 1.1;
-    letter-spacing: -0.018em;
+    font-size: 34px;
+    line-height: 1.04;
+    letter-spacing: -0.02em;
   }
 
   .lede {
@@ -51,10 +123,74 @@
     stroke-linejoin: round;
   }
 
-  /* A line drawing: the file is 2x its widest size; each place below sets its size. */
-  .drawing {
+  /* Dovo the dove: the file is twice its declared size; each place below sets the height. */
+  .mascot {
     display: block;
     flex: none;
+    width: auto;
+    max-width: none;
+  }
+
+  /* Visually hidden, still read by screen readers (the Ask Dovo pills' full names). */
+  .visually-hidden {
+    position: absolute !important;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  /*
+   * The pressable pill: a 2 px lip under every pill (the theme's dark and lime Astryx buttons and
+   * the plain `.pill` links), which closes when it is pressed.
+   */
+  .astryx-button[data-variant="primary"],
+  .astryx-button[data-variant="secondary"],
+  .pill {
+    box-shadow: 0 2px 0 0 var(--hd-lip);
+    transition:
+      transform var(--duration-default) var(--ease-out),
+      box-shadow var(--duration-default) var(--ease-out);
+  }
+
+  .astryx-button[data-variant="primary"]:active,
+  .astryx-button[data-variant="secondary"]:active,
+  .pill:active {
+    transform: translateY(2px);
+    box-shadow: 0 0 0 0 var(--hd-lip);
+  }
+
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: var(--size-touch-main);
+    padding: 0 26px;
+    border-radius: var(--radius-pill);
+    font-family: var(--font-body);
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1;
+    letter-spacing: var(--tracking-button);
+    text-transform: uppercase;
+    text-decoration: none;
+    white-space: nowrap;
+  }
+
+  .pill--ink {
+    background: var(--color-ink);
+    color: var(--color-on-dark);
+  }
+
+  @media (hover: hover) {
+    .pill--ink:hover {
+      background: var(--color-ink-raised);
+    }
   }
 
   /* Astryx Link with a trailing icon: 44 px tall, 16 px text, no underline until hover. */
@@ -118,19 +254,25 @@
     vertical-align: middle;
   }
 
-  /* ---- Hero -------------------------------------------------------------------------------- */
+  /* Section intros sit centred above their cards. */
+  .how__intro,
+  .ask__intro,
+  .faq__intro {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+  }
+
+  .how__intro .lede {
+    max-width: 46ch;
+  }
+
+  /* ---- Hero ---------------------------------------------------------------------------------- */
   .hero {
     position: relative;
     overflow: hidden;
-    padding: 32px 0 64px;
-    background-color: var(--color-canvas);
-    background-image: radial-gradient(var(--color-hairline) 1px, transparent 1.4px);
-    background-size: var(--grid-pitch) var(--grid-pitch);
-    background-position: 7px 12px;
-  }
-
-  .hero__inner {
-    position: relative;
+    padding: 40px 0 56px;
   }
 
   .hero__copy {
@@ -145,14 +287,14 @@
 
   .hero__title {
     margin-top: 0;
-    max-width: 760px;
-    font-size: 38px;
-    line-height: 1.06;
+    max-width: 920px;
+    font-size: 42px;
+    line-height: 0.98;
     letter-spacing: -0.022em;
   }
 
   .hero__support {
-    margin: 18px 0 0;
+    margin: 20px 0 0;
     max-width: 580px;
     font-size: 17px;
     line-height: 1.5;
@@ -165,7 +307,7 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 4px;
+    gap: 8px;
   }
 
   .hero__ai {
@@ -255,117 +397,708 @@
     }
   }
 
-  .hero__thread {
+  /*
+   * The stage: the example order inside a phone, and Dovo waving beside it. On phones the dove
+   * stands on the phone's top edge at the right, its feet on the bezel and never over the thread;
+   * wide screens put it to the phone's left, near the top.
+   */
+  .hero__stage {
     position: relative;
-    z-index: 2;
-    margin: 28px var(--page-gutter) 0;
+    width: min(380px, calc(100% - 2 * var(--page-gutter)));
+    margin: 40px auto 0;
+  }
+
+  .hero__dove {
+    position: relative;
+    z-index: 3;
+    height: 120px;
+    margin: 0 18px -12px auto;
   }
 
   .hero__note {
     display: none;
   }
 
-  .hero__tiles {
-    margin-top: 24px;
-    padding: 0 var(--page-gutter);
+  /*
+   * The phone (D-155, the owner's choice): the example order in an iPhone's Messages over RCS,
+   * drawn here with no Apple artwork. Its colours are iOS's light mode, darkened where text needs
+   * AA (test/palette.test.ts reads them): the customer's bubbles green, Dovo's grey, links and
+   * suggested replies blue. Text inside uses the phone's own system face (San Francisco on Apple
+   * devices; nothing is downloaded), at about 0.8 of iOS's sizes, as a screenshot would be.
+   */
+  .phone-figure {
+    --ios-screen: #ffffff;
+    --ios-text: #000000;
+    --ios-bar: #f6f6f6;
+    --ios-grey: #e9e9eb;
+    --ios-green: #1d8139;
+    --ios-secondary: #6c6c70;
+    --ios-secondary-on-grey: #5c5c61;
+    --ios-separator: #c6c6c8;
+    --ios-blue: #0066cc;
+    --ios-bezel: #0d0d0f;
+    --ios-edge: #4a4a4f;
+    --ios-titanium: #a7a7ad;
+    margin: 0;
+  }
+
+  .phone {
+    position: relative;
+    z-index: 2;
+    width: min(320px, 100%);
+    margin-inline: auto;
+    padding: 11px;
+    border-radius: 54px;
+    background: var(--ios-bezel);
+    box-shadow:
+      0 0 0 1.5px var(--ios-titanium),
+      0 0 0 4px var(--ios-edge),
+      0 0 0 5px #1c1c1e,
+      0 40px 70px -30px rgb(42 33 24 / 50%);
+  }
+
+  .phone__button {
+    position: absolute;
+    left: -8px;
+    width: 4px;
+    border-radius: 2px 0 0 2px;
+    background: var(--ios-edge);
+  }
+
+  .phone__button--action {
+    top: 104px;
+    height: 28px;
+  }
+
+  .phone__button--up {
+    top: 150px;
+    height: 50px;
+  }
+
+  .phone__button--down {
+    top: 210px;
+    height: 50px;
+  }
+
+  .phone__button--side {
+    right: -8px;
+    left: auto;
+    top: 168px;
+    height: 82px;
+    border-radius: 0 2px 2px 0;
+  }
+
+  .phone__screen {
+    position: relative;
     display: flex;
-    align-items: flex-end;
-    gap: 12px;
+    flex-direction: column;
+    aspect-ratio: 402 / 874;
+    overflow: hidden;
+    border-radius: 44px;
+    background: var(--ios-screen);
+    color: var(--ios-text);
+    font-family:
+      -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", var(--font-body);
+    font-size: 14px;
+    line-height: 1.3;
+    text-align: left;
+    -webkit-font-smoothing: antialiased;
   }
 
-  .hero__tile--kitchen {
-    width: 192px;
-    height: 240px;
+  .ios-status {
+    position: relative;
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: space-between;
+    height: 46px;
+    padding: 6px 24px 0 34px;
   }
 
-  .hero__tile--sink {
-    width: 154px;
-    height: 192px;
+  .ios-status__time {
+    font-size: 15px;
+    font-weight: 600;
   }
 
-  .hero__tile--market {
+  .ios-status__island {
+    position: absolute;
+    top: 10px;
+    left: 50%;
+    width: 92px;
+    height: 27px;
+    border-radius: 20px;
+    background: #000000;
+    transform: translateX(-50%);
+  }
+
+  .ios-status__icons {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .ios-status__icons svg {
+    display: block;
+    fill: currentColor;
+  }
+
+  .ios-status__icons .ios-status__battery-case {
+    fill: none;
+    stroke: currentColor;
+    stroke-opacity: 0.4;
+  }
+
+  .ios-nav {
+    position: relative;
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    align-items: center;
+    padding: 2px 0 8px;
+    border-bottom: 0.5px solid var(--ios-separator);
+    background: var(--ios-bar);
+  }
+
+  .ios-nav__back {
+    position: absolute;
+    top: 14px;
+    left: 12px;
+    color: var(--ios-blue);
+  }
+
+  .ios-nav__back svg,
+  .ios-nav__name svg {
+    display: block;
+    fill: none;
+    stroke: currentColor;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .ios-nav__back svg {
+    stroke-width: 2.6;
+  }
+
+  .ios-nav__avatar {
+    width: 46px;
+    height: 46px;
+    border-radius: 50%;
+    background: var(--hd-lilac);
+  }
+
+  .ios-nav__name {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    margin: 3px 0 0;
+    font-size: 11.5px;
+    line-height: 1.2;
+  }
+
+  .ios-nav__name svg {
+    color: var(--ios-secondary);
+    stroke-width: 1.6;
+  }
+
+  .ios-nav__subtitle {
+    margin: 1px 0 0;
+    font-size: 11px;
+    line-height: 1.2;
+    color: var(--ios-secondary);
+  }
+
+  /* The conversation scrolls inside the screen, without a visible bar, as on the phone; only up and
+     down (a long word wraps in its bubble). A fade at the bottom says there is more below, and at
+     the end it lies on the empty space under the last message. */
+  .ios-scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: hidden auto;
+    padding: 10px 14px 0;
+    scrollbar-width: none;
+  }
+
+  .ios-scroll::after {
+    content: "";
+    position: sticky;
+    bottom: 0;
+    display: block;
+    height: 18px;
+    background: linear-gradient(transparent, var(--ios-screen));
+    pointer-events: none;
+  }
+
+  .ios-scroll::-webkit-scrollbar {
     display: none;
   }
 
-  /* ---- How it works ------------------------------------------------------------------------ */
-  .how__photo {
-    margin-top: 28px;
-    width: 100%;
+  .ios-scroll:focus-visible {
+    outline: 2px solid var(--focus-outline-color);
+    outline-offset: -4px;
   }
 
+  .ios-meta {
+    margin: 0 0 10px;
+    font-size: 10.5px;
+    line-height: 1.35;
+    color: var(--ios-secondary);
+    text-align: center;
+  }
+
+  .ios-meta strong {
+    display: block;
+    font-weight: 600;
+  }
+
+  .ios-thread {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .ios-msg {
+    display: flex;
+    flex-direction: column;
+    max-width: 78%;
+  }
+
+  .ios-msg--customer {
+    align-self: flex-end;
+    align-items: flex-end;
+  }
+
+  .ios-msg--dovo {
+    align-self: flex-start;
+    align-items: flex-start;
+  }
+
+  .ios-msg--card {
+    width: min(232px, 84%);
+    max-width: none;
+  }
+
+  /* A bubble with its tail: a coloured corner, then a corner in the screen's colour over it. */
+  .ios-bubble {
+    position: relative;
+    z-index: 0;
+    margin: 0;
+    padding: 7px 12px 8px;
+    border-radius: 18px;
+    overflow-wrap: anywhere;
+    text-wrap: pretty;
+  }
+
+  .ios-bubble::before,
+  .ios-bubble::after {
+    content: "";
+    position: absolute;
+    bottom: 0;
+    z-index: -1;
+    height: 18px;
+  }
+
+  .ios-msg--customer .ios-bubble {
+    background: var(--ios-green);
+    color: #ffffff;
+  }
+
+  .ios-msg--customer .ios-bubble::before {
+    right: -7px;
+    width: 18px;
+    border-bottom-left-radius: 15px 13px;
+    background: var(--ios-green);
+  }
+
+  /* The screen-coloured piece that carves the tail's curve: its left edge and 10 px corner make the
+     shape; 12 px wide covers the tail's 7 px and stays inside the scroll area's 14 px padding, so
+     nothing reaches past the screen's edge. */
+  .ios-msg--customer .ios-bubble::after {
+    right: -12px;
+    width: 12px;
+    border-bottom-left-radius: 10px;
+    background: var(--ios-screen);
+  }
+
+  .ios-msg--dovo .ios-bubble {
+    background: var(--ios-grey);
+  }
+
+  .ios-msg--dovo .ios-bubble::before {
+    left: -7px;
+    width: 18px;
+    border-bottom-right-radius: 15px 13px;
+    background: var(--ios-grey);
+  }
+
+  .ios-msg--dovo .ios-bubble::after {
+    left: -12px;
+    width: 12px;
+    border-bottom-right-radius: 10px;
+    background: var(--ios-screen);
+  }
+
+  .ios-msg__link {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+
+  .ios-msg__status {
+    margin-top: 3px;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--ios-secondary);
+  }
+
+  .ios-system {
+    align-self: center;
+    margin-block: 2px;
+    font-size: 10.5px;
+    color: var(--ios-secondary);
+    text-align: center;
+  }
+
+  /* Dovo's order summary as an RCS rich card: the photo (an illustration) over the lines. */
+  .ios-card {
+    position: relative;
+    overflow: hidden;
+    border-radius: 18px;
+    background: var(--ios-grey);
+  }
+
+  .ios-card__media {
+    display: block;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 232 / 128;
+    object-fit: cover;
+  }
+
+  .ios-card__body {
+    padding: 9px 12px 11px;
+  }
+
+  .ios-card__title {
+    margin: 0;
+    font-size: 14.5px;
+    font-weight: 600;
+    line-height: 1.25;
+  }
+
+  .ios-card__store {
+    margin: 1px 0 0;
+    font-size: 11.5px;
+    color: var(--ios-secondary-on-grey);
+  }
+
+  .ios-card__lines {
+    margin: 8px 0 0;
+    font-size: 12px;
+    line-height: 1.35;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .ios-card__row {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    padding-block: 1px;
+  }
+
+  .ios-card__row dt,
+  .ios-card__row dd {
+    margin: 0;
+  }
+
+  .ios-card__row dd {
+    flex: none;
+  }
+
+  .ios-card__row--rule {
+    margin-top: 4px;
+    padding-top: 5px;
+    border-top: 0.5px solid var(--ios-separator);
+  }
+
+  .ios-card__total {
+    font-size: 13px;
+    font-weight: 700;
+  }
+
+  .ios-card__question {
+    margin: 8px 0 0;
+    font-size: 13.5px;
+  }
+
+  .ios-replies {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 6px 0 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .ios-replies__chip {
+    padding: 5px 11px;
+    border: 1px solid var(--ios-separator);
+    border-radius: 999px;
+    background: var(--ios-screen);
+    color: var(--ios-blue);
+    font-size: 12px;
+    font-weight: 500;
+  }
+
+  .ios-compose {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 12px 2px;
+  }
+
+  .ios-compose__plus {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    background: var(--ios-grey);
+    color: var(--ios-secondary-on-grey);
+  }
+
+  .ios-compose svg {
+    display: block;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+  }
+
+  .ios-compose__field {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    justify-content: space-between;
+    height: 32px;
+    padding: 0 10px 0 12px;
+    border: 1px solid var(--ios-separator);
+    border-radius: 16px;
+    font-size: 13px;
+    color: var(--ios-secondary);
+  }
+
+  .ios-home {
+    flex: none;
+    align-self: center;
+    width: 120px;
+    height: 5px;
+    margin-block: 9px 8px;
+    border-radius: 3px;
+    background: #000000;
+  }
+
+  .phone-figure__caption {
+    max-width: 320px;
+    margin: 18px auto 0;
+    font-size: 13px;
+    line-height: 1.45;
+    color: var(--color-text-muted);
+    text-align: center;
+    text-wrap: balance;
+  }
+
+  .phone-figure__badge {
+    display: inline-block;
+    margin-right: 4px;
+    padding: 1px 9px;
+    border: 1px solid var(--color-hairline);
+    border-radius: var(--radius-pill);
+    background: var(--color-surface);
+    color: var(--color-text);
+    font-weight: 600;
+    font-size: 12px;
+  }
+
+  /* ---- The statement ------------------------------------------------------------------------- */
+  .statement {
+    padding-block: 72px 16px;
+  }
+
+  .statement__text {
+    margin: 0 auto;
+    max-width: 1120px;
+    font-size: 28px;
+    line-height: 1.22;
+    letter-spacing: -0.018em;
+    text-align: center;
+    text-wrap: balance;
+    color: var(--color-text);
+  }
+
+  /* Dovo inside the sentence, about the height of a capital and a half, never moving the lines. */
+  .statement__dove {
+    display: inline-block;
+    height: 1.5em;
+    margin: -0.4em 0.08em -0.3em;
+    vertical-align: middle;
+  }
+
+  /* ---- How it works -------------------------------------------------------------------------- */
   .steps {
     list-style: none;
-    margin: 32px 0 0;
+    margin: 40px 0 0;
     padding: 0;
-    border-top: 1px solid var(--color-hairline);
+    display: grid;
+    gap: 16px;
   }
 
   .steps__item {
     display: grid;
-    grid-template-columns: 44px minmax(0, 1fr);
+    align-content: start;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-areas:
+      "well well"
+      "number title"
+      "body body";
+    align-items: center;
     gap: 0 12px;
-    padding: 24px 0;
-    border-bottom: 1px solid var(--color-hairline);
+    padding: 10px 10px 28px;
+    border-radius: var(--radius-panel);
+    background: var(--color-surface);
   }
 
-  .steps__drawing {
-    width: auto;
-    height: 96px;
-    margin-bottom: 12px;
+  .steps__well {
+    grid-area: well;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    height: 184px;
+    margin-bottom: 22px;
+    border-radius: var(--radius-card);
+    background: var(--hd-apricot);
+  }
+
+  .steps__item:nth-child(2) .steps__well {
+    background: var(--hd-lilac);
+  }
+
+  .steps__item:nth-child(3) .steps__well {
+    background: var(--color-soft);
+  }
+
+  .steps__dove {
+    height: 160px;
   }
 
   .steps__number {
+    grid-area: number;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    margin-left: 14px;
+    border-radius: var(--radius-pill);
+    background: var(--color-ink);
+    color: var(--color-on-dark);
     font-family: var(--font-display);
-    font-size: 24px;
-    line-height: 1.1;
-    color: var(--color-text-muted);
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 1;
   }
 
   .steps__title {
-    margin: 0;
-    font-family: var(--font-display);
+    grid-area: title;
+    margin: 0 14px 0 0;
     font-size: 22px;
-    font-weight: 500;
-    line-height: 1.2;
+    line-height: 1.15;
+    letter-spacing: -0.02em;
     color: var(--color-text);
   }
 
   .steps__body {
-    margin: 8px 0 0;
+    grid-area: body;
+    margin: 12px 14px 0;
     font-size: 16px;
     line-height: 1.5;
     color: var(--color-text-muted);
     text-wrap: pretty;
   }
 
-  /* ---- What you can ask -------------------------------------------------------------------- */
-  .ask__item {
-    margin-top: 32px;
-    padding-top: 24px;
-    border-top: 1px solid var(--color-hairline);
+  /* ---- What you can ask ---------------------------------------------------------------------- */
+  .ask__title {
+    max-width: 900px;
+  }
+
+  .ask__grid {
+    margin-top: 40px;
+    display: grid;
+    gap: 16px;
+  }
+
+  .ask__card {
+    display: flex;
+    flex-direction: column;
+    padding: 10px 10px 28px;
+    border-radius: var(--radius-panel);
+    background: var(--color-surface);
+  }
+
+  .ask__well {
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    height: 216px;
+    border-radius: var(--radius-card);
+  }
+
+  .ask__well--apricot {
+    background: var(--hd-apricot);
+  }
+
+  .ask__well--lilac {
+    background: var(--hd-lilac);
+  }
+
+  .ask__dove {
+    height: 196px;
+  }
+
+  /* The text takes the card's spare height, so both cards' pills line up at the bottom. */
+  .ask__text {
+    flex: 1;
+    padding: 24px 14px 0;
   }
 
   .ask__label {
     margin: 0;
-    font-family: var(--font-body);
-    font-size: 16px;
-    font-weight: 500;
-    line-height: 1.3;
+    font-size: 26px;
+    line-height: 1.1;
+    letter-spacing: -0.02em;
     color: var(--color-text);
   }
 
+  /* The request, as the customer would text it: a coral bubble. */
   .ask__quote {
-    margin: 12px 0 0;
-    font-family: var(--font-display);
-    font-size: 24px;
-    line-height: 1.22;
-    letter-spacing: -0.01em;
-    color: var(--color-text);
-    text-wrap: balance;
+    width: fit-content;
+    max-width: 100%;
+    box-sizing: border-box;
+    margin: 16px 0 0;
+    padding: 12px 16px;
+    border-radius: var(--radius-bubble) var(--radius-bubble) 4px var(--radius-bubble);
+    background: var(--color-message);
+    font-size: 17px;
+    line-height: 1.4;
+    color: var(--color-ink);
+    text-wrap: pretty;
   }
 
   .ask__body {
-    margin: 14px 0 0;
+    margin: 16px 0 0;
     font-size: 16px;
     line-height: 1.5;
     color: var(--color-text-muted);
@@ -375,38 +1108,28 @@
   .ask__extra {
     margin: 12px 0 0;
     font-size: 15px;
-    color: var(--color-text-muted);
+    color: var(--color-text);
   }
 
-  .ask__photo {
-    margin-top: 24px;
-    width: 192px;
+  .ask__action {
+    align-self: flex-start;
+    margin: 24px 14px 0;
   }
 
-  .ask__drawing {
-    margin-top: 24px;
-    width: auto;
-    height: 96px;
-  }
-
-  /* ---- Your money (a nested dark Theme: tokens resolve to the dark set) --------------------- */
+  /* ---- Your money: a bounded espresso panel (a nested dark Theme) --------------------------- */
   .money {
+    margin-inline: var(--page-gutter);
+    border-radius: var(--radius-panel);
     background: var(--color-canvas);
     color: var(--color-text);
   }
 
-  /* Hidden on narrow phones; from 600 px, under the intro. */
-  .money__drawing {
-    display: none;
-    width: 176px;
-    height: auto;
+  .money .container {
+    padding-inline: 20px;
   }
 
-  @media (min-width: 600px) {
-    .money__drawing {
-      display: block;
-      margin-top: 32px;
-    }
+  .money .section {
+    padding-block: 56px 48px;
   }
 
   .money__facts {
@@ -430,10 +1153,9 @@
   }
 
   .facts dt {
-    font-family: var(--font-display);
     font-size: 19px;
-    font-weight: 500;
     line-height: 1.25;
+    letter-spacing: -0.01em;
     color: var(--color-text);
     text-wrap: balance;
   }
@@ -454,64 +1176,39 @@
     text-wrap: pretty;
   }
 
-  /* ---- Where we serve ---------------------------------------------------------------------- */
+  /* ---- Where we serve ------------------------------------------------------------------------ */
   .where {
-    padding-block: 64px;
+    padding-block: 72px 56px;
   }
 
-  /* Phones: the bag above the sentence, so the sentence keeps the full width. */
   .where__inner {
     display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 16px;
+    justify-content: center;
   }
 
-  .where__drawing {
-    width: auto;
-    height: 96px;
-  }
-
-  /* 22 px keeps the sentence to three lines at 360 to 390 px, in both languages. */
   .where__title {
     min-width: 0;
-    font-size: 22px;
-    line-height: 1.22;
-    letter-spacing: -0.012em;
+    max-width: 960px;
+    font-size: 24px;
+    line-height: 1.2;
+    letter-spacing: -0.02em;
+    text-align: center;
   }
 
-  /* ---- For stores and trades --------------------------------------------------------------- */
+  /* ---- For stores and trades ----------------------------------------------------------------- */
   .vendors {
     padding-bottom: 72px;
   }
 
   .vendors__panel {
-    display: flex;
-    flex-direction: column-reverse;
-    padding: 20px 20px 28px;
-    border-radius: var(--radius-card);
-    background: var(--color-tint);
-  }
-
-  .vendors__text {
-    margin-top: 28px;
-  }
-
-  .vendors__photo {
-    width: 100%;
-    border: 0;
-    border-radius: var(--radius-inner);
-  }
-
-  /* The shop-front drawing sits beside the heading on wide screens; phones leave it out. */
-  .vendors__drawing {
-    display: none;
+    padding: 32px 22px;
+    border-radius: var(--radius-panel);
+    background: var(--color-surface);
   }
 
   .vendors__title {
     font-size: 30px;
-    line-height: 1.1;
-    letter-spacing: -0.016em;
+    line-height: 1.06;
   }
 
   .vendors__intro {
@@ -528,6 +1225,10 @@
     font-size: 15px;
     line-height: 1.5;
     color: var(--color-text);
+  }
+
+  .vendors__points li::marker {
+    color: var(--color-wayfinding);
   }
 
   .vendors__actions {
@@ -549,27 +1250,32 @@
     gap: 4px;
   }
 
-  /* ---- Questions --------------------------------------------------------------------------- */
+  /* ---- Questions: white cards ---------------------------------------------------------------- */
   .faq .h2 {
     margin-top: 0;
   }
 
   .faq__lede {
-    margin: 10px 0 0;
+    margin: 12px 0 0;
     font-size: 16px;
     color: var(--color-text-muted);
   }
 
   .faq__list {
-    margin-top: 24px;
-    border-top: 1px solid var(--color-hairline);
+    margin: 32px auto 0;
+    max-width: 860px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
   }
 
   .faq__item {
-    border-bottom: 1px solid var(--color-hairline);
+    padding: 0 18px;
+    border-radius: var(--radius-card);
+    background: var(--color-surface);
   }
 
-  /* content-box, as drawn: 44 px of content plus the padding (the mockup's row height). */
+  /* content-box: 44 px of content plus the padding. */
   .faq__question {
     box-sizing: content-box;
     display: flex;
@@ -577,11 +1283,11 @@
     justify-content: space-between;
     gap: 16px;
     min-height: var(--size-touch);
-    padding: 16px 0;
+    padding: 14px 0;
     list-style: none;
     cursor: pointer;
     font-size: 17px;
-    font-weight: 500;
+    font-weight: 600;
     line-height: 1.35;
     color: var(--color-text);
     border-radius: 6px;
@@ -596,6 +1302,10 @@
   }
 
   .faq__plus {
+    box-sizing: content-box;
+    padding: 6px;
+    border-radius: var(--radius-pill);
+    background: var(--color-soft);
     stroke: var(--color-text);
     transition: transform var(--duration-default) var(--ease-out);
   }
@@ -606,45 +1316,55 @@
 
   .faq__answer {
     margin: 0;
-    padding: 0 0 18px;
+    padding: 0 0 20px;
     font-size: 16px;
     line-height: 1.5;
     color: var(--color-text-muted);
   }
 
-  /* ---- Closing ----------------------------------------------------------------------------- */
+  /* ---- Closing: the apricot band ------------------------------------------------------------- */
   .close {
-    border-top: 1px solid var(--color-hairline);
-    background-color: var(--color-canvas);
-    background-image: radial-gradient(var(--color-hairline) 1px, transparent 1.4px);
-    background-size: var(--grid-pitch) var(--grid-pitch);
-    background-position: 7px 12px;
+    padding-bottom: 72px;
   }
 
-  .close__inner {
-    padding-block: 64px 72px;
+  .close__panel {
+    position: relative;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    padding: 40px 24px 0;
+    border-radius: var(--radius-panel);
+    background: var(--hd-apricot);
+    color: var(--color-ink);
   }
 
   .close__title {
     margin: 0;
-    font-family: var(--font-body);
-    font-size: 18px;
-    font-weight: 400;
-    line-height: 1.3;
-    color: var(--color-text-muted);
+    font-size: 30px;
+    line-height: 1.05;
+    letter-spacing: -0.02em;
+    color: var(--color-ink);
   }
 
   .close__number {
     margin: 12px 0 0;
-    font-family: var(--font-display);
-    font-size: 46px;
-    font-weight: 400;
+    font-size: 40px;
     line-height: 1;
     letter-spacing: -0.02em;
-    color: var(--color-text);
+    color: var(--color-ink);
   }
 
-  /* At 46 px the placeholder number and its tag are wider than a 390 px phone: the tag may wrap. */
+  /* On apricot the placeholder marks take the ink, never the muted brown (AA). */
+  .close .placeholder__value {
+    text-decoration-color: var(--color-ink);
+  }
+
+  .close .placeholder__tag {
+    border-color: var(--color-ink);
+    color: var(--color-ink);
+  }
+
+  /* At 40 px the placeholder number and its tag are wider than a 390 px phone: the tag may wrap. */
   .close__number .placeholder {
     white-space: normal;
   }
@@ -665,14 +1385,20 @@
     margin: 0;
     font-size: 15px;
     line-height: 1.5;
-    color: var(--color-text-muted);
+    color: var(--color-ink);
   }
 
   .close__note--wide {
     display: none;
   }
 
-  /* ---- Not found and error pages ---------------------------------------------------------- */
+  .close__dove {
+    align-self: flex-end;
+    height: 180px;
+    margin: 12px 0 16px;
+  }
+
+  /* ---- Not found and error pages ------------------------------------------------------------- */
   .missing__inner {
     padding-block: 72px 96px;
   }
@@ -688,17 +1414,16 @@
   .missing__title {
     margin-top: 16px;
     max-width: 760px;
-    font-size: 38px;
-    line-height: 1.06;
-    letter-spacing: -0.022em;
+    font-size: 40px;
+    line-height: 1;
+    letter-spacing: -0.02em;
   }
 
   .missing__subtitle {
     margin: 40px 0 0;
-    font-family: var(--font-display);
     font-size: 26px;
-    font-weight: 500;
-    line-height: 1.2;
+    line-height: 1.15;
+    letter-spacing: -0.02em;
     color: var(--color-text);
   }
 
@@ -706,7 +1431,7 @@
     margin-top: 32px;
   }
 
-  /* ---- Footer ------------------------------------------------------------------------------ */
+  /* ---- Footer -------------------------------------------------------------------------------- */
   .footer {
     border-top: 1px solid var(--color-hairline);
   }
@@ -758,7 +1483,7 @@
     padding: 0;
   }
 
-  /* Phones show the mockup's shorter footer: three Dovo links and short labels. */
+  /* Phones show the shorter footer: three Dovo links and short labels. */
   .footer__item--wide,
   .footer__text--wide {
     display: none;
@@ -799,10 +1524,10 @@
     color: inherit;
   }
 
-  /* ---- Wide screens: the 1440 px artboard -------------------------------------------------- */
+  /* ---- Wide screens -------------------------------------------------------------------------- */
   @media (min-width: 768px) {
     .section {
-      padding-block: 128px;
+      padding-block: 120px;
     }
 
     .section--flush-top {
@@ -817,9 +1542,9 @@
 
     .h2 {
       margin-top: 20px;
-      font-size: 48px;
-      line-height: 1.08;
-      letter-spacing: -0.02em;
+      font-size: 56px;
+      line-height: 1.02;
+      letter-spacing: -0.022em;
     }
 
     .lede {
@@ -829,21 +1554,18 @@
     }
 
     .hero {
-      padding: 0;
-      background-position: 12px 12px;
+      padding: 72px 0 96px;
     }
 
     .hero__inner {
       max-width: 1440px;
       margin: 0 auto;
-      padding: 56px 0 24px;
     }
 
     .hero__title {
-      margin-top: 0;
-      font-size: 64px;
-      line-height: 1.04;
-      letter-spacing: -0.025em;
+      font-size: 80px;
+      line-height: 0.96;
+      letter-spacing: -0.024em;
     }
 
     .hero__support {
@@ -889,92 +1611,74 @@
       height: 28px;
     }
 
-    .hero__thread {
-      width: 440px;
-      max-width: calc(100% - 32px);
-      margin: 52px auto 0;
+    .hero__stage {
+      width: 400px;
+      margin-top: 64px;
     }
 
-    .hero__tiles {
-      justify-content: center;
-      margin-top: 40px;
-      padding-bottom: 40px;
+    .phone {
+      width: 340px;
     }
 
-    .how__grid {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 48px 96px;
+    .statement {
+      padding-block: 120px 24px;
     }
 
-    .how__intro {
-      flex: 1 1 400px;
-      max-width: 480px;
-    }
-
-    .how__photo {
-      margin-top: 40px;
-      max-width: 480px;
+    .statement__text {
+      font-size: 50px;
+      line-height: 1.16;
+      letter-spacing: -0.022em;
     }
 
     .steps {
-      flex: 1 1 560px;
-      margin: 0;
-      align-self: flex-start;
+      margin-top: 64px;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 24px;
     }
 
-    .steps__item {
-      grid-template-columns: 88px minmax(0, 1fr);
-      gap: 0 24px;
-      padding: 32px 0;
+    .steps__well {
+      height: 240px;
+      margin-bottom: 26px;
     }
 
-    .steps__number {
-      font-size: 28px;
-    }
-
-    .steps__drawing {
-      height: 120px;
-      margin-bottom: 16px;
+    .steps__dove {
+      height: 204px;
     }
 
     .steps__title {
-      font-size: 26px;
-      letter-spacing: -0.01em;
+      font-size: 24px;
     }
 
     .steps__body {
-      margin-top: 10px;
-      max-width: 52ch;
+      margin-top: 14px;
       font-size: 17px;
-    }
-
-    .ask__title {
-      max-width: 900px;
     }
 
     .ask__grid {
-      margin-top: 56px;
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(min(440px, 100%), 1fr));
-      gap: 48px 96px;
+      margin-top: 64px;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 24px;
     }
 
-    .ask__item {
-      margin-top: 0;
-      padding-top: 32px;
+    .ask__well {
+      height: 300px;
+    }
+
+    .ask__dove {
+      height: 272px;
+    }
+
+    .ask__text {
+      padding: 32px 22px 0;
     }
 
     .ask__label {
-      font-size: 17px;
+      font-size: 32px;
     }
 
     .ask__quote {
-      margin-top: 16px;
-      max-width: 520px;
-      font-size: 30px;
-      line-height: 1.2;
-      letter-spacing: -0.012em;
+      margin-top: 20px;
+      font-size: 19px;
     }
 
     .ask__body {
@@ -983,33 +1687,38 @@
       font-size: 17px;
     }
 
-    .ask__extra {
-      margin-top: 16px;
+    .ask__action {
+      margin: 28px 22px 0;
     }
 
-    .ask__photo {
-      margin-top: 32px;
-      width: 248px;
+    .money {
+      width: min(var(--page-max), calc(100% - 32px));
+      margin-inline: auto;
+      border-radius: 40px;
     }
 
-    .ask__drawing {
-      margin-top: 32px;
-      height: 144px;
+    .money .container {
+      width: auto;
+      padding-inline: 64px;
+    }
+
+    .money .section {
+      padding-block: 96px;
     }
 
     .money__grid {
       display: flex;
       flex-wrap: wrap;
-      gap: 48px 96px;
+      gap: 48px 80px;
     }
 
     .money__intro {
-      flex: 1 1 400px;
-      max-width: 480px;
+      flex: 1 1 360px;
+      max-width: 460px;
     }
 
     .money__facts {
-      flex: 1 1 560px;
+      flex: 1 1 520px;
       min-width: 0;
       margin: 0;
     }
@@ -1037,123 +1746,69 @@
       font-size: 15px;
     }
 
-    .money__drawing {
-      margin-top: 48px;
-    }
-
     .where {
-      padding-block: 104px;
-    }
-
-    .where__inner {
-      flex-direction: row;
-      align-items: center;
-      gap: 32px;
-    }
-
-    .where__drawing {
-      height: 120px;
+      padding-block: 112px 96px;
     }
 
     .where__title {
-      max-width: 1060px;
-      font-size: 36px;
-      line-height: 1.2;
-      letter-spacing: -0.015em;
-    }
-
-    .vendors {
-      padding-bottom: 128px;
-    }
-
-    .vendors__panel {
-      flex-direction: row;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 48px 72px;
-      padding: 56px;
-    }
-
-    .vendors__text {
-      flex: 1 1 480px;
-      min-width: 0;
-      margin-top: 0;
-    }
-
-    .vendors__media {
-      flex: 0 1 420px;
-      min-width: 0;
-    }
-
-    .vendors__photo {
-      border-radius: var(--radius-card);
-    }
-
-    /* The heading's column is about its longest line, so the drawing sits right beside it. */
-    .vendors__head {
-      display: grid;
-      grid-template-columns: minmax(0, 460px) auto;
-      grid-template-areas:
-        "eyebrow eyebrow"
-        "title drawing";
-      justify-content: start;
-      align-items: center;
-      column-gap: 24px;
-    }
-
-    .vendors__head > .hd-eyebrow {
-      grid-area: eyebrow;
-    }
-
-    .vendors__head > .vendors__title {
-      grid-area: title;
-    }
-
-    .vendors__drawing {
-      display: block;
-      grid-area: drawing;
-      width: 144px;
-      height: auto;
-      margin-top: 20px;
-    }
-
-    .vendors__title {
-      max-width: 620px;
-      font-size: 44px;
-      line-height: 1.08;
+      font-size: 40px;
+      line-height: 1.12;
       letter-spacing: -0.02em;
     }
 
+    .vendors {
+      padding-bottom: 120px;
+    }
+
+    .vendors__panel {
+      padding: 64px;
+      border-radius: 40px;
+    }
+
+    /* Heading and intro on the left; the points and the actions on the right. */
+    .vendors__text {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      grid-template-areas:
+        "head points"
+        "intro points"
+        "intro actions";
+      grid-template-rows: auto auto 1fr;
+      gap: 0 72px;
+    }
+
+    .vendors__head {
+      grid-area: head;
+    }
+
     .vendors__intro {
-      max-width: 48ch;
+      grid-area: intro;
+      max-width: 44ch;
       font-size: 18px;
     }
 
     .vendors__points {
-      margin-top: 28px;
-      max-width: 600px;
-      gap: 10px;
-      font-size: 16px;
+      grid-area: points;
+      margin-top: 44px;
+      gap: 12px;
+      font-size: 17px;
     }
 
     .vendors__actions {
+      grid-area: actions;
+      align-self: start;
       margin-top: 32px;
       gap: 12px 28px;
     }
 
+    .vendors__title {
+      font-size: 48px;
+      line-height: 1.02;
+      letter-spacing: -0.022em;
+    }
+
     .vendors__actions .astryx-button {
       padding-inline: 28px;
-    }
-
-    .faq__grid {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 40px 96px;
-    }
-
-    .faq__intro {
-      flex: 1 1 360px;
-      max-width: 420px;
     }
 
     .faq__lede {
@@ -1162,38 +1817,44 @@
     }
 
     .faq__list {
-      flex: 1 1 640px;
-      min-width: 0;
-      margin-top: 0;
+      margin-top: 48px;
+      gap: 12px;
+    }
+
+    .faq__item {
+      padding: 0 28px;
     }
 
     .faq__question {
       gap: 24px;
-      padding: 22px 0;
+      padding: 20px 0;
       font-size: 19px;
     }
 
     .faq__answer {
-      padding: 0 56px 24px 0;
+      padding: 0 64px 26px 0;
       max-width: 62ch;
       font-size: 17px;
     }
 
     .close {
-      background-position: 12px 12px;
+      padding-bottom: 120px;
     }
 
-    .close__inner {
-      padding-block: 112px 120px;
+    .close__panel {
+      padding: 64px 56px 0;
+      border-radius: 40px;
     }
 
     .close__title {
-      font-size: 20px;
+      font-size: 56px;
+      letter-spacing: -0.022em;
     }
 
     .close__number {
       margin-top: 16px;
-      font-size: 120px;
+      font-size: clamp(56px, 6.4vw, 84px);
+      letter-spacing: -0.024em;
     }
 
     .close__actions {
@@ -1205,7 +1866,7 @@
     }
 
     .close__note {
-      max-width: 44ch;
+      max-width: 40ch;
       font-size: 16px;
     }
 
@@ -1217,8 +1878,9 @@
       display: none;
     }
 
-    .footer__inner {
-      padding-block: 64px 40px;
+    .close__dove {
+      height: 220px;
+      margin: 16px 0 24px;
     }
 
     .missing__inner {
@@ -1226,9 +1888,13 @@
     }
 
     .missing__title {
-      font-size: 64px;
-      line-height: 1.04;
-      letter-spacing: -0.025em;
+      font-size: 72px;
+      line-height: 0.98;
+      letter-spacing: -0.024em;
+    }
+
+    .footer__inner {
+      padding-block: 64px 40px;
     }
 
     .footer__top {
@@ -1285,18 +1951,50 @@
     }
   }
 
-  /* ---- The hero's pinned photographs (1440 px artboard) ------------------------------------ */
-  @media (min-width: 1181px) {
-    .hero__thread {
-      width: 440px;
-      margin: 52px 0 0 calc(50% - 36px);
+  /*
+   * From 1024 px: the hero dove to the phone's left, and the closing band as a row with the flying
+   * dove at its right. Between 768 and 1023 px both stay as on phones: the hero dove would be cut
+   * off by the page's edge and the closing number would run over the dove.
+   */
+  @media (min-width: 1024px) {
+    .hero__dove {
+      position: absolute;
+      top: 72px;
+      right: calc(100% + 12px);
+      height: 240px;
+      margin: 0;
     }
 
+    .close__panel {
+      flex-direction: row;
+      align-items: center;
+      min-height: 400px;
+      padding: 80px 72px;
+    }
+
+    .close__inner {
+      position: relative;
+      z-index: 1;
+      max-width: calc(100% - 300px);
+    }
+
+    .close__dove {
+      position: absolute;
+      right: 56px;
+      bottom: 40px;
+      height: 300px;
+      margin: 0;
+    }
+  }
+
+  /* ---- The hero's notes, pinned to the phone's right side ------------------------------------ */
+  @media (min-width: 1181px) {
     .hero__note {
       position: absolute;
-      right: calc(100% + 24px);
-      width: 270px;
+      left: calc(100% + 20px);
+      width: 260px;
       display: flex;
+      flex-direction: row-reverse;
       align-items: flex-start;
       justify-content: flex-end;
       gap: 10px;
@@ -1307,7 +2005,7 @@
       font-size: 15px;
       line-height: 1.45;
       color: var(--color-text-muted);
-      text-align: right;
+      text-align: left;
       text-wrap: pretty;
     }
 
@@ -1315,13 +2013,15 @@
       flex: none;
       fill: none;
       stroke: var(--color-wayfinding);
-      stroke-width: 1.5;
+      stroke-width: 1.75;
       stroke-linecap: round;
       stroke-linejoin: round;
     }
 
+    /* Its arrow ends at the order card's lines; the PIN note's at the compose field ("never into
+       the chat"). */
     .hero__note--price {
-      top: 176px;
+      top: 486px;
     }
 
     .hero__note--price svg {
@@ -1329,42 +2029,11 @@
     }
 
     .hero__note--pin {
-      top: 610px;
+      top: 644px;
     }
 
     .hero__note--pin svg {
       margin-top: 6px;
-    }
-
-    .hero__tiles {
-      margin: 0;
-      padding: 0;
-    }
-
-    .hero__tile {
-      position: absolute;
-    }
-
-    .hero__tile--kitchen {
-      left: 48px;
-      top: 112px;
-      width: 264px;
-      height: 330px;
-    }
-
-    .hero__tile--market {
-      display: block;
-      right: 56px;
-      top: 32px;
-      width: 240px;
-      height: 240px;
-    }
-
-    .hero__tile--sink {
-      right: 108px;
-      top: 690px;
-      width: 248px;
-      height: 310px;
     }
   }
 }

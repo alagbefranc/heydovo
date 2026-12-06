@@ -4,14 +4,11 @@ import type { ReactNode } from "react";
 
 import type { LandingCopy } from "../../content/types";
 import { PATHS } from "../../lib/paths";
-import { DRAWINGS } from "../../lib/photos";
-import { Drawing } from "./Drawing";
 
 /**
- * The page's one dark chapter (research.md §5.1 row 6). It is a nested Hey Dovo Theme in dark mode,
- * so every token resolves to §4.0's dark set: ink ground, #222 panel, #B2B2B2 text, #3A90FE links.
- * No lime here. The wallet drawing is drawn in the muted #B2B2B2 line for this ground, and only from
- * 600 px (docs/design/website/images-v2.md §2).
+ * The page's one dark chapter (research.md §5.1 row 6), as a bounded espresso panel on the cream
+ * page (D-155). It is a nested Hey Dovo Theme in dark mode, so the tokens resolve to the dark set,
+ * which landing.css warms to espresso and cream for this panel. No lime here.
  */
 export function MoneyChapter({ copy }: { copy: LandingCopy }): ReactNode {
   const { money } = copy;
@@ -29,7 +26,6 @@ export function MoneyChapter({ copy }: { copy: LandingCopy }): ReactNode {
               echo={money.echo}
             />
             <p className="lede">{money.intro}</p>
-            <Drawing drawing={DRAWINGS.wallet} className="money__drawing" />
           </div>
           <div className="money__facts">
             <dl className="facts">

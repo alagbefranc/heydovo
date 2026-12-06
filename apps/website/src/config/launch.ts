@@ -14,9 +14,9 @@ export { BUILD_ENVIRONMENTS } from "./environment";
  * claim works end to end on staging; remove the claim's words from the copy instead if it will not
  * be true at launch (docs/design/website/README.md: only what is true on the day is published).
  *
- * `evidence` is a phrase the page uses for the claim, in each language (for a mark's permission,
- * the file the page shows): a test checks every claim is still on the page, so the list follows
- * the copy.
+ * `evidence` is a phrase the page uses for the claim, in each language (for a permission to show a
+ * file, such as a mark or the mascot, the file the page shows): a test checks every claim is still
+ * on the page, so the list follows the copy.
  *
  * Two kinds of claim do not always block (D-071):
  * - `whileNotReady: "withhold"`: production builds, and leaves out what the claim backs (a channel
@@ -36,6 +36,8 @@ export interface LaunchClaim {
   whileNotReady?: "block" | "withhold";
   /** For the permission to show a third-party mark: which one. */
   mark?: Mark;
+  /** Where the test finds `evidence`: the page's words (the default) or, for a file, its markup. */
+  evidenceIn?: "markup";
 }
 
 export const CLAIMS: readonly LaunchClaim[] = [
@@ -109,11 +111,12 @@ export const CLAIMS: readonly LaunchClaim[] = [
     evidence: { en: /Book a plumber/, fr: /Réservez un plombier/ },
   },
   {
-    id: "wallet-pin",
-    claim: "Prepaid wallet; every charge approved with a PIN on a secure heydovo.com page",
+    id: "saved-card-pin",
+    claim:
+      "A saved card kept by Stripe (the Vault, D-089); every charge approved with a PIN on a secure heydovo.com page, as a hold charged when the order is fulfilled",
     steps: [6, 12, 14],
     ready: false,
-    evidence: { en: /prepaid wallet/, fr: /portefeuille prépayé/ },
+    evidence: { en: /saved card/, fr: /carte enregistrée/ },
   },
   {
     id: "payment-link",
@@ -171,6 +174,23 @@ export const CLAIMS: readonly LaunchClaim[] = [
     steps: [23],
     ready: false,
     evidence: { en: /security@heydovo\.com/, fr: /security@heydovo\.com/ },
+  },
+  {
+    id: "rcs-rich-card",
+    claim:
+      "Dovo's order summary arrives as an RCS rich card as the example phone shows it (photo, lines, bold total, two of the summary's buttons: Place order and Change), so before this is ready the phone must match what steps 8 and 16 really send (an RCS card's description is plain text) or be redrawn; on iPhone only where the carrier supports business RCS, otherwise as SMS (docs/OPEN_ITEMS.md, D-155)",
+    steps: [8, 16],
+    ready: false,
+    evidence: { en: /Text Message • RCS/, fr: /Message texte • RCS/ },
+  },
+  {
+    id: "mascot-image-rights",
+    claim:
+      "The owner has confirmed the commercial-use terms of the endpoint that made the mascot images (docs/design/website/mascot/README.md, D-155)",
+    steps: [23],
+    ready: false,
+    evidence: { en: /\/images\/dovo-wave-\d+\.webp/, fr: /\/images\/dovo-wave-\d+\.webp/ },
+    evidenceIn: "markup",
   },
   {
     id: "vendor-orders-by-text",

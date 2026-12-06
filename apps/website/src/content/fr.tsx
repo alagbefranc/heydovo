@@ -58,12 +58,23 @@ export const fr: LandingCopy = {
       },
     },
   },
+  statement: {
+    lead: "Dovo est un assistant IA à qui vous écrivez comme à un ami. Il commande auprès des épiceries et des commerces spécialisés de votre quartier",
+    afterGroceries:
+      ", réserve le plombier, l’électricien ou l’entretien ménager dont vous avez besoin",
+    afterTrades: ", et vous répond en français ou en anglais.",
+  },
   thread: {
     name: "Dovo",
     subtitle: "Assistant IA",
     badge: "Exemple de commande",
     listLabel: "Exemple de commande, en conversation",
     senders: { customer: "Vous", dovo: "Dovo" },
+    channel: "Message texte • RCS",
+    time: "Aujourd’hui 9\u00A0h\u00A041",
+    compose: "Message texte • RCS",
+    repliesLabel: "Réponses suggérées",
+    photoAlt: "Petits pains et brioches tout juste sortis du four sur une plaque",
     messages: [
       {
         from: "customer",
@@ -71,8 +82,9 @@ export const fr: LandingCopy = {
       },
       {
         from: "dovo",
-        receipt: {
-          intro: `Voici la commande chez une épicerie à 1,8\u00A0km de chez vous${T}:`,
+        card: {
+          title: "Votre commande",
+          store: "Chez une épicerie à 1,8\u00A0km de chez vous",
           items: [
             { label: "Lait 2\u00A0%, 4\u00A0L", cents: 629 },
             { label: "Œufs gros, la douzaine", cents: 479 },
@@ -85,27 +97,29 @@ export const fr: LandingCopy = {
             { label: "Frais de service", cents: 250 },
             { label: "Taxes", cents: 137 },
           ],
-          totalLabel: "Total, du portefeuille",
+          totalLabel: "Total, sur votre carte enregistrée",
           question: `Je passe la commande${T}?`,
+          replies: ["Passer la commande", "Modifier"],
         },
       },
-      { from: "customer", text: "oui vas-y" },
+      { from: "customer", text: "oui vas-y", status: "Distribué" },
       {
         from: "dovo",
         text: (
           <>
             Confirmez avec votre NIP sur cette page sécurisée{T}:{" "}
-            <span className="hd-msg__url">heydovo.com/l/7Kq2Xw</span>
+            <span className="ios-msg__link">heydovo.com/l/7Kq2Xw</span>
           </>
         ),
       },
       { from: "system", text: "NIP saisi sur heydovo.com" },
       {
         from: "dovo",
-        text: "Payé et commandé. Livraison samedi entre 10\u00A0h et 12\u00A0h. Je vous écris quand le livreur est en route.",
+        text: "Commande passée. Livraison samedi entre 10\u00A0h et 12\u00A0h. Je vous écris quand le livreur est en route.",
       },
     ],
-    caption: "Montants donnés à titre d’exemple, sauf les frais de service de 2,50\u00A0$.",
+    caption:
+      "Montants donnés à titre d’exemple, sauf les frais de service de 2,50\u00A0$. La photo est une illustration.",
   },
   how: {
     eyebrow: "Comment ça marche",
@@ -128,6 +142,7 @@ export const fr: LandingCopy = {
   },
   ask: {
     eyebrow: "Ce que vous pouvez demander",
+    askLabel: "Demandez à Dovo",
     lead: "L’épicerie, en cueillette ou livrée.",
     echo: "Les réparations et le ménage à la maison.",
     groceries: {
@@ -135,11 +150,13 @@ export const fr: LandingCopy = {
       quote: `«${T}un pot de kimchi et des gâteaux de riz frais de l’épicerie coréenne près de chez moi${T}»`,
       body: "Dovo cherche une épicerie près de chez vous qui les a et vous envoie chaque prix et les frais de livraison. Une fois que vous dites oui, un livreur vous l’apporte, ou vous passez la chercher sans frais de livraison.",
       extra: `Votre épicerie n’y est pas${T}? Textez son nom à Dovo.`,
+      askSuffix: " pour l’épicerie",
     },
     trades: {
       title: "Gens de métier",
       quote: `«${T}ça coule sous l’évier de la cuisine. quelqu’un peut passer demain${T}?${T}»`,
       body: "Dovo vous pose les bonnes questions ou demande une photo, puis vérifie les plombiers, électriciens, bricoleurs et entreprises de ménage inscrits chez Hey Dovo, et vous dit qui peut venir et quand. Vous voyez les frais de déplacement avant de réserver.",
+      askSuffix: " pour réserver un artisan",
     },
   },
   money: {
@@ -161,7 +178,7 @@ export const fr: LandingCopy = {
       {
         term: "Votre NIP se saisit sur heydovo.com, jamais dans la conversation",
         detail:
-          "Vous approvisionnez un portefeuille prépayé et approuvez chaque commande avec votre NIP sur une page sécurisée de heydovo.com. Ou payez une seule fois par carte grâce à un lien à usage unique.",
+          "Votre NIP, sur une page sécurisée de heydovo.com, approuve une préautorisation sur votre carte enregistrée, conservée par Stripe\u00A0; la carte est débitée quand la commande est remplie. Ou payez une seule fois par carte grâce à un lien à usage unique.",
       },
       {
         term: "Nous ne demandons jamais votre NIP ni votre carte par message",
@@ -169,7 +186,7 @@ export const fr: LandingCopy = {
       },
     ],
     footnote:
-      "Les paiements par carte et les recharges du portefeuille sont traités par Stripe. Une personne de notre équipe peut se joindre à la même conversation.",
+      "Les paiements par carte sont traités par Stripe. Une personne de notre équipe peut se joindre à la même conversation.",
     refundsLink: "Remboursements et annulations",
   },
   where: {
@@ -252,8 +269,6 @@ export const fr: LandingCopy = {
     refundsShort: "Remboursements",
     security: "Sécurité",
     stop: "Textez STOP à tout moment pour ne plus recevoir de messages.",
-    photos:
-      "Les photos sont des illustrations et ne montrent pas de clients, de commerçants ni d’employés de Dovo.",
   },
   placeholder: "provisoire",
   notFound: {
@@ -263,16 +278,5 @@ export const fr: LandingCopy = {
     echo: "Dovo peut quand même vous aider par texto.",
     body: "L’adresse contient peut-être une faute, ou la page a été déplacée.",
     home: "Aller à l’accueil",
-  },
-  alt: {
-    kitchen:
-      "Une femme sort des plantains d’un sac d’épicerie en papier sur le comptoir de sa cuisine.",
-    market:
-      "Un commerçant dépose une botte de bok choy dans un sac en papier sur le comptoir de son magasin.",
-    sink: "Une plombière, à genoux devant un meuble de cuisine ouvert, serre un raccord avec une pince.",
-    hall: "Un livreur remet un sac d’épicerie en papier à un homme âgé, à la porte de son appartement.",
-    dal: "Une épicière verse des lentilles jaunes d’une pelle d’acier dans le plateau d’une balance suspendue, l’autre main sur le comptoir.",
-    bakery:
-      "Un plateau de brioches et de petits pains croûtés sur un comptoir de boulangerie fariné, avec une pince et des sacs en papier.",
   },
 };

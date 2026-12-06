@@ -1,48 +1,40 @@
-import { Eyebrow, PhotoTile, TwoToneHeading } from "@heydovo/ui";
+import { Eyebrow, TwoToneHeading } from "@heydovo/ui";
 import type { ReactNode } from "react";
 
 import type { LandingCopy } from "../../content/types";
-import { DRAWINGS, PHOTOS } from "../../lib/photos";
-import { Drawing } from "./Drawing";
+import { MASCOT } from "../../lib/photos";
+import { Mascot } from "./Mascot";
 
-/** One drawing per step, in order (docs/design/website/images-v2.md §2). */
-const STEP_DRAWINGS = [DRAWINGS.ask, DRAWINGS.price, DRAWINGS.approve] as const;
+/** Dovo the dove at each step, in order (D-155): texting, the receipt, flying off with a grocery bag. */
+const STEP_POSES = [MASCOT.texting, MASCOT.receipt, MASCOT.flying] as const;
 
 /**
- * "Ask, see the price, approve.": intro and the delivery photo left, three numbered steps right,
- * each with its line drawing above the title.
+ * "Ask, see the price, approve.": the heading and intro, then three numbered steps as white cards
+ * on the cream page, each with the dove above its title.
  */
 export function HowItWorks({ copy }: { copy: LandingCopy }): ReactNode {
   const { how } = copy;
   return (
     <section id="how" className="section how" aria-labelledby="how-title">
-      <div className="container how__grid">
+      <div className="container">
         <div className="how__intro">
           <Eyebrow>{how.eyebrow}</Eyebrow>
           <TwoToneHeading level={2} id="how-title" className="h2" lead={how.title} />
           <p className="lede">{how.intro}</p>
-          <PhotoTile
-            {...PHOTOS.hall}
-            sizes="(min-width: 768px) 480px, calc(100vw - 32px)"
-            alt={copy.alt.hall}
-            className="how__photo"
-          />
         </div>
         <ol className="steps">
           {how.steps.map((step, index) => {
-            const drawing = STEP_DRAWINGS[index];
+            const pose = STEP_POSES[index];
             return (
               <li key={step.title} className="steps__item">
+                <div className="steps__well">
+                  {pose === undefined ? null : <Mascot image={pose} className="steps__dove" />}
+                </div>
                 <span className="steps__number" aria-hidden="true">
                   {String(index + 1).padStart(2, "0")}
                 </span>
-                <div>
-                  {drawing === undefined ? null : (
-                    <Drawing drawing={drawing} className="steps__drawing" />
-                  )}
-                  <h3 className="steps__title">{step.title}</h3>
-                  <p className="steps__body">{step.body}</p>
-                </div>
+                <h3 className="steps__title">{step.title}</h3>
+                <p className="steps__body">{step.body}</p>
               </li>
             );
           })}

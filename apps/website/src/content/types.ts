@@ -1,7 +1,36 @@
-import type { DisplayLocale, Language, ThreadMessage } from "@heydovo/ui";
+import type { DisplayLocale, Language } from "@heydovo/ui";
 import type { ReactNode } from "react";
 
 import type { ChannelId } from "../config/channels";
+
+/** One line of the example order, in integer cents (CLAUDE.md rule 11). */
+export interface OrderLine {
+  label: string;
+  cents: number;
+}
+
+/**
+ * Dovo's order summary as an RCS rich card (D-155): a photo (an illustration), a bold title, the
+ * store line, the items, then (after a hairline) delivery, the service fee and tax, the total
+ * computed from every line, the question, and two of the summary's buttons (docs/CONVERSATION.md)
+ * under the card.
+ */
+export interface OrderCard {
+  title: string;
+  store: string;
+  items: readonly OrderLine[];
+  fees: readonly OrderLine[];
+  totalLabel: string;
+  question: string;
+  replies: readonly [string, string];
+}
+
+/** A message in the example conversation; `status` is the small line under a customer's bubble. */
+export type PhoneMessage =
+  | { from: "customer"; text: ReactNode; status?: string }
+  | { from: "dovo"; text: ReactNode }
+  | { from: "dovo"; card: OrderCard }
+  | { from: "system"; text: ReactNode };
 
 /** Everything the landing page prints in one language. EN and FR are written separately (§5.5). */
 export interface LandingCopy {
@@ -43,13 +72,29 @@ export interface LandingCopy {
       names: { text: string; whatsapp: string; call: string };
     };
   };
+  /**
+   * The statement under the hero (D-155): one sentence about what Dovo is, in large type, with a
+   * small decorative picture of the dove after "neighbourhood" (groceries) and after the trades
+   * (`afterGroceries` and `afterTrades` start right after each picture).
+   */
+  statement: { lead: string; afterGroceries: string; afterTrades: string };
+  /**
+   * The example order in an iPhone's Messages, over RCS (D-155): Dovo's name and line, the
+   * channel and time above the first message, the conversation, the compose field's placeholder,
+   * the photo's alt text, and under the phone the "Example order" badge and the small print.
+   */
   thread: {
     name: string;
     subtitle: string;
     badge: string;
     listLabel: string;
     senders: { customer: string; dovo: string };
-    messages: readonly ThreadMessage[];
+    channel: string;
+    time: string;
+    compose: string;
+    repliesLabel: string;
+    photoAlt: string;
+    messages: readonly PhoneMessage[];
     caption: string;
   };
   how: {
@@ -62,8 +107,10 @@ export interface LandingCopy {
     eyebrow: string;
     lead: string;
     echo: string;
-    groceries: { title: string; quote: string; body: string; extra: string };
-    trades: { title: string; quote: string; body: string };
+    /** The cards' button: the visible words, then words only screen readers hear, per card. */
+    askLabel: string;
+    groceries: { title: string; quote: string; body: string; extra: string; askSuffix: string };
+    trades: { title: string; quote: string; body: string; askSuffix: string };
   };
   money: {
     eyebrow: string;
@@ -106,7 +153,6 @@ export interface LandingCopy {
     refundsShort: string;
     security: string;
     stop: string;
-    photos: string;
   };
   /** The visible marker beside a value that is still a placeholder (src/config/site.ts). */
   placeholder: string;
@@ -118,17 +164,5 @@ export interface LandingCopy {
     echo: string;
     body: string;
     home: string;
-  };
-  /**
-   * One sentence per photograph, in this language (research.md §8.6): the scene, never "our
-   * customer", a vendor or a name (D-065). The line drawings are decorative and have none.
-   */
-  alt: {
-    kitchen: string;
-    market: string;
-    sink: string;
-    hall: string;
-    dal: string;
-    bakery: string;
   };
 }

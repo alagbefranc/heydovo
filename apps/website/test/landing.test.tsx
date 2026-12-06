@@ -1,4 +1,3 @@
-import type { ThreadMessage } from "@heydovo/ui";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
@@ -6,7 +5,8 @@ import { LandingPage } from "../src/components/landing/LandingPage";
 import { DOVO_PHONE, LEGAL_NAME, MAILING_ADDRESS, VENDOR_PORTAL } from "../src/config/site";
 import { en } from "../src/content/en";
 import { fr } from "../src/content/fr";
-import type { LandingCopy } from "../src/content/types";
+import type { LandingCopy, PhoneMessage } from "../src/content/types";
+import { CHAT_PHOTO, MASCOT } from "../src/lib/photos";
 
 const pages: [string, LandingCopy][] = [
   ["en", en],
@@ -35,9 +35,9 @@ const PLACES = [
   "GTA",
 ];
 
-function receiptOf(messages: readonly ThreadMessage[]) {
-  for (const m of messages) if ("receipt" in m) return m.receipt;
-  throw new Error("no receipt");
+function orderCardOf(messages: readonly PhoneMessage[]) {
+  for (const m of messages) if ("card" in m) return m.card;
+  throw new Error("no order card");
 }
 
 describe.each(pages)("landing page (%s)", (_lang, copy) => {
@@ -66,72 +66,144 @@ describe.each(pages)("landing page (%s)", (_lang, copy) => {
   });
 
   const imgs = html.match(/<img [^>]*>/g) ?? [];
-  const photos = imgs.filter((img) => /class="hd-photo[ "]/.test(img));
-  const drawings = imgs.filter((img) => img.includes(`class="drawing `));
+  const mascots = imgs.filter((img) => /class="mascot[ "]/.test(img));
   // The channel row's icons (D-071; test/channels.test.tsx checks them).
   const channelIcons = imgs.filter((img) => img.includes(`class="channels__icon `));
+  // Inside the example iPhone: Dovo's avatar in the header and the photo on the order card.
+  const avatars = imgs.filter((img) => img.includes('class="ios-nav__avatar"'));
+  const photos = imgs.filter((img) => img.includes('class="ios-card__media"'));
 
-  it("gives every photograph alt text and its intrinsic size", () => {
+  it("shows Dovo the dove, and one photograph only inside the example conversation (D-155)", () => {
     expect(channelIcons).toHaveLength(4);
-    expect(imgs).toHaveLength(photos.length + drawings.length + channelIcons.length);
-    expect(photos.map((img) => /\/images\/([a-z-]+)-\d+\.webp/.exec(img)?.[1])).toEqual([
-      "saturday-kitchen",
-      "market-morning",
-      "under-the-sink",
-      "down-the-hall",
-      "weighing-the-dal",
-      "bakery-tray",
+    expect(avatars).toHaveLength(1);
+    expect(photos).toHaveLength(1);
+    expect(imgs).toHaveLength(
+      mascots.length + channelIcons.length + avatars.length + photos.length,
+    );
+    expect(html).not.toContain("hd-photo");
+    expect(mascots.map((img) => /\/images\/(dovo-[a-z]+)-\d+\.webp/.exec(img)?.[1])).toEqual([
+      "dovo-wave",
+      "dovo-grocer",
+      "dovo-trades",
+      "dovo-texting",
+      "dovo-receipt",
+      "dovo-flying",
+      "dovo-grocer",
+      "dovo-trades",
+      "dovo-flying",
     ]);
-    for (const img of photos) {
-      expect(img).toMatch(/ alt="[^"]{20,}"/);
-      expect(img).toMatch(/ width="\d+"/);
-      expect(img).toMatch(/ height="\d+"/);
-    }
   });
 
-  it("describes each photograph's scene, never a customer, vendor, staff member or name", () => {
-    const alts = Object.values(copy.alt);
-    expect(alts).toHaveLength(photos.length);
-    for (const alt of alts) {
-      expect(html).toContain(`alt="${alt.replace(/'/g, "&#x27;")}"`);
-      expect(alt.length).toBeLessThanOrEqual(130);
-      expect(alt).not.toMatch(
-        /\b(our|Dovo|Hey Dovo|customer|vendor|staff|notre|nos|client|cliente)\b/i,
-      );
-      expect(alt).not.toMatch(/^(image|photo|picture)\b/i);
-    }
-  });
-
-  it("marks every line drawing decorative: empty alt, hidden, sized and lazy", () => {
-    expect(drawings.map((img) => /\/images\/(sketch-[a-z-]+)-\d+\.webp/.exec(img)?.[1])).toEqual([
-      "sketch-ask",
-      "sketch-price",
-      "sketch-approve",
-      "sketch-trades",
-      "sketch-wallet-dark",
-      "sketch-bag",
-      "sketch-shopfront",
-    ]);
-    for (const img of drawings) {
+  it("marks every mascot image decorative: empty alt, hidden and sized", () => {
+    for (const img of mascots) {
       expect(img).toContain(' alt=""');
       expect(img).toContain(' aria-hidden="true"');
-      expect(img).toContain(' loading="lazy"');
       expect(img).toMatch(/ width="\d+"/);
       expect(img).toMatch(/ height="\d+"/);
     }
   });
 
-  it("loads only the hero's first-screen photographs eagerly", () => {
-    const eager = (html.match(/<img [^>]*loading="eager"[^>]*>/g) ?? []).join("\n");
-    expect(eager).toContain("saturday-kitchen");
-    expect(eager).toContain("under-the-sink");
-    expect(html.match(/loading="eager"/g)).toHaveLength(2);
-    // The channel row's icons are in the first screen too: not lazy, but low priority.
-    expect(html.match(/loading="lazy"/g)).toHaveLength(imgs.length - 2 - channelIcons.length);
-    for (const icon of channelIcons) {
-      expect(icon).not.toContain("loading=");
-      expect(icon).toContain('fetchPriority="low"');
+  it("gives the conversation's avatar and photo their files and sizes", () => {
+    const [avatar = ""] = avatars;
+    expect(avatar).toContain(`src="${MASCOT.avatar.src}"`);
+    expect(avatar).toContain(` width="${String(MASCOT.avatar.width)}"`);
+    expect(avatar).toContain(' alt=""');
+    expect(avatar).toContain(' aria-hidden="true"');
+    const [photo = ""] = photos;
+    expect(photo).toContain(`src="${CHAT_PHOTO.src}"`);
+    expect(photo).toContain(` width="${String(CHAT_PHOTO.width)}"`);
+    expect(photo).toContain(` height="${String(CHAT_PHOTO.height)}"`);
+    // The photo is part of the example, so it says what it shows.
+    expect(photo).toContain(` alt="${copy.thread.photoAlt}"`);
+    expect(copy.thread.photoAlt.length).toBeGreaterThan(10);
+  });
+
+  it("shows the example order as an iPhone's Messages over RCS: green and grey, a rich card", () => {
+    const phone = /<figure class="phone-figure">(.*?)<\/figure>/s.exec(html)?.[1] ?? "";
+    expect(phone).toContain('class="phone"');
+    // The header names the channel the way Messages does, and Dovo as an AI assistant.
+    expect(phone).toContain(copy.thread.channel);
+    expect(phone).toContain(copy.thread.subtitle);
+    // The customer's bubbles are on the right (green), Dovo's on the left (grey); senders are
+    // named for screen readers, so the side is never the only cue.
+    expect(phone.match(/class="ios-msg ios-msg--customer"/g)).toHaveLength(2);
+    expect(phone).toContain(
+      `<span class="visually-hidden">${copy.thread.senders.customer}: </span>`,
+    );
+    expect(phone).toContain(`<span class="visually-hidden">${copy.thread.senders.dovo}: </span>`);
+    // The order card: photo, title, lines and total, then the suggested replies.
+    const card = orderCardOf(copy.thread.messages);
+    expect(phone).toContain(`<p class="ios-card__title">${card.title}</p>`);
+    for (const reply of card.replies)
+      expect(phone).toContain(`<li class="ios-replies__chip">${reply}</li>`);
+    // Two of the summary's buttons (docs/CONVERSATION.md: "Place order", "Change", "Pickup instead").
+    expect(card.replies).toEqual(
+      copy.lang === "en" ? ["Place order", "Change"] : ["Passer la commande", "Modifier"],
+    );
+    // "Delivered" under the customer's message is the phone's chrome, like the status bar: hidden
+    // from screen readers, so "yes go ahead" is never heard as the order delivered.
+    expect(phone).toMatch(/<span class="ios-msg__status" aria-hidden="true">/);
+    // The conversation scrolls inside the phone: a named region a keyboard can reach.
+    expect(phone).toMatch(
+      new RegExp(
+        `<div class="ios-scroll" role="region" aria-label="${copy.thread.listLabel}" tabindex="0">`,
+      ),
+    );
+    // The example is labelled under the phone.
+    expect(phone).toMatch(
+      new RegExp(
+        `<figcaption class="phone-figure__caption"><span class="phone-figure__badge">${copy.thread.badge}</span>`,
+      ),
+    );
+  });
+
+  it("loads only the first screen's images without lazy loading, at low priority", () => {
+    expect(html).not.toContain('loading="eager"');
+    const [heroMascot] = mascots;
+    for (const img of [heroMascot ?? "", ...channelIcons, ...avatars, ...photos]) {
+      expect(img).not.toContain("loading=");
+      expect(img).toContain('fetchPriority="low"');
     }
+    expect(html.match(/loading="lazy"/g)).toHaveLength(mascots.length - 1);
+  });
+
+  it("reads the statement as one sentence, each dove kept on its word's line (D-155)", () => {
+    const statement = /<p class="container statement__text">(.*?)<\/p>/.exec(html)?.[1] ?? "";
+    const { lead, afterGroceries, afterTrades } = copy.statement;
+    expect(statement.replace(/<[^>]+>/g, "")).toBe(lead + afterGroceries + afterTrades);
+    // Each dove stays with the word before it and the punctuation after it, so no line starts
+    // with a comma.
+    const kept = [
+      ...statement.matchAll(
+        /<span class="nowrap">([^<]+)<img [^>]*class="mascot [^>]*>([^<]*)<\/span>/g,
+      ),
+    ];
+    const punctuation = (s: string): string => /^[^\s\p{L}\p{N}]*/u.exec(s)?.[0] ?? "";
+    expect(kept.map((m) => [m[1], m[2]])).toEqual([
+      [lead.split(" ").at(-1), punctuation(afterGroceries)],
+      [afterGroceries.split(" ").at(-1), punctuation(afterTrades)],
+    ]);
+  });
+
+  it("says under the phone that its one photograph is an illustration", () => {
+    const caption = /<figcaption class="phone-figure__caption">(.*?)<\/figcaption>/.exec(html)?.[1];
+    expect(caption).toMatch(
+      copy.lang === "en" ? /The photo is an illustration\./ : /La photo est une illustration\./,
+    );
+  });
+
+  it("describes payment as the Vault does (D-089): a saved card, never a prepaid wallet", () => {
+    expect(text).not.toMatch(/wallet|top[- ]?up|prepaid|portefeuille|recharge|prépayé/i);
+    expect(text).toMatch(copy.lang === "en" ? /saved card/ : /carte enregistrée/);
+    // The PIN approves a hold, charged when the order is fulfilled: nothing a customer reads on the
+    // landing page says paid, alt and aria-label text included. The vendor panel is left out: its "paid orders" are the vendor's. (`u`: in French the
+    // word can end on "é", which `\b` alone does not see as a letter.)
+    const customerHtml = html.replace(/<section id="vendors".*?<\/section>/s, "");
+    expect(customerHtml.length).toBeLessThan(html.length);
+    expect(customerHtml).toContain('class="phone-figure"');
+    const labels = [...customerHtml.matchAll(/ (?:alt|aria-label)="([^"]*)"/g)].map((m) => m[1]);
+    const read = [customerHtml.replace(/<[^>]+>/g, " "), ...labels].join(" ");
+    expect(read).not.toMatch(/\bpaid\b|\bpayée?s?(?!\p{L})/iu);
   });
 
   it("says Dovo is an AI assistant", () => {
@@ -177,7 +249,7 @@ describe.each(pages)("landing page (%s)", (_lang, copy) => {
   });
 
   it("labels the order as an example and keeps its arithmetic true", () => {
-    const receipt = receiptOf(copy.thread.messages);
+    const receipt = orderCardOf(copy.thread.messages);
     const all = [...receipt.items, ...receipt.fees];
     expect(all.every((line) => Number.isSafeInteger(line.cents))).toBe(true);
     // The everyday order (docs/design/website/images-v2.md §3), in integer cents.
@@ -205,9 +277,13 @@ describe.each(pages)("landing page (%s)", (_lang, copy) => {
   });
 
   it("shows an everyday order and requests, not one community's dishes (D-070)", () => {
-    expect(text).not.toMatch(
-      /jollof|garri|scotch bonnet|smoked fish|yam flour|plantain|igname|poisson fumé|piment/i,
-    );
+    // The photo's alt text too: it says what the picture shows.
+    const alts = [...html.matchAll(/ alt="([^"]*)"/g)].map((m) => m[1]).join(" ");
+    for (const words of [text, alts]) {
+      expect(words).not.toMatch(
+        /jollof|garri|scotch bonnet|smoked fish|yam|plantain|igname|poisson fumé|piment/i,
+      );
+    }
   });
 
   it("never links into the secure pages' or the API's paths, and sets no form", () => {
@@ -216,12 +292,16 @@ describe.each(pages)("landing page (%s)", (_lang, copy) => {
     expect(html).not.toContain("<form");
   });
 
-  it("sends every Text Dovo action to /start in the page's language with a placement tag", () => {
+  it("sends every Text Dovo and Ask Dovo action to /start in the page's language with a placement tag", () => {
     const start = copy.lang === "fr" ? "/fr/start" : "/start";
-    const starts = html.match(/href="(?:\/fr)?\/start\?src=[a-z]+"/g) ?? [];
+    const starts = html.match(/href="(?:\/fr)?\/start\?src=[a-z-]+"/g) ?? [];
     expect(starts).toEqual([
       `href="${start}?src=nav"`,
       `href="${start}?src=hero"`,
+      // The channel row's Text link (its WhatsApp link adds `&ch=wa`; test/channels.test.tsx).
+      `href="${start}?src=hero-row"`,
+      `href="${start}?src=ask-groceries"`,
+      `href="${start}?src=ask-trades"`,
       `href="${start}?src=close"`,
     ]);
   });
@@ -240,8 +320,8 @@ describe("English and French say the same things", () => {
     expect(fr.faq.items).toHaveLength(6);
     expect(en.faq.items).toHaveLength(6);
     expect(fr.thread.messages.map((m) => m.from)).toEqual(en.thread.messages.map((m) => m.from));
-    expect(receiptOf(fr.thread.messages).items.map((l) => l.cents)).toEqual(
-      receiptOf(en.thread.messages).items.map((l) => l.cents),
+    expect(orderCardOf(fr.thread.messages).items.map((l) => l.cents)).toEqual(
+      orderCardOf(en.thread.messages).items.map((l) => l.cents),
     );
   });
 

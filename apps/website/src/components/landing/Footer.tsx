@@ -81,7 +81,7 @@ function ConfigText({
 }
 
 /**
- * Flat footer, hairline above (research.md §5.1 row 11): links, legal entity, STOP line, photo note.
+ * Flat footer, hairline above (research.md §5.1 row 11): links, legal entity, STOP line.
  * On the landing page its section links are in-page anchors; elsewhere they lead to the home
  * page's sections, and the other-language link goes to this page's twin.
  */
@@ -148,7 +148,6 @@ export function Footer({
             <ConfigText kind="address" item={MAILING_ADDRESS} label={copy.placeholder} />
           </p>
           <p>{footer.stop}</p>
-          <p>{footer.photos}</p>
         </div>
       </div>
     </footer>

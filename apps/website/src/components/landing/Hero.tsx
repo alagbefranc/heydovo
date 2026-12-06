@@ -1,22 +1,23 @@
 import { Button } from "@astryxdesign/core/Button";
 import { Link } from "@astryxdesign/core/Link";
-import { ConversationThread, PhotoTile, TwoToneHeading } from "@heydovo/ui";
+import { TwoToneHeading } from "@heydovo/ui";
 import type { ReactNode } from "react";
 
 import type { ChannelDefinition } from "../../config/channels";
 import { startHref } from "../../config/site";
 import type { LandingCopy } from "../../content/types";
-import { PHOTOS } from "../../lib/photos";
+import { MASCOT } from "../../lib/photos";
 import { PhoneNumber } from "../Placeholder";
 import { ChannelRow } from "./ChannelRow";
 import { ArrowDown } from "./icons";
+import { Mascot } from "./Mascot";
+import { PhoneConversation } from "./PhoneConversation";
 
 /**
- * Option A, "Pinned tiles", as amended by critique.md: centred two-tone h1 on the dot grid, the
- * static example order right under it, three photographs from three different scenes and
- * communities (docs/design/website/images-v2.md §1) pinned in the margins on wide screens (two below
- * the thread on phones), and two hand-drawn annotations. Under the actions, the row of ways to reach
- * Dovo (channels-v1.md §1, D-071), which replaced the eyebrow above the headline.
+ * The hero (D-155): the centred two-tone headline on the cream page, the sentence with Dovo's
+ * number, the actions and the row of ways to reach Dovo (channels-v1.md §1, D-071), then the stage:
+ * the example order in an iPhone's Messages (PhoneConversation), Dovo the dove waving beside it,
+ * and on wide screens the two notes about the price and the PIN pinned to the phone's side.
  */
 export function Hero({
   copy,
@@ -26,7 +27,7 @@ export function Hero({
   /** The channels this build shows (src/config/launch.ts `channelsFor`). */
   channels: readonly ChannelDefinition[];
 }): ReactNode {
-  const { hero, thread, alt } = copy;
+  const { hero } = copy;
   return (
     <section className="hero" aria-labelledby="hero-title">
       <div className="hero__inner">
@@ -59,54 +60,23 @@ export function Hero({
           <p className="hero__ai">{hero.aiLine}</p>
         </div>
 
-        <div className="hero__thread">
+        <div className="hero__stage">
+          <Mascot image={MASCOT.wave} className="hero__dove" firstScreen />
           <div className="hero__note hero__note--price">
             <p>{hero.notes[0]}</p>
             <svg width="58" height="34" viewBox="0 0 58 34" aria-hidden="true" focusable="false">
-              <path d="M2 7c13-5 30-4 41 6 4 4 7 9 9 15" />
-              <path d="M45.5 22.5 52.3 28.6 55 19.8" />
+              <path d="M56 7C43 2 26 3 15 13c-4 4-7 9-9 15" />
+              <path d="M12.5 22.5 5.7 28.6 3 19.8" />
             </svg>
           </div>
           <div className="hero__note hero__note--pin">
             <p>{hero.notes[1]}</p>
             <svg width="58" height="24" viewBox="0 0 58 24" aria-hidden="true" focusable="false">
-              <path d="M2 16c12 4 30 4 50-6" />
-              <path d="M44.6 6.9 53 9.4 49.4 17.3" />
+              <path d="M56 16C44 20 26 20 6 10" />
+              <path d="M13.4 6.9 5 9.4 8.6 17.3" />
             </svg>
           </div>
-          <ConversationThread
-            locale={copy.htmlLang}
-            name={thread.name}
-            subtitle={thread.subtitle}
-            badge={thread.badge}
-            listLabel={thread.listLabel}
-            senders={thread.senders}
-            messages={thread.messages}
-            caption={thread.caption}
-          />
-        </div>
-
-        <div className="hero__tiles">
-          <PhotoTile
-            {...PHOTOS.kitchen}
-            sizes="(min-width: 1181px) 264px, 192px"
-            alt={alt.kitchen}
-            priority
-            className="hero__tile hero__tile--kitchen"
-          />
-          <PhotoTile
-            {...PHOTOS.market}
-            sizes="240px"
-            alt={alt.market}
-            className="hero__tile hero__tile--market"
-          />
-          <PhotoTile
-            {...PHOTOS.sink}
-            sizes="(min-width: 1181px) 248px, 154px"
-            alt={alt.sink}
-            priority
-            className="hero__tile hero__tile--sink"
-          />
+          <PhoneConversation copy={copy} />
         </div>
       </div>
     </section>

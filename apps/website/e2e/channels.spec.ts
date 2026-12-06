@@ -263,6 +263,14 @@ test.describe("the row with three channels (production while Muse is left out)",
         });
         const page = await context.newPage();
         await page.goto(target.path, { waitUntil: "load" });
+        // Reshape the row only once React has hydrated it: an edit made earlier can be undone when
+        // hydration renders the row again. Since the hero has no eager photographs (D-155), `load`
+        // often comes before hydration, and the edit raced it (about one run in four).
+        await page.waitForFunction(() =>
+          Object.keys(document.querySelector(".hero ul.channels") ?? {}).some((key) =>
+            key.startsWith("__react"),
+          ),
+        );
         // What ChannelRow renders for three channels: the same items, the three-item class.
         await page.evaluate(() => {
           const row = document.querySelector(".hero ul.channels");

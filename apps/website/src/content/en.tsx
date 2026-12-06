@@ -1,6 +1,9 @@
 import type { LandingCopy } from "./types";
 
-/** English landing copy: the owner-approved mockup (Main and Mobile artboards), word for word. */
+/**
+ * English landing copy: the owner-approved mockup (Main and Mobile artboards), word for word, except
+ * where later decisions changed it (apps/website/CLAUDE.md, "How it is built").
+ */
 export const en: LandingCopy = {
   lang: "en",
   htmlLang: "en-CA",
@@ -43,12 +46,22 @@ export const en: LandingCopy = {
       names: { text: "Text Dovo", whatsapp: "Message Dovo on WhatsApp", call: "Call Dovo at" },
     },
   },
+  statement: {
+    lead: "Dovo is an AI assistant you text like a friend. It orders from the grocers and specialty stores in your neighbourhood",
+    afterGroceries: ", books the plumber, electrician or cleaner you need",
+    afterTrades: ", and answers in English or French.",
+  },
   thread: {
     name: "Dovo",
-    subtitle: "AI assistant · by text",
+    subtitle: "AI assistant",
     badge: "Example order",
     listLabel: "Example order, as a conversation",
     senders: { customer: "You", dovo: "Dovo" },
+    channel: "Text Message • RCS",
+    time: "Today 9:41 AM",
+    compose: "Text Message • RCS",
+    repliesLabel: "Suggested replies",
+    photoAlt: "Fresh bread rolls and sweet buns on a bakery tray",
     messages: [
       {
         from: "customer",
@@ -56,8 +69,9 @@ export const en: LandingCopy = {
       },
       {
         from: "dovo",
-        receipt: {
-          intro: "Here’s the order from a grocer 1.8 km from you:",
+        card: {
+          title: "Your order",
+          store: "From a grocer 1.8\u00A0km from you",
           // An everyday order (docs/design/website/images-v2.md §3). Basic groceries are zero-rated,
           // so tax is on the two fees only, 13%, rounded half up on each line
           // (docs/ALGORITHMS.md): 799 → 104 and 250 → 33, so 137.
@@ -73,27 +87,28 @@ export const en: LandingCopy = {
             { label: "Service fee", cents: 250 },
             { label: "Tax", cents: 137 },
           ],
-          totalLabel: "Total, from your wallet",
+          totalLabel: "Total, on your saved card",
           question: "Want me to place it?",
+          replies: ["Place order", "Change"],
         },
       },
-      { from: "customer", text: "yes go ahead" },
+      { from: "customer", text: "yes go ahead", status: "Delivered" },
       {
         from: "dovo",
         text: (
           <>
             Confirm with your PIN on this secure page:{" "}
-            <span className="hd-msg__url">heydovo.com/l/7Kq2Xw</span>
+            <span className="ios-msg__link">heydovo.com/l/7Kq2Xw</span>
           </>
         ),
       },
       { from: "system", text: "PIN entered on heydovo.com" },
       {
         from: "dovo",
-        text: "Paid and placed. Delivery Saturday between 10 and 12. I’ll text you when the courier is on the way.",
+        text: "Order placed. Delivery Saturday between 10 and 12. I’ll text you when the courier is on the way.",
       },
     ],
-    caption: "Amounts are examples, except the $2.50 service fee.",
+    caption: "Amounts are examples, except the $2.50 service fee. The photo is an illustration.",
   },
   how: {
     eyebrow: "How it works",
@@ -117,6 +132,7 @@ export const en: LandingCopy = {
   },
   ask: {
     eyebrow: "What you can ask",
+    askLabel: "Ask Dovo",
     lead: "Groceries for pickup or delivery.",
     echo: "Repairs and cleaning at home.",
     groceries: {
@@ -124,11 +140,13 @@ export const en: LandingCopy = {
       quote: "“a jar of kimchi and fresh rice cakes from the Korean grocer near me”",
       body: "Dovo looks for a grocer near you that carries them and sends you every price and the delivery fee. Once you say yes, a courier brings it, or you pick it up with no delivery fee.",
       extra: "Don’t see your store? Text Dovo its name.",
+      askSuffix: " for groceries",
     },
     trades: {
       title: "Trades",
       quote: "“water’s dripping under the kitchen sink. can someone come tomorrow?”",
       body: "Dovo asks what it needs, or for a photo, then checks plumbers, electricians, handypeople and cleaners registered with Hey Dovo and tells you who can come and when. You see the call-out fee before you book.",
+      askSuffix: " to book a trade",
     },
   },
   money: {
@@ -150,7 +168,7 @@ export const en: LandingCopy = {
       {
         term: "Your PIN goes into heydovo.com, never the chat",
         detail:
-          "You top up a prepaid wallet and approve each order with your PIN on a secure heydovo.com page. Or pay once by card through a one-time link.",
+          "Your PIN, on a secure heydovo.com page, approves a hold on your saved card, kept by Stripe; the card is charged when the order is fulfilled. Or pay once by card through a one-time link.",
       },
       {
         term: "We never ask for your PIN or card in a message",
@@ -158,7 +176,7 @@ export const en: LandingCopy = {
       },
     ],
     footnote:
-      "Card payments and wallet top-ups are processed by Stripe. A person from our team can join the same conversation.",
+      "Card payments are processed by Stripe. A person from our team can join the same conversation.",
     refundsLink: "Refunds and cancellations",
   },
   where: {
@@ -241,7 +259,6 @@ export const en: LandingCopy = {
     refundsShort: "Refunds",
     security: "Security",
     stop: "Text STOP at any time to stop messages.",
-    photos: "Photos are illustrative and don’t show Dovo customers, vendors or staff.",
   },
   placeholder: "placeholder",
   notFound: {
@@ -251,14 +268,5 @@ export const en: LandingCopy = {
     echo: "Dovo can still help by text.",
     body: "The address may be mistyped, or the page has moved.",
     home: "Go to the home page",
-  },
-  alt: {
-    kitchen: "A woman lifts plantains out of a paper grocery bag on her kitchen counter.",
-    market: "A shopkeeper lowers a bunch of bok choy into a paper bag on his shop counter.",
-    sink: "A plumber kneels at an open kitchen cabinet and tightens a pipe fitting with pliers.",
-    hall: "A courier hands a paper bag of groceries to an older man at his apartment door.",
-    dal: "A grocer pours yellow lentils from a steel scoop into the pan of a hanging scale, her other hand on the counter.",
-    bakery:
-      "A tray of sweet buns and crusty rolls on a floury bakery counter, with tongs and paper bags.",
   },
 };

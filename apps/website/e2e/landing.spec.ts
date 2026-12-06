@@ -107,8 +107,8 @@ for (const target of PAGES) {
       await expect(page.locator("h1")).toHaveCount(1);
       await expect(page.locator("h1")).toHaveText(target.h1);
       await expect(page.locator("h1")).toBeVisible();
-      await expect(page.locator(".hd-thread")).toBeVisible();
-      await expect(page.locator(".hd-receipt__row--total dd")).toHaveText(target.total);
+      await expect(page.locator(".phone-figure")).toBeVisible();
+      await expect(page.locator(".ios-card__total dd")).toHaveText(target.total);
       await expect(page.getByText(/AI assistant|assistant IA/).first()).toBeVisible();
       expect(w.consoleProblems).toEqual([]);
     });
@@ -151,13 +151,15 @@ for (const target of PAGES) {
       const images = await page.locator("img").evaluateAll((imgs) =>
         (imgs as HTMLImageElement[]).map((img) => ({
           src: img.currentSrc || img.src,
-          kind: img.classList.contains("hd-photo")
-            ? "photo"
-            : img.classList.contains("drawing")
-              ? "drawing"
-              : img.classList.contains("channels__icon")
-                ? "icon"
-                : "other",
+          kind: img.classList.contains("mascot")
+            ? "mascot"
+            : img.classList.contains("channels__icon")
+              ? "icon"
+              : img.classList.contains("ios-nav__avatar")
+                ? "avatar"
+                : img.classList.contains("ios-card__media")
+                  ? "photo"
+                  : "other",
           alt: img.getAttribute("alt"),
           hidden: img.getAttribute("aria-hidden"),
           width: img.getAttribute("width"),
@@ -166,8 +168,12 @@ for (const target of PAGES) {
           loaded: img.complete && img.naturalWidth > 0,
         })),
       );
-      expect(images.filter((img) => img.kind === "photo")).toHaveLength(6);
-      expect(images.filter((img) => img.kind === "drawing")).toHaveLength(7);
+      // Dovo the dove, nine times, and its face as the conversation's avatar; one photograph,
+      // inside the example conversation only (D-155).
+      expect(images.filter((img) => img.kind === "mascot")).toHaveLength(9);
+      expect(images.filter((img) => img.kind === "avatar")).toHaveLength(1);
+      const photos = images.filter((img) => img.kind === "photo");
+      expect(photos).toHaveLength(1);
       // The hero's channel row (D-071): four outside production, the ready ones in it.
       const icons = images.filter((img) => img.kind === "icon").length;
       if (process.env["ENVIRONMENT"] === "production") expect(icons).toBeLessThanOrEqual(4);
@@ -175,9 +181,11 @@ for (const target of PAGES) {
       expect(images.filter((img) => img.kind === "other")).toEqual([]);
       for (const img of images) {
         if (img.kind === "photo") {
-          expect(img.alt?.trim().length ?? 0, img.src).toBeGreaterThan(10);
+          // The order card's photo is part of the example: it says what it shows.
+          expect(img.alt?.length ?? 0, img.src).toBeGreaterThan(10);
+          expect(img.hidden, img.src).toBeNull();
         } else {
-          // Line drawings and channel icons are decorative (research.md §8.6).
+          // The dove and the channel icons are decorative (research.md §8.6).
           expect(img.alt, img.src).toBe("");
           expect(img.hidden, img.src).toBe("true");
         }
@@ -187,17 +195,14 @@ for (const target of PAGES) {
       }
     });
 
-    test("keeps the hero photographs fast and everything below the first screen lazy", async ({
+    test("loads the first screen's images at low priority and everything below it lazily", async ({
       page,
     }) => {
-      const eager = await page
-        .locator('img[loading="eager"]')
-        .evaluateAll((imgs) => imgs.map((img) => img.getAttribute("src")));
-      expect(eager).toEqual([
-        "/images/saturday-kitchen-264.webp",
-        "/images/under-the-sink-248.webp",
-      ]);
-      await expect(page.locator('img[fetchpriority="high"]')).toHaveCount(2);
+      await expect(page.locator('img[loading="eager"]')).toHaveCount(0);
+      await expect(page.locator('img[fetchpriority="high"]')).toHaveCount(0);
+      await expect(page.locator(".hero__dove")).toHaveAttribute("fetchpriority", "low");
+      await expect(page.locator(".ios-nav__avatar")).toHaveAttribute("fetchpriority", "low");
+      await expect(page.locator(".ios-card__media")).toHaveAttribute("fetchpriority", "low");
       const lazyBelow = await page
         .locator('img[loading="lazy"]')
         .evaluateAll((imgs) =>
@@ -205,66 +210,136 @@ for (const target of PAGES) {
             .filter((img) => img.getClientRects().length > 0)
             .map((img) => ({ src: img.getAttribute("src"), top: img.getBoundingClientRect().top })),
         );
+      expect(lazyBelow).toHaveLength(8);
       for (const img of lazyBelow) {
-        if (img.src?.includes("market-morning")) continue; // a hero tile, as before
         expect(img.top, String(img.src)).toBeGreaterThan(page.viewportSize()?.height ?? 0);
       }
     });
 
-    test("sets the line drawings on the page, small, with no frame", async ({ page }) => {
+    test("sets Dovo inside its wells, its sentence and the closing band, with no frame", async ({
+      page,
+    }) => {
       await exercise(page);
       const phone = (page.viewportSize()?.width ?? 0) < 768;
-      const drawings = await page.locator("img.drawing").evaluateAll((imgs) =>
-        imgs
-          .filter((img) => img.getClientRects().length > 0)
-          .map((img) => {
-            const box = img.getBoundingClientRect();
-            const css = getComputedStyle(img);
-            return {
-              src: img.getAttribute("src") ?? "",
-              width: box.width,
-              height: box.height,
-              border: css.borderTopWidth,
-              shadow: css.boxShadow,
-              background: css.backgroundColor,
-            };
-          }),
+      const doves = await page.locator("img.mascot").evaluateAll((imgs) =>
+        imgs.map((img) => {
+          const css = getComputedStyle(img);
+          return {
+            src: img.getAttribute("src") ?? "",
+            border: css.borderTopWidth,
+            shadow: css.boxShadow,
+            background: css.backgroundColor,
+          };
+        }),
       );
-      // Phones leave out the wallet (under 600 px) and the shop front (beside the vendor heading
-      // from 768 px) (images-v2.md §2).
-      expect(drawings).toHaveLength(phone ? 5 : 7);
-      for (const d of drawings) {
-        expect(Math.max(d.width, d.height), d.src).toBeLessThanOrEqual(phone ? 96.5 : 176.5);
-        expect(Math.max(d.width, d.height), d.src).toBeGreaterThanOrEqual(phone ? 71.5 : 95.5);
+      for (const d of doves) {
         expect(d.border, d.src).toBe("0px");
         expect(d.shadow, d.src).toBe("none");
         expect(d.background, d.src).toBe("rgba(0, 0, 0, 0)");
       }
-      // The service-area sentence keeps to three lines, with the bag above it on phones.
+      // Each card's dove stands inside its well; the closing dove inside the band.
+      const inside = async (child: string, parent: string): Promise<void> => {
+        for (const box of await page.locator(parent).all()) {
+          const outer = await box.boundingBox();
+          const inner = await box.locator(child).boundingBox();
+          if (outer === null || inner === null) throw new Error(`${child} or ${parent} missing`);
+          expect(inner.x).toBeGreaterThanOrEqual(outer.x - 0.5);
+          expect(inner.y).toBeGreaterThanOrEqual(outer.y - 0.5);
+          expect(inner.x + inner.width).toBeLessThanOrEqual(outer.x + outer.width + 0.5);
+          expect(inner.y + inner.height).toBeLessThanOrEqual(outer.y + outer.height + 0.5);
+        }
+      };
+      await inside(".steps__dove", ".steps__well");
+      await inside(".ask__dove", ".ask__well");
+      await inside(".close__dove", ".close__panel");
+      // In the statement the dove is punctuation: about one and a half capitals tall.
+      for (const img of await page.locator(".statement__dove").all()) {
+        const size = await img.evaluate((el) => ({
+          height: el.getBoundingClientRect().height,
+          font: parseFloat(getComputedStyle(el.parentElement ?? el).fontSize),
+        }));
+        expect(size.height).toBeLessThanOrEqual(size.font * 1.55);
+        expect(size.height).toBeGreaterThanOrEqual(size.font * 1.2);
+      }
+      // The service-area sentence keeps to three lines on phones and two on wide screens.
       const where = await page.locator(".where__title").evaluate((el) => ({
         height: el.getBoundingClientRect().height,
         lineHeight: parseFloat(getComputedStyle(el).lineHeight),
       }));
-      expect(Math.round(where.height / where.lineHeight)).toBeLessThanOrEqual(3);
-      // From 768 px the shop front sits right beside the vendor heading, level with it.
-      if (!phone) {
-        const title = await page.locator(".vendors__title").boundingBox();
-        const shop = await page.locator(".vendors__drawing").boundingBox();
-        if (title === null || shop === null) throw new Error("vendor heading or drawing missing");
-        const gap = shop.x - (title.x + title.width);
-        expect(gap).toBeGreaterThanOrEqual(0);
-        expect(gap).toBeLessThanOrEqual(32);
-        const middle = shop.y + shop.height / 2;
-        expect(middle).toBeGreaterThan(title.y);
-        expect(middle).toBeLessThan(title.y + title.height);
-      }
-      // Each step's drawing and its title fit in one phone screen with room to spare.
-      for (const step of await page.locator(".steps__item").all()) {
-        const drawing = await step.locator(".steps__drawing").boundingBox();
-        const title = await step.locator(".steps__title").boundingBox();
-        expect((title?.y ?? 0) + (title?.height ?? 0) - (drawing?.y ?? 0)).toBeLessThan(
-          (page.viewportSize()?.height ?? 0) / 3,
-        );
+      expect(Math.round(where.height / where.lineHeight)).toBeLessThanOrEqual(phone ? 3 : 2);
+      // The example order sits in the phone, and on wide screens the dove waves beside it.
+      const stage = await page.locator(".phone").boundingBox();
+      const dove = await page.locator(".hero__dove").boundingBox();
+      if (stage === null || dove === null) throw new Error("phone or hero dove missing");
+      if (!phone) expect(dove.x + dove.width).toBeLessThanOrEqual(stage.x);
+      expect(dove.x).toBeGreaterThanOrEqual(0);
+    });
+
+    test("shows the example order in an iPhone's Messages that scrolls inside its screen", async ({
+      page,
+    }) => {
+      const screen = await page.locator(".phone__screen").boundingBox();
+      if (screen === null) throw new Error("phone screen missing");
+      // An iPhone's proportions (402 by 874 points).
+      expect(screen.height / screen.width).toBeCloseTo(874 / 402, 1);
+      // The customer's bubbles are green on the right, Dovo's grey on the left.
+      const customer = await page.locator(".ios-msg--customer .ios-bubble").first().boundingBox();
+      const dovo = await page.locator(".ios-msg--dovo .ios-bubble").first().boundingBox();
+      if (customer === null || dovo === null) throw new Error("bubbles missing");
+      expect(customer.x + customer.width).toBeGreaterThan(screen.x + screen.width * 0.8);
+      expect(dovo.x).toBeLessThan(screen.x + screen.width * 0.2);
+      const background = (selector: string): Promise<string> =>
+        page
+          .locator(selector)
+          .first()
+          .evaluate((el) => getComputedStyle(el).backgroundColor);
+      const colours = {
+        customer: await background(".ios-msg--customer .ios-bubble"),
+        dovo: await background(".ios-msg--dovo .ios-bubble"),
+      };
+      expect(colours).toEqual({ customer: "rgb(29, 129, 57)", dovo: "rgb(233, 233, 235)" });
+      // The conversation is longer than the screen: it scrolls inside, and a keyboard reaches it.
+      const scroll = page.locator(".ios-scroll");
+      const overflow = await scroll.evaluate((el) => el.scrollHeight - el.clientHeight);
+      expect(overflow).toBeGreaterThan(0);
+      // Only up and down: nothing in it is wider than the screen.
+      expect(await scroll.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+      await expect(scroll).toHaveCSS("overflow-x", "hidden");
+      await scroll.focus();
+      await page.keyboard.press("End");
+      await expect
+        .poll(() => scroll.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop))
+        .toBeLessThanOrEqual(1);
+      // At the end, the fade lies under the last message, not over it.
+      const box = await scroll.boundingBox();
+      const last = await page.locator(".ios-thread > li").last().boundingBox();
+      if (box === null || last === null) throw new Error("conversation missing");
+      expect(last.y + last.height).toBeLessThanOrEqual(box.y + box.height - 18 + 1);
+      await expect(page.locator(".ios-card__media")).toHaveJSProperty("complete", true);
+    });
+
+    test("keeps the doves whole and clear between 768 and 1023 px", async ({ page }) => {
+      test.skip(!test.info().project.name.endsWith("-1440"), "one run per engine, wide project");
+      for (const width of [768, 860, 1023, 1024]) {
+        await page.setViewportSize({ width, height: 1000 });
+        const dove = await page.locator(".hero__dove").boundingBox();
+        if (dove === null) throw new Error("hero dove missing");
+        expect(dove.x, `hero dove at ${String(width)}`).toBeGreaterThanOrEqual(0);
+        expect(dove.x + dove.width, `hero dove at ${String(width)}`).toBeLessThanOrEqual(width);
+        // The number never runs out of its own box (its box is what is compared below).
+        expect(
+          await page.locator(".close__number").evaluate((el) => el.scrollWidth - el.clientWidth),
+          `closing number fits its box at ${String(width)}`,
+        ).toBeLessThanOrEqual(0);
+        const number = await page.locator(".close__number").boundingBox();
+        const flying = await page.locator(".close__dove").boundingBox();
+        if (number === null || flying === null) throw new Error("closing band missing");
+        const overlaps =
+          number.x < flying.x + flying.width &&
+          flying.x < number.x + number.width &&
+          number.y < flying.y + flying.height &&
+          flying.y < number.y + number.height;
+        expect(overlaps, `closing number over the dove at ${String(width)}`).toBe(false);
       }
     });
 

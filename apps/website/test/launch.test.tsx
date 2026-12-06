@@ -71,14 +71,21 @@ describe("the claims register (src/config/launch.ts)", () => {
   it.each(CLAIMS.map((c) => [c.id, c] as const))(
     "%s is still on the page in both languages (remove it here when the copy drops it)",
     (_id, claim) => {
-      // A mark's permission names the file the page shows; every other claim, words.
-      const where = claim.mark === undefined ? text : markup;
+      // A permission to show a file (a mark, the mascot) names the file; every other claim, words.
+      const where = claim.mark !== undefined || claim.evidenceIn === "markup" ? markup : text;
       expect(where.en).toMatch(claim.evidence.en);
       expect(where.fr).toMatch(claim.evidence.fr);
       expect(claim.steps.length).toBeGreaterThan(0);
       for (const step of claim.steps) expect(step).toBeGreaterThan(4);
     },
   );
+
+  it("blocks production on the example phone's RCS card and on the mascot images' terms (D-155)", () => {
+    const blockers = claimBlockers(launchBlockers());
+    // iPhones get RCS only where the carrier supports business RCS (docs/OPEN_ITEMS.md).
+    expect(blockers).toContain("claim not yet true: rcs-rich-card (step 8, 16)");
+    expect(blockers).toContain("claim not yet true: mascot-image-rights (step 23)");
+  });
 
   it("gives every channel a claim, and every mark a channel shows one permission claim", () => {
     const ids = new Set(CLAIMS.map((c) => c.id));

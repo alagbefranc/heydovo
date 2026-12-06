@@ -1,63 +1,60 @@
 /**
- * The pre-sized photographs and line drawings in public/images (D-066), made by
- * scripts/presize-images.py from docs/design/website/images (apps/website/CLAUDE.md, "Images").
- * `width`/`height` are the intrinsic size of the smallest file, so the browser reserves the right
- * box before it loads; test/images.test.ts reads every file and checks them.
+ * The pre-sized images in public/images (D-066), made by scripts/presize-images.py (apps/website
+ * CLAUDE.md, "Dovo the dove"). Each file is twice its `width`/`height`, which the markup declares so
+ * the browser reserves the right box before it loads; the CSS then sets the drawn size. Phones draw
+ * every image at or under its declared size; wide screens draw some doves up to about 1.5 times it
+ * (the masters are only 316 to 485 px wide), so there one file pixel covers about 0.7 CSS px.
+ * test/images.test.ts reads every file and checks them.
  */
-export interface Photo {
+
+/**
+ * Dovo the dove (D-155): felt-plush poses cut from the generated pose sheet
+ * (docs/design/website/mascot), one transparent lossy WebP each at twice its widest display size.
+ * Decorative wherever it appears: the text beside it says what it shows.
+ */
+export interface MascotImage {
   src: string;
-  srcSet: string;
   width: number;
   height: number;
 }
 
-function photo(name: string, widths: readonly number[], aspect: readonly [number, number]): Photo {
-  const [first] = widths;
-  if (first === undefined) throw new Error(`No widths for ${name}`);
+function mascot(name: string, fileWidth: number, fileHeight: number): MascotImage {
   return {
-    src: `/images/${name}-${String(first)}.webp`,
-    srcSet: widths.map((w) => `/images/${name}-${String(w)}.webp ${String(w)}w`).join(", "),
-    width: first,
-    height: Math.round((first * aspect[1]) / aspect[0]),
+    src: `/images/${name}-${String(fileWidth)}.webp`,
+    width: fileWidth / 2,
+    height: fileHeight / 2,
   };
 }
 
-/** Crops and widths as in scripts/presize-images.py (docs/design/website/images-v2.md §1). */
-export const PHOTOS = {
-  kitchen: photo("saturday-kitchen", [264, 528], [4, 5]),
-  market: photo("market-morning", [240, 480], [1, 1]),
-  sink: photo("under-the-sink", [248, 496], [4, 5]),
-  hall: photo("down-the-hall", [480, 720, 960], [3, 2]),
-  dal: photo("weighing-the-dal", [248, 496], [4, 5]),
-  bakery: photo("bakery-tray", [420, 840], [1, 1]),
-} as const satisfies Record<string, Photo>;
-
-export type PhotoName = keyof typeof PHOTOS;
+export const MASCOT = {
+  /** Waving, with its messenger bag: the hero, beside the phone. */
+  wave: mascot("dovo-wave", 360, 400),
+  /** In an apron with a bag of groceries: the statement and the Groceries card. */
+  grocer: mascot("dovo-grocer", 300, 422),
+  /** In a hard hat with a tool belt: the statement and the Trades card. */
+  trades: mascot("dovo-trades", 300, 370),
+  /** How it works, step 1: texting. */
+  texting: mascot("dovo-texting", 220, 310),
+  /** How it works, step 2: the receipt. */
+  receipt: mascot("dovo-receipt", 240, 298),
+  /** How it works, step 3, and the closing band: flying with a paper grocery bag. */
+  flying: mascot("dovo-flying", 440, 438),
+  /** Dovo's face, the avatar in the example conversation's header. */
+  avatar: mascot("dovo-avatar", 80, 80),
+} as const satisfies Record<string, MascotImage>;
 
 /**
- * A line drawing (docs/design/website/images-v2.md §2): one transparent WebP at twice its widest
- * display size, so `width`/`height` here (CSS pixels at that size) are half the file's. Decorative.
+ * The one photograph on the page (the owner, 2026-12-06): the picture on Dovo's order card in the
+ * example conversation, a tray of bread from docs/design/website/images/bakery-tray.webp
+ * (generated, D-065; never shown as a real store; not the counter of plantains and yams, D-070),
+ * cropped to the card's shape. Not decorative: it carries the alt text of the copy
+ * (`thread.photoAlt`), and the caption under the phone says it is an illustration.
  */
-export interface Drawing {
-  src: string;
-  width: number;
-  height: number;
-}
-
-function drawing(file: string, fileWidth: number, fileHeight: number): Drawing {
-  return { src: `/images/${file}.webp`, width: fileWidth / 2, height: fileHeight / 2 };
-}
-
-export const DRAWINGS = {
-  ask: drawing("sketch-ask-240", 184, 240),
-  price: drawing("sketch-price-240", 166, 240),
-  approve: drawing("sketch-approve-240", 200, 240),
-  trades: drawing("sketch-trades-288", 244, 288),
-  /** Drawn in the dark chapter's muted line (#B2B2B2), not ink. */
-  wallet: drawing("sketch-wallet-dark-352", 352, 216),
-  shopfront: drawing("sketch-shopfront-288", 288, 260),
-  bag: drawing("sketch-bag-240", 132, 240),
-} as const satisfies Record<string, Drawing>;
+export const CHAT_PHOTO = {
+  src: "/images/chat-bakery-464.webp",
+  width: 232,
+  height: 128,
+} as const;
 
 /**
  * A channel icon or mark (docs/design/website/channels-v1.md, D-071): one file, its `width` and

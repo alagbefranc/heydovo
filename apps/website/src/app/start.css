@@ -1,6 +1,6 @@
 /*
  * `/start` (research.md §5.2), from the owner-approved mockup's artboard 3 ("/start, mobile 390"):
- * one centred column on the dot grid, the buttons full width and 56 px tall on phones (52 before
+ * one centred column on the cream page (D-155 removed the dot grid), the buttons full width and 56 px tall on phones (52 before
  * they took the channel icons, D-071), all within the first screen at 360 by 640. Wide screens keep
  * the same column with the QR code (research.md §5.2 desktop row). Colours, fonts and radii are theme tokens (research.md §4.0). Loaded by the
  * `/start` pages only.
@@ -12,9 +12,6 @@
   .start {
     min-height: calc(100svh - 64px - 140px);
     background-color: var(--color-canvas);
-    background-image: radial-gradient(var(--color-hairline) 1px, transparent 1.4px);
-    background-size: var(--grid-pitch) var(--grid-pitch);
-    background-position: 7px 12px;
   }
 
   .start__inner {

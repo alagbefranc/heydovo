@@ -2,7 +2,7 @@
 
 One checklist of everything still open from the infrastructure step (3), the website step (4) and the Telnyx setup done since (D-072), so nothing gets lost between sessions. Tick an item when it is done, and say which commit or decision closed it. The owner's open questions stay in docs/OPEN_ITEMS.md and the non-code launch work in docs/LAUNCH.md; this file is the to-do list that ties them to the build.
 
-Last updated: 2026-12-03. Staging: https://www-staging.heydovo.com.
+Last updated: 2026-12-06. Staging: https://www-staging.heydovo.com.
 
 ## Where each step stands
 
@@ -224,7 +224,9 @@ Contracts and docs are done (session 0+1). Still to build, one folder per sessio
 ### Decisions still open
 - [ ] DMARC policy: stay at `p=none` or move to `quarantine` then `reject` (docs/OPEN_ITEMS.md, "Email").
 - [ ] A light-background version of the Hey Dovo logo (D-065).
-- [ ] Real photographs of partner stores to replace the generated ones (D-070).
+- [ ] Real photographs of partner stores (D-070). Since D-155 the landing page shows no photographs; real ones could come back on later pages once there are partner stores.
+- [ ] The website's new look (D-155): a native French reader checks the new statement sentence and the money copy on `/fr`; top up Treg (its balance was nearly spent) if you want more poses of Dovo the dove, such as cleaning or a larger hero pose (docs/design/website/mascot/README.md).
+- [ ] D-155: confirm the cream palette on `/start`, the legal pages and the 404 too (it applies site-wide today; say if those should stay white), and confirm the commercial-use terms of Treg's image endpoint for the dove (docs/design/website/mascot/README.md; the launch claim `mascot-image-rights` blocks production until then). The example phone shows Dovo over RCS on an iPhone, which needs business RCS from the customer's carrier (docs/OPEN_ITEMS.md); the claim `rcs-rich-card` blocks production until step 8 confirms it, and if RCS on iPhone is not ready at launch, the phone needs SMS styling or another picture. The card also shows more than an RCS card's plain-text description can (a photo, aligned price lines, a bold total), so at step 16 either the gateway sends a card like it or the phone is redrawn to match. On phones the example conversation scrolls inside the drawn iPhone, so a finger on it scrolls the conversation before the page; say if you prefer the phone to grow on small screens and show the whole conversation (it then loses the iPhone's exact proportions). For Claude, later: `PhotoTile` and `ConversationThread` in packages/ui are now used by no app, and apps/website's `src/lib/money.ts` repeats packages/ui's money helpers (export them from packages/ui in its own session). The French phone labels ("Message texte • RCS", "Distribué", "Passer la commande", "Modifier") go with the native check; docs/CONVERSATION.md gives the buttons in English only, so step 16 sets the French ones.
 - [ ] Launch cities; whether Hey Dovo gets a Google Business Profile; city pages and a `/faq` page (docs/design/website/seo-aeo.md, D-065 "Open").
 - [ ] Cloudflare Web Analytics on the live site (the cookieless beacon is off until its site tag is set) and the privacy review of analytics consent under Quebec's Law 25 (apps/website/CLAUDE.md).
 
@@ -421,6 +423,7 @@ Contracts and docs are done (session 0+1). Still to build, one folder per sessio
 - [ ] Visual regression and axe tests per shared component in packages/ui (packages/ui/CLAUDE.md); today they are covered only through the website's pages.
 - [ ] WAF and rate-limit rules for the website's public routes on `www-staging.heydovo.com` (`/start` especially), in Terraform (D-060, infra/CLAUDE.md).
 - [ ] When the approved legal text arrives: put it in `apps/website/src/content/legal`, with each page's version and effective date matching what user-service records as consent.
+- [ ] D-155 follow-ups: remake the Open Graph cards (`public/images/og-en.jpg`, `og-fr.jpg` still show the bakery photograph; `scripts/make-og-images.py`) with the dove on the cream page; recolour the channel icons' wayfinding blue (D-071) to the new palette, or the owner confirms it stays.
 
 ### At the production cut-over (step 23, not before)
 - [ ] D-144: every receiver consumes each private lane named for it (and user-service its inbox) before production; until then their events live only for the queue retention.

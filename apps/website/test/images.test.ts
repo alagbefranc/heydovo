@@ -3,14 +3,14 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
-import { DRAWINGS, ICONS, MARKS, PHOTOS } from "../src/lib/photos";
+import { CHAT_PHOTO, ICONS, MARKS, MASCOT } from "../src/lib/photos";
 import { OG_IMAGES } from "../src/lib/seo";
 import { decodePng } from "./png";
 
 /**
- * The pre-sized files in public/images (scripts/presize-images.py): every photograph and drawing
- * the page names exists at the size the markup declares, the drawings are transparent, and no file
- * there is left unused.
+ * The pre-sized files in public/images (scripts/presize-images.py): every mascot image, icon and
+ * mark the page names exists at the size the markup declares, the mascot images are transparent,
+ * and no file there is left unused.
  */
 
 const PUBLIC = new URL("../public", import.meta.url);
@@ -57,44 +57,31 @@ function webpInfo(bytes: Buffer): WebpInfo {
   throw new Error(`Unknown WebP chunk ${chunk}`);
 }
 
-describe("photographs", () => {
-  it.each(Object.entries(PHOTOS))(
-    "%s: every width exists at the declared aspect, under 100 KB",
-    (_name, photo) => {
-      const files = photo.srcSet.split(", ").map((entry) => {
-        const [path = "", descriptor = ""] = entry.split(" ");
-        return { path, width: Number(descriptor.replace(/w$/, "")) };
-      });
-      expect(files[0]?.path).toBe(photo.src);
-      for (const file of files) {
-        const bytes = read(file.path);
-        const info = webpInfo(bytes);
-        expect(info.width, file.path).toBe(file.width);
-        expect(info.height, file.path).toBe(Math.round((file.width * photo.height) / photo.width));
-        expect(bytes.length, file.path).toBeLessThan(100 * 1024);
-      }
-      // The declared size is the smallest file's, so the box is reserved exactly (CLS).
-      expect(webpInfo(read(photo.src))).toMatchObject({
-        width: photo.width,
-        height: photo.height,
-      });
+describe("mascot images (D-155)", () => {
+  it.each(Object.entries(MASCOT))(
+    "%s: a transparent file at twice its declared size, under 32 KB",
+    (_name, image) => {
+      const bytes = read(image.src);
+      const info = webpInfo(bytes);
+      expect(info).toEqual({ width: image.width * 2, height: image.height * 2, alpha: true });
+      expect(Number.isInteger(image.width) && Number.isInteger(image.height)).toBe(true);
+      expect(image.src).toMatch(new RegExp(`-${String(image.width * 2)}\\.webp$`));
+      expect(bytes.length).toBeLessThan(32 * 1024);
     },
   );
 });
 
-describe("line drawings", () => {
-  it.each(Object.entries(DRAWINGS))(
-    "%s: a transparent file at twice its declared size, under 32 KB",
-    (_name, drawing) => {
-      const bytes = read(drawing.src);
-      const info = webpInfo(bytes);
-      expect(info).toEqual({ width: drawing.width * 2, height: drawing.height * 2, alpha: true });
-      expect(Number.isInteger(drawing.width) && Number.isInteger(drawing.height)).toBe(true);
-      // images-v2.md §2: never larger than 176 px.
-      expect(Math.max(drawing.width, drawing.height)).toBeLessThanOrEqual(176);
-      expect(bytes.length).toBeLessThan(32 * 1024);
-    },
-  );
+describe("the photograph in the example conversation (D-155)", () => {
+  it("is an opaque file at twice its declared size, under 40 KB", () => {
+    const bytes = read(CHAT_PHOTO.src);
+    expect(webpInfo(bytes)).toEqual({
+      width: CHAT_PHOTO.width * 2,
+      height: CHAT_PHOTO.height * 2,
+      alpha: false,
+    });
+    expect(CHAT_PHOTO.src).toMatch(new RegExp(`-${String(CHAT_PHOTO.width * 2)}\\.webp$`));
+    expect(bytes.length).toBeLessThan(40 * 1024);
+  });
 });
 
 describe("channel icons (D-071)", () => {
@@ -172,10 +159,8 @@ describe("third-party marks: official files, never recoloured (docs/design/websi
 describe("public/images", () => {
   it("holds only files the site uses", () => {
     const used = new Set<string>([
-      ...Object.values(PHOTOS).flatMap((photo) =>
-        photo.srcSet.split(", ").map((entry) => entry.split(" ")[0] ?? ""),
-      ),
-      ...Object.values(DRAWINGS).map((drawing) => drawing.src),
+      ...Object.values(MASCOT).map((image) => image.src),
+      CHAT_PHOTO.src,
       ...Object.values(ICONS).map((icon) => icon.src),
       ...Object.values(MARKS).map((mark) => mark.src),
       ...Object.values(OG_IMAGES).map((image) => image.url),

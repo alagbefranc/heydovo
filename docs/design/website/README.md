@@ -2,6 +2,8 @@
 
 The design direction for `apps/website` and the `packages/ui` theme, researched and decided on 2026-12-01 (D-065). The step 4 session builds from these files.
 
+**Since 2026-12-06 the website's look is D-155** (twin.so's feel in Hey Dovo's colours, Funnel Display headings, Dovo the dove in place of the photographs and line drawings; `mascot/README.md`). It replaces D-065's look and D-071's illustration style on the website; `packages/ui` and the portals keep D-065's values. The files below stay as the record of how the earlier look was made.
+
 | File | What it is |
 | --- | --- |
 | `research.md` | The design research (refero-design skill): brief, reference lock, tokens (§4; the decided colour values are §4.0), page plans (§5), decision ledger, imagery, SEO plan, visual options, anti-AI-slop audit. |
@@ -16,8 +18,9 @@ The design direction for `apps/website` and the `packages/ui` theme, researched 
 | `prompts-channels-bold.json` | The prompts for the bold channel icons that shipped (thick marker, few strokes). |
 | `channels/` | The shipped channel icon masters, as generated (1024 px, transparent PNG): `icon-text-bold`, `icon-call-bold`. |
 | `brand/` | Third-party marks, official files unaltered: WhatsApp's glyph and Muse's mark, with their sources, dates and rules (`brand/README.md`). |
+| `mascot/` | Dovo the dove (D-155): the concept and pose sheets, the seven transparent masters, how they were made and the rules (`mascot/README.md`). |
 
-The images and where they are used (`apps/website/scripts/presize-images.py` pre-sizes them into `apps/website/public/images`; `src/lib/photos.ts` names them):
+The images and where they were used before D-155 (`apps/website/scripts/presize-images.py` pre-sized them into `apps/website/public/images`; `src/lib/photos.ts` named them). Since D-155 the landing page shows none of the photographs or line drawings: the dove takes their places (`mascot/README.md`), and only the channel icons and marks below are still served. The Open Graph cards still use `bakery-tray` until they are remade (docs/PENDING.md), and `bakery-tray` is also the photo on the order card inside the example phone (D-155, `chat-bakery-464.webp`; `on-the-counter` was tried first and dropped for D-070):
 
 | Image | Used on the landing page | Shows |
 | --- | --- | --- |
@@ -40,7 +43,7 @@ The images and where they are used (`apps/website/scripts/presize-images.py` pre
 
 ## Illustration style guide
 
-Every new non-photographic asset (an illustration or a big icon) follows the style guide in `channels-v1.md` §4 (D-071): hand-drawn, loose felt-tip or fineliner line in ink, one apricot wash (`#FFC7A6`, coral `#FF8C69` for small accents) behind it and off register, at most one wayfinding-blue mark on bare background; the prompt template, sizes, file rules and the QA checklist are there. Trademarks are never drawn: they come from `brand/`, unaltered.
+On the website, new illustrations are poses of Dovo the dove, made from the same reference sheet (`mascot/README.md`, D-155). The style guide in `channels-v1.md` §4 (D-071) still governs the channel icons: hand-drawn, loose felt-tip or fineliner line in ink, one apricot wash (`#FFC7A6`, coral `#FF8C69` for small accents) behind it and off register, at most one wayfinding-blue mark on bare background; the prompt template, sizes, file rules and the QA checklist are there. Trademarks are never drawn: they come from `brand/`, unaltered.
 
 What D-065 decided, and how it is read (docs/DECISIONS.md has the full entry):
 
