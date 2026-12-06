@@ -246,7 +246,7 @@ describe("Uber Direct adapter", () => {
     }
   });
 
-  it("an expired quote at creation is QUOTE_EXPIRED; a link that is not https is dropped", async () => {
+  it("an expired quote at creation is QUOTE_EXPIRED; the tracking link comes back as sent (book filters it, D-153)", async () => {
     const expired = setup(() => error(400, "expired_quote"));
     await expect(expired.adapter.create(createRequest)).rejects.toMatchObject({
       kind: "quote_expired",
@@ -255,7 +255,7 @@ describe("Uber Direct adapter", () => {
       Response.json({ ...DELIVERY_ANSWER, tracking_url: "http://example.com/x" }),
     );
     const delivery = await plain.adapter.create(createRequest);
-    expect(delivery.trackingUrl).toBeUndefined();
+    expect(delivery.trackingUrl).toBe("http://example.com/x");
   });
 
   it("after pickup Uber refuses a cancel and so do we; an id that is not Uber's is never sent", async () => {

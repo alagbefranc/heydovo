@@ -5,7 +5,7 @@ import type { z } from "zod";
 import { emit, requestHash } from "./deps";
 import type { Deps } from "./deps";
 import { uuidv7 } from "./lib/ids";
-import { ProviderRefusal } from "./provider";
+import { courierTrackingUrl, ProviderRefusal } from "./provider";
 import type { CourierDetails, ProviderName, ProviderQuote, QuoteRequest } from "./provider";
 import { refuse } from "./refuse";
 import { inRegion, rankQuotes } from "./select";
@@ -288,6 +288,7 @@ export async function book(
     await tx.lockKey("book", key);
     const again = replay(await tx.keyed("book", key), hash);
     if (again !== undefined) return again.response;
+    const trackingUrl = courierTrackingUrl(created.trackingUrl, deps.logger(correlationId));
     const current = await tx.delivery(row.id, true);
     if (current?.status !== "requested") throw refuse("CONFLICT");
     Object.assign(current, {
@@ -295,7 +296,7 @@ export async function book(
       status: created.status,
       feeCents: created.feeCents,
       etaAt: created.etaAt,
-      trackingUrl: created.trackingUrl,
+      trackingUrl,
       updatedAt: new Date(deps.now()),
     });
     await tx.saveDelivery(current);
@@ -304,7 +305,7 @@ export async function book(
       orderId: current.orderId,
       provider: current.provider,
       ...(created.etaAt === undefined ? {} : { etaAt: created.etaAt.toISOString() }),
-      ...(created.trackingUrl === undefined ? {} : { trackingUrl: created.trackingUrl }),
+      ...(trackingUrl === undefined ? {} : { trackingUrl }),
     };
     await emit(tx, deps.now, deliveryServiceEvents["delivery.created"], {
       data: { ...common, quoteId: current.quoteId, feeCents: created.feeCents },

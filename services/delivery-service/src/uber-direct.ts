@@ -1,5 +1,4 @@
 import type { Address } from "@heydovo/contracts";
-import { HttpsUrl } from "@heydovo/contracts";
 import { classifyResponse, createBreaker, ProviderUnavailableError } from "@heydovo/sdk";
 import { z } from "zod";
 
@@ -343,13 +342,13 @@ export function uberDirectAdapter(options: UberDirectOptions): DeliveryProvider 
     if (testOnly && d.live_mode !== false) throw new UberLiveMode("live mode");
     const status = uberStatus(d.status);
     if (status === undefined) throw new UberFailed("unknown status");
-    const tracking = HttpsUrl.safeParse(d.tracking_url);
     return {
       providerDeliveryId: d.id,
       status,
       feeCents: d.fee,
       etaAt: d.dropoff_eta,
-      trackingUrl: tracking.success ? tracking.data : undefined,
+      // As sent: `book` and the poll keep it only on a listed host and log what they drop (D-153).
+      trackingUrl: d.tracking_url,
       courierFirstName: firstName(d.courier?.name),
     };
   };
