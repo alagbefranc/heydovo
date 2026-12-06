@@ -1,4 +1,4 @@
--- wallet-payments-service, step 12 (0028) and D-152's pay page (0035): the wallet schema's tables. Shape, rights, RLS
+-- wallet-payments-service, step 12 (0028): the wallet schema's tables. Shape, rights, RLS
 -- (docs/RLS_POLICIES.md, "wallet"), the ledger's guarantees (every transaction balances at commit,
 -- append-only), the constraints the service relies on, and every statement of
 -- services/wallet-payments-service/src/db.ts run verbatim as svc_wallet_app with the context
@@ -7,7 +7,7 @@
 -- added by this test (ids below) and rolled back with it, and every assertion is filtered to those
 -- rows, so it can run on a database in use (--existing).
 \ir helpers.psql
-select plan(220);
+select plan(195);
 
 \set user_a 00000000-0000-7000-8000-00000000c801
 \set user_b 00000000-0000-7000-8000-00000000c802
@@ -30,9 +30,6 @@ select plan(220);
 \set cb_1 00000000-0000-7000-8000-00000000c861
 \set payout_1 00000000-0000-7000-8000-00000000c871
 \set link_1 00000000-0000-7000-8000-00000000c881
-\set link_2 00000000-0000-7000-8000-00000000c882
-\set hold_5 00000000-0000-7000-8000-00000000c825
-\set order_3 00000000-0000-7000-8000-00000000c817
 \set pts_1 00000000-0000-7000-8000-00000000c891
 \set pts_2 00000000-0000-7000-8000-00000000c892
 
@@ -283,69 +280,69 @@ select is(pg_temp.w($sql$select id, user_id, payment_method_id, brand, last4, ex
 -- Holds, the ledger and the charge (§6) ----------------------------------------------------------
 select is(pg_temp.w($sql$insert into wallet.holds (id, user_id, ref_type, ref_id, part, kind,
   held_cents, amount_cents, points_used, saved_card_id, stripe_payment_intent_id, status,
-  created_at, capture_before) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)$sql$, :'sys',
+  created_at) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)$sql$, :'sys',
   array[:'hold_1', :'user_a', 'order', :'order_1', 'order', 'card', '5000', '5000', '2', :'card_2',
-        'pi_probeHold01', 'held', now()::text, null]),
+        'pi_probeHold01', 'held', now()::text]),
   '1'::jsonb, 'HOLD_INSERT_SQL: a PIN-approved card hold');
 select is(pg_temp.w($sql$insert into wallet.holds (id, user_id, ref_type, ref_id, part, kind,
   held_cents, amount_cents, points_used, saved_card_id, stripe_payment_intent_id, status,
-  created_at, capture_before) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)$sql$, :'sys',
+  created_at) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)$sql$, :'sys',
   array[:'hold_2', :'user_a', 'order', :'order_1', 'order', 'card', '5000', '5000', '0', :'card_2',
-        'pi_probeHold02', 'held', now()::text, null]),
+        'pi_probeHold02', 'held', now()::text]),
   '"23505"'::jsonb, 'one live hold per ref and part');
 select is(pg_temp.w($sql$insert into wallet.holds (id, user_id, ref_type, ref_id, part, kind,
   held_cents, amount_cents, points_used, saved_card_id, stripe_payment_intent_id, status,
-  created_at, capture_before) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)$sql$, :'sys',
+  created_at) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)$sql$, :'sys',
   array[:'hold_2', :'user_a', 'order', :'order_1', 'delivery_extra', 'link', '700', '700', '0', null,
-        null, 'held', now()::text, null]),
+        null, 'held', now()::text]),
   '1'::jsonb, 'HOLD_INSERT_SQL: the extra courier cost is its own part (D-022)');
 select is(pg_temp.w($sql$insert into wallet.holds (id, user_id, ref_type, ref_id, part, kind,
   held_cents, amount_cents, points_used, saved_card_id, stripe_payment_intent_id, status,
-  created_at, capture_before) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)$sql$, :'sys',
+  created_at) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)$sql$, :'sys',
   array[:'hold_3', :'user_b', 'order', :'order_2', 'order', 'card', '900', '900', '0', null,
-        null, 'held', now()::text, null]),
+        null, 'held', now()::text]),
   '"23514"'::jsonb, 'a card hold names its card and PaymentIntent');
 select is(pg_temp.w($sql$insert into wallet.holds (id, user_id, ref_type, ref_id, part, kind,
   held_cents, amount_cents, points_used, saved_card_id, stripe_payment_intent_id, status,
-  created_at, capture_before) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)$sql$, :'sys',
+  created_at) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)$sql$, :'sys',
   array[:'hold_3', :'user_b', 'order', :'order_2', 'order', 'card', '900', '900', '4', :'card_1',
-        'pi_probeHold03', 'held', now()::text, null]),
+        'pi_probeHold03', 'held', now()::text]),
   '"23514"'::jsonb, 'at most 3 points on an order (D-089)');
 select is(pg_temp.w($sql$insert into wallet.holds (id, user_id, ref_type, ref_id, part, kind,
   held_cents, amount_cents, points_used, saved_card_id, stripe_payment_intent_id, status,
-  created_at, capture_before) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)$sql$, :'sys',
+  created_at) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)$sql$, :'sys',
   array[:'hold_3', :'user_b', 'order', :'order_2', 'order', 'link', '900', '900', '1', null,
-        null, 'held', now()::text, null]),
+        null, 'held', now()::text]),
   '"23514"'::jsonb, 'points are spent only on a card hold');
 select is(pg_temp.w($sql$insert into wallet.holds (id, user_id, ref_type, ref_id, part, kind,
   held_cents, amount_cents, points_used, saved_card_id, stripe_payment_intent_id, status,
-  created_at, capture_before) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)$sql$, :'as_v',
+  created_at) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)$sql$, :'as_v',
   array[:'hold_3', :'user_b', 'order', :'order_2', 'order', 'link', '900', '900', '0', null,
-        null, 'held', now()::text, null]),
+        null, 'held', now()::text]),
   '"42501"'::jsonb, 'a vendor places no hold');
 select is(pg_temp.w($sql$select count(*)::int as n from wallet.holds
   where user_id = $1 and status = 'held'$sql$, :'sys', array[:'user_a']), '[{"n": 2}]'::jsonb, 'OPEN_HOLDS_SQL');
 select is(pg_temp.w($sql$select id, user_id, ref_type, ref_id, part, kind, held_cents, amount_cents,
   points_used, saved_card_id, stripe_payment_intent_id, status, vendor_id, captured_cents,
   refunded_cents, points_returned, points_earned, points_clawed_back, items_subtotal_cents,
-  vendor_tax_cents, commission_cents, created_at, captured_at, capture_before from wallet.holds
+  vendor_tax_cents, commission_cents, created_at, captured_at from wallet.holds
   where stripe_payment_intent_id = $1$sql$, :'sys', array['pi_probeHold01']) -> 0 ->> 'id', :'hold_1', 'HOLD_BY_PI_SQL');
 select is(jsonb_array_length(pg_temp.w($sql$select id, user_id, ref_type, ref_id, part, kind, held_cents, amount_cents,
   points_used, saved_card_id, stripe_payment_intent_id, status, vendor_id, captured_cents,
   refunded_cents, points_returned, points_earned, points_clawed_back, items_subtotal_cents,
-  vendor_tax_cents, commission_cents, created_at, captured_at, capture_before from wallet.holds
+  vendor_tax_cents, commission_cents, created_at, captured_at from wallet.holds
   where ref_type = $1 and ref_id = $2 order by part <> 'order', created_at, id for update$sql$, :'sys', array['order', :'order_1'])), 2,
   'HOLDS_FOR_LOCK_SQL: both parts');
 select is(pg_temp.w($sql$select id, user_id, ref_type, ref_id, part, kind, held_cents, amount_cents,
   points_used, saved_card_id, stripe_payment_intent_id, status, vendor_id, captured_cents,
   refunded_cents, points_returned, points_earned, points_clawed_back, items_subtotal_cents,
-  vendor_tax_cents, commission_cents, created_at, captured_at, capture_before from wallet.holds
+  vendor_tax_cents, commission_cents, created_at, captured_at from wallet.holds
   where ref_type = $1 and ref_id = $2 order by part <> 'order', created_at, id$sql$, :'sys', array['order', :'order_1']) -> 0 ->> 'part', 'order',
   'HOLDS_FOR_SQL: the order''s own part first');
 select is(pg_temp.w($sql$select id, user_id, ref_type, ref_id, part, kind, held_cents, amount_cents,
   points_used, saved_card_id, stripe_payment_intent_id, status, vendor_id, captured_cents,
   refunded_cents, points_returned, points_earned, points_clawed_back, items_subtotal_cents,
-  vendor_tax_cents, commission_cents, created_at, captured_at, capture_before from wallet.holds where id = $1$sql$, :'as_v', array[:'hold_1']), '[]'::jsonb,
+  vendor_tax_cents, commission_cents, created_at, captured_at from wallet.holds where id = $1$sql$, :'as_v', array[:'hold_1']), '[]'::jsonb,
   'a vendor reads no hold before the charge names it');
 
 select is(pg_temp.w($sql$update wallet.holds set amount_cents = $2, status = $3, vendor_id = $4,
@@ -372,38 +369,38 @@ select is(pg_temp.w($sql$update wallet.holds set amount_cents = $2, status = $3,
 select is(pg_temp.w($sql$select id, user_id, ref_type, ref_id, part, kind, held_cents, amount_cents,
   points_used, saved_card_id, stripe_payment_intent_id, status, vendor_id, captured_cents,
   refunded_cents, points_returned, points_earned, points_clawed_back, items_subtotal_cents,
-  vendor_tax_cents, commission_cents, created_at, captured_at, capture_before from wallet.holds where id = $1$sql$, :'as_v', array[:'hold_1']) -> 0 ->> 'captured_cents', '4800',
+  vendor_tax_cents, commission_cents, created_at, captured_at from wallet.holds where id = $1$sql$, :'as_v', array[:'hold_1']) -> 0 ->> 'captured_cents', '4800',
   'the vendor now reads its own charged hold (statements)');
 select is(pg_temp.w($sql$select id, user_id, ref_type, ref_id, part, kind, held_cents, amount_cents,
   points_used, saved_card_id, stripe_payment_intent_id, status, vendor_id, captured_cents,
   refunded_cents, points_returned, points_earned, points_clawed_back, items_subtotal_cents,
-  vendor_tax_cents, commission_cents, created_at, captured_at, capture_before from wallet.holds where id = $1 for update$sql$, :'as_v', array[:'hold_1']), '[]'::jsonb,
+  vendor_tax_cents, commission_cents, created_at, captured_at from wallet.holds where id = $1 for update$sql$, :'as_v', array[:'hold_1']), '[]'::jsonb,
   'but cannot lock it (no update policy): only the service locks');
 select is(pg_temp.w($sql$select id, user_id, ref_type, ref_id, part, kind, held_cents, amount_cents,
   points_used, saved_card_id, stripe_payment_intent_id, status, vendor_id, captured_cents,
   refunded_cents, points_returned, points_earned, points_clawed_back, items_subtotal_cents,
-  vendor_tax_cents, commission_cents, created_at, captured_at, capture_before from wallet.holds where id = $1 for update$sql$, :'sys', array[:'hold_1']) -> 0 ->> 'status', 'captured', 'HOLD_LOCK_SQL');
+  vendor_tax_cents, commission_cents, created_at, captured_at from wallet.holds where id = $1 for update$sql$, :'sys', array[:'hold_1']) -> 0 ->> 'status', 'captured', 'HOLD_LOCK_SQL');
 select is(pg_temp.w($sql$select id, user_id, ref_type, ref_id, part, kind, held_cents, amount_cents,
   points_used, saved_card_id, stripe_payment_intent_id, status, vendor_id, captured_cents,
   refunded_cents, points_returned, points_earned, points_clawed_back, items_subtotal_cents,
-  vendor_tax_cents, commission_cents, created_at, captured_at, capture_before from wallet.holds where id = $1$sql$, :'as_w', array[:'hold_1']), '[]'::jsonb, 'another vendor does not');
+  vendor_tax_cents, commission_cents, created_at, captured_at from wallet.holds where id = $1$sql$, :'as_w', array[:'hold_1']), '[]'::jsonb, 'another vendor does not');
 select is(pg_temp.w($sql$select id, user_id, ref_type, ref_id, part, kind, held_cents, amount_cents,
   points_used, saved_card_id, stripe_payment_intent_id, status, vendor_id, captured_cents,
   refunded_cents, points_returned, points_earned, points_clawed_back, items_subtotal_cents,
-  vendor_tax_cents, commission_cents, created_at, captured_at, capture_before from wallet.holds where id = $1$sql$, :'as_v_staff', array[:'hold_1']), '[]'::jsonb, 'nor its staff role');
+  vendor_tax_cents, commission_cents, created_at, captured_at from wallet.holds where id = $1$sql$, :'as_v_staff', array[:'hold_1']), '[]'::jsonb, 'nor its staff role');
 select is(pg_temp.w($sql$select id, user_id, ref_type, ref_id, part, kind, held_cents, amount_cents,
   points_used, saved_card_id, stripe_payment_intent_id, status, vendor_id, captured_cents,
   refunded_cents, points_returned, points_earned, points_clawed_back, items_subtotal_cents,
-  vendor_tax_cents, commission_cents, created_at, captured_at, capture_before from wallet.holds where id = $1$sql$, :'as_v_pending', array[:'hold_1']), '[]'::jsonb, 'nor a vendor not yet approved');
+  vendor_tax_cents, commission_cents, created_at, captured_at from wallet.holds where id = $1$sql$, :'as_v_pending', array[:'hold_1']), '[]'::jsonb, 'nor a vendor not yet approved');
 select is(pg_temp.w($sql$select id, user_id, ref_type, ref_id, part, kind, held_cents, amount_cents,
   points_used, saved_card_id, stripe_payment_intent_id, status, vendor_id, captured_cents,
   refunded_cents, points_returned, points_earned, points_clawed_back, items_subtotal_cents,
-  vendor_tax_cents, commission_cents, created_at, captured_at, capture_before from wallet.holds where id = $1$sql$, :'as_v_closed', array[:'hold_1']) -> 0 ->> 'id', :'hold_1',
+  vendor_tax_cents, commission_cents, created_at, captured_at from wallet.holds where id = $1$sql$, :'as_v_closed', array[:'hold_1']) -> 0 ->> 'id', :'hold_1',
   'a closed vendor''s manager still reads (D-047)');
 select is(jsonb_array_length(pg_temp.w($sql$select id, user_id, ref_type, ref_id, part, kind, held_cents, amount_cents,
   points_used, saved_card_id, stripe_payment_intent_id, status, vendor_id, captured_cents,
   refunded_cents, points_returned, points_earned, points_clawed_back, items_subtotal_cents,
-  vendor_tax_cents, commission_cents, created_at, captured_at, capture_before from wallet.holds
+  vendor_tax_cents, commission_cents, created_at, captured_at from wallet.holds
   where vendor_id = $1 and status = 'captured' and captured_at >= $2 and captured_at <= $3
   order by captured_at, id$sql$, :'as_v',
   array[:'vendor_v', (now() - interval '1 day')::text, (now() + interval '1 day')::text])), 1, 'VENDOR_SALES_SQL');
@@ -568,11 +565,10 @@ select is(pg_temp.w($sql$select e.id::text as id, t.id as transaction_id, t.kind
 
 -- Pay by link ---------------------------------------------------------------------------------------
 select is(pg_temp.w($sql$insert into wallet.payment_links (id, hold_id, user_id, ref_type,
-  ref_id, part, amount_cents, session_id, url, status, expires_at, created_at, payment_intent_id,
-  hold_kind, summary_hash) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
-  $15)$sql$, :'sys',
+  ref_id, part, amount_cents, session_id, url, status, expires_at, created_at)
+  values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)$sql$, :'sys',
   array[:'link_1', :'hold_4', :'user_b', 'order', :'order_2', 'order', '900', 'cs_test_probe01',
-        'https://checkout.stripe.com/c/pay/cs_test_probe01', 'open', (now() + interval '31 minutes')::text, now()::text, null, 'link', null]),
+        'https://checkout.stripe.com/c/pay/cs_test_probe01', 'open', (now() + interval '31 minutes')::text, now()::text]),
   '1'::jsonb, 'LINK_INSERT_SQL');
 select is(
   pg_temp.as_actor('svc_wallet_app', :'sys', format(
@@ -582,117 +578,14 @@ select is(
   '23514', 'a link is only ever Stripe Checkout''s');
 select is(pg_temp.w($sql$update wallet.payment_links set status = $2 where id = $1$sql$, :'sys', array[:'link_1', 'paid']), '1'::jsonb, 'LINK_STATUS_SQL');
 select is(pg_temp.w($sql$select id, hold_id, user_id, ref_type, ref_id, part, amount_cents, session_id, url,
-  status, expires_at, created_at, payment_intent_id, hold_kind, failed_attempts, summary_hash from wallet.payment_links
+  status, expires_at, created_at from wallet.payment_links
   where ref_type = $1 and ref_id = $2 and part = $3 order by created_at desc, id desc limit 1$sql$, :'sys', array['order', :'order_2', 'order']) -> 0 ->> 'status', 'paid', 'LINK_FOR_SQL');
 select is(pg_temp.w($sql$select id, hold_id, user_id, ref_type, ref_id, part, amount_cents, session_id, url,
-  status, expires_at, created_at, payment_intent_id, hold_kind, failed_attempts, summary_hash from wallet.payment_links
+  status, expires_at, created_at from wallet.payment_links
   where session_id = $1$sql$, :'sys', array['cs_test_probe01']) -> 0 ->> 'hold_id', :'hold_4', 'LINK_BY_SESSION_SQL');
 select is(pg_temp.w($sql$select id, hold_id, user_id, ref_type, ref_id, part, amount_cents, session_id, url,
-  status, expires_at, created_at, payment_intent_id, hold_kind, failed_attempts, summary_hash from wallet.payment_links
+  status, expires_at, created_at from wallet.payment_links
   where session_id = $1$sql$, :'as_v', array['cs_test_probe01']), '[]'::jsonb, 'a vendor reads no link');
-
--- Pay on our page (D-152, 0035): a link is a Checkout Session or a PaymentIntent, never both; a
--- PaymentIntent link keeps no URL (our pay_link token is kept nowhere here, the owner 2026-12-05);
--- an authorisation is a hold of kind link_auth (a PaymentIntent, no saved card) with the time it lapses.
-select 'https://heydovo.com/l/' || repeat('A', 43) as our_url \gset
-select is(pg_temp.w($sql$insert into wallet.payment_links (id, hold_id, user_id, ref_type,
-  ref_id, part, amount_cents, session_id, url, status, expires_at, created_at, payment_intent_id,
-  hold_kind, summary_hash) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
-  $15)$sql$, :'sys',
-  array[:'link_2', :'hold_5', :'user_b', 'order', :'order_3', 'order', '1200', null, null,
-        'open', (now() - interval '1 minute')::text, now()::text, 'pi_probeLink01', 'link_auth', repeat('b', 64)]),
-  '1'::jsonb, 'LINK_INSERT_SQL: a link on our pay page (D-152)');
-select is(pg_temp.w($sql$select id, hold_id, user_id, ref_type, ref_id, part, amount_cents, session_id, url,
-  status, expires_at, created_at, payment_intent_id, hold_kind, failed_attempts, summary_hash from wallet.payment_links
-  where payment_intent_id = $1$sql$, :'sys', array['pi_probeLink01']) -> 0 ->> 'hold_kind', 'link_auth', 'LINK_BY_INTENT_SQL');
-select is(pg_temp.w($sql$update wallet.payment_links set failed_attempts = failed_attempts + 1
-  where id = $1 and status = 'open' returning failed_attempts$sql$, :'sys', array[:'link_2']), '[{"failed_attempts": 1}]'::jsonb,
-  'LINK_FAILURE_SQL counts one decline');
-select is(pg_temp.w($sql$update wallet.payment_links set status = $2
-  where id = $1 and status = 'open' returning id$sql$, :'sys', array[:'link_1', 'expired']), '[]'::jsonb,
-  'LINK_CLOSE_SQL leaves a paid link alone');
-select is(pg_temp.w($sql$update wallet.payment_links set failed_attempts = failed_attempts + 1
-  where id = $1 and status = 'open' returning failed_attempts$sql$, :'sys', array[:'link_1']), '[]'::jsonb,
-  'LINK_FAILURE_SQL counts nothing on a closed link');
-select is(
-  pg_temp.as_actor('svc_wallet_app', :'sys', format(
-    $$insert into wallet.payment_links (id, hold_id, user_id, ref_type, ref_id, part, amount_cents, payment_intent_id, url, status, expires_at, hold_kind, summary_hash)
-      values (gen_random_uuid(), gen_random_uuid(), %L, 'order', %L, 'order', 900, 'pi_probeLink07', null, 'open', now(), 'link_auth', 'not-a-hash')$$,
-    :'user_b', :'order_3')),
-  '23514', 'a summary hash is 64 lowercase hex characters');
-select ok(pg_temp.w($sql$select id, hold_id, user_id, ref_type, ref_id, part, amount_cents, session_id, url,
-  status, expires_at, created_at, payment_intent_id, hold_kind, failed_attempts, summary_hash from wallet.payment_links
-  where status = 'open' and payment_intent_id is not null and expires_at < $1
-  order by expires_at, id limit $2$sql$, :'sys', array[now()::text, '100'])
-  @> jsonb_build_array(jsonb_build_object('id', :'link_2')), 'LINKS_EXPIRED_SQL finds the expired open link');
-select is(pg_temp.w($sql$select id, hold_id, user_id, ref_type, ref_id, part, amount_cents, session_id, url,
-  status, expires_at, created_at, payment_intent_id, hold_kind, failed_attempts, summary_hash from wallet.payment_links
-  where user_id = $1 and payment_intent_id is not null and status <> 'paid' and expires_at > $2
-    and created_at <= $3
-  order by expires_at, id limit 50$sql$, :'sys', array[:'user_b', (now() - interval '2 minutes')::text, now()::text])
-  #>> '{0,id}', :'link_2', 'LINKS_LIVE_FOR_USER_SQL: a freeze finds the customer''s live link (D-152)');
-select is(pg_temp.w($sql$update wallet.payment_links set status = $2
-  where id = $1 and status = 'open' returning id$sql$, :'sys', array[:'link_2', 'expired']),
-  jsonb_build_array(jsonb_build_object('id', :'link_2')), 'LINK_CLOSE_SQL closes an open link once');
-select is(pg_temp.w($sql$update wallet.payment_links set status = $2
-  where id = $1 and status = 'open' returning id$sql$, :'sys', array[:'link_2', 'paid']), '[]'::jsonb,
-  'LINK_CLOSE_SQL: a closed link is never paid after');
-select is(pg_temp.w($sql$select id, hold_id, user_id, ref_type, ref_id, part, amount_cents, session_id, url,
-  status, expires_at, created_at, payment_intent_id, hold_kind, failed_attempts, summary_hash from wallet.payment_links
-  where payment_intent_id = $1$sql$, :'as_v', array['pi_probeLink01']), '[]'::jsonb, 'a vendor reads no link on our page either');
-select is(
-  pg_temp.as_actor('svc_wallet_app', :'sys', format(
-    $$insert into wallet.payment_links (id, hold_id, user_id, ref_type, ref_id, part, amount_cents, payment_intent_id, url, status, expires_at, hold_kind)
-      values (gen_random_uuid(), gen_random_uuid(), %L, 'order', %L, 'order', 900, 'pi_probeLink02', 'https://checkout.stripe.com/c/pay/x', 'open', now(), 'link_auth')$$,
-    :'user_b', :'order_3')),
-  '23514', 'a PaymentIntent link never keeps Checkout''s URL');
-select is(
-  pg_temp.as_actor('svc_wallet_app', :'sys', format(
-    $$insert into wallet.payment_links (id, hold_id, user_id, ref_type, ref_id, part, amount_cents, payment_intent_id, url, status, expires_at, hold_kind)
-      values (gen_random_uuid(), gen_random_uuid(), %L, 'order', %L, 'order', 900, 'pi_probeLink03', %L, 'open', now(), 'link_auth')$$,
-    :'user_b', :'order_3', :'our_url')),
-  '23514', 'a PaymentIntent link never keeps our pay_link URL (its token is kept nowhere, D-152)');
-select is(
-  pg_temp.as_actor('svc_wallet_app', :'sys', format(
-    $$insert into wallet.payment_links (id, hold_id, user_id, ref_type, ref_id, part, amount_cents, session_id, payment_intent_id, url, status, expires_at)
-      values (gen_random_uuid(), gen_random_uuid(), %L, 'order', %L, 'order', 900, 'cs_test_probe09', 'pi_probeLink04', 'https://checkout.stripe.com/c/pay/x', 'open', now())$$,
-    :'user_b', :'order_3')),
-  '23514', 'a link is a Checkout Session or a PaymentIntent, never both');
-select is(
-  pg_temp.as_actor('svc_wallet_app', :'sys', format(
-    $$insert into wallet.payment_links (id, hold_id, user_id, ref_type, ref_id, part, amount_cents, session_id, url, status, expires_at, hold_kind)
-      values (gen_random_uuid(), gen_random_uuid(), %L, 'order', %L, 'order', 900, 'cs_test_probe10', 'https://checkout.stripe.com/c/pay/x', 'open', now(), 'link_auth')$$,
-    :'user_b', :'order_3')),
-  '23514', 'an authorisation link is always a PaymentIntent');
-select is(pg_temp.w($sql$insert into wallet.holds (id, user_id, ref_type, ref_id, part, kind,
-  held_cents, amount_cents, points_used, saved_card_id, stripe_payment_intent_id, status,
-  created_at, capture_before) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)$sql$, :'sys',
-  array[:'hold_5', :'user_b', 'order', :'order_3', 'order', 'link_auth', '1200', '1200', '0', null,
-        'pi_probeLink01', 'held', now()::text, (now() + interval '7 days')::text]),
-  '1'::jsonb, 'HOLD_INSERT_SQL: a link authorisation with the time it lapses (D-152)');
-select is(pg_temp.w($sql$select id, user_id, ref_type, ref_id, part, kind, held_cents, amount_cents,
-  points_used, saved_card_id, stripe_payment_intent_id, status, vendor_id, captured_cents,
-  refunded_cents, points_returned, points_earned, points_clawed_back, items_subtotal_cents,
-  vendor_tax_cents, commission_cents, created_at, captured_at, capture_before from wallet.holds where id = $1$sql$, :'sys', array[:'hold_5'])
-  -> 0 ->> 'kind', 'link_auth', 'HOLD_SQL reads a link authorisation');
-select is(
-  pg_temp.as_actor('svc_wallet_app', :'sys', format(
-    $$insert into wallet.holds (id, user_id, ref_type, ref_id, part, kind, held_cents, amount_cents, status)
-      values (gen_random_uuid(), %L, 'booking', gen_random_uuid(), 'order', 'link_auth', 900, 900, 'held')$$,
-    :'user_b')),
-  '23514', 'a link authorisation always has its PaymentIntent');
-select is(
-  pg_temp.as_actor('svc_wallet_app', :'sys', format(
-    $$insert into wallet.holds (id, user_id, ref_type, ref_id, part, kind, held_cents, amount_cents, status, saved_card_id, stripe_payment_intent_id)
-      values (gen_random_uuid(), %L, 'booking', gen_random_uuid(), 'order', 'link_auth', 900, 900, 'held', %L, 'pi_probeLink05')$$,
-    :'user_b', :'card_1')),
-  '23514', 'a link authorisation is never on a saved card');
-select is(
-  pg_temp.as_actor('svc_wallet_app', :'sys', format(
-    $$insert into wallet.holds (id, user_id, ref_type, ref_id, part, kind, held_cents, amount_cents, status, stripe_payment_intent_id)
-      values (gen_random_uuid(), %L, 'booking', gen_random_uuid(), 'order', 'voucher', 900, 900, 'held', 'pi_probeLink06')$$,
-    :'user_b')),
-  '23514', 'a hold is a card hold, a link payment or a link authorisation');
 
 -- Refunds (§12, §20) --------------------------------------------------------------------------------
 select is(pg_temp.w($sql$insert into wallet.refunds (id, hold_id, user_id, ref_type, ref_id,
@@ -894,15 +787,15 @@ select is(pg_temp.w($sql$select set_config('app.actor_kind', $1, true),
 select is(pg_temp.w($sql$select id, user_id, ref_type, ref_id, part, kind, held_cents, amount_cents,
   points_used, saved_card_id, stripe_payment_intent_id, status, vendor_id, captured_cents,
   refunded_cents, points_returned, points_earned, points_clawed_back, items_subtotal_cents,
-  vendor_tax_cents, commission_cents, created_at, captured_at, capture_before from wallet.holds where id = $1$sql$, :'nobody', array[:'hold_1']), '[]'::jsonb, 'no actor reads nothing');
+  vendor_tax_cents, commission_cents, created_at, captured_at from wallet.holds where id = $1$sql$, :'nobody', array[:'hold_1']), '[]'::jsonb, 'no actor reads nothing');
 select is(pg_temp.w($sql$select id, user_id, ref_type, ref_id, part, kind, held_cents, amount_cents,
   points_used, saved_card_id, stripe_payment_intent_id, status, vendor_id, captured_cents,
   refunded_cents, points_returned, points_earned, points_clawed_back, items_subtotal_cents,
-  vendor_tax_cents, commission_cents, created_at, captured_at, capture_before from wallet.holds where id = $1$sql$, :'user_ctx', array[:'hold_1']), '[]'::jsonb, 'a customer actor reads nothing here');
+  vendor_tax_cents, commission_cents, created_at, captured_at from wallet.holds where id = $1$sql$, :'user_ctx', array[:'hold_1']), '[]'::jsonb, 'a customer actor reads nothing here');
 select is(pg_temp.w($sql$select id, user_id, ref_type, ref_id, part, kind, held_cents, amount_cents,
   points_used, saved_card_id, stripe_payment_intent_id, status, vendor_id, captured_cents,
   refunded_cents, points_returned, points_earned, points_clawed_back, items_subtotal_cents,
-  vendor_tax_cents, commission_cents, created_at, captured_at, capture_before from wallet.holds where id = $1$sql$, :'staff_ctx', array[:'hold_1']), '[]'::jsonb, 'nor staff (admin-service asks over RPC)');
+  vendor_tax_cents, commission_cents, created_at, captured_at from wallet.holds where id = $1$sql$, :'staff_ctx', array[:'hold_1']), '[]'::jsonb, 'nor staff (admin-service asks over RPC)');
 
 -- Erasure (§22, D-091 item 4) ------------------------------------------------------------------------
 select is(pg_temp.w($sql$delete from wallet.saved_cards where id = $1$sql$, :'as_v', array[:'card_1']), '0'::jsonb, 'a vendor removes no card');
@@ -912,7 +805,7 @@ select is(pg_temp.w($sql$delete from wallet.customers where user_id = $1$sql$, :
 select is(pg_temp.w($sql$select id, user_id, ref_type, ref_id, part, kind, held_cents, amount_cents,
   points_used, saved_card_id, stripe_payment_intent_id, status, vendor_id, captured_cents,
   refunded_cents, points_returned, points_earned, points_clawed_back, items_subtotal_cents,
-  vendor_tax_cents, commission_cents, created_at, captured_at, capture_before from wallet.holds where id = $1$sql$, :'sys', array[:'hold_1']) -> 0 ->> 'status', 'captured',
+  vendor_tax_cents, commission_cents, created_at, captured_at from wallet.holds where id = $1$sql$, :'sys', array[:'hold_1']) -> 0 ->> 'status', 'captured',
   'the money records stay (financial records)');
 
 -- Every statement of src/db.ts prepares as svc_wallet_app ----------------------------------------------
@@ -946,25 +839,25 @@ select is(jsonb_typeof(pg_temp.param_types($sql$select stripe_customer_id from w
 select is(jsonb_typeof(pg_temp.param_types($sql$select id, user_id, ref_type, ref_id, part, kind, held_cents, amount_cents,
   points_used, saved_card_id, stripe_payment_intent_id, status, vendor_id, captured_cents,
   refunded_cents, points_returned, points_earned, points_clawed_back, items_subtotal_cents,
-  vendor_tax_cents, commission_cents, created_at, captured_at, capture_before from wallet.holds
+  vendor_tax_cents, commission_cents, created_at, captured_at from wallet.holds
   where ref_type = $1 and ref_id = $2 order by part <> 'order', created_at, id for update$sql$)), 'array', 'HOLDS_FOR_LOCK_SQL prepares');
 select is(jsonb_typeof(pg_temp.param_types($sql$select id, user_id, ref_type, ref_id, part, kind, held_cents, amount_cents,
   points_used, saved_card_id, stripe_payment_intent_id, status, vendor_id, captured_cents,
   refunded_cents, points_returned, points_earned, points_clawed_back, items_subtotal_cents,
-  vendor_tax_cents, commission_cents, created_at, captured_at, capture_before from wallet.holds
+  vendor_tax_cents, commission_cents, created_at, captured_at from wallet.holds
   where ref_type = $1 and ref_id = $2 order by part <> 'order', created_at, id$sql$)), 'array', 'HOLDS_FOR_SQL prepares');
 select is(jsonb_typeof(pg_temp.param_types($sql$select id, user_id, ref_type, ref_id, part, kind, held_cents, amount_cents,
   points_used, saved_card_id, stripe_payment_intent_id, status, vendor_id, captured_cents,
   refunded_cents, points_returned, points_earned, points_clawed_back, items_subtotal_cents,
-  vendor_tax_cents, commission_cents, created_at, captured_at, capture_before from wallet.holds
+  vendor_tax_cents, commission_cents, created_at, captured_at from wallet.holds
   where stripe_payment_intent_id = $1$sql$)), 'array', 'HOLD_BY_PI_SQL prepares');
 select is(jsonb_typeof(pg_temp.param_types($sql$insert into wallet.holds (id, user_id, ref_type, ref_id, part, kind,
   held_cents, amount_cents, points_used, saved_card_id, stripe_payment_intent_id, status,
-  created_at, capture_before) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)$sql$)), 'array', 'HOLD_INSERT_SQL prepares');
+  created_at) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)$sql$)), 'array', 'HOLD_INSERT_SQL prepares');
 select is(jsonb_typeof(pg_temp.param_types($sql$select id, user_id, ref_type, ref_id, part, kind, held_cents, amount_cents,
   points_used, saved_card_id, stripe_payment_intent_id, status, vendor_id, captured_cents,
   refunded_cents, points_returned, points_earned, points_clawed_back, items_subtotal_cents,
-  vendor_tax_cents, commission_cents, created_at, captured_at, capture_before from wallet.holds where id = $1 for update$sql$)), 'array', 'HOLD_LOCK_SQL prepares');
+  vendor_tax_cents, commission_cents, created_at, captured_at from wallet.holds where id = $1 for update$sql$)), 'array', 'HOLD_LOCK_SQL prepares');
 select is(jsonb_typeof(pg_temp.param_types($sql$update wallet.holds set amount_cents = $2, status = $3, vendor_id = $4,
   captured_cents = $5, refunded_cents = $6, points_returned = $7, points_earned = $8,
   points_clawed_back = $9, items_subtotal_cents = $10, vendor_tax_cents = $11,
@@ -972,7 +865,7 @@ select is(jsonb_typeof(pg_temp.param_types($sql$update wallet.holds set amount_c
 select is(jsonb_typeof(pg_temp.param_types($sql$select id, user_id, ref_type, ref_id, part, kind, held_cents, amount_cents,
   points_used, saved_card_id, stripe_payment_intent_id, status, vendor_id, captured_cents,
   refunded_cents, points_returned, points_earned, points_clawed_back, items_subtotal_cents,
-  vendor_tax_cents, commission_cents, created_at, captured_at, capture_before from wallet.holds where id = $1$sql$)), 'array', 'HOLD_SQL prepares');
+  vendor_tax_cents, commission_cents, created_at, captured_at from wallet.holds where id = $1$sql$)), 'array', 'HOLD_SQL prepares');
 select is(jsonb_typeof(pg_temp.param_types($sql$select p.user_id from wallet.points_progress p
   where p.last_completed_at < $1
     and (select coalesce(sum(e.points), 0) from wallet.points_entries e where e.user_id = p.user_id) > 0
@@ -999,32 +892,15 @@ select is(jsonb_typeof(pg_temp.param_types($sql$select e.account, e.amount_cents
   join wallet.ledger_transactions t on t.id = e.transaction_id
   where t.entry_key = $1 order by e.id$sql$)), 'array', 'LINES_OF_SQL prepares');
 select is(jsonb_typeof(pg_temp.param_types($sql$select id, hold_id, user_id, ref_type, ref_id, part, amount_cents, session_id, url,
-  status, expires_at, created_at, payment_intent_id, hold_kind, failed_attempts, summary_hash from wallet.payment_links
+  status, expires_at, created_at from wallet.payment_links
   where session_id = $1$sql$)), 'array', 'LINK_BY_SESSION_SQL prepares');
 select is(jsonb_typeof(pg_temp.param_types($sql$select id, hold_id, user_id, ref_type, ref_id, part, amount_cents, session_id, url,
-  status, expires_at, created_at, payment_intent_id, hold_kind, failed_attempts, summary_hash from wallet.payment_links
+  status, expires_at, created_at from wallet.payment_links
   where ref_type = $1 and ref_id = $2 and part = $3 order by created_at desc, id desc limit 1$sql$)), 'array', 'LINK_FOR_SQL prepares');
 select is(jsonb_typeof(pg_temp.param_types($sql$insert into wallet.payment_links (id, hold_id, user_id, ref_type,
-  ref_id, part, amount_cents, session_id, url, status, expires_at, created_at, payment_intent_id,
-  hold_kind, summary_hash) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
-  $15)$sql$)), 'array', 'LINK_INSERT_SQL prepares');
+  ref_id, part, amount_cents, session_id, url, status, expires_at, created_at)
+  values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)$sql$)), 'array', 'LINK_INSERT_SQL prepares');
 select is(jsonb_typeof(pg_temp.param_types($sql$update wallet.payment_links set status = $2 where id = $1$sql$)), 'array', 'LINK_STATUS_SQL prepares');
-select is(jsonb_typeof(pg_temp.param_types($sql$update wallet.payment_links set status = $2
-  where id = $1 and status = 'open' returning id$sql$)), 'array', 'LINK_CLOSE_SQL prepares');
-select is(jsonb_typeof(pg_temp.param_types($sql$select id, hold_id, user_id, ref_type, ref_id, part, amount_cents, session_id, url,
-  status, expires_at, created_at, payment_intent_id, hold_kind, failed_attempts, summary_hash from wallet.payment_links
-  where payment_intent_id = $1$sql$)), 'array', 'LINK_BY_INTENT_SQL prepares');
-select is(jsonb_typeof(pg_temp.param_types($sql$update wallet.payment_links set failed_attempts = failed_attempts + 1
-  where id = $1 and status = 'open' returning failed_attempts$sql$)), 'array', 'LINK_FAILURE_SQL prepares');
-select is(jsonb_typeof(pg_temp.param_types($sql$select id, hold_id, user_id, ref_type, ref_id, part, amount_cents, session_id, url,
-  status, expires_at, created_at, payment_intent_id, hold_kind, failed_attempts, summary_hash from wallet.payment_links
-  where user_id = $1 and payment_intent_id is not null and status <> 'paid' and expires_at > $2
-    and created_at <= $3
-  order by expires_at, id limit 50$sql$)), 'array', 'LINKS_LIVE_FOR_USER_SQL prepares');
-select is(jsonb_typeof(pg_temp.param_types($sql$select id, hold_id, user_id, ref_type, ref_id, part, amount_cents, session_id, url,
-  status, expires_at, created_at, payment_intent_id, hold_kind, failed_attempts, summary_hash from wallet.payment_links
-  where status = 'open' and payment_intent_id is not null and expires_at < $1
-  order by expires_at, id limit $2$sql$)), 'array', 'LINKS_EXPIRED_SQL prepares');
 select is(jsonb_typeof(pg_temp.param_types($sql$select coalesce(sum(amount_cents), 0)::bigint as cents
   from wallet.chargebacks where vendor_id = $1 and status in ('open', 'evidence_submitted')$sql$)), 'array', 'OPEN_CHARGEBACKS_SQL prepares');
 select is(jsonb_typeof(pg_temp.param_types($sql$select count(*)::int as n from wallet.holds
@@ -1089,7 +965,7 @@ select is(jsonb_typeof(pg_temp.param_types($sql$select coalesce(-sum(e.amount_ce
 select is(jsonb_typeof(pg_temp.param_types($sql$select id, user_id, ref_type, ref_id, part, kind, held_cents, amount_cents,
   points_used, saved_card_id, stripe_payment_intent_id, status, vendor_id, captured_cents,
   refunded_cents, points_returned, points_earned, points_clawed_back, items_subtotal_cents,
-  vendor_tax_cents, commission_cents, created_at, captured_at, capture_before from wallet.holds
+  vendor_tax_cents, commission_cents, created_at, captured_at from wallet.holds
   where vendor_id = $1 and status = 'captured' and captured_at >= $2 and captured_at <= $3
   order by captured_at, id$sql$)), 'array', 'VENDOR_SALES_SQL prepares');
 
