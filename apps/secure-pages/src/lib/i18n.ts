@@ -36,6 +36,10 @@ const en = {
   payCancelledTitle: "No payment was taken",
   payCancelledBody:
     "You can close this page. To pay or make a change, reply to Dovo's text and ask for a new link.",
+  // /l/pay: the pay page reloaded after its token left the address (D-152 owner amendment).
+  payReloadTitle: "Check with Dovo",
+  payReloadBody:
+    "If you already paid, Dovo will text you to confirm. If not, ask Dovo for a new link.",
   frozenTitle: "Your account is frozen",
   frozenBody:
     "Nothing can be paid or changed until support checks it with you. Reply in chat or write to support@heydovo.com.",
@@ -164,6 +168,24 @@ const en = {
   payBody: "Check your order, then pay securely with Stripe.",
   payButton: "Pay {amount}",
   payRedirecting: "Opening secure checkout…",
+  // Pay link, Stripe's card form on this page (D-152)
+  payCardHeading: "Payment",
+  payCardNote: "Your card details go straight to Stripe. Hey Dovo never sees them.",
+  payCardLoading: "Loading the secure card form…",
+  payFailed: "The payment didn't go through. Check your details and try again.",
+  payConfirmingTitle: "Confirming your payment",
+  payConfirmingBody: "This takes a few seconds. Please keep this page open.",
+  payDoneTitle: "Payment approved",
+  payDoneBody: "Dovo will text you to confirm.",
+  payPendingTitle: "Almost done",
+  payPendingBody:
+    "Your card was approved. Dovo will text you once the payment is confirmed. You can close this page.",
+  payUncheckedTitle: "We'll text you",
+  payUncheckedBody:
+    "We couldn't confirm this payment from here. Dovo will text you about it. You can close this page.",
+  payEndedTitle: "This order was closed",
+  payEndedBody:
+    "It closed before the payment was confirmed, so any hold on your card for it is released, or the payment refunded. Reply to Dovo's text to start again.",
 
   // Track
   trackTitle: "Order {ref}",
@@ -323,6 +345,9 @@ const fr: Messages = {
   payCancelledTitle: "Aucun paiement n’a été effectué",
   payCancelledBody:
     "Vous pouvez fermer cette page. Pour payer ou faire un changement, répondez au texto de Dovo et demandez un nouveau lien.",
+  payReloadTitle: "Vérifiez auprès de Dovo",
+  payReloadBody:
+    "Si vous avez déjà payé, Dovo vous écrira pour confirmer. Sinon, demandez un nouveau lien à Dovo.",
   frozenTitle: "Votre compte est gelé",
   frozenBody:
     "Aucun paiement ni changement n’est possible avant que le soutien vérifie avec vous. Répondez dans la conversation ou écrivez à support@heydovo.com.",
@@ -451,6 +476,23 @@ const fr: Messages = {
   payBody: "Vérifiez votre commande, puis payez en toute sécurité avec Stripe.",
   payButton: "Payer {amount}",
   payRedirecting: "Ouverture du paiement sécurisé…",
+  payCardHeading: "Paiement",
+  payCardNote: "Les données de votre carte vont directement à Stripe. Hey Dovo ne les voit jamais.",
+  payCardLoading: "Chargement du formulaire de carte sécurisé…",
+  payFailed: "Le paiement n’a pas abouti. Vérifiez vos informations et réessayez.",
+  payConfirmingTitle: "Confirmation de votre paiement",
+  payConfirmingBody: "Cela prend quelques secondes. Gardez cette page ouverte.",
+  payDoneTitle: "Paiement approuvé",
+  payDoneBody: "Dovo vous écrira par texto pour confirmer.",
+  payPendingTitle: "C’est presque fini",
+  payPendingBody:
+    "Votre carte a été acceptée. Dovo vous enverra un texto dès que le paiement sera confirmé. Vous pouvez fermer cette page.",
+  payUncheckedTitle: "Nous vous écrirons",
+  payUncheckedBody:
+    "Nous n’avons pas pu confirmer ce paiement ici. Dovo vous enverra un texto à ce sujet. Vous pouvez fermer cette page.",
+  payEndedTitle: "Cette commande a été fermée",
+  payEndedBody:
+    "Elle a été fermée avant la confirmation du paiement, donc toute retenue sur votre carte pour celle-ci est libérée, ou le paiement remboursé. Répondez au texto de Dovo pour recommencer.",
 
   trackTitle: "Commande {ref}",
   trackEta: "Prévue vers {time}",

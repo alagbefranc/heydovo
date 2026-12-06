@@ -4,10 +4,12 @@ import { Card } from "@astryxdesign/core/Card";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { newIdempotencyKey } from "../lib/api";
-import { approvableAmount, formatCad, formatTime, isStripeCheckoutUrl } from "../lib/flow";
+import { approvableAmount, formatCad, formatTime } from "../lib/flow";
 import { fill } from "../lib/i18n";
+import { pollStep, startPayment } from "../lib/pay";
 import { PIN_CALL, useAction, usePage } from "./context";
 import { OrderSummary, type OrderStatusView } from "./OrderSummary";
+import { PayForm } from "./PayForm";
 import { StatusTimeline } from "./StatusTimeline";
 import { Done, PinStep } from "./steps";
 import {
@@ -160,45 +162,128 @@ export function ApproveFlow(): ReactNode {
   );
 }
 
+/** How often, and how long, the page asks for the order's status after Stripe authorised the card. */
+const POLL_MS = 3_000;
+const POLL_TRIES = 20;
+
+type PayStage = "review" | "card" | "confirming" | "done" | "pending" | "ended" | "refused";
+
 /**
- * Pay link (D-074): our summary first, then Stripe's hosted checkout. The browser goes only to
- * checkout.stripe.com (docs/overnight D10); a retry keeps the idempotency key.
+ * Pay link (D-074, D-152): our summary first, then "Pay $X" starts the payment
+ * (src/lib/pay.ts `startPayment`): Stripe's card form embedded under the summary (PayForm), or,
+ * for a link opened in Checkout mode (NOT_FOUND only), Stripe's hosted checkout. Once Stripe
+ * authorised the card the page polls the order's status: only the webhook confirms it. A retry
+ * keeps the idempotency key; every call solves its own Turnstile token.
  */
 export function PayFlow(): ReactNode {
-  const { api, t, locale, view, fail } = usePage();
+  const { api, t, locale, view } = usePage();
   const { busy, run } = useAction();
   const order = useOrder();
   const key = useRef(newIdempotencyKey());
+  const [stage, setStage] = useState<PayStage>("review");
+  const [clientSecret, setClientSecret] = useState<string | null>(null);
   const [leaving, setLeaving] = useState(false);
+  // Stripe authorised the card on this page (not only a CONFLICT from the wallet): only then does
+  // the page say the card was approved.
+  const [authorised, setAuthorised] = useState(false);
+
+  useEffect(() => {
+    if (stage !== "confirming") return;
+    let live = true;
+    let tries = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tick = async () => {
+      tries += 1;
+      const result = await api.call("getStatus", {});
+      if (!live) return;
+      // A dropped answer is asked again: the payment is authorised, so no "nothing was charged".
+      // A link that can no longer be read (used, expired) stops at "almost done": Dovo texts.
+      const step = result.ok ? pollStep(result.data.status) : "wait";
+      if (step !== "wait") setStage(step);
+      else if (!result.ok && result.code.startsWith("LINK_")) setStage("pending");
+      else if (tries >= POLL_TRIES) setStage("pending");
+      else timer = setTimeout(() => void tick(), POLL_MS);
+    };
+    timer = setTimeout(() => void tick(), POLL_MS);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [stage, api]);
+
+  if (stage === "done") return <Done title={t.payDoneTitle} body={t.payDoneBody} />;
+  if (stage === "pending") {
+    return authorised ? (
+      <Done title={t.payPendingTitle} body={t.payPendingBody} />
+    ) : (
+      <Done title={t.payUncheckedTitle} body={t.payUncheckedBody} />
+    );
+  }
+  if (stage === "ended") {
+    return <StateScreen title={t.payEndedTitle} body={t.payEndedBody} art="closed" />;
+  }
+  if (stage === "confirming") {
+    return <StateScreen title={t.payConfirmingTitle} body={t.payConfirmingBody} art="hourglass" />;
+  }
+  if (stage === "refused") return <NotApprovable />;
   if (order === null) return <Loading />;
   // A pay link may carry no amount; when it does, the total must be it (golden rule 8).
   const amount = approvableAmount(order, view.amountCents ?? order.totals?.totalCents);
   if (amount === null) return <NotApprovable />;
+  const payLabel = fill(t.payButton, { amount: formatCad(amount, locale) });
+  const summary = <OrderSummary status={order} t={t} locale={locale} />;
+
   const pay = () =>
     void run(
-      () => api.call("getCheckoutUrl", { idempotencyKey: key.current }),
+      () => startPayment(api, key.current),
       (data) => {
-        if (!isStripeCheckoutUrl(data.url)) {
-          fail("retry");
+        if (data.mode === "checkout") {
+          setLeaving(true);
+          window.location.assign(data.url);
           return;
         }
-        setLeaving(true);
-        window.location.assign(data.url);
+        // The PaymentIntent must be for the total shown, or nothing goes ahead (golden rule 8).
+        if (data.amountCents !== amount) {
+          setStage("refused");
+          return;
+        }
+        // The same session again keeps the form; a new PaymentIntent mounts a new one.
+        setClientSecret(data.clientSecret);
+        setStage("card");
       },
+      // Not proof of payment (the intent may be authorised but not yet confirmed, or not match
+      // the link): the order's status decides, as after an authorisation.
       ["CONFLICT"],
       () => {
-        fail("used");
+        setStage("confirming");
       },
     );
+
+  if (stage === "card" && clientSecret !== null) {
+    return (
+      <Screen title={t.payTitle} lede={t.payBody} art="wallet">
+        <PayForm
+          clientSecret={clientSecret}
+          payLabel={payLabel}
+          onAuthorised={() => {
+            setAuthorised(true);
+            setStage("confirming");
+          }}
+          onFailed={pay}
+          checking={busy}
+        >
+          {summary}
+        </PayForm>
+      </Screen>
+    );
+  }
+
   return (
     <Screen title={t.payTitle} lede={t.payBody} art="wallet">
       <StepForm onSubmit={pay}>
-        <OrderSummary status={order} t={t} locale={locale} />
+        {summary}
         <ActionBar>
-          <MainButton
-            label={fill(t.payButton, { amount: formatCad(amount, locale) })}
-            busy={busy || leaving}
-          />
+          <MainButton label={payLabel} busy={busy || leaving} />
           {leaving ? <Notice>{t.payRedirecting}</Notice> : null}
         </ActionBar>
       </StepForm>

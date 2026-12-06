@@ -143,8 +143,14 @@ describe("secureWorker", () => {
     expect(res.headers.get("Content-Security-Policy")).toBe("script-src 'self'");
   });
 
-  it.each(["/l/paid", "/l/pay-cancelled", "/l/paid?session_id=cs_test_1", "/l/pay-cancelled?x=1"])(
-    "serves the Stripe return page %s as a page, with the page headers",
+  it.each([
+    "/l/paid",
+    "/l/pay-cancelled",
+    "/l/paid?session_id=cs_test_1",
+    "/l/pay-cancelled?x=1",
+    "/l/pay",
+  ])(
+    "serves the static page %s (Stripe return pages, /l/pay) as a page, with the page headers",
     async (path) => {
       const { worker, env, inner, gateway } = setup();
       const res = await worker.fetch(new Request(`https://heydovo.com${path}`), env, {});

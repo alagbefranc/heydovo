@@ -35,6 +35,7 @@ describe("tokenFromPath", () => {
     `/l/a/${TOKEN}`,
     "/l/paid", // the Stripe return pages are never a token (43 characters only)
     "/l/pay-cancelled",
+    "/l/pay", // the pay page's address once the token is taken out (D-152)
   ])("refuses %s (tampered or malformed)", (path) => {
     expect(tokenFromPath(path)).toBeNull();
   });

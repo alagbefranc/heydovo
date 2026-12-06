@@ -397,6 +397,45 @@
     transform: scale(0.97);
   }
 
+  /*
+   * The pay page's card form (D-152): Stripe's Payment Element flat under the total, after a
+   * hairline, with the same heading as the summary's store: no card around it. Its height is
+   * reserved while Stripe's frame loads, so the bar does not jump.
+   */
+  .sp-pay {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 8px;
+    padding-top: 20px;
+    border-top: 1px solid var(--color-hairline);
+    scroll-margin-top: 16px;
+  }
+
+  .sp-pay__heading {
+    margin: 0;
+    font-size: 17px;
+    font-weight: 600;
+    line-height: 1.35;
+    color: var(--color-ink);
+  }
+
+  .sp-pay__note {
+    margin: 0 0 8px;
+    font-size: 15px;
+  }
+
+  /* Stripe's card frame, painted inside its box: without it Chromium sent a tap on the sticky
+     bar over the frame's lower edge into the frame (seen in e2e/pay-stripe.spec.ts, fr). */
+  .sp-pay__element {
+    min-width: 0;
+    contain: paint;
+  }
+
+  .sp-pay__element--loading {
+    min-height: 240px;
+  }
+
   /* Order summary: the store, the lines as a list, the fees, a divider, the total. */
   .sp-summary {
     display: flex;

@@ -6,15 +6,34 @@
  * inline; they run only under a nonce made for each request (the website's D-066 reading, used
  * here too), and 'strict-dynamic' lets the scripts they load run, Turnstile's included. Styles are
  * external files only. The browser calls only this origin: the Worker passes `/l/api/*` to
- * api-gateway over its service binding (src/worker/secure-worker.ts), so connect-src needs no
- * other host. Stripe is not listed: the pay-link page sends the browser to Stripe Checkout (a
- * top-level navigation), and no Stripe script or frame runs here.
+ * api-gateway over its service binding (src/worker/secure-worker.ts); connect-src adds only
+ * Turnstile and Stripe's API.
+ *
+ * Stripe (D-152, docs/SECURITY.md "Stripe on the pay page"): the pay-link page embeds Stripe's
+ * Payment Element, so the origins Stripe.js needs are listed (Stripe's integration security guide,
+ * "Content Security Policy", Stripe.js): its script, its frames (the card form, 3D Secure on
+ * hooks.stripe.com) and its API. The CSP is one for every `/l/` page (the link's purpose is known
+ * only in the browser), so what keeps Stripe.js off the PIN, setup and tracking pages is that only
+ * the pay flow loads it (src/lib/stripe.ts, from src/components/PayForm.tsx; tested, and the E2E
+ * tests check no other page requests it). Styles stay 'self': Stripe's frames style themselves.
  */
 
 export const TURNSTILE_ORIGIN = "https://challenges.cloudflare.com";
 
 /** The Turnstile script, loaded on demand by src/lib/turnstile.ts. */
 export const TURNSTILE_SCRIPT = `${TURNSTILE_ORIGIN}/turnstile/v0/api.js?render=explicit`;
+
+/** Stripe.js's own origins: its script and the frames it starts (D-152). */
+export const STRIPE_JS = ["https://js.stripe.com", "https://*.js.stripe.com"] as const;
+
+/** Stripe's frames: the Payment Element and, for 3D Secure, hooks.stripe.com. */
+export const STRIPE_FRAMES = [...STRIPE_JS, "https://hooks.stripe.com"] as const;
+
+/** Stripe's API, which Stripe.js calls from the page with the PaymentIntent's client secret. */
+export const STRIPE_API = "https://api.stripe.com";
+
+/** Stripe.js, pinned to the API version the wallet speaks (clover), loaded only by the pay flow. */
+export const STRIPE_SCRIPT = "https://js.stripe.com/clover/stripe.js";
 
 export interface CspOptions {
   /** Base64 nonce made for this request. */
@@ -46,15 +65,16 @@ export function buildCsp({ nonce, dev = false }: CspOptions): string {
       `'nonce-${nonce}'`,
       "'strict-dynamic'",
       TURNSTILE_ORIGIN,
+      ...STRIPE_JS,
       ...(dev ? ["'unsafe-eval'"] : []),
     ],
     ["style-src", "'self'", ...(dev ? ["'unsafe-inline'"] : [])],
     ["img-src", "'self'", "data:"],
     ["font-src", "'self'"],
-    ["connect-src", "'self'", TURNSTILE_ORIGIN, ...(dev ? ["ws:"] : [])],
+    ["connect-src", "'self'", TURNSTILE_ORIGIN, STRIPE_API, ...(dev ? ["ws:"] : [])],
     // Never a service worker (apps/secure-pages/CLAUDE.md "Rules").
     ["worker-src", "'none'"],
-    ["frame-src", TURNSTILE_ORIGIN],
+    ["frame-src", TURNSTILE_ORIGIN, ...STRIPE_FRAMES],
     ["media-src", "'none'"],
     ["frame-ancestors", "'none'"],
     ["base-uri", "'none'"],
@@ -73,9 +93,11 @@ export const STATIC_SECURITY_HEADERS: Readonly<Record<string, string>> = Object.
   "X-Frame-Options": "DENY",
   // The token is in the path: no page ever sends it on as a referrer.
   "Referrer-Policy": "no-referrer",
-  // Passkeys (WebAuthn) on this origin only; nothing else of the device.
+  // Passkeys (WebAuthn) on this origin only; payments (Apple Pay, Google Pay in Stripe's frames,
+  // D-152) for this origin and Stripe.js's; nothing else of the device.
   "Permissions-Policy":
-    "camera=(), microphone=(), geolocation=(), payment=(), " +
+    "camera=(), microphone=(), geolocation=(), " +
+    `payment=(self ${STRIPE_JS.map((origin) => `"${origin}"`).join(" ")}), ` +
     "publickey-credentials-get=(self), publickey-credentials-create=(self)",
   "Cross-Origin-Opener-Policy": "same-origin",
 });

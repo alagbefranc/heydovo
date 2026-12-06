@@ -50,6 +50,8 @@ export const ENDPOINTS = {
   cancelFactor: { service: "auth-security-service", method: "cancelFactor" },
   confirmEmail: { service: "auth-security-service", method: "confirmEmail" },
   getStatus: { service: "order-booking-service", method: "getStatus" },
+  getPaymentSession: { service: "wallet-payments-service", method: "getPaymentSession" },
+  // Deprecated (D-152): only for links opened in Checkout mode, when getPaymentSession is NOT_FOUND.
   getCheckoutUrl: { service: "wallet-payments-service", method: "getCheckoutUrl" },
   recordConsent: { service: "user-service", method: "recordConsent" },
   exportData: { service: "user-service", method: "exportData" },

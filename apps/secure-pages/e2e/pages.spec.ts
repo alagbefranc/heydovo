@@ -6,6 +6,7 @@ import {
   DROPPED,
   ORDER,
   PAGE,
+  type Routes,
   TOKEN,
   err,
   expectAccessible,
@@ -58,6 +59,8 @@ test("Stripe's return pages and not-found: the app's shell, both languages, no c
   for (const [path, title, status] of [
     ["/l/paid?session_id=cs_test_1", en.paidTitle, 200],
     ["/l/pay-cancelled", en.payCancelledTitle, 200],
+    // The pay page's address once the token is out of it, as a reload finds it (D-152 amendment).
+    ["/l/pay", en.payReloadTitle, 200],
     ["/l/_not-found", en.invalidTitle, 404],
   ] as const) {
     const res = await page.goto(path);
@@ -73,6 +76,30 @@ test("Stripe's return pages and not-found: the app's shell, both languages, no c
     await expectNoCspViolations(page, csp);
   }
   expect(calls).toEqual([]);
+});
+
+test("/l/pay after a reload: its own state in English and French, nothing to pay with", async ({
+  page,
+}) => {
+  const stripe: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().includes("stripe.com") || r.url().includes("/l/api/")) stripe.push(r.url());
+  });
+  const csp = await watchCsp(page);
+  const res = await page.goto("/l/pay");
+  expect(res?.status()).toBe(200);
+  const english = page.locator("[lang='en-CA']");
+  const french = page.locator("[lang='fr-CA']");
+  await expect(english.getByRole("heading", { level: 1 })).toHaveText(en.payReloadTitle);
+  await expect(english.getByText(en.payReloadBody)).toBeVisible();
+  await expect(french.getByRole("heading", { level: 2 })).toHaveText(fr.payReloadTitle);
+  await expect(french.getByText(fr.payReloadBody)).toBeVisible();
+  // Never the generic invalid link, and nothing that starts a payment.
+  await expect(page.getByText(en.invalidTitle)).toHaveCount(0);
+  await expect(page.locator("main button, main form, main input")).toHaveCount(0);
+  await expectAccessible(page);
+  await expectNoCspViolations(page, csp);
+  expect(stripe).toEqual([]);
 });
 
 /** The screen's sketch: one, decorative, served from this origin and actually loaded. */
@@ -428,6 +455,116 @@ test.describe("pay link", () => {
     expect(gw.calls.some((c) => c.path.endsWith("getCheckoutUrl"))).toBe(false);
   });
 
+  test("falls back to Checkout only on NOT_FOUND, with a fresh Turnstile token (D-152)", async ({
+    page,
+  }) => {
+    await page.route("https://checkout.stripe.com/**", (r) =>
+      r.fulfill({ contentType: "text/html", body: "<title>stripe</title>" }),
+    );
+    const gw = await fakeServices(page, {
+      [`${AUTH}/resolveLink`]: view("pay_link"),
+      "order-booking-service/getStatus": { body: ORDER },
+      "wallet-payments-service/getPaymentSession": err("NOT_FOUND", 404),
+      "wallet-payments-service/getCheckoutUrl": {
+        body: { url: "https://checkout.stripe.com/c/pay/cs_test_e2e" },
+      },
+    });
+    await page.goto(PAGE);
+    await page.getByRole("button", { name: "Pay $40.69" }).click();
+    await page.waitForURL("https://checkout.stripe.com/c/pay/cs_test_e2e");
+    const pay = gw.calls.filter((c) => c.path.startsWith("wallet-payments-service/"));
+    expect(pay.map((c) => c.path)).toEqual([
+      "wallet-payments-service/getPaymentSession",
+      "wallet-payments-service/getCheckoutUrl",
+    ]);
+    const [first, second] = pay.map((c) => c.headers["x-turnstile-token"]);
+    expect(first).toBeTruthy();
+    expect(second).not.toBe(first);
+  });
+
+  for (const [code, title] of [
+    ["LINK_INVALID", en.invalidTitle],
+    ["LINK_EXPIRED", en.expiredTitle],
+    // CONFLICT is not taken as "paid": the page asks the order's status, as after an authorisation.
+    ["CONFLICT", en.payConfirmingTitle],
+  ] as const) {
+    test(`${code} from the payment session shows its state and never opens Checkout`, async ({
+      page,
+    }) => {
+      const csp = await watchCsp(page);
+      const gw = await fakeServices(page, {
+        [`${AUTH}/resolveLink`]: view("pay_link"),
+        "order-booking-service/getStatus": { body: ORDER },
+        "wallet-payments-service/getPaymentSession": err(code, code === "CONFLICT" ? 409 : 400),
+      });
+      await page.goto(PAGE);
+      await page.getByRole("button", { name: "Pay $40.69" }).click();
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText(title);
+      expect(gw.calls.some((c) => c.path.endsWith("getCheckoutUrl"))).toBe(false);
+      await expectAccessible(page);
+      await expectNoCspViolations(page, csp);
+    });
+  }
+
+  test("after CONFLICT, an order back at its summary is shown as closed, never as paid", async ({
+    page,
+  }) => {
+    await fakeServices(page, {
+      [`${AUTH}/resolveLink`]: view("pay_link"),
+      "order-booking-service/getStatus": (_body, n) => ({
+        body: n === 1 ? ORDER : { ...ORDER, status: "SUMMARY_SHOWN" },
+      }),
+      "wallet-payments-service/getPaymentSession": err("CONFLICT", 409),
+    });
+    await page.goto(PAGE);
+    await page.getByRole("button", { name: "Pay $40.69" }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.payEndedTitle, {
+      timeout: 15_000,
+    });
+  });
+
+  test("after CONFLICT, a status the page cannot read never says the card was approved", async ({
+    page,
+  }) => {
+    await fakeServices(page, {
+      [`${AUTH}/resolveLink`]: view("pay_link"),
+      "order-booking-service/getStatus": (_body, n) =>
+        n === 1 ? { body: ORDER } : err("LINK_EXPIRED", 410),
+      "wallet-payments-service/getPaymentSession": err("CONFLICT", 409),
+    });
+    await page.goto(PAGE);
+    await page.getByRole("button", { name: "Pay $40.69" }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.payUncheckedTitle, {
+      timeout: 15_000,
+    });
+    await expect(page.getByText(en.payPendingBody)).toHaveCount(0);
+    await expectAccessible(page);
+  });
+
+  test("a session for another amount than the total shown is refused (golden rule 8)", async ({
+    page,
+  }) => {
+    const stripe: string[] = [];
+    page.on("request", (r) => {
+      if (r.url().includes("stripe.com")) stripe.push(r.url());
+    });
+    await fakeServices(page, {
+      [`${AUTH}/resolveLink`]: view("pay_link"),
+      "order-booking-service/getStatus": { body: ORDER },
+      "wallet-payments-service/getPaymentSession": {
+        body: {
+          clientSecret: "pi_e2e_secret_e2e",
+          amountCents: 4070,
+          expiresAt: "2026-12-05T23:00:00Z",
+        },
+      },
+    });
+    await page.goto(PAGE);
+    await page.getByRole("button", { name: "Pay $40.69" }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.notApprovableTitle);
+    expect(stripe).toEqual([]);
+  });
+
   test("refuses to send the browser anywhere but Stripe", async ({ page }) => {
     await fakeServices(page, {
       [`${AUTH}/resolveLink`]: view("pay_link"),
@@ -439,6 +576,30 @@ test.describe("pay link", () => {
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.retryTitle);
     expect(page.url()).toContain(PAGE);
   });
+});
+
+test("Stripe.js loads on no page but the pay flow's card form (D-152)", async ({ page }) => {
+  const stripe: string[] = [];
+  page.on("request", (r) => {
+    if (/(^|\.)stripe\.com$/.test(new URL(r.url()).hostname)) stripe.push(r.url());
+  });
+  const pages: [string, Routes][] = [
+    ["pin_approve", { "order-booking-service/getStatus": { body: ORDER } }],
+    ["track", { "order-booking-service/getStatus": { body: ORDER } }],
+    ["setup", { [`${AUTH}/startOtp`]: CHALLENGE }],
+    ["not_me", {}],
+    // The pay page itself, before the tap to pay: the summary only.
+    ["pay_link", { "order-booking-service/getStatus": { body: ORDER } }],
+  ];
+  for (const [purpose, routes] of pages) {
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await fakeServices(page, { [`${AUTH}/resolveLink`]: view(purpose), ...routes });
+    await page.goto(PAGE);
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await page.waitForLoadState("networkidle");
+  }
+  expect(stripe).toEqual([]);
+  expect(await page.evaluate(() => "Stripe" in window)).toBe(false);
 });
 
 test("track never shows a pickup code, whatever arrives", async ({ page }) => {

@@ -40,13 +40,32 @@ describe("MESSAGES", () => {
 });
 
 describe("Stripe return pages (/l/paid, /l/pay-cancelled)", () => {
-  it.each(["paidTitle", "paidBody", "payCancelledTitle", "payCancelledBody"])(
-    "%s exists in English and French",
-    (key) => {
-      expect((MESSAGES.en as Record<string, string>)[key]?.trim()).toBeTruthy();
-      expect((MESSAGES.fr as Record<string, string>)[key]?.trim()).toBeTruthy();
-    },
-  );
+  it.each([
+    "paidTitle",
+    "paidBody",
+    "payCancelledTitle",
+    "payCancelledBody",
+    "payReloadTitle",
+    "payReloadBody",
+  ])("%s exists in English and French", (key) => {
+    expect((MESSAGES.en as Record<string, string>)[key]?.trim()).toBeTruthy();
+    expect((MESSAGES.fr as Record<string, string>)[key]?.trim()).toBeTruthy();
+  });
+});
+
+describe("/l/pay after a reload (D-152 owner amendment, 2026-12-05)", () => {
+  it("says a payment may already be done, never the invalid link's wording", () => {
+    const { en, fr } = MESSAGES;
+    expect(en.payReloadTitle).toBe("Check with Dovo");
+    expect(en.payReloadBody).toBe(
+      "If you already paid, Dovo will text you to confirm. If not, ask Dovo for a new link.",
+    );
+    expect(fr.payReloadTitle).toBe("Vérifiez auprès de Dovo");
+    expect(fr.payReloadBody).toBe(
+      "Si vous avez déjà payé, Dovo vous écrira pour confirmer. Sinon, demandez un nouveau lien à Dovo.",
+    );
+    expect(en.payReloadBody).not.toBe(en.invalidBody);
+  });
 });
 
 describe("fill", () => {
