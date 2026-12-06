@@ -20,6 +20,9 @@ interface Pi {
   metadata: Record<string, string>;
 }
 
+/** A 500 Stripe stored for an idempotency key. */
+const KEPT_FAILURE = Symbol("kept 500");
+
 export function fakeStripe() {
   let n = 0;
   const next = (prefix: string) => `${prefix}_fake${String(++n).padStart(8, "0")}`;
@@ -39,11 +42,21 @@ export function fakeStripe() {
   const evidence: { disputeId: string; evidence: Record<string, string> }[] = [];
   /** Methods whose next call does its work at Stripe and then answers as a timeout. */
   const lostAnswers: string[] = [];
+  /** Methods whose next call fails with a 500 that Stripe keeps for its key (24 hours). */
+  const keptFailures: string[] = [];
   const deletedCustomers: string[] = [];
   const detached: string[] = [];
+  /** Every SetupIntent asked for, with what it carries (D-156 item 12: the setup's start). */
+  const setups: { customerId: string; userId: string; setupBeganAt: string }[] = [];
   const paymentMethods = new Map<
     string,
-    { customerId: string; brand: string; last4: string; expMonth: number; expYear: number }
+    {
+      customerId: string | undefined;
+      brand: string;
+      last4: string;
+      expMonth: number;
+      expYear: number;
+    }
   >();
   const failures: { method: string; failure: StripeFailure; code?: string }[] = [];
   const answers: { method: string; status: HoldStatus }[] = [];
@@ -61,7 +74,18 @@ export function fakeStripe() {
   };
   const once = <T>(key: string | undefined, work: () => T, method?: string): Promise<T> =>
     Promise.resolve().then(() => {
-      if (key !== undefined && keys.has(key)) return keys.get(key) as T;
+      if (key !== undefined && keys.has(key)) {
+        const stored = keys.get(key);
+        // As at Stripe: a 500 kept for a key is answered again for every request with that key.
+        if (stored === KEPT_FAILURE) throw new StripeError("unavailable");
+        return stored as T;
+      }
+      const kept = method === undefined ? -1 : keptFailures.indexOf(method);
+      if (kept >= 0) {
+        keptFailures.splice(kept, 1);
+        if (key !== undefined) keys.set(key, KEPT_FAILURE);
+        throw new StripeError("unavailable");
+      }
       const out = work();
       if (key !== undefined) keys.set(key, out);
       const lost = method === undefined ? -1 : lostAnswers.indexOf(method);
@@ -83,12 +107,12 @@ export function fakeStripe() {
         if (deletedCustomers.includes(id)) throw new StripeError("invalid", "resource_missing");
         deletedCustomers.push(id);
       }),
-    createSetupIntent: ({ idempotencyKey }) => {
+    createSetupIntent: ({ customerId, metadata, idempotencyKey }) => {
       failIfScripted("createSetupIntent");
-      return once(idempotencyKey, () => ({
-        id: next("seti"),
-        clientSecret: `${next("seti")}_secret_fake`,
-      }));
+      return once(idempotencyKey, () => {
+        setups.push({ customerId, ...metadata });
+        return { id: next("seti"), clientSecret: `${next("seti")}_secret_fake` };
+      });
     },
     getPaymentMethod: (id) =>
       Promise.resolve().then(() => {
@@ -97,11 +121,21 @@ export function fakeStripe() {
         if (pm === undefined) throw new StripeError("invalid", "resource_missing");
         return { id, ...pm };
       }),
-    detachPaymentMethod: (id) =>
-      Promise.resolve().then(() => {
-        failIfScripted("detachPaymentMethod");
-        detached.push(id);
-      }),
+    detachPaymentMethod: (id, idempotencyKey) => {
+      failIfScripted("detachPaymentMethod");
+      return once(
+        idempotencyKey,
+        () => {
+          const pm = paymentMethods.get(id);
+          // As at Stripe: a payment method attached to no customer cannot be detached (a 400).
+          if (pm !== undefined && pm.customerId === undefined) throw new StripeError("invalid");
+          detached.push(id);
+          // A detached payment method belongs to no customer any more.
+          if (pm !== undefined) paymentMethods.set(id, { ...pm, customerId: undefined });
+        },
+        "detachPaymentMethod",
+      );
+    },
     async createPaymentIntent(input) {
       failIfScripted("createPaymentIntent");
       return once(input.idempotencyKey, () => {
@@ -282,6 +316,7 @@ export function fakeStripe() {
     evidence,
     deletedCustomers,
     detached,
+    setups,
     paymentMethods,
     calls,
     paidIntent,
@@ -297,6 +332,10 @@ export function fakeStripe() {
     /** The next call of `method` happens at Stripe, but its answer is lost (a timeout). */
     loseNextAnswer(method: string) {
       lostAnswers.push(method);
+    },
+    /** The next call of `method` fails with a 500 that Stripe keeps for its key (24 hours). */
+    failNextAndKeep(method: string) {
+      keptFailures.push(method);
     },
     /** Stripe keeps an idempotency key for 24 hours: past that, a key is new again. */
     forgetKeys() {

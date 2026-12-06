@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { StripeError, StripeId } from "./stripe";
+import { StripeError, StripeId, VAULT_SETUP_PURPOSE } from "./stripe";
 import type { HoldStatus, PaymentMetadata, Stripe } from "./stripe";
 
 /**
@@ -186,7 +186,7 @@ export function stripeOverFetch(options: { secretKey: string; fetch: Fetch }): S
       await call(Ok, { method: "DELETE", path: `/v1/customers/${pathId(customerId)}` });
     },
 
-    async createSetupIntent({ customerId, idempotencyKey }) {
+    async createSetupIntent({ customerId, metadata, idempotencyKey }) {
       const out = await call(
         z.object({ id: StripeId("seti"), client_secret: z.string().min(10).max(300) }),
         {
@@ -195,7 +195,14 @@ export function stripeOverFetch(options: { secretKey: string; fetch: Fetch }): S
           form: {
             customer: customerId,
             usage: "off_session",
-            automatic_payment_methods: { enabled: true, allow_redirects: "never" },
+            // Cards only (D-089): the webhook saves a card's brand, last 4 and expiry, and no
+            // other kind of payment method can be held or charged from the Vault.
+            payment_method_types: ["card"],
+            metadata: {
+              purpose: VAULT_SETUP_PURPOSE,
+              user_id: metadata.userId,
+              setup_began_at: metadata.setupBeganAt,
+            },
           },
           idempotencyKey,
         },

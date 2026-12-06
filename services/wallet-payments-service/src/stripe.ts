@@ -41,13 +41,21 @@ export interface PaymentMetadata {
   part: string;
 }
 
+/** The SetupIntent metadata's purpose for a card the Vault page adds (D-156; src/webhook.ts). */
+export const VAULT_SETUP_PURPOSE = "vault_card";
+
 export type HoldStatus = "requires_capture" | "succeeded" | "requires_action" | "other";
 
 export interface Stripe {
   createCustomer(input: { userId: string; idempotencyKey: string }): Promise<{ id: string }>;
   deleteCustomer(customerId: string): Promise<void>;
+  /**
+   * A SetupIntent for the Vault page (D-156): its metadata names the user and when the setup
+   * began, which come back in Stripe's signed `setup_intent.succeeded` (D-156 item 12).
+   */
   createSetupIntent(input: {
     customerId: string;
+    metadata: { userId: string; setupBeganAt: string };
     idempotencyKey: string;
   }): Promise<{ id: string; clientSecret: string }>;
   getPaymentMethod(id: string): Promise<{

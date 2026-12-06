@@ -31,16 +31,15 @@ import type { WebhookSecrets } from "./webhook";
  * infra/bindings/allow-list.json), each exposing only its own methods and built by composition
  * (RPC exposes inherited methods, so none extends another):
  * - OrderBookingApi: hold, capture, release, createPaymentLink, refund (system reasons and
- *   dispute_outcome), compensateVendor, getBalance, getDefaultCard (UNAVAILABLE until built,
- *   D-156 item 5)
+ *   dispute_outcome), compensateVendor, getBalance, getDefaultCard (D-156)
  * - AdminApi: getLedger, runPayouts, refund (goodwill, other), closeWallet, getChargebackCase,
  *   submitChargebackEvidence, getBalance
  * - AgentReadApi: getBalance, createTopUpLink (both answer as D-089's wallet that holds nothing)
- * - AgentApi: createVaultLink (agent-orchestrator alone, D-156; UNAVAILABLE until built)
+ * - AgentApi: createVaultLink (agent-orchestrator alone, D-156)
  * - UserServiceApi: getBalance, closeWallet
  * - SecurePagesApi: createTopUpLink, getCheckoutUrl, getPaymentSession, closeWallet, and the
- *   Vault page's getVault, startCardSetup, setDefaultCard, removeCard, listCards (UNAVAILABLE
- *   until built, D-156 item 5)
+ *   Vault page's getVault, startCardSetup, setDefaultCard, removeCard, and the approve page's
+ *   listCards (D-156; src/vault.ts; none writes an event, so none runs the publisher)
  * - VendorPortalApi: getVendorStatement, listVendorPayouts, getVendorEarnings,
  *   createConnectOnboardingLink
  * The default export has no RPC methods: `GET /health`, `POST /webhooks/stripe`, the daily job and
@@ -171,7 +170,7 @@ export class OrderBookingApi extends WorkerEntrypoint<Env> {
     return h(this.env).getBalance(input, meta);
   }
 
-  /** The Vault's default card for the summary (D-156; UNAVAILABLE until built). */
+  /** The Vault's default card for the summary (D-156): brand and last 4, no expiry. */
   async getDefaultCard(input: unknown, meta: unknown): Promise<unknown> {
     return h(this.env).getDefaultCard(input, meta);
   }

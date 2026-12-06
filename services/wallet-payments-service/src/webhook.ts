@@ -1,10 +1,11 @@
 import { z } from "zod";
 
-import { walletPaymentsEvents } from "@heydovo/contracts";
+import { IsoUtc, Uuid, walletPaymentsEvents } from "@heydovo/contracts";
 
 import { disputeClosed, DisputeNotOpenYet, disputeOpened } from "./chargebacks";
 import { emit, stableId, SYSTEM } from "./deps";
 import type { Deps } from "./deps";
+import { uuidv7 } from "./lib/ids";
 import {
   AWAITING_CARD,
   linkDeclined,
@@ -13,9 +14,11 @@ import {
   paymentFate,
   SendBackLater,
 } from "./links";
-import { StripeId } from "./stripe";
+import { StripeId, VAULT_SETUP_PURPOSE } from "./stripe";
+import type { Tx } from "./store";
 import type { LinkIntent } from "./stripe";
 import { verifyStripeSignature } from "./stripe-signature";
+import { deleteSavedCard, detachCard, MAX_CARDS } from "./vault";
 
 /**
  * The Stripe webhook (POST /webhooks/stripe), this service's one public door (docs/THREAT_MODEL.md).
@@ -55,7 +58,38 @@ const PAID_EVENT = {
 } as const;
 const isPaidEvent = (type: string): type is keyof typeof PAID_EVENT =>
   Object.hasOwn(PAID_EVENT, type);
-const SetupSucceeded = z.object({ customer: StripeId("cus"), payment_method: StripeId("pm") });
+/**
+ * A card the Vault page added (D-156 item 12): only a SetupIntent `startCardSetup` made, whose
+ * metadata names the user and when the setup began (before its pass was redeemed). Stripe signs it
+ * back in the event, so it is as trusted as the event.
+ */
+const SetupSucceeded = z.object({
+  customer: StripeId("cus"),
+  payment_method: StripeId("pm"),
+  metadata: z.object({
+    purpose: z.literal(VAULT_SETUP_PURPOSE),
+    user_id: Uuid,
+    setup_began_at: IsoUtc,
+  }),
+});
+/** Removes a customer's saved card whose payment method is detached at Stripe, under the cards lock. */
+async function dropDeadCard(
+  tx: Tx,
+  log: ReturnType<Deps["logger"]>,
+  userId: string,
+  paymentMethodId: string,
+): Promise<void> {
+  await tx.lockKey("vault:cards", userId);
+  const dead = (await tx.cards(userId)).find((c) => c.paymentMethodId === paymentMethodId);
+  if (dead === undefined) return;
+  await deleteSavedCard(tx, userId, dead.id);
+  log.info("vault card removed", { reason: "payment_method_detached" });
+}
+
+/** The 10th place went to another card between the read and the transaction: redelivered. */
+class CardsFullNow extends Error {
+  override name = "CardsFullNow";
+}
 /** Stripe names disputes `du_` (its test mode, 2026-12-04) and `dp_` (older ones): both. */
 const DisputeId = StripeId("du", "dp");
 const DisputeOpened = z.object({
@@ -142,17 +176,80 @@ export async function handleStripeWebhook(
     return { status: 200, outcome: "wrong_mode" };
   }
 
-  // The one Stripe read some events need, before the transaction (never inside one).
+  // The card a Vault setup confirmed (D-156 items 7 and 12), decided before the transaction
+  // (Stripe and auth-security are never called inside one).
   let card: Awaited<ReturnType<Deps["stripe"]["getPaymentMethod"]>> | undefined;
+  let cardOwner: string | undefined;
+  let cardRefused = false;
   if (event.type === "setup_intent.succeeded") {
     const s = SetupSucceeded.safeParse(event.data.object);
     if (!s.success) return { status: 200, outcome: "ignored" };
+    const userId = s.data.metadata.user_id;
     try {
       card = await deps.stripe.getPaymentMethod(s.data.payment_method);
     } catch {
       return { status: 500, outcome: "retry" };
     }
-    if (card.customerId !== s.data.customer) return { status: 200, outcome: "ignored" };
+    if (card.customerId !== s.data.customer) {
+      // Detached at Stripe (a refusal whose transaction failed after its detach, or a removal under
+      // way): a row of this customer's still naming it is dead, so it goes. Nothing else is done:
+      // this transaction takes only the cards lock and records no event (see the order below).
+      if (card.customerId === undefined) {
+        const pm = card.id;
+        try {
+          await deps.store.tx(
+            SYSTEM,
+            async (tx) => {
+              if ((await tx.userByCustomer(s.data.customer)) === userId) {
+                await dropDeadCard(tx, log, userId, pm);
+              }
+            },
+            "write",
+          );
+        } catch {
+          log.warn("stripe webhook retried", { type: event.type, reason: "dead_card_removal" });
+          return { status: 500, outcome: "retry" };
+        }
+      }
+      return { status: 200, outcome: "ignored" };
+    }
+    const known = await deps.store.tx(SYSTEM, async (tx) => ({
+      owner: await tx.userByCustomer(s.data.customer),
+      cards: await tx.cards(userId),
+    }));
+    if (known.owner !== userId) return { status: 200, outcome: "ignored" };
+    cardOwner = userId;
+    const pm = card.id;
+    // A card already saved (this event redelivered) is never refused or detached here: the
+    // transaction answers `duplicate`.
+    if (!known.cards.some((c) => c.paymentMethodId === pm)) {
+      let mayChange: boolean;
+      try {
+        mayChange = await deps.auth.vaultMayChange(
+          { userId, since: s.data.metadata.setup_began_at },
+          correlationId,
+        );
+      } catch {
+        // auth-security cannot answer: nothing saved, nothing detached, Stripe redelivers.
+        return { status: 500, outcome: "retry" };
+      }
+      if (!mayChange || known.cards.length >= MAX_CARDS) {
+        // Saved meanwhile by another delivery of this event: not detached; the transaction answers
+        // `duplicate`. (Saved just after this read: the refusal's transaction removes that row.)
+        const cardsNow = await deps.store.tx(SYSTEM, (tx) => tx.cards(userId));
+        if (!cardsNow.some((c) => c.paymentMethodId === pm)) {
+          // No card: the payment method leaves the customer at Stripe before the event is
+          // recorded, so a failed detach is redelivered and tried again, under a new key (Stripe
+          // keeps a 500 for a key for 24 hours; `detachCard` reads a repeated detach back).
+          try {
+            await detachCard(deps, pm, `wallet:vault-refused:${pm}:${uuidv7()}`);
+          } catch {
+            return { status: 500, outcome: "retry" };
+          }
+          cardRefused = true;
+        }
+      }
+    }
   }
   // A payment on our link that cannot be held goes straight back to the card, never kept.
   let sentBack = false;
@@ -240,7 +337,16 @@ export async function handleStripeWebhook(
     outcome = await deps.store.tx(
       SYSTEM,
       async (tx) => {
-        if (!(await tx.recordStripeEvent(event.id, event.type))) return "duplicate";
+        // Every transaction that records the event does so before it takes the cards lock: a second
+        // delivery of the same event waits on this row (`on conflict do nothing`), so one order
+        // means they never deadlock. (The dead-row clean-up above takes the lock alone, no row.)
+        const fresh = await tx.recordStripeEvent(event.id, event.type);
+        if (cardRefused && card !== undefined && cardOwner !== undefined) {
+          // Another delivery of this event may have saved the card just after the refusal read
+          // the cards: its payment method is detached now, so that row goes too.
+          await dropDeadCard(tx, log, cardOwner, card.id);
+        }
+        if (!fresh) return "duplicate";
         if (sentBack) {
           // Its link is spent: closed, so the sweep does not wait on it (security review M2).
           if (intent !== undefined) {
@@ -300,10 +406,17 @@ export async function handleStripeWebhook(
             return "expired";
           }
           case "setup_intent.succeeded": {
-            if (card?.customerId === undefined) return "ignored";
-            const userId = await tx.userByCustomer(card.customerId);
-            if (userId === undefined) return "ignored";
+            if (card === undefined || cardOwner === undefined) return "ignored";
+            if (cardRefused) {
+              log.info("vault card refused", { reason: "vault_may_not_change_or_full" });
+              return "card_refused";
+            }
+            const userId = cardOwner;
+            // Two setups confirmed together cannot pass the cap: counted again under the lock.
+            await tx.lockKey("vault:cards", userId);
             const cards = await tx.cards(userId);
+            if (cards.some((c) => c.paymentMethodId === card.id)) return "duplicate";
+            if (cards.length >= MAX_CARDS) throw new CardsFullNow();
             await tx.insertCard({
               id: await stableId(`card:${card.id}`),
               userId,
@@ -378,7 +491,11 @@ export async function handleStripeWebhook(
     );
   } catch (error) {
     // Rolled back, the event unrecorded: Stripe redelivers it (review Medium 5 and 11).
-    if (error instanceof SendBackLater || error instanceof DisputeNotOpenYet) {
+    if (
+      error instanceof SendBackLater ||
+      error instanceof DisputeNotOpenYet ||
+      error instanceof CardsFullNow
+    ) {
       log.warn("stripe webhook retried", { type: event.type, reason: error.name });
       return { status: 500, outcome: "retry" };
     }

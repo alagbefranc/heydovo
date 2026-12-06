@@ -20,6 +20,15 @@ import { ADMIN_REASONS, ORDER_BOOKING_REASONS, refund } from "./refunds";
 import type { RefundInput } from "./refunds";
 import { refuse } from "./refuse";
 import {
+  createVaultLink,
+  getDefaultCard,
+  getVault,
+  listCards,
+  removeCard,
+  setDefaultCard,
+  startCardSetup,
+} from "./vault";
+import {
   createConnectOnboardingLink,
   getLedger,
   getVendorEarnings,
@@ -42,12 +51,6 @@ import {
 
 type Method = keyof typeof walletPaymentsMethods;
 type Work = (deps: Deps, input: never, correlationId: string) => Promise<unknown>;
-
-/**
- * The Vault's methods are in the contract (D-156) but not built here yet: each answers UNAVAILABLE
- * until this service's own PR puts src/vault.ts behind them (D-156 item 5, the handoff's Task 1).
- */
-const notBuiltYet: Work = () => Promise.reject(refuse("UNAVAILABLE"));
 
 const METHODS: Record<Method, Work> = {
   getBalance: () => getBalance(),
@@ -76,13 +79,14 @@ const METHODS: Record<Method, Work> = {
     getVendorEarnings(deps, input),
   getChargebackCase: (deps, input: { caseId: string }) => getChargebackCase(deps, input),
   submitChargebackEvidence,
-  createVaultLink: notBuiltYet,
-  getVault: notBuiltYet,
-  startCardSetup: notBuiltYet,
-  setDefaultCard: notBuiltYet,
-  removeCard: notBuiltYet,
-  listCards: notBuiltYet,
-  getDefaultCard: notBuiltYet,
+  // The Vault (D-156; src/vault.ts).
+  createVaultLink,
+  getVault,
+  startCardSetup,
+  setDefaultCard,
+  removeCard,
+  listCards: (deps, input: { userId: string }) => listCards(deps, input),
+  getDefaultCard: (deps, input: { userId: string }) => getDefaultCard(deps, input),
 };
 
 const ANY_METHOD: readonly string[] = [

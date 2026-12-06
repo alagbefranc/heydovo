@@ -285,6 +285,19 @@ export function memoryStore() {
         arriving: mine.filter((p) => p.availableAt > now).reduce((a, p) => a + p.points, 0),
       };
     },
+    pointsArriving(userId, now) {
+      const byDay = new Map<number, number>();
+      for (const e of s.points) {
+        if (e.userId !== userId || e.availableAt <= now) continue;
+        const at = +e.availableAt;
+        byDay.set(at, (byDay.get(at) ?? 0) + e.points);
+      }
+      return [...byDay]
+        .filter(([, points]) => points > 0)
+        .sort(([a], [b]) => a - b)
+        .slice(0, 50)
+        .map(([at, points]) => ({ points, arrivesAt: new Date(at) }));
+    },
     progress: (userId) => copy(s.progress.get(userId)),
     saveProgress(row) {
       s.progress.set(row.userId, copy(row));

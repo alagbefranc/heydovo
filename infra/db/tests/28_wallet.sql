@@ -7,7 +7,7 @@
 -- added by this test (ids below) and rolled back with it, and every assertion is filtered to those
 -- rows, so it can run on a database in use (--existing).
 \ir helpers.psql
-select plan(220);
+select plan(229);
 
 \set user_a 00000000-0000-7000-8000-00000000c801
 \set user_b 00000000-0000-7000-8000-00000000c802
@@ -263,14 +263,32 @@ select is(
     $$insert into wallet.saved_cards (id, user_id, payment_method_id, brand, last4, exp_month, exp_year, is_default)
       values (gen_random_uuid(), %L, 'pm_probeCard04', 'visa', '1111', 1, 2030, true)$$, :'user_a')),
   '23505', 'one default card per customer');
-select is(pg_temp.w($sql$update wallet.saved_cards set is_default = (id = $2)
-  where user_id = $1 and is_default <> (id = $2)$sql$, :'sys', array[:'user_a', :'card_2']),
-  '2'::jsonb, 'CARD_DEFAULT_SQL: the default moves in one statement');
+select is(pg_temp.w($sql$update wallet.saved_cards set is_default = false
+  where user_id = $1 and is_default and id <> $2$sql$, :'sys', array[:'user_a', :'card_2']),
+  '1'::jsonb, 'CARD_DEFAULT_CLEAR_SQL: the old default is cleared first');
+select is(pg_temp.w($sql$update wallet.saved_cards set is_default = true
+  where user_id = $1 and id = $2 and not is_default$sql$, :'sys', array[:'user_a', :'card_2']),
+  '1'::jsonb, 'CARD_DEFAULT_SET_SQL: then the new one is set');
 select is(pg_temp.w($sql$select id, user_id, payment_method_id, brand, last4, exp_month, exp_year,
   is_default, created_at from wallet.saved_cards
   where user_id = $1 order by created_at, id$sql$, :'sys', array[:'user_a']) @> jsonb_build_array(
   jsonb_build_object('id', :'card_2', 'is_default', true), jsonb_build_object('id', :'card_1', 'is_default', false)),
   true, 'CARDS_SQL: card 2 is now the default');
+select is(pg_temp.w($sql$update wallet.saved_cards set is_default = false
+  where user_id = $1 and is_default and id <> $2$sql$, :'sys', array[:'user_a', :'card_1']),
+  '1'::jsonb, 'CARD_DEFAULT_CLEAR_SQL: moving it back to card 1 clears card 2');
+select is(pg_temp.w($sql$update wallet.saved_cards set is_default = true
+  where user_id = $1 and id = $2 and not is_default$sql$, :'sys', array[:'user_a', :'card_1']),
+  '1'::jsonb, 'CARD_DEFAULT_SET_SQL: card 1 is the default again (one statement flipping both failed here, 23505)');
+select is(pg_temp.w($sql$update wallet.saved_cards set is_default = true
+  where user_id = $1 and id = $2 and not is_default$sql$, :'sys', array[:'user_a', :'card_1']),
+  '0'::jsonb, 'CARD_DEFAULT_SET_SQL: setting the default it already is changes nothing');
+select is(pg_temp.w($sql$update wallet.saved_cards set is_default = false
+  where user_id = $1 and is_default and id <> $2$sql$, :'sys', array[:'user_a', :'card_2']),
+  '1'::jsonb, 'CARD_DEFAULT_CLEAR_SQL: and forward again, card 1 cleared');
+select is(pg_temp.w($sql$update wallet.saved_cards set is_default = true
+  where user_id = $1 and id = $2 and not is_default$sql$, :'sys', array[:'user_a', :'card_2']),
+  '1'::jsonb, 'CARD_DEFAULT_SET_SQL: card 2 is the default, as the reads below expect');
 select is(pg_temp.w($sql$select id, user_id, payment_method_id, brand, last4, exp_month, exp_year,
   is_default, created_at from wallet.saved_cards
   where user_id = $1 order by created_at, id$sql$, :'as_v', array[:'user_a']),
@@ -761,6 +779,11 @@ select is(pg_temp.w($sql$select
   coalesce(sum(points) filter (where available_at > $2), 0)::int as arriving
   from wallet.points_entries where user_id = $1$sql$, :'sys', array[:'user_a', now()::text]),
   '[{"available": 0, "arriving": 1}]'::jsonb, 'POINTS_BALANCE_SQL');
+select is(jsonb_path_query_array(pg_temp.w($sql$select sum(points)::int as points, available_at
+  from wallet.points_entries where user_id = $1 and available_at > $2
+  group by available_at having sum(points) > 0
+  order by available_at limit 50$sql$, :'sys', array[:'user_a', now()::text]), '$[*].points'),
+  '[1]'::jsonb, 'POINTS_ARRIVING_SQL: what is still on its way, by the day it arrives (the Vault page, D-156)');
 select is(
   pg_temp.try_as('postgres', :'sys', format('update wallet.points_entries set points = 3 where id = %L', :'pts_1')),
   '42501', 'the points ledger is append-only');
@@ -922,8 +945,10 @@ select is(jsonb_typeof(pg_temp.param_types($sql$select coalesce(sum(e.amount_cen
 select is(jsonb_typeof(pg_temp.param_types($sql$select id, user_id, payment_method_id, brand, last4, exp_month, exp_year,
   is_default, created_at from wallet.saved_cards
   where user_id = $1 order by created_at, id$sql$)), 'array', 'CARDS_SQL prepares');
-select is(jsonb_typeof(pg_temp.param_types($sql$update wallet.saved_cards set is_default = (id = $2)
-  where user_id = $1 and is_default <> (id = $2)$sql$)), 'array', 'CARD_DEFAULT_SQL prepares');
+select is(jsonb_typeof(pg_temp.param_types($sql$update wallet.saved_cards set is_default = false
+  where user_id = $1 and is_default and id <> $2$sql$)), 'array', 'CARD_DEFAULT_CLEAR_SQL prepares');
+select is(jsonb_typeof(pg_temp.param_types($sql$update wallet.saved_cards set is_default = true
+  where user_id = $1 and id = $2 and not is_default$sql$)), 'array', 'CARD_DEFAULT_SET_SQL prepares');
 select is(jsonb_typeof(pg_temp.param_types($sql$delete from wallet.saved_cards where id = $1$sql$)), 'array', 'CARD_DELETE_SQL prepares');
 select is(jsonb_typeof(pg_temp.param_types($sql$insert into wallet.saved_cards (id, user_id, payment_method_id,
   brand, last4, exp_month, exp_year, is_default, created_at)
@@ -1049,6 +1074,10 @@ select is(jsonb_typeof(pg_temp.param_types($sql$select
   coalesce(sum(points) filter (where available_at <= $2), 0)::int as available,
   coalesce(sum(points) filter (where available_at > $2), 0)::int as arriving
   from wallet.points_entries where user_id = $1$sql$)), 'array', 'POINTS_BALANCE_SQL prepares');
+select is(jsonb_typeof(pg_temp.param_types($sql$select sum(points)::int as points, available_at
+  from wallet.points_entries where user_id = $1 and available_at > $2
+  group by available_at having sum(points) > 0
+  order by available_at limit 50$sql$)), 'array', 'POINTS_ARRIVING_SQL prepares');
 select is(jsonb_typeof(pg_temp.param_types($sql$insert into wallet.points_entries (id, user_id, kind, points,
   ref_type, ref_id, entry_key, available_at, created_at)
   values ($1, $2, $3, $4, $5, $6, $7, $8, $9) on conflict (entry_key) do nothing returning id$sql$)), 'array', 'POINTS_INSERT_SQL prepares');

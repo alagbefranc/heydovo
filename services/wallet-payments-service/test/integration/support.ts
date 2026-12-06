@@ -110,7 +110,15 @@ export async function sha256Hex(value: string): Promise<string> {
 
 /** A 22-character approval id, as auth-security makes them (128 random bits, base64url). */
 export function newApprovalId(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return base64url(crypto.getRandomValues(new Uint8Array(16)));
+}
+
+/** A 43-character Vault pass, as auth-security's `verifyVaultPin` makes them (32 random bytes). */
+export function newVaultPass(): string {
+  return base64url(crypto.getRandomValues(new Uint8Array(32)));
+}
+
+function base64url(bytes: Uint8Array): string {
   return btoa(String.fromCharCode(...bytes))
     .replaceAll("+", "-")
     .replaceAll("/", "_")

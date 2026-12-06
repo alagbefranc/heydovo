@@ -261,6 +261,11 @@ export interface Tx {
   /** False when the key was already used (nothing written). */
   insertPoints(entry: PointsEntry): Promise<boolean>;
   pointsBalance(userId: string, now: Date): Promise<{ available: number; arriving: number }>;
+  /**
+   * Points still on their way, by the day they arrive (the Vault page, D-156): what takebacks left
+   * of each arrival, those with any left, soonest first, at most 50.
+   */
+  pointsArriving(userId: string, now: Date): Promise<{ points: number; arrivesAt: Date }[]>;
   progress(userId: string, lock?: boolean): Promise<ProgressRow | undefined>;
   saveProgress(row: ProgressRow): Promise<void>;
   /** Users with points whose last completed order was before `before` (expiry, §6). */

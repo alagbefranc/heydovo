@@ -155,8 +155,15 @@ export const CARD_INSERT_SQL = `insert into wallet.saved_cards (id, user_id, pay
   brand, last4, exp_month, exp_year, is_default, created_at)
   values ($1, $2, $3, $4, $5, $6, $7, $8, $9) on conflict do nothing`;
 export const CARD_DELETE_SQL = "delete from wallet.saved_cards where id = $1";
-export const CARD_DEFAULT_SQL = `update wallet.saved_cards set is_default = (id = $2)
-  where user_id = $1 and is_default <> (id = $2)`;
+/**
+ * The default moves in two statements, the old one cleared first: the partial unique index
+ * `saved_cards_one_default` is checked row by row, so one statement flipping both rows fails
+ * (23505) whenever it reaches the new default first (pgTAP 28 moves it back and forth).
+ */
+export const CARD_DEFAULT_CLEAR_SQL = `update wallet.saved_cards set is_default = false
+  where user_id = $1 and is_default and id <> $2`;
+export const CARD_DEFAULT_SET_SQL = `update wallet.saved_cards set is_default = true
+  where user_id = $1 and id = $2 and not is_default`;
 export const VAULT_ERASE_CARDS_SQL = "delete from wallet.saved_cards where user_id = $1";
 export const VAULT_ERASE_CUSTOMER_SQL = "delete from wallet.customers where user_id = $1";
 
@@ -209,6 +216,10 @@ export const POINTS_BALANCE_SQL = `select
   coalesce(sum(points) filter (where available_at <= $2), 0)::int as available,
   coalesce(sum(points) filter (where available_at > $2), 0)::int as arriving
   from wallet.points_entries where user_id = $1`;
+export const POINTS_ARRIVING_SQL = `select sum(points)::int as points, available_at
+  from wallet.points_entries where user_id = $1 and available_at > $2
+  group by available_at having sum(points) > 0
+  order by available_at limit 50`;
 export const PROGRESS_SQL = `select user_id, carry_cents, completed_orders, last_completed_at
   from wallet.points_progress where user_id = $1`;
 export const PROGRESS_LOCK_SQL = `select user_id, carry_cents, completed_orders, last_completed_at
@@ -638,7 +649,8 @@ export function postgresTx(db: Queryable): Tx {
       await rows(CARD_DELETE_SQL, [id]);
     },
     async setDefaultCard(userId, cardId) {
-      await rows(CARD_DEFAULT_SQL, [userId, cardId]);
+      await rows(CARD_DEFAULT_CLEAR_SQL, [userId, cardId]);
+      await rows(CARD_DEFAULT_SET_SQL, [userId, cardId]);
     },
     async eraseVault(userId) {
       await rows(VAULT_ERASE_CARDS_SQL, [userId]);
@@ -727,6 +739,13 @@ export function postgresTx(db: Queryable): Tx {
         userId,
         now.toISOString(),
       ]),
+    pointsArriving: async (userId, now) =>
+      (
+        await many(z.object({ points: Int, available_at: z.date() }), POINTS_ARRIVING_SQL, [
+          userId,
+          now.toISOString(),
+        ])
+      ).map((r) => ({ points: r.points, arrivesAt: r.available_at })),
     progress: (userId, lock) =>
       one(ProgressRecord, lock === true ? PROGRESS_LOCK_SQL : PROGRESS_SQL, [userId]),
     async saveProgress(p) {

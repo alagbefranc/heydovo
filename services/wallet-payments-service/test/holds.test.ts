@@ -2,7 +2,18 @@ import { describe, expect, it } from "vitest";
 
 import { isBalanced } from "../src/ledger";
 import { uuidv7 } from "../src/lib/ids";
-import { harness, key, meta, NOW, OTHER_USER, placeHold, splits, USER, withCard } from "./helpers";
+import {
+  CARD,
+  harness,
+  key,
+  meta,
+  NOW,
+  OTHER_USER,
+  placeHold,
+  splits,
+  USER,
+  withCard,
+} from "./helpers";
 import { forAll } from "./prng";
 
 const DAY = 86_400_000;
@@ -34,6 +45,52 @@ describe("hold: a PIN-approved hold on a saved card (D-089, docs/ALGORITHMS.md Â
       t.h.hold({ ...base, approvalId: used, idempotencyKey: key() }, meta()),
     ).rejects.toMatchObject({ code: "APPROVAL_INVALID" });
     expect([...t.stripe.intents.values()]).toHaveLength(1);
+  });
+
+  it("the approval binds the card chosen on the approve page and the points, both ways (D-156 item 5): another card or other points is refused", async () => {
+    const t = harness();
+    withCard(t);
+    const second = "0193a000-0000-7000-8000-000000000302";
+    withCard(t, USER, second);
+    const refId = uuidv7();
+    const bound = { userId: USER, refType: "order" as const, refId, amountCents: 4882 };
+    const base = { ...bound, idempotencyKey: "" };
+    t.db.seed.points({
+      id: uuidv7(),
+      userId: USER,
+      kind: "earn",
+      points: 5,
+      refType: "order",
+      refId: uuidv7(),
+      entryKey: `earn:${uuidv7()}`,
+      availableAt: new Date(NOW - DAY),
+      createdAt: new Date(NOW - 8 * DAY),
+    });
+    // Given for the second card with 3 points: only exactly that redeems it.
+    const both = { ...bound, savedCardId: second, pointsUsed: 3 };
+    const refused = [
+      { ...base, approvalId: t.auth.approve(both), pointsUsed: 3 },
+      { ...base, approvalId: t.auth.approve(both), savedCardId: second },
+      { ...base, approvalId: t.auth.approve(both), savedCardId: CARD, pointsUsed: 3 },
+      { ...base, approvalId: t.auth.approve(bound), savedCardId: second },
+      { ...base, approvalId: t.auth.approve(bound), pointsUsed: 1 },
+    ];
+    for (const input of refused) {
+      await expect(t.h.hold({ ...input, idempotencyKey: key() }, meta())).rejects.toMatchObject({
+        code: "APPROVAL_INVALID",
+      });
+    }
+    await t.h.hold(
+      {
+        ...base,
+        approvalId: t.auth.approve(both),
+        savedCardId: second,
+        pointsUsed: 3,
+        idempotencyKey: key(),
+      },
+      meta(),
+    );
+    expect(t.db.state.holds[0]).toMatchObject({ savedCardId: second, pointsUsed: 3 });
   });
 
   it("a retry with the same key answers the same hold, asking neither auth-security nor Stripe again", async () => {

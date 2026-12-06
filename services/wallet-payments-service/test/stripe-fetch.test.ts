@@ -93,6 +93,37 @@ describe("the Stripe adapter (plain fetch)", () => {
     expect(body.get("automatic_payment_methods[allow_redirects]")).toBe("never");
   });
 
+  it("a Vault SetupIntent: cards only (D-089), saved for off-session use, the Vault's metadata, the call's key", async () => {
+    const f = fakeFetch(() =>
+      ok({ id: "seti_12345678", client_secret: "seti_12345678_secret_000000" }),
+    );
+    const out = await f.stripe.createSetupIntent({
+      customerId: "cus_12345678",
+      metadata: { userId: META.userId, setupBeganAt: "2026-12-06T12:00:00.000Z" },
+      idempotencyKey: "wallet:setup:abc12345",
+    });
+    expect(out).toEqual({ id: "seti_12345678", clientSecret: "seti_12345678_secret_000000" });
+    const [s] = f.seen;
+    expect(s?.url).toBe("https://api.stripe.com/v1/setup_intents");
+    expect(s?.headers.get("idempotency-key")).toBe("wallet:setup:abc12345");
+    const body = new URLSearchParams(s?.body);
+    expect([...body.keys()].sort()).toEqual(
+      [
+        "customer",
+        "usage",
+        "payment_method_types[0]",
+        "metadata[purpose]",
+        "metadata[user_id]",
+        "metadata[setup_began_at]",
+      ].sort(),
+    );
+    expect(body.get("payment_method_types[0]")).toBe("card");
+    expect(body.get("usage")).toBe("off_session");
+    expect(body.get("metadata[purpose]")).toBe("vault_card");
+    expect(body.get("metadata[user_id]")).toBe(META.userId);
+    expect(body.get("metadata[setup_began_at]")).toBe("2026-12-06T12:00:00.000Z");
+  });
+
   it("charges off-session at a trades job's end (automatic capture)", async () => {
     const f = fakeFetch(() =>
       ok({ id: "pi_123456789", status: "succeeded", latest_charge: "ch_12345678" }),

@@ -17,7 +17,8 @@ import { earnFromOrder, POINT_CENTS, POINTS_RULES, spendableAtHold } from "./poi
 import { refuse } from "./refuse";
 import { StripeError } from "./stripe";
 import type { Splits } from "./ledger";
-import type { CardRow, HoldRow, Part, Tx } from "./store";
+import type { HoldRow, Part, Tx } from "./store";
+import { pickCard } from "./vault";
 
 /**
  * Holds, the charge at fulfilment, releases and the vendor's compensation (docs/ALGORITHMS.md §6,
@@ -50,11 +51,6 @@ interface HoldInput {
   pointsUsed?: number | undefined;
   idempotencyKey: string;
 }
-
-const pickCard = (cards: CardRow[], chosen: string | undefined): CardRow | undefined =>
-  chosen === undefined
-    ? (cards.find((c) => c.isDefault) ?? cards[0])
-    : cards.find((c) => c.id === chosen);
 
 export async function hold(deps: Deps, input: HoldInput, correlationId: string) {
   const part = PART(input.part);
@@ -90,7 +86,9 @@ export async function hold(deps: Deps, input: HoldInput, correlationId: string) 
         ) {
           throw refuse("LIMIT_EXCEEDED");
         }
-        // No approval, no hold (§8). The key is the caller's, so a retry gets the same yes.
+        // No approval, no hold (§8). The key is the caller's, so a retry gets the same yes. The
+        // card chosen on the approve page and the points travel exactly as the caller sent them:
+        // auth-security binds both ways (D-156 item 5), so neither can change after the PIN.
         await deps.auth.redeemApproval(
           {
             approvalId: input.approvalId,
@@ -99,6 +97,8 @@ export async function hold(deps: Deps, input: HoldInput, correlationId: string) 
               refType: input.refType,
               refId: input.refId,
               amountCents: input.amountCents,
+              ...(input.savedCardId === undefined ? {} : { savedCardId: input.savedCardId }),
+              ...(input.pointsUsed === undefined ? {} : { pointsUsed: input.pointsUsed }),
             },
             idempotencyKey: input.idempotencyKey,
           },
