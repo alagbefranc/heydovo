@@ -527,6 +527,11 @@ describe("consents and the verified condition (D-079, D-105)", () => {
     await expect(
       t.h.setOnboardingStep({ userId: id, step: "WALLET_OFFERED", idempotencyKey: key() }, meta()),
     ).resolves.toMatchObject({ step: "WALLET_OFFERED" });
+    // D-156 item 5: the contract names VAULT_OFFERED, but the table's check does not allow it yet
+    // (migration 0019); user-service's own PR moves the step and the table together.
+    await expect(
+      t.h.setOnboardingStep({ userId: id, step: "VAULT_OFFERED", idempotencyKey: key() }, meta()),
+    ).rejects.toMatchObject({ code: "INVALID_TRANSITION" });
   });
 
   it("reaches ACTIVE only with a first name on the profile (D-129, §10 NAME)", async () => {

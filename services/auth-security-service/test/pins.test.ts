@@ -685,6 +685,24 @@ describe("redeemApproval", () => {
     d.clock.advance(APPROVAL_MINUTES * 60_000);
     await expect(h.redeemApproval({ approvalId: id, bound, idempotencyKey: key }, meta())).rejects.toMatchObject({ code: "APPROVAL_INVALID" });
   }); // prettier-ignore
+
+  // D-156 item 5: the contract now names `savedCardId` and `pointsUsed`, but this service does not
+  // carry or check them yet, so it refuses them rather than approve an amount it did not bind.
+  it("D-156: verifyPin refuses the card and points fields and the link stays usable; redeemApproval refuses them and spends nothing", async () => {
+    const d = await deps();
+    const h = createHandlers(d);
+    const { token } = await approveLink(d);
+    for (const extra of [{ pointsUsed: 3 }, { savedCardId: uuidv7() }]) {
+      await expect(h.verifyPin({ token, pin: PIN, ...extra }, meta())).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
+    }
+    await expect(h.verifyPin({ token, pin: PIN }, meta())).resolves.toEqual({ ok: true });
+    const { id, bound } = await approved(d);
+    const key = "hold:order-d156";
+    for (const extra of [{ pointsUsed: 1 }, { savedCardId: uuidv7() }]) {
+      await expect(h.redeemApproval({ approvalId: id, bound: { ...bound, ...extra }, idempotencyKey: key }, meta())).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
+    }
+    await expect(h.redeemApproval({ approvalId: id, bound, idempotencyKey: key }, meta())).resolves.toEqual({ approved: true });
+  }); // prettier-ignore
 });
 
 describe("getSpendAllowance", () => {

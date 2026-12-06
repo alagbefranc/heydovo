@@ -7,6 +7,8 @@ import {
   RefType,
   StaffApprovalAction,
   StaffRole,
+  VAULT_CARD_ACTIONS,
+  VaultAction,
   VendorActionKind,
   VendorActor,
   VendorStaffRole,
@@ -27,6 +29,7 @@ import {
   IsoUtc,
   LinkToken,
   Locale,
+  OneTimeSecret,
   OrderRef,
   OtpCode,
   Pin,
@@ -53,7 +56,8 @@ import { defineMethods, viaLink, viaStaffSession, viaVendorSession } from "./def
 export const SECURE_LINK_PURPOSES_BY_CALLER: Partial<Record<ServiceName, readonly LinkPurpose[]>> =
   {
     "order-booking-service": ["pin_approve", "track"],
-    "wallet-payments-service": ["topup", "pay_link"],
+    // `vault` (D-156 item 2): the wallet mints it when agent-orchestrator asks (`createVaultLink`).
+    "wallet-payments-service": ["topup", "pay_link", "vault"],
     // `pin_reset`: "I forgot my PIN" and the change-PIN link after a typed PIN (D-075, D-128 item 2).
     "agent-orchestrator": [
       "setup",
@@ -151,16 +155,6 @@ const Base64Url = z
   .string()
   .min(1)
   .regex(/^[A-Za-z0-9_-]+$/);
-
-/**
- * A one-time secret of 32 random bytes, base64url, handed to one browser only: the pass of a
- * passkey check (`finishPasskeyCheck`) or of an emailed code (`finishEmailCode`), or the ticket
- * that registers a passkey (`setPin` on a `setup` link). Only its SHA-256 is kept; it lives 5 minutes and is used once (D-093).
- */
-const OneTimeSecret = z
-  .string()
-  .regex(/^[A-Za-z0-9_-]{43}$/)
-  .meta({ id: "OneTimeSecret" });
 
 /** The browser's WebAuthn answer, as JSON: the fields every ceremony has. */
 const CredentialBase = {
@@ -305,6 +299,7 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
         "factor",
         "factor_cancel",
         "factor_undo",
+        "vault",
       ],
       { supplied: ["token"], pageOutput: Object.keys(LinkView.shape) },
     ),
@@ -846,7 +841,18 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
     idempotency: "token",
     callers: [],
     web: viaLink(["pin_approve", "muse_link"], { supplied: ["token"] }),
-    input: z.strictObject({ token: LinkToken, pin: Pin }),
+    input: z.strictObject({
+      token: LinkToken,
+      pin: Pin,
+      /**
+       * A `pin_approve` link only (D-156 item 1, D-102): the saved card chosen on the page for this
+       * order (the Vault's id, never Stripe's; absent: the default card) and the Dovo Points used,
+       * at most 3 (D-089 item 5), both carried with the approval in `pin.verified`. A `muse_link`
+       * refuses them (VALIDATION_FAILED).
+       */
+      savedCardId: Uuid.optional(),
+      pointsUsed: z.int().min(0).max(3).optional(),
+    }),
     /** The page learns only that it worked. The approval travels in `pin.verified`, never to a browser. */
     output: Ack,
     errors: [
@@ -863,6 +869,48 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
     ],
     sensitive: ["token", "pin"],
     shape: "documented",
+    note: "`savedCardId` and `pointsUsed` are optional, additive fields (D-156, D-102): with points used, the approval and `pin.verified` carry the card amount (the link's amount less 100 cents a point) and the points, so neither can change after the PIN. The page offers points only once order-booking's `pin.verified` consumer reads `pointsUsed`: until then an approval with points would place no hold.",
+  },
+
+  verifyVaultPin: {
+    // No key (D-156 item 9): every try is checked and a wrong one counts, a retry included, so a
+    // repeat is only ever a new try. Not "token": the vault link is not single-use.
+    kind: "write",
+    idempotency: "counted",
+    callers: [],
+    // The Vault page (D-156 item 3): the PIN to open it, and again for each change. The page gets a
+    // one-time pass for that one action, which the wallet redeems before acting (`redeemVaultPass`).
+    web: viaLink(["vault"], { supplied: ["token"] }),
+    input: z
+      .strictObject({
+        token: LinkToken,
+        pin: Pin,
+        action: VaultAction,
+        /** The card a removal or a new default is for; no other action names one. */
+        cardId: Uuid.optional(),
+      })
+      .refine(
+        (input) =>
+          (VAULT_CARD_ACTIONS as readonly string[]).includes(input.action) ===
+          (input.cardId !== undefined),
+        { message: "Removing a card or making it the default names the card", path: ["cardId"] },
+      ),
+    output: z.object({ vaultPass: OneTimeSecret, expiresAt: IsoUtc }),
+    errors: [
+      "PIN_INCORRECT",
+      "PIN_LOCKED",
+      "PIN_RESET_REQUIRED",
+      "PIN_RESET_HOLD",
+      "ACCOUNT_FROZEN",
+      "BLOCKED",
+      "LINK_INVALID",
+      "LINK_EXPIRED",
+      "LINK_USED",
+    ],
+    sensitive: ["token", "pin"],
+    sensitiveOutput: ["vaultPass"],
+    shape: "designed",
+    note: "D-156. The PIN rules of §7 (a wrong PIN counts toward the lock). `open` works while the Vault is read-only; a change is refused during a freeze (ACCOUNT_FROZEN), a SIM-change block (BLOCKED) and the 24 hours after a PIN reset (PIN_RESET_HOLD); a locked PIN refuses every action (PIN_LOCKED; D-156 item 6: the Vault stays closed until the reset). The pass lives 5 minutes, is used once and is bound to the user, the action and the card; only its hash is kept. A PIN never marks a `vault` link used: it stays usable for its 15 minutes (D-091 item 2), as a `track` link does, and LINK_USED is for one voided early. Wrong tries made on a `vault` link stay in §7's count, which every link shares, until that link expires: a right PIN clears the count but not them (D-156 item 10). So a reader of the texted link gets at most 4 wrong tries per link that do not lock the PIN (a fifth is right or locks it), and links live at the same time share those 4. Every try counts (D-156 item 9), as on the approve page: each call is checked in full (the PIN, the lock, the read-only state) and a wrong PIN counts toward the lock, a retry after a lost answer included; nothing derived from the PIN is kept but its argon2id hash. A right PIN mints a new pass each time.",
   },
 
   startPinReset: {
@@ -913,7 +961,12 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
         userId: Uuid,
         refType: RefType,
         refId: Uuid,
+        /** The card amount: the approved total less the points used (D-156). */
         amountCents: PositiveCents,
+        /** The Dovo Points the PIN approved; absent means 0 (D-156, D-102). */
+        pointsUsed: z.int().min(0).max(3).optional(),
+        /** The saved card the PIN approved; absent means the default card (D-156). */
+        savedCardId: Uuid.optional(),
       }),
       idempotencyKey: IdempotencyKey,
     }),
@@ -922,6 +975,35 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
     errors: ["APPROVAL_INVALID"],
     sensitive: ["approvalId"],
     shape: "documented",
+    note: "`bound.pointsUsed` and `bound.savedCardId` are optional, additive fields (D-156): both are bound exactly, both ways: an approval given with points is redeemed only with the same points, and one given without points only without them (absent and 0 are the same, no points); one given for a card is redeemed only with that card, and one given without a card only without one, so neither can change after the PIN.",
+  },
+
+  redeemVaultPass: {
+    kind: "write",
+    callers: ["wallet-payments-service"],
+    /**
+     * The wallet redeems the Vault page's one-time pass before it shows or changes anything
+     * (D-156 item 3), as it redeems a PIN approval before a hold. The pass is bound to the user, the
+     * action and, for a removal or a new default, the card.
+     */
+    input: z.strictObject({
+      vaultPass: OneTimeSecret,
+      bound: z
+        .strictObject({ userId: Uuid, action: VaultAction, cardId: Uuid.optional() })
+        .refine(
+          (bound) =>
+            (VAULT_CARD_ACTIONS as readonly string[]).includes(bound.action) ===
+            (bound.cardId !== undefined),
+          { message: "Removing a card or making it the default names the card", path: ["cardId"] },
+        ),
+      idempotencyKey: IdempotencyKey,
+    }),
+    /** Yes, once. Anything else is APPROVAL_INVALID, one answer for every reason. */
+    output: z.object({ approved: z.literal(true) }),
+    errors: ["APPROVAL_INVALID"],
+    sensitive: ["vaultPass"],
+    shape: "designed",
+    note: "D-156. APPROVAL_INVALID for a pass that is unknown, used under another key, past its 5 minutes, or bound to another user, action or card; for any action once the PIN is locked or needs a reset since the PIN (D-156 item 6); and for a change while the Vault became read-only since the PIN (a freeze, a block, a reset). Used once: a retry with the same key answers again within the pass's 5 minutes only as the wallet's own retry of one redemption, so the wallet keys each redemption by its own call, never by a value the page sends. A page that repeats `getVault` or `startCardSetup` therefore redeems anew and is refused; a same-key repeat of `setDefaultCard` or `removeCard` gets the wallet's stored answer, without redeeming again. Several passes may be live at once, each bound to its action and card and won by its own right PIN; none voids another.",
   },
 
   issueActionCode: {
@@ -1268,6 +1350,7 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
      * step-up for that user, valid for `closeWalletStepUpMinutes` (default 10), and answers it here. An OTP on
      * the same privacy page counts for an export and a closing alike: same person, same check.
      */
+    // Goes with closeWallet (D-089, D-156) once the wallet no longer asks.
     input: z.strictObject({ userId: Uuid, purpose: z.enum(["close_wallet"]) }),
     output: z.object({ verifiedAt: IsoUtc }),
     errors: ["OTP_REQUIRED"],

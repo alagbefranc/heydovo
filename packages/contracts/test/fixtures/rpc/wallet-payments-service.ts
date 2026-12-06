@@ -8,6 +8,17 @@ const link = {
   expiresAt: sample.later,
 };
 const period = { from: "2026-11-16", to: "2026-11-22" };
+/** The one-time pass of a PIN on the Vault page (D-156): 43 base64url characters. */
+const vaultPass = "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC";
+const card = { cardId: id(22), brand: "visa", last4: "4242", expMonth: 8, expYear: 2028 };
+const visa = { ...card, isDefault: true };
+const mastercard = {
+  cardId: id(23),
+  brand: "mastercard",
+  last4: "5100",
+  expMonth: 11,
+  expYear: 2027,
+};
 const holdInput = {
   userId: sample.userId,
   refType: "order",
@@ -572,5 +583,124 @@ export const walletPaymentsRpcFixtures: RpcFixtures<typeof walletPaymentsMethods
       ],
     },
     output: { valid: [{ ok: true }], invalid: [{ ok: false }, {}] },
+  },
+  createVaultLink: {
+    input: {
+      valid: [{ userId: sample.userId, idempotencyKey: key }],
+      invalid: [
+        { userId: sample.userId },
+        { idempotencyKey: key },
+        { userId: sample.userId, amountCents: 5000, idempotencyKey: key },
+        { token: sample.linkToken, idempotencyKey: key },
+      ],
+    },
+    output: {
+      valid: [link],
+      invalid: [{ ...link, url: "http://heydovo.com/l/x" }, { url: link.url }],
+    },
+  },
+  getVault: {
+    input: {
+      valid: [{ userId: sample.userId, vaultPass }],
+      invalid: [
+        { userId: sample.userId },
+        { vaultPass },
+        { userId: sample.userId, vaultPass, idempotencyKey: key },
+        { userId: sample.userId, vaultPass: "short" },
+        { userId: sample.userId, vaultPass, token: sample.linkToken },
+      ],
+    },
+    output: {
+      valid: [
+        {
+          cards: [visa, { ...mastercard, isDefault: false }],
+          points: { balance: 7, arriving: [{ points: 2, arrivesAt: sample.later }] },
+        },
+        { cards: [], points: { balance: -1, arriving: [] } },
+      ],
+      invalid: [
+        { cards: [visa, { ...mastercard, isDefault: true }], points: { balance: 0, arriving: [] } },
+        { cards: [{ ...visa, last4: "42" }], points: { balance: 0, arriving: [] } },
+        { cards: [{ ...visa, expMonth: 13 }], points: { balance: 0, arriving: [] } },
+        { cards: [visa], points: { balance: 1.5, arriving: [] } },
+        { cards: [visa] },
+      ],
+    },
+  },
+  startCardSetup: {
+    input: {
+      valid: [{ userId: sample.userId, vaultPass }],
+      invalid: [
+        { userId: sample.userId, vaultPass, idempotencyKey: key },
+        { userId: sample.userId },
+        { userId: sample.userId, vaultPass, cardNumber: "4242424242424242" },
+      ],
+    },
+    output: {
+      valid: [{ clientSecret: "seti_000_secret_000" }],
+      invalid: [{ clientSecret: "pi_000_secret_000" }, { clientSecret: "seti_000" }, {}],
+    },
+  },
+  setDefaultCard: {
+    input: {
+      valid: [{ userId: sample.userId, cardId: id(22), vaultPass, idempotencyKey: key }],
+      invalid: [
+        { userId: sample.userId, cardId: id(22), idempotencyKey: key },
+        { userId: sample.userId, vaultPass, idempotencyKey: key },
+        { userId: sample.userId, cardId: "pm_123", vaultPass, idempotencyKey: key },
+      ],
+    },
+    output: { valid: [{ ok: true }], invalid: [{ ok: false }, {}] },
+  },
+  removeCard: {
+    input: {
+      valid: [{ userId: sample.userId, cardId: id(22), vaultPass, idempotencyKey: key }],
+      invalid: [
+        { userId: sample.userId, cardId: id(22), vaultPass },
+        { userId: sample.userId, vaultPass, idempotencyKey: key },
+        { userId: sample.userId, cardId: id(22), idempotencyKey: key },
+      ],
+    },
+    output: { valid: [{ ok: true }], invalid: [{ ok: false }, {}] },
+  },
+  listCards: {
+    input: {
+      valid: [{ userId: sample.userId }],
+      invalid: [{}, { userId: sample.userId, vaultPass }, { token: sample.linkToken }],
+    },
+    output: {
+      valid: [
+        { cards: [{ cardId: id(22), brand: "visa", last4: "4242", isDefault: true }] },
+        { cards: [] },
+      ],
+      invalid: [
+        { cards: [{ cardId: id(22), brand: "visa", last4: "4242", isDefault: "yes" }] },
+        { cards: [{ cardId: id(22), brand: "", last4: "4242", isDefault: true }] },
+        {
+          cards: [
+            { cardId: id(22), brand: "visa", last4: "4242", isDefault: true },
+            { cardId: id(23), brand: "mastercard", last4: "4444", isDefault: true },
+          ],
+        },
+        {},
+      ],
+    },
+  },
+  getDefaultCard: {
+    input: {
+      valid: [{ userId: sample.userId }],
+      invalid: [{}, { userId: "D4821" }, { userId: sample.userId, cardId: id(22) }],
+    },
+    output: {
+      valid: [
+        { card: { cardId: card.cardId, brand: card.brand, last4: card.last4 } },
+        { card: null },
+      ],
+      invalid: [
+        {},
+        { card: { cardId: card.cardId, brand: card.brand, last4: "424" } },
+        { card: { cardId: "pm_1Abc", brand: card.brand, last4: card.last4 } },
+      ],
+    },
   },
 };

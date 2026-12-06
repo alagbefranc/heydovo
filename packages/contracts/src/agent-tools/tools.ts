@@ -180,6 +180,7 @@ export const AGENT_TOOLS = defineTools({
     input: z.strictObject({ draftId: Uuid, summaryHash: SummaryHash }),
   },
 
+  // Going (D-089, D-156): no wallet balance any more; the points balance comes with the points work.
   get_balance: {
     description: "Get the person's wallet balance.",
     calls: ["wallet-payments-service.getBalance"],
@@ -187,11 +188,24 @@ export const AGENT_TOOLS = defineTools({
     input: empty,
   },
 
+  // Going with top-ups (D-089, D-156): replaced by show_vault once agent-orchestrator has moved.
   create_topup_link: {
     description: "Send the person a secure link to add the amount they asked for to their wallet.",
     calls: ["wallet-payments-service.createTopUpLink"],
     guard: "verified_user",
     input: z.strictObject({ amountCents: PositiveCents }),
+  },
+
+  /**
+   * "Show my Vault" (D-156 item 2): our code texts the `vault` link to the person's own phone; the
+   * model gets only a status, never the link (no link ever goes to the model or to Muse).
+   */
+  show_vault: {
+    description:
+      "Text the person a secure link to their Vault, where they see, add and remove their saved cards and see their Dovo Points.",
+    calls: ["wallet-payments-service.createVaultLink"],
+    guard: "verified_user",
+    input: empty,
   },
 
   track: {

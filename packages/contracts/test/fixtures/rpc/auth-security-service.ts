@@ -5,6 +5,8 @@ import type { RpcFixtures } from "../types";
 const key = sample.idempotencyKey;
 const token = sample.linkToken;
 const jwt = sample.sessionJwt;
+/** The one-time pass of a PIN on the Vault page (D-156): 43 base64url characters. */
+const vaultPass = "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC";
 const staffId = "3b241101-e2bb-4255-8caf-4136c566a962";
 const created = { linkId: id(50), url: `https://heydovo.com/l/${token}`, expiresAt: sample.later };
 const approveLink = {
@@ -905,15 +907,42 @@ export const authSecurityRpcFixtures: RpcFixtures<typeof authSecurityMethods> = 
   },
   verifyPin: {
     input: {
-      valid: [{ token, pin: "4821" }],
+      valid: [
+        { token, pin: "4821" },
+        { token, pin: "4821", savedCardId: id(22), pointsUsed: 2 },
+      ],
       invalid: [
         { token },
         { pin: "4821" },
         { token, pin: "4821937" },
         { token, pin: "4821", amountCents: 1 },
+        { token, pin: "4821", pointsUsed: 4 },
+        { token, pin: "4821", savedCardId: "pm_123" },
       ],
     },
     output: { valid: [{ ok: true }], invalid: [{}, { approvalId: sample.approvalId }] },
+  },
+  verifyVaultPin: {
+    input: {
+      valid: [
+        { token, pin: "4821", action: "open" },
+        { token, pin: "4821", action: "add_card" },
+        { token, pin: "4821", action: "set_default", cardId: id(22) },
+        { token, pin: "4821", action: "remove_card", cardId: id(22) },
+      ],
+      invalid: [
+        { token, pin: "4821" },
+        { token, pin: "4821", action: "open", idempotencyKey: key },
+        { token, pin: "4821", action: "remove_card" },
+        { token, pin: "4821", action: "open", cardId: id(22) },
+        { token, pin: "4821", action: "pay" },
+        { pin: "4821", action: "open" },
+      ],
+    },
+    output: {
+      valid: [{ vaultPass, expiresAt: sample.later }],
+      invalid: [{ vaultPass: "short", expiresAt: sample.later }, { expiresAt: sample.later }],
+    },
   },
   startPinReset: {
     input: {
@@ -951,7 +980,15 @@ export const authSecurityRpcFixtures: RpcFixtures<typeof authSecurityMethods> = 
   },
   redeemApproval: {
     input: {
-      valid: [{ approvalId: sample.approvalId, bound, idempotencyKey: key }],
+      valid: [
+        { approvalId: sample.approvalId, bound, idempotencyKey: key },
+        { approvalId: sample.approvalId, bound: { ...bound, pointsUsed: 3 }, idempotencyKey: key },
+        {
+          approvalId: sample.approvalId,
+          bound: { ...bound, pointsUsed: 1, savedCardId: id(22) },
+          idempotencyKey: key,
+        },
+      ],
       invalid: [
         { approvalId: sample.approvalId, bound },
         {
@@ -966,10 +1003,40 @@ export const authSecurityRpcFixtures: RpcFixtures<typeof authSecurityMethods> = 
         },
         { approvalId: "x", bound, idempotencyKey: key },
         { bound, idempotencyKey: key },
+        { approvalId: sample.approvalId, bound: { ...bound, pointsUsed: 4 }, idempotencyKey: key },
+        {
+          approvalId: sample.approvalId,
+          bound: { ...bound, savedCardId: "pm_1Abc" },
+          idempotencyKey: key,
+        },
       ],
     },
     output: { valid: [{ approved: true }], invalid: [{ approved: false }, {}] },
   },
+  redeemVaultPass: {
+    input: {
+      valid: [
+        { vaultPass, bound: { userId: sample.userId, action: "open" }, idempotencyKey: key },
+        {
+          vaultPass,
+          bound: { userId: sample.userId, action: "remove_card", cardId: id(22) },
+          idempotencyKey: key,
+        },
+      ],
+      invalid: [
+        { vaultPass, bound: { userId: sample.userId, action: "open" } },
+        { vaultPass, bound: { userId: sample.userId, action: "set_default" }, idempotencyKey: key },
+        {
+          vaultPass,
+          bound: { userId: sample.userId, action: "add_card", cardId: id(22) },
+          idempotencyKey: key,
+        },
+        { bound: { userId: sample.userId, action: "open" }, idempotencyKey: key },
+      ],
+    },
+    output: { valid: [{ approved: true }], invalid: [{ approved: false }, {}] },
+  },
+
   issueActionCode: {
     input: {
       valid: [

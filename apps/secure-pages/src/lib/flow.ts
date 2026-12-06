@@ -30,6 +30,7 @@ export type PageKind =
   | "factor_undo"
   | "email_confirm"
   | "retired"
+  | "not_ready"
   | "invalid";
 
 /** Every link purpose, by the page it opens (a test keeps it complete against the contracts). */
@@ -53,6 +54,8 @@ export const PAGE_FOR_PURPOSE: Readonly<Record<LinkPurpose, PageKind>> = {
   factor: "factor",
   factor_cancel: "factor_cancel",
   factor_undo: "factor_undo",
+  // D-156 item 5: the Vault page comes with its own PR; until then the link says it is not ready.
+  vault: "not_ready",
 };
 
 /** A full-page state instead of the page's own steps. */

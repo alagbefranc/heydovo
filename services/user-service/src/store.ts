@@ -19,7 +19,12 @@ import type { z } from "zod";
  * are plain reads and writes, so the two implementations cannot disagree on a rule.
  */
 
-type Step = z.infer<typeof OnboardingStep>;
+/**
+ * The steps the table holds: the contract also names VAULT_OFFERED (D-156), which migration 0019's
+ * check does not allow yet, so no row carries it until user-service's own PR moves the step and the
+ * table together (D-156 item 5).
+ */
+type Step = Exclude<z.infer<typeof OnboardingStep>, "VAULT_OFFERED">;
 
 /** The person a request acts for (RLS `user`), or the service's own work (RLS `system`). */
 export type Actor = { kind: "user"; userId: string } | { kind: "system" };

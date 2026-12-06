@@ -175,6 +175,8 @@ export const setOnboardingStep = (deps: Deps, input: In<"setOnboardingStep">) =>
     userId: input.userId,
     work: async (tx) => {
       const user = live(await tx.user(input.userId, true));
+      // D-156 item 5: in the contract, not in the table yet (migration 0019's check).
+      if (input.step === "VAULT_OFFERED") throw refuse("INVALID_TRANSITION");
       const target = STEPS.indexOf(input.step);
       if (
         input.step === "VERIFIED" ||

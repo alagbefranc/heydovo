@@ -484,6 +484,18 @@ export const TEMPLATE_FIXTURES: {
     valid: [{ url: "https://heydovo.com/l/abc123" }],
     invalid: [{}, { url: "http://heydovo.com/l/abc123" }],
   },
+  "onboarding.vault_offer": {
+    valid: [{}],
+    invalid: [{ url: "https://heydovo.com/l/abc123" }, null],
+  },
+  "vault.link": {
+    valid: [{ url: LINK, expiresMinutes: 15 }],
+    invalid: [
+      { url: HTTP_LINK, expiresMinutes: 15 },
+      { url: LINK, expiresMinutes: 0 },
+      { url: LINK },
+    ],
+  },
 
   // --- Vendor -----------------------------------------------------------------------------------
   "vendor.new_order": {

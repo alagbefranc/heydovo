@@ -37,6 +37,13 @@ describe("MESSAGES", () => {
     expect(en["resetDoneBody"]).toMatch(/payment link/i);
     expect(fr["resetDoneBody"]).toMatch(/24\u00a0heures/);
   });
+
+  it("the Vault's 'not ready yet' page says nothing changed and pay links still work (D-156 item 5)", () => {
+    expect(en["notReadyTitle"]).toMatch(/not ready/i);
+    expect(en["notReadyBody"]).toMatch(/nothing on your account has changed/i);
+    expect(en["notReadyBody"]).toMatch(/secure link/i);
+    expect(fr["notReadyBody"]).toMatch(/lien sécurisé/);
+  });
 });
 
 describe("Stripe return pages (/l/paid, /l/pay-cancelled)", () => {

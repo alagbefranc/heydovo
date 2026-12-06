@@ -49,6 +49,7 @@ export const walletPaymentsEvents = defineEvents({
     shape: "mixed",
   },
   "wallet.topped_up": {
+    // Goes with top-ups (D-089, D-156): nothing publishes it any more; removed once no consumer reads it.
     producers,
     consumers: ["agent-orchestrator", "analytics-service"],
     data: z.object({ userId: Uuid, amountCents: PositiveCents, balanceCents: Cents }),
@@ -144,6 +145,7 @@ export const walletPaymentsEvents = defineEvents({
     shape: "designed",
   },
   "wallet.closed": {
+    // Goes with closeWallet (D-089, D-156); removed once no consumer reads it.
     producers,
     consumers: ["user-service", "notification-service"],
     data: z.object({ userId: Uuid, refundedCents: Cents, remainderCents: Cents }),

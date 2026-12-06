@@ -764,6 +764,7 @@ export const customerTemplates = defineTemplates({
     whatsappUtility: true,
   }),
 
+  // Going with the balance (D-089, D-156): never sent; removed once no caller names it.
   "wallet.low_balance": template({
     audience: "customer",
     vars: z.strictObject({ balanceCents: Cents }),
@@ -1133,6 +1134,43 @@ export const customerTemplates = defineTemplates({
         v.forDelivery
           ? "Avant de passer la commande : quel prénom le livreur doit-il demander?"
           : "Quel est votre prénom?",
+    },
+  }),
+  "onboarding.vault_offer": template({
+    audience: "customer",
+    /**
+     * VAULT_OFFERED (§10, D-091 item 3, D-156): the optional offer to save a card, which the person
+     * can skip. A yes makes Dovo text the Vault link (`vault.link`); nothing to type.
+     */
+    vars: z.strictObject({}),
+    text: {
+      en: () =>
+        "You're all set. Want to save a card in your Vault, so next time you just approve with your PIN? Say yes and I'll text you a secure link, or skip it: you can always pay by secure link.",
+      fr: () =>
+        "Tout est prêt. Voulez-vous enregistrer une carte dans votre coffre, pour simplement approuver avec votre NIP la prochaine fois? Dites oui et je vous texte un lien sécurisé, ou passez cette étape : vous pouvez toujours payer par lien sécurisé.",
+    },
+  }),
+  "vault.link": template({
+    audience: "customer",
+    /**
+     * The `vault` link (D-089 item 2, D-091 item 2, D-156), texted by our code when the person asks
+     * to see their Vault or says yes to the offer. The PIN is asked on the page, never in chat.
+     */
+    vars: z.strictObject({ url: HttpsUrl, expiresMinutes: Minutes }),
+    text: {
+      en: (v) =>
+        `Here's your Vault, with your saved cards and Dovo Points: ${v.url} (expires in ${v.expiresMinutes} min). You'll enter your PIN on that page, never in chat.`,
+      fr: (v) =>
+        `Voici votre coffre, avec vos cartes enregistrées et vos points Dovo : ${v.url} (expire dans ${v.expiresMinutes} min). Vous entrerez votre NIP sur cette page, jamais dans la conversation.`,
+    },
+    rich: {
+      text: {
+        en: (v) =>
+          `Your Vault: your saved cards and Dovo Points, on our secure page. The link expires in ${v.expiresMinutes} min.`,
+        fr: (v) =>
+          `Votre coffre : vos cartes enregistrées et vos points Dovo, sur notre page sécurisée. Le lien expire dans ${v.expiresMinutes} min.`,
+      },
+      buttons: [{ kind: "open_link", label: { en: "Open my Vault", fr: "Ouvrir mon coffre" } }],
     },
   }),
   "onboarding.not_served": template({

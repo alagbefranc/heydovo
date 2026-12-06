@@ -34,8 +34,14 @@ export const authSecurityEventFixtures: EventFixtures<typeof authSecurityEvents>
     ],
   },
   "pin.verified": {
-    valid: [verified, { ...verified, refType: "booking", refId: sample.bookingId }],
+    valid: [
+      verified,
+      { ...verified, refType: "booking", refId: sample.bookingId },
+      { ...verified, savedCardId: id(22), pointsUsed: 2 },
+    ],
     invalid: [
+      { ...verified, pointsUsed: 4 },
+      { ...verified, savedCardId: "pm_123" },
       { ...verified, approvalId: undefined },
       { ...verified, summaryHash: "abc" },
       { ...verified, amountCents: 0 },

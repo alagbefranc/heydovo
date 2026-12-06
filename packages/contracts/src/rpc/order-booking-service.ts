@@ -53,6 +53,14 @@ export const DeclineReason = z
  */
 export const OverCapChoice = z.enum(["pickup", "cancel"]).meta({ id: "OverCapChoice" });
 
+/**
+ * The saved card a draft will be paid with, for the summary's payment line (D-134, D-156): present
+ * only when the plan is a PIN-approved hold on the customer's default saved card.
+ */
+const DraftCard = z
+  .object({ brand: text(20), last4: z.string().regex(/^\d{4}$/) })
+  .meta({ id: "DraftCard" });
+
 /** A product draft with its summary: what the agent shows before asking for YES (§4). */
 export const OrderDraft = z
   .object({
@@ -65,6 +73,8 @@ export const OrderDraft = z
     lines: z.array(OrderLine).min(1).max(50),
     totals: Totals,
     paymentPlan: PaymentPlan,
+    /** Additive (D-156): the saved card of a PIN-approved plan, for "Pay with Visa •••• 4242". */
+    savedCard: DraftCard.optional(),
     summaryHash: SummaryHash,
     /** After this the summary must be shown again (30 minutes by default). */
     summaryExpiresAt: IsoUtc,
@@ -87,6 +97,8 @@ export const BookingDraft = z
     calloutFeeCents: Cents,
     totals: Totals,
     paymentPlan: PaymentPlan,
+    /** Additive (D-156): the saved card of a PIN-approved plan, for "Pay with Visa •••• 4242". */
+    savedCard: DraftCard.optional(),
     summaryHash: SummaryHash,
     summaryExpiresAt: IsoUtc,
   })

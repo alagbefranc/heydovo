@@ -31,18 +31,6 @@ export const TEMPLATE_TODO: readonly TemplateTodo[] = [
     why: "The single reminder after 24 h of unfinished onboarding (§10).",
   },
   {
-    key: "onboarding.wallet_offer",
-    audience: "customer",
-    step: 16,
-    why: "WALLET_OFFERED step with a top-up link (§10).",
-  },
-  {
-    key: "wallet.topup_link",
-    audience: "customer",
-    step: 16,
-    why: "create_topup_link sends a secure top-up link; wallet.low_balance tells the user to ask for one.",
-  },
-  {
     key: "wallet.balance",
     audience: "customer",
     step: 16,

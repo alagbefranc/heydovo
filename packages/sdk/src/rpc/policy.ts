@@ -9,6 +9,7 @@ import type { MethodDef } from "@heydovo/contracts";
  * - Writes made safe by a single-use token, code or approval: never. A second try can count a
  *   wrong PIN or code twice toward a lock-out, or turn a success into LINK_USED or CODE_INCORRECT.
  *   `auth.checkSecretExposure` is one of these.
+ * - Counted PIN checks (`verifyVaultPin`, D-156 item 9): never, for the same reason.
  */
 export interface RetryPolicy {
   /** How many more times the call may be sent after the first try. */

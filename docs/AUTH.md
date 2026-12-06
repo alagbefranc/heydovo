@@ -47,7 +47,7 @@ Implemented in auth-security-service (customers, links, checks), Supabase Auth (
 
 **Lost phone or new number**: a message from a new number is a new person. There is no wallet balance to move (D-089); saved cards and Dovo Points stay with the account after the usual new-number checks (D-091 item 6).
 
-**Link sessions**: secure links are the only customer web "sessions". 256-bit token, single use, purpose-bound, short TTL (docs/ALGORITHMS.md §8). No cookies beyond what Turnstile and Stripe need.
+**Link sessions**: secure links are the only customer web "sessions". 256-bit token, single use (except `track`, and `vault` for its 15 minutes, D-156 item 3), purpose-bound, short TTL (docs/ALGORITHMS.md §8). No cookies beyond what Turnstile and Stripe need.
 
 ## 3. Vendor staff
 - **Sign-up**: the owner creates a Supabase account in the vendor portal with email + password, verifies the email and enrols TOTP (AAL2) before applying. Sign-up has Turnstile and rate limits per IP and per email, and an account can have only one open application.
@@ -79,7 +79,7 @@ OAuth 2.1 + PKCE. Login by phone OTP, then the customer's PIN on our secure page
 
 ## 6. Service-to-service
 - Internal Workers have no public route and `workers_dev` disabled; only api-gateway, webhook routes, secure-pages, portals and the MCP endpoint are public.
-- Each service exposes **separate named entrypoints per caller group** (Workers RPC `WorkerEntrypoint` classes), and only those callers get a binding to that entrypoint. Examples: wallet exports `OrderBookingApi` (hold, capture, release, refund, createPaymentLink) and `AdminApi` (ledger views, refunds with approvals, payouts) and `AgentReadApi` (getBalance, createTopUpLink; at step 12 these become the Dovo Points balance and the Vault link, D-089). The agent never receives a binding that can move money.
+- Each service exposes **separate named entrypoints per caller group** (Workers RPC `WorkerEntrypoint` classes), and only those callers get a binding to that entrypoint. Examples: wallet exports `OrderBookingApi` (hold, capture, release, refund, createPaymentLink) and `AdminApi` (ledger views, refunds with approvals, payouts) and `AgentReadApi` (getBalance, createTopUpLink, both going: D-089, D-156), and `AgentApi` (createVaultLink, agent-orchestrator alone: no link goes to Muse, which binds `AgentReadApi`; D-156 item 2). The agent never receives a binding that can move money.
 - messaging-gateway's model relay (the only path to Telnyx's inference) is bound only to agent-orchestrator; messaging-gateway is the only service holding the Telnyx key (D-078 rule 1).
 - End-user context travels as a verified `actor` object (`{kind, id, vendorId?, role?, via}`) created by api-gateway or agent-orchestrator after authentication. Services still re-check ownership (and RLS enforces it again; docs/RLS_POLICIES.md).
 

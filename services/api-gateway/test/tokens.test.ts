@@ -85,9 +85,14 @@ describe("no session or link token reaches any service but auth-security", () =>
       "createTopUpLink",
       "getCheckoutUrl",
       "getPaymentSession",
+      "getVault",
       "getVendorEarnings",
       "getVendorStatement",
+      "listCards",
       "listVendorPayouts",
+      "removeCard",
+      "setDefaultCard",
+      "startCardSetup",
     ]);
     for (const call of wallet) {
       const text = JSON.stringify(call.input);

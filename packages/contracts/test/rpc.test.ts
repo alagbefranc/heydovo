@@ -63,6 +63,10 @@ describe.each(ALL_METHODS.map((def) => [def.id, def] as const))("method %s", (_i
       expect(def.idempotency).toBe("none");
     } else if (def.idempotency === "key") {
       expect(fields, `${def.id}: a write needs idempotencyKey`).toContain("idempotencyKey");
+    } else if (def.idempotency === "counted") {
+      // A PIN check whose every repeat is a new, counted try (D-156 item 9): no key to skip it.
+      expect(fields, `${def.id}: a counted check takes no key`).not.toContain("idempotencyKey");
+      expect(def.sensitive, `${def.id}: a counted check is a PIN`).toContain("pin");
     } else {
       // A single-use token, code or approval stands in for the key, and it is always sensitive.
       expect(

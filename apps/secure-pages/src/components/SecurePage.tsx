@@ -113,6 +113,8 @@ function Page({ view }: { view: LinkView }): ReactNode {
       return <FactorFlow />;
     case "retired":
       return <StateScreen title={t.retiredTitle} body={t.retiredBody} art="wallet" />;
+    case "not_ready":
+      return <StateScreen title={t.notReadyTitle} body={t.notReadyBody} art="hourglass" />;
     case "invalid":
     default:
       // A purpose this build does not know (an answer newer than the page): never a blank page.

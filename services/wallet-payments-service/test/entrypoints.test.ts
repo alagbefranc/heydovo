@@ -9,6 +9,7 @@ import { describe, expect, it, vi } from "vitest";
 import allowListJson from "../../../infra/bindings/allow-list.json?raw";
 import worker, {
   AdminApi,
+  AgentApi,
   AgentReadApi,
   OrderBookingApi,
   SecurePagesApi,
@@ -28,6 +29,7 @@ const CLASSES = {
   OrderBookingApi,
   AdminApi,
   AgentReadApi,
+  AgentApi,
   UserServiceApi,
   SecurePagesApi,
   VendorPortalApi,
