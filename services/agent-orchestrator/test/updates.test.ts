@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import * as db from "../src/db";
 import { commitHistory, newState, RETAIN_MS } from "../src/state";
 import { rememberRef } from "../src/tools";
-import { parseUpdate, relativeWhen, updateFor } from "../src/updates";
+import { parseUpdate, relativeWhen, updateFor, wantsTrackLink } from "../src/updates";
 import type { UpdateEvent } from "../src/updates";
 import pgtap from "../../../infra/db/tests/32_agent.sql?raw";
 
@@ -68,14 +68,15 @@ describe("status updates: one template per event, no model (src/updates.ts)", ()
     const etaAt = new Date(NOW + 30 * 60_000).toISOString();
     const text = rendered(
       updateFor(
-        event("delivery.picked_up", { etaAt, trackingUrl: "https://track.example.com/x" }),
-        facts,
+        event("delivery.picked_up", { etaAt }),
+        { ...facts, trackUrl: "https://heydovo.com/l/tok" },
         "D4821",
         NOW,
         "en",
       ),
     );
     expect(text).toContain("in about 30 min");
+    expect(text).toContain("https://heydovo.com/l/tok");
     expect(
       updateFor(event("delivery.picked_up", { etaAt }), facts, "D4821", NOW, "en"),
     ).toBeUndefined();
@@ -89,6 +90,27 @@ describe("status updates: one template per event, no model (src/updates.ts)", ()
       );
     expect(refund("customer_cancelled")).toBeUndefined();
     expect(rendered(refund("item_issue"))).toContain("I refunded $5.00 for order D4821");
+  });
+
+  it("D-153: delivery.picked_up texts only our track link, never the courier's raw URL", () => {
+    const etaAt = new Date(NOW + 30 * 60_000).toISOString();
+    const picked = event("delivery.picked_up", {
+      etaAt,
+      trackingUrl: "https://direct-order.uber.com/x",
+    });
+    // The courier's URL alone (from the event or getStatus): nothing, rather than the raw link.
+    expect(updateFor(picked, facts, "D4821", NOW, "en")).toBeUndefined();
+    const fr = rendered(
+      updateFor(picked, { ...facts, trackUrl: "https://heydovo.com/l/tok" }, "D4821", NOW, "fr"),
+      "fr",
+    );
+    expect(fr).toContain("https://heydovo.com/l/tok");
+    expect(fr).not.toContain("uber");
+    // Our link is asked for only when the text would go: a pick-up with an arrival time.
+    expect(wantsTrackLink(picked, facts, NOW)).toBe(true);
+    expect(wantsTrackLink(event("delivery.picked_up", {}), facts, NOW)).toBe(false);
+    expect(wantsTrackLink(event("delivery.picked_up", {}), { ...facts, etaAt }, NOW)).toBe(true);
+    expect(wantsTrackLink(event("order.delivered", { etaAt }), facts, NOW)).toBe(false);
   });
 
   it("booking.confirmed names the pro, the service and the slot in the customer's zone, no amount", () => {

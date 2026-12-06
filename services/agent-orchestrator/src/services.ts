@@ -73,6 +73,7 @@ const clients = (bindings: Record<string, unknown>) => {
           "requestBookingConfirmation",
           "markSummaryShown",
           "getStatus",
+          "getTrackLink",
           "cancel",
         ],
       }),
