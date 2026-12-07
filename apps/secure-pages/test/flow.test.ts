@@ -36,6 +36,7 @@ describe("tokenFromPath", () => {
     "/l/paid", // the Stripe return pages are never a token (43 characters only)
     "/l/pay-cancelled",
     "/l/pay", // the pay page's address once the token is taken out (D-152)
+    "/l/vault", // the Vault's, while a card is added (D-156)
   ])("refuses %s (tampered or malformed)", (path) => {
     expect(tokenFromPath(path)).toBeNull();
   });
@@ -49,8 +50,8 @@ describe("PAGE_FOR_PURPOSE", () => {
     expect(PAGE_FOR_PURPOSE.passkey_register).toBe("invalid");
     expect(PAGE_FOR_PURPOSE.topup).toBe("retired");
   });
-  it("opens a Vault link on a 'not ready yet' page until the Vault page is built (D-156 item 5)", () => {
-    expect(PAGE_FOR_PURPOSE.vault).toBe("not_ready");
+  it("opens a Vault link on the Vault page (D-156 item 5)", () => {
+    expect(PAGE_FOR_PURPOSE.vault).toBe("vault");
   });
 });
 
@@ -73,6 +74,11 @@ describe("entryState", () => {
   it("shows the locked state and the reset path instead of the PIN pad", () => {
     expect(entryState({ ...view, pinState: "locked" })).toBe("locked");
     expect(entryState({ ...view, pinState: "reset_required" })).toBe("reset_required");
+  });
+  it("keeps the Vault closed while the PIN is locked or must be reset (D-156 item 6)", () => {
+    expect(entryState({ purpose: "vault", pinState: "ok" })).toBe("page");
+    expect(entryState({ purpose: "vault", pinState: "locked" })).toBe("locked");
+    expect(entryState({ purpose: "vault", pinState: "reset_required" })).toBe("reset_required");
   });
   it("never blocks a pay link or a track link on the PIN state", () => {
     expect(entryState({ purpose: "pay_link", pinState: "locked" })).toBe("page");

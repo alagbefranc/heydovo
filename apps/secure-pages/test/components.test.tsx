@@ -8,6 +8,7 @@ import PaidPage from "../src/app/paid/page";
 import NotFound from "../src/app/not-found";
 import PayCancelledPage from "../src/app/pay-cancelled/page";
 import PayReloadPage from "../src/app/pay/page";
+import VaultReloadPage from "../src/app/vault/page";
 import { OrderSummary } from "../src/components/OrderSummary";
 import { StatusTimeline } from "../src/components/StatusTimeline";
 import {
@@ -289,6 +290,8 @@ describe("Stripe return pages and not-found", () => {
     ],
     // The pay page's token-free address after a reload (D-152 owner amendment): no payment button.
     ["/l/pay", <PayReloadPage key="r" />, "payReloadTitle", "payReloadBody", "wallet"],
+    // The Vault's token-free address after a reload while adding a card (D-156): nothing to change.
+    ["/l/vault", <VaultReloadPage key="v" />, "vaultReloadTitle", "vaultReloadBody", "wallet"],
     ["not-found", <NotFound key="n" />, "invalidTitle", "invalidBody", "unplugged"],
   ] as const)(
     "%s is a state screen in the app's shell, in both languages, with no style attribute",

@@ -4,11 +4,12 @@ import { PAID_RETURN_PATH } from "./pay";
 import { STRIPE_SCRIPT } from "./security-headers";
 
 /**
- * Stripe.js for the pay page's Payment Element (D-152), without a new dependency: Stripe's script
- * loaded from js.stripe.com (never bundled or self-hosted, as Stripe requires) and typed here for
- * the few calls the page makes. Loaded only by the pay flow, after the summary and the tap to pay
- * (src/components/PayForm.tsx; docs/SECURITY.md "Stripe on the pay page"). The client secret is
- * handed to Stripe.js only: never logged, stored or put in a URL.
+ * Stripe.js for the Payment Element (the pay page, D-152; the Vault's add a card, D-156), without a
+ * new dependency: Stripe's script loaded from js.stripe.com (never bundled or self-hosted, as
+ * Stripe requires) and typed here for the few calls the pages make. Loaded only by the card form
+ * (src/components/PayForm.tsx), after the summary and the tap to pay, or after the PIN to add a
+ * card (docs/SECURITY.md "Stripe on the pay page"). The client secret is handed to Stripe.js only:
+ * never logged, stored or put in a URL.
  */
 
 export type StripeLocale = "en" | "fr-CA";
@@ -35,6 +36,18 @@ export interface ConfirmResult {
   paymentIntent?: { status: string };
 }
 
+/** What `confirmSetup` answers for the Vault's SetupIntent (D-156). */
+export interface SetupConfirmResult {
+  error?: {
+    type?: string;
+    code?: string;
+    message?: string;
+    /** The SetupIntent as it stands when it can no longer be confirmed (for example succeeded). */
+    setup_intent?: { status: string };
+  };
+  setupIntent?: { status: string };
+}
+
 interface StripeElement {
   mount(container: HTMLElement): void;
   on(event: "ready" | "loaderror", handler: () => void): void;
@@ -57,6 +70,11 @@ export interface StripeApi {
     redirect: "if_required";
     confirmParams: { return_url: string };
   }): Promise<ConfirmResult>;
+  confirmSetup(options: {
+    elements: StripeElements;
+    redirect: "if_required";
+    confirmParams: { return_url: string };
+  }): Promise<SetupConfirmResult>;
 }
 
 export interface StripeOptions {
@@ -116,9 +134,16 @@ export function loadStripeScript(): Promise<StripeFactory> {
  */
 export const TOKEN_FREE_PATH = "/l/pay";
 
+/**
+ * The Vault's address once Stripe.js is about to load for adding a card (D-156), for the same
+ * reason; a reload lands on its own static page (src/app/vault/page.tsx), which is also where
+ * Stripe would send the browser back if a card ever needed a full-page redirect.
+ */
+export const VAULT_TOKEN_FREE_PATH = "/l/vault";
+
 /** Replaces the address without a new history entry (Back never shows the token again here). */
-export function hideTokenFromAddress(win: Window = window): void {
-  win.history.replaceState(null, "", TOKEN_FREE_PATH);
+export function hideTokenFromAddress(win: Window = window, path: string = TOKEN_FREE_PATH): void {
+  win.history.replaceState(null, "", path);
 }
 
 export function stripeLocale(locale: Locale): StripeLocale {
@@ -229,8 +254,42 @@ export function confirmOutcome(result: ConfirmResult): ConfirmOutcome {
     : { kind: "failed" };
 }
 
+/** Statuses of a SetupIntent Stripe confirmed: only the webhook saves the card (D-156). */
+const SET_UP = new Set(["succeeded", "processing"]);
+
+/**
+ * The same reading for the Vault's card form: a confirmed SetupIntent waits for the webhook, a
+ * decline or a failed bank check (3D Secure, in Stripe's frame) shows Stripe's message.
+ */
+export function setupOutcome(result: SetupConfirmResult): ConfirmOutcome {
+  const { error } = result;
+  if (error !== undefined) {
+    if (SET_UP.has(error.setup_intent?.status ?? "")) return { kind: "confirming" };
+    if (error.type === "validation_error") return { kind: "invalid" };
+    const declined =
+      error.type === "card_error" || error.code === "setup_intent_authentication_failure";
+    if (declined && error.message !== undefined) {
+      return {
+        kind: "declined",
+        message: error.message,
+        shownInForm: error.type === "card_error" && SHOWN_IN_FORM.has(error.code ?? ""),
+      };
+    }
+    return { kind: "failed" };
+  }
+  return result.setupIntent !== undefined && SET_UP.has(result.setupIntent.status)
+    ? { kind: "confirming" }
+    : { kind: "failed" };
+}
+
+/** What the card form is for: paying an order (D-152) or saving a card in the Vault (D-156). */
+export type CardFormMode = "payment" | "setup";
+
 export interface PaymentForm {
-  /** Asks Stripe to authorise the card; 3D Secure opens in Stripe's frame on this page. */
+  /**
+   * Asks Stripe to authorise the card (payment) or confirm the SetupIntent (setup); 3D Secure
+   * opens in Stripe's frame on this page.
+   */
   confirm(origin: string): Promise<ConfirmOutcome>;
   setLocale(locale: Locale): void;
   onReady(handler: () => void): void;
@@ -239,6 +298,8 @@ export interface PaymentForm {
 }
 
 export interface MountOptions {
+  /** Payment by default (the pay page); setup for the Vault's add a card. */
+  mode?: CardFormMode;
   publishableKey: string;
   clientSecret: string;
   locale: Locale;
@@ -248,15 +309,21 @@ export interface MountOptions {
   hide?: () => void;
 }
 
-/** Starts Stripe.js and mounts one Payment Element for the PaymentIntent in `container`. */
+/**
+ * Starts Stripe.js and mounts one Payment Element in `container`, for the PaymentIntent (payment)
+ * or the SetupIntent (setup) whose client secret it is given.
+ */
 export async function mountPaymentElement({
+  mode = "payment",
   publishableKey,
   clientSecret,
   locale,
   appearance,
   container,
   load = loadStripeScript,
-  hide = hideTokenFromAddress,
+  hide = () => {
+    hideTokenFromAddress(window, mode === "setup" ? VAULT_TOKEN_FREE_PATH : TOKEN_FREE_PATH);
+  },
 }: MountOptions): Promise<PaymentForm> {
   if (publishableKey === "") throw new Error("No Stripe publishable key in this build");
   // Before Stripe.js exists on the page: it never sees the token in the address.
@@ -271,6 +338,14 @@ export async function mountPaymentElement({
   element.mount(container);
   return {
     async confirm(origin) {
+      if (mode === "setup") {
+        const result = await stripe.confirmSetup({
+          elements,
+          redirect: "if_required",
+          confirmParams: { return_url: `${origin}${VAULT_TOKEN_FREE_PATH}` },
+        });
+        return setupOutcome(result);
+      }
       const result = await stripe.confirmPayment({
         elements,
         redirect: "if_required",

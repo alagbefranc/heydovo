@@ -6,6 +6,9 @@ import { otpPurposeFor } from "../src/lib/flow";
 import { must } from "./helpers";
 
 const IDEMPOTENCY = "0f8fad5b-d9cb-469f-a165-70867728950e";
+/** A made-up card id and one-time Vault pass (43 base64url characters). */
+const CARD = "01936b2e-7c4a-7d3e-9f21-5a6b7c8d9e0f";
+const PASS = `Pass_xy-${"abcdefghij".repeat(3)}12345`;
 /** A made-up link token (43 base64url characters). */
 const TOKEN = `Abc_def-${"1234567890".repeat(3)}123ab`;
 
@@ -141,12 +144,44 @@ describe("ENDPOINTS (contract test against packages/contracts)", () => {
       clientId: "01936b2e-7c4a-7d3e-9f21-5a6b7c8d9e0f",
       idempotencyKey: IDEMPOTENCY,
     },
+    // The Vault (D-156): the PIN's pass, then the one call it is for.
+    verifyVaultPin: { pin: "4821", action: "open" },
+    getVault: { vaultPass: PASS },
+    startCardSetup: { vaultPass: PASS },
+    setDefaultCard: { cardId: CARD, vaultPass: PASS, idempotencyKey: IDEMPOTENCY },
+    removeCard: { cardId: CARD, vaultPass: PASS, idempotencyKey: IDEMPOTENCY },
+    listCards: {},
   };
 
   it.each(Object.entries(BODIES))("the body sent to %s passes its webInput", (name, body) => {
     const { service, method } = ENDPOINTS[name as EndpointName];
     const def = must(byId.get(`${service}.${method}`));
     expect(webInput(def).safeParse(body).success).toBe(true);
+  });
+
+  // The other bodies the pages send to the same routes.
+  it.each([
+    ["verifyPin", { pin: "4821", savedCardId: CARD }],
+    ["verifyVaultPin", { pin: "4821", action: "add_card" }],
+    ["verifyVaultPin", { pin: "4821", action: "set_default", cardId: CARD }],
+    ["verifyVaultPin", { pin: "4821", action: "remove_card", cardId: CARD }],
+  ] as const)("the body sent to %s (%j) passes its webInput", (name, body) => {
+    const { service, method } = ENDPOINTS[name];
+    const def = must(byId.get(`${service}.${method}`));
+    expect(webInput(def).safeParse(body).success).toBe(true);
+  });
+
+  it("each Vault PIN body names a card exactly for a removal or a new default (the full contract, with the token the gateway supplies)", () => {
+    const { service, method } = ENDPOINTS.verifyVaultPin;
+    const def = must(byId.get(`${service}.${method}`));
+    const full = (body: object) => def.input.safeParse({ token: TOKEN, ...body }).success;
+    expect(full({ pin: "4821", action: "open" })).toBe(true);
+    expect(full({ pin: "4821", action: "add_card" })).toBe(true);
+    expect(full({ pin: "4821", action: "remove_card", cardId: CARD })).toBe(true);
+    expect(full({ pin: "4821", action: "set_default", cardId: CARD })).toBe(true);
+    // The pairs the page never sends are refused by auth-security's own input check.
+    expect(full({ pin: "4821", action: "remove_card" })).toBe(false);
+    expect(full({ pin: "4821", action: "open", cardId: CARD })).toBe(false);
   });
 });
 

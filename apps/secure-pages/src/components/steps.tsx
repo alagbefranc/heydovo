@@ -141,6 +141,10 @@ export function NewPinStep({
   const first = useRef<HTMLInputElement>(null);
   const second = useRef<HTMLInputElement>(null);
   const [localError, setLocalError] = useState<string | undefined>(undefined);
+  // Asked for the PIN again (see PinStep): both fields are empty, so focus goes to the first.
+  useEffect(() => {
+    if (serverError === "PIN_RESEND") first.current?.focus();
+  }, [serverError]);
 
   const clear = () => {
     pin.current = "";
@@ -165,6 +169,9 @@ export function NewPinStep({
   };
 
   const error = localError ?? serverError;
+  // "Enter your PIN again" belongs to the first field, which takes focus; other errors stay under
+  // the confirmation.
+  const resend = error === "PIN_RESEND";
   return (
     <Screen title={title} lede={lede} art="key">
       <StepForm onSubmit={submit}>
@@ -172,6 +179,7 @@ export function NewPinStep({
           id="pin-new"
           label={t.pinLabel}
           hint={t.pinHint}
+          error={resend ? errorText(error, t) : undefined}
           inputRef={first}
           autoFocus
           onChange={(v) => {
@@ -181,7 +189,7 @@ export function NewPinStep({
         <PinField
           id="pin-confirm"
           label={t.pinConfirmLabel}
-          error={errorText(error, t)}
+          error={resend ? undefined : errorText(error, t)}
           inputRef={second}
           onChange={(v) => {
             confirm.current = v;
@@ -213,6 +221,12 @@ export function PinStep({
   const pin = useRef("");
   const input = useRef<HTMLInputElement>(null);
   const [localError, setLocalError] = useState<string | undefined>(undefined);
+  // Asked for the PIN again (a lost answer, a spent pass, the wait after the rate limit): the field
+  // is empty, so focus goes to it. After the "slow down" screen nothing else would hold focus.
+  // NewPinStep does the same.
+  useEffect(() => {
+    if (serverError === "PIN_RESEND") input.current?.focus();
+  }, [serverError]);
   const submit = () => {
     if (!validPin(pin.current)) {
       setLocalError("FORMAT_PIN");

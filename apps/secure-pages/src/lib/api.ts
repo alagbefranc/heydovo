@@ -49,10 +49,18 @@ export const ENDPOINTS = {
   removeFactor: { service: "auth-security-service", method: "removeFactor" },
   cancelFactor: { service: "auth-security-service", method: "cancelFactor" },
   confirmEmail: { service: "auth-security-service", method: "confirmEmail" },
+  // The Vault (D-156): the PIN gives a one-time pass for one action (and card).
+  verifyVaultPin: { service: "auth-security-service", method: "verifyVaultPin" },
   getStatus: { service: "order-booking-service", method: "getStatus" },
   getPaymentSession: { service: "wallet-payments-service", method: "getPaymentSession" },
   // Deprecated (D-152): only for links opened in Checkout mode, when getPaymentSession is NOT_FOUND.
   getCheckoutUrl: { service: "wallet-payments-service", method: "getCheckoutUrl" },
+  getVault: { service: "wallet-payments-service", method: "getVault" },
+  startCardSetup: { service: "wallet-payments-service", method: "startCardSetup" },
+  setDefaultCard: { service: "wallet-payments-service", method: "setDefaultCard" },
+  removeCard: { service: "wallet-payments-service", method: "removeCard" },
+  // The approve page's "Paying with … · change" (D-156 item 8): brand and last 4, no expiry.
+  listCards: { service: "wallet-payments-service", method: "listCards" },
   recordConsent: { service: "user-service", method: "recordConsent" },
   exportData: { service: "user-service", method: "exportData" },
   closeAccount: { service: "user-service", method: "closeAccount" },

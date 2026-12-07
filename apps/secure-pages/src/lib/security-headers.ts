@@ -9,13 +9,15 @@
  * api-gateway over its service binding (src/worker/secure-worker.ts); connect-src adds only
  * Turnstile and Stripe's API.
  *
- * Stripe (D-152, docs/SECURITY.md "Stripe on the pay page"): the pay-link page embeds Stripe's
- * Payment Element, so the origins Stripe.js needs are listed (Stripe's integration security guide,
- * "Content Security Policy", Stripe.js): its script, its frames (the card form, 3D Secure on
- * hooks.stripe.com) and its API. The CSP is one for every `/l/` page (the link's purpose is known
- * only in the browser), so what keeps Stripe.js off the PIN, setup and tracking pages is that only
- * the pay flow loads it (src/lib/stripe.ts, from src/components/PayForm.tsx; tested, and the E2E
- * tests check no other page requests it). Styles stay 'self': Stripe's frames style themselves.
+ * Stripe (D-152, D-156; docs/SECURITY.md "Stripe on the pay page and the Vault's add a card"): the
+ * pay-link page and the Vault's add a card embed Stripe's Payment Element, so the origins Stripe.js
+ * needs are listed (Stripe's integration security guide, "Content Security Policy", Stripe.js): its
+ * script, its frames (the card form, 3D Secure on hooks.stripe.com) and its API. The CSP is one for
+ * every `/l/` page (the link's purpose is known only in the browser), so what keeps Stripe.js off
+ * the PIN, setup and tracking pages is that only those two flows load it, after the tap to pay or
+ * the add-a-card PIN (src/lib/stripe.ts, from src/components/PayForm.tsx; tested, and the E2E tests
+ * check no other page requests it), and the Vault leaves its card form by loading the link again,
+ * so no PIN is typed where Stripe.js ran. Styles stay 'self': Stripe's frames style themselves.
  */
 
 export const TURNSTILE_ORIGIN = "https://challenges.cloudflare.com";
@@ -29,10 +31,10 @@ export const STRIPE_JS = ["https://js.stripe.com", "https://*.js.stripe.com"] as
 /** Stripe's frames: the Payment Element and, for 3D Secure, hooks.stripe.com. */
 export const STRIPE_FRAMES = [...STRIPE_JS, "https://hooks.stripe.com"] as const;
 
-/** Stripe's API, which Stripe.js calls from the page with the PaymentIntent's client secret. */
+/** Stripe's API, which Stripe.js calls with the PaymentIntent's or the SetupIntent's client secret. */
 export const STRIPE_API = "https://api.stripe.com";
 
-/** Stripe.js, pinned to the API version the wallet speaks (clover), loaded only by the pay flow. */
+/** Stripe.js, pinned to the wallet's API version (clover), loaded only by PayForm (pay, add a card). */
 export const STRIPE_SCRIPT = "https://js.stripe.com/clover/stripe.js";
 
 export interface CspOptions {

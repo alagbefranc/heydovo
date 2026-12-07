@@ -1,6 +1,6 @@
 "use client";
 
-import type { Locale } from "@heydovo/contracts";
+import type { LinkPurpose, Locale } from "@heydovo/contracts";
 import { Wordmark } from "@heydovo/ui";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -26,6 +26,7 @@ import {
   PrivacyFlow,
   VendorActionFlow,
 } from "./flows-simple";
+import { VaultFlow } from "./flows-vault";
 import { OtpStep } from "./steps";
 import { LegalLinks, LoadingScreen, MainButton, type SketchName, StateScreen } from "./ui";
 
@@ -62,17 +63,28 @@ const STATE_ART: Readonly<Record<FailureState, SketchName>> = {
   retry: "unplugged",
 };
 
+/**
+ * The Vault's own words where they differ: its link cannot text a reset link (startPinReset is for
+ * pin_approve links), so a lock or a needed reset says to ask Dovo in chat, and says nothing about
+ * payment links (D-156 item 6).
+ */
+const VAULT_STATE_BODY: Partial<Record<FailureState, keyof Messages>> = {
+  locked: "vaultLockedBody",
+  reset_required: "vaultResetRequiredBody",
+};
+
 function FailureScreen({
   state,
   t,
-  canRequestReset,
+  purpose,
 }: {
   state: FailureState;
   t: Messages;
-  canRequestReset: boolean;
+  purpose: LinkPurpose | undefined;
 }): ReactNode {
-  const [title, body] = STATE_TEXT[state];
-  if (canRequestReset && (state === "locked" || state === "reset_required")) {
+  const [title, stateBody] = STATE_TEXT[state];
+  const body = (purpose === "vault" ? VAULT_STATE_BODY[state] : undefined) ?? stateBody;
+  if (purpose === "pin_approve" && (state === "locked" || state === "reset_required")) {
     return <ResetLinkScreen title={t[title]} body={t[body]} art={STATE_ART[state]} />;
   }
   return <StateScreen title={t[title]} body={t[body]} art={STATE_ART[state]} />;
@@ -113,8 +125,8 @@ function Page({ view }: { view: LinkView }): ReactNode {
       return <FactorFlow />;
     case "retired":
       return <StateScreen title={t.retiredTitle} body={t.retiredBody} art="wallet" />;
-    case "not_ready":
-      return <StateScreen title={t.notReadyTitle} body={t.notReadyBody} art="hourglass" />;
+    case "vault":
+      return <VaultFlow />;
     case "invalid":
     default:
       // A purpose this build does not know (an answer newer than the page): never a blank page.
@@ -202,11 +214,26 @@ export function SecurePage({ initialLocale }: { initialLocale: Locale }): ReactN
   const pause = useCallback((state: FailureState, retry: () => void) => {
     setPaused({ state, retry });
   }, []);
+  // A full load, never a client-side step: Stripe.js, once loaded, stays in a document until it
+  // is left. `replace` keeps one history entry, as the token-free address replaced it.
+  const reopen = useCallback(() => {
+    if (token !== null) window.location.replace(`/l/${token}`);
+  }, [token]);
 
   const ctx: PageContext | null =
     api === null || view === null
       ? null
-      : { api, turnstile, t, locale, view: { ...view, locale }, fail, requireOtp, pause };
+      : {
+          api,
+          turnstile,
+          t,
+          locale,
+          view: { ...view, locale },
+          fail,
+          requireOtp,
+          pause,
+          reopen,
+        };
 
   let body: ReactNode;
   if (failure !== null && canRetry) {
@@ -225,9 +252,7 @@ export function SecurePage({ initialLocale }: { initialLocale: Locale }): ReactN
       </StateScreen>
     );
   } else if (failure !== null) {
-    body = (
-      <FailureScreen state={failure} t={t} canRequestReset={view?.purpose === "pin_approve"} />
-    );
+    body = <FailureScreen state={failure} t={t} purpose={view?.purpose} />;
   } else if (ctx === null) {
     body = <LoadingScreen label={t.loading} />;
   } else {

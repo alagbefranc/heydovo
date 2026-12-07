@@ -4,10 +4,12 @@ import { MESSAGES } from "../src/lib/i18n";
 import {
   CHALLENGE,
   DROPPED,
+  ONE_CARD,
   ORDER,
   PAGE,
   type Routes,
   TOKEN,
+  VISA,
   err,
   expectAccessible,
   expectNoCspViolations,
@@ -123,6 +125,7 @@ test("while the link resolves: the page's shape in grey, sized, and no CSP viola
   });
   await fakeServices(page, {
     [`${AUTH}/resolveLink`]: view("pin_approve", { amountCents: 4069 }),
+    ...ONE_CARD,
     "order-booking-service/getStatus": { body: ORDER },
   });
   // Registered last, so it answers first: resolveLink waits until the test lets it go.
@@ -153,6 +156,7 @@ test("no element of a page carries a style attribute from the server", async ({ 
 test("a long order keeps its main action in view, in the bar at the bottom", async ({ page }) => {
   await fakeServices(page, {
     [`${AUTH}/resolveLink`]: view("pin_approve", { amountCents: 4069 }),
+    ...ONE_CARD,
     "order-booking-service/getStatus": {
       body: {
         ...ORDER,
@@ -213,6 +217,7 @@ test.describe("PIN approve", () => {
     const csp = await watchCsp(page);
     const gw = await fakeServices(page, {
       [`${AUTH}/resolveLink`]: view("pin_approve", { amountCents: 4069 }),
+      ...ONE_CARD,
       "order-booking-service/getStatus": { body: ORDER },
       [`${AUTH}/verifyPin`]: (_b, n) => (n === 1 ? err("PIN_INCORRECT") : { body: { ok: true } }),
     });
@@ -246,7 +251,10 @@ test.describe("PIN approve", () => {
     await expectAccessible(page);
 
     const pinCalls = gw.calls.filter((c) => c.path === `${AUTH}/verifyPin`);
-    expect(pinCalls.map((c) => c.body)).toEqual([{ pin: "2580" }, { pin: "4826" }]);
+    expect(pinCalls.map((c) => c.body)).toEqual([
+      { pin: "2580", savedCardId: VISA },
+      { pin: "4826", savedCardId: VISA },
+    ]);
     for (const c of gw.calls) {
       expect(c.headers["x-link-token"]).toBe(TOKEN);
       expect(c.headers["x-turnstile-token"]).toMatch(/^ts-/);
@@ -266,6 +274,7 @@ test.describe("PIN approve", () => {
   test("a locked PIN shows the reset path, which texts a link", async ({ page }) => {
     const gw = await fakeServices(page, {
       [`${AUTH}/resolveLink`]: view("pin_approve", { pinState: "locked" }),
+      ...ONE_CARD,
       [`${AUTH}/startPinReset`]: { body: { expiresAt: "2026-12-04T23:00:00Z" } },
     });
     await page.goto(PAGE);
@@ -279,6 +288,7 @@ test.describe("PIN approve", () => {
   test("forgot PIN leads to one reset screen, then one sent screen", async ({ page }) => {
     await fakeServices(page, {
       [`${AUTH}/resolveLink`]: view("pin_approve", { amountCents: 4069 }),
+      ...ONE_CARD,
       "order-booking-service/getStatus": { body: ORDER },
       [`${AUTH}/startPinReset`]: { body: { expiresAt: "2026-12-04T23:00:00Z" } },
     });
@@ -294,6 +304,7 @@ test.describe("PIN approve", () => {
   test("a PIN locked on this try turns the page into the locked state", async ({ page }) => {
     await fakeServices(page, {
       [`${AUTH}/resolveLink`]: view("pin_approve", { amountCents: 4069 }),
+      ...ONE_CARD,
       "order-booking-service/getStatus": { body: ORDER },
       [`${AUTH}/verifyPin`]: err("PIN_LOCKED", 423),
     });
@@ -307,6 +318,7 @@ test.describe("PIN approve", () => {
   test("the PIN can be entered and approved with the keyboard only", async ({ page }) => {
     await fakeServices(page, {
       [`${AUTH}/resolveLink`]: view("pin_approve", { amountCents: 4069 }),
+      ...ONE_CARD,
       "order-booking-service/getStatus": { body: ORDER },
       [`${AUTH}/verifyPin`]: { body: { ok: true } },
     });
@@ -328,6 +340,7 @@ test.describe("PIN approve", () => {
     test(`refuses ${name}: no PIN is asked (golden rule 8)`, async ({ page }) => {
       const gw = await fakeServices(page, {
         [`${AUTH}/resolveLink`]: view("pin_approve", { amountCents: linkAmount }),
+        ...ONE_CARD,
         "order-booking-service/getStatus": { body: order },
       });
       await page.goto(PAGE);
@@ -344,6 +357,7 @@ test.describe("PIN approve", () => {
   }) => {
     const gw = await fakeServices(page, {
       [`${AUTH}/resolveLink`]: view("pin_approve", { amountCents: 4069 }),
+      ...ONE_CARD,
       "order-booking-service/getStatus": { body: ORDER },
       [`${AUTH}/verifyPin`]: (_b, n) =>
         n === 1 ? err("OTP_REQUIRED", 403) : { body: { ok: true } },
@@ -365,11 +379,43 @@ test.describe("PIN approve", () => {
     expect(gw.calls.filter((c) => c.path === `${AUTH}/verifyPin`)).toHaveLength(2);
   });
 
+  test("after the texted code, a dropped PIN answer is not sent again either (D-156 item 9)", async ({
+    page,
+  }) => {
+    const gw = await fakeServices(page, {
+      [`${AUTH}/resolveLink`]: view("pin_approve", { amountCents: 4069 }),
+      ...ONE_CARD,
+      "order-booking-service/getStatus": { body: ORDER },
+      [`${AUTH}/verifyPin`]: (_b, n) =>
+        n === 1 ? err("OTP_REQUIRED", 403) : n === 2 ? DROPPED : { body: { ok: true } },
+      [`${AUTH}/startOtp`]: CHALLENGE,
+      [`${AUTH}/verifyOtp`]: { body: { verified: true } },
+    });
+    await page.goto(PAGE);
+    await page.getByRole("button", { name: "Approve $40.69" }).click();
+    const pin = page.getByLabel(en.pinLabel, { exact: true });
+    await pin.fill("4826");
+    await page.getByRole("button", { name: "Confirm $40.69" }).click();
+    await page.getByRole("button", { name: en.otpSend }).click();
+    await page.getByLabel(en.otpLabel).fill("123456");
+    await page.getByRole("button", { name: en.otpVerify }).click();
+    // The PIN call run again after the code lost its answer: the step asks for the PIN, and no
+    // "Try again" holds it.
+    await expect(page.getByText(en.pinResend)).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: en.retryTitle })).toHaveCount(0);
+    expect(gw.calls.filter((c) => c.path === `${AUTH}/verifyPin`)).toHaveLength(2);
+    await pin.fill("4826");
+    await page.getByRole("button", { name: "Confirm $40.69" }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.approveDoneTitle);
+    expect(gw.calls.filter((c) => c.path === `${AUTH}/verifyPin`)).toHaveLength(3);
+  });
+
   test("a dropped PIN answer is not sent again: the PIN step asks for it again", async ({
     page,
   }) => {
     const gw = await fakeServices(page, {
       [`${AUTH}/resolveLink`]: view("pin_approve", { amountCents: 4069 }),
+      ...ONE_CARD,
       "order-booking-service/getStatus": { body: ORDER },
       [`${AUTH}/verifyPin`]: (_b, n) => (n === 1 ? DROPPED : { body: { ok: true } }),
     });
@@ -391,6 +437,7 @@ test.describe("PIN approve", () => {
   test("a dropped answer keeps the step: Try again sends the same call", async ({ page }) => {
     const gw = await fakeServices(page, {
       [`${AUTH}/resolveLink`]: view("pin_approve", { amountCents: 4069 }),
+      ...ONE_CARD,
       "order-booking-service/getStatus": (_b, n) => (n === 1 ? DROPPED : { body: ORDER }),
     });
     await page.goto(PAGE);
@@ -584,7 +631,9 @@ test("Stripe.js loads on no page but the pay flow's card form (D-152)", async ({
     if (/(^|\.)stripe\.com$/.test(new URL(r.url()).hostname)) stripe.push(r.url());
   });
   const pages: [string, Routes][] = [
-    ["pin_approve", { "order-booking-service/getStatus": { body: ORDER } }],
+    ["pin_approve", { "order-booking-service/getStatus": { body: ORDER }, ...ONE_CARD }],
+    // The Vault before "Add a card": its PIN step only.
+    ["vault", {}],
     ["track", { "order-booking-service/getStatus": { body: ORDER } }],
     ["setup", { [`${AUTH}/startOtp`]: CHALLENGE }],
     ["not_me", {}],
@@ -702,6 +751,7 @@ test.describe("French", () => {
     const csp = await watchCsp(page);
     await fakeServices(page, {
       [`${AUTH}/resolveLink`]: view("pin_approve", { locale: "fr", amountCents: 4069 }),
+      ...ONE_CARD,
       "order-booking-service/getStatus": { body: ORDER },
     });
     await page.goto(PAGE);
@@ -940,6 +990,49 @@ test.describe("PIN reset (D-076)", () => {
     await expectAccessible(page);
     const set = gw.calls.find((c) => c.path === `${AUTH}/setPin`);
     expect(set?.body).toEqual({ pin: "4826", pinConfirm: "4826", emailPass: "p".repeat(43) });
+  });
+
+  test("a rate-limited new PIN says to wait; Try again asks for it in the emptied, focused first field", async ({
+    page,
+  }) => {
+    const gw = await fakeServices(page, {
+      [`${AUTH}/resolveLink`]: view("pin_reset"),
+      [`${AUTH}/startEmailCode`]: { body: { expiresAt: "2026-12-04T23:00:00Z" } },
+      [`${AUTH}/finishEmailCode`]: {
+        body: { emailPass: "p".repeat(43), expiresAt: "2026-12-04T23:00:00Z" },
+      },
+      [`${AUTH}/setPin`]: (_b, n) => (n === 1 ? err("RATE_LIMITED", 429) : { body: { ok: true } }),
+    });
+    await page.goto(PAGE);
+    await page.getByRole("button", { name: en.resetUseEmail }).click();
+    await page.getByLabel(en.emailCodeLabel).fill("654321");
+    await page.getByRole("button", { name: en.continue }).click();
+    const first = page.getByLabel(en.pinLabel, { exact: true });
+    await first.fill("4826");
+    await page.getByLabel(en.pinConfirmLabel).fill("4826");
+    await page.getByRole("button", { name: en.pinSave }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.slowDownTitle);
+    await page.getByRole("button", { name: en.tryAgain }).click();
+    await expect(page.getByText(en.pinResend)).toBeVisible();
+    await expect(first).toBeFocused();
+    // The focused field says why it is empty.
+    await expect(first).toHaveAccessibleDescription(
+      new RegExp(en.pinResend.replace(/[.?]/g, "\\$&")),
+    );
+    await expect(first).toHaveValue("");
+    await expect(page.getByLabel(en.pinConfirmLabel)).toHaveValue("");
+    // Said once, on the focused field only.
+    await expect(page.getByLabel(en.pinConfirmLabel)).not.toHaveAttribute("aria-invalid", "true");
+    await expect(page.getByText(en.pinResend)).toHaveCount(1);
+    expect(gw.calls.filter((c) => c.path === `${AUTH}/setPin`)).toHaveLength(1);
+    await first.fill("4826");
+    await page.getByLabel(en.pinConfirmLabel).fill("4826");
+    await page.getByRole("button", { name: en.pinSave }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.resetDoneTitle);
+    expect(gw.calls.filter((c) => c.path === `${AUTH}/setPin`).map((c) => c.body)).toEqual([
+      { pin: "4826", pinConfirm: "4826", emailPass: "p".repeat(43) },
+      { pin: "4826", pinConfirm: "4826", emailPass: "p".repeat(43) },
+    ]);
   });
 
   test("with neither factor: the support message, and no PIN is set", async ({ page }) => {
