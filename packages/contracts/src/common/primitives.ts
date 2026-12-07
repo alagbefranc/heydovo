@@ -66,6 +66,12 @@ export const OrderRef = z
   .regex(/^[DPB]\d{4,6}$/)
   .meta({ id: "OrderRef" });
 
+/** A product order's ref only: D (delivery) or P (pickup), never a booking's B (D-158 item 3). */
+export const ProductOrderRef = z
+  .string()
+  .regex(/^[DP]\d{4,6}$/)
+  .meta({ id: "ProductOrderRef" });
+
 /** The customer's pickup code. Sensitive: sent once, in the "ready" chat message only. */
 /** At least one letter and one digit, so an ordinary word ("THANKS") is never a pickup code (D-048). */
 export const PickupCode = z

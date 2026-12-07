@@ -6,7 +6,7 @@ Every contract is a **v1 draft** until its service is built. "From" says where a
 `documented` (written in the docs), `designed` (worked out in this package) or `mixed`.
 A named type such as `Uuid`, `Cents` or `E164` is defined in `src/common`.
 
-Totals: 163 methods (74 web-facing), 92 events, 23 agent tools, 58 templates.
+Totals: 163 methods (74 web-facing), 92 events, 23 agent tools, 59 templates.
 
 ## admin-service
 
@@ -468,6 +468,7 @@ French copy reviewed by a native speaker: **no**. Words to confirm: RAMASSAGE, P
 | `booking.final_quote` | customer | { ref: OrderRef, vendorName: string, work: string, priceCents: PositiveCents, taxCents: Cents, totalCents: PositiveCents, payment: { kind: "card", brand: string, last4: string } \| { kind: "link" }, pointsCents?: PositiveCents } | confirm, decline | yes | – |
 | `order.cancelled` | customer | { ref: OrderRef, reason: "customer" \| "vendor_declined" \| "not_accepted" \| "vendor_cancelled" \| "delivery_failed" \| "unclaimed" \| "support", refundCents: Cents, refundTo: "wallet" \| "card" } | – | yes | – |
 | `refund.issued` | customer | { ref: OrderRef, amountCents: PositiveCents, refundTo: "wallet" \| "card" } | – | yes | – |
+| `payment.failed` | customer | { ref: ProductOrderRef } | – | yes | – |
 | `wallet.low_balance` | customer | { balanceCents: Cents } | – | yes | – |
 | `pin.locked` | customer | { resetUrl: HttpsUrl, expiresMinutes: int } | open_link | yes | – |
 | `pin.reset_hold` | customer | { capCents: PositiveCents, until: string } | – | – | – |

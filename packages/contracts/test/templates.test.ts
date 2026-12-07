@@ -28,6 +28,7 @@ const CUSTOMER_KEYS = [
   "booking.final_quote",
   "order.cancelled",
   "refund.issued",
+  "payment.failed",
   "wallet.low_balance",
   "pin.locked",
   "pin.reset_hold",
@@ -197,9 +198,9 @@ describe("template registry", () => {
     ).toBe(false);
   });
 
-  it("has exactly the 58 documented keys", () => {
+  it("has exactly the 59 documented keys", () => {
     expect(Object.keys(TEMPLATES).sort()).toEqual([...CUSTOMER_KEYS, ...VENDOR_KEYS].sort());
-    expect(ALL_TEMPLATES).toHaveLength(58);
+    expect(ALL_TEMPLATES).toHaveLength(59);
   });
 
   it("puts each key in the right audience", () => {
@@ -511,6 +512,85 @@ describe("customer templates", () => {
         expect(renderAny(TEMPLATES[key], "fr", vars).text).toContain("une personne");
       }
     }
+  });
+
+  describe("card payments approved with the PIN, never a wallet (D-089, D-158 item 3)", () => {
+    const textsOf = (key: "pin.locked" | "pin.reset_hold", locale: "en" | "fr") =>
+      validOf(key).flatMap((vars) => {
+        const out = renderAny(TEMPLATES[key], locale, vars);
+        return [out.text, ...(out.rich ? [out.rich.text] : [])];
+      });
+
+    it.each(["pin.locked", "pin.reset_hold"] as const)("%s says what the PIN pays for", (key) => {
+      for (const text of textsOf(key, "en")) {
+        expect(text).toContain("card payments approved with your PIN");
+        expect(text).not.toMatch(/wallet/i);
+      }
+      for (const text of textsOf(key, "fr")) {
+        expect(text).toContain("paiements par carte approuvés avec votre NIP");
+        expect(text).not.toMatch(/portefeuille/i);
+      }
+    });
+
+    it("pin.locked says a one-time payment link still works, plain and rich", () => {
+      const def = TEMPLATES["pin.locked"];
+      const vars = { resetUrl: "https://heydovo.com/l/reset-token", expiresMinutes: 15 };
+      const en = renderAny(def, "en", vars);
+      const fr = renderAny(def, "fr", vars);
+      expect(en.text).toBe(
+        "Your PIN is locked after too many wrong tries, so card payments approved with your PIN are paused. One-time payment links still work. To unlock, set a new PIN on this secure page: https://heydovo.com/l/reset-token (expires in 15 min).",
+      );
+      expect(en.rich?.text).toBe(
+        "Your PIN is locked after too many wrong tries, so card payments approved with your PIN are paused. One-time payment links still work. Set a new PIN on our secure page. The link expires in 15 min.",
+      );
+      expect(fr.text).toBe(
+        "Votre NIP est bloqué après trop d'essais incorrects, donc les paiements par carte approuvés avec votre NIP sont suspendus. Les liens de paiement à usage unique fonctionnent toujours. Pour le débloquer, choisissez un nouveau NIP sur cette page sécurisée : https://heydovo.com/l/reset-token (expire dans 15 min).",
+      );
+      expect(fr.rich?.text).toBe(
+        "Votre NIP est bloqué après trop d'essais incorrects, donc les paiements par carte approuvés avec votre NIP sont suspendus. Les liens de paiement à usage unique fonctionnent toujours. Choisissez un nouveau NIP sur notre page sécurisée. Le lien expire dans 15 min.",
+      );
+    });
+
+    it("pin.reset_hold sends a whole order that would go over the cap to a payment link, never a split (D-089 item 4)", () => {
+      expect(
+        renderAny(TEMPLATES["pin.reset_hold"], "en", { capCents: 5000, until: "3:42 pm tomorrow" })
+          .text,
+      ).toBe(
+        "Because your PIN was changed recently, card payments approved with your PIN are limited to $50.00 in total until 3:42 pm tomorrow. An order that would go over that is paid in full with a secure payment link.",
+      );
+      expect(
+        renderAny(TEMPLATES["pin.reset_hold"], "fr", { capCents: 5000, until: "demain à 15 h 42" })
+          .text,
+      ).toBe(
+        "Comme votre NIP a été changé récemment, les paiements par carte approuvés avec votre NIP sont limités à 50,00\u00a0$ au total jusqu'à demain à 15 h 42. Une commande qui ferait dépasser ce montant se paie au complet avec un lien de paiement sécurisé.",
+      );
+    });
+  });
+
+  describe("payment.failed (D-158 item 3)", () => {
+    it("names the order, says nothing was charged, and asks no yes-or-no question", () => {
+      const def = TEMPLATES["payment.failed"];
+      const en = renderAny(def, "en", { ref: "D4821" }).text;
+      const fr = renderAny(def, "fr", { ref: "D4821" }).text;
+      expect(en).toBe(
+        "The payment for order D4821 didn't go through, so nothing was charged and the order won't go ahead. If you still want it, just tell me and I'll set it up again.",
+      );
+      expect(fr).toBe(
+        "Le paiement de la commande D4821 n'a pas abouti, donc rien n'a été débité et la commande ne sera pas traitée. Si vous la voulez toujours, dites-le-moi et je la préparerai de nouveau.",
+      );
+      // It asks no question, so it never invites a bare "yes" (a summary waiting for its yes
+      // may be open, D-158).
+      expect(en).not.toContain("?");
+      expect(fr).not.toContain("?");
+    });
+
+    it("takes only the ref, carries no link and can go out after the 24-hour window", () => {
+      const def = TEMPLATES["payment.failed"];
+      expect(Object.keys(shapeOf(def))).toEqual(["ref"]);
+      expect(def.rich).toBeUndefined();
+      expect(def.whatsappUtility).toBe(true);
+      expect(def.sensitiveVars).toEqual([]);
+    });
   });
 
   describe("cancel.confirm", () => {

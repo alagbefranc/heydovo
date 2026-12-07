@@ -306,6 +306,10 @@ export const TEMPLATE_FIXTURES: {
       { ref: "D4821", amountCents: "8.99", refundTo: "card" },
     ],
   },
+  "payment.failed": {
+    valid: [{ ref: "D4821" }, { ref: "P4821" }],
+    invalid: [{ ref: "4821" }, { ref: "B4821" }, { ref: "D4821", amountCents: 899 }],
+  },
   "wallet.low_balance": {
     valid: [{ balanceCents: 420 }, { balanceCents: 0 }],
     invalid: [{ balanceCents: -1 }, { balanceCents: 4.2 }],

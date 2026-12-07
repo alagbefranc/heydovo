@@ -1,6 +1,14 @@
 import { z } from "zod";
 
-import { Cents, HttpsUrl, OrderRef, PickupCode, PositiveCents, text } from "../common/primitives";
+import {
+  Cents,
+  HttpsUrl,
+  OrderRef,
+  PickupCode,
+  PositiveCents,
+  ProductOrderRef,
+  text,
+} from "../common/primitives";
 import { defineTemplates, money, template } from "./define";
 
 /**
@@ -764,6 +772,30 @@ export const customerTemplates = defineTemplates({
     whatsappUtility: true,
   }),
 
+  "payment.failed": template({
+    audience: "customer",
+    /**
+     * An order that order-booking failed because its own payment link failed for good
+     * (`payment.failed`, `method: "link"`: a delayed payment that failed at the bank,
+     * `async_payment_failed`, or too many declines, `too_many_declines`; D-158 item 3). Nothing
+     * was charged. The sender texts it only once order-booking's `getStatus` answers FAILED for
+     * that order: the wallet sends the same event for an over-cap extra's link (same `refType`, no
+     * part named), which fails nothing, and for a booking's link, which order-booking does not act
+     * on. It asks no yes-or-no question, and agent-orchestrator must never take a reply to it as
+     * consent to any summary (to be built and tested in step 7b); asked to, Dovo makes a new
+     * draft and a new summary (the old summary is never reused). `ref` is an order's only (D or
+     * P): order-booking fails no booking on this event.
+     */
+    vars: z.strictObject({ ref: ProductOrderRef }),
+    text: {
+      en: (v) =>
+        `The payment for order ${v.ref} didn't go through, so nothing was charged and the order won't go ahead. If you still want it, just tell me and I'll set it up again.`,
+      fr: (v) =>
+        `Le paiement de la commande ${v.ref} n'a pas abouti, donc rien n'a été débité et la commande ne sera pas traitée. Si vous la voulez toujours, dites-le-moi et je la préparerai de nouveau.`,
+    },
+    whatsappUtility: true,
+  }),
+
   // Going with the balance (D-089, D-156): never sent; removed once no caller names it.
   "wallet.low_balance": template({
     audience: "customer",
@@ -782,16 +814,16 @@ export const customerTemplates = defineTemplates({
     vars: z.strictObject({ resetUrl: HttpsUrl, expiresMinutes: Minutes }),
     text: {
       en: (v) =>
-        `Your PIN is locked after too many wrong tries, so wallet payments are paused. Card payment links still work. To unlock, set a new PIN on this secure page: ${v.resetUrl} (expires in ${v.expiresMinutes} min).`,
+        `Your PIN is locked after too many wrong tries, so card payments approved with your PIN are paused. One-time payment links still work. To unlock, set a new PIN on this secure page: ${v.resetUrl} (expires in ${v.expiresMinutes} min).`,
       fr: (v) =>
-        `Votre NIP est bloqué après trop d'essais incorrects, donc les paiements par portefeuille sont suspendus. Les liens de paiement par carte fonctionnent toujours. Pour le débloquer, choisissez un nouveau NIP sur cette page sécurisée : ${v.resetUrl} (expire dans ${v.expiresMinutes} min).`,
+        `Votre NIP est bloqué après trop d'essais incorrects, donc les paiements par carte approuvés avec votre NIP sont suspendus. Les liens de paiement à usage unique fonctionnent toujours. Pour le débloquer, choisissez un nouveau NIP sur cette page sécurisée : ${v.resetUrl} (expire dans ${v.expiresMinutes} min).`,
     },
     rich: {
       text: {
         en: (v) =>
-          `Your PIN is locked after too many wrong tries, so wallet payments are paused. Card payment links still work. Set a new PIN on our secure page. The link expires in ${v.expiresMinutes} min.`,
+          `Your PIN is locked after too many wrong tries, so card payments approved with your PIN are paused. One-time payment links still work. Set a new PIN on our secure page. The link expires in ${v.expiresMinutes} min.`,
         fr: (v) =>
-          `Votre NIP est bloqué après trop d'essais incorrects, donc les paiements par portefeuille sont suspendus. Les liens de paiement par carte fonctionnent toujours. Choisissez un nouveau NIP sur notre page sécurisée. Le lien expire dans ${v.expiresMinutes} min.`,
+          `Votre NIP est bloqué après trop d'essais incorrects, donc les paiements par carte approuvés avec votre NIP sont suspendus. Les liens de paiement à usage unique fonctionnent toujours. Choisissez un nouveau NIP sur notre page sécurisée. Le lien expire dans ${v.expiresMinutes} min.`,
       },
       buttons: [{ kind: "open_link", label: { en: "Set a new PIN", fr: "Nouveau NIP" } }],
     },
@@ -807,9 +839,9 @@ export const customerTemplates = defineTemplates({
     }),
     text: {
       en: (v) =>
-        `Because your PIN was changed recently, wallet payments are limited to ${money(v.capCents, "en")} in total until ${v.until}. Anything above that is paid by card with a secure link.`,
+        `Because your PIN was changed recently, card payments approved with your PIN are limited to ${money(v.capCents, "en")} in total until ${v.until}. An order that would go over that is paid in full with a secure payment link.`,
       fr: (v) =>
-        `Comme votre NIP a été changé récemment, les paiements par portefeuille sont limités à ${money(v.capCents, "fr")} au total jusqu'à ${v.until}. Le reste se paie par carte avec un lien sécurisé.`,
+        `Comme votre NIP a été changé récemment, les paiements par carte approuvés avec votre NIP sont limités à ${money(v.capCents, "fr")} au total jusqu'à ${v.until}. Une commande qui ferait dépasser ce montant se paie au complet avec un lien de paiement sécurisé.`,
     },
   }),
 
