@@ -3,13 +3,11 @@
  * whose host is not listed when it arrives, and the secure tracking page checks again before it
  * forwards, so a forged or changed provider URL can never make our link an open redirect.
  * Exact hosts only (no subdomains, no suffix match). `direct-order.uber.com` is the host staging's
- * Uber Direct deliveries carry (checked in staging delivery.deliveries, 2026-12-05);
- * `www.ubereats.com` is Uber's customer tracking site.
+ * Uber Direct deliveries carry (checked in staging delivery.deliveries, 2026-12-05). Hey Dovo
+ * uses Uber Direct, not Uber Eats, so `www.ubereats.com` is not listed (owner, 2026-12-07, D-153
+ * amendment); another host is added only with the owner's OK once a real delivery shows it.
  */
-export const COURIER_TRACKING_HOSTS: ReadonlySet<string> = new Set([
-  "direct-order.uber.com",
-  "www.ubereats.com",
-]);
+export const COURIER_TRACKING_HOSTS: ReadonlySet<string> = new Set(["direct-order.uber.com"]);
 
 /** Printable ASCII only, no backslash. */
 const PLAIN_URL = /^[\x21-\x5b\x5d-\x7e]{1,2048}$/;

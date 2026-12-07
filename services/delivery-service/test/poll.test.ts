@@ -51,14 +51,14 @@ describe("the staging poller (D-151)", () => {
     t.uber.control.get = atUber("assigned", {
       courierFirstName: "Robo",
       etaAt: new Date(START + 40 * 60_000),
-      trackingUrl: "https://www.ubereats.com/orders/polled",
+      trackingUrl: "https://direct-order.uber.com/orders/polled",
     });
     await t.h.runMinutely(uuidv7());
     expect(t.uber.calls.get).toEqual(["del_fake1"]);
     expect(t.memory.state.deliveries[0]).toMatchObject({
       status: "assigned",
       courierFirstName: "Robo",
-      trackingUrl: "https://www.ubereats.com/orders/polled",
+      trackingUrl: "https://direct-order.uber.com/orders/polled",
     });
     expect(t.events("delivery.assigned")[0]?.data).toMatchObject({
       deliveryId: out.deliveryId,

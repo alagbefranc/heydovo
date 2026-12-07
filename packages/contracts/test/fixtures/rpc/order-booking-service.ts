@@ -244,7 +244,7 @@ export const orderBookingRpcFixtures: RpcFixtures<typeof orderBookingMethods> = 
           lines: [sample.line],
           totals: sample.totals,
           etaAt: sample.later,
-          courierTrackingUrl: "https://www.ubereats.com/orders/abc",
+          courierTrackingUrl: "https://direct-order.uber.com/orders/abc",
           timeline: [{ status: "CONFIRMED", at: sample.time }],
         },
         {

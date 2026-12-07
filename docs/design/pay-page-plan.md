@@ -35,7 +35,7 @@ wallet-payments-service:
 order-booking-service (D-153):
 - New `getTrackLink` on AgentApi: kind write, callers ["agent-orchestrator"]; input {refId: Uuid, userId: Uuid, idempotencyKey}; output {url: HttpsUrl, expiresAt: IsoUtc}, sensitiveOutput ["url"]; errors NOT_FOUND, UNAVAILABLE.
 common (D-153):
-- `COURIER_TRACKING_HOSTS` (exact hosts) and `isCourierTrackingUrl(url)`; shared by delivery-service and secure-pages. Start with `www.ubereats.com`; confirm real hosts from staging delivery.deliveries.tracking_url (the staging test app gave `direct-order.uber.com`).
+- `COURIER_TRACKING_HOSTS` (exact hosts) and `isCourierTrackingUrl(url)`; shared by delivery-service and secure-pages. Start with `www.ubereats.com` (superseded: removed 2026-12-07, Hey Dovo uses Uber Direct, not Uber Eats; only `direct-order.uber.com` is listed, D-153 amendment); confirm real hosts from staging delivery.deliveries.tracking_url (the staging test app gave `direct-order.uber.com`).
 No change: link purposes (pay_link, track reused), events, resolveLink. Templates: delivery.picked_up unchanged (trackUrl carries our link); confirm.pay_link optional wording "Review your order and pay $X here: …" / "Vérifiez votre commande et payez X $ ici : …".
 
 ## Stripe design: PaymentIntent, capture_method manual (not Checkout custom mode)
