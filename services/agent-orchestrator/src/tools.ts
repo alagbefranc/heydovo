@@ -4,13 +4,16 @@ import type { IncomingMessage } from "@heydovo/sdk";
 
 import { checkConsent } from "./consent";
 import type { Logger } from "./lib/logger";
+import { uuidv7 } from "./lib/ids";
 import { fromTemplate } from "./messages";
+import { expiresMinutes, linkUsable, withUrlDigest } from "./notices";
 import { scrub } from "./prompt";
 import type { Outgoing } from "./messages";
 import type { Services } from "./services";
 import { handleFor, idFor, keepPrice } from "./state";
 import type { ConversationState, PendingSummary } from "./state";
 import type { RelayTool, UserProfile } from "./types";
+import { vaultLinkRefusal } from "./vault";
 
 /**
  * The tool registry (this folder's CLAUDE.md, "Flow per inbound message" step 5). Each entry: the
@@ -26,6 +29,7 @@ import type { RelayTool, UserProfile } from "./types";
 export const PHASE1_TOOLS = [
   "save_onboarding_field",
   "send_setup_link",
+  "show_vault",
   "search_products",
   "search_services",
   "get_delivery_quote",
@@ -326,17 +330,32 @@ async function sendSummary(ctx: ToolContext, status: string): Promise<ToolResult
 type Draft = Awaited<ReturnType<NonNullable<Services["orders"]>["createDraft"]>>;
 
 /**
- * summary.product's variables from order-booking's draft (§4): its own lines, totals and plan.
- * D-134 names a saved card by brand and last four digits, which no method gives us yet, so a
- * card plan has no summary (undefined) and every summary is a payment link until one does.
+ * How a draft's total is paid, for its summary's payment line (D-134, D-156; a saved card or a
+ * link, never both, D-089 item 4): a link plan by secure link; a PIN plan on the saved card the
+ * draft names, by brand and last four digits (order-booking's `savedCard`, from its step 6). A PIN
+ * plan without its card, or a plan split between the two, has no summary (undefined).
  */
+function paymentOf(draft: {
+  paymentPlan: { walletCents: number; linkCents: number };
+  savedCard?: { brand: string; last4: string } | undefined;
+}): { kind: "link" } | { kind: "card"; brand: string; last4: string } | undefined {
+  const { walletCents, linkCents } = draft.paymentPlan;
+  if (walletCents === 0) return { kind: "link" };
+  if (linkCents === 0 && walletCents > 0 && draft.savedCard !== undefined) {
+    return { kind: "card", brand: draft.savedCard.brand, last4: draft.savedCard.last4 };
+  }
+  return undefined;
+}
+
+/** summary.product's variables from order-booking's draft (§4): its own lines, totals and plan. */
 export function productSummaryVars(
   draft: Draft,
   pickup: { line1: string; city: string } | undefined,
   locale: "en" | "fr",
   now: number,
 ): Record<string, unknown> | undefined {
-  if (draft.paymentPlan.walletCents > 0 || draft.lines.length > 10) return undefined;
+  const payment = paymentOf(draft);
+  if (payment === undefined || draft.lines.length > 10) return undefined;
   if (draft.fulfilment === "pickup" && pickup === undefined) return undefined;
   const fr = locale === "fr";
   const t = draft.totals;
@@ -361,7 +380,7 @@ export function productSummaryVars(
     serviceFeeCents: t.serviceFeeCents,
     taxCents: t.taxCents,
     totalCents: t.totalCents,
-    payment: { kind: "link" },
+    payment,
   };
 }
 
@@ -421,13 +440,14 @@ export function slotLabel(startIso: string, endIso: string, zone: string, locale
   return `${day}, ${time.format(new Date(startIso))}–${time.format(new Date(endIso))}`;
 }
 
-/** summary.booking's variables from order-booking's booking draft (§4); a card plan: none (D-134). */
+/** summary.booking's variables from order-booking's booking draft (§4), paid as `paymentOf` says. */
 export function bookingSummaryVars(
   draft: BookingDraft,
   zone: string,
   locale: "en" | "fr",
 ): Record<string, unknown> | undefined {
-  if (draft.paymentPlan.walletCents > 0) return undefined;
+  const payment = paymentOf(draft);
+  if (payment === undefined) return undefined;
   const t = draft.totals;
   return {
     vendorName: draft.vendorName.slice(0, 80),
@@ -437,7 +457,7 @@ export function bookingSummaryVars(
     serviceFeeCents: t.serviceFeeCents,
     taxCents: t.taxCents,
     totalCents: t.totalCents,
-    payment: { kind: "link" },
+    payment,
   };
 }
 
@@ -551,6 +571,10 @@ const RUNNERS: { [N in Phase1Tool]: (args: Args<N>, ctx: ToolContext) => Promise
     const profile = await ctx.profile();
     if (profile === undefined) return fail("account_unavailable");
     if (profile.verifiedAt !== undefined) return fail("already_set_up");
+    // Once per turn: a second call in the same turn would re-key the link just texted.
+    if (ctx.outgoing.some((m) => m.source === "onboarding.setup_link")) {
+      return { result: { ok: true, status: "link_sent" }, endTurn: true };
+    }
     if (ctx.services.auth === undefined || ctx.services.user === undefined)
       return fail("unavailable");
     // The chat steps first (§10): a first name and a saved address. user-service does not check it.
@@ -573,7 +597,70 @@ const RUNNERS: { [N in Phase1Tool]: (args: Args<N>, ctx: ToolContext) => Promise
     ctx.outgoing.push({
       ...fromTemplate("onboarding.setup_link", ctx.state.locale, { url: link.url }),
       linkButton: { label: ctx.state.locale === "fr" ? "Ouvrir" : "Open", url: link.url },
+      // A redelivered turn re-keys this link: its new text must not be dropped as a repeat.
+      sendKey: await withUrlDigest(`${ctx.keyBase}:setup`, link.url),
     });
+    return { result: { ok: true, status: "link_sent" }, endTurn: true };
+  },
+
+  /**
+   * "Show my Vault" (D-156 item 2): the wallet's `createVaultLink` (the `vault` link, 15 minutes,
+   * minted at auth-security) for the verified sender, texted by our code in `vault.link`; the model
+   * gets a status, never the link, which is stored nowhere. Off (VAULT_ENABLED) or the wallet not
+   * bound: `vault_unavailable`. Keyed by the inbound message, so a redelivered turn re-keys the same
+   * link (the earlier token dies), and its text goes under a key naming the URL, so the gateway
+   * sends the new one rather than drop it as a repeat; IDEMPOTENCY_KEY_REUSED (that link expired or
+   * was voided) is asked once more under a new key. Once per turn: a second call in the same turn
+   * would re-key the link just texted. A summary or cancel offer still waiting is withdrawn when the
+   * link goes (as for a `payment.failed` text): a later "ok" answers the Vault text, never them, and
+   * the default card may change in the Vault. The refusals the model can explain become statuses
+   * (prompt rule 18).
+   */
+  async show_vault(_args, ctx) {
+    const profile = await verified(ctx);
+    if (!isProfile(profile)) return profile;
+    if (ctx.outgoing.some((m) => m.source === "vault.link")) {
+      return { result: { ok: true, status: "link_sent" }, endTurn: true };
+    }
+    const vault = ctx.services.vault;
+    if (vault === undefined) return fail("vault_unavailable");
+    const ask = (idempotencyKey: string) =>
+      vault.createVaultLink(
+        { userId: profile.userId, idempotencyKey },
+        { correlationId: ctx.correlationId },
+      );
+    let link;
+    try {
+      link = await ask(`${ctx.keyBase}:vault`).catch((error: unknown) => {
+        if (error instanceof RpcError && error.code === "IDEMPOTENCY_KEY_REUSED") return undefined;
+        throw error;
+      });
+      // The link under this key expired or was voided (IDEMPOTENCY_KEY_REUSED), or a turn run
+      // again near its end re-keyed it with under a minute left (its earlier token now dead): one
+      // fresh link under a new key instead.
+      if (link === undefined || !linkUsable(link.expiresAt, ctx.now)) {
+        link = await ask(`${ctx.keyBase}:vault:${uuidv7()}`);
+      }
+    } catch (error) {
+      if (error instanceof RpcError) {
+        if (error.code === "IDEMPOTENCY_KEY_REUSED") return fail("unavailable");
+        const status = vaultLinkRefusal(error.code);
+        if (status !== undefined) return fail(status);
+      }
+      throw error;
+    }
+    if (!linkUsable(link.expiresAt, ctx.now)) return fail("unavailable");
+    const fr = ctx.state.locale === "fr";
+    ctx.outgoing.push({
+      ...fromTemplate("vault.link", ctx.state.locale, {
+        url: link.url,
+        expiresMinutes: expiresMinutes(link.expiresAt, ctx.now),
+      }),
+      linkButton: { label: fr ? "Ouvrir mon coffre" : "Open my Vault", url: link.url },
+      sendKey: await withUrlDigest(`${ctx.keyBase}:vault`, link.url),
+    });
+    delete ctx.state.pending;
+    delete ctx.state.pendingCancel;
     return { result: { ok: true, status: "link_sent" }, endTurn: true };
   },
 

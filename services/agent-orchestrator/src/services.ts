@@ -6,6 +6,7 @@ import {
   orderBookingMethods,
   userServiceMethods,
   vendorServiceMethods,
+  walletPaymentsMethods,
 } from "@heydovo/contracts";
 import type { RelayModel } from "@heydovo/contracts";
 import { createRpcClient } from "@heydovo/sdk";
@@ -18,7 +19,8 @@ import type { RelayMessage, RelayRefusal, RelayTool, RelayToolCall } from "./typ
  * catalogue-quotes (CATALOGUE → AgentOrchestratorApi), order-booking (ORDER_BOOKING → AgentApi),
  * user-service (USER_SERVICE → AgentApi), auth-security (AUTH_SECURITY → AgentApi; links only),
  * vendor-service (VENDOR_SERVICE → AgentApi: pickup locations) and delivery-service (DELIVERY, its
- * default entrypoint: quotes).
+ * default entrypoint: quotes), and the wallet (WALLET → AgentApi: `createVaultLink` only, D-156
+ * item 2), the last only while VAULT_ENABLED is exactly "true" (D-158 item 2).
  * A binding that is missing is `undefined`, and every tool that needs it answers "unavailable".
  */
 
@@ -32,7 +34,11 @@ const clients = (bindings: Record<string, unknown>) => {
   const orders = stub("ORDER_BOOKING");
   const vendor = stub("VENDOR_SERVICE");
   const delivery = stub("DELIVERY");
+  const wallet = bindings["VAULT_ENABLED"] === "true" ? stub("WALLET") : undefined;
   return {
+    vault:
+      wallet &&
+      createRpcClient(walletPaymentsMethods, wallet, { caller, methods: ["createVaultLink"] }),
     vendor:
       vendor &&
       createRpcClient(vendorServiceMethods, vendor, {

@@ -17,7 +17,7 @@ import { loadEnv, serviceNameOf } from "./lib/env";
 import { uuidv7 } from "./lib/ids";
 import { createLogger } from "./lib/logger";
 import type { Logger } from "./lib/logger";
-import { fromTemplate } from "./messages";
+import { fromTemplate, sendKeyFor } from "./messages";
 import type { Outgoing } from "./messages";
 import { PROMPT_VERSION, systemPrompt } from "./prompt";
 import { outbox, publish } from "./publisher";
@@ -39,6 +39,7 @@ import { runTurn } from "./turn";
 import type { Inbound, TurnOutcome } from "./turn";
 import { updateFor, wantsTrackLink } from "./updates";
 import type { StatusFacts, UpdateEvent } from "./updates";
+import type { VerifiedEvent } from "./vault";
 
 /**
  * One conversation per sender (key = E.164). Messages for one number run one at a time, in order
@@ -91,6 +92,13 @@ export interface NoticeInput {
 /** `no_link`: auth-security made no `pin_reset` link (a live one already, frozen, the cap). */
 export type NoticeResult = NotifyResult | "no_link";
 
+/**
+ * The Vault offer's outcome. `busy`: a summary or a cancel offer waits for a yes, which the offer
+ * would make ambiguous; `not_offered`: user-service did not move the person to VAULT_OFFERED (it
+ * refuses that step until its own PR, step 8, or the person is past it) or the flag is off.
+ */
+export type OfferResult = "sent" | "duplicate" | "no_number" | "not_owner" | "busy" | "not_offered";
+
 /** A key-safe digest of the provider's message id (any characters) for idempotency keys. */
 export async function keyBaseFor(providerMessageId: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(providerMessageId));
@@ -128,6 +136,11 @@ export class ConversationDO extends DurableObject<Env> {
   /** One PIN notice (src/notices.ts), at most once per event. */
   async notice(input: NoticeInput): Promise<NoticeResult> {
     return this.queued(() => this.tell(input));
+  }
+
+  /** The Vault offer after sign-up (D-158 item 1), at most once per event. */
+  async offerVault(input: { event: VerifiedEvent }): Promise<OfferResult> {
+    return this.queued(() => this.offer(input.event));
   }
 
   /** Erasure (`user.closed`, §22): everything this object holds, and its alarm. */
@@ -206,8 +219,23 @@ export class ConversationDO extends DurableObject<Env> {
       if (handoffBefore.userId !== undefined) state.handoffUserId = handoffBefore.userId;
       outcome.outgoing = [fromTemplate("error.generic", state.locale, {})];
     }
+    // A Vault link withdraws a summary or cancel offer still waiting (src/tools.ts `show_vault`):
+    // that is stored before the text goes, so a turn run again after a failed write, which may text
+    // no link, never leaves them approvable behind a Vault text the customer already holds.
+    if (outcome.outgoing.some((m) => m.source === "vault.link")) {
+      const before = await this.ctx.storage.get<ConversationState>("state");
+      if (
+        before !== undefined &&
+        (before.pending !== undefined || before.pendingCancel !== undefined)
+      ) {
+        delete before.pending;
+        delete before.pendingCancel;
+        await this.ctx.storage.put("state", before);
+      }
+    }
     // Sent before the state is stored: if a send fails, the event is retried and the turn runs
-    // again (the queue's idempotency keys make a repeated send of the same reply a no-op).
+    // again. A repeated send of the same reply is a no-op under its key; a message carrying a link
+    // the run again re-keys goes under a key naming the new link (`sendKey`), so it is sent.
     await this.send(input.phoneE164, input.correlationId, outcome.outgoing, keyBase, state.locale);
     state.recent = [...state.recent, input.inbound.providerMessageId].slice(-RECENT_IDS);
     await this.ctx.storage.put("state", state);
@@ -486,6 +514,78 @@ export class ConversationDO extends DurableObject<Env> {
   }
 
   /**
+   * `onboarding.vault_offer` (D-158 item 1, D-091 item 3): only while nothing waits for a yes and no
+   * person has the conversation (a handoff), to the person still holding this number, just verified
+   * (step VERIFIED), and only once user-service has moved them to
+   * VAULT_OFFERED (so the step and the text go together; refused today, step 8). The text joins the
+   * model's history (our own words), so a "yes" next is read as "show my Vault" (prompt rule 18).
+   */
+  private async offer(event: VerifiedEvent): Promise<OfferResult> {
+    const state = await this.ctx.storage.get<ConversationState>("state");
+    const phone = await this.ctx.storage.get<string>("phone");
+    if (state === undefined || phone === undefined) return "no_number";
+    if (this.env.VAULT_ENABLED !== "true") return "not_offered";
+    const mark = `ev:${event.id}`;
+    if (state.recent.includes(mark)) return "duplicate";
+    if (state.pending !== undefined || state.pendingCancel !== undefined || state.handoff) {
+      return "busy";
+    }
+    const user = servicesFrom(this.env).user;
+    if (user === undefined) return "not_offered";
+    // The number's holder is still this person, just verified: VERIFIED is the step the offer
+    // follows (§10), so a replayed or late event offers nothing to someone already past it.
+    const holder = await user
+      .getByPhone({ phoneE164: phone }, { correlationId: event.correlationId })
+      .catch((error: unknown) => {
+        if (error instanceof RpcError && error.code === "NOT_FOUND") return undefined;
+        throw error;
+      });
+    if (holder?.userId !== event.userId || holder.status === "closed") return "not_owner";
+    // This event's own retry after the step moved (a send or a write failed): the step is then
+    // VAULT_OFFERED, set by this event, and the same-key call below answers as the first did.
+    const resuming =
+      holder.onboardingStep === "VAULT_OFFERED" &&
+      (await this.ctx.storage.get<string>("vault-offer")) === event.id;
+    if (
+      holder.verifiedAt === undefined ||
+      holder.status !== "active" ||
+      (holder.onboardingStep !== "VERIFIED" && !resuming)
+    ) {
+      return "not_offered";
+    }
+    // Noted before the step moves, and cleared with the event's mark once the text has gone.
+    await this.ctx.storage.put("vault-offer", event.id);
+    try {
+      await user.setOnboardingStep(
+        {
+          userId: event.userId,
+          step: "VAULT_OFFERED",
+          idempotencyKey: `ao-ev-${event.id}:vault_offered`,
+        },
+        { correlationId: event.correlationId },
+      );
+    } catch (error) {
+      if (error instanceof RpcError && error.code === "INVALID_TRANSITION") {
+        await this.ctx.storage.delete("vault-offer");
+        return "not_offered";
+      }
+      throw error;
+    }
+    const message = fromTemplate("onboarding.vault_offer", state.locale, {});
+    await this.send(phone, event.correlationId, [message], `ao-ev-${event.id}`, state.locale);
+    commitHistory(state, withOurText(state.history, message.text), Date.now());
+    state.seq += 1;
+    state.recent = [...state.recent, mark].slice(-RECENT_IDS);
+    // One write (no await between): the event marked and its offer note gone together.
+    await Promise.all([
+      this.ctx.storage.put("state", state),
+      this.ctx.storage.delete("vault-offer"),
+    ]);
+    await this.ctx.storage.setAlarm(Date.now() + RETAIN_MS);
+    return "sent";
+  }
+
+  /**
    * auth-security's `pin_reset` link for a locked PIN, stored nowhere (link tokens are hashed at
    * rest, docs/SECURITY.md): a retry asks again with the same key and gets the same link with a
    * fresh token and its first expiry (`linkKeyBase`). Undefined when auth-security makes none now
@@ -585,7 +685,7 @@ export class ConversationDO extends DurableObject<Env> {
         version: 1,
         occurredAt: new Date().toISOString(),
         correlationId,
-        idempotencyKey: `${keyBase}:out${String(index)}`,
+        idempotencyKey: sendKeyFor(message, keyBase, index),
         actor: { kind: "agent" },
         data: {
           toE164: phoneE164,

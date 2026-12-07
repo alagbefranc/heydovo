@@ -25,6 +25,7 @@ export default defineConfig({
           AUTH_SECURITY: () => new Response("not running in unit tests", { status: 503 }),
           VENDOR_SERVICE: () => new Response("not running in unit tests", { status: 503 }),
           DELIVERY: () => new Response("not running in unit tests", { status: 503 }),
+          WALLET: () => new Response("not running in unit tests", { status: 503 }),
         },
         outboundService: () => new Response("outbound blocked in tests", { status: 599 }),
       },

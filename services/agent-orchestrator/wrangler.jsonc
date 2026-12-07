@@ -8,6 +8,9 @@
   // Phase 2 and 3: the `agent` schema through Hyperdrive (svc_agent_app), catalogue-quotes
   // (AgentOrchestratorApi) and order-booking (AgentApi), neither guarded; handoff.* to admin-service
   // and notification-service, privacy.erasure_completed to user-service; retention daily.
+  // Step 7c (D-156 item 2, D-158 items 1 and 2): the wallet's AgentApi (createVaultLink only) for
+  // the Vault link, used only while VAULT_ENABLED is "true" (staging only; off in production until
+  // the wallet caps declined card setups per customer).
   "name": "heydovo-agent-orchestrator",
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
@@ -23,6 +26,8 @@
     "AGENT_ENABLED": "false",
     // Hey Dovo's own number, the one number the reply filter lets through (§23); a public value.
     "HEYDOVO_NUMBER_E164": "+14375633122",
+    // D-158 item 2: the Vault link and offer; off by default.
+    "VAULT_ENABLED": "false",
   },
   "durable_objects": {
     "bindings": [{ "name": "CONVERSATIONS", "class_name": "ConversationDO" }],
@@ -60,6 +65,12 @@
     {
       "binding": "AUTH_SECURITY",
       "service": "heydovo-auth-security-service",
+      "entrypoint": "AgentApi",
+    },
+    // D-156 item 2: createVaultLink only (infra/bindings/allow-list.json); never a money entrypoint.
+    {
+      "binding": "WALLET",
+      "service": "heydovo-wallet-payments-service",
       "entrypoint": "AgentApi",
     },
   ],
@@ -105,6 +116,8 @@
         // D-139 item 2: on staging the agent answers whoever texts the staging number.
         "AGENT_ENABLED": "true",
         "HEYDOVO_NUMBER_E164": "+14375633122",
+        // D-158 item 2: the Vault link and offer, on for staging.
+        "VAULT_ENABLED": "true",
       },
       "durable_objects": {
         "bindings": [{ "name": "CONVERSATIONS", "class_name": "ConversationDO" }],
@@ -144,6 +157,11 @@
           "entrypoint": "AgentApi",
         },
         { "binding": "DELIVERY", "service": "heydovo-delivery-service-staging" },
+        {
+          "binding": "WALLET",
+          "service": "heydovo-wallet-payments-service-staging",
+          "entrypoint": "AgentApi",
+        },
       ],
       "queues": {
         "producers": [

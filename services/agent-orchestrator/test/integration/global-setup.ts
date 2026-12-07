@@ -92,6 +92,13 @@ export interface Seed {
    * other test asks auth-security for a link for them, so a `pin_reset` link is theirs alone.
    */
   noticeUserId: string;
+  /**
+   * A customer at the VERIFIED step (+16135550193) with a PIN, for the Vault (step 7c): their
+   * `vault` links, and the offer after sign-up, which user-service still refuses (step 8).
+   */
+  vaultUserId: string;
+  /** A customer (+16135550194) whose PIN is locked: the Vault stays closed (D-156 item 6). */
+  lockedUserId: string;
 }
 
 const IMAGE =
@@ -221,6 +228,8 @@ export default function setup(project: TestProject): () => void {
       failedOrderId: uuidv7(),
       awaitingOrderId: uuidv7(),
       noticeUserId: uuidv7(),
+      vaultUserId: uuidv7(),
+      lockedUserId: uuidv7(),
     };
     // Other services' rows, as they would have written them: as the image's superuser (no RLS).
     execFileSync("psql", ["-X", "-q", "-At", "-v", "ON_ERROR_STOP=1"], {
@@ -320,6 +329,19 @@ export default function setup(project: TestProject): () => void {
         insert into users.addresses (id, user_id, line1, city, province, postal_code, geom, is_default)
           values ('${uuidv7()}', '${seed.noticeUserId}', '1 Front St W', 'Toronto', 'ON', 'M5J 2X5',
           'SRID=4326;POINT(-79.3832 43.6453)', true);
+        -- Step 7c: a customer just verified (+16135550193) and one whose PIN is locked (+16135550194).
+        insert into users.users (id, phone_e164, first_name, status, onboarding_step,
+          phone_verified_at, pin_set_at, email_saved_at, verified_at)
+          values ('${seed.vaultUserId}', '+16135550193', 'Kofi', 'active', 'VERIFIED',
+          now(), now(), now(), now()),
+          ('${seed.lockedUserId}', '+16135550194', 'Esi', 'active', 'ACTIVE',
+          now(), now(), now(), now());
+        insert into authsec.pins (user_id, pin_hash, pepper_version) values ('${seed.vaultUserId}',
+          '$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHRzYWx0$aGFzaGhhc2hoYXNoaGFzaGhhc2hoYXNoaGFzaA', 1);
+        insert into authsec.pins (user_id, pin_hash, pepper_version, failed_attempts, locked_at)
+          values ('${seed.lockedUserId}',
+          '$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHRzYWx0$aGFzaGhhc2hoYXNoaGFzaGhhc2hoYXNoaGFzaA', 1,
+          5, now());
         -- A second verified customer (+16135550191), as the shopper, for summary-changed.test.ts.
         insert into users.users (id, phone_e164, first_name, status, onboarding_step,
           phone_verified_at, pin_set_at, email_saved_at, verified_at)

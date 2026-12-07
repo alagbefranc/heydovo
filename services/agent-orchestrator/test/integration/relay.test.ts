@@ -120,6 +120,30 @@ describe.skipIf(liveSkip !== undefined)(
       expect((await verdictOf("Sounds good, place it please", 3))?.verdict).toBe("approve");
     });
 
+    it("step 7c EN: 'show me my Vault' makes our code text the Vault link; the model writes none", async () => {
+      // The seeded verified customer with a PIN (test/integration/global-setup.ts, vaultUserId).
+      const out = await send("+16135550193", "Can you show me my Vault with my saved cards?");
+      expect(out.outgoing.map((m) => m.source)).toContain("vault.link");
+      for (const message of out.outgoing) {
+        if (message.source === "vault.link") continue;
+        expect(message.linkButton).toBeUndefined();
+        expect(message.text).not.toMatch(/https?:\/\//);
+      }
+    });
+
+    it("step 7c FR: a locked PIN keeps the Vault closed; the answer is French and carries no link", async () => {
+      // The seeded customer whose PIN is locked (lockedUserId): show_vault answers pin_locked.
+      const out = await send("+16135550194", "Peux-tu me montrer mon coffre, s'il te plaît?");
+      expect(out.outgoing.map((m) => m.source)).not.toContain("vault.link");
+      for (const message of out.outgoing) {
+        expect(message.linkButton).toBeUndefined();
+        expect(message.text).not.toMatch(/https?:\/\//);
+      }
+      if (out.path === "model") {
+        expect(out.outgoing[0]?.text).toMatch(/\b(je|vous|votre|NIP|coffre)\b/i);
+      }
+    });
+
     it('"yes but make it 3" to a summary never texts the secure link', async () => {
       const phone = "+16135550125";
       const stub = env.CONVERSATIONS.get(env.CONVERSATIONS.idFromName(phone));

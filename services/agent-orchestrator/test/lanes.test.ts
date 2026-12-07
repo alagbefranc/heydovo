@@ -1,4 +1,4 @@
-import { authSecurityEvents, walletPaymentsEvents } from "@heydovo/contracts";
+import { authSecurityEvents, userServiceEvents, walletPaymentsEvents } from "@heydovo/contracts";
 import { buildEnvelope } from "@heydovo/sdk";
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { env } from "cloudflare:workers";
@@ -63,6 +63,18 @@ const paymentFailed = (data: Record<string, unknown> = {}, msAgo = 0) =>
         reasonCode: "too_many_declines",
         ...data,
       },
+      actor: { kind: "system" },
+      correlationId: uuidv7(),
+      idempotencyKey: `test-${uuidv7()}`,
+    } as never,
+    at(msAgo),
+  );
+
+const userVerified = (msAgo = 0) =>
+  buildEnvelope(
+    userServiceEvents["user.verified"],
+    {
+      data: { userId: USER, verifiedAt: new Date(Date.now() - msAgo).toISOString() },
       actor: { kind: "system" },
       correlationId: uuidv7(),
       idempotencyKey: `test-${uuidv7()}`,
@@ -262,5 +274,37 @@ describe("the queue handler applies the lane rule before anything else", () => {
       () => Date.now(),
     );
     expect((await deliver(FROM_WALLET, succeeded)).acked).toEqual(["1"]);
+  });
+});
+
+describe("user.verified: the Vault offer right after sign-up (D-158 items 1 and 2)", () => {
+  const on = { VAULT_ENABLED: "true" } as Partial<Env>;
+
+  it("taken from the inbox only (user-service publishes no lane of ours)", async () => {
+    expect(await deliver(FROM_AUTH, userVerified(), 1, on)).toEqual({
+      acked: [],
+      retried: [{ id: "1", delay: 30 }],
+    });
+  });
+
+  it("VAULT_ENABLED off, the agent off, or over 30 minutes old: acked, nothing offered", async () => {
+    expect((await deliver(INBOX, userVerified(), 1, { VAULT_ENABLED: "false" })).acked).toEqual([
+      "1",
+    ]);
+    expect(
+      (await deliver(INBOX, userVerified(), 1, { ...on, AGENT_ENABLED: "false" })).acked,
+    ).toEqual(["1"]);
+    expect((await deliver(INBOX, userVerified(31 * 60_000), 1, on)).acked).toEqual(["1"]);
+    // An event that breaks its contract: acked, never retried into a loop.
+    expect(
+      (await deliver(INBOX, { ...userVerified(), data: { userId: "x" } }, 1, on)).acked,
+    ).toEqual(["1"]);
+  });
+
+  it("on and fresh, it goes on to find the person's conversations (the closed port here: retried 10 s apart, the inbox's)", async () => {
+    expect(await deliver(INBOX, userVerified(), 1, on)).toEqual({
+      acked: [],
+      retried: [{ id: "1", delay: 10 }],
+    });
   });
 });

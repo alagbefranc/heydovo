@@ -147,7 +147,12 @@ export default defineConfig({
         wrangler: { configPath: "./wrangler.jsonc" },
         miniflare: {
           // STRIPE_SANDBOX: whether the wallet reaches Stripe's test mode (the link tests skip if not).
-          bindings: { AGENT_ENABLED: "true", STRIPE_SANDBOX: stripe === undefined ? "0" : "1" },
+          // VAULT_ENABLED: the Vault link and offer (step 7c), as on staging.
+          bindings: {
+            AGENT_ENABLED: "true",
+            VAULT_ENABLED: "true",
+            STRIPE_SANDBOX: stripe === undefined ? "0" : "1",
+          },
           // Test only: auth-security's links as its own role, to use a `pay_link` link up (D-152).
           hyperdrives: { HYPERDRIVE: it.agentDb, AUTH_DB: it.peers.auth.db },
           // Test only: the wallet as order-booking calls it, for a link whose answer was lost.
