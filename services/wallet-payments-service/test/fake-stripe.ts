@@ -72,6 +72,7 @@ export function fakeStripe() {
       if (f !== undefined) throw new StripeError(f.failure, f.code);
     }
   };
+  const captureAmounts = new Map<string, number>();
   const once = <T>(key: string | undefined, work: () => T, method?: string): Promise<T> =>
     Promise.resolve().then(() => {
       if (key !== undefined && keys.has(key)) {
@@ -163,6 +164,13 @@ export function fakeStripe() {
     },
     async capturePaymentIntent({ id, amountCents, idempotencyKey }) {
       failIfScripted("capturePaymentIntent");
+      // As at Stripe: a key used again with other parameters is refused (400, idempotency_error),
+      // never answered from the first request.
+      const firstAmount = captureAmounts.get(idempotencyKey);
+      if (firstAmount !== undefined && firstAmount !== amountCents) {
+        throw new StripeError("invalid", "idempotency_error");
+      }
+      captureAmounts.set(idempotencyKey, amountCents);
       return once(idempotencyKey, () => {
         const pi = intents.get(id);
         if (pi?.status === "requires_capture" && expireAuthorisations) {

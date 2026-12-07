@@ -13,7 +13,14 @@ import {
   userHold,
 } from "./ledger";
 import { AppError } from "./lib/errors";
-import { earnFromOrder, POINT_CENTS, POINTS_RULES, spendableAtHold } from "./points";
+import {
+  earnFromOrder,
+  POINT_CENTS,
+  pointsBackBeforeCharge,
+  pointsInUse,
+  POINTS_RULES,
+  spendableAtHold,
+} from "./points";
 import { refuse } from "./refuse";
 import { StripeError } from "./stripe";
 import type { Splits } from "./ledger";
@@ -227,8 +234,12 @@ export async function capture(
     input: { ...input },
     prepare: async () => {
       const h = await liveHold(deps, input.holdId);
-      const pointsCents = h.pointsUsed * POINT_CENTS;
-      if (splitsProblem(input.splits, pointsCents) !== undefined) throw refuse("VALIDATION_FAILED");
+      // Only the points still in use: any given back with a release before the charge are not
+      // discounted again (D-159). The cap is the order's as approved, while nothing was given back.
+      const pointsCents = pointsInUse(h) * POINT_CENTS;
+      const asApproved = h.amountCents === h.heldCents;
+      if (splitsProblem(input.splits, pointsCents, { capPoints: asApproved }) !== undefined)
+        throw refuse("VALIDATION_FAILED");
       const total = chargeTotal(input.splits, pointsCents);
       // Never more than approved (D-089): anything above needs a new summary and consent.
       if (total > h.amountCents) throw refuse("VALIDATION_FAILED");
@@ -280,13 +291,19 @@ export async function capture(
           stripeRefusal(error, "CONFLICT");
         }
       }
-      return { total, paymentIntentId };
+      return { total, paymentIntentId, pointsCents };
     },
     work: async (tx, p) => {
       const h = await tx.hold(input.holdId, true);
       if (h === undefined) throw refuse("NOT_FOUND");
-      // A part released since prepare read the hold: never record more than is now approved.
-      if (h.status !== "held" || p.total > h.amountCents) throw refuse("CONFLICT");
+      // A part released since prepare read the hold: never record more than is now approved, and
+      // never other points than Stripe was charged for (a release may have given one back, D-159).
+      if (
+        h.status !== "held" ||
+        p.total > h.amountCents ||
+        pointsInUse(h) * POINT_CENTS !== p.pointsCents
+      )
+        throw refuse("CONFLICT");
       const now = new Date(deps.now());
       const source = h.kind === "link" ? userHold(h.id) : ACCOUNT.stripeClearing;
       const posted = await tx.post({
@@ -295,7 +312,7 @@ export async function capture(
         refType: h.refType,
         refId: h.refId,
         entryKey: `charge:${h.refType}:${h.refId}:${h.part}`,
-        lines: chargeLines(input.splits, { source, pointsCents: h.pointsUsed * POINT_CENTS }),
+        lines: chargeLines(input.splits, { source, pointsCents: p.pointsCents }),
         createdAt: now,
       });
       if (!posted) throw refuse("CONFLICT");
@@ -473,14 +490,14 @@ export async function release(
         amountCents: h.amountCents - p.cents,
         status: p.whole ? "released" : "held",
       };
-      if (p.whole)
-        saved.pointsReturned = await returnPoints(
-          tx,
-          h,
-          h.pointsUsed - h.pointsReturned,
-          `return:${h.id}:release`,
-          now,
-        );
+      // Points back in proportion to what is released (D-159); all of them when the hold ends.
+      saved.pointsReturned = await returnPoints(
+        tx,
+        h,
+        pointsBackBeforeCharge(h, p.cents),
+        p.whole ? `return:${h.id}:release` : `return:${h.id}:part:${input.idempotencyKey}`,
+        now,
+      );
       await tx.saveHold(saved);
       await emit(tx, deps.now, walletPaymentsEvents["hold.released"], {
         data: {
