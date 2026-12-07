@@ -95,7 +95,9 @@ describe("courier tracking URLs (D-153)", () => {
     await booked(t);
     expect((await post(t, "evt_1", "pickup", "not a url s3cr3t")).status).toBe(200);
     expect((await post(t, "evt_2", "pickup_complete", "")).status).toBe(200);
-    expect(t.memory.state.deliveries[0]?.trackingUrl).toBe("https://direct-order.uber.com/orders/fake");
+    expect(t.memory.state.deliveries[0]?.trackingUrl).toBe(
+      "https://direct-order.uber.com/orders/fake",
+    );
     expect(droppedLogs(t)).toHaveLength(1);
     expect(t.lines.join("\n")).not.toContain("s3cr3t");
   });
