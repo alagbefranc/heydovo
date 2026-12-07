@@ -40,7 +40,7 @@ export const TURNSTILE_TEST_SECRET = /^[123]x0{30,}AA$/;
  * The fixed `hostname` siteverify answers for Cloudflare's dummy secrets, never one of our hosts.
  * Accepted only in local development with a dummy secret configured: staging and production refuse
  * dummy secrets at start-up (src/config.ts), and this verifier refuses the hostname there anyway.
- * Not confirmed from Cloudflare's documentation offline: check it in local development.
+ * Seen in what Cloudflare's siteverify answers for a dummy secret by the real tests (test/integration).
  */
 export const TURNSTILE_DUMMY_HOSTNAME = "example.com";
 

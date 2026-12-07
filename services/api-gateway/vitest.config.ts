@@ -69,6 +69,8 @@ export default defineConfig({
   test: {
     ...baseTest,
     include: ["test/**/*.test.ts"],
+    // The real tests have their own config (vitest.integration.config.ts, `pnpm test:integration`).
+    exclude: ["test/integration/**"],
     // The Workers runtime starts inside the first test of each file; while other packages' tests
     // run in parallel (pnpm check, CI) that can take longer than Vitest's 5 s default.
     testTimeout: 20_000,

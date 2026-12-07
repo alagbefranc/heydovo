@@ -1,6 +1,7 @@
 name: Stripe test mode
 
-# wallet-payments-service against Stripe's test mode (D-126, D-127). Its own workflow so CI's
+# wallet-payments-service, and api-gateway's real tests with the wallet as staging (D-157), against
+# Stripe's test mode (D-126, D-127). Its own workflow so CI's
 # per-branch cancel never stops it mid-run: a cancelled run would skip the clean-up and leave
 # customers, holds and accounts in the shared sandbox.
 on:
@@ -26,7 +27,7 @@ env:
 
 jobs:
   integration-stripe:
-    name: Integration tests against Stripe test mode (wallet-payments-service)
+    name: Integration tests against Stripe test mode (wallet-payments-service, api-gateway)
     # The environment `test-providers` admits only claude/* and the default branch; a fork's pull
     # request never runs this workflow (push only).
     if: >-
@@ -34,7 +35,7 @@ jobs:
       github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     environment: test-providers
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -44,11 +45,22 @@ jobs:
         with:
           node-version-file: .node-version
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      # The key reaches only this step. The suite checks it (sk_test_, livemode false, the owner's
+      - id: install
+        run: pnpm install --frozen-lockfile
+      # The key reaches only the two test steps. Each suite checks it (sk_test_, livemode false, the owner's
       # test account) before any request that writes, and fails here rather than skip (CI is set).
       # No Cloudflare credential exists in this workflow (Wrangler only packages, D-126 item 2).
       - name: wallet-payments-service with auth-security-service
         env:
           TEST_STRIPE_SECRET_KEY: ${{ secrets.TEST_STRIPE_SECRET_KEY }}
         run: pnpm --filter @heydovo/wallet-payments-service test:integration
+      # The gateway's real tests (D-157): the Vault through the gateway, with auth-security, the
+      # wallet and user-service as real Workers. The wallet runs as staging with this test key (the
+      # one environment that takes sk_test_, D-140); the same checks run first, and CI is set, so a
+      # missing key fails here rather than skip. It runs even when the wallet's suite failed, so one
+      # red step never hides the other (not when the run is cancelled or the install failed).
+      - name: api-gateway with auth-security, wallet-payments-service and user-service
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        env:
+          TEST_STRIPE_SECRET_KEY: ${{ secrets.TEST_STRIPE_SECRET_KEY }}
+        run: pnpm --filter @heydovo/api-gateway test:integration
