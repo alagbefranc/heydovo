@@ -24,6 +24,8 @@ export const messagingGatewayEventFixtures: EventFixtures<typeof messagingGatewa
   "message.received": {
     valid: [
       received,
+      // D-162: an iMessage on the Blooio line, from a phone number.
+      { ...received, channel: "imessage" },
       {
         ...received,
         fromE164: undefined,
@@ -104,7 +106,10 @@ export const messagingGatewayEventFixtures: EventFixtures<typeof messagingGatewa
     ],
   },
   "message.delivered": {
-    valid: [{ messageId: id(80), channel: "sms" }],
+    valid: [
+      { messageId: id(80), channel: "sms" },
+      { messageId: id(80), channel: "imessage" },
+    ],
     invalid: [
       { messageId: id(80) },
       { messageId: "m-80", channel: "sms" },

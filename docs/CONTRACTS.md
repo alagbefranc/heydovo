@@ -30,7 +30,7 @@ Change the schema first, version it, and keep old versions working until every c
   actor: {
     kind: "user" | "vendor" | "staff" | "system" | "agent";
     id?: string;         // the user, the vendor staff member, or the Hey Dovo staff member
-    via?: "portal" | "admin_portal" | "sms" | "rcs" | "whatsapp" | "voice" | "mcp" | "system" | "link"; // the door it came through
+    via?: "portal" | "admin_portal" | "sms" | "rcs" | "whatsapp" | "imessage" | "voice" | "mcp" | "system" | "link"; // the door it came through (imessage: customers only, D-162)
   };
   data: Record<string, unknown>; // validated by the event's zod schema
 }
@@ -320,3 +320,11 @@ Approved by the owner (D-158 item 3: "Yes, fix both"). Templates only, additive 
 - Still naming the wallet, outside this change: the rest of the D-089 template list above (the wallet branches of `refund.issued`, `cancel.confirm` and `order.cancelled`, `security.frozen`, `security.unfrozen`, `muse.linked`, `muse.link_sent`'s top-up, the unusual-payment alert in `security.was_this_you`, `wallet.low_balance`) and `secret.exposed_warning`'s PIN-in-chat line, which the list does not name (docs/PENDING.md).
 
 **Producers and consumers:** packages/contracts (the templates); agent-orchestrator sends `pin.locked`, `pin.reset_hold` and `payment.failed` from its private lanes (step 7b, its own PR). No other service sends them.
+
+## Changes for D-162 (iMessage on a Blooio line; in packages/contracts, 2026-12-07)
+Approved by the owner (D-162: "iMessage line (Recommended)", customers only, behind a flag). Additive enum values only, every contract still a draft; no event, method, tool or template added. contract.lock.json regenerated (REVIEW.md prints no enum values, so it is unchanged).
+
+- `Channel` and `DeliveredChannel` take `imessage`: `message.received`, `message.send` and `message.delivered` can carry it.
+- `ActorVia` and `CustomerActor.via` take `imessage`. `VendorActorVia` and order-booking's `LastAction.via` do not: vendors never act through the line (D-162 item 3, reading 5).
+
+**Producers and consumers:** messaging-gateway produces `message.received` and `message.delivered` with `imessage` and consumes `message.send` naming it, all behind `IMESSAGE_ENABLED` (its own PR); until then nothing produces the value, and a `message.send` naming it goes by Telnyx. Consumers of `message.received`, `message.delivered` and the envelope (agent-orchestrator, analytics-service, notification-service) take the value with this contract and are redeployed before the flag goes on; agent-orchestrator's customer-only rule for the line is its own change (D-162 reading 5, docs/PENDING.md).

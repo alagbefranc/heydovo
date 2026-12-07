@@ -13,7 +13,18 @@ export const ActorKind = z
 
 /** The door an action came through. Optional on the event envelope's actor. */
 export const ActorVia = z
-  .enum(["portal", "admin_portal", "sms", "rcs", "whatsapp", "voice", "mcp", "system", "link"])
+  .enum([
+    "portal",
+    "admin_portal",
+    "sms",
+    "rcs",
+    "whatsapp",
+    "imessage",
+    "voice",
+    "mcp",
+    "system",
+    "link",
+  ])
   .meta({ id: "ActorVia" });
 
 /**
@@ -26,7 +37,8 @@ export const Actor = z
 
 /**
  * The doors a vendor action can come through (docs/ALGORITHMS.md §17). `link`: the one-tap vendor
- * action link's button (§8, D-081 C10), the actor built by auth-security from the link.
+ * action link's button (§8, D-081 C10), the actor built by auth-security from the link. Never
+ * `imessage`: the iMessage line is for customers only (D-162).
  */
 export const VendorActorVia = z
   .enum(["portal", "sms", "rcs", "whatsapp", "link"])
@@ -43,7 +55,7 @@ export const CustomerActor = z
   .strictObject({
     kind: z.literal("user"),
     id: Uuid,
-    via: z.enum(["sms", "rcs", "whatsapp", "voice", "mcp", "link"]),
+    via: z.enum(["sms", "rcs", "whatsapp", "imessage", "voice", "mcp", "link"]),
   })
   .meta({ id: "CustomerActor" });
 
@@ -94,7 +106,11 @@ export const VerifiedActor = z
 
 // --- Messaging ---------------------------------------------------------------------------------
 
-export const Channel = z.enum(["sms", "rcs", "whatsapp"]).meta({ id: "Channel" });
+/**
+ * `imessage`: the Blooio iMessage line (D-162), customers only, a second number beside the Telnyx
+ * one that carries the other three.
+ */
+export const Channel = z.enum(["sms", "rcs", "whatsapp", "imessage"]).meta({ id: "Channel" });
 
 /** What the gateway hid in a message: kinds only, never the digits (§15). */
 export const RedactionKind = z

@@ -2,11 +2,13 @@
 
 ## Big picture
 ```
-Customer (RCS / SMS / WhatsApp / phone call / Meta Muse)
+Customer (RCS / SMS / WhatsApp / iMessage / phone call / Meta Muse)
    │                                   │
 Telnyx — one Hey Dovo number           Meta Muse
 (RCS + SMS/MMS fallback,               (MCP client)
  WhatsApp, voice assistant)            │
+Blooio — iMessage line (D-162,         │
+ customers, a second number)           │
    │                                   │
    ▼                                   ▼
 messaging-gateway ───────────────  mcp-connector-service
@@ -34,9 +36,10 @@ Public website (no API calls; Next.js on Workers through OpenNext, pages rendere
 Every service → Supabase Postgres (Canada), its own schema + role, via Hyperdrive
 ```
 
-**Providers.** Telnyx carries every text and call on the one number and runs the conversation's model (D-077):
+**Providers.** Telnyx carries every SMS, RCS and WhatsApp message and every call on the one number, and runs the conversation's model (D-077); customers' iMessages go through Blooio on a second number (D-162, below):
 - Texts: a Telnyx-hosted model (`owned_by: telnyx`) through Telnyx's OpenAI-compatible inference API (`/v2/ai/openai/chat/completions`), reached only through one relay method in messaging-gateway, the only service that holds the Telnyx key; only agent-orchestrator may call it (D-078). Telnyx lists inference regions in the USA, the EU, Australia and the UAE, none in Canada [Q2]. Whether Cloudflare AI Gateway can sit in front of Telnyx inference is [CONFIRM Cloudflare] (D-077); if not, the limits in our code stand alone. No model is approved for production yet (D-073 item 3).
 - Calls: a Telnyx voice assistant whose tools are our webhooks (step 21, D-078).
+- iMessage (D-162): customers only, on a Blooio iMessage line, a second number beside Telnyx's, behind messaging-gateway's `IMESSAGE_ENABLED`. messaging-gateway is the only service that talks to Blooio, with its own key, through the same `ChannelAdapter`; Blooio's signed webhook brings the line's messages in. Blooio keeps every message on the line, as typed, in the United States, and Apple can ban a line for good (accepted, D-162).
 - OpenAI stays only for search embeddings (catalogue-quotes-service).
 - The design behind this: docs/design/telnyx-assistant.md (approved, D-078); its questions for Telnyx are Q1 to Q12.
 
@@ -73,7 +76,7 @@ Each service = one Worker + one Postgres schema + one DB role + its own tests, m
 ## Key flows
 ### Inbound message
 Texts follow Telnyx's omnichannel pattern with our code in front (D-077); no assistant is attached to the number for Dovo's conversations.
-1. Every text (SMS, RCS, WhatsApp) reaches the messaging profile's webhook → messaging-gateway verifies the Ed25519 signature, drops stale and duplicate events (Telnyx redelivers; our own outbound receipts are ignored), reads the channel from `data.payload.type`, acks fast and processes the rest async.
+1. Every text (SMS, RCS, WhatsApp) reaches the messaging profile's webhook. (An iMessage reaches messaging-gateway on Blooio's own webhook instead, checked with Blooio's HMAC signature, not Ed25519; only iMessages from an E.164 sender are taken, D-162.) For a Telnyx text, messaging-gateway verifies the Ed25519 signature, drops stale and duplicate events (Telnyx redelivers; our own outbound receipts are ignored), reads the channel from `data.payload.type`, acks fast and processes the rest async.
 2. It masks secrets (PIN/OTP candidates are checked with auth-security, docs/ALGORITHMS.md §15), handles STOP/ARRÊT, START/REPRENDRE and a message that is only CANCEL, END or QUIT where Telnyx or the carriers treat it as an opt-out itself (Dovo, not Telnyx, sends the one reply; HELP/AIDE go to the agent; D-048, D-059, D-078; [Q5]) and stores only the redacted message.
 3. Publishes `message.received` → agent-orchestrator routes to the Durable Object for that phone number.
 4. The checks that need no model run first, in code, in the design's order (docs/design/telnyx-assistant.md §1): whether the sender is a verified vendor staff number (a routing check only: vendor mode then parses short forms in code and gives other messages to a vendor-mode agent, a model with vendor tools only, docs/CONVERSATION.md §5, D-042), emergency words, the `secret.*` templates, blocks, human takeover.
@@ -130,7 +133,7 @@ mcp-connector-service exposes MCP tools that call the same service APIs, with th
 - R2: product images, repair photos, vendor documents (private; short-lived signed URLs). Cloudflare Images for resizing.
 - KV: config and feature-flag cache. Durable Objects: live conversation state.
 - Analytics Engine + Logpush: metrics and logs. Sentry: errors.
-- Outside our storage: we hold the conversation, masked, in Canada, for 12 months (docs/ALGORITHMS.md §22). Telnyx keeps a record of every text both ways, links and codes included, and sees each model request, outside Canada [Q1, Q2, Q7]; on calls it holds the transcript and tool calls until our code deletes the conversation (D-078). Anyone with access to the shared Telnyx account can read those records (D-073 item 4); D-076 limits what they gain.
+- Outside our storage: we hold the conversation, masked, in Canada, for 12 months (docs/ALGORITHMS.md §22). Telnyx keeps a record of every text both ways, links and codes included, and sees each model request, outside Canada [Q1, Q2, Q7]; on calls it holds the transcript and tool calls until our code deletes the conversation (D-078). Anyone with access to the shared Telnyx account can read those records (D-073 item 4); D-076 limits what they gain. Blooio keeps every iMessage on the line both ways, as typed, links included, in the United States, readable by anyone who can use the Blooio account (D-162, docs/SECURITY.md "The Blooio account").
 
 ## Failure handling
 - RCS unavailable for a recipient → Telnyx automatic SMS/MMS fallback. Telnyx outage → queue outbound messages with retries and alert; optional second SMS provider later behind the same adapter interface. Telnyx both carries the messages and runs the model, so one outage stops both.
