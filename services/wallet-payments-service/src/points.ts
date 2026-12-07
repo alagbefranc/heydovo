@@ -74,3 +74,25 @@ export function pointsBackOnRefund(input: {
       : Math.floor((input.pointsUsed * refunded) / input.chargedCents);
   return Math.max(0, due - input.returnedBefore);
 }
+
+/**
+ * Points given back when a hold is made smaller before the charge (D-159): in proportion to the
+ * card amount given back, counted cumulatively against the amount first held, as whole points; the
+ * release that ends the hold gives back every point still out.
+ */
+export function pointsBackBeforeCharge(
+  h: { heldCents: number; amountCents: number; pointsUsed: number; pointsReturned: number },
+  cents: number,
+): number {
+  return pointsBackOnRefund({
+    chargedCents: h.heldCents,
+    pointsUsed: h.pointsUsed,
+    refundedBefore: h.heldCents - h.amountCents,
+    refundCents: cents,
+    returnedBefore: h.pointsReturned,
+  });
+}
+
+/** The points a charge discounts: those the hold still uses after anything given back before it. */
+export const pointsInUse = (h: { pointsUsed: number; pointsReturned: number }): number =>
+  h.pointsUsed - h.pointsReturned;

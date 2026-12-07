@@ -61,9 +61,16 @@ export const commissionFor = (subtotalCents: number, bps: number): number =>
 /**
  * Why a set of splits cannot be posted, or undefined. The commission must be §3's rounding of the
  * subtotal; a delivery fee needs the booked fee and the courier; points never exceed the order's
- * service fee plus commission (D-089).
+ * service fee plus commission (D-089), checked on the order as approved (`capPoints`). A charge
+ * of what is left after part was given back before it (a cancellation once the store accepted
+ * charges the prepared items alone, without the service fee) is not held to it: Hey Dovo covers the
+ * points above that charge's fee plus commission (the owner, 2026-12-07, D-161).
  */
-export function splitsProblem(s: Splits, pointsCents: number): string | undefined {
+export function splitsProblem(
+  s: Splits,
+  pointsCents: number,
+  options: { capPoints: boolean } = { capPoints: true },
+): string | undefined {
   if (s.commissionCents !== commissionFor(s.itemsSubtotalCents, s.commissionBps))
     return "commission";
   if (s.commissionCents > s.itemsSubtotalCents) return "commission";
@@ -74,7 +81,7 @@ export function splitsProblem(s: Splits, pointsCents: number): string | undefine
   if (s.deliveryProvider !== undefined && !/^[a-z0-9_]{1,40}$/.test(s.deliveryProvider))
     return "delivery_provider";
   if (pointsCents < 0 || pointsCents % 100 !== 0) return "points";
-  if (pointsCents > s.serviceFeeCents + s.commissionCents) return "points";
+  if (options.capPoints && pointsCents > s.serviceFeeCents + s.commissionCents) return "points";
   if (chargeTotal(s, pointsCents) <= 0) return "total";
   return undefined;
 }

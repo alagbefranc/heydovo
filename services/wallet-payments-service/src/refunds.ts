@@ -8,9 +8,9 @@ import type { z } from "zod";
 
 import { DAY_MS, emit, keyedWrite, stableId, SYSTEM } from "./deps";
 import type { Deps } from "./deps";
-import { linkReturnedLines, refundLines } from "./ledger";
+import { ACCOUNT, linkReturnedLines, refundLines } from "./ledger";
 import type { Line } from "./ledger";
-import { pointsBackOnRefund } from "./points";
+import { POINT_CENTS, pointsBackBeforeCharge, pointsBackOnRefund } from "./points";
 import { clawbackAt, returnPoints } from "./payments";
 import { refuse } from "./refuse";
 import type { HoldRow } from "./store";
@@ -227,12 +227,18 @@ export async function refund(
             }),
             createdAt: now,
           });
+          // The points this charge discounted (its own points line), not the points first
+          // approved: some may have come back with a release before it (D-159).
+          const inCharge =
+            (charged.find((l) => l.account === ACCOUNT.pointsExpense)?.amountCents ?? 0) /
+            POINT_CENTS;
+          const returnedBeforeCharge = h.pointsUsed - inCharge;
           const back = pointsBackOnRefund({
             chargedCents: h.capturedCents,
-            pointsUsed: h.pointsUsed,
+            pointsUsed: inCharge,
             refundedBefore: h.refundedCents,
             refundCents: piece.cents,
-            returnedBefore: h.pointsReturned,
+            returnedBefore: h.pointsReturned - returnedBeforeCharge,
           });
           saved.pointsReturned = await returnPoints(
             tx,
@@ -278,17 +284,16 @@ export async function refund(
             });
           }
           saved.amountCents = h.amountCents - piece.cents;
-          if (saved.amountCents === 0) {
-            saved.status = "released";
-            saved.pointsReturned = await returnPoints(
-              tx,
-              h,
-              h.pointsUsed - h.pointsReturned,
-              `return:${p.refundId}:${h.id}`,
-              now,
-            );
-            pointsBack += saved.pointsReturned - h.pointsReturned;
-          }
+          if (saved.amountCents === 0) saved.status = "released";
+          // Points back in proportion to what the hold gives back (D-159); all when it ends.
+          saved.pointsReturned = await returnPoints(
+            tx,
+            h,
+            pointsBackBeforeCharge(h, piece.cents),
+            `return:${p.refundId}:${h.id}`,
+            now,
+          );
+          pointsBack += saved.pointsReturned - h.pointsReturned;
         }
         await tx.saveHold(saved);
       }
