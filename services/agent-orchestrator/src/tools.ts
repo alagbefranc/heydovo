@@ -1149,6 +1149,19 @@ export function rememberRef(
  * is already past its summary, the model gets its status as `track` gives it, so it reports that
  * instead of asking for approval again. Nothing is confirmed or sent here.
  */
+/** A summary past its yes: an EXPIRED draft is made again (D-152), otherwise its status. */
+async function pastThisSummary(
+  refType: "order" | "booking",
+  draftId: string,
+  pending: PendingSummary,
+  ctx: ToolContext,
+): Promise<ToolResult> {
+  const past = await pastSummary(refType, draftId, ctx);
+  if (past.result["status"] === "EXPIRED") return summaryChanged(refType, pending.redraft, ctx);
+  delete ctx.state.pending;
+  return past;
+}
+
 async function pastSummary(
   refType: "order" | "booking",
   refId: string,
@@ -1245,10 +1258,14 @@ export async function confirm(
     return { result: { ok: false, error: "not_approved", reading: decision.result } };
   }
   if (ctx.services.orders === undefined) return fail("unavailable");
+  // One key per summary (D-164): a yes to the same summary in any later message repeats the first
+  // call, so order-booking answers it as the first (its stored answer today; a fresh link for the
+  // same summary once it keeps no link URL) instead of INVALID_TRANSITION and a status with no
+  // link. Never a second confirmation: a confirmed summary never waits for a yes again.
   const input = {
     draftId,
     summaryHash: pending.summaryHash,
-    idempotencyKey: `${ctx.keyBase}:confirm`,
+    idempotencyKey: `ao-confirm:${draftId}:${pending.summaryHash}`,
   };
   const meta = { correlationId: ctx.correlationId };
   let out;
@@ -1268,21 +1285,23 @@ export async function confirm(
     }
     // D-152: the summary can no longer be confirmed (re-priced, past its mark, or its link expired
     // and order-booking closed it). Never kept: our code makes the same draft again and sends its
-    // summary for a new approval (prompt rule 16). INVALID_TRANSITION (a summary already closed:
-    // a second yes, a lost earlier try) is the same case when the draft is EXPIRED; otherwise its
-    // status, as for a draft with no summary waiting. A failed status read keeps the summary.
+    // summary for a new approval (prompt rule 16). INVALID_TRANSITION (a summary already closed,
+    // or, once order-booking keeps no link URL, a repeat whose link was used, voided or expired)
+    // is the same case when the draft is EXPIRED; otherwise its status, as for a draft with no
+    // summary waiting. A failed status read keeps the summary.
     if (error instanceof RpcError && error.code === "SUMMARY_CHANGED") {
       return summaryChanged(refType, pending.redraft, ctx);
     }
     if (error instanceof RpcError && error.code === "INVALID_TRANSITION") {
-      const past = await pastSummary(refType, draftId, ctx);
-      if (past.result["status"] === "EXPIRED") {
-        return summaryChanged(refType, pending.redraft, ctx);
-      }
-      delete ctx.state.pending;
-      return past;
+      return pastThisSummary(refType, draftId, pending, ctx);
     }
     throw error;
+  }
+  // A repeat answered with a link that has under a minute left (until order-booking's own D-164
+  // change it answers a repeated key with its stored link, which may have expired): never texted;
+  // handled as a summary already past (review M1).
+  if (!linkUsable(out.expiresAt, ctx.now)) {
+    return pastThisSummary(refType, draftId, pending, ctx);
   }
   const left = Math.round((Date.parse(out.expiresAt) - ctx.now) / 60_000);
   const minutes = Number.isFinite(left) ? Math.max(1, Math.min(120, left)) : 15;
@@ -1301,6 +1320,10 @@ export async function confirm(
   ctx.outgoing.push({
     ...message,
     linkButton: { label: ctx.state.locale === "fr" ? "Ouvrir" : "Open", url },
+    // A repeat of the confirm call re-mints the link (the earlier URL dies), so the text goes under
+    // a key naming this URL: a turn run again sends the new link rather than the gateway dropping
+    // it as a repeat of the first (as `show_vault` and `send_setup_link`).
+    sendKey: await withUrlDigest(`${ctx.keyBase}:confirm`, url),
   });
   delete ctx.state.pending;
   return { result: { ok: true, status: "link_sent" }, endTurn: true };
