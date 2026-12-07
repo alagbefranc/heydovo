@@ -19,7 +19,8 @@ import { BaseEnv } from "./lib/env";
  *   (`{}`) until Meta approves one; then no template is sent.
  * - IMESSAGE_ENABLED (D-162): "true" or "false" (the default), a var. Off, the three Blooio values
  *   are optional; on, each is required. BLOOIO_LINE_API_KEY and BLOOIO_WEBHOOK_SECRET are secrets
- *   (the line's own key, never the build tool's `BLOOIO_API_KEY`, D-160); BLOOIO_CHANNEL_ID, the
+ *   (the line's own key, never the build tool's `BLOOIO_API_KEY`, D-160; on staging, by the owner's
+ *   choice, that same test key until D-162 reading 7's gate); BLOOIO_CHANNEL_ID, the
  *   line's `ch_…` id, a var. With the flag off and the secret set, the route verifies and takes
  *   nothing; without the secret it answers 404.
  */
