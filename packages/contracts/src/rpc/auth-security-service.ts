@@ -846,9 +846,10 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
       pin: Pin,
       /**
        * A `pin_approve` link only (D-156 item 1, D-102): the saved card chosen on the page for this
-       * order (the Vault's id, never Stripe's; absent: the default card) and the Dovo Points used,
-       * at most 3 (D-089 item 5), both carried with the approval in `pin.verified`. A `muse_link`
-       * refuses them (VALIDATION_FAILED).
+       * order (the Vault's id, never Stripe's) and the Dovo Points used, at most 3 (D-089 item 5),
+       * both carried with the approval in `pin.verified`. Optional in the schema, but a `pin_approve`
+       * link refuses a call without the card (VALIDATION_FAILED, before the PIN is read; D-156 owner
+       * amendment 2026-12-07, item 5). A `muse_link` refuses both (VALIDATION_FAILED).
        */
       savedCardId: Uuid.optional(),
       pointsUsed: z.int().min(0).max(3).optional(),
@@ -869,7 +870,7 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
     ],
     sensitive: ["token", "pin"],
     shape: "documented",
-    note: "`savedCardId` and `pointsUsed` are optional, additive fields (D-156, D-102): with points used, the approval and `pin.verified` carry the card amount (the link's amount less 100 cents a point) and the points, so neither can change after the PIN. The page offers points only once order-booking's `pin.verified` consumer reads `pointsUsed`: until then an approval with points would place no hold.",
+    note: "`savedCardId` and `pointsUsed` are optional, additive fields (D-156, D-102), but on a `pin_approve` link the card is required by behaviour: a call without `savedCardId` is refused with VALIDATION_FAILED before the PIN is read, so every approval names the card the page showed and none leaves the choice to the wallet (D-156 owner amendment 2026-12-07, item 5). With points used, the approval and `pin.verified` carry the card amount (the link's amount less 100 cents a point) and the points, so neither can change after the PIN. The page offers points only once order-booking's `pin.verified` consumer reads `pointsUsed`: until then an approval with points would place no hold.",
   },
 
   verifyVaultPin: {
@@ -965,7 +966,7 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
         amountCents: PositiveCents,
         /** The Dovo Points the PIN approved; absent means 0 (D-156, D-102). */
         pointsUsed: z.int().min(0).max(3).optional(),
-        /** The saved card the PIN approved; absent means the default card (D-156). */
+        /** The saved card the PIN approved; `verifyPin` gives no approval without one (D-156, 2026-12-07). */
         savedCardId: Uuid.optional(),
       }),
       idempotencyKey: IdempotencyKey,

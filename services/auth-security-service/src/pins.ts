@@ -28,8 +28,9 @@ import { base64Url, sameBytes as sameDigits } from "./lib/bytes";
  * slice 2)".
  *
  * Order of work in `verifyPin`, so that no CPU is spent on argon2 for a PIN that cannot succeed
- * (D-082 item 2): the pepper is configured; the link is live and of the route's purpose; the
- * one-time code is done when needed; then, in one transaction with the PIN row locked (so tries for
+ * (D-082 item 2): the pepper is configured; the link is live and of the route's purpose; a
+ * `pin_approve` call names a card (D-156, owner amendment 2026-12-07); the one-time code is done
+ * when needed; then, in one transaction with the PIN row locked (so tries for
  * one person take turns and five wrong tries are five), LOCKED, RESET_REQUIRED, the blocks and the
  * post-reset cap are checked; only then is the PIN hashed and compared (the reference
  * `argon2_verify`, constant time). A wrong PIN counts toward the lock (5 in a row, `pin.locked`);
@@ -267,6 +268,10 @@ export async function verifyPin(
   // Muse linking (§24: OTP then PIN on the muse_link page) is built with mcp-connector-service.
   if (link.purpose === "muse_link") throw invariant("UNAVAILABLE", "muse_link PIN not built");
   const purpose = link.purpose as "pin_approve";
+  // The approval names a card, never leaving the choice to the wallet, which holds only on that card
+  // and only if it is the customer's (D-156, owner amendment 2026-12-07, item 5). Optional in the
+  // contract's schema, required here: refused before the PIN.
+  if (savedCardId === undefined) throw refuse("VALIDATION_FAILED");
   // The card pays what the points leave, never nothing: points worth the whole amount are refused
   // before any hash (order-booking caps them at the service fee plus commission, D-089 item 5).
   if (cardAmount(link.amountCents ?? 0, pointsUsed) <= 0) throw refuse("VALIDATION_FAILED");
@@ -330,7 +335,7 @@ export async function verifyPin(
         linkId: used.id,
         approvalId: id,
         ...bound,
-        ...(savedCardId === undefined ? {} : { savedCardId }),
+        savedCardId,
         ...(pointsUsed === 0 ? {} : { pointsUsed }),
       },
       pin.userId,
@@ -543,7 +548,8 @@ export async function redeemApproval(
   const parsed = RedeemInput.safeParse(input);
   if (!parsed.success) throw refuse("VALIDATION_FAILED");
   const { approvalId: id, bound, idempotencyKey } = parsed.data;
-  // Bound exactly, both ways: absent points are 0, an absent card is the default (D-156).
+  // Bound exactly, both ways: absent points are 0; an absent card matches only an approval that
+  // named none, given before verifyPin required one (D-156, owner amendment 2026-12-07).
   const ok = await deps.pinStore.redeemApproval(
     await sha256Hex(id),
     {

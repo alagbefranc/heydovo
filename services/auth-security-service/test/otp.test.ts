@@ -16,6 +16,8 @@ import { testDeps } from "./helpers";
 
 const PHONE = "+14165550173";
 const MIN = 60_000;
+// The card a pin_approve approval names (D-156, owner amendment 2026-12-07, item 5).
+const CARD = uuidv7();
 
 async function deps(): Promise<TestDeps> {
   return testDeps({ profile: { locale: "fr", firstName: "Ama", phoneE164: PHONE } });
@@ -388,7 +390,7 @@ describe("verifyOtp: a number another account holds needs that account's PIN (D-
       otpVerifiedAt: new Date(d.clock.now() - 1000),
     });
     await expect(
-      createHandlers(d).verifyPin({ token: approve.token, pin: PIN }, meta()),
+      createHandlers(d).verifyPin({ token: approve.token, pin: PIN, savedCardId: CARD }, meta()),
     ).resolves.toEqual({ ok: true });
   });
 
