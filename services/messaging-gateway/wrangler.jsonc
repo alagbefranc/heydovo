@@ -92,8 +92,11 @@
         "TELNYX_PUBLIC_KEY": "xLUE2/J5rukcEe0if7ucfiWEkQRtulIAy6CRS/uAjiQ=",
         "TELNYX_RCS_AGENT_ID": "",
         "WHATSAPP_TEMPLATES": "{}",
-        // D-162: off until the line's key, webhook secret and channel id are set (docs/PENDING.md).
-        "IMESSAGE_ENABLED": "false",
+        // D-162: customers' iMessage on the Blooio line, on for staging only (test numbers; the
+        // gate before real customers is docs/PENDING.md's). The line's Blooio channel id is not a
+        // secret; BLOOIO_LINE_API_KEY and BLOOIO_WEBHOOK_SECRET are Worker secrets (set 2026-12-07).
+        "IMESSAGE_ENABLED": "true",
+        "BLOOIO_CHANNEL_ID": "ch_01a250d9-2cb7-7d01-a3d7-b576116b1d5a",
       },
       // heydovo-staging-messaging (svc_messaging_app, query caching off).
       "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "c9f1a4bd43034ec18689303f7d884f7f" }],
