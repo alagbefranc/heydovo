@@ -1137,7 +1137,7 @@
   },
   "template:payment.failed": {
     "status": "draft",
-    "fingerprint": "eaf40149bfe63e6c"
+    "fingerprint": "33161e48e3d367c1"
   },
   "template:pin.locked": {
     "status": "draft",

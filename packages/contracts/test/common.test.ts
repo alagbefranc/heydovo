@@ -19,6 +19,7 @@ import {
   LinkToken,
   Money,
   OrderRef,
+  ProductOrderRef,
   PickupCode,
   Pin,
   Point,
@@ -66,6 +67,12 @@ const cases: [string, z.ZodType, unknown[], unknown[]][] = [
     ],
   ],
   ["OrderRef", OrderRef, ["D4821", "P5520", "B482100"], ["4821", "X4821", "D48", "d4821"]],
+  [
+    "ProductOrderRef",
+    ProductOrderRef,
+    ["D4821", "P5520", "P482100"],
+    ["B4821", "4821", "X4821", "D48", "D4821000", "d4821", "D4821\n"],
+  ],
   [
     "PickupCode",
     PickupCode,

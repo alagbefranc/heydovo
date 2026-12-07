@@ -1,6 +1,14 @@
 import { z } from "zod";
 
-import { Cents, HttpsUrl, OrderRef, PickupCode, PositiveCents, text } from "../common/primitives";
+import {
+  Cents,
+  HttpsUrl,
+  OrderRef,
+  PickupCode,
+  PositiveCents,
+  ProductOrderRef,
+  text,
+} from "../common/primitives";
 import { defineTemplates, money, template } from "./define";
 
 /**
@@ -773,10 +781,12 @@ export const customerTemplates = defineTemplates({
      * was charged. The sender texts it only once order-booking's `getStatus` answers FAILED for
      * that order: the wallet sends the same event for an over-cap extra's link (same `refType`, no
      * part named), which fails nothing, and for a booking's link, which order-booking does not act
-     * on. No yes-or-no question: a bare "yes" never answers it; asked to, Dovo makes a new draft
-     * and a new summary (the old summary is never reused).
+     * on. It asks no yes-or-no question, and agent-orchestrator must never take a reply to it as
+     * consent to any summary (to be built and tested in step 7b); asked to, Dovo makes a new
+     * draft and a new summary (the old summary is never reused). `ref` is an order's only (D or
+     * P): order-booking fails no booking on this event.
      */
-    vars: z.strictObject({ ref: OrderRef }),
+    vars: z.strictObject({ ref: ProductOrderRef }),
     text: {
       en: (v) =>
         `The payment for order ${v.ref} didn't go through, so nothing was charged and the order won't go ahead. If you still want it, just tell me and I'll set it up again.`,

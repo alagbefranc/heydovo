@@ -562,7 +562,7 @@ describe("customer templates", () => {
         renderAny(TEMPLATES["pin.reset_hold"], "fr", { capCents: 5000, until: "demain à 15 h 42" })
           .text,
       ).toBe(
-        `Comme votre NIP a été changé récemment, les paiements par carte approuvés avec votre NIP sont limités à ${money(5000, "fr")} au total jusqu'à demain à 15 h 42. Une commande qui ferait dépasser ce montant se paie au complet avec un lien de paiement sécurisé.`,
+        "Comme votre NIP a été changé récemment, les paiements par carte approuvés avec votre NIP sont limités à 50,00\u00a0$ au total jusqu'à demain à 15 h 42. Une commande qui ferait dépasser ce montant se paie au complet avec un lien de paiement sécurisé.",
       );
     });
   });
@@ -578,7 +578,8 @@ describe("customer templates", () => {
       expect(fr).toBe(
         "Le paiement de la commande D4821 n'a pas abouti, donc rien n'a été débité et la commande ne sera pas traitée. Si vous la voulez toujours, dites-le-moi et je la préparerai de nouveau.",
       );
-      // A bare "yes" never answers it (a summary waiting for its yes may be open, D-158).
+      // It asks no question, so it never invites a bare "yes" (a summary waiting for its yes
+      // may be open, D-158).
       expect(en).not.toContain("?");
       expect(fr).not.toContain("?");
     });
