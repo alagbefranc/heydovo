@@ -82,6 +82,53 @@ jobs:
         if: ${{ !cancelled() }}
         run: pnpm --filter @heydovo/vendor-service test:integration
 
+  e2e-secure-pages:
+    name: Secure pages end to end (Playwright; Chromium, WebKit, Firefox)
+    # apps/secure-pages' browser suites (docs/TESTING.md; its CLAUDE.md, review M7): the fake-backed
+    # suite on the Worker build at phone and desktop widths in three browsers, the same build with
+    # the Vault page off, then the real stack (Postgres in Docker, the real Workers, D-126). No
+    # Cloudflare credential and no Stripe key in this job: the real-Stripe pay spec skips with its
+    # reason (stripe-test.yml holds the test keys).
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # The browsers of the pinned @playwright/test (apps/secure-pages/package.json), with their
+      # system libraries.
+      - name: Install Chromium, WebKit and Firefox
+        run: pnpm --filter @heydovo/secure-pages exec playwright install --with-deps chromium webkit firefox
+      # Builds the Worker (e2e:serve) and runs every spec; the gateway and Turnstile are faked in
+      # the browser (e2e/fake.ts), so nothing live is called.
+      - name: Fake-backed suite (six projects)
+        run: pnpm --filter @heydovo/secure-pages test:e2e
+      # The same build served with the Vault page off, the default (D-156 item 4).
+      - name: The Vault page off
+        if: ${{ !cancelled() }}
+        run: pnpm --filter @heydovo/secure-pages test:e2e:vault-off
+      # Docker is on the runner; without it the suite fails here (CI is set), never skips.
+      - name: Real stack (Postgres in Docker, api-gateway, auth-security, user-service)
+        if: ${{ !cancelled() }}
+        run: pnpm --filter @heydovo/secure-pages test:e2e:real
+      # Screenshots and traces of failed tests only (the config keeps them on failure); made-up
+      # data, no secret, kept a week.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ failure() }}
+        with:
+          name: secure-pages-e2e
+          path: |
+            apps/secure-pages/playwright-report/
+            apps/secure-pages/test-results/
+          retention-days: 7
+
   secrets:
     name: Secret scan (gitleaks)
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
