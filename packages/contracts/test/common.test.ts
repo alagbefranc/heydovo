@@ -243,8 +243,23 @@ describe("error codes", () => {
   });
 });
 
+/**
+ * Spellings a WHATWG parser turns into the listed host (percent-encoding, IDNA mapping, an
+ * ideographic full stop, a soft hyphen, a backslash read as a path): only the literal checks refuse
+ * them. On the listed host so they keep testing something (they were on www.ubereats.com until it
+ * left the list; review M2 of the 2026-12-07 change).
+ */
+const DISGUISED = [
+  "https://direct-order.%75ber.com/",
+  "https://direct-order.uber.c%E2%84%B4m/",
+  "https://%EF%BD%84irect-order.uber.com/",
+  "https://direct-order.uber%E3%80%82com/",
+  "https://direct-order.uber.com%C2%AD/",
+  "https://direct-order.uber.com\\@evil.com/x",
+];
+
 describe("courier tracking hosts (D-153): only exact listed hosts over https", () => {
-  it("lists only the exact host staging's Uber Direct deliveries carry (owner, 2026-12-07)", () => {
+  it("lists only the exact host staging's Uber Direct deliveries carry (not Uber Eats: D-153 amendment)", () => {
     expect([...COURIER_TRACKING_HOSTS]).toEqual(["direct-order.uber.com"]);
   });
 
@@ -275,7 +290,6 @@ describe("courier tracking hosts (D-153): only exact listed hosts over https", (
     "https://www.ubereats.com/orders/7b3c",
     "https://direct-order.ubеr.com/x", // Cyrillic е
     "https://xn--direct-order.ubr-6ve.com/x",
-    "https://www.ubereats.com\\@evil.com/x",
     " https://direct-order.uber.com/x",
     "https://direct-order.uber.com/x\n",
     "https://direct-\torder.uber.com/x",
@@ -287,19 +301,18 @@ describe("courier tracking hosts (D-153): only exact listed hosts over https", (
     `https://direct-order.uber.com/${"a".repeat(2048)}`,
     // Percent-encoded or IDNA-mapped hosts a parser would turn into a listed host (review M1).
     "https://direct%2Dorder.uber.com/x",
-    "https://www.%75bereats.com/",
-    "https://www.ubereat%C5%BF.com/",
-    "https://www.ubereats.c%E2%84%B4m/",
-    "https://%EF%BD%97ww.ubereats.com/",
-    "https://www.ubereats%E3%80%82com/",
+    ...DISGUISED,
     "https://direct-order.uber.com%E2%80%8B/",
-    "https://www.ubereats.com%C2%AD/",
     "https:////direct-order.uber.com/x",
     "https://@direct-order.uber.com/x",
     "https://:@direct-order.uber.com/x",
     "https://direct-order.uber.com:0443/x",
   ])("refuses %j", (url) => {
     expect(isCourierTrackingUrl(url)).toBe(false);
+  });
+
+  it.each(DISGUISED)("%j parses to the listed host, so it tests the literal checks", (url) => {
+    expect(new URL(url).hostname).toBe("direct-order.uber.com");
   });
 
   it("refuses anything that is not a string", () => {
