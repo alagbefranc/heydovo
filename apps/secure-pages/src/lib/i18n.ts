@@ -362,6 +362,10 @@ const en = {
     "Too many wrong tries. Ask Dovo in chat to reset your PIN, then open your Vault again.",
   vaultResetRequiredBody:
     "For your safety, set a new PIN first. Ask Dovo in chat for a reset link, then open your Vault again.",
+  // A Vault link while the Vault page is off (D-156 owner amendment 2026-12-07, item 4).
+  vaultClosedTitle: "Your Vault isn't available right now",
+  vaultClosedBody:
+    "You can still pay for an order with a one-time payment link: just ask Dovo in chat.",
   // /l/vault: the Vault reloaded after its token left the address (adding a card, D-156).
   vaultReloadTitle: "Open your Vault again",
   vaultReloadBody:
@@ -753,6 +757,9 @@ const fr: Messages = {
     "Trop d’essais incorrects. Demandez à Dovo dans la conversation de réinitialiser votre NIP, puis ouvrez votre coffre de nouveau.",
   vaultResetRequiredBody:
     "Pour votre sécurité, choisissez d’abord un nouveau NIP. Demandez un lien de réinitialisation à Dovo dans la conversation, puis ouvrez votre coffre de nouveau.",
+  vaultClosedTitle: "Votre coffre n’est pas disponible pour le moment",
+  vaultClosedBody:
+    "Vous pouvez quand même payer une commande avec un lien de paiement unique : demandez-le simplement à Dovo dans la conversation.",
   vaultReloadTitle: "Ouvrez votre coffre de nouveau",
   vaultReloadBody:
     "Si vous venez d’ajouter une carte, elle apparaît dans votre coffre d’ici une minute. Pour la voir, ouvrez de nouveau le lien que Dovo vous a texté, ou demandez-en un nouveau.",

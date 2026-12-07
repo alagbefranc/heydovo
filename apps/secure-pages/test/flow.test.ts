@@ -69,20 +69,33 @@ describe("setupPinStep (D-147)", () => {
 describe("entryState", () => {
   const view = { purpose: "pin_approve", pinState: "ok" } as const;
   it("opens the approve page normally while the PIN is fine", () => {
-    expect(entryState(view)).toBe("page");
+    expect(entryState(view, true)).toBe("page");
   });
   it("shows the locked state and the reset path instead of the PIN pad", () => {
-    expect(entryState({ ...view, pinState: "locked" })).toBe("locked");
-    expect(entryState({ ...view, pinState: "reset_required" })).toBe("reset_required");
+    expect(entryState({ ...view, pinState: "locked" }, true)).toBe("locked");
+    expect(entryState({ ...view, pinState: "reset_required" }, true)).toBe("reset_required");
   });
   it("keeps the Vault closed while the PIN is locked or must be reset (D-156 item 6)", () => {
-    expect(entryState({ purpose: "vault", pinState: "ok" })).toBe("page");
-    expect(entryState({ purpose: "vault", pinState: "locked" })).toBe("locked");
-    expect(entryState({ purpose: "vault", pinState: "reset_required" })).toBe("reset_required");
+    expect(entryState({ purpose: "vault", pinState: "ok" }, true)).toBe("page");
+    expect(entryState({ purpose: "vault", pinState: "locked" }, true)).toBe("locked");
+    expect(entryState({ purpose: "vault", pinState: "reset_required" }, true)).toBe(
+      "reset_required",
+    );
   });
   it("never blocks a pay link or a track link on the PIN state", () => {
-    expect(entryState({ purpose: "pay_link", pinState: "locked" })).toBe("page");
-    expect(entryState({ purpose: "track", pinState: "reset_required" })).toBe("page");
+    expect(entryState({ purpose: "pay_link", pinState: "locked" }, true)).toBe("page");
+    expect(entryState({ purpose: "track", pinState: "reset_required" }, true)).toBe("page");
+  });
+  it("with the Vault page off, a Vault link shows the closed state whatever the PIN, so no PIN is asked (D-156 owner amendment 2026-12-07, item 4)", () => {
+    for (const pinState of ["ok", "locked", "reset_required", "not_set"] as const) {
+      expect(entryState({ purpose: "vault", pinState }, false)).toBe("vault_closed");
+    }
+  });
+  it("the Vault page's flag changes no other link: the approve page keeps its card list and PIN", () => {
+    expect(entryState(view, false)).toBe("page");
+    expect(entryState({ ...view, pinState: "locked" }, false)).toBe("locked");
+    expect(entryState({ purpose: "pay_link", pinState: "ok" }, false)).toBe("page");
+    expect(entryState({ purpose: "setup", pinState: "not_set" }, false)).toBe("page");
   });
 });
 

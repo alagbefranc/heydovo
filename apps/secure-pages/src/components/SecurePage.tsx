@@ -47,6 +47,7 @@ const STATE_TEXT: Readonly<Record<FailureState, [keyof Messages, keyof Messages]
   blocked: ["blockedTitle", "blockedBody"],
   slow_down: ["slowDownTitle", "slowDownBody"],
   retry: ["retryTitle", "retryBody"],
+  vault_closed: ["vaultClosedTitle", "vaultClosedBody"],
 };
 
 /** Each state's sketch: time ran out, locked, closed, unplugged… */
@@ -61,6 +62,7 @@ const STATE_ART: Readonly<Record<FailureState, SketchName>> = {
   blocked: "closed",
   slow_down: "hourglass",
   retry: "unplugged",
+  vault_closed: "wallet",
 };
 
 /**
@@ -73,7 +75,7 @@ const VAULT_STATE_BODY: Partial<Record<FailureState, keyof Messages>> = {
   reset_required: "vaultResetRequiredBody",
 };
 
-function FailureScreen({
+export function FailureScreen({
   state,
   t,
   purpose,
@@ -149,7 +151,14 @@ function linkToken(): string | null {
   return tokenAtLoad;
 }
 
-export function SecurePage({ initialLocale }: { initialLocale: Locale }): ReactNode {
+export function SecurePage({
+  initialLocale,
+  vaultPage,
+}: {
+  initialLocale: Locale;
+  /** The Vault page's flag, from the Worker's header (src/lib/vault-page.ts). */
+  vaultPage: boolean;
+}): ReactNode {
   const [locale, setLocale] = useState<Locale>(initialLocale);
   const [view, setView] = useState<LinkView | null>(null);
   const [failure, setFailure] = useState<FailureState | null>(null);
@@ -197,10 +206,10 @@ export function SecurePage({ initialLocale }: { initialLocale: Locale }): ReactN
       }
       setLocale(result.data.locale);
       setView(result.data);
-      const entry = entryState(result.data);
+      const entry = entryState(result.data, vaultPage);
       if (entry !== "page") setFailure(entry);
     });
-  }, [api]);
+  }, [api, vaultPage]);
   useEffect(() => {
     resolve();
   }, [resolve]);
