@@ -250,6 +250,12 @@ export interface Tx {
   putKeyed(method: string, key: string, row: KeyedRow): Promise<void>;
   /** Deletes keyed answers created before `before`, at most `limit`; returns how many. */
   deleteKeyedBefore(before: Date, limit: number): Promise<number>;
+  /**
+   * D-164: deletes the confirm methods' answers stored with a PIN or pay link (`pinLinkUrl`,
+   * `payLinkUrl`; only answers written before D-164 have one), created before `before`, at most
+   * `limit`, oldest first; returns how many.
+   */
+  deleteLinkAnswersBefore(before: Date, limit: number): Promise<number>;
 
   writeEvent(envelope: Envelope): Promise<void>;
   /** Whether this event id was handled already. */

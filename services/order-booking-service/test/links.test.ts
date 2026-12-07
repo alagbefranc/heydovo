@@ -51,14 +51,18 @@ const expectNoLinkStored = (t: T) => {
 const storedOf = (t: T, method: string, idempotencyKey: string) =>
   must(t.memory.state.keyed.get(`${method}:${idempotencyKey}`)).response;
 
-/** Replaces the stored answer, as one written before D-164 would read (a live URL in it). */
-function storeOldAnswer(t: T, method: string, idempotencyKey: string, field: string) {
+/**
+ * Replaces the stored answer with one as written before D-164 (a live URL in it); both fields, so
+ * a link of the other kind than the one minted is dropped too.
+ */
+function storeOldAnswer(t: T, method: string, idempotencyKey: string) {
   const row = must(t.memory.state.keyed.get(`${method}:${idempotencyKey}`));
   t.memory.state.keyed.set(`${method}:${idempotencyKey}`, {
     ...row,
     response: {
       ...(row.response as object),
-      [field]: "https://old.example.test/l/dead-token-from-an-old-answer",
+      pinLinkUrl: "https://old.example.test/l/dead-token-from-an-old-answer",
+      payLinkUrl: "https://old.example.test/l/another-dead-token",
     },
   });
 }
@@ -109,7 +113,9 @@ async function answeredAtMint(
 }
 
 const statusesOf = (t: T, refType: "order" | "booking", id: string) =>
-  t.memory.state.statusEvents.filter((e) => e.refType === refType && e.refId === id).map((e) => e.to);
+  t.memory.state.statusEvents
+    .filter((e) => e.refType === refType && e.refId === id)
+    .map((e) => e.to);
 
 describe("requestConfirmation (D-164): no link stored, a repeat re-mints it", () => {
   const yes = (d: { draftId: string; summaryHash: string }) => ({
@@ -143,7 +149,11 @@ describe("requestConfirmation (D-164): no link stored, a repeat re-mints it", ()
     expect(asked).toHaveLength(2);
     expect(asked[1]).toEqual(asked[0]);
     // Never the change again: one move, one event, the answer still without its link.
-    expect(statusesOf(t, "order", d.draftId)).toEqual(["DRAFT", "SUMMARY_SHOWN", "AWAITING_PAYMENT"]);
+    expect(statusesOf(t, "order", d.draftId)).toEqual([
+      "DRAFT",
+      "SUMMARY_SHOWN",
+      "AWAITING_PAYMENT",
+    ]);
     expect(t.events("order.awaiting_payment")).toHaveLength(1);
     expectNoLinkStored(t);
   });
@@ -162,7 +172,9 @@ describe("requestConfirmation (D-164): no link stored, a repeat re-mints it", ()
     expect(asked).toHaveLength(2);
     expect(asked[1]).toEqual(asked[0]);
     expect(t.events("order.awaiting_payment")).toHaveLength(1);
-    expect(statusesOf(t, "order", d.draftId).filter((s) => s === "AWAITING_PAYMENT")).toHaveLength(1);
+    expect(statusesOf(t, "order", d.draftId).filter((s) => s === "AWAITING_PAYMENT")).toHaveLength(
+      1,
+    );
   });
 
   it("order.awaiting_payment carries no link, and no link reaches the logs", async () => {
@@ -178,30 +190,51 @@ describe("requestConfirmation (D-164): no link stored, a repeat re-mints it", ()
   });
 
   for (const [name, moveOn] of [
-    ["confirmed by the PIN", async (t: T, d: Drafted) => {
-      await pinVerified(t, d.draftId, d.totals.totalCents, d.summaryHash);
-      expect(t.order(d.draftId).status).toBe("CONFIRMED");
-    }],
-    ["cancelled", async (t: T, d: Drafted) => {
-      await t.h.cancel(
-        { refId: d.draftId, by: "user", reason: "changed my mind", confirm: true, idempotencyKey: key() },
-        meta(),
-      );
-      expect(t.order(d.draftId).status).toBe("CANCELLED");
-    }],
-    ["expired by the sweep", async (t: T, d: Drafted) => {
-      t.advance(10 * MINUTE + 1);
-      await t.h.runDue(SWEEP);
-      expect(t.order(d.draftId).status).toBe("EXPIRED");
-    }],
-    ["past its payment expiry (not yet swept)", (t: T) => {
-      t.advance(10 * MINUTE);
-      return Promise.resolve();
-    }],
-    ["another summary on the row", (t: T, d: Drafted) => {
-      t.order(d.draftId).summaryHash = "1".repeat(64);
-      return Promise.resolve();
-    }],
+    [
+      "confirmed by the PIN",
+      async (t: T, d: Drafted) => {
+        await pinVerified(t, d.draftId, d.totals.totalCents, d.summaryHash);
+        expect(t.order(d.draftId).status).toBe("CONFIRMED");
+      },
+    ],
+    [
+      "cancelled",
+      async (t: T, d: Drafted) => {
+        await t.h.cancel(
+          {
+            refId: d.draftId,
+            by: "user",
+            reason: "changed my mind",
+            confirm: true,
+            idempotencyKey: key(),
+          },
+          meta(),
+        );
+        expect(t.order(d.draftId).status).toBe("CANCELLED");
+      },
+    ],
+    [
+      "expired by the sweep",
+      async (t: T, d: Drafted) => {
+        t.advance(10 * MINUTE + 1);
+        await t.h.runDue(SWEEP);
+        expect(t.order(d.draftId).status).toBe("EXPIRED");
+      },
+    ],
+    [
+      "past its payment expiry (not yet swept)",
+      (t: T) => {
+        t.advance(10 * MINUTE);
+        return Promise.resolve();
+      },
+    ],
+    [
+      "another summary on the row",
+      (t: T, d: Drafted) => {
+        t.order(d.draftId).summaryHash = "1".repeat(64);
+        return Promise.resolve();
+      },
+    ],
   ] as const) {
     it(`moved on (${name}): INVALID_TRANSITION, no new link asked`, async () => {
       const t = setup();
@@ -224,11 +257,13 @@ describe("requestConfirmation (D-164): no link stored, a repeat re-mints it", ()
     const input = yes(d);
     await t.h.requestConfirmation(input, meta());
     t.fakes.auth.failNext("createSecureLink", { code: "IDEMPOTENCY_KEY_REUSED" });
-    expect((await refusal(t.h.requestConfirmation(input, meta()))).code).toBe(
-      "INVALID_TRANSITION",
-    );
+    expect((await refusal(t.h.requestConfirmation(input, meta()))).code).toBe("INVALID_TRANSITION");
     expect(t.order(d.draftId).status).toBe("AWAITING_PAYMENT");
-    expect(statusesOf(t, "order", d.draftId)).toEqual(["DRAFT", "SUMMARY_SHOWN", "AWAITING_PAYMENT"]);
+    expect(statusesOf(t, "order", d.draftId)).toEqual([
+      "DRAFT",
+      "SUMMARY_SHOWN",
+      "AWAITING_PAYMENT",
+    ]);
   });
 
   it("the wallet's LINK_EXPIRED on a repeat: INVALID_TRANSITION, and the order is not expired (unlike a first YES)", async () => {
@@ -238,9 +273,7 @@ describe("requestConfirmation (D-164): no link stored, a repeat re-mints it", ()
     const input = yes(d);
     await t.h.requestConfirmation(input, meta());
     t.fakes.wallet.failNext("createPaymentLink", { code: "LINK_EXPIRED" });
-    expect((await refusal(t.h.requestConfirmation(input, meta()))).code).toBe(
-      "INVALID_TRANSITION",
-    );
+    expect((await refusal(t.h.requestConfirmation(input, meta()))).code).toBe("INVALID_TRANSITION");
     expect(t.order(d.draftId).status).toBe("AWAITING_PAYMENT");
     expect(statusesOf(t, "order", d.draftId)).not.toContain("EXPIRED");
   });
@@ -269,7 +302,7 @@ describe("requestConfirmation (D-164): no link stored, a repeat re-mints it", ()
     const d = await draft(t, { fulfilment: "pickup" });
     const input = yes(d);
     await t.h.requestConfirmation(input, meta());
-    storeOldAnswer(t, "requestConfirmation", input.idempotencyKey, "pinLinkUrl");
+    storeOldAnswer(t, "requestConfirmation", input.idempotencyKey);
     const again = (await t.h.requestConfirmation(input, meta())) as Record<string, unknown>;
     expect(again["pinLinkUrl"]).toBe(FAKE_PIN_URL);
     expect(JSON.stringify(again)).not.toContain("old.example.test");
@@ -332,33 +365,49 @@ describe("requestBookingConfirmation (D-164)", () => {
     expect(asked[1]).toEqual(asked[0]);
     expect(asked[0]).toMatchObject({ refType: "booking", slotEndsAt: "2026-12-05T17:00:00.000Z" });
     expect(t.calls(t.fakes.vendors, "holdSlot")).toHaveLength(1);
-    expect(statusesOf(t, "booking", d.draftId)).toEqual(["DRAFT", "SUMMARY_SHOWN", "AWAITING_PAYMENT"]);
+    expect(statusesOf(t, "booking", d.draftId)).toEqual([
+      "DRAFT",
+      "SUMMARY_SHOWN",
+      "AWAITING_PAYMENT",
+    ]);
   });
 
   for (const [name, moveOn] of [
-    ["paid: BOOKED", async (t: T, d: Drafted) => {
-      await t.deliver(walletPaymentsEvents["payment.succeeded"], {
-        userId: USER,
-        refType: "booking",
-        refId: d.draftId,
-        amountCents: d.totals.totalCents,
-        method: "link",
-      });
-      expect(booking(t, d.draftId).status).toBe("BOOKED");
-    }],
-    ["expired by the sweep", async (t: T, d: Drafted) => {
-      t.advance(30 * MINUTE + 1);
-      await t.h.runDue(SWEEP);
-      expect(booking(t, d.draftId).status).toBe("EXPIRED");
-    }],
-    ["past its payment expiry (not yet swept)", (t: T) => {
-      t.advance(30 * MINUTE);
-      return Promise.resolve();
-    }],
-    ["another summary on the row", (t: T, d: Drafted) => {
-      booking(t, d.draftId).summaryHash = "1".repeat(64);
-      return Promise.resolve();
-    }],
+    [
+      "paid: BOOKED",
+      async (t: T, d: Drafted) => {
+        await t.deliver(walletPaymentsEvents["payment.succeeded"], {
+          userId: USER,
+          refType: "booking",
+          refId: d.draftId,
+          amountCents: d.totals.totalCents,
+          method: "link",
+        });
+        expect(booking(t, d.draftId).status).toBe("BOOKED");
+      },
+    ],
+    [
+      "expired by the sweep",
+      async (t: T, d: Drafted) => {
+        t.advance(30 * MINUTE + 1);
+        await t.h.runDue(SWEEP);
+        expect(booking(t, d.draftId).status).toBe("EXPIRED");
+      },
+    ],
+    [
+      "past its payment expiry (not yet swept)",
+      (t: T) => {
+        t.advance(30 * MINUTE);
+        return Promise.resolve();
+      },
+    ],
+    [
+      "another summary on the row",
+      (t: T, d: Drafted) => {
+        booking(t, d.draftId).summaryHash = "1".repeat(64);
+        return Promise.resolve();
+      },
+    ],
   ] as const) {
     it(`moved on (${name}): INVALID_TRANSITION, no new link asked`, async () => {
       const t = setup();
@@ -393,9 +442,7 @@ describe("requestBookingConfirmation (D-164)", () => {
     const row = JSON.stringify(booking(t, d.draftId));
     t.fakes.wallet.failNext("createPaymentLink", { code: "UNAVAILABLE" });
     t.fakes.wallet.failNext("createPaymentLink", { code: "UNAVAILABLE" });
-    expect((await refusal(t.h.requestBookingConfirmation(input, meta()))).code).toBe(
-      "UNAVAILABLE",
-    );
+    expect((await refusal(t.h.requestBookingConfirmation(input, meta()))).code).toBe("UNAVAILABLE");
     expect(JSON.stringify(booking(t, d.draftId))).toBe(row);
     expect(await t.h.requestBookingConfirmation(input, meta())).toEqual(first);
   });
@@ -405,7 +452,7 @@ describe("requestBookingConfirmation (D-164)", () => {
     const d = await bookingDraft(t);
     const input = yes(d);
     await t.h.requestBookingConfirmation(input, meta());
-    storeOldAnswer(t, "requestBookingConfirmation", input.idempotencyKey, "payLinkUrl");
+    storeOldAnswer(t, "requestBookingConfirmation", input.idempotencyKey);
     const again = await t.h.requestBookingConfirmation(input, meta());
     expect(JSON.stringify(again)).not.toContain("old.example.test");
     expect((again as Record<string, unknown>)["payLinkUrl"]).toBe(FAKE_PAY_URL);
@@ -416,9 +463,7 @@ describe("requestBookingConfirmation (D-164)", () => {
     const d = await bookingDraft(t);
     const input = yes(d);
     answeredMeanwhile(t, "requestBookingConfirmation", input);
-    expect((await refusal(t.h.requestBookingConfirmation(input, meta()))).code).toBe(
-      "UNAVAILABLE",
-    );
+    expect((await refusal(t.h.requestBookingConfirmation(input, meta()))).code).toBe("UNAVAILABLE");
     expect(t.calls(t.fakes.wallet, "createPaymentLink")).toHaveLength(0);
     expect(booking(t, d.draftId).status).toBe("SUMMARY_SHOWN");
   });
@@ -428,9 +473,7 @@ describe("requestBookingConfirmation (D-164)", () => {
     const d = await bookingDraft(t);
     const input = yes(d);
     await answeredAtMint(t, "requestBookingConfirmation", input);
-    expect((await refusal(t.h.requestBookingConfirmation(input, meta()))).code).toBe(
-      "UNAVAILABLE",
-    );
+    expect((await refusal(t.h.requestBookingConfirmation(input, meta()))).code).toBe("UNAVAILABLE");
     expect(booking(t, d.draftId).status).toBe("SUMMARY_SHOWN");
   });
 });
@@ -486,40 +529,55 @@ describe("requestExtraConfirmation (D-164)", () => {
   });
 
   for (const [name, moveOn] of [
-    ["the extra paid", async (t: T, d: Drafted) => {
-      await t.deliver(authSecurityEvents["pin.verified"], {
-        userId: USER,
-        linkId: "00000000-0000-7000-8000-000000000077",
-        approvalId: APPROVAL,
-        refType: "order",
-        refId: d.draftId,
-        amountCents: 200,
-        summaryHash: overCap(t).extraSummaryHash,
-      });
-      expect(t.order(d.draftId).overCap?.extraPaid).toBe(true);
-    }],
-    ["switched to pickup", async (t: T, d: Drafted) => {
-      await t.h.chooseOverCapOption(
-        { orderId: d.draftId, userId: USER, choice: "pickup", idempotencyKey: key() },
-        meta(),
-      );
-      expect(t.order(d.draftId).status).toBe("READY_FOR_PICKUP");
-    }],
-    ["cancelled", async (t: T, d: Drafted) => {
-      await t.h.chooseOverCapOption(
-        { orderId: d.draftId, userId: USER, choice: "cancel", idempotencyKey: key() },
-        meta(),
-      );
-      expect(t.order(d.draftId).status).toBe("CANCELLED");
-    }],
-    ["past its payBy", (t: T, d: Drafted) => {
-      t.advance(must(t.order(d.draftId).overCap?.payBy).getTime() - t.now());
-      return Promise.resolve();
-    }],
-    ["another extra summary on the row", (t: T, d: Drafted) => {
-      must(t.order(d.draftId).overCap).extraSummaryHash = "1".repeat(64);
-      return Promise.resolve();
-    }],
+    [
+      "the extra paid",
+      async (t: T, d: Drafted) => {
+        await t.deliver(authSecurityEvents["pin.verified"], {
+          userId: USER,
+          linkId: "00000000-0000-7000-8000-000000000077",
+          approvalId: APPROVAL,
+          refType: "order",
+          refId: d.draftId,
+          amountCents: 200,
+          summaryHash: overCap(t).extraSummaryHash,
+        });
+        expect(t.order(d.draftId).overCap?.extraPaid).toBe(true);
+      },
+    ],
+    [
+      "switched to pickup",
+      async (t: T, d: Drafted) => {
+        await t.h.chooseOverCapOption(
+          { orderId: d.draftId, userId: USER, choice: "pickup", idempotencyKey: key() },
+          meta(),
+        );
+        expect(t.order(d.draftId).status).toBe("READY_FOR_PICKUP");
+      },
+    ],
+    [
+      "cancelled",
+      async (t: T, d: Drafted) => {
+        await t.h.chooseOverCapOption(
+          { orderId: d.draftId, userId: USER, choice: "cancel", idempotencyKey: key() },
+          meta(),
+        );
+        expect(t.order(d.draftId).status).toBe("CANCELLED");
+      },
+    ],
+    [
+      "past its payBy",
+      (t: T, d: Drafted) => {
+        t.advance(must(t.order(d.draftId).overCap?.payBy).getTime() - t.now());
+        return Promise.resolve();
+      },
+    ],
+    [
+      "another extra summary on the row",
+      (t: T, d: Drafted) => {
+        must(t.order(d.draftId).overCap).extraSummaryHash = "1".repeat(64);
+        return Promise.resolve();
+      },
+    ],
   ] as const) {
     it(`moved on (${name}): INVALID_TRANSITION, no new link asked`, async () => {
       const t = setup();
@@ -561,9 +619,9 @@ describe("requestExtraConfirmation (D-164)", () => {
     );
     expect(JSON.stringify(t.order(d.draftId))).toBe(row);
     // The same input as the first, the part delivery_extra.
-    const asked = t.calls(t.fakes.wallet, "createPaymentLink").filter(
-      (c) => c["part"] === "delivery_extra",
-    );
+    const asked = t
+      .calls(t.fakes.wallet, "createPaymentLink")
+      .filter((c) => c["part"] === "delivery_extra");
     expect(asked).toHaveLength(2);
     expect(asked[1]).toEqual(asked[0]);
   });
@@ -586,7 +644,7 @@ describe("requestExtraConfirmation (D-164)", () => {
     const d = await choice(t);
     const input = yes(t, d);
     await t.h.requestExtraConfirmation(input, meta());
-    storeOldAnswer(t, "requestExtraConfirmation", input.idempotencyKey, "pinLinkUrl");
+    storeOldAnswer(t, "requestExtraConfirmation", input.idempotencyKey);
     const again = await t.h.requestExtraConfirmation(input, meta());
     expect(JSON.stringify(again)).not.toContain("old.example.test");
   });

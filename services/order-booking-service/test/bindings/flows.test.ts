@@ -184,6 +184,99 @@ describe("pickup, from the summary to the hand-over (real store, auth and vendor
   });
 });
 
+/** auth-security's own rows (its role), for the D-164 tests below. */
+const authDb = (text: string, values: unknown[]) =>
+  withActor(
+    hyperdriveConnect((env as unknown as Record<string, unknown>)["AUTH_DB"] as Hyperdrive),
+    SYSTEM,
+    async (db) => (await db.query(text, values)).rows,
+    "write",
+  );
+/** A link's token: the last part of auth-security's URL (SECURE_LINK_BASE_URL + the token). */
+const tokenOf = (url: string) => must(/\/l\/([A-Za-z0-9_-]{43})$/.exec(url)?.[1]);
+const sha256 = async (text: string) =>
+  [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)))]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+/** The links auth-security holds for a ref: one row per link, its token only as a hash. */
+const linksOf = async (purpose: string, refId: string) =>
+  (await authDb(
+    `select token_hash, expires_at from authsec.secure_links
+     where purpose = $1 and ref_id = $2::uuid`,
+    [purpose, refId],
+  )) as { token_hash: string; expires_at: Date }[];
+
+describe("D-164: no link URL kept here, a repeat of the YES re-keys the PIN link (real auth-security Worker)", () => {
+  async function yes(t: R) {
+    const d = await draft(t, { fulfilment: "pickup" });
+    const input = { draftId: d.draftId, summaryHash: d.summaryHash, idempotencyKey: key("yes") };
+    const first = (await t.h.requestConfirmation(input, meta())) as {
+      pinLinkUrl: string;
+      expiresAt: string;
+    };
+    return { d, input, first };
+  }
+  /** Everything this Worker keeps about the order, and its keyed answer. */
+  const kept = async (t: R, orderId: string, idempotencyKey: string) =>
+    JSON.stringify([
+      await t.row(orderId),
+      await t.outbox(orderId),
+      await t.sql(
+        "select to_status, reason from orders.status_events where ref_type = 'order' and ref_id = $1",
+        [orderId],
+      ),
+      await t.sql("select response from orders.idempotency where idempotency_key = $1", [
+        idempotencyKey,
+      ]),
+    ]);
+
+  it("a repeat: another URL, the same expiry, one link whose hash is the new token's; neither token kept", async () => {
+    const t = real();
+    const { d, input, first } = await yes(t);
+    const again = (await t.h.requestConfirmation(input, meta())) as typeof first;
+    expect(again.pinLinkUrl).not.toBe(first.pinLinkUrl);
+    expect(again.expiresAt).toBe(first.expiresAt);
+    const links = await linksOf("pin_approve", d.draftId);
+    expect(links).toHaveLength(1);
+    expect(links[0]?.token_hash).toBe(await sha256(tokenOf(again.pinLinkUrl)));
+    const stored = await kept(t, d.draftId, input.idempotencyKey);
+    for (const url of [first.pinLinkUrl, again.pinLinkUrl]) {
+      expect(stored).not.toContain(tokenOf(url));
+    }
+    expect(stored).not.toContain("pinLinkUrl");
+    expect(await t.statuses(d.draftId)).toEqual(["DRAFT", "SUMMARY_SHOWN", "AWAITING_PAYMENT"]);
+    expect(await t.outbox(d.draftId, "order.awaiting_payment")).toHaveLength(1);
+    expect(t.lines.join("\n")).not.toContain(tokenOf(again.pinLinkUrl));
+  });
+
+  it("a repeat once the link was used: INVALID_TRANSITION, the link not re-keyed, nothing changed", async () => {
+    const t = real();
+    const { d, input } = await yes(t);
+    const used = (await authDb(
+      `update authsec.secure_links set used_at = now()
+       where purpose = 'pin_approve' and ref_id = $1::uuid and used_at is null returning token_hash`,
+      [d.draftId],
+    )) as { token_hash: string }[];
+    expect(used).toHaveLength(1);
+    expect((await refusal(t.h.requestConfirmation(input, meta()))).code).toBe("INVALID_TRANSITION");
+    expect((await linksOf("pin_approve", d.draftId)).map((l) => l.token_hash)).toEqual([
+      used[0]?.token_hash,
+    ]);
+    expect((await t.row(d.draftId)).status).toBe("AWAITING_PAYMENT");
+    expect(await t.statuses(d.draftId)).toEqual(["DRAFT", "SUMMARY_SHOWN", "AWAITING_PAYMENT"]);
+  });
+
+  it("a repeat after the order was confirmed: INVALID_TRANSITION, auth-security not asked", async () => {
+    const t = real();
+    const { d, input } = await yes(t);
+    const before = (await linksOf("pin_approve", d.draftId)).map((l) => l.token_hash);
+    await pinVerified(t, d.draftId, d.totals.totalCents, d.summaryHash);
+    expect((await t.row(d.draftId)).status).toBe("CONFIRMED");
+    expect((await refusal(t.h.requestConfirmation(input, meta()))).code).toBe("INVALID_TRANSITION");
+    expect((await linksOf("pin_approve", d.draftId)).map((l) => l.token_hash)).toEqual(before);
+  });
+});
+
 describe("this Worker's own bundle, through its doors (D-131 item 2, D-138 item 1)", () => {
   const doors = env as unknown as Record<string, unknown>;
   const door = (binding: unknown) =>
@@ -412,6 +505,8 @@ describe(`pay by link through the real wallet Worker${STRIPE ? "" : " (Stripe sk
         status: "AWAITING_PAYMENT",
         paymentPlan: { walletCents: 0, linkCents: d.totals.totalCents },
       });
+      // D-164: the repeat mints the link again; in checkout mode the wallet answers its stored
+      // Checkout URL, so the same answer.
       expect(await agent.requestConfirmation(yes, meta())).toEqual(out);
       const session = must(/cs_test_[A-Za-z0-9]+/.exec(must(out.payLinkUrl))?.[0]);
       try {
@@ -486,7 +581,8 @@ describe(`pay by link through the real wallet Worker${STRIPE ? "" : " (Stripe sk
         status: "AWAITING_PAYMENT",
         paymentPlan: { walletCents: 0, linkCents: d.totals.totalCents },
       });
-      // The real wallet accepted the booking's link with its summaryHash and slotEndsAt (D-152).
+      // The real wallet accepted the booking's link with its summaryHash and slotEndsAt (D-152);
+      // a repeat mints it again (D-164), the same Checkout URL in checkout mode.
       expect(await agent.requestBookingConfirmation(yes, meta())).toEqual(out);
       const session = must(/cs_test_[A-Za-z0-9]+/.exec(must(out.payLinkUrl))?.[0]);
       try {
@@ -543,13 +639,6 @@ describe(`the wallet's LINK_EXPIRED on our pay page (D-152, amended)${STRIPE ? "
   /** The real wallet Worker with PAY_LINK_MODE=embedded, as staging will run it after the flip. */
   const embedded = { ...env, WALLET: doors["WALLET_EMBEDDED"] } as typeof env;
   const walletClient = boundClients(embedded).wallet;
-  const authDb = (text: string, values: unknown[]) =>
-    withActor(
-      hyperdriveConnect(doors["AUTH_DB"] as Hyperdrive),
-      SYSTEM,
-      async (db) => (await db.query(text, values)).rows,
-      "write",
-    );
   const walletDb = (text: string, values: unknown[]) =>
     withActor(
       hyperdriveConnect(doors["WALLET_DB"] as Hyperdrive),
@@ -639,6 +728,100 @@ describe(`the wallet's LINK_EXPIRED on our pay page (D-152, amended)${STRIPE ? "
       } finally {
         await cancelIntents(d.draftId);
         await cancelIntents(again.draftId);
+      }
+    },
+  );
+
+  /**
+   * D-164: a repeat of a YES on our pay page. The wallet answers its keyed link again, re-minted at
+   * auth-security under its own key (a new token, the same expiry); no URL is kept here. Once the
+   * link is used there, the wallet's LINK_EXPIRED makes the repeat INVALID_TRANSITION, and the
+   * order or booking is not expired (unlike a first YES).
+   */
+  async function repeatOnOurPage(
+    refId: string,
+    confirm: () => Promise<{ payLinkUrl?: string; expiresAt: string }>,
+    idempotencyKey: string,
+    t: R,
+  ) {
+    const first = await confirm();
+    const again = await confirm();
+    const [one, two] = [must(first.payLinkUrl), must(again.payLinkUrl)];
+    expect(two).not.toBe(one);
+    expect(again.expiresAt).toBe(first.expiresAt);
+    const links = await linksOf("pay_link", refId);
+    expect(links).toHaveLength(1);
+    expect(links[0]?.token_hash).toBe(await sha256(tokenOf(two)));
+    const stored = JSON.stringify(
+      await t.sql("select response from orders.idempotency where idempotency_key = $1", [
+        idempotencyKey,
+      ]),
+    );
+    for (const url of [one, two]) expect(stored).not.toContain(tokenOf(url));
+    expect(stored).not.toContain("payLinkUrl");
+    await authDb(
+      `update authsec.secure_links set used_at = now()
+       where purpose = 'pay_link' and ref_id = $1::uuid and used_at is null`,
+      [refId],
+    );
+    expect((await refusal(confirm())).code).toBe("INVALID_TRANSITION");
+  }
+
+  it.skipIf(!STRIPE)(
+    "D-164: an order's repeated YES re-keys its pay link (a new token, the same expiry); once used, INVALID_TRANSITION, not expired",
+    async () => {
+      const t = onOurPage();
+      const d = await draft(t, { fulfilment: "pickup" });
+      const input = { draftId: d.draftId, summaryHash: d.summaryHash, idempotencyKey: key("yes") };
+      try {
+        await repeatOnOurPage(
+          d.draftId,
+          async () =>
+            (await t.h.requestConfirmation(input, meta())) as {
+              payLinkUrl?: string;
+              expiresAt: string;
+            },
+          input.idempotencyKey,
+          t,
+        );
+        expect(await t.statuses(d.draftId)).toEqual(["DRAFT", "SUMMARY_SHOWN", "AWAITING_PAYMENT"]);
+      } finally {
+        await cancelIntents(d.draftId);
+      }
+    },
+  );
+
+  it.skipIf(!STRIPE)(
+    "D-164: a booking's repeated YES re-keys its pay link, the slot held once; once used, INVALID_TRANSITION, not expired",
+    async () => {
+      const t = onOurPage();
+      const slot = await slotIn(6);
+      const d = await createRpcClient(orderBookingMethods, doors["AGENT_DOOR"] as never, {
+        caller: "agent-orchestrator",
+        methods: ["createBookingDraft"],
+      }).createBookingDraft(bookingInput(slot), meta());
+      const input = { draftId: d.draftId, summaryHash: d.summaryHash, idempotencyKey: key("yes") };
+      try {
+        await repeatOnOurPage(
+          d.draftId,
+          async () =>
+            (await t.h.requestBookingConfirmation(input, meta())) as {
+              payLinkUrl?: string;
+              expiresAt: string;
+            },
+          input.idempotencyKey,
+          t,
+        );
+        expect(
+          await t.sql(
+            "select to_status from orders.status_events where ref_type = 'booking' and ref_id = $1 order by id",
+            [d.draftId],
+          ),
+        ).toEqual(
+          ["DRAFT", "SUMMARY_SHOWN", "AWAITING_PAYMENT"].map((to_status) => ({ to_status })),
+        );
+      } finally {
+        await cancelIntents(d.draftId);
       }
     },
   );

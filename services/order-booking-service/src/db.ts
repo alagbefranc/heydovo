@@ -216,6 +216,14 @@ export const KEYED_DELETE_SQL = `delete from orders.idempotency
   where (method, idempotency_key) in (select method, idempotency_key from orders.idempotency
     where created_at < $1 order by created_at limit $2)
   returning method`;
+/** D-164: the confirm methods' answers stored with a link (written before D-164), once it is dead. */
+export const KEYED_LINK_DELETE_SQL = `delete from orders.idempotency
+  where (method, idempotency_key) in (select method, idempotency_key from orders.idempotency
+    where method in ('requestConfirmation', 'requestBookingConfirmation',
+      'requestExtraConfirmation')
+      and ((response ->> 'pinLinkUrl') is not null or (response ->> 'payLinkUrl') is not null)
+      and created_at < $1 order by created_at limit $2)
+  returning method`;
 
 export const PROCESSED_SQL = "select event_id from orders.processed_events where event_id = $1";
 
@@ -839,6 +847,8 @@ export function postgresTx(db: Queryable, actor: Actor = { kind: "system" }): Tx
       }),
     deleteKeyedBefore: async (before, limit) =>
       (await rows(KEYED_DELETE_SQL, [before.toISOString(), limit])).length,
+    deleteLinkAnswersBefore: async (before, limit) =>
+      (await rows(KEYED_LINK_DELETE_SQL, [before.toISOString(), limit])).length,
     writeEvent: (envelope) => outbox.insert(sql, envelope),
     isRecorded: async (eventId) => (await rows(PROCESSED_SQL, [eventId])).length > 0,
     recordEvent: (eventId) => processed.recordOnce(sql, eventId),

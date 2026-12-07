@@ -387,6 +387,74 @@ pg("the Postgres store (real database, svc_orders_app; needs ORDERS_TEST_DATABAS
     expect(await s.tx(SYSTEM, (tx) => tx.keyed("createDraft", key))).toBeUndefined();
   });
 
+  it("D-164: deletes the confirm methods' answers stored with a link, old enough, at most the limit; nothing else", async () => {
+    const s = store();
+    const put = (method: string, label: string, response: object, createdAt: string) => {
+      const key = `${label}-${uuidv7()}`;
+      return {
+        method,
+        key,
+        row: { requestHash: "d".repeat(64), response, createdAt: at(createdAt) },
+      };
+    };
+    const old = "2001-01-01T00:00:00.000Z";
+    const answer = { status: "AWAITING_PAYMENT" };
+    const gone = [
+      put(
+        "requestConfirmation",
+        "pin",
+        { ...answer, pinLinkUrl: "https://old.example.test/l/a" },
+        old,
+      ),
+      put(
+        "requestBookingConfirmation",
+        "pay",
+        { ...answer, payLinkUrl: "https://old.example.test/l/b" },
+        old,
+      ),
+      put(
+        "requestExtraConfirmation",
+        "extra",
+        { ...answer, pinLinkUrl: "https://old.example.test/l/c" },
+        old,
+      ),
+    ];
+    const kept = [
+      put("requestConfirmation", "no-link", answer, old),
+      put("createDraft", "other", { pinLinkUrl: "not a link answer" }, old),
+      put(
+        "requestConfirmation",
+        "young",
+        { ...answer, pinLinkUrl: "https://old.example.test/l/d" },
+        "2001-01-03T00:00:00.000Z",
+      ),
+    ];
+    await s.tx(
+      SYSTEM,
+      async (tx) => {
+        for (const { method, key, row } of [...gone, ...kept]) await tx.putKeyed(method, key, row);
+      },
+      "write",
+    );
+    const purge = (limit: number) =>
+      s.tx(
+        SYSTEM,
+        (tx) => tx.deleteLinkAnswersBefore(at("2001-01-02T00:00:00.000Z"), limit),
+        "write",
+      );
+    expect(await purge(2)).toBe(2);
+    expect(await purge(1000)).toBe(1);
+    expect(await purge(1000)).toBe(0);
+    const left = async (rows: typeof gone) =>
+      s.tx(SYSTEM, async (tx) => {
+        const out: boolean[] = [];
+        for (const { method, key } of rows) out.push((await tx.keyed(method, key)) !== undefined);
+        return out;
+      });
+    expect(await left(gone)).toEqual([false, false, false]);
+    expect(await left(kept)).toEqual([true, true, true]);
+  });
+
   it("a key statement that fails and is caught leaves the transaction as the real actor", async () => {
     const s = store();
     const mine = order();

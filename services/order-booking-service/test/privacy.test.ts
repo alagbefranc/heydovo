@@ -1,15 +1,15 @@
 import { deliveryServiceEvents, userServiceEvents } from "@heydovo/contracts";
 import { describe, expect, it } from "vitest";
 
-import { ERASE_AFTER_DAYS, KEYED_RETENTION_DAYS } from "../src/privacy";
-import { draft, must, OTHER_USER, ready, setup, USER } from "./helpers";
+import { ERASE_AFTER_DAYS, KEYED_RETENTION_DAYS, LINK_ANSWER_MINUTES } from "../src/privacy";
+import { draft, MINUTE, must, OTHER_USER, ready, setup, USER } from "./helpers";
 import type { T } from "./helpers";
 
 /**
  * Erasure on `user.closed` and the retention sweep (docs/ALGORITHMS.md §22): the drop-off snapshot
  * is erased once the dispute and chargeback windows have passed; the order, its amounts and its
- * history stay under the user id (financial records). Keyed answers (they can hold a PIN or pay
- * link) go after 30 days.
+ * history stay under the user id (financial records). Keyed answers go after 30 days; one stored
+ * before D-164 with a PIN or pay link in it goes once that link is dead (35 minutes).
  */
 const DAY = 86_400_000;
 const SWEEP = "00000000-0000-7000-8000-000000000099";
@@ -110,5 +110,62 @@ describe("retention (§22)", () => {
     t.advance(2);
     await t.h.runDue(SWEEP);
     expect(t.memory.state.keyed.size).toBe(0);
+  });
+});
+
+describe("answers stored with a link before D-164 (§22)", () => {
+  it("are deleted once 35 minutes old; newer ones, answers without a link and other methods' stay", async () => {
+    const t = setup();
+    const at = (minutesAgo: number) => new Date(t.now() - minutesAgo * MINUTE);
+    const put = (method: string, key: string, response: object, minutesAgo: number) => {
+      t.memory.state.keyed.set(`${method}:${key}`, {
+        requestHash: "0".repeat(64),
+        response,
+        createdAt: at(minutesAgo),
+      });
+    };
+    const answer = { status: "AWAITING_PAYMENT", paymentPlan: { walletCents: 0, linkCents: 1 } };
+    const old = LINK_ANSWER_MINUTES + 1;
+    put(
+      "requestConfirmation",
+      "pin",
+      { ...answer, pinLinkUrl: "https://old.example.test/l/a" },
+      old,
+    );
+    put(
+      "requestBookingConfirmation",
+      "pay",
+      { ...answer, payLinkUrl: "https://old.example.test/l/b" },
+      old,
+    );
+    put(
+      "requestExtraConfirmation",
+      "extra",
+      { ...answer, pinLinkUrl: "https://old.example.test/l/c" },
+      old,
+    );
+    put(
+      "requestConfirmation",
+      "young",
+      { ...answer, pinLinkUrl: "https://old.example.test/l/d" },
+      LINK_ANSWER_MINUTES - 1,
+    );
+    put("requestConfirmation", "no-link", answer, old);
+    put("createDraft", "other", { pinLinkUrl: "not a link answer" }, old);
+    await t.h.runDue(SWEEP);
+    expect([...t.memory.state.keyed.keys()].sort()).toEqual([
+      "createDraft:other",
+      "requestConfirmation:no-link",
+      "requestConfirmation:young",
+    ]);
+    // Counts only in the log.
+    expect(t.lines.join("\n")).toContain('"linkAnswers":3');
+    expect(t.lines.join("\n")).not.toContain("example.test");
+    t.advance(2 * MINUTE);
+    await t.h.runDue(SWEEP);
+    expect([...t.memory.state.keyed.keys()].sort()).toEqual([
+      "createDraft:other",
+      "requestConfirmation:no-link",
+    ]);
   });
 });

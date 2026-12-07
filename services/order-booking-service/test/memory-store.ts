@@ -165,6 +165,31 @@ export function createMemoryStore() {
       for (const [k] of old) s.keyed.delete(k);
       return Promise.resolve(old.length);
     },
+    // As src/db.ts KEYED_LINK_DELETE_SQL (the map's key is `${method}:${key}`).
+    deleteLinkAnswersBefore: (before, limit) => {
+      const confirms = [
+        "requestConfirmation",
+        "requestBookingConfirmation",
+        "requestExtraConfirmation",
+      ];
+      // `->> 'field' is not null`: the field is there and not JSON null.
+      const holds = (value: unknown) => value !== undefined && value !== null;
+      const old = [...s.keyed]
+        .filter(([k, row]) => {
+          const response = row.response as Record<string, unknown> | null;
+          return (
+            confirms.includes(k.slice(0, k.indexOf(":"))) &&
+            response !== null &&
+            typeof response === "object" &&
+            (holds(response["pinLinkUrl"]) || holds(response["payLinkUrl"])) &&
+            row.createdAt < before
+          );
+        })
+        .sort(([, a], [, b]) => a.createdAt.getTime() - b.createdAt.getTime())
+        .slice(0, limit);
+      for (const [k] of old) s.keyed.delete(k);
+      return Promise.resolve(old.length);
+    },
     writeEvent: (envelope) => {
       s.events.push(copy(envelope));
       return Promise.resolve();

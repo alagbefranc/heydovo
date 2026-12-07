@@ -742,126 +742,133 @@ export async function requestConfirmation(
       refType: "order",
     };
   });
-  return keyed(deps, SYSTEM, "requestConfirmation", input, async (k) => {
-    const order = await deps.store.tx(SYSTEM, (tx) => tx.order(input.draftId));
-    if (order === undefined) throw refuse("NOT_FOUND");
-    if (order.status !== "SUMMARY_SHOWN") throw refuse("INVALID_TRANSITION");
-    const settings = await deps.settings();
-    if (
-      order.summaryHash !== input.summaryHash ||
-      deps.now() > order.summaryShownAt.getTime() + settings.summaryTtlMin * MINUTE ||
-      (door.markedOnly === true && !markedShown(order))
-    ) {
-      throw refuse("SUMMARY_CHANGED");
-    }
-    // D-129: the courier needs the customer's first name; Dovo asks for it before payment and
-    // saves it to the profile, then asks again with this summary. Never invented; pickup never asks.
-    if (
-      order.fulfilment === "delivery" &&
-      !(await hasFirstName(deps, order.userId, correlationId))
-    ) {
-      throw refuse("FIRST_NAME_REQUIRED");
-    }
-    const fresh = await price(deps, correlationId, {
-      userId: order.userId,
-      vendorId: order.vendorId,
-      locationId: order.locationId,
-      items: itemsOf(order),
-      fulfilment: order.fulfilment,
-      addressId: order.addressId,
-      requote: (order.quoteExpiresAt?.getTime() ?? 0) <= deps.now(),
-    });
-    const samePrices = fresh.lines.every(
-      (l, i) => l.unitPriceCents === order.lines[i]?.unitPriceCents,
-    );
-    let quote: { quoteId: string; feeCents: number; expiresAt: Date } | undefined;
-    if (order.fulfilment === "delivery" && fresh.quote !== undefined) {
-      const expired = (order.quoteExpiresAt?.getTime() ?? 0) <= deps.now();
-      if (expired) {
-        const { changed } = quoteAtConfirmation(
-          order.totals.deliveryFeeCents,
-          fresh.totals.deliveryFeeCents,
-          settings,
-        );
-        if (changed) throw refuse("SUMMARY_CHANGED");
-        quote = fresh.quote;
+  return keyed(
+    deps,
+    SYSTEM,
+    "requestConfirmation",
+    input,
+    async (k) => {
+      const order = await deps.store.tx(SYSTEM, (tx) => tx.order(input.draftId));
+      if (order === undefined) throw refuse("NOT_FOUND");
+      if (order.status !== "SUMMARY_SHOWN") throw refuse("INVALID_TRANSITION");
+      const settings = await deps.settings();
+      if (
+        order.summaryHash !== input.summaryHash ||
+        deps.now() > order.summaryShownAt.getTime() + settings.summaryTtlMin * MINUTE ||
+        (door.markedOnly === true && !markedShown(order))
+      ) {
+        throw refuse("SUMMARY_CHANGED");
       }
-    }
-    // A PIN reset since the summary changes how it is paid, and so does a default card changed or
-    // removed in the Vault (the approve page charges the card the summary named): a new summary
-    // (§7, D-089 item 4, D-156).
-    const { plan, card } = await cardPlan(
-      deps,
-      order.userId,
-      order.totals.totalCents,
-      correlationId,
-      // A summary that named a card is checked strictly; one paid by link goes ahead whatever
-      // the Vault says, as it would have when priced.
-      { atYes: order.paymentPlan.walletCents > 0 },
-    );
-    const samePlan =
-      plan.walletCents === order.paymentPlan.walletCents &&
-      plan.linkCents === order.paymentPlan.linkCents &&
-      card?.cardId === order.savedCard?.cardId;
-    if (!samePrices || !samePlan) throw refuse("SUMMARY_CHANGED");
+      // D-129: the courier needs the customer's first name; Dovo asks for it before payment and
+      // saves it to the profile, then asks again with this summary. Never invented; pickup never asks.
+      if (
+        order.fulfilment === "delivery" &&
+        !(await hasFirstName(deps, order.userId, correlationId))
+      ) {
+        throw refuse("FIRST_NAME_REQUIRED");
+      }
+      const fresh = await price(deps, correlationId, {
+        userId: order.userId,
+        vendorId: order.vendorId,
+        locationId: order.locationId,
+        items: itemsOf(order),
+        fulfilment: order.fulfilment,
+        addressId: order.addressId,
+        requote: (order.quoteExpiresAt?.getTime() ?? 0) <= deps.now(),
+      });
+      const samePrices = fresh.lines.every(
+        (l, i) => l.unitPriceCents === order.lines[i]?.unitPriceCents,
+      );
+      let quote: { quoteId: string; feeCents: number; expiresAt: Date } | undefined;
+      if (order.fulfilment === "delivery" && fresh.quote !== undefined) {
+        const expired = (order.quoteExpiresAt?.getTime() ?? 0) <= deps.now();
+        if (expired) {
+          const { changed } = quoteAtConfirmation(
+            order.totals.deliveryFeeCents,
+            fresh.totals.deliveryFeeCents,
+            settings,
+          );
+          if (changed) throw refuse("SUMMARY_CHANGED");
+          quote = fresh.quote;
+        }
+      }
+      // A PIN reset since the summary changes how it is paid, and so does a default card changed or
+      // removed in the Vault (the approve page charges the card the summary named): a new summary
+      // (§7, D-089 item 4, D-156).
+      const { plan, card } = await cardPlan(
+        deps,
+        order.userId,
+        order.totals.totalCents,
+        correlationId,
+        // A summary that named a card is checked strictly; one paid by link goes ahead whatever
+        // the Vault says, as it would have when priced.
+        { atYes: order.paymentPlan.walletCents > 0 },
+      );
+      const samePlan =
+        plan.walletCents === order.paymentPlan.walletCents &&
+        plan.linkCents === order.paymentPlan.linkCents &&
+        card?.cardId === order.savedCard?.cardId;
+      if (!samePrices || !samePlan) throw refuse("SUMMARY_CHANGED");
 
-    await unanswered(deps, k);
-    const links = await paymentLinks(
-      deps,
-      order,
-      order.paymentPlan,
-      order.summaryHash,
-      "order",
-      correlationId,
-      "order",
-      () =>
-        withOrder(deps, SYSTEM, order.id, async (tx, locked) => {
-          // Only the summary whose link it was, if nothing moved it meanwhile.
-          if (locked.status === "SUMMARY_SHOWN" && locked.summaryHash === order.summaryHash) {
-            await transition(tx, deps.now, locked, "EXPIRED", { kind: "system" }, "link_expired");
+      await unanswered(deps, k);
+      const links = await paymentLinks(
+        deps,
+        order,
+        order.paymentPlan,
+        order.summaryHash,
+        "order",
+        correlationId,
+        "order",
+        () =>
+          withOrder(deps, SYSTEM, order.id, async (tx, locked) => {
+            // Only the summary whose link it was, if nothing moved it meanwhile.
+            if (locked.status === "SUMMARY_SHOWN" && locked.summaryHash === order.summaryHash) {
+              await transition(tx, deps.now, locked, "EXPIRED", { kind: "system" }, "link_expired");
+            }
+          }),
+      );
+      return withOrder(
+        deps,
+        SYSTEM,
+        order.id,
+        async (tx, locked) => {
+          if (
+            locked.status !== "SUMMARY_SHOWN" ||
+            locked.summaryHash !== input.summaryHash ||
+            deps.now() > locked.summaryShownAt.getTime() + settings.summaryTtlMin * MINUTE ||
+            (door.markedOnly === true && !markedShown(locked))
+          ) {
+            throw refuse("SUMMARY_CHANGED");
           }
-        }),
-    );
-    return withOrder(
-      deps,
-      SYSTEM,
-      order.id,
-      async (tx, locked) => {
-        if (
-          locked.status !== "SUMMARY_SHOWN" ||
-          locked.summaryHash !== input.summaryHash ||
-          deps.now() > locked.summaryShownAt.getTime() + settings.summaryTtlMin * MINUTE ||
-          (door.markedOnly === true && !markedShown(locked))
-        ) {
-          throw refuse("SUMMARY_CHANGED");
-        }
-        // A fresh quote within the cap keeps the fee shown (§19 step 2); its id is what is booked.
-        if (quote !== undefined) {
-          locked.quoteId = quote.quoteId;
-          locked.quoteFeeCents = quote.feeCents;
-          locked.quoteExpiresAt = quote.expiresAt;
-        }
-        locked.paymentExpiresAt = new Date(links.expiresAt);
-        await transition(tx, deps.now, locked, "AWAITING_PAYMENT", userMover);
-        await emit(tx, deps.now, orderBookingEvents["order.awaiting_payment"], {
-          data: {
-            orderId: locked.id,
-            ref: locked.ref,
-            method: locked.paymentPlan.walletCents > 0 ? "wallet" : "link",
-          },
-          actor: { kind: "user", id: locked.userId },
-          correlationId,
-          key: `${locked.id}:awaiting_payment`,
-        });
-        return recordLinks(tx, k, {
-          status: "AWAITING_PAYMENT" as const,
-          paymentPlan: locked.paymentPlan,
-          ...links,
-        });
-      },
-      { key: k },
-    );
-  }, replay);
+          // A fresh quote within the cap keeps the fee shown (§19 step 2); its id is what is booked.
+          if (quote !== undefined) {
+            locked.quoteId = quote.quoteId;
+            locked.quoteFeeCents = quote.feeCents;
+            locked.quoteExpiresAt = quote.expiresAt;
+          }
+          locked.paymentExpiresAt = new Date(links.expiresAt);
+          await transition(tx, deps.now, locked, "AWAITING_PAYMENT", userMover);
+          await emit(tx, deps.now, orderBookingEvents["order.awaiting_payment"], {
+            data: {
+              orderId: locked.id,
+              ref: locked.ref,
+              method: locked.paymentPlan.walletCents > 0 ? "wallet" : "link",
+            },
+            actor: { kind: "user", id: locked.userId },
+            correlationId,
+            key: `${locked.id}:awaiting_payment`,
+          });
+          return recordLinks(tx, k, {
+            status: "AWAITING_PAYMENT" as const,
+            paymentPlan: locked.paymentPlan,
+            ...links,
+          });
+        },
+        { key: k },
+      );
+    },
+    replay,
+  );
 }
 
 /** Whether user-service holds a first name (not blank) for the customer (D-129, D-131 item 1). */

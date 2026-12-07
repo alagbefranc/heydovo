@@ -256,77 +256,84 @@ export async function requestBookingConfirmation(
       refType: "booking",
     };
   });
-  return keyed(deps, SYSTEM, "requestBookingConfirmation", input, async (k) => {
-    const settings = await deps.settings();
-    const ttl = settings.summaryTtlMin * MINUTE;
-    const check = (b: BookingRow | undefined): BookingRow => {
-      if (b === undefined) throw refuse("NOT_FOUND");
-      if (b.status !== "SUMMARY_SHOWN") throw refuse("INVALID_TRANSITION");
-      if (
-        b.summaryHash !== input.summaryHash ||
-        deps.now() > b.summaryShownAt.getTime() + ttl ||
-        (door.markedOnly === true && !markedShown(b))
-      ) {
-        throw refuse("SUMMARY_CHANGED");
-      }
-      return b;
-    };
-    const booking = check(await deps.store.tx(SYSTEM, (tx) => tx.booking(input.draftId)));
-    // Link only (below); a draft priced otherwise is not confirmed.
-    if (booking.paymentPlan.walletCents !== 0) throw refuse("SUMMARY_CHANGED");
-    await deps.clients.vendors
-      .holdSlot(
-        {
-          vendorId: booking.vendorId,
-          startsAt: booking.slotStart.toISOString(),
-          endsAt: booking.slotEnd.toISOString(),
-          bookingId: booking.id,
-          idempotencyKey: `${booking.id}:slot`,
-        },
-        { correlationId, retry: "same-key-once" },
-      )
-      .catch(
-        mapped({
-          SLOT_TAKEN: "SLOT_TAKEN",
-          // The slot has started since the draft: no longer bookable.
-          VALIDATION_FAILED: "SLOT_TAKEN",
-          NOT_FOUND: "VENDOR_CLOSED",
-          VENDOR_CLOSED: "VENDOR_CLOSED",
-        }),
+  return keyed(
+    deps,
+    SYSTEM,
+    "requestBookingConfirmation",
+    input,
+    async (k) => {
+      const settings = await deps.settings();
+      const ttl = settings.summaryTtlMin * MINUTE;
+      const check = (b: BookingRow | undefined): BookingRow => {
+        if (b === undefined) throw refuse("NOT_FOUND");
+        if (b.status !== "SUMMARY_SHOWN") throw refuse("INVALID_TRANSITION");
+        if (
+          b.summaryHash !== input.summaryHash ||
+          deps.now() > b.summaryShownAt.getTime() + ttl ||
+          (door.markedOnly === true && !markedShown(b))
+        ) {
+          throw refuse("SUMMARY_CHANGED");
+        }
+        return b;
+      };
+      const booking = check(await deps.store.tx(SYSTEM, (tx) => tx.booking(input.draftId)));
+      // Link only (below); a draft priced otherwise is not confirmed.
+      if (booking.paymentPlan.walletCents !== 0) throw refuse("SUMMARY_CHANGED");
+      await deps.clients.vendors
+        .holdSlot(
+          {
+            vendorId: booking.vendorId,
+            startsAt: booking.slotStart.toISOString(),
+            endsAt: booking.slotEnd.toISOString(),
+            bookingId: booking.id,
+            idempotencyKey: `${booking.id}:slot`,
+          },
+          { correlationId, retry: "same-key-once" },
+        )
+        .catch(
+          mapped({
+            SLOT_TAKEN: "SLOT_TAKEN",
+            // The slot has started since the draft: no longer bookable.
+            VALIDATION_FAILED: "SLOT_TAKEN",
+            NOT_FOUND: "VENDOR_CLOSED",
+            VENDOR_CLOSED: "VENDOR_CLOSED",
+          }),
+        );
+      await unanswered(deps, k);
+      const links = await paymentLinks(
+        deps,
+        booking,
+        booking.paymentPlan,
+        booking.summaryHash,
+        "order",
+        correlationId,
+        "booking",
+        () =>
+          withBooking(deps, booking.id, async (tx, locked) => {
+            // Only the summary whose link it was, if nothing moved it meanwhile.
+            if (locked.status === "SUMMARY_SHOWN" && locked.summaryHash === booking.summaryHash) {
+              await moveBooking(tx, deps.now, locked, "EXPIRED", "system", "link_expired");
+            }
+          }),
       );
-    await unanswered(deps, k);
-    const links = await paymentLinks(
-      deps,
-      booking,
-      booking.paymentPlan,
-      booking.summaryHash,
-      "order",
-      correlationId,
-      "booking",
-      () =>
-        withBooking(deps, booking.id, async (tx, locked) => {
-          // Only the summary whose link it was, if nothing moved it meanwhile.
-          if (locked.status === "SUMMARY_SHOWN" && locked.summaryHash === booking.summaryHash) {
-            await moveBooking(tx, deps.now, locked, "EXPIRED", "system", "link_expired");
-          }
-        }),
-    );
-    return withBooking(
-      deps,
-      booking.id,
-      async (tx, locked) => {
-        check(locked);
-        locked.paymentExpiresAt = new Date(links.expiresAt);
-        await moveBooking(tx, deps.now, locked, "AWAITING_PAYMENT", "user");
-        return recordLinks(tx, k, {
-          status: "AWAITING_PAYMENT" as const,
-          paymentPlan: locked.paymentPlan,
-          ...links,
-        });
-      },
-      k,
-    );
-  }, replay);
+      return withBooking(
+        deps,
+        booking.id,
+        async (tx, locked) => {
+          check(locked);
+          locked.paymentExpiresAt = new Date(links.expiresAt);
+          await moveBooking(tx, deps.now, locked, "AWAITING_PAYMENT", "user");
+          return recordLinks(tx, k, {
+            status: "AWAITING_PAYMENT" as const,
+            paymentPlan: locked.paymentPlan,
+            ...links,
+          });
+        },
+        k,
+      );
+    },
+    replay,
+  );
 }
 
 /**

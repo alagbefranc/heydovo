@@ -60,7 +60,10 @@ export const HOME: Address = {
 };
 
 /** Manitoba-like test rates in bps: groceries 0, prepared food and a trade's call-out 12%, fees 12%. */
-export const RATES = { items: { grocery: 0, prepared_food: 1_200, trade_service: 1_200 }, fees: 1_200 };
+export const RATES = {
+  items: { grocery: 0, prepared_food: 1_200, trade_service: 1_200 },
+  fees: 1_200,
+};
 /** A trade's service (catalogue-quotes' getService) and its one free slot, two days on. */
 export const SERVICE = "00000000-0000-7000-8000-0000000000f6";
 export const SLOT = { startsAt: "2026-12-05T15:00:00.000Z", endsAt: "2026-12-05T17:00:00.000Z" };
