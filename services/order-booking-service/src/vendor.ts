@@ -10,6 +10,7 @@ import { attemptMac, hashPickupCode, newPickupCode } from "./pickup";
 import { refuse } from "./refuse";
 import { giveBack, settle } from "./settle";
 import type { Actor, OrderRow, Tx } from "./store";
+import { cardShare } from "./money";
 
 /**
  * Vendor actions (docs/ALGORITHMS.md §14, §17): one state, several doors. The dashboard, a text
@@ -344,7 +345,14 @@ export async function proposeSubstitution(
           data: {
             orderId: order.id,
             ref: order.ref,
-            items: [{ productId: line.productId, name: line.name, refundCents }],
+            // What the customer is told: the card's amount (D-159).
+            items: [
+              {
+                productId: line.productId,
+                name: line.name,
+                refundCents: cardShare(order, refundCents),
+              },
+            ],
           },
           actor: envelopeActor(input.actor),
           correlationId,

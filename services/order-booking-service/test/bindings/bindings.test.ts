@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { orderBookingEvents, privacyEvents } from "@heydovo/contracts";
 
 import { hyperdriveConnect, postgresStore, withActor } from "../../src/db";
-import { pickupStoreContact } from "../../src/deps";
+import { pickupStoreContact, vaultFrom } from "../../src/deps";
 import worker, { boundClients } from "../../src/index";
 import { uuidv7 } from "../../src/lib/ids";
 import { routes } from "../../src/publisher";
@@ -187,5 +187,55 @@ describe("catalogue-quotes-service through its OrderBookingApi (its real Worker)
         }),
       ]),
     );
+  });
+});
+
+describe("the Vault's default card through the real wallet Worker (D-156 step 6)", () => {
+  const walletDb = (text: string, values: unknown[]) =>
+    withActor(
+      hyperdriveConnect((env as unknown as Record<string, unknown>)["WALLET_DB"] as Hyperdrive),
+      { kind: "system" },
+      async (db) => (await db.query(text, values)).rows,
+      "write",
+    );
+  /** A made-up customer with two saved cards, the second the default, as the wallet's webhook saves them. */
+  async function customerWithCards(): Promise<{ userId: string; defaultCard: string }> {
+    const userId = uuidv7();
+    const tail = userId.replaceAll("-", "").slice(-16);
+    await walletDb("insert into wallet.customers (user_id, stripe_customer_id) values ($1, $2)", [
+      userId,
+      `cus_test${tail}`,
+    ]);
+    const cards = [
+      { id: uuidv7(), pm: `pm_testa${tail}`, brand: "visa", last4: "4242", isDefault: false },
+      { id: uuidv7(), pm: `pm_testb${tail}`, brand: "amex", last4: "0005", isDefault: true },
+    ];
+    for (const c of cards) {
+      await walletDb(
+        `insert into wallet.saved_cards (id, user_id, payment_method_id, brand, last4, exp_month,
+           exp_year, is_default) values ($1, $2, $3, $4, $5, 12, 2030, $6)`,
+        [c.id, userId, c.pm, c.brand, c.last4, c.isDefault],
+      );
+    }
+    return { userId, defaultCard: cards[1]?.id ?? "" };
+  }
+
+  it("a customer's default card: its Vault id, Stripe's brand word and the last 4 (never Stripe's id)", async () => {
+    const { userId, defaultCard } = await customerWithCards();
+    const card = await vaultFrom("true", boundClients(env).wallet).defaultCard(userId, uuidv7());
+    expect(card).toEqual({ cardId: defaultCard, brand: "amex", last4: "0005" });
+  });
+
+  it("no saved card: none (the plan is then a payment link)", async () => {
+    expect(
+      await vaultFrom("true", boundClients(env).wallet).defaultCard(uuidv7(), uuidv7()),
+    ).toBeUndefined();
+  });
+
+  it("off: the wallet is never asked", async () => {
+    const { userId } = await customerWithCards();
+    expect(
+      await vaultFrom("false", boundClients(env).wallet).defaultCard(userId, uuidv7()),
+    ).toBeUndefined();
   });
 });

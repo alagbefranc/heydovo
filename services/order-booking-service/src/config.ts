@@ -23,6 +23,12 @@ export const Config = BaseEnv.extend({
     })
     .pipe(UnconfirmedTaxTable)
     .optional(),
+  // D-156 (step 6): the Vault's default card decides a PIN plan; "false" keeps every order on a
+  // payment link (docs/ENV.md). On for staging only. Any other value stops the Worker here.
+  VAULT_ENABLED: z.enum(["true", "false"]).default("false"),
+  // Step 6 (the owner, 2026-12-07; D-159): an approval with Dovo Points confirms an order only when
+  // "true". Off everywhere, staging included, until the wallet's partial paths take points right.
+  POINTS_ENABLED: z.enum(["true", "false"]).default("false"),
   // D-141: staging's sample shops that accept on their own (comma-separated vendor ids, src/auto.ts);
   // ignored anywhere but staging, refused in production.
   AUTO_ACCEPT_VENDOR_IDS: z

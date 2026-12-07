@@ -43,7 +43,14 @@ export async function onUserClosed(deps: Deps, data: Closed, event: Envelope): P
         const locked = await tx.order(order.id, true);
         if (locked === undefined) continue;
         if (locked.dropoff !== undefined) left = true;
-        if (locked.eraseAfter !== undefined) continue;
+        // The card a summary named (brand, last 4, the Vault's id) goes at once: it is needed only
+        // until the YES, and the payment records are the wallet's (§22; step 6).
+        const card = locked.savedCard !== undefined;
+        locked.savedCard = undefined;
+        if (locked.eraseAfter !== undefined) {
+          if (card) await tx.saveOrder(locked);
+          continue;
+        }
         locked.eraseAfter = eraseAfter;
         await tx.saveOrder(locked);
       }

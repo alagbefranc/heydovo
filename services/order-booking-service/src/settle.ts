@@ -4,7 +4,7 @@ import type { z } from "zod";
 
 import { SYSTEM } from "./deps";
 import type { Deps } from "./deps";
-import { commissionOf } from "./money";
+import { cardShare, commissionOf } from "./money";
 import type { OrderRow, Settlement } from "./store";
 
 /**
@@ -16,15 +16,25 @@ import type { OrderRow, Settlement } from "./store";
 
 type Reason = z.infer<typeof RefundReasonKind>;
 
-/** Gives `amountCents` back: a smaller hold (before the charge), or a refund to the card. */
+/**
+ * Gives `orderCents` of the order's value back: a smaller hold (before the charge), or a refund to
+ * the card. On an order paid partly with points the card gets its share (`cardShare`, D-159), and
+ * the wallet returns the points in the same proportion. `"all"` is everything left of the order
+ * (its total as it stands), said by the callers that end it: never guessed from an amount, since an
+ * item's removal lowers the total before it gives the item back. On a points order before the
+ * charge it is the whole hold, whatever is left on it (which can be a cent above the total's share
+ * after earlier partial releases); what the customer is told is still the total's share.
+ */
 export function giveBack(
   order: OrderRow,
-  amountCents: number,
+  given: number | "all",
   reasonKind: Reason,
   reason: string,
   tag: string,
   approvalIds?: string[],
 ): Settlement[] {
+  const orderCents = given === "all" ? order.totals.totalCents : given;
+  const amountCents = cardShare(order, orderCents);
   if (amountCents <= 0) return [];
   const key = `${order.id}:${tag}`;
   // Before the charge a hold is only made smaller (§12: costs the customer nothing); once charged
@@ -32,6 +42,13 @@ export function giveBack(
   // decided it (a dispute outcome, §20).
   const charged = order.status === "COMPLETED" || order.paidByLink;
   if (order.holdId !== undefined && !charged) {
+    // Everything left of an order paid partly with points: the hold released whole, never by an
+    // amount. Each piece's share is rounded down, so after an earlier partial release the shares
+    // can fall a cent short of the hold, and the wallet ends a hold (cancels its authorisation,
+    // gives the points back) only when the release is the whole of it.
+    if (order.pointsUsed > 0 && given === "all") {
+      return [{ key, kind: "release", holdId: order.holdId }];
+    }
     return [{ key, kind: "release", holdId: order.holdId, amountCents }];
   }
   if (charged) {

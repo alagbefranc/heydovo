@@ -21,6 +21,7 @@ import { onUserClosed } from "./privacy";
 import { refuse } from "./refuse";
 import { giveBack, giveBackExtra, settle } from "./settle";
 import type { OrderRow, Tx } from "./store";
+import { cardShare, commissionOf, maxPoints, POINT_CENTS } from "./money";
 
 /**
  * The events this service consumes (services/order-booking-service/CLAUDE.md, "Events"). Each is
@@ -80,9 +81,27 @@ const HANDLERS: { [K in Type]: Handler<K> } = {
     if (data.refType !== "order") return;
     const order = await deps.store.tx(SYSTEM, (tx) => tx.order(data.refId));
     if (order?.userId !== data.userId) return;
+    // The PIN approved the card amount: the summary's total less 100 cents a point used (D-156).
+    // Points only on the order's own part, never more than its service fee plus commission
+    // (D-089 item 5, §6); anything else confirms nothing.
+    const points = data.pointsUsed ?? 0;
+    // Points are off until the wallet's partial paths take them right (the owner, 2026-12-07;
+    // POINTS_ENABLED): such an approval confirms nothing, so no hold is placed and no money moves.
+    if (points > 0 && !deps.pointsEnabled) {
+      // The page offers no points, so only a request made by hand carries them: a warning for ops.
+      deps.logger(event.correlationId).warn("points_off", { orderId: order.id });
+      return;
+    }
+    const pointsFit =
+      points <=
+      maxPoints(
+        order.totals.serviceFeeCents,
+        commissionOf(order.totals.itemsSubtotalCents, order.commissionBps),
+      );
     const forOrder =
       order.status === "AWAITING_PAYMENT" &&
-      data.amountCents === order.paymentPlan.walletCents &&
+      pointsFit &&
+      data.amountCents + points * POINT_CENTS === order.paymentPlan.walletCents &&
       data.summaryHash === order.summaryHash;
     const extra = order.overCap;
     const forExtra =
@@ -90,6 +109,7 @@ const HANDLERS: { [K in Type]: Handler<K> } = {
       extra !== undefined &&
       extra.extraPaid !== true &&
       extra.closed !== true &&
+      points === 0 &&
       data.amountCents === extra.extraPlan.walletCents &&
       data.summaryHash === extra.extraSummaryHash;
     // Anything else (another amount, another summary, an order that moved on) confirms nothing.
@@ -105,6 +125,10 @@ const HANDLERS: { [K in Type]: Handler<K> } = {
           amountCents: data.amountCents,
           approvalId: data.approvalId,
           part,
+          // Exactly as approved (D-156 item 5): the wallet redeems the approval only with this card
+          // and these points, both ways, so an absent field stays absent.
+          ...(data.savedCardId === undefined ? {} : { savedCardId: data.savedCardId }),
+          ...(data.pointsUsed === undefined ? {} : { pointsUsed: data.pointsUsed }),
           idempotencyKey: `${order.id}:hold:${part}`,
         },
         { correlationId: event.correlationId, retry: "same-key-once" },
@@ -140,6 +164,8 @@ const HANDLERS: { [K in Type]: Handler<K> } = {
           return;
         }
         locked.holdId = holdId;
+        // Kept for the refunds: the card gets its share of what goes back (D-159).
+        locked.pointsUsed = points;
         await confirm(tx, deps, locked, event.correlationId);
       },
       { eventId: event.id },
@@ -287,16 +313,12 @@ const HANDLERS: { [K in Type]: Handler<K> } = {
           return;
         }
         const extraBack = giveBackExtra(order, "delivery_failed", "never arrived");
+        // What the customer is told: the card's amount (D-159), and the extra paid on top.
         const refundCents =
-          order.totals.totalCents + (extraBack.length > 0 ? (order.overCap?.extraCents ?? 0) : 0);
+          cardShare(order, order.totals.totalCents) +
+          (extraBack.length > 0 ? (order.overCap?.extraCents ?? 0) : 0);
         order.settlements.push(
-          ...giveBack(
-            order,
-            order.totals.totalCents,
-            "delivery_failed",
-            "never arrived",
-            "delivery-failed",
-          ),
+          ...giveBack(order, "all", "delivery_failed", "never arrived", "delivery-failed"),
           ...extraBack,
         );
         await transition(

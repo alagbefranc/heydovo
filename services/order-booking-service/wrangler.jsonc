@@ -92,6 +92,13 @@
     // D-138 item 1: the published GST/HST/PST (and QST) rates, UNCONFIRMED by the accountant, in
     // basis points per province; local and staging only (src/config.ts refuses it in production).
     "TAX_RATES_UNCONFIRMED": "{\"unconfirmed\":true,\"zeroRated\":[\"grocery\"],\"taxed\":[\"prepared_food\",\"general\",\"trade_service\"],\"provinces\":{\"AB\":500,\"BC\":1200,\"MB\":1200,\"NB\":1500,\"NL\":1500,\"NS\":1400,\"NT\":500,\"NU\":500,\"ON\":1300,\"PE\":1500,\"QC\":1497.5,\"SK\":1100,\"YT\":500}}",
+    // D-156 step 6: a saved card pays (the wallet's getDefaultCard names the card on the summary
+    // and decides a PIN plan). On only when exactly "true"; off here and in production until the
+    // owner turns it on (docs/ENV.md).
+    "VAULT_ENABLED": "false",
+    // Step 6 (the owner, 2026-12-07; D-159): an approval carrying Dovo Points confirms an order only
+    // when exactly "true"; off everywhere until the wallet's partial paths take points right.
+    "POINTS_ENABLED": "false",
   },
   "env": {
     "staging": {
@@ -108,6 +115,10 @@
         // D-141: staging's sample shops (scripts/staging-seed.py: the grocer and the plumber) accept a
         // paid order on their own and get it ready two minutes on (src/auto.ts); staging only.
         "AUTO_ACCEPT_VENDOR_IDS": "00000000-0000-7000-8000-5eed000000a1,00000000-0000-7000-8000-5eed000000b1",
+        // D-156 step 6: staging pays by saved card (the wallet's Vault is on there too).
+        "VAULT_ENABLED": "true",
+        // Points stay off on staging too (the owner, 2026-12-07: "Off until wallet fix").
+        "POINTS_ENABLED": "false",
       },
       "queues": {
         "producers": [

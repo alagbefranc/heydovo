@@ -112,7 +112,7 @@ describe("createDraft (§3, §4, §19 step 1)", () => {
     u.control.allowance = { walletApprovals: "capped", remainingCents: 5000 };
     expect((await draft(u)).paymentPlan).toEqual({ walletCents: 3197, linkCents: 0 });
     const v = setup();
-    v.control.hasCard = false;
+    v.control.card = undefined;
     expect((await draft(v)).paymentPlan.linkCents).toBe(3197);
   });
 });
@@ -137,7 +137,7 @@ describe("requestConfirmation (§4)", () => {
 
   it("a payment-link order gets the wallet's payment link", async () => {
     const t = setup();
-    t.control.hasCard = false;
+    t.control.card = undefined;
     const d = await draft(t);
     const out = (await confirm(t, d.draftId, d.summaryHash)) as { payLinkUrl?: string };
     expect(out.payLinkUrl).toMatch(/^https:/);
@@ -188,7 +188,7 @@ describe("requestConfirmation (§4)", () => {
 
   it("the wallet's LINK_EXPIRED (D-152): SUMMARY_CHANGED, the summary expired, so a new draft gets a fresh link", async () => {
     const t = setup();
-    t.control.hasCard = false;
+    t.control.card = undefined;
     const d = await draft(t);
     t.control.linkRefusal = "LINK_EXPIRED";
     expect((await refusal(confirm(t, d.draftId, d.summaryHash))).code).toBe("SUMMARY_CHANGED");
@@ -211,7 +211,7 @@ describe("requestConfirmation (§4)", () => {
       { summaryHash: "1".repeat(64) },
     ]) {
       const t = setup();
-      t.control.hasCard = false;
+      t.control.card = undefined;
       const d = await draft(t);
       t.control.linkRefusal = "LINK_EXPIRED";
       t.control.onLink = () => Object.assign(t.order(d.draftId), moved);
@@ -289,7 +289,7 @@ describe("payment events (never confirmed without a matching PIN or payment)", (
 
   it("a payment link: payment.succeeded confirms; payment.failed fails; a late payment is refunded", async () => {
     const t = setup();
-    t.control.hasCard = false;
+    t.control.card = undefined;
     const d = await draft(t);
     await t.h.requestConfirmation(
       { draftId: d.draftId, summaryHash: d.summaryHash, idempotencyKey: key() },
@@ -309,7 +309,7 @@ describe("payment events (never confirmed without a matching PIN or payment)", (
     expect(t.order(d.draftId).paidByLink).toBe(true);
 
     const u = setup();
-    u.control.hasCard = false;
+    u.control.card = undefined;
     const e = await draft(u);
     await u.h.requestConfirmation(
       { draftId: e.draftId, summaryHash: e.summaryHash, idempotencyKey: key() },
@@ -330,7 +330,7 @@ describe("payment events (never confirmed without a matching PIN or payment)", (
 
   it("payment.failed fails the order only for its own link payment (its user, its amount)", async () => {
     const t = setup();
-    t.control.hasCard = false;
+    t.control.card = undefined;
     const d = await draft(t);
     await t.h.requestConfirmation(
       { draftId: d.draftId, summaryHash: d.summaryHash, idempotencyKey: key() },
@@ -354,7 +354,7 @@ describe("payment events (never confirmed without a matching PIN or payment)", (
 
   it("the payment link expires unpaid: EXPIRED by the sweep", async () => {
     const t = setup();
-    t.control.hasCard = false;
+    t.control.card = undefined;
     const d = await draft(t);
     await t.h.requestConfirmation(
       { draftId: d.draftId, summaryHash: d.summaryHash, idempotencyKey: key() },

@@ -5,7 +5,7 @@
 -- run verbatim as svc_orders_app. Every row is added by this test and rolled back with it, and every
 -- assertion is filtered to those rows, so it can run on a database in use (--existing).
 \ir helpers.psql
-select plan(89);
+select plan(96);
 
 \set user_a 00000000-0000-7000-8000-0000000d0001
 \set user_b 00000000-0000-7000-8000-0000000d0002
@@ -240,10 +240,11 @@ insert into stmt values
   quote_expires_at, eta_at, payment_expires_at, hold_id, paid_by_link, accept_deadline, ready_at,
   delivery_id, delivery_booked_fee_cents, delivery_provider, tracking_url, courier_pending,
   booking_quote_id, over_cap, pickup_code_hash, pickup_code_tries, settlements, erase_after,
-  idempotency_key, correlation_id, created_at, updated_at)
+  idempotency_key, correlation_id, created_at, updated_at, saved_card, points_used)
   values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19,
     $20, $21::jsonb, $22, $23::jsonb, $24::jsonb, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34,
-    $35, $36, $37, $38, $39, $40::jsonb, $41, $42, $43::jsonb, $44, $45, $46, $47, $48)$sql$),
+    $35, $36, $37, $38, $39, $40::jsonb, $41, $42, $43::jsonb, $44, $45, $46, $47, $48, $49::jsonb,
+    $50)$sql$),
   ('ORDER_SAVE_SQL', $sql$update orders.orders set ref = $2, vendor_name = $3,
   location_id = $4, fulfilment = $5, status = $6, items_subtotal_cents = $7, items_tax_cents = $8,
   fees_tax_cents = $9, tax_cents = $10, delivery_fee_cents = $11, delivery_fee_tax_cents = $12,
@@ -254,7 +255,8 @@ insert into stmt values
   paid_by_link = $29, accept_deadline = $30, ready_at = $31, delivery_id = $32,
   delivery_booked_fee_cents = $33, delivery_provider = $34, tracking_url = $35,
   courier_pending = $36, booking_quote_id = $37, over_cap = $38::jsonb, pickup_code_hash = $39,
-  pickup_code_tries = $40, settlements = $41::jsonb, erase_after = $42, updated_at = $43
+  pickup_code_tries = $40, settlements = $41::jsonb, erase_after = $42, updated_at = $43,
+  saved_card = $44::jsonb, points_used = $45
   where id = $1
   returning id$sql$),
   ('LINES_UPDATE_SQL', $sql$update orders.order_items i set id = v.id,
@@ -363,7 +365,7 @@ create function pg_temp.ins(p_id uuid, p_user uuid, p_ref text) returns text[] l
     '{"line1": "200 Portage Ave", "city": "Winnipeg", "province": "MB", "postalCode": "R3C 0B1", "country": "CA"}',
     null, null, null, null, null, null, 'false', null, null, null, null, null, null, 'false', null,
     null, null, '0', '[]', null, 'test-key-' || p_id, p_id::text, '2001-01-01T12:00:00Z',
-    '2001-01-01T12:00:00Z']
+    '2001-01-01T12:00:00Z', null, '0']
 $$;
 -- ORDER_SAVE_SQL's values: the draft above, with a status and an erase_after.
 create function pg_temp.save(p_id uuid, p_ref text, p_status text, p_erase text default null)
@@ -375,7 +377,7 @@ returns text[] language sql as $$
     '{"line1": "200 Portage Ave", "city": "Winnipeg", "province": "MB", "postalCode": "R3C 0B1", "country": "CA"}',
     null, null, null, null, null, null, 'false', null, null, null, null, null, null, 'false', null,
     null, null, '0', '[{"key": "k1", "kind": "compensate", "amountCents": 5, "done": true}]',
-    p_erase, '2001-01-01T12:05:00Z']
+    p_erase, '2001-01-01T12:05:00Z', null, '0']
 $$;
 -- LINES_*'s values: two lines, the first with `p_qty`.
 create function pg_temp.lines(p_order uuid, p_qty int) returns text[] language sql as $$
@@ -430,6 +432,23 @@ select is(pg_temp.m(pg_temp.s('ORDER_SAVE_SQL'), :'vas_paused', pg_temp.save(:'o
   '[]'::jsonb, 'ORDER_SAVE_SQL: a paused vendor changes nothing (the store refuses a save of no row)');
 select is(pg_temp.m(pg_temp.s('ORDER_SAVE_SQL'), :'sys', pg_temp.save(:'o_a', 'D900101', 'COMPLETED', '2001-02-01T00:00:00Z')) -> 0 ->> 'id',
   :'o_a', 'ORDER_SAVE_SQL saves every mutable field');
+-- Step 6 (0037): a PIN plan's card as the summary names it, and the points the PIN approved.
+select is(pg_temp.m(pg_temp.s('ORDER_SAVE_SQL'), :'sys',
+  (pg_temp.save(:'o_a', 'D900101', 'COMPLETED', '2001-02-01T00:00:00Z'))[1:43]
+    || array['{"cardId": "00000000-0000-7000-8000-0000000d1071", "brand": "Visa", "last4": "4242"}', '2'])
+  -> 0 ->> 'id', :'o_a', 'ORDER_SAVE_SQL saves a PIN plan''s card and its points (0037)');
+select is((select saved_card ->> 'last4' || ':' || points_used from orders.orders where id = :'o_a'),
+  '4242:2', 'the card and the points are kept as saved');
+select is(pg_temp.m('update orders.orders set points_used = 4 where id = $1 returning id', :'sys',
+  array[:'o_a']), '"23514"'::jsonb, 'at most 3 points (D-089 item 5)');
+select is(pg_temp.m('update orders.orders set saved_card = ''{"cardId": "pm_123", "brand": "Visa", "last4": "4242"}'' where id = $1 returning id', :'sys',
+  array[:'o_a']), '"23514"'::jsonb, 'a card is named by the Vault''s id, never Stripe''s');
+select is(pg_temp.m('update orders.orders set saved_card = ''{"cardId": "00000000-0000-7000-8000-0000000d1071", "brand": "Visa", "last4": "42a2"}'' where id = $1 returning id', :'sys',
+  array[:'o_a']), '"23514"'::jsonb, 'last 4 is four digits');
+select is(pg_temp.m('update orders.orders set payment_plan = ''{"walletCents": 0, "linkCents": 3197}'', points_used = 0 where id = $1 returning id', :'sys',
+  array[:'o_a']), '"23514"'::jsonb, 'a card only with a PIN plan, never a payment link (orders_card_on_pin_plan)');
+select is(pg_temp.m('update orders.orders set payment_plan = ''{"walletCents": 0, "linkCents": 3197}'', saved_card = null where id = $1 returning id', :'sys',
+  array[:'o_a']), '"23514"'::jsonb, 'points only with a PIN plan, never a payment link (orders_points_on_pin_plan)');
 select is(pg_temp.m(pg_temp.s('VENDOR_ORDERS_SQL'), :'vas', array[:'vendor_a', '{' || :'loc' || '}',
   '{COMPLETED}', '2001-01-01T00:00:00Z', '2001-01-02T00:00:00Z', null, '50']) -> 0 ->> 'id',
   :'o_a', 'VENDOR_ORDERS_SQL lists by location, status and date');

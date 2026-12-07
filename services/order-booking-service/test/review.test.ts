@@ -62,7 +62,7 @@ const courier = (
 
 /** A payment-link order, paid, accepted: PREPARING. */
 async function preparingByLink(t: T, options: { fulfilment?: "delivery" | "pickup" } = {}) {
-  t.control.hasCard = false;
+  t.control.card = undefined;
   const d = await draft(t, options);
   await t.h.requestConfirmation(
     { draftId: d.draftId, summaryHash: d.summaryHash, idempotencyKey: key() },

@@ -108,6 +108,10 @@ export interface OrderRow {
   summaryHash: string;
   summaryShownAt: Date;
   paymentPlan: z.infer<typeof PaymentPlan>;
+  /** A PIN plan's card, the Vault's default when priced (D-134, D-156; its id in the summary's hash). */
+  savedCard?: { cardId: string; brand: string; last4: string } | undefined;
+  /** The Dovo Points the PIN approved (D-089 item 5), from `pin.verified`; 0 until then. */
+  pointsUsed: number;
   addressId?: string | undefined;
   /** Snapshots for the courier, erased after the dispute and chargeback windows (§22). */
   dropoff?: Address | undefined;
