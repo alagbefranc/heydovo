@@ -14,7 +14,8 @@ import {
 import { defineEvents } from "./define";
 
 /**
- * Messages in and out of Telnyx (services/messaging-gateway/CLAUDE.md, docs/ALGORITHMS.md §15).
+ * Messages in and out of Telnyx, and of Blooio's iMessage line (D-162) (services/messaging-gateway/CLAUDE.md,
+ * docs/ALGORITHMS.md §15).
  * No event here ever carries raw inbound text, a PIN, an OTP, a card number or a link token.
  */
 
@@ -23,9 +24,12 @@ export const InboundMessageType = z
   .enum(["text", "button", "list", "location", "media", "flow"])
   .meta({ id: "InboundMessageType" });
 
-/** The channel that actually delivered an outbound message (`outbound_messages.channel_delivered`). */
+/**
+ * The channel that actually delivered an outbound message (`outbound_messages.channel_delivered`).
+ * `imessage`: delivered as an iMessage from the Blooio line (D-162).
+ */
 export const DeliveredChannel = z
-  .enum(["rcs", "sms", "mms", "whatsapp"])
+  .enum(["rcs", "sms", "mms", "whatsapp", "imessage"])
   .meta({ id: "DeliveredChannel" });
 
 /**

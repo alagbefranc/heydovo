@@ -133,7 +133,7 @@
   },
   "event:message.delivered@1": {
     "status": "draft",
-    "fingerprint": "9dde6522268456cc"
+    "fingerprint": "f577035b1b7ddfed"
   },
   "event:message.failed@1": {
     "status": "draft",
@@ -141,11 +141,11 @@
   },
   "event:message.received@1": {
     "status": "draft",
-    "fingerprint": "c6551eca6119a742"
+    "fingerprint": "aff5d623de1f3faa"
   },
   "event:message.send@1": {
     "status": "draft",
-    "fingerprint": "be05b2762411286b"
+    "fingerprint": "3a6b9c40a291eeee"
   },
   "event:messaging.opted_in@1": {
     "status": "draft",
@@ -373,15 +373,15 @@
   },
   "rpc:admin-service.assignReviewItem@1": {
     "status": "draft",
-    "fingerprint": "0b70d5016270b7b5"
+    "fingerprint": "b855eb9d49b620e5"
   },
   "rpc:admin-service.listReviewItems@1": {
     "status": "draft",
-    "fingerprint": "d230dddbef32e63a"
+    "fingerprint": "92ae1244df4800cb"
   },
   "rpc:admin-service.resolveReviewItem@1": {
     "status": "draft",
-    "fingerprint": "b64fbffaf81be81b"
+    "fingerprint": "5be0cf5a8605de9b"
   },
   "rpc:auth-security-service.addEmail@1": {
     "status": "draft",

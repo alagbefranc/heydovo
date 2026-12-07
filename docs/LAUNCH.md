@@ -36,7 +36,7 @@ Provider approvals take weeks and most ask for a live website with privacy and t
 Done when: every application is submitted, with its date and status kept in this table.
 
 ## Telnyx (D-072 to D-078)
-Telnyx carries every text and call and runs the conversation's model (docs/design/telnyx-assistant.md, approved by D-078).
+Telnyx carries every SMS, RCS and WhatsApp message and every call and runs the conversation's model (docs/design/telnyx-assistant.md, approved by D-078); customers' iMessages go through Blooio on a second number, behind a flag (D-162).
 
 | Item | Owner | Needed before | Done when |
 |------|-------|---------------|-----------|
@@ -64,8 +64,8 @@ If the reporting rules apply: vendor-service collects each seller's legal name, 
 | Item | Owner | Done when |
 |------|-------|-----------|
 | Privacy officer named; contact published | You | name on the Privacy page |
-| Privacy impact assessment, including transfers outside Canada and Quebec. It names Telnyx as carrier and AI processor, the model and its region (inference and calls are processed outside Canada, D-077), and the greeting period (D-075) (docs/design/telnyx-assistant.md section 6) | You + lawyer | signed before real customers |
-| Data processing terms with Telnyx (carrier and AI processor; no training on our data, in writing, design section 6), OpenAI (search embeddings), Stripe, Uber, Cloudflare, Supabase, Sentry | You | signed or accepted, listed here |
+| Privacy impact assessment, including transfers outside Canada and Quebec. It names Telnyx as carrier and AI processor, the model and its region (inference and calls are processed outside Canada, D-077), Blooio as the iMessage line's provider (messages kept in the United States, D-162), and the greeting period (D-075) (docs/design/telnyx-assistant.md section 6) | You + lawyer | signed before real customers |
+| Data processing terms with Telnyx (carrier and AI processor; no training on our data, in writing, design section 6), OpenAI (search embeddings), Blooio (the iMessage line, D-162), Stripe, Uber, Cloudflare, Supabase, Sentry | You | signed or accepted, listed here |
 | Breach response runbook and incident register | You + Claude | written in `docs/runbooks/`, rehearsed once |
 | Penetration test | You | booked before step 23, passed with no Critical or High open |
 | Identity check script for support (docs/ALGORITHMS.md §18) | You + lawyer | approved |
