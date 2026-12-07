@@ -6,7 +6,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { newIdempotencyKey } from "../lib/api";
 import { approvableAmount, formatCad, formatTime } from "../lib/flow";
 import { fill, type MessageKey } from "../lib/i18n";
-import { trackHeadline } from "../lib/milestones";
+import { courierForward, courierLink, trackHeadline, trackScreen } from "../lib/milestones";
 import { pollStep, startPayment } from "../lib/pay";
 import { approvalCards, approvalInput, cardSpoken, loadForApproval, shownCard } from "../lib/vault";
 import { PIN_CALL, useAction, usePage } from "./context";
@@ -369,10 +369,20 @@ export function PayFlow(): ReactNode {
   );
 }
 
-/** Track: read-only. Never the pickup code (the contract does not carry it, §16). */
+/**
+ * Track: read-only. Never the pickup code (the contract does not carry it, §16). While the courier
+ * has a delivery order, the link forwards to the courier's live page on a listed host (D-153):
+ * `location.replace`, so Back returns to the chat rather than to this page; the page's
+ * `Referrer-Policy: no-referrer` keeps the token in this address from reaching the courier's site.
+ * Otherwise, or until the browser leaves, our own page.
+ */
 export function TrackFlow(): ReactNode {
   const { t, locale } = usePage();
   const order = useOrder();
+  const forward = order === null ? undefined : courierForward(order);
+  useEffect(() => {
+    if (forward !== undefined) window.location.replace(forward);
+  }, [forward]);
   if (order === null) return <Loading />;
   const h = trackHeadline(order);
   const lede =
@@ -382,22 +392,15 @@ export function TrackFlow(): ReactNode {
         ? t[`trackStep_${h.key}` as MessageKey]
         : t[`status_${h.status}` as MessageKey];
   const { live } = h;
+  const screen = trackScreen(order);
+  const courier = courierLink(order);
   return (
-    <Screen
-      title={fill(t.trackTitle, { ref: order.ref })}
-      lede={lede}
-      art={h.kind === "status" && !h.live ? "closed" : "bag"}
-    >
+    <Screen title={fill(t[screen.title], { ref: order.ref })} lede={lede} art={screen.art}>
       {!live || order.etaAt === undefined ? null : (
         <p className="sp-eta">{fill(t.trackEta, { time: formatTime(order.etaAt, locale) })}</p>
       )}
-      {!live || order.courierTrackingUrl === undefined ? null : (
-        <a
-          className="sp-link"
-          href={order.courierTrackingUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-        >
+      {courier === undefined ? null : (
+        <a className="sp-link" href={courier} target="_blank" rel="noopener noreferrer">
           {t.trackCourier}
         </a>
       )}

@@ -11,6 +11,7 @@ Single source of truth for every shape that crosses a boundary: RPC inputs/outpu
 - `src/templates/` `defineTemplates`, customer and vendor templates in EN + FR, and `todo.ts` (keys still to write)
 - `src/settings/` platform settings with defaults and safe ranges
 - `test/fixtures/` valid and invalid examples of everything (also exported as `@heydovo/contracts/fixtures` for fakes in `packages/sdk`)
+- `@heydovo/contracts/tracking` exports only `src/common/tracking.ts` (`COURIER_TRACKING_HOSTS`, `isCourierTrackingUrl`), which imports nothing, so a browser page (apps/secure-pages' tracking forward, D-153) can use the check without bundling zod and every schema. Keep that file free of imports; anything shared with a page gets the same kind of narrow export.
 - `REVIEW.md` and `contract.lock.json` generated; never edited by hand
 
 ## Rules

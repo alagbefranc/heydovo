@@ -201,6 +201,7 @@ const en = {
 
   // Track
   trackTitle: "Order {ref}",
+  trackTitleBooking: "Booking {ref}",
   trackEta: "Expected around {time}",
   trackCourier: "Follow the courier",
   trackTimeline: "Progress",
@@ -596,6 +597,7 @@ const fr: Messages = {
     "Elle a été fermée avant la confirmation du paiement, donc toute retenue sur votre carte pour celle-ci est libérée, ou le paiement remboursé. Répondez au texto de Dovo pour recommencer.",
 
   trackTitle: "Commande {ref}",
+  trackTitleBooking: "Réservation {ref}",
   trackEta: "Prévue vers {time}",
   trackCourier: "Suivre le livreur",
   trackTimeline: "Progression",

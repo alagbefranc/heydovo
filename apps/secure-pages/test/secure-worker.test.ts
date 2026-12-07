@@ -145,14 +145,7 @@ describe("secureWorker", () => {
     expect(res.headers.get("Content-Security-Policy")).toBe("script-src 'self'");
   });
 
-  it.each([
-    "/l/paid",
-    "/l/pay-cancelled",
-    "/l/paid?session_id=cs_test_1",
-    "/l/pay-cancelled?x=1",
-    "/l/pay",
-    "/l/vault",
-  ])(
+  it.each(["/l/paid", "/l/pay-cancelled", "/l/pay", "/l/vault"])(
     "serves the static page %s (Stripe return pages, /l/pay, /l/vault) as a page, with the page headers",
     async (path) => {
       const { worker, env, inner, gateway } = setup();
@@ -166,6 +159,76 @@ describe("secureWorker", () => {
       expect(res.headers.get("Content-Security-Policy")).toBe(FALLBACK_HTML_CSP);
     },
   );
+
+  // Stripe adds its intent's client secret to the return address if it ever redirects (Task 2):
+  // the browser would keep it in its history. A 303 to the bare address replaces that entry.
+  it.each([
+    [
+      "/l/paid?payment_intent=pi_1&payment_intent_client_secret=pi_1_secret_x&redirect_status=succeeded",
+      "/l/paid",
+    ],
+    ["/l/vault?setup_intent=seti_1&setup_intent_client_secret=seti_1_secret_x", "/l/vault"],
+    ["/l/pay?payment_intent_client_secret=pi_1_secret_x", "/l/pay"],
+    ["/l/pay-cancelled?x=1", "/l/pay-cancelled"],
+    ["/l/paid?session_id=cs_test_1", "/l/paid"],
+    ["/l/paid/?a=1", "/l/paid"],
+  ])("sends %s to its bare address with a 303 and never renders it", async (path, bare) => {
+    for (const method of ["GET", "HEAD"]) {
+      const { worker, env, inner, gateway } = setup();
+      const res = await worker.fetch(
+        new Request(`https://heydovo.com${path}`, { method }),
+        env,
+        {},
+      );
+      expect(res.status).toBe(303);
+      expect(res.headers.get("Location")).toBe(bare);
+      expect(await res.text()).toBe("");
+      expect(inner.fetch).not.toHaveBeenCalled();
+      expect(gateway.fetch).not.toHaveBeenCalled();
+      expect(res.headers.get("Cache-Control")).toBe("no-store, no-transform");
+      expect(res.headers.get("Referrer-Policy")).toBe("no-referrer");
+      expect(res.headers.get("Content-Security-Policy")).toBe(NON_HTML_CSP);
+    }
+  });
+
+  it.each([
+    `/l/${TOKEN}?a=1`,
+    "/l/other?a=1",
+    "/l/paid/x?a=1",
+    "/l/_next/static/a.js?v=1",
+    // An empty query has nothing to strip; other spellings of the path are not Stripe's return URL.
+    "/l/paid?",
+    "/l/%70aid?a=1",
+    "/l//paid?a=1",
+  ])("leaves any other page's query alone: %s", async (path) => {
+    const { worker, env, inner } = setup();
+    const res = await worker.fetch(new Request(`https://heydovo.com${path}`), env, {});
+    expect(res.status).toBe(200);
+    expect(inner.fetch).toHaveBeenCalledTimes(1);
+    expect(must(inner.fetch.mock.calls[0])[0].url).toBe(`https://heydovo.com${path}`);
+  });
+
+  it("redirects Next's own RSC request for a return page too: a known constraint, so no client-side navigation may reach these pages", async () => {
+    const { worker, env, inner } = setup();
+    const res = await worker.fetch(
+      new Request("https://heydovo.com/l/pay?_rsc=abc", { headers: { RSC: "1" } }),
+      env,
+      {},
+    );
+    expect(res.status).toBe(303);
+    expect(inner.fetch).not.toHaveBeenCalled();
+  });
+
+  it("passes a return page's other methods on unchanged (only a page load is redirected)", async () => {
+    const { worker, env, inner } = setup();
+    const res = await worker.fetch(
+      new Request("https://heydovo.com/l/paid?a=1", { method: "POST", body: "x" }),
+      env,
+      {},
+    );
+    expect(res.status).toBe(200);
+    expect(inner.fetch).toHaveBeenCalledTimes(1);
+  });
 
   it("serves nothing outside /l/", async () => {
     const { worker, env, inner } = setup();

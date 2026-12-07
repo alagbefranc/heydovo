@@ -231,11 +231,20 @@ export function formatTime(iso: string, locale: Locale): string {
   }).format(new Date(iso));
 }
 
-/** The pay-link page sends the browser to Stripe's hosted checkout only (docs/overnight D10). */
+/**
+ * The pay-link page sends the browser to Stripe's hosted checkout only (docs/overnight D10): https,
+ * that exact host, and no user name, password or port other than the default.
+ */
 export function isStripeCheckoutUrl(value: string): boolean {
   try {
     const url = new URL(value);
-    return url.protocol === "https:" && url.hostname === "checkout.stripe.com";
+    return (
+      url.protocol === "https:" &&
+      url.hostname === "checkout.stripe.com" &&
+      url.username === "" &&
+      url.password === "" &&
+      url.port === ""
+    );
   } catch {
     return false;
   }

@@ -80,6 +80,31 @@ test("Stripe's return pages and not-found: the app's shell, both languages, no c
   expect(calls).toEqual([]);
 });
 
+test("a return address carrying Stripe's client secret ends on its bare address (Task 2)", async ({
+  page,
+}) => {
+  for (const [path, bare, title] of [
+    [
+      "/l/paid?payment_intent=pi_1&payment_intent_client_secret=pi_1_secret_x&redirect_status=succeeded",
+      "/l/paid",
+      en.paidTitle,
+    ],
+    [
+      "/l/vault?setup_intent=seti_1&setup_intent_client_secret=seti_1_secret_x",
+      "/l/vault",
+      en.vaultReloadTitle,
+    ],
+  ] as const) {
+    const res = await page.goto(path);
+    expect(res?.status()).toBe(200);
+    expect(res?.request().redirectedFrom()?.url()).toContain("_secret_x");
+    const where = new URL(page.url());
+    expect(where.pathname + where.search).toBe(bare);
+    expect(await page.evaluate(() => location.href)).not.toContain("secret");
+    await expect(page.locator("h1")).toHaveText(title);
+  }
+});
+
 test("/l/pay after a reload: its own state in English and French, nothing to pay with", async ({
   page,
 }) => {
@@ -671,6 +696,111 @@ test("track never shows a pickup code, whatever arrives", async ({ page }) => {
   expect(await page.content()).not.toContain("K7Q2");
   await expectAccessible(page);
   await expectNoCspViolations(page, csp);
+});
+
+const UBER = "https://direct-order.uber.com/orders/e2e-1";
+
+/** An order the courier picked up, with its tracking page at `url`. */
+function inTransit(url: string) {
+  return {
+    ...ORDER,
+    status: "PICKED_UP",
+    timeline: [
+      { status: "CONFIRMED", at: "2026-12-04T15:01:00Z" },
+      { status: "COURIER_ASSIGNED", at: "2026-12-04T15:30:00Z" },
+      { status: "PICKED_UP", at: "2026-12-04T15:45:00Z" },
+    ],
+    courierTrackingUrl: url,
+  };
+}
+
+test("track forwards to the courier's listed page while it has the order, sending no referrer (D-153)", async ({
+  page,
+}) => {
+  const courier: { referer: string | undefined }[] = [];
+  await page.route("https://direct-order.uber.com/**", (route) => {
+    courier.push({ referer: route.request().headers()["referer"] });
+    return route.fulfill({ contentType: "text/html", body: "<title>Courier</title><p>map</p>" });
+  });
+  await fakeServices(page, {
+    [`${AUTH}/resolveLink`]: view("track"),
+    "order-booking-service/getStatus": { body: inTransit(UBER) },
+  });
+  await page.goto(PAGE);
+  await page.waitForURL(UBER);
+  expect(courier).toEqual([{ referer: undefined }]);
+  // location.replace: our page is not kept, so Back leaves for where the person came from. Two
+  // entries: Playwright's first about:blank, then the courier's page in place of ours (assign
+  // would make three).
+  expect(await page.evaluate(() => history.length)).toBe(2);
+});
+
+test("track never forwards to, or links, a courier host that is not listed", async ({ page }) => {
+  const elsewhere: string[] = [];
+  await page.route("https://evil.example/**", (route) => {
+    elsewhere.push(route.request().url());
+    return route.fulfill({ contentType: "text/html", body: "<p>x</p>" });
+  });
+  const csp = await watchCsp(page);
+  await fakeServices(page, {
+    [`${AUTH}/resolveLink`]: view("track"),
+    "order-booking-service/getStatus": { body: inTransit("https://evil.example/track") },
+  });
+  await page.goto(PAGE);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Order D4821");
+  await page.waitForLoadState("networkidle");
+  expect(new URL(page.url()).pathname).toBe(new URL(PAGE, "http://x").pathname);
+  await expect(page.getByRole("link", { name: en.trackCourier })).toHaveCount(0);
+  expect(elsewhere).toEqual([]);
+  await expectAccessible(page);
+  await expectNoCspViolations(page, csp);
+});
+
+test("track shows our page and the courier link before a courier is on its way", async ({
+  page,
+}) => {
+  await fakeServices(page, {
+    [`${AUTH}/resolveLink`]: view("track"),
+    "order-booking-service/getStatus": {
+      body: {
+        ...inTransit(UBER),
+        status: "READY",
+        timeline: [
+          { status: "CONFIRMED", at: "2026-12-04T15:01:00Z" },
+          { status: "READY", at: "2026-12-04T15:20:00Z" },
+        ],
+      },
+    },
+  });
+  await page.goto(PAGE);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Order D4821");
+  await expect(page.getByRole("link", { name: en.trackCourier })).toHaveAttribute("href", UBER);
+});
+
+test("track titles a booking as a booking, in English and French", async ({ page }) => {
+  const booking = {
+    ...ORDER,
+    refType: "booking",
+    ref: "B2210",
+    status: "ON_THE_WAY",
+    fulfilment: undefined,
+    timeline: [
+      { status: "BOOKED", at: "2026-12-04T15:01:00Z" },
+      { status: "ON_THE_WAY", at: "2026-12-04T15:30:00Z" },
+    ],
+  };
+  for (const [locale, title] of [
+    ["en", "Booking B2210"],
+    ["fr", "Réservation B2210"],
+  ] as const) {
+    await fakeServices(page, {
+      [`${AUTH}/resolveLink`]: view("track", { locale }),
+      "order-booking-service/getStatus": { body: booking },
+    });
+    await page.goto(PAGE);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(title);
+    await expectAccessible(page);
+  }
 });
 
 test("setup: code, agreements, PIN twice, offers skipped, done (D-079)", async ({ page }) => {

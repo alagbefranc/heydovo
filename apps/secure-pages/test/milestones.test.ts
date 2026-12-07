@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { milestones, trackHeadline } from "../src/lib/milestones";
+import {
+  courierForward,
+  courierLink,
+  milestones,
+  trackHeadline,
+  trackKind,
+  trackScreen,
+} from "../src/lib/milestones";
 
 const at = (m: number) => `2026-12-06T13:${String(m).padStart(2, "0")}:00Z`;
 const tl = (...s: string[]) => s.map((status, i) => ({ status, at: at(i) }));
@@ -165,5 +172,139 @@ describe("milestones by type", () => {
       timeline: tl("CONFIRMED", "READY_FOR_PICKUP", "COLLECTED"),
     });
     expect(m.finished).toBe(true);
+  });
+});
+
+const UBER = "https://direct-order.uber.com/orders/abc?ps=1";
+
+const FLOW = ["CONFIRMED", "ACCEPTED", "PREPARING", "READY", "COURIER_ASSIGNED", "PICKED_UP"];
+const upTo = (status: string) =>
+  FLOW.includes(status) ? FLOW.slice(0, FLOW.indexOf(status) + 1) : [...FLOW, status];
+
+/** A delivery order at `status`, with the courier's page `url` (null: none). */
+function delivery(status: string, url: string | null = UBER, extra: object = {}) {
+  return {
+    refType: "order",
+    status,
+    fulfilment: "delivery",
+    courierTrackingUrl: url ?? undefined,
+    timeline: tl(...upTo(status)),
+    ...extra,
+  };
+}
+
+describe("trackKind", () => {
+  it("is the plan the page shows: refType first, then the fulfilment", () => {
+    expect(trackKind({ refType: "booking", status: "BOOKED", timeline: [] })).toBe("booking");
+    expect(
+      trackKind({ refType: "order", status: "READY", fulfilment: "pickup", timeline: [] }),
+    ).toBe("pickup");
+    expect(trackKind({ refType: "order", status: "READY", timeline: [] })).toBe("delivery");
+    // Without refType, a booking-only status still says booking (the same fallback as the steps).
+    expect(trackKind({ status: "ON_THE_WAY", timeline: [] })).toBe("booking");
+  });
+});
+
+describe("courierForward (D-153: the short link forwards while the courier has the order)", () => {
+  it("forwards a delivery order on its way (courier assigned or picked up) to its listed page", () => {
+    expect(courierForward(delivery("PICKED_UP"))).toBe(UBER);
+    // The link is texted on delivery.picked_up, which order-booking records as a separate consumer:
+    // a prompt tap can still read COURIER_ASSIGNED, the same "On the way" step on our page.
+    expect(courierForward(delivery("COURIER_ASSIGNED"))).toBe(UBER);
+    expect(courierForward(delivery("PICKED_UP", "https://www.ubereats.com/orders/x"))).toBe(
+      "https://www.ubereats.com/orders/x",
+    );
+  });
+
+  it.each([
+    "CONFIRMED",
+    "ACCEPTED",
+    "PREPARING",
+    "READY",
+    "DELIVERED",
+    "COMPLETED",
+    "DELIVERY_FAILED",
+    "CANCELLED",
+    "EXPIRED",
+    "FAILED",
+  ])("shows our own page at %s (not on its way)", (status) => {
+    expect(courierForward(delivery(status))).toBeUndefined();
+  });
+
+  it.each([
+    ["an unlisted host", "https://evil.example/track"],
+    ["a lookalike suffix", "https://direct-order.uber.com.evil.example/x"],
+    ["plain http", "http://direct-order.uber.com/x"],
+    ["a user name", "https://a@direct-order.uber.com/x"],
+    ["another port", "https://direct-order.uber.com:8443/x"],
+    ["a javascript: URL", "javascript:alert(1)"],
+    ["no URL", null],
+  ])("never forwards to %s", (_what, url) => {
+    expect(courierForward(delivery("PICKED_UP", url))).toBeUndefined();
+  });
+
+  it("forwards an order view without a fulfilment by its status (courier statuses are delivery-only)", () => {
+    expect(courierForward({ ...delivery("PICKED_UP"), fulfilment: undefined })).toBe(UBER);
+  });
+
+  it("never forwards a pickup order or a booking, whatever URL they carry", () => {
+    expect(courierForward(delivery("PICKED_UP", UBER, { fulfilment: "pickup" }))).toBeUndefined();
+    expect(courierForward(delivery("PICKED_UP", UBER, { refType: "booking" }))).toBeUndefined();
+  });
+});
+
+describe("courierLink (the 'Follow the courier' link)", () => {
+  it("shows a listed tracking page while a delivery is live", () => {
+    expect(courierLink(delivery("COURIER_ASSIGNED"))).toBe(UBER);
+    expect(courierLink(delivery("PICKED_UP"))).toBe(UBER);
+  });
+
+  it("hides an unlisted or malformed URL, which the contract alone would let through", () => {
+    expect(courierLink(delivery("PICKED_UP", "https://evil.example/track"))).toBeUndefined();
+    expect(
+      courierLink(delivery("PICKED_UP", "https://a:b@direct-order.uber.com/x")),
+    ).toBeUndefined();
+    expect(courierLink(delivery("PICKED_UP", null))).toBeUndefined();
+  });
+
+  it("hides it once the order is no longer live, and for pickups and bookings", () => {
+    expect(courierLink(delivery("DELIVERED"))).toBeUndefined();
+    expect(courierLink(delivery("DELIVERY_FAILED"))).toBeUndefined();
+    expect(courierLink(delivery("READY", UBER, { fulfilment: "pickup" }))).toBeUndefined();
+    expect(courierLink(delivery("ON_THE_WAY", UBER, { refType: "booking" }))).toBeUndefined();
+  });
+});
+
+describe("trackScreen (the title and the sketch)", () => {
+  it("calls a booking a booking (its tools sketch is not drawn yet, so the bag stays)", () => {
+    expect(
+      trackScreen({
+        refType: "booking",
+        status: "ON_THE_WAY",
+        timeline: tl("BOOKED", "ON_THE_WAY"),
+      }),
+    ).toEqual({ title: "trackTitleBooking", art: "bag" });
+    expect(
+      trackScreen({ refType: "booking", status: "DONE", timeline: tl("BOOKED", "DONE") }),
+    ).toEqual({
+      title: "trackTitleBooking",
+      art: "bag",
+    });
+  });
+
+  it("keeps the order title and the bag for deliveries and pickups", () => {
+    expect(trackScreen(delivery("PREPARING"))).toEqual({ title: "trackTitle", art: "bag" });
+    expect(trackScreen(delivery("DELIVERED"))).toEqual({ title: "trackTitle", art: "bag" });
+    expect(trackScreen(delivery("READY", null, { fulfilment: "pickup" }))).toEqual({
+      title: "trackTitle",
+      art: "bag",
+    });
+  });
+
+  it("shows the closed sign once it stopped, an order or a booking", () => {
+    expect(trackScreen(delivery("CANCELLED"))).toEqual({ title: "trackTitle", art: "closed" });
+    expect(
+      trackScreen({ refType: "booking", status: "NO_SHOW", timeline: tl("BOOKED", "NO_SHOW") }),
+    ).toEqual({ title: "trackTitleBooking", art: "closed" });
   });
 });
