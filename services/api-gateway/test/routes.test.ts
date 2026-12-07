@@ -181,7 +181,8 @@ describe("every route reaches its own method on its own web entrypoint", () => {
         "createTopUpLink",
         "getCheckoutUrl",
         "getPaymentSession",
-        // D-156: the Vault page (UNAVAILABLE at the wallet until its own PR, D-156 item 5).
+        // D-156: the Vault page (and listCards on the approve page); through the real Workers in
+        // test/integration/vault.test.ts.
         "getVault",
         "listCards",
         "removeCard",
