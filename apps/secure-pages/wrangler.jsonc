@@ -1,9 +1,9 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  // apps/secure-pages on Cloudflare Workers through OpenNext (as apps/website, D-066). Local only
-  // for now: the staging environment (staging.heydovo.com/l/*, D-107) comes with its deploy, with
-  // its route row in infra/bindings/allow-list.json (D-107, D-139); deployed only by
-  // .github/workflows/deploy-staging.yml after `ENVIRONMENT=staging pnpm build:worker`.
+  // apps/secure-pages on Cloudflare Workers through OpenNext (as apps/website, D-066). Local, and
+  // staging (staging.heydovo.com/l/*, D-107; its route row in infra/bindings/allow-list.json,
+  // D-107, D-139), deployed only by .github/workflows/deploy-staging.yml after
+  // `ENVIRONMENT=staging pnpm build:worker`. No production block yet.
   "name": "heydovo-secure-pages",
   // OpenNext's Worker wrapped so `/l/api/*` reaches api-gateway and every response carries the
   // security headers (worker.ts, src/worker/secure-worker.ts).
@@ -14,8 +14,12 @@
   // Invocation logs record each request's URL, and here the path `/l/<token>` is the credential
   // (docs/SECURITY.md rule 8): only the Worker's own console lines (no token, no PII) are kept.
   "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } },
-  // Must equal the build stamp (worker.ts refuses to serve otherwise).
-  "vars": { "ENVIRONMENT": "local" },
+  // ENVIRONMENT must equal the build stamp (worker.ts refuses to serve otherwise).
+  // VAULT_PAGE_ENABLED: the Vault page's own flag, on only when "true" (src/lib/vault-page.ts; D-156
+  // owner amendment 2026-12-07, item 4). Off here, by default; the e2e server turns it on with
+  // `--var` (package.json `e2e:serve`). Wrangler does not carry vars into an environment, so any
+  // environment that does not set it, production included, has the Vault page off.
+  "vars": { "ENVIRONMENT": "local", "VAULT_PAGE_ENABLED": "false" },
   // The only server-side binding (docs/ENV.md): api-gateway, plain fetch, no entrypoint.
   "services": [{ "binding": "API_GATEWAY", "service": "heydovo-api-gateway" }],
   "send_metrics": false,
@@ -32,8 +36,9 @@
       // (anything else is a 404 from this Worker). Cloudflare creates the DNS record and
       // certificate; the hostname is listed in infra/bindings/allow-list.json.
       "routes": [{ "pattern": "staging.heydovo.com", "custom_domain": true }],
-      // Must equal the build stamp: the deploy builds with ENVIRONMENT=staging.
-      "vars": { "ENVIRONMENT": "staging" },
+      // ENVIRONMENT must equal the build stamp: the deploy builds with ENVIRONMENT=staging. The
+      // Vault page is on for staging (Stripe test mode).
+      "vars": { "ENVIRONMENT": "staging", "VAULT_PAGE_ENABLED": "true" },
       "services": [{ "binding": "API_GATEWAY", "service": "heydovo-api-gateway-staging" }],
     },
   },

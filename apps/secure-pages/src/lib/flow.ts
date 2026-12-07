@@ -69,7 +69,8 @@ export type FailureState =
   | "reset_hold"
   | "blocked"
   | "slow_down"
-  | "retry";
+  | "retry"
+  | "vault_closed";
 
 const TOKEN_PATH = /^\/l\/([A-Za-z0-9_-]{43})\/?$/;
 
@@ -91,13 +92,20 @@ export function setupPinStep(
 
 /**
  * What the approve page and the Vault show first: the PIN pad only while the PIN can be used (a
- * lock keeps the Vault closed until the reset, D-156 item 6).
+ * lock keeps the Vault closed until the reset, D-156 item 6), and the Vault only while its page is
+ * on (`vaultPage`, D-156 owner amendment 2026-12-07, item 4).
  */
-export function entryState(view: {
-  purpose: LinkPurpose;
-  pinState: "ok" | "locked" | "reset_required" | "not_set";
-}): "page" | "locked" | "reset_required" {
+export function entryState(
+  view: {
+    purpose: LinkPurpose;
+    pinState: "ok" | "locked" | "reset_required" | "not_set";
+  },
+  vaultPage: boolean,
+): "page" | "locked" | "reset_required" | "vault_closed" {
   if (view.purpose !== "pin_approve" && view.purpose !== "vault") return "page";
+  // The Vault page off (src/lib/vault-page.ts): closed before any PIN state, so nothing asks for or
+  // speaks of a PIN.
+  if (view.purpose === "vault" && !vaultPage) return "vault_closed";
   if (view.pinState === "locked") return "locked";
   if (view.pinState === "reset_required") return "reset_required";
   return "page";

@@ -3,8 +3,9 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it, vi } from "vitest";
 
-import { ENDPOINTS } from "../src/lib/api";
+import { ENDPOINTS, type EndpointName } from "../src/lib/api";
 import { FALLBACK_HTML_CSP, NON_HTML_CSP } from "../src/lib/security-headers";
+import { VAULT_PAGE_HEADER } from "../src/lib/vault-page";
 import { type SecurePagesEnv, secureWorker } from "../src/worker/secure-worker";
 import { must } from "./helpers";
 
@@ -15,7 +16,7 @@ function html(): Response {
 }
 
 function setup(env: Partial<SecurePagesEnv> = {}, stamp: unknown = "local") {
-  const inner = { fetch: vi.fn(() => Promise.resolve(html())) };
+  const inner = { fetch: vi.fn((_req: Request) => Promise.resolve(html())) };
   const gateway = {
     fetch: vi.fn((_req: Request) => Promise.resolve(Response.json({ ok: true }))),
   };
@@ -87,7 +88,8 @@ describe("secureWorker", () => {
   });
 
   it("passes only this app's own routes (ENDPOINTS): never a vendor, admin or other link route", async () => {
-    const { worker, env, gateway } = setup();
+    // With the Vault page on, every route opens; with it off, see "the Vault page's own flag".
+    const { worker, env, gateway } = setup({ VAULT_PAGE_ENABLED: "true" });
     for (const path of [
       "order-booking-service/markReady",
       "admin-service/listReviewItems",
@@ -179,6 +181,154 @@ describe("secureWorker", () => {
     );
     const res = await worker.fetch(new Request(`https://heydovo.com/l/${TOKEN}`), env, {});
     expect(res.headers.get("Set-Cookie")).toBeNull();
+  });
+});
+
+describe("the Vault page's own flag (D-156 owner amendment 2026-12-07, item 4)", () => {
+  /** The Vault page's routes, named here rather than imported, so a change to the gated set shows. */
+  const VAULT_ROUTES: readonly EndpointName[] = [
+    "verifyVaultPin",
+    "getVault",
+    "startCardSetup",
+    "setDefaultCard",
+    "removeCard",
+  ];
+  const pathOf = (name: EndpointName) => `${ENDPOINTS[name].service}/${ENDPOINTS[name].method}`;
+  const OFF: readonly unknown[] = [undefined, "false", "TRUE", "1", "", true];
+
+  it.each(OFF)(
+    "with VAULT_PAGE_ENABLED %j, the Vault's routes answer 404 and never reach the gateway",
+    async (flag) => {
+      for (const name of VAULT_ROUTES) {
+        const { worker, env, gateway, inner } = setup({ VAULT_PAGE_ENABLED: flag });
+        const res = await worker.fetch(apiRequest(pathOf(name)), env, {});
+        expect(res.status, name).toBe(404);
+        expect(((await res.json()) as { error: { code: string } }).error.code).toBe("NOT_FOUND");
+        expect(gateway.fetch, name).not.toHaveBeenCalled();
+        expect(inner.fetch).not.toHaveBeenCalled();
+        expect(res.headers.get("Cache-Control")).toBe("no-store, no-transform");
+        expect(res.headers.get("Content-Security-Policy")).toBe(NON_HTML_CSP);
+      }
+    },
+  );
+
+  it("a GET on a closed Vault route is 404 too: the route does not exist, so no Allow header", async () => {
+    const { worker, env, gateway } = setup();
+    const res = await worker.fetch(
+      new Request(`https://heydovo.com/l/api/${pathOf("getVault")}`),
+      env,
+      {},
+    );
+    expect(res.status).toBe(404);
+    expect(res.headers.get("Allow")).toBeNull();
+    expect(gateway.fetch).not.toHaveBeenCalled();
+  });
+
+  it('with VAULT_PAGE_ENABLED "true", the Vault\'s routes pass to the gateway', async () => {
+    for (const name of VAULT_ROUTES) {
+      const { worker, env, gateway } = setup({ VAULT_PAGE_ENABLED: "true" });
+      const res = await worker.fetch(apiRequest(pathOf(name)), env, {});
+      expect(res.status, name).toBe(200);
+      const forwarded = must(gateway.fetch.mock.calls[0]?.[0]);
+      expect(new URL(forwarded.url).pathname).toBe(`/api/${pathOf(name)}`);
+    }
+  });
+
+  /**
+   * Every route the flag leaves open, named here: a new endpoint fails this test until it is
+   * placed in one list or the other, so a later Vault route cannot ship open by default.
+   */
+  const OPEN_ROUTES: readonly EndpointName[] = [
+    "resolveLink",
+    "startOtp",
+    "verifyOtp",
+    "setPin",
+    "verifyPin",
+    "startPinReset",
+    "freeze",
+    "unfreeze",
+    "startPasskeyCheck",
+    "finishPasskeyCheck",
+    "startEmailCode",
+    "finishEmailCode",
+    "startPasskeyRegistration",
+    "finishPasskeyRegistration",
+    "addEmail",
+    "startFactorAdd",
+    "removeFactor",
+    "cancelFactor",
+    "confirmEmail",
+    "getStatus",
+    "getPaymentSession",
+    "getCheckoutUrl",
+    "listCards",
+    "recordConsent",
+    "exportData",
+    "closeAccount",
+    "listClients",
+    "unlinkClient",
+  ];
+
+  it("every endpoint is either a Vault route or named as open: a new one must be placed", () => {
+    expect([...Object.keys(ENDPOINTS)].sort()).toEqual([...VAULT_ROUTES, ...OPEN_ROUTES].sort());
+  });
+
+  it("every other route, the approve page's listCards included, passes whatever the flag", async () => {
+    const others = OPEN_ROUTES;
+    for (const flag of [undefined, "false", "true"]) {
+      for (const name of others) {
+        const { worker, env, gateway } = setup({ VAULT_PAGE_ENABLED: flag });
+        const res = await worker.fetch(apiRequest(pathOf(name)), env, {});
+        expect(res.status, `${name} with ${String(flag)}`).toBe(200);
+        expect(gateway.fetch).toHaveBeenCalledTimes(1);
+      }
+    }
+  });
+
+  it.each([
+    [undefined, "off"],
+    ["false", "off"],
+    ["true", "on"],
+  ] as const)(
+    "with VAULT_PAGE_ENABLED %j a page request reaches Next.js with the page header %s",
+    async (flag, expected) => {
+      const { worker, env, inner } = setup({ VAULT_PAGE_ENABLED: flag });
+      await worker.fetch(new Request(`https://heydovo.com/l/${TOKEN}`), env, {});
+      const passed = must(inner.fetch.mock.calls[0]?.[0]);
+      expect(passed.headers.get(VAULT_PAGE_HEADER)).toBe(expected);
+      expect(new URL(passed.url).pathname).toBe(`/l/${TOKEN}`);
+    },
+  );
+
+  it("a page header sent by the browser is always overwritten, never trusted", async () => {
+    for (const [flag, sent, expected] of [
+      [undefined, "on", "off"],
+      ["true", "off", "on"],
+    ] as const) {
+      const { worker, env, inner } = setup({ VAULT_PAGE_ENABLED: flag });
+      await worker.fetch(
+        new Request(`https://heydovo.com/l/${TOKEN}`, { headers: { [VAULT_PAGE_HEADER]: sent } }),
+        env,
+        {},
+      );
+      const passed = must(inner.fetch.mock.calls[0]?.[0]);
+      expect(passed.headers.get(VAULT_PAGE_HEADER)).toBe(expected);
+    }
+  });
+
+  it("the page request keeps its method, other headers and address", async () => {
+    const { worker, env, inner } = setup({ VAULT_PAGE_ENABLED: "true" });
+    await worker.fetch(
+      new Request(`https://heydovo.com/l/${TOKEN}?x=1`, {
+        headers: { "accept-language": "fr-CA" },
+      }),
+      env,
+      {},
+    );
+    const passed = must(inner.fetch.mock.calls[0]?.[0]);
+    expect(passed.method).toBe("GET");
+    expect(passed.url).toBe(`https://heydovo.com/l/${TOKEN}?x=1`);
+    expect(passed.headers.get("accept-language")).toBe("fr-CA");
   });
 });
 

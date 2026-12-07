@@ -5,6 +5,7 @@ import {
   PAGE_HEADERS,
   STATIC_SECURITY_HEADERS,
 } from "../lib/security-headers";
+import { VAULT_PAGE_HEADER, VAULT_PAGE_ROUTES, vaultPageEnabled } from "../lib/vault-page";
 import { checkBuildStamp, stampMismatchResponse } from "./build-stamp";
 
 /** The app's base path (next.config.ts `basePath`): it serves nothing outside it. */
@@ -23,11 +24,13 @@ export interface Fetcher {
 /**
  * ENVIRONMENT is a plain var per Wrangler environment. API_GATEWAY is the service binding to
  * api-gateway (docs/ENV.md: the secure pages' only server-side binding); without it every API call
- * answers UNAVAILABLE.
+ * answers UNAVAILABLE. VAULT_PAGE_ENABLED is the Vault page's flag (src/lib/vault-page.ts): on only
+ * when "true".
  */
 export interface SecurePagesEnv {
   ENVIRONMENT?: unknown;
   API_GATEWAY?: Fetcher;
+  VAULT_PAGE_ENABLED?: unknown;
 }
 
 /**
@@ -37,6 +40,13 @@ export interface SecurePagesEnv {
  */
 const API_PATHS: ReadonlySet<string> = new Set(
   Object.values(ENDPOINTS).map(({ service, method }) => `${BASE_PATH}/api/${service}/${method}`),
+);
+
+/** The Vault page's routes, which do not exist while its flag is off (src/lib/vault-page.ts). */
+const VAULT_PAGE_PATHS: ReadonlySet<string> = new Set(
+  VAULT_PAGE_ROUTES.map(
+    (name) => `${BASE_PATH}/api/${ENDPOINTS[name].service}/${ENDPOINTS[name].method}`,
+  ),
 );
 
 function errorResponse(status: number, code: string, message: string): Response {
@@ -77,7 +87,8 @@ export function secureResponse(response: Response): Response {
  */
 async function forwardToGateway(request: Request, env: SecurePagesEnv): Promise<Response> {
   const url = new URL(request.url);
-  if (url.search !== "" || !API_PATHS.has(url.pathname)) {
+  const closed = !vaultPageEnabled(env) && VAULT_PAGE_PATHS.has(url.pathname);
+  if (url.search !== "" || !API_PATHS.has(url.pathname) || closed) {
     return errorResponse(404, "NOT_FOUND", "Not found");
   }
   if (request.method !== "POST") {
@@ -105,6 +116,16 @@ function log(entry: Record<string, string>): void {
 }
 
 /**
+ * The page request for Next.js, with the Vault page's flag in its header (src/lib/vault-page.ts),
+ * always set here so a value the browser sent is never used.
+ */
+function withVaultPageHeader(request: Request, env: SecurePagesEnv): Request {
+  const headers = new Headers(request.headers);
+  headers.set(VAULT_PAGE_HEADER, vaultPageEnabled(env) ? "on" : "off");
+  return new Request(request, { headers });
+}
+
+/**
  * Wraps OpenNext's Worker. A Worker whose runtime ENVIRONMENT differs from its build's answers a
  * plain 500. `/l/api/*` goes to api-gateway; every other `/l/*` request to Next.js; nothing outside
  * `/l/` is served. Every response carries the security headers.
@@ -127,7 +148,7 @@ export function secureWorker<Env extends SecurePagesEnv, Ctx>(
       if (pathname !== BASE_PATH && !pathname.startsWith(`${BASE_PATH}/`)) {
         return secureResponse(errorResponse(404, "NOT_FOUND", "Not found"));
       }
-      return secureResponse(await inner.fetch(request, env, ctx));
+      return secureResponse(await inner.fetch(withVaultPageHeader(request, env), env, ctx));
     },
   };
 }

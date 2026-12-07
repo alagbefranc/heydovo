@@ -114,6 +114,24 @@ describe("the Vault page (D-089, D-156)", () => {
   });
 });
 
+describe("the closed Vault (its page off, D-156 owner amendment 2026-12-07, item 4)", () => {
+  const { en, fr } = MESSAGES;
+  it("titles the Vault as not available right now (true before launch and when switched off later), and the body says a payment link still works, asking for nothing", () => {
+    expect(en.vaultClosedTitle).toBe("Your Vault isn't available right now");
+    expect(en.vaultClosedBody).not.toMatch(/yet/);
+    // The title says it is closed; the body goes straight to what still works.
+    expect(en.vaultClosedBody).toMatch(/^You can still pay /);
+    expect(fr.vaultClosedBody).toMatch(/^Vous pouvez quand même payer /);
+    expect(en.vaultClosedBody).toMatch(/payment link/);
+    expect(en.vaultClosedBody).toMatch(/Dovo/);
+    expect(en.vaultClosedBody).not.toMatch(/PIN/);
+    expect(fr.vaultClosedTitle).toBe("Votre coffre n’est pas disponible pour le moment");
+    expect(fr.vaultClosedBody).not.toMatch(/encore/);
+    expect(fr.vaultClosedBody).toMatch(/lien de paiement/);
+    expect(fr.vaultClosedBody).not.toMatch(/NIP/);
+  });
+});
+
 describe("the approve page's card (D-156 item 8)", () => {
   const { en, fr } = MESSAGES;
   it("a card chosen here is for this order only; the default stays", () => {

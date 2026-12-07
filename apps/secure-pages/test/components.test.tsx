@@ -10,6 +10,7 @@ import PayCancelledPage from "../src/app/pay-cancelled/page";
 import PayReloadPage from "../src/app/pay/page";
 import VaultReloadPage from "../src/app/vault/page";
 import { OrderSummary } from "../src/components/OrderSummary";
+import { FailureScreen } from "../src/components/SecurePage";
 import { StatusTimeline } from "../src/components/StatusTimeline";
 import {
   ActionBar,
@@ -89,6 +90,26 @@ describe("StateScreen", () => {
     );
     expect(withAction).toMatch(/class="sp-bar"[^>]*>.*Try again/s);
   });
+});
+
+describe("the closed Vault (its page off, D-156 owner amendment 2026-12-07, item 4)", () => {
+  it.each([
+    ["en", en],
+    ["fr", fr],
+  ] as const)(
+    "%s: its title and line with the wallet sketch, and no field or button: no PIN is asked",
+    (_locale, t) => {
+      const html = renderToStaticMarkup(
+        <FailureScreen state="vault_closed" t={t} purpose="vault" />,
+      );
+      expect(html).toContain(t.vaultClosedTitle.replace(/'/g, "&#x27;"));
+      expect(html).toContain(t.vaultClosedBody.replace(/'/g, "&#x27;"));
+      expect(html).toMatch(/<img[^>]*src="\/l\/sketches\/wallet\.webp"/);
+      expect(html).not.toContain("<input");
+      expect(html).not.toContain("<button");
+      expect(html).not.toContain("<form");
+    },
+  );
 });
 
 describe("Screen", () => {
