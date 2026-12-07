@@ -8,9 +8,11 @@ import {
   type StripeFactory,
   PAYMENT_ELEMENT_OPTIONS,
   TOKEN_FREE_PATH,
+  VAULT_TOKEN_FREE_PATH,
   confirmOutcome,
   hideTokenFromAddress,
   mountPaymentElement,
+  setupOutcome,
   stripeAppearance,
   stripeLocale,
 } from "../src/lib/stripe";
@@ -18,16 +20,21 @@ import {
 // Made-up values of the right shape (never real ones).
 const KEY = "pk_test_51Example0000000000000000000000";
 const SECRET = "pi_3Example000_secret_Example000";
+const SETUP_SECRET = "seti_1Example000_secret_Example000";
 
 /** A stand-in for Stripe.js's object model, recording what the page asked of it. */
-function fakeStripe(result: Awaited<ReturnType<StripeApi["confirmPayment"]>>) {
+function fakeStripe(
+  result: Awaited<ReturnType<StripeApi["confirmPayment"]>>,
+  setupResult: Awaited<ReturnType<StripeApi["confirmSetup"]>> = {},
+) {
   const element = { mount: vi.fn(), on: vi.fn(), destroy: vi.fn() };
   const elements = { create: vi.fn(() => element), update: vi.fn() };
   const start = vi.fn(() => elements);
   const confirmPayment = vi.fn(() => Promise.resolve(result));
-  const stripe: StripeApi = { elements: start, confirmPayment };
+  const confirmSetup = vi.fn(() => Promise.resolve(setupResult));
+  const stripe: StripeApi = { elements: start, confirmPayment, confirmSetup };
   const factory = vi.fn(() => stripe) as unknown as StripeFactory & ReturnType<typeof vi.fn>;
-  return { factory, start, confirmPayment, elements, element };
+  return { factory, start, confirmPayment, confirmSetup, elements, element };
 }
 
 const TOKENS: Record<string, string> = {
@@ -140,6 +147,32 @@ describe("mountPaymentElement", () => {
     });
   });
 
+  it("in setup mode (the Vault's add a card, D-156) confirms the SetupIntent in place and comes back to /l/vault only if a redirect is needed", async () => {
+    const s = fakeStripe({}, { setupIntent: { status: "succeeded" } });
+    const container = {} as HTMLElement;
+    const appearance = stripeAppearance(read);
+    const form = await mountPaymentElement({
+      mode: "setup",
+      publishableKey: KEY,
+      clientSecret: SETUP_SECRET,
+      locale: "en",
+      appearance,
+      container,
+      hide: () => undefined,
+      load: () => Promise.resolve(s.factory),
+    });
+    // The same Payment Element (card, Apple Pay, Google Pay; Link off), for the SetupIntent.
+    expect(s.start).toHaveBeenCalledWith({ clientSecret: SETUP_SECRET, appearance, locale: "en" });
+    expect(s.elements.create).toHaveBeenCalledWith("payment", PAYMENT_ELEMENT_OPTIONS);
+    expect(await form.confirm("https://heydovo.com")).toEqual({ kind: "confirming" });
+    expect(s.confirmSetup).toHaveBeenCalledWith({
+      elements: s.elements,
+      redirect: "if_required",
+      confirmParams: { return_url: "https://heydovo.com/l/vault" },
+    });
+    expect(s.confirmPayment).not.toHaveBeenCalled();
+  });
+
   it("takes the link token out of the address before Stripe.js loads (D-152 amendment)", async () => {
     const s = fakeStripe({});
     const order: string[] = [];
@@ -157,6 +190,37 @@ describe("mountPaymentElement", () => {
     });
     expect(order).toEqual(["hide", "load"]);
   });
+
+  it.each([
+    ["setup", "/l/vault"],
+    ["payment", "/l/pay"],
+  ] as const)(
+    "by default, in %s mode, replaces the address with %s before Stripe.js loads",
+    async (mode, path) => {
+      const order: string[] = [];
+      const replaceState = vi.fn(() => order.push("hide"));
+      vi.stubGlobal("window", { history: { replaceState } });
+      try {
+        const s = fakeStripe({});
+        await mountPaymentElement({
+          mode,
+          publishableKey: KEY,
+          clientSecret: mode === "setup" ? SETUP_SECRET : SECRET,
+          locale: "en",
+          appearance: stripeAppearance(read),
+          container: {} as HTMLElement,
+          load: () => {
+            order.push("load");
+            return Promise.resolve(s.factory);
+          },
+        });
+        expect(replaceState).toHaveBeenCalledWith(null, "", path);
+        expect(order).toEqual(["hide", "load"]);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+  );
 
   it("refuses to start without a publishable key", async () => {
     await expect(
@@ -186,6 +250,72 @@ describe("hideTokenFromAddress", () => {
     ).toBe(true);
     // Never a token (43 base64url characters), so a reload shows the invalid link.
     expect(TOKEN_FREE_PATH.length).toBeLessThan(43);
+  });
+});
+
+describe("hideTokenFromAddress on the Vault (D-156)", () => {
+  it("replaces the address with /l/vault, a page of its own and never a token", () => {
+    const replaceState = vi.fn();
+    hideTokenFromAddress({ history: { replaceState } } as unknown as Window, VAULT_TOKEN_FREE_PATH);
+    expect(replaceState).toHaveBeenCalledWith(null, "", "/l/vault");
+    expect(existsSync(fileURLToPath(new URL("../src/app/vault/page.tsx", import.meta.url)))).toBe(
+      true,
+    );
+  });
+});
+
+describe("setupOutcome (the Vault's card form)", () => {
+  it("a confirmed SetupIntent waits for the webhook to save the card: the page never saves it", () => {
+    for (const status of ["succeeded", "processing"]) {
+      expect(setupOutcome({ setupIntent: { status } })).toEqual({ kind: "confirming" });
+    }
+  });
+
+  it("an error on a SetupIntent already confirmed (a retry after a lost answer) is confirmed too", () => {
+    expect(
+      setupOutcome({
+        error: {
+          type: "invalid_request_error",
+          code: "setup_intent_unexpected_state",
+          message: "x",
+          setup_intent: { status: "succeeded" },
+        },
+      }),
+    ).toEqual({ kind: "confirming" });
+  });
+
+  it("a decline or a failed bank check carries Stripe's own message", () => {
+    expect(
+      setupOutcome({
+        error: { type: "card_error", code: "card_declined", message: "Your card was declined." },
+      }),
+    ).toEqual({ kind: "declined", message: "Your card was declined.", shownInForm: true });
+    expect(
+      setupOutcome({
+        error: {
+          type: "invalid_request_error",
+          code: "setup_intent_authentication_failure",
+          message: "We are unable to authenticate your payment method.",
+        },
+      }),
+    ).toEqual({
+      kind: "declined",
+      message: "We are unable to authenticate your payment method.",
+      shownInForm: false,
+    });
+  });
+
+  it("a field Stripe marks stays as it is; anything else is a generic failure", () => {
+    expect(setupOutcome({ error: { type: "validation_error", message: "x" } })).toEqual({
+      kind: "invalid",
+    });
+    expect(setupOutcome({ error: { type: "api_error", message: "x" } })).toEqual({
+      kind: "failed",
+    });
+    expect(setupOutcome({ setupIntent: { status: "requires_payment_method" } })).toEqual({
+      kind: "failed",
+    });
+    expect(setupOutcome({})).toEqual({ kind: "failed" });
   });
 });
 
@@ -259,19 +389,23 @@ describe("confirmOutcome", () => {
   });
 });
 
-describe("Stripe.js only on the pay flow (D-152, docs/SECURITY.md)", () => {
-  it("is imported by the pay flow only: never the PIN, setup, tracking or other pages", () => {
+describe("Stripe.js only on the pay flow and the Vault's add a card (D-152, D-156, docs/SECURITY.md)", () => {
+  it("is imported by the card form only: never the PIN, setup, tracking or other pages", () => {
     const dir = fileURLToPath(new URL("../src/components/", import.meta.url));
     const importers = readdirSync(dir).filter((f) =>
       readFileSync(`${dir}${f}`, "utf8").includes('from "../lib/stripe"'),
     );
     expect(importers).toEqual(["PayForm.tsx"]);
-    // The pay form is reached from PayFlow alone.
+    // The card form is reached from PayFlow and the Vault's add a card alone.
     const users = readdirSync(dir).filter((f) =>
       readFileSync(`${dir}${f}`, "utf8").includes('from "./PayForm"'),
     );
-    expect(users).toEqual(["flows-order.tsx"]);
+    expect(users).toEqual(["flows-order.tsx", "flows-vault.tsx"]);
     const order = readFileSync(`${dir}flows-order.tsx`, "utf8");
     expect(order.match(/<PayForm\b/g)).toHaveLength(1);
+    expect(order.match(/<CardForm\b/g)).toBeNull();
+    const vault = readFileSync(`${dir}flows-vault.tsx`, "utf8");
+    expect(vault.match(/<CardForm\b/g)).toHaveLength(1);
+    expect(vault.match(/<PayForm\b/g)).toBeNull();
   });
 });

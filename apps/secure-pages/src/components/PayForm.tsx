@@ -3,7 +3,12 @@
 import { Text } from "@astryxdesign/core/Text";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 
-import { type PaymentForm, mountPaymentElement, stripeAppearance } from "../lib/stripe";
+import {
+  type CardFormMode,
+  type PaymentForm,
+  mountPaymentElement,
+  stripeAppearance,
+} from "../lib/stripe";
 import { usePage } from "./context";
 import { ActionBar, MainButton, Notice, StepForm } from "./ui";
 
@@ -31,33 +36,50 @@ function readToken(name: string): string {
 }
 
 /**
- * Stripe's Payment Element under the order's summary (D-152), flat, no card around it: card,
- * Apple Pay and Google Pay, Link off. Stripe.js is loaded here only, after the summary and the tap
- * to pay. The client secret goes to Stripe.js and nowhere else. "Pay $X" asks Stripe to authorise
- * the card (3D Secure in Stripe's frame); a decline shows Stripe's own message; once authorised,
- * the page waits for the webhook's confirmation (`onAuthorised`), never confirming anything itself.
+ * Stripe's Payment Element, flat, no card around it: card, Apple Pay and Google Pay, Link off.
+ * Stripe.js is loaded here only, after the person asked for it (the tap to pay, or the PIN to add a
+ * card). The client secret goes to Stripe.js and nowhere else. The main action asks Stripe to
+ * authorise the card (`payment`, D-152) or to confirm the SetupIntent (`setup`, the Vault's add a
+ * card, D-156), the bank's check (3D Secure) in Stripe's frame; a decline shows Stripe's own
+ * message; once Stripe accepts it, the page waits for the webhook (`onDone`), never confirming
+ * anything itself.
  */
-export function PayForm({
+export function CardForm({
+  mode,
   clientSecret,
-  payLabel,
-  onAuthorised,
+  heading,
+  note,
+  actionLabel,
+  failedText,
+  onDone,
   onFailed,
   checking,
   children,
+  extra,
 }: {
+  mode: CardFormMode;
   clientSecret: string;
-  payLabel: string;
-  onAuthorised: () => void;
+  heading: string;
+  note: string;
+  actionLabel: string;
+  /** Shown under the form when Stripe refused for another reason than a decline. */
+  failedText: string;
+  onDone: () => void;
   /**
-   * Stripe refused for another reason than a decline, or the form could not load: the flow asks the
-   * wallet again (the link may have expired, the hold may be authorised already, or a new
+   * Stripe refused for another reason than a decline, or the form could not load: the flow may ask
+   * its service again (the pay link may have expired, the hold may be authorised already, or a new
    * PaymentIntent may replace this one).
    */
   onFailed: () => void;
-  /** The flow is asking the wallet again: no new confirmation meanwhile. */
+  /** The flow is asking its service again: no new confirmation meanwhile. */
   checking: boolean;
-  /** The order's summary, above the card form inside the same form (the bar stays in view). */
-  children: ReactNode;
+  /** Above the card form, inside the same form (the order's summary): the bar stays in view. */
+  children?: ReactNode;
+  /**
+   * A quiet action in the bar under the main one (the Vault's Back), given whether a confirmation
+   * is running: it waits, so the page is never left while Stripe confirms.
+   */
+  extra?: (busy: boolean) => ReactNode;
 }): ReactNode {
   const { t, locale, pause } = usePage();
   const box = useRef<HTMLDivElement>(null);
@@ -95,6 +117,7 @@ export function PayForm({
     };
     setReady(false);
     mountPaymentElement({
+      mode,
       publishableKey: PUBLISHABLE_KEY,
       clientSecret,
       locale: currentLocale.current,
@@ -121,7 +144,7 @@ export function PayForm({
       mounted?.destroy();
       form.current = null;
     };
-  }, [clientSecret, attempt, pause]);
+  }, [clientSecret, attempt, pause, mode]);
 
   // The language switch also switches Stripe's form.
   useEffect(() => {
@@ -141,10 +164,10 @@ export function PayForm({
       .then((outcome) => {
         confirming.current = false;
         setBusy(false);
-        if (outcome.kind === "confirming") onAuthorised();
+        if (outcome.kind === "confirming") onDone();
         else if (outcome.kind === "declined") setError(outcome);
         else if (outcome.kind === "failed") {
-          setError({ message: t.payFailed, shownInForm: false });
+          setError({ message: failedText, shownInForm: false });
           onFailed();
         }
       });
@@ -155,10 +178,10 @@ export function PayForm({
       {children}
       <section ref={section} className="sp-pay" aria-labelledby={headingId}>
         <h2 id={headingId} className="sp-pay__heading">
-          {t.payCardHeading}
+          {heading}
         </h2>
         <Text as="p" color="secondary" className="sp-pay__note">
-          {t.payCardNote}
+          {note}
         </Text>
         {ready ? null : <Notice>{t.payCardLoading}</Notice>}
         <div
@@ -172,8 +195,46 @@ export function PayForm({
         )}
       </section>
       <ActionBar>
-        <MainButton label={payLabel} busy={busy || checking} disabled={!ready} />
+        <MainButton label={actionLabel} busy={busy || checking} disabled={!ready} />
+        {extra?.(busy || checking)}
       </ActionBar>
     </StepForm>
+  );
+}
+
+/**
+ * The pay link's card form under the order's summary (D-152): CardForm in payment mode with the
+ * pay page's words.
+ */
+export function PayForm({
+  clientSecret,
+  payLabel,
+  onAuthorised,
+  onFailed,
+  checking,
+  children,
+}: {
+  clientSecret: string;
+  payLabel: string;
+  onAuthorised: () => void;
+  onFailed: () => void;
+  checking: boolean;
+  children: ReactNode;
+}): ReactNode {
+  const { t } = usePage();
+  return (
+    <CardForm
+      mode="payment"
+      clientSecret={clientSecret}
+      heading={t.payCardHeading}
+      note={t.payCardNote}
+      actionLabel={payLabel}
+      failedText={t.payFailed}
+      onDone={onAuthorised}
+      onFailed={onFailed}
+      checking={checking}
+    >
+      {children}
+    </CardForm>
   );
 }

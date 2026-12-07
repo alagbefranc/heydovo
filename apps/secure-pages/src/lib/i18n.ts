@@ -65,9 +65,6 @@ const en = {
   retiredTitle: "This link is no longer used",
   retiredBody:
     "Hey Dovo doesn't keep a balance any more. Your saved card in the Vault is charged only when an order is fulfilled.",
-  notReadyTitle: "Your Vault is not ready yet",
-  notReadyBody:
-    "We're still finishing this page. Nothing on your account has changed, and you can keep paying by secure link.",
 
   // OTP
   otpTitle: "Confirm it's you",
@@ -140,7 +137,9 @@ const en = {
     "Check your order, then approve it. Your saved card is held now and charged only when the order is fulfilled.",
   approveButton: "Approve {amount}",
   approvePinTitle: "Enter your PIN",
-  approvePinBody: "Your PIN approves {amount} for this order.",
+  approveNoCardTitle: "No saved card for this order",
+  approveNoCardBody:
+    "Nothing was charged. Go back to your chat and ask Dovo for a payment link instead.",
   approvePinButton: "Confirm {amount}",
   notApprovableTitle: "This order can't be approved here",
   notApprovableBody:
@@ -148,6 +147,16 @@ const en = {
   approveDoneTitle: "Approved",
   approveDoneBody: "Dovo is sending your order to the store. You'll get updates in chat.",
   forgotPin: "Forgot your PIN?",
+  // The card the PIN approves (D-156 item 8): chosen for this order only.
+  approvePayingWith: "Paying with",
+  approveChange: "Change",
+  approveChangeLabel: "Change the card for this order",
+  approveChooseTitle: "Choose a card",
+  approveChooseBody: "For this order only. Your default card stays the same.",
+  approveChooseLabel: "Saved cards",
+  approveChooseButton: "Use this card",
+  approvePinBodyCard: "Your PIN approves {amount} on {card} for this order.",
+  back: "Back",
 
   // Reset
   resetTitle: "Reset your PIN",
@@ -296,6 +305,68 @@ const en = {
   emailConfirmDone: "Your email is confirmed.",
   doneTitle: "Done",
 
+  // The Vault (D-089, D-156): saved cards kept by Stripe, and Dovo Points.
+  vaultTitle: "Your Vault",
+  vaultOpenBody: "Enter your PIN to see your saved cards and Dovo Points.",
+  vaultOpenButton: "Open my Vault",
+  vaultCardsHeading: "Saved cards",
+  vaultCardsEmpty: "No saved cards yet.",
+  vaultCard: "{brand} •••• {last4}",
+  vaultCardSpoken: "{brand} ending in {last4}",
+  vaultCardSpokenGeneric: "Card ending in {last4}",
+  vaultCardGeneric: "Card",
+  vaultExpires: "Expires {date}",
+  vaultExpired: "Expired {date}",
+  vaultDefault: "Default",
+  vaultMakeDefault: "Make default",
+  vaultRemove: "Remove",
+  vaultMakeDefaultLabel: "Make default: {card}",
+  vaultRemoveLabel: "Remove {card}",
+  vaultAdd: "Add a card",
+  vaultFull: "Your Vault holds 10 cards at most. Remove one to add another.",
+  vaultPointsHeading: "Dovo Points",
+  vaultPointsNone: "No points yet.",
+  vaultPointsArriving: "{points} arriving on {date}",
+  vaultPointsBelowZero: "Below zero after a refund. Your next orders fill it back.",
+  vaultDefaultTitle: "Change your default card",
+  vaultDefaultBody: "Enter your PIN to make {card} your default card.",
+  vaultDefaultButton: "Make default",
+  vaultRemoveTitle: "Remove this card?",
+  vaultRemoveBody: "Enter your PIN to remove {card} from your Vault.",
+  vaultRemoveButton: "Remove card",
+  vaultKeep: "Keep it",
+  vaultDefaultDone: "{card} is now your default card.",
+  vaultRemoved: "{card} was removed.",
+  vaultRemovedDefault:
+    "{card} was removed. Another card is now your default. Open your Vault again to see which one.",
+  vaultOpenHolds:
+    "Cards can't be removed while an order is waiting to be charged. Try again once it's done.",
+  vaultCardGone: "That card is no longer in your Vault.",
+  vaultCardGoneDefault:
+    "That card is no longer in your Vault. Open your Vault again to see which card is now your default.",
+  vaultReadOnlyTitle: "View only",
+  vaultReadOnlyFrozen:
+    "Your account is frozen, so cards can't be added, removed or changed. Reply in chat or write to support@heydovo.com.",
+  vaultReadOnlyHold:
+    "For your safety, cards can't be added, removed or changed for 24 hours after a PIN reset.",
+  vaultAddTitle: "Add a card",
+  vaultAddBody: "Enter your PIN, then your card details.",
+  vaultCardHeading: "New card",
+  vaultCardNote:
+    "Your card details go straight to Stripe, which keeps them. Hey Dovo never sees them.",
+  vaultSaveCard: "Save card",
+  vaultSaveFailed: "The card wasn't saved. Check your details and try again.",
+  vaultAddingTitle: "Adding your card",
+  vaultAddingBody: "It shows in your Vault within a minute. If it doesn't, ask Dovo in chat.",
+  vaultLockedBody:
+    "Too many wrong tries. Ask Dovo in chat to reset your PIN, then open your Vault again.",
+  vaultResetRequiredBody:
+    "For your safety, set a new PIN first. Ask Dovo in chat for a reset link, then open your Vault again.",
+  // /l/vault: the Vault reloaded after its token left the address (adding a card, D-156).
+  vaultReloadTitle: "Open your Vault again",
+  vaultReloadBody:
+    "If you just added a card, it shows in your Vault within a minute. To see it, open the link Dovo texted you again, or ask for a new one.",
+
   // Order statuses (timeline)
   status_DRAFT: "Draft",
   status_SUMMARY_SHOWN: "Summary shown",
@@ -389,9 +460,6 @@ const fr: Messages = {
   retiredTitle: "Ce lien n’est plus utilisé",
   retiredBody:
     "Hey Dovo ne garde plus de solde. Votre carte enregistrée dans le coffre n’est débitée qu’une fois la commande livrée.",
-  notReadyTitle: "Votre coffre n’est pas encore prêt",
-  notReadyBody:
-    "Nous terminons encore cette page. Rien n’a changé sur votre compte, et vous pouvez continuer à payer par lien sécurisé.",
 
   otpTitle: "Confirmez que c’est vous",
   otpBody: "Nous allons texter un code à 6 chiffres au numéro qui a reçu ce lien.",
@@ -462,7 +530,9 @@ const fr: Messages = {
     "Vérifiez votre commande, puis approuvez-la. Votre carte enregistrée est bloquée maintenant et débitée seulement à la livraison de la commande.",
   approveButton: "Approuver {amount}",
   approvePinTitle: "Entrez votre NIP",
-  approvePinBody: "Votre NIP approuve {amount} pour cette commande.",
+  approveNoCardTitle: "Aucune carte enregistrée pour cette commande",
+  approveNoCardBody:
+    "Rien n’a été facturé. Retournez à la conversation et demandez plutôt un lien de paiement à Dovo.",
   approvePinButton: "Confirmer {amount}",
   notApprovableTitle: "Cette commande ne peut pas être approuvée ici",
   notApprovableBody:
@@ -471,6 +541,15 @@ const fr: Messages = {
   approveDoneBody:
     "Dovo envoie votre commande au commerce. Vous recevrez les mises à jour dans la conversation.",
   forgotPin: "NIP oublié ?",
+  approvePayingWith: "Paiement avec",
+  approveChange: "Changer",
+  approveChangeLabel: "Changer la carte pour cette commande",
+  approveChooseTitle: "Choisissez une carte",
+  approveChooseBody: "Pour cette commande seulement. Votre carte par défaut ne change pas.",
+  approveChooseLabel: "Cartes enregistrées",
+  approveChooseButton: "Utiliser cette carte",
+  approvePinBodyCard: "Votre NIP approuve {amount} sur {card} pour cette commande.",
+  back: "Retour",
 
   resetTitle: "Réinitialiser votre NIP",
   resetFactorBody:
@@ -616,6 +695,67 @@ const fr: Messages = {
   emailConfirmButton: "Confirmer le courriel",
   emailConfirmDone: "Votre courriel est confirmé.",
   doneTitle: "Terminé",
+
+  vaultTitle: "Votre coffre",
+  vaultOpenBody: "Entrez votre NIP pour voir vos cartes enregistrées et vos points Dovo.",
+  vaultOpenButton: "Ouvrir mon coffre",
+  vaultCardsHeading: "Cartes enregistrées",
+  vaultCardsEmpty: "Aucune carte enregistrée pour l’instant.",
+  vaultCard: "{brand} •••• {last4}",
+  vaultCardSpoken: "la carte {brand} se terminant par {last4}",
+  vaultCardSpokenGeneric: "la carte se terminant par {last4}",
+  vaultCardGeneric: "Carte",
+  vaultExpires: "Expire {date}",
+  vaultExpired: "Expirée {date}",
+  vaultDefault: "Par défaut",
+  vaultMakeDefault: "Mettre par défaut",
+  vaultRemove: "Retirer",
+  vaultMakeDefaultLabel: "Mettre par défaut\u00a0: {card}",
+  vaultRemoveLabel: "Retirer {card}",
+  vaultAdd: "Ajouter une carte",
+  vaultFull: "Votre coffre garde au plus 10 cartes. Retirez-en une pour en ajouter une autre.",
+  vaultPointsHeading: "Points Dovo",
+  vaultPointsNone: "Aucun point pour l’instant.",
+  vaultPointsArriving: "{points} à venir le {date}",
+  vaultPointsBelowZero: "Sous zéro après un remboursement. Vos prochaines commandes le comblent.",
+  vaultDefaultTitle: "Changer votre carte par défaut",
+  vaultDefaultBody: "Entrez votre NIP pour faire de {card} votre carte par défaut.",
+  vaultDefaultButton: "Mettre par défaut",
+  vaultRemoveTitle: "Retirer cette carte ?",
+  vaultRemoveBody: "Entrez votre NIP pour retirer {card} de votre coffre.",
+  vaultRemoveButton: "Retirer la carte",
+  vaultKeep: "La garder",
+  vaultDefaultDone: "Votre carte par défaut est maintenant {card}.",
+  vaultRemoved: "Nous avons retiré {card}.",
+  vaultRemovedDefault:
+    "Nous avons retiré {card}. Une autre carte est maintenant votre carte par défaut. Ouvrez votre coffre de nouveau pour voir laquelle.",
+  vaultOpenHolds:
+    "Les cartes ne peuvent pas être retirées pendant qu’une commande attend d’être débitée. Réessayez une fois qu’elle est terminée.",
+  vaultCardGone: "Cette carte n’est plus dans votre coffre.",
+  vaultCardGoneDefault:
+    "Cette carte n’est plus dans votre coffre. Ouvrez votre coffre de nouveau pour voir quelle carte est maintenant par défaut.",
+  vaultReadOnlyTitle: "Consultation seulement",
+  vaultReadOnlyFrozen:
+    "Votre compte est gelé, donc aucune carte ne peut être ajoutée, retirée ou changée. Répondez dans la conversation ou écrivez à support@heydovo.com.",
+  vaultReadOnlyHold:
+    "Pour votre sécurité, aucune carte ne peut être ajoutée, retirée ou changée pendant 24\u00a0heures après une réinitialisation du NIP.",
+  vaultAddTitle: "Ajouter une carte",
+  vaultAddBody: "Entrez votre NIP, puis les données de votre carte.",
+  vaultCardHeading: "Nouvelle carte",
+  vaultCardNote:
+    "Les données de votre carte vont directement à Stripe, qui les conserve. Hey Dovo ne les voit jamais.",
+  vaultSaveCard: "Enregistrer la carte",
+  vaultSaveFailed: "La carte n’a pas été enregistrée. Vérifiez vos informations et réessayez.",
+  vaultAddingTitle: "Ajout de votre carte",
+  vaultAddingBody:
+    "Elle apparaîtra dans votre coffre d’ici une minute. Sinon, demandez à Dovo dans la conversation.",
+  vaultLockedBody:
+    "Trop d’essais incorrects. Demandez à Dovo dans la conversation de réinitialiser votre NIP, puis ouvrez votre coffre de nouveau.",
+  vaultResetRequiredBody:
+    "Pour votre sécurité, choisissez d’abord un nouveau NIP. Demandez un lien de réinitialisation à Dovo dans la conversation, puis ouvrez votre coffre de nouveau.",
+  vaultReloadTitle: "Ouvrez votre coffre de nouveau",
+  vaultReloadBody:
+    "Si vous venez d’ajouter une carte, elle apparaît dans votre coffre d’ici une minute. Pour la voir, ouvrez de nouveau le lien que Dovo vous a texté, ou demandez-en un nouveau.",
 
   status_DRAFT: "Brouillon",
   status_SUMMARY_SHOWN: "Résumé affiché",

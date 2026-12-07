@@ -38,11 +38,137 @@ describe("MESSAGES", () => {
     expect(fr["resetDoneBody"]).toMatch(/24\u00a0heures/);
   });
 
-  it("the Vault's 'not ready yet' page says nothing changed and pay links still work (D-156 item 5)", () => {
-    expect(en["notReadyTitle"]).toMatch(/not ready/i);
-    expect(en["notReadyBody"]).toMatch(/nothing on your account has changed/i);
-    expect(en["notReadyBody"]).toMatch(/secure link/i);
-    expect(fr["notReadyBody"]).toMatch(/lien sécurisé/);
+  it("no 'not ready yet' Vault page is left (the Vault page is built, D-156 item 5)", () => {
+    expect(en["notReadyTitle"]).toBeUndefined();
+    expect(en["notReadyBody"]).toBeUndefined();
+  });
+});
+
+describe("the Vault page (D-089, D-156)", () => {
+  const { en, fr } = MESSAGES;
+
+  it("shows a card as its brand in text and the last 4, spoken as 'ending in' (never a logo or a number)", () => {
+    expect(fill(en.vaultCard, { brand: "Visa", last4: "4242" })).toBe("Visa •••• 4242");
+    expect(fill(fr.vaultCard, { brand: "Visa", last4: "4242" })).toBe("Visa •••• 4242");
+    expect(fill(en.vaultCardSpoken, { brand: "Visa", last4: "4242" })).toBe("Visa ending in 4242");
+    expect(fill(fr.vaultCardSpoken, { brand: "Visa", last4: "4242" })).toBe(
+      "la carte Visa se terminant par 4242",
+    );
+    expect(fill(en.vaultCardSpokenGeneric, { last4: "0005" })).toBe("Card ending in 0005");
+    expect(fill(fr.vaultCardSpokenGeneric, { last4: "0005" })).toBe(
+      "la carte se terminant par 0005",
+    );
+    expect(en.vaultCardGeneric).toBe("Card");
+    expect(fr.vaultCardGeneric).toBe("Carte");
+  });
+
+  it("asks for the PIN to open and for each change (D-156 item 3)", () => {
+    expect(en.vaultOpenBody).toMatch(/PIN/);
+    expect(fill(en.vaultDefaultBody, { card: "Visa •••• 4242" })).toMatch(/PIN.*Visa •••• 4242/);
+    expect(fill(en.vaultRemoveBody, { card: "Visa •••• 4242" })).toMatch(/PIN.*Visa •••• 4242/);
+    expect(en.vaultAddBody).toMatch(/PIN/);
+    expect(fr.vaultOpenBody).toMatch(/NIP/);
+  });
+
+  it("says the card details go to Stripe, never to Hey Dovo", () => {
+    expect(en.vaultCardNote).toMatch(/Stripe/);
+    expect(en.vaultCardNote).toMatch(/never sees them/);
+    expect(fr.vaultCardNote).toMatch(/Stripe/);
+  });
+
+  it("names the 10-card cap (D-156 item 7)", () => {
+    expect(en.vaultFull).toMatch(/10/);
+    expect(fr.vaultFull).toMatch(/10/);
+  });
+
+  it("removing the default does not guess the next one: open the Vault again to see it", () => {
+    expect(en.vaultRemovedDefault).toMatch(/another card is now your default/i);
+    expect(en.vaultRemovedDefault).toMatch(/open your Vault again/i);
+  });
+
+  it("read-only: frozen and the 24 hours after a reset (D-089 readings)", () => {
+    expect(en.vaultReadOnlyFrozen).toMatch(/frozen/);
+    expect(en.vaultReadOnlyHold).toMatch(/24 hours/);
+    expect(fr.vaultReadOnlyHold).toMatch(/24\u00a0heures/);
+  });
+
+  it("locked or needing a reset: ask Dovo in chat (this link cannot text a reset link)", () => {
+    expect(en.vaultLockedBody).toMatch(/ask Dovo/i);
+    expect(en.vaultResetRequiredBody).toMatch(/ask Dovo/i);
+    expect(en.vaultLockedBody).not.toMatch(/payment link/i);
+  });
+
+  it("after Stripe's form the card is being added, never 'added': only the wallet's webhook saves it", () => {
+    expect(en.vaultAddingTitle).toBe("Adding your card");
+    expect(fr.vaultAddingTitle).toBe("Ajout de votre carte");
+    expect(en.vaultAddingBody).toMatch(/minute/);
+    expect(en.vaultAddingBody).toMatch(/Dovo/);
+    expect(`${en.vaultAddingTitle} ${en.vaultAddingBody}`).not.toMatch(/\badded\b/i);
+    expect(`${fr.vaultAddingTitle} ${fr.vaultAddingBody}`).not.toMatch(/ajoutée/i);
+  });
+
+  it("the reload page at /l/vault points back to the texted link, never the invalid link's wording", () => {
+    expect(en.vaultReloadBody).toMatch(/link Dovo texted/);
+    expect(en.vaultReloadBody).not.toBe(en.invalidBody);
+    expect(fr.vaultReloadBody).toMatch(/lien/);
+  });
+});
+
+describe("the approve page's card (D-156 item 8)", () => {
+  const { en, fr } = MESSAGES;
+  it("a card chosen here is for this order only; the default stays", () => {
+    expect(en.approveChooseBody).toMatch(/this order only/);
+    expect(en.approveChooseBody).toMatch(/default/);
+    expect(fr.approveChooseBody).toMatch(/cette commande seulement/);
+  });
+  it("names the card as a label in French too (« Paiement avec », not an order to pay)", () => {
+    expect(en.approvePayingWith).toBe("Paying with");
+    expect(fr.approvePayingWith).toBe("Paiement avec");
+  });
+  it("the PIN step names the amount and the card", () => {
+    expect(fill(en.approvePinBodyCard, { amount: "$4.00", card: "Visa ending in 4242" })).toBe(
+      "Your PIN approves $4.00 on Visa ending in 4242 for this order.",
+    );
+    expect(
+      fill(fr.approvePinBodyCard, {
+        amount: "4,00\u00a0$",
+        card: "la carte Visa se terminant par 4242",
+      }),
+    ).toBe(
+      "Votre NIP approuve 4,00\u00a0$ sur la carte Visa se terminant par 4242 pour cette commande.",
+    );
+  });
+});
+
+describe("the Vault's sentences with a card in them", () => {
+  const { en, fr } = MESSAGES;
+  const cardKeys = (Object.keys(en) as (keyof typeof en)[]).filter((k) => en[k].includes("{card}"));
+
+  it("no French sentence starts with the card ('la carte…' reads inside a sentence)", () => {
+    expect(cardKeys.length).toBeGreaterThan(5);
+    for (const key of cardKeys) expect(fr[key], key).not.toMatch(/^\{card\}/);
+  });
+
+  it("reads in full in French", () => {
+    const card = "la carte Visa se terminant par 4242";
+    expect(fill(fr.vaultDefaultDone, { card })).toBe(
+      "Votre carte par défaut est maintenant la carte Visa se terminant par 4242.",
+    );
+    expect(fill(fr.vaultRemoved, { card })).toBe(
+      "Nous avons retiré la carte Visa se terminant par 4242.",
+    );
+    expect(fill(fr.vaultRemovedDefault, { card })).toMatch(
+      /^Nous avons retiré la carte Visa se terminant par 4242\. Une autre carte/,
+    );
+    expect(fill(fr.vaultRemoveLabel, { card })).toBe("Retirer la carte Visa se terminant par 4242");
+  });
+
+  it("reads in full in English", () => {
+    const card = "Visa ending in 4242";
+    expect(fill(en.vaultDefaultDone, { card })).toBe(
+      "Visa ending in 4242 is now your default card.",
+    );
+    expect(fill(en.vaultRemoved, { card })).toBe("Visa ending in 4242 was removed.");
   });
 });
 

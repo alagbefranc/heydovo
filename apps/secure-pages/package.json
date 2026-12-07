@@ -11,7 +11,7 @@
     "lint": "eslint .",
     "test": "vitest run",
     "test:e2e": "playwright test",
-    "e2e:serve": "ENVIRONMENT=local NEXT_PUBLIC_TURNSTILE_SITE_KEY=1x00000000000000000000AA NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY=${TEST_STRIPE_PUBLISHABLE_KEY:-} pnpm build:worker && wrangler dev --port 8798 --ip 127.0.0.1",
+    "e2e:serve": "ENVIRONMENT=local NEXT_PUBLIC_TURNSTILE_SITE_KEY=1x00000000000000000000AA NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY=${TEST_STRIPE_PUBLISHABLE_KEY:-pk_test_e2eMadeUpNotReal0000} pnpm build:worker && wrangler dev --port 8798 --ip 127.0.0.1",
     "test:e2e:real": "playwright test --config playwright.real.config.ts",
     "e2e:real:serve": "wrangler dev --port 8799 --ip 127.0.0.1 --inspector-port 8999"
   },

@@ -8,11 +8,13 @@ import { approvableAmount, formatCad, formatTime } from "../lib/flow";
 import { fill, type MessageKey } from "../lib/i18n";
 import { trackHeadline } from "../lib/milestones";
 import { pollStep, startPayment } from "../lib/pay";
+import { approvalCards, approvalInput, cardSpoken, loadForApproval, shownCard } from "../lib/vault";
 import { PIN_CALL, useAction, usePage } from "./context";
 import { OrderSummary, type OrderStatusView } from "./OrderSummary";
 import { PayForm } from "./PayForm";
 import { StatusTimeline } from "./StatusTimeline";
 import { Done, PinStep } from "./steps";
+import { CardChoice, type CardChoiceView, PayingWith } from "./VaultParts";
 import {
   ActionBar,
   LoadingScreen,
@@ -37,6 +39,25 @@ function useOrder(): OrderStatusView | null {
     void run(() => api.call("getStatus", {}), setOrder);
   }, [api, run]);
   return order;
+}
+
+/**
+ * The approve page's order and saved cards, read once on open (src/lib/vault.ts `loadForApproval`);
+ * a dropped answer offers "try again", which reads both again.
+ */
+function useApproval(): { order: OrderStatusView; cards: CardChoiceView[] } | null {
+  const { api } = usePage();
+  const { run } = useAction();
+  const [loaded, setLoaded] = useState<{ order: OrderStatusView; cards: CardChoiceView[] } | null>(
+    null,
+  );
+  const started = useRef(false);
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    void run(() => loadForApproval(api), setLoaded);
+  }, [api, run]);
+  return loaded;
 }
 
 function Loading(): ReactNode {
@@ -97,24 +118,64 @@ function NotApprovable(): ReactNode {
   return <StateScreen title={t.notApprovableTitle} body={t.notApprovableBody} art="closed" />;
 }
 
+/** No saved card to name (golden rule 8): no PIN; without a card an order goes by payment link. */
+function NoSavedCard(): ReactNode {
+  const { t } = usePage();
+  return <StateScreen title={t.approveNoCardTitle} body={t.approveNoCardBody} art="wallet" />;
+}
+
 /**
  * PIN approve (D-074): the summary from order-booking with an explicit "Approve $X", then the PIN
  * under "Confirm $X" (the Muse rule, for every approve link: docs/overnight D4). The amount is the
  * order's total only while it awaits payment and equals the link's amount; otherwise the page
- * refuses (golden rule 8).
+ * refuses (golden rule 8). With saved cards, the summary names the card the PIN approves ("Paying
+ * with Visa •••• 4242", D-156 item 8: the chosen one, else the default), with Change when there is
+ * another; a card chosen here is for this order only, and its id travels with the PIN
+ * (`savedCardId`), so the approval is for the card shown. No points yet: they wait for
+ * order-booking to read `pointsUsed` (step 6).
  */
 export function ApproveFlow(): ReactNode {
   const { api, t, locale, view } = usePage();
   const { busy, error, run } = useAction();
-  const order = useOrder();
-  const [step, setStep] = useState<"review" | "pin" | "forgot" | "done">("review");
+  const loaded = useApproval();
+  const [step, setStep] = useState<"review" | "choose" | "pin" | "forgot" | "done">("review");
+  const [chosen, setChosen] = useState<string | null>(null);
+  const [picking, setPicking] = useState<string | null>(null);
   if (step === "done") return <Done title={t.approveDoneTitle} body={t.approveDoneBody} />;
-  if (order === null) return <Loading />;
-  const cents = approvableAmount(order, view.amountCents);
+  if (loaded === null) return <Loading />;
+  const cents = approvableAmount(loaded.order, view.amountCents);
   if (cents === null) return <NotApprovable />;
+  const { order } = loaded;
+  // A PIN approves a saved card it names: none to show, no PIN (src/lib/vault.ts `approvalCards`).
+  const cards = approvalCards(loaded.cards);
+  const card = cards === null ? undefined : shownCard(cards, chosen);
+  if (cards === null || card === undefined) return <NoSavedCard />;
   const amount = formatCad(cents, locale);
   if (step === "forgot") {
     return <ResetLinkScreen title={t.resetTitle} body={t.lockedBody} />;
+  }
+  if (step === "choose") {
+    return (
+      <Screen title={t.approveChooseTitle} lede={t.approveChooseBody} art="wallet">
+        <StepForm
+          onSubmit={() => {
+            setChosen(picking ?? card.cardId);
+            setStep("review");
+          }}
+        >
+          <CardChoice cards={cards} chosen={picking ?? card.cardId} t={t} onChange={setPicking} />
+          <ActionBar>
+            <MainButton label={t.approveChooseButton} />
+            <QuietButton
+              label={t.back}
+              onClick={() => {
+                setStep("review");
+              }}
+            />
+          </ActionBar>
+        </StepForm>
+      </Screen>
+    );
   }
   if (step === "review") {
     return (
@@ -126,6 +187,18 @@ export function ApproveFlow(): ReactNode {
           }}
         >
           <OrderSummary status={order} t={t} locale={locale} />
+          <PayingWith
+            card={card}
+            t={t}
+            {...(cards.length > 1
+              ? {
+                  onChange: () => {
+                    setPicking(card.cardId);
+                    setStep("choose");
+                  },
+                }
+              : {})}
+          />
           <ActionBar>
             <MainButton label={fill(t.approveButton, { amount })} />
           </ActionBar>
@@ -134,14 +207,18 @@ export function ApproveFlow(): ReactNode {
     );
   }
   return (
-    <Screen title={t.approvePinTitle} lede={fill(t.approvePinBody, { amount })} art="key">
+    <Screen
+      title={t.approvePinTitle}
+      lede={fill(t.approvePinBodyCard, { amount, card: cardSpoken(card, t) })}
+      art="key"
+    >
       <PinStep
         action={fill(t.approvePinButton, { amount })}
         busy={busy}
         serverError={error}
         onSubmit={(pin) =>
           void run(
-            () => api.call("verifyPin", { pin }),
+            () => api.call("verifyPin", approvalInput(pin, card)),
             () => {
               setStep("done");
             },

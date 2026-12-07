@@ -4,7 +4,8 @@ import type { Locale } from "@heydovo/contracts";
 import { createContext, useCallback, useContext, useState } from "react";
 
 import type { Api, ApiResult, Output } from "../lib/api";
-import { type FailureState, failureState, inlineError, transient } from "../lib/flow";
+import type { FailureState } from "../lib/flow";
+import { type RunOptions, runCall } from "../lib/run";
 import type { Messages } from "../lib/i18n";
 
 export type LinkView = Output<"resolveLink">;
@@ -25,6 +26,12 @@ export interface PageContext {
    * which stays mounted with its keys; "Try again" runs `retry`, the same call (docs/overnight D20).
    */
   pause: (state: FailureState, retry: () => void) => void;
+  /**
+   * Loads the link again as a new page (its own address, from the token in memory). The Vault
+   * leaves Stripe's card form this way, so no PIN is ever typed in a document Stripe.js was loaded
+   * in (docs/SECURITY.md, D-156).
+   */
+  reopen: () => void;
 }
 
 export const Ctx = createContext<PageContext | null>(null);
@@ -35,55 +42,34 @@ export function usePage(): PageContext {
   return ctx;
 }
 
-/**
- * Runs one API call for a step: `busy` while it runs; an inline error (a wrong PIN or code) comes
- * back as `error` for the field; OTP_REQUIRED asks for the code and runs the step again; a dropped
- * answer offers to send the same call again (same body, same idempotency key); anything else
- * becomes a full-page state, unless the step handles that code itself (`handled`).
- */
-/**
- * `carriesPin`: the call sends a PIN. A dropped answer is then never sent again by itself (the PIN
- * would wait in a retry, and a replay could count a second wrong try or meet a link the first one
- * used): the step stays, its field empty, and asks for the PIN again (PIN_RESEND).
- */
-export interface RunOptions {
-  carriesPin?: boolean;
-}
+export { PIN_CALL, type RunOptions } from "../lib/run";
 
-/** For a call that sends a PIN (RunOptions). */
-export const PIN_CALL: RunOptions = { carriesPin: true };
-
+/**
+ * Runs one API call for a step with the page's state (`busy`, the field's `error`), by the rules in
+ * src/lib/run.ts (unit-tested there): OTP_REQUIRED asks for the code and runs the step again, a
+ * dropped answer offers the same call again, a PIN call's dropped answer asks for the PIN again.
+ */
 export function useAction() {
   const { fail, requireOtp, pause } = usePage();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
 
   const run = useCallback(
-    async <T,>(
+    <T,>(
       call: () => Promise<ApiResult<T>>,
       onOk: (data: T) => void,
       handled: readonly string[] = [],
       onHandled?: (code: string) => void,
       options: RunOptions = {},
-    ): Promise<boolean> => {
-      setBusy(true);
-      setError(undefined);
-      const result = await call();
-      setBusy(false);
-      if (result.ok) {
-        onOk(result.data);
-        return true;
-      }
-      const { code } = result;
-      if (handled.includes(code)) onHandled?.(code);
-      else if (code === "OTP_REQUIRED") requireOtp(() => void run(call, onOk, handled, onHandled));
-      else if (transient(code) && options.carriesPin === true) setError("PIN_RESEND");
-      else if (transient(code))
-        pause(failureState(code), () => void run(call, onOk, handled, onHandled));
-      else if (inlineError(code)) setError(code);
-      else fail(failureState(code));
-      return false;
-    },
+    ): Promise<boolean> =>
+      runCall(
+        { setBusy, setError, fail, requireOtp, pause },
+        call,
+        onOk,
+        handled,
+        onHandled,
+        options,
+      ),
     [fail, requireOtp, pause],
   );
 

@@ -76,6 +76,95 @@ export const ORDER = {
   timeline: [{ status: "AWAITING_PAYMENT", at: "2026-12-04T15:00:00Z" }],
 } as const;
 
+/** Made-up Vault ids (D-156): the Vault's own card ids, never Stripe's. */
+export const VISA = "01936b2e-7c4a-7d3e-9f21-000000000001";
+export const MASTERCARD = "01936b2e-7c4a-7d3e-9f21-000000000002";
+
+/** A one-time Vault pass of the contract's shape (43 base64url characters), one per PIN. */
+export const pass = (n: number): string => `pass${String(n)}`.padEnd(43, "x");
+
+/** The approve page's saved cards (wallet listCards): none, so no PIN is asked (pay by link). */
+export const NO_CARDS: Routes = { "wallet-payments-service/listCards": { body: { cards: [] } } };
+
+/** The approve page's one saved card: "Paying with Visa •••• 4242", no Change. */
+export const ONE_CARD: Routes = {
+  "wallet-payments-service/listCards": {
+    body: { cards: [{ cardId: VISA, brand: "visa", last4: "4242", isDefault: true }] },
+  },
+};
+
+/** The approve page's two saved cards (brand, last 4, default; never the expiry). */
+export const TWO_CARDS: Routes = {
+  "wallet-payments-service/listCards": {
+    body: {
+      cards: [
+        { cardId: VISA, brand: "visa", last4: "4242", isDefault: true },
+        { cardId: MASTERCARD, brand: "mastercard", last4: "5100", isDefault: false },
+      ],
+    },
+  },
+};
+
+/** What getVault answers: two cards (the Visa the default) and some points. */
+export const VAULT = {
+  cards: [
+    { cardId: VISA, brand: "visa", last4: "4242", expMonth: 8, expYear: 2028, isDefault: true },
+    {
+      cardId: MASTERCARD,
+      brand: "mastercard",
+      last4: "5100",
+      expMonth: 11,
+      expYear: 2029,
+      isDefault: false,
+    },
+  ],
+  points: { balance: 7, arriving: [{ points: 2, arrivesAt: "2026-12-09T17:00:00Z" }] },
+};
+
+/**
+ * A stand-in for Stripe.js (js.stripe.com) for the Vault's add a card: draws a placeholder where
+ * the Payment Element would be, says it is ready, and confirms the SetupIntent. It records the
+ * page's address when it loaded (the token must already be gone) and what it was asked.
+ */
+const FAKE_STRIPE = `
+window.__stripe = { pathAtLoad: location.pathname, confirmed: [] };
+window.Stripe = function (key, options) {
+  window.__stripe.key = key;
+  return {
+    elements(o) {
+      window.__stripe.clientSecret = o.clientSecret;
+      return {
+        create() {
+          return {
+            mount(el) { const p = document.createElement("p"); p.textContent = "Card form stand-in"; el.appendChild(p); },
+            on(event, handler) { if (event === "ready") setTimeout(handler, 0); },
+            destroy() {},
+          };
+        },
+        update() {},
+      };
+    },
+    confirmSetup(o) {
+      window.__stripe.confirmed.push(o.confirmParams.return_url);
+      const done = { setupIntent: { status: "succeeded" } };
+      // window.__stripeHold: the confirmation waits until the test calls window.__stripeRelease().
+      if (!window.__stripeHold) return Promise.resolve(done);
+      return new Promise((resolve) => { window.__stripeRelease = () => resolve(done); });
+    },
+    confirmPayment() { return Promise.resolve({ error: { type: "api_error" } }); },
+  };
+};`;
+
+/** Serves the Stripe.js stand-in; returns every URL the browser asked of stripe.com. */
+export async function fakeStripe(page: Page): Promise<string[]> {
+  const asked: string[] = [];
+  await page.route(/^https:\/\/([a-z0-9-]+\.)*stripe\.com\//, (route) => {
+    asked.push(route.request().url());
+    return route.fulfill({ contentType: "text/javascript", body: FAKE_STRIPE });
+  });
+  return asked;
+}
+
 /** A stand-in for Cloudflare's script: renders nothing, answers each execute with a token. */
 const FAKE_TURNSTILE = `
 window.turnstile = {

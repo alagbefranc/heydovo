@@ -149,8 +149,9 @@ describe("secureWorker", () => {
     "/l/paid?session_id=cs_test_1",
     "/l/pay-cancelled?x=1",
     "/l/pay",
+    "/l/vault",
   ])(
-    "serves the static page %s (Stripe return pages, /l/pay) as a page, with the page headers",
+    "serves the static page %s (Stripe return pages, /l/pay, /l/vault) as a page, with the page headers",
     async (path) => {
       const { worker, env, inner, gateway } = setup();
       const res = await worker.fetch(new Request(`https://heydovo.com${path}`), env, {});

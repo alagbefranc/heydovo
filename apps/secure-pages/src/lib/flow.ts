@@ -30,7 +30,7 @@ export type PageKind =
   | "factor_undo"
   | "email_confirm"
   | "retired"
-  | "not_ready"
+  | "vault"
   | "invalid";
 
 /** Every link purpose, by the page it opens (a test keeps it complete against the contracts). */
@@ -54,8 +54,8 @@ export const PAGE_FOR_PURPOSE: Readonly<Record<LinkPurpose, PageKind>> = {
   factor: "factor",
   factor_cancel: "factor_cancel",
   factor_undo: "factor_undo",
-  // D-156 item 5: the Vault page comes with its own PR; until then the link says it is not ready.
-  vault: "not_ready",
+  // D-156: the customer's saved cards and Dovo Points, behind the PIN.
+  vault: "vault",
 };
 
 /** A full-page state instead of the page's own steps. */
@@ -89,12 +89,15 @@ export function setupPinStep(
   return pinState === "not_set" ? "new" : "existing";
 }
 
-/** What the approve page shows first: the PIN pad only while the PIN can be used. */
+/**
+ * What the approve page and the Vault show first: the PIN pad only while the PIN can be used (a
+ * lock keeps the Vault closed until the reset, D-156 item 6).
+ */
 export function entryState(view: {
   purpose: LinkPurpose;
   pinState: "ok" | "locked" | "reset_required" | "not_set";
 }): "page" | "locked" | "reset_required" {
-  if (view.purpose !== "pin_approve") return "page";
+  if (view.purpose !== "pin_approve" && view.purpose !== "vault") return "page";
   if (view.pinState === "locked") return "locked";
   if (view.pinState === "reset_required") return "reset_required";
   return "page";
