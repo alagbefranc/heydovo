@@ -6,6 +6,10 @@
       "headers": {
         "Authorization": "Bearer ${REFERO_API_KEY}"
       }
+    },
+    "blooio": {
+      "type": "http",
+      "url": "https://mcp.blooio.com/v4"
     }
   }
 }
