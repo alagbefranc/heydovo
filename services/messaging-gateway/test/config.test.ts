@@ -72,4 +72,42 @@ describe("Config (docs/ENV.md)", () => {
       "Environment is not valid: HEYDOVO_NUMBER_E164: invalid",
     );
   });
+
+  it("D-162: iMessage is off by default and needs nothing; on, it needs the line's key, secret and channel", () => {
+    expect(checkEnv(Config, GOOD).IMESSAGE_ENABLED).toBe("false");
+    const on = {
+      ...GOOD,
+      IMESSAGE_ENABLED: "true",
+      BLOOIO_LINE_API_KEY: "fake-blooio-line-key-0000000000",
+      BLOOIO_WEBHOOK_SECRET: "whsec_fakefakefakefakefakefakefake0000",
+      BLOOIO_CHANNEL_ID: "ch_test0000line",
+    };
+    expect(checkEnv(Config, on).BLOOIO_CHANNEL_ID).toBe("ch_test0000line");
+    for (const name of ["BLOOIO_LINE_API_KEY", "BLOOIO_WEBHOOK_SECRET", "BLOOIO_CHANNEL_ID"]) {
+      expect(problem({ ...on, [name]: undefined })).toBe(
+        `Environment is not valid: ${name}: missing`,
+      );
+    }
+    // An empty value is unset (a placeholder never stops the Worker): fine off, missing on.
+    for (const name of ["BLOOIO_LINE_API_KEY", "BLOOIO_WEBHOOK_SECRET", "BLOOIO_CHANNEL_ID"]) {
+      expect(
+        checkEnv(Config, { ...GOOD, [name]: "" })[name as "BLOOIO_CHANNEL_ID"],
+      ).toBeUndefined();
+      expect(problem({ ...on, [name]: "" })).toBe(`Environment is not valid: ${name}: invalid`);
+    }
+    // Off, the secret alone may be set (the route then verifies and takes nothing).
+    expect(
+      checkEnv(Config, { ...GOOD, BLOOIO_WEBHOOK_SECRET: on.BLOOIO_WEBHOOK_SECRET })
+        .BLOOIO_WEBHOOK_SECRET,
+    ).toBe(on.BLOOIO_WEBHOOK_SECRET);
+    const malformed: [string, string][] = [
+      ["IMESSAGE_ENABLED", "yes"],
+      ["BLOOIO_CHANNEL_ID", "+12045550199"],
+      ["BLOOIO_WEBHOOK_SECRET", "short"],
+      ["BLOOIO_LINE_API_KEY", "has a space in it 000000"],
+    ];
+    for (const [name, bad] of malformed) {
+      expect(problem({ ...on, [name]: bad })).toBe(`Environment is not valid: ${name}: invalid`);
+    }
+  });
 });

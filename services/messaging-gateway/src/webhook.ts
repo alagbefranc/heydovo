@@ -4,6 +4,8 @@ import { buildEnvelope, maskSecrets } from "@heydovo/sdk";
 import type { ExposureCheck } from "@heydovo/sdk";
 import type { z } from "zod";
 
+import { DRIFT_REASONS, parseBlooioEvent } from "./blooio";
+import { verifyBlooioSignature } from "./blooio-verify";
 import { autoresponseKind, isOptInWord, keywordOf } from "./keywords";
 import { AppError, toErrorBody } from "./lib/errors";
 import { json } from "./lib/http";
@@ -14,7 +16,7 @@ import type { MediaDeps } from "./media";
 import { stripSourceTag } from "./source-tag";
 import type { Channel, InboundRow, InboundType, Store, Tx } from "./store";
 import { parseInbound } from "./telnyx";
-import type { MediaItem, ReceiptEvent } from "./telnyx";
+import type { InboundMessage, MediaItem, ReceiptEvent } from "./telnyx";
 import { verifySignature } from "./verify";
 
 /**
@@ -85,6 +87,14 @@ interface ReceivedFields {
   listRowId?: string | undefined;
 }
 
+/** Where a message came from: Telnyx's messaging profile or Blooio's iMessage line (D-162). */
+type Source = "telnyx" | "blooio";
+
+/** An event's idempotency key for one step of one message: the source and its own message id. */
+function eventKey(source: Source, providerMessageId: string, step: string): string {
+  return `${source}:${providerMessageId}:${step}`;
+}
+
 /** The `message.received` envelope; its key makes the media path and the sweep publish once. */
 function receivedEvent(
   fields: ReceivedFields,
@@ -92,6 +102,7 @@ function receivedEvent(
   providerMessageId: string,
   correlationId: string,
   now: () => number,
+  source: Source = "telnyx",
 ) {
   return buildEnvelope(
     messagingGatewayEvents["message.received"],
@@ -108,7 +119,7 @@ function receivedEvent(
         providerMessageId,
       },
       correlationId,
-      idempotencyKey: `telnyx:${providerMessageId}:received`,
+      idempotencyKey: eventKey(source, providerMessageId, "received"),
       actor: { kind: "system", via: fields.channel },
     },
     now,
@@ -237,7 +248,28 @@ export async function handleWebhook(
     return ack(correlationId);
   }
   if (parsed.kind === "receipt") return handleReceipt(deps, parsed.receipt, correlationId);
-  const message = parsed.message;
+  return takeMessage(deps, parsed.message, "telnyx", correlationId);
+}
+
+/** What taking a verified message needs; photos only from Telnyx (`media`). */
+type TakeDeps = Pick<
+  WebhookDeps,
+  "store" | "now" | "log" | "optOutKey" | "check" | "defer" | "limiter"
+> & { media?: MediaDeps };
+
+/**
+ * A verified, parsed message from either webhook: the rate limit → mask in memory → one
+ * transaction: store it (a redelivery stops here), the keyword, the events → ack (then the photo
+ * copy). The same rules on every channel; only Telnyx's `autoresponse_type` and photos are
+ * Telnyx's.
+ */
+async function takeMessage(
+  deps: TakeDeps,
+  message: InboundMessage,
+  source: Source,
+  correlationId: string,
+): Promise<Response> {
+  const { log } = deps;
 
   // A typed word, or an MMS photo's caption (L2): replies are taps, never keywords.
   const typed =
@@ -317,7 +349,7 @@ export async function handleWebhook(
         {
           data,
           correlationId,
-          idempotencyKey: `telnyx:${message.providerMessageId}:${step}`,
+          idempotencyKey: eventKey(source, message.providerMessageId, step),
           actor: { kind: "system", via: message.channel },
         },
         deps.now,
@@ -373,6 +405,7 @@ export async function handleWebhook(
             message.providerMessageId,
             correlationId,
             deps.now,
+            source,
           ),
         );
       }
@@ -405,9 +438,10 @@ export async function handleWebhook(
     type: message.type,
     redactions: redactions.length,
   });
+  const media = deps.media;
   const later =
-    outcome === "media_pending"
-      ? copyMedia(deps, message.media, message.providerMessageId, correlationId)
+    outcome === "media_pending" && media !== undefined
+      ? copyMedia({ ...deps, media }, message.media, message.providerMessageId, correlationId)
       : undefined;
   if (later !== undefined) {
     if (deps.defer === undefined) await later;
@@ -418,7 +452,7 @@ export async function handleWebhook(
 
 /** After the ack: copies the photos, then writes message.received with their keys (once). */
 async function copyMedia(
-  deps: WebhookDeps,
+  deps: Pick<WebhookDeps, "store" | "now" | "log" | "media">,
   items: readonly MediaItem[],
   providerMessageId: string,
   correlationId: string,
@@ -532,4 +566,62 @@ async function handleReceipt(
   }
   log.info("receipt", { outcome, channel: receipt.channel, code: receipt.errorCode });
   return ack(correlationId);
+}
+
+export interface BlooioWebhookDeps extends Omit<TakeDeps, "media"> {
+  /** IMESSAGE_ENABLED (D-162). Off: a signed event is acked and nothing is taken. */
+  enabled: boolean;
+  /** BLOOIO_WEBHOOK_SECRET as a key; without it the route does not exist (404). */
+  key: CryptoKey | undefined;
+  /** BLOOIO_CHANNEL_ID: the only line whose events are taken. */
+  channelId: string | undefined;
+}
+
+/**
+ * The Blooio iMessage line's webhook (D-162; docs/SECURITY.md, the webhook rule): the body capped,
+ * the signature checked on the raw bytes before any parse (401 otherwise), then, only with the flag
+ * on, the event read: an iMessage from an E.164 sender on our line goes through `takeMessage` like
+ * any text; everything else is acked with a reason and never answered. Blooio retries anything but
+ * a 2xx, so a database failure answers 500 and the redelivery is deduped by its message id.
+ */
+export async function handleBlooioWebhook(
+  deps: BlooioWebhookDeps,
+  request: Request,
+  correlationId: string,
+): Promise<Response> {
+  const { log } = deps;
+  if (deps.key === undefined) {
+    return refused(new AppError("NOT_FOUND", 404, "Not found"), correlationId);
+  }
+  const declared = Number(request.headers.get("content-length") ?? "0");
+  if (declared > MAX_BODY_BYTES) {
+    return refused(new AppError("PAYLOAD_TOO_LARGE", 413, "Payload too large"), correlationId);
+  }
+  const raw = await readCapped(request);
+  if (raw === undefined) {
+    return refused(new AppError("PAYLOAD_TOO_LARGE", 413, "Payload too large"), correlationId);
+  }
+  const signature = await verifyBlooioSignature(deps.key, request.headers, raw, deps.now());
+  if (signature !== "ok") {
+    log.warn("blooio_signature_refused", { reason: signature });
+    return refused(new AppError("UNAUTHORIZED", 401, "Unauthorized"), correlationId);
+  }
+  if (!deps.enabled || deps.channelId === undefined) {
+    log.info("blooio_ignored", { reason: "flag_off" });
+    return ack(correlationId);
+  }
+  let body: unknown;
+  try {
+    body = JSON.parse(new TextDecoder().decode(raw));
+  } catch {
+    body = undefined;
+  }
+  const parsed = parseBlooioEvent(body, deps.channelId);
+  if (parsed.kind === "ignore") {
+    // A shape or version that no longer reads would drop every customer message: a warning.
+    if (DRIFT_REASONS.has(parsed.reason)) log.warn("blooio_ignored", { reason: parsed.reason });
+    else log.info("blooio_ignored", { reason: parsed.reason });
+    return ack(correlationId);
+  }
+  return takeMessage(deps, parsed.message, "blooio", correlationId);
 }

@@ -24,6 +24,8 @@
     "SERVICE_NAME": "messaging-gateway",
     "ENVIRONMENT": "local",
     "LOG_LEVEL": "debug",
+    // D-162: customers' iMessage on the Blooio line, off until the owner turns it on.
+    "IMESSAGE_ENABLED": "false",
   },
   "hyperdrive": [
     {
@@ -90,6 +92,8 @@
         "TELNYX_PUBLIC_KEY": "xLUE2/J5rukcEe0if7ucfiWEkQRtulIAy6CRS/uAjiQ=",
         "TELNYX_RCS_AGENT_ID": "",
         "WHATSAPP_TEMPLATES": "{}",
+        // D-162: off until the line's key, webhook secret and channel id are set (docs/PENDING.md).
+        "IMESSAGE_ENABLED": "false",
       },
       // heydovo-staging-messaging (svc_messaging_app, query caching off).
       "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "c9f1a4bd43034ec18689303f7d884f7f" }],
