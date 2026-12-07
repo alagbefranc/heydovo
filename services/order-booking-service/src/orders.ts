@@ -2,7 +2,17 @@ import { orderBookingEvents } from "@heydovo/contracts";
 import type { Address, OrderDraft, orderBookingMethods } from "@heydovo/contracts";
 import type { z } from "zod";
 
-import { claimKey, emit, keyed, recordKey, remoteCode, Replay, SYSTEM, transition } from "./deps";
+import {
+  claimKey,
+  emit,
+  keyed,
+  recordKey,
+  remoteCode,
+  Replay,
+  SYSTEM,
+  transition,
+  unanswered,
+} from "./deps";
 import type { Deps, EnvelopeActor, Key, Mover, SavedCard } from "./deps";
 import { uuidv7 } from "./lib/ids";
 import {
@@ -525,74 +535,181 @@ export const switchFulfilment = (
     correlationId,
   );
 
+/** A PIN or payment link as minted: its URL carries a live bearer token, so it is never stored. */
+export interface Links {
+  pinLinkUrl?: string;
+  payLinkUrl?: string;
+  expiresAt: string;
+}
+
+/** The answer of a YES (packages/contracts `AwaitingPayment`). */
+export type AwaitingPayment = {
+  status: "AWAITING_PAYMENT";
+  paymentPlan: OrderRow["paymentPlan"];
+} & Links;
+
+/** auth-security's refusals of a PIN link, as the confirm methods answer them. */
+const PIN_REFUSALS = {
+  PIN_LOCKED: "PIN_LOCKED",
+  PIN_RESET_HOLD: "PIN_RESET_REQUIRED",
+  ACCOUNT_FROZEN: "ACCOUNT_FROZEN",
+};
+
 /**
- * Creates the PIN link (a saved card) or the payment link for an amount, bound to its summary.
- * The wallet's LINK_EXPIRED (D-152, amended 2026-12-05) is terminal for the link's key, which is
- * fixed by the ref, part and summary: it answers SUMMARY_CHANGED, after `onLinkExpired` closed
- * that summary, so only a new one (a new draft, so a new key) is asked for again.
+ * Asks for the PIN link (a saved card) or the payment link for an amount, bound to its summary.
+ * The one place the request is built: a YES and a repeat of its key (D-164) send exactly the same
+ * input under the same key, which auth-security and the wallet require to mint it again. A remote
+ * refusal is passed on as it came; each caller maps it.
+ */
+async function mintLinks(
+  deps: Deps,
+  ref: { id: string; userId: string; slotEnd?: Date },
+  plan: OrderRow["paymentPlan"],
+  hash: string,
+  part: "order" | "delivery_extra",
+  correlationId: string,
+  refType: "order" | "booking",
+): Promise<Links> {
+  const call = { correlationId, retry: "same-key-once" as const };
+  if (plan.walletCents > 0) {
+    const link = await deps.clients.auth.createSecureLink(
+      {
+        purpose: "pin_approve",
+        userId: ref.userId,
+        refType,
+        refId: ref.id,
+        amountCents: plan.walletCents,
+        summaryHash: hash,
+        idempotencyKey: `${ref.id}:${part}:pin:${hash}`,
+      },
+      call,
+    );
+    return { pinLinkUrl: link.url, expiresAt: link.expiresAt };
+  }
+  // A booking's link without its slot's end would skip the wallet's 5-day rule: fail closed.
+  if (refType === "booking" && ref.slotEnd === undefined) {
+    throw new Error("a booking's payment link needs its slot end");
+  }
+  const link = await deps.clients.wallet.createPaymentLink(
+    {
+      userId: ref.userId,
+      refType,
+      refId: ref.id,
+      amountCents: plan.linkCents,
+      part,
+      // D-152: the wallet binds it into the `pay_link` link, so the pay page shows this summary.
+      summaryHash: hash,
+      // D-152 (amended): a booking's slot end, for the wallet's 5-day rule; never on an order.
+      ...(refType === "booking" && ref.slotEnd !== undefined
+        ? { slotEndsAt: ref.slotEnd.toISOString() }
+        : {}),
+      idempotencyKey: `${ref.id}:${part}:link:${hash}`,
+    },
+    call,
+  );
+  return { payLinkUrl: link.url, expiresAt: link.expiresAt };
+}
+
+/**
+ * The YES's link (`mintLinks`). The wallet's LINK_EXPIRED (D-152, amended 2026-12-05) is terminal
+ * for the link's key, which is fixed by the ref, part and summary: it answers SUMMARY_CHANGED,
+ * after `onLinkExpired` closed that summary, so only a new one (a new draft, so a new key) is asked
+ * for again.
  */
 export async function paymentLinks(
   deps: Deps,
-  order: { id: string; userId: string; slotEnd?: Date },
+  ref: { id: string; userId: string; slotEnd?: Date },
   plan: OrderRow["paymentPlan"],
   hash: string,
   part: "order" | "delivery_extra",
   correlationId: string,
   refType: "order" | "booking" = "order",
   onLinkExpired?: () => Promise<void>,
-): Promise<{ pinLinkUrl?: string; payLinkUrl?: string; expiresAt: string }> {
-  const call = { correlationId, retry: "same-key-once" as const };
-  if (plan.walletCents > 0) {
-    const link = await deps.clients.auth
-      .createSecureLink(
-        {
-          purpose: "pin_approve",
-          userId: order.userId,
-          refType,
-          refId: order.id,
-          amountCents: plan.walletCents,
-          summaryHash: hash,
-          idempotencyKey: `${order.id}:${part}:pin:${hash}`,
-        },
-        call,
-      )
-      .catch((error: unknown) =>
-        mapRemote(error, {
-          PIN_LOCKED: "PIN_LOCKED",
-          PIN_RESET_HOLD: "PIN_RESET_REQUIRED",
-          ACCOUNT_FROZEN: "ACCOUNT_FROZEN",
-        }),
-      );
-    return { pinLinkUrl: link.url, expiresAt: link.expiresAt };
-  }
-  // A booking's link without its slot's end would skip the wallet's 5-day rule: fail closed.
-  if (refType === "booking" && order.slotEnd === undefined) {
-    throw new Error("a booking's payment link needs its slot end");
-  }
-  const link = await deps.clients.wallet
-    .createPaymentLink(
-      {
-        userId: order.userId,
-        refType,
-        refId: order.id,
-        amountCents: plan.linkCents,
-        part,
-        // D-152: the wallet binds it into the `pay_link` link, so the pay page shows this summary.
-        summaryHash: hash,
-        // D-152 (amended): a booking's slot end, for the wallet's 5-day rule; never on an order.
-        ...(refType === "booking" && order.slotEnd !== undefined
-          ? { slotEndsAt: order.slotEnd.toISOString() }
-          : {}),
-        idempotencyKey: `${order.id}:${part}:link:${hash}`,
-      },
-      call,
-    )
-    .catch(async (error: unknown) => {
+): Promise<Links> {
+  return mintLinks(deps, ref, plan, hash, part, correlationId, refType).catch(
+    async (error: unknown) => {
+      if (plan.walletCents > 0) return mapRemote(error, PIN_REFUSALS);
       if (remoteCode(error) !== "LINK_EXPIRED") throw error;
       await onLinkExpired?.();
       throw refuse("SUMMARY_CHANGED");
-    });
-  return { payLinkUrl: link.url, expiresAt: link.expiresAt };
+    },
+  );
+}
+
+/**
+ * A repeat of a YES's key (D-164): the same link minted again (`mintLinks`, the same input and
+ * downstream key), never anything changed here. auth-security re-keys a live PIN link (a new
+ * token, the same expiry) and refuses one used, voided or expired (IDEMPOTENCY_KEY_REUSED); the
+ * wallet re-mints its `pay_link` or answers its Checkout URL, and says LINK_EXPIRED once auth-
+ * security refuses. Either refusal means the payment has moved on: INVALID_TRANSITION, and unlike
+ * a first YES nothing is expired (the summary was already answered, its link texted).
+ */
+async function remintLinks(
+  deps: Deps,
+  ref: { id: string; userId: string; slotEnd?: Date },
+  plan: OrderRow["paymentPlan"],
+  hash: string,
+  part: "order" | "delivery_extra",
+  correlationId: string,
+  refType: "order" | "booking" = "order",
+): Promise<Links> {
+  const pin = plan.walletCents > 0;
+  return mintLinks(deps, ref, plan, hash, part, correlationId, refType).catch((error: unknown) => {
+    const code = remoteCode(error);
+    if (code === (pin ? "IDEMPOTENCY_KEY_REUSED" : "LINK_EXPIRED")) {
+      throw refuse("INVALID_TRANSITION");
+    }
+    if (pin) return mapRemote(error, PIN_REFUSALS);
+    throw error;
+  });
+}
+
+/**
+ * Records a YES's answer without its link (D-164: a bearer token is never kept at rest) and answers
+ * it whole to this call; a repeat mints the link again (`replayLinks`).
+ */
+export async function recordLinks<A extends Links>(tx: Tx, k: Key, answer: A): Promise<A> {
+  const { pinLinkUrl: _pin, payLinkUrl: _pay, ...kept } = answer;
+  await recordKey(tx, k, kept);
+  return answer;
+}
+
+/**
+ * A repeat's answer (D-164): the stored answer with the link just minted, in the same field and
+ * with its expiry. Any link an older stored answer still holds is dropped, never answered (those
+ * are purged by the retention, src/privacy.ts).
+ */
+function withLinks(stored: unknown, minted: Links): AwaitingPayment {
+  const {
+    pinLinkUrl: _pin,
+    payLinkUrl: _pay,
+    ...kept
+  } = stored as AwaitingPayment & Record<string, unknown>;
+  return { ...kept, ...minted };
+}
+
+/**
+ * The replay of a YES (D-164; `keyed`'s `replay`): `current` reads the ref's row and answers what
+ * to mint, or refuses (the payment has moved on: INVALID_TRANSITION). Nothing is written.
+ */
+export function replayLinks(
+  deps: Deps,
+  correlationId: string,
+  current: () => Promise<{
+    ref: { id: string; userId: string; slotEnd?: Date };
+    plan: OrderRow["paymentPlan"];
+    hash: string;
+    part: "order" | "delivery_extra";
+    refType: "order" | "booking";
+  }>,
+): (stored: unknown) => Promise<AwaitingPayment> {
+  return async (stored) => {
+    const { ref, plan, hash, part, refType } = await current();
+    return withLinks(
+      stored,
+      await remintLinks(deps, ref, plan, hash, part, correlationId, refType),
+    );
+  };
 }
 
 /**
@@ -605,126 +722,153 @@ export async function requestConfirmation(
   input: In<"requestConfirmation">,
   correlationId: string,
   door: { markedOnly?: boolean } = {},
-) {
-  return keyed(deps, SYSTEM, "requestConfirmation", input, async (k) => {
+): Promise<AwaitingPayment> {
+  // A repeat (D-164): the link of the order still awaiting this summary's payment, minted again.
+  const replay = replayLinks(deps, correlationId, async () => {
     const order = await deps.store.tx(SYSTEM, (tx) => tx.order(input.draftId));
     if (order === undefined) throw refuse("NOT_FOUND");
-    if (order.status !== "SUMMARY_SHOWN") throw refuse("INVALID_TRANSITION");
-    const settings = await deps.settings();
     if (
+      order.status !== "AWAITING_PAYMENT" ||
       order.summaryHash !== input.summaryHash ||
-      deps.now() > order.summaryShownAt.getTime() + settings.summaryTtlMin * MINUTE ||
-      (door.markedOnly === true && !markedShown(order))
+      (order.paymentExpiresAt?.getTime() ?? 0) <= deps.now()
     ) {
-      throw refuse("SUMMARY_CHANGED");
+      throw refuse("INVALID_TRANSITION");
     }
-    // D-129: the courier needs the customer's first name; Dovo asks for it before payment and
-    // saves it to the profile, then asks again with this summary. Never invented; pickup never asks.
-    if (
-      order.fulfilment === "delivery" &&
-      !(await hasFirstName(deps, order.userId, correlationId))
-    ) {
-      throw refuse("FIRST_NAME_REQUIRED");
-    }
-    const fresh = await price(deps, correlationId, {
-      userId: order.userId,
-      vendorId: order.vendorId,
-      locationId: order.locationId,
-      items: itemsOf(order),
-      fulfilment: order.fulfilment,
-      addressId: order.addressId,
-      requote: (order.quoteExpiresAt?.getTime() ?? 0) <= deps.now(),
-    });
-    const samePrices = fresh.lines.every(
-      (l, i) => l.unitPriceCents === order.lines[i]?.unitPriceCents,
-    );
-    let quote: { quoteId: string; feeCents: number; expiresAt: Date } | undefined;
-    if (order.fulfilment === "delivery" && fresh.quote !== undefined) {
-      const expired = (order.quoteExpiresAt?.getTime() ?? 0) <= deps.now();
-      if (expired) {
-        const { changed } = quoteAtConfirmation(
-          order.totals.deliveryFeeCents,
-          fresh.totals.deliveryFeeCents,
-          settings,
-        );
-        if (changed) throw refuse("SUMMARY_CHANGED");
-        quote = fresh.quote;
-      }
-    }
-    // A PIN reset since the summary changes how it is paid, and so does a default card changed or
-    // removed in the Vault (the approve page charges the card the summary named): a new summary
-    // (§7, D-089 item 4, D-156).
-    const { plan, card } = await cardPlan(
-      deps,
-      order.userId,
-      order.totals.totalCents,
-      correlationId,
-      // A summary that named a card is checked strictly; one paid by link goes ahead whatever
-      // the Vault says, as it would have when priced.
-      { atYes: order.paymentPlan.walletCents > 0 },
-    );
-    const samePlan =
-      plan.walletCents === order.paymentPlan.walletCents &&
-      plan.linkCents === order.paymentPlan.linkCents &&
-      card?.cardId === order.savedCard?.cardId;
-    if (!samePrices || !samePlan) throw refuse("SUMMARY_CHANGED");
-
-    const links = await paymentLinks(
-      deps,
-      order,
-      order.paymentPlan,
-      order.summaryHash,
-      "order",
-      correlationId,
-      "order",
-      () =>
-        withOrder(deps, SYSTEM, order.id, async (tx, locked) => {
-          // Only the summary whose link it was, if nothing moved it meanwhile.
-          if (locked.status === "SUMMARY_SHOWN" && locked.summaryHash === order.summaryHash) {
-            await transition(tx, deps.now, locked, "EXPIRED", { kind: "system" }, "link_expired");
-          }
-        }),
-    );
-    return withOrder(
-      deps,
-      SYSTEM,
-      order.id,
-      async (tx, locked) => {
-        if (
-          locked.status !== "SUMMARY_SHOWN" ||
-          locked.summaryHash !== input.summaryHash ||
-          deps.now() > locked.summaryShownAt.getTime() + settings.summaryTtlMin * MINUTE ||
-          (door.markedOnly === true && !markedShown(locked))
-        ) {
-          throw refuse("SUMMARY_CHANGED");
-        }
-        // A fresh quote within the cap keeps the fee shown (§19 step 2); its id is what is booked.
-        if (quote !== undefined) {
-          locked.quoteId = quote.quoteId;
-          locked.quoteFeeCents = quote.feeCents;
-          locked.quoteExpiresAt = quote.expiresAt;
-        }
-        locked.paymentExpiresAt = new Date(links.expiresAt);
-        await transition(tx, deps.now, locked, "AWAITING_PAYMENT", userMover);
-        await emit(tx, deps.now, orderBookingEvents["order.awaiting_payment"], {
-          data: {
-            orderId: locked.id,
-            ref: locked.ref,
-            method: locked.paymentPlan.walletCents > 0 ? "wallet" : "link",
-          },
-          actor: { kind: "user", id: locked.userId },
-          correlationId,
-          key: `${locked.id}:awaiting_payment`,
-        });
-        return recordKey(tx, k, {
-          status: "AWAITING_PAYMENT" as const,
-          paymentPlan: locked.paymentPlan,
-          ...links,
-        });
-      },
-      { key: k },
-    );
+    return {
+      ref: order,
+      plan: order.paymentPlan,
+      hash: order.summaryHash,
+      part: "order",
+      refType: "order",
+    };
   });
+  return keyed(
+    deps,
+    SYSTEM,
+    "requestConfirmation",
+    input,
+    async (k) => {
+      const order = await deps.store.tx(SYSTEM, (tx) => tx.order(input.draftId));
+      if (order === undefined) throw refuse("NOT_FOUND");
+      if (order.status !== "SUMMARY_SHOWN") throw refuse("INVALID_TRANSITION");
+      const settings = await deps.settings();
+      if (
+        order.summaryHash !== input.summaryHash ||
+        deps.now() > order.summaryShownAt.getTime() + settings.summaryTtlMin * MINUTE ||
+        (door.markedOnly === true && !markedShown(order))
+      ) {
+        throw refuse("SUMMARY_CHANGED");
+      }
+      // D-129: the courier needs the customer's first name; Dovo asks for it before payment and
+      // saves it to the profile, then asks again with this summary. Never invented; pickup never asks.
+      if (
+        order.fulfilment === "delivery" &&
+        !(await hasFirstName(deps, order.userId, correlationId))
+      ) {
+        throw refuse("FIRST_NAME_REQUIRED");
+      }
+      const fresh = await price(deps, correlationId, {
+        userId: order.userId,
+        vendorId: order.vendorId,
+        locationId: order.locationId,
+        items: itemsOf(order),
+        fulfilment: order.fulfilment,
+        addressId: order.addressId,
+        requote: (order.quoteExpiresAt?.getTime() ?? 0) <= deps.now(),
+      });
+      const samePrices = fresh.lines.every(
+        (l, i) => l.unitPriceCents === order.lines[i]?.unitPriceCents,
+      );
+      let quote: { quoteId: string; feeCents: number; expiresAt: Date } | undefined;
+      if (order.fulfilment === "delivery" && fresh.quote !== undefined) {
+        const expired = (order.quoteExpiresAt?.getTime() ?? 0) <= deps.now();
+        if (expired) {
+          const { changed } = quoteAtConfirmation(
+            order.totals.deliveryFeeCents,
+            fresh.totals.deliveryFeeCents,
+            settings,
+          );
+          if (changed) throw refuse("SUMMARY_CHANGED");
+          quote = fresh.quote;
+        }
+      }
+      // A PIN reset since the summary changes how it is paid, and so does a default card changed or
+      // removed in the Vault (the approve page charges the card the summary named): a new summary
+      // (§7, D-089 item 4, D-156).
+      const { plan, card } = await cardPlan(
+        deps,
+        order.userId,
+        order.totals.totalCents,
+        correlationId,
+        // A summary that named a card is checked strictly; one paid by link goes ahead whatever
+        // the Vault says, as it would have when priced.
+        { atYes: order.paymentPlan.walletCents > 0 },
+      );
+      const samePlan =
+        plan.walletCents === order.paymentPlan.walletCents &&
+        plan.linkCents === order.paymentPlan.linkCents &&
+        card?.cardId === order.savedCard?.cardId;
+      if (!samePrices || !samePlan) throw refuse("SUMMARY_CHANGED");
+
+      await unanswered(deps, k);
+      const links = await paymentLinks(
+        deps,
+        order,
+        order.paymentPlan,
+        order.summaryHash,
+        "order",
+        correlationId,
+        "order",
+        () =>
+          withOrder(deps, SYSTEM, order.id, async (tx, locked) => {
+            // Only the summary whose link it was, if nothing moved it meanwhile.
+            if (locked.status === "SUMMARY_SHOWN" && locked.summaryHash === order.summaryHash) {
+              await transition(tx, deps.now, locked, "EXPIRED", { kind: "system" }, "link_expired");
+            }
+          }),
+      );
+      return withOrder(
+        deps,
+        SYSTEM,
+        order.id,
+        async (tx, locked) => {
+          if (
+            locked.status !== "SUMMARY_SHOWN" ||
+            locked.summaryHash !== input.summaryHash ||
+            deps.now() > locked.summaryShownAt.getTime() + settings.summaryTtlMin * MINUTE ||
+            (door.markedOnly === true && !markedShown(locked))
+          ) {
+            throw refuse("SUMMARY_CHANGED");
+          }
+          // A fresh quote within the cap keeps the fee shown (§19 step 2); its id is what is booked.
+          if (quote !== undefined) {
+            locked.quoteId = quote.quoteId;
+            locked.quoteFeeCents = quote.feeCents;
+            locked.quoteExpiresAt = quote.expiresAt;
+          }
+          locked.paymentExpiresAt = new Date(links.expiresAt);
+          await transition(tx, deps.now, locked, "AWAITING_PAYMENT", userMover);
+          await emit(tx, deps.now, orderBookingEvents["order.awaiting_payment"], {
+            data: {
+              orderId: locked.id,
+              ref: locked.ref,
+              method: locked.paymentPlan.walletCents > 0 ? "wallet" : "link",
+            },
+            actor: { kind: "user", id: locked.userId },
+            correlationId,
+            key: `${locked.id}:awaiting_payment`,
+          });
+          return recordLinks(tx, k, {
+            status: "AWAITING_PAYMENT" as const,
+            paymentPlan: locked.paymentPlan,
+            ...links,
+          });
+        },
+        { key: k },
+      );
+    },
+    replay,
+  );
 }
 
 /** Whether user-service holds a first name (not blank) for the customer (D-129, D-131 item 1). */

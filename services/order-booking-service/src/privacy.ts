@@ -17,15 +17,19 @@ import type { OrderRow, Tx } from "./store";
  * - The sweep erases the drop-off snapshot (the address, its name and instructions) of an order
  *   past its `eraseAfter` once it is closed and its last change is ERASE_AFTER_DAYS old; an order
  *   not yet there has `eraseAfter` moved to that day, so it is not read again before.
- * - Keyed answers (`orders.idempotency`, which can hold a PIN or pay link) go after
- *   KEYED_RETENTION_DAYS (§22: used or expired links, 30 days).
- * Logs carry counts only, never a user id or an address.
+ * - Keyed answers (`orders.idempotency`) go after KEYED_RETENTION_DAYS. Since D-164 none holds a PIN
+ *   or pay link (a live bearer token); an answer of a confirm method stored before it with one goes
+ *   once LINK_ANSWER_MINUTES old, past the life of every such link (31 minutes at most: a checkout-mode Stripe session, D-087).
+ * Logs carry counts only, never a user id, an address or a link.
  */
 
 /** The dispute and chargeback windows together [CONFIRM with the lawyer]: card networks allow 120. */
 export const ERASE_AFTER_DAYS = 120;
 export const KEYED_RETENTION_DAYS = 30;
+/** D-164: an answer stored before it with a link goes once this old (every such link is dead). */
+export const LINK_ANSWER_MINUTES = 35;
 const DAY = 86_400_000;
+const MINUTE = 60_000;
 const BATCH = 200;
 
 type Closed = z.output<(typeof userServiceEvents)["user.closed"]["data"]>;
@@ -114,7 +118,12 @@ export async function retain(deps: Deps, correlationId: string): Promise<void> {
     (tx) => tx.deleteKeyedBefore(new Date(now - KEYED_RETENTION_DAYS * DAY), 1000),
     "write",
   );
-  if (erased + deferred + keyed > 0) {
-    deps.logger(correlationId).info("retention", { erased, deferred, keyed });
+  const linkAnswers = await deps.store.tx(
+    SYSTEM,
+    (tx) => tx.deleteLinkAnswersBefore(new Date(now - LINK_ANSWER_MINUTES * MINUTE), 1000),
+    "write",
+  );
+  if (erased + deferred + keyed + linkAnswers > 0) {
+    deps.logger(correlationId).info("retention", { erased, deferred, keyed, linkAnswers });
   }
 }

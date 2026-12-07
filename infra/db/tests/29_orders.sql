@@ -5,7 +5,7 @@
 -- run verbatim as svc_orders_app. Every row is added by this test and rolled back with it, and every
 -- assertion is filtered to those rows, so it can run on a database in use (--existing).
 \ir helpers.psql
-select plan(96);
+select plan(100);
 
 \set user_a 00000000-0000-7000-8000-0000000d0001
 \set user_b 00000000-0000-7000-8000-0000000d0002
@@ -301,6 +301,13 @@ insert into stmt values
   where (method, idempotency_key) in (select method, idempotency_key from orders.idempotency
     where created_at < $1 order by created_at limit $2)
   returning method$sql$),
+  ('KEYED_LINK_DELETE_SQL', $sql$delete from orders.idempotency
+  where (method, idempotency_key) in (select method, idempotency_key from orders.idempotency
+    where method in ('requestConfirmation', 'requestBookingConfirmation',
+      'requestExtraConfirmation')
+      and ((response ->> 'pinLinkUrl') is not null or (response ->> 'payLinkUrl') is not null)
+      and created_at < $1 order by created_at limit $2)
+  returning method$sql$),
   ('PROCESSED_SQL', $sql$select event_id from orders.processed_events where event_id = $1$sql$);
 create function pg_temp.s(p_name text) returns text language sql as
   $$ select sql from stmt where name = p_name $$;
@@ -478,6 +485,25 @@ select is(pg_temp.m(pg_temp.s('KEYED_SQL'), :'sys', array['createDraft', 'test-k
   '{"ok": true}'::jsonb, 'KEYED_SQL reads it back');
 select ok((pg_temp.m(pg_temp.s('KEYED_DELETE_SQL'), :'sys', array['2001-01-02T00:00:00Z', '1000'])
   @> '[{"method": "createDraft"}]'::jsonb), 'KEYED_DELETE_SQL deletes old answers');
+-- D-164: a confirm method's answer stored before D-164 with a PIN or pay link in it goes once the
+-- link is dead; an answer without one, another method's and a newer one stay; system only.
+select is((select jsonb_agg(pg_temp.m(pg_temp.s('KEYED_INSERT_SQL'), :'sys', array[v.method, v.k,
+  repeat('c', 64), v.response, v.at]) order by v.k) from (values
+    ('requestConfirmation', 'test-k-9201', '{"status": "AWAITING_PAYMENT", "pinLinkUrl": "https://old.example.test/l/a"}', '2001-01-01T00:00:00Z'),
+    ('requestExtraConfirmation', 'test-k-9202', '{"status": "AWAITING_PAYMENT", "payLinkUrl": "https://old.example.test/l/b"}', '2001-01-01T00:00:00Z'),
+    ('requestBookingConfirmation', 'test-k-9203', '{"status": "AWAITING_PAYMENT"}', '2001-01-01T00:00:00Z'),
+    ('createDraft', 'test-k-9204', '{"pinLinkUrl": "not a link answer"}', '2001-01-01T00:00:00Z'),
+    ('requestConfirmation', 'test-k-9205', '{"status": "AWAITING_PAYMENT", "pinLinkUrl": "https://old.example.test/l/c"}', '2001-01-03T00:00:00Z'))
+  as v(method, k, response, at)), '[1, 1, 1, 1, 1]'::jsonb, 'answers stored as before D-164');
+select is(pg_temp.m(pg_temp.s('KEYED_LINK_DELETE_SQL'), :'as_a', array['2001-01-04T00:00:00Z', '1000']),
+  '[]'::jsonb, 'KEYED_LINK_DELETE_SQL deletes nothing as a customer (system only)');
+select is((select jsonb_agg(r ->> 'method' order by r ->> 'method') from jsonb_array_elements(
+  pg_temp.m(pg_temp.s('KEYED_LINK_DELETE_SQL'), :'sys', array['2001-01-02T00:00:00Z', '1000'])) r),
+  '["requestConfirmation", "requestExtraConfirmation"]'::jsonb,
+  'KEYED_LINK_DELETE_SQL deletes the old answers holding a link (D-164)');
+select is((select count(*)::int from orders.idempotency where idempotency_key in
+  ('test-k-9203', 'test-k-9204', 'test-k-9205')), 3,
+  'KEYED_LINK_DELETE_SQL keeps an answer without a link, another method''s and a newer one');
 select is(pg_temp.m(pg_temp.s('PROCESSED_SQL'), :'sys', array[:'evt']), '[]'::jsonb,
   'PROCESSED_SQL: an event not handled yet');
 

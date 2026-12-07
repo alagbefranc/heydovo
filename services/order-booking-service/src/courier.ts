@@ -2,10 +2,11 @@ import type { orderBookingMethods } from "@heydovo/contracts";
 import { orderBookingEvents } from "@heydovo/contracts";
 import type { z } from "zod";
 
-import { emit, keyed, recordKey, remoteCode, SYSTEM, transition } from "./deps";
+import { emit, keyed, recordKey, remoteCode, SYSTEM, transition, unanswered } from "./deps";
 import type { Deps } from "./deps";
 import { afterRequote, cardShare, compensation, noReplyOutcome, withinCap } from "./money";
-import { paymentLinks, planFor, withOrder } from "./orders";
+import { paymentLinks, planFor, recordLinks, replayLinks, withOrder } from "./orders";
+import type { AwaitingPayment } from "./orders";
 import { hashPickupCode, newPickupCode } from "./pickup";
 import { refuse } from "./refuse";
 import { giveBack, giveBackExtra, settle } from "./settle";
@@ -411,7 +412,28 @@ export async function requestExtraConfirmation(
   deps: Deps,
   input: In<"requestExtraConfirmation">,
   correlationId: string,
-) {
+): Promise<AwaitingPayment> {
+  // A repeat (D-164): the extra's link minted again while its choice is open, agreed (`payBy`)
+  // and not past it; `payBy` is not moved.
+  const replay = replayLinks(deps, correlationId, async () => {
+    const order = await deps.store.tx(SYSTEM, (tx) => tx.order(input.orderId));
+    if (order?.userId !== input.userId) throw refuse("NOT_FOUND");
+    const extra = openChoice(order);
+    if (
+      extra.extraSummaryHash !== input.summaryHash ||
+      extra.payBy === undefined ||
+      extra.payBy.getTime() <= deps.now()
+    ) {
+      throw refuse("INVALID_TRANSITION");
+    }
+    return {
+      ref: order,
+      plan: extra.extraPlan,
+      hash: extra.extraSummaryHash,
+      part: "delivery_extra",
+      refType: "order",
+    };
+  });
   return keyed(
     deps,
     { kind: "user", userId: input.userId },
@@ -423,6 +445,7 @@ export async function requestExtraConfirmation(
       const extra = openChoice(order);
       if (extra.extraSummaryHash !== input.summaryHash) throw refuse("SUMMARY_CHANGED");
       if (deps.now() > extra.replyBy.getTime()) throw refuse("INVALID_TRANSITION");
+      await unanswered(deps, k);
       const links = await paymentLinks(
         deps,
         order,
@@ -444,7 +467,7 @@ export async function requestExtraConfirmation(
         (tx, locked) => {
           const open = openChoice(locked);
           open.payBy = new Date(payBy);
-          return recordKey(tx, k, {
+          return recordLinks(tx, k, {
             status: "AWAITING_PAYMENT" as const,
             paymentPlan: extra.extraPlan,
             ...links,
@@ -453,6 +476,7 @@ export async function requestExtraConfirmation(
         { key: k },
       );
     },
+    replay,
   );
 }
 

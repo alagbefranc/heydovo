@@ -61,7 +61,20 @@ pg("a crash between the work and its record (real database)", () => {
       const answer = (await t.h.requestConfirmation(input, meta())) as Record<string, unknown>;
       expect(answer["status"]).toBe("AWAITING_PAYMENT");
       expect(typeof answer["pinLinkUrl"]).toBe("string");
+      // D-164: the answer is kept without its link; a repeat mints it again (the stand-in auth
+      // answers its first link again for the same key; the real re-key is the flows' test).
       expect(await t.h.requestConfirmation(input, meta())).toEqual(answer);
+      const kept = await t.sql<{ response: unknown }>(
+        "select response from orders.idempotency where method = 'requestConfirmation' and idempotency_key = $1",
+        [input.idempotencyKey],
+      );
+      expect(kept.map((r) => r.response)).toEqual([
+        {
+          status: "AWAITING_PAYMENT",
+          paymentPlan: answer["paymentPlan"],
+          expiresAt: answer["expiresAt"],
+        },
+      ]);
       expect(await t.statuses(d.draftId)).toEqual(["DRAFT", "SUMMARY_SHOWN", "AWAITING_PAYMENT"]);
       expect(await t.outbox(d.draftId, "order.awaiting_payment")).toHaveLength(1);
       // The PIN link is asked for with one key, however often: the auth service answers it once.
@@ -185,6 +198,25 @@ pg("a crash between the work and its record (real database)", () => {
       { ref: d.ref, status: "PREPARING" },
     ]);
     expect((await t.statuses(d.draftId)).filter((s) => s === "ACCEPTED")).toHaveLength(1);
+  });
+
+  it("D-164: two YESes with one key at once: one move; the other UNAVAILABLE, never a stored answer; a retry gets the link", async () => {
+    const t = pgSetup();
+    const d = await draft(t, { fulfilment: "pickup" });
+    const input = { draftId: d.draftId, summaryHash: d.summaryHash, idempotencyKey: key("c") };
+    const both = await Promise.allSettled([
+      t.h.requestConfirmation(input, meta()),
+      t.h.requestConfirmation(input, meta()),
+    ]);
+    const answered = both.filter((r) => r.status === "fulfilled");
+    const refused = both.filter((r) => r.status === "rejected");
+    expect(answered).toHaveLength(1);
+    expect(refused.map((r) => (r.reason as { code?: string }).code)).toEqual(["UNAVAILABLE"]);
+    const answer = (answered[0] as PromiseFulfilledResult<Record<string, unknown>>).value;
+    expect(typeof answer["pinLinkUrl"]).toBe("string");
+    expect(await t.h.requestConfirmation(input, meta())).toEqual(answer);
+    expect(await t.statuses(d.draftId)).toEqual(["DRAFT", "SUMMARY_SHOWN", "AWAITING_PAYMENT"]);
+    expect(await t.outbox(d.draftId, "order.awaiting_payment")).toHaveLength(1);
   });
 
   it("a wrong pickup code under its key: the same code again counts once, another code counts", async () => {
