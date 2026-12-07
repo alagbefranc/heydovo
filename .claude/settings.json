@@ -1,8 +1,5 @@
 {
-  "enabledMcpjsonServers": [
-    "refero",
-    "blooio"
-  ],
+  "enabledMcpjsonServers": ["refero", "blooio"],
   "permissions": {
     "deny": [
       "mcp__blooio__add_rcs_test_device",
