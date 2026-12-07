@@ -12,7 +12,7 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 
 import { Config } from "./config";
 import { hyperdriveConnect, postgresDb, postgresStore } from "./db";
-import { CLIENT_METHODS, defaultSettings, noTaxRates, noVault, pickupStoreContact } from "./deps";
+import { CLIENT_METHODS, defaultSettings, noTaxRates, pickupStoreContact, vaultFrom } from "./deps";
 import type { Clients, Deps } from "./deps";
 import { notActedOn, onItsQueue } from "./events";
 import { autoAcceptVendors } from "./auto";
@@ -81,7 +81,8 @@ function handlersFor(env: Env): Handlers {
     logger: (correlationId) =>
       createLogger({ service: config.SERVICE_NAME, correlationId, level: config.LOG_LEVEL }),
     clients,
-    vault: noVault,
+    vault: vaultFrom(config.VAULT_ENABLED, clients.wallet),
+    pointsEnabled: config.POINTS_ENABLED === "true",
     settings: defaultSettings,
     // D-138 item 1: the unconfirmed published rates, staging and local only; production refuses.
     taxRates:

@@ -40,6 +40,10 @@ pg("the Postgres store (real database, svc_orders_app; needs ORDERS_TEST_DATABAS
       },
       settlements: [{ key: "k1", kind: "release", holdId: uuidv7(), amountCents: 100 }],
       eraseAfter: at("2027-04-01T00:00:00.000Z"),
+      // Step 6 (D-156): a PIN plan's card and the points the PIN approved.
+      paymentPlan: { walletCents: 4_317, linkCents: 0 },
+      savedCard: { cardId: uuidv7(), brand: "American Express", last4: "0005" },
+      pointsUsed: 3,
     });
     expect(await insert(s, user(row.userId), row)).toBe(true);
     expect(await s.tx(user(row.userId), (tx) => tx.order(row.id))).toEqual(row);
@@ -123,6 +127,8 @@ pg("the Postgres store (real database, svc_orders_app; needs ORDERS_TEST_DATABAS
       },
       deliveryFeeTaxCents: 0,
       paymentPlan: { walletCents: 2_977, linkCents: 0 },
+      savedCard: { cardId: uuidv7(), brand: "Visa", last4: "4242" },
+      pointsUsed: 2,
       addressId: undefined,
       dropoff: undefined,
       quoteId: undefined,

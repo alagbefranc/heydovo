@@ -97,7 +97,11 @@ export function setup() {
       walletApprovals: "allowed" | "capped" | "blocked";
       remainingCents?: number;
     },
-    hasCard: true,
+    /** The Vault's default card (the wallet's getDefaultCard); undefined: none saved. */
+    card: { cardId: "00000000-0000-7000-8000-0000000000c7", brand: "visa", last4: "4242" } as
+      { cardId: string; brand: string; last4: string } | undefined,
+    /** The wallet's card read fails (UNAVAILABLE). */
+    cardFails: false,
     /** auth-security refuses every link (a remote failure). */
     authFails: false,
     /** How long the wallet's payment links live. */
@@ -258,7 +262,14 @@ export function setup() {
       vendors: client(vendors as never, vendorServiceMethods as never, CLIENT_METHODS.vendors),
       users: client(users as never, userServiceMethods as never, CLIENT_METHODS.users),
     },
-    vault: { hasSavedCard: () => Promise.resolve(control.hasCard) },
+    vault: {
+      defaultCard: () =>
+        control.cardFails
+          ? Promise.reject(new Error("the wallet cannot say"))
+          : Promise.resolve(control.card),
+    },
+    // Off, as everywhere today (the owner, 2026-12-07); a points test turns it on.
+    pointsEnabled: false,
     settings: () => Promise.resolve(Settings.parse({})),
     taxRates: () => Promise.resolve(RATES),
     storeContact: () => Promise.resolve(control.storeContact),
@@ -314,6 +325,7 @@ export interface DraftOut {
   summaryHash: string;
   totals: { totalCents: number; deliveryFeeCents: number; itemsSubtotalCents: number };
   paymentPlan: { walletCents: number; linkCents: number };
+  savedCard?: { brand: string; last4: string };
 }
 
 export async function draft(
@@ -356,7 +368,20 @@ export async function confirmed(
   return d;
 }
 
-export const pinVerified = (t: T, orderId: string, amountCents: number, summaryHash: string) =>
+/**
+ * auth-security's `pin.verified` for an order. `approved`: the card chosen on the approve page and
+ * the points (D-156); by default the Vault's card, as the page always sends one since D-156's owner
+ * amendment.
+ */
+export const pinVerified = (
+  t: T,
+  orderId: string,
+  amountCents: number,
+  summaryHash: string,
+  approved: { savedCardId?: string; pointsUsed?: number } = {
+    savedCardId: "00000000-0000-7000-8000-0000000000c7",
+  },
+) =>
   t.deliver(authSecurityEvents["pin.verified"], {
     userId: USER,
     linkId: uuidv7(t.now()),
@@ -365,7 +390,24 @@ export const pinVerified = (t: T, orderId: string, amountCents: number, summaryH
     refId: orderId,
     amountCents,
     summaryHash,
+    ...approved,
   });
+
+/** A draft confirmed with the PIN, on `approved`'s card and points: CONFIRMED. */
+export async function confirmedWith(
+  t: T,
+  approved: { savedCardId?: string; pointsUsed?: number },
+  options: { fulfilment?: "delivery" | "pickup" } = {},
+): Promise<DraftOut> {
+  const d = await draft(t, options);
+  await t.h.requestConfirmation(
+    { draftId: d.draftId, summaryHash: d.summaryHash, idempotencyKey: key("confirm") },
+    meta(),
+  );
+  const points = approved.pointsUsed ?? 0;
+  await pinVerified(t, d.draftId, d.totals.totalCents - points * 100, d.summaryHash, approved);
+  return d;
+}
 
 /** Accepted by staff A through the portal: PREPARING. */
 export async function preparing(t: T, options: { fulfilment?: "delivery" | "pickup" } = {}) {

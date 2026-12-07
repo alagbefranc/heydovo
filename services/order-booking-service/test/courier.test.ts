@@ -297,7 +297,7 @@ describe("the customer's over-cap choices (D-022, D-074, D-079)", () => {
 
   it("an agreed extra not paid in time is treated as no reply; a late payment goes back", async () => {
     const t = setup();
-    t.control.hasCard = false;
+    t.control.card = undefined;
     const d = await readyWithLink(t);
     const oc = overCap(t);
     await t.h.requestExtraConfirmation(
@@ -321,7 +321,7 @@ describe("the customer's over-cap choices (D-022, D-074, D-079)", () => {
 
   it("the wallet's LINK_EXPIRED for the extra (D-152): SUMMARY_CHANGED, the choice left to the page or the no-reply rule", async () => {
     const t = setup();
-    t.control.hasCard = false;
+    t.control.card = undefined;
     const d = await readyWithLink(t);
     const oc = overCap(t);
     t.control.linkRefusal = "LINK_EXPIRED";
@@ -336,7 +336,7 @@ describe("the customer's over-cap choices (D-022, D-074, D-079)", () => {
 
   it("a long-lived payment link never holds the extra's wait past the summary's life", async () => {
     const t = setup();
-    t.control.hasCard = false;
+    t.control.card = undefined;
     const d = await readyWithLink(t);
     const oc = overCap(t);
     t.control.linkMinutes = 600;
@@ -409,6 +409,33 @@ describe("after the courier (§5, §12, §20)", () => {
     );
     expect(out).toMatchObject({ refundCents: 3197 - 1997 - 24 - 800 - 96 });
     expect(t.calls(t.fakes.delivery, "cancel")).toHaveLength(1);
+  });
+
+  it("the extra never takes Dovo Points (D-089 item 5: points only on the order's own part), even with points on", async () => {
+    const t = setup();
+    t.deps.pointsEnabled = true;
+    const d = await readyWith(t, [1500, 1500]);
+    const oc = overCap(t);
+    await t.h.requestExtraConfirmation(
+      { orderId: d.draftId, userId: USER, summaryHash: oc.extraSummaryHash, idempotencyKey: key() },
+      meta(),
+    );
+    // The card amount less a point: confirms nothing, places no hold.
+    await t.deliver(authSecurityEvents["pin.verified"], {
+      userId: USER,
+      linkId: "00000000-0000-7000-8000-000000000077",
+      approvalId: APPROVAL,
+      refType: "order",
+      refId: d.draftId,
+      amountCents: oc.extraCents - 100,
+      summaryHash: oc.extraSummaryHash,
+      savedCardId: "00000000-0000-7000-8000-0000000000c7",
+      pointsUsed: 1,
+    });
+    expect(t.calls(t.fakes.wallet, "hold").filter((h) => h["part"] === "delivery_extra")).toEqual(
+      [],
+    );
+    expect(t.order(d.draftId).overCap?.extraPaid).not.toBe(true);
   });
 
   it("a courier cancel refused for good never holds back the customer's money; a passing failure is retried", async () => {

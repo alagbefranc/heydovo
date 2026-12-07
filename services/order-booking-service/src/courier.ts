@@ -4,7 +4,7 @@ import type { z } from "zod";
 
 import { emit, keyed, recordKey, remoteCode, SYSTEM, transition } from "./deps";
 import type { Deps } from "./deps";
-import { afterRequote, compensation, noReplyOutcome, withinCap } from "./money";
+import { afterRequote, cardShare, compensation, noReplyOutcome, withinCap } from "./money";
 import { paymentLinks, planFor, withOrder } from "./orders";
 import { hashPickupCode, newPickupCode } from "./pickup";
 import { refuse } from "./refuse";
@@ -298,7 +298,7 @@ async function overCapCancel(
 ): Promise<number> {
   const refundCents = order.totals.totalCents;
   order.settlements.push(
-    ...giveBack(order, refundCents, "over_cap_cancel", "courier above the cap", "overcap-cancel"),
+    ...giveBack(order, "all", "over_cap_cancel", "courier above the cap", "overcap-cancel"),
     {
       key: `${order.id}:compensate`,
       kind: "compensate",
@@ -309,13 +309,21 @@ async function overCapCancel(
   if (order.overCap !== undefined) order.overCap.closed = true;
   order.courierPending = false;
   await transition(tx, deps.now, order, "CANCELLED", { kind: by }, "over_cap_cancel");
+  // What the customer is told: the card's amount (D-159).
+  const toCard = cardShare(order, refundCents);
   await emit(tx, deps.now, orderBookingEvents["order.cancelled"], {
-    data: { orderId: order.id, ref: order.ref, by, reason: "courier above the cap", refundCents },
+    data: {
+      orderId: order.id,
+      ref: order.ref,
+      by,
+      reason: "courier above the cap",
+      refundCents: toCard,
+    },
     actor: by === "user" ? { kind: "user", id: order.userId } : { kind: "system" },
     correlationId,
     key: `${order.id}:cancelled`,
   });
-  return refundCents;
+  return toCard;
 }
 
 /** Switch to pickup or cancel, from the over-cap page (D-074; one tap, no PIN, D-079). */
@@ -384,7 +392,11 @@ export async function chooseOverCapOption(
             correlationId,
             key: `${order.id}:ready:pickup`,
           });
-          return recordKey(tx, k, { ref: order.ref, status: order.status, refundCents });
+          return recordKey(tx, k, {
+            ref: order.ref,
+            status: order.status,
+            refundCents: cardShare(order, refundCents),
+          });
         },
         { userId: input.userId, key: k },
       );

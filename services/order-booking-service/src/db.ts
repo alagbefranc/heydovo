@@ -121,7 +121,7 @@ const ORDER_COLUMNS = `id, ref, user_id, vendor_id, vendor_name, location_id, fu
   quote_expires_at, eta_at, payment_expires_at, hold_id, paid_by_link, accept_deadline, ready_at,
   delivery_id, delivery_booked_fee_cents, delivery_provider, tracking_url, courier_pending,
   booking_quote_id, over_cap, pickup_code_hash, pickup_code_tries, settlements, erase_after,
-  idempotency_key, correlation_id, created_at, updated_at`;
+  idempotency_key, correlation_id, created_at, updated_at, saved_card, points_used`;
 // The order and its lines in one row; the lines follow the order's own RLS, `removed` ones unseen.
 const ORDER_SELECT = `select o.*, (select coalesce(jsonb_agg(jsonb_build_object('id', i.id,
     'productId', i.product_id, 'name', i.name_snapshot, 'qty', i.qty,
@@ -154,7 +154,8 @@ export const ORDERS_TO_ERASE_SQL = `${ORDER_SELECT} where o.erase_after <= $1
 export const ORDER_INSERT_SQL = `insert into orders.orders (${ORDER_COLUMNS})
   values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19,
     $20, $21::jsonb, $22, $23::jsonb, $24::jsonb, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34,
-    $35, $36, $37, $38, $39, $40::jsonb, $41, $42, $43::jsonb, $44, $45, $46, $47, $48)`;
+    $35, $36, $37, $38, $39, $40::jsonb, $41, $42, $43::jsonb, $44, $45, $46, $47, $48, $49::jsonb,
+    $50)`;
 // Every mutable column (never the id, the parties, the key, the correlation id or the creation).
 export const ORDER_SAVE_SQL = `update orders.orders set ref = $2, vendor_name = $3,
   location_id = $4, fulfilment = $5, status = $6, items_subtotal_cents = $7, items_tax_cents = $8,
@@ -166,7 +167,8 @@ export const ORDER_SAVE_SQL = `update orders.orders set ref = $2, vendor_name = 
   paid_by_link = $29, accept_deadline = $30, ready_at = $31, delivery_id = $32,
   delivery_booked_fee_cents = $33, delivery_provider = $34, tracking_url = $35,
   courier_pending = $36, booking_quote_id = $37, over_cap = $38::jsonb, pickup_code_hash = $39,
-  pickup_code_tries = $40, settlements = $41::jsonb, erase_after = $42, updated_at = $43
+  pickup_code_tries = $40, settlements = $41::jsonb, erase_after = $42, updated_at = $43,
+  saved_card = $44::jsonb, points_used = $45
   where id = $1
   returning id`;
 
@@ -340,6 +342,17 @@ const OrderRecord = z
     correlation_id: z.uuid(),
     created_at: Time,
     updated_at: Time,
+    // As 0037's check: the Vault's id, a brand of 1 to 20 characters, four digits.
+    saved_card: Opt(
+      Json(
+        z.object({
+          cardId: z.uuid(),
+          brand: z.string().min(1).max(20),
+          last4: z.string().regex(/^[0-9]{4}$/),
+        }),
+      ),
+    ),
+    points_used: Int,
     lines: Json(z.array(Line)),
   })
   .transform((r): OrderRow => ({
@@ -367,6 +380,8 @@ const OrderRecord = z
     summaryHash: r.summary_hash,
     summaryShownAt: r.summary_shown_at,
     paymentPlan: r.payment_plan,
+    savedCard: r.saved_card,
+    pointsUsed: r.points_used,
     addressId: r.address_id,
     dropoff: r.dropoff,
     pickupAddress: r.pickup_address,
@@ -556,6 +571,8 @@ function mutable(o: OrderRow): unknown[] {
     JSON.stringify(o.settlements),
     iso(o.eraseAfter),
     o.updatedAt.toISOString(),
+    json(o.savedCard),
+    o.pointsUsed,
   ];
 }
 
@@ -610,6 +627,8 @@ function insertValues(o: OrderRow): unknown[] {
     o.correlationId,
     o.createdAt.toISOString(),
     o.updatedAt.toISOString(),
+    json(o.savedCard),
+    o.pointsUsed,
   ];
 }
 

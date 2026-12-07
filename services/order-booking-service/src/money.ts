@@ -69,6 +69,33 @@ export function priceOrder(input: {
 export const feeShown = (quoteFeeCents: number, adjustmentBps: number): number =>
   quoteFeeCents + bpsOf(quoteFeeCents, adjustmentBps);
 
+/** A Dovo Point: 100 cents off an order (D-089 item 5). */
+export const POINT_CENTS = 100;
+
+/**
+ * The card's share of an amount given back on an order paid partly with points (D-159): in
+ * proportion to what the card paid of the total the PIN approved (the plan's `walletCents`),
+ * rounded down, so a whole refund is all the card paid and the wallet returns the points in the
+ * same proportion (its `pointsBackOnRefund`). An order with no points (every payment link): the
+ * amount itself.
+ */
+export function cardShare(
+  order: { paymentPlan: { walletCents: number; linkCents: number }; pointsUsed: number },
+  cents: number,
+): number {
+  const total = order.paymentPlan.walletCents;
+  const points = order.pointsUsed * POINT_CENTS;
+  if (points <= 0 || total <= 0) return cents;
+  return Math.floor((cents * (total - points)) / total);
+}
+
+/**
+ * The most Dovo Points an order may use (D-089 item 5, docs/ALGORITHMS.md §6): 3, and never more
+ * than its service fee plus commission.
+ */
+export const maxPoints = (serviceFeeCents: number, commissionCents: number): number =>
+  Math.min(3, Math.floor((serviceFeeCents + commissionCents) / POINT_CENTS));
+
 export const commissionOf = (subtotalCents: number, bps: number): number =>
   bpsOf(subtotalCents, bps);
 

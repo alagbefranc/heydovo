@@ -34,6 +34,11 @@ export interface SummaryFields {
   taxCents: number;
   totalCents: number;
   paymentPlan: { walletCents: number; linkCents: number };
+  /**
+   * A PIN plan's card (D-156): a default card changed in the Vault is another summary. Absent for a
+   * link plan, so a link plan's hash is what it was before step 6 (`canonicalJson` drops it).
+   */
+  savedCardId?: string | undefined;
 }
 
 export const summaryHash = (fields: SummaryFields): Promise<string> =>

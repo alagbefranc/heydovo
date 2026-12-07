@@ -61,6 +61,7 @@ export function order(over: Partial<OrderRow> = {}): OrderRow {
     summaryHash: "a".repeat(64),
     summaryShownAt: at("2026-12-03T12:00:00.000Z"),
     paymentPlan: { walletCents: 0, linkCents: 4_317 },
+    pointsUsed: 0,
     addressId: uuidv7(),
     dropoff: HOME,
     pickupAddress: SHOP,

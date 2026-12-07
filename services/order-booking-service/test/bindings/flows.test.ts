@@ -558,7 +558,7 @@ describe(`the wallet's LINK_EXPIRED on our pay page (D-152, amended)${STRIPE ? "
     );
   function onOurPage() {
     const t = real();
-    t.control.hasCard = false;
+    t.control.card = undefined;
     Object.assign(t.deps.clients, { wallet: walletClient });
     return t;
   }
@@ -858,7 +858,7 @@ describe("createBookingDraft (D-138 item 2), through this Worker's own bundle", 
     // and the wallet's typed fake for the link (Stripe is the next describe's).
     (t.deps as { taxRates: unknown }).taxRates = () =>
       Promise.resolve({ items: { trade_service: 1_300 }, fees: 1_300 });
-    t.control.hasCard = false;
+    t.control.card = undefined;
     const first = (await t.h.createBookingDraft(bookingInput(slot), meta())) as Drafted;
     const second = (await t.h.createBookingDraft(bookingInput(slot), meta())) as Drafted;
     expect(await t.h.getStatus({ ref: first.ref, userId: USER }, meta())).toMatchObject({

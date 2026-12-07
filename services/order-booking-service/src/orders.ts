@@ -3,9 +3,16 @@ import type { Address, OrderDraft, orderBookingMethods } from "@heydovo/contract
 import type { z } from "zod";
 
 import { claimKey, emit, keyed, recordKey, remoteCode, Replay, SYSTEM, transition } from "./deps";
-import type { Deps, EnvelopeActor, Key, Mover } from "./deps";
+import type { Deps, EnvelopeActor, Key, Mover, SavedCard } from "./deps";
 import { uuidv7 } from "./lib/ids";
-import { cancelRefund, feeShown, paymentPlan, priceOrder, quoteAtConfirmation } from "./money";
+import {
+  cancelRefund,
+  cardShare,
+  feeShown,
+  paymentPlan,
+  priceOrder,
+  quoteAtConfirmation,
+} from "./money";
 import { refuse } from "./refuse";
 import { captureAll, giveBack, giveBackExtra, settle, splitsOf } from "./settle";
 import type { Actor, BookingRow, LineRow, OrderRow, Settlement, Tx } from "./store";
@@ -78,6 +85,7 @@ interface Priced {
   totals: OrderRow["totals"];
   deliveryFeeTaxCents: number;
   paymentPlan: OrderRow["paymentPlan"];
+  savedCard?: SavedCard | undefined;
   summaryHash: string;
 }
 
@@ -196,7 +204,7 @@ async function price(
     serviceFeeCents: settings.serviceFeeCents,
     rates,
   });
-  const plan = await planFor(deps, input.userId, totals.totalCents, correlationId);
+  const { plan, card } = await cardPlan(deps, input.userId, totals.totalCents, correlationId);
   const commissionBps = vendor.commissionBpsOverride ?? settings.commissionBps.goods;
   const hash = await summaryHash({
     vendorId: vendor.vendorId,
@@ -213,6 +221,7 @@ async function price(
     taxCents: totals.taxCents,
     totalCents: totals.totalCents,
     paymentPlan: plan,
+    savedCardId: card?.cardId,
   });
   return {
     vendorName: vendor.displayName,
@@ -226,23 +235,82 @@ async function price(
     totals,
     deliveryFeeTaxCents,
     paymentPlan: plan,
+    savedCard: card,
     summaryHash: hash,
   };
 }
 
-/** The payment plan for an amount (D-089 item 4; §7's allowance after a PIN reset). */
+/**
+ * The payment plan for an amount (D-089 item 4; §7's allowance after a PIN reset) and, for a PIN
+ * plan, the Vault's default card it names (D-156). The Vault not answering is no card: the order
+ * goes by payment link, which always works (logged `vault_unavailable`, never a failed draft).
+ */
+export async function cardPlan(
+  deps: Deps,
+  userId: string,
+  amountCents: number,
+  correlationId: string,
+  options: { atYes?: boolean } = {},
+): Promise<{ plan: OrderRow["paymentPlan"]; card?: SavedCard }> {
+  const allowance = await deps.clients.auth
+    .getSpendAllowance({ userId }, { correlationId })
+    .catch((error: unknown) => mapRemote(error, { NOT_FOUND: "USER_NOT_VERIFIED" }));
+  // The Vault is asked only when a card could pay: PIN payments blocked, or an amount above the
+  // post-reset cap, is a payment link whatever card is saved.
+  const couldPin = paymentPlan(amountCents, allowance, true).walletCents > 0;
+  const card = !couldPin
+    ? undefined
+    : await deps.vault.defaultCard(userId, correlationId).catch((error: unknown) => {
+        const code = remoteCode(error) ?? "unexpected";
+        deps.logger(correlationId).warn("vault_unavailable", { code });
+        // At the YES the plan is checked against the summary's: a wallet that cannot say is a
+        // passing failure (try again), never a changed summary (pricing falls back to a link).
+        if (options.atYes === true) throw refuse("UNAVAILABLE");
+        return undefined;
+      });
+  const named = card === undefined ? undefined : namedCard(card);
+  if (card !== undefined && named === undefined) {
+    // Only Stripe's brand word (letters and underscores at the wallet), never the card's id or digits.
+    deps.logger(correlationId).warn("vault_card_unnamed", { brand: card.brand.slice(0, 30) });
+  }
+  const plan = paymentPlan(amountCents, allowance, named !== undefined);
+  return plan.walletCents > 0 && named !== undefined ? { plan, card: named } : { plan };
+}
+
+/**
+ * Stripe's brand word as people say it, the same names as the approve page (apps/secure-pages
+ * src/lib/vault.ts), so the summary and the page name the card alike. Only the table's own names
+ * count (never an object's own property such as "constructor").
+ */
+const BRAND_NAMES: Readonly<Record<string, string>> = {
+  visa: "Visa",
+  mastercard: "Mastercard",
+  amex: "American Express",
+  discover: "Discover",
+  diners: "Diners Club",
+  jcb: "JCB",
+  unionpay: "UnionPay",
+  interac: "Interac",
+};
+
+/**
+ * The saved card with its brand named, or undefined for a brand we cannot name (Stripe's
+ * "unknown" or one not in the table): the summary would have to print the raw word, and it has
+ * no language for a "Card" / "Carte" fallback, so that order is paid by link, which always works.
+ */
+function namedCard(card: SavedCard): SavedCard | undefined {
+  const brand = Object.hasOwn(BRAND_NAMES, card.brand) ? BRAND_NAMES[card.brand] : undefined;
+  return brand === undefined ? undefined : { ...card, brand };
+}
+
+/** The payment plan alone (an over-cap extra names no card on its summary). */
 export async function planFor(
   deps: Deps,
   userId: string,
   amountCents: number,
   correlationId: string,
 ): Promise<OrderRow["paymentPlan"]> {
-  const allowance = await deps.clients.auth
-    .getSpendAllowance({ userId }, { correlationId })
-    .catch((error: unknown) => mapRemote(error, { NOT_FOUND: "USER_NOT_VERIFIED" }));
-  const hasCard =
-    allowance.walletApprovals !== "blocked" && (await deps.vault.hasSavedCard(userId));
-  return paymentPlan(amountCents, allowance, hasCard);
+  return (await cardPlan(deps, userId, amountCents, correlationId)).plan;
 }
 
 function applyPriced(order: OrderRow, priced: Priced, now: number): void {
@@ -261,6 +329,7 @@ function applyPriced(order: OrderRow, priced: Priced, now: number): void {
     totals: priced.totals,
     deliveryFeeTaxCents: priced.deliveryFeeTaxCents,
     paymentPlan: priced.paymentPlan,
+    savedCard: priced.savedCard,
     summaryHash: priced.summaryHash,
     summaryShownAt: new Date(now),
     updatedAt: new Date(now),
@@ -286,6 +355,10 @@ export async function draftOf(deps: Deps, order: OrderRow): Promise<Draft> {
       })),
     totals: order.totals,
     paymentPlan: order.paymentPlan,
+    // The card a PIN plan names, for "Pay with Visa •••• 4242" (D-134, D-156): brand and last 4.
+    ...(order.paymentPlan.walletCents > 0 && order.savedCard !== undefined
+      ? { savedCard: { brand: order.savedCard.brand, last4: order.savedCard.last4 } }
+      : {}),
     summaryHash: order.summaryHash,
     summaryExpiresAt: new Date(
       order.summaryShownAt.getTime() + settings.summaryTtlMin * MINUTE,
@@ -333,6 +406,7 @@ export async function createDraft(deps: Deps, input: In<"createDraft">, correlat
           paidByLink: false,
           courierPending: false,
           pickupCodeTries: 0,
+          pointsUsed: 0,
           settlements: [],
           idempotencyKey: input.idempotencyKey,
           correlationId,
@@ -577,11 +651,22 @@ export async function requestConfirmation(
         quote = fresh.quote;
       }
     }
-    // A PIN reset since the summary changes how it is paid: a new summary (§7, D-089 item 4).
-    const plan = await planFor(deps, order.userId, order.totals.totalCents, correlationId);
+    // A PIN reset since the summary changes how it is paid, and so does a default card changed or
+    // removed in the Vault (the approve page charges the card the summary named): a new summary
+    // (§7, D-089 item 4, D-156).
+    const { plan, card } = await cardPlan(
+      deps,
+      order.userId,
+      order.totals.totalCents,
+      correlationId,
+      // A summary that named a card is checked strictly; one paid by link goes ahead whatever
+      // the Vault says, as it would have when priced.
+      { atYes: order.paymentPlan.walletCents > 0 },
+    );
     const samePlan =
       plan.walletCents === order.paymentPlan.walletCents &&
-      plan.linkCents === order.paymentPlan.linkCents;
+      plan.linkCents === order.paymentPlan.linkCents &&
+      card?.cardId === order.savedCard?.cardId;
     if (!samePrices || !samePlan) throw refuse("SUMMARY_CHANGED");
 
     const links = await paymentLinks(
@@ -861,9 +946,13 @@ export async function cancelOrder(
     courierBooked: order.deliveryId !== undefined,
   });
   if (refund === undefined) throw refuse("INVALID_TRANSITION");
+  // Nothing kept (before the store accepted, or every item removed with no courier booked):
+  // everything left goes back.
   const steps: Settlement[] = giveBack(
     order,
-    refund.refundCents,
+    refund.keptCents === 0 && refund.refundCents === order.totals.totalCents
+      ? "all"
+      : refund.refundCents,
     options.reasonKind,
     options.reason,
     "cancel",
@@ -912,14 +1001,14 @@ export async function cancelOrder(
         ref: order.ref,
         by: options.cancelledBy,
         reason: options.reason,
-        refundCents: refund.refundCents,
+        refundCents: cardShare(order, refund.refundCents),
       },
       actor: options.actor,
       correlationId: options.correlationId,
       key: `${order.id}:cancelled`,
     });
   }
-  return refund.refundCents;
+  return cardShare(order, refund.refundCents);
 }
 
 export async function cancel(deps: Deps, input: In<"cancel">, correlationId: string) {
@@ -941,7 +1030,12 @@ export async function cancel(deps: Deps, input: In<"cancel">, correlationId: str
         if (input.by === "user" && refund.keptCents > 0 && input.confirm) {
           throw refuse("INVALID_TRANSITION");
         }
-        if (!input.confirm) return { cancelled: false, ...refund };
+        // What the customer is told: the card's amounts (D-159), what goes back and what is kept.
+        const shown = {
+          refundCents: cardShare(order, refund.refundCents),
+          keptCents: cardShare(order, refund.keptCents),
+        };
+        if (!input.confirm) return { cancelled: false, ...shown };
         await cancelOrder(tx, deps, order, {
           to: "CANCELLED",
           by: { kind: input.by === "vendor" ? "vendor" : input.by },
@@ -951,7 +1045,7 @@ export async function cancel(deps: Deps, input: In<"cancel">, correlationId: str
           cancelledBy: input.by,
           correlationId,
         });
-        const out = { cancelled: true, ...refund };
+        const out = { cancelled: true, ...shown };
         return k === undefined ? out : recordKey(tx, k, out);
       },
       { key: k },

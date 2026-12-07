@@ -26,7 +26,13 @@ import type { Actor, OrderRow, Store, Tx } from "./store";
 export interface Clients {
   wallet: RpcClient<
     typeof walletPaymentsMethods,
-    "hold" | "capture" | "release" | "createPaymentLink" | "refund" | "compensateVendor"
+    | "hold"
+    | "capture"
+    | "release"
+    | "createPaymentLink"
+    | "refund"
+    | "compensateVendor"
+    | "getDefaultCard"
   >;
   auth: RpcClient<typeof authSecurityMethods, "createSecureLink" | "getSpendAllowance">;
   catalogue: RpcClient<typeof catalogueQuotesMethods, "getProducts" | "getService">;
@@ -46,6 +52,7 @@ export const CLIENT_METHODS = {
     "createPaymentLink",
     "refund",
     "compensateVendor",
+    "getDefaultCard",
   ] as const,
   auth: ["createSecureLink", "getSpendAllowance"] as const,
   catalogue: ["getProducts", "getService"] as const,
@@ -54,9 +61,16 @@ export const CLIENT_METHODS = {
   users: ["getCourierContact", "getDeliveryAddress"] as const,
 };
 
-/** Whether the customer has a card saved in the Vault (wallet step 12; no contract method yet). */
+/** A card saved in the Vault, as the summary names it (D-134, D-156): the Vault's id, never Stripe's. */
+export interface SavedCard {
+  cardId: string;
+  brand: string;
+  last4: string;
+}
+
+/** The customer's default card in the Vault (the wallet's `getDefaultCard`); undefined: none. */
 export interface Vault {
-  hasSavedCard(userId: string): Promise<boolean>;
+  defaultCard(userId: string, correlationId: string): Promise<SavedCard | undefined>;
 }
 
 export interface Deps {
@@ -65,6 +79,11 @@ export interface Deps {
   logger: (correlationId: string) => Logger;
   clients: Clients;
   vault: Vault;
+  /**
+   * POINTS_ENABLED (docs/ENV.md; the owner, 2026-12-07): an approval carrying Dovo Points confirms
+   * the order only when true; otherwise it confirms nothing and no money moves (src/events.ts).
+   */
+  pointsEnabled: boolean;
   /** admin-service's settings (the KV cache, step 19); the contract's defaults until then. */
   settings: () => Promise<z.output<typeof Settings>>;
   /** One province's tax rates [CONFIRM with the accountant]. Throws when it cannot answer. */
@@ -94,7 +113,19 @@ const notYet = (what: string) => () => Promise.reject(new Error(`${what} is not 
  * priced (UNAVAILABLE), and without the Vault's answer every order goes by payment link.
  */
 export const noTaxRates: Deps["taxRates"] = notYet("the tax-rate config");
-export const noVault: Vault = { hasSavedCard: () => Promise.resolve(false) };
+export const noVault: Vault = { defaultCard: () => Promise.resolve(undefined) };
+
+/**
+ * VAULT_ENABLED (docs/ENV.md, D-156): the wallet's read of the default card only when the flag is
+ * exactly "true"; otherwise `noVault`, so every order goes by payment link, as before step 6.
+ */
+export function vaultFrom(flag: string | undefined, wallet: Clients["wallet"]): Vault {
+  if (flag !== "true") return noVault;
+  return {
+    defaultCard: async (userId, correlationId) =>
+      (await wallet.getDefaultCard({ userId }, { correlationId })).card ?? undefined,
+  };
+}
 /**
  * The store's display name and public phone from vendor-service's `getPickupLocation` (D-128 item
  * 1): only for the order's own vendor (a location answered for another vendor counts as none), and
