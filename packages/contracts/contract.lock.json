@@ -1135,6 +1135,10 @@
     "status": "draft",
     "fingerprint": "1f178a869b037d9c"
   },
+  "template:payment.failed": {
+    "status": "draft",
+    "fingerprint": "eaf40149bfe63e6c"
+  },
   "template:pin.locked": {
     "status": "draft",
     "fingerprint": "e59e0a143d8eccaf"
