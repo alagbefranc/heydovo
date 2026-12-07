@@ -44,6 +44,15 @@ describe("MESSAGES", () => {
   });
 });
 
+describe("the tracking page's title", () => {
+  it("calls a booking a booking, in both languages (an order stays an order)", () => {
+    expect(fill(MESSAGES.en.trackTitleBooking, { ref: "B2210" })).toBe("Booking B2210");
+    expect(fill(MESSAGES.fr.trackTitleBooking, { ref: "B2210" })).toBe("Réservation B2210");
+    expect(fill(MESSAGES.en.trackTitle, { ref: "D4821" })).toBe("Order D4821");
+    expect(fill(MESSAGES.fr.trackTitle, { ref: "D4821" })).toBe("Commande D4821");
+  });
+});
+
 describe("the Vault page (D-089, D-156)", () => {
   const { en, fr } = MESSAGES;
 

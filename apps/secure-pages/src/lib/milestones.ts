@@ -1,3 +1,5 @@
+import { isCourierTrackingUrl } from "@heydovo/contracts/tracking";
+
 /**
  * The tracking page's customer steps (2026-12-06, owner): order-booking's statuses folded into four
  * words a customer reads at a glance, as real tracking pages show (Refero: PayPal 33637751…,
@@ -72,15 +74,26 @@ export interface TrackView {
   timeline: readonly { status: string; at: string }[];
 }
 
-export function milestones(view: TrackView): Milestones {
+/** Which of the three plans a view follows. */
+export type TrackKind = "delivery" | "pickup" | "booking";
+
+const PLANS: Readonly<Record<TrackKind, Plan>> = {
+  delivery: DELIVERY,
+  pickup: PICKUP,
+  booking: BOOKING,
+};
+
+export function trackKind(view: TrackView): TrackKind {
   const seen = [view.status, ...view.timeline.map((e) => e.status)];
   // refType is exact; the statuses are the fallback for a view without it.
-  const plan =
-    (view.refType ?? (seen.some((s) => BOOKING_ONLY.has(s)) ? "booking" : "order")) === "booking"
-      ? BOOKING
-      : view.fulfilment === "pickup"
-        ? PICKUP
-        : DELIVERY;
+  if ((view.refType ?? (seen.some((s) => BOOKING_ONLY.has(s)) ? "booking" : "order")) === "booking")
+    return "booking";
+  return view.fulfilment === "pickup" ? "pickup" : "delivery";
+}
+
+export function milestones(view: TrackView): Milestones {
+  const seen = [view.status, ...view.timeline.map((e) => e.status)];
+  const plan = PLANS[trackKind(view)];
   const steps = plan.map(([key, statuses]) => {
     const at = view.timeline.find((e) => statuses.includes(e.status))?.at;
     return at === undefined ? { key } : { key, at };
@@ -121,4 +134,51 @@ export function trackHeadline(view: TrackView): Headline {
   }
   if (step !== undefined) return { kind: "step", key: step.key, live: true };
   return { kind: "status", status: view.status, live: true };
+}
+
+/** A tracking view with the courier's page, as order-booking's getStatus gives it. */
+export interface CourierView extends TrackView {
+  courierTrackingUrl?: string | undefined;
+}
+
+/** The courier's page when it is on a listed host (D-153), the exact string checked; else none. */
+function listedCourierPage(view: CourierView): string | undefined {
+  const url = view.courierTrackingUrl;
+  return url !== undefined && isCourierTrackingUrl(url) ? url : undefined;
+}
+
+/**
+ * Where the tracking link forwards instead of showing our page (D-153, "Short redirect to Uber"):
+ * only a delivery order the courier has picked up (in transit, when agent-orchestrator texts the
+ * link), and only to a listed courier host, checked here again although delivery-service drops
+ * unlisted ones. Otherwise none, and the page shows itself.
+ */
+export function courierForward(view: CourierView): string | undefined {
+  if (trackKind(view) !== "delivery" || view.status !== "PICKED_UP") return undefined;
+  return listedCourierPage(view);
+}
+
+/**
+ * "Follow the courier": while a delivery is live, and only to a listed host (the contract checks
+ * only that it is https, so a URL that would not be forwarded is not linked either).
+ */
+export function courierLink(view: CourierView): string | undefined {
+  if (trackKind(view) !== "delivery" || !trackHeadline(view).live) return undefined;
+  return listedCourierPage(view);
+}
+
+/**
+ * The page's title (a message key) and sketch: a booking is titled as a booking. shortcut: a
+ * booking still shows the bag until its tools sketch is drawn (owner, 2026-12-06; this app's
+ * CLAUDE.md "Tracking in ink").
+ */
+export function trackScreen(view: TrackView): {
+  title: "trackTitle" | "trackTitleBooking";
+  art: "bag" | "closed";
+} {
+  const h = trackHeadline(view);
+  return {
+    title: trackKind(view) === "booking" ? "trackTitleBooking" : "trackTitle",
+    art: h.kind === "status" && !h.live ? "closed" : "bag",
+  };
 }

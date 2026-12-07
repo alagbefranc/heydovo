@@ -170,6 +170,13 @@ describe("isStripeCheckoutUrl", () => {
     expect(isStripeCheckoutUrl("https://evil.ca/?checkout.stripe.com")).toBe(false);
     expect(isStripeCheckoutUrl("javascript:alert(1)")).toBe(false);
   });
+  it("refuses a user name, a password or a port other than the default, as the courier check does", () => {
+    expect(isStripeCheckoutUrl("https://checkout.stripe.com:443/c/pay/x")).toBe(true);
+    expect(isStripeCheckoutUrl("https://checkout.stripe.com:8443/c/pay/x")).toBe(false);
+    expect(isStripeCheckoutUrl("https://user@checkout.stripe.com/c/pay/x")).toBe(false);
+    expect(isStripeCheckoutUrl("https://user:pw@checkout.stripe.com/c/pay/x")).toBe(false);
+    expect(isStripeCheckoutUrl("https://:pw@checkout.stripe.com/c/pay/x")).toBe(false);
+  });
 });
 
 describe("otpPurposeFor (the code a link's page asks for, as auth-security's LINK_OTP_PURPOSE)", () => {

@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./tracking": "./src/common/tracking.ts",
     "./fixtures": "./test/fixtures/index.ts"
   },
   "scripts": {

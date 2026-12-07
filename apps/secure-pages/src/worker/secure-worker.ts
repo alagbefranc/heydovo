@@ -49,6 +49,27 @@ const VAULT_PAGE_PATHS: ReadonlySet<string> = new Set(
   ),
 );
 
+/**
+ * The static pages Stripe can send the browser back to, and the token-free addresses the pay and
+ * Vault pages move to before Stripe.js loads. None reads its query. If Stripe ever redirects (not
+ * expected: `redirect: "if_required"`), it adds the intent's client secret to the address, which
+ * the browser would keep in its history, so a page load with any query gets a 303 to the bare
+ * address instead (the history keeps only where a redirect ends). Invocation logs are off, so the
+ * Worker's own logs never hold it (wrangler.jsonc, D22).
+ */
+const RETURN_PAGES: ReadonlySet<string> = new Set(
+  ["paid", "pay-cancelled", "pay", "vault"].map((page) => `${BASE_PATH}/${page}`),
+);
+
+/** The bare address of a return page loaded with a query, or undefined for anything else. */
+function returnPageWithQuery(request: Request): string | undefined {
+  if (request.method !== "GET" && request.method !== "HEAD") return undefined;
+  const url = new URL(request.url);
+  if (url.search === "") return undefined;
+  const path = url.pathname.endsWith("/") ? url.pathname.slice(0, -1) : url.pathname;
+  return RETURN_PAGES.has(path) ? path : undefined;
+}
+
 function errorResponse(status: number, code: string, message: string): Response {
   return Response.json(
     { error: { code, message, requestId: crypto.randomUUID() } },
@@ -147,6 +168,10 @@ export function secureWorker<Env extends SecurePagesEnv, Ctx>(
       }
       if (pathname !== BASE_PATH && !pathname.startsWith(`${BASE_PATH}/`)) {
         return secureResponse(errorResponse(404, "NOT_FOUND", "Not found"));
+      }
+      const bare = returnPageWithQuery(request);
+      if (bare !== undefined) {
+        return secureResponse(new Response(null, { status: 303, headers: { Location: bare } }));
       }
       return secureResponse(await inner.fetch(withVaultPageHeader(request, env), env, ctx));
     },
