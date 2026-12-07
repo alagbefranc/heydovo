@@ -19,7 +19,7 @@ import type { OrderRow, Tx } from "./store";
  *   not yet there has `eraseAfter` moved to that day, so it is not read again before.
  * - Keyed answers (`orders.idempotency`) go after KEYED_RETENTION_DAYS. Since D-164 none holds a PIN
  *   or pay link (a live bearer token); an answer of a confirm method stored before it with one goes
- *   once LINK_ANSWER_MINUTES old, past the life of every such link (30 minutes at most, D-087).
+ *   once LINK_ANSWER_MINUTES old, past the life of every such link (31 minutes at most: a checkout-mode Stripe session, D-087).
  * Logs carry counts only, never a user id, an address or a link.
  */
 
