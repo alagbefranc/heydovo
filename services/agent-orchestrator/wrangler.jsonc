@@ -77,6 +77,20 @@
         "max_retries": 4,
         "dead_letter_queue": "heydovo-local-agent-orchestrator-dlq",
       },
+      // D-058: auth-security's private lane; a lane dead-letters into the inbox's own DLQ.
+      {
+        "queue": "heydovo-local-agent-orchestrator-from-auth-security",
+        "max_batch_size": 10,
+        "max_retries": 4,
+        "dead_letter_queue": "heydovo-local-agent-orchestrator-dlq",
+      },
+      // D-058: the wallet's private lane; a lane dead-letters into the inbox's own DLQ.
+      {
+        "queue": "heydovo-local-agent-orchestrator-from-wallet",
+        "max_batch_size": 10,
+        "max_retries": 4,
+        "dead_letter_queue": "heydovo-local-agent-orchestrator-dlq",
+      },
     ],
   },
   "env": {
@@ -141,6 +155,20 @@
         "consumers": [
           {
             "queue": "heydovo-staging-agent-orchestrator",
+            "max_batch_size": 10,
+            "max_retries": 4,
+            "dead_letter_queue": "heydovo-staging-agent-orchestrator-dlq",
+          },
+          // D-058: auth-security's private lane; a lane dead-letters into the inbox's own DLQ.
+          {
+            "queue": "heydovo-staging-agent-orchestrator-from-auth-security",
+            "max_batch_size": 10,
+            "max_retries": 4,
+            "dead_letter_queue": "heydovo-staging-agent-orchestrator-dlq",
+          },
+          // D-058: the wallet's private lane; a lane dead-letters into the inbox's own DLQ.
+          {
+            "queue": "heydovo-staging-agent-orchestrator-from-wallet",
             "max_batch_size": 10,
             "max_retries": 4,
             "dead_letter_queue": "heydovo-staging-agent-orchestrator-dlq",

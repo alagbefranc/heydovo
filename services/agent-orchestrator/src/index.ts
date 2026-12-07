@@ -2,25 +2,31 @@ import { envelopeFor, EVENTS } from "@heydovo/contracts";
 import { RpcError } from "@heydovo/sdk";
 
 import { Config } from "./config";
-import { hyperdriveConnect, postgresDb, routeFor } from "./db";
+import { conversationsOf, hyperdriveConnect, postgresDb, routeFor } from "./db";
 import { loadEnv, serviceNameOf } from "./lib/env";
 import { uuidv7 } from "./lib/ids";
 import { createLogger } from "./lib/logger";
 import type { Logger } from "./lib/logger";
+import { isLane, onItsQueue } from "./lanes";
+import { isNoticeType, isStale, parseNotice } from "./notices";
 import { handleClosed, runRetention } from "./privacy";
 import { publish } from "./publisher";
 import { servicesFrom } from "./services";
-import { isUpdateType, parseUpdate } from "./updates";
+import { isUpdateType, parseUpdate, waitsForOrderBooking } from "./updates";
 import type { StatusFacts } from "./updates";
 
 export { ConversationDO } from "./conversation";
 
 /**
  * agent-orchestrator, step 16 (PLAN-step16.md). The default export answers `GET /health`, consumes
- * this service's inbox and runs the daily retention job:
+ * this service's inbox and its two private lanes (D-058), and runs the daily retention job:
+ * - first the lane rule (src/lanes.ts): an event only auth-security or the wallet publishes is taken
+ *   only from its sender's lane, and a lane carries nothing else; anything else is retried into the
+ *   dead-letter queue and never acted on;
  * - `message.received` → the sender's ConversationDO;
  * - `user.closed` → erasure (src/privacy.ts), whatever the flag;
- * - order.*, booking.*, delivery.*, refund.* status events → a templated update (src/updates.ts);
+ * - order.*, booking.*, delivery.*, refund.issued and payment.failed → a templated update
+ *   (src/updates.ts); pin.locked and pin.reset → a notice to the person (src/notices.ts);
  * - anything else: acked, logged by type.
  * The Worker has no route and no RPC entrypoint yet (the voice session is step 21).
  * With AGENT_ENABLED off (the default; on only for staging, D-139) nothing is sent to anyone.
@@ -68,6 +74,16 @@ export default {
       batch.messages.map(async (message) => {
         const type = (message.body as { type?: unknown } | null)?.type;
         try {
+          if (!onItsQueue(batch.queue, message.body)) {
+            // D-058: a PIN or payment event off its lane may be forged; a lane's own sender never
+            // sends anything else. Never acted on: retried into the dead-letter queue for ops.
+            log.error("event_on_wrong_queue", {
+              queue: batch.queue.slice(0, 80),
+              type: typeof type === "string" ? type.slice(0, 60) : "none",
+            });
+            message.retry({ delaySeconds: 30 });
+            return;
+          }
           if (type === "user.closed") {
             // Erasure runs whatever the flag says (§22).
             const db = postgresDb(hyperdriveConnect(env.HYPERDRIVE));
@@ -88,6 +104,10 @@ export default {
             await handleUpdate(message, env, config, log);
             return;
           }
+          if (isNoticeType(type)) {
+            await handleNotice(message, env, config, log);
+            return;
+          }
           if (type === "message.received") {
             await handleReceived(message, env, config, logFor, log);
             return;
@@ -99,7 +119,13 @@ export default {
           message.ack();
         } catch (error) {
           log.error("event_failed", { errorType: error instanceof Error ? error.name : "unknown" });
-          message.retry({ delaySeconds: 10 });
+          if (message.attempts >= 5) {
+            // max_retries is 4: this retry sends it to the dead-letter queue.
+            log.error("event_dead_lettered", {
+              type: typeof type === "string" ? type.slice(0, 60) : "none",
+            });
+          }
+          message.retry({ delaySeconds: isLane(batch.queue) ? 60 : 10 });
         }
       }),
     );
@@ -182,6 +208,20 @@ async function handleUpdate(
     message.ack();
     return;
   }
+  if (event.type === "payment.failed") {
+    // Only an order's own payment link fails an order (order-booking, D-158 item 3).
+    if (event.data["refType"] !== "order" || event.data["method"] !== "link") {
+      log.info("update_not_told", { type: event.type });
+      message.ack();
+      return;
+    }
+    if (isStale(event.occurredAt, Date.now())) {
+      // D-158 item 4: an old payment event is never texted.
+      staleLog(log, event.type, message.attempts);
+      message.ack();
+      return;
+    }
+  }
   const db = postgresDb(hyperdriveConnect(env.HYPERDRIVE));
   const route = await db.transaction((tx) => routeFor(tx, event.refId));
   if (route === undefined) {
@@ -208,8 +248,18 @@ async function handleUpdate(
     message.ack();
     return;
   }
+  if (waitsForOrderBooking(event, status.status)) {
+    // order-booking takes the same event from its own lane and has not failed the order yet: ask
+    // again in a minute (D-158 item 5, about 4 minutes in all). Past the last try the event goes to
+    // the dead-letter queue and nothing is texted; ops is told.
+    if (message.attempts >= 5) log.error("payment_failed_unconfirmed", { type: event.type });
+    else log.warn("payment_failed_waiting", { attempts: message.attempts });
+    message.retry({ delaySeconds: 60 });
+    return;
+  }
   const facts: StatusFacts = {
     vendorName: status.vendorName,
+    status: status.status,
     ...(status.fulfilment === undefined ? {} : { fulfilment: status.fulfilment }),
     ...(status.etaAt === undefined ? {} : { etaAt: status.etaAt }),
   };
@@ -217,4 +267,54 @@ async function handleUpdate(
   const out = await stub.notify({ event, ref: route.ref, facts, ownerId: route.userId });
   log.info("update", { type: event.type, outcome: out });
   message.ack();
+}
+
+/**
+ * A PIN notice (src/notices.ts) to each conversation of its person (`agent.conversations`): the flag
+ * off, an event over 30 minutes old (D-158 item 4) or one that breaks its contract: acked, nothing
+ * sent. No conversation: nothing to tell. The ConversationDO checks the number is still that
+ * person's before it texts (D-135 item 3); its failures are retried.
+ */
+async function handleNotice(
+  message: QueueMessage,
+  env: Env,
+  config: Config,
+  log: Logger,
+): Promise<void> {
+  const event = parseNotice(message.body);
+  if (event === undefined || "invalid" in event) {
+    log.warn("event_invalid", { fields: event === undefined ? [] : event.invalid });
+    message.ack();
+    return;
+  }
+  if (config.AGENT_ENABLED !== "true") {
+    message.ack();
+    return;
+  }
+  if (isStale(event.occurredAt, Date.now())) {
+    staleLog(log, event.type, message.attempts);
+    message.ack();
+    return;
+  }
+  const db = postgresDb(hyperdriveConnect(env.HYPERDRIVE));
+  const keys = await db.transaction((tx) => conversationsOf(tx, event.userId));
+  // One conversation per number and one number per person (users.phone_e164 is unique): only the
+  // conversation on the person's current number passes `stillHeldBy`, so the reset link's key is
+  // never used by two of them.
+  for (const key of keys) {
+    const stub = env.CONVERSATIONS.get(env.CONVERSATIONS.idFromString(key));
+    const out = await stub.notice({ event });
+    log.info("notice", { type: event.type, outcome: out });
+  }
+  if (keys.length === 0) log.info("notice_no_conversation", { type: event.type });
+  message.ack();
+}
+
+/**
+ * D-158 item 4's skip. Stale on its first delivery: info. Stale only after waiting on retries (an
+ * outage, or order-booking not yet done): its person was never told, so ops is (an error).
+ */
+function staleLog(log: Logger, type: string, attempts: number): void {
+  if (attempts > 1) log.error("event_stale_after_retry", { type });
+  else log.info("event_stale", { type });
 }

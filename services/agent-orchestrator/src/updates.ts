@@ -3,6 +3,7 @@ import {
   orderBookingEvents,
   walletPaymentsEvents,
 } from "@heydovo/contracts";
+import { ProductOrderRef } from "@heydovo/contracts";
 import type { Locale, TemplateKey } from "@heydovo/contracts";
 import { parseEvent } from "@heydovo/sdk";
 
@@ -28,6 +29,7 @@ export const UPDATE_EVENTS = {
   "booking.on_the_way": orderBookingEvents["booking.on_the_way"],
   "delivery.picked_up": deliveryServiceEvents["delivery.picked_up"],
   "refund.issued": walletPaymentsEvents["refund.issued"],
+  "payment.failed": walletPaymentsEvents["payment.failed"],
 } as const;
 
 export type UpdateType = keyof typeof UPDATE_EVENTS;
@@ -40,6 +42,8 @@ export interface UpdateEvent {
   id: string;
   type: UpdateType;
   correlationId: string;
+  /** When the producer wrote it: a PIN or payment event over 30 minutes old is not sent (D-158 item 4). */
+  occurredAt: string;
   refId: string;
   data: Record<string, unknown>;
 }
@@ -53,16 +57,26 @@ export function parseUpdate(body: unknown): UpdateEvent | { invalid: string[] } 
   const event = parsed.event as unknown as {
     id: string;
     correlationId: string;
+    occurredAt: string;
     data: Record<string, unknown>;
   };
   const d = event.data;
   const refId = (d["orderId"] ?? d["bookingId"] ?? d["refId"]) as string;
-  return { id: event.id, type, correlationId: event.correlationId, refId, data: d };
+  return {
+    id: event.id,
+    type,
+    correlationId: event.correlationId,
+    occurredAt: event.occurredAt,
+    refId,
+    data: d,
+  };
 }
 
 /** order-booking's `getStatus(refId)`, the parts an update reads. */
 export interface StatusFacts {
   vendorName: string;
+  /** The order's status now: `payment.failed` is told only once order-booking failed it. */
+  status?: string;
   fulfilment?: "delivery" | "pickup";
   etaAt?: string;
   /** Our short `track` link (order-booking's getTrackLink, D-153), never the courier's URL. */
@@ -99,6 +113,22 @@ const pickupEta = (event: UpdateEvent, facts: StatusFacts | undefined) =>
 export const wantsTrackLink = (event: UpdateEvent, facts: StatusFacts | undefined, now: number) =>
   event.type === "delivery.picked_up" &&
   relativeWhen(pickupEta(event, facts), now, "en") !== undefined;
+
+/**
+ * A failed payment order-booking acts on: an order's own payment link (D-158 item 3). The wallet
+ * sends the same event for a booking's link and an over-cap extra's link, which fail no order.
+ */
+const failsAnOrder = (event: UpdateEvent) =>
+  event.type === "payment.failed" &&
+  event.data["refType"] === "order" &&
+  event.data["method"] === "link";
+
+/**
+ * order-booking takes the same `payment.failed` from its own lane and may not have failed the order
+ * yet: still AWAITING_PAYMENT means wait (the queue retries, src/index.ts), never "nothing to say".
+ */
+export const waitsForOrderBooking = (event: UpdateEvent, status: string | undefined) =>
+  failsAnOrder(event) && status === "AWAITING_PAYMENT";
 
 /** order-booking's own cancellation reasons (src/vendor.ts, src/jobs.ts, src/events.ts). */
 const SYSTEM_REASONS: Record<string, string> = {
@@ -185,6 +215,12 @@ export function updateFor(
       if (eta === undefined || trackUrl === undefined) return undefined;
       return { key: "delivery.picked_up", vars: { ref, eta, trackUrl } };
     }
+    case "payment.failed":
+      // Only once order-booking failed the order for this payment (FAILED): an over-cap extra's
+      // link failing leaves its order as it was, and a booking is never failed on this event.
+      if (!failsAnOrder(event) || facts?.status !== "FAILED") return undefined;
+      if (!ProductOrderRef.safeParse(ref).success) return undefined;
+      return { key: "payment.failed", vars: { ref } };
     case "refund.issued": {
       // A cancellation's refund is already in order.cancelled; only the other refunds are told.
       const kind = d["reasonKind"];

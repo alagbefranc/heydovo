@@ -161,6 +161,28 @@ export function trimHistory(history: RelayMessage[]): RelayMessage[] {
   return out;
 }
 
+/** The relay's longest message (packages/contracts, `RelayMessage`). */
+const RELAY_TEXT_MAX = 8_000;
+
+/**
+ * A text our code sent outside a turn (a `payment.failed` update), added to the model's history.
+ * Joined to Dovo's own last reply when that ends the history, since two assistant messages in a
+ * row are a shape not every chat template accepts; otherwise a message of its own.
+ */
+export function withOurText(history: RelayMessage[], text: string): RelayMessage[] {
+  const last = history.at(-1);
+  if (
+    last?.role === "assistant" &&
+    last.tool_calls === undefined &&
+    typeof last.content === "string" &&
+    last.content !== "" &&
+    last.content.length + 2 + text.length <= RELAY_TEXT_MAX
+  ) {
+    return [...history.slice(0, -1), { role: "assistant", content: `${last.content}\n\n${text}` }];
+  }
+  return [...history, { role: "assistant", content: text }];
+}
+
 /** Conversations, agent logs and Durable Object history are kept 12 months (docs/ALGORITHMS.md §22). */
 export const RETAIN_MS = 365 * 24 * 60 * 60 * 1000;
 

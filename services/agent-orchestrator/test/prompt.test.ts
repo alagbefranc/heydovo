@@ -58,7 +58,7 @@ describe("prompt assembly", () => {
   });
 
   it("summary_changed (D-152): a new draft of the same order or booking at once, approved again", () => {
-    expect(PROMPT_VERSION).toBe("2026-12-05.4");
+    expect(PROMPT_VERSION).toBe("2026-12-07.1");
     const prompt = systemPrompt("en");
     expect(prompt).toMatch(/summary_changed[^\n]*Our system makes a new draft[^\n]*itself/);
     expect(prompt).toMatch(
@@ -66,6 +66,23 @@ describe("prompt assembly", () => {
     );
     expect(prompt).toMatch(/summary_changed[^\n]*only the person's approval of that new summary/);
     expect(prompt).toMatch(/summary_changed[^\n]*slot_taken[^\n]*up to 30 minutes[^\n]*free times/);
+  });
+
+  it("D-158 item 3: after a failed payment, a new draft of the same order, never another summary approved", () => {
+    const prompt = systemPrompt("en");
+    expect(prompt).toMatch(
+      /payment didn't go through[^\n]*nothing was charged[^\n]*won't go ahead/,
+    );
+    expect(prompt).toMatch(
+      /payment didn't go through[^\n]*create_order_draft[^\n]*same store, items and fulfilment/,
+    );
+    expect(prompt).toMatch(
+      /payment didn't go through[^\n]*never call confirm_order or confirm_booking/,
+    );
+    // Our code withdraws a summary still waiting when it sends that text (src/conversation.ts).
+    expect(prompt).toMatch(
+      /payment didn't go through[^\n]*A summary sent before that message no longer waits/,
+    );
   });
 
   it("handles map back only with their own prefix, and history never starts with a tool result", () => {

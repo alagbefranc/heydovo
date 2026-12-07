@@ -83,6 +83,15 @@ export interface Seed {
   bookingId: string;
   /** The shopper's booking B4824, its link texted and not paid (AWAITING_PAYMENT). */
   unpaidBookingId: string;
+  /** The shopper's pickup order P4825, failed by its payment link (FAILED; payment.failed, D-158). */
+  failedOrderId: string;
+  /** The shopper's pickup order P4826, its link texted and not paid (AWAITING_PAYMENT). */
+  awaitingOrderId: string;
+  /**
+   * A verified customer (+16135550192) living in Toronto, for the PIN notices only (D-158): no
+   * other test asks auth-security for a link for them, so a `pin_reset` link is theirs alone.
+   */
+  noticeUserId: string;
 }
 
 const IMAGE =
@@ -209,6 +218,9 @@ export default function setup(project: TestProject): () => void {
       tradeLocationId: uuidv7(),
       bookingId: uuidv7(),
       unpaidBookingId: uuidv7(),
+      failedOrderId: uuidv7(),
+      awaitingOrderId: uuidv7(),
+      noticeUserId: uuidv7(),
     };
     // Other services' rows, as they would have written them: as the image's superuser (no RLS).
     execFileSync("psql", ["-X", "-q", "-At", "-v", "ON_ERROR_STOP=1"], {
@@ -298,6 +310,16 @@ export default function setup(project: TestProject): () => void {
         insert into users.addresses (id, user_id, line1, city, province, postal_code, geom, is_default)
           values ('${uuidv7()}', '${seed.shopperId}', '100 Test Ave', 'Winnipeg', 'MB', 'R3C 2B2',
           'SRID=4326;POINT(-97.1384 49.8951)', true);
+        -- A verified customer in Toronto (+16135550192), for the PIN notices only (D-158).
+        insert into users.users (id, phone_e164, first_name, status, onboarding_step,
+          phone_verified_at, pin_set_at, email_saved_at, verified_at)
+          values ('${seed.noticeUserId}', '+16135550192', 'Abena', 'active', 'ACTIVE',
+          now(), now(), now(), now());
+        insert into authsec.pins (user_id, pin_hash, pepper_version) values ('${seed.noticeUserId}',
+          '$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHRzYWx0$aGFzaGhhc2hoYXNoaGFzaGhhc2hoYXNoaGFzaA', 1);
+        insert into users.addresses (id, user_id, line1, city, province, postal_code, geom, is_default)
+          values ('${uuidv7()}', '${seed.noticeUserId}', '1 Front St W', 'Toronto', 'ON', 'M5J 2X5',
+          'SRID=4326;POINT(-79.3832 43.6453)', true);
         -- A second verified customer (+16135550191), as the shopper, for summary-changed.test.ts.
         insert into users.users (id, phone_e164, first_name, status, onboarding_step,
           phone_verified_at, pin_set_at, email_saved_at, verified_at)
@@ -337,6 +359,27 @@ export default function setup(project: TestProject): () => void {
         insert into orders.order_items (id, order_id, product_id, name_snapshot, qty,
           unit_price_cents, tax_category, tax_cents, position) values ('${uuidv7()}',
           '${seed.orderId}', '${seed.productId}', 'Garri (white)', 1, 1299, 'basic_grocery', 0, 0);
+        -- The shopper's two pickup orders paid by link (D-158 item 3): one order-booking failed on
+        -- payment.failed, one still waiting for its payment.
+        insert into orders.orders (id, ref, user_id, vendor_id, vendor_name, location_id, fulfilment,
+          status, items_subtotal_cents, items_tax_cents, fees_tax_cents, tax_cents, delivery_fee_cents,
+          delivery_fee_tax_cents, service_fee_cents, total_cents, commission_bps, province,
+          summary_hash, summary_shown_at, payment_plan, idempotency_key, correlation_id,
+          pickup_address) values
+          ('${seed.failedOrderId}', 'P4825', '${seed.shopperId}', '${seed.vendorId}', 'Real Store',
+          '${seed.locationId}', 'pickup', 'FAILED', 1299, 0, 0, 0, 0, 0, 250, 1549, 500, 'MB',
+          '${"e".repeat(64)}', now() - interval '10 minutes', '{"walletCents": 0, "linkCents": 1549}',
+          'it-seed-failed', '${uuidv7()}',
+          '{"line1": "1 Main St", "city": "Winnipeg", "province": "MB", "postalCode": "R3C 1A1", "country": "CA"}'),
+          ('${seed.awaitingOrderId}', 'P4826', '${seed.shopperId}', '${seed.vendorId}', 'Real Store',
+          '${seed.locationId}', 'pickup', 'AWAITING_PAYMENT', 1299, 0, 0, 0, 0, 0, 250, 1549, 500, 'MB',
+          '${"f".repeat(64)}', now() - interval '5 minutes', '{"walletCents": 0, "linkCents": 1549}',
+          'it-seed-awaiting', '${uuidv7()}',
+          '{"line1": "1 Main St", "city": "Winnipeg", "province": "MB", "postalCode": "R3C 1A1", "country": "CA"}');
+        insert into orders.order_items (id, order_id, product_id, name_snapshot, qty,
+          unit_price_cents, tax_category, tax_cents, position) values
+          ('${uuidv7()}', '${seed.failedOrderId}', '${seed.productId}', 'Garri (white)', 1, 1299, 'basic_grocery', 0, 0),
+          ('${uuidv7()}', '${seed.awaitingOrderId}', '${seed.productId}', 'Garri (white)', 1, 1299, 'basic_grocery', 0, 0);
       `,
       stdio: "pipe",
       timeout: LIMIT_MS,

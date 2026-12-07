@@ -22,8 +22,19 @@ import type { Outgoing } from "./messages";
 import { PROMPT_VERSION, systemPrompt } from "./prompt";
 import { outbox, publish } from "./publisher";
 import { relayFrom, servicesFrom } from "./services";
-import { newState, RETAIN_MS } from "./state";
+import {
+  capOnly,
+  expiresMinutes,
+  linkKeyBase,
+  linkUsable,
+  RESET_CAP_CENTS,
+  resetHoldVars,
+  resetLinkRefusal,
+} from "./notices";
+import type { NoticeEvent } from "./notices";
+import { commitHistory, newState, RETAIN_MS, withOurText } from "./state";
 import type { ConversationState } from "./state";
+import { zoneOf } from "./tools";
 import { runTurn } from "./turn";
 import type { Inbound, TurnOutcome } from "./turn";
 import { updateFor, wantsTrackLink } from "./updates";
@@ -36,7 +47,12 @@ import type { StatusFacts, UpdateEvent } from "./updates";
  * - Each turn is logged in `agent.agent_logs` (names and codes only, src/db.ts) with the routes of
  *   the orders it learned about, and a handoff's event, in one transaction. A handoff whose event
  *   cannot be written is not started (no one would be told). Logging never stops a reply.
- * - `notify` sends one status update (src/updates.ts) as a template; no model.
+ * - `notify` sends one status update (src/updates.ts) as a template; no model. A `payment.failed`
+ *   text joins the model's history (our own words, no vendor text), and any summary still waiting
+ *   is withdrawn before it goes, so no reply can approve one (D-158 item 3).
+ * - `notice` sends one PIN notice (src/notices.ts): `pin.locked` with a `pin_reset` link our code
+ *   makes (its URL stored nowhere), `pin.reset` with the cap's end in the customer's time zone; no
+ *   model, not in history.
  * - Retention (§22): every message or update sets the alarm 12 months ahead; the alarm, or `erase`
  *   (`user.closed`), deletes everything this object holds. History older than 12 months is dropped
  *   at each turn (src/state.ts `commitHistory`).
@@ -47,6 +63,8 @@ const MessageSend = envelopeFor(EVENTS["message.send"]);
 const RECENT_IDS = 50;
 /** How long a sent pick-up stays marked: past its `track` link's 7 days. */
 const TRACK_SENT_MS = 8 * 24 * 60 * 60 * 1000;
+/** How long an order's `payment.failed` text is remembered (`failed-sent:`): a day, past its staleness. */
+const FAILED_SENT_MS = 24 * 60 * 60 * 1000;
 
 export interface ReceiveInput {
   phoneE164: string;
@@ -65,6 +83,13 @@ export interface NotifyInput {
 }
 
 export type NotifyResult = "sent" | "duplicate" | "nothing_to_send" | "no_number" | "not_owner";
+
+export interface NoticeInput {
+  event: NoticeEvent;
+}
+
+/** `no_link`: auth-security made no `pin_reset` link (a live one already, frozen, the cap). */
+export type NoticeResult = NotifyResult | "no_link";
 
 /** A key-safe digest of the provider's message id (any characters) for idempotency keys. */
 export async function keyBaseFor(providerMessageId: string): Promise<string> {
@@ -98,6 +123,11 @@ export class ConversationDO extends DurableObject<Env> {
   /** One status update (src/updates.ts), at most once per event. */
   async notify(input: NotifyInput): Promise<NotifyResult> {
     return this.queued(() => this.update(input));
+  }
+
+  /** One PIN notice (src/notices.ts), at most once per event. */
+  async notice(input: NoticeInput): Promise<NoticeResult> {
+    return this.queued(() => this.tell(input));
   }
 
   /** Erasure (`user.closed`, §22): everything this object holds, and its alarm. */
@@ -303,17 +333,16 @@ export class ConversationDO extends DurableObject<Env> {
     ) {
       return "duplicate";
     }
-    // The number may have changed hands since (D-135 item 3): it must still be that person's.
-    const user = servicesFrom(this.env).user;
-    if (user === undefined) return "not_owner";
-    const holder = await user
-      .getByPhone({ phoneE164: phone }, { correlationId: input.event.correlationId })
-      .catch((error: unknown) => {
-        if (error instanceof RpcError && error.code === "NOT_FOUND") return undefined;
-        throw error;
-      });
+    // An order fails once: a second payment.failed for it (another event) is not told again. Its
+    // own mark, as a pick-up's, outlives the rolling `recent`.
+    if (
+      input.event.type === "payment.failed" &&
+      (await this.ctx.storage.get(`failed-sent:${input.event.refId}`)) !== undefined
+    ) {
+      return "duplicate";
+    }
     const linkKey = `track:${input.event.id}`;
-    if (holder?.userId !== input.ownerId || holder.status === "closed") {
+    if (!(await this.stillHeldBy(phone, input.ownerId, input.event.correlationId))) {
       await this.ctx.storage.delete(linkKey);
       return "not_owner";
     }
@@ -338,31 +367,172 @@ export class ConversationDO extends DurableObject<Env> {
       return "nothing_to_send";
     }
     const message = fromTemplate(update.key, state.locale, update.vars);
+    if (
+      update.key === "payment.failed" &&
+      (state.pending !== undefined || state.pendingCancel !== undefined)
+    ) {
+      // D-158 item 3: a summary still waiting is withdrawn before the text goes, so no reply to it,
+      // nor a later "yes" after the model's question about it, can approve one, even when the text
+      // goes out and the write after it fails; only a summary sent after it can be. A cancel offer
+      // lapses once anything is sent between (its `seq`), but that `seq` is stored only after the
+      // send, so it is withdrawn here too.
+      delete state.pending;
+      delete state.pendingCancel;
+      await this.ctx.storage.put("state", state);
+    }
     const keyBase = `ao-ev-${input.event.id}`;
     await this.send(phone, input.event.correlationId, [message], keyBase, state.locale);
-    // Not added to the model's history: it carries vendor-written text (the store's name), which
-    // would read as Dovo's own words; the model asks `track` for the status instead.
+    // Other updates are not added to the model's history: they carry vendor-written text (the
+    // store's name), which would read as Dovo's own words; the model asks `track` instead.
     state.seq += 1;
     state.recent = [...state.recent, mark].slice(-RECENT_IDS);
+    if (update.key === "payment.failed") {
+      // Our own words only (the ref, no vendor text): the model reads "yes please" next as "set it
+      // up again" (prompt rule 17).
+      commitHistory(state, withOurText(state.history, message.text), now);
+    }
     // A pick-up's own mark outlives the rolling `recent` (the link lives 7 days): a redelivery
-    // after 50 other messages must not call getTrackLink again and kill the texted link.
-    const stale =
+    // after 50 other messages must not call getTrackLink again and kill the texted link. An
+    // order's payment.failed mark likewise, for a day. Old marks go in the same write.
+    const sentMark =
       update.key === "delivery.picked_up"
-        ? [...(await this.ctx.storage.list<number>({ prefix: "track-sent:" }))]
-            .filter(([, at]) => at < now - TRACK_SENT_MS)
-            .map(([key]) => key)
-        : [];
+        ? { key: `track-sent:${input.event.id}`, prefix: "track-sent:", keepMs: TRACK_SENT_MS }
+        : update.key === "payment.failed"
+          ? {
+              key: `failed-sent:${input.event.refId}`,
+              prefix: "failed-sent:",
+              keepMs: FAILED_SENT_MS,
+            }
+          : undefined;
+    const stale =
+      sentMark === undefined
+        ? []
+        : [...(await this.ctx.storage.list<number>({ prefix: sentMark.prefix }))]
+            .filter(([, at]) => at < now - sentMark.keepMs)
+            .map(([key]) => key);
     // One write (no await between): the event marked and its kept link gone together.
     const stored = [
       this.ctx.storage.put("state", state),
       this.ctx.storage.delete([linkKey, ...stale]),
-      ...(update.key === "delivery.picked_up"
-        ? [this.ctx.storage.put(`track-sent:${input.event.id}`, now)]
-        : []),
+      ...(sentMark === undefined ? [] : [this.ctx.storage.put(sentMark.key, now)]),
     ];
     await Promise.all(stored);
     await this.ctx.storage.setAlarm(Date.now() + RETAIN_MS);
     return "sent";
+  }
+
+  /**
+   * The number may have changed hands (D-135 item 3): it must still be that person's, and open.
+   * user-service unbound: nobody can be checked, so no one is texted. Its failures throw (retried).
+   */
+  private async stillHeldBy(phone: string, userId: string, correlationId: string) {
+    const user = servicesFrom(this.env).user;
+    if (user === undefined) return false;
+    const holder = await user
+      .getByPhone({ phoneE164: phone }, { correlationId })
+      .catch((error: unknown) => {
+        if (error instanceof RpcError && error.code === "NOT_FOUND") return undefined;
+        throw error;
+      });
+    return holder?.userId === userId && holder.status !== "closed";
+  }
+
+  /**
+   * One PIN notice. `pin.locked`: a `pin_reset` link from auth-security (none made: nothing is
+   * texted), its URL stored nowhere; a retry after a failed send texts a fresh token of the same
+   * link under a key of its own (`linkKeyBase`), the earlier URL then dead.
+   * `pin.reset`: the cap and its end in the customer's own time (their default address's
+   * province); no address, no end in the future, no cap, or a hold longer than the cap
+   * (`capOnly`): nothing to send.
+   */
+  private async tell(input: NoticeInput): Promise<NoticeResult> {
+    const { event } = input;
+    const state = await this.ctx.storage.get<ConversationState>("state");
+    const phone = await this.ctx.storage.get<string>("phone");
+    if (state === undefined || phone === undefined) return "no_number";
+    const mark = `ev:${event.id}`;
+    if (state.recent.includes(mark)) return "duplicate";
+    const now = Date.now();
+    if (!(await this.stillHeldBy(phone, event.userId, event.correlationId))) return "not_owner";
+    let message: Outgoing;
+    let keyBase = `ao-ev-${event.id}`;
+    if (event.type === "pin.locked") {
+      const link = await this.resetLink(event, now);
+      if (link === undefined) return "no_link";
+      message = fromTemplate("pin.locked", state.locale, {
+        resetUrl: link.url,
+        expiresMinutes: expiresMinutes(link.expiresAt, now),
+      });
+      keyBase = await linkKeyBase(event.id, link.url);
+    } else {
+      const until = event.data["spendHoldUntil"] as string | undefined;
+      if (!capOnly(event.occurredAt, until)) {
+        // A SIM change's block first: the text would call it a limit (docs/PENDING.md).
+        this.logger(event.correlationId).info("reset_hold_not_told", { reason: "not_cap_only" });
+        return "nothing_to_send";
+      }
+      const zone = await this.zoneFor(event.userId, event.correlationId);
+      const vars = resetHoldVars(until, zone, state.locale, now, RESET_CAP_CENTS);
+      if (vars === undefined) return "nothing_to_send";
+      message = fromTemplate("pin.reset_hold", state.locale, vars);
+    }
+    await this.send(phone, event.correlationId, [message], keyBase, state.locale);
+    // Not added to the model's history: the model needs none of it, and a link never goes there.
+    state.seq += 1;
+    state.recent = [...state.recent, mark].slice(-RECENT_IDS);
+    await this.ctx.storage.put("state", state);
+    await this.ctx.storage.setAlarm(Date.now() + RETAIN_MS);
+    return "sent";
+  }
+
+  /**
+   * auth-security's `pin_reset` link for a locked PIN, stored nowhere (link tokens are hashed at
+   * rest, docs/SECURITY.md): a retry asks again with the same key and gets the same link with a
+   * fresh token and its first expiry (`linkKeyBase`). Undefined when auth-security makes none now
+   * (`resetLinkRefusal`: logged with the code only, never the URL), is not bound, or the link has
+   * under a minute left. Any other failure throws and the queue retries the event.
+   */
+  private async resetLink(
+    event: NoticeEvent,
+    now: number,
+  ): Promise<{ url: string; expiresAt: string } | undefined> {
+    const log = this.logger(event.correlationId);
+    const auth = servicesFrom(this.env).auth;
+    if (auth === undefined) {
+      log.error("reset_link_failed", { code: "unbound" });
+      return undefined;
+    }
+    const out = await auth
+      .createSecureLink(
+        {
+          purpose: "pin_reset",
+          userId: event.userId,
+          idempotencyKey: `ao-ev-${event.id}:pin_reset`,
+        },
+        { correlationId: event.correlationId },
+      )
+      .catch((error: unknown) => {
+        const code = error instanceof RpcError ? error.code : "unknown";
+        const level = resetLinkRefusal(code);
+        log[level ?? "warn"]("reset_link_failed", { code });
+        if (level !== undefined) return undefined;
+        throw error;
+      });
+    if (out === undefined) return undefined;
+    if (!linkUsable(out.expiresAt, now)) {
+      log.warn("reset_link_expired");
+      return undefined;
+    }
+    return { url: out.url, expiresAt: out.expiresAt };
+  }
+
+  /** The customer's time zone: their default (or first) address's province; none: undefined. */
+  private async zoneFor(userId: string, correlationId: string): Promise<string | undefined> {
+    const user = servicesFrom(this.env).user;
+    if (user === undefined) return undefined;
+    const page = await user.listAddresses({ userId, page: { limit: 50 } }, { correlationId });
+    const home = page.items.find((a) => a.isDefault) ?? page.items[0];
+    return home === undefined ? undefined : zoneOf(home.address.province);
   }
 
   /**
