@@ -1,20 +1,30 @@
-import { deliveryServiceEvents, orderBookingEvents, userServiceEvents } from "@heydovo/contracts";
+import {
+  authSecurityEvents,
+  deliveryServiceEvents,
+  orderBookingEvents,
+  render,
+  TEMPLATES,
+  userServiceEvents,
+  walletPaymentsEvents,
+} from "@heydovo/contracts";
 import { buildEnvelope } from "@heydovo/sdk";
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { describe, expect, inject, it } from "vitest";
+import { describe, expect, inject, it, vi } from "vitest";
 
 import type { ConversationDO } from "../../src/conversation";
 import { hyperdriveConnect, insertRoute, postgresDb, touchConversation } from "../../src/db";
 import worker from "../../src/index";
 import { uuidv7 } from "../../src/lib/ids";
+import { RESET_CAP_CENTS, untilLabel } from "../../src/notices";
 import { runRetention } from "../../src/privacy";
 import { servicesFrom } from "../../src/services";
 import { newState, RETAIN_MS } from "../../src/state";
+import type { ConversationState } from "../../src/state";
 import { cancelConfirmed, runTool } from "../../src/tools";
 import type { ToolContext } from "../../src/tools";
 import type { UserProfile } from "../../src/types";
-import { silentLog } from "../helpers";
+import { silentLog, withSummary } from "../helpers";
 import type { Integration } from "./global-setup";
 
 /**
@@ -51,19 +61,29 @@ async function help(phone: string) {
   return stub;
 }
 
-async function deliver(body: unknown): Promise<string[]> {
+/** The inbox, and the private lanes only auth-security and the wallet send to (D-058). */
+const INBOX = "heydovo-local-agent-orchestrator";
+const FROM_AUTH = "heydovo-local-agent-orchestrator-from-auth-security";
+const FROM_WALLET = "heydovo-local-agent-orchestrator-from-wallet";
+
+async function deliver(body: unknown, queue = INBOX, attempts = 1): Promise<string[]> {
   const outcomes: string[] = [];
   await worker.queue(
     {
-      queue: "it",
+      queue,
       messages: [
         {
           id: uuidv7(),
           timestamp: new Date(),
           body: JSON.parse(JSON.stringify(body)) as unknown,
-          attempts: 1,
+          attempts,
           ack: () => outcomes.push("ack"),
-          retry: () => outcomes.push("retry"),
+          retry: (options?: { delaySeconds?: number }) =>
+            outcomes.push(
+              options?.delaySeconds === undefined
+                ? "retry"
+                : `retry ${String(options.delaySeconds)}s`,
+            ),
         },
       ],
       ackAll: () => undefined,
@@ -164,6 +184,7 @@ describe.skipIf(skip !== undefined)(`real bindings and database (${skip ?? "real
     });
     // The gateway's inbox: nothing consumes it in these tests, so its sends are read here.
     const sent: { idempotencyKey: string; text: string }[] = [];
+    const failed: { idempotencyKey: string; text: string }[] = [];
     let failNext = false;
     await runInDurableObject(stub, (instance: ConversationDO) => {
       const self = instance as unknown as { env: Env };
@@ -173,6 +194,7 @@ describe.skipIf(skip !== undefined)(`real bindings and database (${skip ?? "real
           send: (m: { idempotencyKey: string; data: { text: string } }) => {
             if (failNext) {
               failNext = false;
+              failed.push({ idempotencyKey: m.idempotencyKey, text: m.data.text });
               return Promise.reject(new Error("queue down"));
             }
             sent.push({ idempotencyKey: m.idempotencyKey, text: m.data.text });
@@ -181,11 +203,16 @@ describe.skipIf(skip !== undefined)(`real bindings and database (${skip ?? "real
         },
       } as unknown as Env;
     });
-    const stored = () =>
+    const stored = (prefix = "track:") =>
       runInDurableObject(stub, async (_i: ConversationDO, ctx) => [
-        ...(await ctx.storage.list<string>({ prefix: "track:" })).entries(),
+        ...(await ctx.storage.list<string>({ prefix })).entries(),
       ]);
-    return { stub, sent, stored, failSend: () => (failNext = true) };
+    /** Everything the Durable Object stores, as one string (to show a URL is kept nowhere). */
+    const everything = () =>
+      runInDurableObject(stub, async (_i: ConversationDO, ctx) =>
+        JSON.stringify([...(await ctx.storage.list()).entries()]),
+      );
+    return { stub, sent, failed, stored, everything, failSend: () => (failNext = true) };
   }
 
   const pickedUp = (orderId: string) =>
@@ -211,7 +238,7 @@ describe.skipIf(skip !== undefined)(`real bindings and database (${skip ?? "real
     const event = pickedUp(seed.orderId);
     // The link is made, then the send fails: retried, and the link is kept for the retry.
     c.failSend();
-    expect(await deliver(event)).toEqual(["retry"]);
+    expect(await deliver(event)).toEqual(["retry 10s"]);
     expect(c.sent).toEqual([]);
     const kept = await c.stored();
     expect(kept.map(([key]) => key)).toEqual([`track:${event.id}`]);
@@ -247,6 +274,242 @@ describe.skipIf(skip !== undefined)(`real bindings and database (${skip ?? "real
     expect(await deliver(pickedUp(seed.bookingId))).toEqual(["ack"]);
     expect(c.sent).toEqual([]);
     expect(await c.stored()).toEqual([]);
+  });
+
+  /** An event from auth-security or the wallet, as its outbox writes it (D-058). */
+  const fromLane = (def: unknown, data: Record<string, unknown>) =>
+    buildEnvelope(
+      def as never,
+      {
+        data,
+        actor: { kind: "system" },
+        correlationId: uuidv7(),
+        idempotencyKey: `it-${uuidv7()}`,
+      } as never,
+      () => Date.now(),
+    ) as { id: string; type: string };
+
+  const SHOPPER = "+16135550178";
+  /** The PIN notices' own person (seed.noticeUserId, Toronto): no other test makes them a link. */
+  const NOTICE_PHONE = "+16135550192";
+  const FAILED_TEXT =
+    "The payment for order P4825 didn't go through, so nothing was charged and the order won't go ahead. If you still want it, just tell me and I'll set it up again.";
+
+  it("D-158: pin.locked on auth-security's lane texts a pin_reset link from its real AgentApi; a retry after a failed send texts a fresh token of that link, once; the URL is kept nowhere; never from the inbox", async () => {
+    const c = await routed(NOTICE_PHONE, seed.noticeUserId, uuidv7(), "P4827");
+    const event = fromLane(authSecurityEvents["pin.locked"], {
+      userId: seed.noticeUserId,
+      attemptsLeft: 0,
+    });
+    // On the inbox it is retried into the dead-letter queue, never acted on (D-058).
+    expect(await deliver(event, INBOX)).toEqual(["retry 30s"]);
+    expect(c.sent).toEqual([]);
+    // The link is made, the send fails: retried a minute later, and the URL is not stored.
+    c.failSend();
+    expect(await deliver(event, FROM_AUTH)).toEqual(["retry 60s"]);
+    expect(c.sent).toEqual([]);
+    expect(c.failed).toHaveLength(1);
+    expect(await c.everything()).not.toContain("/l/");
+    // The retry asks again with the same key: the same link with a fresh token (the failed send's
+    // URL is dead), texted under a key of its own, so the gateway never drops it as a repeat.
+    expect(await deliver(event, FROM_AUTH)).toEqual(["ack"]);
+    expect(c.sent).toHaveLength(1);
+    const url = /https:\/\/heydovo\.test\/l\/[A-Za-z0-9_-]{43}/.exec(c.sent[0]?.text ?? "")?.[0];
+    if (url === undefined) throw new Error("no link texted");
+    expect(c.sent[0]?.text).toContain(`set a new PIN on this secure page: ${url} (expires in `);
+    expect(c.failed[0]?.text).not.toContain(url);
+    expect(c.sent[0]?.idempotencyKey).toMatch(new RegExp(`^ao-ev-${event.id}:[0-9a-f]{16}:out0$`));
+    expect(c.sent[0]?.idempotencyKey).not.toBe(c.failed[0]?.idempotencyKey);
+    expect(await c.everything()).not.toContain("/l/");
+    // A redelivery once sent is a duplicate: no new token, nothing texted.
+    expect(await deliver(event, FROM_AUTH)).toEqual(["ack"]);
+    expect(c.sent).toHaveLength(1);
+    // A second lock while that link lives: auth-security answers CONFLICT, nothing is texted.
+    const again = fromLane(authSecurityEvents["pin.locked"], {
+      userId: seed.noticeUserId,
+      attemptsLeft: 0,
+    });
+    expect(await deliver(again, FROM_AUTH)).toEqual(["ack"]);
+    expect(c.sent).toHaveLength(1);
+  });
+
+  it("D-158: pin.reset tells the cap and its end in the customer's own time zone (their address's province, not the store's); someone with no conversation gets nothing", async () => {
+    const c = await routed(NOTICE_PHONE, seed.noticeUserId, uuidv7(), "P4827");
+    const until = new Date(Date.now() + 24 * 3_600_000).toISOString();
+    const event = fromLane(authSecurityEvents["pin.reset"], {
+      userId: seed.noticeUserId,
+      spendHoldUntil: until,
+    });
+    expect(await deliver(event, FROM_AUTH)).toEqual(["ack"]);
+    const text = render(TEMPLATES["pin.reset_hold"], "en", {
+      capCents: RESET_CAP_CENTS,
+      until: untilLabel(until, "America/Toronto", "en", Date.now()),
+    }).text;
+    expect(c.sent).toEqual([{ idempotencyKey: `ao-ev-${event.id}:out0`, text }]);
+    const nobody = fromLane(authSecurityEvents["pin.reset"], {
+      userId: uuidv7(),
+      spendHoldUntil: until,
+    });
+    expect(await deliver(nobody, FROM_AUTH)).toEqual(["ack"]);
+    expect(c.sent).toHaveLength(1);
+    // After a SIM change the hold is longer than the cap (PIN payments blocked first): never told
+    // as a $50 limit.
+    const sim = fromLane(authSecurityEvents["pin.reset"], {
+      userId: seed.noticeUserId,
+      spendHoldUntil: new Date(Date.now() + 96 * 3_600_000).toISOString(),
+    });
+    expect(await deliver(sim, FROM_AUTH)).toEqual(["ack"]);
+    expect(c.sent).toHaveLength(1);
+  });
+
+  it("D-158: payment.failed on the wallet's lane is texted once order-booking has failed the order, once per order; a summary still waiting is withdrawn", async () => {
+    const c = await routed(SHOPPER, seed.shopperId, seed.failedOrderId, "P4825");
+    // After a message of the customer's own: a cancel offer now, a waiting summary later.
+    const pending = await runInDurableObject(c.stub, async (_i: ConversationDO, ctx) => {
+      const s = await ctx.storage.get<ConversationState>("state");
+      const pending = withSummary(Date.now()).state.pending;
+      if (s === undefined || pending === undefined) throw new Error("no state");
+      // First only a cancel offer for another order, which the customer's next message would answer.
+      s.pendingCancel = {
+        ref: "P4801",
+        refId: uuidv7(),
+        refundCents: 1549,
+        paidCents: 1549,
+        shownAt: Date.now(),
+        seq: s.seq,
+      };
+      s.history = [{ role: "user", content: "garri for pickup please" }];
+      s.historyAt = [Date.now()];
+      await ctx.storage.put("state", s);
+      return pending;
+    });
+    const failed = fromLane(walletPaymentsEvents["payment.failed"], {
+      userId: seed.shopperId,
+      refType: "order",
+      refId: seed.failedOrderId,
+      amountCents: 1549,
+      method: "link",
+      reasonCode: "too_many_declines",
+    });
+    expect(await deliver(failed, INBOX)).toEqual(["retry 30s"]);
+    expect(c.sent).toEqual([]);
+    const state = () =>
+      runInDurableObject(c.stub, async (_i: ConversationDO, ctx) =>
+        ctx.storage.get<ConversationState>("state"),
+      );
+    // Withdrawn before the text goes (D-158 item 3): even when the send fails and the event waits
+    // a minute for its retry, the customer's "yes" finds nothing to answer. A cancel offer alone:
+    c.failSend();
+    expect(await deliver(failed, FROM_WALLET)).toEqual(["retry 60s"]);
+    expect(c.sent).toEqual([]);
+    expect((await state())?.pendingCancel).toBeUndefined();
+    // A summary alone (shown meanwhile, after the customer's own message):
+    await runInDurableObject(c.stub, async (_i: ConversationDO, ctx) => {
+      const s = await ctx.storage.get<ConversationState>("state");
+      if (s === undefined) throw new Error("no state");
+      s.pending = { ...pending, seq: s.seq };
+      await ctx.storage.put("state", s);
+    });
+    c.failSend();
+    expect(await deliver(failed, FROM_WALLET)).toEqual(["retry 60s"]);
+    expect(c.sent).toEqual([]);
+    expect((await state())?.pending).toBeUndefined();
+    // P4825 is FAILED at order-booking (its real getStatus): texted, in the model's history.
+    expect(await deliver(failed, FROM_WALLET)).toEqual(["ack"]);
+    expect(c.sent).toEqual([{ idempotencyKey: `ao-ev-${failed.id}:out0`, text: FAILED_TEXT }]);
+    const after = await state();
+    expect(after?.history.at(-1)).toEqual({ role: "assistant", content: FAILED_TEXT });
+    // The waiting summary is withdrawn (D-158 item 3): no reply to this text, nor any later one,
+    // can approve it; only a summary sent after it can be.
+    expect(after?.pending).toBeUndefined();
+    expect(await deliver(failed, FROM_WALLET)).toEqual(["ack"]);
+    expect(c.sent).toHaveLength(1);
+    // Another payment.failed for the same order (a second event): not told twice, even once 60
+    // other marks have pushed this one out of the rolling `recent`.
+    await runInDurableObject(c.stub, async (_i: ConversationDO, ctx) => {
+      const s = await ctx.storage.get<ConversationState>("state");
+      if (s === undefined) throw new Error("no state");
+      s.recent = [...s.recent, ...Array.from({ length: 60 }, (_, i) => `ev:filler-${String(i)}`)];
+      await ctx.storage.put("state", s);
+    });
+    const twice = fromLane(walletPaymentsEvents["payment.failed"], {
+      userId: seed.shopperId,
+      refType: "order",
+      refId: seed.failedOrderId,
+      amountCents: 1549,
+      method: "link",
+      reasonCode: "async_payment_failed",
+    });
+    expect(await deliver(twice, FROM_WALLET)).toEqual(["ack"]);
+    expect(c.sent).toHaveLength(1);
+    // The customer answers "yes please": no summary waits, so no consent path approves anything.
+    const reply = await c.stub.receive({
+      phoneE164: SHOPPER,
+      correlationId: uuidv7(),
+      inbound: {
+        providerMessageId: `msg-${uuidv7()}`,
+        type: "text",
+        textRedacted: "yes please",
+        redactions: [],
+      },
+    });
+    expect(reply.path).not.toBe("consent_fast_path");
+    expect(reply.outgoing.map((m) => m.text).join(" ")).not.toContain("/l/");
+  });
+
+  it("D-158 item 5: payment.failed for an order still AWAITING_PAYMENT waits 60 s for order-booking, also on the last try; a CONFIRMED order is never told", async () => {
+    const c = await routed(SHOPPER, seed.shopperId, seed.awaitingOrderId, "P4826");
+    const waiting = fromLane(walletPaymentsEvents["payment.failed"], {
+      userId: seed.shopperId,
+      refType: "order",
+      refId: seed.awaitingOrderId,
+      amountCents: 1549,
+      method: "link",
+      reasonCode: "async_payment_failed",
+    });
+    expect(await deliver(waiting, FROM_WALLET)).toEqual(["retry 60s"]);
+    const logged = vi.spyOn(console, "log");
+    expect(await deliver(waiting, FROM_WALLET, 5)).toEqual(["retry 60s"]);
+    // The last delivery tells ops: an error, then the dead-letter queue.
+    expect(logged.mock.calls.map((call) => String(call[0])).join("\n")).toMatch(
+      /"level":"error","message":"payment_failed_unconfirmed"/,
+    );
+    logged.mockRestore();
+    expect(c.sent).toEqual([]);
+    // seed.orderId is CONFIRMED (its link was paid): the wallet's event fails nothing there.
+    const confirmed = await routed("+16135550161", seed.userId, seed.orderId, seed.orderRef);
+    const late = fromLane(walletPaymentsEvents["payment.failed"], {
+      userId: seed.userId,
+      refType: "order",
+      refId: seed.orderId,
+      amountCents: seed.orderTotalCents,
+      method: "link",
+      reasonCode: "too_many_declines",
+    });
+    expect(await deliver(late, FROM_WALLET)).toEqual(["ack"]);
+    expect(confirmed.sent).toEqual([]);
+  });
+
+  it("refund.issued is taken from the wallet's lane alone (D-058)", async () => {
+    const c = await routed(SHOPPER, seed.shopperId, seed.failedOrderId, "P4825");
+    const refund = fromLane(walletPaymentsEvents["refund.issued"], {
+      refundId: uuidv7(),
+      userId: seed.shopperId,
+      refType: "order",
+      refId: seed.failedOrderId,
+      amountCents: 899,
+      destination: "card",
+      reasonKind: "item_issue",
+    });
+    expect(await deliver(refund, INBOX)).toEqual(["retry 30s"]);
+    expect(c.sent).toEqual([]);
+    expect(await deliver(refund, FROM_WALLET)).toEqual(["ack"]);
+    expect(c.sent).toEqual([
+      {
+        idempotencyKey: `ao-ev-${refund.id}:out0`,
+        text: "I refunded $8.99 for order P4825 to your card. It can take 5 to 10 business days to show.",
+      },
+    ]);
   });
 
   it("cancel: order-booking's real refund quote, then the confirmed cancellation (full refund)", async () => {

@@ -385,7 +385,7 @@ const ZONES: Record<string, string> = {
   NT: "America/Yellowknife",
   NU: "America/Iqaluit",
 };
-const zoneOf = (province: string): string | undefined => ZONES[province];
+export const zoneOf = (province: string): string | undefined => ZONES[province];
 
 /** "Fri, Dec 4, 3:12 p.m. GMT-05:00": the model writes times in UTC, so it needs the offset. */
 export function localNow(now: number, zone: string): string {

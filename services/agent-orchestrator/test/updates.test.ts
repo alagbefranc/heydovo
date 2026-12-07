@@ -2,7 +2,7 @@ import { render, TEMPLATES } from "@heydovo/contracts";
 import { describe, expect, it } from "vitest";
 
 import * as db from "../src/db";
-import { commitHistory, newState, RETAIN_MS } from "../src/state";
+import { commitHistory, newState, RETAIN_MS, withOurText } from "../src/state";
 import { rememberRef } from "../src/tools";
 import { parseUpdate, relativeWhen, updateFor, wantsTrackLink } from "../src/updates";
 import type { UpdateEvent } from "../src/updates";
@@ -15,6 +15,7 @@ const event = (type: UpdateEvent["type"], data: Record<string, unknown>): Update
   id: "0193a4b2-0000-7000-8000-0000000000e1",
   type,
   correlationId: "0193a4b2-0000-7000-8000-0000000000c1",
+  occurredAt: new Date(NOW).toISOString(),
   refId: ORDER,
   data: { orderId: ORDER, ref: "D4821", ...data },
 });
@@ -194,6 +195,47 @@ describe("Durable Object history keeps 12 months at most (§22)", () => {
     );
     expect(state.history).toEqual([{ role: "user", content: "new" }]);
     expect(state.historyAt).toEqual([NOW]);
+  });
+});
+
+describe("a text our code sends outside a turn joins the model's history without two assistant messages in a row", () => {
+  const TEXT = "The payment for order D4821 didn't go through.";
+  it("after Dovo's own reply it joins that reply (not every chat template takes two in a row)", () => {
+    expect(
+      withOurText(
+        [
+          { role: "user", content: "garri please" },
+          { role: "assistant", content: "Here is your summary." },
+        ],
+        TEXT,
+      ),
+    ).toEqual([
+      { role: "user", content: "garri please" },
+      { role: "assistant", content: `Here is your summary.\n\n${TEXT}` },
+    ]);
+  });
+
+  it("after a person's message, a tool result or a tool call, or when joining would pass the relay's 8000 characters, it is a message of its own", () => {
+    const own = { role: "assistant" as const, content: TEXT };
+    const user = { role: "user" as const, content: "yes" };
+    expect(withOurText([user], TEXT)).toEqual([user, own]);
+    const call = {
+      role: "assistant" as const,
+      content: null,
+      tool_calls: [
+        { id: "c1", type: "function" as const, function: { name: "track", arguments: "{}" } },
+      ],
+    };
+    const result = { role: "tool" as const, tool_call_id: "c1", content: "{}" };
+    expect(withOurText([user, call, result], TEXT)).toEqual([user, call, result, own]);
+    const long = { role: "assistant" as const, content: "x".repeat(7_990) };
+    expect(withOurText([user, long], TEXT)).toEqual([user, long, own]);
+  });
+
+  it("with no message of the person's before it, the stored history drops it (it must start at a user message)", () => {
+    const state = newState();
+    commitHistory(state, withOurText([], TEXT), NOW);
+    expect(state.history).toEqual([]);
   });
 });
 
