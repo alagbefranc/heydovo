@@ -26,6 +26,9 @@ const PHONE = "+14165550173";
 const PIN = "482913";
 const HOUR = 60 * 60_000;
 const DAY = 24 * HOUR;
+// The card the approve page names: every pin_approve approval names one (D-156, owner
+// amendment 2026-12-07, item 5).
+const CARD = uuidv7();
 
 async function deps(options: { resetChecks?: ResetCheckSource } = {}): Promise<TestDeps> {
   const d = await testDeps({
@@ -80,7 +83,9 @@ describe("verifyPin", () => {
   it("with the right PIN uses the link once and records a one-time approval bound to it", async () => {
     const d = await deps();
     const { token, link } = await approveLink(d);
-    await expect(createHandlers(d).verifyPin({ token, pin: PIN }, meta())).resolves.toEqual({
+    await expect(
+      createHandlers(d).verifyPin({ token, pin: PIN, savedCardId: CARD }, meta()),
+    ).resolves.toEqual({
       ok: true,
     });
 
@@ -122,7 +127,7 @@ describe("verifyPin", () => {
     const d = await deps();
     const { token, link } = await approveLink(d);
     await expect(
-      createHandlers(d).verifyPin({ token, pin: "590417" }, meta()),
+      createHandlers(d).verifyPin({ token, pin: "590417", savedCardId: CARD }, meta()),
     ).rejects.toMatchObject({ code: "PIN_INCORRECT" });
     expect(d.store.links[0]?.usedAt).toBeUndefined();
     expect(d.pinStore.pins.get(link.userId)?.failedAttempts).toBe(1);
@@ -137,11 +142,15 @@ describe("verifyPin", () => {
     const { token, link } = await approveLink(d);
     const h = createHandlers(d);
     for (let i = 1; i < MAX_PIN_TRIES; i += 1) {
-      await expect(h.verifyPin({ token, pin: "590417" }, meta())).rejects.toMatchObject({
+      await expect(
+        h.verifyPin({ token, pin: "590417", savedCardId: CARD }, meta()),
+      ).rejects.toMatchObject({
         code: "PIN_INCORRECT",
       });
     }
-    await expect(h.verifyPin({ token, pin: "590417" }, meta())).rejects.toMatchObject({
+    await expect(
+      h.verifyPin({ token, pin: "590417", savedCardId: CARD }, meta()),
+    ).rejects.toMatchObject({
       code: "PIN_LOCKED",
     });
     expect(d.pinStore.pins.get(link.userId)?.lockedAt).toEqual(new Date(NOW));
@@ -158,7 +167,7 @@ describe("verifyPin", () => {
 
     const verifies = d.hasher.verifies;
     for (const pin of [PIN, "590417"]) {
-      await expect(h.verifyPin({ token, pin }, meta())).rejects.toMatchObject({
+      await expect(h.verifyPin({ token, pin, savedCardId: CARD }, meta())).rejects.toMatchObject({
         code: "PIN_LOCKED",
       });
     }
@@ -172,13 +181,15 @@ describe("verifyPin", () => {
     const h = createHandlers(d);
     const first = await approveLink(d, { userId });
     for (let i = 0; i < 4; i += 1) {
-      await expect(h.verifyPin({ token: first.token, pin: "590417" }, meta())).rejects.toThrow();
+      await expect(
+        h.verifyPin({ token: first.token, pin: "590417", savedCardId: CARD }, meta()),
+      ).rejects.toThrow();
     }
-    await h.verifyPin({ token: first.token, pin: PIN }, meta());
+    await h.verifyPin({ token: first.token, pin: PIN, savedCardId: CARD }, meta());
     const second = await approveLink(d, { userId });
-    await expect(h.verifyPin({ token: second.token, pin: "590417" }, meta())).rejects.toMatchObject(
-      { code: "PIN_INCORRECT" },
-    );
+    await expect(
+      h.verifyPin({ token: second.token, pin: "590417", savedCardId: CARD }, meta()),
+    ).rejects.toMatchObject({ code: "PIN_INCORRECT" });
     expect(d.pinStore.outbox.at(-1)?.data).toEqual({ userId, attemptsLeft: 4 });
   });
 
@@ -187,7 +198,9 @@ describe("verifyPin", () => {
     const userId = uuidv7();
     withPin(d, userId, { resetRequiredAt: new Date(NOW - HOUR) });
     const { token } = await approveLink(d, { userId });
-    await expect(createHandlers(d).verifyPin({ token, pin: PIN }, meta())).rejects.toMatchObject({
+    await expect(
+      createHandlers(d).verifyPin({ token, pin: PIN, savedCardId: CARD }, meta()),
+    ).rejects.toMatchObject({
       code: "PIN_RESET_REQUIRED",
     });
     expect(d.hasher.verifies).toBe(0);
@@ -208,7 +221,9 @@ describe("verifyPin", () => {
         until: kind === "sim_change" ? new Date(NOW + DAY) : undefined,
       }),
     );
-    await expect(createHandlers(d).verifyPin({ token, pin: PIN }, meta())).rejects.toMatchObject({
+    await expect(
+      createHandlers(d).verifyPin({ token, pin: PIN, savedCardId: CARD }, meta()),
+    ).rejects.toMatchObject({
       code,
     });
     expect(d.hasher.verifies).toBe(0);
@@ -227,7 +242,9 @@ describe("verifyPin", () => {
         until: new Date(NOW - DAY),
       }),
     );
-    await expect(createHandlers(d).verifyPin({ token, pin: PIN }, meta())).resolves.toEqual({
+    await expect(
+      createHandlers(d).verifyPin({ token, pin: PIN, savedCardId: CARD }, meta()),
+    ).resolves.toEqual({
       ok: true,
     });
   });
@@ -241,19 +258,25 @@ describe("verifyPin", () => {
     ); // prettier-ignore
     const h = createHandlers(d);
     const under = await approveLink(d, { userId, amountCents: 4250 });
-    await h.verifyPin({ token: under.token, pin: PIN }, meta());
+    await h.verifyPin({ token: under.token, pin: PIN, savedCardId: CARD }, meta());
     const over = await approveLink(d, { userId, amountCents: 751 });
-    await expect(h.verifyPin({ token: over.token, pin: PIN }, meta())).rejects.toMatchObject({
+    await expect(
+      h.verifyPin({ token: over.token, pin: PIN, savedCardId: CARD }, meta()),
+    ).rejects.toMatchObject({
       code: "PIN_RESET_HOLD",
     });
     const at = await approveLink(d, { userId, amountCents: 750 });
-    await expect(h.verifyPin({ token: at.token, pin: PIN }, meta())).resolves.toEqual({ ok: true });
+    await expect(
+      h.verifyPin({ token: at.token, pin: PIN, savedCardId: CARD }, meta()),
+    ).resolves.toEqual({ ok: true });
     // The refusal spent no hashing: two successes, two checks.
     expect(d.hasher.verifies).toBe(2);
 
     d.clock.advance(23 * HOUR);
     const after = await approveLink(d, { userId, amountCents: 9000 });
-    await expect(h.verifyPin({ token: after.token, pin: PIN }, meta())).resolves.toEqual({
+    await expect(
+      h.verifyPin({ token: after.token, pin: PIN, savedCardId: CARD }, meta()),
+    ).resolves.toEqual({
       ok: true,
     });
   });
@@ -266,10 +289,10 @@ describe("verifyPin", () => {
       block({ kind: "post_reset_cap", subjectId: userId, setAt: new Date(NOW - HOUR), until: new Date(NOW + 23 * HOUR) }),
     ); // prettier-ignore
     const h = createHandlers(d);
-    await h.verifyPin({ token: (await approveLink(d, { userId, amountCents: 5000 })).token, pin: PIN }, meta());
+    await h.verifyPin({ token: (await approveLink(d, { userId, amountCents: 5000 })).token, pin: PIN, savedCardId: CARD }, meta());
     d.clock.advance((APPROVAL_MINUTES + 1) * 60_000);
     const next = await approveLink(d, { userId, amountCents: 5000 });
-    await expect(h.verifyPin({ token: next.token, pin: PIN }, meta())).resolves.toEqual({ ok: true });
+    await expect(h.verifyPin({ token: next.token, pin: PIN, savedCardId: CARD }, meta())).resolves.toEqual({ ok: true });
   }); // prettier-ignore
 
   it("a voided approval gives its amount back to the cap", async () => {
@@ -280,10 +303,10 @@ describe("verifyPin", () => {
       block({ kind: "post_reset_cap", subjectId: userId, setAt: new Date(NOW - HOUR), until: new Date(NOW + 23 * HOUR) }),
     ); // prettier-ignore
     const h = createHandlers(d);
-    await h.verifyPin({ token: (await approveLink(d, { userId, amountCents: 5000 })).token, pin: PIN }, meta());
+    await h.verifyPin({ token: (await approveLink(d, { userId, amountCents: 5000 })).token, pin: PIN, savedCardId: CARD }, meta());
     for (const approval of d.pinStore.approvals) approval.voidedAt = new Date(NOW);
     const next = await approveLink(d, { userId, amountCents: 5000 });
-    await expect(h.verifyPin({ token: next.token, pin: PIN }, meta())).resolves.toEqual({ ok: true });
+    await expect(h.verifyPin({ token: next.token, pin: PIN, savedCardId: CARD }, meta())).resolves.toEqual({ ok: true });
   }); // prettier-ignore
 
   it("asks for the one-time code first where the first-spend rules say so", async () => {
@@ -294,14 +317,16 @@ describe("verifyPin", () => {
       lastVerifiedAt: new Date(NOW - 91 * DAY),
     });
     const { token } = await approveLink(d, { userId, otp: false });
-    await expect(createHandlers(d).verifyPin({ token, pin: PIN }, meta())).rejects.toMatchObject({
+    await expect(
+      createHandlers(d).verifyPin({ token, pin: PIN, savedCardId: CARD }, meta()),
+    ).rejects.toMatchObject({
       code: "OTP_REQUIRED",
     });
     expect(d.hasher.verifies).toBe(0);
     // The same with the code done on the link passes.
     const done = await approveLink(d, { userId, otp: true });
     await expect(
-      createHandlers(d).verifyPin({ token: done.token, pin: PIN }, meta()),
+      createHandlers(d).verifyPin({ token: done.token, pin: PIN, savedCardId: CARD }, meta()),
     ).resolves.toEqual({ ok: true });
   });
 
@@ -311,7 +336,7 @@ describe("verifyPin", () => {
     const hasher = fakeHasher(2);
     d.pinHasher = hasher;
     const { token, link } = await approveLink(d);
-    await createHandlers(d).verifyPin({ token, pin: PIN }, meta());
+    await createHandlers(d).verifyPin({ token, pin: PIN, savedCardId: CARD }, meta());
     expect(d.pinStore.pins.get(link.userId)).toMatchObject({
       pepperVersion: 2,
       pinHash: `fake:v2:${PIN}`,
@@ -319,7 +344,7 @@ describe("verifyPin", () => {
     expect(hasher.hashes).toBe(1);
     // A wrong PIN never re-hashes.
     const again = await approveLink(d, { userId: link.userId });
-    await expect(createHandlers(d).verifyPin({ token: again.token, pin: "590417" }, meta())).rejects.toThrow();
+    await expect(createHandlers(d).verifyPin({ token: again.token, pin: "590417", savedCardId: CARD }, meta())).rejects.toThrow();
     expect(hasher.hashes).toBe(1);
   }); // prettier-ignore
 
@@ -327,15 +352,15 @@ describe("verifyPin", () => {
     const d = await deps();
     const h = createHandlers(d);
     const unknown = "A".repeat(43);
-    await expect(h.verifyPin({ token: unknown, pin: PIN }, meta())).rejects.toMatchObject({ code: "LINK_INVALID" });
+    await expect(h.verifyPin({ token: unknown, pin: PIN, savedCardId: CARD }, meta())).rejects.toMatchObject({ code: "LINK_INVALID" });
     const setup = await addLink(d.store, { purpose: "setup" });
-    await expect(h.verifyPin({ token: setup.token, pin: PIN }, meta())).rejects.toMatchObject({ code: "LINK_INVALID" });
+    await expect(h.verifyPin({ token: setup.token, pin: PIN, savedCardId: CARD }, meta())).rejects.toMatchObject({ code: "LINK_INVALID" });
     const used = await approveLink(d);
     lastLink(d).usedAt = new Date(NOW - 1000);
-    await expect(h.verifyPin({ token: used.token, pin: PIN }, meta())).rejects.toMatchObject({ code: "LINK_USED" });
+    await expect(h.verifyPin({ token: used.token, pin: PIN, savedCardId: CARD }, meta())).rejects.toMatchObject({ code: "LINK_USED" });
     const expired = await approveLink(d);
     lastLink(d).expiresAt = new Date(NOW);
-    await expect(h.verifyPin({ token: expired.token, pin: PIN }, meta())).rejects.toMatchObject({ code: "LINK_EXPIRED" });
+    await expect(h.verifyPin({ token: expired.token, pin: PIN, savedCardId: CARD }, meta())).rejects.toMatchObject({ code: "LINK_EXPIRED" });
     const muse = await addLink(d.store, { purpose: "muse_link", otpVerifiedAt: new Date(NOW) });
     await expect(h.verifyPin({ token: muse.token, pin: PIN }, meta())).rejects.toMatchObject({ code: "UNAVAILABLE" });
     expect(d.hasher.verifies).toBe(0);
@@ -351,7 +376,9 @@ describe("verifyPin", () => {
       if (row !== undefined) row.usedAt = new Date(NOW);
       return original(work, access);
     };
-    await expect(createHandlers(d).verifyPin({ token, pin: PIN }, meta())).rejects.toMatchObject({
+    await expect(
+      createHandlers(d).verifyPin({ token, pin: PIN, savedCardId: CARD }, meta()),
+    ).rejects.toMatchObject({
       code: "LINK_USED",
     });
     expect(d.pinStore.approvals).toHaveLength(0);
@@ -363,7 +390,9 @@ describe("verifyPin", () => {
     const d = await deps();
     d.pinHasher = undefined;
     const { token } = await approveLink(d);
-    await expect(createHandlers(d).verifyPin({ token, pin: PIN }, meta())).rejects.toMatchObject({
+    await expect(
+      createHandlers(d).verifyPin({ token, pin: PIN, savedCardId: CARD }, meta()),
+    ).rejects.toMatchObject({
       code: "UNAVAILABLE",
     });
     expect(d.store.lookups).toHaveLength(0);
@@ -376,12 +405,12 @@ describe("verifyPin", () => {
     const d = await deps();
     const h = createHandlers(d);
     const { token } = await approveLink(d);
-    for (const input of [{ token, pin: "48291" + "37" }, { token, pin: PIN, extra: 1 }, { token }]) {
+    for (const input of [{ token, pin: "48291" + "37", savedCardId: CARD }, { token, pin: PIN, savedCardId: CARD, extra: 1 }, { token, savedCardId: CARD }, { token, pin: PIN, savedCardId: "card_1" }]) {
       await expect(h.verifyPin(input, meta())).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
     }
     d.pinStore.failNext = true;
-    await expect(h.verifyPin({ token, pin: PIN }, meta())).rejects.toMatchObject({ code: "UNAVAILABLE" });
-    await h.verifyPin({ token, pin: PIN }, meta());
+    await expect(h.verifyPin({ token, pin: PIN, savedCardId: CARD }, meta())).rejects.toMatchObject({ code: "UNAVAILABLE" });
+    await h.verifyPin({ token, pin: PIN, savedCardId: CARD }, meta());
     const id = String(d.pinStore.outbox[0]?.data["approvalId"]);
     const logs = d.logs.join("\n");
     for (const secret of [PIN, token, id, `fake:v1:${PIN}`]) expect(logs).not.toContain(secret);
@@ -595,11 +624,11 @@ describe("setPin", () => {
       await h.setPin({ token, pin: "590417", pinConfirm: "590417" }, meta());
       d.clock.advance(60_000);
       const noCode = await approveLink(d, { userId, otp: false });
-      await expect(h.verifyPin({ token: noCode.token, pin: "590417" }, meta())).rejects.toMatchObject({ code: "OTP_REQUIRED" });
+      await expect(h.verifyPin({ token: noCode.token, pin: "590417", savedCardId: CARD }, meta())).rejects.toMatchObject({ code: "OTP_REQUIRED" });
       const big = await approveLink(d, { userId, amountCents: 5001 });
-      await expect(h.verifyPin({ token: big.token, pin: "590417" }, meta())).rejects.toMatchObject({ code: "PIN_RESET_HOLD" });
+      await expect(h.verifyPin({ token: big.token, pin: "590417", savedCardId: CARD }, meta())).rejects.toMatchObject({ code: "PIN_RESET_HOLD" });
       const ok = await approveLink(d, { userId, amountCents: 5000 });
-      await expect(h.verifyPin({ token: ok.token, pin: "590417" }, meta())).resolves.toEqual({ ok: true });
+      await expect(h.verifyPin({ token: ok.token, pin: "590417", savedCardId: CARD }, meta())).resolves.toEqual({ ok: true });
     }); // prettier-ignore
 
     it("a reported SIM change blocks for 72 hours and the cap follows it; 90 days inactive adds the support check", async () => {
@@ -633,10 +662,14 @@ describe("with the real argon2id hasher", () => {
     expect(hasPinParams(stored?.pinHash ?? "")).toBe(true);
     expect(stored?.pinHash).not.toContain(PIN);
     const wrong = await approveLink(d, { userId: setup.link.userId });
-    await expect(h.verifyPin({ token: wrong.token, pin: "590417" }, meta())).rejects.toMatchObject({
+    await expect(
+      h.verifyPin({ token: wrong.token, pin: "590417", savedCardId: CARD }, meta()),
+    ).rejects.toMatchObject({
       code: "PIN_INCORRECT",
     });
-    await expect(h.verifyPin({ token: wrong.token, pin: PIN }, meta())).resolves.toEqual({
+    await expect(
+      h.verifyPin({ token: wrong.token, pin: PIN, savedCardId: CARD }, meta()),
+    ).resolves.toEqual({
       ok: true,
     });
   });
@@ -645,9 +678,15 @@ describe("with the real argon2id hasher", () => {
 describe("redeemApproval", () => {
   async function approved(d: TestDeps) {
     const { token, link } = await approveLink(d);
-    await createHandlers(d).verifyPin({ token, pin: PIN }, meta());
+    await createHandlers(d).verifyPin({ token, pin: PIN, savedCardId: CARD }, meta());
     const id = String(d.pinStore.outbox.at(-1)?.data["approvalId"]);
-    const bound = { userId: link.userId, refType: "order", refId: link.refId, amountCents: 4250 };
+    const bound = {
+      userId: link.userId,
+      refType: "order",
+      refId: link.refId,
+      amountCents: 4250,
+      savedCardId: CARD,
+    };
     return { id, bound };
   }
 
@@ -728,30 +767,90 @@ describe("redeemApproval", () => {
     await expect(h.redeemApproval({ approvalId: String(data["approvalId"]), bound, idempotencyKey: "hold:order-case" }, meta())).resolves.toEqual({ approved: true });
   }); // prettier-ignore
 
-  it("D-156: an approval with neither is redeemed only with neither (absent and 0 points are the same)", async () => {
+  it("D-156: an approval with no points is redeemed only with its card and no points (absent and 0 points are the same)", async () => {
     const d = await deps();
     const h = createHandlers(d);
     const { id, bound } = await approved(d);
-    expect(d.pinStore.approvals[0]).toMatchObject({ pointsUsed: 0, savedCardId: undefined });
+    expect(d.pinStore.approvals[0]).toMatchObject({ pointsUsed: 0, savedCardId: CARD });
     const data = d.pinStore.outbox.find((e) => e.type === "pin.verified")?.data ?? {};
     expect(data).not.toHaveProperty("pointsUsed");
-    expect(data).not.toHaveProperty("savedCardId");
+    expect(data["savedCardId"]).toBe(CARD);
     const key = "hold:order-plain";
-    for (const wrong of [{ pointsUsed: 1 }, { savedCardId: uuidv7() }]) {
-      await expect(h.redeemApproval({ approvalId: id, bound: { ...bound, ...wrong }, idempotencyKey: key }, meta())).rejects.toMatchObject({ code: "APPROVAL_INVALID" });
+    const { savedCardId: _card, ...noCard } = bound;
+    for (const wrong of [{ ...bound, pointsUsed: 1 }, { ...bound, savedCardId: uuidv7() }, noCard]) {
+      await expect(h.redeemApproval({ approvalId: id, bound: wrong, idempotencyKey: key }, meta())).rejects.toMatchObject({ code: "APPROVAL_INVALID" });
     }
     await expect(h.redeemApproval({ approvalId: id, bound: { ...bound, pointsUsed: 0 }, idempotencyKey: key }, meta())).resolves.toEqual({ approved: true });
     await expect(h.redeemApproval({ approvalId: id, bound, idempotencyKey: key }, meta())).resolves.toEqual({ approved: true });
+  }); // prettier-ignore
+
+  // The owner's amendment of 2026-12-07 (item 5): the page shows the card and names it, so an
+  // approval that names none is refused, never left to the wallet's default card. The contract's
+  // field stays optional (the shape is unchanged); the refusal is behaviour, before the PIN is read.
+  it("D-156: a pin_approve approval must name its card: without one it is VALIDATION_FAILED, before any hash, nothing counted, the link still usable", async () => {
+    const d = await deps();
+    const h = createHandlers(d);
+    const { token, link } = await approveLink(d);
+    for (const input of [{ token, pin: PIN }, { token, pin: "590417" }, { token, pin: PIN, pointsUsed: 2 }]) {
+      await expect(h.verifyPin(input, meta())).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
+    }
+    expect(d.hasher.verifies).toBe(0);
+    expect(pinOf(d, link.userId)).toMatchObject({ failedAttempts: 0, lockedAt: undefined });
+    expect(d.pinStore.approvals).toEqual([]);
+    expect(d.pinStore.outbox).toEqual([]);
+    expect(d.store.links.find((l) => l.id === link.id)?.usedAt).toBeUndefined();
+    await expect(h.verifyPin({ token, pin: PIN, savedCardId: CARD }, meta())).resolves.toEqual({ ok: true });
+    expect(d.pinStore.approvals[0]).toMatchObject({ savedCardId: CARD });
+  }); // prettier-ignore
+
+  // Its place in the order: the link's own refusals first (as before), then the card, then the
+  // one-time code and every PIN state.
+  it("D-156: the card check comes after the link's refusals and before the one-time code and the PIN state", async () => {
+    const d = await deps();
+    const h = createHandlers(d);
+    const used = await approveLink(d);
+    lastLink(d).usedAt = new Date(NOW - 1000);
+    await expect(h.verifyPin({ token: used.token, pin: PIN }, meta())).rejects.toMatchObject({ code: "LINK_USED" });
+    const expired = await approveLink(d);
+    lastLink(d).expiresAt = new Date(NOW);
+    await expect(h.verifyPin({ token: expired.token, pin: PIN }, meta())).rejects.toMatchObject({ code: "LINK_EXPIRED" });
+    const userId = uuidv7();
+    withPin(d, userId, { setAt: new Date(NOW - 200 * DAY), lastVerifiedAt: new Date(NOW - 91 * DAY) });
+    const noCode = await approveLink(d, { userId, otp: false });
+    await expect(h.verifyPin({ token: noCode.token, pin: PIN }, meta())).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
+    await expect(h.verifyPin({ token: noCode.token, pin: PIN, savedCardId: CARD }, meta())).rejects.toMatchObject({ code: "OTP_REQUIRED" });
+    // And before every PIN state: a locked account answers the same to a call that names no card.
+    const locked = uuidv7();
+    withPin(d, locked, { lockedAt: new Date(NOW - HOUR), failedAttempts: 5 });
+    const onLocked = await approveLink(d, { userId: locked });
+    await expect(h.verifyPin({ token: onLocked.token, pin: PIN }, meta())).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
+    await expect(h.verifyPin({ token: onLocked.token, pin: PIN, savedCardId: CARD }, meta())).rejects.toMatchObject({ code: "PIN_LOCKED" });
+    expect(d.hasher.verifies).toBe(0);
+  }); // prettier-ignore
+
+  // An approval given before 2026-12-07 could name no card: redeemApproval still binds it both
+  // ways, so it is redeemed only without a card, never with one.
+  it("D-156: an older approval that named no card is redeemed only without a card", async () => {
+    const d = await deps();
+    const h = createHandlers(d);
+    const { id, bound } = await approved(d);
+    const stored = d.pinStore.approvals[0];
+    if (stored === undefined) throw new Error("no approval");
+    stored.savedCardId = undefined;
+    const { savedCardId: _card, ...noCard } = bound;
+    const key = "hold:order-older";
+    await expect(h.redeemApproval({ approvalId: id, bound, idempotencyKey: key }, meta())).rejects.toMatchObject({ code: "APPROVAL_INVALID" });
+    await expect(h.redeemApproval({ approvalId: id, bound: noCard, idempotencyKey: key }, meta())).resolves.toEqual({ approved: true });
   }); // prettier-ignore
 
   it("D-156: points worth the whole amount are refused before any hash and the link stays usable; more than 3 are invalid", async () => {
     const d = await deps();
     const h = createHandlers(d);
     const { token } = await approveLink(d, { amountCents: 300 });
-    await expect(h.verifyPin({ token, pin: PIN, pointsUsed: 3 }, meta())).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
-    await expect(h.verifyPin({ token, pin: PIN, pointsUsed: 4 }, meta())).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
+    await expect(h.verifyPin({ token, pin: PIN, pointsUsed: 3, savedCardId: CARD }, meta())).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
+    await expect(h.verifyPin({ token, pin: PIN, pointsUsed: 4, savedCardId: CARD }, meta())).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
     expect(d.hasher.verifies).toBe(0);
-    await expect(h.verifyPin({ token, pin: PIN, pointsUsed: 2 }, meta())).resolves.toEqual({ ok: true });
+    await expect(h.verifyPin({ token, pin: PIN, pointsUsed: 2, savedCardId: CARD }, meta())).resolves.toEqual({ ok: true });
     expect(d.pinStore.approvals[0]).toMatchObject({ amountCents: 100, pointsUsed: 2 });
   }); // prettier-ignore
 
@@ -762,8 +861,8 @@ describe("redeemApproval", () => {
     withPin(d, userId);
     d.store.blocks.push(block({ kind: "post_reset_cap", subjectId: userId, setAt: new Date(NOW - HOUR), until: new Date(NOW + 23 * HOUR) }));
     const capped = await approveLink(d, { userId, amountCents: 5_100 });
-    await expect(h.verifyPin({ token: capped.token, pin: PIN }, meta())).rejects.toMatchObject({ code: "PIN_RESET_HOLD" });
-    await expect(h.verifyPin({ token: capped.token, pin: PIN, pointsUsed: 1 }, meta())).resolves.toEqual({ ok: true });
+    await expect(h.verifyPin({ token: capped.token, pin: PIN, savedCardId: CARD }, meta())).rejects.toMatchObject({ code: "PIN_RESET_HOLD" });
+    await expect(h.verifyPin({ token: capped.token, pin: PIN, pointsUsed: 1, savedCardId: CARD }, meta())).resolves.toEqual({ ok: true });
   }); // prettier-ignore
 
   it("D-156: a muse_link refuses the card and the points (VALIDATION_FAILED)", async () => {
@@ -791,7 +890,7 @@ describe("getSpendAllowance", () => {
     d.store.blocks.push(
       block({ kind: "post_reset_cap", subjectId: userId, setAt: new Date(NOW - HOUR), until: new Date(NOW + 23 * HOUR) }),
     );
-    await h.verifyPin({ token: (await approveLink(d, { userId, amountCents: 1200 })).token, pin: PIN }, meta());
+    await h.verifyPin({ token: (await approveLink(d, { userId, amountCents: 1200 })).token, pin: PIN, savedCardId: CARD }, meta());
     const capped = await h.getSpendAllowance({ userId }, meta());
     expect(capped).toEqual({
       walletApprovals: "capped", blockKind: "post_reset_cap", remainingCents: 3800, until: new Date(NOW + 23 * HOUR).toISOString(),
@@ -855,14 +954,14 @@ describe("the review fixes", () => {
     await h.setPin({ token: (await resetOf(d, userId)).token, pin: "590417", pinConfirm: "590417" }, meta());
     d.clock.advance(HOUR);
     const spend = await approveLink(d, { userId, amountCents: 5000 });
-    await h.verifyPin({ token: spend.token, pin: "590417" }, meta());
+    await h.verifyPin({ token: spend.token, pin: "590417", savedCardId: CARD }, meta());
     // The wallet redeems it (an approval that expired unredeemed would give its amount back).
-    await h.redeemApproval({ approvalId: approvedId(d), bound: { userId, refType: "order", refId: spend.link.refId, amountCents: 5000 }, idempotencyKey: "hold:cap-1" }, meta());
+    await h.redeemApproval({ approvalId: approvedId(d), bound: { userId, refType: "order", refId: spend.link.refId, amountCents: 5000, savedCardId: CARD }, idempotencyKey: "hold:cap-1" }, meta());
     d.clock.advance(HOUR);
     await h.setPin({ token: (await resetOf(d, userId)).token, pin: "730164", pinConfirm: "730164" }, meta());
     await expect(h.getSpendAllowance({ userId }, meta())).resolves.toMatchObject({ walletApprovals: "capped", remainingCents: 0 });
     const one = await approveLink(d, { userId, amountCents: 1 });
-    await expect(h.verifyPin({ token: one.token, pin: "730164" }, meta())).rejects.toMatchObject({ code: "PIN_RESET_HOLD" });
+    await expect(h.verifyPin({ token: one.token, pin: "730164", savedCardId: CARD }, meta())).rejects.toMatchObject({ code: "PIN_RESET_HOLD" });
     // Once the first cap ends, the second counts from its own start.
     d.clock.advance(22 * HOUR + 1);
     await expect(h.getSpendAllowance({ userId }, meta())).resolves.toMatchObject({ remainingCents: 5000 });
@@ -892,16 +991,16 @@ describe("the review fixes", () => {
     ];
     for (const [, spoil, restore] of cases) {
       const { token, link } = await approveLink(d, { userId });
-      await h.verifyPin({ token, pin: PIN }, meta());
-      const input = { approvalId: approvedId(d), bound: { userId, refType: "order", refId: link.refId, amountCents: 4250 }, idempotencyKey: `hold:${link.id}` };
+      await h.verifyPin({ token, pin: PIN, savedCardId: CARD }, meta());
+      const input = { approvalId: approvedId(d), bound: { userId, refType: "order", refId: link.refId, amountCents: 4250, savedCardId: CARD }, idempotencyKey: `hold:${link.id}` };
       spoil();
       await expect(h.redeemApproval(input, meta())).rejects.toMatchObject({ code: "APPROVAL_INVALID" });
       restore();
     }
     // A retry of a redemption already made is refused too while the account is frozen.
     const { token, link } = await approveLink(d, { userId });
-    await h.verifyPin({ token, pin: PIN }, meta());
-    const input = { approvalId: approvedId(d), bound: { userId, refType: "order", refId: link.refId, amountCents: 4250 }, idempotencyKey: "hold:retry-1" };
+    await h.verifyPin({ token, pin: PIN, savedCardId: CARD }, meta());
+    const input = { approvalId: approvedId(d), bound: { userId, refType: "order", refId: link.refId, amountCents: 4250, savedCardId: CARD }, idempotencyKey: "hold:retry-1" };
     await h.redeemApproval(input, meta());
     d.store.blocks.push(block({ kind: "frozen", subjectId: userId }));
     await expect(h.redeemApproval(input, meta())).rejects.toMatchObject({ code: "APPROVAL_INVALID" });
@@ -940,10 +1039,14 @@ describe("the review fixes", () => {
     const userId = uuidv7();
     const h = createHandlers(d);
     const first = await approveLink(d, { userId });
-    await expect(h.verifyPin({ token: first.token, pin: "590417" }, meta())).rejects.toThrow();
-    await h.verifyPin({ token: first.token, pin: PIN }, meta());
+    await expect(
+      h.verifyPin({ token: first.token, pin: "590417", savedCardId: CARD }, meta()),
+    ).rejects.toThrow();
+    await h.verifyPin({ token: first.token, pin: PIN, savedCardId: CARD }, meta());
     const second = await approveLink(d, { userId });
-    await expect(h.verifyPin({ token: second.token, pin: "590417" }, meta())).rejects.toThrow();
+    await expect(
+      h.verifyPin({ token: second.token, pin: "590417", savedCardId: CARD }, meta()),
+    ).rejects.toThrow();
     const keys = d.pinStore.outbox.map((e) => e.idempotencyKey);
     expect(new Set(keys).size).toBe(keys.length);
   });
@@ -973,8 +1076,8 @@ describe("the review fixes", () => {
     withPin(d, userId);
     const h = createHandlers(d);
     const { token, link } = await approveLink(d, { userId });
-    await h.verifyPin({ token, pin: PIN }, meta());
-    const input = { approvalId: approvedId(d), bound: { userId, refType: "order", refId: link.refId, amountCents: 4250 }, idempotencyKey: "hold:after-reset" };
+    await h.verifyPin({ token, pin: PIN, savedCardId: CARD }, meta());
+    const input = { approvalId: approvedId(d), bound: { userId, refType: "order", refId: link.refId, amountCents: 4250, savedCardId: CARD }, idempotencyKey: "hold:after-reset" };
     pinOf(d, userId).resetRequiredAt = new Date(NOW);
     await h.setPin({ token: (await resetOf(d, userId)).token, pin: "590417", pinConfirm: "590417" }, meta());
     expect(pinOf(d, userId).resetRequiredAt).toBeUndefined();

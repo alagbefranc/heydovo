@@ -348,7 +348,10 @@ export const walletPaymentsMethods = defineMethods("wallet-payments-service", {
       part: PaymentPart.optional(),
       /**
        * The saved card the customer chose on the payment page, for this order only (D-089; the
-       * Vault's id, never Stripe's). Absent: the default card. Additive, step 12.
+       * Vault's id, never Stripe's). Additive, step 12. Pass the approval's `savedCardId` from
+       * `pin.verified`: every approval names its card since D-156's owner amendment of 2026-12-07,
+       * and is redeemed only with that card, so a hold without one is never placed (APPROVAL_INVALID,
+       * unless the wallet's earlier checks refuse it first).
        */
       savedCardId: Uuid.optional(),
       /**

@@ -22,6 +22,8 @@ const PHONE = "+14165550173";
 const PIN = "482913";
 const NEW_PIN = "730591";
 const MIN = 60_000;
+// The card a pin_approve approval names (D-156, owner amendment 2026-12-07, item 5).
+const CARD = uuidv7();
 const HOUR = 60 * MIN;
 const noRef = { refType: undefined, refId: undefined, amountCents: undefined };
 
@@ -238,7 +240,7 @@ describe("a vault link's wrong tries (D-156 items 10 and 13)", () => {
     expect(failures(d, userId)).toBe(3);
     // A right PIN on the approve page keeps them too.
     const approve = await addLink(d.store, { userId, purpose: "pin_approve", expiresAt: new Date(NOW + 10 * MIN), otpVerifiedAt: new Date(NOW - 1000) });
-    await expect(h.verifyPin({ token: approve.token, pin: PIN }, meta())).resolves.toEqual({ ok: true });
+    await expect(h.verifyPin({ token: approve.token, pin: PIN, savedCardId: CARD }, meta())).resolves.toEqual({ ok: true });
     expect(failures(d, userId)).toBe(3);
     // So the link gives at most 4 wrong tries that do not lock: the fifth locks.
     await expect(h.verifyVaultPin({ token, pin: "000000", action: "open" }, meta())).rejects.toMatchObject({ code: "PIN_INCORRECT" });

@@ -73,7 +73,10 @@ export const authSecurityEvents = defineEvents({
       /** The card amount the PIN approved: the link's amount less 100 cents a point used (D-156). */
       amountCents: PositiveCents,
       summaryHash: SummaryHash,
-      /** The saved card chosen on the page for this order; absent: the default card (D-156, D-089). */
+      /**
+       * The saved card chosen on the page for this order (D-156, D-089). Optional in the schema;
+       * `verifyPin` approves nothing without it since the owner's amendment of 2026-12-07.
+       */
       savedCardId: Uuid.optional(),
       /** The Dovo Points the PIN approved, at most 3; absent means 0 (D-156, D-102). */
       pointsUsed: z.int().min(0).max(3).optional(),

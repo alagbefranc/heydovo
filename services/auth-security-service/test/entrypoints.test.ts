@@ -27,6 +27,8 @@ import { claimsFor, meta, newLinkToken, newSigningKey, signEs256 } from "./helpe
  * them; each with only its own methods, and the Worker's real configuration failing closed.
  */
 
+const CARD = uuidv7();
+
 const EXPECTED: Record<string, readonly string[]> = {
   SecurePagesApi: [
     "addEmail",
@@ -463,7 +465,7 @@ describe("the real configuration over RPC", () => {
     const ctx = createExecutionContext();
     const api = new SecurePagesApi(ctx, noPepper);
     await expect(
-      api.verifyPin({ token: newLinkToken(), pin: "590417" }, meta()),
+      api.verifyPin({ token: newLinkToken(), pin: "590417", savedCardId: CARD }, meta()),
     ).rejects.toMatchObject({ code: "UNAVAILABLE" });
     await expect(
       api.setPin({ token: newLinkToken(), pin: "590417", pinConfirm: "590417" }, meta()),
