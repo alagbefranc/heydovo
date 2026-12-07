@@ -27,6 +27,13 @@ describe("the Worker", () => {
     ).toBe(405);
   });
 
+  it("without Blooio's secret its route does not exist, whatever the method (D-162)", async () => {
+    expect(
+      (await call(new Request("https://gateway.test/webhooks/blooio", { method: "POST" }))).status,
+    ).toBe(404);
+    expect((await call(new Request("https://gateway.test/webhooks/blooio"))).status).toBe(404);
+  });
+
   it("refuses a badly signed webhook with the configured key, before any database work", async () => {
     const good = await signedRequest(inbound());
     const forged = new Request(good.url, {

@@ -6,8 +6,9 @@ import type { Envelope } from "@heydovo/contracts";
  * as actor kind `system`: neither acts for a known person (docs/RLS_POLICIES.md).
  */
 
-export type Channel = "sms" | "rcs" | "whatsapp";
-export type DeliveredChannel = "rcs" | "sms" | "mms" | "whatsapp";
+/** `imessage`: the Blooio iMessage line (D-162). */
+export type Channel = "sms" | "rcs" | "whatsapp" | "imessage";
+export type DeliveredChannel = "rcs" | "sms" | "mms" | "whatsapp" | "imessage";
 export type InboundType = "text" | "button" | "list" | "media";
 export type Priority = "high" | "normal" | "low";
 export type OutboundStatus =

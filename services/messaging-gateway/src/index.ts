@@ -2,6 +2,7 @@ import { SETTINGS_DEFAULTS } from "@heydovo/contracts";
 import { WorkerEntrypoint } from "cloudflare:workers";
 
 import { kvAlerter } from "./alerts";
+import { importBlooioSecret } from "./blooio-verify";
 import { Config } from "./config";
 import { hyperdriveConnect, postgresDb, postgresRelayStore, postgresStore } from "./db";
 import { correlationIdFrom } from "./lib/correlation";
@@ -22,12 +23,14 @@ import { desiredFor, driftDue, runDriftCheck } from "./settings";
 import type { DriftDeps } from "./settings";
 import { telnyxSender } from "./telnyx-send";
 import { importPublicKey } from "./verify";
-import { handleWebhook, sweepMedia } from "./webhook";
+import { handleBlooioWebhook, handleWebhook, sweepMedia } from "./webhook";
 
 /**
  * messaging-gateway, step 8 slices 1 and 2: receiving and sending (CLAUDE.md).
  * - `POST /webhooks/messaging`: the messaging profile's webhook (src/webhook.ts): inbound messages
  *   and the receipts of our sends.
+ * - `POST /webhooks/blooio`: the Blooio iMessage line's webhook (D-162; src/webhook.ts
+ *   `handleBlooioWebhook`): customers' iMessages, behind IMESSAGE_ENABLED.
  * - `GET /health`.
  * - queue: this service's inbox: `message.send` (src/outbound.ts) and, slice 6, `user.closed`
  *   (erasure, src/privacy.ts; D-119).
@@ -52,6 +55,7 @@ import { handleWebhook, sweepMedia } from "./webhook";
 const ERASURE_RETRY_SECONDS = 900;
 
 const keys = new WeakMap<object, Promise<CryptoKey>>();
+const blooioKeys = new WeakMap<object, Promise<CryptoKey>>();
 
 const publishNow = (env: Env, log: Logger) =>
   publishAndReport(
@@ -259,6 +263,33 @@ export default {
           200,
           correlationId,
         );
+      }
+      if (pathname === "/webhooks/blooio") {
+        // Without the secret the route does not exist, whatever the method (D-162 reading 8).
+        const secret = config.BLOOIO_WEBHOOK_SECRET;
+        if (secret === undefined) throw notFound();
+        if (request.method !== "POST") throw methodNotAllowed();
+        let key = blooioKeys.get(env);
+        if (key === undefined) {
+          key = importBlooioSecret(secret);
+          blooioKeys.set(env, key);
+        }
+        const response = await handleBlooioWebhook(
+          {
+            store: postgresStore(hyperdriveConnect(env.HYPERDRIVE)),
+            now: () => Date.now(),
+            log,
+            optOutKey: config.OPT_OUT_HASH_KEY,
+            limiter: env.RATE_LIMIT_INBOUND,
+            enabled: config.IMESSAGE_ENABLED === "true",
+            key: await key,
+            channelId: config.BLOOIO_CHANNEL_ID,
+          },
+          request,
+          correlationId,
+        );
+        if (response.status === 200) publishLater(env, ctx, log);
+        return response;
       }
       if (pathname !== "/webhooks/messaging") throw notFound();
       if (request.method !== "POST") throw methodNotAllowed();

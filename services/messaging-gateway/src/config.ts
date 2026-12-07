@@ -17,7 +17,17 @@ import { BaseEnv } from "./lib/env";
  * - WHATSAPP_TEMPLATES: the approved WhatsApp templates, a var (JSON): template key → language →
  *   `{ name, vars }`, `vars` naming message.send's templateVars in the template's order. Empty
  *   (`{}`) until Meta approves one; then no template is sent.
+ * - IMESSAGE_ENABLED (D-162): "true" or "false" (the default), a var. Off, the three Blooio values
+ *   are optional; on, each is required. BLOOIO_LINE_API_KEY and BLOOIO_WEBHOOK_SECRET are secrets
+ *   (the line's own key, never the build tool's `BLOOIO_API_KEY`, D-160); BLOOIO_CHANNEL_ID, the
+ *   line's `ch_…` id, a var. With the flag off and the secret set, the route verifies and takes
+ *   nothing; without the secret it answers 404.
  */
+const BLOOIO_REQUIRED = [
+  "BLOOIO_LINE_API_KEY",
+  "BLOOIO_WEBHOOK_SECRET",
+  "BLOOIO_CHANNEL_ID",
+] as const;
 const TemplateRef = z.object({
   name: z.string().regex(/^[a-z0-9_]{1,512}$/),
   vars: z.array(z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,39}$/)).max(20),
@@ -42,6 +52,10 @@ const json = <T extends z.ZodType>(schema: T) =>
     })
     .pipe(schema);
 
+/** An optional value where `""` (a placeholder) counts as unset, so it never stops the Worker. */
+const unsetIfEmpty = <T extends z.ZodType>(schema: T) =>
+  z.preprocess((value) => (value === "" ? undefined : value), schema.optional());
+
 export const Config = BaseEnv.extend({
   TELNYX_PUBLIC_KEY: z.string().regex(/^[A-Za-z0-9+/]{43}=$/),
   OPT_OUT_HASH_KEY: z.string().regex(/^[\x21-\x7e]{32,512}$/),
@@ -53,6 +67,15 @@ export const Config = BaseEnv.extend({
     .regex(/^[A-Za-z0-9_-]{0,128}$/)
     .default(""),
   WHATSAPP_TEMPLATES: json(WhatsAppTemplates).default({}),
+  IMESSAGE_ENABLED: z.enum(["true", "false"]).default("false"),
+  BLOOIO_LINE_API_KEY: unsetIfEmpty(z.string().regex(/^[\x21-\x7e]{20,512}$/)),
+  BLOOIO_WEBHOOK_SECRET: unsetIfEmpty(z.string().regex(/^[\x21-\x7e]{16,512}$/)),
+  BLOOIO_CHANNEL_ID: unsetIfEmpty(z.string().regex(/^ch_[A-Za-z0-9_-]{1,120}$/)),
+}).superRefine((env, ctx) => {
+  if (env.IMESSAGE_ENABLED !== "true") return;
+  for (const name of BLOOIO_REQUIRED) {
+    if (env[name] === undefined) ctx.addIssue({ code: "custom", path: [name], message: "missing" });
+  }
 });
 
 export type Config = z.output<typeof Config>;
