@@ -14,6 +14,7 @@ import { publish } from "./publisher";
 import { servicesFrom } from "./services";
 import { isUpdateType, parseUpdate, waitsForOrderBooking } from "./updates";
 import type { StatusFacts } from "./updates";
+import { parseVerified } from "./vault";
 
 export { ConversationDO } from "./conversation";
 
@@ -27,6 +28,8 @@ export { ConversationDO } from "./conversation";
  * - `user.closed` → erasure (src/privacy.ts), whatever the flag;
  * - order.*, booking.*, delivery.*, refund.issued and payment.failed → a templated update
  *   (src/updates.ts); pin.locked and pin.reset → a notice to the person (src/notices.ts);
+ * - `user.verified` → the Vault offer after sign-up (src/vault.ts; D-158 item 1, behind
+ *   VAULT_ENABLED, dormant until user-service accepts VAULT_OFFERED);
  * - anything else: acked, logged by type.
  * The Worker has no route and no RPC entrypoint yet (the voice session is step 21).
  * With AGENT_ENABLED off (the default; on only for staging, D-139) nothing is sent to anyone.
@@ -106,6 +109,10 @@ export default {
           }
           if (isNoticeType(type)) {
             await handleNotice(message, env, config, log);
+            return;
+          }
+          if (type === "user.verified") {
+            await handleVerified(message, env, config, log);
             return;
           }
           if (type === "message.received") {
@@ -307,6 +314,44 @@ async function handleNotice(
     log.info("notice", { type: event.type, outcome: out });
   }
   if (keys.length === 0) log.info("notice_no_conversation", { type: event.type });
+  message.ack();
+}
+
+/**
+ * D-158 item 1: the Vault offer right after sign-up, to each conversation of the person
+ * (`agent.conversations`). Either flag off (AGENT_ENABLED, VAULT_ENABLED: D-158 item 2), an event
+ * over 30 minutes old (no longer "right after"), or one that breaks its contract: acked, nothing
+ * offered. The ConversationDO offers only once user-service accepts VAULT_OFFERED (step 8).
+ */
+async function handleVerified(
+  message: QueueMessage,
+  env: Env,
+  config: Config,
+  log: Logger,
+): Promise<void> {
+  const event = parseVerified(message.body);
+  if (event === undefined || "invalid" in event) {
+    log.warn("event_invalid", { fields: event === undefined ? [] : event.invalid });
+    message.ack();
+    return;
+  }
+  if (config.AGENT_ENABLED !== "true" || config.VAULT_ENABLED !== "true") {
+    message.ack();
+    return;
+  }
+  if (isStale(event.occurredAt, Date.now())) {
+    staleLog(log, "user.verified", message.attempts);
+    message.ack();
+    return;
+  }
+  const db = postgresDb(hyperdriveConnect(env.HYPERDRIVE));
+  const keys = await db.transaction((tx) => conversationsOf(tx, event.userId));
+  for (const key of keys) {
+    const stub = env.CONVERSATIONS.get(env.CONVERSATIONS.idFromString(key));
+    const out = await stub.offerVault({ event });
+    log.info("vault_offer", { outcome: out });
+  }
+  if (keys.length === 0) log.info("vault_offer_no_conversation");
   message.ack();
 }
 

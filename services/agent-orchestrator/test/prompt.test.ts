@@ -58,7 +58,7 @@ describe("prompt assembly", () => {
   });
 
   it("summary_changed (D-152): a new draft of the same order or booking at once, approved again", () => {
-    expect(PROMPT_VERSION).toBe("2026-12-07.1");
+    expect(PROMPT_VERSION).toBe("2026-12-07.2");
     const prompt = systemPrompt("en");
     expect(prompt).toMatch(/summary_changed[^\n]*Our system makes a new draft[^\n]*itself/);
     expect(prompt).toMatch(

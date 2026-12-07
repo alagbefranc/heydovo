@@ -12,7 +12,18 @@ export interface Outgoing {
   linkButton?: { label: string; url: string };
   /** The template it came from, or "model" for a reply that passed the reply filter. */
   source: TemplateKey | "model";
+  /**
+   * The `message.send` idempotency key, when it must name the message's own content: a secure link
+   * a retried turn re-keys (a fresh token, the earlier one dead), whose new text the gateway would
+   * otherwise drop as a repeat of the first (`withUrlDigest`, src/notices.ts). Otherwise the
+   * turn's key and the message's place (`sendKeyFor`).
+   */
+  sendKey?: string;
 }
+
+/** A message's `message.send` key: its own, or `<turn key>:out<index>`. */
+export const sendKeyFor = (message: Outgoing, keyBase: string, index: number): string =>
+  message.sendKey ?? `${keyBase}:out${String(index)}`;
 
 export function fromTemplate(
   key: TemplateKey,

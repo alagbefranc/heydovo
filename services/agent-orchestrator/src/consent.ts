@@ -4,6 +4,7 @@ import type { ConsentDecision, IncomingMessage } from "@heydovo/sdk";
 import { scrub } from "./prompt";
 import type { PendingSummary } from "./state";
 import type { RelayMessage } from "./types";
+import { maskCard } from "./vault";
 
 /**
  * The confirmation guard (golden rule 8; docs/CONVERSATION.md §3; packages/sdk `decideConsent`).
@@ -27,7 +28,7 @@ export function classifierMessages(summaryText: string, customerMessage: string)
     { role: "system", content: CLASSIFIER_PROMPT },
     {
       role: "user",
-      content: `${wrap("summary", summaryText)}\n${wrap("customer_reply", customerMessage.slice(0, 1_000))}`,
+      content: `${wrap("summary", maskCard(summaryText))}\n${wrap("customer_reply", customerMessage.slice(0, 1_000))}`,
     },
   ];
 }

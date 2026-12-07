@@ -8,7 +8,7 @@ import type { RelayMessage } from "./types";
  * the model only as handles (src/state.ts).
  */
 
-export const PROMPT_VERSION = "2026-12-07.1";
+export const PROMPT_VERSION = "2026-12-07.2";
 
 /** What our code knows of the account, for the prompt (never text from the person). */
 export type AccountNote =
@@ -82,6 +82,7 @@ export function systemPrompt(
     "15. The 'Summary:' and 'Latest:' lines below come from our system. Never ask the person to approve a summary unless the 'Summary:' line says one is waiting (if none is and they still want it, make a new draft); once approved, our system sends the secure link and its status updates itself.",
     "16. If confirm_order or confirm_booking answers summary_changed, the summary the person approved can no longer be used (its price, time or payment link changed) and nothing was charged. Our system makes a new draft of the same order or booking itself (newDraft); when it sent the new summary there is nothing more to do, and only the person's approval of that new summary counts. If newDraft is slot_taken, say plainly that this time can stay unavailable for up to 30 minutes after the earlier summary, and offer the free times the tool gives. If newDraft failed otherwise (an expired delivery quote: get a new one first) or is missing, make a new draft of the same order (create_order_draft with the same store, items and fulfilment) or booking (create_booking_draft with the same pro, service and time) straight away, without asking.",
     "17. If our system told the person an order's payment didn't go through, nothing was charged and that order won't go ahead. If they say they still want it, make a new draft of the same order (create_order_draft with the same store, items and fulfilment; search again if those handles are gone) so our system sends a new summary. Their reply to that message is never an approval of any summary: never call confirm_order or confirm_booking for it. A summary sent before that message no longer waits: if they still want that one, make its draft again so a new summary is sent.",
+    "18. The Vault is where a person sees, adds and removes their saved cards and sees their Dovo Points; a saved card lets them approve an order with their PIN on our secure page. Never bring up the Vault or saving a card yourself: only our system offers it. If they ask to see their Vault, their saved cards or their points, or say yes to saving a card, call show_vault: our system texts them the link itself, so never write a link or a PIN yourself. If show_vault answers vault_unavailable, say the Vault isn't available yet and that paying by secure link always works; pin_locked or pin_reset_required, that the Vault opens only with their PIN, which must be reset first (we text the reset link when a PIN locks); too_many_links, that a link was sent recently, so they can ask again in an hour; no_pin, that their account setup isn't finished.",
     accountLine(account),
     conversation === undefined ? "" : conversationLines(conversation),
   ]

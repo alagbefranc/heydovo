@@ -9,10 +9,14 @@ import { BaseEnv } from "./lib/env";
  * relay, which holds the Telnyx key (D-078 rule 1).
  * - AGENT_ENABLED: the feature flag; anything but "true" acks every message and sends nothing.
  * - HEYDOVO_NUMBER_E164: our own number, the one phone number the reply filter lets through.
+ * - VAULT_ENABLED (D-158 item 2): the Vault in the conversation (the `vault` link and the offer
+ *   after sign-up); anything but "true" texts neither. On for staging only, off in production until
+ *   the wallet caps declined card setups per customer.
  */
 export const Config = BaseEnv.extend({
   AGENT_ENABLED: z.enum(["true", "false"]).default("false"),
   HEYDOVO_NUMBER_E164: E164,
+  VAULT_ENABLED: z.enum(["true", "false"]).default("false"),
 });
 
 export type Config = z.output<typeof Config>;

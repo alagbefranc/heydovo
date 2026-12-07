@@ -490,6 +490,87 @@ describe.skipIf(skip !== undefined)(`real bindings and database (${skip ?? "real
     expect(confirmed.sent).toEqual([]);
   });
 
+  /** A verified customer's profile, as user-service's getByPhone gives it to a turn. */
+  const vaultContext = (userId: string, services = servicesFrom(env)): ToolContext => ({
+    state: newState(),
+    services,
+    now: Date.now(),
+    correlationId: uuidv7(),
+    keyBase: `ao-it-${uuidv7()}`,
+    message: { seq: 1, text: "show me my vault", at: Date.now() } as never,
+    classify: () => Promise.resolve(undefined),
+    profile: () =>
+      Promise.resolve({
+        userId,
+        language: "en",
+        status: "active",
+        onboardingStep: "VERIFIED",
+        verifiedAt: new Date().toISOString(),
+        frozen: false,
+      } satisfies UserProfile),
+    outgoing: [],
+    routes: [],
+    log: silentLog,
+  });
+
+  it("step 7c: show_vault texts the Vault link the real wallet gets from auth-security (15 minutes), never to the model; a redelivered turn re-keys it", async () => {
+    const ctx = vaultContext(seed.vaultUserId);
+    const out = await runTool("show_vault", "{}", ctx);
+    expect(out).toEqual({ result: { ok: true, status: "link_sent" }, endTurn: true });
+    expect(JSON.stringify(out)).not.toContain("/l/");
+    expect(ctx.outgoing).toHaveLength(1);
+    expect(ctx.outgoing[0]?.source).toBe("vault.link");
+    const url = ctx.outgoing[0]?.linkButton?.url ?? "none";
+    expect(url).toMatch(/^https:\/\/heydovo\.test\/l\/[A-Za-z0-9_-]{43}$/);
+    expect(ctx.outgoing[0]?.text).toContain(
+      `Here's your Vault, with your saved cards and Dovo Points: ${url} (expires in `,
+    );
+    expect(ctx.outgoing[0]?.text).toMatch(/\(expires in 1[45] min\)/);
+    // The same inbound message again (the turn redelivered): the same link with a fresh token.
+    const again: ToolContext = { ...ctx, outgoing: [] };
+    expect((await runTool("show_vault", "{}", again)).result).toEqual({
+      ok: true,
+      status: "link_sent",
+    });
+    const second = again.outgoing[0]?.linkButton?.url ?? "none";
+    expect(second).toMatch(/^https:\/\/heydovo\.test\/l\/[A-Za-z0-9_-]{43}$/);
+    expect(second).not.toBe(url);
+  });
+
+  it("step 7c: a locked PIN keeps the Vault closed (pin_locked, nothing texted); VAULT_ENABLED off asks nothing", async () => {
+    const locked = vaultContext(seed.lockedUserId);
+    expect((await runTool("show_vault", "{}", locked)).result).toEqual({
+      ok: false,
+      error: "pin_locked",
+    });
+    expect(locked.outgoing).toEqual([]);
+    const off = vaultContext(seed.vaultUserId, servicesFrom({ ...env, VAULT_ENABLED: "false" }));
+    expect((await runTool("show_vault", "{}", off)).result).toEqual({
+      ok: false,
+      error: "vault_unavailable",
+    });
+    expect(off.outgoing).toEqual([]);
+  });
+
+  it("step 7c: user.verified offers the Vault only once user-service moves the person to VAULT_OFFERED; the real one refuses it until step 8, so nothing is sent", async () => {
+    const c = await routed("+16135550193", seed.vaultUserId, uuidv7(), "P4829");
+    const verified = fromLane(userServiceEvents["user.verified"], {
+      userId: seed.vaultUserId,
+      verifiedAt: new Date().toISOString(),
+    });
+    // user-service publishes to this service's inbox: on a lane it is refused (D-058).
+    expect(await deliver(verified, FROM_AUTH)).toEqual(["retry 30s"]);
+    const logged = vi.spyOn(console, "log");
+    expect(await deliver(verified, INBOX)).toEqual(["ack"]);
+    expect(logged.mock.calls.map((call) => String(call[0])).join("\n")).toMatch(
+      /"outcome":"not_offered"[^\n]*"message":"vault_offer"/,
+    );
+    logged.mockRestore();
+    expect(c.sent).toEqual([]);
+    // Nothing of the refused offer is left in the conversation.
+    expect(await c.everything()).not.toContain("vault-offer");
+  });
+
   it("refund.issued is taken from the wallet's lane alone (D-058)", async () => {
     const c = await routed(SHOPPER, seed.shopperId, seed.failedOrderId, "P4825");
     const refund = fromLane(walletPaymentsEvents["refund.issued"], {

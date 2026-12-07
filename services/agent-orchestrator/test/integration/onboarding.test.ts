@@ -172,6 +172,15 @@ describe.skipIf(skip !== undefined)(
       expect(out).toMatchObject({ result: { ok: true, status: "link_sent" }, endTurn: true });
       expect(ready.outgoing.map((m) => m.source)).toEqual(["onboarding.setup_link"]);
       expect(ready.outgoing[0]?.text).toContain("https://heydovo.test/l/");
+      // Sent under a key naming the link: a redelivered turn re-keys the link, and its new text
+      // must not be dropped by the gateway as a repeat of the first.
+      expect(ready.outgoing[0]?.sendKey).toMatch(/^.+:setup:[0-9a-f]{16}$/);
+      // Once per turn: a second call in the same turn would re-key the link just texted.
+      expect((await runTool("send_setup_link", "{}", ready)).result).toEqual({
+        ok: true,
+        status: "link_sent",
+      });
+      expect(ready.outgoing).toHaveLength(1);
       // The model is told only that it was sent, never the link.
       expect(JSON.stringify(out.result)).not.toContain("heydovo.test");
       const profile = await servicesFrom(env).user?.getByPhone(

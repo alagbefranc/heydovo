@@ -97,10 +97,18 @@ export function expiresMinutes(expiresAt: string, now: number): number {
  * auth-security again with the same key, which gives the same link a fresh token (the earlier URL
  * dies); a key of its own lets the gateway send that text rather than drop it as a repeat.
  */
-export async function linkKeyBase(eventId: string, url: string): Promise<string> {
+export function linkKeyBase(eventId: string, url: string): Promise<string> {
+  return withUrlDigest(`ao-ev-${eventId}`, url);
+}
+
+/**
+ * `base` with a digest of a secure link's URL (16 hex characters of its SHA-256): a key that
+ * changes with the link's token, for the text that carries it (a link's token is stored nowhere).
+ */
+export async function withUrlDigest(base: string, url: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(url));
   const hex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
-  return `ao-ev-${eventId}:${hex.slice(0, 16)}`;
+  return `${base}:${hex.slice(0, 16)}`;
 }
 
 /** A reset link still worth texting: at least a minute left (an unreadable time: no). */
