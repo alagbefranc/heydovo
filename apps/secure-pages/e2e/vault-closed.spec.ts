@@ -13,13 +13,10 @@ import {
 /**
  * The Vault page switched off (D-156 owner amendment 2026-12-07, item 4; src/lib/vault-page.ts),
  * through the built Worker. The usual e2e server has it on (`e2e:serve` passes `--var`), so these
- * run only against a server started from the same build with the default, off:
- *
- *   pnpm e2e:serve   (builds, and serves on 8798 with the page on)
- *   pnpm exec wrangler dev --port 8797 --ip 127.0.0.1   (the same build, page off)
- *   E2E_BASE_URL=http://127.0.0.1:8797 pnpm test:e2e e2e/vault-closed.spec.ts --project='chromium-*'
- *
- * Elsewhere each test is skipped with the reason. The gateway is faked in the browser (e2e/fake.ts),
+ * run against the same build served with the default, off: `pnpm test:e2e:vault-off`
+ * (playwright.vault-off.config.ts; after `pnpm test:e2e` has built it, as CI does). That run sets
+ * E2E_VAULT_OFF, so a server answering anything but 404 fails every test. In the usual run each
+ * test is skipped with the reason. The gateway is faked in the browser (e2e/fake.ts),
  * so the Worker's own 404s are checked with requests that do not go through the page.
  */
 
@@ -35,7 +32,11 @@ const VAULT_ROUTES = [
 test.beforeEach(async ({ request }) => {
   // No gateway runs behind the e2e server: an open route answers our 503, a closed one 404.
   const res = await request.post(`/l/api/${AUTH}/verifyVaultPin`, { data: {} });
-  test.skip(res.status() !== 404, "the server under test has the Vault page on (see the header)");
+  // `pnpm test:e2e:vault-off` sets E2E_VAULT_OFF: that run exists for these tests, so a server
+  // that does not answer 404 fails them rather than skipping all of them.
+  if (process.env["E2E_VAULT_OFF"] === "1") expect(res.status()).toBe(404);
+  else
+    test.skip(res.status() !== 404, "the server under test has the Vault page on (see the header)");
 });
 
 for (const locale of ["en", "fr"] as const) {

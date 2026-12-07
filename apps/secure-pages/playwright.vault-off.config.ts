@@ -16,6 +16,9 @@ const baseURL = `http://127.0.0.1:${String(PORT)}`;
 export default defineConfig({
   ...base,
   testMatch: "vault-closed.spec.ts",
+  // Its own folder: every run empties its outputDir first, so a shared one would lose the main
+  // suite's failures before CI uploads them.
+  outputDir: "test-results/vault-off",
   use: { ...base.use, baseURL },
   webServer: {
     // A package script with literal arguments (scripts/check-bindings.mjs reads them).

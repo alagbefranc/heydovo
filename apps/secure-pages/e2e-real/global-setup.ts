@@ -49,7 +49,16 @@ export default async function setup(): Promise<() => void> {
   const work = mkdtempSync(join(tmpdir(), "secure-pages-e2e-"));
   const children: ChildProcess[] = [];
   const cleanup = () => {
-    for (const child of children) child.kill("SIGTERM");
+    // Each server is started in its own process group (detached), so this reaches wrangler and
+    // workerd under pnpm too; killing only pnpm left them holding their ports.
+    for (const child of children) {
+      if (child.pid === undefined) continue;
+      try {
+        process.kill(-child.pid, "SIGTERM");
+      } catch {
+        // already gone
+      }
+    }
     spawnSync("docker", ["rm", "-f", container], { stdio: "ignore" });
     rmSync(work, { recursive: true, force: true });
   };
@@ -194,7 +203,7 @@ export default async function setup(): Promise<() => void> {
             "--env-file",
             envFile(service, values),
           ],
-          { env, stdio: log },
+          { env, stdio: log, detached: true },
         ),
       );
     }
@@ -211,7 +220,9 @@ export default async function setup(): Promise<() => void> {
       },
       timeout: LIMIT_MS,
     });
-    children.push(spawn("pnpm", ["e2e:real:serve"], { cwd: app, env: baseEnv, stdio: log }));
+    children.push(
+      spawn("pnpm", ["e2e:real:serve"], { cwd: app, env: baseEnv, stdio: log, detached: true }),
+    );
 
     // Ready once the gateway resolves a real link end to end (every Worker up and bound): a
     // seeded `not_me` link answers its view, never a 503 from a binding not yet connected.
