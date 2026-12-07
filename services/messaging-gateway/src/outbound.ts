@@ -2,6 +2,7 @@ import { messagingGatewayEvents, money } from "@heydovo/contracts";
 import { buildEnvelope, parseEvent, stepKey } from "@heydovo/sdk";
 import type { z } from "zod";
 
+import type { LineSender } from "./blooio-send";
 import type { WhatsAppTemplates } from "./config";
 import { uuidv7 } from "./lib/ids";
 import type { Logger } from "./lib/logger";
@@ -36,6 +37,15 @@ import { phoneHash } from "./webhook";
  *   template, else RCS/SMS; a WhatsApp refusal for the window or the template (40008, 40335)
  *   falls back to RCS/SMS the same way. A number that never wrote on WhatsApp gets no template
  *   (we do not know it uses WhatsApp).
+ * - **The iMessage line** (D-162 reading 3, with `line` set: IMESSAGE_ENABLED on): only for a
+ *   number whose last message came from the line (asking for `imessage` for any other number
+ *   routes as if no channel were named). Nothing goes on the line to a number opted out on our
+ *   record, whatever the priority (Blooio may not know our opt-outs), and Blooio's own opt-out
+ *   refusal is a STOP: recorded, never sent by Telnyx instead. Vendor messages (`vendor.*`
+ *   templates) never go on the line (D-162 item 3). Blooio not answering is
+ *   retried once on the line (its idempotency key makes that safe); any other refusal, or no answer
+ *   twice, falls back to Telnyx's RCS with SMS fallback. No answer twice may mean Blooio took it
+ *   after all, so the person can then get the message twice: a duplicate rather than a loss.
  * - **Storage.** Only the masked copy (src/mask-outbound.ts). Logs hold outcomes, channels and
  *   error codes only.
  */
@@ -55,7 +65,14 @@ const HELD_MS = 60 * 1000;
  */
 export const RECEIPT_MISSING_AFTER_MS = 24 * 60 * 60 * 1000;
 const WINDOW_OR_TEMPLATE = new Set(["40008", "40335"]);
+/**
+ * Deliveries tried on the iMessage line before falling back to Telnyx when Blooio does not answer:
+ * one retry (about 40 s), since PIN and payment links should not wait minutes.
+ */
+const LINE_TRIES = 2;
 const OPTED_OUT = "40300";
+/** The keyword recorded when Blooio itself refuses a number that opted out (D-162 reading 4). */
+const LINE_OPTED_OUT = "blooio_opted_out";
 const MAX_TEXT = 4096;
 
 export interface SendDeps {
@@ -65,13 +82,16 @@ export interface SendDeps {
   optOutKey: string;
   sender: Sender;
   templates: WhatsAppTemplates;
+  /** The Blooio iMessage line (src/blooio-send.ts), only while IMESSAGE_ENABLED is on (D-162). */
+  line?: LineSender;
 }
 
 export type Step =
   | { kind: "whatsapp" }
   | { kind: "template"; template: WhatsAppTemplate }
   | { kind: "text" }
-  | { kind: "sms" };
+  | { kind: "sms" }
+  | { kind: "imessage" };
 
 /** The routing rule, as a list of tries in order (pure; tested on its own). */
 export function route(
@@ -79,8 +99,16 @@ export function route(
   contact: Contact | undefined,
   now: number,
   templates: WhatsAppTemplates,
+  lineOn = false,
 ): { requested: Channel; steps: Step[] } {
-  const channel = data.channel ?? contact?.lastInboundChannel;
+  const last = contact?.lastInboundChannel;
+  // The line only for a number whose last message came from it (D-162 reading 3).
+  const channel =
+    data.channel === "imessage" && last !== "imessage" ? last : (data.channel ?? last);
+  const vendor = data.templateKey?.startsWith("vendor.") === true;
+  if (channel === "imessage" && lineOn && !vendor) {
+    return { requested: "imessage", steps: [{ kind: "imessage" }, { kind: "text" }] };
+  }
   if (channel === "sms") return { requested: "sms", steps: [{ kind: "sms" }] };
   if (channel !== "whatsapp") return { requested: "rcs", steps: [{ kind: "text" }] };
   const expires = contact?.whatsappWindowExpiresAt?.getTime();
@@ -185,7 +213,21 @@ export async function handleSend(
         }
         return "refused";
       }
-      return { id, ...route(data, await tx.contact(to), at.getTime(), deps.templates) };
+      const routed = route(
+        data,
+        await tx.contact(to),
+        at.getTime(),
+        deps.templates,
+        deps.line !== undefined,
+      );
+      // Blooio does not know our opt-outs: nothing on the line to an opted-out number (D-162).
+      if (routed.requested === "imessage" && (await tx.optedOutAt(hash)) !== undefined) {
+        if (await tx.finishSend(id, token, { status: "refused", error: "opted_out", at })) {
+          await failed(tx, id, "opted_out");
+        }
+        return "refused";
+      }
+      return { id, ...routed };
     });
   try {
     start = await claim();
@@ -230,6 +272,19 @@ export async function handleSend(
   };
   let outcome: SendOutcome = { ok: false, code: "no_route", transient: false };
   for (const step of start.steps) {
+    if (step.kind === "imessage") {
+      const line = deps.line;
+      outcome =
+        line === undefined
+          ? { ok: false, code: "line_off", transient: false }
+          : await line.imessage(message, id);
+      // Blooio not answering: try the line once more later. Its own opt-out refusal: no fallback.
+      if (outcome.ok || outcome.stop === true || (outcome.transient && attempts < LINE_TRIES)) {
+        break;
+      }
+      log.info("send_fallback", { from: step.kind, code: outcome.code });
+      continue;
+    }
     outcome =
       step.kind === "whatsapp"
         ? await deps.sender.whatsapp(message, id)
@@ -278,7 +333,14 @@ export async function handleSend(
       await tx.setProviderId(id, outcome.providerMessageId);
     }
     if (!outcome.ok && outcome.stop === true) {
-      await recordStop(tx, { hash, to, id, correlationId: event.correlationId, now: deps.now });
+      await recordStop(tx, {
+        hash,
+        to,
+        id,
+        correlationId: event.correlationId,
+        now: deps.now,
+        keyword: outcome.code === "recipient_opted_out" ? LINE_OPTED_OUT : OPTED_OUT,
+      });
     }
     if (!owned) return false;
     if (!outcome.ok) await failed(tx, id, result.error ?? "failed");
@@ -297,14 +359,22 @@ export async function handleSend(
  */
 export async function recordStop(
   tx: Tx,
-  stop: { hash: string; to: string; id: string; correlationId: string; now: () => number },
+  stop: {
+    hash: string;
+    to: string;
+    id: string;
+    correlationId: string;
+    now: () => number;
+    keyword?: string;
+  },
 ): Promise<void> {
-  if (!(await tx.optOut(stop.hash, OPTED_OUT, new Date(stop.now())))) return;
+  const keyword = stop.keyword ?? OPTED_OUT;
+  if (!(await tx.optOut(stop.hash, keyword, new Date(stop.now())))) return;
   await tx.writeEvent(
     buildEnvelope(
       messagingGatewayEvents["messaging.opted_out"],
       {
-        data: { phoneE164: stop.to, keyword: OPTED_OUT },
+        data: { phoneE164: stop.to, keyword },
         correlationId: stop.correlationId,
         idempotencyKey: stepKey(stop.id, "opted_out"),
         actor: { kind: "system" },

@@ -2,6 +2,8 @@ import { SETTINGS_DEFAULTS } from "@heydovo/contracts";
 import { WorkerEntrypoint } from "cloudflare:workers";
 
 import { kvAlerter } from "./alerts";
+import { blooioSender } from "./blooio-send";
+import type { LineSender } from "./blooio-send";
 import { importBlooioSecret } from "./blooio-verify";
 import { Config } from "./config";
 import { hyperdriveConnect, postgresDb, postgresRelayStore, postgresStore } from "./db";
@@ -55,6 +57,16 @@ import { handleBlooioWebhook, handleWebhook, sweepMedia } from "./webhook";
 const ERASURE_RETRY_SECONDS = 900;
 
 const keys = new WeakMap<object, Promise<CryptoKey>>();
+
+/** The Blooio iMessage line, only with IMESSAGE_ENABLED on (D-162); the config requires its values then. */
+function lineFor(config: Config): { line?: LineSender } {
+  const apiKey = config.BLOOIO_LINE_API_KEY;
+  const channelId = config.BLOOIO_CHANNEL_ID;
+  if (config.IMESSAGE_ENABLED !== "true" || apiKey === undefined || channelId === undefined) {
+    return {};
+  }
+  return { line: blooioSender({ apiKey, channelId }, (url, init) => fetch(url, init)) };
+}
 const blooioKeys = new WeakMap<object, Promise<CryptoKey>>();
 
 const publishNow = (env: Env, log: Logger) =>
@@ -351,6 +363,7 @@ export default {
       optOutKey: config.OPT_OUT_HASH_KEY,
       sender: sender(config),
       templates: config.WHATSAPP_TEMPLATES,
+      ...lineFor(config),
     };
     const erasure = {
       store: deps.store,
