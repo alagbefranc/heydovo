@@ -9,7 +9,10 @@
     },
     "blooio": {
       "type": "http",
-      "url": "https://mcp.blooio.com/v4"
+      "url": "https://mcp.blooio.com/v4",
+      "headers": {
+        "Authorization": "Bearer ${BLOOIO_API_KEY:-}"
+      }
     }
   }
 }
