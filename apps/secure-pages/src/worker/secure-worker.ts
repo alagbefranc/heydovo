@@ -61,7 +61,14 @@ const RETURN_PAGES: ReadonlySet<string> = new Set(
   ["paid", "pay-cancelled", "pay", "vault"].map((page) => `${BASE_PATH}/${page}`),
 );
 
-/** The bare address of a return page loaded with a query, or undefined for anything else. */
+/**
+ * The bare address of a return page loaded with a query, or undefined for anything else. The
+ * literal path only (`/l/paid`, a trailing slash allowed): Stripe returns to our exact return URL,
+ * so a percent-encoded or doubled-slash spelling is not stripped (nothing gains from it). A known
+ * constraint: Next.js's own RSC requests (`?_rsc=…`) for these paths are redirected too; nothing
+ * makes one today (no `next/link` or router navigation in this app, only `history.replaceState`
+ * to `/l/pay` and `/l/vault`), so a client-side navigation to them must not be added.
+ */
 function returnPageWithQuery(request: Request): string | undefined {
   if (request.method !== "GET" && request.method !== "HEAD") return undefined;
   const url = new URL(request.url);

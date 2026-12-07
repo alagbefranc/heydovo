@@ -206,8 +206,11 @@ describe("trackKind", () => {
 });
 
 describe("courierForward (D-153: the short link forwards while the courier has the order)", () => {
-  it("forwards a delivery order the courier picked up to its listed tracking page", () => {
+  it("forwards a delivery order on its way (courier assigned or picked up) to its listed page", () => {
     expect(courierForward(delivery("PICKED_UP"))).toBe(UBER);
+    // The link is texted on delivery.picked_up, which order-booking records as a separate consumer:
+    // a prompt tap can still read COURIER_ASSIGNED, the same "On the way" step on our page.
+    expect(courierForward(delivery("COURIER_ASSIGNED"))).toBe(UBER);
     expect(courierForward(delivery("PICKED_UP", "https://www.ubereats.com/orders/x"))).toBe(
       "https://www.ubereats.com/orders/x",
     );
@@ -218,12 +221,13 @@ describe("courierForward (D-153: the short link forwards while the courier has t
     "ACCEPTED",
     "PREPARING",
     "READY",
-    "COURIER_ASSIGNED",
     "DELIVERED",
     "COMPLETED",
     "DELIVERY_FAILED",
     "CANCELLED",
-  ])("shows our own page at %s (not in transit)", (status) => {
+    "EXPIRED",
+    "FAILED",
+  ])("shows our own page at %s (not on its way)", (status) => {
     expect(courierForward(delivery(status))).toBeUndefined();
   });
 
@@ -237,6 +241,10 @@ describe("courierForward (D-153: the short link forwards while the courier has t
     ["no URL", null],
   ])("never forwards to %s", (_what, url) => {
     expect(courierForward(delivery("PICKED_UP", url))).toBeUndefined();
+  });
+
+  it("forwards an order view without a fulfilment by its status (courier statuses are delivery-only)", () => {
+    expect(courierForward({ ...delivery("PICKED_UP"), fulfilment: undefined })).toBe(UBER);
   });
 
   it("never forwards a pickup order or a booking, whatever URL they carry", () => {

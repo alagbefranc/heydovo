@@ -147,14 +147,19 @@ function listedCourierPage(view: CourierView): string | undefined {
   return url !== undefined && isCourierTrackingUrl(url) ? url : undefined;
 }
 
+/** A delivery's "On the way" step: a courier is assigned, or has the order. */
+const ON_ITS_WAY: ReadonlySet<string> = new Set(["COURIER_ASSIGNED", "PICKED_UP"]);
+
 /**
  * Where the tracking link forwards instead of showing our page (D-153, "Short redirect to Uber"):
- * only a delivery order the courier has picked up (in transit, when agent-orchestrator texts the
- * link), and only to a listed courier host, checked here again although delivery-service drops
- * unlisted ones. Otherwise none, and the page shows itself.
+ * only a delivery order on its way (its "On the way" step here), and only to a listed courier
+ * host, checked here again although delivery-service drops unlisted ones. Otherwise none, and the
+ * page shows itself. COURIER_ASSIGNED counts too: agent-orchestrator texts the link on
+ * `delivery.picked_up`, which order-booking records as a separate consumer, so a prompt tap can
+ * still read COURIER_ASSIGNED, and the page reads the status only once.
  */
 export function courierForward(view: CourierView): string | undefined {
-  if (trackKind(view) !== "delivery" || view.status !== "PICKED_UP") return undefined;
+  if (trackKind(view) !== "delivery" || !ON_ITS_WAY.has(view.status)) return undefined;
   return listedCourierPage(view);
 }
 

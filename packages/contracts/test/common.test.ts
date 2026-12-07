@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 import { describe, expect, it } from "vitest";
 import type { z } from "zod";
 
@@ -305,5 +307,15 @@ describe("courier tracking hosts (D-153): only exact listed hosts over https", (
   it("refuses anything that is not a string", () => {
     for (const value of [undefined, null, 1, {}, new URL("https://direct-order.uber.com/x")])
       expect(isCourierTrackingUrl(value)).toBe(false);
+  });
+
+  it("is exported alone as @heydovo/contracts/tracking, from a file that imports nothing (a browser page bundles it)", () => {
+    const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as {
+      exports: Record<string, string>;
+    };
+    expect(pkg.exports["./tracking"]).toBe("./src/common/tracking.ts");
+    const source = readFileSync(new URL("../src/common/tracking.ts", import.meta.url), "utf8");
+    expect(source).not.toMatch(/^\s*(import|export\s[^\n]*\sfrom)\b/m);
+    expect(source).not.toMatch(/\brequire\(|\bimport\(/);
   });
 });

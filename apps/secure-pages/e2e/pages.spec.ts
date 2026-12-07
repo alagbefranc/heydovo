@@ -729,7 +729,9 @@ test("track forwards to the courier's listed page while it has the order, sendin
   await page.goto(PAGE);
   await page.waitForURL(UBER);
   expect(courier).toEqual([{ referer: undefined }]);
-  // location.replace: our page is not kept, so Back leaves for where the person came from.
+  // location.replace: our page is not kept, so Back leaves for where the person came from. Two
+  // entries: Playwright's first about:blank, then the courier's page in place of ours (assign
+  // would make three).
   expect(await page.evaluate(() => history.length)).toBe(2);
 });
 
@@ -754,7 +756,7 @@ test("track never forwards to, or links, a courier host that is not listed", asy
   await expectNoCspViolations(page, csp);
 });
 
-test("track shows our page and the courier link before pickup (courier assigned)", async ({
+test("track shows our page and the courier link before a courier is on its way", async ({
   page,
 }) => {
   await fakeServices(page, {
@@ -762,8 +764,11 @@ test("track shows our page and the courier link before pickup (courier assigned)
     "order-booking-service/getStatus": {
       body: {
         ...inTransit(UBER),
-        status: "COURIER_ASSIGNED",
-        timeline: inTransit(UBER).timeline.slice(0, 2),
+        status: "READY",
+        timeline: [
+          { status: "CONFIRMED", at: "2026-12-04T15:01:00Z" },
+          { status: "READY", at: "2026-12-04T15:20:00Z" },
+        ],
       },
     },
   });

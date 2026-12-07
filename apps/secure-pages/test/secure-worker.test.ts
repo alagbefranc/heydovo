@@ -191,16 +191,33 @@ describe("secureWorker", () => {
     }
   });
 
-  it.each([`/l/${TOKEN}?a=1`, "/l/other?a=1", "/l/paid/x?a=1", "/l/_next/static/a.js?v=1"])(
-    "leaves any other page's query alone: %s",
-    async (path) => {
-      const { worker, env, inner } = setup();
-      const res = await worker.fetch(new Request(`https://heydovo.com${path}`), env, {});
-      expect(res.status).toBe(200);
-      expect(inner.fetch).toHaveBeenCalledTimes(1);
-      expect(must(inner.fetch.mock.calls[0])[0].url).toBe(`https://heydovo.com${path}`);
-    },
-  );
+  it.each([
+    `/l/${TOKEN}?a=1`,
+    "/l/other?a=1",
+    "/l/paid/x?a=1",
+    "/l/_next/static/a.js?v=1",
+    // An empty query has nothing to strip; other spellings of the path are not Stripe's return URL.
+    "/l/paid?",
+    "/l/%70aid?a=1",
+    "/l//paid?a=1",
+  ])("leaves any other page's query alone: %s", async (path) => {
+    const { worker, env, inner } = setup();
+    const res = await worker.fetch(new Request(`https://heydovo.com${path}`), env, {});
+    expect(res.status).toBe(200);
+    expect(inner.fetch).toHaveBeenCalledTimes(1);
+    expect(must(inner.fetch.mock.calls[0])[0].url).toBe(`https://heydovo.com${path}`);
+  });
+
+  it("redirects Next's own RSC request for a return page too: a known constraint, so no client-side navigation may reach these pages", async () => {
+    const { worker, env, inner } = setup();
+    const res = await worker.fetch(
+      new Request("https://heydovo.com/l/pay?_rsc=abc", { headers: { RSC: "1" } }),
+      env,
+      {},
+    );
+    expect(res.status).toBe(303);
+    expect(inner.fetch).not.toHaveBeenCalled();
+  });
 
   it("passes a return page's other methods on unchanged (only a page load is redirected)", async () => {
     const { worker, env, inner } = setup();
