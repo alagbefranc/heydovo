@@ -1245,10 +1245,13 @@ export async function confirm(
     return { result: { ok: false, error: "not_approved", reading: decision.result } };
   }
   if (ctx.services.orders === undefined) return fail("unavailable");
+  // One key per summary (D-164): a yes to the same summary in any later message repeats the first
+  // call, so order-booking answers it with a fresh link for the same summary (it keeps no link
+  // URL) instead of a second confirmation or a status with no link.
   const input = {
     draftId,
     summaryHash: pending.summaryHash,
-    idempotencyKey: `${ctx.keyBase}:confirm`,
+    idempotencyKey: `confirm:${draftId}:${pending.summaryHash}`,
   };
   const meta = { correlationId: ctx.correlationId };
   let out;
@@ -1301,6 +1304,10 @@ export async function confirm(
   ctx.outgoing.push({
     ...message,
     linkButton: { label: ctx.state.locale === "fr" ? "Ouvrir" : "Open", url },
+    // A repeat of the confirm call re-mints the link (the earlier URL dies), so the text goes under
+    // a key naming this URL: a turn run again sends the new link rather than the gateway dropping
+    // it as a repeat of the first (as `show_vault` and `send_setup_link`).
+    sendKey: await withUrlDigest(`${ctx.keyBase}:confirm`, url),
   });
   delete ctx.state.pending;
   return { result: { ok: true, status: "link_sent" }, endTurn: true };
