@@ -1,7 +1,8 @@
 import { E164 } from "@heydovo/contracts";
 import { z } from "zod";
 
-import type { InboundMessage } from "./telnyx";
+import type { OutboundStatus } from "./store";
+import type { InboundMessage, ReceiptEvent } from "./telnyx";
 
 /**
  * Reads a verified Blooio v4 webhook (D-162; fields from Blooio's "Message fields reference (v4)"
@@ -10,8 +11,11 @@ import type { InboundMessage } from "./telnyx";
  * an E.164 number, not in a group, of type text or media. Everything else is ignored with a reason
  * and never answered (D-162 readings 1 and 2): an SMS or RCS message to the line (anyone can spoof
  * one with a customer's number), a group, an Apple ID email, reactions, stickers, app bubbles,
- * locations, status, typing and safety events. Receipts of our own sends come with the sending
- * side. Photos are not copied yet: a photo is a `media` message with no photo (its caption kept).
+ * locations, typing and safety events. Receipts of our own sends on the line (`message.sent`,
+ * `.delivered`, `.read`, `.failed`, outbound, on our channel) are read as receipts: `read` counts as
+ * delivered; the channel is `imessage`, or `sms` when Blooio's line fell back to SMS itself; only
+ * Blooio's error code is kept. Photos are not copied yet: a photo is a `media` message with no
+ * photo (its caption kept).
  */
 
 /** Blooio's ids are letters, digits, `_` and `-` (`msg_…`); 100 at most keeps our event keys short. */
@@ -45,10 +49,32 @@ const Envelope = z.looseObject({
 export const BLOOIO_API_VERSION = "2026-10-01";
 
 /** Reasons that mean Blooio's payload no longer reads as written: logged as warnings. */
-export const DRIFT_REASONS: ReadonlySet<string> = new Set(["invalid_payload", "api_version"]);
+export const DRIFT_REASONS: ReadonlySet<string> = new Set([
+  "invalid_payload",
+  "api_version",
+  "invalid_receipt",
+]);
+
+const RECEIPT_STATUS: Readonly<Record<string, OutboundStatus>> = {
+  "message.sent": "sent",
+  "message.delivered": "delivered",
+  "message.read": "delivered",
+  "message.failed": "failed",
+};
+
+const Receipt = z.looseObject({
+  message_id: BlooioId,
+  channel_id: z.string().max(200),
+  channel_type: z.literal("blooio"),
+  direction: z.literal("outbound"),
+  protocol: z.string().max(40).nullish(),
+  error: z.looseObject({ code: z.string().max(100).optional() }).nullish(),
+});
 
 export type BlooioEvent =
-  { kind: "message"; message: InboundMessage } | { kind: "ignore"; reason: string };
+  | { kind: "message"; message: InboundMessage }
+  | { kind: "receipt"; receipt: ReceiptEvent; fellBackToSms: boolean }
+  | { kind: "ignore"; reason: string };
 
 /** Why a `message.received` was not taken: the first rule it broke, never its content. */
 function reasonFor(data: unknown, channelId: string): string {
@@ -69,9 +95,39 @@ function reasonFor(data: unknown, channelId: string): string {
 export function parseBlooioEvent(body: unknown, channelId: string): BlooioEvent {
   const envelope = Envelope.safeParse(body);
   if (!envelope.success) return { kind: "ignore", reason: "invalid_payload" };
-  if (envelope.data.type !== "message.received") return { kind: "ignore", reason: "not_a_message" };
-  if (envelope.data.api_version !== BLOOIO_API_VERSION)
+  const receiptStatus = Object.hasOwn(RECEIPT_STATUS, envelope.data.type)
+    ? RECEIPT_STATUS[envelope.data.type]
+    : undefined;
+  if (envelope.data.type !== "message.received" && receiptStatus === undefined) {
+    return { kind: "ignore", reason: "not_a_message" };
+  }
+  if (envelope.data.api_version !== BLOOIO_API_VERSION) {
     return { kind: "ignore", reason: "api_version" };
+  }
+  if (receiptStatus !== undefined) {
+    const receipt = Receipt.safeParse(envelope.data.data);
+    if (!receipt.success) return { kind: "ignore", reason: "invalid_receipt" };
+    if (receipt.data.channel_id !== channelId) return { kind: "ignore", reason: "other_channel" };
+    const { protocol } = receipt.data;
+    const code = receipt.data.error?.code;
+    return {
+      kind: "receipt",
+      receipt: {
+        providerMessageId: receipt.data.message_id,
+        status: receiptStatus,
+        channel:
+          protocol === "imessage"
+            ? "imessage"
+            : protocol === "sms"
+              ? "sms"
+              : protocol === "rcs"
+                ? "rcs"
+                : undefined,
+        errorCode: code !== undefined && /^[a-z][a-z0-9_]{0,40}$/.test(code) ? code : undefined,
+      },
+      fellBackToSms: protocol === "sms",
+    };
+  }
   const parsed = Received.safeParse(envelope.data.data);
   if (!parsed.success || parsed.data.channel_id !== channelId) {
     return { kind: "ignore", reason: reasonFor(envelope.data.data, channelId) };

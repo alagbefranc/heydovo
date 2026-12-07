@@ -350,3 +350,102 @@ describe("the same pipeline as every channel", () => {
     expect(store.inbound).toHaveLength(0);
   });
 });
+
+describe("receipts of our own sends on the line", () => {
+  const sentRow = (providerMessageId: string) => {
+    store.outbound.push({
+      id: "00000000-0000-7000-8000-00000000d001",
+      idempotencyKey: "line-receipt-key-0001",
+      toE164: NUMBER,
+      priority: "normal",
+      textRedacted: "Your order is ready.",
+      createdAt: new Date(NOW),
+      status: "sent",
+      channelRequested: "imessage",
+      channelDelivered: "imessage",
+      providerMessageId,
+    });
+  };
+  const receipt = (type: string, data: Record<string, unknown> = {}) =>
+    event(
+      {
+        message_id: "msg_out0001",
+        direction: "outbound",
+        kind: type.slice("message.".length),
+        status: type.slice("message.".length),
+        sender: LINE,
+        recipient: NUMBER,
+        ...data,
+      },
+      { type },
+    );
+
+  it("delivered: the row moves and message.delivered goes out once, channel imessage", async () => {
+    sentRow("msg_out0001");
+    await send(receipt("message.delivered"));
+    await send(receipt("message.delivered"));
+    await send(receipt("message.read"));
+    expect(store.outbound[0]).toMatchObject({ status: "delivered", channelDelivered: "imessage" });
+    expect(ofType("message.delivered").map((e) => e.data)).toEqual([
+      { messageId: "00000000-0000-7000-8000-00000000d001", channel: "imessage" },
+    ]);
+    expect(store.inbound).toHaveLength(0);
+    checkContracts();
+  });
+
+  it("read alone counts as delivered", async () => {
+    sentRow("msg_out0001");
+    await send(receipt("message.read"));
+    expect(ofType("message.delivered")).toHaveLength(1);
+  });
+
+  it("failed: message.failed with Blooio's code only", async () => {
+    sentRow("msg_out0001");
+    await send(
+      receipt("message.failed", {
+        error: { code: "recipient_unreachable", message: `no ${NUMBER}` },
+      }),
+    );
+    expect(ofType("message.failed").map((e) => e.data["error"])).toEqual([
+      "blooio_recipient_unreachable",
+    ]);
+    expect(lines.join("\n")).not.toContain(NUMBER);
+    checkContracts();
+  });
+
+  it("an iMessage Blooio itself delivered by SMS is recorded as sms, with its own log line", async () => {
+    sentRow("msg_out0001");
+    await send(receipt("message.delivered", { protocol: "sms" }));
+    expect(store.outbound[0]).toMatchObject({ status: "delivered", channelDelivered: "sms" });
+    expect(lines.join("\n")).toContain("imessage_fell_back_to_sms");
+  });
+
+  it("an iMessage Blooio delivered by RCS is recorded as rcs", async () => {
+    sentRow("msg_out0001");
+    await send(receipt("message.delivered", { protocol: "rcs" }));
+    expect(store.outbound[0]).toMatchObject({ status: "delivered", channelDelivered: "rcs" });
+  });
+
+  it("a failure code outside the pattern is kept as blooio_failed; a drifted receipt is a warning", async () => {
+    sentRow("msg_out0001");
+    await send(receipt("message.failed", { error: { code: "Not A Code!" } }));
+    expect(ofType("message.failed").map((e) => e.data["error"])).toEqual(["blooio_failed"]);
+    await send(receipt("message.delivered", { message_id: 42 }));
+    expect(lines.some((l) => l.includes("invalid_receipt") && l.includes("warn"))).toBe(true);
+  });
+
+  it("a receipt for another channel, or for no send of ours, changes nothing", async () => {
+    sentRow("msg_out0001");
+    await send(receipt("message.delivered", { channel_id: "ch_someotherline" }));
+    await send(receipt("message.delivered", { message_id: "msg_notours" }));
+    expect(store.outbound[0]?.status).toBe("sent");
+    expect(store.events).toHaveLength(0);
+  });
+
+  it("with the flag off, receipts change nothing either", async () => {
+    deps = { ...deps, enabled: false };
+    sentRow("msg_out0001");
+    await send(receipt("message.delivered"));
+    expect(store.outbound[0]?.status).toBe("sent");
+  });
+});

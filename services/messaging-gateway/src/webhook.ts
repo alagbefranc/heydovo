@@ -503,15 +503,17 @@ export async function sweepMedia(
  * ours, or arriving before our record of the send) is acked and dropped.
  */
 async function handleReceipt(
-  deps: WebhookDeps,
+  deps: Pick<WebhookDeps, "store" | "now" | "log">,
   receipt: ReceiptEvent,
   correlationId: string,
+  source: Source = "telnyx",
 ): Promise<Response> {
   const { log } = deps;
   const at = new Date(deps.now());
   // A receipt's 40300 is a delivery failure, never an opt-out: only Telnyx's synchronous STOP
   // refusal records one (src/outbound.ts), since its docs also use 40300 for other failures.
-  const error = receipt.status !== "failed" ? undefined : `telnyx_${receipt.errorCode ?? "failed"}`;
+  const error =
+    receipt.status !== "failed" ? undefined : `${source}_${receipt.errorCode ?? "failed"}`;
   let outcome: string;
   try {
     outcome = await deps.store.tx(async (tx) => {
@@ -617,6 +619,10 @@ export async function handleBlooioWebhook(
     body = undefined;
   }
   const parsed = parseBlooioEvent(body, deps.channelId);
+  if (parsed.kind === "receipt") {
+    if (parsed.fellBackToSms) log.info("imessage_fell_back_to_sms");
+    return handleReceipt(deps, parsed.receipt, correlationId, "blooio");
+  }
   if (parsed.kind === "ignore") {
     // A shape or version that no longer reads would drop every customer message: a warning.
     if (DRIFT_REASONS.has(parsed.reason)) log.warn("blooio_ignored", { reason: parsed.reason });
