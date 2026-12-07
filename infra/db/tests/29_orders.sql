@@ -5,7 +5,7 @@
 -- run verbatim as svc_orders_app. Every row is added by this test and rolled back with it, and every
 -- assertion is filtered to those rows, so it can run on a database in use (--existing).
 \ir helpers.psql
-select plan(89);
+select plan(96);
 
 \set user_a 00000000-0000-7000-8000-0000000d0001
 \set user_b 00000000-0000-7000-8000-0000000d0002
@@ -430,6 +430,23 @@ select is(pg_temp.m(pg_temp.s('ORDER_SAVE_SQL'), :'vas_paused', pg_temp.save(:'o
   '[]'::jsonb, 'ORDER_SAVE_SQL: a paused vendor changes nothing (the store refuses a save of no row)');
 select is(pg_temp.m(pg_temp.s('ORDER_SAVE_SQL'), :'sys', pg_temp.save(:'o_a', 'D900101', 'COMPLETED', '2001-02-01T00:00:00Z')) -> 0 ->> 'id',
   :'o_a', 'ORDER_SAVE_SQL saves every mutable field');
+-- Step 6 (0037): a PIN plan's card as the summary names it, and the points the PIN approved. The
+-- statements above are today's and need neither column (both have a default); the next change to
+-- ORDER_INSERT_SQL and ORDER_SAVE_SQL writes them.
+select is(pg_temp.m('update orders.orders set payment_plan = ''{"walletCents": 3197, "linkCents": 0}'', saved_card = ''{"cardId": "00000000-0000-7000-8000-0000000d1071", "brand": "Visa", "last4": "4242"}'', points_used = 2 where id = $1 returning id', :'sys',
+  array[:'o_a']) -> 0 ->> 'id', :'o_a', 'a PIN plan keeps its card and its points (0037)');
+select is((select saved_card ->> 'last4' || ':' || points_used from orders.orders where id = :'o_a'),
+  '4242:2', 'the card and the points are kept as saved');
+select is(pg_temp.m('update orders.orders set points_used = 4 where id = $1 returning id', :'sys',
+  array[:'o_a']), '"23514"'::jsonb, 'at most 3 points (D-089 item 5)');
+select is(pg_temp.m('update orders.orders set saved_card = ''{"cardId": "pm_123", "brand": "Visa", "last4": "4242"}'' where id = $1 returning id', :'sys',
+  array[:'o_a']), '"23514"'::jsonb, 'a card is named by the Vault''s id, never Stripe''s');
+select is(pg_temp.m('update orders.orders set saved_card = ''{"cardId": "00000000-0000-7000-8000-0000000d1071", "brand": "Visa", "last4": "42a2"}'' where id = $1 returning id', :'sys',
+  array[:'o_a']), '"23514"'::jsonb, 'last 4 is four digits');
+select is(pg_temp.m('update orders.orders set payment_plan = ''{"walletCents": 0, "linkCents": 3197}'', points_used = 0 where id = $1 returning id', :'sys',
+  array[:'o_a']), '"23514"'::jsonb, 'a card only with a PIN plan, never a payment link (orders_card_on_pin_plan)');
+select is(pg_temp.m('update orders.orders set payment_plan = ''{"walletCents": 0, "linkCents": 3197}'', saved_card = null where id = $1 returning id', :'sys',
+  array[:'o_a']), '"23514"'::jsonb, 'points only with a PIN plan, never a payment link (orders_points_on_pin_plan)');
 select is(pg_temp.m(pg_temp.s('VENDOR_ORDERS_SQL'), :'vas', array[:'vendor_a', '{' || :'loc' || '}',
   '{COMPLETED}', '2001-01-01T00:00:00Z', '2001-01-02T00:00:00Z', null, '50']) -> 0 ->> 'id',
   :'o_a', 'VENDOR_ORDERS_SQL lists by location, status and date');
