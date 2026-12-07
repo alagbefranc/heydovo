@@ -41,7 +41,7 @@ const DELIVERY_ANSWER = {
   fee: 812,
   currency: "cad",
   dropoff_eta: "2026-12-03T12:50:00Z",
-  tracking_url: "https://www.ubereats.com/orders/fake-tracking",
+  tracking_url: "https://direct-order.uber.com/orders/fake-tracking",
   courier: null,
 };
 

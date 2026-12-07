@@ -269,7 +269,7 @@ Approved by the owner (D-152, D-153; design docs/design/pay-page-plan.md). All a
 - **order-booking-service** (D-153): new `getTrackLink({refId, userId, idempotencyKey})` → `{url, expiresAt}` on order-booking's AgentApi, called only by agent-orchestrator: our short `track` secure link (7 days, read-only) for the user's own delivery order, texted when the courier picks it up instead of the courier's raw URL; errors NOT_FOUND, UNAVAILABLE; `url` a sensitive output.
 
 **Shared**
-- `COURIER_TRACKING_HOSTS` (`direct-order.uber.com`, `www.ubereats.com`; exact hosts) and `isCourierTrackingUrl(url)` (`https:`, a listed host, no user name, password or non-default port, printable ASCII without a backslash), for delivery-service (drops an unlisted URL on arrival) and the secure `track` page (checks again before forwarding) (D-153).
+- `COURIER_TRACKING_HOSTS` (`direct-order.uber.com` only, an exact host; `www.ubereats.com` removed 2026-12-07, Hey Dovo uses Uber Direct, not Uber Eats: D-153 amendment) and `isCourierTrackingUrl(url)` (`https:`, a listed host, no user name, password or non-default port, printable ASCII without a backslash), for delivery-service (drops an unlisted URL on arrival) and the secure `track` page (checks again before forwarding) (D-153).
 
 **Templates**
 - `confirm.pay_link` reads "Review your order and pay $X here: …" / « Vérifiez votre commande et payez X $ ici : … ». Variables unchanged. `delivery.picked_up` is unchanged: its `trackUrl` now carries our `track` link.

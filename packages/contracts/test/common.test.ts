@@ -244,16 +244,12 @@ describe("error codes", () => {
 });
 
 describe("courier tracking hosts (D-153): only exact listed hosts over https", () => {
-  it("lists the exact host staging's Uber deliveries carry and Uber's customer site", () => {
-    expect([...COURIER_TRACKING_HOSTS].sort()).toEqual([
-      "direct-order.uber.com",
-      "www.ubereats.com",
-    ]);
+  it("lists only the exact host staging's Uber Direct deliveries carry (owner, 2026-12-07)", () => {
+    expect([...COURIER_TRACKING_HOSTS]).toEqual(["direct-order.uber.com"]);
   });
 
   it.each([
     "https://direct-order.uber.com/orders/abc123?ps=1",
-    "https://www.ubereats.com/orders/7b3c",
     "https://DIRECT-ORDER.UBER.COM/x",
     "https://direct-order.uber.com:443/x",
   ])("accepts %s", (url) => {
@@ -275,6 +271,8 @@ describe("courier tracking hosts (D-153): only exact listed hosts over https", (
     "https://order.uber.com/x",
     "https://uber.com/x",
     "https://ubereats.com/x",
+    // Uber Eats is not Hey Dovo's courier (owner, 2026-12-07).
+    "https://www.ubereats.com/orders/7b3c",
     "https://direct-order.ubеr.com/x", // Cyrillic е
     "https://xn--direct-order.ubr-6ve.com/x",
     "https://www.ubereats.com\\@evil.com/x",

@@ -22,7 +22,7 @@ describe("book", () => {
       provider: "uber_direct",
       feeCents: 812,
       status: "created",
-      trackingUrl: "https://www.ubereats.com/orders/fake",
+      trackingUrl: "https://direct-order.uber.com/orders/fake",
     });
     const create = t.uber.calls.create[0];
     expect(create).toMatchObject({

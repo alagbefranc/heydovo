@@ -211,9 +211,10 @@ describe("courierForward (D-153: the short link forwards while the courier has t
     // The link is texted on delivery.picked_up, which order-booking records as a separate consumer:
     // a prompt tap can still read COURIER_ASSIGNED, the same "On the way" step on our page.
     expect(courierForward(delivery("COURIER_ASSIGNED"))).toBe(UBER);
-    expect(courierForward(delivery("PICKED_UP", "https://www.ubereats.com/orders/x"))).toBe(
-      "https://www.ubereats.com/orders/x",
-    );
+    // Uber Eats is not Hey Dovo's courier (owner, 2026-12-07): not listed, so never forwarded.
+    expect(
+      courierForward(delivery("PICKED_UP", "https://www.ubereats.com/orders/x")),
+    ).toBeUndefined();
   });
 
   it.each([

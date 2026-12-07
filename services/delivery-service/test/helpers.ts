@@ -92,7 +92,7 @@ export function fakeProvider() {
       status: "created",
       feeCents: 812,
       etaAt: new Date(START + 50 * MINUTE),
-      trackingUrl: "https://www.ubereats.com/orders/fake",
+      trackingUrl: "https://direct-order.uber.com/orders/fake",
     },
     cancel: undefined,
     get: new Error("get not set by this test"),
