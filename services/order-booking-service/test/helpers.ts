@@ -59,8 +59,11 @@ export const HOME: Address = {
   country: "CA",
 };
 
-/** Manitoba-like test rates in bps: groceries 0, prepared food 5% + 7%, fees 12%. */
-export const RATES = { items: { grocery: 0, prepared_food: 1_200 }, fees: 1_200 };
+/** Manitoba-like test rates in bps: groceries 0, prepared food and a trade's call-out 12%, fees 12%. */
+export const RATES = { items: { grocery: 0, prepared_food: 1_200, trade_service: 1_200 }, fees: 1_200 };
+/** A trade's service (catalogue-quotes' getService) and its one free slot, two days on. */
+export const SERVICE = "00000000-0000-7000-8000-0000000000f6";
+export const SLOT = { startsAt: "2026-12-05T15:00:00.000Z", endsAt: "2026-12-05T17:00:00.000Z" };
 
 export const staff = (
   id = STAFF_A,
@@ -111,6 +114,8 @@ export function setup() {
     /** Runs as the wallet answers a payment link (another call acting meanwhile). */
     onLink: undefined as (() => void) | undefined,
     vendorStatus: "approved" as "approved" | "paused",
+    /** "service": the vendor is a trade (bookings). */
+    vendorKind: "product" as "product" | "service",
     paused: false,
     /** The customer's profile at user-service (made-up 555 number). */
     profile: { firstName: "Ada", phoneE164: "+12045550123" } as {
@@ -159,6 +164,17 @@ export function setup() {
     getSpendAllowance: () => control.allowance,
   });
   const catalogue = createFake(catalogueQuotesMethods, {
+    getService: (input) => {
+      if (input.serviceId !== SERVICE) throw fakeError("NOT_FOUND");
+      return {
+        serviceId: SERVICE,
+        vendorId: VENDOR,
+        name: "Leak repair",
+        calloutFeeCents: 9_900,
+        emergencyCalloutFeeCents: null,
+        vendorApproved: true,
+      };
+    },
     getProducts: (input) => ({
       items: input.ids.flatMap((id) => {
         const p = control.products.get(id);
@@ -195,7 +211,7 @@ export function setup() {
   const vendors = createFake(vendorServiceMethods, {
     getVendor: () => ({
       vendorId: VENDOR,
-      kind: "product" as const,
+      kind: control.vendorKind,
       legalName: "Mama's Kitchen Ltd",
       displayName: "Mama's Kitchen",
       status: control.vendorStatus,
@@ -220,6 +236,8 @@ export function setup() {
       documents: [],
       createdAt: iso(START - 86_400_000),
     }),
+    getAvailability: (input) => ({ vendorId: input.vendorId, slots: [SLOT] }),
+    holdSlot: () => ({ slotId: uuidv7(now()), holdExpiresAt: iso(now() + 30 * MINUTE) }),
   });
   // user-service's OrderBookingApi (D-131 item 1, D-133): NOT_FOUND as it answers for an address
   // not the customer's, and for a customer with no phone.
@@ -349,6 +367,24 @@ export async function draft(
         ? { addressId: ADDRESS_ID, deliveryQuoteId: "00000000-0000-7000-8000-0000000000f1" }
         : {}),
       idempotencyKey: key("draft"),
+    },
+    meta(),
+  )) as DraftOut;
+}
+
+/** A trade's booking drafted for the free slot (D-138 item 2): SUMMARY_SHOWN, by payment link. */
+export async function bookingDraft(t: T): Promise<DraftOut> {
+  t.control.vendorKind = "service";
+  return (await t.h.createBookingDraft(
+    {
+      userId: USER,
+      vendorId: VENDOR,
+      serviceId: SERVICE,
+      slotStart: SLOT.startsAt,
+      slotEnd: SLOT.endsAt,
+      emergency: false,
+      addressId: ADDRESS_ID,
+      idempotencyKey: key("booking"),
     },
     meta(),
   )) as DraftOut;

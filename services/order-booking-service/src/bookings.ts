@@ -2,12 +2,21 @@ import { orderBookingEvents } from "@heydovo/contracts";
 import type { BookingDraft, orderBookingMethods } from "@heydovo/contracts";
 import type { z } from "zod";
 
-import { claimKey, emit, keyed, recordKey, SYSTEM } from "./deps";
+import { claimKey, emit, keyed, recordKey, SYSTEM, unanswered } from "./deps";
 import type { Deps } from "./deps";
 import { uuidv7 } from "./lib/ids";
 import { move } from "./machine";
 import { priceOrder } from "./money";
-import { mapRemote, markedShown, paymentLinks, userActor, withBooking } from "./orders";
+import {
+  mapRemote,
+  markedShown,
+  paymentLinks,
+  recordLinks,
+  replayLinks,
+  userActor,
+  withBooking,
+} from "./orders";
+import type { AwaitingPayment } from "./orders";
 import { refuse } from "./refuse";
 import type { BookingRow, Tx } from "./store";
 import { bookingSummaryHash } from "./summary";
@@ -226,7 +235,27 @@ export async function requestBookingConfirmation(
   input: z.output<(typeof orderBookingMethods)["requestBookingConfirmation"]["input"]>,
   correlationId: string,
   door: { markedOnly?: boolean } = {},
-) {
+): Promise<AwaitingPayment> {
+  // A repeat (D-164): the link of the booking still awaiting this summary's payment, minted
+  // again with the slot's end as the first call sent it; the slot is not held again.
+  const replay = replayLinks(deps, correlationId, async () => {
+    const booking = await deps.store.tx(SYSTEM, (tx) => tx.booking(input.draftId));
+    if (booking === undefined) throw refuse("NOT_FOUND");
+    if (
+      booking.status !== "AWAITING_PAYMENT" ||
+      booking.summaryHash !== input.summaryHash ||
+      (booking.paymentExpiresAt?.getTime() ?? 0) <= deps.now()
+    ) {
+      throw refuse("INVALID_TRANSITION");
+    }
+    return {
+      ref: booking,
+      plan: booking.paymentPlan,
+      hash: booking.summaryHash,
+      part: "order",
+      refType: "booking",
+    };
+  });
   return keyed(deps, SYSTEM, "requestBookingConfirmation", input, async (k) => {
     const settings = await deps.settings();
     const ttl = settings.summaryTtlMin * MINUTE;
@@ -265,6 +294,7 @@ export async function requestBookingConfirmation(
           VENDOR_CLOSED: "VENDOR_CLOSED",
         }),
       );
+    await unanswered(deps, k);
     const links = await paymentLinks(
       deps,
       booking,
@@ -288,7 +318,7 @@ export async function requestBookingConfirmation(
         check(locked);
         locked.paymentExpiresAt = new Date(links.expiresAt);
         await moveBooking(tx, deps.now, locked, "AWAITING_PAYMENT", "user");
-        return recordKey(tx, k, {
+        return recordLinks(tx, k, {
           status: "AWAITING_PAYMENT" as const,
           paymentPlan: locked.paymentPlan,
           ...links,
@@ -296,7 +326,7 @@ export async function requestBookingConfirmation(
       },
       k,
     );
-  });
+  }, replay);
 }
 
 /**
