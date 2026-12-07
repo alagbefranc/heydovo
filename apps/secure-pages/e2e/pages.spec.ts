@@ -726,13 +726,16 @@ test("track forwards to the courier's listed page while it has the order, sendin
     [`${AUTH}/resolveLink`]: view("track"),
     "order-booking-service/getStatus": { body: inTransit(UBER) },
   });
+  // A page before ours stands for where the person came from (counting history entries differs by
+  // browser: Firefox keeps no entry for Playwright's first blank page).
+  await page.goto("/l/paid");
   await page.goto(PAGE);
   await page.waitForURL(UBER);
   expect(courier).toEqual([{ referer: undefined }]);
-  // location.replace: our page is not kept, so Back leaves for where the person came from. Two
-  // entries: Playwright's first about:blank, then the courier's page in place of ours (assign
-  // would make three).
-  expect(await page.evaluate(() => history.length)).toBe(2);
+  // location.replace: our page is not kept, so Back from the courier's page skips it (with assign,
+  // Back would land on our page, which forwards again).
+  await page.goBack();
+  expect(new URL(page.url()).pathname).toBe("/l/paid");
 });
 
 test("track never forwards to, or links, a courier host that is not listed", async ({ page }) => {
@@ -1328,7 +1331,12 @@ test.describe("factor page: a spent pass", () => {
     await page.getByRole("button", { name: en.resetNeither }).click();
     await page.getByLabel(en.pinLabel, { exact: true }).fill("4826");
     await page.getByRole("button", { name: en.continue }).click();
-    await page.getByRole("button", { name: en.passkeySkip }).click();
+    // The offer shows only where the browser has WebAuthn (`passkeysSupported`); Playwright's
+    // WebKit on Linux has none, so there the page skips the offer itself, as it should, and the
+    // outcome below is the same.
+    if (await page.evaluate(() => typeof window.PublicKeyCredential === "function")) {
+      await page.getByRole("button", { name: en.passkeySkip }).click();
+    }
     await expect(page.getByText(en.factorRefused)).toBeVisible();
     await expect(page.getByText(en.factorWait)).toHaveCount(0);
   });

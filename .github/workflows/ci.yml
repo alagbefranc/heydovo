@@ -82,6 +82,91 @@ jobs:
         if: ${{ !cancelled() }}
         run: pnpm --filter @heydovo/vendor-service test:integration
 
+  e2e-secure-pages:
+    name: Secure pages end to end (Playwright; Chromium, WebKit, Firefox)
+    # apps/secure-pages' fake-backed browser suites (docs/TESTING.md; its CLAUDE.md "In CI", review
+    # M7): the Worker build at phone and desktop widths in three browsers, then the same build with
+    # the Vault page off. No Cloudflare credential and no Stripe key in this job, so the real-Stripe
+    # pay spec skips with its reason (no workflow holds the publishable test key it needs).
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # The browsers of the pinned @playwright/test (apps/secure-pages/package.json), with their
+      # system libraries.
+      - name: Install Chromium, WebKit and Firefox
+        id: browsers
+        run: pnpm --filter @heydovo/secure-pages exec playwright install --with-deps chromium webkit firefox
+      # Builds the Worker (e2e:serve) and runs every spec; the gateway and Turnstile are faked in
+      # the browser (e2e/fake.ts), so nothing live is called.
+      - name: Fake-backed suite (six projects)
+        id: fake
+        env:
+          PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report/fake
+        run: pnpm --filter @heydovo/secure-pages test:e2e
+      # The build the step above made, served with the Vault page off (D-156 item 4); its tests
+      # fail, never skip, if that server does not close the Vault (E2E_VAULT_OFF).
+      - name: The Vault page off
+        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
+        env:
+          PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report/vault-off
+        run: pnpm --filter @heydovo/secure-pages test:e2e:vault-off
+      # Screenshots, traces and the HTML reports (each run in its own folders); made-up data, no
+      # secret, kept a week. Also after a timeout.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ failure() || cancelled() }}
+        with:
+          name: secure-pages-e2e
+          path: |
+            apps/secure-pages/playwright-report/
+            apps/secure-pages/test-results/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  e2e-secure-pages-real:
+    name: Secure pages against the real stack (Postgres in Docker, real Workers, D-126)
+    # e2e-real/: api-gateway, auth-security-service and user-service as their real Workers beside
+    # the pages' build, Turnstile's test keys. Chromium only: the browser matrix is the job above's,
+    # and six projects would pass the gateway's per-IP limit (10 a minute a route) from one address.
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Install Chromium
+        run: pnpm --filter @heydovo/secure-pages exec playwright install --with-deps chromium
+      # Docker is on the runner; without it the suite fails (CI is set), never skips.
+      - name: Real stack (Chromium, phone and desktop)
+        env:
+          PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report/real
+        run: pnpm --filter @heydovo/secure-pages test:e2e:real --project=chromium-mobile-390 --project=chromium-desktop-1440
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ failure() || cancelled() }}
+        with:
+          name: secure-pages-e2e-real
+          path: |
+            apps/secure-pages/playwright-report/
+            apps/secure-pages/test-results/
+          if-no-files-found: ignore
+          retention-days: 7
+
   secrets:
     name: Secret scan (gitleaks)
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository

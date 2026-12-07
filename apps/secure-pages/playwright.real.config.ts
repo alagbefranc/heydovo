@@ -15,6 +15,7 @@ const desktop = { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 }
 export default defineConfig({
   ...basePlaywright,
   testDir: "./e2e-real",
+  outputDir: "test-results/real",
   globalSetup: "./e2e-real/global-setup.ts",
   timeout: 60_000,
   // One stack, one database: a few workers, never a race on the gateway's rate limits.
