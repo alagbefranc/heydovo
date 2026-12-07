@@ -1,11 +1,14 @@
 import { RpcError } from "@heydovo/sdk";
+import { runInDurableObject } from "cloudflare:test";
+import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 
+import type { ConversationDO } from "../src/conversation";
 import { servicesFrom } from "../src/services";
 import { runTool } from "../src/tools";
 import type { ToolContext } from "../src/tools";
 import type { UserProfile } from "../src/types";
-import { HASH, silentLog, withSummary } from "./helpers";
+import { HASH, received, silentLog, withSummary } from "./helpers";
 
 /**
  * The confirm tools' keys (D-164, owner 2026-12-07: order-booking keeps no link URL in its stored
@@ -36,7 +39,7 @@ interface ConfirmCall {
   idempotencyKey: string;
 }
 
-type Answer = Error | { pinLinkUrl?: string; payLinkUrl?: string };
+type Answer = Error | { pinLinkUrl?: string; payLinkUrl?: string; expiresAt?: string };
 
 /** order-booking's confirm methods as a fake: each call recorded, answered in turn. */
 function fakeOrders(...answers: Answer[]) {
@@ -48,13 +51,30 @@ function fakeOrders(...answers: Answer[]) {
     return Promise.resolve({
       status: "AWAITING_PAYMENT",
       paymentPlan: { walletCents: next.pinLinkUrl === undefined ? 0 : 3447, linkCents: 0 },
-      ...next,
       expiresAt: new Date(NOW + 10 * 60_000).toISOString(),
+      ...next,
     });
   };
+  const statusCalls: string[] = [];
   return {
     calls,
-    client: { requestConfirmation: answer, requestBookingConfirmation: answer },
+    statusCalls,
+    client: {
+      requestConfirmation: answer,
+      requestBookingConfirmation: answer,
+      // The order as order-booking would give it after its summary (pastSummary's read).
+      getStatus: (input: { refId: string }) => {
+        statusCalls.push(input.refId);
+        return Promise.resolve({
+          refType: "order",
+          refId: input.refId,
+          ref: "D4821",
+          status: "AWAITING_PAYMENT",
+          vendorName: "Real Store",
+          timeline: [],
+        });
+      },
+    },
   };
 }
 
@@ -100,7 +120,7 @@ describe("confirm_order / confirm_booking keys (D-164)", () => {
     const [a, b] = orders.calls;
     expect(a?.idempotencyKey).toBe(b?.idempotencyKey);
     // Named by the draft and its summary only: no turn key, so any message's yes repeats it.
-    expect(a?.idempotencyKey).toBe(`confirm:${a?.draftId ?? ""}:${HASH}`);
+    expect(a?.idempotencyKey).toBe(`ao-confirm:${a?.draftId ?? ""}:${HASH}`);
     expect(a?.idempotencyKey).not.toContain("ao-msg");
     expect(a?.idempotencyKey).toMatch(IDEMPOTENCY_KEY);
   });
@@ -115,12 +135,23 @@ describe("confirm_order / confirm_booking keys (D-164)", () => {
     );
     expect(out.result).toEqual({ ok: true, status: "link_sent" });
     const call = orders.calls[0];
-    expect(call?.idempotencyKey).toBe(`confirm:${call?.draftId ?? ""}:${HASH}`);
+    expect(call?.idempotencyKey).toBe(`ao-confirm:${call?.draftId ?? ""}:${HASH}`);
   });
 
-  it("the key stays within the contract's IdempotencyKey for any draft and summary", () => {
-    const longest = `confirm:${"f".repeat(8)}-${"f".repeat(4)}-${"f".repeat(4)}-${"f".repeat(4)}-${"f".repeat(12)}:${"f".repeat(64)}`;
-    expect(longest).toMatch(IDEMPOTENCY_KEY);
+  it("a repeat whose link has under a minute left is never texted: the order's status instead", async () => {
+    // order-booking answers a repeated key with its stored answer until its own D-164 change, so
+    // a second yes long after a lost first answer could bring back a link that has expired.
+    const { state, draft } = withSummary(NOW - 60_000);
+    const orders = fakeOrders({
+      pinLinkUrl: PIN_URL,
+      expiresAt: new Date(NOW + 30_000).toISOString(),
+    });
+    const ctx = context(orders.client, state, "ao-msg-two", 3);
+    const out = await confirm(draft, ctx);
+    expect(ctx.outgoing).toEqual([]);
+    expect(out.result).toMatchObject({ ok: false, error: "awaiting_payment", ref: "D4821" });
+    expect(orders.statusCalls).toEqual([orders.calls[0]?.draftId]);
+    expect(JSON.stringify(out)).not.toContain("pin-token");
   });
 
   it("its text is sent under a key naming the link: a turn run again with a re-minted link is sent, not dropped", async () => {
@@ -142,5 +173,67 @@ describe("confirm_order / confirm_booking keys (D-164)", () => {
     expect(await run(PIN_URL)).toBe(key);
     // The URL itself is never in the key.
     expect(key).not.toContain("pin-token");
+  });
+});
+
+describe("a fast-path yes in a whole turn (ConversationDO)", () => {
+  it("asks order-booking under the summary's key and sends the link under a key naming it", async () => {
+    const phone = "+16135550291";
+    const stub = env.CONVERSATIONS.get(env.CONVERSATIONS.idFromName(phone));
+    const { state } = withSummary(Date.now() - 60_000);
+    const asked: ConfirmCall[] = [];
+    const sent: string[] = [];
+    await runInDurableObject(stub, async (instance: ConversationDO, ctx) => {
+      await ctx.storage.put("phone", phone);
+      await ctx.storage.put("state", state);
+      const self = instance as unknown as { env: Env };
+      self.env = {
+        ...self.env,
+        USER_SERVICE: {
+          getByPhone: () => Promise.resolve(profile),
+          listAddresses: () => Promise.resolve({ items: [] }),
+        },
+        ORDER_BOOKING: {
+          requestConfirmation: (input: ConfirmCall) => {
+            asked.push(input);
+            return Promise.resolve({
+              status: "AWAITING_PAYMENT",
+              paymentPlan: { walletCents: 3447, linkCents: 0 },
+              pinLinkUrl: PIN_URL,
+              expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+            });
+          },
+        },
+        MESSAGING_GATEWAY: {
+          relayModel: () => Promise.reject(new Error("a plain yes never reaches the model")),
+        },
+        TO_MESSAGING_GATEWAY: {
+          send: (m: { idempotencyKey: string }) => {
+            sent.push(m.idempotencyKey);
+            return Promise.resolve();
+          },
+        },
+      } as unknown as Env;
+    });
+    const event = received({}, { fromE164: phone, textRedacted: "yes" });
+    const out = await stub.receive({
+      phoneE164: phone,
+      correlationId: event.correlationId,
+      inbound: {
+        providerMessageId: event.data.providerMessageId,
+        type: "text",
+        textRedacted: "yes",
+        redactions: [],
+      },
+    });
+    expect(out.outgoing.map((m) => m.source)).toEqual(["confirm.pin_link"]);
+    expect(asked).toHaveLength(1);
+    expect(asked[0]?.idempotencyKey).toMatch(/^ao-confirm:[0-9a-f-]{36}:a{64}$/);
+    expect(asked[0]?.idempotencyKey).toMatch(IDEMPOTENCY_KEY);
+    expect(sent).toEqual([expect.stringMatching(/^ao-[0-9a-f]{40}:confirm:[0-9a-f]{16}$/)]);
+    const stored = await runInDurableObject(stub, async (_i: ConversationDO, ctx) =>
+      JSON.stringify([...(await ctx.storage.list()).entries()]),
+    );
+    expect(stored).not.toContain("pin-token");
   });
 });
