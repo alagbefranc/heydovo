@@ -1310,7 +1310,10 @@ describe("a cancel's release at the real vendor-service (PR #136 follow-up N1; r
     expect(seen).toEqual([{ status: "CANCELLED" }]);
     expect(await status(a.draftId)).toEqual({ status: "CANCELLED" });
     expect(await slotRow(RELEASE_SLOT_A)).toMatchObject({ status: "free", booking_id: null });
-    expect(await slotRow(RELEASE_SLOT_B)).toMatchObject({ status: "booked", booking_id: b.draftId });
+    expect(await slotRow(RELEASE_SLOT_B)).toMatchObject({
+      status: "booked",
+      booking_id: b.draftId,
+    });
   });
 });
 
