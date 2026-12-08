@@ -1246,7 +1246,7 @@ describe("the mint lease (D-164, amended): one mint at a time per link", () => {
       tx(3); // auth-security's link transaction for the last try
     const pinLink = tx(6); // auth-security's PIN link transaction (our one try)
     const worst = ours + Math.max(payLink, pinLink);
-    expect(worst).toBe(190_100);
+    expect(worst).toBe(180_000);
     expect(LEASE_MARGIN_MS).toBeGreaterThanOrEqual(30_000);
     expect(LEASE_MS).toBeGreaterThanOrEqual(worst + LEASE_MARGIN_MS);
     // Our own client gives up long before.
@@ -1255,13 +1255,15 @@ describe("the mint lease (D-164, amended): one mint at a time per link", () => {
 
   it("the budget's figures are the sdk's and the other services' own (a drift alarm: a change there must be met here)", () => {
     expect(SDK_FIRST_BACKOFF_MS).toBe(backoffMs(0, () => 1));
-    // The wallet calls createSecureLink with no retry option: the sdk's default (review M2).
-    expect(WALLET_AUTH_TRIES).toBe(retryPolicy(authSecurityMethods.createSecureLink).retries + 1);
+    // The wallet sends createSecureLink once, with retry "never" (review M2, closed 2026-12-08).
+    expect(WALLET_AUTH_TRIES).toBe(
+      retryPolicy(authSecurityMethods.createSecureLink, "never").retries + 1,
+    );
     expect(retryPolicy(authSecurityMethods.createSecureLink, "never").retries).toBe(0);
     expect(sdkClientSource).toContain("(runtime.options.timeoutMs?.write ?? 10_000)");
     expect(SDK_WRITE_MS).toBe(10_000);
     expect(walletAuthSource).toContain(
-      '.createSecureLink({ purpose: "pay_link", ...input }, { correlationId })',
+      '.createSecureLink({ purpose: "pay_link", ...input }, { correlationId, retry: "never" })',
     );
     expect(walletStripeSource).toContain("const TIMEOUT_MS = 10_000;");
     expect(STRIPE_MS).toBe(10_000);

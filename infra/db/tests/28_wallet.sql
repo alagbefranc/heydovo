@@ -7,7 +7,7 @@
 -- added by this test (ids below) and rolled back with it, and every assertion is filtered to those
 -- rows, so it can run on a database in use (--existing).
 \ir helpers.psql
-select plan(229);
+select plan(233);
 
 \set user_a 00000000-0000-7000-8000-00000000c801
 \set user_b 00000000-0000-7000-8000-00000000c802
@@ -31,7 +31,9 @@ select plan(229);
 \set payout_1 00000000-0000-7000-8000-00000000c871
 \set link_1 00000000-0000-7000-8000-00000000c881
 \set link_2 00000000-0000-7000-8000-00000000c882
+\set link_3 00000000-0000-7000-8000-00000000c883
 \set hold_5 00000000-0000-7000-8000-00000000c825
+\set hold_6 00000000-0000-7000-8000-00000000c826
 \set order_3 00000000-0000-7000-8000-00000000c817
 \set pts_1 00000000-0000-7000-8000-00000000c891
 \set pts_2 00000000-0000-7000-8000-00000000c892
@@ -638,11 +640,38 @@ select is(
       values (gen_random_uuid(), gen_random_uuid(), %L, 'order', %L, 'order', 900, 'pi_probeLink07', null, 'open', now(), 'link_auth', 'not-a-hash')$$,
     :'user_b', :'order_3')),
   '23514', 'a summary hash is 64 lowercase hex characters');
+-- The sweep's page (D-152): ids after its start first, then from the lowest up to it, so links it
+-- cannot settle never hold back the rest. A second expired open link (link_3, a higher id) shows
+-- the order; the assertions keep only this test's two rows, so other rows never change them.
+select is(pg_temp.w($sql$insert into wallet.payment_links (id, hold_id, user_id, ref_type,
+  ref_id, part, amount_cents, session_id, url, status, expires_at, created_at, payment_intent_id,
+  hold_kind, summary_hash) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
+  $15)$sql$, :'sys',
+  array[:'link_3', :'hold_6', :'user_b', 'order', :'order_3', 'order', '1300', null, null,
+        'open', (now() - interval '3 minutes')::text, now()::text, 'pi_probeLink08', 'link_auth', null]),
+  '1'::jsonb, 'LINK_INSERT_SQL: a second expired link on our pay page');
 select ok(pg_temp.w($sql$select id, hold_id, user_id, ref_type, ref_id, part, amount_cents, session_id, url,
   status, expires_at, created_at, payment_intent_id, hold_kind, failed_attempts, summary_hash from wallet.payment_links
   where status = 'open' and payment_intent_id is not null and expires_at < $1
-  order by expires_at, id limit $2$sql$, :'sys', array[now()::text, '100'])
+  order by id <= $2, id limit $3$sql$, :'sys', array[now()::text, '00000000-0000-0000-0000-000000000000', '100'])
   @> jsonb_build_array(jsonb_build_object('id', :'link_2')), 'LINKS_EXPIRED_SQL finds the expired open link');
+select is((select jsonb_agg(e ->> 'id' order by n) from jsonb_array_elements(pg_temp.w($sql$select id, hold_id, user_id, ref_type, ref_id, part, amount_cents, session_id, url,
+  status, expires_at, created_at, payment_intent_id, hold_kind, failed_attempts, summary_hash from wallet.payment_links
+  where status = 'open' and payment_intent_id is not null and expires_at < $1
+  order by id <= $2, id limit $3$sql$, :'sys', array[now()::text, '00000000-0000-0000-0000-000000000000', '100']))
+  with ordinality t(e, n) where e ->> 'id' in (:'link_2', :'link_3')),
+  jsonb_build_array(:'link_2', :'link_3'), 'LINKS_EXPIRED_SQL from the lowest id: in id order');
+select is((select jsonb_agg(e ->> 'id' order by n) from jsonb_array_elements(pg_temp.w($sql$select id, hold_id, user_id, ref_type, ref_id, part, amount_cents, session_id, url,
+  status, expires_at, created_at, payment_intent_id, hold_kind, failed_attempts, summary_hash from wallet.payment_links
+  where status = 'open' and payment_intent_id is not null and expires_at < $1
+  order by id <= $2, id limit $3$sql$, :'sys', array[now()::text, :'link_2', '100']))
+  with ordinality t(e, n) where e ->> 'id' in (:'link_2', :'link_3')),
+  jsonb_build_array(:'link_3', :'link_2'), 'LINKS_EXPIRED_SQL from a start: the ids after it first, then round to it');
+select is(jsonb_array_length(pg_temp.w($sql$select id, hold_id, user_id, ref_type, ref_id, part, amount_cents, session_id, url,
+  status, expires_at, created_at, payment_intent_id, hold_kind, failed_attempts, summary_hash from wallet.payment_links
+  where status = 'open' and payment_intent_id is not null and expires_at < $1
+  order by id <= $2, id limit $3$sql$, :'sys', array[now()::text, :'link_2', '1'])), 1,
+  'LINKS_EXPIRED_SQL reads at most its limit');
 select is(pg_temp.w($sql$select id, hold_id, user_id, ref_type, ref_id, part, amount_cents, session_id, url,
   status, expires_at, created_at, payment_intent_id, hold_kind, failed_attempts, summary_hash from wallet.payment_links
   where user_id = $1 and payment_intent_id is not null and status <> 'paid' and expires_at > $2
@@ -1049,7 +1078,7 @@ select is(jsonb_typeof(pg_temp.param_types($sql$select id, hold_id, user_id, ref
 select is(jsonb_typeof(pg_temp.param_types($sql$select id, hold_id, user_id, ref_type, ref_id, part, amount_cents, session_id, url,
   status, expires_at, created_at, payment_intent_id, hold_kind, failed_attempts, summary_hash from wallet.payment_links
   where status = 'open' and payment_intent_id is not null and expires_at < $1
-  order by expires_at, id limit $2$sql$)), 'array', 'LINKS_EXPIRED_SQL prepares');
+  order by id <= $2, id limit $3$sql$)), 'array', 'LINKS_EXPIRED_SQL prepares');
 select is(jsonb_typeof(pg_temp.param_types($sql$select coalesce(sum(amount_cents), 0)::bigint as cents
   from wallet.chargebacks where vendor_id = $1 and status in ('open', 'evidence_submitted')$sql$)), 'array', 'OPEN_CHARGEBACKS_SQL prepares');
 select is(jsonb_typeof(pg_temp.param_types($sql$select count(*)::int as n from wallet.holds

@@ -219,8 +219,12 @@ export interface Tx {
    * minutes (D-152); a link made after the freeze is never touched by its redelivery.
    */
   liveIntentLinks(userId: string, now: Date, madeBy: Date): Promise<LinkRow[]>;
-  /** Open PaymentIntent links that expired before `before`, oldest first. */
-  expiredIntentLinks(before: Date, limit: number): Promise<LinkRow[]>;
+  /**
+   * Open PaymentIntent links that expired before `before`, at most `limit`: in id order from just
+   * after `from`, then from the lowest id up to `from` (the sweep's start, moved each run, so links
+   * it cannot settle never hold back the others).
+   */
+  expiredIntentLinks(before: Date, from: string, limit: number): Promise<LinkRow[]>;
   insertLink(row: LinkRow): Promise<void>;
   saveLinkStatus(id: string, status: LinkRow["status"]): Promise<void>;
 

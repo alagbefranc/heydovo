@@ -53,8 +53,12 @@ export function authSecurityFrom(stub: RpcStub): AuthSecurity {
       // (IDEMPOTENCY_KEY_REUSED: used, voided or expired there; or, after a lost write, a retry with
       // other bindings under the wallet's key) is LINK_EXPIRED, terminal for that key (D-152
       // amendment). Any other refusal or failure means no link: UNAVAILABLE.
+      // Tried once (`retry: "never"`, D-164 amended; order-booking's review M2): a re-mint re-keys
+      // the link, so a timed-out first try landing after a retry was answered would kill the URL
+      // just answered. A timeout or a broken connection is UNAVAILABLE (the outcome is unknown);
+      // order-booking's mint lease waits it out before the next mint.
       const out = await client
-        .createSecureLink({ purpose: "pay_link", ...input }, { correlationId })
+        .createSecureLink({ purpose: "pay_link", ...input }, { correlationId, retry: "never" })
         .catch((error: unknown) => {
           const code = (error as { code?: unknown } | null)?.code;
           throw refuse(code === "IDEMPOTENCY_KEY_REUSED" ? "LINK_EXPIRED" : "UNAVAILABLE");

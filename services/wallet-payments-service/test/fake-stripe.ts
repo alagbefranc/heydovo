@@ -1,5 +1,5 @@
 import { StripeError } from "../src/stripe";
-import type { HoldStatus, Stripe, StripeFailure } from "../src/stripe";
+import type { HoldStatus, LinkIntent, Stripe, StripeFailure } from "../src/stripe";
 
 /**
  * An in-memory Stripe in test mode's shapes: PaymentIntents with manual capture, refunds, Checkout
@@ -63,6 +63,14 @@ export function fakeStripe() {
   const calls: string[] = [];
   const sessionParams = new Map<string, string>();
   let expireAuthorisations = false;
+  /**
+   * Link PaymentIntents on our pay page (D-152) a test put at Stripe (`putLinkIntent`), as Stripe
+   * has them: read, cancelled and refunded. Any other link PaymentIntent call is refused, as before
+   * (they run for real in test/integration).
+   */
+  const linkIntents = new Map<string, LinkIntent>();
+  /** Every link PaymentIntent read, by id, in order. */
+  const linkReads: string[] = [];
 
   const failIfScripted = (method: string) => {
     calls.push(method);
@@ -189,6 +197,15 @@ export function fakeStripe() {
     async cancelPaymentIntent(id, key) {
       failIfScripted("cancelPaymentIntent");
       await once(key, () => {
+        const link = linkIntents.get(id);
+        if (link !== undefined) {
+          // As at Stripe: only a PaymentIntent not yet paid or cancelled can be cancelled.
+          if (link.status === "canceled" || link.status === "succeeded")
+            throw new StripeError("invalid", "payment_intent_unexpected_state");
+          link.status = "canceled";
+          link.amountCapturableCents = 0;
+          return true;
+        }
         const pi = intents.get(id);
         if (pi === undefined) throw new StripeError("invalid", "resource_missing");
         pi.status = "canceled";
@@ -209,6 +226,16 @@ export function fakeStripe() {
     createRefund: ({ paymentIntentId, amountCents, idempotencyKey }) => {
       failIfScripted("createRefund");
       return once(idempotencyKey, () => {
+        const link = linkIntents.get(paymentIntentId);
+        if (link !== undefined) {
+          // As at Stripe: a refund changes the charge, never the PaymentIntent's `succeeded`.
+          if (link.amountRefundedCents + amountCents > link.amountReceivedCents)
+            throw new StripeError("invalid", "charge_already_refunded");
+          link.amountRefundedCents += amountCents;
+          const r = { id: next("re"), pi: paymentIntentId, amount: amountCents };
+          refunds.push(r);
+          return { id: r.id };
+        }
         const pi = intents.get(paymentIntentId);
         if (pi === undefined) throw new StripeError("invalid", "resource_missing");
         if (pi.refunded + amountCents > pi.captured)
@@ -262,9 +289,17 @@ export function fakeStripe() {
         const t = transfers.find((x) => x.group === group);
         return t === undefined ? undefined : { id: t.id, amountCents: t.amount };
       }),
-    // Links on our pay page (D-152) run only against Stripe's test mode (test/integration).
+    // Links on our pay page (D-152) are made only against Stripe's test mode (test/integration);
+    // a test may put one at Stripe to be read (`putLinkIntent`), any other is unreachable.
     createLinkIntent: () => Promise.reject(new StripeError("unavailable")),
-    readLinkIntent: () => Promise.reject(new StripeError("unavailable")),
+    readLinkIntent: (id) =>
+      Promise.resolve().then(() => {
+        failIfScripted("readLinkIntent");
+        linkReads.push(id);
+        const link = linkIntents.get(id);
+        if (link === undefined) throw new StripeError("unavailable");
+        return { ...link };
+      }),
     expireCheckoutSession: (id) =>
       Promise.resolve().then(() => {
         failIfScripted("expireCheckoutSession");
@@ -328,6 +363,12 @@ export function fakeStripe() {
     paymentMethods,
     calls,
     paidIntent,
+    linkIntents,
+    linkReads,
+    /** A link PaymentIntent as Stripe has it now (D-152): what `readLinkIntent` answers for it. */
+    putLinkIntent(intent: LinkIntent) {
+      linkIntents.set(intent.id, { ...intent });
+    },
     failNext(method: string, failure: StripeFailure, code?: string) {
       failures.push({ method, failure, ...(code === undefined ? {} : { code }) });
     },

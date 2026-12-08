@@ -178,6 +178,11 @@ export interface LinkIntent {
   amountCents: number;
   amountCapturableCents: number;
   amountReceivedCents: number;
+  /**
+   * What its latest charge has had refunded (0 without a charge). Stripe keeps a refunded
+   * PaymentIntent `succeeded` with its `amount_received`: only the charge shows the refund.
+   */
+  amountRefundedCents: number;
   currency: string;
   captureMethod: string;
   /** metadata.purpose and metadata.hold_id, as the wallet set them. */
