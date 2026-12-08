@@ -1,0 +1,176 @@
+import { type BrowserContext, type Page, expect, test } from "@playwright/test";
+
+import { expectAccessible, expectNoBlue, expectNoCspViolations, watchCsp } from "../e2e/helpers";
+import { MESSAGES } from "../src/lib/i18n";
+import { seedVendorPerson } from "./db";
+import { type Person, totp } from "./stack";
+
+/**
+ * Sign-in end to end on the real stack (global-setup.ts): Supabase Auth checks the password, the
+ * Turnstile token and the authenticator code; the landing page reads the store through the real
+ * gateway, auth-security-service and vendor-service.
+ */
+
+test.skip(process.env["E2E_REAL_SKIP"] !== undefined, process.env["E2E_REAL_SKIP"] ?? "");
+
+const en = MESSAGES.en;
+
+async function passwordStep(
+  page: Page,
+  person: Pick<Person, "email" | "password">,
+  lang: "en" | "fr" = "en",
+) {
+  const t = MESSAGES[lang];
+  await page.goto(`/${lang}/sign-in`);
+  await page.waitForLoadState("networkidle");
+  await page.getByLabel(t.emailLabel).fill(person.email);
+  await page.getByLabel(t.passwordLabel).fill(person.password);
+  await page.getByRole("button", { name: t.signInButton }).click();
+}
+
+async function signIn(page: Page, person: Person, lang: "en" | "fr" = "en") {
+  const t = MESSAGES[lang];
+  await passwordStep(page, person, lang);
+  await expect(page).toHaveURL(new RegExp(`/${lang}/sign-in/2fa$`), { timeout: 30_000 });
+  await page.waitForLoadState("networkidle");
+  if (person.secret === undefined) throw new Error("no authenticator");
+  await page.getByLabel(t.codeLabel).fill(totp(person.secret));
+  await expect(page).toHaveURL(new RegExp(`/${lang}$`), { timeout: 30_000 });
+  // The store's name comes from the page's own call: the page is live (hydrated) once it shows.
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible({ timeout: 30_000 });
+}
+
+async function sessionCookies(context: BrowserContext) {
+  return Object.fromEntries((await context.cookies()).map((c) => [c.name, c]));
+}
+
+for (const lang of ["en", "fr"] as const) {
+  const t = MESSAGES[lang];
+  test(`a store owner signs in with password and code and sees the store (${lang})`, async ({
+    page,
+    context,
+  }) => {
+    const csp = await watchCsp(page);
+    const person = await seedVendorPerson({ storeName: "Épicerie Lavoie" });
+    await passwordStep(page, person, lang);
+    await expect(page).toHaveURL(new RegExp(`/${lang}/sign-in/2fa$`), { timeout: 30_000 });
+    await page.waitForLoadState("networkidle");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(t.codeTitle);
+    await expectAccessible(page);
+    await expectNoBlue(page);
+    if (person.secret === undefined) throw new Error("no authenticator");
+    await page.getByLabel(t.codeLabel).fill(totp(person.secret));
+    await expect(page).toHaveURL(new RegExp(`/${lang}$`), { timeout: 30_000 });
+    await expect(page.getByRole("heading", { level: 1, name: "Épicerie Lavoie" })).toBeVisible();
+    await expect(page.getByText(t.status_approved, { exact: true }).first()).toBeVisible();
+    // The signed-in moment, once.
+    await expect(page.getByText(t.welcomeTitle)).toBeVisible();
+    await expectAccessible(page);
+    await expectNoBlue(page);
+    await expectNoCspViolations(page, csp);
+    await page.reload();
+    await expect(page.getByRole("heading", { level: 1, name: "Épicerie Lavoie" })).toBeVisible();
+    await expect(page.getByText(t.welcomeTitle)).toHaveCount(0);
+    const cookies = await sessionCookies(context);
+    for (const name of ["__Host-vp-at", "__Host-vp-rt"]) {
+      expect(cookies[name]?.httpOnly).toBe(true);
+      expect(cookies[name]?.secure).toBe(true);
+      expect(cookies[name]?.sameSite).toBe("Strict");
+    }
+    expect(cookies["__Host-vp-mfa"]).toBeUndefined();
+    // No token is readable from the page.
+    expect(await page.evaluate(() => document.cookie)).toBe("");
+  });
+}
+
+test("a wrong password and an unknown email get the same one message", async ({ page }) => {
+  const person = await seedVendorPerson();
+  await passwordStep(page, { email: person.email, password: "wrong-password-123" });
+  await expect(page.getByText(en.errCredentials).first()).toBeVisible({ timeout: 30_000 });
+  await passwordStep(page, { email: "nobody-here@example.com", password: "wrong-password-123" });
+  await expect(page.getByText(en.errCredentials).first()).toBeVisible({ timeout: 30_000 });
+  await expect(page).toHaveURL(/\/en\/sign-in$/);
+});
+
+test("a wrong code is refused, and the right one still works after it", async ({ page }) => {
+  const person = await seedVendorPerson();
+  await passwordStep(page, person);
+  await expect(page).toHaveURL(/\/en\/sign-in\/2fa$/, { timeout: 30_000 });
+  await page.waitForLoadState("networkidle");
+  if (person.secret === undefined) throw new Error("no authenticator");
+  const right = totp(person.secret);
+  const wrong = right === "000000" ? "111111" : "000000";
+  await page.getByLabel(en.codeLabel).fill(wrong);
+  await expect(page.getByText(en.errCode).first()).toBeVisible({ timeout: 30_000 });
+  await page.getByLabel(en.codeLabel).fill(totp(person.secret));
+  await expect(page).toHaveURL(/\/en$/, { timeout: 30_000 });
+});
+
+test("a sign-in without an authenticator (AAL1) is refused and leaves no session", async ({
+  page,
+  context,
+}) => {
+  const person = await seedVendorPerson({ factor: false });
+  await passwordStep(page, person);
+  await expect(
+    page.getByText(en.errNoFactor.split("{email}")[0]?.trim() ?? "").first(),
+  ).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(page).toHaveURL(/\/en\/sign-in$/);
+  const cookies = await sessionCookies(context);
+  expect(cookies["__Host-vp-at"]).toBeUndefined();
+  expect(cookies["__Host-vp-rt"]).toBeUndefined();
+  expect(cookies["__Host-vp-mfa"]).toBeUndefined();
+});
+
+test("a session revoked at Supabase Auth ends here at the next step", async ({ page, context }) => {
+  const person = await seedVendorPerson();
+  await signIn(page, person);
+  await expect(page.getByRole("heading", { level: 1, name: "Corner Market" })).toBeVisible();
+  const access = (await sessionCookies(context))["__Host-vp-at"]?.value;
+  if (access === undefined) throw new Error("no access cookie");
+  // Sign out everywhere at Supabase Auth itself (as "sign out all devices" or staff would).
+  const out = await fetch(`${process.env["E2E_REAL_SUPABASE"] ?? ""}/auth/v1/logout?scope=global`, {
+    method: "POST",
+    headers: {
+      apikey: process.env["E2E_REAL_SUPABASE_KEY"] ?? "",
+      authorization: `Bearer ${access}`,
+    },
+  });
+  expect(out.status).toBe(204);
+  // The access token may live up to an hour; drop it so the Worker must use the refresh token.
+  await context.clearCookies({ name: "__Host-vp-at" });
+  await page.reload();
+  await expect(page).toHaveURL(/\/en\/sign-in\?r=ended$/, { timeout: 30_000 });
+  await expect(page.getByText(en.noticeEnded)).toBeVisible();
+  const cookies = await sessionCookies(context);
+  expect(cookies["__Host-vp-rt"]).toBeUndefined();
+});
+
+test("signing out ends the session at Supabase Auth too", async ({ page, context }) => {
+  const person = await seedVendorPerson();
+  await signIn(page, person);
+  const before = await sessionCookies(context);
+  const refresh = before["__Host-vp-rt"]?.value;
+  // On a phone the side nav (and sign out) is in AppShell's drawer.
+  const menu = page.getByRole("button", { name: "Open navigation" });
+  if (await menu.isVisible()) await menu.click();
+  await page.getByRole("button", { name: en.signOut }).click();
+  await expect(page).toHaveURL(/\/en\/sign-in\?r=out$/, { timeout: 30_000 });
+  await expect(page.getByText(en.noticeOut)).toBeVisible();
+  expect(await sessionCookies(context)).toEqual({});
+  // The old refresh token no longer works.
+  const again = await fetch(
+    `${process.env["E2E_REAL_SUPABASE"] ?? ""}/auth/v1/token?grant_type=refresh_token`,
+    {
+      method: "POST",
+      headers: {
+        apikey: process.env["E2E_REAL_SUPABASE_KEY"] ?? "",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ refresh_token: refresh }),
+    },
+  );
+  expect(again.status).toBe(400);
+});

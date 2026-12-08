@@ -1,0 +1,52 @@
+import "../globals.css";
+
+import { HeyDovoTheme, themeRootAttributes } from "@heydovo/ui";
+import type { Metadata, Viewport } from "next";
+import { notFound } from "next/navigation";
+import type { ReactNode } from "react";
+
+import { isLang } from "../../lib/i18n";
+import { funnelDisplay, funnelSans } from "../fonts";
+
+/** Every page renders on request, so every response carries its own CSP nonce. */
+export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  title: "Hey Dovo for stores",
+  robots: { index: false, follow: false },
+  referrer: "no-referrer",
+  formatDetection: { telephone: false, email: false, address: false },
+};
+
+/** A phone at the counter first: edge to edge, the keyboard resizes the layout, zoom stays on. */
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  interactiveWidget: "resizes-content",
+  themeColor: "#FFFFFF",
+  colorScheme: "light",
+};
+
+/** The root layout: `/en/…` or `/fr/…`; any other first segment is not a page. */
+export default async function RootLayout({
+  children,
+  params,
+}: {
+  children: ReactNode;
+  params: Promise<{ lang: string }>;
+}): Promise<ReactNode> {
+  const { lang } = await params;
+  if (!isLang(lang)) notFound();
+  return (
+    <html
+      lang={lang === "fr" ? "fr-CA" : "en-CA"}
+      className={`${funnelDisplay.variable} ${funnelSans.variable}`}
+      {...themeRootAttributes}
+    >
+      <body>
+        <HeyDovoTheme>{children}</HeyDovoTheme>
+      </body>
+    </html>
+  );
+}

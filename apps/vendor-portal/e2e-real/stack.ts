@@ -1,0 +1,80 @@
+import { createHmac } from "node:crypto";
+
+/** Must match playwright.real.config.ts and package.json's `e2e:real:serve`. */
+export const REAL_PORT = 8790;
+
+/** A TOTP code (RFC 6238: HMAC-SHA1, 30 s, 6 digits) for a base32 secret, as an authenticator app makes it. */
+export function totp(secret: string, at: number = Date.now()): string {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  let bits = "";
+  for (const ch of secret.replace(/=+$/, "").toUpperCase()) {
+    const v = alphabet.indexOf(ch);
+    if (v < 0) throw new Error("not base32");
+    bits += v.toString(2).padStart(5, "0");
+  }
+  const bytes = Buffer.alloc(Math.floor(bits.length / 8));
+  for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(bits.slice(i * 8, i * 8 + 8), 2);
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(Math.floor(at / 1000 / 30)));
+  const mac = createHmac("sha1", bytes).update(counter).digest();
+  const offset = (mac[mac.length - 1] ?? 0) & 0x0f;
+  const value = (mac.readUInt32BE(offset) & 0x7fffffff) % 1_000_000;
+  return String(value).padStart(6, "0");
+}
+
+export interface Person {
+  email: string;
+  password: string;
+  /** The authenticator's base32 secret, or undefined for a person with none. */
+  secret: string | undefined;
+  userId: string;
+  vendorId: string;
+}
+
+/** `name=value` pairs from Set-Cookie headers, as a Cookie header. */
+function cookieHeader(res: Response, previous = ""): string {
+  const jar = new Map(
+    previous
+      .split("; ")
+      .filter((p) => p.includes("="))
+      .map((p) => [p.slice(0, p.indexOf("=")), p.slice(p.indexOf("=") + 1)] as const),
+  );
+  for (const line of res.headers.getSetCookie()) {
+    const [pair = ""] = line.split(";");
+    const name = pair.slice(0, pair.indexOf("="));
+    const value = pair.slice(pair.indexOf("=") + 1);
+    if (/Max-Age=0/i.test(line)) jar.delete(name);
+    else jar.set(name, value);
+  }
+  return [...jar].map(([n, v]) => `${n}=${v}`).join("; ");
+}
+
+/**
+ * Sign in through the portal's own routes, as the page does (Turnstile's always-pass test token:
+ * Supabase Auth here checks it with Cloudflare's always-pass secret). Returns the Cookie header.
+ */
+export async function signInByApi(origin: string, person: Person): Promise<string> {
+  const headers = { origin, "content-type": "application/json" };
+  const first = await fetch(`${origin}/auth/sign-in`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      email: person.email,
+      password: person.password,
+      turnstileToken: "XXXX.DUMMY.TOKEN.XXXX",
+    }),
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (!first.ok) throw new Error(`sign-in answered ${String(first.status)} ${await first.text()}`);
+  if (person.secret === undefined) throw new Error("no authenticator");
+  const pending = cookieHeader(first);
+  const second = await fetch(`${origin}/auth/verify`, {
+    method: "POST",
+    headers: { ...headers, cookie: pending },
+    body: JSON.stringify({ code: totp(person.secret) }),
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (!second.ok)
+    throw new Error(`verify answered ${String(second.status)} ${await second.text()}`);
+  return cookieHeader(second, pending);
+}
