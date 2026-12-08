@@ -95,7 +95,7 @@ Totals: 163 methods (74 web-facing), 92 events, 23 agent tools, 59 templates.
 | `pin.failed` | agent-orchestrator, notification-service, admin-service | { userId: Uuid, attemptsLeft: int } | – | documented |  |
 | `pin.locked` | agent-orchestrator, notification-service, admin-service | { userId: Uuid, attemptsLeft: 0 } | – | documented |  |
 | `auth.reverify_required` | user-service, agent-orchestrator | { userId: Uuid, reason: ReverifyReason } | – | documented |  |
-| `security.block_set` | user-service, agent-orchestrator, admin-service, notification-service | { subjectType: BlockSubjectType, subjectId: Uuid \| E164, kind: BlockKind, until?: IsoUtc, cause?: "not_me" \| "factor_cancel" \| "factor_undo" } | – | documented |  |
+| `security.block_set` | user-service, agent-orchestrator, admin-service, notification-service, wallet-payments-service | { subjectType: BlockSubjectType, subjectId: Uuid \| E164, kind: BlockKind, until?: IsoUtc, cause?: "not_me" \| "factor_cancel" \| "factor_undo" } | – | documented |  |
 | `security.factor_added` | notification-service | { userId: Uuid, factor: "passkey" \| "email" } | – | designed |  |
 | `security.factor_changed` | notification-service | { userId: Uuid, factor: "passkey" \| "email", change: "added" \| "removed", addressHash?: EmailAddressHash, addressKeyVersion?: EmailKeyVersion } | addressHash | designed |  |
 | `security.block_lifted` | user-service, agent-orchestrator, admin-service, notification-service | { subjectType: BlockSubjectType, subjectId: Uuid \| E164, kind: BlockKind, liftedBy?: AuthUserId } | – | documented |  |

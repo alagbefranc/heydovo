@@ -88,6 +88,8 @@ describe.skipIf(setup.skip !== undefined)(
       expect(id).toBeDefined();
       const got = await reached(id ?? "", blockSet.consumers.length);
       expect(got).toEqual(blockSet.consumers.map(laneOf).sort());
+      // The wallet's freeze lane among them (D-152 amendment, D-164).
+      expect(got).toContain(laneOf("wallet-payments-service"));
       expect(await sql("select 1 from authsec.outbox where id = $1", [id])).toEqual([]);
     });
 
