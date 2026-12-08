@@ -319,8 +319,9 @@ export async function runTurn(
       ];
       // Kept even if the model below fails, so the next turn knows what came of the yes.
       commitHistory(state, [...state.history, ...fastStep], now);
-      // The summary was dropped (D-152: it changed, or its draft is past it): the model goes on
-      // from the result in this turn, making a new draft whose summary needs a new approval.
+      // The summary was dropped (D-152: it changed, or its draft is past it; or it can't go ahead
+      // as it was: the time taken, the store or pro closed, an item gone): the model goes on from
+      // the result in this turn, offering a new draft whose summary needs a new approval.
       // (ctx.state is `state`, read again: the confirm may have dropped the summary.)
       if (result.endTurn === true || ctx.state.pending !== undefined) {
         return done("consent_fast_path", result.endTurn === true ? ctx.outgoing : [generic()]);
