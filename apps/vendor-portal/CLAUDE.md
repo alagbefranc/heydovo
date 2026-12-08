@@ -26,7 +26,7 @@ Playwright per page (mobile + desktop, EN/FR, axe AA), role matrix, realtime arr
 - A short "Running orders by text" help page: the commands, that ready on a delivery order and pausing the store come back as a one-tap link to confirm (D-074), that during a step-up hour actions from that number work only here, and that text and the dashboard are the same orders.
 - Earnings uses `wallet.getVendorStatement` (owner only). Seller tax details form if the accountant confirms it is needed (docs/LAUNCH.md).
 - Added tests: an action taken by text appears in the open dashboard without a reload; two people acting at once; phone verification; statements hidden from non-owners.
-- Design: docs/design/VENDOR_PORTAL.md (screens, behaviour and the patterns borrowed; its provisional tokens are replaced by the D-065 theme, D-167). Build to it; ask before departing from it.
+- Design: docs/design/VENDOR_PORTAL.md (screens, behaviour and the patterns borrowed; its provisional tokens are replaced by the D-065 theme, D-167). Build to it and to docs/design/VENDOR_PORTAL_GLOSSGENIUS.md (D-180, which wins where they differ); ask before departing from them.
 
 ## Theme (D-167)
 - packages/ui tokens only, through Astryx (every element an Astryx component or composed from Astryx primitives); no colour literal in the app; `src/app/portal.css` holds the portal's own classes.
@@ -45,6 +45,7 @@ Playwright per page (mobile + desktop, EN/FR, axe AA), role matrix, realtime arr
 - (a) email then (b) password are one form in `SignInForm`: (a) sends nothing (no account enumeration), (b) makes the one `/auth/sign-in` call with both. The email lives in React state and a hidden `autocomplete="username"` input, never the URL. `?r=codes` opens the locked-out panel; other `?r=` reasons are a grey note above the email.
 - (c) `CodeForm`: six boxes drawn over one native input (`one-time-code`, paste, backspace), sent at six digits.
 - Errors are Astryx's detached field status, untinted, under the field. No "Forgot password?" until a reset flow exists.
+- "Change" beside the email is an action, so never underlined (D-178): ink, 600, turning `--color-text-muted` on hover (fine pointers, 150 ms). Links in running text (`.vp-help a`) stay underlined. Tests: test/menu-links.test.ts, e2e/sign-in-steps.spec.ts.
 - Tests: `e2e/sign-in-steps.spec.ts` (steps, errors, no enumeration, layout; no backend) and the "(redesign)" cases in `e2e-real/auth.spec.ts` (wrong password, no authenticator, rate limit, the code boxes, wrong code, the locked-out panel). Screenshots: `E2E_SHOTS_DIR=<folder outside the repo>` with `e2e/shots.spec.ts` and `e2e-real/shots.spec.ts`.
 
 ## Built (slice 2, D-180, D-182, D-183)

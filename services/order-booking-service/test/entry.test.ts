@@ -24,6 +24,15 @@ describe("the entrypoints", () => {
     }
   });
 
+  it("updateBookingStatus is on the vendor doors only: AgentApi (text) and WebApi (portal)", () => {
+    for (const door of [AgentApi, WebApi]) {
+      expect(typeof door.prototype.updateBookingStatus).toBe("function");
+    }
+    for (const door of [McpApi, AdminApi, SecurePagesApi]) {
+      expect("updateBookingStatus" in door.prototype).toBe(false);
+    }
+  });
+
   it("getTrackLink is on AgentApi only (D-153: callers agent-orchestrator)", () => {
     expect(typeof AgentApi.prototype.getTrackLink).toBe("function");
     for (const door of [McpApi, AdminApi, WebApi, SecurePagesApi]) {

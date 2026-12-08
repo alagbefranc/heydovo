@@ -6,22 +6,25 @@ Last updated: 2026-12-06. Staging: https://www-staging.heydovo.com.
 
 ## Where each step stands
 
-| Step | State | What keeps it open |
-|---|---|---|
-| 3. Infrastructure (staging) | Built and live | A rehearsed restore; a test alert that reaches the owner; the admin portal's Zero Trust lock (waits for the Google login method's id) |
-| 4. Design kit and website | Built and live on staging | The legal pages' approved text; WebKit and Firefox in CI; visual regression for the design kit's components; WAF and rate-limit rules for the public routes |
+| Step                        | State                     | What keeps it open                                                                                                                                          |
+| --------------------------- | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 3. Infrastructure (staging) | Built and live            | A rehearsed restore; a test alert that reaches the owner; the admin portal's Zero Trust lock (waits for the Google login method's id)                       |
+| 4. Design kit and website   | Built and live on staging | The legal pages' approved text; WebKit and Firefox in CI; visual regression for the design kit's components; WAF and rate-limit rules for the public routes |
 
 ## For the owner
 
 ### Email and alerts (Cloudflare dashboard)
+
 - [ ] Make sure these six Email Routing forwards to your inbox exist: `admin@`, `ops@`, `support@`, `privacy@` and `vendors@` (D-060, D-062, D-063), plus the new `security@heydovo.com` (D-067). Email → Email Routing → Routing rules; your inbox must be a verified destination address.
 - [ ] Set the Worker secret `ALERT_TO` on `heydovo-ops-monitor-staging` to your inbox, the one verified in Email Routing (Workers & Pages → the Worker → Settings → Variables and Secrets → type Secret). Then tell Claude, who sends one test alert (D-064).
 
 ### Admin sign-in
+
 - [ ] Create a Google account for `admin@heydovo.com` ("use my current email address instead") and turn on 2-Step Verification; if the Google OAuth app behind the login method is still "Testing", add `admin@heydovo.com` as a test user (D-063).
 - [ ] In Cloudflare Zero Trust, add Google as a login method and send Claude its id; Claude then sets `access_google_idp_id` and applies Terraform (D-060).
 
 ### Staging logins and staff (step 6; do these in order, no rush: they matter once the gateway and the admin portal run on staging)
+
 - [x] **Secure email change.** Supabase dashboard → Authentication → Sign In / Providers → Email: make sure "Secure email change" is on. (Checked by Claude on 2026-12-02 through the project's public settings: "Confirm email" is on and email is the only sign-in method; this one setting is not visible there. D-084 6a.) Done by the owner on 2026-12-02.
 - [ ] **A Supabase account for each staff member**, on the staging project: Authentication → Users → "Add user" or "Invite". The email must be confirmed. Later, each person also sets up an authenticator app (two-step sign-in) on first login. For now, probably only your own.
 - [ ] **The `STAFF_ROLES` secret** (D-083, D-084 item 4): GitHub → the repo → Settings → Environments → `staging-infra` → Add environment secret, named `STAFF_ROLES`. One line per person, `email,role`, for example `you@yourdomain.com,owner`. Roles: `owner` (everything), `support` (customer help), `finance` (refunds, payouts), `ops` (vendors, orders). At least one `owner`. No address ever goes into the repository.
@@ -30,7 +33,9 @@ Last updated: 2026-12-06. Staging: https://www-staging.heydovo.com.
 - [x] **A staging PIN pepper** (D-082 item 4, D-085 item 2: staging's own, separate from production's): Cloudflare dashboard → Workers & Pages → `heydovo-auth-security-service-staging` → Settings → Variables and Secrets → Add → type **Secret**, name `PIN_PEPPER_V1`, value at least 32 random characters (for example the output of `openssl rand -base64 48`). Keep no copy anywhere else (it is never needed again; a lost pepper means everyone resets their PIN). If the Worker is not deployed yet, set it right after its first deploy; until it is set, the PIN pages answer "unavailable" and everything else works. Superseded by D-107 item 2: Claude sets it once, with the owner's Wrangler, at the first deploy (below). Never set it again from the dashboard: replacing the pepper makes every existing PIN fail.
 
 ### First staging deploy (steps 6 and 7; D-107)
+
 A merge to the default branch that touches either service runs "Deploy staging", which deploys `heydovo-user-service-staging`, then (after the argon2 `.wasm` SHA-256 check) `heydovo-auth-security-service-staging`. Both are internal: no route, no `/health` over HTTP, so the job checks only that each deploy succeeded. CI sets no secret (D-107).
+
 - [ ] Before the merge: "Database (staging)" has applied up to 0020, and "Database roles and Hyperdrive (staging)" has run since 0019 (it sets `svc_user_app`'s password in `heydovo-staging-users`).
 - [ ] After the first deploy, the Worker secrets (Claude, with the owner's logged-in Wrangler, each value generated here and piped into `wrangler secret put <NAME> --env staging` in the service's folder, never shown; D-107 item 2):
   - `heydovo-auth-security-service-staging`: `PIN_PEPPER_V1` and `OTP_PEPPER` (this replaces the dashboard pepper step above). Not `EMAIL_HASH_KEY_V1` yet: notification-service must hold the same value (docs/ENV.md), so since D-146 (2026-12-05) it is set on auth-security now, so the setup page saves the email, and the same value goes to notification-service when it is deployed (step 17): keep the value (Secrets Store or the owner's secret file) until then, since a Worker secret cannot be read back; if it is lost, step 17 sets a new version on both Workers and the D-146 addresses are added again under it;
@@ -42,6 +47,7 @@ A merge to the default branch that touches either service runs "Deploy staging",
 - [ ] Owner: ask Telnyx support to enable Canadian Number Lookup data on the account (D-115); until then every `lookupNumber` for a Canadian number answers `unavailable`.
 
 ### Telnyx drift check live checks (step 8 slice 5, D-118)
+
 - [ ] After the deploy: the first compare finds no drift (the live STOP/START texts and keywords were compared with the repository on 2026-12-03 and match) and sends no email.
 - [ ] Confirm with a harmless change on heydovo-staging only (e.g. turn AI opt-out detection on in the portal): an email arrives within about 10 minutes saying it was put back, and the setting is off again.
 - [ ] [CONFIRM] Telnyx accepts `webhook_failover_url: null`.
@@ -49,6 +55,7 @@ A merge to the default branch that touches either service runs "Deploy staging",
 - [ ] Not compared yet: the number's destinations, spend limit, redaction (after Telnyx's allowlist).
 
 ### Erasure and retention (step 8 slice 6, D-119)
+
 - [ ] Claude, user-service session (D-119 items 1, 2, 4 as amended): first add `getErasureTarget({userId})` → `{phoneE164?}` to packages/contracts (kind read, callers messaging-gateway, NOT_FOUND, `sensitiveOutput: ["phoneE164"]`; docs/CONTRACTS.md has the design) together with its handler; keep a closed account's number with its open delete request until messaging-gateway's `privacy.erasure_completed` is recorded, then null it; build `getErasureTarget` on its own entrypoint; then, in the same change, the `USER_SERVICE` binding in messaging-gateway's wrangler.jsonc, its row in infra/bindings/allow-list.json (owner's approval) and the client that replaces the fail-closed stand-in (`unbuiltErasureTarget`, src/index.ts).
 - [ ] Claude, with the real `getErasureTarget` client (user-service session): its output is checked against the contract, so delete messaging-gateway's own E.164 check in src/privacy.ts, its `erasure_target_invalid` branch and their test (review of slice 6, lean).
 - [ ] Claude, user-service session: its queue producer bindings and outbox publisher, so `user.closed` reaches the inboxes at all (none today; messaging-gateway's consumer is wired on its own inbox).
@@ -59,6 +66,7 @@ A merge to the default branch that touches either service runs "Deploy staging",
 - [ ] Claude, step 21: erasure also deletes the person's voice conversations still held at Telnyx (D-078 rule 5), before it answers `privacy.erasure_completed`.
 
 ### Model relay live check (step 8 slice 4, D-116, D-117)
+
 - [x] Before it: Database (staging) applied 0023 and the deploy carries the relay (PR #9); the owner OKed one live call (2026-12-03).
 - [x] Done 2026-12-03, Telnyx directly (agent-orchestrator does not exist yet), same parameters (USA, strict, Kimi-K3): a made-up grocery text got a real one-sentence reply (finish `stop`, about 200 tokens of thinking in `reasoning_content`), usage reported (138 in, 237 out, 64 cached), $0.0036 at our prices; `completion_tokens_details` is null, so the visible-reply check uses its UTF-8 estimate. Still to do through `relayModel` once agent-orchestrator calls it: one `relayModel` call to Kimi-K3 with a made-up message (from a local script with the staging key, or once agent-orchestrator exists): the reply is not empty (thinking within the number's allowance, D-117), usage is reported, and `relay_spend` matches Telnyx's price for it.
 - [x] Kimi-K3's rate measured 2026-12-03: about 41 tokens/s end to end (237 tokens in 5.7 s), so 30 s yields about 1,200 tokens; `TIMEOUT_TOKEN_CAP` stays 3,000, an over-count on the safe side.
@@ -67,7 +75,9 @@ A merge to the default branch that touches either service runs "Deploy staging",
 - [ ] Accepted for staging: about 13 calls that all time out in one UTC day refuse everyone until midnight (estimated spend reaches the day's share); it never latches the kill switch.
 
 ### First staging deploy (step 8, messaging-gateway)
+
 A merge to the default branch that touches services/messaging-gateway, packages/contracts or packages/sdk runs "Deploy staging", which deploys `heydovo-messaging-gateway-staging` with its one route, `messaging-staging.heydovo.com` (custom domain: Cloudflare creates the DNS record and certificate, as for template-staging; nothing in Terraform). Only `POST /webhooks/messaging` (Telnyx's signed webhook) and `GET /health` answer; every other path is 404; no workers.dev or preview address. No `/health` check in the job: the Worker refuses to serve until its secrets are set. CI sets no secret (D-107).
+
 - [x] Before the merge (Claude): `TELNYX_PUBLIC_KEY`, the Telnyx account's webhook signing public key (public; a var, docs/ENV.md), read read-only (`GET https://api.telnyx.com/v2/public_key` with the key from the private file, never printed, or the portal's Keys & Credentials → Public Key), checked against `Config` (base64 of 32 bytes), added to `env.staging.vars` in services/messaging-gateway/wrangler.jsonc, types regenerated (`pnpm types` there, with `--env-file /dev/null`). It must be in the file: a deploy replaces the Worker's vars with the file's, so a value set in the dashboard would be dropped by the next deploy. The other vars are in the file already: `HEYDOVO_NUMBER_E164` `+14375633122` and `TELNYX_MESSAGING_PROFILE_ID` `4001a234-63ae-4013-bba4-0ed6ff2d871c` (heydovo-staging, D-072), `TELNYX_RCS_AGENT_ID` empty (SMS until the RCS agent is approved), `WHATSAPP_TEMPLATES` `{}` (none approved yet). Done 2026-12-03: in wrangler.jsonc's staging vars.
 - [ ] Before the merge (owner): "Database (staging)" has applied 0021 and 0022. The roles workflow is not needed: `svc_messaging_app` exists since 0002 and `heydovo-staging-messaging` (the Hyperdrive id in wrangler.jsonc) is already made by it. Terraform has created this Worker's inbox `heydovo-staging-messaging-gateway`, its `-dlq`, the six consumer inboxes it produces to and the bucket `heydovo-staging-media` (all in infra/terraform/modules/platform; a missing queue fails the deploy). The deploy token (`dev`) has Account > Queues > Edit, since this is the first staging Worker that consumes a queue. The new `routes` row in infra/bindings/allow-list.json is the owner's to approve.
 - [ ] After the first deploy, the Worker secrets (Claude, with the owner's logged-in Wrangler, in services/messaging-gateway, piped into `wrangler secret put <NAME> --env staging`, never shown; D-107 item 2):
@@ -83,11 +93,12 @@ A merge to the default branch that touches services/messaging-gateway, packages/
   4. **STOP:** exactly one reply, Telnyx's D-111 text; an `opt_outs` row (a hash, no number), `messaging.opted_out`, no `message.received`; then a `priority: low` send fails `opted_out` without reaching Telnyx.
   5. **START:** exactly one reply, Telnyx's D-113 text; the opt-out row is gone and `messaging.opted_in` is published.
   6. **HELP:** Telnyx's reply arrives and `message.received` is published (Telnyx flags `HELP`). The double-reply check (Telnyx's reply plus the agent's) is recorded now and finished when agent-orchestrator is deployed (step 16); if two replies are too many, Telnyx's HELP reply text or the agent's answer changes with the owner.
-  Results 2026-12-03 (owner's phone): 1–5 passed. Text in stored and published; the test send delivered by SMS in about 2 s and marked `delivered`; STOP gave one bilingual reply (shown as two SMS, English then French), an `opt_outs` row and a refused `priority: low` send that never reached Telnyx; START gave one bilingual reply and removed the row. HELP: Telnyx sends **no** reply on this profile (no HELP rule), so there is no double reply, and Dovo's own HELP answer in agent-orchestrator (its CLAUDE.md, "HELP / AIDE") is the only one: it must ship with step 16 before any real customer texts the number. A hand-made `message.send` with a v4 id was rightly refused (`id` must be UUIDv7) and sits in the DLQ.
+     Results 2026-12-03 (owner's phone): 1–5 passed. Text in stored and published; the test send delivered by SMS in about 2 s and marked `delivered`; STOP gave one bilingual reply (shown as two SMS, English then French), an `opt_outs` row and a refused `priority: low` send that never reached Telnyx; START gave one bilingual reply and removed the row. HELP: Telnyx sends **no** reply on this profile (no HELP rule), so there is no double reply, and Dovo's own HELP answer in agent-orchestrator (its CLAUDE.md, "HELP / AIDE") is the only one: it must ship with step 16 before any real customer texts the number. A hand-made `message.send` with a v4 id was rightly refused (`id` must be UUIDv7) and sits in the DLQ.
 - [x] ops-monitor's staging `HEALTH_URLS` lists `https://messaging-staging.heydovo.com/health` (PR #7, deployed 2026-12-03).
 - [x] The greeting assistant: never created (checked 2026-12-03: no `heydovo-staging-greeting` among the account's assistants; heydovo-staging has no assistant attached). Nothing to delete; step 8's gateway answers the number directly.
 
 ### Staging seed and the staging conversation (D-139)
+
 - [ ] Owner: after this merges, run "Staging seed (staging)" (.github/workflows/staging-seed.yml, `staging-infra`, the owner approves; after "Database (staging)" has applied up to 0033). It prints counts only: `vendors 2`, `products 21`, `services 3`, `free slots` up to 84. Re-run it any time (it adds only what is missing, such as the plumber's slots for days not yet seeded); the plumber's insurance and licence are approved rows with no file behind them (made up, so it is offered), and expire two years after the first run.
 - [ ] Owner [CONFIRM] (D-139 item 1): the seed logs in as the database owner (`postgres.<ref>`, the workflow's `SUPABASE_DB_OWNER_PASSWORD`) and switches to `svc_vendor_app` / `svc_catalogue_app` with SET LOCAL ROLE, checked to be that role with no superuser or BYPASSRLS; logging in with the runtime roles' own passwords is not possible (they live only in Hyperdrive, D-054). Confirm this is "its own runtime login".
 - [ ] Note: the sample vendors have no staff (no real people), so nobody can accept their orders: a staging order times out at `acceptTimeoutMin` and is cancelled with a full refund, unless a staff member is added through the vendor portal. The grocer sits at a real public market with delivery on: run it with Uber's Test app only, never live courier credentials.
@@ -97,7 +108,9 @@ A merge to the default branch that touches services/messaging-gateway, packages/
 - [ ] Claude (D-139 item 3): the secure pages (step 14) and api-gateway's staging deploy, resumed (D-108 lifted).
 
 ### Second staging deploy (the conversation's services: vendor, catalogue-quotes, delivery, wallet-payments, order-booking, agent-orchestrator)
+
 "Deploy staging" now also deploys, callees before callers, `heydovo-vendor-service-staging`, `heydovo-catalogue-quotes-service-staging`, `heydovo-delivery-service-staging`, `heydovo-wallet-payments-service-staging`, `heydovo-order-booking-service-staging` and `heydovo-agent-orchestrator-staging` (each runs only when every Worker it binds deployed in the same run). All internal: no route, no `/health` over HTTP. CI sets no secret (D-107). The goal is texting Dovo on staging with a sample grocer and a sample plumber; what still stops that is listed last.
+
 - [ ] 1. Owner, first: rotate the Stripe sandbox key and the Uber Direct client secrets pasted in chat (see "Delivery" below); the staging secrets are set only from the rotated values.
 - [ ] 2. Owner: Terraform (`staging-infra`) is applied, so every inbox these Workers produce to or consume exists: `heydovo-staging-{vendor-service,catalogue-quotes-service,delivery-service,order-booking-service,agent-orchestrator,messaging-gateway,user-service,admin-service,notification-service}` and each consumer's `-dlq` (a missing queue fails the deploy), and the bucket `heydovo-staging-docs`.
 - [ ] 3. Owner: run "Database (staging)" (environment `staging-infra`, the owner approves): applies up to 0033.
@@ -116,6 +129,7 @@ A merge to the default branch that touches services/messaging-gateway, packages/
 - [ ] Still stopping the whole flow on staging (each its own task): order-booking does not bind wallet-payments yet (a YES to an order summary fails closed); order-booking has no outbox publisher or inbox consumer, so no order or booking status reaches agent-orchestrator; api-gateway and the secure pages are not on staging (D-108), so the setup link a first-time texter gets, PIN approval and the pay link all lead nowhere; `requestBookingConfirmation` is not built (a YES to the plumber's summary gets the generic error, "Step 16" below); the wallet's (D-140) and delivery's (D-151) webhook hosts now have their `routes` rows; delivery's still needs Uber's webhook and signing key ("Delivery" below).
 
 ### Delivery (step 10, delivery-service; services/delivery-service/CLAUDE.md "Built (step 10)")
+
 - [x] Owner: Uber Direct Test app credentials given 2026-12-04 (pasted in chat; rotation asked); for the real tests they are in the GitHub environment `test-providers` (D-127).
 - [ ] Owner, first: rotate the keys pasted in chat on 2026-12-04 (ENV.md rule 1, D-127): the Stripe sandbox secret key, both Uber Direct client secrets (production first). Then update the `test-providers` secrets with `gh secret set … --env test-providers` (asked for the value, never shown). The staging Worker secrets below are set only from the rotated values.
 - [ ] Claude: the same Uber Test app values as staging Worker secrets, set without displaying them (after the rotation above).
@@ -162,6 +176,7 @@ A merge to the default branch that touches services/messaging-gateway, packages/
 - [ ] Before the first deploy: "Database (staging)" applies 0026; Terraform's inboxes exist (`heydovo-staging-delivery-service`, its `-dlq`, and the three it sends to); the Worker secrets are set once the sandbox credentials exist.
 
 ### Stripe (before step 12, the Vault and payments; details in docs/design/stripe-plan.md)
+
 - [ ] Decide the Connect setup: Accounts v2 **recipient** accounts with the Express dashboard and Stripe's embedded onboarding (Stripe's planner recommends it for separate charges and transfers).
 - [x] (D-127: "heydovo sandbox", the account of the test keys the owner gave 2026-12-04.) Choose one Stripe test account: "heydovo sandbox" (where the stored test key is from) or "heydovo" (the Stripe MCP sign-in).
 - [ ] In the Stripe Dashboard: accept loss liability for connected accounts (Settings → Connect → platform profile); decide on Radar for Platforms.
@@ -171,7 +186,9 @@ A merge to the default branch that touches services/messaging-gateway, packages/
 - [ ] A restricted key for the wallet (docs/ENV.md rule 6), and roll the test secret key pasted in chat on 2026-12-02.
 
 ### The pay page and the short tracking link (D-152, D-153; docs/design/pay-page-plan.md)
+
 Contracts and docs are done (session 0+1). Still to build, one folder per session, merged in order: wallet-payments-service (PaymentIntent link flow, the `pay_link` link, new webhook events, `PAY_LINK_MODE`, its migration, pgTAP and RLS_POLICIES), api-gateway (routes and tests for `getPaymentSession`), secure-pages (embedded PayFlow, CSP and Permissions-Policy, publishable key, e2e), order-booking-service (`getTrackLink`, `summaryHash` to `createPaymentLink`), delivery-service (host allow-list), agent-orchestrator (text the `track` link on `delivery.picked_up`), secure-pages (TrackFlow forward). The wallet, api-gateway and order-booking sessions are built and integrated in branch `claude/d152-backend` (checked items below).
+
 - [x] Owner, in "heydovo sandbox": register `staging.heydovo.com` as a payment method domain (Apple Pay, Google Pay), and add `payment_intent.amount_capturable_updated`, `payment_intent.succeeded` (a booking's link is charged at once), `payment_intent.canceled` and `payment_intent.payment_failed` to the Stripe webhook endpoints, before the flag flips. Done 2026-12-06 at the owner's request, through the API with the staging test key: the four events were added to the platform endpoint (`we_…FSVP`, the one that receives the platform account's PaymentIntents); the Connect endpoint (`account.external_account.*` only) does not need them. The domain shows Apple Pay and Google Pay active.
 - [x] Owner: confirm `www.ubereats.com` as a tracking host: no, Hey Dovo uses Uber Direct, not Uber Eats (owner, 2026-12-07); removed, only `direct-order.uber.com` is listed (D-153 amendment).
 - [ ] Claude and owner, at the first production deliveries (D-153 amendment): `direct-order.uber.com` is the host of Uber Direct's test app; the live host is not verified. Check delivery-service's `tracking_url_dropped` warnings (they log the host only): if live tracking pages are on another host, every one is dropped and no customer gets the courier's map; add that host to `COURIER_TRACKING_HOSTS` with the owner's OK.
@@ -198,6 +215,7 @@ Contracts and docs are done (session 0+1). Still to build, one folder per sessio
 - [ ] Owner, before the production flag flip (`PAY_LINK_MODE=embedded`, Q3 2026-12-05): the production restricted key (`rk_live_`) needs PaymentIntents write (create, cancel, capture) and Charges read (`expand[]=latest_charge`).
 
 ### Wallet real tests against Stripe test mode (step 12, D-126; services/wallet-payments-service/CLAUDE.md "Real tests")
+
 - [x] CI (the owner, 2026-12-04, item 5): the workflow .github/workflows/stripe-test.yml (job `integration-stripe`; its own workflow, so CI's per-branch cancel never stops it mid-run and skips the clean-up) runs `pnpm --filter @heydovo/wallet-payments-service test:integration` in the environment `test-providers` with `TEST_STRIPE_SECRET_KEY` on its one step, on pushes to `claude/*` and the default branch only, one run at a time (`concurrency: stripe-test-mode`, never cancelled while running; a newer push replaces an older waiting run), with no Cloudflare credential. The suite gates before any request (the key must be `sk_test_`), then reads `/v1/balance` (`livemode: false`) and `/v1/account` (`acct_1UiDqELPeZc9Td8x`) before any write; with `CI` set, a missing key or Docker fails the job instead of skipping.
 - [x] Refund ledger (the owner, 2026-12-04: fix): a store is never charged back more than it was credited for an order. src/ledger.ts `refundLines` now reverses a proportional refund over what is left of each charged line after earlier refunds, and a vendor-fault refund takes only what is left of the store's credit. The real case (charge 4682, store credited 3325, `substitution_refused` 1000, then `customer_cancelled` 3682) ends at zero on every account, in test/ledger.test.ts and against Stripe in the real suite.
 - [ ] Accountant [CONFIRM accountant], commission on a store's-fault refund: the store bears such a refund from its credit, which is already net of the 5% or 8% commission, so the platform keeps its commission on that part unless the rest of the order is refunded later (then every line, commission included, goes back to zero). When a store's-fault refund is larger than what is left of the store's credit, the platform pays the difference as `refund_expense` and keeps its fee, commission, `tax_payable` and `delivery_payable` lines (a refunded order can so leave tax still owed on it). Ask whether commission on the store's-fault part should instead be reversed (the platform giving it back to the store).
@@ -207,6 +225,7 @@ Contracts and docs are done (session 0+1). Still to build, one folder per sessio
 - [ ] Claude, not run for real (Stripe has no API for them): paying a Checkout Session (`checkout.session.completed` and the link's hold), closing a dispute (`charge.dispute.closed`), a lapsed authorisation and the off-session charge; they stay on the stand-in tests.
 
 ### The Vault and Dovo Points (D-089)
+
 - [ ] Lawyer: the Dovo Points terms (draft in docs/design/pilot-terms-drafts.md §1); Quebec's rules on points expiring; that earned-only points are not a prepaid payment product; the Vault's privacy wording (Stripe stores the card); the agreement for charging a saved card at a trades job's end (draft §2).
 - [ ] Accountant: the tax treatment of a points discount, and how it shows on the receipt.
 - [ ] Owner: the monthly Dovo Points budget amount (admin settings).
@@ -214,13 +233,16 @@ Contracts and docs are done (session 0+1). Still to build, one folder per sessio
 - [x] Owner, the seven points raised while aligning the docs to D-089: answered by D-091 (the identity check uses the card that paid the most recent completed order, name and address with the 72-hour block when there is none; the Vault link lives 15 minutes; WALLET_OFFERED becomes the optional VAULT_OFFERED; closing removes the saved cards from Stripe at once and cancels unspent points; a deletion keeps points history only as far as the accounting records require, with nothing that identifies the person [CONFIRM lawyer]; a new number keeps the saved cards and points after the usual checks; support and finance see only brand, last 4 and expiry). Docs aligned.
 
 ### Vendor portal (step 18, D-167; apps/vendor-portal/CLAUDE.md "Built")
+
 For the owner:
+
 - [ ] **Supabase settings for the portal (staging):** Authentication → Attack Protection → turn on CAPTCHA with Turnstile and the staging Turnstile secret; Authentication → Sessions → inactivity timeout 12 hours [CONFIRM]. The portal relies on both: Turnstile is checked only there, and the 12-hour sign-out is the cookie plus this timeout.
 - [ ] **The security pass on the session design** (D-167) before the slice 1 PR merges (Mythos, or Fable if Mythos cannot be selected).
 - [ ] **Before the first deploy (gates):** portal WAF and rate-limit rules in infra/terraform for the portal's hostname (a separate infra PR); and a staging smoke check that a sign-in with a junk Turnstile token is refused (`CAPTCHA_FAILED`), which needs captcha turned on above. The real suite proves Supabase Auth refuses a failed Turnstile check with Cloudflare's always-fail secret, not the staging setting.
 - [ ] **What IP Supabase sees (staging):** every sign-in reaches Supabase Auth from Cloudflare's Worker addresses, so Supabase's own per-IP limits count all vendors together. Check on staging which IP its logs show and whether it can take the client's IP from a forwarded header; until then the portal's own limits (D-167) are the per-person ones.
 
 For Claude (before slice 2, the orders queue):
+
 - [ ] **P1** an order-booking `VendorPortalApi` export the gateway can route (`listVendorOrders` and the order actions).
 - [ ] **P2** the gateway's staging binding to the vendor portal routes, and the vendor-selector header (D-083) for people on more than one vendor.
 - [ ] **P3** a "who am I" read: role, vendorId, locationIds and vendor status, so the portal can hide what a role cannot do.
@@ -232,6 +254,7 @@ For Claude (before slice 2, the orders queue):
 - [ ] **Missing backend** for later slices: a vendor order or job detail read; the trades job methods (D-166 Task 3); team management, the sessions list, the activity log, the disputes list, insights; a live channel (Q6: polling first); Web Push (waits for the owner; SECURITY.md forbids service workers today).
 
 ### Legal and company facts
+
 - [ ] Lawyer reviews and approves the English drafts (the "Hey Dovo legal drafts for lawyer review" document in your claude.ai artifacts), then the French. Send the approved text of each page with its version and effective date (D-064, D-068). Until then every legal page says "Under legal review" and a production build fails.
 - [ ] Fill the drafts' [OWNER] points: company legal name, mailing address, privacy officer, launch provinces, governing law.
 - [ ] Confirm Dovo's public number. The staging number `+14375633122` is bought (D-072); `apps/website/src/config/site.ts` keeps its PLACEHOLDER until the channels work end to end. The RCS agent id and the WhatsApp number come with their registration (step 8), and the vendor sign-up address with the vendor portal (step 18).
@@ -239,10 +262,12 @@ For Claude (before slice 2, the orders queue):
 - [ ] Accountant: whether the delivery and service fees are taxable and at what rate; Quebec's rates for the French example order (docs/ALGORITHMS.md §3).
 
 ### Brand permissions (Meta), before the live launch
+
 - [ ] Owner (2026-12-02): applying to Meta for the Muse connector. Step 22 (mcp-connector-service) waits on Meta's approval and API terms; auth-security's side (the `muse_link` link: texted code, then PIN, refused under any block) is already built at step 6.
 - [ ] Ask Meta, in one request: may the WhatsApp logo appear on our website; may the Muse mark appear on our website; may the WhatsApp logo sit inside an outlined "Open WhatsApp" button (D-071). The launch gate blocks a production build until you confirm the WhatsApp logo (`whatsapp-mark-permission`), and the Muse mark once Muse is built (`muse-mark-permission`).
 
 ### Accounts and providers
+
 - [ ] Supabase: turn on point-in-time recovery (Project settings → Add-ons), open the support ticket asking to limit supautils' extension list to the privileged role (D-059), and keep the dashboard login owner-only with 2FA (docs/LAUNCH.md).
 - [ ] Telnyx: no call recording by default; transcript retention at its minimum (D-059).
 - [ ] Telnyx: rotate the API key shared in the conversation (Telnyx portal → Account settings → API Keys: create a new key, delete the old one). The key reaches the whole shared account, so ask Telnyx whether a key can be limited to Hey Dovo's resources, or give Hey Dovo its own Telnyx account (docs/ENV.md rule 6). Give the new key to Claude only through the environment's credential form; it is later a Wrangler secret of the one service that calls Telnyx (D-072).
@@ -252,6 +277,7 @@ For Claude (before slice 2, the orders queue):
 - [ ] Revoke the OpenAI API key you shared during the build. For new illustrations later, give Claude a fresh key through the environment's credential form, never in a message.
 
 ### Decisions still open
+
 - [ ] DMARC policy: stay at `p=none` or move to `quarantine` then `reject` (docs/OPEN_ITEMS.md, "Email").
 - [ ] A light-background version of the Hey Dovo logo (D-065).
 - [ ] Real photographs of partner stores (D-070). Since D-155 the landing page shows no photographs; real ones could come back on later pages once there are partner stores.
@@ -261,6 +287,7 @@ For Claude (before slice 2, the orders queue):
 - [ ] Cloudflare Web Analytics on the live site (the cookieless beacon is off until its site tag is set) and the privacy review of analytics consent under Quebec's Law 25 (apps/website/CLAUDE.md).
 
 ### Right after the website is live (docs/LAUNCH.md)
+
 - [ ] The day the public site is live with its approved legal pages, start every provider approval: Telnyx RCS agent (Google brand verification) and SMS sender registration, WhatsApp business verification and templates, Telnyx Voice AI and Number Lookup, Stripe activation and Connect, Uber Direct production access, Supabase production. They take weeks and later steps wait on them; keep their dates and status in docs/LAUNCH.md.
 
 ## For Claude (engineering)
@@ -268,6 +295,7 @@ For Claude (before slice 2, the orders queue):
 - [ ] Claude, order-booking-service (its own small PR): the bindings test "pay by link through the real wallet Worker > a YES through the agent's door…" (test/bindings/flows.test.ts) is flaky locally (2 of 9 runs, found in PR #138). Likely cause, not proven: an earlier call's background outbox publish claims the `order.confirmed` row under its 60 s lease, so the test's own publish skips it. Not caused by #138's rows (140 vs 144 pending, measured). Fix in the test setup (let the background publishers finish, or settle the unsendable rows first), never by loosening `toEqual([])`. CI does not run `test:pg`, so it cannot turn CI red today.
 
 ### Step 16 (agent-orchestrator)
+
 - [ ] Claude, on staging (D-141 review M1): add one real downtown Toronto address and one in a former borough (Scarborough, North York, Etobicoke) through `addAddress`, and check Mapbox names both `Toronto` (`context.place.name`); if a borough comes back under its own name, list it in `SERVED_CITIES_STAGING` or ask the owner. Also open (review L3): nothing tests that src/index.ts passes the Worker's own config to `servedAreaFor`.
 - [ ] Claude, user-service + contracts (owner first: a new method): the waitlist for an area not served yet (D-135 item 1); `onboarding.not_served` then offers it.
 - [ ] Owner, then Claude: where agent-orchestrator reads a saved card's brand and last four digits for the summary's payment line (D-134). Until a method gives them (order-booking's draft or wallet-payments), a card plan gets no summary and every summary is a payment link.
@@ -278,6 +306,7 @@ For Claude (before slice 2, the orders queue):
 - [x] (Built 2026-12-08, branch claude/cancel-not-ready; the owner's "Yes, add it", D-165 reading 3.) Claude, packages/contracts and agent-orchestrator: an order the store accepted and never got ready, cancelled at its hold deadline (order-booking's "not ready in time", `by: "system"`), is now texted: `order.cancelled`'s new `not_ready` reason ("because the store could not get it ready in time", with the usual refund line), mapped in src/updates.ts. order-booking's side (branch claude/hold-lapse-orders) is ticked under "The hold deadline". The French wording waits for the native speaker with the rest (`FRENCH_COPY`).
 
 ### Step 13 (order-booking-service)
+
 - [ ] Claude, delivery-service (its own session): its `src/db.ts` creates the pg `Client` without an `'error'` listener. Once a connection is ended, pg-cloudflare's socket reader can emit "This socket has been closed" with nobody listening, an unhandled error in the Worker (seen when order-booking's tests run the real delivery Worker). The fix is the one order-booking's `urlConnect` has: `client.on("error", () => undefined)` before `connect()` (an error during a query still rejects that query), and `end()` the client if `connect()` fails.
 - [ ] Claude, delivery-service (its own session): with no settings in its CONFIG_KV (admin-service not built), `quote` fails with a ZodError (`Settings.parse(null)`) and answers UNAVAILABLE, before any provider is asked; order-booking's tests write the contract's defaults there first. Options: fall back to the contract's defaults when the key is absent (as order-booking's `defaultSettings` does), or seed the KV at deploy. Recommendation: the defaults.
 - [ ] Owner: set the Worker secret PICKUP_ATTEMPT_KEY (32 to 512 random printable characters, no spaces) for order-booking-service before it serves hand-overs (D-127 item 5; its row is in docs/ENV.md). Without it `verifyPickupCode` answers UNAVAILABLE.
@@ -304,6 +333,7 @@ For Claude (before slice 2, the orders queue):
 - [ ] Owner, WhatsApp templates: `payment.failed` is marked `whatsappUtility` and ends with "if you still want it, just tell me"; Meta may class that as marketing when the template is submitted. `pin.reset_hold` has no `whatsappUtility`, so it cannot go out after the 24-hour window, though docs/AUTH.md says a reset is told on every channel (D-158 security pass L6, L7).
 
 ### Trades bookings, Task 3 PR 2: migrations 0039–0041 (branch `claude/bookings-pr2-migrations`)
+
 - [x] (Done: 0039 is on staging, per the coordinator of Task 3, 2026-12-08.) Owner gate (staging pre-approved): run "Database (staging)" from the default branch once this PR is merged, so staging has 0039 (`orders.bookings` columns), 0040 (`final_price`, `late_cancel` link purposes) and 0041 (wallet part `final_extra`) before PRs 3 to 7 (auth-security 3b, order-booking A/B/C, wallet) deploy. Additive only: no existing row changes meaning, and the services' current code does not read the new columns.
 - [ ] Owner, Claude's readings to confirm (D-169 follow-up, taken under the overnight instruction of 2026-12-08, recommended option): (1) the revision is stored as the contract's `revision` (1, or 2 after one decline), `final_revision`, not as a count of revisions; (2) the quote's `pending`/`approved`/`declined` state is a column (`final_quote_state`), since the contract's `FinalQuoteState` cannot be derived from the revision and decline count; (3) the off-session agreement is stored as its time and a wording label (`offsession_terms`, up to 40 characters, e.g. the draft's version), both or neither, so which wording a customer agreed to stays provable once the lawyer's wording replaces the draft (D-166 item 13); (4) `set_off_at` and `arrived_at` are stored besides `eta_at`, for BookingView's `setOffAt`/`arrivedAt` and the same-day free cancel "until the pro sets off" (item 16); (5) the final summary's tax and total, the pro's description (`final_notes`) and the one reminder's time (`final_reminded_at`) are stored with the price, so the page and the capture never recompute what the customer saw; (6) `final_declines` is exactly the revision when the price is declined and one less otherwise (D-169 item 3), so a sent price is never cleared; (7) `final_extra` on an order is refused in the database too (both wallet tables), not only by the contract; (8) the three migrations go in one PR, one file per schema (each its own transaction, applied in name order), rather than three PRs.
 - [ ] Claude, a migration PR (from the PR 2 review, L5; PR 4 adds no migration): a partial unique index on `orders.bookings.slot_id` over the live statuses (AWAITING_PAYMENT, BOOKED, ON_THE_WAY, STARTED, FINAL_QUOTE_PENDING, FINAL_APPROVED, DONE: the ones PR 4 keeps a slot for), as a backstop to vendor-service's slot hold (D-166 item 14).
@@ -316,6 +346,7 @@ For Claude (before slice 2, the orders queue):
 - [ ] Claude, order-booking C: `consumeSecureLinks` under the key `consume:<bookingId>:<revision>`, the late-cancel page's `pin.verified` (CANCELLED_LATE, the call-out kept) and `cancel`'s `cancelUrl`; until then a late cancel by the customer answers INVALID_TRANSITION (D-173).
 
 ### The hold deadline (D-165; the owner, 2026-12-08, option C, then "By fault"; services/order-booking-service/CLAUDE.md "Hold deadline")
+
 - [x] Owner: what the store gets at the deadline. Answered "By fault" (2026-12-08, D-165) and built: the store never made it ready, the customer refunded in full and the store nothing; the store made it ready and the delivery failed, the customer refunded in full and Hey Dovo paying the store for the items as the over-cap cancel does (`compensateVendor`, tax [CONFIRM accountant] as on that path); the customer never collected it, the not-collected rule (UNCLAIMED).
 - [x] Owner, then Claude: a cancel reason for an order the store accepted and never got ready. Answered "Yes, add it" (2026-12-08, D-165): order-booking publishes "not ready in time" for ACCEPTED and PREPARING (this branch), which agent-orchestrator maps to the new template reason `not_ready` (PR #122, merged; its line under "Step 16 (agent-orchestrator)" above), so the customer is texted once agent-orchestrator is deployed with it. The other states reuse the reasons agent-orchestrator names, all true of them: CONFIRMED "not accepted in time", READY and COURIER_ASSIGNED "delivery failed", UNCLAIMED "not picked up in time".
 - [ ] Owner (a template wording question, so a contract change): the `order.cancelled` text's refund line ("$X goes back to your card within 5 to 10 business days" / « sera remboursé sur votre carte d'ici 5 à 10 jours ouvrables ») serves every system reason. At the hold deadline the order's payment is nearly always an uncaptured authorisation that is released, not refunded: the pending charge simply disappears from the customer's card, often sooner. Should the copy say so for a released hold? The text also never says that Dovo Points spent on the order come back (D-159) [CONFIRM owner].
@@ -329,6 +360,7 @@ For Claude (before slice 2, the orders queue):
 - [x] The real tests (M4 of the review): test/bindings/bindings.test.ts's cron test pins its clock (`CRON_AT`, a day after the test/pg suite's clock), so the orders the suites leave in the shared database are always inside their 6-day window when it runs; on the real clock, from 2026-12-09 12:00 UTC, the cron would also end them at their deadline through the real wallet and delivery Workers.
 
 ### Trades bookings, Task 3 (D-166, D-169; contract PR 1 `claude/bookings-pr1-contracts`)
+
 - [x] Claude, order-booking PR 3a (branch `claude/bookings-pr3a-ob-vendor-binding`, 2026-12-08): order-booking's `TO_VENDOR_SERVICE` producer binding to `heydovo-<env>-vendor-service` (both wrangler environments) and its `INBOX_BINDINGS` row are in. Nothing routes there yet (no event names vendor-service).
 - [x] Claude, vendor-service PR 3c (branch `claude/bookings-pr3c-vendor-service`, 2026-12-08, D-171): vendor-service is a consumer of `booking.confirmed`, `booking.cancelled` and `booking.no_show` in packages/contracts, with its inbox consumer (both wrangler environments, DLQ, batch 10, 4 retries), `releaseSlot`'s `bookingId`, and the hold at the pay link's life plus 5 minutes (35 by default). **Must not merge before order-booking's `TO_VENDOR_SERVICE` (#131) is deployed.**
 - [ ] Owner: D-171's readings (a confirm for a slot no longer the booking's is logged, not booked; a no-show keeps the slot booked and counts nothing; a free slot's release with `bookingId` answers released; the 35-minute hold).
@@ -352,12 +384,20 @@ For Claude (before slice 2, the orders queue):
 - [ ] Owner (review of PR #137): does a completed booking count as activity for the 12-month points expiry ("12 months without a completed order", §6)? Today the expiry counts the last completed order (`lastCompletedAt` in the points progress), which no booking moves (D-174 item 3), so a customer who only books trades loses unspent points after 12 months. Recommended: yes, a completed booking counts (a wallet change: move `lastCompletedAt` on a booking capture without earning).
 - [ ] Owner (D-174 item 2): the wallet still accepts points on a booking's call-out hold (order-booking sends none); refuse them there too, in line with D-166 item 12? Recommended: yes, with order-booking's PR C.
 - [ ] Claude, mcp-connector-service: drop `cancel`'s `cancelUrl` from what Meta Muse sees (D-169 L6).
-- [x] Claude, infra/db (branch `claude/migrations-link-consumptions`, 2026-12-08, D-172): migration 0042 adds `authsec.link_consumptions` (the store PR 3b's review M3 asked for: `user_id`, `idempotency_key`, one row per user and key, `purpose` `final_price` only, `ref_type` `booking` only, `ref_id`, `consumed` ≥ 0, `created_at`; RLS forced, `svc_auth_app` reads and adds as system, never updates or deletes); migration 0043 adds the partial index `vendors.calendar_slots_booking` on `booking_id` (where set), which closes PR 3c's item "a migration PR before bookings leave staging: an index on `vendors.calendar_slots (booking_id)`" (tick that item when PR 3c and this PR are both merged). pgTAP: infra/db/tests/42_*, 43_*.
+- [x] Claude, order-booking B (Task 3 item 5, branch `claude/bookings-ob-b`, D-179): on the way, started, the customer's no-show (the whole total captured, the call-out less commission to the pro) and the pro's own cancel through `updateBookingStatus`, each with its staff member and door (after the PR #148 review: set off from 2 hours before the slot, the no-show and the cancel from the portal only, race tests on the real store); DONE refused; staging's seed plumber set off and started on its own (services/order-booking-service/CLAUDE.md "Order-booking B").
+- [ ] Owner, D-179's readings (set off from 2 hours before the slot; the no-show and the pro's cancel from the portal only; the arrival between set-off and now, not before the 2 hours; the grace from the later of the slot's start and the arrival; the no-show's splits; the plumber's 5-minute steps on the existing auto-accept list).
+- [ ] Owner, then Claude (D-179 items 3 and 5, PR #148 review M2, L3): a one-tap link (or a WhatsApp or RCS button with its live token, as an order's ready, D-074) for the pro's no-show and own cancel. Until it exists both are refused on every text door and a link (FORBIDDEN), so a pro marks them in the vendor portal only; agent-orchestrator's vendor mode must point the pro there.
+- [ ] Claude, order-booking (PR #148 review L2, no change made): when the after-commit `settleBooking` and the sweep take a booking's capture at the same moment, the one that loses at the wallet can be marked `refused` and logged `settlement refused` at error although the charge succeeded under the same key. Nothing is charged twice (one key); the error line is a false alarm for ops. Fix with the orders path's settle lock or by treating the wallet's answer for an already-captured hold under our key as done.
+- [ ] Owner, then Claude, packages/contracts (D-179 item 6): the spec's "on the way (with ETA)" has no field in `updateBookingStatus`'s input; add an optional `etaAt` (with ON_THE_WAY only) in a later version so a pro can give one, and order-booking passes it to `booking.on_the_way`. Until then only staging's auto-advance sends an ETA.
+- [ ] Claude, infra/db then order-booking (D-179 item 6): write 0039's `set_off_at`, `eta_at` and `arrived_at` (BOOKING_SAVE_SQL and its verbatim copy in pgTAP 33), with getStatus's booking view (D-125 item 2), which reads them.
+- [ ] Claude, docs/ALGORITHMS.md §5 (under D-052, D-166's "docs to align"): DONE never from the vendor door (item 22), NO_SHOW only from ON_THE_WAY after the grace (item 7), set off no earlier than 2 hours before the slot (D-179 item 2), the vendor's cancel through the vendor door (D-179 item 5).
+- [x] Claude, infra/db (branch `claude/migrations-link-consumptions`, 2026-12-08, D-172): migration 0042 adds `authsec.link_consumptions` (the store PR 3b's review M3 asked for: `user_id`, `idempotency_key`, one row per user and key, `purpose` `final_price` only, `ref_type` `booking` only, `ref_id`, `consumed` ≥ 0, `created_at`; RLS forced, `svc_auth_app` reads and adds as system, never updates or deletes); migration 0043 adds the partial index `vendors.calendar_slots_booking` on `booking_id` (where set), which closes PR 3c's item "a migration PR before bookings leave staging: an index on `vendors.calendar_slots (booking_id)`" (tick that item when PR 3c and this PR are both merged). pgTAP: infra/db/tests/42__, 43__.
 - [x] Owner, then Claude: "Database (staging)" applies 0042 and 0043 (done 2026-12-08, run 48042173747) (staging gate pre-approved, 2026-12-04) before the auth-security PR below deploys; nothing reads either yet, so applying them early is harmless.
 - [x] Claude, auth-security follow-up PR (closes PR 3b's M3 item; D-172 items 6 to 8; built 2026-12-08 on branch `claude/auth-consume-idempotency`, D-170 item 12: as below, with a real same-key race test; deploy after "Database (staging)" applies 0042): `consumeSecureLinks` claims its key atomically with ending the links, in one transaction: read the row by (user, key) and replay it if found; otherwise the UPDATE that marks the open `final_price` links used, then a plain `insert into authsec.link_consumptions` (user, key, purpose, booking, `consumed` = the UPDATE's count; no `on conflict`). A racing call with the same key waits on the first call's uncommitted key and gets 23505: the whole transaction rolls back, its UPDATE with it, and the stored row is then read in a new transaction and its `consumed` answered. The table stays read-and-add (no UPDATE grant needed). Equivalent: a `pg_advisory_xact_lock` on (user, key) taken before the read. **Not** `on conflict do nothing` after the UPDATE: a same-key retry that reads "no row" while the first call is still open runs its own UPDATE, and if a revised link was minted in between it uses that link up before its insert loses the conflict. A stored row whose `refId` differs from the call's: answer the stored `consumed`, touch no link, and log the mismatch (ids only, never the key); an `IDEMPOTENCY_KEY_REUSED` error is the owner's choice (a contract change). The key must be unique per consume occasion: order-booking derives it as `consume:<bookingId>:<revision>` (item below). No retention yet (as the other key tables, §22).
 - [ ] Claude, order-booking PR C (the final price's answer and wait end, which call `consumeSecureLinks`; D-172 item 7): the key is `consume:<bookingId>:<revision>`, one per consume occasion, so a revised price's consume (revision 2) is never answered with revision 1's stored count. Next time the contract is touched: say this in `consumeSecureLinks`' note (the key is unique per revision). Also (PR #135 review M1): never mint revision N+1 while consume N is unacknowledged (wait for its answer, or retry it to success first), since a consume whose first attempt never committed ends any open `final_price` link of the booking.
 
 ### Telnyx (D-072)
+
 - [x] The redesign: docs/design/telnyx-assistant.md, rewritten for Telnyx's omnichannel pattern (D-077). Approved with its eight new rules (D-078); aligning the docs it changes is the item below.
 - [x] ~~The greeting-only assistant (D-075)~~: superseded by step 8 (the gateway went live on the number first, 2026-12-03); it was never created.
 - [ ] The voice assistant with tools (step 21): only once its tools and their checks are built and tested (D-072, D-075, D-078), from code, not by hand in the portal. Nothing else is created in the shared Telnyx account without the owner's OK; the provider registrations are the owner's (above, and docs/LAUNCH.md).
@@ -379,6 +419,7 @@ For Claude (before slice 2, the orders queue):
 - [x] Owner: D-076's open points: answered by D-081 (C1 to C5).
 
 ### Step 9 (vendor-service; built 2026-12-04, not committed or deployed)
+
 - [ ] Owner: vendor-service's guarded row on infra/bindings/allow-list.json for auth-security's `startOtp` / `verifyOtp` (purpose `vendor_staff_phone`), as listed under step 6. Until then the staff-phone methods answer UNAVAILABLE (a fail-closed stand-in, `noOtp`), so no owner phone is verified and no vendor can be approved.
 - [ ] Owner: presigned document uploads need R2 S3 API credentials for the `docs` bucket (an access key id and secret scoped to that bucket, plus the account id), which docs/ENV.md does not list. Proposed: `R2_DOCS_ACCESS_KEY_ID` (secret), `R2_DOCS_SECRET_ACCESS_KEY` (secret), `R2_ACCOUNT_ID` (var), object-write only on `docs`. Until then `getUploadUrl` and `getApplicationUploadUrl` answer UNAVAILABLE (`noSigner`).
 - [ ] Accountant, then owner: the CRA platform-reporting answer (docs/LAUNCH.md). Step 9's "Done when" needs it answered and the seller details built or marked not needed; nothing is collected yet.
@@ -401,6 +442,7 @@ For Claude (before slice 2, the orders queue):
 - [ ] Claude, later: staff opting in to alerts and an on-duty list beyond the D-059 defaults; erasing one staff member's data on request (no event names a vendor staff member, §22); the queue consumer for `review.*` and the outbox publisher; the interleaved-requests RLS test through real Hyperdrive on staging; the staging Hyperdrive config with query caching off.
 
 ### Step 11 (catalogue-quotes-service; built 2026-12-04)
+
 - [ ] Owner, contract change (packages/contracts, additive): add `catalogue-quotes-service` to `user.closed`'s consumers and to `privacy.erasure_completed`'s producers. It holds the customer's quote descriptions and photo keys, which §22 says are erased; the handler (src/events.ts), the Worker's `queue` handler (src/index.ts) and the daily 12-month cleanup are built and tested, but no queue delivers `user.closed` and it answers nothing, so in a deployed Worker erasure happens only at the 12-month sweep. Step 11 is therefore not done on erasure until this lands (independent review, High). Recommended: yes, in a catalogue session together with the answer it publishes.
 - [ ] Owner, allow-list: the consumer queue (`heydovo-<env>-catalogue-quotes-service` and its DLQ) for `vendor.*` and `user.closed` is a row in infra/bindings/allow-list.json `queues`, so it is not bound in wrangler.jsonc yet. Recommended: add it with the contract change above; nothing else changes in code.
 - [ ] Owner, travel times (D-104 item 6 says Mapbox; D-103 and docs/ENV.md say user-service is the only Worker that calls Mapbox, while ENV.md lists `MAPS_API_KEY` for this service too): (a) this service calls the Mapbox Matrix API with its own token (a new THREAT_MODEL boundary, carrying store and customer points), (b) user-service answers travel times for it, (c) keep straight-line distance for the pilot. Recommended: (a), a separate token scoped to Matrix only. Until then ranking uses straight-line distance (`shortcut:` in src/ranking.ts and src/finder.ts).
@@ -425,16 +467,27 @@ For Claude (before slice 2, the orders queue):
 - [ ] Claude, later: NOT_ELIGIBLE for trades without a valid licence (vendor documents), vendor staff changing stock only (AUTH.md §7, no method yet), vendor calendar days in the vendor's timezone (UTC today), the platform mean rating from analytics (the shortlist's today), review.created and settings.changed consumers.
 
 ### Step 15 (reviews-disputes-service; final review, 2026-12-04)
+
 - [ ] Claude: one evidence deletion that fails (R2 or r2-backup) throws out of the daily job, so that day's pending erasures and the keyed-answer purge are skipped too; and the job takes one batch of 100 disputes a day, oldest first, so a backlog clears slowly. Isolate each part and loop until the batch is short (src/jobs.ts `runDaily`).
 - [ ] Claude, with the owner: a legal hold (an open dispute or chargeback) pauses the customer's whole erasure, where D-059 and docs/ALGORITHMS.md §22 hold the affected records only. Erasing the rest and keeping only the held dispute or chargeback needs the owner's reading of D-059 (src/jobs.ts `eraseUser`).
 - [ ] Claude: `createReview` does not take the customer's erasure lock, so a review written in the moment an erasure runs could keep the customer's id (a narrow race). Take the lock there as `openDispute` does (src/reviews.ts).
 - [x] Claude: real tests (D-126) in services/reviews-disputes-service/test/integration, on a real Postgres and r2-backup's real Worker, run in CI's `integration` job (2026-12-04); the stand-in tests they cover removed (the service's CLAUDE.md, "Stand-in tests").
 - [ ] Claude, infra session (r2-backup): infra/workers/r2-backup/src/index.ts exports a string (`SCHEDULE`) and helper functions beside its handlers, and local workerd refuses to start it ("Incorrect type for map entry 'SCHEDULE'"). Reviews' real tests load it through a re-export of its handlers only. Check whether staging's deploy accepts it, and move the constant and helpers out of the entry module.
-- [ ] Claude, when order-booking-service and wallet-payments-service are merged: replace the contract-built order.*, booking.* and chargeback.* events in reviews' real tests with ones their real Workers publish; and user.closed from user-service's real Worker once a Queue binds the two.
+- [ ] Claude, when order-booking-service and wallet-payments-service are merged: replace the contract-built order._, booking._ and chargeback.* events in reviews' real tests with ones their real Workers publish; and user.closed from user-service's real Worker once a Queue binds the two.
 - [ ] Claude, later: real tests for the two kept stand-ins (R2 or r2-backup failing during erasure) once the local stack can inject those faults.
 - [ ] Owner: the coverage floors (docs/TESTING.md: 90% for refund outcomes, 80% elsewhere; `coverageThresholds.critical` in the service's vitest.config.ts) are enforced nowhere: `pnpm test` runs without `--coverage`, in CI too, and since D-126 most of reviews' logic is exercised by test/integration, which measures none. Proposed: measure coverage in the `integration` job's runs (the real tests) and gate on it there, for every service with real tests.
 
+### Step 17 (notification-service; choices in docs/overnight/step-17-decisions.md, logged as D-181)
+- [ ] Claude (auth-security session; an allow-list row): an auth-security entrypoint notification-service binds for `issueActionCode` and `createSecureLink` (`not_me`, `vendor_action`); then `NEW_ORDER_ALERTS`, `PIN_RESET_EMAIL` and `READY_PROMPTS` go on (staging first).
+- [ ] Owner: Email Service's event subscription to a queue for bounces and complaints (D-130 item 3), then `EMAIL_EVENTS_QUEUE` on notification-service; the staging VAPID keys and `VAPID_SUBJECT` set on notification-service staging (docs/ENV.md); `EMAIL_HASH_KEY_V1` set on notification-service staging with auth-security's value.
+- [ ] Claude (api-gateway session): bind `NOTIFICATION_VENDOR_PORTAL` on staging now that notification-service deploys there, and take it out of `STAGING_OPTIONAL` / `NOT_ON_STAGING` (D-181 item 2).
+- [ ] Claude (CI): a job with Docker that runs `sh services/notification-service/scripts/integration.sh` (the real-dependency tests; not in CI yet).
+- [ ] Claude (vendor-service and user-service sessions): their `hyperdriveConnect` has the same missing pg `error` listener notification-service's had (an unhandled rejection when the socket closes after `end()`).
+- [ ] Owner, then Claude (a packages/contracts session): `EMAIL_TEMPLATES` is not in `contract.lock.json`, so a change to an email's wording or variables passes the lock check unseen.
+- [ ] Owner [CONFIRM]: log retention 12 months (decision 10), quiet hours 21:00–08:00 (decision 11), the button id `va:<token>:<action>` (decision 5; ALGORITHMS §17 and agent-orchestrator's parser to follow).
+
 ### Step 7 (user-service, D-103, D-104)
+
 - [ ] Claude, at each caller's own step: the allow-list entrypoint row for agent-orchestrator, messaging-gateway, order-booking, mcp-connector, admin-service and notification-service's `getById` (D-104 item 1).
 - [ ] Claude, steps 13 and 19: closing an account keeps its fail-closed stand-ins until order-booking answers open orders (step 13) and admin-service takes review items and legal holds (step 19); until then closing is refused, never guessed (D-104 item 4).
 - [ ] Claude, step 14: notification-service consumes `user.whatsapp_linked` and texts the account's own number the alert with a `not_me` link it creates (D-106); the setup page asks for the holder's PIN when `verifyOtp` answers PIN_INCORRECT after a right code (wording [CONFIRM]).
@@ -448,6 +501,7 @@ For Claude (before slice 2, the orders queue):
 - [ ] Claude, once the lawyer's versions exist: tighten the consent check so only the current terms and privacy versions count toward verification (today any version counts, a `shortcut:` in src/accounts.ts; D-104).
 
 ### Step 6 (auth-security, D-081, D-082)
+
 - [x] Owner: the step 6 answers (contract changes, dependencies, open questions): D-081, posted on pull request #5; logged and the docs aligned.
 - [ ] Claude: the argon2id benchmark on staging (D-082 item 1), being built: a throwaway Worker deployed only by `deploy-staging.yml`, locked from the public, no bindings or real pepper, benchmarking `@phi-ag/argon2` 0.6.4 and confirming `node:crypto` argon2 is absent on Workers (m=19456 KiB, t=2, p=1); CPU read from Workers Logs, memory-limit errors watched; results posted on pull request #5; the Worker, its custom domain, DNS record, folder and allow-list entry removed the same day. (`@noble/hashes` is out, D-082 item 2.)
 - [x] Claude: `@simplewebauthn/server` 14.1.0: the register-and-assert test in workerd is done; still to post on pull request #5 its transitive dependencies (each exact-pinned and at least 7 days old) and a passing Trivy run (D-081 B2, D-082 item 2). Done 2026-12-02 (D-092).
@@ -509,9 +563,11 @@ For Claude (before slice 2, the orders queue):
 - [ ] Step 9: auth-security consumes `vendor.applied` and `vendor.status_changed` into the status cache (in order; an unknown vendor never defaulted to `applied`, D-084 item 5); AUTH.md §3's `vendor.apply` writing `vendor_role` aligned with roles from `vendor_staff_index` (D-084 item 2).
 
 ### Cloudflare credentials
+
 - [ ] The staging deploy key (`CLOUDFLARE_API_TOKEN` in the `dev` GitHub environment) has wide access, the owner says, while docs/ENV.md and .github/workflows/deploy-staging.yml describe it as limited to Workers deploys. On an account shared with other projects, narrow it to what the deploy and the Worker-metrics workflow need (docs/ENV.md rule 6), and restrict the `dev` environment to the default branch so an edited workflow on another branch cannot read it (D-055's open item).
 
 ### Step 5 (api-gateway, D-080)
+
 - [ ] The gateway is on staging over service bindings only (D-143; the api-gateway item under the second staging deploy lists what it still lacks); a public host (`api-staging.heydovo.com`) only later, with WAF rules in front. On the first live call, check the rule in services/api-gateway/CLAUDE.md (the gateway trusts `CF-Connecting-IP` only when `request.cf` is set, so the apps forward the browser's request unchanged) for a service-binding call and for the admin portal's subrequest. Turnstile's test hostname constant (`example.com`) is confirmed: the gateway's real tests saw siteverify answer it for a dummy secret (2026-12-07, D-157).
 - [ ] Owed to step 6 (auth-security): the session checks the gateway calls (`verifyVendorSession`, `verifyApplicantSession`, `verifyStaffSession` on the right web entrypoints), the staff email taken from the staff record the owner's invite wrote, the AUTH.md §8 matrix cells only auth-security can prove, and `startOtp`'s purpose matching the link (services/api-gateway/CLAUDE.md). `startOtp`'s purpose is checked against the link since slice 3 (test/otp.test.ts); the cross-service proof belongs in the gateway's real tests (services/api-gateway/test/integration, D-157, which replaces D-081 C18's root package); they prove `resolveLink` on `SecurePagesApi` and the refusal of a link of another purpose so far (the Vault routes), the session checks and `startOtp` not yet.
 - [ ] Owed to the sdk: passing `attemptsLeft` on `OTP_INCORRECT` through to the page (an sdk change, with the owner's OK).
@@ -519,22 +575,26 @@ For Claude (before slice 2, the orders queue):
 - [ ] Owner: recording in docs/THREAT_MODEL.md the apps' rule to forward the browser's request unchanged.
 
 ### Step 3
+
 - [ ] Send the test alert once `ALERT_TO` is set: an unused `https://alert-test.heydovo.com/health` added to ops-monitor's staging `HEALTH_URLS` for one deploy, then removed; done when the owner confirms the email arrived (D-064).
 - [ ] Rehearse one restore in staging and record it (infra/runbooks/restore.md).
 - [ ] Create the admin portal's Access application once the Google login method id arrives (`access_google_idp_id` in infra/terraform/envs/staging/main.tf, then a Terraform apply).
 - [x] cross-spawn pinned to 7.1.0 on 2026-12-05; the D-069 and D-122 waivers removed from `.trivyignore`.
 
 ### Step 4
+
 - [ ] CI: run the website's Playwright suite on Chromium, WebKit and Firefox at 390 and 1440 px (a job in `.github/workflows/ci.yml` that installs the browsers for @playwright/test 1.63.0); fix what WebKit and Firefox turn up.
 - [ ] Add `security` to `forwarded_addresses` in infra/terraform/modules/platform/email.tf and its test, and to infra/CLAUDE.md's list (D-067, "Docs still to align").
 - [ ] Visual regression and axe tests per shared component in packages/ui (packages/ui/CLAUDE.md); today they are covered only through the website's pages.
 - [ ] WAF and rate-limit rules for the website's public routes on `www-staging.heydovo.com` (`/start` especially), in Terraform (D-060, infra/CLAUDE.md).
 - [ ] When the approved legal text arrives: put it in `apps/website/src/content/legal`, with each page's version and effective date matching what user-service records as consent.
-- [ ] D-155 follow-ups: remake the Open Graph cards (`public/images/og-en.jpg`, `og-fr.jpg` still show the bakery photograph; `scripts/make-og-images.py`) with the dove on the brand's white page (item 4). The channel icons' wayfinding blue (D-071) is the brand's again, so it stays.
+- [ ] D-155 follow-ups: remake the Open Graph cards (`public/images/og-en.jpg`, `og-fr.jpg` still show the bakery photograph; `scripts/make-og-images.py`) with the dove on the brand's white page (item 4). The channel icons' wayfinding blue (D-071) was the brand's again, but D-178 (no blue anywhere) now asks for it to go: remake `icon-text-72.webp` and `icon-call-72.webp` without the blue (`scripts/presize-images.py … icons`, ink and the wash only) [CONFIRM owner].
 - [ ] D-155 item 4, for the owner: the dark pill's 2 px lip (black, `--hd-lip`) was drawn for the warm palette's espresso pill and barely shows under the brand's near-black `#0F0F0F` (it still shows under the lime pill). Keep it, drop it, or give it a visible shade.
-- [ ] D-155 item 4, for the owner: the second step well and the Trades well are light grey (`--color-soft`) to alternate with the light blue ones; research.md §4.0 gives the grey to badges, the secondary pill and quiet bands, so all-light-blue wells would follow it strictly. Keep the alternation or make every well light blue (two lines in `apps/website/src/app/landing.css` and `WhatYouCanAsk.tsx`'s tone).
+- [ ] D-178, for the owner: (1) the website's example iPhone keeps iOS's own blue (`--ios-blue`: suggested replies and the back chevron), as it keeps iOS's green bubbles (D-155); the no-blue e2e skips `.phone-figure`. Ink, or keep iOS's look? The no-blue checks read computed colours, not image pixels.
+- [ ] D-155 item 4, for the owner (moot since D-178 turned the light blue tint into the soft grey: every well is now light grey): the second step well and the Trades well are light grey (`--color-soft`) to alternate with the light blue ones; research.md §4.0 gives the grey to badges, the secondary pill and quiet bands, so all-light-blue wells would follow it strictly. Keep the alternation or make every well light blue (two lines in `apps/website/src/app/landing.css` and `WhatYouCanAsk.tsx`'s tone).
 
 ### At the production cut-over (step 23, not before)
+
 - [ ] D-144: every receiver consumes each private lane named for it (and user-service its inbox) before production; until then their events live only for the queue retention.
 - [ ] The apex redirect (`heydovo.com` → `www`), and the same WAF and rate-limit rules for `www.heydovo.com`. Not before: `heydovo.com` still serves the owner's current landing page.
 - [ ] A production Wrangler environment for the website, with the dataset `heydovo_start_events` (staging has its own, `heydovo_start_events_staging`, repo audit 2026-12-03).
@@ -542,6 +602,7 @@ For Claude (before slice 2, the orders queue):
 - [ ] Each launch-gate claim in `apps/website/src/config/launch.ts` turned `ready` only when its build step works end to end on staging.
 
 ### Later steps (recorded so they are not lost)
+
 - [ ] D-059's "To build" items in packages/contracts and the sdk (the SIM-change setting, the French silent synonyms, the STOP confirmation wording, the chargeback pause, the sdk guards), each with the owner's OK for the contract change, at the steps that need them.
 - [ ] **Before production (D-147 second re-review, owner 2026-12-05):** (High) a resume while nothing counts after a cancelled later factor registers a passkey that counts at once, with no event and no C16 limit: make it wait 72 hours with its event. (Medium) at the C16 limit the resume should answer RATE_LIMITED before the PIN, link unused (contract addition to setPin). Also open from the reviews: parallel resumes past the limit (up to 5 links/hour), L1 failed ticket says done, L2 marketing consent re-recorded unticked, L3 stale pinState across tabs, L5 no audit row on resume.
 - [ ] Claude, order-booking (D-164, review L3): remove `KEYED_LINK_DELETE_SQL` and `deleteLinkAnswersBefore` (src/db.ts, src/store.ts, src/privacy.ts, pgTAP 29, the tests) once every stored answer from before D-164 is gone (35 minutes after its deploy on each environment; staging from 2026-12-07): it scans the confirm answers of the last 30 days every minute for nothing.
@@ -562,3 +623,10 @@ For Claude (before slice 2, the orders queue):
   - [ ] Left (the review's L4): the alert's read is bounded by the holds still `held` (the partial index `holds_user`), not by the window itself: fine at this size (held rows are the orders in flight); an index on the lapse time would need a migration.
 - [ ] Claude, wallet-payments-service (wallet-fixes review L4, left; 2026-12-08): the PaymentIntent path's send-back refund now carries the link's hold id as its `refund_id` metadata (was the event id), so a refund made before the deploy under `wallet:send-back:<pi>` whose event was never recorded would, if retried within Stripe's 24 hours with other parameters, meet Stripe's 400 (`idempotency_error`). Since the same change, a send-back reads the charge's `amount_refunded` first and sends nothing once the payment is refunded, so such a retry sends no request at all; and only staging runs `embedded`, so only test payments could be exposed. Nothing to do unless one shows up in the logs (`payment sent back` with a 500).
 - [ ] Claude, agent-orchestrator (D-164): src/tools.ts's comments near the confirm call still say order-booking answers a repeat "with its stored answer today"; true until order-booking's D-164 change deployed, stale after. Update in its next session.
+
+### Every in-person service (D-182, 2026-12-08)
+- [ ] Claude, packages/contracts then order-booking, vendor-service, catalogue-quotes, agent-orchestrator, secure-pages, vendor portal: appointments at the vendor's place (a `place` on services and bookings, an open service taxonomy, the optional staff member, the vendor's arrived / done / customer no-show steps and its late and no-show policy within Hey Dovo's limits), after trades bookings are finished.
+- [ ] Owner and lawyer: provincial rules for booking medical aesthetics and other licensed services, and health-privacy law (PHIPA, Quebec Law 25), before a med spa or other regulated vendor goes live (D-182 item 3).
+- [x] Owner (2026-12-08): personal and vehicle services keep the same fees: 8% service commission and the $2.50 customer fee (D-182 item 5).
+- [ ] Claude, contracts then order-booking, catalogue-quotes, delivery-service, agent-orchestrator, vendor portal: restaurants and cloud kitchens on the order flow (D-182 item 6): menus, prep time and the courier booked for the ready time, allergen notes shown as the restaurant's own, no alcohol.
+- [ ] Owner and lawyer: provincial rules for delivering alcohol, before any is sold (D-182 item 6).

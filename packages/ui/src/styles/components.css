@@ -126,6 +126,7 @@
     font-size: 15px;
     color: var(--color-text);
     text-decoration: none;
+    transition: color 150ms var(--ease-out);
   }
 
   .hd-header__actions {
@@ -139,11 +140,10 @@
     padding-inline: 18px;
   }
 
-  @media (hover: hover) {
+  /* A menu item never underlines (D-178): underline is for links in running text only. */
+  @media (hover: hover) and (pointer: fine) {
     .hd-header__link:hover {
-      text-decoration: underline;
-      text-decoration-thickness: 1px;
-      text-underline-offset: 4px;
+      color: var(--color-text-muted);
     }
   }
 

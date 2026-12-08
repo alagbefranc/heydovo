@@ -202,12 +202,13 @@
     font-size: 15px;
     color: var(--color-ink);
     text-decoration: none;
+    transition: color 150ms var(--ease-out);
   }
 
-  @media (hover: hover) {
+  /* A menu item: a quiet colour change, never an underline (D-178). */
+  @media (hover: hover) and (pointer: fine) {
     .start__lang:hover {
-      text-decoration: underline;
-      text-underline-offset: 3px;
+      color: var(--color-text-muted);
     }
   }
 
@@ -261,15 +262,22 @@
     margin-top: 4px;
   }
 
+  /* The legal links are a menu row, not running text: no underline (D-178). */
   .start-footer__links a {
-    text-decoration: underline;
-    text-decoration-thickness: 1px;
-    text-underline-offset: 3px;
+    color: var(--color-text);
+    text-decoration: none;
+    transition: color 150ms var(--ease-out);
     display: inline-flex;
     align-items: center;
     justify-content: center;
     min-width: var(--size-touch);
     min-height: var(--size-touch);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .start-footer__links a:hover {
+      color: var(--color-text-muted);
+    }
   }
 
   @media (min-width: 768px) {

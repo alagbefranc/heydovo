@@ -216,12 +216,16 @@ export async function transition(
  * INVALID_TRANSITION with what a late or second actor needs to answer (§17): the state now, and
  * who got it there, how and when (the latest change).
  */
-export async function conflict(tx: Tx, order: OrderRow): Promise<never> {
-  const events = await tx.statusEvents("order", order.id);
+export async function conflict(
+  tx: Tx,
+  row: Pick<OrderRow, "id" | "ref"> & { status: string },
+  refType: "order" | "booking" = "order",
+): Promise<never> {
+  const events = await tx.statusEvents(refType, row.id);
   const last = events.at(-1);
   const details: z.input<typeof TransitionConflict> = {
-    current: order.status,
-    ref: order.ref,
+    current: row.status as OrderRow["status"],
+    ref: row.ref,
     ...(last?.via === undefined ? {} : { via: last.via as never }),
     ...(last === undefined ? {} : { at: last.at.toISOString() }),
   };

@@ -220,10 +220,18 @@
     color: var(--color-ink);
   }
 
+  /* "Change" is an action, not a link in running text: never underlined (D-178). */
   .vp-who button {
-    text-decoration-line: underline;
-    text-decoration-thickness: 1px;
-    text-underline-offset: 3px;
+    text-decoration-line: none;
+    font-weight: 600;
+    color: var(--color-ink);
+    transition: color 150ms var(--ease-out);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .vp-who button:hover:not(:disabled) {
+      color: var(--color-text-muted);
+    }
   }
 
   /* Only for password managers: they save the address with the password. */

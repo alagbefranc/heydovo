@@ -61,8 +61,13 @@ for (const lang of ["en", "fr"] as const) {
     expect(calls).toEqual([]);
     await expectAccessible(page);
     await expectNoBlue(page);
+    // "Change" is an action, never underlined, hovered or not (D-178).
+    const change = page.getByRole("button", { name: t.changeEmail });
+    await expect(change).toHaveCSS("text-decoration-line", "none");
+    await change.hover();
+    await expect(change).toHaveCSS("text-decoration-line", "none");
     // "Change" goes back to (a) with the email kept.
-    await page.getByRole("button", { name: t.changeEmail }).click();
+    await change.click();
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(t.signInTitle);
     await expect(page.getByLabel(t.emailLabel)).toHaveValue("owner@corner.example");
     await expect(page.getByLabel(t.emailLabel)).toBeFocused();

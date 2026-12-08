@@ -6,7 +6,7 @@ import { HOLD_CANCEL_AFTER_MS } from "../../src/deadline";
 import { uuidv7 } from "../../src/lib/ids";
 import { retain } from "../../src/privacy";
 import type { BookingRow } from "../../src/store";
-import { bookingDraft, key, meta, must, refusal, USER } from "../helpers";
+import { bookingDraft, key, meta, must, refusal, SLOT, staff, STAFF_A, USER } from "../helpers";
 import type { DraftOut } from "../helpers";
 import { pgSetup, URL } from "./real";
 import type { PgT } from "./real";
@@ -489,5 +489,203 @@ pg("the PR #136 follow-up on the real store (N1 to N4; review F3)", () => {
     expect(
       codedLines(t, "paid_booking_unconfirmed").filter((l) => l["bookingId"] === d.draftId),
     ).toHaveLength(1);
+  });
+});
+
+/** Order-booking B (D-179): the pro's steps as the vendor, under the vendor's RLS. */
+const PRO_HOLD = "00000000-0000-7000-8000-0000000000f9";
+const proStep = (
+  t: PgT,
+  d: DraftOut,
+  status: string,
+  extra: Record<string, unknown> = {},
+  actor = staff(),
+) =>
+  t.h.updateBookingStatus(
+    { ref: d.ref, status, actor, idempotencyKey: key(status), ...extra },
+    meta(),
+  );
+async function bookedPg(t: PgT): Promise<DraftOut> {
+  const d = await awaitingPg(t);
+  await payBooking(t, d);
+  await t.deliver(walletPaymentsEvents["hold.created"], {
+    holdId: PRO_HOLD,
+    userId: USER,
+    refType: "booking",
+    refId: d.draftId,
+    amountCents: d.totals.totalCents,
+  });
+  return d;
+}
+const SLOT_START = Date.parse(SLOT.startsAt);
+const GRACE_END = SLOT_START + 15 * 60_000;
+/** A pro sets off no earlier than 2 hours before the slot (PR #148 review M1). */
+const toWindow = (t: PgT) => {
+  t.advance(SLOT_START - 120 * 60_000 - t.now());
+};
+const noShowAt = (arrivedAt = SLOT_START) => ({
+  noShow: { missedBy: "customer", arrivedAt: new Date(arrivedAt).toISOString() },
+});
+async function onTheWayPg(t: PgT): Promise<DraftOut> {
+  const d = await bookedPg(t);
+  toWindow(t);
+  await proStep(t, d, "ON_THE_WAY");
+  return d;
+}
+const proCaptures = (t: PgT) =>
+  t.calls(t.fakes.wallet, "capture").filter((c) => c["holdId"] === PRO_HOLD);
+const proRefunds = (t: PgT, d: DraftOut) =>
+  t.calls(t.fakes.wallet, "refund").filter((c) => c["idempotencyKey"] === `${d.draftId}:refund`);
+
+pg("the pro's steps on the real store (order-booking B, D-179)", () => {
+  it("on the way and started as the vendor: each status event with its staff member and door (0029 status_events_vendor), each event once in the outbox", async () => {
+    const t = pgSetup();
+    const d = await bookedPg(t);
+    toWindow(t);
+    await proStep(t, d, "ON_THE_WAY", {}, staff(STAFF_A, "whatsapp"));
+    await proStep(t, d, "STARTED");
+    expect((await stored(t, d.draftId)).status).toBe("STARTED");
+    expect((await history(t, d.draftId)).slice(-2)).toEqual([
+      expect.objectContaining({
+        from: "BOOKED",
+        to: "ON_THE_WAY",
+        actorKind: "vendor",
+        staffId: STAFF_A,
+        via: "whatsapp",
+      }),
+      expect.objectContaining({ from: "ON_THE_WAY", to: "STARTED", actorKind: "vendor" }),
+    ]);
+    expect(await bookingOutbox(t, d.draftId, "booking.on_the_way")).toHaveLength(1);
+    expect(await bookingOutbox(t, d.draftId, "booking.started")).toHaveLength(1);
+  });
+
+  it("another trade cannot see it (RLS): NOT_FOUND, nothing written", async () => {
+    const t = pgSetup();
+    const d = await bookedPg(t);
+    const other = { ...staff(), vendorId: uuidv7() };
+    expect((await refusal(proStep(t, d, "ON_THE_WAY", {}, other))).code).toBe("NOT_FOUND");
+    expect((await stored(t, d.draftId)).status).toBe("BOOKED");
+  });
+
+  it("the customer's no-show: NO_SHOW, the capture saved and taken under its key, booking.no_show in the outbox", async () => {
+    const t = pgSetup();
+    const d = await onTheWayPg(t);
+    t.advance(GRACE_END - t.now());
+    const arrivedAt = new Date(SLOT_START).toISOString();
+    await proStep(t, d, "NO_SHOW", noShowAt());
+    const row = await stored(t, d.draftId);
+    expect(row.status).toBe("NO_SHOW");
+    expect(row.settlements.find((s) => s.kind === "capture")).toMatchObject({
+      key: `${d.draftId}:capture`,
+      holdId: PRO_HOLD,
+      done: true,
+    });
+    const taken = t.calls(t.fakes.wallet, "capture").filter((c) => c["holdId"] === PRO_HOLD);
+    expect(taken).toHaveLength(1);
+    const out = await bookingOutbox(t, d.draftId, "booking.no_show");
+    expect(out.map((e) => e.envelope.data)).toEqual([
+      expect.objectContaining({ by: "user", arrivedAt }),
+    ]);
+  });
+
+  it("the pro's cancel: VENDOR_CANCELLED by the vendor, everything back, booking.cancelled by the vendor", async () => {
+    const t = pgSetup();
+    const d = await bookedPg(t);
+    await proStep(t, d, "VENDOR_CANCELLED");
+    const row = await stored(t, d.draftId);
+    expect(row.status).toBe("VENDOR_CANCELLED");
+    expect(row.settlements.find((s) => s.kind === "refund")).toMatchObject({
+      key: `${d.draftId}:refund`,
+      reasonKind: "vendor_declined",
+      done: true,
+    });
+    expect((await history(t, d.draftId)).at(-1)).toMatchObject({
+      to: "VENDOR_CANCELLED",
+      actorKind: "vendor",
+      staffId: STAFF_A,
+    });
+    const out = await bookingOutbox(t, d.draftId, "booking.cancelled");
+    expect(out.map((e) => e.envelope.data)).toEqual([
+      expect.objectContaining({ by: "vendor", refundCents: d.totals.totalCents }),
+    ]);
+  });
+});
+
+pg("the no-show's races on the real store (PR #148 review L1)", () => {
+  it("a cancel after NO_SHOW, the customer's or staff's: INVALID_TRANSITION, nothing given back", async () => {
+    const t = pgSetup();
+    const d = await onTheWayPg(t);
+    t.advance(GRACE_END - t.now());
+    await proStep(t, d, "NO_SHOW", noShowAt());
+    expect((await refusal(cancelPg(t, d, "user"))).code).toBe("INVALID_TRANSITION");
+    expect((await refusal(cancelPg(t, d, "staff"))).code).toBe("INVALID_TRANSITION");
+    expect((await stored(t, d.draftId)).status).toBe("NO_SHOW");
+    expect(proRefunds(t, d)).toEqual([]);
+    expect(await bookingOutbox(t, d.draftId, "booking.cancelled")).toEqual([]);
+    expect(proCaptures(t)).toHaveLength(1);
+  });
+
+  it("two NO_SHOWs at once under different keys: one wins, the other INVALID_TRANSITION; the winner's key replays; one capture, one event", async () => {
+    const t = pgSetup();
+    const d = await onTheWayPg(t);
+    t.advance(GRACE_END - t.now());
+    const input = (k: string) => ({
+      ref: d.ref,
+      status: "NO_SHOW",
+      actor: staff(),
+      idempotencyKey: k,
+      ...noShowAt(),
+    });
+    const keys = [key("ns"), key("ns")];
+    const results = await Promise.allSettled(
+      keys.map((k) => t.h.updateBookingStatus(input(k), meta())),
+    );
+    const won = results.findIndex((r) => r.status === "fulfilled");
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    const lost = must(results.find((r) => r.status === "rejected"));
+    expect(lost.reason).toMatchObject({
+      code: "INVALID_TRANSITION",
+      details: { current: "NO_SHOW" },
+    });
+    expect(await t.h.updateBookingStatus(input(must(keys[won])), meta())).toEqual({
+      ref: d.ref,
+      status: "NO_SHOW",
+    });
+    expect(proCaptures(t)).toHaveLength(1);
+    expect(await bookingOutbox(t, d.draftId, "booking.no_show")).toHaveLength(1);
+    expect((await history(t, d.draftId)).filter((e) => e.to === "NO_SHOW")).toHaveLength(1);
+  });
+
+  it("a NO_SHOW after the hold deadline's VENDOR_CANCELLED: INVALID_TRANSITION, nothing charged, refunded once", async () => {
+    const t = pgSetup();
+    const d = await onTheWayPg(t);
+    const bookedAt = must((await history(t, d.draftId)).find((e) => e.to === "BOOKED")).at;
+    t.advance(bookedAt.getTime() + HOLD_CANCEL_AFTER_MS - t.now());
+    await t.h.runDue(SWEEP);
+    expect((await stored(t, d.draftId)).status).toBe("VENDOR_CANCELLED");
+    expect((await refusal(proStep(t, d, "NO_SHOW", noShowAt()))).code).toBe("INVALID_TRANSITION");
+    expect(proCaptures(t)).toEqual([]);
+    expect(proRefunds(t, d)).toHaveLength(1);
+    expect(await bookingOutbox(t, d.draftId, "booking.no_show")).toEqual([]);
+  });
+
+  it("a NO_SHOW racing staff's and the customer's cancel: exactly one outcome, its money once", async () => {
+    const t = pgSetup();
+    const d = await onTheWayPg(t);
+    t.advance(GRACE_END - t.now());
+    const results = await Promise.allSettled([
+      proStep(t, d, "NO_SHOW", noShowAt()),
+      cancelPg(t, d, "staff"),
+      cancelPg(t, d, "user"),
+    ]);
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    const status = (await stored(t, d.draftId)).status;
+    expect(["NO_SHOW", "VENDOR_CANCELLED"]).toContain(status);
+    const noShowWon = status === "NO_SHOW";
+    expect(results[0].status).toBe(noShowWon ? "fulfilled" : "rejected");
+    expect(proCaptures(t)).toHaveLength(noShowWon ? 1 : 0);
+    expect(proRefunds(t, d)).toHaveLength(noShowWon ? 0 : 1);
+    expect(await bookingOutbox(t, d.draftId, "booking.no_show")).toHaveLength(noShowWon ? 1 : 0);
+    expect(await bookingOutbox(t, d.draftId, "booking.cancelled")).toHaveLength(noShowWon ? 0 : 1);
   });
 });

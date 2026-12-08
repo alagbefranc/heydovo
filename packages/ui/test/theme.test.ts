@@ -29,10 +29,50 @@ describe("the built Hey Dovo theme", () => {
     expect(css).toContain(`${name}: ${value};`);
   });
 
-  it("maps Astryx's accent and focus ring to the AA link blue, not the wayfinding blue", () => {
-    expect(css).toContain("--color-accent: light-dark(#0164E3, #3A90FE);");
-    expect(css).toContain("--focus-outline-color: light-dark(#0164E3, #3A90FE);");
-    expect(css).not.toMatch(/--color-accent: [^;]*#0C76FE/);
+  it("maps Astryx's accent and focus ring to ink, white in the dark set (D-178: no blue)", () => {
+    expect(css).toContain("--color-accent: light-dark(#0F0F0F, #FFFFFF);");
+    expect(css).toContain("--focus-outline-color: light-dark(#0F0F0F, #FFFFFF);");
+  });
+
+  it("overrides every blue role in Astryx's defaults, so no blue reaches a page (D-178)", () => {
+    // Astryx's semantic tokens whose default is a blue (or its blue-tinted grey); its named hue
+    // palette (`-blue`, `-cyan`, `data-categorical-*`, ...) is only used when a hue is asked for.
+    const hue = /-(blue|cyan|teal|green|red|orange|pink|purple|yellow|gray|indigo|brown)$|data-/;
+    const isBlue = (value: string): boolean =>
+      [
+        ...value.matchAll(
+          /#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})|rgba?\((\d+),\s*(\d+),\s*(\d+)/gi,
+        ),
+      ]
+        .map((m) =>
+          m[1] === undefined
+            ? [Number(m[4]), Number(m[5]), Number(m[6])]
+            : [m[1], m[2], m[3]].map((x) => Number.parseInt(x ?? "", 16)),
+        )
+        .some(([r = 0, g = 0, b = 0]) => b - r > 40 && b - g > 20);
+    const astryx = readFileSync(
+      fileURLToPath(import.meta.resolve("@astryxdesign/core/astryx.css")),
+      "utf8",
+    );
+    const blueRoles = [
+      ...new Set(
+        [...astryx.matchAll(/(--color-[a-z-]+):\s*([^;}]+)/g)]
+          .filter((m) => !hue.test(m[1] ?? "") && isBlue(m[2] ?? ""))
+          .map((m) => m[1] ?? ""),
+      ),
+    ];
+    expect(blueRoles.length).toBeGreaterThan(5);
+    for (const role of blueRoles) {
+      const ours = new RegExp(`${role}: ([^;]+);`).exec(css);
+      expect(ours, role).not.toBeNull();
+      expect(isBlue(ours?.[1] ?? ""), `${role}: ${ours?.[1]}`).toBe(false);
+    }
+  });
+
+  it("sets button labels in sentence case with normal tracking (CRAFT_RULES T8)", () => {
+    const button = /\.astryx-button \{[^}]*\}/.exec(css)?.[0] ?? "";
+    expect(button).toContain("border-radius");
+    expect(button).not.toMatch(/text-transform|letter-spacing/);
   });
 
   it("has no shadows (the style's depth is tone and hairlines)", () => {

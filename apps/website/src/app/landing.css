@@ -141,11 +141,9 @@
     padding: 0 26px;
     border-radius: var(--radius-pill);
     font-family: var(--font-body);
-    font-size: 14px;
+    font-size: 16px;
     font-weight: 600;
     line-height: 1;
-    letter-spacing: var(--tracking-button);
-    text-transform: uppercase;
     text-decoration: none;
     white-space: nowrap;
   }
@@ -161,10 +159,11 @@
     }
   }
 
-  /* Astryx Link with a trailing icon: 44 px tall, 16 px text, no underline until hover. */
+  /* Astryx Link with a trailing icon: 44 px tall, 16 px text. An action, so never underlined (D-178). */
   .text-link {
     min-height: var(--size-touch);
     text-decoration: none;
+    transition: color 150ms var(--ease-out);
   }
 
   .text-link .astryx-text {
@@ -181,11 +180,9 @@
     line-height: inherit;
   }
 
-  @media (hover: hover) {
+  @media (hover: hover) and (pointer: fine) {
     .text-link:hover {
-      text-decoration: underline;
-      text-decoration-thickness: 1px;
-      text-underline-offset: 4px;
+      color: var(--color-text-muted);
     }
   }
 
@@ -357,11 +354,14 @@
     height: 24px;
   }
 
-  @media (hover: hover) {
+  a.channels__link .channels__label {
+    transition: color 150ms var(--ease-out);
+  }
+
+  /* A menu item: a quiet colour change, never an underline (D-178). */
+  @media (hover: hover) and (pointer: fine) {
     a.channels__link:hover .channels__label {
-      text-decoration: underline;
-      text-decoration-thickness: 1px;
-      text-underline-offset: 4px;
+      color: var(--color-text-muted);
     }
   }
 
@@ -1474,13 +1474,13 @@
     font-size: 15px;
     color: var(--color-text);
     text-decoration: none;
+    transition: color 150ms var(--ease-out);
   }
 
-  @media (hover: hover) {
+  /* A menu item: a quiet colour change, never an underline (D-178). */
+  @media (hover: hover) and (pointer: fine) {
     .footer__link:hover {
-      text-decoration: underline;
-      text-decoration-thickness: 1px;
-      text-underline-offset: 4px;
+      color: var(--color-text-muted);
     }
   }
 

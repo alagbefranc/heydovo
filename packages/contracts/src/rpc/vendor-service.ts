@@ -18,6 +18,7 @@ import {
   IdempotencyKey,
   IsoDate,
   IsoUtc,
+  Locale,
   OtpCode,
   Point,
   text,
@@ -487,7 +488,17 @@ export const vendorServiceMethods = defineMethods("vendor-service", {
     input: z.strictObject({ locationId: Uuid, kind: VendorAlertKind }),
     /** Verified phones only. Default list: the owner and that location's managers; staff opt in. */
     output: z.object({
-      items: z.array(z.object({ staffId: Uuid, role: VendorStaffRole, phoneE164: E164 })).max(50),
+      items: z
+        .array(
+          z.object({
+            staffId: Uuid,
+            role: VendorStaffRole,
+            phoneE164: E164,
+            /** The staff member's language for alerts (step 17, additive); English when absent. */
+            locale: Locale.optional(),
+          }),
+        )
+        .max(50),
     }),
     errors: ["NOT_FOUND"],
     shape: "mixed",
