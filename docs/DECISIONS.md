@@ -1727,3 +1727,9 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Docs to align (under D-052, in the PR that builds each part):** docs/ALGORITHMS.md §3 and line 99 ("no hold at booking", item 1), line 59's [CONFIRM D-074] (item 2), §5's booking machine (the decline and revision path, item 21; DONE not from the vendor, item 22), §12 (items 6, 16).
 - **Also in scope:** D-165's bookings part (no booking outlives its card authorisation).
 - **Status:** Approved; not built. Order of work in the design doc.
+
+### D-168 The owner's 20 design laws (2026-12-08)
+- **Question:** none; the owner set a rule while the vendor portal was being built.
+- **Decision** (the owner, 2026-12-08, quoted): **"Design law you must abide"**, followed by 20 laws (aesthetic-usability, proximity, Von Restorff, Zeigarnik, Tesler, Prägnanz, serial position, progressive disclosure, common region, goal-gradient, similarity, recognition over recall, Pareto, Occam's razor, Parkinson, uniform connectedness, paradox of the active user, cognitive load, default effect, peak-end), **"Please add it"**.
+- **Recorded in** docs/design/DESIGN_LAWS.md, with how each applies here; root CLAUDE.md names it and golden rule 2's reading list includes it for UI work. A review added the guard rails: golden rules, SECURITY and AUTH win over any law (no shortened money step, PIN or codes kept, consent never preselected), and lime stays within D-065/D-155.
+- **Status:** Approved; applies to every interface from now on.
