@@ -5,6 +5,7 @@ import type { BlockKind, Envelope } from "@heydovo/contracts";
 import { uuidv7 } from "../src/lib/ids";
 import type { PinHasher } from "../src/pin-hash";
 import type {
+  LinkConsumption,
   NewApproval,
   NewStaffApproval,
   NewVaultPass,
@@ -86,6 +87,15 @@ export interface MemoryPinStore extends PinStore {
   summaryHashes: Map<string, string>;
   transactions: number;
   failNext: boolean;
+  /** `authsec.link_consumptions` (0042; D-172). */
+  consumptions: LinkConsumption[];
+  /**
+   * The next `findConsumption` sees no row, as a same-key call racing the first does while the
+   * first's insert is uncommitted; its own insert then meets the row (23505).
+   */
+  missConsumptionOnce: boolean;
+  /** Thrown by the next `insertConsumption` instead of inserting (another constraint's 23505). */
+  consumptionInsertError: Error | undefined;
 }
 
 export const SUMMARY_HASH = "ab".repeat(32);
@@ -434,6 +444,39 @@ export function memoryPinStore(
         }
       }
       return Promise.resolve(count);
+    },
+    findConsumption(userId, idempotencyKey) {
+      // As CONSUMPTION_SQL.
+      if (pins.missConsumptionOnce) {
+        pins.missConsumptionOnce = false;
+        return Promise.resolve(undefined);
+      }
+      const row = pins.consumptions.find(
+        (c) => c.userId === userId && c.idempotencyKey === idempotencyKey,
+      );
+      return Promise.resolve(row && { refId: row.refId, consumed: row.consumed });
+    },
+    insertConsumption(row) {
+      // As CONSUMPTION_INSERT_SQL: a plain insert; a taken key is 23505 on the primary key.
+      const error = pins.consumptionInsertError;
+      if (error !== undefined) {
+        pins.consumptionInsertError = undefined;
+        return Promise.reject(error);
+      }
+      if (
+        pins.consumptions.some(
+          (c) => c.userId === row.userId && c.idempotencyKey === row.idempotencyKey,
+        )
+      ) {
+        return Promise.reject(
+          Object.assign(new Error("duplicate key"), {
+            code: "23505",
+            constraint: "link_consumptions_key",
+          }),
+        );
+      }
+      pins.consumptions.push({ ...row });
+      return Promise.resolve();
     },
     endRefLinks(userId, purpose, refType, refId, voided) {
       // As LINKS_REF_END_SQL: live, unused links of that user, purpose and ref.
@@ -795,6 +838,9 @@ export function memoryPinStore(
     summaryHashes: new Map(),
     transactions: 0,
     failNext: false,
+    consumptions: [],
+    missConsumptionOnce: false,
+    consumptionInsertError: undefined,
     // `user_id = $1::uuid` ignores the case of the hex digits; the map's keys are lower-case.
     findPin: (userId) => Promise.resolve(clone(pins.pins.get(userId.toLowerCase()))),
     async transaction(work) {
@@ -815,6 +861,7 @@ export function memoryPinStore(
         vaultPasses: clone(pins.vaultPasses),
         vaultWrongPins: clone(pins.vaultWrongPins),
         outbox: clone(pins.outbox),
+        consumptions: clone(pins.consumptions),
         blocks: clone(store.blocks),
         links: clone(store.links),
       };
@@ -833,6 +880,7 @@ export function memoryPinStore(
         pins.vaultPasses = saved.vaultPasses;
         pins.vaultWrongPins = saved.vaultWrongPins;
         pins.outbox = saved.outbox;
+        pins.consumptions = saved.consumptions;
         store.blocks.splice(0, store.blocks.length, ...saved.blocks);
         store.links.splice(0, store.links.length, ...saved.links);
         throw error;
