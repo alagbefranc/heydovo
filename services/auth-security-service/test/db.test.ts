@@ -46,6 +46,7 @@ import migration2 from "../../../infra/db/migrations/0008_authsec_pins.sql?raw";
 import pgtap3 from "../../../infra/db/tests/09_authsec_slice3.sql?raw";
 import migration3 from "../../../infra/db/migrations/0009_authsec_slice3.sql?raw";
 import pgtap4 from "../../../infra/db/tests/10_authsec_staff_approvals.sql?raw";
+import pgtap40 from "../../../infra/db/tests/40_authsec_booking_link_queries.sql?raw";
 import migration4 from "../../../infra/db/migrations/0010_authsec_staff_approvals.sql?raw";
 import { APPROVAL_MINUTES, MAX_PIN_TRIES } from "../src/pins";
 import { VAULT_LINK_MINUTES } from "../src/secure-links";
@@ -62,6 +63,7 @@ import {
   LINK_LIVE_SQL,
   LINK_OTP_VERIFIED_SQL,
   LINK_REKEY_SQL,
+  LINKS_REF_END_SQL,
   LINKS_VOID_SQL,
   OTP_BY_KEY_SQL,
   OTP_CANCEL_OPEN_SQL,
@@ -230,6 +232,7 @@ describe("postgresStore", () => {
           ref_type: "order",
           ref_id: refId,
           amount_cents: 4250,
+          summary_hash: "ab".repeat(32),
           expires_at: new Date(NOW),
           used_at: null,
           otp_required: false,
@@ -245,6 +248,7 @@ describe("postgresStore", () => {
       refType: "order",
       refId,
       amountCents: 4250,
+      summaryHash: "ab".repeat(32),
       expiresAt: new Date(NOW),
       usedAt: undefined,
       otpRequired: false,
@@ -738,6 +742,30 @@ const SLICE3_SQL = [
   LINK_OTP_VERIFIED_SQL,
   SIM_UNLIFTED_SQL,
 ];
+
+describe("the booking pages' statement (D-169 M2)", () => {
+  it("is exactly what infra/db/tests/40_authsec_booking_link_queries.sql runs as svc_auth_app", () => {
+    expect(pgtap40).toContain(`$sql$${LINKS_REF_END_SQL}$sql$`);
+  });
+
+  it("ends one person's live links of one purpose and booking, voided only when asked", async () => {
+    const id = uuidv7();
+    const db = recorder({ [LINKS_REF_END_SQL]: [{ id }] });
+    const user = uuidv7();
+    const booking = uuidv7();
+    const n = await postgresPinStore(db.connect).transaction((tx) =>
+      tx.endRefLinks(user, "final_price", "booking", booking, false),
+    );
+    expect(n).toBe(1);
+    expect(valuesOf(db, LINKS_REF_END_SQL)).toEqual([
+      user,
+      "final_price",
+      "booking",
+      booking,
+      false,
+    ]);
+  });
+});
 
 describe("slice 3's statements (link creation, codes, freezes)", () => {
   it("are exactly what infra/db/tests/09_authsec_slice3.sql runs as svc_auth_app", () => {

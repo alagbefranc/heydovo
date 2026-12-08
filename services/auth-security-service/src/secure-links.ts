@@ -1,4 +1,8 @@
-import { authSecurityMethods, SECURE_LINK_PURPOSES_BY_CALLER } from "@heydovo/contracts";
+import {
+  authSecurityMethods,
+  BOOKING_LINK_MINUTES,
+  SECURE_LINK_PURPOSES_BY_CALLER,
+} from "@heydovo/contracts";
 import type { LinkPurpose, ServiceName, Settings } from "@heydovo/contracts";
 import type { z } from "zod";
 
@@ -109,21 +113,24 @@ export function lifetimeMinutes(purpose: LinkPurpose, ttl: LinkTtl): number | un
     // "Not you?" after a factor change: 72 hours (D-082 3.7).
     case "factor_undo":
       return FACTOR_CANCEL_MINUTES;
-    // D-166: the booking pages' links are built in Task 3's auth-security PR (BOOKING_LINK_MINUTES
-    // in packages/contracts); until then no lifetime, so none is created.
+    // D-166 items 17, 18, D-169 items 4, 13: the booking pages, 24 hours and 30 minutes.
     case "final_price":
     case "late_cancel":
-      return undefined;
+      return BOOKING_LINK_MINUTES[purpose];
   }
 }
 
 /**
- * Links that answer words nobody verified (D-081 C13): every link agent-orchestrator asks for, and
- * the wallet's `vault` link, which it mints when the agent asks for the Vault (D-156 item 2).
+ * Links that answer words nobody verified (D-081 C13): every link agent-orchestrator asks for, the
+ * wallet's `vault` link, which it mints when the agent asks for the Vault (D-156 item 2), and
+ * order-booking's `late_cancel`, minted when the customer asks to cancel (ALGORITHMS §8: "a
+ * cancellation that costs money"; D-170).
  */
 function onWords(caller: string, purpose: LinkPurpose): boolean {
   return (
-    caller === "agent-orchestrator" || (caller === "wallet-payments-service" && purpose === "vault")
+    caller === "agent-orchestrator" ||
+    (caller === "wallet-payments-service" && purpose === "vault") ||
+    (caller === "order-booking-service" && purpose === "late_cancel")
   );
 }
 export const LINKS_PER_HOUR = 5;
@@ -139,6 +146,10 @@ const FROZEN_REFUSES: ReadonlySet<LinkPurpose> = new Set<LinkPurpose>([
   "factor",
   // A freeze voids it and setPin refuses a reset while Frozen (src/freeze.ts, src/pins.ts).
   "pin_reset",
+  // The booking pages (D-169 items 4, 13): only Frozen refuses them; the PIN states do not, so the
+  // customer can always see and decline a final price.
+  "final_price",
+  "late_cancel",
 ]);
 
 export function newLinkToken(): string {
@@ -236,6 +247,14 @@ export async function createSecureLink(
         // A resent "That wasn't me" link voids the earlier resent ones, never the system's own.
         if (link.purpose === "not_me") await tx.voidLinks(userId, ["not_me"], caller);
       }
+      // A revised price (D-166 item 21, D-169 M2) or a new cancel quote (D-170): only the newest
+      // page of that purpose for the booking works.
+      if (
+        (link.purpose === "final_price" || link.purpose === "late_cancel") &&
+        link.refId !== undefined
+      ) {
+        await tx.endRefLinks(userId, link.purpose, "booking", link.refId.toLowerCase(), true);
+      }
 
       const id = uuidv7(deps.now());
       const inserted = await tx.insertLink({
@@ -266,4 +285,25 @@ export async function createSecureLink(
   });
   if (!output.success) throw invariant("INTERNAL_ERROR", "output fails the contract");
   return output.data;
+}
+
+const consumeDef = authSecurityMethods.consumeSecureLinks;
+
+/**
+ * `consumeSecureLinks` (D-169 M2), order-booking's alone (OrderBookingApi): once a booking's final
+ * price is answered or its wait ends, every open `final_price` link of that user's booking is used
+ * up (used, not voided), so its page and `verifyPin` answer LINK_USED. Idempotent by nature: a
+ * second call finds none open and answers 0. Nothing is sent to anyone.
+ */
+export async function consumeSecureLinks(
+  deps: Pick<LinkCreationDeps, "pinStore">,
+  input: unknown,
+): Promise<z.output<typeof consumeDef.output>> {
+  const parsed = consumeDef.input.safeParse(input);
+  if (!parsed.success) throw refuse("VALIDATION_FAILED");
+  const { userId, purpose, refType, refId } = parsed.data;
+  const consumed = await deps.pinStore.transaction((tx) =>
+    tx.endRefLinks(userId.toLowerCase(), purpose, refType, refId.toLowerCase(), false),
+  );
+  return { consumed };
 }

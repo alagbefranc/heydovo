@@ -121,6 +121,22 @@ async function spendNeedsOtp(
   });
 }
 
+/**
+ * How long a verified code counts on a `final_price` page (D-170): the link lives 24 hours, so a
+ * code typed hours earlier no longer stands for the person approving the extra now.
+ */
+export const FINAL_PRICE_CODE_MINUTES = 10;
+
+/** The link's verified code, if it still counts: on `final_price`, only within the last 10 minutes. */
+export function liveOtpVerifiedAt(
+  link: Pick<LinkRow, "purpose" | "otpVerifiedAt">,
+  now: number,
+): Date | undefined {
+  const at = link.otpVerifiedAt;
+  if (at === undefined || link.purpose !== "final_price") return at;
+  return now - at.getTime() <= FINAL_PRICE_CODE_MINUTES * 60_000 ? at : undefined;
+}
+
 export async function otpRequiredFor(
   deps: LinkDeps,
   link: LinkRow & { purpose: LinkPurpose },
@@ -131,7 +147,12 @@ export async function otpRequiredFor(
     // Without the source nothing says a passkey counts: the code, the stricter answer.
     return !((await deps.passkeyLinks?.hasCountingPasskey(link.userId)) ?? false);
   }
-  if (SPEND_PURPOSES.has(link.purpose)) return spendNeedsOtp(deps, link.userId, pin);
+  // A final price's PIN is a spend only when the price is higher (D-166, D-169 M1): with no extra
+  // the page takes no PIN, so no code either. A late cancel never asks for it (D-169 L5).
+  const spends =
+    SPEND_PURPOSES.has(link.purpose) ||
+    (link.purpose === "final_price" && link.amountCents !== undefined);
+  if (spends) return spendNeedsOtp(deps, link.userId, pin);
   return false;
 }
 
@@ -166,6 +187,7 @@ export async function resolveLink(
 
   const pin = await deps.pinStates.get(link.userId);
   const otpRequired = await otpRequiredFor(deps, link, pin);
+  const otpVerifiedAt = liveOtpVerifiedAt(link, deps.now());
   const profile = await deps.profiles.get(link.userId, correlationId);
 
   const output = resolveLinkDef.output.safeParse({
@@ -174,13 +196,15 @@ export async function resolveLink(
     locale: profile?.locale ?? "en",
     ...(profile?.firstName === undefined ? {} : { firstName: profile.firstName }),
     ...(link.amountCents === undefined ? {} : { amountCents: link.amountCents }),
+    // D-169 M2: the final-price page compares it with `getFinalQuote`'s (a hash, not a secret).
+    ...(link.purpose === "final_price" && link.summaryHash !== undefined
+      ? { summaryHash: link.summaryHash }
+      : {}),
     expiresAt: link.expiresAt.toISOString(),
     pinState: pin?.state ?? "not_set",
     linkId: link.id,
     otpRequired,
-    ...(link.otpVerifiedAt === undefined
-      ? {}
-      : { otpVerifiedAt: link.otpVerifiedAt.toISOString() }),
+    ...(otpVerifiedAt === undefined ? {} : { otpVerifiedAt: otpVerifiedAt.toISOString() }),
     userId: link.userId,
     ...(link.refType === undefined ? {} : { refType: link.refType }),
     ...(link.refId === undefined ? {} : { refId: link.refId }),

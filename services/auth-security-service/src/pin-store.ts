@@ -268,6 +268,18 @@ export interface PinTx {
     purposes: readonly LinkPurpose[],
     issuedBy: string | undefined,
   ): Promise<number>;
+  /**
+   * Ends the user's live, unused links of this purpose bound to this ref (D-169 M2): used, and
+   * voided too when `voided` (a revised price), not when used up by order-booking
+   * (`consumeSecureLinks`). Returns how many.
+   */
+  endRefLinks(
+    userId: string,
+    purpose: LinkPurpose,
+    refType: RefType,
+    refId: string,
+    voided: boolean,
+  ): Promise<number>;
   insertFreeze(userId: string, cause: FreezeCause): Promise<string>;
   /** The user's active freezes, locked, oldest first. */
   activeFreezes(userId: string): Promise<{ id: string; cause: string | undefined; setAt: Date }[]>;

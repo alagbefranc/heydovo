@@ -23,7 +23,7 @@ import {
 } from "./passkeys";
 import type { PasskeyDeps } from "./passkeys";
 import { InvariantRefusal, refuse } from "./refuse";
-import { createSecureLink } from "./secure-links";
+import { consumeSecureLinks, createSecureLink } from "./secure-links";
 import { addEmail, confirmEmail } from "./setup-email";
 import type { SetupEmailDeps } from "./setup-email";
 import { approveStaffAction, redeemStaffApprovals } from "./staff-approvals";
@@ -143,6 +143,9 @@ export function createHandlers(deps: Deps) {
     createSecureLink:
       (caller: ServiceName, only?: readonly LinkPurpose[]) => (input: unknown, meta: unknown) =>
         run("createSecureLink", meta, () => createSecureLink(deps, input, caller, only)),
+    /** order-booking's alone (OrderBookingApi; D-169 M2). */
+    consumeSecureLinks: (input: unknown, meta: unknown) =>
+      run("consumeSecureLinks", meta, () => consumeSecureLinks(deps, input)),
     startOtp: (input: unknown, meta: unknown) =>
       run("startOtp", meta, (correlationId) => startOtp(deps, input, correlationId, "link")),
     verifyOtp: (input: unknown, meta: unknown) =>

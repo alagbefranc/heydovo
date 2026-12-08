@@ -12,7 +12,7 @@ import { z } from "zod";
 
 import { ALLOWANCE_KINDS, allowanceOf, capWindow, lastPinActivity } from "./allowance";
 import type { Allowance } from "./allowance";
-import { INACTIVE_DAYS, otpRequiredFor, sha256Hex } from "./links";
+import { INACTIVE_DAYS, liveOtpVerifiedAt, otpRequiredFor, sha256Hex } from "./links";
 import type { LinkDeps } from "./links";
 import type { PinHasher } from "./pin-hash";
 import { isWeakPin } from "./pin-rules";
@@ -29,7 +29,8 @@ import { base64Url, sameBytes as sameDigits } from "./lib/bytes";
  *
  * Order of work in `verifyPin`, so that no CPU is spent on argon2 for a PIN that cannot succeed
  * (D-082 item 2): the pepper is configured; the link is live and of the route's purpose; a
- * `pin_approve` call names a card (D-156, owner amendment 2026-12-07); the one-time code is done
+ * `final_price` link has an extra (D-169 M1, else INVALID_TRANSITION); a `pin_approve` or
+ * `final_price` call names a card (D-156, owner amendment 2026-12-07); the one-time code is done
  * when needed; then, in one transaction with the PIN row locked (so tries for
  * one person take turns and five wrong tries are five), LOCKED, RESET_REQUIRED, the blocks and the
  * post-reset cap are checked; only then is the PIN hashed and compared (the reference
@@ -116,6 +117,9 @@ const BoundLink = z.object({
   amountCents: PositiveCents,
   summaryHash: SummaryHash,
 });
+
+/** The pages whose PIN `verifyPin` takes (the contract's route; D-166 adds the booking pages). */
+const VERIFY_PURPOSES = ["pin_approve", "muse_link", "final_price", "late_cancel"] as const;
 
 const HOUR_MS = 60 * 60_000;
 const INACTIVE_MS = INACTIVE_DAYS * 24 * HOUR_MS;
@@ -257,37 +261,45 @@ export async function verifyPin(
   // as the wallet compares it by string (the final review's L3).
   const savedCardId = parsed.data.savedCardId?.toLowerCase();
   const pointsUsed = parsed.data.pointsUsed ?? 0;
-  const link = await liveLink(deps, parsed.data.token, ["pin_approve", "muse_link"]);
-  // The card and the points are a `pin_approve` link's only (D-156 item 1).
-  if (
-    link.purpose === "muse_link" &&
-    (savedCardId !== undefined || parsed.data.pointsUsed !== undefined)
-  ) {
+  const link = await liveLink(deps, parsed.data.token, VERIFY_PURPOSES);
+  const purpose = link.purpose as (typeof VERIFY_PURPOSES)[number];
+  // The points are a `pin_approve` link's only (D-156 item 1; none on bookings, D-166 item 12); the
+  // card a `pin_approve` or `final_price` link's: a Muse link and a late cancel spend nothing.
+  if (purpose !== "pin_approve" && parsed.data.pointsUsed !== undefined) {
+    throw refuse("VALIDATION_FAILED");
+  }
+  if ((purpose === "muse_link" || purpose === "late_cancel") && savedCardId !== undefined) {
     throw refuse("VALIDATION_FAILED");
   }
   // Muse linking (§24: OTP then PIN on the muse_link page) is built with mcp-connector-service.
-  if (link.purpose === "muse_link") throw invariant("UNAVAILABLE", "muse_link PIN not built");
-  const purpose = link.purpose as "pin_approve";
+  if (purpose === "muse_link") throw invariant("UNAVAILABLE", "muse_link PIN not built");
+  // D-169 M1: a final price not above the approved amount has no extra and takes no PIN.
+  if (purpose === "final_price" && link.amountCents === undefined) {
+    throw refuse("INVALID_TRANSITION");
+  }
+  // A late cancel holds and redeems nothing (D-169 item 4): no card, no first-spend code (L5), no
+  // post-reset cap, no redeemable approval; its `pin.verified` only tells order-booking (D-170).
+  const spends = purpose !== "late_cancel";
   // The approval names a card, never leaving the choice to the wallet, which holds only on that card
   // and only if it is the customer's (D-156, owner amendment 2026-12-07, item 5). Optional in the
   // contract's schema, required here: refused before the PIN.
-  if (savedCardId === undefined) throw refuse("VALIDATION_FAILED");
+  if (spends && savedCardId === undefined) throw refuse("VALIDATION_FAILED");
   // The card pays what the points leave, never nothing: points worth the whole amount are refused
   // before any hash (order-booking caps them at the service fee plus commission, D-089 item 5).
   if (cardAmount(link.amountCents ?? 0, pointsUsed) <= 0) throw refuse("VALIDATION_FAILED");
 
   const state = await deps.pinStates.get(link.userId);
   if (
+    spends &&
     (await otpRequiredFor(deps, { ...link, purpose }, state)) &&
-    link.otpVerifiedAt === undefined
+    liveOtpVerifiedAt(link, deps.now()) === undefined
   ) {
     throw refuse("OTP_REQUIRED");
   }
 
   const outcome = await deps.pinStore.transaction(async (tx): Promise<Refused | { ok: true }> => {
     const pin = await tx.pinForUpdate(link.userId);
-    if (pin === undefined)
-      throw invariant("LINK_INVALID", "pin_approve link for a user with no PIN");
+    if (pin === undefined) throw invariant("LINK_INVALID", "PIN link for a user with no PIN");
     // Every refusal that needs no PIN comes before the hash (D-082 item 2).
     if (pin.lockedAt !== undefined) return refused("PIN_LOCKED");
     if (pin.resetRequiredAt !== undefined) return refused("PIN_RESET_REQUIRED");
@@ -297,9 +309,12 @@ export async function verifyPin(
     }
     // The post-reset cap counts what the card pays (APPROVAL_SPENT_SQL sums the card amounts).
     const amount = cardAmount(link.amountCents ?? 0, pointsUsed);
-    if (allowance.walletApprovals === "capped" && amount > allowance.remainingCents) {
+    if (spends && allowance.walletApprovals === "capped" && amount > allowance.remainingCents) {
       return refused("PIN_RESET_HOLD");
     }
+    // A paid cancellation waits while the post-reset cap runs, whatever its amount, as unfreezing
+    // does (D-082 3.2: a reset PIN cannot approve a paid cancellation yet; src/freeze.ts).
+    if (!spends && allowance.walletApprovals === "capped") return refused("PIN_RESET_HOLD");
 
     if (!(await hasher.verify(pin.pinHash, pin.pepperVersion, parsed.data.pin))) {
       return refused(await recordWrongPin(tx, deps, pin.userId, correlationId));
@@ -310,22 +325,24 @@ export async function verifyPin(
     const linkBound = boundOf(used, link.userId);
     const bound = { ...linkBound, amountCents: cardAmount(linkBound.amountCents, pointsUsed) };
     if (bound.amountCents <= 0) throw invariant("LINK_INVALID", "used link's amount changed");
-    await tx.recordSuccess(pin.userId, true);
+    await tx.recordSuccess(pin.userId, spends);
     if (pin.pepperVersion !== hasher.currentVersion) {
       const next = await hasher.hash(parsed.data.pin);
       await tx.rehash(pin.userId, next.phc, next.pepperVersion, pin.pepperVersion);
     }
     const id = newApprovalId();
-    await tx.insertApproval({
-      id: crypto.randomUUID(),
-      approvalHash: await sha256Hex(id),
-      linkId: used.id,
-      userId: pin.userId,
-      ...bound,
-      pointsUsed,
-      savedCardId,
-      validMinutes: APPROVAL_MINUTES,
-    });
+    if (spends) {
+      await tx.insertApproval({
+        id: crypto.randomUUID(),
+        approvalHash: await sha256Hex(id),
+        linkId: used.id,
+        userId: pin.userId,
+        ...bound,
+        pointsUsed,
+        savedCardId,
+        validMinutes: APPROVAL_MINUTES,
+      });
+    }
     await event(
       tx,
       deps,
@@ -335,8 +352,9 @@ export async function verifyPin(
         linkId: used.id,
         approvalId: id,
         ...bound,
-        savedCardId,
+        ...(savedCardId === undefined ? {} : { savedCardId }),
         ...(pointsUsed === 0 ? {} : { pointsUsed }),
+        purpose,
       },
       pin.userId,
       correlationId,
