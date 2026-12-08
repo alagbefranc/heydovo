@@ -321,6 +321,7 @@ const cancelReasonEn = {
   delivery_failed: "because the delivery could not be completed",
   unclaimed: "because it was not picked up in time",
   support: "by our support team",
+  not_ready: "because the store could not get it ready in time",
 } as const;
 
 const cancelReasonFr = {
@@ -331,8 +332,13 @@ const cancelReasonFr = {
   delivery_failed: "parce que la livraison n'a pas pu être faite",
   unclaimed: "parce qu'elle n'a pas été récupérée à temps",
   support: "par notre équipe de soutien",
+  not_ready: "parce que le commerce n'a pas pu la préparer à temps",
 } as const;
 
+/**
+ * Why an order was cancelled, as the customer is told. `not_ready` (2026-12-08, D-165): the store
+ * accepted it but never got it ready, so order-booking cancelled it at its hold deadline.
+ */
 const CancelReason = z.enum([
   "customer",
   "vendor_declined",
@@ -341,6 +347,7 @@ const CancelReason = z.enum([
   "delivery_failed",
   "unclaimed",
   "support",
+  "not_ready",
 ]);
 
 // --- Safety --------------------------------------------------------------------------------------

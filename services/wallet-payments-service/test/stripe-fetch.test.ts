@@ -203,6 +203,68 @@ describe("the Stripe adapter (plain fetch)", () => {
     ).rejects.toMatchObject({ failure: "unavailable" });
   });
 
+  it("reads a link PaymentIntent with its latest charge: when the bank authorised and how much was refunded (a refunded payment stays `succeeded` at Stripe)", async () => {
+    const pi = "pi_123456789";
+    const intent = (latestCharge: unknown) => ({
+      id: pi,
+      status: "succeeded",
+      amount: 2300,
+      amount_capturable: 0,
+      amount_received: 2300,
+      currency: "cad",
+      capture_method: "automatic",
+      // Made up at run time in the shape Stripe uses (a literal would look like a secret).
+      client_secret: `${pi}_secret_fake`,
+      metadata: { purpose: "order_link", hold_id: META.holdId },
+      latest_charge: latestCharge,
+    });
+    const refunded = fakeFetch(() => ok(intent({ created: 1765000000, amount_refunded: 2300 })));
+    expect(await refunded.stripe.readLinkIntent("pi_123456789")).toMatchObject({
+      status: "succeeded",
+      amountReceivedCents: 2300,
+      amountRefundedCents: 2300,
+      authorisedAt: 1765000000 * 1000,
+      holdId: META.holdId,
+    });
+    expect(refunded.seen[0]?.url).toBe(
+      "https://api.stripe.com/v1/payment_intents/pi_123456789?expand[]=latest_charge",
+    );
+    const unpaid = fakeFetch(() => ok(intent(null)));
+    expect(await unpaid.stripe.readLinkIntent("pi_123456789")).toMatchObject({
+      amountRefundedCents: 0,
+      authorisedAt: undefined,
+    });
+    // A charge without its refunded amount is not a charge Stripe sends: refused, never read as 0.
+    const partial = fakeFetch(() => ok(intent({ created: 1765000000 })));
+    await expect(partial.stripe.readLinkIntent("pi_123456789")).rejects.toMatchObject({
+      failure: "unavailable",
+    });
+  });
+
+  it("a 409 for an idempotency key in use by another request keeps Stripe's code (the outcome is unknown); a key reused with other parameters (400) is invalid", async () => {
+    const inUse = fakeFetch(
+      () =>
+        new Response(
+          JSON.stringify({
+            error: { type: "idempotency_error", code: "idempotency_key_in_use", message: "x" },
+          }),
+          { status: 409 },
+        ),
+    );
+    await expect(
+      inUse.stripe.cancelPaymentIntent("pi_12345678", "k-12345678"),
+    ).rejects.toMatchObject({ failure: "unavailable", stripeCode: "idempotency_key_in_use" });
+    const reused = fakeFetch(
+      () =>
+        new Response(JSON.stringify({ error: { type: "idempotency_error", message: "x" } }), {
+          status: 400,
+        }),
+    );
+    await expect(
+      reused.stripe.cancelPaymentIntent("pi_12345678", "k-12345678"),
+    ).rejects.toMatchObject({ failure: "invalid" });
+  });
+
   it("refuses an id that would change the path", async () => {
     const f = fakeFetch(() => ok({}));
     await expect(

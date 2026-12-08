@@ -23,6 +23,9 @@ export const LANE_BINDINGS = {
   "notification-service": "LANE_NOTIFICATION",
   "order-booking-service": "LANE_ORDER_BOOKING",
   "user-service": "LANE_USER_SERVICE",
+  // `security.block_set` only (the contract): a freeze closes the customer's pay links (D-152
+  // amendment, D-164).
+  "wallet-payments-service": "LANE_WALLET",
 } as const;
 
 /** Each event type this service alone publishes → its consumers' lanes (from the contracts). */

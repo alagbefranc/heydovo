@@ -81,6 +81,11 @@ jobs:
       - name: vendor-service with Supabase Auth
         if: ${{ !cancelled() }}
         run: pnpm --filter @heydovo/vendor-service test:integration
+      # messaging-gateway's relay and the agent's seven peers as their real Workers. This job holds
+      # no secret, so the suite's Stripe-, Telnyx- and Uber-gated tests skip with their reasons.
+      - name: agent-orchestrator with messaging-gateway and its peers
+        if: ${{ !cancelled() }}
+        run: pnpm --filter @heydovo/agent-orchestrator test:integration
 
   e2e-secure-pages:
     name: Secure pages end to end (Playwright; Chromium, WebKit, Firefox)

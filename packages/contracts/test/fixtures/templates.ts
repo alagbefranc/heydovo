@@ -290,6 +290,7 @@ export const TEMPLATE_FIXTURES: {
       { ref: "D4821", reason: "customer", refundCents: 3564, refundTo: "wallet" },
       { ref: "D4821", reason: "vendor_declined", refundCents: 3564, refundTo: "card" },
       { ref: "B4821", reason: "unclaimed", refundCents: 0, refundTo: "wallet" },
+      { ref: "P5520", reason: "not_ready", refundCents: 3447, refundTo: "card" },
     ],
     invalid: [
       { ref: "D4821", reason: "bored", refundCents: 3564, refundTo: "wallet" },

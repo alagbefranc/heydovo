@@ -1,3 +1,4 @@
+import { RelayMessage } from "@heydovo/contracts";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -57,8 +58,48 @@ describe("prompt assembly", () => {
     expect(prompt).toMatch(/awaiting_payment means it is not paid yet/);
   });
 
+  it("a summary withdrawn at the yes (slot taken, store or pro closed, item gone): nothing charged, never confirmed again, the draft step's offers", () => {
+    expect(PROMPT_VERSION).toBe("2026-12-08.1");
+    const rule = systemPrompt("en")
+      .split("\n")
+      .find((line) => line.startsWith("19. "));
+    expect(rule).toMatch(
+      /confirm_order or confirm_booking answers slot_taken, pro_unavailable, vendor_closed or out_of_stock/,
+    );
+    expect(rule).toMatch(/nothing was charged/);
+    expect(rule).toMatch(/no longer waits for approval/);
+    expect(rule).toMatch(/never call confirm_order or confirm_booking for it again/);
+    expect(rule).toMatch(
+      /slot_taken[^\n]*free times the tool gives[^\n]*'when'[^\n]*create_booking_draft with the same pro and service and its 'at'/,
+    );
+    // Taken by another booking, or started since the summary: not "just taken" (review nit).
+    expect(rule).toMatch(/slot_taken, the time is no longer available/);
+    expect(rule).not.toMatch(/just taken/);
+    expect(rule).toMatch(
+      /pro_unavailable[^\n]*this pro can't take the job right now[^\n]*search_services/,
+    );
+    expect(rule).toMatch(/vendor_closed[^\n]*isn't taking orders right now[^\n]*search_products/);
+    expect(rule).toMatch(/out_of_stock[^\n]*no longer in stock[^\n]*create_order_draft/);
+  });
+
+  it("the system prompt at its longest is still one message the relay takes (8000 characters)", () => {
+    // French, the longest first name kept, a person still signing up, and both conversation lines.
+    const longest = buildMessages(
+      "fr",
+      [customerTurn("hi")],
+      "É".repeat(80),
+      {
+        kind: "signing_up",
+        step: "SETUP_LINK_SENT",
+        hasName: true,
+      },
+      { waiting: "booking", latest: { refType: "booking", ref: "B".repeat(40) } },
+    )[0];
+    expect(longest?.role).toBe("system");
+    expect(RelayMessage.safeParse(longest).success).toBe(true);
+  });
+
   it("summary_changed (D-152): a new draft of the same order or booking at once, approved again", () => {
-    expect(PROMPT_VERSION).toBe("2026-12-07.2");
     const prompt = systemPrompt("en");
     expect(prompt).toMatch(/summary_changed[^\n]*Our system makes a new draft[^\n]*itself/);
     expect(prompt).toMatch(

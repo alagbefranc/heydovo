@@ -593,6 +593,25 @@ describe("customer templates", () => {
     });
   });
 
+  describe("order.cancelled", () => {
+    const def = TEMPLATES["order.cancelled"];
+
+    it("an order the store accepted but never got ready (D-165's hold deadline): says why, that the money goes back to the card, and sorry", () => {
+      const vars = {
+        ref: "D4821",
+        reason: "not_ready",
+        refundCents: 3447,
+        refundTo: "card",
+      } as const;
+      expect(render(def, "en", vars).text).toBe(
+        "Order D4821 is cancelled because the store could not get it ready in time. $34.47 goes back to your card within 5 to 10 business days. Sorry about that.",
+      );
+      expect(render(def, "fr", vars).text).toBe(
+        "La commande D4821 est annulée parce que le commerce n'a pas pu la préparer à temps. 34,47 $ sera remboursé sur votre carte d'ici 5 à 10 jours ouvrables. Toutes nos excuses.",
+      );
+    });
+  });
+
   describe("cancel.confirm", () => {
     const def = TEMPLATES["cancel.confirm"];
     const paid = { ref: "D4821", refundCents: 3014, paidCents: 3564, refundTo: "card" } as const;

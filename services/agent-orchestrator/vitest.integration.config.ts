@@ -10,6 +10,7 @@ import { unstable_readConfig } from "wrangler";
 
 import { stripeOutbound, stripeTestKey } from "../order-booking-service/test/bindings/stripe-gate";
 import type { Integration } from "./test/integration/global-setup";
+import { recordingIntents } from "./test/integration/stripe-cleanup";
 
 /**
  * test/integration: this Worker with its real configuration against messaging-gateway's real
@@ -118,7 +119,8 @@ async function uberQuotesOnly(request: Request): Promise<Response> {
 /**
  * Stripe for wallet-payments-service's real Worker: only the owner's test account in test mode,
  * through order-booking's gate (TEST_STRIPE_SECRET_KEY, or TEST_STRIPE_KEY_FILE locally; read here
- * in Node, never printed). Without a key the wallet reaches no Stripe and the link tests skip.
+ * in Node, never printed). Without a key the wallet reaches no Stripe and the link tests skip. The
+ * PaymentIntents the run made are cancelled when it ends (global-setup.ts).
  */
 const stripeKey = stripeTestKey(process.env);
 const stripe = stripeKey === undefined ? undefined : stripeOutbound(stripeKey);
@@ -155,9 +157,11 @@ export default defineConfig({
           },
           // Test only: auth-security's links as its own role, to use a `pay_link` link up (D-152).
           hyperdrives: { HYPERDRIVE: it.agentDb, AUTH_DB: it.peers.auth.db },
-          // Test only: the wallet as order-booking calls it, for a link whose answer was lost.
+          // Test only: the wallet as order-booking calls it, for a link whose answer was lost; and
+          // vendor-service as order-booking calls it, for another booking's hold on a slot.
           serviceBindings: {
             WALLET_IT: { name: "heydovo-wallet-payments-service", entrypoint: "OrderBookingApi" },
+            VENDORS_IT: { name: "heydovo-vendor-service", entrypoint: "OrderBookingApi" },
           },
           kvNamespaces: { DELIVERY_CONFIG_IT: "delivery-config" },
           // The tests' only door out: flipping the relay's kill switch in the test database, as
@@ -238,7 +242,14 @@ export default defineConfig({
               serviceBindings: {
                 AUTH_SECURITY: { name: "heydovo-auth-security-service", entrypoint: "WalletApi" },
               },
-              outboundService: stripe ?? blocked,
+              // Each PaymentIntent the wallet makes is recorded (its id only), so the run cancels
+              // what it made when it ends (global-setup.ts, test/integration/stripe-cleanup.ts).
+              outboundService:
+                stripe === undefined
+                  ? blocked
+                  : recordingIntents(stripe, (id) => {
+                      appendFileSync(it.stripeIntents, `${id}\n`);
+                    }),
             },
             peer("user-service", it.peers.users),
             {

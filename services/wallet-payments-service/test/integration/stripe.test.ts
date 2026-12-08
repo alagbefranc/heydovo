@@ -1644,6 +1644,99 @@ describe.skipIf(setup.skip !== undefined)(
       }
     });
 
+    it("embedded: the sweep settles a payment whose webhook never came (an endpoint missing the event): an authorisation in time held once, a booking paid at once held in user_hold, one authorised after its link expired voided; the events landing later change nothing", async () => {
+      /** Its link past expiry exactly when the bank made the charge: authorised in time, swept. */
+      const expireAtCharge = async (pi: string, refId: string) => {
+        const intent = await api.get(`/v1/payment_intents/${pi}?expand[]=latest_charge`);
+        const created = (intent["latest_charge"] as { created: number }).created;
+        await db.query(
+          "update wallet.payment_links set expires_at = to_timestamp($1) where ref_id = $2",
+          [created, refId],
+        );
+        while (Date.now() <= created * 1000 + 1000) await new Promise((r) => setTimeout(r, 250));
+      };
+      const inDays = (d: number) => new Date(Date.now() + d * 86_400_000).toISOString();
+      const order = await payLink("order", 2100);
+      expect(await confirmWith(order.pi, "pm_card_visa")).toMatchObject({
+        status: "requires_capture",
+      });
+      await expireAtCharge(order.pi, order.refId);
+      const booking = await payLink("booking", 2300, { slotEndsAt: inDays(10) });
+      expect(await confirmWith(booking.pi, "pm_card_visa")).toMatchObject({ status: "succeeded" });
+      await expireAtCharge(booking.pi, booking.refId);
+      const late = await payLink("order", 2200);
+      // The link's 30 minutes passed before the bank authorised (its page was still open).
+      await db.query(
+        "update wallet.payment_links set expires_at = now() - interval '1 minute' where ref_id = $1",
+        [late.refId],
+      );
+      await confirmWith(late.pi, "pm_card_visa");
+      // No event delivered: the endpoint never sent them. Other open links in this database may
+      // share the runs (at most 50 each), so the sweep runs until these three are settled, each run
+      // a minute later on its clock, so it starts elsewhere among the links.
+      const mine = [order.refId, booking.refId, late.refId];
+      for (let run = 0; run < 10; run++) {
+        const at = Date.now() + run * 60_000;
+        await createHandlers({ ...depsAt(() => at), payLinkMode: "embedded" }).sweepLinks(uuidv7());
+        const open = await db.query(
+          "select 1 from wallet.payment_links where ref_id = any($1) and status = 'open'",
+          [mine],
+        );
+        if (open.rowCount === 0) break;
+      }
+
+      const linkStatus = async (refId: string) =>
+        (
+          await db.query<{ status: string }>(
+            "select status from wallet.payment_links where ref_id = $1",
+            [refId],
+          )
+        ).rows[0]?.status;
+      const holdsOf = async (refId: string) =>
+        (
+          await db.query<{ id: string; kind: string }>(
+            "select id, kind from wallet.holds where ref_id = $1",
+            [refId],
+          )
+        ).rows;
+      expect(await linkStatus(order.refId)).toBe("paid");
+      expect(await holdsOf(order.refId)).toEqual([{ id: order.holdId, kind: "link_auth" }]);
+      expect(await eventsFor("payment.succeeded", order.refId)).toHaveLength(1);
+      expect(await eventsFor("hold.created", order.refId)).toHaveLength(1);
+      // Held, not charged: the authorisation waits at Stripe for the charge at fulfilment.
+      expect((await api.get(`/v1/payment_intents/${order.pi}`))["status"]).toBe("requires_capture");
+      expect(await linkStatus(booking.refId)).toBe("paid");
+      expect(await holdsOf(booking.refId)).toEqual([{ id: booking.holdId, kind: "link" }]);
+      expect(await balanceOf(`user_hold:${booking.holdId}`, booking.refId)).toBe(-2300);
+      expect(await linkStatus(late.refId)).toBe("expired");
+      expect(await holdsOf(late.refId)).toEqual([]);
+      expect(await eventsFor("payment.succeeded", late.refId)).toEqual([]);
+      expect((await api.get(`/v1/payment_intents/${late.pi}`))["status"]).toBe("canceled");
+      expect(logs.some((l) => l.includes("link settled by the sweep"))).toBe(true);
+
+      // Stripe's real events arrive after all: nothing twice, nothing sent back.
+      for (const [type, made] of [
+        ["payment_intent.amount_capturable_updated", order],
+        ["payment_intent.succeeded", booking],
+        ["payment_intent.amount_capturable_updated", late],
+      ] as const) {
+        const [event] = await eventsOf(type, made.pi, 1);
+        if (event === undefined) throw new Error("no event");
+        expect(await deliver(event)).toEqual({ status: 200, outcome: "ignored" });
+      }
+      expect(await holdsOf(order.refId)).toHaveLength(1);
+      expect(await eventsFor("payment.succeeded", order.refId)).toHaveLength(1);
+      expect(await eventsFor("payment.succeeded", booking.refId)).toHaveLength(1);
+      expect((await api.get(`/v1/refunds?payment_intent=${booking.pi}`))["data"]).toEqual([]);
+
+      // The holds are real: released, the authorisation is voided and the payment refunded.
+      await h.release({ holdId: order.holdId, idempotencyKey: key() }, meta());
+      expect((await api.get(`/v1/payment_intents/${order.pi}`))["status"]).toBe("canceled");
+      await h.release({ holdId: booking.holdId, idempotencyKey: key() }, meta());
+      const refunds = await api.get(`/v1/refunds?payment_intent=${booking.pi}`);
+      expect((refunds["data"] as { amount: number }[]).map((r) => r.amount)).toEqual([2300]);
+    });
+
     it("embedded: a trades booking whose slot ends more than 5 days out, or names no slot, is charged at once (held in user_hold, a release is a refund); within 5 days, or past, it is authorised", async () => {
       const inDays = (d: number) => new Date(Date.now() + d * 86_400_000).toISOString();
       for (const extra of [{ slotEndsAt: inDays(4) }, { slotEndsAt: inDays(-1) }]) {
