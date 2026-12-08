@@ -179,7 +179,8 @@ export async function settle(deps: Deps, orderId: string, correlationId: string)
   const log = deps.logger(correlationId);
   const call = { correlationId, retry: "same-key-once" as const };
   for (const step of order.settlements) {
-    if (step.done === true) continue;
+    // A booking's marker only (src/bookings.ts); never an order's.
+    if (step.done === true || step.kind === "slot_check") continue;
     let refused = false;
     try {
       const idempotencyKey = step.key;

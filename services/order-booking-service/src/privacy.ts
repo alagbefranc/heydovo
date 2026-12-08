@@ -126,7 +126,10 @@ export async function retain(deps: Deps, correlationId: string): Promise<void> {
         deferred += 1;
         await tx.saveOrder(locked);
       }
-      for (const booking of await tx.bookingsToErase(new Date(now), BATCH)) {
+      // BOOKINGS_LIFECYCLE_ENABLED off: no booking's snapshot is erased, so a customer with one is
+      // never answered erased (as before the flag; D-173).
+      const bookings = deps.bookingsLifecycle ? await tx.bookingsToErase(new Date(now), BATCH) : [];
+      for (const booking of bookings) {
         const locked = await tx.booking(booking.id, true);
         if (locked === undefined) continue;
         const aged = locked.updatedAt.getTime() + ERASE_AFTER_DAYS * DAY;

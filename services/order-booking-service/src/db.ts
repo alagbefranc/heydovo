@@ -325,7 +325,7 @@ const OverCapRecord = z
 const SettlementRecord = z
   .looseObject({
     key: z.string(),
-    kind: z.enum(["release", "capture", "refund", "compensate", "cancel_delivery"]),
+    kind: z.enum(["release", "capture", "refund", "compensate", "cancel_delivery", "slot_check"]),
   })
   .transform((s) => s as unknown as Settlement);
 

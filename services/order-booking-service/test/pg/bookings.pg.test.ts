@@ -1,11 +1,15 @@
-import { userServiceEvents } from "@heydovo/contracts";
+import { userServiceEvents, walletPaymentsEvents } from "@heydovo/contracts";
 import { describe, expect, it } from "vitest";
 
 import { postgresStore, urlConnect, withActor } from "../../src/db";
+import { HOLD_CANCEL_AFTER_MS } from "../../src/deadline";
 import { uuidv7 } from "../../src/lib/ids";
+import { retain } from "../../src/privacy";
 import type { BookingRow } from "../../src/store";
-import { must } from "../helpers";
+import { bookingDraft, key, meta, must, refusal, USER } from "../helpers";
+import type { DraftOut } from "../helpers";
 import { pgSetup, URL } from "./real";
+import type { PgT } from "./real";
 
 /**
  * Trades bookings in the real store (D-138 item 2): BOOKING_INSERT_SQL puts every field in its
@@ -199,5 +203,168 @@ pg("trades bookings in the store (real database, svc_orders_app)", () => {
     expect(answers).toEqual([]);
     const saved = must(await t.store.tx({ kind: "system" }, (tx) => tx.booking(b.id)));
     expect(saved.eraseAfter).toBeDefined();
+  });
+});
+
+/**
+ * A booking's life on the real store (PR #136 review F7): the payment's marker in `settlements`,
+ * the cancel, the hold deadline, the refund the sweep takes and the erasure sweep, each saved and
+ * evented as `svc_orders_app` under 0029 and 0033's constraints and policies. The services called
+ * are test/helpers.ts stand-ins; the logic is test/bookings.test.ts's.
+ */
+const SWEEP = "00000000-0000-7000-8000-000000000099";
+const SYSTEM = { kind: "system" } as const;
+const DAY = 86_400_000;
+
+const stored = async (t: PgT, id: string) => must(await t.store.tx(SYSTEM, (tx) => tx.booking(id)));
+const history = (t: PgT, id: string) => t.store.tx(SYSTEM, (tx) => tx.statusEvents("booking", id));
+const bookingOutbox = (t: PgT, id: string, type: string) =>
+  t.sql<{ envelope: { data: Record<string, unknown> } }>(
+    `select envelope from orders.outbox where envelope->'data'->>'bookingId' = $1 and type = $2
+     order by id`,
+    [id, type],
+  );
+const payBooking = (t: PgT, d: DraftOut) =>
+  t.deliver(walletPaymentsEvents["payment.succeeded"], {
+    userId: USER,
+    refType: "booking",
+    refId: d.draftId,
+    amountCents: d.totals.totalCents,
+    method: "link",
+  });
+async function awaitingPg(t: PgT): Promise<DraftOut> {
+  const d = await bookingDraft(t);
+  await t.h.requestBookingConfirmation(
+    { draftId: d.draftId, summaryHash: d.summaryHash, idempotencyKey: key("yes") },
+    meta(),
+  );
+  return d;
+}
+const cancelPg = (t: PgT, d: DraftOut, by: string) =>
+  t.h.cancel(
+    { refId: d.draftId, by, reason: "plans changed", confirm: true, idempotencyKey: key("c") },
+    meta(),
+  );
+
+pg("a booking's life on the real store (PR #136 review F1, F2, F7)", () => {
+  it("paid while vendor-service is down: the marker saved and listed for the sweep, then BOOKED once it answers", async () => {
+    const t = pgSetup();
+    const d = await awaitingPg(t);
+    t.control.holdRefusal = "UNAVAILABLE";
+    await payBooking(t, d);
+    const paid = await stored(t, d.draftId);
+    expect(paid.status).toBe("AWAITING_PAYMENT");
+    expect(paid.settlements).toEqual([
+      expect.objectContaining({ key: `${d.draftId}:paid`, kind: "slot_check" }),
+    ]);
+    const open = await t.store.tx(SYSTEM, (tx) => tx.openBookings(100_000, undefined));
+    expect(open.map((b) => b.id)).toContain(d.draftId);
+    t.control.holdRefusal = undefined;
+    t.advance(31 * 60_000);
+    await t.h.runDue(SWEEP);
+    expect((await stored(t, d.draftId)).status).toBe("BOOKED");
+    expect(await bookingOutbox(t, d.draftId, "booking.confirmed")).toHaveLength(1);
+  });
+
+  it("the customer's free cancel: CANCELLED by the user, booking.cancelled once, the refund taken and marked done", async () => {
+    const t = pgSetup();
+    const d = await awaitingPg(t);
+    await payBooking(t, d);
+    expect(await cancelPg(t, d, "user")).toMatchObject({ cancelled: true });
+    const row = await stored(t, d.draftId);
+    expect(row.status).toBe("CANCELLED");
+    expect(row.settlements.find((s) => s.kind === "refund")).toMatchObject({
+      key: `${d.draftId}:refund`,
+      done: true,
+    });
+    expect((await history(t, d.draftId)).at(-1)).toMatchObject({
+      from: "BOOKED",
+      to: "CANCELLED",
+      actorKind: "user",
+    });
+    const out = await bookingOutbox(t, d.draftId, "booking.cancelled");
+    expect(out.map((e) => e.envelope.data)).toEqual([
+      expect.objectContaining({ by: "user", refundCents: d.totals.totalCents }),
+    ]);
+  });
+
+  it("the vendor's cancel is refused before anything is written (0029 status_events_vendor needs its staff and door)", async () => {
+    const t = pgSetup();
+    const d = await awaitingPg(t);
+    await payBooking(t, d);
+    expect((await refusal(cancelPg(t, d, "vendor"))).code).toBe("INVALID_TRANSITION");
+    expect((await stored(t, d.draftId)).status).toBe("BOOKED");
+    expect(await bookingOutbox(t, d.draftId, "booking.cancelled")).toEqual([]);
+  });
+
+  it("a refund that fails for now stays pending on the sweep's list, and the sweep takes it", async () => {
+    const t = pgSetup();
+    const d = await awaitingPg(t);
+    await payBooking(t, d);
+    t.fakes.wallet.failNext("refund", { code: "UNAVAILABLE" });
+    t.fakes.wallet.failNext("refund", { code: "UNAVAILABLE" });
+    await cancelPg(t, d, "staff");
+    expect((await stored(t, d.draftId)).settlements.find((s) => s.kind === "refund")?.done).toBe(
+      undefined,
+    );
+    const open = await t.store.tx(SYSTEM, (tx) => tx.openBookings(100_000, undefined));
+    expect(open.map((b) => b.id)).toContain(d.draftId);
+    await t.h.runDue(SWEEP);
+    expect((await stored(t, d.draftId)).settlements.find((s) => s.kind === "refund")?.done).toBe(
+      true,
+    );
+  });
+
+  it("the hold deadline: BOOKED 1 ms before 6 days after BOOKED, then CANCELLED as system with booking.cancelled", async () => {
+    const t = pgSetup();
+    const d = await awaitingPg(t);
+    await payBooking(t, d);
+    const bookedAt = must((await history(t, d.draftId)).find((e) => e.to === "BOOKED")).at;
+    t.advance(bookedAt.getTime() + HOLD_CANCEL_AFTER_MS - 1 - t.now());
+    await t.h.runDue(SWEEP);
+    expect((await stored(t, d.draftId)).status).toBe("BOOKED");
+    t.advance(1);
+    await t.h.runDue(SWEEP);
+    expect((await stored(t, d.draftId)).status).toBe("CANCELLED");
+    expect((await history(t, d.draftId)).at(-1)).toMatchObject({
+      from: "BOOKED",
+      to: "CANCELLED",
+      actorKind: "system",
+      reason: "hold_deadline",
+    });
+    expect(await bookingOutbox(t, d.draftId, "booking.cancelled")).toHaveLength(1);
+  });
+
+  it("the erasure sweep: a closed booking's snapshot nulled past its windows, then the customer answered", async () => {
+    const t = pgSetup();
+    const b = { ...booking(), status: "CANCELLED" };
+    b.createdAt = new Date("2026-01-01T00:00:00.000Z");
+    b.updatedAt = new Date("2026-01-01T00:00:01.000Z");
+    b.summaryShownAt = new Date("2026-01-01T00:00:00.500Z");
+    await t.store.tx({ kind: "user", userId: b.userId }, (tx) => tx.insertBooking(b), "write");
+    await t.deliver(userServiceEvents["user.closed"], {
+      userId: b.userId,
+      mode: "delete",
+      closedAt: new Date(t.now()).toISOString(),
+      erasureDueAt: new Date(t.now() + 30 * DAY).toISOString(),
+    });
+    // Its erasure date reached (its last change is far past the windows already).
+    await t.store.tx(
+      SYSTEM,
+      async (tx) => {
+        const locked = must(await tx.booking(b.id, true));
+        locked.eraseAfter = new Date(t.now() - DAY);
+        await tx.saveBooking(locked);
+      },
+      "write",
+    );
+    await retain(t.deps, uuidv7());
+    expect(await read(b.id)).toMatchObject({ address: null, notes: null, photo_keys: [] });
+    const answers = await t.sql(
+      `select 1 from orders.outbox where type = 'privacy.erasure_completed'
+       and envelope->'data'->>'userId' = $1`,
+      [b.userId],
+    );
+    expect(answers).toHaveLength(1);
   });
 });

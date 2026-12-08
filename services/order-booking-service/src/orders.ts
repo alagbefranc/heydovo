@@ -1205,7 +1205,8 @@ export async function cancel(deps: Deps, input: In<"cancel">, correlationId: str
     async (tx) =>
       (await tx.order(input.refId)) === undefined && (await tx.booking(input.refId)) !== undefined,
   );
-  if (isBooking) {
+  // BOOKINGS_LIFECYCLE_ENABLED off: NOT_FOUND below, as before the flag (D-173).
+  if (isBooking && deps.bookingsLifecycle) {
     return input.confirm
       ? keyed(deps, SYSTEM, "cancel", input, (k) => cancelBooking(deps, input, correlationId, k))
       : cancelBooking(deps, input, correlationId);

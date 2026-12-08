@@ -90,6 +90,11 @@ export interface Deps {
    * the order only when true; otherwise it confirms nothing and no money moves (src/events.ts).
    */
   pointsEnabled: boolean;
+  /**
+   * BOOKINGS_LIFECYCLE_ENABLED (D-173; docs/ENV.md): a booking's cancel, the slot's release, the
+   * hold deadline and erasure for bookings. Payment safety is never behind it.
+   */
+  bookingsLifecycle: boolean;
   /** admin-service's settings (the KV cache, step 19); the contract's defaults until then. */
   settings: () => Promise<z.output<typeof Settings>>;
   /** One province's tax rates [CONFIRM with the accountant]. Throws when it cannot answer. */

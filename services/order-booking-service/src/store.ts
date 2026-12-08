@@ -69,6 +69,11 @@ export type Settlement = {
     }
   | { kind: "compensate"; amountCents: number }
   | { kind: "cancel_delivery"; deliveryId: string }
+  /**
+   * A booking's payment, arrived and not yet confirmed onto its slot (D-173): done once the slot
+   * check has booked it or given the money back. Never a wallet step: the sweep runs the check.
+   */
+  | { kind: "slot_check"; amountCents: number; paidAt: string }
 );
 
 /** The open over-cap question (D-022, D-037): only the part above the cap is asked. */
