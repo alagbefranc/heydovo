@@ -6,20 +6,22 @@ Every render critique checks the screen against both lists before the owner sees
 
 The decision record is D-175, which includes the owner's two rulings on rules that clashed with the brand (marked **Ruling** below).
 
+The **Rule** column is the owner's wording. The **How we apply it** column is Claude's reading of it: any number or detail there that the owner did not give is a reading, open to the owner's correction.
+
 ## Detail
 
 | # | Rule | How we apply it |
 |---|---|---|
-| D1 | Tabular numbers | `font-variant-numeric: tabular-nums` on every number that changes or lines up: prices, totals, counts, times, codes, tables. |
-| D2 | Optical centering | Nudge asymmetric icons (play, arrows, chevrons) until they look centred; trust the eye over the math. |
-| D3 | Concentric radius | Inner radius = outer radius − padding (a 12 px card with 4 px padding holds an 8 px inner element). |
-| D4 | Alpha borders | Borders use a transparent ink, e.g. `rgb(0 0 0 / 0.12)` from the token, never an opaque grey, so they blend on any surface. |
-| D5 | Layered shadows | 3–4 faint stacked shadows, never one big one. **Ruling:** only on things that float (menus, popovers, dialogs, toasts, sheets). Cards and pages stay flat with 1 px hairlines (D-065). |
-| D6 | Balanced headlines | `text-wrap: balance` on headings and short display text, so no single word sits alone on the last line. |
-| D7 | Origin-aware popovers | Menus and popovers grow from the button that opened them (`transform-origin` at the trigger). |
-| D8 | Strong ease-out | Default easing `cubic-bezier(.22, 1, .36, 1)`: start fast, land soft; never linear for UI motion. |
-| D9 | Fade scroller edges | A horizontal or overflowing scroller fades at its edges, so people know there is more. |
-| D10 | Press states | On press: scale down slightly (about 0.97) plus a tiny top highlight, not just a colour change. |
+| DT1 | Tabular numbers | `font-variant-numeric: tabular-nums` on every number that changes or lines up: prices, totals, counts, times, codes, tables. |
+| DT2 | Optical centering | Nudge asymmetric icons (play, arrows, chevrons) until they look centred; trust the eye over the math. |
+| DT3 | Concentric radius | Inner radius = outer radius − padding (a 12 px card with 4 px padding holds an 8 px inner element). |
+| DT4 | Alpha borders | Borders over colour or images use a transparent ink, e.g. `rgb(0 0 0 / 0.12)`, so they blend with any surface. The brand's `--color-border` is still the opaque `#DBDBDB` hairline (D-065, D-155): moving it to an alpha value is a brand change waiting on the owner. |
+| DT5 | Layered shadows | 3–4 faint stacked shadows, never one big one. **Ruling:** only on things that float (menus, popovers, dialogs, toasts, sheets). Cards and pages stay flat with 1 px hairlines (D-065). |
+| DT6 | Balanced headlines | `text-wrap: balance` on headings and short display text, so no single word sits alone on the last line. |
+| DT7 | Origin-aware popovers | Menus and popovers grow from the button that opened them (`transform-origin` at the trigger). |
+| DT8 | Strong ease-out | Entrances and moves use `transition: transform .4s cubic-bezier(.22, 1, .36, 1)`: start fast, land soft. This replaces the website's older `--ease-out` for new work. |
+| DT9 | Fade scroller edges | A horizontal or overflowing scroller fades at its edges, so people know there is more. |
+| DT10 | Press states | On press: scale down slightly (about 0.97) plus a tiny top highlight, not just a colour change. |
 
 ## Motion
 
@@ -33,10 +35,10 @@ The decision record is D-175, which includes the owner's two rulings on rules th
 | M6 | Anticipation | A tiny wind-up before a thrown or dismissed element moves. |
 | M7 | Follow-through | The container moves first and its details catch up. |
 | M8 | Move in arcs | Travelling elements follow arcs, not straight lines. |
-| M9 | Ease in and out | No linear motion. |
+| M9 | Ease in and out | Motion eases in and out (an element moving across the screen speeds up and slows down); never linear. |
 | M10 | No bounce on everyday UI | Dialogs, deletes, forms and money steps never bounce; bounce is only for a moment of delight. |
 
-All motion respects `prefers-reduced-motion`: it fades instead of moving.
+Reading (not one of the 40): all motion respects `prefers-reduced-motion`, fading instead of moving.
 
 ## Typography, colour and layout
 
@@ -45,17 +47,17 @@ All motion respects `prefers-reduced-motion`: it fades instead of moving.
 | T1 | Left-align long text | Anything over two lines is left-aligned. |
 | T2 | Text fills half the button | A button label's size is about half the button's height. |
 | T3 | Body text stays regular | Bold only for what must stand out. |
-| T4 | Tinted greys | **Ruling:** greys are tinted slightly warm, toward the brand's ink, never blue. The no-blue rule holds. |
+| T4 | Tinted greys | **Ruling:** greys are tinted slightly warm, never blue. No blue holds (the owner's rule; see Precedence for where it already applies). |
 | T5 | Delete far from Save | Destructive actions sit apart from the primary action, never side by side. |
 | T6 | Tight headline line height | Headlines are set tighter than body text (about 1.1–1.2 against 1.5). |
-| T7 | Layer your shadows | Same as D5 and its ruling. |
+| T7 | Layer your shadows | Same as DT5 and its ruling. |
 | T8 | Sentence case | Labels, buttons and headings in sentence case ("Save changes", not "Save Changes"). |
-| T9 | Tint text on colour | On a coloured surface, text is a tinted shade of that colour, not black. |
+| T9 | Tint text on colour | On a coloured surface, text is a tinted shade of that colour, not black, and still passes WCAG AA. The lime CTA keeps its ink text (D-155) until the owner says otherwise. |
 | T10 | Align on the baseline | Text of mixed sizes in a row aligns on the baseline, not the centre. |
 | T11 | Labels, not placeholders | Every field has a visible label above it; a placeholder is only an example. |
 | T12 | One hue per colour | Every shade of a colour keeps the same hue (the token scales vary lightness only). |
 | T13 | More padding on the sides | Buttons and chips have more horizontal than vertical padding. |
-| T14 | Say what buttons do | Buttons name the action ("Send code", "Pay $42.10"), never "Submit" or "OK". |
+| T14 | Say what buttons do | Buttons name the action ("Send code", "Verify code", "Place order"), never "Submit" or "OK". |
 | T15 | More space above headings | The space above a heading is larger than the space below it. |
 | T16 | Mute colours in dark mode | Dark mode uses lower-saturation versions of the colours. |
 | T17 | Right-align numbers | Number columns in tables are right-aligned (with D1). |
@@ -69,4 +71,6 @@ These rules sit with the brand rules (packages/ui tokens, D-065), the design law
 
 The golden rules (root CLAUDE.md), docs/SECURITY.md, docs/AUTH.md and the Product principle always win.
 
-Where a rule and a brand rule conflict, the brand rule holds and the conflict goes to the owner, as D5 and T4 did on 2026-12-08.
+Where a rule and a brand rule conflict, the brand rule holds until the owner decides. On 2026-12-08 the owner decided two such conflicts (DT5 and T4, D-175).
+
+No blue: the owner's rule "NO BLUE anywhere" is recorded for the vendor portal (D-167). The website and the secure pages still use blue for links and focus (D-065, D-155). Whether they lose it too is an open owner question (docs/PENDING.md), so those surfaces keep their blue until the owner answers.
