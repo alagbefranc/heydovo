@@ -1,0 +1,103 @@
+import { type Page, expect, test } from "@playwright/test";
+
+import { MESSAGES } from "../src/lib/i18n";
+import { ORDER, PAGE, type Routes, TWO_CARDS, VAULT, fakeServices, pass, view } from "./fake";
+
+/**
+ * No blue anywhere (D-178): no rendered element computes to a blue, the focus ring included (the
+ * vendor portal's check, apps/vendor-portal/e2e/helpers.ts), and the Vault's text actions never
+ * underline, at rest or on hover.
+ */
+const en = MESSAGES.en;
+const AUTH = "auth-security-service";
+const WALLET = "wallet-payments-service";
+
+async function blueIn(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const props = [
+      "color",
+      "background-color",
+      "border-top-color",
+      "border-right-color",
+      "border-bottom-color",
+      "border-left-color",
+      "outline-color",
+      "box-shadow",
+      "fill",
+      "stroke",
+      "caret-color",
+      "text-decoration-color",
+    ];
+    const blue = (value: string): boolean =>
+      [...value.matchAll(/rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?\)/g)].some(
+        (m) => {
+          const [r, g, b, a] = [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4] ?? 1)];
+          return a > 0 && b - r > 40 && b - g > 20;
+        },
+      );
+    const found: string[] = [];
+    for (const el of Array.from(document.querySelectorAll("*"))) {
+      const style = getComputedStyle(el);
+      for (const p of props) {
+        const v = style.getPropertyValue(p);
+        if (blue(v))
+          found.push(`${el.tagName.toLowerCase()}.${el.getAttribute("class") ?? ""} ${p} ${v}`);
+      }
+    }
+    return found;
+  });
+}
+
+async function expectNoBlueWhileTabbing(page: Page): Promise<void> {
+  expect(await blueIn(page)).toEqual([]);
+  for (let i = 0; i < 5; i++) {
+    await page.keyboard.press("Tab");
+    expect(await blueIn(page)).toEqual([]);
+  }
+}
+
+const PAGES: [string, Routes][] = [
+  ["pin_approve", { "order-booking-service/getStatus": { body: ORDER }, ...TWO_CARDS }],
+  [
+    "track",
+    {
+      "order-booking-service/getStatus": {
+        body: { ...ORDER, status: "PREPARING", courierTrackingUrl: undefined },
+      },
+    },
+  ],
+  ["not_me", {}],
+];
+
+test.describe("no blue (D-178)", () => {
+  for (const [purpose, routes] of PAGES) {
+    test(`${purpose}: nothing renders blue, the focus ring included`, async ({ page }) => {
+      await fakeServices(page, { [`${AUTH}/resolveLink`]: view(purpose), ...routes });
+      await page.goto(PAGE);
+      await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+      await page.waitForLoadState("networkidle");
+      await expectNoBlueWhileTabbing(page);
+    });
+  }
+
+  test("the Vault: no blue, and its text actions never underline", async ({ page, isMobile }) => {
+    await fakeServices(page, {
+      [`${AUTH}/resolveLink`]: view("vault"),
+      [`${AUTH}/verifyVaultPin`]: {
+        body: { vaultPass: pass(1), expiresAt: "2026-12-04T23:00:00Z" },
+      },
+      [`${WALLET}/getVault`]: { body: VAULT },
+    });
+    await page.goto(PAGE);
+    await page.getByLabel(en.pinLabel, { exact: true }).fill("4826");
+    await page.getByRole("button", { name: en.vaultOpenButton }).click();
+    await expect(page.getByText("Visa •••• 4242")).toBeVisible();
+    await expectNoBlueWhileTabbing(page);
+    const actions = page.locator(".sp-text-action");
+    expect(await actions.count()).toBeGreaterThan(1);
+    for (const action of await actions.all()) {
+      if (!isMobile) await action.hover();
+      await expect(action).toHaveCSS("text-decoration-line", "none");
+    }
+  });
+});
