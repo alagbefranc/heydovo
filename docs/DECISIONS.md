@@ -1728,6 +1728,12 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Also in scope:** D-165's bookings part (no booking outlives its card authorisation).
 - **Status:** Approved; not built. Order of work in the design doc.
 
+### D-168 The owner's 20 design laws (2026-12-08)
+- **Question:** none; the owner set a rule while the vendor portal was being built.
+- **Decision** (the owner, 2026-12-08, quoted): **"Design law you must abide"**, followed by 20 laws (aesthetic-usability, proximity, Von Restorff, Zeigarnik, Tesler, Prägnanz, serial position, progressive disclosure, common region, goal-gradient, similarity, recognition over recall, Pareto, Occam's razor, Parkinson, uniform connectedness, paradox of the active user, cognitive load, default effect, peak-end), **"Please add it"**.
+- **Recorded in** docs/design/DESIGN_LAWS.md, with how each applies here; root CLAUDE.md names it and golden rule 2's reading list includes it for UI work. A review added the guard rails: golden rules, SECURITY and AUTH win over any law (no shortened money step, PIN or codes kept, consent never preselected), and lime stays within D-065/D-155.
+- **Status:** Approved; applies to every interface from now on.
+
 ### D-169 Trades bookings' contract (Task 3 PR 1): the shapes D-166 left open (2026-12-08)
 - **Question:** D-166 approved the contract changes for trades bookings but not their exact shapes. Building packages/contracts (docs/CONTRACTS.md "Changes for D-166") needed these choices.
 - **Decision** (the owner's standing instruction of 2026-12-08 (recommended option), each taken by Claude while the owner was away; for the owner to confirm):
