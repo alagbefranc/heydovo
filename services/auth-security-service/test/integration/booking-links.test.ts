@@ -269,6 +269,23 @@ describe.skipIf(setup.skip !== undefined)(
       await expect(
         rpc(bindings.SECURE_PAGES, "verifyPin", { token: late.token, pin: PIN }),
       ).rejects.toMatchObject({ code: "LINK_EXPIRED" });
+
+      // A new cancel quote for a booking voids its earlier page (D-170).
+      const requoted = uuidv7();
+      const quote1 = await mint({
+        purpose: "late_cancel",
+        userId,
+        refId: requoted,
+        amountCents: 9900,
+      });
+      const quote2 = await mint({
+        purpose: "late_cancel",
+        userId,
+        refId: requoted,
+        amountCents: 12000,
+      });
+      expect(await linkRow(quote1.linkId)).toMatchObject({ used: true, voided: true });
+      expect(await linkRow(quote2.linkId)).toMatchObject({ used: false, voided: false });
     });
 
     it("neither is minted while Frozen, and only order-booking mints or uses them up", async () => {

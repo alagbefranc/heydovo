@@ -12,7 +12,7 @@ import { z } from "zod";
 
 import { ALLOWANCE_KINDS, allowanceOf, capWindow, lastPinActivity } from "./allowance";
 import type { Allowance } from "./allowance";
-import { INACTIVE_DAYS, otpRequiredFor, sha256Hex } from "./links";
+import { INACTIVE_DAYS, liveOtpVerifiedAt, otpRequiredFor, sha256Hex } from "./links";
 import type { LinkDeps } from "./links";
 import type { PinHasher } from "./pin-hash";
 import { isWeakPin } from "./pin-rules";
@@ -292,15 +292,14 @@ export async function verifyPin(
   if (
     spends &&
     (await otpRequiredFor(deps, { ...link, purpose }, state)) &&
-    link.otpVerifiedAt === undefined
+    liveOtpVerifiedAt(link, deps.now()) === undefined
   ) {
     throw refuse("OTP_REQUIRED");
   }
 
   const outcome = await deps.pinStore.transaction(async (tx): Promise<Refused | { ok: true }> => {
     const pin = await tx.pinForUpdate(link.userId);
-    if (pin === undefined)
-      throw invariant("LINK_INVALID", "pin_approve link for a user with no PIN");
+    if (pin === undefined) throw invariant("LINK_INVALID", "PIN link for a user with no PIN");
     // Every refusal that needs no PIN comes before the hash (D-082 item 2).
     if (pin.lockedAt !== undefined) return refused("PIN_LOCKED");
     if (pin.resetRequiredAt !== undefined) return refused("PIN_RESET_REQUIRED");
@@ -313,6 +312,9 @@ export async function verifyPin(
     if (spends && allowance.walletApprovals === "capped" && amount > allowance.remainingCents) {
       return refused("PIN_RESET_HOLD");
     }
+    // A paid cancellation waits while the post-reset cap runs, whatever its amount, as unfreezing
+    // does (D-082 3.2: a reset PIN cannot approve a paid cancellation yet; src/freeze.ts).
+    if (!spends && allowance.walletApprovals === "capped") return refused("PIN_RESET_HOLD");
 
     if (!(await hasher.verify(pin.pinHash, pin.pepperVersion, parsed.data.pin))) {
       return refused(await recordWrongPin(tx, deps, pin.userId, correlationId));

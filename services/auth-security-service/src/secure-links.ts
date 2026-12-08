@@ -121,12 +121,16 @@ export function lifetimeMinutes(purpose: LinkPurpose, ttl: LinkTtl): number | un
 }
 
 /**
- * Links that answer words nobody verified (D-081 C13): every link agent-orchestrator asks for, and
- * the wallet's `vault` link, which it mints when the agent asks for the Vault (D-156 item 2).
+ * Links that answer words nobody verified (D-081 C13): every link agent-orchestrator asks for, the
+ * wallet's `vault` link, which it mints when the agent asks for the Vault (D-156 item 2), and
+ * order-booking's `late_cancel`, minted when the customer asks to cancel (ALGORITHMS §8: "a
+ * cancellation that costs money"; D-170).
  */
 function onWords(caller: string, purpose: LinkPurpose): boolean {
   return (
-    caller === "agent-orchestrator" || (caller === "wallet-payments-service" && purpose === "vault")
+    caller === "agent-orchestrator" ||
+    (caller === "wallet-payments-service" && purpose === "vault") ||
+    (caller === "order-booking-service" && purpose === "late_cancel")
   );
 }
 export const LINKS_PER_HOUR = 5;
@@ -243,9 +247,13 @@ export async function createSecureLink(
         // A resent "That wasn't me" link voids the earlier resent ones, never the system's own.
         if (link.purpose === "not_me") await tx.voidLinks(userId, ["not_me"], caller);
       }
-      // A revised price (D-166 item 21, D-169 M2): only the newest price's page works.
-      if (link.purpose === "final_price" && link.refId !== undefined) {
-        await tx.endRefLinks(userId, "final_price", "booking", link.refId.toLowerCase(), true);
+      // A revised price (D-166 item 21, D-169 M2) or a new cancel quote (D-170): only the newest
+      // page of that purpose for the booking works.
+      if (
+        (link.purpose === "final_price" || link.purpose === "late_cancel") &&
+        link.refId !== undefined
+      ) {
+        await tx.endRefLinks(userId, link.purpose, "booking", link.refId.toLowerCase(), true);
       }
 
       const id = uuidv7(deps.now());

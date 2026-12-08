@@ -204,6 +204,10 @@ async function codeLink(deps: OtpDeps, token: string): Promise<LinkRow & { purpo
   }
   // A used (or voided) link takes no code: the contract has no LINK_USED here.
   if (link.usedAt !== undefined) throw refuse("LINK_INVALID");
+  // A final price with no extra takes no PIN, so no code either (D-169 M1, D-170).
+  if (link.purpose === "final_price" && link.amountCents === undefined) {
+    throw refuse("LINK_INVALID");
+  }
   if (link.expiresAt.getTime() <= deps.now()) throw refuse("LINK_EXPIRED");
   return { ...link, purpose: link.purpose as LinkPurpose };
 }

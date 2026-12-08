@@ -121,6 +121,22 @@ async function spendNeedsOtp(
   });
 }
 
+/**
+ * How long a verified code counts on a `final_price` page (D-170): the link lives 24 hours, so a
+ * code typed hours earlier no longer stands for the person approving the extra now.
+ */
+export const FINAL_PRICE_CODE_MINUTES = 10;
+
+/** The link's verified code, if it still counts: on `final_price`, only within the last 10 minutes. */
+export function liveOtpVerifiedAt(
+  link: Pick<LinkRow, "purpose" | "otpVerifiedAt">,
+  now: number,
+): Date | undefined {
+  const at = link.otpVerifiedAt;
+  if (at === undefined || link.purpose !== "final_price") return at;
+  return now - at.getTime() <= FINAL_PRICE_CODE_MINUTES * 60_000 ? at : undefined;
+}
+
 export async function otpRequiredFor(
   deps: LinkDeps,
   link: LinkRow & { purpose: LinkPurpose },
@@ -171,6 +187,7 @@ export async function resolveLink(
 
   const pin = await deps.pinStates.get(link.userId);
   const otpRequired = await otpRequiredFor(deps, link, pin);
+  const otpVerifiedAt = liveOtpVerifiedAt(link, deps.now());
   const profile = await deps.profiles.get(link.userId, correlationId);
 
   const output = resolveLinkDef.output.safeParse({
@@ -187,9 +204,7 @@ export async function resolveLink(
     pinState: pin?.state ?? "not_set",
     linkId: link.id,
     otpRequired,
-    ...(link.otpVerifiedAt === undefined
-      ? {}
-      : { otpVerifiedAt: link.otpVerifiedAt.toISOString() }),
+    ...(otpVerifiedAt === undefined ? {} : { otpVerifiedAt: otpVerifiedAt.toISOString() }),
     userId: link.userId,
     ...(link.refType === undefined ? {} : { refType: link.refType }),
     ...(link.refId === undefined ? {} : { refId: link.refId }),

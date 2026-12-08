@@ -2,7 +2,6 @@ import { SETTINGS_DEFAULTS } from "@heydovo/contracts";
 import type { ServiceName } from "@heydovo/contracts";
 import { describe, expect, it } from "vitest";
 
-import { FREEZE_VOIDS } from "../src/freeze";
 import { createHandlers } from "../src/handlers";
 import { uuidv7 } from "../src/lib/ids";
 import { lifetimeMinutes } from "../src/secure-links";
@@ -168,6 +167,37 @@ describe("minting the booking pages' links", () => {
     ).rejects.toMatchObject({ code: "LINK_USED" });
   });
 
+  it("a new late cancel voids that booking's earlier late_cancel links only (D-170)", async () => {
+    const d = await deps();
+    const userId = withPin(d);
+    const booking = uuidv7();
+    const first = await create(d, lateCancel(userId, booking, 9900));
+    const price = await create(d, finalPrice(userId, booking, 22700));
+    const other = await create(d, lateCancel(userId, uuidv7()));
+    const second = await create(d, lateCancel(userId, booking, 12000));
+    expect(linkOf(d, first.linkId)?.usedAt).toEqual(new Date(NOW));
+    expect(d.pinStore.linkMeta.get(first.linkId)?.voidedAt).toEqual(new Date(NOW));
+    for (const id of [price.linkId, other.linkId, second.linkId]) {
+      expect(linkOf(d, id)?.usedAt).toBeUndefined();
+    }
+    await expect(
+      createHandlers(d).verifyPin({ token: tokenOf(first.url), pin: PIN }, meta()),
+    ).rejects.toMatchObject({ code: "LINK_USED" });
+  });
+
+  it("late cancels are texted on words nobody verified: 5 per user per hour (D-081 C13)", async () => {
+    const d = await deps();
+    const userId = withPin(d);
+    for (let i = 0; i < 5; i += 1) await create(d, lateCancel(userId, uuidv7()));
+    await expect(create(d, lateCancel(userId, uuidv7()))).rejects.toMatchObject({
+      code: "RATE_LIMITED",
+    });
+    // Per purpose: the final price's page is not counted with them.
+    await expect(create(d, finalPrice(userId, uuidv7(), 100))).resolves.toBeDefined();
+    d.clock.advance(61 * MIN);
+    await expect(create(d, lateCancel(userId, uuidv7()))).resolves.toBeDefined();
+  });
+
   it("a retry under the same key never mints another amount, nor revives a voided price", async () => {
     const d = await deps();
     const userId = withPin(d);
@@ -299,6 +329,19 @@ describe("the booking pages' links on the page", () => {
     d.store.blocks.push(block({ kind: "frozen", subjectId: userId }));
     await expect(start("reverify")).rejects.toMatchObject({ code: "ACCOUNT_FROZEN" });
   });
+
+  it("a final price with no extra takes no code: LINK_INVALID, nothing sent", async () => {
+    const d = await deps();
+    const userId = withPin(d);
+    const within = await create(d, finalPrice(userId, uuidv7()));
+    await expect(
+      createHandlers(d).startOtp(
+        { purpose: "reverify", token: tokenOf(within.url), idempotencyKey: key() },
+        meta(),
+      ),
+    ).rejects.toMatchObject({ code: "LINK_INVALID" });
+    expect(d.otpSender.sent).toHaveLength(0);
+  });
 });
 
 describe("verifyPin on the booking pages", () => {
@@ -363,16 +406,93 @@ describe("verifyPin on the booking pages", () => {
     expect(d.hasher.verifies).toBe(0);
   });
 
-  it("a final price's PIN is refused as on pin_approve: locked, reset required, frozen", async () => {
+  it("a final price's PIN is refused as on pin_approve: locked, reset required, frozen, SIM change, long-inactive reset", async () => {
     const d = await deps();
-    const locked = withPin(d);
-    const { url } = await create(d, finalPrice(locked, uuidv7(), 22700));
-    const pin = d.pinStore.pins.get(locked);
-    if (pin !== undefined) pin.lockedAt = new Date(NOW);
-    await expect(
-      createHandlers(d).verifyPin({ token: tokenOf(url), pin: PIN, savedCardId: CARD }, meta()),
-    ).rejects.toMatchObject({ code: "PIN_LOCKED" });
+    const cases: [string, (userId: string) => void][] = [
+      [
+        "PIN_LOCKED",
+        (u) => {
+          const pin = d.pinStore.pins.get(u);
+          if (pin !== undefined) pin.lockedAt = new Date(NOW);
+        },
+      ],
+      [
+        "PIN_RESET_REQUIRED",
+        (u) => {
+          const pin = d.pinStore.pins.get(u);
+          if (pin !== undefined) pin.resetRequiredAt = new Date(NOW);
+        },
+      ],
+      ["ACCOUNT_FROZEN", (u) => d.store.blocks.push(block({ kind: "frozen", subjectId: u }))],
+      [
+        "BLOCKED",
+        (u) =>
+          d.store.blocks.push(
+            block({ kind: "sim_change", subjectId: u, until: new Date(NOW + DAY) }),
+          ),
+      ],
+      ["BLOCKED", (u) => d.store.blocks.push(block({ kind: "inactive_reset", subjectId: u }))],
+    ];
+    for (const [code, hold] of cases) {
+      // A spend just now, so no first-spend code is asked before the hold is read.
+      const userId = withPin(d, { lastSpendAt: new Date(NOW) });
+      // Minted first: a freeze refuses new links, so the hold lands on a live one.
+      const { url } = await create(d, finalPrice(userId, uuidv7(), 22700));
+      hold(userId);
+      await expect(
+        createHandlers(d).verifyPin({ token: tokenOf(url), pin: PIN, savedCardId: CARD }, meta()),
+      ).rejects.toMatchObject({ code });
+    }
     expect(d.hasher.verifies).toBe(0);
+    expect(d.pinStore.approvals).toHaveLength(0);
+  });
+
+  it("a higher final price is held to the post-reset cap, as pin_approve (D-004)", async () => {
+    const d = await deps();
+    const capped = withPin(d, { resetAt: new Date(NOW - MIN), lastSpendAt: new Date(NOW) });
+    d.store.blocks.push(
+      block({ kind: "post_reset_cap", subjectId: capped, until: new Date(NOW + DAY) }),
+    );
+    const cap = SETTINGS_DEFAULTS.pinResetCooldownCents;
+    const over = await create(d, finalPrice(capped, uuidv7(), cap + 1));
+    await expect(
+      createHandlers(d).verifyPin(
+        { token: tokenOf(over.url), pin: PIN, savedCardId: CARD },
+        meta(),
+      ),
+    ).rejects.toMatchObject({ code: "PIN_RESET_HOLD" });
+    expect(d.hasher.verifies).toBe(0);
+    const within = await create(d, finalPrice(capped, uuidv7(), cap));
+    await expect(
+      createHandlers(d).verifyPin(
+        { token: tokenOf(within.url), pin: PIN, savedCardId: CARD },
+        meta(),
+      ),
+    ).resolves.toEqual({ ok: true });
+  });
+
+  it("a higher final price's code counts only if verified in the last 10 minutes (D-170)", async () => {
+    const d = await deps();
+    const old = new Date(NOW - 100 * DAY);
+    const userId = withPin(d, { setAt: old, lastVerifiedAt: old });
+    const price = await create(d, finalPrice(userId, uuidv7(), 22700));
+    const row = linkOf(d, price.linkId);
+    if (row === undefined) throw new Error("no link");
+    const h = createHandlers(d);
+    const token = tokenOf(price.url);
+    // Verified 11 minutes ago: stale, so the page asks again and the PIN is refused.
+    row.otpVerifiedAt = new Date(NOW - 11 * MIN);
+    expect(await h.resolveLink({ token }, meta())).not.toHaveProperty("otpVerifiedAt");
+    await expect(h.verifyPin({ token, pin: PIN, savedCardId: CARD }, meta())).rejects.toMatchObject(
+      { code: "OTP_REQUIRED" },
+    );
+    expect(d.hasher.verifies).toBe(0);
+    // Verified 9 minutes ago: it counts.
+    row.otpVerifiedAt = new Date(NOW - 9 * MIN);
+    expect(await h.resolveLink({ token }, meta())).toHaveProperty("otpVerifiedAt");
+    await expect(h.verifyPin({ token, pin: PIN, savedCardId: CARD }, meta())).resolves.toEqual({
+      ok: true,
+    });
   });
 
   it("a late cancel: the PIN tells order-booking to cancel; no card, no points, no redeemable approval", async () => {
@@ -410,16 +530,18 @@ describe("verifyPin on the booking pages", () => {
     });
   });
 
-  it("a late cancel is not held to the post-reset cap (nothing is spent); a SIM-change block still refuses it", async () => {
+  it("a late cancel waits while the post-reset cap runs, whatever its amount (D-082 3.2); a SIM-change block refuses it", async () => {
     const d = await deps();
     const capped = withPin(d, { resetAt: new Date(NOW - MIN), lastSpendAt: new Date(NOW) });
     d.store.blocks.push(
       block({ kind: "post_reset_cap", subjectId: capped, until: new Date(NOW + DAY) }),
     );
-    const cancel = await create(d, lateCancel(capped, uuidv7(), 999_999));
+    const cancel = await create(d, lateCancel(capped, uuidv7(), 100));
     await expect(
       createHandlers(d).verifyPin({ token: tokenOf(cancel.url), pin: PIN }, meta()),
-    ).resolves.toEqual({ ok: true });
+    ).rejects.toMatchObject({ code: "PIN_RESET_HOLD" });
+    expect(d.hasher.verifies).toBe(0);
+    expect(linkOf(d, cancel.linkId)?.usedAt).toBeUndefined();
     const swapped = withPin(d);
     d.store.blocks.push(
       block({ kind: "sim_change", subjectId: swapped, until: new Date(NOW + DAY) }),
@@ -470,7 +592,28 @@ describe("verifyPin on the booking pages", () => {
 });
 
 describe("a freeze", () => {
-  it("voids both booking pages' links with the other open links", () => {
-    expect(FREEZE_VOIDS).toEqual(expect.arrayContaining(["final_price", "late_cancel"]));
+  it("voids both booking pages' live links with the other open links", async () => {
+    const d = await deps();
+    const userId = withPin(d);
+    const price = await create(d, finalPrice(userId, uuidv7(), 22700));
+    const cancel = await create(d, lateCancel(userId, uuidv7()));
+    const notMe = await addLink(d.store, {
+      userId,
+      purpose: "not_me",
+      refType: undefined,
+      refId: undefined,
+      amountCents: undefined,
+      expiresAt: new Date(NOW + DAY),
+    });
+    await expect(createHandlers(d).freeze({ linkToken: notMe.token }, meta())).resolves.toEqual({
+      frozen: "account",
+    });
+    for (const id of [price.linkId, cancel.linkId]) {
+      expect(linkOf(d, id)?.usedAt).toEqual(new Date(NOW));
+      expect(d.pinStore.linkMeta.get(id)?.voidedAt).toEqual(new Date(NOW));
+    }
+    await expect(
+      createHandlers(d).verifyPin({ token: tokenOf(cancel.url), pin: PIN }, meta()),
+    ).rejects.toMatchObject({ code: "LINK_USED" });
   });
 });
