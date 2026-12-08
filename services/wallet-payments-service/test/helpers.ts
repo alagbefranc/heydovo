@@ -298,7 +298,7 @@ export async function placeHold(
     refId?: string;
     pointsUsed?: number;
     savedCardId?: string;
-    part?: "order" | "delivery_extra";
+    part?: "order" | "delivery_extra" | "final_extra";
   } = {},
 ) {
   const refId = options.refId ?? uuidv7();

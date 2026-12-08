@@ -1,7 +1,7 @@
 import { walletPaymentsEvents } from "@heydovo/contracts";
 import type { RefType } from "@heydovo/contracts";
 
-import { DAY_MS, emit, keyedWrite, stableId, SYSTEM } from "./deps";
+import { DAY_MS, emit, keyedWrite, sha256, stableId, SYSTEM } from "./deps";
 import type { Deps } from "./deps";
 import { chargedOffSessionAfterLapse } from "./lapse";
 import {
@@ -48,6 +48,18 @@ export function stripeRefusal(error: unknown, declined: "INSUFFICIENT_FUNDS" | "
 
 const PART = (part: Part | undefined): Part => part ?? "order";
 
+/** Stripe's smallest charge in CAD (its minimum charge amounts): 50 cents. */
+export const STRIPE_MIN_CENTS = 50;
+
+/**
+ * The key a hold redeems its PIN approval under. auth-security answers the same key with the same
+ * yes, and binds no part, so a part other than the order redeems under its own key: the order's
+ * approval and key sent again for another part is refused, never a second hold (review F1, D-174).
+ * The order's key is unchanged, so a retry in flight across this change still finds its yes.
+ */
+const redeemKey = async (part: Part, key: string): Promise<string> =>
+  part === "order" ? key : `${part}:${await sha256(key)}`;
+
 interface HoldInput {
   userId: string;
   refType: RefType;
@@ -63,6 +75,12 @@ interface HoldInput {
 export async function hold(deps: Deps, input: HoldInput, correlationId: string) {
   const part = PART(input.part);
   const points = input.pointsUsed ?? 0;
+  // No points on a booking's final price (D-166 item 12): refused before anything is read or the
+  // approval is spent, so the same approval can still hold without them.
+  if (part === "final_extra" && points > 0) throw refuse("VALIDATION_FAILED");
+  // Stripe charges nothing under 50 cents (CAD): refused before the approval is spent (D-174).
+  if (part === "final_extra" && input.amountCents < STRIPE_MIN_CENTS)
+    throw refuse("VALIDATION_FAILED");
   /** A PaymentIntent this call created that a refusal must not leave holding the customer's money. */
   let heldAtStripe: string | undefined;
   try {
@@ -108,7 +126,7 @@ export async function hold(deps: Deps, input: HoldInput, correlationId: string) 
               ...(input.savedCardId === undefined ? {} : { savedCardId: input.savedCardId }),
               ...(input.pointsUsed === undefined ? {} : { pointsUsed: input.pointsUsed }),
             },
-            idempotencyKey: input.idempotencyKey,
+            idempotencyKey: await redeemKey(part, input.idempotencyKey),
           },
           correlationId,
         );
@@ -239,7 +257,8 @@ export async function capture(
       // discounted again (D-159). The cap is the order's as approved, while nothing was given back.
       const pointsCents = pointsInUse(h) * POINT_CENTS;
       const asApproved = h.amountCents === h.heldCents;
-      if (splitsProblem(input.splits, pointsCents, { capPoints: asApproved }) !== undefined)
+      const prior = h.refType === "booking" ? await chargedBefore(deps, h) : undefined;
+      if (splitsProblem(input.splits, pointsCents, { capPoints: asApproved, prior }) !== undefined)
         throw refuse("VALIDATION_FAILED");
       const total = chargeTotal(input.splits, pointsCents);
       // Never more than approved (D-089): anything above needs a new summary and consent.
@@ -273,7 +292,7 @@ export async function capture(
             // A card hold lasts about 7 days. A trades booking past it is charged off-session
             // under the agreement given with the PIN at booking (D-089 item 3); an order never is,
             // nor a link authorisation (no saved card; a booking's link is charged at once, D-152).
-            paymentIntentId = await chargeOffSession(deps, h, total);
+            paymentIntentId = await chargeOffSession(deps, h, total, correlationId);
           } else {
             // Money that cannot be taken is never pretended taken: refused as before, and when
             // the authorisation lapsed, ops are told (D-165; the hold id only).
@@ -346,7 +365,11 @@ export async function capture(
         commissionCents: s.commissionCents,
         stripePaymentIntentId: p.paymentIntentId,
         capturedAt: now,
-        pointsEarned: h.part === "order" ? await earnPoints(tx, h, s.itemsSubtotalCents, now) : 0,
+        // No points on bookings for now (D-166 item 12): neither earned nor counted as an order.
+        pointsEarned:
+          h.part === "order" && h.refType !== "booking"
+            ? await earnPoints(tx, h, s.itemsSubtotalCents, now)
+            : 0,
       };
       await tx.saveHold(saved);
       await emit(tx, deps.now, walletPaymentsEvents["hold.captured"], {
@@ -365,7 +388,48 @@ export async function capture(
   });
 }
 
-async function chargeOffSession(deps: Deps, h: HoldRow, total: number): Promise<string> {
+/**
+ * What the booking's other parts already charged (the call-out, or its final extra; D-166 item 3):
+ * their pre-tax subtotal and commission, so the commission over every part of the booking is §3's
+ * rounding of 8% of the final pre-tax total, whichever part is charged first. order-booking
+ * charges a booking's parts one after the other; two charged at the same moment would each round
+ * alone (at most a cent apart), as before this rule.
+ */
+async function chargedBefore(deps: Deps, h: HoldRow) {
+  const holds = await deps.store.tx(SYSTEM, (tx) => tx.holdsFor(h.refType, h.refId));
+  const charged = holds.filter((o) => o.id !== h.id && o.status === "captured");
+  return {
+    subtotalCents: charged.reduce((sum, o) => sum + o.itemsSubtotalCents, 0),
+    commissionCents: charged.reduce((sum, o) => sum + o.commissionCents, 0),
+  };
+}
+
+/**
+ * The trades job charged off-session after its hold lapsed (D-089 item 3). A charge refused
+ * (declined, the card gone, anything but paid) is CONFLICT and logged at error for ops, ids only
+ * (`offsession_declined`; review F4): D-166 item 8 has order-booking text a pay link and pay the
+ * trade only once the money is collected (docs/PENDING.md). Stripe unreachable stays UNAVAILABLE.
+ */
+async function chargeOffSession(
+  deps: Deps,
+  h: HoldRow,
+  total: number,
+  correlationId: string,
+): Promise<string> {
+  try {
+    return await chargeOffSessionOnce(deps, h, total);
+  } catch (error) {
+    if (error instanceof AppError && error.code === "CONFLICT") {
+      deps.logger(correlationId).error("off-session charge refused", {
+        code: "offsession_declined",
+        holdId: h.id,
+      });
+    }
+    throw error;
+  }
+}
+
+async function chargeOffSessionOnce(deps: Deps, h: HoldRow, total: number): Promise<string> {
   const { customer, card } = await deps.store.tx(SYSTEM, async (tx) => ({
     customer: await tx.customer(h.userId),
     card: (await tx.cards(h.userId)).find((c) => c.id === h.savedCardId),

@@ -17,6 +17,7 @@ import type {
   Store,
   Tx,
 } from "./store";
+import { PARTS } from "./store";
 
 /**
  * The one data module of wallet-payments-service (docs/SECURITY.md, Platform; docs/RLS_POLICIES.md):
@@ -303,7 +304,7 @@ const optional = <T extends z.ZodType>(schema: T) =>
   schema.nullable().transform((v) => v ?? undefined);
 const Int = z.coerce.number().int();
 const RefTypeCol = z.enum(["order", "booking"]);
-const PartCol = z.enum(["order", "delivery_extra"]);
+const PartCol = z.enum(PARTS);
 
 const HoldRecord = z
   .object({
