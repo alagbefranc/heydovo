@@ -108,17 +108,14 @@ jobs:
       - run: pnpm install --frozen-lockfile
       # The browsers of the pinned @playwright/test (apps/secure-pages/package.json), with their
       # system libraries.
-      # The install's apt step sometimes hangs on a slow mirror for the job's whole 40 minutes:
-      # each try is cut at 7 minutes and retried, so a stall costs minutes, not the job.
+      # The runner's regional Ubuntu mirror sometimes stalls mid-download and apt waits on it for
+      # the whole job; a short timeout and retries make apt move to the next mirror in its list.
+      - name: Let apt give up on a stalled mirror
+        run: printf 'Acquire::http::Timeout "30";\nAcquire::https::Timeout "30";\nAcquire::Retries "5";\n' | sudo tee /etc/apt/apt.conf.d/99-ci-timeouts
       - name: Install Chromium, WebKit and Firefox
         id: browsers
-        timeout-minutes: 22
-        run: |
-          for try in 1 2 3; do
-            timeout 420 pnpm --filter @heydovo/secure-pages exec playwright install --with-deps chromium webkit firefox && exit 0
-            echo "::warning::browser install try $try stalled or failed; retrying"
-          done
-          exit 1
+        timeout-minutes: 15
+        run: pnpm --filter @heydovo/secure-pages exec playwright install --with-deps chromium webkit firefox
       # Builds the Worker (e2e:serve) and runs every spec; the gateway and Turnstile are faked in
       # the browser (e2e/fake.ts), so nothing live is called.
       - name: Fake-backed suite (six projects)
@@ -163,6 +160,10 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # The runner's regional Ubuntu mirror sometimes stalls mid-download and apt waits on it for
+      # the whole job; a short timeout and retries make apt move to the next mirror in its list.
+      - name: Let apt give up on a stalled mirror
+        run: printf 'Acquire::http::Timeout "30";\nAcquire::https::Timeout "30";\nAcquire::Retries "5";\n' | sudo tee /etc/apt/apt.conf.d/99-ci-timeouts
       - name: Install Chromium
         run: pnpm --filter @heydovo/secure-pages exec playwright install --with-deps chromium
       # Docker is on the runner; without it the suite fails (CI is set), never skips.
