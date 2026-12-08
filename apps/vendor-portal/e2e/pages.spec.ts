@@ -19,6 +19,9 @@ for (const lang of ["en", "fr"] as const) {
     await expect(page.locator("html")).toHaveAttribute("lang", lang === "fr" ? "fr-CA" : "en-CA");
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(t.signInTitle);
     await expect(page.getByLabel(t.emailLabel)).toBeVisible();
+    // The password is step (b), after the email (sign-in-steps.spec.ts checks it there).
+    await page.getByLabel(t.emailLabel).fill("owner@corner.example");
+    await page.getByRole("button", { name: t.continueButton }).click();
     await expect(page.getByLabel(t.passwordLabel)).toHaveAttribute("type", "password");
     await expect(page.getByRole("button", { name: t.signInButton })).toBeVisible();
     // Nothing on the page may hold the password as an attribute (native input, not controlled).
@@ -56,8 +59,12 @@ test("an empty field is caught on the page, before any call", async ({ page }) =
     if (r.url().includes("/auth/")) calls.push(r.url());
   });
   await page.goto("/en/sign-in");
+  await page.getByRole("button", { name: MESSAGES.en.continueButton }).click();
+  await expect(page.getByText(MESSAGES.en.errEmail).first()).toBeVisible();
+  await page.getByLabel(MESSAGES.en.emailLabel).fill("owner@corner.example");
+  await page.getByRole("button", { name: MESSAGES.en.continueButton }).click();
   await page.getByRole("button", { name: MESSAGES.en.signInButton }).click();
-  await expect(page.getByText(MESSAGES.en.errFields).first()).toBeVisible();
+  await expect(page.getByText(MESSAGES.en.errPassword).first()).toBeVisible();
   expect(calls).toEqual([]);
 });
 

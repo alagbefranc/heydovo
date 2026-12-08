@@ -18,23 +18,22 @@ const en = {
   languageLabel: "Language",
   skipToContent: "Skip to content",
 
-  // Sign in
-  signInTitle: "Sign in",
-  signInLede: "Your store's orders, the same ones Dovo texts you.",
+  // Sign in: (a) the email, (b) the password, (c) the code; one plain question per screen
+  signInTitle: "What's your email?",
   emailLabel: "Email",
+  continueButton: "Continue",
+  passwordTitle: "Enter your password",
+  changeEmail: "Change",
+  changeEmailLabel: "Change email",
   passwordLabel: "Password",
   signInButton: "Sign in",
   trouble: "Trouble signing in? Write to",
-  asideTitle: "Text and this dashboard are the same orders.",
-  asideBody: "Accept, mark ready or pause by text or here. What you do in one shows in the other.",
 
   // Two-step code
-  codeKicker: "Step 2 of 2",
-  codeTitle: "Enter your code",
-  codeLede: "Open your authenticator app and enter the 6\u2011digit code it shows for Hey Dovo.",
+  codeTitle: "Enter the 6\u2011digit code from your authenticator app",
   codeLabel: "6\u2011digit code",
   codeHint: "The code changes every 30 seconds.",
-  verifyButton: "Verify",
+  verifyButton: "Verify code",
   otherAccount: "Use another account",
   lostDevice:
     "Lost your phone or authenticator? Support checks it's you before two-step sign-in is reset. Write to",
@@ -44,6 +43,9 @@ const en = {
   errCode: "That code didn't work. Codes change every 30 seconds, so enter the newest one.",
   errCodeFormat: "Enter the 6 digits from your authenticator app.",
   errFields: "Enter your email and password.",
+  errEmail: "Enter your email address.",
+  errEmailFormat: "That doesn't look like an email address. Check it and try again.",
+  errPassword: "Enter your password.",
   errCaptcha: "We couldn't confirm this sign-in came from a person. Try again.",
   errRateLimited: "Too many tries. Wait a few minutes, then try again.",
   errUnavailable: "We can't check your sign-in right now. Try again in a minute.",
@@ -56,6 +58,10 @@ const en = {
   noticeEnded: "Your session ended. Sign in again to continue.",
   noticeOut: "You're signed out.",
   noticeCodes: "That was 5 wrong codes, so we stopped there. Sign in again to get a fresh start.",
+  lockedTitle: "Too many wrong codes",
+  lockedHelp:
+    "Your password is fine. Sign in again and enter the newest code from your app. Lost your authenticator? Write to",
+  signInAgain: "Sign in again",
   noticeOutLocal:
     "You're signed out on this device. We couldn't reach our server to end the session there too; it ends on its own within 12 hours.",
 
@@ -101,23 +107,20 @@ const fr: Messages = {
   languageLabel: "Langue",
   skipToContent: "Aller au contenu",
 
-  signInTitle: "Connexion",
-  signInLede: "Les commandes de votre commerce, les mêmes que Dovo vous texte.",
+  signInTitle: `Quel est votre courriel${NBSP}?`,
   emailLabel: "Courriel",
+  continueButton: "Continuer",
+  passwordTitle: "Entrez votre mot de passe",
+  changeEmail: "Modifier",
+  changeEmailLabel: "Modifier le courriel",
   passwordLabel: "Mot de passe",
   signInButton: "Se connecter",
   trouble: `Un problème pour vous connecter${NBSP}? Écrivez à`,
-  asideTitle: "Les textos et ce tableau de bord, ce sont les mêmes commandes.",
-  asideBody:
-    "Acceptez, marquez prête ou mettez en pause par texto ou ici. Ce que vous faites d'un côté s'affiche de l'autre.",
 
-  codeKicker: "Étape 2 sur 2",
-  codeTitle: "Entrez votre code",
-  codeLede:
-    "Ouvrez votre application d'authentification et entrez le code à 6 chiffres affiché pour Hey Dovo.",
+  codeTitle: "Entrez le code à 6 chiffres de votre application d'authentification",
   codeLabel: "Code à 6 chiffres",
   codeHint: "Le code change toutes les 30 secondes.",
-  verifyButton: "Vérifier",
+  verifyButton: "Vérifier le code",
   otherAccount: "Utiliser un autre compte",
   lostDevice: `Téléphone ou application d'authentification perdu${NBSP}? Le soutien confirme votre identité avant de réinitialiser la connexion en deux étapes. Écrivez à`,
 
@@ -126,6 +129,9 @@ const fr: Messages = {
   errCode: `Ce code n'a pas fonctionné. Les codes changent toutes les 30 secondes${NBSP}: entrez le plus récent.`,
   errCodeFormat: "Entrez les 6 chiffres de votre application d'authentification.",
   errFields: "Entrez votre courriel et votre mot de passe.",
+  errEmail: "Entrez votre adresse courriel.",
+  errEmailFormat: "Cette adresse courriel semble incomplète. Vérifiez-la et réessayez.",
+  errPassword: "Entrez votre mot de passe.",
   errCaptcha: "Nous n'avons pas pu confirmer que cette connexion vient d'une personne. Réessayez.",
   errRateLimited: "Trop d'essais. Attendez quelques minutes, puis réessayez.",
   errUnavailable:
@@ -138,6 +144,9 @@ const fr: Messages = {
   noticeEnded: "Votre session a pris fin. Connectez-vous de nouveau pour continuer.",
   noticeOut: "Vous êtes déconnecté.",
   noticeCodes: `Cinq codes erronés${NBSP}: nous nous sommes arrêtés là. Connectez-vous de nouveau pour repartir à zéro.`,
+  lockedTitle: "Trop de codes erronés",
+  lockedHelp: `Votre mot de passe est bon. Connectez-vous de nouveau et entrez le code le plus récent de votre application. Application d'authentification perdue${NBSP}? Écrivez à`,
+  signInAgain: "Se connecter de nouveau",
   noticeOutLocal: `Vous êtes déconnecté sur cet appareil. Nous n'avons pas pu joindre notre serveur pour fermer la session de son côté${NBSP}; elle prendra fin d'elle-même d'ici 12${NBSP}heures.`,
 
   navLabel: "Portail",

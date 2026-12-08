@@ -1,5 +1,5 @@
 import AxeBuilder from "@axe-core/playwright";
-import { type Page, expect } from "@playwright/test";
+import { type Locator, type Page, expect } from "@playwright/test";
 
 /**
  * Shared checks for both Playwright suites: axe (WCAG 2.2 AA, docs/TESTING.md), CSP violations
@@ -134,4 +134,15 @@ export async function expectNoBlue(page: Page): Promise<void> {
     );
   });
   if ((await page.locator("input").count()) > 0) expect(autofill).toBe(true);
+}
+
+/** The message sits under its field, and the field points at it (aria-describedby). */
+export async function expectErrorUnder(field: Locator, message: Locator): Promise<void> {
+  await expect(message).toBeVisible();
+  await expect(field).toHaveAttribute("aria-invalid", "true");
+  const id = await message.evaluate((el) => el.closest("[id]")?.id ?? "");
+  expect(id).not.toBe("");
+  expect((await field.getAttribute("aria-describedby")) ?? "").toContain(id);
+  const [f, m] = [await field.boundingBox(), await message.boundingBox()];
+  expect(f && m && m.y >= f.y + f.height - 1).toBe(true);
 }

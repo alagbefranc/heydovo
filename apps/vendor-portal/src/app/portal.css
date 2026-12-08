@@ -43,6 +43,8 @@
     --color-overlay-pressed: var(--color-hairline);
     --color-shadow: transparent;
     --shadow-inset-hover: inset 0 0 0 2px var(--color-hairline);
+    /* The strong ease-out (CRAFT_RULES DT8): start fast, land soft. */
+    --vp-ease: cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   a {
@@ -90,123 +92,222 @@
     text-decoration: none;
   }
 
-  /* ---- Sign-in screens ---- */
-
+  /*
+   * ---- Sign-in screens (the owner's choice of 2026-12-08: Uber's sign-in pattern, D-176) ----
+   * A slim ink bar, then one narrow centred column on white: one question, one field, one
+   * button. Flat: the brand's 1 px hairline token, no shadows (D-065, CRAFT_RULES DT4, DT5).
+   * Field fills are ink mixed into the canvas (warm toward the ink, never blue: CRAFT_RULES T4).
+   * Motion on the strong ease-out (DT8), never a bounce (M10).
+   */
   .vp-auth {
+    --vp-fill: color-mix(in srgb, var(--color-ink) 5%, var(--color-canvas));
+    --vp-fill-hover: color-mix(in srgb, var(--color-ink) 8%, var(--color-canvas));
     min-height: 100dvh;
     display: grid;
     grid-template-rows: auto 1fr;
-    padding-inline: max(20px, env(safe-area-inset-left, 0px))
-      max(20px, env(safe-area-inset-right, 0px));
-    padding-bottom: max(24px, env(safe-area-inset-bottom, 0px));
+    background: var(--color-canvas);
   }
 
-  .vp-auth__head {
+  .vp-auth__bar {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
-    min-height: 64px;
+    gap: var(--space-3);
+    min-height: 56px;
     padding-top: env(safe-area-inset-top, 0px);
+    padding-inline: max(20px, env(safe-area-inset-left, 0px))
+      max(12px, env(safe-area-inset-right, 0px));
+    background: var(--color-ink);
+    color: var(--color-on-dark);
+  }
+
+  /* The wordmark and the language switch, light on the ink bar. */
+  .vp-auth__bar .hd-wordmark {
+    color: var(--color-on-dark);
+    font-size: 20px;
+  }
+
+  .vp-auth__bar .hd-wordmark__mark {
+    width: 16px;
+    height: 16px;
+  }
+
+  .vp-auth__bar .hd-mark__a {
+    fill: var(--color-on-dark);
+  }
+
+  .vp-auth__bar .vp-home {
+    color: var(--color-on-dark);
+  }
+
+  .vp-auth__bar .hd-lang,
+  .vp-auth__bar .hd-lang__option {
+    border-color: color-mix(in srgb, var(--color-on-dark) 24%, transparent);
+  }
+
+  .vp-auth__bar .hd-lang__option {
+    color: var(--color-on-dark);
+  }
+
+  .vp-auth__bar .hd-lang__option[aria-current="page"] {
+    background: var(--color-ink-raised);
+    color: var(--color-on-dark);
+  }
+
+  .vp-auth__bar :focus-visible {
+    outline-color: var(--color-on-dark);
   }
 
   .vp-auth__main {
-    display: grid;
-    align-content: start;
-    padding-top: 24px;
+    display: flex;
+    justify-content: center;
+    padding: var(--space-10) max(20px, env(safe-area-inset-right, 0px))
+      max(var(--space-12), env(safe-area-inset-bottom, 0px))
+      max(20px, env(safe-area-inset-left, 0px));
   }
 
-  .vp-auth__form {
+  .vp-auth__col {
     width: 100%;
-    max-width: 26rem;
+    max-width: 25rem;
   }
 
-  /* The sketch above the form on a phone; in the side panel on a wide screen. */
-  .vp-auth__pic {
-    display: block;
-    width: 88px;
-    height: 88px;
-    object-fit: contain;
-    mix-blend-mode: multiply;
-    margin-bottom: 8px;
-    user-select: none;
-    pointer-events: none;
+  @media (min-width: 768px) {
+    .vp-auth__bar {
+      min-height: 64px;
+      padding-inline: var(--space-10) var(--space-8);
+    }
+
+    .vp-auth__bar .hd-wordmark {
+      font-size: 22px;
+    }
+
+    .vp-auth__bar .hd-wordmark__mark {
+      width: 18px;
+      height: 18px;
+    }
+
+    .vp-auth__main {
+      padding-top: var(--space-30);
+    }
   }
 
-  /* The panel that says what the portal is for: wide screens only. */
-  .vp-auth__aside {
+  /* A step's content arrives once, softly (the one authored moment; never on a keystroke). */
+  .vp-auth__col > * {
+    animation: vp-step 0.4s var(--vp-ease) both;
+  }
+
+  @keyframes vp-step {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+  }
+
+  /* Who is signing in, with the way back to the email (step b). */
+  .vp-who {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--space-2) var(--space-3);
+    margin-top: calc(-1 * var(--space-2));
+    font-size: 1rem;
+    line-height: 1.5;
+  }
+
+  .vp-who__email {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    color: var(--color-ink);
+  }
+
+  .vp-who button {
+    text-decoration-line: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 3px;
+  }
+
+  /* Only for password managers: they save the address with the password. */
+  .vp-hidden-user {
     display: none;
   }
 
-  @media (min-width: 1024px) {
-    .vp-auth {
-      padding-inline: 40px;
-    }
+  /* The six code boxes, drawn over one transparent native input (CodeForm). */
+  .vp-otp {
+    position: relative;
+  }
 
-    /* Split screen: the form centred in the left half, the panel the full height of the right. */
-    .vp-auth__main {
-      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-      align-content: stretch;
-      gap: 64px;
-      align-items: stretch;
-      padding-top: 16px;
-    }
+  .vp-otp__cells {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: var(--space-2);
+  }
 
-    .vp-auth__form {
-      align-self: center;
-      justify-self: center;
-      padding-bottom: 64px;
-    }
+  .vp-otp__cell {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 60px;
+    box-sizing: border-box;
+    border: 1px solid transparent;
+    border-radius: var(--radius-inner);
+    background: var(--vp-fill);
+    color: var(--color-ink);
+    font-family: var(--font-body);
+    font-size: 1.5rem;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
+  }
 
-    .vp-auth__aside {
-      display: flex;
-      flex-direction: column;
-      justify-content: flex-end;
-      gap: 12px;
-      padding: 48px;
-      border-radius: var(--radius-card);
-      background: var(--color-soft);
-    }
+  /* The box the next digit goes in: the ink ring, the portal's focus ring. */
+  .vp-otp__cell.is-active {
+    border-color: var(--color-ink);
+    box-shadow: inset 0 0 0 1px var(--color-ink);
+    background: var(--color-canvas);
+  }
 
-    .vp-auth__pic {
-      display: none;
-    }
+  .vp-otp.is-error .vp-otp__cell {
+    border-color: var(--color-border-error);
+  }
 
-    .vp-auth__art {
-      width: 168px;
-      height: 168px;
-      object-fit: contain;
-      mix-blend-mode: multiply;
-      margin-bottom: 12px;
-      user-select: none;
-      pointer-events: none;
-    }
+  .vp-otp__input {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: transparent;
+    caret-color: transparent;
+    /* 16 px or more: iOS never zooms into the field. */
+    font-size: 1rem;
+    letter-spacing: 0;
+    opacity: 0.001;
+    touch-action: manipulation;
+    cursor: text;
+  }
 
-    .vp-auth__aside-title {
-      margin: 0;
-      max-width: 24ch;
-      font-family: var(--font-display);
-      font-size: 1.75rem;
-      font-weight: 600;
-      line-height: 1.15;
-      letter-spacing: -0.02em;
-      color: var(--color-ink);
-      text-wrap: balance;
-    }
+  .vp-otp__input:focus-visible {
+    outline: none;
+  }
 
-    .vp-auth__aside-body {
-      margin: 0;
-      max-width: 40ch;
-      font-size: 1.0625rem;
-      line-height: 1.5;
-      text-wrap: pretty;
-    }
+  .vp-otp__input::selection {
+    background: transparent;
+  }
+
+  .vp-hint {
+    margin: calc(-1 * var(--space-2)) 0 0;
+    font-size: 0.9375rem;
+    line-height: 1.5;
   }
 
   .vp-form {
     display: flex;
     flex-direction: column;
-    gap: 20px;
+    gap: var(--space-4);
   }
 
   .vp-form__head {
@@ -221,13 +322,13 @@
     font-size: 0.9375rem;
   }
 
-  /* The one headline per screen (Funnel Display). */
+  /* The one headline per screen (Funnel Display): the step's one question. */
   .vp-title {
-    margin: 0;
+    margin: 0 0 var(--space-2);
     font-family: var(--font-display);
-    font-size: 2rem;
+    font-size: 1.75rem;
     font-weight: 600;
-    line-height: 1.1;
+    line-height: 1.15;
     letter-spacing: -0.02em;
     color: var(--color-ink);
     text-wrap: balance;
@@ -251,9 +352,9 @@
     width: 100%;
     min-height: var(--size-touch-main);
     padding: 0 14px;
-    border: 1px solid var(--color-control-border);
+    border: 1px solid transparent;
     border-radius: var(--radius-inner);
-    background: var(--color-canvas);
+    background: var(--vp-fill, var(--color-canvas));
     color: var(--color-ink);
     caret-color: var(--color-ink);
     font-family: var(--font-body);
@@ -263,8 +364,10 @@
   }
 
   .vp-input:focus-visible {
-    outline: var(--focus-width) solid var(--color-ink);
-    outline-offset: 0;
+    outline: none;
+    border-color: var(--color-ink);
+    box-shadow: inset 0 0 0 1px var(--color-ink);
+    background: var(--color-canvas);
   }
 
   .vp-input[aria-invalid="true"] {
@@ -272,7 +375,7 @@
   }
 
   .vp-input:disabled {
-    background: var(--color-soft);
+    color: var(--color-text-muted);
   }
 
   /* The browser's autofill fill is blue: paint over it with the canvas, text in ink. */
@@ -305,11 +408,13 @@
     min-height: var(--size-touch-main);
     touch-action: manipulation;
     user-select: none;
-    transition: transform var(--duration-fast) var(--ease-out);
+    transition: transform 160ms var(--vp-ease);
   }
 
+  /* Pressed: a little smaller, with a faint top highlight (CRAFT_RULES D10). */
   .vp-main-action:active {
-    transform: scale(0.96);
+    transform: scale(0.97);
+    box-shadow: inset 0 1px 0 color-mix(in srgb, var(--color-canvas) 55%, transparent);
   }
 
   .vp-help {
@@ -413,8 +518,6 @@
    * The sketches carry a blue accent stroke from the secure pages; the portal has no blue (D-167),
    * so they are shown in greys only.
    */
-  .vp-auth__pic,
-  .vp-auth__art,
   .vp-empty__art,
   .vp-state__art {
     filter: grayscale(1);
@@ -427,6 +530,85 @@
 
   .vp-field-lg input {
     font-size: 1rem;
+  }
+
+  /*
+   * The sign-in fields: one soft filled box (Uber's pattern), drawn like the native .vp-input.
+   * Focus moves the ring from the inner input to the box: an ink 1 px border doubled inside, no
+   * glow. An invalid field keeps Astryx's error border.
+   */
+  .vp-auth .vp-field-lg :has(> input) {
+    /* The text starts where the password's does (14 px in, with the 1 px border). */
+    padding-inline: 13px;
+    border-radius: var(--radius-inner);
+    background: var(--vp-fill);
+    box-shadow: none;
+  }
+
+  .vp-auth .vp-field-lg :has(> input:not([aria-invalid="true"])) {
+    border-color: transparent;
+  }
+
+  .vp-auth .vp-field-lg :has(> input:focus) {
+    border-color: var(--color-ink);
+    box-shadow: inset 0 0 0 1px var(--color-ink);
+    background: var(--color-canvas);
+  }
+
+  .vp-auth .vp-field-lg input {
+    padding-inline: 0;
+  }
+
+  .vp-auth .vp-field-lg input:focus-visible {
+    outline: none;
+  }
+
+  .vp-input[aria-invalid="true"] {
+    background: var(--color-canvas);
+  }
+
+  /*
+   * Sign-in buttons in sentence case with normal tracking (CRAFT_RULES T8, the owner's
+   * correction of 2026-12-08), the label's 24 px line half the 48 px button (T2).
+   */
+  .vp-auth .astryx-button {
+    text-transform: none;
+    letter-spacing: normal;
+    font-size: 1rem;
+    line-height: 1.5;
+  }
+
+  /* Why the page shows (idle, ended, out-local): a quiet grey note, body weight (DT T3). */
+  .vp-notice,
+  .vp-notice * {
+    font-weight: 400;
+  }
+
+  /* "Change" is small text: its hit area reaches 44 px without moving the line. */
+  .vp-who button {
+    position: relative;
+  }
+
+  .vp-who button::after {
+    content: "";
+    position: absolute;
+    inset: -12px -10px;
+  }
+
+  @media (min-width: 768px) {
+    .vp-auth .vp-title {
+      font-size: 2rem;
+    }
+  }
+
+  /* An error is plain words under its field (Intercom's and Uber's pattern), not a tinted box. */
+  .vp-auth .astryx-field-status {
+    margin-top: var(--space-2);
+    padding: 0;
+    background: transparent;
+    color: var(--color-text-error);
+    font-size: 0.9375rem;
+    line-height: 1.5;
   }
 
   /* Sign out sits with the nav items: same left edge, not centred. */
@@ -510,21 +692,18 @@
 
   /* Pressed and hovered: every control answers (hover only where there is a pointer). */
   .vp-full {
-    transition: transform var(--duration-fast) var(--ease-out);
+    transition: transform 160ms var(--vp-ease);
   }
 
   .vp-full:active {
-    transform: scale(0.96);
+    transform: scale(0.97);
   }
 
   @media (hover: hover) and (pointer: fine) {
-    .vp-input:hover:not(:disabled, :focus) {
-      border-color: var(--color-ink);
+    .vp-input:hover:not(:disabled, :focus),
+    .vp-field-lg :has(> input):hover:not(:focus-within) {
+      background: var(--vp-fill-hover, var(--color-soft));
     }
-  }
-
-  .vp-input {
-    transition: border-color var(--duration-fast) var(--ease-out);
   }
 
   .vp-store__name {
@@ -532,15 +711,13 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .vp-main-action,
     .vp-main-action:active,
-    .vp-full,
     .vp-full:active {
-      transition: none;
       transform: none;
     }
 
-    .vp-welcome {
+    .vp-welcome,
+    .vp-auth__col > * {
       animation-name: vp-fade;
     }
 

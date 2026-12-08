@@ -1,6 +1,12 @@
 import { type BrowserContext, type Page, expect, test } from "@playwright/test";
 
-import { expectAccessible, expectNoBlue, expectNoCspViolations, watchCsp } from "../e2e/helpers";
+import {
+  expectAccessible,
+  expectErrorUnder,
+  expectNoBlue,
+  expectNoCspViolations,
+  watchCsp,
+} from "../e2e/helpers";
 import { MESSAGES } from "../src/lib/i18n";
 import { seedVendorPerson } from "./db";
 import { createAuth } from "../src/worker/supabase-auth";
@@ -28,7 +34,9 @@ async function passwordStep(
   const t = MESSAGES[lang];
   await page.goto(`/${lang}/sign-in`);
   await page.waitForLoadState("networkidle");
+  // Step (a), the email, then step (b), the password: one form, one call at (b).
   await page.getByLabel(t.emailLabel).fill(person.email);
+  await page.getByRole("button", { name: t.continueButton }).click();
   await page.getByLabel(t.passwordLabel).fill(person.password);
   await page.getByRole("button", { name: t.signInButton }).click();
 }
@@ -299,4 +307,138 @@ test("the 31st auth request in a minute from one client is refused (review H1)",
   }
   expect(statuses.slice(0, 30).every((s) => s === 401)).toBe(true);
   expect(statuses[30]).toBe(429);
+});
+
+test("a wrong password shows under the password field, the email kept (redesign)", async ({
+  page,
+}) => {
+  const person = await seedVendorPerson();
+  const calls: string[] = [];
+  page.on("request", (r) => {
+    if (new URL(r.url()).pathname.startsWith("/auth/")) calls.push(new URL(r.url()).pathname);
+  });
+  await passwordStep(page, { email: person.email, password: "wrong-password-123" });
+  const password = page.getByLabel(en.passwordLabel);
+  await expectErrorUnder(password, page.getByRole("main").getByText(en.errCredentials));
+  await expect(password).toHaveValue("");
+  await expect(password).toBeFocused();
+  await expect(page.getByText(person.email, { exact: true })).toBeVisible();
+  // One password grant for the two steps.
+  expect(calls).toEqual(["/auth/sign-in"]);
+  await expectAccessible(page);
+  await expectNoBlue(page);
+});
+
+test("no authenticator (TWO_FACTOR_REQUIRED) shows under the password field (redesign)", async ({
+  page,
+}) => {
+  const person = await seedVendorPerson({ factor: false });
+  await passwordStep(page, person, "fr");
+  const text = MESSAGES.fr.errNoFactor.split("{email}")[0]?.trim() ?? "";
+  await expectErrorUnder(
+    page.getByLabel(MESSAGES.fr.passwordLabel),
+    page.getByRole("main").getByText(text),
+  );
+});
+
+test("the per-account rate limit shows under the password field (redesign)", async ({ page }) => {
+  const person = await seedVendorPerson();
+  // Ten wrong sign-ins for this account from another client use up its minute.
+  for (let i = 0; i < 10; i += 1) {
+    await page.request.post("/auth/sign-in", {
+      headers: {
+        origin: `http://localhost:${String(REAL_PORT)}`,
+        "content-type": "application/json",
+        "cf-connecting-ip": `10.254.0.${String(i + 1)}`,
+      },
+      data: {
+        email: person.email,
+        password: "wrong-password-123",
+        turnstileToken: "XXXX.DUMMY.TOKEN.XXXX",
+      },
+    });
+  }
+  await passwordStep(page, person);
+  await expectErrorUnder(
+    page.getByLabel(en.passwordLabel),
+    page.getByRole("main").getByText(en.errRateLimited),
+  );
+  await expect(page).toHaveURL(/\/en\/sign-in$/);
+});
+
+test("the code is six boxes: typing, backspace and paste all work (redesign)", async ({ page }) => {
+  const person = await seedVendorPerson();
+  await passwordStep(page, person);
+  await expect(page).toHaveURL(/\/en\/sign-in\/2fa$/, { timeout: 30_000 });
+  await page.waitForLoadState("networkidle");
+  if (person.secret === undefined) throw new Error("no authenticator");
+  const code = page.getByLabel(en.codeLabel);
+  await expect(code).toHaveAttribute("autocomplete", "one-time-code");
+  await expect(code).toHaveAttribute("inputmode", "numeric");
+  await expect(code).toBeFocused();
+  const boxes = page.locator(".vp-otp__cell");
+  await expect(boxes).toHaveCount(6);
+  await page.keyboard.type("12");
+  await expect(boxes.nth(0)).toHaveText("1");
+  await expect(boxes.nth(1)).toHaveText("2");
+  await expect(boxes.nth(2)).toHaveClass(/is-active/);
+  await page.keyboard.press("Backspace");
+  await expect(boxes.nth(1)).toHaveText("");
+  await expect(boxes.nth(1)).toHaveClass(/is-active/);
+  await page.keyboard.press("Backspace");
+  await expectAccessible(page);
+  await expectNoBlue(page);
+  // A pasted code (with a space, as some apps copy it) fills every box and is sent.
+  const right = totp(person.secret);
+  // The checks above tab through the page and blur it: paste goes where the person clicks.
+  await code.focus();
+  await page.evaluate(
+    (text) => {
+      const data = new DataTransfer();
+      data.setData("text/plain", text);
+      document.activeElement?.dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
+      );
+    },
+    `${right.slice(0, 3)} ${right.slice(3)}`,
+  );
+  await expect(page).toHaveURL(/\/en$/, { timeout: 30_000 });
+});
+
+test("a wrong code shows under the boxes, which empty for the next try (redesign)", async ({
+  page,
+}) => {
+  const person = await seedVendorPerson();
+  await passwordStep(page, person, "fr");
+  await expect(page).toHaveURL(/\/fr\/sign-in\/2fa$/, { timeout: 30_000 });
+  await page.waitForLoadState("networkidle");
+  if (person.secret === undefined) throw new Error("no authenticator");
+  const wrong = totp(person.secret) === "000000" ? "111111" : "000000";
+  const code = page.getByLabel(MESSAGES.fr.codeLabel);
+  await code.fill(wrong);
+  await expectErrorUnder(code, page.getByRole("main").getByText(MESSAGES.fr.errCode));
+  await expect(code).toHaveValue("");
+  await expect(code).toBeFocused();
+  await expect(page.locator(".vp-otp__cell").first()).toHaveText("");
+  await expectAccessible(page);
+  await expectNoBlue(page);
+});
+
+test("five wrong codes end on the locked-out panel (redesign)", async ({ page }) => {
+  const person = await seedVendorPerson();
+  await passwordStep(page, person);
+  await expect(page).toHaveURL(/\/en\/sign-in\/2fa$/, { timeout: 30_000 });
+  await page.waitForLoadState("networkidle");
+  if (person.secret === undefined) throw new Error("no authenticator");
+  const wrong = totp(person.secret) === "000000" ? "111111" : "000000";
+  for (let i = 1; i < 5; i += 1) {
+    await page.getByLabel(en.codeLabel).fill(wrong);
+    await expect(page.getByText(en.errCode).first()).toBeVisible({ timeout: 30_000 });
+  }
+  await page.getByLabel(en.codeLabel).fill(wrong);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.lockedTitle, {
+    timeout: 30_000,
+  });
+  await page.getByRole("button", { name: en.signInAgain }).click();
+  await expect(page.getByLabel(en.emailLabel)).toBeFocused();
 });
