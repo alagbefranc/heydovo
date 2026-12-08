@@ -98,3 +98,26 @@ From Refero's descriptions of these screens; none of their branding, layouts or 
 - Whether managers may see earnings (the design says owner only).
 - Whether staff may offer substitutes (the design says yes).
 - The payout day shown on the Earnings page.
+
+## Onboarding and Home: GlossGenius's pattern (the owner's pick, 2026-12-08, D-180)
+The owner chose GlossGenius (Refero site 830) for vendor onboarding and the dashboard home. Flows studied: "New account signup & onboarding" (https://refero.design/flows/9925) and "Booking Setup Wizard" (https://refero.design/flows/9970); their screens were sent to the owner. This takes their structure only. None of their branding, purple, photographs or copy is reproduced, and the D-167 theme (no blue, lime only on the one next step, Astryx) still applies.
+
+**Sign-up (D-023, unchanged rules):** email and password → email code → 2FA enrolment → a short questionnaire, one question per screen with chips: what you are (grocer, specialty store, trade, with the kind) and how you heard of us. Then the home. No card is asked for: vendors pay nothing up front.
+
+**Home, before approval ("Get started"):**
+- The menu's first item is "Get started" with a count ("1/4"), as GlossGenius shows "0/3 Get Started". It goes when every step is done and the store is approved.
+- A "Get started" panel: the sentence "You're N steps away from your first order", a segmented progress bar with "N/4 completed", and one card per step, each with a title, one line, and a Start button. A finished card says "All set" in place of its button.
+- The four steps:
+  1. **Business details and documents**: legal name, address, licences with expiry (the application, D-023).
+  2. **Where and when**: location or service area, opening hours, pickup and delivery choices.
+  3. **Catalogue or services**: products for a store, services and call-out fees for a trade.
+  4. **Payouts**: Stripe Connect onboarding (owner only).
+- Below the panel: "Import your catalogue" (the bulk upload, in place of GlossGenius's data transfer offer) and an application status card in the trial card's place ("Under review", "Approved", "Needs changes" with the reason).
+
+**Each step is a full-screen wizard** (GlossGenius's modal): a small step label ("Set up your store"), one question as the heading, the fields, a segmented progress line, then Back (left) and Skip this step / Next (right). Next is the lime button. Each saved step shows a toast.
+
+**The services step** follows GlossGenius's "add your services" list: suggestions with a + to add, then the added list with edit and delete. The suggestions come from a fixed list per trade kind, not from a model (a model here is a new AI provider and needs the owner, CLAUDE.md "typesafe-ai").
+
+**A finished step** ends on one success screen with the next step offered ("You can take orders once you're approved. Next, set up payouts."), with two buttons: the page for that area (secondary) and the next step (lime). It uses the ink sketch from secure pages, not a photograph.
+
+**After approval** the home becomes the Shopify-pattern home already designed: the urgent orders queue first, then today's numbers.
