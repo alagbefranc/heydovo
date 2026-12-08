@@ -6,13 +6,13 @@ import { contrast } from "./contrast";
 const light = (t: ColorToken): string => colorTokens[t][0];
 const dark = (t: ColorToken): string => colorTokens[t][1];
 
-describe("colour tokens are research.md §4.0 (D-065)", () => {
+describe("colour tokens are research.md §4.0 (D-065), with no blue (D-178)", () => {
   it("keeps the decided light values", () => {
     expect(Object.fromEntries(Object.entries(colorTokens).map(([k, v]) => [k, v[0]]))).toEqual({
       "--color-canvas": "#FFFFFF",
       "--color-surface": "#FFFFFF",
       "--color-soft": "#EFEFEF",
-      "--color-tint": "#E6F1FF",
+      "--color-tint": "#EFEFEF",
       "--color-ink": "#0F0F0F",
       "--color-ink-raised": "#222222",
       "--color-text": "#0F0F0F",
@@ -20,15 +20,15 @@ describe("colour tokens are research.md §4.0 (D-065)", () => {
       "--color-text-echo": "#898989",
       "--color-on-dark": "#FFFFFF",
       "--color-on-dark-muted": "#B2B2B2",
-      "--color-hairline": "#DBDBDB",
+      "--color-hairline": "rgba(0, 0, 0, 0.14)",
       "--color-control-border": "#4C4C4C",
-      "--color-wayfinding": "#0C76FE",
-      "--color-wayfinding-strong": "#0164E3",
-      "--color-link-on-dark": "#3A90FE",
+      "--color-wayfinding": "#0F0F0F",
+      "--color-wayfinding-strong": "#0F0F0F",
+      "--color-link-on-dark": "#FFFFFF",
       "--color-cta": "#DCF58F",
       "--color-on-cta": "#0F0F0F",
       "--color-cta-pressed": "#CDE87C",
-      "--color-message": "#E6F1FF",
+      "--color-message": "#EFEFEF",
       "--color-message-reply": "#EFEFEF",
     });
   });
@@ -48,7 +48,8 @@ describe("colour tokens are research.md §4.0 (D-065)", () => {
     expect(dark("--color-text-echo")).toBe("#9D9D9D");
     expect(dark("--color-hairline")).toBe("rgba(255, 255, 255, 0.12)");
     expect(dark("--color-control-border")).toBe("#898989");
-    expect(dark("--color-wayfinding-strong")).toBe("#3A90FE");
+    expect(dark("--color-wayfinding-strong")).toBe("#FFFFFF");
+    expect(dark("--color-wayfinding")).toBe("#FFFFFF");
     expect(dark("--color-cta")).toBe(light("--color-cta"));
     expect(dark("--color-message")).toBe("#222222");
     expect(dark("--color-message-reply")).toBe("#222222");
@@ -116,8 +117,21 @@ describe("contrast holds (WCAG 2.2 AA)", () => {
     expect(contrast(fg, bg)).toBeGreaterThanOrEqual(floor);
   });
 
-  it("never uses the wayfinding blue as body text (4.2:1 on white fails AA)", () => {
-    expect(contrast(light("--color-wayfinding"), light("--color-canvas"))).toBeLessThan(AA);
+  it("has no blue token, light or dark (D-178: links, dots, focus and tints are ink or grey)", () => {
+    const blue = (hex: string): boolean => {
+      const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex);
+      if (m === null) return false;
+      const [r, g, b] = [m[1], m[2], m[3]].map((x) => Number.parseInt(x ?? "", 16));
+      return (b ?? 0) - (r ?? 0) > 40 && (b ?? 0) - (g ?? 0) > 20;
+    };
+    expect(Object.values(colorTokens).flat().filter(blue)).toEqual([]);
+  });
+
+  it("draws the light hairline in see-through ink that lands on #DBDBDB over white (D-178)", () => {
+    const m = /^rgba\(0, 0, 0, ([\d.]+)\)$/.exec(light("--color-hairline"));
+    expect(m).not.toBeNull();
+    const onWhite = Math.round(255 * (1 - Number(m?.[1])));
+    expect(Math.abs(onWhite - 0xdb)).toBeLessThanOrEqual(2);
   });
 
   it("keeps the echo grey off the tint (3.06:1, no margin): TwoToneHeading's muted tone is for that", () => {

@@ -42,8 +42,8 @@ const TOKENS: Record<string, string> = {
   "--color-text-muted": "rgb(76, 76, 76)",
   "--color-canvas": "rgb(255, 255, 255)",
   "--color-soft": "rgb(239, 239, 239)",
-  "--color-hairline": "rgb(219, 219, 219)",
-  "--color-wayfinding-strong": "rgb(1, 100, 227)",
+  "--color-hairline": "rgba(0, 0, 0, 0.14)",
+  "--color-wayfinding-strong": "rgb(15, 15, 15)",
   "--color-text-error": "rgb(227, 25, 59)",
   "--radius-inner": "8px",
 };
@@ -58,13 +58,13 @@ describe("stripeAppearance", () => {
       colorText: "rgb(15, 15, 15)",
       colorTextSecondary: "rgb(76, 76, 76)",
       colorBackground: "rgb(255, 255, 255)",
-      colorPrimary: "rgb(1, 100, 227)",
+      colorPrimary: "rgb(15, 15, 15)",
       colorDanger: "rgb(227, 25, 59)",
       borderRadius: "8px",
     });
     // Fields sit on the soft grey of the PIN and code fields, outlined when focused.
     expect(appearance.rules[".Input"]).toMatchObject({ backgroundColor: "rgb(239, 239, 239)" });
-    expect(appearance.rules[".Input:focus"]?.["boxShadow"]).toContain("rgb(1, 100, 227)");
+    expect(appearance.rules[".Input:focus"]?.["boxShadow"]).toContain("0 0 0 2px rgb(15, 15, 15)");
   });
 
   it("keeps an invalid field's text in the ink colour, outlined in red (red on the grey field is under 4.5:1)", () => {

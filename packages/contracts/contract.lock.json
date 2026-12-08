@@ -177,7 +177,7 @@
   },
   "event:order.confirmed@1": {
     "status": "draft",
-    "fingerprint": "80397a09d96fe4bd"
+    "fingerprint": "0dbe84535c0427f2"
   },
   "event:order.declined@1": {
     "status": "draft",
@@ -643,6 +643,18 @@
     "status": "draft",
     "fingerprint": "188a341454b7b0a5"
   },
+  "rpc:notification-service.deletePushSubscription@1": {
+    "status": "draft",
+    "fingerprint": "0748645069c9984a"
+  },
+  "rpc:notification-service.getPreferences@1": {
+    "status": "draft",
+    "fingerprint": "cc1a175def86f34a"
+  },
+  "rpc:notification-service.savePushSubscription@1": {
+    "status": "draft",
+    "fingerprint": "47bd2eeb31dfa516"
+  },
   "rpc:notification-service.sendEmailConfirm@1": {
     "status": "draft",
     "fingerprint": "516ef7d10210d410"
@@ -650,6 +662,10 @@
   "rpc:notification-service.sendSecurityCode@1": {
     "status": "draft",
     "fingerprint": "0ebb457b670b0b76"
+  },
+  "rpc:notification-service.setPreference@1": {
+    "status": "draft",
+    "fingerprint": "394868372b181f04"
   },
   "rpc:order-booking-service.accept@1": {
     "status": "draft",
@@ -857,7 +873,7 @@
   },
   "rpc:vendor-service.getAlertRecipients@1": {
     "status": "draft",
-    "fingerprint": "e7132f0b6f0fa321"
+    "fingerprint": "873e09da471ca23d"
   },
   "rpc:vendor-service.getApplication@1": {
     "status": "draft",

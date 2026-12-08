@@ -20,11 +20,26 @@ function pair(token: keyof typeof colorTokens): [string, string] {
 
 /** Astryx's own semantic tokens, set from §4.0. */
 const astryxTokens: Record<string, string | [string, string]> = {
-  // Astryx semantic roles, from §4.0. Accent = the wayfinding-strong blue: link text and focus.
+  // Astryx semantic roles, from §4.0. Accent = the link and focus role: ink, white in the dark set
+  // (D-178, no blue).
   "--color-accent": pair("--color-wayfinding-strong"),
   "--color-text-accent": pair("--color-wayfinding-strong"),
   "--color-icon-accent": pair("--color-wayfinding-strong"),
   "--color-on-accent": ["#FFFFFF", "#0F0F0F"],
+  // Astryx's other blue defaults (accent wash, info status, its blue-tinted greys): ink and the
+  // brand's greys instead, as the vendor portal did first (D-167, D-178).
+  "--color-accent-muted": pair("--color-soft"),
+  "--color-info": pair("--color-wayfinding-strong"),
+  "--color-info-muted": pair("--color-soft"),
+  "--color-text-info": pair("--color-text"),
+  "--color-icon-info": pair("--color-text"),
+  "--color-border-info": pair("--color-hairline"),
+  "--color-on-info": ["#FFFFFF", "#0F0F0F"],
+  "--color-on-info-muted": pair("--color-text"),
+  "--color-neutral": pair("--color-soft"),
+  "--color-overlay-hover": ["rgba(0, 0, 0, 0.05)", "rgba(255, 255, 255, 0.05)"],
+  "--color-overlay-pressed": ["rgba(0, 0, 0, 0.1)", "rgba(255, 255, 255, 0.1)"],
+  "--color-shadow": ["rgba(0, 0, 0, 0.1)", "rgba(0, 0, 0, 0.3)"],
   "--color-background-body": pair("--color-canvas"),
   "--color-background-surface": pair("--color-surface"),
   "--color-background-card": pair("--color-surface"),
@@ -79,18 +94,17 @@ export const heydovoTheme = defineTheme({
   components: {
     // Colours are token references, never literals: the tokens above are the one source.
     // Pills: 44 px, or 48 px for the main action (packages/ui/CLAUDE.md touch targets). Labels are
-    // Funnel Sans uppercase with label tracking (critique.md item 14).
+    // Funnel Sans in sentence case with normal tracking (CRAFT_RULES T8, D-178).
     button: {
       base: {
         borderRadius: "9999px",
         fontFamily: "var(--font-body)",
         fontWeight: "600",
-        letterSpacing: "0.08em",
-        textTransform: "uppercase",
         boxShadow: "none",
       },
-      "size:md": { height: "44px", minHeight: "44px", paddingInline: "22px", fontSize: "13px" },
-      "size:lg": { height: "48px", minHeight: "48px", paddingInline: "28px", fontSize: "14px" },
+      // Sentence-case sizes: 15 px beside the 15 px header links, 16 px in the 48 px pill (D-176).
+      "size:md": { height: "44px", minHeight: "44px", paddingInline: "22px", fontSize: "15px" },
+      "size:lg": { height: "48px", minHeight: "48px", paddingInline: "28px", fontSize: "16px" },
       // primary = the lime conversion action ("Text Dovo", once per screen: the top bar).
       "variant:primary": {
         backgroundColor: "var(--color-cta)",
