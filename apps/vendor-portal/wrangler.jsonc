@@ -1,0 +1,43 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // apps/vendor-portal on Cloudflare Workers through OpenNext (as apps/secure-pages, D-066, D-167).
+  // Local only for now: no staging block until its host (vendors-staging.heydovo.com, already in
+  // api-gateway's ALLOWED_ORIGINS) is listed in infra/bindings/allow-list.json (docs/PENDING.md).
+  "name": "heydovo-vendor-portal",
+  // OpenNext's Worker wrapped so the session, `/auth/*` and `/api/*` are handled first and every
+  // response carries the security headers (worker.ts, src/worker/portal-worker.ts).
+  "main": "worker.ts",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "assets": { "directory": ".open-next/assets", "binding": "ASSETS" },
+  // Only the Worker's own console lines (no token, no personal data) are kept.
+  "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } },
+  // ENVIRONMENT must equal the build stamp. SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY are public
+  // values (docs/ENV.md, D-167): the project's origin and publishable key, read only by this
+  // Worker. Made up here (the Supabase CLI's local port, as auth-security-service's local config).
+  "vars": {
+    "ENVIRONMENT": "local",
+    "SUPABASE_URL": "http://127.0.0.1:54321",
+    "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_local-made-up-key",
+  },
+  // The only binding (docs/ENV.md): api-gateway, plain fetch, no entrypoint.
+  "services": [{ "binding": "API_GATEWAY", "service": "heydovo-api-gateway" }],
+  // /auth/* (D-167, review H1): every request per client IP; sign-in per account (SHA-256 of
+  // the email); code attempts per pending session. Pinned on infra/bindings/allow-list.json.
+  "ratelimits": [
+    { "name": "VP_AUTH_IP_LIMIT", "namespace_id": "1201", "simple": { "limit": 30, "period": 60 } },
+    {
+      "name": "VP_AUTH_ACCOUNT_LIMIT",
+      "namespace_id": "1202",
+      "simple": { "limit": 10, "period": 60 },
+    },
+    {
+      "name": "VP_AUTH_CODE_LIMIT",
+      "namespace_id": "1203",
+      "simple": { "limit": 5, "period": 60 },
+    },
+  ],
+  "send_metrics": false,
+  "workers_dev": false,
+  "preview_urls": false,
+}

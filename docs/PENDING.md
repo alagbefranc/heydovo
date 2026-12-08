@@ -213,6 +213,23 @@ Contracts and docs are done (session 0+1). Still to build, one folder per sessio
 - [ ] Claude, packages/contracts (its own PR; the wording already decided by D-089, docs/CONTRACTS.md "Changes at step 12 for D-089"): the customer templates that still name the wallet after D-158 reworded `pin.locked` and `pin.reset_hold`: the wallet branches of `refund.issued`, `cancel.confirm` and `order.cancelled` (with the shared `refundToEn`/`refundToFr` phrases), `security.frozen`, `security.unfrozen`, `muse.linked`, `muse.link_sent`'s top-up, the unusual-payment alert in `security.was_this_you`, `wallet.low_balance`, and `secret.exposed_warning`'s PIN-in-chat line (not in D-089's list; the same "card payments approved with your PIN").
 - [x] Owner, the seven points raised while aligning the docs to D-089: answered by D-091 (the identity check uses the card that paid the most recent completed order, name and address with the 72-hour block when there is none; the Vault link lives 15 minutes; WALLET_OFFERED becomes the optional VAULT_OFFERED; closing removes the saved cards from Stripe at once and cancels unspent points; a deletion keeps points history only as far as the accounting records require, with nothing that identifies the person [CONFIRM lawyer]; a new number keeps the saved cards and points after the usual checks; support and finance see only brand, last 4 and expiry). Docs aligned.
 
+### Vendor portal (step 18, D-167; apps/vendor-portal/CLAUDE.md "Built")
+For the owner:
+- [ ] **Supabase settings for the portal (staging):** Authentication → Attack Protection → turn on CAPTCHA with Turnstile and the staging Turnstile secret; Authentication → Sessions → inactivity timeout 12 hours [CONFIRM]. The portal relies on both: Turnstile is checked only there, and the 12-hour sign-out is the cookie plus this timeout.
+- [ ] **The security pass on the session design** (D-167) before the slice 1 PR merges (Mythos, or Fable if Mythos cannot be selected).
+- [ ] **Before the first deploy (gates):** portal WAF and rate-limit rules in infra/terraform for the portal's hostname (a separate infra PR); and a staging smoke check that a sign-in with a junk Turnstile token is refused (`CAPTCHA_FAILED`), which needs captcha turned on above. The real suite proves Supabase Auth refuses a failed Turnstile check with Cloudflare's always-fail secret, not the staging setting.
+- [ ] **What IP Supabase sees (staging):** every sign-in reaches Supabase Auth from Cloudflare's Worker addresses, so Supabase's own per-IP limits count all vendors together. Check on staging which IP its logs show and whether it can take the client's IP from a forwarded header; until then the portal's own limits (D-167) are the per-person ones.
+
+For Claude (before slice 2, the orders queue):
+- [ ] **P1** an order-booking `VendorPortalApi` export the gateway can route (`listVendorOrders` and the order actions).
+- [ ] **P2** the gateway's staging binding to the vendor portal routes, and the vendor-selector header (D-083) for people on more than one vendor.
+- [ ] **P3** a "who am I" read: role, vendorId, locationIds and vendor status, so the portal can hide what a role cannot do.
+- [ ] Slice 2's inbox polling calls `post(path, body, { background: true })` (src/lib/client.ts), so polling never keeps a session alive (D-167).
+- [ ] From the review of PR #129, tracked: L6 and L7 (as the review lists them); L10, password reset, in a later slice; L13, no action (the review found no escalation).
+- [ ] **Staging deploy:** a `staging` block in apps/vendor-portal/wrangler.jsonc (route, `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, the staging Turnstile site key) and the portal's origin in the gateway's `ALLOWED_ORIGINS`.
+- [ ] packages/ui/CLAUDE.md still says the portals keep VENDOR_PORTAL.md's colours; point it at D-167 (the portal uses the D-065 theme, no blue) and VENDOR_PORTAL.md's Tokens section at packages/ui (Q1).
+- [ ] **Missing backend** for later slices: a vendor order or job detail read; the trades job methods (D-166 Task 3); team management, the sessions list, the activity log, the disputes list, insights; a live channel (Q6: polling first); Web Push (waits for the owner; SECURITY.md forbids service workers today).
+
 ### Legal and company facts
 - [ ] Lawyer reviews and approves the English drafts (the "Hey Dovo legal drafts for lawyer review" document in your claude.ai artifacts), then the French. Send the approved text of each page with its version and effective date (D-064, D-068). Until then every legal page says "Under legal review" and a production build fails.
 - [ ] Fill the drafts' [OWNER] points: company legal name, mailing address, privacy officer, launch provinces, governing law.

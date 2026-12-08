@@ -1,0 +1,553 @@
+/*
+ * The vendor portal's own styles, on the packages/ui tokens only (D-065 theme, D-167): a white
+ * canvas, ink text, 1 px hairlines, 12 px cards, no shadows; lime (--color-cta) only on the one
+ * next step (Astryx Button variant="primary"). No blue anywhere (the owner, 2026-12-08): links,
+ * dots and the focus ring are ink, notices are the soft grey. Fixed rem sizes, no clamp() (the
+ * direction's L22). No colour literal in this file.
+ */
+@layer reset, astryx-base, astryx-theme, hd-components, hd-app;
+
+/*
+ * No blue (D-167): every blue role of the theme (Astryx's accent, link and focus colours, its info
+ * status, and Hey Dovo's wayfinding, tint and message tokens) points at ink or the soft grey, for
+ * the whole page and every nested theme region. In hd-app, the last layer, so it wins over the
+ * theme's own values whatever their selector. Inside the dark (caution) region the same
+ * light-dark() tokens give the light-on-dark values.
+ */
+@layer hd-app {
+  [data-astryx-theme] {
+    --color-accent: var(--color-ink);
+    --color-text-accent: var(--color-ink);
+    --color-icon-accent: var(--color-ink);
+    --color-on-accent: var(--color-canvas);
+    --color-accent-muted: var(--color-soft);
+    --color-info: var(--color-ink);
+    --color-info-muted: var(--color-soft);
+    --focus-outline-color: var(--color-ink);
+    --color-wayfinding: var(--color-ink);
+    --color-wayfinding-strong: var(--color-ink);
+    --color-link-on-dark: var(--color-on-dark);
+    --color-tint: var(--color-soft);
+    --color-message: var(--color-message-reply);
+    --color-text-info: var(--color-ink);
+    --color-icon-info: var(--color-ink);
+    --color-border-info: var(--color-hairline);
+    --color-on-info: var(--color-canvas);
+    --color-on-info-muted: var(--color-ink);
+    /*
+     * Astryx's own neutrals are a blue-tinted grey (rgba(5, 54, 89, …)) that packages/ui does not
+     * set: the selected nav item, hover and pressed overlays and inset rings. Owner's greys only.
+     */
+    --color-neutral: var(--color-soft);
+    --color-overlay-hover: var(--color-soft);
+    --color-overlay-pressed: var(--color-hairline);
+    --color-shadow: transparent;
+    --shadow-inset-hover: inset 0 0 0 2px var(--color-hairline);
+  }
+
+  a {
+    color: var(--color-ink);
+    text-underline-offset: 3px;
+  }
+
+  /* The focus ring: ink, 2 px, 3 px out, on everything (WCAG 2.4.7, 2.4.11). */
+  :focus-visible {
+    outline: var(--focus-width) solid var(--color-ink);
+    outline-offset: var(--focus-offset);
+  }
+}
+
+@layer hd-app {
+  html {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  ::selection {
+    background: var(--color-soft);
+    color: var(--color-ink);
+  }
+
+  .vp-skip {
+    position: absolute;
+    left: 12px;
+    top: -60px;
+    z-index: 10;
+    padding: 10px 16px;
+    border-radius: var(--radius-pill);
+    background: var(--color-ink);
+    color: var(--color-on-dark);
+  }
+
+  .vp-skip:focus {
+    top: 12px;
+  }
+
+  .vp-home {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--size-touch);
+    color: var(--color-ink);
+    text-decoration: none;
+  }
+
+  /* ---- Sign-in screens ---- */
+
+  .vp-auth {
+    min-height: 100dvh;
+    display: grid;
+    grid-template-rows: auto 1fr;
+    padding-inline: max(20px, env(safe-area-inset-left, 0px))
+      max(20px, env(safe-area-inset-right, 0px));
+    padding-bottom: max(24px, env(safe-area-inset-bottom, 0px));
+  }
+
+  .vp-auth__head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 64px;
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+
+  .vp-auth__main {
+    display: grid;
+    align-content: start;
+    padding-top: 24px;
+  }
+
+  .vp-auth__form {
+    width: 100%;
+    max-width: 26rem;
+  }
+
+  /* The sketch above the form on a phone; in the side panel on a wide screen. */
+  .vp-auth__pic {
+    display: block;
+    width: 88px;
+    height: 88px;
+    object-fit: contain;
+    mix-blend-mode: multiply;
+    margin-bottom: 8px;
+    user-select: none;
+    pointer-events: none;
+  }
+
+  /* The panel that says what the portal is for: wide screens only. */
+  .vp-auth__aside {
+    display: none;
+  }
+
+  @media (min-width: 1024px) {
+    .vp-auth {
+      padding-inline: 40px;
+    }
+
+    /* Split screen: the form centred in the left half, the panel the full height of the right. */
+    .vp-auth__main {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      align-content: stretch;
+      gap: 64px;
+      align-items: stretch;
+      padding-top: 16px;
+    }
+
+    .vp-auth__form {
+      align-self: center;
+      justify-self: center;
+      padding-bottom: 64px;
+    }
+
+    .vp-auth__aside {
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+      gap: 12px;
+      padding: 48px;
+      border-radius: var(--radius-card);
+      background: var(--color-soft);
+    }
+
+    .vp-auth__pic {
+      display: none;
+    }
+
+    .vp-auth__art {
+      width: 168px;
+      height: 168px;
+      object-fit: contain;
+      mix-blend-mode: multiply;
+      margin-bottom: 12px;
+      user-select: none;
+      pointer-events: none;
+    }
+
+    .vp-auth__aside-title {
+      margin: 0;
+      max-width: 24ch;
+      font-family: var(--font-display);
+      font-size: 1.75rem;
+      font-weight: 600;
+      line-height: 1.15;
+      letter-spacing: -0.02em;
+      color: var(--color-ink);
+      text-wrap: balance;
+    }
+
+    .vp-auth__aside-body {
+      margin: 0;
+      max-width: 40ch;
+      font-size: 1.0625rem;
+      line-height: 1.5;
+      text-wrap: pretty;
+    }
+  }
+
+  .vp-form {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+  }
+
+  .vp-form__head {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 4px;
+  }
+
+  .vp-kicker {
+    margin: 0;
+    font-size: 0.9375rem;
+  }
+
+  /* The one headline per screen (Funnel Display). */
+  .vp-title {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 2rem;
+    font-weight: 600;
+    line-height: 1.1;
+    letter-spacing: -0.02em;
+    color: var(--color-ink);
+    text-wrap: balance;
+    overflow-wrap: anywhere;
+  }
+
+  .vp-title:focus {
+    outline: none;
+  }
+
+  .vp-lede {
+    margin: 0;
+    font-size: 1.0625rem;
+    line-height: 1.5;
+    text-wrap: pretty;
+  }
+
+  /* The password and code fields: native inputs inside Astryx Field, drawn like Astryx's lg input. */
+  .vp-input {
+    box-sizing: border-box;
+    width: 100%;
+    min-height: var(--size-touch-main);
+    padding: 0 14px;
+    border: 1px solid var(--color-control-border);
+    border-radius: var(--radius-inner);
+    background: var(--color-canvas);
+    color: var(--color-ink);
+    caret-color: var(--color-ink);
+    font-family: var(--font-body);
+    /* 16 px or more: iOS never zooms into the field. */
+    font-size: 1rem;
+    touch-action: manipulation;
+  }
+
+  .vp-input:focus-visible {
+    outline: var(--focus-width) solid var(--color-ink);
+    outline-offset: 0;
+  }
+
+  .vp-input[aria-invalid="true"] {
+    border-color: var(--color-border-error);
+  }
+
+  .vp-input:disabled {
+    background: var(--color-soft);
+  }
+
+  /* The browser's autofill fill is blue: paint over it with the canvas, text in ink. */
+  input:-webkit-autofill,
+  input:-webkit-autofill:hover,
+  input:-webkit-autofill:focus,
+  input:autofill {
+    -webkit-box-shadow: 0 0 0 1000px var(--color-canvas) inset;
+    box-shadow: 0 0 0 1000px var(--color-canvas) inset;
+    -webkit-text-fill-color: var(--color-ink);
+    caret-color: var(--color-ink);
+  }
+
+  .vp-input--code {
+    font-size: 1.5rem;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.4em;
+  }
+
+  .vp-turnstile:empty {
+    display: none;
+  }
+
+  .vp-full,
+  .vp-main-action {
+    width: 100%;
+  }
+
+  .vp-main-action {
+    min-height: var(--size-touch-main);
+    touch-action: manipulation;
+    user-select: none;
+    transition: transform var(--duration-fast) var(--ease-out);
+  }
+
+  .vp-main-action:active {
+    transform: scale(0.96);
+  }
+
+  .vp-help {
+    margin: 4px 0 0;
+    font-size: 0.9375rem;
+    line-height: 1.5;
+    text-wrap: pretty;
+  }
+
+  /* A link in running text is underlined: ink alone does not set it apart (WCAG 1.4.1). */
+  .vp-help a {
+    text-decoration-line: underline;
+    text-decoration-thickness: 1px;
+  }
+
+  /* ---- Signed in ---- */
+
+  .vp-page {
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+    width: 100%;
+    max-width: 60rem;
+    padding: 24px 16px 48px;
+    box-sizing: border-box;
+  }
+
+  @media (min-width: 768px) {
+    .vp-page {
+      padding: 40px 40px 64px;
+    }
+  }
+
+  /* Wide screens: the column centred in the main area, and the empty queue centred in the
+     height left below the store bar, so neither the right nor the bottom sits empty. */
+  @media (min-width: 1024px) {
+    .vp-page {
+      margin-inline: auto;
+      min-height: 100dvh;
+    }
+
+    .vp-queue {
+      display: flex;
+      flex: 1;
+      flex-direction: column;
+    }
+
+    .vp-queue .vp-empty {
+      margin-block: auto;
+    }
+  }
+
+  .vp-store {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding-bottom: 20px;
+    border-bottom: 1px solid var(--color-hairline);
+  }
+
+  .vp-store__status {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin: 4px 0 0;
+    font-size: 1rem;
+    color: var(--color-text);
+  }
+
+  .vp-store__sep {
+    color: var(--color-text-muted);
+  }
+
+  .vp-caution {
+    padding: 16px 20px;
+    border-radius: var(--radius-card);
+    background: var(--color-ink);
+  }
+
+  .vp-caution__text {
+    margin: 0;
+    color: var(--color-on-dark);
+    line-height: 1.5;
+  }
+
+  .vp-note {
+    margin: 0;
+    line-height: 1.5;
+  }
+
+  .vp-section-title {
+    margin: 0 0 8px;
+    font-family: var(--font-body);
+    font-size: 1.125rem;
+    font-weight: 600;
+    color: var(--color-ink);
+  }
+
+  /*
+   * The sketches carry a blue accent stroke from the secure pages; the portal has no blue (D-167),
+   * so they are shown in greys only.
+   */
+  .vp-auth__pic,
+  .vp-auth__art,
+  .vp-empty__art,
+  .vp-state__art {
+    filter: grayscale(1);
+  }
+
+  /* Astryx's largest text input is 36 px; the portal's fields are all 48 px (touch, one rhythm). */
+  .vp-field-lg :has(> input) {
+    min-height: var(--size-touch-main);
+  }
+
+  .vp-field-lg input {
+    font-size: 1rem;
+  }
+
+  /* Sign out sits with the nav items: same left edge, not centred. */
+  .vp-nav-out {
+    justify-content: flex-start;
+  }
+
+  .vp-empty__art,
+  .vp-state__art {
+    display: block;
+    width: 120px;
+    height: 120px;
+    object-fit: contain;
+    mix-blend-mode: multiply;
+    user-select: none;
+    pointer-events: none;
+  }
+
+  .vp-state {
+    padding-top: 48px;
+  }
+
+  .vp-loading__shape {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .vp-sk--kicker {
+    width: 80px;
+    height: 14px;
+  }
+
+  .vp-sk--title {
+    width: min(320px, 70%);
+    height: 32px;
+  }
+
+  .vp-sk--line {
+    width: 160px;
+    height: 16px;
+  }
+
+  /* The signed-in moment (peak-end): one quiet confirmation after the code step, on the soft grey. */
+  .vp-welcome {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-3);
+    padding: var(--space-4) var(--space-5);
+    border: 0;
+    border-radius: var(--radius-card);
+    background: var(--color-soft);
+    animation: vp-arrive var(--duration-medium) var(--ease-out) both;
+  }
+
+  .vp-welcome__icon {
+    flex: none;
+    margin-top: 2px;
+    color: var(--color-ink);
+  }
+
+  .vp-welcome__text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .vp-welcome__title,
+  .vp-welcome__body {
+    margin: 0;
+    line-height: 1.5;
+    text-wrap: pretty;
+  }
+
+  @keyframes vp-arrive {
+    from {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+  }
+
+  /* Pressed and hovered: every control answers (hover only where there is a pointer). */
+  .vp-full {
+    transition: transform var(--duration-fast) var(--ease-out);
+  }
+
+  .vp-full:active {
+    transform: scale(0.96);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .vp-input:hover:not(:disabled, :focus) {
+      border-color: var(--color-ink);
+    }
+  }
+
+  .vp-input {
+    transition: border-color var(--duration-fast) var(--ease-out);
+  }
+
+  .vp-store__name {
+    font-variant-numeric: tabular-nums;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .vp-main-action,
+    .vp-main-action:active,
+    .vp-full,
+    .vp-full:active {
+      transition: none;
+      transform: none;
+    }
+
+    .vp-welcome {
+      animation-name: vp-fade;
+    }
+
+    @keyframes vp-fade {
+      from {
+        opacity: 0;
+      }
+    }
+  }
+}
