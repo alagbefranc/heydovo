@@ -85,6 +85,20 @@ export function memoryStore() {
     holdByPaymentIntent: (pi) => copy(s.holds.find((h) => h.stripePaymentIntentId === pi)),
     openHoldCount: (userId) =>
       s.holds.filter((h) => h.userId === userId && h.status === "held").length,
+    // As HOLDS_LAPSING_SQL: held authorisations by when they lapse, in (after, until], then id;
+    // never a booking's PIN hold (charged off-session after its lapse, D-089 item 3).
+    lapsingHolds: (after, until, lifeMs, limit) =>
+      s.holds
+        .filter(
+          (h) =>
+            h.status === "held" &&
+            (h.kind === "link_auth" || (h.kind === "card" && h.refType === "order")),
+        )
+        .map((h) => ({ h, at: h.captureBefore?.getTime() ?? h.createdAt.getTime() + lifeMs }))
+        .filter(({ at }) => at > +after && at <= +until)
+        .sort((a, b) => a.at - b.at || (a.h.id < b.h.id ? -1 : a.h.id > b.h.id ? 1 : 0))
+        .slice(0, limit)
+        .map(({ h }) => copy(h)),
     insertHold(row) {
       if (s.holds.some((h) => h.id === row.id)) throw new Error("duplicate hold");
       if (

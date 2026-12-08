@@ -3,6 +3,7 @@ import type { KnownErrorCode } from "@heydovo/contracts";
 
 import { getChargebackCase, submitChargebackEvidence } from "./chargebacks";
 import type { Deps } from "./deps";
+import { alertLapsingHolds } from "./lapse";
 import { AppError } from "./lib/errors";
 import { createPaymentLink, getCheckoutUrl, getPaymentSession, sweepLinks } from "./links";
 import {
@@ -159,6 +160,12 @@ export function createHandlers(deps: Deps) {
     runDaily: (correlationId: string) => runDaily(deps, deps.logger(correlationId)),
     /** Every minute: open links on our pay page past their expiry are voided (D-152). */
     sweepLinks: (correlationId: string) => sweepLinks(deps, correlationId),
+    /**
+     * Every minute, at the cron's scheduled time: authorisations still held within 48 hours of
+     * their lapse, and once a day those past it, told to ops (D-165).
+     */
+    alertLapsingHolds: (correlationId: string, at: number) =>
+      alertLapsingHolds(deps, correlationId, at),
   };
 }
 

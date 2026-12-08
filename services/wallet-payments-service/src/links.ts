@@ -3,6 +3,7 @@ import type { RefType } from "@heydovo/contracts";
 
 import { DAY_MS, emit, keyedWrite, stableId, SYSTEM } from "./deps";
 import type { Deps } from "./deps";
+import { AUTH_WINDOW_MS } from "./lapse";
 import { linkPaidLines } from "./ledger";
 import { stripeRefusal } from "./payments";
 import { refuse } from "./refuse";
@@ -28,8 +29,6 @@ import type { HoldRow, LinkRow, Part, Tx } from "./store";
 const SESSION_MS = 31 * 60_000;
 /** Declines on one link before its PaymentIntent is cancelled (card testing, D-152). */
 export const LINK_MAX_FAILURES = 5;
-/** A card authorisation lasts about 7 days (customer-initiated, Stripe's default window). */
-const AUTH_WINDOW_MS = 7 * DAY_MS;
 
 async function newSession(
   deps: Deps,

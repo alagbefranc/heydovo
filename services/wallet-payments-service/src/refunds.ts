@@ -11,7 +11,7 @@ import type { Deps } from "./deps";
 import { ACCOUNT, linkReturnedLines, refundLines } from "./ledger";
 import type { Line } from "./ledger";
 import { POINT_CENTS, pointsBackBeforeCharge, pointsBackOnRefund } from "./points";
-import { clawbackAt, returnPoints } from "./payments";
+import { clawbackAt, returnPoints, voidAuthorisation } from "./payments";
 import { refuse } from "./refuse";
 import type { HoldRow } from "./store";
 
@@ -173,6 +173,10 @@ export async function refund(
               idempotencyKey: `wallet:refund:${refundId}:${h.id}`,
               refundId,
             });
+          } else if (cents === h.amountCents && h.kind === "link_auth") {
+            // order-booking gives a link-paid order back by refund, before the charge too: a link
+            // authorisation Stripe already let lapse is recorded as voided (D-152 amendment).
+            await voidAuthorisation(deps, h, `wallet:refund-cancel:${h.id}`, correlationId);
           } else if (cents === h.amountCents) {
             await deps.stripe.cancelPaymentIntent(
               h.stripePaymentIntentId ?? "",

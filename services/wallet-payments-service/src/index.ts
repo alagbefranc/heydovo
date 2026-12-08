@@ -3,6 +3,7 @@ import type { RpcStub } from "@heydovo/sdk";
 
 import { authSecurityFrom } from "./auth-security";
 import { Config } from "./config";
+import { everyMinute } from "./cron";
 import { hyperdriveConnect, postgresDb, postgresStore } from "./db";
 import type { Deps } from "./deps";
 import { createHandlers } from "./handlers";
@@ -376,25 +377,18 @@ export default {
   },
 
   /**
-   * Every minute the sweep of expired links on our pay page (D-152) and the outbox publisher; at
-   * DAILY_CRON first the daily job, points expiry (D-089 item 7). Payouts are started by
-   * admin-service for now.
+   * Every minute the sweep of expired links on our pay page (D-152), the lapse alert (D-165) and
+   * the outbox publisher; at DAILY_CRON first the daily job, points expiry (D-089 item 7). Payouts
+   * are started by admin-service for now.
    */
   async scheduled(controller, env): Promise<void> {
     const correlationId = uuidv7();
     const log = createLogger({ service: serviceNameOf(env), correlationId });
     try {
       if (controller.cron === DAILY_CRON) await h(env).runDaily(correlationId);
-      else {
-        // Logged, not thrown: the publisher below still runs (it needs no Stripe configuration).
-        try {
-          await h(env).sweepLinks(correlationId);
-        } catch (error) {
-          log.warn("link_sweep_failed", {
-            errorType: error instanceof Error ? error.name : typeof error,
-          });
-        }
-      }
+      // The sweep and the lapse alert, each logged, not thrown: the publisher below still runs (it
+      // needs no Stripe configuration). The alert's minute is the cron's own (src/cron.ts).
+      else await everyMinute(() => h(env), controller.scheduledTime, correlationId, log);
     } finally {
       // Logged, not thrown: a daily job's own error is never hidden by a failed publish.
       await publishNow(env, log).catch((error: unknown) => {

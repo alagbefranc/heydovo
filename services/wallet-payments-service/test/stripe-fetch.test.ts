@@ -265,6 +265,38 @@ describe("the Stripe adapter (plain fetch)", () => {
     ).rejects.toMatchObject({ failure: "invalid" });
   });
 
+  it("cancelling a PaymentIntent Stripe already cancelled (a lapsed authorisation) is Stripe's 400 `payment_intent_unexpected_state`: invalid, with that code and none of Stripe's message", async () => {
+    // Stripe's answer (docs.stripe.com/error-codes, `payment_intent_unexpected_state`: "The
+    // PaymentIntent's state was incompatible with the operation you were trying to perform").
+    const cancelled = fakeFetch(
+      () =>
+        new Response(
+          JSON.stringify({
+            error: {
+              type: "invalid_request_error",
+              code: "payment_intent_unexpected_state",
+              message:
+                "You cannot cancel this PaymentIntent because it has a status of canceled. Only a PaymentIntent with one of the following statuses may be canceled: requires_payment_method, requires_capture, requires_confirmation, requires_action, processing.",
+            },
+          }),
+          { status: 400 },
+        ),
+    );
+    const error = await cancelled.stripe
+      .cancelPaymentIntent("pi_12345678", "wallet:release:k-12345678")
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(StripeError);
+    expect(error).toMatchObject({
+      failure: "invalid",
+      stripeCode: "payment_intent_unexpected_state",
+    });
+    expect((error as Error).message).not.toMatch(/canceled/);
+    expect(cancelled.seen[0]).toMatchObject({
+      method: "POST",
+      url: "https://api.stripe.com/v1/payment_intents/pi_12345678/cancel",
+    });
+  });
+
   it("refuses an id that would change the path", async () => {
     const f = fakeFetch(() => ok({}));
     await expect(
