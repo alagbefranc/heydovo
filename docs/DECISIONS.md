@@ -1755,3 +1755,13 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Approved under the standing instruction; contract built (branch `claude/bookings-pr1-contracts`), behaviour not built.
 
 - **Item 10 amended (2026-12-08, the owner's standing instruction of 2026-12-08, recommended option):** order-booking's `TO_VENDOR_SERVICE` producer binding ships first, in its own PR (#131), instead of in one merge with the contract line and vendor-service's consumer. Binding before naming is the safe order under the publisher rule: an unused binding routes nothing, while a named consumer without a binding holds the event. Its unit test also checks each binding's queue is `heydovo-<env>-<consumer>` (from #131's review).
+
+### D-172 The link-consumptions table and the calendar-slot index (infra/db, 0042 and 0043) (2026-12-08)
+- **Question:** D-170 item 4 left open (the PR 3b review's M3) that `consumeSecureLinks` keeps no record of its key, so a retry delivered after a revised price was minted uses up the revised page too; storing the key needs a migration. PR 3c's review asked for an index on `vendors.calendar_slots (booking_id)`. The table's exact shape was not settled.
+- **Decision** (the owner's standing instruction of 2026-12-08 (recommended option), each taken by Claude while the owner was away; for the owner to confirm):
+  1. **`authsec.link_consumptions`, keyed per user:** primary key `(user_id, idempotency_key)`, as every authsec key is scoped to its owner (`staff_id`, `phone_e164`, `issued_by`); the key's shape is authsec's (`^[A-Za-z0-9._:-]{8,128}$`). One user's key never answers for another.
+  2. **Exactly the contract's input:** `purpose` only `final_price`, `ref_type` only `booking`, `ref_id` required; `consumed` (the first answer) ≥ 0, `created_at`. A new purpose widens the check in a later, additive migration.
+  3. **Read and add only:** RLS forced; two policies for `svc_auth_app` as actor kind `system` (select, insert), as `command_signals`; UPDATE and DELETE revoked, so a kept answer never changes. No other role has any right.
+  4. **No retention now:** like the other key tables, "retention is a later job, §22".
+  5. **The index:** `vendors.calendar_slots_booking` on `booking_id` where it is set (a free slot has none), not unique (the schema does not say one booking holds one slot).
+- **Status:** Built (branch `claude/migrations-link-consumptions`; pgTAP 42 and 43); the auth-security PR that uses the table is next (docs/PENDING.md). "Database (staging)" applies both before it deploys.
