@@ -60,6 +60,7 @@
       { "binding": "TO_NOTIFICATION", "queue": "heydovo-local-notification-service" },
       { "binding": "TO_REVIEWS_DISPUTES", "queue": "heydovo-local-reviews-disputes-service" },
       { "binding": "TO_USER_SERVICE", "queue": "heydovo-local-user-service" },
+      { "binding": "TO_VENDOR_SERVICE", "queue": "heydovo-local-vendor-service" },
     ],
     "consumers": [
       {
@@ -129,6 +130,7 @@
           { "binding": "TO_NOTIFICATION", "queue": "heydovo-staging-notification-service" },
           { "binding": "TO_REVIEWS_DISPUTES", "queue": "heydovo-staging-reviews-disputes-service" },
           { "binding": "TO_USER_SERVICE", "queue": "heydovo-staging-user-service" },
+          { "binding": "TO_VENDOR_SERVICE", "queue": "heydovo-staging-vendor-service" },
         ],
         "consumers": [
           {
