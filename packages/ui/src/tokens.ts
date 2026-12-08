@@ -18,7 +18,8 @@ export const colorTokens = {
   "--color-canvas": ["#FFFFFF", "#0F0F0F"],
   "--color-surface": ["#FFFFFF", "#222222"],
   "--color-soft": ["#EFEFEF", "#222222"],
-  "--color-tint": ["#E6F1FF", "#222222"],
+  /** Was a light blue; the soft grey since D-178 (no blue). */
+  "--color-tint": ["#EFEFEF", "#222222"],
   "--color-ink": ["#0F0F0F", "#0F0F0F"],
   "--color-ink-raised": ["#222222", "#222222"],
   // Text
@@ -29,21 +30,23 @@ export const colorTokens = {
   "--color-on-dark": ["#FFFFFF", "#FFFFFF"],
   "--color-on-dark-muted": ["#B2B2B2", "#B2B2B2"],
   // Lines
-  "--color-hairline": ["#DBDBDB", "rgba(255, 255, 255, 0.12)"],
+  /** See-through ink (D-178): on white it lands on the old #DBDBDB, and it blends over any fill. */
+  "--color-hairline": ["rgba(0, 0, 0, 0.14)", "rgba(255, 255, 255, 0.12)"],
   "--color-control-border": ["#4C4C4C", "#898989"],
-  // Accents: the role is part of the token.
-  /** Dots, drawn marks, small icons: never text, never a fill (4.2:1 on white). */
-  "--color-wayfinding": ["#0C76FE", "#0C76FE"],
+  // Accents: the role is part of the token. No blue anywhere (D-178): these roles are ink on
+  // light surfaces and white in the dark set; the names stay so the apps' CSS keeps working.
+  /** Dots, drawn marks, small icons. */
+  "--color-wayfinding": ["#0F0F0F", "#FFFFFF"],
   /** Link text and the focus ring. */
-  "--color-wayfinding-strong": ["#0164E3", "#3A90FE"],
-  /** Links and the focus ring inside the dark chapter. */
-  "--color-link-on-dark": ["#3A90FE", "#3A90FE"],
+  "--color-wayfinding-strong": ["#0F0F0F", "#FFFFFF"],
+  /** Links and the focus ring on a dark surface. */
+  "--color-link-on-dark": ["#FFFFFF", "#FFFFFF"],
   /** The one conversion action per screen ("Text Dovo"). Never a background, icon or hover elsewhere. */
   "--color-cta": ["#DCF58F", "#DCF58F"],
   "--color-on-cta": ["#0F0F0F", "#0F0F0F"],
   "--color-cta-pressed": ["#CDE87C", "#CDE87C"],
   // Conversation mock-up only
-  "--color-message": ["#E6F1FF", "#222222"],
+  "--color-message": ["#EFEFEF", "#222222"],
   "--color-message-reply": ["#EFEFEF", "#222222"],
 } as const satisfies Record<`--color-${string}`, ColorPair>;
 
