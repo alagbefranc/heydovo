@@ -1,0 +1,196 @@
+"use client";
+
+import { AppShell } from "@astryxdesign/core/AppShell";
+import { Button } from "@astryxdesign/core/Button";
+import { DropdownMenu } from "@astryxdesign/core/DropdownMenu";
+import { SideNav, SideNavItem } from "@astryxdesign/core/SideNav";
+import { StatusDot } from "@astryxdesign/core/StatusDot";
+import { Text } from "@astryxdesign/core/Text";
+import { Wordmark } from "@heydovo/ui";
+import { type ReactNode, useState } from "react";
+
+import { post } from "../lib/client";
+import { type Lang, MESSAGES, SUPPORT_EMAIL } from "../lib/i18n";
+import type { Portal } from "../lib/setup";
+
+/** The account pill's store: its name and whether it takes orders (display only). */
+export interface Account {
+  name: string;
+  place: string | undefined;
+  state: "open" | "paused" | "notOpen";
+}
+
+/** Line icons in ink (currentColor), 20 px, decorative: Astryx's set has none of these glyphs. */
+const glyph = (d: string): ReactNode => (
+  <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true" className="vp-glyph">
+    <path d={d} />
+  </svg>
+);
+const HOME = glyph("M3.5 8.5 10 3l6.5 5.5V16a1 1 0 0 1-1 1H12v-5H8v5H4.5a1 1 0 0 1-1-1V8.5Z");
+const MAIN = glyph("M4 4.5h12v11H4zM4 8h12M7.5 11h5");
+const CATALOGUE = glyph("M4 4h5v5H4zM11 4h5v5h-5zM4 11h5v5H4zM11 11h5v5h-5z");
+const MORE = glyph("M3.5 6h13M3.5 10h13M3.5 14h13");
+
+/**
+ * The app shell, GlossGenius's pattern (D-180, mapping §2): a full-height soft sidebar with the ink
+ * wordmark, the account pill under it (store · city · status; it opens Help and Sign out), then
+ * the menu, and the page in white beside it. The niche's main item (Orders, Jobs or Calendar,
+ * src/lib/setup.ts) and Catalogue show disabled until their pages exist. On the phone the sidebar
+ * is a drawer, the pill heads the page, and a 4-item bottom bar: Home, the main item, Catalogue,
+ * More (which opens the drawer).
+ */
+export function PortalShell({
+  lang,
+  account,
+  setup,
+  menu,
+  children,
+}: {
+  lang: Lang;
+  account: Account | undefined;
+  /** Get started's steps done and in all, while it shows; undefined once approved. */
+  setup: { done: number; total: number } | undefined;
+  /** The niche's main menu item (Orders before the answer). */
+  menu: Portal["menu"];
+  children: ReactNode;
+}): ReactNode {
+  const t = MESSAGES[lang];
+  const [leaving, setLeaving] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const home = `/${lang}`;
+  const main = t[menu ?? "navOrders"];
+
+  const signOut = async (): Promise<void> => {
+    setLeaving(true);
+    const answer = await post("/auth/sign-out");
+    // Signed out here either way; say so honestly when the server could not end the session.
+    window.location.assign(`/${lang}/sign-in?r=${answer.ok ? "out" : "out-local"}`);
+  };
+
+  const pill =
+    account === undefined ? null : (
+      <AccountMenu
+        lang={lang}
+        account={account}
+        leaving={leaving}
+        onSignOut={() => {
+          void signOut();
+        }}
+      />
+    );
+
+  const nav = (
+    <SideNav
+      className="vp-side"
+      aria-label={t.navLabel}
+      header={
+        <div className="vp-side__head">
+          <a className="vp-home" href={home}>
+            <Wordmark />
+          </a>
+          {pill}
+        </div>
+      }
+    >
+      {setup === undefined ? (
+        <SideNavItem label={t.navHome} href={home} icon={HOME} isSelected />
+      ) : (
+        <SideNavItem
+          label={t.navGetStarted}
+          href={home}
+          icon={
+            <span className="vp-count" aria-hidden="true">
+              {setup.done}/{setup.total}
+            </span>
+          }
+          isSelected
+        />
+      )}
+      <SideNavItem label={main} icon={MAIN} isDisabled />
+      <SideNavItem label={t.navCatalogue} icon={CATALOGUE} isDisabled />
+    </SideNav>
+  );
+
+  return (
+    <>
+      <AppShell
+        className="vp-shell"
+        variant="elevated"
+        height="auto"
+        sideNav={nav}
+        mobileNav={{ hasToggle: false, isOpen: menuOpen, onOpenChange: setMenuOpen }}
+      >
+        {pill === null ? null : <div className="vp-pill-row">{pill}</div>}
+        {children}
+      </AppShell>
+      <nav className="vp-bottom" aria-label={t.navMenu}>
+        <Button
+          className="vp-bottom__item is-current"
+          label={t.navHome}
+          variant="ghost"
+          icon={HOME}
+          href={home}
+          aria-current="page"
+        />
+        <Button className="vp-bottom__item" label={main} variant="ghost" icon={MAIN} isDisabled />
+        <Button
+          className="vp-bottom__item"
+          label={t.navCatalogue}
+          variant="ghost"
+          icon={CATALOGUE}
+          isDisabled
+        />
+        <Button
+          className="vp-bottom__item"
+          label={t.navMore}
+          variant="ghost"
+          icon={MORE}
+          aria-expanded={menuOpen}
+          onClick={() => {
+            setMenuOpen(true);
+          }}
+        />
+      </nav>
+    </>
+  );
+}
+
+/** The account pill (store · city, then Open / Paused / Not open yet); it opens Help and Sign out. */
+function AccountMenu({
+  lang,
+  account,
+  leaving,
+  onSignOut,
+}: {
+  lang: Lang;
+  account: Account;
+  leaving: boolean;
+  onSignOut: () => void;
+}): ReactNode {
+  const t = MESSAGES[lang];
+  const state =
+    account.state === "open"
+      ? t.pillOpen
+      : account.state === "paused"
+        ? t.pillPaused
+        : t.pillNotOpen;
+  return (
+    <DropdownMenu
+      renderTrigger={(props) => (
+        <button {...props} type="button" className="vp-pill">
+          <Text as="span" weight="semibold" className="vp-pill__name">
+            {account.place === undefined ? account.name : `${account.name} · ${account.place}`}
+          </Text>
+          <span className="vp-pill__state">
+            <StatusDot variant={account.state === "open" ? "accent" : "neutral"} label={state} />
+            <span>{state}</span>
+          </span>
+        </button>
+      )}
+      items={[
+        { label: t.help, href: `mailto:${SUPPORT_EMAIL}` },
+        { label: leaving ? t.signingOut : t.signOut, onClick: onSignOut, isDisabled: leaving },
+      ]}
+    />
+  );
+}

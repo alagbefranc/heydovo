@@ -176,10 +176,13 @@ test("signing out ends the session at Supabase Auth too", async ({ page, context
   // The cookie holds the idle deadline, then the token.
   const refresh = before["__Host-vp-rt"]?.value.replace(/^\d+\./, "");
   expect(refresh).toMatch(/^[^.]+$/);
-  // On a phone the side nav (and sign out) is in AppShell's drawer.
-  const menu = page.getByRole("button", { name: "Open navigation" });
-  if (await menu.isVisible()) await menu.click();
-  await page.getByRole("button", { name: en.signOut }).click();
+  // Sign out is in the account pill's menu (the sidebar's, or the page's on a phone).
+  await page
+    .getByRole("button", { name: /Corner Market/ })
+    .filter({ visible: true })
+    .first()
+    .click();
+  await page.getByRole("menuitem", { name: en.signOut }).click();
   await expect(page).toHaveURL(/\/en\/sign-in\?r=out$/, { timeout: 30_000 });
   await expect(page.getByText(en.noticeOut)).toBeVisible();
   expect(await sessionCookies(context)).toEqual({});
@@ -287,15 +290,17 @@ test("a link from another site lands signed in, through one same-origin bounce (
 
 test("the 31st auth request in a minute from one client is refused (review H1)", async ({
   page,
-}) => {
-  // Wrong passwords for different (made-up) accounts: only the per-IP limit can refuse.
+}, info) => {
+  // Wrong passwords for different (made-up) accounts: only the per-IP limit can refuse. Each
+  // project is its own client: the two run at once and would otherwise share one budget.
+  const ip = info.project.name === "chromium-mobile-390" ? "10.255.255.31" : "10.255.255.32";
   const statuses: number[] = [];
   for (let i = 0; i < 31; i += 1) {
     const res = await page.request.post("/auth/sign-in", {
       headers: {
         origin: `http://localhost:${String(REAL_PORT)}`,
         "content-type": "application/json",
-        "cf-connecting-ip": "10.255.255.31",
+        "cf-connecting-ip": ip,
       },
       data: {
         email: `nobody-${String(i)}@example.com`,
@@ -439,6 +444,8 @@ test("five wrong codes end on the locked-out panel (redesign)", async ({ page })
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.lockedTitle, {
     timeout: 30_000,
   });
+  // The panel is server-rendered after the redirect: a click before hydration does nothing.
+  await page.waitForLoadState("networkidle");
   await page.getByRole("button", { name: en.signInAgain }).click();
   await expect(page.getByLabel(en.emailLabel)).toBeFocused();
 });

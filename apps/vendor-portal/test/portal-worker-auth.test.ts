@@ -158,6 +158,18 @@ describe("H1: rate limits on /auth/*", () => {
     expect(env.VP_AUTH_IP_LIMIT.keys.every((k) => k === "ip|203.0.113.7")).toBe(true);
   });
 
+  it("counts apply per client IP too (the gateway sees no client IP through the binding)", async () => {
+    env.VP_AUTH_IP_LIMIT = new Limiter(1);
+    const session = `${COOKIES.access}=${token("aal2", "s-1")}; ${rt("rt-1")}`;
+    expect((await post("/api/vendor-service/apply", {}, session)).status).toBe(200);
+    const res = await post("/api/vendor-service/apply", {}, session);
+    expect(res.status).toBe(429);
+    expect((await errorOf(res)).code).toBe("RATE_LIMITED");
+    expect(gatewayCalls).toBe(1);
+    // Reads are not counted.
+    expect((await post("/api/vendor-service/getVendor", {}, session)).status).toBe(200);
+  });
+
   it("counts sign-in per account under a hash, never the address", async () => {
     env.VP_AUTH_ACCOUNT_LIMIT = new Limiter(1);
     const body = { email: "Owner@Example.com ", password: "pw", turnstileToken: "t" };

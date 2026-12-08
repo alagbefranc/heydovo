@@ -12,13 +12,18 @@ export const REAL_PORT = 8790;
  * them sharing 127.0.0.1's 30 a minute.
  */
 export async function asOwnClient(context: BrowserContext, testId: string): Promise<void> {
-  let h = 7;
-  for (const ch of testId) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  const ip = `10.${String((h >>> 16) & 255)}.${String((h >>> 8) & 255)}.${String(h & 255)}`;
+  const ip = clientIp(testId);
   // Only on requests to the portal: Turnstile's own requests must go out untouched.
   await context.route(`http://localhost:${String(REAL_PORT)}/**`, (route) =>
     route.continue({ headers: { ...route.request().headers(), "cf-connecting-ip": ip } }),
   );
+}
+
+/** A made-up 10.x client IP, the same for the same key. */
+function clientIp(key: string): string {
+  let h = 7;
+  for (const ch of key) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return `10.${String((h >>> 16) & 255)}.${String((h >>> 8) & 255)}.${String(h & 255)}`;
 }
 
 /** A TOTP code (RFC 6238: HMAC-SHA1, 30 s, 6 digits) for a base32 secret, as an authenticator app makes it. */
@@ -72,7 +77,12 @@ function cookieHeader(res: Response, previous = ""): string {
  * Supabase Auth here checks it with Cloudflare's always-pass secret). Returns the Cookie header.
  */
 export async function signInByApi(origin: string, person: Person): Promise<string> {
-  const headers = { origin, "content-type": "application/json" };
+  // Each person signs in as their own client: quick sign-ins would share 127.0.0.1's 30 a minute.
+  const headers = {
+    origin,
+    "content-type": "application/json",
+    "cf-connecting-ip": clientIp(person.email),
+  };
   const first = await fetch(`${origin}/auth/sign-in`, {
     method: "POST",
     headers,
@@ -95,4 +105,25 @@ export async function signInByApi(origin: string, person: Person): Promise<strin
   if (!second.ok)
     throw new Error(`verify answered ${String(second.status)} ${await second.text()}`);
   return cookieHeader(second, pending);
+}
+
+/** Signed in through the portal's own routes, then the session cookies put in the browser. */
+export async function signedIn(context: BrowserContext, person: Person): Promise<void> {
+  const origin = `http://localhost:${String(REAL_PORT)}`;
+  const header = await signInByApi(origin, person);
+  await context.addCookies(
+    header.split("; ").map((pair) => {
+      const at = pair.indexOf("=");
+      return {
+        name: pair.slice(0, at),
+        value: pair.slice(at + 1),
+        // Chromium refuses a __Host- cookie given by url; by domain and path "/" it takes it.
+        domain: "localhost",
+        path: "/",
+        httpOnly: true,
+        secure: true,
+        sameSite: "Strict" as const,
+      };
+    }),
+  );
 }

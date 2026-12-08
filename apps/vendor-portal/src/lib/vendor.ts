@@ -15,13 +15,17 @@ export interface StoreSummary {
   city: string | undefined;
   /** The first location's own pause (new orders off), set by the store. */
   paused: boolean;
+  /** The first location has opening hours (Get started's "Where and when", D-180). */
+  hasHours: boolean;
+  /** The store's categories: which portal it gets (src/lib/setup.ts portalOf). */
+  categories: string[];
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
 
 export function readVendor(answer: unknown): StoreSummary | undefined {
   if (!isRecord(answer)) return undefined;
-  const { displayName, status, kind, locations } = answer;
+  const { displayName, status, kind, locations, categories } = answer;
   if (typeof displayName !== "string" || displayName === "") return undefined;
   if (!STATUSES.includes(status as VendorStatus)) return undefined;
   if (kind !== "product" && kind !== "service") return undefined;
@@ -35,5 +39,9 @@ export function readVendor(answer: unknown): StoreSummary | undefined {
     kind,
     city,
     paused: isRecord(first) && first["paused"] === true,
+    hasHours: isRecord(first) && Array.isArray(first["hours"]) && first["hours"].length > 0,
+    categories: Array.isArray(categories)
+      ? categories.filter((c): c is string => typeof c === "string")
+      : [],
   };
 }
