@@ -761,3 +761,46 @@ describe("races: approve, cancel and the wait's end on one booking (§17)", () =
     expect(refunds(t)).toEqual([]);
   });
 });
+
+describe("no cancel once the work started (D-185): only a dispute", () => {
+  const cancelBy = (t: T, d: DraftOut, by: string, confirm: boolean) =>
+    (by === "system" ? t.h.cancel : t.h.cancelAs([by]))(
+      { refId: d.draftId, by, reason: "x", confirm, idempotencyKey: key(`cancel-${by}`) },
+      meta(),
+    );
+
+  it.each(["STARTED", "FINAL_QUOTE_PENDING", "FINAL_APPROVED", "DONE", "COMPLETED"])(
+    "%s: the customer's, staff's, the system's and the pro's cancel and the late-cancel PIN change nothing",
+    async (status) => {
+      const t = setup();
+      const d = await started(t);
+      booking(t, d.draftId).status = status;
+      const before = history(t, d.draftId).length;
+      for (const by of ["user", "staff", "system"]) {
+        for (const confirm of [false, true]) {
+          // The state now, so the caller can point the customer to a dispute.
+          expect(await refusal(cancelBy(t, d, by, confirm))).toMatchObject({
+            code: "INVALID_TRANSITION",
+            details: { current: status, ref: d.ref },
+          });
+        }
+      }
+      expect((await refusal(pro(t, d, "VENDOR_CANCELLED"))).code).toBe("INVALID_TRANSITION");
+      await t.deliver(authSecurityEvents["pin.verified"], {
+        userId: USER,
+        linkId: uuidv7(t.now()),
+        approvalId: APPROVAL,
+        refType: "booking",
+        refId: d.draftId,
+        amountCents: d.totals.totalCents,
+        summaryHash: d.summaryHash,
+        purpose: "late_cancel",
+      });
+      expect(booking(t, d.draftId).status).toBe(status);
+      expect(history(t, d.draftId)).toHaveLength(before);
+      expect(captures(t)).toEqual([]);
+      expect(refunds(t)).toEqual([]);
+      expect(t.events("booking.cancelled")).toEqual([]);
+    },
+  );
+});

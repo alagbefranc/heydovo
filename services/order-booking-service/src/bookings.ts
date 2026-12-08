@@ -3,7 +3,7 @@ import type { BookingDraft, orderBookingMethods, RefundReasonKind } from "@heydo
 import type { z } from "zod";
 
 import { HOLD_CANCEL_AFTER_MS } from "./deadline";
-import { claimKey, emit, keyed, recordKey, remoteCode, SYSTEM } from "./deps";
+import { claimKey, conflict, emit, keyed, recordKey, remoteCode, SYSTEM } from "./deps";
 import { differencePayment, endCalloutOnly } from "./final";
 import type { Deps, EnvelopeActor, Key, Mover } from "./deps";
 import { linkKey, underLease } from "./lease";
@@ -673,7 +673,8 @@ const DAY = 24 * 60 * MINUTE;
  * VENDOR_CANCELLED once the pro set off: the machine has no CANCELLED from ON_THE_WAY); the
  * customer's free while BOOKED and either 24 hours or more before the slot or the booking was made
  * less than 24 hours before it (same-day, item 16), otherwise late: nothing back
- * (CANCELLED_LATE, item 6). Anything else cannot be cancelled here.
+ * (CANCELLED_LATE, item 6). Anything else cannot be cancelled: once the work started (STARTED and
+ * on) by nobody, only a dispute (D-185).
  */
 function cancelTerms(booking: BookingRow, by: string, now: number, bookedAt: number | undefined) {
   const total = booking.totals.totalCents;
@@ -750,7 +751,8 @@ export async function cancelBooking(
       const events = await tx.statusEvents("booking", booking.id);
       const bookedAt = events.find((e) => e.to === "BOOKED")?.at.getTime();
       const terms = cancelTerms(booking, input.by, deps.now(), bookedAt);
-      if (terms === undefined) throw refuse("INVALID_TRANSITION");
+      // Started or ended: no cancel, only a dispute (D-185); the state now tells the caller which.
+      if (terms === undefined) return conflict(tx, booking, "booking");
       const shown = { refundCents: terms.refundCents, keptCents: terms.keptCents };
       if (!input.confirm) return { cancelled: false, ...shown };
       // Late: made on the late-cancel page with the PIN (D-079), never here (src/orders.ts `cancel`).

@@ -43,8 +43,9 @@ const ALLOWED: Record<MachineKind, Record<string, string[]>> = {
     ON_THE_WAY: ["STARTED", "CANCELLED_LATE", "VENDOR_CANCELLED", "NO_SHOW"],
     // D-166 items 5, 19, 21 (order-booking C): a decline goes back for the one revision; a wait
     // that ends with no price agreed and paid ends in DONE with the approved call-out alone.
+    // No cancel once the work started (D-185): only a dispute.
     STARTED: ["FINAL_QUOTE_PENDING", "DONE"],
-    FINAL_QUOTE_PENDING: ["FINAL_APPROVED", "STARTED", "DONE", "CANCELLED_LATE"],
+    FINAL_QUOTE_PENDING: ["FINAL_APPROVED", "STARTED", "DONE"],
     FINAL_APPROVED: ["DONE"],
     DONE: ["COMPLETED"],
   },
