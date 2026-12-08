@@ -458,6 +458,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Open (for the owner, at step 6):** contracts list messaging-gateway as the only producer of `security.secret_exposed`, while docs/ALGORITHMS.md §15 has auth-security emit it after a re-check confirms a PIN; settle the producers (and, if auth-security emits it, whether it travels in a lane).
 - **To build with the services:** each receiver's consumer refuses lane-only event types on its ordinary inbox (packages/sdk consumer helper, with a test), and the allow-list check (step 3d) covers the lanes; auth-security's re-check consumer retries for up to 12 hours (step 6).
 - **Status:** Applied (the consumer checks are built with the services and step 3d).
+- **Aligned 2026-12-08 under D-052 (the freeze lane's review, L3):** docs/THREAT_MODEL.md writes down the lanes' boundary (boundary 18: unsigned messages trusted by their queue, the sender allow-list, and API tokens that can send to a queue outside it) and a spoofing row for a forged or replayed `security.block_set` on the wallet's lane (D-152 amendment, D-164), with the mitigations already built. No new rule.
 
 ## 2026-11-30, ninth round (open items)
 

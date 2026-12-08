@@ -3,6 +3,7 @@ import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 
 import { LANE_BINDINGS, routes } from "../src/publisher";
+import workflowText from "../../../.github/workflows/deploy-staging.yml?raw";
 import wranglerText from "../wrangler.jsonc?raw";
 
 /**
@@ -66,6 +67,21 @@ describe("the publisher's routes (from the contracts)", () => {
     const routed = routes(env as unknown as Record<string, unknown>);
     for (const [type, def] of Object.entries(authSecurityEvents)) {
       expect(routed[type], type).toHaveLength(def.consumers.length);
+    }
+  });
+
+  it("deploys to staging with Wrangler's resource creation off, so a missing lane fails the deploy (deploy-staging.yml)", () => {
+    // Wrangler 4.165 creates a missing producer queue on deploy unless `--experimental-provision`
+    // is false: deployed before Terraform's apply, this Worker would make its lanes outside
+    // Terraform (default retention, then a failed apply). Every staging deploy carries the flag.
+    // Each deploy step's command (matched by its arguments: scripts/check-bindings.mjs reads any
+    // line that names the tool with its deploy command as a call to it).
+    const deploys = [...workflowText.matchAll(/^\s*run: .*\bdeploy (--env staging\b.*)$/gm)].map(
+      (m) => m[1]?.trim(),
+    );
+    expect(deploys.length).toBeGreaterThanOrEqual(16);
+    for (const args of deploys) {
+      expect(args).toBe("--env staging --experimental-provision=false");
     }
   });
 });

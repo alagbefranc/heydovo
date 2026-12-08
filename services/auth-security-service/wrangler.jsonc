@@ -121,6 +121,9 @@
             "queue": "heydovo-staging-user-service-from-auth-security",
           },
           // Terraform creates this lane (private-lanes.json); apply it before this Worker deploys.
+          // Wrangler would create a missing producer queue itself, outside Terraform; staging
+          // deploys run with `--experimental-provision=false` (deploy-staging.yml), so a deploy
+          // before the apply fails instead ("Queue ... does not exist").
           {
             "binding": "LANE_WALLET",
             "queue": "heydovo-staging-wallet-payments-service-from-auth-security",

@@ -137,7 +137,7 @@
         ],
         // A freeze from auth-security's private lane (D-058, D-152 amendment, D-164): links on our
         // pay page close. Terraform creates the lane (private-lanes.json); apply it before this
-        // Worker deploys.
+        // Worker deploys: a consumer on a queue that does not exist fails the deploy.
         "consumers": [
           {
             "queue": "heydovo-staging-wallet-payments-service-from-auth-security",
