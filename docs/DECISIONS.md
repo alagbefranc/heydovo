@@ -2131,7 +2131,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
   13. **The charge, completed once** (review M1, L1, L3): the sweep completes a DONE booking whose captures are all taken (a crash between the last capture and the move); a capture the other caller took meanwhile under the same key is never marked refused; the difference is never captured while the call-out's capture is refused, and only from its own hold.
 - **Status:** Built in order-booking C (services/order-booking-service, packages/contracts). Open: docs/PENDING.md "Order-booking C".
 
-### D-185 The secure pages' booking pages (Task 3, secure-pages): readings the spec left open (2026-12-08)
+### D-186 The secure pages' booking pages (Task 3, secure-pages): readings the spec left open (2026-12-08)
 
 - **Question:** building the final-price page, the late-cancel page and a booking on the tracking page in apps/secure-pages (D-166 items 17, 18; D-169; D-184) met points the contract and D-184 leave open.
 - **Decision** (Claude, by the owner's standing instruction of 2026-12-08 (best fit); for the owner to confirm):
