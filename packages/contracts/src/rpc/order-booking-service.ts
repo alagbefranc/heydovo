@@ -704,13 +704,15 @@ export const orderBookingMethods = defineMethods("order-booking-service", {
     // On order-booking's AgentApi (D-153): agent-orchestrator texts our short `track` link when the
     // courier picks the order up, never the courier's raw URL. order-booking checks the order is the
     // user's and a delivery, then asks auth-security for a `track` link (7 days, read-only).
+    // Widened after v1 (D-187), same input and output: `refId` may also name the user's booking
+    // once paid, so the agent can text a booking's tracking page.
     callers: ["agent-orchestrator"],
     input: z.strictObject({ refId: Uuid, userId: Uuid, idempotencyKey: IdempotencyKey }),
     output: z.object({ url: HttpsUrl, expiresAt: IsoUtc }),
     errors: ["NOT_FOUND", "UNAVAILABLE"],
     sensitiveOutput: ["url"],
     shape: "designed",
-    note: "D-153. NOT_FOUND: not this user's order, or not a delivery. On any failure the agent sends no link rather than the raw courier URL.",
+    note: "D-153, D-187. An order: NOT_FOUND unless it is this user's and a delivery. A booking (D-187): NOT_FOUND unless it is this user's and was paid (not DRAFT, SUMMARY_SHOWN, AWAITING_PAYMENT, EXPIRED or FAILED); the link is bound to the booking (`refType: booking`), and its page reads `getStatus`, whose `booking` view carries the service, the slot, the set-off time and the final price. On any failure the agent sends no link rather than the raw courier URL.",
   },
 
   getFinalQuoteLink: {

@@ -15,6 +15,7 @@ import {
   quoteAtConfirmation,
 } from "./money";
 import { cancelBooking, LateCancel } from "./bookings";
+import { finalTotals } from "./final";
 import { refuse } from "./refuse";
 import { captureAll, giveBack, giveBackExtra, settle, splitsOf } from "./settle";
 import type { Actor, BookingRow, LineRow, OrderRow, Settlement, Tx } from "./store";
@@ -1049,22 +1050,29 @@ export async function getStatus(
  * link (with a new token); any failure there is UNAVAILABLE (handlers.ts).
  */
 export async function getTrackLink(deps: Deps, input: In<"getTrackLink">, correlationId: string) {
-  const order = await deps.store.tx(SYSTEM, (tx) => tx.order(input.refId));
-  if (order?.userId !== input.userId || order.fulfilment !== "delivery") {
-    throw refuse("NOT_FOUND");
-  }
+  const ref = await deps.store.tx(SYSTEM, async (tx) => {
+    const order = await tx.order(input.refId);
+    if (order !== undefined) {
+      return order.userId === input.userId && order.fulfilment === "delivery"
+        ? { refType: "order" as const, userId: order.userId, refId: order.id }
+        : undefined;
+    }
+    // A booking once paid (D-187): its tracking page shows the pro on the way and the final price.
+    const booking = await tx.booking(input.refId);
+    return booking?.userId === input.userId && !UNPAID_BOOKING.has(booking.status)
+      ? { refType: "booking" as const, userId: booking.userId, refId: booking.id }
+      : undefined;
+  });
+  if (ref === undefined) throw refuse("NOT_FOUND");
   const link = await deps.clients.auth.createSecureLink(
-    {
-      purpose: "track",
-      userId: order.userId,
-      refType: "order",
-      refId: order.id,
-      idempotencyKey: `track:${await sha256Hex(input.idempotencyKey)}`,
-    },
+    { purpose: "track", ...ref, idempotencyKey: `track:${await sha256Hex(input.idempotencyKey)}` },
     { correlationId, retry: "same-key-once" },
   );
   return { url: link.url, expiresAt: link.expiresAt };
 }
+
+/** A booking never paid has nothing to track (D-187). */
+const UNPAID_BOOKING = new Set(["DRAFT", "SUMMARY_SHOWN", "AWAITING_PAYMENT", "EXPIRED", "FAILED"]);
 
 /** A trades booking's status (a `B` ref or a booking's id): no address, notes or photos. */
 async function bookingStatus(tx: Tx, input: In<"getStatus">) {
@@ -1075,7 +1083,9 @@ async function bookingStatus(tx: Tx, input: In<"getStatus">) {
   if (booking === undefined || (input.userId !== undefined && booking.userId !== input.userId)) {
     throw refuse("NOT_FOUND");
   }
-  const timeline = (await tx.statusEvents("booking", booking.id)).slice(-40);
+  const events = await tx.statusEvents("booking", booking.id);
+  const setOff = events.filter((e) => e.to === "ON_THE_WAY").at(-1)?.at;
+  const q = booking.finalQuote;
   return {
     refType: "booking" as const,
     refId: booking.id,
@@ -1083,7 +1093,28 @@ async function bookingStatus(tx: Tx, input: In<"getStatus">) {
     status: booking.status as OrderRow["status"],
     vendorName: booking.vendorName,
     totals: booking.totals,
-    timeline: timeline.map((e) => ({ status: e.to as OrderRow["status"], at: e.at.toISOString() })),
+    // The booking pages' view (D-125 item 2; D-186 review H1).
+    booking: {
+      serviceName: booking.serviceName,
+      slotStart: booking.slotStart.toISOString(),
+      slotEnd: booking.slotEnd.toISOString(),
+      emergency: booking.emergency,
+      calloutFeeCents: booking.calloutFeeCents,
+      ...(setOff === undefined ? {} : { setOffAt: setOff.toISOString() }),
+      ...(q === undefined
+        ? {}
+        : {
+            finalQuote: {
+              totals: finalTotals(booking, q),
+              approvedCents: booking.totals.totalCents,
+              state: q.state,
+              revision: q.revision,
+            },
+          }),
+    },
+    timeline: events
+      .slice(-40)
+      .map((e) => ({ status: e.to as OrderRow["status"], at: e.at.toISOString() })),
   };
 }
 
