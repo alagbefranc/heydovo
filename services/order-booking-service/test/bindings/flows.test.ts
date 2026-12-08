@@ -475,6 +475,7 @@ describe(`pay by link through the real wallet Worker${STRIPE ? "" : " (Stripe sk
       "accept",
       "markReady",
       "verifyPickupCode",
+      "updateBookingStatus",
     ],
     sleep: () => Promise.resolve(),
   });
@@ -623,7 +624,7 @@ describe(`pay by link through the real wallet Worker${STRIPE ? "" : " (Stripe sk
     },
   );
   it.skipIf(!STRIPE)(
-    "a booking's YES through the agent's door: the slot held, Stripe's link, paid, BOOKED from the wallet's lane",
+    "a booking's YES through the agent's door: the slot held, Stripe's link, paid, BOOKED from the wallet's lane; then the pro on the way and a customer no-show charged once (D-179)",
     async () => {
       const t = real();
       const slot = await slotIn(4);
@@ -682,6 +683,65 @@ describe(`pay by link through the real wallet Worker${STRIPE ? "" : " (Stripe sk
           refId: d.draftId,
           status: "BOOKED",
         });
+
+        // Order-booking B (D-179): through this Worker's own agent door (the real clock, days
+        // before the slot), setting off is refused (PR #148 review M1) and a no-show by text is
+        // FORBIDDEN (review M2). Then, the clock moved, the pro sets off by WhatsApp 2 hours before
+        // the slot and marks the customer a no-show in the portal 15 minutes into it, and the real
+        // wallet charges the paid link's hold once: the whole total, the call-out less commission
+        // to the pro.
+        const pro = { ...staff(STAFF_A, "whatsapp"), vendorId: FIXIT_ID };
+        const noShow = { missedBy: "customer" as const, arrivedAt: slot.startsAt };
+        expect(
+          (
+            await refusal(
+              agent.updateBookingStatus(
+                { ref: d.ref, status: "ON_THE_WAY", actor: pro, idempotencyKey: key("otw") },
+                meta(),
+              ),
+            )
+          ).code,
+        ).toBe("INVALID_TRANSITION");
+        expect(
+          (
+            await refusal(
+              agent.updateBookingStatus(
+                { ref: d.ref, status: "NO_SHOW", noShow, actor: pro, idempotencyKey: key("ns") },
+                meta(),
+              ),
+            )
+          ).code,
+        ).toBe("FORBIDDEN");
+        t.advance(Date.parse(slot.startsAt) - 120 * MINUTE - t.now());
+        await t.h.updateBookingStatus(
+          { ref: d.ref, status: "ON_THE_WAY", actor: pro, idempotencyKey: key("otw") },
+          meta(),
+        );
+        t.deps.clients.wallet = boundClients(env).wallet;
+        t.advance(Date.parse(slot.startsAt) + 15 * MINUTE - t.now());
+        await t.h.updateBookingStatus(
+          {
+            ref: d.ref,
+            status: "NO_SHOW",
+            noShow,
+            actor: { ...pro, via: "portal" },
+            idempotencyKey: key("no-show"),
+          },
+          meta(),
+        );
+        expect(
+          await t.sql("select status, settlements from orders.bookings where id = $1", [d.draftId]),
+        ).toEqual([
+          {
+            status: "NO_SHOW",
+            settlements: expect.arrayContaining([
+              expect.objectContaining({ key: `${d.draftId}:capture`, done: true }),
+            ]) as unknown,
+          },
+        ]);
+        expect(
+          await wallet("select status, amount_cents from wallet.holds where id = $1", [holdId]),
+        ).toEqual([{ status: "captured", amount_cents: d.totals.totalCents }]);
       } finally {
         await stripe(`/v1/checkout/sessions/${session}/expire`, "POST").catch(() => undefined);
       }
