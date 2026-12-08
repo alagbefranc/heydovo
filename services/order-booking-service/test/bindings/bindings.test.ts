@@ -82,10 +82,13 @@ describe("the minute cron on the real store (through Hyperdrive)", () => {
       status: "SUMMARY_SHOWN",
       summaryShownAt: at("2001-01-01T00:00:00.000Z"),
     });
+    // Made now: the cron runs on the real clock, and an order (here with no CONFIRMED status
+    // event) made 6 days before it is cancelled at its hold deadline first (src/deadline.ts).
     const late = order({
       status: "CONFIRMED",
       holdId: uuidv7(),
       acceptDeadline: at("2001-01-01T00:10:00.000Z"),
+      createdAt: new Date(),
     });
     await store.tx(
       system,

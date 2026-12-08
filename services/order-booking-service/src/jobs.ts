@@ -1,5 +1,6 @@
 import { autoStep } from "./auto";
 import { bookCourier, overCapTimeout } from "./courier";
+import { holdDeadline } from "./deadline";
 import { SYSTEM, transition } from "./deps";
 import type { Deps } from "./deps";
 import { moveBooking } from "./bookings";
@@ -13,9 +14,11 @@ import { autoCancel } from "./vendor";
  * The timeouts and retries of `OrderWorkflow` (services/order-booking-service/CLAUDE.md), run by
  * the minute's cron as one sweep: an unconfirmed summary or an unpaid link expires, an order not
  * accepted in time is auto-cancelled with a full refund, a pending courier booking is retried, an
- * over-cap choice past its time is decided (D-037), and a wallet step that failed is taken again
- * with its own key. Each step re-checks the order under its lock, so the sweep, an event and a
- * person acting at the same moment still change it once. One order's failure never stops the rest.
+ * over-cap choice past its time is decided (D-037), a wallet step that failed is taken again with
+ * its own key, and an order still holding its card authorisation 6 days after CONFIRMED is
+ * cancelled with everything given back (src/deadline.ts; option C, 2026-12-08, D-165). Each step
+ * re-checks the order under its lock, so the sweep, an event and a person acting at the same moment
+ * still change it once. One order's failure never stops the rest.
  */
 const PAGE = 200;
 /** Pages per sweep: past this many open orders ops are told (the rest wait a minute). */
@@ -62,6 +65,8 @@ async function step(
     if (order.settlements.some((s) => s.done !== true)) {
       await settle(deps, order.id, correlationId);
     }
+    // First, so a stalled order never runs past its card authorisation (option C, 2026-12-08).
+    if (await holdDeadline(deps, order, correlationId)) return;
     const summaryOver = order.summaryShownAt.getTime() + settings.summaryTtlMin * 60_000;
     const expire =
       ((order.status === "DRAFT" || order.status === "SUMMARY_SHOWN") && now > summaryOver) ||
