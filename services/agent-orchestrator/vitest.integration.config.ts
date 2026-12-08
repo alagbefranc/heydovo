@@ -153,6 +153,8 @@ export default defineConfig({
           bindings: {
             AGENT_ENABLED: "true",
             VAULT_ENABLED: "true",
+            // Trades offered, as on staging (D-177).
+            BOOKINGS_ENABLED: "true",
             STRIPE_SANDBOX: stripe === undefined ? "0" : "1",
           },
           // Test only: auth-security's links as its own role, to use a `pay_link` link up (D-152).

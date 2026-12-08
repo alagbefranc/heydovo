@@ -497,6 +497,7 @@ describe.skipIf(skip !== undefined)(`real bindings and database (${skip ?? "real
     now: Date.now(),
     correlationId: uuidv7(),
     keyBase: `ao-it-${uuidv7()}`,
+    bookings: true,
     message: { seq: 1, text: "show me my vault", at: Date.now() } as never,
     classify: () => Promise.resolve(undefined),
     profile: () =>
@@ -609,6 +610,7 @@ describe.skipIf(skip !== undefined)(`real bindings and database (${skip ?? "real
       now: Date.now(),
       correlationId: uuidv7(),
       keyBase: `ao-it-${uuidv7()}`,
+      bookings: true,
       message: { seq: 1, text: "cancel D4821", at: Date.now() } as never,
       classify: () => Promise.resolve(undefined),
       profile: () => Promise.resolve(profile),

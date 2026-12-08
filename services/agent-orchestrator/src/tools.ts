@@ -43,8 +43,14 @@ export const PHASE1_TOOLS = [
 ] as const;
 export type Phase1Tool = (typeof PHASE1_TOOLS)[number];
 
-export const relayTools = (): RelayTool[] =>
-  PHASE1_TOOLS.map((name) => ({ type: "function", function: toOpenAiFunction(AGENT_TOOLS[name]) }));
+/** The tools that book a trade: hidden and refused while bookings are off (D-177). */
+const BOOKING_TOOLS: readonly string[] = ["search_services", "create_booking_draft"];
+
+export const relayTools = (bookings = true): RelayTool[] =>
+  PHASE1_TOOLS.filter((name) => bookings || !BOOKING_TOOLS.includes(name)).map((name) => ({
+    type: "function",
+    function: toOpenAiFunction(AGENT_TOOLS[name]),
+  }));
 
 export interface ToolContext {
   state: ConversationState;
@@ -53,6 +59,8 @@ export interface ToolContext {
   correlationId: string;
   /** Idempotency keys for this turn's writes start with it (from the inbound message id). */
   keyBase: string;
+  /** BOOKINGS_ENABLED is "true" (D-177); off, the trade tools answer unknown_tool. */
+  bookings: boolean;
   /** The customer's own latest message: the only thing the consent check reads. */
   message: IncomingMessage;
   classify: (summaryText: string, customerMessage: string) => Promise<unknown>;
@@ -162,7 +170,7 @@ export async function runTool(
   rawArgs: string,
   ctx: ToolContext,
 ): Promise<ToolResult> {
-  if (!isTool(name)) return fail("unknown_tool");
+  if (!isTool(name) || (!ctx.bookings && BOOKING_TOOLS.includes(name))) return fail("unknown_tool");
   let args: unknown;
   try {
     args = JSON.parse(rawArgs);

@@ -148,6 +148,7 @@ function context(
     now: NOW,
     correlationId: "0193a4b2-0000-7000-8000-000000000000",
     keyBase: "ao-test-key",
+    bookings: true,
     classify: mustNotClassify,
     profile: () => Promise.resolve(undefined),
     outgoing: [],
@@ -167,6 +168,18 @@ describe("tool registry", () => {
       /phone|userId|amountCents|"pin"|otp|url|idempotency/i,
     );
     expect(Object.keys(AGENT_TOOLS)).toEqual(expect.arrayContaining([...PHASE1_TOOLS]));
+  });
+
+  it("hides and refuses the trade tools while bookings are off (D-177)", async () => {
+    const names = relayTools(false).map((t) => t.function.name);
+    expect(names).not.toContain("search_services");
+    expect(names).not.toContain("create_booking_draft");
+    expect(names.length).toBe(PHASE1_TOOLS.length - 2);
+    const { state } = withSummary(NOW);
+    const ctx = context({ state, message: text("a plumber please"), bookings: false });
+    for (const name of ["search_services", "create_booking_draft"]) {
+      expect((await runTool(name, "{}", ctx)).result).toMatchObject({ error: "unknown_tool" });
+    }
   });
 
   it("refuses unknown tools, broken JSON, unknown handles and arguments outside the contract", async () => {

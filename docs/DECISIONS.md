@@ -1891,6 +1891,11 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Not shown:** law 10 (goal-gradient) would show "step 2 of 3"; the owner's "nothing else on the page" wins, and the impeccable skill bans a kicker over a heading.
 - **Status:** Built (branch `claude/vendor-portal-signin-redesign`).
 
+### D-177 While bookings are off, Dovo does not offer trades (2026-12-08)
+- **Who decided:** the owner, in chat on 2026-12-08 ("3 yes"), answering the PENDING item from PR #138: with `BOOKINGS_LIFECYCLE_ENABLED` off, the agent still offered trades and only the draft answered UNAVAILABLE.
+- **Decision:** agent-orchestrator gets its own flag, `BOOKINGS_ENABLED` (`"false"` by default, `"true"` for staging, production off until bookings launch, the same as order-booking's flag). Off: `search_services` and `create_booking_draft` are not given to the model and are refused as `unknown_tool` if called anyway; the prompt (`2026-12-08.2`) no longer says Dovo books tradespeople, and rule 13 says booking is not available yet and coming soon, with no booking details taken. `confirm_booking`, `track` and `cancel` stay, for any booking made before. The prompt hash recorded in `agent.prompt_versions` is of the text the flag shapes.
+- **Status:** Built (agent-orchestrator). Turning bookings on in production means both flags, order-booking's first.
+
 ### D-178 No blue on the website and the secure pages; see-through borders; menu items never underline (2026-12-08)
 - **Question:** D-175's open questions 1 to 3 (blue on the website and the secure pages, the border token, text on lime), and a bug the owner found: the website's footer, header and channel links underline on hover. D-177 is taken (PR #142), so this is D-178.
 - **Who decided:** the owner, in chat on 2026-12-08, approving Claude's recommendations.
