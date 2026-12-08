@@ -19,6 +19,10 @@ name: Deploy staging
 # The token needs Account > Workers Scripts > Edit, Account > Account Settings > Read, and
 # Zone > Workers Routes > Edit on heydovo.com (for the custom domains), and Account > Queues > Edit
 # (messaging-gateway is the first Worker here that consumes a queue), nothing more.
+# Every deploy runs with `--experimental-provision=false`: Wrangler 4.165 otherwise creates a
+# missing producer queue or R2 bucket it finds named in a config. Every staging resource is
+# Terraform's (infra/terraform), so a Worker that binds one not yet applied fails its deploy
+# instead ("Queue ... does not exist"); existing resources are unaffected (the freeze lane, D-164).
 on:
   workflow_dispatch:
     inputs:
@@ -99,7 +103,7 @@ jobs:
         working-directory: templates/worker
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: pnpm exec wrangler deploy --env staging
+        run: pnpm exec wrangler deploy --env staging --experimental-provision=false
       # The first deploy creates the DNS record and certificate, which can take a minute or two.
       # Resolve through Cloudflare's DNS over HTTPS: the runner's own resolver caches the "not found"
       # answer from a lookup made just before the record existed and keeps returning it. The short
@@ -141,7 +145,7 @@ jobs:
           # Wrangler otherwise hands an OpenNext project to `opennextjs-cloudflare deploy` (a
           # different path, with a local proxy and cache population); keep the plain deploy.
           OPEN_NEXT_DEPLOY: "true"
-        run: pnpm exec wrangler deploy --env staging
+        run: pnpm exec wrangler deploy --env staging --experimental-provision=false
       # As for the template: DNS over HTTPS, a short wait, retries while the custom domain's record
       # and certificate appear. /health must be the website's own answer; the landing page must
       # answer 200 itself (no redirect) with a nonce CSP and noindex (staging is never indexed).
@@ -197,14 +201,14 @@ jobs:
         working-directory: infra/workers/ops-monitor
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: pnpm exec wrangler deploy --env staging
+        run: pnpm exec wrangler deploy --env staging --experimental-provision=false
       - name: Deploy r2-backup
         id: r2-backup
         if: ${{ !cancelled() && steps.bindings.outcome == 'success' }}
         working-directory: infra/workers/r2-backup
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: pnpm exec wrangler deploy --env staging
+        run: pnpm exec wrangler deploy --env staging --experimental-provision=false
       # The services (steps 6 and 7): internal, service bindings only, so no /health over HTTP
       # (ops-monitor checks public hosts only). user-service first: auth-security binds it.
       - name: Deploy user-service
@@ -213,7 +217,7 @@ jobs:
         working-directory: services/user-service
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: pnpm exec wrangler deploy --env staging
+        run: pnpm exec wrangler deploy --env staging --experimental-provision=false
       # The .wasm that hashes PINs is the one whose SHA-256 is committed (D-082 item 2).
       - name: Check the argon2 .wasm
         id: argon2-wasm
@@ -226,7 +230,7 @@ jobs:
         working-directory: services/auth-security-service
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: pnpm exec wrangler deploy --env staging
+        run: pnpm exec wrangler deploy --env staging --experimental-provision=false
       # messaging-gateway (step 8): binds no other Worker, so it needs only the binding check. Its
       # route serves Telnyx's webhook. No /health check here: the Worker refuses to serve until its
       # secrets are set after the first deploy (docs/PENDING.md). ops-monitor's HEALTH_URLS lists it:
@@ -237,7 +241,7 @@ jobs:
         working-directory: services/messaging-gateway
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: pnpm exec wrangler deploy --env staging
+        run: pnpm exec wrangler deploy --env staging --experimental-provision=false
       # The services the conversation calls (steps 9 to 13 and 16): internal, no route, so no
       # /health over HTTP, as user-service and auth-security above. Callees before callers: a step
       # runs only once every Worker it binds deployed in this run, so a caller never deploys against
@@ -250,21 +254,21 @@ jobs:
         working-directory: services/vendor-service
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: pnpm exec wrangler deploy --env staging
+        run: pnpm exec wrangler deploy --env staging --experimental-provision=false
       - name: Deploy catalogue-quotes-service
         id: catalogue-quotes-service
         if: ${{ !cancelled() && steps.vendor-service.outcome == 'success' }}
         working-directory: services/catalogue-quotes-service
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: pnpm exec wrangler deploy --env staging
+        run: pnpm exec wrangler deploy --env staging --experimental-provision=false
       - name: Deploy delivery-service
         id: delivery-service
         if: ${{ !cancelled() && steps.bindings.outcome == 'success' }}
         working-directory: services/delivery-service
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: pnpm exec wrangler deploy --env staging
+        run: pnpm exec wrangler deploy --env staging --experimental-provision=false
       # Binds auth-security's WalletApi. Route: wallet-staging.heydovo.com for Stripe's webhooks (D-140).
       - name: Deploy wallet-payments-service
         id: wallet-payments-service
@@ -272,7 +276,7 @@ jobs:
         working-directory: services/wallet-payments-service
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: pnpm exec wrangler deploy --env staging
+        run: pnpm exec wrangler deploy --env staging --experimental-provision=false
       # Binds delivery, auth-security, vendor, user, catalogue and the wallet. After the wallet: it
       # sends createPaymentLink's summaryHash and slotEndsAt (D-152), which an older wallet refuses.
       - name: Deploy order-booking-service
@@ -281,7 +285,7 @@ jobs:
         working-directory: services/order-booking-service
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: pnpm exec wrangler deploy --env staging
+        run: pnpm exec wrangler deploy --env staging --experimental-provision=false
       # Binds messaging-gateway's relay, catalogue, order-booking, user, vendor, delivery and
       # auth-security. AGENT_ENABLED is "true" in its env.staging (D-139 item 2): deployed, it answers whoever texts the staging number.
       - name: Deploy agent-orchestrator
@@ -290,7 +294,7 @@ jobs:
         working-directory: services/agent-orchestrator
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: pnpm exec wrangler deploy --env staging
+        run: pnpm exec wrangler deploy --env staging --experimental-provision=false
       # api-gateway (D-108, D-142 item 1): after every Worker it binds that is on staging, before the
       # secure pages, which bind it. No route (D-143 item 2), so no /health over HTTP; it answers 503
       # until the owner sets TURNSTILE_SECRET_KEY (D-143 item 3). Routes whose Worker is not on
@@ -301,7 +305,7 @@ jobs:
         working-directory: services/api-gateway
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: pnpm exec wrangler deploy --env staging
+        run: pnpm exec wrangler deploy --env staging --experimental-provision=false
       # The secure pages (apps/secure-pages, staging.heydovo.com/l/*, D-107 item 1, D-139), last:
       # they bind api-gateway's staging Worker (API_GATEWAY), which binds the services above, so
       # they deploy only once a step with the id `api-gateway`, placed after its callees and before
@@ -336,7 +340,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           OPEN_NEXT_DEPLOY: "true"
-        run: pnpm exec wrangler deploy --env staging
+        run: pnpm exec wrangler deploy --env staging --experimental-provision=false
       # Any token-shaped path renders the page shell (the browser resolves the link itself), so a
       # made-up one checks the Worker without a real link: 200, the nonce CSP, no-store and noindex;
       # and nothing outside /l/ is served.
@@ -433,7 +437,7 @@ jobs:
         working-directory: infra/workers/argon2-bench
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: pnpm exec wrangler deploy --env staging
+        run: pnpm exec wrangler deploy --env staging --experimental-provision=false
       # A token for this run only: masked in the log, kept in files the job deletes, never printed.
       - name: Set the day's token
         working-directory: infra/workers/argon2-bench

@@ -6,7 +6,8 @@
       "agent-orchestrator",
       "notification-service",
       "order-booking-service",
-      "user-service"
+      "user-service",
+      "wallet-payments-service"
     ]
   },
   "wallet": {

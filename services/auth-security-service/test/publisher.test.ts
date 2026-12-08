@@ -3,6 +3,7 @@ import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 
 import { LANE_BINDINGS, routes } from "../src/publisher";
+import workflowText from "../../../.github/workflows/deploy-staging.yml?raw";
 import wranglerText from "../wrangler.jsonc?raw";
 
 /**
@@ -23,6 +24,7 @@ describe("the publisher's routes (from the contracts)", () => {
       "LANE_AGENT_ORCHESTRATOR",
       "LANE_ADMIN",
       "LANE_NOTIFICATION",
+      "LANE_WALLET",
     ]);
     expect(Object.keys(bound).sort()).toEqual(Object.keys(authSecurityEvents).sort());
     for (const [type, def] of Object.entries(authSecurityEvents)) {
@@ -33,6 +35,23 @@ describe("the publisher's routes (from the contracts)", () => {
     const { LANE_ADMIN: _, ...noAdmin } = all;
     expect(routes(noAdmin)["pin.locked"]).toEqual([]);
     expect(routes(noAdmin)["pin.verified"]).toHaveLength(1);
+  });
+
+  it("sends the wallet a freeze and nothing else (D-152 amendment, D-164)", () => {
+    // The wallet's queue takes only security.block_set from its lane and retries anything else
+    // into its dead-letter queue, so no other event may reach LANE_WALLET.
+    expect(LANE_BINDINGS["wallet-payments-service"]).toBe("LANE_WALLET");
+    const bound = routes(all);
+    const toWallet = Object.keys(bound).filter((type) =>
+      names(bound, type).includes("LANE_WALLET"),
+    );
+    expect(toWallet).toEqual(["security.block_set"]);
+    // Without the wallet's lane bound, a freeze stays in the outbox for every consumer (never
+    // half-sent), while events the wallet does not receive still leave.
+    const { LANE_WALLET: _, ...noWallet } = all;
+    expect(routes(noWallet)["security.block_set"]).toEqual([]);
+    expect(routes(noWallet)["security.block_lifted"]).toHaveLength(4);
+    expect(routes(noWallet)["pin.verified"]).toEqual(routes(all)["pin.verified"]);
   });
 
   it("binds every lane, locally and in staging, and nothing to an inbox (wrangler.jsonc)", () => {
@@ -48,6 +67,21 @@ describe("the publisher's routes (from the contracts)", () => {
     const routed = routes(env as unknown as Record<string, unknown>);
     for (const [type, def] of Object.entries(authSecurityEvents)) {
       expect(routed[type], type).toHaveLength(def.consumers.length);
+    }
+  });
+
+  it("deploys to staging with Wrangler's resource creation off, so a missing lane fails the deploy (deploy-staging.yml)", () => {
+    // Wrangler 4.165 creates a missing producer queue on deploy unless `--experimental-provision`
+    // is false: deployed before Terraform's apply, this Worker would make its lanes outside
+    // Terraform (default retention, then a failed apply). Every staging deploy carries the flag.
+    // Each deploy step's command (matched by its arguments: scripts/check-bindings.mjs reads any
+    // line that names the tool with its deploy command as a call to it).
+    const deploys = [...workflowText.matchAll(/^\s*run: .*\bdeploy (--env staging\b.*)$/gm)].map(
+      (m) => m[1]?.trim(),
+    );
+    expect(deploys.length).toBeGreaterThanOrEqual(16);
+    for (const args of deploys) {
+      expect(args).toBe("--env staging --experimental-provision=false");
     }
   });
 });
