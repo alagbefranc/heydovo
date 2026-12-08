@@ -1857,6 +1857,20 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
   10. **For PR C (F3):** snapshot the commission rate per booking across its parts, and capture the parts one after the other (docs/PENDING.md).
 - **Status:** Built (branch `claude/bookings-wallet-final-extra`; services/wallet-payments-service/CLAUDE.md "The final extra"). No contract change, no migration.
 
+### D-175 The owner's 40 craft rules for every interface (2026-12-08)
+- **Who decided:** the owner, in chat on 2026-12-08, including both rulings below.
+- **Decision:** every Hey Dovo interface follows the owner's 40 craft rules in docs/design/CRAFT_RULES.md, beside the 20 design laws (D-168). There are 10 detail rules, 10 motion rules and 20 typography, colour and layout rules. Every render critique checks a screen against both lists before the owner sees it.
+- **The owner's rulings on clashes with the brand rules:**
+  1. **"Tint your grays blue"** clashes with no-blue. Greys are tinted slightly warm, never blue.
+  2. **"Layered shadows"** clashes with D-065's no shadows. The owner allowed an exception to D-065: only floating things get 3–4 faint stacked shadows: menus, popovers, dialogs, toasts and sheets. Cards and pages stay flat with 1 px hairlines.
+- **Precedence:** as D-168. The golden rules, SECURITY, AUTH and the Product principle always win. A rule that conflicts with a brand rule goes to the owner.
+- **Readings (Claude), for the owner to correct:** the "How we apply it" column of CRAFT_RULES.md, including the numbers the owner did not give (press scale about 0.97, headline line height about 1.1–1.2, "over two lines") and the reduced-motion line.
+- **Open for the owner:**
+  1. Whether "NO BLUE anywhere" also removes the website's and secure pages' link and focus blue (D-065, D-155). Until answered, blue stays there.
+  2. Whether the brand border token moves from `#DBDBDB` to an alpha ink (DT4).
+  3. Whether text on lime stays ink (T9).
+- **Status:** Adopted for new work. Existing screens are brought in line when next touched.
+
 ### D-176 The vendor portal's sign-in, rebuilt: the owner's choice of 2026-12-08: Uber's sign-in pattern (2026-12-08)
 - **Question:** the owner found slice 1's sign-in (D-167) poor. The owner first chose an Intercom split screen with Uber's one-question steps, then changed the direction the same night: **Uber's sign-in pattern only** (Refero flow 442, screens 01-04), no split screen and no illustration panel. D-175 is the craft rules (PR #140), so this is D-176.
 - **Decision** (the owner, 2026-12-08; built in apps/vendor-portal only):
