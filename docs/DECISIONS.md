@@ -2131,6 +2131,16 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
   13. **The charge, completed once** (review M1, L1, L3): the sweep completes a DONE booking whose captures are all taken (a crash between the last capture and the move); a capture the other caller took meanwhile under the same key is never marked refused; the difference is never captured while the call-out's capture is refused, and only from its own hold.
 - **Status:** Built in order-booking C (services/order-booking-service, packages/contracts). Open: docs/PENDING.md "Order-booking C".
 
+### D-185 Trades bookings: no cancel once the work started, only a dispute (2026-12-08)
+
+- **Question:** the booking machine still allowed FINAL_QUOTE_PENDING → CANCELLED_LATE, a cancel after the pro had started. It came from step 13's reading of §5 (docs/overnight/step-13-decisions.md, decision 3: "late-cancelled while the final quote waits"), from before D-166 and D-184 gave the final price its own endings (a decline goes back to STARTED; every unsettled wait ends in DONE with the call-out). No code used it since D-184: the late-cancel PIN (`lateCancelled`) and `cancel` were already limited to BOOKED and ON_THE_WAY.
+- **Decision** (the owner, 2026-12-08, in chat): "after services is rendered you cant cancel you can only dispute only cancel if service is not rendered".
+  1. A booking is cancelled only before the work starts (BOOKED, ON_THE_WAY; before payment as before). From STARTED on (STARTED, FINAL_QUOTE_PENDING, FINAL_APPROVED, DONE, COMPLETED) nobody cancels it: not the customer (chat, Meta Muse or the late-cancel PIN page), staff, the system or the pro. The remedy is a dispute (§12, reviews-disputes-service).
+  2. The transition FINAL_QUOTE_PENDING → CANCELLED_LATE is removed from src/machine.ts.
+  3. `cancel` refused for a booking that cannot be cancelled now carries INVALID_TRANSITION's existing details (`TransitionConflict`: the state now, the ref, the last change's door and time, §17), so a caller can point the customer to a dispute ("report a problem"). No contract change: no new code.
+  4. Kept: the system's own endings of a started booking (the wait's end, the hold deadline and the no-price end: DONE with the approved call-out alone), and a dispute.
+- **Docs:** docs/ALGORITHMS.md §5 and §12 brought in line (D-052).
+- **Status:** Built (branch `claude/bookings-no-cancel-after-start`). Open: agent-orchestrator's cancel tool does not yet read the refusal's state to offer a dispute (its own session).
 ### D-186 The secure pages' booking pages (Task 3, secure-pages): readings the spec left open (2026-12-08)
 
 - **Question:** building the final-price page, the late-cancel page and a booking on the tracking page in apps/secure-pages (D-166 items 17, 18; D-169; D-184) met points the contract and D-184 leave open.
