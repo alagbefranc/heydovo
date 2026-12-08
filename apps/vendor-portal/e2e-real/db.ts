@@ -50,15 +50,20 @@ const base32Secret = () => Array.from({ length: 32 }, () => BASE32[randomInt(32)
 
 export interface SeedOptions {
   storeName?: string;
-  status?: "approved" | "under_review" | "paused";
+  status?: "approved" | "under_review" | "paused" | "applied";
   /** False: the person has no authenticator (only an AAL1 sign-in is possible). */
   factor?: boolean;
+  /** The store's kind and one category (which portal it gets, src/lib/setup.ts). */
+  kind?: "product" | "service";
+  category?: string;
 }
 
 export async function seedVendorPerson({
   storeName = "Corner Market",
   status = "approved",
   factor = true,
+  kind = "product",
+  category = "groceries",
 }: SeedOptions = {}): Promise<Person> {
   const admin = process.env["E2E_REAL_AUTH_ADMIN"];
   const token = process.env["E2E_REAL_AUTH_TOKEN"];
@@ -85,8 +90,9 @@ export async function seedVendorPerson({
   const name = storeName.replace(/'/g, "''");
   sql(`
     insert into vendors.vendors (id, kind, legal_name, display_name, status, status_reason, closed_at)
-      values ('${vendorId}', 'product', '${name} Inc.', '${name}', '${status}',
+      values ('${vendorId}', '${kind}', '${name} Inc.', '${name}', '${status}',
               ${status === "paused" ? "'review'" : "null"}, null);
+    insert into vendors.vendor_categories (vendor_id, category) values ('${vendorId}', '${category}');
     insert into vendors.vendor_locations (id, vendor_id, line1, line2, city, province, postal_code,
       geom, timezone, pickup_enabled, delivery_enabled, delivery_radius_m)
       values ('${locationId}', '${vendorId}', '1 Main St', null, 'Winnipeg', 'MB', 'R3C 1A1',
@@ -105,4 +111,28 @@ export async function seedVendorPerson({
     }
   `);
   return { email, password, secret, userId, vendorId };
+}
+
+/**
+ * An applicant (D-023): a verified email and an authenticator, and no store yet, so the gateway
+ * takes the session only on the three sign-up routes (apply, getApplication, the upload link).
+ */
+export async function seedApplicant(): Promise<Person> {
+  const admin = process.env["E2E_REAL_AUTH_ADMIN"];
+  const token = process.env["E2E_REAL_AUTH_TOKEN"];
+  if (admin === undefined || token === undefined) throw new Error("no Supabase Auth");
+  const email = `applicant-${randomBytes(4).toString("hex")}@example.com`;
+  const password = randomBytes(18).toString("base64url");
+  const res = await fetch(`${admin}/admin/users`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify({ email, password, email_confirm: true }),
+  });
+  if (!res.ok)
+    throw new Error(`creating a test sign-in answered ${String(res.status)} ${await res.text()}`);
+  const userId = ((await res.json()) as { id: string }).id;
+  const secret = base32Secret();
+  sql(`insert into auth.mfa_factors (id, user_id, friendly_name, factor_type, status, created_at, updated_at, secret)
+         values ('${uuidv7()}', '${userId}', 'Authenticator', 'totp', 'verified', now(), now(), '${secret}');`);
+  return { email, password, secret, userId, vendorId: "" };
 }

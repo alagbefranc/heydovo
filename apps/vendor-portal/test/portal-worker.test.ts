@@ -91,8 +91,12 @@ describe("the Origin check (CSRF) on every state-changing request", () => {
 });
 
 describe("/api: the allow-list and the session", () => {
-  it("routes only slice 1's read", () => {
-    expect([...API_ROUTES]).toEqual(["/api/vendor-service/getVendor"]);
+  it("routes slice 1's read and slice 2's application (D-023)", () => {
+    expect([...API_ROUTES]).toEqual([
+      "/api/vendor-service/getVendor",
+      "/api/vendor-service/getApplication",
+      "/api/vendor-service/apply",
+    ]);
   });
 
   it("answers an unknown API path 404", async () => {
@@ -146,6 +150,16 @@ describe("the request api-gateway gets", () => {
     expect(out.headers.get("content-type")).toBe("application/json");
     expect(out.headers.get("cookie")).toBeNull();
     expect(out.headers.get("x-forwarded-for")).toBeNull();
+  });
+
+  it("passes the page's Turnstile token on, the one header apply needs at the gateway", () => {
+    const browser = new Request(`${ORIGIN}/api/vendor-service/apply`, {
+      method: "POST",
+      headers: { origin: ORIGIN, "x-turnstile-token": "XXXX.DUMMY.TOKEN.XXXX" },
+      body: "{}",
+    });
+    const out = gatewayRequest(browser, "/api/vendor-service/apply", "the.access.token", "{}");
+    expect(out.headers.get("x-turnstile-token")).toBe("XXXX.DUMMY.TOKEN.XXXX");
   });
 });
 

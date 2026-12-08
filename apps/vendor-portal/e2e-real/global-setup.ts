@@ -57,24 +57,32 @@ function serviceToken(secret: string, kid: string): string {
 }
 
 /**
- * Supabase's API gateway, for `/auth/v1` only: requires the publishable key (except on the public
- * signing keys, which Supabase serves to anyone), strips the prefix.
+ * Supabase's API gateway, for `/auth/v1` only: requires the publishable key or the secret key
+ * (except on the public signing keys, which Supabase serves to anyone), strips the prefix, and
+ * swaps the `sb_secret_` key for a service-role token, as Supabase does (vendor-service's `apply`
+ * writes the new owner's `app_metadata` with it, D-023).
  */
 function authGateway(
   target: string,
   publishableKey: string,
+  secret: { key: string; token: () => string },
 ): Promise<{ server: Server; origin: string }> {
   const upstream = new URL(target);
   const server = createServer((req, res) => {
     const url = req.url ?? "/";
     const open = url === "/auth/v1/.well-known/jwks.json";
-    if (!url.startsWith("/auth/v1/") || (!open && req.headers["apikey"] !== publishableKey)) {
+    const isSecret = req.headers["apikey"] === secret.key;
+    if (
+      !url.startsWith("/auth/v1/") ||
+      (!open && !isSecret && req.headers["apikey"] !== publishableKey)
+    ) {
       res.writeHead(401, { "content-type": "application/json" });
       res.end('{"message":"Invalid API key"}');
       return;
     }
     const headers = { ...req.headers, host: upstream.host };
     Reflect.deleteProperty(headers, "apikey");
+    if (isSecret) headers.authorization = `Bearer ${secret.token()}`;
     const out = httpRequest(
       {
         host: upstream.hostname,
@@ -227,9 +235,13 @@ export default async function setup(): Promise<() => Promise<void>> {
 
     // Supabase Auth, signing with its own ES256 key (made here, thrown away with the container).
     const publishableKey = `sb_publishable_${hex(12)}`;
+    const secretKey = `sb_secret_${hex(16)}`;
+    const jwtSecret = hex(32);
+    const legacyKid = hex(8);
     const { origin: supabaseOrigin, server } = await authGateway(
       `http://127.0.0.1:${authPort}`,
       publishableKey,
+      { key: secretKey, token: () => serviceToken(jwtSecret, legacyKid) },
     );
     gateway = server;
     const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
@@ -240,8 +252,6 @@ export default async function setup(): Promise<() => Promise<void>> {
       use: "sig",
       key_ops: ["sign", "verify"],
     };
-    const jwtSecret = hex(32);
-    const legacyKid = hex(8);
     const gotrue: Record<string, string> = {
       GOTRUE_DB_DRIVER: "postgres",
       GOTRUE_DB_DATABASE_URL: `postgres://supabase_auth_admin:${authDbPassword}@127.0.0.1:5432/postgres?sslmode=disable`,
@@ -380,7 +390,8 @@ export default async function setup(): Promise<() => Promise<void>> {
       [
         "vendor-service",
         REAL_PORT + 3,
-        { LOG_LEVEL: "info" },
+        // apply writes the new owner's app_metadata through Supabase Auth's admin API (D-023).
+        { LOG_LEVEL: "info", SUPABASE_URL: supabaseOrigin, SUPABASE_SECRET_KEY: secretKey },
         db("svc_vendor_app", vendorPassword),
       ],
     ];

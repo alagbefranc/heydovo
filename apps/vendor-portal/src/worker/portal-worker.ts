@@ -81,8 +81,17 @@ export const MAX_CODE_TRIES = 5;
 /** The background-call marker (M2): this call is not the person acting. */
 export const BACKGROUND_HEADER = "x-vp-background";
 
-/** The API routes the page may call, slice by slice (slice 1: the store's name and status). */
-export const API_ROUTES: ReadonlySet<string> = new Set(["/api/vendor-service/getVendor"]);
+/**
+ * The API routes the page may call, slice by slice (slice 1: the store's name and status; slice 2:
+ * the application, D-023: read it, and send step 1 of Get started).
+ */
+export const API_ROUTES: ReadonlySet<string> = new Set([
+  "/api/vendor-service/getVendor",
+  "/api/vendor-service/getApplication",
+  "/api/vendor-service/apply",
+]);
+/** The page's Turnstile token for the gateway (packages/contracts WEB_API.headers.turnstile). */
+const TURNSTILE_HEADER = "x-turnstile-token";
 
 const LANGS = ["en", "fr"] as const;
 type Lang = (typeof LANGS)[number];
@@ -149,6 +158,16 @@ async function limited(limiter: RateLimit | undefined, key: string): Promise<Aut
   }
 }
 
+/**
+ * The per-IP limit (`VP_AUTH_IP_LIMIT`): fails closed without the binding; a request Cloudflare's
+ * edge did not vouch for has no IP and is not counted.
+ */
+async function ipRefusal(request: Request, env: PortalEnv): Promise<AuthCode | undefined> {
+  if (env.VP_AUTH_IP_LIMIT === undefined) return "UNAVAILABLE";
+  const ip = clientIpKey(request);
+  return ip === undefined ? undefined : limited(env.VP_AUTH_IP_LIMIT, ip);
+}
+
 const IPV4 = /^(?:\d{1,3}\.){3}\d{1,3}$/;
 
 /**
@@ -211,7 +230,8 @@ export function secureResponse(response: Response, cookies: readonly string[] = 
 /**
  * The request api-gateway gets: the same path and body, and only the headers it needs (the page's
  * Origin, which the gateway checks against the vendor portal's origin; the content type; the
- * bearer). The browser's cookies and anything else it sent stay here.
+ * bearer; the Turnstile token, which the gateway checks on apply). The browser's cookies and
+ * anything else it sent stay here.
  */
 export function gatewayRequest(
   browser: Request,
@@ -225,6 +245,8 @@ export function gatewayRequest(
   });
   const origin = browser.headers.get("origin");
   if (origin !== null) headers.set("origin", origin);
+  const turnstile = browser.headers.get(TURNSTILE_HEADER);
+  if (turnstile !== null) headers.set(TURNSTILE_HEADER, turnstile);
   return new Request(new URL(path, browser.url), { method: "POST", headers, body });
 }
 
@@ -421,6 +443,12 @@ async function api(
 ): Promise<Response> {
   if (!API_ROUTES.has(path) || new URL(request.url).search !== "")
     return errorResponse("NOT_FOUND");
+  if (path === "/api/vendor-service/apply") {
+    // The gateway sees no client IP through the binding, so apply's per-IP limit is here (the
+    // same budget as /auth/*); the gateway still limits it per email. Fails closed.
+    const refused = await ipRefusal(request, env);
+    if (refused !== undefined) return errorResponse(refused);
+  }
   const body = await readText(request);
   if (body === undefined) return errorResponse("VALIDATION_FAILED");
 
@@ -535,14 +563,7 @@ async function authRoute(
   cookies: Map<string, string>,
   pathname: string,
 ): Promise<Response> {
-  const ip = clientIpKey(request);
-  // Fails closed without the binding; a request Cloudflare's edge did not vouch for has no IP.
-  const refused =
-    env.VP_AUTH_IP_LIMIT === undefined
-      ? "UNAVAILABLE"
-      : ip === undefined
-        ? undefined
-        : await limited(env.VP_AUTH_IP_LIMIT, ip);
+  const refused = await ipRefusal(request, env);
   if (refused !== undefined) {
     // Signing out still signs this browser out.
     return errorResponse(refused, pathname === "/auth/sign-out" ? SIGNED_OUT : []);

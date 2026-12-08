@@ -9,11 +9,15 @@ export type Answer =
 /**
  * `background`: the call is not the person acting (slice 2's inbox polling). The Worker then
  * leaves the 12-hour idle clock where it was (`X-VP-Background`, src/worker/portal-worker.ts).
+ * `headers`: extra request headers (apply's Turnstile token, which the Worker passes on).
  */
 export async function post(
   path: string,
   body: unknown = {},
-  { background = false }: { background?: boolean } = {},
+  {
+    background = false,
+    headers = {},
+  }: { background?: boolean; headers?: Readonly<Record<string, string>> } = {},
 ): Promise<Answer> {
   try {
     const res = await fetch(path, {
@@ -21,6 +25,7 @@ export async function post(
       headers: {
         "content-type": "application/json",
         ...(background ? { "x-vp-background": "1" } : {}),
+        ...headers,
       },
       body: JSON.stringify(body),
       credentials: "same-origin",

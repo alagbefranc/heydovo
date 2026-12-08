@@ -522,15 +522,6 @@
     color: var(--color-ink);
   }
 
-  /*
-   * The sketches carry a blue accent stroke from the secure pages; the portal has no blue (D-167),
-   * so they are shown in greys only.
-   */
-  .vp-empty__art,
-  .vp-state__art {
-    filter: grayscale(1);
-  }
-
   /* Astryx's largest text input is 36 px; the portal's fields are all 48 px (touch, one rhythm). */
   .vp-field-lg :has(> input) {
     min-height: var(--size-touch-main);
@@ -617,22 +608,6 @@
     color: var(--color-text-error);
     font-size: 0.9375rem;
     line-height: 1.5;
-  }
-
-  /* Sign out sits with the nav items: same left edge, not centred. */
-  .vp-nav-out {
-    justify-content: flex-start;
-  }
-
-  .vp-empty__art,
-  .vp-state__art {
-    display: block;
-    width: 120px;
-    height: 120px;
-    object-fit: contain;
-    mix-blend-mode: multiply;
-    user-select: none;
-    pointer-events: none;
   }
 
   .vp-state {
@@ -733,6 +708,755 @@
       from {
         opacity: 0;
       }
+    }
+  }
+}
+
+/*
+ * ---- Slice 2: the GlossGenius shell, Get started and the wizard (D-180, D-182) ----
+ * Structure and measurements from the Refero specs of GlossGenius 9925 step 20, 9970 steps 2
+ * and 14 (a 240 px sidebar, a 70 rem content column, a 4-across step row, a ~60 rem wizard card
+ * with a 37.5 rem column, the segmented progress line, the centred success screen). Controls and
+ * type from the reference lock (VENDOR_PORTAL_GLOSSGENIUS.md §6, Fresha "soft light, direct
+ * action"): 48 px pills with 16 px semibold sentence-case labels, 36 px chips, 28/36 headings,
+ * 16/22 body, 14/20 muted metadata, 13/16 semibold counts, tighter tracking, one soft fill for
+ * cards and the sidebar, flat (lift only on the toast), spacing 8 / 12 / 16 / 24 / 32 / 48.
+ * Colours are packages/ui tokens; lime only on the one next step.
+ */
+@layer hd-app {
+  /* ---- Illustrations (D-180 amended): a soft block until the image loads, the same size ---- */
+  .vp-photo {
+    display: block;
+    background: var(--color-soft);
+    object-fit: cover;
+  }
+
+  /* ---- Controls: pills, not boxes ---- */
+  .vp-btn {
+    min-height: 48px;
+    padding-inline: 24px;
+    border-radius: var(--radius-pill);
+    font-size: 1rem;
+    font-weight: 600;
+    line-height: 22px;
+    letter-spacing: -0.1px;
+    text-transform: none;
+    touch-action: manipulation;
+    transition: transform 160ms var(--vp-ease);
+  }
+
+  .vp-btn:active {
+    transform: scale(0.97);
+  }
+
+  .vp-btn--secondary {
+    border: 1px solid var(--color-hairline);
+    background: var(--color-canvas);
+    color: var(--color-ink);
+  }
+
+  /* ---- The shell: the soft band holds the bar and the sidebar, the page a white panel ---- */
+  .vp-shell {
+    --color-background-body: var(--color-soft);
+  }
+
+  .vp-side {
+    width: 240px;
+  }
+
+  /* The current item: a white pill on the band (9925 step 20). */
+  .vp-side .astryx-side-nav-item[data-selected="selected"] {
+    border-radius: 8px;
+    background: var(--color-canvas);
+  }
+
+  /* On the phone the top bar has no room for the account pill: it heads the page instead. */
+  .vp-pill-row {
+    padding: 16px 16px 0;
+  }
+
+  @media (min-width: 768px) {
+    .vp-pill-row {
+      display: none;
+    }
+  }
+
+  .vp-count {
+    min-width: 2.25rem;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    line-height: 16px;
+    font-variant-numeric: tabular-nums;
+    color: var(--color-ink);
+  }
+
+  .vp-glyph {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.5;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+  }
+
+  /* The account pill (top left): the store · its city, then Open / Paused / Not open yet. */
+  .vp-pill {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 8px;
+    width: 100%;
+    margin: 0;
+    min-height: 48px;
+    padding: 8px 16px;
+    border: 0;
+    border-radius: 12px;
+    background: var(--color-canvas);
+    color: var(--color-ink);
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+    font-size: 0.875rem;
+    line-height: 20px;
+    letter-spacing: -0.1px;
+  }
+
+  .vp-pill__name {
+    overflow: hidden;
+    max-width: 16rem;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .vp-pill__state {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--color-text-secondary);
+  }
+
+  /* The wordmark, then the account pill under it, at the top of the full-height sidebar. */
+  .vp-side__head {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  /* The page in the white panel: a 70 rem column, 32 px gutters. */
+  .vp-page:has(.vp-gs) {
+    max-width: 70rem;
+    gap: 24px;
+  }
+
+  @media (min-width: 768px) {
+    .vp-page:has(.vp-gs) {
+      padding: 32px;
+    }
+  }
+
+  @media (min-width: 1024px) {
+    .vp-page:has(.vp-gs) {
+      min-height: 0;
+    }
+  }
+
+  .vp-welcome-title,
+  .vp-gs__title,
+  .vp-wiz__title {
+    margin: 0;
+    font-size: 1.75rem;
+    font-weight: 600;
+    line-height: 36px;
+    letter-spacing: -0.2px;
+    text-wrap: balance;
+  }
+
+  /* ---- Get started: title and progress, then the four cards (one soft fill, flat) ---- */
+  .vp-gs {
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+    margin-top: 16px;
+    padding: 32px;
+    border-radius: var(--radius-card);
+    background: var(--color-soft);
+  }
+
+  .vp-gs__head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 16px 48px;
+  }
+
+  .vp-gs__intro {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .vp-gs__lede {
+    margin: 0;
+    font-size: 1rem;
+    line-height: 22px;
+    letter-spacing: -0.1px;
+  }
+
+  .vp-gs__progress {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+
+  .vp-gs__progress .vp-segs {
+    width: 12rem;
+  }
+
+  .vp-gs__count {
+    margin: 0;
+    white-space: nowrap;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    line-height: 16px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .vp-gs__cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+    gap: 24px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .vp-gs__cards > li {
+    display: flex;
+  }
+
+  /* The step cards are white on the soft Get started panel (9925 step 20). */
+  .vp-step,
+  .vp-app {
+    border: 0;
+    border-radius: var(--radius-card);
+    background: var(--color-canvas);
+    box-shadow: none;
+  }
+
+  .vp-app {
+    background: var(--color-soft);
+  }
+
+  @media (max-width: 767px) {
+    .vp-gs {
+      padding: 16px;
+    }
+  }
+
+  .vp-step {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 16px;
+    padding: 24px;
+  }
+
+  /* The card's illustration on top, 16:10, the card's own top corners. */
+  .vp-step__photo {
+    width: calc(100% + 48px);
+    max-width: none;
+    height: auto;
+    aspect-ratio: 16 / 10;
+    margin: -24px -24px 0;
+    border-radius: var(--radius-card) var(--radius-card) 0 0;
+  }
+
+  .vp-step.is-done .vp-step__photo {
+    opacity: 0.55;
+  }
+
+  /* The one next step: an ink ring, the "Next step" badge and the lime pill. */
+  .vp-step.is-next {
+    box-shadow: inset 0 0 0 2px var(--color-ink);
+  }
+
+  .vp-step__badge {
+    margin: 0;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    line-height: 16px;
+  }
+
+  .vp-step__next-soon {
+    display: inline-flex;
+    align-items: center;
+    min-height: 48px;
+    margin: 0;
+    padding-inline: 24px;
+    border-radius: var(--radius-pill);
+    background: var(--color-cta);
+    color: var(--color-on-cta);
+    font-size: 1rem;
+    font-weight: 600;
+    line-height: 22px;
+  }
+
+  .vp-step__text {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .vp-step__title {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 600;
+    line-height: 22px;
+    letter-spacing: -0.1px;
+  }
+
+  .vp-step__body {
+    margin: 0;
+    font-size: 0.875rem;
+    line-height: 20px;
+  }
+
+  .vp-step__action {
+    margin-top: auto;
+    padding-top: 16px;
+  }
+
+  .vp-step__set {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 48px;
+    margin: 0;
+    font-size: 1rem;
+  }
+
+  .vp-step__soon {
+    display: inline-flex;
+    align-items: center;
+    min-height: 48px;
+    margin: 0;
+    font-size: 0.875rem;
+    line-height: 20px;
+  }
+
+  /* Bookings open soon (service and appointment vendors while bookings are off): one quiet line
+     above the cards. */
+  .vp-soon {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+
+  .vp-soon__text {
+    margin: 0;
+    font-size: 0.875rem;
+    line-height: 20px;
+  }
+
+  /* Flat objects (transparent): only on large empty, failure and success surfaces. */
+  .vp-object {
+    flex: none;
+    width: 112px;
+    height: 112px;
+    object-fit: contain;
+  }
+
+  @media (max-width: 767px) {
+    .vp-soon .vp-object {
+      width: 96px;
+      height: 96px;
+    }
+  }
+
+  .vp-soon__title {
+    color: var(--color-ink);
+  }
+
+  /* The application status card: their trial card's slot. */
+  .vp-app {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    max-width: 26rem;
+    padding: 32px;
+  }
+
+  .vp-app__label,
+  .vp-app__body {
+    margin: 0;
+    font-size: 0.875rem;
+    line-height: 20px;
+  }
+
+  .vp-app__state {
+    margin: 0;
+    font-size: 1.75rem;
+    font-weight: 600;
+    line-height: 36px;
+    letter-spacing: -0.2px;
+  }
+
+  /* The segmented progress line: one segment per step, the done ones in ink. */
+  .vp-segs {
+    display: grid;
+    grid-auto-columns: 1fr;
+    grid-auto-flow: column;
+    gap: 4px;
+  }
+
+  .vp-segs__seg {
+    height: 6px;
+    border-radius: var(--radius-pill);
+    background: var(--color-hairline);
+  }
+
+  .vp-segs__seg.is-done {
+    background: var(--color-ink);
+  }
+
+  /* ---- The phone's bottom bar (the sidebar is a drawer there): Home and More ---- */
+  .vp-bottom {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 5;
+    display: grid;
+    grid-auto-columns: 1fr;
+    grid-auto-flow: column;
+    padding: 4px 8px max(4px, env(safe-area-inset-bottom, 0px));
+    border-top: 1px solid var(--color-hairline);
+    background: var(--color-canvas);
+  }
+
+  .vp-bottom__item {
+    flex-direction: column;
+    gap: 2px;
+    min-height: 56px;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    line-height: 16px;
+    text-transform: none;
+    letter-spacing: -0.1px;
+  }
+
+  .vp-bottom__item.is-current {
+    font-weight: 600;
+  }
+
+  .vp-page {
+    padding-bottom: 96px;
+  }
+
+  @media (min-width: 768px) {
+    .vp-bottom {
+      display: none;
+    }
+
+    .vp-page {
+      padding-bottom: 64px;
+    }
+  }
+
+  /* ---- The wizard (9970): a white card on the soft grey, full screen ---- */
+  .vp-wiz {
+    min-height: 100dvh;
+    box-sizing: border-box;
+    background: var(--color-soft);
+  }
+
+  .vp-wiz__card {
+    display: flex;
+    flex-direction: column;
+    min-height: 100dvh;
+    background: var(--color-canvas);
+  }
+
+  /* The portrait (9925 steps 10 to 16): hidden on the phone and small tablets. */
+  .vp-wiz__photo {
+    display: none;
+  }
+
+  @media (min-width: 768px) {
+    .vp-wiz {
+      padding: 24px;
+    }
+
+    .vp-wiz__card {
+      max-width: 60rem;
+      min-height: calc(100dvh - 48px);
+      margin-inline: auto;
+      border-radius: var(--radius-card);
+    }
+  }
+
+  /*
+   * Wide: the form card left and the portrait right, two equal columns 20 px apart, the same
+   * height (the grid stretches both), on grey from edge to edge.
+   */
+  @media (min-width: 1024px) {
+    .vp-wiz:not(.vp-done) {
+      display: grid;
+      grid-template-columns: minmax(0, 37rem) minmax(0, 37rem);
+      justify-content: center;
+      gap: 20px;
+      padding: 20px;
+    }
+
+    .vp-wiz:not(.vp-done) .vp-wiz__card {
+      width: 100%;
+      max-width: none;
+      min-height: calc(100dvh - 40px);
+    }
+
+    /* `contain: size`: the image takes the row's height and never sets it (no overflow). */
+    .vp-wiz__photo {
+      display: block;
+      width: 100%;
+      height: 100%;
+      contain: size;
+      border-radius: var(--radius-card);
+      object-fit: cover;
+    }
+  }
+
+  .vp-wiz__bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 12px 0 16px;
+  }
+
+  .vp-wiz__main {
+    flex: 1;
+    padding: 16px;
+  }
+
+  .vp-wiz__col {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    max-width: 37.5rem;
+    margin-inline: auto;
+  }
+
+  @media (min-width: 768px) {
+    .vp-wiz__bar {
+      padding: 24px 24px 0 32px;
+    }
+
+    .vp-wiz__main {
+      padding: 32px;
+    }
+  }
+
+  .vp-wiz__head {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .vp-wiz__label {
+    margin: 0;
+    font-size: 0.875rem;
+    line-height: 20px;
+  }
+
+  .vp-wiz__title {
+    font-family: var(--font-display);
+  }
+
+  .vp-wiz__chips {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    min-width: 0;
+  }
+
+  .vp-wiz__legend {
+    margin-bottom: 8px;
+    padding: 0;
+    font-size: 1rem;
+    font-weight: 500;
+    line-height: 22px;
+    color: var(--color-ink);
+  }
+
+  /* What you do: 36 px chips (the lock's category chips), pressed is ink. */
+  .vp-wiz__chips [role="group"] {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .vp-wiz__chips [role="group"] > button {
+    min-height: 36px;
+    padding-inline: 12px;
+    border: 1px solid var(--color-hairline);
+    border-radius: var(--radius-pill);
+    background: var(--color-canvas);
+    color: var(--color-ink);
+    font-size: 0.9375rem;
+    font-weight: 500;
+    letter-spacing: -0.1px;
+    text-transform: none;
+  }
+
+  .vp-wiz__chips [role="group"] > button[aria-pressed="true"] {
+    border-color: var(--color-ink);
+    background: var(--color-ink);
+    color: var(--color-on-dark);
+  }
+
+  .vp-wiz__hint {
+    margin: 12px 0 0;
+    font-size: 0.875rem;
+    line-height: 20px;
+  }
+
+  .vp-wiz__error {
+    margin: 8px 0 0;
+    color: var(--color-text-error);
+    font-size: 0.9375rem;
+  }
+
+  .vp-wiz__row {
+    display: grid;
+    gap: 16px;
+  }
+
+  @media (min-width: 768px) {
+    .vp-wiz__row {
+      grid-template-columns: 2fr 1fr;
+    }
+  }
+
+  .vp-wiz .astryx-field-status {
+    margin-top: 8px;
+    padding: 0;
+    background: transparent;
+    color: var(--color-text-error);
+  }
+
+  /* The footer: the 4 px segmented line, then Back left, Skip and Next right. */
+  /* The last thing in the card (the card is a flex column, the body grows): never sticky. */
+  .vp-wiz__foot {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding: 0 16px max(16px, env(safe-area-inset-bottom, 0px));
+    background: var(--color-canvas);
+  }
+
+  .vp-wiz__foot .vp-segs__seg {
+    height: 4px;
+  }
+
+  .vp-wiz__actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .vp-wiz__end {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  @media (min-width: 768px) {
+    .vp-wiz__foot {
+      padding: 0 24px 24px;
+      border-radius: 0 0 var(--radius-card) var(--radius-card);
+    }
+  }
+
+  @media (max-width: 479px) {
+    .vp-wiz__actions .vp-btn {
+      padding-inline: 16px;
+    }
+  }
+
+  /* ---- The success screen (9970 step 14): centred headline, the sketch, one action ---- */
+  .vp-done {
+    display: grid;
+    place-items: center;
+    background: var(--color-canvas);
+  }
+
+  .vp-done__main {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+    max-width: 45rem;
+    padding: 48px 16px 96px;
+    text-align: center;
+    animation: vp-step 0.32s var(--vp-ease) both;
+  }
+
+  .vp-done__title {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 2.5rem;
+    font-weight: 600;
+    line-height: 1.1;
+    letter-spacing: -0.2px;
+    text-wrap: balance;
+  }
+
+  .vp-done__title:focus {
+    outline: none;
+  }
+
+  .vp-done__body {
+    margin: 0 0 12px;
+    font-size: 1rem;
+    line-height: 22px;
+    text-wrap: pretty;
+  }
+
+  /* The toast: a dark pill, bottom centre, a check and the past-tense line (lifts: it floats). */
+  .vp-toast {
+    position: fixed;
+    bottom: max(24px, env(safe-area-inset-bottom, 0px));
+    left: 50%;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+    padding: 12px 20px;
+    border-radius: var(--radius-pill);
+    background: var(--color-ink);
+    color: var(--color-on-dark);
+    font-size: 1rem;
+    line-height: 22px;
+    box-shadow: var(--shadow-med);
+    transform: translateX(-50%);
+    animation: vp-toast 0.4s var(--vp-ease) both;
+    white-space: nowrap;
+  }
+
+  @keyframes vp-toast {
+    from {
+      opacity: 0;
+      transform: translate(-50%, 12px);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .vp-btn:active {
+      transform: none;
+    }
+
+    .vp-done__main,
+    .vp-toast {
+      animation-name: vp-fade;
     }
   }
 }
