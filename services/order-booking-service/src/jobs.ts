@@ -1,10 +1,11 @@
 import { autoStep } from "./auto";
 import { bookCourier, overCapTimeout } from "./courier";
+import { holdDeadline } from "./deadline";
 import { SYSTEM, transition } from "./deps";
 import type { Deps } from "./deps";
 import { moveBooking } from "./bookings";
-import { cancelOrder, withBooking, withOrder } from "./orders";
-import type { BookingRow, OrderRow, Tx } from "./store";
+import { unclaim, withBooking, withOrder } from "./orders";
+import type { BookingRow, OrderRow } from "./store";
 import { retain } from "./privacy";
 import { settle } from "./settle";
 import { autoCancel } from "./vendor";
@@ -13,9 +14,11 @@ import { autoCancel } from "./vendor";
  * The timeouts and retries of `OrderWorkflow` (services/order-booking-service/CLAUDE.md), run by
  * the minute's cron as one sweep: an unconfirmed summary or an unpaid link expires, an order not
  * accepted in time is auto-cancelled with a full refund, a pending courier booking is retried, an
- * over-cap choice past its time is decided (D-037), and a wallet step that failed is taken again
- * with its own key. Each step re-checks the order under its lock, so the sweep, an event and a
- * person acting at the same moment still change it once. One order's failure never stops the rest.
+ * over-cap choice past its time is decided (D-037), a wallet step that failed is taken again with
+ * its own key, and an order still holding its card authorisation 6 days after CONFIRMED is
+ * cancelled with everything given back (src/deadline.ts; option C, 2026-12-08, D-165). Each step
+ * re-checks the order under its lock, so the sweep, an event and a person acting at the same moment
+ * still change it once. One order's failure never stops the rest.
  */
 const PAGE = 200;
 /** Pages per sweep: past this many open orders ops are told (the rest wait a minute). */
@@ -62,6 +65,8 @@ async function step(
     if (order.settlements.some((s) => s.done !== true)) {
       await settle(deps, order.id, correlationId);
     }
+    // First, so a stalled order never runs past its card authorisation (option C, 2026-12-08).
+    if (await holdDeadline(deps, order, correlationId)) return;
     const summaryOver = order.summaryShownAt.getTime() + settings.summaryTtlMin * 60_000;
     const expire =
       ((order.status === "DRAFT" || order.status === "SUMMARY_SHOWN") && now > summaryOver) ||
@@ -138,22 +143,4 @@ async function expireBookings(
     if (bookings.length < PAGE) return;
   }
   deps.logger(correlationId).error("sweep backlog", { bookings: PAGE * MAX_PAGES });
-}
-
-/**
- * Not collected within `pickupHoldMinutes` (§5): UNCLAIMED, refunded per §12's rule after accept:
- * the prepared items are charged to the vendor's split and the rest given back (decision 11).
- * shortcut: the one reminder (`order.unclaimed_reminder`) is not sent yet; `order.ready` already
- * tells the customer when the hold ends.
- */
-async function unclaim(tx: Tx, deps: Deps, order: OrderRow, correlationId: string) {
-  await cancelOrder(tx, deps, order, {
-    to: "UNCLAIMED",
-    by: { kind: "system" },
-    reasonKind: "auto_cancelled",
-    reason: "not picked up in time",
-    actor: { kind: "system" },
-    cancelledBy: "system",
-    correlationId,
-  });
 }
