@@ -243,7 +243,8 @@ const FinalQuoteVars = z
   .strictObject({
     ref: OrderRef,
     vendorName: text(80),
-    work: text(300),
+    /** The pro's notes (submitFinalQuote's `notes`, up to 500); optional, as the notes are. */
+    work: text(500).optional(),
     priceCents: PositiveCents,
     taxCents: Cents,
     serviceFeeCents: Cents,
@@ -265,7 +266,8 @@ type FinalQuoteVars = z.output<typeof FinalQuoteVars>;
 function finalQuoteEn(v: FinalQuoteVars): string {
   const extra = v.totalCents - v.approvedCents;
   const what = v.revised ? "a revised final price" : "the final price";
-  const head = `${v.vendorName} sent ${what} for booking ${v.ref}: ${v.work}. Price ${money(v.priceCents, "en")}. Tax ${money(v.taxCents, "en")}. Service fee ${money(v.serviceFeeCents, "en")}. Total ${money(v.totalCents, "en")}.`;
+  const work = v.work === undefined ? "" : `: ${v.work}`;
+  const head = `${v.vendorName} sent ${what} for booking ${v.ref}${work}. Price ${money(v.priceCents, "en")}. Tax ${money(v.taxCents, "en")}. Service fee ${money(v.serviceFeeCents, "en")}. Total ${money(v.totalCents, "en")}.`;
   const how =
     extra <= 0
       ? "That's within what you already approved."
@@ -278,7 +280,8 @@ function finalQuoteEn(v: FinalQuoteVars): string {
 function finalQuoteFr(v: FinalQuoteVars): string {
   const extra = v.totalCents - v.approvedCents;
   const what = v.revised ? "un prix final révisé" : "le prix final";
-  const head = `${v.vendorName} a envoyé ${what} pour la réservation ${v.ref} : ${v.work}. Prix ${money(v.priceCents, "fr")}. Taxes ${money(v.taxCents, "fr")}. Frais de service ${money(v.serviceFeeCents, "fr")}. Total ${money(v.totalCents, "fr")}.`;
+  const work = v.work === undefined ? "" : ` : ${v.work}`;
+  const head = `${v.vendorName} a envoyé ${what} pour la réservation ${v.ref}${work}. Prix ${money(v.priceCents, "fr")}. Taxes ${money(v.taxCents, "fr")}. Frais de service ${money(v.serviceFeeCents, "fr")}. Total ${money(v.totalCents, "fr")}.`;
   const how =
     extra <= 0
       ? "C'est dans ce que vous avez déjà approuvé."
@@ -291,7 +294,7 @@ function finalQuoteFr(v: FinalQuoteVars): string {
 /**
  * The booking is done (D-166 items 5, 19): what was charged, and how. `calloutOnly` when the final
  * price went unanswered or was declined twice, so only the approved call-out was charged and staff
- * settle the rest with the pro.
+ * settle the rest with the pro; it promises the customer no contact (D-169 L7).
  */
 const BookingDoneVars = z.strictObject({
   ref: OrderRef,
@@ -317,14 +320,14 @@ function chargedOnFr(payment: Payment): string {
 function bookingDoneEn(v: BookingDoneVars): string {
   const charged = `${money(v.chargedCents, "en")} was charged ${chargedOnEn(v.payment)}`;
   return v.calloutOnly
-    ? `Booking ${v.ref} with ${v.vendorName} is closed. Only the approved call-out was charged: ${charged}. Our team will contact you about the rest of the work.`
+    ? `Booking ${v.ref} with ${v.vendorName} is closed. Your pro's call-out has been charged: ${charged}. Our team will follow up with your pro about the rest of the work.`
     : `Booking ${v.ref} with ${v.vendorName} is done. ${charged}. Thanks for booking with Hey Dovo!`;
 }
 
 function bookingDoneFr(v: BookingDoneVars): string {
   const charged = `${money(v.chargedCents, "fr")} a été facturé ${chargedOnFr(v.payment)}`;
   return v.calloutOnly
-    ? `La réservation ${v.ref} avec ${v.vendorName} est fermée. Seuls les frais de déplacement approuvés ont été facturés : ${charged}. Notre équipe vous contactera pour le reste des travaux.`
+    ? `La réservation ${v.ref} avec ${v.vendorName} est fermée. Les frais de déplacement de votre professionnel ont été facturés : ${charged}. Notre équipe fera le suivi avec votre professionnel pour le reste des travaux.`
     : `La réservation ${v.ref} avec ${v.vendorName} est terminée. ${charged}. Merci d'avoir réservé avec Hey Dovo!`;
 }
 

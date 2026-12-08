@@ -16,6 +16,8 @@ import {
   HttpsUrl,
   IdempotencyKey,
   IsoUtc,
+  looksLikePhoneNumber,
+  looksLikeWebAddress,
   OrderRef,
   page,
   PickupCode,
@@ -191,6 +193,11 @@ const BookingFinalQuote = z.object({
   state: FinalQuoteState,
   revision: z.union([z.literal(1), z.literal(2)]),
 });
+
+/** A pro's notes as the customer sees them (D-169 L2): no web address, no phone number. */
+const ProNotes = text(500)
+  .refine((v) => !looksLikeWebAddress(v), "Not a web address")
+  .refine((v) => !looksLikePhoneNumber(v), "Not a phone number");
 
 /** What the booking pages show (D-125 item 2): call-out approval, on the way, final price. */
 export const BookingView = z
@@ -458,7 +465,7 @@ export const orderBookingMethods = defineMethods("order-booking-service", {
     errors: ["INVALID_TRANSITION", "NOT_FOUND"],
     sensitiveOutput: ["cancelUrl"],
     shape: "mixed",
-    note: "D-166 items 6, 16, 17 for bookings: free (a full refund) at least 24 hours before the slot, or for a booking made less than 24 hours ahead until the pro sets off; otherwise late: nothing back, the pro gets the call-out less commission, Hey Dovo keeps the service fee. A customer's late cancel goes through the `late_cancel` page (`cancelUrl`), never this call; staff (`by: staff`) and the system still cancel here.",
+    note: "D-166 items 6, 16, 17 for bookings: free (a full refund) at least 24 hours before the slot, or for a booking made less than 24 hours ahead until the pro sets off; otherwise late: nothing back, the pro gets the call-out less commission, Hey Dovo keeps the service fee. A customer's late cancel goes through the `late_cancel` page (`cancelUrl`), never this call; staff (`by: staff`) and the system still cancel here. `cancelUrl` is a live link: agent-orchestrator's code texts it (never the model), and mcp-connector-service drops `cancelUrl` from what it gives Meta Muse, which tells the customer Dovo will text them a link (D-169 L6).",
   },
 
   switchFulfilment: {
@@ -598,14 +605,19 @@ export const orderBookingMethods = defineMethods("order-booking-service", {
     input: z.strictObject({
       ref: OrderRef,
       finalAmountCents: PositiveCents,
-      notes: text(500).optional(),
+      /**
+       * The pro's description of the work, shown to the customer (the template's `work`, the page's
+       * `work`): no web address or phone number (D-169 L2), so a pro cannot steer the customer off
+       * the platform or to a lookalike page.
+       */
+      notes: ProNotes.optional(),
       actor: VendorActor,
       idempotencyKey: IdempotencyKey,
     }),
     output: VendorActionResult,
     errors: vendorErrors,
     shape: "designed",
-    note: "D-166 items 3, 21. `finalAmountCents` is the whole job before tax, call-out included, never below the call-out (VALIDATION_FAILED). From STARTED, and once more after the customer declines (one revised price: the booking is back in STARTED, `getStatus` shows the quote `declined`, revision 1); a third price, or a second after the revision is declined, is INVALID_TRANSITION. Each price gets its own `final_price` link and summary hash; the earlier link stops working.",
+    note: "D-166 items 3, 21. `finalAmountCents` is the whole job before tax, call-out included, never below the call-out (VALIDATION_FAILED). From STARTED, and once more after the customer declines (one revised price: the booking is back in STARTED, `getStatus` shows the quote `declined`, revision 1); a third price, or a second after the revision is declined, is INVALID_TRANSITION. Each price gets its own `final_price` link and summary hash; the earlier link stops working (auth-security voids it when the new one is minted, D-169 M2). `notes` refuses a web address or a phone number (VALIDATION_FAILED, D-169 L2).",
   },
 
   chooseOverCapOption: {
@@ -711,7 +723,7 @@ export const orderBookingMethods = defineMethods("order-booking-service", {
     output: FinalQuoteView,
     errors: ["NOT_FOUND"],
     shape: "designed",
-    note: "D-166 items 2, 3, 4, 18. NOT_FOUND: not this user's booking, or no final price sent yet. The newest price is shown, with its state; an earlier link opened after a revision shows the revision.",
+    note: "D-166 items 2, 3, 4, 18. NOT_FOUND: not this user's booking, or no final price sent yet. The newest price is shown, with its state and its `summaryHash`. An earlier price's link is voided when a revision's is minted, so it does not reach this read; should one still be open, the page compares the link's `summaryHash` (resolveLink's LinkView) with this one and, when they differ, shows \"this price was replaced\" and offers neither the PIN nor an answer (D-169 M2).",
   },
 
   answerFinalQuote: {
@@ -739,6 +751,6 @@ export const orderBookingMethods = defineMethods("order-booking-service", {
     }),
     errors: ["SUMMARY_CHANGED", "FORBIDDEN", "INVALID_TRANSITION", "NOT_FOUND"],
     shape: "designed",
-    note: "D-166 items 2, 4, 5, 18, 21. FORBIDDEN: `approve` on a price that needs the PIN (higher, saved card): the page takes the PIN with `verifyPin` on the same link instead, and `pin.verified` (purpose `final_price`) is the approval. INVALID_TRANSITION: the price was already answered, or the wait ended (24 hours, or D-165's hold deadline, whichever first). A decline tells the pro, who may send one revised price (`submitFinalQuote`). Nothing above the approved amount is ever charged without this approval, the PIN or the second payment.",
+    note: "D-166 items 2, 4, 5, 18, 21. FORBIDDEN: `approve` on a price that needs the PIN (higher, saved card): the page takes the PIN with `verifyPin` on the same link instead, and `pin.verified` (purpose `final_price`) is the approval. INVALID_TRANSITION: the price was already answered, or the wait ended (24 hours, or D-165's hold deadline, whichever first). A decline tells the pro, who may send one revised price (`submitFinalQuote`). Nothing above the approved amount is ever charged without this approval, the PIN or the second payment. Once the price is answered (here, or by the PIN's `pin.verified`), order-booking uses the link up (auth-security `consumeSecureLinks`), and after any answer our code texts \"Done. Not you? Tap here\" with a `not_me` link (D-079 item 2; D-169 M3).",
   },
 });

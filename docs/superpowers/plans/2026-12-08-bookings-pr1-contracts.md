@@ -32,6 +32,7 @@
 - [ ] Run, see it fail (consumer missing).
 - [ ] Add the consumer and the optional fields; export `NO_SHOW_GRACE_MINUTES = 15` (D-166 item 7).
 - [ ] Run, pass.
+- Amended after the PR #127 review (D-169 item 10): the consumer line was taken back out; it lands in vendor-service's PR with order-booking's `TO_VENDOR_SERVICE` binding. The test now pins that no booking event names vendor-service yet. The review's other fixes (D-169 items 11 to 14) are listed in docs/CONTRACTS.md "Changes for D-166".
 
 ### Task 2: vendor-service `releaseSlot({ slotId, bookingId?, idempotencyKey })`
 **Files:** `src/rpc/vendor-service.ts`, its fixture

@@ -403,6 +403,10 @@
     "status": "draft",
     "fingerprint": "7b8c350679e6deaa"
   },
+  "rpc:auth-security-service.consumeSecureLinks@1": {
+    "status": "draft",
+    "fingerprint": "2a44ae973ddce03e"
+  },
   "rpc:auth-security-service.createSecureLink@1": {
     "status": "draft",
     "fingerprint": "95d4a14a59137239"
@@ -481,7 +485,7 @@
   },
   "rpc:auth-security-service.resolveLink@1": {
     "status": "draft",
-    "fingerprint": "75f55dcb68616a34"
+    "fingerprint": "d00d589912915a54"
   },
   "rpc:auth-security-service.setPin@1": {
     "status": "draft",
@@ -1041,7 +1045,7 @@
   },
   "template:booking.final_quote": {
     "status": "draft",
-    "fingerprint": "9df9aa6219711853"
+    "fingerprint": "fc25b0306218c83d"
   },
   "template:booking.on_the_way": {
     "status": "draft",

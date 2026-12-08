@@ -95,6 +95,14 @@ export const authSecurityRpcFixtures: RpcFixtures<typeof authSecurityMethods> = 
         { purpose: "setup", userId: sample.userId, idempotencyKey: key },
         { ...approveLink, purpose: "final_price", refType: "booking", refId: sample.bookingId },
         { ...approveLink, purpose: "late_cancel", refType: "booking", refId: sample.bookingId },
+        // D-169 M1: a final price within what was approved has no extra, so no amount.
+        {
+          ...approveLink,
+          purpose: "final_price",
+          refType: "booking",
+          refId: sample.bookingId,
+          amountCents: undefined,
+        },
         {
           purpose: "track",
           userId: sample.userId,
@@ -107,6 +115,15 @@ export const authSecurityRpcFixtures: RpcFixtures<typeof authSecurityMethods> = 
         { purpose: "pin_approve", userId: sample.userId, idempotencyKey: key },
         { purpose: "final_price", userId: sample.userId, idempotencyKey: key },
         { ...approveLink, purpose: "late_cancel", summaryHash: undefined },
+        // D-169 L4: the booking pages' links are a booking's only.
+        { ...approveLink, purpose: "final_price" },
+        {
+          ...approveLink,
+          purpose: "late_cancel",
+          refType: "booking",
+          refId: sample.bookingId,
+          amountCents: undefined,
+        },
         { ...approveLink, summaryHash: undefined },
         { ...approveLink, amountCents: 0 },
         { purpose: "admin", userId: sample.userId, idempotencyKey: key },
@@ -117,6 +134,42 @@ export const authSecurityRpcFixtures: RpcFixtures<typeof authSecurityMethods> = 
       valid: [created],
       invalid: [{ ...created, url: "http://heydovo.com/l/x" }, { url: created.url }],
     },
+  },
+  consumeSecureLinks: {
+    input: {
+      valid: [
+        {
+          userId: sample.userId,
+          purpose: "final_price",
+          refType: "booking",
+          refId: sample.bookingId,
+          idempotencyKey: key,
+        },
+      ],
+      invalid: [
+        {
+          userId: sample.userId,
+          purpose: "pin_approve",
+          refType: "booking",
+          refId: sample.bookingId,
+          idempotencyKey: key,
+        },
+        {
+          userId: sample.userId,
+          purpose: "final_price",
+          refType: "order",
+          refId: sample.orderId,
+          idempotencyKey: key,
+        },
+        {
+          userId: sample.userId,
+          purpose: "final_price",
+          refType: "booking",
+          refId: sample.bookingId,
+        },
+      ],
+    },
+    output: { valid: [{ consumed: 0 }, { consumed: 1 }], invalid: [{ consumed: -1 }, {}] },
   },
   resolveLink: {
     input: { valid: [{ token }], invalid: [{}, { token: "abc" }, { token, purpose: "topup" }] },
