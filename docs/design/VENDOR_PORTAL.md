@@ -99,7 +99,9 @@ From Refero's descriptions of these screens; none of their branding, layouts or 
 - Whether staff may offer substitutes (the design says yes).
 - The payout day shown on the Earnings page.
 
-## Onboarding and Home: GlossGenius's pattern (the owner's pick, 2026-12-08, D-180)
+## Onboarding and Home: GlossGenius's pattern
+The whole portal now follows GlossGenius screen for screen: docs/design/VENDOR_PORTAL_GLOSSGENIUS.md is the source for every page; where it and this file differ, it wins.
+ (the owner's pick, 2026-12-08, D-180)
 The owner chose GlossGenius (Refero site 830) for vendor onboarding and the dashboard home. Flows studied: "New account signup & onboarding" (https://refero.design/flows/9925) and "Booking Setup Wizard" (https://refero.design/flows/9970); their screens were sent to the owner. This takes their structure only. None of their branding, purple, photographs or copy is reproduced, and the D-167 theme (no blue, lime only on the one next step, Astryx) still applies.
 
 **Sign-up (D-023, unchanged rules):** email and password → email code → 2FA enrolment → a short questionnaire, one question per screen with chips: what you are (grocer, specialty store, trade, with the kind) and how you heard of us. Then the home. No card is asked for: vendors pay nothing up front.
