@@ -260,15 +260,22 @@ export const BOOKING_INSERT_SQL = `insert into orders.bookings (id, ref, user_id
 export const BOOKING_SQL = "select * from orders.bookings where id = $1";
 export const BOOKING_LOCK_SQL = "select * from orders.bookings where id = $1 for update";
 export const BOOKING_BY_REF_SQL = "select * from orders.bookings where ref = $1";
-/** The fields a booking changes before it is booked (confirmation, the mark, expiry). */
+/** The fields a booking changes (confirmation, the mark, payment, cancel, expiry, erasure). */
 export const BOOKING_SAVE_SQL = `update orders.bookings set status = $2, summary_shown_at = $3,
-  payment_expires_at = $4, hold_id = $5, updated_at = $6 where id = $1 returning id`;
-/** Bookings the sweep may expire, by id, after $1 (the sweep's partial index covers them). */
+  payment_expires_at = $4, hold_id = $5, updated_at = $6, slot_id = $7, settlements = $8::jsonb,
+  erase_after = $9, address = $10::jsonb, notes = $11, photo_keys = $12::text[]
+  where id = $1 returning id`;
+/** Bookings the sweep has work on, by id, after $1 (the partial index `bookings_sweep`'s predicate). */
 export const OPEN_BOOKINGS_SQL = `select * from orders.bookings
-  where status in ('DRAFT', 'SUMMARY_SHOWN', 'AWAITING_PAYMENT') and ($1::uuid is null or id > $1)
+  where (status in ('DRAFT', 'SUMMARY_SHOWN', 'AWAITING_PAYMENT', 'BOOKED', 'ON_THE_WAY',
+    'STARTED', 'FINAL_QUOTE_PENDING', 'FINAL_APPROVED', 'DONE') or settlements_pending)
+    and ($1::uuid is null or id > $1)
   order by id limit $2`;
-export const USER_HAS_BOOKINGS_SQL = `select exists (select 1 from orders.bookings
-  where user_id = $1) as has`;
+export const USER_BOOKINGS_SQL = "select * from orders.bookings where user_id = $1 order by id";
+/** Past their erasure date and still holding a snapshot (the partial index `bookings_erase`). */
+export const BOOKINGS_TO_ERASE_SQL = `select * from orders.bookings where erase_after <= $1
+    and (address is not null or notes is not null or cardinality(photo_keys) > 0)
+  order by erase_after limit $2`;
 /** Around the order's insert: a ref another order holds is given back as `false` (not an error). */
 export const INSERT_SAVEPOINT = "savepoint order_insert";
 export const INSERT_RELEASE = "release savepoint order_insert";
@@ -471,6 +478,9 @@ const BookingRecord = z
     payment_plan: Json(PaymentPlan),
     payment_expires_at: Opt(Time),
     hold_id: Opt(z.uuid()),
+    slot_id: Opt(z.uuid()),
+    settlements: Json(z.array(SettlementRecord)),
+    erase_after: Opt(Time),
     idempotency_key: z.string(),
     correlation_id: z.uuid(),
     created_at: Time,
@@ -509,6 +519,9 @@ const BookingRecord = z
     paymentPlan: r.payment_plan,
     paymentExpiresAt: r.payment_expires_at,
     holdId: r.hold_id,
+    slotId: r.slot_id,
+    settlements: r.settlements,
+    eraseAfter: r.erase_after,
     idempotencyKey: r.idempotency_key,
     correlationId: r.correlation_id,
     createdAt: r.created_at,
@@ -761,9 +774,8 @@ export function postgresTx(db: Queryable, actor: Actor = { kind: "system" }): Tx
       ]),
     openOrders: (limit, after) => orders(OPEN_ORDERS_SQL, [nul(after), limit]),
     userOrders: (userId) => orders(USER_ORDERS_SQL, [userId]),
-    userHasBookings: async (userId) =>
-      ((await rows(USER_HAS_BOOKINGS_SQL, [userId]))[0] as { has?: unknown } | undefined)?.has ===
-      true,
+    userBookings: (userId) => bookings(USER_BOOKINGS_SQL, [userId]),
+    bookingsToErase: (at, limit) => bookings(BOOKINGS_TO_ERASE_SQL, [at.toISOString(), limit]),
     ordersToErase: (at, limit) => orders(ORDERS_TO_ERASE_SQL, [at.toISOString(), limit]),
     async insertBooking(b) {
       await rows(INSERT_SAVEPOINT, []);
@@ -825,6 +837,12 @@ export function postgresTx(db: Queryable, actor: Actor = { kind: "system" }): Tx
         iso(b.paymentExpiresAt),
         nul(b.holdId),
         b.updatedAt.toISOString(),
+        nul(b.slotId),
+        JSON.stringify(b.settlements),
+        iso(b.eraseAfter),
+        json(b.address),
+        nul(b.notes),
+        b.photoKeys,
       ]);
       if (saved.length !== 1) throw new Error("booking not saved: not found or not this actor's");
     },

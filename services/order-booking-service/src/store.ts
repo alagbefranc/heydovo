@@ -176,6 +176,12 @@ export interface BookingRow {
   paymentExpiresAt?: Date | undefined;
   /** The wallet's hold once paid. */
   holdId?: string | undefined;
+  /** vendor-service's slot this booking held at its YES (`holdSlot`; migration 0039). */
+  slotId?: string | undefined;
+  /** Wallet steps decided with a change and taken after it, as an order's (src/settle.ts). */
+  settlements: Settlement[];
+  /** Set by `user.closed`: the snapshot goes once this has passed and the booking is closed (§22). */
+  eraseAfter?: Date | undefined;
   idempotencyKey: string;
   correlationId: string;
   createdAt: Date;
@@ -228,8 +234,10 @@ export interface Tx {
 
   /** Every order of one user (erasure, §22). */
   userOrders(userId: string): Promise<OrderRow[]>;
-  /** Whether the user has any booking (their erasure is not built yet: never answered complete). */
-  userHasBookings(userId: string): Promise<boolean>;
+  /** Every booking of one user (erasure, §22). */
+  userBookings(userId: string): Promise<BookingRow[]>;
+  /** Bookings whose `eraseAfter` is at or before `at` and that still hold a snapshot. */
+  bookingsToErase(at: Date, limit: number): Promise<BookingRow[]>;
   /** Orders whose `eraseAfter` is at or before `at` and that still hold a drop-off snapshot. */
   ordersToErase(at: Date, limit: number): Promise<OrderRow[]>;
 
@@ -237,9 +245,12 @@ export interface Tx {
   insertBooking(row: BookingRow): Promise<boolean>;
   booking(id: string, lock?: boolean): Promise<BookingRow | undefined>;
   bookingByRef(ref: string): Promise<BookingRow | undefined>;
-  /** Writes status, summaryShownAt, paymentExpiresAt, holdId and updatedAt back. */
+  /**
+   * Writes status, summaryShownAt, paymentExpiresAt, holdId, slotId, settlements, eraseAfter, the
+   * snapshot (address, notes, photo keys: cleared by erasure) and updatedAt back.
+   */
   saveBooking(row: BookingRow): Promise<void>;
-  /** Bookings the sweep may expire (DRAFT, SUMMARY_SHOWN, AWAITING_PAYMENT), by id, after `after`. */
+  /** Bookings the sweep has work on (open, or a wallet step not taken), by id, after `after`. */
   openBookings(limit: number, after?: string): Promise<BookingRow[]>;
   addStatusEvent(row: StatusEventRow): Promise<void>;
   /** Oldest first. */

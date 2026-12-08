@@ -39,7 +39,7 @@ export interface Clients {
   delivery: RpcClient<typeof deliveryServiceMethods, "quote" | "book" | "cancel">;
   vendors: RpcClient<
     typeof vendorServiceMethods,
-    "getVendor" | "getPickupLocation" | "getAvailability" | "holdSlot"
+    "getVendor" | "getPickupLocation" | "getAvailability" | "holdSlot" | "releaseSlot"
   >;
   users: RpcClient<typeof userServiceMethods, "getCourierContact" | "getDeliveryAddress">;
 }
@@ -57,7 +57,13 @@ export const CLIENT_METHODS = {
   auth: ["createSecureLink", "getSpendAllowance"] as const,
   catalogue: ["getProducts", "getService"] as const,
   delivery: ["quote", "book", "cancel"] as const,
-  vendors: ["getVendor", "getPickupLocation", "getAvailability", "holdSlot"] as const,
+  vendors: [
+    "getVendor",
+    "getPickupLocation",
+    "getAvailability",
+    "holdSlot",
+    "releaseSlot",
+  ] as const,
   users: ["getCourierContact", "getDeliveryAddress"] as const,
 };
 

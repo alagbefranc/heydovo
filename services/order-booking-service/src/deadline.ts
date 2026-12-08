@@ -12,9 +12,8 @@ import type { OrderRow, Tx } from "./store";
  * The hold deadline (D-165: the owner, 2026-12-08, option C "Prevent it + alert", then "By fault";
  * services/order-booking-service/CLAUDE.md "Hold deadline"): an order never runs past the life of
  * the uncaptured card authorisation it holds, or the store would go unpaid and nobody be warned
- * (the wallet's capture answers CONFLICT once Stripe has cancelled it). Bookings are left alone:
- * they are link-only and the wallet charges at once one whose slot ends more than 5 days after
- * payment (D-152); BookingWorkflow must capture the rest before the lapse (docs/PENDING.md).
+ * (the wallet's capture answers CONFLICT once Stripe has cancelled it). Bookings have their own
+ * rule (src/bookings.ts `bookingDeadline`, D-173).
  */
 
 const MINUTE = 60_000;

@@ -2,10 +2,11 @@ import { privacyEvents } from "@heydovo/contracts";
 import type { Envelope, userServiceEvents } from "@heydovo/contracts";
 import type { z } from "zod";
 
+import { closedBooking } from "./bookings";
 import { emit, machineOf, Replay, SYSTEM, SYSTEM_ACTOR } from "./deps";
 import type { Deps } from "./deps";
 import { MACHINES } from "./machine";
-import type { OrderRow, Tx } from "./store";
+import type { BookingRow, OrderRow, Tx } from "./store";
 
 /**
  * Erasure and retention (docs/ALGORITHMS.md §22; docs/overnight/step-13-decisions.md).
@@ -20,6 +21,9 @@ import type { OrderRow, Tx } from "./store";
  * - Keyed answers (`orders.idempotency`) go after KEYED_RETENTION_DAYS. Since D-164 none holds a PIN
  *   or pay link (a live bearer token); an answer of a confirm method stored before it with one goes
  *   once LINK_ANSWER_MINUTES old, past the life of every such link (31 minutes at most: a checkout-mode Stripe session, D-087).
+ * - A booking's snapshot (the address, the customer's notes and photo keys) is erased the same way
+ *   (D-173): `user.closed` sets its `eraseAfter`, and the sweep erases it once the booking is closed
+ *   and its last change ERASE_AFTER_DAYS old. The answer waits for every order's and booking's.
  * Logs carry counts only, never a user id, an address or a link.
  */
 
@@ -58,8 +62,14 @@ export async function onUserClosed(deps: Deps, data: Closed, event: Envelope): P
         locked.eraseAfter = eraseAfter;
         await tx.saveOrder(locked);
       }
-      // A booking's snapshot (address, notes, photos) has no erasure yet: never answer complete.
-      if (await tx.userHasBookings(data.userId)) left = true;
+      for (const booking of await tx.userBookings(data.userId)) {
+        const locked = await tx.booking(booking.id, true);
+        if (locked === undefined) continue;
+        if (snapshot(locked)) left = true;
+        if (locked.eraseAfter !== undefined) continue;
+        locked.eraseAfter = eraseAfter;
+        await tx.saveBooking(locked);
+      }
       if (!left) await answer(tx, deps, data.userId, event.correlationId);
     },
     "write",
@@ -79,6 +89,17 @@ async function answer(tx: Tx, deps: Deps, userId: string, correlationId: string)
 const closed = (order: OrderRow): boolean =>
   (MACHINES[machineOf(order)][order.status] ?? []).length === 0;
 
+const snapshot = (b: BookingRow): boolean =>
+  b.address !== undefined || b.notes !== undefined || b.photoKeys.length > 0;
+
+/** Whether no order's drop-off and no booking's snapshot of the user is left but `except`'s. */
+async function nothingLeft(tx: Tx, userId: string, except: string): Promise<boolean> {
+  const orders = await tx.userOrders(userId);
+  if (orders.some((o) => o.id !== except && o.dropoff !== undefined)) return false;
+  const bookings = await tx.userBookings(userId);
+  return !bookings.some((b) => b.id !== except && snapshot(b));
+}
+
 /** One bounded pass of erasure and retention; run by the minute's sweep. */
 export async function retain(deps: Deps, correlationId: string): Promise<void> {
   const now = deps.now();
@@ -96,11 +117,7 @@ export async function retain(deps: Deps, correlationId: string): Promise<void> {
           erased += 1;
           await tx.saveOrder(locked);
           // The user's last snapshot gone: the erasure is complete (§22).
-          const others = await tx.userOrders(locked.userId);
-          if (
-            !others.some((o) => o.id !== locked.id && o.dropoff !== undefined) &&
-            !(await tx.userHasBookings(locked.userId))
-          ) {
+          if (await nothingLeft(tx, locked.userId, locked.id)) {
             await answer(tx, deps, locked.userId, correlationId);
           }
           continue;
@@ -108,6 +125,25 @@ export async function retain(deps: Deps, correlationId: string): Promise<void> {
         locked.eraseAfter = new Date(Math.max(aged, now + DAY));
         deferred += 1;
         await tx.saveOrder(locked);
+      }
+      for (const booking of await tx.bookingsToErase(new Date(now), BATCH)) {
+        const locked = await tx.booking(booking.id, true);
+        if (locked === undefined) continue;
+        const aged = locked.updatedAt.getTime() + ERASE_AFTER_DAYS * DAY;
+        if (closedBooking(locked) && aged <= now) {
+          locked.address = undefined;
+          locked.notes = undefined;
+          locked.photoKeys = [];
+          erased += 1;
+          await tx.saveBooking(locked);
+          if (await nothingLeft(tx, locked.userId, locked.id)) {
+            await answer(tx, deps, locked.userId, correlationId);
+          }
+          continue;
+        }
+        locked.eraseAfter = new Date(Math.max(aged, now + DAY));
+        deferred += 1;
+        await tx.saveBooking(locked);
       }
       return { erased, deferred };
     },

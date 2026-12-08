@@ -5,7 +5,7 @@
 -- status_events following the booking's visibility. Every row is added by this test and rolled
 -- back with it, and every assertion is filtered to those rows, so it can run on a database in use.
 \ir helpers.psql
-select plan(55);
+select plan(64);
 
 \set user_a 00000000-0000-7000-8000-0000000e0001
 \set user_b 00000000-0000-7000-8000-0000000e0002
@@ -158,12 +158,18 @@ insert into stmt values
   ('BOOKING_LOCK_SQL', $sql$select * from orders.bookings where id = $1 for update$sql$),
   ('BOOKING_BY_REF_SQL', $sql$select * from orders.bookings where ref = $1$sql$),
   ('BOOKING_SAVE_SQL', $sql$update orders.bookings set status = $2, summary_shown_at = $3,
-  payment_expires_at = $4, hold_id = $5, updated_at = $6 where id = $1 returning id$sql$),
+  payment_expires_at = $4, hold_id = $5, updated_at = $6, slot_id = $7, settlements = $8::jsonb,
+  erase_after = $9, address = $10::jsonb, notes = $11, photo_keys = $12::text[]
+  where id = $1 returning id$sql$),
   ('OPEN_BOOKINGS_SQL', $sql$select * from orders.bookings
-  where status in ('DRAFT', 'SUMMARY_SHOWN', 'AWAITING_PAYMENT') and ($1::uuid is null or id > $1)
+  where (status in ('DRAFT', 'SUMMARY_SHOWN', 'AWAITING_PAYMENT', 'BOOKED', 'ON_THE_WAY',
+    'STARTED', 'FINAL_QUOTE_PENDING', 'FINAL_APPROVED', 'DONE') or settlements_pending)
+    and ($1::uuid is null or id > $1)
   order by id limit $2$sql$),
-  ('USER_HAS_BOOKINGS_SQL', $sql$select exists (select 1 from orders.bookings
-  where user_id = $1) as has$sql$),
+  ('USER_BOOKINGS_SQL', $sql$select * from orders.bookings where user_id = $1 order by id$sql$),
+  ('BOOKINGS_TO_ERASE_SQL', $sql$select * from orders.bookings where erase_after <= $1
+    and (address is not null or notes is not null or cardinality(photo_keys) > 0)
+  order by erase_after limit $2$sql$),
   ('BOOKING_INSERT_SQL', $sql$insert into orders.bookings (id, ref, user_id, vendor_id,
   vendor_name, service_id, service_name, quote_id, slot_start, slot_end, emergency, address_id,
   address, notes, photo_keys, status, callout_fee_cents, items_tax_cents, fees_tax_cents, tax_cents,
@@ -203,9 +209,12 @@ select is(pg_temp.try_as('svc_orders_app', :'as_b', pg_temp.bind('BOOKING_INSERT
 select is(pg_temp.try_as('svc_orders_app', :'as_a', pg_temp.bind('BOOKING_INSERT_SQL',
   pg_temp.bk_args('00000000-0000-7000-8000-0000000e0036', :'user_a', 'B9006', 'bk-key-3'))),
   '23505', 'a key already used is refused (IDEMPOTENCY_KEY_REUSED)');
-select is(pg_temp.as_actor('svc_orders_app', :'sys', format('select has from (%s) q where has',
-  pg_temp.bind('USER_HAS_BOOKINGS_SQL', array[:'user_a']))),
-  'ok:1', 'USER_HAS_BOOKINGS_SQL: the erasure sees a customer''s booking as system');
+select is(pg_temp.as_actor('svc_orders_app', :'sys', format('select 1 from (%s) q where id = %L',
+  pg_temp.bind('USER_BOOKINGS_SQL', array[:'user_a']), '00000000-0000-7000-8000-0000000e0033')),
+  'ok:1', 'USER_BOOKINGS_SQL: the erasure sees a customer''s booking as system');
+select is(pg_temp.as_actor('svc_orders_app', :'as_b', format('select 1 from (%s) q',
+  pg_temp.bind('USER_BOOKINGS_SQL', array[:'user_a']))),
+  'ok:0', 'USER_BOOKINGS_SQL: not another customer''s');
 
 -- The booking's reads, its save and the sweep's list (requestBookingConfirmation, the mark, expiry).
 \set bk_3 00000000-0000-7000-8000-0000000e0033
@@ -218,22 +227,60 @@ select is(pg_temp.as_actor('svc_orders_app', :'sys', pg_temp.bind('BOOKING_LOCK_
 select is(pg_temp.as_actor('svc_orders_app', :'sys', pg_temp.bind('BOOKING_BY_REF_SQL', array['B9003'])),
   'ok:1', 'BOOKING_BY_REF_SQL: found by its B ref');
 select is(pg_temp.try_as('svc_orders_app', :'as_b', pg_temp.bind('BOOKING_SAVE_SQL',
-  array[:'bk_3', 'EXPIRED', '2001-01-01T12:05:00Z', null, null, '2001-01-01T12:05:00Z'])),
+  array[:'bk_3', 'EXPIRED', '2001-01-01T12:05:00Z', null, null, '2001-01-01T12:05:00Z', null, '[]',
+    null, null, null, '{}'])),
   'ok:0', 'BOOKING_SAVE_SQL: another customer changes nothing');
 select is(pg_temp.as_actor('svc_orders_app', :'sys', pg_temp.bind('BOOKING_SAVE_SQL',
   array[:'bk_3', 'AWAITING_PAYMENT', '2001-01-01T12:05:00Z', '2001-01-01T12:36:00Z', null,
-    '2001-01-01T12:05:00Z'])),
+    '2001-01-01T12:05:00Z', '00000000-0000-7000-8000-0000000e00f7', '[]', null,
+    '{"line1": "1 King St W", "city": "Toronto", "province": "ON", "postalCode": "M5H 1A1", "country": "CA"}',
+    null, '{}'])),
   'ok:1', 'BOOKING_SAVE_SQL: system moves it to AWAITING_PAYMENT with its link''s expiry');
 select is(pg_temp.as_actor('svc_orders_app', :'sys', format('select 1 from (%s) q where id = %L',
   pg_temp.bind('OPEN_BOOKINGS_SQL', array[null, '1000']), :'bk_3')),
   'ok:1', 'OPEN_BOOKINGS_SQL: the sweep sees a booking awaiting payment');
 select is(pg_temp.as_actor('svc_orders_app', :'sys', pg_temp.bind('BOOKING_SAVE_SQL',
   array[:'bk_3', 'EXPIRED', '2001-01-01T12:05:00Z', '2001-01-01T12:36:00Z', null,
-    '2001-01-01T12:40:00Z'])),
+    '2001-01-01T12:40:00Z', '00000000-0000-7000-8000-0000000e00f7', '[]', null,
+    '{"line1": "1 King St W", "city": "Toronto", "province": "ON", "postalCode": "M5H 1A1", "country": "CA"}',
+    null, '{}'])),
   'ok:1', 'BOOKING_SAVE_SQL: expired');
 select is(pg_temp.as_actor('svc_orders_app', :'sys', format('select 1 from (%s) q where id = %L',
   pg_temp.bind('OPEN_BOOKINGS_SQL', array[null, '1000']), :'bk_3')),
-  'ok:0', 'OPEN_BOOKINGS_SQL: not an expired one');
+  'ok:0', 'OPEN_BOOKINGS_SQL: not an expired one with nothing left to do');
+select is(pg_temp.as_actor('svc_orders_app', :'sys', format('select 1 from (%s) q where id = %L and slot_id = %L',
+  pg_temp.bind('BOOKING_SQL', array[:'bk_3']), :'bk_3', '00000000-0000-7000-8000-0000000e00f7')),
+  'ok:1', 'BOOKING_SAVE_SQL: the slot held is kept');
+
+-- A refund still to take keeps an ended booking on the sweep's list (D-173).
+select is(pg_temp.as_actor('svc_orders_app', :'sys', pg_temp.bind('BOOKING_SAVE_SQL',
+  array[:'bk_3', 'EXPIRED', '2001-01-01T12:05:00Z', '2001-01-01T12:36:00Z', null,
+    '2001-01-01T12:41:00Z', '00000000-0000-7000-8000-0000000e00f7',
+    '[{"key": "k:late:link", "kind": "refund", "amountCents": 11470, "reasonKind": "customer_cancelled", "reason": "payment after the booking closed"}]',
+    '2001-05-01T00:00:00Z',
+    '{"line1": "1 King St W", "city": "Toronto", "province": "ON", "postalCode": "M5H 1A1", "country": "CA"}',
+    null, '{}'])),
+  'ok:1', 'BOOKING_SAVE_SQL: a refund to take and an erasure date');
+select is(pg_temp.as_actor('svc_orders_app', :'sys', format('select 1 from (%s) q where id = %L',
+  pg_temp.bind('OPEN_BOOKINGS_SQL', array[null, '1000']), :'bk_3')),
+  'ok:1', 'OPEN_BOOKINGS_SQL: an ended booking with a wallet step not taken');
+select is(pg_temp.as_actor('svc_orders_app', :'sys', format('select 1 from (%s) q where id = %L',
+  pg_temp.bind('BOOKINGS_TO_ERASE_SQL', array['2001-04-30T00:00:00Z', '100']), :'bk_3')),
+  'ok:0', 'BOOKINGS_TO_ERASE_SQL: not before its erasure date');
+select is(pg_temp.as_actor('svc_orders_app', :'sys', format('select 1 from (%s) q where id = %L',
+  pg_temp.bind('BOOKINGS_TO_ERASE_SQL', array['2001-05-01T00:00:00Z', '100']), :'bk_3')),
+  'ok:1', 'BOOKINGS_TO_ERASE_SQL: from its erasure date, while it holds a snapshot');
+select is(pg_temp.as_actor('svc_orders_app', :'sys', pg_temp.bind('BOOKING_SAVE_SQL',
+  array[:'bk_3', 'EXPIRED', '2001-01-01T12:05:00Z', '2001-01-01T12:36:00Z', null,
+    '2001-01-01T12:42:00Z', '00000000-0000-7000-8000-0000000e00f7', '[]', '2001-05-01T00:00:00Z',
+    null, null, '{}'])),
+  'ok:1', 'BOOKING_SAVE_SQL: the snapshot erased');
+select is(pg_temp.as_actor('svc_orders_app', :'sys', format('select 1 from (%s) q where id = %L',
+  pg_temp.bind('BOOKINGS_TO_ERASE_SQL', array['2001-06-01T00:00:00Z', '100']), :'bk_3')),
+  'ok:0', 'BOOKINGS_TO_ERASE_SQL: not once erased');
+select is(pg_temp.as_actor('svc_orders_app', :'sys', format('select 1 from (%s) q where id = %L',
+  pg_temp.bind('OPEN_BOOKINGS_SQL', array[null, '1000']), :'bk_3')),
+  'ok:0', 'OPEN_BOOKINGS_SQL: not once nothing is left to do');
 
 select is((select array_agg(conname::text order by conname) from pg_constraint
   where conrelid = 'orders.bookings'::regclass and contype in ('p', 'u')),

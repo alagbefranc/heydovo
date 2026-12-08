@@ -38,6 +38,18 @@ const OPEN = [
   "READY_FOR_PICKUP",
 ];
 
+const BOOKING_OPEN = [
+  "DRAFT",
+  "SUMMARY_SHOWN",
+  "AWAITING_PAYMENT",
+  "BOOKED",
+  "ON_THE_WAY",
+  "STARTED",
+  "FINAL_QUOTE_PENDING",
+  "FINAL_APPROVED",
+  "DONE",
+];
+
 /** `now`: the store's own clock, as the database's (the mint lease's times, D-164 amended). */
 export function createMemoryStore(now: () => number = Date.now) {
   let state: MemoryState = {
@@ -93,7 +105,7 @@ export function createMemoryStore(now: () => number = Date.now) {
           s.bookings
             .filter(
               (b) =>
-                ["DRAFT", "SUMMARY_SHOWN", "AWAITING_PAYMENT"].includes(b.status) &&
+                (BOOKING_OPEN.includes(b.status) || b.settlements.some((x) => x.done !== true)) &&
                 (after === undefined || b.id > after),
             )
             .sort((a, b) => (a.id < b.id ? -1 : 1))
@@ -131,7 +143,23 @@ export function createMemoryStore(now: () => number = Date.now) {
         ),
       ),
     userOrders: (userId) => Promise.resolve(copy(s.orders.filter((o) => o.userId === userId))),
-    userHasBookings: (userId) => Promise.resolve(s.bookings.some((b) => b.userId === userId)),
+    userBookings: (userId) =>
+      Promise.resolve(
+        copy(s.bookings.filter((b) => b.userId === userId).sort((a, b) => (a.id < b.id ? -1 : 1))),
+      ),
+    bookingsToErase: (at, limit) =>
+      Promise.resolve(
+        copy(
+          s.bookings
+            .filter(
+              (b) =>
+                b.eraseAfter !== undefined &&
+                b.eraseAfter <= at &&
+                (b.address !== undefined || b.notes !== undefined || b.photoKeys.length > 0),
+            )
+            .slice(0, limit),
+        ),
+      ),
     ordersToErase: (at, limit) =>
       Promise.resolve(
         copy(

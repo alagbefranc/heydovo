@@ -9,8 +9,9 @@ import { pgSetup, URL } from "./real";
 
 /**
  * Trades bookings in the real store (D-138 item 2): BOOKING_INSERT_SQL puts every field in its
- * column, and a customer with a booking is never answered erased, since a booking's snapshot has
- * no erasure yet (docs/PENDING.md).
+ * column; BOOKING_SAVE_SQL keeps what a booking's life changes (the slot held, the wallet steps,
+ * the erasure date and the erased snapshot, D-173); and a customer whose booking still holds its
+ * snapshot is not answered erased yet.
  */
 const pg = describe.skipIf(URL === undefined);
 
@@ -37,6 +38,7 @@ const booking = (userId = uuidv7()): BookingRow => {
     },
     notes: "Under the sink",
     photoKeys: ["inbound/m1/0"],
+    settlements: [],
     status: "SUMMARY_SHOWN",
     calloutFeeCents: 14_900,
     totals: {
@@ -119,7 +121,60 @@ pg("trades bookings in the store (real database, svc_orders_app)", () => {
     });
   });
 
-  it("never answers erasure complete for a customer with a booking", async () => {
+  it("saves the slot held, the wallet steps, the erasure date and the erased snapshot", async () => {
+    const b = booking();
+    const s = postgresStore(urlConnect(must(URL)));
+    await s.tx({ kind: "user", userId: b.userId }, (tx) => tx.insertBooking(b), "write");
+    const eraseAfter = new Date("2027-04-01T00:00:00.000Z");
+    const steps = [
+      {
+        key: `${b.id}:refund`,
+        kind: "refund" as const,
+        amountCents: 17_120,
+        reasonKind: "auto_cancelled" as const,
+        reason: "the time is no longer free",
+      },
+    ];
+    await s.tx(
+      { kind: "system" },
+      async (tx) => {
+        const locked = must(await tx.booking(b.id, true));
+        locked.status = "CANCELLED";
+        locked.slotId = uuidv7();
+        locked.settlements = steps;
+        locked.eraseAfter = eraseAfter;
+        await tx.saveBooking(locked);
+      },
+      "write",
+    );
+    const saved = must(await s.tx({ kind: "system" }, (tx) => tx.booking(b.id)));
+    expect(saved).toMatchObject({ status: "CANCELLED", settlements: steps, eraseAfter });
+    expect(saved.slotId).toBeDefined();
+    // A refund not taken keeps a closed booking on the sweep's list.
+    const open = await s.tx({ kind: "system" }, (tx) => tx.openBookings(100_000, undefined));
+    expect(open.map((o) => o.id)).toContain(b.id);
+    const due = await s.tx({ kind: "system" }, (tx) => tx.bookingsToErase(eraseAfter, 100_000));
+    expect(due.map((o) => o.id)).toContain(b.id);
+    await s.tx(
+      { kind: "system" },
+      async (tx) => {
+        const locked = must(await tx.booking(b.id, true));
+        locked.address = undefined;
+        locked.notes = undefined;
+        locked.photoKeys = [];
+        locked.settlements = steps.map((x) => ({ ...x, done: true }));
+        await tx.saveBooking(locked);
+      },
+      "write",
+    );
+    expect(await read(b.id)).toMatchObject({ address: null, notes: null, photo_keys: [] });
+    const after = await s.tx({ kind: "system" }, (tx) => tx.bookingsToErase(eraseAfter, 100_000));
+    expect(after.map((o) => o.id)).not.toContain(b.id);
+    const closed = await s.tx({ kind: "system" }, (tx) => tx.openBookings(100_000, undefined));
+    expect(closed.map((o) => o.id)).not.toContain(b.id);
+  });
+
+  it("a customer's booking gets its erasure date; no answer while its snapshot is kept", async () => {
     const t = pgSetup();
     const b = booking();
     await t.store.tx({ kind: "user", userId: b.userId }, (tx) => tx.insertBooking(b), "write");
@@ -142,5 +197,7 @@ pg("trades bookings in the store (real database, svc_orders_app)", () => {
         ).rows,
     );
     expect(answers).toEqual([]);
+    const saved = must(await t.store.tx({ kind: "system" }, (tx) => tx.booking(b.id)));
+    expect(saved.eraseAfter).toBeDefined();
   });
 });

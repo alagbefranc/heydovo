@@ -3,7 +3,7 @@ import { bookCourier, overCapTimeout } from "./courier";
 import { holdDeadline } from "./deadline";
 import { SYSTEM, transition } from "./deps";
 import type { Deps } from "./deps";
-import { moveBooking } from "./bookings";
+import { bookingDeadline, moveBooking, releaseBookingSlot, settleBooking } from "./bookings";
 import { unclaim, withBooking, withOrder } from "./orders";
 import type { BookingRow, OrderRow } from "./store";
 import { retain } from "./privacy";
@@ -108,9 +108,11 @@ async function step(
 }
 
 /**
- * A booking's summary or payment link past its time (§5): EXPIRED, re-checked under the lock (a
- * mark or a payment meanwhile wins). Its slot hold ends on its own at vendor-service; nothing is
- * released from here (docs/PENDING.md, `releaseSlot`).
+ * Each booking the sweep has work on: its wallet steps not taken yet (src/bookings.ts
+ * `settleBooking`); D-165's hold deadline (`bookingDeadline`); and a summary or payment link past
+ * its time (§5): EXPIRED, re-checked under the lock (a mark or a payment meanwhile wins), with the
+ * slot it holds freed in the same transaction (F8; vendor-service down: not expired, the next sweep
+ * tries again).
  */
 async function expireBookings(
   deps: Deps,
@@ -128,10 +130,15 @@ async function expireBookings(
   for (let page = 0; page < MAX_PAGES; page++) {
     const bookings = await deps.store.tx(SYSTEM, (tx) => tx.openBookings(PAGE, after));
     for (const booking of bookings) {
-      if (!due(booking, deps.now())) continue;
       try {
+        if (booking.settlements.some((s) => s.done !== true)) {
+          await settleBooking(deps, booking.id, correlationId);
+        }
+        if (await bookingDeadline(deps, booking, correlationId)) continue;
+        if (!due(booking, deps.now())) continue;
         await withBooking(deps, booking.id, async (tx, locked) => {
           if (due(locked, deps.now())) {
+            await releaseBookingSlot(deps, locked, correlationId);
             await moveBooking(tx, deps.now, locked, "EXPIRED", "system");
           }
         });

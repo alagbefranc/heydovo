@@ -802,7 +802,7 @@ describe("what the rule never touches", () => {
     expect(t.order(d.draftId).status).toBe("CANCELLED");
   });
 
-  it("a booking paid by link is never cancelled by this rule (D-152's 5-day rule; BookingWorkflow captures)", async () => {
+  it("a booking is ended by its own rule (src/bookings.ts, D-173), never by an order's route", async () => {
     const t = setup();
     const b = await bookingDraft(t);
     await t.h.requestBookingConfirmation(
@@ -819,11 +819,16 @@ describe("what the rule never touches", () => {
     const booking = () => must(t.memory.state.bookings.find((x) => x.id === b.draftId));
     expect(booking().status).toBe("BOOKED");
 
+    // Its slot ends within 5 days of its link: an authorisation (D-152), ended as an order's is.
     await sweepAt(t, t.now() + HOLD_CANCEL_AFTER_MS + DAY);
-    expect(booking().status).toBe("BOOKED");
+    expect(booking().status).toBe("CANCELLED");
     expect(t.calls(t.fakes.wallet, "release")).toEqual([]);
-    expect(t.calls(t.fakes.wallet, "refund")).toEqual([]);
-    expect(t.events("booking.cancelled")).toEqual([]);
-    expect(coded(t, "hold_deadline_cancelled")).toEqual([]);
+    expect(t.calls(t.fakes.wallet, "refund")).toEqual([
+      expect.objectContaining({ refType: "booking", refId: b.draftId }),
+    ]);
+    expect(t.events("booking.cancelled")).toHaveLength(1);
+    expect(coded(t, "hold_deadline_cancelled")).toEqual([
+      expect.objectContaining({ bookingId: b.draftId }),
+    ]);
   });
 });
