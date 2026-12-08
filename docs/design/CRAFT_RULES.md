@@ -60,7 +60,7 @@ Reading (not one of the 40): all motion respects `prefers-reduced-motion`, fadin
 | T14 | Say what buttons do | Buttons name the action ("Send code", "Verify code", "Place order"), never "Submit" or "OK". |
 | T15 | More space above headings | The space above a heading is larger than the space below it. |
 | T16 | Mute colours in dark mode | Dark mode uses lower-saturation versions of the colours. |
-| T17 | Right-align numbers | Number columns in tables are right-aligned (with D1). |
+| T17 | Right-align numbers | Number columns in tables are right-aligned (with DT1). |
 | T18 | Gap = small text's height | Stacked text is spaced by the height of the smaller text. |
 | T19 | A CTA in every empty state | Every empty state says what to do next and has the action. |
 | T20 | A big landing CTA | On landing pages the main CTA is much bigger than feels normal, within the lime role rules (D-065, D-155). |
