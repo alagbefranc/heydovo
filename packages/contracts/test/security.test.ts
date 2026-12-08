@@ -8,6 +8,7 @@ import {
   ALL_EVENTS,
   ALL_METHODS,
   AUTH_AGENT_ENTRYPOINT,
+  authSecurityEvents,
   authSecurityMethods,
   type MethodDef,
   RPC,
@@ -915,5 +916,23 @@ describe("the allowed-caller tables of wallet-payments and auth-security", () =>
       Object.values(lanes).map((lane) => [lane.sender, new Set(lane.receivers)]),
     );
     expect(actual).toEqual(expected);
+  });
+
+  it("send a freeze to the wallet, on its own lane, and no other auth-security event (D-152 amendment, D-164)", () => {
+    // The wallet closes a frozen customer's open pay links (its `queue`, which takes only
+    // `security.block_set` from `wallet-payments-service-from-auth-security` and retries anything
+    // else into its dead-letter queue), so no other auth-security event may be routed to it.
+    const toWallet = Object.entries(authSecurityEvents)
+      .filter(([, def]) => (def.consumers as readonly string[]).includes("wallet-payments-service"))
+      .map(([type]) => type);
+    expect(toWallet).toEqual(["security.block_set"]);
+    const lanesFile = fileURLToPath(
+      new URL("../../../infra/terraform/modules/platform/private-lanes.json", import.meta.url),
+    );
+    const lanes = JSON.parse(readFileSync(lanesFile, "utf8")) as Record<
+      string,
+      { sender: string; receivers: string[] }
+    >;
+    expect(lanes["auth-security"]?.receivers).toContain("wallet-payments-service");
   });
 });

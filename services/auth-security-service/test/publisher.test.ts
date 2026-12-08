@@ -23,6 +23,7 @@ describe("the publisher's routes (from the contracts)", () => {
       "LANE_AGENT_ORCHESTRATOR",
       "LANE_ADMIN",
       "LANE_NOTIFICATION",
+      "LANE_WALLET",
     ]);
     expect(Object.keys(bound).sort()).toEqual(Object.keys(authSecurityEvents).sort());
     for (const [type, def] of Object.entries(authSecurityEvents)) {
@@ -33,6 +34,23 @@ describe("the publisher's routes (from the contracts)", () => {
     const { LANE_ADMIN: _, ...noAdmin } = all;
     expect(routes(noAdmin)["pin.locked"]).toEqual([]);
     expect(routes(noAdmin)["pin.verified"]).toHaveLength(1);
+  });
+
+  it("sends the wallet a freeze and nothing else (D-152 amendment, D-164)", () => {
+    // The wallet's queue takes only security.block_set from its lane and retries anything else
+    // into its dead-letter queue, so no other event may reach LANE_WALLET.
+    expect(LANE_BINDINGS["wallet-payments-service"]).toBe("LANE_WALLET");
+    const bound = routes(all);
+    const toWallet = Object.keys(bound).filter((type) =>
+      names(bound, type).includes("LANE_WALLET"),
+    );
+    expect(toWallet).toEqual(["security.block_set"]);
+    // Without the wallet's lane bound, a freeze stays in the outbox for every consumer (never
+    // half-sent), while events the wallet does not receive still leave.
+    const { LANE_WALLET: _, ...noWallet } = all;
+    expect(routes(noWallet)["security.block_set"]).toEqual([]);
+    expect(routes(noWallet)["security.block_lifted"]).toHaveLength(4);
+    expect(routes(noWallet)["pin.verified"]).toEqual(routes(all)["pin.verified"]);
   });
 
   it("binds every lane, locally and in staging, and nothing to an inbox (wrangler.jsonc)", () => {

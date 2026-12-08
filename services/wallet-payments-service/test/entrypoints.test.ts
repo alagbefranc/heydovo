@@ -1,12 +1,15 @@
 import {
+  authSecurityEvents,
   WALLET_ENTRYPOINTS,
   WALLET_MONEY_METHODS,
   walletPaymentsMethods,
 } from "@heydovo/contracts";
+import { buildEnvelope } from "@heydovo/sdk";
 import { env, exports } from "cloudflare:workers";
 import { describe, expect, it, vi } from "vitest";
 
 import allowListJson from "../../../infra/bindings/allow-list.json?raw";
+import wranglerText from "../wrangler.jsonc?raw";
 import worker, {
   AdminApi,
   AgentApi,
@@ -137,6 +140,74 @@ describe("entrypoints (the allowed-caller table)", () => {
     );
     await worker.queue(batch(lane, [{ type: "user.closed" }, null]), env);
     expect(outcomes).toEqual(["retry", "retry", "retry"]);
+  });
+
+  it("on staging's queue names too: the freeze lane's event is handled; on any other queue it is retried (D-152, D-164)", async () => {
+    const outcomes: string[] = [];
+    // A block the wallet ignores (a SIM-change block, not a freeze), so the handler answers
+    // without the database: ack means it reached the handler, retry that the lane rule refused it.
+    const event = buildEnvelope(
+      authSecurityEvents["security.block_set"],
+      {
+        data: { subjectType: "user", subjectId: uuidv7(), kind: "sim_change" },
+        correlationId: uuidv7(),
+        idempotencyKey: uuidv7(),
+        actor: { kind: "system" },
+      },
+      () => Date.now(),
+    );
+    const deliver = (queue: string) =>
+      worker.queue(
+        {
+          queue,
+          messages: [
+            {
+              id: uuidv7(),
+              timestamp: new Date(),
+              attempts: 1,
+              body: event,
+              ack: () => outcomes.push(`ack ${queue}`),
+              retry: () => outcomes.push(`retry ${queue}`),
+            },
+          ],
+          retryAll: () => undefined,
+          ackAll: () => undefined,
+        } as unknown as MessageBatch,
+        env,
+      );
+    const queues = [
+      "heydovo-staging-wallet-payments-service-from-auth-security",
+      // The wallet's inbox, another receiver's lane from auth-security, a lane from the wallet.
+      "heydovo-staging-wallet-payments-service",
+      "heydovo-staging-user-service-from-auth-security",
+      "heydovo-staging-user-service-from-wallet",
+    ];
+    for (const queue of queues) await deliver(queue);
+    expect(outcomes).toEqual([
+      `ack ${queues[0]}`,
+      `retry ${queues[1]}`,
+      `retry ${queues[2]}`,
+      `retry ${queues[3]}`,
+    ]);
+  });
+
+  it("wrangler.jsonc consumes auth-security's lane locally and on staging, into the wallet's own dead-letter queue, and no other queue (D-058, D-152)", () => {
+    const consumed = [...wranglerText.matchAll(/"queue": "([^"]+)",\s*"max_batch_size"/g)].map(
+      (m) => m[1],
+    );
+    expect(consumed).toEqual([
+      "heydovo-local-wallet-payments-service-from-auth-security",
+      "heydovo-staging-wallet-payments-service-from-auth-security",
+    ]);
+    for (const envName of ["local", "staging"]) {
+      expect(wranglerText).toMatch(
+        new RegExp(
+          `"queue": "heydovo-${envName}-wallet-payments-service-from-auth-security",\\s*"max_batch_size": 10,\\s*"max_retries": 4,\\s*"dead_letter_queue": "heydovo-${envName}-wallet-payments-service-dlq",\\s*\\}`,
+        ),
+      );
+    }
+    // Each environment's `queues` block has exactly one consumer list.
+    expect([...wranglerText.matchAll(/"consumers": \[/g)]).toHaveLength(2);
   });
 });
 

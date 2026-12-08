@@ -104,8 +104,18 @@ export const authSecurityEvents = defineEvents({
   },
   "security.block_set": {
     producers,
-    /** user-service counts Frozen blocks for its own refusals (D-104 item 2). */
-    consumers: ["user-service", "agent-orchestrator", "admin-service", "notification-service"],
+    /**
+     * user-service counts Frozen blocks for its own refusals (D-104 item 2). The wallet closes a
+     * frozen customer's open pay links and cancels their PaymentIntents (D-152 amendment, D-164);
+     * it takes no other auth-security event (not `security.block_lifted`).
+     */
+    consumers: [
+      "user-service",
+      "agent-orchestrator",
+      "admin-service",
+      "notification-service",
+      "wallet-payments-service",
+    ],
     data: block.extend({
       until: IsoUtc.optional(),
       /**

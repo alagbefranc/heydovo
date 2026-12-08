@@ -53,6 +53,11 @@
         "queue": "heydovo-local-order-booking-service-from-auth-security",
       },
       { "binding": "LANE_USER_SERVICE", "queue": "heydovo-local-user-service-from-auth-security" },
+      // `security.block_set` only: a freeze closes the customer's pay links (D-152 amendment).
+      {
+        "binding": "LANE_WALLET",
+        "queue": "heydovo-local-wallet-payments-service-from-auth-security",
+      },
     ],
   },
   "triggers": { "crons": ["* * * * *"] },
@@ -114,6 +119,11 @@
           {
             "binding": "LANE_USER_SERVICE",
             "queue": "heydovo-staging-user-service-from-auth-security",
+          },
+          // Terraform creates this lane (private-lanes.json); apply it before this Worker deploys.
+          {
+            "binding": "LANE_WALLET",
+            "queue": "heydovo-staging-wallet-payments-service-from-auth-security",
           },
         ],
       },

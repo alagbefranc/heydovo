@@ -44,8 +44,8 @@ run "private_lanes_for_pin_and_money_events" {
   command = plan
 
   assert {
-    condition     = length(module.platform.lanes) == 12
-    error_message = "Five lanes from auth-security and seven from the wallet (D-058)."
+    condition     = length(module.platform.lanes) == 13
+    error_message = "Six lanes from auth-security and seven from the wallet (D-058; the wallet's freeze lane, D-152 amendment)."
   }
   assert {
     condition = alltrue([
@@ -63,6 +63,14 @@ run "private_lanes_for_pin_and_money_events" {
       && contains(keys(module.platform.lanes), "order-booking-service-from-auth-security")
     )
     error_message = "order-booking gets payment and PIN approval events only through private lanes."
+  }
+  assert {
+    condition = try(
+      module.platform.lanes["wallet-payments-service-from-auth-security"].sender == "auth-security-service"
+      && module.platform.lanes["wallet-payments-service-from-auth-security"].queue == "heydovo-staging-wallet-payments-service-from-auth-security",
+      false,
+    )
+    error_message = "The wallet hears a freeze from auth-security on its own private lane (D-152 amendment, D-164)."
   }
   assert {
     condition     = alltrue([for lane in module.platform.lanes : lane.retention_seconds == 1209600])
