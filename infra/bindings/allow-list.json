@@ -44,7 +44,8 @@
       "AgentOrchestratorRelayApi": ["agent-orchestrator"]
     },
     "notification-service": {
-      "AuthSecurityEmailApi": ["auth-security-service"]
+      "AuthSecurityEmailApi": ["auth-security-service"],
+      "VendorPortalApi": ["api-gateway"]
     },
     "user-service": {
       "AgentApi": ["agent-orchestrator"],
@@ -194,7 +195,7 @@
       "staging": ["delivery-staging.heydovo.com"]
     }
   },
-  "send_email": ["ops-monitor"],
+  "send_email": ["ops-monitor", "notification-service"],
   "ratelimits": {
     "api-gateway": {
       "RATE_LIMIT_STANDARD": { "limit": 60, "period": 60 },

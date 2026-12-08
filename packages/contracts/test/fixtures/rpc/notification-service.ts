@@ -17,6 +17,23 @@ const confirmMessage = {
   idempotencyKey: "email-confirm-1",
 };
 
+/** A signed-in vendor staff member, as api-gateway builds it (made-up ids). */
+const vendorActor = {
+  kind: "vendor" as const,
+  id: sample.userId,
+  vendorId: sample.vendorId,
+  role: "manager" as const,
+  locationIds: [sample.orderId],
+  vendorStatus: "approved" as const,
+  via: "portal" as const,
+};
+
+/** A made-up browser subscription: a patterned key and auth secret of the RFC 8291 sizes. */
+const subscription = {
+  endpoint: "https://push.example.com/send/made-up-endpoint",
+  keys: { p256dh: `B${"A".repeat(86)}`, auth: "Q".repeat(22) },
+};
+
 export const notificationRpcFixtures: RpcFixtures<typeof notificationMethods> = {
   sendSecurityCode: {
     input: {
@@ -151,6 +168,83 @@ export const notificationRpcFixtures: RpcFixtures<typeof notificationMethods> = 
     output: {
       valid: [{ sent: true }],
       invalid: [{}, { sent: false }],
+    },
+  },
+
+  savePushSubscription: {
+    input: {
+      valid: [{ actor: vendorActor, subscription, idempotencyKey: "push-sub-1" }],
+      invalid: [
+        {},
+        // Only an https push service, and keys of the exact RFC 8291 sizes.
+        {
+          actor: vendorActor,
+          subscription: { ...subscription, endpoint: "http://push.example.com/x" },
+          idempotencyKey: "push-sub-1",
+        },
+        {
+          actor: vendorActor,
+          subscription: { ...subscription, keys: { ...subscription.keys, auth: "short" } },
+          idempotencyKey: "push-sub-1",
+        },
+        // The actor is the gateway's, never a customer.
+        {
+          actor: { kind: "user", id: sample.userId, via: "link" },
+          subscription,
+          idempotencyKey: "push-sub-1",
+        },
+      ],
+    },
+    output: { valid: [{ saved: true }], invalid: [{}, { saved: false }] },
+  },
+  deletePushSubscription: {
+    input: {
+      valid: [
+        { actor: vendorActor, endpoint: subscription.endpoint, idempotencyKey: "push-del-1" },
+      ],
+      invalid: [{}, { actor: vendorActor, endpoint: "not a url", idempotencyKey: "push-del-1" }],
+    },
+    output: { valid: [{ deleted: true }, { deleted: false }], invalid: [{}] },
+  },
+  getPreferences: {
+    input: { valid: [{ actor: vendorActor }], invalid: [{}, { actor: vendorActor, extra: 1 }] },
+    output: {
+      valid: [{ items: [{ channel: "push", kind: "new_order", enabled: true }] }],
+      invalid: [{ items: [{ channel: "text", kind: "new_order", enabled: true }] }],
+    },
+  },
+  setPreference: {
+    input: {
+      valid: [
+        {
+          actor: vendorActor,
+          channel: "push",
+          kind: "payout",
+          enabled: false,
+          idempotencyKey: "preference-1",
+        },
+      ],
+      invalid: [
+        {},
+        {
+          actor: vendorActor,
+          channel: "email",
+          kind: "payout",
+          enabled: false,
+          idempotencyKey: "preference-1",
+        },
+        {
+          actor: vendorActor,
+          channel: "push",
+          kind: "marketing",
+          enabled: false,
+          idempotencyKey: "preference-1",
+        },
+      ],
+    },
+    output: {
+      valid: [{ channel: "push", kind: "payout", enabled: false }],
+      invalid: [{ channel: "push", kind: "payout" }],
     },
   },
 };

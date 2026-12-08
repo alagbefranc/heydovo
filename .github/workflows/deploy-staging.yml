@@ -10,7 +10,8 @@ name: Deploy staging
 # Telnyx's webhook at messaging-staging.heydovo.com, no /health check here (ops-monitor checks it).
 # Then the services the conversation calls, callees before callers: vendor-service,
 # catalogue-quotes-service, delivery-service, wallet-payments-service, order-booking-service and
-# agent-orchestrator (steps 9 to 13 and 16; internal, no route, no /health check). None of their
+# agent-orchestrator (steps 9 to 13 and 16; internal, no route, no /health check), and
+# notification-service (step 17). None of their
 # secrets are set by CI: they are set once with Wrangler after the first deploy (D-107;
 # docs/PENDING.md "First staging deploy", "First staging deploy (step 8)" and "Second staging deploy").
 # Needs two secrets on the GitHub environment "dev", which is the staging deploy environment (D-055):
@@ -50,6 +51,7 @@ on:
       - "services/wallet-payments-service/**"
       - "services/order-booking-service/**"
       - "services/agent-orchestrator/**"
+      - "services/notification-service/**"
       - "services/api-gateway/**"
       - "pnpm-lock.yaml"
       - ".github/workflows/deploy-staging.yml"
@@ -292,6 +294,16 @@ jobs:
         id: agent-orchestrator
         if: ${{ !cancelled() && steps.messaging-gateway.outcome == 'success' && steps.catalogue-quotes-service.outcome == 'success' && steps.order-booking-service.outcome == 'success' && steps.user-service.outcome == 'success' && steps.vendor-service.outcome == 'success' && steps.delivery-service.outcome == 'success' && steps.auth-security-service.outcome == 'success' }}
         working-directory: services/agent-orchestrator
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: pnpm exec wrangler deploy --env staging --experimental-provision=false
+      # notification-service (step 17, D-181): binds user-service and vendor-service; no route. Its
+      # flags stay off and its secrets (EMAIL_HASH_KEY_V1, the VAPID keys) are set with Wrangler after
+      # the first deploy (docs/PENDING.md "Step 17"); none is set by CI.
+      - name: Deploy notification-service
+        id: notification-service
+        if: ${{ !cancelled() && steps.user-service.outcome == 'success' && steps.vendor-service.outcome == 'success' }}
+        working-directory: services/notification-service
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: pnpm exec wrangler deploy --env staging --experimental-provision=false

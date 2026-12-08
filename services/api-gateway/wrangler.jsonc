@@ -57,6 +57,11 @@
       "entrypoint": "SecurePagesApi",
     },
     {
+      "binding": "NOTIFICATION_VENDOR_PORTAL",
+      "service": "heydovo-notification-service",
+      "entrypoint": "VendorPortalApi",
+    },
+    {
       "binding": "ORDER_BOOKING_SECURE_PAGES",
       "service": "heydovo-order-booking-service",
       "entrypoint": "SecurePagesApi",
@@ -129,7 +134,8 @@
       // yet (test/env.test.ts NOT_ON_STAGING; their routes answer UNAVAILABLE, D-143 item 1): ADMIN_ADMIN_PORTAL (admin-service has no Worker),
       // MCP_CONNECTOR_SECURE_PAGES (mcp-connector-service has none), REVIEWS_DISPUTES_VENDOR_PORTAL
       // (reviews-disputes-service is not deployed to staging) and ORDER_BOOKING_VENDOR_PORTAL
-      // (order-booking-service does not export it yet). ORDER_BOOKING_SECURE_PAGES is bound: the
+      // (order-booking-service does not export it yet) and NOTIFICATION_VENDOR_PORTAL
+      // (notification-service is not on staging yet; D-181). ORDER_BOOKING_SECURE_PAGES is bound: the
       // pay and track pages read getStatus through it (D-152).
       "services": [
         {

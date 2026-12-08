@@ -476,6 +476,15 @@ For Claude (before slice 2, the orders queue):
 - [ ] Claude, later: real tests for the two kept stand-ins (R2 or r2-backup failing during erasure) once the local stack can inject those faults.
 - [ ] Owner: the coverage floors (docs/TESTING.md: 90% for refund outcomes, 80% elsewhere; `coverageThresholds.critical` in the service's vitest.config.ts) are enforced nowhere: `pnpm test` runs without `--coverage`, in CI too, and since D-126 most of reviews' logic is exercised by test/integration, which measures none. Proposed: measure coverage in the `integration` job's runs (the real tests) and gate on it there, for every service with real tests.
 
+### Step 17 (notification-service; choices in docs/overnight/step-17-decisions.md, logged as D-181)
+- [ ] Claude (auth-security session; an allow-list row): an auth-security entrypoint notification-service binds for `issueActionCode` and `createSecureLink` (`not_me`, `vendor_action`); then `NEW_ORDER_ALERTS`, `PIN_RESET_EMAIL` and `READY_PROMPTS` go on (staging first).
+- [ ] Owner: Email Service's event subscription to a queue for bounces and complaints (D-130 item 3), then `EMAIL_EVENTS_QUEUE` on notification-service; the staging VAPID keys and `VAPID_SUBJECT` set on notification-service staging (docs/ENV.md); `EMAIL_HASH_KEY_V1` set on notification-service staging with auth-security's value.
+- [ ] Claude (api-gateway session): bind `NOTIFICATION_VENDOR_PORTAL` on staging now that notification-service deploys there, and take it out of `STAGING_OPTIONAL` / `NOT_ON_STAGING` (D-181 item 2).
+- [ ] Claude (CI): a job with Docker that runs `sh services/notification-service/scripts/integration.sh` (the real-dependency tests; not in CI yet).
+- [ ] Claude (vendor-service and user-service sessions): their `hyperdriveConnect` has the same missing pg `error` listener notification-service's had (an unhandled rejection when the socket closes after `end()`).
+- [ ] Owner, then Claude (a packages/contracts session): `EMAIL_TEMPLATES` is not in `contract.lock.json`, so a change to an email's wording or variables passes the lock check unseen.
+- [ ] Owner [CONFIRM]: log retention 12 months (decision 10), quiet hours 21:00–08:00 (decision 11), the button id `va:<token>:<action>` (decision 5; ALGORITHMS §17 and agent-orchestrator's parser to follow).
+
 ### Step 7 (user-service, D-103, D-104)
 
 - [ ] Claude, at each caller's own step: the allow-list entrypoint row for agent-orchestrator, messaging-gateway, order-booking, mcp-connector, admin-service and notification-service's `getById` (D-104 item 1).
@@ -578,9 +587,10 @@ For Claude (before slice 2, the orders queue):
 - [ ] Visual regression and axe tests per shared component in packages/ui (packages/ui/CLAUDE.md); today they are covered only through the website's pages.
 - [ ] WAF and rate-limit rules for the website's public routes on `www-staging.heydovo.com` (`/start` especially), in Terraform (D-060, infra/CLAUDE.md).
 - [ ] When the approved legal text arrives: put it in `apps/website/src/content/legal`, with each page's version and effective date matching what user-service records as consent.
-- [ ] D-155 follow-ups: remake the Open Graph cards (`public/images/og-en.jpg`, `og-fr.jpg` still show the bakery photograph; `scripts/make-og-images.py`) with the dove on the brand's white page (item 4). The channel icons' wayfinding blue (D-071) is the brand's again, so it stays.
+- [ ] D-155 follow-ups: remake the Open Graph cards (`public/images/og-en.jpg`, `og-fr.jpg` still show the bakery photograph; `scripts/make-og-images.py`) with the dove on the brand's white page (item 4). The channel icons' wayfinding blue (D-071) was the brand's again, but D-178 (no blue anywhere) now asks for it to go: remake `icon-text-72.webp` and `icon-call-72.webp` without the blue (`scripts/presize-images.py … icons`, ink and the wash only) [CONFIRM owner].
 - [ ] D-155 item 4, for the owner: the dark pill's 2 px lip (black, `--hd-lip`) was drawn for the warm palette's espresso pill and barely shows under the brand's near-black `#0F0F0F` (it still shows under the lime pill). Keep it, drop it, or give it a visible shade.
-- [ ] D-155 item 4, for the owner: the second step well and the Trades well are light grey (`--color-soft`) to alternate with the light blue ones; research.md §4.0 gives the grey to badges, the secondary pill and quiet bands, so all-light-blue wells would follow it strictly. Keep the alternation or make every well light blue (two lines in `apps/website/src/app/landing.css` and `WhatYouCanAsk.tsx`'s tone).
+- [ ] D-178, for the owner: (1) the website's example iPhone keeps iOS's own blue (`--ios-blue`: suggested replies and the back chevron), as it keeps iOS's green bubbles (D-155); the no-blue e2e skips `.phone-figure`. Ink, or keep iOS's look? The no-blue checks read computed colours, not image pixels.
+- [ ] D-155 item 4, for the owner (moot since D-178 turned the light blue tint into the soft grey: every well is now light grey): the second step well and the Trades well are light grey (`--color-soft`) to alternate with the light blue ones; research.md §4.0 gives the grey to badges, the secondary pill and quiet bands, so all-light-blue wells would follow it strictly. Keep the alternation or make every well light blue (two lines in `apps/website/src/app/landing.css` and `WhatYouCanAsk.tsx`'s tone).
 
 ### At the production cut-over (step 23, not before)
 
