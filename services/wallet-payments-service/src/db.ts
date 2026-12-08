@@ -110,14 +110,17 @@ export const HOLD_BY_PI_SQL = `select ${HOLD_COLUMNS} from wallet.holds
 export const OPEN_HOLDS_SQL = `select count(*)::int as n from wallet.holds
   where user_id = $1 and status = 'held'`;
 /**
- * The lapse alert (D-165; src/lapse.ts): authorisations still held whose lapse (`capture_before`,
- * or `$3` ms after the hold was made) falls in ($1, $2], soonest first, at most `$4`. Only `held`
- * rows are read, the predicate of the partial index `holds_user` (migration 0028), so the scan is
- * bounded by the holds still open, never the whole history; no migration.
+ * The lapse alert (D-165; src/lapse.ts): authorisations still held whose lapse would lose money (an
+ * order's PIN hold, any link authorisation; never a booking's PIN hold, charged off-session after
+ * its lapse, D-089 item 3) and whose lapse (`capture_before`, or `$3` ms after the hold was made)
+ * falls in ($1, $2], soonest first, at most `$4`. Only `held` rows are read, the predicate of the
+ * partial index `holds_user` (migration 0028), so the scan is bounded by the holds still open,
+ * never the whole history; no migration.
  */
 export const HOLDS_LAPSING_SQL = `select ${HOLD_COLUMNS} from wallet.holds,
   lateral (select coalesce(capture_before, created_at + $3 * interval '1 millisecond') as lapses_at) l
-  where status = 'held' and kind in ('card', 'link_auth') and lapses_at > $1 and lapses_at <= $2
+  where status = 'held' and (kind = 'link_auth' or (kind = 'card' and ref_type = 'order'))
+    and lapses_at > $1 and lapses_at <= $2
   order by lapses_at, id limit $4`;
 export const HOLD_INSERT_SQL = `insert into wallet.holds (id, user_id, ref_type, ref_id, part, kind,
   held_cents, amount_cents, points_used, saved_card_id, stripe_payment_intent_id, status,

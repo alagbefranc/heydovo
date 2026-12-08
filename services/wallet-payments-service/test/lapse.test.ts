@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { SYSTEM } from "../src/deps";
 import { uuidv7 } from "../src/lib/ids";
-import { LAPSE_ALERT_PAGE } from "../src/lapse";
+import { LAPSE_ALERT_PAGE, LAPSED_DAILY_AT_MS } from "../src/lapse";
 import type { HoldRow } from "../src/store";
 import type { LinkIntent } from "../src/stripe";
 import { CARD, harness, key, meta, NOW, placeHold, splits, USER, withCard } from "./helpers";
@@ -26,7 +26,27 @@ const DAY = 24 * HOUR;
 type Line = Record<string, unknown>;
 const parsed = (t: Harness): Line[] => t.logs.map((l) => JSON.parse(l) as Line);
 const lapsing = (t: Harness) => parsed(t).filter((l) => l["code"] === "hold_lapsing");
-const run = (t: Harness) => t.h.alertLapsingHolds(uuidv7());
+const lapsed = (t: Harness) => parsed(t).filter((l) => l["code"] === "hold_lapsed_still_held");
+/** One minute's run, at the cron's scheduled time (here the harness clock). */
+const run = (t: Harness) => t.h.alertLapsingHolds(uuidv7(), t.now());
+
+/** A trades job: $70 of work at 8% and the $2.50 fee: 7283 on the card (test/holds.test.ts). */
+const TRADES = splits({
+  itemsSubtotalCents: 7000,
+  commissionBps: 800,
+  commissionCents: 560,
+  serviceFeeCents: 250,
+  feesTaxCents: 33,
+  deliveryFeeShownCents: 0,
+  deliveryBookedFeeCents: undefined,
+  deliveryProvider: undefined,
+});
+
+/** The daily minute at or after `from` (ms). */
+const nextDailyMinute = (from: number) => {
+  const sinceMidnight = (((from - LAPSED_DAILY_AT_MS) % DAY) + DAY) % DAY;
+  return sinceMidnight === 0 ? from : from + DAY - sinceMidnight;
+};
 
 const holdOf = (t: Harness, id: string) => {
   const h = t.db.state.holds.find((x) => x.id === id);
@@ -153,6 +173,87 @@ describe("the lapse alert: every authorisation still held within 48 hours of its
     expect(lapsing(t).map((l) => l["holdId"])).toEqual([part.holdId]);
   });
 
+  it("a booking's PIN hold is never told: after its lapse the job is charged off-session (D-089 item 3), so nothing is lost; a booking's link authorisation is told", async () => {
+    const t = harness();
+    withCard(t);
+    await placeHold(t, { refType: "booking", amountCents: 8000 });
+    const order = await placeHold(t);
+    const bookingLink = await linkAuthHold(t, { refType: "booking" });
+    t.advance(5 * DAY);
+    expect(await run(t)).toBe(2);
+    expect(lapsing(t).map((l) => l["holdId"])).toEqual(
+      [order.holdId, bookingLink.id].sort((a, b) => (a < b ? -1 : 1)),
+    );
+  });
+
+  it("the minute is the cron's scheduled time, not the clock once the sweep is done: a run whose sweep took 70 seconds still tells its hour, once", async () => {
+    const t = harness();
+    withCard(t);
+    const { holdId } = await placeHold(t);
+    const scheduled = NOW + 5 * DAY;
+    t.advance(5 * DAY + 70_000);
+    expect(await t.h.alertLapsingHolds(uuidv7(), scheduled)).toBe(1);
+    expect(lapsing(t)).toEqual([expect.objectContaining({ holdId, hoursLeft: 48 })]);
+    t.advance(MIN);
+    expect(await t.h.alertLapsingHolds(uuidv7(), scheduled + MIN)).toBe(0);
+  });
+
+  it("once a day, in a fixed minute, every hold past its lapse and still held is logged (hold id and kind only); never a booking's PIN hold", async () => {
+    const t = harness();
+    withCard(t);
+    const order = await placeHold(t);
+    await placeHold(t, { refType: "booking", amountCents: 8000 });
+    const bookingLink = await linkAuthHold(t, { refType: "booking" });
+    // Not lapsed yet (held late: its bank authorised it a day before the next day).
+    await linkAuthHold(t, { captureBefore: new Date(NOW + 9 * DAY) });
+    // From the lapse, a whole day of minutes: one line per hold, all in the one fixed minute.
+    t.advance(7 * DAY);
+    const minutes: number[] = [];
+    for (let minute = 0; minute < 24 * 60; minute += 1) {
+      const before = lapsed(t).length;
+      await run(t);
+      if (lapsed(t).length > before) minutes.push(t.now());
+      t.advance(MIN);
+    }
+    expect(minutes).toEqual([nextDailyMinute(NOW + 7 * DAY)]);
+    const lines = lapsed(t);
+    expect(lines.map((l) => [l["holdId"], l["kind"]]).sort()).toEqual(
+      [
+        [order.holdId, "card"],
+        [bookingLink.id, "link_auth"],
+      ].sort(),
+    );
+    for (const line of lines) {
+      expect(line["level"]).toBe("error");
+      expect(Object.keys(line).sort()).toEqual([
+        "code",
+        "correlationId",
+        "holdId",
+        "kind",
+        "level",
+        "message",
+        "service",
+        "time",
+      ]);
+    }
+  });
+
+  it("the daily line is bounded like the alert: at most a page, the earliest lapse first, and a full page said", async () => {
+    const t = harness();
+    const first = [];
+    for (let i = 0; i < LAPSE_ALERT_PAGE; i += 1)
+      first.push((await linkAuthHold(t, { captureBefore: new Date(NOW + DAY) })).id);
+    const last = await linkAuthHold(t, { captureBefore: new Date(NOW + DAY + HOUR) });
+    t.advance(nextDailyMinute(NOW + 2 * DAY) - NOW);
+    await run(t);
+    const told = lapsed(t).map((l) => l["holdId"]);
+    expect(told.sort()).toEqual([...first].sort());
+    expect(told).not.toContain(last.id);
+    expect(parsed(t).filter((l) => l["code"] === "hold_lapsed_page_full")).toEqual([
+      expect.objectContaining({ level: "error", count: LAPSE_ALERT_PAGE }),
+    ]);
+  });
+
   it("once an hour per hold, nothing stored: in the first minute of each hour from 48 hours before; none once it lapsed", async () => {
     const t = harness();
     withCard(t);
@@ -270,6 +371,62 @@ describe("a release after the authorisation lapsed is recorded as the release it
     ).rejects.toMatchObject({ code: "CONFLICT" });
   });
 
+  it("a booking's PIN hold charged off-session after its lapse, the charge's write lost: a release under a new key stays CONFLICT and records nothing; the capture's retry records the one charge (D-089 item 3)", async () => {
+    const t = harness();
+    withCard(t);
+    const { holdId } = await placeHold(t, { refType: "booking", amountCents: 8000 });
+    t.stripe.lapse(piOf(t, holdId));
+    // The off-session charge succeeds at Stripe, and the write that would record it fails.
+    const create = t.deps.stripe.createPaymentIntent.bind(t.deps.stripe);
+    t.deps.stripe.createPaymentIntent = async (input) => {
+      const out = await create(input);
+      if (input.offSession) t.db.failNextTx();
+      return out;
+    };
+    const k = key();
+    await expect(
+      t.h.capture({ holdId, splits: TRADES, idempotencyKey: k }, meta()),
+    ).rejects.toMatchObject({ code: "UNAVAILABLE" });
+    t.deps.stripe.createPaymentIntent = create;
+    const charged = () => [...t.stripe.intents.values()].filter((p) => p.offSession);
+    expect(charged()).toEqual([expect.objectContaining({ status: "succeeded", amount: 7283 })]);
+
+    // The customer was charged: the original authorisation reads `canceled`, yet no release.
+    await expect(t.h.release({ holdId, idempotencyKey: key() }, meta())).rejects.toMatchObject({
+      code: "CONFLICT",
+    });
+    expect(holdOf(t, holdId)).toMatchObject({ status: "held", amountCents: 8000 });
+    expect(releasedEvents(t, holdId)).toEqual([]);
+    expect(parsed(t).filter((l) => String(l["code"]).startsWith("release_after"))).toEqual([]);
+
+    // The capture's retry finds Stripe's same charge under its key: recorded, charged once.
+    expect(await t.h.capture({ holdId, splits: TRADES, idempotencyKey: k }, meta())).toEqual({
+      holdId,
+      capturedCents: 7283,
+    });
+    expect(charged()).toHaveLength(1);
+    expect(holdOf(t, holdId).status).toBe("captured");
+  });
+
+  it("a PaymentIntent cancelled for another reason (our own earlier cancel whose write was lost): released all the same, told at info under its own code", async () => {
+    const t = harness();
+    withCard(t);
+    const { holdId } = await placeHold(t);
+    const pi = t.stripe.intents.get(piOf(t, holdId));
+    if (pi === undefined) throw new Error("no intent");
+    Object.assign(pi, { status: "canceled" });
+    expect(await t.h.release({ holdId, idempotencyKey: key() }, meta())).toEqual({
+      holdId,
+      releasedCents: 5182,
+    });
+    expect(holdOf(t, holdId).status).toBe("released");
+    expect(
+      parsed(t)
+        .filter((l) => String(l["code"]).startsWith("release_after"))
+        .map((l) => [l["code"], l["level"], l["holdId"]]),
+    ).toEqual([["release_after_cancel", "info", holdId]]);
+  });
+
   it("a link authorisation Stripe let lapse: released, once, nothing posted", async () => {
     const t = harness();
     const row = await linkAuthHold(t);
@@ -315,6 +472,78 @@ describe("a release after the authorisation lapsed is recorded as the release it
     expect(holdOf(t, captured.holdId).status).toBe("held");
     expect(holdOf(t, live.holdId).status).toBe("held");
     expect(t.db.eventsOf("hold.released")).toEqual([]);
+  });
+});
+
+describe("a refund before the charge of a link authorisation that lapsed is recorded as the void it is (D-152 amendment)", () => {
+  /** order-booking's system refund of everything left (a link-paid order ended, D-165). */
+  const giveBack = (refId: string, amountCents: number, idempotencyKey = key()) => ({
+    refType: "order" as const,
+    refId,
+    amountCents,
+    reasonKind: "auto_cancelled",
+    reason: "not ready in time",
+    idempotencyKey,
+  });
+
+  it("recorded exactly as a void Stripe accepted (the hold released, one refund and refund.issued, nothing posted or refunded at Stripe); the same key answers the same", async () => {
+    const t = harness();
+    const lapsedHold = await linkAuthHold(t);
+    const control = await linkAuthHold(t);
+    t.stripe.lapse(lapsedHold.stripePaymentIntentId ?? "");
+    const k = key();
+    const answer = await t.h.refund(giveBack(lapsedHold.refId, 2000, k), meta());
+    expect(answer).toMatchObject({ refundedCents: 2000, destination: "card" });
+    await t.h.refund(giveBack(control.refId, 2000), meta());
+
+    const same = (h: HoldRow) => ({ ...h, id: "", refId: "", stripePaymentIntentId: "" });
+    expect(same(holdOf(t, lapsedHold.id))).toEqual(same(holdOf(t, control.id)));
+    expect(holdOf(t, lapsedHold.id)).toMatchObject({ status: "released", amountCents: 0 });
+    const refundRow = (refId: string) =>
+      t.db.state.refunds
+        .filter((r) => r.refId === refId)
+        .map((r) => ({ ...r, id: "", refId: "", holdId: "", createdAt: new Date(0) }));
+    expect(refundRow(lapsedHold.refId)).toEqual(refundRow(control.refId));
+    expect(refundRow(lapsedHold.refId)).toHaveLength(1);
+    const issued = (refId: string) =>
+      t.db.eventsOf("refund.issued").filter((e) => (e.data as { refId: string }).refId === refId);
+    expect(issued(lapsedHold.refId)).toHaveLength(1);
+    expect(t.db.state.posts).toEqual([]);
+    expect(t.stripe.refunds).toEqual([]);
+    expect(
+      parsed(t)
+        .filter((l) => l["code"] === "release_after_lapse")
+        .map((l) => [l["level"], l["holdId"]]),
+    ).toEqual([["warn", lapsedHold.id]]);
+
+    const calls = t.stripe.calls.length;
+    expect(await t.h.refund(giveBack(lapsedHold.refId, 2000, k), meta())).toEqual(answer);
+    expect(t.stripe.calls.length).toBe(calls);
+    expect(issued(lapsedHold.refId)).toHaveLength(1);
+  });
+
+  it("never for a booking's PIN hold, which can still be charged off-session after its lapse (D-089 item 3): UNAVAILABLE as before, nothing recorded", async () => {
+    const t = harness();
+    withCard(t);
+    const { holdId, refId } = await placeHold(t, { refType: "booking", amountCents: 8000 });
+    t.stripe.lapse(piOf(t, holdId));
+    await expect(
+      t.h.refund({ ...giveBack(refId, 8000), refType: "booking" }, meta()),
+    ).rejects.toMatchObject({ code: "UNAVAILABLE" });
+    expect(holdOf(t, holdId).status).toBe("held");
+    expect(t.db.state.refunds).toEqual([]);
+    expect(t.db.eventsOf("refund.issued")).toEqual([]);
+  });
+
+  it("a cancel refused while Stripe still shows the link authorised stays UNAVAILABLE, nothing recorded", async () => {
+    const t = harness();
+    const row = await linkAuthHold(t);
+    t.stripe.failNext("cancelPaymentIntent", "invalid", "payment_intent_unexpected_state");
+    await expect(t.h.refund(giveBack(row.refId, 2000), meta())).rejects.toMatchObject({
+      code: "UNAVAILABLE",
+    });
+    expect(holdOf(t, row.id).status).toBe("held");
+    expect(t.db.state.refunds).toEqual([]);
   });
 });
 

@@ -7,7 +7,7 @@
 -- added by this test (ids below) and rolled back with it, and every assertion is filtered to those
 -- rows, so it can run on a database in use (--existing).
 \ir helpers.psql
-select plan(244);
+select plan(247);
 
 \set user_a 00000000-0000-7000-8000-00000000c801
 \set user_b 00000000-0000-7000-8000-00000000c802
@@ -40,6 +40,8 @@ select plan(244);
 \set hold_10 00000000-0000-7000-8000-00000000c82a
 \set hold_11 00000000-0000-7000-8000-00000000c82b
 \set hold_12 00000000-0000-7000-8000-00000000c82c
+\set hold_13 00000000-0000-7000-8000-00000000c82d
+\set hold_14 00000000-0000-7000-8000-00000000c82e
 \set order_3 00000000-0000-7000-8000-00000000c817
 \set pts_1 00000000-0000-7000-8000-00000000c891
 \set pts_2 00000000-0000-7000-8000-00000000c892
@@ -785,42 +787,69 @@ select is(pg_temp.w($sql$insert into wallet.holds (id, user_id, ref_type, ref_id
   array[:'hold_12', :'user_a', 'order', gen_random_uuid()::text, 'order', 'card', '1000', '1000', '0',
         :'card_1', 'pi_probeLapse12', 'held', (now() - interval '8 days')::text, null]),
   '1'::jsonb, 'HOLD_INSERT_SQL: a PIN hold made 8 days ago (lapsed)');
+select is(pg_temp.w($sql$insert into wallet.holds (id, user_id, ref_type, ref_id, part, kind,
+  held_cents, amount_cents, points_used, saved_card_id, stripe_payment_intent_id, status,
+  created_at, capture_before) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)$sql$, :'sys',
+  array[:'hold_13', :'user_a', 'booking', gen_random_uuid()::text, 'order', 'card', '1000', '1000', '0',
+        :'card_1', 'pi_probeLapse13', 'held', (now() - interval '6 days')::text, null]),
+  '1'::jsonb, 'HOLD_INSERT_SQL: a booking''s PIN hold made 6 days ago (charged off-session after its lapse)');
+select is(pg_temp.w($sql$insert into wallet.holds (id, user_id, ref_type, ref_id, part, kind,
+  held_cents, amount_cents, points_used, saved_card_id, stripe_payment_intent_id, status,
+  created_at, capture_before) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)$sql$, :'sys',
+  array[:'hold_14', :'user_a', 'booking', gen_random_uuid()::text, 'order', 'card', '1000', '1000', '0',
+        :'card_1', 'pi_probeLapse14', 'held', (now() - interval '8 days')::text, null]),
+  '1'::jsonb, 'HOLD_INSERT_SQL: a booking''s PIN hold made 8 days ago (lapsed)');
 select is((select jsonb_agg(e ->> 'id' order by n) from jsonb_array_elements(pg_temp.w($sql$select id, user_id, ref_type, ref_id, part, kind, held_cents, amount_cents,
   points_used, saved_card_id, stripe_payment_intent_id, status, vendor_id, captured_cents,
   refunded_cents, points_returned, points_earned, points_clawed_back, items_subtotal_cents,
   vendor_tax_cents, commission_cents, created_at, captured_at, capture_before from wallet.holds,
   lateral (select coalesce(capture_before, created_at + $3 * interval '1 millisecond') as lapses_at) l
-  where status = 'held' and kind in ('card', 'link_auth') and lapses_at > $1 and lapses_at <= $2
+  where status = 'held' and (kind = 'link_auth' or (kind = 'card' and ref_type = 'order'))
+    and lapses_at > $1 and lapses_at <= $2
   order by lapses_at, id limit $4$sql$, :'sys', array[now()::text, (now() + interval '48 hours')::text, '604800000', '100']))
-  with ordinality t(e, n) where e ->> 'id' in (:'hold_7', :'hold_8', :'hold_9', :'hold_10', :'hold_11', :'hold_12')),
+  with ordinality t(e, n) where e ->> 'id' in (:'hold_7', :'hold_8', :'hold_9', :'hold_10', :'hold_11', :'hold_12', :'hold_13', :'hold_14')),
   jsonb_build_array(:'hold_8', :'hold_7'),
-  'HOLDS_LAPSING_SQL: held PIN holds and link authorisations lapsing within 48 hours, soonest first; capture_before before created_at; never a link paid at once, a released hold or one lapsed');
+  'HOLDS_LAPSING_SQL: held PIN holds and link authorisations lapsing within 48 hours, soonest first; capture_before before created_at; never a link paid at once, a booking''s PIN hold, a released hold or one lapsed');
 select is((select jsonb_agg(e ->> 'id' order by n) from jsonb_array_elements(pg_temp.w($sql$select id, user_id, ref_type, ref_id, part, kind, held_cents, amount_cents,
   points_used, saved_card_id, stripe_payment_intent_id, status, vendor_id, captured_cents,
   refunded_cents, points_returned, points_earned, points_clawed_back, items_subtotal_cents,
   vendor_tax_cents, commission_cents, created_at, captured_at, capture_before from wallet.holds,
   lateral (select coalesce(capture_before, created_at + $3 * interval '1 millisecond') as lapses_at) l
-  where status = 'held' and kind in ('card', 'link_auth') and lapses_at > $1 and lapses_at <= $2
+  where status = 'held' and (kind = 'link_auth' or (kind = 'card' and ref_type = 'order'))
+    and lapses_at > $1 and lapses_at <= $2
   order by lapses_at, id limit $4$sql$, :'sys', array[now()::text, (now() + interval '12 hours')::text, '604800000', '100']))
-  with ordinality t(e, n) where e ->> 'id' in (:'hold_7', :'hold_8', :'hold_9', :'hold_10', :'hold_11', :'hold_12')),
+  with ordinality t(e, n) where e ->> 'id' in (:'hold_7', :'hold_8', :'hold_9', :'hold_10', :'hold_11', :'hold_12', :'hold_13', :'hold_14')),
   jsonb_build_array(:'hold_8'), 'HOLDS_LAPSING_SQL: a lapse at the window''s end is in it');
 select is((select jsonb_agg(e ->> 'id' order by n) from jsonb_array_elements(pg_temp.w($sql$select id, user_id, ref_type, ref_id, part, kind, held_cents, amount_cents,
   points_used, saved_card_id, stripe_payment_intent_id, status, vendor_id, captured_cents,
   refunded_cents, points_returned, points_earned, points_clawed_back, items_subtotal_cents,
   vendor_tax_cents, commission_cents, created_at, captured_at, capture_before from wallet.holds,
   lateral (select coalesce(capture_before, created_at + $3 * interval '1 millisecond') as lapses_at) l
-  where status = 'held' and kind in ('card', 'link_auth') and lapses_at > $1 and lapses_at <= $2
+  where status = 'held' and (kind = 'link_auth' or (kind = 'card' and ref_type = 'order'))
+    and lapses_at > $1 and lapses_at <= $2
   order by lapses_at, id limit $4$sql$, :'sys', array[(now() + interval '12 hours')::text, (now() + interval '48 hours')::text, '604800000', '100']))
-  with ordinality t(e, n) where e ->> 'id' in (:'hold_7', :'hold_8', :'hold_9', :'hold_10', :'hold_11', :'hold_12')),
+  with ordinality t(e, n) where e ->> 'id' in (:'hold_7', :'hold_8', :'hold_9', :'hold_10', :'hold_11', :'hold_12', :'hold_13', :'hold_14')),
   jsonb_build_array(:'hold_7'), 'HOLDS_LAPSING_SQL: a lapse at the window''s start is not (lapsed by then)');
 select is(jsonb_array_length(pg_temp.w($sql$select id, user_id, ref_type, ref_id, part, kind, held_cents, amount_cents,
   points_used, saved_card_id, stripe_payment_intent_id, status, vendor_id, captured_cents,
   refunded_cents, points_returned, points_earned, points_clawed_back, items_subtotal_cents,
   vendor_tax_cents, commission_cents, created_at, captured_at, capture_before from wallet.holds,
   lateral (select coalesce(capture_before, created_at + $3 * interval '1 millisecond') as lapses_at) l
-  where status = 'held' and kind in ('card', 'link_auth') and lapses_at > $1 and lapses_at <= $2
+  where status = 'held' and (kind = 'link_auth' or (kind = 'card' and ref_type = 'order'))
+    and lapses_at > $1 and lapses_at <= $2
   order by lapses_at, id limit $4$sql$, :'sys', array[now()::text, (now() + interval '48 hours')::text, '604800000', '1'])), 1,
   'HOLDS_LAPSING_SQL reads at most its limit');
+select is((select jsonb_agg(e ->> 'id' order by n) from jsonb_array_elements(pg_temp.w($sql$select id, user_id, ref_type, ref_id, part, kind, held_cents, amount_cents,
+  points_used, saved_card_id, stripe_payment_intent_id, status, vendor_id, captured_cents,
+  refunded_cents, points_returned, points_earned, points_clawed_back, items_subtotal_cents,
+  vendor_tax_cents, commission_cents, created_at, captured_at, capture_before from wallet.holds,
+  lateral (select coalesce(capture_before, created_at + $3 * interval '1 millisecond') as lapses_at) l
+  where status = 'held' and (kind = 'link_auth' or (kind = 'card' and ref_type = 'order'))
+    and lapses_at > $1 and lapses_at <= $2
+  order by lapses_at, id limit $4$sql$, :'sys', array['1970-01-01T00:00:00.000Z', now()::text, '604800000', '100']))
+  with ordinality t(e, n) where e ->> 'id' in (:'hold_7', :'hold_8', :'hold_9', :'hold_10', :'hold_11', :'hold_12', :'hold_13', :'hold_14')),
+  jsonb_build_array(:'hold_12'),
+  'HOLDS_LAPSING_SQL from the epoch to now: the holds past their lapse and still held (the daily line), never a booking''s PIN hold');
 
 -- Refunds (§12, §20) --------------------------------------------------------------------------------
 select is(pg_temp.w($sql$insert into wallet.refunds (id, hold_id, user_id, ref_type, ref_id,
@@ -1169,7 +1198,8 @@ select is(pg_temp.param_types($sql$select id, user_id, ref_type, ref_id, part, k
   refunded_cents, points_returned, points_earned, points_clawed_back, items_subtotal_cents,
   vendor_tax_cents, commission_cents, created_at, captured_at, capture_before from wallet.holds,
   lateral (select coalesce(capture_before, created_at + $3 * interval '1 millisecond') as lapses_at) l
-  where status = 'held' and kind in ('card', 'link_auth') and lapses_at > $1 and lapses_at <= $2
+  where status = 'held' and (kind = 'link_auth' or (kind = 'card' and ref_type = 'order'))
+    and lapses_at > $1 and lapses_at <= $2
   order by lapses_at, id limit $4$sql$),
   '["timestamp with time zone", "timestamp with time zone", "double precision", "bigint"]'::jsonb,
   'HOLDS_LAPSING_SQL prepares: its bounds as times, the life as a number of ms, the limit');

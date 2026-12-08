@@ -265,6 +265,9 @@ describe("the cron (src/index.ts `scheduled`; no database in these tests)", () =
     expect(sweep).toBeGreaterThanOrEqual(0);
     expect(alert).toBeGreaterThan(sweep);
     expect(publish).toBeGreaterThan(alert);
+    // The backstop failing is an error for ops (review M2), the sweep's a warning as before.
+    expect(lines).toContain('"level":"error","message":"lapse_alert_failed"');
+    expect(lines).toContain('"level":"warn","message":"link_sweep_failed"');
   });
 
   it("at DAILY_CRON runs the daily job first (it fails here, with no database), then publishes", async () => {

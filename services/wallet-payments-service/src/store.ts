@@ -198,9 +198,11 @@ export interface Tx {
   holdByPaymentIntent(paymentIntentId: string): Promise<HoldRow | undefined>;
   openHoldCount(userId: string): Promise<number>;
   /**
-   * Authorisations still held (`card`, `link_auth`) that lapse after `after` and at or before
-   * `until`, soonest first, at most `limit`. A hold lapses at its `capture_before`, or without one
-   * `lifeMs` after it was made (the lapse alert, D-165; src/lapse.ts).
+   * Authorisations still held whose lapse would lose money (an order's PIN hold, any `link_auth`;
+   * never a booking's PIN hold, charged off-session after its lapse, D-089 item 3) that lapse after
+   * `after` and at or before `until`, soonest first, at most `limit`. A hold lapses at its
+   * `capture_before`, or without one `lifeMs` after it was made (the lapse alert, D-165;
+   * src/lapse.ts).
    */
   lapsingHolds(after: Date, until: Date, lifeMs: number, limit: number): Promise<HoldRow[]>;
   insertHold(row: HoldRow): Promise<void>;

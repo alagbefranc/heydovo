@@ -3,6 +3,7 @@ import type { RefType } from "@heydovo/contracts";
 
 import { DAY_MS, emit, keyedWrite, stableId, SYSTEM } from "./deps";
 import type { Deps } from "./deps";
+import { chargedOffSessionAfterLapse } from "./lapse";
 import {
   ACCOUNT,
   chargeLines,
@@ -267,8 +268,7 @@ export async function capture(
           } else if (
             pi.status === "canceled" &&
             pi.cancellationReason === "automatic" &&
-            h.refType === "booking" &&
-            h.kind === "card"
+            chargedOffSessionAfterLapse(h)
           ) {
             // A card hold lasts about 7 days. A trades booking past it is charged off-session
             // under the agreement given with the PIN at booking (D-089 item 3); an order never is,
@@ -458,7 +458,7 @@ export async function release(
       const whole = cents === h.amountCents;
       try {
         if (h.kind !== "link" && whole) {
-          await voidAuthorisation(deps, h, correlationId);
+          await voidAuthorisation(deps, h, `wallet:release:${h.id}`, correlationId);
         } else if (h.kind === "link") {
           await deps.stripe.createRefund({
             paymentIntentId: h.stripePaymentIntentId ?? "",
@@ -521,30 +521,50 @@ export async function release(
 }
 
 /**
- * A whole release of a PIN hold or a link authorisation: its PaymentIntent cancelled at Stripe.
- * Stripe refuses to cancel one it already cancelled (400 `payment_intent_unexpected_state`), as it
- * does every uncaptured authorisation about 7 days after it was made (D-165). So a refusal is read
- * first: cancelled at Stripe, the money is already back with the customer, and the release is
+ * Voids a hold's whole authorisation at Stripe: a whole release of a PIN hold or a link
+ * authorisation, or a refund before the charge of a link authorisation (src/refunds.ts). Stripe
+ * refuses to cancel a PaymentIntent it already cancelled (400 `payment_intent_unexpected_state`), as
+ * it does every uncaptured authorisation about 7 days after it was made (D-165). So a refusal is
+ * read first: cancelled at Stripe, the money is already back with the customer, and the void is
  * recorded exactly as if Stripe had cancelled it now (the D-152 amendment, the owner 2026-12-08:
- * same state, events and points back); anything else keeps its refusal (CONFLICT, or UNAVAILABLE
- * when Stripe cannot say).
+ * same state, events and points back). Anything else keeps its refusal, thrown as Stripe's error
+ * (or CONFLICT when the read finds the authorisation alive); each caller maps it as before.
+ *
+ * Never for a booking's PIN hold (review H1): `capture` charges it off-session after its lapse
+ * (D-089 item 3) under a new PaymentIntent, so a charge whose write was lost, or that races this
+ * call, leaves the original reading `canceled` while the customer has paid. Its refusal stays.
  */
-async function voidAuthorisation(deps: Deps, h: HoldRow, correlationId: string): Promise<void> {
+export async function voidAuthorisation(
+  deps: Deps,
+  h: HoldRow,
+  idempotencyKey: string,
+  correlationId: string,
+): Promise<void> {
   const id = h.stripePaymentIntentId ?? "";
   try {
-    await deps.stripe.cancelPaymentIntent(id, `wallet:release:${h.id}`);
+    await deps.stripe.cancelPaymentIntent(id, idempotencyKey);
     return;
   } catch (error) {
     if (!(error instanceof StripeError) || error.failure !== "invalid") throw error;
+    if (chargedOffSessionAfterLapse(h)) throw error;
   }
   const pi = await deps.stripe.getPaymentIntent(id);
   if (pi.status !== "canceled") throw refuse("CONFLICT");
-  // Nothing is lost (the customer's money went back), but a lapse before the release means the
-  // order outlived its authorisation: ops look (the hold id only).
-  deps.logger(correlationId).warn("release of an authorisation Stripe had cancelled", {
-    code: pi.cancellationReason === "automatic" ? "release_after_lapse" : "release_after_cancel",
-    holdId: h.id,
-  });
+  const log = deps.logger(correlationId);
+  if (pi.cancellationReason === "automatic") {
+    // Nothing is lost (the customer's money went back), but the order outlived its
+    // authorisation: ops look (the hold id only).
+    log.warn("void of an authorisation that lapsed", {
+      code: "release_after_lapse",
+      holdId: h.id,
+    });
+  } else {
+    // Cancelled otherwise (our own earlier cancel whose write was lost): recorded now (review N2).
+    log.info("void of an authorisation already cancelled", {
+      code: "release_after_cancel",
+      holdId: h.id,
+    });
+  }
 }
 
 /** Points spent on the order come back as points (D-089 item 6). Returns the hold's new total. */
