@@ -269,9 +269,10 @@ describe.skipIf(skip !== undefined)(`real bindings and database (${skip ?? "real
   });
 
   it("D-153: when getTrackLink refuses (not a delivery order), nothing is texted, never the raw courier link", async () => {
-    // B4823 is the shopper's booking: getStatus finds it for them, getTrackLink answers NOT_FOUND.
-    const c = await routed("+16135550178", seed.shopperId, seed.bookingId, "B4823");
-    expect(await deliver(pickedUp(seed.bookingId))).toEqual(["ack"]);
+    // B4824 is the shopper's unpaid booking: getStatus finds it for them, getTrackLink answers
+    // NOT_FOUND (a paid booking gets a track link since D-187).
+    const c = await routed("+16135550178", seed.shopperId, seed.unpaidBookingId, "B4824");
+    expect(await deliver(pickedUp(seed.unpaidBookingId))).toEqual(["ack"]);
     expect(c.sent).toEqual([]);
     expect(await c.stored()).toEqual([]);
   });
