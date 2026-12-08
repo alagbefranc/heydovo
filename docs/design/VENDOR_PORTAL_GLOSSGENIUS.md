@@ -2,6 +2,8 @@
 
 Research only (2026-12-08). Source: Refero site 830 (glossgenius.com), web. Every flow id 9925–9987 is GlossGenius (9931 and 9937 belong to another site); 9920–9924 and 9988+ are other sites. Screens: each flow at https://refero.design/flows/<id> (screens are not stored in the repo).
 
+Per-screen measurements (Refero's screen specs: layout, sizes, radii, shadows, type) for the first 20 screens: docs/design/VENDOR_PORTAL_GLOSSGENIUS_SPECS.md. Refero has no style (token or code system) for GlossGenius; styles cover marketing sites only.
+
 Ground rules applied throughout (from apps/vendor-portal/CLAUDE.md, docs/design/VENDOR_PORTAL.md, D-167, D-176, D-180):
 - We take **structure, layout, components, states and the copy pattern**. We do not take their branding, purple or teal, photos, or wording.
 - **No blue.** GlossGenius uses violet toggles, lilac tiles and a teal success page. All of that becomes ink, `--color-soft` greys and lime only on the one next step.
