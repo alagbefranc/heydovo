@@ -15,7 +15,7 @@ The owner's standing instruction for the unattended run: at each owner-decision 
 - **Why:** creating cloud resources is out of bounds tonight; the sweep is idempotent (each step re-checks the state under the lock, wallet steps carry keys).
 
 ## 3. State machine readings (docs/ALGORITHMS.md §5)
-- **Chosen:** an accept moves CONFIRMED → ACCEPTED → PREPARING at once (an accept starts the preparing); a delivery order sent to pickup by the over-cap choice (READY → READY_FOR_PICKUP, §19) then follows the pickup machine; a booking can end `CANCELLED_LATE`, `VENDOR_CANCELLED` or `NO_SHOW` once the vendor is on the way, and `CANCELLED_LATE` while the final quote waits.
+- **Chosen:** an accept moves CONFIRMED → ACCEPTED → PREPARING at once (an accept starts the preparing); a delivery order sent to pickup by the over-cap choice (READY → READY_FOR_PICKUP, §19) then follows the pickup machine; a booking can end `CANCELLED_LATE`, `VENDOR_CANCELLED` or `NO_SHOW` once the vendor is on the way, and `CANCELLED_LATE` while the final quote waits (removed by D-185: no cancel once the work started).
 - **Why:** the narrowest reading consistent with §5, §12 and §19; every other move is INVALID_TRANSITION and tested.
 
 ## 4. Wallet, auth, catalogue, delivery, vendor and user calls: typed clients, stand-ins in the deployed Worker

@@ -8,8 +8,8 @@ import { refuse } from "./refuse";
  * Readings (docs/overnight/step-13-decisions.md): ACCEPTED goes on to PREPARING (an accept starts
  * the preparing); a delivery order sent to pickup by the over-cap choice (READY → READY_FOR_PICKUP,
  * §19) continues on the pickup machine's states; a trades booking can also end late-cancelled,
- * vendor-cancelled or no-show once the vendor is on the way, and late-cancelled while the final
- * quote waits.
+ * vendor-cancelled or no-show once the vendor is on the way; once the work started, no cancel at
+ * all, only a dispute (D-185).
  */
 export type MachineKind = "delivery" | "pickup" | "booking";
 
@@ -49,8 +49,9 @@ export const MACHINES: Record<MachineKind, Record<string, readonly string[]>> = 
     ON_THE_WAY: ["STARTED", "CANCELLED_LATE", "VENDOR_CANCELLED", "NO_SHOW"],
     // A declined price goes back to STARTED for the one revision; a wait that ends unanswered,
     // declined twice or unpaid ends in DONE with the approved call-out alone (D-166 items 5, 19, 21).
+    // No cancel once the work started, only a dispute (D-185).
     STARTED: ["FINAL_QUOTE_PENDING", "DONE"],
-    FINAL_QUOTE_PENDING: ["FINAL_APPROVED", "STARTED", "DONE", "CANCELLED_LATE"],
+    FINAL_QUOTE_PENDING: ["FINAL_APPROVED", "STARTED", "DONE"],
     FINAL_APPROVED: ["DONE"],
     DONE: ["COMPLETED"],
   },
