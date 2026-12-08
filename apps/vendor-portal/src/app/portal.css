@@ -724,7 +724,7 @@
  * Colours are packages/ui tokens; lime only on the one next step.
  */
 @layer hd-app {
-  /* ---- Photos: a soft block until the photo lands, the same size either way ---- */
+  /* ---- Illustrations (D-180 amended): a soft block until the image loads, the same size ---- */
   .vp-photo {
     display: block;
     background: var(--color-soft);
@@ -961,7 +961,7 @@
     padding: 24px;
   }
 
-  /* The card's photo on top, 16:10, the card's own top corners. */
+  /* The card's illustration on top, 16:10, the card's own top corners. */
   .vp-step__photo {
     width: calc(100% + 48px);
     max-width: none;
@@ -1059,7 +1059,7 @@
     line-height: 20px;
   }
 
-  /* Studio objects (realistic, transparent): only on large empty, failure and success surfaces. */
+  /* Flat objects (transparent): only on large empty, failure and success surfaces. */
   .vp-object {
     flex: none;
     width: 112px;
@@ -1213,7 +1213,7 @@
       min-height: calc(100dvh - 40px);
     }
 
-    /* `contain: size`: the photo takes the row's height and never sets it (no overflow). */
+    /* `contain: size`: the image takes the row's height and never sets it (no overflow). */
     .vp-wiz__photo {
       display: block;
       width: 100%;

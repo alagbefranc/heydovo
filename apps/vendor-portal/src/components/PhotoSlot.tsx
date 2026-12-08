@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { type ObjectName, objectSrc } from "../lib/photos";
 
 /**
- * A photo in a fixed box: the class sets the aspect ratio and the image carries its own width and
+ * An illustration in a fixed box: the class sets the aspect ratio and the image carries its own width and
  * height, so nothing shifts while it loads (the soft fill shows until it does).
  */
 export function PhotoSlot({
@@ -36,7 +36,7 @@ export function PhotoSlot({
   );
 }
 
-/** A studio object on a large empty, failure or success surface: decorative, 112 px. */
+/** A flat object on a large empty, failure or success surface: decorative, 112 px. */
 export function StudioObject({ name }: { name: ObjectName }): ReactNode {
   return (
     <img

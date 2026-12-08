@@ -1,7 +1,7 @@
 /**
- * Photographs, not drawings (the owner, 2026-12-08, D-180 amended): one per Get started card by
+ * 2D illustrations, not photographs or line art (the owner, 2026-12-08, D-180 amended): one per Get started card by
  * niche at `public/setup/<niche>/<card>.webp` (about 1200×800), one portrait per answer to "What
- * do you do?" at `public/setup/hero/<name>.webp` (900×1350), and studio objects for the large
+ * do you do?" at `public/setup/hero/<name>.webp` (900×1350), and flat objects for the large
  * empty and success surfaces at `public/setup/icons/<name>.webp` (512 px, decorative).
  */
 import type { Messages } from "./i18n";
@@ -30,7 +30,7 @@ const HERO_FILE: Record<Group, string> = {
 
 export interface Photo {
   src: string;
-  /** What the photo shows, for screen readers (a message key). */
+  /** What the illustration shows, for screen readers (a message key). */
   alt: keyof Messages;
 }
 
@@ -47,7 +47,7 @@ export function heroPhoto(group: Group | undefined): Photo {
   return { src: `/setup/hero/${file}.webp`, alt: `alt_hero_${file}` as keyof Messages };
 }
 
-/** A studio object for a large empty, failure or success surface (decorative, alt=""). */
+/** A flat object for a large empty, failure or success surface (decorative, alt=""). */
 export type ObjectName =
   "calendar" | "checklist" | "clock" | "grocery-bag" | "storefront" | "takeout-bag" | "toolbox";
 
