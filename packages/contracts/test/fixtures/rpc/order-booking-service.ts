@@ -27,6 +27,40 @@ const draft = {
   summaryHash: sample.summaryHash,
   summaryExpiresAt: sample.later,
 };
+// The final-price page (D-166): $180 of work plus tax and the fee, against $110.17 approved.
+const finalTotals = {
+  itemsSubtotalCents: 18000,
+  itemsTaxCents: 2340,
+  feesTaxCents: 33,
+  taxCents: 2373,
+  deliveryFeeCents: 0,
+  serviceFeeCents: 250,
+  totalCents: 20623,
+};
+const finalQuoteByLink = {
+  ref: sample.bookingRef,
+  vendorName: "FixRight Plumbing",
+  serviceName: "Leak repair",
+  work: "Replaced the sink trap and supply line",
+  totals: finalTotals,
+  approvedCents: 11017,
+  extraCents: 9606,
+  needsPin: false,
+  revision: 1 as const,
+  state: "pending" as const,
+  summaryHash: sample.summaryHash,
+};
+const finalQuote = {
+  ...finalQuoteByLink,
+  savedCard: { brand: "Visa", last4: "4242" },
+  needsPin: true,
+};
+const answer = {
+  refId: sample.bookingId,
+  userId: sample.userId,
+  summaryHash: sample.summaryHash,
+  idempotencyKey: key,
+};
 const bookingDraft = {
   draftId: sample.bookingId,
   ref: sample.bookingRef,
@@ -255,8 +289,47 @@ export const orderBookingRpcFixtures: RpcFixtures<typeof orderBookingMethods> = 
           vendorName: "FixRight Plumbing",
           timeline: [],
         },
+        {
+          refType: "booking",
+          refId: sample.bookingId,
+          ref: sample.bookingRef,
+          status: "STARTED",
+          vendorName: "FixRight Plumbing",
+          etaAt: sample.later,
+          booking: {
+            serviceName: "Leak repair",
+            slotStart: sample.time,
+            slotEnd: sample.later,
+            emergency: false,
+            calloutFeeCents: 9500,
+            setOffAt: sample.time,
+            finalQuote: {
+              totals: finalTotals,
+              approvedCents: 11017,
+              state: "declined",
+              revision: 1,
+            },
+          },
+          timeline: [{ status: "STARTED", at: sample.time }],
+        },
       ],
       invalid: [
+        {
+          refType: "booking",
+          refId: sample.bookingId,
+          ref: sample.bookingRef,
+          status: "STARTED",
+          vendorName: "FixRight Plumbing",
+          booking: {
+            serviceName: "Leak repair",
+            slotStart: sample.time,
+            slotEnd: sample.later,
+            emergency: false,
+            calloutFeeCents: 9500,
+            finalQuote: { totals: finalTotals, approvedCents: 11017, state: "sent", revision: 1 },
+          },
+          timeline: [],
+        },
         {
           refType: "order",
           refId: sample.orderId,
@@ -311,8 +384,19 @@ export const orderBookingRpcFixtures: RpcFixtures<typeof orderBookingMethods> = 
       valid: [
         { cancelled: false, refundCents: 2914, keptCents: 650 },
         { cancelled: true, refundCents: 3564, keptCents: 0 },
+        // A booking's late cancel: the late-cancel page, not a cancel (D-166 item 17).
+        {
+          cancelled: false,
+          refundCents: 0,
+          keptCents: 11017,
+          cancelUrl: "https://heydovo.com/l/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        },
       ],
-      invalid: [{ cancelled: true }, { cancelled: true, refundCents: -1, keptCents: 0 }],
+      invalid: [
+        { cancelled: true },
+        { cancelled: true, refundCents: -1, keptCents: 0 },
+        { cancelled: false, refundCents: 0, keptCents: 11017, cancelUrl: "http://heydovo.com/l/A" },
+      ],
     },
   },
   switchFulfilment: {
@@ -405,9 +489,28 @@ export const orderBookingRpcFixtures: RpcFixtures<typeof orderBookingMethods> = 
     input: {
       valid: [
         { ...act, ref: sample.bookingRef, status: "ON_THE_WAY" },
+        // Still parses (backward compatible); refused by behaviour (D-166 item 22).
         { ...act, ref: sample.bookingRef, status: "DONE" },
+        {
+          ...act,
+          ref: sample.bookingRef,
+          status: "NO_SHOW",
+          noShow: { missedBy: "customer", arrivedAt: sample.time },
+        },
       ],
       invalid: [
+        {
+          ...act,
+          ref: sample.bookingRef,
+          status: "STARTED",
+          noShow: { missedBy: "customer", arrivedAt: sample.time },
+        },
+        {
+          ...act,
+          ref: sample.bookingRef,
+          status: "NO_SHOW",
+          noShow: { missedBy: "vendor", arrivedAt: sample.time },
+        },
         { ...act, ref: sample.bookingRef },
         { ...act, ref: sample.bookingRef, status: "COMPLETED" },
         { ref: sample.bookingRef, status: "STARTED", idempotencyKey: key },
@@ -605,6 +708,53 @@ export const orderBookingRpcFixtures: RpcFixtures<typeof orderBookingMethods> = 
         { url: "http://heydovo.com/l/AAAA", expiresAt: sample.later },
         { url: "https://heydovo.com/l/AAAA" },
         {},
+      ],
+    },
+  },
+  getFinalQuote: {
+    input: {
+      valid: [{ refId: sample.bookingId, userId: sample.userId }],
+      invalid: [{ refId: sample.bookingId }, { refId: sample.bookingRef, userId: sample.userId }],
+    },
+    output: {
+      valid: [
+        finalQuote,
+        { ...finalQuote, approvedCents: 30000, extraCents: 0, needsPin: false, state: "approved" },
+        { ...finalQuoteByLink, needsPin: false, revision: 2, state: "declined" },
+      ],
+      invalid: [
+        { ...finalQuote, extraCents: 100 },
+        { ...finalQuote, needsPin: false },
+        { ...finalQuote, revision: 3 },
+      ],
+    },
+  },
+  answerFinalQuote: {
+    input: {
+      valid: [
+        { ...answer, answer: "approve" },
+        { ...answer, answer: "decline" },
+      ],
+      invalid: [
+        { ...answer, answer: "maybe" },
+        { refId: sample.bookingId, userId: sample.userId, answer: "approve", idempotencyKey: key },
+        {
+          refId: sample.bookingId,
+          userId: sample.userId,
+          summaryHash: sample.summaryHash,
+          answer: "approve",
+        },
+      ],
+    },
+    output: {
+      valid: [
+        { ref: sample.bookingRef, status: "COMPLETED", next: "none" },
+        { ref: sample.bookingRef, status: "FINAL_APPROVED", next: "pay_link_texted" },
+        { ref: sample.bookingRef, status: "STARTED", next: "none" },
+      ],
+      invalid: [
+        { ref: sample.bookingRef, status: "COMPLETED" },
+        { ref: sample.bookingRef, status: "COMPLETED", next: "pin" },
       ],
     },
   },

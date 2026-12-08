@@ -89,6 +89,7 @@ export const walletPaymentsRpcFixtures: RpcFixtures<typeof walletPaymentsMethods
     input: {
       valid: [
         { ...holdInput, part: "delivery_extra" },
+        { ...holdInput, refType: "booking", refId: sample.bookingId, part: "final_extra" },
         holdInput,
         { ...holdInput, refType: "booking", refId: sample.bookingId },
         { ...holdInput, savedCardId: id(21), pointsUsed: 3 },
@@ -96,6 +97,7 @@ export const walletPaymentsRpcFixtures: RpcFixtures<typeof walletPaymentsMethods
       ],
       invalid: [
         { ...holdInput, part: "tip" },
+        { ...holdInput, part: "final_extra" },
         { ...holdInput, pointsUsed: 4 },
         { ...holdInput, pointsUsed: -1 },
         { ...holdInput, pointsUsed: 1.5 },

@@ -55,6 +55,22 @@ export const Locale = z.enum(["en", "fr"]).meta({ id: "Locale" });
 /** Bounded free text. Free text is always untrusted data (docs/SECURITY.md). */
 export const text = (max: number, min = 1) => z.string().min(min).max(max);
 
+/**
+ * Reads as a web address: `://`, `www.`, or a dotted domain such as `x.evil.ca`. The rule StoreName
+ * holds a store's name to (D-090), shared with a pro's notes shown to customers (D-169 L2).
+ */
+export const looksLikeWebAddress = (v: string): boolean =>
+  /:\/\/|www\./i.test(v) || /[\p{L}\p{Nd}]\.\p{L}{2,}/u.test(v);
+
+/**
+ * Reads as a phone number inside longer text: 7 or more digits in one run, with only spaces,
+ * hyphens, brackets or a leading `+` between them, or a dotted `416.555.1234`. Prices are not
+ * caught (`$120.50, labour $300.00`), unlike StoreName's count of every digit, which a pro's
+ * notes with prices would fail (D-169 L2).
+ */
+export const looksLikePhoneNumber = (v: string): boolean =>
+  /\+?(?:\d[\s()-]*){7,}/.test(v) || /\d{3}\.\d{3}\.\d{4}/.test(v);
+
 // --- Identifiers shown to people (docs/ALGORITHMS.md §16) -------------------------------------
 
 /** Letters and digits without lookalikes: no 0/O, no 1/I/L. */

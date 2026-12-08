@@ -16,7 +16,8 @@ describe("the table holds exactly the web-facing methods", () => {
   it("one route per web-facing method, at /api/<service>/<method>", () => {
     expect(ROUTES.size).toBe(webFacing.length);
     // D-156: the Vault page's five wallet methods and auth-security's verifyVaultPin.
-    expect(ROUTES.size).toBe(74);
+    // D-166: order-booking's getFinalQuote and answerFinalQuote (the final-price page).
+    expect(ROUTES.size).toBe(76);
     for (const def of webFacing) {
       const route = ROUTES.get(`/api/${def.service}/${def.name}`);
       expect(route?.id, def.id).toBe(def.id);
@@ -25,7 +26,7 @@ describe("the table holds exactly the web-facing methods", () => {
   });
 
   it("no internal method has a route", () => {
-    expect(internal.length).toBe(ALL_METHODS.length - 74);
+    expect(internal.length).toBe(ALL_METHODS.length - 76);
     const routed = new Set([...ROUTES.values()].map((route) => route.id));
     for (const def of internal) expect(routed.has(def.id), def.id).toBe(false);
   });

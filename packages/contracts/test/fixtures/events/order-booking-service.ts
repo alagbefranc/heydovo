@@ -214,8 +214,9 @@ export const orderBookingEventFixtures: EventFixtures<typeof orderBookingEvents>
     valid: [
       { ...booking, by: "vendor" },
       { ...booking, by: "user" },
+      { ...booking, by: "user", arrivedAt: sample.time, graceEndsAt: sample.later },
     ],
-    invalid: [booking, { ...booking, by: "staff" }],
+    invalid: [booking, { ...booking, by: "staff" }, { ...booking, by: "user", arrivedAt: "soon" }],
   },
   "delivery.over_cap": {
     valid: [
