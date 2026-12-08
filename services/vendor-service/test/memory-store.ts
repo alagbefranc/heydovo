@@ -255,6 +255,33 @@ export function createMemoryStore() {
         }
         return Promise.resolve();
       },
+      releaseBookingSlot: (id, bookingId) => {
+        const slot = s.slots.get(id);
+        if (slot?.bookingId !== bookingId || slot.status === "free") return Promise.resolve(false);
+        Object.assign(slot, { status: "free", bookingId: undefined, holdExpiresAt: undefined });
+        return Promise.resolve(true);
+      },
+      bookSlot: (vendorId, startsAt, endsAt, bookingId) => {
+        const slot = [...s.slots.values()].find(
+          (x) =>
+            x.vendorId === vendorId &&
+            x.startsAt.getTime() === startsAt.getTime() &&
+            x.endsAt.getTime() === endsAt.getTime() &&
+            x.bookingId === bookingId &&
+            x.status !== "free",
+        );
+        if (slot === undefined) return Promise.resolve(false);
+        Object.assign(slot, { status: "booked", holdExpiresAt: undefined });
+        return Promise.resolve(true);
+      },
+      freeBookingSlots: (bookingId) => {
+        for (const slot of s.slots.values()) {
+          if (slot.bookingId === bookingId && slot.status !== "free") {
+            Object.assign(slot, { status: "free", bookingId: undefined, holdExpiresAt: undefined });
+          }
+        }
+        return Promise.resolve();
+      },
       candidates: (query) => {
         s.candidateQueries.push(clone(query));
         return Promise.resolve(clone(s.candidates));

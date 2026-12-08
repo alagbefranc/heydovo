@@ -30,12 +30,12 @@ const keys = (schema: z.ZodType): string[] =>
 const key = sample.idempotencyKey;
 
 describe("vendor-service keeps a paid slot (D-166 items 14 and 22)", () => {
-  it("is not yet a consumer of any booking event: that line merges with order-booking's binding (D-169)", () => {
-    // order-booking's publisher holds an event while any named consumer is unbound, so the
-    // consumer line lands in vendor-service's PR together with `TO_VENDOR_SERVICE`.
+  it("consumes booking.confirmed, booking.cancelled and booking.no_show, and no other booking event", () => {
+    // Lands with vendor-service's consumer, after order-booking's `TO_VENDOR_SERVICE` (D-169 item 10).
     for (const [type, def] of Object.entries(EVENTS)) {
       if (!type.startsWith("booking.")) continue;
-      expect((def.consumers as readonly string[]).includes("vendor-service"), type).toBe(false);
+      const wanted = ["booking.confirmed", "booking.cancelled", "booking.no_show"].includes(type);
+      expect((def.consumers as readonly string[]).includes("vendor-service"), type).toBe(wanted);
     }
   });
 

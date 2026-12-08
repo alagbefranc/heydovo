@@ -7,7 +7,7 @@
 -- is added by this test and rolled back with it, and assertions are filtered to those rows, so it
 -- can run on a database in use (--existing).
 \ir helpers.psql
-select plan(216);
+select plan(226);
 
 \set va 00000000-0000-7000-8000-00000000d001
 \set vb 00000000-0000-7000-8000-00000000d002
@@ -737,6 +737,52 @@ select is(pg_temp.v($sql$update vendors.calendar_slots set status = 'held', book
 select is(pg_temp.as_actor('svc_vendor_app', :'sys', format(
   'update vendors.calendar_slots set status = %L where id = %L', 'held', :'slot_1')), '23514',
   'a held slot has its booking and its expiry');
+
+-- the paid slot (D-166 items 14, 22): booked on booking.confirmed, freed only by its own booking ---
+select is(pg_temp.as_actor('svc_vendor_app', :'sys', format(
+  'update vendors.calendar_slots set status = %L, booking_id = %L, hold_expires_at = %L where id = %L',
+  'held', :'booking_1', '2026-12-03 12:30+00', :'slot_1')), 'ok:1', 'booking 1 holds the slot (fixture)');
+select is(pg_temp.v($sql$update vendors.calendar_slots set status = 'free',
+  booking_id = null, hold_expires_at = null
+  where id = $1 and booking_id = $2 and status in ('held', 'booked') returning id$sql$, :'sys', array[:'slot_1', :'booking_2']),
+  '[]'::jsonb, 'SLOT_RELEASE_BOOKING_SQL: another booking''s late release frees nothing');
+select is(pg_temp.v($sql$update vendors.calendar_slots set status = 'booked',
+  hold_expires_at = null
+  where vendor_id = $1 and starts_at = $2 and ends_at = $3 and booking_id = $4
+    and status in ('held', 'booked') returning id$sql$, :'sys',
+  array[:'vb', '2026-12-05 15:00+00', '2026-12-05 16:00+00', :'booking_2']),
+  '[]'::jsonb, 'SLOT_BOOK_SQL: never books a slot another booking holds');
+select is(jsonb_array_length(pg_temp.v($sql$update vendors.calendar_slots set status = 'booked',
+  hold_expires_at = null
+  where vendor_id = $1 and starts_at = $2 and ends_at = $3 and booking_id = $4
+    and status in ('held', 'booked') returning id$sql$, :'sys',
+  array[:'vb', '2026-12-05 15:00+00', '2026-12-05 16:00+00', :'booking_1'])),
+  1, 'SLOT_BOOK_SQL: books its own booking''s hold');
+select is(pg_temp.v($sql$update vendors.calendar_slots set status = 'held', booking_id = $4,
+  hold_expires_at = $5
+  where vendor_id = $1 and starts_at = $2 and ends_at = $3
+    and (status = 'free' or (status = 'held' and (hold_expires_at <= $6 or booking_id = $4)))
+  returning id, vendor_id, starts_at, ends_at, status, booking_id, hold_expires_at$sql$, :'sys',
+  array[:'vb', '2026-12-05 15:00+00', '2026-12-05 16:00+00', :'booking_1', '2026-12-04 13:00+00', '2026-12-04 12:30+00']),
+  '[]'::jsonb, 'SLOT_HOLD_SQL: a booked slot is never held again, even by its own booking');
+select is(pg_temp.v($sql$update vendors.calendar_slots set status = 'free',
+  booking_id = null, hold_expires_at = null where id = $1 and status = 'held'$sql$, :'sys', array[:'slot_1']),
+  '0'::jsonb, 'SLOT_RELEASE_SQL: a booked slot is left alone without the booking');
+select is(pg_temp.v($sql$update vendors.calendar_slots set status = 'free',
+  booking_id = null, hold_expires_at = null
+  where booking_id = $1 and status in ('held', 'booked')$sql$, :'b_owner', array[:'booking_1']),
+  '0'::jsonb, 'SLOT_FREE_BOOKING_SQL: not as a vendor');
+select is(pg_temp.v($sql$update vendors.calendar_slots set status = 'free',
+  booking_id = null, hold_expires_at = null
+  where booking_id = $1 and status in ('held', 'booked')$sql$, :'sys', array[:'booking_1']),
+  '1'::jsonb, 'SLOT_FREE_BOOKING_SQL: booking.cancelled frees the booked slot');
+select is(pg_temp.as_actor('svc_vendor_app', :'sys', format(
+  'update vendors.calendar_slots set status = %L, booking_id = %L, hold_expires_at = null where id = %L',
+  'booked', :'booking_1', :'slot_1')), 'ok:1', 'booked again (fixture)');
+select is(jsonb_array_length(pg_temp.v($sql$update vendors.calendar_slots set status = 'free',
+  booking_id = null, hold_expires_at = null
+  where id = $1 and booking_id = $2 and status in ('held', 'booked') returning id$sql$, :'sys', array[:'slot_1', :'booking_1'])),
+  1, 'SLOT_RELEASE_BOOKING_SQL: its own booking frees its booked slot');
 
 -- listCandidates (docs/ALGORITHMS.md §1) ---------------------------------------------------------
 -- Thursday 2026-12-03 18:00 UTC is 12:00 in Winnipeg (CST, UTC-6).

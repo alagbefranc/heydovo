@@ -1,4 +1,4 @@
-import { vendorServiceMethods, WEB_ENTRYPOINT } from "@heydovo/contracts";
+import { EVENTS, vendorServiceMethods, WEB_ENTRYPOINT } from "@heydovo/contracts";
 import { exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 
@@ -14,6 +14,7 @@ import worker, {
   WalletApi,
 } from "../src/index";
 import { checkEnv } from "../src/lib/env";
+import { notActedOn } from "../src/system";
 import { uuidv7 } from "../src/lib/ids";
 import adaptersSource from "../src/adapters.ts?raw";
 import dbSource from "../src/db.ts?raw";
@@ -92,6 +93,53 @@ describe("entrypoints (docs/AUTH.md §6)", () => {
     expect(
       worker.fetch(new Request("https://vendor.internal/health", { method: "POST" }), env).status,
     ).toBe(405);
+  });
+
+  it("the inbox: an unknown type, no type, a non-object, a type not sent here or a broken consumed one is retried; a type sent here but not acted on is acked", async () => {
+    // Stand-in: a hand-built batch (no real Queue, retries or dead-letter queue are exercised).
+    const outcomes: string[] = [];
+    const message = (body: unknown) => ({
+      id: uuidv7(),
+      timestamp: new Date(),
+      body,
+      attempts: 1,
+      ack: () => outcomes.push("ack"),
+      retry: () => outcomes.push("retry"),
+    });
+    await worker.queue(
+      {
+        queue: "heydovo-local-vendor-service",
+        messages: [
+          message({ type: "booking.started", data: {} }),
+          message({ type: "no.such_event" }),
+          message("not an envelope"),
+          message({ type: "booking.confirmed", data: { bookingId: "x" } }),
+          message({ type: "settings.changed" }),
+        ],
+        ackAll: () => undefined,
+        retryAll: () => outcomes.push("retryAll"),
+      } as never,
+      { SERVICE_NAME: "vendor-service", ENVIRONMENT: "local", LOG_LEVEL: "info" } as never,
+    );
+    expect(outcomes).toEqual(["retry", "retry", "retry", "retry", "ack"]);
+  });
+
+  it("only a contract event naming vendor-service that it does not act on is acked (user-service's notActedOn)", () => {
+    const table = {
+      ...EVENTS,
+      "vendor.only_named": { ...EVENTS["review.created"], consumers: ["vendor-service"] },
+    } as unknown as typeof EVENTS;
+    expect(notActedOn({ type: "vendor.only_named" }, table)).toBe("vendor.only_named");
+    expect(notActedOn({ type: "review.created" }, table)).toBeUndefined();
+    expect(notActedOn({ type: "booking.started" }, table)).toBeUndefined();
+    expect(notActedOn({ type: "no.such_event" }, table)).toBeUndefined();
+    expect(notActedOn({ type: "__proto__" }, table)).toBeUndefined();
+    expect(notActedOn("not an envelope", table)).toBeUndefined();
+    // Today: admin-service's settings and flag events name every service; acted on later.
+    expect(Object.keys(EVENTS).filter((type) => notActedOn({ type }) !== undefined)).toEqual([
+      "settings.changed",
+      "flag.changed",
+    ]);
   });
 });
 

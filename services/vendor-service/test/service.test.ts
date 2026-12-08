@@ -1,4 +1,4 @@
-import { reviewsDisputesEvents } from "@heydovo/contracts";
+import { orderBookingEvents, reviewsDisputesEvents, SETTINGS_DEFAULTS } from "@heydovo/contracts";
 import { describe, expect, it } from "vitest";
 
 import { uuidv7 } from "../src/lib/ids";
@@ -87,15 +87,16 @@ describe("slots", () => {
         },
         meta(),
       );
+    // The pay link's 30 minutes plus 5 (D-166 items 11, 20): a payment never outlives its hold.
     await expect(hold()).resolves.toEqual({
       slotId: slot,
-      holdExpiresAt: new Date(t.now() + 30 * 60_000).toISOString(),
+      holdExpiresAt: new Date(t.now() + 35 * 60_000).toISOString(),
     });
     await expect(hold()).rejects.toMatchObject({ code: "SLOT_TAKEN" });
     t.advance(10 * 60_000);
     await expect(hold(must(t.memory.state.slots.get(slot)).bookingId)).resolves.toEqual({
       slotId: slot,
-      holdExpiresAt: new Date(t.now() + 30 * 60_000).toISOString(),
+      holdExpiresAt: new Date(t.now() + 35 * 60_000).toISOString(),
     });
     await expect(
       t.h.getAvailability(
@@ -106,7 +107,7 @@ describe("slots", () => {
         meta(),
       ),
     ).resolves.toEqual({ vendorId: v.vendorId, slots: [] });
-    t.advance(31 * 60_000);
+    t.advance(36 * 60_000);
     await expect(hold()).resolves.toMatchObject({ slotId: slot });
     await expect(t.h.releaseSlot({ slotId: slot, idempotencyKey: key() }, meta())).resolves.toEqual(
       {
@@ -120,6 +121,63 @@ describe("slots", () => {
     ).rejects.toMatchObject({
       code: "NOT_FOUND",
     });
+  });
+
+  it("the hold outlasts the longer of the pay link and the PIN-approve link by 5 minutes", async () => {
+    const t = setup();
+    t.deps.settings = () =>
+      Promise.resolve({
+        ...SETTINGS_DEFAULTS,
+        linkTtl: { ...SETTINGS_DEFAULTS.linkTtl, pinApproveMin: 30 },
+      });
+    const v = await approvedVendor(t, { kind: "service", categories: ["plumbing"] });
+    addSlot(t, v.vendorId, AT);
+    await expect(
+      createHandlers(t.deps).holdSlot(
+        {
+          vendorId: v.vendorId,
+          startsAt: AT,
+          endsAt: "2026-12-03T19:00:00.000Z",
+          bookingId: uuidv7(),
+          idempotencyKey: key(),
+        },
+        meta(),
+      ),
+    ).resolves.toMatchObject({ holdExpiresAt: new Date(t.now() + 35 * 60_000).toISOString() });
+  });
+
+  it("releaseSlot with the booking frees only that booking's slot, held or booked (D-166 item 22)", async () => {
+    const t = setup();
+    const v = await approvedVendor(t, { kind: "service", categories: ["plumbing"] });
+    const slot = addSlot(t, v.vendorId, AT);
+    const [a, b] = [uuidv7(), uuidv7()];
+    const release = (bookingId?: string) =>
+      t.h.releaseSlot({ slotId: slot, bookingId, idempotencyKey: key() }, meta());
+    const set = (status: "held" | "booked", bookingId: string) =>
+      Object.assign(must(t.memory.state.slots.get(slot)), {
+        status,
+        bookingId,
+        holdExpiresAt: status === "held" ? new Date(t.now() + HOUR) : undefined,
+      });
+    // Another booking holds it now: A's late release changes nothing.
+    set("held", b);
+    await expect(release(a)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(must(t.memory.state.slots.get(slot))).toMatchObject({ status: "held", bookingId: b });
+    set("booked", b);
+    await expect(release(a)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    // Without the booking (an older caller) a booked slot stays booked.
+    await expect(release()).resolves.toEqual({ slotId: slot, released: true });
+    expect(must(t.memory.state.slots.get(slot)).status).toBe("booked");
+    // Its own booking frees it, booked or held; an already free slot answers released.
+    await expect(release(b)).resolves.toEqual({ slotId: slot, released: true });
+    expect(must(t.memory.state.slots.get(slot))).toMatchObject({
+      status: "free",
+      bookingId: undefined,
+    });
+    set("held", a);
+    await expect(release(a)).resolves.toEqual({ slotId: slot, released: true });
+    expect(must(t.memory.state.slots.get(slot)).status).toBe("free");
+    await expect(release(a)).resolves.toEqual({ slotId: slot, released: true });
   });
 
   it("no slot with that start and end is NOT_FOUND; a vendor not approved is VENDOR_CLOSED", async () => {
@@ -449,5 +507,107 @@ describe("database errors", () => {
         meta(),
       ),
     ).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
+  });
+});
+
+describe("booking events keep a paid slot (D-166 items 14, 20, 22)", () => {
+  const END = "2026-12-03T19:00:00.000Z";
+  async function held(t: T) {
+    const v = await approvedVendor(t, { kind: "service", categories: ["plumbing"] });
+    const slot = addSlot(t, v.vendorId, AT);
+    const bookingId = uuidv7();
+    await t.h.holdSlot(
+      { vendorId: v.vendorId, startsAt: AT, endsAt: END, bookingId, idempotencyKey: key() },
+      meta(),
+    );
+    return { vendorId: v.vendorId, slot, bookingId };
+  }
+  const confirmed = (b: { vendorId: string; bookingId: string }) => ({
+    bookingId: b.bookingId,
+    ref: "B4821",
+    userId: uuidv7(),
+    vendorId: b.vendorId,
+    slotStart: AT,
+    slotEnd: END,
+    emergency: false,
+  });
+  const cancelled = (bookingId: string) => ({
+    bookingId,
+    ref: "B4821",
+    by: "user" as const,
+    reason: "changed plans",
+    refundCents: 0,
+    late: false,
+  });
+  const hold = (t: T, vendorId: string, bookingId: string) =>
+    t.h.holdSlot({ vendorId, startsAt: AT, endsAt: END, bookingId, idempotencyKey: key() }, meta());
+
+  it("booking.confirmed books the held slot: past its hold it is never re-held, even by its booking", async () => {
+    const t = setup();
+    const b = await held(t);
+    const { outcome } = await t.deliver(orderBookingEvents["booking.confirmed"], confirmed(b));
+    expect(outcome).toBe("processed");
+    expect(must(t.memory.state.slots.get(b.slot))).toMatchObject({
+      status: "booked",
+      bookingId: b.bookingId,
+      holdExpiresAt: undefined,
+    });
+    t.advance(40 * 60_000);
+    await expect(hold(t, b.vendorId, uuidv7())).rejects.toMatchObject({ code: "SLOT_TAKEN" });
+    await expect(hold(t, b.vendorId, b.bookingId)).rejects.toMatchObject({ code: "SLOT_TAKEN" });
+  });
+
+  it("booking.confirmed books a lapsed hold still naming the booking, and never another booking's slot", async () => {
+    const t = setup();
+    const b = await held(t);
+    t.advance(40 * 60_000);
+    await t.deliver(orderBookingEvents["booking.confirmed"], confirmed(b));
+    expect(must(t.memory.state.slots.get(b.slot)).status).toBe("booked");
+
+    const t2 = setup();
+    const c = await held(t2);
+    const { outcome } = await t2.deliver(
+      orderBookingEvents["booking.confirmed"],
+      confirmed({ vendorId: c.vendorId, bookingId: uuidv7() }),
+    );
+    expect(outcome).toBe("processed");
+    expect(must(t2.memory.state.slots.get(c.slot))).toMatchObject({
+      status: "held",
+      bookingId: c.bookingId,
+    });
+    expect(t2.lines.some((l) => JSON.stringify(l).includes("booking_slot_not_held"))).toBe(true);
+  });
+
+  it("booking.cancelled frees the booking's slot, held or booked; a confirm arriving after it books nothing", async () => {
+    const t = setup();
+    const b = await held(t);
+    await t.deliver(orderBookingEvents["booking.confirmed"], confirmed(b));
+    await t.deliver(orderBookingEvents["booking.cancelled"], cancelled(b.bookingId));
+    expect(must(t.memory.state.slots.get(b.slot))).toMatchObject({
+      status: "free",
+      bookingId: undefined,
+    });
+
+    const t2 = setup();
+    const c = await held(t2);
+    await t2.deliver(orderBookingEvents["booking.cancelled"], cancelled(c.bookingId));
+    await t2.deliver(orderBookingEvents["booking.confirmed"], confirmed(c));
+    expect(must(t2.memory.state.slots.get(c.slot)).status).toBe("free");
+  });
+
+  it("booking.no_show leaves the slot booked; each event id is applied once", async () => {
+    const t = setup();
+    const b = await held(t);
+    await t.deliver(orderBookingEvents["booking.confirmed"], confirmed(b));
+    const { envelope, outcome } = await t.deliver(orderBookingEvents["booking.no_show"], {
+      bookingId: b.bookingId,
+      ref: "B4821",
+      by: "user",
+      arrivedAt: AT,
+      graceEndsAt: "2026-12-03T18:15:00.000Z",
+    });
+    expect(outcome).toBe("processed");
+    expect(must(t.memory.state.slots.get(b.slot)).status).toBe("booked");
+    await expect(t.h.handleEvent(JSON.parse(JSON.stringify(envelope)))).resolves.toBe("duplicate");
   });
 });
