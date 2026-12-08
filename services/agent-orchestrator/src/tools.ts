@@ -1052,19 +1052,57 @@ const RUNNERS: { [N in Phase1Tool]: (args: Args<N>, ctx: ToolContext) => Promise
       });
     if (status === undefined) return fail("not_found");
     ctx.routes.push({ refId: status.refId, refType: status.refType, ref: status.ref });
+    const orders = ctx.services.orders;
+    const ask = (confirm: boolean, key: string) =>
+      orders.cancel(
+        {
+          refId: status.refId,
+          by: "user",
+          reason: args.reason ?? "customer asked",
+          confirm,
+          idempotencyKey: `${ctx.keyBase}:${key}`,
+        },
+        meta,
+      );
+    const refused = (error: unknown) => cancelRefused(error, status, profile.userId, ctx);
     // Only works out the refund (confirm: false); nothing is cancelled here.
-    const quote = await ctx.services.orders.cancel(
-      {
-        refId: status.refId,
-        by: "user",
-        reason: args.reason ?? "customer asked",
-        confirm: false,
-        idempotencyKey: `${ctx.keyBase}:cancel_quote`,
-      },
-      meta,
-    );
+    let quote;
+    try {
+      quote = await ask(false, "cancel_quote");
+    } catch (error) {
+      return refused(error);
+    }
     const paidCents = quote.refundCents + quote.keptCents;
     if (paidCents <= 0) return fail("nothing_paid");
+    if (quote.keptCents > 0 && status.refType === "booking") {
+      // A booking's late cancel (D-184 item 8): order-booking cancels nothing here and answers the
+      // `late_cancel` PIN page, which our code texts; the page decides, never a chat yes. The key
+      // is the turn's: a turn run again re-mints the link, and its text goes under the new URL's
+      // own key (`withUrlDigest`), as `show_vault`.
+      let out;
+      try {
+        out = await ask(true, "late_cancel");
+      } catch (error) {
+        return refused(error);
+      }
+      if (out.cancelled) return { result: { ok: true, status: "cancelled" } };
+      if (out.cancelUrl === undefined) return fail("unavailable");
+      ctx.outgoing.push({
+        ...fromTemplate("cancel.confirm", ctx.state.locale, {
+          ref: status.ref,
+          refundCents: out.refundCents,
+          paidCents: out.refundCents + out.keptCents,
+          refundTo: "card",
+          cancelUrl: out.cancelUrl,
+          booking: true,
+        }),
+        sendKey: await withUrlDigest(`${ctx.keyBase}:late_cancel`, out.cancelUrl),
+        withdraws: true,
+      });
+      delete ctx.state.pending;
+      delete ctx.state.pendingCancel;
+      return { result: { ok: true, status: "cancel_link_sent" }, endTurn: true };
+    }
     if (quote.keptCents > 0) {
       // Costs the customer money: confirmed only on a secure page our code texts (D-074). No link
       // purpose exists for it yet (PLAN-step16.md), so nothing is offered in chat.
@@ -1121,6 +1159,47 @@ const RUNNERS: { [N in Phase1Tool]: (args: Args<N>, ctx: ToolContext) => Promise
     };
   },
 };
+
+/** A booking from here on has started: no cancel, only a dispute (D-185). */
+const WORK_STARTED = new Set([
+  "STARTED",
+  "FINAL_QUOTE_PENDING",
+  "FINAL_APPROVED",
+  "DONE",
+  "COMPLETED",
+]);
+
+/**
+ * order-booking refused the cancel (INVALID_TRANSITION). Its details (the state now, D-185 item 3)
+ * do not reach us through the sdk's RpcError, so the state is read again with `getStatus` (the
+ * earlier read if that fails). A booking whose work started answers `work_started`: the model says
+ * so in plain words and offers to report a problem (prompt rule 20). Anything else, `cannot_cancel`
+ * with its status. Other errors go on as before.
+ */
+async function cancelRefused(
+  error: unknown,
+  before: { refType: "order" | "booking"; refId: string; ref: string; status: string },
+  userId: string,
+  ctx: ToolContext,
+): Promise<ToolResult> {
+  if (!(error instanceof RpcError) || error.code !== "INVALID_TRANSITION") throw error;
+  const now = await ctx.services.orders
+    ?.getStatus({ refId: before.refId, userId }, { correlationId: ctx.correlationId })
+    .catch(() => undefined);
+  const status = now?.status ?? before.status;
+  if (before.refType === "booking" && WORK_STARTED.has(status)) {
+    return {
+      result: {
+        ok: false,
+        error: "work_started",
+        kind: "booking",
+        ref: before.ref,
+        canReportProblem: true,
+      },
+    };
+  }
+  return fail("cannot_cancel", { kind: before.refType, ref: before.ref, status });
+}
 
 /**
  * The cancellation the customer confirmed in chat (src/turn.ts, a full refund only): order-booking

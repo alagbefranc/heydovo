@@ -242,7 +242,7 @@ describe.skipIf(skip !== undefined)(`real bindings and database (${skip ?? "real
     expect(c.sent).toEqual([]);
     const kept = await c.stored();
     expect(kept.map(([key]) => key)).toEqual([`track:${event.id}`]);
-    const url = kept[0]?.[1] ?? "none";
+    const url = (kept[0]?.[1] as unknown as { url?: string } | undefined)?.url ?? "none";
     expect(url).toMatch(/^https:\/\/heydovo\.test\/l\/[A-Za-z0-9_-]{43}$/);
     // The retry texts that same link (no second getTrackLink, which would kill it), once.
     expect(await deliver(event)).toEqual(["ack"]);
@@ -275,6 +275,142 @@ describe.skipIf(skip !== undefined)(`real bindings and database (${skip ?? "real
     expect(await deliver(pickedUp(seed.unpaidBookingId))).toEqual(["ack"]);
     expect(c.sent).toEqual([]);
     expect(await c.stored()).toEqual([]);
+  });
+
+  /** An order-booking booking event, as its outbox writes it. */
+  const bookingEvent = (type: string, data: Record<string, unknown>) =>
+    buildEnvelope(
+      orderBookingEvents[type as "booking.on_the_way"] as never,
+      {
+        data,
+        actor: { kind: "system" },
+        correlationId: uuidv7(),
+        idempotencyKey: `it-${uuidv7()}`,
+      } as never,
+      () => Date.now(),
+    ) as { id: string; type: string };
+
+  /** Drops an event's mark from the rolling `recent`, as 50 later messages would. */
+  const forget = (stub: DurableObjectStub<ConversationDO>, eventId: string) =>
+    runInDurableObject(stub, async (_i: ConversationDO, ctx) => {
+      const s = await ctx.storage.get<{ recent: string[] }>("state");
+      if (s === undefined) throw new Error("no state");
+      s.recent = s.recent.filter((r) => r !== `ev:${eventId}`);
+      await ctx.storage.put("state", s);
+    });
+
+  it("D-188: booking.on_the_way texts our track link from order-booking's real getTrackLink, once, past `recent` too", async () => {
+    const c = await routed(SHOPPER, seed.shopperId, seed.onTheWayBookingId, "B4828");
+    const event = bookingEvent("booking.on_the_way", {
+      bookingId: seed.onTheWayBookingId,
+      ref: "B4828",
+      etaAt: new Date(Date.now() + 25 * 60_000).toISOString(),
+    });
+    // The link is made, then the send fails: retried, and the link is kept for the retry.
+    c.failSend();
+    expect(await deliver(event)).toEqual(["retry 10s"]);
+    const kept = (await c.stored()) as unknown as [string, { url: string }][];
+    expect(kept.map(([key]) => key)).toEqual([`track:${event.id}`]);
+    const url = kept[0]?.[1].url ?? "none";
+    expect(url).toMatch(/^https:\/\/heydovo\.test\/l\/[A-Za-z0-9_-]{43}$/);
+    expect(await deliver(event)).toEqual(["ack"]);
+    expect(c.sent).toHaveLength(1);
+    expect(c.sent[0]?.text).toBe(
+      `Fix-It is on the way for booking B4828 and should arrive in about 25 min. Follow along here: ${url}`,
+    );
+    expect(await c.stored()).toEqual([]);
+    // A redelivery past the rolling marks never calls getTrackLink again (it would kill the URL).
+    await forget(c.stub, event.id);
+    expect(await deliver(event)).toEqual(["ack"]);
+    expect(c.sent).toHaveLength(1);
+  });
+
+  it("D-188: booking.final_quote_sent texts the price and the final_price page from the real getFinalQuoteLink, once; an approval while the price still waits texts nothing", async () => {
+    const c = await routed(SHOPPER, seed.shopperId, seed.quotedBookingId, "B4830");
+    const event = bookingEvent("booking.final_quote_sent", {
+      bookingId: seed.quotedBookingId,
+      ref: "B4830",
+      finalAmountCents: 18000,
+    });
+    c.failSend();
+    expect(await deliver(event)).toEqual(["retry 10s"]);
+    const kept = (await c.stored()) as unknown as [string, { url: string }][];
+    const url = kept[0]?.[1].url ?? "none";
+    expect(url).toMatch(/^https:\/\/heydovo\.test\/l\/[A-Za-z0-9_-]{43}$/);
+    expect(await deliver(event)).toEqual(["ack"]);
+    expect(c.sent).toHaveLength(1);
+    expect(c.sent[0]?.text).toBe(
+      `Fix-It sent the final price for booking B4830. Price $180.00. Tax $0.00. Service fee $2.50. Total $182.50. That's $81.00 more than you approved: you'd pay the extra by secure link after approving. Nothing more is charged without your OK. You can also ask to talk to a person. Approve or decline it on our secure page: ${url}`,
+    );
+    await forget(c.stub, event.id);
+    expect(await deliver(event)).toEqual(["ack"]);
+    expect(c.sent).toHaveLength(1);
+    // An approval event while order-booking still has the price waiting: getFinalQuoteLink answers
+    // the page's link, not a pay link, so nothing is texted (never the wrong link).
+    const answered = bookingEvent("booking.final_quote_answered", {
+      bookingId: seed.quotedBookingId,
+      ref: "B4830",
+      answer: "approve",
+      revision: 1,
+      extraCents: 8100,
+    });
+    expect(await deliver(answered)).toEqual(["ack"]);
+    expect(c.sent).toHaveLength(1);
+    expect(await c.stored()).toEqual([]);
+  });
+
+  it("D-185, D-188: cancel on the real order-booking: work started answers work_started; the pro on the way texts the real late_cancel page", async () => {
+    const profile: UserProfile = {
+      userId: seed.shopperId,
+      language: "en",
+      status: "active",
+      onboardingStep: "ACTIVE",
+      verifiedAt: new Date().toISOString(),
+      frozen: false,
+    };
+    const ctx = (): ToolContext => ({
+      state: newState(),
+      services: servicesFrom(env),
+      now: Date.now(),
+      correlationId: uuidv7(),
+      keyBase: `ao-it-${uuidv7()}`,
+      bookings: true,
+      message: { seq: 1, text: "cancel it", at: Date.now() } as never,
+      classify: () => Promise.resolve(undefined),
+      profile: () => Promise.resolve(profile),
+      outgoing: [],
+      routes: [],
+      log: silentLog,
+    });
+    const started = ctx();
+    const refused = await runTool(
+      "cancel",
+      JSON.stringify({ ref: "B4829", reason: null }),
+      started,
+    );
+    expect(refused.result).toEqual({
+      ok: false,
+      error: "work_started",
+      kind: "booking",
+      ref: "B4829",
+      canReportProblem: true,
+    });
+    expect(started.outgoing).toEqual([]);
+
+    const late = ctx();
+    const out = await runTool("cancel", JSON.stringify({ ref: "B4828", reason: null }), late);
+    expect(out).toMatchObject({ result: { ok: true, status: "cancel_link_sent" }, endTurn: true });
+    expect(late.outgoing).toHaveLength(1);
+    expect(late.outgoing[0]?.text).toMatch(
+      /^Want me to cancel booking B4828\? You wouldn't get any of the \$101\.50 you paid back\. To cancel, confirm on this secure page with your PIN: https:\/\/heydovo\.test\/l\/[A-Za-z0-9_-]{43}$/,
+    );
+    expect(late.state.pendingCancel).toBeUndefined();
+    // Nothing was cancelled: the page decides.
+    const status = await servicesFrom(env).orders?.getStatus(
+      { refId: seed.onTheWayBookingId },
+      { correlationId: uuidv7() },
+    );
+    expect(status?.status).toBe("ON_THE_WAY");
   });
 
   /** An event from auth-security or the wallet, as its outbox writes it (D-058). */

@@ -473,7 +473,7 @@ French copy reviewed by a native speaker: **no**. Words to confirm: RAMASSAGE, P
 | `delivery.arriving` | customer | { ref: OrderRef, minutes: int } | – | yes | – |
 | `order.delivered` | customer | { ref: OrderRef } | – | yes | – |
 | `booking.confirmed` | customer | { ref: OrderRef, vendorName: string, service: string, slot: string } | – | yes | – |
-| `booking.on_the_way` | customer | { ref: OrderRef, vendorName: string, eta: string } | – | yes | – |
+| `booking.on_the_way` | customer | { ref: OrderRef, vendorName: string, eta: string, trackUrl?: HttpsUrl } | – | yes | – |
 | `booking.started` | customer | { ref: OrderRef, vendorName: string } | – | yes | – |
 | `booking.final_quote` | customer | { ref: OrderRef, vendorName: string, work?: string, priceCents: PositiveCents, taxCents: Cents, serviceFeeCents: Cents, totalCents: PositiveCents, approvedCents: Cents, payment: { kind: "card", brand: string, last4: string } \| { kind: "link" }, revised: boolean, url: HttpsUrl } | open_link | yes | – |
 | `booking.done` | customer | { ref: OrderRef, vendorName: string, chargedCents: PositiveCents, payment: { kind: "card", brand: string, last4: string } \| { kind: "link" }, calloutOnly: boolean } | – | yes | – |
@@ -483,7 +483,7 @@ French copy reviewed by a native speaker: **no**. Words to confirm: RAMASSAGE, P
 | `wallet.low_balance` | customer | { balanceCents: Cents } | – | yes | – |
 | `pin.locked` | customer | { resetUrl: HttpsUrl, expiresMinutes: int } | open_link | yes | – |
 | `pin.reset_hold` | customer | { capCents: PositiveCents, until: string } | – | – | – |
-| `cancel.confirm` | customer | { ref: OrderRef, refundCents: Cents, paidCents: PositiveCents, refundTo: "wallet" \| "card", cancelUrl?: HttpsUrl } | confirm, keep | – | – |
+| `cancel.confirm` | customer | { ref: OrderRef, refundCents: Cents, paidCents: PositiveCents, refundTo: "wallet" \| "card", cancelUrl?: HttpsUrl, booking?: boolean } | confirm, keep | – | – |
 | `secret.exposed_warning` | customer | { kind: "pin" \| "card", resetUrl?: HttpsUrl, onCall?: boolean } | – | – | – |
 | `secret.otp_in_chat` | customer | {} | – | – | – |
 | `secret.reminder` | customer | { setupUrl?: HttpsUrl, changePinUrl?: HttpsUrl, changePinLater?: boolean } | – | – | – |

@@ -19,6 +19,11 @@ export interface Outgoing {
    * turn's key and the message's place (`sendKeyFor`).
    */
   sendKey?: string;
+  /**
+   * A link text that withdraws any summary or cancel offer still waiting, stored before it goes
+   * (src/conversation.ts): a late cancel's PIN page (D-188). The Vault link does the same by source.
+   */
+  withdraws?: true;
 }
 
 /** A message's `message.send` key: its own, or `<turn key>:out<index>`. */

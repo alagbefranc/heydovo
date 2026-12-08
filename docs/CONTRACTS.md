@@ -393,3 +393,11 @@ Notes only, backward compatible, a v1 draft: no schema, method, event or error c
 - auth-security `createSecureLink`'s note: a `final_price` link carries `amountCents` only when the PIN approves a higher price; a link payer's carries none (D-184 item 2).
 
 **Producers and consumers:** order-booking serves both (this PR); agent-orchestrator may call `getTrackLink` for a booking (its own session); secure-pages already reads the `booking` view and a booking's `track` page (D-186).
+
+## Changes for D-188 (the agent texts a booking's links; in packages/contracts, 2026-12-08)
+Two templates gain an optional variable, backward compatible, v1 drafts: no method, event or error code changed. REVIEW.md and contract.lock.json regenerated.
+
+- `booking.on_the_way`: optional `trackUrl` (our `track` link for the booking, D-187), "Follow along here: …" / "Suivez la visite ici : …". Without it the text is as before.
+- `cancel.confirm`: optional `booking` (true for a booking): "cancel booking B4821" / "annule la réservation B4821" in place of "order" / "commande".
+
+**Producers and consumers:** agent-orchestrator is the only sender of both (this PR). It now also consumes `booking.final_quote_sent` and `booking.final_quote_answered` and calls `getFinalQuoteLink` (D-184), as those contracts already named it.

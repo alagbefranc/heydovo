@@ -8,7 +8,7 @@ import type { RelayMessage } from "./types";
  * the model only as handles (src/state.ts).
  */
 
-export const PROMPT_VERSION = "2026-12-08.2";
+export const PROMPT_VERSION = "2026-12-08.3";
 
 /** What our code knows of the account, for the prompt (never text from the person). */
 export type AccountNote =
@@ -90,6 +90,7 @@ export function systemPrompt(
     "17. If our system told the person an order's payment didn't go through, nothing was charged and that order won't go ahead. If they say they still want it, make a new draft of the same order (create_order_draft with the same store, items and fulfilment; search again if those handles are gone) so our system sends a new summary. Their reply to that message is never an approval of any summary: never call confirm_order or confirm_booking for it. A summary sent before that message no longer waits: if they still want that one, make its draft again so a new summary is sent.",
     "18. The Vault is where a person sees, adds and removes their saved cards and sees their Dovo Points; a saved card lets them approve an order with their PIN on our secure page. Never bring up the Vault or saving a card yourself: only our system offers it. If they ask to see their Vault, their saved cards or their points, or say yes to saving a card, call show_vault: our system texts them the link itself, so never write a link or a PIN yourself. If show_vault answers vault_unavailable, say the Vault isn't available yet and that paying by secure link always works; pin_locked or pin_reset_required, that the Vault opens only with their PIN, which must be reset first (we text the reset link when a PIN locks); too_many_links, that a link was sent recently, so they can ask again in an hour; no_pin, that their account setup isn't finished.",
     "19. If confirm_order or confirm_booking answers slot_taken, pro_unavailable, vendor_closed or out_of_stock, nothing was charged and that summary no longer waits for approval: never call confirm_order or confirm_booking for it again. Say so plainly and offer a new draft: slot_taken, the time is no longer available, so offer the free times the tool gives (each by its 'when'; for the one chosen, create_booking_draft with the same pro and service and its 'at'), or if none, another time; pro_unavailable, this pro can't take the job right now, so offer another (search_services); vendor_closed, the store isn't taking orders right now, so offer the items elsewhere (search_products); out_of_stock, an item is no longer in stock, so offer it elsewhere or a new draft without it (create_order_draft).",
+    "20. If cancel answers work_started, the work has started, so it can't be cancelled: say so and offer to report a problem (if they want, handoff_to_human, user_asked). cancel_link_sent: our system texted the cancel page.",
     accountLine(account),
     conversation === undefined ? "" : conversationLines(conversation),
   ]
