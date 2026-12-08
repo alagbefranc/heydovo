@@ -487,6 +487,20 @@ export const LINKS_REF_END_SQL = `update authsec.secure_links set used_at = now(
   where user_id = $1::uuid and purpose = $2::text and ref_type = $3::text and ref_id = $4::uuid
     and used_at is null and expires_at > now()
   returning id`;
+/** `consumeSecureLinks`' kept answer for (user, key) (migration 0042; D-172). */
+export const CONSUMPTION_SQL = `select ref_id, consumed from authsec.link_consumptions
+  where user_id = $1::uuid and idempotency_key = $2::text`;
+/** A plain insert, never `on conflict`: a racing same-key call gets 23505 and rolls back (D-172 item 6). */
+export const CONSUMPTION_INSERT_SQL = `insert into authsec.link_consumptions
+    (user_id, idempotency_key, purpose, ref_type, ref_id, consumed)
+  values ($1::uuid, $2::text, $3::text, $4::text, $5::uuid, $6::integer)`;
+
+/** True for the 23505 a racing same-key consume gets on `link_consumptions_key`, nothing else. */
+export function isConsumptionKeyTaken(error: unknown): boolean {
+  if (error === null || typeof error !== "object") return false;
+  const { code, constraint } = error as { code?: unknown; constraint?: unknown };
+  return code === "23505" && constraint === "link_consumptions_key";
+}
 export const FREEZE_INSERT_SQL = `insert into authsec.blocks (id, subject_type, subject_id, kind, cause)
   values ($1::uuid, 'user', $2::text, 'frozen', $3::text) returning id`;
 export const FREEZES_ACTIVE_SQL = `select id, cause, set_at from authsec.blocks
@@ -595,6 +609,7 @@ export const STAFF_SOLO_SQL = `select coalesce(sum(amount_cents), 0)::int as sol
 const CountRecord = z.object({ n: z.int().min(0) });
 const LiveRecord = z.object({ live: z.boolean() });
 const IdRecord = z.object({ id: Id });
+const ConsumptionRecord = z.object({ ref_id: Id, consumed: z.int().nonnegative() });
 const IssuedRecord = z.object({
   id: Id,
   user_id: Id,
@@ -904,6 +919,22 @@ function pinTx(db: Queryable): PinTx {
     async endRefLinks(userId, purpose, refType, refId, voided) {
       const values = [userId, purpose, refType, refId, voided];
       return (await db.query(LINKS_REF_END_SQL, values)).rows.length;
+    },
+    async findConsumption(userId, idempotencyKey) {
+      const { rows } = await db.query(CONSUMPTION_SQL, [userId, idempotencyKey]);
+      if (rows[0] === undefined) return undefined;
+      const row = ConsumptionRecord.parse(rows[0]);
+      return { refId: row.ref_id, consumed: row.consumed };
+    },
+    async insertConsumption(row) {
+      await db.query(CONSUMPTION_INSERT_SQL, [
+        row.userId,
+        row.idempotencyKey,
+        row.purpose,
+        row.refType,
+        row.refId,
+        row.consumed,
+      ]);
     },
     async insertFreeze(userId, cause) {
       const { rows } = await db.query(FREEZE_INSERT_SQL, [uuidv7(), userId, cause]);

@@ -4,7 +4,7 @@
 -- one in src/db.ts. Every row is added by this test (ids below) and rolled back with it, and every
 -- assertion is filtered to those rows, so it can run on a database in use (--existing).
 \ir helpers.psql
-select plan(12);
+select plan(17);
 
 \set probe_link 00000000-0000-7000-8000-00000000b001
 \set probe_user 00000000-0000-7000-8000-00000000b002
@@ -202,6 +202,84 @@ select is(
   from authsec.vendor_staff_index where auth_user_id = $1 order by vendor_id$sql$,
     'vendor', :'probe_staff'),
   '[]'::jsonb, 'VENDOR_STAFF_SQL as a vendor actor finds nothing');
+
+-- CONSUMPTION_SQL and CONSUMPTION_INSERT_SQL (0042; D-172 items 6 to 8) ------------------------------
+-- consumeSecureLinks keeps its key with a plain insert; a second insert of the key is 23505 on
+-- `link_consumptions_key`, the constraint src/db.ts `isConsumptionKeyTaken` names.
+create function pg_temp.auth_exec6(p_sql text, p_kind text, p text[]) returns text
+language plpgsql as $$
+declare
+  out text;
+  v_constraint text;
+begin
+  begin
+    execute 'set local role svc_auth_app';
+    perform set_config('app.actor_kind', coalesce(p_kind, ''), true);
+    execute p_sql using p[1], p[2], p[3], p[4], p[5], p[6];
+    out := 'ok';
+  exception when others then
+    get stacked diagnostics v_constraint = constraint_name;
+    out := sqlstate || coalesce(':' || nullif(v_constraint, ''), '');
+  end;
+  reset role;
+  perform set_config('app.actor_kind', '', true);
+  return out;
+end
+$$;
+
+create function pg_temp.auth_rows6(p_sql text, p_kind text, a text, b text) returns jsonb
+language plpgsql as $$
+declare
+  out jsonb;
+begin
+  begin
+    execute 'set local role svc_auth_app';
+    perform set_config('app.actor_kind', coalesce(p_kind, ''), true);
+    execute format('select coalesce(jsonb_agg(to_jsonb(q)), ''[]''::jsonb) from (%s) q', p_sql)
+      into out using a, b;
+  exception when others then
+    out := to_jsonb(sqlstate);
+  end;
+  reset role;
+  perform set_config('app.actor_kind', '', true);
+  return out;
+end
+$$;
+
+select is(
+  pg_temp.auth_exec6($sql$insert into authsec.link_consumptions
+    (user_id, idempotency_key, purpose, ref_type, ref_id, consumed)
+  values ($1::uuid, $2::text, $3::text, $4::text, $5::uuid, $6::integer)$sql$, 'system',
+    array[:'probe_user', 'consume:probe:1', 'final_price', 'booking', :'probe_link', '1']),
+  'ok', 'CONSUMPTION_INSERT_SQL keeps a consume''s key and answer as system');
+
+select is(
+  pg_temp.auth_rows6($sql$select ref_id, consumed from authsec.link_consumptions
+  where user_id = $1::uuid and idempotency_key = $2::text$sql$, 'system',
+    :'probe_user', 'consume:probe:1'),
+  jsonb_build_array(jsonb_build_object('ref_id', :'probe_link', 'consumed', 1)),
+  'CONSUMPTION_SQL reads the kept answer by user and key');
+
+select is(
+  pg_temp.auth_exec6($sql$insert into authsec.link_consumptions
+    (user_id, idempotency_key, purpose, ref_type, ref_id, consumed)
+  values ($1::uuid, $2::text, $3::text, $4::text, $5::uuid, $6::integer)$sql$, 'system',
+    array[:'probe_user', 'consume:probe:1', 'final_price', 'booking', :'probe_location', '0']),
+  '23505:link_consumptions_key',
+  'CONSUMPTION_INSERT_SQL with a taken key is 23505 on link_consumptions_key (a racing call rolls back)');
+
+select is(
+  pg_temp.auth_rows6($sql$select ref_id, consumed from authsec.link_consumptions
+  where user_id = $1::uuid and idempotency_key = $2::text$sql$, null,
+    :'probe_user', 'consume:probe:1'),
+  '[]'::jsonb, 'CONSUMPTION_SQL without the system context finds nothing');
+
+select is(
+  pg_temp.auth_exec6($sql$insert into authsec.link_consumptions
+    (user_id, idempotency_key, purpose, ref_type, ref_id, consumed)
+  values ($1::uuid, $2::text, $3::text, $4::text, $5::uuid, $6::integer)$sql$, 'user',
+    array[:'probe_user', 'consume:probe:2', 'final_price', 'booking', :'probe_link', '0']),
+  '42501', 'CONSUMPTION_INSERT_SQL as a user actor is refused');
 
 -- Another service's runtime role cannot run them at all.
 select is(

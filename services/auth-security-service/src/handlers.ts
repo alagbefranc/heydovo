@@ -145,7 +145,9 @@ export function createHandlers(deps: Deps) {
         run("createSecureLink", meta, () => createSecureLink(deps, input, caller, only)),
     /** order-booking's alone (OrderBookingApi; D-169 M2). */
     consumeSecureLinks: (input: unknown, meta: unknown) =>
-      run("consumeSecureLinks", meta, () => consumeSecureLinks(deps, input)),
+      run("consumeSecureLinks", meta, (correlationId) =>
+        consumeSecureLinks(deps, input, correlationId),
+      ),
     startOtp: (input: unknown, meta: unknown) =>
       run("startOtp", meta, (correlationId) => startOtp(deps, input, correlationId, "link")),
     verifyOtp: (input: unknown, meta: unknown) =>
