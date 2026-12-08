@@ -91,8 +91,9 @@ export interface Deps {
    */
   pointsEnabled: boolean;
   /**
-   * BOOKINGS_LIFECYCLE_ENABLED (D-173; docs/ENV.md): a booking's cancel, the slot's release, the
-   * hold deadline and erasure for bookings. Payment safety is never behind it.
+   * BOOKINGS_LIFECYCLE_ENABLED (D-173; docs/ENV.md): a new booking (`createBookingDraft`,
+   * `requestBookingConfirmation`), a booking's cancel, the hold deadline and erasure for bookings.
+   * Payment safety and the slot's release are never behind it.
    */
   bookingsLifecycle: boolean;
   /** admin-service's settings (the KV cache, step 19); the contract's defaults until then. */

@@ -29,9 +29,10 @@ export const Config = BaseEnv.extend({
   // Step 6 (the owner, 2026-12-07; D-159): an approval with Dovo Points confirms an order only when
   // "true". Off everywhere, staging included, until the wallet's partial paths take points right.
   POINTS_ENABLED: z.enum(["true", "false"]).default("false"),
-  // Trades bookings' lifecycle (the design doc's flag; D-173): a booking's cancel, the slot's
-  // release, the hold deadline and erasure for bookings only when "true". Payment safety (the slot
-  // checked before BOOKED, a paid booking never expired, every refund) runs whatever its value.
+  // Trades bookings' lifecycle (the design doc's flag; D-173): a new booking (its draft and YES), a
+  // booking's cancel, the hold deadline and erasure for bookings only when "true". Payment safety
+  // (the slot checked before BOOKED, a paid booking never expired, every refund) and the slot's
+  // release run whatever its value.
   BOOKINGS_LIFECYCLE_ENABLED: z.enum(["true", "false"]).default("false"),
   // D-141: staging's sample shops that accept on their own (comma-separated vendor ids, src/auto.ts);
   // ignored anywhere but staging, refused in production.
