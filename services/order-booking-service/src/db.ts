@@ -225,16 +225,22 @@ export const KEYED_LINK_DELETE_SQL = `delete from orders.idempotency
       and created_at < $1 order by created_at limit $2)
   returning method`;
 /**
- * D-164 (amended): the mint lease on a confirm key, a row of the key table under a `mintLease…`
- * method (src/lease.ts). A lease past its `until` (a crashed holder's) gives way; then ours goes in
- * unless another holder's is there (nothing returned); a holder deletes only its own. The deletes
- * never touch a row of another method (the `^mintLease` rail), so no keyed answer is lost.
+ * D-164 (amended): the mint lease on a link, a row of the key table under the `mintLease` method
+ * and the link's own key (src/lease.ts). Both statements judge time by the database's clock at the
+ * statement (`statement_timestamp()`, after the key's lock was taken; `now()` would be the
+ * transaction's start, before it): a lease past its `until` (a crashed holder's) gives way, then
+ * ours goes in, ending $4 ms on, unless another holder's is there (nothing returned). Only the
+ * holder's hash is stored, and a holder deletes only its own. The deletes never touch a row of
+ * another method (the `^mintLease` rail), so no keyed answer is lost.
  */
 export const LEASE_EXPIRED_DELETE_SQL = `delete from orders.idempotency
   where method = $1 and idempotency_key = $2 and method ~ '^mintLease'
-    and (response ->> 'until')::timestamptz <= $3`;
+    and (response ->> 'until')::timestamptz <= statement_timestamp()`;
 export const LEASE_INSERT_SQL = `insert into orders.idempotency (method, idempotency_key,
-  request_hash, response, created_at) values ($1, $2, $3, $4::jsonb, $5)
+  request_hash, response, created_at)
+  values ($1, $2, $3, jsonb_build_object('until',
+    statement_timestamp() + make_interval(secs => $4::double precision / 1000)),
+    statement_timestamp())
   on conflict (method, idempotency_key) do nothing
   returning method`;
 export const LEASE_RELEASE_SQL = `delete from orders.idempotency
@@ -865,16 +871,10 @@ export function postgresTx(db: Queryable, actor: Actor = { kind: "system" }): Tx
       (await rows(KEYED_DELETE_SQL, [before.toISOString(), limit])).length,
     deleteLinkAnswersBefore: async (before, limit) =>
       (await rows(KEYED_LINK_DELETE_SQL, [before.toISOString(), limit])).length,
-    takeLease: (method, key, lease, now) =>
+    takeLease: (method, key, holderHash, leaseMs) =>
       asSystem(async () => {
-        await rows(LEASE_EXPIRED_DELETE_SQL, [method, key, now.toISOString()]);
-        const taken = await rows(LEASE_INSERT_SQL, [
-          method,
-          key,
-          lease.holderHash,
-          JSON.stringify({ holder: lease.holder, until: lease.until.toISOString() }),
-          now.toISOString(),
-        ]);
+        await rows(LEASE_EXPIRED_DELETE_SQL, [method, key]);
+        const taken = await rows(LEASE_INSERT_SQL, [method, key, holderHash, leaseMs]);
         return taken.length === 1;
       }),
     releaseLease: (method, key, holderHash) =>

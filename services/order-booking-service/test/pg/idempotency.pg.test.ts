@@ -5,7 +5,7 @@ import { buildEnvelope } from "@heydovo/sdk";
 import { describe, expect, it } from "vitest";
 
 import { LEASE_RELEASE_SQL, urlConnect, withActor } from "../../src/db";
-import { LEASE_MS, leaseMethod } from "../../src/lease";
+import { LEASE_MS } from "../../src/lease";
 import { uuidv7 } from "../../src/lib/ids";
 import {
   APPROVAL,
@@ -288,72 +288,79 @@ pg("a crash between the work and its record (real database)", () => {
  * D-164, amended 2026-12-07 (the owner: "Fix it now"): the mint lease on the real store, as
  * svc_orders_app. Its statements (src/db.ts LEASE_*) also run verbatim in pgTAP 29.
  */
-pg("the mint lease on a confirm key (real database)", () => {
+pg("the mint lease on a link (real database)", () => {
   const SYSTEM = { kind: "system" } as const;
-  const lease = (holder: string, untilMs: number) => ({
-    holder,
-    holderHash: createHash("sha256").update(holder).digest("hex"),
-    until: new Date(untilMs),
-  });
+  const hashOf = (holder: string) => createHash("sha256").update(holder).digest("hex");
   const rowsOf = (t: PgT, key: string) =>
-    t.sql<{ method: string; request_hash: string; response: { holder: string; until: string } }>(
-      "select method, request_hash, response from orders.idempotency where idempotency_key = $1",
+    t.sql<{
+      method: string;
+      request_hash: string;
+      response: { until: string };
+      ahead_ms: number;
+    }>(
+      `select method, request_hash, response,
+         extract(epoch from ((response ->> 'until')::timestamptz - statement_timestamp())) * 1000
+           as ahead_ms
+       from orders.idempotency where idempotency_key = $1`,
       [key],
     );
-
-  it("five takings at once: exactly one wins; refused while live, taken over at its until, let go only by its holder", async () => {
-    const t = pgSetup();
-    const k = key("lease");
-    const method = leaseMethod("requestConfirmation");
-    const now = t.now();
-    const holders = [1, 2, 3, 4, 5].map(() => randomUUID());
-    const taken = await Promise.all(
-      holders.map((h) =>
-        t.store.tx(
-          SYSTEM,
-          (tx) => tx.takeLease(method, k, lease(h, now + LEASE_MS), new Date(now)),
-          "write",
+  /** A crashed holder's lease, its until already past on the database's clock (a write, as system). */
+  const plantExpired = (key: string, holderHash: string) =>
+    withActor(
+      urlConnect(must(URL)),
+      SYSTEM,
+      (db) =>
+        db.query(
+          `insert into orders.idempotency (method, idempotency_key, request_hash, response, created_at)
+           values ('mintLease', $1, $2,
+             jsonb_build_object('until', statement_timestamp() - interval '1 second'),
+             statement_timestamp())`,
+          [key, holderHash],
         ),
-      ),
+      "write",
     );
+  const take = (t: PgT, key: string, holderHash: string) =>
+    t.store.tx(SYSTEM, (tx) => tx.takeLease("mintLease", key, holderHash, LEASE_MS), "write");
+  const release = (t: PgT, key: string, holderHash: string) =>
+    t.store.tx(SYSTEM, (tx) => tx.releaseLease("mintLease", key, holderHash), "write");
+
+  it("five takings at once: exactly one wins; its until is the database's clock plus LEASE_MS, its holder only hashed; refused while live; a crashed holder's taken over; let go only by its holder", async () => {
+    const t = pgSetup();
+    const k = `${uuidv7()}:order:${"c".repeat(64)}`;
+    const holders = [1, 2, 3, 4, 5].map(() => hashOf(randomUUID()));
+    const taken = await Promise.all(holders.map((h) => take(t, k, h)));
     expect(taken.filter(Boolean)).toHaveLength(1);
     const winner = must(holders[taken.indexOf(true)]);
     const [row, ...more] = await rowsOf(t, k);
     expect(more).toHaveLength(0);
-    expect(row).toEqual({
-      method: "mintLeaseRequestConfirmation",
-      request_hash: lease(winner, 0).holderHash,
-      response: { holder: winner, until: new Date(now + LEASE_MS).toISOString() },
-    });
+    expect(row?.method).toBe("mintLease");
+    expect(row?.request_hash).toBe(winner);
+    expect(Object.keys(row?.response ?? {})).toEqual(["until"]);
+    // Taken a moment ago on the database's own clock.
+    expect(Number(row?.ahead_ms)).toBeGreaterThan(LEASE_MS - 30_000);
+    expect(Number(row?.ahead_ms)).toBeLessThanOrEqual(LEASE_MS);
 
-    const late = randomUUID();
-    const take = (at: number) =>
-      t.store.tx(
-        SYSTEM,
-        (tx) => tx.takeLease(method, k, lease(late, at + LEASE_MS), new Date(at)),
-        "write",
-      );
-    expect(await take(now + LEASE_MS - 1)).toBe(false);
-    const release = (holder: string) =>
-      t.store.tx(SYSTEM, (tx) => tx.releaseLease(method, k, lease(holder, 0).holderHash), "write");
-    expect(await release(late)).toBe(false);
-    expect((await rowsOf(t, k)).map((r) => r.response.holder)).toEqual([winner]);
-    // A crashed holder's lease ends at its until: taken over; the old holder can let nothing go.
-    expect(await take(now + LEASE_MS)).toBe(true);
-    expect(await release(winner)).toBe(false);
-    expect((await rowsOf(t, k)).map((r) => r.response.holder)).toEqual([late]);
-    expect(await release(late)).toBe(true);
+    const late = hashOf(randomUUID());
+    expect(await take(t, k, late)).toBe(false);
+    expect(await release(t, k, late)).toBe(false);
+    expect((await rowsOf(t, k)).map((r) => r.request_hash)).toEqual([winner]);
+    expect(await release(t, k, winner)).toBe(true);
     expect(await rowsOf(t, k)).toEqual([]);
+
+    // A crashed holder's lease, past its until: taken over; the old holder lets nothing go.
+    const crashed = hashOf(randomUUID());
+    await plantExpired(k, crashed);
+    expect(await take(t, k, late)).toBe(true);
+    expect(await release(t, k, crashed)).toBe(false);
+    expect((await rowsOf(t, k)).map((r) => r.request_hash)).toEqual([late]);
+    expect(await release(t, k, late)).toBe(true);
   });
 
-  it("only system takes or lets go of a lease (a customer's transaction sees and writes none)", async () => {
+  it("only system takes or lets go of a lease (a customer's transaction sees and deletes none)", async () => {
     const t = pgSetup();
-    const k = key("lease");
-    const method = leaseMethod("requestBookingConfirmation");
-    const mine = lease(randomUUID(), t.now() + LEASE_MS);
-    expect(
-      await t.store.tx(SYSTEM, (tx) => tx.takeLease(method, k, mine, new Date(t.now())), "write"),
-    ).toBe(true);
+    const k = `${uuidv7()}:order:${"d".repeat(64)}`;
+    const mine = hashOf(randomUUID());
+    expect(await take(t, k, mine)).toBe(true);
     const customer = { kind: "user", userId: USER } as const;
     // The store runs the key table's statements as system even inside a customer's transaction
     // (D-127), so read the rows here directly as the customer.
@@ -364,7 +371,7 @@ pg("the mint lease on a confirm key (real database)", () => {
         const read = await db.query("select 1 from orders.idempotency where idempotency_key = $1", [
           k,
         ]);
-        const gone = await db.query(LEASE_RELEASE_SQL, [method, k, mine.holderHash]);
+        const gone = await db.query(LEASE_RELEASE_SQL, ["mintLease", k, mine]);
         return { read: read.rows.length, gone: gone.rows.length };
       },
       "write",
@@ -418,11 +425,35 @@ pg("the mint lease on a confirm key (real database)", () => {
       mint.open();
     }
     expect(await again).toEqual(answer);
-    expect(await rowsOf(t, input.idempotencyKey)).toEqual([
-      expect.objectContaining({ method: "requestConfirmation" }),
-    ]);
+    expect(await rowsOf(t, `${d.draftId}:order:${d.summaryHash}`)).toEqual([]);
     expect(await t.h.requestConfirmation(input, meta())).toEqual(answer);
     expect(mint.asked()).toBe(2);
+    expect(await t.statuses(d.draftId)).toEqual(["DRAFT", "SUMMARY_SHOWN", "AWAITING_PAYMENT"]);
+  });
+
+  it("two first YESes for one summary under different confirm keys at once (two doors): one PIN link asked, one move; the other UNAVAILABLE, then INVALID_TRANSITION", async () => {
+    const t = pgSetup();
+    const d = await draft(t, { fulfilment: "pickup" });
+    const yes = (idempotencyKey: string) => ({
+      draftId: d.draftId,
+      summaryHash: d.summaryHash,
+      idempotencyKey,
+    });
+    const both = await Promise.allSettled([
+      t.h.requestConfirmation(yes(key("agent")), meta()),
+      t.h.requestConfirmation(yes(key("muse")), meta()),
+    ]);
+    const answered = both.filter((r) => r.status === "fulfilled");
+    const refused = both.flatMap((r) =>
+      r.status === "rejected" ? [r.reason as { code?: string }] : [],
+    );
+    expect(answered).toHaveLength(1);
+    expect(refused).toHaveLength(1);
+    expect(["UNAVAILABLE", "INVALID_TRANSITION"]).toContain(refused[0]?.code);
+    expect(t.calls(t.fakes.auth, "createSecureLink")).toHaveLength(1);
+    expect((await refusal(t.h.requestConfirmation(yes(key("late")), meta()))).code).toBe(
+      "INVALID_TRANSITION",
+    );
     expect(await t.statuses(d.draftId)).toEqual(["DRAFT", "SUMMARY_SHOWN", "AWAITING_PAYMENT"]);
   });
 });

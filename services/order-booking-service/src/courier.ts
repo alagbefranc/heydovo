@@ -4,7 +4,7 @@ import type { z } from "zod";
 
 import { emit, keyed, recordKey, remoteCode, SYSTEM, transition } from "./deps";
 import type { Deps } from "./deps";
-import { underLease } from "./lease";
+import { linkKey, underLease } from "./lease";
 import { afterRequote, cardShare, compensation, noReplyOutcome, withinCap } from "./money";
 import { paymentLinks, planFor, recordLinks, replayLinks, withOrder } from "./orders";
 import type { AwaitingPayment } from "./orders";
@@ -446,8 +446,22 @@ export async function requestExtraConfirmation(
       const extra = openChoice(order);
       if (extra.extraSummaryHash !== input.summaryHash) throw refuse("SUMMARY_CHANGED");
       if (deps.now() > extra.replyBy.getTime()) throw refuse("INVALID_TRANSITION");
-      // The key's mint lease (D-164 amended) from before the mint until the answer is recorded.
-      return underLease(deps, k, true, async () => {
+      // Read before the lease, so the mint is the only call to another service under it (review L5).
+      const settings = await deps.settings();
+      // The link's mint lease (D-164 amended) from before the mint until the answer is recorded;
+      // under it, the choice must still be open on this extra's summary with no YES answered yet
+      // (`payBy` is set when one is): a YES under another confirm key has its link texted.
+      const lease = {
+        link: linkKey(order.id, "delivery_extra", extra.extraSummaryHash),
+        first: async (tx: Tx) => {
+          const now = await tx.order(order.id);
+          if (now === undefined) throw refuse("NOT_FOUND");
+          const open = openChoice(now);
+          if (open.extraSummaryHash !== extra.extraSummaryHash) throw refuse("SUMMARY_CHANGED");
+          if (open.payBy !== undefined) throw refuse("INVALID_TRANSITION");
+        },
+      };
+      return underLease(deps, k, lease, async () => {
         // A link under the extra's key that can no longer be minted (LINK_EXPIRED, or the PIN
         // link's IDEMPOTENCY_KEY_REUSED) is SUMMARY_CHANGED with nothing changed: the extra's
         // summary is fixed for the choice, which the page or the no-reply rule closes.
@@ -459,7 +473,6 @@ export async function requestExtraConfirmation(
           "delivery_extra",
           correlationId,
         );
-        const settings = await deps.settings();
         // Never longer than a summary lives (`summaryTtlMin`), whatever the link says.
         const payBy = Math.min(
           Date.parse(links.expiresAt),

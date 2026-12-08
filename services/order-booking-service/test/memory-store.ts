@@ -38,7 +38,8 @@ const OPEN = [
   "READY_FOR_PICKUP",
 ];
 
-export function createMemoryStore() {
+/** `now`: the store's own clock, as the database's (the mint lease's times, D-164 amended). */
+export function createMemoryStore(now: () => number = Date.now) {
   let state: MemoryState = {
     orders: [],
     statusEvents: [],
@@ -190,8 +191,9 @@ export function createMemoryStore() {
       for (const [k] of old) s.keyed.delete(k);
       return Promise.resolve(old.length);
     },
-    // As src/db.ts LEASE_EXPIRED_DELETE_SQL then LEASE_INSERT_SQL (on conflict do nothing).
-    takeLease: (method, key, lease, now) => {
+    // As src/db.ts LEASE_EXPIRED_DELETE_SQL then LEASE_INSERT_SQL (on conflict do nothing), on
+    // this store's own clock as the database's.
+    takeLease: (method, key, holderHash, leaseMs) => {
       const id = `${method}:${key}`;
       const held = s.keyed.get(id);
       const until = (held?.response as { until?: unknown } | undefined)?.until;
@@ -199,15 +201,15 @@ export function createMemoryStore() {
         held !== undefined &&
         method.startsWith("mintLease") &&
         typeof until === "string" &&
-        Date.parse(until) <= now.getTime()
+        Date.parse(until) <= now()
       ) {
         s.keyed.delete(id);
       }
       if (s.keyed.has(id)) return Promise.resolve(false);
       s.keyed.set(id, {
-        requestHash: lease.holderHash,
-        response: { holder: lease.holder, until: lease.until.toISOString() },
-        createdAt: new Date(now),
+        requestHash: holderHash,
+        response: { until: new Date(now() + leaseMs).toISOString() },
+        createdAt: new Date(now()),
       });
       return Promise.resolve(true);
     },

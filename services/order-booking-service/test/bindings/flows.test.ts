@@ -266,12 +266,13 @@ describe("D-164: no link URL kept here, a repeat of the YES re-keys the PIN link
     expect(await t.statuses(d.draftId)).toEqual(["DRAFT", "SUMMARY_SHOWN", "AWAITING_PAYMENT"]);
   });
 
-  it("D-164 amended: a first YES whose PIN link under the summary's key was already used: SUMMARY_CHANGED, the order EXPIRED", async () => {
+  it("D-164 amended: a first YES whose PIN link under the summary's key was since voided: SUMMARY_CHANGED, the order EXPIRED", async () => {
     const t = real();
     const d = await draft(t, { fulfilment: "pickup" });
     expect(d.paymentPlan.walletCents).toBeGreaterThan(0);
     // An earlier attempt that never committed: the link made under our key at the real Worker,
-    // then used (marked in auth-security's own table, its own role).
+    // then voided (as a freeze or a newer link voids it; marked in auth-security's own table, its
+    // own role). Its URL never reached the customer, so voiding or expiry is how this happens.
     await t.deps.clients.auth.createSecureLink(
       {
         purpose: "pin_approve",
@@ -285,7 +286,7 @@ describe("D-164: no link URL kept here, a repeat of the YES re-keys the PIN link
       meta(),
     );
     const used = await authDb(
-      `update authsec.secure_links set used_at = now()
+      `update authsec.secure_links set used_at = now(), voided_at = now()
        where purpose = 'pin_approve' and ref_id = $1::uuid and used_at is null returning token_hash`,
       [d.draftId],
     );
@@ -305,7 +306,7 @@ describe("D-164: no link URL kept here, a repeat of the YES re-keys the PIN link
       { to_status: "SUMMARY_SHOWN", reason: null },
       { to_status: "EXPIRED", reason: "link_expired" },
     ]);
-    // The summary is past: another YES is INVALID_TRANSITION; the used link was never re-keyed.
+    // The summary is past: another YES is INVALID_TRANSITION; the voided link was never re-keyed.
     expect(
       (await refusal(t.h.requestConfirmation({ ...yes, idempotencyKey: keys[1] }, meta()))).code,
     ).toBe("INVALID_TRANSITION");

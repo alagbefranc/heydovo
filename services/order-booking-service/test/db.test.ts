@@ -220,48 +220,32 @@ describe("the data module", () => {
     ]);
   });
 
-  it("a mint lease (D-164 amended): an expired one deleted first, then ours unless another's is there; let go only by its holder", async () => {
-    const lease = {
-      holder: "00000000-0000-4000-8000-000000000001",
-      holderHash: "a".repeat(64),
-      until: new Date("2026-12-07T12:01:00.000Z"),
-    };
-    const now = new Date("2026-12-07T12:00:00.000Z");
-    const taken = recorder(undefined, { [db.LEASE_INSERT_SQL]: [{ method: "mintLeaseX" }] });
-    expect(await postgresTx(await taken.connect()).takeLease("mintLeaseX", "k", lease, now)).toBe(
-      true,
-    );
+  it("a mint lease (D-164 amended): an expired one deleted first, then ours unless another's is there, both on the database's clock; let go only by its holder's hash", async () => {
+    const taken = recorder(undefined, { [db.LEASE_INSERT_SQL]: [{ method: "mintLease" }] });
+    expect(
+      await postgresTx(await taken.connect()).takeLease("mintLease", "k", "a".repeat(64), 240_000),
+    ).toBe(true);
+    // No time and no holder from the Worker: the statements use the database's clock, and only
+    // the holder's hash is stored.
     expect(taken.queries).toEqual([
-      {
-        text: db.LEASE_EXPIRED_DELETE_SQL,
-        values: ["mintLeaseX", "k", "2026-12-07T12:00:00.000Z"],
-      },
-      {
-        text: db.LEASE_INSERT_SQL,
-        values: [
-          "mintLeaseX",
-          "k",
-          "a".repeat(64),
-          JSON.stringify({ holder: lease.holder, until: "2026-12-07T12:01:00.000Z" }),
-          "2026-12-07T12:00:00.000Z",
-        ],
-      },
+      { text: db.LEASE_EXPIRED_DELETE_SQL, values: ["mintLease", "k"] },
+      { text: db.LEASE_INSERT_SQL, values: ["mintLease", "k", "a".repeat(64), 240_000] },
     ]);
     // Nothing came back: another holder's live lease is there.
     const held = recorder();
-    expect(await postgresTx(await held.connect()).takeLease("mintLeaseX", "k", lease, now)).toBe(
-      false,
-    );
-    const ours = recorder(undefined, { [db.LEASE_RELEASE_SQL]: [{ method: "mintLeaseX" }] });
     expect(
-      await postgresTx(await ours.connect()).releaseLease("mintLeaseX", "k", "a".repeat(64)),
+      await postgresTx(await held.connect()).takeLease("mintLease", "k", "a".repeat(64), 240_000),
+    ).toBe(false);
+    const ours = recorder(undefined, { [db.LEASE_RELEASE_SQL]: [{ method: "mintLease" }] });
+    expect(
+      await postgresTx(await ours.connect()).releaseLease("mintLease", "k", "a".repeat(64)),
     ).toBe(true);
     expect(ours.queries).toEqual([
-      { text: db.LEASE_RELEASE_SQL, values: ["mintLeaseX", "k", "a".repeat(64)] },
+      { text: db.LEASE_RELEASE_SQL, values: ["mintLease", "k", "a".repeat(64)] },
     ]);
     const lost = recorder();
     expect(
-      await postgresTx(await lost.connect()).releaseLease("mintLeaseX", "k", "b".repeat(64)),
+      await postgresTx(await lost.connect()).releaseLease("mintLease", "k", "b".repeat(64)),
     ).toBe(false);
   });
 

@@ -4,7 +4,7 @@ import type { z } from "zod";
 
 import { claimKey, emit, keyed, recordKey, remoteCode, Replay, SYSTEM, transition } from "./deps";
 import type { Deps, EnvelopeActor, Key, Mover, SavedCard } from "./deps";
-import { MINT_TIMEOUT_MS, underLease } from "./lease";
+import { linkKey, MINT_TIMEOUT_MS, underLease } from "./lease";
 import { uuidv7 } from "./lib/ids";
 import {
   cancelRefund,
@@ -610,7 +610,8 @@ async function mintLinks(
  * terminal for that key, which is fixed by the ref, part and summary: the wallet's LINK_EXPIRED
  * (D-152, amended 2026-12-05), and auth-security's IDEMPOTENCY_KEY_REUSED for the PIN link (D-164,
  * amended 2026-12-07, "Yes, same as pay links": an earlier attempt that never committed made it,
- * and it has since been used, voided or expired). Either answers SUMMARY_CHANGED, after
+ * and it has since been voided or has expired; its URL never reached the customer, so it cannot
+ * have been used). Either answers SUMMARY_CHANGED, after
  * `onLinkExpired` closed that summary, so only a new one (a new draft, so a new key) is asked for
  * again. auth-security's other PIN refusals keep their own codes.
  */
@@ -692,8 +693,8 @@ function withLinks(stored: unknown, minted: Links): AwaitingPayment {
 /**
  * The replay of a YES (D-164; `keyed`'s `replay`): `current` reads the ref's row and answers what
  * to mint, or refuses (the payment has moved on: INVALID_TRANSITION). Nothing is written but the
- * key's mint lease (D-164 amended, src/lease.ts), held around the mint: another call minting for
- * the key meanwhile makes this one UNAVAILABLE with nothing minted.
+ * link's mint lease (D-164 amended, src/lease.ts), held around the mint: another call minting the
+ * same link meanwhile, under any confirm key, makes this one UNAVAILABLE with nothing minted.
  */
 export function replayLinks(
   deps: Deps,
@@ -708,7 +709,7 @@ export function replayLinks(
 ): (stored: unknown, k: Key) => Promise<AwaitingPayment> {
   return async (stored, k) => {
     const { ref, plan, hash, part, refType } = await current();
-    const minted = await underLease(deps, k, false, () =>
+    const minted = await underLease(deps, k, { link: linkKey(ref.id, part, hash) }, () =>
       remintLinks(deps, ref, plan, hash, part, correlationId, refType),
     );
     return withLinks(stored, minted);
@@ -813,8 +814,17 @@ export async function requestConfirmation(
         card?.cardId === order.savedCard?.cardId;
       if (!samePrices || !samePlan) throw refuse("SUMMARY_CHANGED");
 
-      // The key's mint lease (D-164 amended) from before the mint until the answer is recorded.
-      return underLease(deps, k, true, async () => {
+      // The link's mint lease (D-164 amended) from before the mint until the answer is recorded;
+      // under it, the order must still be waiting for this summary's first answer.
+      const lease = {
+        link: linkKey(order.id, "order", order.summaryHash),
+        first: async (tx: Tx) => {
+          const now = await tx.order(order.id);
+          if (now?.status !== "SUMMARY_SHOWN") throw refuse("INVALID_TRANSITION");
+          if (now.summaryHash !== order.summaryHash) throw refuse("SUMMARY_CHANGED");
+        },
+      };
+      return underLease(deps, k, lease, async () => {
         const links = await paymentLinks(
           deps,
           order,

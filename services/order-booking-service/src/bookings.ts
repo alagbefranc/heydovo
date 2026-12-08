@@ -4,7 +4,7 @@ import type { z } from "zod";
 
 import { claimKey, emit, keyed, recordKey, SYSTEM } from "./deps";
 import type { Deps } from "./deps";
-import { underLease } from "./lease";
+import { linkKey, underLease } from "./lease";
 import { uuidv7 } from "./lib/ids";
 import { move } from "./machine";
 import { priceOrder } from "./money";
@@ -300,8 +300,17 @@ export async function requestBookingConfirmation(
             VENDOR_CLOSED: "VENDOR_CLOSED",
           }),
         );
-      // The key's mint lease (D-164 amended) from before the mint until the answer is recorded.
-      return underLease(deps, k, true, async () => {
+      // The link's mint lease (D-164 amended) from before the mint until the answer is recorded;
+      // under it, the booking must still be waiting for this summary's first answer.
+      const lease = {
+        link: linkKey(booking.id, "order", booking.summaryHash),
+        first: async (tx: Tx) => {
+          const now = await tx.booking(booking.id);
+          if (now?.status !== "SUMMARY_SHOWN") throw refuse("INVALID_TRANSITION");
+          if (now.summaryHash !== booking.summaryHash) throw refuse("SUMMARY_CHANGED");
+        },
+      };
+      return underLease(deps, k, lease, async () => {
         const links = await paymentLinks(
           deps,
           booking,
