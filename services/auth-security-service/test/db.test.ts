@@ -34,6 +34,9 @@ import {
   VENDOR_STAFF_SQL,
   VENDOR_STATUS_SQL,
   withSystemActor,
+  CONSUMPTION_INSERT_SQL,
+  CONSUMPTION_SQL,
+  isConsumptionKeyTaken,
 } from "../src/db";
 import type { Connection } from "../src/db";
 import { uuidv7 } from "../src/lib/ids";
@@ -764,6 +767,62 @@ describe("the booking pages' statement (D-169 M2)", () => {
       booking,
       false,
     ]);
+  });
+});
+
+describe("the consume key's statements (0042; D-172 items 6 to 8)", () => {
+  it("are exactly what infra/db/tests/06_authsec_queries.sql runs as svc_auth_app", () => {
+    for (const sql of [CONSUMPTION_SQL, CONSUMPTION_INSERT_SQL]) {
+      expect(pgtap).toContain(`$sql$${sql}$sql$`);
+    }
+    expect(CONSUMPTION_INSERT_SQL).not.toContain("on conflict");
+  });
+
+  it("reads the kept answer by user and key, and inserts it with its six values", async () => {
+    const user = uuidv7();
+    const booking = uuidv7();
+    const db = recorder({ [CONSUMPTION_SQL]: [{ ref_id: booking, consumed: 2 }] });
+    const store = postgresPinStore(db.connect);
+    await expect(
+      store.transaction((tx) => tx.findConsumption(user, "consume:k:1")),
+    ).resolves.toEqual({ refId: booking, consumed: 2 });
+    expect(valuesOf(db, CONSUMPTION_SQL)).toEqual([user, "consume:k:1"]);
+    await store.transaction((tx) =>
+      tx.insertConsumption({
+        userId: user,
+        idempotencyKey: "consume:k:1",
+        purpose: "final_price",
+        refType: "booking",
+        refId: booking,
+        consumed: 0,
+      }),
+    );
+    expect(valuesOf(db, CONSUMPTION_INSERT_SQL)).toEqual([
+      user,
+      "consume:k:1",
+      "final_price",
+      "booking",
+      booking,
+      0,
+    ]);
+    const none = recorder();
+    await expect(
+      postgresPinStore(none.connect).transaction((tx) => tx.findConsumption(user, "consume:k:2")),
+    ).resolves.toBeUndefined();
+  });
+
+  it("only the key's own 23505 is a replay", () => {
+    expect(isConsumptionKeyTaken({ code: "23505", constraint: "link_consumptions_key" })).toBe(
+      true,
+    );
+    expect(isConsumptionKeyTaken({ code: "23505", constraint: "secure_links_token_hash" })).toBe(
+      false,
+    );
+    expect(isConsumptionKeyTaken({ code: "40001", constraint: "link_consumptions_key" })).toBe(
+      false,
+    );
+    expect(isConsumptionKeyTaken(new Error("boom"))).toBe(false);
+    expect(isConsumptionKeyTaken(null)).toBe(false);
   });
 });
 

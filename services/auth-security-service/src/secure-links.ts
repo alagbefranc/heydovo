@@ -6,7 +6,10 @@ import {
 import type { LinkPurpose, ServiceName, Settings } from "@heydovo/contracts";
 import type { z } from "zod";
 
+import { isConsumptionKeyTaken } from "./db";
+import type { Logger } from "./lib/logger";
 import { sha256Hex } from "./links";
+import type { KeptConsumption } from "./pin-store";
 import { uuidv7 } from "./lib/ids";
 import type { PinDeps } from "./pins";
 import { ALLOWANCE_REFUSAL, allowanceIn } from "./pins";
@@ -292,18 +295,49 @@ const consumeDef = authSecurityMethods.consumeSecureLinks;
 /**
  * `consumeSecureLinks` (D-169 M2), order-booking's alone (OrderBookingApi): once a booking's final
  * price is answered or its wait ends, every open `final_price` link of that user's booking is used
- * up (used, not voided), so its page and `verifyPin` answer LINK_USED. Idempotent by nature: a
- * second call finds none open and answers 0. Nothing is sent to anyone.
+ * up (used, not voided), so its page and `verifyPin` answer LINK_USED. Nothing is sent to anyone.
+ *
+ * Its key is kept (`authsec.link_consumptions`, D-172 items 6 to 8; the PR 3b review's M3): one
+ * transaction reads the row by (user, key) and, found, replays its `consumed` touching no link;
+ * otherwise it ends the links, then a plain insert keeps the key with that count. A same-key call
+ * racing it gets 23505 on the insert, so its whole transaction (its UPDATE too, which may have used
+ * up a revised link minted meanwhile) rolls back, and the stored row is read in a new transaction
+ * and replayed. A kept key whose booking differs is replayed too, and logged by ids only.
  */
 export async function consumeSecureLinks(
-  deps: Pick<LinkCreationDeps, "pinStore">,
+  deps: Pick<LinkCreationDeps, "pinStore"> & { logger: (correlationId: string) => Logger },
   input: unknown,
+  correlationId: string,
 ): Promise<z.output<typeof consumeDef.output>> {
   const parsed = consumeDef.input.safeParse(input);
   if (!parsed.success) throw refuse("VALIDATION_FAILED");
-  const { userId, purpose, refType, refId } = parsed.data;
-  const consumed = await deps.pinStore.transaction((tx) =>
-    tx.endRefLinks(userId.toLowerCase(), purpose, refType, refId.toLowerCase(), false),
-  );
-  return { consumed };
+  const { purpose, refType, idempotencyKey } = parsed.data;
+  const userId = parsed.data.userId.toLowerCase();
+  const refId = parsed.data.refId.toLowerCase();
+  let kept: KeptConsumption;
+  try {
+    kept = await deps.pinStore.transaction(async (tx) => {
+      const stored = await tx.findConsumption(userId, idempotencyKey);
+      if (stored !== undefined) return stored;
+      const consumed = await tx.endRefLinks(userId, purpose, refType, refId, false);
+      await tx.insertConsumption({ userId, idempotencyKey, purpose, refType, refId, consumed });
+      return { refId, consumed };
+    });
+  } catch (error) {
+    if (!isConsumptionKeyTaken(error)) throw error;
+    const stored = await deps.pinStore.transaction(
+      (tx) => tx.findConsumption(userId, idempotencyKey),
+      "read",
+    );
+    if (stored === undefined) throw invariant("INTERNAL_ERROR", "a taken consume key has no row");
+    kept = stored;
+  }
+  if (kept.refId !== refId) {
+    deps.logger(correlationId).warn("consume_key_ref_mismatch", {
+      userId,
+      storedRefId: kept.refId,
+      refId,
+    });
+  }
+  return { consumed: kept.consumed };
 }

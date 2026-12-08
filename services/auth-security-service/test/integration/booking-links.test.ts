@@ -216,12 +216,13 @@ describe.skipIf(setup.skip !== undefined)(
         }),
       ).resolves.toEqual({ consumed: 1 });
       expect(await linkRow(price.linkId)).toMatchObject({ used: true, voided: false });
+      // A retry with the same key replays the first answer (D-172).
       await expect(
         rpc(bindings.ORDER_BOOKING, "consumeSecureLinks", {
           ...input,
           idempotencyKey: "consume:1",
         }),
-      ).resolves.toEqual({ consumed: 0 });
+      ).resolves.toEqual({ consumed: 1 });
       await expect(
         rpc(bindings.SECURE_PAGES, "resolveLink", { token: price.token }),
       ).rejects.toMatchObject({ code: "LINK_USED" });
@@ -232,6 +233,85 @@ describe.skipIf(setup.skip !== undefined)(
           savedCardId: CARD,
         }),
       ).rejects.toMatchObject({ code: "LINK_USED" });
+    });
+
+    it("M3: consume with key A, mint revision 2, retry key A: revision 2 stays live", async () => {
+      const userId = await personWithPin();
+      const bookingId = uuidv7();
+      const first = await mint({
+        purpose: "final_price",
+        userId,
+        refId: bookingId,
+        amountCents: 500,
+      });
+      const consumeA = {
+        userId,
+        purpose: "final_price",
+        refType: "booking",
+        refId: bookingId,
+        idempotencyKey: `consume:${bookingId}:1`,
+      };
+      await expect(rpc(bindings.ORDER_BOOKING, "consumeSecureLinks", consumeA)).resolves.toEqual({
+        consumed: 1,
+      });
+      expect(await linkRow(first.linkId)).toMatchObject({ used: true, voided: false });
+      const revised = await mint({
+        purpose: "final_price",
+        userId,
+        refId: bookingId,
+        amountCents: 700,
+        summaryHash: REVISED,
+      });
+      await expect(rpc(bindings.ORDER_BOOKING, "consumeSecureLinks", consumeA)).resolves.toEqual({
+        consumed: 1,
+      });
+      expect(await linkRow(revised.linkId)).toMatchObject({ used: false, voided: false });
+      await expect(
+        rpc(bindings.SECURE_PAGES, "resolveLink", { token: revised.token }),
+      ).resolves.toMatchObject({ purpose: "final_price", amountCents: 700 });
+      expect(
+        await sql("select ref_id, consumed from authsec.link_consumptions where user_id = $1", [
+          userId,
+        ]),
+      ).toEqual([{ ref_id: bookingId, consumed: 1 }]);
+    });
+
+    it("two consumes with one key at once: one UPDATE takes effect, both answer the same", async () => {
+      for (let round = 0; round < 5; round++) {
+        const userId = await personWithPin();
+        const bookingId = uuidv7();
+        const links = [];
+        for (const amountCents of [300, 400]) {
+          // Two open links for one booking are possible only as minted rows (a mint voids the
+          // earlier one), so the second is seeded open by hand to make the count telling.
+          links.push(await mint({ purpose: "final_price", userId, refId: bookingId, amountCents }));
+        }
+        await sql(
+          "update authsec.secure_links set used_at = null, voided_at = null where id = $1",
+          [links[0]?.linkId],
+        );
+        const input = {
+          userId,
+          purpose: "final_price",
+          refType: "booking",
+          refId: bookingId,
+          idempotencyKey: `consume:${bookingId}:1`,
+        };
+        const answers = await Promise.all([
+          rpc(bindings.ORDER_BOOKING, "consumeSecureLinks", input),
+          rpc(bindings.ORDER_BOOKING, "consumeSecureLinks", input),
+        ]);
+        expect(answers).toEqual([{ consumed: 2 }, { consumed: 2 }]);
+        expect(
+          await sql<{ consumed: number }>(
+            "select consumed from authsec.link_consumptions where user_id = $1",
+            [userId],
+          ),
+        ).toEqual([{ consumed: 2 }]);
+        for (const link of links) {
+          expect(await linkRow(link.linkId)).toMatchObject({ used: true, voided: false });
+        }
+      }
     });
 
     it("a late cancel: 30 minutes, the PIN without a card, no approval to redeem; expired is LINK_EXPIRED", async () => {
