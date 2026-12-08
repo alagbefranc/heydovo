@@ -10,6 +10,9 @@ Users text or call one number (customers can also reach Dovo by iMessage on a se
 - pays with a card saved in the customer's Vault (kept by Stripe; a hold approved with a PIN on a secure web page, charged when the order is fulfilled) or a one-time payment link. Hey Dovo never holds customer money: no prepaid wallet, no balance; Dovo Points are an earned-only reward (D-089).
 Vendors run their business in the vendor portal. Staff run the platform from the admin portal. The public website (landing page, `/start` link, legal pages) is `apps/website`.
 
+## Design laws
+Every interface abides by the owner's 20 design laws in `docs/design/DESIGN_LAWS.md` (2026-12-08); every UI brief names it and every render critique checks against it.
+
 ## Product principle
 The conversation is the product. Keep every customer and vendor flow as low-friction as it can safely be: people talk naturally and Dovo never asks them to type a command word, buttons are a convenience where the channel has them, and an extra step (a code, a confirmation) is added only where a mistake or a faked message would cost money or stop a store. Vendors run orders by text while the dashboard shows the same orders. Details: `docs/CONVERSATION.md` §1, §3 and §5.
 
