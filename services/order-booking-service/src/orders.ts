@@ -1177,6 +1177,26 @@ export async function cancelOrder(
   return cardShare(order, refund.refundCents);
 }
 
+/**
+ * Not collected within `pickupHoldMinutes` (§5): UNCLAIMED, refunded per §12's rule after accept:
+ * the prepared items are charged to the vendor's split and the rest given back (decision 11). The
+ * sweep's unclaimed timeout (src/jobs.ts), and the hold deadline for a pickup the customer never
+ * collected (src/deadline.ts, D-165).
+ * shortcut: the one reminder (`order.unclaimed_reminder`) is not sent yet; `order.ready` already
+ * tells the customer when the hold ends.
+ */
+export async function unclaim(tx: Tx, deps: Deps, order: OrderRow, correlationId: string) {
+  await cancelOrder(tx, deps, order, {
+    to: "UNCLAIMED",
+    by: { kind: "system" },
+    reasonKind: "auto_cancelled",
+    reason: "not picked up in time",
+    actor: { kind: "system" },
+    cancelledBy: "system",
+    correlationId,
+  });
+}
+
 export async function cancel(deps: Deps, input: In<"cancel">, correlationId: string) {
   const work = async (k?: Key) => {
     const result = await withOrder(

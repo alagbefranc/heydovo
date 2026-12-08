@@ -11,7 +11,7 @@ import type { AwaitingPayment } from "./orders";
 import { hashPickupCode, newPickupCode } from "./pickup";
 import { refuse } from "./refuse";
 import { giveBack, giveBackExtra, settle } from "./settle";
-import type { OrderRow, Tx } from "./store";
+import type { OrderRow, Settlement, Tx } from "./store";
 import { extraSummaryHash } from "./summary";
 
 /**
@@ -106,12 +106,18 @@ async function book(
     order.courierPending = false;
     order.bookingQuoteId = undefined;
     if (order.status !== "READY") {
-      // Cancelled meanwhile: the courier goes too.
-      order.settlements.push({
-        key: `${order.id}:cancel-delivery`,
-        kind: "cancel_delivery",
-        deliveryId: booked.deliveryId,
-      });
+      // Cancelled meanwhile: the courier goes too, once (another caller's booking of the same
+      // quote, such as the hold deadline's, may have recorded its cancel already).
+      const known = order.settlements.some(
+        (s) => s.kind === "cancel_delivery" && s.deliveryId === booked.deliveryId,
+      );
+      if (!known) {
+        order.settlements.push({
+          key: `${order.id}:cancel-delivery`,
+          kind: "cancel_delivery",
+          deliveryId: booked.deliveryId,
+        });
+      }
       return;
     }
     order.deliveryId = booked.deliveryId;
@@ -121,6 +127,24 @@ async function book(
     if (booked.etaAt !== undefined) order.etaAt = new Date(booked.etaAt);
   });
   await settle(deps, orderId, correlationId);
+}
+
+/**
+ * A booking asked for and never recorded (refused in a way that may pass, or its answer lost):
+ * asked again for the same quote under the same key (rule 9), as the sweep's retry does, so a
+ * courier it did book is recorded and none is booked twice. The hold deadline asks it before it
+ * cancels a READY order, so that courier is cancelled with the order (src/deadline.ts). Throws
+ * when delivery-service does not answer.
+ */
+export async function resolveBooking(
+  deps: Deps,
+  orderId: string,
+  correlationId: string,
+): Promise<void> {
+  const order = await deps.store.tx(SYSTEM, (tx) => tx.order(orderId));
+  if (order?.status !== "READY" || order.bookingQuoteId === undefined) return;
+  if (order.deliveryId !== undefined) return;
+  await book(deps, orderId, order.bookingQuoteId, correlationId, false);
 }
 
 /**
@@ -288,8 +312,22 @@ function openChoice(order: OrderRow) {
 }
 
 /**
+ * Hey Dovo pays the vendor for the prepared items when the customer gets everything back through
+ * no fault of the store: the over-cap cancel (D-022, D-037), and the hold deadline once the store
+ * had the order ready (D-165, "By fault"). The items subtotal minus the normal commission; tax
+ * [CONFIRM with the accountant]; once per order, under one key.
+ */
+export function vendorCompensation(order: OrderRow): Settlement {
+  return {
+    key: `${order.id}:compensate`,
+    kind: "compensate",
+    amountCents: compensation(order.totals.itemsSubtotalCents, order.commissionBps),
+  };
+}
+
+/**
  * Cancels an over-cap order: everything back to the customer, the vendor paid for the prepared
- * items (items subtotal minus the normal commission; tax [CONFIRM with the accountant]).
+ * items (`vendorCompensation`).
  */
 async function overCapCancel(
   tx: Tx,
@@ -301,11 +339,7 @@ async function overCapCancel(
   const refundCents = order.totals.totalCents;
   order.settlements.push(
     ...giveBack(order, "all", "over_cap_cancel", "courier above the cap", "overcap-cancel"),
-    {
-      key: `${order.id}:compensate`,
-      kind: "compensate",
-      amountCents: compensation(order.totals.itemsSubtotalCents, order.commissionBps),
-    },
+    vendorCompensation(order),
   );
   order.settlements.push(...giveBackExtra(order, "over_cap_cancel", "courier above the cap"));
   if (order.overCap !== undefined) order.overCap.closed = true;
