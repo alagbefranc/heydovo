@@ -108,10 +108,13 @@ jobs:
       - run: pnpm install --frozen-lockfile
       # The browsers of the pinned @playwright/test (apps/secure-pages/package.json), with their
       # system libraries.
-      # The runner's regional Ubuntu mirror sometimes stalls mid-download and apt waits on it for
-      # the whole job; a short timeout and retries make apt move to the next mirror in its list.
-      - name: Let apt give up on a stalled mirror
-        run: printf 'Acquire::http::Timeout "30";\nAcquire::https::Timeout "30";\nAcquire::Retries "5";\n' | sudo tee /etc/apt/apt.conf.d/99-ci-timeouts
+      # The runner's mirror list holds only its regional EC2 mirror, which stalls for whole jobs
+      # (2026-12-08); list two healthy mirrors ahead of it, and let apt move on after 30 s.
+      - name: Give apt mirrors it can fail over to
+        run: |
+          printf 'http://azure.archive.ubuntu.com/ubuntu/\nhttp://archive.ubuntu.com/ubuntu/\n' | cat - /etc/apt/apt-mirrors.txt | sudo tee /etc/apt/apt-mirrors.txt.new >/dev/null
+          sudo mv /etc/apt/apt-mirrors.txt.new /etc/apt/apt-mirrors.txt
+          printf 'Acquire::http::Timeout "30";\nAcquire::Retries "3";\n' | sudo tee /etc/apt/apt.conf.d/99-ci-timeouts
       - name: Install Chromium, WebKit and Firefox
         id: browsers
         timeout-minutes: 15
@@ -160,10 +163,13 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # The runner's regional Ubuntu mirror sometimes stalls mid-download and apt waits on it for
-      # the whole job; a short timeout and retries make apt move to the next mirror in its list.
-      - name: Let apt give up on a stalled mirror
-        run: printf 'Acquire::http::Timeout "30";\nAcquire::https::Timeout "30";\nAcquire::Retries "5";\n' | sudo tee /etc/apt/apt.conf.d/99-ci-timeouts
+      # The runner's mirror list holds only its regional EC2 mirror, which stalls for whole jobs
+      # (2026-12-08); list two healthy mirrors ahead of it, and let apt move on after 30 s.
+      - name: Give apt mirrors it can fail over to
+        run: |
+          printf 'http://azure.archive.ubuntu.com/ubuntu/\nhttp://archive.ubuntu.com/ubuntu/\n' | cat - /etc/apt/apt-mirrors.txt | sudo tee /etc/apt/apt-mirrors.txt.new >/dev/null
+          sudo mv /etc/apt/apt-mirrors.txt.new /etc/apt/apt-mirrors.txt
+          printf 'Acquire::http::Timeout "30";\nAcquire::Retries "3";\n' | sudo tee /etc/apt/apt.conf.d/99-ci-timeouts
       - name: Install Chromium
         run: pnpm --filter @heydovo/secure-pages exec playwright install --with-deps chromium
       # Docker is on the runner; without it the suite fails (CI is set), never skips.
