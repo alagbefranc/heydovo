@@ -21,7 +21,7 @@ import {
 import type { AwaitingPayment } from "./orders";
 import { refuse } from "./refuse";
 import { refusedForGood } from "./settle";
-import type { BookingRow, StatusEventRow, Tx } from "./store";
+import type { BookingRow, Settlement, StatusEventRow, Tx } from "./store";
 import { bookingSummaryHash } from "./summary";
 
 /**
@@ -68,6 +68,10 @@ export async function createBookingDraft(
   input: In,
   correlationId: string,
 ): Promise<Out> {
+  // BOOKINGS_LIFECYCLE_ENABLED off (PR #136 follow-up N2, D-173): no new booking, since one could
+  // be paid but never cancelled. UNAVAILABLE, the answer any method may give (NOT_FOUND, `cancel`'s,
+  // is not one of this method's codes).
+  if (!deps.bookingsLifecycle) throw refuse("UNAVAILABLE");
   // A quoted job is not built: order-booking cannot read quotes yet, so a quote id would be kept
   // unchecked while only the call-out fee is priced (docs/PENDING.md).
   if (input.quoteId !== undefined) throw refuse("VALIDATION_FAILED");
@@ -240,6 +244,8 @@ export async function requestBookingConfirmation(
   correlationId: string,
   door: { markedOnly?: boolean } = {},
 ): Promise<AwaitingPayment> {
+  // Flag off (N2): no booking is paid for, a repeat's link included; as `createBookingDraft`.
+  if (!deps.bookingsLifecycle) throw refuse("UNAVAILABLE");
   // A repeat (D-164): the link of the booking still awaiting this summary's payment, minted
   // again with the slot's end as the first call sent it; the slot is not held again.
   const replay = replayLinks(deps, correlationId, async () => {
@@ -380,7 +386,9 @@ function holdSlot(deps: Deps, booking: BookingRow, correlationId: string) {
  * (PR #136 review F15), so the booking's end never waits on vendor-service, and under a key of its
  * own each attempt (F14), so a release is never answered from an earlier one's stored reply. A
  * failure is logged and left: the hold lapses at vendor-service by itself (35 minutes). A cancel
- * calls nothing here: `booking.cancelled` frees the slot through vendor-service's consumer.
+ * and the hold deadline's cancel call it too, after their commit (follow-up N1), besides
+ * `booking.cancelled`, which frees the slot through vendor-service's consumer, so a slot is freed
+ * even if that event dead-letters.
  */
 export async function releaseBookingSlot(
   deps: Deps,
@@ -462,7 +470,10 @@ const paidKey = (booking: BookingRow) => `${booking.id}:paid`;
 
 /** The payment that arrived and is not yet confirmed onto its slot, if any (PR #136 review F1). */
 export const unchecked = (booking: BookingRow) =>
-  booking.settlements.find((s) => s.kind === "slot_check" && s.done !== true);
+  booking.settlements.find(
+    (s): s is Extract<Settlement, { kind: "slot_check" }> =>
+      s.kind === "slot_check" && s.done !== true,
+  );
 
 /**
  * Paid (the link's `payment.succeeded`, or its `hold.created`). The payment is recorded first, in
@@ -539,9 +550,13 @@ export async function confirmPaid(
     const marker = unchecked(booking);
     if (marker === undefined) return false;
     if (booking.status !== "AWAITING_PAYMENT") {
-      // Ended meanwhile (a cancel gave the payment back): nothing to confirm.
+      // Ended meanwhile: nothing to confirm. Every exit today gave the payment back under the
+      // booking's one refund key; one that did not (a later path) still gives it back here, before
+      // the marker closes (follow-up N4). The same key, so never twice.
       marker.done = true;
-      return false;
+      if (!closedBooking(booking)) return false;
+      refundAll(booking, "auto_cancelled", "the booking ended before it was confirmed");
+      return true;
     }
     let lost: boolean;
     if (deps.now() >= booking.slotStart.getTime()) {
@@ -557,6 +572,7 @@ export async function confirmPaid(
           const code = remoteCode(error);
           if (code !== undefined && SLOT_LOST.includes(code)) return "lost" as const;
           log.warn("slot check pending", { bookingId, code: code ?? "unknown" });
+          unconfirmedAlert(deps, marker.paidAt, bookingId, correlationId);
           return "retry" as const;
         },
       );
@@ -595,6 +611,29 @@ export async function confirmPaid(
     return false;
   });
   if (settled) await settleBooking(deps, bookingId, correlationId);
+}
+
+/** How long a paid booking may wait for its slot check before ops are told at error (N3). */
+const UNCONFIRMED_ALERT_MS = 15 * MINUTE;
+
+/**
+ * A paid booking still not confirmed onto its slot 15 minutes after payment (follow-up N3): logged
+ * at error, `paid_booking_unconfirmed`, ids only, once an hour from then (in the first minute of
+ * each hour past it, as the hold deadline's hourly line; nothing stored, so a sweep missed in that
+ * minute skips that hour's line).
+ */
+function unconfirmedAlert(
+  deps: Deps,
+  paidAt: string,
+  bookingId: string,
+  correlationId: string,
+): void {
+  const since = deps.now() - Date.parse(paidAt);
+  if (!(since >= UNCONFIRMED_ALERT_MS) || (since - UNCONFIRMED_ALERT_MS) % HOUR >= MINUTE) return;
+  deps.logger(correlationId).error("paid booking unconfirmed", {
+    code: "paid_booking_unconfirmed",
+    bookingId,
+  });
 }
 
 /**
@@ -649,7 +688,8 @@ const reasonKind = (by: string, to: string) =>
  * nothing. A cancel that keeps the customer's money (late) is made on the late-cancel PIN page
  * (D-079, D-166 item 17; not built yet), never from the chat: refused here. A confirmed cancel ends
  * the booking under its lock and gives the payment back after commit; `booking.cancelled` frees its
- * slot through vendor-service's consumer, so a cancel never waits on vendor-service.
+ * slot through vendor-service's consumer, and the slot is also released after commit, best effort
+ * (follow-up N1), so a cancel's commit never waits on vendor-service.
  */
 export async function cancelBooking(
   deps: Deps,
@@ -660,6 +700,7 @@ export async function cancelBooking(
   // A vendor's status event needs its staff and door (0029 `status_events_vendor`), which `cancel`
   // does not carry (PR #136 review F7): a pro cancels through its own path (order-booking B).
   if (input.by === "vendor") throw refuse("INVALID_TRANSITION");
+  let ended: BookingRow | undefined;
   const result = await withBooking(
     deps,
     input.refId,
@@ -674,7 +715,7 @@ export async function cancelBooking(
       if (terms.refundCents > 0) refundAll(booking, reasonKind(input.by, terms.to), input.reason);
       const marker = unchecked(booking);
       if (marker !== undefined) marker.done = true;
-      // No release here (PR #136 review F15): `booking.cancelled` frees the slot at vendor-service.
+      // The release is after commit (below), never in here (PR #136 review F15).
       await moveBooking(tx, deps.now, booking, terms.to, input.by);
       await cancelled(
         tx,
@@ -683,12 +724,16 @@ export async function cancelBooking(
         { by: input.by, reason: input.reason, refundCents: terms.refundCents, late: false },
         correlationId,
       );
+      ended = booking;
       const out = { cancelled: true, ...shown };
       return k === undefined ? out : recordKey(tx, k, out);
     },
     k,
   );
   if (result.cancelled) await settleBooking(deps, input.refId, correlationId);
+  // Also freed here, best effort (follow-up N1): if `booking.cancelled` dead-letters, the slot is
+  // still free. A failure is logged; the cancel stands.
+  if (ended !== undefined) await releaseBookingSlot(deps, ended, correlationId);
   return result;
 }
 
@@ -778,7 +823,7 @@ export async function bookingDeadline(
   }
   try {
     const ended = await withBooking(deps, booking.id, async (tx, locked) => {
-      if (!PAID.includes(locked.status)) return false;
+      if (!PAID.includes(locked.status)) return undefined;
       const reason = "the booking could not go ahead in time";
       refundAll(locked, "auto_cancelled", reason);
       const to = locked.status === "BOOKED" ? "CANCELLED" : "VENDOR_CANCELLED";
@@ -790,11 +835,13 @@ export async function bookingDeadline(
         { by: "system", reason, refundCents: locked.totals.totalCents, late: false },
         correlationId,
       );
-      return true;
+      return locked;
     });
-    if (ended) {
+    if (ended !== undefined) {
       log.error("hold deadline", { code: "hold_deadline_cancelled", bookingId: booking.id });
       await settleBooking(deps, booking.id, correlationId);
+      // After commit, best effort, as a cancel's (follow-up N1).
+      await releaseBookingSlot(deps, ended, correlationId);
     }
   } catch {
     log.error("hold deadline", { code: "hold_deadline_failed", bookingId: booking.id });

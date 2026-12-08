@@ -216,14 +216,46 @@ describe("the slot released after the booking ends (F8; PR #136 review F14, F15)
     ).toBe(true);
   });
 
-  it("a cancel never calls vendor-service: booking.cancelled frees the slot there (F15)", async () => {
+  it("vendor-service down at a cancel (N1): the cancel commits, the failed release is logged", async () => {
     const t = setup();
     const d = await booked(t);
     t.control.releaseRefusal = "UNAVAILABLE";
     expect(await cancel(t, d, "user", true)).toMatchObject({ cancelled: true });
     expect(booking(t, d.draftId).status).toBe("CANCELLED");
-    expect(releases(t)).toEqual([]);
     expect(t.events("booking.cancelled")).toHaveLength(1);
+    expect(refunds(t)).toHaveLength(1);
+    // Asked (the client's same-key retry included), each naming the slot and the booking.
+    expect(releases(t).length).toBeGreaterThan(0);
+    expect(
+      releases(t).every((r) => r["slotId"] === t.control.slotId && r["bookingId"] === d.draftId),
+    ).toBe(true);
+    expect(messages(t, "slot release failed")).toEqual([
+      expect.objectContaining({ level: "warn", bookingId: d.draftId }),
+    ]);
+  });
+
+  it("a cancel releases the slot after its commit, under a key of its own (N1)", async () => {
+    const t = setup();
+    const d = await booked(t);
+    const seen: string[] = [];
+    const vendors = t.deps.clients.vendors as unknown as {
+      releaseSlot: (...a: unknown[]) => unknown;
+    };
+    const inner = vendors.releaseSlot.bind(vendors);
+    vendors.releaseSlot = (...a: unknown[]) => {
+      seen.push(booking(t, d.draftId).status, String(t.events("booking.cancelled").length));
+      return inner(...a);
+    };
+    await cancel(t, d, "user", true);
+    // Committed (CANCELLED, its event in the outbox) before vendor-service was asked.
+    expect(seen).toEqual(["CANCELLED", "1"]);
+    expect(releases(t)).toEqual([
+      expect.objectContaining({ slotId: t.control.slotId, bookingId: d.draftId }),
+    ]);
+    expect(String(releases(t)[0]?.["idempotencyKey"]).startsWith(`${d.draftId}:release:`)).toBe(
+      true,
+    );
+    expect(messages(t, "slot release failed")).toEqual([]);
   });
 });
 
@@ -409,8 +441,8 @@ describe("the slot checked before BOOKED; a paid booking survives a vendor-servi
 
   it("paid but unchecked, then the customer's cancel replayed under the flag off still refunds (payment safety is never gated)", async () => {
     const t = setup();
-    t.deps.bookingsLifecycle = false;
     const d = await awaiting(t);
+    t.deps.bookingsLifecycle = false;
     t.control.holdRefusal = "UNAVAILABLE";
     await pay(t, d);
     t.advance(31 * MINUTE);
@@ -677,8 +709,10 @@ describe("D-165's hold deadline for bookings", () => {
     expect(refunds(t)).toEqual([
       expect.objectContaining({ amountCents: d.totals.totalCents, reasonKind: "auto_cancelled" }),
     ]);
-    // booking.cancelled frees the slot at vendor-service (F15).
-    expect(releases(t)).toEqual([]);
+    // Released after the commit as well, best effort (N1).
+    expect(releases(t)).toEqual([
+      expect.objectContaining({ slotId: t.control.slotId, bookingId: d.draftId }),
+    ]);
     expect(t.events("booking.cancelled").map((e) => e.data)).toEqual([
       expect.objectContaining({ by: "system", refundCents: d.totals.totalCents, late: false }),
     ]);
@@ -740,8 +774,8 @@ describe("D-165's hold deadline for bookings", () => {
 
   it("off (BOOKINGS_LIFECYCLE_ENABLED false): a booking is not ended by it (F10)", async () => {
     const t = setup();
-    t.deps.bookingsLifecycle = false;
     const d = await booked(t);
+    t.deps.bookingsLifecycle = false;
     t.advance(HOLD_CANCEL_AFTER_MS + HOUR);
     await t.h.runDue(SWEEP);
     expect(booking(t, d.draftId).status).toBe("BOOKED");
@@ -794,8 +828,8 @@ describe("erasure (§22)", () => {
 
   it("off (F10): a booking's snapshot is kept and the erasure not answered", async () => {
     const t = setup();
-    t.deps.bookingsLifecycle = false;
     const d = await awaiting(t);
+    t.deps.bookingsLifecycle = false;
     await t.h.runDue(SWEEP);
     t.advance(30 * MINUTE + 1);
     await t.h.runDue(SWEEP);
@@ -825,15 +859,154 @@ describe("BOOKINGS_LIFECYCLE_ENABLED off (PR #136 review F10)", () => {
 
   it("a booking's cancel is NOT_FOUND, as before; payment safety still runs", async () => {
     const t = setup();
-    t.deps.bookingsLifecycle = false;
     const d = await booked(t);
+    const lost = await awaiting(t, far(t));
+    t.deps.bookingsLifecycle = false;
     expect((await refusal(cancel(t, d, "user", true))).code).toBe("NOT_FOUND");
     expect(booking(t, d.draftId).status).toBe("BOOKED");
-    const lost = await awaiting(t, far(t));
     t.control.holdRefusal = "SLOT_TAKEN";
     await pay(t, lost);
     expect(booking(t, lost.draftId).status).toBe("CANCELLED");
     expect(refunds(t)).toHaveLength(1);
+  });
+});
+
+describe("no new booking with BOOKINGS_LIFECYCLE_ENABLED off (N2): one that could not be cancelled", () => {
+  it("off: createBookingDraft is UNAVAILABLE before anything is asked or written", async () => {
+    const t = setup();
+    t.deps.bookingsLifecycle = false;
+    expect((await refusal(bookingDraft(t))).code).toBe("UNAVAILABLE");
+    expect(t.memory.state.bookings).toEqual([]);
+    expect(t.calls(t.fakes.catalogue, "getService")).toEqual([]);
+    expect(t.calls(t.fakes.vendors, "getAvailability")).toEqual([]);
+    expect(messages(t, "undeclared refusal")).toEqual([]);
+  });
+
+  it("off: a YES to a draft made before is UNAVAILABLE, no slot held and no link made", async () => {
+    const t = setup();
+    const d = await bookingDraft(t);
+    t.deps.bookingsLifecycle = false;
+    expect((await refusal(t.h.requestBookingConfirmation(yes(d), meta()))).code).toBe(
+      "UNAVAILABLE",
+    );
+    expect(holds(t)).toEqual([]);
+    expect(t.calls(t.fakes.wallet, "createPaymentLink")).toEqual([]);
+    expect(booking(t, d.draftId).status).toBe("SUMMARY_SHOWN");
+  });
+
+  it("on: a draft and its YES go ahead", async () => {
+    const t = setup();
+    const d = await awaiting(t);
+    expect(booking(t, d.draftId).status).toBe("AWAITING_PAYMENT");
+  });
+
+  it("off: a booking paid before is still checked onto its slot (payment safety)", async () => {
+    const t = setup();
+    const d = await awaiting(t);
+    t.deps.bookingsLifecycle = false;
+    await pay(t, d);
+    expect(booking(t, d.draftId).status).toBe("BOOKED");
+  });
+});
+
+describe("a paid booking long unconfirmed is an error for ops (N3)", () => {
+  it("after 15 minutes paid-but-unchecked: logged at error once an hour, ids only", async () => {
+    const t = setup();
+    const d = await awaiting(t);
+    t.control.holdRefusal = "UNAVAILABLE";
+    await pay(t, d);
+    const alerts = () => coded(t, "paid_booking_unconfirmed");
+    // Each minute's sweep, to 15 minutes less 1 ms: nothing at error.
+    for (let m = 1; m < 15; m++) {
+      t.advance(MINUTE);
+      await t.h.runDue(SWEEP);
+    }
+    t.advance(MINUTE - 1);
+    await t.h.runDue(SWEEP);
+    expect(alerts()).toEqual([]);
+    t.advance(1);
+    await t.h.runDue(SWEEP);
+    expect(alerts()).toHaveLength(1);
+    const [alert] = alerts();
+    expect(alert).toMatchObject({
+      level: "error",
+      code: "paid_booking_unconfirmed",
+      bookingId: d.draftId,
+    });
+    // Ids only: nothing of the customer, the amount or the slot.
+    const { level, message, code, bookingId, ...rest } = must(alert);
+    expect([level, message, code, bookingId]).toEqual([
+      "error",
+      "paid booking unconfirmed",
+      "paid_booking_unconfirmed",
+      d.draftId,
+    ]);
+    expect(Object.keys(rest).sort()).toEqual(["correlationId", "service", "time"]);
+    // Every minute of the next hour: still once.
+    for (let m = 1; m < 60; m++) {
+      t.advance(MINUTE);
+      await t.h.runDue(SWEEP);
+    }
+    expect(alerts()).toHaveLength(1);
+    t.advance(MINUTE);
+    await t.h.runDue(SWEEP);
+    expect(alerts()).toHaveLength(2);
+  });
+
+  it("confirmed within 15 minutes: never at error", async () => {
+    const t = setup();
+    const d = await awaiting(t);
+    t.control.holdRefusal = "UNAVAILABLE";
+    await pay(t, d);
+    t.advance(10 * MINUTE);
+    await t.h.runDue(SWEEP);
+    t.control.holdRefusal = undefined;
+    await t.h.runDue(SWEEP);
+    expect(booking(t, d.draftId).status).toBe("BOOKED");
+    t.advance(HOUR);
+    await t.h.runDue(SWEEP);
+    expect(coded(t, "paid_booking_unconfirmed")).toEqual([]);
+  });
+});
+
+describe("paid, then ended by a path that gave nothing back (N4): the payment still goes back once", () => {
+  it("an ended booking with its payment unchecked and no refund: the whole payment back under {id}:refund", async () => {
+    const t = setup();
+    const d = await awaiting(t);
+    t.control.holdRefusal = "UNAVAILABLE";
+    await pay(t, d);
+    // A later exit path that ends the booking and forgets the refund, simulated on the row.
+    const row = booking(t, d.draftId);
+    row.status = "CANCELLED";
+    expect(row.settlements.some((s) => s.kind === "refund")).toBe(false);
+    t.control.holdRefusal = undefined;
+    await t.h.runDue(SWEEP);
+    expect(refunds(t)).toEqual([
+      expect.objectContaining({
+        refId: d.draftId,
+        amountCents: d.totals.totalCents,
+        idempotencyKey: `${d.draftId}:refund`,
+      }),
+    ]);
+    expect(booking(t, d.draftId).settlements.every((s) => s.done === true)).toBe(true);
+    expect(booking(t, d.draftId).status).toBe("CANCELLED");
+    await t.h.runDue(SWEEP);
+    expect(refunds(t)).toHaveLength(1);
+  });
+
+  it("one that did give it back: still one refund, under the same key", async () => {
+    const t = setup();
+    const d = await awaiting(t);
+    t.control.holdRefusal = "UNAVAILABLE";
+    await pay(t, d);
+    await cancel(t, d, "user", true);
+    // The marker left open, as a path that closed it late would.
+    const marker = must(booking(t, d.draftId).settlements.find((s) => s.kind === "slot_check"));
+    delete marker.done;
+    t.control.holdRefusal = undefined;
+    await t.h.runDue(SWEEP);
+    expect(refunds(t)).toHaveLength(1);
+    expect(booking(t, d.draftId).settlements.filter((s) => s.kind === "refund")).toHaveLength(1);
   });
 });
 

@@ -267,6 +267,8 @@ export default defineConfig({
                 TAX_RATES_UNCONFIRMED: taxTable(),
                 // Made up for this run: the hand-over needs one (D-127 item 5).
                 PICKUP_ATTEMPT_KEY: randomBytes(24).toString("hex"),
+                // As staging: with it off no booking can be drafted (D-173, follow-up N2).
+                BOOKINGS_LIFECYCLE_ENABLED: "true",
               },
             }),
             name: "heydovo-order-booking-service-bundle",

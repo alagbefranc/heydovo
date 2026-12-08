@@ -116,10 +116,12 @@ async function step(
 
 /**
  * Each booking the sweep has work on: its wallet steps not taken yet (src/bookings.ts
- * `settleBooking`); D-165's hold deadline (`bookingDeadline`); and a summary or payment link past
- * its time (§5): EXPIRED, re-checked under the lock (a mark or a payment meanwhile wins), with the
- * slot it holds freed in the same transaction (F8; vendor-service down: not expired, the next sweep
- * tries again).
+ * `settleBooking`); a payment not yet checked onto its slot (`confirmPaid`, never behind the flag);
+ * D-165's hold deadline (`bookingDeadline`, behind BOOKINGS_LIFECYCLE_ENABLED); and a summary or
+ * payment link past its time (§5): EXPIRED, re-checked under the lock (a mark or a payment
+ * meanwhile wins), then, after that commit, the slot it holds released at vendor-service on a best
+ * effort basis (`releaseBookingSlot`; PR #136 review F15: vendor-service down, it is EXPIRED all the
+ * same, the failure logged, and the hold lapses by itself).
  */
 async function expireBookings(
   deps: Deps,
