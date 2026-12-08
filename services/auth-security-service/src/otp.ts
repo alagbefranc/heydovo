@@ -125,6 +125,9 @@ export const LINK_OTP_PURPOSE: Partial<Record<LinkPurpose, OtpPurposeName>> = {
   unfreeze: "unfreeze",
   // The factor page's texted code (D-081 C19): a re-check of the phone, as before a spend.
   factor: "reverify",
+  // A higher final price (D-166): the first-spend re-check, as on `pin_approve`. Never
+  // `late_cancel`, which asks for no code (D-169 L5).
+  final_price: "reverify",
 };
 
 /** Purposes whose action is refused while Frozen (§18), so their code is too. Never `unfreeze`. */
@@ -135,6 +138,7 @@ const FROZEN_REFUSES: ReadonlySet<LinkPurpose> = new Set<LinkPurpose>([
   "pin_reset",
   "muse_link",
   "factor",
+  "final_price",
 ]);
 
 export type OtpSettings = Settings["otp"];

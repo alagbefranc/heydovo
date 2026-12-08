@@ -55,8 +55,8 @@ import { emailHasherFromConfig } from "./email-hash";
  *   approveStaffAction
  * - WalletApi (wallet-payments-service): redeemApproval, redeemStaffApprovals, createSecureLink
  *   (topup, pay_link, vault), redeemVaultPass and getVaultChangeState (D-156)
- * - OrderBookingApi (order-booking-service): getSpendAllowance, createSecureLink (pin_approve, track),
- *   createVendorActionLink (ready)
+ * - OrderBookingApi (order-booking-service): getSpendAllowance, createSecureLink (pin_approve, track,
+ *   final_price, late_cancel), consumeSecureLinks (D-169 M2), createVendorActionLink (ready)
  * - AgentApi (agent-orchestrator, D-128 item 2; packages/contracts AUTH_AGENT_ENTRYPOINT):
  *   createSecureLink (setup, pin_reset, not_me, unfreeze, factor only), getCommandPolicy,
  *   recordCommandSignal, issueActionCode, verifyActionCode
@@ -410,9 +410,14 @@ export class OrderBookingApi extends WorkerEntrypoint<Env> {
     return handlersFor(this.env).getSpendAllowance(input, meta);
   }
 
-  /** `pin_approve` and `track`. */
+  /** `pin_approve`, `track`, and the booking pages' `final_price` and `late_cancel` (D-166). */
   async createSecureLink(input: unknown, meta: unknown): Promise<unknown> {
     return handlersFor(this.env).createSecureLink("order-booking-service")(input, meta);
+  }
+
+  /** D-169 M2: a booking's answered price uses up its `final_price` links. */
+  async consumeSecureLinks(input: unknown, meta: unknown): Promise<unknown> {
+    return handlersFor(this.env).consumeSecureLinks(input, meta);
   }
 
   /** Slice 5: the vendor's ready link (D-081 C10). */

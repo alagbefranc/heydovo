@@ -21,6 +21,8 @@ export interface LinkRow {
   refType: RefType | undefined;
   refId: string | undefined;
   amountCents: number | undefined;
+  /** The bound summary hash (`pin_approve` and the booking pages); `LinkView` shows a `final_price` one. */
+  summaryHash?: string | undefined;
   expiresAt: Date;
   usedAt: Date | undefined;
   /** Set when the link was created to need a one-time code (src/links.ts adds the rules). */

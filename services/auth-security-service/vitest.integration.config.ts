@@ -97,6 +97,8 @@ export default defineConfig({
             AGENT_API: { name: "heydovo-auth-security-service", entrypoint: "AgentApi" },
             // The secure page's methods, as api-gateway reaches them (startOtp, D-142 item 1).
             SECURE_PAGES: { name: "heydovo-auth-security-service", entrypoint: "SecurePagesApi" },
+            // order-booking's one binding (the booking pages' links, consumeSecureLinks; D-169).
+            ORDER_BOOKING: { name: "heydovo-auth-security-service", entrypoint: "OrderBookingApi" },
             CAPTURE: () => Response.json({ telnyx, printed, lanes }),
             // The default export, for its cron (the outbox publisher).
             AUTH_WORKER: { name: "heydovo-auth-security-service" },

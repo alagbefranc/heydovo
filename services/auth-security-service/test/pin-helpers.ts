@@ -221,9 +221,9 @@ export function memoryPinStore(
         refId: link.refId,
         amountCents: link.amountCents,
         summaryHash:
-          link.purpose === "pin_approve"
-            ? (pins.summaryHashes.get(link.id) ?? SUMMARY_HASH)
-            : undefined,
+          pins.summaryHashes.get(link.id) ??
+          link.summaryHash ??
+          (link.purpose === "pin_approve" ? SUMMARY_HASH : undefined),
       });
     },
     insertApproval(approval) {
@@ -396,6 +396,7 @@ export function memoryPinStore(
         refType: link.refType,
         refId: link.refId,
         amountCents: link.amountCents,
+        summaryHash: link.summaryHash,
         expiresAt,
         usedAt: undefined,
         otpRequired: false,
@@ -428,6 +429,31 @@ export function memoryPinStore(
             idempotencyKey: meta?.idempotencyKey,
             createdAt: meta?.createdAt ?? new Date(now()),
             voidedAt: new Date(now()),
+          });
+          count += 1;
+        }
+      }
+      return Promise.resolve(count);
+    },
+    endRefLinks(userId, purpose, refType, refId, voided) {
+      // As LINKS_REF_END_SQL: live, unused links of that user, purpose and ref.
+      let count = 0;
+      for (const row of store.links) {
+        if (
+          row.userId === userId &&
+          row.purpose === purpose &&
+          row.refType === refType &&
+          row.refId === refId &&
+          row.usedAt === undefined &&
+          row.expiresAt.getTime() > now()
+        ) {
+          row.usedAt = new Date(now());
+          const meta = pins.linkMeta.get(row.id);
+          pins.linkMeta.set(row.id, {
+            issuedBy: meta?.issuedBy,
+            idempotencyKey: meta?.idempotencyKey,
+            createdAt: meta?.createdAt ?? new Date(now()),
+            voidedAt: voided ? new Date(now()) : undefined,
           });
           count += 1;
         }

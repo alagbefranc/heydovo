@@ -47,7 +47,7 @@ Implemented in auth-security-service (customers, links, checks), Supabase Auth (
 
 **Lost phone or new number**: a message from a new number is a new person. There is no wallet balance to move (D-089); saved cards and Dovo Points stay with the account after the usual new-number checks (D-091 item 6).
 
-**Link sessions**: secure links are the only customer web "sessions". 256-bit token, single use (except `track`, and `vault` for its 15 minutes, D-156 item 3), purpose-bound, short TTL (docs/ALGORITHMS.md §8). No cookies beyond what Turnstile and Stripe need.
+**Link sessions**: secure links are the only customer web "sessions". 256-bit token, single use (except `track`, and `vault` for its 15 minutes, D-156 item 3), purpose-bound, short TTL (docs/ALGORITHMS.md §8). The trades bookings' pages (D-169, D-170): `final_price` lives 24 hours, is used up by order-booking once the price is answered or its wait ends (`consumeSecureLinks`), and a newer price's link voids the older; `late_cancel` lives 30 minutes; both are refused while Frozen and voided by a freeze. A `final_price` PIN is the first-spend code's spend only when the price is higher; a `late_cancel` PIN never asks for the code. No cookies beyond what Turnstile and Stripe need.
 
 ## 3. Vendor staff
 - **Sign-up**: the owner creates a Supabase account in the vendor portal with email + password, verifies the email and enrols TOTP (AAL2) before applying. Sign-up has Turnstile and rate limits per IP and per email, and an account can have only one open application.
