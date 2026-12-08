@@ -66,7 +66,13 @@ const EXPECTED: Record<string, readonly string[]> = {
     "redeemVaultPass",
   ],
   // Slice 5: order-booking's ready link joins its entrypoint (D-085 reading 3).
-  OrderBookingApi: ["createSecureLink", "createVendorActionLink", "getSpendAllowance"],
+  // D-169 M2: order-booking uses up a booking's final_price links (consumeSecureLinks).
+  OrderBookingApi: [
+    "consumeSecureLinks",
+    "createSecureLink",
+    "createVendorActionLink",
+    "getSpendAllowance",
+  ],
   // D-128 item 2: agent-orchestrator's, exactly the contract's AUTH_AGENT_ENTRYPOINT.
   AgentApi: [...AUTH_AGENT_ENTRYPOINT.methods].sort(),
 };

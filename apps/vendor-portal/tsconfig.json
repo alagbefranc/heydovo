@@ -1,4 +1,31 @@
 {
   "extends": "@heydovo/config/tsconfig/base.json",
-  "include": ["src"]
+  "compilerOptions": {
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx",
+    "types": ["node"],
+    "allowJs": false,
+    "incremental": true,
+    "esModuleInterop": true,
+    "plugins": [
+      {
+        "name": "next"
+      }
+    ]
+  },
+  "include": [
+    "src",
+    "test",
+    "e2e",
+    "e2e-real",
+    "next.config.ts",
+    "worker.ts",
+    "open-next.config.ts",
+    "playwright.config.ts",
+    "vitest.config.ts",
+    ".next/types/**/*.ts",
+    "playwright.real.config.ts",
+    "playwright.vault-off.config.ts"
+  ],
+  "exclude": ["node_modules", ".next", ".open-next"]
 }

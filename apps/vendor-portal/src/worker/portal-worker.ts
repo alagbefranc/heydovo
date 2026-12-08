@@ -1,0 +1,617 @@
+import { localeFromAcceptLanguage } from "../lib/locale";
+import {
+  FALLBACK_HTML_CSP,
+  NON_HTML_CSP,
+  PAGE_HEADERS,
+  STATIC_SECURITY_HEADERS,
+} from "../lib/security-headers";
+import { checkBuildStamp, stampMismatchResponse } from "./build-stamp";
+import {
+  ACCESS_MAX_AGE_S,
+  COOKIES,
+  PENDING_MAX_AGE_S,
+  SEEN_MAX_AGE_S,
+  clearCookie,
+  idleDeadline,
+  isAal2,
+  readCookies,
+  readRefresh,
+  refreshCookie,
+  sameOrigin,
+  setCookie,
+  tokenClaims,
+} from "./session";
+import { type AuthCode, type SupabaseAuth, type Tokens, createAuth } from "./supabase-auth";
+
+/**
+ * The vendor portal's Worker (D-167), wrapping OpenNext's:
+ * - `/auth/sign-in`, `/auth/verify`, `/auth/sign-out`: Supabase Auth by fetch (src/worker/
+ *   supabase-auth.ts). The tokens go only into the `__Host-` cookies (src/worker/session.ts); an
+ *   AAL1 token never becomes a session (docs/AUTH.md §3).
+ * - `/api/<service>/<method>`, only the routes in API_ROUTES: the access token from the cookie (or a
+ *   fresh one from the refresh token) as `Authorization: Bearer`, through the API_GATEWAY service
+ *   binding. The browser's cookies never reach the gateway.
+ * - Every POST must come from this exact origin (CSRF), before anything else runs.
+ * - `/auth/*` is rate limited (Workers rate limiting): every request per client IP, sign-in per
+ *   account (a hash of the email), each code attempt per pending session; and 5 wrong codes end
+ *   the pending session at Supabase (the vendor signs in again). A missing limiter fails closed.
+ * - Pages: GET and HEAD only; `/` to the browser's language; a signed-out visit to sign-in; the
+ *   code step only after the password step. A link from another site arrives without the
+ *   SameSite=Strict cookies, so that visit is bounced once through this origin (bouncePage). The
+ *   redirects are for the person; the API enforces access whatever they are.
+ * - The idle clock (12 h) restarts on every API call the person makes, not on background polling:
+ *   a call carrying `X-VP-Background: 1` (slice 2's inbox polling) keeps the deadline it had.
+ * Every response carries the security headers, and only the cookies set here. A refusal is logged
+ * with its code and the requestId the page shows, never with personal data.
+ */
+
+export interface FetchWorker<Env, Ctx> {
+  fetch(request: Request, env: Env, ctx: Ctx): Promise<Response>;
+}
+
+export interface Fetcher {
+  fetch(request: Request): Promise<Response>;
+}
+
+/**
+ * ENVIRONMENT must equal the build stamp. API_GATEWAY: the service binding to api-gateway (the
+ * portal's only server-side binding, docs/ENV.md). SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY: the
+ * project's origin and public key, plain vars (public values, D-167).
+ */
+export interface PortalEnv {
+  ENVIRONMENT?: unknown;
+  API_GATEWAY?: Fetcher;
+  SUPABASE_URL?: unknown;
+  SUPABASE_PUBLISHABLE_KEY?: unknown;
+  /** Every `/auth/*` request, per client IP. */
+  VP_AUTH_IP_LIMIT?: RateLimit;
+  /** Sign-in, per account (SHA-256 of the email). */
+  VP_AUTH_ACCOUNT_LIMIT?: RateLimit;
+  /** Code attempts, per pending session. */
+  VP_AUTH_CODE_LIMIT?: RateLimit;
+}
+
+/** A Workers rate limiting binding. */
+export interface RateLimit {
+  limit(options: { key: string }): Promise<{ success: boolean }>;
+}
+
+/** Wrong codes on one pending step before it ends and the vendor signs in again. */
+export const MAX_CODE_TRIES = 5;
+/** The background-call marker (M2): this call is not the person acting. */
+export const BACKGROUND_HEADER = "x-vp-background";
+
+/** The API routes the page may call, slice by slice (slice 1: the store's name and status). */
+export const API_ROUTES: ReadonlySet<string> = new Set(["/api/vendor-service/getVendor"]);
+
+const LANGS = ["en", "fr"] as const;
+type Lang = (typeof LANGS)[number];
+const AUTH_PATHS = new Set(["/auth/sign-in", "/auth/verify", "/auth/sign-out"]);
+/** A token this close to expiry is refreshed before it is sent. */
+const REFRESH_EARLY_S = 60;
+const MAX_BODY_BYTES = 16 * 1024;
+
+const STATUS: Readonly<
+  Record<
+    | AuthCode
+    | "FORBIDDEN"
+    | "NOT_FOUND"
+    | "VALIDATION_FAILED"
+    | "TWO_FACTOR_REQUIRED"
+    | "TOO_MANY_CODES",
+    number
+  >
+> = {
+  INVALID_CREDENTIALS: 401,
+  CODE_INVALID: 400,
+  CAPTCHA_FAILED: 400,
+  RATE_LIMITED: 429,
+  SESSION_INVALID: 401,
+  UNAVAILABLE: 503,
+  FORBIDDEN: 403,
+  NOT_FOUND: 404,
+  VALIDATION_FAILED: 400,
+  TWO_FACTOR_REQUIRED: 403,
+  TOO_MANY_CODES: 429,
+};
+
+function errorResponse(code: keyof typeof STATUS, cookies: string[] = []): Response {
+  const res = Response.json(
+    { error: { code, requestId: crypto.randomUUID() } },
+    { status: STATUS[code], headers: { "Cache-Control": "no-store" } },
+  );
+  for (const c of cookies) res.headers.append("Set-Cookie", c);
+  return res;
+}
+
+function okResponse(body: unknown, cookies: string[]): Response {
+  const res = Response.json(body, { headers: { "Cache-Control": "no-store" } });
+  for (const c of cookies) res.headers.append("Set-Cookie", c);
+  return res;
+}
+
+const ALL_CLEARED = [COOKIES.access, COOKIES.refresh, COOKIES.pending].map(clearCookie);
+
+function sessionCookies(tokens: Tokens): string[] {
+  return [
+    setCookie(COOKIES.access, tokens.accessToken, ACCESS_MAX_AGE_S),
+    refreshCookie(tokens.refreshToken, idleDeadline()),
+  ];
+}
+
+/** Undefined when the limiter lets the request through; a refusal code otherwise. */
+async function limited(limiter: RateLimit | undefined, key: string): Promise<AuthCode | undefined> {
+  if (limiter === undefined) return "UNAVAILABLE";
+  try {
+    return (await limiter.limit({ key })).success ? undefined : "RATE_LIMITED";
+  } catch {
+    return "UNAVAILABLE";
+  }
+}
+
+const IPV4 = /^(?:\d{1,3}\.){3}\d{1,3}$/;
+
+/**
+ * The client's IP as a rate-limit key, when Cloudflare's edge vouches for it (`request.cf` set):
+ * an IPv4 address as is, an IPv6 one by its /64 (one subscriber's whole range).
+ */
+export function clientIpKey(request: Request): string | undefined {
+  if ((request as { cf?: unknown }).cf === undefined) return undefined;
+  let ip = request.headers.get("cf-connecting-ip")?.trim().toLowerCase() ?? "";
+  if (ip === "" || ip.length > 45) return undefined;
+  const mapped = /^::ffff:(.+)$/.exec(ip)?.[1];
+  if (mapped !== undefined && IPV4.test(mapped)) ip = mapped;
+  if (IPV4.test(ip)) return `ip|${ip}`;
+  const halves = ip.split("::");
+  if (halves.length > 2 || ip.includes(".")) return undefined;
+  const head = halves[0] === undefined || halves[0] === "" ? [] : halves[0].split(":");
+  const tail = halves[1] === undefined || halves[1] === "" ? [] : halves[1].split(":");
+  const zeros = 8 - head.length - tail.length;
+  if (halves.length === 1 ? zeros !== 0 : zeros < 1) return undefined;
+  const groups = [...head, ...Array<string>(zeros).fill("0"), ...tail];
+  if (!groups.every((g) => /^[0-9a-f]{1,4}$/.test(g))) return undefined;
+  return `ip|${groups
+    .slice(0, 4)
+    .map((g) => g.replace(/^0+(?=.)/, ""))
+    .join(":")}::/64`;
+}
+
+async function accountKey(email: string): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(email.trim().toLowerCase()),
+  );
+  const hex = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return `account|${hex}`;
+}
+
+/**
+ * The response with every security header, a CSP where it has none, and only `cookies` as
+ * cookies: a cookie from Next.js or the gateway never reaches the browser.
+ */
+export function secureResponse(response: Response, cookies: readonly string[] = []): Response {
+  if (response.status === 101) return response;
+  const headers = new Headers(response.headers);
+  headers.delete("Set-Cookie");
+  for (const [name, value] of Object.entries({ ...STATIC_SECURITY_HEADERS, ...PAGE_HEADERS })) {
+    headers.set(name, value);
+  }
+  if (!headers.has("Content-Security-Policy")) {
+    const isHtml = (headers.get("Content-Type") ?? "").toLowerCase().includes("text/html");
+    headers.set("Content-Security-Policy", isHtml ? FALLBACK_HTML_CSP : NON_HTML_CSP);
+  }
+  for (const c of cookies) headers.append("Set-Cookie", c);
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
+/**
+ * The request api-gateway gets: the same path and body, and only the headers it needs (the page's
+ * Origin, which the gateway checks against the vendor portal's origin; the content type; the
+ * bearer). The browser's cookies and anything else it sent stay here.
+ */
+export function gatewayRequest(
+  browser: Request,
+  path: string,
+  accessToken: string,
+  body: string,
+): Request {
+  const headers = new Headers({
+    "content-type": "application/json",
+    authorization: `Bearer ${accessToken}`,
+  });
+  const origin = browser.headers.get("origin");
+  if (origin !== null) headers.set("origin", origin);
+  return new Request(new URL(path, browser.url), { method: "POST", headers, body });
+}
+
+/** The body as text, counted in bytes as it arrives; undefined (the rest unread) past the cap. */
+async function readText(request: Request): Promise<string | undefined> {
+  if (request.body === null) return "";
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > MAX_BODY_BYTES) {
+      await reader.cancel();
+      return undefined;
+    }
+    chunks.push(value);
+  }
+  const all = new Uint8Array(size);
+  let at = 0;
+  for (const chunk of chunks) {
+    all.set(chunk, at);
+    at += chunk.byteLength;
+  }
+  return new TextDecoder().decode(all);
+}
+
+async function readJson(request: Request): Promise<Record<string, unknown> | undefined> {
+  const text = await readText(request);
+  if (text === undefined) return undefined;
+  try {
+    const value: unknown = JSON.parse(text);
+    return typeof value === "object" && value !== null && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const str = (v: unknown, max: number): string | undefined =>
+  typeof v === "string" && v.length > 0 && v.length <= max ? v : undefined;
+
+/** The pending (AAL1) step: tokens and the factor, packed into one cookie value. */
+interface Pending {
+  a: string;
+  r: string;
+  f: string;
+  /** Wrong codes so far. */
+  n?: number;
+}
+
+function packPending(p: Pending): string {
+  return btoa(JSON.stringify(p)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function unpackPending(value: string | undefined): Pending | undefined {
+  if (value === undefined || value === "") return undefined;
+  try {
+    const p: unknown = JSON.parse(atob(value.replace(/-/g, "+").replace(/_/g, "/")));
+    if (typeof p !== "object" || p === null) return undefined;
+    const { a, r, f, n } = p as Record<string, unknown>;
+    if (typeof a !== "string" || typeof r !== "string" || typeof f !== "string") return undefined;
+    return typeof n === "number" && Number.isInteger(n) && n >= 0 ? { a, r, f, n } : { a, r, f };
+  } catch {
+    return undefined;
+  }
+}
+
+function authFor(env: PortalEnv): SupabaseAuth | undefined {
+  const url = env.SUPABASE_URL;
+  const key = env.SUPABASE_PUBLISHABLE_KEY;
+  if (typeof url !== "string" || typeof key !== "string" || url === "" || key === "") {
+    return undefined;
+  }
+  return createAuth({ url, publishableKey: key });
+}
+
+async function signIn(request: Request, env: PortalEnv): Promise<Response> {
+  const body = await readJson(request);
+  const email = str(body?.["email"], 320);
+  const password = str(body?.["password"], 1024);
+  const captcha = str(body?.["turnstileToken"], 4096);
+  if (email === undefined || password === undefined || captcha === undefined) {
+    return errorResponse("VALIDATION_FAILED");
+  }
+  const auth = authFor(env);
+  if (auth === undefined) return errorResponse("UNAVAILABLE");
+  const refused = await limited(env.VP_AUTH_ACCOUNT_LIMIT, await accountKey(email));
+  if (refused !== undefined) return errorResponse(refused);
+  const signedIn = await auth.password(email, password, captcha);
+  if (!signedIn.ok) return errorResponse(signedIn.code);
+  const factor = await auth.factorId(signedIn.accessToken);
+  if (!factor.ok) {
+    // The password step made a session that nothing will use: it ends now.
+    await auth.logout(signedIn.accessToken);
+    return errorResponse(factor.code === "SESSION_INVALID" ? "UNAVAILABLE" : factor.code);
+  }
+  if (factor.factorId === undefined) {
+    // No authenticator: the password alone never opens the portal (AAL1 refused).
+    await auth.logout(signedIn.accessToken);
+    return errorResponse("TWO_FACTOR_REQUIRED", [clearCookie(COOKIES.pending)]);
+  }
+  const pending = packPending({
+    a: signedIn.accessToken,
+    r: signedIn.refreshToken,
+    f: factor.factorId,
+  });
+  return okResponse({ next: "code" }, [setCookie(COOKIES.pending, pending, PENDING_MAX_AGE_S)]);
+}
+
+async function verify(
+  request: Request,
+  env: PortalEnv,
+  cookies: Map<string, string>,
+): Promise<Response> {
+  const pending = unpackPending(cookies.get(COOKIES.pending));
+  if (pending === undefined)
+    return errorResponse("SESSION_INVALID", [clearCookie(COOKIES.pending)]);
+  const body = await readJson(request);
+  const code = body?.["code"];
+  if (typeof code !== "string" || !/^\d{6}$/.test(code)) return errorResponse("CODE_INVALID");
+  const auth = authFor(env);
+  if (auth === undefined) return errorResponse("UNAVAILABLE");
+  const tooMany = async (): Promise<Response> => {
+    // The pending session ends at Supabase too, so a kept copy of the cookie is worth nothing.
+    await auth.logout(pending.a);
+    return errorResponse("TOO_MANY_CODES", [clearCookie(COOKIES.pending)]);
+  };
+  const refused = await limited(
+    env.VP_AUTH_CODE_LIMIT,
+    `code|${tokenClaims(pending.a)?.sessionId ?? pending.f}`,
+  );
+  if (refused === "RATE_LIMITED") return tooMany();
+  if (refused !== undefined) return errorResponse(refused);
+  const verified = await auth.verifyCode(pending.a, pending.f, code);
+  if (!verified.ok) {
+    if (verified.code === "CODE_INVALID") {
+      const tries = (pending.n ?? 0) + 1;
+      if (tries >= MAX_CODE_TRIES) return tooMany();
+      return errorResponse("CODE_INVALID", [
+        setCookie(COOKIES.pending, packPending({ ...pending, n: tries }), PENDING_MAX_AGE_S),
+      ]);
+    }
+    const keep = verified.code === "UNAVAILABLE" || verified.code === "RATE_LIMITED";
+    return errorResponse(verified.code, keep ? [] : [clearCookie(COOKIES.pending)]);
+  }
+  if (!isAal2(verified.accessToken)) {
+    return errorResponse("TWO_FACTOR_REQUIRED", [clearCookie(COOKIES.pending)]);
+  }
+  return okResponse({ ok: true }, [
+    ...sessionCookies(verified),
+    setCookie(COOKIES.seen, "1", SEEN_MAX_AGE_S),
+    clearCookie(COOKIES.pending),
+  ]);
+}
+
+const SIGNED_OUT = [...ALL_CLEARED, clearCookie(COOKIES.seen)];
+
+/**
+ * Ends the session at Supabase too (and a pending code step's), not only here. This browser is
+ * signed out whatever happens; when Supabase could not be reached the answer says so (503), so
+ * the page never claims the session ended there.
+ */
+async function signOut(env: PortalEnv, cookies: Map<string, string>): Promise<Response> {
+  const auth = authFor(env);
+  if (auth === undefined) return errorResponse("UNAVAILABLE", SIGNED_OUT);
+  let reached = true;
+  const pending = unpackPending(cookies.get(COOKIES.pending));
+  if (pending !== undefined) reached = await auth.logout(pending.a);
+  const access = cookies.get(COOKIES.access);
+  const refresh = readRefresh(cookies.get(COOKIES.refresh));
+  let token = access !== undefined && fresh(access) ? access : undefined;
+  if (token === undefined && refresh !== undefined) {
+    const renewed = await auth.refresh(refresh.token);
+    if (renewed.ok) token = renewed.accessToken;
+    else if (renewed.code !== "SESSION_INVALID") reached = false;
+  }
+  if (token !== undefined) reached = (await auth.logout(token)) && reached;
+  return reached ? okResponse({ ok: true }, SIGNED_OUT) : errorResponse("UNAVAILABLE", SIGNED_OUT);
+}
+
+function fresh(accessToken: string): boolean {
+  const exp = tokenClaims(accessToken)?.exp;
+  return exp !== undefined && exp - REFRESH_EARLY_S > Date.now() / 1000;
+}
+
+async function api(
+  request: Request,
+  env: PortalEnv,
+  cookies: Map<string, string>,
+  path: string,
+): Promise<Response> {
+  if (!API_ROUTES.has(path) || new URL(request.url).search !== "")
+    return errorResponse("NOT_FOUND");
+  const body = await readText(request);
+  if (body === undefined) return errorResponse("VALIDATION_FAILED");
+
+  let access = cookies.get(COOKIES.access);
+  const refresh = readRefresh(cookies.get(COOKIES.refresh));
+  // No refresh token (or its idle deadline passed): no session, whatever else the browser holds.
+  if (refresh === undefined) return errorResponse("SESSION_INVALID", ALL_CLEARED);
+  if (access !== undefined && !isAal2(access)) {
+    // An AAL1 (or unreadable) token where a session should be: never sent anywhere.
+    return errorResponse("SESSION_INVALID", ALL_CLEARED);
+  }
+  // The person acting restarts the idle clock; background polling keeps the deadline it had.
+  const background = request.headers.get(BACKGROUND_HEADER) === "1";
+  const deadline = background ? refresh.deadlineS : idleDeadline();
+  const set: string[] = [];
+  if (access === undefined || !fresh(access)) {
+    const auth = authFor(env);
+    if (auth === undefined) return errorResponse("UNAVAILABLE");
+    const renewed = await auth.refresh(refresh.token);
+    if (!renewed.ok) {
+      return renewed.code === "UNAVAILABLE" || renewed.code === "RATE_LIMITED"
+        ? errorResponse("UNAVAILABLE")
+        : errorResponse("SESSION_INVALID", ALL_CLEARED);
+    }
+    if (!isAal2(renewed.accessToken)) return errorResponse("SESSION_INVALID", ALL_CLEARED);
+    access = renewed.accessToken;
+    set.push(setCookie(COOKIES.access, access, ACCESS_MAX_AGE_S));
+    set.push(refreshCookie(renewed.refreshToken, deadline));
+  } else if (!background) {
+    // The idle clock restarts (12 h, docs/AUTH.md §3).
+    set.push(refreshCookie(refresh.token, deadline));
+  }
+
+  if (env.API_GATEWAY === undefined) return errorResponse("UNAVAILABLE", set);
+  let answer: Response;
+  try {
+    answer = await env.API_GATEWAY.fetch(gatewayRequest(request, path, access, body));
+  } catch {
+    return errorResponse("UNAVAILABLE", set);
+  }
+  // The gateway's answer with this Worker's cookies only. A 401 means the session is over
+  // (revoked, signed out elsewhere): it ends here too.
+  return secureResponse(answer, answer.status === 401 ? ALL_CLEARED : set);
+}
+
+function langOf(segment: string | undefined): Lang | undefined {
+  return LANGS.find((l) => l === segment);
+}
+
+function redirect(location: string): Response {
+  return new Response(null, { status: 303, headers: { Location: location } });
+}
+
+/** Set by the bounce page, so a second cross-site arrival is never bounced again (no loop). */
+const BOUNCED = "__Host-vp-b";
+
+/**
+ * A link from another site (an email, a text) is a cross-site navigation: the browser leaves the
+ * SameSite=Strict cookies out, and a signed-in vendor would land on sign-in. This page reloads the
+ * same address from this origin, which sends them. No script; nothing but the reload.
+ */
+function bouncePage(): Response {
+  return new Response(
+    '<!doctype html><html lang="en"><head><meta charset="utf-8">' +
+      '<meta http-equiv="refresh" content="0"><title>Hey Dovo</title></head><body></body></html>',
+    {
+      headers: {
+        "Content-Type": "text/html; charset=utf-8",
+        "Content-Security-Policy":
+          "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        // Lax, so it does come back even if the reload were cross-site: one bounce at most.
+        "Set-Cookie": `${BOUNCED}=1; Path=/; Max-Age=30; HttpOnly; Secure; SameSite=Lax`,
+      },
+    },
+  );
+}
+
+function crossSiteArrival(request: Request, cookies: Map<string, string>): boolean {
+  return (
+    request.method === "GET" &&
+    request.headers.get("sec-fetch-site") === "cross-site" &&
+    request.headers.get("sec-fetch-mode") === "navigate" &&
+    !cookies.has(COOKIES.refresh) &&
+    !cookies.has(BOUNCED)
+  );
+}
+
+/** A page request: the redirects; undefined lets Next.js answer. */
+function pageRedirect(request: Request, cookies: Map<string, string>): Response | undefined {
+  const { pathname } = new URL(request.url);
+  if (pathname === "/") {
+    return redirect(`/${localeFromAcceptLanguage(request.headers.get("accept-language"))}`);
+  }
+  const [, first, ...rest] = pathname.replace(/\/+$/, "").split("/");
+  const lang = langOf(first);
+  if (lang === undefined) return undefined;
+  if (crossSiteArrival(request, cookies)) return bouncePage();
+  const signedIn = readRefresh(cookies.get(COOKIES.refresh)) !== undefined;
+  const page = rest.join("/");
+  if (page === "sign-in") return signedIn ? redirect(`/${lang}`) : undefined;
+  if (page === "sign-in/2fa")
+    return cookies.has(COOKIES.pending) ? undefined : redirect(`/${lang}/sign-in`);
+  if (!signedIn) {
+    return redirect(cookies.has(COOKIES.seen) ? `/${lang}/sign-in?r=idle` : `/${lang}/sign-in`);
+  }
+  return undefined;
+}
+
+async function authRoute(
+  request: Request,
+  env: PortalEnv,
+  cookies: Map<string, string>,
+  pathname: string,
+): Promise<Response> {
+  const ip = clientIpKey(request);
+  // Fails closed without the binding; a request Cloudflare's edge did not vouch for has no IP.
+  const refused =
+    env.VP_AUTH_IP_LIMIT === undefined
+      ? "UNAVAILABLE"
+      : ip === undefined
+        ? undefined
+        : await limited(env.VP_AUTH_IP_LIMIT, ip);
+  if (refused !== undefined) {
+    // Signing out still signs this browser out.
+    return errorResponse(refused, pathname === "/auth/sign-out" ? SIGNED_OUT : []);
+  }
+  if (pathname === "/auth/sign-in") return signIn(request, env);
+  if (pathname === "/auth/verify") return verify(request, env, cookies);
+  return signOut(env, cookies);
+}
+
+/** The code and the id the page shows (support can match them), and nothing personal. */
+async function logRefusal(res: Response, route: string, isApi: boolean): Promise<void> {
+  try {
+    const body = (await res.clone().json()) as { error?: { code?: unknown; requestId?: unknown } };
+    const { code, requestId } = body.error ?? {};
+    if (typeof code !== "string") return;
+    log({
+      event: isApi ? "api_refused" : "auth_refused",
+      route,
+      status: String(res.status),
+      code,
+      requestId: typeof requestId === "string" ? requestId : "",
+    });
+  } catch {
+    // Not a JSON refusal: nothing to log here.
+  }
+}
+
+function log(entry: Record<string, string>): void {
+  // No personal data and never a token: event and environment names only.
+  // eslint-disable-next-line no-console
+  console.error(JSON.stringify(entry));
+}
+
+export function portalWorker<Env extends PortalEnv, Ctx>(
+  inner: FetchWorker<Env, Ctx>,
+  stamp: { buildEnvironment: unknown },
+): FetchWorker<Env, Ctx> {
+  return {
+    async fetch(request, env, ctx) {
+      const check = checkBuildStamp(stamp.buildEnvironment, env.ENVIRONMENT);
+      if (!check.ok) {
+        log({ event: "build_stamp_mismatch", built: check.built, runtime: check.runtime });
+        return secureResponse(stampMismatchResponse());
+      }
+      const { pathname } = new URL(request.url);
+      const cookies = readCookies(request.headers.get("cookie"));
+      const isApi = pathname.startsWith("/api/");
+      if (AUTH_PATHS.has(pathname) || isApi) {
+        if (request.method !== "POST") {
+          const res = errorResponse("VALIDATION_FAILED");
+          res.headers.set("Allow", "POST");
+          return secureResponse(new Response(res.body, { status: 405, headers: res.headers }));
+        }
+        if (!sameOrigin(request)) return secureResponse(errorResponse("FORBIDDEN"));
+        let res: Response;
+        if (isApi) res = await api(request, env, cookies, pathname);
+        else res = await authRoute(request, env, cookies, pathname);
+        if (!res.ok) await logRefusal(res, pathname, isApi);
+        // Only this Worker's own cookies (set above, never the gateway's) go to the browser.
+        return secureResponse(res, res.headers.getSetCookie());
+      }
+      if (request.method !== "GET" && request.method !== "HEAD") {
+        const res = errorResponse("VALIDATION_FAILED");
+        res.headers.set("Allow", "GET, HEAD");
+        return secureResponse(new Response(res.body, { status: 405, headers: res.headers }));
+      }
+      const moved = pageRedirect(request, cookies);
+      if (moved !== undefined) return secureResponse(moved, moved.headers.getSetCookie());
+      return secureResponse(await inner.fetch(request, env, ctx));
+    },
+  };
+}

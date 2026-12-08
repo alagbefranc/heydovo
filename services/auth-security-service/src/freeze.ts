@@ -73,6 +73,9 @@ export const FREEZE_VOIDS: readonly LinkPurpose[] = [
   "email_confirm",
   // The factor page (D-079: no factor added while Frozen).
   "factor",
+  // The booking pages (D-169 items 4, 13; contract note on createSecureLink).
+  "final_price",
+  "late_cancel",
 ];
 /** Blocks during which only staff may lift a freeze (D-047, D-059, D-081 readings). */
 const UNFREEZE_REFUSED: readonly BlockKind[] = ["post_reset_cap", "sim_change", "inactive_reset"];

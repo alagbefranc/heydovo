@@ -4,7 +4,7 @@
 -- since (a revised price). Shape, checks, RLS (system only, docs/RLS_POLICIES.md) and rights: read
 -- and add only, never changed or deleted. Every row is added here and rolled back with it.
 \ir helpers.psql
-select plan(21);
+select plan(22);
 
 \set u1 00000000-0000-4000-8000-0000000042a1
 \set u2 00000000-0000-4000-8000-0000000042a2
@@ -83,6 +83,12 @@ select is(
         order by 1),
   array[]::text[],
   'no other service''s runtime role has any right on link_consumptions');
+
+select is(
+  (select array(select a::text from unnest(c.relacl) a order by 1)
+   from pg_class c where c.oid = to_regclass('authsec.link_consumptions')),
+  array['svc_auth_app=ar/svc_auth_owner', 'svc_auth_owner=arwdDxtm/svc_auth_owner'],
+  'the ACL is exactly the owner and svc_auth_app''s read and add: no other grantee, no other right');
 
 -- Rows -------------------------------------------------------------------------------------------
 select is(pg_temp.consume(:'sys', :'u1', 'consume:bk:1', 'final_price', 'booking', :'bk', 1),

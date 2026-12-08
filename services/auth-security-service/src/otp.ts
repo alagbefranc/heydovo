@@ -125,6 +125,9 @@ export const LINK_OTP_PURPOSE: Partial<Record<LinkPurpose, OtpPurposeName>> = {
   unfreeze: "unfreeze",
   // The factor page's texted code (D-081 C19): a re-check of the phone, as before a spend.
   factor: "reverify",
+  // A higher final price (D-166): the first-spend re-check, as on `pin_approve`. Never
+  // `late_cancel`, which asks for no code (D-169 L5).
+  final_price: "reverify",
 };
 
 /** Purposes whose action is refused while Frozen (§18), so their code is too. Never `unfreeze`. */
@@ -135,6 +138,7 @@ const FROZEN_REFUSES: ReadonlySet<LinkPurpose> = new Set<LinkPurpose>([
   "pin_reset",
   "muse_link",
   "factor",
+  "final_price",
 ]);
 
 export type OtpSettings = Settings["otp"];
@@ -200,6 +204,10 @@ async function codeLink(deps: OtpDeps, token: string): Promise<LinkRow & { purpo
   }
   // A used (or voided) link takes no code: the contract has no LINK_USED here.
   if (link.usedAt !== undefined) throw refuse("LINK_INVALID");
+  // A final price with no extra takes no PIN, so no code either (D-169 M1, D-170).
+  if (link.purpose === "final_price" && link.amountCents === undefined) {
+    throw refuse("LINK_INVALID");
+  }
   if (link.expiresAt.getTime() <= deps.now()) throw refuse("LINK_EXPIRED");
   return { ...link, purpose: link.purpose as LinkPurpose };
 }
