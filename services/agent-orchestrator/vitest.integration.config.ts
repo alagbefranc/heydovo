@@ -210,6 +210,8 @@ export default defineConfig({
                 ENVIRONMENT: "local",
                 LOG_LEVEL: "warn",
                 TAX_RATES_UNCONFIRMED: orderBookingTaxTable(),
+                // As staging: bookings run here (D-173 item 10, N2 refuses a booking with it off).
+                BOOKINGS_LIFECYCLE_ENABLED: "true",
               },
               serviceBindings: {
                 DELIVERY: "heydovo-delivery-service",
