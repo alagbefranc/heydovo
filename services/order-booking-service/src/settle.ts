@@ -162,7 +162,7 @@ export function captureAll(order: OrderRow): Settlement[] {
  * A definite refusal that sending again cannot change (a 4xx answer other than 429), as opposed
  * to an outage, a timeout or a rate limit, which pass.
  */
-function refusedForGood(error: unknown): string | undefined {
+export function refusedForGood(error: unknown): string | undefined {
   const remote = remoteCode(error);
   if (remote === undefined || remote.status < 400 || remote.status >= 500) return undefined;
   return remote.status === 429 ? undefined : remote.code;
@@ -179,7 +179,8 @@ export async function settle(deps: Deps, orderId: string, correlationId: string)
   const log = deps.logger(correlationId);
   const call = { correlationId, retry: "same-key-once" as const };
   for (const step of order.settlements) {
-    if (step.done === true) continue;
+    // A booking's marker only (src/bookings.ts); never an order's.
+    if (step.done === true || step.kind === "slot_check") continue;
     let refused = false;
     try {
       const idempotencyKey = step.key;

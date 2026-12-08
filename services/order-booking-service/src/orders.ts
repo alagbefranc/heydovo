@@ -14,6 +14,7 @@ import {
   priceOrder,
   quoteAtConfirmation,
 } from "./money";
+import { cancelBooking } from "./bookings";
 import { refuse } from "./refuse";
 import { captureAll, giveBack, giveBackExtra, settle, splitsOf } from "./settle";
 import type { Actor, BookingRow, LineRow, OrderRow, Settlement, Tx } from "./store";
@@ -1198,6 +1199,18 @@ export async function unclaim(tx: Tx, deps: Deps, order: OrderRow, correlationId
 }
 
 export async function cancel(deps: Deps, input: In<"cancel">, correlationId: string) {
+  // A booking's id: its own rules (§12 trades; src/bookings.ts).
+  const isBooking = await deps.store.tx(
+    SYSTEM,
+    async (tx) =>
+      (await tx.order(input.refId)) === undefined && (await tx.booking(input.refId)) !== undefined,
+  );
+  // BOOKINGS_LIFECYCLE_ENABLED off: NOT_FOUND below, as before the flag (D-173).
+  if (isBooking && deps.bookingsLifecycle) {
+    return input.confirm
+      ? keyed(deps, SYSTEM, "cancel", input, (k) => cancelBooking(deps, input, correlationId, k))
+      : cancelBooking(deps, input, correlationId);
+  }
   const work = async (k?: Key) => {
     const result = await withOrder(
       deps,

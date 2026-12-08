@@ -83,6 +83,7 @@ function handlersFor(env: Env): Handlers {
     clients,
     vault: vaultFrom(config.VAULT_ENABLED, clients.wallet),
     pointsEnabled: config.POINTS_ENABLED === "true",
+    bookingsLifecycle: config.BOOKINGS_LIFECYCLE_ENABLED === "true",
     settings: defaultSettings,
     // D-138 item 1: the unconfirmed published rates, staging and local only; production refuses.
     taxRates:

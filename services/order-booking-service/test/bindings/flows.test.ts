@@ -1153,9 +1153,68 @@ describe("createBookingDraft (D-138 item 2), through this Worker's own bundle", 
     await t.h.runDue(SWEEP);
     expect(await status(second.draftId)).toEqual({ status: "EXPIRED" });
     expect(await status(first.draftId)).toEqual({ status: "EXPIRED" });
-    // Paid too late: not brought back (logged for ops; its return is not built).
+    // Paid too late: not brought back; given back by a refund (D-173; the real wallet holds no
+    // such payment here, so it refuses it and ops are told: the event is still taken once).
     expect(await walletPaid(paid)).toEqual(["m0"]);
     expect(await status(first.draftId)).toEqual({ status: "EXPIRED" });
+    expect(
+      await t.sql("select settlements->0->>'key' as key from orders.bookings where id = $1", [
+        first.draftId,
+      ]),
+    ).toEqual([{ key: `${first.draftId}:refund` }]);
+
+    // F8: the sweep's EXPIRED freed the first's slot at the real vendor-service, naming the
+    // booking, so a new booking of the same slot holds it now.
+    const third = (await t.h.createBookingDraft(bookingInput(slot), meta())) as Drafted;
+    await t.h.requestBookingConfirmation(yes(third), meta());
+    expect(await status(third.draftId)).toEqual({ status: "AWAITING_PAYMENT" });
+    // F1 / D-171 F2: the slot lost before the payment arrives (freed, then held by another
+    // booking): the check before BOOKED finds it gone, so never BOOKED; cancelled, the whole
+    // payment given back and the customer told.
+    const vendors = boundClients(env).vendors;
+    const [held] = (await t.sql("select slot_id from orders.bookings where id = $1", [
+      third.draftId,
+    ])) as { slot_id: string }[];
+    await vendors.releaseSlot(
+      { slotId: must(held).slot_id, bookingId: third.draftId, idempotencyKey: key("release") },
+      meta(),
+    );
+    await vendors.holdSlot(
+      {
+        vendorId: FIXIT_ID,
+        startsAt: slot.startsAt,
+        endsAt: slot.endsAt,
+        bookingId: uuidv7(),
+        idempotencyKey: key("other"),
+      },
+      meta(),
+    );
+    await t.deliver(walletPaymentsEvents["payment.succeeded"], {
+      userId: USER,
+      refType: "booking",
+      refId: third.draftId,
+      amountCents: third.totals.totalCents,
+      method: "link",
+    });
+    expect(await status(third.draftId)).toEqual({ status: "CANCELLED" });
+    expect(t.calls(t.fakes.wallet, "refund").filter((r) => r["refId"] === third.draftId)).toEqual([
+      expect.objectContaining({
+        refType: "booking",
+        amountCents: third.totals.totalCents,
+        reasonKind: "auto_cancelled",
+      }),
+    ]);
+    expect(
+      await t.sql(
+        "select to_status, reason from orders.status_events where ref_type = 'booking' and ref_id = $1 order by id",
+        [third.draftId],
+      ),
+    ).toEqual([
+      { to_status: "DRAFT", reason: null },
+      { to_status: "SUMMARY_SHOWN", reason: null },
+      { to_status: "AWAITING_PAYMENT", reason: null },
+      { to_status: "CANCELLED", reason: "slot_unavailable" },
+    ]);
   });
 });
 

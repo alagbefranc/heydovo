@@ -3,7 +3,14 @@ import { bookCourier, overCapTimeout } from "./courier";
 import { holdDeadline } from "./deadline";
 import { SYSTEM, transition } from "./deps";
 import type { Deps } from "./deps";
-import { moveBooking } from "./bookings";
+import {
+  bookingDeadline,
+  confirmPaid,
+  moveBooking,
+  releaseBookingSlot,
+  settleBooking,
+  unchecked,
+} from "./bookings";
 import { unclaim, withBooking, withOrder } from "./orders";
 import type { BookingRow, OrderRow } from "./store";
 import { retain } from "./privacy";
@@ -108,9 +115,11 @@ async function step(
 }
 
 /**
- * A booking's summary or payment link past its time (§5): EXPIRED, re-checked under the lock (a
- * mark or a payment meanwhile wins). Its slot hold ends on its own at vendor-service; nothing is
- * released from here (docs/PENDING.md, `releaseSlot`).
+ * Each booking the sweep has work on: its wallet steps not taken yet (src/bookings.ts
+ * `settleBooking`); D-165's hold deadline (`bookingDeadline`); and a summary or payment link past
+ * its time (§5): EXPIRED, re-checked under the lock (a mark or a payment meanwhile wins), with the
+ * slot it holds freed in the same transaction (F8; vendor-service down: not expired, the next sweep
+ * tries again).
  */
 async function expireBookings(
   deps: Deps,
@@ -118,23 +127,38 @@ async function expireBookings(
   correlationId: string,
 ): Promise<void> {
   const ttl = settings.summaryTtlMin * 60_000;
+  // Never a paid booking (PR #136 review F1): its payment is checked onto the slot, or given back.
   const due = (b: BookingRow, now: number) =>
-    ((b.status === "DRAFT" || b.status === "SUMMARY_SHOWN") &&
+    unchecked(b) === undefined &&
+    (((b.status === "DRAFT" || b.status === "SUMMARY_SHOWN") &&
       now > b.summaryShownAt.getTime() + ttl) ||
-    (b.status === "AWAITING_PAYMENT" &&
-      b.paymentExpiresAt !== undefined &&
-      now > b.paymentExpiresAt.getTime());
+      (b.status === "AWAITING_PAYMENT" &&
+        b.paymentExpiresAt !== undefined &&
+        now > b.paymentExpiresAt.getTime()));
   let after: string | undefined;
   for (let page = 0; page < MAX_PAGES; page++) {
     const bookings = await deps.store.tx(SYSTEM, (tx) => tx.openBookings(PAGE, after));
     for (const booking of bookings) {
-      if (!due(booking, deps.now())) continue;
       try {
-        await withBooking(deps, booking.id, async (tx, locked) => {
-          if (due(locked, deps.now())) {
-            await moveBooking(tx, deps.now, locked, "EXPIRED", "system");
-          }
+        if (booking.settlements.some((s) => s.done !== true)) {
+          await settleBooking(deps, booking.id, correlationId);
+        }
+        // A payment not yet confirmed onto its slot: checked again (never gated: payment safety).
+        if (unchecked(booking) !== undefined) {
+          await confirmPaid(deps, booking.id, correlationId);
+          continue;
+        }
+        if (deps.bookingsLifecycle && (await bookingDeadline(deps, booking, correlationId))) {
+          continue;
+        }
+        if (!due(booking, deps.now())) continue;
+        const ended = await withBooking(deps, booking.id, async (tx, locked) => {
+          if (!due(locked, deps.now())) return undefined;
+          await moveBooking(tx, deps.now, locked, "EXPIRED", "system");
+          return locked;
         });
+        // After the commit (PR #136 review F15): the expiry never waits on vendor-service.
+        if (ended !== undefined) await releaseBookingSlot(deps, ended, correlationId);
       } catch {
         deps.logger(correlationId).warn("sweep step failed", { bookingId: booking.id });
       }

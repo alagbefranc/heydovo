@@ -128,6 +128,14 @@ export function setup() {
     /** The store's display name and public phone at vendor-service (made-up 555 number). */
     storeContact: { storeName: "Mama's Kitchen", storePhone: "+12045550100" } as
       { storeName: string; storePhone: string } | undefined,
+    /** The trade's free slots (getAvailability). */
+    availability: [SLOT] as { startsAt: string; endsAt: string }[],
+    /** vendor-service's id of the slot `holdSlot` holds. */
+    slotId: "00000000-0000-7000-8000-0000000000f7",
+    /** vendor-service refuses `holdSlot` with this code (SLOT_TAKEN, UNAVAILABLE, …). */
+    holdRefusal: undefined as string | undefined,
+    /** vendor-service refuses `releaseSlot` with this code (NOT_FOUND, UNAVAILABLE). */
+    releaseRefusal: undefined as string | undefined,
   };
   let quoteN = 0;
   const nextFee = () => must(control.quotes[Math.min(quoteN++, control.quotes.length - 1)]);
@@ -239,8 +247,15 @@ export function setup() {
       documents: [],
       createdAt: iso(START - 86_400_000),
     }),
-    getAvailability: (input) => ({ vendorId: input.vendorId, slots: [SLOT] }),
-    holdSlot: () => ({ slotId: uuidv7(now()), holdExpiresAt: iso(now() + 30 * MINUTE) }),
+    getAvailability: (input) => ({ vendorId: input.vendorId, slots: control.availability }),
+    holdSlot: () => {
+      if (control.holdRefusal !== undefined) throw fakeError(control.holdRefusal as never);
+      return { slotId: control.slotId, holdExpiresAt: iso(now() + 35 * MINUTE) };
+    },
+    releaseSlot: (input) => {
+      if (control.releaseRefusal !== undefined) throw fakeError(control.releaseRefusal as never);
+      return { slotId: input.slotId, released: true as const };
+    },
   });
   // user-service's OrderBookingApi (D-131 item 1, D-133): NOT_FOUND as it answers for an address
   // not the customer's, and for a customer with no phone.
@@ -291,6 +306,7 @@ export function setup() {
     },
     // Off, as everywhere today (the owner, 2026-12-07); a points test turns it on.
     pointsEnabled: false,
+    bookingsLifecycle: true,
     settings: () => Promise.resolve(Settings.parse({})),
     taxRates: () => Promise.resolve(RATES),
     storeContact: () => Promise.resolve(control.storeContact),
@@ -376,15 +392,16 @@ export async function draft(
 }
 
 /** A trade's booking drafted for the free slot (D-138 item 2): SUMMARY_SHOWN, by payment link. */
-export async function bookingDraft(t: T): Promise<DraftOut> {
+export async function bookingDraft(t: T, slot = SLOT): Promise<DraftOut> {
   t.control.vendorKind = "service";
+  t.control.availability = [slot];
   return (await t.h.createBookingDraft(
     {
       userId: USER,
       vendorId: VENDOR,
       serviceId: SERVICE,
-      slotStart: SLOT.startsAt,
-      slotEnd: SLOT.endsAt,
+      slotStart: slot.startsAt,
+      slotEnd: slot.endsAt,
       emergency: false,
       addressId: ADDRESS_ID,
       idempotencyKey: key("booking"),

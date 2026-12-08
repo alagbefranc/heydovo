@@ -39,7 +39,7 @@ export interface Clients {
   delivery: RpcClient<typeof deliveryServiceMethods, "quote" | "book" | "cancel">;
   vendors: RpcClient<
     typeof vendorServiceMethods,
-    "getVendor" | "getPickupLocation" | "getAvailability" | "holdSlot"
+    "getVendor" | "getPickupLocation" | "getAvailability" | "holdSlot" | "releaseSlot"
   >;
   users: RpcClient<typeof userServiceMethods, "getCourierContact" | "getDeliveryAddress">;
 }
@@ -57,7 +57,13 @@ export const CLIENT_METHODS = {
   auth: ["createSecureLink", "getSpendAllowance"] as const,
   catalogue: ["getProducts", "getService"] as const,
   delivery: ["quote", "book", "cancel"] as const,
-  vendors: ["getVendor", "getPickupLocation", "getAvailability", "holdSlot"] as const,
+  vendors: [
+    "getVendor",
+    "getPickupLocation",
+    "getAvailability",
+    "holdSlot",
+    "releaseSlot",
+  ] as const,
   users: ["getCourierContact", "getDeliveryAddress"] as const,
 };
 
@@ -84,6 +90,11 @@ export interface Deps {
    * the order only when true; otherwise it confirms nothing and no money moves (src/events.ts).
    */
   pointsEnabled: boolean;
+  /**
+   * BOOKINGS_LIFECYCLE_ENABLED (D-173; docs/ENV.md): a booking's cancel, the slot's release, the
+   * hold deadline and erasure for bookings. Payment safety is never behind it.
+   */
+  bookingsLifecycle: boolean;
   /** admin-service's settings (the KV cache, step 19); the contract's defaults until then. */
   settings: () => Promise<z.output<typeof Settings>>;
   /** One province's tax rates [CONFIRM with the accountant]. Throws when it cannot answer. */

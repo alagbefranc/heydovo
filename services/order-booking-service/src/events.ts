@@ -79,6 +79,9 @@ const HANDLERS: { [K in Type]: Handler<K> } = {
   "user.closed": onUserClosed,
   "pin.verified": async (deps, data, event) => {
     if (data.refType !== "order") return;
+    // An approval made for another purpose (a booking's final price or late cancel, D-169 item 11)
+    // never places an order's hold, whatever its amount and hash; absent is an older producer.
+    if (data.purpose !== undefined && data.purpose !== "pin_approve") return;
     const order = await deps.store.tx(SYSTEM, (tx) => tx.order(data.refId));
     if (order?.userId !== data.userId) return;
     // The PIN approved the card amount: the summary's total less 100 cents a point used (D-156).
