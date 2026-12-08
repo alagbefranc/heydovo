@@ -109,6 +109,11 @@ export function lifetimeMinutes(purpose: LinkPurpose, ttl: LinkTtl): number | un
     // "Not you?" after a factor change: 72 hours (D-082 3.7).
     case "factor_undo":
       return FACTOR_CANCEL_MINUTES;
+    // D-166: the booking pages' links are built in Task 3's auth-security PR (BOOKING_LINK_MINUTES
+    // in packages/contracts); until then no lifetime, so none is created.
+    case "final_price":
+    case "late_cancel":
+      return undefined;
   }
 }
 

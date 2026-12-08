@@ -296,6 +296,20 @@ export const LinkPurpose = z
      * PIN giving a one-time pass for that one action. `topup` goes once no caller makes one (D-156).
      */
     "vault",
+    /**
+     * The final-price page (D-166 items 2, 18): the pro's final price with Approve and Decline;
+     * approving a price above the amount already approved on a saved card takes the PIN here
+     * (`verifyPin`). Made by order-booking when the price is sent, bound to the booking, the amount
+     * the PIN would approve and the final summary's hash; 24 hours (BOOKING_LINK_MINUTES).
+     */
+    "final_price",
+    /**
+     * The late-cancel page (D-166 items 6, 16, 17): "cancel and keep the call-out", a cancellation
+     * that costs the customer money. It asks every customer for the PIN (D-079 items 2, 3), link
+     * payers included. Made by order-booking, bound to the booking, the amount kept and the
+     * cancellation's summary hash; 30 minutes (BOOKING_LINK_MINUTES).
+     */
+    "late_cancel",
   ])
   .meta({ id: "LinkPurpose" });
 

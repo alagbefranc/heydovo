@@ -138,8 +138,23 @@ export const SYSTEM_REFUNDS = [
  */
 export const PERSON_DECIDED_REFUNDS = ["dispute_outcome", "goodwill", "other"] as const;
 
-/** Which part of an order a hold or payment link pays for: the order, or the extra courier cost the customer agreed to (D-022). */
-export const PaymentPart = z.enum(["order", "delivery_extra"]).meta({ id: "PaymentPart" });
+/**
+ * Which part of an order or booking a hold or payment link pays for: the order (or the booking's
+ * call-out), the extra courier cost the customer agreed to (D-022), or a booking's final price above
+ * what was already approved (`final_extra`, D-166 items 4 and 14: a second PIN hold on the saved
+ * card, or a pay link for the difference). `final_extra` is for a booking only.
+ */
+export const PaymentPart = z
+  .enum(["order", "delivery_extra", "final_extra"])
+  .meta({ id: "PaymentPart" });
+
+/** `final_extra` pays a booking's final price, so it never names an order (D-166 item 14). */
+const finalExtraOnBooking = (input: { refType: string; part?: string | undefined }): boolean =>
+  input.part !== "final_extra" || input.refType === "booking";
+const FINAL_EXTRA_ON_BOOKING = {
+  message: "The final_extra part is for a booking only",
+  path: ["part"],
+};
 
 export const RefundDestination = z.enum(["wallet", "card"]).meta({ id: "RefundDestination" });
 
@@ -338,29 +353,35 @@ export const walletPaymentsMethods = defineMethods("wallet-payments-service", {
   hold: {
     kind: "write",
     callers: ["order-booking-service"],
-    input: z.strictObject({
-      userId: Uuid,
-      refType: RefType,
-      refId: Uuid,
-      amountCents: PositiveCents,
-      approvalId: ApprovalId,
-      /** Absent means "order". A second hold for the agreed extra courier cost uses "delivery_extra" (D-022). */
-      part: PaymentPart.optional(),
-      /**
-       * The saved card the customer chose on the payment page, for this order only (D-089; the
-       * Vault's id, never Stripe's). Additive, step 12. Pass the approval's `savedCardId` from
-       * `pin.verified`: every approval names its card since D-156's owner amendment of 2026-12-07,
-       * and is redeemed only with that card, so a hold without one is never placed (APPROVAL_INVALID,
-       * unless the wallet's earlier checks refuse it first).
-       */
-      savedCardId: Uuid.optional(),
-      /**
-       * Dovo Points the customer chose to use, already taken off `amountCents` (the card amount):
-       * at most 3 (D-089 item 5). Absent means 0. Additive, step 12.
-       */
-      pointsUsed: z.int().min(0).max(3).optional(),
-      idempotencyKey: IdempotencyKey,
-    }),
+    input: z
+      .strictObject({
+        userId: Uuid,
+        refType: RefType,
+        refId: Uuid,
+        amountCents: PositiveCents,
+        approvalId: ApprovalId,
+        /**
+         * Absent means "order". A second hold for the agreed extra courier cost uses "delivery_extra"
+         * (D-022); a booking's second PIN hold for a final price above the approved amount uses
+         * "final_extra" (D-166 items 4, 14), with the approval from the final-price page's PIN.
+         */
+        part: PaymentPart.optional(),
+        /**
+         * The saved card the customer chose on the payment page, for this order only (D-089; the
+         * Vault's id, never Stripe's). Additive, step 12. Pass the approval's `savedCardId` from
+         * `pin.verified`: every approval names its card since D-156's owner amendment of 2026-12-07,
+         * and is redeemed only with that card, so a hold without one is never placed (APPROVAL_INVALID,
+         * unless the wallet's earlier checks refuse it first).
+         */
+        savedCardId: Uuid.optional(),
+        /**
+         * Dovo Points the customer chose to use, already taken off `amountCents` (the card amount):
+         * at most 3 (D-089 item 5). Absent means 0. Additive, step 12.
+         */
+        pointsUsed: z.int().min(0).max(3).optional(),
+        idempotencyKey: IdempotencyKey,
+      })
+      .refine(finalExtraOnBooking, FINAL_EXTRA_ON_BOOKING),
     output: z.object({ holdId: Uuid }),
     errors: ["APPROVAL_INVALID", "INSUFFICIENT_FUNDS", "LIMIT_EXCEEDED", "ACCOUNT_FROZEN"],
     sensitive: ["approvalId"],
@@ -412,7 +433,8 @@ export const walletPaymentsMethods = defineMethods("wallet-payments-service", {
       .refine((input) => input.refType === "booking" || input.slotEndsAt === undefined, {
         message: "Only a booking carries slotEndsAt",
         path: ["slotEndsAt"],
-      }),
+      })
+      .refine(finalExtraOnBooking, FINAL_EXTRA_ON_BOOKING),
     // With PAY_LINK_MODE=embedded the URL is a Hey Dovo `pay_link` secure link (it carries a link
     // token), never a Stripe URL; in checkout mode it is still Stripe Checkout's (D-152).
     output: z.object({ url: HttpsUrl, expiresAt: IsoUtc }),

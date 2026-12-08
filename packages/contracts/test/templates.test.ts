@@ -25,7 +25,9 @@ const CUSTOMER_KEYS = [
   "order.delivered",
   "booking.confirmed",
   "booking.on_the_way",
+  "booking.started",
   "booking.final_quote",
+  "booking.done",
   "order.cancelled",
   "refund.issued",
   "payment.failed",
@@ -198,9 +200,9 @@ describe("template registry", () => {
     ).toBe(false);
   });
 
-  it("has exactly the 59 documented keys", () => {
+  it("has exactly the 61 documented keys", () => {
     expect(Object.keys(TEMPLATES).sort()).toEqual([...CUSTOMER_KEYS, ...VENDOR_KEYS].sort());
-    expect(ALL_TEMPLATES).toHaveLength(59);
+    expect(ALL_TEMPLATES).toHaveLength(61);
   });
 
   it("puts each key in the right audience", () => {
@@ -215,8 +217,6 @@ describe("template registry", () => {
     for (const key of todoKeys) expect(Object.keys(TEMPLATES), key).not.toContain(key);
     for (const required of [
       "otp.code",
-      "booking.started",
-      "booking.done",
       "order.substitution_offer",
       "order.vendor_declined",
       "task.working_on_it",
@@ -491,7 +491,7 @@ describe("customer templates", () => {
     }
   });
 
-  it("booking.final_quote asks for an OK, not a YES, and offers a person", () => {
+  it("booking.final_quote points to the page for the OK, offers a person, and asks nothing in chat (D-166 item 18)", () => {
     for (const vars of validOf("booking.final_quote")) {
       const en = renderAny(TEMPLATES["booking.final_quote"], "en", vars);
       const fr = renderAny(TEMPLATES["booking.final_quote"], "fr", vars);
@@ -499,9 +499,13 @@ describe("customer templates", () => {
       expect(fr.text).toContain("Rien de plus n'est facturé sans votre accord.");
       expect(en.text).toContain("person");
       expect(fr.text).toContain("personne");
+      const url = (vars as { url: string }).url;
+      expect(en.text.trimEnd().endsWith(url)).toBe(true);
+      expect(fr.text.trimEnd().endsWith(url)).toBe(true);
       for (const t of [en.text, en.rich?.text ?? "", fr.text, fr.rich?.text ?? ""]) {
-        expect(t.trimEnd()).toMatch(/\?$/);
+        expect(t).not.toMatch(/\?/);
       }
+      expect(en.rich?.buttons.map((b) => b.kind)).toEqual(["open_link"]);
     }
   });
 

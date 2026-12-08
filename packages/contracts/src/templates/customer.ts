@@ -232,25 +232,103 @@ const BOOKING_OPTIONS_FR = "Si vous voulez changer quelque chose ou ne pas rése
 
 // --- Final quote ---------------------------------------------------------------------------------
 
-const FinalQuoteVars = z.strictObject({
-  ref: OrderRef,
-  vendorName: text(80),
-  work: text(300),
-  priceCents: PositiveCents,
-  taxCents: Cents,
-  totalCents: PositiveCents,
-  payment: Payment,
-  /** Dovo Points used toward the total (D-089), on their own line (D-134). */
-  pointsCents: PositiveCents.optional(),
-});
+/**
+ * The pro's final price (D-166 items 2, 3, 4, 18): the whole job before tax (call-out included),
+ * the tax, the unchanged service fee and the total, against what the customer already approved.
+ * The customer approves or declines on the `final_price` page (`url`), never by a chat reply; the
+ * PIN is named only when the total is higher and a saved card pays (a link payer pays the
+ * difference by a second link). No points on bookings (item 12).
+ */
+const FinalQuoteVars = z
+  .strictObject({
+    ref: OrderRef,
+    vendorName: text(80),
+    /** The pro's notes (submitFinalQuote's `notes`, up to 500); optional, as the notes are. */
+    work: text(500).optional(),
+    priceCents: PositiveCents,
+    taxCents: Cents,
+    serviceFeeCents: Cents,
+    totalCents: PositiveCents,
+    /** The total the customer already approved (the call-out's summary). */
+    approvedCents: Cents,
+    payment: Payment,
+    /** A revised price after the customer declined the first (item 21). */
+    revised: z.boolean(),
+    /** The `final_price` page. */
+    url: HttpsUrl,
+  })
+  .refine((v) => v.totalCents === v.priceCents + v.taxCents + v.serviceFeeCents, {
+    message: "totalCents must equal price + tax + service fee",
+    path: ["totalCents"],
+  });
 type FinalQuoteVars = z.output<typeof FinalQuoteVars>;
 
 function finalQuoteEn(v: FinalQuoteVars): string {
-  return `${v.vendorName} sent the final quote for booking ${v.ref}: ${v.work}. Price ${money(v.priceCents, "en")}. Tax ${money(v.taxCents, "en")}. Total ${money(v.totalCents, "en")}. ${paymentEn(v.payment, v.pointsCents)} Nothing more is charged without your OK.`;
+  const extra = v.totalCents - v.approvedCents;
+  const what = v.revised ? "a revised final price" : "the final price";
+  const work = v.work === undefined ? "" : `: ${v.work}`;
+  const head = `${v.vendorName} sent ${what} for booking ${v.ref}${work}. Price ${money(v.priceCents, "en")}. Tax ${money(v.taxCents, "en")}. Service fee ${money(v.serviceFeeCents, "en")}. Total ${money(v.totalCents, "en")}.`;
+  const how =
+    extra <= 0
+      ? "That's within what you already approved."
+      : v.payment.kind === "card"
+        ? `That's ${money(extra, "en")} more than you approved: you'd confirm the extra with your PIN on the page.`
+        : `That's ${money(extra, "en")} more than you approved: you'd pay the extra by secure link after approving.`;
+  return `${head} ${how} Nothing more is charged without your OK.`;
 }
 
 function finalQuoteFr(v: FinalQuoteVars): string {
-  return `${v.vendorName} a envoyé le prix final pour la réservation ${v.ref} : ${v.work}. Prix ${money(v.priceCents, "fr")}. Taxes ${money(v.taxCents, "fr")}. Total ${money(v.totalCents, "fr")}. ${paymentFr(v.payment, v.pointsCents)} Rien de plus n'est facturé sans votre accord.`;
+  const extra = v.totalCents - v.approvedCents;
+  const what = v.revised ? "un prix final révisé" : "le prix final";
+  const work = v.work === undefined ? "" : ` : ${v.work}`;
+  const head = `${v.vendorName} a envoyé ${what} pour la réservation ${v.ref}${work}. Prix ${money(v.priceCents, "fr")}. Taxes ${money(v.taxCents, "fr")}. Frais de service ${money(v.serviceFeeCents, "fr")}. Total ${money(v.totalCents, "fr")}.`;
+  const how =
+    extra <= 0
+      ? "C'est dans ce que vous avez déjà approuvé."
+      : v.payment.kind === "card"
+        ? `C'est ${money(extra, "fr")} de plus que ce que vous avez approuvé : vous confirmeriez ce supplément avec votre NIP sur la page.`
+        : `C'est ${money(extra, "fr")} de plus que ce que vous avez approuvé : vous paieriez ce supplément par lien sécurisé après l'avoir accepté.`;
+  return `${head} ${how} Rien de plus n'est facturé sans votre accord.`;
+}
+
+/**
+ * The booking is done (D-166 items 5, 19): what was charged, and how. `calloutOnly` when the final
+ * price went unanswered or was declined twice, so only the approved call-out was charged and staff
+ * settle the rest with the pro; it promises the customer no contact (D-169 L7).
+ */
+const BookingDoneVars = z.strictObject({
+  ref: OrderRef,
+  vendorName: text(80),
+  chargedCents: PositiveCents,
+  payment: Payment,
+  calloutOnly: z.boolean(),
+});
+type BookingDoneVars = z.output<typeof BookingDoneVars>;
+
+function chargedOnEn(payment: Payment): string {
+  return payment.kind === "card"
+    ? `on your ${payment.brand} •••• ${payment.last4}`
+    : "by your secure link";
+}
+
+function chargedOnFr(payment: Payment): string {
+  return payment.kind === "card"
+    ? `sur votre ${payment.brand} •••• ${payment.last4}`
+    : "par votre lien sécurisé";
+}
+
+function bookingDoneEn(v: BookingDoneVars): string {
+  const charged = `${money(v.chargedCents, "en")} was charged ${chargedOnEn(v.payment)}`;
+  return v.calloutOnly
+    ? `Booking ${v.ref} with ${v.vendorName} is closed. Your pro's call-out has been charged: ${charged}. Our team will follow up with your pro about the rest of the work.`
+    : `Booking ${v.ref} with ${v.vendorName} is done. ${charged}. Thanks for booking with Hey Dovo!`;
+}
+
+function bookingDoneFr(v: BookingDoneVars): string {
+  const charged = `${money(v.chargedCents, "fr")} a été facturé ${chargedOnFr(v.payment)}`;
+  return v.calloutOnly
+    ? `La réservation ${v.ref} avec ${v.vendorName} est fermée. Les frais de déplacement de votre professionnel ont été facturés : ${charged}. Notre équipe fera le suivi avec votre professionnel pour le reste des travaux.`
+    : `La réservation ${v.ref} avec ${v.vendorName} est terminée. ${charged}. Merci d'avoir réservé avec Hey Dovo!`;
 }
 
 // --- Cancellation --------------------------------------------------------------------------------
@@ -708,25 +786,47 @@ export const customerTemplates = defineTemplates({
     whatsappUtility: true,
   }),
 
+  /** The pro started the work (order-booking's `booking.started`). */
+  "booking.started": template({
+    audience: "customer",
+    vars: z.strictObject({ ref: OrderRef, vendorName: text(80) }),
+    text: {
+      en: (v) =>
+        `${v.vendorName} has started the work for booking ${v.ref}. I'll text you the final price when they send it.`,
+      fr: (v) =>
+        `${v.vendorName} a commencé les travaux pour la réservation ${v.ref}. Je vous enverrai le prix final dès qu'il sera envoyé.`,
+    },
+    whatsappUtility: true,
+  }),
+
+  /**
+   * The final price (D-166 item 18): the chat points to the `final_price` page, which has Approve
+   * and Decline; a reply in chat only gets the link again (nothing is approved in chat).
+   */
   "booking.final_quote": template({
     audience: "customer",
     vars: FinalQuoteVars,
     text: {
       en: (v) =>
-        `${finalQuoteEn(v)} You can also decline it, or ask to talk to a person. Do you approve it?`,
+        `${finalQuoteEn(v)} You can also ask to talk to a person. Approve or decline it on our secure page: ${v.url}`,
       fr: (v) =>
-        `${finalQuoteFr(v)} Vous pouvez aussi le refuser, ou demander à parler à une personne. Voulez-vous l'accepter?`,
+        `${finalQuoteFr(v)} Vous pouvez aussi demander à parler à une personne. Acceptez-le ou refusez-le sur notre page sécurisée : ${v.url}`,
     },
     rich: {
       text: {
-        en: (v) => `${finalQuoteEn(v)} Do you approve it?`,
-        fr: (v) => `${finalQuoteFr(v)} Voulez-vous l'accepter?`,
+        en: (v) => `${finalQuoteEn(v)} Approve or decline it on our secure page.`,
+        fr: (v) => `${finalQuoteFr(v)} Acceptez-le ou refusez-le sur notre page sécurisée.`,
       },
-      buttons: [
-        { kind: "confirm", label: { en: "Approve", fr: "Accepter" } },
-        { kind: "decline", label: { en: "Decline", fr: "Refuser" } },
-      ],
+      buttons: [{ kind: "open_link", label: { en: "See the price", fr: "Voir le prix" } }],
     },
+    whatsappUtility: true,
+  }),
+
+  /** The booking is done and charged (D-166), or closed on the call-out alone (items 5, 19, 21). */
+  "booking.done": template({
+    audience: "customer",
+    vars: BookingDoneVars,
+    text: { en: bookingDoneEn, fr: bookingDoneFr },
     whatsappUtility: true,
   }),
 
