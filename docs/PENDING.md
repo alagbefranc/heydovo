@@ -264,6 +264,8 @@ For Claude (before slice 2, the orders queue):
 
 ## For Claude (engineering)
 
+- [ ] Claude, order-booking-service (its own small PR): the bindings test "pay by link through the real wallet Worker > a YES through the agent's door…" (test/bindings/flows.test.ts) is flaky locally (2 of 9 runs, found in PR #138). Likely cause, not proven: an earlier call's background outbox publish claims the `order.confirmed` row under its 60 s lease, so the test's own publish skips it. Not caused by #138's rows (140 vs 144 pending, measured). Fix in the test setup (let the background publishers finish, or settle the unsendable rows first), never by loosening `toEqual([])`. CI does not run `test:pg`, so it cannot turn CI red today.
+
 ### Step 16 (agent-orchestrator)
 - [ ] Claude, on staging (D-141 review M1): add one real downtown Toronto address and one in a former borough (Scarborough, North York, Etobicoke) through `addAddress`, and check Mapbox names both `Toronto` (`context.place.name`); if a borough comes back under its own name, list it in `SERVED_CITIES_STAGING` or ask the owner. Also open (review L3): nothing tests that src/index.ts passes the Worker's own config to `servedAreaFor`.
 - [ ] Claude, user-service + contracts (owner first: a new method): the waitlist for an area not served yet (D-135 item 1); `onboarding.not_served` then offers it.
