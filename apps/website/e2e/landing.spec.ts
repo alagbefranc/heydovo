@@ -298,7 +298,7 @@ for (const target of PAGES) {
             ),
           );
         expect(edges.length, card).toBeGreaterThan(0);
-        for (const edge of edges) expect(edge, card).toBe("1px rgb(219, 219, 219)");
+        for (const edge of edges) expect(edge, card).toBe("1px rgba(0, 0, 0, 0.14)");
       }
       // The closing band is the brand's soft surface ("quiet bands").
       await expect(page.locator(".close__panel")).toHaveCSS(
