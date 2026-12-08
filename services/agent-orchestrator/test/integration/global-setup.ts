@@ -1,11 +1,17 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import type { TestProject } from "vitest/node";
+
+import {
+  stripeOutbound,
+  stripeTestKey,
+} from "../../../order-booking-service/test/bindings/stripe-gate";
+import { cancelIntents } from "./stripe-cleanup";
 
 /**
  * The real stack for test/integration (no fakes, D-126), as catalogue-quotes-service's:
@@ -55,6 +61,11 @@ export type Integration =
       liveSkip?: string;
       /** A file the Node side counts Telnyx inference calls in. */
       counter: string;
+      /**
+       * A file the Node side records, one per line, the id of each PaymentIntent this run made in
+       * Stripe's test mode (stripe-cleanup.ts), cancelled when the run ends.
+       */
+      stripeIntents: string;
     };
 
 /** What the tests read back: a store at Winnipeg with one listing, and one confirmed order. */
@@ -99,6 +110,12 @@ export interface Seed {
   vaultUserId: string;
   /** A customer (+16135550194) whose PIN is locked: the Vault stays closed (D-156 item 6). */
   lockedUserId: string;
+  /**
+   * A second store near the shopper with one listing ("Plantain chips"), for withdrawn.test.ts
+   * only: its owner pauses it between the summary and the yes (VENDOR_CLOSED at the yes).
+   */
+  closingStoreId: string;
+  closingLocationId: string;
 }
 
 const IMAGE =
@@ -122,16 +139,49 @@ function docker(args: string[], env?: NodeJS.ProcessEnv): string {
   return execFileSync("docker", args, { encoding: "utf8", stdio: "pipe", env, timeout: LIMIT_MS });
 }
 
-export default function setup(project: TestProject): () => void {
+/**
+ * Cancels the PaymentIntents this run made in Stripe's test mode (the ids recorded in `file`), by
+ * those ids only, through order-booking's gate: the test key only (`sk_test_`), the owner's test
+ * account and test mode checked before any write, every answer `livemode: false`. Counts only are
+ * printed, never an id or the key. A failure is reported and never fails the run (as the wallet's
+ * own clean-up).
+ */
+async function cancelRunIntents(file: string): Promise<void> {
+  const ids = existsSync(file)
+    ? readFileSync(file, "utf8")
+        .split("\n")
+        .filter((line) => line !== "")
+    : [];
+  if (ids.length === 0) return;
+  const key = stripeTestKey(process.env);
+  if (key === undefined) {
+    process.stderr.write("\n[agent-orchestrator integration] Stripe test payments left: no key\n");
+    return;
+  }
+  const out = await cancelIntents(ids, stripeOutbound(key));
+  process.stdout.write(
+    `\n[agent-orchestrator integration] Stripe test PaymentIntents this run made: ${String(out.made)}; ` +
+      `cancelled ${String(out.cancelled)}, already closed ${String(out.left)}, failed ${String(out.failed)}\n`,
+  );
+  if (out.failed > 0) {
+    process.stderr.write(
+      `[agent-orchestrator integration] ${String(out.failed)} Stripe test PaymentIntent(s) could not be cancelled\n`,
+    );
+  }
+}
+
+export default function setup(project: TestProject): () => Promise<void> {
   if (spawnSync("docker", ["info"], { stdio: "ignore" }).status !== 0) {
     if (process.env["CI"] !== undefined) throw new Error("Docker is not available in CI");
     project.provide("integration", { skip: "Docker is not available on this machine" });
-    return () => undefined;
+    return () => Promise.resolve();
   }
   const container = `heydovo-agent-it-${hex(4)}`;
   const work = mkdtempSync(join(tmpdir(), "agent-it-"));
   const counter = join(work, "telnyx-calls");
   writeFileSync(counter, "");
+  const stripeIntents = join(work, "stripe-payment-intents");
+  writeFileSync(stripeIntents, "");
   const cleanup = () => {
     const calls = existsSync(counter)
       ? execFileSync("wc", ["-l", counter], { encoding: "utf8" }).trim().split(/\s+/)[0]
@@ -230,6 +280,8 @@ export default function setup(project: TestProject): () => void {
       noticeUserId: uuidv7(),
       vaultUserId: uuidv7(),
       lockedUserId: uuidv7(),
+      closingStoreId: uuidv7(),
+      closingLocationId: uuidv7(),
     };
     // Other services' rows, as they would have written them: as the image's superuser (no RLS).
     execFileSync("psql", ["-X", "-q", "-At", "-v", "ON_ERROR_STOP=1"], {
@@ -282,7 +334,25 @@ export default function setup(project: TestProject): () => void {
           date_trunc('hour', now()) + interval '2 days 2 hours'),
           -- A second free slot, for the booking whose link expires (summary-changed.test.ts).
           ('${uuidv7()}', '${seed.tradeId}', date_trunc('hour', now()) + interval '5 days',
-          date_trunc('hour', now()) + interval '5 days 2 hours');
+          date_trunc('hour', now()) + interval '5 days 2 hours'),
+          -- A third, for the booking whose time another booking takes before the yes (withdrawn.test.ts).
+          ('${uuidv7()}', '${seed.tradeId}', date_trunc('hour', now()) + interval '8 days',
+          date_trunc('hour', now()) + interval '8 days 2 hours');
+        -- A second store near the shopper with one listing, which its owner pauses (withdrawn.test.ts).
+        insert into vendors.vendors (id, kind, legal_name, display_name, status, rating_avg, rating_count)
+          values ('${seed.closingStoreId}', 'product', 'Corner Store Inc.', 'Corner Store', 'approved', 4.20, 5);
+        insert into vendors.vendor_categories (vendor_id, category) values ('${seed.closingStoreId}', 'groceries');
+        insert into vendors.vendor_locations (id, vendor_id, line1, city, province, postal_code, geom,
+          timezone, pickup_enabled, delivery_enabled, delivery_radius_m, service_area) values
+          ('${seed.closingLocationId}', '${seed.closingStoreId}', '9 Main St', 'Winnipeg', 'MB', 'R3C 1A9',
+          'SRID=4326;POINT(-97.1400 49.9000)', 'America/Winnipeg', true, true, 8000, null);
+        insert into vendors.vendor_hours (location_id, weekday, opens, closes)
+          select '${seed.closingLocationId}', d, '00:00', '23:59:59' from generate_series(0, 6) d;
+        insert into catalogue.vendor_signals_cache (vendor_id, kind, status, status_at)
+          values ('${seed.closingStoreId}', 'product', 'approved', now() - interval '1 day');
+        insert into catalogue.products (id, vendor_id, location_id, name, category, price_cents,
+          tax_category, in_stock) values ('${uuidv7()}', '${seed.closingStoreId}', '${seed.closingLocationId}',
+          'Plantain chips', 'groceries', 499, 'grocery', true);
         insert into catalogue.vendor_signals_cache (vendor_id, kind, status, status_at)
           values ('${seed.tradeId}', 'service', 'approved', now());
         insert into catalogue.services_offered (id, vendor_id, category, name, pricing_type,
@@ -471,10 +541,18 @@ export default function setup(project: TestProject): () => void {
       ...(liveSkip === undefined ? {} : { liveSkip }),
       ...(uberSkip === undefined ? {} : { uberSkip }),
       counter,
+      stripeIntents,
     });
   } catch (error) {
     cleanup();
     throw error;
   }
-  return cleanup;
+  // The run's test payments first (their file is in `work`), then the database and the files.
+  return async () => {
+    try {
+      await cancelRunIntents(stripeIntents);
+    } finally {
+      cleanup();
+    }
+  };
 }

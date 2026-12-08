@@ -435,7 +435,8 @@ describe("the consent classifier never sees a card's last four digits", () => {
 
 describe("the prompt tells the model what show_vault's answers mean (rule 18)", () => {
   it("names the Vault, its answers, and that the link is texted by our system", () => {
-    expect(PROMPT_VERSION).toBe("2026-12-07.2");
+    // Rule 18 came with 2026-12-07.2; rule 19 (a summary withdrawn at the yes) with 2026-12-08.1.
+    expect(PROMPT_VERSION).toBe("2026-12-08.1");
     const prompt = systemPrompt("en");
     expect(prompt).toMatch(/18\.[^\n]*Vault[^\n]*show_vault/);
     expect(prompt).toMatch(/show_vault[^\n]*our system texts[^\n]*never write a link/i);

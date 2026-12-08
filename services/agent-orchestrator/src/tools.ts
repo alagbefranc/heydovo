@@ -464,6 +464,49 @@ export function bookingSummaryVars(
 const minutesUntil = (iso: string, now: number) =>
   Math.max(1, Math.min(1440, Math.round((Date.parse(iso) - now) / 60_000)));
 
+interface Slot {
+  startsAt: string;
+  endsAt: string;
+}
+
+/** A trade's free slots that have not started, from now to 14 days ahead (vendor-service). */
+async function futureSlots(
+  vendor: NonNullable<Services["vendor"]>,
+  vendorId: string,
+  ctx: ToolContext,
+): Promise<Slot[]> {
+  const { slots } = await vendor.getAvailability(
+    {
+      vendorId,
+      range: {
+        from: new Date(ctx.now).toISOString(),
+        to: new Date(ctx.now + 14 * DAY).toISOString(),
+      },
+    },
+    { correlationId: ctx.correlationId },
+  );
+  return slots.filter((s) => Date.parse(s.startsAt) > ctx.now);
+}
+
+/**
+ * The asked time is taken: the trade's next three free times, each named in the customer's zone and
+ * language (`when`) with its UTC start for the next draft (`at`; prompt rules 13 and 19).
+ */
+function slotTaken(
+  future: readonly Slot[],
+  zone: string,
+  ctx: ToolContext,
+  facts: Record<string, unknown> = {},
+): ToolResult {
+  return fail("slot_taken", {
+    ...facts,
+    freeSlots: future.slice(0, 3).map((s) => ({
+      at: s.startsAt,
+      when: slotLabel(s.startsAt, s.endsAt, zone, ctx.state.locale),
+    })),
+  });
+}
+
 /** The order value of items from this conversation's search results, all at one location. */
 function orderValue(
   ctx: ToolContext,
@@ -903,27 +946,8 @@ const RUNNERS: { [N in Phase1Tool]: (args: Args<N>, ctx: ToolContext) => Promise
     const zone = zoneOf(home.address.province);
     if (zone === undefined) return fail("no_address");
     const at = Date.parse(args.at);
-    const { slots } = await vendor.getAvailability(
-      {
-        vendorId: args.vendorId,
-        range: {
-          from: new Date(ctx.now).toISOString(),
-          to: new Date(ctx.now + 14 * DAY).toISOString(),
-        },
-      },
-      meta,
-    );
-    const future = slots.filter((s) => Date.parse(s.startsAt) > ctx.now);
-    const freeTimes = () => ({
-      result: {
-        ok: false,
-        error: "slot_taken",
-        freeSlots: future.slice(0, 3).map((s) => ({
-          at: s.startsAt,
-          when: slotLabel(s.startsAt, s.endsAt, zone, ctx.state.locale),
-        })),
-      },
-    });
+    const future = await futureSlots(vendor, args.vendorId, ctx);
+    const freeTimes = () => slotTaken(future, zone, ctx);
     // The free slot the asked time falls in; none: the trade's next free times.
     const slot = future.find((s) => Date.parse(s.startsAt) <= at && at < Date.parse(s.endsAt));
     if (slot === undefined) return freeTimes();
@@ -1217,6 +1241,69 @@ async function summaryChanged(
 }
 
 /**
+ * order-booking's refusals of a yes that the draft step also meets, and the draft step's own answer
+ * for each (create_order_draft, create_booking_draft): a booking's time taken since its summary
+ * (SLOT_TAKEN, its hold at vendor-service lost to another booking, or the slot started), the store
+ * or the pro closed or paused (VENDOR_CLOSED), an item no longer in stock (OUT_OF_STOCK).
+ */
+const GONE_AT_YES: Record<"order" | "booking", ReadonlyMap<string, string>> = {
+  order: new Map([
+    ["VENDOR_CLOSED", "vendor_closed"],
+    ["OUT_OF_STOCK", "out_of_stock"],
+  ]),
+  booking: new Map([
+    ["SLOT_TAKEN", "slot_taken"],
+    ["VENDOR_CLOSED", "pro_unavailable"],
+  ]),
+};
+
+/** The pro of a booking summary: the handle in the create_booking_draft call that made it. */
+function proOf(pending: PendingSummary, state: ConversationState): string | undefined {
+  if (pending.redraft?.tool !== "create_booking_draft") return undefined;
+  let args: unknown;
+  try {
+    args = JSON.parse(pending.redraft.args);
+  } catch {
+    return undefined;
+  }
+  if (args === null || typeof args !== "object") return undefined;
+  return idFor(state, "pro", (args as Record<string, unknown>)["vendorId"]);
+}
+
+/**
+ * A yes that order-booking refused because the summary can't go ahead as it was (`GONE_AT_YES`).
+ * Nothing was confirmed or charged, and order-booking leaves the draft as it was; but the summary is
+ * withdrawn here, so no later yes answers it (as for D-158's withdrawn summaries), and nothing is
+ * texted by our code: the model answers in this turn (prompt rule 19) from what the draft step would
+ * have said. A taken time gets the trade's next three free times, as create_booking_draft gives them;
+ * when they cannot be read (the pro unknown, vendor-service failing), none, never `error.generic`.
+ */
+async function summaryWithdrawn(
+  refType: "order" | "booking",
+  code: string,
+  answer: string,
+  pending: PendingSummary,
+  ctx: ToolContext,
+): Promise<ToolResult> {
+  delete ctx.state.pending;
+  ctx.log.warn("summary_withdrawn", { kind: refType, code });
+  if (answer !== "slot_taken") return fail(answer, { kind: refType });
+  const pro = proOf(pending, ctx.state);
+  const zone = pending.booking?.zone;
+  const vendor = ctx.services.vendor;
+  if (pro === undefined || zone === undefined || vendor === undefined) {
+    return fail("slot_taken", { kind: refType, freeSlots: [] });
+  }
+  const future = await futureSlots(vendor, pro, ctx).catch((error: unknown) => {
+    ctx.log.warn("free_times_unavailable", {
+      code: error instanceof RpcError ? error.code : "unexpected",
+    });
+    return [];
+  });
+  return slotTaken(future, zone, ctx, { kind: refType });
+}
+
+/**
  * `confirm_order` / `confirm_booking` (guard `confirmation`). The draft must be the one our code
  * sent a summary for, of that kind; then the consent check on the customer's own latest message.
  * Only `approved` calls order-booking, and our code texts the link from its answer. The model is
@@ -1294,6 +1381,12 @@ export async function confirm(
     }
     if (error instanceof RpcError && error.code === "INVALID_TRANSITION") {
       return pastThisSummary(refType, draftId, pending, ctx);
+    }
+    // The time taken meanwhile, the store or pro closed, an item gone: this summary can't go ahead
+    // as it was. Withdrawn, and the model told what the draft step tells it (prompt rule 19).
+    if (error instanceof RpcError) {
+      const answer = GONE_AT_YES[refType].get(error.code);
+      if (answer !== undefined) return summaryWithdrawn(refType, error.code, answer, pending, ctx);
     }
     throw error;
   }
