@@ -28,21 +28,25 @@ const PICKUP_TRIES = 5;
 /** Where a wrong pickup code is kept, under `{key}:{HMAC}` (verifyPickupCode). */
 const MISSED = "verifyPickupCodeMissed";
 
-const rlsActor = (actor: VActor): Actor => ({
+export const rlsActor = (actor: VActor): Actor => ({
   kind: "vendor",
   vendorId: actor.vendorId,
   vendorStatus: actor.vendorStatus,
   vendorRole: actor.role,
 });
-const mover = (actor: VActor): Mover => ({ kind: "vendor", staffId: actor.id, via: actor.via });
-const envelopeActor = (actor: VActor): EnvelopeActor => ({
+export const mover = (actor: VActor): Mover => ({
+  kind: "vendor",
+  staffId: actor.id,
+  via: actor.via,
+});
+export const envelopeActor = (actor: VActor): EnvelopeActor => ({
   kind: "vendor",
   id: actor.id,
   via: actor.via,
 });
 
 /** Every vendor write needs an approved vendor (D-040, D-047). */
-function mayWrite(actor: VActor): void {
+export function mayWrite(actor: VActor): void {
   if (actor.vendorStatus !== "approved") throw refuse("FORBIDDEN");
 }
 

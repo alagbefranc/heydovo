@@ -15,7 +15,7 @@ The **Rule** column is the owner's wording. The **How we apply it** column is Cl
 | DT1 | Tabular numbers | `font-variant-numeric: tabular-nums` on every number that changes or lines up: prices, totals, counts, times, codes, tables. |
 | DT2 | Optical centering | Nudge asymmetric icons (play, arrows, chevrons) until they look centred; trust the eye over the math. |
 | DT3 | Concentric radius | Inner radius = outer radius − padding (a 12 px card with 4 px padding holds an 8 px inner element). |
-| DT4 | Alpha borders | Borders over colour or images use a transparent ink, e.g. `rgb(0 0 0 / 0.12)`, so they blend with any surface. The brand's `--color-border` is still the opaque `#DBDBDB` hairline (D-065, D-155): moving it to an alpha value is a brand change waiting on the owner. |
+| DT4 | Alpha borders | Borders over colour or images use a transparent ink, e.g. `rgb(0 0 0 / 0.12)`, so they blend with any surface. The brand's hairline (`--color-hairline`, Astryx's `--color-border`) is itself see-through since D-178: `rgba(0, 0, 0, 0.14)`, which lands on the old `#DBDBDB` over white. |
 | DT5 | Layered shadows | 3–4 faint stacked shadows, never one big one. **Ruling:** only on things that float (menus, popovers, dialogs, toasts, sheets). Cards and pages stay flat with 1 px hairlines (D-065). |
 | DT6 | Balanced headlines | `text-wrap: balance` on headings and short display text, so no single word sits alone on the last line. |
 | DT7 | Origin-aware popovers | Menus and popovers grow from the button that opened them (`transform-origin` at the trigger). |
@@ -52,7 +52,7 @@ Reading (not one of the 40): all motion respects `prefers-reduced-motion`, fadin
 | T6 | Tight headline line height | Headlines are set tighter than body text (about 1.1–1.2 against 1.5). |
 | T7 | Layer your shadows | Same as DT5 and its ruling. |
 | T8 | Sentence case | Labels, buttons and headings in sentence case ("Save changes", not "Save Changes"). |
-| T9 | Tint text on colour | On a coloured surface, text is a tinted shade of that colour, not black, and still passes WCAG AA. The lime CTA keeps its ink text (D-155) until the owner says otherwise. |
+| T9 | Tint text on colour | On a coloured surface, text is a tinted shade of that colour, not black, and still passes WCAG AA. The lime CTA keeps its near-black ink text (D-155; the owner confirmed it, D-178). |
 | T10 | Align on the baseline | Text of mixed sizes in a row aligns on the baseline, not the centre. |
 | T11 | Labels, not placeholders | Every field has a visible label above it; a placeholder is only an example. |
 | T12 | One hue per colour | Every shade of a colour keeps the same hue (the token scales vary lightness only). |
@@ -73,4 +73,4 @@ The golden rules (root CLAUDE.md), docs/SECURITY.md, docs/AUTH.md and the Produc
 
 Where a rule and a brand rule conflict, the brand rule holds until the owner decides. On 2026-12-08 the owner decided two such conflicts (DT5 and T4, D-175).
 
-No blue: the owner's rule "NO BLUE anywhere" is recorded for the vendor portal (D-167). The website and the secure pages still use blue for links and focus (D-065, D-155). Whether they lose it too is an open owner question (docs/PENDING.md), so those surfaces keep their blue until the owner answers.
+No blue: the owner's rule "NO BLUE anywhere" holds on every surface: the vendor portal (D-167), and the website and the secure pages since D-178. Links, dots and the focus ring are ink (the ring white on dark surfaces); links in running text stay underlined (WCAG 1.4.1); the light blue tint is the soft grey. Menu, nav and action items never underline; their hover is a quiet colour change on fine pointers (D-178). Left for the owner: the website's example iPhone keeps iOS's own blue, and the website's channel icons still carry blue pixels (docs/PENDING.md).

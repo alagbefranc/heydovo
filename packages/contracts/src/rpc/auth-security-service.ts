@@ -143,6 +143,8 @@ export const VENDOR_ACTION_LINKS_BY_CALLER: Partial<
 > = {
   "order-booking-service": ["ready"],
   "vendor-service": ["pause"],
+  // The ready link in the "accepted, tell me when it's ready" text after an accept (step 17, D-125).
+  "notification-service": ["ready"],
 };
 
 /** The two vendor actions confirmed by a one-tap link (D-074 item 2, docs/ALGORITHMS.md §14). */
@@ -385,7 +387,7 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
 
   createVendorActionLink: {
     kind: "write",
-    callers: ["order-booking-service", "vendor-service"],
+    callers: ["order-booking-service", "vendor-service", "notification-service"],
     /**
      * The vendor's one-tap action link (D-074 item 2, D-081 A1, C10; docs/ALGORITHMS.md §8, §14):
      * texted by our code only to the staff phone it is for. `ready` is bound to the order (a

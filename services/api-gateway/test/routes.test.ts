@@ -17,7 +17,8 @@ describe("the table holds exactly the web-facing methods", () => {
     expect(ROUTES.size).toBe(webFacing.length);
     // D-156: the Vault page's five wallet methods and auth-security's verifyVaultPin.
     // D-166: order-booking's getFinalQuote and answerFinalQuote (the final-price page).
-    expect(ROUTES.size).toBe(76);
+    // Step 17 (D-125): notification-service's push subscriptions and push choices.
+    expect(ROUTES.size).toBe(80);
     for (const def of webFacing) {
       const route = ROUTES.get(`/api/${def.service}/${def.name}`);
       expect(route?.id, def.id).toBe(def.id);
@@ -26,7 +27,7 @@ describe("the table holds exactly the web-facing methods", () => {
   });
 
   it("no internal method has a route", () => {
-    expect(internal.length).toBe(ALL_METHODS.length - 76);
+    expect(internal.length).toBe(ALL_METHODS.length - 80);
     const routed = new Set([...ROUTES.values()].map((route) => route.id));
     for (const def of internal) expect(routed.has(def.id), def.id).toBe(false);
   });
@@ -155,7 +156,7 @@ describe("every route reaches its own method on its own web entrypoint", () => {
   });
 
   it("each binding is one service's entrypoint for one web app, holding only what it may call", () => {
-    expect(BINDINGS.length).toBe(13);
+    expect(BINDINGS.length).toBe(14);
     for (const spec of BINDINGS) {
       expect(spec.entrypoint).toBe(WEB_ENTRYPOINT[spec.app]);
       expect(spec.worker).toBe(`heydovo-${spec.service}`);

@@ -26,7 +26,7 @@ Playwright per page (mobile + desktop, EN/FR, axe AA), role matrix, realtime arr
 - A short "Running orders by text" help page: the commands, that ready on a delivery order and pausing the store come back as a one-tap link to confirm (D-074), that during a step-up hour actions from that number work only here, and that text and the dashboard are the same orders.
 - Earnings uses `wallet.getVendorStatement` (owner only). Seller tax details form if the accountant confirms it is needed (docs/LAUNCH.md).
 - Added tests: an action taken by text appears in the open dashboard without a reload; two people acting at once; phone verification; statements hidden from non-owners.
-- Design: docs/design/VENDOR_PORTAL.md (screens, behaviour and the patterns borrowed; its provisional tokens are replaced by the D-065 theme, D-167). Build to it; ask before departing from it.
+- Design: docs/design/VENDOR_PORTAL.md (screens, behaviour and the patterns borrowed; its provisional tokens are replaced by the D-065 theme, D-167). Build to it and to docs/design/VENDOR_PORTAL_GLOSSGENIUS.md (D-180, which wins where they differ); ask before departing from them.
 
 ## Theme (D-167)
 - packages/ui tokens only, through Astryx (every element an Astryx component or composed from Astryx primitives); no colour literal in the app; `src/app/portal.css` holds the portal's own classes.
