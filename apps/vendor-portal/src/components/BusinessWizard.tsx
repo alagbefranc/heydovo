@@ -1,17 +1,13 @@
 "use client";
 
-import { Banner } from "@astryxdesign/core/Banner";
-import { Button } from "@astryxdesign/core/Button";
-import { Icon } from "@astryxdesign/core/Icon";
 import { Selector } from "@astryxdesign/core/Selector";
-import { Heading, Text } from "@astryxdesign/core/Text";
+import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { ToggleButton, ToggleButtonGroup } from "@astryxdesign/core/ToggleButton";
-import { HeyDovoTheme, Wordmark } from "@heydovo/ui";
-import { type ReactNode, type SyntheticEvent, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { post } from "../lib/client";
-import { type Lang, MESSAGES, applyErrorText, fill } from "../lib/i18n";
+import { type Lang, MESSAGES, applyErrorText } from "../lib/i18n";
 import {
   type BusinessForm,
   type FormErrors,
@@ -22,12 +18,11 @@ import {
   type Group,
   applyBody,
   firstScreenErrors,
-  portalOf,
 } from "../lib/setup";
+import { wizardProgress } from "../lib/steps";
 import { createTurnstile } from "../lib/turnstile";
-import { Segments } from "./Segments";
 import { heroPhoto } from "../lib/photos";
-import { PhotoSlot, StudioObject } from "./PhotoSlot";
+import { DoneScreen, NextButton, WizardFrame } from "./WizardFrame";
 
 const SITE_KEY = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? "";
 
@@ -133,7 +128,16 @@ export function BusinessWizard({ lang }: { lang: Lang }): ReactNode {
     setRefusal(applyErrorText(lang, answer.code));
   };
 
-  if (sent) return <Done lang={lang} />;
+  if (sent)
+    return (
+      <DoneScreen
+        lang={lang}
+        object="checklist"
+        title={t.doneTitle}
+        body={t.doneBody}
+        toast={t.toastSaved}
+      />
+    );
 
   const field = (
     name:
@@ -162,158 +166,89 @@ export function BusinessWizard({ lang }: { lang: Lang }): ReactNode {
     );
   };
 
-  // GlossGenius 9925 steps 10 to 16: the form left, a portrait of the chosen niche right.
-  const hero = heroPhoto(form.group);
-  // Step 1 is two screens, then Get started's other cards, one screen each.
-  const total = portalOf(form.group).cards.length + 1;
-  const n = screen === "what" ? 1 : 2;
-
   return (
-    <div className="vp-wiz">
-      <form
-        className="vp-wiz__card"
-        noValidate
-        onSubmit={(e: SyntheticEvent) => {
-          e.preventDefault();
-          void submit();
-        }}
-      >
-        <header className="vp-wiz__bar">
-          <a className="vp-home" href={home}>
-            <Wordmark />
-          </a>
-          <Button
-            label={t.close}
-            variant="ghost"
-            isIconOnly
-            icon={<Icon icon="close" aria-hidden />}
-            href={home}
+    <WizardFrame
+      lang={lang}
+      title={screen === "what" ? t.wizTitle : t.wizWhereTitle}
+      titleRef={title}
+      progress={wizardProgress(form.group, "business", screen === "what" ? 0 : 1)}
+      hero={heroPhoto(form.group)}
+      refusal={refusal}
+      back={
+        screen === "what"
+          ? { href: home }
+          : {
+              onClick: () => {
+                go("what");
+              },
+              isDisabled: busy,
+            }
+      }
+      primary={<NextButton lang={lang} busy={busy} />}
+      onSubmit={() => {
+        void submit();
+      }}
+    >
+      {screen === "what" ? (
+        <>
+          <Chips
+            name="group"
+            label={t.groupLabel}
+            hint={
+              form.group === "home" ||
+              form.group === "beauty" ||
+              form.group === "wellness" ||
+              form.group === "vehicle"
+                ? t[`hint_${form.group}`]
+                : undefined
+            }
+            options={(Object.keys(GROUPS) as Group[]).map((g) => ({
+              value: g,
+              label: t[`group_${g}`],
+            }))}
+            value={form.group}
+            error={errors.group === undefined ? undefined : t[errors.group]}
+            isDisabled={busy}
+            onChange={(value) => {
+              set("group", value as Group | undefined);
+            }}
           />
-        </header>
-        <main className="vp-wiz__main" id="main">
-          <div className="vp-wiz__col">
-            <div className="vp-wiz__head">
-              <Text as="p" color="secondary" className="vp-wiz__label">
-                {t.wizLabel}
-              </Text>
-              <Heading level={1} id="vp-title" ref={title} tabIndex={-1} className="vp-wiz__title">
-                {screen === "what" ? t.wizTitle : t.wizWhereTitle}
-              </Heading>
-            </div>
-            {refusal === undefined ? null : (
-              <Banner className="vp-notice" status="error" title={refusal} />
-            )}
-            {screen === "what" ? (
-              <>
-                <Chips
-                  name="group"
-                  label={t.groupLabel}
-                  hint={
-                    form.group === "home" ||
-                    form.group === "beauty" ||
-                    form.group === "wellness" ||
-                    form.group === "vehicle"
-                      ? t[`hint_${form.group}`]
-                      : undefined
-                  }
-                  options={(Object.keys(GROUPS) as Group[]).map((g) => ({
-                    value: g,
-                    label: t[`group_${g}`],
-                  }))}
-                  value={form.group}
-                  error={errors.group === undefined ? undefined : t[errors.group]}
-                  isDisabled={busy}
-                  onChange={(value) => {
-                    set("group", value as Group | undefined);
-                  }}
-                />
-                {field("displayName", t.displayNameLabel, {
-                  hint: t.displayNameHint,
-                  auto: "organization",
+          {field("displayName", t.displayNameLabel, {
+            hint: t.displayNameHint,
+            auto: "organization",
+          })}
+          {field("legalName", t.legalNameLabel, { hint: t.legalNameHint })}
+        </>
+      ) : (
+        <>
+          {field("line1", t.line1Label, { auto: "address-line1" })}
+          {field("line2", t.line2Label, { optional: true, auto: "address-line2" })}
+          <div className="vp-wiz__row">
+            {field("city", t.cityLabel, { auto: "address-level2" })}
+            {field("postalCode", t.postalCodeLabel, { auto: "postal-code" })}
+          </div>
+          <Selector
+            id="vp-f-province"
+            label={t.provinceLabel}
+            options={PROVINCES.map((p) => ({ value: p, label: t[`prov_${p}`] }))}
+            value={form.province ?? ""}
+            onChange={(value) => {
+              set("province", value as Province);
+            }}
+            size="lg"
+            isDisabled={busy}
+            {...(errors.province === undefined
+              ? {}
+              : {
+                  status: { type: "error", message: t[errors.province] },
+                  statusVariant: "detached",
                 })}
-                {field("legalName", t.legalNameLabel, { hint: t.legalNameHint })}
-              </>
-            ) : (
-              <>
-                {field("line1", t.line1Label, { auto: "address-line1" })}
-                {field("line2", t.line2Label, { optional: true, auto: "address-line2" })}
-                <div className="vp-wiz__row">
-                  {field("city", t.cityLabel, { auto: "address-level2" })}
-                  {field("postalCode", t.postalCodeLabel, { auto: "postal-code" })}
-                </div>
-                <Selector
-                  id="vp-f-province"
-                  label={t.provinceLabel}
-                  options={PROVINCES.map((p) => ({ value: p, label: t[`prov_${p}`] }))}
-                  value={form.province ?? ""}
-                  onChange={(value) => {
-                    set("province", value as Province);
-                  }}
-                  size="lg"
-                  isDisabled={busy}
-                  {...(errors.province === undefined
-                    ? {}
-                    : {
-                        status: { type: "error", message: t[errors.province] },
-                        statusVariant: "detached",
-                      })}
-                />
-                {field("businessNumber", t.businessNumberLabel, { optional: true })}
-              </>
-            )}
-            <div ref={widget} className="vp-turnstile" />
-          </div>
-        </main>
-        <footer className="vp-wiz__foot">
-          <Segments
-            done={n}
-            total={total}
-            label={fill(t.wizProgress, { n: String(n), total: String(total) })}
           />
-          <div className="vp-wiz__actions">
-            {screen === "what" ? (
-              <Button
-                className="vp-btn vp-btn--secondary"
-                label={t.back}
-                variant="secondary"
-                size="lg"
-                href={home}
-              />
-            ) : (
-              <Button
-                className="vp-btn vp-btn--secondary"
-                label={t.back}
-                variant="secondary"
-                size="lg"
-                isDisabled={busy}
-                onClick={() => {
-                  go("what");
-                }}
-              />
-            )}
-            <span className="vp-wiz__end">
-              <Button className="vp-btn" label={t.skip} variant="ghost" size="lg" href={home} />
-              <Button
-                className="vp-btn"
-                label={t.next}
-                variant="primary"
-                size="lg"
-                type="submit"
-                isLoading={busy}
-              />
-            </span>
-          </div>
-        </footer>
-      </form>
-      <PhotoSlot
-        src={hero.src}
-        alt={t[hero.alt]}
-        className="vp-wiz__photo"
-        lazy
-        width={960}
-        height={1280}
-      />
-    </div>
+          {field("businessNumber", t.businessNumberLabel, { optional: true })}
+        </>
+      )}
+      <div ref={widget} className="vp-turnstile" />
+    </WizardFrame>
   );
 }
 
@@ -374,40 +309,5 @@ function Chips({
         </Text>
       )}
     </fieldset>
-  );
-}
-
-/** The success screen (GlossGenius 9970 step 14): the headline, one line, one button. */
-function Done({ lang }: { lang: Lang }): ReactNode {
-  const t = MESSAGES[lang];
-  const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => {
-    heading.current?.focus();
-  }, []);
-  return (
-    <div className="vp-wiz vp-done">
-      <main className="vp-done__main" id="main">
-        <StudioObject name="checklist" />
-        <Heading level={1} id="vp-title" ref={heading} tabIndex={-1} className="vp-done__title">
-          {t.doneTitle}
-        </Heading>
-        <Text as="p" className="vp-done__body">
-          {t.doneBody}
-        </Text>
-        <Button
-          className="vp-btn"
-          label={t.doneButton}
-          variant="primary"
-          size="lg"
-          href={`/${lang}`}
-        />
-      </main>
-      <HeyDovoTheme mode="dark">
-        <p className="vp-toast" role="status">
-          <Icon icon="check" size="sm" aria-hidden />
-          <span>{t.toastSaved}</span>
-        </p>
-      </HeyDovoTheme>
-    </div>
   );
 }

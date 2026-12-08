@@ -1382,6 +1382,143 @@
     }
   }
 
+  /* ---- Steps 2 to 4 (D-189) ---- */
+  .vp-wiz__lede {
+    margin: 0;
+    font-size: 1rem;
+    line-height: 22px;
+    text-wrap: pretty;
+  }
+
+  /* 2a: the two switches (9970 step 2's toggle rows: a title and its helper line). */
+  .vp-ways {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding-block: 4px;
+  }
+
+  /* 2b: a row per day (9970 step 4): the day's box, opens, "to", closes. */
+  .vp-hours {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .vp-hours__row {
+    display: grid;
+    grid-template-columns: 4.5rem minmax(0, 7rem) auto minmax(0, 7rem);
+    justify-content: start;
+    align-items: center;
+    column-gap: 8px;
+    min-height: 44px;
+  }
+
+  .vp-hours__day {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .vp-hours__name {
+    font-size: 1rem;
+    font-weight: 500;
+    line-height: 22px;
+    cursor: pointer;
+  }
+
+  .vp-hours__long {
+    display: none;
+  }
+
+  @media (min-width: 480px) {
+    .vp-hours__row {
+      grid-template-columns: 9rem 8rem auto 8rem;
+    }
+
+    .vp-hours__long {
+      display: inline;
+    }
+
+    .vp-hours__short {
+      display: none;
+    }
+  }
+
+  .vp-hours__to {
+    font-size: 0.875rem;
+    line-height: 20px;
+  }
+
+  .vp-hours__closed {
+    grid-column: 2 / -1;
+    font-size: 0.875rem;
+    line-height: 20px;
+  }
+
+  /* 3: price and length side by side at every width; the list as flat soft rows. */
+  .vp-item-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .vp-add {
+    align-self: flex-start;
+  }
+
+  .vp-items {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .vp-items__title {
+    margin: 0;
+    font-size: 1rem;
+    line-height: 22px;
+  }
+
+  .vp-items__list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .vp-items__row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 8px 8px 16px;
+    border-radius: var(--radius-card);
+    background: var(--color-soft);
+  }
+
+  .vp-items__text {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .vp-items__name {
+    overflow-wrap: anywhere;
+  }
+
+  .vp-items__meta {
+    font-size: 0.875rem;
+    line-height: 20px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .vp-done__actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+  }
+
   /* ---- The success screen (9970 step 14): centred headline, the sketch, one action ---- */
   .vp-done {
     display: grid;

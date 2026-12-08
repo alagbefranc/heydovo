@@ -5,7 +5,7 @@ import { Heading, Text } from "@astryxdesign/core/Text";
 import type { ReactNode } from "react";
 
 import { type Lang, MESSAGES, SUPPORT_EMAIL, fill } from "../lib/i18n";
-import { type Group, type SetupSource, portalOf, setupSteps } from "../lib/setup";
+import { type Group, type SetupSource, type StepId, portalOf, setupSteps } from "../lib/setup";
 import { Segments } from "./Segments";
 import { cardPhoto } from "../lib/photos";
 import { PhotoSlot, StudioObject } from "./PhotoSlot";
@@ -23,15 +23,18 @@ export function GetStarted({
   source,
   group,
   storeName,
+  saved,
 }: {
   lang: Lang;
   source: SetupSource;
   group: Group | undefined;
   storeName: string | undefined;
+  /** Steps kept on this device until their routes open (D-189). */
+  saved: ReadonlySet<StepId>;
 }): ReactNode {
   const t = MESSAGES[lang];
   const portal = portalOf(group);
-  const steps = setupSteps(source, group);
+  const steps = setupSteps(source, group, saved);
   const total = steps.length;
   const done = steps.filter((s) => s.done).length;
   const left = total - done;
@@ -101,6 +104,19 @@ export function GetStarted({
                           <Icon icon="check" size="sm" aria-hidden />
                           {t.allSet}
                         </Text>
+                      ) : step.saved && step.href !== undefined ? (
+                        <>
+                          <Text as="p" weight="semibold" className="vp-step__set">
+                            {t.savedCard}
+                          </Text>
+                          <Button
+                            className="vp-btn vp-btn--secondary"
+                            label={t.cta_edit}
+                            variant="secondary"
+                            size="lg"
+                            href={`/${lang}${step.href}`}
+                          />
+                        </>
                       ) : step.next && step.href !== undefined ? (
                         <Button
                           className="vp-btn"

@@ -9,6 +9,7 @@ import {
 } from "../e2e/helpers";
 import { MESSAGES, fill } from "../src/lib/i18n";
 import { seedApplicant, seedVendorPerson, sql } from "./db";
+import { expectScreenFits } from "./fits";
 import { asOwnClient, signedIn } from "./stack";
 
 /**
@@ -24,26 +25,6 @@ test.beforeEach(async ({ context }, info) => {
 });
 
 const isPhone = (page: Page) => (page.viewportSize()?.width ?? 0) < 768;
-
-/**
- * A wizard screen fits the screen (900 px at 1440, 844 px on the phone) and its footer is the last
- * thing in the card: its top below the last field's bottom, so no field hides under it.
- */
-async function expectScreenFits(page: Page): Promise<void> {
-  const [lastField, foot, overflow] = await page.evaluate(() => {
-    const fields = [...document.querySelectorAll("#main input:not([type=hidden]), #main button")]
-      .filter((el) => el.checkVisibility())
-      .map((el) => el.getBoundingClientRect().bottom + window.scrollY);
-    const footer = document.querySelector("form footer")?.getBoundingClientRect().top ?? 0;
-    return [
-      Math.max(...fields),
-      footer + window.scrollY,
-      document.documentElement.scrollHeight - window.innerHeight,
-    ];
-  });
-  expect(foot).toBeGreaterThanOrEqual(lastField);
-  expect(overflow).toBeLessThanOrEqual(0);
-}
 
 /**
  * REFUSALS_HANG (as in apps/secure-pages): a refusal a Worker throws (auth-security's FORBIDDEN for
@@ -92,7 +73,7 @@ for (const run of RUNS) {
     });
     await expect(page.getByText(t.wizLabel)).toBeVisible();
     await expect(
-      page.getByRole("progressbar", { name: fill(t.wizProgress, { n: "1", total: "5" }) }),
+      page.getByRole("progressbar", { name: fill(t.wizProgress, { n: "1", total: "6" }) }),
     ).toBeVisible();
     await expectScreenFits(page);
     // The portrait beside the form on a wide screen (the grocer before an answer), none on
@@ -133,7 +114,7 @@ for (const run of RUNS) {
     // Step 1b, where you are: Back keeps 1a's answers; nothing is sent until 1b's Next.
     await expect(page.getByRole("heading", { level: 1, name: t.wizWhereTitle })).toBeVisible();
     await expect(
-      page.getByRole("progressbar", { name: fill(t.wizProgress, { n: "2", total: "5" }) }),
+      page.getByRole("progressbar", { name: fill(t.wizProgress, { n: "2", total: "6" }) }),
     ).toBeVisible();
     await page.getByRole("button", { name: t.back }).click();
     await expect(page.getByLabel(t.legalNameLabel)).toHaveValue("Lavoie Inc.");
@@ -179,6 +160,7 @@ for (const run of RUNS) {
     await expect(page.getByRole("note")).toHaveCount(run.soon ? 1 : 0);
     // The one next step is the first open card ("Where and when"), its pill in lime.
     await expect(page.getByText(t.nextStep)).toHaveCount(1);
+    await expect(page.getByRole("link", { name: t.cta_where })).toBeVisible();
     if (isPhone(page)) {
       const bar = page.getByRole("navigation", { name: t.navMenu });
       await expect(bar.getByRole("link", { name: t.navHome })).toBeVisible();

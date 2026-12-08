@@ -1,0 +1,222 @@
+/**
+ * Get started steps 2 to 4 (D-180, D-189): pure, so the checks are tested without a page. Steps 2
+ * and 3 have no route an applicant can use yet (docs/PENDING.md), so their answers are checked
+ * here and kept on this device (`localStorage`, `vp-draft-*`) until the routes open; step 4 waits
+ * for the payout link to work end to end.
+ */
+import type { Lang, Messages } from "./i18n";
+import { MESSAGES } from "./i18n";
+import { type Group, type Portal, type StepId, type Way, portalOf } from "./setup";
+
+/** How many screens each card's wizard has (step 1 and step 2 are two each). */
+const SCREENS: Record<StepId, number> = {
+  business: 2,
+  licence: 1,
+  where: 2,
+  catalogue: 1,
+  payouts: 1,
+};
+
+/** Where a wizard screen sits on Get started's segmented line: every screen of every card. */
+export function wizardProgress(
+  group: Group | undefined,
+  step: StepId,
+  screen: number,
+): { n: number; total: number } {
+  const cards = portalOf(group).cards;
+  const before = cards.slice(0, cards.indexOf(step)).reduce((sum, id) => sum + SCREENS[id], 0);
+  return { n: before + screen + 1, total: cards.reduce((sum, id) => sum + SCREENS[id], 0) };
+}
+
+/** One weekday's row, as the contract numbers them (0 is Sunday). */
+export interface DayHours {
+  weekday: number;
+  open: boolean;
+  opens: string;
+  closes: string;
+}
+
+export interface WhereDraft {
+  ways: Way[];
+  /** A kitchen's prep time (step 2a, food only). */
+  prepMinutes: number;
+  /** How far a service travels (step 2a, when it goes to the customer). */
+  travelKm: number;
+  hours: DayHours[];
+}
+
+export const PREP_MINUTES = [10, 15, 20, 30, 45, 60] as const;
+export const TRAVEL_KM = [5, 10, 15, 25, 40, 60] as const;
+
+/** Monday first; Monday to Saturday 9 to 6, Sunday closed. */
+export function defaultWhere(portal: Portal): WhereDraft {
+  return {
+    ways: [...portal.waysOn],
+    prepMinutes: 20,
+    travelKm: 15,
+    hours: [1, 2, 3, 4, 5, 6, 0].map((weekday) => ({
+      weekday,
+      open: weekday !== 0,
+      opens: "09:00",
+      closes: "18:00",
+    })),
+  };
+}
+
+/** A field's message key: `ways`, `days`, `day<weekday>`, an item's `name` and `price`, `items`. */
+export type StepErrors = Partial<
+  Record<"ways" | "days" | `day${number}` | "name" | "price" | "items", keyof Messages>
+>;
+
+export function waysErrors(draft: WhereDraft): StepErrors {
+  return draft.ways.length === 0 ? { ways: "errWays" } : {};
+}
+
+/** At least one open day, and each open day closes after it opens (`day<weekday>`). */
+export function hoursErrors(draft: WhereDraft): StepErrors {
+  const open = draft.hours.filter((h) => h.open);
+  if (open.length === 0) return { days: "errNoDays" };
+  return Object.fromEntries(
+    open
+      .filter((h) => h.opens >= h.closes)
+      .map((h) => [`day${String(h.weekday)}`, "errHoursOrder"]),
+  );
+}
+
+const half = (i: number) =>
+  `${String(Math.floor(i / 2)).padStart(2, "0")}:${i % 2 === 0 ? "00" : "30"}`;
+/** Opening times: every half hour of the day. */
+export const OPENS: readonly string[] = Array.from({ length: 48 }, (_, i) => half(i));
+/** Closing times: from half past midnight to midnight (the contract's day ends at 23:59). */
+export const CLOSES: readonly string[] = [...OPENS.slice(1), "23:59"];
+
+export function timeLabel(lang: Lang, time: string): string {
+  if (time === "23:59") return MESSAGES[lang].midnight;
+  const [h = 0, m = 0] = time.split(":").map(Number);
+  const mm = String(m).padStart(2, "0");
+  if (lang === "fr") return `${String(h)} h ${mm}`;
+  return `${String(h % 12 === 0 ? 12 : h % 12)}:${mm} ${h < 12 ? "am" : "pm"}`;
+}
+
+export interface Item {
+  name: string;
+  priceCents: number;
+  /** How long a service takes, in minutes (services only). */
+  minutes?: number;
+}
+
+export interface CatalogueDraft {
+  items: Item[];
+}
+
+export const SERVICE_MINUTES = [15, 30, 45, 60, 90, 120, 180, 240] as const;
+const MAX_CENTS = 1_000_000;
+const MAX_NAME = 120;
+
+/** Dollars as typed ("12.50", "12,5", "$4", "4 $") in cents; undefined unless 0 < price ≤ $10,000. */
+export function parsePrice(text: string): number | undefined {
+  const m = /^\$?\s*(\d{1,5})(?:[.,](\d{1,2}))?\s*\$?$/.exec(text.trim());
+  if (m === null) return undefined;
+  const cents = Number(m[1]) * 100 + Number((m[2] ?? "0").padEnd(2, "0"));
+  return cents > 0 && cents <= MAX_CENTS ? cents : undefined;
+}
+
+export function itemErrors(name: string, price: string): StepErrors {
+  const errors: StepErrors = {};
+  if (name.trim() === "") errors.name = "errRequired";
+  else if (name.trim().length > MAX_NAME) errors.name = "errTooLong";
+  if (parsePrice(price) === undefined) errors.price = "errPrice";
+  return errors;
+}
+
+export function minutesLabel(lang: Lang, minutes: number): string {
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  if (h === 0) return `${String(m)} min`;
+  if (lang === "fr") return m === 0 ? `${String(h)} h` : `${String(h)} h ${String(m)}`;
+  return m === 0 ? `${String(h)} hr` : `${String(h)} hr ${String(m)} min`;
+}
+
+export function priceLabel(lang: Lang, cents: number): string {
+  return new Intl.NumberFormat(lang === "fr" ? "fr-CA" : "en-CA", {
+    style: "currency",
+    currency: "CAD",
+  }).format(cents / 100);
+}
+
+interface Drafts {
+  where: WhereDraft;
+  catalogue: CatalogueDraft;
+}
+const KEY = { where: "vp-draft-where", catalogue: "vp-draft-catalogue" } as const;
+
+export function saveDraft<K extends keyof Drafts>(
+  storage: Pick<Storage, "setItem">,
+  kind: K,
+  draft: Drafts[K],
+): void {
+  storage.setItem(KEY[kind], JSON.stringify(draft));
+}
+
+const isTime = (v: unknown) => typeof v === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
+const isInt = (v: unknown) => Number.isInteger(v);
+
+const CHECK: { [K in keyof Drafts]: (v: Record<string, unknown>) => boolean } = {
+  where: (v) =>
+    Array.isArray(v["ways"]) &&
+    v["ways"].every((w) => ["pickup", "delivery", "yours", "theirs"].includes(w as string)) &&
+    isInt(v["prepMinutes"]) &&
+    isInt(v["travelKm"]) &&
+    Array.isArray(v["hours"]) &&
+    v["hours"].length === 7 &&
+    v["hours"].every(
+      (h: Record<string, unknown>) =>
+        isInt(h["weekday"]) &&
+        typeof h["open"] === "boolean" &&
+        isTime(h["opens"]) &&
+        isTime(h["closes"]),
+    ),
+  catalogue: (v) =>
+    Array.isArray(v["items"]) &&
+    v["items"].every(
+      (i: Record<string, unknown>) =>
+        typeof i["name"] === "string" &&
+        isInt(i["priceCents"]) &&
+        (i["priceCents"] as number) > 0 &&
+        (i["minutes"] === undefined || isInt(i["minutes"])),
+    ),
+};
+
+/** A draft this page wrote, or undefined (storage is the browser's: read it as untrusted). */
+export function loadDraft<K extends keyof Drafts>(
+  storage: Pick<Storage, "getItem">,
+  kind: K,
+): Drafts[K] | undefined {
+  const raw = storage.getItem(KEY[kind]);
+  if (raw === null) return undefined;
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (typeof value !== "object" || value === null) return undefined;
+    return CHECK[kind](value as Record<string, unknown>) ? (value as Drafts[K]) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Step 2's kept draft with only the ways this niche shows (it may come from another answer). */
+export function keptWhere(
+  storage: Pick<Storage, "getItem">,
+  portal: Portal,
+): WhereDraft | undefined {
+  const kept = loadDraft(storage, "where");
+  return kept === undefined
+    ? undefined
+    : { ...kept, ways: kept.ways.filter((w) => portal.ways.includes(w)) };
+}
+
+/** The Get started steps kept on this device. */
+export function savedSteps(storage: Pick<Storage, "getItem">): Set<StepId> {
+  return new Set(
+    (["where", "catalogue"] as const).filter((kind) => loadDraft(storage, kind) !== undefined),
+  );
+}

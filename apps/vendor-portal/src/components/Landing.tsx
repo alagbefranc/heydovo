@@ -22,7 +22,9 @@ import {
   readApplication,
   recallGroup,
   setupSteps,
+  type StepId,
 } from "../lib/setup";
+import { savedSteps } from "../lib/steps";
 import { type StoreSummary, readVendor } from "../lib/vendor";
 import { takeWelcome } from "../lib/welcome";
 import { BookingsSoon, GetStarted } from "./GetStarted";
@@ -104,12 +106,14 @@ export function Landing({ lang }: { lang: Lang }): ReactNode {
   const source = view.kind === "ready" ? view.source : undefined;
   const before = source !== undefined && isBeforeApproval(source);
   const [remembered, setRemembered] = useState<Group | undefined>(undefined);
+  const [saved, setSaved] = useState<ReadonlySet<StepId>>(new Set());
   useEffect(() => {
     setRemembered(recallGroup(window.localStorage));
+    setSaved(savedSteps(window.localStorage));
   }, []);
   const group =
     source?.kind === "vendor" ? (groupOf(source.store.categories) ?? remembered) : remembered;
-  const steps = before ? setupSteps(source, group) : undefined;
+  const steps = before ? setupSteps(source, group, saved) : undefined;
   const setup =
     steps === undefined
       ? undefined
@@ -159,6 +163,7 @@ export function Landing({ lang }: { lang: Lang }): ReactNode {
             source={source}
             group={group}
             storeName={source.kind === "vendor" ? source.store.name : undefined}
+            saved={saved}
           />
         ) : source.kind === "vendor" ? (
           <Store lang={lang} store={source.store} group={group} welcome={welcome} />
