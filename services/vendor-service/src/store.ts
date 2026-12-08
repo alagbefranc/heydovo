@@ -243,6 +243,15 @@ export interface Tx {
   slot(id: string): Promise<SlotRow | undefined>;
   /** A held slot back to free; booked slots are left alone. */
   releaseSlot(id: string): Promise<void>;
+  /** The slot back to free while that booking holds it or has it booked; false otherwise. */
+  releaseBookingSlot(id: string, bookingId: string): Promise<boolean>;
+  /**
+   * The vendor's slot with exactly that start and end booked for the booking, while that booking
+   * holds it (its hold lapsed or not) or has it booked; false when it names no such booking.
+   */
+  bookSlot(vendorId: string, startsAt: Date, endsAt: Date, bookingId: string): Promise<boolean>;
+  /** Every slot the booking holds or has booked back to free. */
+  freeBookingSlots(bookingId: string): Promise<void>;
 
   candidates(query: CandidateQuery): Promise<Candidate[]>;
 
