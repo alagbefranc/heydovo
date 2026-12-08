@@ -593,10 +593,38 @@ importers:
         version: 4.165.0(@cloudflare/workers-types@5.20261120.1)(@types/node@24.19.2)(vitest@5.1.1(@types/node@24.19.2)(vite@8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.46.0)(yaml@2.9.1)))
 
   services/notification-service:
+    dependencies:
+      '@heydovo/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@heydovo/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
+      pg:
+        specifier: 8.23.1
+        version: 8.23.1
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
     devDependencies:
+      '@cloudflare/vitest-plugin':
+        specifier: 1.8.5
+        version: 1.8.5(@cloudflare/workers-types@5.20261120.1)(@types/node@24.19.2)(vitest@5.1.1(@types/node@24.19.2)(vite@8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.46.0)(yaml@2.9.1)))
+      '@cloudflare/workers-types':
+        specifier: 5.20261120.1
+        version: 5.20261120.1
       '@heydovo/config':
         specifier: workspace:*
         version: link:../../packages/config
+      '@types/pg':
+        specifier: 8.23.1
+        version: 8.23.1
+      vitest:
+        specifier: 5.1.1
+        version: 5.1.1(@types/node@24.19.2)(vite@8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.46.0)(yaml@2.9.1))
+      wrangler:
+        specifier: 4.165.0
+        version: 4.165.0(@cloudflare/workers-types@5.20261120.1)(@types/node@24.19.2)(vitest@5.1.1(@types/node@24.19.2)(vite@8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.46.0)(yaml@2.9.1)))
 
   services/order-booking-service:
     dependencies:

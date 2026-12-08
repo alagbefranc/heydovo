@@ -433,6 +433,15 @@ For Claude (before slice 2, the orders queue):
 - [ ] Claude, later: real tests for the two kept stand-ins (R2 or r2-backup failing during erasure) once the local stack can inject those faults.
 - [ ] Owner: the coverage floors (docs/TESTING.md: 90% for refund outcomes, 80% elsewhere; `coverageThresholds.critical` in the service's vitest.config.ts) are enforced nowhere: `pnpm test` runs without `--coverage`, in CI too, and since D-126 most of reviews' logic is exercised by test/integration, which measures none. Proposed: measure coverage in the `integration` job's runs (the real tests) and gate on it there, for every service with real tests.
 
+### Step 17 (notification-service; choices in docs/overnight/step-17-decisions.md, logged as D-181)
+- [ ] Claude (auth-security session; an allow-list row): an auth-security entrypoint notification-service binds for `issueActionCode` and `createSecureLink` (`not_me`, `vendor_action`); then `NEW_ORDER_ALERTS`, `PIN_RESET_EMAIL` and `READY_PROMPTS` go on (staging first).
+- [ ] Owner: Email Service's event subscription to a queue for bounces and complaints (D-130 item 3), then `EMAIL_EVENTS_QUEUE` on notification-service; the staging VAPID keys and `VAPID_SUBJECT` set on notification-service staging (docs/ENV.md); `EMAIL_HASH_KEY_V1` set on notification-service staging with auth-security's value.
+- [ ] Claude (api-gateway session): bind `NOTIFICATION_VENDOR_PORTAL` on staging now that notification-service deploys there, and take it out of `STAGING_OPTIONAL` / `NOT_ON_STAGING` (D-181 item 2).
+- [ ] Claude (CI): a job with Docker that runs `sh services/notification-service/scripts/integration.sh` (the real-dependency tests; not in CI yet).
+- [ ] Claude (vendor-service and user-service sessions): their `hyperdriveConnect` has the same missing pg `error` listener notification-service's had (an unhandled rejection when the socket closes after `end()`).
+- [ ] Owner, then Claude (a packages/contracts session): `EMAIL_TEMPLATES` is not in `contract.lock.json`, so a change to an email's wording or variables passes the lock check unseen.
+- [ ] Owner [CONFIRM]: log retention 12 months (decision 10), quiet hours 21:00–08:00 (decision 11), the button id `va:<token>:<action>` (decision 5; ALGORITHMS §17 and agent-orchestrator's parser to follow).
+
 ### Step 7 (user-service, D-103, D-104)
 - [ ] Claude, at each caller's own step: the allow-list entrypoint row for agent-orchestrator, messaging-gateway, order-booking, mcp-connector, admin-service and notification-service's `getById` (D-104 item 1).
 - [ ] Claude, steps 13 and 19: closing an account keeps its fail-closed stand-ins until order-booking answers open orders (step 13) and admin-service takes review items and legal holds (step 19); until then closing is refused, never guessed (D-104 item 4).
