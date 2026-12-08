@@ -4,8 +4,8 @@ import { holdDeadline } from "./deadline";
 import { SYSTEM, transition } from "./deps";
 import type { Deps } from "./deps";
 import { moveBooking } from "./bookings";
-import { cancelOrder, withBooking, withOrder } from "./orders";
-import type { BookingRow, OrderRow, Tx } from "./store";
+import { unclaim, withBooking, withOrder } from "./orders";
+import type { BookingRow, OrderRow } from "./store";
 import { retain } from "./privacy";
 import { settle } from "./settle";
 import { autoCancel } from "./vendor";
@@ -143,22 +143,4 @@ async function expireBookings(
     if (bookings.length < PAGE) return;
   }
   deps.logger(correlationId).error("sweep backlog", { bookings: PAGE * MAX_PAGES });
-}
-
-/**
- * Not collected within `pickupHoldMinutes` (§5): UNCLAIMED, refunded per §12's rule after accept:
- * the prepared items are charged to the vendor's split and the rest given back (decision 11).
- * shortcut: the one reminder (`order.unclaimed_reminder`) is not sent yet; `order.ready` already
- * tells the customer when the hold ends.
- */
-async function unclaim(tx: Tx, deps: Deps, order: OrderRow, correlationId: string) {
-  await cancelOrder(tx, deps, order, {
-    to: "UNCLAIMED",
-    by: { kind: "system" },
-    reasonKind: "auto_cancelled",
-    reason: "not picked up in time",
-    actor: { kind: "system" },
-    cancelledBy: "system",
-    correlationId,
-  });
 }

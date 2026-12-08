@@ -72,7 +72,7 @@ pg("the hold deadline (real database)", () => {
     expect(cancelled[0]?.data).toMatchObject({ by: "system", refundCents: d.totals.totalCents });
   });
 
-  it("READY_FOR_PICKUP (its unclaimed rule stuck): the pickup code cleared with the cancellation, as 0029 requires", async () => {
+  it("READY_FOR_PICKUP (its unclaimed rule stuck): UNCLAIMED, the items charged, the rest given back, the pickup code cleared as 0029 requires", async () => {
     const t = pgSetup();
     const d = await readyPg(t, "pickup");
     // As if the unclaimed rule kept failing: no time to count the pickup hold from.
@@ -89,13 +89,24 @@ pg("the hold deadline (real database)", () => {
 
     await sweepAt(t, (await confirmedAt(t, d.draftId)) + HOLD_CANCEL_AFTER_MS);
     const row = await t.row(d.draftId);
-    expect(row.status).toBe("CANCELLED");
+    expect(row.status).toBe("UNCLAIMED");
     expect(row.pickupCodeHash).toBeUndefined();
+    expect(row.settlements.map((s) => s.key)).toEqual([
+      `${d.draftId}:cancel`,
+      `${d.draftId}:capture-kept`,
+    ]);
     expect(row.settlements.every((s) => s.done === true)).toBe(true);
+    expect(own(t.calls(t.fakes.wallet, "capture"), d.draftId)).toEqual([
+      expect.objectContaining({
+        splits: expect.objectContaining({ itemsSubtotalCents: 1_997 }) as unknown,
+      }),
+    ]);
+    const events = await t.store.tx(SYSTEM, (tx) => tx.statusEvents("order", d.draftId));
+    expect(events.at(-1)).toMatchObject({ to: "UNCLAIMED", actorKind: "system" });
     expect(await t.outbox(d.draftId, "order.cancelled")).toHaveLength(1);
   });
 
-  it("COURIER_ASSIGNED: the hold released, then the courier cancelled", async () => {
+  it("COURIER_ASSIGNED: the hold released, the store compensated once, then the courier cancelled", async () => {
     const t = pgSetup();
     const d = await readyPg(t);
     const deliveryId = must((await t.row(d.draftId)).deliveryId);
@@ -111,10 +122,17 @@ pg("the hold deadline (real database)", () => {
     expect(row.status).toBe("CANCELLED");
     expect(row.settlements.map((s) => s.key)).toEqual([
       `${d.draftId}:hold-deadline`,
+      `${d.draftId}:compensate`,
       `${d.draftId}:cancel-delivery`,
+    ]);
+    expect(row.settlements.every((s) => s.done === true)).toBe(true);
+    expect(own(t.calls(t.fakes.wallet, "compensateVendor"), d.draftId)).toEqual([
+      expect.objectContaining({ amountCents: 1_897, reasonKind: "over_cap_cancel" }),
     ]);
     expect(own(t.calls(t.fakes.delivery, "cancel"), d.draftId)).toEqual([
       { deliveryId, idempotencyKey: `${d.draftId}:cancel-delivery` },
     ]);
+    await t.h.runDue(SWEEP);
+    expect(own(t.calls(t.fakes.wallet, "compensateVendor"), d.draftId)).toHaveLength(1);
   });
 });

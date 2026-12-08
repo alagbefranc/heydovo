@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { orderBookingEvents, privacyEvents } from "@heydovo/contracts";
 
@@ -74,22 +74,39 @@ describe("delivery-service through the service binding (its real Worker)", () =>
   });
 });
 
+/**
+ * The cron's clock, pinned: a day after the test/pg suite's clock (test/helpers.ts START,
+ * 2026-12-03T12:00Z), so every order it and this test leave in the shared database is inside its
+ * 6-day hold deadline (src/deadline.ts) whatever the day the suite runs. On the real clock, from
+ * 2026-12-09 12:00 UTC the cron would also end those leftovers at their deadline, through the real
+ * wallet and delivery Workers.
+ */
+const CRON_AT = "2026-12-04T12:00:00.000Z";
+
 describe("the minute cron on the real store (through Hyperdrive)", () => {
   it("expires a stale summary and auto-cancels an order nobody accepted", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(CRON_AT));
+    try {
+      await staleAndLate();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  async function staleAndLate() {
     const store = postgresStore(hyperdriveConnect(env.HYPERDRIVE));
     const system = { kind: "system" } as const;
     const stale = order({
       status: "SUMMARY_SHOWN",
       summaryShownAt: at("2001-01-01T00:00:00.000Z"),
     });
-    // Made now: the cron runs on the real clock, and an order (here with no CONFIRMED status
-    // event) made 6 days before it is cancelled at its hold deadline first (src/deadline.ts).
     const late = order({
       status: "CONFIRMED",
       holdId: uuidv7(),
       acceptDeadline: at("2001-01-01T00:10:00.000Z"),
-      createdAt: new Date(),
     });
+    expect(Date.now()).toBe(Date.parse(CRON_AT));
     await store.tx(
       system,
       async (tx) => {
@@ -129,7 +146,7 @@ describe("the minute cron on the real store (through Hyperdrive)", () => {
         ).rows,
     );
     expect(left).toEqual([]);
-  });
+  }
 
   it("routes every event this service publishes to each consumer's inbox the contract names (wrangler.jsonc)", () => {
     const routed = routes(env as unknown as Record<string, unknown>);
