@@ -488,3 +488,29 @@ describe("release (§6, §12)", () => {
     expect(t.db.state.posts).toHaveLength(0);
   });
 });
+
+describe("the final extra (D-166 item 4) is not built yet (D-169 L3)", () => {
+  it("hold and createPaymentLink refuse part final_extra with UNAVAILABLE, touching nothing", async () => {
+    const t = harness();
+    withCard(t);
+    const refId = uuidv7();
+    const bound = { userId: USER, refType: "booking" as const, refId, amountCents: 4520 };
+    const approvalId = t.auth.approve(bound);
+    await expect(
+      t.h.hold({ ...bound, approvalId, part: "final_extra", idempotencyKey: key() }, meta()),
+    ).rejects.toMatchObject({ code: "UNAVAILABLE" });
+    await expect(
+      t.h.createPaymentLink(
+        { ...bound, part: "final_extra", summaryHash: "a".repeat(64), idempotencyKey: key() },
+        meta(),
+      ),
+    ).rejects.toMatchObject({ code: "UNAVAILABLE" });
+    expect(t.db.state.holds).toHaveLength(0);
+    expect([...t.stripe.intents.values()]).toHaveLength(0);
+    expect(t.stripe.sessions).toHaveLength(0);
+    // The approval was never redeemed, so the wallet PR can still use it.
+    await expect(
+      t.h.hold({ ...bound, approvalId, idempotencyKey: key() }, meta()),
+    ).resolves.toBeDefined();
+  });
+});

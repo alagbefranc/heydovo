@@ -53,14 +53,28 @@ import {
 type Method = keyof typeof walletPaymentsMethods;
 type Work = (deps: Deps, input: never, correlationId: string) => Promise<unknown>;
 
+/**
+ * D-166 item 4's `final_extra` part (a booking's final price above what was approved) is in the
+ * contract but not built here (Task 3's wallet PR): refused before anything is read, redeemed or
+ * sent to Stripe, so an approval for it stays unused (D-169 L3, the D-156 placeholder pattern).
+ */
+function notFinalExtra(input: { part?: string | undefined }): void {
+  if (input.part === "final_extra") throw refuse("UNAVAILABLE");
+}
+
 const METHODS: Record<Method, Work> = {
   getBalance: () => getBalance(),
   createTopUpLink: () => createTopUpLink(),
-  hold,
+  hold: (deps, input: Parameters<typeof hold>[1], correlationId) => {
+    notFinalExtra(input);
+    return hold(deps, input, correlationId);
+  },
   capture,
   release,
-  createPaymentLink: (deps, input: Parameters<typeof createPaymentLink>[1], correlationId) =>
-    createPaymentLink(deps, input, correlationId),
+  createPaymentLink: (deps, input: Parameters<typeof createPaymentLink>[1], correlationId) => {
+    notFinalExtra(input);
+    return createPaymentLink(deps, input, correlationId);
+  },
   refund: (deps, input: RefundInput, correlationId) =>
     refund(deps, input, correlationId, ORDER_BOOKING_REASONS),
   compensateVendor,

@@ -38,6 +38,8 @@ export const authSecurityEventFixtures: EventFixtures<typeof authSecurityEvents>
       verified,
       { ...verified, refType: "booking", refId: sample.bookingId },
       { ...verified, savedCardId: id(22), pointsUsed: 2 },
+      { ...verified, refType: "booking", refId: sample.bookingId, purpose: "final_price" },
+      { ...verified, refType: "booking", refId: sample.bookingId, purpose: "late_cancel" },
     ],
     invalid: [
       { ...verified, pointsUsed: 4 },
@@ -47,6 +49,7 @@ export const authSecurityEventFixtures: EventFixtures<typeof authSecurityEvents>
       { ...verified, amountCents: 0 },
       { ...verified, refType: "topup" },
       { ...verified, linkId: undefined },
+      { ...verified, purpose: "vault" },
     ],
   },
   "pin.failed": {

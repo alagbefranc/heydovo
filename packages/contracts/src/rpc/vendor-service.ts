@@ -370,10 +370,20 @@ export const vendorServiceMethods = defineMethods("vendor-service", {
   releaseSlot: {
     kind: "write",
     callers: ["order-booking-service"],
-    input: z.strictObject({ slotId: Uuid, idempotencyKey: IdempotencyKey }),
+    input: z.strictObject({
+      slotId: Uuid,
+      /**
+       * Additive (D-166 item 22): the booking whose hold or booked slot this frees. Optional now so an
+       * older call still parses; order-booking always passes it from PR 4 on, and it becomes required
+       * in a later version once no caller omits it.
+       */
+      bookingId: Uuid.optional(),
+      idempotencyKey: IdempotencyKey,
+    }),
     output: z.object({ slotId: Uuid, released: z.literal(true) }),
     errors: ["NOT_FOUND"],
     shape: "designed",
+    note: "D-166 item 22: with `bookingId`, the slot is freed only while that booking holds it or has it booked; a slot another booking now holds answers NOT_FOUND and stays as it is, so a late or repeated release can never free someone else's slot. Without it (older callers), the slot is freed as before.",
   },
 
   getStaffByPhone: {

@@ -25,7 +25,7 @@
   },
   "event:booking.no_show@1": {
     "status": "draft",
-    "fingerprint": "f3ebc86a4da2bf46"
+    "fingerprint": "650fb7c9655e3aad"
   },
   "event:booking.on_the_way@1": {
     "status": "draft",
@@ -241,7 +241,7 @@
   },
   "event:pin.verified@1": {
     "status": "draft",
-    "fingerprint": "017ca98e396c281c"
+    "fingerprint": "98bb868bfc7de3e2"
   },
   "event:privacy.erasure_completed@1": {
     "status": "draft",
@@ -403,9 +403,13 @@
     "status": "draft",
     "fingerprint": "7b8c350679e6deaa"
   },
+  "rpc:auth-security-service.consumeSecureLinks@1": {
+    "status": "draft",
+    "fingerprint": "2a44ae973ddce03e"
+  },
   "rpc:auth-security-service.createSecureLink@1": {
     "status": "draft",
-    "fingerprint": "8faf23d817fde8b1"
+    "fingerprint": "95d4a14a59137239"
   },
   "rpc:auth-security-service.createVendorActionLink@1": {
     "status": "draft",
@@ -481,7 +485,7 @@
   },
   "rpc:auth-security-service.resolveLink@1": {
     "status": "draft",
-    "fingerprint": "991b42227baa6bfa"
+    "fingerprint": "d00d589912915a54"
   },
   "rpc:auth-security-service.setPin@1": {
     "status": "draft",
@@ -497,7 +501,7 @@
   },
   "rpc:auth-security-service.startOtp@1": {
     "status": "draft",
-    "fingerprint": "7d7cf4cc4394371e"
+    "fingerprint": "ebcc462cb7f34cb0"
   },
   "rpc:auth-security-service.startPasskeyCheck@1": {
     "status": "draft",
@@ -529,11 +533,11 @@
   },
   "rpc:auth-security-service.verifyOtp@1": {
     "status": "draft",
-    "fingerprint": "6f16592300fb1412"
+    "fingerprint": "b8291b00919a8030"
   },
   "rpc:auth-security-service.verifyPin@1": {
     "status": "draft",
-    "fingerprint": "4a876fd6a0576ca8"
+    "fingerprint": "60cdfe1f7728ed55"
   },
   "rpc:auth-security-service.verifyStaffSession@1": {
     "status": "draft",
@@ -651,9 +655,13 @@
     "status": "draft",
     "fingerprint": "d98e42fba54bc850"
   },
+  "rpc:order-booking-service.answerFinalQuote@1": {
+    "status": "draft",
+    "fingerprint": "4fca27571751ff0c"
+  },
   "rpc:order-booking-service.cancel@1": {
     "status": "draft",
-    "fingerprint": "518923beeb438dfd"
+    "fingerprint": "432e7e8bf53d2d76"
   },
   "rpc:order-booking-service.chooseOverCapOption@1": {
     "status": "draft",
@@ -671,9 +679,13 @@
     "status": "draft",
     "fingerprint": "11401dd900cd723b"
   },
+  "rpc:order-booking-service.getFinalQuote@1": {
+    "status": "draft",
+    "fingerprint": "742c16329a1919bd"
+  },
   "rpc:order-booking-service.getStatus@1": {
     "status": "draft",
-    "fingerprint": "c93c939fbb93a247"
+    "fingerprint": "73ed517807626cba"
   },
   "rpc:order-booking-service.getTrackLink@1": {
     "status": "draft",
@@ -721,7 +733,7 @@
   },
   "rpc:order-booking-service.updateBookingStatus@1": {
     "status": "draft",
-    "fingerprint": "43b86771770e959e"
+    "fingerprint": "0f09926d6caff045"
   },
   "rpc:order-booking-service.updateDraft@1": {
     "status": "draft",
@@ -897,7 +909,7 @@
   },
   "rpc:vendor-service.releaseSlot@1": {
     "status": "draft",
-    "fingerprint": "54459ed5b3e0b1e2"
+    "fingerprint": "536e5b8d02400aff"
   },
   "rpc:vendor-service.resumeLocation@1": {
     "status": "draft",
@@ -937,7 +949,7 @@
   },
   "rpc:wallet-payments-service.createPaymentLink@1": {
     "status": "draft",
-    "fingerprint": "c2ef1781b88774cd"
+    "fingerprint": "1830e2f34bf8db0d"
   },
   "rpc:wallet-payments-service.createTopUpLink@1": {
     "status": "draft",
@@ -985,7 +997,7 @@
   },
   "rpc:wallet-payments-service.hold@1": {
     "status": "draft",
-    "fingerprint": "c15c2732348ee8b9"
+    "fingerprint": "d9145257dd8c1ab4"
   },
   "rpc:wallet-payments-service.listCards@1": {
     "status": "draft",
@@ -1027,13 +1039,21 @@
     "status": "draft",
     "fingerprint": "8f621a4e066981d3"
   },
+  "template:booking.done": {
+    "status": "draft",
+    "fingerprint": "0d138c0883f32eed"
+  },
   "template:booking.final_quote": {
     "status": "draft",
-    "fingerprint": "9c4484907ce051aa"
+    "fingerprint": "fc25b0306218c83d"
   },
   "template:booking.on_the_way": {
     "status": "draft",
     "fingerprint": "4e982f4a1e605cc0"
+  },
+  "template:booking.started": {
+    "status": "draft",
+    "fingerprint": "72d65fe9b886b31f"
   },
   "template:cancel.confirm": {
     "status": "draft",
