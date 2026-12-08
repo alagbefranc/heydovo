@@ -108,9 +108,17 @@ jobs:
       - run: pnpm install --frozen-lockfile
       # The browsers of the pinned @playwright/test (apps/secure-pages/package.json), with their
       # system libraries.
+      # The install's apt step sometimes hangs on a slow mirror for the job's whole 40 minutes:
+      # each try is cut at 7 minutes and retried, so a stall costs minutes, not the job.
       - name: Install Chromium, WebKit and Firefox
         id: browsers
-        run: pnpm --filter @heydovo/secure-pages exec playwright install --with-deps chromium webkit firefox
+        timeout-minutes: 22
+        run: |
+          for try in 1 2 3; do
+            timeout 420 pnpm --filter @heydovo/secure-pages exec playwright install --with-deps chromium webkit firefox && exit 0
+            echo "::warning::browser install try $try stalled or failed; retrying"
+          done
+          exit 1
       # Builds the Worker (e2e:serve) and runs every spec; the gateway and Turnstile are faked in
       # the browser (e2e/fake.ts), so nothing live is called.
       - name: Fake-backed suite (six projects)

@@ -157,6 +157,7 @@ describe("the Worker as wrangler.jsonc configures it", () => {
       "ADMIN_ADMIN_PORTAL",
       "MCP_CONNECTOR_SECURE_PAGES",
       "ORDER_BOOKING_VENDOR_PORTAL",
+      "NOTIFICATION_VENDOR_PORTAL",
       "REVIEWS_DISPUTES_VENDOR_PORTAL",
     ]);
     const declared = inject("wranglerStagingServices")
