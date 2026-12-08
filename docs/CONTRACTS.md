@@ -348,7 +348,7 @@ Approved by the owner (2026-12-08: "Yes, add it"; D-165 reading 3). Additive, a 
 **Producers and consumers:** agent-orchestrator names "not ready in time" as `not_ready` (src/updates.ts `SYSTEM_REASONS`), so that customer is texted; any other system reason still texts nothing. order-booking-service is unchanged. Either may deploy first: until agent-orchestrator has this change, those customers are not texted, as today.
 
 ## Changes for D-166 (trades bookings; in packages/contracts, 2026-12-08)
-Approved by the owner (D-166 items 14, 17, 18 and 22). Additive and backward compatible, a v1 draft. REVIEW.md and contract.lock.json regenerated. Shapes chosen under the owner's standing instruction of 2026-12-08 (recommended option) are D-167. Plan: docs/superpowers/plans/2026-12-08-bookings-pr1-contracts.md.
+Approved by the owner (D-166 items 14, 17, 18 and 22). Additive and backward compatible, a v1 draft. REVIEW.md and contract.lock.json regenerated. Shapes chosen under the owner's standing instruction of 2026-12-08 (recommended option) are D-169. Plan: docs/superpowers/plans/2026-12-08-bookings-pr1-contracts.md.
 
 **Events**
 - `booking.confirmed`, `booking.cancelled` and `booking.no_show` gain the consumer `vendor-service`, which books and frees the slot on them (a paid slot is no longer sold again once its hold ends).

@@ -1728,7 +1728,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Also in scope:** D-165's bookings part (no booking outlives its card authorisation).
 - **Status:** Approved; not built. Order of work in the design doc.
 
-### D-167 Trades bookings' contract (Task 3 PR 1): the shapes D-166 left open (2026-12-08)
+### D-169 Trades bookings' contract (Task 3 PR 1): the shapes D-166 left open (2026-12-08)
 - **Question:** D-166 approved the contract changes for trades bookings but not their exact shapes. Building packages/contracts (docs/CONTRACTS.md "Changes for D-166") needed these choices.
 - **Decision** (the owner's standing instruction of 2026-12-08 (recommended option), each taken by Claude while the owner was away; for the owner to confirm):
   1. **DONE from the vendor door:** kept in `updateBookingStatus`'s enum, so an old caller's input still parses, and refused by behaviour with INVALID_TRANSITION (D-166 item 22). Removing it from the enum would break callers built on the old contract.
@@ -1740,4 +1740,4 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
   7. **The page's read:** a dedicated `getFinalQuote` (the totals, approved and extra amounts, the saved card, `needsPin`, revision, state, hash), and `getStatus` gains an optional `booking` view for D-125 item 2 (call-out approval, on the way, final price).
   8. **Late cancel in chat:** `cancel`'s output gains an optional `cancelUrl`; a late cancel is never done in chat but on the late-cancel page, which asks for the PIN (D-079).
   9. **Templates:** `booking.final_quote` has no Approve/Decline chat buttons, one `open_link` to the page (item 18), and no points (item 12); `booking.done` has a `calloutOnly` wording for an unanswered or declined price (items 19, 21).
-- **Status:** Approved under the standing instruction; contract built (branch `claude/bookings-pr1-contracts`), behaviour not built. Number may need renumbering if another branch took D-167.
+- **Status:** Approved under the standing instruction; contract built (branch `claude/bookings-pr1-contracts`), behaviour not built.
