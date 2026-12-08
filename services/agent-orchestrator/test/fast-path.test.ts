@@ -34,6 +34,7 @@ const turn = (state: ConversationState, text: string, now: number, relay?: Relay
       log: silentLog,
       correlationId: uuidv7(),
       keyBase: "ao-unit",
+      bookings: true,
     },
   );
 

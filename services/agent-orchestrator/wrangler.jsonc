@@ -28,6 +28,7 @@
     "HEYDOVO_NUMBER_E164": "+14375633122",
     // D-158 item 2: the Vault link and offer; off by default.
     "VAULT_ENABLED": "false",
+    "BOOKINGS_ENABLED": "false",
   },
   "durable_objects": {
     "bindings": [{ "name": "CONVERSATIONS", "class_name": "ConversationDO" }],
@@ -118,6 +119,7 @@
         "HEYDOVO_NUMBER_E164": "+14375633122",
         // D-158 item 2: the Vault link and offer, on for staging.
         "VAULT_ENABLED": "true",
+        "BOOKINGS_ENABLED": "true",
       },
       "durable_objects": {
         "bindings": [{ "name": "CONVERSATIONS", "class_name": "ConversationDO" }],

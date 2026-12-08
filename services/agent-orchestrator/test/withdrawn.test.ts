@@ -126,6 +126,7 @@ function context(state: ConversationState, services: object): ToolContext {
     now: NOW,
     correlationId: uuidv7(),
     keyBase: "ao-unit",
+    bookings: true,
     message: { from: "customer", seq: 2, kind: "text", text: "yes" },
     classify: () => Promise.reject(new Error("never classified")),
     profile: () => Promise.resolve(profile),
@@ -334,6 +335,7 @@ describe("the consent fast path: a chat yes that meets a taken time", () => {
           log: silentLog,
           correlationId: uuidv7(),
           keyBase: "ao-unit",
+          bookings: true,
         },
       );
 

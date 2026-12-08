@@ -90,6 +90,7 @@ function context(
     now: NOW,
     correlationId: "0193a4b2-0000-7000-8000-000000000000",
     keyBase,
+    bookings: true,
     message: { from: "customer", seq, kind: "text", text: "yes", at: NOW } as never,
     classify: () => Promise.reject(new Error("never classified")),
     profile: () => Promise.resolve(profile),

@@ -1890,3 +1890,9 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Buttons in sentence case (the owner's correction of 2026-12-08, CRAFT_RULES T8):** on the sign-in screens the theme's uppercase, wide-tracked button label is set back to sentence case with normal tracking, at 16 px on a 24 px line in the 48 px button (T2). Elsewhere in the portal the theme's buttons are unchanged.
 - **Not shown:** law 10 (goal-gradient) would show "step 2 of 3"; the owner's "nothing else on the page" wins, and the impeccable skill bans a kicker over a heading.
 - **Status:** Built (branch `claude/vendor-portal-signin-redesign`).
+
+### D-177 While bookings are off, Dovo does not offer trades (2026-12-08)
+- **Who decided:** the owner, in chat on 2026-12-08 ("3 yes"), answering the PENDING item from PR #138: with `BOOKINGS_LIFECYCLE_ENABLED` off, the agent still offered trades and only the draft answered UNAVAILABLE.
+- **Decision:** agent-orchestrator gets its own flag, `BOOKINGS_ENABLED` (`"false"` by default, `"true"` for staging, production off until bookings launch, the same as order-booking's flag). Off: `search_services` and `create_booking_draft` are not given to the model and are refused as `unknown_tool` if called anyway; the prompt (`2026-12-08.2`) no longer says Dovo books tradespeople, and rule 13 says booking is not available yet and coming soon, with no booking details taken. `confirm_booking`, `track` and `cancel` stay, for any booking made before. The prompt hash recorded in `agent.prompt_versions` is of the text the flag shapes.
+- **Status:** Built (agent-orchestrator). Turning bookings on in production means both flags, order-booking's first.
+

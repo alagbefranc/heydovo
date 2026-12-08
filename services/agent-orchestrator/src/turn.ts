@@ -46,6 +46,8 @@ export interface TurnDeps {
   correlationId: string;
   /** For idempotency keys: a stable, key-safe digest of the inbound message id. */
   keyBase: string;
+  /** BOOKINGS_ENABLED is "true" (D-177): trades offered. */
+  bookings: boolean;
 }
 
 export interface TurnOutcome {
@@ -209,6 +211,7 @@ export async function runTurn(
     now,
     correlationId: deps.correlationId,
     keyBase: deps.keyBase,
+    bookings: deps.bookings,
     message,
     outgoing: [],
     routes: facts.routes,
@@ -375,13 +378,14 @@ export async function runTurn(
             : undefined,
         latest: latest === undefined ? undefined : { refType: latest.refType, ref: latest.ref },
       },
+      deps.bookings,
     );
     const out = await deps.relay(
       {
         phoneE164: deps.phoneE164,
         verified,
         messages,
-        tools: relayTools(),
+        tools: relayTools(deps.bookings),
         toolChoice: "auto",
         // One key for every model call of this customer turn (and its queue retries): the relay
         // counts a repeat of the number's last key as the same turn (relayModel contract).

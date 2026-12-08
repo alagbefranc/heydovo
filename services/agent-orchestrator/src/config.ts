@@ -12,11 +12,15 @@ import { BaseEnv } from "./lib/env";
  * - VAULT_ENABLED (D-158 item 2): the Vault in the conversation (the `vault` link and the offer
  *   after sign-up); anything but "true" texts neither. On for staging only, off in production until
  *   the wallet caps declined card setups per customer.
+ * - BOOKINGS_ENABLED (D-177): trades offered; anything but "true" hides search_services and
+ *   create_booking_draft and the prompt says bookings are coming soon. Mirrors order-booking's
+ *   BOOKINGS_LIFECYCLE_ENABLED: on for staging, off in production until bookings launch.
  */
 export const Config = BaseEnv.extend({
   AGENT_ENABLED: z.enum(["true", "false"]).default("false"),
   HEYDOVO_NUMBER_E164: E164,
   VAULT_ENABLED: z.enum(["true", "false"]).default("false"),
+  BOOKINGS_ENABLED: z.enum(["true", "false"]).default("false"),
 });
 
 export type Config = z.output<typeof Config>;
