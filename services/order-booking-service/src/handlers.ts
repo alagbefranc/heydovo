@@ -44,7 +44,15 @@ type Work = (
 ) => Promise<unknown>;
 
 /** shortcut: the rest of the trades bookings are not built yet (CLAUDE.md, open items). */
-type Built = Exclude<Method, "updateBookingStatus" | "submitFinalQuote" | "listVendorBookings">;
+type Built = Exclude<
+  Method,
+  // D-166: the final-price page's read and answer come with Task 3's order-booking PR C.
+  | "updateBookingStatus"
+  | "submitFinalQuote"
+  | "listVendorBookings"
+  | "getFinalQuote"
+  | "answerFinalQuote"
+>;
 
 export const METHODS: Record<Built, Work> = {
   createDraft,

@@ -36,7 +36,7 @@ const METHODS: Record<string, string> = {
   "catalogue-quotes-service":
     "searchProducts searchServices getProducts getService upsertProduct bulkUpload upsertService createQuoteRequest submitQuote acceptQuote getRankingWeights listVendorProducts listVendorServices",
   "order-booking-service":
-    "createDraft updateDraft requestConfirmation markSummaryShown createBookingDraft requestBookingConfirmation getStatus cancel switchFulfilment accept decline proposeSubstitution markReady verifyPickupCode updateBookingStatus submitFinalQuote chooseOverCapOption requestExtraConfirmation listVendorOrders listVendorBookings getTrackLink",
+    "createDraft updateDraft requestConfirmation markSummaryShown createBookingDraft requestBookingConfirmation getStatus cancel switchFulfilment accept decline proposeSubstitution markReady verifyPickupCode updateBookingStatus submitFinalQuote chooseOverCapOption requestExtraConfirmation listVendorOrders listVendorBookings getTrackLink getFinalQuote answerFinalQuote",
   "wallet-payments-service":
     "getBalance createTopUpLink hold capture release createPaymentLink refund getLedger runPayouts createConnectOnboardingLink closeWallet getVendorStatement getCheckoutUrl getPaymentSession getChargebackCase submitChargebackEvidence compensateVendor listVendorPayouts getVendorEarnings createVaultLink getVault startCardSetup setDefaultCard removeCard listCards getDefaultCard",
   "messaging-gateway": "lookupNumber relayModel sendOneTimeCode",
@@ -53,7 +53,7 @@ const TOOLS =
 
 const TEMPLATE_KEYS = `
 summary.product summary.booking confirm.pin_link confirm.pay_link order.confirmed order.accepted order.ready_pickup
-delivery.picked_up delivery.arriving order.delivered booking.confirmed booking.on_the_way booking.final_quote order.cancelled refund.issued payment.failed
+delivery.picked_up delivery.arriving order.delivered booking.confirmed booking.on_the_way booking.started booking.final_quote booking.done order.cancelled refund.issued payment.failed
 wallet.low_balance pin.locked pin.reset_hold cancel.confirm
 secret.exposed_warning secret.otp_in_chat secret.reminder secret.number_hidden
 emergency.safety_first handoff.started handoff.ended error.generic
@@ -74,9 +74,9 @@ describe("the registry holds exactly what the docs list", () => {
     expect(sorted(ALL_EVENTS.map((def) => def.type))).toEqual(sorted(words(EVENTS)));
   });
 
-  it("163 RPC methods across 12 services", () => {
-    expect(Object.values(METHODS).flatMap(words)).toHaveLength(163);
-    expect(ALL_METHODS).toHaveLength(163);
+  it("165 RPC methods across 12 services", () => {
+    expect(Object.values(METHODS).flatMap(words)).toHaveLength(165);
+    expect(ALL_METHODS).toHaveLength(165);
     expect(sorted(Object.keys(RPC))).toEqual(sorted(Object.keys(METHODS)));
     for (const [service, names] of Object.entries(METHODS)) {
       const registered = ALL_METHODS.filter((def) => def.service === service).map(
@@ -91,8 +91,8 @@ describe("the registry holds exactly what the docs list", () => {
     expect(words(TOOLS)).toHaveLength(23);
   });
 
-  it("59 message templates, 15 of them for vendors", () => {
-    expect(words(TEMPLATE_KEYS)).toHaveLength(59);
+  it("61 message templates, 15 of them for vendors", () => {
+    expect(words(TEMPLATE_KEYS)).toHaveLength(61);
     expect(sorted(Object.keys(TEMPLATES))).toEqual(sorted(words(TEMPLATE_KEYS)));
     expect(Object.keys(TEMPLATES).filter((key) => key.startsWith("vendor."))).toHaveLength(15);
   });
@@ -110,8 +110,6 @@ describe("the registry holds exactly what the docs list", () => {
     const keys = TEMPLATE_TODO.map((todo) => todo.key);
     for (const key of [
       "otp.code",
-      "booking.started",
-      "booking.done",
       "order.substitution_offer",
       "order.vendor_declined",
       "task.working_on_it",

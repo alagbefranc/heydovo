@@ -382,8 +382,15 @@ export const vendorServiceRpcFixtures: RpcFixtures<typeof vendorServiceMethods> 
   },
   releaseSlot: {
     input: {
-      valid: [{ slotId: id(62), idempotencyKey: key }],
-      invalid: [{ slotId: id(62) }, { idempotencyKey: key }],
+      valid: [
+        { slotId: id(62), idempotencyKey: key },
+        { slotId: id(62), bookingId: sample.bookingId, idempotencyKey: key },
+      ],
+      invalid: [
+        { slotId: id(62) },
+        { idempotencyKey: key },
+        { slotId: id(62), bookingId: "B4821", idempotencyKey: key },
+      ],
     },
     output: {
       valid: [{ slotId: id(62), released: true }],

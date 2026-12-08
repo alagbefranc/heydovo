@@ -55,7 +55,8 @@ import { defineMethods, viaLink, viaStaffSession, viaVendorSession } from "./def
 /** Which link purposes each caller may create. A caller asking for another purpose is refused. */
 export const SECURE_LINK_PURPOSES_BY_CALLER: Partial<Record<ServiceName, readonly LinkPurpose[]>> =
   {
-    "order-booking-service": ["pin_approve", "track"],
+    // `final_price` and `late_cancel` (D-166 items 17, 18): the booking pages, order-booking's own.
+    "order-booking-service": ["pin_approve", "track", "final_price", "late_cancel"],
     // `vault` (D-156 item 2): the wallet mints it when agent-orchestrator asks (`createVaultLink`).
     "wallet-payments-service": ["topup", "pay_link", "vault"],
     // `pin_reset`: "I forgot my PIN" and the change-PIN link after a typed PIN (D-075, D-128 item 2).
@@ -71,6 +72,18 @@ export const SECURE_LINK_PURPOSES_BY_CALLER: Partial<Record<ServiceName, readonl
     "notification-service": ["not_me", "factor_cancel", "factor_undo"],
     "mcp-connector-service": ["muse_link"],
   };
+
+/**
+ * How long the booking pages' links live, in minutes (D-166 items 17, 18). The final price waits
+ * at most 24 hours for an answer (items 19, 21), so its page lives as long; order-booking ends the
+ * wait sooner at D-165's hold deadline, after which the page's answer is INVALID_TRANSITION. A
+ * cancellation is decided at once: 30 minutes, as `pay_link` and `privacy` (D-087 item 4).
+ * Constants, not settings: `linkTtl` has no key for them (a settings contract change).
+ */
+export const BOOKING_LINK_MINUTES = { final_price: 24 * 60, late_cancel: 30 } as const;
+
+/** Link purposes bound like `pin_approve`: to a ref, an amount and a summary hash. */
+const BOUND_PURPOSES: readonly LinkPurpose[] = ["pin_approve", "final_price", "late_cancel"];
 
 /**
  * auth-security's entrypoint for agent-orchestrator (D-128 item 2): only these methods, and
@@ -252,13 +265,14 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
       })
       .refine(
         (input) =>
-          input.purpose !== "pin_approve" ||
+          !BOUND_PURPOSES.includes(input.purpose) ||
           (input.refType !== undefined &&
             input.refId !== undefined &&
             input.amountCents !== undefined &&
             input.summaryHash !== undefined),
         {
-          message: "A pin_approve link is bound to refType, refId, amountCents and summaryHash",
+          message:
+            "A pin_approve, final_price or late_cancel link is bound to refType, refId, amountCents and summaryHash",
           path: ["purpose"],
         },
       ),
@@ -274,7 +288,7 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
     ],
     sensitiveOutput: ["url"],
     shape: "mixed",
-    note: "Each caller may create only its own purposes (SECURE_LINK_PURPOSES_BY_CALLER).",
+    note: "Each caller may create only its own purposes (SECURE_LINK_PURPOSES_BY_CALLER). D-166: `final_price` and `late_cancel` (order-booking's) are bound like `pin_approve`: the booking, the amount (the extra above what was approved, or the whole final total when none is higher, for `final_price`; the amount kept for `late_cancel`) and the summary hash; they live BOOKING_LINK_MINUTES. `pin_approve`'s refusals before a link exists do not apply to `final_price`, so the customer can always see and decline the price; its `verifyPin` refuses as on `pin_approve`. `late_cancel` is refused while Frozen (the freeze voids it, with the other open links).",
   },
 
   resolveLink: {
@@ -300,6 +314,8 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
         "factor_cancel",
         "factor_undo",
         "vault",
+        "final_price",
+        "late_cancel",
       ],
       { supplied: ["token"], pageOutput: Object.keys(LinkView.shape) },
     ),
@@ -414,7 +430,16 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
     // `factor`: the factor page's texted code is a `reverify` code (D-097 item 1), as auth-security
     // already accepts (LINK_OTP_PURPOSE); added to the route at step 14 (docs/overnight/step-14).
     web: viaLink(
-      ["setup", "pin_reset", "muse_link", "privacy", "pin_approve", "unfreeze", "factor"],
+      [
+        "setup",
+        "pin_reset",
+        "muse_link",
+        "privacy",
+        "pin_approve",
+        "unfreeze",
+        "factor",
+        "final_price",
+      ],
       {
         supplied: ["token", "phoneE164"],
       },
@@ -443,7 +468,16 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
     idempotency: "token",
     callers: ["vendor-service"],
     web: viaLink(
-      ["setup", "pin_reset", "muse_link", "privacy", "pin_approve", "unfreeze", "factor"],
+      [
+        "setup",
+        "pin_reset",
+        "muse_link",
+        "privacy",
+        "pin_approve",
+        "unfreeze",
+        "factor",
+        "final_price",
+      ],
       {
         supplied: ["token"],
       },
@@ -840,7 +874,9 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
     kind: "write",
     idempotency: "token",
     callers: [],
-    web: viaLink(["pin_approve", "muse_link"], { supplied: ["token"] }),
+    web: viaLink(["pin_approve", "muse_link", "final_price", "late_cancel"], {
+      supplied: ["token"],
+    }),
     input: z.strictObject({
       token: LinkToken,
       pin: Pin,
@@ -870,7 +906,7 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
     ],
     sensitive: ["token", "pin"],
     shape: "documented",
-    note: "`savedCardId` and `pointsUsed` are optional, additive fields (D-156, D-102), but on a `pin_approve` link the card is required by behaviour: a call without `savedCardId` is refused with VALIDATION_FAILED before the PIN is read, so every approval names the card the page showed and none leaves the choice to the wallet (D-156 owner amendment 2026-12-07, item 5). With points used, the approval and `pin.verified` carry the card amount (the link's amount less 100 cents a point) and the points, so neither can change after the PIN. The page offers points only once order-booking's `pin.verified` consumer reads `pointsUsed`: until then an approval with points would place no hold.",
+    note: "`savedCardId` and `pointsUsed` are optional, additive fields (D-156, D-102), but on a `pin_approve` link the card is required by behaviour: a call without `savedCardId` is refused with VALIDATION_FAILED before the PIN is read, so every approval names the card the page showed and none leaves the choice to the wallet (D-156 owner amendment 2026-12-07, item 5). With points used, the approval and `pin.verified` carry the card amount (the link's amount less 100 cents a point) and the points, so neither can change after the PIN. The page offers points only once order-booking's `pin.verified` consumer reads `pointsUsed`: until then an approval with points would place no hold. D-166 (additive purposes): a `final_price` link approves a booking's final price above the amount already approved, on a saved card: the card is required as on `pin_approve`, points are refused (none on bookings, item 12), and the approval's amount is the extra the link is bound to (the wallet holds it as `part: final_extra`); the first-spend code rules apply as on `pin_approve`. A `late_cancel` link asks every customer for the PIN (D-079 items 2, 3), link payers included: card and points are refused (VALIDATION_FAILED), and its approval only tells order-booking to cancel with the amount kept (nothing is held or redeemed). Every approval's `pin.verified` names the link's `purpose`; while the PIN is locked, reset-required or under a SIM-change block the late cancel waits or goes to support (D-081 C14).",
   },
 
   verifyVaultPin: {

@@ -174,6 +174,73 @@ export const VendorBookingRow = z
   })
   .meta({ id: "VendorBookingRow" });
 
+/**
+ * Where a final price stands (D-166 items 18, 21): waiting for the customer, approved, or
+ * declined. A declined first price may be followed by one revision (`revision` 2).
+ */
+export const FinalQuoteState = z
+  .enum(["pending", "approved", "declined"])
+  .meta({ id: "FinalQuoteState" });
+
+/** The final price as the booking pages and the agent see it (D-125 item 2, D-166). */
+const BookingFinalQuote = z.object({
+  /** `itemsSubtotalCents` is the price before tax, call-out included (D-166 item 3). */
+  totals: Totals,
+  /** The total the customer has already approved (the call-out's summary). */
+  approvedCents: Cents,
+  state: FinalQuoteState,
+  revision: z.union([z.literal(1), z.literal(2)]),
+});
+
+/** What the booking pages show (D-125 item 2): call-out approval, on the way, final price. */
+export const BookingView = z
+  .object({
+    serviceName: text(120),
+    slotStart: IsoUtc,
+    slotEnd: IsoUtc,
+    emergency: z.boolean(),
+    calloutFeeCents: Cents,
+    /** When the pro set off (ON_THE_WAY); the arrival estimate is `etaAt`. */
+    setOffAt: IsoUtc.optional(),
+    /** When the pro said they arrived (a no-show, D-166 item 7). */
+    arrivedAt: IsoUtc.optional(),
+    finalQuote: BookingFinalQuote.optional(),
+  })
+  .meta({ id: "BookingView" });
+
+/** The saved card a final extra would be held on, for "Visa •••• 4242". */
+const FinalQuoteCard = z.object({ brand: text(20), last4: z.string().regex(/^\d{4}$/) });
+
+/**
+ * The final-price page (D-166 items 2, 3, 4, 18). `extraCents` is how far the total passes what was
+ * already approved ("higher" compares the totals); `needsPin` exactly when there is an extra and a
+ * saved card pays (a link payer pays the difference by a second link instead).
+ */
+const FinalQuoteView = z
+  .object({
+    ref: OrderRef,
+    vendorName: text(120),
+    serviceName: text(120),
+    /** The pro's description of the work (submitFinalQuote's `notes`). */
+    work: text(500).optional(),
+    totals: Totals,
+    approvedCents: Cents,
+    extraCents: Cents,
+    savedCard: FinalQuoteCard.optional(),
+    needsPin: z.boolean(),
+    revision: z.union([z.literal(1), z.literal(2)]),
+    state: FinalQuoteState,
+    summaryHash: SummaryHash,
+  })
+  .refine((v) => v.extraCents === Math.max(0, v.totals.totalCents - v.approvedCents), {
+    message: "extraCents is the total less what was approved, never below 0",
+    path: ["extraCents"],
+  })
+  .refine((v) => v.needsPin === (v.extraCents > 0 && v.savedCard !== undefined), {
+    message: "The PIN is needed exactly when the price is higher and a saved card pays",
+    path: ["needsPin"],
+  });
+
 /** D-136 (added after v1): a delivery draft the courier could not reach, refused before the summary. */
 const D136 =
   "D-136 (added after v1): a delivery draft is refused before its summary when the courier could not reach one end. The store has no public phone: NOT_SERVED, and Dovo offers pickup. The customer has no phone at user-service (WhatsApp only): PHONE_REQUIRED (added after v1), and Dovo asks for a phone or offers pickup. Pickup drafts never need either. Nothing is written.";
@@ -318,7 +385,8 @@ export const orderBookingMethods = defineMethods("order-booking-service", {
     kind: "read",
     callers: ["agent-orchestrator", "mcp-connector-service", "admin-service"],
     // The tracking, approve and pay pages show it. The gateway takes the ref from the link.
-    web: viaLink(["track", "pin_approve", "pay_link"], {
+    // D-166: the final-price and late-cancel pages read the booking here too.
+    web: viaLink(["track", "pin_approve", "pay_link", "final_price", "late_cancel"], {
       supplied: ["refId", "ref", "userId"],
       rateLimit: "standard",
     }),
@@ -349,6 +417,8 @@ export const orderBookingMethods = defineMethods("order-booking-service", {
       totals: Totals.optional(),
       etaAt: IsoUtc.optional(),
       courierTrackingUrl: HttpsUrl.optional(),
+      /** Additive (D-125 item 2, D-166): a booking's call-out, on-the-way and final-price details. */
+      booking: BookingView.optional(),
       timeline: z
         .array(z.object({ status: z.union([OrderStatus, BookingStatus]), at: IsoUtc }))
         .max(40),
@@ -373,9 +443,22 @@ export const orderBookingMethods = defineMethods("order-booking-service", {
       idempotencyKey: IdempotencyKey,
     }),
     /** `keptCents` is what the customer does not get back (§12). */
-    output: z.object({ cancelled: z.boolean(), refundCents: Cents, keptCents: Cents }),
+    output: z.object({
+      cancelled: z.boolean(),
+      refundCents: Cents,
+      keptCents: Cents,
+      /**
+       * Additive (D-166 item 17): a booking whose cancel keeps money (a late cancel, §12) is never
+       * cancelled here by the customer: `confirm: true` answers `cancelled: false` and this
+       * `late_cancel` link, which our code texts (`cancel.confirm`'s `cancelUrl`); the customer
+       * confirms on that page with the PIN.
+       */
+      cancelUrl: HttpsUrl.optional(),
+    }),
     errors: ["INVALID_TRANSITION", "NOT_FOUND"],
+    sensitiveOutput: ["cancelUrl"],
     shape: "mixed",
+    note: "D-166 items 6, 16, 17 for bookings: free (a full refund) at least 24 hours before the slot, or for a booking made less than 24 hours ahead until the pro sets off; otherwise late: nothing back, the pro gets the call-out less commission, Hey Dovo keeps the service fee. A customer's late cancel goes through the `late_cancel` page (`cancelUrl`), never this call; staff (`by: staff`) and the system still cancel here.",
   },
 
   switchFulfilment: {
@@ -483,15 +566,29 @@ export const orderBookingMethods = defineMethods("order-booking-service", {
     kind: "write",
     callers: ["agent-orchestrator"],
     web: vendorDoor,
-    input: z.strictObject({
-      ref: OrderRef,
-      status: z.enum(["ON_THE_WAY", "STARTED", "DONE", "VENDOR_CANCELLED", "NO_SHOW"]),
-      actor: VendorActor,
-      idempotencyKey: IdempotencyKey,
-    }),
+    input: z
+      .strictObject({
+        ref: OrderRef,
+        /** DONE stays in the schema so an older input still parses; it is refused (note). */
+        status: z.enum(["ON_THE_WAY", "STARTED", "DONE", "VENDOR_CANCELLED", "NO_SHOW"]),
+        /**
+         * Additive (D-166 items 7, 14), with NO_SHOW only: who missed it and when the pro arrived.
+         * The pro marks only the customer: a pro no-show is the customer's report, which staff
+         * handle through `cancel` (item 19). Optional in the schema so an older input still parses;
+         * order-booking refuses NO_SHOW without it (VALIDATION_FAILED).
+         */
+        noShow: z.strictObject({ missedBy: z.literal("customer"), arrivedAt: IsoUtc }).optional(),
+        actor: VendorActor,
+        idempotencyKey: IdempotencyKey,
+      })
+      .refine((input) => input.noShow === undefined || input.status === "NO_SHOW", {
+        message: "noShow goes with NO_SHOW only",
+        path: ["noShow"],
+      }),
     output: VendorActionResult,
     errors: vendorErrors,
     shape: "designed",
+    note: "D-166 item 22: DONE is refused (INVALID_TRANSITION) from every door: DONE follows on its own once the final price is approved and charged. It stays in the input's enum so the change is backward compatible (an older input still parses and gets a declared error, never VALIDATION_FAILED); a later version drops it. NO_SHOW (item 7): from ON_THE_WAY only, and only from NO_SHOW_GRACE_MINUTES after the slot starts (INVALID_TRANSITION otherwise); `booking.no_show` then carries `by: user`, `arrivedAt` and `graceEndsAt`.",
   },
 
   submitFinalQuote: {
@@ -508,6 +605,7 @@ export const orderBookingMethods = defineMethods("order-booking-service", {
     output: VendorActionResult,
     errors: vendorErrors,
     shape: "designed",
+    note: "D-166 items 3, 21. `finalAmountCents` is the whole job before tax, call-out included, never below the call-out (VALIDATION_FAILED). From STARTED, and once more after the customer declines (one revised price: the booking is back in STARTED, `getStatus` shows the quote `declined`, revision 1); a third price, or a second after the revision is declined, is INVALID_TRANSITION. Each price gets its own `final_price` link and summary hash; the earlier link stops working.",
   },
 
   chooseOverCapOption: {
@@ -601,5 +699,46 @@ export const orderBookingMethods = defineMethods("order-booking-service", {
     sensitiveOutput: ["url"],
     shape: "designed",
     note: "D-153. NOT_FOUND: not this user's order, or not a delivery. On any failure the agent sends no link rather than the raw courier URL.",
+  },
+
+  getFinalQuote: {
+    kind: "read",
+    callers: [],
+    // The final-price page's read (D-166 item 18): the gateway supplies the booking and the user
+    // from the `final_price` link.
+    web: viaLink(["final_price"], { supplied: ["refId", "userId"] }),
+    input: z.strictObject({ refId: Uuid, userId: Uuid }),
+    output: FinalQuoteView,
+    errors: ["NOT_FOUND"],
+    shape: "designed",
+    note: "D-166 items 2, 3, 4, 18. NOT_FOUND: not this user's booking, or no final price sent yet. The newest price is shown, with its state; an earlier link opened after a revision shows the revision.",
+  },
+
+  answerFinalQuote: {
+    kind: "write",
+    callers: [],
+    // The final-price page's Approve and Decline (D-166 item 18), behind Turnstile.
+    web: viaLink(["final_price"], { supplied: ["refId", "userId"] }),
+    input: z.strictObject({
+      refId: Uuid,
+      userId: Uuid,
+      /** The price the page showed (`getFinalQuote`); a newer price answers SUMMARY_CHANGED. */
+      summaryHash: SummaryHash,
+      answer: z.enum(["approve", "decline"]),
+      idempotencyKey: IdempotencyKey,
+    }),
+    /**
+     * `next`: `none` when nothing more is asked (approved within what was approved, so the booking
+     * is charged and completes; or declined), `pay_link_texted` when a link payer's higher price was
+     * approved and our code texts a pay link for the difference (`part: final_extra`, D-166 item 4).
+     */
+    output: z.object({
+      ref: OrderRef,
+      status: BookingStatus,
+      next: z.enum(["none", "pay_link_texted"]),
+    }),
+    errors: ["SUMMARY_CHANGED", "FORBIDDEN", "INVALID_TRANSITION", "NOT_FOUND"],
+    shape: "designed",
+    note: "D-166 items 2, 4, 5, 18, 21. FORBIDDEN: `approve` on a price that needs the PIN (higher, saved card): the page takes the PIN with `verifyPin` on the same link instead, and `pin.verified` (purpose `final_price`) is the approval. INVALID_TRANSITION: the price was already answered, or the wait ended (24 hours, or D-165's hold deadline, whichever first). A decline tells the pro, who may send one revised price (`submitFinalQuote`). Nothing above the approved amount is ever charged without this approval, the PIN or the second payment.",
   },
 });

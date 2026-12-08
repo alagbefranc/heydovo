@@ -93,6 +93,8 @@ export const authSecurityRpcFixtures: RpcFixtures<typeof authSecurityMethods> = 
       valid: [
         approveLink,
         { purpose: "setup", userId: sample.userId, idempotencyKey: key },
+        { ...approveLink, purpose: "final_price", refType: "booking", refId: sample.bookingId },
+        { ...approveLink, purpose: "late_cancel", refType: "booking", refId: sample.bookingId },
         {
           purpose: "track",
           userId: sample.userId,
@@ -103,6 +105,8 @@ export const authSecurityRpcFixtures: RpcFixtures<typeof authSecurityMethods> = 
       ],
       invalid: [
         { purpose: "pin_approve", userId: sample.userId, idempotencyKey: key },
+        { purpose: "final_price", userId: sample.userId, idempotencyKey: key },
+        { ...approveLink, purpose: "late_cancel", summaryHash: undefined },
         { ...approveLink, summaryHash: undefined },
         { ...approveLink, amountCents: 0 },
         { purpose: "admin", userId: sample.userId, idempotencyKey: key },

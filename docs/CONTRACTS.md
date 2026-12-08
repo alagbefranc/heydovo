@@ -346,3 +346,27 @@ Approved by the owner (2026-12-08: "Yes, add it"; D-165 reading 3). Additive, a 
 **No change:** the `order.cancelled` event. Its `reason` is free text (`text(300)`): order-booking's hold deadline (D-165, services/order-booking-service/src/deadline.ts) publishes "not ready in time" with `by: "system"` for an order cancelled in ACCEPTED or PREPARING. `vendor.order_cancelled` keeps its own reasons (none for the hold deadline).
 
 **Producers and consumers:** agent-orchestrator names "not ready in time" as `not_ready` (src/updates.ts `SYSTEM_REASONS`), so that customer is texted; any other system reason still texts nothing. order-booking-service is unchanged. Either may deploy first: until agent-orchestrator has this change, those customers are not texted, as today.
+
+## Changes for D-166 (trades bookings; in packages/contracts, 2026-12-08)
+Approved by the owner (D-166 items 14, 17, 18 and 22). Additive and backward compatible, a v1 draft. REVIEW.md and contract.lock.json regenerated. Shapes chosen under the owner's standing instruction of 2026-12-08 (recommended option) are D-167. Plan: docs/superpowers/plans/2026-12-08-bookings-pr1-contracts.md.
+
+**Events**
+- `booking.confirmed`, `booking.cancelled` and `booking.no_show` gain the consumer `vendor-service`, which books and frees the slot on them (a paid slot is no longer sold again once its hold ends).
+- `booking.no_show` data gains optional `arrivedAt` and `graceEndsAt` (UTC). `NO_SHOW_GRACE_MINUTES` (15) is exported: the pro marks a customer no-show only from ON_THE_WAY and 15 minutes after the slot starts (D-166 item 7).
+- `pin.verified` data gains optional `purpose` (`pin_approve`, `final_price`, `late_cancel`), so order-booking knows which page's PIN it was; absent reads as `pin_approve`.
+
+**RPC methods**
+- vendor-service `releaseSlot`: optional `bookingId`; with it the slot is freed only while that booking holds it, else NOT_FOUND (D-166 item 22). Optional for now; order-booking's booking PR sends it.
+- wallet-payments `hold` and `createPaymentLink`: `part` gains `final_extra`, the final price above the approved amount (D-166 item 4); refused on an order (`refType` must be `booking`).
+- auth-security: `LinkPurpose` gains `final_price` (24 hours) and `late_cancel` (30 minutes), both order-booking's (`SECURE_LINK_PURPOSES_BY_CALLER`) and bound to the booking, its amount and summary hash like `pin_approve` (`BOOKING_LINK_MINUTES`). `resolveLink` takes both; `startOtp`/`verifyOtp` take `final_price`; `verifyPin` takes both (a `late_cancel` link asks every customer for the PIN, D-079; `final_price` only when the extra is paid by a saved card). `final_price` is not refused for a locked or reset PIN, so the customer can always decline; `late_cancel` is refused while frozen.
+- order-booking `updateBookingStatus`: DONE stays in the enum for old callers but is refused with INVALID_TRANSITION (DONE follows approval and charge, D-166 item 22); optional `noShow: {missedBy: "customer", arrivedAt}`, only with NO_SHOW. `submitFinalQuote` may be sent once more after a decline (D-166 item 21); a third is INVALID_TRANSITION.
+- order-booking `getStatus`: purposes add `final_price` and `late_cancel`; output gains optional `booking` (service, slot, emergency, call-out fee, `setOffAt`, `arrivedAt`, `finalQuote` with its state and revision) for D-125 item 2.
+- order-booking `cancel`: output gains optional `cancelUrl` (sensitive): a late cancel is not done in chat but on the late-cancel page, which asks for the PIN.
+- order-booking new web-facing methods on `SecurePagesApi` (link purpose `final_price`, `refId`/`userId` supplied by the gateway): `getFinalQuote` (the page's read: totals, approved, extra, saved card, `needsPin`, revision, state, `summaryHash`) and `answerFinalQuote({summaryHash, answer: approve|decline, idempotencyKey})` → `{ref, status, next: none|pay_link_texted}`. Approving an extra paid by card goes through `verifyPin` on the same link (FORBIDDEN here); a link payer's extra is texted as a pay link (`next: pay_link_texted`), never shown on the page.
+
+**Templates**
+- New `booking.started` and `booking.done`; `booking.final_quote` now points to the final-price page (`url`, one `open_link` button) where Approve and Decline are, and drops points (D-166 item 12).
+
+**Producers and consumers:** order-booking produces the three booking events (now also to vendor-service) and serves the new methods (placeholders until its Task 3 PR: `getFinalQuote`/`answerFinalQuote` excluded from its built handlers, D-156 pattern); vendor-service consumes the events and takes `bookingId` (Task 3 PR); auth-security mints the two purposes (placeholder: no lifetime, so none is minted, until its Task 3 PR; check there that `voidOnEvent`'s `booking.*` voiding does not end a `final_price` link on `booking.started`); the wallet takes `final_extra`; agent-orchestrator renders the templates and must handle `cancel`'s `cancelUrl` before order-booking returns it; apps/secure-pages maps the two purposes to "invalid" until its page PR; api-gateway routes the new web methods.
+
+**Deploy order:** order-booking's publisher (`routes()`) holds every event whose named consumers are not all bound. So order-booking must gain `TO_VENDOR_SERVICE` before, or in the same deploy as, any order-booking build on this contract, or `booking.confirmed`, `booking.cancelled` and `booking.no_show` stay in its outbox. Its bindings test (test/bindings/bindings.test.ts, every event routed to all its consumers) fails until then.

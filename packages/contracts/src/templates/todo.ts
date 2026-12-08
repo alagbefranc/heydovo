@@ -37,18 +37,6 @@ export const TEMPLATE_TODO: readonly TemplateTodo[] = [
     why: "Answer to the BALANCE / SOLDE shortcut (CONVERSATION core rule 4).",
   },
   {
-    key: "booking.started",
-    audience: "customer",
-    step: 13,
-    why: "Trades proactive update 'started' (CONVERSATION core rule 5).",
-  },
-  {
-    key: "booking.done",
-    audience: "customer",
-    step: 13,
-    why: "Trades proactive update 'done' (CONVERSATION §8).",
-  },
-  {
     key: "booking.reminder",
     audience: "customer",
     step: 17,

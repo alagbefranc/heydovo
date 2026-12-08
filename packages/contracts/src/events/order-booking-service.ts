@@ -37,6 +37,17 @@ const bookingConsumers = [
   "reviews-disputes-service",
   voider,
 ] as const;
+/**
+ * vendor-service keeps a paid slot booked and frees it when the booking ends (D-166 items 14, 22):
+ * without it a paid slot became sellable again once its hold expired.
+ */
+const slotConsumers = [...bookingConsumers, "vendor-service"] as const;
+
+/**
+ * Minutes after a slot starts before the pro may mark the customer a no-show, and only from
+ * ON_THE_WAY (D-166 item 7). A constant: no setting holds it.
+ */
+export const NO_SHOW_GRACE_MINUTES = 15;
 
 export const orderBookingEvents = defineEvents({
   "order.draft_created": {
@@ -137,7 +148,7 @@ export const orderBookingEvents = defineEvents({
   },
   "booking.confirmed": {
     producers,
-    consumers: bookingConsumers,
+    consumers: slotConsumers,
     data: booking.extend({
       userId: Uuid,
       vendorId: Uuid,
@@ -163,7 +174,7 @@ export const orderBookingEvents = defineEvents({
   "booking.completed": { producers, consumers: bookingConsumers, data: booking, shape: "mixed" },
   "booking.cancelled": {
     producers,
-    consumers: bookingConsumers,
+    consumers: slotConsumers,
     data: booking.extend({
       by: CancelledBy,
       reason: text(300),
@@ -174,8 +185,15 @@ export const orderBookingEvents = defineEvents({
   },
   "booking.no_show": {
     producers,
-    consumers: bookingConsumers,
-    data: booking.extend({ by: z.enum(["vendor", "user"]) }),
+    consumers: slotConsumers,
+    data: booking.extend({
+      /** Who missed it: `user` when the pro marked the customer a no-show (D-166 item 7). */
+      by: z.enum(["vendor", "user"]),
+      /** Additive (D-166 item 14): when the pro says they arrived. */
+      arrivedAt: IsoUtc.optional(),
+      /** Additive (D-166 item 14): the slot's start plus NO_SHOW_GRACE_MINUTES. */
+      graceEndsAt: IsoUtc.optional(),
+    }),
     shape: "mixed",
   },
   "delivery.over_cap": {

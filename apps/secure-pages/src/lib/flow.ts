@@ -56,6 +56,10 @@ export const PAGE_FOR_PURPOSE: Readonly<Record<LinkPurpose, PageKind>> = {
   factor_undo: "factor_undo",
   // D-156: the customer's saved cards and Dovo Points, behind the PIN.
   vault: "vault",
+  // D-166: the booking pages are built in Task 3's secure-pages PR; until then auth-security mints
+  // no such link (no lifetime yet), and one opened anyway is shown as invalid.
+  final_price: "invalid",
+  late_cancel: "invalid",
 };
 
 /** A full-page state instead of the page's own steps. */
@@ -138,6 +142,9 @@ const OTP_PURPOSE: Partial<Record<LinkPurpose, OtpPurpose>> = {
   unfreeze: "unfreeze",
   pin_approve: "reverify",
   factor: "reverify",
+  // D-166: the final-price page's PIN takes the first-spend code as pin_approve does (the page
+  // itself comes with Task 3's secure-pages PR; until then PAGE_FOR_PURPOSE shows "invalid").
+  final_price: "reverify",
 };
 
 export function otpPurposeFor(purpose: LinkPurpose): OtpPurpose | undefined {

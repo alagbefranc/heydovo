@@ -80,6 +80,12 @@ export const authSecurityEvents = defineEvents({
       savedCardId: Uuid.optional(),
       /** The Dovo Points the PIN approved, at most 3; absent means 0 (D-156, D-102). */
       pointsUsed: z.int().min(0).max(3).optional(),
+      /**
+       * Additive (D-166 items 17, 18): the page whose PIN this was. Absent means `pin_approve`.
+       * `final_price`: the extra of a higher final price (hold it as `part: final_extra`);
+       * `late_cancel`: cancel the booking keeping `amountCents` (nothing to hold).
+       */
+      purpose: z.enum(["pin_approve", "final_price", "late_cancel"]).optional(),
     }),
     sensitive: ["approvalId"],
     shape: "documented",
