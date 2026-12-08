@@ -45,6 +45,7 @@ Playwright per page (mobile + desktop, EN/FR, axe AA), role matrix, realtime arr
 - (a) email then (b) password are one form in `SignInForm`: (a) sends nothing (no account enumeration), (b) makes the one `/auth/sign-in` call with both. The email lives in React state and a hidden `autocomplete="username"` input, never the URL. `?r=codes` opens the locked-out panel; other `?r=` reasons are a grey note above the email.
 - (c) `CodeForm`: six boxes drawn over one native input (`one-time-code`, paste, backspace), sent at six digits.
 - Errors are Astryx's detached field status, untinted, under the field. No "Forgot password?" until a reset flow exists.
+- "Change" beside the email is an action, so never underlined (D-178): ink, 600, turning `--color-text-muted` on hover (fine pointers, 150 ms). Links in running text (`.vp-help a`) stay underlined. Tests: test/menu-links.test.ts, e2e/sign-in-steps.spec.ts.
 - Tests: `e2e/sign-in-steps.spec.ts` (steps, errors, no enumeration, layout; no backend) and the "(redesign)" cases in `e2e-real/auth.spec.ts` (wrong password, no authenticator, rate limit, the code boxes, wrong code, the locked-out panel). Screenshots: `E2E_SHOTS_DIR=<folder outside the repo>` with `e2e/shots.spec.ts` and `e2e-real/shots.spec.ts`.
 
 ## Open

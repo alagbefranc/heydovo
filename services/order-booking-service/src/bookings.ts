@@ -4,7 +4,7 @@ import type { z } from "zod";
 
 import { HOLD_CANCEL_AFTER_MS } from "./deadline";
 import { claimKey, emit, keyed, recordKey, remoteCode, SYSTEM } from "./deps";
-import type { Deps, Key } from "./deps";
+import type { Deps, EnvelopeActor, Key, Mover } from "./deps";
 import { linkKey, underLease } from "./lease";
 import { uuidv7 } from "./lib/ids";
 import { MACHINES, move } from "./machine";
@@ -214,18 +214,22 @@ export async function moveBooking(
   now: () => number,
   booking: BookingRow,
   to: string,
-  actorKind: StatusEventRow["actorKind"],
+  by: StatusEventRow["actorKind"] | Mover,
   reason?: string,
 ): Promise<void> {
   const from = booking.status;
   booking.status = move("booking", from, to);
   booking.updatedAt = new Date(now());
+  // A vendor's change carries its staff member and door (0029 `status_events_vendor`).
+  const mover: Mover = typeof by === "string" ? { kind: by } : by;
   await tx.addStatusEvent({
     refType: "booking",
     refId: booking.id,
     from,
     to,
-    actorKind,
+    actorKind: mover.kind,
+    staffId: mover.staffId,
+    via: mover.via,
     reason,
     at: new Date(now()),
   });
@@ -430,7 +434,7 @@ const PAID = ["BOOKED", "ON_THE_WAY"];
  * (a cancel, the slot lost, the hold deadline, money after it ended), and the wallet refunds a
  * charge or voids an authorisation alike (`refund`, D-152).
  */
-function refundAll(
+export function refundAll(
   booking: BookingRow,
   reasonKind: z.infer<typeof RefundReasonKind>,
   reason: string,
@@ -447,7 +451,7 @@ function refundAll(
 }
 
 /** `booking.cancelled`, which tells the customer and frees the slot at vendor-service. */
-async function cancelled(
+export async function cancelled(
   tx: Tx,
   deps: Deps,
   booking: BookingRow,
@@ -458,10 +462,11 @@ async function cancelled(
     late: boolean;
   },
   correlationId: string,
+  actor: EnvelopeActor = { kind: data.by === "user" ? "user" : "system" },
 ) {
   await emit(tx, deps.now, orderBookingEvents["booking.cancelled"], {
     data: { bookingId: booking.id, ref: booking.ref, ...data },
-    actor: { kind: data.by === "user" ? "user" : "system" },
+    actor,
     correlationId,
     key: `${booking.id}:cancelled`,
   });
@@ -750,7 +755,7 @@ export async function cancelBooking(
 }
 
 /**
- * Takes the booking's wallet steps not taken yet (a refund only, for now), as `settle` does an
+ * Takes the booking's wallet steps not taken yet (a refund, or a no-show's capture), as `settle` does an
  * order's: after commit, each under its own key; a failure that may pass is left for the sweep; a
  * refusal for good is marked done and `refused` and ops are told.
  */
@@ -764,23 +769,37 @@ export async function settleBooking(
   const log = deps.logger(correlationId);
   for (const step of booking.settlements) {
     if (step.done === true || step.kind === "slot_check") continue;
-    if (step.kind !== "refund") {
+    if (step.kind !== "refund" && step.kind !== "capture") {
       log.error("settlement refused", { bookingId, step: step.kind, code: "not_for_bookings" });
       return;
     }
+    const call = { correlationId, retry: "same-key-once" as const };
     let refused = false;
     try {
-      await deps.clients.wallet.refund(
-        {
-          refType: "booking",
-          refId: booking.id,
-          amountCents: step.amountCents,
-          reasonKind: step.reasonKind,
-          reason: step.reason,
-          idempotencyKey: step.key,
-        },
-        { correlationId, retry: "same-key-once" },
-      );
+      if (step.kind === "capture") {
+        // A link payment's hold may not be reported yet (`hold.created`): the sweep takes it later.
+        const holdId = step.holdId ?? booking.holdId;
+        if (holdId === undefined) {
+          log.info("capture waits for its hold", { bookingId });
+          return;
+        }
+        await deps.clients.wallet.capture(
+          { holdId, splits: step.splits, idempotencyKey: step.key },
+          call,
+        );
+      } else {
+        await deps.clients.wallet.refund(
+          {
+            refType: "booking",
+            refId: booking.id,
+            amountCents: step.amountCents,
+            reasonKind: step.reasonKind,
+            reason: step.reason,
+            idempotencyKey: step.key,
+          },
+          call,
+        );
+      }
     } catch (error) {
       const code = refusedForGood(error);
       if (code === undefined) {

@@ -9,22 +9,26 @@ Every decision the owner made in a question-and-answer round, dated, so later se
 ## 2026-11-27
 
 ### D-001 Models for building this repo
+
 - **Decision:** Opus 5.5 for everyday work, Fable 5.2 as advisor and for hard or ambiguous tasks, Mythos 5.2 for security work. Mythos cannot be selected in this environment, so security passes run on Fable and say so.
 - **Files:** CLAUDE.md ("Claude Code model routing").
 - **Status:** Applied.
 
 ### D-002 Refero design references
+
 - **Decision:** use the Refero MCP server for design work; its token comes from the `REFERO_API_KEY` environment variable and is never committed.
 - **Files:** .mcp.json, .claude/settings.json, CLAUDE.md ("MCP servers").
 - **Status:** Applied.
 
 ### D-003 Courier: Uber Direct only
+
 - **Decision:** Uber Direct is the only courier at launch (in-house drivers later behind the same interface). No DoorDash.
 - **Files:** docs/ARCHITECTURE.md, docs/ALGORITHMS.md §11 and §19, services/delivery-service/CLAUDE.md, packages/contracts (`DeliveryProvider`).
 - **Docs still to align:** docs/AUTH.md §1, docs/ENV.md (delivery-service keys and the dashboard list), docs/THREAT_MODEL.md §3, services/delivery-service/.dev.vars.example, and the heydovo.com copy, all of which still name DoorDash.
 - **Status:** Partly applied. The repo docs were aligned on 2026-11-30 (D-040); only the heydovo.com copy (outside this repo) still names DoorDash.
 
 ### D-004 to D-008 The five design issues (owner picked the recommended option for each)
+
 - **D-004 PIN reset:** after any reset, wallet approvals are capped at $50 in total for 24 hours and the person is alerted; a SIM change or port reported by the number lookup blocks wallet approvals for 72 hours (options 1B + D). docs/ALGORITHMS.md §7, §18.
 - **D-005 The wallet trusts a PIN only through a one-time approval** that it redeems with auth-security (option 2C). docs/ALGORITHMS.md §8.
 - **D-006 Spoofable vendor text commands:** a reply code only for commands that cost money or stop the store, buttons on WhatsApp and RCS, and the same rule for customer cancellations that cost money (option 3B). docs/ALGORITHMS.md §14, §17. (Superseded in part by D-074: a link our code sends replaces the reply code.)
@@ -33,6 +37,7 @@ Every decision the owner made in a question-and-answer round, dated, so later se
 - **Status:** Applied.
 
 ### D-009 Low friction
+
 - **Decision:** the conversation must feel smooth for customers and vendors. Buttons before typing, one plain word where the risk is low, an extra step only where a mistake or a faked message would cost money or stop a store, and every rule that adds friction says why.
 - **Files:** CLAUDE.md ("Product principle"), docs/CONVERSATION.md ("Guiding principle").
 - **Status:** Applied.
@@ -40,11 +45,13 @@ Every decision the owner made in a question-and-answer round, dated, so later se
 ## 2026-11-28
 
 ### D-010 Design in the Hey Dovo brand
+
 - **Decision:** design work starts from the brand as published on heydovo.com (colours, Funnel Display and Funnel Sans, logo files), researched with the refero-design skill, and is rendered and checked before it is shown.
 - **Files:** docs/design/VENDOR_PORTAL.md, .claude/skills/refero-design.
 - **Status:** Applied. Colours and their roles superseded on the public website by D-065 (2026-12-01); the fonts and the logo files stand, and the portals keep these colours until their own steps decide.
 
 ### D-011 Skills
+
 - **Decision:** install the refero-design skill and eight Telnyx JavaScript skills (messaging, messaging profiles, WhatsApp, voice, AI assistants, numbers, number settings, verify for Number Lookup). The Telnyx skills are reference only: adding the `telnyx` package is still a dependency decision, and one-time codes stay in auth-security.
 - **Files:** .claude/skills, skills-lock.json, CLAUDE.md ("Skills").
 - **Status:** Applied.
@@ -52,42 +59,51 @@ Every decision the owner made in a question-and-answer round, dated, so later se
 ## 2026-11-29, Step 1 (packages/contracts), first round
 
 ### D-012 Shapes the docs do not give
+
 - **Decision:** design the missing shapes from each service's doc, keep them minimal, put them in packages/contracts and mark them v1 draft until that service is built. Follow the conventions (cents, E.164, UUID v7, correlationId, idempotencyKey on writes). Keep `pin.verified`, hold/capture and the confirm shapes exactly as documented. The owner reviews the wallet, auth-security and order-booking tables (packages/contracts/REVIEW.md) before those services are built.
 - **Files:** packages/contracts, packages/contracts/REVIEW.md.
 - **Status:** Applied.
 
 ### D-013 Method groups with no names
+
 - **Decision:** leave out admin settings, flags, audit and reports, user erasure tracking and vendor seller tax details; add them at their service's step.
 - **Status:** Applied.
 
 ### D-014 Settings
+
 - **Decision:** one typed settings schema with defaults and validation ranges: service fee 250, commission goods 500 / trades 800 bps, accept timeout 10 min, pickup hold 120 min, pickup max 25 km, summary 30 min, link lifetimes, PIN attempts 5, OTP limits, re-verify after 90 days, ETA tolerance 15 min, payout buffer 7 days, refund threshold, wallet limits. Absorb cap `deliveryAbsorbCapCents` = 500: the platform absorbs up to the cap; the customer is never charged more than the summary showed.
 - **Files:** packages/contracts/src/settings.
 - **Status:** Applied (values later changed by D-026 and D-022).
 
 ### D-015 Who did it, and through which door
+
 - **Decision:** the event envelope's actor gains an optional `via`: portal, admin_portal, sms, rcs, whatsapp, voice, mcp or system.
 - **Files:** packages/contracts, docs/ARCHITECTURE.md, docs/CONTRACTS.md.
 - **Status:** Applied.
 
 ### D-016 Top-up link
+
 - **Decision:** one method, `wallet.createTopUpLink(userId, amountCents)`. For the top-up page, api-gateway resolves the link token through auth-security (purpose `topup`) and calls the same method.
 - **Status:** Applied. Generalised by D-021.
 
 ### D-017 Docs Claude may edit (first round)
+
 - **Decision:** docs/CONTRACTS.md and the envelope section of docs/ARCHITECTURE.md, only to match what lands in packages/contracts, in the same commit.
 - **Status:** Superseded by D-027.
 
 ### D-018 Four `secret.*` templates
+
 - **Decision:** build four (`secret.exposed_warning`, `secret.otp_in_chat`, `secret.reminder`, `secret.number_hidden`); the pack never defined five.
 - **Files:** packages/contracts, docs/CONTRACTS.md.
 - **Status:** Applied.
 
 ### D-019 Templates
+
 - **Decision:** write the listed templates now. Keys the flows need that have no text are named TODOs in packages/contracts/src/templates/todo.ts, written at the step that sends them. Every key that will be a WhatsApp UTILITY template goes on the Meta submission list in docs/OPEN_ITEMS.md early (approval takes 24 to 48 hours).
 - **Status:** Applied.
 
 ### D-020 System design checklist
+
 - **Decision:** every step is checked against the 19 points in docs/SYSTEM_DESIGN.md. The two gaps found (an outbox so an event is never lost, and a circuit breaker for providers) are built in step 2.
 - **Files:** docs/SYSTEM_DESIGN.md, docs/BUILD_PLAN.md ("In every service step", step 2).
 - **Status:** Applied.
@@ -95,6 +111,7 @@ Every decision the owner made in a question-and-answer round, dated, so later se
 ## 2026-11-29, Step 1, second round
 
 ### D-021 Only api-gateway sees link tokens
+
 - **Decision:** api-gateway resolves a link token through auth-security (checking purpose and expiry), then calls the service with the verified `userId` plus the ref and amount bound to the link. Services never take link tokens as input (auth-security, which issues and resolves them, is the only exception). `wallet.getCheckoutUrl({ userId, refType, refId })`: the wallet checks the payment belongs to that user. `wallet.closeWallet({ userId })` and `user.closeAccount({ userId })`: the gateway calls them only when the link was confirmed with an OTP (step-up, docs/AUTH.md §2).
 - **Files:** packages/contracts (auth-security, wallet, user-service, define.ts), services/wallet-payments-service/CLAUDE.md, services/user-service/CLAUDE.md, services/api-gateway/CLAUDE.md, services/auth-security-service/CLAUDE.md, docs/CONTRACTS.md.
 - **How it was applied:** a link route can require an OTP on the link (`stepUp: "otp"`): closing an account or a wallet, and a privacy export (AUTH.md §2 lists privacy requests too). `resolveLink` tells the gateway whether an OTP is needed and when one was verified. A contract test fails if any service other than auth-security takes a link token.
@@ -102,6 +119,7 @@ Every decision the owner made in a question-and-answer round, dated, so later se
 - **Status:** Applied. The two open questions were answered by D-036 (payout setup takes the actor) and D-038 (`verifyStepUp` before closing a wallet).
 
 ### D-022 Courier price above the cap once the order is ready
+
 - **Decision:** (a) re-quote every provider once, waiting up to 3 minutes; (b) still above the cap: message the customer with three choices: pay the extra (a new summary, YES, and the PIN if the wallet pays), switch to pickup (delivery fee refunded), or cancel (full refund; the platform pays the vendor for the prepared items); (c) no reply in 10 minutes: book anyway and absorb the extra. Never charge the customer without consent. Alert ops on every absorb above the cap. Staff are no longer in the loop by default.
 - **Files:** packages/contracts (order-booking, events, settings, templates), services/order-booking-service/CLAUDE.md, services/admin-service/CLAUDE.md, services/delivery-service/CLAUDE.md.
 - **How it was applied:** `delivery.over_cap` goes to agent-orchestrator with the extra and its summary hash; paying the extra is a YES on that summary (`requestExtraConfirmation`), pickup or cancel is `chooseOverCapOption`, matched in code, never by the model. The wallet gains `compensateVendor` and an optional `part` on `hold` / `createPaymentLink` for the extra. `delivery.absorbed_over_cap` alerts ops. Settings: `overCapRequoteWaitMinutes` 3, `overCapReplyMinutes` 10. Removed: `decideDeliveryOverCap`, the `delivery_over_cap` review item and staff approval.
@@ -110,6 +128,7 @@ Every decision the owner made in a question-and-answer round, dated, so later se
 - **Status:** Applied. The open questions were answered by D-037; the docs were aligned under D-040.
 
 ### D-023 Vendor sign-up
+
 - **Decision:** the applicant creates a Supabase account (email and password, email verified) and must enrol TOTP (AAL2) before applying. api-gateway lets an AAL2 user with no vendor membership call only the applicant endpoints: apply, getApplication and upload URLs for their own application. `vendor.apply` creates the vendor in `applied` status, makes the caller owner and writes `app_metadata { vendor_ids: [id], vendor_role: "owner" }`. Until approval only the onboarding endpoints work. Also: Turnstile, rate limits per IP and per email, one open application per account, and the owner's phone verified by OTP.
 - **Files:** packages/contracts (vendor-service, define.ts), services/vendor-service/CLAUDE.md, services/api-gateway/CLAUDE.md.
 - **How it was applied:** new proofs `applicant_session` (sign-up routes only: `apply`, `getApplication`, `getApplicationUploadUrl`) and `vendor_session` with `vendorStatus: "any"` for the onboarding routes (`getVendor`, `getUploadUrl`, `updateProfile`, the staff-phone methods, the Stripe Connect link). The owner's phone is verified with the staff-phone methods during onboarding, and approval refuses without it (`PHONE_NOT_VERIFIED`). `APPLICATION_OPEN` for a second application.
@@ -117,6 +136,7 @@ Every decision the owner made in a question-and-answer round, dated, so later se
 - **Status:** Applied; AUTH.md and RLS_POLICIES.md aligned under D-040.
 
 ### D-024 A number that is both vendor staff and customer
+
 - **Decision:** no new magic words ("YES MINE" / "OUI MOI" rejected). Vendor commands from such a number must include the order ref (YES D4821, READY D4821). A bare YES or OUI only ever applies to that person's own customer summary. Buttons carry ids, so they are never ambiguous. If a bare YES could still mean either, ask a one-line question instead of guessing.
 - **Files:** packages/contracts (templates), services/agent-orchestrator/CLAUDE.md.
 - **How it was applied:** `vendor.which_do_you_mean` now asks one line ("Is that for store order D4821? To answer for the store, reply YES D4821.") with a single button; "YES MINE" / "OUI MOI" are gone.
@@ -124,12 +144,14 @@ Every decision the owner made in a question-and-answer round, dated, so later se
 - **Status:** Applied; the docs were aligned under D-041 and D-042. The "reply YES D4821" wording is superseded by D-039 (no command words).
 
 ### D-025 Alert reply codes
+
 - **Decision:** one code answers both YES and NO for an alert. The code (for example 4F9) is a reference to which alert is being answered, uses the no-lookalike alphabet and expires with the alert. A YES by SMS must never by itself unlock money, a PIN reset or a sensitive change, because in a SIM swap the attacker controls SMS: YES can only continue to the secure link plus OTP or PIN step. NO always acts immediately (block or freeze).
 - **Open:** the owner asked to be quoted the "step-up hour" section if it means something else. It does (docs/ALGORITHMS.md §14 and §17: a vendor rule for unusual plain SMS commands); the quote and the question went back to the owner on 2026-11-29.
 - **Status:** Applied. The step-up hour question was answered by D-034.
 - **Note (2026-12-02):** the typed alert code by SMS is superseded by D-074 (the alert's link instead).
 
 ### D-026 Refund approvals
+
 - **Decision:** `refundTwoPersonThresholdCents` = 10000 ($100). Refunds decided by policy (vendor declined, auto-cancel, never delivered, missing items with a photo) are system refunds with no staff approval. Staff goodwill refunds: one approver up to $100, two above. Per-staff daily cap `refundStaffDailyCapCents` = 50000 ($500); above it a second approver is needed.
 - **Files:** packages/contracts (settings, wallet refund), services/wallet-payments-service/CLAUDE.md, services/auth-security-service/CLAUDE.md, services/admin-service/CLAUDE.md.
 - **How it was applied:** system refund reasons carry no approvals and `item_issue` needs the item and a photo; person-decided reasons (`goodwill`, `other`, `dispute_outcome`) always carry approvals; auth-security counts the per-staff daily cap when it redeems them.
@@ -137,32 +159,39 @@ Every decision the owner made in a question-and-answer round, dated, so later se
 - **Status:** Applied. The open point was answered by D-038.
 
 ### D-027 Docs Claude may edit
+
 - **Decision:** Claude may update any service CLAUDE.md, docs/CONTRACTS.md and the envelope section of docs/ARCHITECTURE.md to match what it builds, in the same commit, listed in its summary. Ask before changing docs/SECURITY.md, docs/AUTH.md, docs/RLS_POLICIES.md, docs/ENV.md, docs/THREAT_MODEL.md or docs/ALGORITHMS.md.
 - **Status:** Applied (this is how the docs are kept).
 
 ### D-028 Vendor portal list methods
+
 - **Decision:** approved as v1 draft, on a `VendorPortalApi` entrypoint per service: order-booking `listVendorOrders`, `listVendorBookings`; catalogue `listVendorProducts`, `listVendorServices`; reviews `listVendorReviews`; wallet `listVendorPayouts`, `getVendorEarnings`. Cursor pagination, at most 50 per page, filters for status and date. The vendor scope always comes from the actor, never from the request.
 - **Files:** packages/contracts, docs/CONTRACTS.md, services/order-booking-service/CLAUDE.md, services/catalogue-quotes-service/CLAUDE.md, services/reviews-disputes-service/CLAUDE.md, services/wallet-payments-service/CLAUDE.md.
 - **How it was applied:** all seven, plus `getVendorStatement` moved to the actor. Every vendor-portal method now takes the verified vendor `actor` (docs/AUTH.md §6) and no separate vendor or staff id.
 - **Status:** Applied.
 
 ### D-029 Record every decision
+
 - **Decision:** every decision from these rounds goes in this file (date, question, decision, affected files).
 - **Status:** Applied.
 
 ### D-030 The owner's security update (AUTH, RLS_POLICIES, ENV, THREAT_MODEL)
+
 - **Decision:** the owner added docs/AUTH.md, docs/RLS_POLICIES.md, docs/ENV.md, docs/THREAT_MODEL.md, `.gitignore`, `.dev.vars.example` per service and `.env.example` per app, and updated docs/SECURITY.md, CLAUDE.md, README.md, docs/BUILD_PLAN.md (steps 0, 3, 6 and 23 in this repo's numbering), docs/OPEN_ITEMS.md and the service docs. The update was built from the original pack, so it was merged on top of the repo (three-way, the original pack as the base) rather than copied over it.
 - **Status:** Applied. Conflicts with earlier decisions are listed under D-003, D-022 and D-023.
 
 ## 2026-11-30
 
 ### D-031 Fable as advisor
+
 - **Decision:** with the main session on Opus 5.5, use Fable 5.2 as the advisor for design calls (D-001).
 - **How it was applied:** a Fable review of decisions D-021 to D-028 against the new AUTH, RLS_POLICIES, ENV and THREAT_MODEL docs; its recommendations were applied where they follow from a decision or from AUTH.md, and the rest are listed as open questions under each decision.
 - **Status:** Applied.
 
 ### D-032 Applied from docs/AUTH.md while implementing D-021 to D-028
+
 These follow from the owner's own AUTH.md rather than a new answer; listed so they are not mistaken for designs.
+
 - The verified actor shapes of AUTH.md §6 replace the earlier `VendorActor {kind, staffId, via}` and the staff id fields.
 - A privacy export needs an OTP on the link (AUTH.md §2 step-up table), like closing an account.
 - The first spend after 90 days without activity, a secret exposure or a PIN reset needs an OTP before the PIN (`OTP_REQUIRED`). (Since D-051: a PIN exposure only, not a card.)
@@ -174,6 +203,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Applied.
 
 ### D-033 Step 0 additions from the owner's update
+
 - **Decision:** (owner's request, "can we do those ones?") add the two Step 0 items from the update: a gitleaks pre-commit hook and the start-up env check in the Worker template (docs/ENV.md, rules 8 and 9). GitHub Actions were already pinned to commit SHAs.
 - **How it was applied:** `.githooks/pre-commit` runs gitleaks on the staged changes and is switched on by the root `prepare` script during `pnpm install` (no new dependency); `scripts/check-pre-commit-hook.sh` proves in CI that it blocks a secret and passes a clean change. `templates/worker/src/lib/env.ts` checks the env before every request and RPC call, answers a generic 503 on a problem and logs only the variable names; `LOG_LEVEL` now filters the logger.
 - **Files:** .githooks/pre-commit, scripts/check-pre-commit-hook.sh, package.json, .github/workflows/ci.yml, templates/worker (src/lib/env.ts, src/lib/logger.ts, src/index.ts, wrangler.jsonc, .dev.vars.example, tests, README), README.md.
@@ -182,6 +212,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 ## 2026-11-30, third round (answers to the open questions of D-021 to D-026)
 
 ### D-034 Vendor step-up hour
+
 - **Question:** D-025 asked whether "step-up hour" meant something else (docs/ALGORITHMS.md §14 and §17: every vendor command needs a code for an hour after unusual plain SMS activity). Keep it, and how is the code delivered?
 - **Decision:** keep it. The code is secret: shown in the vendor portal (logged in with 2FA) and sent to the owner by push and email, never by SMS to the same number. One code covers any vendor action in that hour. At most 3 wrong tries; then vendor actions from that number are blocked for the rest of the hour (portal only) and the owner is alerted.
 - **Files:** packages/contracts (auth-security `getStepUpCode`, `listStepUpCodes`, `verifyActionCode` note; settings `codeMaxTries.vendorStepUp` = 3), docs/CONTRACTS.md, services/auth-security-service/CLAUDE.md, services/notification-service/CLAUDE.md, services/agent-orchestrator/CLAUDE.md; template `vendor.stepup_code_required` (D-043).
@@ -189,6 +220,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Note (2026-12-02):** the step-up code typed by text is superseded by D-074: for that hour, vendor actions from that number work only in the vendor portal.
 
 ### D-035 "That wasn't me" freezes; unfreezing
+
 - **Question:** may a customer's "this wasn't me" freeze the account, and how is it answered by SMS?
 - **Decision:** yes. On RCS and WhatsApp a button whose id carries the alert id. By SMS a typed reply with the alert code ("not me 4F9"); the agent may read natural wording, but the code is checked in code, never by the model. At most 3 wrong codes per alert, then typed freezes stop for that alert. A freeze blocks wallet spending and voids open PIN and payment links. Unfreezing needs the secure link, an OTP and the PIN. "Yes, it was me" never unlocks anything.
 - **Files:** packages/contracts (auth-security `freeze` with `phoneE164` + `code`, `unfreeze`, link purpose `unfreeze`, `refType: alert` on action codes, settings `codeMaxTries.notMe` = 3), docs/CONTRACTS.md, services/auth-security-service/CLAUDE.md, services/agent-orchestrator/CLAUDE.md, services/api-gateway/CLAUDE.md, services/wallet-payments-service/CLAUDE.md; templates `security.was_this_you`, `security.frozen`, `security.unfrozen` (D-043).
@@ -196,6 +228,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Note (2026-12-02):** the typed "not me 4F9" reply is superseded by D-074 (the alert's link, and a button where its reply reaches our code).
 
 ### D-036 Payout setup takes the verified actor
+
 - **Question:** D-021 left `wallet.createConnectOnboardingLink` taking the vendor's session token. Keep the exception or switch to the actor?
 - **Decision:** switch to the actor; no token exception. The wallet's `VendorPortalApi` checks role = owner, AAL2 and a 2FA step-up within 10 minutes. Every payout account change emails the owner.
 - **Files:** packages/contracts (wallet `createConnectOnboardingLink({actor, twoFactorAt, idempotencyKey})`, event `payout_account.changed`, `freshTwoFactor` on vendor and staff session proofs, `twoFactorAt` from the session checks; auth-security `verifyVendorSession` callers: api-gateway only), docs/CONTRACTS.md, services/wallet-payments-service/CLAUDE.md, services/auth-security-service/CLAUDE.md, services/api-gateway/CLAUDE.md, services/notification-service/CLAUDE.md, services/admin-service/CLAUDE.md.
@@ -203,6 +236,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Applied.
 
 ### D-037 Courier above the cap: what the customer pays, and a ceiling
+
 - **Question:** D-022's open points: the whole rise or only the part above the cap; commission and tax on the vendor's compensation; a ceiling on what is absorbed without a reply; `part` on `hold`.
 - **Decision:** the customer pays only the part above the cap. Under $1 (`deliveryAskMinCents` = 100) the platform absorbs it without asking. The vendor is paid the items subtotal minus the normal commission, tax [CONFIRM with the accountant], no customer tax. Hard ceiling `deliveryAbsorbMaxCents` = 1500: with no reply and a rise above $15, do not book; cancel with a full refund, pay the vendor, alert ops (staff may book by hand). `part` on `hold` is fine: additive, optional, versioned, and part of the idempotency key and of the ledger's unique key.
 - **Files:** packages/contracts (settings, events `delivery.over_cap` note, `delivery.absorbed_over_cap` cause `below_ask_minimum`, new `delivery.over_cap_cancelled`; wallet `hold` and `compensateVendor` notes), docs/CONTRACTS.md, CLAUDE.md (business constants), services/order-booking-service/CLAUDE.md, services/wallet-payments-service/CLAUDE.md, services/admin-service/CLAUDE.md, services/notification-service/CLAUDE.md, services/agent-orchestrator/CLAUDE.md.
@@ -210,6 +244,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Applied in the contracts and service docs; docs/ALGORITHMS.md §19 under D-040.
 
 ### D-038 Photo refunds limited; closing a wallet confirms its step-up
+
 - **Question:** D-026's open point (photo refunds pay out with no person involved) and D-021's (how the wallet confirms the OTP step before closing).
 - **Decision:** photo refunds stay automatic, capped at 2 per customer per rolling 30 days and $75 per 30 days; beyond that, staff review (not a denial); flag repeat patterns across vendors. Closing a wallet: auth-security issues a short-lived step-up assertion (userId, purpose `close_wallet`, verifiedAt) and the wallet calls `auth-security.verifyStepUp(...)` before closing.
 - **Files:** packages/contracts (settings `photoRefunds`; wallet `refund` error `REVIEW_REQUIRED` and event `refund.review_required`; review item `photo_refund_review`; auth-security `verifyStepUp`), docs/CONTRACTS.md, services/wallet-payments-service/CLAUDE.md, services/admin-service/CLAUDE.md, services/auth-security-service/CLAUDE.md.
@@ -217,6 +252,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Applied.
 
 ### D-039 No command words for customers (and vendors)
+
 - **Question:** should messages tell people what to type?
 - **Decision:** no. Dovo asks naturally ("Want me to place it?"); a typed YES / NO still works silently. Only STOP / ARRÊT is shown, where law or carriers require it (marketing). Security alerts ask "Was this you?" with buttons and a coded SMS fallback. Pickup codes stay. The owner's new docs/CONVERSATION.md §5 applies the same to vendors: short forms still work, but Dovo never asks vendors to use them.
 - **Files:** docs/CONVERSATION.md (D-041), packages/contracts (templates, agent tool guard text), docs/CONTRACTS.md, services/agent-orchestrator/CLAUDE.md, services/notification-service/CLAUDE.md, services/messaging-gateway/CLAUDE.md, packages/contracts/CLAUDE.md.
@@ -225,6 +261,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Note (2026-12-02):** the SMS reply codes are superseded by D-074 (a link for ready, pause and paid cancellations).
 
 ### D-040 Protected docs aligned with D-003 and D-021 to D-039
+
 - **Question:** may the protected docs be updated to match these decisions?
 - **Decision:** yes, for docs/ALGORITHMS.md §5, §6, §14, §17 to §20, docs/AUTH.md §1, §3 and §8, docs/RLS_POLICIES.md, docs/CONVERSATION.md and the DoorDash mentions (AUTH, ENV, THREAT_MODEL, SECURITY, the delivery example). RLS: the vendor's status travels in the actor (api-gateway sets `app.vendor_status` from vendor-service, cached briefly); operational tables (customer-visible catalogue writes, orders, payouts) need an approved vendor; applicants (`applied`, `under_review`) reach only their own onboarding rows (vendor profile, locations, documents); catalogue search hides vendors that are not approved. Log each change here.
 - **What changed:**
@@ -238,12 +275,14 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Applied (questions above open).
 
 ### D-041 docs/CONVERSATION.md replaced with the full-agent version
+
 - **Decision:** the owner's full-agent CONVERSATION.md replaces the old one. Dovo is a full agent (any input, multi-step plans, background tasks, memory with permission, proactive help, household questions, handoff). No command words. Approval is natural but checked in code: a button or an obvious approval word, otherwise an isolated classifier that sees only the summary and the customer's latest message (`approve | change | decline | question | unclear`); the PIN or checkout always follows. Vendors talk naturally (§5). "Was this you?" security alerts (§6). Marketing ends with the STOP line (§7.9). Up to 12 tool calls per turn (§10).
 - **Files:** docs/CONVERSATION.md; aligned to it: packages/contracts (agent tool guard text), docs/CONTRACTS.md (agent tools table), CLAUDE.md ("Product principle" now points to §1, §3 and §5; the "Guiding principle" heading no longer exists), docs/design/VENDOR_PORTAL.md, docs/BUILD_PLAN.md step 16, services/agent-orchestrator/CLAUDE.md, services/messaging-gateway/CLAUDE.md, services/notification-service/CLAUDE.md.
 - **Open (for the owner):** the vendor example "I'll book the driver for then" books the courier at acceptance, but ALGORITHMS §19 books at ready, and booking at acceptance would let an accept (which needs no code) book a courier, the thing the READY code prevents. Kept §19 [CONFIRM]. CONVERSATION §8 calls the courier delay `delivery.delayed`; the contracts have `delivery.short_delay` (not renamed, question to the owner). (Superseded in part by D-059: the courier is booked at vendor acceptance, with the pickup time set to the ready time, where Uber Direct supports a scheduled pickup [CONFIRM], otherwise at ready; not built until D-059's [CONFIRM]s are answered, so the courier is booked at ready until then (docs/ALGORITHMS.md §11); the `delivery.delayed` name is still open.)
 - **Status:** Applied (questions above open).
 
 ### D-042 ALGORITHMS §14 in vendor mode
+
 - **Decision:** (owner's request with D-041) apply the vendor-mode part of CONVERSATION.md §5 to ALGORITHMS §14.
 - **What changed in §14:** retitled "Vendors by text"; verified staff numbers get a vendor-mode agent with vendor tools only, reading natural messages ("got it, ready in 20", "out of palm oil", "close early today"); every action is confirmed back with the ref; "the model reads, the tools act" (role, location, state and first-action-wins checks as on the dashboard; codes checked in code; the pickup code still needed); "ask, don't guess" (one-line question when a message could mean more than one order); short forms parsed in code but never asked for; the SMS reply codes of D-006 kept, worded without keywords ("When it's ready, just tell me and add 4F9", "Close orders for the rest of today? If yes, reply with 9CX"); the 5-wrong-codes rule unchanged; the step-up hour as in D-034 (secret code, portal and owner push/email, never SMS, one code per hour, 3 tries, dashboard only); a costly customer cancellation by SMS needs a reply with the code, not "YES <code>".
 - **Read literally (flagged to the owner):** "every vendor action from that number" during a step-up hour includes WhatsApp, and a handover then needs both the pickup code and the step-up code.
@@ -251,6 +290,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Note (2026-12-02):** reply codes and the step-up code typed by text are superseded by D-074.
 
 ### D-043 Template keys for the full-agent conversation
+
 - **Decision:** (owner's request with D-041) new keys `security.was_this_you`, `security.frozen`, `security.unfrozen`, `vendor.stepup_code_required`, `marketing.footer_stop`.
 - **How it was applied:** `security.was_this_you` replaces `pin.reset_alert` (one alert for a PIN reset, a new device or number change, or an unusual payment attempt; "Yes, it was me" / "That wasn't me" buttons; the alert code on SMS, "not me 4F9"). `security.frozen` and `security.unfrozen` replace `account.frozen` and `account.unfrozen`; `security.frozen` carries the unfreeze link. `vendor.stepup_code_required` replaces `vendor.step_up` and never contains the code. `marketing.footer_stop` is the STOP / ARRÊT line, the only keyword any template shows. Every template now asks naturally (D-039): the summaries end "Want me to place the order?" with a "Place order" button; vendor plain forms name the ref and ask in plain words; reply codes are asked for in plain words. `vendor.sms_locked` gains `lock` (reply codes, or 3 wrong step-up codes: dashboard only). `vendor.accepted_ready_prompt` gains `readyBy`. `muse.linked` asks "Was this you?" with the alert code instead of a link. TODO keys renamed to match CONVERSATION §8: `booking.completed` → `booking.done`, `order.declined` → `order.vendor_declined`; new TODO `task.working_on_it`. 51 templates, 18 for vendors.
 - **Files:** packages/contracts (src/templates, tests, fixtures, CLAUDE.md), docs/CONTRACTS.md, docs/OPEN_ITEMS.md (Meta list), services/messaging-gateway/CLAUDE.md.
@@ -259,6 +299,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Note (2026-12-02):** the code wording in these templates (`security.was_this_you` on SMS, `vendor.stepup_code_required`) is superseded by D-074.
 
 ### D-044 Hey Dovo Workers use heydovo.com addresses, never the shared workers.dev one
+
 - **Question:** the first dev deploy showed at `heydovo-worker-template-dev.edgemail.workers.dev`. Why "edgemail"?
 - **Decision:** (owner: "create a new worker for heydovo and let's move any edgemail") the Cloudflare account that holds heydovo.com also hosts the owner's other projects, and its one `*.workers.dev` subdomain is named after one of them (edgemail). Renaming it would change every Worker in the account. So Hey Dovo Workers never use workers.dev or its preview URLs; each deployed environment gets a heydovo.com hostname (a Workers Custom Domain, DNS and certificate made by Cloudflare). The dev template is at `template-dev.heydovo.com`.
 - **Files:** templates/worker/wrangler.jsonc (`workers_dev` and `preview_urls` off everywhere, the dev custom domain), .github/workflows/deploy-dev.yml (health check on the heydovo.com address; the token's three permissions listed).
@@ -267,6 +308,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Applied in the repo; the deploy waits for the token permission.
 
 ### D-045 An independent Fable review before every commit
+
 - **Question:** the owner wants a second pair of eyes on Claude's work, not anchored on Claude's own view ("independent model (Fable). you can add this too").
 - **Decision:** a separate Fable 5.2 subagent reviews Claude's changes against the specs (root CLAUDE.md, the docs, the owner's decisions here), never given the author's reasoning. It only reports findings, ranked, each with a concrete failure scenario; Claude fixes the ones it verifies within the task's scope, asks the owner about the rest, and tells the owner what was found, fixed and left open. Security-sensitive changes also get the security pass (D-001).
 - **Files:** CLAUDE.md ("How to run a session", step 7).
@@ -274,6 +316,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Applied (the "every commit" reading open).
 
 ### D-046 Independent review of the 2026-11-30 commits: what was fixed
+
 - **Question:** what did the first independent Fable review (D-045) of cfa15a0 and 98abd9d find? The money path (summary + approval + PIN or checkout), tokens, secrets, DoorDash removal and the money fixtures were found sound; the freeze/unfreeze design was the weak point.
 - **Fixed (mistakes or overreach on Claude's side):**
   - The `unfreeze` page could not work: `resolveLink`, `startOtp` and `verifyOtp` did not accept the `unfreeze` link, and `OtpPurpose` had no `unfreeze`. Added; `startOtp` never answers ACCOUNT_FROZEN on that page.
@@ -296,6 +339,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 ## 2026-11-30, fourth round ("all recommended")
 
 ### D-047 Answers to the review's security questions (D-046)
+
 - **Question:** the open questions of D-046, each with a recommended answer; the owner accepted all the recommendations.
 - **Decision:**
   1. No self-unfreeze while a PIN-reset cooldown or a SIM-change block is active (after a SIM swap the link, the OTP and the new PIN can all be the attacker's): staff only then.
@@ -311,6 +355,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Note (2026-12-02):** item 2's step-up code typed by text and item 4's alert code on SMS are superseded by D-074 (the vendor portal only for that hour; the alert's link).
 
 ### D-048 Step 2 decisions
+
 - **Question:** the four questions of the Step 2 (packages/sdk) plan.
 - **Decision:**
   1. Reply, alert and step-up codes have at least one letter and one digit and are never digits followed only by letters (4F9 and R2D are codes; 9CX, 5PM, YES are not); pickup codes have at least one letter and one digit. Draft contract change.
@@ -324,6 +369,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Note (2026-12-02):** the code format still serves pickup codes; reply, alert and step-up codes are no longer typed (D-074).
 
 ### D-049 TypeSafe skill
+
 - **Question:** the owner asked to install the TypeSafe skill and use it on this project; which installation method?
 - **Decision:** the recommended one: the skill goes in the repo's `.claude/skills/typesafe-ai`, pinned in `skills-lock.json` (commit 302eea6), like the Telnyx and Refero skills, so every session has it. Claude read the whole skill first: guidance only, MIT, no scripts.
 - **How it applies:** the skill guides design of model judgments (CLAUDE.md "Skills"). Using TypeSafe in the product is a separate decision: a new AI provider, a privacy check, a THREAT_MODEL boundary and `TYPESAFE_API_KEY` for one service. The API key the owner pasted in chat is treated as exposed: rotate it and add the new one to the environment settings as `TYPESAFE_API_KEY`.
@@ -333,6 +379,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 ## 2026-11-30, fifth round (secret masking)
 
 ### D-050 Secret masking: hide generously, force a reset only on proof
+
 - **Question:** the four owner questions left by step 2d (packages/sdk `masking`): the fail-safe reset when the exposure check is down, the reply while a PIN is being chosen, phone-number pieces, and false cards on calls.
 - **Decision** (principle: hide generously, force a reset only on proof):
   1. **Check service down.** Hide the number and warn, but never force a reset. Queue a re-check for when auth-security is back (retried with backoff, given up after 24 h); a reset happens only if the re-check matches the real PIN (an OTP match cancels the code). A spoofed SMS cannot match a PIN the sender does not know, so it cannot trigger resets. Location and address context is never PIN detection: "drop a pin", "pin at", "pin location", a shared location, and a number followed by a street word (St, Ave, Rd, Blvd, Dr, Main, rue, boul…). "drop a pin at 1250 Main" is not a PIN.
@@ -351,6 +398,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Note (2026-12-02):** partly superseded by D-073 for texts answered by the Telnyx assistant: Telnyx's model sees a text before our code; the rest applies only to what our code receives. D-077 restores this entry for texts once step 8 replaces the greeting assistant; on calls, and on staging until then, a Telnyx assistant still reads or hears the person first.
 
 ### D-051 The re-check carrier, and card exposures
+
 - **Question:** the two questions D-050 left open: how a re-check after a failed exposure check carries the digits for up to 24 h, and whether a card heard on a call should trigger re-verification. Also: the readings applied in D-050.
 - **Decision:**
   1. The three readings in D-050 are approved as built.
@@ -376,6 +424,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Applied (the items to build with the services are open).
 
 ### D-052 THREAT_MODEL aligned, a standing permission for aligning protected docs, and re-checks for Meta Muse
+
 - **Question:** the two questions D-051 left open: may the THREAT_MODEL "PIN or card typed into chat" row be corrected, and are mcp-connector-service's failed exposure checks re-checked the same way?
 - **Decision:**
   1. The THREAT_MODEL row is corrected to match D-050 and D-051: "PIN or card typed into chat: hidden before storage or AI. PIN: reset only when a check confirms it matches the real PIN (encrypted re-check if the check service is down), plus a one-tap change-PIN link right away. Card: hide and warn; no reset, no re-verification."
@@ -390,6 +439,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 ## 2026-11-30, sixth round (environments)
 
 ### D-053 Two hosted environments: staging and production
+
 - **Question:** the owner asked what dev and staging are each for, and whether two environments (staging and production) are enough, with production in the same Supabase organization.
 - **Decision:**
   1. Two hosted environments: **staging** and **production**; no hosted dev environment. Until launch, staging is where everything is built, broken and tested; after launch it is the rehearsal before production (migrations as in production, end-to-end, load and security tests, the restore rehearsal). Local development stays on each developer's machine (`ENVIRONMENT: local`). A dev environment can be added later as one more Terraform workspace if it is ever needed.
@@ -399,6 +449,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Applied. Step 3 so far: the deploy workflow ("Deploy staging"), the Worker template, its README and script, README.md and docs/ENV.md moved to `staging`; still open: removing the old `heydovo-worker-template-dev` Worker (owner, in the Cloudflare dashboard, once the staging deploy is green), the `dev` GitHub environment, and the staging database owner password. (Superseded in part by D-055: the `dev` GitHub environment is kept, as the staging deploy environment.)
 
 ### D-054 Step 3 (infra) decisions
+
 - **Question:** the five questions of the Step 3 plan, and who creates the resources.
 - **Decision** ("all recommended"):
   1. **Tools:** Terraform 1.14 with the `cloudflare/cloudflare` 5.x and `supabase/supabase` 1.x providers; Checkov in CI; pgTAP (already in Supabase) for the database tests; migrations as plain SQL applied with `psql` (no Supabase CLI). Exact versions pinned, each at least 7 days old.
@@ -413,6 +464,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Partly applied: the derived R2 keys are proposed (above) and `getStaffByPhone` is [CONFIRM] at step 9 (docs/OPEN_ITEMS.md); the Terraform token is the owner's next step.
 
 ### D-055 The GitHub environment for staging deploys is named `dev`
+
 - **Question:** the owner's deploy secrets were in the GitHub environment `dev`, while the deploy workflow had moved to `staging` (D-053), so the staging deploy failed closed. Re-add them under `staging`, or keep `dev`?
 - **Decision:** keep `dev` ("dev will be considered as staging"): the GitHub environment named `dev` is the one that deploys Workers to staging.
 - **Readings applied:** only the GitHub environment's name changes; everything else stays staging as D-053 set it (the Wrangler environment `--env staging`, `ENVIRONMENT=staging`, the `-staging` hostnames, the `heydovo-staging` Supabase project), so there is still no hosted dev environment; `staging-infra` (D-054) is unchanged.
@@ -425,6 +477,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 ## 2026-11-30, seventh round (database baseline)
 
 ### D-056 auth-security's schema is `authsec`, and the database tests run on Supabase's Postgres image
+
 - **Question:** auth-security-service was documented as owning the schema `auth`, which Supabase already uses for its own login system (and which the vendor inbox policy reads `auth.jwt()` from), so it cannot hold the service's tables. What should it be called? And may the database tests use Supabase's Postgres Docker image, a new test dependency?
 - **Decision** (the owner's answers, 2026-11-30: "authsec" and "Yes, use the image", both the recommended options):
   1. auth-security's schema is **`authsec`**. Only the schema name changes: its roles stay `svc_auth_app` and `svc_auth_owner`, and its events (`auth.*`) and RPC client name are unchanged.
@@ -436,6 +489,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 ## 2026-11-30, eighth round (Cloudflare resources)
 
 ### D-057 Queue layout, the settings key, and R2 placement
+
 - **Question:** the docs said only "Queues plus dead-letter queues" and "seed the KV settings cache", without the layout or the key. How should events reach their consumers, and where do the settings live in KV?
 - **Decision** (the owner's answers, 2026-11-30, both the recommended options):
   1. **One inbox queue per service**, each with a dead-letter queue; a producer puts each event in the inbox of every service that consumes it (docs/CONTRACTS.md, "Queues"). Plus the D-051 re-check queue with its 24-hour expiry. (Refined by D-058: private lanes for PIN and money events; the re-check queue 12 + 12 hours.)
@@ -447,6 +501,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Applied (the R2 backup question was settled by D-059).
 
 ### D-058 Private lanes for PIN and money events, the re-check's 24 hours, and where files live
+
 - **Question:** the review of the first 3c slice found three things D-057 left open. (1) With one inbox per service, any service allowed to send to an inbox could slip in a forged PIN or money event, though docs/SECURITY.md promises these come only from auth-security and the wallet, checked by who may send to which queue. (2) A queue's retention counts from when a message enters it, so a re-check dead-lettered late could live about 48 hours, not 24. (3) R2 has no Canadian location.
 - **Decision** (the owner's answers, 2026-11-30, all the recommended options):
   1. **Private lanes:** auth-security and the wallet each get a queue into every service that receives their events (`<receiver>-from-auth-security`, `<receiver>-from-wallet`); only they may send to it, and a receiver refuses those event types on its ordinary inbox.
@@ -463,6 +518,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 ## 2026-11-30, ninth round (open items)
 
 ### D-059 The open items: commands, blocks, vendors, retention, voice and photos, hostnames, and the database security pass
+
 - **Question:** the open items in docs/OPEN_ITEMS.md before and during step 3, and the owner decisions the 3b security pass and D-057 left open.
 - **Decision** (the owner's answers, 2026-11-30; the owner asked to log them as "D-058", which was taken, so they are D-059):
   1. **Already decided, now marked resolved:** the refund two-person threshold ($100), the per-staff daily cap ($500) and policy refunds needing no staff are D-026. The over-cap delivery with no reply follows D-022 as changed by D-037 (the old "book after 10 minutes" default is superseded): re-quote once, offer the customer only the part above the cap, absorb it if under $1; no reply in 10 minutes: book and absorb up to $15 in total; above that, cancel with a full refund, pay the vendor for prepared items, alert ops.
@@ -486,6 +542,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Note (2026-12-02):** D-081 C17 answers which risk signals count (security kinds only: `not_me`, `exposure_limit`, `chargeback`, `inactive_reset` and fraud flags), and A4 and A5 approve the chargeback contract change and `simChangeHoldHours` leaving `SETTINGS_UNCONFIRMED`.
 
 ### D-060 The owner's answers to D-059's questions, and the inputs for the rest of step 3
+
 - **Question:** the [CONFIRM]s of D-059 that later steps need first (courier booking time, the end of a SIM-change block, a lone CANCEL during the over-cap choice, how long dispute evidence is kept), and the four inputs the rest of step 3 needs (the alert inbox, the admin sign-in, the AI Gateway budget, HSTS).
 - **Decision** (the owner accepted every recommendation, 2026-11-30):
   1. **Courier booking:** at launch the courier is booked at `order.ready`, where READY carries the reply code by SMS (docs/ALGORITHMS.md §11, §14, §19). Booking at vendor acceptance (D-059 item 2) waits until after launch, and needs first a reply code on an SMS accept and a way for the over-cap choices to work at acceptance.
@@ -499,7 +556,9 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Readings applied:** HSTS with a max-age of one year and `includeSubDomains`, without `preload` (preload is hard to undo; it can be added once production is settled), and `nosniff`. The AI Gateway is authenticated (Cloudflare requires it for new gateways; Workers reach it through their AI binding, which needs no token), keeps logs (docs/ALGORITHMS.md §22) and never caches responses (docs/SECURITY.md). Item 3 applies only while an over-cap choice is open; a lone CANCEL at any other time is the opt-out of D-059 alone. WAF and rate-limit rules are built with the public routes they protect (api-gateway and the website routes, docs/BUILD_PLAN.md step 4), not before. With HSTS: Always Use HTTPS (a browser reads HSTS only over HTTPS) and TLS 1.2 at least (docs/SECURITY.md, "TLS everywhere"). Item 5 decides only `ops@`: where `support@`, `privacy@` and `vendors@` go, and the DMARC policy (monitoring only, `p=none`, until then), are the owner's (docs/OPEN_ITEMS.md). The zone-wide settings (HSTS, TLS, Email Routing rules, DMARC) are set by one environment only, staging until production exists, since both share heydovo.com (D-044).
 - **Status:** Applied in docs (this entry's items replace the matching [CONFIRM]s); infra items built with step 3.
 - **Note (2026-12-02):** item 1's "READY carries the reply code by SMS" is superseded by D-074 (a one-tap link); item 7 by D-073.
+
 ### D-061 Monitoring for staging: the database check, the R2 backups and a weekly all-clear
+
 - **Question:** how the monitoring part of docs/BUILD_PLAN.md step 3 runs the daily database check of D-059, the nightly R2 backup copy of D-059 (option a) and its erasure, and how the owner knows the monitoring itself still runs.
 - **Decision** (the owner, 2026-11-30, each the recommended option):
   1. **Database check:** a monitoring Worker checks the extension list and the `public` schema of the staging database once a day and emails `ops@` when either changed. It connects through its own Hyperdrive config as a new read-only login role, `svc_monitor_app`, with no schema and no grants (the catalogs it reads are readable by any role). It needs a Postgres driver in that Worker: a new dependency, approved (MIT, exact version, at least 7 days old, CVEs checked).
@@ -507,13 +566,17 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
   3. **Weekly all-clear:** the monitoring Worker emails `ops@` once a week to say it is running, so silence means something is wrong.
 - **Readings applied:** alerts reach the owner's own inbox, the one `ops@` forwards to, straight through Email Routing's `send_email` binding (it sends only to verified destination addresses, which `ops@` is not); that address is the Worker secret `ALERT_TO`. The uptime check covers public `/health` routes; internal services, which have none, get theirs through service bindings later (docs/OPEN_ITEMS.md). The backup copy runs in batches every ten minutes (60 objects per bucket, about 8,600 a day; a bucket over about 17,000 objects needs a bigger batch or more runs, which the two-day alert shows), a full pass at most once a day, and a failing object never stops the rest; each pass's result is kept in the monitor's KV namespace, which r2-backup also binds, and ops-monitor reports a pass older than two days or with failures, daily and in the weekly email. Docs aligned under D-052: docs/ENV.md (both Workers' variables and bindings), docs/THREAT_MODEL.md (three rows), docs/CONTRACTS.md, the vendor-service and reviews-disputes-service CLAUDE.md, infra/CLAUDE.md and the runbooks. The services' retention deletes (vendor documents 12 months after a vendor closes, docs/ALGORITHMS.md §22) remove the copies through the same entrypoints as erasure, right after the original, so no copy outlives its original's retention; the 12- and 24-month expiry of the backup buckets is the backstop, not the rule.
 - **Status:** Approved; built with step 3 (monitoring).
+
 ### D-062 Where support@, privacy@ and vendors@ go
+
 - **Question:** the open item of D-060: where mail to `support@heydovo.com`, `privacy@heydovo.com` and `vendors@heydovo.com` goes (only `ops@` was forwarded).
 - **Decision** (the owner, 2026-11-30): all three go to the owner's own inbox, the same one as `ops@` (D-060), until there is a team.
 - **Readings applied:** the address is personal data and the repository is public, so it is never written in the repository: it is the `staging-infra` secret `OWNER_INBOX`, which the forwarding rules already read, and it must be a verified destination address in Email Routing. Privacy requests reaching a personal inbox is the owner's choice; the privacy request flow itself (docs/ALGORITHMS.md §22) is unchanged. The DMARC policy stays the owner's open question (`p=none` until then).
 - **How it was applied:** infra/terraform/modules/platform/email.tf (four rules), its test, infra/CLAUDE.md, docs/OPEN_ITEMS.md ("Email").
 - **Status:** Applied. The forwards are set by the owner in the Email Routing dashboard (see D-063's status: Cloudflare's account-owned API tokens cannot manage Email Routing).
+
 ### D-063 admin@heydovo.com, the owner's admin-portal sign-in
+
 - **Question:** which address the owner signs in to the admin portal with (Zero Trust Access with Google, D-060), and where its mail goes.
 - **Decision** (the owner, 2026-11-30): `admin@heydovo.com`, forwarding to the owner's own inbox like the other addresses (D-062).
 - **Readings applied:** Access's Google login method needs a Google account for that address. In order: the forward goes live first (the owner adds the `admin@` rule in the Email Routing dashboard, D-063 status); then the owner creates the Google account at accounts.google.com with "use my current email address instead", and Google's verification code reaches them through the forward; if the Google OAuth client behind the login method is "External" and still "Testing", `admin@heydovo.com` is added as a test user (or the app published); `ADMIN_EMAILS` holds the address in lowercase. Whoever controls the owner's inbox can recover that Google account, so turning on its 2-Step Verification is recommended to the owner; Supabase's own login with TOTP still stands behind Access (docs/AUTH.md). `admin@heydovo.com` is the `staging-infra` secret `ADMIN_EMAILS` (kept a secret like any later staff address, though this one is not personal). Mail to it goes to the owner's inbox, which stays out of the repository (`OWNER_INBOX`, D-062).
@@ -523,6 +586,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 ## 2026-12-01
 
 ### D-064 The test alert, the landing page, Figma and the legal drafts
+
 - **Question:** what step 3 still needs to close (a test alert reaching the owner) and what step 4 needs first: whether a landing page exists, whether there is a Figma file for the brand, and where the legal drafts stand (docs/LAUNCH.md, "Before step 4").
 - **Decision** (the owner, 2026-12-01):
   1. **Test alert:** once `ALERT_TO` is set, send one test alert: a check that fails, so the owner gets one "DOWN" email, then remove it. This is step 3's "a test alert reaches the on-call contact".
@@ -534,6 +598,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Partly applied. Item 2: the page is heydovo.com (D-065). Item 3: superseded by D-065 (the tokens come from the owner's Refero style). Item 4: the English drafts are written (2026-12-01) and wait for the owner's [OWNER] facts and the lawyer. Item 1 waits for `ALERT_TO`.
 
 ### D-065 The website's look, hero, content source and photographs
+
 - **Question:** step 4's visual direction after the design research (docs/design/website): which wins where the owner's chosen Refero style and the heydovo.com brand (D-010) disagree, which hero, where the existing landing page is (D-064), and how the photographs are made.
 - **Decision** (the owner, 2026-12-01):
   1. **Look of the website:** the owner's chosen Refero style ("Invisibletech", an editorial sketchbook on graph paper) as-is, the option described as "the style's colour roles wholesale (lime main button, blue for links only); fonts stay Funnel", chosen over a blend that kept the brand's ink and blue in the style's structure and over the current brand alone. Fonts stay Funnel Display and Funnel Sans, free on Google Fonts (the style's own faces are paid).
@@ -554,6 +619,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Applied in docs/design/website; the website is built at step 4.
 
 ### D-066 Step 4: dependencies, hosting and the legal pages on staging
+
 - **Question:** what step 4 (packages/ui and apps/website) may install, how the website runs on Cloudflare, and what staging shows for the legal pages while the lawyer reviews the drafts (docs/LAUNCH.md, "Before step 4").
 - **Decision** (the owner, 2026-12-01; the owner asked to build step 4 in the same session as step 3):
   1. **Dependencies approved**, pinned exactly: next 16.4.6; react and react-dom 19.3.1; @astryxdesign/core, @astryxdesign/theme-neutral and @astryxdesign/cli 0.7.17 (Meta's Astryx, github.com/meta/astryx, MIT, with provenance); @stylexjs/stylex 0.19.2; @opennextjs/cloudflare 1.20.18; for tests only @playwright/test 1.63.0, @axe-core/playwright 4.14.1 (MPL-2.0) and lighthouse 13.6.0. Each was at least 7 days old with no advisory in npm's database on 2026-12-01.
@@ -575,6 +641,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Applied on staging (step 4; what is left: docs/PENDING.md).
 
 ### D-067 The QR code library and the security contact
+
 - **Question:** `/start` shows desktop visitors a QR code (apps/website/CLAUDE.md), which needs an encoder; and `security.txt` needs a contact address (apps/website/CLAUDE.md, "[CONFIRM contact address]").
 - **Decision** (the owner, 2026-12-01):
   1. **QR codes:** `uqr` 0.1.3 (unjs, MIT, no dependencies, 79 KB, SVG output; published 2026-04-03, no advisory in npm's database on 2026-12-01), pinned exactly, in apps/website.
@@ -583,6 +650,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Applied on staging; the email.tf alignment is in docs/PENDING.md.
 
 ### D-068 The legal drafts stay out of the public repository
+
 - **Question:** the website's legal pages on staging were built from the drafts (D-066 item 3), but committing them would publish the unapproved text and the open questions for the lawyer to anyone, since the repository is public on GitHub (independent review of step 4 part 2a).
 - **Decision** (the owner, 2026-12-01): the drafts stay only in the private shared document (D-064 item 4). Until the lawyer approves the text, each legal page on staging shows its real layout, marked "Under legal review" and not in effect, with a contact address and `noindex`, and no draft text. This replaces D-066 item 3's "the drafts, under a DRAFT banner".
 - **Readings applied:** the `/start` counts store a campaign tag with a run of seven or more digits (it could be a phone number) as no tag; the first message keeps every tag that matches messaging-gateway's pattern, so attribution is unchanged (independent review of step 4 part 2a). A test fails if any file under `apps/website/src/content/legal` holds bracketed `[OWNER`, `[LAWYER` or `[ACCOUNTANT` marks or draft prose; a production build fails while any legal page lacks approved text, an effective date or a real version (the launch gate). No draft text was ever committed.
@@ -590,6 +658,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Applied.
 
 ### D-069 A time-boxed waiver for the cross-spawn CVE
+
 - **Question:** CI's Trivy scan blocks on CVE-2026-137199 (critical), command injection in cross-spawn 7.0.6 when spawning batch files on Windows. The fix, 7.1.0, was published on 2026-11-28, so the workspace's 7-day release-age rule (`pnpm-workspace.yaml`) blocks it until 2026-12-05.
 - **Decision** (the owner, 2026-12-01): a time-boxed waiver. `.trivyignore` ignores this one finding until 2026-12-06 (read as through that day: `exp:2026-12-07`, the date from which Trivy reports it again). On or after 2026-12-05, cross-spawn is pinned to 7.1.0 through pnpm overrides and the waiver is removed. Every other finding still blocks.
 - **Readings applied:** the npm package cross-spawn reaches the repository only through developer tools (ESLint, in `@heydovo/config`); Next.js keeps its own vendored copy, which the Worker does not bundle, and Workers cannot spawn processes; CI runs on Linux. 7.1.0 passes the release-age rule from 2026-12-05T18:48Z.
@@ -599,6 +668,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Note (2026-12-05): done.** cross-spawn is pinned to 7.1.0 through pnpm overrides (every copy resolves to it), and this waiver's line is removed from `.trivyignore`, with D-122's.
 
 ### D-070 Local stores for every community, not "African grocers"
+
 - **Question:** the website's headline and copy said "your African grocer" (from the design research's brief and the root CLAUDE.md "focus: African and specialty grocers").
 - **Decision** (the owner, 2026-12-01): Dovo is not limited to African stores; it is for every community. The site says "your local store".
 - **Readings applied:** the headline is "Order from your local store by text." (French "Commandez à votre épicerie de quartier par texto.", the usual Canadian French for a local grocer); the descriptions name what Dovo orders from, the grocers and specialty stores in your neighbourhood; the root CLAUDE.md product line says local grocers and specialty stores for every community, still focusing on those not on Uber Eats/DoorDash; where docs/design/website (research, critique, SEO research) treats African grocers as the focus, this replaces it.
@@ -608,6 +678,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Applied.
 
 ### D-071 Illustrations and big icons as the asset style; channel icons in the hero
+
 - **Question:** what the website's asset images are from now on, and how the ways to reach Dovo (text, WhatsApp, Meta's assistant, a call) are shown in the hero.
 - **Decision** (the owner, 2026-12-02):
   1. **Asset style:** from now on the site's asset images are illustrations or big icons in the hand-drawn style already on it (made with OpenAI's gpt-image-2.6-flare), with some colour.
@@ -621,6 +692,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 ## 2026-12-02 (Telnyx)
 
 ### D-072 Telnyx's omnichannel AI assistant as Dovo's conversation, and Hey Dovo's own Telnyx resources
+
 - **Question:** the owner shared Telnyx's "omnichannel agent" stack (one Telnyx AI assistant across SMS, RCS, WhatsApp and calls) and asked for Hey Dovo's own Telnyx resources, without touching the account's other projects. The build docs give text conversations to Hey Dovo's own agent (agent-orchestrator, OpenAI through AI Gateway) and only calls to a Telnyx Voice AI assistant (D-060 item 7).
 - **Decision** (the owner, 2026-12-02):
   1. **Conversation:** Telnyx's omnichannel AI assistant answers Dovo's conversations on every channel, with Hey Dovo's services as its tools, in place of the plan's own text agent. A redesign comes first (below); nothing is built on it until the owner approves that redesign.
@@ -643,6 +715,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Note (2026-12-02):** item 1 is superseded for texts by D-077: our own agent answers texts, with a Telnyx-hosted model; calls keep a Telnyx voice assistant.
 
 ### D-073 The Telnyx assistant attached to the number; consent on the PIN page for calls; the model; the shared account
+
 - **Question:** the four decisions of D-072's redesign memo: how texts reach the assistant, what counts as the explicit YES on a call, how the model is chosen, and whether Hey Dovo gets its own Telnyx account before real customers.
 - **Decision** (the owner, 2026-12-02):
   1. **Texts:** the Telnyx assistant is attached to the number (the messaging profile's assistant) and answers SMS, RCS and WhatsApp itself. The owner chose this over the recommended design (our gateway in front, masked text passed through Telnyx's chat API), having been told it breaks secret masking before the model (D-050), the approval check in our code and the reply filter.
@@ -668,6 +741,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Note (2026-12-02):** the design D-072 asked for is approved by D-078 (for D-077's pattern); steps 8, 16 and 21 can build on it.
 
 ### D-074 PINs and codes only through a link, never typed in chat (the pickup code excepted)
+
 - **Question:** D-073's open points: with the Telnyx assistant reading every text, what is the explicit YES on texts, and how are actions that cost money confirmed when they have no PIN step (a cancellation with a fee, vendor commands with a reply code).
 - **Decision** (the owner, 2026-12-02): "no like pin and code we send them a link never add it in chat": a PIN or a code is never typed in chat; our code sends a link and the person enters it on our page. Then, asked how it applies (the pickup code, 3, is the one code still typed):
   1. **The order's YES:** the secure page, which shows the summary from order-booking, is the explicit YES on every channel: the PIN for a wallet order; for a payment-link order, our summary page and then Stripe's checkout. A "yes" in chat only makes our code send the link.
@@ -691,6 +765,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Note (2026-12-02):** D-081 answers its open points on the step-up hour (C11: it voids links texted to that number before it), who asks for the vendor link and what a tap records (C10), and approves the vendor link purpose and the removal of the codes (A1, A2, C7).
 
 ### D-075 The design's safety tools, a greeting-only assistant on staging, and texted sign-in codes
+
 - **Question:** the new rules proposed by the design doc (docs/design/telnyx-assistant.md), whether to attach a greeting-only assistant to the staging number now, and whether D-074's rule covers one-time codes we text out.
 - **Decision** (the owner, 2026-12-02):
   1. **Approved:** the kill switch (our code detaches the assistant and a fixed reply takes over); re-applying the assistant, profile and number from the repository when they drift, with an alert; the typed-secret link (when someone types a PIN or code, the assistant does not repeat it and our code texts the change-PIN or new-code link); a free cancellation (full refund, nobody loses money) from chat without a page.
@@ -708,6 +783,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Note (2026-12-02):** the design doc was rewritten for D-077: its old sections 6 and 10 are now 3.4 and 4, and its questions T1 to T22 are replaced by a new numbered list (Q1 onward), so the [T7] above refers to the earlier version.
 
 ### D-076 A PIN reset needs a passkey, or an emailed code, never only texts; the wallet is optional
+
 - **Question:** a PIN reset is a texted link and a texted one-time code, and both pass through Telnyx, where anyone with access to the shared account could read them and reset a customer's PIN first (D-075, docs/design/telnyx-assistant.md section 6). The owner asked for "a secured way if they want to reset like may security question or set up 2 factor auth".
 - **Decision** (the owner, 2026-12-02):
   1. **A second factor that never goes through Telnyx:** when the wallet is set up, the phone saves a passkey (Face ID or fingerprint, one tap on our secure page). A PIN reset needs that passkey on our page. Without a passkey, a code emailed to the person instead. (Security questions were offered and not chosen: their answers can be guessed or found.)
@@ -734,6 +810,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Note (2026-12-02):** D-081 answers its remaining open points: support's identity check (C1), the PIN after a support approval (C2), a passkey replacing the texted code (C3), a voluntary PIN change (C4), unfreezing and the first spend (C5); the WebAuthn library is proposed (B2) and waits for the owner's final OK.
 
 ### D-077 Texts follow Telnyx's omnichannel pattern: our code runs the conversation, a Telnyx-hosted model thinks
+
 - **Question:** the owner asked to check Telnyx's samples (team-telnyx/telnyx-code-examples, 611 folders) and skills (team-telnyx/ai) and see how Telnyx builds this and how Hey Dovo fits. Findings: no sample attaches an assistant to a messaging profile (D-073's path); assistant tools appear only on calls. Telnyx's samples show the chosen pattern in two parts: `omnichannel-ai-receptionist-python` verifies the signature of each inbound text, keeps each number's history in its own code, asks a Telnyx-hosted model through Telnyx's OpenAI-compatible chat completions (`/v2/ai/chat/completions`) and sends the reply itself, without tools; `omnichannel-ai-agent-python` runs the same kind of model with tools executed in its own code, started by an operator rather than by an inbound text. `night-nurse-line` answers only texts that start with "PATIENT <handle>", through an assistant's chat API. The owner was told this the same day (the question had described the second sample as replying to each text) and the choice stands; agent-orchestrator joins the two parts. The research is to be summarized in docs/design/telnyx-assistant.md.
 - **Decision** (the owner, 2026-12-02):
   1. **Texts:** Telnyx's omnichannel pattern. messaging-gateway receives every text (SMS, RCS, WhatsApp) on the profile's webhook; agent-orchestrator runs the conversation and its tools in our code; the model is a Telnyx-hosted model (one Telnyx runs itself) called through Telnyx's inference API. No assistant is attached to the number for Dovo's conversations.
@@ -749,6 +826,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Note (2026-12-02):** the rewritten design and its eight new rules are approved (D-078).
 
 ### D-078 The Telnyx design approved, with its eight new rules
+
 - **Question:** approve docs/design/telnyx-assistant.md (D-077's pattern) so steps 8, 16 and 21 can build on it, and its eight new rules (section 7).
 - **Decision** (the owner, 2026-12-02): the design is approved, and all eight rules:
   1. The model relay in messaging-gateway: only it holds the Telnyx key; agent-orchestrator asks it to call the model, with the allowed models and limits fixed in code.
@@ -764,6 +842,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Partly applied: the design doc is marked approved; the docs are aligned next.
 
 ### D-079 Adding or changing the reset factors, a PIN on paid cancellation, and a PIN for everyone
+
 - **Question:** three open points the owner was asked about after the docs were aligned with D-074 to D-078: how a customer safely adds or changes the email or passkey (D-076); whether the links that act on one tap without a PIN (paid cancellation, the over-cap choice, "this wasn't me") are accepted or get a step; and whether only wallet users set a PIN (D-076).
 - **Decision** (the owner, 2026-12-02):
   1. **Adding or changing the email or passkey** (the owner: "Decide", so Claude decided):
@@ -786,6 +865,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Note (2026-12-02):** D-081 answers its [CONFIRM]s (C6, C14, C15, C16), gives the "Not you?" link on a factor change its own purpose (A3, C9; superseding the reading that it is the `not_me` link), and tightens item 1: a first factor added later also needs the current PIN, and a lookup that cannot answer no longer sends it to support (C19). Item 1's third bullet (the change link freezes and undoes) stands; only its link purpose and who lifts the freeze change (C9: its own purpose, lifted only by staff).
 
 ### D-080 Step 5 api-gateway: contract changes, config, rate limits and hostname
+
 - **Question:** what the gateway built in step 5 needs from the owner (contract changes, config approvals, rate-limit values, how the web apps reach it), after its independent reviews.
 - **Decision** (the owner, 2026-12-02), all approved:
   1. **Contract changes** (packages/contracts, draft contracts):
@@ -804,6 +884,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Partly applied: the contract changes, config and docs are made with the gateway's fixes (step 5).
 
 ### D-081 Step 6 auth-security: contract changes, dependencies, and the reset-factor, link and lock answers
+
 - **Question:** what step 6 (auth-security-service) needs from the owner before it is built: the contract changes waiting since D-074 to D-079 (docs/CONTRACTS.md, "Changes for D-074 to D-078"), the two new dependencies (argon2id, WebAuthn), and the open points left by D-059, D-074, D-076 and D-079 (docs/handoff/step-6.md section 3).
 - **Decision** (the owner, 2026-12-02, posted on pull request #5): "Answers for step 6 (auth-security-service), approved by the owner. Prepared in the step 5 session, checked by a Fable security pass (Mythos was unavailable), and approved by the owner." Prepared by Claude, security pass by Fable, approved by the owner. In full:
   - **A. Contract changes, all approved.** Each is made in packages/contracts at step 6; the contracts stay draft.
@@ -871,6 +952,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Note (2026-12-07):** D-157 replaces C18's location: the gateway's real tests live in services/api-gateway/test/integration, with the real peer Workers, not in a root `tests/integration` package.
 
 ### D-082 Round 2: D-081's open points, the dependency checks, the staging benchmark and the first slice of step 6
+
 - **Question:** D-081's twelve open points (found by the independent reviews of its alignment), the results of the dependency checks D-081 B asked for (posted on pull request #5), whether a throwaway Worker may run the argon2id benchmark on staging, and what step 6 builds first.
 - **Decision** (the owner, 2026-12-02, posted on pull request #5 in three comments: "Answers, round 2", "Round 2 amendment: argon2id tests" and "The stored argon2id value, confirmed by the reference implementation"). Prepared by Claude, security pass by Fable, approved by the owner. (The owner said in the session that the Fable pass corrected five of the owner's first answers before approval.) In full:
   1. **The staging benchmark Worker: approved, with these limits.**
@@ -911,6 +993,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Partly applied: recorded and the docs aligned; the benchmark Worker is built; the first slice is next.
 
 ### D-083 Step 6 slice 1's open points: the vendor's status, two vendors, live sessions, staff records on staging
+
 - **Question:** four points the first slice of auth-security-service (step 6, D-082 item 4) left open, found by its build and its independent reviews: where `verifyVendorSession` gets the vendor's status (no contract method lets auth-security ask vendor-service); how a person who is staff at two vendors (D-059) signs in, since the check returns one vendor; how a session revoked before its token expires stops working (AUTH.md §3 and §8 say a password reset and "sign out of all devices" revoke sessions); and how staff records reach `authsec.staff_roles` on staging before the admin portal's invite flow (step 19).
 - **Decision** (the owner, 2026-12-02, each the recommended option):
   1. **The vendor's status: an event-fed cache.** auth-security keeps each vendor's status from `vendor.status_changed` events (the feed D-040 meant for a cache); no call per login, and a pause can take seconds to reach it. The queue consumer comes with vendor-service's events (step 9).
@@ -928,6 +1011,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Note (2026-12-02):** D-084 answers this entry's [CONFIRM]s: live sessions fail closed (UNAVAILABLE on an outage, nothing cached on failure), roles from `vendor_staff_index` with the vendor also in `app_metadata`, the staff idle limit enforced in `verifyStaffSession`, the staff-records workflow's mapping, plan-then-apply and stops, and new vendors entering the cache through `vendor.applied` at step 9.
 
 ### D-084 D-083's open points: live sessions fail closed, roles at two vendors, the staff idle limit, the staff-records workflow, new vendors in the status cache
+
 - **Question:** the [CONFIRM]s D-083 left (found by its review): what a Supabase Auth outage does to the live-session check; where each vendor's role comes from once one person can be staff at two vendors; how the staff 30-minute idle limit is enforced; how the staff-records workflow maps an email to a user id and what a removed line or a bad secret does; and how a newly applied vendor enters the status cache.
 - **Decision** (the owner, 2026-12-02, posted on pull request #5, "Answers to D-083's open points"). Prepared by Claude, security pass by Fable (Mythos was unavailable), approved by the owner. In full:
   1. **The live-session check fails closed.** When Supabase says the session is not live, the request is refused with SESSION_INVALID. When Supabase cannot answer, it is refused with UNAVAILABLE, and the portal retries rather than signing the person out. No caching of failures and no stale grace, so a stolen, revoked session cannot ride out an outage. Supabase is called only after the local signature, expiry and AAL checks pass. An ops alert fires when the live-session call fails repeatedly. An outage affects portal vendors and staff only; customers' secure pages and all texting, vendor mode included, are unaffected.
@@ -952,6 +1036,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Note (2026-12-02):** the owner turned "Secure email change" on; with "Confirm email" on and email the only sign-in method (checked the same day), D-084 6a is complete, so the staff-records workflow's 6a tick box can be set truthfully and staging may serve vendor sign-ups once the rest is in place.
 
 ### D-085 Step 6 slice 2 (the PIN): the argon2id final OK, the pepper, two entrypoints, customers without a phone, the 90-day rule
+
 - **Question:** what the PIN slice needs from the owner: the argon2id library's final OK after the staging benchmark (D-082 item 2); where the PIN pepper lives (the docs said Secrets Store; the slice used Worker secrets); whether `redeemApproval` and `getSpendAllowance` may be exposed on their callers' entrypoints (a binding allow-list change); how a customer with no phone on file (a WhatsApp id only) sets a PIN, since the weak-PIN rule checks the phone's last digits; and what counts as activity for the 90-day rule (AUTH.md §2).
 - **Decision** (the owner, 2026-12-02):
   1. **argon2id: final OK for `@phi-ag/argon2` 0.6.4.** The staging benchmark (run 46830508321) met D-082's condition: about 142 to 154 ms of CPU for a three-hash request at worst, so about 51 ms per hash (the owner's reading of Workers analytics: "it passes easily", about a third of the 150 ms bar), 0 errors, no memory-limit error (about 19 MiB of WebAssembly memory). The safeguards of D-082 item 2 and its amendment stay required.
@@ -969,6 +1054,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Partly applied: recorded; built with step 6 slice 2.
 
 ### D-086 Four superpowers discipline skills in the coding flow
+
 - **Question:** the owner asked to "add superpower skills to our coding flow just to make sure ai is not miscoding".
 - **Decision** (the owner, 2026-12-02, "yes do your recomendation"): the four discipline skills of `obra/superpowers` (MIT) are added to the repository and to the coding flow: `test-driven-development` (all code), `systematic-debugging` (any failure), `verification-before-completion` (before any done, fixed or passing claim and every commit) and `receiving-code-review` (when acting on the Fable reviews). They are installed in `.claude/skills/`, pinned in `skills-lock.json` (commit 22f0b463e7a5e579904dd6211a520321035526f7, byte for byte the superpowers 7.0.2 plugin's copies), so every session has them, cloud ones included; root CLAUDE.md names when each applies ("How to run a session", step 4; "Skills"), and every builder subagent's brief names them. The rest of the superpowers library (planning, brainstorming, subagent workflows) is not part of this repository's flow.
 - **Readings applied:** the skills govern how work is done, not product decisions: where a skill and a logged decision or golden rule differ, the decision and the rule win. `systematic-debugging` adds to golden rule 12: a failing test or limit is never loosened without knowing why it failed.
@@ -976,6 +1062,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Applied.
 
 ### D-087 Step 6 slice 3's open points: staff approvals next, a server-recorded identity check, the SIM-change lift, two link lifetimes
+
 - **Question:** four points slice 3 (links, one-time codes, freezes) and its independent reviews left for the owner: lifting a freeze needs two staff, but staff approvals (`approveStaffAction`, `redeemStaffApprovals`) are not built, so a frozen customer who cannot unfreeze has no way back; `liftBlock` trusts an "identity check passed" flag sent by the admin portal; slice 3 never lets staff lift a SIM-change block, though docs/ALGORITHMS.md §18 lets them lift it early; and `pay_link` and `privacy` links have no lifetime anywhere, so slice 3 refuses to create them.
 - **Decision** (the owner, 2026-12-02, each the recommended option):
   1. **Staff approvals are built next** in step 6, so two staff can lift freezes properly. Until then nobody real uses staging, so the gap is harmless.
@@ -987,6 +1074,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Partly applied: the lifetimes and the SIM-change rule built with slice 3; staff approvals and the server-recorded identity check next.
 
 ### D-088 Step 6 slice 4 (staff approvals): who approves large refunds, wallet closings and chargeback evidence, same-key repeats, and a fresh 2FA for lifts
+
 - **Question:** four points slice 4 and its independent reviews left for the owner: docs/AUTH.md §7 gives "approve refund above threshold" to finance and owner only, while docs/ALGORITHMS.md §20 says owner, finance or support, and the build accepted any two; how many approvals closing a wallet by staff and sending chargeback evidence need (§20 is silent; the build used one); whether a same-key repeat of `approveStaffAction` re-issues the id (cancelling one already handed on) or is refused; and whether `liftBlock` needs a fresh 2FA.
 - **Decision** (the owner, 2026-12-02, each the recommended option):
   1. **Refunds above the threshold** (`refundTwoPersonThresholdCents`, $100 by default): two different approvers, at least one of them finance or owner. Support can be the first approver. AUTH.md §7 stands; ALGORITHMS §20 is aligned.
@@ -1001,6 +1089,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Partly applied: built with step 6 slice 4.
 
 ### D-089 The Vault and Dovo Points replace the prepaid wallet
+
 - **Question:** the Stripe plan (docs/design/stripe-plan.md) found that a prepaid wallet holds customers' money, which can need registration under the Retail Payment Activities Act (Bank of Canada), FINTRAC rules and provincial gift-card rules. The owner: "i dont wan to hold any customers money".
 - **Decision** (the owner, 2026-12-02, "yes approved", on docs/design/vault-and-points.md):
   1. **No prepaid wallet, no customer balance, no points bought with money.** Top-ups, closing a wallet, refunds to balance and split balance-plus-link payments go.
@@ -1017,6 +1106,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Note (2026-12-06):** a PIN lock no longer leaves the Vault read-only: it stays closed until the reset (D-156 item 6).
 
 ### D-090 Step 6 slice 5's open points: "three declines in a row", and what a vendor's one-tap link page shows
+
 - **Question:** two points slice 5 and its reviews left for the owner: docs/ALGORITHMS.md §17 starts a step-up hour after "three declines in a row", which slice 5 built as any three declines within 30 minutes (a busy store declining a few out-of-stock orders among many accepts would be locked out); and `resolveLink` gives the vendor link page nothing to say which action it confirms, for which order or store, or in which language.
 - **Decision** (the owner, 2026-12-02, each the recommended option):
   1. **Three declines in a row, reset by an accept:** three declines from the number with no accept between them, within 30 minutes. A small contract change: agent-orchestrator also reports accepts (a resetting signal) to `recordCommandSignal`.
@@ -1025,6 +1115,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Approved; built as a follow-up to step 6 slice 5.
 
 ### D-091 D-089's open points: the identity check's card, the Vault link, sign-up, closing, deletion, a new number, staff access
+
 - **Question:** seven points that aligning the docs to D-089 raised, since there are no top-ups or balances any more.
 - **Decision** (the owner, 2026-12-02, "approve all", each the recommended option):
   1. **Support's identity check** (D-081 C1) uses the card that paid the customer's most recent completed order (a saved card or a pay-link payment). A customer with no completed paid order gets the name-and-address check with its 72-hour block, replacing "a wallet that never held a balance".
@@ -1038,12 +1129,14 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Approved; built at step 12 (wallet-payments-service), step 7 (user-service onboarding) and step 14 (the pages), with the identity check's card at auth-security.
 
 ### D-092 Final OK for the WebAuthn library (passkeys)
+
 - **Question:** D-081 B2 and D-082 item 2 left `@simplewebauthn/server` 14.1.0 waiting for the owner's final OK once its checks were met.
 - **Evidence (2026-12-02):** the register-and-assert test in workerd passed (earlier in step 6); 24 transitive dependencies, licences MIT, BSD-3-Clause (asn1js), Apache-2.0 (reflect-metadata) and 0BSD (tslib); every one at least 7 days old under the workspace's `minimumReleaseAge` (`@levischuck/tiny-cbor` resolves to 0.2.11 of 2025-02-08, since 0.2.13 is two days old; the newest is the library itself, 2026-11-06); Trivy 0.69.3 with the day's database: 0 vulnerabilities at any severity.
 - **Decision** (the owner, 2026-12-02, "Final OK, build passkeys"): `@simplewebauthn/server` 14.1.0 is added to services/auth-security-service, pinned exactly, with D-081 B2's settings (attestation `none`, user verification required, the exact origin, a single-use challenge bound to the link). Passkeys and the emailed code are built next in step 6.
 - **Status:** Approved; built in step 6.
 
 ### D-093 Step 6 slice 6 (passkeys): registering a passkey at sign-up, and unfreezing with a passkey
+
 - **Question:** two points from slice 6 part 1 (the passkey check): `setPin` uses up the `setup` link, so no live link is left to register a passkey on, and keeping it open would let a reader of the texted link register their own; and D-082 3.10 lets a passkey replace the texted code when unfreezing, while the `unfreeze` route still requires the code at api-gateway.
 - **Decision** (the owner, 2026-12-02, each the recommended option):
   1. **A one-time registration ticket after the PIN:** a successful `setPin` on a `setup` link returns a short-lived (5 minutes), single-use ticket, only to that page (only its hash stored), which registers one passkey for that user. Holding the link alone registers nothing. A small contract change.
@@ -1053,6 +1146,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Approved; built with step 6 slice 6.
 
 ### D-094 Step 6 slice 6 parts 2 and 3: the emailed code and changing a factor
+
 - **Question:** the points slice 6 part 1 left open before the emailed code (part 2) and adding, changing or removing a factor (part 3) can be built (services/auth-security-service/CLAUDE.md, "Not built, waiting on the owner").
 - **Decision** (the owner, 2026-12-02, "approve", each the recommended option):
   1. **The email address** is kept by user-service with the profile; auth-security keeps only a keyed hash of it (HMAC with `EMAIL_HASH_KEY`, a Worker secret held only by auth-security and notification-service), so notification-service refuses to send a code to an address whose hash does not match.
@@ -1066,6 +1160,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Approved; built with step 6 slice 6 parts 2 and 3 (notification-service's side of the method at its own step).
 
 ### D-095 The emailed code: the address's path, key versions, send exhaustion, failed sends, and the routes
+
 - **Question:** the four points step 6 slice 6 part 2 left open ([CONFIRM owner] in services/auth-security-service/CLAUDE.md), and whether D-094 covers the emailed code's page routes.
 - **Decision** (the owner, 2026-12-02, "approve", each the recommended option):
   1. **How an address is saved:** the setup or factor page sends it to auth-security-service, which keeps only its keyed hash and passes the address to user-service (kept with the profile) through a private user-service method; one new allow-list row, auth-security-service → user-service, approved here. The address is never stored in two places.
@@ -1076,6 +1171,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Approved; items 1 and 2 built with step 6 slice 6 part 3 (user-service's side of item 1 at its own step); items 3 to 5 hold for part 2 as built.
 
 ### D-096 Step 6 slice 6 part 3: the factor flows' open points
+
 - **Question:** the points step 6 slice 6 part 3 left open ([CONFIRM owner] from the builder and the part 3a review), including a conflict between D-079 and D-094 item 7.
 - **Decision** (the owner, 2026-12-02, "Approve", each the recommended option):
   1. **The email-confirm message** goes out through a second private notification-service method of its own (not `sendSecurityCode` widened), callable only by auth-security-service.
@@ -1090,6 +1186,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Approved; built with step 6 slice 6 parts 3a to 3c (user-service's and notification-service's sides at their own steps).
 
 ### D-097 Step 6 slice 6 part 3b-2: a first factor added later
+
 - **Question:** readings the builder made for a first factor added later ([CONFIRM owner]), and the freeze kind on the factor-cancel page (the 3b-2 review).
 - **Decision** (the owner, 2026-12-02, "approve", each the recommended option):
   1. **The factor page's texted code** is the existing `reverify` code.
@@ -1101,12 +1198,14 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Approved; built with step 6 slice 6 part 3b-2.
 
 ### D-098 The repo audit's fixes
+
 - **Question:** a whole-repo audit (2026-12-03) found no "must fix" and about 15 smaller findings; fix them?
 - **Decision** (the owner, 2026-12-03: "if it wont break anything lets do it", then "all the issue it found can that be fixed also"): fix them all, each with a test where it is logic. This covers the contract changes it needs (`OneTimeSecret` and `EmailAddress` in the "never logged" check; `message.send` template numbers as integers within the cents bounds), staging deploys from the default branch only, and the website's staging `/start` counts in their own dataset, `heydovo_start_events_staging` (docs/ENV.md, D-052).
 - **Not covered:** deleting the live argon2 benchmark Worker (an action on the owner's Cloudflare account, still in docs/PENDING.md); the contract lock recording refinements and callers (no contract is stable yet).
 - **Status:** Approved; built.
 
 ### D-099 Step 6 slice 6 part 3c: changing and removing a factor
+
 - **Question:** the builder's open points on part 3c and the independent review's High (confirming a changed email removed the old one while the new one waited 72 hours, leaving an email-only account with no counting factor) and Mediums (the old-address alert could reach the new address; replacing a passkey removed the new one too).
 - **Decision** (the owner, 2026-12-03, "Approve 1-6", each the recommended option):
   1. **A change never leaves a gap:** a replaced email or passkey keeps counting until its replacement counts (72 hours, D-079), and only then is it removed. user-service keeps the previous confirmed address for those 72 hours; the change event carries the old address's keyed hash and key version, and notification-service asks user-service for the address that matches it, so the alert always reaches the old address however fast the new one is confirmed (contract change, approved here).
@@ -1119,6 +1218,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Approved; built with step 6 slice 6 part 3c.
 
 ### D-100 Step 6 slice 6 part 3c: the addresses during a change (D-099's re-review)
+
 - **Question:** the independent re-review of D-099's build: codes could not reach the old address once the new one was confirmed; user-service erased the previous address on a fixed 72 hours while the old email could still count (the wait pauses); the alert for a removed email lost its race; a replaced passkey could count again; a newer passkey supersedes the older one.
 - **Decision** (the owner, 2026-12-03, "approved", each the recommended option):
   1. **Codes go to the address that matches:** notification-service sends a security code to user-service's confirmed or previous address, whichever matches the hash auth-security gives (contract change, approved here).
@@ -1130,6 +1230,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Approved; built with step 6 slice 6 part 3c.
 
 ### D-101 D-082's remaining readings (3.3, 3.6, 3.11)
+
 - **Question:** D-082's [CONFIRM]s for step 6: where the previous PIN hash is stored (3.3); the emailed code's lock across challenges (3.6); the link cap's reach (3.11).
 - **Decision** (the owner, 2026-12-03, "use your recommendation"):
   1. **3.3:** the previous PIN hash is kept beside the current one, on the same PIN row (one nullable column), and only where there is one (a support-approved reset, a voluntary change).
@@ -1138,17 +1239,20 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Approved; 3.3 and 3.11 are built with step 6's remaining slice where not already so.
 
 ### D-102 auth-security's Vault part moves to step 12
+
 - **Question:** D-089's auth-security part (the Vault link purpose and its PIN check, read-only during a freeze, lock, SIM-change block or the 24 hours after a reset; the points used in the `pin_approve` approval; `topup` and the `close_wallet` step-up removed) was listed as step 6's remaining work, but every contract it touches changes at step 12 (docs/CONTRACTS.md, "Changes at step 12 for D-089").
 - **Decision** (the owner, 2026-12-03, "Appprove"): build it at step 12 with wallet-payments-service, in the same contract change, so the points and card-hold shapes are designed once. Step 6's remaining work is its staging deploy; step 7 (user-service) starts meanwhile.
 - **Status:** Approved.
 
 ### D-103 Geocoding: Mapbox
+
 - **Question:** the geocoding provider for user-service's `addAddress` (docs/OPEN_ITEMS.md, docs/ENV.md `MAPS_API_KEY` [CONFIRM provider]). The coordinates are stored (`addresses.geom`) for the served-area check and candidate matching, so the provider's terms must allow keeping them.
 - **Decision** (the owner, 2026-12-03, "lets use mapbox"): Mapbox geocoding in its permanent mode (results may be stored), called only by user-service with `MAPS_API_KEY` as a Worker secret. Google Maps was not chosen because its terms allow coordinates only in a short cache; Canada Post AddressComplete prices coordinates separately.
 - **[CONFIRM]** lawyer: the privacy terms name that customer addresses go to Mapbox (United States) for geocoding. Owner: the Mapbox account, its pricing at the pilot's volume and the token's scope.
 - **Status:** Approved; built at step 7.
 
 ### D-104 Step 7 (user-service): the builder's open points and one email change at a time
+
 - **Question:** the step 7 build's [CONFIRM owner] points, and the independent review's Medium: with a confirmed replacement still waiting its 72 hours (B), a third email (C) could be added and confirmed, and user-service then dropped the address that still counted (A), so a reset code had nowhere to go (D-099's gap reached another way).
 - **Decision** (the owner, 2026-12-03, "use the recommednation"):
   1. **Other callers of user-service** (agent-orchestrator, messaging-gateway, order-booking, mcp-connector, admin-service, notification-service's `getById`) get their allow-list entrypoint rows at their own steps.
@@ -1162,6 +1266,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Approved; 2, 3, 5 (BSUID) and 7 built with step 7.
 
 ### D-105 The email is required at setup; the passkey leads; a strong factor for the Vault
+
 - **Question:** the setup page asked for an optional email and offered an optional passkey (D-076, D-079, D-094). The owner, "security first": should either be required?
 - **Decision** (the owner, 2026-12-03: "no email should be required please not optional the others are okay", then "A"):
   1. **The email is required at setup** (replacing "optional" in D-076, D-079 and D-094 item 1). The account works at once (option A): the customer enters an email on the setup page and becomes verified without waiting for its confirm link; Dovo reminds them until it is confirmed. It counts as a reset factor (D-076) and for the Vault (item 3) only once confirmed. user-service's verified condition adds "an email saved" to the phone code, terms and privacy, and PIN.
@@ -1172,11 +1277,13 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Approved; item 1's verified condition built with step 7; the setup page at step 14; item 3 at step 12; reminders with notification-service (step 17).
 
 ### D-106 Linking a WhatsApp identity to an existing account needs the PIN
+
 - **Question:** D-104 item 5 linked a WhatsApp identity (BSUID) to the account that holds a phone number once a code sent to that number was confirmed. The step 7 re-review: texted codes are readable by others (D-073 item 4), so one read code would tie a stranger's WhatsApp to the account for good, unseen, even while Frozen.
 - **Decision** (the owner, 2026-12-03, "use recommend"): linking a BSUID to an account that already exists needs that account's PIN as well as the code; it is refused while the account is Frozen or suspended; and an alert goes to the account's own number with a "That wasn't me" link that removes the link and freezes the account (the not_me freeze, D-035). A new customer's first link (no account holds the number) stays the code alone. The contract changes this needs are approved with it.
 - **Status:** Approved; built with step 7. Still open: the setup link opened first by someone else (a BSUID-only pending account can be closed by whoever holds its setup link), with D-079's open item.
 
 ### D-107 Staging deploy of steps 6 and 7: the secure pages' host and who sets the secrets
+
 - **Question:** the secure pages' staging host ([CONFIRM] in api-gateway's and auth-security's CLAUDE.md, for `ALLOWED_ORIGINS`, `WEBAUTHN_ORIGIN`, `WEBAUTHN_RP_ID` and `SECURE_LINK_BASE_URL`), and who creates staging's random secrets and the Turnstile widget.
 - **Decision** (the owner, 2026-12-03, "1 yes 4 do it for me 5 do it for me"):
   1. **The secure pages on staging are served at `https://staging.heydovo.com/l/…`**, the staging twin of the apex's `/l/*` (apps/website/CLAUDE.md "Hostnames"): `WEBAUTHN_ORIGIN` `https://staging.heydovo.com`, `WEBAUTHN_RP_ID` `staging.heydovo.com`, `SECURE_LINK_BASE_URL` `https://staging.heydovo.com/l/`, and the secure pages' entry in `ALLOWED_ORIGINS`.
@@ -1185,11 +1292,13 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Approved.
 
 ### D-108 api-gateway goes to staging with the secure pages (step 14)
+
 - **Question:** D-080 put api-gateway on staging once auth-security exists. At the first staging deploy of steps 6 and 7 the gateway would refuse to start (it needs all 13 service bindings; two exist) and has no Access values yet (`ACCESS_AUD` waits for Google as the admin login method), while no deployed app calls it.
 - **Decision** (the owner, 2026-12-03, "Approve"): deploy auth-security-service and user-service to staging now; api-gateway goes to staging with the secure pages at step 14, with its route `api-staging.heydovo.com`, `ALLOWED_ORIGINS`, the rate-limit namespaces, the Access values and `TURNSTILE_SECRET_KEY` (the staging widget exists, D-107; its secret is rotated then). No gateway code change for a half-bound start.
 - **Status:** Approved.
 
 ### D-109 Step 8 starting values; the staging Telnyx key; samples
+
 - **Question:** step 8's limits (D-078 rule 2), whether to rotate the Telnyx key before staging, and how the Telnyx samples are used.
 - **Decision** (the owner, 2026-12-03, "use the one u hsve this is for staging our security rules win"):
   1. **Staging keeps the existing Telnyx key** (no rotation before staging); it goes to messaging-gateway as a Worker secret, the only Telnyx key (D-078). Rotating it, and a key limited to Hey Dovo, stay required before production (docs/PENDING.md).
@@ -1198,6 +1307,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Approved.
 
 ### D-110 Telnyx answers applied; staging account settings; using the samples' code
+
 - **Question:** what the Telnyx docs answer of the 12 questions (docs/design/telnyx-assistant.md §8), and the settings that follow.
 - **Decision** (the owner, 2026-12-03, "Approved"):
   1. **A Telnyx spend cap on the staging key:** $5 a day, $50 a month (`/v2/spend_limits`), behind our own budgets (D-109).
@@ -1210,6 +1320,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Approved.
 
 ### D-111 The one STOP reply is Telnyx's, in our words; links instead of a confirmation
+
 - **Question:** Telnyx's docs (D-110) say STOP replies cannot be turned off and nothing can be sent to a number after it opts out, so Dovo cannot send `messaging.stop_confirmed` or D-060's combined "opted out and cancelled" confirmation.
 - **Decision** (the owner, 2026-12-03, "if the wording failed the agent can send a link for user to do", then "yes approve"):
   1. **Telnyx's STOP reply is the one reply,** its text ours, set per country through `autoresp_configs` (`op: stop`), in English and French: "Dovo: You won't get more texts from us, and any order waiting for your answer is cancelled. Manage or come back: heydovo.com/stop. Reply START to resume. / Vous ne recevrez plus de textos de Dovo, et toute commande en attente de votre réponse est annulée. Gérer ou revenir : heydovo.com/stop. Répondez REPRENDRE pour reprendre." The final text is checked against the segment limit when it is set.
@@ -1219,12 +1330,14 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Approved.
 
 ### D-112 Two contract changes from step 8 slice 1
+
 - **Decision** (the owner, 2026-12-03, "okay"):
   1. **`messaging.opted_out` gains two consumers,** agent-orchestrator and order-booking-service, so an opt-out during an open over-cap choice also cancels that order (D-060). **Any** opt-out word cancels it, not only CANCEL, END or QUIT, because Telnyx's one STOP reply (D-111, approved wording) tells every opting-out customer that a waiting order is cancelled. order-booking-service cancels (idempotent on the event id); agent-orchestrator only closes the open choice. Additive and backward compatible; each consumer handles it at its own step. Open for slice 2: a repeat opt-out and a WhatsApp BSUID sender with no number publish nothing today.
   2. **`checkSecretExposure` (auth-security) gains an output field saying the number has a PIN link open,** so docs/ALGORITHMS.md §15 rule (d) ("yes 4821") can run in messaging-gateway. Added, with auth-security's implementation of the method, in a short auth-security session after step 8 slice 2; until then the gateway hides every PIN or code candidate and asks no reset.
 - **Status:** Approved.
 
 ### D-113 The opt-in reply and a per-number rate limit
+
 - **Decision** (the owner, 2026-12-03, "Aprove"):
   1. **`messaging.start_confirmed`**, the one reply to START / UNSTOP / REPRENDRE from an opted-out number: "Dovo: You're back! Text us anytime. Reply STOP to unsubscribe." / "Dovo : Vous êtes de retour! Écrivez-nous en tout temps. Répondez ARRÊT pour vous désabonner." It reuses the shared STOP line, so it is the second template allowed to show a keyword (beside `marketing.footer_stop`).
   2. **A per-number inbound rate limit** in messaging-gateway with Cloudflare's rate limiting binding: 30 texts a minute per number; the binding is added to infra/bindings/allow-list.json.
@@ -1232,12 +1345,14 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Approved.
 
 ### D-114 Customers opt back in with START; REPRENDRE stays for vendors
+
 - **Question:** Telnyx's START, STOP and HELP are reserved and always answered, and Telnyx's opt-in rule answers its words from any number; with REPRENDRE in it, a vendor texting REPRENDRE to resume the store (D-048) would get "Vous êtes de retour!".
 - **Decision** (the owner, 2026-12-03, "Aprove"): customers opt back in with START (or UNSTOP) in both languages. The French half of Telnyx's STOP reply (D-111) ends "Répondez START pour reprendre."; Telnyx's Canadian opt-in rule holds START and UNSTOP only (set on heydovo-staging 2026-12-03). REPRENDRE is never an opt-in word: it goes to the agent, which reads it as "resume the store" on a verified vendor staff number. On SMS, only Telnyx's `autoresponse_type: START` opts a number in (Telnyx's documented pattern).
 - **Supersedes:** "Répondez REPRENDRE pour reprendre" in D-111 item 1, and REPRENDRE in D-113's reading.
 - **Status:** Approved.
 
 ### D-115 Number Lookup never answers "no recent change"; its one caller
+
 - **Question:** Telnyx Number Lookup reports ports (North America: `ported_status`, `ported_date`) but has no SIM-swap data, and Canadian numbers answer 422 until Telnyx support enables Canadian data (Telnyx's docs, read 2026-12-03). The contract's `no_recent_change` means no SIM change and no port, which this provider can never confirm.
 - **Decision** (the owner, 2026-12-03): 1. messaging-gateway's `lookupNumber` answers `recent_change` (kind `port`) for a port inside the hold, and `unavailable` for everything else, including "not ported" and an older port; it never answers `no_recent_change` while the only provider cannot see a SIM swap. auth-security decides what `unavailable` allows for a PIN reset (its open question; the reset already needs a passkey or an emailed code, D-076, D-079). 2. infra/bindings/allow-list.json lets auth-security-service alone bind `AuthSecurityLookupApi` (the contract's callers).
 - **Owner action:** ask Telnyx support to enable Canadian Number Lookup data on the account (docs/PENDING.md).
@@ -1245,6 +1360,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Approved.
 
 ### D-116 The model relay's contract; staging's models
+
 - **Question:** step 8 slice 4 needs the relay's contract (D-078 rule 1, docs/CONTRACTS.md "Changes for D-074 to D-078") and the models staging may use (D-073 item 3: none approved for production).
 - **Decision** (the owner, 2026-12-03):
   1. **Contract:** one internal method, `relayModel`, on its own messaging-gateway entrypoint that agent-orchestrator alone binds (its infra/bindings/allow-list.json row included). Input: the masked messages and tool schemas, the model asked for, and the number and whether it is verified (for the budgets; never sent to Telnyx). Output: the model's reply, or a refusal naming why: the number's daily budget, the first global ceiling (unverified numbers), the kill switch, or the model failing after one retry and the fallback. In this slice the kill switch is flipped by the second global ceiling; flipping it by hand (staff) and the alert come in the next slice.
@@ -1253,12 +1369,14 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Approved.
 
 ### D-117 The model's thinking is not limited per reply
+
 - **Question:** Telnyx counts a reasoning model's thinking inside `max_tokens`, so D-109 item 2's "at most 800 tokens per reply" would also cap the thinking of the staging models (D-116), which cannot be set lower or higher (`supported_reasoning_efforts` is null).
 - **Decision** (the owner, 2026-12-03, "dont limit the thinking please"): the relay does not cap thinking per call. `max_tokens` is the number's remaining daily token allowance (D-109 item 2: 60,000 verified, 15,000 unverified; 40,000 unverified since D-145; 200,000 verified since D-148), capped at the model's own maximum (64,000, which binds since D-148); the daily per-number and global budgets still bound the cost. The 800-token limit applies to the visible reply only: a longer visible reply is refused as a bad reply (no truncated text is passed on).
 - **Amends:** D-109 item 2's per-reply limit.
 - **Status:** Approved.
 
 ### D-118 Kill-switch control and alerts until the admin portal
+
 - **Question:** step 8 slice 5 needs a way to flip the kill switch by hand and an alert when it flips or Telnyx settings drift (D-075, D-078; CONTRACTS.md "Changes for D-074 to D-078": which methods or events [CONFIRM]).
 - **Decision** (the owner, 2026-12-03):
   1. **No manual switch until the admin portal is built:** until then only the automatic flips exist (the second global ceiling, D-116; a changed webhook URL, D-075). Clearing it before then is a database change by Claude with the owner's OK; the staff control comes with the admin portal.
@@ -1267,6 +1385,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Approved.
 
 ### D-119 How messaging-gateway finds a closed account's messages
+
 - **Question:** step 8 slice 6 (erasure, docs/ALGORITHMS.md §22): messaging-gateway stores messages by phone number and never by user id; `user.closed` carries only the user id, and user-service nulls the number in the same transaction that writes it. The gateway cannot tell which messages to erase.
 - **Decision** (the owner, 2026-12-03, "Gateway asks first"):
   1. user-service keeps a closed account's number with its open delete request until messaging-gateway's `privacy.erasure_completed` is recorded, then nulls it. It is never put in an event.
@@ -1276,6 +1395,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Approved.
 
 ### D-120 messaging-gateway erasure and retention choices
+
 - **Question:** step 8 slice 6 (docs/ALGORITHMS.md §22, D-119): three choices the build made that §22 leaves open.
 - **Decision** (the owner, 2026-12-03):
   1. **A closed account's messages are deleted whole** (time, channel and number too), not kept as text-less metadata until the 12-month cleanup: that metadata still holds the number.
@@ -1284,6 +1404,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Approved.
 
 ### D-121 Drift check: full compare every 5 minutes; audit-log poll removed
+
 - **Question:** the live end-to-end test (2026-12-04) showed Telnyx's audit log blind to API changes: `features.ai_opt_out_detection_enabled` set on the staging messaging profile through the Telnyx API at 04:54:41 UTC never appeared in `GET /v2/audit_events` (its newest entry was 2026-12-03 19:58 UTC; of about 1,900 entries since Nov 1, only 2 named our resources, both on Dec 2, both with an empty `changes` array; the profile changes made by API on Dec 3 were absent too). The 5-minute poll never triggered (`audit_poll read:true ours:false`), so drift, a changed webhook URL included, waited for the 24-hour full compare.
 - **Decision** (the owner's standing instruction of 2026-12-03, recommended option): messaging-gateway runs the full compare every 5 minutes and no longer reads the audit log. Removed: the audit cursor, the `changes` trigger and the audit-hit condition; a failed read of our profile flips the kill switch as item 1 says. Everything else the compare does is kept (verified writes, 3 writes per target a day then `not_converging`, the daily-capped failure email, the kill switch before a webhook re-apply, deleting unexpected rules per D-118 item 3, alerts). One run makes 5 Telnyx reads.
   1. **Failed profile reads (review M1):** a 404 flips the kill switch at once (`profile_unreadable`); only a 401 or 403 counts toward the 3-in-a-row flip (the count kept a day); a 429, 5xx or timeout never flips, it only sends the failure email.
@@ -1296,6 +1417,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Approved.
 
 ### D-122 The same time-boxed waiver for a second cross-spawn CVE
+
 - **Question:** on 2026-12-04, CI's Trivy scan began blocking every pull request on CVE-2026-137198 (high), argument injection in cross-spawn 7.0.6 on Windows, published after D-069. D-069 waives only CVE-2026-137199, and every other finding still blocks.
 - **Decision** (the owner's standing instruction of 2026-12-03, recommended option; confirmed by the owner on 2026-12-04, "Okay commit"): the same waiver as D-069, on the same readings. `.trivyignore` ignores this one finding until the same end (`exp:2026-12-07`). On or after 2026-12-05T18:48Z, cross-spawn is pinned to 7.1.0 through pnpm overrides, which fixes both, and both lines are removed. Every other finding still blocks.
 - **Readings applied:** D-069's: the package reaches the repository only through ESLint (`@heydovo/config`); CI runs on Linux; Workers cannot spawn processes. Trivy lists 7.1.0 and 6.0.7 as the fixed versions.
@@ -1303,6 +1425,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Note (2026-12-05): done.** The 7.1.0 pin fixes this finding too; its `.trivyignore` line is removed with D-069's.
 
 ### D-123 The tracking page's map: a Mapbox static image through our own origin
+
 - **Question:** the owner asked for tracking like Uber Eats: a map with the courier moving and a live arrival time (2026-12-04). Mapbox is already the maps provider (D-103, geocoding; travel times, D-104 item 6). Showing a map is a new use. Two ways: (A) a Mapbox Static Images picture fetched by our server and served from `heydovo.com/l/`, with our own route, courier dot and markers drawn over it in code; (B) Mapbox GL JS in the browser.
 - **Decision** (the owner, 2026-12-04: "yes go with A we might change later"): **A.** The Mapbox token stays a Worker secret and the customer's browser never calls Mapbox, so the secure pages' CSP (`img-src 'self' data:`, `worker-src 'none'`, no inline styles) and the no-third-party rule stay as they are; no new browser dependency. The picture is refreshed every 15–30 s; the courier dot moves between refreshes in code. B (pan and zoom) may come later as its own decision: it needs `mapbox-gl`, a public token, a looser CSP and lets Mapbox see the customer's browser.
 - **To build (each at its step; the contract change is approved by D-125 item 2):**
@@ -1314,12 +1437,14 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Approved (direction); not built. Mockups: the live-tracking and booking boards of 2026-12-04 (code-drawn map until a staging key exists).
 
 ### D-124 Tips: for pros only, not couriers
+
 - **Question:** the owner asked for tips on the rate page (2026-12-04). Who can be tipped and where the money goes.
 - **Decision** (the owner, 2026-12-04, "Tips only for pros, not couriers"): only registered service vendors (trades: plumbers, cleaners, handypeople) can be tipped, from the rate page after the job. The tip goes to the vendor through Stripe Connect. A tip is a charge: summary shown → explicit YES → PIN (saved card) or payment link (golden rule 8), with its own idempotency key; only wallet-payments-service moves it. No courier tips until Uber Direct's support for tipping after delivery is checked.
 - **[CONFIRM]** owner: whether the platform takes anything from a tip (proposed: nothing, no service fee, no commission); lawyer and accountant: how tips show on receipts, vendor statements and taxes.
 - **Status:** Approved (direction); built after steps 11–17 are real (D-125).
 
 ### D-125 Order of work after step 10; the contract changes approved
+
 - **Question:** steps 11–17 are built but talk only to fakes (step 13 runs on a stand-in store, step 17 is unfinished), and the owner asked for the designs left out of step 14 to be included.
 - **Decision** (the owner, 2026-12-04, "Make 11–17 real first" and "please include them"):
   1. First make 11–17 real and merge them in order (11, 12, 13, 15, 14, 17), each with green CI and a clean independent review: 13 gets its Postgres store, 17 is finished, 11 is bound to vendor-service, 12 is run against Stripe test mode. Their contract changes are approved with them.
@@ -1328,6 +1453,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Approved.
 
 ### D-126 Real tests: how they run, what happens to stand-in tests, vendor-service guarded
+
 - **Question:** the owner asked on 2026-12-04 for "no fake test, all test needs to be real test". Three questions followed from building the first real tests (step 11).
 - **Decision** (the owner, 2026-12-04):
   1. Tests run against real dependencies: a real Postgres in Docker with the real migrations and each service's own role; other services as real Workers behind real service bindings; Stripe, Uber Direct and Telnyx only in test or sandbox modes, with keys from the environment. A test whose key or account is missing is skipped with its reason and reported, never faked.
@@ -1337,6 +1463,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Approved. docs/TESTING.md and infra/CLAUDE.md follow this decision (D-052).
 
 ### D-127 Provider test keys, the Uber token and webhook, order-booking's key table, pickup-code retries
+
 - **Question:** decisions the owner made on 2026-12-04 while the real tests were built (D-126).
 - **Decision** (the owner, 2026-12-04, each answer quoted):
   1. **Test keys in CI** ("run the full test using all the keys I have given, I don't want to have to go add keys again"). The provider test keys sit in the GitHub Actions **environment** `test-providers` (ENV.md rule 1), set by Claude without displaying them from the test keys the owner pasted in chat (to be rotated, ENV.md rule 1; the owner was asked 2026-12-04): `TEST_STRIPE_SECRET_KEY`, `TEST_STRIPE_PUBLISHABLE_KEY` (Stripe sandbox "heydovo sandbox", which settles the choice of Stripe test account in PENDING) and `TEST_UBER_DIRECT_CUSTOMER_ID`, `TEST_UBER_DIRECT_CLIENT_ID`, `TEST_UBER_DIRECT_CLIENT_SECRET` (Uber Direct's Test app). The environment admits only branches named `claude/*` and the default branch (so Dependabot and fork branches cannot read it); only the job that runs the provider tests declares it. Any workflow on an allowed branch could still declare it, so the keys are test keys only and are rotated if a branch is suspected [CONFIRM owner: a required reviewer, at the cost of a click per run]. Named exception to ENV.md rule 6 for these test keys: the Stripe test key is a full secret key for now [CONFIRM owner: a restricted test key with only the permissions the tests need]. Guards **before** any request: a Stripe key must start with `sk_test_`/`pk_test_` and `/v1/balance` must answer `livemode: false` before any write; an Uber run books only when `TEST_UBER_DIRECT_CUSTOMER_ID` equals the environment **variable** `TEST_UBER_DIRECT_EXPECTED_CUSTOMER_ID` (the Test app's customer id, which differs from the production app's), checked before the token request and failing without printing either id; a token request and a quote, which book nothing, come before any booking. Every Stripe and Uber answer that carries a mode flag must say test (`livemode`/`live_mode` false) or the run cancels what it made and stops.
@@ -1348,6 +1475,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Approved. Changed now (D-052): docs/ENV.md (the `test-providers` rows) and PENDING.md. Still to change with the work: TESTING.md (Telnyx and the owner's-phone exception), delivery-service's CLAUDE.md (items 2 and 3), ENV.md for item 2's binding and secret, and THREAT_MODEL.md. Done in step 13 (order-booking-service, D-052): item 4 in RLS_POLICIES.md and pgTAP 29, item 5's own secret `PICKUP_ATTEMPT_KEY` in ENV.md. Added 2026-12-04 at the owner's instruction (the Test app's client id differs from production's): every Uber test run also requires `TEST_UBER_DIRECT_CLIENT_ID` to equal the `test-providers` variable `TEST_UBER_DIRECT_EXPECTED_CLIENT_ID`; delivery-service's job is .github/workflows/delivery-provider.yml.
 
 ### D-128 Courier details, the agent's contract methods, links in model text, the refund ledger, Connect losses, wallet test exceptions
+
 - **Question:** decisions the owner made on 2026-12-04 while steps 12, 13 and 16 were finished with real tests (D-126).
 - **Decision** (the owner, 2026-12-04, each answer quoted):
   1. **Courier details** ("Add them to 'book'"): delivery-service's `book` gains optional fields, filled by order-booking at `order.ready`: the store's display name and its public contact phone (never a staff member's number, D-074; vendor-service has no public phone field yet, so it is added with its contract method), the customer's first name and phone (Uber requires a drop-off phone), and the items as name and quantity only (no prices, no notes). Nothing more. Without them `book` keeps answering UNAVAILABLE. An additive contract change, made in its own change after delivery-service's branch merges. [CONFIRM lawyer] the privacy terms name this transfer to Uber (LAUNCH.md, SECURITY.md "couriers get only what delivery requires (disclosed)").
@@ -1359,11 +1487,13 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Approved. Changed now (D-052): docs/ALGORITHMS.md §6 and §23, docs/CONVERSATION.md §10. Still to change with the work: CONTRACTS.md (items 1, 2, 5; and that `trackingUrl` goes to the agent's code, never the model), LAUNCH.md (item 1's data to Uber), vendor-service's public phone field and the link-shaped name check (done in vendor-service 2026-12-04, with items 2 and 5's vendor-service methods; product and catalogue names still to check in catalogue-quotes-service), PENDING.md, TESTING.md (item 6), THREAT_MODEL.md and SECURITY.md (item 1's data to Uber, item 5's to Stripe).
 
 ### D-129 A customer's first name for the courier
+
 - **Question:** Uber Direct needs a drop-off name (D-128 item 1), and user-service keeps the first name optional. What happens when a customer has none?
 - **Decision** (the owner, 2026-12-04: "yes they should this shoud already be captured from onboarding"): the first name is captured at onboarding (docs/ALGORITHMS.md §10, the NAME step) and is required to reach ACTIVE. If a delivery order reaches the summary for a customer without one (an older account, or a name erased), Dovo asks for it there, before payment, and saves it to the profile; it is never invented. Pickup orders and trades bookings do not need it.
 - **Status:** Approved. Still to change with the work: user-service (NAME required before ACTIVE; the contract keeps the field optional for older accounts), order-booking at the summary (step 13), CONVERSATION.md's onboarding wording, and their tests.
 
 ### D-130 PIN reset without a PIN, typed secrets in chat for now, the email bounce source
+
 - **Question:** open items from building auth-security's AgentApi (D-128 item 2) and step 17, 2026-12-04.
 - **Decision** (the owner, 2026-12-04):
   1. **A PIN reset asked by someone who never set a PIN** ("ok" to the recommendation): agent-orchestrator sends the `setup` link instead of `pin_reset`, since that person has not finished signing up. auth-security's behaviour is unchanged.
@@ -1372,6 +1502,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Approved. Still to change with the work: agent-orchestrator (items 1 and 2, step 16), notification-service and ENV.md (item 3, step 17), PENDING.md.
 
 ### D-131 What order-booking reads of a customer, and the summary shown before Dovo confirms
+
 - **Question:** open items from order-booking's D-128 and D-129 work, 2026-12-04: order-booking reads the whole `UserProfile` through `getById` where the courier needs only a first name and a phone; and `markSummaryShown` exists but nothing yet requires it before a confirmation.
 - **Decision** (the owner, 2026-12-04):
   1. **"Name and phone only (Recommended)":** order-booking reads only what the courier needs. user-service gains `getCourierContact({userId}) → {firstName?, phoneE164}` (packages/contracts, additive, draft) on its own `OrderBookingApi` entrypoint, bound by order-booking-service alone (infra/bindings/allow-list.json). `firstName` is absent when the profile has none or a blank one (D-129: order-booking asks for it, never invents it); an unknown user is NOT_FOUND. Readings settled by the owner in D-133: a closed user and one with no phone yet (known only by BSUID; `phoneE164` is required in the answer) are NOT_FOUND too, and order-booking cannot tell them from an unknown one; a pending, suspended or Frozen user is answered (a paid order is still delivered; blocking orders is not this method's job). order-booking then stops calling `getById`, and its caller entry is removed.
@@ -1379,6 +1510,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Approved. Item 1 built in user-service 2026-12-04 (`getCourierContact`, `OrderBookingApi`, the allow-list row, a real test over a binding against Postgres as `svc_user_app`). Still to change with the work: order-booking binds `OrderBookingApi` and moves its two `getById` calls (the first name before a delivery is paid, and the courier at ready) to `getCourierContact`; then `getById` drops order-booking from its callers. Its `listAddresses` call (the draft's delivery address) moves to `getDeliveryAddress` (D-133). Done 2026-12-04 in order-booking: both moves, order-booking off `getById`'s and `listAddresses`' callers, and item 2 (the agent's door, `requestConfirmationMarked`).
 
 ### D-132 The Supabase Auth test image, a sole trader's public phone, link-shaped names
+
 - **Question:** open items from building vendor-service's D-128 methods (2026-12-04): may the integration tests run Supabase Auth's own image; may a store's public phone be its owner's own verified staff number; which endings make a bare host a link.
 - **Decision** (the owner, 2026-12-04, each answer quoted):
   1. **Test image** ("Allow it (Recommended)"): `supabase/gotrue` runs in the integration tests, pinned by digest, as a test-only image (docs/TESTING.md); never deployed.
@@ -1387,6 +1519,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Approved. Changed (D-052): docs/TESTING.md, docs/ALGORITHMS.md §23, docs/RLS_POLICIES.md; vendor-service (the check, migration 0031's claim trigger, the tests) and its CLAUDE.md; PENDING.md.
 
 ### D-133 The one delivery address order-booking reads, and getCourierContact's readings
+
 - **Question:** open items of D-131, 2026-12-04: order-booking reads the draft's delivery address through `listAddresses` (every saved address of the customer), which is on no user-service entrypoint for it; and D-131 item 1's readings of `getCourierContact` were marked [CONFIRM].
 - **Decision** (the owner, 2026-12-04):
   1. **"That one address only (Recommended)":** order-booking reads only the address chosen for the order. user-service gains `getDeliveryAddress({userId, addressId}) → Address` (with its point; packages/contracts, additive, draft) on its `OrderBookingApi` entrypoint, bound by order-booking-service alone; NOT_FOUND when the address is not that user's or no longer exists, or the user is unknown or closed. order-booking then stops calling `listAddresses` and `getById`, and is removed from both methods' callers.
@@ -1394,11 +1527,13 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Approved. Built 2026-12-04: user-service (`getDeliveryAddress`, real test over the binding) and order-booking (binds `OrderBookingApi`, `getCourierContact` and `getDeliveryAddress` in place of `getById` and `listAddresses`; D-131 item 2).
 
 ### D-134 The summary's payment line: the saved card or the link
+
 - **Question:** `summary.product` and `summary.booking` still described a wallet balance and a wallet/link split, which D-089 removed (no balance; a saved card or a link, never both). How does a summary name the payment? (Raised at step 16, 2026-12-04.)
 - **Decision** (the owner, 2026-12-04: "Card + PIN (Recommended)"): a saved card reads "Pay with <brand> •••• <last4>, approved with your PIN" (French: "Paiement avec <brand> •••• <last4>, approuvé avec votre NIP"); a payment link reads "Pay by secure link" ("Paiement par lien sécurisé"); Dovo Points used are their own line ("Points used: $X" / "Points utilisés : X $"), shown only when points are used. The same line is used by `booking.final_quote`.
 - **Status:** Approved. Changed: packages/contracts (the `Payment` variable of the three templates: `card` with brand and last four digits, or `link`; an optional `pointsCents`; the wallet and split forms removed), its tests, docs/CONVERSATION.md §4 and docs/CONTRACTS.md (D-052). Still to come: where agent-orchestrator reads a saved card's brand and last four digits (no method gives them to it yet), PENDING.md.
 
 ### D-135 An area not served yet, a closed account texting again, a number that changes hands
+
 - **Question:** open items from the step 16 reviews (2026-12-04): §10's "not served → waitlist" has no waitlist method; may a closed account's number sign up again; what happens when a number changes owner (review M1).
 - **Decision** (the owner, 2026-12-04: "2yes 3 yes 1 yes waitlist later"):
   1. **Not served:** a waitlist is wanted, later. For now `onboarding.not_served` says the area is not served yet and promises no waitlist; the waitlist method is a PENDING item.
@@ -1407,6 +1542,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Approved. Changed: agent-orchestrator (the Durable Object starts fresh when user-service names another person for the number; the earlier person's `agent.conversations` row is deleted with its logs and routes; an update is sent only when order-booking's `getStatus` finds the order for the conversation's person and user-service still has the number under that person; pgTAP 32_agent.sql), its CLAUDE.md and PLAN-step16.md; PENDING.md (the waitlist).
 
 ### D-136 A delivery the courier could not reach: refused before the summary
+
 - **Question:** open item of D-133's review (docs/PENDING.md, 2026-12-04): a store with no public phone takes delivery orders that then wait at ready (no `courier`, D-128 item 1), and a customer with no phone (a WhatsApp user known only by BSUID) gets UNAVAILABLE on every delivery confirmation, a code the agent cannot act on.
 - **Decision** (the owner, 2026-12-04, each answer quoted):
   1. **"Pickup only (Recommended)":** a delivery draft (`createDraft`, `updateDraft`, `switchFulfilment`) at a store with no public phone is refused before the summary with the existing NOT_SERVED (as for a store with delivery off), so Dovo offers pickup.
@@ -1414,19 +1550,21 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Approved. Built 2026-12-04 in order-booking-service (the store's phone through vendor-service's `getPickupLocation`, the customer's through user-service's `getCourierContact`, both read before the courier is quoted; real tests through the vendor-service and user-service Workers, test/bindings/flows.test.ts).
 
 ### D-137 The real Uber suite when Uber's test couriers are busy
+
 - **Question:** on the evening of 2026-12-04 Uber Direct's test app answered every quote on the suite's test route with `address_undeliverable_limited_couriers` ("all couriers are currently busy"), so the real Uber suite failed on every branch with no change of ours. D-126 says a missing dependency fails in CI rather than skipping.
 - **Decision** (the owner, 2026-12-04, "Skip with reason (Recommended)"): before the suite starts, one quote on its own made-up route is asked; when Uber answers exactly that code, the suite is skipped with that reason, in CI too. Every other answer, error or failure runs the suite and fails it as before. An exception to D-126 for this one provider-side condition only.
 - **Status:** Approved. Built in delivery-service's test/integration (global-setup probe, test/uber-busy.test.ts); the skip prints a warning; a probe answer in live mode stops the run (D-127). docs/TESTING.md, the delivery-service CLAUDE.md and the workflow comment follow it.
 
 ### D-138 Unconfirmed tax rates on staging, and what trades bookings need
+
 - **Question:** open items of D-136's build (docs/PENDING.md, 2026-12-04): order-booking prices no draft anywhere, since the tax rates wait on the accountant; and `createBookingDraft` needs the service's name and call-out fee, which no catalogue-quotes method gives order-booking, and a table for bookings.
 - **Decision** (the owner, 2026-12-04, each answer quoted):
   1. **"Staging-only rates (Recommended)":** order-booking uses the published GST/HST/PST (and QST) rates per province on staging only, clearly marked unconfirmed: a config value (`TAX_RATES_UNCONFIRMED`, its table saying `"unconfirmed": true`), never hardcoded into production paths. Production still refuses to price until the accountant confirms the rates.
   2. **"Yes, add both (Recommended)":** an additive catalogue-quotes method `getService` for order-booking (the service's name, call-out fee and emergency fee), built in catalogue-quotes-service by its own session; and an `orders.bookings` table with RLS and pgTAP; then `createBookingDraft`.
 - **Status:** Approved. Built 2026-12-04 in order-booking-service: item 1 (`TAX_RATES_UNCONFIRMED`, refused at start-up in production; its local and staging values in wrangler.jsonc, with the Worker's first staging block, which the staging deploy workflow does not deploy yet) and item 2's table (migration 0033, pgTAP infra/db/tests/33_bookings.sql, docs/RLS_POLICIES.md). `getService` was built in catalogue-quotes (PR #42); `createBookingDraft` on it 2026-12-04 in order-booking-service (the call-out fee taxed as category `trade_service` at the province's rate in the unconfirmed table).
 
-
 ### D-139 The staging seed, who the staging agent answers, the secure pages and gateway resumed
+
 - **Question:** what still stops texting Dovo on staging (docs/PENDING.md, the second staging deploy, items 9 and 10, and D-108's pause of the secure pages and the gateway): how the sample grocer and plumber get onto staging with no caller there that can create a vendor; whether AGENT_ENABLED on staging answers everyone or only some numbers; and whether step 14 and the gateway wait.
 - **Decision** (the owner, 2026-12-04, each answer quoted):
   1. **"Staging seed script (Recommended)":** a script in the repository with made-up data only, refused anywhere but staging. It writes each service's own tables through that service's own runtime login (respecting RLS and the one-schema-per-service rule), using the service's own SQL or RPC where one exists; it never uses a superuser for service data.
@@ -1435,6 +1573,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Approved. Item 1 built 2026-12-04: scripts/staging-seed.py (`db`: the sample grocer and plumber in vendor-service and catalogue-quotes-service, written as `svc_vendor_app` and `svc_catalogue_app` with their own statements from src/db.ts, the login switching to the runtime role with SET LOCAL ROLE, since a runtime role's password lives only in Hyperdrive, so RLS and the role's grants apply as they do to the Worker (confirmed by the owner 2026-12-04, D-141); refused unless PGHOST/PGUSER name the staging project over verify-full TLS; idempotent), run by .github/workflows/staging-seed.yml in `staging-infra`; checked on a throwaway database by scripts/check-staging-seed.py (scripts/db-test.sh) and read through the real Workers by services/order-booking-service/test/bindings/staging-seed.test.ts. Nothing seeded in user-service: its served-area check is a stand-in that fails closed until admin-service (docs/PENDING.md). A `kv` part (delivery-service's `settings:v1`) was removed the same day: it started Wrangler from code (D-058), and Terraform's `settings_v1` already writes the key on staging. Item 3 done 2026-12-04 (the secure pages, PR #47; the gateway on staging, PR #49 under D-143). Item 2 turned on 2026-12-04: `AGENT_ENABLED` is "true" in agent-orchestrator's `env.staging` only (production and local unchanged). Asked before turning it on (the review of that change): anyone who texts the staging number gets the full sign-up (a first name and a home address asked for, masked turns to Telnyx inference outside Canada), before the privacy assessment and before erasure of a stranger's texts is built (messaging-gateway's erasure fails closed until user-service's `getErasureTarget`); the owner's answer, **"Accept as is"**: the normal welcome, no test notice, accepted for staging only (docs/THREAT_MODEL.md). Production still waits for the privacy assessment (docs/LAUNCH.md).
 
 ### D-140 The wallet on staging: a full Stripe test key and a webhook host
+
 - **Question:** wallet-payments-service's start-up check takes only a restricted key (`rk_`), and the "heydovo sandbox" has none yet (docs/PENDING.md "Stripe"); and Stripe cannot reach its webhook on staging, which has no route (docs/PENDING.md "Second staging deploy", item 6). (Raised 2026-12-04. Numbered D-140 because D-139 is being added on another branch.)
 - **Decision** (the owner, 2026-12-04, each answer quoted):
   1. **"Use sk_test on staging":** the start-up check also accepts a full test key (`sk_test_`) when `ENVIRONMENT` is `staging`. Nothing else changes: production takes only `rk_live_`, `rk_test_` stays accepted outside production, and a live key (`rk_live_`, `sk_live_`) is refused outside production; `sk_live_` is refused everywhere.
@@ -1442,6 +1581,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Approved. Built 2026-12-04 in wallet-payments-service (src/config.ts and test/config.test.ts; the staging `routes` in wrangler.jsonc), infra/bindings/allow-list.json and scripts/check-bindings.test.mjs; docs/ENV.md rule 6 and the wallet rows, docs/THREAT_MODEL.md (the Stripe webhook host) and docs/PENDING.md under D-052. Still to come: the two test webhook endpoints in Stripe and the three secrets (PENDING "Second staging deploy", item 6); ops-monitor's `HEALTH_URLS` may add `https://wallet-staging.heydovo.com/health` (its own task).
 
 ### D-141 Served cities on staging, the sample shops' auto-accept, the seed's login
+
 - **Question:** to try onboarding and ordering on staging before admin-service (step 19) exists: `addAddress` answers UNAVAILABLE everywhere (user-service's fail-closed `ServedArea` stand-in); the sample shops (D-139) would wait for a vendor to accept every order; and D-139's reading of how the staging seed logs in needed the owner's confirmation. (Raised 2026-12-04.)
 - **Decision** (the owner, 2026-12-04, each answer quoted):
   1. **(a) "Staging setting (Recommended)":** a staging-only setting lists the served cities, Toronto to start: user-service's var `SERVED_CITIES_STAGING="ON:toronto"` in `env.staging` of its wrangler.jsonc, comma-separated `PROVINCE:city` as delivery-service's regions, validated at start-up (a malformed value refuses to serve). It is matched against the geocoded city and province, and ignored unless `ENVIRONMENT` is `staging`: production and local still refuse (`addAddress` UNAVAILABLE) until admin-service exists.
@@ -1450,6 +1590,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Approved. Item (a) built 2026-12-04 in user-service (src/config.ts, `servedAreaFor` in src/deps.ts, the geocoded city and province from src/mapbox.ts; unit tests and the real addAddress test against Postgres) and docs/ENV.md under D-052. Item (b) in order-booking-service (its own branch); item (c) needs no code here.
 
 ### D-142 Finishing sign-up and paying on staging; the nonce CSP on the secure pages
+
 - **Question:** the secure pages (step 14) are built, but on staging the setup page stops at the texted code and the approve and pay pages cannot load the order; and their per-request nonce CSP was allowed on `apps/website` only (docs/SECURITY.md).
 - **Decision** (the owner, 2026-12-04, each answer quoted):
   1. **"Build all three (Recommended)":** api-gateway on staging; a new messaging-gateway method that texts the one-time code, called by auth-security-service's `otpSender`; a new order-booking `SecurePagesApi` (`getStatus`) so the approve and pay pages show the order. Each its own builder and pull request; the two new methods are additive contract changes.
@@ -1457,6 +1598,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Approved. Item 2 done 2026-12-04 (docs/SECURITY.md). Item 1 in progress: the code's text (messaging-gateway src/otp.ts) OK'd by the owner 2026-12-04, "working is okay" (recorded here; docs/ALGORITHMS.md §9 aligned under D-052); auth-security's `otpSender` wired to `sendOneTimeCode` over its MESSAGING_CODE binding 2026-12-04 (services/auth-security-service/CLAUDE.md).
 
 ### D-143 api-gateway on staging before every part it routes to exists
+
 - **Question:** the gateway's start-up check requires all 13 service bindings and the Access values, but on staging admin-service and mcp-connector-service have no Worker, reviews-disputes-service is not deployed, order-booking exports neither `SecurePagesApi` nor `VendorPortalApi`, and the Access application does not exist; D-108 ruled out a gateway code change for a half-bound start. Also: whether `api-staging.heydovo.com` goes public without WAF rules or Access in front, and who rotates the staging Turnstile secret.
 - **Decision** (the owner, 2026-12-04, each answer quoted):
   1. **"Staging-only, allow it (Recommended)":** on staging only, the gateway starts without the missing bindings (admin-service, mcp-connector-service, reviews-disputes-service, and order-booking's `VendorPortalApi`; `SecurePagesApi` too while it is not there) and without `ACCESS_TEAM_DOMAIN` / `ACCESS_AUD`. Routes that need a missing part answer UNAVAILABLE, and admin routes answer UNAVAILABLE. Production still requires everything, unchanged. Which parts may be absent is validated at start-up: only when `ENVIRONMENT` is staging, and only the listed names. Tests first, including that production still refuses.
@@ -1465,22 +1607,26 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Approved. Items 1 and 2 built 2026-12-04 on `claude/gateway-staging`: services/api-gateway src/config.ts (`STAGING_OPTIONAL`; the Access values both or neither), src/index.ts and src/gateway.ts (such routes answer UNAVAILABLE before rate limits, the body, Turnstile or any call), test/staging.test.ts; wrangler.jsonc `env.staging` without a route; docs/ENV.md (the api-gateway row) under D-052. Item 3 is the owner's (docs/PENDING.md). Supersedes D-108's "no gateway code change for a half-bound start" and its route, for staging only.
 
 ### D-144 — Private-lane retention and the production gate (2026-12-04)
+
 - **Context:** the wallet's outbox publisher (claude/wallet-outbox) deletes an outbox row once the event is sent. Six receivers do not consume their private lane yet, so their events (including `chargeback.opened`, `refund.review_required`, `payout.failed` and the erasure answer) would live only for Cloudflare Queues' default retention, about 4 days. Before, an unsent event waited in Postgres indefinitely.
 - **Owner's answer: "14 days now, block prod (Recommended)":** every private lane (D-058) keeps a message 14 days, the maximum (`message_retention_period` in infra/terraform/modules/platform/queues.tf); production does not ship until every receiver consumes each private lane named for it.
 - **Status:** Approved. queues.tf changed on claude/wallet-outbox (asserted in envs/staging/tests/platform.tftest.hcl); applied by the next staging Terraform run. The gate is in docs/PENDING.md (production cut-over list). Not covered, since the owner's answer named the lanes: `privacy.erasure_completed` travels on user-service's ordinary inbox, and every dead-letter queue, which keep the 4-day default (docs/PENDING.md, for the owner).
 
 ### D-145 The daily token allowance for unverified numbers (2026-12-05)
+
 - **Context:** the owner's first staging sign-up ran out of the relay's per-number allowance partway through (D-109 item 2: unverified numbers 15,000 tokens a day). Each model call carries the fixed instructions and tools, about 3,000 to 4,000 tokens, so four messages used 12,554 and the fifth was refused (`number_budget`), answered with the generic error.
 - **Owner's answer: "40,000 (Recommended)":** unverified numbers get 40,000 tokens a day; turns stay at 10; verified numbers stay at 40 turns and 60,000 tokens (Note 2026-12-05: the verified tokens are superseded by D-148, 200,000); the monthly ceiling and the kill switch are unchanged.
 - **Status:** Approved. services/messaging-gateway/src/relay.ts (`LIMITS.unverified`), test/relay.test.ts. Supersedes D-109 item 2's unverified token figure only.
 
 ### D-146 Save now, confirm later: the setup email without notification-service (2026-12-05)
+
 - **Context:** on staging the setup page's email step answered UNAVAILABLE: auth-security's `addEmail` refused without a confirm-email sender, and staging has no notification-service binding (a stub until step 17). D-105 makes the email required for user-service's verified condition (`emailSavedAt`), so nobody on staging could become verified.
 - **Owner's answer: "Save now, confirm later":** until notification-service can send the confirmation, `addEmail` still saves the address (the keyed hash with the email hash key and the unconfirmed email and its waiting factor in auth-security; user-service's `saveEmailAddress`, which sets `emailSavedAt`) and skips only the confirmation email. The address stays unconfirmed: it never counts as a reset factor or for the Vault (D-105 items 1 and 3) until confirmed. Without the hasher, user-service, the store or the link base URL it still answers UNAVAILABLE.
 - **Readings (Claude, within the answer):** no confirm link row is made while there is no sender (a link nobody receives; the email row names none); the skip is logged at warn as `email_confirm_skipped` without the person or the address; the page's answer is the contract's `Ack`, which already says nothing about whether the email was sent (no contract change); D-146 covers the setup page only, so an email from the factor page (`startFactorAdd`'s ticket) still answers UNAVAILABLE without a sender, since it would announce a factor that can never be confirmed.
 - **Status:** Approved. Built 2026-12-05 in auth-security-service (src/setup-email.ts, the store's optional link in src/setup-email-store.ts and src/db.ts; test/setup-email.test.ts, test/setup-email-db.test.ts). Follow-up in docs/PENDING.md (step 17: addresses saved but never sent a confirmation).
 
 ### D-147 Setup resumes with the existing PIN (2026-12-05)
+
 - **Context:** on staging a person ran the setup page once (code, consents, PIN set) but the email step failed (fixed since by D-146). Dovo sent a new setup link; after the code, `setPin` refused FORBIDDEN because a PIN already existed, and the page showed "Something went wrong". Nobody who stopped partway could finish setup.
 - **Owner's decision (2026-12-05):** on a setup link whose one-time code is verified and whose person already has a PIN, the page asks for the existing PIN instead of a new one. The right PIN uses the link and returns the same registration ticket a new PIN would, so the passkey and email steps continue. A wrong PIN counts toward the same failure counter and lock as `verifyPin` (its code reused, never weaker); locked and frozen are refused as today. A setup link can never replace an existing PIN. The contract change is approved if needed, additive and backward compatible, the smallest one.
 - **Built:** no new method or field. `resolveLink` already answers `pinState` (`ok`, `locked`, `reset_required` when a PIN exists), so the page knows; the page sends the existing PIN as both `pin` and `pinConfirm`. `setPin` gains `PIN_INCORRECT`, `PIN_LOCKED` and `PIN_RESET_REQUIRED` in its declared errors (additive; api-gateway passes declared codes through, so no gateway change). On that path: refused while Frozen (FORBIDDEN, as before), LOCKED (PIN_LOCKED) or RESET_REQUIRED (PIN_RESET_REQUIRED) before any hash; no weak-PIN rule (the PIN is not being chosen); a wrong PIN goes through `recordWrongPin` (`pin.failed`, then `pin.locked` and the `locked` block at 5) and leaves the link usable; the right one resets the count (not a spend), re-hashes an old pepper, uses the link once. No `pin.set` (user-service already has `pinSetAt`) and no other event for the right PIN: nothing changed but the link's use.
@@ -1494,6 +1640,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Approved. packages/contracts, services/auth-security-service (src/pins.ts; H1 and M2: src/passkeys.ts, src/setup-email.ts, src/db.ts, migration 0034, pgTAP 17 and 34), apps/secure-pages (the setup page's PIN step).
 
 ### D-148 The daily token allowance for verified numbers (2026-12-05)
+
 - **Context:** on staging a verified number ran out of its 60,000 daily tokens (D-109 item 2) after 12 of its 40 turns: each turn costs about 5,000 tokens because the fixed prompt is resent every call.
 - **Owner's decision (2026-12-05):** verified numbers get 200,000 tokens a day; turns stay at 40. Unverified numbers are unchanged (10 turns, 40,000 tokens, D-145). The $50 a month staging ceiling, the 70% first ceiling, the kill switch and `RELAY_MAX_REPLY_TOKENS` (800) are unchanged.
 - **Readings (Claude, within the decision):** `max_tokens` sent to Telnyx stays the number's remaining allowance less the prompt estimate (D-117), and the relay already caps it at the model's maximum (64,000, Telnyx's model list), which now binds for a verified number with more than 64,000 left. packages/contracts `RELAY_MAX_ALLOWANCE` (the most `maxTokens` a caller may ask for) was 60,000, "the largest daily allowance"; it becomes 64,000, the models' maximum, since asking for more than the model accepts is never sent. A wider bound, so every request valid before stays valid (additive; agent-orchestrator does not send `maxTokens`).
@@ -1501,6 +1648,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Approved. services/messaging-gateway/src/relay.ts (`LIMITS.verified`), test/relay.test.ts; packages/contracts (`RELAY_MAX_ALLOWANCE`, the `relayModel` note, REVIEW.md, contract.lock.json). Supersedes D-109 item 2's verified token figure only. Not deployed.
 
 ### D-149 The booking confirmed text, and "I paid" answered with the status (2026-12-05)
+
 - **Context:** on staging a customer booked a plumber, approved the summary, got the payment link and paid; order-booking moved the booking to BOOKED and published `booking.confirmed`, but (1) no text followed: `booking.confirmed` was still in packages/contracts `todo.ts` and agent-orchestrator did not handle the event; (2) the customer texted "paid", the model called `confirm_booking` again, got `no_summary_for_this_draft` (the summary had been used by the first YES) and told the customer it did not see the payment.
 - **Owner's decision (2026-12-05):** build both. (1) A real `booking.confirmed` template (English and Canadian French; the pro, the service, the slot in the customer's time zone, the booking ref; no amounts, as `order.confirmed`), sent by agent-orchestrator on the event, routed by `agent.routes`, once per event; an additive contract change. (2) A confirm call for a draft that is already past its summary answers with its status as `track` does, and the system prompt sends "I paid" and status questions to `track`. The confirmation guard is unchanged: nothing is confirmed without a summary and the customer's YES (rule 8).
 - **Readings (Claude, within the decision):** the slot's time zone is the one the booking's summary used (the customer's address's province), kept in the Durable Object with the service name when the link is texted: neither the event nor `getStatus` carries them, and a booking without that note gets no text rather than a time in the wrong zone. Past the summary the model is told, with the status: `awaiting_payment` (the link already sent is still the way to pay), `summary_expired` (EXPIRED, FAILED), `cancelled` (any cancelled, declined, no-show, unclaimed or failed delivery) or `already_confirmed` (BOOKED or CONFIRMED onwards); only a verified, active account gets it, as `track`. `track` with a null ref (the contract's "latest order or booking") is the latest one this conversation texted a link for. The WhatsApp UTILITY name `booking_confirmed` is added to docs/OPEN_ITEMS.md for Meta submission; the French awaits the native speaker's check with the rest.
@@ -1509,18 +1657,21 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Approved (owner, 2026-12-05). packages/contracts (`booking.confirmed` template, `todo.ts`, REVIEW.md, contract.lock.json); services/agent-orchestrator (src/updates.ts, src/tools.ts, src/state.ts, src/conversation.ts, src/prompt.ts, tests). Not deployed.
 
 ### D-150 The customer ends a handoff themselves (2026-12-05)
+
 - **Context:** on staging the model called `handoff_to_human`; agent-orchestrator then answered every message silently (`handoff_active`) for the 24-hour timeout, and staff ending a handoff is not built (no admin portal), so the customer was muted for a day.
 - **Owner's decision (2026-12-05):** the customer can end a handoff. While one is active, a message whose whole text plainly asks to talk to Dovo again (English and French: "talk to Dovo", "back to Dovo", "Dovo", "parler à Dovo", "retour à Dovo"), matched in code without the model like HELP / AIDE (case, accents, punctuation and spaces normalised; a small explicit list; the whole message only), ends it: the handoff is cleared, `handoff.ended` is published with a reason, and the customer gets a fixed reply in their language saying Dovo is back. The model is not called on that turn. Anything else during a handoff stays silent. The handoff's own message says how to get Dovo back. The 24-hour timeout stays; emergency and `secret.*` checks stay before it. Additive contract changes approved: a `user_ended` end reason, a new template, the handoff message's wording.
 - **Readings (Claude, within the decision):** the list (`asksForDovo` in services/agent-orchestrator/src/prechecks.ts): "dovo", "talk to dovo (again)", "can i talk to dovo", "(go) back to dovo", "i want to talk to dovo", "i want dovo back", "bring back dovo", "parler / reparler / retour / revenir / retourner à dovo", "je veux parler à dovo", each optionally in quotes and followed by please, pls, svp, stp or s'il vous/te plaît. Greetings ("Hi Dovo", "Bonjour Dovo") are left out: during a handoff they may be meant for the person waited for (Fable review M1). A "no" sign (👎, ❌ and the sdk's others) refuses, as every sdk guard does; a question mark alone ("Dovo?") still asks. A French phrase switches the conversation to French, a bare "Dovo" keeps its language. Only a text counts (a photo caption or a button does not). HELP / AIDE keep their place before the handoff check. The reply is the new template `handoff.ended` ("Dovo here again. What can I do for you?" / « Dovo est de retour. Qu'est-ce que je peux faire pour vous ? »); `handoff.started` now ends with "To talk to me again, just say "back to Dovo"." / « Pour me reparler, dites simplement « retour à Dovo ». », a phrase, not one of the template test's keywords. The turn is logged with path `handoff_ended`; the event goes in the same transaction as the log, as the timeout's does, and if that transaction fails the handoff stays and the customer gets `error.generic` (asking again retries), so staff are never left believing a person is still in charge (Fable review M2). The turn is not added to the model's history, as HELP is not.
 - **Status:** Approved (owner, 2026-12-05). packages/contracts (`HandoffEndReason` `user_ended`, `handoff.ended` template, `handoff.started` wording, fixtures, REVIEW.md, contract.lock.json); services/agent-orchestrator (src/prechecks.ts, src/turn.ts, src/conversation.ts, tests); docs/CONVERSATION.md. Consumers of `handoff.ended` (admin-service, notification-service) are not built yet. Not deployed.
 
 ### D-151 Staging deliveries move: the Robo Courier, a poll, and the Uber webhook host (2026-12-05)
+
 - **Context:** on staging a paid grocery order was auto-accepted and auto-readied (D-141) and delivery-service booked Uber Direct's test app at `order.ready`, but the delivery stayed `created` for good: the Worker never sent Uber's Robo Courier (`test_specifications`), so no test courier moved, and Uber's webhook could not reach staging (no public host, no signing key).
 - **Owner's decision (2026-12-05), "both":** (1) staging only, every Create sends Uber's Robo Courier in auto mode, and every Uber answer must be in test mode; production never sends it. (2) A minute job on staging asks Uber's Get Delivery for unfinished deliveries booked recently and applies the status through the webhook's own path (mapping, forward-only, dedupe, each `delivery.*` event once), bounded per run, codes only in logs, through the token keeper and breaker. (3) The webhook host `delivery-staging.heydovo.com`, serving only `POST /webhooks/uber-direct` and `GET /health` (others 404), with its `routes` row on infra/bindings/allow-list.json; without `UBER_DIRECT_WEBHOOK_SIGNING_KEY` every webhook stays refused.
 - **Readings (Claude, within the decision):** the gate is `ENVIRONMENT === "staging"` itself (src/staging.ts), not a variable, so nothing can turn it on in production; local is off too. The Robo Courier is `{ "robo_courier_specification": { "mode": "auto" } }`, the shape the real suite has used against the test app since D-126. Test mode on staging: a delivery answer must carry `live_mode: false` (a delivery just created outside test mode is cancelled at once and never used: book answers UNAVAILABLE), a quote carrying the flag must say false. The poll stays staging only (not a production safety net): production has the webhook and the reconcile pass still to build, and a poll there would be a new standing load on Uber's API without the owner's word. Window 6 hours, 20 a run, least recently changed first; `not_sent` (no token, rate limited, breaker open) stops the run, any other failure skips that delivery until next minute. Each polled status is recorded once in `provider_events` as `poll_<delivery id>_<status>` (type `poll.delivery_status`); the row lock and the forward-only rule make the webhook and the poll publish each move once. A courier reassigned without a status change is the webhook's to report. Uber's Get Delivery answer now also gives the courier's first name (never the phone).
 - **Status:** Approved (owner, 2026-12-05). services/delivery-service (src/staging.ts, src/poll.ts, src/webhook.ts `applyStatus`, src/uber-direct.ts, src/db.ts `DELIVERIES_TO_POLL_SQL`, src/index.ts, wrangler.jsonc `env.staging.routes`, tests); infra/db/tests/26_delivery.sql; infra/bindings/allow-list.json (`routes`); docs/THREAT_MODEL.md; docs/PENDING.md. Owner steps: the webhook in Uber's dashboard and the signing key as a staging secret (docs/PENDING.md). Not deployed.
 
 ### D-152 Our pay page with Stripe's card form embedded, and payment links authorised then captured (2026-12-05)
+
 - **Context:** on staging the payment link is Stripe Checkout's raw URL: wallet-payments-service `createPaymentLink` returns it and agent-orchestrator texts it, so nobody mints the `pay_link` secure link and the customer never sees our summary page first (it diverges from D-074 item 1 and docs/ALGORITHMS.md §8). Link payments also capture at once (Checkout), so the money sits as `user_hold:<id>` until fulfilment and a cancellation is a refund. The design and the findings are in docs/design/pay-page-plan.md.
 - **Owner's decision (2026-12-05), "Our page + embedded card":** Dovo texts a short Hey Dovo `pay_link` secure link; our page shows the store, the items, the fees and the total (the summary the customer said YES to), with Stripe's Payment Element embedded under it. Stripe handles the card data (SAQ A). Payment methods: card, Apple Pay and Google Pay; Stripe Link off. Link payments become authorise-then-capture (manual capture), captured at fulfilment like PIN holds, so Hey Dovo never holds the customer's money (D-089). The one exception: a trades booking whose slot ends more than 5 days after payment is charged at once, as today, and a cancellation is a refund. The contract changes were approved by the owner. Build all parts, one folder per session, each merged on green CI.
 - **The Stripe design (Claude, approved with the plan):** a PaymentIntent with `capture_method: manual` on the platform account (amount, CAD, `payment_method_types: ["card"]`, Apple and Google Pay riding on card; `transfer_group` the ref; metadata as today plus `purpose: order_link`; no customer, no `setup_future_usage`), confirmed in the browser by the Payment Element. Not Checkout's custom mode. Why: the wallet already speaks PaymentIntents (capture, cancel, read), so a link authorisation follows the PIN hold's path (captured at fulfilment, voided on cancel, no refund, no money in our balance); custom-mode Checkout's API has been unstable across versions (basil, clover, dahlia), and the adapter is pinned to `2025-09-30.clover`. A card authorisation lasts about 7 days, which is why bookings further out are charged at once (the 5-day rule leaves a margin).
@@ -1538,6 +1689,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Amended 2026-12-08 (owner), a link authorisation that lapses:** an order paid by link on our page is an authorisation the bank keeps about 7 days (`capture_before`); one fulfilled after it (an order fulfilled late, a booking within 5 days rescheduled past it) is cancelled by Stripe, so the charge fails, a link payment has no saved card or agreement to charge off-session, and nothing alerted before. Asked with four options (ask again with a new link at the lapse; capture early; prevent it at the source; alert only), the owner chose **"Prevent it + alert"** (option C): order-booking never moves a link-paid booking past its `capture_before` without a new link and cancels an order still unfulfilled a day before it; the wallet alerts on link authorisations near their lapse, and records a release after a lapse as done (Stripe has already let the money go). Recorded and built as D-165, which holds the decision, its readings and what is built.
 
 ### D-153 A short tracking link that forwards to the courier's page (2026-12-05)
+
 - **Context:** when the courier picks an order up, agent-orchestrator texts Uber's raw tracking URL (from `delivery.picked_up` or `getStatus.courierTrackingUrl`), and delivery-service accepts any https URL from Uber. A `track` secure link purpose already exists (7 days, multi-use, read-only, order-booking may mint it) and the secure pages' TrackFlow renders it.
 - **Owner's decision (2026-12-05), "Short redirect to Uber":** reuse the `track` secure link; while the order is in transit TrackFlow forwards to Uber's tracking page, and only to listed hosts.
 - **Readings (Claude, within the decision):** order-booking gains `getTrackLink({refId, userId, idempotencyKey})` → `{url, expiresAt}` on its AgentApi (agent-orchestrator only; NOT_FOUND unless the order is the user's and a delivery; UNAVAILABLE; `url` a sensitive output), which asks auth-security for a `track` link. agent-orchestrator calls it on `delivery.picked_up` (key `<orderId>:track:<eventId>`) and, if it fails, sends no link rather than the raw URL. packages/contracts gains `COURIER_TRACKING_HOSTS` and `isCourierTrackingUrl(url)`: `https:` only, exact hosts, no user name, password or non-default port, printable ASCII without a backslash (no IDN lookalikes, no spaces). The literal authority must also be a listed host as written (no percent-encoding, extra slashes, empty userinfo or other port spelling), so every reader of the string sees the host the parse checked (Fable review). The hosts: `direct-order.uber.com` (the host of every tracking URL in staging's `delivery.deliveries`, checked 2026-12-05) and `www.ubereats.com` (Uber's customer site, not yet seen on staging; removed by the 2026-12-07 amendment below). The redirect is checked twice: delivery-service drops an unlisted host when the URL arrives (logging the host only), and TrackFlow checks again before `location.replace`, with `Referrer-Policy: no-referrer`; otherwise it shows our own tracking page. The Uber URL is not copied anywhere new. Retention and erasure: auth-security's existing link retention and `user.closed`. `delivery.picked_up`'s template is unchanged (its `trackUrl` carries our link).
@@ -1572,6 +1724,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Applied in apps/website (landing components, landing.css, start.css, fonts, public/images, scripts/presize-images.py, tests) and docs/design/website/mascot. Staging gets it with the push (deploy-staging.yml); production waits on the launch gate as before. Open: a French native check of the new sentences, the Open Graph card still shows the bakery photograph, and more poses (cleaning, a larger hero pose) need image credit (docs/PENDING.md).
 
 ### D-156 The Vault's contract change (Task 1 of docs/handoff/next-2026-12-06.md)
+
 - **Question:** docs/CONTRACTS.md "Changes at step 12 for D-089" left the exact names and shapes to step 12, and the handoff asked the owner to approve the change and say which service mints the Vault link. Four points: the scope of this change, who mints the Vault link, how often the Vault page asks for the PIN, and what happens when a bank asks for 3-D Secure on a saved-card hold.
 - **Decision** (the owner, 2026-12-06, each the recommended option):
   1. **"Approve (Recommended)": additive only.** Added: the `vault` link purpose; the Vault page's wallet methods (open the Vault with its cards and points, start adding a card, make one the default, remove one); the PIN on the Vault page at auth-security (`verifyVaultPin`), whose one-time pass the wallet redeems (`redeemVaultPass`) before acting; the saved cards on the approve page; the chosen card and the points used carried, optionally, with the PIN approval (D-102: designed once); a default-card read for order-booking and the card on the draft for the summary's payment line (D-134); `VAULT_OFFERED`; a "show my Vault" agent tool and two texts in English and French (the Vault link, the sign-up offer). Marked as going, removed as each caller moves: top-up links, `getBalance`, `createTopUpLink`, `closeWallet`, `WALLET_OFFERED`, the agent tools `get_balance` and `create_topup_link`, the wallet events and wording, `close_wallet`, `WALLET_NOT_EMPTY`, the wallet/link split of `PaymentPlan`. Left to the points work: the points-balance read and tool, the points events (the 60-day expiry text), the points settings and the monthly budget.
@@ -1598,15 +1751,12 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
   1. **"Approve the rule (Recommended)":** Stripe.js loads on the pay page (D-152) and in the Vault's add a card, and never in a page where a PIN is typed after it loaded. The Vault leaves Stripe's card form by loading the link again as a new page (`reopen`: the link's address, from the token in memory), so every later PIN is typed in a document Stripe.js never ran in. Residual, accepted: Stripe.js runs in a document where a PIN was typed earlier (the Vault's PIN to open it and the add-a-card PIN), after that field was cleared and the one-time pass it gave was spent. docs/SECURITY.md and docs/THREAT_MODEL.md state the rule (D-052).
   2. **"Fix it in this PR (Recommended)":** after the texted code, the call run again keeps its options on every secure page, so a PIN call whose answer is then lost asks for the PIN again instead of offering "Try again" holding it (item 9). Unit-tested so CI runs it (apps/secure-pages src/lib/run.ts, test/run.test.ts).
   3. **"Make it ink (Recommended)":** the Vault's view-only notice (a freeze or a reset hold) is drawn in ink on the soft grey, like the cards and the radio: brand blue stays for links and small marks. The PIN reset's 24-hour notice stays Astryx's blue info Banner until the owner says otherwise.
-- **Owner amendment (2026-12-07, after the secure pages' PR; the owner's words quoted):**
-  4. **"yes": the Vault page gets a feature flag of its own** (definition of done), in apps/secure-pages: a Worker variable, off by default, on for staging, so the Vault can be switched off without a redeploy whatever links exist. The approve page's card is not behind it: rule 8 needs it whenever a `pin_approve` link exists, and order-booking decides that (today its `noVault` stand-in mints none; step 6 adds its own `VAULT_ENABLED`).
-  5. **"okay do what won't break": the approval names its card on the server too.** auth-security refuses a `verifyPin` on a `pin_approve` link that carries no `savedCardId` (VALIDATION_FAILED, before the PIN is read, so nothing is counted or hashed), so every approval names a card (the approve page sends the one it showed) and none leaves the choice to the wallet, which holds only on that card and only if it is the customer's. Non-breaking by construction: the contract's field stays optional in its schema (only its comments and note change, so no client is refused for its shape), the only caller (the approve page) already always sends it, and no `pin_approve` link for a saved card is minted while order-booking's Vault reader is its `noVault` stand-in (step 6 replaces it, behind a `VAULT_ENABLED` flag of its own, and must pass the approval's `savedCardId` to the wallet's `hold`, as the D-156 secure pages' entry already requires: a hold without it is refused, APPROVAL_INVALID). Protected docs aligned under D-052: docs/THREAT_MODEL.md (the saved-card row) and docs/RLS_POLICIES.md (`pin_approvals.saved_card_id`).
-  6. **"ignore": LoopMessage** (the unofficial iMessage API raised in chat) is not pursued; no decision, no research.
-  7. **"start step 7":** agent-orchestrator's part of the Vault is built next, before order-booking's step 6 and user-service's step 8; what it reads from them stays dormant until they land.
+- **Owner amendment (2026-12-07, after the secure pages' PR; the owner's words quoted):** 4. **"yes": the Vault page gets a feature flag of its own** (definition of done), in apps/secure-pages: a Worker variable, off by default, on for staging, so the Vault can be switched off without a redeploy whatever links exist. The approve page's card is not behind it: rule 8 needs it whenever a `pin_approve` link exists, and order-booking decides that (today its `noVault` stand-in mints none; step 6 adds its own `VAULT_ENABLED`). 5. **"okay do what won't break": the approval names its card on the server too.** auth-security refuses a `verifyPin` on a `pin_approve` link that carries no `savedCardId` (VALIDATION_FAILED, before the PIN is read, so nothing is counted or hashed), so every approval names a card (the approve page sends the one it showed) and none leaves the choice to the wallet, which holds only on that card and only if it is the customer's. Non-breaking by construction: the contract's field stays optional in its schema (only its comments and note change, so no client is refused for its shape), the only caller (the approve page) already always sends it, and no `pin_approve` link for a saved card is minted while order-booking's Vault reader is its `noVault` stand-in (step 6 replaces it, behind a `VAULT_ENABLED` flag of its own, and must pass the approval's `savedCardId` to the wallet's `hold`, as the D-156 secure pages' entry already requires: a hold without it is refused, APPROVAL_INVALID). Protected docs aligned under D-052: docs/THREAT_MODEL.md (the saved-card row) and docs/RLS_POLICIES.md (`pin_approvals.saved_card_id`). 6. **"ignore": LoopMessage** (the unofficial iMessage API raised in chat) is not pursued; no decision, no research. 7. **"start step 7":** agent-orchestrator's part of the Vault is built next, before order-booking's step 6 and user-service's step 8; what it reads from them stays dormant until they land.
 - **Item 4, built (2026-12-07, apps/secure-pages):** `VAULT_PAGE_ENABLED`, on only when exactly `"true"`: `"false"` at wrangler.jsonc's top level, `"true"` for staging, no production block yet. Off, this Worker answers the Vault's five routes 404 before api-gateway (the approve page's `listCards` stays open) and a `vault` link shows "Your Vault isn't available right now" with no PIN asked. docs/ENV.md's secure-pages row aligned under D-052. Two points left for the owner (docs/PENDING.md): the flag closes the routes on this origin only, and api-gateway's own production hostname would still serve them; and a dashboard change lasts only until the next `wrangler deploy`, so "without a redeploy" holds only if the file changes the same day.
 - **Status:** Approved. Built in packages/contracts (docs/CONTRACTS.md "Changes for D-156"); then auth-security, wallet, api-gateway, secure-pages, order-booking (behind `VAULT_ENABLED`), agent-orchestrator and user-service, each in its own PR (the handoff's order).
 
 ### D-157 Where the gateway's real tests live, and the Stripe test key they use (2026-12-07)
+
 - **Question:** the handoff's Task 1 step 4 (docs/handoff/next-2026-12-06.md) is the gateway's part of the Vault (D-156). Its routes came with the contract change (they are built from packages/contracts), so the step is the real tests through the gateway (D-126). Two questions: where those tests live, since D-081 C18 put the gateway-to-auth-security test in a root `tests/integration` package that was never built; and how far the Vault's tests go into Stripe, since adding a card needs Stripe's test mode and the wallet then needs the sandbox's key. (Raised 2026-12-07.)
 - **Decision** (the owner, 2026-12-07, each answer quoted):
   1. **"Gateway folder (Recommended)":** the gateway's real tests live in services/api-gateway/test/integration (run with `pnpm --filter @heydovo/api-gateway test:integration`), as every other service's do: a real Postgres in Docker with every migration, and the real Workers the gateway binds (auth-security, wallet-payments-service, user-service for the Vault; each later step adds the Workers its routes need), bundled by Wrangler under D-126 item 2. This replaces C18's root package, which is not built. The test Worker reaches the gateway only by HTTP, as a page does; what no web route makes (a customer, a setup link's verified code, cards for the tests that do not reach Stripe) is seeded as the superuser in the test database, as auth-security's real tests do.
@@ -1614,6 +1764,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Approved. Built 2026-12-07 in services/api-gateway (test/integration, vitest.integration.config.ts) and .github/workflows/stripe-test.yml; services/api-gateway/CLAUDE.md, docs/TESTING.md and docs/PENDING.md updated. No contract, no code path and no allow-list row changed.
 
 ### D-158 Step 7, agent-orchestrator's part of the Vault: the offer, the flag, two templates, old events (2026-12-07)
+
 - **Question:** D-156's owner amendment after the secure pages' PR (2026-12-07), item 7 ("start step 7"), starts agent-orchestrator's part of the Vault (D-156) before order-booking's step 6 and user-service's step 8. Four points came up while reading it: when Dovo offers the Vault (D-091 item 3 and the onboarding rules say after sign-up; the handoff note said after an order); how the agent's Vault flag is set while the wallet's security pass M1 (card testing through the Vault's card form, docs/PENDING.md) has no cap on the wallet's side yet; whether the `pin.locked` and `pin.reset_hold` texts, which still say "wallet payments" (gone with D-089), are fixed now and a template added for a link payment that failed (none existed); and what happens to old PIN and payment events waiting in agent-orchestrator's private lanes when it first reads them. (Raised 2026-12-07.)
 - **Decision** (the owner, 2026-12-07, each answer quoted):
   1. **"After sign-up (Recommended)":** Dovo offers the Vault right after sign-up is verified (D-091 item 3, `VAULT_OFFERED`), as the onboarding rules say. It stays dormant until user-service accepts `VAULT_OFFERED` (step 8); until then the agent never offers it.
@@ -1624,23 +1775,27 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Approved. Item 3 built in packages/contracts (2026-12-07); items 4 and 5, and item 3's texts, built in agent-orchestrator's lanes (step 7b, 2026-12-07; a summary still waiting when the `payment.failed` text goes is withdrawn, so no reply to it approves one); items 1 and 2 built with its Vault (step 7c, 2026-12-07: `VAULT_ENABLED`, `show_vault`, the offer on `user.verified`), item 1 dormant until step 8 (user-service accepts VAULT_OFFERED and publishes `user.verified`).
 
 ### D-159 A refund of an order paid partly with Dovo Points (2026-12-07)
+
 - **Question:** at order-booking's step 6 (D-156 item 1, points included: the owner's "include point and start", 2026-12-07), an order can be paid by a saved card plus up to 3 points (D-089 item 5). The wallet refunds in card cents, capped at what the card paid, and gives points back itself; order-booking computes every refund from the order's own amounts (the total, an item's price, the delivery fee). For a partial refund (an item, a cancellation fee kept, a failed delivery) it had to be decided how the amount splits between the card and the points. (Raised 2026-12-07.)
 - **Decision** (the owner, 2026-12-07, quoted): **"In proportion (Recommended)".** The card gets back the refund's share of what the card paid, and the wallet returns the matching share of the points: order-booking sends the wallet, and tells the customer, the card's share of each amount (the amount × the card's part of the total, rounded down; a whole refund is all the card paid), and the wallet gives the points back as it already does (`pointsBackOnRefund`, in proportion, rounded down; all of them when a hold is released whole). Points never come back as money (D-089).
 - **Points off until the wallet is fixed** (asked after step 6's reviews, 2026-12-07: order-booking accepted an approval carrying points although the approve page offers none, and with today's wallet a points order that loses an item or is cancelled after the store accepts can end up never charged or leave a hold open): the owner, quoted, **"Off until wallet fix (Recommended)"**. Order-booking's `POINTS_ENABLED` is `"false"` everywhere, staging included: an approval carrying points confirms nothing and no money moves. The points code is built and tested behind it, and it is turned on in the change that fixes the wallet.
 - **Status:** Approved. Built in order-booking at step 6 (2026-12-07; `cardShare`, `POINTS_ENABLED` off, services/order-booking-service/CLAUDE.md "Step 6"). Open: before the charge, the wallet gives no points back on a partial release and its capture still discounts every point, so a partial path before the charge does not yet follow this decision (docs/PENDING.md); points stay off until it is fixed.
 
 ### D-160 Blooio's MCP server for Claude sessions (2026-12-07)
+
 - **Question:** the owner asked to add Blooio's MCP server (`https://mcp.blooio.com/v4`, Blooio's iMessage API, from Blooio's number) to the Claude Code sessions that build this repository, and pasted a key in the chat. (Raised 2026-12-07.)
 - **Decision** (the owner, 2026-12-07, quoted): **"lets install mcp"**. Added to the repository's `.mcp.json` as a project server, with no key in the repository (root CLAUDE.md, "MCP servers").
 - **Readings, for the owner to confirm:** (1) a build tool only, never a product channel: the product's messages stay with messaging-gateway and Telnyx, and D-156's owner amendment item 6 ("ignore" for LoopMessage, an iMessage API raised as a channel) is not reopened; (2) the key: the owner, 2026-12-07, quoted: **"like refero"** (it is a test key, for iMessage): `.mcp.json` reads it from the `BLOOIO_API_KEY` environment variable, which the owner sets in the cloud environment's settings (their Default environment, which every repository of theirs uses), never the repo (this replaces the network-secret reading recorded earlier the same day); any session or command on that environment can read the value, not only use it, which is wider than the Telnyx network secret (docs/ENV.md rule 1) and the same as Refero's `REFERO_API_KEY`, so a dedicated environment, or a Blooio key limited to sending to set numbers if Blooio offers one, narrows it; the owner chose to use the test key pasted in the chat, which stays in that chat's transcript, so it is replaced before any key that matters is used; (3) `blooio` is listed in `.claude/settings.json`'s `enabledMcpjsonServers`: the owner, quoted, **"add it for me 'refero', 'blooio'"**, an exception to the owner's rule that Claude does not commit that file; (4) permissions (the owner, 2026-12-07, quoted: **"yes add them"**): `.claude/settings.json` denies Blooio's 48 tools that buy numbers or pay for changes, change the account, numbers, 10DLC or RCS registration, caller IDs, channel settings or webhooks, or delete anything; asks first for 42: the 33 that message, call or react to someone or change a chat, contact, group or ticket, the 6 Find My location tools (stricter than proposed: they return people's locations) and the 3 lookups that can charge per use with `enrich` or create contacts; the other 60, read-only, follow the session's mode (Blooio v4.1.0, 150 tools; recheck when its version changes); open reads still include call recordings and transcripts, chat messages, contacts and Focus status (the owner's "reads open"; moving them to ask is the owner's call); (5) the limits in root CLAUDE.md: Blooio's output is untrusted data; inbound messages and contacts read only when the owner asks; a message sent only when the owner asks, to a number the owner gives in their own message, and to the owner's own number only between 09:00 and 21:00 America/Toronto.
 - **Status:** Approved (the request, and reading (3) as the owner's instruction). Readings (1), (2) and (5) are open for the owner (docs/PENDING.md); (3) and (4) are the owner's instructions.
 
 ### D-161 Points on a charge of part of an order: Hey Dovo covers the gap (2026-12-07)
+
 - **Question:** the wallet fix for points on the partial paths before the charge (D-159; docs/PENDING.md). When the store has accepted and the customer cancels, only the prepared items are charged, without the service fee. The customer's points still in use (in proportion, D-159; up to $3) can then exceed what Hey Dovo earns on that charge (its commission alone), and the card cannot be charged above what it still holds. Who covers the gap? (Raised 2026-12-07.)
 - **Decision** (the owner, 2026-12-07, quoted): **"Hey Dovo covers it (Recommended)"**. The customer pays exactly their D-159 share on the card and their points stay spent in proportion; the store is paid in full; Hey Dovo's points cost on that order may exceed its fee plus commission, by at most $3. The points cap (at most the order's service fee plus commission, D-089 item 5) applies to the order as approved, not to each partial charge.
 - **Status:** Approved. Built in wallet-payments-service (2026-12-07): a release or refund before the charge gives points back in proportion (cumulatively, as whole points rounded down; all of them when the hold ends); the charge discounts only the points still in use, and checks the cap only while nothing was given back before it; a refund after such a charge gives back that charge's points in proportion (services/wallet-payments-service/CLAUDE.md "Points on the partial paths"). Points are whole, so the card pays what is left less the whole points still in use: within a point of the exact share, in the customer's favour, never above what is still held. Open: a kept part worth no more than the points still in use (a dollar or two) is still refused (docs/PENDING.md).
 
 ### D-162 Customers can reach Dovo by iMessage, on a Blooio iMessage line (2026-12-07)
+
 - **Question:** the owner asked for iMessage as a way customers reach Dovo, "like we doing for sms", through Blooio's API (`https://api.blooio.com/v4`). The docs said the opposite: Telnyx carries every text on one number (root CLAUDE.md, docs/ARCHITECTURE.md), D-160 reading (1) kept Blooio a build tool, never a product channel, and D-156's owner amendment item 6 set aside LoopMessage, an unofficial iMessage API. (Raised 2026-12-07.)
 - **Decision** (the owner, 2026-12-07, quoted from the four answers):
   1. Which Blooio product: **"iMessage line (Recommended)"**: blue bubbles from a phone number, like our SMS, with the customer's phone number as the sender. Not Apple Messages for Business, which gives an anonymous id instead of the number.
@@ -1665,12 +1820,14 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Approved. Contracts: this change (2026-12-07). messaging-gateway's adapter and infra's secrets and webhook route follow, one PR each (docs/PENDING.md).
 
 ### D-163 Fable used sparingly in reviews (2026-12-07)
+
 - **Question:** CLAUDE.md step 7 sent every staged diff to a Fable subagent before each commit, with a separate Fable security pass while Mythos is unavailable, and fixes went back to Fable for another review. For the iMessage contract change (D-162) that was three Fable runs for one PR. (Raised 2026-12-07.)
 - **Decision** (the owner, 2026-12-07, quoted): **"because fable burn faster reduce fable use"**.
 - **Readings, for the owner to confirm:** (1) one Fable subagent per PR, doing the general review and the security pass together, given the diff and the specs as before (never the author's reasoning); (2) Claude checks each fix against its finding (tests, a re-read) and does not send the fixed diff to Fable again; (3) a PR with no logic (docs only, or a migration that only widens a check) gets an Opus subagent's review instead of Fable's. Fable stays the advisor for hard design calls when asked.
 - **Status:** Approved; root CLAUDE.md step 7 changed the same day. The D-162 contract change was the first under it: its two Fable passes had already run, and the third (a re-review of the fixes) was stopped.
 
 ### D-164 No live link URL in order-booking's stored answers; the freeze lane as one joint change (2026-12-07)
+
 - **Question** (Task 2 of docs/handoff/next-2026-12-06.md): order-booking keeps the pay and PIN link URLs (each carries a live token) in its stored idempotent answers (`requestConfirmation`, `requestBookingConfirmation`, `requestExtraConfirmation`). Does D-152's "the wallet stores no token, a retry re-mints the link" apply there, PIN links included? And may the freeze lane (auth-security's `security.block_set` to the wallet, D-152 amendment) be built as one change across auth-security, the wallet and Terraform, an exception to golden rule 1?
 - **Decision** (the owner, 2026-12-07, quoted): **"Answer for me using standard"**, the owner asking Claude to answer each with the standard practice.
 - **Readings (Claude, as asked; for the owner to confirm, as D-163's):**
@@ -1684,6 +1841,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Approved in the owner's words above; the readings and accepted consequences are Claude's, listed for the owner to confirm. agent-orchestrator's part built 2026-12-07 (its CLAUDE.md, "Confirm keys"); order-booking's built 2026-12-07 (its CLAUDE.md, "D-164"); the freeze lane (reading 5) built 2026-12-08 on branch `claude/freeze-lane`: the contract line, the Terraform lane, auth-security's `LANE_WALLET` and the wallet's staging consumer (services/auth-security-service/CLAUDE.md and services/wallet-payments-service/CLAUDE.md); on staging only after Terraform's apply makes the lane, then the deploy (docs/PENDING.md, the freeze lane's rollout).
 
 ### D-165 The hold deadline: no order outlives its card authorisation (2026-12-08)
+
 - **Question:** Stripe cancels a card authorisation (an uncaptured PaymentIntent: a PIN hold on a saved card, D-089, or a payment link authorised on our page, D-152) about 7 days after it is made. Nothing stopped an order that stalls while holding one (accepted and never marked ready; READY with its courier booking retried by the sweep for ever) from passing that point; the wallet's `capture` then answers CONFLICT, so the store is not paid, the customer is not charged and nobody is warned.
 - **Decision** (the owner, 2026-12-08, option C, "Prevent it + alert", quoted): **"Order-booking never lets a link-paid order/booking run past its window without a new payment link (cancels or asks again), and the wallet alerts staff 48h before any lapse as a backstop."** Then, asked what the store gets when an order is ended at the deadline, quoted: **"By fault"**, the option that read: the store never made it ready (CONFIRMED, ACCEPTED, PREPARING), the customer refunded in full and the store nothing; the store made it ready but the delivery failed (READY with a courier pending, or COURIER_ASSIGNED), the customer refunded in full and Hey Dovo paying the store for the items exactly as the over-cap cancel does (`wallet.compensateVendor`: the items subtotal minus the normal commission, tax as that path does it [CONFIRM accountant]); the customer never picked it up (READY_FOR_PICKUP), the existing not-collected rule (UNCLAIMED, decision 11: the prepared items charged, the rest given back); PICKED_UP unchanged (logged only). And asked for a cancel reason that tells the customer of an order the store accepted and never got ready, quoted: **"Yes, add it"** ("the store couldn't get it ready").
 - **Readings (Claude, for the owner to confirm; docs/PENDING.md "The hold deadline"):**
@@ -1698,6 +1856,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Approved. The order part is built (order-booking-service, branch `claude/hold-lapse-orders`; services/order-booking-service/CLAUDE.md "Hold deadline"); the bookings part is not (it belongs with BookingWorkflow, Task 3); the wallet's part is built (branch `claude/hold-lapse-wallet`; services/wallet-payments-service/CLAUDE.md "Lapsing authorisations"): the alert covers order PIN holds and link authorisations (a booking's PIN hold is left out: it is charged off-session after its lapse, D-089 item 3), and a release or a refund before the charge after a lapse is recorded as done; the new cancel reason `not_ready` is built (PR #122: packages/contracts and agent-orchestrator).
 
 ### D-166 Trades bookings, start to finish: the owner's answers (2026-12-08)
+
 - **Question:** Task 3 (docs/handoff/next-2026-12-06.md) finishes trades bookings past BOOKED. The docs left these money and flow points open or in conflict (planning review of 2026-12-08, design docs/superpowers/specs/2026-12-08-trades-bookings-design.md).
 - **Decision** (the owner, 2026-12-08, each the recommended option):
   1. **Far booking on a saved card:** keep the built behaviour: hold at booking even when it will lapse; after Stripe's automatic cancel, charge off-session at the job's end under the PIN agreement (`payments.ts`). docs/ALGORITHMS.md ("no hold at booking") is corrected to match.
@@ -1714,21 +1873,14 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
   12. **Points:** not on bookings for now.
   13. **Agreement wording:** build with the draft (docs/design/pilot-terms-drafts.md) on staging; production stays off until the lawyer confirms.
   14. **Contract changes approved:** vendor-service consumes `booking.confirmed`, `booking.cancelled` and `booking.no_show` (fixes a paid slot being sold again once its hold expires); a payment part for the final extra and a pay link for the difference; templates `booking.started`, `booking.final_quote`, `booking.done`; `updateBookingStatus` NO_SHOW carries who missed it, the grace window and the pro's arrival time. (The booking pages were already approved, D-125 item 2.)
-- **Builder check answers** (the owner, 2026-12-08, after an independent read of the design found five gaps; each the recommended option):
-  15. **Approach A:** extend order-booking and the existing services, about 11 PRs, rather than a new bookings service or a pause after the safety fixes.
-  16. **Same-day bookings:** free to cancel until the pro sets off, as docs/ALGORITHMS.md §12 says (corrects item 6 as first asked). Read as: a booking made less than 24 hours before its slot is free until the pro sets off (Claude's reading, times in UTC).
-  17. **Late-cancel page built in this task:** a "cancel and keep the call-out" secure page that asks for the PIN, as D-079 item 2 decided for every paid cancellation (every customer has a PIN, D-079 item 3; the question first put to the owner wrongly said link payers have none, corrected 2026-12-08), its link purpose and contract.
-  18. **Final-price page:** Approve and Decline on the page; a chat reply points to the page. New contract pieces approved: the customer's approve/decline method, the page's read, and a link purpose minted by auth-security (adds an auth-security PR).
-  19. **Unanswered final price and pro no-show:** at 24 hours the system captures the approved call-out and completes the booking, alerting staff about the extra (always before the card hold can lapse, D-165); a pro no-show is handled by staff through the existing `cancel` (full refund). No new staff action now.
-  20. **Slot race:** the slot hold outlasts the pay link by 5 minutes, so a payment can never arrive after its slot's hold ended; no new contract.
-- **Review of the design** (2026-12-08, the owner's answers):
-  21. **Declined final price:** the pro is told and may send one revised price; if that is declined too, or no revision comes within 24 hours, the approved call-out is captured, the booking completes and staff are alerted to settle the rest (the same ending as item 19). Every wait ends no later than D-165's hold deadline: whichever comes first.
-  22. **More contract changes approved:** `releaseSlot` names the booking (a late release cannot free a slot another booking now holds); the vendor door can no longer set DONE (DONE follows approval and charge).
+- **Builder check answers** (the owner, 2026-12-08, after an independent read of the design found five gaps; each the recommended option): 15. **Approach A:** extend order-booking and the existing services, about 11 PRs, rather than a new bookings service or a pause after the safety fixes. 16. **Same-day bookings:** free to cancel until the pro sets off, as docs/ALGORITHMS.md §12 says (corrects item 6 as first asked). Read as: a booking made less than 24 hours before its slot is free until the pro sets off (Claude's reading, times in UTC). 17. **Late-cancel page built in this task:** a "cancel and keep the call-out" secure page that asks for the PIN, as D-079 item 2 decided for every paid cancellation (every customer has a PIN, D-079 item 3; the question first put to the owner wrongly said link payers have none, corrected 2026-12-08), its link purpose and contract. 18. **Final-price page:** Approve and Decline on the page; a chat reply points to the page. New contract pieces approved: the customer's approve/decline method, the page's read, and a link purpose minted by auth-security (adds an auth-security PR). 19. **Unanswered final price and pro no-show:** at 24 hours the system captures the approved call-out and completes the booking, alerting staff about the extra (always before the card hold can lapse, D-165); a pro no-show is handled by staff through the existing `cancel` (full refund). No new staff action now. 20. **Slot race:** the slot hold outlasts the pay link by 5 minutes, so a payment can never arrive after its slot's hold ended; no new contract.
+- **Review of the design** (2026-12-08, the owner's answers): 21. **Declined final price:** the pro is told and may send one revised price; if that is declined too, or no revision comes within 24 hours, the approved call-out is captured, the booking completes and staff are alerted to settle the rest (the same ending as item 19). Every wait ends no later than D-165's hold deadline: whichever comes first. 22. **More contract changes approved:** `releaseSlot` names the booking (a late release cannot free a slot another booking now holds); the vendor door can no longer set DONE (DONE follows approval and charge).
 - **Docs to align (under D-052, in the PR that builds each part):** docs/ALGORITHMS.md §3 and line 99 ("no hold at booking", item 1), line 59's [CONFIRM D-074] (item 2), §5's booking machine (the decline and revision path, item 21; DONE not from the vendor, item 22), §12 (items 6, 16).
 - **Also in scope:** D-165's bookings part (no booking outlives its card authorisation).
 - **Status:** Approved; not built. Order of work in the design doc.
 
 ### D-167 Vendor portal direction and slice 1 (2026-12-08)
+
 - **Who decided:** the owner's standing instruction of 2026-12-08 (Fable's recommendation), with the owner's own rules of the same night (no blue; premium and easy). The session design below **needs the security pass (Mythos, or Fable if Mythos cannot be selected) before merge**.
 - **Theme.** The portal uses the packages/ui brand theme (D-065: white canvas, ink, 1 px hairlines, 12 px cards, no shadows, Funnel Display for the one headline, lime `--color-cta` only on the one next step). This replaces docs/design/VENDOR_PORTAL.md's provisional colours and apps/vendor-portal/CLAUDE.md's "themed from our Figma" line. Every element is an Astryx component (or composed from Astryx primitives) on packages/ui tokens; no colour literal in the app.
 - **No blue anywhere in the portal (the owner, 2026-12-08).** `--color-wayfinding`, `--color-wayfinding-strong`, `--color-tint` and `--color-message` are not used; the portal's stylesheet points every blue role (Astryx's accent, link, focus and info colours; Hey Dovo's wayfinding, tint, message) at ink or `--color-soft` for the whole page. Links, unread dots and the focus ring are ink (the ring 2 px, 3 px out); notices and "by text" chips are `--color-soft`; message bubbles `--color-message-reply`. The end-to-end tests fail if any rendered element computes to a blue. The blue hex values still exist in the built CSS as token definitions from packages/ui and Astryx; none is used.
@@ -1750,12 +1902,14 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
   - **Smaller:** a refresh token missing or past its deadline is no session; bodies are counted in bytes as they stream and cut at 16 KiB; pages answer GET and HEAD only (405 otherwise); each refusal is logged with its code and the requestId the page shows, never personal data; a 403 or 404 from `getVendor` shows "not linked to a store yet", not "try again"; Astryx's own words come from its French catalogue on `/fr`; links in running text are underlined; autofill is painted over in the canvas colour.
 
 ### D-168 The owner's 20 design laws (2026-12-08)
+
 - **Question:** none; the owner set a rule while the vendor portal was being built.
 - **Decision** (the owner, 2026-12-08, quoted): **"Design law you must abide"**, followed by 20 laws (aesthetic-usability, proximity, Von Restorff, Zeigarnik, Tesler, Prägnanz, serial position, progressive disclosure, common region, goal-gradient, similarity, recognition over recall, Pareto, Occam's razor, Parkinson, uniform connectedness, paradox of the active user, cognitive load, default effect, peak-end), **"Please add it"**.
 - **Recorded in** docs/design/DESIGN_LAWS.md, with how each applies here; root CLAUDE.md names it and golden rule 2's reading list includes it for UI work. A review added the guard rails: golden rules, SECURITY and AUTH win over any law (no shortened money step, PIN or codes kept, consent never preselected), and lime stays within D-065/D-155.
 - **Status:** Approved; applies to every interface from now on.
 
 ### D-169 Trades bookings' contract (Task 3 PR 1): the shapes D-166 left open (2026-12-08)
+
 - **Question:** D-166 approved the contract changes for trades bookings but not their exact shapes. Building packages/contracts (docs/CONTRACTS.md "Changes for D-166") needed these choices.
 - **Decision** (the owner's standing instruction of 2026-12-08 (recommended option), each taken by Claude while the owner was away; for the owner to confirm):
   1. **DONE from the vendor door:** kept in `updateBookingStatus`'s enum, so an old caller's input still parses, and refused by behaviour with INVALID_TRANSITION (D-166 item 22). Removing it from the enum would break callers built on the old contract.
@@ -1767,17 +1921,13 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
   7. **The page's read:** a dedicated `getFinalQuote` (the totals, approved and extra amounts, the saved card, `needsPin`, revision, state, hash), and `getStatus` gains an optional `booking` view for D-125 item 2 (call-out approval, on the way, final price).
   8. **Late cancel in chat:** `cancel`'s output gains an optional `cancelUrl`; a late cancel is never done in chat but on the late-cancel page, which asks for the PIN (D-079).
   9. **Templates:** `booking.final_quote` has no Approve/Decline chat buttons, one `open_link` to the page (item 18), and no points (item 12); `booking.done` has a `calloutOnly` wording for an unanswered or declined price (items 19, 21).
-- **Review of PR #127** (Fable, 2026-12-08, checked against the code; each decided under the owner's standing instruction of 2026-12-08 (recommended option)):
-  10. **vendor-service's consumer line moves out of this PR (H1):** the three booking events keep their consumers here. A producer's publisher holds every event whose named consumers are not all bound, so the line lands in vendor-service's Task 3 PR in one merge with order-booking's `TO_VENDOR_SERVICE` binding (both wrangler environments and `INBOX_BINDINGS`) and vendor-service's consumer. D-166 item 14 still stands; only its timing moves.
-  11. **A `final_price` approval acts only on a higher price (M1):** the link's `amountCents` is exactly the extra and present only when the price is higher; a link without one takes no PIN (`verifyPin` INVALID_TRANSITION, a new code for that method), and the page never asks for it. order-booking acts on `pin.verified` (purpose `final_price`) only when `amountCents` equals the current revision's `extraCents` and the summary hash matches; otherwise it drops it.
-  12. **Revisions and single use (M2):** minting a `final_price` link voids that booking's earlier `final_price` links (auth-security, its Task 3 PR). `resolveLink`'s `LinkView` gains optional `summaryHash`, so the page compares it with `getFinalQuote`'s and shows "this price was replaced" without the PIN or an answer. Once a price is answered, or its wait ends, order-booking uses the link up through a new internal auth-security method, `consumeSecureLinks({userId, purpose: final_price, refType: booking, refId, idempotencyKey})` (order-booking only; approved as part of D-166 item 18), so the page and `verifyPin` answer LINK_USED. Rejected in part: "after the 24-hour wait ends `verifyPin` answers INVALID_TRANSITION" cannot be done in auth-security, which does not know order-booking's wait (it can end sooner, at D-165's hold deadline); the link is used up instead (LINK_USED), and past its 24 hours it is LINK_EXPIRED; order-booking also drops a late `pin.verified`.
-  13. **The `final_price` link's rules (M3):** 24 hours; single use (item 12); never made for a frozen account (ACCOUNT_FROZEN, as `pin_approve`; the PIN states still do not refuse it, so the customer can decline); after any answer Dovo texts "Done. Not you? Tap here" (D-079 item 2).
-  14. **Smaller fixes (L1 to L8):** the template's `work` optional, up to 500 characters as the notes; `submitFinalQuote.notes` refuses a web address (StoreName's rule) or a phone number (a run of 7 or more digits with only spaces, hyphens or brackets between, or `416.555.1234`; StoreName's count of every digit was not reused, as it refuses notes with prices such as "$120.50, labour $300.00"); the wallet refuses `final_extra` with UNAVAILABLE until its PR; `final_price` and `late_cancel` links are a booking's only; `late_cancel` never asks for the first-spend code; `cancel`'s `cancelUrl` is texted by our code and dropped by mcp-connector-service; `booking.done`'s call-out-only wording says staff follow up with the pro and promises the customer no contact; docs/ALGORITHMS.md §8's paid-cancellation binding now names the amount kept (D-052).
+- **Review of PR #127** (Fable, 2026-12-08, checked against the code; each decided under the owner's standing instruction of 2026-12-08 (recommended option)): 10. **vendor-service's consumer line moves out of this PR (H1):** the three booking events keep their consumers here. A producer's publisher holds every event whose named consumers are not all bound, so the line lands in vendor-service's Task 3 PR in one merge with order-booking's `TO_VENDOR_SERVICE` binding (both wrangler environments and `INBOX_BINDINGS`) and vendor-service's consumer. D-166 item 14 still stands; only its timing moves. 11. **A `final_price` approval acts only on a higher price (M1):** the link's `amountCents` is exactly the extra and present only when the price is higher; a link without one takes no PIN (`verifyPin` INVALID_TRANSITION, a new code for that method), and the page never asks for it. order-booking acts on `pin.verified` (purpose `final_price`) only when `amountCents` equals the current revision's `extraCents` and the summary hash matches; otherwise it drops it. 12. **Revisions and single use (M2):** minting a `final_price` link voids that booking's earlier `final_price` links (auth-security, its Task 3 PR). `resolveLink`'s `LinkView` gains optional `summaryHash`, so the page compares it with `getFinalQuote`'s and shows "this price was replaced" without the PIN or an answer. Once a price is answered, or its wait ends, order-booking uses the link up through a new internal auth-security method, `consumeSecureLinks({userId, purpose: final_price, refType: booking, refId, idempotencyKey})` (order-booking only; approved as part of D-166 item 18), so the page and `verifyPin` answer LINK_USED. Rejected in part: "after the 24-hour wait ends `verifyPin` answers INVALID_TRANSITION" cannot be done in auth-security, which does not know order-booking's wait (it can end sooner, at D-165's hold deadline); the link is used up instead (LINK_USED), and past its 24 hours it is LINK_EXPIRED; order-booking also drops a late `pin.verified`. 13. **The `final_price` link's rules (M3):** 24 hours; single use (item 12); never made for a frozen account (ACCOUNT_FROZEN, as `pin_approve`; the PIN states still do not refuse it, so the customer can decline); after any answer Dovo texts "Done. Not you? Tap here" (D-079 item 2). 14. **Smaller fixes (L1 to L8):** the template's `work` optional, up to 500 characters as the notes; `submitFinalQuote.notes` refuses a web address (StoreName's rule) or a phone number (a run of 7 or more digits with only spaces, hyphens or brackets between, or `416.555.1234`; StoreName's count of every digit was not reused, as it refuses notes with prices such as "$120.50, labour $300.00"); the wallet refuses `final_extra` with UNAVAILABLE until its PR; `final_price` and `late_cancel` links are a booking's only; `late_cancel` never asks for the first-spend code; `cancel`'s `cancelUrl` is texted by our code and dropped by mcp-connector-service; `booking.done`'s call-out-only wording says staff follow up with the pro and promises the customer no contact; docs/ALGORITHMS.md §8's paid-cancellation binding now names the amount kept (D-052).
 - **Status:** Approved under the standing instruction; contract built (branch `claude/bookings-pr1-contracts`), behaviour not built.
 
 - **Item 10 amended (2026-12-08, the owner's standing instruction of 2026-12-08, recommended option):** order-booking's `TO_VENDOR_SERVICE` producer binding ships first, in its own PR (#131), instead of in one merge with the contract line and vendor-service's consumer. Binding before naming is the safe order under the publisher rule: an unused binding routes nothing, while a named consumer without a binding holds the event. Its unit test also checks each binding's queue is `heydovo-<env>-<consumer>` (from #131's review).
 
 ### D-170 auth-security's booking links (Task 3 PR 3b): readings the contract left open (2026-12-08)
+
 - **Question:** building `final_price`, `late_cancel` and `consumeSecureLinks` in auth-security-service (D-166 items 17, 18; D-169 items 4, 11 to 13) met points the contract notes do not settle.
 - **Decision** (the owner's standing instruction of 2026-12-08 (recommended option), each taken by Claude while the owner was away; for the owner to confirm):
   1. **A late cancel's PIN records no approval.** `pin.verified` needs an `approvalId`, so one is made, but no `pin_approvals` row is written: nothing is held or redeemed (D-169 item 4), so the wallet's `redeemApproval` can never turn a late cancel's PIN into a card hold. order-booking acts on the event alone.
@@ -1796,6 +1946,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Built (branch `claude/bookings-pr3b-auth-links`); for the owner to confirm items 1 to 5 and 9 to 12; M3 (item 4) closed by item 12 (branch `claude/auth-consume-idempotency`, on migration 0042).
 
 ### D-171 vendor-service keeps a paid slot (Task 3 PR 3c): readings D-166 left open (2026-12-08)
+
 - **Question:** building vendor-service's part of trades bookings (D-166 items 11, 14, 20, 22; the design doc's order of work item 3) needed these choices that neither D-166, D-169 nor the design doc settle.
 - **Decision** (the owner's standing instruction of 2026-12-08 (recommended option), each taken by Claude while the owner was away; for the owner to confirm):
   1. **`booking.confirmed`** books the slot with the event's vendor, start and end only while that slot still names the booking (held, its hold lapsed or not, or already booked). A slot that names no such booking (freed, or held by another booking) is left as it is, the event is recorded and acked, and vendor-service logs `booking_slot_not_held` at error for ops; order-booking refunds a payment that arrives for an ended booking (its PR 4). Retrying would not help, so it is not retried. **For the owner to confirm (review F2):** a log line alone alerts no one (no ops alert reads it yet), and a confirm arriving here means two paid bookings may share a pro; order-booking PR 4's synchronous check that it still holds the slot before BOOKED or capture is what prevents it (docs/PENDING.md).
@@ -1809,6 +1960,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Approved under the standing instruction; built on branch `claude/bookings-pr3c-vendor-service` (services/vendor-service/CLAUDE.md "Trades bookings, Task 3"). Must not merge before order-booking's `TO_VENDOR_SERVICE` (#131) is deployed.
 
 ### D-172 The link-consumptions table and the calendar-slot index (infra/db, 0042 and 0043) (2026-12-08)
+
 - **Question:** D-170 item 4 left open (the PR 3b review's M3) that `consumeSecureLinks` keeps no record of its key, so a retry delivered after a revised price was minted uses up the revised page too; storing the key needs a migration. PR 3c's review asked for an index on `vendors.calendar_slots (booking_id)`. The table's exact shape was not settled.
 - **Decision** (the owner's standing instruction of 2026-12-08 (recommended option), each taken by Claude while the owner was away; for the owner to confirm):
   1. **`authsec.link_consumptions`, keyed per user:** primary key `(user_id, idempotency_key)`, as every authsec key is scoped to its owner (`staff_id`, `phone_e164`, `issued_by`); the key's shape is authsec's (`^[A-Za-z0-9._:-]{8,128}$`). One user's key never answers for another.
@@ -1816,14 +1968,11 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
   3. **Read and add only, for the service:** RLS forced; two policies for `svc_auth_app` as actor kind `system` (select, insert); UPDATE and DELETE revoked from `svc_auth_app`, so the service can never change or remove a kept answer. Stricter than `command_signals`, whose runtime role may delete old rows. The owner role `svc_auth_owner` keeps its owner's rights, but with RLS forced and no policy of its own it changes no row today; a future retention job would get its own policy then. No other role has any right (pgTAP checks the table's ACL exactly).
   4. **No retention now:** like the other key tables, "retention is a later job, §22".
   5. **The index:** `vendors.calendar_slots_booking` on `booking_id` where it is set (a free slot has none), not unique (the schema does not say one booking holds one slot).
-- **Review of PR #134** (Fable, 2026-12-08, nothing blocking; each checked against the code and decided under the owner's standing instruction of 2026-12-08 (recommended option)):
-  6. **Claim the key atomically with ending the links (M1):** the follow-up's `consumeSecureLinks` ends the links and then does a plain insert of the key in the same transaction (or takes a `pg_advisory_xact_lock` on (user, key) before reading). A same-key call racing the first gets 23505 and rolls back its own UPDATE, then replays the stored answer. `on conflict do nothing` after the UPDATE is refused: the losing call would already have used up a revised link minted in between.
-  7. **One key per consume occasion (M2):** order-booking derives it as `consume:<bookingId>:<revision>`, so revision 2's consume is never answered with revision 1's count; the contract note says so the next time it is touched.
-  8. **Same key, other booking:** answer the stored `consumed`, touch no link, log the mismatch (ids only). An `IDEMPOTENCY_KEY_REUSED` error would be a contract change: left for the owner.
-  9. **Docs and tests (L1, L2):** the table's row in docs/RLS_POLICIES.md (under D-052); a pgTAP assertion on the exact ACL (`svc_auth_owner` and `svc_auth_app=ar` only), proved by mutation.
+- **Review of PR #134** (Fable, 2026-12-08, nothing blocking; each checked against the code and decided under the owner's standing instruction of 2026-12-08 (recommended option)): 6. **Claim the key atomically with ending the links (M1):** the follow-up's `consumeSecureLinks` ends the links and then does a plain insert of the key in the same transaction (or takes a `pg_advisory_xact_lock` on (user, key) before reading). A same-key call racing the first gets 23505 and rolls back its own UPDATE, then replays the stored answer. `on conflict do nothing` after the UPDATE is refused: the losing call would already have used up a revised link minted in between. 7. **One key per consume occasion (M2):** order-booking derives it as `consume:<bookingId>:<revision>`, so revision 2's consume is never answered with revision 1's count; the contract note says so the next time it is touched. 8. **Same key, other booking:** answer the stored `consumed`, touch no link, log the mismatch (ids only). An `IDEMPOTENCY_KEY_REUSED` error would be a contract change: left for the owner. 9. **Docs and tests (L1, L2):** the table's row in docs/RLS_POLICIES.md (under D-052); a pgTAP assertion on the exact ACL (`svc_auth_owner` and `svc_auth_app=ar` only), proved by mutation.
 - **Status:** Built (branch `claude/migrations-link-consumptions`; pgTAP 42 and 43); the auth-security PR that uses the table is next (docs/PENDING.md). "Database (staging)" applies both before it deploys.
 
 ### D-173 order-booking keeps a booking safe (Task 3 PR 4, "order-booking A"): readings D-166 and D-171 left open (2026-12-08)
+
 - **Question:** building order-booking's safety half of trades bookings (the design doc's "A: safety"; PR #133 review F1, F2 and F8; D-165 for bookings; erasure) needed these choices that D-165, D-166, D-169 and D-171 do not settle.
 - **Decision** (the owner's standing instruction of 2026-12-08 (recommended option), each taken by Claude while the owner was away; for the owner to confirm):
   1. **The hold is keyed per attempt** (`{bookingId}:slot:{uuidv7}`), for each YES and for the check before BOOKED, so each extends the hold and none replays a stored "held". A repeat of a YES's own key (D-164) still holds nothing. After a mint that failed for an unknown reason (UNAVAILABLE) the hold is not released: it lapses in 35 minutes, and a later YES holds again.
@@ -1846,6 +1995,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Built (branch `claude/bookings-pr4-ob-safety`; services/order-booking-service/CLAUDE.md "Order-booking A"); for the owner to confirm items 1 to 10. Amended the same day after the PR #136 review (items 2, 3, 5, 6, 9), after its second review (items 3, 9 and 10, branch `claude/ob-safety-followup`, PR #138; docs/ENV.md's row brought in line under D-052), and after PR #138's review (F2, F4, F5 in items 3 and 10).
 
 ### D-174 The wallet's final extra for trades bookings (Task 3, wallet PR): readings D-166 and D-169 left open (2026-12-08)
+
 - **Question:** building `final_extra` in wallet-payments-service (D-166 items 2, 3, 4, 12; D-169 item 5; the design doc's wallet item) needed these choices that neither the decisions nor the contract settle. D-173 is order-booking A's (PR #136), so this is D-174.
 - **Decision** (the owner's standing instruction of 2026-12-08 (recommended option), each taken by Claude while the owner was away; for the owner to confirm):
   1. **Commission on the final pre-tax total, to the cent.** Each part keeps its own capture and splits (no contract change). For a booking, a part's commission must be §3's rounding of the rate on the pre-tax subtotals of every part already charged plus this one, less the commission those parts already took. So the booking's total commission is 8% of the final pre-tax total, whichever part is charged first; charged alone, two parts could be a cent apart (7001 and 56: 560 + 4, against 565 on 7057). Orders are unchanged. Two parts charged at the very same moment would each round alone (at most a cent); order-booking charges them in turn, so no lock was added.
@@ -1855,15 +2005,11 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
   5. **The difference link's capture follows the 5-day rule unchanged:** with the slot passed (order-booking passes `slotEndsAt`), it is an authorisation captured with the booking; with no slot named, charged at once.
 - **Found in the real run, open for the owner:** Stripe refuses a charge under CAD $0.50, so a final price less than 50 cents above the approved amount cannot be held or linked (`hold` answers INSUFFICIENT_FUNDS; `createPaymentLink` UNAVAILABLE, as its CONFLICT is not a declared error). order-booking's PR C must not ask for one: absorb it, or round the extra up to 50 cents with the customer's consent [CONFIRM owner] (docs/PENDING.md).
 - **Not built here:** D-166 item 8's declined off-session charge (a pay link, an ops alert, the trade paid on collection): its wallet side needs a link for a part whose card hold is still held after the failed charge, its own change (docs/PENDING.md).
-- **Review of PR #137** (Fable money review, 2026-12-08: one Medium, the rest Low; each checked against the code and decided under the owner's standing instruction of 2026-12-08 (recommended option)):
-  6. **One approval, one hold (F1, Medium; reproduced on the real stack).** auth-security answers the same approval and key with the same yes and binds no part, so the call-out's approval and key sent again as `part: final_extra` placed a second hold. A part other than `order` now redeems under its own key, `<part>:<sha256 of the caller's key>` (within the contract's 128 characters), so that call is APPROVAL_INVALID and one hold stays. The order's key is unchanged, so an order retry in flight across the deploy still finds its yes. A `delivery_extra` retry whose first try redeemed but never committed, made across the deploy, is refused (APPROVAL_INVALID, fails closed, needs a new approval): a narrow window on staging only. Binding the part or purpose inside `redeemApproval` is a contract and auth-security change, for the owner (docs/PENDING.md).
-  7. **Under Stripe's minimum.** A `final_extra` hold or link under 50 cents is VALIDATION_FAILED before the approval is spent or Stripe is asked (`STRIPE_MIN_CENTS`). What order-booking does with such an extra (absorb it, or round it up with consent) stays the owner's [CONFIRM]. Other parts are unchanged: a `delivery_extra` under 50 cents still reaches Stripe and is refused there (docs/PENDING.md).
-  8. **A declined off-session charge is logged (F4).** When `chargeOffSession` answers CONFLICT (a decline, the card gone, not paid), it logs at error `offsession_declined` with the hold id only. D-166 item 8 (a pay link, the trade paid on collection) is a production gate for bookings, and order-booking's PR C must treat a booking capture's CONFLICT as "alert staff, not DONE" (docs/PENDING.md).
-  9. **Test gaps (F5):** a `final_extra` card binding that sends a card and refuses another; a second extra refused before its approval is spent; "orders unchanged" made to fail under the booking rule (an order whose parts round differently together). Each of the review's mutants now fails a test: the unscoped redeem key, both minimums, the log, the booking rule applied to orders or dropped, points on bookings, the card unbound, the live-part pre-check, points on a final extra.
-  10. **For PR C (F3):** snapshot the commission rate per booking across its parts, and capture the parts one after the other (docs/PENDING.md).
+- **Review of PR #137** (Fable money review, 2026-12-08: one Medium, the rest Low; each checked against the code and decided under the owner's standing instruction of 2026-12-08 (recommended option)): 6. **One approval, one hold (F1, Medium; reproduced on the real stack).** auth-security answers the same approval and key with the same yes and binds no part, so the call-out's approval and key sent again as `part: final_extra` placed a second hold. A part other than `order` now redeems under its own key, `<part>:<sha256 of the caller's key>` (within the contract's 128 characters), so that call is APPROVAL_INVALID and one hold stays. The order's key is unchanged, so an order retry in flight across the deploy still finds its yes. A `delivery_extra` retry whose first try redeemed but never committed, made across the deploy, is refused (APPROVAL_INVALID, fails closed, needs a new approval): a narrow window on staging only. Binding the part or purpose inside `redeemApproval` is a contract and auth-security change, for the owner (docs/PENDING.md). 7. **Under Stripe's minimum.** A `final_extra` hold or link under 50 cents is VALIDATION_FAILED before the approval is spent or Stripe is asked (`STRIPE_MIN_CENTS`). What order-booking does with such an extra (absorb it, or round it up with consent) stays the owner's [CONFIRM]. Other parts are unchanged: a `delivery_extra` under 50 cents still reaches Stripe and is refused there (docs/PENDING.md). 8. **A declined off-session charge is logged (F4).** When `chargeOffSession` answers CONFLICT (a decline, the card gone, not paid), it logs at error `offsession_declined` with the hold id only. D-166 item 8 (a pay link, the trade paid on collection) is a production gate for bookings, and order-booking's PR C must treat a booking capture's CONFLICT as "alert staff, not DONE" (docs/PENDING.md). 9. **Test gaps (F5):** a `final_extra` card binding that sends a card and refuses another; a second extra refused before its approval is spent; "orders unchanged" made to fail under the booking rule (an order whose parts round differently together). Each of the review's mutants now fails a test: the unscoped redeem key, both minimums, the log, the booking rule applied to orders or dropped, points on bookings, the card unbound, the live-part pre-check, points on a final extra. 10. **For PR C (F3):** snapshot the commission rate per booking across its parts, and capture the parts one after the other (docs/PENDING.md).
 - **Status:** Built (branch `claude/bookings-wallet-final-extra`; services/wallet-payments-service/CLAUDE.md "The final extra"). No contract change, no migration.
 
 ### D-175 The owner's 40 craft rules for every interface (2026-12-08)
+
 - **Who decided:** the owner, in chat on 2026-12-08, including both rulings below.
 - **Decision:** every Hey Dovo interface follows the owner's 40 craft rules in docs/design/CRAFT_RULES.md, beside the 20 design laws (D-168). There are 10 detail rules, 10 motion rules and 20 typography, colour and layout rules. Every render critique checks a screen against both lists before the owner sees it.
 - **The owner's rulings on clashes with the brand rules:**
@@ -1878,6 +2024,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Adopted for new work. Existing screens are brought in line when next touched.
 
 ### D-176 The vendor portal's sign-in, rebuilt: the owner's choice of 2026-12-08: Uber's sign-in pattern (2026-12-08)
+
 - **Question:** the owner found slice 1's sign-in (D-167) poor. The owner first chose an Intercom split screen with Uber's one-question steps, then changed the direction the same night: **Uber's sign-in pattern only** (Refero flow 442, screens 01-04), no split screen and no illustration panel. D-175 is the craft rules (PR #140), so this is D-176.
 - **Decision** (the owner, 2026-12-08; built in apps/vendor-portal only):
   1. **Look:** a slim ink bar with the wordmark and the language switch; below it one narrow centred column (25 rem) on white with nothing else: the step's one plain question as the Funnel Display heading, a visible label, one large soft-filled field, one full-width lime button (the only lime), and the support line. No sketch, no side panel, no mascot. Uber's pattern, never its logo, copy, colours or exact styling.
@@ -1892,13 +2039,48 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Built (branch `claude/vendor-portal-signin-redesign`).
 
 ### D-177 While bookings are off, Dovo does not offer trades (2026-12-08)
+
 - **Who decided:** the owner, in chat on 2026-12-08 ("3 yes"), answering the PENDING item from PR #138: with `BOOKINGS_LIFECYCLE_ENABLED` off, the agent still offered trades and only the draft answered UNAVAILABLE.
 - **Decision:** agent-orchestrator gets its own flag, `BOOKINGS_ENABLED` (`"false"` by default, `"true"` for staging, production off until bookings launch, the same as order-booking's flag). Off: `search_services` and `create_booking_draft` are not given to the model and are refused as `unknown_tool` if called anyway; the prompt (`2026-12-08.2`) no longer says Dovo books tradespeople, and rule 13 says booking is not available yet and coming soon, with no booking details taken. `confirm_booking`, `track` and `cancel` stay, for any booking made before. The prompt hash recorded in `agent.prompt_versions` is of the text the flag shapes.
 - **Status:** Built (agent-orchestrator). Turning bookings on in production means both flags, order-booking's first.
 
+### D-178 No blue on the website and the secure pages; see-through borders; menu items never underline (2026-12-08)
+- **Question:** D-175's open questions 1 to 3 (blue on the website and the secure pages, the border token, text on lime), and a bug the owner found: the website's footer, header and channel links underline on hover. D-177 is taken (PR #142), so this is D-178.
+- **Who decided:** the owner, in chat on 2026-12-08, approving Claude's recommendations.
+- **Decision:**
+  1. **No blue anywhere: the website and the secure pages too**, as the vendor portal already does (D-167). The blue roles in packages/ui become ink: `--color-wayfinding` and `--color-wayfinding-strong` are ink, white in the dark set; `--color-link-on-dark` is white. Astryx's accent and focus ring follow, and the theme also points Astryx's other blue defaults (accent wash, info status, its blue-tinted neutrals, hover and pressed overlays, shadow colour) at ink, the brand's greys or neutral black. Links in running text stay underlined (WCAG 1.4.1: colour alone cannot mark a link); the focus ring is ink, white on dark surfaces. The light blue `--color-tint` and `--color-message` (`#E6F1FF`) become the soft grey `#EFEFEF` (`--color-soft`, already in the palette; the vendor portal's choice in D-167), so no new hue. The token names stay, so the apps' CSS works unchanged.
+  2. **Borders are see-through.** The light `--color-hairline` (Astryx's `--color-border`) is `rgba(0, 0, 0, 0.14)`: over white it lands exactly on the old `#DBDBDB` (255 × 0.86 = 219), and it blends over any fill. Dark mode was already alpha.
+  3. **The lime button keeps its near-black ink text** (D-155). Nothing changes.
+  4. **Menu, nav and action items never underline**, at rest or on hover: the header's links (packages/ui), the website's footer, channel row, "How it works" text link, `/start`'s language link and legal links, and the secure pages' Vault actions ("Make default", "Remove") and footer. Their hover is a quiet colour change (to `--color-text-muted`, or to ink from muted) over 150 ms ease-out, on fine pointers only (`@media (hover: hover) and (pointer: fine)`). Underline stays only for links inside running text.
+  5. **Buttons in sentence case** (CRAFT_RULES T8, the owner's correction of 2026-12-08, extending D-176's to every button): the theme's button and the website's dark pill drop `text-transform: uppercase` and the wide tracking; labels in the code are already sentence case ("Text Dovo", "Ask Dovo"). Button text is 15 px in the 44 px button and 16 px in the 48 px one (D-176).
+- **Left for the owner** (docs/PENDING.md): the example iPhone on the website keeps iOS's own blue for suggested replies and the back chevron, as it keeps iOS's green bubbles (D-155); the channel icons (`icon-text-72.webp`, `icon-call-72.webp`) still carry blue pixels in their image files (the secure pages' sketches are drawn in greys, `filter: grayscale(1)`, as the portal's). The no-blue checks skip the iPhone and do not read image pixels.
+- **Status:** Built (packages/ui, apps/website, apps/secure-pages; one PR each).
 
+### D-179 Order-booking B, the pro's steps (Task 3 item 5): readings the spec left open (2026-12-08)
+
+- **Question:** building the pro's steps through the vendor door (`updateBookingStatus`: on the way, started, the customer's no-show; the design doc's item 5) and staging's auto-advance for the seed plumber needed choices that D-166, D-169, D-171, D-173 and the design doc leave open.
+- **Decision** (the owner's standing instruction of 2026-12-08 (best fit), each taken by Claude while the owner was away; for the owner to confirm):
+  1. **The door:** `updateBookingStatus` on AgentApi (text) and WebApi (portal), as every other vendor action, behind `BOOKINGS_LIFECYCLE_ENABLED` (off: NOT_FOUND before anything is read, as a booking's `cancel`). The change is the vendor's, under the vendor's own RLS (0033's `bookings_update`, `status_events_insert`), with the staff member and door on its status event (0029 `status_events_vendor`); keyed (rule 9); a trade not approved is FORBIDDEN, another trade's booking NOT_FOUND, and a step out of order INVALID_TRANSITION with the state now, the ref, and who got there, how and when, as an order's.
+  2. **Where each step starts** (amended after PR #148 review M1, M2, L3): ON_THE_WAY from BOOKED, and no earlier than 2 hours before the slot's start (`SET_OFF_WINDOW_MS`; INVALID_TRANSITION before, at that millisecond allowed), so a no-show cannot be claimed days ahead without travelling; STARTED from ON_THE_WAY (no clock rule); NO_SHOW from ON_THE_WAY only, once 15 minutes (`NO_SHOW_GRACE_MINUTES`) have passed from the later of the slot's start and the pro's arrival (at that millisecond, not before; INVALID_TRANSITION before; D-166 item 7); VENDOR_CANCELLED from BOOKED or ON_THE_WAY; DONE never (D-166 item 22).
+  3. **The no-show's details** (amended after PR #148 review M1, M2): `noShow` is required (VALIDATION_FAILED without it, as D-169 item 2 says); `arrivedAt` must be no earlier than the pro's set-off (the ON_THE_WAY status event) and no earlier than 2 hours before the slot (a set-off recorded before the window rule), and no later than now, otherwise VALIDATION_FAILED. A no-show keeps the customer's money, so it is marked only in the portal (`via: "portal"`): every text door (SMS, RCS, WhatsApp) and a link are FORBIDDEN until a one-tap link with its token exists for it (D-074; docs/PENDING.md).
+  4. **The no-show's money (D-166 item 6):** nothing back; the whole total charged through the wallet's existing `capture`, once, under `{bookingId}:capture`, after the commit (the sweep retries a failure; a hold the wallet has not reported yet, `hold.created`, is waited for). The splits: the call-out to the pro less commission (the booking's rate, on the call-out), the call-out's tax remitted by the pro as a store remits its items' tax (§3 [CONFIRM accountant]), the service fee and its tax kept by Hey Dovo. No points (the wallet earns none on bookings). The slot stays booked (D-171 item 3).
+  5. **The pro's own cancel** (D-173 item 5 sends it here): VENDOR_CANCELLED, everything back as `vendor_declined` under the booking's one refund key, `booking.cancelled` by the vendor (its envelope names the staff member), then the slot released after the commit, as a cancel's. Amended after PR #148 review L3: the portal only, as the no-show (item 3); every text door and a link FORBIDDEN until the one-tap link exists (a faked text would cancel a customer's booking; docs/PENDING.md).
+  6. **No ETA from the vendor door:** the spec says "on the way (with ETA)", but `updateBookingStatus`'s input has no ETA field. The contract was not changed (out of this PR's scope; docs/PENDING.md): `booking.on_the_way`'s optional `etaAt` is sent only by staging's auto-advance, which knows when it will start. 0039's `set_off_at`, `eta_at` and `arrived_at` are not written yet: BOOKING_SAVE_SQL runs verbatim in pgTAP 33 (infra/db), so adding them is its own change; until then the set-off is the ON_THE_WAY status event's time and the arrival is in `booking.no_show` (docs/PENDING.md).
+  7. **Staging's seed plumber (D-166 item 10):** it is already on `AUTO_ACCEPT_VENDOR_IDS` (staging only, refused in production, ignored elsewhere; D-141), so that list together with `BOOKINGS_LIFECYCLE_ENABLED` is the flag; no new variable. Set off 5 minutes after BOOKED, and no earlier than 2 hours before the slot as any pro (item 2; it waits quietly until then; PR #148 review M1), with an ETA 5 minutes on, started 5 minutes after setting off (measured from the booking's last change), each through the same `updateBookingStatus` path under its own key (`{bookingId}:auto-ON_THE_WAY`, `{bookingId}:auto-STARTED`); started only after its own set-off, never a person's; only while vendor-service says the trade is approved; never a no-show or a cancel. 5 minutes rather than the shops' 2, so the owner can still try the free cancel while BOOKED and see the late one while on the way. The final price is order-booking C's: until then an auto-advanced booking waits in STARTED (and from 6 days the hold deadline logs it hourly as not cancellable).
+- **Not needed:** no migration and no contract change.
+- **Status:** Built (branch `claude/bookings-ob-b`; services/order-booking-service/CLAUDE.md "Order-booking B"); items 2, 3, 5 and 7 amended after the PR #148 review (M1, M2, L3); for the owner to confirm items 1 to 7.
 ### D-180 The vendor portal's onboarding and home follow GlossGenius (the owner's pick, 2026-12-08)
 - **Question:** which flow the vendor portal's sign-up, setup and home follow.
 - **Decision (the owner, 2026-12-08):** GlossGenius (Refero site 830): a short one-question-per-screen questionnaire after sign-up, then a "Get started" home with a progress count, one card per setup step, and each step as a full-screen wizard with Back, Skip and Next, ending on a success screen that offers the next step. After approval the home is the orders-first home already designed.
 - **How it was applied (Claude, by the owner's standing instruction of 2026-12-08, best fit):** four steps (business details and documents, where and when, catalogue or services, payouts); the services step suggests from a fixed list per trade kind, never a model; no card is asked for at sign-up; the D-167 theme is unchanged (no blue, lime only on the one next step). Details: docs/design/VENDOR_PORTAL.md, "Onboarding and Home".
 - **Widened (the owner, 2026-12-08, same day):** not just onboarding: every GlossGenius flow (58, ids 9925 to 9987) is followed closely, screen for screen, and tailored to Hey Dovo: the app shell, page header, side drawer, confirm modal, toast, empty state, wizard, success screen, settings tabs and the unsaved-changes bar. The mapping, the menu, every page with its copy, the gaps and eight decisions taken by best fit (light sidebar; Jobs calendar behind BOOKINGS_ENABLED; no Customers page, store site or referral; Close your store later; two sign-up questions; vendor settings only where ALGORITHMS allows; no projected sales): docs/design/VENDOR_PORTAL_GLOSSGENIUS.md.
+### D-181 Step 17 lands: the overnight choices, migration 0044, its bindings (2026-12-08)
+- **Who decided:** Claude, under the owner's standing instruction of 2026-12-08 (best fit), landing step 17 (notification-service) on the default branch. Each item follows a decision already logged where one exists.
+- **Decision:**
+  1. The step-17 choices in docs/overnight/step-17-decisions.md are taken as made (Recommended in each case), including the button id `va:<token>:<action>` (decision 5: WhatsApp needs a different id per button; the `va:<token>` prefix still masks the token), the 12-month retention of the log (decision 10, [CONFIRM] with the owner's §22 numbers) and quiet hours 21:00–08:00 (decision 11, [CONFIRM]). docs/ALGORITHMS.md §17, `ButtonToken` and agent-orchestrator's parser follow decision 5 in their own changes.
+  2. The contract changes are those D-125 item 1 approved with step 17: `itemsLine?` on `order.confirmed`, notification-service consuming `order.accepted` and `order.declined`, `locale?` on `getAlertRecipients`, `EMAIL_TEMPLATES` (with `email.pin_reset`), notification-service as a caller of `createVendorActionLink`, and the portal's `savePushSubscription`, `deletePushSubscription`, `getPreferences` and `setPreference` on `VendorPortalApi`. Their routes are generated in api-gateway, so its binding `NOTIFICATION_VENDOR_PORTAL` lands in the same change; on staging it joins `STAGING_OPTIONAL` and `NOT_ON_STAGING` (D-143 item 1's pattern) until notification-service is deployed there and the binding is added.
+  3. The migration was numbered 0031 on the step-17 branch but never merged or applied anywhere (the staging database job runs only from the default branch), and 0031 went to vendor-service. It lands as 0044_notify.sql with pgTAP 44, holding also the third pass's `push_subscriptions`, `preferences` (the vendor's own rows) and `email_suppressions` (system only).
+  4. infra/bindings/allow-list.json: notification-service may use Email Service's `send_email` (D-076; it is the only security-email sender) and its `VendorPortalApi` is bound by api-gateway alone.
+  5. The bounce source is Email Service's event subscription to a Queue (D-130 item 3); a hard bounce or a complaint suppresses the address by its keyed hash only.
+  6. New behaviour ships off: `NEW_ORDER_ALERTS`, `PIN_RESET_EMAIL` and `READY_PROMPTS` default `off`, and their auth-security links and tokens are fail-closed stand-ins until auth-security binds an entrypoint for this Worker.
+- **Status:** Approved; built in the step-17 changes (infra/bindings, packages/contracts with api-gateway, infra/db, notification-service, the staging deploy). Open: docs/PENDING.md "Step 17".

@@ -4,6 +4,7 @@ import { vendorTemplates } from "./vendor";
 
 export * from "./customer";
 export * from "./define";
+export * from "./email";
 export * from "./todo";
 export * from "./vendor";
 
