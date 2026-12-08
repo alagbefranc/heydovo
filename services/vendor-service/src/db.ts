@@ -225,6 +225,21 @@ export const SLOT_FIND_SQL = `select ${SLOT_COLUMNS} from vendors.calendar_slots
 export const SLOT_SQL = `select ${SLOT_COLUMNS} from vendors.calendar_slots where id = $1`;
 export const SLOT_RELEASE_SQL = `update vendors.calendar_slots set status = 'free',
   booking_id = null, hold_expires_at = null where id = $1 and status = 'held'`;
+// D-166 item 22: only while this booking holds it or has it booked, so a late release can never
+// free a slot another booking now holds.
+export const SLOT_RELEASE_BOOKING_SQL = `update vendors.calendar_slots set status = 'free',
+  booking_id = null, hold_expires_at = null
+  where id = $1 and booking_id = $2 and status in ('held', 'booked') returning id`;
+// `booking.confirmed`: a hold that still names the booking becomes booked, even past its expiry
+// (nobody took it meanwhile, or it would name another booking); a booked slot never expires.
+export const SLOT_BOOK_SQL = `update vendors.calendar_slots set status = 'booked',
+  hold_expires_at = null
+  where vendor_id = $1 and starts_at = $2 and ends_at = $3 and booking_id = $4
+    and status in ('held', 'booked') returning id`;
+// `booking.cancelled`: the event names only the booking.
+export const SLOT_FREE_BOOKING_SQL = `update vendors.calendar_slots set status = 'free',
+  booking_id = null, hold_expires_at = null
+  where booking_id = $1 and status in ('held', 'booked')`;
 
 /**
  * `listCandidates` (docs/ALGORITHMS.md §1, step 1): approved vendors of the kind, with the category
@@ -773,6 +788,20 @@ export function postgresTx(db: Queryable): Tx {
     slot: (id) => one(SlotRecord, SLOT_SQL, [id]),
     async releaseSlot(id) {
       await rows(SLOT_RELEASE_SQL, [id]);
+    },
+    releaseBookingSlot: async (id, bookingId) =>
+      (await rows(SLOT_RELEASE_BOOKING_SQL, [id, bookingId])).length > 0,
+    bookSlot: async (vendorId, startsAt, endsAt, bookingId) =>
+      (
+        await rows(SLOT_BOOK_SQL, [
+          vendorId,
+          startsAt.toISOString(),
+          endsAt.toISOString(),
+          bookingId,
+        ])
+      ).length > 0,
+    async freeBookingSlots(bookingId) {
+      await rows(SLOT_FREE_BOOKING_SQL, [bookingId]);
     },
 
     candidates: (q) =>

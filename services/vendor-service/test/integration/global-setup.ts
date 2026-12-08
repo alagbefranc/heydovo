@@ -56,6 +56,8 @@ export interface Seeded {
   tradeLocationId: string;
   slotStartsAt: string;
   slotEndsAt: string;
+  /** More free one-hour slots of the trade, a day apart, for the booking events (D-166 item 14). */
+  bookingSlotStarts: string[];
   /** Paused by Hey Dovo staff: its in-flight orders still need the pickup address. */
   pausedLocationId: string;
   /** Applied, not reviewed: no pickup address. */
@@ -286,6 +288,9 @@ export default async function setup(project: TestProject): Promise<() => void> {
       tradeLocationId: randomUUID(),
       slotStartsAt,
       slotEndsAt: new Date(Date.parse(slotStartsAt) + 3_600_000).toISOString(),
+      bookingSlotStarts: [1, 2, 3].map((day) =>
+        new Date(Date.parse(slotStartsAt) + day * 86_400_000).toISOString(),
+      ),
       pausedLocationId: randomUUID(),
       appliedLocationId: randomUUID(),
       unverifiedVendorId: randomUUID(),
@@ -333,7 +338,13 @@ export default async function setup(project: TestProject): Promise<() => void> {
         ('${ids.storeOwnerPhone}', '${owner}'), ('${ids.storeManagerPhone}', '${manager}'),
         ('+12045550102', '${linkOwner}');
       insert into vendors.calendar_slots (id, vendor_id, starts_at, ends_at) values
-        ('${randomUUID()}', '${ids.tradeVendorId}', '${ids.slotStartsAt}', '${ids.slotEndsAt}');
+        ('${randomUUID()}', '${ids.tradeVendorId}', '${ids.slotStartsAt}', '${ids.slotEndsAt}'),
+        ${ids.bookingSlotStarts
+          .map(
+            (start) =>
+              `('${randomUUID()}', '${ids.tradeVendorId}', '${start}', '${new Date(Date.parse(start) + 3_600_000).toISOString()}')`,
+          )
+          .join(",\n        ")};
     `);
 
     project.provide("integration", {

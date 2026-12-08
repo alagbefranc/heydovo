@@ -13,6 +13,18 @@
   "send_metrics": false,
   "workers_dev": false,
   "preview_urls": false,
+  // Our inbox (src/index.ts `queue`): the booking events that keep a paid slot (D-166 item 14) and
+  // the review events; what the consumer gives up on goes to our dead-letter queue.
+  "queues": {
+    "consumers": [
+      {
+        "queue": "heydovo-local-vendor-service",
+        "max_batch_size": 10,
+        "max_retries": 4,
+        "dead_letter_queue": "heydovo-local-vendor-service-dlq",
+      },
+    ],
+  },
   // The daily jobs: document expiry reminders and pauses, and retention (docs/ALGORITHMS.md §22).
   // 08:30 UTC is after midnight in every Canadian timezone (00:30 PST), so the UTC day the job
   // uses is already the local day everywhere: a document expires after its printed date, never on it.
@@ -41,6 +53,16 @@
       "name": "heydovo-vendor-service-staging",
       "workers_dev": false,
       "preview_urls": false,
+      "queues": {
+        "consumers": [
+          {
+            "queue": "heydovo-staging-vendor-service",
+            "max_batch_size": 10,
+            "max_retries": 4,
+            "dead_letter_queue": "heydovo-staging-vendor-service-dlq",
+          },
+        ],
+      },
       "triggers": { "crons": ["30 8 * * *"] },
       "vars": {
         "SERVICE_NAME": "vendor-service",
