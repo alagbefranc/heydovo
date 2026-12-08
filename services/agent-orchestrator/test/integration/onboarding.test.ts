@@ -53,6 +53,7 @@ function toolContext(phone: string, state = newState()): ToolContext {
     now: Date.now(),
     correlationId: uuidv7(),
     keyBase: `ao-it-${uuidv7()}`,
+    bookings: true,
     message: { from: "customer", seq: state.seq + 1, kind: "text", text: "x" },
     classify: () => Promise.resolve(undefined),
     profile: () =>

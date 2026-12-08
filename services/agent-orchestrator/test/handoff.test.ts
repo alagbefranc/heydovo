@@ -94,6 +94,7 @@ const turn = (state: ReturnType<typeof newState>, text: string, type: "text" | "
       log: silentLog,
       correlationId: uuidv7(),
       keyBase: "ao-unit",
+      bookings: true,
     },
   );
 

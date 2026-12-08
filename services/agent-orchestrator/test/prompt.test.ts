@@ -59,7 +59,7 @@ describe("prompt assembly", () => {
   });
 
   it("a summary withdrawn at the yes (slot taken, store or pro closed, item gone): nothing charged, never confirmed again, the draft step's offers", () => {
-    expect(PROMPT_VERSION).toBe("2026-12-08.1");
+    expect(PROMPT_VERSION).toBe("2026-12-08.2");
     const rule = systemPrompt("en")
       .split("\n")
       .find((line) => line.startsWith("19. "));
@@ -139,5 +139,20 @@ describe("prompt assembly", () => {
       { role: "user", content: "hi" },
     ]);
     expect(trimmed.map((m) => m.role)).toEqual(["user"]);
+  });
+});
+
+/** The owner's "yes" of 2026-12-08 (D-177): with bookings off, Dovo never offers trades. */
+describe("bookings off", () => {
+  it("says trades are not available yet and never names the booking tools' steps", () => {
+    for (const locale of ["en", "fr"] as const) {
+      const off = systemPrompt(locale, undefined, { kind: "ready" }, undefined, false);
+      expect(off).toContain("Booking tradespeople is not available yet");
+      expect(off).not.toContain("To book a tradesperson");
+      expect(off).not.toContain("book tradespeople (plumbers");
+      const on = systemPrompt(locale, undefined, { kind: "ready" });
+      expect(on).toContain("To book a tradesperson");
+      expect(off.length).toBeLessThan(on.length);
+    }
   });
 });

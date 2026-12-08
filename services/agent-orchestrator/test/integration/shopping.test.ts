@@ -47,6 +47,7 @@ function shopper(state = newState()): ToolContext {
     now: Date.now(),
     correlationId: uuidv7(),
     keyBase: `ao-it-${uuidv7()}`,
+    bookings: true,
     message: { from: "customer", seq: state.seq + 1, kind: "text", text: "garri" },
     classify: () => Promise.resolve(undefined),
     profile: () =>

@@ -106,13 +106,19 @@ export async function keyBaseFor(providerMessageId: string): Promise<string> {
   return `ao-${hex.slice(0, 40)}`;
 }
 
-let promptSha: Promise<string> | undefined;
-/** The SHA-256 of the system prompt's fixed text (agent.prompt_versions). */
-function promptSha256(): Promise<string> {
-  promptSha ??= crypto.subtle
-    .digest("SHA-256", new TextEncoder().encode(systemPrompt("en") + systemPrompt("fr")))
-    .then((d) => Array.from(new Uint8Array(d), (b) => b.toString(16).padStart(2, "0")).join(""));
-  return promptSha;
+const promptSha = new Map<boolean, Promise<string>>();
+/** The SHA-256 of the system prompt's fixed text (agent.prompt_versions), as the flag shapes it. */
+function promptSha256(bookings: boolean): Promise<string> {
+  const fixed = (l: "en" | "fr"): string =>
+    systemPrompt(l, undefined, undefined, undefined, bookings);
+  let sha = promptSha.get(bookings);
+  if (sha === undefined) {
+    sha = crypto.subtle
+      .digest("SHA-256", new TextEncoder().encode(fixed("en") + fixed("fr")))
+      .then((d) => Array.from(new Uint8Array(d), (b) => b.toString(16).padStart(2, "0")).join(""));
+    promptSha.set(bookings, sha);
+  }
+  return sha;
 }
 
 export class ConversationDO extends DurableObject<Env> {
@@ -203,6 +209,7 @@ export class ConversationDO extends DurableObject<Env> {
       log,
       correlationId: input.correlationId,
       keyBase,
+      bookings: config.BOOKINGS_ENABLED === "true",
     });
     const recorded = await this.record(outcome, input.correlationId, keyBase, started, log);
     if (!recorded && outcome.log?.handoff !== undefined) {
@@ -264,7 +271,7 @@ export class ConversationDO extends DurableObject<Env> {
     let conversationId = await this.conversationId();
     const db = this.db();
     try {
-      const sha = await promptSha256();
+      const sha = await promptSha256(this.config(correlationId).BOOKINGS_ENABLED === "true");
       const events = await db.transaction(async (tx) => {
         const at = new Date();
         // A new person on this number (D-135 item 3): the earlier one's row goes (with its logs
