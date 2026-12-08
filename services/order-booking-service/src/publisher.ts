@@ -23,17 +23,26 @@ export const INBOX_BINDINGS = {
   "notification-service": "TO_NOTIFICATION",
   "reviews-disputes-service": "TO_REVIEWS_DISPUTES",
   "user-service": "TO_USER_SERVICE",
+  "vendor-service": "TO_VENDOR_SERVICE",
 } as const;
 
-const PUBLISHED = { ...orderBookingEvents, ...privacyEvents };
+type EventDefs = Readonly<
+  Record<string, { producers: readonly string[]; consumers: readonly string[] }>
+>;
 
-/** Each event type this service publishes → the queues of its consumers (from the contracts). */
+const PUBLISHED: EventDefs = { ...orderBookingEvents, ...privacyEvents };
+
+/**
+ * Each event type this service publishes → the queues of its consumers (from the contracts; the
+ * event table is a parameter only so tests can name a consumer no contract names yet).
+ */
 export function routes(
   bindings: Readonly<Record<string, unknown>>,
+  events: EventDefs = PUBLISHED,
 ): Record<string, readonly QueueLike[]> {
   const out: Record<string, QueueLike[]> = {};
-  for (const [type, def] of Object.entries(PUBLISHED)) {
-    if (!(def.producers as readonly string[]).includes("order-booking-service")) continue;
+  for (const [type, def] of Object.entries(events)) {
+    if (!def.producers.includes("order-booking-service")) continue;
     const queues = def.consumers.map((consumer) => {
       const name = (INBOX_BINDINGS as Record<string, string | undefined>)[consumer];
       return name === undefined ? undefined : (bindings[name] as QueueLike | undefined);
