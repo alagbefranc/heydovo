@@ -34,7 +34,7 @@
 **Interfaces (Produces):**
 - `PinTx.findConsumption(userId: string, idempotencyKey: string): Promise<{ refId: string; consumed: number } | undefined>`
 - `PinTx.insertConsumption(row: { userId; idempotencyKey; purpose; refType; refId; consumed }): Promise<void>`: throws the driver's error (SQLSTATE 23505, constraint `link_consumptions_key`) when the key is taken.
-- `CONSUMPTION_SQL`, `CONSUMPTION_INSERT_SQL` exported from `src/db.ts`; `isKeyTaken(error): boolean` (23505 on `link_consumptions_key`).
+- `CONSUMPTION_SQL`, `CONSUMPTION_INSERT_SQL` exported from `src/db.ts`; `isConsumptionKeyTaken(error): boolean` (23505 on `link_consumptions_key`).
 
 - [ ] db.test.ts: both texts appear verbatim in 06; the recorder sees them with the right values.
 - [ ] Fake: an insert on a taken (user, key) throws `{ code: "23505", constraint: "link_consumptions_key" }`; rows roll back with the transaction.
