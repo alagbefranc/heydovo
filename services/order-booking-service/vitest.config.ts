@@ -9,7 +9,7 @@ const stagingTaxTable = unstable_readConfig(
 ).vars["TAX_RATES_UNCONFIRMED"];
 if (typeof stagingTaxTable !== "string") throw new Error("the staging block has no tax table");
 
-// Each environment's queue producer binding names, for test/publisher.test.ts.
+// Each environment's queue producers (binding name and queue), for test/publisher.test.ts.
 const producerBindings = Object.fromEntries(
   (["local", "staging"] as const).map((name) => [
     name,
@@ -18,7 +18,7 @@ const producerBindings = Object.fromEntries(
         { config: "./wrangler.jsonc", ...(name === "staging" ? { env: "staging" } : {}) },
         { hideWarnings: true },
       ).queues.producers ?? []
-    ).map((p) => p.binding),
+    ).map((p) => ({ binding: p.binding, queue: p.queue })),
   ]),
 );
 

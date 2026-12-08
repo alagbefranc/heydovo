@@ -8,7 +8,7 @@ import { INBOX_BINDINGS, routes } from "../src/publisher";
 // hold in the outbox, without the Docker-only bindings suite (test/bindings).
 const producers = JSON.parse(
   (env as unknown as Record<string, string>)["WRANGLER_PRODUCERS"] ?? "{}",
-) as Record<"local" | "staging", string[] | undefined>;
+) as Record<"local" | "staging", { binding: string; queue: string }[] | undefined>;
 
 const queue = (name: string) => ({
   name,
@@ -29,8 +29,19 @@ describe("the outbox publisher's inbox bindings", () => {
   it.each(["local", "staging"] as const)(
     "every INBOX_BINDINGS value is a queue producer in wrangler.jsonc (%s)",
     (name) => {
+      const bindings = (producers[name] ?? []).map((p) => p.binding);
       for (const binding of Object.values(INBOX_BINDINGS)) {
-        expect(producers[name], binding).toContain(binding);
+        expect(bindings, binding).toContain(binding);
+      }
+    },
+  );
+
+  it.each(["local", "staging"] as const)(
+    "every INBOX_BINDINGS value points at its consumer's own inbox, heydovo-%s-<consumer>",
+    (name) => {
+      for (const [consumer, binding] of Object.entries(INBOX_BINDINGS)) {
+        const producer = (producers[name] ?? []).find((p) => p.binding === binding);
+        expect(producer?.queue, binding).toBe(`heydovo-${name}-${consumer}`);
       }
     },
   );
