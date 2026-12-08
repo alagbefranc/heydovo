@@ -49,6 +49,13 @@ export function heroPhoto(group: Group | undefined): Photo {
 
 /** A flat object for a large empty, failure or success surface (decorative, alt=""). */
 export type ObjectName =
-  "calendar" | "checklist" | "clock" | "grocery-bag" | "storefront" | "takeout-bag" | "toolbox";
+  | "calendar"
+  | "checklist"
+  | "clock"
+  | "grocery-bag"
+  | "payout-envelope"
+  | "storefront"
+  | "takeout-bag"
+  | "toolbox";
 
 export const objectSrc = (name: ObjectName): string => `/setup/icons/${name}.webp`;

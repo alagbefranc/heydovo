@@ -19,14 +19,25 @@ export interface SetupStep {
   done: boolean;
   /** The step's wizard, when it is built; a step without one shows no button. */
   href: string | undefined;
-  /** The one next step (the lime button): the first open step that has a wizard. */
+  /** Kept on this device (steps 2 and 3 until their routes open, D-189): not done, not next. */
+  saved: boolean;
+  /** The one next step (the lime button): the first step neither done nor saved. */
   next: boolean;
 }
 
 /** The wizards built so far, relative to `/<lang>`. */
-const WIZARDS: Partial<Record<StepId, string>> = { business: "/setup/business" };
+const WIZARDS: Partial<Record<StepId, string>> = {
+  business: "/setup/business",
+  where: "/setup/where",
+  catalogue: "/setup/catalogue",
+  payouts: "/setup/payouts",
+};
 
-export function setupSteps(source: SetupSource, group?: Group): SetupStep[] {
+export function setupSteps(
+  source: SetupSource,
+  group?: Group,
+  saved: ReadonlySet<StepId> = new Set(),
+): SetupStep[] {
   const applied = source.kind !== "none";
   const done: Record<StepId, boolean> = {
     business: applied,
@@ -42,8 +53,14 @@ export function setupSteps(source: SetupSource, group?: Group): SetupStep[] {
   };
   const ids = portalOf(group).cards;
   // The one next step (lime) is the first open one, built or not: it still shows the way.
-  const nextId = ids.find((id) => !done[id]);
-  return ids.map((id) => ({ id, done: done[id], href: WIZARDS[id], next: id === nextId }));
+  const nextId = ids.find((id) => !done[id] && !saved.has(id));
+  return ids.map((id) => ({
+    id,
+    done: done[id],
+    href: WIZARDS[id],
+    saved: !done[id] && saved.has(id),
+    next: id === nextId,
+  }));
 }
 
 const BEFORE = new Set<VendorStatus>(["applied", "under_review", "rejected"]);
@@ -79,9 +96,19 @@ export function readApplication(answer: unknown): SetupSource | undefined {
  */
 export type Niche = "store" | "food" | "onsite" | "appointments";
 
+/** Step 2a's switches: how customers get an order, or where a service happens. */
+export type Way = "pickup" | "delivery" | "yours" | "theirs";
+
 const NICHES = {
   store: {
     kind: "product",
+    ways: ["pickup", "delivery"],
+    waysOn: ["pickup", "delivery"],
+    prep: false,
+    duration: false,
+    waysTitle: "waysTitle_order",
+    hoursTitle: "hoursTitle_open",
+    itemName: "itemName_product",
     menu: "navOrders",
     bookings: false,
     business: "step_business_body_store",
@@ -91,6 +118,13 @@ const NICHES = {
   // Restaurants and cloud kitchens use the order flow (D-182 item 6): products, with prep time.
   food: {
     kind: "product",
+    ways: ["pickup", "delivery"],
+    waysOn: ["pickup", "delivery"],
+    prep: true,
+    duration: false,
+    waysTitle: "waysTitle_order",
+    hoursTitle: "hoursTitle_open",
+    itemName: "itemName_dish",
     menu: "navOrders",
     bookings: false,
     business: "step_business_body",
@@ -100,6 +134,13 @@ const NICHES = {
   // At the customer's place: call-out area and hours.
   onsite: {
     kind: "service",
+    ways: ["theirs", "yours"],
+    waysOn: ["theirs"],
+    prep: false,
+    duration: true,
+    waysTitle: "waysTitle_work",
+    hoursTitle: "hoursTitle_work",
+    itemName: "itemName_service",
     menu: "navJobs",
     bookings: true,
     business: "step_business_body",
@@ -109,6 +150,13 @@ const NICHES = {
   // At the vendor's place: durations, prices and staff.
   appointments: {
     kind: "service",
+    ways: ["yours", "theirs"],
+    waysOn: ["yours"],
+    prep: false,
+    duration: true,
+    waysTitle: "waysTitle_work",
+    hoursTitle: "hoursTitle_work",
+    itemName: "itemName_service",
     menu: "navCalendar",
     bookings: true,
     business: "step_business_body",
@@ -123,6 +171,16 @@ const NICHES = {
   Niche,
   {
     kind: "product" | "service";
+    /** Step 2a's two switches, and which are on at first. */
+    ways: readonly [Way, Way];
+    waysOn: readonly Way[];
+    /** A kitchen's prep time (step 2a). */
+    prep: boolean;
+    /** How long each service takes (step 3). */
+    duration: boolean;
+    waysTitle: keyof Messages;
+    hoursTitle: keyof Messages;
+    itemName: keyof Messages;
     menu: keyof Messages;
     bookings: boolean;
     business: keyof Messages;
@@ -168,7 +226,25 @@ export interface Portal {
   copy: Record<StepId, CardCopy>;
   menu: (typeof NICHES)[Niche]["menu"] | undefined;
   bookingsSoon: boolean;
+  /** Steps 2 and 3 (D-189): the niche's row, a store's until the niche is known. */
+  ways: readonly [Way, Way];
+  waysOn: readonly Way[];
+  prep: boolean;
+  duration: boolean;
+  waysTitle: keyof Messages;
+  hoursTitle: keyof Messages;
+  itemName: keyof Messages;
 }
+
+const stepsOf = ({
+  ways,
+  waysOn,
+  prep,
+  duration,
+  waysTitle,
+  hoursTitle,
+  itemName,
+}: (typeof NICHES)[Niche]) => ({ ways, waysOn, prep, duration, waysTitle, hoursTitle, itemName });
 
 /** What a vendor's portal shows, from its answer (undefined: not answered yet). */
 export function portalOf(group: Group | undefined): Portal {
@@ -197,6 +273,7 @@ export function portalOf(group: Group | undefined): Portal {
     },
     menu: row?.menu,
     bookingsSoon: row !== undefined && row.bookings && !BOOKINGS_ENABLED,
+    ...stepsOf(row ?? NICHES.store),
   };
 }
 

@@ -56,7 +56,10 @@ describe("setupSteps: the four Get started cards (D-180)", () => {
   it("makes the first open step the one next step, even before its wizard is built", () => {
     const steps = setupSteps({ kind: "vendor", store: store() });
     expect(steps.filter((s) => s.next).map((s) => s.id)).toEqual(["where"]);
-    expect(steps.filter((s) => s.href !== undefined).map((s) => s.id)).toEqual(["business"]);
+    // The licence card has no wizard yet (no upload, docs/PENDING.md).
+    expect(setupSteps({ kind: "none" }, "wellness").find((s) => s.id === "licence")?.href).toBe(
+      undefined,
+    );
   });
 });
 
