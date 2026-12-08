@@ -130,11 +130,15 @@ const failsAnOrder = (event: UpdateEvent) =>
 export const waitsForOrderBooking = (event: UpdateEvent, status: string | undefined) =>
   failsAnOrder(event) && status === "AWAITING_PAYMENT";
 
-/** order-booking's own cancellation reasons (src/vendor.ts, src/jobs.ts, src/events.ts). */
+/**
+ * order-booking's own cancellation reasons (src/vendor.ts, src/jobs.ts, src/events.ts, and the hold
+ * deadline's src/deadline.ts, D-165: "not ready in time" for an order accepted and never made ready).
+ */
 const SYSTEM_REASONS: Record<string, string> = {
   "not accepted in time": "not_accepted",
   "not picked up in time": "unclaimed",
   "delivery failed": "delivery_failed",
+  "not ready in time": "not_ready",
 };
 const DECLINE_REASONS = new Set(["out_of_stock", "too_busy", "closing_soon", "other"]);
 
@@ -143,7 +147,8 @@ function cancelReason(by: unknown, reason: unknown): string | undefined {
   if (by === "staff") return "support";
   if (by === "vendor")
     return DECLINE_REASONS.has(String(reason)) ? "vendor_declined" : "vendor_cancelled";
-  return SYSTEM_REASONS[String(reason)];
+  // Only the list's own reasons: "toString" or "__proto__" is not a reason we can name.
+  return Object.hasOwn(SYSTEM_REASONS, String(reason)) ? SYSTEM_REASONS[String(reason)] : undefined;
 }
 
 /**
