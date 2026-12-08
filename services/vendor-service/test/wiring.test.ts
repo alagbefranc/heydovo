@@ -93,6 +93,33 @@ describe("entrypoints (docs/AUTH.md §6)", () => {
       worker.fetch(new Request("https://vendor.internal/health", { method: "POST" }), env).status,
     ).toBe(405);
   });
+
+  it("the inbox: a type it does not act on is acked; a consumed one breaking its contract is retried", async () => {
+    const outcomes: string[] = [];
+    const message = (body: unknown) => ({
+      id: uuidv7(),
+      timestamp: new Date(),
+      body,
+      attempts: 1,
+      ack: () => outcomes.push("ack"),
+      retry: () => outcomes.push("retry"),
+    });
+    await worker.queue(
+      {
+        queue: "heydovo-local-vendor-service",
+        messages: [
+          message({ type: "booking.started", data: {} }),
+          message({ type: "no.such_event" }),
+          message("not an envelope"),
+          message({ type: "booking.confirmed", data: { bookingId: "x" } }),
+        ],
+        ackAll: () => undefined,
+        retryAll: () => outcomes.push("retryAll"),
+      } as never,
+      { SERVICE_NAME: "vendor-service", ENVIRONMENT: "local", LOG_LEVEL: "info" } as never,
+    );
+    expect(outcomes).toEqual(["ack", "ack", "ack", "retry"]);
+  });
 });
 
 describe("actor kind system is set by one module (docs/RLS_POLICIES.md)", () => {

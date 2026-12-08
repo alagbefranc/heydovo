@@ -1,4 +1,4 @@
-import { reviewsDisputesEvents, vendorServiceEvents } from "@heydovo/contracts";
+import { orderBookingEvents, reviewsDisputesEvents, vendorServiceEvents } from "@heydovo/contracts";
 import type { Address, Envelope, EventDef } from "@heydovo/contracts";
 import { parseEvent } from "@heydovo/sdk";
 
@@ -264,10 +264,15 @@ export async function getAvailability(
   });
 }
 
+/** A `pay_link` link lives 30 minutes (D-087 item 4; auth-security's constant, not a setting). */
+const PAY_LINK_MINUTES = 30;
+/** The hold outlasts the link that pays for it by this much (D-166 item 20). */
+const HOLD_AFTER_LINK_MINUTES = 5;
+
 /**
- * A short hold while the customer confirms (`holdSlot`): until the confirmation window ends, that
- * is the summary's lifetime (`summaryTtlMin`). Booked on `booking.confirmed` once vendor-service
- * consumes it (docs/PENDING.md); until then a hold that is not released expires on its own.
+ * The hold taken at the customer's YES (`holdSlot`), just before the pay link or PIN-approve link
+ * is made: the longer of the two links' lives plus 5 minutes (D-166 items 11, 20), so a payment can
+ * never arrive after its slot's hold ended. `booking.confirmed` then books it (`handleEvent`).
  */
 export async function holdSlot(
   deps: Deps,
@@ -297,7 +302,11 @@ export async function holdSlot(
         new Date(input.startsAt),
         new Date(input.endsAt),
         input.bookingId,
-        new Date(now + settings.summaryTtlMin * 60_000),
+        new Date(
+          now +
+            (Math.max(PAY_LINK_MINUTES, settings.linkTtl.pinApproveMin) + HOLD_AFTER_LINK_MINUTES) *
+              60_000,
+        ),
         new Date(now),
       );
       if (held === undefined) throw refuse("NOT_FOUND");
@@ -310,9 +319,14 @@ export async function holdSlot(
   });
 }
 
+/**
+ * With `bookingId` (D-166 item 22) the slot is freed only while that booking holds it or has it
+ * booked; one another booking now holds is NOT_FOUND and stays as it is; one already free answers
+ * released. Without it (older callers) a held slot is freed and a booked one left alone.
+ */
 export async function releaseSlot(
   deps: Deps,
-  input: { slotId: string; idempotencyKey: string },
+  input: { slotId: string; bookingId?: string | undefined; idempotencyKey: string },
 ): Promise<unknown> {
   return keyedWrite(deps, {
     actor: SYSTEM,
@@ -320,9 +334,16 @@ export async function releaseSlot(
     input,
     vendorId: undefined,
     work: async (tx) => {
+      const released = { slotId: input.slotId, released: true as const };
+      if (input.bookingId !== undefined) {
+        if (await tx.releaseBookingSlot(input.slotId, input.bookingId)) return released;
+        const slot = await tx.slot(input.slotId);
+        if (slot?.status !== "free") throw refuse("NOT_FOUND");
+        return released;
+      }
       if ((await tx.slot(input.slotId)) === undefined) throw refuse("NOT_FOUND");
       await tx.releaseSlot(input.slotId);
-      return { slotId: input.slotId, released: true as const };
+      return released;
     },
   });
 }
@@ -605,12 +626,51 @@ export async function runDaily(deps: Deps, correlationId: string): Promise<void>
 export const CONSUMED = {
   "review.created": reviewsDisputesEvents["review.created"],
   "review.hidden": reviewsDisputesEvents["review.hidden"],
+  "booking.confirmed": orderBookingEvents["booking.confirmed"],
+  "booking.cancelled": orderBookingEvents["booking.cancelled"],
+  "booking.no_show": orderBookingEvents["booking.no_show"],
 } as const;
 
+/** True when the body names a type this service acts on (anything else is acked and dropped). */
+export const actsOn = (body: unknown): boolean => {
+  const type = (body as { type?: unknown } | null)?.type;
+  return typeof type === "string" && Object.hasOwn(CONSUMED, type);
+};
+
 /**
- * A rating counts while its review is published (the contract's note): created `published` adds
- * it once, hidden removes it; the vendor's average and count are recomputed from what counts.
- * shortcut: built and tested, no queue consumer bound yet (as user-service).
+ * The paid slot (D-166 items 14, 20, 22; D-171): `booking.confirmed` books the slot while it still
+ * names that booking (its hold lapsed or not); one that names no such booking is left as it is and
+ * logged for ops (order-booking refunds a payment for an ended booking). `booking.cancelled` frees
+ * whatever the booking holds or has booked. `booking.no_show` changes nothing: the slot stays
+ * booked (its time is used) and the event is recorded once.
+ */
+async function bookingEvent(tx: Tx, deps: Deps, event: Envelope): Promise<void> {
+  const data = event.data as {
+    bookingId: string;
+    vendorId?: string;
+    slotStart?: string;
+    slotEnd?: string;
+  };
+  if (event.type === "booking.confirmed") {
+    const booked = await tx.bookSlot(
+      data.vendorId ?? "",
+      new Date(data.slotStart ?? 0),
+      new Date(data.slotEnd ?? 0),
+      data.bookingId,
+    );
+    if (!booked) {
+      deps.logger(event.correlationId).error("booking_slot_not_held", { eventId: event.id });
+    }
+  } else if (event.type === "booking.cancelled") {
+    await tx.freeBookingSlots(data.bookingId);
+  }
+}
+
+/**
+ * Each consumed event once by its envelope id, in the transaction of its change. A rating counts
+ * while its review is published (the contract's note): created `published` adds it once, hidden
+ * removes it; the vendor's average and count are recomputed from what counts. The booking events
+ * keep the slot (`bookingEvent`).
  */
 export async function handleEvent(deps: Deps, body: unknown): Promise<"processed" | "duplicate"> {
   const type =
@@ -621,6 +681,17 @@ export async function handleEvent(deps: Deps, body: unknown): Promise<"processed
   const parsed = parseEvent(CONSUMED[type as keyof typeof CONSUMED] as EventDef, body);
   if (!parsed.ok) throw refuse("VALIDATION_FAILED");
   const event = parsed.event as Envelope;
+  if (type.startsWith("booking.")) {
+    return deps.store.tx(
+      SYSTEM,
+      async (tx) => {
+        if (!(await tx.recordEvent(event.id))) return "duplicate";
+        await bookingEvent(tx, deps, event);
+        return "processed";
+      },
+      "write",
+    );
+  }
   const data = event.data as {
     reviewId: string;
     vendorId: string;

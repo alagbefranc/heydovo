@@ -38,6 +38,13 @@ const bookingConsumers = [
   voider,
 ] as const;
 /**
+ * vendor-service keeps a paid slot booked and frees it when the booking ends (D-166 items 14, 22):
+ * without it a paid slot became sellable again once its hold expired. Merged with vendor-service's
+ * consumer; order-booking's `TO_VENDOR_SERVICE` must be deployed first (D-169 item 10).
+ */
+const slotConsumers = [...bookingConsumers, "vendor-service"] as const;
+
+/**
  * Minutes after a slot starts before the pro may mark the customer a no-show, and only from
  * ON_THE_WAY (D-166 item 7). A constant: no setting holds it.
  */
@@ -142,7 +149,7 @@ export const orderBookingEvents = defineEvents({
   },
   "booking.confirmed": {
     producers,
-    consumers: bookingConsumers,
+    consumers: slotConsumers,
     data: booking.extend({
       userId: Uuid,
       vendorId: Uuid,
@@ -168,7 +175,7 @@ export const orderBookingEvents = defineEvents({
   "booking.completed": { producers, consumers: bookingConsumers, data: booking, shape: "mixed" },
   "booking.cancelled": {
     producers,
-    consumers: bookingConsumers,
+    consumers: slotConsumers,
     data: booking.extend({
       by: CancelledBy,
       reason: text(300),
@@ -179,7 +186,7 @@ export const orderBookingEvents = defineEvents({
   },
   "booking.no_show": {
     producers,
-    consumers: bookingConsumers,
+    consumers: slotConsumers,
     data: booking.extend({
       /** Who missed it: `user` when the pro marked the customer a no-show (D-166 item 7). */
       by: z.enum(["vendor", "user"]),

@@ -14,7 +14,7 @@ import { methodNotAllowed, notFound, toErrorBody } from "./lib/errors";
 import { json } from "./lib/http";
 import { uuidv7 } from "./lib/ids";
 import { createLogger } from "./lib/logger";
-import { phoneRegistry } from "./system";
+import { actsOn, phoneRegistry } from "./system";
 
 /**
  * vendor-service, step 9 (services/vendor-service/CLAUDE.md, "Built (step 9)").
@@ -32,7 +32,8 @@ import { phoneRegistry } from "./system";
  * - WalletApi (wallet-payments-service): getPayoutAccount, getPayoutContact
  * - NotificationApi (notification-service): getAlertRecipients
  * vendor-service is guarded (infra/bindings/allow-list.json, D-126 item 4): each caller binds only
- * its own entrypoint's row. The default export answers `GET /health` and runs the daily job.
+ * its own entrypoint's row. The default export answers `GET /health`, runs the daily job and
+ * consumes the inbox (the booking and review events).
  */
 
 const handlersCache = new WeakMap<object, Handlers>();
@@ -202,6 +203,33 @@ export default {
       const { status, body } = toErrorBody(error, correlationId);
       if (status >= 500) log.error("request failed", { error });
       return json(body, status, correlationId);
+    }
+  },
+
+  /**
+   * Our inbox (wrangler.jsonc: batches of 10, 4 retries, then the dead-letter queue). A type this
+   * service does not act on is acked and dropped; a consumed one is validated against the contract
+   * and applied once by its envelope id (src/system.ts `handleEvent`, a repeat is a duplicate);
+   * one that breaks its contract or fails is retried, then dead-lettered.
+   */
+  async queue(batch, env): Promise<void> {
+    const log = createLogger({ service: serviceNameOf(env), correlationId: uuidv7() });
+    for (const message of batch.messages) {
+      if (!actsOn(message.body)) {
+        log.info("event_not_acted_on");
+        message.ack();
+        continue;
+      }
+      try {
+        await handlersFor(env).handleEvent(message.body);
+        message.ack();
+      } catch (error) {
+        log.warn("event_retried", {
+          errorType: error instanceof Error ? error.name : typeof error,
+          attempts: message.attempts,
+        });
+        message.retry({ delaySeconds: 30 });
+      }
     }
   },
 
