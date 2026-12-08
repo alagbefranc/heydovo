@@ -336,3 +336,13 @@ Approved by the owner (D-152 amendment, 2026-12-05: the wallet as a consumer of 
 - Being an event only auth-security publishes, it travels on the wallet's private lane `heydovo-<environment>-wallet-payments-service-from-auth-security` (D-058): infra/terraform/modules/platform/private-lanes.json gains it (13 lanes: 6 from auth-security, 7 from the wallet), kept equal to the event table by packages/contracts' lanes test.
 
 **Producers and consumers:** auth-security-service publishes it to the new lane (`LANE_WALLET`, local and staging); wallet-payments-service consumes the lane (local and staging; `freezeLinks`). All in one change with the lane, since auth-security's publisher keeps an event in its outbox for every consumer while one consumer's lane is unbound. Staging order: Terraform's apply creates the lane before the two Workers deploy (docs/PENDING.md).
+
+## Changes for D-165 (the hold deadline's cancel reason; in packages/contracts, 2026-12-08)
+Approved by the owner (2026-12-08: "Yes, add it"; D-165 reading 3). Additive, a v1 draft; no event, method or tool changes. REVIEW.md and contract.lock.json regenerated (the `order.cancelled` template only).
+
+**Templates**
+- `order.cancelled` (customer): `reason` gains `not_ready`, an order the store accepted and never got ready: "Order D4821 is cancelled because the store could not get it ready in time." / « La commande D4821 est annulée parce que le commerce n'a pas pu la préparer à temps. », then the template's usual refund line (to the card within 5 to 10 business days, or "No refund is due." at 0) and apology, as for every reason that is not the customer's. Same variables; every other reason reads as before.
+
+**No change:** the `order.cancelled` event. Its `reason` is free text (`text(300)`): order-booking's hold deadline (D-165, services/order-booking-service/src/deadline.ts) publishes "not ready in time" with `by: "system"` for an order cancelled in ACCEPTED or PREPARING. `vendor.order_cancelled` keeps its own reasons (none for the hold deadline).
+
+**Producers and consumers:** agent-orchestrator names "not ready in time" as `not_ready` (src/updates.ts `SYSTEM_REASONS`), so that customer is texted; any other system reason still texts nothing. order-booking-service is unchanged. Either may deploy first: until agent-orchestrator has this change, those customers are not texted, as today.

@@ -1121,7 +1121,7 @@
   },
   "template:order.cancelled": {
     "status": "draft",
-    "fingerprint": "6d3aca935f96efaf"
+    "fingerprint": "59e3110f596aaab1"
   },
   "template:order.confirmed": {
     "status": "draft",
