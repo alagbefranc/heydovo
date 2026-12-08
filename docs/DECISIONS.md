@@ -1696,3 +1696,23 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
   7. **Not ended, told:** PICKED_UP (§12 allows no cancellation after pickup), and a closed order with a charge still to take (a COMPLETED order's capture, the kept part of a CANCELLED or UNCLAIMED one), are logged at error for ops once an hour from the deadline.
   8. **The wallet's part:** the alert 48 hours before a lapse, and a release after a lapse recorded as done (Stripe has already let the money go) rather than CONFLICT; not built yet, its own PR (docs/PENDING.md).
 - **Status:** Approved. The order part is built (order-booking-service, branch `claude/hold-lapse-orders`; services/order-booking-service/CLAUDE.md "Hold deadline"); the bookings part is not (it belongs with BookingWorkflow, Task 3); the wallet's part is built (branch `claude/hold-lapse-wallet`; services/wallet-payments-service/CLAUDE.md "Lapsing authorisations"): the alert covers order PIN holds and link authorisations (a booking's PIN hold is left out: it is charged off-session after its lapse, D-089 item 3), and a release or a refund before the charge after a lapse is recorded as done; the new cancel reason `not_ready` is built (PR #122: packages/contracts and agent-orchestrator).
+
+### D-166 Trades bookings, start to finish: the owner's answers (2026-12-08)
+- **Question:** Task 3 (docs/handoff/next-2026-12-06.md) finishes trades bookings past BOOKED. The docs left these money and flow points open or in conflict (planning review of 2026-12-08, design docs/superpowers/specs/2026-12-08-trades-bookings-design.md).
+- **Decision** (the owner, 2026-12-08, each the recommended option):
+  1. **Far booking on a saved card:** keep the built behaviour: hold at booking even when it will lapse; after Stripe's automatic cancel, charge off-session at the job's end under the PIN agreement (`payments.ts`). docs/ALGORITHMS.md ("no hold at booking") is corrected to match.
+  2. **Final price approval:** always a summary and Approve on a secure page; the PIN only when the final price is above the amount already approved (settles [CONFIRM D-074] for bookings).
+  3. **What the final price is:** the whole job before tax, call-out included, never below the call-out; the $2.50 service fee unchanged; tax recomputed; commission (8%) on the final pre-tax total.
+  4. **Link payer, higher final price:** after approval, a second pay link for the difference only (plus its tax).
+  5. **Final price rejected or unanswered:** one reminder; after 24 hours staff review it; the pro keeps the call-out; nothing above the approved amount is ever charged automatically.
+  6. **Late cancel (< 24 h or after the pro set off) and customer no-show:** nothing back to the customer; the pro gets the call-out less commission; Hey Dovo keeps the service fee.
+  7. **Who marks a no-show:** the pro marks the customer a no-show, only from ON_THE_WAY and 15 minutes after the slot starts; a pro no-show comes from the customer through Dovo, staff check it, full refund.
+  8. **Saved card declined at the job's end:** text a pay link and alert ops; the pro is paid only once the money is collected.
+  9. **No acceptance step:** a free slot booked is the pro's acceptance.
+  10. **Staging pro:** the seed plumber auto-advances (on the way → started → final price) on staging only, as `src/auto.ts` does for the seed store (D-141). Never in production.
+  11. **Slot hold:** held as long as the pay link lives (30 minutes).
+  12. **Points:** not on bookings for now.
+  13. **Agreement wording:** build with the draft (docs/design/pilot-terms-drafts.md) on staging; production stays off until the lawyer confirms.
+  14. **Contract changes approved:** vendor-service consumes `booking.confirmed`, `booking.cancelled` and `booking.no_show` (fixes a paid slot being sold again once its hold expires); a payment part for the final extra and a pay link for the difference; templates `booking.started`, `booking.final_quote`, `booking.done`; `updateBookingStatus` NO_SHOW carries who missed it, the grace window and the pro's arrival time. (The booking pages were already approved, D-125 item 2.)
+- **Also in scope:** D-165's bookings part (no booking outlives its card authorisation).
+- **Status:** Approved; not built. Order of work in the design doc.
