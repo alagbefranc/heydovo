@@ -109,6 +109,16 @@ export const HOLD_BY_PI_SQL = `select ${HOLD_COLUMNS} from wallet.holds
   where stripe_payment_intent_id = $1`;
 export const OPEN_HOLDS_SQL = `select count(*)::int as n from wallet.holds
   where user_id = $1 and status = 'held'`;
+/**
+ * The lapse alert (D-165; src/lapse.ts): authorisations still held whose lapse (`capture_before`,
+ * or `$3` ms after the hold was made) falls in ($1, $2], soonest first, at most `$4`. Only `held`
+ * rows are read, the predicate of the partial index `holds_user` (migration 0028), so the scan is
+ * bounded by the holds still open, never the whole history; no migration.
+ */
+export const HOLDS_LAPSING_SQL = `select ${HOLD_COLUMNS} from wallet.holds,
+  lateral (select coalesce(capture_before, created_at + $3 * interval '1 millisecond') as lapses_at) l
+  where status = 'held' and kind in ('card', 'link_auth') and lapses_at > $1 and lapses_at <= $2
+  order by lapses_at, id limit $4`;
 export const HOLD_INSERT_SQL = `insert into wallet.holds (id, user_id, ref_type, ref_id, part, kind,
   held_cents, amount_cents, points_used, saved_card_id, stripe_payment_intent_id, status,
   created_at, capture_before) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`;
@@ -557,6 +567,13 @@ export function postgresTx(db: Queryable): Tx {
     holdByPaymentIntent: (pi) => one(HoldRecord, HOLD_BY_PI_SQL, [pi]),
     openHoldCount: async (userId) =>
       (await field(z.object({ n: Int }), OPEN_HOLDS_SQL, [userId])).n,
+    lapsingHolds: (after, until, lifeMs, limit) =>
+      many(HoldRecord, HOLDS_LAPSING_SQL, [
+        after.toISOString(),
+        until.toISOString(),
+        lifeMs,
+        limit,
+      ]),
     async insertHold(h) {
       // A unique violation keeps its SQLSTATE: the caller turns a second live hold into LIMIT_EXCEEDED.
       await rows(HOLD_INSERT_SQL, [

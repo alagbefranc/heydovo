@@ -69,6 +69,8 @@ export function fakeStripe() {
    * (they run for real in test/integration).
    */
   const linkIntents = new Map<string, LinkIntent>();
+  /** Stripe's `cancellation_reason` of a link PaymentIntent (LinkIntent does not carry it). */
+  const linkCancellations = new Map<string, string>();
   /** Every link PaymentIntent read, by id, in order. */
   const linkReads: string[] = [];
 
@@ -208,6 +210,10 @@ export function fakeStripe() {
         }
         const pi = intents.get(id);
         if (pi === undefined) throw new StripeError("invalid", "resource_missing");
+        // As at Stripe: a PaymentIntent already cancelled (a lapse included) or captured cannot be
+        // cancelled (400, `payment_intent_unexpected_state`).
+        if (pi.status === "canceled" || pi.status === "succeeded")
+          throw new StripeError("invalid", "payment_intent_unexpected_state");
         pi.status = "canceled";
         return true;
       });
@@ -215,6 +221,13 @@ export function fakeStripe() {
     getPaymentIntent: (id) =>
       Promise.resolve().then(() => {
         failIfScripted("getPaymentIntent");
+        const link = linkIntents.get(id);
+        if (link !== undefined)
+          return {
+            status: link.status,
+            amountReceivedCents: link.amountReceivedCents,
+            cancellationReason: linkCancellations.get(id),
+          };
         const pi = intents.get(id);
         if (pi === undefined) throw new StripeError("invalid", "resource_missing");
         return {
@@ -377,6 +390,23 @@ export function fakeStripe() {
     },
     expireAuthorisations(on = true) {
       expireAuthorisations = on;
+    },
+    /**
+     * Stripe lets one authorisation lapse now (about 7 days after it was made): the PaymentIntent,
+     * a PIN hold's or a link's, is `canceled` with `cancellation_reason: automatic`.
+     */
+    lapse(id: string) {
+      const link = linkIntents.get(id);
+      if (link !== undefined) {
+        link.status = "canceled";
+        link.amountCapturableCents = 0;
+        linkCancellations.set(id, "automatic");
+        return;
+      }
+      const pi = intents.get(id);
+      if (pi === undefined) throw new Error("no such PaymentIntent");
+      pi.status = "canceled";
+      pi.cancellationReason = "automatic";
     },
     /** The next call of `method` happens at Stripe, but its answer is lost (a timeout). */
     loseNextAnswer(method: string) {

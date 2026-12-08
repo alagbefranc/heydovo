@@ -275,6 +275,14 @@ export async function capture(
             // nor a link authorisation (no saved card; a booking's link is charged at once, D-152).
             paymentIntentId = await chargeOffSession(deps, h, total);
           } else {
+            // Money that cannot be taken is never pretended taken: refused as before, and when
+            // the authorisation lapsed, ops are told (D-165; the hold id only).
+            if (pi.status === "canceled" && pi.cancellationReason === "automatic") {
+              deps.logger(correlationId).error("capture after the authorisation lapsed", {
+                code: "capture_after_lapse",
+                holdId: h.id,
+              });
+            }
             throw refuse("CONFLICT");
           }
         }
@@ -450,10 +458,7 @@ export async function release(
       const whole = cents === h.amountCents;
       try {
         if (h.kind !== "link" && whole) {
-          await deps.stripe.cancelPaymentIntent(
-            h.stripePaymentIntentId ?? "",
-            `wallet:release:${h.id}`,
-          );
+          await voidAuthorisation(deps, h, correlationId);
         } else if (h.kind === "link") {
           await deps.stripe.createRefund({
             paymentIntentId: h.stripePaymentIntentId ?? "",
@@ -512,6 +517,33 @@ export async function release(
       });
       return { holdId: h.id, releasedCents: p.cents };
     },
+  });
+}
+
+/**
+ * A whole release of a PIN hold or a link authorisation: its PaymentIntent cancelled at Stripe.
+ * Stripe refuses to cancel one it already cancelled (400 `payment_intent_unexpected_state`), as it
+ * does every uncaptured authorisation about 7 days after it was made (D-165). So a refusal is read
+ * first: cancelled at Stripe, the money is already back with the customer, and the release is
+ * recorded exactly as if Stripe had cancelled it now (the D-152 amendment, the owner 2026-12-08:
+ * same state, events and points back); anything else keeps its refusal (CONFLICT, or UNAVAILABLE
+ * when Stripe cannot say).
+ */
+async function voidAuthorisation(deps: Deps, h: HoldRow, correlationId: string): Promise<void> {
+  const id = h.stripePaymentIntentId ?? "";
+  try {
+    await deps.stripe.cancelPaymentIntent(id, `wallet:release:${h.id}`);
+    return;
+  } catch (error) {
+    if (!(error instanceof StripeError) || error.failure !== "invalid") throw error;
+  }
+  const pi = await deps.stripe.getPaymentIntent(id);
+  if (pi.status !== "canceled") throw refuse("CONFLICT");
+  // Nothing is lost (the customer's money went back), but a lapse before the release means the
+  // order outlived its authorisation: ops look (the hold id only).
+  deps.logger(correlationId).warn("release of an authorisation Stripe had cancelled", {
+    code: pi.cancellationReason === "automatic" ? "release_after_lapse" : "release_after_cancel",
+    holdId: h.id,
   });
 }
 

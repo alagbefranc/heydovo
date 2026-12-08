@@ -256,6 +256,17 @@ describe("the cron (src/index.ts `scheduled`; no database in these tests)", () =
     expect(lines).toContain("outbox_publish_failed");
   });
 
+  it("every minute the lapse alert runs too (D-165), each step on its own: a failure is logged and the next still runs", async () => {
+    const { outcome, lines } = await run("* * * * *");
+    expect(outcome).toBe("resolved");
+    const sweep = lines.indexOf("link_sweep_failed");
+    const alert = lines.indexOf("lapse_alert_failed");
+    const publish = lines.indexOf("outbox_publish_failed");
+    expect(sweep).toBeGreaterThanOrEqual(0);
+    expect(alert).toBeGreaterThan(sweep);
+    expect(publish).toBeGreaterThan(alert);
+  });
+
   it("at DAILY_CRON runs the daily job first (it fails here, with no database), then publishes", async () => {
     const { outcome, lines } = await run(DAILY_CRON);
     expect(outcome).toBe("rejected");

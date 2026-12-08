@@ -376,9 +376,9 @@ export default {
   },
 
   /**
-   * Every minute the sweep of expired links on our pay page (D-152) and the outbox publisher; at
-   * DAILY_CRON first the daily job, points expiry (D-089 item 7). Payouts are started by
-   * admin-service for now.
+   * Every minute the sweep of expired links on our pay page (D-152), the lapse alert (D-165) and
+   * the outbox publisher; at DAILY_CRON first the daily job, points expiry (D-089 item 7). Payouts
+   * are started by admin-service for now.
    */
   async scheduled(controller, env): Promise<void> {
     const correlationId = uuidv7();
@@ -391,6 +391,15 @@ export default {
           await h(env).sweepLinks(correlationId);
         } catch (error) {
           log.warn("link_sweep_failed", {
+            errorType: error instanceof Error ? error.name : typeof error,
+          });
+        }
+        // Authorisations near their lapse (D-165), on their own: a sweep that failed never
+        // silences the backstop, nor does a failed alert stop the publisher.
+        try {
+          await h(env).alertLapsingHolds(correlationId);
+        } catch (error) {
+          log.warn("lapse_alert_failed", {
             errorType: error instanceof Error ? error.name : typeof error,
           });
         }

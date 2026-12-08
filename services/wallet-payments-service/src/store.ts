@@ -197,6 +197,12 @@ export interface Tx {
   holdsFor(refType: RefType, refId: string, lock?: boolean): Promise<HoldRow[]>;
   holdByPaymentIntent(paymentIntentId: string): Promise<HoldRow | undefined>;
   openHoldCount(userId: string): Promise<number>;
+  /**
+   * Authorisations still held (`card`, `link_auth`) that lapse after `after` and at or before
+   * `until`, soonest first, at most `limit`. A hold lapses at its `capture_before`, or without one
+   * `lifeMs` after it was made (the lapse alert, D-165; src/lapse.ts).
+   */
+  lapsingHolds(after: Date, until: Date, lifeMs: number, limit: number): Promise<HoldRow[]>;
   insertHold(row: HoldRow): Promise<void>;
   /** Writes every mutable column back. */
   saveHold(row: HoldRow): Promise<void>;
