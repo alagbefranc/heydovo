@@ -1704,15 +1704,22 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
   2. **Final price approval:** always a summary and Approve on a secure page; the PIN only when the final price is above the amount already approved (settles [CONFIRM D-074] for bookings).
   3. **What the final price is:** the whole job before tax, call-out included, never below the call-out; the $2.50 service fee unchanged; tax recomputed; commission (8%) on the final pre-tax total.
   4. **Link payer, higher final price:** after approval, a second pay link for the difference only (plus its tax).
-  5. **Final price rejected or unanswered:** one reminder; after 24 hours staff review it; the pro keeps the call-out; nothing above the approved amount is ever charged automatically.
-  6. **Late cancel (< 24 h or after the pro set off) and customer no-show:** nothing back to the customer; the pro gets the call-out less commission; Hey Dovo keeps the service fee.
+  5. **Final price rejected or unanswered:** one reminder; at 24 hours the system charges the approved call-out, completes the booking and alerts staff to settle the extra with the pro (amended by item 19); nothing above the approved amount is ever charged automatically.
+  6. **Late cancel and customer no-show** (late = under 24 hours before a booking made further ahead, or after the pro set off; a same-day booking is free until the pro sets off, item 16): nothing back to the customer; the pro gets the call-out less commission; Hey Dovo keeps the service fee.
   7. **Who marks a no-show:** the pro marks the customer a no-show, only from ON_THE_WAY and 15 minutes after the slot starts; a pro no-show comes from the customer through Dovo, staff check it, full refund.
   8. **Saved card declined at the job's end:** text a pay link and alert ops; the pro is paid only once the money is collected.
   9. **No acceptance step:** a free slot booked is the pro's acceptance.
   10. **Staging pro:** the seed plumber auto-advances (on the way → started → final price) on staging only, as `src/auto.ts` does for the seed store (D-141). Never in production.
-  11. **Slot hold:** held as long as the pay link lives (30 minutes).
+  11. **Slot hold:** at least as long as the pay link lives (amended by item 20: the link's life plus 5 minutes).
   12. **Points:** not on bookings for now.
   13. **Agreement wording:** build with the draft (docs/design/pilot-terms-drafts.md) on staging; production stays off until the lawyer confirms.
   14. **Contract changes approved:** vendor-service consumes `booking.confirmed`, `booking.cancelled` and `booking.no_show` (fixes a paid slot being sold again once its hold expires); a payment part for the final extra and a pay link for the difference; templates `booking.started`, `booking.final_quote`, `booking.done`; `updateBookingStatus` NO_SHOW carries who missed it, the grace window and the pro's arrival time. (The booking pages were already approved, D-125 item 2.)
+- **Builder check answers** (the owner, 2026-12-08, after an independent read of the design found five gaps; each the recommended option):
+  15. **Approach A:** extend order-booking and the existing services, about 11 PRs, rather than a new bookings service or a pause after the safety fixes.
+  16. **Same-day bookings:** free to cancel until the pro sets off, as docs/ALGORITHMS.md §12 says (corrects item 6 as first asked).
+  17. **Late-cancel page built in this task:** a "cancel and keep the call-out" secure page (PIN for a saved card, a plain confirm for a link payer with no PIN), its link purpose and contract (D-074, D-079).
+  18. **Final-price page:** Approve and Decline on the page; a chat reply points to the page. New contract pieces approved: the customer's approve/decline method, the page's read, and a link purpose minted by auth-security (adds an auth-security PR).
+  19. **Unanswered final price and pro no-show:** at 24 hours the system captures the approved call-out and completes the booking, alerting staff about the extra (always before the card hold can lapse, D-165); a pro no-show is handled by staff through the existing `cancel` (full refund). No new staff action now.
+  20. **Slot race:** the slot hold outlasts the pay link by 5 minutes, so a payment can never arrive after its slot's hold ended; no new contract.
 - **Also in scope:** D-165's bookings part (no booking outlives its card authorisation).
 - **Status:** Approved; not built. Order of work in the design doc.
