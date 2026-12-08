@@ -268,6 +268,21 @@ export type FormErrors = Partial<Record<keyof BusinessForm, keyof Messages>>;
 
 const POSTAL = /^([A-CEGHJ-NPRSTVXY]\d[A-CEGHJ-NPRSTV-Z]) ?(\d[A-CEGHJ-NPRSTV-Z]\d)$/;
 
+/** Step 1a's fields ("What do you do?" and the names); the address is step 1b. */
+const FIRST_SCREEN = ["group", "displayName", "legalName"] as const;
+
+/** What step 1a still needs before step 1b shows: applyBody's own checks, for 1a's fields only. */
+export function firstScreenErrors(form: BusinessForm): FormErrors {
+  const checked = applyBody(form, "");
+  if (checked.ok) return {};
+  return Object.fromEntries(
+    FIRST_SCREEN.flatMap((key) => {
+      const error = checked.errors[key];
+      return error === undefined ? [] : [[key, error]];
+    }),
+  );
+}
+
 /** The form checked on the page (the service checks it again) and shaped as apply's input. */
 export function applyBody(
   form: BusinessForm,

@@ -4,6 +4,7 @@ import {
   type BusinessForm,
   GROUPS,
   applyBody,
+  firstScreenErrors,
   groupOf,
   isBeforeApproval,
   portalOf,
@@ -313,5 +314,38 @@ describe("portalOf: each card's copy and button follow the niche", () => {
       body: "step_licence_body",
       cta: "cta_licence",
     });
+  });
+});
+
+describe("firstScreenErrors: step 1a asks only what you do and your names", () => {
+  const blank: BusinessForm = {
+    group: undefined,
+    displayName: " ",
+    legalName: "",
+    businessNumber: "",
+    line1: "",
+    line2: "",
+    city: "",
+    province: undefined,
+    postalCode: "",
+  };
+
+  it("names only 1a's missing fields, never the address (that is 1b)", () => {
+    expect(firstScreenErrors(blank)).toEqual({
+      group: "errGroup",
+      displayName: "errRequired",
+      legalName: "errRequired",
+    });
+  });
+
+  it("lets a filled 1a through with the address still empty", () => {
+    expect(
+      firstScreenErrors({
+        ...blank,
+        group: "beauty",
+        displayName: "Nails",
+        legalName: "Nails Inc.",
+      }),
+    ).toEqual({});
   });
 });

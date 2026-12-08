@@ -32,11 +32,12 @@ const settled = (page: Page) =>
 for (const lang of ["en", "fr"] as const) {
   test(`slice 2 screens (${lang})`, async ({ page, context }, info) => {
     const t = MESSAGES[lang];
-    const shot = async (name: string) => {
+    // Wizard screens as a person sees them (the viewport); the long Home page in full.
+    const shot = async (name: string, fullPage = false) => {
       await settled(page);
       await page.screenshot({
         path: `${dir ?? ""}/${name}-${lang}-${info.project.name}.png`,
-        fullPage: true,
+        fullPage,
       });
     };
     await signedIn(context, await seedApplicant());
@@ -46,29 +47,36 @@ for (const lang of ["en", "fr"] as const) {
       timeout: 30_000,
     });
     await page.waitForLoadState("networkidle");
-    await shot("s2-2-wizard");
+    await shot("s2-2a-what");
     await page.getByRole("button", { name: t.next }).click();
     await expect(page.getByText(t.errGroup)).toBeVisible();
-    await shot("s2-3-wizard-errors");
+    await shot("s2-3a-what-errors");
     await page.getByRole("button", { name: t.group_grocer }).click();
     await page
       .getByLabel(t.displayNameLabel)
       .fill(lang === "fr" ? "Épicerie Lavoie" : "Corner Market");
     await page.getByLabel(t.legalNameLabel).fill("Corner Market Inc.");
+    await shot("s2-4a-what-filled");
+    await page.getByRole("button", { name: t.next }).click();
+    await expect(page.getByRole("heading", { level: 1, name: t.wizWhereTitle })).toBeVisible();
+    await shot("s2-5b-where");
+    await page.getByRole("button", { name: t.next }).click();
+    await expect(page.getByText(t.errProvince, { exact: true })).toBeVisible();
+    await shot("s2-6b-where-errors");
     await page.getByLabel(t.line1Label).fill("1 Main St");
     await page.getByLabel(t.cityLabel).fill("Winnipeg");
     await page.getByRole("combobox", { name: t.provinceLabel }).click();
     await page.getByRole("option", { name: t.prov_MB }).click();
     await page.getByLabel(t.postalCodeLabel).fill("R3C 1A1");
-    await shot("s2-4-wizard-filled");
+    await shot("s2-7b-where-filled");
     await page.getByRole("button", { name: t.next }).click();
     await expect(page.getByRole("heading", { level: 1, name: t.doneTitle })).toBeVisible({
       timeout: 30_000,
     });
-    await shot("s2-5-done");
+    await shot("s2-8-done");
     await page.getByRole("link", { name: t.doneButton }).click();
     await expect(page.getByText(t.app_review, { exact: true })).toBeVisible({ timeout: 30_000 });
-    await shot("s2-6-home-after");
+    await shot("s2-9-home-after", true);
   });
 
   test(`a store under review (${lang})`, async ({ page, context }, info) => {

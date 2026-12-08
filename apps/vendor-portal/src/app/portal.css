@@ -1186,14 +1186,16 @@
     }
   }
 
-  /* Wide: the form card left and the portrait right, two equal halves, 20 px apart. */
+  /*
+   * Wide: the form card left and the portrait right, two equal columns 20 px apart, the same
+   * height (the grid stretches both), on grey from edge to edge.
+   */
   @media (min-width: 1024px) {
     .vp-wiz:not(.vp-done) {
       display: grid;
-      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      grid-template-columns: minmax(0, 37rem) minmax(0, 37rem);
+      justify-content: center;
       gap: 20px;
-      max-width: 76rem;
-      margin-inline: auto;
       padding: 20px;
     }
 
@@ -1203,12 +1205,12 @@
       min-height: calc(100dvh - 40px);
     }
 
+    /* `contain: size`: the photo takes the row's height and never sets it (no overflow). */
     .vp-wiz__photo {
       display: block;
-      position: sticky;
-      top: 20px;
       width: 100%;
-      height: calc(100dvh - 40px);
+      height: 100%;
+      contain: size;
       border-radius: var(--radius-card);
       object-fit: cover;
     }
@@ -1223,13 +1225,13 @@
 
   .vp-wiz__main {
     flex: 1;
-    padding: 24px 16px 32px;
+    padding: 16px;
   }
 
   .vp-wiz__col {
     display: flex;
     flex-direction: column;
-    gap: 16px;
+    gap: 12px;
     max-width: 37.5rem;
     margin-inline: auto;
   }
@@ -1248,7 +1250,6 @@
     display: flex;
     flex-direction: column;
     gap: 8px;
-    margin-bottom: 8px;
   }
 
   .vp-wiz__label {
@@ -1286,7 +1287,7 @@
 
   .vp-wiz__chips [role="group"] > button {
     min-height: 36px;
-    padding-inline: 16px;
+    padding-inline: 12px;
     border: 1px solid var(--color-hairline);
     border-radius: var(--radius-pill);
     background: var(--color-canvas);
@@ -1301,6 +1302,12 @@
     border-color: var(--color-ink);
     background: var(--color-ink);
     color: var(--color-on-dark);
+  }
+
+  .vp-wiz__hint {
+    margin: 12px 0 0;
+    font-size: 0.875rem;
+    line-height: 20px;
   }
 
   .vp-wiz__error {
@@ -1328,9 +1335,8 @@
   }
 
   /* The footer: the 4 px segmented line, then Back left, Skip and Next right. */
+  /* The last thing in the card (the card is a flex column, the body grows): never sticky. */
   .vp-wiz__foot {
-    position: sticky;
-    bottom: 0;
     display: flex;
     flex-direction: column;
     gap: 16px;

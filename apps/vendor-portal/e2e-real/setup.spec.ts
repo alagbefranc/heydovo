@@ -26,6 +26,26 @@ test.beforeEach(async ({ context }, info) => {
 const isPhone = (page: Page) => (page.viewportSize()?.width ?? 0) < 768;
 
 /**
+ * A wizard screen fits the screen (900 px at 1440, 844 px on the phone) and its footer is the last
+ * thing in the card: its top below the last field's bottom, so no field hides under it.
+ */
+async function expectScreenFits(page: Page): Promise<void> {
+  const [lastField, foot, overflow] = await page.evaluate(() => {
+    const fields = [...document.querySelectorAll("#main input:not([type=hidden]), #main button")]
+      .filter((el) => el.checkVisibility())
+      .map((el) => el.getBoundingClientRect().bottom + window.scrollY);
+    const footer = document.querySelector("form footer")?.getBoundingClientRect().top ?? 0;
+    return [
+      Math.max(...fields),
+      footer + window.scrollY,
+      document.documentElement.scrollHeight - window.innerHeight,
+    ];
+  });
+  expect(foot).toBeGreaterThanOrEqual(lastField);
+  expect(overflow).toBeLessThanOrEqual(0);
+}
+
+/**
  * REFUSALS_HANG (as in apps/secure-pages): a refusal a Worker throws (auth-security's FORBIDDEN for
  * a token with no store, vendor-service's NOT_FOUND for no application) does not come back across
  * Wrangler's local dev registry between separate sessions; the call hangs and the gateway answers
@@ -72,8 +92,9 @@ for (const run of RUNS) {
     });
     await expect(page.getByText(t.wizLabel)).toBeVisible();
     await expect(
-      page.getByRole("progressbar", { name: fill(t.wizProgress, { n: "1" }) }),
+      page.getByRole("progressbar", { name: fill(t.wizProgress, { n: "1", total: "5" }) }),
     ).toBeVisible();
+    await expectScreenFits(page);
     // The portrait beside the form on a wide screen (the grocer before an answer), none on
     // the phone.
     await expect(page.getByRole("img", { name: t.alt_hero_grocer })).toHaveCount(
@@ -97,6 +118,8 @@ for (const run of RUNS) {
       page.getByLabel(t.displayNameLabel),
       page.getByText(t.errRequired).first(),
     );
+    // Step 1a asks only its own fields; the address is the next screen.
+    await expect(page.getByText(t.errProvince, { exact: true })).toHaveCount(0);
     expect(applies).toBe(0);
     await expectAccessible(page);
     await expectNoBlue(page);
@@ -104,6 +127,23 @@ for (const run of RUNS) {
     await page.getByRole("button", { name: t[`group_${run.group}`] }).click();
     await page.getByLabel(t.displayNameLabel).fill("Lavoie");
     await page.getByLabel(t.legalNameLabel).fill("Lavoie Inc.");
+    await expectScreenFits(page);
+    await page.getByRole("button", { name: t.next }).click();
+
+    // Step 1b, where you are: Back keeps 1a's answers; nothing is sent until 1b's Next.
+    await expect(page.getByRole("heading", { level: 1, name: t.wizWhereTitle })).toBeVisible();
+    await expect(
+      page.getByRole("progressbar", { name: fill(t.wizProgress, { n: "2", total: "5" }) }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: t.back }).click();
+    await expect(page.getByLabel(t.legalNameLabel)).toHaveValue("Lavoie Inc.");
+    await page.getByRole("button", { name: t.next }).click();
+    await expect(page.getByRole("heading", { level: 1, name: t.wizWhereTitle })).toBeVisible();
+    await page.getByRole("button", { name: t.next }).click();
+    await expect(page.getByText(t.errProvince, { exact: true })).toBeVisible();
+    await expectScreenFits(page);
+    expect(applies).toBe(0);
+    await expectAccessible(page);
     await page.getByLabel(t.line1Label).fill("1 Main St");
     await page.getByLabel(t.cityLabel).fill("Winnipeg");
     await page.getByRole("combobox", { name: t.provinceLabel }).click();

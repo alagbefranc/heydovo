@@ -1906,6 +1906,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
   4. The account pill sits in the full-height sidebar under the wordmark (store · city · status) and opens Help (a mailto until Help exists) and Sign out; no pause or resume yet. The niche's main item (Orders, Jobs or Calendar) and Catalogue show disabled in the sidebar and in the phone's 4-item bottom bar (Home, main item, Catalogue, More) until their pages exist; "Import your catalogue" is left out (no bulk upload).
   5. The portal Worker limits `/api/vendor-service/apply` per client IP with `VP_AUTH_IP_LIMIT` (fails closed), since the gateway sees no client IP through the service binding; the gateway still limits it per email.
   6. Pictures are photographs (D-180 amended below): a 16:10 photo on each card by niche, a portrait of the chosen answer beside each wizard, studio objects on the empty and success surfaces; the hand-drawn sketches are gone from the portal (they stay on the website and the secure pages).
+  7. Step 1 is two short screens (the owner flagged a footer over the form, 2026-12-08): 1a what you do and your names, 1b where you are; the footer is the card's last block, never sticky; each screen fits 1440×900 and 390×844, checked in the real e2e.
 - **Status:** Built (branch `claude/vendor-portal-slice2`).
 
 ### D-180 amendment: photographs, not drawings (2026-12-08)
