@@ -242,6 +242,7 @@ describe("consumeSecureLinks (order-booking's, D-169 M2)", () => {
     for (const id of [otherBooking.linkId, cancel.linkId, theirs.linkId, expired.link.id]) {
       expect(linkOf(d, id)?.usedAt).toBeUndefined();
     }
+    // A new key finds none open.
     await expect(consume(d, input)).resolves.toEqual({ consumed: 0 });
     // A replay of the page after it: LINK_USED.
     const token = tokenOf(price.url);
@@ -252,6 +253,105 @@ describe("consumeSecureLinks (order-booking's, D-169 M2)", () => {
       createHandlers(d).verifyPin({ token, pin: PIN, savedCardId: CARD }, meta()),
     ).rejects.toMatchObject({ code: "LINK_USED" });
     expect(d.pinStore.approvals).toHaveLength(0);
+  });
+
+  it("keeps its key: a retry replays the first answer and touches no link (the PR 3b review's M3)", async () => {
+    const d = await deps();
+    const userId = withPin(d);
+    const booking = uuidv7();
+    await create(d, finalPrice(userId, booking, 22700));
+    const input = {
+      userId,
+      purpose: "final_price",
+      refType: "booking",
+      refId: booking,
+      idempotencyKey: "consume:b:1",
+    };
+    await expect(consume(d, input)).resolves.toEqual({ consumed: 1 });
+    expect(d.pinStore.consumptions).toEqual([
+      {
+        userId,
+        idempotencyKey: "consume:b:1",
+        purpose: "final_price",
+        refType: "booking",
+        refId: booking,
+        consumed: 1,
+      },
+    ]);
+    // A revised price is minted (revision 2), then key A's retry arrives: revision 2 stays live.
+    const revised = await create(d, finalPrice(userId, booking, 15000, OTHER_HASH));
+    await expect(consume(d, input)).resolves.toEqual({ consumed: 1 });
+    expect(linkOf(d, revised.linkId)?.usedAt).toBeUndefined();
+    expect(d.pinStore.consumptions).toHaveLength(1);
+    // Upper-case ids are the same user and booking.
+    await expect(
+      consume(d, { ...input, userId: userId.toUpperCase(), refId: booking.toUpperCase() }),
+    ).resolves.toEqual({ consumed: 1 });
+    expect(linkOf(d, revised.linkId)?.usedAt).toBeUndefined();
+  });
+
+  it("a key kept for another booking: its stored answer, no link touched, the mismatch logged by ids only", async () => {
+    const d = await deps();
+    const userId = withPin(d);
+    const first = uuidv7();
+    const other = uuidv7();
+    const open = await create(d, finalPrice(userId, other, 500));
+    const base = { userId, purpose: "final_price", refType: "booking" };
+    const reused = "consume:reused:1";
+    await expect(consume(d, { ...base, refId: first, idempotencyKey: reused })).resolves.toEqual({
+      consumed: 0,
+    });
+    await expect(consume(d, { ...base, refId: other, idempotencyKey: reused })).resolves.toEqual({
+      consumed: 0,
+    });
+    expect(linkOf(d, open.linkId)?.usedAt).toBeUndefined();
+    const logged = d.logs.join("\n");
+    expect(logged).toContain("consume_key_ref_mismatch");
+    expect(logged).toContain(first);
+    expect(logged).toContain(other);
+    expect(logged).not.toContain(reused);
+  });
+
+  it("a same-key call racing the first: its UPDATE rolls back and it replays the stored answer", async () => {
+    const d = await deps();
+    const userId = withPin(d);
+    const booking = uuidv7();
+    const input = {
+      userId,
+      purpose: "final_price",
+      refType: "booking",
+      refId: booking,
+      idempotencyKey: "consume:race:1",
+    };
+    // The first call commits with nothing open (0).
+    await expect(consume(d, input)).resolves.toEqual({ consumed: 0 });
+    // A revised link is minted; the racing call read "no row" before the first committed.
+    const revised = await create(d, finalPrice(userId, booking, 15000, OTHER_HASH));
+    d.pinStore.missConsumptionOnce = true;
+    const before = d.pinStore.transactions;
+    await expect(consume(d, input)).resolves.toEqual({ consumed: 0 });
+    // Its UPDATE used the revised link up, then lost the key (23505) and rolled back.
+    expect(linkOf(d, revised.linkId)?.usedAt).toBeUndefined();
+    expect(d.pinStore.transactions - before).toBe(2);
+    expect(d.pinStore.consumptions).toHaveLength(1);
+  });
+
+  it("another unique violation is not a replay: it fails", async () => {
+    const d = await deps();
+    const userId = withPin(d);
+    d.pinStore.consumptionInsertError = Object.assign(new Error("duplicate key"), {
+      code: "23505",
+      constraint: "some_other_key",
+    });
+    await expect(
+      consume(d, {
+        userId,
+        purpose: "final_price",
+        refType: "booking",
+        refId: uuidv7(),
+        idempotencyKey: "consume:other:1",
+      }),
+    ).rejects.toMatchObject({ code: "UNAVAILABLE" });
   });
 
   it("takes only a booking's final_price links, with a key", async () => {

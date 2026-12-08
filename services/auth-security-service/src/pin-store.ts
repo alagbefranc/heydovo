@@ -198,6 +198,17 @@ export interface StaffApprovalRow extends StaffApprovalBound {
   approverRole: StaffRole | undefined;
 }
 
+/** A row of `authsec.link_consumptions` (D-172): the first answer `consumeSecureLinks` gave a key. */
+export interface LinkConsumption {
+  userId: string;
+  idempotencyKey: string;
+  purpose: LinkPurpose;
+  refType: RefType;
+  refId: string;
+  consumed: number;
+}
+export type KeptConsumption = Pick<LinkConsumption, "refId" | "consumed">;
+
 /** One transaction (read write, or read only), with the system context set (src/db.ts). */
 export interface PinTx {
   /** The PIN row, locked until the transaction ends (`for update`) so PIN tries take turns. */
@@ -280,6 +291,13 @@ export interface PinTx {
     refId: string,
     voided: boolean,
   ): Promise<number>;
+  /** `consumeSecureLinks`' kept answer for this user's key (migration 0042; D-172). */
+  findConsumption(userId: string, idempotencyKey: string): Promise<KeptConsumption | undefined>;
+  /**
+   * Keeps a consume's answer. A plain insert: when the key is taken (a racing call, SQLSTATE 23505
+   * on `link_consumptions_key`) it throws, so the whole transaction, its UPDATE with it, rolls back.
+   */
+  insertConsumption(row: LinkConsumption): Promise<void>;
   insertFreeze(userId: string, cause: FreezeCause): Promise<string>;
   /** The user's active freezes, locked, oldest first. */
   activeFreezes(userId: string): Promise<{ id: string; cause: string | undefined; setAt: Date }[]>;
