@@ -22,11 +22,15 @@ test.beforeEach(async ({ context }, info) => {
 for (const lang of ["en", "fr"] as const) {
   test(`screens (${lang})`, async ({ page }, info) => {
     const t = MESSAGES[lang];
-    const shot = (name: string) =>
-      page.screenshot({
+    const shot = async (name: string) => {
+      await page.waitForFunction(() =>
+        document.getAnimations().every((a) => a.playState !== "running"),
+      );
+      await page.screenshot({
         path: `${dir ?? ""}/${name}-${lang}-${info.project.name}.png`,
         fullPage: true,
       });
+    };
     const person = await seedVendorPerson({
       storeName: lang === "fr" ? "Épicerie Lavoie" : "Corner Market",
     });
@@ -34,6 +38,13 @@ for (const lang of ["en", "fr"] as const) {
     await page.waitForLoadState("networkidle");
     await shot("1-sign-in");
     await page.getByLabel(t.emailLabel).fill(person.email);
+    await page.getByRole("button", { name: t.continueButton }).click();
+    await page.getByLabel(t.passwordLabel).fill("wrong-password-123");
+    await page.getByRole("button", { name: t.signInButton }).click();
+    await expect(page.getByRole("main").getByText(t.errCredentials)).toBeVisible({
+      timeout: 30_000,
+    });
+    await shot("1c-password-wrong");
     await page.getByLabel(t.passwordLabel).fill(person.password);
     await page.getByRole("button", { name: t.signInButton }).click();
     await expect(page).toHaveURL((url) => url.pathname + url.search === `/${lang}/sign-in/2fa`, {
@@ -41,6 +52,14 @@ for (const lang of ["en", "fr"] as const) {
     });
     await page.waitForLoadState("networkidle");
     await shot("2-code");
+    await page.keyboard.type("12");
+    await shot("2b-code-typing");
+    await page.keyboard.press("Backspace");
+    await page.keyboard.press("Backspace");
+    const wrong = totp(person.secret ?? "") === "000000" ? "111111" : "000000";
+    await page.getByLabel(t.codeLabel).fill(wrong);
+    await expect(page.getByRole("main").getByText(t.errCode)).toBeVisible({ timeout: 30_000 });
+    await shot("2c-code-wrong");
     await page.getByLabel(t.codeLabel).fill(totp(person.secret ?? ""));
     await expect(page.getByText(t.welcomeTitle)).toBeVisible({ timeout: 30_000 });
     await page.waitForTimeout(400);
