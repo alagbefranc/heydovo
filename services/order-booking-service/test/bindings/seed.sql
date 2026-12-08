@@ -85,6 +85,14 @@ values ('00000000-0000-7000-8000-0000000000e9', '00000000-0000-7000-8000-0000000
   ('00000000-0000-7000-8000-0000000000ee', '00000000-0000-7000-8000-0000000000b6',
   date_trunc('hour', now()) + interval '6 days',
   date_trunc('hour', now()) + interval '6 days 2 hours'),
+  -- Two for a cancel's release (the PR #136 follow-up N1): one cancelled, one kept, both booked.
+  -- Past the 7 days `slotIn` reads, so no other test picks them.
+  ('00000000-0000-7000-8000-0000000000e1', '00000000-0000-7000-8000-0000000000b6',
+  date_trunc('hour', now()) + interval '8 days',
+  date_trunc('hour', now()) + interval '8 days 2 hours'),
+  ('00000000-0000-7000-8000-0000000000e2', '00000000-0000-7000-8000-0000000000b6',
+  date_trunc('hour', now()) + interval '9 days',
+  date_trunc('hour', now()) + interval '9 days 2 hours'),
   -- A free slot already started: getAvailability still lists it; the draft must not take it.
   ('00000000-0000-7000-8000-0000000000ea', '00000000-0000-7000-8000-0000000000b6',
   date_trunc('hour', now()) - interval '1 hour', date_trunc('hour', now()) + interval '1 hour');

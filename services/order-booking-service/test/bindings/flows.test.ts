@@ -1218,6 +1218,102 @@ describe("createBookingDraft (D-138 item 2), through this Worker's own bundle", 
   });
 });
 
+/** vendor-service's own slots, through its own role (test only), read and written as system. */
+const vendorDb = (text: string, values: unknown[]) =>
+  withActor(
+    hyperdriveConnect((env as unknown as Record<string, unknown>)["VENDOR_DB"] as Hyperdrive),
+    SYSTEM,
+    async (db) => (await db.query(text, values)).rows as Record<string, unknown>[],
+    "write",
+  );
+/** vendor-service's SLOT_BOOK_SQL (its src/db.ts), run as its `booking.confirmed` consumer runs it. */
+const VENDOR_SLOT_BOOK_SQL = `update vendors.calendar_slots set status = 'booked',
+  hold_expires_at = null
+  where vendor_id = $1 and starts_at = $2 and ends_at = $3 and booking_id = $4
+    and status in ('held', 'booked') returning id`;
+// seed.sql: Fix-It's slots 8 and 9 days ahead, for this test only.
+const RELEASE_SLOT_A = "00000000-0000-7000-8000-0000000000e1";
+const RELEASE_SLOT_B = "00000000-0000-7000-8000-0000000000e2";
+
+describe("a cancel's release at the real vendor-service (PR #136 follow-up N1; review F3)", () => {
+  it("the cancelled booking's booked slot is free again, after the cancel committed; another booking's booked slot is untouched", async () => {
+    const t = real();
+    (t.deps as { taxRates: unknown }).taxRates = () =>
+      Promise.resolve({ items: { trade_service: 1_300 }, fees: 1_300 });
+    t.control.card = undefined;
+    interface Drafted {
+      draftId: string;
+      summaryHash: string;
+      totals: { totalCents: number };
+    }
+    const slotRow = async (id: string) =>
+      must(
+        (
+          await vendorDb(
+            "select status, booking_id, starts_at, ends_at from vendors.calendar_slots where id = $1",
+            [id],
+          )
+        )[0],
+      );
+    const status = async (id: string) =>
+      (await t.sql("select status from orders.bookings where id = $1", [id]))[0];
+    async function bookedAt(slotId: string): Promise<Drafted> {
+      const row = await slotRow(slotId);
+      const slot = {
+        startsAt: new Date(row["starts_at"] as string).toISOString(),
+        endsAt: new Date(row["ends_at"] as string).toISOString(),
+      };
+      const d = (await t.h.createBookingDraft(bookingInput(slot), meta())) as Drafted;
+      await t.h.requestBookingConfirmation(
+        { draftId: d.draftId, summaryHash: d.summaryHash, idempotencyKey: key("yes") },
+        meta(),
+      );
+      await t.deliver(walletPaymentsEvents["payment.succeeded"], {
+        userId: USER,
+        refType: "booking",
+        refId: d.draftId,
+        amountCents: d.totals.totalCents,
+        method: "link",
+      });
+      expect(await status(d.draftId)).toEqual({ status: "BOOKED" });
+      // vendor-service's `booking.confirmed` consumer books it (no queue consumer bound here).
+      expect(
+        await vendorDb(VENDOR_SLOT_BOOK_SQL, [FIXIT_ID, slot.startsAt, slot.endsAt, d.draftId]),
+      ).toHaveLength(1);
+      expect(await slotRow(slotId)).toMatchObject({ status: "booked", booking_id: d.draftId });
+      return d;
+    }
+    const a = await bookedAt(RELEASE_SLOT_A);
+    const b = await bookedAt(RELEASE_SLOT_B);
+    // The release is asked only once the cancel has committed (read in a transaction of its own).
+    const seen: unknown[] = [];
+    const vendors = t.deps.clients.vendors as unknown as {
+      releaseSlot: (...args: unknown[]) => unknown;
+    };
+    const inner = vendors.releaseSlot.bind(vendors);
+    vendors.releaseSlot = async (...args: unknown[]) => {
+      seen.push(await status(a.draftId));
+      return inner(...args);
+    };
+    expect(
+      await t.h.cancel(
+        {
+          refId: a.draftId,
+          by: "user",
+          reason: "plans changed",
+          confirm: true,
+          idempotencyKey: key("cancel"),
+        },
+        meta(),
+      ),
+    ).toMatchObject({ cancelled: true });
+    expect(seen).toEqual([{ status: "CANCELLED" }]);
+    expect(await status(a.draftId)).toEqual({ status: "CANCELLED" });
+    expect(await slotRow(RELEASE_SLOT_A)).toMatchObject({ status: "free", booking_id: null });
+    expect(await slotRow(RELEASE_SLOT_B)).toMatchObject({ status: "booked", booking_id: b.draftId });
+  });
+});
+
 describe("the secure pages' status (D-142 item 1), through this Worker's own SecurePagesApi", () => {
   const doors = env as unknown as Record<string, unknown>;
   const pages = createRpcClient(orderBookingMethods, doors["SECURE_DOOR"] as never, {

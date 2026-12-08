@@ -953,6 +953,26 @@ describe("a paid booking long unconfirmed is an error for ops (N3)", () => {
     expect(alerts()).toHaveLength(2);
   });
 
+  it("the first sweep in a new hour bucket tells ops, even when the bucket's first minute was missed (review F4)", async () => {
+    const t = setup();
+    const d = await awaiting(t);
+    t.control.holdRefusal = "UNAVAILABLE";
+    await pay(t, d);
+    const paidAt = t.now();
+    const at = async (ms: number) => {
+      t.advance(paidAt + ms - t.now());
+      await t.h.runDue(SWEEP);
+      return coded(t, "paid_booking_unconfirmed").length;
+    };
+    expect(await at(14 * MINUTE + 59_900)).toBe(0);
+    // The sweeps between 15:00 and 16:00 were missed.
+    expect(await at(16 * MINUTE + 100)).toBe(1);
+    expect(await at(17 * MINUTE)).toBe(1);
+    // The next bucket (from 75:00) first seen at 80:00.1, its first minute missed too.
+    expect(await at(80 * MINUTE + 100)).toBe(2);
+    expect(await at(81 * MINUTE)).toBe(2);
+  });
+
   it("confirmed within 15 minutes: never at error", async () => {
     const t = setup();
     const d = await awaiting(t);
@@ -969,30 +989,62 @@ describe("a paid booking long unconfirmed is an error for ops (N3)", () => {
   });
 });
 
-describe("paid, then ended by a path that gave nothing back (N4): the payment still goes back once", () => {
-  it("an ended booking with its payment unchecked and no refund: the whole payment back under {id}:refund", async () => {
+describe("paid, then ended by a path that gave nothing back (N4; review F2): the payment still goes back once", () => {
+  /** Paid while vendor-service is down, then put in `status` directly, its marker still open. */
+  async function paidThen(status: string) {
     const t = setup();
     const d = await awaiting(t);
     t.control.holdRefusal = "UNAVAILABLE";
     await pay(t, d);
-    // A later exit path that ends the booking and forgets the refund, simulated on the row.
     const row = booking(t, d.draftId);
-    row.status = "CANCELLED";
+    row.status = status;
     expect(row.settlements.some((s) => s.kind === "refund")).toBe(false);
     t.control.holdRefusal = undefined;
-    await t.h.runDue(SWEEP);
-    expect(refunds(t)).toEqual([
-      expect.objectContaining({
-        refId: d.draftId,
-        amountCents: d.totals.totalCents,
-        idempotencyKey: `${d.draftId}:refund`,
-      }),
-    ]);
-    expect(booking(t, d.draftId).settlements.every((s) => s.done === true)).toBe(true);
-    expect(booking(t, d.draftId).status).toBe("CANCELLED");
-    await t.h.runDue(SWEEP);
-    expect(refunds(t)).toHaveLength(1);
-  });
+    return { t, d };
+  }
+  const marker = (t: T, id: string) =>
+    must(booking(t, id).settlements.find((s) => s.kind === "slot_check"));
+
+  // The states a booking reaches straight from AWAITING_PAYMENT.
+  for (const status of ["EXPIRED", "FAILED", "CANCELLED"]) {
+    it(`${status} with its payment unchecked and no refund: the whole payment back once under {id}:refund`, async () => {
+      const { t, d } = await paidThen(status);
+      await t.h.runDue(SWEEP);
+      expect(refunds(t)).toEqual([
+        expect.objectContaining({
+          refId: d.draftId,
+          amountCents: d.totals.totalCents,
+          idempotencyKey: `${d.draftId}:refund`,
+        }),
+      ]);
+      expect(booking(t, d.draftId).settlements.every((s) => s.done === true)).toBe(true);
+      expect(booking(t, d.draftId).status).toBe(status);
+      expect(coded(t, "paid_marker_open_unexpected")).toEqual([]);
+      await t.h.runDue(SWEEP);
+      expect(refunds(t)).toHaveLength(1);
+    });
+  }
+
+  // Money that is kept (or a booking that went ahead): never given back from here.
+  for (const status of ["BOOKED", "COMPLETED", "CANCELLED_LATE", "NO_SHOW"]) {
+    it(`${status} with its marker open: nothing refunded, ops told (ids only), the marker left open for staff`, async () => {
+      const { t, d } = await paidThen(status);
+      const asked = holds(t).length;
+      await t.h.runDue(SWEEP);
+      expect(refunds(t)).toEqual([]);
+      expect(booking(t, d.draftId).settlements.some((s) => s.kind === "refund")).toBe(false);
+      expect(marker(t, d.draftId).done).toBeUndefined();
+      expect(booking(t, d.draftId).status).toBe(status);
+      const [line] = coded(t, "paid_marker_open_unexpected");
+      const { level, code, bookingId } = must(line);
+      expect([level, code, bookingId]).toEqual(["error", "paid_marker_open_unexpected", d.draftId]);
+      expect(Object.keys(must(line)).sort()).toEqual(
+        ["bookingId", "code", "correlationId", "level", "message", "service", "time"].sort(),
+      );
+      // vendor-service is never asked for a booking not awaiting payment.
+      expect(holds(t)).toHaveLength(asked);
+    });
+  }
 
   it("one that did give it back: still one refund, under the same key", async () => {
     const t = setup();
@@ -1001,8 +1053,7 @@ describe("paid, then ended by a path that gave nothing back (N4): the payment st
     await pay(t, d);
     await cancel(t, d, "user", true);
     // The marker left open, as a path that closed it late would.
-    const marker = must(booking(t, d.draftId).settlements.find((s) => s.kind === "slot_check"));
-    delete marker.done;
+    delete marker(t, d.draftId).done;
     t.control.holdRefusal = undefined;
     await t.h.runDue(SWEEP);
     expect(refunds(t)).toHaveLength(1);

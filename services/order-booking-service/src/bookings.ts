@@ -419,6 +419,8 @@ export async function releaseBookingSlot(
 const UNPAID = ["DRAFT", "SUMMARY_SHOWN", "AWAITING_PAYMENT"];
 /** Ended before it was ever paid (a cancel before payment is CANCELLED with no refund). */
 const ENDED_UNPAID = ["EXPIRED", "FAILED", "CANCELLED"];
+/** The ends a booking reaches straight from AWAITING_PAYMENT (src/machine.ts), its payment back. */
+const ENDED_FROM_AWAITING = ["EXPIRED", "FAILED", "CANCELLED"];
 /** Paid, and the pro not started: the states a cancel ends with money back or kept (§12). */
 const PAID = ["BOOKED", "ON_THE_WAY"];
 
@@ -550,13 +552,19 @@ export async function confirmPaid(
     const marker = unchecked(booking);
     if (marker === undefined) return false;
     if (booking.status !== "AWAITING_PAYMENT") {
-      // Ended meanwhile: nothing to confirm. Every exit today gave the payment back under the
-      // booking's one refund key; one that did not (a later path) still gives it back here, before
-      // the marker closes (follow-up N4). The same key, so never twice.
-      marker.done = true;
-      if (!closedBooking(booking)) return false;
-      refundAll(booking, "auto_cancelled", "the booking ended before it was confirmed");
-      return true;
+      // Ended straight from AWAITING_PAYMENT meanwhile: nothing to confirm. Every exit today gave
+      // the payment back under the booking's one refund key; one that did not (a later path) still
+      // gives it back here, before the marker closes (follow-up N4). The same key, so never twice.
+      if (ENDED_FROM_AWAITING.includes(booking.status)) {
+        marker.done = true;
+        refundAll(booking, "auto_cancelled", "the booking ended before it was confirmed");
+        return true;
+      }
+      // Any other state with its payment unchecked is a defect: the money may rightly be kept
+      // (CANCELLED_LATE, NO_SHOW, COMPLETED) or the booking went ahead (BOOKED). Nothing refunded;
+      // the marker left open for staff, and ops told (review F2).
+      log.error("paid marker open", { code: "paid_marker_open_unexpected", bookingId });
+      return false;
     }
     let lost: boolean;
     if (deps.now() >= booking.slotStart.getTime()) {
@@ -572,7 +580,7 @@ export async function confirmPaid(
           const code = remoteCode(error);
           if (code !== undefined && SLOT_LOST.includes(code)) return "lost" as const;
           log.warn("slot check pending", { bookingId, code: code ?? "unknown" });
-          unconfirmedAlert(deps, marker.paidAt, bookingId, correlationId);
+          unconfirmedAlert(deps, marker, bookingId, correlationId);
           return "retry" as const;
         },
       );
@@ -618,18 +626,22 @@ const UNCONFIRMED_ALERT_MS = 15 * MINUTE;
 
 /**
  * A paid booking still not confirmed onto its slot 15 minutes after payment (follow-up N3): logged
- * at error, `paid_booking_unconfirmed`, ids only, once an hour from then (in the first minute of
- * each hour past it, as the hold deadline's hourly line; nothing stored, so a sweep missed in that
- * minute skips that hour's line).
+ * at error, `paid_booking_unconfirmed`, ids only, once in each hour from then: on the first check
+ * that finds a new hour bucket (whole hours since the 15 minutes), so a missed sweep delays the
+ * line, never skips it (review F4). The bucket told is kept on the marker (`alertedHour`, saved with
+ * the booking under its lock).
  */
 function unconfirmedAlert(
   deps: Deps,
-  paidAt: string,
+  marker: { paidAt: string; alertedHour?: number | undefined },
   bookingId: string,
   correlationId: string,
 ): void {
-  const since = deps.now() - Date.parse(paidAt);
-  if (!(since >= UNCONFIRMED_ALERT_MS) || (since - UNCONFIRMED_ALERT_MS) % HOUR >= MINUTE) return;
+  const since = deps.now() - Date.parse(marker.paidAt) - UNCONFIRMED_ALERT_MS;
+  if (!(since >= 0)) return;
+  const hour = Math.floor(since / HOUR);
+  if (marker.alertedHour !== undefined && hour <= marker.alertedHour) return;
+  marker.alertedHour = hour;
   deps.logger(correlationId).error("paid booking unconfirmed", {
     code: "paid_booking_unconfirmed",
     bookingId,

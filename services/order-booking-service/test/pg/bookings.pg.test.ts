@@ -368,3 +368,126 @@ pg("a booking's life on the real store (PR #136 review F1, F2, F7)", () => {
     expect(answers).toHaveLength(1);
   });
 });
+
+/** Saves `change` on the booking's row as the system would, in its own transaction. */
+const setRow = (t: PgT, id: string, change: (b: BookingRow) => void) =>
+  t.store.tx(
+    SYSTEM,
+    async (tx) => {
+      const locked = must(await tx.booking(id, true));
+      change(locked);
+      await tx.saveBooking(locked);
+    },
+    "write",
+  );
+const codedLines = (t: PgT, code: string) =>
+  t.lines.map((l) => JSON.parse(l) as Record<string, unknown>).filter((l) => l["code"] === code);
+
+pg("the PR #136 follow-up on the real store (N1 to N4; review F3)", () => {
+  it("N1: a cancel releases the slot only after its commit, naming the slot and the booking", async () => {
+    const t = pgSetup();
+    const d = await awaitingPg(t);
+    await payBooking(t, d);
+    const seen: unknown[] = [];
+    const vendors = t.deps.clients.vendors as unknown as {
+      releaseSlot: (...a: unknown[]) => unknown;
+    };
+    const inner = vendors.releaseSlot.bind(vendors);
+    vendors.releaseSlot = async (...a: unknown[]) => {
+      // Read in a transaction of its own: only what has committed.
+      seen.push(
+        (await stored(t, d.draftId)).status,
+        (await bookingOutbox(t, d.draftId, "booking.cancelled")).length,
+      );
+      return inner(...a);
+    };
+    expect(await cancelPg(t, d, "user")).toMatchObject({ cancelled: true });
+    expect(seen).toEqual(["CANCELLED", 1]);
+    expect(t.calls(t.fakes.vendors, "releaseSlot")).toEqual([
+      expect.objectContaining({ slotId: t.control.slotId, bookingId: d.draftId }),
+    ]);
+  });
+
+  it("N1: vendor-service down at the cancel: CANCELLED and refunded on the real store all the same", async () => {
+    const t = pgSetup();
+    const d = await awaitingPg(t);
+    await payBooking(t, d);
+    t.control.releaseRefusal = "UNAVAILABLE";
+    expect(await cancelPg(t, d, "user")).toMatchObject({ cancelled: true });
+    const row = await stored(t, d.draftId);
+    expect(row.status).toBe("CANCELLED");
+    expect(row.settlements.find((s) => s.kind === "refund")).toMatchObject({ done: true });
+    expect(await bookingOutbox(t, d.draftId, "booking.cancelled")).toHaveLength(1);
+  });
+
+  it("N2: the flag off, a draft is UNAVAILABLE and nothing is written", async () => {
+    const t = pgSetup();
+    const count = async () =>
+      (await t.sql<{ n: number }>("select count(*)::int as n from orders.bookings", []))[0]?.n;
+    const before = must(await count());
+    t.deps.bookingsLifecycle = false;
+    expect((await refusal(bookingDraft(t))).code).toBe("UNAVAILABLE");
+    expect(await count()).toBe(before);
+    t.deps.bookingsLifecycle = true;
+    await bookingDraft(t);
+    expect(await count()).toBe(before + 1);
+  });
+
+  it("N4 (review F2): CANCELLED with its payment unchecked: one refund under {id}:refund, saved and taken", async () => {
+    const t = pgSetup();
+    const d = await awaitingPg(t);
+    t.control.holdRefusal = "UNAVAILABLE";
+    await payBooking(t, d);
+    await setRow(t, d.draftId, (b) => {
+      b.status = "CANCELLED";
+    });
+    t.control.holdRefusal = undefined;
+    await t.h.runDue(SWEEP);
+    const row = await stored(t, d.draftId);
+    expect(row.settlements).toEqual([
+      expect.objectContaining({ kind: "slot_check", done: true }),
+      expect.objectContaining({ key: `${d.draftId}:refund`, kind: "refund", done: true }),
+    ]);
+    await t.h.runDue(SWEEP);
+    expect(t.calls(t.fakes.wallet, "refund").filter((r) => r["refId"] === d.draftId)).toHaveLength(
+      1,
+    );
+  });
+
+  it("N4 (review F2): COMPLETED with its marker open: nothing refunded, the marker kept open, ops told", async () => {
+    const t = pgSetup();
+    const d = await awaitingPg(t);
+    t.control.holdRefusal = "UNAVAILABLE";
+    await payBooking(t, d);
+    await setRow(t, d.draftId, (b) => {
+      b.status = "COMPLETED";
+    });
+    await t.h.runDue(SWEEP);
+    const row = await stored(t, d.draftId);
+    expect(row.settlements).toEqual([expect.objectContaining({ kind: "slot_check" })]);
+    expect(row.settlements[0]?.done).toBeUndefined();
+    expect(t.calls(t.fakes.wallet, "refund").filter((r) => r["refId"] === d.draftId)).toEqual([]);
+    expect(
+      codedLines(t, "paid_marker_open_unexpected").filter((l) => l["bookingId"] === d.draftId),
+    ).toEqual([expect.objectContaining({ level: "error", bookingId: d.draftId })]);
+    // Left for staff: closed by hand here, so the shared database's later sweeps pass it by.
+    await setRow(t, d.draftId, (b) => {
+      for (const s of b.settlements) s.done = true;
+    });
+  });
+
+  it("N3 (review F4): the hour told is saved on the marker, so the next sweep in that hour says nothing", async () => {
+    const t = pgSetup();
+    const d = await awaitingPg(t);
+    t.control.holdRefusal = "UNAVAILABLE";
+    await payBooking(t, d);
+    t.advance(16 * 60_000);
+    await t.h.runDue(SWEEP);
+    expect((await stored(t, d.draftId)).settlements[0]).toMatchObject({ alertedHour: 0 });
+    t.advance(60_000);
+    await t.h.runDue(SWEEP);
+    expect(
+      codedLines(t, "paid_booking_unconfirmed").filter((l) => l["bookingId"] === d.draftId),
+    ).toHaveLength(1);
+  });
+});

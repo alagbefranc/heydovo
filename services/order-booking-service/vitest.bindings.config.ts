@@ -199,6 +199,9 @@ export default defineConfig({
           WALLET_DB: env("WALLET_TEST_DATABASE_URL"),
           // Test only: auth-security's links, as its own role, to use up a `pay_link` link (D-152).
           AUTH_DB: env("AUTH_TEST_DATABASE_URL"),
+          // Test only: vendor-service's slots, as its own role, to book a slot as its
+          // `booking.confirmed` consumer does (no queue consumer is bound here) and to read it.
+          VENDOR_DB: env("VENDOR_TEST_DATABASE_URL"),
         },
         // Test only: the same namespace as delivery-service's CONFIG_KV, to write its settings.
         kvNamespaces: { DELIVERY_CONFIG_KV: "delivery-config" },

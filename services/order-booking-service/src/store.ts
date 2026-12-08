@@ -72,8 +72,10 @@ export type Settlement = {
   /**
    * A booking's payment, arrived and not yet confirmed onto its slot (D-173): done once the slot
    * check has booked it or given the money back. Never a wallet step: the sweep runs the check.
+   * `alertedHour`: the last hour bucket (whole hours since 15 minutes after `paidAt`) in which ops
+   * were told it is still unconfirmed (src/bookings.ts `unconfirmedAlert`; review F4).
    */
-  | { kind: "slot_check"; amountCents: number; paidAt: string }
+  | { kind: "slot_check"; amountCents: number; paidAt: string; alertedHour?: number | undefined }
 );
 
 /** The open over-cap question (D-022, D-037): only the part above the cap is asked. */
