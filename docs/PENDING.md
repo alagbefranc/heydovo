@@ -565,4 +565,4 @@ For Claude (before slice 2, the orders queue):
 ### Every in-person service (D-181, 2026-12-08)
 - [ ] Claude, packages/contracts then order-booking, vendor-service, catalogue-quotes, agent-orchestrator, secure-pages, vendor portal: appointments at the vendor's place (a `place` on services and bookings, an open service taxonomy, the optional staff member, the vendor's arrived / done / customer no-show steps and its late and no-show policy within Hey Dovo's limits), after trades bookings are finished.
 - [ ] Owner and lawyer: provincial rules for booking medical aesthetics and other licensed services, and health-privacy law (PHIPA, Quebec Law 25), before a med spa or other regulated vendor goes live (D-181 item 3).
-- [ ] Owner: whether personal services keep the 8% service commission and the $2.50 customer fee, or get their own.
+- [x] Owner (2026-12-08): personal and vehicle services keep the same fees: 8% service commission and the $2.50 customer fee (D-181 item 5).
