@@ -5,8 +5,8 @@ Read this at the start of every session. It is short on purpose; the details liv
 ## What we are building
 Hey Dovo (heydovo.com) is a text- and voice-first AI household agent for Canada. There is no app.
 Users text or call one number (customers can also reach Dovo by iMessage on a second number, a Blooio iMessage line, behind a flag, D-162). Dovo:
-- orders from local grocers, specialty stores, restaurants and cloud kitchens in the customer's neighbourhood (D-181), for every community, focusing on those not on Uber Eats/DoorDash (D-070), for pickup or delivery;
-- books any in-person service from vendors registered on OUR platform: home trades (plumbers, electricians, roofers, handypeople, cleaners and the like, at the customer's place) personal services (salons, barbers, nails, spas, med spas and the like, usually at the vendor's place) and vehicle services (mechanics and the like) (D-181);
+- orders from local grocers, specialty stores, restaurants and cloud kitchens in the customer's neighbourhood (D-182), for every community, focusing on those not on Uber Eats/DoorDash (D-070), for pickup or delivery;
+- books any in-person service from vendors registered on OUR platform: home trades (plumbers, electricians, roofers, handypeople, cleaners and the like, at the customer's place) personal services (salons, barbers, nails, spas, med spas and the like, usually at the vendor's place) and vehicle services (mechanics and the like) (D-182);
 - pays with a card saved in the customer's Vault (kept by Stripe; a hold approved with a PIN on a secure web page, charged when the order is fulfilled) or a one-time payment link. Hey Dovo never holds customer money: no prepaid wallet, no balance; Dovo Points are an earned-only reward (D-089).
 Vendors run their business in the vendor portal. Staff run the platform from the admin portal. The public website (landing page, `/start` link, legal pages) is `apps/website`.
 

@@ -1897,7 +1897,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Status:** Built (agent-orchestrator). Turning bookings on in production means both flags, order-booking's first.
 
 
-### D-181 Dovo books every in-person service, not only four trades (the owner, 2026-12-08)
+### D-182 Dovo books every in-person service, not only four trades (the owner, 2026-12-08)
 - **Question:** which services Dovo books. CLAUDE.md named four trades (plumbers, electricians, handypeople, cleaners).
 - **Decision (the owner, 2026-12-08):** "everything a human does": home trades of every kind (roofing, HVAC, painting, landscaping, moving, pest control, appliance repair and the like) and personal services (hair salons, barbers, manicure and pedicure, lashes and brows, waxing, massage, spas, med spas and the like), and vehicle services (mechanics, tire changes, auto detailing and the like, at the shop or mobile).
 - **How it is applied (Claude, by the owner's standing instruction of 2026-12-08, best fit):**
