@@ -410,7 +410,9 @@ describe("the customer's answer and the charge (D-166 items 2 to 5, 18, 21; D-17
       part: "final_extra",
       summaryHash: hash,
       slotEndsAt: SLOT.endsAt,
-      idempotencyKey: `${d.draftId}:final-link:1`,
+      idempotencyKey: expect.stringMatching(
+        new RegExp(`^${d.draftId}:final-link:1:[0-9a-f]{64}$`),
+      ) as unknown,
     });
     // The difference paid: the wallet's two events.
     await t.deliver(walletPaymentsEvents["payment.succeeded"], {
@@ -545,6 +547,56 @@ describe("the customer's answer and the charge (D-166 items 2 to 5, 18, 21; D-17
     await t.h.runDue(SWEEP);
     expect(booking(t, d.draftId).status).toBe("DONE");
   });
+
+  it("the call-out's capture refused: the difference is never captured alone (review L1)", async () => {
+    const t = setup();
+    const d = await started(t);
+    await quote(t, d, 15_000);
+    await answer(t, d, "approve");
+    t.control.captureRefusal = "CONFLICT";
+    await t.deliver(walletPaymentsEvents["hold.created"], {
+      holdId: EXTRA_HOLD,
+      userId: USER,
+      refType: "booking",
+      refId: d.draftId,
+      amountCents: 5_712,
+    });
+    expect(captures(t).map((c) => c["idempotencyKey"])).toEqual([`${d.draftId}:capture`]);
+    const steps = booking(t, d.draftId).settlements.filter((s) => s.kind === "capture");
+    expect(steps.every((s) => s.done === true && s.refused === true)).toBe(true);
+    expect(booking(t, d.draftId).status).toBe("DONE");
+  });
+
+  it("charged but the move to COMPLETED lost (a crash between): the sweep completes it once (review M1a)", async () => {
+    const t = setup();
+    const d = await started(t);
+    await quote(t, d, 9_900);
+    await answer(t, d, "approve");
+    // Put back to DONE as a crash before the move's commit leaves it (the in-memory outbox keeps
+    // the first event, which a crash would have rolled back with the move).
+    booking(t, d.draftId).status = "DONE";
+    await t.h.runDue(SWEEP);
+    await t.h.runDue(SWEEP);
+    expect(booking(t, d.draftId).status).toBe("COMPLETED");
+    expect(t.events("booking.completed")).toHaveLength(2);
+    expect(captures(t)).toHaveLength(1);
+  });
+
+  it("a capture taken by the other caller meanwhile and then refused here (CONFLICT): the step stays done, not refused, and the booking completes (review M1b)", async () => {
+    const t = setup();
+    const d = await started(t);
+    await quote(t, d, 9_900);
+    t.control.onCapture = () => {
+      // The other caller (the sweep) captured under the same key and marked it done first.
+      const step = booking(t, d.draftId).settlements.find((s) => s.kind === "capture");
+      if (step !== undefined) step.done = true;
+    };
+    t.control.captureRefusal = "CONFLICT";
+    await answer(t, d, "approve");
+    const step = must(booking(t, d.draftId).settlements.find((s) => s.kind === "capture"));
+    expect(step.refused).toBeUndefined();
+    expect(booking(t, d.draftId).status).toBe("COMPLETED");
+  });
 });
 
 describe("the waits: one reminder, then the end (D-166 items 5, 19, 21; D-165)", () => {
@@ -588,7 +640,7 @@ describe("the waits: one reminder, then the end (D-166 items 5, 19, 21; D-165)",
     expect(captures(t)).toEqual([calloutCapture(d)]);
   });
 
-  it("approved higher and the difference never paid: at the wait's end the call-out alone; a late payment of the difference is kept held for staff", async () => {
+  it("approved higher and the difference never paid: at the wait's end the call-out alone; a late payment of the difference (approved and paid) is captured, never stuck, and ops told (review H2)", async () => {
     const t = setup();
     const d = await started(t);
     await quote(t, d, 15_000);
@@ -597,21 +649,65 @@ describe("the waits: one reminder, then the end (D-166 items 5, 19, 21; D-165)",
     await t.h.runDue(SWEEP);
     expect(booking(t, d.draftId).status).toBe("COMPLETED");
     expect(captures(t)).toEqual([calloutCapture(d)]);
-    await t.deliver(walletPaymentsEvents["hold.created"], {
-      holdId: EXTRA_HOLD,
-      userId: USER,
-      refType: "booking",
-      refId: d.draftId,
-      amountCents: 5_712,
-    });
-    // Never captured unasked, never refunded from the call-out's charge (the wallet's refund takes
-    // a booking's holds in turn): kept on record, held, and ops told; it lapses uncharged.
+    const late = () =>
+      t.deliver(walletPaymentsEvents["hold.created"], {
+        holdId: EXTRA_HOLD,
+        userId: USER,
+        refType: "booking",
+        refId: d.draftId,
+        amountCents: 5_712,
+      });
+    await late();
+    await late();
+    // The customer approved this price and paid it (a checkout link is charged at once): the
+    // difference is captured as approved, never refunded from the call-out's charge.
     expect(refunds(t)).toEqual([]);
-    expect(captures(t)).toHaveLength(1);
-    expect(booking(t, d.draftId).finalQuote?.holdId).toBe(EXTRA_HOLD);
+    expect(captures(t).map((c) => [c["idempotencyKey"], c["holdId"]])).toEqual([
+      [`${d.draftId}:capture`, HOLD],
+      [`${d.draftId}:capture-extra`, EXTRA_HOLD],
+    ]);
+    expect(booking(t, d.draftId).status).toBe("COMPLETED");
     expect(coded(t, "final_extra_paid_late")).toEqual([
       expect.objectContaining({ level: "error", bookingId: d.draftId }),
     ]);
+  });
+
+  it("the difference's link (review H1, H2): a new link for each new key (an expired one is never terminal), none with under 35 minutes left, and an approval with under an hour left waits an hour for the payment", async () => {
+    const t = setup();
+    const d = await started(t);
+    await quote(t, d, 15_000);
+    t.advance(DAY - 10 * MINUTE);
+    await answer(t, d, "approve");
+    const approvedAt = t.now();
+    expect(booking(t, d.draftId).finalQuote?.expiresAt.getTime()).toBe(approvedAt + HOUR);
+    const keyOf = async (k: string) => {
+      await t.h.getFinalQuoteLink({ refId: d.draftId, userId: USER, idempotencyKey: k }, meta());
+      return t.calls(t.fakes.wallet, "createPaymentLink").at(-1)?.["idempotencyKey"];
+    };
+    const [k1, k2] = [key("l"), key("l")];
+    const first = await keyOf(k1);
+    expect(await keyOf(k1)).toBe(first);
+    expect(await keyOf(k2)).not.toBe(first);
+    t.advance(HOUR - 35 * MINUTE);
+    await keyOf(key("l"));
+    t.advance(1);
+    expect((await refusal(link(t, d))).code).toBe("NOT_FOUND");
+  });
+
+  it("a booking charged at once (its slot over 5 days out: no hold deadline), started and never priced: the call-out alone a day after the slot ends (review M2)", async () => {
+    const t = setup();
+    const d = await started(t);
+    const b = booking(t, d.draftId);
+    const linkAt = must(history(t, d.draftId).find((e) => e.to === "AWAITING_PAYMENT")).at;
+    b.slotEnd = new Date(linkAt.getTime() + 6 * DAY);
+    t.advance(b.slotEnd.getTime() + DAY - 1 - t.now());
+    await t.h.runDue(SWEEP);
+    expect(booking(t, d.draftId).status).toBe("STARTED");
+    t.advance(1);
+    await t.h.runDue(SWEEP);
+    expect(booking(t, d.draftId).status).toBe("COMPLETED");
+    expect(captures(t)).toEqual([calloutCapture(d)]);
+    expect(coded(t, "final_price_unsettled")).toHaveLength(1);
   });
 
   it("the hold deadline comes first: the wait ends with it, and a started booking with no price is charged the call-out then", async () => {

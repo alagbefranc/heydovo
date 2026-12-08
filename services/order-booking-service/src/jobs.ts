@@ -6,6 +6,7 @@ import { SYSTEM, transition } from "./deps";
 import type { Deps } from "./deps";
 import {
   bookingDeadline,
+  completeIfCharged,
   confirmPaid,
   moveBooking,
   releaseBookingSlot,
@@ -145,6 +146,9 @@ async function expireBookings(
       try {
         if (booking.settlements.some((s) => s.done !== true)) {
           await settleBooking(deps, booking.id, correlationId);
+        } else if (booking.status === "DONE") {
+          // Charged, and the move to COMPLETED lost between two commits (review M1a).
+          await completeIfCharged(deps, booking.id, correlationId);
         }
         // A payment not yet confirmed onto its slot: checked again (never gated: payment safety).
         if (unchecked(booking) !== undefined) {

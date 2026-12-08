@@ -114,6 +114,8 @@ export function setup() {
     consumeFails: false,
     /** The wallet refuses every capture with this code (CONFLICT: refused for good). */
     captureRefusal: undefined as string | undefined,
+    /** Runs as the wallet takes a capture (another caller acting meanwhile). */
+    onCapture: undefined as (() => void) | undefined,
     /** How long the wallet's payment links live. */
     linkMinutes: 30,
     /** The wallet refuses every payment link with this code (D-152: LINK_EXPIRED). */
@@ -148,6 +150,7 @@ export function setup() {
   const wallet = createFake(walletPaymentsMethods, {
     hold: (input) => ({ holdId: uuidv7(now()) + (input.part === "delivery_extra" ? "" : "") }),
     capture: (input) => {
+      control.onCapture?.();
       if (control.captureRefusal !== undefined) throw fakeError(control.captureRefusal as never);
       return { holdId: input.holdId, capturedCents: 1 };
     },

@@ -793,6 +793,10 @@ export async function settleBooking(
   const booking = await deps.store.tx(SYSTEM, (tx) => tx.booking(bookingId));
   if (booking === undefined) return;
   const log = deps.logger(correlationId);
+  const calloutKey = `${booking.id}:capture`;
+  // The difference is never charged alone (review L1): the call-out's capture refused for good
+  // refuses the difference's too, without asking the wallet.
+  let calloutRefused = booking.settlements.some((s) => s.key === calloutKey && s.refused === true);
   for (const step of booking.settlements) {
     if (step.done === true || step.kind === "slot_check") continue;
     if (step.kind !== "refund" && step.kind !== "capture" && step.kind !== "consume") {
@@ -802,7 +806,9 @@ export async function settleBooking(
     const call = { correlationId, retry: "same-key-once" as const };
     let refused = false;
     try {
-      if (step.kind === "consume") {
+      if (step.kind === "capture" && step.part === "final_extra" && calloutRefused) {
+        refused = true;
+      } else if (step.kind === "consume") {
         // The final price's links used up (D-169 M2), under `consume:<bookingId>:<revision>`.
         await deps.clients.auth.consumeSecureLinks(
           {
@@ -816,7 +822,8 @@ export async function settleBooking(
         );
       } else if (step.kind === "capture") {
         // A link payment's hold may not be reported yet (`hold.created`): the sweep takes it later.
-        const holdId = step.holdId ?? booking.holdId;
+        // The difference only ever from its own hold (review L3).
+        const holdId = step.part === "final_extra" ? step.holdId : (step.holdId ?? booking.holdId);
         if (holdId === undefined) {
           log.info("capture waits for its hold", { bookingId });
           return;
@@ -851,9 +858,11 @@ export async function settleBooking(
       }
       refused = true;
     }
+    if (refused && step.key === calloutKey) calloutRefused = true;
     await withBooking(deps, booking.id, (_tx, fresh) => {
       const mine = fresh.settlements.find((s) => s.key === step.key);
-      if (mine === undefined) return;
+      // Taken meanwhile by the other caller under the same key (review M1b): its success stands.
+      if (mine === undefined || mine.done === true) return;
       mine.done = true;
       if (refused) mine.refused = true;
     });
@@ -866,7 +875,7 @@ export async function settleBooking(
  * tells the customer (D-166: done follows approval and the charge). A capture refused for good
  * leaves it DONE for staff (D-174 item 8).
  */
-async function completeIfCharged(deps: Deps, bookingId: string, correlationId: string) {
+export async function completeIfCharged(deps: Deps, bookingId: string, correlationId: string) {
   const charged = (b: BookingRow) => {
     const captures = b.settlements.filter((s) => s.kind === "capture");
     return (

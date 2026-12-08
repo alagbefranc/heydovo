@@ -227,8 +227,11 @@ pg("the final price's races on the real store", () => {
     const results = await Promise.allSettled([approve, t.h.runDue(SWEEP)]);
     expect(results[0].status).toBe("fulfilled");
     // The approval came first (the wait had 1 ms left), so the sweep found nothing to end.
-    expect((await stored(t, d.draftId)).status).toBe("FINAL_APPROVED");
-    t.advance(1);
+    const approved = await stored(t, d.draftId);
+    expect(approved.status).toBe("FINAL_APPROVED");
+    // An approval leaves an hour to pay the difference (PR #158 review H2): saved on the row.
+    expect(approved.finalQuote?.expiresAt.getTime()).toBe(t.now() + HOUR);
+    t.advance(HOUR);
     await Promise.all([t.h.runDue(SWEEP), t.h.runDue(SWEEP)]);
     const b = await stored(t, d.draftId);
     expect(b.status).toBe("COMPLETED");

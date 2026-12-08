@@ -729,7 +729,7 @@ export const orderBookingMethods = defineMethods("order-booking-service", {
     errors: ["NOT_FOUND", "UNAVAILABLE"],
     sensitiveOutput: ["url"],
     shape: "designed",
-    note: "D-184. NOT_FOUND: not this user's booking, or nothing to answer or pay now (no price waiting in its window, no approved difference unpaid). `final_price`: minted for the current revision (auth-security voids the booking's earlier ones). `pay_link`: the wallet's `createPaymentLink` for `part: final_extra` under the revision's own key, so a repeat answers the same link. Never stored here, never logged; on any failure the agent sends no link.",
+    note: "D-184. NOT_FOUND: not this user's booking, or nothing to answer or pay now (no price waiting in its window, no approved difference unpaid). `final_price`: minted for the current revision (auth-security voids the booking's earlier ones). `pay_link`: the wallet's `createPaymentLink` for `part: final_extra` for the revision under a key per caller key, so an expired link is never terminal (a new key, a new link; the wallet closes the older), and only while 35 minutes or more of the wait are left. Never stored here, never logged; on any failure the agent sends no link.",
   },
 
   getFinalQuote: {

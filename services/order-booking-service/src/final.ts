@@ -43,6 +43,13 @@ export const FINAL_WAIT_MS = DAY;
 export const FINAL_REMIND_BEFORE_MS = 12 * HOUR;
 /** Stripe charges nothing under CAD $0.50 (D-174 item 7): no extra below it is ever asked. */
 export const STRIPE_MIN_CENTS = 50;
+/**
+ * A difference's pay link is minted only while this much of the wait is left, so a link (30
+ * minutes; a checkout session 31) can never be paid after the wait ended (review H2).
+ */
+export const PAY_LINK_LEFT_MS = 35 * MINUTE;
+/** An approved higher price always leaves the customer this long to pay (review H2). */
+export const PAY_WINDOW_MS = HOUR;
 
 /** The final price's summary (§4): what the page shows and the customer's answer must match. */
 const finalHash = (
@@ -240,7 +247,12 @@ export async function getFinalQuoteLink(
     );
     return { url: link.url, expiresAt: link.expiresAt, purpose: "final_price" as const };
   }
-  if (open && b.status === "FINAL_APPROVED" && q.extraCents > 0) {
+  if (
+    b.status === "FINAL_APPROVED" &&
+    q.extraCents > 0 &&
+    q.holdId === undefined &&
+    now + PAY_LINK_LEFT_MS <= q.expiresAt.getTime()
+  ) {
     const link = await deps.clients.wallet.createPaymentLink(
       {
         userId: b.userId,
@@ -250,7 +262,10 @@ export async function getFinalQuoteLink(
         part: "final_extra",
         summaryHash: q.summaryHash,
         slotEndsAt: b.slotEnd.toISOString(),
-        idempotencyKey: `${b.id}:final-link:${q.revision}`,
+        // A key per caller key (review H1): the wallet's link for a key is terminal once used or
+        // expired, so a new key gets a new link; the wallet closes the older one and takes one
+        // payment per part.
+        idempotencyKey: `${b.id}:final-link:${q.revision}:${await sha256Hex(input.idempotencyKey)}`,
       },
       call,
     );
@@ -298,15 +313,18 @@ async function charge(tx: Tx, deps: Deps, b: BookingRow, reason?: string): Promi
   });
   const q = b.finalQuote;
   if (reason === undefined && q !== undefined && q.extraCents > 0) {
-    b.settlements.push({
-      key: `${b.id}:capture-extra`,
-      kind: "capture",
-      holdId: q.holdId,
-      part: "final_extra",
-      splits: extraSplits(b, q),
-    });
+    b.settlements.push(extraCapture(b, q));
   }
 }
+
+/** The difference's capture step, from its own hold only (D-174 item 1). */
+const extraCapture = (b: BookingRow, q: FinalQuote) => ({
+  key: `${b.id}:capture-extra`,
+  kind: "capture" as const,
+  holdId: q.holdId,
+  part: "final_extra" as const,
+  splits: extraSplits(b, q),
+});
 
 /**
  * A wait that ended with no price agreed and paid (unanswered, declined twice, no revision, the
@@ -358,7 +376,13 @@ export async function answerFinalQuote(
           q.state = "approved";
           await moveBooking(tx, deps.now, b, "FINAL_APPROVED", "user");
           if (q.extraCents === 0) await charge(tx, deps, b);
-          else next = "pay_link_texted";
+          else {
+            next = "pay_link_texted";
+            // Time to pay the difference (review H2), never past the hold deadline.
+            const events = await tx.statusEvents("booking", b.id);
+            const payBy = Math.min(now + PAY_WINDOW_MS, holdDeadlineOf(b, events) ?? Infinity);
+            if (payBy > q.expiresAt.getTime()) q.expiresAt = new Date(payBy);
+          }
           consume(b);
         } else {
           q.state = "declined";
@@ -396,8 +420,10 @@ export async function answerFinalQuote(
 
 /**
  * The difference of an approved higher price, paid (its `hold.created`, an id other than the
- * call-out's hold): DONE and charged while the price still stands; after its wait ended it is kept
- * held for staff (never refunded from the call-out's charge, never captured unasked) and ops told.
+ * call-out's hold): DONE and charged while the price still stands. Paid after its wait ended (the
+ * call-out already charged alone): the customer approved this price and paid it, and a checkout
+ * link is charged at once, so it is captured as approved (never refunded from the call-out's
+ * charge, never left stuck; review H2) and ops told, since staff were told to settle the rest.
  * Its `payment.succeeded`, which carries no hold id, changes nothing. Undefined: not the difference.
  */
 export function differencePayment(
@@ -429,7 +455,8 @@ export function differencePayment(
       code: "final_extra_paid_late",
       bookingId: b.id,
     });
-    return undefined;
+    b.settlements.push(extraCapture(b, q));
+    return "settle";
   };
 }
 
@@ -439,7 +466,7 @@ export function differencePayment(
  */
 export async function finalStep(deps: Deps, b: BookingRow, correlationId: string) {
   const q = b.finalQuote;
-  if (q === undefined) return false;
+  if (q === undefined) return noPrice(deps, b, correlationId);
   const ends = (x: BookingRow) =>
     x.finalQuote !== undefined &&
     deps.now() >= x.finalQuote.expiresAt.getTime() &&
@@ -534,4 +561,28 @@ export async function lateCancelled(
   const b = await deps.store.tx(SYSTEM, (tx) => tx.booking(data.refId));
   await settleBooking(deps, data.refId, event.correlationId);
   if (b !== undefined) await releaseBookingSlot(deps, b, event.correlationId);
+}
+
+/**
+ * A booking charged at once (its slot over 5 days from its link: no hold deadline, D-165) started
+ * and never priced (review M2): a day after its slot ends, the approved call-out alone, DONE, staff
+ * told, as at the hold deadline.
+ */
+async function noPrice(deps: Deps, b: BookingRow, correlationId: string) {
+  const due = (x: BookingRow) =>
+    x.status === "STARTED" &&
+    x.finalQuote === undefined &&
+    deps.now() >= x.slotEnd.getTime() + FINAL_WAIT_MS;
+  if (!due(b)) return false;
+  const ended = await withBooking(deps, b.id, async (tx, locked) => {
+    if (!due(locked)) return false;
+    // A booking with a hold deadline is ended by it (src/bookings.ts `bookingDeadline`).
+    if (holdDeadlineOf(locked, await tx.statusEvents("booking", locked.id)) !== undefined) {
+      return false;
+    }
+    await endCalloutOnly(tx, deps, locked, "no_final_price", correlationId);
+    return true;
+  });
+  if (ended) await settleBooking(deps, b.id, correlationId);
+  return ended;
 }
