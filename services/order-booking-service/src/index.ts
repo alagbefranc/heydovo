@@ -191,6 +191,10 @@ export class AgentApi extends WorkerEntrypoint<Env> {
   verifyPickupCode(i: unknown, m: unknown) {
     return write(this.env, this.ctx, h(this.env)["verifyPickupCode"], i, m);
   }
+  /** A pro's steps on a booking (order-booking B, D-179): on the way, started, no-show, cancel. */
+  updateBookingStatus(i: unknown, m: unknown) {
+    return write(this.env, this.ctx, h(this.env)["updateBookingStatus"], i, m);
+  }
 }
 
 /** mcp-connector-service (Meta Muse): the customer's order tools only, never a vendor action. */
@@ -256,6 +260,9 @@ export class WebApi extends WorkerEntrypoint<Env> {
   }
   verifyPickupCode(i: unknown, m: unknown) {
     return write(this.env, this.ctx, h(this.env)["verifyPickupCode"], i, m);
+  }
+  updateBookingStatus(i: unknown, m: unknown) {
+    return write(this.env, this.ctx, h(this.env)["updateBookingStatus"], i, m);
   }
   listVendorOrders(i: unknown, m: unknown) {
     return h(this.env)["listVendorOrders"]?.(i, m);

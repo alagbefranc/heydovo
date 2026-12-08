@@ -475,6 +475,7 @@ describe(`pay by link through the real wallet Worker${STRIPE ? "" : " (Stripe sk
       "accept",
       "markReady",
       "verifyPickupCode",
+      "updateBookingStatus",
     ],
     sleep: () => Promise.resolve(),
   });
@@ -623,7 +624,7 @@ describe(`pay by link through the real wallet Worker${STRIPE ? "" : " (Stripe sk
     },
   );
   it.skipIf(!STRIPE)(
-    "a booking's YES through the agent's door: the slot held, Stripe's link, paid, BOOKED from the wallet's lane",
+    "a booking's YES through the agent's door: the slot held, Stripe's link, paid, BOOKED from the wallet's lane; then the pro on the way and a customer no-show charged once (D-179)",
     async () => {
       const t = real();
       const slot = await slotIn(4);
@@ -682,6 +683,41 @@ describe(`pay by link through the real wallet Worker${STRIPE ? "" : " (Stripe sk
           refId: d.draftId,
           status: "BOOKED",
         });
+
+        // Order-booking B (D-179): the pro sets off through the agent's door (a text), then marks
+        // the customer a no-show 15 minutes into the slot (the clock moved there), and the real
+        // wallet charges the paid link's hold once: the whole total, the call-out less commission
+        // to the pro.
+        const pro = { ...staff(STAFF_A, "whatsapp"), vendorId: FIXIT_ID };
+        await agent.updateBookingStatus(
+          { ref: d.ref, status: "ON_THE_WAY", actor: pro, idempotencyKey: key("otw") },
+          meta(),
+        );
+        t.deps.clients.wallet = boundClients(env).wallet;
+        t.advance(Date.parse(slot.startsAt) + 15 * MINUTE - t.now());
+        await t.h.updateBookingStatus(
+          {
+            ref: d.ref,
+            status: "NO_SHOW",
+            noShow: { missedBy: "customer", arrivedAt: new Date(t.now()).toISOString() },
+            actor: pro,
+            idempotencyKey: key("no-show"),
+          },
+          meta(),
+        );
+        expect(
+          await t.sql("select status, settlements from orders.bookings where id = $1", [d.draftId]),
+        ).toEqual([
+          {
+            status: "NO_SHOW",
+            settlements: expect.arrayContaining([
+              expect.objectContaining({ key: `${d.draftId}:capture`, done: true }),
+            ]) as unknown,
+          },
+        ]);
+        expect(
+          await wallet("select status, amount_cents from wallet.holds where id = $1", [holdId]),
+        ).toEqual([{ status: "captured", amount_cents: d.totals.totalCents }]);
       } finally {
         await stripe(`/v1/checkout/sessions/${session}/expire`, "POST").catch(() => undefined);
       }

@@ -1,4 +1,4 @@
-import { autoStep } from "./auto";
+import { autoBookingStep, autoStep } from "./auto";
 import { bookCourier, overCapTimeout } from "./courier";
 import { holdDeadline } from "./deadline";
 import { SYSTEM, transition } from "./deps";
@@ -153,6 +153,8 @@ async function expireBookings(
         if (deps.bookingsLifecycle && (await bookingDeadline(deps, booking, correlationId))) {
           continue;
         }
+        // Staging's seed plumber (D-166 item 10, D-179); nothing anywhere else.
+        await autoBookingStep(deps, booking, correlationId);
         if (!due(booking, deps.now())) continue;
         const ended = await withBooking(deps, booking.id, async (tx, locked) => {
           if (!due(locked, deps.now())) return undefined;
