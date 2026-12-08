@@ -414,6 +414,10 @@ describe("what a browser can reach", () => {
         "catalogue-quotes-service.upsertService <- vendor-portal",
         "mcp-connector-service.listClients <- secure-pages",
         "mcp-connector-service.unlinkClient <- secure-pages",
+        "notification-service.deletePushSubscription <- vendor-portal",
+        "notification-service.getPreferences <- vendor-portal",
+        "notification-service.savePushSubscription <- vendor-portal",
+        "notification-service.setPreference <- vendor-portal",
         "order-booking-service.accept <- vendor-portal",
         "order-booking-service.answerFinalQuote <- secure-pages",
         "order-booking-service.decline <- vendor-portal",
@@ -627,6 +631,7 @@ describe("the allowed-caller tables of wallet-payments and auth-security", () =>
     expect(callers(auth.verifyApplicantSession)).toEqual(["api-gateway"]);
     expect(callers(auth.verifyStepUp)).toEqual(["wallet-payments-service"]);
     expect(callers(auth.createVendorActionLink)).toEqual([
+      "notification-service",
       "order-booking-service",
       "vendor-service",
     ]);
@@ -723,13 +728,18 @@ describe("the allowed-caller tables of wallet-payments and auth-security", () =>
     const allow = JSON.parse(readFileSync(allowFile, "utf8")) as {
       guarded: Record<string, Record<string, string[]>>;
     };
-    // The one guarded entrypoint is the contract's, bound only by sendSecurityCode's callers.
+    // The emailed-code entrypoint is the contract's, bound only by sendSecurityCode's callers; the
+    // portal's VendorPortalApi only by api-gateway (step 17, D-181).
     expect(allow.guarded["notification-service"]).toEqual({
       [NOTIFICATION_SECURITY_ENTRYPOINT]: [...notificationMethods.sendSecurityCode.callers].sort(),
+      VendorPortalApi: ["api-gateway"],
     });
     // Every method on it (the emailed code, and the email-confirm link, D-096 item 1) has exactly
     // that one caller, and its address-bearing fields are never logged.
-    for (const def of Object.values(notificationMethods)) {
+    for (const def of [
+      notificationMethods.sendSecurityCode,
+      notificationMethods.sendEmailConfirm,
+    ]) {
       expect(def.callers, def.id).toEqual(["auth-security-service"]);
       expect(def.web, def.id).toBeUndefined();
     }

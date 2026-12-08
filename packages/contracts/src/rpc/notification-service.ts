@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { VendorActor } from "../common/domain";
 import {
   EmailAddressHash,
   EmailKeyVersion,
@@ -10,7 +11,7 @@ import {
   OtpCode,
   Uuid,
 } from "../common/primitives";
-import { defineMethods } from "./define";
+import { defineMethods, viaVendorSession } from "./define";
 
 /**
  * notification-service: messages outside the customer's chat thread. Its RPC methods are the private
@@ -26,6 +27,36 @@ export const NOTIFICATION_SECURITY_ENTRYPOINT = "AuthSecurityEmailApi";
 export const EmailCodePurpose = z
   .enum(["pin_reset", "unfreeze", "factor"])
   .meta({ id: "EmailCodePurpose" });
+
+/** A browser's push subscription (RFC 8030 endpoint, RFC 8291 keys), as PushManager gives it. */
+const base64url = (min: number, max: number) =>
+  z
+    .string()
+    .min(min)
+    .max(max)
+    .regex(/^[A-Za-z0-9_-]+$/);
+export const PushSubscriptionInput = z
+  .strictObject({
+    endpoint: HttpsUrl,
+    keys: z.strictObject({
+      /** The browser's P-256 public key, uncompressed (65 bytes): 87 base64url characters. */
+      p256dh: base64url(87, 87),
+      /** The 16-byte auth secret: 22 base64url characters. */
+      auth: base64url(22, 22),
+    }),
+  })
+  .meta({ id: "PushSubscriptionInput" });
+
+/** The kinds of message a portal user may turn off, per channel (step 17; push only for now). */
+export const NotificationPrefKind = z
+  .enum(["new_order", "security", "payout", "document"])
+  .meta({ id: "NotificationPrefKind" });
+
+const Preference = z.object({
+  channel: z.literal("push"),
+  kind: NotificationPrefKind,
+  enabled: z.boolean(),
+});
 
 export const notificationMethods = defineMethods("notification-service", {
   /**
@@ -85,5 +116,74 @@ export const notificationMethods = defineMethods("notification-service", {
     sensitive: ["confirmUrl", "addressHash"],
     shape: "designed",
     note: "FORBIDDEN when the pending address's hash (with the key of `addressKeyVersion`; an unknown version is FORBIDDEN) is not `addressHash`; NOT_FOUND when no such pending address exists. A retry with the same key sends nothing new and answers the same. Built at notification-service's own step; auth-security calls it through a binding its tests fake.",
+  },
+
+  /**
+   * Saves this browser's push subscription for the signed-in vendor staff member (step 17, D-125):
+   * a new-order push with the alert sound. The endpoint is a capability URL: kept, never logged or
+   * returned. One subscription per endpoint; saving it again moves it to this staff member.
+   */
+  savePushSubscription: {
+    kind: "write",
+    callers: [],
+    web: viaVendorSession(["owner", "manager", "staff"], { supplied: ["actor"] }),
+    input: z.strictObject({
+      actor: VendorActor,
+      subscription: PushSubscriptionInput,
+      idempotencyKey: IdempotencyKey,
+    }),
+    output: z.object({ saved: z.literal(true) }),
+    errors: ["FORBIDDEN"],
+    sensitive: ["subscription"],
+    shape: "designed",
+    note: "On notification-service's `VendorPortalApi` entrypoint, bound by api-gateway (an allow-list row first). At most 10 subscriptions per staff member: the oldest goes. FORBIDDEN for an actor that is not a vendor staff member.",
+  },
+
+  /** Forgets this browser's push subscription (signing out, or push turned off in the browser). */
+  deletePushSubscription: {
+    kind: "write",
+    callers: [],
+    web: viaVendorSession(["owner", "manager", "staff"], { supplied: ["actor"] }),
+    input: z.strictObject({
+      actor: VendorActor,
+      endpoint: HttpsUrl,
+      idempotencyKey: IdempotencyKey,
+    }),
+    output: z.object({ deleted: z.boolean() }),
+    errors: ["FORBIDDEN"],
+    sensitive: ["endpoint"],
+    shape: "designed",
+    note: "Only the actor's own subscription is deleted; another person's endpoint answers `deleted: false`.",
+  },
+
+  /** The signed-in staff member's notification choices: every kind, on by default. */
+  getPreferences: {
+    kind: "read",
+    callers: [],
+    web: viaVendorSession(["owner", "manager", "staff"], { supplied: ["actor"] }),
+    input: z.strictObject({ actor: VendorActor }),
+    output: z.object({ items: z.array(Preference).max(8) }),
+    errors: ["FORBIDDEN"],
+    shape: "designed",
+  },
+
+  /**
+   * Turns one kind of push on or off for the signed-in staff member. Security pushes cannot be
+   * turned off (the step-up hour, D-074): VALIDATION_FAILED.
+   */
+  setPreference: {
+    kind: "write",
+    callers: [],
+    web: viaVendorSession(["owner", "manager", "staff"], { supplied: ["actor"] }),
+    input: z.strictObject({
+      actor: VendorActor,
+      channel: z.literal("push"),
+      kind: NotificationPrefKind,
+      enabled: z.boolean(),
+      idempotencyKey: IdempotencyKey,
+    }),
+    output: Preference,
+    errors: ["FORBIDDEN"],
+    shape: "designed",
   },
 });
