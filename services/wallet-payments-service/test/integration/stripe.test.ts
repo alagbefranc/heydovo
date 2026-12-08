@@ -1772,6 +1772,170 @@ describe.skipIf(setup.skip !== undefined)(
       expect(await balanceOf(`user_hold:${holdId}`, refId)).toBe(0);
     });
 
+    /** A trades booking's splits (8%, no delivery): §3's commission given by the caller. */
+    const tradeSplits = (itemsSubtotalCents: number, commissionCents: number, fee = 0): Splits => ({
+      vendorId: TRADE,
+      itemsSubtotalCents,
+      vendorCollectedTaxCents: 0,
+      platformRemittedItemsTaxCents: 0,
+      commissionBps: 800,
+      commissionCents,
+      serviceFeeCents: fee,
+      feesTaxCents: 0,
+      deliveryFeeShownCents: 0,
+    });
+
+    it("a booking's final extra on a saved card (D-166 items 2-4, 12): a second PIN hold redeemed by auth-security, both parts charged with 8% of the final pre-tax total, no points", async () => {
+      const payer = uuidv7();
+      await saveCard(payer, "pm_card_visa");
+      // The call-out: 7001 before tax (560 alone), plus the $2.50 fee.
+      const callOut = await hold(payer, "booking", 7001 + 250);
+      const refId = callOut.refId;
+      // The final price is 7057 before tax: the extra is 56 (4 alone; 565 on the whole, not 564).
+      const extraInput = {
+        userId: payer,
+        refType: "booking" as const,
+        refId,
+        amountCents: 56,
+        approvalId: await approve(payer, "booking", refId, 56),
+        part: "final_extra" as const,
+        idempotencyKey: key(),
+      };
+      const extra = (await h.hold(extraInput, meta())) as { holdId: string };
+      // A retry is the same hold; the approval was used once.
+      expect(await h.hold(extraInput, meta())).toEqual(extra);
+      await expect(h.hold({ ...extraInput, idempotencyKey: key() }, meta())).rejects.toMatchObject({
+        code: "LIMIT_EXCEEDED",
+      });
+      const extraPi = await piOf(extra.holdId);
+      intents.add(extraPi);
+      expect(await api.get(`/v1/payment_intents/${extraPi}`)).toMatchObject({
+        amount: 56,
+        currency: "cad",
+        capture_method: "manual",
+        status: "requires_capture",
+        metadata: { part: "final_extra", ref_type: "booking" },
+      });
+
+      await h.capture(
+        { holdId: callOut.holdId, splits: tradeSplits(7001, 560, 250), idempotencyKey: key() },
+        meta(),
+      );
+      // The extra alone would round to 4: the booking's commission is on the final total.
+      await expect(
+        h.capture(
+          { holdId: extra.holdId, splits: tradeSplits(56, 4), idempotencyKey: key() },
+          meta(),
+        ),
+      ).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
+      expect(
+        await h.capture(
+          { holdId: extra.holdId, splits: tradeSplits(56, 5), idempotencyKey: key() },
+          meta(),
+        ),
+      ).toEqual({ holdId: extra.holdId, capturedCents: 56 });
+      expect(await api.get(`/v1/payment_intents/${extraPi}`)).toMatchObject({
+        status: "succeeded",
+        amount_received: 56,
+      });
+      expect(await balanceOf("platform_commission_revenue", refId)).toBe(-commissionFor(7057, 800));
+      expect(await balanceOf(`vendor_payable:${TRADE}`, refId)).toBe(-(7057 - 565));
+      expect(await balanceOf("stripe_clearing", refId)).toBe(7057 + 250);
+      const points = await db.query("select 1 from wallet.points_entries where user_id = $1", [
+        payer,
+      ]);
+      expect(points.rows).toHaveLength(0);
+    });
+
+    it("one PIN approval places one hold (review F1): the call-out's approval and key sent again as part final_extra is refused by auth-security's real redemption", async () => {
+      const payer = uuidv7();
+      await saveCard(payer, "pm_card_visa");
+      const callOut = await hold(payer, "booking", 8000);
+      await expect(h.hold({ ...callOut.input, part: "final_extra" }, meta())).rejects.toMatchObject(
+        { code: "APPROVAL_INVALID" },
+      );
+      const holds = await db.query<{ part: string }>(
+        "select part from wallet.holds where ref_id = $1",
+        [callOut.refId],
+      );
+      expect(holds.rows).toEqual([{ part: "order" }]);
+      // The order's own retry still finds its hold.
+      expect(await h.hold(callOut.input, meta())).toEqual({ holdId: callOut.holdId });
+    });
+
+    it("embedded: a link payer's higher final price is a pay link for the difference only (D-166 item 4): refused while the call-out's link is open, then paid, held as final_extra and charged", async () => {
+      const past = new Date(Date.now() - 3_600_000).toISOString();
+      const first = await payLink("booking", 5000, { slotEndsAt: past });
+      const refId = first.refId;
+      const difference = {
+        userId: USER,
+        refType: "booking" as const,
+        refId,
+        amountCents: 1200,
+        part: "final_extra" as const,
+        summaryHash: "c".repeat(64),
+        slotEndsAt: past,
+      };
+      // One open link per ref: the call-out's must be paid first.
+      await expect(
+        he.createPaymentLink({ ...difference, idempotencyKey: key() }, meta()),
+      ).rejects.toMatchObject({ code: "LIMIT_EXCEEDED" });
+      expect(await confirmWith(first.pi, "pm_card_visa")).toMatchObject({
+        status: "requires_capture",
+      });
+      const [paid] = await eventsOf("payment_intent.amount_capturable_updated", first.pi, 1);
+      if (paid === undefined) throw new Error("no event");
+      expect(await deliver(paid)).toEqual({ status: 200, outcome: "held" });
+
+      const link = (await he.createPaymentLink(
+        { ...difference, idempotencyKey: key() },
+        meta(),
+      )) as { url: string };
+      expect(link.url).toMatch(/^https:\/\/heydovo\.com\/l\/[A-Za-z0-9_-]{43}$/);
+      const row = await db.query<{ pi: string; hold: string; kind: string }>(
+        "select payment_intent_id pi, hold_id hold, hold_kind kind from wallet.payment_links where ref_id = $1 and part = 'final_extra'",
+        [refId],
+      );
+      const pi = row.rows[0]?.pi ?? "";
+      const holdId = row.rows[0]?.hold ?? "";
+      intents.add(pi);
+      expect(row.rows[0]?.kind).toBe("link_auth");
+      expect(await api.get(`/v1/payment_intents/${pi}`)).toMatchObject({
+        amount: 1200,
+        capture_method: "manual",
+        metadata: { part: "final_extra" },
+      });
+      // The pay page answers for the ref's latest link: the difference.
+      expect(await session(refId, "booking")).toMatchObject({ amountCents: 1200 });
+      expect(await confirmWith(pi, "pm_card_visa")).toMatchObject({ status: "requires_capture" });
+      const [event] = await eventsOf("payment_intent.amount_capturable_updated", pi, 1);
+      if (event === undefined) throw new Error("no event");
+      expect(await deliver(event)).toEqual({ status: 200, outcome: "held" });
+      const parts = await db.query<{ part: string; kind: string; status: string }>(
+        "select part, kind, status from wallet.holds where ref_id = $1 order by part",
+        [refId],
+      );
+      expect(parts.rows).toEqual([
+        { part: "final_extra", kind: "link_auth", status: "held" },
+        { part: "order", kind: "link_auth", status: "held" },
+      ]);
+
+      // Charged with the booking: 4750 + 1200 = 5950 before tax, 476 commission over both.
+      await h.capture(
+        { holdId: first.holdId, splits: tradeSplits(4750, 380, 250), idempotencyKey: key() },
+        meta(),
+      );
+      expect(
+        await h.capture({ holdId, splits: tradeSplits(1200, 96), idempotencyKey: key() }, meta()),
+      ).toEqual({ holdId, capturedCents: 1200 });
+      expect(await balanceOf("platform_commission_revenue", refId)).toBe(-commissionFor(5950, 800));
+      const points = await db.query(
+        "select 1 from wallet.points_entries where user_id = $1 and ref_id = $2",
+        [USER, refId],
+      );
+      expect(points.rows).toHaveLength(0);
+    });
+
     it("embedded: a freeze (security.block_set) closes the customer's open links and cancels their PaymentIntents at once (D-152); a redelivery is a duplicate", async () => {
       const waiting = await payLink("order", 1600);
       const challenged = await payLink("order", 1700);
