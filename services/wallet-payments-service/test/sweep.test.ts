@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { DAY_MS, stableId, SYSTEM } from "../src/deps";
 import { uuidv7 } from "../src/lib/ids";
-import type { LinkRow } from "../src/store";
+import type { HoldRow, LinkRow } from "../src/store";
 import type { LinkIntent } from "../src/stripe";
 import { handleStripeWebhook } from "../src/webhook";
 import { FAKE_CONNECT_WEBHOOK_SECRET, FAKE_WEBHOOK_SECRET } from "./fake-keys";
@@ -67,6 +67,7 @@ async function expiredLink(
     amountCents: amount,
     amountCapturableCents: options.status === "requires_capture" ? amount : 0,
     amountReceivedCents: options.status === "succeeded" ? amount : 0,
+    amountRefundedCents: 0,
     currency: "cad",
     captureMethod: kind === "link_auth" ? "manual" : "automatic",
     purpose: "order_link",
@@ -224,7 +225,7 @@ describe("the link sweep settles a link whose payment's webhook never came", () 
 });
 
 describe("links the sweep cannot settle never hold back the ones after them", () => {
-  it("60 older links stuck at Stripe and one newer awaiting a card: every one is read within a few runs of at most 50, and the newer one is closed and cancelled", async () => {
+  it("60 older links stuck at Stripe and one newer awaiting a card whose id sorts after them all: every one is read within a few runs of at most 50, and the newer one is closed and cancelled", async () => {
     const t = harness();
     const stuck = [];
     for (let i = 0; i < 60; i++) {
@@ -238,9 +239,10 @@ describe("links the sweep cannot settle never hold back the ones after them", ()
         }),
       );
     }
+    // Its id sorts last: a sweep that always started at the lowest id would never reach it.
     const waiting = await expiredLink(t, {
       status: "requires_payment_method",
-      id: await stableId("sweep-test:waiting"),
+      id: "ffffffff-ffff-7fff-bfff-ffffffffffff",
     });
     const read = new Set<string>();
     let runs = 0;
@@ -258,5 +260,157 @@ describe("links the sweep cannot settle never hold back the ones after them", ()
     expect(stripeStatus(t, waiting.intent.id)).toBe("canceled");
     expect(read.size).toBe(61);
     for (const { row } of stuck) expect(linkStatus(t, row.id)).toBe("open");
+  });
+});
+
+describe("a payment already sent back is never sent back again, nor held (review M2, L1)", () => {
+  it("a late event for a payment the sweep refunded, after Stripe forgot the key (24 hours): nothing refunded again, answered 200 (Stripe keeps a refunded PaymentIntent `succeeded`)", async () => {
+    const t = harness();
+    const { row, intent } = await expiredLink(t, {
+      status: "succeeded",
+      kind: "link",
+      authorisedAt: t.now(),
+    });
+    expect(await t.h.sweepLinks(uuidv7())).toBe(1);
+    expect(t.stripe.refunds).toHaveLength(1);
+    t.advance(25 * 60 * MIN);
+    t.stripe.forgetKeys();
+    expect(
+      await deliver(t, "payment_intent.succeeded", {
+        id: intent.id,
+        metadata: { purpose: "order_link" },
+      }),
+    ).toEqual({ status: 200, outcome: "sent_back" });
+    expect(t.stripe.refunds).toHaveLength(1);
+    expect(linkStatus(t, row.id)).toBe("expired");
+  });
+
+  it("Stripe answering a send-back's refund with charge_already_refunded (a refund landed after our read) counts as sent back, for the sweep and the webhook", async () => {
+    const t = harness();
+    const swept = await expiredLink(t, {
+      status: "succeeded",
+      kind: "link",
+      authorisedAt: t.now(),
+    });
+    t.stripe.failNext("createRefund", "invalid", "charge_already_refunded");
+    expect(await t.h.sweepLinks(uuidv7())).toBe(1);
+    expect(linkStatus(t, swept.row.id)).toBe("expired");
+    expect(holdsOf(t, swept.row.refId)).toEqual([]);
+    const late = await expiredLink(t, {
+      status: "succeeded",
+      kind: "link",
+      authorisedAt: t.now(),
+    });
+    t.stripe.failNext("createRefund", "invalid", "charge_already_refunded");
+    expect(
+      await deliver(t, "payment_intent.succeeded", {
+        id: late.intent.id,
+        metadata: { purpose: "order_link" },
+      }),
+    ).toEqual({ status: 200, outcome: "sent_back" });
+    expect(linkStatus(t, late.row.id)).toBe("expired");
+    expect(t.stripe.refunds).toEqual([]);
+  });
+
+  it("a payment refunded whose link then failed to close, and the part's other hold released since: the next run never holds the refunded money", async () => {
+    const t = harness();
+    const { row } = await expiredLink(t, { status: "succeeded", kind: "link" });
+    // The part is already paid another way, so this payment goes back.
+    const other: HoldRow = {
+      id: uuidv7(),
+      userId: USER,
+      refType: row.refType,
+      refId: row.refId,
+      part: "order",
+      kind: "link",
+      heldCents: AMOUNT,
+      amountCents: AMOUNT,
+      pointsUsed: 0,
+      stripePaymentIntentId: "pi_fakeOTHERPAY01",
+      status: "held",
+      capturedCents: 0,
+      refundedCents: 0,
+      pointsReturned: 0,
+      pointsEarned: 0,
+      pointsClawedBack: 0,
+      itemsSubtotalCents: 0,
+      vendorTaxCents: 0,
+      commissionCents: 0,
+      createdAt: new Date(t.now()),
+    };
+    await t.db.store.tx(SYSTEM, (tx) => tx.insertHold(other), "write");
+    // The refund lands at Stripe; the link's close after it fails (the database lost).
+    const original = t.db.store.tx.bind(t.db.store);
+    let failed = false;
+    t.db.store.tx = (actor, work, access) => {
+      if (access === "write" && !failed) {
+        failed = true;
+        return Promise.reject(new Error("database down"));
+      }
+      return original(actor, work, access);
+    };
+    expect(await t.h.sweepLinks(uuidv7())).toBe(0);
+    t.db.store.tx = original;
+    expect(failed).toBe(true);
+    expect(t.stripe.refunds).toHaveLength(1);
+    expect(linkStatus(t, row.id)).toBe("open");
+    // The other hold is released (its order cancelled): nothing in the database says this money
+    // went back, only Stripe's charge does.
+    await t.db.store.tx(SYSTEM, (tx) => tx.saveHold({ ...other, status: "released" }), "write");
+    t.advance(MIN);
+    expect(await t.h.sweepLinks(uuidv7())).toBe(1);
+    expect(holdsOf(t, row.refId).map((h) => h.id)).toEqual([other.id]);
+    expect(eventsFor(t, "payment.succeeded", row.refId)).toEqual([]);
+    expect(t.stripe.refunds).toHaveLength(1);
+    expect(linkStatus(t, row.id)).toBe("expired");
+  });
+});
+
+describe("the sweep's failures (review L3, L5)", () => {
+  it("an idempotency key in use by another request (Stripe's 409) skips that link this run and the run goes on; Stripe down still stops it", async () => {
+    const t = harness();
+    const a = await expiredLink(t, { status: "requires_payment_method" });
+    const b = await expiredLink(t, { status: "requires_payment_method" });
+    t.stripe.failNext("cancelPaymentIntent", "unavailable", "idempotency_key_in_use");
+    expect(await t.h.sweepLinks(uuidv7())).toBe(1);
+    expect([linkStatus(t, a.row.id), linkStatus(t, b.row.id)]).toEqual(["expired", "expired"]);
+    expect([a, b].filter((l) => stripeStatus(t, l.intent.id) === "canceled")).toHaveLength(1);
+
+    const down = harness();
+    const c = await expiredLink(down, { status: "requires_payment_method" });
+    const d = await expiredLink(down, { status: "requires_payment_method" });
+    down.stripe.failNext("cancelPaymentIntent", "unavailable");
+    expect(await down.h.sweepLinks(uuidv7())).toBe(0);
+    // The first was closed here before its cancel; the run stopped before the second.
+    expect([linkStatus(down, c.row.id), linkStatus(down, d.row.id)].sort()).toEqual([
+      "expired",
+      "open",
+    ]);
+  });
+
+  it("a link it keeps failing to settle is logged at error once it is more than an hour past its expiry, at warn before", async () => {
+    const t = harness();
+    await expiredLink(t, {
+      status: "succeeded",
+      kind: "link",
+      expiresAt: t.now() - 10 * MIN,
+      authorisedAt: t.now(),
+    });
+    await expiredLink(t, {
+      status: "succeeded",
+      kind: "link",
+      expiresAt: t.now() - 61 * MIN,
+      authorisedAt: t.now(),
+    });
+    // Both paid late, so both go back, and Stripe refuses both refunds (a disputed charge, say).
+    t.stripe.failNext("createRefund", "invalid", "charge_disputed");
+    t.stripe.failNext("createRefund", "invalid", "charge_disputed");
+    expect(await t.h.sweepLinks(uuidv7())).toBe(0);
+    const skipped = t.logs
+      .map((l) => JSON.parse(l) as { level: string; message: string })
+      .filter((l) => l.message === "link sweep skipped one")
+      .map((l) => l.level)
+      .sort();
+    expect(skipped).toEqual(["error", "warn"]);
   });
 });

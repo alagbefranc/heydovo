@@ -1671,8 +1671,19 @@ describe.skipIf(setup.skip !== undefined)(
         [late.refId],
       );
       await confirmWith(late.pi, "pm_card_visa");
-      // No event delivered: the endpoint never sent them.
-      expect(await he.sweepLinks(uuidv7())).toBeGreaterThanOrEqual(3);
+      // No event delivered: the endpoint never sent them. Other open links in this database may
+      // share the runs (at most 50 each), so the sweep runs until these three are settled, each run
+      // a minute later on its clock, so it starts elsewhere among the links.
+      const mine = [order.refId, booking.refId, late.refId];
+      for (let run = 0; run < 10; run++) {
+        const at = Date.now() + run * 60_000;
+        await createHandlers({ ...depsAt(() => at), payLinkMode: "embedded" }).sweepLinks(uuidv7());
+        const open = await db.query(
+          "select 1 from wallet.payment_links where ref_id = any($1) and status = 'open'",
+          [mine],
+        );
+        if (open.rowCount === 0) break;
+      }
 
       const linkStatus = async (refId: string) =>
         (

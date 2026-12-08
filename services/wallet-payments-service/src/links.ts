@@ -570,7 +570,10 @@ export async function paymentFate(
  * (`requires_capture` for an authorisation, `succeeded` for a payment charged at once): a stale
  * state (captured or cancelled since) or one still in progress. The payment's amount is the link's
  * only when Stripe's amount, what it holds or received, the currency and the hold id are all the
- * link's own; otherwise -1, which `fate` sends back.
+ * link's own and nothing of it was refunded; otherwise -1, which `fate` sends back (unless it is
+ * held already). A refund leaves a PaymentIntent `succeeded` at Stripe, so a payment already sent
+ * back (or refunded in the dashboard) reads as paid: without that last check a later run could
+ * hold money that went back (review M2, L1).
  */
 export function paymentOnIntent(
   link: LinkRow,
@@ -582,6 +585,7 @@ export function paymentOnIntent(
   const ok =
     pi.amountCents === link.amountCents &&
     amount === link.amountCents &&
+    pi.amountRefundedCents === 0 &&
     pi.currency === "cad" &&
     pi.holdId === link.holdId;
   return {
@@ -593,8 +597,11 @@ export function paymentOnIntent(
 
 /**
  * A link's payment that cannot be held goes back to the card: an authorisation is voided, a payment
- * charged at once refunded in full. The webhook and the sweep send the same request under the same
- * key, so whichever comes second is Stripe's answer to the first, never a second refund.
+ * charged at once refunded, what is left of it (`pi` as just read from Stripe). The webhook and the
+ * sweep send the same request under the same key, so whichever comes second within Stripe's 24
+ * hours is Stripe's answer to the first. Nothing left to refund (the charge shows it refunded) sends
+ * nothing; Stripe's `charge_already_refunded` (a refund landed after our read) counts as done: the
+ * money is back either way, and a send-back never fails, nor answers 500 for days, over it (M2).
  */
 export async function sendBackLinkPayment(deps: Deps, link: LinkRow, pi: LinkIntent) {
   const idempotencyKey = `wallet:send-back:${pi.id}`;
@@ -602,12 +609,19 @@ export async function sendBackLinkPayment(deps: Deps, link: LinkRow, pi: LinkInt
     await deps.stripe.cancelPaymentIntent(pi.id, idempotencyKey);
     return;
   }
-  await deps.stripe.createRefund({
-    paymentIntentId: pi.id,
-    amountCents: pi.amountReceivedCents,
-    idempotencyKey,
-    refundId: link.holdId,
-  });
+  const left = pi.amountReceivedCents - pi.amountRefundedCents;
+  if (left <= 0) return;
+  try {
+    await deps.stripe.createRefund({
+      paymentIntentId: pi.id,
+      amountCents: left,
+      idempotencyKey,
+      refundId: link.holdId,
+    });
+  } catch (error) {
+    if (error instanceof StripeError && error.stripeCode === "charge_already_refunded") return;
+    throw error;
+  }
 }
 
 /**
@@ -633,6 +647,12 @@ async function settleLinkPayment(
     if (decided === "same") return "same";
     if (decided === "unknown") return "waiting";
     if (decided === "send_back") {
+      // Sent back right after the fate was read (nothing awaited between), then closed here: a
+      // close first would leave a failed refund never retried (the sweep reads open links only).
+      // The one reversible reason to send back is another live hold on the part (the customer paid
+      // twice); if that hold is released while this Stripe call is in flight and the webhook holds
+      // this payment in the same moment, the hold rests on money sent back. No read before the call
+      // can rule that out (review L2); closing it needs the hold and the send-back serialised.
       await sendBackLinkPayment(deps, link, pi);
       await deps.store.tx(SYSTEM, (tx) => tx.closeLink(link.id, "expired"), "write");
       return "sent_back";
@@ -653,6 +673,11 @@ async function settleLinkPayment(
 
 /** Open links on our page past their expiry that one run of the sweep reads (D-152). */
 export const SWEEP_BATCH = 50;
+/**
+ * A link the sweep still fails to settle this long after its expiry is logged at error, not warn
+ * (review L5): about 60 runs, so a passing Stripe or database blip stays a warning.
+ */
+const SWEEP_OVERDUE_MS = 60 * 60_000;
 
 /**
  * The every-minute sweep (D-152): open links on our page past their expiry, at most SWEEP_BATCH a
@@ -702,11 +727,21 @@ export async function sweepLinks(deps: Deps, correlationId: string): Promise<num
       log.error("link settled by the sweep", { outcome, reason: "webhook_missing" });
       settled += 1;
     } catch (error) {
-      log.warn("link sweep skipped one", {
-        failure: error instanceof StripeError ? error.failure : "other",
-      });
-      // Stripe down: stop here, the outbox publisher runs after the sweep (security review L1).
-      if (error instanceof StripeError && error.failure === "unavailable") break;
+      // A passing failure is a warning; a link still not settled an hour past its expiry is an
+      // error for ops (review L5).
+      const fields = { failure: error instanceof StripeError ? error.failure : "other" };
+      if (now - +link.expiresAt > SWEEP_OVERDUE_MS) log.error("link sweep skipped one", fields);
+      else log.warn("link sweep skipped one", fields);
+      // Another request holds this link's Stripe key right now (Stripe's 409, `idempotency_key_in_use`:
+      // a webhook or an overlapping run on the same link): skip it this run, Stripe is not down
+      // (review L3). Stripe down: stop here, the outbox publisher runs after the sweep (security
+      // review L1).
+      if (
+        error instanceof StripeError &&
+        error.failure === "unavailable" &&
+        error.stripeCode !== "idempotency_key_in_use"
+      )
+        break;
     }
   }
   return settled;

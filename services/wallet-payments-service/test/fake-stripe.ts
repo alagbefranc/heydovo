@@ -68,7 +68,7 @@ export function fakeStripe() {
    * has them: read, cancelled and refunded. Any other link PaymentIntent call is refused, as before
    * (they run for real in test/integration).
    */
-  const linkIntents = new Map<string, LinkIntent & { refunded: number }>();
+  const linkIntents = new Map<string, LinkIntent>();
   /** Every link PaymentIntent read, by id, in order. */
   const linkReads: string[] = [];
 
@@ -228,9 +228,10 @@ export function fakeStripe() {
       return once(idempotencyKey, () => {
         const link = linkIntents.get(paymentIntentId);
         if (link !== undefined) {
-          if (link.refunded + amountCents > link.amountReceivedCents)
+          // As at Stripe: a refund changes the charge, never the PaymentIntent's `succeeded`.
+          if (link.amountRefundedCents + amountCents > link.amountReceivedCents)
             throw new StripeError("invalid", "charge_already_refunded");
-          link.refunded += amountCents;
+          link.amountRefundedCents += amountCents;
           const r = { id: next("re"), pi: paymentIntentId, amount: amountCents };
           refunds.push(r);
           return { id: r.id };
@@ -297,8 +298,7 @@ export function fakeStripe() {
         linkReads.push(id);
         const link = linkIntents.get(id);
         if (link === undefined) throw new StripeError("unavailable");
-        const { refunded: _refunded, ...seen } = link;
-        return { ...seen };
+        return { ...link };
       }),
     expireCheckoutSession: (id) =>
       Promise.resolve().then(() => {
@@ -367,7 +367,7 @@ export function fakeStripe() {
     linkReads,
     /** A link PaymentIntent as Stripe has it now (D-152): what `readLinkIntent` answers for it. */
     putLinkIntent(intent: LinkIntent) {
-      linkIntents.set(intent.id, { ...intent, refunded: 0 });
+      linkIntents.set(intent.id, { ...intent });
     },
     failNext(method: string, failure: StripeFailure, code?: string) {
       failures.push({ method, failure, ...(code === undefined ? {} : { code }) });

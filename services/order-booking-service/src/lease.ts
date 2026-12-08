@@ -41,24 +41,24 @@ export const MINT_TIMEOUT_MS = 10_000;
  * replaces an open link), from our lease row:
  *   ours: 3 statements after the row (a first YES's confirm-key and state checks, commit)     15 s
  *   the wallet's keyed read, 1 statement (wallet-payments-service/src/deps.ts:199)            25 s
- *   its prepare, 3 statements (src/links.ts:152-161)                                           35 s
+ *   its prepare, 3 statements (src/links.ts:153-162)                                           35 s
  *   closing the replaced link: closeLink and linkStatus, 1 statement each, then Stripe's
- *     cancel (src/links.ts:87-104)                                                             60 s
- *   the PaymentIntent at Stripe (src/links.ts:207)                                             10 s
- *   its createSecureLink to auth-security (src/auth-security.ts:57, no retry option: the
- *     sdk's default for a keyed write, one retry): the first try times out, then the backoff  10.1 s
- *   auth-security's link transaction for the last try, 3 statements: lockSubject,
+ *     cancel (src/links.ts:88-105)                                                             60 s
+ *   the PaymentIntent at Stripe (src/links.ts:208)                                             10 s
+ *   its createSecureLink to auth-security (src/auth-security.ts:61, `retry: "never"`: one
+ *     try, so no earlier try times out and no backoff)                                          0 s
+ *   auth-security's link transaction for that try, 3 statements: lockSubject,
  *     findIssuedLink, rekeyLink or insertLink (auth-security-service/src/secure-links.ts:176)  35 s
- *   total                                                                                     190.1 s
+ *   total                                                                                     180 s
  * A PIN link (our call straight to auth-security): ours 15 s, then its transaction for a new link,
  *   6 statements: lockSubject, findIssuedLink, pinForUpdate, activeBlocks, spentSince, insertLink
  *   (src/secure-links.ts:176-252, src/pins.ts:196-199), 50 s: 65 s.
  * Not bounded by any code, so not in the sum but covered only by the margin: the time a call spends
  * in transit or queued before the next Worker runs it, and Hyperdrive's own handling. A statement
  * whose client timed out may still run in Postgres, but its transaction cannot commit without its
- * client, so it re-keys nothing after its client gave up. Review M2: the wallet's own retry of
- * createSecureLink (10.1 s above) can still re-key a pay link after the wallet answered its first
- * try; the wallet session is to send it with retry "never" (docs/PENDING.md).
+ * client, so it re-keys nothing after its client gave up. Review M2, closed 2026-12-08: the wallet
+ * sends its createSecureLink with retry "never", so no earlier try of its own can re-key a pay link
+ * after the wallet answered (the 10.1 s its retry added are gone from the sum).
  */
 /** order-booking's own statements: each bounded by its client's timeout (src/db.ts:94). */
 export const ORDERS_QUERY_MS = 5_000;
@@ -70,15 +70,18 @@ export const PEER_QUERY_MS = 5_000;
 export const STRIPE_MS = 10_000;
 /** The sdk's default write timeout, the wallet's createSecureLink's (packages/sdk/src/rpc/client.ts:127). */
 export const SDK_WRITE_MS = 10_000;
-/** The sdk's longest backoff before a first retry (packages/sdk/src/rpc/policy.ts:43). */
+/**
+ * The sdk's longest backoff before a first retry (packages/sdk/src/rpc/policy.ts:43). With the
+ * wallet's one try it adds nothing (test/links.test.ts counts it per earlier try, none now).
+ */
 export const SDK_FIRST_BACKOFF_MS = 100;
-/** The wallet's tries of createSecureLink: the sdk's default, one retry (wallet src/auth-security.ts:57). */
-export const WALLET_AUTH_TRIES = 2;
+/** The wallet's tries of createSecureLink: one, `retry: "never"` (wallet src/auth-security.ts:61). */
+export const WALLET_AUTH_TRIES = 1;
 /** For what no code bounds: transit, queueing before a Worker runs, Hyperdrive (above). */
 export const LEASE_MARGIN_MS = 30_000;
 
 /**
- * How long a mint lease lasts: the slowest downstream work a mint can set off (190.1 s, above)
+ * How long a mint lease lasts: the slowest downstream work a mint can set off (180 s, above)
  * plus the margin, rounded up to four minutes. A crash, or a mint whose outcome is unknown, blocks
  * that link's mints for at most this.
  */

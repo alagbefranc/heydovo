@@ -296,7 +296,9 @@ export function stripeOverFetch(options: { secretKey: string; fetch: Fetch }): S
             .max(200)
             .regex(/^pi_.+_secret_.+$/),
           metadata: z.record(z.string(), z.string()),
-          latest_charge: z.union([z.object({ created: z.int() }), z.null()]).optional(),
+          latest_charge: z
+            .union([z.object({ created: z.int(), amount_refunded: z.int().min(0) }), z.null()])
+            .optional(),
         }),
         {
           method: "GET",
@@ -309,6 +311,7 @@ export function stripeOverFetch(options: { secretKey: string; fetch: Fetch }): S
         amountCents: out.amount,
         amountCapturableCents: out.amount_capturable,
         amountReceivedCents: out.amount_received,
+        amountRefundedCents: out.latest_charge?.amount_refunded ?? 0,
         currency: out.currency,
         captureMethod: out.capture_method,
         purpose: out.metadata["purpose"],
