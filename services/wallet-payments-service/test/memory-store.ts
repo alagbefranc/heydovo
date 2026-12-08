@@ -137,12 +137,18 @@ export function memoryStore() {
       link.failedAttempts += 1;
       return link.failedAttempts;
     },
-    expiredIntentLinks: (before, limit) =>
+    // As LINKS_EXPIRED_SQL: ids after `from` first, then up to it (`id <= $2` sorts false first);
+    // lowercase hex uuids compare as text in Postgres' uuid order.
+    expiredIntentLinks: (before, from, limit) =>
       s.links
         .filter(
           (l) => l.status === "open" && l.paymentIntentId !== undefined && +l.expiresAt < +before,
         )
-        .sort((a, b) => +a.expiresAt - +b.expiresAt)
+        .sort((a, b) => {
+          const wrapped = Number(a.id <= from) - Number(b.id <= from);
+          if (wrapped !== 0) return wrapped;
+          return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+        })
         .slice(0, limit)
         .map((l) => copy(l)),
     insertLink(row) {

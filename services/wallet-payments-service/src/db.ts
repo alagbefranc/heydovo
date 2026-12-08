@@ -133,9 +133,14 @@ export const LINKS_LIVE_FOR_USER_SQL = `select ${LINK_COLUMNS} from wallet.payme
   order by expires_at, id limit 50`;
 export const LINK_CLOSE_SQL = `update wallet.payment_links set status = $2
   where id = $1 and status = 'open' returning id`;
+/**
+ * The sweep's page (D-152): ids after `$2` first, then from the lowest up to it, so each run starts
+ * where its `$2` falls and links it cannot settle never hold back the rest (the partial index
+ * `payment_links_open_intents` keeps the set to open links on our page).
+ */
 export const LINKS_EXPIRED_SQL = `select ${LINK_COLUMNS} from wallet.payment_links
   where status = 'open' and payment_intent_id is not null and expires_at < $1
-  order by expires_at, id limit $2`;
+  order by id <= $2, id limit $3`;
 export const LINK_INSERT_SQL = `insert into wallet.payment_links (id, hold_id, user_id, ref_type,
   ref_id, part, amount_cents, session_id, url, status, expires_at, created_at, payment_intent_id,
   hold_kind, summary_hash) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
@@ -598,8 +603,8 @@ export function postgresTx(db: Queryable): Tx {
     liveIntentLinks: (userId, now, madeBy) =>
       many(LinkRecord, LINKS_LIVE_FOR_USER_SQL, [userId, now.toISOString(), madeBy.toISOString()]),
     closeLink: async (id, status) => (await rows(LINK_CLOSE_SQL, [id, status])).length === 1,
-    expiredIntentLinks: (before, limit) =>
-      many(LinkRecord, LINKS_EXPIRED_SQL, [before.toISOString(), limit]),
+    expiredIntentLinks: (before, from, limit) =>
+      many(LinkRecord, LINKS_EXPIRED_SQL, [before.toISOString(), from, limit]),
     async insertLink(l) {
       await rows(LINK_INSERT_SQL, [
         l.id,

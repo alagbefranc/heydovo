@@ -1,6 +1,6 @@
 import { authSecurityMethods } from "@heydovo/contracts";
 import { createFake, fakeError } from "@heydovo/sdk/testing";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { authSecurityFrom } from "../src/auth-security";
 import { uuidv7 } from "../src/lib/ids";
@@ -90,6 +90,92 @@ describe("createVaultLink: the `vault` link from auth-security", () => {
       ).rejects.toMatchObject({
         code: (passed as readonly string[]).includes(code) ? code : "UNAVAILABLE",
       });
+    }
+  });
+});
+
+/**
+ * The `pay_link` link the wallet mints for a payment link on our page (D-152), through the sdk
+ * client. A re-mint under the same key re-keys the link at auth-security (the earlier token stops
+ * working), so a first try that timed out but still lands after a retry was answered would kill the
+ * URL just answered to order-booking: the mint is tried once (`retry: "never"`, D-164 amended,
+ * order-booking's review M2), and a timeout or a broken connection is UNAVAILABLE, as before.
+ */
+describe("createPayLink: the `pay_link` link from auth-security, tried once", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const REF = "0193a000-0000-7000-8000-000000000501";
+  const input = (idempotencyKey = `paylink:${uuidv7()}`) => ({
+    userId: USER,
+    refType: "order" as const,
+    refId: REF,
+    amountCents: 5182,
+    summaryHash: "a".repeat(64),
+    idempotencyKey,
+  });
+  const minting = () =>
+    createFake(authSecurityMethods, {
+      createSecureLink: () => ({
+        linkId: uuidv7(),
+        url: `https://heydovo.com/l/${"C".repeat(43)}`,
+        expiresAt: EXPIRES,
+      }),
+    });
+
+  it("asks for a `pay_link` link bound to the user, the ref, the amount and the summary, under the wallet's key", async () => {
+    const fake = minting();
+    const correlationId = uuidv7();
+    const asked = input();
+    expect(await authSecurityFrom(fake.stub).createPayLink(asked, correlationId)).toEqual({
+      url: `https://heydovo.com/l/${"C".repeat(43)}`,
+      expiresAt: new Date(EXPIRES),
+    });
+    expect(fake.calls).toEqual([
+      { method: "createSecureLink", input: { purpose: "pay_link", ...asked }, correlationId },
+    ]);
+  });
+
+  it("a broken connection on the one try is UNAVAILABLE, and the mint is never sent a second time", async () => {
+    const fake = minting();
+    fake.failNext("createSecureLink", "transport");
+    await expect(
+      authSecurityFrom(fake.stub).createPayLink(input(), uuidv7()),
+    ).rejects.toMatchObject({ code: "UNAVAILABLE" });
+    expect(fake.calls).toHaveLength(1);
+  });
+
+  it("a try that times out is UNAVAILABLE, and the mint is never sent a second time (its first try may still land)", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const fake = minting();
+    fake.failNext("createSecureLink", "timeout");
+    const answer = authSecurityFrom(fake.stub)
+      .createPayLink(input(), uuidv7())
+      .then(
+        (value) => ({ value }),
+        (error: unknown) => ({ error }),
+      );
+    // The sdk's write timeout (10 s), then well past any backoff before a retry (at most 2 s).
+    await vi.advanceTimersByTimeAsync(10_000);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await answer).toMatchObject({ error: { code: "UNAVAILABLE" } });
+    expect(fake.calls).toHaveLength(1);
+  });
+
+  it("auth-security refusing the re-key (the link used, voided or expired) is LINK_EXPIRED; any other refusal is UNAVAILABLE", async () => {
+    for (const code of ["IDEMPOTENCY_KEY_REUSED", "FORBIDDEN", "UNAVAILABLE"] as const) {
+      const fake = createFake(authSecurityMethods, {
+        createSecureLink: () => {
+          throw fakeError(code);
+        },
+      });
+      await expect(
+        authSecurityFrom(fake.stub).createPayLink(input(), uuidv7()),
+      ).rejects.toMatchObject({
+        code: code === "IDEMPOTENCY_KEY_REUSED" ? "LINK_EXPIRED" : "UNAVAILABLE",
+      });
+      expect(fake.calls, code).toHaveLength(1);
     }
   });
 });

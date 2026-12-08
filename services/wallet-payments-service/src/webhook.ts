@@ -12,7 +12,9 @@ import {
   linkFailed,
   linkPaid,
   paymentFate,
+  paymentOnIntent,
   SendBackLater,
+  sendBackLinkPayment,
 } from "./links";
 import { StripeId, VAULT_SETUP_PURPOSE } from "./stripe";
 import type { Tx } from "./store";
@@ -51,10 +53,13 @@ const LinkIntentEvent = z.object({
   id: StripeId("pi"),
   metadata: z.object({ purpose: z.literal("order_link") }),
 });
-/** The PaymentIntent event a link's payment arrives with, by what the link's hold will be. */
+/**
+ * The PaymentIntent event a link's payment arrives with, by what the link's hold will be (Stripe's
+ * status for each: `paymentOnIntent`, src/links.ts).
+ */
 const PAID_EVENT = {
-  "payment_intent.amount_capturable_updated": { kind: "link_auth", status: "requires_capture" },
-  "payment_intent.succeeded": { kind: "link", status: "succeeded" },
+  "payment_intent.amount_capturable_updated": { kind: "link_auth" },
+  "payment_intent.succeeded": { kind: "link" },
 } as const;
 const isPaidEvent = (type: string): type is keyof typeof PAID_EVENT =>
   Object.hasOwn(PAID_EVENT, type);
@@ -253,8 +258,9 @@ export async function handleStripeWebhook(
   }
   // A payment on our link that cannot be held goes straight back to the card, never kept.
   let sentBack = false;
-  // A link PaymentIntent (D-152): re-read from Stripe, checked against the link, before anything.
-  let intent: { pi: LinkIntent; ok: boolean } | undefined;
+  // A link PaymentIntent (D-152): re-read from Stripe, checked against the link, before anything
+  // (the same check and send-back as the sweep's reconcile step, src/links.ts).
+  let intent: { pi: LinkIntent; paid: NonNullable<ReturnType<typeof paymentOnIntent>> } | undefined;
   const linkIntent = event.type.startsWith("payment_intent.")
     ? LinkIntentEvent.safeParse(event.data.object)
     : undefined;
@@ -269,32 +275,12 @@ export async function handleStripeWebhook(
         return { status: 500, outcome: "retry" };
       }
       // Stale (an authorisation since captured or cancelled): nothing to do.
-      if (pi.status === expected.status) {
-        const amount =
-          expected.kind === "link_auth" ? pi.amountCapturableCents : pi.amountReceivedCents;
-        const ok =
-          pi.amountCents === link.amountCents &&
-          amount === link.amountCents &&
-          pi.currency === "cad" &&
-          pi.holdId === link.holdId;
-        intent = { pi, ok };
-        const paid = {
-          paymentIntentId: pi.id,
-          amountCents: ok ? link.amountCents : -1,
-          authorisedAt: pi.authorisedAt,
-        };
+      const paid = paymentOnIntent(link, pi);
+      if (paid !== undefined) {
+        intent = { pi, paid };
         if ((await paymentFate(deps, paid)) === "send_back") {
           try {
-            if (expected.kind === "link_auth") {
-              await deps.stripe.cancelPaymentIntent(pi.id, `wallet:send-back:${pi.id}`);
-            } else {
-              await deps.stripe.createRefund({
-                paymentIntentId: pi.id,
-                amountCents: pi.amountReceivedCents,
-                idempotencyKey: `wallet:send-back:${pi.id}`,
-                refundId: event.id,
-              });
-            }
+            await sendBackLinkPayment(deps, link, pi);
           } catch {
             return { status: 500, outcome: "retry" };
           }
@@ -375,16 +361,7 @@ export async function handleStripeWebhook(
           case "payment_intent.amount_capturable_updated":
           case "payment_intent.succeeded": {
             if (intent === undefined) return "ignored";
-            return linkPaid(
-              tx,
-              deps,
-              {
-                paymentIntentId: intent.pi.id,
-                amountCents: intent.ok ? intent.pi.amountCents : -1,
-                authorisedAt: intent.pi.authorisedAt,
-              },
-              correlationId,
-            );
+            return linkPaid(tx, deps, intent.paid, correlationId);
           }
           case "payment_intent.payment_failed": {
             if (linkIntent?.success !== true) return "ignored";

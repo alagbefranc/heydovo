@@ -7,6 +7,7 @@ import { linkPaidLines } from "./ledger";
 import { stripeRefusal } from "./payments";
 import { refuse } from "./refuse";
 import { StripeError } from "./stripe";
+import type { LinkIntent } from "./stripe";
 import type { HoldRow, LinkRow, Part, Tx } from "./store";
 
 /**
@@ -564,41 +565,151 @@ export async function paymentFate(
 }
 
 /**
- * The every-minute sweep (D-152): open links on our page past their expiry. Stripe is read first:
- * a PaymentIntent already authorised or paid is left to its webhook (which voids it if it came
- * late); any other is cancelled at Stripe, then the link closes. Returns how many it closed.
+ * What a link's PaymentIntent, as Stripe has it now, says was paid (D-152), for the webhook and the
+ * sweep alike. Nothing unless Stripe's status is the one the link's hold kind is paid with
+ * (`requires_capture` for an authorisation, `succeeded` for a payment charged at once): a stale
+ * state (captured or cancelled since) or one still in progress. The payment's amount is the link's
+ * only when Stripe's amount, what it holds or received, the currency and the hold id are all the
+ * link's own; otherwise -1, which `fate` sends back.
+ */
+export function paymentOnIntent(
+  link: LinkRow,
+  pi: LinkIntent,
+): { paymentIntentId: string; amountCents: number; authorisedAt: number | undefined } | undefined {
+  const authorisation = link.holdKind === "link_auth";
+  if (pi.status !== (authorisation ? "requires_capture" : "succeeded")) return undefined;
+  const amount = authorisation ? pi.amountCapturableCents : pi.amountReceivedCents;
+  const ok =
+    pi.amountCents === link.amountCents &&
+    amount === link.amountCents &&
+    pi.currency === "cad" &&
+    pi.holdId === link.holdId;
+  return {
+    paymentIntentId: pi.id,
+    amountCents: ok ? link.amountCents : -1,
+    authorisedAt: pi.authorisedAt,
+  };
+}
+
+/**
+ * A link's payment that cannot be held goes back to the card: an authorisation is voided, a payment
+ * charged at once refunded in full. The webhook and the sweep send the same request under the same
+ * key, so whichever comes second is Stripe's answer to the first, never a second refund.
+ */
+export async function sendBackLinkPayment(deps: Deps, link: LinkRow, pi: LinkIntent) {
+  const idempotencyKey = `wallet:send-back:${pi.id}`;
+  if (link.holdKind === "link_auth") {
+    await deps.stripe.cancelPaymentIntent(pi.id, idempotencyKey);
+    return;
+  }
+  await deps.stripe.createRefund({
+    paymentIntentId: pi.id,
+    amountCents: pi.amountReceivedCents,
+    idempotencyKey,
+    refundId: link.holdId,
+  });
+}
+
+/**
+ * The sweep's reconcile step: a link past its expiry whose payment Stripe shows authorised or paid
+ * but whose webhook never came (an endpoint missing the event; the D-152 reviews), settled from
+ * Stripe's own answer exactly as its webhook would: held when it is the link's payment, made in
+ * time and the only one (`linkPaid`: one hold, `payment.succeeded` and `hold.created` once), else
+ * sent back (`fate`). The webhook landing later finds the hold (`same`) or sends back under the same
+ * key. A link closed or held meanwhile makes the hold's transaction refuse (`SendBackLater`): the
+ * fate is read again at once, so an authorisation whose link a freeze or a new amount closed is
+ * voided now rather than left to a webhook that may never come.
+ */
+async function settleLinkPayment(
+  deps: Deps,
+  link: LinkRow,
+  pi: LinkIntent,
+  correlationId: string,
+): Promise<"held" | "sent_back" | "same" | "waiting"> {
+  const paid = paymentOnIntent(link, pi);
+  if (paid === undefined) return "waiting";
+  for (let tries = 0; tries < 2; tries += 1) {
+    const decided = await paymentFate(deps, paid);
+    if (decided === "same") return "same";
+    if (decided === "unknown") return "waiting";
+    if (decided === "send_back") {
+      await sendBackLinkPayment(deps, link, pi);
+      await deps.store.tx(SYSTEM, (tx) => tx.closeLink(link.id, "expired"), "write");
+      return "sent_back";
+    }
+    try {
+      const out = await deps.store.tx(
+        SYSTEM,
+        (tx) => linkPaid(tx, deps, paid, correlationId),
+        "write",
+      );
+      return out === "held" ? "held" : "same";
+    } catch (error) {
+      if (!(error instanceof SendBackLater)) throw error;
+    }
+  }
+  return "waiting";
+}
+
+/** Open links on our page past their expiry that one run of the sweep reads (D-152). */
+export const SWEEP_BATCH = 50;
+
+/**
+ * The every-minute sweep (D-152): open links on our page past their expiry, at most SWEEP_BATCH a
+ * run. Stripe is read first:
+ * - awaiting a card (3-D Secure included) or already cancelled: closed here first (an
+ *   authorisation that lands after goes back, `fate`), then cancelled at Stripe;
+ * - authorised or paid: its webhook should have settled it, and has not (it is late or missing:
+ *   an endpoint without the event), so it is settled here from Stripe's own answer as its webhook
+ *   would (`settleLinkPayment`), and logged for ops at error level;
+ * - anything else (still processing, captured outside the wallet): left as it is and logged.
+ * Each run starts at another point of the links (a point in their ids, which are hashes and so
+ * spread evenly, moved every minute), then wraps round: links it cannot settle yet never hold back
+ * the ones after them, as the 50 oldest did when the sweep always read those (D-152 reviews). An
+ * authorisation is never cancelled here unless it cannot be held: Stripe would void it under its
+ * confirmed order (review H1). Stripe unreachable stops the run. Returns how many links it settled.
  */
 export async function sweepLinks(deps: Deps, correlationId: string): Promise<number> {
   const log = deps.logger(correlationId);
-  const due = await deps.store.tx(SYSTEM, (tx) => tx.expiredIntentLinks(new Date(deps.now()), 50));
-  let closed = 0;
+  const now = deps.now();
+  const from = await stableId(`link-sweep:${String(Math.floor(now / 60_000))}`);
+  const due = await deps.store.tx(SYSTEM, (tx) =>
+    tx.expiredIntentLinks(new Date(now), from, SWEEP_BATCH),
+  );
+  let settled = 0;
   for (const link of due) {
     const pi = link.paymentIntentId ?? "";
     try {
-      const now = await deps.stripe.readLinkIntent(pi);
-      if (now.status !== "canceled" && !AWAITING_CARD.has(now.status)) {
-        // Authorised or paid: its webhook holds it, or sends it back if late. Never cancelled
-        // here: Stripe would void an authorisation whose order is confirmed (review H1).
-        // Its webhook is late or missing (the endpoint's events?): finance and ops look (Open).
-        log.error("link sweep waits for its webhook", { status: now.status });
+      const intent = await deps.stripe.readLinkIntent(pi);
+      if (intent.status === "canceled" || AWAITING_CARD.has(intent.status)) {
+        // Closed here first: an authorisation that lands after goes back (`fate`).
+        if (!(await deps.store.tx(SYSTEM, (tx) => tx.closeLink(link.id, "expired"), "write")))
+          continue;
+        if (intent.status !== "canceled")
+          await deps.stripe.cancelPaymentIntent(pi, `wallet:link-expire:${link.holdId}`);
+        settled += 1;
         continue;
       }
-      // Closed here first: an authorisation that lands after goes back (`fate`).
-      if (!(await deps.store.tx(SYSTEM, (tx) => tx.closeLink(link.id, "expired"), "write")))
+      const outcome = await settleLinkPayment(deps, link, intent, correlationId);
+      if (outcome === "waiting") {
+        // Still processing, or captured outside the wallet: finance and ops look.
+        log.error("link sweep waits", { status: intent.status });
         continue;
-      if (now.status !== "canceled")
-        await deps.stripe.cancelPaymentIntent(pi, `wallet:link-expire:${link.holdId}`);
+      }
+      if (outcome === "same") continue;
+      if (outcome === "sent_back") log.error("payment sent back", { reason: "not_holdable" });
+      // Its webhook never came: the endpoint may be missing the event (D-152 rollout).
+      log.error("link settled by the sweep", { outcome, reason: "webhook_missing" });
+      settled += 1;
     } catch (error) {
       log.warn("link sweep skipped one", {
         failure: error instanceof StripeError ? error.failure : "other",
       });
       // Stripe down: stop here, the outbox publisher runs after the sweep (security review L1).
       if (error instanceof StripeError && error.failure === "unavailable") break;
-      continue;
     }
-    closed += 1;
   }
-  return closed;
+  return settled;
 }
 
 /**
