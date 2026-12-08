@@ -1489,6 +1489,48 @@ describe("getTrackLink (D-153), through this Worker's AgentApi and the real auth
       expect(code).toBe("NOT_FOUND");
     }
   });
+
+  it("a paid booking (D-187): a `track` link bound to it, which the secure pages' getStatus answers with its booking view", async () => {
+    const t = real();
+    const d = await agent.createBookingDraft(bookingInput(await slotIn(2)), meta());
+    // Paid: BOOKED in the database (the payment flows themselves are tested above).
+    const row = must(await t.deps.store.tx(SYSTEM, (tx) => tx.booking(d.draftId)));
+    await t.deps.store.tx(SYSTEM, (tx) => tx.saveBooking({ ...row, status: "BOOKED" }), "write");
+    const input = { refId: d.draftId, userId: USER, idempotencyKey: key("track") };
+    const link = await agent.getTrackLink(input, meta());
+    expect(link.url).toMatch(/^https:\/\/heydovo\.test\/l\/[A-Za-z0-9_-]{43}$/);
+    const rows = await authDb(
+      `select user_id, ref_type, token_hash from authsec.secure_links
+       where purpose = 'track' and ref_id = $1::uuid`,
+      [d.draftId],
+    );
+    expect(rows).toEqual([
+      { user_id: USER, ref_type: "booking", token_hash: await sha256(tokenOf(link.url)) },
+    ]);
+    // Kept nowhere here: not in the booking or its keyed answers.
+    const stored = JSON.stringify([
+      await t.sql("select * from orders.bookings where id = $1", [d.draftId]),
+      await t.sql("select response from orders.idempotency", []),
+    ]);
+    expect(stored).not.toContain(tokenOf(link.url));
+    // What the gateway then reads for that link (its refId and userId), through SecurePagesApi.
+    const pages = createRpcClient(orderBookingMethods, doors["SECURE_DOOR"] as never, {
+      caller: "api-gateway",
+      methods: ["getStatus"],
+      sleep: () => Promise.resolve(),
+    });
+    expect(await pages.getStatus({ refId: d.draftId, userId: USER }, meta())).toMatchObject({
+      refType: "booking",
+      status: "BOOKED",
+      booking: {
+        serviceName: expect.any(String) as unknown,
+        slotStart: row.slotStart.toISOString(),
+        slotEnd: row.slotEnd.toISOString(),
+        emergency: false,
+        calloutFeeCents: row.calloutFeeCents,
+      },
+    });
+  });
 });
 
 describe("D-136: a delivery the courier could not reach is refused before the summary", () => {

@@ -804,3 +804,65 @@ describe("no cancel once the work started (D-185): only a dispute", () => {
     },
   );
 });
+
+describe("a booking's status and track link for the secure pages (D-186 review H1, H2; D-187)", () => {
+  const status = (t: T, d: DraftOut, userId = USER) =>
+    t.h.getStatus({ refId: d.draftId, userId }, meta()) as Promise<Record<string, unknown>>;
+  const track = (t: T, d: DraftOut, userId = USER, idempotencyKey = key("track")) =>
+    t.h.getTrackLink({ refId: d.draftId, userId, idempotencyKey }, meta());
+
+  it("getStatus sends the booking view: the service, the slot, when the pro set off, then the final price", async () => {
+    const t = setup();
+    const d = await booked(t);
+    expect((await status(t, d))["booking"]).toEqual({
+      serviceName: "Leak repair",
+      slotStart: SLOT.startsAt,
+      slotEnd: SLOT.endsAt,
+      emergency: false,
+      calloutFeeCents: 9_900,
+    });
+    t.advance(SLOT_START - 2 * HOUR - t.now());
+    const setOff = new Date(t.now()).toISOString();
+    await pro(t, d, "ON_THE_WAY");
+    t.advance(2 * HOUR);
+    await pro(t, d, "STARTED");
+    await quote(t, d, 15_000);
+    const pending = (await status(t, d))["booking"] as Record<string, unknown>;
+    expect(pending["finalQuote"]).toMatchObject({ state: "pending", revision: 1 });
+    await answer(t, d, "approve");
+    const now = await status(t, d);
+    const view = now["booking"] as Record<string, unknown>;
+    expect(view["setOffAt"]).toBe(setOff);
+    expect(view["finalQuote"]).toEqual({
+      totals: expect.objectContaining({
+        itemsSubtotalCents: 15_000,
+        totalCents: d.totals.totalCents + 5_712,
+      }) as unknown,
+      approvedCents: d.totals.totalCents,
+      state: "approved",
+      revision: 1,
+    });
+    // The status's own totals stay the call-out's; the page uses the approved price's.
+    expect(now["totals"]).toEqual(d.totals);
+  });
+
+  it("getTrackLink mints a booking's `track` link once it is paid; a draft or another person's: NOT_FOUND", async () => {
+    const t = setup();
+    const draft = await bookingDraft(t);
+    expect((await refusal(track(t, draft))).code).toBe("NOT_FOUND");
+    const d = await booked(t);
+    expect(await track(t, d)).toEqual({
+      url: "https://pay.example.test/p/xyz",
+      expiresAt: expect.any(String) as unknown,
+    });
+    expect(t.calls(t.fakes.auth, "createSecureLink").at(-1)).toEqual({
+      purpose: "track",
+      userId: USER,
+      refType: "booking",
+      refId: d.draftId,
+      idempotencyKey: expect.stringMatching(/^track:[0-9a-f]{64}$/) as unknown,
+    });
+    expect((await refusal(track(t, d, OTHER_USER, key("t2")))).code).toBe("NOT_FOUND");
+    expect(t.lines.join("\n")).not.toContain("pay.example.test");
+  });
+});
