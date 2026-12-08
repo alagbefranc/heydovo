@@ -33,6 +33,25 @@ describe("the entrypoints", () => {
     }
   });
 
+  it("the final price (order-booking C): the pro's on the vendor doors, the link on AgentApi, the page's on SecurePagesApi", () => {
+    for (const door of [AgentApi, WebApi]) {
+      expect(typeof door.prototype.submitFinalQuote).toBe("function");
+    }
+    for (const door of [McpApi, AdminApi, SecurePagesApi]) {
+      expect("submitFinalQuote" in door.prototype).toBe(false);
+    }
+    expect(typeof AgentApi.prototype.getFinalQuoteLink).toBe("function");
+    for (const door of [McpApi, AdminApi, WebApi, SecurePagesApi]) {
+      expect("getFinalQuoteLink" in door.prototype).toBe(false);
+    }
+    for (const m of ["getFinalQuote", "answerFinalQuote"] as const) {
+      expect(typeof SecurePagesApi.prototype[m]).toBe("function");
+      for (const door of [AgentApi, McpApi, AdminApi, WebApi]) {
+        expect(m in door.prototype).toBe(false);
+      }
+    }
+  });
+
   it("getTrackLink is on AgentApi only (D-153: callers agent-orchestrator)", () => {
     expect(typeof AgentApi.prototype.getTrackLink).toBe("function");
     for (const door of [McpApi, AdminApi, WebApi, SecurePagesApi]) {

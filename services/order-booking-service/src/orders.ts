@@ -14,7 +14,7 @@ import {
   priceOrder,
   quoteAtConfirmation,
 } from "./money";
-import { cancelBooking } from "./bookings";
+import { cancelBooking, LateCancel } from "./bookings";
 import { refuse } from "./refuse";
 import { captureAll, giveBack, giveBackExtra, settle, splitsOf } from "./settle";
 import type { Actor, BookingRow, LineRow, OrderRow, Settlement, Tx } from "./store";
@@ -1207,9 +1207,32 @@ export async function cancel(deps: Deps, input: In<"cancel">, correlationId: str
   );
   // BOOKINGS_LIFECYCLE_ENABLED off: NOT_FOUND below, as before the flag (D-173).
   if (isBooking && deps.bookingsLifecycle) {
-    return input.confirm
-      ? keyed(deps, SYSTEM, "cancel", input, (k) => cancelBooking(deps, input, correlationId, k))
-      : cancelBooking(deps, input, correlationId);
+    if (!input.confirm) return cancelBooking(deps, input, correlationId);
+    try {
+      return await keyed(deps, SYSTEM, "cancel", input, (k) =>
+        cancelBooking(deps, input, correlationId, k),
+      );
+    } catch (error) {
+      if (!(error instanceof LateCancel)) throw error;
+      // A late cancel (D-166 item 17, D-169 item 8): nothing cancelled, nothing kept under the key
+      // (D-164: a link is never stored); the `late_cancel` page's link, bound to the booking, the
+      // amount kept and its summary, for the customer's PIN. A retry mints it again under the
+      // caller's key hashed into this purpose's own namespace.
+      const { booking, keptCents } = error;
+      const link = await deps.clients.auth.createSecureLink(
+        {
+          purpose: "late_cancel",
+          userId: booking.userId,
+          refType: "booking",
+          refId: booking.id,
+          amountCents: keptCents,
+          summaryHash: booking.summaryHash,
+          idempotencyKey: `late_cancel:${await sha256Hex(input.idempotencyKey)}`,
+        },
+        { correlationId, retry: "same-key-once" },
+      );
+      return { cancelled: false, refundCents: 0, keptCents, cancelUrl: link.url };
+    }
   }
   const work = async (k?: Key) => {
     const result = await withOrder(

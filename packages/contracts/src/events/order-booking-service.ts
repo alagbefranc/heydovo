@@ -179,6 +179,22 @@ export const orderBookingEvents = defineEvents({
     data: booking.extend({ finalAmountCents: PositiveCents }),
     shape: "mixed",
   },
+  /**
+   * Added after v1 (D-184): the customer answered the final price on its page. agent-orchestrator
+   * tells the pro (a decline: one revised price may follow, D-166 item 21) and, for an approved
+   * price above what was approved (`extraCents` > 0, a link payer), texts the difference's pay link
+   * from `getFinalQuoteLink`. No link or amount the customer has not seen travels here.
+   */
+  "booking.final_quote_answered": {
+    producers,
+    consumers: ["agent-orchestrator"],
+    data: booking.extend({
+      answer: z.enum(["approve", "decline"]),
+      revision: z.union([z.literal(1), z.literal(2)]),
+      extraCents: Cents,
+    }),
+    shape: "designed",
+  },
   "booking.completed": { producers, consumers: bookingConsumers, data: booking, shape: "mixed" },
   "booking.cancelled": {
     producers,

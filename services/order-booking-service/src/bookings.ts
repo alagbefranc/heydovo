@@ -4,6 +4,7 @@ import type { z } from "zod";
 
 import { HOLD_CANCEL_AFTER_MS } from "./deadline";
 import { claimKey, emit, keyed, recordKey, remoteCode, SYSTEM } from "./deps";
+import { differencePayment, endCalloutOnly } from "./final";
 import type { Deps, EnvelopeActor, Key, Mover } from "./deps";
 import { linkKey, underLease } from "./lease";
 import { uuidv7 } from "./lib/ids";
@@ -502,8 +503,12 @@ export async function bookingPaid(
   const next = await withBooking(
     deps,
     bookingId,
-    (_tx, booking) => {
+    (tx, booking) => {
       const plan = booking.paymentPlan;
+      // The difference of an approved higher price (order-booking C), told from the call-out's own
+      // payment by its amount and, for its hold, an id other than the call-out's.
+      const extra = differencePayment(booking, userId, amountCents, holdId);
+      if (extra !== undefined) return extra(tx, deps, event.correlationId);
       if (booking.userId !== userId || amountCents !== plan.linkCents + plan.walletCents) {
         deps.logger(event.correlationId).error("unmatched payment", {
           bookingId: booking.id,
@@ -689,6 +694,26 @@ function cancelTerms(booking: BookingRow, by: string, now: number, bookedAt: num
   return { to: "CANCELLED_LATE", refundCents: 0, keptCents: total, late: true };
 }
 
+/** Whether the customer's cancel of `booking` is late now (§12; D-166 items 6, 16): it keeps the total. */
+export function lateTerms(booking: BookingRow, now: number, events: StatusEventRow[]): boolean {
+  const bookedAt = events.find((e) => e.to === "BOOKED")?.at.getTime();
+  return cancelTerms(booking, "user", now, bookedAt)?.late === true;
+}
+
+/**
+ * Thrown by a customer's late cancel confirmed in chat (D-166 item 17, D-169 item 8): nothing is
+ * cancelled or kept under the key; `cancel` answers the late-cancel page's link instead.
+ */
+export class LateCancel extends Error {
+  constructor(
+    readonly booking: BookingRow,
+    readonly keptCents: number,
+  ) {
+    super("a late cancel is made on its page");
+    this.name = "LateCancel";
+  }
+}
+
 /**
  * The wallet's reason for a whole give-back (PR #136 review F17): the pro's side once a cancel ends
  * as VENDOR_CANCELLED; the contract has no no-show reason yet (docs/PENDING.md).
@@ -728,7 +753,8 @@ export async function cancelBooking(
       if (terms === undefined) throw refuse("INVALID_TRANSITION");
       const shown = { refundCents: terms.refundCents, keptCents: terms.keptCents };
       if (!input.confirm) return { cancelled: false, ...shown };
-      if (terms.late) throw refuse("INVALID_TRANSITION");
+      // Late: made on the late-cancel page with the PIN (D-079), never here (src/orders.ts `cancel`).
+      if (terms.late) throw new LateCancel(booking, terms.keptCents);
       if (terms.refundCents > 0) refundAll(booking, reasonKind(input.by, terms.to), input.reason);
       const marker = unchecked(booking);
       if (marker !== undefined) marker.done = true;
@@ -769,14 +795,26 @@ export async function settleBooking(
   const log = deps.logger(correlationId);
   for (const step of booking.settlements) {
     if (step.done === true || step.kind === "slot_check") continue;
-    if (step.kind !== "refund" && step.kind !== "capture") {
+    if (step.kind !== "refund" && step.kind !== "capture" && step.kind !== "consume") {
       log.error("settlement refused", { bookingId, step: step.kind, code: "not_for_bookings" });
       return;
     }
     const call = { correlationId, retry: "same-key-once" as const };
     let refused = false;
     try {
-      if (step.kind === "capture") {
+      if (step.kind === "consume") {
+        // The final price's links used up (D-169 M2), under `consume:<bookingId>:<revision>`.
+        await deps.clients.auth.consumeSecureLinks(
+          {
+            userId: booking.userId,
+            purpose: "final_price",
+            refType: "booking",
+            refId: booking.id,
+            idempotencyKey: step.key,
+          },
+          call,
+        );
+      } else if (step.kind === "capture") {
         // A link payment's hold may not be reported yet (`hold.created`): the sweep takes it later.
         const holdId = step.holdId ?? booking.holdId;
         if (holdId === undefined) {
@@ -807,6 +845,10 @@ export async function settleBooking(
         return;
       }
       log.error("settlement refused", { bookingId, step: step.kind, code });
+      // A booking's charge refused (a lapsed card, CONFLICT; D-174 item 8): never COMPLETED.
+      if (step.kind === "capture") {
+        log.error("booking capture refused", { code: "booking_capture_refused", bookingId });
+      }
       refused = true;
     }
     await withBooking(deps, booking.id, (_tx, fresh) => {
@@ -816,6 +858,35 @@ export async function settleBooking(
       if (refused) mine.refused = true;
     });
   }
+  await completeIfCharged(deps, bookingId, correlationId);
+}
+
+/**
+ * DONE → COMPLETED once every capture of the booking is taken (none refused) and `booking.completed`
+ * tells the customer (D-166: done follows approval and the charge). A capture refused for good
+ * leaves it DONE for staff (D-174 item 8).
+ */
+async function completeIfCharged(deps: Deps, bookingId: string, correlationId: string) {
+  const charged = (b: BookingRow) => {
+    const captures = b.settlements.filter((s) => s.kind === "capture");
+    return (
+      b.status === "DONE" &&
+      captures.length > 0 &&
+      captures.every((s) => s.done === true && s.refused !== true)
+    );
+  };
+  const now = await deps.store.tx(SYSTEM, (tx) => tx.booking(bookingId));
+  if (now === undefined || !charged(now)) return;
+  await withBooking(deps, bookingId, async (tx, b) => {
+    if (!charged(b)) return;
+    await moveBooking(tx, deps.now, b, "COMPLETED", "system");
+    await emit(tx, deps.now, orderBookingEvents["booking.completed"], {
+      data: { bookingId: b.id, ref: b.ref },
+      actor: { kind: "system" },
+      correlationId,
+      key: `${b.id}:completed`,
+    });
+  });
 }
 
 const HOUR = 60 * MINUTE;
@@ -840,12 +911,20 @@ export async function bookingDeadline(
   const now = deps.now();
   if (now < booking.createdAt.getTime() + HOLD_CANCEL_AFTER_MS) return false;
   const events = await deps.store.tx(SYSTEM, (tx) => tx.statusEvents("booking", booking.id));
-  const linkAt = events.find((e) => e.to === "AWAITING_PAYMENT")?.at ?? booking.createdAt;
-  if (booking.slotEnd.getTime() > linkAt.getTime() + CHARGE_AT_ONCE_MS) return false;
-  const bookedAt = events.find((e) => e.to === "BOOKED")?.at ?? booking.createdAt;
-  const deadline = bookedAt.getTime() + HOLD_CANCEL_AFTER_MS;
-  if (now < deadline) return false;
+  const deadline = holdDeadlineOf(booking, events);
+  if (deadline === undefined || now < deadline) return false;
   const log = deps.logger(correlationId);
+  // Started and not yet charged (order-booking C): every wait ends here at the latest (D-166 item
+  // 21): the approved call-out alone, the booking done, staff alerted.
+  if (UNCHARGED.includes(booking.status)) {
+    const ended = await withBooking(deps, booking.id, async (tx, locked) => {
+      if (!UNCHARGED.includes(locked.status)) return false;
+      await endCalloutOnly(tx, deps, locked, "hold_deadline", correlationId);
+      return true;
+    });
+    if (ended) await settleBooking(deps, booking.id, correlationId);
+    return true;
+  }
   if (!PAID.includes(booking.status)) {
     if ((now - deadline) % HOUR < MINUTE) {
       log.error("hold deadline", { code: "hold_deadline_not_cancellable", bookingId: booking.id });
@@ -878,6 +957,21 @@ export async function bookingDeadline(
     log.error("hold deadline", { code: "hold_deadline_failed", bookingId: booking.id });
   }
   return true;
+}
+
+/** Started, and nothing charged yet: the final price's states (order-booking C). */
+const UNCHARGED = ["STARTED", "FINAL_QUOTE_PENDING", "FINAL_APPROVED"];
+
+/**
+ * D-165's hold deadline of a booking paid by an authorisation (D-173 item 6): 6 days after BOOKED,
+ * for a slot ending within 5 days of its link (measured from AWAITING_PAYMENT). Undefined for a
+ * booking charged at once (the wallet's 5-day rule), which holds no authorisation.
+ */
+export function holdDeadlineOf(booking: BookingRow, events: StatusEventRow[]): number | undefined {
+  const linkAt = events.find((e) => e.to === "AWAITING_PAYMENT")?.at ?? booking.createdAt;
+  if (booking.slotEnd.getTime() > linkAt.getTime() + CHARGE_AT_ONCE_MS) return undefined;
+  const bookedAt = events.find((e) => e.to === "BOOKED")?.at ?? booking.createdAt;
+  return bookedAt.getTime() + HOLD_CANCEL_AFTER_MS;
 }
 
 /** A booking the machine can no longer move (src/machine.ts). */

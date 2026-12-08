@@ -34,7 +34,10 @@ export interface Clients {
     | "compensateVendor"
     | "getDefaultCard"
   >;
-  auth: RpcClient<typeof authSecurityMethods, "createSecureLink" | "getSpendAllowance">;
+  auth: RpcClient<
+    typeof authSecurityMethods,
+    "createSecureLink" | "getSpendAllowance" | "consumeSecureLinks"
+  >;
   catalogue: RpcClient<typeof catalogueQuotesMethods, "getProducts" | "getService">;
   delivery: RpcClient<typeof deliveryServiceMethods, "quote" | "book" | "cancel">;
   vendors: RpcClient<
@@ -54,7 +57,7 @@ export const CLIENT_METHODS = {
     "compensateVendor",
     "getDefaultCard",
   ] as const,
-  auth: ["createSecureLink", "getSpendAllowance"] as const,
+  auth: ["createSecureLink", "getSpendAllowance", "consumeSecureLinks"] as const,
   catalogue: ["getProducts", "getService"] as const,
   delivery: ["quote", "book", "cancel"] as const,
   vendors: [

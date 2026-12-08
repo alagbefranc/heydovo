@@ -47,8 +47,10 @@ export const MACHINES: Record<MachineKind, Record<string, readonly string[]>> = 
     AWAITING_PAYMENT: ["BOOKED", "EXPIRED", "FAILED", "CANCELLED"],
     BOOKED: ["ON_THE_WAY", "CANCELLED", "CANCELLED_LATE", "VENDOR_CANCELLED", "NO_SHOW"],
     ON_THE_WAY: ["STARTED", "CANCELLED_LATE", "VENDOR_CANCELLED", "NO_SHOW"],
-    STARTED: ["FINAL_QUOTE_PENDING"],
-    FINAL_QUOTE_PENDING: ["FINAL_APPROVED", "CANCELLED_LATE"],
+    // A declined price goes back to STARTED for the one revision; a wait that ends unanswered,
+    // declined twice or unpaid ends in DONE with the approved call-out alone (D-166 items 5, 19, 21).
+    STARTED: ["FINAL_QUOTE_PENDING", "DONE"],
+    FINAL_QUOTE_PENDING: ["FINAL_APPROVED", "STARTED", "DONE", "CANCELLED_LATE"],
     FINAL_APPROVED: ["DONE"],
     DONE: ["COMPLETED"],
   },

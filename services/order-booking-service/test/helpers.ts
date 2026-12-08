@@ -110,6 +110,10 @@ export function setup() {
     cardFails: false,
     /** auth-security refuses every link (a remote failure). */
     authFails: false,
+    /** auth-security's consumeSecureLinks is down (UNAVAILABLE). */
+    consumeFails: false,
+    /** The wallet refuses every capture with this code (CONFLICT: refused for good). */
+    captureRefusal: undefined as string | undefined,
     /** How long the wallet's payment links live. */
     linkMinutes: 30,
     /** The wallet refuses every payment link with this code (D-152: LINK_EXPIRED). */
@@ -143,7 +147,10 @@ export function setup() {
 
   const wallet = createFake(walletPaymentsMethods, {
     hold: (input) => ({ holdId: uuidv7(now()) + (input.part === "delivery_extra" ? "" : "") }),
-    capture: (input) => ({ holdId: input.holdId, capturedCents: 1 }),
+    capture: (input) => {
+      if (control.captureRefusal !== undefined) throw fakeError(control.captureRefusal as never);
+      return { holdId: input.holdId, capturedCents: 1 };
+    },
     release: (input) => ({ holdId: input.holdId, releasedCents: input.amountCents ?? 0 }),
     createPaymentLink: () => {
       control.onLink?.();
@@ -173,6 +180,10 @@ export function setup() {
       };
     },
     getSpendAllowance: () => control.allowance,
+    consumeSecureLinks: () => {
+      if (control.consumeFails) throw fakeError("UNAVAILABLE");
+      return { consumed: 1 };
+    },
   });
   const catalogue = createFake(catalogueQuotesMethods, {
     getService: (input) => {

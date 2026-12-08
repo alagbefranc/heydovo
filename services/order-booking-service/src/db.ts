@@ -8,6 +8,7 @@ import { refuse } from "./refuse";
 import type {
   Actor,
   BookingRow,
+  FinalQuote,
   KeyedRow,
   LineRow,
   OrderRow,
@@ -260,10 +261,17 @@ export const BOOKING_INSERT_SQL = `insert into orders.bookings (id, ref, user_id
 export const BOOKING_SQL = "select * from orders.bookings where id = $1";
 export const BOOKING_LOCK_SQL = "select * from orders.bookings where id = $1 for update";
 export const BOOKING_BY_REF_SQL = "select * from orders.bookings where ref = $1";
-/** The fields a booking changes (confirmation, the mark, payment, cancel, expiry, erasure). */
+/**
+ * The fields a booking changes (confirmation, the mark, payment, cancel, expiry, erasure, the final
+ * price: 0033's and 0039's `final_*` columns).
+ */
 export const BOOKING_SAVE_SQL = `update orders.bookings set status = $2, summary_shown_at = $3,
   payment_expires_at = $4, hold_id = $5, updated_at = $6, slot_id = $7, settlements = $8::jsonb,
-  erase_after = $9, address = $10::jsonb, notes = $11, photo_keys = $12::text[]
+  erase_after = $9, address = $10::jsonb, notes = $11, photo_keys = $12::text[],
+  final_amount_cents = $13, final_summary_hash = $14, final_quote_state = $15,
+  final_revision = $16, final_extra_cents = $17, final_tax_cents = $18, final_total_cents = $19,
+  final_quote_expires_at = $20, final_notes = $21, final_reminded_at = $22, final_hold_id = $23,
+  final_declines = $24
   where id = $1 returning id`;
 /** Bookings the sweep has work on, by id, after $1 (the partial index `bookings_sweep`'s predicate). */
 export const OPEN_BOOKINGS_SQL = `select * from orders.bookings
@@ -325,7 +333,15 @@ const OverCapRecord = z
 const SettlementRecord = z
   .looseObject({
     key: z.string(),
-    kind: z.enum(["release", "capture", "refund", "compensate", "cancel_delivery", "slot_check"]),
+    kind: z.enum([
+      "release",
+      "capture",
+      "refund",
+      "compensate",
+      "cancel_delivery",
+      "slot_check",
+      "consume",
+    ]),
   })
   .transform((s) => s as unknown as Settlement);
 
@@ -481,6 +497,18 @@ const BookingRecord = z
     slot_id: Opt(z.uuid()),
     settlements: Json(z.array(SettlementRecord)),
     erase_after: Opt(Time),
+    final_amount_cents: Opt(Int),
+    final_summary_hash: Opt(z.string()),
+    final_quote_state: Opt(z.enum(["pending", "approved", "declined"])),
+    final_revision: Opt(z.coerce.number().pipe(z.union([z.literal(1), z.literal(2)]))),
+    final_extra_cents: Opt(Int),
+    final_tax_cents: Opt(Int),
+    final_total_cents: Opt(Int),
+    final_quote_expires_at: Opt(Time),
+    final_notes: Opt(z.string()),
+    final_reminded_at: Opt(Time),
+    final_hold_id: Opt(z.uuid()),
+    final_declines: Int,
     idempotency_key: z.string(),
     correlation_id: z.uuid(),
     created_at: Time,
@@ -522,11 +550,55 @@ const BookingRecord = z
     slotId: r.slot_id,
     settlements: r.settlements,
     eraseAfter: r.erase_after,
+    finalQuote: finalQuoteOf(r),
     idempotencyKey: r.idempotency_key,
     correlationId: r.correlation_id,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   }));
+
+/** 0039's `bookings_final_quote`: every column set together, or none. */
+function finalQuoteOf(r: {
+  final_amount_cents?: number | undefined;
+  final_summary_hash?: string | undefined;
+  final_quote_state?: FinalQuote["state"] | undefined;
+  final_revision?: 1 | 2 | undefined;
+  final_extra_cents?: number | undefined;
+  final_tax_cents?: number | undefined;
+  final_total_cents?: number | undefined;
+  final_quote_expires_at?: Date | undefined;
+  final_notes?: string | undefined;
+  final_reminded_at?: Date | undefined;
+  final_hold_id?: string | undefined;
+  final_declines: number;
+}): FinalQuote | undefined {
+  if (
+    r.final_quote_state === undefined ||
+    r.final_amount_cents === undefined ||
+    r.final_summary_hash === undefined ||
+    r.final_revision === undefined ||
+    r.final_extra_cents === undefined ||
+    r.final_tax_cents === undefined ||
+    r.final_total_cents === undefined ||
+    r.final_quote_expires_at === undefined
+  ) {
+    return undefined;
+  }
+  return {
+    amountCents: r.final_amount_cents,
+    summaryHash: r.final_summary_hash,
+    state: r.final_quote_state,
+    revision: r.final_revision,
+    extraCents: r.final_extra_cents,
+    taxCents: r.final_tax_cents,
+    totalCents: r.final_total_cents,
+    expiresAt: r.final_quote_expires_at,
+    notes: r.final_notes,
+    remindedAt: r.final_reminded_at,
+    holdId: r.final_hold_id,
+    declines: r.final_declines,
+  };
+}
 
 const EventRecord = z
   .object({
@@ -843,6 +915,18 @@ export function postgresTx(db: Queryable, actor: Actor = { kind: "system" }): Tx
         json(b.address),
         nul(b.notes),
         b.photoKeys,
+        nul(b.finalQuote?.amountCents),
+        nul(b.finalQuote?.summaryHash),
+        nul(b.finalQuote?.state),
+        nul(b.finalQuote?.revision),
+        nul(b.finalQuote?.extraCents),
+        nul(b.finalQuote?.taxCents),
+        nul(b.finalQuote?.totalCents),
+        iso(b.finalQuote?.expiresAt),
+        nul(b.finalQuote?.notes),
+        iso(b.finalQuote?.remindedAt),
+        nul(b.finalQuote?.holdId),
+        b.finalQuote?.declines ?? 0,
       ]);
       if (saved.length !== 1) throw new Error("booking not saved: not found or not this actor's");
     },

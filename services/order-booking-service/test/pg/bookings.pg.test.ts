@@ -532,8 +532,11 @@ async function onTheWayPg(t: PgT): Promise<DraftOut> {
   await proStep(t, d, "ON_THE_WAY");
   return d;
 }
-const proCaptures = (t: PgT) =>
-  t.calls(t.fakes.wallet, "capture").filter((c) => c["holdId"] === PRO_HOLD);
+/** This booking's captures only: the sweep also ends other tests' started bookings (shared DB). */
+const proCaptures = (t: PgT, d: DraftOut) =>
+  t
+    .calls(t.fakes.wallet, "capture")
+    .filter((c) => c["holdId"] === PRO_HOLD && c["idempotencyKey"] === `${d.draftId}:capture`);
 const proRefunds = (t: PgT, d: DraftOut) =>
   t.calls(t.fakes.wallet, "refund").filter((c) => c["idempotencyKey"] === `${d.draftId}:refund`);
 
@@ -622,7 +625,7 @@ pg("the no-show's races on the real store (PR #148 review L1)", () => {
     expect((await stored(t, d.draftId)).status).toBe("NO_SHOW");
     expect(proRefunds(t, d)).toEqual([]);
     expect(await bookingOutbox(t, d.draftId, "booking.cancelled")).toEqual([]);
-    expect(proCaptures(t)).toHaveLength(1);
+    expect(proCaptures(t, d)).toHaveLength(1);
   });
 
   it("two NO_SHOWs at once under different keys: one wins, the other INVALID_TRANSITION; the winner's key replays; one capture, one event", async () => {
@@ -651,7 +654,7 @@ pg("the no-show's races on the real store (PR #148 review L1)", () => {
       ref: d.ref,
       status: "NO_SHOW",
     });
-    expect(proCaptures(t)).toHaveLength(1);
+    expect(proCaptures(t, d)).toHaveLength(1);
     expect(await bookingOutbox(t, d.draftId, "booking.no_show")).toHaveLength(1);
     expect((await history(t, d.draftId)).filter((e) => e.to === "NO_SHOW")).toHaveLength(1);
   });
@@ -664,7 +667,7 @@ pg("the no-show's races on the real store (PR #148 review L1)", () => {
     await t.h.runDue(SWEEP);
     expect((await stored(t, d.draftId)).status).toBe("VENDOR_CANCELLED");
     expect((await refusal(proStep(t, d, "NO_SHOW", noShowAt()))).code).toBe("INVALID_TRANSITION");
-    expect(proCaptures(t)).toEqual([]);
+    expect(proCaptures(t, d)).toEqual([]);
     expect(proRefunds(t, d)).toHaveLength(1);
     expect(await bookingOutbox(t, d.draftId, "booking.no_show")).toEqual([]);
   });
@@ -683,7 +686,7 @@ pg("the no-show's races on the real store (PR #148 review L1)", () => {
     expect(["NO_SHOW", "VENDOR_CANCELLED"]).toContain(status);
     const noShowWon = status === "NO_SHOW";
     expect(results[0].status).toBe(noShowWon ? "fulfilled" : "rejected");
-    expect(proCaptures(t)).toHaveLength(noShowWon ? 1 : 0);
+    expect(proCaptures(t, d)).toHaveLength(noShowWon ? 1 : 0);
     expect(proRefunds(t, d)).toHaveLength(noShowWon ? 0 : 1);
     expect(await bookingOutbox(t, d.draftId, "booking.no_show")).toHaveLength(noShowWon ? 1 : 0);
     expect(await bookingOutbox(t, d.draftId, "booking.cancelled")).toHaveLength(noShowWon ? 0 : 1);

@@ -195,6 +195,14 @@ export class AgentApi extends WorkerEntrypoint<Env> {
   updateBookingStatus(i: unknown, m: unknown) {
     return write(this.env, this.ctx, h(this.env)["updateBookingStatus"], i, m);
   }
+  /** The pro's final price by text (order-booking C, D-166 item 3). */
+  submitFinalQuote(i: unknown, m: unknown) {
+    return write(this.env, this.ctx, h(this.env)["submitFinalQuote"], i, m);
+  }
+  /** The final price's page link or the difference's pay link, to text (D-184); writes nothing here. */
+  getFinalQuoteLink(i: unknown, m: unknown) {
+    return h(this.env)["getFinalQuoteLink"]?.(i, m);
+  }
 }
 
 /** mcp-connector-service (Meta Muse): the customer's order tools only, never a vendor action. */
@@ -264,6 +272,9 @@ export class WebApi extends WorkerEntrypoint<Env> {
   updateBookingStatus(i: unknown, m: unknown) {
     return write(this.env, this.ctx, h(this.env)["updateBookingStatus"], i, m);
   }
+  submitFinalQuote(i: unknown, m: unknown) {
+    return write(this.env, this.ctx, h(this.env)["submitFinalQuote"], i, m);
+  }
   listVendorOrders(i: unknown, m: unknown) {
     return h(this.env)["listVendorOrders"]?.(i, m);
   }
@@ -277,6 +288,13 @@ export class WebApi extends WorkerEntrypoint<Env> {
 export class SecurePagesApi extends WorkerEntrypoint<Env> {
   getStatus(i: unknown, m: unknown) {
     return handlersFor(this.env).getStatusForLink(i, m);
+  }
+  /** The final-price page's read and answer (D-166 item 18), the link's booking and user. */
+  getFinalQuote(i: unknown, m: unknown) {
+    return h(this.env)["getFinalQuote"]?.(i, m);
+  }
+  answerFinalQuote(i: unknown, m: unknown) {
+    return write(this.env, this.ctx, h(this.env)["answerFinalQuote"], i, m);
   }
 }
 

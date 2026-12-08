@@ -711,6 +711,33 @@ export const orderBookingRpcFixtures: RpcFixtures<typeof orderBookingMethods> = 
       ],
     },
   },
+  getFinalQuoteLink: {
+    input: {
+      valid: [{ refId: sample.bookingId, userId: sample.userId, idempotencyKey: key }],
+      invalid: [
+        { refId: sample.bookingId, userId: sample.userId },
+        { refId: sample.bookingRef, userId: sample.userId, idempotencyKey: key },
+      ],
+    },
+    output: {
+      valid: [
+        {
+          url: "https://heydovo.com/l/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          expiresAt: sample.later,
+          purpose: "final_price",
+        },
+        {
+          url: "https://heydovo.com/l/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          expiresAt: sample.later,
+          purpose: "pay_link",
+        },
+      ],
+      invalid: [
+        { url: "https://heydovo.com/l/AAAA", expiresAt: sample.later, purpose: "track" },
+        { url: "https://heydovo.com/l/AAAA", expiresAt: sample.later },
+      ],
+    },
+  },
   getFinalQuote: {
     input: {
       valid: [{ refId: sample.bookingId, userId: sample.userId }],

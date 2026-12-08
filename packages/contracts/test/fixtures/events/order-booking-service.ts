@@ -199,6 +199,17 @@ export const orderBookingEventFixtures: EventFixtures<typeof orderBookingEvents>
     valid: [{ ...booking, finalAmountCents: 18500 }],
     invalid: [booking, { ...booking, finalAmountCents: 0 }],
   },
+  "booking.final_quote_answered": {
+    valid: [
+      { ...booking, answer: "approve", revision: 1, extraCents: 22700 },
+      { ...booking, answer: "decline", revision: 2, extraCents: 0 },
+    ],
+    invalid: [
+      { ...booking, answer: "maybe", revision: 1, extraCents: 0 },
+      { ...booking, answer: "approve", revision: 3, extraCents: 0 },
+      { ...booking, answer: "approve", revision: 1 },
+    ],
+  },
   "booking.completed": { valid: [booking], invalid: badBooking },
   "booking.cancelled": {
     valid: [

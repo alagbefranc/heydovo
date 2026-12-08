@@ -57,7 +57,7 @@ export type Settlement = {
        * known, and waited for until then.
        */
       holdId?: string | undefined;
-      part?: "order" | "delivery_extra" | undefined;
+      part?: "order" | "delivery_extra" | "final_extra" | undefined;
       splits: z.input<typeof CaptureSplits>;
     }
   | {
@@ -76,7 +76,36 @@ export type Settlement = {
    * were told it is still unconfirmed (src/bookings.ts `unconfirmedAlert`; review F4).
    */
   | { kind: "slot_check"; amountCents: number; paidAt: string; alertedHour?: number | undefined }
+  /**
+   * A booking's final-price links used up at auth-security (`consumeSecureLinks`, D-169 M2) once the
+   * price is answered or its wait ends; its key is `consume:<bookingId>:<revision>` (D-172 item 7).
+   * Never a wallet step.
+   */
+  | { kind: "consume" }
 );
+
+/**
+ * A booking's final price (D-166 items 2 to 5, 21; migration 0039's `final_*` columns): the whole
+ * job before tax, its tax and total as shown and hashed, how far the total passes what was approved,
+ * and when its wait ends (24 hours or D-165's hold deadline, whichever first; after a decline, the
+ * wait for the one revision).
+ */
+export interface FinalQuote {
+  amountCents: number;
+  summaryHash: string;
+  state: "pending" | "approved" | "declined";
+  revision: 1 | 2;
+  extraCents: number;
+  taxCents: number;
+  totalCents: number;
+  expiresAt: Date;
+  notes?: string | undefined;
+  remindedAt?: Date | undefined;
+  /** The wallet's `final_extra` hold, once the difference is paid (`hold.created`). */
+  holdId?: string | undefined;
+  /** The prices the customer declined (0039's `final_declines` check). */
+  declines: number;
+}
 
 /** The open over-cap question (D-022, D-037): only the part above the cap is asked. */
 export interface OverCap {
@@ -187,6 +216,8 @@ export interface BookingRow {
   slotId?: string | undefined;
   /** Wallet steps decided with a change and taken after it, as an order's (src/settle.ts). */
   settlements: Settlement[];
+  /** The pro's final price, once sent (order-booking C); never cleared. */
+  finalQuote?: FinalQuote | undefined;
   /** Set by `user.closed`: the snapshot goes once this has passed and the booking is closed (§22). */
   eraseAfter?: Date | undefined;
   idempotencyKey: string;
