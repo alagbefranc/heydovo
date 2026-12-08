@@ -96,3 +96,24 @@ export async function signInByApi(origin: string, person: Person): Promise<strin
     throw new Error(`verify answered ${String(second.status)} ${await second.text()}`);
   return cookieHeader(second, pending);
 }
+
+/** Signed in through the portal's own routes, then the session cookies put in the browser. */
+export async function signedIn(context: BrowserContext, person: Person): Promise<void> {
+  const origin = `http://localhost:${String(REAL_PORT)}`;
+  const header = await signInByApi(origin, person);
+  await context.addCookies(
+    header.split("; ").map((pair) => {
+      const at = pair.indexOf("=");
+      return {
+        name: pair.slice(0, at),
+        value: pair.slice(at + 1),
+        // Chromium refuses a __Host- cookie given by url; by domain and path "/" it takes it.
+        domain: "localhost",
+        path: "/",
+        httpOnly: true,
+        secure: true,
+        sameSite: "Strict" as const,
+      };
+    }),
+  );
+}

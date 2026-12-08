@@ -47,6 +47,11 @@ export default async function RootLayout({
       className={`${funnelDisplay.variable} ${funnelSans.variable}`}
       {...themeRootAttributes}
     >
+      <head>
+        {/* Astryx's menu and select placement rules as a file: Astryx finds this id and adds no
+            inline <style>, which the CSP blocks (test/layer-rules.test.ts keeps it in step). */}
+        <link id="astryx-layer-slide-rules" rel="stylesheet" href="/astryx-layer-slide-rules.css" />
+      </head>
       <body>
         {/* Astryx's own words (navigation, loading labels) in the page's language. */}
         <InternationalizationProvider locale={locale} messages={{ "fr-CA": frFR }}>

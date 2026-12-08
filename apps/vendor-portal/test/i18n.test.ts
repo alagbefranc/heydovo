@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 
-import { MESSAGES, errorText, isLang, noticeText, statusText } from "../src/lib/i18n";
+import {
+  MESSAGES,
+  SUPPORT_EMAIL,
+  applyErrorText,
+  errorText,
+  isLang,
+  noticeText,
+  statusText,
+} from "../src/lib/i18n";
 
 const placeholders = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
 
@@ -75,5 +83,19 @@ describe("the store's status, in words", () => {
     expect(isLang("en")).toBe(true);
     expect(isLang("fr")).toBe(true);
     expect(isLang("de")).toBe(false);
+  });
+});
+
+describe("what a refused application says (step 1, D-023)", () => {
+  it("names the cause it knows, with support where only a person can help", () => {
+    expect(applyErrorText("en", "VALIDATION_FAILED")).toBe(MESSAGES.en.errApplyFields);
+    expect(applyErrorText("fr", "CAPTCHA_FAILED")).toBe(MESSAGES.fr.errApplyCaptcha);
+    expect(applyErrorText("en", "RATE_LIMITED")).toBe(MESSAGES.en.errRateLimited);
+    expect(applyErrorText("en", "CONFLICT")).toContain(SUPPORT_EMAIL);
+  });
+
+  it("says anything else is worth a retry, and that nothing was lost", () => {
+    expect(applyErrorText("en", "UNAVAILABLE")).toBe(MESSAGES.en.errApplyUnavailable);
+    expect(applyErrorText("fr", "SOMETHING_NEW")).toBe(MESSAGES.fr.errApplyUnavailable);
   });
 });

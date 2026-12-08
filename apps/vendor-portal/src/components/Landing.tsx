@@ -1,42 +1,55 @@
 "use client";
 
-import { AppShell } from "@astryxdesign/core/AppShell";
 import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { Icon } from "@astryxdesign/core/Icon";
-import { SideNav, SideNavItem } from "@astryxdesign/core/SideNav";
 import { Skeleton } from "@astryxdesign/core/Skeleton";
 import { StatusDot } from "@astryxdesign/core/StatusDot";
 import { Heading, Text } from "@astryxdesign/core/Text";
 import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
-import { HeyDovoTheme, Wordmark } from "@heydovo/ui";
+import { HeyDovoTheme } from "@heydovo/ui";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 
 import { post } from "../lib/client";
 import { type Lang, MESSAGES, SUPPORT_EMAIL, fill, statusText } from "../lib/i18n";
+import {
+  type Group,
+  type SetupSource,
+  groupOf,
+  isBeforeApproval,
+  portalOf,
+  readApplication,
+  recallGroup,
+  setupSteps,
+} from "../lib/setup";
 import { type StoreSummary, readVendor } from "../lib/vendor";
 import { takeWelcome } from "../lib/welcome";
-import { Sketch } from "./Sketch";
+import { BookingsSoon, GetStarted } from "./GetStarted";
+import { StudioObject } from "./PhotoSlot";
+import { type Account, PortalShell } from "./PortalShell";
 
 type View =
   | { kind: "loading" }
   | { kind: "failed" }
   | { kind: "no-store" }
-  | { kind: "ready"; store: StoreSummary };
+  | { kind: "ready"; source: SetupSource };
 
 /**
- * The landing page (slice 1): the shell (Astryx AppShell, SideNav on wide screens, its drawer on
- * phones), the store bar with the store's name and status from vendor-service `getVendor`, and the
- * place where the orders queue goes in slice 2. A 401 means the session is over: back to sign-in,
- * saying so. A 403 or 404 means this sign-in has no store (yet): saying so, with no "try again",
- * which would not change it. Anything else is "try again" (UNAVAILABLE never signs anyone out,
- * docs/AUTH.md §3).
+ * The home page in the GlossGenius shell (D-180). Before approval it is Get started; once approved,
+ * slice 1's store bar and the place for the orders queue. The store comes from vendor-service
+ * `getVendor`; a sign-in with no store yet (403 or 404, D-023: the token carries no vendor until it
+ * refreshes) reads `getApplication`, and its 404 is an applicant who has not applied. A 503 also
+ * tries `getApplication`: under local wrangler dev auth-security's FORBIDDEN for an applicant token
+ * reaches the gateway as a broken call (503); in a real outage both fail and it says "try again".
+ * The niche (src/lib/setup.ts portalOf) comes from the store's category, or the answer this browser
+ * kept until the token carries the store. A 401 means
+ * the session is over: back to sign-in, saying so. Anything else is "try again" (UNAVAILABLE never
+ * signs anyone out, docs/AUTH.md §3).
  */
 export function Landing({ lang }: { lang: Lang }): ReactNode {
   const t = MESSAGES[lang];
   const [view, setView] = useState<View>({ kind: "loading" });
-  const [leaving, setLeaving] = useState(false);
   const [welcome, setWelcome] = useState(false);
 
   useEffect(() => {
@@ -45,67 +58,82 @@ export function Landing({ lang }: { lang: Lang }): ReactNode {
 
   const load = useCallback(async (): Promise<void> => {
     setView({ kind: "loading" });
-    const answer = await post("/api/vendor-service/getVendor");
-    if (!answer.ok && answer.status === 401) {
+    const ended = (): void => {
       window.location.assign(`/${lang}/sign-in?r=ended`);
+    };
+    const answer = await post("/api/vendor-service/getVendor");
+    if (answer.ok) {
+      const store = readVendor(answer.body);
+      setView(
+        store === undefined
+          ? { kind: "failed" }
+          : { kind: "ready", source: { kind: "vendor", store } },
+      );
       return;
     }
-    if (!answer.ok && (answer.status === 403 || answer.status === 404)) {
-      setView({ kind: "no-store" });
+    if (answer.status === 401) {
+      ended();
       return;
     }
-    const store = answer.ok ? readVendor(answer.body) : undefined;
-    setView(store === undefined ? { kind: "failed" } : { kind: "ready", store });
+    if (answer.status !== 403 && answer.status !== 404 && answer.status !== 503) {
+      setView({ kind: "failed" });
+      return;
+    }
+    const application = await post("/api/vendor-service/getApplication");
+    if (application.ok) {
+      const source = readApplication(application.body);
+      setView(source === undefined ? { kind: "failed" } : { kind: "ready", source });
+      return;
+    }
+    if (application.status === 401) {
+      ended();
+      return;
+    }
+    if (application.status === 404) {
+      setView({ kind: "ready", source: { kind: "none" } });
+      return;
+    }
+    // 403: a sign-in that is neither an applicant nor on a store (staff of a closed store, say).
+    setView(application.status === 403 ? { kind: "no-store" } : { kind: "failed" });
   }, [lang]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  const signOut = async (): Promise<void> => {
-    setLeaving(true);
-    const answer = await post("/auth/sign-out");
-    // Signed out here either way; say so honestly when the server could not end the session.
-    window.location.assign(`/${lang}/sign-in?r=${answer.ok ? "out" : "out-local"}`);
-  };
-
-  const nav = (
-    <SideNav
-      header={
-        <a className="vp-home" href={`/${lang}`}>
-          <Wordmark />
-        </a>
-      }
-      footer={
-        <Button
-          label={leaving ? t.signingOut : t.signOut}
-          variant="ghost"
-          size="lg"
-          className="vp-full vp-nav-out"
-          isLoading={leaving}
-          onClick={() => {
-            void signOut();
-          }}
-        />
-      }
-    >
-      <SideNavItem label={t.navOrders} href={`/${lang}`} isSelected />
-    </SideNav>
-  );
+  const source = view.kind === "ready" ? view.source : undefined;
+  const before = source !== undefined && isBeforeApproval(source);
+  const [remembered, setRemembered] = useState<Group | undefined>(undefined);
+  useEffect(() => {
+    setRemembered(recallGroup(window.localStorage));
+  }, []);
+  const group =
+    source?.kind === "vendor" ? (groupOf(source.store.categories) ?? remembered) : remembered;
+  const steps = before ? setupSteps(source, group) : undefined;
+  const setup =
+    steps === undefined
+      ? undefined
+      : { done: steps.filter((s) => s.done).length, total: steps.length };
 
   return (
-    <AppShell sideNav={nav}>
+    <PortalShell
+      lang={lang}
+      account={source === undefined ? undefined : account(lang, source)}
+      setup={setup}
+      menu={portalOf(group).menu}
+    >
       <div className="vp-page">
         {view.kind === "loading" ? <LoadingStore label={t.loading} /> : null}
         {view.kind === "failed" ? (
           <EmptyState
             className="vp-state"
             headingLevel={1}
+            icon={<StudioObject name="clock" />}
             title={t.loadFailedTitle}
             description={t.loadFailedBody}
-            icon={<Sketch name="unplugged" className="vp-state__art" />}
             actions={
               <Button
+                className="vp-btn vp-btn--secondary"
                 label={t.tryAgain}
                 variant="secondary"
                 size="lg"
@@ -120,15 +148,38 @@ export function Landing({ lang }: { lang: Lang }): ReactNode {
           <EmptyState
             className="vp-state"
             headingLevel={1}
+            icon={<StudioObject name="storefront" />}
             title={t.noStoreTitle}
             description={fill(t.noStoreBody, { email: SUPPORT_EMAIL })}
-            icon={<Sketch name="closed" className="vp-state__art" />}
           />
         ) : null}
-        {view.kind === "ready" ? <Store lang={lang} store={view.store} welcome={welcome} /> : null}
+        {source === undefined ? null : before ? (
+          <GetStarted
+            lang={lang}
+            source={source}
+            group={group}
+            storeName={source.kind === "vendor" ? source.store.name : undefined}
+          />
+        ) : source.kind === "vendor" ? (
+          <Store lang={lang} store={source.store} group={group} welcome={welcome} />
+        ) : null}
       </div>
-    </AppShell>
+    </PortalShell>
   );
+}
+
+/** The account pill: the store's name and city, and whether it takes orders now. */
+function account(lang: Lang, source: SetupSource): Account {
+  if (source.kind !== "vendor")
+    return { name: MESSAGES[lang].accountNew, place: undefined, state: "notOpen" };
+  const { store } = source;
+  const state =
+    store.status === "paused" || (store.status === "approved" && store.paused)
+      ? "paused"
+      : store.status === "approved"
+        ? "open"
+        : "notOpen";
+  return { name: store.name, place: store.city, state };
 }
 
 /** Statuses that stop the store: shown in an ink region (ink = caution, the direction's L9). */
@@ -137,13 +188,16 @@ const CAUTION = new Set(["paused", "rejected", "closed"]);
 function Store({
   lang,
   store,
+  group,
   welcome,
 }: {
   lang: Lang;
   store: StoreSummary;
+  group: Group | undefined;
   welcome: boolean;
 }): ReactNode {
   const t = MESSAGES[lang];
+  const portal = portalOf(group);
   const live = store.status === "approved" && !store.paused;
   const caution = CAUTION.has(store.status);
   const cautionBody =
@@ -203,18 +257,22 @@ function Store({
           {t.reviewBody}
         </Text>
       ) : null}
-      <section className="vp-queue" aria-labelledby="vp-queue-title">
-        <Heading level={2} id="vp-queue-title" className="vp-section-title">
-          {t.queueTitle}
-        </Heading>
-        <EmptyState
-          className="vp-empty"
-          headingLevel={3}
-          title={t.queueEmptyTitle}
-          description={t.queueEmptyBody}
-          icon={<Sketch name="bag" className="vp-empty__art" />}
-        />
-      </section>
+      {portal.bookingsSoon ? (
+        <BookingsSoon lang={lang} />
+      ) : (
+        <section className="vp-queue" aria-labelledby="vp-queue-title">
+          <Heading level={2} id="vp-queue-title" className="vp-section-title">
+            {t[portal.menu ?? "queueTitle"]}
+          </Heading>
+          <EmptyState
+            className="vp-empty"
+            headingLevel={3}
+            icon={<StudioObject name={portal.niche === "food" ? "takeout-bag" : "grocery-bag"} />}
+            title={t.queueEmptyTitle}
+            description={t.queueEmptyBody}
+          />
+        </section>
+      )}
     </>
   );
 }
