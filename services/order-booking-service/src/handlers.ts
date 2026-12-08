@@ -17,6 +17,7 @@ import {
   switchFulfilment,
   updateDraft,
 } from "./orders";
+import { answerFinalQuote, getFinalQuote, getFinalQuoteLink, submitFinalQuote } from "./final";
 import { updateBookingStatus } from "./pro";
 import { refuse } from "./refuse";
 import {
@@ -44,12 +45,8 @@ type Work = (
   door?: { markedOnly?: boolean; linkOwner?: boolean },
 ) => Promise<unknown>;
 
-/** shortcut: the rest of the trades bookings are not built yet (CLAUDE.md, open items). */
-type Built = Exclude<
-  Method,
-  // D-166: the final-price page's read and answer come with Task 3's order-booking PR C.
-  "submitFinalQuote" | "listVendorBookings" | "getFinalQuote" | "answerFinalQuote"
->;
+/** shortcut: the vendor portal's bookings list is not built yet (CLAUDE.md, open items). */
+type Built = Exclude<Method, "listVendorBookings">;
 
 export const METHODS: Record<Built, Work> = {
   createDraft,
@@ -68,6 +65,10 @@ export const METHODS: Record<Built, Work> = {
   markReady,
   verifyPickupCode,
   updateBookingStatus,
+  submitFinalQuote,
+  getFinalQuote,
+  getFinalQuoteLink,
+  answerFinalQuote,
   chooseOverCapOption,
   requestExtraConfirmation,
   listVendorOrders,

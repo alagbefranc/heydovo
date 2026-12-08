@@ -5,7 +5,7 @@
 -- status_events following the booking's visibility. Every row is added by this test and rolled
 -- back with it, and every assertion is filtered to those rows, so it can run on a database in use.
 \ir helpers.psql
-select plan(64);
+select plan(66);
 
 \set user_a 00000000-0000-7000-8000-0000000e0001
 \set user_b 00000000-0000-7000-8000-0000000e0002
@@ -159,7 +159,11 @@ insert into stmt values
   ('BOOKING_BY_REF_SQL', $sql$select * from orders.bookings where ref = $1$sql$),
   ('BOOKING_SAVE_SQL', $sql$update orders.bookings set status = $2, summary_shown_at = $3,
   payment_expires_at = $4, hold_id = $5, updated_at = $6, slot_id = $7, settlements = $8::jsonb,
-  erase_after = $9, address = $10::jsonb, notes = $11, photo_keys = $12::text[]
+  erase_after = $9, address = $10::jsonb, notes = $11, photo_keys = $12::text[],
+  final_amount_cents = $13, final_summary_hash = $14, final_quote_state = $15,
+  final_revision = $16, final_extra_cents = $17, final_tax_cents = $18, final_total_cents = $19,
+  final_quote_expires_at = $20, final_notes = $21, final_reminded_at = $22, final_hold_id = $23,
+  final_declines = $24
   where id = $1 returning id$sql$),
   ('OPEN_BOOKINGS_SQL', $sql$select * from orders.bookings
   where (status in ('DRAFT', 'SUMMARY_SHOWN', 'AWAITING_PAYMENT', 'BOOKED', 'ON_THE_WAY',
@@ -228,13 +232,15 @@ select is(pg_temp.as_actor('svc_orders_app', :'sys', pg_temp.bind('BOOKING_BY_RE
   'ok:1', 'BOOKING_BY_REF_SQL: found by its B ref');
 select is(pg_temp.try_as('svc_orders_app', :'as_b', pg_temp.bind('BOOKING_SAVE_SQL',
   array[:'bk_3', 'EXPIRED', '2001-01-01T12:05:00Z', null, null, '2001-01-01T12:05:00Z', null, '[]',
-    null, null, null, '{}'])),
+    null, null, null, '{}',
+    null, null, null, null, null, null, null, null, null, null, null, '0'])),
   'ok:0', 'BOOKING_SAVE_SQL: another customer changes nothing');
 select is(pg_temp.as_actor('svc_orders_app', :'sys', pg_temp.bind('BOOKING_SAVE_SQL',
   array[:'bk_3', 'AWAITING_PAYMENT', '2001-01-01T12:05:00Z', '2001-01-01T12:36:00Z', null,
     '2001-01-01T12:05:00Z', '00000000-0000-7000-8000-0000000e00f7', '[]', null,
     '{"line1": "1 King St W", "city": "Toronto", "province": "ON", "postalCode": "M5H 1A1", "country": "CA"}',
-    null, '{}'])),
+    null, '{}',
+    null, null, null, null, null, null, null, null, null, null, null, '0'])),
   'ok:1', 'BOOKING_SAVE_SQL: system moves it to AWAITING_PAYMENT with its link''s expiry');
 select is(pg_temp.as_actor('svc_orders_app', :'sys', format('select 1 from (%s) q where id = %L',
   pg_temp.bind('OPEN_BOOKINGS_SQL', array[null, '1000']), :'bk_3')),
@@ -243,7 +249,8 @@ select is(pg_temp.as_actor('svc_orders_app', :'sys', pg_temp.bind('BOOKING_SAVE_
   array[:'bk_3', 'EXPIRED', '2001-01-01T12:05:00Z', '2001-01-01T12:36:00Z', null,
     '2001-01-01T12:40:00Z', '00000000-0000-7000-8000-0000000e00f7', '[]', null,
     '{"line1": "1 King St W", "city": "Toronto", "province": "ON", "postalCode": "M5H 1A1", "country": "CA"}',
-    null, '{}'])),
+    null, '{}',
+    null, null, null, null, null, null, null, null, null, null, null, '0'])),
   'ok:1', 'BOOKING_SAVE_SQL: expired');
 select is(pg_temp.as_actor('svc_orders_app', :'sys', format('select 1 from (%s) q where id = %L',
   pg_temp.bind('OPEN_BOOKINGS_SQL', array[null, '1000']), :'bk_3')),
@@ -252,6 +259,19 @@ select is(pg_temp.as_actor('svc_orders_app', :'sys', format('select 1 from (%s) 
   pg_temp.bind('BOOKING_SQL', array[:'bk_3']), :'bk_3', '00000000-0000-7000-8000-0000000e00f7')),
   'ok:1', 'BOOKING_SAVE_SQL: the slot held is kept');
 
+-- The final price (order-booking C, D-184): 0033's and 0039's columns, all together.
+select is(pg_temp.as_actor('svc_orders_app', :'sys', pg_temp.bind('BOOKING_SAVE_SQL',
+  array[:'bk_3', 'EXPIRED', '2001-01-01T12:05:00Z', '2001-01-01T12:36:00Z', null,
+    '2001-01-01T12:40:00Z', '00000000-0000-7000-8000-0000000e00f7', '[{"key": "consume:x:1", "kind": "consume"}]', null,
+    null, null, '{}',
+    '15000', repeat('a', 64), 'declined', '1', '5712', '1830', '17080', '2001-01-02T12:40:00Z',
+    'Replaced the valve', '2001-01-02T00:40:00Z', null, '1'])),
+  'ok:1', 'BOOKING_SAVE_SQL: a declined final price and its consume step');
+select is(pg_temp.as_actor('svc_orders_app', :'sys', format(
+  'select 1 from (%s) q where id = %L and final_revision = 1 and final_declines = 1 and final_extra_cents = 5712',
+  pg_temp.bind('BOOKING_SQL', array[:'bk_3']), :'bk_3')),
+  'ok:1', 'BOOKING_SAVE_SQL: the final price read back');
+
 -- A refund still to take keeps an ended booking on the sweep's list (D-173).
 select is(pg_temp.as_actor('svc_orders_app', :'sys', pg_temp.bind('BOOKING_SAVE_SQL',
   array[:'bk_3', 'EXPIRED', '2001-01-01T12:05:00Z', '2001-01-01T12:36:00Z', null,
@@ -259,7 +279,8 @@ select is(pg_temp.as_actor('svc_orders_app', :'sys', pg_temp.bind('BOOKING_SAVE_
     '[{"key": "k:late:link", "kind": "refund", "amountCents": 11470, "reasonKind": "customer_cancelled", "reason": "payment after the booking closed"}]',
     '2001-05-01T00:00:00Z',
     '{"line1": "1 King St W", "city": "Toronto", "province": "ON", "postalCode": "M5H 1A1", "country": "CA"}',
-    null, '{}'])),
+    null, '{}',
+    null, null, null, null, null, null, null, null, null, null, null, '0'])),
   'ok:1', 'BOOKING_SAVE_SQL: a refund to take and an erasure date');
 select is(pg_temp.as_actor('svc_orders_app', :'sys', format('select 1 from (%s) q where id = %L',
   pg_temp.bind('OPEN_BOOKINGS_SQL', array[null, '1000']), :'bk_3')),
@@ -273,7 +294,8 @@ select is(pg_temp.as_actor('svc_orders_app', :'sys', format('select 1 from (%s) 
 select is(pg_temp.as_actor('svc_orders_app', :'sys', pg_temp.bind('BOOKING_SAVE_SQL',
   array[:'bk_3', 'EXPIRED', '2001-01-01T12:05:00Z', '2001-01-01T12:36:00Z', null,
     '2001-01-01T12:42:00Z', '00000000-0000-7000-8000-0000000e00f7', '[]', '2001-05-01T00:00:00Z',
-    null, null, '{}'])),
+    null, null, '{}',
+    null, null, null, null, null, null, null, null, null, null, null, '0'])),
   'ok:1', 'BOOKING_SAVE_SQL: the snapshot erased');
 select is(pg_temp.as_actor('svc_orders_app', :'sys', format('select 1 from (%s) q where id = %L',
   pg_temp.bind('BOOKINGS_TO_ERASE_SQL', array['2001-06-01T00:00:00Z', '100']), :'bk_3')),

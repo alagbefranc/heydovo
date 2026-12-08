@@ -713,6 +713,25 @@ export const orderBookingMethods = defineMethods("order-booking-service", {
     note: "D-153. NOT_FOUND: not this user's order, or not a delivery. On any failure the agent sends no link rather than the raw courier URL.",
   },
 
+  getFinalQuoteLink: {
+    kind: "write",
+    // Added after v1 (D-184): agent-orchestrator texts the link the customer needs for a booking's
+    // final price, as `getTrackLink` (D-153): the `final_price` page while the price waits (on
+    // `booking.final_quote_sent`, sent again as the one reminder), or the difference's pay link
+    // once a link payer approved a higher price (`booking.final_quote_answered`).
+    callers: ["agent-orchestrator"],
+    input: z.strictObject({ refId: Uuid, userId: Uuid, idempotencyKey: IdempotencyKey }),
+    output: z.object({
+      url: HttpsUrl,
+      expiresAt: IsoUtc,
+      purpose: z.enum(["final_price", "pay_link"]),
+    }),
+    errors: ["NOT_FOUND", "UNAVAILABLE"],
+    sensitiveOutput: ["url"],
+    shape: "designed",
+    note: "D-184. NOT_FOUND: not this user's booking, or nothing to answer or pay now (no price waiting in its window, no approved difference unpaid). `final_price`: minted for the current revision (auth-security voids the booking's earlier ones). `pay_link`: the wallet's `createPaymentLink` for `part: final_extra` for the revision under a key per caller key, so an expired link is never terminal (a new key, a new link; the wallet closes the older), and only while 35 minutes or more of the wait are left. Never stored here, never logged; on any failure the agent sends no link.",
+  },
+
   getFinalQuote: {
     kind: "read",
     callers: [],

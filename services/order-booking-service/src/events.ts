@@ -12,6 +12,7 @@ import { parseEvent } from "@heydovo/sdk";
 import type { z } from "zod";
 
 import { bookingPaid } from "./bookings";
+import { lateCancelled } from "./final";
 import { extraPaid, lateMoney } from "./courier";
 import { emit, remoteCode, Replay, SYSTEM, transition } from "./deps";
 import type { Deps } from "./deps";
@@ -78,7 +79,14 @@ const HOLD_REFUSED = ["APPROVAL_INVALID", "INSUFFICIENT_FUNDS", "LIMIT_EXCEEDED"
 const HANDLERS: { [K in Type]: Handler<K> } = {
   "user.closed": onUserClosed,
   "pin.verified": async (deps, data, event) => {
-    if (data.refType !== "order") return;
+    if (data.refType === "booking") {
+      // A booking's late cancel, confirmed with the PIN on its page (D-166 item 17). A booking is
+      // paid by link only, so no other approval of a booking (a final price's, a call-out's) acts.
+      if (data.purpose === "late_cancel") {
+        await lateCancelled(deps, data, event).catch(ignoreMissing);
+      }
+      return;
+    }
     // An approval made for another purpose (a booking's final price or late cancel, D-169 item 11)
     // never places an order's hold, whatever its amount and hash; absent is an older producer.
     if (data.purpose !== undefined && data.purpose !== "pin_approve") return;

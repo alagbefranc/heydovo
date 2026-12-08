@@ -16,7 +16,7 @@ vendor.applied vendor.approved vendor.paused vendor.resumed vendor.updated vendo
 stock.changed quote.requested quote.sent quote.accepted quote.expired
 order.draft_created order.awaiting_payment order.confirmed order.accepted order.declined
 order.substitution_proposed order.item_refunded order.ready order.collected order.delivered order.completed order.cancelled
-booking.confirmed booking.on_the_way booking.started booking.final_quote_sent booking.completed booking.cancelled booking.no_show
+booking.confirmed booking.on_the_way booking.started booking.final_quote_sent booking.final_quote_answered booking.completed booking.cancelled booking.no_show
 payment.succeeded payment.failed wallet.topped_up hold.created hold.captured hold.released refund.issued
 payout.sent payout.failed chargeback.opened
 delivery.quoted delivery.created delivery.assigned delivery.picked_up delivery.delivered delivery.cancelled delivery.failed
@@ -36,7 +36,7 @@ const METHODS: Record<string, string> = {
   "catalogue-quotes-service":
     "searchProducts searchServices getProducts getService upsertProduct bulkUpload upsertService createQuoteRequest submitQuote acceptQuote getRankingWeights listVendorProducts listVendorServices",
   "order-booking-service":
-    "createDraft updateDraft requestConfirmation markSummaryShown createBookingDraft requestBookingConfirmation getStatus cancel switchFulfilment accept decline proposeSubstitution markReady verifyPickupCode updateBookingStatus submitFinalQuote chooseOverCapOption requestExtraConfirmation listVendorOrders listVendorBookings getTrackLink getFinalQuote answerFinalQuote",
+    "createDraft updateDraft requestConfirmation markSummaryShown createBookingDraft requestBookingConfirmation getStatus cancel switchFulfilment accept decline proposeSubstitution markReady verifyPickupCode updateBookingStatus submitFinalQuote chooseOverCapOption requestExtraConfirmation listVendorOrders listVendorBookings getTrackLink getFinalQuoteLink getFinalQuote answerFinalQuote",
   "wallet-payments-service":
     "getBalance createTopUpLink hold capture release createPaymentLink refund getLedger runPayouts createConnectOnboardingLink closeWallet getVendorStatement getCheckoutUrl getPaymentSession getChargebackCase submitChargebackEvidence compensateVendor listVendorPayouts getVendorEarnings createVaultLink getVault startCardSetup setDefaultCard removeCard listCards getDefaultCard",
   "messaging-gateway": "lookupNumber relayModel sendOneTimeCode",
@@ -70,14 +70,14 @@ const words = (list: string): string[] => list.split(/\s+/).filter((word) => wor
 const sorted = (list: readonly string[]): string[] => [...list].sort();
 
 describe("the registry holds exactly what the docs list", () => {
-  it("92 events", () => {
-    expect(words(EVENTS)).toHaveLength(92);
+  it("93 events", () => {
+    expect(words(EVENTS)).toHaveLength(93);
     expect(sorted(ALL_EVENTS.map((def) => def.type))).toEqual(sorted(words(EVENTS)));
   });
 
-  it("170 RPC methods across 12 services", () => {
-    expect(Object.values(METHODS).flatMap(words)).toHaveLength(170);
-    expect(ALL_METHODS).toHaveLength(170);
+  it("171 RPC methods across 12 services", () => {
+    expect(Object.values(METHODS).flatMap(words)).toHaveLength(171);
+    expect(ALL_METHODS).toHaveLength(171);
     expect(sorted(Object.keys(RPC))).toEqual(sorted(Object.keys(METHODS)));
     for (const [service, names] of Object.entries(METHODS)) {
       const registered = ALL_METHODS.filter((def) => def.service === service).map(

@@ -598,7 +598,12 @@ describe("cancel for bookings (§12; D-166 items 6, 16, 17, 19)", () => {
       refundCents: 0,
       keptCents: d.totals.totalCents,
     });
-    expect((await refusal(cancel(t, d, "user", true))).code).toBe("INVALID_TRANSITION");
+    // Confirmed in chat: not cancelled; the late-cancel page's link instead (order-booking C).
+    expect(await cancel(t, d, "user", true)).toMatchObject({
+      cancelled: false,
+      keptCents: d.totals.totalCents,
+      cancelUrl: expect.any(String) as unknown,
+    });
     expect(booking(t, d.draftId).status).toBe("BOOKED");
     expect(refunds(t)).toHaveLength(0);
   });
@@ -639,7 +644,12 @@ describe("cancel for bookings (§12; D-166 items 6, 16, 17, 19)", () => {
       refundCents: 0,
       keptCents: d.totals.totalCents,
     });
-    expect((await refusal(cancel(t, d, "user", true))).code).toBe("INVALID_TRANSITION");
+    // Confirmed in chat: not cancelled; the late-cancel page's link instead (order-booking C).
+    expect(await cancel(t, d, "user", true)).toMatchObject({
+      cancelled: false,
+      keptCents: d.totals.totalCents,
+      cancelUrl: expect.any(String) as unknown,
+    });
   });
 
   it("staff (a pro no-show, D-166 item 19): the whole payment back, at any time", async () => {

@@ -19,6 +19,10 @@
     "status": "draft",
     "fingerprint": "92450d03e24b704f"
   },
+  "event:booking.final_quote_answered@1": {
+    "status": "draft",
+    "fingerprint": "04bab322c3d7a4c3"
+  },
   "event:booking.final_quote_sent@1": {
     "status": "draft",
     "fingerprint": "7bc19ce56eaab1bc"
@@ -698,6 +702,10 @@
   "rpc:order-booking-service.getFinalQuote@1": {
     "status": "draft",
     "fingerprint": "742c16329a1919bd"
+  },
+  "rpc:order-booking-service.getFinalQuoteLink@1": {
+    "status": "draft",
+    "fingerprint": "462244125412d228"
   },
   "rpc:order-booking-service.getStatus@1": {
     "status": "draft",

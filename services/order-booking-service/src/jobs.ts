@@ -1,10 +1,12 @@
 import { autoBookingStep, autoStep } from "./auto";
 import { bookCourier, overCapTimeout } from "./courier";
 import { holdDeadline } from "./deadline";
+import { finalStep } from "./final";
 import { SYSTEM, transition } from "./deps";
 import type { Deps } from "./deps";
 import {
   bookingDeadline,
+  completeIfCharged,
   confirmPaid,
   moveBooking,
   releaseBookingSlot,
@@ -144,6 +146,9 @@ async function expireBookings(
       try {
         if (booking.settlements.some((s) => s.done !== true)) {
           await settleBooking(deps, booking.id, correlationId);
+        } else if (booking.status === "DONE") {
+          // Charged, and the move to COMPLETED lost between two commits (review M1a).
+          await completeIfCharged(deps, booking.id, correlationId);
         }
         // A payment not yet confirmed onto its slot: checked again (never gated: payment safety).
         if (unchecked(booking) !== undefined) {
@@ -153,6 +158,8 @@ async function expireBookings(
         if (deps.bookingsLifecycle && (await bookingDeadline(deps, booking, correlationId))) {
           continue;
         }
+        // The final price's one reminder and the end of its wait (order-booking C).
+        if (deps.bookingsLifecycle && (await finalStep(deps, booking, correlationId))) continue;
         // Staging's seed plumber (D-166 item 10, D-179); nothing anywhere else.
         await autoBookingStep(deps, booking, correlationId);
         if (!due(booking, deps.now())) continue;

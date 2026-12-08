@@ -67,6 +67,7 @@ Change the schema first, version it, and keep old versions working until every c
 | order.collected / order.delivered / order.completed | order-booking | agent, reviews, analytics | orderId |
 | order.cancelled | order-booking | agent, notification, analytics | orderId, by, reason, refundCents |
 | booking.confirmed / booking.on_the_way / booking.started / booking.final_quote_sent / booking.completed / booking.cancelled / booking.no_show | order-booking | agent, notification, reviews | bookingId, details |
+| booking.final_quote_answered | order-booking | agent | bookingId, ref, answer (approve/decline), revision, extraCents (D-184) |
 | payment.succeeded / payment.failed | wallet | order-booking, agent | refType, refId, amountCents, method |
 | wallet.topped_up | wallet | agent, analytics | userId, amountCents, balanceCents (goes at step 12: no top-ups, D-089) |
 | hold.created / hold.captured / hold.released | wallet | order-booking, analytics | holdId, refId, amountCents |
@@ -373,3 +374,13 @@ Approved by the owner (D-166 items 14, 17, 18 and 22). Additive and backward com
 **Producers and consumers:** order-booking produces the booking events (consumers unchanged here) and serves the new methods (placeholders until its Task 3 PR: `getFinalQuote`/`answerFinalQuote` excluded from its built handlers, D-156 pattern); vendor-service takes `bookingId` and consumes the three slot events (built, PR 3c, D-171); auth-security mints the two purposes and serves `consumeSecureLinks` (placeholder: no lifetime, so none is minted, until its Task 3 PR; check there that `voidOnEvent`'s `booking.*` voiding does not end a `final_price` link on `booking.started`); the wallet takes `final_extra` (built, D-174); agent-orchestrator renders the templates and must handle `cancel`'s `cancelUrl` before order-booking returns it; mcp-connector-service drops `cancelUrl`; apps/secure-pages maps the two purposes to "invalid" until its page PR; api-gateway routes the new web methods.
 
 **Deploy order:** PR 1 needed none. The consumer line (PR 3c) merges only once order-booking's `TO_VENDOR_SERVICE` binding (#131) is deployed; deployed the other way round, order-booking's publisher holds `booking.confirmed`, `booking.cancelled` and `booking.no_show` in its outbox (never lost) until the binding is live, and its bindings test (test/bindings/bindings.test.ts, every event routed to all its consumers) fails without the binding.
+
+## Changes for D-184 (order-booking C: the final price's links; in packages/contracts, 2026-12-08)
+Additive and backward compatible, a v1 draft (no stable contract touched). REVIEW.md and contract.lock.json regenerated. The D-166 contract named how the customer answers a final price but not how its two links reach them: events never carry a link, and the final-price page's answer comes from the page, not the agent.
+
+- order-booking new `getFinalQuoteLink({refId, userId, idempotencyKey})` → `{url, expiresAt, purpose: final_price|pay_link}` on order-booking's AgentApi, called only by agent-orchestrator (as `getTrackLink`, D-153): while the price waits, the current revision's `final_price` page link; once a link payer approved a higher price, the difference's pay link (`createPaymentLink`, `part: final_extra`, for the revision under a key per caller key, so an expired link is never terminal; only while 35 minutes or more of the wait are left). Errors NOT_FOUND, UNAVAILABLE; `url` a sensitive output.
+- New event `booking.final_quote_answered` (`bookingId`, `ref`, `answer`, `revision`, `extraCents`), consumer agent-orchestrator: tells the pro of a decline (one revised price may follow) and has the customer texted the difference's pay link after an approval with an extra.
+- `booking.final_quote_sent` is published once per revision and once more as the price's one reminder (D-166 item 5); the data are the same, so the agent texts `booking.final_quote` again.
+- `consumeSecureLinks`' key is unique per consume occasion: order-booking sends `consume:<bookingId>:<revision>` (D-172 item 7).
+
+**Producers and consumers:** order-booking produces the event and serves the method (this PR); agent-orchestrator consumes the event and calls the method in its Task 3 PR (until then nothing reads the event, and the customer is not texted the links: bookings stay on staging).

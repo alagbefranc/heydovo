@@ -83,6 +83,7 @@ Side exits as above, plus READY_FOR_PICKUP → UNCLAIMED after `holdMinutes` (de
 **Booking (trades)**
 DRAFT → SUMMARY_SHOWN → AWAITING_PAYMENT → BOOKED → ON_THE_WAY → STARTED → FINAL_QUOTE_PENDING → FINAL_APPROVED → DONE → COMPLETED
 Side exits: BOOKED → CANCELLED (free if ≥ 24 h before, or before vendor sets off for same-day), CANCELLED_LATE (call-out fee kept), VENDOR_CANCELLED, NO_SHOW (vendor or customer).
+The final price (D-166 items 2 to 5, 21, 22; D-184): the pro sends it from STARTED (FINAL_QUOTE_PENDING); the customer approves it on the final-price page (FINAL_APPROVED; a link payer's higher price waits there for the difference's payment) or declines it (back to STARTED, and the pro may send one revised price). DONE follows on its own once the approved price is charged (never from the vendor door), and COMPLETED once every capture is taken. A wait that ends with no price agreed and paid (unanswered at 24 hours, declined twice, no revision within 24 hours, the difference unpaid, or D-165's hold deadline, whichever first) goes STARTED or FINAL_QUOTE_PENDING or FINAL_APPROVED → DONE with the approved call-out alone captured, and staff settle the rest with the pro. A customer's late cancel (BOOKED or ON_THE_WAY → CANCELLED_LATE) is made only on the late-cancel page with the PIN (D-079, D-166 item 17).
 
 **Switching fulfilment** allowed only before ACCEPTED; recalculates the draft and needs a new summary. The one exception is the over-cap pickup choice above (READY → READY_FOR_PICKUP, §19).
 
