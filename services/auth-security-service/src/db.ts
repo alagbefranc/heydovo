@@ -112,6 +112,10 @@ const LinkRecord = z.object({
     .int()
     .nullable()
     .transform((value) => value ?? undefined),
+  summary_hash: z
+    .string()
+    .nullable()
+    .transform((value) => value ?? undefined),
   expires_at: Time,
   used_at: OptionalTime,
   otp_required: z.boolean(),
@@ -139,8 +143,8 @@ const VendorStaffRecord = z.object({
 });
 
 /** Every statement this module sends; infra/db/tests/06_authsec_queries.sql runs each verbatim. */
-export const LINK_SQL = `select id, user_id, purpose, ref_type, ref_id, amount_cents, expires_at, used_at,
-  otp_required, otp_verified_at from authsec.secure_links where token_hash = $1`;
+export const LINK_SQL = `select id, user_id, purpose, ref_type, ref_id, amount_cents, summary_hash, expires_at,
+  used_at, otp_required, otp_verified_at from authsec.secure_links where token_hash = $1`;
 export const BLOCKS_SQL = `select id, subject_type, subject_id, kind, set_at, until, lifted_at
   from authsec.blocks where subject_type = $1 and subject_id = $2
   order by set_at desc, id desc limit $3`;
@@ -208,6 +212,7 @@ export function postgresStore(connect: Connect): AuthStore {
           refType: row.ref_type,
           refId: row.ref_id,
           amountCents: row.amount_cents,
+          summaryHash: row.summary_hash,
           expiresAt: row.expires_at,
           usedAt: row.used_at,
           otpRequired: row.otp_required,
@@ -472,6 +477,15 @@ export const LINK_INSERT_SQL = `insert into authsec.secure_links (id, token_hash
 export const LINKS_VOID_SQL = `update authsec.secure_links set used_at = now(), voided_at = now()
   where user_id = $1::uuid and purpose = any($2::text[]) and used_at is null and expires_at > now()
     and ($3::text is null or issued_by = $3::text)
+  returning id`;
+/**
+ * The booking pages (D-169 M2; infra/db/tests/40_authsec_booking_link_queries.sql runs it
+ * verbatim): one user's live links of one purpose and ref end; voided as well when $5.
+ */
+export const LINKS_REF_END_SQL = `update authsec.secure_links set used_at = now(),
+    voided_at = case when $5::boolean then now() else null end
+  where user_id = $1::uuid and purpose = $2::text and ref_type = $3::text and ref_id = $4::uuid
+    and used_at is null and expires_at > now()
   returning id`;
 export const FREEZE_INSERT_SQL = `insert into authsec.blocks (id, subject_type, subject_id, kind, cause)
   values ($1::uuid, 'user', $2::text, 'frozen', $3::text) returning id`;
@@ -886,6 +900,10 @@ function pinTx(db: Queryable): PinTx {
     async voidLinks(userId, purposes, issuedBy) {
       const { rows } = await db.query(LINKS_VOID_SQL, [userId, [...purposes], issuedBy ?? null]);
       return rows.length;
+    },
+    async endRefLinks(userId, purpose, refType, refId, voided) {
+      const values = [userId, purpose, refType, refId, voided];
+      return (await db.query(LINKS_REF_END_SQL, values)).rows.length;
     },
     async insertFreeze(userId, cause) {
       const { rows } = await db.query(FREEZE_INSERT_SQL, [uuidv7(), userId, cause]);

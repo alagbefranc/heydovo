@@ -122,22 +122,22 @@ select is(
   (select jsonb_build_object('n', jsonb_array_length(r), 'id', r -> 0 ->> 'id',
      'otp', r -> 0 -> 'otp_required', 'cents', r -> 0 -> 'amount_cents',
      'keys', (select jsonb_agg(k order by k collate "C") from jsonb_object_keys(r -> 0) k))
-   from (select pg_temp.auth_rows_text($sql$select id, user_id, purpose, ref_type, ref_id, amount_cents, expires_at, used_at,
-  otp_required, otp_verified_at from authsec.secure_links where token_hash = $1$sql$,
+   from (select pg_temp.auth_rows_text($sql$select id, user_id, purpose, ref_type, ref_id, amount_cents, summary_hash, expires_at,
+  used_at, otp_required, otp_verified_at from authsec.secure_links where token_hash = $1$sql$,
      'system', repeat('f', 64)) r) t),
   jsonb_build_object('n', 1, 'id', :'probe_link', 'otp', true, 'cents', 4250,
-    'keys', '["amount_cents", "expires_at", "id", "otp_required", "otp_verified_at", "purpose", "ref_id", "ref_type", "used_at", "user_id"]'::jsonb),
+    'keys', '["amount_cents", "expires_at", "id", "otp_required", "otp_verified_at", "purpose", "ref_id", "ref_type", "summary_hash", "used_at", "user_id"]'::jsonb),
   'LINK_SQL finds the link by its token hash, with the columns src/db.ts reads');
 
 select is(
-  pg_temp.auth_rows_text($sql$select id, user_id, purpose, ref_type, ref_id, amount_cents, expires_at, used_at,
-  otp_required, otp_verified_at from authsec.secure_links where token_hash = $1$sql$,
+  pg_temp.auth_rows_text($sql$select id, user_id, purpose, ref_type, ref_id, amount_cents, summary_hash, expires_at,
+  used_at, otp_required, otp_verified_at from authsec.secure_links where token_hash = $1$sql$,
     null, repeat('f', 64)),
   '[]'::jsonb, 'LINK_SQL without the system context finds nothing');
 
 select is(
-  pg_temp.auth_rows_text($sql$select id, user_id, purpose, ref_type, ref_id, amount_cents, expires_at, used_at,
-  otp_required, otp_verified_at from authsec.secure_links where token_hash = $1$sql$,
+  pg_temp.auth_rows_text($sql$select id, user_id, purpose, ref_type, ref_id, amount_cents, summary_hash, expires_at,
+  used_at, otp_required, otp_verified_at from authsec.secure_links where token_hash = $1$sql$,
     'user', repeat('f', 64)),
   '[]'::jsonb, 'LINK_SQL as a user actor finds nothing');
 
