@@ -224,6 +224,22 @@ export const KEYED_LINK_DELETE_SQL = `delete from orders.idempotency
       and ((response ->> 'pinLinkUrl') is not null or (response ->> 'payLinkUrl') is not null)
       and created_at < $1 order by created_at limit $2)
   returning method`;
+/**
+ * D-164 (amended): the mint lease on a confirm key, a row of the key table under a `mintLease…`
+ * method (src/lease.ts). A lease past its `until` (a crashed holder's) gives way; then ours goes in
+ * unless another holder's is there (nothing returned); a holder deletes only its own. The deletes
+ * never touch a row of another method (the `^mintLease` rail), so no keyed answer is lost.
+ */
+export const LEASE_EXPIRED_DELETE_SQL = `delete from orders.idempotency
+  where method = $1 and idempotency_key = $2 and method ~ '^mintLease'
+    and (response ->> 'until')::timestamptz <= $3`;
+export const LEASE_INSERT_SQL = `insert into orders.idempotency (method, idempotency_key,
+  request_hash, response, created_at) values ($1, $2, $3, $4::jsonb, $5)
+  on conflict (method, idempotency_key) do nothing
+  returning method`;
+export const LEASE_RELEASE_SQL = `delete from orders.idempotency
+  where method = $1 and idempotency_key = $2 and request_hash = $3 and method ~ '^mintLease'
+  returning method`;
 
 export const PROCESSED_SQL = "select event_id from orders.processed_events where event_id = $1";
 
@@ -849,6 +865,20 @@ export function postgresTx(db: Queryable, actor: Actor = { kind: "system" }): Tx
       (await rows(KEYED_DELETE_SQL, [before.toISOString(), limit])).length,
     deleteLinkAnswersBefore: async (before, limit) =>
       (await rows(KEYED_LINK_DELETE_SQL, [before.toISOString(), limit])).length,
+    takeLease: (method, key, lease, now) =>
+      asSystem(async () => {
+        await rows(LEASE_EXPIRED_DELETE_SQL, [method, key, now.toISOString()]);
+        const taken = await rows(LEASE_INSERT_SQL, [
+          method,
+          key,
+          lease.holderHash,
+          JSON.stringify({ holder: lease.holder, until: lease.until.toISOString() }),
+          now.toISOString(),
+        ]);
+        return taken.length === 1;
+      }),
+    releaseLease: (method, key, holderHash) =>
+      asSystem(async () => (await rows(LEASE_RELEASE_SQL, [method, key, holderHash])).length === 1),
     writeEvent: (envelope) => outbox.insert(sql, envelope),
     isRecorded: async (eventId) => (await rows(PROCESSED_SQL, [eventId])).length > 0,
     recordEvent: (eventId) => processed.recordOnce(sql, eventId),

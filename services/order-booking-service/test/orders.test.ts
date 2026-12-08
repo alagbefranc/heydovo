@@ -220,6 +220,58 @@ describe("requestConfirmation (§4)", () => {
     }
   });
 
+  it("a PIN link under the summary's key already used, voided or expired (auth-security's IDEMPOTENCY_KEY_REUSED, D-164 amended): SUMMARY_CHANGED, the summary closed", async () => {
+    const t = setup();
+    const d = await draft(t);
+    expect(d.paymentPlan.walletCents).toBeGreaterThan(0);
+    t.fakes.auth.failNext("createSecureLink", { code: "IDEMPOTENCY_KEY_REUSED" });
+    expect((await refusal(confirm(t, d.draftId, d.summaryHash))).code).toBe("SUMMARY_CHANGED");
+    expect(t.order(d.draftId).status).toBe("EXPIRED");
+    expect(t.memory.state.statusEvents.at(-1)).toMatchObject({
+      refId: d.draftId,
+      from: "SUMMARY_SHOWN",
+      to: "EXPIRED",
+      actorKind: "system",
+      reason: "link_expired",
+    });
+    // Never asked again under the dead key: the same summary is past.
+    expect((await refusal(confirm(t, d.draftId, d.summaryHash))).code).toBe("INVALID_TRANSITION");
+    expect(t.calls(t.fakes.auth, "createSecureLink")).toHaveLength(1);
+  });
+
+  it("the PIN link's IDEMPOTENCY_KEY_REUSED never expires an order another call moved on meanwhile", async () => {
+    for (const moved of [
+      { status: "AWAITING_PAYMENT" as const },
+      { summaryHash: "1".repeat(64) },
+    ]) {
+      const t = setup();
+      const d = await draft(t);
+      const stub = t.fakes.auth.stub;
+      const original = must(stub["createSecureLink"]);
+      stub["createSecureLink"] = (input, m) => {
+        Object.assign(t.order(d.draftId), moved);
+        return original(input, m);
+      };
+      t.fakes.auth.failNext("createSecureLink", { code: "IDEMPOTENCY_KEY_REUSED" });
+      expect((await refusal(confirm(t, d.draftId, d.summaryHash))).code).toBe("SUMMARY_CHANGED");
+      expect(t.order(d.draftId)).toMatchObject({ status: "SUMMARY_SHOWN", ...moved });
+    }
+  });
+
+  it("auth-security's PIN refusals on a first YES keep their own codes", async () => {
+    for (const [code, answer] of [
+      ["PIN_LOCKED", "PIN_LOCKED"],
+      ["PIN_RESET_HOLD", "PIN_RESET_REQUIRED"],
+      ["ACCOUNT_FROZEN", "ACCOUNT_FROZEN"],
+    ] as const) {
+      const t = setup();
+      const d = await draft(t);
+      t.fakes.auth.failNext("createSecureLink", { code });
+      expect((await refusal(confirm(t, d.draftId, d.summaryHash))).code).toBe(answer);
+      expect(t.order(d.draftId).status).toBe("SUMMARY_SHOWN");
+    }
+  });
+
   it("out of stock between summary and YES is OUT_OF_STOCK", async () => {
     const t = setup();
     const d = await draft(t);

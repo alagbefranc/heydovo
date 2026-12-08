@@ -1,13 +1,18 @@
+import { createHash, randomUUID } from "node:crypto";
+
 import { authSecurityEvents, userServiceEvents } from "@heydovo/contracts";
 import { buildEnvelope } from "@heydovo/sdk";
 import { describe, expect, it } from "vitest";
 
+import { LEASE_RELEASE_SQL, urlConnect, withActor } from "../../src/db";
+import { LEASE_MS, leaseMethod } from "../../src/lease";
 import { uuidv7 } from "../../src/lib/ids";
 import {
   APPROVAL,
   draft,
   key,
   meta,
+  must,
   PALM,
   pinVerified,
   preparing,
@@ -18,6 +23,7 @@ import {
   VENDOR,
 } from "../helpers";
 import { pgSetup, URL } from "./real";
+import type { PgT } from "./real";
 
 /**
  * Golden rule 9 across a crash: the answer to a keyed write and a handled event's id commit in the
@@ -214,6 +220,8 @@ pg("a crash between the work and its record (real database)", () => {
     expect(refused.map((r) => (r.reason as { code?: string }).code)).toEqual(["UNAVAILABLE"]);
     const answer = (answered[0] as PromiseFulfilledResult<Record<string, unknown>>).value;
     expect(typeof answer["pinLinkUrl"]).toBe("string");
+    // D-164 amended: the other never minted (the lease, or the key found answered under it).
+    expect(t.calls(t.fakes.auth, "createSecureLink")).toHaveLength(1);
     expect(await t.h.requestConfirmation(input, meta())).toEqual(answer);
     expect(await t.statuses(d.draftId)).toEqual(["DRAFT", "SUMMARY_SHOWN", "AWAITING_PAYMENT"]);
     expect(await t.outbox(d.draftId, "order.awaiting_payment")).toHaveLength(1);
@@ -273,5 +281,148 @@ pg("a crash between the work and its record (real database)", () => {
       expect(out.code).toBe("PICKUP_CODE_INCORRECT");
       expect((await t.row(d.draftId)).pickupCodeTries).toBe(1);
     }
+  });
+});
+
+/**
+ * D-164, amended 2026-12-07 (the owner: "Fix it now"): the mint lease on the real store, as
+ * svc_orders_app. Its statements (src/db.ts LEASE_*) also run verbatim in pgTAP 29.
+ */
+pg("the mint lease on a confirm key (real database)", () => {
+  const SYSTEM = { kind: "system" } as const;
+  const lease = (holder: string, untilMs: number) => ({
+    holder,
+    holderHash: createHash("sha256").update(holder).digest("hex"),
+    until: new Date(untilMs),
+  });
+  const rowsOf = (t: PgT, key: string) =>
+    t.sql<{ method: string; request_hash: string; response: { holder: string; until: string } }>(
+      "select method, request_hash, response from orders.idempotency where idempotency_key = $1",
+      [key],
+    );
+
+  it("five takings at once: exactly one wins; refused while live, taken over at its until, let go only by its holder", async () => {
+    const t = pgSetup();
+    const k = key("lease");
+    const method = leaseMethod("requestConfirmation");
+    const now = t.now();
+    const holders = [1, 2, 3, 4, 5].map(() => randomUUID());
+    const taken = await Promise.all(
+      holders.map((h) =>
+        t.store.tx(
+          SYSTEM,
+          (tx) => tx.takeLease(method, k, lease(h, now + LEASE_MS), new Date(now)),
+          "write",
+        ),
+      ),
+    );
+    expect(taken.filter(Boolean)).toHaveLength(1);
+    const winner = must(holders[taken.indexOf(true)]);
+    const [row, ...more] = await rowsOf(t, k);
+    expect(more).toHaveLength(0);
+    expect(row).toEqual({
+      method: "mintLeaseRequestConfirmation",
+      request_hash: lease(winner, 0).holderHash,
+      response: { holder: winner, until: new Date(now + LEASE_MS).toISOString() },
+    });
+
+    const late = randomUUID();
+    const take = (at: number) =>
+      t.store.tx(
+        SYSTEM,
+        (tx) => tx.takeLease(method, k, lease(late, at + LEASE_MS), new Date(at)),
+        "write",
+      );
+    expect(await take(now + LEASE_MS - 1)).toBe(false);
+    const release = (holder: string) =>
+      t.store.tx(SYSTEM, (tx) => tx.releaseLease(method, k, lease(holder, 0).holderHash), "write");
+    expect(await release(late)).toBe(false);
+    expect((await rowsOf(t, k)).map((r) => r.response.holder)).toEqual([winner]);
+    // A crashed holder's lease ends at its until: taken over; the old holder can let nothing go.
+    expect(await take(now + LEASE_MS)).toBe(true);
+    expect(await release(winner)).toBe(false);
+    expect((await rowsOf(t, k)).map((r) => r.response.holder)).toEqual([late]);
+    expect(await release(late)).toBe(true);
+    expect(await rowsOf(t, k)).toEqual([]);
+  });
+
+  it("only system takes or lets go of a lease (a customer's transaction sees and writes none)", async () => {
+    const t = pgSetup();
+    const k = key("lease");
+    const method = leaseMethod("requestBookingConfirmation");
+    const mine = lease(randomUUID(), t.now() + LEASE_MS);
+    expect(
+      await t.store.tx(SYSTEM, (tx) => tx.takeLease(method, k, mine, new Date(t.now())), "write"),
+    ).toBe(true);
+    const customer = { kind: "user", userId: USER } as const;
+    // The store runs the key table's statements as system even inside a customer's transaction
+    // (D-127), so read the rows here directly as the customer.
+    const seen = await withActor(
+      urlConnect(must(URL)),
+      customer,
+      async (db) => {
+        const read = await db.query("select 1 from orders.idempotency where idempotency_key = $1", [
+          k,
+        ]);
+        const gone = await db.query(LEASE_RELEASE_SQL, [method, k, mine.holderHash]);
+        return { read: read.rows.length, gone: gone.rows.length };
+      },
+      "write",
+    );
+    expect(seen).toEqual({ read: 0, gone: 0 });
+    expect(await rowsOf(t, k)).toHaveLength(1);
+  });
+
+  /** Holds the next PIN link mint in flight until `open()`; counts the mints asked from now on. */
+  function holdNextPinMint(t: PgT) {
+    const stub = t.fakes.auth.stub;
+    const original = must(stub["createSecureLink"]);
+    let asked = 0;
+    let open: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    let reached: () => void = () => undefined;
+    const inFlight = new Promise<void>((resolve) => {
+      reached = resolve;
+    });
+    stub["createSecureLink"] = async (input, m) => {
+      asked += 1;
+      if (asked === 1) {
+        reached();
+        await gate;
+      }
+      return original(input, m);
+    };
+    return {
+      inFlight,
+      open: () => {
+        open();
+      },
+      asked: () => asked,
+    };
+  }
+
+  it("two repeats of an answered YES at once: one re-mints, the other mints nothing and answers UNAVAILABLE; let go after", async () => {
+    const t = pgSetup();
+    const d = await draft(t, { fulfilment: "pickup" });
+    const input = { draftId: d.draftId, summaryHash: d.summaryHash, idempotencyKey: key("c") };
+    const answer = await t.h.requestConfirmation(input, meta());
+    const mint = holdNextPinMint(t);
+    const again = t.h.requestConfirmation(input, meta());
+    try {
+      await mint.inFlight;
+      expect((await refusal(t.h.requestConfirmation(input, meta()))).code).toBe("UNAVAILABLE");
+      expect(mint.asked()).toBe(1);
+    } finally {
+      mint.open();
+    }
+    expect(await again).toEqual(answer);
+    expect(await rowsOf(t, input.idempotencyKey)).toEqual([
+      expect.objectContaining({ method: "requestConfirmation" }),
+    ]);
+    expect(await t.h.requestConfirmation(input, meta())).toEqual(answer);
+    expect(mint.asked()).toBe(2);
+    expect(await t.statuses(d.draftId)).toEqual(["DRAFT", "SUMMARY_SHOWN", "AWAITING_PAYMENT"]);
   });
 });

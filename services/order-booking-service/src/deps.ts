@@ -282,9 +282,9 @@ export async function recordKey<T>(tx: Tx, k: Key, response: T): Promise<T> {
  * key table is the service's own bookkeeping, read and written as `system` (docs/RLS_POLICIES.md).
  *
  * `replay` (D-164): for a method whose answer carries a link (a live bearer token), which is never
- * stored. A retry calls it with the stored answer (no link) to mint the link again, in place of
- * returning that answer; and a call that finds the key answered by another call at its commit
- * answers UNAVAILABLE (a retry then replays), never a stored answer or the link it minted.
+ * stored. A retry calls it with the stored answer (no link) and the key to mint the link again, in
+ * place of returning that answer; and a call that finds the key answered by another call at its
+ * commit answers UNAVAILABLE (a retry then replays), never a stored answer or the link it minted.
  */
 export async function keyed<T>(
   deps: Pick<Deps, "store" | "now">,
@@ -292,7 +292,7 @@ export async function keyed<T>(
   method: string,
   input: Record<string, unknown> & { idempotencyKey: string },
   work: (k: Key) => Promise<T>,
-  replay?: (stored: unknown) => Promise<T>,
+  replay?: (stored: unknown, k: Key) => Promise<T>,
 ): Promise<T> {
   const k: Key = {
     method,
@@ -317,18 +317,7 @@ export async function keyed<T>(
     return error.response as T;
   }
   if (prior.requestHash !== k.hash) throw refuse("IDEMPOTENCY_KEY_REUSED");
-  return replay === undefined ? (prior.response as T) : replay(prior.response);
-}
-
-/**
- * D-164: just before a link is minted, the key must still be unanswered. Another call with the
- * same key that answered meanwhile has texted its link, and minting again would re-key it (the
- * customer's URL would die): UNAVAILABLE, and the caller's retry replays. A mint already in flight
- * when the other call answers is not caught (the race D-164 accepts).
- */
-export async function unanswered(deps: Pick<Deps, "store">, k: Key): Promise<void> {
-  const answered = await deps.store.tx(SYSTEM, (tx) => tx.keyed(k.method, k.key));
-  if (answered !== undefined) throw refuse("UNAVAILABLE");
+  return replay === undefined ? (prior.response as T) : replay(prior.response, k);
 }
 
 /** A remote refusal's code (packages/sdk RpcError), or undefined for anything else. */

@@ -190,6 +190,34 @@ export function createMemoryStore() {
       for (const [k] of old) s.keyed.delete(k);
       return Promise.resolve(old.length);
     },
+    // As src/db.ts LEASE_EXPIRED_DELETE_SQL then LEASE_INSERT_SQL (on conflict do nothing).
+    takeLease: (method, key, lease, now) => {
+      const id = `${method}:${key}`;
+      const held = s.keyed.get(id);
+      const until = (held?.response as { until?: unknown } | undefined)?.until;
+      if (
+        held !== undefined &&
+        method.startsWith("mintLease") &&
+        typeof until === "string" &&
+        Date.parse(until) <= now.getTime()
+      ) {
+        s.keyed.delete(id);
+      }
+      if (s.keyed.has(id)) return Promise.resolve(false);
+      s.keyed.set(id, {
+        requestHash: lease.holderHash,
+        response: { holder: lease.holder, until: lease.until.toISOString() },
+        createdAt: new Date(now),
+      });
+      return Promise.resolve(true);
+    },
+    // As src/db.ts LEASE_RELEASE_SQL: only a lease row, only its own holder's.
+    releaseLease: (method, key, holderHash) => {
+      const id = `${method}:${key}`;
+      const ours = method.startsWith("mintLease") && s.keyed.get(id)?.requestHash === holderHash;
+      if (ours) s.keyed.delete(id);
+      return Promise.resolve(ours);
+    },
     writeEvent: (envelope) => {
       s.events.push(copy(envelope));
       return Promise.resolve();

@@ -256,6 +256,20 @@ export interface Tx {
    * `limit`, oldest first; returns how many.
    */
   deleteLinkAnswersBefore(before: Date, limit: number): Promise<number>;
+  /**
+   * D-164 (amended): takes a mint lease, a row of the key table under a `mintLease…` method (its
+   * request hash the holder's hash, its answer `{holder, until}`). A lease of that key whose `until`
+   * is at or before `now` (a crashed holder's) is deleted first; then this one is written unless
+   * another holder's is there. True when taken. The caller holds the key's lock (`lockKey`).
+   */
+  takeLease(
+    method: string,
+    key: string,
+    lease: { holder: string; holderHash: string; until: Date },
+    now: Date,
+  ): Promise<boolean>;
+  /** Deletes the lease only while `holderHash` holds it; true when it did (it was still ours). */
+  releaseLease(method: string, key: string, holderHash: string): Promise<boolean>;
 
   writeEvent(envelope: Envelope): Promise<void>;
   /** Whether this event id was handled already. */

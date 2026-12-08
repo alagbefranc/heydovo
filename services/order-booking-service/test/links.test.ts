@@ -1,8 +1,16 @@
-import { authSecurityEvents, walletPaymentsEvents } from "@heydovo/contracts";
+import {
+  authSecurityEvents,
+  authSecurityMethods,
+  walletPaymentsEvents,
+  walletPaymentsMethods,
+} from "@heydovo/contracts";
+import { backoffMs, retryPolicy } from "@heydovo/sdk";
 import { describe, expect, it } from "vitest";
 
 import { requestHash } from "../src/deps";
+import { LEASE_MS, leaseMethod, MINT_TIMEOUT_MS } from "../src/lease";
 import type { Store } from "../src/store";
+import { sha256Hex } from "../src/summary";
 import {
   APPROVAL,
   bookingDraft,
@@ -478,30 +486,31 @@ describe("requestBookingConfirmation (D-164)", () => {
   });
 });
 
+const overCap = (t: T) =>
+  must(t.events("delivery.over_cap")[0]).data as { extraCents: number; extraSummaryHash: string };
+/** READY with an open over-cap choice (an extra of 200); `link`: the order and extra by link. */
+async function choice(t: T, link = false) {
+  t.control.quotes = [800, 1500, 1500];
+  if (!link) return ready(t);
+  t.control.card = undefined;
+  const d = await draft(t);
+  await t.h.requestConfirmation(
+    { draftId: d.draftId, summaryHash: d.summaryHash, idempotencyKey: key() },
+    meta(),
+  );
+  await t.deliver(walletPaymentsEvents["payment.succeeded"], {
+    userId: USER,
+    refType: "order",
+    refId: d.draftId,
+    amountCents: d.totals.totalCents,
+    method: "link",
+  });
+  await t.h.accept({ ref: d.ref, actor: staff(), idempotencyKey: key() }, meta());
+  await t.h.markReady({ ref: d.ref, actor: staff(), idempotencyKey: key() }, meta());
+  return d;
+}
+
 describe("requestExtraConfirmation (D-164)", () => {
-  const overCap = (t: T) =>
-    must(t.events("delivery.over_cap")[0]).data as { extraCents: number; extraSummaryHash: string };
-  /** READY with an open over-cap choice (an extra of 200); `link`: the order and extra by link. */
-  async function choice(t: T, link = false) {
-    t.control.quotes = [800, 1500, 1500];
-    if (!link) return ready(t);
-    t.control.card = undefined;
-    const d = await draft(t);
-    await t.h.requestConfirmation(
-      { draftId: d.draftId, summaryHash: d.summaryHash, idempotencyKey: key() },
-      meta(),
-    );
-    await t.deliver(walletPaymentsEvents["payment.succeeded"], {
-      userId: USER,
-      refType: "order",
-      refId: d.draftId,
-      amountCents: d.totals.totalCents,
-      method: "link",
-    });
-    await t.h.accept({ ref: d.ref, actor: staff(), idempotencyKey: key() }, meta());
-    await t.h.markReady({ ref: d.ref, actor: staff(), idempotencyKey: key() }, meta());
-    return d;
-  }
   const yes = (t: T, d: Drafted) => ({
     orderId: d.draftId,
     userId: USER,
@@ -666,5 +675,313 @@ describe("requestExtraConfirmation (D-164)", () => {
     await answeredAtMint(t, "requestExtraConfirmation", input);
     expect((await refusal(t.h.requestExtraConfirmation(input, meta()))).code).toBe("UNAVAILABLE");
     expect(t.order(d.draftId).overCap?.payBy).toBeUndefined();
+  });
+});
+
+/**
+ * D-164, amended 2026-12-07 (the owner: "Fix it now"): only one call at a time mints a link for a
+ * confirm key. A call holds a short lease on the key (a row of the key table under its own method
+ * name) from before its mint until it answers or fails; a call that finds another holder's live
+ * lease mints nothing and answers UNAVAILABLE. The lease outlasts the slowest mint, and a crashed
+ * holder's simply expires. The same rows on the real store: test/pg, and pgTAP 29.
+ */
+describe("the mint lease (D-164, amended): one mint at a time per confirm key", () => {
+  const OTHER_HOLDER = "00000000-0000-4000-8000-0000000000e9";
+  const OTHER_HOLDER_HASH = "e".repeat(64);
+  type Input = Record<string, unknown> & { idempotencyKey: string };
+  interface Case {
+    name: string;
+    method: string;
+    /** The service that mints this case's link: auth-security (PIN) or the wallet (pay link). */
+    fake: "auth" | "wallet";
+    /** Ready for a first YES: its input and the call. */
+    ready: (t: T) => Promise<{ input: Input; call: (input: Input) => Promise<unknown> }>;
+  }
+  const orderYes = (t: T, d: { draftId: string; summaryHash: string }) => ({
+    input: { draftId: d.draftId, summaryHash: d.summaryHash, idempotencyKey: key("yes") },
+    call: (input: Input) => t.h.requestConfirmation(input, meta()),
+  });
+  const extraYes = (t: T, d: Drafted) => ({
+    input: {
+      orderId: d.draftId,
+      userId: USER,
+      summaryHash: overCap(t).extraSummaryHash,
+      idempotencyKey: key("extra"),
+    },
+    call: (input: Input) => t.h.requestExtraConfirmation(input, meta()),
+  });
+  const CASES: Case[] = [
+    {
+      name: "an order by PIN",
+      method: "requestConfirmation",
+      fake: "auth",
+      ready: async (t) => orderYes(t, await draft(t, { fulfilment: "pickup" })),
+    },
+    {
+      name: "an order by payment link",
+      method: "requestConfirmation",
+      fake: "wallet",
+      ready: async (t) => {
+        t.control.card = undefined;
+        return orderYes(t, await draft(t, { fulfilment: "pickup" }));
+      },
+    },
+    {
+      name: "a booking",
+      method: "requestBookingConfirmation",
+      fake: "wallet",
+      ready: async (t) => {
+        const d = await bookingDraft(t);
+        return {
+          input: { draftId: d.draftId, summaryHash: d.summaryHash, idempotencyKey: key("yes") },
+          call: (input: Input) => t.h.requestBookingConfirmation(input, meta()),
+        };
+      },
+    },
+    {
+      name: "the over-cap extra by PIN",
+      method: "requestExtraConfirmation",
+      fake: "auth",
+      ready: async (t) => extraYes(t, await choice(t)),
+    },
+    {
+      name: "the over-cap extra by payment link",
+      method: "requestExtraConfirmation",
+      fake: "wallet",
+      ready: async (t) => extraYes(t, await choice(t, true)),
+    },
+  ];
+
+  /**
+   * Holds the next mint of `fake` in flight (auth-security's PIN link or the wallet's payment link)
+   * until `open()`; counts every mint asked for from now on.
+   */
+  function holdNextMint(t: T, fake: "auth" | "wallet") {
+    const stub = t.fakes[fake].stub;
+    const name = fake === "auth" ? "createSecureLink" : "createPaymentLink";
+    const original = must(stub[name]);
+    let asked = 0;
+    let open: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    let reached: () => void = () => undefined;
+    const inFlight = new Promise<void>((resolve) => {
+      reached = resolve;
+    });
+    stub[name] = async (input, meta) => {
+      asked += 1;
+      if (asked === 1) {
+        reached();
+        await gate;
+      }
+      return original(input, meta);
+    };
+    return {
+      inFlight,
+      open: () => {
+        open();
+      },
+      asked: () => asked,
+    };
+  }
+  /** Mints asked for from now on, none held. */
+  const countMints = (t: T, fake: "auth" | "wallet") => {
+    const held = holdNextMint(t, fake);
+    held.open();
+    return held.asked;
+  };
+
+  /** The leases left in the key table: `[method:key, holder hash]`. */
+  const leases = (t: T) =>
+    [...t.memory.state.keyed]
+      .filter(([k]) => k.startsWith("mintLease"))
+      .map(([k, row]) => [k, row.requestHash]);
+  /** Another call's live lease on the key, as its acquisition wrote it. */
+  function plantLease(t: T, method: string, idempotencyKey: string, untilMs: number) {
+    t.memory.state.keyed.set(`${leaseMethod(method)}:${idempotencyKey}`, {
+      requestHash: OTHER_HOLDER_HASH,
+      response: { holder: OTHER_HOLDER, until: new Date(untilMs).toISOString() },
+      createdAt: new Date(t.now()),
+    });
+  }
+
+  for (const c of CASES) {
+    describe(c.name, () => {
+      it("two first YESes with one key at once: the second mints nothing and answers UNAVAILABLE; the first answers its link, then lets go", async () => {
+        const t = setup();
+        const { input, call } = await c.ready(t);
+        const mint = holdNextMint(t, c.fake);
+        const first = call(input);
+        try {
+          await mint.inFlight;
+          expect((await refusal(call(input))).code).toBe("UNAVAILABLE");
+          expect(mint.asked()).toBe(1);
+        } finally {
+          mint.open();
+        }
+        expect(await first).toMatchObject({ status: "AWAITING_PAYMENT" });
+        expect(leases(t)).toEqual([]);
+        // Let go once answered: a repeat mints again.
+        await call(input);
+        expect(mint.asked()).toBe(2);
+      });
+
+      it("two repeats with one key at once: the second mints nothing and answers UNAVAILABLE; the first answers the link", async () => {
+        const t = setup();
+        const { input, call } = await c.ready(t);
+        const answer = await call(input);
+        const mint = holdNextMint(t, c.fake);
+        const again = call(input);
+        try {
+          await mint.inFlight;
+          expect((await refusal(call(input))).code).toBe("UNAVAILABLE");
+          expect(mint.asked()).toBe(1);
+        } finally {
+          mint.open();
+        }
+        expect(await again).toEqual(answer);
+        expect(leases(t)).toEqual([]);
+        expect(await call(input)).toEqual(answer);
+        expect(mint.asked()).toBe(2);
+      });
+
+      it("another call's live lease: UNAVAILABLE, nothing minted, its lease kept; once it expires it is taken over", async () => {
+        const t = setup();
+        const { input, call } = await c.ready(t);
+        const mints = countMints(t, c.fake);
+        plantLease(t, c.method, input.idempotencyKey, t.now() + LEASE_MS);
+        expect((await refusal(call(input))).code).toBe("UNAVAILABLE");
+        t.advance(LEASE_MS - 1);
+        expect((await refusal(call(input))).code).toBe("UNAVAILABLE");
+        expect(mints()).toBe(0);
+        expect(leases(t)).toEqual([
+          [`${leaseMethod(c.method)}:${input.idempotencyKey}`, OTHER_HOLDER_HASH],
+        ]);
+        // A crashed holder's lease ends at its `until`: taken over, minted, and none left after.
+        t.advance(1);
+        expect(await call(input)).toMatchObject({ status: "AWAITING_PAYMENT" });
+        expect(mints()).toBe(1);
+        expect(leases(t)).toEqual([]);
+      });
+
+      it("a lease lost while minting (ours expired, another call took it): UNAVAILABLE, and the other's lease is never let go", async () => {
+        const t = setup();
+        const { input, call } = await c.ready(t);
+        await call(input);
+        const mint = holdNextMint(t, c.fake);
+        const again = call(input);
+        await mint.inFlight;
+        t.advance(LEASE_MS);
+        plantLease(t, c.method, input.idempotencyKey, t.now() + LEASE_MS);
+        mint.open();
+        expect((await refusal(again)).code).toBe("UNAVAILABLE");
+        expect(leases(t)).toEqual([
+          [`${leaseMethod(c.method)}:${input.idempotencyKey}`, OTHER_HOLDER_HASH],
+        ]);
+      });
+
+      it("let go after a failed mint, a first YES's and a repeat's: the next call mints", async () => {
+        const t = setup();
+        const { input, call } = await c.ready(t);
+        const mints = countMints(t, c.fake);
+        // Twice: the client tries a keyed write once more (packages/sdk).
+        const failTwice = () => {
+          for (let i = 0; i < 2; i++) {
+            if (c.fake === "auth") {
+              t.fakes.auth.failNext("createSecureLink", { code: "UNAVAILABLE" });
+            } else {
+              t.fakes.wallet.failNext("createPaymentLink", { code: "UNAVAILABLE" });
+            }
+          }
+        };
+        failTwice();
+        expect((await refusal(call(input))).code).toBe("UNAVAILABLE");
+        expect(leases(t)).toEqual([]);
+        await call(input);
+        expect(mints()).toBe(3);
+        failTwice();
+        expect((await refusal(call(input))).code).toBe("UNAVAILABLE");
+        expect(leases(t)).toEqual([]);
+        await call(input);
+        expect(mints()).toBe(6);
+      });
+    });
+  }
+
+  it("let go after every other failure of a first YES: a refusal, the summary closed, the check at the commit", async () => {
+    const t = setup();
+    const c = must(CASES[0]);
+    const locked = await c.ready(t);
+    t.fakes.auth.failNext("createSecureLink", { code: "PIN_LOCKED" });
+    expect((await refusal(locked.call(locked.input))).code).toBe("PIN_LOCKED");
+    expect(leases(t)).toEqual([]);
+
+    const changed = await c.ready(t);
+    const mint = holdNextMint(t, "auth");
+    const answer = changed.call(changed.input);
+    await mint.inFlight;
+    t.order(String(changed.input["draftId"])).summaryHash = "1".repeat(64);
+    mint.open();
+    expect((await refusal(answer)).code).toBe("SUMMARY_CHANGED");
+    expect(leases(t)).toEqual([]);
+  });
+
+  it("while held, the lease names its holder only by a hash and ends LEASE_MS from its taking", async () => {
+    const t = setup();
+    const { input, call } = await must(CASES[0]).ready(t);
+    const mint = holdNextMint(t, "auth");
+    const first = call(input);
+    await mint.inFlight;
+    const row = must(
+      t.memory.state.keyed.get(`mintLeaseRequestConfirmation:${input.idempotencyKey}`),
+    );
+    mint.open();
+    await first;
+    const response = row.response as { holder: string; until: string };
+    expect(response.until).toBe(new Date(t.now() + LEASE_MS).toISOString());
+    expect(response.holder).toMatch(/^[0-9a-f-]{36}$/);
+    expect(row.requestHash).toBe(await sha256Hex(response.holder));
+    expect(row.createdAt.getTime()).toBe(t.now());
+  });
+
+  it("LEASE_MS outlasts the slowest mint the sdk allows, with as much again to spare", () => {
+    // Every try times out and each wait between tries is the longest backoff (packages/sdk).
+    for (const def of [
+      authSecurityMethods.createSecureLink,
+      walletPaymentsMethods.createPaymentLink,
+    ]) {
+      const { retries } = retryPolicy(def, "same-key-once");
+      let worst = (retries + 1) * MINT_TIMEOUT_MS;
+      for (let attempt = 0; attempt < retries; attempt++) worst += backoffMs(attempt, () => 1);
+      expect(worst).toBeGreaterThanOrEqual(2 * MINT_TIMEOUT_MS);
+      expect(LEASE_MS).toBeGreaterThanOrEqual(2 * worst);
+    }
+  });
+
+  it("every mint is bounded by MINT_TIMEOUT_MS a try, with the one same-key retry", async () => {
+    const seen: unknown[] = [];
+    for (const c of CASES) {
+      const t = setup();
+      for (const [client, name] of [
+        [t.deps.clients.auth, "createSecureLink"],
+        [t.deps.clients.wallet, "createPaymentLink"],
+      ] as const) {
+        const target = client as unknown as Record<string, (i: unknown, o: unknown) => unknown>;
+        const original = must(target[name]);
+        target[name] = (input, options) => {
+          seen.push(options);
+          return original(input, options);
+        };
+      }
+      const { input, call } = await c.ready(t);
+      // A first YES and a repeat.
+      await call(input);
+      await call(input);
+    }
+    expect(seen.length).toBeGreaterThanOrEqual(10);
+    for (const options of seen) {
+      expect(options).toMatchObject({ timeoutMs: MINT_TIMEOUT_MS, retry: "same-key-once" });
+    }
   });
 });

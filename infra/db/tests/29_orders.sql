@@ -5,7 +5,7 @@
 -- run verbatim as svc_orders_app. Every row is added by this test and rolled back with it, and every
 -- assertion is filtered to those rows, so it can run on a database in use (--existing).
 \ir helpers.psql
-select plan(100);
+select plan(114);
 
 \set user_a 00000000-0000-7000-8000-0000000d0001
 \set user_b 00000000-0000-7000-8000-0000000d0002
@@ -308,6 +308,16 @@ insert into stmt values
       and ((response ->> 'pinLinkUrl') is not null or (response ->> 'payLinkUrl') is not null)
       and created_at < $1 order by created_at limit $2)
   returning method$sql$),
+  ('LEASE_EXPIRED_DELETE_SQL', $sql$delete from orders.idempotency
+  where method = $1 and idempotency_key = $2 and method ~ '^mintLease'
+    and (response ->> 'until')::timestamptz <= $3$sql$),
+  ('LEASE_INSERT_SQL', $sql$insert into orders.idempotency (method, idempotency_key,
+  request_hash, response, created_at) values ($1, $2, $3, $4::jsonb, $5)
+  on conflict (method, idempotency_key) do nothing
+  returning method$sql$),
+  ('LEASE_RELEASE_SQL', $sql$delete from orders.idempotency
+  where method = $1 and idempotency_key = $2 and request_hash = $3 and method ~ '^mintLease'
+  returning method$sql$),
   ('PROCESSED_SQL', $sql$select event_id from orders.processed_events where event_id = $1$sql$);
 create function pg_temp.s(p_name text) returns text language sql as
   $$ select sql from stmt where name = p_name $$;
@@ -504,6 +514,53 @@ select is((select jsonb_agg(r ->> 'method' order by r ->> 'method') from jsonb_a
 select is((select count(*)::int from orders.idempotency where idempotency_key in
   ('test-k-9203', 'test-k-9204', 'test-k-9205')), 3,
   'KEYED_LINK_DELETE_SQL keeps an answer without a link, another method''s and a newer one');
+-- D-164 (amended 2026-12-07): the mint lease on a confirm key, a row of the key table under a
+-- `mintLease…` method, the holder's hash as its request hash, `{holder, until}` as its answer.
+select is(pg_temp.m(pg_temp.s('LEASE_EXPIRED_DELETE_SQL'), :'sys', array['mintLeaseRequestConfirmation',
+  'test-k-9301', '2001-01-01T12:00:00Z']), '0'::jsonb, 'LEASE_EXPIRED_DELETE_SQL: no lease on the key yet');
+select is(pg_temp.m(pg_temp.s('LEASE_INSERT_SQL'), :'sys', array['mintLeaseRequestConfirmation',
+  'test-k-9301', repeat('a', 64), '{"holder": "00000000-0000-4000-8000-0000000d9301", "until": "2001-01-01T12:01:00Z"}',
+  '2001-01-01T12:00:00Z']), '[{"method": "mintLeaseRequestConfirmation"}]'::jsonb,
+  'LEASE_INSERT_SQL takes the lease on a key with none');
+select is(pg_temp.m(pg_temp.s('LEASE_INSERT_SQL'), :'sys', array['mintLeaseRequestConfirmation',
+  'test-k-9301', repeat('b', 64), '{"holder": "00000000-0000-4000-8000-0000000d9302", "until": "2001-01-01T12:01:30Z"}',
+  '2001-01-01T12:00:30Z']), '[]'::jsonb, 'LEASE_INSERT_SQL: refused (nothing taken) while another holder''s lease is there');
+select is(pg_temp.m(pg_temp.s('LEASE_EXPIRED_DELETE_SQL'), :'sys', array['mintLeaseRequestConfirmation',
+  'test-k-9301', '2001-01-01T12:00:59Z']), '0'::jsonb, 'LEASE_EXPIRED_DELETE_SQL: a lease before its until stays');
+select is(pg_temp.m(pg_temp.s('LEASE_RELEASE_SQL'), :'sys', array['mintLeaseRequestConfirmation',
+  'test-k-9301', repeat('b', 64)]), '[]'::jsonb, 'LEASE_RELEASE_SQL: another holder''s hash lets nothing go');
+select is(pg_temp.m(pg_temp.s('LEASE_EXPIRED_DELETE_SQL'), :'sys', array['mintLeaseRequestConfirmation',
+  'test-k-9301', '2001-01-01T12:01:00Z']), '1'::jsonb, 'LEASE_EXPIRED_DELETE_SQL: a lease at its until gives way (a crashed holder''s)');
+select is(pg_temp.m(pg_temp.s('LEASE_INSERT_SQL'), :'sys', array['mintLeaseRequestConfirmation',
+  'test-k-9301', repeat('b', 64), '{"holder": "00000000-0000-4000-8000-0000000d9302", "until": "2001-01-01T12:02:00Z"}',
+  '2001-01-01T12:01:00Z']), '[{"method": "mintLeaseRequestConfirmation"}]'::jsonb,
+  'and another call takes it over');
+select is(pg_temp.m(pg_temp.s('LEASE_RELEASE_SQL'), :'sys', array['mintLeaseRequestConfirmation',
+  'test-k-9301', repeat('a', 64)]), '[]'::jsonb, 'LEASE_RELEASE_SQL: the old holder can no longer let it go');
+select is(pg_temp.m(pg_temp.s('LEASE_RELEASE_SQL'), :'sys', array['mintLeaseRequestConfirmation',
+  'test-k-9301', repeat('b', 64)]), '[{"method": "mintLeaseRequestConfirmation"}]'::jsonb,
+  'LEASE_RELEASE_SQL: its holder lets go');
+select is(pg_temp.m(pg_temp.s('LEASE_INSERT_SQL'), :'as_a', array['mintLeaseRequestConfirmation',
+  'test-k-9302', repeat('c', 64), '{"holder": "00000000-0000-4000-8000-0000000d9303", "until": "2001-01-01T12:01:00Z"}',
+  '2001-01-01T12:00:00Z']), '"42501"'::jsonb, 'LEASE_INSERT_SQL: never as a customer (system only)');
+select is(pg_temp.m(pg_temp.s('LEASE_INSERT_SQL'), :'sys', array['mintLeaseRequestBookingConfirmation',
+  'test-k-9302', repeat('c', 64), '{"holder": "00000000-0000-4000-8000-0000000d9303", "until": "2001-01-01T12:01:00Z"}',
+  '2001-01-01T12:00:00Z']) || pg_temp.m(pg_temp.s('LEASE_RELEASE_SQL'), :'as_a', array['mintLeaseRequestBookingConfirmation',
+  'test-k-9302', repeat('c', 64)]) || pg_temp.m(pg_temp.s('LEASE_EXPIRED_DELETE_SQL'), :'as_a', array['mintLeaseRequestBookingConfirmation',
+  'test-k-9302', '2001-02-01T00:00:00Z']), '[{"method": "mintLeaseRequestBookingConfirmation"}, 0]'::jsonb,
+  'LEASE_RELEASE_SQL and LEASE_EXPIRED_DELETE_SQL delete nothing as a customer');
+select is(pg_temp.m(pg_temp.s('KEYED_INSERT_SQL'), :'sys', array['requestConfirmation', 'test-k-9303',
+  repeat('d', 64), '{"status": "AWAITING_PAYMENT", "until": "2001-01-01T00:00:00Z"}', '2001-01-01T00:00:00Z'])
+  || pg_temp.m(pg_temp.s('LEASE_RELEASE_SQL'), :'sys', array['requestConfirmation', 'test-k-9303', repeat('d', 64)])
+  || pg_temp.m(pg_temp.s('LEASE_EXPIRED_DELETE_SQL'), :'sys', array['requestConfirmation', 'test-k-9303',
+  '2001-02-01T00:00:00Z']), '[1, 0]'::jsonb,
+  'the lease statements never delete a keyed answer (only `mintLease` rows)');
+select pg_temp.m(pg_temp.s('KEYED_LINK_DELETE_SQL'), :'sys', array['2001-02-01T00:00:00Z', '1000']) as purged \gset
+select is((select count(*)::int from orders.idempotency where idempotency_key = 'test-k-9302'), 1,
+  'KEYED_LINK_DELETE_SQL (the D-164 purge) never takes a lease');
+select ok(pg_temp.m(pg_temp.s('KEYED_DELETE_SQL'), :'sys', array['2001-01-02T00:00:00Z', '1000'])
+  @> '[{"method": "mintLeaseRequestBookingConfirmation"}, {"method": "requestConfirmation"}]'::jsonb,
+  'KEYED_DELETE_SQL (the 30-day retention) deletes a stale lease left by a crash with the old answers');
 select is(pg_temp.m(pg_temp.s('PROCESSED_SQL'), :'sys', array[:'evt']), '[]'::jsonb,
   'PROCESSED_SQL: an event not handled yet');
 
