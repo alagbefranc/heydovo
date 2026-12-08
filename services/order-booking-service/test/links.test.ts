@@ -4,11 +4,13 @@ import {
   walletPaymentsEvents,
   walletPaymentsMethods,
 } from "@heydovo/contracts";
-import { backoffMs, retryPolicy } from "@heydovo/sdk";
-import { describe, expect, it } from "vitest";
+import { backoffMs, retryPolicy, RpcError, RpcOutcomeUnknownError } from "@heydovo/sdk";
+import type { InjectedFailure } from "@heydovo/sdk/testing";
+import { describe, expect, it, vi } from "vitest";
 
 import { requestHash } from "../src/deps";
-import { LEASE_MS, leaseMethod, MINT_TIMEOUT_MS } from "../src/lease";
+import { LEASE_MS, leaseMethod, MINT_TIMEOUT_MS, underLease } from "../src/lease";
+import { refuse } from "../src/refuse";
 import type { Store } from "../src/store";
 import { sha256Hex } from "../src/summary";
 import {
@@ -297,11 +299,14 @@ describe("requestConfirmation (D-164): no link stored, a repeat re-mints it", ()
     t.fakes.auth.failNext("createSecureLink", { code: "UNAVAILABLE" });
     t.fakes.auth.failNext("createSecureLink", { code: "UNAVAILABLE" });
     expect((await refusal(t.h.requestConfirmation(input, meta()))).code).toBe("UNAVAILABLE");
+    // An unknown outcome holds the key's mint lease to its end (D-164 amended): wait it out.
+    t.advance(LEASE_MS);
     t.fakes.auth.failNext("createSecureLink", "transport");
     t.fakes.auth.failNext("createSecureLink", "transport");
     expect((await refusal(t.h.requestConfirmation(input, meta()))).code).toBe("UNAVAILABLE");
     expect(JSON.stringify(t.order(d.draftId))).toBe(row);
     expect(JSON.stringify(storedOf(t, "requestConfirmation", input.idempotencyKey))).toBe(kept);
+    t.advance(LEASE_MS);
     expect(await t.h.requestConfirmation(input, meta())).toEqual(first);
   });
 
@@ -452,6 +457,8 @@ describe("requestBookingConfirmation (D-164)", () => {
     t.fakes.wallet.failNext("createPaymentLink", { code: "UNAVAILABLE" });
     expect((await refusal(t.h.requestBookingConfirmation(input, meta()))).code).toBe("UNAVAILABLE");
     expect(JSON.stringify(booking(t, d.draftId))).toBe(row);
+    // An unknown outcome holds the key's mint lease to its end (D-164 amended): wait it out.
+    t.advance(LEASE_MS);
     expect(await t.h.requestBookingConfirmation(input, meta())).toEqual(first);
   });
 
@@ -645,6 +652,8 @@ describe("requestExtraConfirmation (D-164)", () => {
     t.fakes.auth.failNext("createSecureLink", { code: "UNAVAILABLE" });
     expect((await refusal(t.h.requestExtraConfirmation(input, meta()))).code).toBe("UNAVAILABLE");
     expect(JSON.stringify(t.order(d.draftId))).toBe(row);
+    // An unknown outcome holds the key's mint lease to its end (D-164 amended): wait it out.
+    t.advance(LEASE_MS);
     expect(await t.h.requestExtraConfirmation(input, meta())).toEqual(first);
   });
 
@@ -792,6 +801,38 @@ describe("the mint lease (D-164, amended): one mint at a time per confirm key", 
     return held.asked;
   };
 
+  /** Counts the mints of `fake` from now on; `called(n)` settles once the n-th has started. */
+  function watchMints(t: T, fake: "auth" | "wallet") {
+    const stub = t.fakes[fake].stub;
+    const name = fake === "auth" ? "createSecureLink" : "createPaymentLink";
+    const original = must(stub[name]);
+    let asked = 0;
+    const waiting: { n: number; go: () => void }[] = [];
+    stub[name] = (input, m) => {
+      asked += 1;
+      for (const w of waiting) if (w.n === asked) w.go();
+      return original(input, m);
+    };
+    return {
+      asked: () => asked,
+      called: (n: number) =>
+        asked >= n
+          ? Promise.resolve()
+          : new Promise<void>((go) => {
+              waiting.push({ n, go });
+            }),
+    };
+  }
+  /** Outcomes after which a mint may still land downstream (D-164 amended). */
+  const UNKNOWN_OUTCOMES = ["timeout", "transport", { code: "UNAVAILABLE" }] as const;
+  /** Both tries of the next mint fail so (the client tries a keyed write once more, packages/sdk). */
+  function failMintTwice(t: T, fake: "auth" | "wallet", failure: InjectedFailure) {
+    for (let i = 0; i < 2; i++) {
+      if (fake === "auth") t.fakes.auth.failNext("createSecureLink", failure);
+      else t.fakes.wallet.failNext("createPaymentLink", failure);
+    }
+  }
+
   /** The leases left in the key table: `[method:key, holder hash]`. */
   const leases = (t: T) =>
     [...t.memory.state.keyed]
@@ -881,33 +922,110 @@ describe("the mint lease (D-164, amended): one mint at a time per confirm key", 
         ]);
       });
 
-      it("let go after a failed mint, a first YES's and a repeat's: the next call mints", async () => {
-        const t = setup();
-        const { input, call } = await c.ready(t);
-        const mints = countMints(t, c.fake);
-        // Twice: the client tries a keyed write once more (packages/sdk).
-        const failTwice = () => {
-          for (let i = 0; i < 2; i++) {
-            if (c.fake === "auth") {
-              t.fakes.auth.failNext("createSecureLink", { code: "UNAVAILABLE" });
-            } else {
-              t.fakes.wallet.failNext("createPaymentLink", { code: "UNAVAILABLE" });
+      it("an unknown outcome (every try timed out, a broken connection, UNAVAILABLE) holds the lease to its end, a first YES's and a repeat's: within LEASE_MS the next call mints nothing; after, it mints", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        try {
+          for (const failure of UNKNOWN_OUTCOMES) {
+            for (const repeat of [false, true]) {
+              const t = setup();
+              const { input, call } = await c.ready(t);
+              if (repeat) await call(input);
+              const mints = watchMints(t, c.fake);
+              failMintTwice(t, c.fake, failure);
+              const failed = refusal(call(input));
+              if (failure === "timeout") {
+                // Each try waits MINT_TIMEOUT_MS for an answer that never comes.
+                await mints.called(1);
+                await vi.advanceTimersByTimeAsync(MINT_TIMEOUT_MS);
+                await mints.called(2);
+                await vi.advanceTimersByTimeAsync(MINT_TIMEOUT_MS);
+              }
+              expect(
+                (await failed).code,
+                `${JSON.stringify(failure)} repeat=${String(repeat)}`,
+              ).toBe("UNAVAILABLE");
+              expect(mints.asked()).toBe(2);
+              // Held: the mint may still land downstream.
+              expect(leases(t)).toHaveLength(1);
+              t.advance(LEASE_MS - 1);
+              expect((await refusal(call(input))).code).toBe("UNAVAILABLE");
+              expect(mints.asked()).toBe(2);
+              t.advance(1);
+              expect(await call(input)).toMatchObject({ status: "AWAITING_PAYMENT" });
+              expect(mints.asked()).toBe(3);
+              expect(leases(t)).toEqual([]);
             }
           }
-        };
-        failTwice();
-        expect((await refusal(call(input))).code).toBe("UNAVAILABLE");
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+
+      it("a known outcome lets go at once, a first YES's and a repeat's: a definite refusal, then the next call mints straight away", async () => {
+        // A first YES refused for good with the key still usable: the same YES mints at once.
+        const t = setup();
+        const { input, call } = await c.ready(t);
+        const mints = watchMints(t, c.fake);
+        if (c.fake === "auth") {
+          t.fakes.auth.failNext("createSecureLink", { code: "PIN_LOCKED" });
+          expect((await refusal(call(input))).code).toBe("PIN_LOCKED");
+        } else {
+          t.fakes.wallet.failNext("createPaymentLink", { code: "FORBIDDEN" });
+          expect((await refusal(call(input))).code).toBe("UNAVAILABLE");
+        }
         expect(leases(t)).toEqual([]);
-        await call(input);
-        expect(mints()).toBe(3);
-        failTwice();
-        expect((await refusal(call(input))).code).toBe("UNAVAILABLE");
+        expect(await call(input)).toMatchObject({ status: "AWAITING_PAYMENT" });
+        expect(mints.asked()).toBe(2);
+        // A repeat whose link can no longer be minted: INVALID_TRANSITION, let go at once.
+        if (c.fake === "auth") {
+          t.fakes.auth.failNext("createSecureLink", { code: "IDEMPOTENCY_KEY_REUSED" });
+        } else {
+          t.fakes.wallet.failNext("createPaymentLink", { code: "LINK_EXPIRED" });
+        }
+        expect((await refusal(call(input))).code).toBe("INVALID_TRANSITION");
         expect(leases(t)).toEqual([]);
-        await call(input);
-        expect(mints()).toBe(6);
+        expect(await call(input)).toMatchObject({ status: "AWAITING_PAYMENT" });
+        expect(mints.asked()).toBe(4);
+
+        // A first YES whose link under the summary's key can no longer be minted: SUMMARY_CHANGED.
+        const u = setup();
+        const terminal = await c.ready(u);
+        if (c.fake === "auth") {
+          u.fakes.auth.failNext("createSecureLink", { code: "IDEMPOTENCY_KEY_REUSED" });
+        } else {
+          u.fakes.wallet.failNext("createPaymentLink", { code: "LINK_EXPIRED" });
+        }
+        expect((await refusal(terminal.call(terminal.input))).code).toBe("SUMMARY_CHANGED");
+        expect(leases(u)).toEqual([]);
       });
     });
   }
+
+  it("what holds the lease after a failed mint: the sdk's unknown outcome and a remote UNAVAILABLE; a definite refusal, our own refusal or a local error lets go", async () => {
+    for (const [error, held] of [
+      [new RpcOutcomeUnknownError("auth-security-service.createSecureLink", "k"), true],
+      [new RpcError("wallet-payments-service.createPaymentLink", "UNAVAILABLE", 503), true],
+      [
+        new RpcError("auth-security-service.createSecureLink", "IDEMPOTENCY_KEY_REUSED", 409),
+        false,
+      ],
+      [new RpcError("wallet-payments-service.createPaymentLink", "LINK_EXPIRED", 410), false],
+      [refuse("SUMMARY_CHANGED"), false],
+      [refuse("UNAVAILABLE"), false],
+      [new Error("a local failure, before or after the mint (the database)"), false],
+    ] as const) {
+      const t = setup();
+      const k = {
+        method: "requestConfirmation",
+        key: key("k"),
+        hash: "a".repeat(64),
+        now: t.now,
+        recorded: false,
+      };
+      await expect(underLease(t.deps, k, true, () => Promise.reject(error))).rejects.toBe(error);
+      expect(leases(t), error.message).toHaveLength(held ? 1 : 0);
+    }
+  });
 
   it("let go after every other failure of a first YES: a refusal, the summary closed, the check at the commit", async () => {
     const t = setup();

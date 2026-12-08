@@ -1,3 +1,5 @@
+import { RpcError, RpcOutcomeUnknownError } from "@heydovo/sdk";
+
 import { SYSTEM } from "./deps";
 import type { Deps, Key } from "./deps";
 import { refuse } from "./refuse";
@@ -74,6 +76,18 @@ async function takeLease(
   return lease;
 }
 
+/**
+ * Whether a failed mint may still land downstream (D-164 amended, the coordinator's reading of
+ * "Fix it now"): the sdk's unknown outcome (every try timed out, the connection broke, or the
+ * service answered INTERNAL_ERROR or a code its contract does not name), or auth-security's or the
+ * wallet's UNAVAILABLE. The mint is the only call to another service made under the lease, so any
+ * other failure is a known outcome: a definite refusal (IDEMPOTENCY_KEY_REUSED, LINK_EXPIRED, the
+ * PIN codes), our own refusal (INVALID_TRANSITION, SUMMARY_CHANGED) or a local error.
+ */
+export const outcomeUnknown = (error: unknown): boolean =>
+  error instanceof RpcOutcomeUnknownError ||
+  (error instanceof RpcError && error.code === "UNAVAILABLE");
+
 /** Lets go of the lease; true when it was still ours (nobody took it over meanwhile). */
 const release = (deps: Pick<Deps, "store">, lease: Lease): Promise<boolean> =>
   deps.store.tx(
@@ -84,10 +98,13 @@ const release = (deps: Pick<Deps, "store">, lease: Lease): Promise<boolean> =>
 
 /**
  * Runs a mint (`work`: the mint, and for a first YES the commit of its answer) under the key's
- * lease, and lets go after it, whatever happened. A lease no longer ours when we let go (ours
- * outlived its `until` and another call took it over, which may have minted after us) answers
- * UNAVAILABLE in place of a link that may be dead; the other call's lease is left alone. A failure
- * to let go is not ours to report: the lease simply ends at its `until`.
+ * lease. After a known outcome (a link answered, a definite refusal, a local error) it lets go at
+ * once. After an unknown one (`outcomeUnknown`) it keeps the lease to its `until`, so a mint still
+ * in flight downstream can never land after a newer one: the key's links wait at most LEASE_MS.
+ * A lease no longer ours when we let go (ours outlived its `until` and another call took it over,
+ * which may have minted after us) answers UNAVAILABLE in place of a link that may be dead; the
+ * other call's lease is left alone. A failure to let go is not ours to report: the lease simply
+ * ends at its `until`.
  */
 export async function underLease<T>(
   deps: Pick<Deps, "store" | "now">,
@@ -100,7 +117,7 @@ export async function underLease<T>(
   try {
     out = await work();
   } catch (error) {
-    await release(deps, lease).catch(() => false);
+    if (!outcomeUnknown(error)) await release(deps, lease).catch(() => false);
     throw error;
   }
   if (!(await release(deps, lease).catch(() => false))) throw refuse("UNAVAILABLE");
