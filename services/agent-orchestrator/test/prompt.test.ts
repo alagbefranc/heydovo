@@ -72,6 +72,9 @@ describe("prompt assembly", () => {
     expect(rule).toMatch(
       /slot_taken[^\n]*free times the tool gives[^\n]*'when'[^\n]*create_booking_draft with the same pro and service and its 'at'/,
     );
+    // Taken by another booking, or started since the summary: not "just taken" (review nit).
+    expect(rule).toMatch(/slot_taken, the time is no longer available/);
+    expect(rule).not.toMatch(/just taken/);
     expect(rule).toMatch(
       /pro_unavailable[^\n]*this pro can't take the job right now[^\n]*search_services/,
     );

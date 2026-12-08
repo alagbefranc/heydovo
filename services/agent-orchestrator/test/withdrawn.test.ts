@@ -13,8 +13,9 @@ import type { UserProfile } from "../src/types";
 import { HASH, silentLog, withSummary } from "./helpers";
 
 /**
- * A summary that can no longer go ahead at the yes (docs/PENDING.md, agent-orchestrator CLAUDE.md
- * "Open"): order-booking refuses the confirmation because the booking's time was taken meanwhile
+ * A summary that can no longer go ahead at the yes (docs/PENDING.md; this folder's CLAUDE.md, "A
+ * summary that can't go ahead at the yes"): order-booking refuses the confirmation because the
+ * booking's time was taken meanwhile
  * (SLOT_TAKEN), the store or pro is closed (VENDOR_CLOSED) or an item is gone (OUT_OF_STOCK). These
  * used to end the yes in `error.generic` with the summary still waiting. Now the summary is
  * withdrawn (no later yes approves it), nothing is texted by our code, and the model is told what
@@ -48,14 +49,36 @@ const SLOTS = [-1, 26, 50, 74, 98].map((h) => ({
 const refused = (method: string, code: string) =>
   new RpcError(`order-booking-service.${method}`, code, 409);
 
-/** order-booking refusing every confirmation with `error`; each call recorded. */
-function refusingOrders(error: Error) {
+/**
+ * order-booking refusing every confirmation with `error`, each call recorded; its `getStatus`
+ * gives the draft as order-booking keeps it after such a refusal (still SUMMARY_SHOWN).
+ */
+function refusingOrders(error: Error, refType: "order" | "booking" = "order") {
   const calls: unknown[] = [];
+  const statusCalls: string[] = [];
   const refuse = (input: unknown) => {
     calls.push(input);
     return Promise.reject(error);
   };
-  return { calls, client: { requestConfirmation: refuse, requestBookingConfirmation: refuse } };
+  return {
+    calls,
+    statusCalls,
+    client: {
+      requestConfirmation: refuse,
+      requestBookingConfirmation: refuse,
+      getStatus: (input: { refId: string }) => {
+        statusCalls.push(input.refId);
+        return Promise.resolve({
+          refType,
+          refId: input.refId,
+          ref: refType === "order" ? "D4830" : "B4830",
+          status: "SUMMARY_SHOWN",
+          vendorName: refType === "order" ? "Real Store" : "Fix-It",
+          timeline: [],
+        });
+      },
+    },
+  };
 }
 
 /** vendor-service's free slots for a trade, each call recorded; or failing. */
@@ -248,6 +271,37 @@ describe("the store, the pro or an item gone at the yes", () => {
   });
 });
 
+describe("after the withdrawal, the model's own confirm call for that draft (review L3)", () => {
+  for (const [refType, tool, method, code] of [
+    ["booking", "confirm_booking", "requestBookingConfirmation", "SLOT_TAKEN"],
+    ["order", "confirm_order", "requestConfirmation", "VENDOR_CLOSED"],
+  ] as const) {
+    it(`a ${refType} withdrawn on ${code}: no_summary_for_this_draft from either confirm tool, and no further confirmation asked`, async () => {
+      const { state, draft } = refType === "booking" ? bookingSummary() : withSummary(NOW - 60_000);
+      const orders = refusingOrders(refused(method, code), refType);
+      const services = { orders: orders.client, vendor: availability().client };
+      await confirm(tool, draft, context(state, services));
+      expect(state.pending).toBeUndefined();
+      expect(orders.calls).toHaveLength(1);
+
+      // The model calls a confirm tool for the withdrawn draft in a later message: order-booking
+      // still holds it at SUMMARY_SHOWN, which is not a summary waiting here.
+      for (const again of ["confirm_booking", "confirm_order"]) {
+        const later = {
+          ...context(state, services),
+          message: { ...context(state, {}).message, seq: 4 },
+        };
+        const out = await confirm(again, draft, later);
+        expect(out.result, again).toEqual({ ok: false, error: "no_summary_for_this_draft" });
+        expect(later.outgoing, again).toEqual([]);
+      }
+      expect(orders.calls).toHaveLength(1);
+      expect(orders.statusCalls).toHaveLength(2);
+      expect(state.pending).toBeUndefined();
+    });
+  }
+});
+
 describe("the consent fast path: a chat yes that meets a taken time", () => {
   it("keeps the confirm step, withdraws the summary and lets the model answer with the free times, never error.generic", async () => {
     const { state, draft } = bookingSummary();
@@ -262,7 +316,7 @@ describe("the consent fast path: a chat yes that meets a taken time", () => {
             seen.push(request);
             return Promise.resolve({
               kind: "ok",
-              content: "That time was just taken. Want one of the other free times?",
+              content: "That time is no longer available. Want one of the other free times?",
               toolCalls: undefined,
               model: "test",
               usage: { promptTokens: 1, completionTokens: 1 },

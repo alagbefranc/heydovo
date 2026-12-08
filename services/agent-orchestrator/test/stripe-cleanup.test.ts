@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { cancelIntents, recordingIntents } from "./integration/stripe-cleanup";
+import { cancelIntents, recordingIntents, unrecorded } from "./integration/stripe-cleanup";
 
 /**
  * The clean-up of test/integration's Stripe test payments (docs/PENDING.md: each run left
@@ -83,6 +83,33 @@ describe("recording the PaymentIntents this run creates", () => {
       await stripe(new Request(`${API}/v1/payment_intents`, { method: "POST", body: "amount=1" }));
     }
     expect(recorded).toEqual([]);
+  });
+});
+
+describe("the wiring check: the recorder is still on the wallet's outbound", () => {
+  // In a run with a Stripe test key, the PaymentIntents the wallet's own database names (its link
+  // rows) must all have been recorded at the gate; global-setup.ts fails the run otherwise.
+  it("link tests ran (the wallet made PaymentIntents) and none was recorded: every one is named", () => {
+    expect(unrecorded(["pi_a1", "pi_b2", "pi_a1"], [])).toEqual(["pi_a1", "pi_b2"]);
+  });
+
+  it("one the gate missed is named, even when others were recorded", () => {
+    expect(unrecorded(["pi_a1", "pi_b2"], ["pi_a1"])).toEqual(["pi_b2"]);
+  });
+
+  it("all recorded, or no link test ran (a subset of the files): nothing named", () => {
+    expect(unrecorded(["pi_a1"], ["pi_a1", "pi_c3"])).toEqual([]);
+    expect(unrecorded([], [])).toEqual([]);
+  });
+
+  it("an id with an underscore, which the wallet stores, is recorded like any other", async () => {
+    const recorded: string[] = [];
+    const stripe = recordingIntents(
+      () => Promise.resolve(json({ id: "pi_3Mt_x9", livemode: false })),
+      (id) => recorded.push(id),
+    );
+    await stripe(new Request(`${API}/v1/payment_intents`, { method: "POST", body: "amount=1" }));
+    expect(recorded).toEqual(["pi_3Mt_x9"]);
   });
 });
 

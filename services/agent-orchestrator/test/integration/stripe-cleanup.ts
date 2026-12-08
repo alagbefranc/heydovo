@@ -15,8 +15,11 @@
 
 export type StripeOutbound = (request: Request) => Promise<Response>;
 
-/** A PaymentIntent id as Stripe writes it: nothing else is ever put in a path. */
-const INTENT_ID = /^pi_[A-Za-z0-9]{1,250}$/;
+/**
+ * A PaymentIntent id as Stripe writes it and the wallet stores it (its `StripeId`, migration
+ * 0035): nothing else is ever put in a path.
+ */
+const INTENT_ID = /^pi_[A-Za-z0-9_]{1,250}$/;
 
 /** The states in which Stripe cancels a PaymentIntent: nothing paid, at most authorised. */
 const WAITING = new Set([
@@ -46,6 +49,18 @@ export function recordingIntents(
     }
     return response;
   };
+}
+
+/**
+ * The wiring check (review L1): the PaymentIntents the wallet's own database names (`made`, its
+ * link rows) that the gate never recorded. In a run with a Stripe test key, any one means the
+ * recorder is no longer on the wallet's outbound (an edit unwrapped it), so global-setup.ts fails
+ * the run. Read from the database rather than from which test files ran, so a run of a subset of
+ * the files, which made no link, is not an alarm.
+ */
+export function unrecorded(made: Iterable<string>, recorded: Iterable<string>): string[] {
+  const seen = new Set(recorded);
+  return [...new Set(made)].filter((id) => !seen.has(id));
 }
 
 export interface Cancelled {

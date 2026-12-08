@@ -11,7 +11,7 @@ import {
   stripeOutbound,
   stripeTestKey,
 } from "../../../order-booking-service/test/bindings/stripe-gate";
-import { cancelIntents } from "./stripe-cleanup";
+import { cancelIntents, unrecorded } from "./stripe-cleanup";
 
 /**
  * The real stack for test/integration (no fakes, D-126), as catalogue-quotes-service's:
@@ -140,25 +140,25 @@ function docker(args: string[], env?: NodeJS.ProcessEnv): string {
 }
 
 /**
- * Cancels the PaymentIntents this run made in Stripe's test mode (the ids recorded in `file`), by
- * those ids only, through order-booking's gate: the test key only (`sk_test_`), the owner's test
- * account and test mode checked before any write, every answer `livemode: false`. Counts only are
- * printed, never an id or the key. A failure is reported and never fails the run (as the wallet's
- * own clean-up).
+ * Cancels the PaymentIntents this run made in Stripe's test mode, by those ids only, through
+ * order-booking's gate: the test key only (`sk_test_`), the owner's test account and test mode
+ * checked before any write, every answer `livemode: false`. The ids are the ones recorded at the
+ * gate (`file`) and, in case the recorder missed any, the ones the wallet's own link rows name
+ * (`walletIntents`). Without a key the wallet reached no Stripe and nothing is asked. Counts only
+ * are printed, never an id or the key. A cancel that fails is reported and never fails the run (as
+ * the wallet's own clean-up); an id the wallet made that the gate never recorded fails it (review
+ * L1): the recorder is no longer on the wallet's outbound.
  */
-async function cancelRunIntents(file: string): Promise<void> {
-  const ids = existsSync(file)
+async function cancelRunIntents(file: string, walletIntents: () => string[]): Promise<void> {
+  const key = stripeTestKey(process.env);
+  if (key === undefined) return;
+  const recorded = existsSync(file)
     ? readFileSync(file, "utf8")
         .split("\n")
         .filter((line) => line !== "")
     : [];
-  if (ids.length === 0) return;
-  const key = stripeTestKey(process.env);
-  if (key === undefined) {
-    process.stderr.write("\n[agent-orchestrator integration] Stripe test payments left: no key\n");
-    return;
-  }
-  const out = await cancelIntents(ids, stripeOutbound(key));
+  const missed = unrecorded(walletIntents(), recorded);
+  const out = await cancelIntents([...recorded, ...missed], stripeOutbound(key));
   process.stdout.write(
     `\n[agent-orchestrator integration] Stripe test PaymentIntents this run made: ${String(out.made)}; ` +
       `cancelled ${String(out.cancelled)}, already closed ${String(out.left)}, failed ${String(out.failed)}\n`,
@@ -166,6 +166,12 @@ async function cancelRunIntents(file: string): Promise<void> {
   if (out.failed > 0) {
     process.stderr.write(
       `[agent-orchestrator integration] ${String(out.failed)} Stripe test PaymentIntent(s) could not be cancelled\n`,
+    );
+  }
+  if (missed.length > 0) {
+    throw new Error(
+      `${String(missed.length)} Stripe test PaymentIntent(s) the wallet made were never recorded at the ` +
+        "Stripe gate: the wallet's outbound in vitest.integration.config.ts must go through recordingIntents",
     );
   }
 }
@@ -182,6 +188,9 @@ export default function setup(project: TestProject): () => Promise<void> {
   writeFileSync(counter, "");
   const stripeIntents = join(work, "stripe-payment-intents");
   writeFileSync(stripeIntents, "");
+  // The PaymentIntents the wallet's link rows name, read as the image's superuser before the
+  // database goes (set once the database is up).
+  let walletIntents = (): string[] => [];
   const cleanup = () => {
     const calls = existsSync(counter)
       ? execFileSync("wc", ["-l", counter], { encoding: "utf8" }).trim().split(/\s+/)[0]
@@ -244,6 +253,22 @@ export default function setup(project: TestProject): () => Promise<void> {
       stdio: "pipe",
       timeout: LIMIT_MS,
     });
+    walletIntents = () =>
+      execFileSync(
+        "psql",
+        [
+          "-X",
+          "-q",
+          "-At",
+          "-v",
+          "ON_ERROR_STOP=1",
+          "-c",
+          "select payment_intent_id from wallet.payment_links where payment_intent_id is not null",
+        ],
+        { env: { ...env, PGUSER: "supabase_admin" }, encoding: "utf8", timeout: 60_000 },
+      )
+        .split("\n")
+        .filter((line) => line !== "");
     const pw = {
       messaging: hex(16),
       agent: hex(16),
@@ -550,7 +575,7 @@ export default function setup(project: TestProject): () => Promise<void> {
   // The run's test payments first (their file is in `work`), then the database and the files.
   return async () => {
     try {
-      await cancelRunIntents(stripeIntents);
+      await cancelRunIntents(stripeIntents, walletIntents);
     } finally {
       cleanup();
     }
