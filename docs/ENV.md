@@ -112,7 +112,7 @@ Kinds: **secret** (encrypted Worker secret / Secrets Store), **var** (plain Wran
 | | TO_MESSAGING_GATEWAY, TO_USER_SERVICE | binding | Queue producers to those inboxes for the outbox publisher (`message.send`, `privacy.erasure_completed`; step 17, wrangler.jsonc) |
 | | EMAIL_FROM_ADDRESSES | var | receipts@, vendors@, security@, no-reply@heydovo.com (not read yet: step 17 fixes the senders in `packages/contracts` `EMAIL_SENDERS`) |
 | | VAPID_PUBLIC_KEY | var | Web Push (RFC 8292): our P-256 public key, uncompressed, base64url; the portals subscribe with it. The owner's to make and set per environment (never in the repo; staging's pair is staging only, D-130 item 3). All three VAPID values or none: without them no push is sent |
-| | VAPID_PRIVATE_KEY | secret | Web Push: that key's private scalar `d`, base64url. The owner's to set (`wrangler secret put`); never committed, logged or shared with another Worker |
+| | VAPID_PRIVATE_KEY | secret | Web Push: that key's private key, PKCS#8, base64url (src/config.ts checks the shape). The owner's to set (`wrangler secret put`); never committed, logged or shared with another Worker |
 | | VAPID_SUBJECT | var | Web Push: the contact the push services may use, `mailto:` or `https:` (proposed `mailto:` an ops address [CONFIRM]); the owner's to set |
 | reviews-disputes-service | EVIDENCE_BUCKET | binding | R2, private |
 | | EVIDENCE_COPIES | binding | r2-backup's `EvidenceCopiesApi` (docs/CONTRACTS.md; D-061): erases the backup copies of deleted evidence |
