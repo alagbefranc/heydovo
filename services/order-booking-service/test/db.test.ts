@@ -58,7 +58,7 @@ const order = () =>
 
 describe("the data module", () => {
   it("pgTAP 29 and 33 run every statement verbatim as svc_orders_app", () => {
-    expect(STATEMENTS.length).toBe(28);
+    expect(STATEMENTS.length).toBe(31);
     for (const [name, sql] of STATEMENTS) {
       expect(pgtap.includes(`('${name}', $sql$${sql}$sql$)`), name).toBe(true);
     }
@@ -218,6 +218,35 @@ describe("the data module", () => {
       db.KEYED_INSERT_SQL,
       db.KEY_ROLLBACK,
     ]);
+  });
+
+  it("a mint lease (D-164 amended): an expired one deleted first, then ours unless another's is there, both on the database's clock; let go only by its holder's hash", async () => {
+    const taken = recorder(undefined, { [db.LEASE_INSERT_SQL]: [{ method: "mintLease" }] });
+    expect(
+      await postgresTx(await taken.connect()).takeLease("mintLease", "k", "a".repeat(64), 240_000),
+    ).toBe(true);
+    // No time and no holder from the Worker: the statements use the database's clock, and only
+    // the holder's hash is stored.
+    expect(taken.queries).toEqual([
+      { text: db.LEASE_EXPIRED_DELETE_SQL, values: ["mintLease", "k"] },
+      { text: db.LEASE_INSERT_SQL, values: ["mintLease", "k", "a".repeat(64), 240_000] },
+    ]);
+    // Nothing came back: another holder's live lease is there.
+    const held = recorder();
+    expect(
+      await postgresTx(await held.connect()).takeLease("mintLease", "k", "a".repeat(64), 240_000),
+    ).toBe(false);
+    const ours = recorder(undefined, { [db.LEASE_RELEASE_SQL]: [{ method: "mintLease" }] });
+    expect(
+      await postgresTx(await ours.connect()).releaseLease("mintLease", "k", "a".repeat(64)),
+    ).toBe(true);
+    expect(ours.queries).toEqual([
+      { text: db.LEASE_RELEASE_SQL, values: ["mintLease", "k", "a".repeat(64)] },
+    ]);
+    const lost = recorder();
+    expect(
+      await postgresTx(await lost.connect()).releaseLease("mintLease", "k", "b".repeat(64)),
+    ).toBe(false);
   });
 
   it("locks a row only when asked, and keys under method:key", async () => {

@@ -86,7 +86,7 @@ export const staff = (
 export function setup() {
   let clock = START;
   const now = () => clock;
-  const memory = createMemoryStore();
+  const memory = createMemoryStore(now);
   const lines: string[] = [];
   const control = {
     products: new Map([

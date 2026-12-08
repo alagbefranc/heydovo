@@ -10,6 +10,8 @@ import type { MethodDef } from "@heydovo/contracts";
  *   wrong PIN or code twice toward a lock-out, or turn a success into LINK_USED or CODE_INCORRECT.
  *   `auth.checkSecretExposure` is one of these.
  * - Counted PIN checks (`verifyVaultPin`, D-156 item 9): never, for the same reason.
+ * - A call that says "never": no retry whatever the method (a try that timed out may still land
+ *   after a retry was answered; D-164: order-booking's link mints).
  */
 export interface RetryPolicy {
   /** How many more times the call may be sent after the first try. */
@@ -19,9 +21,10 @@ export interface RetryPolicy {
 /** The service whose every write moves or can move money (root CLAUDE.md, golden rule 7). */
 const MONEY_SERVICE = "wallet-payments-service";
 
-export type RetryChoice = "default" | "same-key-once";
+export type RetryChoice = "default" | "same-key-once" | "never";
 
 export function retryPolicy(def: MethodDef, choice: RetryChoice = "default"): RetryPolicy {
+  if (choice === "never") return { retries: 0 };
   if (def.kind === "read") return { retries: 2 };
   if (def.idempotency !== "key") return { retries: 0 };
   if (def.service === MONEY_SERVICE) return { retries: choice === "same-key-once" ? 1 : 0 };

@@ -2,8 +2,9 @@ import { orderBookingEvents } from "@heydovo/contracts";
 import type { BookingDraft, orderBookingMethods } from "@heydovo/contracts";
 import type { z } from "zod";
 
-import { claimKey, emit, keyed, recordKey, SYSTEM, unanswered } from "./deps";
+import { claimKey, emit, keyed, recordKey, SYSTEM } from "./deps";
 import type { Deps } from "./deps";
+import { linkKey, underLease } from "./lease";
 import { uuidv7 } from "./lib/ids";
 import { move } from "./machine";
 import { priceOrder } from "./money";
@@ -299,38 +300,49 @@ export async function requestBookingConfirmation(
             VENDOR_CLOSED: "VENDOR_CLOSED",
           }),
         );
-      await unanswered(deps, k);
-      const links = await paymentLinks(
-        deps,
-        booking,
-        booking.paymentPlan,
-        booking.summaryHash,
-        "order",
-        correlationId,
-        "booking",
-        () =>
-          withBooking(deps, booking.id, async (tx, locked) => {
-            // Only the summary whose link it was, if nothing moved it meanwhile.
-            if (locked.status === "SUMMARY_SHOWN" && locked.summaryHash === booking.summaryHash) {
-              await moveBooking(tx, deps.now, locked, "EXPIRED", "system", "link_expired");
-            }
-          }),
-      );
-      return withBooking(
-        deps,
-        booking.id,
-        async (tx, locked) => {
-          check(locked);
-          locked.paymentExpiresAt = new Date(links.expiresAt);
-          await moveBooking(tx, deps.now, locked, "AWAITING_PAYMENT", "user");
-          return recordLinks(tx, k, {
-            status: "AWAITING_PAYMENT" as const,
-            paymentPlan: locked.paymentPlan,
-            ...links,
-          });
+      // The link's mint lease (D-164 amended) from before the mint until the answer is recorded;
+      // under it, the booking must still be waiting for this summary's first answer.
+      const lease = {
+        link: linkKey(booking.id, "order", booking.summaryHash),
+        first: async (tx: Tx) => {
+          const now = await tx.booking(booking.id);
+          if (now?.status !== "SUMMARY_SHOWN") throw refuse("INVALID_TRANSITION");
+          if (now.summaryHash !== booking.summaryHash) throw refuse("SUMMARY_CHANGED");
         },
-        k,
-      );
+      };
+      return underLease(deps, k, lease, async () => {
+        const links = await paymentLinks(
+          deps,
+          booking,
+          booking.paymentPlan,
+          booking.summaryHash,
+          "order",
+          correlationId,
+          "booking",
+          () =>
+            withBooking(deps, booking.id, async (tx, locked) => {
+              // Only the summary whose link it was, if nothing moved it meanwhile.
+              if (locked.status === "SUMMARY_SHOWN" && locked.summaryHash === booking.summaryHash) {
+                await moveBooking(tx, deps.now, locked, "EXPIRED", "system", "link_expired");
+              }
+            }),
+        );
+        return withBooking(
+          deps,
+          booking.id,
+          async (tx, locked) => {
+            check(locked);
+            locked.paymentExpiresAt = new Date(links.expiresAt);
+            await moveBooking(tx, deps.now, locked, "AWAITING_PAYMENT", "user");
+            return recordLinks(tx, k, {
+              status: "AWAITING_PAYMENT" as const,
+              paymentPlan: locked.paymentPlan,
+              ...links,
+            });
+          },
+          k,
+        );
+      });
     },
     replay,
   );

@@ -166,6 +166,24 @@ describe("calling", () => {
     ]);
   });
 
+  it('never retries a call that says "never": a keyed write whose one try lost its connection is an unknown outcome', async () => {
+    const fake = createFake(auth, {
+      createSecureLink: () => validOutput("auth-security-service", "createSecureLink") as never,
+    });
+    fake.failNext("createSecureLink", "transport");
+    const client = createRpcClient(auth, fake.stub, {
+      caller: "order-booking-service",
+      methods: ["createSecureLink"],
+      ...fast,
+    });
+    const input = validInput("auth-security-service", "createSecureLink");
+    const error = await caught(
+      client.createSecureLink(input as never, { ...call, retry: "never" }),
+    );
+    expect(error).toBeInstanceOf(RpcOutcomeUnknownError);
+    expect(fake.calls).toHaveLength(1);
+  });
+
   it("retries another service's keyed write once, with the same input", async () => {
     const def = Object.values(orders).find(
       (d) => d.idempotency === "key" && d.callers.includes("agent-orchestrator"),

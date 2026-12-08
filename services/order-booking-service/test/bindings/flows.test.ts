@@ -266,6 +266,61 @@ describe("D-164: no link URL kept here, a repeat of the YES re-keys the PIN link
     expect(await t.statuses(d.draftId)).toEqual(["DRAFT", "SUMMARY_SHOWN", "AWAITING_PAYMENT"]);
   });
 
+  it("D-164 amended: a first YES whose PIN link under the summary's key was since voided: SUMMARY_CHANGED, the order EXPIRED", async () => {
+    const t = real();
+    const d = await draft(t, { fulfilment: "pickup" });
+    expect(d.paymentPlan.walletCents).toBeGreaterThan(0);
+    // An earlier attempt that never committed: the link made under our key at the real Worker,
+    // then voided (as a freeze or a newer link voids it; marked in auth-security's own table, its
+    // own role). Its URL never reached the customer, so voiding or expiry is how this happens.
+    await t.deps.clients.auth.createSecureLink(
+      {
+        purpose: "pin_approve",
+        userId: USER,
+        refType: "order",
+        refId: d.draftId,
+        amountCents: d.paymentPlan.walletCents,
+        summaryHash: d.summaryHash,
+        idempotencyKey: `${d.draftId}:order:pin:${d.summaryHash}`,
+      },
+      meta(),
+    );
+    const used = await authDb(
+      `update authsec.secure_links set used_at = now(), voided_at = now()
+       where purpose = 'pin_approve' and ref_id = $1::uuid and used_at is null returning token_hash`,
+      [d.draftId],
+    );
+    expect(used).toHaveLength(1);
+    const yes = { draftId: d.draftId, summaryHash: d.summaryHash };
+    const keys = [key("yes"), key("yes")];
+    expect(
+      (await refusal(t.h.requestConfirmation({ ...yes, idempotencyKey: keys[0] }, meta()))).code,
+    ).toBe("SUMMARY_CHANGED");
+    expect(
+      await t.sql(
+        "select to_status, reason from orders.status_events where ref_type = 'order' and ref_id = $1 order by id",
+        [d.draftId],
+      ),
+    ).toEqual([
+      { to_status: "DRAFT", reason: null },
+      { to_status: "SUMMARY_SHOWN", reason: null },
+      { to_status: "EXPIRED", reason: "link_expired" },
+    ]);
+    // The summary is past: another YES is INVALID_TRANSITION; the voided link was never re-keyed.
+    expect(
+      (await refusal(t.h.requestConfirmation({ ...yes, idempotencyKey: keys[1] }, meta()))).code,
+    ).toBe("INVALID_TRANSITION");
+    expect((await linksOf("pin_approve", d.draftId)).map((l) => l.token_hash)).toEqual(
+      used.map((u) => (u as { token_hash: string }).token_hash),
+    );
+    // Nothing kept under either key: no answer, and the mint lease let go.
+    expect(
+      await t.sql("select method from orders.idempotency where idempotency_key = any($1::text[])", [
+        keys,
+      ]),
+    ).toEqual([]);
+  });
+
   it("a repeat after the order was confirmed: INVALID_TRANSITION, auth-security not asked", async () => {
     const t = real();
     const { d, input } = await yes(t);

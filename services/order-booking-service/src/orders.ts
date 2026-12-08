@@ -2,18 +2,9 @@ import { orderBookingEvents } from "@heydovo/contracts";
 import type { Address, OrderDraft, orderBookingMethods } from "@heydovo/contracts";
 import type { z } from "zod";
 
-import {
-  claimKey,
-  emit,
-  keyed,
-  recordKey,
-  remoteCode,
-  Replay,
-  SYSTEM,
-  transition,
-  unanswered,
-} from "./deps";
+import { claimKey, emit, keyed, recordKey, remoteCode, Replay, SYSTEM, transition } from "./deps";
 import type { Deps, EnvelopeActor, Key, Mover, SavedCard } from "./deps";
+import { linkKey, MINT_TIMEOUT_MS, underLease } from "./lease";
 import { uuidv7 } from "./lib/ids";
 import {
   cancelRefund,
@@ -559,7 +550,8 @@ const PIN_REFUSALS = {
  * Asks for the PIN link (a saved card) or the payment link for an amount, bound to its summary.
  * The one place the request is built: a YES and a repeat of its key (D-164) send exactly the same
  * input under the same key, which auth-security and the wallet require to mint it again. A remote
- * refusal is passed on as it came; each caller maps it.
+ * refusal is passed on as it came; each caller maps it. One try, bounded by MINT_TIMEOUT_MS, which
+ * the mint lease's length is worked out from (src/lease.ts).
  */
 async function mintLinks(
   deps: Deps,
@@ -570,7 +562,10 @@ async function mintLinks(
   correlationId: string,
   refType: "order" | "booking",
 ): Promise<Links> {
-  const call = { correlationId, retry: "same-key-once" as const };
+  // One try, never retried inside the call (D-164 amended): a try that timed out could still land
+  // after a retry was answered and re-key the link just answered. Its outcome is then unknown, and
+  // the key's mint lease is held to its end (src/lease.ts).
+  const call = { correlationId, retry: "never" as const, timeoutMs: MINT_TIMEOUT_MS };
   if (plan.walletCents > 0) {
     const link = await deps.clients.auth.createSecureLink(
       {
@@ -611,10 +606,14 @@ async function mintLinks(
 }
 
 /**
- * The YES's link (`mintLinks`). The wallet's LINK_EXPIRED (D-152, amended 2026-12-05) is terminal
- * for the link's key, which is fixed by the ref, part and summary: it answers SUMMARY_CHANGED,
- * after `onLinkExpired` closed that summary, so only a new one (a new draft, so a new key) is asked
- * for again.
+ * The YES's link (`mintLinks`). A link under the summary's key that can no longer be minted is
+ * terminal for that key, which is fixed by the ref, part and summary: the wallet's LINK_EXPIRED
+ * (D-152, amended 2026-12-05), and auth-security's IDEMPOTENCY_KEY_REUSED for the PIN link (D-164,
+ * amended 2026-12-07, "Yes, same as pay links": an earlier attempt that never committed made it,
+ * and it has since been voided or has expired; its URL never reached the customer, so it cannot
+ * have been used). Either answers SUMMARY_CHANGED, after
+ * `onLinkExpired` closed that summary, so only a new one (a new draft, so a new key) is asked for
+ * again. auth-security's other PIN refusals keep their own codes.
  */
 export async function paymentLinks(
   deps: Deps,
@@ -626,12 +625,15 @@ export async function paymentLinks(
   refType: "order" | "booking" = "order",
   onLinkExpired?: () => Promise<void>,
 ): Promise<Links> {
+  const pin = plan.walletCents > 0;
   return mintLinks(deps, ref, plan, hash, part, correlationId, refType).catch(
     async (error: unknown) => {
-      if (plan.walletCents > 0) return mapRemote(error, PIN_REFUSALS);
-      if (remoteCode(error) !== "LINK_EXPIRED") throw error;
-      await onLinkExpired?.();
-      throw refuse("SUMMARY_CHANGED");
+      if (remoteCode(error) === (pin ? "IDEMPOTENCY_KEY_REUSED" : "LINK_EXPIRED")) {
+        await onLinkExpired?.();
+        throw refuse("SUMMARY_CHANGED");
+      }
+      if (pin) return mapRemote(error, PIN_REFUSALS);
+      throw error;
     },
   );
 }
@@ -690,7 +692,9 @@ function withLinks(stored: unknown, minted: Links): AwaitingPayment {
 
 /**
  * The replay of a YES (D-164; `keyed`'s `replay`): `current` reads the ref's row and answers what
- * to mint, or refuses (the payment has moved on: INVALID_TRANSITION). Nothing is written.
+ * to mint, or refuses (the payment has moved on: INVALID_TRANSITION). Nothing is written but the
+ * link's mint lease (D-164 amended, src/lease.ts), held around the mint: another call minting the
+ * same link meanwhile, under any confirm key, makes this one UNAVAILABLE with nothing minted.
  */
 export function replayLinks(
   deps: Deps,
@@ -702,13 +706,13 @@ export function replayLinks(
     part: "order" | "delivery_extra";
     refType: "order" | "booking";
   }>,
-): (stored: unknown) => Promise<AwaitingPayment> {
-  return async (stored) => {
+): (stored: unknown, k: Key) => Promise<AwaitingPayment> {
+  return async (stored, k) => {
     const { ref, plan, hash, part, refType } = await current();
-    return withLinks(
-      stored,
-      await remintLinks(deps, ref, plan, hash, part, correlationId, refType),
+    const minted = await underLease(deps, k, { link: linkKey(ref.id, part, hash) }, () =>
+      remintLinks(deps, ref, plan, hash, part, correlationId, refType),
     );
+    return withLinks(stored, minted);
   };
 }
 
@@ -810,62 +814,80 @@ export async function requestConfirmation(
         card?.cardId === order.savedCard?.cardId;
       if (!samePrices || !samePlan) throw refuse("SUMMARY_CHANGED");
 
-      await unanswered(deps, k);
-      const links = await paymentLinks(
-        deps,
-        order,
-        order.paymentPlan,
-        order.summaryHash,
-        "order",
-        correlationId,
-        "order",
-        () =>
-          withOrder(deps, SYSTEM, order.id, async (tx, locked) => {
-            // Only the summary whose link it was, if nothing moved it meanwhile.
-            if (locked.status === "SUMMARY_SHOWN" && locked.summaryHash === order.summaryHash) {
-              await transition(tx, deps.now, locked, "EXPIRED", { kind: "system" }, "link_expired");
-            }
-          }),
-      );
-      return withOrder(
-        deps,
-        SYSTEM,
-        order.id,
-        async (tx, locked) => {
-          if (
-            locked.status !== "SUMMARY_SHOWN" ||
-            locked.summaryHash !== input.summaryHash ||
-            deps.now() > locked.summaryShownAt.getTime() + settings.summaryTtlMin * MINUTE ||
-            (door.markedOnly === true && !markedShown(locked))
-          ) {
-            throw refuse("SUMMARY_CHANGED");
-          }
-          // A fresh quote within the cap keeps the fee shown (§19 step 2); its id is what is booked.
-          if (quote !== undefined) {
-            locked.quoteId = quote.quoteId;
-            locked.quoteFeeCents = quote.feeCents;
-            locked.quoteExpiresAt = quote.expiresAt;
-          }
-          locked.paymentExpiresAt = new Date(links.expiresAt);
-          await transition(tx, deps.now, locked, "AWAITING_PAYMENT", userMover);
-          await emit(tx, deps.now, orderBookingEvents["order.awaiting_payment"], {
-            data: {
-              orderId: locked.id,
-              ref: locked.ref,
-              method: locked.paymentPlan.walletCents > 0 ? "wallet" : "link",
-            },
-            actor: { kind: "user", id: locked.userId },
-            correlationId,
-            key: `${locked.id}:awaiting_payment`,
-          });
-          return recordLinks(tx, k, {
-            status: "AWAITING_PAYMENT" as const,
-            paymentPlan: locked.paymentPlan,
-            ...links,
-          });
+      // The link's mint lease (D-164 amended) from before the mint until the answer is recorded;
+      // under it, the order must still be waiting for this summary's first answer.
+      const lease = {
+        link: linkKey(order.id, "order", order.summaryHash),
+        first: async (tx: Tx) => {
+          const now = await tx.order(order.id);
+          if (now?.status !== "SUMMARY_SHOWN") throw refuse("INVALID_TRANSITION");
+          if (now.summaryHash !== order.summaryHash) throw refuse("SUMMARY_CHANGED");
         },
-        { key: k },
-      );
+      };
+      return underLease(deps, k, lease, async () => {
+        const links = await paymentLinks(
+          deps,
+          order,
+          order.paymentPlan,
+          order.summaryHash,
+          "order",
+          correlationId,
+          "order",
+          () =>
+            withOrder(deps, SYSTEM, order.id, async (tx, locked) => {
+              // Only the summary whose link it was, if nothing moved it meanwhile.
+              if (locked.status === "SUMMARY_SHOWN" && locked.summaryHash === order.summaryHash) {
+                await transition(
+                  tx,
+                  deps.now,
+                  locked,
+                  "EXPIRED",
+                  { kind: "system" },
+                  "link_expired",
+                );
+              }
+            }),
+        );
+        return withOrder(
+          deps,
+          SYSTEM,
+          order.id,
+          async (tx, locked) => {
+            if (
+              locked.status !== "SUMMARY_SHOWN" ||
+              locked.summaryHash !== input.summaryHash ||
+              deps.now() > locked.summaryShownAt.getTime() + settings.summaryTtlMin * MINUTE ||
+              (door.markedOnly === true && !markedShown(locked))
+            ) {
+              throw refuse("SUMMARY_CHANGED");
+            }
+            // A fresh quote within the cap keeps the fee shown (§19 step 2); its id is what is booked.
+            if (quote !== undefined) {
+              locked.quoteId = quote.quoteId;
+              locked.quoteFeeCents = quote.feeCents;
+              locked.quoteExpiresAt = quote.expiresAt;
+            }
+            locked.paymentExpiresAt = new Date(links.expiresAt);
+            await transition(tx, deps.now, locked, "AWAITING_PAYMENT", userMover);
+            await emit(tx, deps.now, orderBookingEvents["order.awaiting_payment"], {
+              data: {
+                orderId: locked.id,
+                ref: locked.ref,
+                method: locked.paymentPlan.walletCents > 0 ? "wallet" : "link",
+              },
+              actor: { kind: "user", id: locked.userId },
+              correlationId,
+              key: `${locked.id}:awaiting_payment`,
+            });
+            return recordLinks(tx, k, {
+              status: "AWAITING_PAYMENT" as const,
+              paymentPlan: locked.paymentPlan,
+              ...links,
+            });
+          },
+          { key: k },
+        );
+      });
     },
     replay,
   );

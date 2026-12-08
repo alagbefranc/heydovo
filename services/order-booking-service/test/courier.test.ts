@@ -334,6 +334,22 @@ describe("the customer's over-cap choices (D-022, D-074, D-079)", () => {
     expect(t.order(d.draftId).overCap?.payBy).toBeUndefined();
   });
 
+  it("the extra's PIN link already used, voided or expired (IDEMPOTENCY_KEY_REUSED, D-164 amended): SUMMARY_CHANGED, nothing changed, as for LINK_EXPIRED", async () => {
+    const t = setup();
+    t.control.quotes = [800, 1500, 1500];
+    const d = await ready(t);
+    const oc = overCap(t);
+    const before = JSON.stringify(t.order(d.draftId));
+    t.fakes.auth.failNext("createSecureLink", { code: "IDEMPOTENCY_KEY_REUSED" });
+    const yes = { orderId: d.draftId, userId: USER, summaryHash: oc.extraSummaryHash };
+    expect(
+      (await refusal(t.h.requestExtraConfirmation({ ...yes, idempotencyKey: key() }, meta()))).code,
+    ).toBe("SUMMARY_CHANGED");
+    // The choice stays open for the page or the no-reply rule; the order is not touched.
+    expect(JSON.stringify(t.order(d.draftId))).toBe(before);
+    expect(t.order(d.draftId).overCap?.payBy).toBeUndefined();
+  });
+
   it("a long-lived payment link never holds the extra's wait past the summary's life", async () => {
     const t = setup();
     t.control.card = undefined;
