@@ -129,6 +129,12 @@ describe("ENDPOINTS (contract test against packages/contracts)", () => {
     startFactorAdd: { pin: "4821" },
     removeFactor: { pin: "4821", factor: "email" },
     getStatus: {},
+    getFinalQuote: {},
+    answerFinalQuote: {
+      summaryHash: "a".repeat(64),
+      answer: "approve",
+      idempotencyKey: IDEMPOTENCY,
+    },
     getCheckoutUrl: { idempotencyKey: IDEMPOTENCY },
     recordConsent: {
       kind: "terms",

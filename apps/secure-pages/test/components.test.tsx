@@ -9,6 +9,7 @@ import NotFound from "../src/app/not-found";
 import PayCancelledPage from "../src/app/pay-cancelled/page";
 import PayReloadPage from "../src/app/pay/page";
 import VaultReloadPage from "../src/app/vault/page";
+import { BookingSummary } from "../src/components/BookingSummary";
 import { OrderSummary } from "../src/components/OrderSummary";
 import { FailureScreen } from "../src/components/SecurePage";
 import { StatusTimeline } from "../src/components/StatusTimeline";
@@ -355,5 +356,48 @@ describe("no inline styles", () => {
     ["LoadingScreen", <LoadingScreen key="l" label={en.loading} />],
   ])("%s renders no style attribute", (_name, element) => {
     expect(renderToStaticMarkup(element)).not.toMatch(/\sstyle="/);
+  });
+});
+
+describe("BookingSummary (D-166)", () => {
+  const booking = {
+    refType: "booking" as const,
+    refId: "01936b2e-7c4a-7d3e-9f21-5a6b7c8d9e0f",
+    ref: "B2210",
+    status: "BOOKED" as const,
+    vendorName: "Plomberie Aleksandra Wiśniewska-Kowalczyk & Fils, Rosemont–La Petite-Patrie",
+    totals: {
+      itemsSubtotalCents: 12000,
+      itemsTaxCents: 1560,
+      feesTaxCents: 33,
+      taxCents: 1593,
+      deliveryFeeCents: 0,
+      serviceFeeCents: 250,
+      totalCents: 13843,
+    },
+    booking: {
+      serviceName: "Leaking kitchen tap",
+      slotStart: "2026-12-09T14:00:00Z",
+      slotEnd: "2026-12-09T16:00:00Z",
+      emergency: false,
+      calloutFeeCents: 12000,
+    },
+    timeline: [{ status: "BOOKED" as const, at: "2026-12-08T15:00:00Z" }],
+  };
+  it("names the service, the pro and the time, then the price; never a delivery fee", () => {
+    const html = renderToStaticMarkup(<BookingSummary status={booking} t={en} locale="en" />);
+    expect(html).toContain("Leaking kitchen tap");
+    expect(html).toContain("Wiśniewska-Kowalczyk");
+    expect(html).toContain(en.bookingWhen);
+    expect(html).toContain("$138.43");
+    expect(html).not.toContain(en.summaryDelivery);
+    expect(html).not.toMatch(/\sstyle="/);
+  });
+  it("shows only the pro when the view has no booking details", () => {
+    const { booking: _omitted, ...older } = booking;
+    const html = renderToStaticMarkup(<BookingSummary status={older} t={fr} locale="fr" />);
+    expect(html).toContain(fr.bookingPro);
+    expect(html).not.toContain(fr.bookingWhen);
+    expect(html).toContain("138,43");
   });
 });

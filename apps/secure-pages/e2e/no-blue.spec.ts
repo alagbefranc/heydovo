@@ -1,7 +1,19 @@
 import { type Page, expect, test } from "@playwright/test";
 
 import { MESSAGES } from "../src/lib/i18n";
-import { ORDER, PAGE, type Routes, TWO_CARDS, VAULT, fakeServices, pass, view } from "./fake";
+import {
+  BOOKING,
+  FINAL_HASH,
+  FINAL_HIGHER,
+  ORDER,
+  PAGE,
+  type Routes,
+  TWO_CARDS,
+  VAULT,
+  fakeServices,
+  pass,
+  view,
+} from "./fake";
 
 /**
  * No blue anywhere (D-178): no rendered element computes to a blue, the focus ring included (the
@@ -67,12 +79,23 @@ const PAGES: [string, Routes][] = [
     },
   ],
   ["not_me", {}],
+  // The booking pages (D-166): the final price with its difference, the late cancel, a booking tracked.
+  ["final_price", { "order-booking-service/getFinalQuote": { body: FINAL_HIGHER } }],
+  ["late_cancel", { "order-booking-service/getStatus": { body: BOOKING } }],
+  ["track (booking)", { "order-booking-service/getStatus": { body: BOOKING } }],
 ];
 
 test.describe("no blue (D-178)", () => {
   for (const [purpose, routes] of PAGES) {
     test(`${purpose}: nothing renders blue, the focus ring included`, async ({ page }) => {
-      await fakeServices(page, { [`${AUTH}/resolveLink`]: view(purpose), ...routes });
+      const link = purpose.split(" ")[0] ?? purpose;
+      await fakeServices(page, {
+        [`${AUTH}/resolveLink`]: view(link, {
+          summaryHash: FINAL_HASH,
+          amountCents: link === "late_cancel" ? BOOKING.totals.totalCents : undefined,
+        }),
+        ...routes,
+      });
       await page.goto(PAGE);
       await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
       await page.waitForLoadState("networkidle");

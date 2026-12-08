@@ -248,3 +248,60 @@ export async function expectAccessible(page: Page): Promise<void> {
     .analyze();
   expect(results.violations.map((v) => `${v.id}: ${v.nodes.length}`)).toEqual([]);
 }
+
+/** The final price's summary hash (D-169 M2), as resolveLink and getFinalQuote give it. */
+export const FINAL_HASH = "c".repeat(64);
+
+/** getFinalQuote: a job within what was approved (no difference). */
+export const FINAL_QUOTE = {
+  ref: "B2210",
+  vendorName: "Plomberie Wiśniewska & Fils",
+  serviceName: "Leaking kitchen tap",
+  work: "Replaced the cartridge and both supply lines under the sink.",
+  totals: {
+    itemsSubtotalCents: 12000,
+    itemsTaxCents: 1560,
+    feesTaxCents: 33,
+    taxCents: 1593,
+    deliveryFeeCents: 0,
+    serviceFeeCents: 250,
+    totalCents: 13843,
+  },
+  approvedCents: 13843,
+  extraCents: 0,
+  needsPin: false,
+  revision: 1,
+  state: "pending",
+  summaryHash: FINAL_HASH,
+};
+
+/** The same job, priced higher: $45.20 more than the call-out approved. */
+export const FINAL_HIGHER = {
+  ...FINAL_QUOTE,
+  totals: {
+    ...FINAL_QUOTE.totals,
+    itemsSubtotalCents: 16000,
+    itemsTaxCents: 2080,
+    taxCents: 2113,
+    totalCents: 18363,
+  },
+  extraCents: 4520,
+};
+
+/** getStatus for a booking: booked for tomorrow afternoon, the call-out paid. */
+export const BOOKING = {
+  refType: "booking",
+  refId: "01936b2e-7c4a-7d3e-9f21-5a6b7c8d9e0f",
+  ref: "B2210",
+  status: "BOOKED",
+  vendorName: "Plomberie Wiśniewska & Fils",
+  totals: FINAL_QUOTE.totals,
+  booking: {
+    serviceName: "Leaking kitchen tap",
+    slotStart: "2026-12-09T19:00:00Z",
+    slotEnd: "2026-12-09T21:00:00Z",
+    emergency: false,
+    calloutFeeCents: 12000,
+  },
+  timeline: [{ status: "BOOKED", at: "2026-12-08T15:00:00Z" }],
+};

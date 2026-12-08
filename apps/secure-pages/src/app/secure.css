@@ -543,6 +543,48 @@
     min-width: 0;
   }
 
+  /* A booking's service, pro and time (D-166): label above value, hairline rows, no icons. */
+  .sp-details {
+    display: flex;
+    flex-direction: column;
+    margin: 0;
+  }
+
+  .sp-detail {
+    display: grid;
+    gap: 2px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--color-hairline);
+  }
+
+  .sp-detail:first-child {
+    padding-top: 0;
+  }
+
+  .sp-detail dt {
+    margin: 0;
+    font-size: 14px;
+    color: var(--color-text-muted);
+  }
+
+  .sp-detail dd {
+    margin: 0;
+    font-size: 17px;
+    color: var(--color-ink);
+    overflow-wrap: anywhere;
+  }
+
+  /* The booking's cancel or report note, last on the tracking page: space before the footer. */
+  .sp-track-note {
+    margin-bottom: 24px;
+  }
+
+  /* The pro's own words about the job: kept as written, line breaks included. */
+  .sp-work {
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+  }
+
   /*
    * The Vault (D-089, D-156; direction C): sections with the summary's heading, saved cards as
    * unboxed hairline rows (Astryx List), the brand in text and the last 4, a small ink "Default"

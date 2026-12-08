@@ -31,6 +31,8 @@ export type PageKind =
   | "email_confirm"
   | "retired"
   | "vault"
+  | "final_price"
+  | "late_cancel"
   | "invalid";
 
 /** Every link purpose, by the page it opens (a test keeps it complete against the contracts). */
@@ -56,10 +58,9 @@ export const PAGE_FOR_PURPOSE: Readonly<Record<LinkPurpose, PageKind>> = {
   factor_undo: "factor_undo",
   // D-156: the customer's saved cards and Dovo Points, behind the PIN.
   vault: "vault",
-  // D-166: the booking pages are built in Task 3's secure-pages PR; until then auth-security mints
-  // no such link (no lifetime yet), and one opened anyway is shown as invalid.
-  final_price: "invalid",
-  late_cancel: "invalid",
+  // D-166 items 17, 18: a booking's final price (approve or decline) and its late cancel (the PIN).
+  final_price: "final_price",
+  late_cancel: "late_cancel",
 };
 
 /** A full-page state instead of the page's own steps. */
@@ -106,7 +107,10 @@ export function entryState(
   },
   vaultPage: boolean,
 ): "page" | "locked" | "reset_required" | "vault_closed" {
-  if (view.purpose !== "pin_approve" && view.purpose !== "vault") return "page";
+  // A late cancel asks for the PIN (D-079); a final price never refuses on the PIN's state, so the
+  // customer can always decline (D-169 item 13).
+  if (view.purpose !== "pin_approve" && view.purpose !== "vault" && view.purpose !== "late_cancel")
+    return "page";
   // The Vault page off (src/lib/vault-page.ts): closed before any PIN state, so nothing asks for or
   // speaks of a PIN.
   if (view.purpose === "vault" && !vaultPage) return "vault_closed";
@@ -142,8 +146,8 @@ const OTP_PURPOSE: Partial<Record<LinkPurpose, OtpPurpose>> = {
   unfreeze: "unfreeze",
   pin_approve: "reverify",
   factor: "reverify",
-  // D-166: the final-price page's PIN takes the first-spend code as pin_approve does (the page
-  // itself comes with Task 3's secure-pages PR; until then PAGE_FOR_PURPOSE shows "invalid").
+  // D-166: a final-price PIN would take the first-spend code as pin_approve does; bookings are
+  // link-only (D-184 item 2), so the page never asks for the PIN today.
   final_price: "reverify",
 };
 
