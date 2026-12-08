@@ -9,6 +9,19 @@ const stagingTaxTable = unstable_readConfig(
 ).vars["TAX_RATES_UNCONFIRMED"];
 if (typeof stagingTaxTable !== "string") throw new Error("the staging block has no tax table");
 
+// Each environment's queue producer binding names, for test/publisher.test.ts.
+const producerBindings = Object.fromEntries(
+  (["local", "staging"] as const).map((name) => [
+    name,
+    (
+      unstable_readConfig(
+        { config: "./wrangler.jsonc", ...(name === "staging" ? { env: "staging" } : {}) },
+        { hideWarnings: true },
+      ).queues.producers ?? []
+    ).map((p) => p.binding),
+  ]),
+);
+
 export default defineConfig({
   plugins: [
     cloudflareTest({
@@ -29,6 +42,8 @@ export default defineConfig({
         // Test only: the staging block's tax table, so test/tax.test.ts checks it too (D-138).
         bindings: {
           STAGING_TAX_RATES: stagingTaxTable,
+          // Test only: each environment's queue producer binding names (test/publisher.test.ts).
+          WRANGLER_PRODUCERS: JSON.stringify(producerBindings),
         },
         // Every outbound fetch from the Worker under test ends here: nothing leaves the machine.
         outboundService: () => new Response("outbound blocked in tests", { status: 599 }),
