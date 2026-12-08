@@ -69,9 +69,21 @@ export const commissionFor = (subtotalCents: number, bps: number): number =>
 export function splitsProblem(
   s: Splits,
   pointsCents: number,
-  options: { capPoints: boolean } = { capPoints: true },
+  options: {
+    capPoints: boolean;
+    /**
+     * The parts of the same booking already charged (D-166 item 3): the commission is §3's
+     * rounding of the final pre-tax total, so this part's is that less what they already took.
+     */
+    prior?: { subtotalCents: number; commissionCents: number } | undefined;
+  } = { capPoints: true },
 ): string | undefined {
-  if (s.commissionCents !== commissionFor(s.itemsSubtotalCents, s.commissionBps))
+  const prior = options.prior ?? { subtotalCents: 0, commissionCents: 0 };
+  if (
+    s.commissionCents !==
+    commissionFor(prior.subtotalCents + s.itemsSubtotalCents, s.commissionBps) -
+      prior.commissionCents
+  )
     return "commission";
   if (s.commissionCents > s.itemsSubtotalCents) return "commission";
   if (s.deliveryFeeShownCents > 0 && s.deliveryBookedFeeCents === undefined)

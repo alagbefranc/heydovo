@@ -12,7 +12,13 @@ import type { Line } from "./ledger";
 export type Actor =
   { kind: "system" } | { kind: "vendor"; vendorId: string; role: string; status: string };
 
-export type Part = "order" | "delivery_extra";
+/**
+ * What a hold or link pays for: the order (or a booking's call-out), the extra courier cost
+ * (D-022), or a booking's final price above what was approved (D-166 item 4; a booking's only, as
+ * the contract and migration 0041 say).
+ */
+export const PARTS = ["order", "delivery_extra", "final_extra"] as const;
+export type Part = (typeof PARTS)[number];
 
 export interface HoldRow {
   id: string;

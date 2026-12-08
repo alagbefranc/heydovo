@@ -489,28 +489,221 @@ describe("release (§6, §12)", () => {
   });
 });
 
-describe("the final extra (D-166 item 4) is not built yet (D-169 L3)", () => {
-  it("hold and createPaymentLink refuse part final_extra with UNAVAILABLE, touching nothing", async () => {
+describe("a booking's final extra (D-166 items 2, 3, 4, 12; D-169 item 5)", () => {
+  const trades = (over: Partial<ReturnType<typeof splits>> = {}) =>
+    splits({
+      commissionBps: 800,
+      serviceFeeCents: 0,
+      feesTaxCents: 0,
+      deliveryFeeShownCents: 0,
+      deliveryBookedFeeCents: undefined,
+      deliveryProvider: undefined,
+      ...over,
+    });
+
+  it("a saved card's higher final price is a second PIN hold beside the call-out, redeemed for user, ref, amount and card", async () => {
+    const t = harness();
+    withCard(t);
+    const callOut = await placeHold(t, { refType: "booking", amountCents: 8000 });
+    const extra = await placeHold(t, {
+      refType: "booking",
+      refId: callOut.refId,
+      amountCents: 4520,
+      part: "final_extra",
+    });
+    expect(t.db.state.holds.map((h) => [h.part, h.kind, h.amountCents])).toEqual([
+      ["order", "card", 8000],
+      ["final_extra", "card", 4520],
+    ]);
+    const pi = [...t.stripe.intents.values()].find((p) => p.metadata["holdId"] === extra.holdId);
+    expect(pi).toMatchObject({ amount: 4520, status: "requires_capture", offSession: false });
+    expect(pi?.metadata).toMatchObject({ part: "final_extra", refType: "booking" });
+    // One live final extra per booking.
+    await expect(
+      placeHold(t, {
+        refType: "booking",
+        refId: callOut.refId,
+        amountCents: 100,
+        part: "final_extra",
+      }),
+    ).rejects.toMatchObject({ code: "LIMIT_EXCEEDED" });
+    // An approval for another amount does not hold the extra (§8).
+    const other = uuidv7();
+    const approvalId = t.auth.approve({
+      userId: USER,
+      refType: "booking",
+      refId: other,
+      amountCents: 999,
+    });
+    await expect(
+      t.h.hold(
+        {
+          userId: USER,
+          refType: "booking",
+          refId: other,
+          amountCents: 1000,
+          approvalId,
+          part: "final_extra",
+          idempotencyKey: key(),
+        },
+        meta(),
+      ),
+    ).rejects.toMatchObject({ code: "APPROVAL_INVALID" });
+  });
+
+  it("points on a final extra are refused before the approval is spent (D-166 item 12)", async () => {
     const t = harness();
     withCard(t);
     const refId = uuidv7();
     const bound = { userId: USER, refType: "booking" as const, refId, amountCents: 4520 };
     const approvalId = t.auth.approve(bound);
     await expect(
-      t.h.hold({ ...bound, approvalId, part: "final_extra", idempotencyKey: key() }, meta()),
-    ).rejects.toMatchObject({ code: "UNAVAILABLE" });
-    await expect(
-      t.h.createPaymentLink(
-        { ...bound, part: "final_extra", summaryHash: "a".repeat(64), idempotencyKey: key() },
+      t.h.hold(
+        { ...bound, approvalId, part: "final_extra", pointsUsed: 1, idempotencyKey: key() },
         meta(),
       ),
-    ).rejects.toMatchObject({ code: "UNAVAILABLE" });
-    expect(t.db.state.holds).toHaveLength(0);
+    ).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
     expect([...t.stripe.intents.values()]).toHaveLength(0);
-    expect(t.stripe.sessions).toHaveLength(0);
-    // The approval was never redeemed, so the wallet PR can still use it.
     await expect(
-      t.h.hold({ ...bound, approvalId, idempotencyKey: key() }, meta()),
+      t.h.hold({ ...bound, approvalId, part: "final_extra", idempotencyKey: key() }, meta()),
     ).resolves.toBeDefined();
+  });
+
+  it("a link payer's higher final price: a pay link for the difference only, its own part", async () => {
+    const t = harness();
+    const refId = uuidv7();
+    const input = {
+      userId: USER,
+      refType: "booking" as const,
+      refId,
+      amountCents: 4520,
+      part: "final_extra" as const,
+      summaryHash: "a".repeat(64),
+    };
+    const first = (await t.h.createPaymentLink({ ...input, idempotencyKey: key() }, meta())) as {
+      url: string;
+    };
+    expect(t.stripe.sessions).toHaveLength(1);
+    expect(t.stripe.sessions[0]).toMatchObject({
+      amount: 4520,
+      metadata: { part: "final_extra", refType: "booking", refId },
+    });
+    expect(t.db.state.links.map((l) => l.part)).toEqual(["final_extra"]);
+    // A retry under a new key while it is open reuses it.
+    const again = (await t.h.createPaymentLink({ ...input, idempotencyKey: key() }, meta())) as {
+      url: string;
+    };
+    expect(again.url).toBe(first.url);
+    expect(t.stripe.sessions).toHaveLength(1);
+  });
+
+  it("the final part is charged with the booking: commission is 8% of the final pre-tax total, whichever part is captured first", async () => {
+    for (const extraFirst of [false, true]) {
+      const t = harness();
+      withCard(t);
+      // 7001 alone is 560 (560.08); 6 alone is 0 (0.48); 7007 is 561 (560.56).
+      const callOut = await placeHold(t, { refType: "booking", amountCents: 7001 });
+      const extra = await placeHold(t, {
+        refType: "booking",
+        refId: callOut.refId,
+        amountCents: 6,
+        part: "final_extra",
+      });
+      const callOutSplits = (commissionCents: number) =>
+        trades({ itemsSubtotalCents: 7001, commissionCents });
+      const extraSplits = (commissionCents: number) =>
+        trades({ itemsSubtotalCents: 6, commissionCents });
+      const steps = extraFirst
+        ? [
+            { holdId: extra.holdId, wrong: extraSplits(1), right: extraSplits(0) },
+            { holdId: callOut.holdId, wrong: callOutSplits(560), right: callOutSplits(561) },
+          ]
+        : [
+            { holdId: callOut.holdId, wrong: callOutSplits(561), right: callOutSplits(560) },
+            { holdId: extra.holdId, wrong: extraSplits(0), right: extraSplits(1) },
+          ];
+      for (const step of steps) {
+        await expect(
+          t.h.capture({ holdId: step.holdId, splits: step.wrong, idempotencyKey: key() }, meta()),
+        ).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
+        await t.h.capture(
+          { holdId: step.holdId, splits: step.right, idempotencyKey: key() },
+          meta(),
+        );
+      }
+      const commission = t.db.state.posts
+        .flatMap((p) => p.lines)
+        .filter((l) => l.account === "platform_commission_revenue")
+        .reduce((sum, l) => sum + l.amountCents, 0);
+      expect(commission).toBe(-561);
+      expect(t.db.state.holds.map((h) => h.status)).toEqual(["captured", "captured"]);
+    }
+  });
+
+  it("an order's delivery extra keeps its own rounding (orders unchanged)", async () => {
+    const t = harness();
+    withCard(t);
+    const { refId, holdId } = await placeHold(t, { amountCents: 5182 });
+    const extra = await placeHold(t, { refId, amountCents: 300, part: "delivery_extra" });
+    await t.h.capture({ holdId, splits: splits(), idempotencyKey: key() }, meta());
+    await expect(
+      t.h.capture(
+        {
+          holdId: extra.holdId,
+          splits: splits({
+            itemsSubtotalCents: 0,
+            commissionCents: 0,
+            serviceFeeCents: 0,
+            feesTaxCents: 0,
+            deliveryFeeShownCents: 300,
+            deliveryBookedFeeCents: 300,
+          }),
+          idempotencyKey: key(),
+        },
+        meta(),
+      ),
+    ).resolves.toMatchObject({ capturedCents: 300 });
+  });
+
+  it("no Dovo Points for a booking: neither part earns, nor counts toward the welcome points", async () => {
+    const t = harness();
+    withCard(t);
+    const callOut = await placeHold(t, { refType: "booking", amountCents: 20000 });
+    const extra = await placeHold(t, {
+      refType: "booking",
+      refId: callOut.refId,
+      amountCents: 10000,
+      part: "final_extra",
+    });
+    await t.h.capture(
+      {
+        holdId: callOut.holdId,
+        splits: trades({ itemsSubtotalCents: 20000, commissionCents: 1600 }),
+        idempotencyKey: key(),
+      },
+      meta(),
+    );
+    await t.h.capture(
+      {
+        holdId: extra.holdId,
+        splits: trades({ itemsSubtotalCents: 10000, commissionCents: 800 }),
+        idempotencyKey: key(),
+      },
+      meta(),
+    );
+    expect(t.db.state.holds.map((h) => h.pointsEarned)).toEqual([0, 0]);
+    expect(t.db.state.points).toHaveLength(0);
+    // The customer's next order is their first completed one: no welcome points yet.
+    const order = await placeHold(t, { amountCents: 6000 + 250 + 133 + 799 });
+    await t.h.capture(
+      {
+        holdId: order.holdId,
+        splits: splits({ itemsSubtotalCents: 6000, commissionCents: 300 }),
+        idempotencyKey: key(),
+      },
+      meta(),
+    );
+    t.advance(7 * DAY);
+    expect(await t.h.pointsOf(USER)).toEqual({ available: 0, arriving: 0 });
   });
 });

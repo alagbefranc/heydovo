@@ -63,6 +63,9 @@ interface HoldInput {
 export async function hold(deps: Deps, input: HoldInput, correlationId: string) {
   const part = PART(input.part);
   const points = input.pointsUsed ?? 0;
+  // No points on a booking's final price (D-166 item 12): refused before anything is read or the
+  // approval is spent, so the same approval can still hold without them.
+  if (part === "final_extra" && points > 0) throw refuse("VALIDATION_FAILED");
   /** A PaymentIntent this call created that a refusal must not leave holding the customer's money. */
   let heldAtStripe: string | undefined;
   try {
@@ -239,7 +242,8 @@ export async function capture(
       // discounted again (D-159). The cap is the order's as approved, while nothing was given back.
       const pointsCents = pointsInUse(h) * POINT_CENTS;
       const asApproved = h.amountCents === h.heldCents;
-      if (splitsProblem(input.splits, pointsCents, { capPoints: asApproved }) !== undefined)
+      const prior = h.refType === "booking" ? await chargedBefore(deps, h) : undefined;
+      if (splitsProblem(input.splits, pointsCents, { capPoints: asApproved, prior }) !== undefined)
         throw refuse("VALIDATION_FAILED");
       const total = chargeTotal(input.splits, pointsCents);
       // Never more than approved (D-089): anything above needs a new summary and consent.
@@ -346,7 +350,11 @@ export async function capture(
         commissionCents: s.commissionCents,
         stripePaymentIntentId: p.paymentIntentId,
         capturedAt: now,
-        pointsEarned: h.part === "order" ? await earnPoints(tx, h, s.itemsSubtotalCents, now) : 0,
+        // No points on bookings for now (D-166 item 12): neither earned nor counted as an order.
+        pointsEarned:
+          h.part === "order" && h.refType !== "booking"
+            ? await earnPoints(tx, h, s.itemsSubtotalCents, now)
+            : 0,
       };
       await tx.saveHold(saved);
       await emit(tx, deps.now, walletPaymentsEvents["hold.captured"], {
@@ -363,6 +371,22 @@ export async function capture(
       return { holdId: h.id, capturedCents: p.total };
     },
   });
+}
+
+/**
+ * What the booking's other parts already charged (the call-out, or its final extra; D-166 item 3):
+ * their pre-tax subtotal and commission, so the commission over every part of the booking is §3's
+ * rounding of 8% of the final pre-tax total, whichever part is charged first. order-booking
+ * charges a booking's parts one after the other; two charged at the same moment would each round
+ * alone (at most a cent apart), as before this rule.
+ */
+async function chargedBefore(deps: Deps, h: HoldRow) {
+  const holds = await deps.store.tx(SYSTEM, (tx) => tx.holdsFor(h.refType, h.refId));
+  const charged = holds.filter((o) => o.id !== h.id && o.status === "captured");
+  return {
+    subtotalCents: charged.reduce((sum, o) => sum + o.itemsSubtotalCents, 0),
+    commissionCents: charged.reduce((sum, o) => sum + o.commissionCents, 0),
+  };
 }
 
 async function chargeOffSession(deps: Deps, h: HoldRow, total: number): Promise<string> {

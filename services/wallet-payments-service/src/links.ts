@@ -9,6 +9,7 @@ import { stripeRefusal } from "./payments";
 import { refuse } from "./refuse";
 import { StripeError } from "./stripe";
 import type { LinkIntent } from "./stripe";
+import { PARTS } from "./store";
 import type { HoldRow, LinkRow, Part, Tx } from "./store";
 
 /**
@@ -154,17 +155,14 @@ export async function createPaymentLink(
           (h) => h.part === part && h.status !== "released",
         ),
         link: await tx.linkFor(input.refType, input.refId, part),
-        other: await tx.linkFor(
-          input.refType,
-          input.refId,
-          part === "order" ? "delivery_extra" : "order",
-        ),
+        others: await linksOf(tx, input.refType, input.refId, part),
       }));
       // Already held or paid for this part: one payment per part (D-022's extra is its own part).
       if (pre.paid) throw refuse("LIMIT_EXCEEDED");
       // The pay page answers for the ref, not the part: one open link per ref (contracts, Fable
-      // L3), so the other part's live link must be paid or expire first.
-      if (embedded && live(pre.other, deps.now())) throw refuse("LIMIT_EXCEEDED");
+      // L3), so another part's live link (a booking's call-out beside its final extra, D-166 item
+      // 4, included) must be paid or expire first.
+      if (embedded && pre.others.some((l) => live(l, deps.now()))) throw refuse("LIMIT_EXCEEDED");
       // The 5-day rule (D-152 amendment, the owner 2026-12-05), on our clock at link creation: a
       // booking whose slot ends more than 5 days out, or that names no slot, is charged at once (a
       // cancellation is a refund); an order, or a booking within 5 days (a past slot included), is
@@ -266,14 +264,18 @@ export async function createPaymentLink(
   return { url, expiresAt: answer.expiresAt };
 }
 
-/** The ref's latest link of either part (the pay page names the ref, not the part). */
+/** The ref's latest link of each part but `except`, one query at a time on the transaction. */
+async function linksOf(tx: Tx, refType: RefType, refId: string, except?: Part) {
+  const links: (LinkRow | undefined)[] = [];
+  for (const part of PARTS) if (part !== except) links.push(await tx.linkFor(refType, refId, part));
+  return links;
+}
+
+/** The ref's latest link of any part (the pay page names the ref, not the part). */
 async function latestLink(deps: Deps, refType: RefType, refId: string) {
   return deps.store.tx(SYSTEM, async (tx: Tx) => {
-    const both = [
-      await tx.linkFor(refType, refId, "order"),
-      await tx.linkFor(refType, refId, "delivery_extra"),
-    ];
-    return both
+    const all = await linksOf(tx, refType, refId);
+    return all
       .filter((l): l is LinkRow => l !== undefined)
       .sort((a, b) => +b.createdAt - +a.createdAt)[0];
   });
