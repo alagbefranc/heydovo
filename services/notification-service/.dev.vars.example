@@ -4,5 +4,5 @@ ENVIRONMENT=local
 LOG_LEVEL=debug
 SENTRY_DSN=
 EMAIL_FROM_ADDRESSES=receipts@heydovo.com,vendors@heydovo.com,security@heydovo.com,no-reply@heydovo.com
-VAPID_PUBLIC_KEY=fake
-VAPID_PRIVATE_KEY=fake
+# VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT: all three or none (docs/ENV.md); unset, no
+# push is sent. EMAIL_HASH_KEY_V1: a made-up value of 32+ printable characters, never a real key.

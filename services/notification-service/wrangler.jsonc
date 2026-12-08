@@ -1,0 +1,96 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // notification-service (docs/BUILD_PLAN.md step 17). Entrypoint per caller
+  // (infra/bindings/allow-list.json): AuthSecurityEmailApi (auth-security). Internal: no route,
+  // never on workers.dev. The top level is local development only (made-up ids); staging's ids are
+  // listed in infra/bindings/allow-list.json.
+  "name": "heydovo-notification-service",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  // pg needs Node's APIs (net, tls via cloudflare:sockets).
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+  "send_metrics": false,
+  "workers_dev": false,
+  "preview_urls": false,
+  // Keep equal to CRON in src/index.ts (a test checks): the new-order reminders every minute
+  // (§17), retention daily (§22).
+  "triggers": { "crons": ["* * * * *", "53 4 * * *"] },
+  // Checked at start-up against `Config` (src/config.ts, docs/ENV.md); a bad value refuses to serve.
+  "vars": {
+    "SERVICE_NAME": "notification-service",
+    "ENVIRONMENT": "local",
+    "LOG_LEVEL": "debug",
+    // The new-order alerts' feature flag (src/config.ts): off until auth-security's action tokens
+    // are bound here.
+    "NEW_ORDER_ALERTS": "off",
+  },
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "local-notify",
+      // A local database only; "local" is a made-up password, never a real one.
+      "localConnectionString": "postgres://svc_notify_app:local@127.0.0.1:54322/postgres",
+    },
+  ],
+  // Cloudflare Email Service (D-076): the security emails, never through Telnyx. No address here.
+  "send_email": [{ "name": "EMAIL" }],
+  // user-service's getSecurityEmail, on the entrypoint only this Worker binds (D-096 item 8);
+  // vendor-service's getAlertRecipients on its NotificationApi entrypoint (§17).
+  "services": [
+    {
+      "binding": "USER_SERVICE",
+      "service": "heydovo-user-service",
+      "entrypoint": "NotificationEmailApi",
+    },
+    {
+      "binding": "VENDOR_SERVICE",
+      "service": "heydovo-vendor-service",
+      "entrypoint": "NotificationApi",
+    },
+  ],
+  // The outbox publisher (src/publisher.ts): the inboxes of the services that consume our events,
+  // from the contracts. This service's own inbox consumer is bound at the infra step (it must also
+  // refuse lane-only events on the ordinary inbox, D-058); `queue` and its rule exist and are tested.
+  "queues": {
+    "producers": [
+      { "binding": "TO_MESSAGING_GATEWAY", "queue": "heydovo-local-messaging-gateway" },
+      { "binding": "TO_USER_SERVICE", "queue": "heydovo-local-user-service" },
+    ],
+  },
+  "env": {
+    "staging": {
+      "name": "heydovo-notification-service-staging",
+      "workers_dev": false,
+      "preview_urls": false,
+      "triggers": { "crons": ["* * * * *", "53 4 * * *"] },
+      "vars": {
+        "SERVICE_NAME": "notification-service",
+        "ENVIRONMENT": "staging",
+        "LOG_LEVEL": "info",
+        "NEW_ORDER_ALERTS": "off",
+      },
+      // heydovo-staging-notify (the role-password job; svc_notify_app, query caching off).
+      "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "6a13527b5d3c4bb3b43702b3422164f6" }],
+      "send_email": [{ "name": "EMAIL" }],
+      "services": [
+        {
+          "binding": "USER_SERVICE",
+          "service": "heydovo-user-service-staging",
+          "entrypoint": "NotificationEmailApi",
+        },
+        {
+          "binding": "VENDOR_SERVICE",
+          "service": "heydovo-vendor-service-staging",
+          "entrypoint": "NotificationApi",
+        },
+      ],
+      "queues": {
+        "producers": [
+          { "binding": "TO_MESSAGING_GATEWAY", "queue": "heydovo-staging-messaging-gateway" },
+          { "binding": "TO_USER_SERVICE", "queue": "heydovo-staging-user-service" },
+        ],
+      },
+    },
+  },
+}
