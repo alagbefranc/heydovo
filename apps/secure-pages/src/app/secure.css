@@ -118,13 +118,17 @@
     font-size: 15px;
   }
 
-  /* The sketches: ink on off-white paper; multiply drops the paper into the white canvas. */
+  /*
+   * The sketches: ink on off-white paper; multiply drops the paper into the white canvas, and
+   * grayscale turns their small blue accent stroke grey (no blue, D-178; the portal's D-167 way).
+   */
   .sp-art {
     display: block;
     width: 104px;
     height: 104px;
     object-fit: contain;
     mix-blend-mode: multiply;
+    filter: grayscale(1);
     user-select: none;
     pointer-events: none;
   }
@@ -542,8 +546,8 @@
   /*
    * The Vault (D-089, D-156; direction C): sections with the summary's heading, saved cards as
    * unboxed hairline rows (Astryx List), the brand in text and the last 4, a small ink "Default"
-   * mark (an outlined pill in ink, never a blue fill), small underlined text actions in ink, each a
-   * full touch target; Dovo Points as a big left-aligned number in the display face.
+   * mark (an outlined pill in ink, never a blue fill), small text actions in ink (never underlined:
+   * they are actions, D-178), each a full touch target; Dovo Points as a big left-aligned number in the display face.
    */
   .sp-vault-section {
     display: flex;
@@ -607,10 +611,10 @@
     background: none;
     font: inherit;
     font-size: 15px;
+    font-weight: 600;
     color: var(--color-ink);
-    text-decoration: underline;
-    text-decoration-thickness: 1px;
-    text-underline-offset: 3px;
+    text-decoration: none;
+    transition: color 150ms var(--ease-out);
     white-space: nowrap;
     cursor: pointer;
     touch-action: manipulation;
@@ -744,6 +748,7 @@
     align-items: center;
     font-size: 14px;
     color: var(--color-text-muted);
+    transition: color 150ms var(--ease-out);
   }
 
   .sp-turnstile:empty {
@@ -757,6 +762,10 @@
 
     .sp-footer a:hover {
       color: var(--color-ink);
+    }
+
+    .sp-text-action:not(:disabled):hover {
+      color: var(--color-text-muted);
     }
   }
 

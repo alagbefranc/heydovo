@@ -233,6 +233,12 @@ New pages, each with its own link purpose from auth-security (a contract change,
     - `reopen` starts its navigation inside the document where Stripe.js ran, so a script there could read the destination, which holds the token: the same class as the router-state residual (security L2; docs/THREAT_MODEL.md).
     - The PIN of a call run again after the texted code waits in that retry's closure until it runs (D20, older than the Vault; security L3, not changed).
 
+## No blue (D-178, 2026-12-08)
+
+- packages/ui's blue roles are ink now: links, the courier link, the caret and the focus ring are ink; the tint is the soft grey; Astryx's info Banner (the PIN reset's 24-hour notice) is ink on grey. The sketches are drawn in greys (`.sp-art`, `filter: grayscale(1)`), as the portal's. Button labels are sentence case (the theme).
+- The Vault's text actions ("Make default", "Remove") are actions, so never underlined: ink, 600, and on fine pointers they turn `--color-text-muted` over 150 ms; the footer's legal links fade to ink the same way.
+- Tests: test/menu-links.test.ts, e2e/no-blue.spec.ts (no computed blue on the approve, track, not-me and Vault pages, the focus ring included; the Vault's actions never underline, hovered or not).
+
 ## Task 2 follow-ups (handoff 2026-12-06, built 2026-12-07)
 
 - **The tracking link forwards to the courier (D-153):** `TrackFlow` calls `courierForward` (src/lib/milestones.ts) once the order loads. Only a delivery order on its way, our "On the way" step (`COURIER_ASSIGNED` or `PICKED_UP`), whose `courierTrackingUrl` passes `isCourierTrackingUrl` is forwarded. `COURIER_ASSIGNED` counts because agent-orchestrator texts the link on `delivery.picked_up`, which order-booking records as a separate consumer: a prompt tap can still read `COURIER_ASSIGNED`, and the page reads the status only once (review M1). It is forwarded with `location.replace` (Back returns to the chat, not to this page). The page's `Referrer-Policy: no-referrer` keeps the token in our address from the courier's site (the e2e checks the courier request has no Referer). Anything else shows our own page. "Follow the courier" (`courierLink`) is shown only for a live delivery with a listed host: before, any https URL the contract let through was linked. The check comes from packages/contracts through its narrow `@heydovo/contracts/tracking` export (a packaging line in its package.json, no contract change), so the page's bundle does not take zod and every schema with it; it is this app's first value import from contracts.
