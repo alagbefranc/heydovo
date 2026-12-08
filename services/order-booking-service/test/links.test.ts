@@ -295,13 +295,11 @@ describe("requestConfirmation (D-164): no link stored, a repeat re-mints it", ()
     const first = await t.h.requestConfirmation(input, meta());
     const row = JSON.stringify(t.order(d.draftId));
     const kept = JSON.stringify(storedOf(t, "requestConfirmation", input.idempotencyKey));
-    // Twice each: the client tries a keyed write to auth-security once more (packages/sdk).
-    t.fakes.auth.failNext("createSecureLink", { code: "UNAVAILABLE" });
+    // One try each: a mint is never retried inside a call (D-164 amended).
     t.fakes.auth.failNext("createSecureLink", { code: "UNAVAILABLE" });
     expect((await refusal(t.h.requestConfirmation(input, meta()))).code).toBe("UNAVAILABLE");
     // An unknown outcome holds the key's mint lease to its end (D-164 amended): wait it out.
     t.advance(LEASE_MS);
-    t.fakes.auth.failNext("createSecureLink", "transport");
     t.fakes.auth.failNext("createSecureLink", "transport");
     expect((await refusal(t.h.requestConfirmation(input, meta()))).code).toBe("UNAVAILABLE");
     expect(JSON.stringify(t.order(d.draftId))).toBe(row);
@@ -447,13 +445,12 @@ describe("requestBookingConfirmation (D-164)", () => {
     expect(booking(t, d.draftId).status).toBe("AWAITING_PAYMENT");
   });
 
-  it("a failure on a repeat (the wallet twice, its one same-key retry included): UNAVAILABLE, nothing changed", async () => {
+  it("a failure on a repeat (the wallet's one try): UNAVAILABLE, nothing changed", async () => {
     const t = setup();
     const d = await bookingDraft(t);
     const input = yes(d);
     const first = await t.h.requestBookingConfirmation(input, meta());
     const row = JSON.stringify(booking(t, d.draftId));
-    t.fakes.wallet.failNext("createPaymentLink", { code: "UNAVAILABLE" });
     t.fakes.wallet.failNext("createPaymentLink", { code: "UNAVAILABLE" });
     expect((await refusal(t.h.requestBookingConfirmation(input, meta()))).code).toBe("UNAVAILABLE");
     expect(JSON.stringify(booking(t, d.draftId))).toBe(row);
@@ -649,7 +646,6 @@ describe("requestExtraConfirmation (D-164)", () => {
     const first = await t.h.requestExtraConfirmation(input, meta());
     const row = JSON.stringify(t.order(d.draftId));
     t.fakes.auth.failNext("createSecureLink", { code: "UNAVAILABLE" });
-    t.fakes.auth.failNext("createSecureLink", { code: "UNAVAILABLE" });
     expect((await refusal(t.h.requestExtraConfirmation(input, meta()))).code).toBe("UNAVAILABLE");
     expect(JSON.stringify(t.order(d.draftId))).toBe(row);
     // An unknown outcome holds the key's mint lease to its end (D-164 amended): wait it out.
@@ -825,13 +821,16 @@ describe("the mint lease (D-164, amended): one mint at a time per confirm key", 
   }
   /** Outcomes after which a mint may still land downstream (D-164 amended). */
   const UNKNOWN_OUTCOMES = ["timeout", "transport", { code: "UNAVAILABLE" }] as const;
-  /** Both tries of the next mint fail so (the client tries a keyed write once more, packages/sdk). */
-  function failMintTwice(t: T, fake: "auth" | "wallet", failure: InjectedFailure) {
-    for (let i = 0; i < 2; i++) {
-      if (fake === "auth") t.fakes.auth.failNext("createSecureLink", failure);
-      else t.fakes.wallet.failNext("createPaymentLink", failure);
-    }
+  /** The next mint fails so (one try: a mint is never retried inside a call, D-164 amended). */
+  function failMint(t: T, fake: "auth" | "wallet", failure: InjectedFailure) {
+    if (fake === "auth") t.fakes.auth.failNext("createSecureLink", failure);
+    else t.fakes.wallet.failNext("createPaymentLink", failure);
   }
+  /** The calls the fake itself saw for the mint. */
+  const fakeMints = (t: T, fake: "auth" | "wallet") =>
+    fake === "auth"
+      ? t.calls(t.fakes.auth, "createSecureLink").length
+      : t.calls(t.fakes.wallet, "createPaymentLink").length;
 
   /** The leases left in the key table: `[method:key, holder hash]`. */
   const leases = (t: T) =>
@@ -922,7 +921,7 @@ describe("the mint lease (D-164, amended): one mint at a time per confirm key", 
         ]);
       });
 
-      it("an unknown outcome (every try timed out, a broken connection, UNAVAILABLE) holds the lease to its end, a first YES's and a repeat's: within LEASE_MS the next call mints nothing; after, it mints", async () => {
+      it("an unknown outcome (the one try timed out, a broken connection, UNAVAILABLE) is never retried and holds the lease to its end, a first YES's and a repeat's: within LEASE_MS the next call mints nothing; after, it mints", async () => {
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
         try {
           for (const failure of UNKNOWN_OUTCOMES) {
@@ -931,28 +930,29 @@ describe("the mint lease (D-164, amended): one mint at a time per confirm key", 
               const { input, call } = await c.ready(t);
               if (repeat) await call(input);
               const mints = watchMints(t, c.fake);
-              failMintTwice(t, c.fake, failure);
+              const seen = fakeMints(t, c.fake);
+              failMint(t, c.fake, failure);
               const failed = refusal(call(input));
               if (failure === "timeout") {
-                // Each try waits MINT_TIMEOUT_MS for an answer that never comes.
+                // The one try waits MINT_TIMEOUT_MS for an answer that never comes.
                 await mints.called(1);
-                await vi.advanceTimersByTimeAsync(MINT_TIMEOUT_MS);
-                await mints.called(2);
                 await vi.advanceTimersByTimeAsync(MINT_TIMEOUT_MS);
               }
               expect(
                 (await failed).code,
                 `${JSON.stringify(failure)} repeat=${String(repeat)}`,
               ).toBe("UNAVAILABLE");
-              expect(mints.asked()).toBe(2);
+              // Exactly one try reached the service: never a retry inside the call.
+              expect(mints.asked()).toBe(1);
+              expect(fakeMints(t, c.fake)).toBe(seen + 1);
               // Held: the mint may still land downstream.
               expect(leases(t)).toHaveLength(1);
               t.advance(LEASE_MS - 1);
               expect((await refusal(call(input))).code).toBe("UNAVAILABLE");
-              expect(mints.asked()).toBe(2);
+              expect(mints.asked()).toBe(1);
               t.advance(1);
               expect(await call(input)).toMatchObject({ status: "AWAITING_PAYMENT" });
-              expect(mints.asked()).toBe(3);
+              expect(mints.asked()).toBe(2);
               expect(leases(t)).toEqual([]);
             }
           }
@@ -1064,20 +1064,21 @@ describe("the mint lease (D-164, amended): one mint at a time per confirm key", 
   });
 
   it("LEASE_MS outlasts the slowest mint the sdk allows, with as much again to spare", () => {
-    // Every try times out and each wait between tries is the longest backoff (packages/sdk).
+    // A mint is one try (retry "never"): the slowest is that try timing out, plus any backoff the
+    // sdk's policy would add (none without a retry).
     for (const def of [
       authSecurityMethods.createSecureLink,
       walletPaymentsMethods.createPaymentLink,
     ]) {
-      const { retries } = retryPolicy(def, "same-key-once");
+      const { retries } = retryPolicy(def, "never");
       let worst = (retries + 1) * MINT_TIMEOUT_MS;
       for (let attempt = 0; attempt < retries; attempt++) worst += backoffMs(attempt, () => 1);
-      expect(worst).toBeGreaterThanOrEqual(2 * MINT_TIMEOUT_MS);
+      expect(worst).toBe(MINT_TIMEOUT_MS);
       expect(LEASE_MS).toBeGreaterThanOrEqual(2 * worst);
     }
   });
 
-  it("every mint is bounded by MINT_TIMEOUT_MS a try, with the one same-key retry", async () => {
+  it("every mint is one try bounded by MINT_TIMEOUT_MS: never retried inside a call", async () => {
     const seen: unknown[] = [];
     for (const c of CASES) {
       const t = setup();
@@ -1099,7 +1100,7 @@ describe("the mint lease (D-164, amended): one mint at a time per confirm key", 
     }
     expect(seen.length).toBeGreaterThanOrEqual(10);
     for (const options of seen) {
-      expect(options).toMatchObject({ timeoutMs: MINT_TIMEOUT_MS, retry: "same-key-once" });
+      expect(options).toMatchObject({ timeoutMs: MINT_TIMEOUT_MS, retry: "never" });
     }
   });
 });

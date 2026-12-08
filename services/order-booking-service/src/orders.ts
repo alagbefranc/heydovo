@@ -550,8 +550,8 @@ const PIN_REFUSALS = {
  * Asks for the PIN link (a saved card) or the payment link for an amount, bound to its summary.
  * The one place the request is built: a YES and a repeat of its key (D-164) send exactly the same
  * input under the same key, which auth-security and the wallet require to mint it again. A remote
- * refusal is passed on as it came; each caller maps it. Each try is bounded by MINT_TIMEOUT_MS,
- * which the mint lease's length is worked out from (src/lease.ts).
+ * refusal is passed on as it came; each caller maps it. One try, bounded by MINT_TIMEOUT_MS, which
+ * the mint lease's length is worked out from (src/lease.ts).
  */
 async function mintLinks(
   deps: Deps,
@@ -562,7 +562,10 @@ async function mintLinks(
   correlationId: string,
   refType: "order" | "booking",
 ): Promise<Links> {
-  const call = { correlationId, retry: "same-key-once" as const, timeoutMs: MINT_TIMEOUT_MS };
+  // One try, never retried inside the call (D-164 amended): a try that timed out could still land
+  // after a retry was answered and re-key the link just answered. Its outcome is then unknown, and
+  // the key's mint lease is held to its end (src/lease.ts).
+  const call = { correlationId, retry: "never" as const, timeoutMs: MINT_TIMEOUT_MS };
   if (plan.walletCents > 0) {
     const link = await deps.clients.auth.createSecureLink(
       {

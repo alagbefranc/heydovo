@@ -17,18 +17,20 @@ import { sha256Hex } from "./summary";
  */
 
 /**
- * Each try of a mint: auth-security's `createSecureLink` or the wallet's `createPaymentLink` (the
+ * A mint's one try: auth-security's `createSecureLink` or the wallet's `createPaymentLink` (the
  * wallet's own call to auth-security runs inside its call). Passed on every mint (orders.ts
- * `mintLinks`), so the slowest mint is bounded by this, not by the sdk client's default.
+ * `mintLinks`), with `retry: "never"`, so the slowest mint is bounded by this, not by the sdk
+ * client's default, and a try that timed out is never followed by another inside the call.
  */
 export const MINT_TIMEOUT_MS = 10_000;
 
 /**
- * How long a mint lease lasts. The slowest mint the sdk allows is two tries (the one same-key
- * retry) that each time out at MINT_TIMEOUT_MS, with at most 100 ms of backoff between them:
- * 20.1 s. The lease is three times that, so it outlasts the mint with as much again to spare for
- * the commits around it and the clock (test/links.test.ts computes the worst case from the sdk's
- * own policy and fails if this stops holding). A crash blocks the key's links for at most this.
+ * How long a mint lease lasts. A mint is one try, so the slowest is that try timing out at
+ * MINT_TIMEOUT_MS: 10 s. The lease is six times that: it outlasts the mint with as much again to
+ * spare for the commits around it and the clock, and after an unknown outcome it leaves the
+ * downstream work our client stopped waiting for at least 50 s more (test/links.test.ts computes
+ * the worst case from the sdk's own policy and fails unless this is at least twice it). A crash,
+ * or a mint whose outcome is unknown, blocks the key's links for at most this.
  */
 export const LEASE_MS = 60_000;
 

@@ -44,6 +44,19 @@ describe("retry policy", () => {
     for (const def of writes) expect(retryPolicy(def).retries, def.id).toBe(1);
   });
 
+  it('"never" gives no retry for any method (a call whose late try must not land after its answer, D-164: order-booking\'s link mints); the other choices are unchanged', () => {
+    expect(retryPolicy(wallet.getBalance, "never").retries).toBe(0);
+    expect(retryPolicy(auth.createSecureLink, "never").retries).toBe(0);
+    expect(retryPolicy(wallet.createPaymentLink, "never").retries).toBe(0);
+    for (const def of ALL_METHODS) expect(retryPolicy(def, "never").retries, def.id).toBe(0);
+    expect(retryPolicy(wallet.getBalance).retries).toBe(2);
+    expect(retryPolicy(wallet.getBalance, "same-key-once").retries).toBe(2);
+    expect(retryPolicy(auth.createSecureLink).retries).toBe(1);
+    expect(retryPolicy(auth.createSecureLink, "same-key-once").retries).toBe(1);
+    expect(retryPolicy(wallet.createPaymentLink).retries).toBe(0);
+    expect(retryPolicy(wallet.createPaymentLink, "same-key-once").retries).toBe(1);
+  });
+
   it("a definite refusal is never retried, except UNAVAILABLE", () => {
     expect(isRetryable({ kind: "timeout" })).toBe(true);
     expect(isRetryable({ kind: "transport" })).toBe(true);

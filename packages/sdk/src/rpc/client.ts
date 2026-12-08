@@ -27,7 +27,10 @@ export interface CallOptions {
   correlationId: string;
   /** Overrides the client's timeout for this call. */
   timeoutMs?: number;
-  /** "same-key-once" lets a money write be retried once with the same idempotency key. */
+  /**
+   * "same-key-once" lets a money write be retried once with the same idempotency key; "never"
+   * retries nothing, whatever the method (D-164: order-booking's link mints).
+   */
   retry?: RetryChoice;
 }
 
