@@ -26,6 +26,11 @@ import type { DraftOut, T } from "./helpers";
 const SWEEP = "00000000-0000-7000-8000-000000000099";
 const SLOT_START = Date.parse(SLOT.startsAt);
 const GRACE = 15 * MINUTE;
+/** PR #148 review M1: a pro sets off no earlier than 2 hours before the slot. */
+const SET_OFF_FROM = SLOT_START - 120 * MINUTE;
+const toWindow = (t: T) => {
+  if (t.now() < SET_OFF_FROM) t.advance(SET_OFF_FROM - t.now());
+};
 
 const booking = (t: T, id: string) => must(t.memory.state.bookings.find((b) => b.id === id));
 const history = (t: T, id: string) => t.memory.state.statusEvents.filter((e) => e.refId === id);
@@ -71,6 +76,7 @@ const noShow = (arrivedAt: number) => ({
 });
 const onTheWay = async (t: T) => {
   const d = await booked(t);
+  toWindow(t);
   await step(t, d, "ON_THE_WAY");
   return d;
 };
@@ -81,6 +87,7 @@ describe("on the way and started, through the vendor door", () => {
   it("BOOKED to ON_THE_WAY: the staff member and door recorded, booking.on_the_way by the vendor", async () => {
     const t = setup();
     const d = await booked(t);
+    toWindow(t);
     expect(await step(t, d, "ON_THE_WAY", {}, staff(STAFF_A, "sms"))).toEqual({
       ref: d.ref,
       status: "ON_THE_WAY",
@@ -112,6 +119,7 @@ describe("on the way and started, through the vendor door", () => {
     const t = setup();
     const d = await booked(t);
     expect((await refusal(step(t, d, "STARTED"))).code).toBe("INVALID_TRANSITION");
+    toWindow(t);
     await step(t, d, "ON_THE_WAY");
     const again = await refusal(step(t, d, "ON_THE_WAY"));
     expect(again).toMatchObject({
@@ -126,6 +134,20 @@ describe("on the way and started, through the vendor door", () => {
     const d = await bookingDraft(t);
     expect((await refusal(step(t, d, "ON_THE_WAY"))).code).toBe("INVALID_TRANSITION");
     expect(booking(t, d.draftId).status).toBe("SUMMARY_SHOWN");
+  });
+
+  it("set off no earlier than 2 hours before the slot (PR #148 review M1): 1 ms before, INVALID_TRANSITION; at 2 hours, ON_THE_WAY", async () => {
+    const t = setup();
+    const d = await booked(t);
+    t.advance(SET_OFF_FROM - 1 - t.now());
+    expect(await refusal(step(t, d, "ON_THE_WAY"))).toMatchObject({
+      code: "INVALID_TRANSITION",
+      details: { current: "BOOKED", ref: d.ref },
+    });
+    expect(booking(t, d.draftId).status).toBe("BOOKED");
+    expect(t.events("booking.on_the_way")).toEqual([]);
+    t.advance(1);
+    expect(await step(t, d, "ON_THE_WAY")).toMatchObject({ status: "ON_THE_WAY" });
   });
 
   it("DONE never from the vendor door (D-166 item 22), whatever the state", async () => {
@@ -174,7 +196,8 @@ describe("the customer's no-show (D-166 items 6, 7; D-169 item 2)", () => {
     const t = setup();
     const d = await onTheWay(t);
     atGrace(t);
-    const arrivedAt = SLOT_START + 2 * MINUTE;
+    // Arrived early and waited: the grace counts from the slot's start.
+    const arrivedAt = SLOT_START - 5 * MINUTE;
     expect(await step(t, d, "NO_SHOW", noShow(arrivedAt))).toEqual({
       ref: d.ref,
       status: "NO_SHOW",
@@ -230,6 +253,43 @@ describe("the customer's no-show (D-166 items 6, 7; D-169 item 2)", () => {
     expect(captures(t)).toEqual([]);
   });
 
+  it("a pro who arrived late waits 15 minutes from the arrival (PR #148 review M1): 1 ms before, INVALID_TRANSITION; then NO_SHOW with that grace", async () => {
+    const t = setup();
+    const d = await onTheWay(t);
+    const arrivedAt = SLOT_START + 10 * MINUTE;
+    atGrace(t);
+    expect((await refusal(step(t, d, "NO_SHOW", noShow(arrivedAt)))).code).toBe(
+      "INVALID_TRANSITION",
+    );
+    t.advance(arrivedAt + GRACE - 1 - t.now());
+    expect((await refusal(step(t, d, "NO_SHOW", noShow(arrivedAt)))).code).toBe(
+      "INVALID_TRANSITION",
+    );
+    expect(captures(t)).toEqual([]);
+    t.advance(1);
+    await step(t, d, "NO_SHOW", noShow(arrivedAt));
+    expect(t.events("booking.no_show").map((e) => e.data["graceEndsAt"])).toEqual([
+      new Date(arrivedAt + GRACE).toISOString(),
+    ]);
+    expect(captures(t)).toHaveLength(1);
+  });
+
+  it("an arrival more than 2 hours before the slot: VALIDATION_FAILED, even after an earlier set-off (PR #148 review M1)", async () => {
+    const t = setup();
+    const d = await onTheWay(t);
+    // A set-off recorded before the 2-hour rule (a booking already on the way when it shipped).
+    must(history(t, d.draftId).find((e) => e.to === "ON_THE_WAY")).at = new Date(
+      SET_OFF_FROM - 60 * MINUTE,
+    );
+    atGrace(t);
+    expect((await refusal(step(t, d, "NO_SHOW", noShow(SET_OFF_FROM - 1)))).code).toBe(
+      "VALIDATION_FAILED",
+    );
+    expect(captures(t)).toEqual([]);
+    await step(t, d, "NO_SHOW", noShow(SET_OFF_FROM));
+    expect(booking(t, d.draftId).status).toBe("NO_SHOW");
+  });
+
   it("only from ON_THE_WAY: from BOOKED and from STARTED it is INVALID_TRANSITION", async () => {
     const t = setup();
     const d = await booked(t);
@@ -247,7 +307,10 @@ describe("the customer's no-show (D-166 items 6, 7; D-169 item 2)", () => {
 
   it("without its details, or an arrival in the future or before the pro set off: VALIDATION_FAILED", async () => {
     const t = setup();
-    const d = await onTheWay(t);
+    const d = await booked(t);
+    // Set off inside the 2 hours, so the set-off is the later bound.
+    t.advance(SET_OFF_FROM + 30 * MINUTE - t.now());
+    await step(t, d, "ON_THE_WAY");
     const setOff = t.now();
     atGrace(t);
     expect((await refusal(step(t, d, "NO_SHOW"))).code).toBe("VALIDATION_FAILED");
@@ -261,15 +324,19 @@ describe("the customer's no-show (D-166 items 6, 7; D-169 item 2)", () => {
     expect(captures(t)).toEqual([]);
   });
 
-  it("by a plain text: FORBIDDEN (it keeps the customer's money: a tap or the dashboard, D-074)", async () => {
+  it("only from the portal until a tap token exists (PR #148 review M2): every text door and a link FORBIDDEN, nothing charged", async () => {
     const t = setup();
     const d = await onTheWay(t);
     atGrace(t);
-    const sms = staff(STAFF_A, "sms");
-    expect((await refusal(step(t, d, "NO_SHOW", noShow(SLOT_START), sms))).code).toBe("FORBIDDEN");
-    expect(await step(t, d, "NO_SHOW", noShow(SLOT_START), staff(STAFF_A, "link"))).toMatchObject({
-      status: "NO_SHOW",
-    });
+    for (const via of ["sms", "rcs", "whatsapp", "link"] as const) {
+      const r = await refusal(step(t, d, "NO_SHOW", noShow(SLOT_START), staff(STAFF_A, via)));
+      expect(r.code).toBe("FORBIDDEN");
+    }
+    expect(booking(t, d.draftId).status).toBe("ON_THE_WAY");
+    expect(captures(t)).toEqual([]);
+    expect(await step(t, d, "NO_SHOW", noShow(SLOT_START), staff(STAFF_A, "portal"))).toMatchObject(
+      { status: "NO_SHOW" },
+    );
   });
 
   it("the charge waits for the payment's hold, and the sweep takes it once known", async () => {
@@ -286,6 +353,7 @@ describe("the customer's no-show (D-166 items 6, 7; D-169 item 2)", () => {
       amountCents: d.totals.totalCents,
       method: "link",
     });
+    toWindow(t);
     await step(t, d, "ON_THE_WAY");
     atGrace(t);
     await step(t, d, "NO_SHOW", noShow(SLOT_START));
@@ -348,6 +416,18 @@ describe("the pro's own cancel (D-173 item 5: a pro cancels through the vendor d
     expect((await refusal(step(t2, d2, "VENDOR_CANCELLED"))).code).toBe("INVALID_TRANSITION");
     expect(refunds(t2)).toEqual([]);
   });
+
+  it("only from the portal until the one-tap link exists (PR #148 review L3): every text door and a link FORBIDDEN, nothing given back", async () => {
+    const t = setup();
+    const d = await booked(t);
+    for (const via of ["sms", "rcs", "whatsapp", "link"] as const) {
+      const r = await refusal(step(t, d, "VENDOR_CANCELLED", {}, staff(STAFF_A, via)));
+      expect(r.code).toBe("FORBIDDEN");
+    }
+    expect(booking(t, d.draftId).status).toBe("BOOKED");
+    expect(refunds(t)).toEqual([]);
+    expect(t.calls(t.fakes.vendors, "releaseSlot")).toEqual([]);
+  });
 });
 
 describe("staging's seed plumber advances on its own (D-166 item 10; D-179)", () => {
@@ -357,6 +437,8 @@ describe("staging's seed plumber advances on its own (D-166 item 10; D-179)", ()
 
   it(`on the way ${String(AUTO_SET_OFF_AFTER_MS / MINUTE)} minutes after BOOKED (with its ETA), started ${String(AUTO_START_AFTER_MS / MINUTE)} minutes later, each once`, async () => {
     const t = setup();
+    // Booked inside the 2 hours before the slot, so only the plumber's own wait counts.
+    toWindow(t);
     const d = await booked(t);
     listed(t);
     t.advance(AUTO_SET_OFF_AFTER_MS - 1);
@@ -386,10 +468,25 @@ describe("staging's seed plumber advances on its own (D-166 item 10; D-179)", ()
     expect(captures(t)).toEqual([]);
   });
 
+  it("booked days ahead: waits quietly until 2 hours before the slot (PR #148 review M1), then sets off", async () => {
+    const t = setup();
+    const d = await booked(t);
+    listed(t);
+    t.advance(AUTO_SET_OFF_AFTER_MS);
+    await t.h.runDue(SWEEP);
+    t.advance(SET_OFF_FROM - 1 - t.now());
+    await t.h.runDue(SWEEP);
+    expect(booking(t, d.draftId).status).toBe("BOOKED");
+    expect(t.lines.filter((l) => l.includes("sweep step failed"))).toEqual([]);
+    t.advance(1);
+    await t.h.runDue(SWEEP);
+    expect(booking(t, d.draftId).status).toBe("ON_THE_WAY");
+  });
+
   it("an unlisted trade, the flag off, a trade not approved, or a pro who set off himself: left alone", async () => {
     const unlisted = setup();
     const a = await booked(unlisted);
-    unlisted.advance(AUTO_SET_OFF_AFTER_MS);
+    toWindow(unlisted);
     await unlisted.h.runDue(SWEEP);
     expect(booking(unlisted, a.draftId).status).toBe("BOOKED");
 
@@ -397,7 +494,7 @@ describe("staging's seed plumber advances on its own (D-166 item 10; D-179)", ()
     const b = await booked(off);
     listed(off);
     off.deps.bookingsLifecycle = false;
-    off.advance(AUTO_SET_OFF_AFTER_MS);
+    toWindow(off);
     await off.h.runDue(SWEEP);
     expect(booking(off, b.draftId).status).toBe("BOOKED");
 
@@ -405,7 +502,7 @@ describe("staging's seed plumber advances on its own (D-166 item 10; D-179)", ()
     const c = await booked(paused);
     listed(paused);
     paused.control.vendorStatus = "paused";
-    paused.advance(AUTO_SET_OFF_AFTER_MS);
+    toWindow(paused);
     await paused.h.runDue(SWEEP);
     expect(booking(paused, c.draftId).status).toBe("BOOKED");
 

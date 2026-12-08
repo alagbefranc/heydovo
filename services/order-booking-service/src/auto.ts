@@ -3,7 +3,7 @@ import type { z } from "zod";
 
 import { SYSTEM } from "./deps";
 import type { Deps } from "./deps";
-import { proStep } from "./pro";
+import { proStep, SET_OFF_WINDOW_MS } from "./pro";
 import type { BookingRow, OrderRow } from "./store";
 import { accept, markReady } from "./vendor";
 
@@ -22,7 +22,8 @@ export const AUTO_STAFF_ID = "00000000-0000-7000-8000-00000000a7a7";
 
 /**
  * Staging's seed plumber (D-166 item 10, D-179), on the same list: a paid booking is set off 5
- * minutes after BOOKED, with an ETA 5 minutes on, and started at that ETA, through the same
+ * minutes after BOOKED (and no earlier than `SET_OFF_WINDOW_MS`, 2 hours, before the slot, as any
+ * pro), with an ETA 5 minutes on, and started at that ETA, through the same
  * `updateBookingStatus` a pro's tap takes, under one key each. 5 minutes, not the shops' 2, so the
  * owner can still try the free cancel while BOOKED and see the late one while on the way. Never a
  * no-show or a cancel (nothing that moves money); the final price is order-booking C's.
@@ -48,6 +49,8 @@ export async function autoBookingStep(
   }
   const wait = { BOOKED: AUTO_SET_OFF_AFTER_MS, ON_THE_WAY: AUTO_START_AFTER_MS }[booking.status];
   if (wait === undefined || deps.now() < booking.updatedAt.getTime() + wait) return;
+  // Never sets off before a pro may (PR #148 review M1): it waits quietly, not refused each minute.
+  if (deps.now() < booking.slotStart.getTime() - SET_OFF_WINDOW_MS) return;
   // Started only after the plumber's own set-off, never one a person made (as the shops' ready).
   if (booking.status === "ON_THE_WAY") {
     const events = await deps.store.tx(SYSTEM, (tx) => tx.statusEvents("booking", booking.id));

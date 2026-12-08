@@ -23,6 +23,11 @@ type In = z.output<(typeof orderBookingMethods)["updateBookingStatus"]["input"]>
 
 const MINUTE = 60_000;
 /**
+ * A pro sets off no earlier than this before the slot, and an arrival before it does not count
+ * (PR #148 review M1): so a no-show cannot be claimed days ahead without travelling.
+ */
+export const SET_OFF_WINDOW_MS = 120 * MINUTE;
+/**
  * The booking machine's moves, less DONE (D-166 item 22) and a no-show before the pro set off
  * (item 7): ON_THE_WAY from BOOKED, STARTED from ON_THE_WAY, NO_SHOW from ON_THE_WAY,
  * VENDOR_CANCELLED from BOOKED or ON_THE_WAY.
@@ -58,8 +63,14 @@ export async function proStep(deps: Deps, input: In, correlationId: string, etaA
   if (!deps.bookingsLifecycle) throw refuse("NOT_FOUND");
   const { actor } = input;
   mayWrite(actor);
-  // A no-show keeps the customer's money, so never on a plain text that could be faked (D-074).
-  if (input.status === "NO_SHOW" && actor.via === "sms") throw refuse("FORBIDDEN");
+  // A no-show keeps the customer's money and a cancel gives it all back: the portal only until a
+  // one-tap link with its token exists for them (D-074; PR #148 review M2, L3).
+  if (
+    (input.status === "NO_SHOW" || input.status === "VENDOR_CANCELLED") &&
+    actor.via !== "portal"
+  ) {
+    throw refuse("FORBIDDEN");
+  }
   const noShow = input.noShow;
   if (input.status === "NO_SHOW" && noShow === undefined) throw refuse("VALIDATION_FAILED");
   let done: BookingRow | undefined;
@@ -78,10 +89,12 @@ export async function proStep(deps: Deps, input: In, correlationId: string, etaA
         const now = deps.now();
         const event = { actor: envelopeActor(actor), correlationId };
         const ids = { bookingId: booking.id, ref: booking.ref };
+        const slotStart = booking.slotStart.getTime();
+        if (input.status === "ON_THE_WAY" && now < slotStart - SET_OFF_WINDOW_MS) {
+          return conflict(tx, booking, "booking");
+        }
         if (input.status === "NO_SHOW" && noShow !== undefined) {
-          const graceEndsAt = booking.slotStart.getTime() + NO_SHOW_GRACE_MINUTES * MINUTE;
-          if (now < graceEndsAt) return conflict(tx, booking, "booking");
-          // The pro's arrival lies between setting off and now.
+          // The pro's arrival lies between setting off (and the window's start) and now.
           const events = await tx.statusEvents("booking", booking.id);
           const setOff =
             events
@@ -89,7 +102,12 @@ export async function proStep(deps: Deps, input: In, correlationId: string, etaA
               .at(-1)
               ?.at.getTime() ?? now;
           const arrivedAt = Date.parse(noShow.arrivedAt);
-          if (arrivedAt > now || arrivedAt < setOff) throw refuse("VALIDATION_FAILED");
+          if (arrivedAt > now || arrivedAt < Math.max(setOff, slotStart - SET_OFF_WINDOW_MS)) {
+            throw refuse("VALIDATION_FAILED");
+          }
+          // The customer has the grace from the slot's start, or from a late pro's arrival.
+          const graceEndsAt = Math.max(slotStart, arrivedAt) + NO_SHOW_GRACE_MINUTES * MINUTE;
+          if (now < graceEndsAt) return conflict(tx, booking, "booking");
           await moveBooking(tx, deps.now, booking, "NO_SHOW", mover(actor));
           // D-166 item 6: nothing back; the whole total charged, split by `bookingSplits`.
           booking.settlements.push({

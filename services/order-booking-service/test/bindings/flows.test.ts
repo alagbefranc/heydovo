@@ -684,12 +684,36 @@ describe(`pay by link through the real wallet Worker${STRIPE ? "" : " (Stripe sk
           status: "BOOKED",
         });
 
-        // Order-booking B (D-179): the pro sets off through the agent's door (a text), then marks
-        // the customer a no-show 15 minutes into the slot (the clock moved there), and the real
+        // Order-booking B (D-179): through this Worker's own agent door (the real clock, days
+        // before the slot), setting off is refused (PR #148 review M1) and a no-show by text is
+        // FORBIDDEN (review M2). Then, the clock moved, the pro sets off by WhatsApp 2 hours before
+        // the slot and marks the customer a no-show in the portal 15 minutes into it, and the real
         // wallet charges the paid link's hold once: the whole total, the call-out less commission
         // to the pro.
         const pro = { ...staff(STAFF_A, "whatsapp"), vendorId: FIXIT_ID };
-        await agent.updateBookingStatus(
+        const noShow = { missedBy: "customer" as const, arrivedAt: slot.startsAt };
+        expect(
+          (
+            await refusal(
+              agent.updateBookingStatus(
+                { ref: d.ref, status: "ON_THE_WAY", actor: pro, idempotencyKey: key("otw") },
+                meta(),
+              ),
+            )
+          ).code,
+        ).toBe("INVALID_TRANSITION");
+        expect(
+          (
+            await refusal(
+              agent.updateBookingStatus(
+                { ref: d.ref, status: "NO_SHOW", noShow, actor: pro, idempotencyKey: key("ns") },
+                meta(),
+              ),
+            )
+          ).code,
+        ).toBe("FORBIDDEN");
+        t.advance(Date.parse(slot.startsAt) - 120 * MINUTE - t.now());
+        await t.h.updateBookingStatus(
           { ref: d.ref, status: "ON_THE_WAY", actor: pro, idempotencyKey: key("otw") },
           meta(),
         );
@@ -699,8 +723,8 @@ describe(`pay by link through the real wallet Worker${STRIPE ? "" : " (Stripe sk
           {
             ref: d.ref,
             status: "NO_SHOW",
-            noShow: { missedBy: "customer", arrivedAt: new Date(t.now()).toISOString() },
-            actor: pro,
+            noShow,
+            actor: { ...pro, via: "portal" },
             idempotencyKey: key("no-show"),
           },
           meta(),
