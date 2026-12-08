@@ -364,7 +364,7 @@ export const vendorServiceMethods = defineMethods("vendor-service", {
     output: z.object({ slotId: Uuid, holdExpiresAt: IsoUtc }),
     errors: ["SLOT_TAKEN", "NOT_FOUND", "VENDOR_CLOSED"],
     shape: "designed",
-    note: "The slot becomes booked on `booking.confirmed`. [CONFIRM] hold length (designed: until the confirmation window ends).",
+    note: "The slot becomes booked on `booking.confirmed`. The hold lasts the longer of the pay link's life and the PIN-approve link's life, plus 5 minutes (D-166 items 11 and 20; D-171), so a payment never arrives after its slot's hold ended. A booked slot is never held again.",
   },
 
   releaseSlot: {

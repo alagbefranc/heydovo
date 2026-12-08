@@ -50,7 +50,11 @@ describe.skipIf(setup.skip !== undefined)(
       return out.slots.length === 1;
     };
 
-    /** One event through the Worker's real queue handler; returns ack or retry. */
+    /**
+     * One event through the Worker's real queue handler; returns ack or retry. Stand-in: the batch
+     * is built by hand, so no real Queue, delivery, retry count or dead-letter queue is exercised
+     * (as in the other services' tests); wrangler.jsonc's consumer settings are not run here.
+     */
     async function deliver(envelope: unknown): Promise<string[]> {
       const outcomes: string[] = [];
       await worker.queue(
@@ -171,7 +175,10 @@ describe.skipIf(setup.skip !== undefined)(
       const holder = uuidv7();
       const held = await hold(1, holder);
       expect(await deliver(confirmed(1, uuidv7()))).toEqual(["ack"]);
-      // Still the holder's: its own release frees it, another's would not.
+      // Not booked: still the holder's hold, which its own re-hold extends (a booked slot is never
+      // held again, even by its own booking).
+      expect(await hold(1, holder)).toMatchObject({ slotId: held.slotId });
+      // Another booking's release never frees it; its own does.
       await expect(
         call("releaseSlot", { slotId: held.slotId, bookingId: uuidv7(), idempotencyKey: key() }),
       ).rejects.toMatchObject({ code: "NOT_FOUND" });
@@ -185,11 +192,13 @@ describe.skipIf(setup.skip !== undefined)(
       expect(await free(1)).toBe(true);
     });
 
-    it("a booking event that breaks its contract is retried (then dead-lettered); one it does not act on is acked", async () => {
+    it("a booking event that breaks its contract, or one not sent to vendor-service, is retried (then dead-lettered)", async () => {
       expect(await deliver({ ...confirmed(0, uuidv7()), data: { bookingId: "nope" } })).toEqual([
         "retry",
       ]);
-      expect(await deliver({ type: "booking.started", data: {} })).toEqual(["ack"]);
+      expect(await deliver({ ...confirmed(0, uuidv7()), type: "booking.started" })).toEqual([
+        "retry",
+      ]);
     });
   },
 );

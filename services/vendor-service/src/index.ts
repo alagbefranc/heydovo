@@ -1,4 +1,4 @@
-import { SETTINGS_DEFAULTS } from "@heydovo/contracts";
+import { EVENTS, SETTINGS_DEFAULTS } from "@heydovo/contracts";
 import { WorkerEntrypoint } from "cloudflare:workers";
 
 import { r2Docs, supabaseDirectory, supabaseMembership } from "./adapters";
@@ -14,7 +14,7 @@ import { methodNotAllowed, notFound, toErrorBody } from "./lib/errors";
 import { json } from "./lib/http";
 import { uuidv7 } from "./lib/ids";
 import { createLogger } from "./lib/logger";
-import { actsOn, phoneRegistry } from "./system";
+import { notActedOn, phoneRegistry } from "./system";
 
 /**
  * vendor-service, step 9 (services/vendor-service/CLAUDE.md, "Built (step 9)").
@@ -207,16 +207,18 @@ export default {
   },
 
   /**
-   * Our inbox (wrangler.jsonc: batches of 10, 4 retries, then the dead-letter queue). A type this
-   * service does not act on is acked and dropped; a consumed one is validated against the contract
-   * and applied once by its envelope id (src/system.ts `handleEvent`, a repeat is a duplicate);
-   * one that breaks its contract or fails is retried, then dead-lettered.
+   * Our inbox (wrangler.jsonc: batches of 10, 4 retries, then the dead-letter queue). A contract
+   * event naming vendor-service that it does not act on is acked and dropped (`notActedOn`); a
+   * consumed one is validated against the contract and applied once by its envelope id
+   * (src/system.ts `handleEvent`, a repeat is a duplicate); anything else (an unknown type, no
+   * type, a type not sent here, a broken or failing one) is retried, then dead-lettered.
    */
   async queue(batch, env): Promise<void> {
     const log = createLogger({ service: serviceNameOf(env), correlationId: uuidv7() });
     for (const message of batch.messages) {
-      if (!actsOn(message.body)) {
-        log.info("event_not_acted_on");
+      const ignored = notActedOn(message.body);
+      if (ignored !== undefined) {
+        log.info("event_not_acted_on", { type: ignored });
         message.ack();
         continue;
       }
@@ -224,7 +226,10 @@ export default {
         await handlersFor(env).handleEvent(message.body);
         message.ack();
       } catch (error) {
+        const type = (message.body as { type?: unknown } | null)?.type;
         log.warn("event_retried", {
+          // Only a contract type name is logged, never a body's own text.
+          type: typeof type === "string" && Object.hasOwn(EVENTS, type) ? type : undefined,
           errorType: error instanceof Error ? error.name : typeof error,
           attempts: message.attempts,
         });

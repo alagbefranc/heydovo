@@ -1,4 +1,9 @@
-import { orderBookingEvents, reviewsDisputesEvents, vendorServiceEvents } from "@heydovo/contracts";
+import {
+  EVENTS,
+  orderBookingEvents,
+  reviewsDisputesEvents,
+  vendorServiceEvents,
+} from "@heydovo/contracts";
 import type { Address, Envelope, EventDef } from "@heydovo/contracts";
 import { parseEvent } from "@heydovo/sdk";
 
@@ -631,11 +636,20 @@ export const CONSUMED = {
   "booking.no_show": orderBookingEvents["booking.no_show"],
 } as const;
 
-/** True when the body names a type this service acts on (anything else is acked and dropped). */
-export const actsOn = (body: unknown): boolean => {
+/**
+ * A contract event that names vendor-service as a consumer but that it does not act on: its type,
+ * so the inbox acks and drops it (user-service's `notActedOn`). Anything else (an unknown type, no
+ * type, a type not sent here) is not, so the inbox retries it into the dead-letter queue where a
+ * wrong message shows. `events` is the contract's table; a test passes its own.
+ */
+export function notActedOn(body: unknown, events: typeof EVENTS = EVENTS): string | undefined {
   const type = (body as { type?: unknown } | null)?.type;
-  return typeof type === "string" && Object.hasOwn(CONSUMED, type);
-};
+  if (typeof type !== "string" || Object.hasOwn(CONSUMED, type) || !Object.hasOwn(events, type)) {
+    return undefined;
+  }
+  const def = events[type as keyof typeof EVENTS];
+  return (def.consumers as readonly string[]).includes("vendor-service") ? type : undefined;
+}
 
 /**
  * The paid slot (D-166 items 14, 20, 22; D-171): `booking.confirmed` books the slot while it still
