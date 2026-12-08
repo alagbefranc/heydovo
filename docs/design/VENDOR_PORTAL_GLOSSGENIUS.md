@@ -429,3 +429,23 @@ Copy is in Hey Dovo's voice: plain, warm, short, sentence case. It adapts theirs
 6. **Sign-up questions:** two only ("What do you do?" and "How did you hear about Hey Dovo?"); the product principle is the least friction.
 7. **"How you take orders":** vendors set only what docs/ALGORITHMS.md §14 and §18 already make vendor-settable; everything else is shown read-only with its value.
 8. **Insights:** no projected sales; only numbers we can state as facts.
+
+## 6. Reference lock (refero-design skill: styles first, our tokens kept)
+Refero has no style for GlossGenius (styles cover marketing sites). The closest style is **Fresha, "soft light, direct action"** (Refero style 5a1db32b-7e29-429b-aae5-bfc3c98e94f7): GlossGenius's direct competitor, with black-and-white controls on white and pale grey, which our ink and lime fit. Others considered: Era (warm paper, lime highlighter; rejected because it is editorial and too warm for a work tool) and Shopify (dark, cinematic; rejected for a daily dashboard).
+
+- **Primary direction:** GlossGenius structure (sections 1 to 5), with Fresha's control and type discipline.
+- **Our tokens, unchanged:** the colours of packages/ui (ink `#0F0F0F`, soft `#EFEFEF`, muted text, see-through hairline; lime only on the one next step; no blue, D-178), Funnel Display and Funnel Sans, the `--space-*` scale, `--radius-card` 12px, `--radius-pill`, no shadows except on floating things (CRAFT_RULES).
+- **Borrowed from Fresha, as rules:**
+  - Actions are pills, not boxes. Use a 48 px ink pill for the main action (lime when it is the one next step) and a white pill with a hairline for secondary actions, both with 16 px semibold sentence-case labels. Use 36 px chips for filters and categories.
+  - Type steps:
+    - 28/36 semibold for page and section headings;
+    - 16/22 for body and controls (600 for names, 500 for labels, 400 for prose);
+    - 14/20 for captions and metadata in muted text;
+    - 13/16 semibold for badges and counts, with tabular numerals.
+  - Tracking is one step tighter: about −0.2 px at 19 px and up, and −0.1 px below.
+  - Hierarchy comes from size and weight, never from uppercase eyebrows.
+  - One neutral fill (`--color-soft`) serves both the cards and the sidebar band. Elements are told apart by geometry, not added borders.
+  - Lift only on small floating things (toasts, popovers, the drawer edge); cards stay flat.
+  - Spacing rhythm: 8 inside a group, 12 from a title to its text, 16 for field insets and grid gaps, 24 between cards, 32 for page gutters and card padding, 48 between columns.
+  - Metadata lines use a middle dot ("Pickup · 4:30 pm · 3 items"), with the number right-aligned on the name's baseline.
+- **Rejected:** Fresha's lavender and pink light fields, gradient numerals, photography and Roobert; GlossGenius's purple, teal and photographs.
