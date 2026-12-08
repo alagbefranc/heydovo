@@ -19,13 +19,19 @@ import { type StoreSummary, readVendor } from "../lib/vendor";
 import { takeWelcome } from "../lib/welcome";
 import { Sketch } from "./Sketch";
 
-type View = { kind: "loading" } | { kind: "failed" } | { kind: "ready"; store: StoreSummary };
+type View =
+  | { kind: "loading" }
+  | { kind: "failed" }
+  | { kind: "no-store" }
+  | { kind: "ready"; store: StoreSummary };
 
 /**
  * The landing page (slice 1): the shell (Astryx AppShell, SideNav on wide screens, its drawer on
  * phones), the store bar with the store's name and status from vendor-service `getVendor`, and the
  * place where the orders queue goes in slice 2. A 401 means the session is over: back to sign-in,
- * saying so. Anything else is "try again" (UNAVAILABLE never signs anyone out, docs/AUTH.md §3).
+ * saying so. A 403 or 404 means this sign-in has no store (yet): saying so, with no "try again",
+ * which would not change it. Anything else is "try again" (UNAVAILABLE never signs anyone out,
+ * docs/AUTH.md §3).
  */
 export function Landing({ lang }: { lang: Lang }): ReactNode {
   const t = MESSAGES[lang];
@@ -44,6 +50,10 @@ export function Landing({ lang }: { lang: Lang }): ReactNode {
       window.location.assign(`/${lang}/sign-in?r=ended`);
       return;
     }
+    if (!answer.ok && (answer.status === 403 || answer.status === 404)) {
+      setView({ kind: "no-store" });
+      return;
+    }
     const store = answer.ok ? readVendor(answer.body) : undefined;
     setView(store === undefined ? { kind: "failed" } : { kind: "ready", store });
   }, [lang]);
@@ -54,8 +64,9 @@ export function Landing({ lang }: { lang: Lang }): ReactNode {
 
   const signOut = async (): Promise<void> => {
     setLeaving(true);
-    await post("/auth/sign-out");
-    window.location.assign(`/${lang}/sign-in?r=out`);
+    const answer = await post("/auth/sign-out");
+    // Signed out here either way; say so honestly when the server could not end the session.
+    window.location.assign(`/${lang}/sign-in?r=${answer.ok ? "out" : "out-local"}`);
   };
 
   const nav = (
@@ -103,6 +114,15 @@ export function Landing({ lang }: { lang: Lang }): ReactNode {
                 }}
               />
             }
+          />
+        ) : null}
+        {view.kind === "no-store" ? (
+          <EmptyState
+            className="vp-state"
+            headingLevel={1}
+            title={t.noStoreTitle}
+            description={fill(t.noStoreBody, { email: SUPPORT_EMAIL })}
+            icon={<Sketch name="closed" className="vp-state__art" />}
           />
         ) : null}
         {view.kind === "ready" ? <Store lang={lang} store={view.store} welcome={welcome} /> : null}

@@ -47,48 +47,91 @@ export async function expectAccessible(page: Page): Promise<void> {
 }
 
 /**
- * Every colour each element is drawn with (text, background, borders, outline, SVG fill and
- * stroke), as computed: none may be a blue (the owner's rule, D-167). A colour counts as blue when
- * its blue channel clearly leads both others; greys and the lime do not.
+ * Every colour each element is drawn with (text, background, borders, outline, shadows, SVG fill
+ * and stroke), as computed: none may be a blue (the owner's rule, D-167). A colour counts as blue
+ * when its blue channel clearly leads both others; greys and the lime do not. Checked at rest,
+ * then with each control focused in turn (the focus ring and focus shadows). The browser's
+ * autofill fill cannot be triggered from a test, so the page must carry the rule that paints
+ * over it (portal.css).
  */
 export async function expectNoBlue(page: Page): Promise<void> {
-  const blues = await page.evaluate(() => {
-    const props = [
-      "color",
-      "background-color",
-      "border-top-color",
-      "border-right-color",
-      "border-bottom-color",
-      "border-left-color",
-      "outline-color",
-      "fill",
-      "stroke",
-      "caret-color",
-      "text-decoration-color",
-    ];
-    const found: string[] = [];
-    const isBlue = (value: string): boolean => {
-      const m = /rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?\)/.exec(value);
-      if (m === null) return false;
-      const [r, g, b, a] = [
-        Number(m[1]),
-        Number(m[2]),
-        Number(m[3]),
-        m[4] === undefined ? 1 : Number(m[4]),
+  const scan = (): Promise<string[]> =>
+    page.evaluate(() => {
+      const props = [
+        "color",
+        "background-color",
+        "border-top-color",
+        "border-right-color",
+        "border-bottom-color",
+        "border-left-color",
+        "outline-color",
+        "box-shadow",
+        "fill",
+        "stroke",
+        "caret-color",
+        "text-decoration-color",
       ];
-      return a > 0 && b - r > 40 && b - g > 20;
+      const found: string[] = [];
+      const blue = (value: string): boolean =>
+        [...value.matchAll(/rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?\)/g)].some(
+          (m) => {
+            const [r, g, b, a] = [
+              Number(m[1]),
+              Number(m[2]),
+              Number(m[3]),
+              m[4] === undefined ? 1 : Number(m[4]),
+            ];
+            return a > 0 && b - r > 40 && b - g > 20;
+          },
+        );
+      for (const el of Array.from(document.querySelectorAll("*"))) {
+        const style = getComputedStyle(el);
+        for (const p of props) {
+          const v = style.getPropertyValue(p);
+          if (blue(v))
+            found.push(
+              `${el.tagName.toLowerCase()}.${el.getAttribute("class")?.slice(0, 40) ?? ""} ${p} ${v}`,
+            );
+        }
+      }
+      return found;
+    });
+  expect(await scan()).toEqual([]);
+
+  // Each control, focused from the keyboard (so :focus-visible applies).
+  const controls = await page
+    .locator("a[href], button:not([disabled]), input:not([type=hidden])")
+    .count();
+  await page.locator("body").focus();
+  for (let i = 0; i < controls; i += 1) {
+    await page.keyboard.press("Tab");
+    expect(await scan()).toEqual([]);
+  }
+  await page.evaluate(() => {
+    (document.activeElement as HTMLElement | null)?.blur();
+  });
+
+  const autofill = await page.evaluate(() => {
+    const rules: CSSStyleRule[] = [];
+    const walk = (list: CSSRuleList): void => {
+      for (const rule of Array.from(list)) {
+        if (rule instanceof CSSStyleRule) rules.push(rule);
+        else if ("cssRules" in rule) walk((rule as CSSGroupingRule).cssRules);
+      }
     };
-    for (const el of Array.from(document.querySelectorAll("*"))) {
-      const style = getComputedStyle(el);
-      for (const p of props) {
-        const v = style.getPropertyValue(p);
-        if (isBlue(v))
-          found.push(
-            `${el.tagName.toLowerCase()}.${el.getAttribute("class")?.slice(0, 40) ?? ""} ${p} ${v}`,
-          );
+    for (const sheet of Array.from(document.styleSheets)) {
+      try {
+        walk(sheet.cssRules);
+      } catch {
+        // A sheet from another origin: not ours.
       }
     }
-    return found;
+    return rules.some(
+      (r) =>
+        r.selectorText.includes("autofill") &&
+        r.style.getPropertyValue("box-shadow").includes("inset") &&
+        r.style.getPropertyValue("-webkit-text-fill-color") !== "",
+    );
   });
-  expect(blues).toEqual([]);
+  if ((await page.locator("input").count()) > 0) expect(autofill).toBe(true);
 }

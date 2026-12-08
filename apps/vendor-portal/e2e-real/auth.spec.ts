@@ -3,7 +3,8 @@ import { type BrowserContext, type Page, expect, test } from "@playwright/test";
 import { expectAccessible, expectNoBlue, expectNoCspViolations, watchCsp } from "../e2e/helpers";
 import { MESSAGES } from "../src/lib/i18n";
 import { seedVendorPerson } from "./db";
-import { type Person, totp } from "./stack";
+import { createAuth } from "../src/worker/supabase-auth";
+import { REAL_PORT, type Person, asOwnClient, totp } from "./stack";
 
 /**
  * Sign-in end to end on the real stack (global-setup.ts): Supabase Auth checks the password, the
@@ -12,6 +13,10 @@ import { type Person, totp } from "./stack";
  */
 
 test.skip(process.env["E2E_REAL_SKIP"] !== undefined, process.env["E2E_REAL_SKIP"] ?? "");
+
+test.beforeEach(async ({ context }, info) => {
+  await asOwnClient(context, info.testId);
+});
 
 const en = MESSAGES.en;
 
@@ -31,11 +36,15 @@ async function passwordStep(
 async function signIn(page: Page, person: Person, lang: "en" | "fr" = "en") {
   const t = MESSAGES[lang];
   await passwordStep(page, person, lang);
-  await expect(page).toHaveURL(new RegExp(`/${lang}/sign-in/2fa$`), { timeout: 30_000 });
+  await expect(page).toHaveURL((url) => url.pathname + url.search === `/${lang}/sign-in/2fa`, {
+    timeout: 30_000,
+  });
   await page.waitForLoadState("networkidle");
   if (person.secret === undefined) throw new Error("no authenticator");
   await page.getByLabel(t.codeLabel).fill(totp(person.secret));
-  await expect(page).toHaveURL(new RegExp(`/${lang}$`), { timeout: 30_000 });
+  await expect(page).toHaveURL((url) => url.pathname + url.search === `/${lang}`, {
+    timeout: 30_000,
+  });
   // The store's name comes from the page's own call: the page is live (hydrated) once it shows.
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible({ timeout: 30_000 });
 }
@@ -53,14 +62,18 @@ for (const lang of ["en", "fr"] as const) {
     const csp = await watchCsp(page);
     const person = await seedVendorPerson({ storeName: "Épicerie Lavoie" });
     await passwordStep(page, person, lang);
-    await expect(page).toHaveURL(new RegExp(`/${lang}/sign-in/2fa$`), { timeout: 30_000 });
+    await expect(page).toHaveURL((url) => url.pathname + url.search === `/${lang}/sign-in/2fa`, {
+      timeout: 30_000,
+    });
     await page.waitForLoadState("networkidle");
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(t.codeTitle);
     await expectAccessible(page);
     await expectNoBlue(page);
     if (person.secret === undefined) throw new Error("no authenticator");
     await page.getByLabel(t.codeLabel).fill(totp(person.secret));
-    await expect(page).toHaveURL(new RegExp(`/${lang}$`), { timeout: 30_000 });
+    await expect(page).toHaveURL((url) => url.pathname + url.search === `/${lang}`, {
+      timeout: 30_000,
+    });
     await expect(page.getByRole("heading", { level: 1, name: "Épicerie Lavoie" })).toBeVisible();
     await expect(page.getByText(t.status_approved, { exact: true }).first()).toBeVisible();
     // The signed-in moment, once.
@@ -152,7 +165,9 @@ test("signing out ends the session at Supabase Auth too", async ({ page, context
   const person = await seedVendorPerson();
   await signIn(page, person);
   const before = await sessionCookies(context);
-  const refresh = before["__Host-vp-rt"]?.value;
+  // The cookie holds the idle deadline, then the token.
+  const refresh = before["__Host-vp-rt"]?.value.replace(/^\d+\./, "");
+  expect(refresh).toMatch(/^[^.]+$/);
   // On a phone the side nav (and sign out) is in AppShell's drawer.
   const menu = page.getByRole("button", { name: "Open navigation" });
   if (await menu.isVisible()) await menu.click();
@@ -173,4 +188,115 @@ test("signing out ends the session at Supabase Auth too", async ({ page, context
     },
   );
   expect(again.status).toBe(400);
+});
+
+test("five wrong codes end the code step: back to sign-in, saying why (review H1)", async ({
+  page,
+  context,
+}) => {
+  const person = await seedVendorPerson();
+  await passwordStep(page, person);
+  await expect(page).toHaveURL(/\/en\/sign-in\/2fa$/, { timeout: 30_000 });
+  await page.waitForLoadState("networkidle");
+  if (person.secret === undefined) throw new Error("no authenticator");
+  const pending = (await sessionCookies(context))["__Host-vp-mfa"]?.value;
+  const wrong = totp(person.secret) === "000000" ? "111111" : "000000";
+  for (let i = 1; i < 5; i += 1) {
+    await page.getByLabel(en.codeLabel).fill(wrong);
+    await expect(page.getByText(en.errCode).first()).toBeVisible({ timeout: 30_000 });
+  }
+  await page.getByLabel(en.codeLabel).fill(wrong);
+  await expect(page).toHaveURL(/\/en\/sign-in\?r=codes$/, { timeout: 30_000 });
+  await expect(page.getByText(en.noticeCodes)).toBeVisible();
+  expect((await sessionCookies(context))["__Host-vp-mfa"]).toBeUndefined();
+  // A kept copy of the pending cookie is worth nothing: its session ended at Supabase Auth.
+  if (pending === undefined) throw new Error("no pending cookie");
+  const res = await page.request.post("/auth/verify", {
+    headers: {
+      origin: `http://localhost:${String(REAL_PORT)}`,
+      cookie: `__Host-vp-mfa=${pending}`,
+      "content-type": "application/json",
+    },
+    data: { code: totp(person.secret) },
+  });
+  expect(res.status()).not.toBe(200);
+  expect((await sessionCookies(context))["__Host-vp-at"]).toBeUndefined();
+});
+
+test("Supabase Auth refuses a sign-in whose Turnstile check fails (review H2)", async () => {
+  // The same Auth and database, with Cloudflare's always-fail secret (global-setup.ts): the
+  // portal's own client, so this is the code and mapping the Worker uses.
+  const person = await seedVendorPerson();
+  // GoTrue serves its API at the root, Supabase's gateway at /auth/v1: strip the prefix here.
+  const direct = createAuth({
+    url: "http://unused",
+    publishableKey: "unused",
+    fetch: (input, init) =>
+      fetch(
+        (input instanceof Request ? input.url : input.toString()).replace(
+          "http://unused/auth/v1",
+          process.env["E2E_REAL_AUTH_REFUSING"] ?? "",
+        ),
+        init,
+      ),
+  });
+  const refused = await direct.password(person.email, person.password, "XXXX.DUMMY.TOKEN.XXXX");
+  expect(refused).toEqual({ ok: false, code: "CAPTCHA_FAILED" });
+});
+
+test("an expired access token is renewed from the refresh token, both rotated (review M1)", async ({
+  page,
+  context,
+}) => {
+  const person = await seedVendorPerson();
+  await signIn(page, person);
+  const before = await sessionCookies(context);
+  await context.clearCookies({ name: "__Host-vp-at" });
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 1, name: "Corner Market" })).toBeVisible({
+    timeout: 30_000,
+  });
+  const after = await sessionCookies(context);
+  expect(after["__Host-vp-at"]?.value).toBeDefined();
+  const token = (c: { value: string } | undefined) => c?.value.replace(/^\d+\./, "");
+  expect(token(after["__Host-vp-rt"])).not.toBe(token(before["__Host-vp-rt"]));
+});
+
+test("a link from another site lands signed in, through one same-origin bounce (review M3)", async ({
+  page,
+}) => {
+  const person = await seedVendorPerson();
+  await signIn(page, person);
+  // about:blank is another site: the click is a cross-site navigation, without Strict cookies.
+  await page.goto("about:blank");
+  await page.setContent(`<a href="http://localhost:${String(REAL_PORT)}/en">open</a>`);
+  await page.getByRole("link", { name: "open" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Corner Market" })).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(page).toHaveURL(/\/en$/);
+});
+
+test("the 31st auth request in a minute from one client is refused (review H1)", async ({
+  page,
+}) => {
+  // Wrong passwords for different (made-up) accounts: only the per-IP limit can refuse.
+  const statuses: number[] = [];
+  for (let i = 0; i < 31; i += 1) {
+    const res = await page.request.post("/auth/sign-in", {
+      headers: {
+        origin: `http://localhost:${String(REAL_PORT)}`,
+        "content-type": "application/json",
+        "cf-connecting-ip": "10.255.255.31",
+      },
+      data: {
+        email: `nobody-${String(i)}@example.com`,
+        password: "wrong-password-123",
+        turnstileToken: "XXXX.DUMMY.TOKEN.XXXX",
+      },
+    });
+    statuses.push(res.status());
+  }
+  expect(statuses.slice(0, 30).every((s) => s === 401)).toBe(true);
+  expect(statuses[30]).toBe(429);
 });

@@ -93,7 +93,8 @@ export interface SupabaseAuth {
   factorId(accessToken: string): Promise<Result<{ factorId: string | undefined }>>;
   verifyCode(accessToken: string, factorId: string, code: string): Promise<Result<Tokens>>;
   refresh(refreshToken: string): Promise<Result<Tokens>>;
-  logout(accessToken: string): Promise<void>;
+  /** True when Supabase ended the session (or it had already ended); false when unreachable. */
+  logout(accessToken: string): Promise<boolean>;
 }
 
 export function createAuth({
@@ -190,7 +191,10 @@ export function createAuth({
 
     async logout(accessToken) {
       // This session only; "sign out of all devices" is the Security page's (later slice).
-      await call("/logout?scope=local", { method: "POST", token: accessToken });
+      const r = await call("/logout?scope=local", { method: "POST", token: accessToken });
+      if (r === undefined) return false;
+      // 204 ended; 401/403/404 means there was no session left to end.
+      return r.status < 300 || authCode(r.status, r.body) === "SESSION_INVALID" || r.status === 404;
     },
   };
 }

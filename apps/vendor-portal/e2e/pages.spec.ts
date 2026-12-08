@@ -41,12 +41,12 @@ for (const lang of ["en", "fr"] as const) {
 
   test(`a signed-out visit to the portal (${lang}) goes to sign-in`, async ({ page }) => {
     await page.goto(`/${lang}`);
-    await expect(page).toHaveURL(new RegExp(`/${lang}/sign-in$`));
+    await expect(page).toHaveURL((url) => url.pathname + url.search === `/${lang}/sign-in`);
   });
 
   test(`the code step (${lang}) needs the password step first`, async ({ page }) => {
     await page.goto(`/${lang}/sign-in/2fa`);
-    await expect(page).toHaveURL(new RegExp(`/${lang}/sign-in$`));
+    await expect(page).toHaveURL((url) => url.pathname + url.search === `/${lang}/sign-in`);
   });
 }
 
@@ -89,4 +89,27 @@ test("a cross-site POST is refused before anything runs (CSRF)", async ({ reques
   const res = await request.post("/auth/sign-out", { headers: { origin: "https://evil.example" } });
   expect(res.status()).toBe(403);
   expect(res.headers()["set-cookie"]).toBeUndefined();
+});
+
+test("a page takes GET and HEAD only (review L5)", async ({ request }) => {
+  const res = await request.post("/en/sign-in", {
+    headers: { origin: "http://localhost:8796" },
+    data: {},
+  });
+  expect(res.status()).toBe(405);
+  expect(res.headers()["allow"]).toBe("GET, HEAD");
+});
+
+test("the notices for too many codes and a sign-out the server did not hear", async ({ page }) => {
+  await page.goto("/en/sign-in?r=codes");
+  await expect(page.getByText(MESSAGES.en.noticeCodes)).toBeVisible();
+  await page.goto("/fr/sign-in?r=out-local");
+  await expect(page.getByText(MESSAGES.fr.noticeOutLocal)).toBeVisible();
+  await expectAccessible(page);
+});
+
+test("the support link is underlined in running text (review L12)", async ({ page }) => {
+  await page.goto("/en/sign-in");
+  const link = page.getByRole("link", { name: "support@heydovo.com" });
+  await expect(link).toHaveCSS("text-decoration-line", "underline");
 });

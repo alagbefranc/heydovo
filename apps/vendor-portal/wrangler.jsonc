@@ -22,6 +22,21 @@
   },
   // The only binding (docs/ENV.md): api-gateway, plain fetch, no entrypoint.
   "services": [{ "binding": "API_GATEWAY", "service": "heydovo-api-gateway" }],
+  // /auth/* (D-167, review H1): every request per client IP; sign-in per account (SHA-256 of
+  // the email); code attempts per pending session. Pinned on infra/bindings/allow-list.json.
+  "ratelimits": [
+    { "name": "VP_AUTH_IP_LIMIT", "namespace_id": "1201", "simple": { "limit": 30, "period": 60 } },
+    {
+      "name": "VP_AUTH_ACCOUNT_LIMIT",
+      "namespace_id": "1202",
+      "simple": { "limit": 10, "period": 60 },
+    },
+    {
+      "name": "VP_AUTH_CODE_LIMIT",
+      "namespace_id": "1203",
+      "simple": { "limit": 5, "period": 60 },
+    },
+  ],
   "send_metrics": false,
   "workers_dev": false,
   "preview_urls": false,

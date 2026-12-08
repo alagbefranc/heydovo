@@ -203,6 +203,11 @@
     },
     "messaging-gateway": {
       "RATE_LIMIT_INBOUND": { "limit": 30, "period": 60 }
+    },
+    "vendor-portal": {
+      "VP_AUTH_IP_LIMIT": { "limit": 30, "period": 60 },
+      "VP_AUTH_ACCOUNT_LIMIT": { "limit": 10, "period": 60 },
+      "VP_AUTH_CODE_LIMIT": { "limit": 5, "period": 60 }
     }
   }
 }

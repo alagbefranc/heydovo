@@ -1,5 +1,7 @@
 import "../globals.css";
 
+import { InternationalizationProvider } from "@astryxdesign/core/i18n";
+import frFR from "@astryxdesign/core/locales/fr-FR.generated.js";
 import { HeyDovoTheme, themeRootAttributes } from "@heydovo/ui";
 import type { Metadata, Viewport } from "next";
 import { notFound } from "next/navigation";
@@ -38,14 +40,18 @@ export default async function RootLayout({
 }): Promise<ReactNode> {
   const { lang } = await params;
   if (!isLang(lang)) notFound();
+  const locale = lang === "fr" ? "fr-CA" : "en-CA";
   return (
     <html
-      lang={lang === "fr" ? "fr-CA" : "en-CA"}
+      lang={locale}
       className={`${funnelDisplay.variable} ${funnelSans.variable}`}
       {...themeRootAttributes}
     >
       <body>
-        <HeyDovoTheme>{children}</HeyDovoTheme>
+        {/* Astryx's own words (navigation, loading labels) in the page's language. */}
+        <InternationalizationProvider locale={locale} messages={{ "fr-CA": frFR }}>
+          <HeyDovoTheme>{children}</HeyDovoTheme>
+        </InternationalizationProvider>
       </body>
     </html>
   );

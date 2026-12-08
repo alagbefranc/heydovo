@@ -1,7 +1,25 @@
 import { createHmac } from "node:crypto";
 
+import type { BrowserContext } from "@playwright/test";
+
 /** Must match playwright.real.config.ts and package.json's `e2e:real:serve`. */
 export const REAL_PORT = 8790;
+
+/**
+ * A client address of its own for one test (10.x.y.z from its id). The portal limits `/auth/*` per
+ * client IP (`CF-Connecting-IP`, D-167); local Wrangler keeps that header when a request carries
+ * one (at Cloudflare's edge the edge sets it), so every test is its own client instead of all of
+ * them sharing 127.0.0.1's 30 a minute.
+ */
+export async function asOwnClient(context: BrowserContext, testId: string): Promise<void> {
+  let h = 7;
+  for (const ch of testId) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  const ip = `10.${String((h >>> 16) & 255)}.${String((h >>> 8) & 255)}.${String(h & 255)}`;
+  // Only on requests to the portal: Turnstile's own requests must go out untouched.
+  await context.route(`http://localhost:${String(REAL_PORT)}/**`, (route) =>
+    route.continue({ headers: { ...route.request().headers(), "cf-connecting-ip": ip } }),
+  );
+}
 
 /** A TOTP code (RFC 6238: HMAC-SHA1, 30 s, 6 digits) for a base32 secret, as an authenticator app makes it. */
 export function totp(secret: string, at: number = Date.now()): string {

@@ -9,7 +9,10 @@
 export const COOKIES = {
   /** The AAL2 access token (1 h). */
   access: "__Host-vp-at",
-  /** The refresh token: its 12 h life, renewed on every API call, is the idle sign-out. */
+  /**
+   * The refresh token and the idle deadline (`<epoch s>.<token>`): its 12 h life, renewed by every
+   * call the person makes (never by background polling), is the idle sign-out.
+   */
   refresh: "__Host-vp-rt",
   /** Between the password and the code: the AAL1 tokens and the factor, 5 minutes. */
   pending: "__Host-vp-mfa",
@@ -34,6 +37,31 @@ export function setCookie(name: string, value: string, maxAgeS: number): string 
 
 export function clearCookie(name: string): string {
   return setCookie(name, "", 0);
+}
+
+const nowS = (): number => Math.floor(Date.now() / 1000);
+
+/** The refresh cookie's value: the idle deadline first, so a rotation can keep it (M2). */
+export function refreshCookie(token: string, deadlineS: number): string {
+  return setCookie(
+    COOKIES.refresh,
+    `${String(deadlineS)}.${token}`,
+    Math.max(0, deadlineS - nowS()),
+  );
+}
+
+/** A fresh idle deadline: the person just did something. */
+export const idleDeadline = (): number => nowS() + IDLE_MAX_AGE_S;
+
+/** The refresh token and its idle deadline, or undefined when absent, malformed or past. */
+export function readRefresh(
+  value: string | undefined,
+): { token: string; deadlineS: number } | undefined {
+  const m = /^(\d{1,12})\.(.+)$/.exec(value ?? "");
+  if (m?.[1] === undefined || m[2] === undefined) return undefined;
+  // Never later than a full idle period from now, whatever the cookie says.
+  const deadlineS = Math.min(Number(m[1]), idleDeadline());
+  return deadlineS > nowS() ? { token: m[2], deadlineS } : undefined;
 }
 
 export function readCookies(header: string | null): Map<string, string> {

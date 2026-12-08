@@ -31,8 +31,8 @@ const en = {
   // Two-step code
   codeKicker: "Step 2 of 2",
   codeTitle: "Enter your code",
-  codeLede: "Open your authenticator app and enter the 6-digit code it shows for Hey Dovo.",
-  codeLabel: "6-digit code",
+  codeLede: "Open your authenticator app and enter the 6\u2011digit code it shows for Hey Dovo.",
+  codeLabel: "6\u2011digit code",
   codeHint: "The code changes every 30 seconds.",
   verifyButton: "Verify",
   otherAccount: "Use another account",
@@ -55,6 +55,9 @@ const en = {
   noticeIdle: "You were signed out after 12 hours without activity.",
   noticeEnded: "Your session ended. Sign in again to continue.",
   noticeOut: "You're signed out.",
+  noticeCodes: "That was 5 wrong codes, so we stopped there. Sign in again to get a fresh start.",
+  noticeOutLocal:
+    "You're signed out on this device. We couldn't reach our server to end the session there too; it ends on its own within 12 hours.",
 
   // Shell
   navLabel: "Portal",
@@ -87,6 +90,9 @@ const en = {
   loadFailedTitle: "We can't reach your store right now",
   loadFailedBody: "Nothing has changed. Check your connection and try again.",
   tryAgain: "Try again",
+  noStoreTitle: "This sign-in isn't linked to a store yet",
+  noStoreBody:
+    "If you've applied, we'll write when your store is ready. If you think this is wrong, write to {email}.",
 };
 
 export type Messages = typeof en;
@@ -131,6 +137,8 @@ const fr: Messages = {
   noticeIdle: `Vous avez été déconnecté après 12${NBSP}heures sans activité.`,
   noticeEnded: "Votre session a pris fin. Connectez-vous de nouveau pour continuer.",
   noticeOut: "Vous êtes déconnecté.",
+  noticeCodes: `Cinq codes erronés${NBSP}: nous nous sommes arrêtés là. Connectez-vous de nouveau pour repartir à zéro.`,
+  noticeOutLocal: `Vous êtes déconnecté sur cet appareil. Nous n'avons pas pu joindre notre serveur pour fermer la session de son côté${NBSP}; elle prendra fin d'elle-même d'ici 12${NBSP}heures.`,
 
   navLabel: "Portail",
   navOrders: "Commandes",
@@ -160,6 +168,9 @@ const fr: Messages = {
   loadFailedTitle: "Nous ne pouvons pas joindre votre commerce pour le moment",
   loadFailedBody: "Rien n'a changé. Vérifiez votre connexion et réessayez.",
   tryAgain: "Réessayer",
+  noStoreTitle: "Cette connexion n'est encore liée à aucun commerce",
+  noStoreBody:
+    "Si vous avez fait une demande, nous vous écrirons quand votre commerce sera prêt. Si vous pensez qu'il s'agit d'une erreur, écrivez à {email}.",
 };
 
 export const MESSAGES: Readonly<Record<Lang, Messages>> = { en, fr };
@@ -188,7 +199,13 @@ export function errorText(lang: Lang, code: string): string {
   return fill(MESSAGES[lang][key ?? "errUnavailable"], { email: SUPPORT_EMAIL });
 }
 
-const NOTICES = { idle: "noticeIdle", ended: "noticeEnded", out: "noticeOut" } as const;
+const NOTICES = {
+  idle: "noticeIdle",
+  ended: "noticeEnded",
+  out: "noticeOut",
+  codes: "noticeCodes",
+  "out-local": "noticeOutLocal",
+} as const;
 
 /** Why the sign-in page is showing (`?r=`), or nothing for a reason it does not know. */
 export function noticeText(lang: Lang, reason: string | undefined): string | undefined {

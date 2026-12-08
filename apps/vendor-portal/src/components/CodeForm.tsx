@@ -46,8 +46,10 @@ export function CodeForm({ lang }: { lang: Lang }): ReactNode {
       window.location.assign(`/${lang}`);
       return;
     }
-    if (RESTART.has(answer.code)) {
-      window.location.assign(`/${lang}/sign-in?r=ended`);
+    if (RESTART.has(answer.code) || answer.code === "TOO_MANY_CODES") {
+      window.location.assign(
+        `/${lang}/sign-in?r=${answer.code === "TOO_MANY_CODES" ? "codes" : "ended"}`,
+      );
       return;
     }
     sending.current = false;

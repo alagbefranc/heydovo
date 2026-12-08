@@ -39,6 +39,9 @@ const hex = (bytes: number) => randomBytes(bytes).toString("hex");
 // is a throwaway local server.
 // nosemgrep: generic.secrets.security.detected-generic-secret.detected-generic-secret
 const TURNSTILE_TEST_SECRET = "1x0000000000000000000000000000000AA";
+// Cloudflare's published always-fail test secret, not a credential: every token is refused (H2).
+// nosemgrep: generic.secrets.security.detected-generic-secret.detected-generic-secret
+const TURNSTILE_FAIL_SECRET = "2x0000000000000000000000000000000AA";
 
 /** A service-role JWT (HS256, the legacy secret) for GoTrue's admin API, as Supabase's gateway sends. */
 function serviceToken(secret: string, kid: string): string {
@@ -120,6 +123,7 @@ export default async function setup(): Promise<() => Promise<void>> {
   }
   const container = `heydovo-vendor-portal-e2e-${hex(4)}`;
   const auth = `${container}-auth`;
+  const refuse = `${container}-refuse`;
   const work = mkdtempSync(join(tmpdir(), "vendor-portal-e2e-"));
   const children: ChildProcess[] = [];
   let gateway: Server | undefined;
@@ -132,7 +136,7 @@ export default async function setup(): Promise<() => Promise<void>> {
         // already gone
       }
     }
-    spawnSync("docker", ["rm", "-f", auth, container], { stdio: "ignore" });
+    spawnSync("docker", ["rm", "-f", auth, refuse, container], { stdio: "ignore" });
     rmSync(work, { recursive: true, force: true });
     return new Promise((r) => {
       if (gateway === undefined) r();
@@ -158,6 +162,8 @@ export default async function setup(): Promise<() => Promise<void>> {
         "127.0.0.1::5432",
         "-p",
         "127.0.0.1::9999",
+        "-p",
+        "127.0.0.1::9998",
         PG_IMAGE,
       ],
       { env: { ...process.env, POSTGRES_PASSWORD: password }, stdio: "pipe", timeout: LIMIT_MS },
@@ -173,6 +179,7 @@ export default async function setup(): Promise<() => Promise<void>> {
     };
     const port = portOf("5432");
     const authPort = portOf("9999");
+    const refusePort = portOf("9998");
 
     // psql runs inside the container (this machine may have none); scripts/db-migrate.sh calls it.
     const bin = join(work, "bin");
@@ -289,6 +296,30 @@ export default async function setup(): Promise<() => Promise<void>> {
       { env: { ...process.env, ...gotrue }, stdio: "pipe", timeout: LIMIT_MS },
     );
     await waitFor(`http://127.0.0.1:${authPort}/health`);
+    // The same Auth on the same database, with the always-fail captcha secret: proof that
+    // Supabase Auth itself refuses a sign-in whose Turnstile check fails (review H2).
+    const refusing = {
+      ...gotrue,
+      PORT: "9998",
+      GOTRUE_SECURITY_CAPTCHA_SECRET: TURNSTILE_FAIL_SECRET,
+    };
+    execFileSync(
+      "docker",
+      [
+        "run",
+        "-d",
+        "--rm",
+        "--name",
+        refuse,
+        "--network",
+        `container:${container}`,
+        ...Object.keys(refusing).flatMap((name) => ["-e", name]),
+        AUTH_IMAGE,
+      ],
+      { env: { ...process.env, ...refusing }, stdio: "pipe", timeout: LIMIT_MS },
+    );
+    await waitFor(`http://127.0.0.1:${refusePort}/health`);
+    process.env["E2E_REAL_AUTH_REFUSING"] = `http://127.0.0.1:${refusePort}`;
     process.env["E2E_REAL_DB_CONTAINER"] = container;
     process.env["E2E_REAL_AUTH_ADMIN"] = `http://127.0.0.1:${authPort}`;
     process.env["E2E_REAL_AUTH_TOKEN"] = serviceToken(jwtSecret, legacyKid);
@@ -358,13 +389,14 @@ export default async function setup(): Promise<() => Promise<void>> {
       if (database !== undefined) {
         childEnv["CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE"] = database;
       }
-      // Wrangler itself (each service's `dev` script), not through pnpm: the standalone pnpm build
-      // reads `--env-file` as its own (Node's) option.
-      const dir = join(root, "services", service);
+      // Each service's own `dev` script (as secure-pages' real suite). The standalone pnpm build
+      // (@pnpm/exe) takes `--env-file` as its own option: run this suite with the JS pnpm.
       children.push(
         spawn(
-          join(dir, "node_modules/.bin/wrangler"),
+          "pnpm",
           [
+            "--dir",
+            join(root, "services", service),
             "dev",
             "--port",
             String(servicePort),
@@ -375,7 +407,7 @@ export default async function setup(): Promise<() => Promise<void>> {
             "--env-file",
             envFile(service, values),
           ],
-          { cwd: dir, env: childEnv, stdio: log, detached: true },
+          { env: childEnv, stdio: log, detached: true },
         ),
       );
     }
@@ -393,22 +425,13 @@ export default async function setup(): Promise<() => Promise<void>> {
       timeout: LIMIT_MS,
     });
     children.push(
-      // As `pnpm e2e:real:serve`, plus the env file (Wrangler directly, as above).
-      spawn(
-        join(app, "node_modules/.bin/wrangler"),
-        [
-          "dev",
-          "--port",
-          String(REAL_PORT),
-          "--ip",
-          "127.0.0.1",
-          "--inspector-port",
-          String(REAL_PORT + 200),
-          "--env-file",
-          envFile("vendor-portal", supabase),
-        ],
-        { cwd: app, env: baseEnv, stdio: log, detached: true },
-      ),
+      // `pnpm e2e:real:serve` (port 8790 = REAL_PORT), plus the env file.
+      spawn("pnpm", ["e2e:real:serve", "--env-file", envFile("vendor-portal", supabase)], {
+        cwd: app,
+        env: baseEnv,
+        stdio: log,
+        detached: true,
+      }),
     );
 
     // Ready once a real person signs in end to end and the landing read answers (every Worker up

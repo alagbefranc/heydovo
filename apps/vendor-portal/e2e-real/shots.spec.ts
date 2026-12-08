@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 
 import { MESSAGES } from "../src/lib/i18n";
 import { seedVendorPerson } from "./db";
-import { totp } from "./stack";
+import { asOwnClient, totp } from "./stack";
 
 /**
  * Design review screenshots of the three slice 1 screens (sign-in, code, landing) on the real
@@ -14,6 +14,10 @@ test.skip(
   dir === undefined || process.env["E2E_REAL_SKIP"] !== undefined,
   "E2E_SHOTS_DIR is not set",
 );
+
+test.beforeEach(async ({ context }, info) => {
+  await asOwnClient(context, info.testId);
+});
 
 for (const lang of ["en", "fr"] as const) {
   test(`screens (${lang})`, async ({ page }, info) => {
@@ -32,7 +36,9 @@ for (const lang of ["en", "fr"] as const) {
     await page.getByLabel(t.emailLabel).fill(person.email);
     await page.getByLabel(t.passwordLabel).fill(person.password);
     await page.getByRole("button", { name: t.signInButton }).click();
-    await expect(page).toHaveURL(new RegExp(`/${lang}/sign-in/2fa$`), { timeout: 30_000 });
+    await expect(page).toHaveURL((url) => url.pathname + url.search === `/${lang}/sign-in/2fa`, {
+      timeout: 30_000,
+    });
     await page.waitForLoadState("networkidle");
     await shot("2-code");
     await page.getByLabel(t.codeLabel).fill(totp(person.secret ?? ""));

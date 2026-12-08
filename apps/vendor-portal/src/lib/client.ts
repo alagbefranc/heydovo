@@ -6,11 +6,22 @@
 export type Answer =
   { ok: true; status: number; body: unknown } | { ok: false; status: number; code: string };
 
-export async function post(path: string, body: unknown = {}): Promise<Answer> {
+/**
+ * `background`: the call is not the person acting (slice 2's inbox polling). The Worker then
+ * leaves the 12-hour idle clock where it was (`X-VP-Background`, src/worker/portal-worker.ts).
+ */
+export async function post(
+  path: string,
+  body: unknown = {},
+  { background = false }: { background?: boolean } = {},
+): Promise<Answer> {
   try {
     const res = await fetch(path, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: {
+        "content-type": "application/json",
+        ...(background ? { "x-vp-background": "1" } : {}),
+      },
       body: JSON.stringify(body),
       credentials: "same-origin",
       cache: "no-store",

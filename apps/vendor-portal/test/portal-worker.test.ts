@@ -28,10 +28,15 @@ const inner = {
     );
   },
 };
+// Limiters that let everything through: the limits themselves are in portal-worker-auth.test.ts.
+const open = { limit: () => Promise.resolve({ success: true }) };
 const env: PortalEnv = {
   ENVIRONMENT: "local",
   SUPABASE_URL: "http://127.0.0.1:9",
   SUPABASE_PUBLISHABLE_KEY: "sb_publishable_test-made-up-key",
+  VP_AUTH_IP_LIMIT: open,
+  VP_AUTH_ACCOUNT_LIMIT: open,
+  VP_AUTH_CODE_LIMIT: open,
 };
 const worker = portalWorker(inner, { buildEnvironment: "local" });
 
@@ -174,7 +179,11 @@ describe("pages", () => {
   });
 
   it("skips sign-in when already signed in", async () => {
-    const res = await run(req("/en/sign-in", { cookie: `${COOKIES.refresh}=r` }));
+    const res = await run(
+      req("/en/sign-in", {
+        cookie: `${COOKIES.refresh}=${String(Math.floor(Date.now() / 1000) + 60)}.r`,
+      }),
+    );
     expect(res.headers.get("location")).toBe("/en");
   });
 

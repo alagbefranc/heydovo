@@ -275,6 +275,17 @@
     background: var(--color-soft);
   }
 
+  /* The browser's autofill fill is blue: paint over it with the canvas, text in ink. */
+  input:-webkit-autofill,
+  input:-webkit-autofill:hover,
+  input:-webkit-autofill:focus,
+  input:autofill {
+    -webkit-box-shadow: 0 0 0 1000px var(--color-canvas) inset;
+    box-shadow: 0 0 0 1000px var(--color-canvas) inset;
+    -webkit-text-fill-color: var(--color-ink);
+    caret-color: var(--color-ink);
+  }
+
   .vp-input--code {
     font-size: 1.5rem;
     font-variant-numeric: tabular-nums;
@@ -308,6 +319,12 @@
     text-wrap: pretty;
   }
 
+  /* A link in running text is underlined: ink alone does not set it apart (WCAG 1.4.1). */
+  .vp-help a {
+    text-decoration-line: underline;
+    text-decoration-thickness: 1px;
+  }
+
   /* ---- Signed in ---- */
 
   .vp-page {
@@ -323,6 +340,25 @@
   @media (min-width: 768px) {
     .vp-page {
       padding: 40px 40px 64px;
+    }
+  }
+
+  /* Wide screens: the column centred in the main area, and the empty queue centred in the
+     height left below the store bar, so neither the right nor the bottom sits empty. */
+  @media (min-width: 1024px) {
+    .vp-page {
+      margin-inline: auto;
+      min-height: 100dvh;
+    }
+
+    .vp-queue {
+      display: flex;
+      flex: 1;
+      flex-direction: column;
+    }
+
+    .vp-queue .vp-empty {
+      margin-block: auto;
     }
   }
 
