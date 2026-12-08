@@ -601,26 +601,26 @@ describe("a booking's final extra (D-166 items 2, 3, 4, 12; D-169 item 5)", () =
     for (const extraFirst of [false, true]) {
       const t = harness();
       withCard(t);
-      // 7001 alone is 560 (560.08); 6 alone is 0 (0.48); 7007 is 561 (560.56).
+      // 7001 alone is 560 (560.08); 56 alone is 4 (4.48); 7057 is 565 (564.56), not 564.
       const callOut = await placeHold(t, { refType: "booking", amountCents: 7001 });
       const extra = await placeHold(t, {
         refType: "booking",
         refId: callOut.refId,
-        amountCents: 6,
+        amountCents: 56,
         part: "final_extra",
       });
       const callOutSplits = (commissionCents: number) =>
         trades({ itemsSubtotalCents: 7001, commissionCents });
       const extraSplits = (commissionCents: number) =>
-        trades({ itemsSubtotalCents: 6, commissionCents });
+        trades({ itemsSubtotalCents: 56, commissionCents });
       const steps = extraFirst
         ? [
-            { holdId: extra.holdId, wrong: extraSplits(1), right: extraSplits(0) },
+            { holdId: extra.holdId, wrong: extraSplits(5), right: extraSplits(4) },
             { holdId: callOut.holdId, wrong: callOutSplits(560), right: callOutSplits(561) },
           ]
         : [
             { holdId: callOut.holdId, wrong: callOutSplits(561), right: callOutSplits(560) },
-            { holdId: extra.holdId, wrong: extraSplits(0), right: extraSplits(1) },
+            { holdId: extra.holdId, wrong: extraSplits(4), right: extraSplits(5) },
           ];
       for (const step of steps) {
         await expect(
@@ -635,34 +635,41 @@ describe("a booking's final extra (D-166 items 2, 3, 4, 12; D-169 item 5)", () =
         .flatMap((p) => p.lines)
         .filter((l) => l.account === "platform_commission_revenue")
         .reduce((sum, l) => sum + l.amountCents, 0);
-      expect(commission).toBe(-561);
+      expect(commission).toBe(-565);
       expect(t.db.state.holds.map((h) => h.status)).toEqual(["captured", "captured"]);
     }
   });
 
-  it("an order's delivery extra keeps its own rounding (orders unchanged)", async () => {
+  it("an order's parts keep their own rounding (orders unchanged): the booking rule would refuse this", async () => {
     const t = harness();
     withCard(t);
-    const { refId, holdId } = await placeHold(t, { amountCents: 5182 });
-    const extra = await placeHold(t, { refId, amountCents: 300, part: "delivery_extra" });
-    await t.h.capture({ holdId, splits: splits(), idempotencyKey: key() }, meta());
+    // 4010 at 5% is 201 (200.5); 10 alone is 1 (0.5); together 4020 is 201 (201.0), so the booking
+    // rule would want 0 for the extra. An order's extra keeps its own rounding.
+    const { refId, holdId } = await placeHold(t, { amountCents: 4010 + 250 + 133 + 799 });
+    const extra = await placeHold(t, { refId, amountCents: 310, part: "delivery_extra" });
+    await t.h.capture(
+      {
+        holdId,
+        splits: splits({ itemsSubtotalCents: 4010, commissionCents: 201 }),
+        idempotencyKey: key(),
+      },
+      meta(),
+    );
+    const extraSplits = (commissionCents: number) =>
+      splits({
+        itemsSubtotalCents: 10,
+        commissionCents,
+        serviceFeeCents: 0,
+        feesTaxCents: 0,
+        deliveryFeeShownCents: 300,
+        deliveryBookedFeeCents: 300,
+      });
     await expect(
-      t.h.capture(
-        {
-          holdId: extra.holdId,
-          splits: splits({
-            itemsSubtotalCents: 0,
-            commissionCents: 0,
-            serviceFeeCents: 0,
-            feesTaxCents: 0,
-            deliveryFeeShownCents: 300,
-            deliveryBookedFeeCents: 300,
-          }),
-          idempotencyKey: key(),
-        },
-        meta(),
-      ),
-    ).resolves.toMatchObject({ capturedCents: 300 });
+      t.h.capture({ holdId: extra.holdId, splits: extraSplits(0), idempotencyKey: key() }, meta()),
+    ).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
+    await expect(
+      t.h.capture({ holdId: extra.holdId, splits: extraSplits(1), idempotencyKey: key() }, meta()),
+    ).resolves.toMatchObject({ capturedCents: 310 });
   });
 
   it("no Dovo Points for a booking: neither part earns, nor counts toward the welcome points", async () => {
@@ -705,5 +712,136 @@ describe("a booking's final extra (D-166 items 2, 3, 4, 12; D-169 item 5)", () =
     );
     t.advance(7 * DAY);
     expect(await t.h.pointsOf(USER)).toEqual({ available: 0, arriving: 0 });
+  });
+  it("one PIN approval places one hold (review F1): the call-out's approval and key under part final_extra is refused", async () => {
+    const t = harness();
+    withCard(t);
+    const refId = uuidv7();
+    const bound = { userId: USER, refType: "booking" as const, refId, amountCents: 8000 };
+    const approvalId = t.auth.approve(bound);
+    const idempotencyKey = key();
+    await t.h.hold({ ...bound, approvalId, idempotencyKey }, meta());
+    await expect(
+      t.h.hold({ ...bound, approvalId, part: "final_extra", idempotencyKey }, meta()),
+    ).rejects.toMatchObject({ code: "APPROVAL_INVALID" });
+    expect(t.db.state.holds.map((h) => h.part)).toEqual(["order"]);
+    expect([...t.stripe.intents.values()]).toHaveLength(1);
+    // The order part's own retry still answers the same hold (its redeem key is unchanged).
+    await expect(t.h.hold({ ...bound, approvalId, idempotencyKey }, meta())).resolves.toEqual({
+      holdId: t.db.state.holds[0]?.id,
+    });
+  });
+
+  it("an extra under Stripe's 50-cent minimum is refused before the approval is spent or Stripe is asked", async () => {
+    const t = harness();
+    withCard(t);
+    const refId = uuidv7();
+    const bound = { userId: USER, refType: "booking" as const, refId, amountCents: 49 };
+    const approvalId = t.auth.approve(bound);
+    await expect(
+      t.h.hold({ ...bound, approvalId, part: "final_extra", idempotencyKey: key() }, meta()),
+    ).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
+    await expect(
+      t.h.createPaymentLink(
+        { ...bound, part: "final_extra", summaryHash: "a".repeat(64), idempotencyKey: key() },
+        meta(),
+      ),
+    ).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
+    expect(t.auth.calls).not.toContain("redeemApproval");
+    expect([...t.stripe.intents.values()]).toHaveLength(0);
+    expect(t.stripe.sessions).toHaveLength(0);
+    expect(t.db.state.holds).toHaveLength(0);
+    // 50 cents is enough.
+    const fifty = { ...bound, amountCents: 50 };
+    await expect(
+      t.h.hold(
+        { ...fifty, approvalId: t.auth.approve(fifty), part: "final_extra", idempotencyKey: key() },
+        meta(),
+      ),
+    ).resolves.toBeDefined();
+  });
+
+  it("a final extra's approval binds the card chosen on the page: another card is refused, the chosen one held", async () => {
+    const t = harness();
+    withCard(t);
+    const second = "0193a000-0000-7000-8000-000000000302";
+    t.db.seed.card(
+      {
+        id: second,
+        userId: USER,
+        paymentMethodId: "pm_second",
+        brand: "mastercard",
+        last4: "4444",
+        expMonth: 9,
+        expYear: 2029,
+        isDefault: false,
+        createdAt: new Date(NOW - 500),
+      },
+      `cus_fake${USER.slice(-8)}`,
+    );
+    const refId = uuidv7();
+    const bound = { userId: USER, refType: "booking" as const, refId, amountCents: 4520 };
+    const approvalId = t.auth.approve({ ...bound, savedCardId: second });
+    await expect(
+      t.h.hold(
+        { ...bound, approvalId, part: "final_extra", savedCardId: CARD, idempotencyKey: key() },
+        meta(),
+      ),
+    ).rejects.toMatchObject({ code: "APPROVAL_INVALID" });
+    const held = (await t.h.hold(
+      { ...bound, approvalId, part: "final_extra", savedCardId: second, idempotencyKey: key() },
+      meta(),
+    )) as { holdId: string };
+    const pi = [...t.stripe.intents.values()].find((p) => p.metadata["holdId"] === held.holdId);
+    expect(pi?.paymentMethodId).toBe("pm_second");
+  });
+
+  it("a second final extra is refused before its approval is spent", async () => {
+    const t = harness();
+    withCard(t);
+    const callOut = await placeHold(t, { refType: "booking", amountCents: 8000 });
+    await placeHold(t, {
+      refType: "booking",
+      refId: callOut.refId,
+      amountCents: 4520,
+      part: "final_extra",
+    });
+    const bound = {
+      userId: USER,
+      refType: "booking" as const,
+      refId: callOut.refId,
+      amountCents: 1000,
+    };
+    const approvalId = t.auth.approve(bound);
+    const redeemsBefore = t.auth.calls.filter((c) => c === "redeemApproval").length;
+    await expect(
+      t.h.hold({ ...bound, approvalId, part: "final_extra", idempotencyKey: key() }, meta()),
+    ).rejects.toMatchObject({ code: "LIMIT_EXCEEDED" });
+    expect(t.auth.calls.filter((c) => c === "redeemApproval")).toHaveLength(redeemsBefore);
+  });
+
+  it("a declined off-session charge at the job's end is CONFLICT and logged for ops, ids only (review F4)", async () => {
+    const t = harness();
+    withCard(t);
+    const booking = await placeHold(t, { refType: "booking", amountCents: 8000 });
+    t.stripe.expireAuthorisations();
+    t.stripe.failNext("createPaymentIntent", "card_declined");
+    await expect(
+      t.h.capture(
+        {
+          holdId: booking.holdId,
+          splits: trades({ itemsSubtotalCents: 7000, commissionCents: 560, serviceFeeCents: 250 }),
+          idempotencyKey: key(),
+        },
+        meta(),
+      ),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    const line = t.logs
+      .map((l) => JSON.parse(l) as Record<string, unknown>)
+      .find((l) => l["code"] === "offsession_declined");
+    expect(line).toMatchObject({ level: "error", holdId: booking.holdId });
+    expect(Object.keys(line ?? {}).sort()).toEqual(
+      ["code", "correlationId", "holdId", "level", "message", "service", "time"].sort(),
+    );
   });
 });

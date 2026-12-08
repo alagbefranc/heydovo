@@ -1847,6 +1847,22 @@ describe.skipIf(setup.skip !== undefined)(
       expect(points.rows).toHaveLength(0);
     });
 
+    it("one PIN approval places one hold (review F1): the call-out's approval and key sent again as part final_extra is refused by auth-security's real redemption", async () => {
+      const payer = uuidv7();
+      await saveCard(payer, "pm_card_visa");
+      const callOut = await hold(payer, "booking", 8000);
+      await expect(h.hold({ ...callOut.input, part: "final_extra" }, meta())).rejects.toMatchObject(
+        { code: "APPROVAL_INVALID" },
+      );
+      const holds = await db.query<{ part: string }>(
+        "select part from wallet.holds where ref_id = $1",
+        [callOut.refId],
+      );
+      expect(holds.rows).toEqual([{ part: "order" }]);
+      // The order's own retry still finds its hold.
+      expect(await h.hold(callOut.input, meta())).toEqual({ holdId: callOut.holdId });
+    });
+
     it("embedded: a link payer's higher final price is a pay link for the difference only (D-166 item 4): refused while the call-out's link is open, then paid, held as final_extra and charged", async () => {
       const past = new Date(Date.now() - 3_600_000).toISOString();
       const first = await payLink("booking", 5000, { slotEndsAt: past });

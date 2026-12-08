@@ -5,7 +5,7 @@ import { DAY_MS, emit, keyedWrite, stableId, SYSTEM } from "./deps";
 import type { Deps } from "./deps";
 import { AUTH_WINDOW_MS } from "./lapse";
 import { linkPaidLines } from "./ledger";
-import { stripeRefusal } from "./payments";
+import { STRIPE_MIN_CENTS, stripeRefusal } from "./payments";
 import { refuse } from "./refuse";
 import { StripeError } from "./stripe";
 import type { LinkIntent } from "./stripe";
@@ -128,6 +128,9 @@ export async function createPaymentLink(
   correlationId: string,
 ) {
   const part = input.part ?? "order";
+  // Stripe charges nothing under 50 cents (CAD): a smaller difference is refused (D-174).
+  if (part === "final_extra" && input.amountCents < STRIPE_MIN_CENTS)
+    throw refuse("VALIDATION_FAILED");
   const embedded = deps.payLinkMode === "embedded";
   // Our `pay_link` link carries a live token: it is kept nowhere here, neither in the link row nor
   // in the keyed answer (the owner, D-152 amendment; SECURITY.md: tokens hashed at rest). The answer
