@@ -37,7 +37,7 @@ import type { ConversationState } from "./state";
 import { zoneOf } from "./tools";
 import { runTurn } from "./turn";
 import type { Inbound, TurnOutcome } from "./turn";
-import { updateFor, wantsTrackLink } from "./updates";
+import { linkKeyFor, linkWanted, updateFor } from "./updates";
 import type { StatusFacts, UpdateEvent } from "./updates";
 import type { VerifiedEvent } from "./vault";
 
@@ -62,7 +62,7 @@ import type { VerifiedEvent } from "./vault";
 
 const MessageSend = envelopeFor(EVENTS["message.send"]);
 const RECENT_IDS = 50;
-/** How long a sent pick-up stays marked: past its `track` link's 7 days. */
+/** How long a sent update with a secure link stays marked: past a `track` link's 7 days. */
 const TRACK_SENT_MS = 8 * 24 * 60 * 60 * 1000;
 /** How long an order's `payment.failed` text is remembered (`failed-sent:`): a day, past its staleness. */
 const FAILED_SENT_MS = 24 * 60 * 60 * 1000;
@@ -226,10 +226,11 @@ export class ConversationDO extends DurableObject<Env> {
       if (handoffBefore.userId !== undefined) state.handoffUserId = handoffBefore.userId;
       outcome.outgoing = [fromTemplate("error.generic", state.locale, {})];
     }
-    // A Vault link withdraws a summary or cancel offer still waiting (src/tools.ts `show_vault`):
-    // that is stored before the text goes, so a turn run again after a failed write, which may text
-    // no link, never leaves them approvable behind a Vault text the customer already holds.
-    if (outcome.outgoing.some((m) => m.source === "vault.link")) {
+    // A Vault link, or a late cancel's PIN page (D-188), withdraws a summary or cancel offer still
+    // waiting (src/tools.ts `show_vault`, `cancel`): that is stored before the text goes, so a turn
+    // run again after a failed write, which may text no link, never leaves them approvable behind a
+    // link text the customer already holds.
+    if (outcome.outgoing.some((m) => m.source === "vault.link" || m.withdraws === true)) {
       const before = await this.ctx.storage.get<ConversationState>("state");
       if (
         before !== undefined &&
@@ -356,10 +357,8 @@ export class ConversationDO extends DurableObject<Env> {
     if (state === undefined || phone === undefined) return "no_number";
     const mark = `ev:${input.event.id}`;
     if (state.recent.includes(mark)) return "duplicate";
-    if (
-      input.event.type === "delivery.picked_up" &&
-      (await this.ctx.storage.get(`track-sent:${input.event.id}`)) !== undefined
-    ) {
+    // Marked only when it carried a link our code minted (src/updates.ts `linkWanted`).
+    if ((await this.ctx.storage.get(`track-sent:${input.event.id}`)) !== undefined) {
       return "duplicate";
     }
     if (
@@ -392,9 +391,11 @@ export class ConversationDO extends DurableObject<Env> {
             ...(kept?.zone === undefined ? {} : { zone: kept.zone }),
           };
     const now = Date.now();
-    if (facts !== undefined && wantsTrackLink(input.event, facts, now)) {
-      const trackUrl = await this.trackLink(input, linkKey);
-      if (trackUrl !== undefined) facts.trackUrl = trackUrl;
+    const wanted = facts === undefined ? undefined : linkWanted(input.event, facts, now);
+    if (facts !== undefined && wanted !== undefined) {
+      const link = await this.secureLink(input, facts, wanted, linkKey);
+      if (link !== undefined && wanted === "track") facts.trackUrl = link.url;
+      else if (link !== undefined) facts.finalLink = link;
     }
     const update = updateFor(input.event, facts, input.ref, now, state.locale);
     if (update === undefined) {
@@ -430,7 +431,7 @@ export class ConversationDO extends DurableObject<Env> {
     // after 50 other messages must not call getTrackLink again and kill the texted link. An
     // order's payment.failed mark likewise, for a day. Old marks go in the same write.
     const sentMark =
-      update.key === "delivery.picked_up"
+      wanted !== undefined
         ? { key: `track-sent:${input.event.id}`, prefix: "track-sent:", keepMs: TRACK_SENT_MS }
         : update.key === "payment.failed"
           ? {
@@ -643,38 +644,60 @@ export class ConversationDO extends DurableObject<Env> {
   }
 
   /**
-   * Our `track` link for a pick-up (D-153), or undefined (NOT_FOUND, unbound): then nothing is
-   * texted, never the courier's URL; other failures throw (the event is retried). A same-key call to getTrackLink makes a new token and kills the earlier URL
-   * (order-booking's CLAUDE.md), so the link is kept here until the event is marked sent: a retry
-   * after a failed send texts the same link, whose idempotency key makes a repeat a no-op at the
-   * gateway. Kept only until then (and erased with everything else, §22); never logged.
+   * The secure link an update carries (src/updates.ts `linkWanted`): our `track` link for a pick-up
+   * (D-153) or a pro on the way (D-188) from `getTrackLink`, or a booking's final-price page or
+   * difference's pay link from `getFinalQuoteLink` (D-184). Undefined on NOT_FOUND (not this
+   * person's, or nothing to answer or pay now), a link of the other purpose, or ORDER_BOOKING
+   * unbound: then the text goes without it (a pro on the way) or not at all, never with another
+   * URL; other failures throw (the event is retried). A same-key call makes a new token and kills
+   * the earlier URL (order-booking's CLAUDE.md, D-187), so the link is kept here until the event is
+   * marked sent: a retry after a failed send texts the same link, whose idempotency key makes a
+   * repeat a no-op at the gateway. Kept only until then (and erased with everything else, §22);
+   * never logged.
    */
-  private async trackLink(input: NotifyInput, linkKey: string): Promise<string | undefined> {
-    const kept = await this.ctx.storage.get<string>(linkKey);
+  private async secureLink(
+    input: NotifyInput,
+    facts: StatusFacts,
+    purpose: "track" | "final_price" | "pay_link",
+    linkKey: string,
+  ): Promise<{ url: string; expiresAt: string } | undefined> {
+    // A string: kept by the version before D-188 (a pick-up's link, no expiry kept).
+    const kept = await this.ctx.storage.get<string | { url: string; expiresAt: string }>(linkKey);
+    if (typeof kept === "string") return { url: kept, expiresAt: "" };
     if (kept !== undefined) return kept;
     const orders = servicesFrom(this.env).orders;
     if (orders === undefined) return undefined;
     const { event } = input;
-    const out = await orders
-      .getTrackLink(
-        {
-          refId: event.refId,
-          userId: input.ownerId,
-          idempotencyKey: `${event.refId}:track:${event.id}`,
-        },
-        { correlationId: event.correlationId },
-      )
-      .catch((error: unknown) => {
-        const code = error instanceof RpcError ? error.code : "unknown";
-        this.logger(event.correlationId).warn("track_link_failed", { code });
-        // Not this person's delivery: no link, ever. Anything else is retried by the queue: no
-        // text has gone out, so a same-key call only replaces a token nobody holds.
-        if (code === "NOT_FOUND") return undefined;
-        throw error;
-      });
+    const call = {
+      refId: event.refId,
+      userId: input.ownerId,
+      idempotencyKey: linkKeyFor(event, facts),
+    };
+    const meta = { correlationId: event.correlationId };
+    const minted =
+      purpose === "track"
+        ? orders.getTrackLink(call, meta)
+        : orders.getFinalQuoteLink(call, meta).then((out) => {
+            if (out.purpose === purpose) return out;
+            // Not the link this text is for (the price was answered meanwhile): no text.
+            this.logger(event.correlationId).warn("final_link_other_purpose");
+            return undefined;
+          });
+    const out = await minted.catch((error: unknown) => {
+      const code = error instanceof RpcError ? error.code : "unknown";
+      this.logger(event.correlationId).warn(
+        purpose === "track" ? "track_link_failed" : "final_link_failed",
+        { code },
+      );
+      // Not this person's, or nothing to answer or pay now: no link. Anything else is retried by
+      // the queue: no text has gone out, so a same-key call only replaces a token nobody holds.
+      if (code === "NOT_FOUND") return undefined;
+      throw error;
+    });
     if (out === undefined) return undefined;
-    await this.ctx.storage.put(linkKey, out.url);
-    return out.url;
+    const link = { url: out.url, expiresAt: out.expiresAt };
+    await this.ctx.storage.put(linkKey, link);
+    return link;
   }
 
   /** Each reply as `message.send` to messaging-gateway's inbox, checked against the contract. */

@@ -345,6 +345,8 @@ const CancelConfirmVars = z
      * with the PIN, on every channel (D-074, D-079); a full refund needs no page (D-075).
      */
     cancelUrl: HttpsUrl.optional(),
+    /** Added after v1 (D-188): a booking's cancel says "booking", not "order". */
+    booking: z.boolean().optional(),
   })
   .refine((v) => v.refundCents <= v.paidCents, {
     message: "The refund cannot be more than what was paid",
@@ -364,7 +366,7 @@ function cancelOfferEn(v: CancelConfirmVars): string {
       : v.refundCents === 0
         ? `You wouldn't get any of the ${paid} you paid back.`
         : `You'd get ${money(v.refundCents, "en")} back ${refundToEn[v.refundTo]} (you paid ${paid}).`;
-  return `Want me to cancel order ${v.ref}? ${back}`;
+  return `Want me to cancel ${v.booking === true ? "booking" : "order"} ${v.ref}? ${back}`;
 }
 
 function cancelOfferFr(v: CancelConfirmVars): string {
@@ -375,7 +377,7 @@ function cancelOfferFr(v: CancelConfirmVars): string {
       : v.refundCents === 0
         ? `Vous ne récupéreriez rien des ${paid} payés.`
         : `Vous récupéreriez ${money(v.refundCents, "fr")} ${refundToFr[v.refundTo]} (vous avez payé ${paid}).`;
-  return `Voulez-vous que j'annule la commande ${v.ref}? ${back}`;
+  return `Voulez-vous que j'annule la ${v.booking === true ? "réservation" : "commande"} ${v.ref}? ${back}`;
 }
 
 /** A paid cancellation only: the page where the customer confirms with the PIN (D-074, D-079). */
@@ -777,11 +779,17 @@ export const customerTemplates = defineTemplates({
       vendorName: text(80),
       /** "around 8:15 pm". */
       eta: When,
+      /**
+       * Added after v1 (D-188): our short `track` link for the booking (order-booking's
+       * `getTrackLink`, D-187), never the pro's own. Absent: the text reads as before.
+       */
+      trackUrl: HttpsUrl.optional(),
     }),
     text: {
-      en: (v) => `${v.vendorName} is on the way for booking ${v.ref} and should arrive ${v.eta}.`,
+      en: (v) =>
+        `${v.vendorName} is on the way for booking ${v.ref} and should arrive ${v.eta}.${v.trackUrl === undefined ? "" : ` Follow along here: ${v.trackUrl}`}`,
       fr: (v) =>
-        `${v.vendorName} est en route pour la réservation ${v.ref} et devrait arriver ${v.eta}.`,
+        `${v.vendorName} est en route pour la réservation ${v.ref} et devrait arriver ${v.eta}.${v.trackUrl === undefined ? "" : ` Suivez la visite ici : ${v.trackUrl}`}`,
     },
     whatsappUtility: true,
   }),

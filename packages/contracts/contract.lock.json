@@ -1073,7 +1073,7 @@
   },
   "template:booking.on_the_way": {
     "status": "draft",
-    "fingerprint": "4e982f4a1e605cc0"
+    "fingerprint": "b8b3d1c70a3c8c57"
   },
   "template:booking.started": {
     "status": "draft",
@@ -1081,7 +1081,7 @@
   },
   "template:cancel.confirm": {
     "status": "draft",
-    "fingerprint": "bd7f6d90d3916684"
+    "fingerprint": "31a25dbf507ddfb8"
   },
   "template:confirm.pay_link": {
     "status": "draft",

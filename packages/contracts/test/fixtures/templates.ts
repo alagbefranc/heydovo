@@ -237,8 +237,12 @@ export const TEMPLATE_FIXTURES: {
     ],
   },
   "booking.on_the_way": {
-    valid: [{ ref: "B4821", vendorName: "FixRight Plumbing", eta: "around 8:15 pm" }],
+    valid: [
+      { ref: "B4821", vendorName: "FixRight Plumbing", eta: "around 8:15 pm" },
+      { ref: "B4821", vendorName: "FixRight Plumbing", eta: "around 8:15 pm", trackUrl: LINK },
+    ],
     invalid: [
+      { ref: "B4821", vendorName: "FixRight Plumbing", eta: "around 8:15 pm", trackUrl: HTTP_LINK },
       { ref: "B4821", vendorName: "FixRight Plumbing" },
       { ref: "B48", vendorName: "FixRight Plumbing", eta: "around 8:15 pm" },
     ],
@@ -387,6 +391,14 @@ export const TEMPLATE_FIXTURES: {
       { ref: "D4821", refundCents: 3564, paidCents: 3564, refundTo: "wallet" },
       { ref: "D4821", refundCents: 3014, paidCents: 3564, refundTo: "wallet", cancelUrl: LINK },
       { ref: "D4821", refundCents: 0, paidCents: 3564, refundTo: "card", cancelUrl: LINK },
+      {
+        ref: "B4821",
+        refundCents: 0,
+        paidCents: 10150,
+        refundTo: "card",
+        cancelUrl: LINK,
+        booking: true,
+      },
     ],
     invalid: [
       { ref: "D4821", refundCents: 4000, paidCents: 3564, refundTo: "wallet" },

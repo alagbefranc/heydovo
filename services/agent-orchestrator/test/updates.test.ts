@@ -10,7 +10,7 @@ import { uuidv7 } from "../src/lib/ids";
 import { commitHistory, newState, RETAIN_MS, withOurText } from "../src/state";
 import { rememberRef } from "../src/tools";
 import type { UserProfile } from "../src/types";
-import { parseUpdate, relativeWhen, updateFor, wantsTrackLink } from "../src/updates";
+import { linkWanted, parseUpdate, relativeWhen, updateFor } from "../src/updates";
 import type { UpdateEvent } from "../src/updates";
 import pgtap from "../../../infra/db/tests/32_agent.sql?raw";
 
@@ -171,10 +171,10 @@ describe("status updates: one template per event, no model (src/updates.ts)", ()
     expect(fr).toContain("https://heydovo.com/l/tok");
     expect(fr).not.toContain("uber");
     // Our link is asked for only when the text would go: a pick-up with an arrival time.
-    expect(wantsTrackLink(picked, facts, NOW)).toBe(true);
-    expect(wantsTrackLink(event("delivery.picked_up", {}), facts, NOW)).toBe(false);
-    expect(wantsTrackLink(event("delivery.picked_up", {}), { ...facts, etaAt }, NOW)).toBe(true);
-    expect(wantsTrackLink(event("order.delivered", { etaAt }), facts, NOW)).toBe(false);
+    expect(linkWanted(picked, facts, NOW)).toBe("track");
+    expect(linkWanted(event("delivery.picked_up", {}), facts, NOW)).toBeUndefined();
+    expect(linkWanted(event("delivery.picked_up", {}), { ...facts, etaAt }, NOW)).toBe("track");
+    expect(linkWanted(event("order.delivered", { etaAt }), facts, NOW)).toBeUndefined();
   });
 
   it("booking.confirmed names the pro, the service and the slot in the customer's zone, no amount", () => {

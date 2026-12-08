@@ -269,6 +269,8 @@ async function handleUpdate(
     status: status.status,
     ...(status.fulfilment === undefined ? {} : { fulfilment: status.fulfilment }),
     ...(status.etaAt === undefined ? {} : { etaAt: status.etaAt }),
+    // A booking's final price (D-187 item 1), for the final-price text and its link's key.
+    ...(status.booking?.finalQuote === undefined ? {} : { finalQuote: status.booking.finalQuote }),
   };
   const stub = env.CONVERSATIONS.get(env.CONVERSATIONS.idFromString(route.doKey));
   const out = await stub.notify({ event, ref: route.ref, facts, ownerId: route.userId });

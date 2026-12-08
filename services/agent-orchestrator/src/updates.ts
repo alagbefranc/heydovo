@@ -7,6 +7,7 @@ import { ProductOrderRef } from "@heydovo/contracts";
 import type { Locale, TemplateKey } from "@heydovo/contracts";
 import { parseEvent } from "@heydovo/sdk";
 
+import { expiresMinutes, linkUsable } from "./notices";
 import { slotLabel } from "./tools";
 
 /**
@@ -27,6 +28,8 @@ export const UPDATE_EVENTS = {
   "order.cancelled": orderBookingEvents["order.cancelled"],
   "booking.confirmed": orderBookingEvents["booking.confirmed"],
   "booking.on_the_way": orderBookingEvents["booking.on_the_way"],
+  "booking.final_quote_sent": orderBookingEvents["booking.final_quote_sent"],
+  "booking.final_quote_answered": orderBookingEvents["booking.final_quote_answered"],
   "delivery.picked_up": deliveryServiceEvents["delivery.picked_up"],
   "refund.issued": walletPaymentsEvents["refund.issued"],
   "payment.failed": walletPaymentsEvents["payment.failed"],
@@ -84,6 +87,21 @@ export interface StatusFacts {
   /** A booking's service and the customer's time zone, kept by this conversation when it sent the link. */
   service?: string;
   zone?: string;
+  /** getStatus's `booking.finalQuote` (D-187 item 1): the price the pro sent, and where it stands. */
+  finalQuote?: {
+    totals: {
+      itemsSubtotalCents: number;
+      taxCents: number;
+      deliveryFeeCents: number;
+      serviceFeeCents: number;
+      totalCents: number;
+    };
+    approvedCents: number;
+    state: string;
+    revision: number;
+  };
+  /** order-booking's `getFinalQuoteLink` (D-184): the final-price page or the difference's pay link. */
+  finalLink?: { url: string; expiresAt: string };
 }
 
 export interface Update {
@@ -109,10 +127,47 @@ export function relativeWhen(at: string | undefined, now: number, locale: Locale
 const pickupEta = (event: UpdateEvent, facts: StatusFacts | undefined) =>
   (event.data["etaAt"] as string | undefined) ?? facts?.etaAt;
 
-/** A pick-up whose text would go (it has an arrival time): only then is our track link made. */
-export const wantsTrackLink = (event: UpdateEvent, facts: StatusFacts | undefined, now: number) =>
-  event.type === "delivery.picked_up" &&
-  relativeWhen(pickupEta(event, facts), now, "en") !== undefined;
+/**
+ * The secure link an update needs, asked for only when its text would go (D-153, D-188): our
+ * `track` link for a pick-up or a pro on the way with an arrival time; the `final_price` page
+ * while the pro's price waits; the difference's `pay_link` after a higher price is approved.
+ */
+export function linkWanted(
+  event: UpdateEvent,
+  facts: StatusFacts | undefined,
+  now: number,
+): "track" | "final_price" | "pay_link" | undefined {
+  switch (event.type) {
+    case "delivery.picked_up":
+      return relativeWhen(pickupEta(event, facts), now, "en") === undefined ? undefined : "track";
+    case "booking.on_the_way":
+      // The arrival time the text reads: the event's own (updateFor below).
+      return relativeWhen(event.data["etaAt"] as string | undefined, now, "en") === undefined
+        ? undefined
+        : "track";
+    case "booking.final_quote_sent":
+      return facts?.finalQuote?.state === "pending" ? "final_price" : undefined;
+    case "booking.final_quote_answered":
+      return event.data["answer"] === "approve" && Number(event.data["extraCents"]) > 0
+        ? "pay_link"
+        : undefined;
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * The idempotency key of that link's mint: one per event, so a same-key call happens only before
+ * its text went out (a same-key call re-mints and kills the URL the customer holds, D-187). A final
+ * price's key also names the booking's revision; its one reminder is another event, another key.
+ */
+export function linkKeyFor(event: UpdateEvent, facts: StatusFacts | undefined): string {
+  if (event.type === "booking.final_quote_sent" || event.type === "booking.final_quote_answered") {
+    const revision = Number(event.data["revision"] ?? facts?.finalQuote?.revision);
+    return `${event.refId}:final:${String(revision)}:${event.id}`;
+  }
+  return `${event.refId}:track:${event.id}`;
+}
 
 /**
  * A failed payment order-booking acts on: an order's own payment link (D-158 item 3). The wallet
@@ -208,9 +263,53 @@ export function updateFor(
     case "booking.on_the_way": {
       const eta = relativeWhen(d["etaAt"] as string | undefined, now, locale);
       if (facts === undefined || eta === undefined) return undefined;
+      // Our track link when order-booking gave one (D-188); without it the text is as before.
       return {
         key: "booking.on_the_way",
-        vars: { ref, vendorName: facts.vendorName.slice(0, 80), eta },
+        vars: {
+          ref,
+          vendorName: facts.vendorName.slice(0, 80),
+          eta,
+          ...(facts.trackUrl === undefined ? {} : { trackUrl: facts.trackUrl }),
+        },
+      };
+    }
+    case "booking.final_quote_sent": {
+      // The price still waits and its page's link has time left; else nothing (D-184).
+      const q = facts?.finalQuote;
+      const link = facts?.finalLink;
+      if (facts === undefined || q?.state !== "pending" || link === undefined) return undefined;
+      if (!linkUsable(link.expiresAt, now) || q.totals.deliveryFeeCents !== 0) return undefined;
+      return {
+        key: "booking.final_quote",
+        vars: {
+          ref,
+          vendorName: facts.vendorName.slice(0, 80),
+          priceCents: q.totals.itemsSubtotalCents,
+          taxCents: q.totals.taxCents,
+          serviceFeeCents: q.totals.serviceFeeCents,
+          totalCents: q.totals.totalCents,
+          approvedCents: q.approvedCents,
+          // Bookings are link-only (D-184 item 2).
+          payment: { kind: "link" },
+          revised: q.revision === 2,
+          url: link.url,
+        },
+      };
+    }
+    case "booking.final_quote_answered": {
+      // Only a higher price approved: its difference is paid by this link (D-184 item 1).
+      const link = facts?.finalLink;
+      const extraCents = Number(d["extraCents"]);
+      if (d["answer"] !== "approve" || !(extraCents > 0) || link === undefined) return undefined;
+      if (!linkUsable(link.expiresAt, now)) return undefined;
+      return {
+        key: "confirm.pay_link",
+        vars: {
+          url: link.url,
+          amountCents: extraCents,
+          expiresMinutes: expiresMinutes(link.expiresAt, now),
+        },
       };
     }
     case "delivery.picked_up": {

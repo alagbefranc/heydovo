@@ -80,6 +80,7 @@ const clients = (bindings: Record<string, unknown>) => {
           "markSummaryShown",
           "getStatus",
           "getTrackLink",
+          "getFinalQuoteLink",
           "cancel",
         ],
       }),

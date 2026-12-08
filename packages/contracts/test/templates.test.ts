@@ -651,8 +651,48 @@ describe("customer templates", () => {
       );
     });
 
+    it("a booking's late cancel says booking, not order (D-185, D-188)", () => {
+      const late = {
+        ref: "B4821",
+        refundCents: 0,
+        paidCents: 10150,
+        refundTo: "card",
+        cancelUrl: url,
+        booking: true,
+      } as const;
+      expect(render(def, "en", late).text).toBe(
+        `Want me to cancel booking B4821? You wouldn't get any of the $101.50 you paid back. To cancel, confirm on this secure page with your PIN: ${url}`,
+      );
+      const fr = render(def, "fr", late).text;
+      expect(fr).toMatch(
+        /^Voulez-vous que j'annule la réservation B4821\? Vous ne récupéreriez rien/,
+      );
+      expect(fr).toContain(`avec votre NIP : ${url}`);
+    });
+
     it("never says YES or OUI", () => {
       for (const t of allTexts(def)) expect(t).not.toMatch(/\b(?:YES|OUI)\b/);
+    });
+  });
+
+  describe("booking.on_the_way", () => {
+    const def = TEMPLATES["booking.on_the_way"];
+    const vars = { ref: "B4821", vendorName: "Fix-It", eta: "in about 25 min" } as const;
+
+    it("carries our track link when there is one (D-188), and reads as before without it", () => {
+      const url = "https://heydovo.com/l/track-token";
+      expect(render(def, "en", { ...vars, trackUrl: url }).text).toBe(
+        `Fix-It is on the way for booking B4821 and should arrive in about 25 min. Follow along here: ${url}`,
+      );
+      expect(render(def, "fr", { ...vars, eta: "dans environ 25 min", trackUrl: url }).text).toBe(
+        `Fix-It est en route pour la réservation B4821 et devrait arriver dans environ 25 min. Suivez la visite ici : ${url}`,
+      );
+      expect(render(def, "en", vars).text).toBe(
+        "Fix-It is on the way for booking B4821 and should arrive in about 25 min.",
+      );
+      expect(def.vars.safeParse({ ...vars, trackUrl: "http://heydovo.com/l/x" }).success).toBe(
+        false,
+      );
     });
   });
 

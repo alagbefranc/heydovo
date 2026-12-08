@@ -59,7 +59,7 @@ describe("prompt assembly", () => {
   });
 
   it("a summary withdrawn at the yes (slot taken, store or pro closed, item gone): nothing charged, never confirmed again, the draft step's offers", () => {
-    expect(PROMPT_VERSION).toBe("2026-12-08.2");
+    expect(PROMPT_VERSION).toBe("2026-12-08.3");
     const rule = systemPrompt("en")
       .split("\n")
       .find((line) => line.startsWith("19. "));
@@ -80,6 +80,19 @@ describe("prompt assembly", () => {
     );
     expect(rule).toMatch(/vendor_closed[^\n]*isn't taking orders right now[^\n]*search_products/);
     expect(rule).toMatch(/out_of_stock[^\n]*no longer in stock[^\n]*create_order_draft/);
+  });
+
+  it("a booking whose work started can't be cancelled (D-185): said plainly, a problem report offered through a person, no keyword", () => {
+    expect(PROMPT_VERSION).toBe("2026-12-08.3");
+    const rule = systemPrompt("en")
+      .split("\n")
+      .find((line) => line.startsWith("20. "));
+    expect(rule).toMatch(/cancel answers work_started/);
+    expect(rule).toMatch(/started[^\n]*can't be cancelled/);
+    expect(rule).toMatch(/offer to report a problem/);
+    expect(rule).toMatch(/handoff_to_human/);
+    expect(rule).toMatch(/cancel_link_sent[^\n]*our system texted[^\n]*page/);
+    expect(rule).not.toMatch(/\b(?:type|reply) [A-Z]{2,}\b/);
   });
 
   it("the system prompt at its longest is still one message the relay takes (8000 characters)", () => {

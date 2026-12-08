@@ -94,6 +94,12 @@ export interface Seed {
   bookingId: string;
   /** The shopper's booking B4824, its link texted and not paid (AWAITING_PAYMENT). */
   unpaidBookingId: string;
+  /** The shopper's booking B4828, the pro on the way (ON_THE_WAY): its track link, a late cancel (D-188). */
+  onTheWayBookingId: string;
+  /** The shopper's booking B4829, the work started (STARTED): no cancel, a dispute (D-185). */
+  startedBookingId: string;
+  /** The shopper's booking B4830, a $180 final price waiting (FINAL_QUOTE_PENDING, D-184). */
+  quotedBookingId: string;
   /** The shopper's pickup order P4825, failed by its payment link (FAILED; payment.failed, D-158). */
   failedOrderId: string;
   /** The shopper's pickup order P4826, its link texted and not paid (AWAITING_PAYMENT). */
@@ -300,6 +306,9 @@ export default function setup(project: TestProject): () => Promise<void> {
       tradeLocationId: uuidv7(),
       bookingId: uuidv7(),
       unpaidBookingId: uuidv7(),
+      onTheWayBookingId: uuidv7(),
+      startedBookingId: uuidv7(),
+      quotedBookingId: uuidv7(),
       failedOrderId: uuidv7(),
       awaitingOrderId: uuidv7(),
       noticeUserId: uuidv7(),
@@ -472,7 +481,31 @@ export default function setup(project: TestProject): () => Promise<void> {
           '${seed.tradeServiceId}', 'Leak repair', now() + interval '4 days',
           now() + interval '4 days 2 hours', false, '${uuidv7()}', 'AWAITING_PAYMENT', 9900, 0, 0, 0,
           250, 10150, 800, 'MB', '${"d".repeat(64)}', now() - interval '5 minutes',
-          '{"walletCents": 0, "linkCents": 10150}', 'it-seed-booking-unpaid', '${uuidv7()}');
+          '{"walletCents": 0, "linkCents": 10150}', 'it-seed-booking-unpaid', '${uuidv7()}'),
+          -- D-188: the pro on the way (a cancel is late from here), and the work started (none).
+          ('${seed.onTheWayBookingId}', 'B4828', '${seed.shopperId}', '${seed.tradeId}', 'Fix-It',
+          '${seed.tradeServiceId}', 'Leak repair', now() + interval '30 minutes',
+          now() + interval '2 hours 30 minutes', false, '${uuidv7()}', 'ON_THE_WAY', 9900, 0, 0, 0,
+          250, 10150, 800, 'MB', '${"e".repeat(64)}', now() - interval '3 days',
+          '{"walletCents": 0, "linkCents": 10150}', 'it-seed-booking-otw', '${uuidv7()}'),
+          ('${seed.startedBookingId}', 'B4829', '${seed.shopperId}', '${seed.tradeId}', 'Fix-It',
+          '${seed.tradeServiceId}', 'Leak repair', now() - interval '30 minutes',
+          now() + interval '90 minutes', false, '${uuidv7()}', 'STARTED', 9900, 0, 0, 0,
+          250, 10150, 800, 'MB', '${"f".repeat(64)}', now() - interval '3 days',
+          '{"walletCents": 0, "linkCents": 10150}', 'it-seed-booking-started', '${uuidv7()}');
+        -- D-184: a $180 final price (call-out included, no tax in this seed) waiting for its answer.
+        insert into orders.bookings (id, ref, user_id, vendor_id, vendor_name, service_id,
+          service_name, slot_start, slot_end, emergency, address_id, status, callout_fee_cents,
+          items_tax_cents, fees_tax_cents, tax_cents, service_fee_cents, total_cents, commission_bps,
+          province, summary_hash, summary_shown_at, payment_plan, idempotency_key, correlation_id,
+          final_amount_cents, final_summary_hash, final_quote_state, final_revision,
+          final_extra_cents, final_quote_expires_at, final_tax_cents, final_total_cents)
+          values ('${seed.quotedBookingId}', 'B4830', '${seed.shopperId}', '${seed.tradeId}',
+          'Fix-It', '${seed.tradeServiceId}', 'Leak repair', now() - interval '2 hours',
+          now() - interval '1 minute', false, '${uuidv7()}', 'FINAL_QUOTE_PENDING', 9900, 0, 0, 0,
+          250, 10150, 800, 'MB', '${"1".repeat(64)}', now() - interval '3 days',
+          '{"walletCents": 0, "linkCents": 10150}', 'it-seed-booking-quoted', '${uuidv7()}',
+          18000, '${"2".repeat(64)}', 'pending', 1, 8100, now() + interval '20 hours', 0, 18250);
         insert into orders.order_items (id, order_id, product_id, name_snapshot, qty,
           unit_price_cents, tax_category, tax_cents, position) values ('${uuidv7()}',
           '${seed.orderId}', '${seed.productId}', 'Garri (white)', 1, 1299, 'basic_grocery', 0, 0);
