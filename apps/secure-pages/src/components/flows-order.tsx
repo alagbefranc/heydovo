@@ -6,7 +6,15 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { newIdempotencyKey } from "../lib/api";
 import { approvableAmount, formatCad, formatTime } from "../lib/flow";
 import { fill, type MessageKey } from "../lib/i18n";
-import { courierForward, courierLink, trackHeadline, trackScreen } from "../lib/milestones";
+import { bookingAction } from "../lib/booking";
+import {
+  courierForward,
+  courierLink,
+  trackHeadline,
+  trackKind,
+  trackScreen,
+} from "../lib/milestones";
+import { BookingSummary } from "./BookingSummary";
 import { pollStep, startPayment } from "../lib/pay";
 import { approvalCards, approvalInput, cardSpoken, loadForApproval, shownCard } from "../lib/vault";
 import { PIN_CALL, useAction, usePage } from "./context";
@@ -28,7 +36,7 @@ import {
 } from "./ui";
 
 /** Loads the order bound to the link (order-booking getStatus) once, on open. Reading changes nothing. */
-function useOrder(): OrderStatusView | null {
+export function useOrder(): OrderStatusView | null {
   const { api } = usePage();
   const { run } = useAction();
   const [order, setOrder] = useState<OrderStatusView | null>(null);
@@ -394,6 +402,8 @@ export function TrackFlow(): ReactNode {
   const { live } = h;
   const screen = trackScreen(order);
   const courier = courierLink(order);
+  const booking = trackKind(order) === "booking";
+  const action = booking ? bookingAction(order.status) : null;
   return (
     <Screen title={fill(t[screen.title], { ref: order.ref })} lede={lede} art={screen.art}>
       {!live || order.etaAt === undefined ? null : (
@@ -406,8 +416,26 @@ export function TrackFlow(): ReactNode {
       )}
       <StatusTimeline status={order} t={t} locale={locale} />
       <Card className="sp-track-card">
-        <OrderSummary status={order} t={t} locale={locale} />
+        {booking ? (
+          <BookingSummary status={order} t={t} locale={locale} />
+        ) : (
+          <OrderSummary status={order} t={t} locale={locale} />
+        )}
       </Card>
+      {/* No button: no cancel or dispute method is web-facing. A booking's cancel is asked in chat
+          (a late one comes back as its own PIN page, `late_cancel`, D-166 item 17), only before the
+          work starts; after that a problem is a dispute, opened in chat (the owner, 2026-12-08). */}
+      {action === null ? null : (
+        <section
+          className="sp-ink-note sp-track-note"
+          aria-label={action === "cancel" ? t.trackCancelTitle : t.trackReportTitle}
+        >
+          <p className="sp-ink-note__title">
+            {action === "cancel" ? t.trackCancelTitle : t.trackReportTitle}
+          </p>
+          <p>{action === "cancel" ? t.trackCancelHint : t.trackReportHint}</p>
+        </section>
+      )}
     </Screen>
   );
 }

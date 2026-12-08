@@ -52,6 +52,9 @@ export const ENDPOINTS = {
   // The Vault (D-156): the PIN gives a one-time pass for one action (and card).
   verifyVaultPin: { service: "auth-security-service", method: "verifyVaultPin" },
   getStatus: { service: "order-booking-service", method: "getStatus" },
+  // The final-price page (D-166 item 18): the link's booking, read and answered.
+  getFinalQuote: { service: "order-booking-service", method: "getFinalQuote" },
+  answerFinalQuote: { service: "order-booking-service", method: "answerFinalQuote" },
   getPaymentSession: { service: "wallet-payments-service", method: "getPaymentSession" },
   // Deprecated (D-152): only for links opened in Checkout mode, when getPaymentSession is NOT_FOUND.
   getCheckoutUrl: { service: "wallet-payments-service", method: "getCheckoutUrl" },

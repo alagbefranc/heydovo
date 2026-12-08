@@ -26,6 +26,7 @@ import {
   PrivacyFlow,
   VendorActionFlow,
 } from "./flows-simple";
+import { FinalPriceFlow, LateCancelFlow } from "./flows-booking";
 import { VaultFlow } from "./flows-vault";
 import { OtpStep } from "./steps";
 import { LegalLinks, LoadingScreen, MainButton, type SketchName, StateScreen } from "./ui";
@@ -75,6 +76,18 @@ const VAULT_STATE_BODY: Partial<Record<FailureState, keyof Messages>> = {
   reset_required: "vaultResetRequiredBody",
 };
 
+/**
+ * Each purpose's own words (the Vault's above; the booking pages'): a used final-price link means the price was answered or its wait
+ * ended (D-169 M2); a late cancel's PIN cannot text a reset link, so a lock says to ask Dovo.
+ */
+const STATE_BODY_BY_PURPOSE: Partial<
+  Record<LinkPurpose, Partial<Record<FailureState, keyof Messages>>>
+> = {
+  vault: VAULT_STATE_BODY,
+  final_price: { used: "finalUsedBody" },
+  late_cancel: { locked: "lateLockedBody", reset_required: "lateResetRequiredBody" },
+};
+
 export function FailureScreen({
   state,
   t,
@@ -85,7 +98,8 @@ export function FailureScreen({
   purpose: LinkPurpose | undefined;
 }): ReactNode {
   const [title, stateBody] = STATE_TEXT[state];
-  const body = (purpose === "vault" ? VAULT_STATE_BODY[state] : undefined) ?? stateBody;
+  const body =
+    (purpose === undefined ? undefined : STATE_BODY_BY_PURPOSE[purpose]?.[state]) ?? stateBody;
   if (purpose === "pin_approve" && (state === "locked" || state === "reset_required")) {
     return <ResetLinkScreen title={t[title]} body={t[body]} art={STATE_ART[state]} />;
   }
@@ -129,6 +143,10 @@ function Page({ view }: { view: LinkView }): ReactNode {
       return <StateScreen title={t.retiredTitle} body={t.retiredBody} art="wallet" />;
     case "vault":
       return <VaultFlow />;
+    case "final_price":
+      return <FinalPriceFlow />;
+    case "late_cancel":
+      return <LateCancelFlow />;
     case "invalid":
     default:
       // A purpose this build does not know (an answer newer than the page): never a blank page.

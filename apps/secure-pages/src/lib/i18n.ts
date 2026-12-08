@@ -218,6 +218,75 @@ const en = {
   trackAt_delivered: "Delivered at {time}",
   trackAt_pickedUp: "Picked up at {time}",
   trackAt_done: "Done at {time}",
+  trackCancelTitle: "Need to cancel?",
+  trackCancelHint:
+    "Ask Dovo in chat before the work starts. If it's late, Dovo texts you a secure link to confirm with your PIN.",
+  trackReportTitle: "Report a problem",
+  trackReportHint:
+    "If something's wrong with this booking, tell Dovo in chat or write to support@heydovo.com.",
+
+  // A booking's details (the tracking page and the late cancel)
+  bookingService: "Service",
+  bookingPro: "Pro",
+  bookingWhen: "When",
+  bookingPrice: "Price before tax",
+  bookingKicker: "Booking {ref}",
+
+  // The final price (D-166 items 2 to 5, 18, 21; D-184)
+  finalTitle: "Approve the final price",
+  finalBody: "{pro} sent the final price for your booking. Check it, then approve or decline.",
+  finalWork: "What was done",
+  finalJob: "Price before tax",
+  finalTotal: "Final price",
+  finalApproved: "Already approved",
+  finalExtra: "Difference to pay",
+  finalSame: "This is the price you already approved.",
+  finalDeadline:
+    "If you don't answer in time, only the {approved} you already approved is charged.",
+  finalApprove: "Approve {amount}",
+  finalDecline: "Decline",
+  finalApprovedTitle: "Final price approved",
+  finalApprovedBody: "Dovo charges {total} and texts you once it's done.",
+  finalPayTitle: "Pay the difference",
+  finalPayBody: "Dovo will text you a link to pay the {extra} difference.",
+  finalDeclinedTitle: "Price declined",
+  finalDeclinedBody:
+    "We told {pro}. They can send one revised price, and Dovo will text you if they do.",
+  finalDeclinedFinalBody:
+    "We told {pro}. Only the {approved} you already approved is charged. Our team follows up with the pro.",
+  finalReplacedTitle: "This price was replaced",
+  finalReplacedBody: "The pro sent a new price. Open the newest link Dovo texted you.",
+  finalAnsweredApprovedTitle: "You approved this price",
+  finalAnsweredApprovedBody: "There's nothing more to do here. Dovo texts you about this booking.",
+  finalAnsweredDeclinedTitle: "You declined this price",
+  finalAnsweredDeclinedBody: "If the pro sends a revised price, Dovo will text you a new link.",
+  finalClosedTitle: "This price can't be answered any more",
+  finalClosedBody:
+    "It was already answered, or the time to answer ended. Dovo will text you what happens next.",
+  finalNotApprovableTitle: "This price can't be approved here",
+  finalNotApprovableBody: "Nothing was charged. Ask Dovo in chat about your booking.",
+  finalUsedBody:
+    "This price was already answered, or the time to answer ended. Dovo will text you what happens next.",
+
+  // The late cancel (D-166 items 6, 17; D-079)
+  lateTitle: "Cancel your booking?",
+  lateBody: "It's a late cancel, so the {amount} you paid isn't refunded.",
+  lateCancel: "Cancel booking",
+  lateKeep: "Keep my booking",
+  latePinBody: "Your PIN confirms the cancel. The {amount} you paid isn't refunded.",
+  latePinButton: "Confirm cancel",
+  lateDoneTitle: "Cancelling your booking",
+  lateDoneBody:
+    "If the pro hasn't started the work, your booking is cancelled and Dovo texts you to confirm.",
+  lateKeptTitle: "Your booking stays",
+  lateKeptBody: "Nothing changed.",
+  lateNotCancellableTitle: "This booking can't be cancelled here",
+  lateNotCancellableBody:
+    "The work may have started, and then it can't be cancelled. If something's wrong, tell Dovo in chat.",
+  lateLockedBody:
+    "Too many wrong tries, so your PIN can't confirm a cancel right now. Ask Dovo in chat for help.",
+  lateResetRequiredBody:
+    "Your PIN needs a reset before it can confirm a cancel. Ask Dovo in chat for help.",
 
   // Privacy
   privacyTitle: "Your privacy",
@@ -614,6 +683,75 @@ const fr: Messages = {
   trackAt_delivered: "Livrée à {time}",
   trackAt_pickedUp: "Ramassée à {time}",
   trackAt_done: "Terminé à {time}",
+  trackCancelTitle: "Besoin d’annuler ?",
+  trackCancelHint:
+    "Écrivez à Dovo dans la conversation avant le début des travaux. Si c’est tardif, Dovo vous texte un lien sécurisé à confirmer avec votre NIP.",
+  trackReportTitle: "Signaler un problème",
+  trackReportHint:
+    "Si quelque chose ne va pas avec cette réservation, dites-le à Dovo dans la conversation ou écrivez à support@heydovo.com.",
+
+  bookingService: "Service",
+  bookingPro: "Pro",
+  bookingWhen: "Quand",
+  bookingPrice: "Prix avant taxes",
+  bookingKicker: "Réservation {ref}",
+
+  finalTitle: "Approuvez le prix final",
+  finalBody:
+    "{pro} a envoyé le prix final de votre réservation. Vérifiez-le, puis acceptez-le ou refusez-le.",
+  finalWork: "Ce qui a été fait",
+  finalJob: "Prix avant taxes",
+  finalTotal: "Prix final",
+  finalApproved: "Déjà approuvé",
+  finalExtra: "Différence à payer",
+  finalSame: "C’est le prix que vous avez déjà approuvé.",
+  finalDeadline: "Sans réponse à temps, seuls les {approved} déjà approuvés sont facturés.",
+  finalApprove: "Approuver {amount}",
+  finalDecline: "Refuser",
+  finalApprovedTitle: "Prix final approuvé",
+  finalApprovedBody: "Dovo facture {total} et vous écrit une fois que c’est fait.",
+  finalPayTitle: "Payez la différence",
+  finalPayBody: "Dovo vous textera un lien pour payer la différence de {extra}.",
+  finalDeclinedTitle: "Prix refusé",
+  finalDeclinedBody:
+    "Nous l’avons dit à {pro}. Le pro peut envoyer un prix révisé une fois, et Dovo vous écrira si c’est le cas.",
+  finalDeclinedFinalBody:
+    "Nous l’avons dit à {pro}. Seuls les {approved} déjà approuvés sont facturés. Notre équipe fait le suivi avec le pro.",
+  finalReplacedTitle: "Ce prix a été remplacé",
+  finalReplacedBody:
+    "Le pro a envoyé un nouveau prix. Ouvrez le lien le plus récent que Dovo vous a texté.",
+  finalAnsweredApprovedTitle: "Vous avez approuvé ce prix",
+  finalAnsweredApprovedBody:
+    "Il n’y a plus rien à faire ici. Dovo vous écrit au sujet de cette réservation.",
+  finalAnsweredDeclinedTitle: "Vous avez refusé ce prix",
+  finalAnsweredDeclinedBody: "Si le pro envoie un prix révisé, Dovo vous textera un nouveau lien.",
+  finalClosedTitle: "On ne peut plus répondre à ce prix",
+  finalClosedBody:
+    "On y a déjà répondu, ou le délai pour répondre est passé. Dovo vous écrira la suite.",
+  finalNotApprovableTitle: "Ce prix ne peut pas être approuvé ici",
+  finalNotApprovableBody:
+    "Rien n’a été facturé. Écrivez à Dovo dans la conversation au sujet de votre réservation.",
+  finalUsedBody:
+    "On a déjà répondu à ce prix, ou le délai pour répondre est passé. Dovo vous écrira la suite.",
+
+  lateTitle: "Annuler votre réservation ?",
+  lateBody: "C’est une annulation tardive : les {amount} payés ne sont pas remboursés.",
+  lateCancel: "Annuler la réservation",
+  lateKeep: "Garder ma réservation",
+  latePinBody: "Votre NIP confirme l’annulation. Les {amount} payés ne sont pas remboursés.",
+  latePinButton: "Confirmer l’annulation",
+  lateDoneTitle: "Annulation en cours",
+  lateDoneBody:
+    "Si le pro n’a pas commencé les travaux, votre réservation est annulée et Dovo vous écrit pour le confirmer.",
+  lateKeptTitle: "Votre réservation est maintenue",
+  lateKeptBody: "Rien n’a changé.",
+  lateNotCancellableTitle: "Cette réservation ne peut pas être annulée ici",
+  lateNotCancellableBody:
+    "Les travaux ont peut-être commencé, et elle ne peut alors plus être annulée. Si quelque chose ne va pas, dites-le à Dovo dans la conversation.",
+  lateLockedBody:
+    "Trop d’essais incorrects : votre NIP ne peut pas confirmer une annulation pour le moment. Demandez de l’aide à Dovo dans la conversation.",
+  lateResetRequiredBody:
+    "Votre NIP doit être réinitialisé avant de confirmer une annulation. Demandez de l’aide à Dovo dans la conversation.",
 
   privacyTitle: "Vos renseignements personnels",
   privacyBody: "Choisissez ce que vous voulez faire de vos renseignements.",
