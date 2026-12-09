@@ -42,7 +42,8 @@ const MORE = <Icon icon="menu" aria-hidden />;
  * The app shell, GlossGenius's pattern (D-180, mapping §2): a full-height soft sidebar with the ink
  * wordmark, the account pill under it (store · city · status; it opens Help and Sign out), then
  * the menu, and the page in white beside it. The niche's main item (Orders, Jobs or Calendar,
- * src/lib/setup.ts) and Catalogue show disabled until their pages exist. On the phone the sidebar
+ * src/lib/setup.ts) and Catalogue show disabled until their pages exist (Orders is a link for an
+ * approved, paused or closed store since D-198). On the phone the sidebar
  * is a drawer, the pill heads the page, and a 4-item bottom bar: Home, the main item, Catalogue,
  * More (which opens the drawer).
  */
@@ -51,6 +52,8 @@ export function PortalShell({
   account,
   setup,
   menu,
+  mainHref,
+  current = "home",
   children,
 }: {
   lang: Lang;
@@ -59,6 +62,13 @@ export function PortalShell({
   setup: { done: number; total: number } | undefined;
   /** The niche's main menu item (Orders before the answer). */
   menu: Portal["menu"];
+  /**
+   * Where the niche's main item goes once its page exists (Orders for an approved, paused or
+   * closed store, D-198); undefined keeps it disabled.
+   */
+  mainHref?: string | undefined;
+  /** The page showing: Home (or Get started) or the main item's. */
+  current?: "home" | "main";
   children: ReactNode;
 }): ReactNode {
   const t = MESSAGES[lang];
@@ -100,7 +110,7 @@ export function PortalShell({
       }
     >
       {setup === undefined ? (
-        <SideNavItem label={t.navHome} href={home} icon={HOME} isSelected />
+        <SideNavItem label={t.navHome} href={home} icon={HOME} isSelected={current === "home"} />
       ) : (
         <SideNavItem
           label={t.navGetStarted}
@@ -110,10 +120,14 @@ export function PortalShell({
               {setup.done}/{setup.total}
             </span>
           }
-          isSelected
+          isSelected={current === "home"}
         />
       )}
-      <SideNavItem label={main} icon={MAIN} isDisabled />
+      {mainHref === undefined ? (
+        <SideNavItem label={main} icon={MAIN} isDisabled />
+      ) : (
+        <SideNavItem label={main} href={mainHref} icon={MAIN} isSelected={current === "main"} />
+      )}
       <SideNavItem label={t.navCatalogue} icon={CATALOGUE} isDisabled />
     </SideNav>
   );
@@ -130,12 +144,13 @@ export function PortalShell({
         {pill === null ? null : <div className="vp-pill-row">{pill}</div>}
         {children}
       </AppShell>
-      {/* Astryx's TabList as a nav landmark: Home a link (the current page), the niche's main
-          item and Catalogue disabled until their pages exist, More opens the drawer. */}
+      {/* Astryx's TabList as a nav landmark: Home and the niche's main item links (the main item
+          once its page exists, D-198), Catalogue disabled until its page exists, More opens the
+          drawer. */}
       <TabList
         className="vp-bottom"
         aria-label={t.navMenu}
-        value="home"
+        value={current}
         onChange={(value) => {
           if (value === "more") setMenuOpen(true);
         }}
@@ -144,7 +159,11 @@ export function PortalShell({
         size="lg"
       >
         <Tab className="vp-bottom__item" value="home" label={t.navHome} icon={HOME} href={home} />
-        <Tab className="vp-bottom__item" value="main" label={main} icon={MAIN} aria-disabled />
+        {mainHref === undefined ? (
+          <Tab className="vp-bottom__item" value="main" label={main} icon={MAIN} aria-disabled />
+        ) : (
+          <Tab className="vp-bottom__item" value="main" label={main} icon={MAIN} href={mainHref} />
+        )}
         <Tab
           className="vp-bottom__item"
           value="catalogue"

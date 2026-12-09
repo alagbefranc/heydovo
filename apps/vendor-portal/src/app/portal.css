@@ -41,6 +41,8 @@
     --color-neutral: var(--color-soft);
     --color-overlay-hover: var(--color-soft);
     --color-overlay-pressed: var(--color-hairline);
+    /* The scrim behind a drawer or dialog: Astryx's is navy (#01122866); a warm ink instead. */
+    --color-overlay: rgb(23 21 19 / 40%);
     --color-shadow: transparent;
     --shadow-inset-hover: inset 0 0 0 2px var(--color-hairline);
     /* The strong ease-out (CRAFT_RULES DT8): start fast, land soft. */

@@ -52,6 +52,8 @@ export interface Person {
   secret: string | undefined;
   userId: string;
   vendorId: string;
+  /** The store's first location, for a seeded store. */
+  locationId?: string;
 }
 
 /** `name=value` pairs from Set-Cookie headers, as a Cookie header. */

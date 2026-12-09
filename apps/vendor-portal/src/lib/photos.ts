@@ -55,6 +55,8 @@ export type ObjectName =
   | "grocery-bag"
   | "licence-card"
   | "payout-envelope"
+  | "receipt"
+  | "service-bell"
   | "storefront"
   | "takeout-bag"
   | "toolbox";

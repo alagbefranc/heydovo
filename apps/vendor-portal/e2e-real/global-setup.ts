@@ -18,9 +18,9 @@ import { seedVendorPerson } from "./db";
  *   Turnstile as its captcha (Cloudflare's always-pass test secret) and TOTP MFA on;
  * - in front of it, what Supabase's API gateway does and only that: `/auth/v1/*` to GoTrue, and an
  *   `apikey` header required (the publishable key). A small Node server here;
- * - api-gateway, auth-security-service and vendor-service as their real Workers, each under its
- *   own `wrangler dev` from its own folder and committed config, beside this app's real Worker
- *   build; they bind through Wrangler's local dev registry. No Cloudflare credential reaches a child.
+ * - api-gateway, auth-security-service, vendor-service and order-booking-service as their real
+ *   Workers, each under its own `wrangler dev` from its own folder and committed config, beside
+ *   this app's real Worker build; they bind through Wrangler's local dev registry. No Cloudflare credential reaches a child.
  * The browser loads Cloudflare's real Turnstile widget with the always-pass site key.
  * Without Docker every test is skipped with the reason (E2E_REAL_SKIP); in CI that is an error.
  */
@@ -222,11 +222,13 @@ export default async function setup(): Promise<() => Promise<void>> {
     });
     const authSvcPassword = hex(16);
     const vendorPassword = hex(16);
+    const ordersPassword = hex(16);
     const authDbPassword = hex(16);
     execFileSync("psql", ["-X", "-q", "-v", "ON_ERROR_STOP=1"], {
       env: { ...env, PGUSER: "supabase_admin" },
       input: `alter role svc_auth_app password '${authSvcPassword}';
               alter role svc_vendor_app password '${vendorPassword}';
+              alter role svc_orders_app password '${ordersPassword}';
               alter role supabase_auth_admin password '${authDbPassword}';`,
       stdio: "pipe",
     });
@@ -394,6 +396,15 @@ export default async function setup(): Promise<() => Promise<void>> {
         { LOG_LEVEL: "info", SUPABASE_URL: supabaseOrigin, SUPABASE_SECRET_KEY: secretKey },
         db("svc_vendor_app", vendorPassword),
       ],
+      [
+        // The Orders page (D-198): the list and the vendor actions. Its other peers (wallet,
+        // delivery, catalogue) are not started: a wallet step it cannot take stays pending, and a
+        // courier it cannot book is left for the sweep (src/settle.ts, src/vendor.ts).
+        "order-booking-service",
+        REAL_PORT + 4,
+        { LOG_LEVEL: "info", PICKUP_ATTEMPT_KEY: hex(32) },
+        db("svc_orders_app", ordersPassword),
+      ],
     ];
     for (const [service, servicePort, values, database] of services) {
       const childEnv: NodeJS.ProcessEnv = { ...baseEnv };
@@ -431,6 +442,8 @@ export default async function setup(): Promise<() => Promise<void>> {
         ...baseEnv,
         ENVIRONMENT: "local",
         NEXT_PUBLIC_TURNSTILE_SITE_KEY: "1x00000000000000000000AA",
+        // The Orders page's flag (D-198), on for the tests.
+        NEXT_PUBLIC_VP_ORDERS_ENABLED: "true",
         NEXT_TELEMETRY_DISABLED: "1",
       },
       timeout: LIMIT_MS,

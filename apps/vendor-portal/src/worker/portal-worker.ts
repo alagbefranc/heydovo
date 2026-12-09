@@ -97,6 +97,13 @@ export const API_ROUTES: ReadonlySet<string> = new Set([
   "/api/vendor-service/uploadDocument",
   "/api/vendor-service/uploadApplicationDocument",
   "/api/vendor-service/getDocumentFile",
+  // The Orders page (D-198): the inbox and the vendor actions the contracts route through the
+  // gateway; the gateway builds the actor from the session, so the store is never the page's.
+  "/api/order-booking-service/listVendorOrders",
+  "/api/order-booking-service/accept",
+  "/api/order-booking-service/decline",
+  "/api/order-booking-service/markReady",
+  "/api/order-booking-service/verifyPickupCode",
 ]);
 /**
  * The two uploads: counted per client IP and read only after the session is checked, with the

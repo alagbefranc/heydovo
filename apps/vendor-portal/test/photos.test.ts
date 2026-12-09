@@ -37,7 +37,17 @@ describe("photos: every card and every wizard has its photo and words in both la
   });
 
   it("finds the studio objects", () => {
-    const names = ["calendar", "checklist", "clock", "storefront", "toolbox", "licence-card"];
+    const names = [
+      "calendar",
+      "checklist",
+      "clock",
+      "storefront",
+      "toolbox",
+      "licence-card",
+      // The Orders page's empty tabs (D-198).
+      "service-bell",
+      "receipt",
+    ];
     for (const name of names as readonly ObjectName[]) {
       expect(exists(objectSrc(name)), name).toBe(true);
     }

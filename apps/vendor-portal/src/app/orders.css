@@ -1,0 +1,483 @@
+/*
+ * The Orders page (D-198), on the packages/ui tokens only, in portal.css's last layer. The owner's
+ * pick (2026-12-09): Shopify admin's surfaces (a warm grey page, white rounded cards, a strip of
+ * totals in one card) around Mangomint's sales list (a full-width white table, the chosen row
+ * tinted, the order in a panel that stays open beside it, its next step pinned at the foot). On a
+ * phone the table is the page and the order opens as the whole screen with Back. Layout and tokens
+ * only: every control is Astryx. No colour literal; no blue.
+ */
+@layer hd-app {
+  /* The page: warm grey to the edges, the cards white on it. */
+  .vp-page.vp-orders {
+    gap: 16px;
+    min-height: 100dvh;
+    max-width: none;
+    background: var(--color-soft);
+  }
+
+  .vp-orders__head {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .vp-orders__lead {
+    max-width: 40rem;
+    font-size: 14px;
+    line-height: 20px;
+  }
+
+  /* ---- The totals strip: one white card, three cells split by hairlines ---- */
+  .vp-stats {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    border-radius: var(--radius-card);
+    background: var(--color-canvas);
+  }
+
+  .vp-stat {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 16px 20px;
+    min-width: 0;
+  }
+
+  .vp-stat + .vp-stat {
+    border-left: 1px solid var(--color-hairline);
+  }
+
+  .vp-stat__label {
+    font-size: 13px;
+    line-height: 16px;
+  }
+
+  .vp-stat__hint {
+    font-size: 12px;
+    line-height: 16px;
+  }
+
+  .vp-stat__value {
+    font-size: 24px;
+    line-height: 30px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* ---- The list and the panel ---- */
+  .vp-orders__body {
+    display: grid;
+    gap: 16px;
+    align-items: start;
+  }
+
+  @media (min-width: 1024px) {
+    .vp-orders__body {
+      grid-template-columns: minmax(0, 1fr) 380px;
+    }
+
+    .vp-orders__body--solo {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+
+  .vp-orders__list,
+  .vp-panel {
+    border-radius: var(--radius-card);
+    background: var(--color-canvas);
+    overflow: hidden;
+  }
+
+  .vp-orders__tabs {
+    --color-accent: var(--color-ink);
+    padding: 4px 12px 0;
+    border-bottom: 1px solid var(--color-hairline);
+  }
+
+  /* All four tabs fit a 390 phone: tighter sides on each tab, the count close to its word. */
+  @media (max-width: 479px) {
+    .vp-orders__tabs {
+      padding-inline: 4px;
+    }
+
+    .vp-orders__tabs [role="tab"] {
+      gap: 4px;
+      padding-inline: 8px;
+    }
+  }
+
+  .vp-orders__count {
+    display: inline-flex;
+    min-width: 20px;
+    height: 20px;
+    padding-inline: 6px;
+    box-sizing: border-box;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--radius-pill);
+    background: var(--color-ink);
+    color: var(--color-on-dark);
+    font-size: 13px;
+    line-height: 16px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* The table: rows of 56 px, the chosen one tinted soft (Mangomint's highlight, in our grey). */
+  .vp-table {
+    --table-row-overlay: var(--color-soft);
+  }
+
+  .vp-table th {
+    font-size: 13px;
+    line-height: 16px;
+    font-weight: 600;
+    color: var(--color-text-muted);
+    white-space: nowrap;
+  }
+
+  .vp-table th:first-child,
+  .vp-table td:first-child {
+    padding-left: 20px;
+  }
+
+  .vp-table th:last-child,
+  .vp-table td:last-child {
+    padding-right: 20px;
+  }
+
+  .vp-row {
+    cursor: pointer;
+  }
+
+  .vp-row td {
+    height: 56px;
+    font-size: 14px;
+    line-height: 20px;
+    vertical-align: middle;
+  }
+
+  .vp-row.is-selected td {
+    background: var(--color-soft);
+  }
+
+  .vp-row.is-selected td:first-child {
+    box-shadow: inset 3px 0 0 var(--color-ink);
+  }
+
+  /* The order's number is the row's button: ref over time, no button chrome. */
+  .vp-row__open {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .vp-row__open:focus-visible {
+    outline: 2px solid var(--color-ink);
+    outline-offset: 4px;
+    border-radius: 4px;
+  }
+
+  .vp-row__ref {
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .vp-row__time {
+    white-space: nowrap;
+    color: var(--color-text-muted);
+    font-size: 13px;
+    line-height: 16px;
+  }
+
+  .vp-row__state {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .vp-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    white-space: nowrap;
+  }
+
+  .vp-who {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 14px;
+    line-height: 20px;
+    white-space: nowrap;
+  }
+
+  .vp-who--large {
+    font-size: 16px;
+    line-height: 22px;
+  }
+
+  /* In the table the initials sit on white with a hairline ring, so a hovered or chosen row's grey
+     tint never swallows the circle. */
+  .vp-table .astryx-avatar-fallback {
+    background: var(--color-canvas);
+    box-shadow: inset 0 0 0 1px var(--color-hairline);
+  }
+
+  .vp-who__text {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .vp-who__meta {
+    font-size: 13px;
+    line-height: 16px;
+  }
+
+  .vp-col--end {
+    text-align: right;
+  }
+
+  .vp-money {
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* The phone's row: the second cell carries the name, items and the way, the wide columns go. */
+  .vp-row__phone {
+    display: block;
+    margin-top: 2px;
+    color: var(--color-text-muted);
+    font-size: 13px;
+    line-height: 16px;
+  }
+
+  @media (min-width: 1024px) {
+    .vp-row__phone {
+      display: none;
+    }
+  }
+
+  @media (max-width: 1023px) {
+    .vp-col--wide {
+      display: none;
+    }
+
+    /* The New tab already says new: the phone's row keeps only the time to accept. */
+    .vp-row__state--due .vp-status {
+      display: none;
+    }
+  }
+
+  .vp-empty {
+    padding: 40px 16px 48px;
+  }
+
+  /* ---- The order's panel ---- */
+  @media (min-width: 1024px) {
+    .vp-panel {
+      position: sticky;
+      top: 24px;
+      display: flex;
+      flex-direction: column;
+      max-height: calc(100dvh - 48px);
+    }
+  }
+
+  .vp-panel__head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 16px 12px 12px 20px;
+    border-bottom: 1px solid var(--color-hairline);
+  }
+
+  .vp-panel__title {
+    flex: 1;
+    font-size: 18px;
+    line-height: 24px;
+    font-weight: 600;
+  }
+
+  .vp-panel__back {
+    display: none;
+  }
+
+  .vp-panel__body {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    padding: 20px;
+    overflow-y: auto;
+  }
+
+  .vp-panel__state {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .vp-panel__section {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .vp-panel__heading {
+    font-size: 16px;
+    line-height: 22px;
+    font-weight: 600;
+  }
+
+  /* Item rows (Shopify's order detail): the picture with the quantity on its corner, the name. */
+  .vp-lines {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .vp-line {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+
+  .vp-line__pic {
+    position: relative;
+    flex-shrink: 0;
+  }
+
+  .vp-line__pic .astryx-thumbnail {
+    width: 48px;
+  }
+
+  .vp-line__qty {
+    position: absolute;
+    top: -6px;
+    right: -6px;
+    display: inline-flex;
+    min-width: 20px;
+    height: 20px;
+    padding-inline: 5px;
+    box-sizing: border-box;
+    align-items: center;
+    justify-content: center;
+    border: 2px solid var(--color-canvas);
+    border-radius: var(--radius-pill);
+    background: var(--color-ink);
+    color: var(--color-on-dark);
+    font-size: 12px;
+    line-height: 14px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .vp-line__name {
+    font-size: 15px;
+    line-height: 20px;
+  }
+
+  .vp-panel__total {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    padding-top: 12px;
+    border-top: 1px solid var(--color-hairline);
+  }
+
+  .vp-panel__note {
+    font-size: 14px;
+    line-height: 20px;
+  }
+
+  .vp-panel__foot {
+    display: flex;
+    padding: 16px 20px 20px;
+    border-top: 1px solid var(--color-hairline);
+  }
+
+  .vp-panel__foot > * {
+    flex: 1;
+  }
+
+  /* On a phone the order is the whole screen: the list and the strip step aside, Back shows. */
+  @media (max-width: 1023px) {
+    .vp-orders--detail .vp-stats,
+    .vp-orders--detail .vp-orders__list,
+    .vp-orders--detail .vp-orders__head {
+      display: none;
+    }
+
+    .vp-orders--detail .vp-panel__back {
+      display: inline-flex;
+    }
+
+    .vp-orders--detail .vp-panel__title {
+      font-size: 16px;
+    }
+
+    .vp-stats {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    .vp-stat {
+      padding: 12px 14px;
+    }
+
+    .vp-stat__value {
+      font-size: 18px;
+      line-height: 24px;
+    }
+  }
+
+  .vp-orders__skeleton {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .vp-sk--row {
+    width: 100%;
+    height: 56px;
+  }
+
+  /* ---- The dialogs ---- */
+  .vp-dialog__body {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  .vp-dialog__actions {
+    display: flex;
+    gap: 12px;
+  }
+
+  .vp-dialog__actions > * {
+    flex: 1;
+  }
+
+  @media (max-width: 479px) {
+    .vp-dialog__actions {
+      flex-direction: column-reverse;
+    }
+  }
+
+  /* On the phone the toast clears the bottom bar. */
+  @media (max-width: 767px) {
+    .vp-toast--over-bar {
+      bottom: calc(88px + env(safe-area-inset-bottom, 0px));
+    }
+  }
+}
