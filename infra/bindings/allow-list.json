@@ -71,6 +71,7 @@
     "senders": {
       "from-auth-security": ["auth-security-service"],
       "from-wallet": ["wallet-payments-service"],
+      "from-vendor": ["vendor-service"],
       "secret-recheck": ["messaging-gateway", "mcp-connector-service"]
     },
     "consumers": {

@@ -37,11 +37,18 @@ import {
   CONSUMPTION_INSERT_SQL,
   CONSUMPTION_SQL,
   isConsumptionKeyTaken,
+  EVENT_RECORD_SQL,
+  VENDOR_STAFF_CLEAR_SQL,
+  VENDOR_STAFF_DROP_SQL,
+  VENDOR_STAFF_SYNC_SQL,
+  VENDOR_STATUS_ROW_SQL,
+  VENDOR_STATUS_SAVE_SQL,
 } from "../src/db";
 import type { Connection } from "../src/db";
 import { uuidv7 } from "../src/lib/ids";
 import pgtap from "../../../infra/db/tests/06_authsec_queries.sql?raw";
 import pgtap1b from "../../../infra/db/tests/07_authsec_slice1b.sql?raw";
+import pgtapSync from "../../../infra/db/tests/48_authsec_vendor_sync.sql?raw";
 import pgtap2 from "../../../infra/db/tests/08_authsec_pins.sql?raw";
 import pgtapVault from "../../../infra/db/tests/36_authsec_vault.sql?raw";
 import migrationVault from "../../../infra/db/migrations/0036_authsec_vault.sql?raw";
@@ -422,6 +429,18 @@ describe("the SQL, as run against Postgres", () => {
   it("is exactly what infra/db/tests/07_authsec_slice1b.sql runs as svc_auth_app", () => {
     for (const sql of [STAFF_SEEN_SQL, STAFF_SEEN_RETENTION_SQL, VENDOR_STATUS_SQL]) {
       expect(pgtap1b).toContain(`$sql$${sql}$sql$`);
+    }
+  });
+  it("is exactly what infra/db/tests/48_authsec_vendor_sync.sql runs as svc_auth_app (D-197)", () => {
+    for (const sql of [
+      EVENT_RECORD_SQL,
+      VENDOR_STATUS_ROW_SQL,
+      VENDOR_STATUS_SAVE_SQL,
+      VENDOR_STAFF_SYNC_SQL,
+      VENDOR_STAFF_DROP_SQL,
+      VENDOR_STAFF_CLEAR_SQL,
+    ]) {
+      expect(pgtapSync).toContain(`$sql$${sql}$sql$`);
     }
   });
   it("is exactly what infra/db/tests/08_authsec_pins.sql runs as svc_auth_app", () => {

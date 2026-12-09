@@ -12,6 +12,7 @@ import {
   postgresSetupEmailStore,
   postgresStore,
   postgresVendorStore,
+  postgresVendorSync,
 } from "./db";
 import { createHandlers } from "./handlers";
 import type { Handlers } from "./handlers";
@@ -35,6 +36,7 @@ import type { SessionVerifier } from "./supabase-jwt";
 import { emailAddressesFrom, phoneHoldersFrom, userProfilesFrom } from "./user-service";
 import { emailCodeSenderFrom, emailConfirmSenderFrom } from "./notification-service";
 import { emailHasherFromConfig } from "./email-hash";
+import { consumeVendorEvents, handleVendorEvent } from "./vendor-sync";
 
 /**
  * auth-security-service, step 6 slices 1, 1b, 2, 3, 4 and 5 (D-082 to D-088): `resolveLink`, the
@@ -515,5 +517,17 @@ export default {
     } catch (error) {
       log.error("outbox_publish_failed", { errorType: (error as Error).name });
     }
+  },
+
+  /** Our inbox and vendor-service's private lane (src/vendor-sync.ts, D-197): its events only from the lane. */
+  async queue(batch, env): Promise<void> {
+    const log = createLogger({ service: serviceNameOf(env), correlationId: uuidv7() });
+    const store = postgresVendorSync(hyperdriveConnect(env.HYPERDRIVE));
+    await consumeVendorEvents(
+      batch.queue,
+      batch.messages,
+      (body) => handleVendorEvent(store, Date.now, body),
+      log,
+    );
   },
 } satisfies ExportedHandler<Env>;

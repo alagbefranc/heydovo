@@ -241,7 +241,7 @@ export function parseQueue(name, services) {
   const deadLetter = rest.endsWith("-dlq");
   if (deadLetter) rest = rest.slice(0, -"-dlq".length);
   if (rest === "secret-recheck") return { kind: "secret-recheck", env, deadLetter };
-  const lane = /^(.+)-(from-auth-security|from-wallet)$/.exec(rest);
+  const lane = /^(.+)-(from-auth-security|from-wallet|from-vendor)$/.exec(rest);
   if (lane && services.has(lane[1])) {
     return { kind: "lane", receiver: lane[1], lane: lane[2], env, deadLetter };
   }

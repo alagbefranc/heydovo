@@ -21,5 +21,9 @@
       "reviews-disputes-service",
       "user-service"
     ]
+  },
+  "vendor": {
+    "sender": "vendor-service",
+    "receivers": ["auth-security-service"]
   }
 }

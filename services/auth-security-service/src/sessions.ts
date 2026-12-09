@@ -218,8 +218,8 @@ export async function verifyVendorSession(
 }
 
 /**
- * An applicant (D-023, D-080): AAL2, an email, and no vendor membership or staff record at all; a
- * session with any of those is FORBIDDEN here. The email is the token's own `email` claim, which
+ * An applicant (D-023, D-080): AAL2, an email, no membership claim, no staff record, and no index
+ * row but its own pending application's owner row (D-197, below); anything else is FORBIDDEN here. The email is the token's own `email` claim, which
  * Supabase sets from the account (not `user_metadata`); that it is verified rests on the project
  * requiring email confirmation before a password sign-in [CONFIRM the staging Auth setting].
  */
@@ -233,7 +233,15 @@ export async function verifyApplicantSession(
   if ((await deps.store.findStaffRole(session.authUserId)) !== undefined) {
     throw refuse("FORBIDDEN");
   }
-  if ((await deps.store.findVendorStaff(session.authUserId)).length > 0) throw refuse("FORBIDDEN");
+  // The one index row a sign-in without a membership claim may have is its own application's
+  // owner row, from vendor-service's event, while that store is still `applied` or `under_review`:
+  // the token predates the application and has not refreshed yet (D-197). Anything else (another
+  // role, another store, a status that is not a pending application, or none known) refuses.
+  for (const row of await deps.store.findVendorStaff(session.authUserId)) {
+    if (row.role !== "owner") throw refuse("FORBIDDEN");
+    const status = await deps.vendorStatuses.get(row.vendorId, correlationId);
+    if (status !== "applied" && status !== "under_review") throw refuse("FORBIDDEN");
+  }
   const email = Email.safeParse(session.claims.email);
   if (!email.success) throw refuse("FORBIDDEN");
   return checked(authSecurityMethods.verifyApplicantSession.output, {

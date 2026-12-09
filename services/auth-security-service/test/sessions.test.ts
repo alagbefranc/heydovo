@@ -353,6 +353,52 @@ describe("verifyApplicantSession", () => {
     await expect(applicant(w.deps, w.applicantJwt)).rejects.toMatchObject(forbidden);
   });
 
+  it("keeps the applicant's session between apply and the token's refresh (D-197)", async () => {
+    // The application's own owner row arrives (vendor-service's event) while the person's token
+    // still carries no membership: the applicant routes keep working for that one pending store.
+    const w = await world();
+    const mine = uuidv7();
+    const statuses = new Map<string, "applied" | "under_review" | "approved" | "rejected">([
+      [mine, "applied"],
+    ]);
+    const deps = {
+      ...w.deps,
+      vendorStatuses: { get: (id: string) => Promise.resolve(statuses.get(id)) },
+    };
+    deps.store.vendorStaff.push({
+      authUserId: w.applicantUser,
+      vendorId: mine,
+      staffId: uuidv7(),
+      role: "owner",
+      locationIds: [],
+    });
+    await expect(applicant(deps, w.applicantJwt)).resolves.toMatchObject({
+      authUserId: w.applicantUser,
+    });
+    statuses.set(mine, "under_review");
+    await expect(applicant(deps, w.applicantJwt)).resolves.toMatchObject({
+      authUserId: w.applicantUser,
+    });
+    // Approved, rejected or unknown: no longer an application, so not an applicant.
+    for (const status of ["approved", "rejected", undefined] as const) {
+      if (status === undefined) statuses.delete(mine);
+      else statuses.set(mine, status);
+      await expect(applicant(deps, w.applicantJwt)).rejects.toMatchObject(forbidden);
+    }
+    statuses.set(mine, "applied");
+    // A row anywhere else (another store, or a role but owner) still refuses.
+    const other = uuidv7();
+    statuses.set(other, "applied");
+    deps.store.vendorStaff.push({
+      authUserId: w.applicantUser,
+      vendorId: other,
+      staffId: uuidv7(),
+      role: "manager",
+      locationIds: [],
+    });
+    await expect(applicant(deps, w.applicantJwt)).rejects.toMatchObject(forbidden);
+  });
+
   it("refuses a staff session", async () => {
     const w = await world();
     await expect(applicant(w.deps, w.staffJwt)).rejects.toMatchObject(forbidden);
