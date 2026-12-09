@@ -1,6 +1,7 @@
 "use client";
 
 import { Banner } from "@astryxdesign/core/Banner";
+import { Text } from "@astryxdesign/core/Text";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
 import { newIdempotencyKey } from "../lib/api";
@@ -413,7 +414,9 @@ export function Done({
       {notice === undefined ? null : (
         <Banner status="info" title={notice.title} description={notice.description} />
       )}
-      <p className="sp-back">{t.backToChat}</p>
+      <Text as="p" color="secondary" className="sp-back">
+        {t.backToChat}
+      </Text>
     </Screen>
   );
 }

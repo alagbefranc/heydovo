@@ -203,7 +203,8 @@ test.describe("pay link: Stripe's card form (test mode)", () => {
       const declined = locale === "en" ? /declined/i : /refusée/i;
       // Announced on our page; shown once, by Stripe's form under the card number.
       await expect(alert).toContainText(declined, { timeout: 30_000 });
-      await expect(alert).toHaveClass(/sp-visually-hidden/);
+      // Astryx's VisuallyHidden (D-192): one pixel, clipped.
+      expect((await alert.boundingBox())?.width ?? 0).toBeLessThanOrEqual(1);
       await expect(cardFrame(page).getByText(declined)).toBeVisible();
       await expect(page.getByRole("heading", { level: 1 })).toHaveText(t.payTitle);
       expect((await readIntent(intent.id)).status).toBe("requires_payment_method");

@@ -1,5 +1,6 @@
 "use client";
 
+import { Button } from "@astryxdesign/core/Button";
 import type { LinkPurpose, Locale } from "@heydovo/contracts";
 import { Wordmark } from "@heydovo/ui";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -29,7 +30,14 @@ import {
 import { FinalPriceFlow, LateCancelFlow } from "./flows-booking";
 import { VaultFlow } from "./flows-vault";
 import { OtpStep } from "./steps";
-import { LegalLinks, LoadingScreen, MainButton, type SketchName, StateScreen } from "./ui";
+import {
+  AstryxLocale,
+  LegalLinks,
+  LoadingScreen,
+  MainButton,
+  type SketchName,
+  StateScreen,
+} from "./ui";
 
 /**
  * Inlined at build time (docs/ENV.md: a public value). Empty means no call can be made, so a
@@ -320,31 +328,37 @@ export function SecurePage({
   }
 
   return (
-    <Ctx.Provider value={ctx}>
-      <div className="sp-shell">
-        <header className="sp-header">
-          <span className="sp-brand">
-            <Wordmark />
-          </span>
-          <button
-            type="button"
-            className="sp-lang"
-            lang={t.switchToLang}
-            onClick={() => {
-              setLocale(locale === "en" ? "fr" : "en");
-            }}
-          >
-            {t.switchTo}
-          </button>
-        </header>
-        <main id="main" className="sp-body" aria-busy={view === null && failure === null}>
-          {body}
-        </main>
-        <div ref={widget} className="sp-turnstile" />
-        <footer className="sp-footer">
-          <LegalLinks locale={locale} />
-        </footer>
-      </div>
-    </Ctx.Provider>
+    <AstryxLocale locale={locale}>
+      <Ctx.Provider value={ctx}>
+        <div className="sp-shell">
+          <header className="sp-header">
+            <span className="sp-brand">
+              <Wordmark />
+            </span>
+            {/* Named in the other language: the `lang` sits on a box that draws nothing, since
+              Astryx's Button takes none. */}
+            <span className="sp-lang-box" lang={t.switchToLang}>
+              <Button
+                className="sp-lang"
+                label={t.switchTo}
+                variant="ghost"
+                size="sm"
+                type="button"
+                onClick={() => {
+                  setLocale(locale === "en" ? "fr" : "en");
+                }}
+              />
+            </span>
+          </header>
+          <main id="main" className="sp-body" aria-busy={view === null && failure === null}>
+            {body}
+          </main>
+          <div ref={widget} className="sp-turnstile" />
+          <footer className="sp-footer">
+            <LegalLinks locale={locale} />
+          </footer>
+        </div>
+      </Ctx.Provider>
+    </AstryxLocale>
   );
 }

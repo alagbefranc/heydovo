@@ -2194,6 +2194,7 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
   2. Two choices: "Yes, decline" (« Oui, refuser ») and "Go back" (« Revenir »). Go back, Escape or the dialog's own cancel change nothing and send nothing; focus starts on Go back and returns to Decline. Only "Yes, decline" calls `answerFinalQuote`, with the same once-only idempotency key as before (one per answer, kept across "Try again").
   3. Approve is unchanged: one tap, the explicit yes (golden rule 8). D-186 item 6 ("Decline is one tap") is replaced by this.
 - **Status:** Built (branch `claude/secure-pages-decline-confirm`; apps/secure-pages only; no contract change).
+
 ### D-191 Get started step 2 saved to the store before approval (2026-12-08)
 - **Who decided:** Claude, by the owner's standing instruction of 2026-12-08 (best fit), making D-189's step 2 save to the backend.
 - **Question:** D-189 kept steps 2 and 3 on the device because no route took them from a store not yet approved. Which change lets an `applied` or `under_review` store save step 2 without loosening what an approved store, a paused, rejected or closed one, or Hey Dovo staff may do; and can step 3 be saved the same way?
@@ -2206,6 +2207,14 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
   6. Not changed: `listCandidates` does not read `service_places`, `prep_minutes` or `travel_radius_m` yet (a trade's reach is still its service area); D-182's search change uses them later.
 - **Status:** Built (branch `claude/vendor-setup-save`; vendor-service, packages/contracts, migration 0045, api-gateway tests only, vendor-portal).
 
+### D-192 The secure pages use Astryx in full (2026-12-08)
+- **Who decided:** the owner, 2026-12-08, in chat: "make sure astryx is used to its full potential, all components they offer, everything". The vendor portal and every secure page first, the landing page last.
+- **Decision (secure pages):**
+  1. Every hand-rolled piece Astryx offers is replaced by its component: the language switch (ghost Button), fee, total and detail rows (MetadataList), the Vault's and approve page's text actions (ghost Button), field errors (FieldStatus), notices and notes (info Banner), links (Link, external links marked as opening a new tab), connected apps (List), headings (Heading), muted lines (Text), empty states (EmptyState), the default card mark (Badge), visually hidden text (VisuallyHidden), step fields (FormLayout).
+  2. Astryx's `InternationalizationProvider` is wired with its fr-FR messages, so its built-in words (the Stepper's "completed", "opens in new tab") follow the page's language.
+  3. The dialog backdrop (`--color-overlay`, a blue-tinted navy by default) is the ink at 40 %: greys never blue (D-178, CRAFT_RULES T4).
+  4. Kept: the PIN and code fields stay native inputs (D6), Stripe's Payment Element, Skeletons sized by class (CSP), `formatTime` in place of Timestamp (the Stepper takes a string), no Layout (its own scroll would break the sticky action bar), no MoreMenu for the Vault (an extra tap per change, and it injects a `<style>` that `style-src 'self'` refuses). The PIN, payment and Vault flows behave as before.
+- **Status:** Built (branch `claude/secure-pages-astryx-full`; apps/secure-pages only; no contract change, no new dependency).
 ### D-194 Vendor documents through vendor-service's R2 binding, no presigned URL (2026-12-08)
 - **Who decided:** Claude, by the owner's standing instruction of 2026-12-08 (best fit). The owner asked: "you have full access to cloudflare why u waiting for storage key". (D-192 and D-193 are left for decisions in flight elsewhere.)
 - **Question:** `getUploadUrl` and `getApplicationUploadUrl` answer UNAVAILABLE until R2 S3 API keys exist (docs/PENDING.md step 9), so no vendor or applicant can send a licence or insurance document and no trade can be approved. Must the presigned design wait for a long-lived R2 key, or is there a better path with what is already bound?

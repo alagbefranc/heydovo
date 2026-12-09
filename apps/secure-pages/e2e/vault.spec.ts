@@ -87,7 +87,7 @@ test.describe("the Vault", () => {
     await expect(pin).toHaveAttribute("type", "password");
     await pin.fill("2580");
     await page.getByRole("button", { name: en.vaultOpenButton }).click();
-    await expect(page.getByText(en.pinIncorrect)).toBeVisible();
+    await expect(page.locator("main").getByText(en.pinIncorrect)).toBeVisible();
     await expect(pin).toHaveValue("");
     await pin.fill(PIN);
     await page.getByRole("button", { name: en.vaultOpenButton }).click();
@@ -127,7 +127,7 @@ test.describe("the Vault", () => {
     await pinField(page).fill(PIN);
     await page.getByRole("button", { name: en.vaultOpenButton }).click();
     // The pass is used once: no "try again" with it, the PIN step asks again.
-    await expect(page.getByText(en.pinResend)).toBeVisible();
+    await expect(page.locator("main").getByText(en.pinResend)).toBeVisible();
     await expect(h1(page)).toHaveText(en.vaultTitle);
     await pinField(page).fill(PIN);
     await page.getByRole("button", { name: en.vaultOpenButton }).click();
@@ -203,7 +203,7 @@ test.describe("the Vault", () => {
     await page.getByRole("button", { name: en.vaultDefaultButton }).click();
     await expect(h1(page)).toHaveText(en.retryTitle);
     await page.getByRole("button", { name: en.tryAgain }).click();
-    await expect(page.getByText(en.pinResend)).toBeVisible();
+    await expect(page.locator("main").getByText(en.pinResend)).toBeVisible();
     await expect(h1(page)).toHaveText(en.vaultDefaultTitle);
     await pinField(page).fill(PIN);
     await page.getByRole("button", { name: en.vaultDefaultButton }).click();
@@ -290,8 +290,9 @@ test.describe("the Vault", () => {
       const note = page.getByRole("status").filter({ hasText: en.vaultReadOnlyTitle });
       await expect(note).toBeVisible();
       await expect(note).toContainText(words);
-      // Drawn in ink on the soft grey (owner, 2026-12-07): never a blue fill.
-      const look = await note.evaluate((el) => {
+      // Drawn in ink on the soft grey (owner, 2026-12-07): never a blue fill. Astryx's info Banner
+      // (D-192) paints its body, `.astryx-banner`.
+      const look = await note.locator(".astryx-banner").evaluate((el) => {
         const probe = document.createElement("div");
         probe.style.background = "var(--color-soft)";
         probe.style.color = "var(--color-ink)";
@@ -485,7 +486,7 @@ test.describe("the Vault", () => {
     await pinField(page).fill(PIN);
     await page.getByRole("button", { name: en.vaultDefaultButton }).click();
     await page.getByRole("button", { name: en.tryAgain }).click();
-    await expect(page.getByText(en.pinResend)).toBeVisible();
+    await expect(page.locator("main").getByText(en.pinResend)).toBeVisible();
     await page.getByRole("button", { name: en.back }).click();
     await makeDefault.click();
     await pinField(page).fill(PIN);
@@ -615,7 +616,7 @@ test.describe("the approve page's card (D-156 item 8)", () => {
     await page.getByRole("button", { name: "Confirm $40.69" }).click();
     await expect(h1(page)).toHaveText(en.slowDownTitle);
     await page.getByRole("button", { name: en.tryAgain }).click();
-    await expect(page.getByText(en.pinResend)).toBeVisible();
+    await expect(page.locator("main").getByText(en.pinResend)).toBeVisible();
     await expect(pinField(page)).toBeFocused();
     await expect(pinField(page)).toHaveValue("");
     expect(bodies(gw, "verifyPin")).toHaveLength(1);

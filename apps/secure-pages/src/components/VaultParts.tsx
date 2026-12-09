@@ -1,8 +1,12 @@
 "use client";
 
+import { Badge } from "@astryxdesign/core/Badge";
+import { Button } from "@astryxdesign/core/Button";
+import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { List, ListItem } from "@astryxdesign/core/List";
 import { RadioList, RadioListItem } from "@astryxdesign/core/RadioList";
-import { Text } from "@astryxdesign/core/Text";
+import { Heading, Text } from "@astryxdesign/core/Text";
+import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
 import type { Locale } from "@heydovo/contracts";
 import { type ReactNode, useId } from "react";
 
@@ -17,6 +21,7 @@ import {
   formatPoints,
   isExpired,
 } from "../lib/vault";
+import { Note } from "./ui";
 
 /**
  * The Vault's pieces that only draw (direction C; references in apps/secure-pages/CLAUDE.md):
@@ -31,7 +36,7 @@ export type CardChoiceView = Output<"listCards">["cards"][number];
 
 /** The ink "Default" mark beside a card's name. */
 function DefaultMark({ t }: { t: Messages }): ReactNode {
-  return <span className="sp-mark">{t.vaultDefault}</span>;
+  return <Badge variant="neutral" label={t.vaultDefault} className="sp-mark" />;
 }
 
 /**
@@ -42,7 +47,7 @@ function CardText({ card, t }: { card: { brand: string; last4: string }; t: Mess
   return (
     <>
       <span aria-hidden="true">{cardLabel(card, t)}</span>
-      <span className="sp-visually-hidden">{cardSpoken(card, t)}</span>
+      <VisuallyHidden>{cardSpoken(card, t)}</VisuallyHidden>
     </>
   );
 }
@@ -111,13 +116,11 @@ export function VaultCards({
   const headingId = useId();
   return (
     <section className="sp-vault-section" aria-labelledby={headingId}>
-      <h2 id={headingId} className="sp-section-heading">
+      <Heading level={2} id={headingId} className="sp-section-heading">
         {t.vaultCardsHeading}
-      </h2>
+      </Heading>
       {cards.length === 0 ? (
-        <Text as="p" color="secondary" className="sp-empty">
-          {t.vaultCardsEmpty}
-        </Text>
+        <EmptyState title={t.vaultCardsEmpty} headingLevel={3} isCompact className="sp-empty" />
       ) : (
         <List density="balanced" edge="flush" className="sp-cards">
           {cards.map((card) => {
@@ -128,29 +131,23 @@ export function VaultCards({
               onRemove === undefined ? null : (
                 <span className="sp-card__actions">
                   {card.isDefault || onMakeDefault === undefined ? null : (
-                    <button
-                      type="button"
-                      className="sp-text-action"
-                      aria-label={fill(t.vaultMakeDefaultLabel, { card: spoken })}
+                    <TextAction
+                      label={t.vaultMakeDefault}
+                      name={fill(t.vaultMakeDefaultLabel, { card: spoken })}
                       disabled={busy}
                       onClick={() => {
                         onMakeDefault(card);
                       }}
-                    >
-                      {t.vaultMakeDefault}
-                    </button>
+                    />
                   )}
-                  <button
-                    type="button"
-                    className="sp-text-action"
-                    aria-label={fill(t.vaultRemoveLabel, { card: spoken })}
+                  <TextAction
+                    label={t.vaultRemove}
+                    name={fill(t.vaultRemoveLabel, { card: spoken })}
                     disabled={busy}
                     onClick={() => {
                       onRemove(card);
                     }}
-                  >
-                    {t.vaultRemove}
-                  </button>
+                  />
                 </span>
               );
             // The actions sit in one row under the expiry ("make default · remove"), so the
@@ -191,16 +188,16 @@ export function VaultPoints({
   const none = points.balance === 0 && points.arriving.length === 0;
   return (
     <section className="sp-vault-section" aria-labelledby={headingId}>
-      <h2 id={headingId} className="sp-section-heading">
+      <Heading level={2} id={headingId} className="sp-section-heading">
         {t.vaultPointsHeading}
-      </h2>
+      </Heading>
       {none ? (
-        <Text as="p" color="secondary" className="sp-empty">
-          {t.vaultPointsNone}
-        </Text>
+        <EmptyState title={t.vaultPointsNone} headingLevel={3} isCompact className="sp-empty" />
       ) : (
         <>
-          <p className="sp-points__balance">{formatPoints(points.balance, locale)}</p>
+          <Text as="p" className="sp-points__balance">
+            {formatPoints(points.balance, locale)}
+          </Text>
           {points.balance < 0 ? (
             <Text as="p" color="secondary" className="sp-points__note">
               {t.vaultPointsBelowZero}
@@ -247,14 +244,7 @@ export function PayingWith({
         </span>
       </div>
       {onChange === undefined ? null : (
-        <button
-          type="button"
-          className="sp-text-action"
-          aria-label={t.approveChangeLabel}
-          onClick={onChange}
-        >
-          {t.approveChange}
-        </button>
+        <TextAction label={t.approveChange} name={t.approveChangeLabel} onClick={onChange} />
       )}
     </div>
   );
@@ -288,17 +278,44 @@ export function CardChoice({
 }
 
 /**
- * Why the Vault can only be looked at (a freeze, or the 24 hours after a PIN reset): drawn in ink on
- * the soft grey, like the cards and the radio (owner, 2026-12-07); blue stays for links and small
- * marks. The PIN reset's own 24-hour notice keeps Astryx's info Banner.
+ * Why the Vault can only be looked at (a freeze, or the 24 hours after a PIN reset): Astryx's info
+ * Banner, ink on the soft grey in this theme (owner, 2026-12-07; D-178), a status.
  */
 export function ViewOnlyNote({ reason, t }: { reason: "frozen" | "hold"; t: Messages }): ReactNode {
   return (
-    <div className="sp-ink-note" role="status">
-      <p className="sp-ink-note__title">{t.vaultReadOnlyTitle}</p>
-      <p className="sp-ink-note__body">
-        {reason === "frozen" ? t.vaultReadOnlyFrozen : t.vaultReadOnlyHold}
-      </p>
-    </div>
+    <Note
+      title={t.vaultReadOnlyTitle}
+      body={reason === "frozen" ? t.vaultReadOnlyFrozen : t.vaultReadOnlyHold}
+    />
+  );
+}
+
+/**
+ * A small text action ("Make default", "Remove", "Change"): Astryx's ghost Button, drawn in ink and
+ * never underlined (secure.css `.sp-text-action`, D-178), its spoken name starting with its words
+ * (WCAG 2.5.3).
+ */
+function TextAction({
+  label,
+  name,
+  disabled = false,
+  onClick,
+}: {
+  label: string;
+  name: string;
+  disabled?: boolean;
+  onClick: () => void;
+}): ReactNode {
+  return (
+    <Button
+      className="sp-text-action"
+      label={label}
+      aria-label={name}
+      variant="ghost"
+      size="sm"
+      type="button"
+      isDisabled={disabled}
+      onClick={onClick}
+    />
   );
 }

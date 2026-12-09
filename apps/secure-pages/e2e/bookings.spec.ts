@@ -91,7 +91,7 @@ test.describe("final price", () => {
     await page.goto(PAGE);
     await heading(page, en.finalTitle);
     await expect(page.getByText(en.finalApproved, { exact: true })).toBeVisible();
-    await expect(page.locator(".sp-fee--total", { hasText: en.finalExtra })).toContainText(
+    await expect(page.locator(".sp-fees__list--total", { hasText: en.finalExtra })).toContainText(
       "$45.20",
     );
     await page.getByRole("button", { name: "Approve $183.63" }).click();
@@ -162,6 +162,27 @@ test.describe("final price", () => {
       await expectNoCspViolations(page, csp);
     });
   }
+
+  // On a money screen the prices behind must never read through the confirm (D-192 review). Once
+  // its entrance has run, the panel is opaque white: every box from the dialog down is fully
+  // opaque, and the dialog's own fill is the theme's white surface.
+  test("the decline confirm is an opaque white panel once it has opened", async ({ page }) => {
+    await fakeServices(page, finalPrice({ ...QUOTE, revision: 2 }));
+    await page.goto(PAGE);
+    await page.getByRole("button", { name: en.finalDecline, exact: true }).click();
+    const dialog = page.getByRole("alertdialog", { name: en.finalDeclineConfirmTitle });
+    await expect(dialog).toBeVisible();
+    // The phone's entrance is a script-driven spring that replaces its own animations, so the
+    // look is polled until the entrance has run (well under the timeout).
+    const look = () =>
+      dialog.evaluate((el) => ({
+        fill: getComputedStyle(el).backgroundColor,
+        see: [el, ...el.querySelectorAll("*")]
+          .map((node) => getComputedStyle(node).opacity)
+          .filter((o) => o !== "1"),
+      }));
+    await expect.poll(look, { timeout: 2_000 }).toEqual({ fill: "rgb(255, 255, 255)", see: [] });
+  });
 
   test("revision 1: Yes, decline sends once, and the pro may revise", async ({ page }) => {
     const gw = await fakeServices(
@@ -365,7 +386,7 @@ test.describe("late cancel", () => {
     const pin = page.getByLabel(en.pinLabel, { exact: true });
     await pin.fill("1111");
     await page.getByRole("button", { name: en.latePinButton }).click();
-    await expect(page.getByText(en.pinIncorrect)).toBeVisible();
+    await expect(page.locator("main").getByText(en.pinIncorrect)).toBeVisible();
     await pin.fill("4826");
     await page.getByRole("button", { name: en.latePinButton }).click();
     await heading(page, en.lateDoneTitle);
