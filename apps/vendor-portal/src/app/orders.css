@@ -38,7 +38,6 @@
   .vp-stat {
     display: flex;
     flex-direction: column;
-    justify-content: space-between;
     gap: 4px;
     padding: 16px 20px;
     min-width: 0;
@@ -50,6 +49,11 @@
 
   .vp-stat__label {
     font-size: 13px;
+    line-height: 16px;
+  }
+
+  .vp-stat__hint {
+    font-size: 12px;
     line-height: 16px;
   }
 
@@ -87,6 +91,18 @@
     --color-accent: var(--color-ink);
     padding: 4px 12px 0;
     border-bottom: 1px solid var(--color-hairline);
+  }
+
+  /* All four tabs fit a 390 phone: tighter sides on each tab, the count close to its word. */
+  @media (max-width: 479px) {
+    .vp-orders__tabs {
+      padding-inline: 4px;
+    }
+
+    .vp-orders__tabs [role="tab"] {
+      gap: 4px;
+      padding-inline: 8px;
+    }
   }
 
   .vp-orders__count {

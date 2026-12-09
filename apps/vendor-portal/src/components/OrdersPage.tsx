@@ -366,7 +366,11 @@ export function OrdersPage({ lang }: { lang: Lang }): ReactNode {
             <section className="vp-stats" aria-label={t.statsLabel}>
               <Stat label={t.statOrders} value={String(stats.orders)} />
               <Stat label={t.statItems} value={String(stats.items)} />
-              <Stat label={t.statSales} value={money(stats.salesCents, lang)} />
+              <Stat
+                label={t.statSales}
+                value={money(stats.salesCents, lang)}
+                hint={t.statSalesHint}
+              />
             </section>
 
             <div
@@ -550,7 +554,7 @@ function useWide(): boolean {
 }
 
 /** One total in the strip (Shopify admin's home): the label small, the figure large. */
-function Stat({ label, value }: { label: string; value: string }): ReactNode {
+function Stat({ label, value, hint }: { label: string; value: string; hint?: string }): ReactNode {
   return (
     <div className="vp-stat">
       <Text as="span" color="secondary" className="vp-stat__label">
@@ -559,6 +563,11 @@ function Stat({ label, value }: { label: string; value: string }): ReactNode {
       <Text as="span" weight="semibold" className="vp-stat__value">
         {value}
       </Text>
+      {hint === undefined ? null : (
+        <Text as="span" color="secondary" className="vp-stat__hint">
+          {hint}
+        </Text>
+      )}
     </div>
   );
 }
