@@ -1,9 +1,9 @@
 "use client";
 
+import { Badge } from "@astryxdesign/core/Badge";
+import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
-import { Card } from "@astryxdesign/core/Card";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
-import { Icon } from "@astryxdesign/core/Icon";
 import { Skeleton } from "@astryxdesign/core/Skeleton";
 import { StatusDot } from "@astryxdesign/core/StatusDot";
 import { Heading, Text } from "@astryxdesign/core/Text";
@@ -226,17 +226,13 @@ function Store({
   return (
     <>
       {welcome ? (
-        <Card className="vp-welcome" role="status">
-          <Icon icon="success" size="lg" color="primary" className="vp-welcome__icon" aria-hidden />
-          <span className="vp-welcome__text">
-            <Text as="p" weight="semibold" className="vp-welcome__title">
-              {t.welcomeTitle}
-            </Text>
-            <Text as="p" color="secondary" className="vp-welcome__body">
-              {t.welcomeBody}
-            </Text>
-          </span>
-        </Card>
+        <Banner
+          className="vp-welcome"
+          role="status"
+          status="success"
+          title={t.welcomeTitle}
+          description={t.welcomeBody}
+        />
       ) : null}
       <header className="vp-store" aria-labelledby="vp-title">
         <Text as="p" color="secondary" weight="medium" className="vp-kicker">
@@ -245,32 +241,31 @@ function Store({
         <Heading level={1} id="vp-title" className="vp-title vp-store__name">
           {store.name}
         </Heading>
-        <p className="vp-store__status">
-          <StatusDot variant={live ? "accent" : "neutral"} label={status} />
-          <span>{status}</span>
+        <div className="vp-store__status">
+          <Badge
+            className="vp-badge"
+            icon={<StatusDot variant={live ? "accent" : "neutral"} label="" aria-hidden />}
+            label={status}
+          />
           {store.city === undefined ? null : (
-            <>
-              <span aria-hidden="true" className="vp-store__sep">
-                ·
-              </span>
-              <span>{store.city}</span>
-            </>
+            <Text as="span" color="secondary">
+              {store.city}
+            </Text>
           )}
-        </p>
+        </div>
       </header>
       {caution ? (
         <HeyDovoTheme mode="dark">
-          <Card className="vp-caution" role="status">
-            <Text as="p" className="vp-caution__text">
-              {fill(cautionBody, { email: SUPPORT_EMAIL })}
-            </Text>
-          </Card>
+          <Banner
+            className="vp-caution"
+            role="status"
+            status="warning"
+            title={fill(cautionBody, { email: SUPPORT_EMAIL })}
+          />
         </HeyDovoTheme>
       ) : null}
       {store.status === "under_review" || store.status === "applied" ? (
-        <Text as="p" color="secondary" className="vp-note" role="status">
-          {t.reviewBody}
-        </Text>
+        <Banner className="vp-notice" role="status" status="info" title={t.reviewBody} />
       ) : null}
       {portal.bookingsSoon ? (
         <BookingsSoon lang={lang} />

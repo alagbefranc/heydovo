@@ -1,3 +1,5 @@
+import { Badge } from "@astryxdesign/core/Badge";
+import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
 import { Icon } from "@astryxdesign/core/Icon";
@@ -6,8 +8,8 @@ import type { ReactNode } from "react";
 
 import { type Lang, MESSAGES, SUPPORT_EMAIL, fill } from "../lib/i18n";
 import { type Group, type SetupSource, type StepId, portalOf, setupSteps } from "../lib/setup";
-import { Segments } from "./Segments";
-import { cardPhoto } from "../lib/photos";
+import { Progress } from "./Progress";
+import { type ObjectName, cardPhoto } from "../lib/photos";
 import { PhotoSlot, StudioObject } from "./PhotoSlot";
 
 /**
@@ -65,7 +67,7 @@ export function GetStarted({
             </Text>
           </div>
           <div className="vp-gs__progress">
-            <Segments done={done} total={total} label={t.getStartedTitle} />
+            <Progress done={done} total={total} label={t.getStartedTitle} />
             <Text as="p" size="sm" className="vp-gs__count">
               {fill(t.progressDone, { done: String(done), total: String(total) })}
             </Text>
@@ -91,9 +93,7 @@ export function GetStarted({
                   />
                   <div className="vp-step__text">
                     {step.next ? (
-                      <Text as="p" weight="semibold" className="vp-step__badge">
-                        {t.nextStep}
-                      </Text>
+                      <Badge className="vp-badge vp-badge--next" label={t.nextStep} />
                     ) : null}
                     <Heading level={3} className="vp-step__title">
                       {t[copy.title]}
@@ -103,15 +103,15 @@ export function GetStarted({
                     </Text>
                     <div className="vp-step__action">
                       {step.done ? (
-                        <Text as="p" weight="semibold" className="vp-step__set">
-                          <Icon icon="check" size="sm" aria-hidden />
-                          {t.allSet}
-                        </Text>
+                        <Badge
+                          className="vp-badge"
+                          variant="success"
+                          icon={<Icon icon="check" size="sm" aria-hidden />}
+                          label={t.allSet}
+                        />
                       ) : step.saved && step.href !== undefined ? (
                         <>
-                          <Text as="p" weight="semibold" className="vp-step__set">
-                            {t.savedCard}
-                          </Text>
+                          <Badge className="vp-badge" label={t.savedCard} />
                           <Button
                             className="vp-btn vp-btn--secondary"
                             label={t.cta_edit}
@@ -129,9 +129,7 @@ export function GetStarted({
                           href={`/${lang}${step.href}`}
                         />
                       ) : step.next ? (
-                        <Text as="p" weight="semibold" className="vp-step__next-soon">
-                          {t.soon}
-                        </Text>
+                        <Badge className="vp-badge" label={t.soon} />
                       ) : step.href !== undefined ? (
                         <Button
                           className="vp-btn vp-btn--secondary"
@@ -141,9 +139,7 @@ export function GetStarted({
                           href={`/${lang}${step.href}`}
                         />
                       ) : (
-                        <Text as="p" color="secondary" className="vp-step__soon">
-                          {t.soon}
-                        </Text>
+                        <Badge className="vp-badge" label={t.soon} />
                       )}
                     </div>
                   </div>
@@ -161,16 +157,28 @@ export function GetStarted({
 /** Service and appointment vendors while bookings are off (D-177): the calendar and one quiet line. */
 export function BookingsSoon({ lang }: { lang: Lang }): ReactNode {
   const t = MESSAGES[lang];
+  return <SoonNote object="calendar" title={t.bookingsSoonTitle} body={t.bookingsSoonBody} />;
+}
+
+/** "Opens soon" (bookings, payouts): an info Banner with its flat object, a note. */
+export function SoonNote({
+  object,
+  title,
+  body,
+}: {
+  object: ObjectName;
+  title: string;
+  body: string;
+}): ReactNode {
   return (
-    <div className="vp-soon" role="note">
-      <StudioObject name="calendar" />
-      <Text as="p" color="secondary" className="vp-soon__text">
-        <Text as="span" weight="semibold" className="vp-soon__title">
-          {t.bookingsSoonTitle}
-        </Text>{" "}
-        {t.bookingsSoonBody}
-      </Text>
-    </div>
+    <Banner
+      className="vp-soon"
+      role="note"
+      status="info"
+      icon={<StudioObject name={object} />}
+      title={title}
+      description={body}
+    />
   );
 }
 

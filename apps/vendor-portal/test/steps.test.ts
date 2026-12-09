@@ -1,11 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { MESSAGES } from "../src/lib/i18n";
 import { portalOf, setupSteps } from "../src/lib/setup";
 import {
-  CLOSES,
-  OPENS,
   type WhereDraft,
+  asClosing,
   defaultWhere,
   dropDraft,
   hoursErrors,
@@ -18,7 +16,6 @@ import {
   saveDraft,
   savedSteps,
   setupBody,
-  timeLabel,
   waysErrors,
   whereFromSetup,
   wizardProgress,
@@ -89,9 +86,37 @@ describe("step 2a: how customers get it, or where the work happens", () => {
   });
 
   it("needs at least one way", () => {
-    const draft = { ...defaultWhere(portalOf("grocer")), ways: [] };
-    expect(waysErrors(draft)).toEqual({ ways: "errWays" });
-    expect(waysErrors(defaultWhere(portalOf("grocer")))).toEqual({});
+    const grocer = portalOf("grocer");
+    const draft = { ...defaultWhere(grocer), ways: [] };
+    expect(waysErrors(draft, grocer)).toEqual({ ways: "errWays" });
+    expect(waysErrors(defaultWhere(grocer), grocer)).toEqual({});
+  });
+
+  it("takes a kitchen's prep time from 5 to 240 minutes, whole (D-191)", () => {
+    const food = portalOf("restaurant");
+    const at = (prepMinutes: number | null) =>
+      waysErrors({ ...defaultWhere(food), prepMinutes }, food);
+    expect(at(5)).toEqual({});
+    expect(at(240)).toEqual({});
+    expect(at(4)).toEqual({ prep: "errPrep" });
+    expect(at(241)).toEqual({ prep: "errPrep" });
+    expect(at(12.5)).toEqual({ prep: "errPrep" });
+    expect(at(null)).toEqual({ prep: "errPrep" });
+    // A store has no prep time: whatever the field holds is not asked.
+    const grocer = portalOf("grocer");
+    expect(waysErrors({ ...defaultWhere(grocer), prepMinutes: null }, grocer)).toEqual({});
+  });
+
+  it("takes a travel radius from 1 to 100 km, only when the work is at the customer's", () => {
+    const home = portalOf("home");
+    const at = (travelKm: number | null, ways: WhereDraft["ways"] = ["theirs"]) =>
+      waysErrors({ ...defaultWhere(home), ways, travelKm }, home);
+    expect(at(1)).toEqual({});
+    expect(at(100)).toEqual({});
+    expect(at(0)).toEqual({ travel: "errTravel" });
+    expect(at(101)).toEqual({ travel: "errTravel" });
+    expect(at(null)).toEqual({ travel: "errTravel" });
+    expect(at(null, ["yours"])).toEqual({});
   });
 });
 
@@ -119,17 +144,12 @@ describe("step 2b: the opening hours, as the contract's rows (0 is Sunday)", () 
     expect(hoursErrors(where())).toEqual({});
   });
 
-  it("offers half hours, and midnight as a closing time", () => {
-    expect(OPENS[0]).toBe("00:00");
-    expect(OPENS).toHaveLength(48);
-    expect(CLOSES.at(-1)).toBe("23:59");
-    expect(CLOSES[0]).toBe("00:30");
-    expect(timeLabel("en", "09:30")).toBe("9:30 am");
-    expect(timeLabel("en", "12:00")).toBe("12:00 pm");
-    expect(timeLabel("en", "00:00")).toBe("12:00 am");
-    expect(timeLabel("fr", "09:30")).toBe("9 h 30");
-    expect(timeLabel("en", "23:59")).toBe(MESSAGES.en.midnight);
-    expect(timeLabel("fr", "23:59")).toBe(MESSAGES.fr.midnight);
+  it("takes any minute, and a close at 12 am as the end of the day (the contract's 23:59)", () => {
+    expect(asClosing("00:00")).toBe("23:59");
+    expect(asClosing("17:15")).toBe("17:15");
+    const draft = where();
+    draft.hours[0] = { weekday: 1, open: true, opens: "09:15", closes: asClosing("00:00") };
+    expect(hoursErrors(draft)).toEqual({});
   });
 });
 

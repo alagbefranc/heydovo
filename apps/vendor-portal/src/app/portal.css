@@ -497,21 +497,11 @@
     color: var(--color-text-muted);
   }
 
+  /* A stopped store (paused, rejected, closed): a warning Banner in ink (ink = caution, L9). */
   .vp-caution {
-    padding: 16px 20px;
-    border-radius: var(--radius-card);
-    background: var(--color-ink);
-  }
-
-  .vp-caution__text {
-    margin: 0;
-    color: var(--color-on-dark);
-    line-height: 1.5;
-  }
-
-  .vp-note {
-    margin: 0;
-    line-height: 1.5;
+    --color-warning-muted: var(--color-ink);
+    --color-on-warning-muted: var(--color-on-dark);
+    border: 0;
   }
 
   .vp-section-title {
@@ -635,35 +625,12 @@
     height: 16px;
   }
 
-  /* The signed-in moment (peak-end): one quiet confirmation after the code step, on the soft grey. */
+  /* The signed-in moment (peak-end): a success Banner, ink on the soft grey (no green, no blue). */
   .vp-welcome {
-    display: flex;
-    align-items: flex-start;
-    gap: var(--space-3);
-    padding: var(--space-4) var(--space-5);
+    --color-success-muted: var(--color-soft);
+    --color-on-success-muted: var(--color-ink);
     border: 0;
-    border-radius: var(--radius-card);
-    background: var(--color-soft);
     animation: vp-arrive var(--duration-medium) var(--ease-out) both;
-  }
-
-  .vp-welcome__icon {
-    flex: none;
-    margin-top: 2px;
-    color: var(--color-ink);
-  }
-
-  .vp-welcome__text {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-  }
-
-  .vp-welcome__title,
-  .vp-welcome__body {
-    margin: 0;
-    line-height: 1.5;
-    text-wrap: pretty;
   }
 
   @keyframes vp-arrive {
@@ -798,26 +765,37 @@
     stroke-linecap: round;
   }
 
-  /* The account pill (top left): the store · its city, then Open / Paused / Not open yet. */
+  /* The account pill (top left): an Astryx Button, the store's initials in an Avatar, the store ·
+     its city, then Open / Paused / Not open yet. */
   .vp-pill {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 2px 8px;
+    justify-content: flex-start;
+    gap: 12px;
     width: 100%;
-    margin: 0;
-    min-height: 48px;
-    padding: 8px 16px;
+    height: auto;
+    min-height: 56px;
+    padding: 8px 12px;
     border: 0;
     border-radius: 12px;
     background: var(--color-canvas);
     color: var(--color-ink);
-    font: inherit;
     text-align: start;
-    cursor: pointer;
     font-size: 0.875rem;
+    font-weight: 400;
     line-height: 20px;
     letter-spacing: -0.1px;
+  }
+
+  .vp-pill__text {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    min-width: 0;
+  }
+
+  .vp-pill__avatar {
+    flex: none;
+    font-size: 0.8125rem;
+    font-weight: 600;
   }
 
   .vp-pill__name {
@@ -908,7 +886,8 @@
     gap: 16px;
   }
 
-  .vp-gs__progress .vp-segs {
+  .vp-gs__progress .vp-progress {
+    flex: none;
     width: 12rem;
   }
 
@@ -980,25 +959,35 @@
     box-shadow: inset 0 0 0 2px var(--color-ink);
   }
 
-  .vp-step__badge {
-    margin: 0;
+  /*
+   * Astryx Badges (Next step, All set, Saved on this device, Coming soon, the store's status):
+   * 13/16 semibold in sentence case (the reference lock; the shared theme's uppercase tracking is
+   * the website's), ink on the soft grey; "Next step" in ink, as the card's ring.
+   */
+  .vp-badge {
+    align-self: flex-start;
+    gap: 6px;
+    min-height: 24px;
+    padding: 4px 10px;
+    border: 0;
+    border-radius: var(--radius-pill);
+    background: var(--color-soft);
+    color: var(--color-ink);
     font-size: 0.8125rem;
     font-weight: 600;
     line-height: 16px;
+    letter-spacing: normal;
+    text-transform: none;
+    font-variant-numeric: tabular-nums;
   }
 
-  .vp-step__next-soon {
-    display: inline-flex;
-    align-items: center;
-    min-height: 48px;
-    margin: 0;
-    padding-inline: 24px;
-    border-radius: var(--radius-pill);
-    background: var(--color-cta);
-    color: var(--color-on-cta);
-    font-size: 1rem;
-    font-weight: 600;
-    line-height: 22px;
+  .vp-badge svg {
+    color: var(--color-ink);
+  }
+
+  .vp-badge--next {
+    background: var(--color-ink);
+    color: var(--color-on-dark);
   }
 
   .vp-step__text {
@@ -1022,41 +1011,35 @@
     line-height: 20px;
   }
 
+  /* The card's end: a pill, or a badge on the pill's 48 px line. */
   .vp-step__action {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+    min-height: 48px;
     margin-top: auto;
     padding-top: 16px;
   }
 
-  .vp-step__set {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    min-height: 48px;
-    margin: 0;
-    font-size: 1rem;
+  .vp-step__action .vp-badge {
+    align-self: center;
   }
 
-  .vp-step__soon {
-    display: inline-flex;
-    align-items: center;
-    min-height: 48px;
-    margin: 0;
-    font-size: 0.875rem;
-    line-height: 20px;
-  }
-
-  /* Bookings open soon (service and appointment vendors while bookings are off): one quiet line
-     above the cards. */
+  /* "Opens soon" (bookings, payouts): an Astryx info Banner (the soft grey) with its flat object
+     in the icon slot. */
   .vp-soon {
-    display: flex;
-    align-items: center;
-    gap: 16px;
+    border: 0;
   }
 
-  .vp-soon__text {
-    margin: 0;
-    font-size: 0.875rem;
-    line-height: 20px;
+  /* The header row (the root is a column): the object beside the text, centred. */
+  .vp-soon > :first-child {
+    align-items: center;
+  }
+
+  .vp-soon .vp-object {
+    width: 72px;
+    height: 72px;
   }
 
   /* Flat objects (transparent): only on large empty, failure and success surfaces. */
@@ -1065,17 +1048,6 @@
     width: 112px;
     height: 112px;
     object-fit: contain;
-  }
-
-  @media (max-width: 767px) {
-    .vp-soon .vp-object {
-      width: 96px;
-      height: 96px;
-    }
-  }
-
-  .vp-soon__title {
-    color: var(--color-ink);
   }
 
   /* The application status card: their trial card's slot. */
@@ -1102,32 +1074,49 @@
     letter-spacing: -0.2px;
   }
 
-  /* The segmented progress line: one segment per step, the done ones in ink. */
-  .vp-segs {
-    display: grid;
-    grid-auto-columns: 1fr;
-    grid-auto-flow: column;
-    gap: 4px;
+  /*
+   * The segmented progress line: Astryx's ProgressBar (its fill in ink, the accent), cut into one
+   * segment per step by a mask; the mask box is one gap wider than the bar, so the last segment
+   * ends flush. The fill always ends in a gap, since a step's share of the bar is a whole segment.
+   */
+  .vp-progress {
+    --vp-gap: 4px;
+    --vp-segs: 4;
+    width: 100%;
   }
 
-  .vp-segs__seg {
+  .vp-progress--of-5 {
+    --vp-segs: 5;
+  }
+
+  .vp-progress--of-6 {
+    --vp-segs: 6;
+  }
+
+  .vp-progress--of-7 {
+    --vp-segs: 7;
+  }
+
+  .vp-progress [role="progressbar"],
+  .vp-progress--waiting {
     height: 6px;
-    border-radius: var(--radius-pill);
+    border-radius: 0;
     background: var(--color-hairline);
-  }
-
-  .vp-segs__seg.is-done {
-    background: var(--color-ink);
+    mask-image: repeating-linear-gradient(
+      to right,
+      var(--color-ink) 0 calc(100% / var(--vp-segs) - var(--vp-gap)),
+      transparent calc(100% / var(--vp-segs) - var(--vp-gap)) calc(100% / var(--vp-segs))
+    );
+    mask-size: calc(100% + var(--vp-gap)) 100%;
+    mask-repeat: no-repeat;
   }
 
   /* ---- The phone's bottom bar (the sidebar is a drawer there): Home and More ---- */
+  /* Astryx's TabList (a nav landmark), each Tab an icon over its label (Shopify's tab bar). */
   .vp-bottom {
     position: fixed;
     inset: auto 0 0;
     z-index: 5;
-    display: grid;
-    grid-auto-columns: 1fr;
-    grid-auto-flow: column;
     padding: 4px 8px max(4px, env(safe-area-inset-bottom, 0px));
     border-top: 1px solid var(--color-hairline);
     background: var(--color-canvas);
@@ -1136,6 +1125,7 @@
   .vp-bottom__item {
     flex-direction: column;
     gap: 2px;
+    height: auto;
     min-height: 56px;
     font-size: 0.8125rem;
     font-weight: 500;
@@ -1144,8 +1134,13 @@
     letter-spacing: -0.1px;
   }
 
-  .vp-bottom__item.is-current {
+  .vp-bottom__item[aria-current="page"] {
     font-weight: 600;
+  }
+
+  /* Not built yet: greyed, as a disabled button. */
+  .vp-bottom__item:is(:disabled, [aria-disabled="true"]) {
+    color: var(--color-text-echo);
   }
 
   .vp-page {
@@ -1318,12 +1313,6 @@
     line-height: 20px;
   }
 
-  .vp-wiz__error {
-    margin: 8px 0 0;
-    color: var(--color-text-error);
-    font-size: 0.9375rem;
-  }
-
   .vp-wiz__row {
     display: grid;
     gap: 16px;
@@ -1352,7 +1341,8 @@
     background: var(--color-canvas);
   }
 
-  .vp-wiz__foot .vp-segs__seg {
+  .vp-wiz__foot .vp-progress [role="progressbar"],
+  .vp-wiz__foot .vp-progress--waiting {
     height: 4px;
   }
 
@@ -1477,39 +1467,30 @@
     line-height: 22px;
   }
 
+  /* Astryx's List: one soft row per item (its name, price · length, remove). */
   .vp-items__list {
     display: flex;
     flex-direction: column;
     gap: 8px;
-    margin: 0;
-    padding: 0;
-    list-style: none;
   }
 
   .vp-items__row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 8px 8px 8px 16px;
+    padding: 4px 4px 4px 16px;
     border-radius: var(--radius-card);
     background: var(--color-soft);
-  }
-
-  .vp-items__text {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-  }
-
-  .vp-items__name {
     overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
   }
 
-  .vp-items__meta {
-    font-size: 0.875rem;
-    line-height: 20px;
-    font-variant-numeric: tabular-nums;
+  /* Prep time and travel: a number with its unit, as wide as it needs. */
+  .vp-number {
+    max-width: 12rem;
+  }
+
+  /* Opening hours: Astryx TimeInputs as narrow as the row needs. */
+  .vp-hours .vp-time,
+  .vp-hours .vp-time * {
+    min-width: 0;
   }
 
   .vp-done__actions {

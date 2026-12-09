@@ -94,7 +94,7 @@ for (const run of RUNS) {
       if (r.url().endsWith("/api/vendor-service/apply")) applies += 1;
     });
     await page.getByRole("button", { name: t.next }).click();
-    await expect(page.getByText(t.errGroup)).toBeVisible();
+    await expect(page.getByText(t.errGroup, { exact: true })).toBeVisible();
     await expectErrorUnder(
       page.getByLabel(t.displayNameLabel),
       page.getByText(t.errRequired).first(),

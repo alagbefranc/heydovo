@@ -6,7 +6,6 @@
  * payout link to work end to end.
  */
 import type { Lang, Messages } from "./i18n";
-import { MESSAGES } from "./i18n";
 import { type Group, type Portal, type StepId, type Way, portalOf } from "./setup";
 
 /** How many screens each card's wizard has (step 1 and step 2 are two each). */
@@ -39,15 +38,16 @@ export interface DayHours {
 
 export interface WhereDraft {
   ways: Way[];
-  /** A kitchen's prep time (step 2a, food only). */
-  prepMinutes: number;
-  /** How far a service travels (step 2a, when it goes to the customer). */
-  travelKm: number;
+  /** A kitchen's prep time (step 2a, food only); null while its field is empty. */
+  prepMinutes: number | null;
+  /** How far a service travels (step 2a, when it goes to the customer); null while empty. */
+  travelKm: number | null;
   hours: DayHours[];
 }
 
-export const PREP_MINUTES = [10, 15, 20, 30, 45, 60] as const;
-export const TRAVEL_KM = [5, 10, 15, 25, 40, 60] as const;
+/** What vendor-service takes (D-191): a kitchen's prep time and a service's travel radius. */
+export const PREP_RANGE = { min: 5, max: 240 } as const;
+export const TRAVEL_RANGE = { min: 1, max: 100 } as const;
 
 /** Monday first; Monday to Saturday 9 to 6, Sunday closed. */
 export function defaultWhere(portal: Portal): WhereDraft {
@@ -66,11 +66,23 @@ export function defaultWhere(portal: Portal): WhereDraft {
 
 /** A field's message key: `ways`, `days`, `day<weekday>`, an item's `name` and `price`, `items`. */
 export type StepErrors = Partial<
-  Record<"ways" | "days" | `day${number}` | "name" | "price" | "items", keyof Messages>
+  Record<
+    "ways" | "prep" | "travel" | "days" | `day${number}` | "name" | "price" | "items",
+    keyof Messages
+  >
 >;
 
-export function waysErrors(draft: WhereDraft): StepErrors {
-  return draft.ways.length === 0 ? { ways: "errWays" } : {};
+const within = (n: number | null, range: { min: number; max: number }): boolean =>
+  n !== null && Number.isInteger(n) && n >= range.min && n <= range.max;
+
+/** One way at least; a kitchen's prep time and, at the customer's place, the radius in range. */
+export function waysErrors(draft: WhereDraft, portal: Portal): StepErrors {
+  const errors: StepErrors = {};
+  if (draft.ways.length === 0) errors.ways = "errWays";
+  if (portal.prep && !within(draft.prepMinutes, PREP_RANGE)) errors.prep = "errPrep";
+  if (draft.ways.includes("theirs") && !within(draft.travelKm, TRAVEL_RANGE))
+    errors.travel = "errTravel";
+  return errors;
 }
 
 /** At least one open day, and each open day closes after it opens (`day<weekday>`). */
@@ -84,19 +96,9 @@ export function hoursErrors(draft: WhereDraft): StepErrors {
   );
 }
 
-const half = (i: number) =>
-  `${String(Math.floor(i / 2)).padStart(2, "0")}:${i % 2 === 0 ? "00" : "30"}`;
-/** Opening times: every half hour of the day. */
-export const OPENS: readonly string[] = Array.from({ length: 48 }, (_, i) => half(i));
-/** Closing times: from half past midnight to midnight (the contract's day ends at 23:59). */
-export const CLOSES: readonly string[] = [...OPENS.slice(1), "23:59"];
-
-export function timeLabel(lang: Lang, time: string): string {
-  if (time === "23:59") return MESSAGES[lang].midnight;
-  const [h = 0, m = 0] = time.split(":").map(Number);
-  const mm = String(m).padStart(2, "0");
-  if (lang === "fr") return `${String(h)} h ${mm}`;
-  return `${String(h % 12 === 0 ? 12 : h % 12)}:${mm} ${h < 12 ? "am" : "pm"}`;
+/** A close typed as 12 am is the end of that day: the contract's day ends at 23:59. */
+export function asClosing(time: string): string {
+  return time === "00:00" ? "23:59" : time;
 }
 
 export interface Item {
@@ -244,7 +246,7 @@ export function setupBody(draft: WhereDraft, portal: Portal, idempotencyKey: str
   return {
     ways: ways.map((w) => TO_SERVER[w]),
     ...(portal.prep ? { prepMinutes: draft.prepMinutes } : {}),
-    ...(ways.includes("theirs") ? { travelRadiusM: draft.travelKm * 1000 } : {}),
+    ...(ways.includes("theirs") ? { travelRadiusM: (draft.travelKm ?? 0) * 1000 } : {}),
     hours: draft.hours
       .filter((h) => h.open)
       .map(({ weekday, opens, closes }) => ({ weekday, opens, closes })),

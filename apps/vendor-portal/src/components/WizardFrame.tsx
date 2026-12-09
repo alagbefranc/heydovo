@@ -3,6 +3,7 @@
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { Icon } from "@astryxdesign/core/Icon";
+import { IconButton } from "@astryxdesign/core/IconButton";
 import { Heading, Text } from "@astryxdesign/core/Text";
 import { Toast } from "@astryxdesign/core/Toast";
 import { Wordmark } from "@heydovo/ui";
@@ -11,7 +12,7 @@ import { type ReactNode, type Ref, type SyntheticEvent, useEffect, useRef, useSt
 import { type Lang, MESSAGES, fill } from "../lib/i18n";
 import type { ObjectName, Photo } from "../lib/photos";
 import { PhotoSlot, StudioObject } from "./PhotoSlot";
-import { Segments } from "./Segments";
+import { Progress } from "./Progress";
 
 /**
  * GlossGenius 9970's full-screen wizard around 9925's portrait (D-180), shared by every Get started
@@ -63,10 +64,9 @@ export function WizardFrame({
           <a className="vp-home" href={home}>
             <Wordmark />
           </a>
-          <Button
+          <IconButton
             label={t.close}
             variant="ghost"
-            isIconOnly
             icon={<Icon icon="close" aria-hidden />}
             href={home}
           />
@@ -94,7 +94,7 @@ export function WizardFrame({
           </div>
         </main>
         <footer className="vp-wiz__foot">
-          <Segments
+          <Progress
             done={progress.n}
             total={progress.total}
             label={fill(t.wizProgress, { n: String(progress.n), total: String(progress.total) })}

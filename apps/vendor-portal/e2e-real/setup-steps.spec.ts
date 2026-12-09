@@ -3,7 +3,7 @@ import { type Page, expect, test } from "@playwright/test";
 import { expectAccessible, expectNoBlue, expectNoCspViolations, watchCsp } from "../e2e/helpers";
 import { MESSAGES, fill } from "../src/lib/i18n";
 import { portalOf } from "../src/lib/setup";
-import { defaultWhere, timeLabel } from "../src/lib/steps";
+import { defaultWhere } from "../src/lib/steps";
 import { seedVendorPerson, sql } from "./db";
 import { expectScreenFits } from "./fits";
 import { asOwnClient, signedIn } from "./stack";
@@ -38,6 +38,26 @@ const settled = (page: Page) =>
         .filter((img) => img.checkVisibility())
         .every((img) => img.complete && img.naturalWidth > 0),
   );
+
+/** An Astryx TimeInput, its typed field on every device: it takes "HH:MM"; Tab commits it. */
+async function setTime(page: Page, label: string, time: string): Promise<void> {
+  const box = page.getByLabel(label, { exact: true });
+  await box.fill(time);
+  await box.press("Tab");
+}
+
+/** What the typed field shows for a time: en-CA's "5:00 p.m.", fr-CA's "17 h 00". */
+async function expectTime(page: Page, label: string, time: string, lang: "en" | "fr") {
+  const [h = 0, m = 0] = time.split(":").map(Number);
+  const shown =
+    lang === "fr"
+      ? new RegExp(`^${String(h).padStart(2, "0")}[: h]+${String(m).padStart(2, "0")}$`)
+      : new RegExp(
+          `^${String(h % 12 === 0 ? 12 : h % 12)}:${String(m).padStart(2, "0")}\\s?${h < 12 ? "a" : "p"}\\.?m\\.?$`,
+          "i",
+        );
+  await expect(page.getByLabel(label, { exact: true })).toHaveValue(shown);
+}
 
 const RUNS = [
   { lang: "en", group: "grocer", kind: "product", category: "groceries", name: "Lavoie Market" },
@@ -111,10 +131,10 @@ for (const run of RUNS) {
         checked: portal.waysOn.includes(way),
       });
     }
-    await expect(page.getByRole("combobox", { name: t.prepLabel })).toHaveCount(
+    await expect(page.getByRole("spinbutton", { name: t.prepLabel })).toHaveCount(
       portal.prep ? 1 : 0,
     );
-    await expect(page.getByRole("combobox", { name: t.travelLabel })).toHaveCount(
+    await expect(page.getByRole("spinbutton", { name: t.travelLabel })).toHaveCount(
       portal.waysOn.includes("theirs") ? 1 : 0,
     );
     await page.waitForLoadState("networkidle");
@@ -137,14 +157,12 @@ for (const run of RUNS) {
     await check();
     await shot("2b");
     const monday = fill(t.closesLabel, { day: t.day_1 });
-    await page.getByRole("combobox", { name: monday }).click();
-    await page.getByRole("option", { name: timeLabel(run.lang, "08:00"), exact: true }).click();
+    await setTime(page, monday, "08:00");
     await page.getByRole("button", { name: t.next }).click();
     await expect(page.getByText(t.errHoursOrder).first()).toBeVisible();
     await check();
     await shot("2b-errors");
-    await page.getByRole("combobox", { name: monday }).click();
-    await page.getByRole("option", { name: timeLabel(run.lang, "17:00"), exact: true }).click();
+    await setTime(page, monday, "17:00");
     await page.getByRole("checkbox", { name: t.day_0 }).click();
     await page.getByRole("button", { name: t.back }).click();
     await expect(page.getByRole("heading", { level: 1, name: t[portal.waysTitle] })).toBeVisible();
@@ -170,7 +188,7 @@ for (const run of RUNS) {
         way === "delivery" ? "t" : "f",
         way === "yours" ? "{vendor_place}" : way === "theirs" ? "{customer_place}" : "{}",
         portal.prep ? String(base.prepMinutes) : "",
-        way === "theirs" ? String(base.travelKm * 1000) : "",
+        way === "theirs" ? String((base.travelKm ?? 0) * 1000) : "",
       ].join("|"),
     );
     expect(
@@ -200,9 +218,7 @@ for (const run of RUNS) {
     await shot("2a-saved");
     await page.getByRole("button", { name: t.next }).click();
     await expect(page.getByRole("checkbox", { name: t.day_0 })).toBeChecked();
-    await expect(page.getByRole("combobox", { name: monday })).toContainText(
-      timeLabel(run.lang, "17:00"),
-    );
+    await expectTime(page, monday, "17:00", run.lang);
     await page.goto(`/${run.lang}/setup/catalogue`);
 
     // 3: the catalogue; Next with nothing added, then a wrong price, then two items, one removed.
@@ -222,17 +238,18 @@ for (const run of RUNS) {
     await expect(page.getByText(t.errNoItems).first()).toBeVisible();
     const [first, second] = ITEMS[run.group];
     await page.getByLabel(t[portal.itemName]).fill(first);
-    await page.getByLabel(t.priceLabel).fill("abc");
+    const price = page.getByRole("textbox", { name: t.priceLabel });
+    await price.fill("abc");
     await page.getByRole("button", { name: t.add, exact: true }).click();
     await expect(page.getByText(t.errPrice).first()).toBeVisible();
     await check();
     await shot("3-errors");
-    await page.getByLabel(t.priceLabel).fill(run.lang === "fr" ? "12,50" : "12.50");
+    await price.fill(run.lang === "fr" ? "12,50" : "12.50");
     await page.getByRole("button", { name: t.add, exact: true }).click();
     await page.getByLabel(t[portal.itemName]).fill(second);
-    await page.getByLabel(t.priceLabel).fill("8");
+    await price.fill("8");
     // Enter in a half-typed item adds it, as the Add pill does.
-    await page.getByLabel(t.priceLabel).press("Enter");
+    await price.press("Enter");
     await expect(page.getByRole("listitem")).toHaveCount(2);
     await check();
     await shot("3-filled");
@@ -279,3 +296,30 @@ for (const run of RUNS) {
     await expectNoCspViolations(page, csp);
   });
 }
+
+// The CSP (style-src 'self') blocks every style attribute in server HTML: Astryx parts that write
+// one (ProgressBar's fill, Skeleton, Avatar, TimeInput, NumberInput) render only once mounted.
+test("no page sends a style attribute in its server HTML", async ({ page, context }) => {
+  await signedIn(
+    context,
+    await seedVendorPerson({
+      storeName: "Pho Corner",
+      status: "under_review",
+      kind: "product",
+      category: "restaurant",
+    }),
+  );
+  for (const path of [
+    "",
+    "/setup/business",
+    "/setup/where",
+    "/setup/catalogue",
+    "/setup/payouts",
+  ]) {
+    for (const lang of ["en", "fr"]) {
+      const answer = await page.request.get(`/${lang}${path}`);
+      expect(answer.status()).toBe(200);
+      expect(await answer.text()).not.toMatch(/<[^>]+\sstyle="/);
+    }
+  }
+});
