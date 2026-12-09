@@ -19,7 +19,8 @@ describe("the table holds exactly the web-facing methods", () => {
     // D-166: order-booking's getFinalQuote and answerFinalQuote (the final-price page).
     // Step 17 (D-125): notification-service's push subscriptions and push choices.
     // D-191: vendor-service.s getSetup and saveSetup (Get started step 2).
-    expect(ROUTES.size).toBe(82);
+    // D-194: vendor-service's uploadDocument, uploadApplicationDocument and getDocumentFile.
+    expect(ROUTES.size).toBe(85);
     for (const def of webFacing) {
       const route = ROUTES.get(`/api/${def.service}/${def.name}`);
       expect(route?.id, def.id).toBe(def.id);
@@ -28,7 +29,7 @@ describe("the table holds exactly the web-facing methods", () => {
   });
 
   it("no internal method has a route", () => {
-    expect(internal.length).toBe(ALL_METHODS.length - 82);
+    expect(internal.length).toBe(ALL_METHODS.length - 85);
     const routed = new Set([...ROUTES.values()].map((route) => route.id));
     for (const def of internal) expect(routed.has(def.id), def.id).toBe(false);
   });

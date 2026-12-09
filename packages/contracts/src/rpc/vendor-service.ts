@@ -44,6 +44,102 @@ export const VendorDocumentKind = z
   ])
   .meta({ id: "VendorDocumentKind" });
 
+/**
+ * A document file sent to vendor-service itself (D-194): no presigned URL, no R2 S3 key. The bytes
+ * travel base64 in the JSON body (as catalogue `bulkUpload` does), through api-gateway and the
+ * service binding, and vendor-service writes them to the private `docs` bucket with its R2 binding.
+ */
+export const DOCUMENT_MAX_BYTES = 10_000_000;
+/** The longest base64 text of a file of at most `DOCUMENT_MAX_BYTES`. */
+export const DOCUMENT_MAX_BASE64 = Math.ceil(DOCUMENT_MAX_BYTES / 3) * 4;
+
+export const DocumentContentType = z
+  .enum(["application/pdf", "image/jpeg", "image/png", "image/heic"])
+  .meta({ id: "DocumentContentType" });
+export type DocumentContentType = z.infer<typeof DocumentContentType>;
+
+const HEIF_BRANDS = new Set(["heic", "heix", "mif1"]);
+
+/**
+ * The type a file's first bytes say it is, or undefined when they match no allowed type: a PDF
+ * starts `%PDF-`, a JPEG `FF D8 FF`, a PNG its 8-byte signature, a HEIC an ISO box `ftyp` with the
+ * brand `heic`, `heix` or `mif1`. The declared Content-Type alone is never trusted.
+ */
+export function documentTypeOf(bytes: Uint8Array): DocumentContentType | undefined {
+  const at = (offset: number, ...expected: number[]) =>
+    expected.every((value, i) => bytes[offset + i] === value);
+  if (at(0, 0x25, 0x50, 0x44, 0x46, 0x2d)) return "application/pdf";
+  if (at(0, 0xff, 0xd8, 0xff)) return "image/jpeg";
+  if (at(0, 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)) return "image/png";
+  if (at(4, 0x66, 0x74, 0x79, 0x70)) {
+    const brand = String.fromCharCode(...bytes.subarray(8, 12));
+    if (HEIF_BRANDS.has(brand)) return "image/heic";
+  }
+  return undefined;
+}
+
+const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+/** Decodes base64 text (already checked to be well formed). */
+export function base64Bytes(text: string): Uint8Array {
+  const clean = text.replace(/=+$/, "");
+  const out = new Uint8Array(Math.floor((clean.length * 3) / 4));
+  let bits = 0;
+  let buffer = 0;
+  let n = 0;
+  for (const char of clean) {
+    buffer = (buffer << 6) | B64.indexOf(char);
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      out[n++] = (buffer >> bits) & 0xff;
+    }
+  }
+  return out;
+}
+
+/** The decoded size of well-formed base64 text. */
+export const base64Size = (text: string): number =>
+  (text.length / 4) * 3 - (text.endsWith("==") ? 2 : text.endsWith("=") ? 1 : 0);
+
+/**
+ * Standard base64 with padding, at most a 10 MB file. One character class and a length check, never
+ * a repeated group: V8 runs out of stack matching a group over a 13 MB string.
+ */
+const DocumentBase64 = z
+  .string()
+  .min(4)
+  .max(DOCUMENT_MAX_BASE64)
+  .regex(/^[A-Za-z0-9+/]+={0,2}$/)
+  .refine((text) => text.length % 4 === 0, "Not base64");
+
+/**
+ * The file's bytes are what the request says they are: its first bytes match `contentType`
+ * (decoding only the first 16 characters), and it is 1 byte to 10 MB once decoded.
+ */
+const fileMatchesType = (
+  input: { contentType: DocumentContentType; contentBase64: string },
+  ctx: z.core.$RefinementCtx,
+) => {
+  const size = base64Size(input.contentBase64);
+  if (size < 1 || size > DOCUMENT_MAX_BYTES) {
+    ctx.addIssue({ code: "custom", path: ["contentBase64"], message: "Too large or empty" });
+  }
+  if (documentTypeOf(base64Bytes(input.contentBase64.slice(0, 16))) !== input.contentType) {
+    ctx.addIssue({ code: "custom", path: ["contentBase64"], message: "Not the declared type" });
+  }
+};
+
+const DocumentUploaded = z.object({
+  documentId: Uuid,
+  kind: VendorDocumentKind,
+  status: z.literal("pending"),
+  contentType: DocumentContentType,
+  sizeBytes: z.int().min(1).max(DOCUMENT_MAX_BYTES),
+  /** Hex SHA-256 of the stored bytes. */
+  sha256: z.string().regex(/^[0-9a-f]{64}$/),
+});
+
 export const VendorDocumentStatus = z
   .enum(["pending", "approved", "rejected", "expired"])
   .meta({ id: "VendorDocumentStatus" });
@@ -239,6 +335,7 @@ export const vendorServiceMethods = defineMethods("vendor-service", {
 
   getApplicationUploadUrl: {
     kind: "write",
+    deprecated: { since: "2026-12-08", use: "uploadApplicationDocument" },
     callers: [],
     web: viaApplicantSession({ supplied: ["authUserId"], rateLimit: "strict", turnstile: false }),
     /** The same as getUploadUrl, for the applicant's own application only. */
@@ -288,6 +385,7 @@ export const vendorServiceMethods = defineMethods("vendor-service", {
 
   getUploadUrl: {
     kind: "write",
+    deprecated: { since: "2026-12-08", use: "uploadDocument" },
     callers: [],
     web: viaVendorSession(["owner", "manager"], { supplied: ["actor"], vendorStatus: "any" }),
     input: z.strictObject({
@@ -303,7 +401,77 @@ export const vendorServiceMethods = defineMethods("vendor-service", {
     output: z.object({ documentId: Uuid, uploadUrl: HttpsUrl, expiresAt: IsoUtc }),
     errors: ["DOCUMENT_INVALID", "NOT_FOUND"],
     shape: "designed",
-    note: "Documents only. [CONFIRM] max size (10 MB designed) and how product images are uploaded: catalogue `image_keys` have no upload method in the contracts.",
+    note: "Documents only. [CONFIRM] max size (10 MB designed) and how product images are uploaded: catalogue `image_keys` have no upload method in the contracts. Deprecated by D-194: answers UNAVAILABLE (no R2 S3 key exists); use uploadDocument.",
+  },
+
+  uploadDocument: {
+    kind: "write",
+    callers: [],
+    // The owner only, for their own store (the actor comes from the session); also while the
+    // application is under review, once the token carries the new vendor id (D-023, D-194).
+    web: viaVendorSession(["owner"], {
+      supplied: ["actor"],
+      vendorStatus: "any",
+      rateLimit: "strict",
+    }),
+    input: z
+      .strictObject({
+        actor: VendorActor,
+        kind: VendorDocumentKind,
+        contentType: DocumentContentType,
+        contentBase64: DocumentBase64,
+        /** The expiry date printed on the document, when it has one. */
+        expiresAt: IsoDate.optional(),
+        idempotencyKey: IdempotencyKey,
+      })
+      .superRefine(fileMatchesType),
+    /** Writes the file to the private `docs` bucket, then its `pending` row (with its SHA-256). */
+    output: DocumentUploaded,
+    errors: ["DOCUMENT_INVALID", "NOT_FOUND", "RATE_LIMITED"],
+    shape: "designed",
+    note: "D-194: replaces getUploadUrl. PDF, JPEG, PNG or HEIC by their magic bytes, 1 byte to 10 MB; the object key is made by vendor-service (vendor, kind, a new id), never from a file name. A closed or rejected store, or a staff member who is not the owner, is NOT_FOUND; an expiry date already past is DOCUMENT_INVALID; a store with 20 files already waiting for review is RATE_LIMITED.",
+  },
+
+  uploadApplicationDocument: {
+    kind: "write",
+    callers: [],
+    web: viaApplicantSession({
+      supplied: ["authUserId"],
+      rateLimit: "strict",
+      turnstile: false,
+    }),
+    /** The same as uploadDocument, for the applicant's own open application only (D-023). */
+    input: z
+      .strictObject({
+        authUserId: AuthUserId,
+        kind: VendorDocumentKind,
+        contentType: DocumentContentType,
+        contentBase64: DocumentBase64,
+        expiresAt: IsoDate.optional(),
+        idempotencyKey: IdempotencyKey,
+      })
+      .superRefine(fileMatchesType),
+    output: DocumentUploaded,
+    errors: ["DOCUMENT_INVALID", "NOT_FOUND", "RATE_LIMITED"],
+    shape: "designed",
+    note: "D-194: replaces getApplicationUploadUrl. NOT_FOUND without an application `applied` or `under_review`.",
+  },
+
+  getDocumentFile: {
+    kind: "read",
+    // admin-service: staff review (a StaffActor, ops or owner). The vendor portal: the owner's own
+    // store's files only (the actor from the session).
+    callers: ["admin-service"],
+    web: viaVendorSession(["owner"], { supplied: ["actor"], vendorStatus: "any" }),
+    input: z.strictObject({
+      actor: z.discriminatedUnion("kind", [VendorActor, StaffActor]),
+      documentId: Uuid,
+    }),
+    /** Read back through vendor-service's R2 binding: there is no public bucket or file URL. */
+    output: DocumentUploaded.omit({ status: true }).extend({ contentBase64: z.string() }),
+    errors: ["NOT_FOUND"],
+    shape: "designed",
+    note: "D-194. Another store's document, or a staff role other than ops or owner, is NOT_FOUND. A page shows the file as a download (Content-Disposition attachment), never inline from our origin.",
   },
 
   reviewDocument: {

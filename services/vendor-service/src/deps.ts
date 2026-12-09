@@ -43,6 +43,10 @@ export interface AuthDirectory {
 
 /** The private R2 `docs` bucket's originals, and r2-backup's copies of them (D-061). */
 export interface DocsStorage {
+  /** Stores one file (D-194); R2 checks the bytes against `sha256` (hex) and refuses a mismatch. */
+  put(key: string, bytes: Uint8Array, file: { contentType: string; sha256: string }): Promise<void>;
+  /** The file's bytes, or undefined when there is no object under the key. */
+  get(key: string): Promise<Uint8Array | undefined>;
   deleteOriginals(keys: string[]): Promise<void>;
   eraseCopies(keys: string[], idempotencyKey: string): Promise<void>;
 }

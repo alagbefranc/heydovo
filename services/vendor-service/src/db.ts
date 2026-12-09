@@ -7,6 +7,7 @@ import { refuse } from "./refuse";
 import type {
   Actor,
   ClosureRow,
+  DocumentFileRow,
   DocumentRow,
   HoursRow,
   LocationRow,
@@ -186,6 +187,12 @@ export const DOCUMENT_LOCK_SQL = `select ${DOCUMENT_COLUMNS} from vendors.vendor
 export const DOCUMENT_INSERT_SQL = `insert into vendors.vendor_documents (id, vendor_id, kind, r2_key,
   content_type, size_bytes, expires_at, status, created_at)
   values ($1, $2, $3, $4, $5, $6, $7::date, $8, $9)`;
+/** A file stored through the R2 binding, with its SHA-256 (D-194; pgTAP 46). */
+export const DOCUMENT_UPLOAD_SQL = `insert into vendors.vendor_documents (id, vendor_id, kind, r2_key,
+  content_type, size_bytes, sha256, expires_at, status, created_at)
+  values ($1, $2, $3, $4, $5, $6, $7, $8::date, 'pending', $9)`;
+export const DOCUMENT_FILE_SQL = `select id, vendor_id, kind, r2_key, content_type, size_bytes, sha256
+  from vendors.vendor_documents where id = $1 and sha256 is not null`;
 export const DOCUMENT_SAVE_SQL = `update vendors.vendor_documents set status = $2, reason = $3,
   reviewed_by = $4, reviewed_at = $5, reminded_days = $6 where id = $1 and vendor_id = $7`;
 export const DOCUMENTS_EXPIRING_SQL = `select ${DOCUMENT_COLUMNS} from vendors.vendor_documents
@@ -526,6 +533,26 @@ const DocumentRecord = z
     createdAt: r.created_at,
   }));
 
+const DocumentFileRecord = z
+  .object({
+    id: z.uuid(),
+    vendor_id: z.uuid(),
+    kind: z.enum(DOC_KINDS),
+    r2_key: z.string(),
+    content_type: z.string(),
+    size_bytes: z.int(),
+    sha256: z.string(),
+  })
+  .transform((r): DocumentFileRow => ({
+    id: r.id,
+    vendorId: r.vendor_id,
+    kind: r.kind,
+    r2Key: r.r2_key,
+    contentType: r.content_type,
+    sizeBytes: r.size_bytes,
+    sha256: r.sha256,
+  }));
+
 const StaffRecord = z
   .object({
     id: z.uuid(),
@@ -745,6 +772,20 @@ export function postgresTx(db: Queryable): Tx {
         d.createdAt.toISOString(),
       ]);
     },
+    async insertUpload(d) {
+      await rows(DOCUMENT_UPLOAD_SQL, [
+        d.id,
+        d.vendorId,
+        d.kind,
+        d.r2Key,
+        d.contentType,
+        d.sizeBytes,
+        d.sha256,
+        d.expiresAt ?? null,
+        d.createdAt.toISOString(),
+      ]);
+    },
+    documentFile: (id) => one(DocumentFileRecord, DOCUMENT_FILE_SQL, [id]),
     async saveDocument(d) {
       await rows(DOCUMENT_SAVE_SQL, [
         d.id,

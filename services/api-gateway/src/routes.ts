@@ -1,4 +1,11 @@
-import { ALL_METHODS, inputFields, WEB_ENTRYPOINT, webInput, webPath } from "@heydovo/contracts";
+import {
+  ALL_METHODS,
+  DOCUMENT_MAX_BASE64,
+  inputFields,
+  WEB_ENTRYPOINT,
+  webInput,
+  webPath,
+} from "@heydovo/contracts";
 import type { MethodDef, ServiceName, WebApp, WebRoute } from "@heydovo/contracts";
 import type { z } from "zod";
 
@@ -61,11 +68,19 @@ export const PAGE_OUTPUT_REQUIRED: ReadonlySet<string> = new Set([
   "auth-security-service.startPinReset",
 ]);
 
-/** Request bodies are small JSON objects; the one exception carries a catalogue file. */
+/**
+ * Request bodies are small JSON objects; the exceptions carry a file: a catalogue sheet, and a
+ * vendor document (D-194: at most 10 MB, so 13,333,336 base64 characters). Workers accept a
+ * request body of 100 MB (Free and Pro plans), so the cap here, not the platform's, is the limit;
+ * the body is read capped (src/gateway.ts) and passed on over the service binding, well inside an
+ * RPC message's 32 MiB.
+ */
 export const DEFAULT_MAX_BODY_BYTES = 64 * 1024;
 const MAX_BODY_BYTES: Record<string, number> = {
   // `contentBase64` is at most 4,000,000 characters (packages/contracts).
   "catalogue-quotes-service.bulkUpload": 4_000_000 + DEFAULT_MAX_BODY_BYTES,
+  "vendor-service.uploadDocument": DOCUMENT_MAX_BASE64 + DEFAULT_MAX_BODY_BYTES,
+  "vendor-service.uploadApplicationDocument": DOCUMENT_MAX_BASE64 + DEFAULT_MAX_BODY_BYTES,
 };
 
 /**

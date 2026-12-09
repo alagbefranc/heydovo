@@ -1,19 +1,21 @@
 import { RpcMeta, vendorServiceMethods } from "@heydovo/contracts";
-import type { KnownErrorCode } from "@heydovo/contracts";
+import type { KnownErrorCode, StaffActor, VendorActor } from "@heydovo/contracts";
 
 import { AppError } from "./lib/errors";
 import {
   confirmStaffPhone,
   getSetup,
   getUploadUrl,
+  getVendorDocumentFile,
   saveSetup,
   setPaused,
   startStaffPhoneVerification,
   updateProfile,
+  uploadDocument,
 } from "./portal";
 import type { PortalDeps } from "./portal";
 import { refuse } from "./refuse";
-import { reviewDocument, setStatus } from "./review";
+import { getStaffDocumentFile, reviewDocument, setStatus } from "./review";
 import {
   apply,
   getAlertRecipients,
@@ -30,6 +32,7 @@ import {
   listCandidates,
   releaseSlot,
   runDaily,
+  uploadApplicationDocument,
 } from "./system";
 
 /**
@@ -67,6 +70,13 @@ const METHODS: Record<Method, Work> = {
   getAlertRecipients,
   getSetup,
   saveSetup,
+  uploadDocument,
+  uploadApplicationDocument,
+  // The vendor portal's owner, or Hey Dovo staff through admin-service (D-194).
+  getDocumentFile: (deps, input: { actor: VendorActor | StaffActor; documentId: string }) =>
+    input.actor.kind === "staff"
+      ? getStaffDocumentFile(deps, { actor: input.actor, documentId: input.documentId })
+      : getVendorDocumentFile(deps, { actor: input.actor, documentId: input.documentId }),
   pauseLocation: (deps, input: Parameters<typeof setPaused>[1], correlationId) =>
     setPaused(deps, input, true, correlationId),
   resumeLocation: (deps, input: Parameters<typeof setPaused>[1], correlationId) =>

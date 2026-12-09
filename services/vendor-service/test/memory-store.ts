@@ -35,7 +35,7 @@ export interface State {
   // Step 2 answers by location (D-191).
   setups: Map<string, Omit<SetupRow, "pickupEnabled" | "deliveryEnabled">>;
   closures: ClosureRow[];
-  documents: Map<string, DocumentRow>;
+  documents: Map<string, DocumentRow & { sha256?: string }>;
   staff: Map<string, StaffRow>;
   phones: Map<string, string>;
   slots: Map<string, SlotRow>;
@@ -187,6 +187,19 @@ export function createMemoryStore() {
       insertDocument: (row) => {
         s.documents.set(row.id, clone(row));
         return Promise.resolve();
+      },
+      insertUpload: (row) => {
+        s.documents.set(row.id, clone(row));
+        return Promise.resolve();
+      },
+      // As DOCUMENT_FILE_SQL: a row with a stored file. No RLS here: the code's own checks are tested.
+      documentFile: (id) => {
+        const d = s.documents.get(id);
+        if (d?.sha256 === undefined) return Promise.resolve(undefined);
+        const { vendorId, kind, r2Key, contentType, sizeBytes, sha256 } = d;
+        return Promise.resolve(
+          clone({ id, vendorId, kind, r2Key, contentType, sizeBytes, sha256 }),
+        );
       },
       saveDocument: (row) => {
         s.documents.set(row.id, clone(row));
