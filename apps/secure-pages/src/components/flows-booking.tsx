@@ -1,11 +1,13 @@
 "use client";
 
+import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { Text } from "@astryxdesign/core/Text";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { type Output, newIdempotencyKey } from "../lib/api";
 import {
   type FinalPriceOutcome,
+  declineConfirmBody,
   finalPriceOutcome,
   finalPriceView,
   lateCancelAmount,
@@ -101,6 +103,8 @@ export function FinalPriceFlow(): ReactNode {
   const [state, setState] = useState<FinalState | null>(null);
   const [outcome, setOutcome] = useState<FinalPriceOutcome | null>(null);
   const [sending, setSending] = useState<"approve" | "decline" | null>(null);
+  // The owner, 2026-12-08: "yes ask are you sure". Decline opens the confirm; only its yes answers.
+  const [confirming, setConfirming] = useState(false);
   const [keys] = useState(() => ({ approve: newIdempotencyKey(), decline: newIdempotencyKey() }));
   const started = useRef(false);
   useEffect(() => {
@@ -192,11 +196,24 @@ export function FinalPriceFlow(): ReactNode {
             label={t.finalDecline}
             disabled={busy}
             onClick={() => {
-              answer("decline");
+              setConfirming(true);
             }}
           />
         </ActionBar>
       </StepForm>
+      {/* Focus starts on Go back and returns to Decline; Escape is Go back (Astryx AlertDialog). */}
+      <AlertDialog
+        isOpen={confirming}
+        onOpenChange={setConfirming}
+        title={t.finalDeclineConfirmTitle}
+        description={fill(t[declineConfirmBody(quote.revision)], { approved })}
+        cancelLabel={t.finalDeclineConfirmBack}
+        actionLabel={t.finalDeclineConfirmYes}
+        onAction={() => {
+          setConfirming(false);
+          answer("decline");
+        }}
+      />
     </Screen>
   );
 }

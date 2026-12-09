@@ -103,6 +103,17 @@ test.describe("no blue (D-178)", () => {
     });
   }
 
+  test("the final price's decline confirm: no blue, its focus ring included", async ({ page }) => {
+    await fakeServices(page, {
+      [`${AUTH}/resolveLink`]: view("final_price", { summaryHash: FINAL_HASH }),
+      "order-booking-service/getFinalQuote": { body: { ...FINAL_HIGHER, revision: 2 } },
+    });
+    await page.goto(PAGE);
+    await page.getByRole("button", { name: en.finalDecline, exact: true }).click();
+    await expect(page.getByRole("alertdialog")).toBeVisible();
+    await expectNoBlueWhileTabbing(page);
+  });
+
   test("the Vault: no blue, and its text actions never underline", async ({ page, isMobile }) => {
     await fakeServices(page, {
       [`${AUTH}/resolveLink`]: view("vault"),

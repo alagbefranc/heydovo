@@ -53,6 +53,17 @@ export function finalPriceOutcome(
   return revision === 1 ? "declined_revisable" : "declined_final";
 }
 
+/**
+ * What the decline confirm says (the owner, 2026-12-08: "yes ask are you sure"): on a first price
+ * the pro may send one revised price; on the revised one, declining ends the job at the approved
+ * amount (D-166 item 21).
+ */
+export function declineConfirmBody(
+  revision: 1 | 2,
+): "finalDeclineConfirmRevisable" | "finalDeclineConfirmFinal" {
+  return revision === 1 ? "finalDeclineConfirmRevisable" : "finalDeclineConfirmFinal";
+}
+
 /** The statuses a customer may still cancel a booking from (§12): before the work starts. */
 const CANCELLABLE: ReadonlySet<string> = new Set(["BOOKED", "ON_THE_WAY"]);
 
