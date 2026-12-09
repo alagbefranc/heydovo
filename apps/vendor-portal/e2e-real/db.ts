@@ -61,12 +61,6 @@ export interface SeedOptions {
    * but no `vendor_ids` on the sign-in and no staff index row, so only the applicant routes work.
    */
   applicant?: boolean;
-  /**
-   * The owner's locations in the staff index (D-198's real orders runs): order-booking scopes every
-   * vendor read and action to the actor's `locationIds`, and an owner made by `apply` has none
-   * (docs/PENDING.md). True: the store's one location.
-   */
-  ownerAtLocation?: boolean;
 }
 
 export async function seedVendorPerson({
@@ -76,7 +70,6 @@ export async function seedVendorPerson({
   kind = "product",
   category = "groceries",
   applicant = false,
-  ownerAtLocation = false,
 }: SeedOptions = {}): Promise<Person> {
   const admin = process.env["E2E_REAL_AUTH_ADMIN"];
   const token = process.env["E2E_REAL_AUTH_TOKEN"];
@@ -101,7 +94,6 @@ export async function seedVendorPerson({
   const staffId = uuidv7();
   const locationId = uuidv7();
   const name = storeName.replace(/'/g, "''");
-  const ownerLocations = ownerAtLocation ? `{${locationId}}` : "{}";
   sql(`
     insert into vendors.vendors (id, kind, legal_name, display_name, status, status_reason, closed_at)
       values ('${vendorId}', '${kind}', '${name} Inc.', '${name}', '${status}',
@@ -112,12 +104,12 @@ export async function seedVendorPerson({
       values ('${locationId}', '${vendorId}', '1 Main St', null, 'Winnipeg', 'MB', 'R3C 1A1',
               'SRID=4326;POINT(-97.1384 49.9041)', 'America/Winnipeg', true, true, 8000);
     insert into vendors.vendor_staff (id, vendor_id, auth_user_id, role, location_ids)
-      values ('${staffId}', '${vendorId}', '${userId}', 'owner', '${ownerLocations}');
+      values ('${staffId}', '${vendorId}', '${userId}', 'owner', '{}');
     ${
       applicant
         ? ""
         : `insert into authsec.vendor_staff_index (auth_user_id, vendor_id, staff_id, role, location_ids)
-             values ('${userId}', '${vendorId}', '${staffId}', 'owner', '${ownerLocations}');`
+             values ('${userId}', '${vendorId}', '${staffId}', 'owner', '{}');`
     }
     insert into authsec.vendor_status_cache (vendor_id, status, status_at, event_id)
       values ('${vendorId}', '${status}', now(), '${uuidv7()}');
@@ -183,6 +175,18 @@ export function seedLocation(vendorId: string): string {
   return id;
 }
 
+/**
+ * The store's address as the order's pickup snapshot (0029 `pickup_address`): order-booking writes
+ * it on every order and reads it back as a required Address, so an order without it cannot be listed.
+ */
+const PICKUP_ADDRESS = JSON.stringify({
+  line1: "1 Main St",
+  city: "Winnipeg",
+  province: "MB",
+  postalCode: "R3C 1A1",
+  country: "CA",
+});
+
 export interface SeededOrder {
   orderId: string;
   ref: string;
@@ -209,13 +213,13 @@ export function seedOrder(
     insert into orders.orders (id, ref, user_id, vendor_id, vendor_name, location_id, fulfilment,
       status, items_subtotal_cents, items_tax_cents, fees_tax_cents, tax_cents, delivery_fee_cents,
       delivery_fee_tax_cents, service_fee_cents, total_cents, commission_bps, province,
-      summary_hash, summary_shown_at, payment_plan, accept_deadline, idempotency_key,
-      correlation_id, created_at, updated_at)
+      summary_hash, summary_shown_at, payment_plan, pickup_address, accept_deadline,
+      idempotency_key, correlation_id, created_at, updated_at)
     values ('${orderId}', '${ref}', '${uuidv7()}', '${vendorId}', 'Test store', '${locationId}',
       '${fulfilment}', 'CONFIRMED', ${String(items)}, 0, ${String(feesTax)}, ${String(feesTax)},
       ${String(delivery)}, ${String(deliveryTax)}, 250, ${String(total)}, 500, 'MB',
       '${"a".repeat(64)}', now(), '{"walletCents":0,"linkCents":${String(total)}}',
-      now() + interval '1 hour', 'e2e-${orderId}', '${uuidv7()}', now(), now());
+      '${PICKUP_ADDRESS}', now() + interval '1 hour', 'e2e-${orderId}', '${uuidv7()}', now(), now());
     insert into orders.order_items (order_id, position, id, product_id, name_snapshot, qty,
       unit_price_cents, tax_category, tax_cents, status)
     values ('${orderId}', 0, '${uuidv7()}', '${uuidv7()}', 'Palm oil 1L', 2, 899, 'grocery', 0, 'ok'),

@@ -36,7 +36,7 @@ const t = ORDERS_TEXT.en;
 let unrouted: string | undefined;
 test.beforeAll(async () => {
   if (process.env["E2E_REAL_SKIP"] !== undefined) return;
-  const person = await seedVendorPerson({ storeName: "Probe Store", ownerAtLocation: true });
+  const person = await seedVendorPerson({ storeName: "Probe Store" });
   const cookie = await signInByApi(ORIGIN, person);
   const res = await fetch(`${ORIGIN}/api/order-booking-service/listVendorOrders`, {
     method: "POST",
@@ -82,8 +82,19 @@ async function checks(page: Page, csp: string[]): Promise<void> {
 const row = (page: Page, ref: string) => page.getByRole("button", { name: ref });
 
 async function tabTo(page: Page, tab: "new" | "progress" | "ready" | "done"): Promise<void> {
+  // On a phone an open order is the whole screen: Back to the list first, as a person would.
+  const back = page.getByRole("button", { name: t.back, exact: true });
+  if (await back.isVisible()) await back.click();
   await page.getByRole("tab", { name: t[`tab_${tab}`] }).click();
 }
+
+/**
+ * Another store's order: order-booking refuses with NOT_FOUND (404 at the gateway). Locally a refusal
+ * a Worker throws does not come back across Wrangler's dev registry, so the gateway answers 503
+ * UNAVAILABLE for the same refusal (REFUSALS_HANG, e2e-real/setup.spec.ts). Either is a refusal; the
+ * row in Postgres, checked after each call, is what proves nothing moved.
+ */
+const REFUSED = [404, 503];
 
 /** A vendor action straight at the gateway with this context's session, as the page sends it. */
 async function call(
@@ -104,7 +115,7 @@ test("the owner takes a pickup order from New to handed over, by the page", asyn
   context,
 }) => {
   const csp = await watchCsp(page);
-  const owner = await seedVendorPerson({ storeName: "Corner Market", ownerAtLocation: true });
+  const owner = await seedVendorPerson({ storeName: "Corner Market" });
   const order = seedOrder(owner.vendorId, owner.locationId ?? "", "pickup");
   await signedIn(context, owner);
   await page.goto("/en/orders");
@@ -112,7 +123,8 @@ test("the owner takes a pickup order from New to handed over, by the page", asyn
     timeout: 30_000,
   });
   await expect(row(page, order.ref)).toBeVisible();
-  await expect(page.getByText("2 × Palm oil").or(page.getByText(/3 items/))).toBeVisible();
+  // The row carries the item count (a column on a wide screen, the line under the status on a phone).
+  await expect(page.getByRole("row").filter({ hasText: order.ref })).toContainText("3 items");
   // The Orders menu item is a link now (the sidebar, or the phone's tab bar).
   await expect(page.getByRole("link", { name: "Orders", exact: true }).first()).toBeVisible();
   await checks(page, csp);
@@ -138,7 +150,8 @@ test("the owner takes a pickup order from New to handed over, by the page", asyn
   const code = page.getByLabel(t.pickupCode);
   await code.fill("K7P2Q");
   await page.getByRole("button", { name: t.handOverConfirm, exact: true }).click();
-  await expect(page.getByText(t.pickupCodeInvalid)).toBeVisible();
+  // The field's message (Astryx's dialog also repeats it in its announced live region).
+  await expect(page.getByText(t.pickupCodeInvalid).first()).toBeVisible();
   await checks(page, csp);
   await code.fill("k7p-2qx");
   await page.getByRole("button", { name: t.handOverConfirm, exact: true }).click();
@@ -154,7 +167,7 @@ test("a delivery order asks before it books a courier; a decline takes a reason"
   context,
 }) => {
   const csp = await watchCsp(page);
-  const owner = await seedVendorPerson({ storeName: "Mama's Kitchen", ownerAtLocation: true });
+  const owner = await seedVendorPerson({ storeName: "Mama's Kitchen" });
   const delivery = seedOrder(owner.vendorId, owner.locationId ?? "", "delivery");
   const declined = seedOrder(owner.vendorId, owner.locationId ?? "", "pickup");
   await signedIn(context, owner);
@@ -195,9 +208,9 @@ test("a delivery order asks before it books a courier; a decline takes a reason"
 });
 
 test("another store sees none of these orders and cannot move them", async ({ page, context }) => {
-  const owner = await seedVendorPerson({ storeName: "First Store", ownerAtLocation: true });
+  const owner = await seedVendorPerson({ storeName: "First Store" });
   const order = seedOrder(owner.vendorId, owner.locationId ?? "", "pickup");
-  const other = await seedVendorPerson({ storeName: "Second Store", ownerAtLocation: true });
+  const other = await seedVendorPerson({ storeName: "Second Store" });
   await signedIn(context, other);
   await page.goto("/en/orders");
   await expect(page.getByRole("heading", { name: t.empty_new_title })).toBeVisible({
@@ -205,14 +218,14 @@ test("another store sees none of these orders and cannot move them", async ({ pa
   });
   await expect(row(page, order.ref)).toHaveCount(0);
   // Straight at the gateway with the second store's session: refused, nothing changed.
-  expect(
+  expect(REFUSED).toContain(
     await call(context.request, "accept", { ref: order.ref, idempotencyKey: crypto.randomUUID() }),
-  ).toBe(404);
+  );
   expect(orderRow(order.orderId).status).toBe("CONFIRMED");
 });
 
 test("staff see and act only at their own locations", async ({ page, context, browser }) => {
-  const owner = await seedVendorPerson({ storeName: "Two Doors Market", ownerAtLocation: true });
+  const owner = await seedVendorPerson({ storeName: "Two Doors Market" });
   const here = owner.locationId ?? "";
   const elsewhere = seedLocation(owner.vendorId);
   const order = seedOrder(owner.vendorId, here, "pickup");
@@ -225,9 +238,9 @@ test("staff see and act only at their own locations", async ({ page, context, br
     timeout: 30_000,
   });
   await expect(row(page, order.ref)).toHaveCount(0);
-  expect(
+  expect(REFUSED).toContain(
     await call(context.request, "accept", { ref: order.ref, idempotencyKey: crypto.randomUUID() }),
-  ).toBe(404);
+  );
   expect(orderRow(order.orderId).status).toBe("CONFIRMED");
 
   // Staff at the order's location: accept is theirs too (AUTH.md §7), through the page.
@@ -253,7 +266,7 @@ test("the inbox in French, read back after an action taken elsewhere", async ({
   context,
 }) => {
   const fr = ORDERS_TEXT.fr;
-  const owner = await seedVendorPerson({ storeName: "Épicerie du coin", ownerAtLocation: true });
+  const owner = await seedVendorPerson({ storeName: "Épicerie du coin" });
   const order = seedOrder(owner.vendorId, owner.locationId ?? "", "pickup");
   await signedIn(context, owner);
   await page.goto("/fr/orders");

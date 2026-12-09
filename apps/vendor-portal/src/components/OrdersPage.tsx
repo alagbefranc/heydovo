@@ -515,7 +515,10 @@ export function OrdersPage({ lang }: { lang: Lang }): ReactNode {
 
       {toast === undefined ? null : (
         <div className="vp-toast vp-toast--over-bar">
+          {/* Keyed by its words: each message gets its own timer, so the timer of a toast still
+              showing never hides the next action's. */}
           <Toast
+            key={toast}
             type="info"
             body={toast}
             isAutoHide
