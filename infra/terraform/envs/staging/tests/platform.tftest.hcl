@@ -44,16 +44,20 @@ run "private_lanes_for_pin_and_money_events" {
   command = plan
 
   assert {
-    condition     = length(module.platform.lanes) == 13
-    error_message = "Six lanes from auth-security and seven from the wallet (D-058; the wallet's freeze lane, D-152 amendment)."
+    condition     = length(module.platform.lanes) == 14
+    error_message = "Six lanes from auth-security, seven from the wallet (D-058; the wallet's freeze lane, D-152 amendment) and one from vendor-service to auth-security (D-197)."
   }
   assert {
     condition = alltrue([
       for name, lane in module.platform.lanes :
       lane.queue == "heydovo-staging-${name}"
-      && contains(["auth-security-service", "wallet-payments-service"], lane.sender)
+      && contains(["auth-security-service", "wallet-payments-service", "vendor-service"], lane.sender)
       && contains(keys(module.platform.queues), lane.receiver)
-      && endswith(name, lane.sender == "auth-security-service" ? "-from-auth-security" : "-from-wallet")
+      && endswith(name, lookup({
+        "auth-security-service"   = "-from-auth-security",
+        "wallet-payments-service" = "-from-wallet",
+        "vendor-service"          = "-from-vendor",
+      }, lane.sender, "-none"))
     ])
     error_message = "Each lane is named <receiver>-from-<sender> and has exactly one allowed sender."
   }
@@ -71,6 +75,15 @@ run "private_lanes_for_pin_and_money_events" {
       false,
     )
     error_message = "The wallet hears a freeze from auth-security on its own private lane (D-152 amendment, D-164)."
+  }
+  assert {
+    condition = try(
+      module.platform.lanes["auth-security-service-from-vendor"].sender == "vendor-service"
+      && module.platform.lanes["auth-security-service-from-vendor"].queue == "heydovo-staging-auth-security-service-from-vendor"
+      && length([for lane in module.platform.lanes : lane if lane.sender == "vendor-service"]) == 1,
+      false,
+    )
+    error_message = "auth-security takes vendor-service's membership and status events only on vendor-service's own private lane (D-197)."
   }
   assert {
     condition     = alltrue([for lane in module.platform.lanes : lane.retention_seconds == 1209600])

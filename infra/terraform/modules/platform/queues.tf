@@ -5,7 +5,8 @@
 # Private lanes (D-058): the events only auth-security or the wallet may publish (pin.*, auth.*,
 # security.block_*; payment.*, hold.*, refund.*, payout.*, chargeback.*, wallet.*, payout_account.*)
 # travel in a queue per receiver that only that sender may send to, and a receiver refuses them
-# on its ordinary inbox. Which Worker may send to which queue is checked by the allow-list CI check
+# on its ordinary inbox. vendor-service's events reach auth-security on such a lane too (D-197):
+# they fill its staff index, so no other sender may forge them. Which Worker may send to which queue is checked by the allow-list CI check
 # (step 3d). The dead-letter link and retry settings belong to each consumer's wrangler.jsonc; a
 # lane dead-letters into its receiver's dead-letter queue. Only Cloudflare Queues writes to a
 # dead-letter queue: no Worker holds a producer binding to a `-dlq` (the same check), and lane-only

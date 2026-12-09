@@ -8,14 +8,15 @@ import type { Logger } from "./lib/logger";
  * The outbox publisher (packages/sdk, the house pattern, as delivery-service's; D-057, D-197):
  * each event in `vendors.outbox` goes to the inbox queue of every service the contract lists as
  * its consumer, then its row is deleted. A consumer without a bound queue keeps the event in the
- * outbox (NO_ROUTE), never half-sent. None of these events is lane-only (D-058). Runs after each
+ * outbox (NO_ROUTE), never half-sent. auth-security takes them only on vendor-service's private
+ * lane (`-from-vendor`, D-197 item 5), which only this service may send to. Runs after each
  * portal, admin or agent call, after each inbox batch, and every minute.
  */
 
 export const INBOX_BINDINGS = {
   "admin-service": "TO_ADMIN",
   "analytics-service": "TO_ANALYTICS",
-  "auth-security-service": "TO_AUTH_SECURITY",
+  "auth-security-service": "LANE_AUTH_SECURITY",
   "catalogue-quotes-service": "TO_CATALOGUE",
   "notification-service": "TO_NOTIFICATION",
   "order-booking-service": "TO_ORDER_BOOKING",

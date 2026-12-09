@@ -21,7 +21,10 @@
     "producers": [
       { "binding": "TO_ADMIN", "queue": "heydovo-local-admin-service" },
       { "binding": "TO_ANALYTICS", "queue": "heydovo-local-analytics-service" },
-      { "binding": "TO_AUTH_SECURITY", "queue": "heydovo-local-auth-security-service" },
+      {
+        "binding": "LANE_AUTH_SECURITY",
+        "queue": "heydovo-local-auth-security-service-from-vendor",
+      },
       { "binding": "TO_CATALOGUE", "queue": "heydovo-local-catalogue-quotes-service" },
       { "binding": "TO_NOTIFICATION", "queue": "heydovo-local-notification-service" },
       { "binding": "TO_ORDER_BOOKING", "queue": "heydovo-local-order-booking-service" },
@@ -68,7 +71,10 @@
         "producers": [
           { "binding": "TO_ADMIN", "queue": "heydovo-staging-admin-service" },
           { "binding": "TO_ANALYTICS", "queue": "heydovo-staging-analytics-service" },
-          { "binding": "TO_AUTH_SECURITY", "queue": "heydovo-staging-auth-security-service" },
+          {
+            "binding": "LANE_AUTH_SECURITY",
+            "queue": "heydovo-staging-auth-security-service-from-vendor",
+          },
           { "binding": "TO_CATALOGUE", "queue": "heydovo-staging-catalogue-quotes-service" },
           { "binding": "TO_NOTIFICATION", "queue": "heydovo-staging-notification-service" },
           { "binding": "TO_ORDER_BOOKING", "queue": "heydovo-staging-order-booking-service" },

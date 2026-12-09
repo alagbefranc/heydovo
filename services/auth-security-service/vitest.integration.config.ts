@@ -49,14 +49,21 @@ async function telnyxBlocked(request: Request): Promise<Response> {
 const lanes: { queue: string; id: string; type: string; envelope: unknown }[] = [];
 const wrangler = unstable_readConfig({ config: "./wrangler.jsonc" }, { hideWarnings: true });
 const producers = (wrangler.queues.producers ?? []) as { binding: string; queue: string }[];
-/** Our inbox (D-197), as wrangler.jsonc consumes it: the test Worker sends vendor-service's events. */
-const [inbox] = (wrangler.queues.consumers ?? []) as {
+/**
+ * Our inbox and vendor-service's private lane (D-197), as wrangler.jsonc consumes them: the test
+ * Worker sends vendor-service's events on the lane, and a forged one on the shared inbox.
+ */
+const consumers = (wrangler.queues.consumers ?? []) as {
   queue: string;
   max_batch_size?: number;
   max_retries?: number;
   dead_letter_queue?: string;
 }[];
-if (inbox === undefined) throw new Error("wrangler.jsonc consumes no inbox");
+const inbox = consumers.find((c) => c.queue === "heydovo-local-auth-security-service");
+const lane = consumers.find((c) => c.queue === "heydovo-local-auth-security-service-from-vendor");
+if (inbox === undefined || lane === undefined) {
+  throw new Error("wrangler.jsonc consumes no inbox or no vendor lane");
+}
 const SINK = `export default {
   async queue(batch, env) {
     for (const m of batch.messages) {
@@ -100,8 +107,12 @@ export default defineConfig({
         miniflare: {
           ...runner,
           hyperdrives: { INSPECT_DB: it.inspectDb },
-          // vendor-service's producer on our inbox (its TO_AUTH_SECURITY, D-197).
-          queueProducers: { INBOX: { queueName: inbox.queue } },
+          // vendor-service's producer on its lane (LANE_AUTH_SECURITY), and another service's on
+          // our shared inbox (D-197).
+          queueProducers: {
+            INBOX: { queueName: inbox.queue },
+            LANE: { queueName: lane.queue },
+          },
           // The one binding agent-orchestrator gets (infra/bindings/allow-list.json).
           serviceBindings: {
             AGENT_API: { name: "heydovo-auth-security-service", entrypoint: "AgentApi" },
@@ -154,18 +165,19 @@ export default defineConfig({
               queueProducers: Object.fromEntries(
                 producers.map((p) => [p.binding, { queueName: p.queue }]),
               ),
-              queueConsumers: {
-                [inbox.queue]: {
-                  maxBatchTimeout: 1,
-                  ...(inbox.max_batch_size === undefined
-                    ? {}
-                    : { maxBatchSize: inbox.max_batch_size }),
-                  ...(inbox.max_retries === undefined ? {} : { maxRetries: inbox.max_retries }),
-                  ...(inbox.dead_letter_queue === undefined
-                    ? {}
-                    : { deadLetterQueue: inbox.dead_letter_queue }),
-                },
-              },
+              queueConsumers: Object.fromEntries(
+                consumers.map((c) => [
+                  c.queue,
+                  {
+                    maxBatchTimeout: 1,
+                    ...(c.max_batch_size === undefined ? {} : { maxBatchSize: c.max_batch_size }),
+                    ...(c.max_retries === undefined ? {} : { maxRetries: c.max_retries }),
+                    ...(c.dead_letter_queue === undefined
+                      ? {}
+                      : { deadLetterQueue: c.dead_letter_queue }),
+                  },
+                ]),
+              ),
               outboundService: blocked,
             },
             {

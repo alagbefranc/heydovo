@@ -8,7 +8,7 @@ import type { Integration } from "./global-setup";
  * D-197: a new application's owner membership leaves vendor-service. `apply` on this Worker's real
  * `VendorPortalApi` (real Postgres as `svc_vendor_app`, Supabase Auth itself for `app_metadata`)
  * writes `vendor.applied` and `vendor.updated` (the owner, `staff`) to the outbox, and the outbox
- * publisher sends both to auth-security's inbox (a real Miniflare queue, as wrangler.jsonc binds
+ * publisher sends both on its private lane to auth-security (a real Miniflare queue, as wrangler.jsonc binds
  * it), read back by a sink Worker. No fake on either side.
  */
 
@@ -46,7 +46,7 @@ async function signIn(): Promise<string> {
 describe.skipIf(setup.skip !== undefined)(
   `apply publishes the owner's membership${setup.skip === undefined ? "" : ` (skipped: ${setup.skip})`}`,
   () => {
-    it("vendor.applied and vendor.updated (the owner) reach auth-security's inbox, once each", async () => {
+    it("vendor.applied and vendor.updated (the owner) reach auth-security on vendor-service's lane, once each", async () => {
       const authUserId = await signIn();
       const apply = stubs["VendorPortalApi"]?.["apply"];
       if (apply === undefined) throw new Error("no VendorPortalApi.apply");

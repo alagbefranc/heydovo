@@ -15,8 +15,8 @@ import type { Integration } from "./test/integration/global-setup";
 const SUPABASE_URL = "https://auth.supabase.test";
 
 /**
- * The outbox publisher (D-197): a sink Worker consumes auth-security's inbox, as wrangler.jsonc's
- * TO_AUTH_SECURITY producer sends to it (a real Miniflare queue), and hands each message to Node,
+ * The outbox publisher (D-197): a sink Worker consumes vendor-service's lane to auth-security, as wrangler.jsonc's
+ * LANE_AUTH_SECURITY producer sends to it (a real Miniflare queue), and hands each message to Node,
  * which the test reads through INBOX.
  */
 const inbox: unknown[] = [];
@@ -56,7 +56,9 @@ export default defineConfig({
                   return new Response(null, { status: 204 });
                 },
               },
-              queueConsumers: { "heydovo-local-auth-security-service": { maxBatchTimeout: 1 } },
+              queueConsumers: {
+                "heydovo-local-auth-security-service-from-vendor": { maxBatchTimeout: 1 },
+              },
             },
           ],
           async outboundService(request: Request) {

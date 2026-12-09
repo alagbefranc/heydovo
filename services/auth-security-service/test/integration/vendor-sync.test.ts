@@ -8,18 +8,20 @@ import { uuidv7 } from "../../src/lib/ids";
 import type { Integration } from "./global-setup";
 
 /**
- * D-197 on real Workers, a real queue and real Postgres: vendor-service's events, sent on this
- * service's inbox as vendor-service's TO_AUTH_SECURITY producer sends them (a Miniflare queue,
- * consumed by this service's real Worker as wrangler.jsonc binds it), fill `vendor_status_cache`
+ * D-197 on real Workers, real queues and real Postgres: vendor-service's events, sent on its
+ * private lane as its LANE_AUTH_SECURITY producer sends them (a Miniflare queue, consumed by this
+ * service's real Worker as wrangler.jsonc binds it), fill `vendor_status_cache`
  * and `vendor_staff_index` as `svc_auth_app` under RLS. A replay changes nothing, an older event
  * never overwrites a newer one, a rejected or closed vendor keeps no index row, and a staff change
- * that ends a membership removes it. INSPECT_DB (superuser) reads the rows.
+ * that ends a membership removes it. The same event on the shared inbox, which other services can
+ * send to, changes nothing. INSPECT_DB (superuser) reads the rows.
  */
 
 const setup: Integration = inject("integration");
 
 interface ItEnv {
   INBOX: Queue;
+  LANE: Queue;
   INSPECT_DB: Hyperdrive;
 }
 const bindings = env as unknown as ItEnv;
@@ -117,6 +119,34 @@ const statusChanged = (
 describe.skipIf(setup.skip !== undefined)(
   `vendor-service's events fill the staff index${setup.skip === undefined ? "" : ` (skipped: ${setup.skip})`}`,
   () => {
+    it("a staff row is never granted from the shared inbox; the same event on vendor-service's lane applies", async () => {
+      const vendorId = uuidv7();
+      const ownerStaffId = uuidv7();
+      const authUserId = crypto.randomUUID();
+      const forged = staffEvent(vendorId, [
+        { staffId: ownerStaffId, authUserId, role: "owner", active: true },
+      ]);
+      await bindings.INBOX.send(forged);
+      // A marker on the same inbox, sent after: once it is processed, the forged one was consumed.
+      const marker = applied(uuidv7(), uuidv7());
+      await bindings.INBOX.send(marker);
+      await new Promise((resolve) => setTimeout(resolve, 2_500));
+      expect(await members(vendorId)).toEqual([]);
+      expect(await statusOf(vendorId)).toBeUndefined();
+      expect(
+        await sql(
+          "select event_id from authsec.processed_events where event_id = any($1::uuid[])",
+          [[forged.id, marker.id]],
+        ),
+      ).toEqual([]);
+
+      await bindings.LANE.send(forged);
+      await processed([forged.id]);
+      expect(await members(vendorId)).toEqual([
+        { auth_user_id: authUserId, staff_id: ownerStaffId, role: "owner" },
+      ]);
+    });
+
     it("a new application's owner is indexed as owner of that one store; a replay changes nothing", async () => {
       const vendorId = uuidv7();
       const ownerStaffId = uuidv7();
@@ -125,7 +155,7 @@ describe.skipIf(setup.skip !== undefined)(
       const u = staffEvent(vendorId, [
         { staffId: ownerStaffId, authUserId, role: "owner", active: true },
       ]);
-      await bindings.INBOX.sendBatch([{ body: a }, { body: u }]);
+      await bindings.LANE.sendBatch([{ body: a }, { body: u }]);
       await processed([a.id, u.id]);
       expect(await statusOf(vendorId)).toBe("applied");
       expect(await members(vendorId)).toEqual([
@@ -138,8 +168,8 @@ describe.skipIf(setup.skip !== undefined)(
       ).toEqual([{ vendor_id: vendorId }]);
 
       // Redelivered: still one row, one record of the event.
-      await bindings.INBOX.send(u);
-      await bindings.INBOX.send(a);
+      await bindings.LANE.send(u);
+      await bindings.LANE.send(a);
       await new Promise((resolve) => setTimeout(resolve, 1500));
       expect(await members(vendorId)).toHaveLength(1);
       expect(
@@ -161,16 +191,16 @@ describe.skipIf(setup.skip !== undefined)(
         [{ staffId, authUserId, role: "owner", active: true }],
         at(-60_000),
       );
-      await bindings.INBOX.send(newer);
+      await bindings.LANE.send(newer);
       await processed([newer.id]);
-      await bindings.INBOX.send(older);
+      await bindings.LANE.send(older);
       await processed([older.id]);
       expect((await members(vendorId)).map((m) => m.role)).toEqual(["staff"]);
       // A staff event states the vendor's status too: never an index row without one.
       expect(await statusOf(vendorId)).toBe("applied");
 
       const gone = staffEvent(vendorId, [{ staffId, authUserId, role: "staff", active: false }]);
-      await bindings.INBOX.send(gone);
+      await bindings.LANE.send(gone);
       await processed([gone.id]);
       expect(await members(vendorId)).toEqual([]);
     });
@@ -185,12 +215,12 @@ describe.skipIf(setup.skip !== undefined)(
         [{ staffId: ownerStaffId, authUserId, role: "owner", active: true }],
         at(-5_000),
       );
-      await bindings.INBOX.sendBatch([{ body: a }, { body: u }]);
+      await bindings.LANE.sendBatch([{ body: a }, { body: u }]);
       await processed([a.id, u.id]);
       expect(await members(vendorId)).toHaveLength(1);
 
       const rejected = statusChanged(vendorId, "rejected", "applied", at(-2_000));
-      await bindings.INBOX.send(rejected);
+      await bindings.LANE.send(rejected);
       await processed([rejected.id]);
       expect(await statusOf(vendorId)).toBe("rejected");
       expect(await members(vendorId)).toEqual([]);
@@ -199,7 +229,7 @@ describe.skipIf(setup.skip !== undefined)(
       const late = staffEvent(vendorId, [
         { staffId: ownerStaffId, authUserId, role: "owner", active: true },
       ]);
-      await bindings.INBOX.send(late);
+      await bindings.LANE.send(late);
       await processed([late.id]);
       expect(await members(vendorId)).toEqual([]);
     });
@@ -209,10 +239,10 @@ describe.skipIf(setup.skip !== undefined)(
       const ownerStaffId = uuidv7();
       const authUserId = crypto.randomUUID();
       const a = applied(vendorId, ownerStaffId, at(-5_000));
-      await bindings.INBOX.send(a);
+      await bindings.LANE.send(a);
       await processed([a.id]);
       const approved = statusChanged(vendorId, "approved", "applied", at(-2_000));
-      await bindings.INBOX.send(approved);
+      await bindings.LANE.send(approved);
       await processed([approved.id]);
 
       // Newer, but its status was read before the approval committed.
@@ -222,7 +252,7 @@ describe.skipIf(setup.skip !== undefined)(
         at(0),
         "applied",
       );
-      await bindings.INBOX.send(stale);
+      await bindings.LANE.send(stale);
       await processed([stale.id]);
       expect(await statusOf(vendorId)).toBe("approved");
       expect(await members(vendorId)).toHaveLength(1);

@@ -59,12 +59,19 @@
         "queue": "heydovo-local-wallet-payments-service-from-auth-security",
       },
     ],
-    // Our inbox (src/index.ts `queue`, src/vendor-sync.ts; D-197): vendor-service's membership and
-    // status events fill vendor_staff_index and vendor_status_cache; what the consumer gives up on
-    // goes to our dead-letter queue.
+    // Our inbox, and vendor-service's private lane (src/index.ts `queue`, src/vendor-sync.ts;
+    // D-197): vendor-service's membership and status events fill vendor_staff_index and
+    // vendor_status_cache only from the lane, which only vendor-service may send to; what the
+    // consumer gives up on goes to our dead-letter queue.
     "consumers": [
       {
         "queue": "heydovo-local-auth-security-service",
+        "max_batch_size": 10,
+        "max_retries": 4,
+        "dead_letter_queue": "heydovo-local-auth-security-service-dlq",
+      },
+      {
+        "queue": "heydovo-local-auth-security-service-from-vendor",
         "max_batch_size": 10,
         "max_retries": 4,
         "dead_letter_queue": "heydovo-local-auth-security-service-dlq",
@@ -143,6 +150,12 @@
         "consumers": [
           {
             "queue": "heydovo-staging-auth-security-service",
+            "max_batch_size": 10,
+            "max_retries": 4,
+            "dead_letter_queue": "heydovo-staging-auth-security-service-dlq",
+          },
+          {
+            "queue": "heydovo-staging-auth-security-service-from-vendor",
             "max_batch_size": 10,
             "max_retries": 4,
             "dead_letter_queue": "heydovo-staging-auth-security-service-dlq",

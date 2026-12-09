@@ -62,12 +62,14 @@ describe("the publisher's routes (from the contracts)", () => {
         `heydovo-${envName}-${service}-from-auth-security`,
       ]);
     expect(rows.map((m) => [m[1], m[2]])).toEqual([...expected("local"), ...expected("staging")]);
-    // No other queue but our own inbox, consumed (D-197; test/vendor-sync.test.ts): never a
-    // producer on an inbox.
+    // No other queue but our own inbox and vendor-service's lane to us, consumed (D-197;
+    // test/vendor-sync.test.ts): never a producer on an inbox.
     const inboxes = [
-      ...wranglerText.matchAll(/"queue": "heydovo-(local|staging)-auth-security-service"/g),
+      ...wranglerText.matchAll(
+        /"queue": "heydovo-(local|staging)-auth-security-service(-from-vendor)?"/g,
+      ),
     ];
-    expect(inboxes).toHaveLength(2);
+    expect(inboxes).toHaveLength(4);
     expect([...wranglerText.matchAll(/"queue": "/g)]).toHaveLength(rows.length + inboxes.length);
     const routed = routes(env as unknown as Record<string, unknown>);
     for (const [type, def] of Object.entries(authSecurityEvents)) {

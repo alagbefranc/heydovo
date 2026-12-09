@@ -158,21 +158,46 @@ interface QueueMessage {
   retry(options?: { delaySeconds?: number }): void;
 }
 
+/** vendor-service's private lane to this service (private-lanes.json "vendor"; D-197 item 5). */
+export const VENDOR_LANE_SUFFIX = "-from-vendor";
+
 /**
- * One batch from the inbox (src/index.ts `queue`): handled or not acted on is acked; anything
- * else (a type not sent here, a broken event, a failure) is retried after 30 s, then
- * dead-lettered (wrangler.jsonc). Logs carry a contract type name only, never a body.
+ * One batch from the inbox or vendor-service's lane (src/index.ts `queue`). vendor-service's
+ * events are applied only from its lane, which only vendor-service can send to (the binding
+ * allow-list): the same type on the shared inbox, which other services can send to, is acked and
+ * dropped with a warning, never applied. The lane carries nothing else: anything other than those
+ * events is retried there, then dead-lettered. On the inbox, a contract event not acted on yet is
+ * acked; anything else (a type not sent here, a broken event, a failure) is retried after 30 s,
+ * then dead-lettered (wrangler.jsonc). Logs carry a contract type name only, never a body.
  */
 export async function consumeVendorEvents(
+  queue: string,
   messages: readonly QueueMessage[],
   handle: (body: unknown) => Promise<unknown>,
   log: Logger,
 ): Promise<void> {
+  const onLane = queue.endsWith(VENDOR_LANE_SUFFIX);
   for (const message of messages) {
-    const ignored = notActedOn(message.body);
+    const type = (message.body as { type?: unknown } | null)?.type;
+    const ours = typeof type === "string" && Object.hasOwn(CONSUMED, type);
+    if (ours && !onLane) {
+      log.warn("event_off_lane", { type });
+      message.ack();
+      continue;
+    }
+    const ignored = onLane ? undefined : notActedOn(message.body);
     if (ignored !== undefined) {
       log.info("event_not_acted_on", { type: ignored });
       message.ack();
+      continue;
+    }
+    if (!ours) {
+      log.warn("event_retried", {
+        type: typeof type === "string" && Object.hasOwn(EVENTS, type) ? type : undefined,
+        errorType: "NotOnThisQueue",
+        attempts: message.attempts,
+      });
+      message.retry({ delaySeconds: 30 });
       continue;
     }
     try {

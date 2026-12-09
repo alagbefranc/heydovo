@@ -519,11 +519,12 @@ export default {
     }
   },
 
-  /** Our inbox (src/vendor-sync.ts, D-197): vendor-service's membership and status events. */
+  /** Our inbox and vendor-service's private lane (src/vendor-sync.ts, D-197): its events only from the lane. */
   async queue(batch, env): Promise<void> {
     const log = createLogger({ service: serviceNameOf(env), correlationId: uuidv7() });
     const store = postgresVendorSync(hyperdriveConnect(env.HYPERDRIVE));
     await consumeVendorEvents(
+      batch.queue,
       batch.messages,
       (body) => handleVendorEvent(store, Date.now, body),
       log,

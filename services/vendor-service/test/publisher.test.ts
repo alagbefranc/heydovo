@@ -6,9 +6,16 @@ import { INBOX_BINDINGS, routes } from "../src/publisher";
 
 /**
  * The outbox publisher (packages/sdk, the house pattern; D-197): every event vendor-service writes
- * to `vendors.outbox` reaches the inbox of each consumer the contract names (`vendor.updated` with
- * the owner's membership reaches auth-security's), and never half-sent.
+ * to `vendors.outbox` reaches the inbox of each consumer the contract names, and never half-sent.
+ * auth-security takes them only on vendor-service's private lane (D-197 item 5), which only this
+ * service may send to: never its shared inbox, where any service could forge a membership.
  */
+
+/** The queue each consumer receives vendor-service's events on. */
+const queueOf = (env: string, consumer: string) =>
+  consumer === "auth-security-service"
+    ? `heydovo-${env}-auth-security-service-from-vendor`
+    : `heydovo-${env}-${consumer}`;
 
 const queue = () => ({ send: () => Promise.resolve() });
 
@@ -21,13 +28,18 @@ describe("the outbox publisher", () => {
     }
   });
 
-  it("each binding is a producer in wrangler.jsonc, local and staging, on that consumer's inbox", () => {
+  it("each binding is a producer in wrangler.jsonc, local and staging, on that consumer's queue", () => {
+    const compact = wranglerJsonc.replace(/\s+/g, "").replace(/,([}\]])/g, "$1");
     for (const [consumer, binding] of Object.entries(INBOX_BINDINGS)) {
       for (const env of ["local", "staging"]) {
-        expect(wranglerJsonc, `${binding} (${env})`).toContain(
-          `{ "binding": "${binding}", "queue": "heydovo-${env}-${consumer}" }`,
+        expect(compact, `${binding} (${env})`).toContain(
+          `{"binding":"${binding}","queue":"${queueOf(env, consumer)}"}`,
         );
       }
+    }
+    expect(INBOX_BINDINGS["auth-security-service"]).toBe("LANE_AUTH_SECURITY");
+    for (const env of ["local", "staging"]) {
+      expect(compact).not.toContain(`"queue":"heydovo-${env}-auth-security-service"}`);
     }
   });
 
@@ -37,8 +49,8 @@ describe("the outbox publisher", () => {
     for (const def of Object.values(vendorServiceEvents)) {
       expect(all[def.type], def.type).toHaveLength(def.consumers.length);
     }
-    expect(all["vendor.updated"]).toContain(bindings["TO_AUTH_SECURITY"]);
-    const { TO_AUTH_SECURITY: _gone, ...rest } = bindings;
+    expect(all["vendor.updated"]).toContain(bindings["LANE_AUTH_SECURITY"]);
+    const { LANE_AUTH_SECURITY: _gone, ...rest } = bindings;
     expect(routes(rest)["vendor.updated"]).toEqual([]);
     expect(routes(rest)["vendor.document_expiring"]).toHaveLength(2);
   });
