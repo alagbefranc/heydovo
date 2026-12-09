@@ -161,6 +161,7 @@ run "only_the_environment_that_manages_the_zone_touches_it" {
       length(cloudflare_zone_setting.hsts) == 0 && length(cloudflare_zone_setting.always_use_https) == 0
       && length(cloudflare_zone_setting.min_tls_version) == 0 && length(cloudflare_dns_record.dmarc) == 0
       && length(cloudflare_email_routing_rule.to_owner) == 0
+      && length(cloudflare_ruleset.edge_rate_limits) == 0 && length(cloudflare_ruleset.edge_custom_rules) == 0
     )
     error_message = "Staging and production share the zone (D-044): only one environment sets its zone-wide settings."
   }
@@ -289,5 +290,78 @@ run "production_uses_the_admin_hostname_without_a_suffix" {
   assert {
     condition     = cloudflare_zero_trust_access_application.admin[0].domain == "admin.heydovo.com"
     error_message = "Production's admin portal is admin.heydovo.com (D-059)."
+  }
+}
+
+run "the_portal_s_sign_in_is_rate_limited_at_the_edge" {
+  command = plan
+  module {
+    source = "../../modules/platform"
+  }
+
+  assert {
+    condition = (
+      cloudflare_ruleset.edge_rate_limits[0].kind == "zone"
+      && cloudflare_ruleset.edge_rate_limits[0].phase == "http_ratelimit"
+    )
+    error_message = "The zone's rate-limit entrypoint (docs/SECURITY.md: every public route is rate-limited)."
+  }
+  assert {
+    # The Free plan's limits (D-201): one rate-limiting rule, a 10-second period and timeout, counted
+    # per IP, matched on the path only.
+    condition = (
+      length(cloudflare_ruleset.edge_rate_limits[0].rules) == 1
+      && cloudflare_ruleset.edge_rate_limits[0].rules[0].ratelimit.period == 10
+      && cloudflare_ruleset.edge_rate_limits[0].rules[0].ratelimit.mitigation_timeout == 10
+      && toset(cloudflare_ruleset.edge_rate_limits[0].rules[0].ratelimit.characteristics) == toset(["ip.src", "cf.colo.id"])
+      && !strcontains(cloudflare_ruleset.edge_rate_limits[0].rules[0].expression, "http.host")
+    )
+    error_message = "One rule, within the Free plan: 10 s period and timeout, per IP, path only (D-201)."
+  }
+  assert {
+    # Never looser than the Worker's own VP_AUTH_IP_LIMIT, 30 a minute per IP (D-167).
+    condition = (
+      cloudflare_ruleset.edge_rate_limits[0].rules[0].action == "block"
+      && cloudflare_ruleset.edge_rate_limits[0].rules[0].ratelimit.requests_per_period * 6 <= 30
+      && cloudflare_ruleset.edge_rate_limits[0].rules[0].enabled
+    )
+    error_message = "The edge blocks at or below the Worker's 30 a minute per IP (D-167)."
+  }
+  assert {
+    condition = alltrue([
+      for path in ["/auth/", "/api/vendor-service/apply", "/api/vendor-service/uploadDocument", "/api/vendor-service/uploadApplicationDocument"] :
+      strcontains(cloudflare_ruleset.edge_rate_limits[0].rules[0].expression, "\"${path}\"")
+    ])
+    error_message = "Every route the Worker counts against VP_AUTH_IP_LIMIT: /auth/*, apply and the two uploads (D-167, D-183, D-195)."
+  }
+  assert {
+    condition     = strcontains(cloudflare_ruleset.edge_rate_limits[0].rules[0].expression, "http.request.uri.path ne \"/auth/sign-out\"")
+    error_message = "Sign-out is never refused at the edge: the Worker clears the cookies even when its own limit refuses it (D-167, D-201)."
+  }
+}
+
+run "the_portal_takes_only_the_methods_it_serves" {
+  command = plan
+  module {
+    source = "../../modules/platform"
+  }
+
+  assert {
+    condition = (
+      cloudflare_ruleset.edge_custom_rules[0].kind == "zone"
+      && cloudflare_ruleset.edge_custom_rules[0].phase == "http_request_firewall_custom"
+      && length(cloudflare_ruleset.edge_custom_rules[0].rules) <= 5
+    )
+    error_message = "The zone's custom-rules entrypoint, within the Free plan's 5 rules (D-201)."
+  }
+  assert {
+    condition = (
+      cloudflare_ruleset.edge_custom_rules[0].rules[0].action == "block"
+      && strcontains(cloudflare_ruleset.edge_custom_rules[0].rules[0].expression, "http.host in {\"vendors-staging.heydovo.com\"}")
+      && strcontains(cloudflare_ruleset.edge_custom_rules[0].rules[0].expression, "{\"GET\" \"HEAD\" \"POST\"}")
+      && strcontains(cloudflare_ruleset.edge_custom_rules[0].rules[0].expression, "(http.request.method eq \"POST\" and not starts_with(http.request.uri.path, \"/auth/\") and not starts_with(http.request.uri.path, \"/api/\"))")
+      && length(cloudflare_ruleset.edge_custom_rules[0].rules) == 1
+    )
+    error_message = "On the portal's host, any method but GET, HEAD and POST, and a POST outside /auth/ and /api/, is blocked at the edge (D-167, D-201)."
   }
 }
