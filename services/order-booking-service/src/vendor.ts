@@ -50,12 +50,23 @@ export function mayWrite(actor: VActor): void {
   if (actor.vendorStatus !== "approved") throw refuse("FORBIDDEN");
 }
 
+/**
+ * The locations an actor acts on (D-199): an owner every location of its own store (undefined: the
+ * store's vendorId alone scopes it, and RLS again), whatever its `locationIds` say (vendor-service's
+ * `apply` makes the owner with none); a manager and staff only their `locationIds`.
+ */
+export const actorLocations = (actor: VActor): readonly string[] | undefined =>
+  actor.role === "owner" ? undefined : actor.locationIds;
+
+const atLocation = (actor: VActor, locationId: string): boolean =>
+  actorLocations(actor)?.includes(locationId) ?? true;
+
 /** The order the actor names, within its vendor and locations; NOT_FOUND otherwise. */
 async function findOrder(deps: Deps, actor: VActor, ref: string | undefined): Promise<OrderRow> {
   return deps.store.tx(rlsActor(actor), async (tx) => {
     if (ref !== undefined) {
       const order = await tx.orderByRef(ref);
-      if (order?.vendorId !== actor.vendorId || !actor.locationIds.includes(order.locationId)) {
+      if (order?.vendorId !== actor.vendorId || !atLocation(actor, order.locationId)) {
         throw refuse("NOT_FOUND");
       }
       return order;
@@ -63,7 +74,7 @@ async function findOrder(deps: Deps, actor: VActor, ref: string | undefined): Pr
     // Without a ref: the staff member's single pending order; several is CONFLICT (§14).
     const pending = await tx.vendorOrders({
       vendorId: actor.vendorId,
-      locationIds: actor.locationIds,
+      locationIds: actorLocations(actor),
       statuses: ["CONFIRMED"],
       limit: 2,
     });
@@ -393,20 +404,21 @@ export async function proposeSubstitution(
 }
 
 /**
- * The vendor's order list (D-028): its own orders only, staff only their locations, a paused or
- * closed vendor read only (D-047), newest first, the customer never named beyond a first name.
+ * The vendor's order list (D-028): its own orders only, a manager and staff only their locations
+ * (an owner every location of its store, D-199), a paused or closed vendor read only (D-047),
+ * newest first, the customer never named beyond a first name.
  */
 export async function listVendorOrders(deps: Deps, input: In<"listVendorOrders">) {
   const { actor } = input;
   if (!["approved", "paused", "closed"].includes(actor.vendorStatus)) throw refuse("FORBIDDEN");
-  if (input.locationId !== undefined && !actor.locationIds.includes(input.locationId)) {
+  if (input.locationId !== undefined && !atLocation(actor, input.locationId)) {
     throw refuse("FORBIDDEN");
   }
   const limit = input.page.limit;
   const rows = await deps.store.tx(rlsActor(actor), async (tx) => {
     const orders = await tx.vendorOrders({
       vendorId: actor.vendorId,
-      locationIds: input.locationId === undefined ? actor.locationIds : [input.locationId],
+      locationIds: input.locationId === undefined ? actorLocations(actor) : [input.locationId],
       statuses: input.status ?? undefined,
       from: input.period === undefined ? undefined : new Date(input.period.from),
       to: input.period === undefined ? undefined : new Date(input.period.to),

@@ -1,7 +1,23 @@
+import { orderBookingMethods } from "@heydovo/contracts";
+import { createExecutionContext } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { describe, expect, it, vi } from "vitest";
 
-import worker, { AdminApi, AgentApi, McpApi, SecurePagesApi, WebApi } from "../src/index";
+import worker, {
+  AdminApi,
+  AgentApi,
+  McpApi,
+  SecurePagesApi,
+  VendorPortalApi,
+  WebApi,
+} from "../src/index";
+import { key, LOCATION, meta, refusal, staff } from "./helpers";
+
+/** An entrypoint's own methods, sorted. */
+const methodsOf = (door: { prototype: object }) =>
+  Object.getOwnPropertyNames(door.prototype)
+    .filter((n) => n !== "constructor")
+    .sort();
 
 /** The deployed Worker's minute cron: the sweep on the Postgres store, every minute. */
 describe("the cron", () => {
@@ -52,10 +68,132 @@ describe("the entrypoints", () => {
     }
   });
 
+  it("VendorPortalApi has exactly the contract's vendor-portal methods (D-199)", () => {
+    const portal = Object.values(orderBookingMethods)
+      .filter((m) => m.web?.entrypoint === "VendorPortalApi")
+      .map((m) => m.name)
+      .sort();
+    expect(portal.length).toBeGreaterThan(0);
+    expect(methodsOf(VendorPortalApi)).toEqual(portal);
+  });
+
+  it("AgentApi and WebApi keep their methods (D-199 adds a door, changes none)", () => {
+    expect(methodsOf(AgentApi)).toEqual(
+      [
+        "accept",
+        "cancel",
+        "createBookingDraft",
+        "createDraft",
+        "chooseOverCapOption",
+        "decline",
+        "getFinalQuoteLink",
+        "getStatus",
+        "getTrackLink",
+        "markReady",
+        "markSummaryShown",
+        "proposeSubstitution",
+        "requestBookingConfirmation",
+        "requestConfirmation",
+        "requestExtraConfirmation",
+        "submitFinalQuote",
+        "switchFulfilment",
+        "updateBookingStatus",
+        "updateDraft",
+        "verifyPickupCode",
+      ].sort(),
+    );
+    expect(methodsOf(WebApi)).toEqual(
+      [
+        "accept",
+        "decline",
+        "getStatus",
+        "listVendorOrders",
+        "markReady",
+        "proposeSubstitution",
+        "submitFinalQuote",
+        "updateBookingStatus",
+        "verifyPickupCode",
+      ].sort(),
+    );
+  });
+
   it("getTrackLink is on AgentApi only (D-153: callers agent-orchestrator)", () => {
     expect(typeof AgentApi.prototype.getTrackLink).toBe("function");
     for (const door of [McpApi, AdminApi, WebApi, SecurePagesApi]) {
       expect("getTrackLink" in door.prototype).toBe(false);
     }
+  });
+});
+
+/**
+ * VendorPortalApi takes only a vendor actor through the portal (D-199), as api-gateway builds it
+ * from a vendor session: any other actor is refused (VALIDATION_FAILED) before anything is read.
+ */
+describe("VendorPortalApi's actor", () => {
+  const door = () => new VendorPortalApi(createExecutionContext(), env);
+  const customer = { kind: "user", id: "00000000-0000-7000-8000-0000000000a1", via: "sms" };
+  const agent = { kind: "agent", service: "agent-orchestrator" };
+  const staffMember = {
+    kind: "staff",
+    id: "00000000-0000-7000-8000-0000000000a9",
+    role: "owner",
+    via: "admin_portal",
+  };
+  const byText = staff(undefined, "sms");
+  const ref = "D123456";
+
+  /**
+   * One well-formed call of each method, so only the actor can make it invalid; each refusal caught
+   * at once (never an unhandled rejection while another is awaited).
+   */
+  const everyMethod = (actor: unknown) => {
+    const d = door();
+    return [
+      d.listVendorOrders({ actor, page: {} }, meta()),
+      d.listVendorBookings({ actor, page: {} }, meta()),
+      d.accept({ ref, actor, idempotencyKey: key() }, meta()),
+      d.decline({ ref, reason: "closing_soon", actor, idempotencyKey: key() }, meta()),
+      d.proposeSubstitution(
+        { ref, productId: LOCATION, substituteProductId: null, actor, idempotencyKey: key() },
+        meta(),
+      ),
+      d.markReady({ ref, actor, idempotencyKey: key() }, meta()),
+      d.verifyPickupCode({ ref, pickupCode: "AB23CD", actor, idempotencyKey: key() }, meta()),
+      d.updateBookingStatus(
+        { ref: "B123456", status: "STARTED", actor, idempotencyKey: key() },
+        meta(),
+      ),
+      d.submitFinalQuote(
+        { ref: "B123456", finalAmountCents: 5000, actor, idempotencyKey: key() },
+        meta(),
+      ),
+    ].map((call) => refusal(call));
+  };
+
+  it("lets a portal vendor through on every method (no database here: never VALIDATION_FAILED)", async () => {
+    const owner = { ...staff(), role: "owner", locationIds: [] };
+    for (const call of everyMethod(owner)) {
+      expect((await call).code).not.toBe("VALIDATION_FAILED");
+    }
+  });
+
+  for (const [label, actor] of [
+    ["a customer", customer],
+    ["the agent", agent],
+    ["Hey Dovo staff", staffMember],
+    ["a vendor by text", byText],
+    ["no actor", undefined],
+  ] as const) {
+    it(`refuses ${label} on every method`, async () => {
+      const calls = everyMethod(actor);
+      for (const call of calls) expect((await call).code).toBe("VALIDATION_FAILED");
+    });
+  }
+
+  it("listVendorBookings, not built yet, answers UNAVAILABLE to a portal vendor", async () => {
+    const owner = { ...staff(), role: "owner", locationIds: [] };
+    expect(
+      (await refusal(door().listVendorBookings({ actor: owner, page: {} }, meta()))).code,
+    ).toBe("UNAVAILABLE");
   });
 });

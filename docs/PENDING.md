@@ -243,7 +243,8 @@ For the owner:
 
 For Claude (before slice 2, the orders queue):
 
-- [ ] **P1** an order-booking `VendorPortalApi` export the gateway can route (`listVendorOrders` and the order actions).
+- [x] **P1** an order-booking `VendorPortalApi` export the gateway can route (`listVendorOrders` and the order actions): built (D-199); an owner sees every location of its store. `listVendorBookings` still answers UNAVAILABLE (not built).
+- [ ] **Owner, D-199 item 2 (best fit, for your OK):** an owner acts on every location of its store on every door (portal and the text doors' `AgentApi`), whatever its `locationIds`; a second owner invited "with locations" (docs/AUTH.md §3) is then not limited by them. Once confirmed, state it in docs/AUTH.md §3/§7 (D-052). auth-security's one-tap ready and pause links still check the owner's `locationIds` (services/auth-security-service src/vendor-actions.ts), so an owner made with none gets no link: align there (its own session). `listVendorBookings` answers UNAVAILABLE until built: keep the portal from polling it.
 - [ ] **P2** the gateway's staging binding to the vendor portal routes, and the vendor-selector header (D-083) for people on more than one vendor.
 - [ ] **P3** a "who am I" read: role, vendorId, locationIds and vendor status, so the portal can hide what a role cannot do.
 - [ ] Slice 2's inbox polling calls `post(path, body, { background: true })` (src/lib/client.ts), so polling never keeps a session alive (D-167).

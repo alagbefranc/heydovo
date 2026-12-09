@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   confirmed,
   key,
+  LOCATION,
   meta,
   OTHER_LOCATION,
   PALM,
@@ -277,5 +278,70 @@ describe("listVendorOrders (D-028, D-047)", () => {
       ((await t.h.listVendorOrders({ actor: elsewhere, page: {} }, meta())) as { items: unknown[] })
         .items,
     ).toEqual([]);
+  });
+});
+
+/**
+ * Who sees which location (D-199): an owner acts on every location of its own store, whatever its
+ * `locationIds` say (vendor-service's `apply` makes the owner with none); a manager and staff only
+ * on theirs; nobody on another store's.
+ */
+describe("the owner's locations (D-199)", () => {
+  const owner = (over: Record<string, unknown> = {}) => ({
+    ...staff(),
+    role: "owner" as const,
+    locationIds: [],
+    ...over,
+  });
+  const refs = (out: unknown) => (out as { items: { ref: string }[] }).items.map((i) => i.ref);
+
+  it("an owner with no locationIds lists and acts on its store's orders", async () => {
+    const t = setup();
+    const d = await confirmed(t);
+    expect(refs(await t.h.listVendorOrders({ actor: owner(), page: {} }, meta()))).toEqual([d.ref]);
+    expect(
+      refs(await t.h.listVendorOrders({ actor: owner(), locationId: LOCATION, page: {} }, meta())),
+    ).toEqual([d.ref]);
+    await t.h.accept({ ref: d.ref, actor: owner(), idempotencyKey: key() }, meta());
+    expect(t.order(d.draftId).status).toBe("PREPARING");
+  });
+
+  it("an owner without a ref finds its store's single pending order", async () => {
+    const t = setup();
+    const d = await confirmed(t);
+    await t.h.accept({ actor: owner(), idempotencyKey: key() }, meta());
+    expect(t.order(d.draftId).status).toBe("PREPARING");
+  });
+
+  it("another store's owner sees and touches nothing", async () => {
+    const t = setup();
+    const d = await confirmed(t);
+    const stranger = owner({ vendorId: "00000000-0000-7000-8000-0000000000f9" });
+    expect(refs(await t.h.listVendorOrders({ actor: stranger, page: {} }, meta()))).toEqual([]);
+    expect(
+      refs(await t.h.listVendorOrders({ actor: stranger, locationId: LOCATION, page: {} }, meta())),
+    ).toEqual([]);
+    expect(
+      (await refusal(t.h.accept({ ref: d.ref, actor: stranger, idempotencyKey: key() }, meta())))
+        .code,
+    ).toBe("NOT_FOUND");
+  });
+
+  it("a manager and staff stay limited to their locationIds, an empty list included", async () => {
+    const t = setup();
+    const d = await confirmed(t);
+    for (const role of ["manager", "staff"] as const) {
+      for (const locationIds of [[], [OTHER_LOCATION]]) {
+        const actor = { ...staff(), role, locationIds };
+        expect(refs(await t.h.listVendorOrders({ actor, page: {} }, meta()))).toEqual([]);
+        expect(
+          (await refusal(t.h.accept({ ref: d.ref, actor, idempotencyKey: key() }, meta()))).code,
+        ).toBe("NOT_FOUND");
+        expect(
+          (await refusal(t.h.listVendorOrders({ actor, locationId: LOCATION, page: {} }, meta())))
+            .code,
+        ).toBe("FORBIDDEN");
+      }
+    }
   });
 });
