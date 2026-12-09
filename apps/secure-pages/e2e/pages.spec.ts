@@ -173,6 +173,43 @@ test("while the link resolves: the page's shape in grey, sized, and no CSP viola
   await expectNoCspViolations(page, csp);
 });
 
+/**
+ * Astryx installs some rules as an inline <style> (its layers' placement rules, D-192), which
+ * style-src 'self' refuses. No component these pages use may add one: the approve page with its
+ * card choice, the Vault and the tracking timeline mount the most Astryx pieces.
+ */
+test("Astryx adds no inline <style> element on a page, and the CSP refuses nothing", async ({
+  page,
+}) => {
+  const csp = await watchCsp(page);
+  await fakeServices(page, {
+    [`${AUTH}/resolveLink`]: view("pin_approve", { amountCents: 4069 }),
+    "wallet-payments-service/listCards": {
+      body: {
+        cards: [
+          { cardId: VISA, brand: "visa", last4: "4242", isDefault: true },
+          {
+            cardId: "01936b2e-7c4a-7d3e-9f21-000000000002",
+            brand: "mastercard",
+            last4: "5100",
+            isDefault: false,
+          },
+        ],
+      },
+    },
+    "order-booking-service/getStatus": { body: ORDER },
+  });
+  await page.goto(PAGE);
+  await page.getByRole("button", { name: en.approveChangeLabel }).click();
+  await expect(page.getByRole("radio")).toHaveCount(2);
+  await page.getByRole("button", { name: en.back }).click();
+  await page.getByRole("button", { name: "Approve $40.69" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.approvePinTitle);
+  // Next.js's own inline styles carry the page's nonce; Astryx's would carry none.
+  expect(await page.locator("style:not([nonce])").count()).toBe(0);
+  await expectNoCspViolations(page, csp);
+});
+
 test("no element of a page carries a style attribute from the server", async ({ request }) => {
   const html = await (await request.get(PAGE)).text();
   expect(html).not.toMatch(/<[a-z][^>]*\sstyle="/);
@@ -265,7 +302,7 @@ test.describe("PIN approve", () => {
 
     await pin.fill("2580");
     await approve.click();
-    await expect(page.getByText(en.pinIncorrect)).toBeVisible();
+    await expect(page.locator("main").getByText(en.pinIncorrect)).toBeVisible();
     // The PIN is cleared from the field and never mirrored into the page.
     await expect(pin).toHaveValue("");
     expect(await page.content()).not.toContain("2580");
@@ -426,7 +463,7 @@ test.describe("PIN approve", () => {
     await page.getByRole("button", { name: en.otpVerify }).click();
     // The PIN call run again after the code lost its answer: the step asks for the PIN, and no
     // "Try again" holds it.
-    await expect(page.getByText(en.pinResend)).toBeVisible();
+    await expect(page.locator("main").getByText(en.pinResend)).toBeVisible();
     await expect(page.getByRole("heading", { level: 1, name: en.retryTitle })).toHaveCount(0);
     expect(gw.calls.filter((c) => c.path === `${AUTH}/verifyPin`)).toHaveLength(2);
     await pin.fill("4826");
@@ -449,7 +486,7 @@ test.describe("PIN approve", () => {
     const pin = page.getByLabel(en.pinLabel, { exact: true });
     await pin.fill("4826");
     await page.getByRole("button", { name: "Confirm $40.69" }).click();
-    await expect(page.getByText(en.pinResend)).toBeVisible();
+    await expect(page.locator("main").getByText(en.pinResend)).toBeVisible();
     await expect(pin).toHaveValue("");
     await expectAccessible(page);
     expect(gw.calls.filter((c) => c.path === `${AUTH}/verifyPin`)).toHaveLength(1);
@@ -829,14 +866,18 @@ test("setup: code, agreements, PIN twice, offers skipped, done (D-079)", async (
   await expect(code).toHaveAttribute("autocomplete", "one-time-code");
   await code.fill("111111");
   await page.getByRole("button", { name: en.otpVerify }).click();
-  await expect(page.getByText(en.otpIncorrect)).toBeVisible();
+  await expect(page.locator("main").getByText(en.otpIncorrect)).toBeVisible();
   await code.fill("123456");
   await page.getByRole("button", { name: en.otpVerify }).click();
 
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.consentTitle);
   await expectAccessible(page);
   await page.getByRole("button", { name: en.continue }).click();
-  await expect(page.locator("main").getByRole("alert")).toHaveText(en.consentRequired);
+  // Astryx's FieldStatus (D-192): shown in the form, and said through Astryx's live region.
+  await expect(page.locator("main .astryx-field-status")).toHaveText(en.consentRequired);
+  await expect(
+    page.locator("[data-astryx-live-region]").filter({ hasText: en.consentRequired }).first(),
+  ).toBeAttached();
   expect(gw.calls.some((c) => c.path === "user-service/recordConsent")).toBe(false);
   await page.getByText(en.consentTerms).click();
   await page.getByText(en.consentPrivacy).click();
@@ -847,11 +888,11 @@ test("setup: code, agreements, PIN twice, offers skipped, done (D-079)", async (
   await page.getByLabel(en.pinLabel, { exact: true }).fill("1234");
   await page.getByLabel(en.pinConfirmLabel).fill("1234");
   await page.getByRole("button", { name: en.pinSave }).click();
-  await expect(page.getByText(en.pinWeak)).toBeVisible();
+  await expect(page.locator("main").getByText(en.pinWeak)).toBeVisible();
   await page.getByLabel(en.pinLabel, { exact: true }).fill("4826");
   await page.getByLabel(en.pinConfirmLabel).fill("4862");
   await page.getByRole("button", { name: en.pinSave }).click();
-  await expect(page.getByText(en.pinMismatch)).toBeVisible();
+  await expect(page.locator("main").getByText(en.pinMismatch)).toBeVisible();
   await page.getByLabel(en.pinLabel, { exact: true }).fill("4826");
   await page.getByLabel(en.pinConfirmLabel).fill("4826");
   await page.getByRole("button", { name: en.pinSave }).click();
@@ -949,7 +990,7 @@ test.describe("setup resumed with the existing PIN (D-147)", () => {
     await expectAccessible(page);
     await page.getByLabel(en.pinLabel, { exact: true }).fill("4826");
     await page.getByRole("button", { name: en.continue }).click();
-    await expect(page.getByText(en.pinIncorrect)).toBeVisible();
+    await expect(page.locator("main").getByText(en.pinIncorrect)).toBeVisible();
     await page.getByLabel(en.pinLabel, { exact: true }).fill("4862");
     await page.getByRole("button", { name: en.continue }).click();
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.setupDoneTitle);
@@ -995,7 +1036,7 @@ test.describe("setup, the rest", () => {
     await page.getByLabel(en.pinConfirmLabel).fill("4826");
     await page.getByRole("button", { name: en.pinSave }).click();
     // No "Try again" holding the PIN: the step stays, empty, and says to enter it again.
-    await expect(page.getByText(en.pinResend)).toBeVisible();
+    await expect(page.locator("main").getByText(en.pinResend)).toBeVisible();
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.pinNewTitle);
     await expect(page.getByLabel(en.pinLabel, { exact: true })).toHaveValue("");
     expect(gw.calls.filter((c) => c.path === `${AUTH}/setPin`)).toHaveLength(1);
@@ -1146,7 +1187,7 @@ test.describe("PIN reset (D-076)", () => {
     await page.getByRole("button", { name: en.pinSave }).click();
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(en.slowDownTitle);
     await page.getByRole("button", { name: en.tryAgain }).click();
-    await expect(page.getByText(en.pinResend)).toBeVisible();
+    await expect(page.locator("main").getByText(en.pinResend)).toBeVisible();
     await expect(first).toBeFocused();
     // The focused field says why it is empty.
     await expect(first).toHaveAccessibleDescription(
@@ -1156,7 +1197,7 @@ test.describe("PIN reset (D-076)", () => {
     await expect(page.getByLabel(en.pinConfirmLabel)).toHaveValue("");
     // Said once, on the focused field only.
     await expect(page.getByLabel(en.pinConfirmLabel)).not.toHaveAttribute("aria-invalid", "true");
-    await expect(page.getByText(en.pinResend)).toHaveCount(1);
+    await expect(page.locator("main").getByText(en.pinResend)).toHaveCount(1);
     expect(gw.calls.filter((c) => c.path === `${AUTH}/setPin`)).toHaveLength(1);
     await first.fill("4826");
     await page.getByLabel(en.pinConfirmLabel).fill("4826");
@@ -1223,7 +1264,7 @@ test("unfreeze: a wrong PIN spent the pass, so the check runs again before the n
   await page.getByLabel(en.pinLabel, { exact: true }).fill("2580");
   await page.getByRole("button", { name: en.unfreezeButton }).click();
   // Back to the check, told why: the PIN field is gone until a new pass is taken.
-  await expect(page.getByText(en.pinIncorrect)).toBeVisible();
+  await expect(page.locator("main").getByText(en.pinIncorrect)).toBeVisible();
   await expect(page.getByRole("button", { name: en.resetUseEmail })).toBeVisible();
   await expectAccessible(page);
   await passEmailCheck(page);
@@ -1264,7 +1305,7 @@ test.describe("factor page: a spent pass", () => {
     await page.getByLabel(en.pinLabel, { exact: true }).fill("4826");
     await page.getByRole("button", { name: en.continue }).click();
     // A dropped answer to a PIN call is never sent again by itself: the PIN is asked for again.
-    await expect(page.getByText(en.pinResend)).toBeVisible();
+    await expect(page.locator("main").getByText(en.pinResend)).toBeVisible();
     await page.getByLabel(en.pinLabel, { exact: true }).fill("4826");
     await page.getByRole("button", { name: en.continue }).click();
     await expect(page.getByRole("button", { name: en.resetUseEmail })).toBeVisible();
@@ -1386,7 +1427,7 @@ test("clients: the list, and unlinking one removes it", async ({ page }) => {
   await expectAccessible(page);
   await page.getByRole("button", { name: /Meta Muse/ }).click();
   await page.getByRole("button", { name: en.tryAgain }).click();
-  await expect(page.getByText(en.clientsEmpty)).toBeVisible();
+  await expect(page.locator("main").getByText(en.clientsEmpty)).toBeVisible();
   const keys = gw.calls
     .filter((c) => c.path === "mcp-connector-service/unlinkClient")
     .map((c) => (c.body as { idempotencyKey: string }).idempotencyKey);

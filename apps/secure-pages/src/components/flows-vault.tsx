@@ -1,5 +1,6 @@
 "use client";
 
+import { Text } from "@astryxdesign/core/Text";
 import { type ReactNode, useState } from "react";
 
 import { type Output, newIdempotencyKey } from "../lib/api";
@@ -290,7 +291,11 @@ export function VaultFlow(): ReactNode {
           ? { onMakeDefault: startChange("set_default"), onRemove: startChange("remove_card") }
           : {})}
       />
-      {canChange && full ? <p className="sp-hint">{t.vaultFull}</p> : null}
+      {canChange && full ? (
+        <Text as="p" color="secondary" className="sp-hint">
+          {t.vaultFull}
+        </Text>
+      ) : null}
       <VaultPoints points={vault.points} t={t} locale={locale} />
       {canChange && !full ? (
         <ActionBar>

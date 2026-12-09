@@ -64,10 +64,11 @@ describe("VaultCards", () => {
   });
 
   it("a screen reader hears 'Visa ending in 4242', never the dots, which stay on screen", () => {
+    // The spoken form is Astryx's VisuallyHidden (D-192).
     expect(html).toMatch(
-      /<span aria-hidden="true">Visa •••• 4242<\/span><span class="sp-visually-hidden">Visa ending in 4242<\/span>/,
+      /<span aria-hidden="true">Visa •••• 4242<\/span><span class="[^"]+">Visa ending in 4242<\/span>/,
     );
-    expect(count(html, /class="sp-visually-hidden"/g)).toBe(10);
+    expect(count(html, /<span class="[^"]+">[^<]* ending in \d{4}<\/span>/g)).toBe(10);
   });
 
   it("shows the expiry, and says so when a card has expired", () => {
@@ -92,10 +93,13 @@ describe("VaultCards", () => {
       const out = renderToStaticMarkup(
         <VaultCards cards={CARDS} t={t} now={NOW} onMakeDefault={noop} onRemove={noop} />,
       );
-      const buttons = [...out.matchAll(/<button[^>]*aria-label="([^"]+)"[^>]*>([^<]+)<\/button>/g)];
+      // Astryx Buttons: the visible words are the button's text once its tags are stripped.
+      const buttons = [
+        ...out.matchAll(/<button[^>]*aria-label="([^"]+)"[^>]*>([\s\S]*?)<\/button>/g),
+      ].map(([, name, inner]) => [name, (inner ?? "").replace(/<[^>]+>/g, "")] as const);
       expect(buttons).toHaveLength(19);
-      for (const [, name, visible] of buttons) {
-        expect(name?.startsWith(visible ?? "-"), `${name ?? ""} / ${visible ?? ""}`).toBe(true);
+      for (const [name, visible] of buttons) {
+        expect(name?.startsWith(visible), `${name ?? ""} / ${visible}`).toBe(true);
       }
     }
   });
@@ -183,9 +187,7 @@ describe("PayingWith (the approve page, D-156 item 8)", () => {
 
   it("says the card's name to a screen reader without the dots", () => {
     const html = renderToStaticMarkup(<PayingWith card={card} t={fr} />);
-    expect(html).toContain(
-      '<span class="sp-visually-hidden">la carte Visa se terminant par 4242</span>',
-    );
+    expect(html).toMatch(/<span class="[^"]+">la carte Visa se terminant par 4242<\/span>/);
     expect(html).toContain('<span aria-hidden="true">Visa •••• 4242</span>');
   });
 
@@ -233,16 +235,18 @@ describe("ViewOnlyNote (a freeze or the 24 hours after a PIN reset; owner, 2026-
     ["hold", en.vaultReadOnlyHold],
   ] as const)("says why the Vault is view-only (%s), as a status", (reason, words) => {
     const html = renderToStaticMarkup(<ViewOnlyNote reason={reason} t={en} />);
-    expect(html).toMatch(/^<div class="sp-ink-note" role="status">/);
-    expect(html).toContain(`<p class="sp-ink-note__title">${en.vaultReadOnlyTitle}</p>`);
+    // Astryx's info Banner (D-192), still a status.
+    expect(html).toMatch(/^<div class="astryx-banner-frame[^"]*"[^>]* role="status"/);
+    expect(html).toContain(`>${en.vaultReadOnlyTitle}</div>`);
     // React writes an apostrophe as &#x27; in HTML.
     expect(html).toContain(words.replaceAll("'", "&#x27;"));
   });
 
-  it("is drawn in ink, not Astryx's blue info banner, and carries no style attribute", () => {
+  it("is the info Banner, ink on the soft grey in this theme (D-178), with no style attribute", () => {
     const html = renderToStaticMarkup(<ViewOnlyNote reason="frozen" t={fr} />);
     expect(html).toContain(fr.vaultReadOnlyTitle);
     expect(html).toContain(fr.vaultReadOnlyFrozen);
-    expect(html).not.toMatch(/astryx|data-status|style=/i);
+    expect(html).toContain('data-status="info"');
+    expect(html).not.toMatch(/style=/i);
   });
 });

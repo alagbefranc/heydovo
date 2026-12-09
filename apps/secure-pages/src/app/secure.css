@@ -15,6 +15,15 @@
     overscroll-behavior: none;
   }
 
+  /*
+   * The backdrop behind Astryx's dialogs (D-190's "Are you sure?"): Astryx's own overlay is a
+   * blue-tinted navy; here it is the ink, see-through, so the page greys without turning blue
+   * (D-178; CRAFT_RULES T4: greys never blue).
+   */
+  :root {
+    --color-overlay: color-mix(in srgb, var(--color-ink) 40%, transparent);
+  }
+
   ::selection {
     background: var(--color-tint);
     color: var(--color-ink);
@@ -40,6 +49,13 @@
     min-height: 56px;
   }
 
+  /* Boxes that only carry a `lang` for an Astryx Button or Links: they draw nothing. */
+  .sp-lang-box,
+  .sp-footer__links {
+    display: contents;
+  }
+
+  /* The language switch: Astryx's ghost Button, outlined as a small pill, a full touch target. */
   .sp-lang {
     min-height: var(--size-touch);
     min-width: var(--size-touch);
@@ -48,9 +64,8 @@
     border-radius: var(--radius-pill);
     background: var(--color-canvas);
     color: var(--color-ink);
-    font: inherit;
     font-size: 15px;
-    cursor: pointer;
+    font-weight: 400;
     touch-action: manipulation;
     user-select: none;
   }
@@ -206,8 +221,14 @@
     display: flex;
     flex-direction: column;
     flex: 1;
-    gap: 16px;
     margin: 0;
+    min-width: 0;
+  }
+
+  /* Astryx's FormLayout inside the form: it fills the form, so the bar stays at the bottom. */
+  .sp-form__fields {
+    flex: 1;
+    gap: 16px;
     min-width: 0;
   }
 
@@ -229,18 +250,6 @@
     padding: 14px 20px max(14px, env(safe-area-inset-bottom, 0px));
     background: var(--color-canvas);
     border-top: 1px solid var(--color-hairline);
-  }
-
-  .sp-visually-hidden {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    margin: -1px;
-    padding: 0;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-    border: 0;
   }
 
   /* Loading: the page's shape in grey; the sizes are classes (the CSP refuses style attributes). */
@@ -355,26 +364,21 @@
     border-color: var(--color-border-error);
   }
 
-  .sp-hint,
-  .sp-notice {
+  .sp-hint {
     margin: 0;
     font-size: 15px;
     line-height: 1.45;
     color: var(--color-text-muted);
   }
 
-  .sp-error {
-    margin: 0;
-    font-size: 15px;
-    line-height: 1.45;
-    color: var(--color-text-error);
-  }
-
+  /* Astryx Links to a page elsewhere (the terms, the courier): a full touch target, in ink. */
   .sp-link {
     justify-self: start;
+    align-self: flex-start;
     min-height: var(--size-touch);
     display: inline-flex;
     align-items: center;
+    gap: 4px;
     color: var(--color-wayfinding-strong);
     font-size: 15px;
   }
@@ -387,8 +391,10 @@
   }
 
   /* Press feedback: the one tactile cue (120ms, the theme's ease-out). */
+  /* Full width from the class, not Astryx's `width` prop (a style attribute the CSP refuses). */
   .sp-main-action,
   .sp-quiet-action {
+    width: 100%;
     min-height: var(--size-touch-main);
     touch-action: manipulation;
     user-select: none;
@@ -490,37 +496,36 @@
     gap: 12px;
   }
 
-  .sp-fees__list {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    margin: 0;
-  }
-
-  .sp-fee {
-    display: flex;
+  /* Astryx MetadataLists: the label at the start, the amount at the end, tabular, never wrapped. */
+  .sp-fees__list dl {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 10px 16px;
     align-items: baseline;
-    justify-content: space-between;
-    gap: 16px;
+  }
+
+  .sp-fees__list dt,
+  .sp-fees__list dd {
+    margin: 0;
     font-size: 16px;
+    line-height: 1.4;
   }
 
-  .sp-fee dt {
-    margin: 0;
+  .sp-fees__list dt {
     color: var(--color-text-muted);
+    font-weight: 400;
   }
 
-  .sp-fee dd {
-    margin: 0;
+  .sp-fees__list dd {
     color: var(--color-ink);
+    text-align: end;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
   }
 
-  .sp-fee--total {
+  .sp-fees__list--total dt,
+  .sp-fees__list--total dd {
     font-size: 19px;
     font-weight: 600;
-  }
-
-  .sp-fee--total dt {
     color: var(--color-ink);
   }
 
@@ -543,31 +548,31 @@
     min-width: 0;
   }
 
-  /* A booking's service, pro and time (D-166): label above value, hairline rows, no icons. */
-  .sp-details {
-    display: flex;
-    flex-direction: column;
-    margin: 0;
+  /* A booking's service, pro and time (D-166): an Astryx MetadataList with the labels on top,
+     hairline rows, no icons. */
+  .sp-details dl {
+    gap: 0;
   }
 
-  .sp-detail {
+  .sp-details dl > div {
     display: grid;
     gap: 2px;
     padding: 10px 0;
     border-bottom: 1px solid var(--color-hairline);
   }
 
-  .sp-detail:first-child {
+  .sp-details dl > div:first-child {
     padding-top: 0;
   }
 
-  .sp-detail dt {
+  .sp-details dt {
     margin: 0;
     font-size: 14px;
+    font-weight: 400;
     color: var(--color-text-muted);
   }
 
-  .sp-detail dd {
+  .sp-details dd {
     margin: 0;
     font-size: 17px;
     color: var(--color-ink);
@@ -611,9 +616,21 @@
     color: var(--color-ink);
   }
 
-  .sp-empty {
+  /* Astryx's EmptyState as the page draws an empty list: one muted line, left-aligned. */
+  .sp-empty,
+  .sp-empty > * {
+    align-items: flex-start;
+    padding: 0;
+    text-align: start;
+  }
+
+  .sp-empty :is(h2, h3) {
     margin: 0;
+    font-family: var(--font-body);
     font-size: 15px;
+    font-weight: 400;
+    line-height: 1.45;
+    color: var(--color-text-muted);
   }
 
   .sp-card__name {
@@ -646,23 +663,27 @@
     margin-top: 2px;
   }
 
+  /* Astryx ghost Buttons as text actions: no wash, ink, a full touch target (D-178). */
   .sp-text-action {
     min-height: var(--size-touch);
     padding: 0 2px;
     border: 0;
     background: none;
-    font: inherit;
     font-size: 15px;
     font-weight: 600;
     color: var(--color-ink);
     text-decoration: none;
     transition: color 150ms var(--ease-out);
     white-space: nowrap;
-    cursor: pointer;
     touch-action: manipulation;
   }
 
-  .sp-text-action:disabled {
+  .sp-text-action::before,
+  .sp-text-action::after {
+    background: none;
+  }
+
+  .sp-text-action[aria-disabled="true"] {
     color: var(--color-text-muted);
     cursor: default;
   }
@@ -718,30 +739,6 @@
     overflow-wrap: anywhere;
   }
 
-  /*
-   * The Vault's view-only note (a freeze or a reset hold) in ink on the soft grey, like the PIN
-   * field and the cards: blue is for links and small marks, never a fill (owner, 2026-12-07).
-   */
-  .sp-ink-note {
-    display: grid;
-    gap: 2px;
-    padding: 12px 16px;
-    border-radius: var(--radius-card);
-    background: var(--color-soft);
-    color: var(--color-ink);
-  }
-
-  .sp-ink-note p {
-    margin: 0;
-    font-size: 15px;
-    line-height: 1.45;
-    overflow-wrap: anywhere;
-  }
-
-  .sp-ink-note__title {
-    font-weight: 600;
-  }
-
   /* The radio drawn in ink, like the tracking steps: blue is for links and small marks. */
   .sp-choice {
     --color-accent: var(--color-ink);
@@ -749,23 +746,21 @@
     min-width: 0;
   }
 
-  .sp-clients {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-  }
-
-  .sp-client {
-    display: grid;
-    gap: 4px;
-    padding-block: 12px;
-    border-bottom: 1px solid var(--color-hairline);
-  }
-
+  /* Connected apps: an Astryx List, each row its name, what it may do, then its unlink action. */
   .sp-client__name {
-    margin: 0;
     font-weight: 600;
     overflow-wrap: anywhere;
+  }
+
+  .sp-client__scopes {
+    display: block;
+    font-size: 15px;
+    line-height: 1.45;
+  }
+
+  .sp-client__action {
+    display: block;
+    margin-top: 12px;
   }
 
   .sp-footer {
