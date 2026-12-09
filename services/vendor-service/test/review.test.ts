@@ -97,7 +97,7 @@ describe("reviewDocument", () => {
     await expect(review("rejected", "blurry")).rejects.toMatchObject({
       code: "INVALID_TRANSITION",
     });
-    expect(t.events("vendor.updated")[0]?.data).toMatchObject({ changedFields: ["documents"] });
+    expect(t.events("vendor.updated").at(-1)?.data).toMatchObject({ changedFields: ["documents"] });
   });
 
   it("an expired document cannot be approved; a renewed one lifts its category's pause", async () => {

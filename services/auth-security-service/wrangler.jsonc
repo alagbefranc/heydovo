@@ -59,6 +59,17 @@
         "queue": "heydovo-local-wallet-payments-service-from-auth-security",
       },
     ],
+    // Our inbox (src/index.ts `queue`, src/vendor-sync.ts; D-197): vendor-service's membership and
+    // status events fill vendor_staff_index and vendor_status_cache; what the consumer gives up on
+    // goes to our dead-letter queue.
+    "consumers": [
+      {
+        "queue": "heydovo-local-auth-security-service",
+        "max_batch_size": 10,
+        "max_retries": 4,
+        "dead_letter_queue": "heydovo-local-auth-security-service-dlq",
+      },
+    ],
   },
   "triggers": { "crons": ["* * * * *"] },
   // user-service's AuthSecurityProfileApi (infra/bindings/allow-list.json; D-104 item 3): the
@@ -127,6 +138,14 @@
           {
             "binding": "LANE_WALLET",
             "queue": "heydovo-staging-wallet-payments-service-from-auth-security",
+          },
+        ],
+        "consumers": [
+          {
+            "queue": "heydovo-staging-auth-security-service",
+            "max_batch_size": 10,
+            "max_retries": 4,
+            "dead_letter_queue": "heydovo-staging-auth-security-service-dlq",
           },
         ],
       },

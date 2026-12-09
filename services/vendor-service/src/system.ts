@@ -6,6 +6,10 @@ import {
 } from "@heydovo/contracts";
 import type { Address, Envelope, EventDef } from "@heydovo/contracts";
 import { parseEvent } from "@heydovo/sdk";
+import type { SqlDb } from "@heydovo/sdk";
+
+import { withActor } from "./db";
+import type { Connect } from "./db";
 
 import { emit, keyedWrite } from "./deps";
 import type { Deps } from "./deps";
@@ -17,6 +21,7 @@ import {
   addressLooksLikeLink,
   createUpload,
   dayOf,
+  emitUpdated,
   looksLikeLink,
   profileOf,
   storeUpload,
@@ -141,19 +146,29 @@ export async function apply(
         paused: false,
         createdAt: at,
       });
-      await tx.insertStaff({
+      const owner: StaffRow = {
         id: ownerStaffId,
         vendorId,
         authUserId: input.authUserId,
         role: "owner",
         locationIds: [],
         createdAt: at,
-      });
+      };
+      await tx.insertStaff(owner);
+      const actor = { kind: "vendor", id: ownerStaffId, via: "portal" } as const;
       await emit(tx, deps.now, vendorServiceEvents["vendor.applied"], {
         data: { vendorId, kind: input.kind, status: "applied" },
-        actor: { kind: "vendor", id: ownerStaffId, via: "portal" },
+        actor,
         correlationId,
         idempotencyKey: eventKey(deps),
+      });
+      // The owner's membership, so auth-security's staff index carries the store from the first
+      // token refresh (D-197): the same event every staff change rides on.
+      await emitUpdated(tx, deps, vendor, ["staff"], {
+        actor,
+        correlationId,
+        idempotencyKey: eventKey(deps),
+        staff: [owner],
       });
       return { vendorId, ownerStaffId, status: "applied" as const };
     },
@@ -749,4 +764,21 @@ export async function handleEvent(deps: Deps, body: unknown): Promise<"processed
     },
     "write",
   );
+}
+
+/** The outbox publisher's database (src/publisher.ts, D-197): each transaction as the system actor. */
+export function systemDb(connect: Connect): SqlDb {
+  return {
+    transaction: (fn) =>
+      withActor(
+        connect,
+        { kind: "system" },
+        (db) =>
+          fn({
+            query: async (text, params = []) =>
+              (await db.query(text, params)).rows as Record<string, unknown>[],
+          }),
+        "write",
+      ),
+  };
 }
