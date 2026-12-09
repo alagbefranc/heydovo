@@ -56,6 +56,11 @@ export interface SeedOptions {
   /** The store's kind and one category (which portal it gets, src/lib/setup.ts). */
   kind?: "product" | "service";
   category?: string;
+  /**
+   * An applicant whose token does not carry the store yet (D-023): the store and its owner row,
+   * but no `vendor_ids` on the sign-in and no staff index row, so only the applicant routes work.
+   */
+  applicant?: boolean;
 }
 
 export async function seedVendorPerson({
@@ -64,6 +69,7 @@ export async function seedVendorPerson({
   factor = true,
   kind = "product",
   category = "groceries",
+  applicant = false,
 }: SeedOptions = {}): Promise<Person> {
   const admin = process.env["E2E_REAL_AUTH_ADMIN"];
   const token = process.env["E2E_REAL_AUTH_TOKEN"];
@@ -78,7 +84,7 @@ export async function seedVendorPerson({
       email,
       password,
       email_confirm: true,
-      app_metadata: { vendor_ids: [vendorId], vendor_role: "owner" },
+      ...(applicant ? {} : { app_metadata: { vendor_ids: [vendorId], vendor_role: "owner" } }),
     }),
   });
   if (!res.ok)
@@ -99,8 +105,12 @@ export async function seedVendorPerson({
               'SRID=4326;POINT(-97.1384 49.9041)', 'America/Winnipeg', true, true, 8000);
     insert into vendors.vendor_staff (id, vendor_id, auth_user_id, role, location_ids)
       values ('${staffId}', '${vendorId}', '${userId}', 'owner', '{}');
-    insert into authsec.vendor_staff_index (auth_user_id, vendor_id, staff_id, role, location_ids)
-      values ('${userId}', '${vendorId}', '${staffId}', 'owner', '{}');
+    ${
+      applicant
+        ? ""
+        : `insert into authsec.vendor_staff_index (auth_user_id, vendor_id, staff_id, role, location_ids)
+             values ('${userId}', '${vendorId}', '${staffId}', 'owner', '{}');`
+    }
     insert into authsec.vendor_status_cache (vendor_id, status, status_at, event_id)
       values ('${vendorId}', '${status}', now(), '${uuidv7()}');
     ${

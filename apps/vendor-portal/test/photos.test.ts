@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { MESSAGES } from "../src/lib/i18n";
-import { cardPhoto, heroPhoto, objectSrc } from "../src/lib/photos";
+import { type ObjectName, cardPhoto, heroPhoto, objectSrc } from "../src/lib/photos";
 import { GROUPS, type Group, type Niche, type StepId } from "../src/lib/setup";
 
 const exists = (src: string) => existsSync(new URL(`../public${src}`, import.meta.url));
@@ -37,7 +37,8 @@ describe("photos: every card and every wizard has its photo and words in both la
   });
 
   it("finds the studio objects", () => {
-    for (const name of ["calendar", "checklist", "clock", "storefront", "toolbox"] as const) {
+    const names = ["calendar", "checklist", "clock", "storefront", "toolbox", "licence-card"];
+    for (const name of names as readonly ObjectName[]) {
       expect(exists(objectSrc(name)), name).toBe(true);
     }
   });

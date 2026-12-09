@@ -98,6 +98,35 @@ test("a cross-site POST is refused before anything runs (CSRF)", async ({ reques
   expect(res.headers()["set-cookie"]).toBeUndefined();
 });
 
+test("a signed-out visit to Your licence goes to sign-in (D-195)", async ({ page }) => {
+  await page.goto("/en/setup/licence");
+  await expect(page).toHaveURL((url) => url.pathname + url.search === "/en/sign-in");
+});
+
+test("the uploads refuse a cross-site POST, and one with no session, before reading the file", async ({
+  request,
+}) => {
+  const file = { kind: "other", contentType: "application/pdf", contentBase64: "JVBERi0=" };
+  const evil = await request.post("/api/vendor-service/uploadDocument", {
+    headers: { origin: "https://evil.example" },
+    data: file,
+  });
+  expect(evil.status()).toBe(403);
+  for (const path of ["uploadDocument", "uploadApplicationDocument", "getDocumentFile"]) {
+    const res = await request.post(`/api/vendor-service/${path}`, {
+      headers: { origin: "http://localhost:8796" },
+      data: file,
+    });
+    expect(res.status(), path).toBe(401);
+  }
+  // The retired presigned-URL methods are not routed (D-194).
+  const old = await request.post("/api/vendor-service/getApplicationUploadUrl", {
+    headers: { origin: "http://localhost:8796" },
+    data: {},
+  });
+  expect(old.status()).toBe(404);
+});
+
 test("a page takes GET and HEAD only (review L5)", async ({ request }) => {
   const res = await request.post("/en/sign-in", {
     headers: { origin: "http://localhost:8796" },

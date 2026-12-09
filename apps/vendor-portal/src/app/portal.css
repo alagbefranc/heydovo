@@ -1467,6 +1467,25 @@
     line-height: 22px;
   }
 
+  /* Your licence (D-195): Astryx's FileInput drop zone, full width; under each sent file's name,
+     its status and expiry, so the name keeps the row's width on the phone. */
+  .vp-drop {
+    width: 100%;
+  }
+
+  .vp-doc__meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+    margin-top: 4px;
+  }
+
+  /* The status pill on the soft row: white, so it reads as a pill and not as indented text. */
+  .vp-doc__meta .vp-badge {
+    background: var(--color-canvas);
+  }
+
   /* Astryx's List: one soft row per item (its name, price · length, remove). */
   .vp-items__list {
     display: flex;

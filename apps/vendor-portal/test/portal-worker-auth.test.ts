@@ -170,6 +170,71 @@ describe("H1: rate limits on /auth/*", () => {
     expect((await post("/api/vendor-service/getVendor", {}, session)).status).toBe(200);
   });
 
+  it("counts both uploads per client IP before reading the body (D-194 M1)", async () => {
+    env.VP_AUTH_IP_LIMIT = new Limiter(1);
+    const session = `${COOKIES.access}=${token("aal2", "s-1")}; ${rt("rt-1")}`;
+    expect((await post("/api/vendor-service/uploadDocument", {}, session)).status).toBe(200);
+    for (const path of [
+      "/api/vendor-service/uploadDocument",
+      "/api/vendor-service/uploadApplicationDocument",
+    ]) {
+      const res = await post(path, {}, session);
+      expect(res.status).toBe(429);
+    }
+    expect(gatewayCalls).toBe(1);
+    // Reading a file back is not counted here (the gateway limits it per subject).
+    expect((await post("/api/vendor-service/getDocumentFile", {}, session)).status).toBe(200);
+  });
+
+  it("takes a 10 MB file's body on the two upload routes only, and no more", async () => {
+    const session = `${COOKIES.access}=${token("aal2", "s-1")}; ${rt("rt-1")}`;
+    const MAX_BASE64 = Math.ceil(10_000_000 / 3) * 4;
+    const file = "A".repeat(MAX_BASE64);
+    const ok = await post("/api/vendor-service/uploadDocument", { contentBase64: file }, session);
+    expect(ok.status).toBe(200);
+    const over = "A".repeat(MAX_BASE64 + 64 * 1024 + 1);
+    const tooBig = await post("/api/vendor-service/uploadApplicationDocument", over, session);
+    expect(tooBig.status).toBe(400);
+    expect((await errorOf(tooBig)).code).toBe("VALIDATION_FAILED");
+    // Every other route keeps the 16 KiB cap.
+    const big = await post("/api/vendor-service/saveSetup", "A".repeat(17 * 1024), session);
+    expect(big.status).toBe(400);
+    expect(gatewayCalls).toBe(1);
+  });
+
+  it("refuses a declared body over the cap without reading it (review M1: cookies are not verified here)", async () => {
+    // A made-up AAL2 token passes the Worker's shape check, so the declared length is the guard.
+    const session = `${COOKIES.access}=${token("aal2", "forged")}; ${rt("forged")}`;
+    const body = new ReadableStream({
+      pull(controller) {
+        controller.enqueue(new Uint8Array(1024));
+        controller.close();
+      },
+    });
+    const request = new Request(`${ORIGIN}/api/vendor-service/uploadDocument`, {
+      method: "POST",
+      headers: {
+        origin: ORIGIN,
+        "content-type": "application/json",
+        "content-length": String(Math.ceil(10_000_000 / 3) * 4 + 64 * 1024 + 1),
+        cookie: session,
+      },
+      body,
+      duplex: "half",
+    } as RequestInit);
+    const res = await worker.fetch(request, env, {});
+    expect(res.status).toBe(400);
+    expect(request.bodyUsed).toBe(false);
+    expect(gatewayCalls).toBe(0);
+  });
+
+  it("refuses an upload without a session before reading its body", async () => {
+    const res = await post("/api/vendor-service/uploadDocument", "A".repeat(20 * 1024 * 1024));
+    expect(res.status).toBe(401);
+    expect((await errorOf(res)).code).toBe("SESSION_INVALID");
+    expect(gatewayCalls).toBe(0);
+  });
+
   it("counts sign-in per account under a hash, never the address", async () => {
     env.VP_AUTH_ACCOUNT_LIMIT = new Limiter(1);
     const body = { email: "Owner@Example.com ", password: "pw", turnstileToken: "t" };

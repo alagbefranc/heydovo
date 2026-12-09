@@ -258,7 +258,7 @@ export function BusinessWizard({ lang }: { lang: Lang }): ReactNode {
 }
 
 /** One choice as 36 px chips (the reference lock), with its label, hint and error. */
-function Chips({
+export function Chips({
   name,
   label,
   hint,

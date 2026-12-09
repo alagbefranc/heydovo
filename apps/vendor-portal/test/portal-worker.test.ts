@@ -98,7 +98,14 @@ describe("/api: the allow-list and the session", () => {
       "/api/vendor-service/apply",
       "/api/vendor-service/getSetup",
       "/api/vendor-service/saveSetup",
+      // Your licence (D-194, D-195): the file through vendor-service's binding, and back.
+      "/api/vendor-service/uploadDocument",
+      "/api/vendor-service/uploadApplicationDocument",
+      "/api/vendor-service/getDocumentFile",
     ]);
+    // The old presigned-URL methods are gone from the portal (deprecated, D-194).
+    expect(API_ROUTES.has("/api/vendor-service/getUploadUrl")).toBe(false);
+    expect(API_ROUTES.has("/api/vendor-service/getApplicationUploadUrl")).toBe(false);
   });
 
   it("answers an unknown API path 404", async () => {

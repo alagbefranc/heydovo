@@ -92,7 +92,21 @@ export const API_ROUTES: ReadonlySet<string> = new Set([
   // Get started step 2 (D-191): the gateway takes the store from the session.
   "/api/vendor-service/getSetup",
   "/api/vendor-service/saveSetup",
+  // Your licence (D-194, D-195): the file base64 in the body through vendor-service's binding
+  // (the owner's, or an applicant's), and read back to be offered as a download only.
+  "/api/vendor-service/uploadDocument",
+  "/api/vendor-service/uploadApplicationDocument",
+  "/api/vendor-service/getDocumentFile",
 ]);
+/**
+ * The two uploads: counted per client IP and read only after the session is checked, with the
+ * gateway's own cap (a 10 MB file as base64, 13,333,336 characters, plus 64 KiB; D-194).
+ */
+const UPLOAD_ROUTES: ReadonlySet<string> = new Set([
+  "/api/vendor-service/uploadDocument",
+  "/api/vendor-service/uploadApplicationDocument",
+]);
+const UPLOAD_MAX_BODY_BYTES = Math.ceil(10_000_000 / 3) * 4 + 64 * 1024;
 /** The page's Turnstile token for the gateway (packages/contracts WEB_API.headers.turnstile). */
 const TURNSTILE_HEADER = "x-turnstile-token";
 
@@ -254,8 +268,14 @@ export function gatewayRequest(
 }
 
 /** The body as text, counted in bytes as it arrives; undefined (the rest unread) past the cap. */
-async function readText(request: Request): Promise<string | undefined> {
+async function readText(
+  request: Request,
+  max: number = MAX_BODY_BYTES,
+): Promise<string | undefined> {
   if (request.body === null) return "";
+  // A declared length over the cap is refused unread (as the gateway's readBody does).
+  const declared = request.headers.get("content-length");
+  if (declared !== null && !(Number(declared) <= max)) return undefined;
   const reader = request.body.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
@@ -263,7 +283,7 @@ async function readText(request: Request): Promise<string | undefined> {
     const { done, value } = await reader.read();
     if (done) break;
     size += value.byteLength;
-    if (size > MAX_BODY_BYTES) {
+    if (size > max) {
       await reader.cancel();
       return undefined;
     }
@@ -446,14 +466,12 @@ async function api(
 ): Promise<Response> {
   if (!API_ROUTES.has(path) || new URL(request.url).search !== "")
     return errorResponse("NOT_FOUND");
-  if (path === "/api/vendor-service/apply") {
-    // The gateway sees no client IP through the binding, so apply's per-IP limit is here (the
-    // same budget as /auth/*); the gateway still limits it per email. Fails closed.
+  if (path === "/api/vendor-service/apply" || UPLOAD_ROUTES.has(path)) {
+    // The gateway sees no client IP through the binding, so apply's and the uploads' per-IP limit
+    // is here (the same budget as /auth/*); the gateway still limits them per subject. Fails closed.
     const refused = await ipRefusal(request, env);
     if (refused !== undefined) return errorResponse(refused);
   }
-  const body = await readText(request);
-  if (body === undefined) return errorResponse("VALIDATION_FAILED");
 
   let access = cookies.get(COOKIES.access);
   const refresh = readRefresh(cookies.get(COOKIES.refresh));
@@ -484,6 +502,15 @@ async function api(
     // The idle clock restarts (12 h, docs/AUTH.md §3).
     set.push(refreshCookie(refresh.token, deadline));
   }
+
+  // Read only now, once session cookies are present and well formed (not verified here: the
+  // gateway verifies them). An upload's body is up to 13.4 MB (D-194 review M1); a declared
+  // length over the cap is refused unread.
+  const body = await readText(
+    request,
+    UPLOAD_ROUTES.has(path) ? UPLOAD_MAX_BODY_BYTES : MAX_BODY_BYTES,
+  );
+  if (body === undefined) return errorResponse("VALIDATION_FAILED", set);
 
   if (env.API_GATEWAY === undefined) return errorResponse("UNAVAILABLE", set);
   let answer: Response;
