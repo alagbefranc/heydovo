@@ -28,6 +28,12 @@ const location: Out<"getVendor">["locations"][number] = {
   hours: [{ weekday: 1, opens: "09:00", closes: "20:00" }],
   closures: [],
 };
+const setupView: Out<"getSetup"> = {
+  locationId: sample.locationId,
+  ways: ["pickup", "delivery"],
+  prepMinutes: 20,
+  hours: [{ weekday: 1, opens: "09:00", closes: "18:00" }],
+};
 const vendor: Out<"getVendor"> = {
   vendorId: sample.vendorId,
   kind: "product",
@@ -546,5 +552,65 @@ export const vendorServiceRpcFixtures: RpcFixtures<typeof vendorServiceMethods> 
         { paused: false },
       ],
     },
+  },
+  getSetup: {
+    input: {
+      valid: [{ actor: portalActor }],
+      invalid: [{}, { actor: portalActor, vendorId: sample.vendorId }],
+    },
+    output: {
+      valid: [setupView, { locationId: sample.locationId, ways: [], hours: [] }],
+      invalid: [
+        { ...setupView, ways: ["drive_thru"] },
+        { ...setupView, prepMinutes: 1 },
+        { ...setupView, locationId: undefined },
+      ],
+    },
+  },
+  saveSetup: {
+    input: {
+      valid: [
+        {
+          actor: portalActor,
+          ways: ["pickup", "delivery"],
+          prepMinutes: 20,
+          hours: [{ weekday: 1, opens: "09:00", closes: "18:00" }],
+          idempotencyKey: key,
+        },
+        {
+          actor: portalActor,
+          ways: ["customer_place"],
+          travelRadiusM: 15_000,
+          hours: [{ weekday: 2, opens: "08:00", closes: "23:59" }],
+          idempotencyKey: key,
+        },
+      ],
+      invalid: [
+        { actor: portalActor, ways: [], hours: setupView.hours, idempotencyKey: key },
+        {
+          actor: portalActor,
+          ways: ["pickup", "pickup"],
+          hours: setupView.hours,
+          idempotencyKey: key,
+        },
+        { actor: portalActor, ways: ["pickup"], hours: [], idempotencyKey: key },
+        { actor: portalActor, ways: ["pickup"], hours: setupView.hours },
+        {
+          actor: portalActor,
+          vendorId: sample.vendorId,
+          ways: ["pickup"],
+          hours: setupView.hours,
+          idempotencyKey: key,
+        },
+        {
+          actor: portalActor,
+          ways: ["customer_place"],
+          travelRadiusM: 200_000,
+          hours: setupView.hours,
+          idempotencyKey: key,
+        },
+      ],
+    },
+    output: { valid: [setupView], invalid: [{ ...setupView, hours: undefined }] },
   },
 };

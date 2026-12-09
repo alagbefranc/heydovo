@@ -3,8 +3,8 @@ import { type Page, expect, test } from "@playwright/test";
 import { expectAccessible, expectNoBlue, expectNoCspViolations, watchCsp } from "../e2e/helpers";
 import { MESSAGES, fill } from "../src/lib/i18n";
 import { portalOf } from "../src/lib/setup";
-import { timeLabel } from "../src/lib/steps";
-import { seedVendorPerson } from "./db";
+import { defaultWhere, timeLabel } from "../src/lib/steps";
+import { seedVendorPerson, sql } from "./db";
 import { expectScreenFits } from "./fits";
 import { asOwnClient, signedIn } from "./stack";
 
@@ -12,12 +12,16 @@ import { asOwnClient, signedIn } from "./stack";
  * Get started steps 2 to 4 on the real stack (D-189): a store under review of each niche signs in,
  * opens "Where and when" from Get started, fills both screens, then the catalogue, then sees the
  * payouts step; every screen fits 1440×900 and 390×844 with the footer last, passes axe and shows no
- * blue, in English (and the appointments run in French). Steps 2 and 3 have no route an applicant
- * can use yet, so nothing is sent: the answers are kept on this device and Get started says so.
+ * blue, in English (and the appointments run in French). Step 2 is saved to the store through the
+ * real gateway and vendor-service (D-191: the row checked in Postgres, the form read back after a
+ * reload, the device copy gone); step 3 has no route an applicant can use yet, so it is kept on
+ * this device and Get started says so.
  * With E2E_SHOTS_DIR set (a folder outside the repo) each screen is also photographed.
  */
 
 test.skip(process.env["E2E_REAL_SKIP"] !== undefined, process.env["E2E_REAL_SKIP"] ?? "");
+// Five screens checked with axe each, a save, Postgres reads and a reload: past the suite's 90 s.
+test.setTimeout(180_000);
 
 test.beforeEach(async ({ context }, info) => {
   await asOwnClient(context, info.testId);
@@ -72,7 +76,7 @@ for (const run of RUNS) {
         fullPage,
       });
     };
-    // Nothing but the niche's read is sent while steps 2 to 4 have no route (D-189).
+    // Besides the niche's read, only step 2's read and save are sent (D-189, D-191).
     const sent: string[] = [];
     page.on("request", (r) => {
       const path = new URL(r.url()).pathname;
@@ -84,15 +88,13 @@ for (const run of RUNS) {
       await expectNoBlue(page);
     };
 
-    await signedIn(
-      context,
-      await seedVendorPerson({
-        storeName: run.name,
-        status: "under_review",
-        kind: run.kind,
-        category: run.category,
-      }),
-    );
+    const person = await seedVendorPerson({
+      storeName: run.name,
+      status: "under_review",
+      kind: run.kind,
+      category: run.category,
+    });
+    await signedIn(context, person);
     await page.goto(`/${run.lang}`);
     // "Where and when" is the one next step, its pill in lime.
     await page.getByRole("link", { name: t.cta_where }).click({ timeout: 30_000 });
@@ -150,21 +152,58 @@ for (const run of RUNS) {
     await expect(page.getByRole("checkbox", { name: t.day_0 })).toBeChecked();
     await page.getByRole("button", { name: t.next }).click();
 
-    // Kept on this device, and the success screen says so; the next step is the catalogue.
-    await expect(page.getByRole("heading", { level: 1, name: t.savedTitle })).toBeVisible();
-    await expect(page.getByText(t.savedToast, { exact: true })).toBeVisible();
-    const where = await page.evaluate(() => localStorage.getItem("vp-draft-where"));
-    expect(JSON.parse(where ?? "{}")).toMatchObject({
-      ways: [portal.ways[0]],
-      hours: expect.arrayContaining([
-        { weekday: 1, open: true, opens: "09:00", closes: "17:00" },
-        { weekday: 0, open: true, opens: "09:00", closes: "18:00" },
-      ]),
+    // Saved to the store (D-191): the success screen and its toast; the row in Postgres as
+    // saveSetup wrote it, for the session's store; nothing left on this device.
+    await expect(page.getByRole("heading", { level: 1, name: t.doneTitle })).toBeVisible({
+      timeout: 30_000,
     });
+    await expect(page.getByText(t.where_toast, { exact: true })).toBeVisible();
+    expect(await page.evaluate(() => localStorage.getItem("vp-draft-where"))).toBeNull();
+    const way = portal.ways[0];
+    const base = defaultWhere(portal);
+    expect(
+      sql(`select pickup_enabled, delivery_enabled, service_places, prep_minutes, travel_radius_m
+             from vendors.vendor_locations where vendor_id = '${person.vendorId}'`),
+    ).toBe(
+      [
+        way === "pickup" ? "t" : "f",
+        way === "delivery" ? "t" : "f",
+        way === "yours" ? "{vendor_place}" : way === "theirs" ? "{customer_place}" : "{}",
+        portal.prep ? String(base.prepMinutes) : "",
+        way === "theirs" ? String(base.travelKm * 1000) : "",
+      ].join("|"),
+    );
+    expect(
+      sql(`select string_agg(h.weekday || ' ' || to_char(h.opens, 'HH24:MI') || '-' ||
+                  to_char(h.closes, 'HH24:MI'), ',' order by h.weekday)
+             from vendors.vendor_hours h join vendors.vendor_locations l on l.id = h.location_id
+            where l.vendor_id = '${person.vendorId}'`),
+    ).toBe(
+      "0 09:00-18:00,1 09:00-17:00,2 09:00-18:00,3 09:00-18:00,4 09:00-18:00,5 09:00-18:00,6 09:00-18:00",
+    );
     await expectAccessible(page);
     await expectNoBlue(page);
     await shot("2-done");
-    await page.getByRole("link", { name: t[portal.copy.catalogue.cta] }).click();
+
+    // A reload opens the form on the store's answer, with the note that it is saved.
+    await page.reload();
+    await expect(page.getByRole("heading", { level: 1, name: t[portal.waysTitle] })).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect(page.getByText(t.where_on_store)).toBeVisible();
+    for (const w of portal.ways) {
+      await expect(page.getByRole("switch", { name: t[`way_${w}`] })).toBeChecked({
+        checked: w === way,
+      });
+    }
+    await check();
+    await shot("2a-saved");
+    await page.getByRole("button", { name: t.next }).click();
+    await expect(page.getByRole("checkbox", { name: t.day_0 })).toBeChecked();
+    await expect(page.getByRole("combobox", { name: monday })).toContainText(
+      timeLabel(run.lang, "17:00"),
+    );
+    await page.goto(`/${run.lang}/setup/catalogue`);
 
     // 3: the catalogue; Next with nothing added, then a wrong price, then two items, one removed.
     await expect(
@@ -221,19 +260,22 @@ for (const run of RUNS) {
     await check();
     await shot("4");
 
-    // Home: steps 2 and 3 kept on this device (not done), payouts the one next step.
+    // Home: step 2 done from the store's answer, step 3 kept on this device, payouts next.
     await page.getByRole("link", { name: t.back }).click();
-    await expect(page.getByText(fill(t.progressDone, { done: "1", total: "4" }))).toBeVisible({
+    await expect(page.getByText(fill(t.progressDone, { done: "2", total: "4" }))).toBeVisible({
       timeout: 30_000,
     });
-    await expect(page.getByText(t.savedCard, { exact: true })).toHaveCount(2);
-    await expect(page.getByRole("link", { name: t.cta_edit })).toHaveCount(2);
+    await expect(page.getByText(t.savedCard, { exact: true })).toHaveCount(1);
+    await expect(page.getByRole("link", { name: t.cta_edit })).toHaveCount(1);
     await expect(page.getByRole("link", { name: t.cta_payouts })).toBeVisible();
     await expect(page.getByText(t.nextStep)).toHaveCount(1);
     await expectAccessible(page);
     await expectNoBlue(page);
     await shot("home", true);
-    expect(sent).toEqual([]);
+    // One save; reads of getSetup only otherwise; nothing for the catalogue or payouts.
+    expect(sent.filter((p) => p !== "/api/vendor-service/getSetup")).toEqual([
+      "/api/vendor-service/saveSetup",
+    ]);
     await expectNoCspViolations(page, csp);
   });
 }

@@ -4,7 +4,9 @@ import type { KnownErrorCode } from "@heydovo/contracts";
 import { AppError } from "./lib/errors";
 import {
   confirmStaffPhone,
+  getSetup,
   getUploadUrl,
+  saveSetup,
   setPaused,
   startStaffPhoneVerification,
   updateProfile,
@@ -63,6 +65,8 @@ const METHODS: Record<Method, Work> = {
   startStaffPhoneVerification,
   confirmStaffPhone,
   getAlertRecipients,
+  getSetup,
+  saveSetup,
   pauseLocation: (deps, input: Parameters<typeof setPaused>[1], correlationId) =>
     setPaused(deps, input, true, correlationId),
   resumeLocation: (deps, input: Parameters<typeof setPaused>[1], correlationId) =>

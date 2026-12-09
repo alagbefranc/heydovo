@@ -1558,25 +1558,17 @@
     text-wrap: pretty;
   }
 
-  /* The toast: a dark pill, bottom centre, a check and the past-tense line (lifts: it floats). */
+  /* The toast: Astryx's Toast (its inverted surface, dismiss and announcement), placed bottom
+     centre; this wrapper only positions it and brings it in. */
   .vp-toast {
     position: fixed;
     bottom: max(24px, env(safe-area-inset-bottom, 0px));
     left: 50%;
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    margin: 0;
-    padding: 12px 20px;
-    border-radius: var(--radius-pill);
-    background: var(--color-ink);
-    color: var(--color-on-dark);
-    font-size: 1rem;
-    line-height: 22px;
-    box-shadow: var(--shadow-med);
+    z-index: 10;
+    width: max-content;
+    max-width: calc(100vw - 32px);
     transform: translateX(-50%);
     animation: vp-toast 0.4s var(--vp-ease) both;
-    white-space: nowrap;
   }
 
   @keyframes vp-toast {

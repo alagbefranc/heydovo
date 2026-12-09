@@ -89,6 +89,9 @@ export const API_ROUTES: ReadonlySet<string> = new Set([
   "/api/vendor-service/getVendor",
   "/api/vendor-service/getApplication",
   "/api/vendor-service/apply",
+  // Get started step 2 (D-191): the gateway takes the store from the session.
+  "/api/vendor-service/getSetup",
+  "/api/vendor-service/saveSetup",
 ]);
 /** The page's Turnstile token for the gateway (packages/contracts WEB_API.headers.turnstile). */
 const TURNSTILE_HEADER = "x-turnstile-token";

@@ -24,7 +24,7 @@ import {
   setupSteps,
   type StepId,
 } from "../lib/setup";
-import { savedSteps } from "../lib/steps";
+import { savedSteps, whereFromSetup } from "../lib/steps";
 import { type StoreSummary, readVendor } from "../lib/vendor";
 import { takeWelcome } from "../lib/welcome";
 import { BookingsSoon, GetStarted } from "./GetStarted";
@@ -53,6 +53,7 @@ export function Landing({ lang }: { lang: Lang }): ReactNode {
   const t = MESSAGES[lang];
   const [view, setView] = useState<View>({ kind: "loading" });
   const [welcome, setWelcome] = useState(false);
+  const [stored, setStored] = useState<ReadonlySet<StepId>>(new Set());
 
   useEffect(() => {
     setWelcome(takeWelcome(window.sessionStorage));
@@ -66,6 +67,14 @@ export function Landing({ lang }: { lang: Lang }): ReactNode {
     const answer = await post("/api/vendor-service/getVendor");
     if (answer.ok) {
       const store = readVendor(answer.body);
+      // Step 2 from the store itself (D-191): applied and under review only; any failure leaves
+      // the card to what this device kept.
+      if (store?.status === "applied" || store?.status === "under_review") {
+        const setup = await post("/api/vendor-service/getSetup", {}, { background: true });
+        const has =
+          setup.ok && whereFromSetup(setup.body, portalOf(groupOf(store.categories))) !== undefined;
+        setStored(new Set(has ? (["where"] as const) : []));
+      }
       setView(
         store === undefined
           ? { kind: "failed" }
@@ -113,7 +122,7 @@ export function Landing({ lang }: { lang: Lang }): ReactNode {
   }, []);
   const group =
     source?.kind === "vendor" ? (groupOf(source.store.categories) ?? remembered) : remembered;
-  const steps = before ? setupSteps(source, group, saved) : undefined;
+  const steps = before ? setupSteps(source, group, saved, stored) : undefined;
   const setup =
     steps === undefined
       ? undefined
@@ -164,6 +173,7 @@ export function Landing({ lang }: { lang: Lang }): ReactNode {
             group={group}
             storeName={source.kind === "vendor" ? source.store.name : undefined}
             saved={saved}
+            stored={stored}
           />
         ) : source.kind === "vendor" ? (
           <Store lang={lang} store={source.store} group={group} welcome={welcome} />

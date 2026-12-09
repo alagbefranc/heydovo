@@ -4,7 +4,10 @@ import * as db from "../src/db";
 import { areaWkt, contextOf, postgresStore, postgresTx, withActor } from "../src/db";
 import type { Connection } from "../src/db";
 import { uuidv7 } from "../src/lib/ids";
-import pgtap from "../../../infra/db/tests/25_vendors.sql?raw";
+import pgtap25 from "../../../infra/db/tests/25_vendors.sql?raw";
+import pgtap45 from "../../../infra/db/tests/45_vendors_setup.sql?raw";
+
+const pgtap = pgtap25 + pgtap45;
 
 interface Recorded {
   text: string;
@@ -34,7 +37,7 @@ const STATEMENTS = Object.entries(db as Record<string, unknown>).filter(
 );
 
 describe("the data module", () => {
-  it("pgTAP 25 runs every statement verbatim as svc_vendor_app", () => {
+  it("pgTAP 25 and 45 run every statement verbatim as svc_vendor_app", () => {
     expect(STATEMENTS.length).toBeGreaterThan(40);
     for (const [name, sql] of STATEMENTS) {
       expect(pgtap.includes(`$sql$${sql}$sql$`), name).toBe(true);

@@ -107,6 +107,12 @@ export class VendorPortalApi extends WorkerEntrypoint<Env> {
   resumeLocation(input: unknown, meta: unknown) {
     return via(this.env, "resumeLocation")(input, meta);
   }
+  getSetup(input: unknown, meta: unknown) {
+    return via(this.env, "getSetup")(input, meta);
+  }
+  saveSetup(input: unknown, meta: unknown) {
+    return via(this.env, "saveSetup")(input, meta);
+  }
 }
 
 export class CatalogueApi extends WorkerEntrypoint<Env> {

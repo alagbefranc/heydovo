@@ -1,8 +1,9 @@
 /**
- * Get started steps 2 to 4 (D-180, D-189): pure, so the checks are tested without a page. Steps 2
- * and 3 have no route an applicant can use yet (docs/PENDING.md), so their answers are checked
- * here and kept on this device (`localStorage`, `vp-draft-*`) until the routes open; step 4 waits
- * for the payout link to work end to end.
+ * Get started steps 2 to 4 (D-180, D-189, D-191): pure, so the checks are tested without a page.
+ * Step 2 is saved to the store through vendor-service `saveSetup` and read back with `getSetup`
+ * (D-191); a form that could not be saved, and step 3 (no route an applicant can use yet,
+ * docs/PENDING.md), are kept on this device (`localStorage`, `vp-draft-*`); step 4 waits for the
+ * payout link to work end to end.
  */
 import type { Lang, Messages } from "./i18n";
 import { MESSAGES } from "./i18n";
@@ -158,6 +159,11 @@ export function saveDraft<K extends keyof Drafts>(
   storage.setItem(KEY[kind], JSON.stringify(draft));
 }
 
+/** Forgets a draft once the store has the step (D-191). */
+export function dropDraft(storage: Pick<Storage, "removeItem">, kind: keyof Drafts): void {
+  storage.removeItem(KEY[kind]);
+}
+
 const isTime = (v: unknown) => typeof v === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
 const isInt = (v: unknown) => Number.isInteger(v);
 
@@ -219,4 +225,64 @@ export function savedSteps(storage: Pick<Storage, "getItem">): Set<StepId> {
   return new Set(
     (["where", "catalogue"] as const).filter((kind) => loadDraft(storage, kind) !== undefined),
   );
+}
+
+/** The form's ways and the contract's (vendor-service `SetupWay`, D-191). */
+const TO_SERVER = {
+  pickup: "pickup",
+  delivery: "delivery",
+  yours: "vendor_place",
+  theirs: "customer_place",
+} as const satisfies Record<Way, string>;
+const FROM_SERVER = new Map<string, Way>(
+  Object.entries(TO_SERVER).map(([form, server]) => [server, form as Way]),
+);
+
+/** Step 2 as vendor-service `saveSetup`'s body; the store comes from the session, never from here. */
+export function setupBody(draft: WhereDraft, portal: Portal, idempotencyKey: string) {
+  const ways = draft.ways.filter((w) => portal.ways.includes(w));
+  return {
+    ways: ways.map((w) => TO_SERVER[w]),
+    ...(portal.prep ? { prepMinutes: draft.prepMinutes } : {}),
+    ...(ways.includes("theirs") ? { travelRadiusM: draft.travelKm * 1000 } : {}),
+    hours: draft.hours
+      .filter((h) => h.open)
+      .map(({ weekday, opens, closes }) => ({ weekday, opens, closes })),
+    idempotencyKey,
+  };
+}
+
+/**
+ * `getSetup`'s answer as the form, read as untrusted: undefined when nothing is saved yet (no
+ * hours) or the answer is not one it can read. A day with two ranges shows its first.
+ */
+export function whereFromSetup(answer: unknown, portal: Portal): WhereDraft | undefined {
+  if (typeof answer !== "object" || answer === null) return undefined;
+  const { ways, hours, prepMinutes, travelRadiusM } = answer as Record<string, unknown>;
+  if (!Array.isArray(ways) || !Array.isArray(hours) || hours.length === 0) return undefined;
+  const formWays = ways.map((w) => FROM_SERVER.get(String(w)));
+  const rows = hours as Record<string, unknown>[];
+  const readable =
+    formWays.every((w) => w !== undefined) &&
+    rows.every(
+      (h) =>
+        isInt(h["weekday"]) &&
+        (h["weekday"] as number) >= 0 &&
+        (h["weekday"] as number) <= 6 &&
+        isTime(h["opens"]) &&
+        isTime(h["closes"]),
+    );
+  if (!readable) return undefined;
+  const base = defaultWhere(portal);
+  return {
+    ways: portal.ways.filter((w) => formWays.includes(w)),
+    prepMinutes: isInt(prepMinutes) ? (prepMinutes as number) : base.prepMinutes,
+    travelKm: isInt(travelRadiusM) ? Math.round((travelRadiusM as number) / 1000) : base.travelKm,
+    hours: base.hours.map((day) => {
+      const saved = rows.find((h) => h["weekday"] === day.weekday);
+      return saved === undefined
+        ? { ...day, open: false }
+        : { ...day, open: true, opens: String(saved["opens"]), closes: String(saved["closes"]) };
+    }),
+  };
 }
