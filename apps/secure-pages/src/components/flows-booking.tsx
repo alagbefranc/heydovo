@@ -1,7 +1,7 @@
 "use client";
 
 import { AlertDialog } from "@astryxdesign/core/AlertDialog";
-import { Text } from "@astryxdesign/core/Text";
+import { Heading, Text } from "@astryxdesign/core/Text";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { type Output, newIdempotencyKey } from "../lib/api";
@@ -157,7 +157,9 @@ export function FinalPriceFlow(): ReactNode {
       >
         <section className="sp-summary" aria-label={t.finalWork}>
           <div className="sp-summary__head">
-            <h2 className="sp-summary__store">{quote.serviceName}</h2>
+            <Heading level={2} className="sp-summary__store">
+              {quote.serviceName}
+            </Heading>
             {quote.work === undefined ? null : (
               <Text as="p" color="secondary" className="sp-summary__meta sp-work">
                 {quote.work}

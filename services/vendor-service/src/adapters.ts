@@ -106,6 +106,17 @@ export interface DocsCopies {
 /** The R2 `docs` bucket's originals and r2-backup's copies (D-061). */
 export function r2Docs(bucket: R2Bucket, copies: DocsCopies): DocsStorage {
   return {
+    async put(key, bytes, file) {
+      // No file name, no custom metadata: only the type, which getDocumentFile reads from the row.
+      await bucket.put(key, bytes, {
+        httpMetadata: { contentType: file.contentType },
+        sha256: file.sha256,
+      });
+    },
+    async get(key) {
+      const object = await bucket.get(key);
+      return object === null ? undefined : new Uint8Array(await object.arrayBuffer());
+    },
     async deleteOriginals(keys) {
       for (let i = 0; i < keys.length; i += 1000) await bucket.delete(keys.slice(i, i + 1000));
     },

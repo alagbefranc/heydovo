@@ -131,6 +131,17 @@ export interface DocumentRow {
   createdAt: Date;
 }
 
+/** A document whose file this service stored itself (D-194). */
+export interface DocumentFileRow {
+  id: string;
+  vendorId: string;
+  kind: DocKind;
+  r2Key: string;
+  contentType: string;
+  sizeBytes: number;
+  sha256: string;
+}
+
 export interface StaffRow {
   id: string;
   vendorId: string;
@@ -215,6 +226,10 @@ export interface Tx {
   documentKeys(vendorId: string): Promise<string[]>;
   document(id: string, lock?: boolean): Promise<DocumentRow | undefined>;
   insertDocument(row: DocumentRow): Promise<void>;
+  /** A `pending` row for a file already stored through the R2 binding (D-194), with its SHA-256. */
+  insertUpload(row: DocumentRow & { sha256: string }): Promise<void>;
+  /** A document with a stored file (a SHA-256), as RLS lets the actor see it (D-194). */
+  documentFile(id: string): Promise<DocumentFileRow | undefined>;
   /** Writes status, reason, review and reminder back. */
   saveDocument(row: DocumentRow): Promise<void>;
   /** Approved documents expiring on or before `until` ("YYYY-MM-DD"), oldest first, at most 200. */

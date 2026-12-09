@@ -5,7 +5,7 @@ import { emit, keyedWrite } from "./deps";
 import type { Deps } from "./deps";
 import { uuidv7 } from "./lib/ids";
 import { refuse } from "./refuse";
-import { dayOf, emitUpdated, looksLikeLink } from "./shared";
+import { dayOf, emitUpdated, looksLikeLink, readFile } from "./shared";
 import type { Actor, Tx, VendorRow } from "./store";
 
 /**
@@ -45,6 +45,21 @@ async function coveredCategories(tx: Tx, vendor: VendorRow, today: string) {
       .filter((r) => r.category === undefined || r.category === c.category)
       .every((r) => has(r.docKind)),
   }));
+}
+
+/**
+ * A document's file for staff review (D-194), read back through the binding. Only ops and owner
+ * staff (as RLS allows them the row); any other role is NOT_FOUND.
+ */
+export async function getStaffDocumentFile(
+  deps: Deps,
+  input: { actor: StaffActor; documentId: string },
+): Promise<unknown> {
+  if (input.actor.role !== "ops" && input.actor.role !== "owner") throw refuse("NOT_FOUND");
+  return readFile(
+    deps,
+    await deps.store.tx(asDb(input.actor), (tx) => tx.documentFile(input.documentId)),
+  );
 }
 
 export async function reviewDocument(

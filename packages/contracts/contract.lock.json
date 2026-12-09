@@ -889,11 +889,15 @@
   },
   "rpc:vendor-service.getApplicationUploadUrl@1": {
     "status": "draft",
-    "fingerprint": "cfcf7cc435e886d8"
+    "fingerprint": "5b7395fbf202670d"
   },
   "rpc:vendor-service.getAvailability@1": {
     "status": "draft",
     "fingerprint": "3f4db863e71cba6e"
+  },
+  "rpc:vendor-service.getDocumentFile@1": {
+    "status": "draft",
+    "fingerprint": "b79d3e461de9bc2e"
   },
   "rpc:vendor-service.getPayoutAccount@1": {
     "status": "draft",
@@ -917,7 +921,7 @@
   },
   "rpc:vendor-service.getUploadUrl@1": {
     "status": "draft",
-    "fingerprint": "e5049e0389a72e23"
+    "fingerprint": "84a0a43451549bb9"
   },
   "rpc:vendor-service.getVendor@1": {
     "status": "draft",
@@ -962,6 +966,14 @@
   "rpc:vendor-service.updateProfile@1": {
     "status": "draft",
     "fingerprint": "e25df55016a61889"
+  },
+  "rpc:vendor-service.uploadApplicationDocument@1": {
+    "status": "draft",
+    "fingerprint": "f39bcfcbe8d8609e"
+  },
+  "rpc:vendor-service.uploadDocument@1": {
+    "status": "draft",
+    "fingerprint": "6b409342fefbb95c"
   },
   "rpc:wallet-payments-service.capture@1": {
     "status": "draft",

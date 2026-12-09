@@ -261,6 +261,7 @@ describe("what a browser can reach", () => {
       "vendor-service.apply",
       "vendor-service.getApplication",
       "vendor-service.getApplicationUploadUrl",
+      "vendor-service.uploadApplicationDocument",
     ]);
     const onboarding = webFacing
       .filter(
@@ -269,14 +270,22 @@ describe("what a browser can reach", () => {
       .map((def) => def.id);
     expect(onboarding.sort()).toEqual([
       "vendor-service.confirmStaffPhone",
+      "vendor-service.getDocumentFile",
       "vendor-service.getSetup",
       "vendor-service.getUploadUrl",
       "vendor-service.getVendor",
       "vendor-service.saveSetup",
       "vendor-service.startStaffPhoneVerification",
       "vendor-service.updateProfile",
+      "vendor-service.uploadDocument",
       "wallet-payments-service.createConnectOnboardingLink",
     ]);
+    // D-194: a document upload is the owner's alone and strictly limited, on both doors.
+    for (const name of ["uploadDocument", "uploadApplicationDocument"] as const) {
+      expect(RPC["vendor-service"][name].web?.rateLimit, name).toBe("strict");
+    }
+    const upload = RPC["vendor-service"].uploadDocument.web?.proof;
+    expect(upload?.kind === "vendor_session" ? upload.roles : []).toEqual(["owner"]);
     const apply = RPC["vendor-service"].apply.web;
     expect(apply?.turnstile).toBe(true);
     expect(apply?.rateLimit).toBe("signup");
@@ -442,6 +451,7 @@ describe("what a browser can reach", () => {
         "vendor-service.confirmStaffPhone <- vendor-portal",
         "vendor-service.getApplication <- vendor-portal",
         "vendor-service.getApplicationUploadUrl <- vendor-portal",
+        "vendor-service.getDocumentFile <- vendor-portal",
         "vendor-service.getSetup <- vendor-portal",
         "vendor-service.getUploadUrl <- vendor-portal",
         "vendor-service.getVendor <- vendor-portal",
@@ -450,6 +460,8 @@ describe("what a browser can reach", () => {
         "vendor-service.saveSetup <- vendor-portal",
         "vendor-service.startStaffPhoneVerification <- vendor-portal",
         "vendor-service.updateProfile <- vendor-portal",
+        "vendor-service.uploadApplicationDocument <- vendor-portal",
+        "vendor-service.uploadDocument <- vendor-portal",
         "wallet-payments-service.closeWallet <- secure-pages",
         "wallet-payments-service.createConnectOnboardingLink <- vendor-portal",
         "wallet-payments-service.createTopUpLink <- secure-pages",
@@ -531,6 +543,9 @@ describe("what a page gets back, and the web API's shape (D-080)", () => {
       (def) => def.id,
     );
     expect(deprecated.sort()).toEqual([
+      // D-194: uploads go to vendor-service through its R2 binding; the presigned URLs never came.
+      "vendor-service.getApplicationUploadUrl",
+      "vendor-service.getUploadUrl",
       "wallet-payments-service.closeWallet",
       "wallet-payments-service.createTopUpLink",
       "wallet-payments-service.getBalance",

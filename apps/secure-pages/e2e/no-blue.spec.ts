@@ -112,6 +112,16 @@ test.describe("no blue (D-178)", () => {
     await page.getByRole("button", { name: en.finalDecline, exact: true }).click();
     await expect(page.getByRole("alertdialog")).toBeVisible();
     await expectNoBlueWhileTabbing(page);
+    // The backdrop is the ink, see-through: never Astryx's blue-tinted navy (D-192; CRAFT_RULES T4,
+    // greys never blue). The page-wide check reads no pseudo-element, so this one reads it.
+    const backdrop = await page
+      .locator("dialog[open]")
+      .evaluate((el) => getComputedStyle(el, "::backdrop").backgroundColor);
+    // rgb() or, for a color-mix, color(srgb r g b / a) in 0 to 1: either way blue never above red
+    // or green.
+    const [r, g, b] = (backdrop.match(/[\d.]+/g) ?? []).map(Number);
+    expect(backdrop, backdrop).toMatch(/^(rgba?\(|color\(srgb )/);
+    expect(b ?? 255, backdrop).toBeLessThanOrEqual(Math.min(r ?? 0, g ?? 0));
   });
 
   test("the Vault: no blue, and its text actions never underline", async ({ page, isMobile }) => {

@@ -1,5 +1,8 @@
 "use client";
 
+import { EmptyState } from "@astryxdesign/core/EmptyState";
+import { List, ListItem } from "@astryxdesign/core/List";
+import { Text } from "@astryxdesign/core/Text";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { type Output, newIdempotencyKey } from "../lib/api";
@@ -204,39 +207,49 @@ export function ClientsFlow(): ReactNode {
   return (
     <Screen title={t.clientsTitle} lede={t.clientsBody} art="ask">
       {clients.length === 0 ? (
-        <p className="sp-hint">{t.clientsEmpty}</p>
+        <EmptyState title={t.clientsEmpty} headingLevel={2} isCompact className="sp-empty" />
       ) : (
-        <ul className="sp-clients">
+        <List density="balanced" edge="flush" className="sp-clients">
           {clients.map((c) => (
-            <li key={c.clientId} className="sp-client">
-              <p className="sp-client__name">{c.clientName}</p>
-              <p className="sp-hint">
-                {c.scopes
-                  .map((s) => (s === "read" ? t.clientsScopeRead : t.clientsScopeOrder))
-                  .join(" · ")}
-                {" · "}
-                {fill(t.clientsLinked, { date: date(c.linkedAt) })}
-              </p>
-              <QuietButton
-                label={fill(t.clientsUnlink, { name: c.clientName })}
-                destructive
-                disabled={busy}
-                onClick={() =>
-                  void run(
-                    () =>
-                      api.call("unlinkClient", {
-                        clientId: c.clientId,
-                        idempotencyKey: unlinkKey(c.clientId),
-                      }),
-                    () => {
-                      setClients((list) => (list ?? []).filter((x) => x.clientId !== c.clientId));
-                    },
-                  )
-                }
-              />
-            </li>
+            <ListItem
+              key={c.clientId}
+              className="sp-client"
+              label={<span className="sp-client__name">{c.clientName}</span>}
+              description={
+                <>
+                  <span className="sp-client__scopes">
+                    {c.scopes
+                      .map((s) => (s === "read" ? t.clientsScopeRead : t.clientsScopeOrder))
+                      .join(" · ")}
+                    {" · "}
+                    {fill(t.clientsLinked, { date: date(c.linkedAt) })}
+                  </span>
+                  <span className="sp-client__action">
+                    <QuietButton
+                      label={fill(t.clientsUnlink, { name: c.clientName })}
+                      destructive
+                      disabled={busy}
+                      onClick={() =>
+                        void run(
+                          () =>
+                            api.call("unlinkClient", {
+                              clientId: c.clientId,
+                              idempotencyKey: unlinkKey(c.clientId),
+                            }),
+                          () => {
+                            setClients((list) =>
+                              (list ?? []).filter((x) => x.clientId !== c.clientId),
+                            );
+                          },
+                        )
+                      }
+                    />
+                  </span>
+                </>
+              }
+            />
           ))}
-        </ul>
+        </List>
       )}
     </Screen>
   );
@@ -322,7 +335,9 @@ export function PrivacyFlow(): ReactNode {
           disabled={busy}
         />
       </div>
-      <p className="sp-hint">{t.privacyCorrect}</p>
+      <Text as="p" color="secondary" className="sp-hint">
+        {t.privacyCorrect}
+      </Text>
     </Screen>
   );
 }
