@@ -25,6 +25,8 @@ import {
   type StepId,
 } from "../lib/setup";
 import { readDocuments } from "../lib/documents";
+import { ordersHref } from "../lib/orders";
+import { ORDERS_TEXT } from "../lib/orders-i18n";
 import { savedSteps, whereFromSetup } from "../lib/steps";
 import { type StoreSummary, readVendor } from "../lib/vendor";
 import { takeWelcome } from "../lib/welcome";
@@ -139,6 +141,11 @@ export function Landing({ lang }: { lang: Lang }): ReactNode {
       account={source === undefined ? undefined : account(lang, source)}
       setup={setup}
       menu={portalOf(group).menu}
+      mainHref={ordersHref(lang, {
+        status: source?.kind === "vendor" ? source.store.status : undefined,
+        menu: portalOf(group).menu,
+        kind: source?.kind === "vendor" ? source.store.kind : undefined,
+      })}
     >
       <div className="vp-page">
         {view.kind === "loading" ? <LoadingStore label={t.loading} /> : null}
@@ -218,6 +225,8 @@ function Store({
 }): ReactNode {
   const t = MESSAGES[lang];
   const portal = portalOf(group);
+  const o = ORDERS_TEXT[lang];
+  const ordersAt = ordersHref(lang, { status: store.status, menu: portal.menu, kind: store.kind });
   const live = store.status === "approved" && !store.paused;
   const caution = CAUTION.has(store.status);
   const cautionBody =
@@ -279,13 +288,32 @@ function Store({
           <Heading level={2} id="vp-queue-title" className="vp-section-title">
             {t[portal.menu ?? "queueTitle"]}
           </Heading>
-          <EmptyState
-            className="vp-empty"
-            headingLevel={3}
-            icon={<StudioObject name={portal.niche === "food" ? "takeout-bag" : "grocery-bag"} />}
-            title={t.queueEmptyTitle}
-            description={t.queueEmptyBody}
-          />
+          {ordersAt === undefined ? (
+            <EmptyState
+              className="vp-empty"
+              headingLevel={3}
+              icon={<StudioObject name={portal.niche === "food" ? "takeout-bag" : "grocery-bag"} />}
+              title={t.queueEmptyTitle}
+              description={t.queueEmptyBody}
+            />
+          ) : (
+            <EmptyState
+              className="vp-empty"
+              headingLevel={3}
+              icon={<StudioObject name={portal.niche === "food" ? "takeout-bag" : "grocery-bag"} />}
+              title={o.homeTitle}
+              description={o.homeBody}
+              actions={
+                <Button
+                  className="vp-btn"
+                  label={o.homeOpen}
+                  variant="secondary"
+                  size="lg"
+                  href={ordersAt}
+                />
+              }
+            />
+          )}
         </section>
       )}
     </>

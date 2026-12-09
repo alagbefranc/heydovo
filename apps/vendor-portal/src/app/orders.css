@@ -1,0 +1,181 @@
+/*
+ * The Orders page (D-197), on the packages/ui tokens only, in portal.css's last layer. Shopify's
+ * dated order list on GlossGenius's white page: rows split by hairlines (no cards), the name in
+ * 16/22 semibold, the metadata line 14/20 muted with middle dots, the total right in tabular
+ * figures with its status word under it; the drawer and dialogs are Astryx's, placed here. No
+ * colour literal; no blue (the tokens portal.css points at ink).
+ */
+@layer hd-app {
+  /* The white panel runs to the foot of the screen on a phone too, not only from 1024 px. */
+  .vp-orders {
+    gap: 20px;
+    min-height: 100dvh;
+  }
+
+  .vp-orders__head {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .vp-orders__lead {
+    max-width: 36rem;
+    font-size: 14px;
+    line-height: 20px;
+  }
+
+  /* The four status tabs: Astryx TabList, ink underline, scrolls sideways on a narrow phone. */
+  .vp-orders__tabs {
+    --color-accent: var(--color-ink);
+  }
+
+  .vp-orders__count {
+    display: inline-flex;
+    min-width: 20px;
+    height: 20px;
+    padding-inline: 6px;
+    box-sizing: border-box;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--radius-pill);
+    background: var(--color-ink);
+    color: var(--color-on-dark);
+    font-size: 13px;
+    line-height: 16px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .vp-orders__list {
+    margin-top: 4px;
+  }
+
+  .vp-order {
+    min-height: 72px;
+  }
+
+  .vp-order__name {
+    font-size: 16px;
+    line-height: 22px;
+    font-weight: 600;
+  }
+
+  .vp-order__ref {
+    color: var(--color-text-muted);
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .vp-order__meta {
+    font-size: 14px;
+    line-height: 20px;
+    color: var(--color-text-muted);
+  }
+
+  /* Time to accept: the one thing on a new row that asks for the store, in ink. */
+  .vp-order__due {
+    color: var(--color-ink);
+    font-weight: 600;
+  }
+
+  .vp-order__end {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 4px;
+  }
+
+  .vp-order__total {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* A new order carries an ink bar on its leading edge (GlossGenius's item bar, never a hue). */
+  .vp-order--new {
+    box-shadow: inset 3px 0 0 var(--color-ink);
+  }
+
+  .vp-orders__skeleton {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .vp-sk--row {
+    width: 100%;
+    height: 64px;
+  }
+
+  /* ---- The drawer and the dialogs ---- */
+
+  .vp-drawer__body,
+  .vp-dialog__body {
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+  }
+
+  .vp-dialog__body {
+    gap: 16px;
+  }
+
+  .vp-drawer__section {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .vp-drawer__heading {
+    font-size: 16px;
+    line-height: 22px;
+    font-weight: 600;
+  }
+
+  .vp-qty {
+    min-width: 28px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .vp-drawer__total {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    padding-top: 12px;
+    border-top: 1px solid var(--color-hairline);
+  }
+
+  .vp-drawer__note {
+    font-size: 14px;
+    line-height: 20px;
+  }
+
+  .vp-drawer__actions,
+  .vp-dialog__actions {
+    display: flex;
+    gap: 12px;
+  }
+
+  .vp-drawer__actions > *,
+  .vp-dialog__actions > * {
+    flex: 1;
+  }
+
+  /* The next step first on a phone's thumb row: the primary is the last child on the right on
+     wide screens (secondary left), and on top when stacked. */
+  .vp-drawer__actions {
+    flex-direction: row-reverse;
+  }
+
+  @media (max-width: 479px) {
+    .vp-dialog__actions {
+      flex-direction: column-reverse;
+    }
+  }
+
+  /* On the phone the toast clears the bottom bar. */
+  @media (max-width: 767px) {
+    .vp-toast--over-bar {
+      bottom: calc(88px + env(safe-area-inset-bottom, 0px));
+    }
+  }
+}

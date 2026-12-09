@@ -61,6 +61,12 @@ export interface SeedOptions {
    * but no `vendor_ids` on the sign-in and no staff index row, so only the applicant routes work.
    */
   applicant?: boolean;
+  /**
+   * The owner's locations in the staff index (D-197's real orders runs): order-booking scopes every
+   * vendor read and action to the actor's `locationIds`, and an owner made by `apply` has none
+   * (docs/PENDING.md). True: the store's one location.
+   */
+  ownerAtLocation?: boolean;
 }
 
 export async function seedVendorPerson({
@@ -70,6 +76,7 @@ export async function seedVendorPerson({
   kind = "product",
   category = "groceries",
   applicant = false,
+  ownerAtLocation = false,
 }: SeedOptions = {}): Promise<Person> {
   const admin = process.env["E2E_REAL_AUTH_ADMIN"];
   const token = process.env["E2E_REAL_AUTH_TOKEN"];
@@ -94,6 +101,7 @@ export async function seedVendorPerson({
   const staffId = uuidv7();
   const locationId = uuidv7();
   const name = storeName.replace(/'/g, "''");
+  const ownerLocations = ownerAtLocation ? `{${locationId}}` : "{}";
   sql(`
     insert into vendors.vendors (id, kind, legal_name, display_name, status, status_reason, closed_at)
       values ('${vendorId}', '${kind}', '${name} Inc.', '${name}', '${status}',
@@ -104,12 +112,12 @@ export async function seedVendorPerson({
       values ('${locationId}', '${vendorId}', '1 Main St', null, 'Winnipeg', 'MB', 'R3C 1A1',
               'SRID=4326;POINT(-97.1384 49.9041)', 'America/Winnipeg', true, true, 8000);
     insert into vendors.vendor_staff (id, vendor_id, auth_user_id, role, location_ids)
-      values ('${staffId}', '${vendorId}', '${userId}', 'owner', '{}');
+      values ('${staffId}', '${vendorId}', '${userId}', 'owner', '${ownerLocations}');
     ${
       applicant
         ? ""
         : `insert into authsec.vendor_staff_index (auth_user_id, vendor_id, staff_id, role, location_ids)
-             values ('${userId}', '${vendorId}', '${staffId}', 'owner', '{}');`
+             values ('${userId}', '${vendorId}', '${staffId}', 'owner', '${ownerLocations}');`
     }
     insert into authsec.vendor_status_cache (vendor_id, status, status_at, event_id)
       values ('${vendorId}', '${status}', now(), '${uuidv7()}');
@@ -120,7 +128,119 @@ export async function seedVendorPerson({
              values ('${uuidv7()}', '${userId}', 'Authenticator', 'totp', 'verified', now(), now(), '${secret}');`
     }
   `);
+  return { email, password, secret, userId, vendorId, locationId };
+}
+
+/**
+ * Another person on a store's team (owner, manager or staff) at the given locations: a sign-in
+ * with an authenticator and the two staff rows (vendor-service's and auth-security's index), as
+ * vendor-service's team events would write them.
+ */
+export async function seedTeamMember(
+  vendorId: string,
+  role: "manager" | "staff",
+  locationIds: readonly string[],
+): Promise<Person> {
+  const admin = process.env["E2E_REAL_AUTH_ADMIN"];
+  const token = process.env["E2E_REAL_AUTH_TOKEN"];
+  if (admin === undefined || token === undefined) throw new Error("no Supabase Auth");
+  const email = `${role}-${randomBytes(4).toString("hex")}@example.com`;
+  const password = randomBytes(18).toString("base64url");
+  const res = await fetch(`${admin}/admin/users`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify({
+      email,
+      password,
+      email_confirm: true,
+      app_metadata: { vendor_ids: [vendorId], vendor_role: role },
+    }),
+  });
+  if (!res.ok)
+    throw new Error(`creating a test sign-in answered ${String(res.status)} ${await res.text()}`);
+  const userId = ((await res.json()) as { id: string }).id;
+  const secret = base32Secret();
+  const staffId = uuidv7();
+  const locations = `{${locationIds.join(",")}}`;
+  sql(`
+    insert into vendors.vendor_staff (id, vendor_id, auth_user_id, role, location_ids)
+      values ('${staffId}', '${vendorId}', '${userId}', '${role}', '${locations}');
+    insert into authsec.vendor_staff_index (auth_user_id, vendor_id, staff_id, role, location_ids)
+      values ('${userId}', '${vendorId}', '${staffId}', '${role}', '${locations}');
+    insert into auth.mfa_factors (id, user_id, friendly_name, factor_type, status, created_at, updated_at, secret)
+      values ('${uuidv7()}', '${userId}', 'Authenticator', 'totp', 'verified', now(), now(), '${secret}');
+  `);
   return { email, password, secret, userId, vendorId };
+}
+
+/** A second location of a store (a staff member's place elsewhere). */
+export function seedLocation(vendorId: string): string {
+  const id = uuidv7();
+  sql(`insert into vendors.vendor_locations (id, vendor_id, line1, line2, city, province,
+         postal_code, geom, timezone, pickup_enabled, delivery_enabled, delivery_radius_m)
+       values ('${id}', '${vendorId}', '9 Side St', null, 'Winnipeg', 'MB', 'R3C 1A2',
+               'SRID=4326;POINT(-97.1400 49.9050)', 'America/Winnipeg', true, true, 8000);`);
+  return id;
+}
+
+export interface SeededOrder {
+  orderId: string;
+  ref: string;
+}
+
+/**
+ * A paid order waiting for the store (CONFIRMED, an hour to accept), as order-booking writes one
+ * after the customer's payment: two lines, totals that hold 0029's checks, no customer data
+ * beyond a made-up user id. Pickup has no delivery fee (0029 `orders_pickup_fee`).
+ */
+export function seedOrder(
+  vendorId: string,
+  locationId: string,
+  fulfilment: "pickup" | "delivery" = "pickup",
+): SeededOrder {
+  const orderId = uuidv7();
+  const ref = `D${String(randomInt(100_000, 999_999))}`;
+  const items = 2 * 899 + 1250;
+  const delivery = fulfilment === "delivery" ? 799 : 0;
+  const deliveryTax = fulfilment === "delivery" ? 96 : 0;
+  const feesTax = 30 + deliveryTax;
+  const total = items + feesTax + delivery + 250;
+  sql(`
+    insert into orders.orders (id, ref, user_id, vendor_id, vendor_name, location_id, fulfilment,
+      status, items_subtotal_cents, items_tax_cents, fees_tax_cents, tax_cents, delivery_fee_cents,
+      delivery_fee_tax_cents, service_fee_cents, total_cents, commission_bps, province,
+      summary_hash, summary_shown_at, payment_plan, accept_deadline, idempotency_key,
+      correlation_id, created_at, updated_at)
+    values ('${orderId}', '${ref}', '${uuidv7()}', '${vendorId}', 'Test store', '${locationId}',
+      '${fulfilment}', 'CONFIRMED', ${String(items)}, 0, ${String(feesTax)}, ${String(feesTax)},
+      ${String(delivery)}, ${String(deliveryTax)}, 250, ${String(total)}, 500, 'MB',
+      '${"a".repeat(64)}', now(), '{"walletCents":0,"linkCents":${String(total)}}',
+      now() + interval '1 hour', 'e2e-${orderId}', '${uuidv7()}', now(), now());
+    insert into orders.order_items (order_id, position, id, product_id, name_snapshot, qty,
+      unit_price_cents, tax_category, tax_cents, status)
+    values ('${orderId}', 0, '${uuidv7()}', '${uuidv7()}', 'Palm oil 1L', 2, 899, 'grocery', 0, 'ok'),
+      ('${orderId}', 1, '${uuidv7()}', '${uuidv7()}', 'Puna yam', 1, 1250, 'grocery', 0, 'ok');
+  `);
+  return { orderId, ref };
+}
+
+/** The order's status and whether it holds a pickup code's hash, as order-booking left them. */
+export function orderRow(orderId: string): { status: string; hasCode: boolean } {
+  const [status = "", code = ""] = sql(
+    `select status, pickup_code_hash is not null from orders.orders where id = '${orderId}'`,
+  ).split("|");
+  return { status, hasCode: code === "t" };
+}
+
+/**
+ * The pickup code a customer would read at the counter. order-booking texts the code only in
+ * `order.ready` (no queue consumer runs here), so the test sets a known code's hash in its place,
+ * computed as order-booking does (src/pickup.ts: SHA-256 of `pickup:<orderId>:<code>`).
+ */
+export function setPickupCode(orderId: string, code: string): void {
+  sql(`update orders.orders set pickup_code_hash =
+         encode(sha256(convert_to('pickup:${orderId}:${code}', 'UTF8')), 'hex')
+       where id = '${orderId}' and status = 'READY_FOR_PICKUP'`);
 }
 
 /**

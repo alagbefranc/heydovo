@@ -91,7 +91,7 @@ describe("the Origin check (CSRF) on every state-changing request", () => {
 });
 
 describe("/api: the allow-list and the session", () => {
-  it("routes slice 1's read, slice 2's application (D-023) and Get started step 2 (D-191)", () => {
+  it("routes slice 1's read, slice 2's application (D-023), Get started step 2 (D-191) and Orders", () => {
     expect([...API_ROUTES]).toEqual([
       "/api/vendor-service/getVendor",
       "/api/vendor-service/getApplication",
@@ -102,6 +102,13 @@ describe("/api: the allow-list and the session", () => {
       "/api/vendor-service/uploadDocument",
       "/api/vendor-service/uploadApplicationDocument",
       "/api/vendor-service/getDocumentFile",
+      // The Orders page: the list and the four vendor actions the contracts route (no substitution:
+      // its product ids are not in the list's rows, docs/PENDING.md).
+      "/api/order-booking-service/listVendorOrders",
+      "/api/order-booking-service/accept",
+      "/api/order-booking-service/decline",
+      "/api/order-booking-service/markReady",
+      "/api/order-booking-service/verifyPickupCode",
     ]);
     // The old presigned-URL methods are gone from the portal (deprecated, D-194).
     expect(API_ROUTES.has("/api/vendor-service/getUploadUrl")).toBe(false);
