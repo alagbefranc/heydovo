@@ -1,4 +1,4 @@
--- vendor-service: Get started step 2 for a store not yet approved (0045, D-190). The first
+-- vendor-service: Get started step 2 for a store not yet approved (0045, D-191). The first
 -- location's ways, prep time and travel radius (columns, checks, the column guard) and its opening
 -- hours, which an applicant (`applied` or `under_review`) now writes and reads for its own store
 -- only; paused, rejected and closed stores, the staff role, another store and no context are

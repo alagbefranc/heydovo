@@ -67,7 +67,7 @@ export function Landing({ lang }: { lang: Lang }): ReactNode {
     const answer = await post("/api/vendor-service/getVendor");
     if (answer.ok) {
       const store = readVendor(answer.body);
-      // Step 2 from the store itself (D-190): applied and under review only; any failure leaves
+      // Step 2 from the store itself (D-191): applied and under review only; any failure leaves
       // the card to what this device kept.
       if (store?.status === "applied" || store?.status === "under_review") {
         const setup = await post("/api/vendor-service/getSetup", {}, { background: true });

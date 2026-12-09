@@ -148,7 +148,7 @@ export const LOCATION_SAVE_SQL = `update vendors.vendor_locations set pickup_ena
 export const HOURS_SQL = `select location_id, weekday, to_char(opens, 'HH24:MI') as opens,
   to_char(closes, 'HH24:MI') as closes from vendors.vendor_hours
   where location_id = any($1::uuid[]) order by location_id, weekday, opens`;
-// Get started step 2 (D-190): the first location, with or without a point.
+// Get started step 2 (D-191): the first location, with or without a point.
 const SETUP_COLUMNS = `select id, vendor_id, pickup_enabled, delivery_enabled, service_places,
   prep_minutes, travel_radius_m from vendors.vendor_locations
   where vendor_id = $1 order by created_at, id limit 1`;

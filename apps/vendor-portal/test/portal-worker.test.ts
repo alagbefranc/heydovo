@@ -91,7 +91,7 @@ describe("the Origin check (CSRF) on every state-changing request", () => {
 });
 
 describe("/api: the allow-list and the session", () => {
-  it("routes slice 1's read, slice 2's application (D-023) and Get started step 2 (D-190)", () => {
+  it("routes slice 1's read, slice 2's application (D-023) and Get started step 2 (D-191)", () => {
     expect([...API_ROUTES]).toEqual([
       "/api/vendor-service/getVendor",
       "/api/vendor-service/getApplication",

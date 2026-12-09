@@ -32,7 +32,7 @@ export interface State {
   required: RequiredDocument[];
   locations: Map<string, LocationRow>;
   hours: HoursRow[];
-  // Step 2 answers by location (D-190).
+  // Step 2 answers by location (D-191).
   setups: Map<string, Omit<SetupRow, "pickupEnabled" | "deliveryEnabled">>;
   closures: ClosureRow[];
   documents: Map<string, DocumentRow>;

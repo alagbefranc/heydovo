@@ -32,7 +32,7 @@ export function GetStarted({
   storeName: string | undefined;
   /** Steps kept on this device until their routes open (D-189). */
   saved: ReadonlySet<StepId>;
-  /** Steps the store has (step 2 from getSetup, D-190). */
+  /** Steps the store has (step 2 from getSetup, D-191). */
   stored?: ReadonlySet<StepId>;
 }): ReactNode {
   const t = MESSAGES[lang];

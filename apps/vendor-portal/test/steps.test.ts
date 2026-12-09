@@ -189,7 +189,7 @@ describe("drafts: kept on this device until the step's route opens (D-189)", () 
     expect(savedSteps(storage)).toEqual(new Set());
   });
 
-  it("drops step 2's draft once the store has it, and keeps step 3's (D-190)", () => {
+  it("drops step 2's draft once the store has it, and keeps step 3's (D-191)", () => {
     const storage = memory();
     saveDraft(storage, "where", defaultWhere(portalOf("grocer")));
     saveDraft(storage, "catalogue", { items: [{ name: "Rice", priceCents: 900 }] });
@@ -210,7 +210,7 @@ describe("setupSteps with drafts: a saved step is not the next one, and is not d
     expect(steps.filter((s) => s.next).map((s) => s.id)).toEqual(["catalogue"]);
   });
 
-  it("a step saved to the store is done, whatever this device kept (D-190)", () => {
+  it("a step saved to the store is done, whatever this device kept (D-191)", () => {
     const steps = setupSteps(
       { kind: "vendor", store: { ...STORE, hasHours: false } },
       "restaurant",
@@ -248,7 +248,7 @@ describe("labels: minutes, prices", () => {
   });
 });
 
-describe("step 2 on the server (D-190): saveSetup's body and getSetup's answer", () => {
+describe("step 2 on the server (D-191): saveSetup's body and getSetup's answer", () => {
   it("sends a kitchen's ways, prep time and open days as the contract's rows", () => {
     const portal = portalOf("restaurant");
     const draft: WhereDraft = { ...defaultWhere(portal), ways: ["delivery", "pickup"] };

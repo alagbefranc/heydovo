@@ -18,7 +18,7 @@ describe("the table holds exactly the web-facing methods", () => {
     // D-156: the Vault page's five wallet methods and auth-security's verifyVaultPin.
     // D-166: order-booking's getFinalQuote and answerFinalQuote (the final-price page).
     // Step 17 (D-125): notification-service's push subscriptions and push choices.
-    // D-190: vendor-service.s getSetup and saveSetup (Get started step 2).
+    // D-191: vendor-service.s getSetup and saveSetup (Get started step 2).
     expect(ROUTES.size).toBe(82);
     for (const def of webFacing) {
       const route = ROUTES.get(`/api/${def.service}/${def.name}`);

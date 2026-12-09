@@ -5,7 +5,7 @@ import { uuidv7 } from "../../src/lib/ids";
 import type { Integration } from "./global-setup";
 
 /**
- * Get started step 2 (D-190) through this Worker's real `VendorPortalApi` over RPC, against a real
+ * Get started step 2 (D-191) through this Worker's real `VendorPortalApi` over RPC, against a real
  * Postgres (every migration, `svc_vendor_app` under RLS): an applied kitchen and a trade under
  * review save and read back their ways and hours (locations with no point yet, as apply leaves
  * them); another store's rows are never reached; approved, paused and rejected stores, the staff

@@ -87,7 +87,7 @@ export interface LocationRow {
   createdAt: Date;
 }
 
-/** Get started step 2 on a location (D-190): its ways besides the hours. */
+/** Get started step 2 on a location (D-191): its ways besides the hours. */
 export interface SetupRow {
   locationId: string;
   vendorId: string;
@@ -199,7 +199,7 @@ export interface Tx {
   insertLocation(row: LocationRow): Promise<void>;
   /** Writes every mutable column back. */
   saveLocation(row: LocationRow): Promise<void>;
-  /** The vendor's first location's step 2 answers (D-190), point or not. */
+  /** The vendor's first location's step 2 answers (D-191), point or not. */
   setup(vendorId: string, lock?: boolean): Promise<SetupRow | undefined>;
   saveSetup(row: SetupRow): Promise<void>;
   hours(locationIds: string[]): Promise<HoursRow[]>;

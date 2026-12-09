@@ -1,4 +1,4 @@
--- vendor-service: Get started step 2 for a store not yet approved (D-190; services/vendor-service
+-- vendor-service: Get started step 2 for a store not yet approved (D-191; services/vendor-service
 -- `saveSetup`, `getSetup`). A location gains where a service happens (`service_places`, D-182
 -- item 1), a kitchen's prep time (D-182 item 6) and how far a service at the customer's place
 -- travels. Opening hours, until now an approved store's alone, are also written and read by an

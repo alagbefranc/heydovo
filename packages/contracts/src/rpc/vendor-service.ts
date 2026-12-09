@@ -162,7 +162,7 @@ const StaffMatch = z.object({
 });
 
 /**
- * Get started step 2 (D-189, D-190): how customers get a store's goods (`pickup`, `delivery`) or
+ * Get started step 2 (D-189, D-191): how customers get a store's goods (`pickup`, `delivery`) or
  * where a service happens (`vendor_place`, `customer_place`, D-182 item 1).
  */
 export const SetupWay = z
@@ -174,7 +174,7 @@ const PrepMinutes = z.int().min(5).max(240);
 /** How far a service at the customer's place travels, in metres. */
 const TravelRadiusM = z.int().min(1000).max(100_000);
 
-/** What Get started step 2 saved on the store's first location (D-190). */
+/** What Get started step 2 saved on the store's first location (D-191). */
 export const VendorSetup = z
   .object({
     locationId: Uuid,
@@ -563,7 +563,7 @@ export const vendorServiceMethods = defineMethods("vendor-service", {
     output: VendorSetup,
     errors: ["NOT_FOUND", "FORBIDDEN"],
     shape: "designed",
-    note: "D-190 (added after v1). Get started step 2 as saved, for a store not yet approved (`applied` or `under_review`; any other status is FORBIDDEN): the first location's ways, prep time, travel radius and hours, read whether or not the location has a point yet. The store is the actor's.",
+    note: "D-191 (added after v1). Get started step 2 as saved, for a store not yet approved (`applied` or `under_review`; any other status is FORBIDDEN): the first location's ways, prep time, travel radius and hours, read whether or not the location has a point yet. The store is the actor's.",
   },
 
   saveSetup: {
@@ -588,6 +588,6 @@ export const vendorServiceMethods = defineMethods("vendor-service", {
     output: VendorSetup,
     errors: ["NOT_FOUND", "FORBIDDEN", "VALIDATION_FAILED"],
     shape: "designed",
-    note: "D-190 (added after v1). Get started step 2 for a store not yet approved (`applied` or `under_review`; approved, paused, rejected or closed: FORBIDDEN, so an approved store's hours still change only through updateProfile). Owner or manager (a manager at that location only). Writes the first location's ways, prep time and travel radius and replaces its hours; a way, prep time or radius that does not fit the vendor's kind, hours that close before they open or repeat, and a customer's place without a radius are VALIDATION_FAILED. The store is the actor's, never the body's.",
+    note: "D-191 (added after v1). Get started step 2 for a store not yet approved (`applied` or `under_review`; approved, paused, rejected or closed: FORBIDDEN, so an approved store's hours still change only through updateProfile). Owner or manager (a manager at that location only). Writes the first location's ways, prep time and travel radius and replaces its hours; a way, prep time or radius that does not fit the vendor's kind, hours that close before they open or repeat, and a customer's place without a radius are VALIDATION_FAILED. The store is the actor's, never the body's.",
   },
 });

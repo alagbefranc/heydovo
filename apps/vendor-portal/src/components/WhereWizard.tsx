@@ -41,7 +41,7 @@ import { DoneScreen, NextButton, WizardFrame } from "./WizardFrame";
  * **2a** how customers get their order (pickup, delivery; a kitchen's prep time) or where the work
  * happens (at your place, at the customer's; how far you travel), from the niche's row
  * (src/lib/setup.ts); **2b** the opening hours, one row per day (a box, opens, "to", closes). The
- * form opens on what the store has (vendor-service `getSetup`, D-190), else what this device kept;
+ * form opens on what the store has (vendor-service `getSetup`, D-191), else what this device kept;
  * Next on 2b sends it to `saveSetup` (the store comes from the session, never from the page). A
  * save that fails keeps the form on this device and says so; one that works forgets that copy.
  */

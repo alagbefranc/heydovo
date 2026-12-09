@@ -37,7 +37,7 @@ export function setupSteps(
   source: SetupSource,
   group?: Group,
   saved: ReadonlySet<StepId> = new Set(),
-  /** Steps the store has (step 2 from vendor-service getSetup, D-190). */
+  /** Steps the store has (step 2 from vendor-service getSetup, D-191). */
   stored: ReadonlySet<StepId> = new Set(),
 ): SetupStep[] {
   const applied = source.kind !== "none";

@@ -69,7 +69,7 @@ export interface Seeded {
   /** Under review with a display name that reads as a link, owner phone verified. */
   linkNameVendorId: string;
   ownerEmail: string;
-  /** Get started step 2 (D-190): an applied kitchen and a trade under review, no point on either location. */
+  /** Get started step 2 (D-191): an applied kitchen and a trade under review, no point on either location. */
   setupStoreVendorId: string;
   setupStoreLocationId: string;
   setupStoreOwnerStaffId: string;

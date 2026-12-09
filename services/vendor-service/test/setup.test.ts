@@ -14,7 +14,7 @@ import {
 import { uuidv7 } from "../src/lib/ids";
 import type { T } from "./helpers";
 
-/** Get started step 2 for a store not yet approved (D-190): saveSetup and getSetup. */
+/** Get started step 2 for a store not yet approved (D-191): saveSetup and getSetup. */
 
 const HOURS = [
   { weekday: 1, opens: "09:00", closes: "18:00" },

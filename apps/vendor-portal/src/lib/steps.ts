@@ -1,7 +1,7 @@
 /**
- * Get started steps 2 to 4 (D-180, D-189, D-190): pure, so the checks are tested without a page.
+ * Get started steps 2 to 4 (D-180, D-189, D-191): pure, so the checks are tested without a page.
  * Step 2 is saved to the store through vendor-service `saveSetup` and read back with `getSetup`
- * (D-190); a form that could not be saved, and step 3 (no route an applicant can use yet,
+ * (D-191); a form that could not be saved, and step 3 (no route an applicant can use yet,
  * docs/PENDING.md), are kept on this device (`localStorage`, `vp-draft-*`); step 4 waits for the
  * payout link to work end to end.
  */
@@ -159,7 +159,7 @@ export function saveDraft<K extends keyof Drafts>(
   storage.setItem(KEY[kind], JSON.stringify(draft));
 }
 
-/** Forgets a draft once the store has the step (D-190). */
+/** Forgets a draft once the store has the step (D-191). */
 export function dropDraft(storage: Pick<Storage, "removeItem">, kind: keyof Drafts): void {
   storage.removeItem(KEY[kind]);
 }
@@ -227,7 +227,7 @@ export function savedSteps(storage: Pick<Storage, "getItem">): Set<StepId> {
   );
 }
 
-/** The form's ways and the contract's (vendor-service `SetupWay`, D-190). */
+/** The form's ways and the contract's (vendor-service `SetupWay`, D-191). */
 const TO_SERVER = {
   pickup: "pickup",
   delivery: "delivery",

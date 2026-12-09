@@ -208,7 +208,7 @@ type Way = "pickup" | "delivery" | "vendor_place" | "customer_place";
 const WAYS: readonly Way[] = ["pickup", "delivery", "vendor_place", "customer_place"];
 const PRODUCT_WAYS: ReadonlySet<Way> = new Set(["pickup", "delivery"]);
 
-/** Get started is for a store not yet approved (D-190); any other status keeps updateProfile. */
+/** Get started is for a store not yet approved (D-191); any other status keeps updateProfile. */
 function onboarding(actor: VendorActor): void {
   if (actor.vendorStatus !== "applied" && actor.vendorStatus !== "under_review") {
     throw refuse("FORBIDDEN");
@@ -253,7 +253,7 @@ export async function getSetup(deps: PortalDeps, input: { actor: VendorActor }):
 }
 
 /**
- * Get started step 2 (D-190): how customers get the goods or where the work happens, a kitchen's
+ * Get started step 2 (D-191): how customers get the goods or where the work happens, a kitchen's
  * prep time, how far a service travels, and the opening hours, on the store's first location.
  */
 export async function saveSetup(

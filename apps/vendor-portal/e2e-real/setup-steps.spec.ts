@@ -13,7 +13,7 @@ import { asOwnClient, signedIn } from "./stack";
  * opens "Where and when" from Get started, fills both screens, then the catalogue, then sees the
  * payouts step; every screen fits 1440×900 and 390×844 with the footer last, passes axe and shows no
  * blue, in English (and the appointments run in French). Step 2 is saved to the store through the
- * real gateway and vendor-service (D-190: the row checked in Postgres, the form read back after a
+ * real gateway and vendor-service (D-191: the row checked in Postgres, the form read back after a
  * reload, the device copy gone); step 3 has no route an applicant can use yet, so it is kept on
  * this device and Get started says so.
  * With E2E_SHOTS_DIR set (a folder outside the repo) each screen is also photographed.
@@ -76,7 +76,7 @@ for (const run of RUNS) {
         fullPage,
       });
     };
-    // Besides the niche's read, only step 2's read and save are sent (D-189, D-190).
+    // Besides the niche's read, only step 2's read and save are sent (D-189, D-191).
     const sent: string[] = [];
     page.on("request", (r) => {
       const path = new URL(r.url()).pathname;
@@ -152,7 +152,7 @@ for (const run of RUNS) {
     await expect(page.getByRole("checkbox", { name: t.day_0 })).toBeChecked();
     await page.getByRole("button", { name: t.next }).click();
 
-    // Saved to the store (D-190): the success screen and its toast; the row in Postgres as
+    // Saved to the store (D-191): the success screen and its toast; the row in Postgres as
     // saveSetup wrote it, for the session's store; nothing left on this device.
     await expect(page.getByRole("heading", { level: 1, name: t.doneTitle })).toBeVisible({
       timeout: 30_000,

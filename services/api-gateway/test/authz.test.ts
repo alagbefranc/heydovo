@@ -338,7 +338,7 @@ describe("vendor routes: the actor comes only from the session", () => {
     expect(reached(world, route)[0]?.input).toEqual({ vendorId: VENDOR_A });
   });
 
-  it("Get started step 2 (D-190): the store under review is the session's; a forged store or actor, or no session, reaches nothing", async () => {
+  it("Get started step 2 (D-191): the store under review is the session's; a forged store or actor, or no session, reaches nothing", async () => {
     const world = await makeWorld();
     for (const id of ["vendor-service.saveSetup", "vendor-service.getSetup"] as const) {
       const route = routeOf(id);
