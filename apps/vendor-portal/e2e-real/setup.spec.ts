@@ -8,6 +8,8 @@ import {
   watchCsp,
 } from "../e2e/helpers";
 import { MESSAGES, fill } from "../src/lib/i18n";
+import { portalOf } from "../src/lib/setup";
+import { wizardProgress } from "../src/lib/steps";
 import { seedApplicant, seedVendorPerson, sql } from "./db";
 import { expectScreenFits } from "./fits";
 import { asOwnClient, signedIn } from "./stack";
@@ -114,7 +116,12 @@ for (const run of RUNS) {
     // Step 1b, where you are: Back keeps 1a's answers; nothing is sent until 1b's Next.
     await expect(page.getByRole("heading", { level: 1, name: t.wizWhereTitle })).toBeVisible();
     await expect(
-      page.getByRole("progressbar", { name: fill(t.wizProgress, { n: "2", total: "6" }) }),
+      page.getByRole("progressbar", {
+        name: fill(t.wizProgress, {
+          n: "2",
+          total: String(wizardProgress(run.group, "business", 1).total),
+        }),
+      }),
     ).toBeVisible();
     await page.getByRole("button", { name: t.back }).click();
     await expect(page.getByLabel(t.legalNameLabel)).toHaveValue("Lavoie Inc.");
@@ -151,14 +158,15 @@ for (const run of RUNS) {
 
     // Back home: step 1 done, under review, and the cards of their niche.
     await page.getByRole("link", { name: t.doneButton }).click();
-    await expect(page.getByText(fill(t.progressDone, { done: "1", total: "4" }))).toBeVisible({
+    const cards = String(portalOf(run.group).cards.length);
+    await expect(page.getByText(fill(t.progressDone, { done: "1", total: cards }))).toBeVisible({
       timeout: 30_000,
     });
     await expect(page.getByText(t.allSet).first()).toBeVisible();
     await expect(page.getByText(t.app_review, { exact: true })).toBeVisible();
     await expect(page.getByRole("heading", { name: t[run.offer] })).toBeVisible();
     await expect(page.getByRole("note")).toHaveCount(run.soon ? 1 : 0);
-    // The one next step is the first open card ("Where and when"), its pill in lime.
+    // One next step, the first open card (a salon's optional licence, D-196; else "Where and when").
     await expect(page.getByText(t.nextStep)).toHaveCount(1);
     await expect(page.getByRole("link", { name: t.cta_where })).toBeVisible();
     if (isPhone(page)) {

@@ -307,8 +307,8 @@ function Licence({ lang, start }: { lang: Lang; start: Start }): ReactNode {
     );
 
   const finishing = picked === null && sent.length > 0;
-  // The niches with this card (health and wellness); an applicant on another device has no
-  // answer kept, and this page is that niche's step.
+  // The niches with this card (every service vendor, D-196); an applicant on another device has
+  // no answer kept, and this page is a service vendor's step.
   const group = portalOf(start.group).cards.includes("licence") ? start.group : "wellness";
   const today = new Date().toISOString().slice(0, 10) as ISODateString;
 

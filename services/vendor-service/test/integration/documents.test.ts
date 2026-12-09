@@ -129,6 +129,25 @@ describe.skipIf(setup.skip !== undefined)(
       expect(application.documents).toContainEqual({ kind: "business_reg", status: "pending" });
     });
 
+    it("a trade sends its professional licence (D-196): stored under its kind, listed back as it", async () => {
+      const out = (await call("VendorPortalApi", "uploadDocument", {
+        actor: actor(ids.tradeVendorId, uuidv7(), "approved"),
+        kind: "professional_licence",
+        contentType: "application/pdf",
+        contentBase64: b64(PDF),
+        expiresAt: "2028-01-31",
+        idempotencyKey: `it-${uuidv7()}`,
+      })) as Uploaded;
+      const key = `vendors/${ids.tradeVendorId}/documents/professional_licence/${out.documentId}`;
+      expect((await env.DOCS_BUCKET.head(key))?.size).toBe(PDF.byteLength);
+      const profile = (await call("VendorPortalApi", "getVendor", {
+        vendorId: ids.tradeVendorId,
+      })) as { documents: { documentId: string; kind: string }[] };
+      expect(profile.documents).toContainEqual(
+        expect.objectContaining({ documentId: out.documentId, kind: "professional_licence" }),
+      );
+    });
+
     it("a forged type, a forged store field, a rejected store and a manager are refused; nothing is stored", async () => {
       const before = (await env.DOCS_BUCKET.list({ prefix: "vendors/" })).objects.length;
       const base = {

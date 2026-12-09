@@ -9,8 +9,9 @@ import { expectScreenFits } from "./fits";
 import { asOwnClient, signedIn } from "./stack";
 
 /**
- * Get started "Your licence" on the real stack (D-194, D-195): a health and wellness clinic under
- * review (the token carries its store) and an applicant (it does not yet), at 390 and 1440 px.
+ * Get started "Your licence" on the real stack (D-194, D-195, D-196): a home-services trade under
+ * review (the token carries its store), a clinic applicant (it does not yet), and a grocer, who
+ * has no licence card, at 390 and 1440 px.
  * Real files go through the portal Worker, the real api-gateway and vendor-service into its local R2
  * bucket, and back: a small PDF and a PNG are stored (rows checked in Postgres), the PNG is
  * downloaded and compared byte for byte; a forged file and one over 10 MB are refused on the page
@@ -56,7 +57,7 @@ const rows = (vendorId: string) =>
                  || ' ' || coalesce(expires_at::text, '-'), ',' order by created_at), '')
          from vendors.vendor_documents where vendor_id = '${vendorId}'`);
 
-test("a clinic sends its licence and insurance, sees them, and downloads one (en)", async ({
+test("a trade sends its licence and insurance, sees them, and downloads one (en)", async ({
   page,
   context,
 }, info) => {
@@ -81,15 +82,23 @@ test("a clinic sends its licence and insurance, sees them, and downloads one (en
   });
 
   const person = await seedVendorPerson({
-    storeName: "Lavoie Wellness",
+    storeName: "Lavoie Plumbing",
     status: "under_review",
     kind: "service",
-    category: "wellness",
+    category: "home_services",
   });
   await signedIn(context, person);
 
-  // Get started: Your licence is the one next step, its pill in lime.
+  // Get started: every service vendor has the optional licence card (D-196), the one next step.
   await page.goto("/en");
+  await expect(page.getByText(fill(t.progressDone, { done: "1", total: "5" }))).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(page.getByRole("heading", { name: t.step_licence })).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  await check(false);
+  await page.getByRole("heading", { name: t.step_licence }).scrollIntoViewIfNeeded();
+  await shot("0-get-started");
   await page.getByRole("link", { name: t.cta_licence }).click({ timeout: 30_000 });
   await expect(page.getByRole("heading", { level: 1, name: t.licenceTitle })).toBeVisible({
     timeout: 30_000,
@@ -152,7 +161,7 @@ test("a clinic sends its licence and insurance, sees them, and downloads one (en
   expect((await answered).status()).toBe(200);
   await page.unroute("**/api/vendor-service/uploadDocument");
   const list = page.getByRole("list", { name: t.sentTitle });
-  await expect(list.getByText(t.kind_other)).toBeVisible({ timeout: 30_000 });
+  await expect(list.getByText(t.kind_professional_licence)).toBeVisible({ timeout: 30_000 });
   await expect(list.getByText(t.docStatus_pending)).toBeVisible();
 
   // The insurance (a real PNG).
@@ -163,7 +172,7 @@ test("a clinic sends its licence and insurance, sees them, and downloads one (en
   await check(false);
   await shot("6-sent-list");
   expect(rows(person.vendorId)).toBe(
-    `other application/pdf ${String(PDF.length)} pending 2027-06-30,` +
+    `professional_licence application/pdf ${String(PDF.length)} pending 2027-06-30,` +
       `insurance_liability image/png ${String(PNG.length)} pending -`,
   );
 
@@ -222,7 +231,7 @@ test("an applicant sends a licence before the token carries the store (fr)", asy
   await expect(page.getByRole("heading", { level: 1, name: t.licenceTitle })).toBeVisible({
     timeout: 30_000,
   });
-  // No answer kept on this device: the page is still health and wellness's step 3 of 7.
+  // No answer kept on this device: the page is still a service vendor's step 3 of 7.
   await expect(
     page.getByRole("progressbar", { name: fill(t.wizProgress, { n: "3", total: "7" }) }),
   ).toBeVisible();
@@ -234,7 +243,7 @@ test("an applicant sends a licence before the token carries the store (fr)", asy
   await page.getByRole("button", { name: t.sendFile, exact: true }).click();
   await sent;
   const list = page.getByRole("list", { name: t.sentTitle });
-  await expect(list.getByText(t.kind_other)).toBeVisible({ timeout: 30_000 });
+  await expect(list.getByText(t.kind_professional_licence)).toBeVisible({ timeout: 30_000 });
   await expect(list.getByText(t.docStatus_pending)).toBeVisible();
   // No store on the token: nothing to download through the owner's route.
   await expect(page.getByRole("button", { name: t.download })).toHaveCount(0);
@@ -245,8 +254,28 @@ test("an applicant sends a licence before the token carries the store (fr)", asy
     await settled(page);
     await page.screenshot({ path: `${dir}/docs-applicant-fr-${info.project.name}.png` });
   }
-  expect(rows(person.vendorId)).toBe(`other image/png ${String(PNG.length)} pending -`);
+  expect(rows(person.vendorId)).toBe(
+    `professional_licence image/png ${String(PNG.length)} pending -`,
+  );
   await expectNoCspViolations(page, csp);
+});
+
+test("a grocer has no licence card on Get started (D-196: service vendors only)", async ({
+  page,
+  context,
+}) => {
+  const t = MESSAGES.en;
+  await signedIn(
+    context,
+    await seedVendorPerson({ storeName: "Lavoie Market", status: "under_review" }),
+  );
+  await page.goto("/en");
+  await expect(page.getByText(fill(t.progressDone, { done: "1", total: "4" }))).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(page.getByRole("link", { name: t.cta_where })).toBeVisible();
+  await expect(page.getByRole("heading", { name: t.step_licence })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: t.cta_licence })).toHaveCount(0);
 });
 
 test("the licence page's server HTML carries no style attribute (CSP)", async ({

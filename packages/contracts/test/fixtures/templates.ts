@@ -753,6 +753,7 @@ export const TEMPLATE_FIXTURES: {
     valid: [
       { documentKind: "insurance_liability", expiresOn: "Dec 15" },
       { documentKind: "licence_plumbing", expiresOn: "Jan 3" },
+      { documentKind: "professional_licence", expiresOn: "Feb 9" },
     ],
     invalid: [
       { documentKind: "passport", expiresOn: "Dec 15" },

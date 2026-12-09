@@ -422,3 +422,11 @@ Additive, backward compatible, v1 drafts: three new methods and one new schema; 
 - Deprecated (`since: 2026-12-08`): `getUploadUrl` (use `uploadDocument`) and `getApplicationUploadUrl` (use `uploadApplicationDocument`). Both still answer UNAVAILABLE: no R2 S3 key exists, and none is needed now.
 
 **Producers and consumers:** vendor-service serves all three on `VendorPortalApi` and `getDocumentFile` also on `AdminApi`; api-gateway routes the web ones from the contract (its only change is a larger body cap for the two uploads); apps/vendor-portal calls them (docs/PENDING.md, D-194); admin-service calls `getDocumentFile` when it builds document review.
+
+## Changes for D-196 (a professional licence document kind; in packages/contracts, 2026-12-08)
+Additive, backward compatible, v1 drafts: one enum value; no method, event or error code added or changed. REVIEW.md and contract.lock.json regenerated.
+
+- `VendorDocumentKind` gains `professional_licence` (a service vendor's own licence or certificate: a salon, a clinic, a mechanic, a home trade). Every method and event that carries the kind (`uploadDocument`, `uploadApplicationDocument`, `getDocumentFile`, `getUploadUrl`, `getApplicationUploadUrl`, the profile's and application's `documents`, `vendor.document_expiring`, `vendor.document_expired`) accepts it; rows stored as `other` before it stay `other`. It is never a required document (D-196).
+- The `vendor.document_expiring` template's `documentKind` accepts it: "professional licence" / "permis professionnel".
+
+**Producers and consumers:** vendor-service stores and publishes it (migration 0047 widens the table's check); apps/vendor-portal sends it from "Your licence"; notification-service and catalogue-quotes-service consume the document events with it (both read the kind from the contract, so they deploy with this contract before vendor-service sends one: an older consumer would refuse the new value); admin-service shows it at review when it builds document review.

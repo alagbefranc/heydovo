@@ -214,6 +214,18 @@ describe("uploadApplicationDocument (D-023, D-194)", () => {
     expect(await env.DOCS_BUCKET.head(row.r2Key)).not.toBeNull();
   });
 
+  it("a service applicant sends its professional licence (D-196) under that kind", async () => {
+    const t = setup();
+    const { vendorId, authUserId } = await applyAs(t);
+    const out = (await t.h.uploadApplicationDocument(
+      { authUserId, ...file({ kind: "professional_licence" }) },
+      meta(),
+    )) as Uploaded;
+    expect(out.kind).toBe("professional_licence");
+    const row = must(t.memory.state.documents.get(out.documentId));
+    expect(row.r2Key).toBe(`vendors/${vendorId}/documents/professional_licence/${out.documentId}`);
+  });
+
   it("no open application: NOT_FOUND (an approved store uploads through the portal)", async () => {
     const t = setup();
     const v = await owner(t);

@@ -527,7 +527,7 @@ French copy reviewed by a native speaker: **no**. Words to confirm: RAMASSAGE, P
 | `vendor.help` | vendor | {} | open_dashboard | – | – |
 | `vendor.which_do_you_mean` | vendor | { word: "yes" \| "no", vendorRef: OrderRef } | as_vendor | – | – |
 | `vendor.payout_sent` | vendor | { amountCents: PositiveCents, period: string, arrivesBy?: string } | open_dashboard | yes | – |
-| `vendor.document_expiring` | vendor | { documentKind: "id" \| "business_reg" \| "licence_electrical" \| "licence_gas" \| "licence_plumbing" \| "insurance_liability" \| "other", expiresOn: string } | open_dashboard | yes | – |
+| `vendor.document_expiring` | vendor | { documentKind: "id" \| "business_reg" \| "licence_electrical" \| "licence_gas" \| "licence_plumbing" \| "insurance_liability" \| "other" \| "professional_licence", expiresOn: string } | open_dashboard | yes | – |
 
 ### Templates still to write
 

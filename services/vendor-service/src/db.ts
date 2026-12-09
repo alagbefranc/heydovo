@@ -499,6 +499,7 @@ const DOC_KINDS = [
   "licence_plumbing",
   "insurance_liability",
   "other",
+  "professional_licence",
 ] as const;
 
 const DocumentRecord = z

@@ -216,11 +216,10 @@ export const GROUPS = {
   restaurant: { niche: "food", category: "restaurant" },
   home: { niche: "onsite", category: "home_services" },
   beauty: { niche: "appointments", category: "beauty" },
-  // D-182 item 3: health and wellness also shows its licence.
-  wellness: { niche: "appointments", category: "wellness", licence: true },
+  wellness: { niche: "appointments", category: "wellness" },
   vehicle: { niche: "onsite", category: "vehicle_services" },
   other: { niche: "store", category: "other" },
-} as const satisfies Record<string, { niche: Niche; category: string; licence?: true }>;
+} as const satisfies Record<string, { niche: Niche; category: string }>;
 export type Group = keyof typeof GROUPS;
 
 export interface Portal {
@@ -259,7 +258,8 @@ export function portalOf(group: Group | undefined): Portal {
     niche,
     cards: [
       "business",
-      ...(entry !== undefined && "licence" in entry ? (["licence"] as const) : []),
+      // Every service vendor gets the optional licence card (D-196): it never blocks approval.
+      ...(row?.kind === "service" ? (["licence"] as const) : []),
       "where",
       "catalogue",
       "payouts",

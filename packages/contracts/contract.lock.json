@@ -341,11 +341,11 @@
   },
   "event:vendor.document_expired@1": {
     "status": "draft",
-    "fingerprint": "a2f92ce50ee3a95e"
+    "fingerprint": "82f7573b80be1998"
   },
   "event:vendor.document_expiring@1": {
     "status": "draft",
-    "fingerprint": "69024f026c8ab597"
+    "fingerprint": "e760ce58ade2db86"
   },
   "event:vendor.paused@1": {
     "status": "draft",
@@ -885,11 +885,11 @@
   },
   "rpc:vendor-service.getApplication@1": {
     "status": "draft",
-    "fingerprint": "22e5df0f175c50ab"
+    "fingerprint": "9ce1de5447537f9c"
   },
   "rpc:vendor-service.getApplicationUploadUrl@1": {
     "status": "draft",
-    "fingerprint": "5b7395fbf202670d"
+    "fingerprint": "9001d12089d270e2"
   },
   "rpc:vendor-service.getAvailability@1": {
     "status": "draft",
@@ -897,7 +897,7 @@
   },
   "rpc:vendor-service.getDocumentFile@1": {
     "status": "draft",
-    "fingerprint": "b79d3e461de9bc2e"
+    "fingerprint": "9e911d1a72b09215"
   },
   "rpc:vendor-service.getPayoutAccount@1": {
     "status": "draft",
@@ -921,11 +921,11 @@
   },
   "rpc:vendor-service.getUploadUrl@1": {
     "status": "draft",
-    "fingerprint": "84a0a43451549bb9"
+    "fingerprint": "80ecfb2107b7654d"
   },
   "rpc:vendor-service.getVendor@1": {
     "status": "draft",
-    "fingerprint": "91a3f2dd6ef3a4c5"
+    "fingerprint": "a8f2b8886e7ab338"
   },
   "rpc:vendor-service.holdSlot@1": {
     "status": "draft",
@@ -965,15 +965,15 @@
   },
   "rpc:vendor-service.updateProfile@1": {
     "status": "draft",
-    "fingerprint": "e25df55016a61889"
+    "fingerprint": "924149a41b6335db"
   },
   "rpc:vendor-service.uploadApplicationDocument@1": {
     "status": "draft",
-    "fingerprint": "f39bcfcbe8d8609e"
+    "fingerprint": "09a5ccaee0aa68ac"
   },
   "rpc:vendor-service.uploadDocument@1": {
     "status": "draft",
-    "fingerprint": "6b409342fefbb95c"
+    "fingerprint": "319b1c29de742ac6"
   },
   "rpc:wallet-payments-service.capture@1": {
     "status": "draft",
@@ -1269,7 +1269,7 @@
   },
   "template:vendor.document_expiring": {
     "status": "draft",
-    "fingerprint": "c9b4f45291a657b6"
+    "fingerprint": "b1b59781261ea383"
   },
   "template:vendor.help": {
     "status": "draft",

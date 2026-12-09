@@ -78,12 +78,11 @@ export const CHOICES = ["licence", "insurance", "id", "business"] as const;
 export type DocumentChoice = (typeof CHOICES)[number];
 
 /**
- * The contract's `VendorDocumentKind` for each choice. shortcut: the contract has no kind for a
- * health or wellness licence (its licences are electrical, gas and plumbing), so it goes as
- * `other`; a `licence_health` kind is a contract change (docs/PENDING.md, D-195).
+ * The contract's `VendorDocumentKind` for each choice. A licence is `professional_licence` (D-196);
+ * one sent before it stays `other`.
  */
 const KIND: Record<DocumentChoice, string> = {
-  licence: "other",
+  licence: "professional_licence",
   insurance: "insurance_liability",
   id: "id",
   business: "business_reg",
@@ -130,6 +129,7 @@ const KINDS = [
   "licence_plumbing",
   "insurance_liability",
   "other",
+  "professional_licence",
 ] as const;
 export type DocumentKind = (typeof KINDS)[number];
 const STATUSES = ["pending", "approved", "rejected", "expired"] as const;

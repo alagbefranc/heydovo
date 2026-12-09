@@ -180,7 +180,8 @@ const en = {
   offer_appointments: "Your services",
   offer_appointments_body: "Each service's length and price, and who does it.",
   step_licence: "Your licence",
-  step_licence_body: "Your professional licence or registration, checked before you open.",
+  step_licence_body:
+    "Your liability insurance, and any licence or certificate you hold. We look at them when we review you.",
   bookingsSoonTitle: "Bookings open soon",
   bookingsSoonBody: "Set up your business now. We'll tell you when customers can book you.",
   accountMenu: "Account",
@@ -314,7 +315,7 @@ const en = {
   payoutsButton: "Continue to Stripe",
   licenceTitle: "Send your licence",
   licenceLede:
-    "A photo or PDF of your licence, and your insurance if you have it. We check them before bookings open.",
+    "A photo or PDF of your liability insurance, and of any licence or certificate you hold. We look at them when we review your business.",
   docKindLabel: "What is it?",
   doc_licence: "Licence",
   doc_insurance: "Insurance",
@@ -335,6 +336,7 @@ const en = {
   kind_licence_plumbing: "Plumbing licence",
   kind_insurance_liability: "Insurance",
   kind_other: "Licence or other",
+  kind_professional_licence: "Licence",
   finishFiles: "Done",
   docStatus_pending: "Waiting for review",
   docStatus_approved: "Approved",
@@ -536,7 +538,7 @@ const fr: Messages = {
   offer_appointments_body: "La durée et le prix de chaque service, et qui le donne.",
   step_licence: "Votre permis",
   step_licence_body:
-    "Votre permis ou votre inscription à l'ordre professionnel, vérifié avant l'ouverture.",
+    "Votre assurance responsabilité, et tout permis ou certificat que vous détenez. Nous les regardons à l'examen.",
   bookingsSoonTitle: "Les réservations ouvrent bientôt",
   accountMenu: "Compte",
   bookingsSoonBody:
@@ -668,7 +670,7 @@ const fr: Messages = {
   payoutsButton: "Continuer vers Stripe",
   licenceTitle: "Envoyez votre permis",
   licenceLede:
-    "Une photo ou un PDF de votre permis, et de votre assurance si vous en avez une. Nous les vérifions avant l'ouverture des réservations.",
+    "Une photo ou un PDF de votre assurance responsabilité, et de tout permis ou certificat que vous détenez. Nous les regardons quand nous examinons votre entreprise.",
   docKindLabel: `De quoi s'agit-il${NBSP}?`,
   doc_licence: "Permis",
   doc_insurance: "Assurance",
@@ -689,6 +691,7 @@ const fr: Messages = {
   kind_licence_plumbing: "Permis de plomberie",
   kind_insurance_liability: "Assurance",
   kind_other: "Permis ou autre",
+  kind_professional_licence: "Permis",
   finishFiles: "Terminé",
   docStatus_pending: "En attente de vérification",
   docStatus_approved: "Approuvé",
