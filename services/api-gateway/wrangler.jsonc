@@ -133,10 +133,10 @@
       // As the top level, to the -staging Workers, minus those whose target is not on staging
       // yet (test/env.test.ts NOT_ON_STAGING; their routes answer UNAVAILABLE, D-143 item 1): ADMIN_ADMIN_PORTAL (admin-service has no Worker),
       // MCP_CONNECTOR_SECURE_PAGES (mcp-connector-service has none), REVIEWS_DISPUTES_VENDOR_PORTAL
-      // (reviews-disputes-service is not deployed to staging) and ORDER_BOOKING_VENDOR_PORTAL
-      // (order-booking-service does not export it yet) and NOTIFICATION_VENDOR_PORTAL
+      // (reviews-disputes-service is not deployed to staging) and NOTIFICATION_VENDOR_PORTAL
       // (notification-service is not on staging yet; D-181). ORDER_BOOKING_SECURE_PAGES is bound: the
-      // pay and track pages read getStatus through it (D-152).
+      // pay and track pages read getStatus through it (D-152). ORDER_BOOKING_VENDOR_PORTAL is bound
+      // since order-booking exports VendorPortalApi (D-199).
       "services": [
         {
           "binding": "AUTH_SECURITY_ADMIN_PORTAL",
@@ -172,6 +172,11 @@
           "binding": "ORDER_BOOKING_SECURE_PAGES",
           "service": "heydovo-order-booking-service-staging",
           "entrypoint": "SecurePagesApi",
+        },
+        {
+          "binding": "ORDER_BOOKING_VENDOR_PORTAL",
+          "service": "heydovo-order-booking-service-staging",
+          "entrypoint": "VendorPortalApi",
         },
         {
           "binding": "WALLET_PAYMENTS_SECURE_PAGES",
