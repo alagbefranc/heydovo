@@ -32,6 +32,22 @@ describe("apply (D-023)", () => {
     ]);
   });
 
+  it("publishes the new owner's membership (vendor.updated, staff) with the application (D-197)", async () => {
+    const t = setup();
+    const { vendorId, ownerStaffId, authUserId } = await applyAs(t);
+    const [event, ...more] = t.events("vendor.updated");
+    expect(more).toEqual([]);
+    expect(event?.data).toEqual({
+      vendorId,
+      kind: "product",
+      status: "applied",
+      changedFields: ["staff"],
+      staff: [
+        { staffId: ownerStaffId, authUserId, role: "owner", active: true, phoneVerified: false },
+      ],
+    });
+  });
+
   it("a retry answers the same and writes app_metadata again; another input is IDEMPOTENCY_KEY_REUSED", async () => {
     const t = setup();
     const authUserId = crypto.randomUUID();

@@ -14,6 +14,21 @@ import type { Integration } from "./test/integration/global-setup";
  */
 const SUPABASE_URL = "https://auth.supabase.test";
 
+/**
+ * The outbox publisher (D-197): a sink Worker consumes vendor-service's lane to auth-security, as wrangler.jsonc's
+ * LANE_AUTH_SECURITY producer sends to it (a real Miniflare queue), and hands each message to Node,
+ * which the test reads through INBOX.
+ */
+const inbox: unknown[] = [];
+const SINK = `export default {
+  async queue(batch, env) {
+    for (const m of batch.messages) {
+      await env.SINK.fetch("http://sink/", { method: "POST", body: JSON.stringify(m.body) });
+      m.ack();
+    }
+  },
+};`;
+
 export default defineConfig({
   plugins: [
     cloudflareTest(({ inject }) => {
@@ -27,7 +42,25 @@ export default defineConfig({
           // r2-backup is not part of these tests (no document is erased here).
           serviceBindings: {
             DOCS_COPIES: () => new Response("r2-backup not running", { status: 503 }),
+            INBOX: () => Response.json(inbox),
           },
+          workers: [
+            {
+              name: "auth-security-inbox-sink",
+              modules: true,
+              script: SINK,
+              compatibilityDate: "2026-11-01",
+              serviceBindings: {
+                SINK: async (request: Request) => {
+                  inbox.push(await request.json());
+                  return new Response(null, { status: 204 });
+                },
+              },
+              queueConsumers: {
+                "heydovo-local-auth-security-service-from-vendor": { maxBatchTimeout: 1 },
+              },
+            },
+          ],
           async outboundService(request: Request) {
             const url = new URL(request.url);
             if (

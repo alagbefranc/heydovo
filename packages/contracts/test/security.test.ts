@@ -944,9 +944,18 @@ describe("the allowed-caller tables of wallet-payments and auth-security", () =>
       }
     }
     const actual = new Map(
-      Object.values(lanes).map((lane) => [lane.sender, new Set(lane.receivers)]),
+      Object.values(lanes)
+        .filter((lane) => expected.has(lane.sender))
+        .map((lane) => [lane.sender, new Set(lane.receivers)]),
     );
     expect(actual).toEqual(expected);
+    // D-197 item 5: vendor-service's membership and status events reach auth-security only on
+    // vendor-service's own lane (a staff row is a grant); its other consumers keep their inboxes.
+    expect(Object.keys(lanes).sort()).toEqual(["auth-security", "vendor", "wallet"]);
+    expect(lanes["vendor"]).toEqual({
+      sender: "vendor-service",
+      receivers: ["auth-security-service"],
+    });
   });
 
   it("send a freeze to the wallet, on its own lane, and no other auth-security event (D-152 amendment, D-164)", () => {

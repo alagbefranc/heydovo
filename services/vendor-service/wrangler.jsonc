@@ -16,6 +16,19 @@
   // Our inbox (src/index.ts `queue`): the booking events that keep a paid slot (D-166 item 14) and
   // the review events; what the consumer gives up on goes to our dead-letter queue.
   "queues": {
+    // The outbox publisher (src/publisher.ts, D-197): each event to the inbox of every consumer
+    // the contract names.
+    "producers": [
+      { "binding": "TO_ADMIN", "queue": "heydovo-local-admin-service" },
+      { "binding": "TO_ANALYTICS", "queue": "heydovo-local-analytics-service" },
+      {
+        "binding": "LANE_AUTH_SECURITY",
+        "queue": "heydovo-local-auth-security-service-from-vendor",
+      },
+      { "binding": "TO_CATALOGUE", "queue": "heydovo-local-catalogue-quotes-service" },
+      { "binding": "TO_NOTIFICATION", "queue": "heydovo-local-notification-service" },
+      { "binding": "TO_ORDER_BOOKING", "queue": "heydovo-local-order-booking-service" },
+    ],
     "consumers": [
       {
         "queue": "heydovo-local-vendor-service",
@@ -28,7 +41,8 @@
   // The daily jobs: document expiry reminders and pauses, and retention (docs/ALGORITHMS.md §22).
   // 08:30 UTC is after midnight in every Canadian timezone (00:30 PST), so the UTC day the job
   // uses is already the local day everywhere: a document expires after its printed date, never on it.
-  "triggers": { "crons": ["30 8 * * *"] },
+  // Every minute: the outbox, for what a call's own publish missed (src/publisher.ts, D-197).
+  "triggers": { "crons": ["30 8 * * *", "* * * * *"] },
   // Checked at start-up against `Config` (src/config.ts, docs/ENV.md); a bad value refuses to serve.
   "vars": {
     "SERVICE_NAME": "vendor-service",
@@ -54,6 +68,17 @@
       "workers_dev": false,
       "preview_urls": false,
       "queues": {
+        "producers": [
+          { "binding": "TO_ADMIN", "queue": "heydovo-staging-admin-service" },
+          { "binding": "TO_ANALYTICS", "queue": "heydovo-staging-analytics-service" },
+          {
+            "binding": "LANE_AUTH_SECURITY",
+            "queue": "heydovo-staging-auth-security-service-from-vendor",
+          },
+          { "binding": "TO_CATALOGUE", "queue": "heydovo-staging-catalogue-quotes-service" },
+          { "binding": "TO_NOTIFICATION", "queue": "heydovo-staging-notification-service" },
+          { "binding": "TO_ORDER_BOOKING", "queue": "heydovo-staging-order-booking-service" },
+        ],
         "consumers": [
           {
             "queue": "heydovo-staging-vendor-service",
@@ -63,7 +88,7 @@
           },
         ],
       },
-      "triggers": { "crons": ["30 8 * * *"] },
+      "triggers": { "crons": ["30 8 * * *", "* * * * *"] },
       "vars": {
         "SERVICE_NAME": "vendor-service",
         "ENVIRONMENT": "staging",

@@ -372,6 +372,19 @@ test("private lanes take only their one sender", () => {
   );
 });
 
+test("vendor-service's lane to auth-security takes only vendor-service (D-197)", () => {
+  withRepo(
+    service("vendor-service", produce("heydovo-staging-auth-security-service-from-vendor")),
+    ok,
+  );
+  for (const other of ["messaging-gateway", "order-booking-service"]) {
+    withRepo(
+      service(other, produce("heydovo-staging-auth-security-service-from-vendor")),
+      fails(new RegExp(`${other} may not send to private lane`)),
+    );
+  }
+});
+
 test("no Worker sends to a dead-letter queue", () => {
   withRepo(
     service("delivery-service", produce("heydovo-staging-order-booking-service-dlq")),

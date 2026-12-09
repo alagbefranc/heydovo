@@ -24,6 +24,7 @@ import type { SetupEmailStore } from "./setup-email-store";
 import type { AuthStore, BlockRow, LinkRow, StaffRoleRow, VendorStaffRow } from "./store";
 import type { ActionRecordRow, VendorActionStore, VendorLinkRow, VendorTx } from "./vendor-store";
 import { LIVE_CHALLENGES } from "./passkey-store";
+import type { VendorSyncStore, VendorSyncTx } from "./vendor-sync";
 import type { ChallengeOwner, PasskeyRow, PasskeyStore } from "./passkey-store";
 
 /**
@@ -2412,5 +2413,95 @@ export function postgresSetupEmailStore(connect: Connect): SetupEmailStore {
         throw error;
       }
     },
+  };
+}
+
+// --- vendor-service's events (D-197; src/vendor-sync.ts; pgTAP infra/db/tests/48_authsec_vendor_sync.sql) ---
+
+/** Each consumed event once: nothing returned for an id recorded before. */
+export const EVENT_RECORD_SQL = `insert into authsec.processed_events (event_id) values ($1::uuid)
+  on conflict (event_id) do nothing returning event_id`;
+export const VENDOR_STATUS_ROW_SQL = `select vendor_id, status, status_at, event_id
+  from authsec.vendor_status_cache where vendor_id = $1::uuid`;
+/** The row src/vendor-status.ts decided on, under the vendor's lock. */
+export const VENDOR_STATUS_SAVE_SQL = `insert into authsec.vendor_status_cache (vendor_id, status, status_at, event_id)
+  values ($1::uuid, $2::text, $3::timestamptz, $4::uuid)
+  on conflict (vendor_id) do update set status = excluded.status, status_at = excluded.status_at,
+    event_id = excluded.event_id`;
+/**
+ * A member's row from a newer event only (`synced_at` is the event's time). A new staff id for the
+ * same sign-in and vendor starts with no locations; the locations are never taken from an event.
+ */
+export const VENDOR_STAFF_SYNC_SQL = `insert into authsec.vendor_staff_index as i
+    (auth_user_id, vendor_id, staff_id, role, location_ids, synced_at)
+  values ($1::uuid, $2::uuid, $3::uuid, $4::text, '{}', $5::timestamptz)
+  on conflict (auth_user_id, vendor_id) do update set staff_id = excluded.staff_id,
+    role = excluded.role, synced_at = excluded.synced_at,
+    location_ids = case when i.staff_id = excluded.staff_id then i.location_ids else '{}' end
+  where i.synced_at < excluded.synced_at`;
+export const VENDOR_STAFF_DROP_SQL = `delete from authsec.vendor_staff_index
+  where vendor_id = $1::uuid and staff_id = $2::uuid and synced_at <= $3::timestamptz`;
+export const VENDOR_STAFF_CLEAR_SQL = `delete from authsec.vendor_staff_index where vendor_id = $1::uuid`;
+
+const StatusRowRecord = z.object({
+  vendor_id: Id,
+  status: VendorStatus,
+  status_at: Time,
+  event_id: Id,
+});
+
+/** The consumer's transactions (src/vendor-sync.ts): the system actor, read-write. */
+export function postgresVendorSync(connect: Connect): VendorSyncStore {
+  return {
+    transaction: (work) =>
+      withSystemActor(
+        connect,
+        (db) => {
+          const vendor = vendorTx(db);
+          const tx: VendorSyncTx = {
+            lockSubject: (key) => vendor.lockSubject(key),
+            voidStaffActions: (vendorId, staffId) => vendor.voidStaffActions(vendorId, staffId),
+            async recordEvent(eventId) {
+              return (await db.query(EVENT_RECORD_SQL, [eventId])).rows.length === 1;
+            },
+            async vendorStatusRow(vendorId) {
+              const { rows } = await db.query(VENDOR_STATUS_ROW_SQL, [vendorId]);
+              if (rows[0] === undefined) return undefined;
+              const row = StatusRowRecord.parse(rows[0]);
+              return {
+                vendorId: row.vendor_id,
+                status: row.status,
+                statusAt: row.status_at,
+                eventId: row.event_id,
+              };
+            },
+            async saveVendorStatus(row) {
+              await db.query(VENDOR_STATUS_SAVE_SQL, [
+                row.vendorId,
+                row.status,
+                row.statusAt.toISOString(),
+                row.eventId,
+              ]);
+            },
+            async syncVendorStaff(m) {
+              await db.query(VENDOR_STAFF_SYNC_SQL, [
+                m.authUserId,
+                m.vendorId,
+                m.staffId,
+                m.role,
+                m.at.toISOString(),
+              ]);
+            },
+            async dropVendorStaff(vendorId, staffId, at) {
+              await db.query(VENDOR_STAFF_DROP_SQL, [vendorId, staffId, at.toISOString()]);
+            },
+            async clearVendorStaff(vendorId) {
+              await db.query(VENDOR_STAFF_CLEAR_SQL, [vendorId]);
+            },
+          };
+          return work(tx);
+        },
+        "write",
+      ),
   };
 }

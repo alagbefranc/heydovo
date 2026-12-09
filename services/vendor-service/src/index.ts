@@ -14,7 +14,8 @@ import { methodNotAllowed, notFound, toErrorBody } from "./lib/errors";
 import { json } from "./lib/http";
 import { uuidv7 } from "./lib/ids";
 import { createLogger } from "./lib/logger";
-import { notActedOn, phoneRegistry } from "./system";
+import { publish } from "./publisher";
+import { notActedOn, phoneRegistry, systemDb } from "./system";
 
 /**
  * vendor-service, step 9 (services/vendor-service/CLAUDE.md, "Built (step 9)").
@@ -35,6 +36,9 @@ import { notActedOn, phoneRegistry } from "./system";
  * its own entrypoint's row. The default export answers `GET /health`, runs the daily job and
  * consumes the inbox (the booking and review events).
  */
+
+/** wrangler.jsonc's daily cron; the other one (every minute) only publishes the outbox. */
+const DAILY_CRON = "30 8 * * *";
 
 const handlersCache = new WeakMap<object, Handlers>();
 
@@ -75,6 +79,35 @@ function handlersFor(env: Env): Handlers {
 type Call = (input: unknown, meta: unknown) => Promise<unknown>;
 const via = (env: Env, method: keyof Handlers): Call => handlersFor(env)[method] as Call;
 
+/** The outbox publisher (src/publisher.ts, D-197), as the system actor. */
+async function publishNow(env: Env): Promise<void> {
+  const log = createLogger({ service: serviceNameOf(env), correlationId: uuidv7() });
+  try {
+    await publish(
+      systemDb(hyperdriveConnect(env.HYPERDRIVE)),
+      env as unknown as Record<string, unknown>,
+      log,
+    );
+  } catch (error) {
+    log.warn("outbox_publish_failed", { errorType: (error as Error).name });
+  }
+}
+
+/**
+ * A call that can write an event: its events leave once the answer is given (a new owner's
+ * membership reaches auth-security at once, D-197), never failing the call; the minute's cron
+ * retries what this missed.
+ */
+function written(env: Env, ctx: ExecutionContext, method: keyof Handlers): Call {
+  return async (input, meta) => {
+    try {
+      return await via(env, method)(input, meta);
+    } finally {
+      ctx.waitUntil(publishNow(env));
+    }
+  };
+}
+
 /**
  * `getDocumentFile` is on two entrypoints, each for one kind of actor (D-194): a vendor through the
  * portal, staff through admin-service. Any other kind is sent on without its actor, so the
@@ -88,46 +121,46 @@ function onlyActor(input: unknown, kind: "vendor" | "staff"): unknown {
 /** api-gateway, for the vendor portal (viaVendorSession and viaApplicantSession routes). */
 export class VendorPortalApi extends WorkerEntrypoint<Env> {
   apply(input: unknown, meta: unknown) {
-    return via(this.env, "apply")(input, meta);
+    return written(this.env, this.ctx, "apply")(input, meta);
   }
   getApplication(input: unknown, meta: unknown) {
     return via(this.env, "getApplication")(input, meta);
   }
   getApplicationUploadUrl(input: unknown, meta: unknown) {
-    return via(this.env, "getApplicationUploadUrl")(input, meta);
+    return written(this.env, this.ctx, "getApplicationUploadUrl")(input, meta);
   }
   getVendor(input: unknown, meta: unknown) {
     return via(this.env, "getVendor")(input, meta);
   }
   updateProfile(input: unknown, meta: unknown) {
-    return via(this.env, "updateProfile")(input, meta);
+    return written(this.env, this.ctx, "updateProfile")(input, meta);
   }
   getUploadUrl(input: unknown, meta: unknown) {
-    return via(this.env, "getUploadUrl")(input, meta);
+    return written(this.env, this.ctx, "getUploadUrl")(input, meta);
   }
   startStaffPhoneVerification(input: unknown, meta: unknown) {
-    return via(this.env, "startStaffPhoneVerification")(input, meta);
+    return written(this.env, this.ctx, "startStaffPhoneVerification")(input, meta);
   }
   confirmStaffPhone(input: unknown, meta: unknown) {
-    return via(this.env, "confirmStaffPhone")(input, meta);
+    return written(this.env, this.ctx, "confirmStaffPhone")(input, meta);
   }
   pauseLocation(input: unknown, meta: unknown) {
-    return via(this.env, "pauseLocation")(input, meta);
+    return written(this.env, this.ctx, "pauseLocation")(input, meta);
   }
   resumeLocation(input: unknown, meta: unknown) {
-    return via(this.env, "resumeLocation")(input, meta);
+    return written(this.env, this.ctx, "resumeLocation")(input, meta);
   }
   getSetup(input: unknown, meta: unknown) {
     return via(this.env, "getSetup")(input, meta);
   }
   saveSetup(input: unknown, meta: unknown) {
-    return via(this.env, "saveSetup")(input, meta);
+    return written(this.env, this.ctx, "saveSetup")(input, meta);
   }
   uploadDocument(input: unknown, meta: unknown) {
-    return via(this.env, "uploadDocument")(input, meta);
+    return written(this.env, this.ctx, "uploadDocument")(input, meta);
   }
   uploadApplicationDocument(input: unknown, meta: unknown) {
-    return via(this.env, "uploadApplicationDocument")(input, meta);
+    return written(this.env, this.ctx, "uploadApplicationDocument")(input, meta);
   }
   getDocumentFile(input: unknown, meta: unknown) {
     return via(this.env, "getDocumentFile")(onlyActor(input, "vendor"), meta);
@@ -169,10 +202,10 @@ export class AdminApi extends WorkerEntrypoint<Env> {
     return via(this.env, "getVendor")(input, meta);
   }
   reviewDocument(input: unknown, meta: unknown) {
-    return via(this.env, "reviewDocument")(input, meta);
+    return written(this.env, this.ctx, "reviewDocument")(input, meta);
   }
   setStatus(input: unknown, meta: unknown) {
-    return via(this.env, "setStatus")(input, meta);
+    return written(this.env, this.ctx, "setStatus")(input, meta);
   }
   getDocumentFile(input: unknown, meta: unknown) {
     return via(this.env, "getDocumentFile")(onlyActor(input, "staff"), meta);
@@ -184,10 +217,10 @@ export class AgentApi extends WorkerEntrypoint<Env> {
     return via(this.env, "getStaffByPhone")(input, meta);
   }
   pauseLocation(input: unknown, meta: unknown) {
-    return via(this.env, "pauseLocation")(input, meta);
+    return written(this.env, this.ctx, "pauseLocation")(input, meta);
   }
   resumeLocation(input: unknown, meta: unknown) {
-    return via(this.env, "resumeLocation")(input, meta);
+    return written(this.env, this.ctx, "resumeLocation")(input, meta);
   }
   getPickupLocation(input: unknown, meta: unknown) {
     return via(this.env, "getPickupLocation")(input, meta);
@@ -264,10 +297,12 @@ export default {
         message.retry({ delaySeconds: 30 });
       }
     }
+    await publishNow(env);
   },
 
-  /** The daily jobs: document expiry and retention (§22). */
-  async scheduled(_controller, env): Promise<void> {
-    await handlersFor(env).runDaily(uuidv7());
+  /** Every minute the outbox (D-197); at 08:30 UTC the daily jobs: document expiry and retention (§22). */
+  async scheduled(controller, env): Promise<void> {
+    if (controller.cron === DAILY_CRON) await handlersFor(env).runDaily(uuidv7());
+    await publishNow(env);
   },
 } satisfies ExportedHandler<Env>;
