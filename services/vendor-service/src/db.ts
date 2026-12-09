@@ -11,6 +11,7 @@ import type {
   HoursRow,
   LocationRow,
   Point,
+  SetupRow,
   SlotRow,
   StaffRow,
   Store,
@@ -147,6 +148,16 @@ export const LOCATION_SAVE_SQL = `update vendors.vendor_locations set pickup_ena
 export const HOURS_SQL = `select location_id, weekday, to_char(opens, 'HH24:MI') as opens,
   to_char(closes, 'HH24:MI') as closes from vendors.vendor_hours
   where location_id = any($1::uuid[]) order by location_id, weekday, opens`;
+// Get started step 2 (D-190): the first location, with or without a point.
+const SETUP_COLUMNS = `select id, vendor_id, pickup_enabled, delivery_enabled, service_places,
+  prep_minutes, travel_radius_m from vendors.vendor_locations
+  where vendor_id = $1 order by created_at, id limit 1`;
+export const SETUP_SQL = SETUP_COLUMNS;
+export const SETUP_LOCK_SQL = `${SETUP_COLUMNS} for update`;
+export const SETUP_SAVE_SQL = `update vendors.vendor_locations set pickup_enabled = $2,
+  delivery_enabled = $3, service_places = $4::text[], prep_minutes = $5, travel_radius_m = $6
+  where id = $1 and vendor_id = $7`;
+
 export const HOURS_DELETE_SQL = "delete from vendors.vendor_hours where location_id = $1";
 export const HOURS_INSERT_SQL = `insert into vendors.vendor_hours (location_id, weekday, opens, closes)
   values ($1, $2, $3::time, $4::time)`;
@@ -437,6 +448,26 @@ const HoursRecord = z
     closes: r.closes,
   }));
 
+const SetupRecord = z
+  .object({
+    id: z.uuid(),
+    vendor_id: z.uuid(),
+    pickup_enabled: z.boolean(),
+    delivery_enabled: z.boolean(),
+    service_places: z.array(z.enum(["vendor_place", "customer_place"])),
+    prep_minutes: Opt(z.int()),
+    travel_radius_m: Opt(z.int()),
+  })
+  .transform((r): SetupRow => ({
+    locationId: r.id,
+    vendorId: r.vendor_id,
+    pickupEnabled: r.pickup_enabled,
+    deliveryEnabled: r.delivery_enabled,
+    servicePlaces: r.service_places,
+    prepMinutes: r.prep_minutes,
+    travelRadiusM: r.travel_radius_m,
+  }));
+
 const ClosureRecord = z
   .object({
     id: z.uuid(),
@@ -660,6 +691,19 @@ export function postgresTx(db: Queryable): Tx {
         iso(l.pausedAt),
         l.serviceArea === undefined ? null : areaWkt(l.serviceArea),
         l.vendorId,
+      ]);
+    },
+    setup: (vendorId, lock = false) =>
+      one(SetupRecord, lock ? SETUP_LOCK_SQL : SETUP_SQL, [vendorId]),
+    async saveSetup(s) {
+      await rows(SETUP_SAVE_SQL, [
+        s.locationId,
+        s.pickupEnabled,
+        s.deliveryEnabled,
+        s.servicePlaces,
+        s.prepMinutes ?? null,
+        s.travelRadiusM ?? null,
+        s.vendorId,
       ]);
     },
     hours: (locationIds) => many(HoursRecord, HOURS_SQL, [locationIds]),

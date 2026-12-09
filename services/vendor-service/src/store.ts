@@ -87,6 +87,17 @@ export interface LocationRow {
   createdAt: Date;
 }
 
+/** Get started step 2 on a location (D-190): its ways besides the hours. */
+export interface SetupRow {
+  locationId: string;
+  vendorId: string;
+  pickupEnabled: boolean;
+  deliveryEnabled: boolean;
+  servicePlaces: ("vendor_place" | "customer_place")[];
+  prepMinutes?: number | undefined;
+  travelRadiusM?: number | undefined;
+}
+
 export interface HoursRow {
   locationId: string;
   weekday: number;
@@ -188,6 +199,9 @@ export interface Tx {
   insertLocation(row: LocationRow): Promise<void>;
   /** Writes every mutable column back. */
   saveLocation(row: LocationRow): Promise<void>;
+  /** The vendor's first location's step 2 answers (D-190), point or not. */
+  setup(vendorId: string, lock?: boolean): Promise<SetupRow | undefined>;
+  saveSetup(row: SetupRow): Promise<void>;
   hours(locationIds: string[]): Promise<HoursRow[]>;
   replaceHours(locationId: string, rows: HoursRow[]): Promise<void>;
   closures(locationIds: string[]): Promise<ClosureRow[]>;

@@ -69,6 +69,14 @@ export interface Seeded {
   /** Under review with a display name that reads as a link, owner phone verified. */
   linkNameVendorId: string;
   ownerEmail: string;
+  /** Get started step 2 (D-190): an applied kitchen and a trade under review, no point on either location. */
+  setupStoreVendorId: string;
+  setupStoreLocationId: string;
+  setupStoreOwnerStaffId: string;
+  setupTradeVendorId: string;
+  setupTradeLocationId: string;
+  setupTradeManagerStaffId: string;
+  pausedVendorId: string;
 }
 
 const PG_IMAGE =
@@ -266,13 +274,8 @@ export default async function setup(project: TestProject): Promise<() => void> {
     const owner = await createUser(ownerEmail, true);
     const unverifiedOwner = await createUser(`pending-${hex(4)}@example.com`, false);
     const other = () => createUser(`other-${hex(4)}@example.com`, true);
-    const [manager, tradeOwner, rejectedOwner, closedOwner, linkOwner] = await Promise.all([
-      other(),
-      other(),
-      other(),
-      other(),
-      other(),
-    ]);
+    const [manager, tradeOwner, rejectedOwner, closedOwner, linkOwner, setupOwner, setupManager] =
+      await Promise.all([other(), other(), other(), other(), other(), other(), other()]);
 
     const slotStartsAt = new Date(
       Math.ceil(Date.now() / 3_600_000) * 3_600_000 + 3_600_000,
@@ -298,8 +301,15 @@ export default async function setup(project: TestProject): Promise<() => void> {
       closedVendorId: randomUUID(),
       linkNameVendorId: randomUUID(),
       ownerEmail,
+      setupStoreVendorId: randomUUID(),
+      setupStoreLocationId: randomUUID(),
+      setupStoreOwnerStaffId: randomUUID(),
+      setupTradeVendorId: randomUUID(),
+      setupTradeLocationId: randomUUID(),
+      setupTradeManagerStaffId: randomUUID(),
+      pausedVendorId: randomUUID(),
     };
-    const pausedVendorId = randomUUID();
+    const pausedVendorId = ids.pausedVendorId;
     const appliedVendorId = randomUUID();
     psql(`
       insert into vendors.vendors (id, kind, legal_name, display_name, status, status_reason, closed_at) values
@@ -310,7 +320,9 @@ export default async function setup(project: TestProject): Promise<() => void> {
         ('${ids.unverifiedVendorId}', 'product', 'Pending Inc.', 'Pending', 'approved', null, null),
         ('${ids.rejectedVendorId}', 'product', 'No Inc.', 'No', 'rejected', 'documents', null),
         ('${ids.closedVendorId}', 'product', 'Gone Inc.', 'Gone', 'closed', 'left', now()),
-        ('${ids.linkNameVendorId}', 'product', 'Link Inc.', 'shop.example.com', 'under_review', null, null);
+        ('${ids.linkNameVendorId}', 'product', 'Link Inc.', 'shop.example.com', 'under_review', null, null),
+        ('${ids.setupStoreVendorId}', 'product', 'Pho Corner Inc.', 'Pho Corner', 'applied', null, null),
+        ('${ids.setupTradeVendorId}', 'service', 'Fix It Inc.', 'Fix It', 'under_review', null, null);
       insert into vendors.vendor_categories (vendor_id, category) values
         ('${ids.storeVendorId}', 'groceries'), ('${ids.tradeVendorId}', 'plumbing'),
         ('${ids.linkNameVendorId}', 'groceries');
@@ -323,7 +335,11 @@ export default async function setup(project: TestProject): Promise<() => void> {
         ('${ids.pausedLocationId}', '${pausedVendorId}', '2 Main St', null, 'Winnipeg', 'MB',
           'R3C 1A2', 'SRID=4326;POINT(-97.1384 49.9001)', 'America/Winnipeg', true, true, 8000),
         ('${ids.appliedLocationId}', '${appliedVendorId}', '5 Main St', null, 'Winnipeg', 'MB',
-          'R3C 1A5', null, 'America/Winnipeg', false, false, 0);
+          'R3C 1A5', null, 'America/Winnipeg', false, false, 0),
+        ('${ids.setupStoreLocationId}', '${ids.setupStoreVendorId}', '6 Main St', null, 'Winnipeg', 'MB',
+          'R3C 1A6', null, 'America/Winnipeg', false, false, 0),
+        ('${ids.setupTradeLocationId}', '${ids.setupTradeVendorId}', '7 Main St', null, 'Winnipeg', 'MB',
+          'R3C 1A7', null, 'America/Winnipeg', false, false, 0);
       insert into vendors.vendor_staff (id, vendor_id, auth_user_id, role, location_ids, phone_e164,
         phone_verified_at) values
         ('${ids.storeOwnerStaffId}', '${ids.storeVendorId}', '${owner}', 'owner', '{}', '${ids.storeOwnerPhone}', now()),
@@ -333,7 +349,10 @@ export default async function setup(project: TestProject): Promise<() => void> {
         ('${randomUUID()}', '${ids.unverifiedVendorId}', '${unverifiedOwner}', 'owner', '{}', null, null),
         ('${randomUUID()}', '${ids.rejectedVendorId}', '${rejectedOwner}', 'owner', '{}', null, null),
         ('${randomUUID()}', '${ids.closedVendorId}', '${closedOwner}', 'owner', '{}', null, null),
-        ('${randomUUID()}', '${ids.linkNameVendorId}', '${linkOwner}', 'owner', '{}', '+12045550102', now());
+        ('${randomUUID()}', '${ids.linkNameVendorId}', '${linkOwner}', 'owner', '{}', '+12045550102', now()),
+        ('${ids.setupStoreOwnerStaffId}', '${ids.setupStoreVendorId}', '${setupOwner}', 'owner', '{}', null, null),
+        ('${ids.setupTradeManagerStaffId}', '${ids.setupTradeVendorId}', '${setupManager}', 'manager',
+          '{${ids.setupTradeLocationId}}', null, null);
       insert into vendors.staff_phones (phone_e164, auth_user_id) values
         ('${ids.storeOwnerPhone}', '${owner}'), ('${ids.storeManagerPhone}', '${manager}'),
         ('+12045550102', '${linkOwner}');

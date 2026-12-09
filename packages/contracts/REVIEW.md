@@ -6,7 +6,7 @@ Every contract is a **v1 draft** until its service is built. "From" says where a
 `documented` (written in the docs), `designed` (worked out in this package) or `mixed`.
 A named type such as `Uuid`, `Cents` or `E164` is defined in `src/common`.
 
-Totals: 171 methods (80 web-facing), 93 events, 23 agent tools, 61 templates.
+Totals: 173 methods (82 web-facing), 93 events, 23 agent tools, 61 templates.
 
 ## admin-service
 
@@ -358,6 +358,8 @@ Totals: 171 methods (80 web-facing), 93 events, 23 agent tools, 61 templates.
 | `getAlertRecipients` | read | internal | notification-service | { locationId: Uuid, kind: VendorAlertKind } | { items: ({ staffId: Uuid, role: VendorStaffRole, phoneE164: E164, locale?: Locale })[] } | – | mixed | `kind` values designed from §17 'Who gets which message'. Email recipients for staff are not in vendor-service's data [CONFIRM where notification-service gets them]. |
 | `pauseLocation` | write | **web-facing** (VendorPortalApi; vendor session: owner, manager; never from the browser: actor; standard rate limit) | agent-orchestrator | { locationId: Uuid, actor: VendorActor, idempotencyKey: IdempotencyKey } | { locationId: Uuid, paused: true, at: IsoUtc } | – | mixed | Owner and manager only (§17), checked here from the actor's role whatever the door. By SMS the agent has already checked the PAUSE reply code. Pausing an already paused location returns the same answer. |
 | `resumeLocation` | write | **web-facing** (VendorPortalApi; vendor session: owner, manager; never from the browser: actor; standard rate limit) | agent-orchestrator | { locationId: Uuid, actor: VendorActor, idempotencyKey: IdempotencyKey } | { locationId: Uuid, paused: false, at: IsoUtc } | – | mixed | Owner and manager only (§17). A vendor paused by staff (setStatus) cannot resume itself: VENDOR_NOT_APPROVED. |
+| `getSetup` | read | **web-facing** (VendorPortalApi; vendor session: owner, manager, staff, also before approval; never from the browser: actor; standard rate limit) | – | { actor: VendorActor } | VendorSetup | – | designed | D-190 (added after v1). Get started step 2 as saved, for a store not yet approved (`applied` or `under_review`; any other status is FORBIDDEN): the first location's ways, prep time, travel radius and hours, read whether or not the location has a point yet. The store is the actor's. |
+| `saveSetup` | write | **web-facing** (VendorPortalApi; vendor session: owner, manager, also before approval; never from the browser: actor; standard rate limit) | – | { actor: VendorActor, ways: SetupWay[], prepMinutes?: int, travelRadiusM?: int, hours: ({ weekday: int, opens: string, closes: string })[], idempotencyKey: IdempotencyKey } | VendorSetup | – | designed | D-190 (added after v1). Get started step 2 for a store not yet approved (`applied` or `under_review`; approved, paused, rejected or closed: FORBIDDEN, so an approved store's hours still change only through updateProfile). Owner or manager (a manager at that location only). Writes the first location's ways, prep time and travel radius and replaces its hours; a way, prep time or radius that does not fit the vendor's kind, hours that close before they open or repeat, and a customer's place without a radius are VALIDATION_FAILED. The store is the actor's, never the body's. |
 
 ### Events it publishes
 

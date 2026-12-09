@@ -12,6 +12,7 @@ import type {
   KeyedRow,
   LocationRow,
   RequiredDocument,
+  SetupRow,
   SlotRow,
   StaffRow,
   Store,
@@ -31,6 +32,8 @@ export interface State {
   required: RequiredDocument[];
   locations: Map<string, LocationRow>;
   hours: HoursRow[];
+  // Step 2 answers by location (D-190).
+  setups: Map<string, Omit<SetupRow, "pickupEnabled" | "deliveryEnabled">>;
   closures: ClosureRow[];
   documents: Map<string, DocumentRow>;
   staff: Map<string, StaffRow>;
@@ -61,6 +64,7 @@ export function createMemoryStore() {
     ],
     locations: new Map(),
     hours: [],
+    setups: new Map(),
     closures: [],
     documents: new Map(),
     staff: new Map(),
@@ -124,6 +128,33 @@ export function createMemoryStore() {
       },
       saveLocation: (row) => {
         s.locations.set(row.id, clone(row));
+        return Promise.resolve();
+      },
+      setup: (vendorId) => {
+        const l = [...s.locations.values()]
+          .filter((x) => x.vendorId === vendorId)
+          .sort(
+            (a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id),
+          )[0];
+        if (l === undefined) return Promise.resolve(undefined);
+        const extra = s.setups.get(l.id);
+        return Promise.resolve<SetupRow>({
+          locationId: l.id,
+          vendorId,
+          pickupEnabled: l.pickupEnabled,
+          deliveryEnabled: l.deliveryEnabled,
+          servicePlaces: clone(extra?.servicePlaces ?? []),
+          prepMinutes: extra?.prepMinutes,
+          travelRadiusM: extra?.travelRadiusM,
+        });
+      },
+      saveSetup: (row) => {
+        const l = s.locations.get(row.locationId);
+        if (l?.vendorId !== row.vendorId) return Promise.resolve();
+        l.pickupEnabled = row.pickupEnabled;
+        l.deliveryEnabled = row.deliveryEnabled;
+        const { pickupEnabled: _p, deliveryEnabled: _d, ...extra } = clone(row);
+        s.setups.set(row.locationId, extra);
         return Promise.resolve();
       },
       hours: (ids) => Promise.resolve(clone(s.hours.filter((h) => ids.includes(h.locationId)))),

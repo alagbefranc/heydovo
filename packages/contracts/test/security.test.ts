@@ -269,8 +269,10 @@ describe("what a browser can reach", () => {
       .map((def) => def.id);
     expect(onboarding.sort()).toEqual([
       "vendor-service.confirmStaffPhone",
+      "vendor-service.getSetup",
       "vendor-service.getUploadUrl",
       "vendor-service.getVendor",
+      "vendor-service.saveSetup",
       "vendor-service.startStaffPhoneVerification",
       "vendor-service.updateProfile",
       "wallet-payments-service.createConnectOnboardingLink",
@@ -440,10 +442,12 @@ describe("what a browser can reach", () => {
         "vendor-service.confirmStaffPhone <- vendor-portal",
         "vendor-service.getApplication <- vendor-portal",
         "vendor-service.getApplicationUploadUrl <- vendor-portal",
+        "vendor-service.getSetup <- vendor-portal",
         "vendor-service.getUploadUrl <- vendor-portal",
         "vendor-service.getVendor <- vendor-portal",
         "vendor-service.pauseLocation <- vendor-portal",
         "vendor-service.resumeLocation <- vendor-portal",
+        "vendor-service.saveSetup <- vendor-portal",
         "vendor-service.startStaffPhoneVerification <- vendor-portal",
         "vendor-service.updateProfile <- vendor-portal",
         "wallet-payments-service.closeWallet <- secure-pages",

@@ -108,3 +108,6 @@ The gateway passes on what auth-security answers; these cells of docs/AUTH.md §
 - `pnpm --filter @heydovo/api-gateway test:integration`: the real tests (Docker; Stripe's group with `TEST_STRIPE_SECRET_KEY` or `TEST_STRIPE_KEY_FILE`).
 - `pnpm --filter @heydovo/api-gateway typecheck` / `lint`; `pnpm types` after changing wrangler.jsonc.
 - `pnpm dev` starts it locally (the other services are not running, so a route answers 503 at its proof check).
+
+## Get started step 2 (D-190, 2026-12-08)
+vendor-service's `getSetup` and `saveSetup` are vendor-portal routes built from their contract (`vendor_session`, `vendorStatus: "any"`, `actor` supplied from the session): no gateway code changed. test/routes.test.ts counts them (82 web routes); test/authz.test.ts lists them with the onboarding routes and checks that a store under review's own actor reaches the service, and that a `vendorId` or `actor` from the browser (400) or no session (SESSION_INVALID) reaches nothing.

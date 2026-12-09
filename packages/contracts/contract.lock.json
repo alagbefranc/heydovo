@@ -907,6 +907,10 @@
     "status": "draft",
     "fingerprint": "aa6f531f649149ae"
   },
+  "rpc:vendor-service.getSetup@1": {
+    "status": "draft",
+    "fingerprint": "70074192afdbac7f"
+  },
   "rpc:vendor-service.getStaffByPhone@1": {
     "status": "draft",
     "fingerprint": "3443852f56baed88"
@@ -942,6 +946,10 @@
   "rpc:vendor-service.reviewDocument@1": {
     "status": "draft",
     "fingerprint": "7b269e1894749bcf"
+  },
+  "rpc:vendor-service.saveSetup@1": {
+    "status": "draft",
+    "fingerprint": "b320cace3e7e7eaf"
   },
   "rpc:vendor-service.setStatus@1": {
     "status": "draft",

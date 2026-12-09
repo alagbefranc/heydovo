@@ -428,8 +428,9 @@ select is(pg_temp.v($sql$insert into vendors.vendor_hours (location_id, weekday,
   values ($1, $2, $3::time, $4::time)$sql$, :'sys', array[:'la', '1', '21:00', '09:00']),
   '"42501"'::jsonb, 'HOURS_INSERT_SQL: system does not write hours (a person does)');
 select is(pg_temp.v($sql$insert into vendors.vendor_hours (location_id, weekday, opens, closes)
-  values ($1, $2, $3::time, $4::time)$sql$, :'c_owner', array[:'lc', '1', '09:00', '17:00']),
-  '"42501"'::jsonb, 'HOURS_INSERT_SQL: not before approval');
+  values ($1, $2, $3::time, $4::time)$sql$, jsonb_set(:'c_owner'::jsonb, '{vendor_status}', '"rejected"'),
+  array[:'lc', '1', '09:00', '17:00']),
+  '"42501"'::jsonb, 'HOURS_INSERT_SQL: not a rejected store (applicants: 45_vendors_setup.sql, D-190)');
 select is(pg_temp.v($sql$insert into vendors.vendor_hours (location_id, weekday, opens, closes)
   values ($1, $2, $3::time, $4::time)$sql$, :'a_staff', array[:'la', '1', '06:00', '07:00']),
   '"42501"'::jsonb, 'HOURS_INSERT_SQL: not the staff role');

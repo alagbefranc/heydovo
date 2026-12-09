@@ -7,6 +7,7 @@ import {
   OPENS,
   type WhereDraft,
   defaultWhere,
+  dropDraft,
   hoursErrors,
   itemErrors,
   keptWhere,
@@ -16,10 +17,23 @@ import {
   priceLabel,
   saveDraft,
   savedSteps,
+  setupBody,
   timeLabel,
   waysErrors,
+  whereFromSetup,
   wizardProgress,
 } from "../src/lib/steps";
+import type { StoreSummary } from "../src/lib/vendor";
+
+const STORE: StoreSummary = {
+  name: "Pho Corner",
+  status: "applied",
+  kind: "product",
+  city: undefined,
+  paused: false,
+  hasHours: false,
+  categories: ["restaurant"],
+};
 
 /** A Storage stand-in: the browser's own is not in Node. */
 function memory(): Storage {
@@ -174,6 +188,14 @@ describe("drafts: kept on this device until the step's route opens (D-189)", () 
     expect(loadDraft(storage, "catalogue")).toBeUndefined();
     expect(savedSteps(storage)).toEqual(new Set());
   });
+
+  it("drops step 2's draft once the store has it, and keeps step 3's (D-190)", () => {
+    const storage = memory();
+    saveDraft(storage, "where", defaultWhere(portalOf("grocer")));
+    saveDraft(storage, "catalogue", { items: [{ name: "Rice", priceCents: 900 }] });
+    dropDraft(storage, "where");
+    expect(savedSteps(storage)).toEqual(new Set(["catalogue"]));
+  });
 });
 
 describe("setupSteps with drafts: a saved step is not the next one, and is not done", () => {
@@ -185,6 +207,18 @@ describe("setupSteps with drafts: a saved step is not the next one, and is not d
     );
     expect(steps.filter((s) => s.done).map((s) => s.id)).toEqual(["business"]);
     expect(steps.filter((s) => s.saved).map((s) => s.id)).toEqual(["where"]);
+    expect(steps.filter((s) => s.next).map((s) => s.id)).toEqual(["catalogue"]);
+  });
+
+  it("a step saved to the store is done, whatever this device kept (D-190)", () => {
+    const steps = setupSteps(
+      { kind: "vendor", store: { ...STORE, hasHours: false } },
+      "restaurant",
+      new Set(["where"] as const),
+      new Set(["where"] as const),
+    );
+    const where = steps.find((s) => s.id === "where");
+    expect(where).toMatchObject({ done: true, saved: false, next: false });
     expect(steps.filter((s) => s.next).map((s) => s.id)).toEqual(["catalogue"]);
   });
 
@@ -211,5 +245,66 @@ describe("labels: minutes, prices", () => {
   it("writes dollars as each language does", () => {
     expect(priceLabel("en", 1250)).toBe("$12.50");
     expect(priceLabel("fr", 1250).replace(/\s/g, " ")).toBe("12,50 $");
+  });
+});
+
+describe("step 2 on the server (D-190): saveSetup's body and getSetup's answer", () => {
+  it("sends a kitchen's ways, prep time and open days as the contract's rows", () => {
+    const portal = portalOf("restaurant");
+    const draft: WhereDraft = { ...defaultWhere(portal), ways: ["delivery", "pickup"] };
+    expect(setupBody(draft, portal, "k-1")).toEqual({
+      ways: ["delivery", "pickup"],
+      prepMinutes: 20,
+      hours: [1, 2, 3, 4, 5, 6].map((weekday) => ({ weekday, opens: "09:00", closes: "18:00" })),
+      idempotencyKey: "k-1",
+    });
+  });
+
+  it("sends a service's places, its radius in metres only when it goes to the customer, never a prep time", () => {
+    const portal = portalOf("home");
+    const both = setupBody(
+      { ...defaultWhere(portal), ways: ["theirs", "yours"], travelKm: 25 },
+      portal,
+      "k",
+    );
+    expect(both).toMatchObject({ ways: ["customer_place", "vendor_place"], travelRadiusM: 25_000 });
+    expect(both).not.toHaveProperty("prepMinutes");
+    expect(setupBody({ ...defaultWhere(portal), ways: ["yours"] }, portal, "k")).not.toHaveProperty(
+      "travelRadiusM",
+    );
+  });
+
+  it("reads the saved answer back into the form, Monday first, days without hours closed", () => {
+    expect(
+      whereFromSetup(
+        {
+          locationId: "x",
+          ways: ["vendor_place", "customer_place"],
+          travelRadiusM: 40_000,
+          hours: [{ weekday: 0, opens: "10:00", closes: "14:00" }],
+        },
+        portalOf("home"),
+      ),
+    ).toEqual({
+      ways: ["theirs", "yours"],
+      prepMinutes: 20,
+      travelKm: 40,
+      hours: [1, 2, 3, 4, 5, 6, 0].map((weekday) =>
+        weekday === 0
+          ? { weekday, open: true, opens: "10:00", closes: "14:00" }
+          : { weekday, open: false, opens: "09:00", closes: "18:00" },
+      ),
+    });
+  });
+
+  it("nothing saved, or an answer it cannot read, is no answer (the form keeps its own)", () => {
+    for (const answer of [
+      { locationId: "x", ways: [], hours: [] },
+      null,
+      { ways: ["teleport"], hours: [{ weekday: 1, opens: "09:00", closes: "18:00" }] },
+      { ways: ["pickup"], hours: [{ weekday: 9, opens: "09:00", closes: "18:00" }] },
+    ]) {
+      expect(whereFromSetup(answer, portalOf("grocer"))).toBeUndefined();
+    }
   });
 });

@@ -4,8 +4,9 @@ import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { Icon } from "@astryxdesign/core/Icon";
 import { Heading, Text } from "@astryxdesign/core/Text";
-import { HeyDovoTheme, Wordmark } from "@heydovo/ui";
-import { type ReactNode, type Ref, type SyntheticEvent, useEffect, useRef } from "react";
+import { Toast } from "@astryxdesign/core/Toast";
+import { Wordmark } from "@heydovo/ui";
+import { type ReactNode, type Ref, type SyntheticEvent, useEffect, useRef, useState } from "react";
 
 import { type Lang, MESSAGES, fill } from "../lib/i18n";
 import type { ObjectName, Photo } from "../lib/photos";
@@ -173,6 +174,7 @@ export function DoneScreen({
 }): ReactNode {
   const t = MESSAGES[lang];
   const heading = useRef<HTMLHeadingElement>(null);
+  const [shown, setShown] = useState(true);
   useEffect(() => {
     heading.current?.focus();
   }, []);
@@ -205,12 +207,19 @@ export function DoneScreen({
           />
         </div>
       </main>
-      <HeyDovoTheme mode="dark">
-        <p className="vp-toast" role="status">
-          <Icon icon="check" size="sm" aria-hidden />
-          <span>{toast}</span>
-        </p>
-      </HeyDovoTheme>
+      {shown ? (
+        <div className="vp-toast">
+          <Toast
+            type="info"
+            body={toast}
+            isAutoHide
+            autoHideDuration={6000}
+            onDismiss={() => {
+              setShown(false);
+            }}
+          />
+        </div>
+      ) : null}
     </div>
   );
 }

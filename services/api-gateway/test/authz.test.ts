@@ -284,8 +284,10 @@ describe("vendor routes: the vendor's status (D-023, D-040, D-047)", () => {
       "order-booking-service.listVendorBookings",
       "order-booking-service.listVendorOrders",
       "vendor-service.confirmStaffPhone",
+      "vendor-service.getSetup",
       "vendor-service.getUploadUrl",
       "vendor-service.getVendor",
+      "vendor-service.saveSetup",
       "vendor-service.startStaffPhoneVerification",
       "vendor-service.updateProfile",
       "wallet-payments-service.createConnectOnboardingLink",
@@ -334,6 +336,34 @@ describe("vendor routes: the actor comes only from the session", () => {
     const ok = await world.send(route, { vendorId: VENDOR_A, body: {} });
     expect(ok.status).toBe(200);
     expect(reached(world, route)[0]?.input).toEqual({ vendorId: VENDOR_A });
+  });
+
+  it("Get started step 2 (D-190): the store under review is the session's; a forged store or actor, or no session, reaches nothing", async () => {
+    const world = await makeWorld();
+    for (const id of ["vendor-service.saveSetup", "vendor-service.getSetup"] as const) {
+      const route = routeOf(id);
+      for (const forged of [
+        { vendorId: VENDOR_B },
+        { actor: { kind: "vendor", vendorId: VENDOR_B } },
+      ]) {
+        const refused = await world.send(route, {
+          vendorId: VENDOR_A,
+          status: "under_review",
+          body: { ...bodyFor(route), ...forged },
+        });
+        expect(refused.status, id).toBe(400);
+      }
+      const anonymous = await world.post(route, bodyFor(route), {});
+      expect(anonymous.status, id).toBe(401);
+      expect((await errorOf(anonymous)).code).toBe("SESSION_INVALID");
+      expect(reached(world, route)).toHaveLength(0);
+
+      const ok = await world.send(route, { vendorId: VENDOR_A, status: "under_review" });
+      expect(ok.status, id).toBe(200);
+      expect(reached(world, route)[0]?.input).toMatchObject({
+        actor: { kind: "vendor", vendorId: VENDOR_A, vendorStatus: "under_review", via: "portal" },
+      });
+    }
   });
 
   it("a dispute message's author is the session's vendor actor", async () => {

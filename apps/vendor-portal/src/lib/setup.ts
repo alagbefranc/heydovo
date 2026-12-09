@@ -37,13 +37,15 @@ export function setupSteps(
   source: SetupSource,
   group?: Group,
   saved: ReadonlySet<StepId> = new Set(),
+  /** Steps the store has (step 2 from vendor-service getSetup, D-190). */
+  stored: ReadonlySet<StepId> = new Set(),
 ): SetupStep[] {
   const applied = source.kind !== "none";
   const done: Record<StepId, boolean> = {
     business: applied,
     // shortcut: no licence upload exists yet (getApplicationUploadUrl is a stand-in), so never done.
     licence: false,
-    where: source.kind === "vendor" && source.store.hasHours,
+    where: stored.has("where") || (source.kind === "vendor" && source.store.hasHours),
     // shortcut: no catalogue read is routed to the portal yet, so this is never done; read
     // catalogue-quotes' product count once the portal can call it (docs/PENDING.md).
     catalogue: false,

@@ -1,11 +1,15 @@
 "use client";
 
+import { Banner } from "@astryxdesign/core/Banner";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import { Selector } from "@astryxdesign/core/Selector";
+import { Skeleton } from "@astryxdesign/core/Skeleton";
 import { Switch } from "@astryxdesign/core/Switch";
 import { Text } from "@astryxdesign/core/Text";
+import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
+import { post } from "../lib/client";
 import { type Lang, MESSAGES, fill } from "../lib/i18n";
 import { heroPhoto } from "../lib/photos";
 import { type Group, type Way, portalOf } from "../lib/setup";
@@ -18,12 +22,15 @@ import {
   TRAVEL_KM,
   type WhereDraft,
   defaultWhere,
+  dropDraft,
   hoursErrors,
   keptWhere,
   minutesLabel,
   saveDraft,
+  setupBody,
   timeLabel,
   waysErrors,
+  whereFromSetup,
   wizardProgress,
 } from "../lib/steps";
 import { useGroup } from "./useGroup";
@@ -33,34 +40,97 @@ import { DoneScreen, NextButton, WizardFrame } from "./WizardFrame";
  * Get started, step 2 "Where and when" (D-180, D-189; GlossGenius 9970 steps 2 to 7), two screens:
  * **2a** how customers get their order (pickup, delivery; a kitchen's prep time) or where the work
  * happens (at your place, at the customer's; how far you travel), from the niche's row
- * (src/lib/setup.ts); **2b** the opening hours, one row per day (a box, opens, "to", closes). No
- * route takes these from an applicant yet (docs/PENDING.md), so Next checks them and keeps them on
- * this device; the success screen says so.
+ * (src/lib/setup.ts); **2b** the opening hours, one row per day (a box, opens, "to", closes). The
+ * form opens on what the store has (vendor-service `getSetup`, D-190), else what this device kept;
+ * Next on 2b sends it to `saveSetup` (the store comes from the session, never from the page). A
+ * save that fails keeps the form on this device and says so; one that works forgets that copy.
  */
 export function WhereWizard({ lang }: { lang: Lang }): ReactNode {
   const { ready, group } = useGroup(lang);
-  if (!ready) return <div className="vp-wiz" />;
-  return <Where lang={lang} group={group} />;
+  const [start, setStart] = useState<Start | undefined>(undefined);
+  useEffect(() => {
+    if (!ready) return;
+    const portal = portalOf(group);
+    void post("/api/vendor-service/getSetup", {}, { background: true }).then((answer) => {
+      if (answer.status === 401) {
+        window.location.assign(`/${lang}/sign-in?r=ended`);
+        return;
+      }
+      // A device copy exists only after a save that did not go through, so it is newer than
+      // the store's answer: it wins, and the page says it is not saved yet.
+      const kept = keptWhere(window.localStorage, portal);
+      const fromStore = answer.ok ? whereFromSetup(answer.body, portal) : undefined;
+      setStart(
+        kept !== undefined
+          ? { draft: kept, onStore: false, unsaved: true }
+          : fromStore !== undefined
+            ? { draft: fromStore, onStore: true, unsaved: false }
+            : { draft: undefined, onStore: false, unsaved: false },
+      );
+    });
+  }, [ready, group, lang]);
+  if (start === undefined) return <Loading label={MESSAGES[lang].loading} />;
+  return <Where lang={lang} group={group} start={start} />;
 }
 
-function Where({ lang, group }: { lang: Lang; group: Group | undefined }): ReactNode {
+interface Start {
+  draft: WhereDraft | undefined;
+  /** The form is the store's own answer (getSetup), not this device's copy. */
+  onStore: boolean;
+  /** The form is this device's copy of a save that did not go through. */
+  unsaved: boolean;
+}
+
+function Loading({ label }: { label: string }): ReactNode {
+  // Skeletons only once mounted, as Landing does: rendered on the server they carry style
+  // attributes, which the portal's CSP (style-src 'self') blocks.
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+  return (
+    <div className="vp-wiz" role="status">
+      <VisuallyHidden>{label}</VisuallyHidden>
+      {mounted ? (
+        <div aria-hidden="true" className="vp-wiz__card vp-loading__shape">
+          <Skeleton className="vp-sk vp-sk--kicker" />
+          <Skeleton className="vp-sk vp-sk--title" index={1} />
+          <Skeleton className="vp-sk vp-sk--line" index={2} />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+const newKey = (): string => `setup-${crypto.randomUUID()}`;
+
+function Where({
+  lang,
+  group,
+  start,
+}: {
+  lang: Lang;
+  group: Group | undefined;
+  start: Start;
+}): ReactNode {
   const t = MESSAGES[lang];
   const portal = portalOf(group);
-  const [draft, setDraft] = useState<WhereDraft>(() => defaultWhere(portal));
+  const [draft, setDraft] = useState<WhereDraft>(() => start.draft ?? defaultWhere(portal));
   const [screen, setScreen] = useState<0 | 1>(0);
   const [errors, setErrors] = useState<StepErrors>({});
   const [saved, setSaved] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [refusal, setRefusal] = useState<string | undefined>(
+    start.unsaved ? t.where_not_saved : undefined,
+  );
   const title = useRef<HTMLHeadingElement>(null);
-
-  useEffect(() => {
-    const kept = keptWhere(window.localStorage, portal);
-    if (kept !== undefined) setDraft(kept);
-    // Once: the niche is fixed for this page's life (WhereWizard waits for it).
-  }, []);
+  // One key per answer: a retry of the same form repeats it, a changed form gets a new one.
+  const key = useRef(newKey());
 
   const change = (next: Partial<WhereDraft>): void => {
     setDraft((d) => ({ ...d, ...next }));
     setErrors({});
+    key.current = newKey();
   };
   const setDay = (weekday: number, next: Partial<DayHours>): void => {
     setDraft((d) => ({
@@ -68,13 +138,15 @@ function Where({ lang, group }: { lang: Lang; group: Group | undefined }): React
       hours: d.hours.map((h) => (h.weekday === weekday ? { ...h, ...next } : h)),
     }));
     setErrors({});
+    key.current = newKey();
   };
   const go = (next: 0 | 1): void => {
     setScreen(next);
     window.setTimeout(() => title.current?.focus(), 0);
   };
 
-  const submit = (): void => {
+  const submit = async (): Promise<void> => {
+    if (busy) return;
     const found = screen === 0 ? waysErrors(draft) : hoursErrors(draft);
     setErrors(found);
     const first = Object.keys(found)[0];
@@ -93,8 +165,31 @@ function Where({ lang, group }: { lang: Lang; group: Group | undefined }): React
       go(1);
       return;
     }
+    setBusy(true);
+    setRefusal(undefined);
+    const send = () => post("/api/vendor-service/saveSetup", setupBody(draft, portal, key.current));
+    let answer = await send();
+    if (!answer.ok && answer.code === "IDEMPOTENCY_KEY_REUSED") {
+      // An earlier try under this key landed with another session context (its answer was
+      // lost); the save replaces the step whole, so one try under a new key is safe.
+      key.current = newKey();
+      answer = await send();
+    }
+    if (answer.status === 401) {
+      // Kept first, so a session that ended while filling the form loses nothing.
+      saveDraft(window.localStorage, "where", draft);
+      window.location.assign(`/${lang}/sign-in?r=ended`);
+      return;
+    }
+    if (answer.ok) {
+      dropDraft(window.localStorage, "where");
+      setSaved(true);
+      return;
+    }
+    // Kept on this device so nothing typed is lost; Next tries again with the same key.
     saveDraft(window.localStorage, "where", draft);
-    setSaved(true);
+    setBusy(false);
+    setRefusal(t.where_not_saved);
   };
 
   if (saved)
@@ -102,9 +197,9 @@ function Where({ lang, group }: { lang: Lang; group: Group | undefined }): React
       <DoneScreen
         lang={lang}
         object="clock"
-        title={t.savedTitle}
-        body={t.saved_where_body}
-        toast={t.savedToast}
+        title={t.doneTitle}
+        body={t.where_done_body}
+        toast={t.where_toast}
         next={{ label: t[portal.copy.catalogue.cta], href: `/${lang}/setup/catalogue` }}
       />
     );
@@ -125,6 +220,7 @@ function Where({ lang, group }: { lang: Lang; group: Group | undefined }): React
       titleRef={title}
       progress={wizardProgress(group, "where", screen)}
       hero={heroPhoto(group)}
+      refusal={refusal}
       back={
         screen === 0
           ? { href: `/${lang}` }
@@ -132,13 +228,19 @@ function Where({ lang, group }: { lang: Lang; group: Group | undefined }): React
               onClick: () => {
                 go(0);
               },
+              isDisabled: busy,
             }
       }
-      primary={<NextButton lang={lang} />}
-      onSubmit={submit}
+      primary={<NextButton lang={lang} busy={busy} />}
+      onSubmit={() => {
+        void submit();
+      }}
     >
       {screen === 0 ? (
         <>
+          {start.onStore && refusal === undefined ? (
+            <Banner className="vp-notice" status="info" title={t.where_on_store} />
+          ) : null}
           <div
             className="vp-ways"
             role="group"

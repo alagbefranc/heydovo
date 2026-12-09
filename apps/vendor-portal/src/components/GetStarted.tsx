@@ -24,6 +24,7 @@ export function GetStarted({
   group,
   storeName,
   saved,
+  stored = new Set(),
 }: {
   lang: Lang;
   source: SetupSource;
@@ -31,10 +32,12 @@ export function GetStarted({
   storeName: string | undefined;
   /** Steps kept on this device until their routes open (D-189). */
   saved: ReadonlySet<StepId>;
+  /** Steps the store has (step 2 from getSetup, D-190). */
+  stored?: ReadonlySet<StepId>;
 }): ReactNode {
   const t = MESSAGES[lang];
   const portal = portalOf(group);
-  const steps = setupSteps(source, group, saved);
+  const steps = setupSteps(source, group, saved, stored);
   const total = steps.length;
   const done = steps.filter((s) => s.done).length;
   const left = total - done;

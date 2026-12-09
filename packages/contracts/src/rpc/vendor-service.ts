@@ -161,6 +161,31 @@ const StaffMatch = z.object({
   vendorStatus: VendorStatus,
 });
 
+/**
+ * Get started step 2 (D-189, D-190): how customers get a store's goods (`pickup`, `delivery`) or
+ * where a service happens (`vendor_place`, `customer_place`, D-182 item 1).
+ */
+export const SetupWay = z
+  .enum(["pickup", "delivery", "vendor_place", "customer_place"])
+  .meta({ id: "SetupWay" });
+
+/** A kitchen's prep time, in minutes (D-182 item 6). */
+const PrepMinutes = z.int().min(5).max(240);
+/** How far a service at the customer's place travels, in metres. */
+const TravelRadiusM = z.int().min(1000).max(100_000);
+
+/** What Get started step 2 saved on the store's first location (D-190). */
+export const VendorSetup = z
+  .object({
+    locationId: Uuid,
+    ways: z.array(SetupWay).max(2),
+    prepMinutes: PrepMinutes.optional(),
+    travelRadiusM: TravelRadiusM.optional(),
+    /** Empty until step 2 is saved: Get started counts the step done when there are hours. */
+    hours: z.array(OpeningHours).max(28),
+  })
+  .meta({ id: "VendorSetup" });
+
 const pauseInput = z.strictObject({
   locationId: Uuid,
   actor: VendorActor,
@@ -525,5 +550,44 @@ export const vendorServiceMethods = defineMethods("vendor-service", {
     errors: ["FORBIDDEN", "NOT_FOUND", "VENDOR_NOT_APPROVED"],
     shape: "mixed",
     note: "Owner and manager only (§17). A vendor paused by staff (setStatus) cannot resume itself: VENDOR_NOT_APPROVED.",
+  },
+
+  getSetup: {
+    kind: "read",
+    callers: [],
+    web: viaVendorSession(["owner", "manager", "staff"], {
+      supplied: ["actor"],
+      vendorStatus: "any",
+    }),
+    input: z.strictObject({ actor: VendorActor }),
+    output: VendorSetup,
+    errors: ["NOT_FOUND", "FORBIDDEN"],
+    shape: "designed",
+    note: "D-190 (added after v1). Get started step 2 as saved, for a store not yet approved (`applied` or `under_review`; any other status is FORBIDDEN): the first location's ways, prep time, travel radius and hours, read whether or not the location has a point yet. The store is the actor's.",
+  },
+
+  saveSetup: {
+    kind: "write",
+    callers: [],
+    web: viaVendorSession(["owner", "manager"], { supplied: ["actor"], vendorStatus: "any" }),
+    input: z.strictObject({
+      actor: VendorActor,
+      /** One or both; a product vendor's are pickup and delivery, a service vendor's the two places. */
+      ways: z
+        .array(SetupWay)
+        .min(1)
+        .max(2)
+        .refine((ways) => new Set(ways).size === ways.length, { message: "repeated way" }),
+      /** A product vendor only (a kitchen's prep time). */
+      prepMinutes: PrepMinutes.optional(),
+      /** A service vendor only, and required when it goes to the customer's place. */
+      travelRadiusM: TravelRadiusM.optional(),
+      hours: z.array(OpeningHours).min(1).max(28),
+      idempotencyKey: IdempotencyKey,
+    }),
+    output: VendorSetup,
+    errors: ["NOT_FOUND", "FORBIDDEN", "VALIDATION_FAILED"],
+    shape: "designed",
+    note: "D-190 (added after v1). Get started step 2 for a store not yet approved (`applied` or `under_review`; approved, paused, rejected or closed: FORBIDDEN, so an approved store's hours still change only through updateProfile). Owner or manager (a manager at that location only). Writes the first location's ways, prep time and travel radius and replaces its hours; a way, prep time or radius that does not fit the vendor's kind, hours that close before they open or repeat, and a customer's place without a radius are VALIDATION_FAILED. The store is the actor's, never the body's.",
   },
 });

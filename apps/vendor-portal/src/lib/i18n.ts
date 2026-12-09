@@ -294,7 +294,12 @@ const en = {
   errTooLong: "Keep it under 120 characters.",
   errNoItems: "Add at least one to continue.",
   savedTitle: "Kept for now",
-  saved_where_body: "We'll add your answers to your store as soon as this step opens.",
+  where_done_body:
+    "Your store has your hours and how customers reach you. You can change them any time.",
+  where_toast: "Saved to your store",
+  where_on_store: "Saved to your store. Change anything, then press Next to update it.",
+  where_not_saved:
+    "We couldn't save this to your store. It's kept on this device, so press Next to try again.",
   saved_catalogue_body: "We'll add your list to your store as soon as this step opens.",
   savedToast: "Saved on this device",
   savedCard: "Saved on this device",
@@ -597,7 +602,12 @@ const fr: Messages = {
   errTooLong: "Moins de 120 caractères, s'il vous plaît.",
   errNoItems: "Ajoutez-en au moins un pour continuer.",
   savedTitle: "Gardé pour l'instant",
-  saved_where_body: "Nous ajouterons vos réponses à votre commerce dès que cette étape ouvrira.",
+  where_done_body:
+    "Votre commerce a vos heures et la façon dont les clients vous joignent. Vous pouvez les changer à tout moment.",
+  where_toast: "Enregistré dans votre commerce",
+  where_on_store:
+    "Enregistré dans votre commerce. Changez ce que vous voulez, puis appuyez sur Suivant pour le mettre à jour.",
+  where_not_saved: `Nous n'avons pas pu enregistrer ceci dans votre commerce. C'est gardé sur cet appareil${NBSP}: appuyez sur Suivant pour réessayer.`,
   saved_catalogue_body: "Nous ajouterons votre liste à votre commerce dès que cette étape ouvrira.",
   savedToast: "Enregistré sur cet appareil",
   savedCard: "Enregistré sur cet appareil",

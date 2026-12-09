@@ -204,6 +204,123 @@ export async function updateProfile(
   });
 }
 
+type Way = "pickup" | "delivery" | "vendor_place" | "customer_place";
+const WAYS: readonly Way[] = ["pickup", "delivery", "vendor_place", "customer_place"];
+const PRODUCT_WAYS: ReadonlySet<Way> = new Set(["pickup", "delivery"]);
+
+/** Get started is for a store not yet approved (D-190); any other status keeps updateProfile. */
+function onboarding(actor: VendorActor): void {
+  if (actor.vendorStatus !== "applied" && actor.vendorStatus !== "under_review") {
+    throw refuse("FORBIDDEN");
+  }
+}
+
+/**
+ * The store's first location as step 2 left it, with its hours, or NOT_FOUND. The vendor row's own
+ * status decides too (the session's may lag a staff decision): FORBIDDEN unless still applied or
+ * under review. A save locks the row, so it cannot cross a concurrent setStatus.
+ */
+async function setupView(tx: Tx, actor: VendorActor, lock = false) {
+  const vendor = await liveVendor(tx, actor, lock);
+  if (vendor.status !== "applied" && vendor.status !== "under_review") throw refuse("FORBIDDEN");
+  const row = await tx.setup(actor.vendorId, lock);
+  if (row === undefined) throw refuse("NOT_FOUND");
+  const on = new Set<Way>([
+    ...(row.pickupEnabled ? (["pickup"] as const) : []),
+    ...(row.deliveryEnabled ? (["delivery"] as const) : []),
+    ...row.servicePlaces,
+  ]);
+  return {
+    vendor,
+    row,
+    view: {
+      locationId: row.locationId,
+      ways: WAYS.filter((w) => on.has(w)),
+      ...(row.prepMinutes === undefined ? {} : { prepMinutes: row.prepMinutes }),
+      ...(row.travelRadiusM === undefined ? {} : { travelRadiusM: row.travelRadiusM }),
+      hours: (await tx.hours([row.locationId])).map((h) => ({
+        weekday: h.weekday,
+        opens: h.opens,
+        closes: h.closes,
+      })),
+    },
+  };
+}
+
+export async function getSetup(deps: PortalDeps, input: { actor: VendorActor }): Promise<unknown> {
+  onboarding(input.actor);
+  return deps.store.tx(asDb(input.actor), async (tx) => (await setupView(tx, input.actor)).view);
+}
+
+/**
+ * Get started step 2 (D-190): how customers get the goods or where the work happens, a kitchen's
+ * prep time, how far a service travels, and the opening hours, on the store's first location.
+ */
+export async function saveSetup(
+  deps: PortalDeps,
+  input: {
+    actor: VendorActor;
+    ways: Way[];
+    prepMinutes?: number | undefined;
+    travelRadiusM?: number | undefined;
+    hours: { weekday: number; opens: string; closes: string }[];
+    idempotencyKey: string;
+  },
+  correlationId: string,
+): Promise<unknown> {
+  const { actor, ways, prepMinutes, travelRadiusM, hours } = input;
+  onboarding(actor);
+  if (actor.role === "staff") throw refuse("FORBIDDEN");
+  if (
+    hours.some((h) => h.opens >= h.closes) ||
+    new Set(hours.map((h) => `${String(h.weekday)} ${h.opens}`)).size < hours.length
+  ) {
+    throw refuse("VALIDATION_FAILED");
+  }
+  return keyedWrite(deps, {
+    actor: asDb(actor),
+    method: "saveSetup",
+    input,
+    vendorId: actor.vendorId,
+    work: async (tx) => {
+      const { vendor, row } = await setupView(tx, actor, true);
+      // A manager only at their own locations (as updateProfile's managedLocation).
+      if (actor.role === "manager" && !actor.locationIds.includes(row.locationId)) {
+        throw refuse("FORBIDDEN");
+      }
+      const product = vendor.kind === "product";
+      const fits = ways.every((w) => PRODUCT_WAYS.has(w) === product);
+      const radiusFits = product
+        ? travelRadiusM === undefined
+        : (travelRadiusM !== undefined) === ways.includes("customer_place");
+      if (!fits || !radiusFits || (!product && prepMinutes !== undefined)) {
+        throw refuse("VALIDATION_FAILED");
+      }
+      await tx.saveSetup({
+        locationId: row.locationId,
+        vendorId: actor.vendorId,
+        pickupEnabled: ways.includes("pickup"),
+        deliveryEnabled: ways.includes("delivery"),
+        servicePlaces: WAYS.filter(
+          (w): w is "vendor_place" | "customer_place" => !PRODUCT_WAYS.has(w) && ways.includes(w),
+        ),
+        prepMinutes,
+        travelRadiusM,
+      });
+      await tx.replaceHours(
+        row.locationId,
+        hours.map((h) => ({ locationId: row.locationId, ...h })),
+      );
+      await emitUpdated(tx, deps, vendor, ["location", "hours"], {
+        actor: envelopeActor(actor),
+        correlationId,
+        idempotencyKey: eventKey(deps),
+      });
+      return (await setupView(tx, actor)).view;
+    },
+  });
+}
+
 export async function getUploadUrl(
   deps: PortalDeps,
   input: {
