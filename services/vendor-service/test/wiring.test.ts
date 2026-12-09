@@ -65,6 +65,32 @@ describe("entrypoints (docs/AUTH.md §6)", () => {
     expect([...reached].sort()).toEqual(Object.keys(vendorServiceMethods).sort());
   });
 
+  it("getDocumentFile takes only its own caller's actor kind: a vendor on the portal, staff on AdminApi (D-194)", async () => {
+    const documentId = "01900000-0000-7000-8000-000000000060";
+    const staff = { kind: "staff", id: documentId, role: "ops", via: "admin_portal" };
+    const vendor = {
+      kind: "vendor",
+      id: documentId,
+      vendorId: documentId,
+      role: "owner",
+      locationIds: [],
+      vendorStatus: "approved",
+      via: "portal",
+    };
+    for (const [entrypoint, actor] of [
+      ["VendorPortalApi", staff],
+      ["AdminApi", vendor],
+    ] as const) {
+      await expect(
+        call(entrypoint, "getDocumentFile", { actor, documentId }),
+      ).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
+    }
+    // The right kind gets past validation (and fails closed here, with no database).
+    await expect(
+      call("AdminApi", "getDocumentFile", { actor: staff, documentId }),
+    ).rejects.toMatchObject({ code: "UNAVAILABLE" });
+  });
+
   it("the real configuration keeps the contract's codes over RPC and fails closed without a database", async () => {
     await expect(
       call("AgentApi", "getStaffByPhone", { phoneE164: "not-a-phone" }),

@@ -76,6 +76,8 @@ export interface Seeded {
   setupTradeVendorId: string;
   setupTradeLocationId: string;
   setupTradeManagerStaffId: string;
+  /** The applied kitchen's owner's sign-in (an applicant, D-023; document uploads, D-194). */
+  setupOwnerAuthUserId: string;
   pausedVendorId: string;
 }
 
@@ -307,6 +309,7 @@ export default async function setup(project: TestProject): Promise<() => void> {
       setupTradeVendorId: randomUUID(),
       setupTradeLocationId: randomUUID(),
       setupTradeManagerStaffId: randomUUID(),
+      setupOwnerAuthUserId: setupOwner,
       pausedVendorId: randomUUID(),
     };
     const pausedVendorId = ids.pausedVendorId;

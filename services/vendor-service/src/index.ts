@@ -75,6 +75,16 @@ function handlersFor(env: Env): Handlers {
 type Call = (input: unknown, meta: unknown) => Promise<unknown>;
 const via = (env: Env, method: keyof Handlers): Call => handlersFor(env)[method] as Call;
 
+/**
+ * `getDocumentFile` is on two entrypoints, each for one kind of actor (D-194): a vendor through the
+ * portal, staff through admin-service. Any other kind is sent on without its actor, so the
+ * contract refuses it (VALIDATION_FAILED) before anything is read.
+ */
+function onlyActor(input: unknown, kind: "vendor" | "staff"): unknown {
+  const actor = (input as { actor?: { kind?: unknown } } | null)?.actor;
+  return actor?.kind === kind ? input : {};
+}
+
 /** api-gateway, for the vendor portal (viaVendorSession and viaApplicantSession routes). */
 export class VendorPortalApi extends WorkerEntrypoint<Env> {
   apply(input: unknown, meta: unknown) {
@@ -112,6 +122,15 @@ export class VendorPortalApi extends WorkerEntrypoint<Env> {
   }
   saveSetup(input: unknown, meta: unknown) {
     return via(this.env, "saveSetup")(input, meta);
+  }
+  uploadDocument(input: unknown, meta: unknown) {
+    return via(this.env, "uploadDocument")(input, meta);
+  }
+  uploadApplicationDocument(input: unknown, meta: unknown) {
+    return via(this.env, "uploadApplicationDocument")(input, meta);
+  }
+  getDocumentFile(input: unknown, meta: unknown) {
+    return via(this.env, "getDocumentFile")(onlyActor(input, "vendor"), meta);
   }
 }
 
@@ -154,6 +173,9 @@ export class AdminApi extends WorkerEntrypoint<Env> {
   }
   setStatus(input: unknown, meta: unknown) {
     return via(this.env, "setStatus")(input, meta);
+  }
+  getDocumentFile(input: unknown, meta: unknown) {
+    return via(this.env, "getDocumentFile")(onlyActor(input, "staff"), meta);
   }
 }
 

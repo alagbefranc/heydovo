@@ -5,7 +5,15 @@ import { emit, keyedWrite } from "./deps";
 import type { Deps } from "./deps";
 import { uuidv7 } from "./lib/ids";
 import { refuse } from "./refuse";
-import { createUpload, emitUpdated, looksLikeLink, profileOf, validArea } from "./shared";
+import {
+  createUpload,
+  emitUpdated,
+  looksLikeLink,
+  profileOf,
+  readFile,
+  storeUpload,
+  validArea,
+} from "./shared";
 import type { Actor, LocationRow, StaffRow, Tx, VendorRow } from "./store";
 
 /**
@@ -335,6 +343,27 @@ export async function getUploadUrl(
   const { actor, ...rest } = input;
   if (actor.role === "staff") throw refuse("NOT_FOUND");
   return createUpload(deps, asDb(actor), rest, "getUploadUrl");
+}
+
+/** The owner stores a document file for their own store (D-194); anyone else: NOT_FOUND. */
+export async function uploadDocument(
+  deps: PortalDeps,
+  input: Parameters<typeof storeUpload>[2] & { actor: VendorActor },
+): Promise<unknown> {
+  const { actor, ...rest } = input;
+  if (actor.role !== "owner") throw refuse("NOT_FOUND");
+  return storeUpload(deps, asDb(actor), rest, "uploadDocument");
+}
+
+/** The owner reads back one of their own store's files (D-194); RLS and the vendor id both. */
+export async function getVendorDocumentFile(
+  deps: PortalDeps,
+  input: { actor: VendorActor; documentId: string },
+): Promise<unknown> {
+  const { actor } = input;
+  if (actor.role !== "owner") throw refuse("NOT_FOUND");
+  const row = await deps.store.tx(asDb(actor), (tx) => tx.documentFile(input.documentId));
+  return readFile(deps, row?.vendorId === actor.vendorId ? row : undefined);
 }
 
 /**

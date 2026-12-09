@@ -1,12 +1,14 @@
-import { vendorServiceEvents } from "@heydovo/contracts";
-import type { Envelope, VendorProfile } from "@heydovo/contracts";
+import { DOCUMENT_MAX_BYTES, documentTypeOf, vendorServiceEvents } from "@heydovo/contracts";
+import type { DocumentContentType, Envelope, VendorProfile } from "@heydovo/contracts";
 import type { z } from "zod";
 
 import { emit, keyedWrite } from "./deps";
 import type { Deps } from "./deps";
+import { hex } from "./lib/bytes";
+import { AppError } from "./lib/errors";
 import { uuidv7 } from "./lib/ids";
 import { refuse } from "./refuse";
-import type { Actor, DocKind, Point, StaffRow, Tx, VendorRow } from "./store";
+import type { Actor, DocKind, DocumentFileRow, Point, StaffRow, Tx, VendorRow } from "./store";
 
 /** Rules and read models every door shares (portal, applicant, staff and service callers). */
 
@@ -217,6 +219,138 @@ export async function createUpload(
       };
     },
   });
+}
+
+/**
+ * A document file stored through this service's R2 binding, then its `pending` row (D-194;
+ * uploadDocument, uploadApplicationDocument). The contract already refused a wrong type (by the
+ * first bytes) or size; the whole file is decoded and checked once more here. The key is made
+ * here (`vendors/<vendor>/documents/<kind>/<new id>`), never from anything the browser named. The
+ * store is checked live before anything is stored; a closed or rejected one is NOT_FOUND. Keyed
+ * by the input with the file's SHA-256 in place of its bytes, so a retry with the same key and
+ * file answers the first answer without storing again, and another file under that key is
+ * IDEMPOTENCY_KEY_REUSED. A file stored for a write that then fails, or loses a race to a
+ * concurrent retry of the same key, is deleted again.
+ */
+/** Files a store may have waiting for review at once (D-194). */
+export const MAX_PENDING_DOCUMENTS = 20;
+
+export async function storeUpload(
+  deps: Deps,
+  actor: Extract<Actor, { kind: "vendor" }>,
+  input: {
+    kind: DocKind;
+    contentType: DocumentContentType;
+    contentBase64: string;
+    expiresAt?: string | undefined;
+    idempotencyKey: string;
+  },
+  method: string,
+): Promise<Uploaded> {
+  if (input.expiresAt !== undefined && input.expiresAt < dayOf(deps.now())) {
+    throw refuse("DOCUMENT_INVALID");
+  }
+  const { contentBase64, ...rest } = input;
+  const bytes = Uint8Array.from(atob(contentBase64), (c) => c.charCodeAt(0));
+  if (
+    bytes.byteLength < 1 ||
+    bytes.byteLength > DOCUMENT_MAX_BYTES ||
+    documentTypeOf(bytes) !== input.contentType
+  ) {
+    throw refuse("VALIDATION_FAILED");
+  }
+  const sha256 = hex(await crypto.subtle.digest("SHA-256", bytes));
+  const documentId = uuidv7(deps.now());
+  const key = `vendors/${actor.vendorId}/documents/${input.kind}/${documentId}`;
+  const live = (vendor: VendorRow | undefined) =>
+    vendor !== undefined && vendor.status !== "closed" && vendor.status !== "rejected";
+  // A store keeps at most MAX_PENDING_DOCUMENTS files waiting for review, so one account cannot
+  // fill the bucket or the review queue with fresh keys (RATE_LIMITED; staff review frees room).
+  const roomFor = async (tx: Tx) => {
+    const pending = (await tx.documents(actor.vendorId)).filter((d) => d.status === "pending");
+    if (pending.length >= MAX_PENDING_DOCUMENTS) throw refuse("RATE_LIMITED");
+  };
+  // Set inside `prepare`, so held in an object (a plain `let` reads as always false to the types).
+  const put = { stored: false };
+  try {
+    const answer = await keyedWrite(deps, {
+      actor,
+      method,
+      input: { ...rest, sha256, vendorId: actor.vendorId },
+      vendorId: actor.vendorId,
+      prepare: async () => {
+        await deps.store.tx(actor, async (tx) => {
+          if (!live(await tx.vendor(actor.vendorId))) throw refuse("NOT_FOUND");
+          await roomFor(tx);
+        });
+        await deps.docs.put(key, bytes, { contentType: input.contentType, sha256 });
+        put.stored = true;
+      },
+      work: async (tx): Promise<Uploaded> => {
+        if (!live(await tx.vendor(actor.vendorId, true))) throw refuse("NOT_FOUND");
+        await roomFor(tx);
+        await tx.insertUpload({
+          id: documentId,
+          vendorId: actor.vendorId,
+          kind: input.kind,
+          r2Key: key,
+          contentType: input.contentType,
+          sizeBytes: bytes.byteLength,
+          sha256,
+          expiresAt: input.expiresAt,
+          status: "pending",
+          createdAt: new Date(deps.now()),
+        });
+        return {
+          documentId,
+          kind: input.kind,
+          status: "pending",
+          contentType: input.contentType,
+          sizeBytes: bytes.byteLength,
+          sha256,
+        };
+      },
+    });
+    if (put.stored && answer.documentId !== documentId) await deps.docs.deleteOriginals([key]);
+    return answer;
+  } catch (error) {
+    // Only a refusal is known to come before the row's commit. Any other error (a connection lost
+    // on COMMIT) may follow it, so the file is kept: a retry replays the row that points at it, and
+    // a file with no row is left for the orphan sweep (docs/PENDING.md, D-194).
+    if (put.stored && error instanceof AppError) {
+      await deps.docs.deleteOriginals([key]).catch(() => undefined);
+    }
+    throw error;
+  }
+}
+
+/** What both upload methods answer (packages/contracts `uploadDocument`). */
+interface Uploaded {
+  documentId: string;
+  kind: DocKind;
+  status: "pending";
+  contentType: DocumentContentType;
+  sizeBytes: number;
+  sha256: string;
+}
+
+/** A stored file read back through the binding (getDocumentFile), or NOT_FOUND. */
+export async function readFile(deps: Deps, row: DocumentFileRow | undefined): Promise<unknown> {
+  if (row === undefined) throw refuse("NOT_FOUND");
+  const bytes = await deps.docs.get(row.r2Key);
+  if (bytes === undefined) throw refuse("NOT_FOUND");
+  let binary = "";
+  for (let i = 0; i < bytes.byteLength; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return {
+    documentId: row.id,
+    kind: row.kind,
+    contentType: row.contentType,
+    sizeBytes: row.sizeBytes,
+    sha256: row.sha256,
+    contentBase64: btoa(binary),
+  };
 }
 
 /** A staff member as auth-security's `vendor_staff_index` needs it (vendor.updated, §17). */

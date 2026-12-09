@@ -59,6 +59,35 @@ const applyInput: In<"apply"> = {
   location: { address: sample.address, timezone: "America/Toronto" },
   idempotencyKey: key,
 };
+// Each file starts with its type's magic bytes (D-194): a PDF, a PNG, a JPEG and a HEIC.
+const PDF = "JVBERi0xLjcKJXRlc3QK";
+const PNG = "iVBORw0KGgoAAAANSUhEUg==";
+const JPEG = "/9j/4AAQSkZJRgABAQ==";
+const HEIC = "AAAAGGZ0eXBoZWljAAAAAGhlaWM=";
+const SHA = "a".repeat(64);
+const fileInput = {
+  actor: portalActor,
+  kind: "insurance_liability",
+  contentType: "application/pdf",
+  contentBase64: PDF,
+  expiresAt: "2027-06-30",
+  idempotencyKey: key,
+} as const;
+const applicationFile = {
+  authUserId,
+  kind: "business_reg",
+  contentType: "application/pdf",
+  contentBase64: PDF,
+  idempotencyKey: key,
+} as const;
+const fileOutput = {
+  documentId: id(60),
+  kind: "insurance_liability",
+  status: "pending",
+  contentType: "application/pdf",
+  sizeBytes: 15,
+  sha256: SHA,
+} as const;
 const uploadInput = {
   actor: portalActor,
   kind: "insurance_liability",
@@ -257,6 +286,70 @@ export const vendorServiceRpcFixtures: RpcFixtures<typeof vendorServiceMethods> 
         { documentId: id(60), uploadUrl: "http://uploads.example/x", expiresAt: sample.later },
         { documentId: id(60) },
       ],
+    },
+  },
+  uploadDocument: {
+    input: {
+      valid: [
+        fileInput,
+        { ...fileInput, kind: "id", contentType: "image/png", contentBase64: PNG },
+        { ...fileInput, contentType: "image/jpeg", contentBase64: JPEG },
+        { ...fileInput, contentType: "image/heic", contentBase64: HEIC },
+        // Exactly 10,000,000 bytes.
+        { ...fileInput, contentBase64: `JVBERi0x${"A".repeat(13_333_324)}AA==` },
+      ],
+      invalid: [
+        // Not on the list, whatever the bytes.
+        { ...fileInput, contentType: "image/gif", contentBase64: "R0lGODlhAQABAA==" },
+        // Declared a PDF, the bytes are a PNG (or a page of HTML): the magic bytes decide.
+        { ...fileInput, contentBase64: PNG },
+        { ...fileInput, contentType: "image/png", contentBase64: "PGh0bWw+PHNjcmlwdD4=" },
+        // Not base64, empty, and over 10 MB once decoded.
+        { ...fileInput, contentBase64: "JVBERi0x!!" },
+        { ...fileInput, contentBase64: "" },
+        { ...fileInput, contentBase64: `JVBERi0x${"A".repeat(13_333_332)}` },
+        // The store comes from the session only; a vendorId beside the actor is refused.
+        { ...fileInput, vendorId: sample.vendorId },
+        { ...fileInput, idempotencyKey: undefined },
+      ],
+    },
+    output: { valid: [fileOutput], invalid: [{ ...fileOutput, sha256: "abc" }, {}] },
+  },
+  uploadApplicationDocument: {
+    input: {
+      valid: [applicationFile],
+      invalid: [
+        { ...applicationFile, contentBase64: PNG },
+        { ...applicationFile, actor: portalActor },
+        { ...applicationFile, authUserId: undefined },
+      ],
+    },
+    output: { valid: [fileOutput], invalid: [{ ...fileOutput, status: "approved" }] },
+  },
+  getDocumentFile: {
+    input: {
+      valid: [
+        { actor: portalActor, documentId: id(60) },
+        { actor: sample.staffActor, documentId: id(60) },
+      ],
+      invalid: [
+        { documentId: id(60) },
+        { actor: portalActor, documentId: id(60), vendorId: sample.vendorId },
+        { actor: { kind: "system" }, documentId: id(60) },
+      ],
+    },
+    output: {
+      valid: [
+        {
+          documentId: id(60),
+          kind: "insurance_liability",
+          contentType: "application/pdf",
+          sizeBytes: 15,
+          sha256: SHA,
+          contentBase64: PDF,
+        },
+      ],
+      invalid: [{ documentId: id(60), contentType: "text/html", contentBase64: PDF }],
     },
   },
   reviewDocument: {

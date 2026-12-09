@@ -19,6 +19,7 @@ import {
   dayOf,
   looksLikeLink,
   profileOf,
+  storeUpload,
   validTimezone,
 } from "./shared";
 import type { Actor, DocKind, DocumentRow, StaffRow, Tx, VendorRow } from "./store";
@@ -206,6 +207,22 @@ export async function getApplicationUploadUrl(
     { kind: "vendor", vendorId: vendor.id, role: "owner", status: vendor.status },
     rest,
     "getApplicationUploadUrl",
+  );
+}
+
+/** uploadDocument for the applicant's own open application (D-023, D-194). */
+export async function uploadApplicationDocument(
+  deps: Deps,
+  input: Parameters<typeof storeUpload>[2] & { authUserId: string },
+): Promise<unknown> {
+  const { authUserId, ...rest } = input;
+  const vendor = await deps.store.tx(SYSTEM, (tx) => ownedVendor(tx, authUserId));
+  if (vendor === undefined || !OPEN.has(vendor.status)) throw refuse("NOT_FOUND");
+  return storeUpload(
+    deps,
+    { kind: "vendor", vendorId: vendor.id, role: "owner", status: vendor.status },
+    rest,
+    "uploadApplicationDocument",
   );
 }
 

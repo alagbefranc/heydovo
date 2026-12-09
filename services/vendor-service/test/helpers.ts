@@ -3,6 +3,9 @@ import type { Address, Envelope, EventDef, StaffActor, VendorActor } from "@heyd
 import { buildEnvelope } from "@heydovo/sdk";
 import type { z } from "zod";
 
+import { env } from "cloudflare:workers";
+
+import { r2Docs } from "../src/adapters";
 import type { Deps } from "../src/deps";
 import { createHandlers } from "../src/handlers";
 import { AppError } from "../src/lib/errors";
@@ -11,6 +14,10 @@ import { createLogger } from "../src/lib/logger";
 import type { PortalDeps } from "../src/portal";
 import { phoneRegistry } from "../src/system";
 import { createMemoryStore } from "./memory-store";
+
+const realDocs = r2Docs(env.DOCS_BUCKET, {
+  eraseCopies: () => Promise.reject(new Error("r2-backup is not running in tests")),
+});
 
 export const meta = () => ({ correlationId: uuidv7() });
 export const key = (label = "k") => `${label}-${uuidv7()}`;
@@ -103,11 +110,17 @@ export function setup() {
     },
     // The Supabase Auth read is tested only for real (test/integration, D-126).
     directory: undefined,
+    // The files go to Miniflare's real local R2 (`DOCS_BUCKET`, D-194); r2-backup is recorded.
     docs: {
-      deleteOriginals(keys) {
+      put(key, bytes, file) {
         if (control.r2Fails) return Promise.reject(new Error("down"));
+        return realDocs.put(key, bytes, file);
+      },
+      get: (key) => realDocs.get(key),
+      async deleteOriginals(keys) {
+        if (control.r2Fails) throw new Error("down");
         calls.deleted.push(...keys);
-        return Promise.resolve();
+        await realDocs.deleteOriginals(keys);
       },
       eraseCopies(keys, idempotencyKey) {
         calls.erased.push({ keys, idempotencyKey });

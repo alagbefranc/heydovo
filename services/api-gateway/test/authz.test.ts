@@ -284,12 +284,14 @@ describe("vendor routes: the vendor's status (D-023, D-040, D-047)", () => {
       "order-booking-service.listVendorBookings",
       "order-booking-service.listVendorOrders",
       "vendor-service.confirmStaffPhone",
+      "vendor-service.getDocumentFile",
       "vendor-service.getSetup",
       "vendor-service.getUploadUrl",
       "vendor-service.getVendor",
       "vendor-service.saveSetup",
       "vendor-service.startStaffPhoneVerification",
       "vendor-service.updateProfile",
+      "vendor-service.uploadDocument",
       "wallet-payments-service.createConnectOnboardingLink",
       "wallet-payments-service.getVendorEarnings",
       "wallet-payments-service.getVendorStatement",
@@ -563,11 +565,12 @@ describe("staff routes: the Access sign-in and the staff session are one person 
 });
 
 describe("applicant routes (D-023)", () => {
-  it("are exactly sign-up, the application and its upload URL", () => {
+  it("are exactly sign-up, the application and its upload (URL, deprecated; file, D-194)", () => {
     expect(applicantRoutes.map((route) => route.id).sort()).toEqual([
       "vendor-service.apply",
       "vendor-service.getApplication",
       "vendor-service.getApplicationUploadUrl",
+      "vendor-service.uploadApplicationDocument",
     ]);
   });
 
