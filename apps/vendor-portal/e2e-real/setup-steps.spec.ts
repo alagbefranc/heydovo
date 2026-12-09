@@ -49,14 +49,17 @@ async function setTime(page: Page, label: string, time: string): Promise<void> {
 /** What the typed field shows for a time: en-CA's "5:00 p.m.", fr-CA's "17 h 00". */
 async function expectTime(page: Page, label: string, time: string, lang: "en" | "fr") {
   const [h = 0, m = 0] = time.split(":").map(Number);
-  const shown =
+  const mm = String(m).padStart(2, "0");
+  // Compare normalised strings, not a regex built at run time (Semgrep detect-non-literal-regexp).
+  const want =
     lang === "fr"
-      ? new RegExp(`^${String(h).padStart(2, "0")}[: h]+${String(m).padStart(2, "0")}$`)
-      : new RegExp(
-          `^${String(h % 12 === 0 ? 12 : h % 12)}:${String(m).padStart(2, "0")}\\s?${h < 12 ? "a" : "p"}\\.?m\\.?$`,
-          "i",
-        );
-  await expect(page.getByLabel(label, { exact: true })).toHaveValue(shown);
+      ? `${String(h).padStart(2, "0")}:${mm}`
+      : `${h % 12 === 0 ? 12 : h % 12}:${mm}${h < 12 ? "am" : "pm"}`;
+  const norm = (v: string) =>
+    lang === "fr" ? v.replace(/\s*h\s*/, ":").trim() : v.toLowerCase().replace(/[\s.]/g, "");
+  await expect
+    .poll(async () => norm(await page.getByLabel(label, { exact: true }).inputValue()))
+    .toBe(want);
 }
 
 const RUNS = [
