@@ -2281,7 +2281,8 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Not changed:** the contracts themselves (`vendor.updated` already carried `staff` for auth-security), migrations, the portal (it reads the store once the token refreshes; the "saved on this device" path stays for a save that fails).
 - **Files:** infra/terraform/modules/platform/private-lanes.json and queues.tf's comment, infra/bindings/allow-list.json, scripts/check-bindings.mjs (and its test), packages/contracts test/security.test.ts (the lane test), services/vendor-service (src/system.ts, src/publisher.ts, src/system.ts `systemDb`, src/index.ts, wrangler.jsonc), services/auth-security-service (src/vendor-sync.ts, src/db.ts `postgresVendorSync`, src/sessions.ts, src/index.ts `queue`, wrangler.jsonc), infra/db/tests/48_authsec_vendor_sync.sql, apps/vendor-portal e2e-real (tests only), docs.
 - **Status:** Built (branch `claude/applicant-store-link`).
-### D-197 The vendor portal's Orders page: the live inbox and the routed vendor actions (2026-12-08)
+
+### D-198 The vendor portal's Orders page: the live inbox and the routed vendor actions (2026-12-08)
 - **Who decided:** Claude, by the owner's standing instruction of 2026-12-08 (best fit).
 - **Question:** what the first everyday page of an approved store shows and lets each role do, with the contracts as they are (CLAUDE.md product principle: vendors run orders by text while the dashboard shows the same orders).
 - **Decision:**

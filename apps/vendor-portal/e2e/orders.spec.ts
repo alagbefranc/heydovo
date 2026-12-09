@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 /**
- * The Orders page without a backend (D-197): the page and its routes are guarded before any call
+ * The Orders page without a backend (D-198): the page and its routes are guarded before any call
  * leaves this Worker. The inbox itself, its actions and the role rules run against the real stack
  * (e2e-real/orders.spec.ts).
  */

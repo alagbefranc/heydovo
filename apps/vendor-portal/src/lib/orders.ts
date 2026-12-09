@@ -1,5 +1,5 @@
 /**
- * The Orders page's logic (D-197): order-booking `listVendorOrders`' rows read field by field (so
+ * The Orders page's logic (D-198): order-booking `listVendorOrders`' rows read field by field (so
  * the page never pulls zod into the browser), the tabs, the actions each state allows, and what each
  * action sends. The gateway adds the verified actor; the page never sends a vendor, a location or a
  * role (packages/contracts `supplied`), and the service enforces every rule again.
@@ -305,7 +305,7 @@ export function sortOrders(orders: readonly VendorOrder[]): VendorOrder[] {
 const READS_ORDERS: readonly VendorStatus[] = ["approved", "paused", "closed"];
 
 /**
- * The Orders page's feature flag (D-197), a public build value: off until order-booking exports the
+ * The Orders page's feature flag (D-198), a public build value: off until order-booking exports the
  * `VendorPortalApi` the gateway binds and an owner's orders reach them (docs/PENDING.md). Off, the
  * menu item and Home's card stay as before and the page says it is not open yet.
  */

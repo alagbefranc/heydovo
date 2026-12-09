@@ -44,7 +44,7 @@ describe("photos: every card and every wizard has its photo and words in both la
       "storefront",
       "toolbox",
       "licence-card",
-      // The Orders page's empty tabs (D-197).
+      // The Orders page's empty tabs (D-198).
       "service-bell",
       "receipt",
     ];

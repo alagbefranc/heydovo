@@ -43,7 +43,7 @@ const MORE = <Icon icon="menu" aria-hidden />;
  * wordmark, the account pill under it (store · city · status; it opens Help and Sign out), then
  * the menu, and the page in white beside it. The niche's main item (Orders, Jobs or Calendar,
  * src/lib/setup.ts) and Catalogue show disabled until their pages exist (Orders is a link for an
- * approved, paused or closed store since D-197). On the phone the sidebar
+ * approved, paused or closed store since D-198). On the phone the sidebar
  * is a drawer, the pill heads the page, and a 4-item bottom bar: Home, the main item, Catalogue,
  * More (which opens the drawer).
  */
@@ -64,7 +64,7 @@ export function PortalShell({
   menu: Portal["menu"];
   /**
    * Where the niche's main item goes once its page exists (Orders for an approved, paused or
-   * closed store, D-197); undefined keeps it disabled.
+   * closed store, D-198); undefined keeps it disabled.
    */
   mainHref?: string | undefined;
   /** The page showing: Home (or Get started) or the main item's. */
@@ -145,7 +145,7 @@ export function PortalShell({
         {children}
       </AppShell>
       {/* Astryx's TabList as a nav landmark: Home and the niche's main item links (the main item
-          once its page exists, D-197), Catalogue disabled until its page exists, More opens the
+          once its page exists, D-198), Catalogue disabled until its page exists, More opens the
           drawer. */}
       <TabList
         className="vp-bottom"

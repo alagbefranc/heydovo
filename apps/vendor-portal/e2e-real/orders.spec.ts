@@ -14,7 +14,7 @@ import {
 import { REAL_PORT, asOwnClient, signInByApi, signedIn } from "./stack";
 
 /**
- * The Orders page on the real stack (D-197): orders seeded in Postgres as order-booking writes
+ * The Orders page on the real stack (D-198): orders seeded in Postgres as order-booking writes
  * them, read and moved by the real api-gateway and order-booking-service Workers. The owner takes
  * a pickup order from New to handed over, a delivery order to ready (with its confirm) and
  * declines one with a reason, each state checked in Postgres; another store sees none of it, and

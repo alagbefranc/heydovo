@@ -397,7 +397,7 @@ export default async function setup(): Promise<() => Promise<void>> {
         db("svc_vendor_app", vendorPassword),
       ],
       [
-        // The Orders page (D-197): the list and the vendor actions. Its other peers (wallet,
+        // The Orders page (D-198): the list and the vendor actions. Its other peers (wallet,
         // delivery, catalogue) are not started: a wallet step it cannot take stays pending, and a
         // courier it cannot book is left for the sweep (src/settle.ts, src/vendor.ts).
         "order-booking-service",
@@ -442,7 +442,7 @@ export default async function setup(): Promise<() => Promise<void>> {
         ...baseEnv,
         ENVIRONMENT: "local",
         NEXT_PUBLIC_TURNSTILE_SITE_KEY: "1x00000000000000000000AA",
-        // The Orders page's flag (D-197), on for the tests.
+        // The Orders page's flag (D-198), on for the tests.
         NEXT_PUBLIC_VP_ORDERS_ENABLED: "true",
         NEXT_TELEMETRY_DISABLED: "1",
       },

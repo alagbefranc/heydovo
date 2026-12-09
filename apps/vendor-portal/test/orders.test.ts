@@ -257,7 +257,7 @@ describe("ordersHref: the Orders menu item turns on", () => {
 });
 
 describe("ordersHref: behind its flag, and a store whose niche is not known", () => {
-  it("stays off while the flag is off (D-197: until order-booking routes the portal)", () => {
+  it("stays off while the flag is off (D-198: until order-booking routes the portal)", () => {
     expect(ordersHref("en", { status: "approved", menu: "navOrders" }, false)).toBeUndefined();
   });
   it("a product store with no niche on this device still gets Orders; a service store does not", () => {

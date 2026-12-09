@@ -1,5 +1,5 @@
 /**
- * The Orders page's words (D-197), English and French, kept apart from src/lib/i18n.ts so the page's
+ * The Orders page's words (D-198), English and French, kept apart from src/lib/i18n.ts so the page's
  * copy sits with the page. French puts U+00A0 before ? ! : ; as i18n.ts does; it is a draft for the
  * native-speaker check (docs/design/VENDOR_PORTAL.md open questions).
  */

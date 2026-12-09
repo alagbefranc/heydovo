@@ -72,7 +72,7 @@ const EMPTY_OBJECT: Readonly<Record<OrderTab, ObjectName>> = {
 };
 
 /**
- * The Orders page (D-197): the live inbox of an approved store (paused and closed stores read it),
+ * The Orders page (D-198): the live inbox of an approved store (paused and closed stores read it),
  * the same orders Dovo texts the store about. Shopify's order list and detail (status tabs, a dated
  * row with the total right; items then one full-width next step), GlossGenius's right drawer with
  * its action bar and centred confirm, Instagram's single next step per state

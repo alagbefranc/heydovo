@@ -62,7 +62,7 @@ export interface SeedOptions {
    */
   applicant?: boolean;
   /**
-   * The owner's locations in the staff index (D-197's real orders runs): order-booking scopes every
+   * The owner's locations in the staff index (D-198's real orders runs): order-booking scopes every
    * vendor read and action to the actor's `locationIds`, and an owner made by `apply` has none
    * (docs/PENDING.md). True: the store's one location.
    */
