@@ -2,10 +2,12 @@
 
 import { Banner } from "@astryxdesign/core/Banner";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
-import { Selector } from "@astryxdesign/core/Selector";
+import { FieldStatus } from "@astryxdesign/core/FieldStatus";
+import { NumberInput } from "@astryxdesign/core/NumberInput";
 import { Skeleton } from "@astryxdesign/core/Skeleton";
 import { Switch } from "@astryxdesign/core/Switch";
 import { Text } from "@astryxdesign/core/Text";
+import { type ISOTimeString, TimeInput } from "@astryxdesign/core/TimeInput";
 import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
@@ -14,21 +16,18 @@ import { type Lang, MESSAGES, fill } from "../lib/i18n";
 import { heroPhoto } from "../lib/photos";
 import { type Group, type Way, portalOf } from "../lib/setup";
 import {
-  CLOSES,
   type DayHours,
-  OPENS,
-  PREP_MINUTES,
+  PREP_RANGE,
   type StepErrors,
-  TRAVEL_KM,
+  TRAVEL_RANGE,
   type WhereDraft,
+  asClosing,
   defaultWhere,
   dropDraft,
   hoursErrors,
   keptWhere,
-  minutesLabel,
   saveDraft,
   setupBody,
-  timeLabel,
   waysErrors,
   whereFromSetup,
   wizardProgress,
@@ -147,7 +146,7 @@ function Where({
 
   const submit = async (): Promise<void> => {
     if (busy) return;
-    const found = screen === 0 ? waysErrors(draft) : hoursErrors(draft);
+    const found = screen === 0 ? waysErrors(draft, portal) : hoursErrors(draft);
     setErrors(found);
     const first = Object.keys(found)[0];
     if (first !== undefined) {
@@ -155,9 +154,11 @@ function Where({
       const id =
         first === "ways"
           ? `vp-f-${portal.ways[0]}`
-          : first === "days"
-            ? "vp-f-day1"
-            : `vp-f-close${first.slice(3)}`;
+          : first === "prep" || first === "travel"
+            ? `vp-f-${first}`
+            : first === "days"
+              ? "vp-f-day1"
+              : `vp-f-close${first.slice(3)}`;
       document.getElementById(id)?.focus();
       return;
     }
@@ -207,10 +208,17 @@ function Where({
   const error = (key: keyof StepErrors): ReactNode => {
     const message = errors[key];
     return message === undefined ? null : (
-      <Text as="p" id={`vp-${key}-error`} className="vp-wiz__error" role="alert">
-        {t[message]}
-      </Text>
+      <FieldStatus id={`vp-${key}-error`} type="error" variant="detached" message={t[message]} />
     );
+  };
+  const status = (key: keyof StepErrors) => {
+    const message = errors[key];
+    return message === undefined
+      ? {}
+      : {
+          status: { type: "error" as const, message: t[message] },
+          statusVariant: "detached" as const,
+        };
   };
 
   return (
@@ -267,33 +275,38 @@ function Where({
             {error("ways")}
           </div>
           {portal.prep ? (
-            <Selector
+            <NumberInput
               id="vp-f-prep"
+              controlClassName="vp-number"
               label={t.prepLabel}
-              options={PREP_MINUTES.map((m) => ({
-                value: String(m),
-                label: minutesLabel(lang, m),
-              }))}
-              value={String(draft.prepMinutes)}
-              onChange={(value) => {
-                change({ prepMinutes: Number(value) });
+              value={draft.prepMinutes}
+              onChange={(prepMinutes) => {
+                change({ prepMinutes });
               }}
+              min={PREP_RANGE.min}
+              max={PREP_RANGE.max}
+              step={5}
+              isIntegerOnly
+              units="min"
               size="lg"
+              {...status("prep")}
             />
           ) : null}
           {draft.ways.includes("theirs") ? (
-            <Selector
+            <NumberInput
               id="vp-f-travel"
+              controlClassName="vp-number"
               label={t.travelLabel}
-              options={TRAVEL_KM.map((km) => ({
-                value: String(km),
-                label: fill(t.upToKm, { n: String(km) }),
-              }))}
-              value={String(draft.travelKm)}
-              onChange={(value) => {
-                change({ travelKm: Number(value) });
+              value={draft.travelKm}
+              onChange={(travelKm) => {
+                change({ travelKm });
               }}
+              min={TRAVEL_RANGE.min}
+              max={TRAVEL_RANGE.max}
+              isIntegerOnly
+              units="km"
               size="lg"
+              {...status("travel")}
             />
           ) : null}
         </>
@@ -337,26 +350,28 @@ function Where({
                 </span>
                 {h.open ? (
                   <>
-                    <Selector
+                    <TimeInput
+                      containerClassName="vp-time"
+                      presentation="text-input"
                       label={fill(t.opensLabel, { day })}
                       isLabelHidden
-                      options={OPENS.map((v) => ({ value: v, label: timeLabel(lang, v) }))}
-                      value={h.opens}
+                      value={h.opens as ISOTimeString}
                       onChange={(opens) => {
-                        setDay(h.weekday, { opens });
+                        if (opens !== undefined) setDay(h.weekday, { opens });
                       }}
                     />
                     <Text as="span" color="secondary" className="vp-hours__to">
                       {t.to}
                     </Text>
-                    <Selector
+                    <TimeInput
                       id={`vp-f-close${String(h.weekday)}`}
+                      containerClassName="vp-time"
+                      presentation="text-input"
                       label={fill(t.closesLabel, { day })}
                       isLabelHidden
-                      options={CLOSES.map((v) => ({ value: v, label: timeLabel(lang, v) }))}
-                      value={h.closes}
+                      value={h.closes as ISOTimeString}
                       onChange={(closes) => {
-                        setDay(h.weekday, { closes });
+                        if (closes !== undefined) setDay(h.weekday, { closes: asClosing(closes) });
                       }}
                       {...(wrong === undefined
                         ? {}

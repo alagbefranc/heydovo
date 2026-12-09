@@ -49,7 +49,7 @@ for (const lang of ["en", "fr"] as const) {
     await page.waitForLoadState("networkidle");
     await shot("s2-2a-what");
     await page.getByRole("button", { name: t.next }).click();
-    await expect(page.getByText(t.errGroup)).toBeVisible();
+    await expect(page.getByText(t.errGroup, { exact: true })).toBeVisible();
     await shot("s2-3a-what-errors");
     await page.getByRole("button", { name: t.group_grocer }).click();
     await page

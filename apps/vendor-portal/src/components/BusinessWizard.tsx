@@ -1,5 +1,6 @@
 "use client";
 
+import { FieldStatus } from "@astryxdesign/core/FieldStatus";
 import { Selector } from "@astryxdesign/core/Selector";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
@@ -143,7 +144,7 @@ export function BusinessWizard({ lang }: { lang: Lang }): ReactNode {
     name:
       "displayName" | "legalName" | "businessNumber" | "line1" | "line2" | "city" | "postalCode",
     label: string,
-    extra: { hint?: string; optional?: boolean; auto?: string } = {},
+    extra: { hint?: string; tip?: string; optional?: boolean; auto?: string } = {},
   ): ReactNode => {
     const error = errors[name];
     return (
@@ -157,6 +158,7 @@ export function BusinessWizard({ lang }: { lang: Lang }): ReactNode {
         size="lg"
         isDisabled={busy}
         {...(extra.hint === undefined ? {} : { description: extra.hint })}
+        {...(extra.tip === undefined ? {} : { labelTooltip: extra.tip })}
         {...(extra.optional === true ? { isOptional: true } : {})}
         {...(extra.auto === undefined ? {} : { autoComplete: extra.auto })}
         {...(error === undefined
@@ -244,7 +246,10 @@ export function BusinessWizard({ lang }: { lang: Lang }): ReactNode {
                   statusVariant: "detached",
                 })}
           />
-          {field("businessNumber", t.businessNumberLabel, { optional: true })}
+          {field("businessNumber", t.businessNumberLabel, {
+            optional: true,
+            tip: t.businessNumberTip,
+          })}
         </>
       )}
       <div ref={widget} className="vp-turnstile" />
@@ -304,9 +309,7 @@ function Chips({
         </Text>
       )}
       {error === undefined ? null : (
-        <Text as="p" id={`vp-${name}-error`} className="vp-wiz__error" role="alert">
-          {error}
-        </Text>
+        <FieldStatus id={`vp-${name}-error`} type="error" variant="detached" message={error} />
       )}
     </fieldset>
   );

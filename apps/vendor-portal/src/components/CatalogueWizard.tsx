@@ -1,7 +1,11 @@
 "use client";
 
 import { Button } from "@astryxdesign/core/Button";
+import { FieldStatus } from "@astryxdesign/core/FieldStatus";
 import { Icon } from "@astryxdesign/core/Icon";
+import { IconButton } from "@astryxdesign/core/IconButton";
+import { InputGroup, InputGroupText } from "@astryxdesign/core/InputGroup";
+import { List, ListItem } from "@astryxdesign/core/List";
 import { Selector } from "@astryxdesign/core/Selector";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
@@ -111,6 +115,8 @@ function Catalogue({ lang, group }: { lang: Lang; group: Group | undefined }): R
           statusVariant: "detached" as const,
         };
   };
+  // The unit where the language writes it: "$12.50", « 12,50 $ ».
+  const dollar = <InputGroupText>$</InputGroupText>;
 
   return (
     <WizardFrame
@@ -135,17 +141,29 @@ function Catalogue({ lang, group }: { lang: Lang; group: Group | undefined }): R
         {...status("name")}
       />
       <div className="vp-wiz__row vp-item-row">
-        <TextInput
-          id="vp-f-price"
+        <InputGroup
+          className="vp-price"
           label={t.priceLabel}
-          value={price}
-          onChange={(value) => {
-            setPrice(value);
-            setErrors({});
-          }}
           size="lg"
-          {...status("price")}
-        />
+          {...(errors.price === undefined
+            ? {}
+            : { status: { type: "error" as const, message: t[errors.price] } })}
+        >
+          {lang === "fr" ? null : dollar}
+          <TextInput
+            id="vp-f-price"
+            label={t.priceLabel}
+            value={price}
+            onChange={(value) => {
+              setPrice(value);
+              setErrors({});
+            }}
+            inputMode="decimal"
+            size="lg"
+            {...(errors.price === undefined ? {} : { status: { type: "error" as const } })}
+          />
+          {lang === "fr" ? dollar : null}
+        </InputGroup>
         {portal.duration ? (
           <Selector
             id="vp-f-minutes"
@@ -170,40 +188,37 @@ function Catalogue({ lang, group }: { lang: Lang; group: Group | undefined }): R
         onClick={add}
       />
       {errors.items === undefined ? null : (
-        <Text as="p" className="vp-wiz__error" role="alert">
-          {t[errors.items]}
-        </Text>
+        <FieldStatus type="error" variant="detached" message={t[errors.items]} />
       )}
       {items.length === 0 ? null : (
         <section className="vp-items" aria-labelledby="vp-items-title">
           <Text as="h2" id="vp-items-title" weight="semibold" className="vp-items__title">
             {t.addedTitle}
           </Text>
-          <ul className="vp-items__list">
+          <List className="vp-items__list" aria-labelledby="vp-items-title">
             {items.map((item, i) => (
-              <li key={`${item.name}-${String(i)}`} className="vp-items__row">
-                <span className="vp-items__text">
-                  <Text as="span" weight="semibold" className="vp-items__name">
-                    {item.name}
-                  </Text>
-                  <Text as="span" color="secondary" className="vp-items__meta">
-                    {item.minutes === undefined
-                      ? priceLabel(lang, item.priceCents)
-                      : `${priceLabel(lang, item.priceCents)} · ${minutesLabel(lang, item.minutes)}`}
-                  </Text>
-                </span>
-                <Button
-                  label={fill(t.removeItem, { name: item.name })}
-                  variant="ghost"
-                  isIconOnly
-                  icon={<Icon icon="close" aria-hidden />}
-                  onClick={() => {
-                    setItems((list) => list.filter((_, j) => j !== i));
-                  }}
-                />
-              </li>
+              <ListItem
+                key={`${item.name}-${String(i)}`}
+                className="vp-items__row"
+                label={item.name}
+                description={
+                  item.minutes === undefined
+                    ? priceLabel(lang, item.priceCents)
+                    : `${priceLabel(lang, item.priceCents)} · ${minutesLabel(lang, item.minutes)}`
+                }
+                endContent={
+                  <IconButton
+                    label={fill(t.removeItem, { name: item.name })}
+                    variant="ghost"
+                    icon={<Icon icon="close" aria-hidden />}
+                    onClick={() => {
+                      setItems((list) => list.filter((_, j) => j !== i));
+                    }}
+                  />
+                }
+              />
             ))}
-          </ul>
+          </List>
         </section>
       )}
     </WizardFrame>

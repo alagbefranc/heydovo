@@ -7,7 +7,7 @@ import { type ReactNode, useRef } from "react";
 import { type Lang, MESSAGES } from "../lib/i18n";
 import { heroPhoto } from "../lib/photos";
 import { wizardProgress } from "../lib/steps";
-import { StudioObject } from "./PhotoSlot";
+import { SoonNote } from "./GetStarted";
 import { useGroup } from "./useGroup";
 import { WizardFrame } from "./WizardFrame";
 
@@ -41,15 +41,7 @@ export function PayoutsWizard({ lang }: { lang: Lang }): ReactNode {
       <Text as="p" className="vp-wiz__lede">
         {t.payoutsBody} {t.payoutsNeed}
       </Text>
-      <div className="vp-soon" role="note">
-        <StudioObject name="payout-envelope" />
-        <Text as="p" color="secondary" className="vp-soon__text">
-          <Text as="span" weight="semibold" className="vp-soon__title">
-            {t.payoutsSoonTitle}
-          </Text>{" "}
-          {t.payoutsSoonBody}
-        </Text>
-      </div>
+      <SoonNote object="payout-envelope" title={t.payoutsSoonTitle} body={t.payoutsSoonBody} />
     </WizardFrame>
   );
 }

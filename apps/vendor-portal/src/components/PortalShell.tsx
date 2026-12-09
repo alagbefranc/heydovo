@@ -1,16 +1,20 @@
 "use client";
 
 import { AppShell } from "@astryxdesign/core/AppShell";
+import { Avatar } from "@astryxdesign/core/Avatar";
 import { Button } from "@astryxdesign/core/Button";
 import { DropdownMenu } from "@astryxdesign/core/DropdownMenu";
+import { Icon } from "@astryxdesign/core/Icon";
 import { SideNav, SideNavItem } from "@astryxdesign/core/SideNav";
 import { StatusDot } from "@astryxdesign/core/StatusDot";
+import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { Text } from "@astryxdesign/core/Text";
 import { Wordmark } from "@heydovo/ui";
 import { type ReactNode, useState } from "react";
 
 import { post } from "../lib/client";
 import { type Lang, MESSAGES, SUPPORT_EMAIL } from "../lib/i18n";
+import { objectSrc } from "../lib/photos";
 import type { Portal } from "../lib/setup";
 
 /** The account pill's store: its name and whether it takes orders (display only). */
@@ -20,7 +24,10 @@ export interface Account {
   state: "open" | "paused" | "notOpen";
 }
 
-/** Line icons in ink (currentColor), 20 px, decorative: Astryx's set has none of these glyphs. */
+/**
+ * Line icons in ink (currentColor), 20 px, decorative: Astryx's set has no home, orders or catalogue
+ * glyph (D-180 amendment: simple outline glyphs in the nav). More is Astryx's own "menu" icon.
+ */
 const glyph = (d: string): ReactNode => (
   <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true" className="vp-glyph">
     <path d={d} />
@@ -29,7 +36,7 @@ const glyph = (d: string): ReactNode => (
 const HOME = glyph("M3.5 8.5 10 3l6.5 5.5V16a1 1 0 0 1-1 1H12v-5H8v5H4.5a1 1 0 0 1-1-1V8.5Z");
 const MAIN = glyph("M4 4.5h12v11H4zM4 8h12M7.5 11h5");
 const CATALOGUE = glyph("M4 4h5v5H4zM11 4h5v5h-5zM4 11h5v5H4zM11 11h5v5h-5z");
-const MORE = glyph("M3.5 6h13M3.5 10h13M3.5 14h13");
+const MORE = <Icon icon="menu" aria-hidden />;
 
 /**
  * The app shell, GlossGenius's pattern (D-180, mapping §2): a full-height soft sidebar with the ink
@@ -123,39 +130,46 @@ export function PortalShell({
         {pill === null ? null : <div className="vp-pill-row">{pill}</div>}
         {children}
       </AppShell>
-      <nav className="vp-bottom" aria-label={t.navMenu}>
-        <Button
-          className="vp-bottom__item is-current"
-          label={t.navHome}
-          variant="ghost"
-          icon={HOME}
-          href={home}
-          aria-current="page"
-        />
-        <Button className="vp-bottom__item" label={main} variant="ghost" icon={MAIN} isDisabled />
-        <Button
+      {/* Astryx's TabList as a nav landmark: Home a link (the current page), the niche's main
+          item and Catalogue disabled until their pages exist, More opens the drawer. */}
+      <TabList
+        className="vp-bottom"
+        aria-label={t.navMenu}
+        value="home"
+        onChange={(value) => {
+          if (value === "more") setMenuOpen(true);
+        }}
+        layout="fill"
+        overflow="visible"
+        size="lg"
+      >
+        <Tab className="vp-bottom__item" value="home" label={t.navHome} icon={HOME} href={home} />
+        <Tab className="vp-bottom__item" value="main" label={main} icon={MAIN} aria-disabled />
+        <Tab
           className="vp-bottom__item"
+          value="catalogue"
           label={t.navCatalogue}
-          variant="ghost"
           icon={CATALOGUE}
-          isDisabled
+          aria-disabled
         />
-        <Button
+        <Tab
           className="vp-bottom__item"
+          value="more"
           label={t.navMore}
-          variant="ghost"
           icon={MORE}
           aria-expanded={menuOpen}
-          onClick={() => {
-            setMenuOpen(true);
-          }}
         />
-      </nav>
+      </TabList>
     </>
   );
 }
 
-/** The account pill (store · city, then Open / Paused / Not open yet); it opens Help and Sign out. */
+/**
+ * The account pill (the store's illustrated storefront, store · city, then Open / Paused / Not open yet): an
+ * Astryx Button with an Avatar opening the DropdownMenu with Help and Sign out. Shown only once the
+ * store is read (on the client), so the Avatar's size style is set from script, which the CSP
+ * allows.
+ */
 function AccountMenu({
   lang,
   account,
@@ -174,18 +188,33 @@ function AccountMenu({
       : account.state === "paused"
         ? t.pillPaused
         : t.pillNotOpen;
+  const where = account.place === undefined ? account.name : `${account.name} · ${account.place}`;
   return (
     <DropdownMenu
       renderTrigger={(props) => (
-        <button {...props} type="button" className="vp-pill">
-          <Text as="span" weight="semibold" className="vp-pill__name">
-            {account.place === undefined ? account.name : `${account.name} · ${account.place}`}
-          </Text>
-          <span className="vp-pill__state">
-            <StatusDot variant={account.state === "open" ? "accent" : "neutral"} label={state} />
-            <span>{state}</span>
+        <Button
+          {...props}
+          className="vp-pill"
+          variant="ghost"
+          label={`${where}, ${state}`}
+          icon={
+            <Avatar className="vp-pill__avatar" src={objectSrc("storefront")} alt="" size={36} />
+          }
+        >
+          <span className="vp-pill__text">
+            <Text as="span" weight="semibold" className="vp-pill__name">
+              {where}
+            </Text>{" "}
+            <span className="vp-pill__state">
+              <StatusDot
+                variant={account.state === "open" ? "accent" : "neutral"}
+                label=""
+                aria-hidden
+              />
+              <span>{state}</span>
+            </span>
           </span>
-        </button>
+        </Button>
       )}
       items={[
         { label: t.help, href: `mailto:${SUPPORT_EMAIL}` },
