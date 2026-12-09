@@ -227,6 +227,11 @@ export default defineConfig({
             name: "heydovo-order-booking-service-bundle",
             entrypoint: "SecurePagesApi",
           },
+          // api-gateway's ORDER_BOOKING_VENDOR_PORTAL (D-199).
+          VENDOR_DOOR: {
+            name: "heydovo-order-booking-service-bundle",
+            entrypoint: "VendorPortalApi",
+          },
         },
         workers: [
           {

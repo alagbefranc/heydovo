@@ -164,6 +164,16 @@ export function createHandlers(deps: Deps) {
     /** The same on the agent's door for a booking's summary (D-131 item 2). */
     requestBookingConfirmationMarked: (input: unknown, meta: unknown) =>
       call("requestBookingConfirmation", input, meta, { markedOnly: true }),
+    /**
+     * shortcut: the vendor portal's bookings list is not built (CLAUDE.md, open items). Its input
+     * is still checked against the contract (VALIDATION_FAILED), then UNAVAILABLE, so the route the
+     * gateway holds answers a declared code and never a row.
+     */
+    listVendorBookings: (input: unknown, meta: unknown): Promise<never> => {
+      const def = orderBookingMethods.listVendorBookings;
+      const valid = RpcMeta.safeParse(meta).success && def.input.safeParse(input).success;
+      return Promise.reject(refuse(valid ? "UNAVAILABLE" : "VALIDATION_FAILED"));
+    },
     handleEvent: (body: unknown) => handleEvent(deps, body),
     runDue: (correlationId: string) => runDue(deps, correlationId),
   };

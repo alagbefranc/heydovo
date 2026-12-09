@@ -33,7 +33,8 @@ import { unconfirmedTaxRates } from "./tax";
  * courier and over-cap rules, cancellations and refunds (CLAUDE.md, "Built (step 13)").
  *
  * One named entrypoint per caller, each exposing only that caller's methods (packages/contracts
- * `callers`, and `web` for api-gateway), built by composition. Nothing binds them yet.
+ * `callers`, and `web` for api-gateway), built by composition. api-gateway binds `SecurePagesApi`
+ * and `VendorPortalApi` (D-199); `WebApi` is bound by nobody.
  * The Worker runs on the Postgres store (src/db.ts, through Hyperdrive as svc_orders_app) and calls
  * delivery-service, auth-security-service, vendor-service and user-service (each one's
  * OrderBookingApi but delivery's), catalogue-quotes-service's and wallet-payments-service's
@@ -277,6 +278,51 @@ export class WebApi extends WorkerEntrypoint<Env> {
   }
   listVendorOrders(i: unknown, m: unknown) {
     return h(this.env)["listVendorOrders"]?.(i, m);
+  }
+}
+
+/**
+ * Only a vendor through the portal (D-199), as api-gateway builds the actor from a vendor session:
+ * any other actor (a customer, the agent, staff, a vendor by text) is sent on without it, so the
+ * contract refuses it (VALIDATION_FAILED) before anything is read.
+ */
+function portalVendor(input: unknown): unknown {
+  const actor = (input as { actor?: { kind?: unknown; via?: unknown } } | null)?.actor;
+  return actor?.kind === "vendor" && actor.via === "portal" ? input : {};
+}
+
+/**
+ * api-gateway for the vendor portal (D-028, D-199): exactly the methods packages/contracts routes to
+ * `VendorPortalApi`, each with the vendor actor only.
+ */
+export class VendorPortalApi extends WorkerEntrypoint<Env> {
+  accept(i: unknown, m: unknown) {
+    return write(this.env, this.ctx, h(this.env)["accept"], portalVendor(i), m);
+  }
+  decline(i: unknown, m: unknown) {
+    return write(this.env, this.ctx, h(this.env)["decline"], portalVendor(i), m);
+  }
+  proposeSubstitution(i: unknown, m: unknown) {
+    return write(this.env, this.ctx, h(this.env)["proposeSubstitution"], portalVendor(i), m);
+  }
+  markReady(i: unknown, m: unknown) {
+    return write(this.env, this.ctx, h(this.env)["markReady"], portalVendor(i), m);
+  }
+  verifyPickupCode(i: unknown, m: unknown) {
+    return write(this.env, this.ctx, h(this.env)["verifyPickupCode"], portalVendor(i), m);
+  }
+  updateBookingStatus(i: unknown, m: unknown) {
+    return write(this.env, this.ctx, h(this.env)["updateBookingStatus"], portalVendor(i), m);
+  }
+  submitFinalQuote(i: unknown, m: unknown) {
+    return write(this.env, this.ctx, h(this.env)["submitFinalQuote"], portalVendor(i), m);
+  }
+  listVendorOrders(i: unknown, m: unknown) {
+    return handlersFor(this.env).listVendorOrders(portalVendor(i), m);
+  }
+  /** shortcut: not built yet (CLAUDE.md, open items): UNAVAILABLE, never another vendor's rows. */
+  listVendorBookings(i: unknown, m: unknown) {
+    return handlersFor(this.env).listVendorBookings(portalVendor(i), m);
   }
 }
 
