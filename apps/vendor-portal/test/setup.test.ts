@@ -56,9 +56,9 @@ describe("setupSteps: the four Get started cards (D-180)", () => {
   it("makes the first open step the one next step, even before its wizard is built", () => {
     const steps = setupSteps({ kind: "vendor", store: store() });
     expect(steps.filter((s) => s.next).map((s) => s.id)).toEqual(["where"]);
-    // The licence card has no wizard yet (no upload, docs/PENDING.md).
+    // The licence card's wizard (D-195).
     expect(setupSteps({ kind: "none" }, "wellness").find((s) => s.id === "licence")?.href).toBe(
-      undefined,
+      "/setup/licence",
     );
   });
 });
@@ -254,7 +254,21 @@ describe('portalOf: the answer to "What do you do?" decides the portal (one tabl
       { kind: "application", status: "applied", payoutAccountReady: false },
       "wellness",
     );
-    expect(steps.find((s) => s.id === "licence")).toMatchObject({ done: false, href: undefined });
+    expect(steps.find((s) => s.id === "licence")).toMatchObject({
+      done: false,
+      href: "/setup/licence",
+      next: true,
+    });
+  });
+
+  it("counts Your licence done once a document is sent (D-195), and only for its niches", () => {
+    const source = { kind: "application", status: "applied", payoutAccountReady: false } as const;
+    const sent = new Set(["licence"] as const);
+    const steps = setupSteps(source, "wellness", new Set(), sent);
+    expect(steps.find((s) => s.id === "licence")).toMatchObject({ done: true, next: false });
+    expect(steps.filter((s) => s.next).map((s) => s.id)).toEqual(["where"]);
+    // A beauty salon has no licence card, whatever it sent.
+    expect(setupSteps(source, "beauty", new Set(), sent).map((s) => s.id)).not.toContain("licence");
   });
 
   it("before the answer: the four cards, a neutral card 3, no menu item", () => {

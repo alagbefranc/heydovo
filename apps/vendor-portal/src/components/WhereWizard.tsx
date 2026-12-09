@@ -80,7 +80,7 @@ interface Start {
   unsaved: boolean;
 }
 
-function Loading({ label }: { label: string }): ReactNode {
+export function Loading({ label }: { label: string }): ReactNode {
   // Skeletons only once mounted, as Landing does: rendered on the server they carry style
   // attributes, which the portal's CSP (style-src 'self') blocks.
   const [mounted, setMounted] = useState(false);

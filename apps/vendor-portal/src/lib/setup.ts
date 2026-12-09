@@ -28,6 +28,7 @@ export interface SetupStep {
 /** The wizards built so far, relative to `/<lang>`. */
 const WIZARDS: Partial<Record<StepId, string>> = {
   business: "/setup/business",
+  licence: "/setup/licence",
   where: "/setup/where",
   catalogue: "/setup/catalogue",
   payouts: "/setup/payouts",
@@ -37,14 +38,15 @@ export function setupSteps(
   source: SetupSource,
   group?: Group,
   saved: ReadonlySet<StepId> = new Set(),
-  /** Steps the store has (step 2 from vendor-service getSetup, D-191). */
+  /** Steps the store has (step 2 from vendor-service getSetup, D-191; the licence from its documents, D-195). */
   stored: ReadonlySet<StepId> = new Set(),
 ): SetupStep[] {
   const applied = source.kind !== "none";
   const done: Record<StepId, boolean> = {
     business: applied,
-    // shortcut: no licence upload exists yet (getApplicationUploadUrl is a stand-in), so never done.
-    licence: false,
+    // Done once the store or the application has a document (D-195; Landing reads getVendor's or
+    // getApplication's `documents`): staff review it, the card only says it was sent.
+    licence: stored.has("licence"),
     where: stored.has("where") || (source.kind === "vendor" && source.store.hasHours),
     // shortcut: no catalogue read is routed to the portal yet, so this is never done; read
     // catalogue-quotes' product count once the portal can call it (docs/PENDING.md).

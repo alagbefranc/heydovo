@@ -53,6 +53,7 @@ export type ObjectName =
   | "checklist"
   | "clock"
   | "grocery-bag"
+  | "licence-card"
   | "payout-envelope"
   | "storefront"
   | "takeout-bag"
