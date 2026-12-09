@@ -120,7 +120,7 @@ test("the owner takes a pickup order from New to handed over, by the page", asyn
   // New → accept: no confirm (it costs nothing, CONVERSATION.md §5), a toast, In progress.
   await row(page, order.ref).click();
   await expect(
-    page.getByRole("dialog", { name: fill(t.orderTitle, { ref: order.ref }) }),
+    page.getByRole("region", { name: fill(t.orderTitle, { ref: order.ref }) }),
   ).toBeVisible();
   await checks(page, csp);
   await page.getByRole("button", { name: t.accept, exact: true }).click();
@@ -145,7 +145,6 @@ test("the owner takes a pickup order from New to handed over, by the page", asyn
   await expect(page.getByText(fill(t.done_handOver, { ref: order.ref }))).toBeVisible();
   expect(["COLLECTED", "COMPLETED"]).toContain(orderRow(order.orderId).status);
 
-  await page.keyboard.press("Escape");
   await tabTo(page, "done");
   await expect(row(page, order.ref)).toBeVisible();
 });
@@ -178,12 +177,13 @@ test("a delivery order asks before it books a courier; a decline takes a reason"
     .click();
   await expect(page.getByText(fill(t.done_ready, { ref: delivery.ref }))).toBeVisible();
   expect(orderRow(delivery.orderId).status).toBe("READY");
-  await page.keyboard.press("Escape");
 
   // Decline: the reason is asked for before anything is sent.
   await tabTo(page, "new");
   await row(page, declined.ref).click();
-  await page.getByRole("button", { name: t.decline, exact: true }).click();
+  // Decline is the panel's second action, in its "More actions" menu (Mangomint).
+  await page.getByRole("button", { name: t.moreActions }).click();
+  await page.getByRole("menuitem", { name: t.decline }).click();
   await page.getByRole("button", { name: t.declineConfirm, exact: true }).click();
   await expect(page.getByRole("radiogroup")).toBeVisible();
   expect(orderRow(declined.orderId).status).toBe("CONFIRMED");

@@ -301,6 +301,37 @@ export function sortOrders(orders: readonly VendorOrder[]): VendorOrder[] {
   );
 }
 
+/** Ended without a sale: left out of the day's totals. */
+const NO_SALE: ReadonlySet<OrderStatus> = new Set([
+  "DECLINED",
+  "AUTO_CANCELLED",
+  "CANCELLED",
+  "UNCLAIMED",
+  "EXPIRED",
+  "FAILED",
+]);
+
+/**
+ * The strip above the list (Shopify admin's totals): today's orders, their items and their items
+ * subtotal in cents, today being the device's own day. Counted from the orders the page loaded.
+ */
+export function todayStats(
+  orders: readonly VendorOrder[],
+  now: number,
+): { orders: number; items: number; salesCents: number } {
+  const day = new Date(now).toDateString();
+  let count = 0;
+  let items = 0;
+  let salesCents = 0;
+  for (const o of orders) {
+    if (NO_SALE.has(o.status) || new Date(o.createdAt).toDateString() !== day) continue;
+    count += 1;
+    items += o.items.reduce((sum, i) => sum + i.qty, 0);
+    salesCents += o.subtotalCents;
+  }
+  return { orders: count, items, salesCents };
+}
+
 /** The statuses that may read their orders (listVendorOrders' `approved_or_inactive`, D-047). */
 const READS_ORDERS: readonly VendorStatus[] = ["approved", "paused", "closed"];
 

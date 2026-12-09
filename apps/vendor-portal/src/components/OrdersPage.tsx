@@ -1,21 +1,30 @@
 "use client";
 
 import { AlertDialog } from "@astryxdesign/core/AlertDialog";
+import { Avatar } from "@astryxdesign/core/Avatar";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
-import { Drawer, DrawerHeader } from "@astryxdesign/core/Drawer";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { Layout, LayoutContent, LayoutFooter } from "@astryxdesign/core/Layout";
-import { List, ListItem } from "@astryxdesign/core/List";
 import { MetadataList, MetadataListItem } from "@astryxdesign/core/MetadataList";
+import { MoreMenu } from "@astryxdesign/core/MoreMenu";
 import { RadioList, RadioListItem } from "@astryxdesign/core/RadioList";
 import { Skeleton } from "@astryxdesign/core/Skeleton";
 import { StatusDot } from "@astryxdesign/core/StatusDot";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHeader,
+  TableHeaderCell,
+  TableRow,
+} from "@astryxdesign/core/Table";
 import { Heading, Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
+import { Thumbnail } from "@astryxdesign/core/Thumbnail";
 import { Timestamp } from "@astryxdesign/core/Timestamp";
 import { Toast } from "@astryxdesign/core/Toast";
 import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
@@ -45,9 +54,10 @@ import {
   readOrders,
   sortOrders,
   tabOf,
+  todayStats,
 } from "../lib/orders";
 import { ORDERS_TEXT, orderErrorText, orderStatusText, viaText } from "../lib/orders-i18n";
-import type { ObjectName } from "../lib/photos";
+import { type ObjectName, objectSrc } from "../lib/photos";
 import { type Group, groupOf, portalOf, recallGroup } from "../lib/setup";
 import { type StoreSummary, readVendor } from "../lib/vendor";
 import { StudioObject } from "./PhotoSlot";
@@ -73,10 +83,9 @@ const EMPTY_OBJECT: Readonly<Record<OrderTab, ObjectName>> = {
 
 /**
  * The Orders page (D-198): the live inbox of an approved store (paused and closed stores read it),
- * the same orders Dovo texts the store about. Shopify's order list and detail (status tabs, a dated
- * row with the total right; items then one full-width next step), GlossGenius's right drawer with
- * its action bar and centred confirm, Instagram's single next step per state
- * (docs/design/VENDOR_PORTAL_GLOSSGENIUS.md §1 C). It polls `listVendorOrders` every 12 s while
+ * the same orders Dovo texts the store about. The owner's pick of 2026-12-09: Shopify admin's warm
+ * grey page with a totals card around Mangomint's sales table, the order in a panel beside it with
+ * one next step pinned at its foot (a phone: the order full screen with Back). It polls `listVendorOrders` every 12 s while
  * visible, as a background call (the idle clock keeps its deadline). Actions go through the
  * gateway with one idempotency key per attempt, kept for a retry after a failure that may have
  * landed and dropped once answered. A refusal from the service is shown in words and the list
@@ -218,7 +227,7 @@ export function OrdersPage({ lang }: { lang: Lang }): ReactNode {
     if (!next.keepKey) keys.current.delete(slot);
     const text = next.unsure ? t.err_unsure : orderErrorText(lang, answer.code);
     if (next.close) {
-      // The order moved on or left the list: the drawer may close with the refresh, so the toast
+      // The order moved on or left the list: the panel may change with the refresh, so the toast
       // carries the words.
       setDialog(undefined);
       setActionError(undefined);
@@ -249,6 +258,27 @@ export function OrdersPage({ lang }: { lang: Lang }): ReactNode {
                 : "notOpen",
         };
 
+  // On a wide screen the panel stays open beside the list (Mangomint): the first order of the tab is
+  // shown when none is chosen. On a phone the list is the page and a tap opens the order.
+  const wide = useWide();
+  const pick = (id: string | undefined): void => {
+    setActionError(undefined);
+    setSelected(id);
+    // On a phone the order or the list replaces the page: start it at the top.
+    if (!wide) window.scrollTo(0, 0);
+  };
+  const shownOpen = open;
+  const panel = shownOpen ?? (wide ? shown[0] : undefined);
+  const stats = todayStats(orders, now);
+
+  /** The next step on an order: accept and a pickup's ready go at once, the rest ask first. */
+  const start = (action: Action, order: VendorOrder): void => {
+    setActionError(undefined);
+    if (action === "accept") void act("accept", order);
+    else if (action === "ready" && order.fulfilment === "pickup") void act("ready", order);
+    else setDialog({ kind: action, order });
+  };
+
   return (
     <PortalShell
       lang={lang}
@@ -258,7 +288,11 @@ export function OrdersPage({ lang }: { lang: Lang }): ReactNode {
       mainHref={href}
       current="main"
     >
-      <div className="vp-page vp-orders">
+      <div
+        className={
+          panel !== undefined && !wide ? "vp-page vp-orders vp-orders--detail" : "vp-page vp-orders"
+        }
+      >
         <header className="vp-orders__head">
           <Heading level={1} className="vp-title">
             {t.title}
@@ -328,93 +362,101 @@ export function OrdersPage({ lang }: { lang: Lang }): ReactNode {
             {more ? (
               <Banner className="vp-notice" role="status" status="info" title={t.more} />
             ) : null}
-            <TabList
-              className="vp-orders__tabs"
-              aria-label={t.tabsLabel}
-              role="tablist"
-              value={tab}
-              onChange={(value) => {
-                setTab(value as OrderTab);
-              }}
-              layout="hug"
-              overflow="auto"
-              size="md"
+
+            <section className="vp-stats" aria-label={t.statsLabel}>
+              <Stat label={t.statOrders} value={String(stats.orders)} />
+              <Stat label={t.statItems} value={String(stats.items)} />
+              <Stat label={t.statSales} value={money(stats.salesCents, lang)} />
+            </section>
+
+            <div
+              className={
+                panel === undefined ? "vp-orders__body vp-orders__body--solo" : "vp-orders__body"
+              }
             >
-              {TABS.map((k) => (
-                <Tab
-                  key={k}
-                  value={k}
-                  label={t[`tab_${k}`]}
-                  panelId="vp-orders-panel"
-                  endContent={
-                    k === "done" || counts[k] === 0 ? undefined : (
-                      <span className="vp-orders__count">
-                        {counts[k]}
-                        <VisuallyHidden>{` ${t.countSuffix}`}</VisuallyHidden>
-                      </span>
-                    )
-                  }
-                />
-              ))}
-            </TabList>
-            <div id="vp-orders-panel" role="tabpanel" aria-label={t[`tab_${tab}`]}>
-              {shown.length === 0 ? (
-                <EmptyState
-                  className="vp-empty"
-                  headingLevel={2}
-                  icon={
-                    <StudioObject
-                      name={
-                        tab === "ready" && portalOf(group).niche === "food"
-                          ? "takeout-bag"
-                          : EMPTY_OBJECT[tab]
+              <section className="vp-orders__list" aria-label={t.listLabel}>
+                <TabList
+                  className="vp-orders__tabs"
+                  aria-label={t.tabsLabel}
+                  role="tablist"
+                  value={tab}
+                  onChange={(value) => {
+                    setTab(value as OrderTab);
+                    pick(undefined);
+                  }}
+                  layout="hug"
+                  overflow="auto"
+                  size="md"
+                >
+                  {TABS.map((k) => (
+                    <Tab
+                      key={k}
+                      value={k}
+                      label={t[`tab_${k}`]}
+                      panelId="vp-orders-panel"
+                      endContent={
+                        k === "done" || counts[k] === 0 ? undefined : (
+                          <span className="vp-orders__count">
+                            {counts[k]}
+                            <VisuallyHidden>{` ${t.countSuffix}`}</VisuallyHidden>
+                          </span>
+                        )
                       }
                     />
-                  }
-                  title={t[`empty_${tab}_title`]}
-                  description={t[`empty_${tab}_body`]}
-                />
-              ) : (
-                <List className="vp-orders__list" aria-label={t.listLabel} hasDividers>
-                  {shown.map((order) => (
-                    <OrderRow
-                      key={order.orderId}
+                  ))}
+                </TabList>
+                <div id="vp-orders-panel" role="tabpanel" aria-label={t[`tab_${tab}`]}>
+                  {shown.length === 0 ? (
+                    <EmptyState
+                      className="vp-empty"
+                      headingLevel={2}
+                      icon={
+                        <StudioObject
+                          name={
+                            tab === "ready" && portalOf(group).niche === "food"
+                              ? "takeout-bag"
+                              : EMPTY_OBJECT[tab]
+                          }
+                        />
+                      }
+                      title={t[`empty_${tab}_title`]}
+                      description={t[`empty_${tab}_body`]}
+                    />
+                  ) : (
+                    <OrderTable
                       lang={lang}
-                      order={order}
+                      orders={shown}
                       now={now}
-                      onOpen={() => {
-                        setActionError(undefined);
-                        setSelected(order.orderId);
+                      selected={panel?.orderId}
+                      onOpen={(order) => {
+                        pick(order.orderId);
                       }}
                     />
-                  ))}
-                </List>
+                  )}
+                </div>
+              </section>
+
+              {panel === undefined ? null : (
+                <OrderPanel
+                  lang={lang}
+                  order={panel}
+                  niche={portalOf(group).niche}
+                  now={now}
+                  allowed={allowed}
+                  busy={busy}
+                  error={dialog === undefined ? actionError : undefined}
+                  onBack={() => {
+                    pick(undefined);
+                  }}
+                  onAction={(action) => {
+                    start(action, panel);
+                  }}
+                />
               )}
             </div>
           </>
         ) : null}
       </div>
-
-      {open === undefined ? null : (
-        <OrderDrawer
-          lang={lang}
-          order={open}
-          now={now}
-          allowed={allowed}
-          busy={busy}
-          error={dialog === undefined ? actionError : undefined}
-          onClose={() => {
-            setSelected(undefined);
-            setActionError(undefined);
-          }}
-          onAction={(action) => {
-            setActionError(undefined);
-            if (action === "accept") void act("accept", open);
-            else if (action === "ready" && open.fulfilment === "pickup") void act("ready", open);
-            else setDialog({ kind: action, order: open });
-          }}
-        />
-      )}
 
       {dialog?.kind === "decline" ? (
         <DeclineDialog
@@ -490,53 +532,190 @@ function itemCount(lang: Lang, order: VendorOrder): string {
   return count === 1 ? t.itemCountOne : fill(t.itemCount, { count: String(count) });
 }
 
-/** One order in the list: who, the ref and time, what, and the total right with its status. */
-function OrderRow({
+/** Wide enough for the list and the panel side by side (portal.css's 1024 px). */
+function useWide(): boolean {
+  const [wide, setWide] = useState(false);
+  useEffect(() => {
+    const query = window.matchMedia("(min-width: 1024px)");
+    setWide(query.matches);
+    const onChange = (): void => {
+      setWide(query.matches);
+    };
+    query.addEventListener("change", onChange);
+    return () => {
+      query.removeEventListener("change", onChange);
+    };
+  }, []);
+  return wide;
+}
+
+/** One total in the strip (Shopify admin's home): the label small, the figure large. */
+function Stat({ label, value }: { label: string; value: string }): ReactNode {
+  return (
+    <div className="vp-stat">
+      <Text as="span" color="secondary" className="vp-stat__label">
+        {label}
+      </Text>
+      <Text as="span" weight="semibold" className="vp-stat__value">
+        {value}
+      </Text>
+    </div>
+  );
+}
+
+const BACK = (
+  <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true" className="vp-glyph">
+    <path d="M12.5 4.5 7 10l5.5 5.5" />
+  </svg>
+);
+const PICKUP = (
+  <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true" className="vp-glyph">
+    <path d="M5 7h10l-1 9H6L5 7ZM7.5 7V5.5a2.5 2.5 0 0 1 5 0V7" />
+  </svg>
+);
+const DELIVERY = (
+  <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true" className="vp-glyph">
+    <path d="M2.5 5.5h9v8h-9zM11.5 8.5h3l3 3v2h-6M6 15.5a1.5 1.5 0 1 1 0-.01M14.5 15.5a1.5 1.5 0 1 1 0-.01" />
+  </svg>
+);
+
+function FulfilmentBadge({ lang, order }: { lang: Lang; order: VendorOrder }): ReactNode {
+  const t = ORDERS_TEXT[lang];
+  return (
+    <Badge
+      className="vp-badge"
+      icon={order.fulfilment === "pickup" ? PICKUP : DELIVERY}
+      label={order.fulfilment === "pickup" ? t.pickup : t.delivery}
+    />
+  );
+}
+
+/** Status as a dot and a word (Mangomint); a new order's dot is ink, the one state that waits. */
+function StatusText({ lang, order }: { lang: Lang; order: VendorOrder }): ReactNode {
+  return (
+    <span className="vp-status">
+      <StatusDot
+        variant={order.status === "CONFIRMED" ? "accent" : "neutral"}
+        label=""
+        aria-hidden
+      />
+      {orderStatusText(lang, order.status)}
+    </span>
+  );
+}
+
+/** The time left to accept, as an ink chip: the one thing on the row that asks for the store. */
+function DueChip({ lang, order, now }: { lang: Lang; order: VendorOrder; now: number }): ReactNode {
+  if (order.status !== "CONFIRMED" || order.acceptDeadline === undefined) return null;
+  return (
+    <Badge className="vp-badge vp-badge--next" label={dueText(lang, order.acceptDeadline, now)} />
+  );
+}
+
+/**
+ * The orders as a table (Mangomint's sales list): order and time, status, pickup or delivery,
+ * customer, items, the time to accept on a new order, and the total right. The order's number is
+ * the row's button (keyboard and screen reader); a click anywhere on the row does the same.
+ */
+function OrderTable({
   lang,
-  order,
+  orders,
   now,
+  selected,
   onOpen,
 }: {
   lang: Lang;
-  order: VendorOrder;
+  orders: readonly VendorOrder[];
   now: number;
-  onOpen: () => void;
+  selected: string | undefined;
+  onOpen: (order: VendorOrder) => void;
 }): ReactNode {
   const t = ORDERS_TEXT[lang];
-  const isNew = order.status === "CONFIRMED";
   return (
-    <ListItem
-      className={isNew ? "vp-order vp-order--new" : "vp-order"}
-      itemKey={order.orderId}
-      onClick={onOpen}
-      label={
-        <span className="vp-order__name">
-          {order.firstName ?? t.customer}
-          <span className="vp-order__ref"> · {order.ref}</span>
-        </span>
-      }
-      description={
-        <span className="vp-order__meta">
-          {order.fulfilment === "pickup" ? t.pickup : t.delivery} ·{" "}
-          <Timestamp value={order.createdAt} format="time" type="inherit" /> ·{" "}
-          {itemCount(lang, order)}
-          {isNew && order.acceptDeadline !== undefined ? (
-            <>
-              {" · "}
-              <span className="vp-order__due">{dueText(lang, order.acceptDeadline, now)}</span>
-            </>
-          ) : null}
-        </span>
-      }
-      endContent={
-        <span className="vp-order__end">
-          <Text as="span" weight="semibold" className="vp-order__total">
-            {money(order.subtotalCents, lang)}
-          </Text>
-          <StatusBadge lang={lang} order={order} />
-        </span>
-      }
-    />
+    <Table className="vp-table" density="balanced" dividers="rows" hasHover>
+      <TableHeader>
+        <TableRow isHeaderRow>
+          <TableHeaderCell scope="col">{t.colOrder}</TableHeaderCell>
+          <TableHeaderCell scope="col">{t.colStatus}</TableHeaderCell>
+          <TableHeaderCell scope="col" className="vp-col--wide">
+            {t.colCustomer}
+          </TableHeaderCell>
+          <TableHeaderCell scope="col" className="vp-col--wide">
+            {t.colFulfilment}
+          </TableHeaderCell>
+          <TableHeaderCell scope="col" className="vp-col--wide">
+            {t.colItems}
+          </TableHeaderCell>
+          <TableHeaderCell scope="col" className="vp-col--end">
+            {t.colTotal}
+          </TableHeaderCell>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {orders.map((order) => {
+          const isOpen = order.orderId === selected;
+          return (
+            <TableRow
+              key={order.orderId}
+              className={isOpen ? "vp-row is-selected" : "vp-row"}
+              aria-current={isOpen ? "true" : undefined}
+              onClick={() => {
+                onOpen(order);
+              }}
+            >
+              <TableCell>
+                <button
+                  type="button"
+                  className="vp-row__open"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onOpen(order);
+                  }}
+                >
+                  <span className="vp-row__ref">{order.ref}</span>
+                  <span className="vp-row__time">
+                    <Timestamp value={order.createdAt} format="time" type="inherit" />
+                  </span>
+                </button>
+              </TableCell>
+              <TableCell>
+                <span
+                  className={
+                    order.status === "CONFIRMED" && order.acceptDeadline !== undefined
+                      ? "vp-row__state vp-row__state--due"
+                      : "vp-row__state"
+                  }
+                >
+                  <StatusText lang={lang} order={order} />
+                  <DueChip lang={lang} order={order} now={now} />
+                </span>
+                <span className="vp-row__phone">
+                  {order.firstName ?? t.customer} · {itemCount(lang, order)} ·{" "}
+                  {order.fulfilment === "pickup" ? t.pickup : t.delivery}
+                </span>
+              </TableCell>
+              <TableCell className="vp-col--wide">
+                <span className="vp-who">
+                  <Avatar
+                    className="vp-who__avatar"
+                    name={order.firstName ?? t.customer}
+                    size={32}
+                  />
+                  {order.firstName ?? t.customer}
+                </span>
+              </TableCell>
+              <TableCell className="vp-col--wide">
+                <FulfilmentBadge lang={lang} order={order} />
+              </TableCell>
+              <TableCell className="vp-col--wide">{itemCount(lang, order)}</TableCell>
+              <TableCell className="vp-col--end">
+                <span className="vp-money">{money(order.subtotalCents, lang)}</span>
+              </TableCell>
+            </TableRow>
+          );
+        })}
+      </TableBody>
+    </Table>
   );
 }
 
@@ -546,166 +725,175 @@ function dueText(lang: Lang, deadline: string, now: number): string {
   return minutes <= 0 ? t.timeUp : fill(t.acceptWithin, { minutes: String(minutes) });
 }
 
-/** Status in words; a new order's dot is ink (the one state that waits on the store). */
-function StatusBadge({ lang, order }: { lang: Lang; order: VendorOrder }): ReactNode {
-  return (
-    <Badge
-      className="vp-badge"
-      icon={
-        <StatusDot
-          variant={order.status === "CONFIRMED" ? "accent" : "neutral"}
-          label=""
-          aria-hidden
-        />
-      }
-      label={orderStatusText(lang, order.status)}
-    />
-  );
-}
-
-/** The order's detail: GlossGenius's right drawer (full width on a phone), the next step pinned. */
-function OrderDrawer({
+/**
+ * The order beside the list (Mangomint's side panel; on a phone the whole screen with Back):
+ * the customer, the status with pickup or delivery (Shopify's round status header), the items with
+ * their quantity on the picture's corner, the subtotal, the details, and the next step pinned at the
+ * foot; Decline, the second action, in the "More" menu.
+ */
+function OrderPanel({
   lang,
   order,
+  niche,
   now,
   allowed,
   busy,
   error,
-  onClose,
+  onBack,
   onAction,
 }: {
   lang: Lang;
   order: VendorOrder;
+  niche: string | undefined;
   now: number;
   allowed: boolean;
   busy: boolean;
   error: string | undefined;
-  onClose: () => void;
+  onBack: () => void;
   onAction: (action: Action) => void;
 }): ReactNode {
   const t = ORDERS_TEXT[lang];
   const actions = actionsFor(order, allowed);
+  const [main, ...rest] = actions;
   const tab = tabOf(order.status);
   const title = fill(t.orderTitle, { ref: order.ref });
-  const close = (isOpen: boolean): void => {
-    if (!isOpen) onClose();
-  };
+  const picture = objectSrc(niche === "food" ? "takeout-bag" : "grocery-bag");
   return (
-    <Drawer
-      isOpen
-      onOpenChange={close}
-      label={title}
-      width={440}
-      experimental={{ isFullWidthOnMobile: true }}
-      className="vp-drawer"
-    >
-      <Layout
-        header={
-          <DrawerHeader
-            title={title}
-            subtitle={
-              order.status === "CONFIRMED" && order.acceptDeadline !== undefined
-                ? `${orderStatusText(lang, order.status)} · ${dueText(lang, order.acceptDeadline, now)}`
-                : orderStatusText(lang, order.status)
-            }
-            onOpenChange={close}
+    <section className="vp-panel" aria-labelledby="vp-panel-title">
+      <header className="vp-panel__head">
+        <Button
+          className="vp-panel__back"
+          label={t.back}
+          variant="ghost"
+          size="md"
+          icon={BACK}
+          isIconOnly
+          onClick={onBack}
+        />
+        <Heading level={2} id="vp-panel-title" className="vp-panel__title">
+          {title}
+        </Heading>
+        {rest.length === 0 ? null : (
+          <MoreMenu
+            label={t.moreActions}
+            items={rest.map((action) => ({
+              label: t[action],
+              onClick: () => {
+                onAction(action);
+              },
+              isDisabled: busy,
+            }))}
           />
-        }
-        content={
-          <LayoutContent>
-            <div className="vp-drawer__body">
-              {error === undefined ? null : (
-                <Banner className="vp-notice" role="alert" status="error" title={error} />
-              )}
-              <section aria-labelledby="vp-drawer-items" className="vp-drawer__section">
-                <Heading level={3} id="vp-drawer-items" className="vp-drawer__heading">
-                  {t.items}
-                </Heading>
-                <List className="vp-drawer__items" hasDividers density="compact">
-                  {order.items.map((item, i) => (
-                    <ListItem
-                      key={`${String(i)}-${item.name}`}
-                      startContent={<span className="vp-qty">{item.qty}×</span>}
-                      label={item.name}
-                    />
-                  ))}
-                </List>
-                <div className="vp-drawer__total">
-                  <Text as="span" weight="semibold">
-                    {t.subtotal}
-                  </Text>
-                  <Text as="span" weight="semibold" className="vp-order__total">
-                    {money(order.subtotalCents, lang)}
-                  </Text>
-                </div>
-                <Text as="p" color="secondary" className="vp-drawer__note">
-                  {t.subtotalNote}
-                </Text>
-              </section>
-              <section aria-labelledby="vp-drawer-details" className="vp-drawer__section">
-                <Heading level={3} id="vp-drawer-details" className="vp-drawer__heading">
-                  {t.details}
-                </Heading>
-                <MetadataList columns="single" label={{ position: "start" }}>
-                  <MetadataListItem label={t.customer}>{order.firstName ?? "—"}</MetadataListItem>
-                  <MetadataListItem label={t.fulfilment}>
-                    {order.fulfilment === "pickup" ? t.pickup : t.delivery}
-                  </MetadataListItem>
-                  <MetadataListItem label={t.placedAt}>
-                    <Timestamp value={order.createdAt} format="date_time" type="inherit" />
-                  </MetadataListItem>
-                  {order.readyAt === undefined ? null : (
-                    <MetadataListItem label={t.readyAtLabel}>
-                      <Timestamp value={order.readyAt} format="time" type="inherit" />
-                    </MetadataListItem>
-                  )}
-                  {order.lastAction === undefined ? null : (
-                    <MetadataListItem label={t.lastAction}>
-                      {fill(t.lastActionLine, {
-                        status: orderStatusText(lang, order.lastAction.status),
-                        via: viaText(lang, order.lastAction.via),
-                      })}{" "}
-                      · <Timestamp value={order.lastAction.at} format="time" type="inherit" />
-                    </MetadataListItem>
-                  )}
-                </MetadataList>
-              </section>
-              {actions.length === 0 ? (
-                <Text as="p" color="secondary" className="vp-drawer__note">
-                  {!allowed && tab !== "done"
-                    ? fill(t.readOnly, { email: SUPPORT_EMAIL })
-                    : tab === "done"
-                      ? t.doneNote
-                      : t.courierNote}
-                </Text>
-              ) : null}
-            </div>
-          </LayoutContent>
-        }
-        footer={
-          actions.length === 0 ? undefined : (
-            <LayoutFooter>
-              <div className="vp-drawer__actions">
-                {actions.map((action, i) => (
-                  <Button
-                    key={action}
-                    className={i === 0 ? "vp-btn" : "vp-btn vp-btn--secondary"}
-                    label={t[action]}
-                    variant={i === 0 ? "primary" : "secondary"}
-                    size="lg"
-                    isLoading={busy && i === 0}
-                    isDisabled={busy}
-                    onClick={() => {
-                      onAction(action);
-                    }}
-                  />
-                ))}
-              </div>
-            </LayoutFooter>
-          )
-        }
-      />
-    </Drawer>
+        )}
+      </header>
+
+      <div className="vp-panel__body">
+        {error === undefined ? null : (
+          <Banner className="vp-notice" role="alert" status="error" title={error} />
+        )}
+
+        <div className="vp-who vp-who--large">
+          <Avatar className="vp-who__avatar" name={order.firstName ?? t.customer} size={40} />
+          <span className="vp-who__text">
+            <Text as="span" weight="semibold">
+              {order.firstName ?? t.customer}
+            </Text>
+            <Text as="span" color="secondary" className="vp-who__meta">
+              {itemCount(lang, order)}
+            </Text>
+          </span>
+        </div>
+
+        <div className="vp-panel__state">
+          <StatusText lang={lang} order={order} />
+          <FulfilmentBadge lang={lang} order={order} />
+          <DueChip lang={lang} order={order} now={now} />
+        </div>
+
+        <section aria-labelledby="vp-panel-items" className="vp-panel__section">
+          <Heading level={3} id="vp-panel-items" className="vp-panel__heading">
+            {t.items}
+          </Heading>
+          <ul className="vp-lines">
+            {order.items.map((item, i) => (
+              <li key={`${String(i)}-${item.name}`} className="vp-line">
+                <span className="vp-line__pic">
+                  <Thumbnail src={picture} alt="" label={item.name} />
+                  <span className="vp-line__qty" aria-hidden="true">
+                    {item.qty}
+                  </span>
+                </span>
+                <span className="vp-line__name">
+                  {item.name}
+                  <VisuallyHidden>{`, ${fill(t.qtyLabel, { qty: String(item.qty) })}`}</VisuallyHidden>
+                </span>
+              </li>
+            ))}
+          </ul>
+          <div className="vp-panel__total">
+            <Text as="span" weight="semibold">
+              {t.subtotal}
+            </Text>
+            <Text as="span" weight="semibold" className="vp-money">
+              {money(order.subtotalCents, lang)}
+            </Text>
+          </div>
+          <Text as="p" color="secondary" className="vp-panel__note">
+            {t.subtotalNote}
+          </Text>
+        </section>
+
+        <section aria-labelledby="vp-panel-details" className="vp-panel__section">
+          <Heading level={3} id="vp-panel-details" className="vp-panel__heading">
+            {t.details}
+          </Heading>
+          <MetadataList columns="single" label={{ position: "start" }}>
+            <MetadataListItem label={t.placedAt}>
+              <Timestamp value={order.createdAt} format="date_time" type="inherit" />
+            </MetadataListItem>
+            {order.readyAt === undefined ? null : (
+              <MetadataListItem label={t.readyAtLabel}>
+                <Timestamp value={order.readyAt} format="time" type="inherit" />
+              </MetadataListItem>
+            )}
+            {order.lastAction === undefined ? null : (
+              <MetadataListItem label={t.lastAction}>
+                {fill(t.lastActionLine, {
+                  status: orderStatusText(lang, order.lastAction.status),
+                  via: viaText(lang, order.lastAction.via),
+                })}{" "}
+                · <Timestamp value={order.lastAction.at} format="time" type="inherit" />
+              </MetadataListItem>
+            )}
+          </MetadataList>
+        </section>
+
+        {main === undefined ? (
+          <Text as="p" color="secondary" className="vp-panel__note">
+            {!allowed && tab !== "done"
+              ? fill(t.readOnly, { email: SUPPORT_EMAIL })
+              : tab === "done"
+                ? t.doneNote
+                : t.courierNote}
+          </Text>
+        ) : null}
+      </div>
+
+      {main === undefined ? null : (
+        <footer className="vp-panel__foot">
+          <Button
+            className="vp-btn"
+            label={t[main]}
+            variant="primary"
+            size="lg"
+            isLoading={busy}
+            onClick={() => {
+              onAction(main);
+            }}
+          />
+        </footer>
+      )}
+    </section>
   );
 }
 

@@ -17,6 +17,7 @@ import {
   sortOrders,
   splitItems,
   tabOf,
+  todayStats,
   type VendorOrder,
 } from "../src/lib/orders";
 import { ORDERS_TEXT, orderErrorText, orderStatusText } from "../src/lib/orders-i18n";
@@ -326,5 +327,38 @@ describe("the first name: never a phone number", () => {
   it("drops a name longer than 60 characters", () => {
     const read = readOrders({ items: [{ ...ROW, customerFirstName: "A".repeat(61) }] });
     expect(read?.items[0]?.firstName).toBeUndefined();
+  });
+});
+
+describe("todayStats: the strip above the board (D-198, Shopify's orders home)", () => {
+  const at = (iso: string, over: Partial<VendorOrder> = {}): VendorOrder =>
+    order({ createdAt: iso, ...over });
+  const now = Date.parse("2026-12-09T20:00:00.000Z");
+  const morning = (): string => {
+    const d = new Date(now);
+    d.setHours(9, 0, 0, 0);
+    return d.toISOString();
+  };
+  it("counts today's orders, their items and their subtotal, in the device's day", () => {
+    const yesterday = new Date(now);
+    yesterday.setDate(yesterday.getDate() - 1);
+    const stats = todayStats(
+      [
+        at(morning()),
+        at(morning(), { subtotalCents: 1000, items: [{ qty: 4, name: "Garri" }] }),
+        at(yesterday.toISOString()),
+      ],
+      now,
+    );
+    expect(stats).toEqual({ orders: 2, items: 3 + 4, salesCents: 3048 + 1000 });
+  });
+  it("leaves out orders that ended without a sale", () => {
+    const stats = todayStats(
+      (["DECLINED", "AUTO_CANCELLED", "CANCELLED", "UNCLAIMED"] as const).map((status) =>
+        at(morning(), { status }),
+      ),
+      now,
+    );
+    expect(stats).toEqual({ orders: 0, items: 0, salesCents: 0 });
   });
 });
