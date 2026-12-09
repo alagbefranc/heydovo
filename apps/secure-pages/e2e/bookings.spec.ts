@@ -118,22 +118,89 @@ test.describe("final price", () => {
     await expect(page.getByRole("button", { name: /Approve/ })).toHaveCount(0);
   });
 
-  test("decline: the pro may revise once; a second decline ends with the call-out", async ({
-    page,
-  }) => {
-    await fakeServices(
+  // The owner, 2026-12-08 (review M4 of D-186): "yes ask are you sure". Decline opens Astryx's
+  // AlertDialog saying what declining does; only "Yes, decline" sends the answer.
+  const answers = (gw: { calls: { path: string; body: unknown }[] }) =>
+    gw.calls.filter((c) => c.path === `${OB}/answerFinalQuote`);
+
+  for (const [revision, body] of [
+    [1, en.finalDeclineConfirmRevisable],
+    [2, fill(en.finalDeclineConfirmFinal, { approved: "$138.43" })],
+  ] as const) {
+    test(`revision ${String(revision)}: Decline asks first; Go back and Escape send nothing`, async ({
+      page,
+    }) => {
+      const csp = await watchCsp(page);
+      const gw = await fakeServices(page, finalPrice({ ...QUOTE, revision }));
+      await page.goto(PAGE);
+      const decline = page.getByRole("button", { name: en.finalDecline, exact: true });
+      await decline.click();
+      const dialog = page.getByRole("alertdialog", { name: en.finalDeclineConfirmTitle });
+      await expect(dialog).toBeVisible();
+      await expect(dialog).toHaveAccessibleDescription(body);
+      // Focus moves into the dialog, on the least destructive choice.
+      await expect(dialog.getByRole("button", { name: en.finalDeclineConfirmBack })).toBeFocused();
+      await expectAccessible(page);
+      await dialog.getByRole("button", { name: en.finalDeclineConfirmBack }).click();
+      await expect(dialog).toBeHidden();
+      await heading(page, en.finalTitle);
+      // By keyboard (WebKit, as Safari, never focuses a clicked button, so focus is checked on the
+      // keyboard path): Go back returns focus to Decline, and Escape is Go back.
+      await decline.focus();
+      await page.keyboard.press("Enter");
+      await expect(dialog.getByRole("button", { name: en.finalDeclineConfirmBack })).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(dialog).toBeHidden();
+      await expect(decline).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(dialog).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(dialog).toBeHidden();
+      await expect(decline).toBeFocused();
+      await heading(page, en.finalTitle);
+      expect(answers(gw)).toHaveLength(0);
+      await expectNoCspViolations(page, csp);
+    });
+  }
+
+  test("revision 1: Yes, decline sends once, and the pro may revise", async ({ page }) => {
+    const gw = await fakeServices(
       page,
       finalPrice(QUOTE, {
         [`${OB}/answerFinalQuote`]: { body: { ref: "B2210", status: "STARTED", next: "none" } },
       }),
     );
     await page.goto(PAGE);
-    await page.getByRole("button", { name: en.finalDecline }).click();
+    await page.getByRole("button", { name: en.finalDecline, exact: true }).click();
+    await page.getByRole("button", { name: en.finalDeclineConfirmYes }).click();
     await heading(page, en.finalDeclinedTitle);
     await expect(
       page.getByText(fill(en.finalDeclinedBody, { pro: QUOTE.vendorName })),
     ).toBeVisible();
+    expect(answers(gw)).toHaveLength(1);
+    expect(answers(gw)[0]?.body).toMatchObject({ answer: "decline", summaryHash: HASH });
     await expectAccessible(page);
+  });
+
+  test("Go back, then Yes: one answer, with the same key as before", async ({ page }) => {
+    const gw = await fakeServices(
+      page,
+      finalPrice(QUOTE, {
+        [`${OB}/answerFinalQuote`]: (_b, n) =>
+          n === 1 ? DROPPED : { body: { ref: "B2210", status: "STARTED", next: "none" } },
+      }),
+    );
+    await page.goto(PAGE);
+    const decline = page.getByRole("button", { name: en.finalDecline, exact: true });
+    await decline.click();
+    await page.getByRole("button", { name: en.finalDeclineConfirmBack }).click();
+    await decline.click();
+    await page.getByRole("button", { name: en.finalDeclineConfirmYes }).click();
+    await page.getByRole("button", { name: en.tryAgain }).click();
+    await heading(page, en.finalDeclinedTitle);
+    const keys = answers(gw).map((c) => (c.body as { idempotencyKey: string }).idempotencyKey);
+    expect(keys).toHaveLength(2);
+    expect(keys[1]).toBe(keys[0]);
   });
 
   test("a second decline says only the call-out is charged", async ({ page }) => {
@@ -145,16 +212,15 @@ test.describe("final price", () => {
       ),
     );
     await page.goto(PAGE);
-    await page.getByRole("button", { name: en.finalDecline }).click();
+    await page.getByRole("button", { name: en.finalDecline, exact: true }).click();
+    await page.getByRole("button", { name: en.finalDeclineConfirmYes }).click();
     await expect(
       page.getByText(
         fill(en.finalDeclinedFinalBody, { pro: QUOTE.vendorName, approved: "$138.43" }),
       ),
     ).toBeVisible();
-    expect(gw.calls.find((c) => c.path === `${OB}/answerFinalQuote`)?.body).toMatchObject({
-      answer: "decline",
-      summaryHash: HASH,
-    });
+    expect(answers(gw)).toHaveLength(1);
+    expect(answers(gw)[0]?.body).toMatchObject({ answer: "decline", summaryHash: HASH });
   });
 
   test("a dropped answer is sent again with the same key", async ({ page }) => {
@@ -250,7 +316,23 @@ test.describe("final price", () => {
     await page.goto(PAGE);
     await heading(page, fr.finalTitle);
     await expect(page.getByRole("button", { name: /^Approuver 183,63\s\$$/ })).toBeVisible();
-    await expect(page.getByRole("button", { name: fr.finalDecline })).toBeVisible();
+    await page.getByRole("button", { name: fr.finalDecline, exact: true }).click();
+    const dialog = page.getByRole("alertdialog", { name: fr.finalDeclineConfirmTitle });
+    await expect(dialog).toHaveAccessibleDescription(fr.finalDeclineConfirmRevisable);
+    await expect(dialog.getByRole("button", { name: fr.finalDeclineConfirmYes })).toBeVisible();
+    await expect(dialog.getByRole("button", { name: fr.finalDeclineConfirmBack })).toBeFocused();
+    await expectAccessible(page);
+  });
+
+  test("in French, a revised price says the job ends at the approved amount", async ({ page }) => {
+    await fakeServices(page, {
+      ...finalPrice({ ...QUOTE, revision: 2 }),
+      [`${AUTH}/resolveLink`]: view("final_price", { summaryHash: HASH, locale: "fr" }),
+    });
+    await page.goto(PAGE);
+    await page.getByRole("button", { name: fr.finalDecline, exact: true }).click();
+    const dialog = page.getByRole("alertdialog", { name: fr.finalDeclineConfirmTitle });
+    await expect(dialog).toContainText(/138,43\s\$/);
     await expectAccessible(page);
   });
 });

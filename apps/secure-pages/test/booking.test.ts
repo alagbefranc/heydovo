@@ -2,12 +2,14 @@ import { describe, expect, it } from "vitest";
 
 import {
   bookingAction,
+  declineConfirmBody,
   finalPriceOutcome,
   finalPriceView,
   formatSlot,
   lateCancelAmount,
 } from "../src/lib/booking";
 import { PAGE_FOR_PURPOSE, entryState } from "../src/lib/flow";
+import { MESSAGES, fill } from "../src/lib/i18n";
 
 const HASH = "a".repeat(64);
 const OTHER = "b".repeat(64);
@@ -96,6 +98,30 @@ describe("finalPriceOutcome", () => {
   it("a first decline may be revised once; a second ends with the call-out (D-166 item 21)", () => {
     expect(finalPriceOutcome("decline", "none", 1)).toBe("declined_revisable");
     expect(finalPriceOutcome("decline", "none", 2)).toBe("declined_final");
+  });
+});
+
+describe('declineConfirmBody (the owner, 2026-12-08: "yes ask are you sure")', () => {
+  it("on a first price, says the pro can send one revised price", () => {
+    expect(declineConfirmBody(1)).toBe("finalDeclineConfirmRevisable");
+    expect(MESSAGES.en.finalDeclineConfirmRevisable).toBe(
+      "The pro can send you one revised price.",
+    );
+  });
+  it("on a revised price, says it ends the job and only the approved amount is charged", () => {
+    expect(declineConfirmBody(2)).toBe("finalDeclineConfirmFinal");
+    expect(fill(MESSAGES.en.finalDeclineConfirmFinal, { approved: "$138.43" })).toBe(
+      "This ends the job. Only the $138.43 you already approved is charged.",
+    );
+    expect(fill(MESSAGES.fr.finalDeclineConfirmFinal, { approved: "138,43 $" })).toContain(
+      "138,43 $",
+    );
+  });
+  it("asks with a yes and a way back, in English and French", () => {
+    expect(MESSAGES.en.finalDeclineConfirmTitle).toBe("Are you sure?");
+    expect(MESSAGES.en.finalDeclineConfirmYes).toBe("Yes, decline");
+    expect(MESSAGES.en.finalDeclineConfirmBack).toBe("Go back");
+    expect(MESSAGES.fr.finalDeclineConfirmYes).toBe("Oui, refuser");
   });
 });
 
