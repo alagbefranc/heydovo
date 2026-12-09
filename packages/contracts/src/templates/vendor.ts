@@ -209,6 +209,7 @@ const DocumentKind = z.enum([
   "licence_plumbing",
   "insurance_liability",
   "other",
+  "professional_licence",
 ]);
 const documentEn = {
   id: "ID",
@@ -218,6 +219,7 @@ const documentEn = {
   licence_plumbing: "plumbing licence",
   insurance_liability: "liability insurance",
   other: "document",
+  professional_licence: "professional licence",
 } as const;
 const documentFr = {
   id: "pièce d'identité",
@@ -227,6 +229,7 @@ const documentFr = {
   licence_plumbing: "licence de plombier",
   insurance_liability: "assurance responsabilité",
   other: "document",
+  professional_licence: "permis professionnel",
 } as const;
 
 const PayoutVars = z.strictObject({

@@ -234,31 +234,36 @@ describe('portalOf: the answer to "What do you do?" decides the portal (one tabl
         menu: "navJobs",
         bookingsSoon: true,
       });
-      expect(ids(group)).toEqual(["business", "where", "catalogue", "payouts"]);
+      expect(ids(group)).toEqual(["business", "licence", "where", "catalogue", "payouts"]);
     }
   });
 
-  it("appointments at the vendor's place (beauty): durations, prices and staff, Calendar", () => {
-    expect(portalOf("beauty")).toMatchObject({
-      niche: "appointments",
-      menu: "navCalendar",
-      bookingsSoon: true,
-    });
-    expect(ids("beauty")).toEqual(["business", "where", "catalogue", "payouts"]);
+  it("appointments at the vendor's place (beauty, wellness): durations, prices and staff, Calendar", () => {
+    for (const group of ["beauty", "wellness"] as const) {
+      expect(portalOf(group)).toMatchObject({
+        niche: "appointments",
+        menu: "navCalendar",
+        bookingsSoon: true,
+      });
+      expect(ids(group)).toEqual(["business", "licence", "where", "catalogue", "payouts"]);
+    }
   });
 
-  it("health and wellness: appointments plus a Your licence card (D-182 item 3)", () => {
-    expect(portalOf("wellness")).toMatchObject({ niche: "appointments", menu: "navCalendar" });
-    expect(ids("wellness")).toEqual(["business", "licence", "where", "catalogue", "payouts"]);
-    const steps = setupSteps(
-      { kind: "application", status: "applied", payoutAccountReady: false },
-      "wellness",
-    );
-    expect(steps.find((s) => s.id === "licence")).toMatchObject({
-      done: false,
-      href: "/setup/licence",
-      next: true,
-    });
+  it("every service vendor gets the optional Your licence card (D-196); product vendors do not", () => {
+    for (const group of ["home", "beauty", "wellness", "vehicle"] as const) {
+      const steps = setupSteps(
+        { kind: "application", status: "applied", payoutAccountReady: false },
+        group,
+      );
+      expect(steps.find((s) => s.id === "licence")).toMatchObject({
+        done: false,
+        href: "/setup/licence",
+        next: true,
+      });
+    }
+    for (const group of ["grocer", "specialty", "restaurant", "other", undefined] as const) {
+      expect(ids(group)).not.toContain("licence");
+    }
   });
 
   it("counts Your licence done once a document is sent (D-195), and only for its niches", () => {
@@ -267,8 +272,8 @@ describe('portalOf: the answer to "What do you do?" decides the portal (one tabl
     const steps = setupSteps(source, "wellness", new Set(), sent);
     expect(steps.find((s) => s.id === "licence")).toMatchObject({ done: true, next: false });
     expect(steps.filter((s) => s.next).map((s) => s.id)).toEqual(["where"]);
-    // A beauty salon has no licence card, whatever it sent.
-    expect(setupSteps(source, "beauty", new Set(), sent).map((s) => s.id)).not.toContain("licence");
+    // A grocer has no licence card, whatever it sent.
+    expect(setupSteps(source, "grocer", new Set(), sent).map((s) => s.id)).not.toContain("licence");
   });
 
   it("before the answer: the four cards, a neutral card 3, no menu item", () => {

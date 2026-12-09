@@ -63,8 +63,9 @@ describe("wizardProgress: the segmented line counts every screen of Get started"
     expect(wizardProgress("grocer", "payouts", 0)).toEqual({ n: 6, total: 6 });
   });
 
-  it("adds the licence card's screen for health and wellness", () => {
+  it("adds the licence card's screen for every service vendor (D-196)", () => {
     expect(wizardProgress("wellness", "where", 0)).toEqual({ n: 4, total: 7 });
+    expect(wizardProgress("home", "where", 0)).toEqual({ n: 4, total: 7 });
     expect(wizardProgress(undefined, "business", 0)).toEqual({ n: 1, total: 6 });
   });
 });

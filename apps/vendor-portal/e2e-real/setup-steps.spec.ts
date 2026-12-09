@@ -3,7 +3,7 @@ import { type Page, expect, test } from "@playwright/test";
 import { expectAccessible, expectNoBlue, expectNoCspViolations, watchCsp } from "../e2e/helpers";
 import { MESSAGES, fill } from "../src/lib/i18n";
 import { portalOf } from "../src/lib/setup";
-import { defaultWhere } from "../src/lib/steps";
+import { defaultWhere, wizardProgress } from "../src/lib/steps";
 import { seedVendorPerson, sql } from "./db";
 import { expectScreenFits } from "./fits";
 import { asOwnClient, signedIn } from "./stack";
@@ -86,6 +86,11 @@ const ITEMS = {
 for (const run of RUNS) {
   const t = MESSAGES[run.lang];
   const portal = portalOf(run.group);
+  // The segmented line's name for a screen; service vendors count the licence card too (D-196).
+  const bar = (step: "where" | "catalogue" | "payouts", screen: number) => {
+    const { n, total } = wizardProgress(run.group, step, screen);
+    return fill(t.wizProgress, { n: String(n), total: String(total) });
+  };
 
   test(`steps 2 to 4 for a ${run.group} (${run.lang})`, async ({ page, context }, info) => {
     const csp = await watchCsp(page);
@@ -126,9 +131,7 @@ for (const run of RUNS) {
     await expect(page.getByRole("heading", { level: 1, name: t[portal.waysTitle] })).toBeVisible({
       timeout: 30_000,
     });
-    await expect(
-      page.getByRole("progressbar", { name: fill(t.wizProgress, { n: "3", total: "6" }) }),
-    ).toBeVisible();
+    await expect(page.getByRole("progressbar", { name: bar("where", 0) })).toBeVisible();
     for (const way of portal.ways) {
       await expect(page.getByRole("switch", { name: t[`way_${way}`] })).toBeChecked({
         checked: portal.waysOn.includes(way),
@@ -154,9 +157,7 @@ for (const run of RUNS) {
 
     // 2b: the hours; Monday closing before it opens is refused, then fixed; Back keeps them.
     await expect(page.getByRole("heading", { level: 1, name: t[portal.hoursTitle] })).toBeVisible();
-    await expect(
-      page.getByRole("progressbar", { name: fill(t.wizProgress, { n: "4", total: "6" }) }),
-    ).toBeVisible();
+    await expect(page.getByRole("progressbar", { name: bar("where", 1) })).toBeVisible();
     await check();
     await shot("2b");
     const monday = fill(t.closesLabel, { day: t.day_1 });
@@ -228,9 +229,7 @@ for (const run of RUNS) {
     await expect(
       page.getByRole("heading", { level: 1, name: t[portal.copy.catalogue.cta] }),
     ).toBeVisible({ timeout: 30_000 });
-    await expect(
-      page.getByRole("progressbar", { name: fill(t.wizProgress, { n: "5", total: "6" }) }),
-    ).toBeVisible();
+    await expect(page.getByRole("progressbar", { name: bar("catalogue", 0) })).toBeVisible();
     await expect(page.getByRole("combobox", { name: t.durationLabel })).toHaveCount(
       portal.duration ? 1 : 0,
     );
@@ -271,9 +270,7 @@ for (const run of RUNS) {
     await expect(page.getByRole("heading", { level: 1, name: t.payoutsTitle })).toBeVisible({
       timeout: 30_000,
     });
-    await expect(
-      page.getByRole("progressbar", { name: fill(t.wizProgress, { n: "6", total: "6" }) }),
-    ).toBeVisible();
+    await expect(page.getByRole("progressbar", { name: bar("payouts", 0) })).toBeVisible();
     await expect(page.getByRole("note")).toContainText(t.payoutsSoonTitle);
     await expect(page.getByRole("button", { name: t.payoutsButton })).toBeDisabled();
     await page.waitForLoadState("networkidle");
@@ -282,7 +279,9 @@ for (const run of RUNS) {
 
     // Home: step 2 done from the store's answer, step 3 kept on this device, payouts next.
     await page.getByRole("link", { name: t.back }).click();
-    await expect(page.getByText(fill(t.progressDone, { done: "2", total: "4" }))).toBeVisible({
+    await expect(
+      page.getByText(fill(t.progressDone, { done: "2", total: String(portal.cards.length) })),
+    ).toBeVisible({
       timeout: 30_000,
     });
     await expect(page.getByText(t.savedCard, { exact: true })).toHaveCount(1);

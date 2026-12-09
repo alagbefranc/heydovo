@@ -105,7 +105,7 @@ describe("documentBody: the upload's input (the store or account comes from the 
         idempotencyKey: "doc-1",
       }),
     ).toEqual({
-      kind: "other",
+      kind: "professional_licence",
       contentType: "application/pdf",
       contentBase64: "JVBERi0=",
       expiresAt: "2027-06-30",

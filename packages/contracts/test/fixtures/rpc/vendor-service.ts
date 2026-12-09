@@ -293,6 +293,8 @@ export const vendorServiceRpcFixtures: RpcFixtures<typeof vendorServiceMethods> 
       valid: [
         fileInput,
         { ...fileInput, kind: "id", contentType: "image/png", contentBase64: PNG },
+        // A service vendor's own licence (a salon's, a clinic's, a mechanic's), D-196.
+        { ...fileInput, kind: "professional_licence" },
         { ...fileInput, contentType: "image/jpeg", contentBase64: JPEG },
         { ...fileInput, contentType: "image/heic", contentBase64: HEIC },
         // Exactly 10,000,000 bytes.

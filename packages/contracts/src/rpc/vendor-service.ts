@@ -41,6 +41,9 @@ export const VendorDocumentKind = z
     "licence_plumbing",
     "insurance_liability",
     "other",
+    // A service vendor's own licence or certificate (a salon, a clinic, a mechanic), D-196:
+    // additive and never required; staff read what it is at review. Older `other` rows stay.
+    "professional_licence",
   ])
   .meta({ id: "VendorDocumentKind" });
 
