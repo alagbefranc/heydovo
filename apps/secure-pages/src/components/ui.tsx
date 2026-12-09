@@ -1,8 +1,15 @@
 "use client";
 
+import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
+import { FieldStatus } from "@astryxdesign/core/FieldStatus";
+import { FormLayout } from "@astryxdesign/core/FormLayout";
+import { InternationalizationProvider } from "@astryxdesign/core/i18n";
+import { Link } from "@astryxdesign/core/Link";
+import frFR from "@astryxdesign/core/locales/fr-FR.generated.js";
 import { Skeleton } from "@astryxdesign/core/Skeleton";
 import { Heading, Text } from "@astryxdesign/core/Text";
+import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
 import {
   type ReactNode,
   type Ref,
@@ -19,11 +26,34 @@ import { digitsOnly } from "../lib/flow";
 import { MESSAGES, legalHref } from "../lib/i18n";
 
 /**
- * The secure pages' building blocks. Buttons, text inputs and checkboxes are Astryx (themed by
- * packages/ui); the PIN and code fields are native inputs on purpose: Astryx's TextInput is
+ * The secure pages' building blocks, Astryx throughout (themed by packages/ui; D-192): buttons,
+ * links, field errors (FieldStatus), notes (Banner), hidden words (VisuallyHidden) and the form's
+ * spacing (FormLayout). The PIN and code inputs stay native on purpose: Astryx's TextInput is
  * controlled, and React mirrors a controlled input's value into its `value` attribute, which
  * would put the PIN into the page's DOM (docs/overnight/step-14-decisions.md D6).
  */
+
+/**
+ * Astryx's own words (the Stepper's "completed", a link's "opens in a new tab", a button's
+ * "loading") in the page's language: French pages read Astryx's fr-FR catalogue, as the vendor
+ * portal does.
+ */
+export function AstryxLocale({
+  locale,
+  children,
+}: {
+  locale: Locale;
+  children: ReactNode;
+}): ReactNode {
+  return (
+    <InternationalizationProvider
+      locale={locale === "fr" ? "fr-CA" : "en-CA"}
+      messages={{ "fr-CA": frFR }}
+    >
+      {children}
+    </InternationalizationProvider>
+  );
+}
 
 /** The hand-drawn ink sketches (public/sketches, served under /l/): one per screen, decorative. */
 export const SKETCHES = [
@@ -57,7 +87,10 @@ export function Sketch({ name, className }: { name: SketchName; className: strin
   );
 }
 
-/** The footer's legal links (pages on www.heydovo.com) in one language, each marked with it. */
+/**
+ * The footer's legal links (pages on www.heydovo.com) in one language, each marked with it: Astryx
+ * Links that open in a new tab and say so to a screen reader; never underlined (menu items, D-178).
+ */
 export function LegalLinks({ locale }: { locale: Locale }): ReactNode {
   const t = MESSAGES[locale];
   const lang = locale === "fr" ? "fr-CA" : "en-CA";
@@ -66,17 +99,24 @@ export function LegalLinks({ locale }: { locale: Locale }): ReactNode {
     ["privacy", t.legalPrivacy],
     ["refunds", t.legalRefunds],
   ] as const;
-  return pages.map(([page, label]) => (
-    <a
-      key={page}
-      href={legalHref(page, locale)}
-      lang={lang}
-      rel="noopener noreferrer"
-      target="_blank"
-    >
-      {label}
-    </a>
-  ));
+  // The language sits on a box that draws nothing (`display: contents`): Astryx's Link takes no
+  // `lang`, and the links stay the footer's own flex items.
+  return (
+    <span className="sp-footer__links" lang={lang}>
+      {pages.map(([page, label]) => (
+        <Link
+          key={page}
+          href={legalHref(page, locale)}
+          rel="noopener noreferrer"
+          isExternalLink
+          hasUnderline={false}
+          color="secondary"
+        >
+          {label}
+        </Link>
+      ))}
+    </span>
+  );
 }
 
 /** Mounted in the browser: what must not be in the server's HTML (it would break the CSP) waits. */
@@ -182,7 +222,7 @@ export function LoadingScreen({ label }: { label: string }): ReactNode {
   const mounted = useMounted();
   return (
     <div className="sp-loading" role="status">
-      <span className="sp-visually-hidden">{label}</span>
+      <VisuallyHidden>{label}</VisuallyHidden>
       {mounted ? (
         <div className="sp-loading__shape" aria-hidden="true">
           <Skeleton className="sp-sk sp-sk--kicker" />
@@ -206,7 +246,10 @@ export function LoadingScreen({ label }: { label: string }): ReactNode {
   );
 }
 
-/** A step's form: Enter submits; nothing is posted by the browser (all calls are fetches). */
+/**
+ * A step's form: Enter submits; nothing is posted by the browser (all calls are fetches). Astryx's
+ * FormLayout spaces what it holds.
+ */
 export function StepForm({
   onSubmit,
   children,
@@ -226,7 +269,7 @@ export function StepForm({
         onSubmit();
       }}
     >
-      {children}
+      <FormLayout className="sp-form__fields">{children}</FormLayout>
     </form>
   );
 }
@@ -251,7 +294,6 @@ export function MainButton({
       label={label}
       variant="primary"
       size="lg"
-      width="100%"
       type={type}
       isLoading={busy}
       isDisabled={disabled}
@@ -278,7 +320,6 @@ export function QuietButton({
       label={label}
       variant={destructive ? "destructive" : "ghost"}
       size="lg"
-      width="100%"
       type="button"
       isDisabled={disabled}
       onClick={onClick}
@@ -346,14 +387,13 @@ function DigitField({
         }}
       />
       {hint === undefined ? null : (
-        <p id={hintId} className="sp-hint">
+        <Text as="p" id={hintId} color="secondary" className="sp-hint">
           {hint}
-        </p>
+        </Text>
       )}
+      {/* Astryx announces it (assertive) each time it appears, as role="alert" did. */}
       {error === undefined ? null : (
-        <p id={errorId} className="sp-error" role="alert">
-          {error}
-        </p>
+        <FieldStatus id={errorId} type="error" message={error} variant="detached" />
       )}
     </div>
   );
@@ -377,11 +417,36 @@ export function CodeField(props: DigitFieldProps & { fromEmail?: boolean }): Rea
   );
 }
 
-/** A short line of status for screen readers and sighted people alike. */
+/**
+ * A short line of status for screen readers and sighted people alike: Astryx's info Banner (ink on
+ * the soft grey in this theme, D-178), still a status.
+ */
 export function Notice({ children }: { children: ReactNode }): ReactNode {
+  return <Banner status="info" title={children} role="status" />;
+}
+
+/**
+ * A note with a title and a line, ink on the soft grey (Astryx's info Banner): the Vault's
+ * view-only note (a status, said when it appears) or a booking's next step (a note on the page).
+ */
+export function Note({
+  title,
+  body,
+  role = "status",
+  className,
+}: {
+  title: string;
+  body: string;
+  role?: "status" | "note";
+  className?: string;
+}): ReactNode {
   return (
-    <p className="sp-notice" role="status">
-      {children}
-    </p>
+    <Banner
+      status="info"
+      title={title}
+      description={body}
+      role={role}
+      {...(className === undefined ? {} : { className })}
+    />
   );
 }

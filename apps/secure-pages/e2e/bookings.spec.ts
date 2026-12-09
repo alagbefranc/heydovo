@@ -91,7 +91,7 @@ test.describe("final price", () => {
     await page.goto(PAGE);
     await heading(page, en.finalTitle);
     await expect(page.getByText(en.finalApproved, { exact: true })).toBeVisible();
-    await expect(page.locator(".sp-fee--total", { hasText: en.finalExtra })).toContainText(
+    await expect(page.locator(".sp-fees__list--total", { hasText: en.finalExtra })).toContainText(
       "$45.20",
     );
     await page.getByRole("button", { name: "Approve $183.63" }).click();
@@ -365,7 +365,7 @@ test.describe("late cancel", () => {
     const pin = page.getByLabel(en.pinLabel, { exact: true });
     await pin.fill("1111");
     await page.getByRole("button", { name: en.latePinButton }).click();
-    await expect(page.getByText(en.pinIncorrect)).toBeVisible();
+    await expect(page.locator("main").getByText(en.pinIncorrect)).toBeVisible();
     await pin.fill("4826");
     await page.getByRole("button", { name: en.latePinButton }).click();
     await heading(page, en.lateDoneTitle);

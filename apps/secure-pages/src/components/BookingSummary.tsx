@@ -1,4 +1,5 @@
 import { Divider } from "@astryxdesign/core/Divider";
+import { MetadataList, MetadataListItem } from "@astryxdesign/core/MetadataList";
 import type { Locale } from "@heydovo/contracts";
 import type { ReactNode } from "react";
 
@@ -7,7 +8,11 @@ import { formatCad } from "../lib/flow";
 import { fill, type Messages } from "../lib/i18n";
 import type { OrderStatusView } from "./OrderSummary";
 
-/** Label and amount rows, then a divider and the last row in bold (the order summary's markup). */
+/**
+ * Label and amount rows, then a divider and the last row in bold: Astryx MetadataLists (labels at
+ * the start, amounts at the end, secure.css `.sp-fees`), with no column or label-width prop, since
+ * those become a style attribute the CSP refuses.
+ */
 export function Rows({
   rows,
   total,
@@ -17,23 +22,19 @@ export function Rows({
 }): ReactNode {
   return (
     <div className="sp-fees">
-      <dl className="sp-fees__list">
+      <MetadataList className="sp-fees__list">
         {rows.map(([label, value]) => (
-          <div key={label} className="sp-fee">
-            <dt>{label}</dt>
-            <dd className="sp-amount">{value}</dd>
-          </div>
+          <MetadataListItem key={label} label={label}>
+            {value}
+          </MetadataListItem>
         ))}
-      </dl>
+      </MetadataList>
       {total === undefined ? null : (
         <>
           <Divider />
-          <dl className="sp-fees__list">
-            <div className="sp-fee sp-fee--total">
-              <dt>{total[0]}</dt>
-              <dd className="sp-amount">{total[1]}</dd>
-            </div>
-          </dl>
+          <MetadataList className="sp-fees__list sp-fees__list--total">
+            <MetadataListItem label={total[0]}>{total[1]}</MetadataListItem>
+          </MetadataList>
         </>
       )}
     </div>
@@ -69,14 +70,13 @@ export function BookingSummary({
   const totals = b?.finalQuote?.state === "approved" ? b.finalQuote.totals : status.totals;
   return (
     <section className="sp-summary" aria-label={fill(t.bookingKicker, { ref: status.ref })}>
-      <dl className="sp-details">
+      <MetadataList className="sp-details" label={{ position: "top" }}>
         {details.map(([label, value]) => (
-          <div key={label} className="sp-detail">
-            <dt>{label}</dt>
-            <dd>{value}</dd>
-          </div>
+          <MetadataListItem key={label} label={label}>
+            {value}
+          </MetadataListItem>
         ))}
-      </dl>
+      </MetadataList>
       {totals === undefined ? null : (
         <Rows
           rows={[

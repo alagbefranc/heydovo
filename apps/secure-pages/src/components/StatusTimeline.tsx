@@ -1,3 +1,4 @@
+import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { Step, Stepper } from "@astryxdesign/core/Stepper";
 import type { Locale } from "@heydovo/contracts";
 import type { ReactNode } from "react";
@@ -24,7 +25,8 @@ export function StatusTimeline({
   locale: Locale;
 }): ReactNode {
   const m = milestones(status);
-  if (m.current === -1 && m.ended === undefined) return <p className="sp-hint">{t.trackEmpty}</p>;
+  if (m.current === -1 && m.ended === undefined)
+    return <EmptyState title={t.trackEmpty} headingLevel={2} isCompact className="sp-empty" />;
   const rows: { id: string; label: string; at: string | undefined; error: boolean }[] = (
     m.ended === undefined ? m.steps : m.steps.slice(0, m.current + 1)
   ).map((s) => ({

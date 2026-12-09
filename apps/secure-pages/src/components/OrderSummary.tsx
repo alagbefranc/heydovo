@@ -1,18 +1,18 @@
-import { Divider } from "@astryxdesign/core/Divider";
 import { List, ListItem } from "@astryxdesign/core/List";
-import { Text } from "@astryxdesign/core/Text";
+import { Heading, Text } from "@astryxdesign/core/Text";
 import type { Locale } from "@heydovo/contracts";
 import type { ReactNode } from "react";
 
 import type { Output } from "../lib/api";
 import { formatCad } from "../lib/flow";
 import { type Messages, fill } from "../lib/i18n";
+import { Rows } from "./BookingSummary";
 
 export type OrderStatusView = Output<"getStatus">;
 
 /**
  * The order as order-booking states it (never from the conversation): store, lines and totals,
- * all from integer cents. The lines are an Astryx List, the fees plain rows, a Divider, then the
+ * all from integer cents. The lines are an Astryx List, the fees an Astryx MetadataList (`Rows`), a Divider, then the
  * total; amounts use tabular figures and are never truncated; long names wrap.
  */
 export function OrderSummary({
@@ -39,9 +39,9 @@ export function OrderSummary({
   return (
     <section className="sp-summary" aria-labelledby="sp-summary-title">
       <div className="sp-summary__head">
-        <h2 id="sp-summary-title" className="sp-summary__store">
+        <Heading level={2} id="sp-summary-title" className="sp-summary__store">
           {fill(t.summaryFrom, { store: status.vendorName })}
-        </h2>
+        </Heading>
         <Text as="p" color="secondary" className="sp-summary__meta">
           {fill(t.summaryRef, { ref: status.ref })}
           {pickup ? ` · ${t.summaryPickup}` : null}
@@ -73,23 +73,10 @@ export function OrderSummary({
         </List>
       )}
       {totals === undefined ? null : (
-        <div className="sp-fees">
-          <dl className="sp-fees__list">
-            {fees.map(([label, cents]) => (
-              <div key={label} className="sp-fee">
-                <dt>{label}</dt>
-                <dd className="sp-amount">{money(cents)}</dd>
-              </div>
-            ))}
-          </dl>
-          <Divider />
-          <dl className="sp-fees__list">
-            <div className="sp-fee sp-fee--total">
-              <dt>{t.summaryTotal}</dt>
-              <dd className="sp-amount">{money(totals.totalCents)}</dd>
-            </div>
-          </dl>
-        </div>
+        <Rows
+          rows={fees.map(([label, cents]) => [label, money(cents)] as const)}
+          total={[t.summaryTotal, money(totals.totalCents)]}
+        />
       )}
     </section>
   );

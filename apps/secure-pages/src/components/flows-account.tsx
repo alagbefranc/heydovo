@@ -1,6 +1,8 @@
 "use client";
 
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
+import { FieldStatus } from "@astryxdesign/core/FieldStatus";
+import { Link } from "@astryxdesign/core/Link";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -268,33 +270,31 @@ export function SetupFlow(): ReactNode {
         <StepForm onSubmit={() => void record()}>
           <div className="sp-consent">
             <CheckboxInput label={t.consentTerms} value={terms} onChange={setTerms} />
-            <a
+            <Link
               className="sp-link"
               href={legalHref("terms", locale)}
-              target="_blank"
+              isExternalLink
               rel="noopener noreferrer"
             >
               {t.legalTerms}
-            </a>
+            </Link>
           </div>
           <div className="sp-consent">
             <CheckboxInput label={t.consentPrivacy} value={privacy} onChange={setPrivacy} />
-            <a
+            <Link
               className="sp-link"
               href={legalHref("privacy", locale)}
-              target="_blank"
+              isExternalLink
               rel="noopener noreferrer"
             >
               {t.legalPrivacy}
-            </a>
+            </Link>
           </div>
           <div className="sp-consent">
             <CheckboxInput label={t.consentMarketing} value={marketing} onChange={setMarketing} />
           </div>
           {consentError ? (
-            <p className="sp-error" role="alert">
-              {t.consentRequired}
-            </p>
+            <FieldStatus type="error" message={t.consentRequired} variant="detached" />
           ) : null}
           <ActionBar>
             <MainButton label={t.continue} busy={busy} />

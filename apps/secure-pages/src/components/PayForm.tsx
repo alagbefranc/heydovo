@@ -1,6 +1,8 @@
 "use client";
 
-import { Text } from "@astryxdesign/core/Text";
+import { FieldStatus } from "@astryxdesign/core/FieldStatus";
+import { Heading, Text } from "@astryxdesign/core/Text";
+import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 
 import {
@@ -177,9 +179,9 @@ export function CardForm({
     <StepForm onSubmit={submit}>
       {children}
       <section ref={section} className="sp-pay" aria-labelledby={headingId}>
-        <h2 id={headingId} className="sp-pay__heading">
+        <Heading level={2} id={headingId} className="sp-pay__heading">
           {heading}
-        </h2>
+        </Heading>
         <Text as="p" color="secondary" className="sp-pay__note">
           {note}
         </Text>
@@ -188,10 +190,14 @@ export function CardForm({
           ref={box}
           className={ready ? "sp-pay__element" : "sp-pay__element sp-pay__element--loading"}
         />
-        {error === undefined ? null : (
-          <p className={error.shownInForm ? "sp-visually-hidden" : "sp-error"} role="alert">
+        {/* Shown in Stripe's form: only announced. Otherwise an Astryx FieldStatus, which
+            announces itself (assertive) as it appears. */}
+        {error === undefined ? null : error.shownInForm ? (
+          <VisuallyHidden as="p" role="alert">
             {error.message}
-          </p>
+          </VisuallyHidden>
+        ) : (
+          <FieldStatus type="error" message={error.message} variant="detached" />
         )}
       </section>
       <ActionBar>

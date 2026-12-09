@@ -1,6 +1,8 @@
 "use client";
 
 import { Card } from "@astryxdesign/core/Card";
+import { Link } from "@astryxdesign/core/Link";
+import { Text } from "@astryxdesign/core/Text";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { newIdempotencyKey } from "../lib/api";
@@ -27,6 +29,7 @@ import {
   ActionBar,
   LoadingScreen,
   MainButton,
+  Note,
   Notice,
   QuietButton,
   Screen,
@@ -407,12 +410,20 @@ export function TrackFlow(): ReactNode {
   return (
     <Screen title={fill(t[screen.title], { ref: order.ref })} lede={lede} art={screen.art}>
       {!live || order.etaAt === undefined ? null : (
-        <p className="sp-eta">{fill(t.trackEta, { time: formatTime(order.etaAt, locale) })}</p>
+        <Text as="p" color="secondary" className="sp-eta">
+          {fill(t.trackEta, { time: formatTime(order.etaAt, locale) })}
+        </Text>
       )}
       {courier === undefined ? null : (
-        <a className="sp-link" href={courier} target="_blank" rel="noopener noreferrer">
+        <Link
+          className="sp-link"
+          href={courier}
+          isExternalLink
+          rel="noopener noreferrer"
+          isStandalone
+        >
           {t.trackCourier}
-        </a>
+        </Link>
       )}
       <StatusTimeline status={order} t={t} locale={locale} />
       <Card className="sp-track-card">
@@ -426,15 +437,12 @@ export function TrackFlow(): ReactNode {
           (a late one comes back as its own PIN page, `late_cancel`, D-166 item 17), only before the
           work starts; after that a problem is a dispute, opened in chat (the owner, 2026-12-08). */}
       {action === null ? null : (
-        <section
-          className="sp-ink-note sp-track-note"
-          aria-label={action === "cancel" ? t.trackCancelTitle : t.trackReportTitle}
-        >
-          <p className="sp-ink-note__title">
-            {action === "cancel" ? t.trackCancelTitle : t.trackReportTitle}
-          </p>
-          <p>{action === "cancel" ? t.trackCancelHint : t.trackReportHint}</p>
-        </section>
+        <Note
+          role="note"
+          className="sp-track-note"
+          title={action === "cancel" ? t.trackCancelTitle : t.trackReportTitle}
+          body={action === "cancel" ? t.trackCancelHint : t.trackReportHint}
+        />
       )}
     </Screen>
   );
