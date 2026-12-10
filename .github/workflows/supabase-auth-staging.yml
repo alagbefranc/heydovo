@@ -82,12 +82,15 @@ jobs:
           export TS_SECRET
 
           patch() { # $1: a jq program that builds the body from the environment
+            # The answer is kept (never printed: it carries secrets) so a refusal's message, and
+            # only that, can be shown.
             local code
-            code="$(jq -n --rawfile template "$CONFIRM_TEMPLATE" "$1" | curl -sS -o /dev/null -w '%{http_code}' -X PATCH \
+            code="$(jq -n --rawfile template "$CONFIRM_TEMPLATE" "$1" | curl -sS -o "$work/patch.json" -w '%{http_code}' -X PATCH \
               -H "Authorization: Bearer ${SUPABASE_ACCESS_TOKEN}" \
               -H 'content-type: application/json' --data-binary @- "$api")"
             echo "$code"
           }
+          why() { jq -r '"Supabase said: " + ((.message // .error // .msg // "no message") | tostring | .[0:300])' "$work/patch.json" 2>/dev/null || true; }
 
           code="$(patch '{security_captcha_enabled: true, security_captcha_provider: "turnstile", security_captcha_secret: env.TS_SECRET}')"
           if [ "$code" != "200" ]; then echo "::error::Supabase answered $code turning CAPTCHA on."; exit 1; fi
@@ -108,11 +111,18 @@ jobs:
             mailer_autoconfirm: false,
             mailer_otp_length: (env.OTP_LENGTH | tonumber),
             mailer_otp_exp: (env.OTP_EXPIRY_SECONDS | tonumber),
-            password_min_length: (env.PASSWORD_MIN_LENGTH | tonumber),
-            mailer_subjects_confirmation: env.CONFIRM_SUBJECT,
-            mailer_templates_confirmation_content: $template
+            password_min_length: (env.PASSWORD_MIN_LENGTH | tonumber)
           }')"
-          if [ "$code" != "200" ]; then echo "::error::CAPTCHA and the timeout are set, but Supabase answered $code setting the sign-up settings."; exit 1; fi
+          if [ "$code" != "200" ]; then why; echo "::error::CAPTCHA and the timeout are set, but Supabase answered $code setting the sign-up settings."; exit 1; fi
+          # What the answer itself says these now are (not secret), to tell a setting Supabase
+          # ignored from one it took.
+          jq -c '{after_settings_patch: {mailer_otp_length, mailer_otp_exp, password_min_length}}' "$work/patch.json"
+
+          # The email on its own: Supabase may refuse a custom template without custom SMTP.
+          # shellcheck disable=SC2016
+          code="$(patch '{mailer_subjects_confirmation: env.CONFIRM_SUBJECT, mailer_templates_confirmation_content: $template}')"
+          if [ "$code" != "200" ]; then why; echo "::error::The sign-up settings are set, but Supabase answered $code setting the email subject and template."; exit 1; fi
+          jq -c '{after_email_patch: {mailer_subjects_confirmation}}' "$work/patch.json"
 
           # Read back; print only fields that are not secret (the template as a yes or no).
           status="$(curl -sS -o "$work/auth.json" -w '%{http_code}' \
