@@ -89,10 +89,14 @@
         ],
       },
       "triggers": { "crons": ["30 8 * * *", "* * * * *"] },
+      // SUPABASE_URL: the staging project's origin, a public value (the portal's own, D-206). It
+      // goes with the Worker secret SUPABASE_SECRET_KEY, set by the workflow "vendor-service
+      // Supabase key (staging)": both or neither, or the Worker refuses to serve (src/config.ts).
       "vars": {
         "SERVICE_NAME": "vendor-service",
         "ENVIRONMENT": "staging",
         "LOG_LEVEL": "info",
+        "SUPABASE_URL": "https://ednytqndxmqbiuuukxbr.supabase.co",
       },
       // heydovo-staging-vendors (the role-password job; svc_vendor_app, query caching off).
       "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "fe49113795ee4532a7d53fcb2304f684" }],

@@ -26,6 +26,9 @@ import reviewSource from "../src/review.ts?raw";
 import sharedSource from "../src/shared.ts?raw";
 import storeSource from "../src/store.ts?raw";
 import systemSource from "../src/system.ts?raw";
+import wranglerJsonc from "../wrangler.jsonc?raw";
+import portalWranglerJsonc from "../../../apps/vendor-portal/wrangler.jsonc?raw";
+import keyWorkflow from "../../../.github/workflows/vendor-service-supabase-key-staging.yml?raw";
 import { meta } from "./helpers";
 
 type Stub = Record<string, (input: unknown, meta: unknown) => Promise<unknown>>;
@@ -253,6 +256,26 @@ describe("Config (docs/ENV.md)", () => {
     expect(
       checkEnv(Config, { ...BASE, SUPABASE_URL: URL_, SUPABASE_SECRET_KEY: KEY }).SUPABASE_URL,
     ).toBe(URL_);
+  });
+
+  // D-206. The owner signs in at the portal, so `app_metadata` must be written on that project.
+  it("staging's block names the project the portal signs in on; no key is a var; local has neither", () => {
+    const at = wranglerJsonc.indexOf('"env"');
+    const url = /"SUPABASE_URL"\s*:\s*"([^"]+)"/.exec(wranglerJsonc.slice(at))?.[1];
+    expect(url).toBeDefined();
+    expect(url).toBe(/"SUPABASE_URL"\s*:\s*"(https:[^"]+)"/.exec(portalWranglerJsonc)?.[1]);
+    expect(
+      checkEnv(Config, { ...BASE, SUPABASE_URL: url, SUPABASE_SECRET_KEY: KEY }).SUPABASE_URL,
+    ).toBe(url);
+    expect(wranglerJsonc.slice(0, at)).not.toMatch(/"SUPABASE_URL"\s*:/);
+    expect(wranglerJsonc).not.toMatch(/"SUPABASE_SECRET_KEY"\s*:/);
+    // The workflow that sets the secret (D-206) names this project and this Worker.
+    const ref = /^https:\/\/([a-z]{20})\.supabase\.co$/.exec(url ?? "")?.[1];
+    expect(ref).toBeDefined();
+    expect(keyWorkflow).toContain(`SUPABASE_PROJECT_REF: ${String(ref)}\n`);
+    expect(keyWorkflow).toContain("WORKER_NAME: heydovo-vendor-service-staging\n");
+    expect(wranglerJsonc.slice(at)).toContain('"name": "heydovo-vendor-service-staging"');
+    expect(keyWorkflow).toContain("wrangler secret put SUPABASE_SECRET_KEY --env staging");
   });
 
   it("refuses one without the other, a publishable key, plain http outside local, or a path", () => {
