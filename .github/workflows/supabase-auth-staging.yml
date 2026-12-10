@@ -4,7 +4,11 @@ name: Supabase sign-in settings (staging)
 # project only: CAPTCHA on with Turnstile and the staging widget's secret, and the 12-hour
 # inactivity timeout. The Turnstile secret is read from Cloudflare inside the run and passed
 # straight to Supabase: it is masked, never printed, never stored anywhere new. No response body
-# is printed either; the last step reads the settings back and prints three non-secret fields.
+# is printed either; the last step reads the settings back and prints the non-secret fields.
+# D-205: also what the portal's sign-up needs: sign-ups allowed by email with the address
+# confirmed, a 6-digit emailed code good for 10 minutes, passwords of 12 characters or more, and
+# the "Confirm signup" email (infra/supabase/confirm-signup.html: the code, no link). It sets no
+# SMTP and no other secret: the mail server is the owner's own step.
 # Started by hand from the default branch, in `staging-infra` (the owner approves each run).
 on:
   workflow_dispatch:
@@ -21,15 +25,25 @@ env:
   # The staging Turnstile widget's site key (public; the secure pages and the portal build with it).
   TURNSTILE_SITE_KEY: 0x4AAAAAAGeeYKYR0plesXqn
   INACTIVITY_HOURS: "12"
+  # Sign-up (D-205). The subject carries no code: it shows on a locked phone.
+  OTP_LENGTH: "6"
+  OTP_EXPIRY_SECONDS: "600"
+  PASSWORD_MIN_LENGTH: "12"
+  CONFIRM_SUBJECT: "Your Hey Dovo code / Votre code Hey Dovo"
+  CONFIRM_TEMPLATE: infra/supabase/confirm-signup.html
 
 jobs:
   settings:
-    name: Turn on CAPTCHA and the inactivity timeout
+    name: Set CAPTCHA, sign-up and the inactivity timeout
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     environment: staging-infra
     steps:
+      # Only for the email template file; no credential is kept for later steps.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Set the settings and read them back
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -41,6 +55,15 @@ jobs:
           for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID SUPABASE_ACCESS_TOKEN; do
             if [ -z "${!name}" ]; then echo "::error::$name is not set in staging-infra."; exit 1; fi
           done
+          # The email must show the code and carry no link: a link opened by a mail scanner
+          # would confirm the address and spend the code before the person types it.
+          # So: "{{ .Token }}" is the only template action allowed, and no address or href.
+          if ! grep -qF '{{ .Token }}' "$CONFIRM_TEMPLATE"; then
+            echo "::error::$CONFIRM_TEMPLATE does not show {{ .Token }}."; exit 1
+          fi
+          if sed 's/{{ \.Token }}//g' "$CONFIRM_TEMPLATE" | grep -qiE '\{\{|href|src=|://|www\.'; then
+            echo "::error::$CONFIRM_TEMPLATE carries a link or another template action; the sign-up email is the code only."; exit 1
+          fi
           work="$(mktemp -d)"
           trap 'rm -rf "$work"' EXIT
           api="https://api.supabase.com/v1/projects/${SUPABASE_PROJECT_REF}/config/auth"
@@ -60,7 +83,7 @@ jobs:
 
           patch() { # $1: a jq program that builds the body from the environment
             local code
-            code="$(jq -n "$1" | curl -sS -o /dev/null -w '%{http_code}' -X PATCH \
+            code="$(jq -n --rawfile template "$CONFIRM_TEMPLATE" "$1" | curl -sS -o /dev/null -w '%{http_code}' -X PATCH \
               -H "Authorization: Bearer ${SUPABASE_ACCESS_TOKEN}" \
               -H 'content-type: application/json' --data-binary @- "$api")"
             echo "$code"
@@ -75,11 +98,43 @@ jobs:
             exit 1
           fi
 
-          # Read back; print only the three fields that are not secret.
+          # Sign-up (D-205), last, so it opens only with CAPTCHA and the timeout set: sign-ups
+          # by email, the address confirmed by a 6-digit code, 12-character passwords, our
+          # "Confirm signup" email. No SMTP here. ($template is jq's variable, not the shell's.)
+          # shellcheck disable=SC2016
+          code="$(patch '{
+            disable_signup: false,
+            external_email_enabled: true,
+            mailer_autoconfirm: false,
+            mailer_otp_length: (env.OTP_LENGTH | tonumber),
+            mailer_otp_exp: (env.OTP_EXPIRY_SECONDS | tonumber),
+            password_min_length: (env.PASSWORD_MIN_LENGTH | tonumber),
+            mailer_subjects_confirmation: env.CONFIRM_SUBJECT,
+            mailer_templates_confirmation_content: $template
+          }')"
+          if [ "$code" != "200" ]; then echo "::error::CAPTCHA and the timeout are set, but Supabase answered $code setting the sign-up settings."; exit 1; fi
+
+          # Read back; print only fields that are not secret (the template as a yes or no).
           status="$(curl -sS -o "$work/auth.json" -w '%{http_code}' \
             -H "Authorization: Bearer ${SUPABASE_ACCESS_TOKEN}" "$api")"
           if [ "$status" != "200" ]; then echo "::error::Supabase answered $status reading the settings back."; exit 1; fi
-          jq '{security_captcha_enabled, security_captcha_provider, sessions_inactivity_timeout}' "$work/auth.json"
-          jq -e --argjson hours "$INACTIVITY_HOURS" \
-            '.security_captcha_enabled == true and .security_captcha_provider == "turnstile" and .sessions_inactivity_timeout == $hours' \
-            "$work/auth.json" >/dev/null || { echo "::error::The settings read back do not match."; exit 1; }
+          jq --rawfile template "$CONFIRM_TEMPLATE" '
+            def trimmed: sub("\\s+$"; "");
+            {security_captcha_enabled, security_captcha_provider, sessions_inactivity_timeout,
+             disable_signup, external_email_enabled, mailer_autoconfirm, mailer_otp_length,
+             mailer_otp_exp, password_min_length, mailer_subjects_confirmation,
+             confirm_template_is_ours:
+               ((.mailer_templates_confirmation_content // "" | trimmed) == ($template | trimmed))}' \
+            "$work/auth.json" > "$work/read.json"
+          cat "$work/read.json"
+          jq -e --argjson hours "$INACTIVITY_HOURS" '
+            .security_captcha_enabled == true and .security_captcha_provider == "turnstile"
+            and .sessions_inactivity_timeout == $hours
+            and .disable_signup == false and .external_email_enabled == true
+            and .mailer_autoconfirm == false
+            and .mailer_otp_length == (env.OTP_LENGTH | tonumber)
+            and .mailer_otp_exp == (env.OTP_EXPIRY_SECONDS | tonumber)
+            and .password_min_length == (env.PASSWORD_MIN_LENGTH | tonumber)
+            and .mailer_subjects_confirmation == env.CONFIRM_SUBJECT
+            and .confirm_template_is_ours == true' \
+            "$work/read.json" >/dev/null || { echo "::error::The settings read back do not match."; exit 1; }
