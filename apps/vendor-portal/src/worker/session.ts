@@ -16,6 +16,11 @@ export const COOKIES = {
   refresh: "__Host-vp-rt",
   /** Between the password and the code: the AAL1 tokens and the factor, 5 minutes. */
   pending: "__Host-vp-mfa",
+  /**
+   * Setting up the authenticator (sign-up, D-203): the AAL1 tokens of an account with no factor
+   * yet, and the factor once started, 15 minutes. Never a session: `/api/*` does not read it.
+   */
+  enrol: "__Host-vp-en",
   /** "Signed in on this browser before", so a lapsed session says why (12 h idle). */
   seen: "__Host-vp-was",
 } as const;
@@ -23,6 +28,8 @@ export const COOKIES = {
 export const ACCESS_MAX_AGE_S = 3_600;
 export const IDLE_MAX_AGE_S = 12 * 3_600;
 export const PENDING_MAX_AGE_S = 5 * 60;
+/** Long enough to install an authenticator app and scan the code. */
+export const ENROL_MAX_AGE_S = 15 * 60;
 export const SEEN_MAX_AGE_S = 30 * 24 * 3_600;
 
 const ATTRIBUTES = "Path=/; HttpOnly; Secure; SameSite=Strict";
@@ -79,6 +86,8 @@ export interface TokenClaims {
   aal?: string;
   exp?: number;
   sessionId?: string;
+  /** Whether `app_metadata` names a store or a role (vendor-service writes both, docs/AUTH.md §3). */
+  store: boolean;
 }
 
 /**
@@ -94,7 +103,13 @@ export function tokenClaims(jwt: string): TokenClaims | null {
     const payload: unknown = JSON.parse(atob(b64));
     if (typeof payload !== "object" || payload === null) return null;
     const p = payload as Record<string, unknown>;
-    const claims: TokenClaims = {};
+    const meta: unknown = p["app_metadata"];
+    const { vendor_ids: ids, vendor_role: role } =
+      typeof meta === "object" && meta !== null ? (meta as Record<string, unknown>) : {};
+    // Anything but "absent or empty" counts as a store: an odd shape is never read as "none".
+    const none = (v: unknown): boolean =>
+      v === undefined || v === null || v === "" || (Array.isArray(v) && v.length === 0);
+    const claims: TokenClaims = { store: !none(ids) || !none(role) };
     if (typeof p["aal"] === "string") claims.aal = p["aal"];
     if (typeof p["exp"] === "number") claims.exp = p["exp"];
     if (typeof p["session_id"] === "string") claims.sessionId = p["session_id"];
@@ -102,6 +117,15 @@ export function tokenClaims(jwt: string): TokenClaims | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * An account that belongs to no store yet (a sign-up left before its authenticator was set up).
+ * Only such an account may set up its first authenticator with the password alone; one that has
+ * a store and no authenticator is support's to reset (docs/AUTH.md §3 "Lost 2FA device").
+ */
+export function hasNoStore(jwt: string): boolean {
+  return tokenClaims(jwt)?.store === false;
 }
 
 /** Only a two-step (AAL2) session opens the portal (docs/AUTH.md §3). */

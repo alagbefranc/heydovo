@@ -232,6 +232,24 @@ export default async function setup(): Promise<() => Promise<void>> {
               alter role supabase_auth_admin password '${authDbPassword}';`,
       stdio: "pipe",
     });
+    // The emails Supabase Auth would send (D-203): its Send Email hook calls this function instead
+    // of a mail server, so sign-up's real 6-digit code can be read by the tests (e2e-real/db.ts).
+    execFileSync("psql", ["-X", "-q", "-v", "ON_ERROR_STOP=1"], {
+      env: { ...env, PGUSER: "supabase_admin" },
+      input: `create table public.e2e_sent_emails
+                (id bigserial primary key, email text not null, kind text not null, token text not null);
+              create function public.e2e_catch_email(event jsonb) returns jsonb
+                language plpgsql security definer set search_path = '' as $$
+              begin
+                insert into public.e2e_sent_emails (email, kind, token)
+                  values (event->'user'->>'email', event->'email_data'->>'email_action_type',
+                          event->'email_data'->>'token');
+                return '{}'::jsonb;
+              end $$;
+              revoke execute on function public.e2e_catch_email(jsonb) from public;
+              grant execute on function public.e2e_catch_email(jsonb) to supabase_auth_admin;`,
+      stdio: "pipe",
+    });
     const db = (role: string, pass: string) =>
       `postgres://${role}:${pass}@127.0.0.1:${port}/postgres`;
 
@@ -279,7 +297,18 @@ export default async function setup(): Promise<() => Promise<void>> {
       PORT: "9999",
       API_EXTERNAL_URL: `${supabaseOrigin}/auth/v1`,
       GOTRUE_SITE_URL: `http://localhost:${String(REAL_PORT)}`,
-      GOTRUE_DISABLE_SIGNUP: "true",
+      // Sign-up as the staging project has it (D-203): on, the address confirmed by a 6-digit
+      // emailed code, 12 characters at least; the email goes to the hook above.
+      GOTRUE_DISABLE_SIGNUP: "false",
+      GOTRUE_EXTERNAL_EMAIL_ENABLED: "true",
+      GOTRUE_MAILER_AUTOCONFIRM: "false",
+      GOTRUE_PASSWORD_MIN_LENGTH: "12",
+      GOTRUE_HOOK_SEND_EMAIL_ENABLED: "true",
+      GOTRUE_HOOK_SEND_EMAIL_URI: "pg-functions://postgres/public/e2e_catch_email",
+      GOTRUE_RATE_LIMIT_EMAIL_SENT: "10000",
+      // One email per address every 2 seconds (60 by default), so "Send a new code" really
+      // sends one in a test; a second ask inside the window is still answered "sent".
+      GOTRUE_SMTP_MAX_FREQUENCY: "2s",
       GOTRUE_MFA_TOTP_ENROLL_ENABLED: "true",
       GOTRUE_MFA_TOTP_VERIFY_ENABLED: "true",
       GOTRUE_SECURITY_CAPTCHA_ENABLED: "true",

@@ -38,6 +38,50 @@ const en = {
   lostDevice:
     "Lost your phone or authenticator? Support checks it's you before two-step sign-in is reset. Write to",
 
+  // Sign up (D-023, D-203): the email, a password, the emailed code, the authenticator app
+  signUpLead: "New to Hey Dovo?",
+  signUpLink: "Create your store account",
+  signUpTitle: "Create your store account",
+  signUpLede: "Start with the email you'll sign in with.",
+  haveAccountLead: "Already have an account?",
+  haveAccountLink: "Sign in",
+  newPasswordTitle: "Create a password",
+  newPasswordHint: "At least 12 characters. A few words you'll remember work well.",
+  showPassword: "Show password",
+  createAccountButton: "Create account",
+  emailCodeTitle: "Enter the 6‑digit code we emailed you",
+  emailCodeSent:
+    "We emailed a code to this address, unless it already has an account. Nothing after a minute? Check your spam folder.",
+  verifyEmailButton: "Verify email",
+  resendCode: "Send a new code",
+  resendDone: "A new code is on its way. Use the newest one.",
+  signUpHelp: "Trouble creating your account? Write to",
+  enrolTitle: "Set up your authenticator app",
+  enrolLede:
+    "Signing in takes a 6‑digit code from an authenticator app on your phone, such as Google Authenticator, Microsoft Authenticator or 1Password.",
+  enrolScan: "1. Scan this code with the app",
+  enrolQrAlt: "QR code to scan with your authenticator app",
+  enrolKeyLead: "Can't scan it? Enter this key in the app:",
+  enrolCopy: "Copy key",
+  enrolCopied: "Key copied",
+  enrolOpenApp: "On this phone? Open your authenticator app",
+  enrolCodeLabel: "2. Enter the 6‑digit code the app shows",
+  enrolButton: "Finish set-up",
+  enrolLoading: "Getting your set-up code…",
+  enrolFailed: "We couldn't start the set-up. Nothing has changed.",
+  enrolKeep: "Keep the app: you'll need a new code each time you sign in. Lost it later? Write to",
+  errPasswordShort: "Use at least 12 characters.",
+  errWeakPassword:
+    "Choose a different password: 12 to 72 characters, and not one that has appeared in a data breach.",
+  errEnrolCode:
+    "That code didn't work. Enter the newest one from the app. If this page was reloaded, the key changed: scan the code again.",
+  errSignUpExpired:
+    "This took too long to finish, and we can't complete it from here. Write to {email} and we'll finish setting up your account.",
+  errEmailCode: "That code didn't work. Enter the one in our newest email, or send a new code.",
+  errEmailCodeFormat: "Enter the 6 digits from our email.",
+  errCaptchaSignUp: "We couldn't confirm you're a person. Try again.",
+  errSignUpUnavailable: "We can't create your account right now. Try again in a minute.",
+
   // Refusals
   errCredentials: "That email and password don't match. Check both and try again.",
   errCode: "That code didn't work. Codes change every 30 seconds, so enter the newest one.",
@@ -397,6 +441,48 @@ const fr: Messages = {
   otherAccount: "Utiliser un autre compte",
   lostDevice: `Téléphone ou application d'authentification perdu${NBSP}? Le soutien confirme votre identité avant de réinitialiser la connexion en deux étapes. Écrivez à`,
 
+  signUpLead: `Nouveau sur Hey Dovo${NBSP}?`,
+  signUpLink: "Créez le compte de votre commerce",
+  signUpTitle: "Créez le compte de votre commerce",
+  signUpLede: "Commencez par le courriel avec lequel vous vous connecterez.",
+  haveAccountLead: `Vous avez déjà un compte${NBSP}?`,
+  haveAccountLink: "Se connecter",
+  newPasswordTitle: "Créez un mot de passe",
+  newPasswordHint: "Au moins 12 caractères. Quelques mots faciles à retenir conviennent bien.",
+  showPassword: "Afficher le mot de passe",
+  createAccountButton: "Créer le compte",
+  emailCodeTitle: "Entrez le code à 6 chiffres envoyé par courriel",
+  emailCodeSent: `Nous avons envoyé un code à cette adresse, sauf si elle a déjà un compte. Rien après une minute${NBSP}? Vérifiez vos courriels indésirables.`,
+  verifyEmailButton: "Vérifier le courriel",
+  resendCode: "Envoyer un nouveau code",
+  resendDone: "Un nouveau code est en route. Utilisez le plus récent.",
+  signUpHelp: `Un problème pour créer votre compte${NBSP}? Écrivez à`,
+  enrolTitle: "Configurez votre application d'authentification",
+  enrolLede:
+    "Pour vous connecter, il faut un code à 6 chiffres d'une application d'authentification sur votre téléphone, comme Google Authenticator, Microsoft Authenticator ou 1Password.",
+  enrolScan: "1. Balayez ce code avec l'application",
+  enrolQrAlt: "Code QR à balayer avec votre application d'authentification",
+  enrolKeyLead: `Impossible de le balayer${NBSP}? Entrez cette clé dans l'application${NBSP}:`,
+  enrolCopy: "Copier la clé",
+  enrolCopied: "Clé copiée",
+  enrolOpenApp: `Sur ce téléphone${NBSP}? Ouvrez votre application d'authentification`,
+  enrolCodeLabel: "2. Entrez le code à 6 chiffres affiché par l'application",
+  enrolButton: "Terminer la configuration",
+  enrolLoading: "Préparation de votre code de configuration…",
+  enrolFailed: "Nous n'avons pas pu démarrer la configuration. Rien n'a changé.",
+  enrolKeep: `Gardez l'application${NBSP}: il vous faudra un nouveau code à chaque connexion. Vous la perdez plus tard${NBSP}? Écrivez à`,
+  errPasswordShort: "Utilisez au moins 12 caractères.",
+  errWeakPassword: `Choisissez un autre mot de passe${NBSP}: de 12 à 72 caractères, et pas un mot de passe paru dans une fuite de données.`,
+  errEnrolCode: `Ce code n'a pas fonctionné. Entrez le plus récent de l'application. Si cette page a été rechargée, la clé a changé${NBSP}: balayez le code de nouveau.`,
+  errSignUpExpired:
+    "Cela a pris trop de temps, et nous ne pouvons pas terminer d'ici. Écrivez à {email} et nous finirons de configurer votre compte.",
+  errEmailCode:
+    "Ce code n'a pas fonctionné. Entrez celui de notre courriel le plus récent, ou envoyez un nouveau code.",
+  errEmailCodeFormat: "Entrez les 6 chiffres de notre courriel.",
+  errCaptchaSignUp: "Nous n'avons pas pu confirmer que vous êtes une personne. Réessayez.",
+  errSignUpUnavailable:
+    "Nous ne pouvons pas créer votre compte pour le moment. Réessayez dans une minute.",
+
   errCredentials:
     "Ce courriel et ce mot de passe ne correspondent pas. Vérifiez les deux et réessayez.",
   errCode: `Ce code n'a pas fonctionné. Les codes changent toutes les 30 secondes${NBSP}: entrez le plus récent.`,
@@ -754,6 +840,25 @@ const ERRORS: Readonly<Record<string, keyof Messages>> = {
 export function errorText(lang: Lang, code: string): string {
   const key = Object.hasOwn(ERRORS, code) ? ERRORS[code] : undefined;
   return fill(MESSAGES[lang][key ?? "errUnavailable"], { email: SUPPORT_EMAIL });
+}
+
+const SIGN_UP_ERRORS: Readonly<Record<string, keyof Messages>> = {
+  WEAK_PASSWORD: "errWeakPassword",
+  EMAIL_INVALID: "errEmailFormat",
+  CODE_INVALID: "errEmailCode",
+  CAPTCHA_FAILED: "errCaptchaSignUp",
+  RATE_LIMITED: "errRateLimited",
+  TOO_MANY_CODES: "errRateLimited",
+  PASSWORD_NOT_SET: "errSignUpUnavailable",
+};
+
+/**
+ * What the sign-up screens say for a refusal. No code names an address that already has an
+ * account (the Worker never says so, D-203); anything unknown is "try again in a minute".
+ */
+export function signUpErrorText(lang: Lang, code: string): string {
+  const key = Object.hasOwn(SIGN_UP_ERRORS, code) ? SIGN_UP_ERRORS[code] : undefined;
+  return MESSAGES[lang][key ?? "errSignUpUnavailable"];
 }
 
 const NOTICES = {

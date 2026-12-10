@@ -270,3 +270,19 @@ export async function seedApplicant(): Promise<Person> {
          values ('${uuidv7()}', '${userId}', 'Authenticator', 'totp', 'verified', now(), now(), '${secret}');`);
   return { email, password, secret, userId, vendorId: "" };
 }
+
+/** The newest sign-up code Supabase Auth "emailed" this address (global-setup's Send Email hook). */
+export function emailedCode(email: string): string | undefined {
+  if (!/^[a-z0-9.@-]+$/.test(email)) throw new Error("not a test address");
+  const code = sql(
+    `select token from public.e2e_sent_emails where email = '${email}' and kind = 'signup'
+       order by id desc limit 1;`,
+  );
+  return code === "" ? undefined : code;
+}
+
+/** How many emails this address was sent. */
+export function emailsSent(email: string): number {
+  if (!/^[a-z0-9.@-]+$/.test(email)) throw new Error("not a test address");
+  return Number(sql(`select count(*) from public.e2e_sent_emails where email = '${email}';`));
+}

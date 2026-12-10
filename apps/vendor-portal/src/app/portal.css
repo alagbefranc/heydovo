@@ -440,6 +440,113 @@
     text-decoration-thickness: 1px;
   }
 
+  /*
+   * ---- Sign-up (D-203): sign-in's column and controls, plus these few pieces ----
+   * The line under the question, the way between sign-in and sign-up, and the authenticator
+   * step's QR code and key. Flat, ink on the canvas fill, no blue.
+   */
+  .vp-lede--tight {
+    margin-top: calc(-1 * var(--space-2));
+  }
+
+  /* The other way in, set apart from the form's own button (proximity: not part of the step). */
+  .vp-switch {
+    margin-top: var(--space-2);
+    color: var(--color-ink);
+  }
+
+  .vp-switch a {
+    font-weight: 600;
+  }
+
+  /* Above the code boxes: where the code went. */
+  .vp-hint--lead {
+    margin: 0;
+  }
+
+  /* A password shown as typed reads as words, not as spaced dots. */
+  .vp-input--shown {
+    letter-spacing: normal;
+  }
+
+  .vp-enrol {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    padding: var(--space-5);
+    border-radius: var(--radius-card);
+    background: var(--vp-fill);
+  }
+
+  .vp-enrol__step,
+  .vp-enrol__lead,
+  .vp-enrol__open {
+    margin: 0;
+    font-size: 1rem;
+    line-height: 1.5;
+  }
+
+  .vp-enrol__step {
+    font-weight: 600;
+    color: var(--color-ink);
+  }
+
+  /* The QR code on its own white tile, so its quiet zone is real on the grey panel. */
+  .vp-enrol__qr {
+    display: block;
+    width: 200px;
+    height: 200px;
+    align-self: center;
+    box-sizing: content-box;
+    padding: var(--space-2);
+    border-radius: var(--radius-inner);
+    background: var(--color-canvas);
+    image-rendering: pixelated;
+  }
+
+  .vp-enrol__key {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2) var(--space-3);
+  }
+
+  .vp-enrol__secret {
+    min-width: 0;
+    /* Four groups of four to a line. */
+    max-width: 21ch;
+    font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    font-size: 1rem;
+    line-height: 1.5;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.02em;
+    color: var(--color-ink);
+    overflow-wrap: anywhere;
+    user-select: all;
+  }
+
+  /* A 36 px white chip, as the portal's other small choices: never a second strong button. */
+  .vp-auth .vp-enrol__copy {
+    min-height: 36px;
+    padding-inline: 16px;
+    border-radius: var(--radius-pill);
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+  }
+
+  .vp-enrol__open a {
+    text-decoration-line: underline;
+    text-decoration-thickness: 1px;
+  }
+
+  /* The app link is for the phone in hand; a wide screen scans the code instead. */
+  @media (min-width: 768px) {
+    .vp-enrol__open {
+      display: none;
+    }
+  }
+
   /* ---- Signed in ---- */
 
   .vp-page {
