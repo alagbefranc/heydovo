@@ -23,6 +23,8 @@ export interface SetupStep {
   saved: boolean;
   /** The one next step (the lime button): the first step neither done nor saved. */
   next: boolean;
+  /** Needs the application, and there is none yet (D-206): no link, only "after step 1". */
+  locked: boolean;
 }
 
 /** The wizards built so far, relative to `/<lang>`. */
@@ -58,13 +60,46 @@ export function setupSteps(
   const ids = portalOf(group).cards;
   // The one next step (lime) is the first open one, built or not: it still shows the way.
   const nextId = ids.find((id) => !done[id] && !saved.has(id));
-  return ids.map((id) => ({
-    id,
-    done: done[id],
-    href: WIZARDS[id],
-    saved: !done[id] && saved.has(id),
-    next: id === nextId,
-  }));
+  return ids.map((id) => {
+    // Every step after the first is saved to the application's store: none yet, no way in.
+    const locked = !applied && id !== "business";
+    return {
+      id,
+      done: done[id],
+      href: locked ? undefined : WIZARDS[id],
+      saved: !done[id] && saved.has(id),
+      next: id === nextId,
+      locked,
+    };
+  });
+}
+
+/** Where a sign-in stands: on a store, an applicant, neither yet, signed out, or not known. */
+export type Standing =
+  | { kind: "store"; body: unknown }
+  | { kind: "application"; body: unknown }
+  | { kind: "none" }
+  | { kind: "ended" }
+  | { kind: "failed" };
+
+type Reply = { ok: true; status: number; body: unknown } | { ok: false; status: number };
+
+/**
+ * Asked before any step that needs a store (D-206), as Landing reads home: `getVendor`, and when
+ * the token carries no store (403 or 404; 503 too, as local wrangler dev gives auth-security's
+ * FORBIDDEN) `getApplication`, whose 404 is a sign-in that has not applied. Anything else is not
+ * known, and never read as applied. `ask` is the page's `post`.
+ */
+export async function readStanding(ask: (path: string) => Promise<Reply>): Promise<Standing> {
+  const vendor = await ask("/api/vendor-service/getVendor");
+  if (vendor.ok) return { kind: "store", body: vendor.body };
+  if (vendor.status === 401) return { kind: "ended" };
+  if (vendor.status !== 403 && vendor.status !== 404 && vendor.status !== 503)
+    return { kind: "failed" };
+  const application = await ask("/api/vendor-service/getApplication");
+  if (application.ok) return { kind: "application", body: application.body };
+  if (application.status === 401) return { kind: "ended" };
+  return { kind: application.status === 404 ? "none" : "failed" };
 }
 
 const BEFORE = new Set<VendorStatus>(["applied", "under_review", "rejected"]);

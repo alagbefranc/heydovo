@@ -284,6 +284,12 @@ const en = {
   errApplyConflict:
     "This sign-in already belongs to another store. Apply with a different email, or write to {email}.",
   errApplyUnavailable: "We couldn't send this right now. Nothing was lost: try again in a minute.",
+  // The same failure a second time (D-206): ours to fix, and how support finds this try.
+  errApplyOutage: "This is a problem on our side, not yours.",
+  errApplyOutageRef:
+    "Your answers are still here. Write to {email} and give us this reference so we can find it:",
+  errApplyOutageHelp: "Your answers are still here. Write to {email} and we'll sort it out.",
+  lockedCard: "After your business details",
   toastSaved: "Business details saved",
   doneTitle: "That's done",
   doneBody: "We're reviewing your business. You can open once you're approved.",
@@ -682,6 +688,10 @@ const fr: Messages = {
   errApplyConflict:
     "Cette connexion appartient déjà à un autre commerce. Faites votre demande avec un autre courriel, ou écrivez à {email}.",
   errApplyUnavailable: `Nous n'avons pas pu l'envoyer pour le moment. Rien n'est perdu${NBSP}: réessayez dans une minute.`,
+  errApplyOutage: "Le problème vient de notre côté, pas du vôtre.",
+  errApplyOutageRef: `Vos réponses sont toujours ici. Écrivez à {email} et donnez-nous cette référence pour que nous la retrouvions${NBSP}:`,
+  errApplyOutageHelp: "Vos réponses sont toujours ici. Écrivez à {email} et nous nous en occupons.",
+  lockedCard: "Après les renseignements de l'entreprise",
   toastSaved: "Renseignements de l'entreprise enregistrés",
   doneTitle: "C'est fait",
   doneBody: "Nous examinons votre entreprise. Vous pourrez ouvrir une fois approuvée.",
@@ -892,4 +902,37 @@ const APPLY_ERRORS: Readonly<Record<string, keyof Messages>> = {
 export function applyErrorText(lang: Lang, code: string): string {
   const key = Object.hasOwn(APPLY_ERRORS, code) ? APPLY_ERRORS[code] : undefined;
   return fill(MESSAGES[lang][key ?? "errApplyUnavailable"], { email: SUPPORT_EMAIL });
+}
+
+/**
+ * A failure of apply that counts toward "our side": an answer from us the page cannot name. A call
+ * that never arrived (status 0) is as likely the person's own connection, so it never counts.
+ */
+export function isApplyOutage(answer: { status: number; code: string }): boolean {
+  return answer.status !== 0 && !Object.hasOwn(APPLY_ERRORS, answer.code);
+}
+
+/**
+ * What step 1 says when apply fails (D-206). `failures` is how many times in a row, this one
+ * included, it failed in a way the page cannot name. The first reads as a blip; from the second
+ * it says plainly the problem is ours and gives support's address with the id the Worker and the
+ * gateway logged this try under (`requestId`, given apart as `ref` so the page keeps it on one
+ * line; none when the answer never arrived).
+ */
+export function applyFailure(
+  lang: Lang,
+  code: string,
+  failures: number,
+  requestId: string | undefined,
+): { title: string; detail?: string; ref?: string } {
+  if (Object.hasOwn(APPLY_ERRORS, code) || failures < 2)
+    return { title: applyErrorText(lang, code) };
+  const t = MESSAGES[lang];
+  return requestId === undefined
+    ? { title: t.errApplyOutage, detail: fill(t.errApplyOutageHelp, { email: SUPPORT_EMAIL }) }
+    : {
+        title: t.errApplyOutage,
+        detail: fill(t.errApplyOutageRef, { email: SUPPORT_EMAIL }),
+        ref: requestId,
+      };
 }

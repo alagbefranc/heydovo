@@ -1335,6 +1335,71 @@
     padding: 12px 12px 0 16px;
   }
 
+  /* The bar's end: "Sign out", then the X (D-206). */
+  .vp-wiz__exit {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  /*
+   * "Sign out" where there is no account pill (D-206): a quiet text button, 40 px tall, never
+   * the screen's main action.
+   */
+  .vp-out {
+    min-height: 40px;
+    padding-inline: 12px;
+    border-radius: var(--radius-pill);
+    color: var(--color-ink);
+    font-size: 0.875rem;
+    font-weight: 600;
+    line-height: 20px;
+    text-transform: none;
+    touch-action: manipulation;
+  }
+
+  /* In the shell, in the account pill's place: its text on the wordmark's left edge. */
+  .vp-side__head .vp-out,
+  .vp-pill-row .vp-out {
+    align-self: flex-start;
+    /* The pill's height, so the page does not move when the pill takes its place. */
+    min-height: 56px;
+    margin-inline-start: -12px;
+  }
+
+  /* A reference to read out to support: whole, on its own line, digits of one width. */
+  .vp-ref {
+    display: block;
+    font-size: 0.8125rem;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  /* The success screen has no bar: the same corner. */
+  .vp-done {
+    position: relative;
+  }
+
+  .vp-done__out {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+  }
+
+  @media (min-width: 768px) {
+    .vp-done__out {
+      top: 24px;
+      right: 24px;
+    }
+  }
+
+  /* A step that waits for step 1: one muted line on the pill's 48 px line. */
+  .vp-step__locked {
+    margin: 0;
+    font-size: 0.875rem;
+    line-height: 20px;
+  }
+
   .vp-wiz__main {
     flex: 1;
     padding: 16px;

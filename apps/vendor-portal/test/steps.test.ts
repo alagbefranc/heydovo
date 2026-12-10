@@ -243,8 +243,8 @@ describe("setupSteps with drafts: a saved step is not the next one, and is not d
     expect(steps.filter((s) => s.next).map((s) => s.id)).toEqual(["catalogue"]);
   });
 
-  it("opens every wizard of steps 2 to 4", () => {
-    const steps = setupSteps({ kind: "none" });
+  it("opens every wizard of steps 2 to 4 once the application exists (D-206)", () => {
+    const steps = setupSteps({ kind: "application", status: "applied", payoutAccountReady: false });
     expect(Object.fromEntries(steps.map((s) => [s.id, s.href]))).toEqual({
       business: "/setup/business",
       where: "/setup/where",

@@ -9,6 +9,7 @@ import {
   isBeforeApproval,
   portalOf,
   readApplication,
+  readStanding,
   recallGroup,
   rememberGroup,
   setupSteps,
@@ -57,9 +58,87 @@ describe("setupSteps: the four Get started cards (D-180)", () => {
     const steps = setupSteps({ kind: "vendor", store: store() });
     expect(steps.filter((s) => s.next).map((s) => s.id)).toEqual(["where"]);
     // The licence card's wizard (D-195).
-    expect(setupSteps({ kind: "none" }, "wellness").find((s) => s.id === "licence")?.href).toBe(
-      "/setup/licence",
-    );
+    expect(
+      setupSteps(
+        { kind: "application", status: "applied", payoutAccountReady: false },
+        "wellness",
+      ).find((s) => s.id === "licence")?.href,
+    ).toBe("/setup/licence");
+  });
+
+  it("offers only step 1 until the application exists: every later step is locked, with no link", () => {
+    for (const group of [undefined, "wellness"] as const) {
+      const steps = setupSteps({ kind: "none" }, group, new Set(["where", "catalogue"]));
+      expect(steps.filter((s) => s.href !== undefined).map((s) => s.id)).toEqual(["business"]);
+      expect(steps.filter((s) => !s.locked).map((s) => s.id)).toEqual(["business"]);
+    }
+  });
+
+  it("opens the later steps once the application exists", () => {
+    const applied = setupSteps({
+      kind: "application",
+      status: "applied",
+      payoutAccountReady: false,
+    });
+    expect(applied.filter((s) => s.locked)).toEqual([]);
+    expect(applied.every((s) => s.href !== undefined)).toBe(true);
+    expect(setupSteps({ kind: "vendor", store: store() }).filter((s) => s.locked)).toEqual([]);
+  });
+});
+
+describe("readStanding: who may open a step that needs a store", () => {
+  type Reply = { ok: true; status: number; body: unknown } | { ok: false; status: number };
+  const answers =
+    (by: Record<string, Reply>) =>
+    (path: string): Promise<Reply> => {
+      const a = by[path.split("/").pop() ?? ""];
+      return a === undefined
+        ? Promise.reject(new Error(`not asked for: ${path}`))
+        : Promise.resolve(a);
+    };
+  const refused = (status: number): Reply => ({ ok: false, status });
+
+  it("is the store when the token carries it (the application is never asked for)", async () => {
+    const body = { displayName: "Corner Market" };
+    expect(await readStanding(answers({ getVendor: { ok: true, status: 200, body } }))).toEqual({
+      kind: "store",
+      body,
+    });
+  });
+
+  it.each([403, 404, 503])(
+    "is the application when the token has no store yet (getVendor %i)",
+    async (status) => {
+      const body = { status: "applied" };
+      expect(
+        await readStanding(
+          answers({ getVendor: refused(status), getApplication: { ok: true, status: 200, body } }),
+        ),
+      ).toEqual({ kind: "application", body });
+    },
+  );
+
+  it("is nothing for a sign-in that has not applied: no store and no application", async () => {
+    expect(
+      await readStanding(answers({ getVendor: refused(403), getApplication: refused(404) })),
+    ).toEqual({ kind: "none" });
+  });
+
+  it("is the session over on a 401 from either call", async () => {
+    expect(await readStanding(answers({ getVendor: refused(401) }))).toEqual({ kind: "ended" });
+    expect(
+      await readStanding(answers({ getVendor: refused(404), getApplication: refused(401) })),
+    ).toEqual({ kind: "ended" });
+  });
+
+  it("is unknown, never 'applied', when either call fails another way", async () => {
+    expect(await readStanding(answers({ getVendor: refused(500) }))).toEqual({ kind: "failed" });
+    expect(await readStanding(answers({ getVendor: refused(0) }))).toEqual({ kind: "failed" });
+    for (const status of [403, 503, 500, 0]) {
+      expect(
+        await readStanding(answers({ getVendor: refused(503), getApplication: refused(status) })),
+      ).toEqual({ kind: "failed" });
+    }
   });
 });
 

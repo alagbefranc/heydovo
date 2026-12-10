@@ -18,7 +18,8 @@ import { PhotoSlot, StudioObject } from "./PhotoSlot";
  * on top (16:10, a soft slot until the photo exists), its title, one line, and "All set" or a quiet "Coming soon"), then the application
  * status card in the slot of their trial card. The first open card is the one next step: "Next
  * step" and a 48 px lime pill naming it (its wizard's link, or "Coming soon" while it is not
- * built). Every word on the cards comes from the niche's table (src/lib/setup.ts portalOf).
+ * built). Until the application exists only step 1 has a button; the others say "After your
+ * business details" (D-206). Every word on the cards comes from the niche's table (src/lib/setup.ts portalOf).
  */
 export function GetStarted({
   lang,
@@ -109,6 +110,11 @@ export function GetStarted({
                           icon={<Icon icon="check" size="sm" aria-hidden />}
                           label={t.allSet}
                         />
+                      ) : step.locked ? (
+                        // No application yet (D-206): nothing here can be saved, so no way in.
+                        <Text as="p" color="secondary" className="vp-step__locked">
+                          {t.lockedCard}
+                        </Text>
                       ) : step.saved && step.href !== undefined ? (
                         <>
                           <Badge className="vp-badge" label={t.savedCard} />

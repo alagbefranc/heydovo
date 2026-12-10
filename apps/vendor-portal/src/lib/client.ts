@@ -4,7 +4,27 @@
  */
 
 export type Answer =
-  { ok: true; status: number; body: unknown } | { ok: false; status: number; code: string };
+  | { ok: true; status: number; body: unknown }
+  | { ok: false; status: number; code: string; requestId?: string | undefined };
+
+/**
+ * A refusal's code and the id the Worker and the gateway log it under (support finds it by that).
+ * The id is shown on the page, so only a short plain token is taken; anything else is no id.
+ */
+export function refusalOf(parsed: unknown): { code: string; requestId: string | undefined } {
+  const error =
+    typeof parsed === "object" && parsed !== null
+      ? (parsed as { error?: { code?: unknown; requestId?: unknown } | null }).error
+      : undefined;
+  const { code, requestId } = error ?? {};
+  return {
+    code: typeof code === "string" ? code : "UNAVAILABLE",
+    requestId:
+      typeof requestId === "string" && /^[A-Za-z0-9-]{1,64}$/.test(requestId)
+        ? requestId
+        : undefined,
+  };
+}
 
 /**
  * `background`: the call is not the person acting (slice 2's inbox polling). The Worker then
@@ -38,11 +58,7 @@ export async function post(
       parsed = null;
     }
     if (res.ok) return { ok: true, status: res.status, body: parsed };
-    const code =
-      typeof parsed === "object" && parsed !== null
-        ? (parsed as { error?: { code?: unknown } }).error?.code
-        : undefined;
-    return { ok: false, status: res.status, code: typeof code === "string" ? code : "UNAVAILABLE" };
+    return { ok: false, status: res.status, ...refusalOf(parsed) };
   } catch {
     return { ok: false, status: 0, code: "UNAVAILABLE" };
   }

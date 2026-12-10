@@ -12,10 +12,10 @@ import { Text } from "@astryxdesign/core/Text";
 import { Wordmark } from "@heydovo/ui";
 import { type ReactNode, useState } from "react";
 
-import { post } from "../lib/client";
 import { type Lang, MESSAGES, SUPPORT_EMAIL } from "../lib/i18n";
 import { objectSrc } from "../lib/photos";
 import type { Portal } from "../lib/setup";
+import { SignOutButton, useSignOut } from "./SignOut";
 
 /** The account pill's store: its name and whether it takes orders (display only). */
 export interface Account {
@@ -40,7 +40,8 @@ const MORE = <Icon icon="menu" aria-hidden />;
 
 /**
  * The app shell, GlossGenius's pattern (D-180, mapping §2): a full-height soft sidebar with the ink
- * wordmark, the account pill under it (store · city · status; it opens Help and Sign out), then
+ * wordmark, the account pill under it (store · city · status; it opens Help and Sign out; until
+ * the store is read, or when it cannot be, a plain "Sign out" in its place, D-206), then
  * the menu, and the page in white beside it. The niche's main item (Orders, Jobs or Calendar,
  * src/lib/setup.ts) and Catalogue show disabled until their pages exist (Orders is a link for an
  * approved, paused or closed store since D-198). On the phone the sidebar
@@ -72,28 +73,17 @@ export function PortalShell({
   children: ReactNode;
 }): ReactNode {
   const t = MESSAGES[lang];
-  const [leaving, setLeaving] = useState(false);
+  const { leaving, signOut } = useSignOut(lang);
   const [menuOpen, setMenuOpen] = useState(false);
   const home = `/${lang}`;
   const main = t[menu ?? "navOrders"];
 
-  const signOut = async (): Promise<void> => {
-    setLeaving(true);
-    const answer = await post("/auth/sign-out");
-    // Signed out here either way; say so honestly when the server could not end the session.
-    window.location.assign(`/${lang}/sign-in?r=${answer.ok ? "out" : "out-local"}`);
-  };
-
+  // No store read yet (loading, not reached, no store on this sign-in): still a way out.
   const pill =
-    account === undefined ? null : (
-      <AccountMenu
-        lang={lang}
-        account={account}
-        leaving={leaving}
-        onSignOut={() => {
-          void signOut();
-        }}
-      />
+    account === undefined ? (
+      <SignOutButton lang={lang} />
+    ) : (
+      <AccountMenu lang={lang} account={account} leaving={leaving} onSignOut={signOut} />
     );
 
   const nav = (
@@ -141,7 +131,7 @@ export function PortalShell({
         sideNav={nav}
         mobileNav={{ hasToggle: false, isOpen: menuOpen, onOpenChange: setMenuOpen }}
       >
-        {pill === null ? null : <div className="vp-pill-row">{pill}</div>}
+        <div className="vp-pill-row">{pill}</div>
         {children}
       </AppShell>
       {/* Astryx's TabList as a nav landmark: Home and the niche's main item links (the main item
