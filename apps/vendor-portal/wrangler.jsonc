@@ -1,8 +1,9 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   // apps/vendor-portal on Cloudflare Workers through OpenNext (as apps/secure-pages, D-066, D-167).
-  // Local only for now: no staging block until its host (vendors-staging.heydovo.com, already in
-  // api-gateway's ALLOWED_ORIGINS) is listed in infra/bindings/allow-list.json (docs/PENDING.md).
+  // Local, and staging (vendors-staging.heydovo.com, D-054; its route row in
+  // infra/bindings/allow-list.json, D-200), deployed only by .github/workflows/deploy-staging.yml
+  // after `ENVIRONMENT=staging pnpm build:worker`. No production block yet.
   "name": "heydovo-vendor-portal",
   // OpenNext's Worker wrapped so the session, `/auth/*` and `/api/*` are handled first and every
   // response carries the security headers (worker.ts, src/worker/portal-worker.ts).
@@ -40,4 +41,42 @@
   "send_metrics": false,
   "workers_dev": false,
   "preview_urls": false,
+  "env": {
+    // `main`, `compatibility_*`, `assets` and `observability` are inherited from the top level;
+    // `vars`, `services` and `ratelimits` are not (Wrangler's config schema), so they are repeated.
+    "staging": {
+      "name": "heydovo-vendor-portal-staging",
+      "workers_dev": false,
+      "preview_urls": false,
+      // D-054: the portal's staging host. Cloudflare creates the DNS record and certificate; the
+      // hostname is listed in infra/bindings/allow-list.json.
+      "routes": [{ "pattern": "vendors-staging.heydovo.com", "custom_domain": true }],
+      // The staging Supabase project's origin and publishable key: public values (docs/ENV.md,
+      // D-167), never a secret or service-role key.
+      "vars": {
+        "ENVIRONMENT": "staging",
+        "SUPABASE_URL": "https://ednytqndxmqbiuuukxbr.supabase.co",
+        "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_J-_NrBNb_8XrYNfL0RCAqQ_BjSWPOSC", // gitleaks:allow (a publishable key, public by design)
+      },
+      "services": [{ "binding": "API_GATEWAY", "service": "heydovo-api-gateway-staging" }],
+      // The same limits as the top level; a namespace id is used once across environments.
+      "ratelimits": [
+        {
+          "name": "VP_AUTH_IP_LIMIT",
+          "namespace_id": "1211",
+          "simple": { "limit": 30, "period": 60 },
+        },
+        {
+          "name": "VP_AUTH_ACCOUNT_LIMIT",
+          "namespace_id": "1212",
+          "simple": { "limit": 10, "period": 60 },
+        },
+        {
+          "name": "VP_AUTH_CODE_LIMIT",
+          "namespace_id": "1213",
+          "simple": { "limit": 5, "period": 60 },
+        },
+      ],
+    },
+  },
 }

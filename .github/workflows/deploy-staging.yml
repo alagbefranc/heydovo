@@ -37,6 +37,7 @@ on:
       - "templates/worker/**"
       - "apps/website/**"
       - "apps/secure-pages/**"
+      - "apps/vendor-portal/**"
       - "packages/ui/**" # bundled into the website
       - "infra/workers/**"
       - "infra/bindings/**"
@@ -404,6 +405,97 @@ jobs:
         if: ${{ !cancelled() && steps.secure-pages-deploy.outcome != 'success' }}
         run: |
           echo "::warning::The secure pages were not deployed: api-gateway's staging deploy step (id api-gateway) is missing or did not succeed in this run, or their build failed."
+      # The vendor portal (apps/vendor-portal, vendors-staging.heydovo.com, D-054, D-200), after the
+      # gateway it binds (API_GATEWAY), as the secure pages. Built for staging with the staging
+      # Turnstile widget's site key (a public value; the widget must list this host too) and the
+      # Orders page on (D-198 item 11), and stamped as the secure pages are. Its Worker vars (the
+      # staging Supabase project's URL and publishable key) are in its wrangler.jsonc.
+      - name: Build the vendor portal for staging
+        id: vendor-portal-build
+        if: ${{ !cancelled() && steps.api-gateway.outcome == 'success' }}
+        env:
+          ENVIRONMENT: staging
+          NEXT_PUBLIC_TURNSTILE_SITE_KEY: 0x4AAAAAAGeeYKYR0plesXqn
+          NEXT_PUBLIC_VP_ORDERS_ENABLED: "true"
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: pnpm --filter @heydovo/vendor-portal build:worker
+      - name: Check the vendor portal build is for staging
+        id: vendor-portal-stamp
+        if: ${{ !cancelled() && steps.vendor-portal-build.outcome == 'success' }}
+        working-directory: apps/vendor-portal
+        run: |
+          grep -qxF 'export const BUILD_ENVIRONMENT = "staging";' .open-next/build-stamp.mjs || {
+            echo "::error::.open-next/build-stamp.mjs is not stamped for staging"
+            exit 1
+          }
+      - name: Deploy the vendor portal
+        id: vendor-portal-deploy
+        if: ${{ !cancelled() && steps.vendor-portal-stamp.outcome == 'success' }}
+        working-directory: apps/vendor-portal
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          OPEN_NEXT_DEPLOY: "true"
+        run: pnpm exec wrangler deploy --env staging --experimental-provision=false
+      # The sign-in page needs no backend: 200 with the nonce CSP and no-store; the home page sends a
+      # signed-out visitor to sign-in; a cross-site POST to /auth/sign-in is refused (CSRF).
+      - name: Check the vendor portal
+        if: ${{ !cancelled() && steps.vendor-portal-deploy.outcome == 'success' }}
+        env:
+          SITE: https://vendors-staging.heydovo.com
+        run: |
+          set -uo pipefail
+          sleep 20
+          fetch() { # fetch <name> <url> <retries> [curl options]
+            name=$1 url=$2 retries=$3
+            shift 3
+            curl --silent --show-error --retry "$retries" --retry-delay 10 --retry-all-errors \
+              --doh-url https://cloudflare-dns.com/dns-query \
+              --dump-header "$RUNNER_TEMP/$name.headers" --output "$RUNNER_TEMP/$name.body" "$@" "$url"
+            rc=$?
+            if [ "$rc" -ne 0 ]; then
+              echo "::error::curl exited $rc for $url"
+              exit 1
+            fi
+            tr -d '\r' < "$RUNNER_TEMP/$name.headers" > "$RUNNER_TEMP/$name.txt"
+          }
+          status_of() { grep -E '^HTTP/' "$RUNNER_TEMP/$1.txt" | tail -1 | awk '{print $2}'; }
+
+          fetch page "$SITE/en/sign-in" 18
+          grep -iE '^(HTTP/|content-security-policy:|cache-control:)' "$RUNNER_TEMP/page.txt" || true
+          if [ "$(status_of page)" != "200" ]; then
+            echo "::error::$SITE/en/sign-in answered $(status_of page), not 200"
+            exit 1
+          fi
+          if ! grep -qiE "^content-security-policy: .*'nonce-[A-Za-z0-9+/]{16,}={0,2}'" "$RUNNER_TEMP/page.txt"; then
+            echo "::error::$SITE/en/sign-in has no Content-Security-Policy with a nonce"
+            exit 1
+          fi
+          if ! grep -qiE '^cache-control: .*no-store' "$RUNNER_TEMP/page.txt"; then
+            echo "::error::$SITE/en/sign-in is not Cache-Control: no-store"
+            exit 1
+          fi
+          fetch home "$SITE/en" 3
+          case "$(status_of home)" in
+            302 | 303 | 307) ;;
+            *)
+              echo "::error::$SITE/en answered $(status_of home), not a redirect to sign-in"
+              exit 1
+              ;;
+          esac
+          if ! grep -qiE '^location: .*/en/sign-in' "$RUNNER_TEMP/home.txt"; then
+            echo "::error::$SITE/en does not send a signed-out visitor to /en/sign-in"
+            exit 1
+          fi
+          fetch csrf "$SITE/auth/sign-in" 3 -X POST -H "Origin: https://example.com" \
+            -H "Content-Type: application/json" --data '{}'
+          if [ "$(status_of csrf)" != "403" ]; then
+            echo "::error::a cross-site POST to $SITE/auth/sign-in answered $(status_of csrf), not 403"
+            exit 1
+          fi
+      - name: Say when the vendor portal was not deployed
+        if: ${{ !cancelled() && steps.vendor-portal-deploy.outcome != 'success' }}
+        run: |
+          echo "::warning::The vendor portal was not deployed: api-gateway's staging deploy step (id api-gateway) is missing or did not succeed in this run, or its build failed."
 
   # The argon2id benchmark (D-082 item 1): throwaway, started by hand with argon2_bench on, and
   # removed the same day with infra/workers/argon2-bench (infra/CLAUDE.md, "The argon2id
