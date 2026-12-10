@@ -1,0 +1,85 @@
+name: Supabase sign-in settings (staging)
+
+# D-202: sets the two Supabase Auth settings the vendor portal relies on (D-167), on the staging
+# project only: CAPTCHA on with Turnstile and the staging widget's secret, and the 12-hour
+# inactivity timeout. The Turnstile secret is read from Cloudflare inside the run and passed
+# straight to Supabase: it is masked, never printed, never stored anywhere new. No response body
+# is printed either; the last step reads the settings back and prints three non-secret fields.
+# Started by hand from the default branch, in `staging-infra` (the owner approves each run).
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: supabase-staging
+  cancel-in-progress: false
+
+env:
+  # heydovo-staging; not secret (it is part of every URL of the project).
+  SUPABASE_PROJECT_REF: ednytqndxmqbiuuukxbr
+  # The staging Turnstile widget's site key (public; the secure pages and the portal build with it).
+  TURNSTILE_SITE_KEY: 0x4AAAAAAGeeYKYR0plesXqn
+  INACTIVITY_HOURS: "12"
+
+jobs:
+  settings:
+    name: Turn on CAPTCHA and the inactivity timeout
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: staging-infra
+    steps:
+      - name: Set the settings and read them back
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID SUPABASE_ACCESS_TOKEN; do
+            if [ -z "${!name}" ]; then echo "::error::$name is not set in staging-infra."; exit 1; fi
+          done
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          api="https://api.supabase.com/v1/projects/${SUPABASE_PROJECT_REF}/config/auth"
+
+          # The widget's secret, from Cloudflare. Nothing of the answer is printed.
+          status="$(curl -sS -o "$work/widget.json" -w '%{http_code}' \
+            -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
+            "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/challenges/widgets/${TURNSTILE_SITE_KEY}")"
+          if [ "$status" != "200" ]; then
+            echo "::error::Cloudflare answered $status reading the Turnstile widget. The token in staging-infra needs Turnstile read access (Account, Turnstile: Read)."
+            exit 1
+          fi
+          TS_SECRET="$(jq -re '.result.secret | select(type == "string" and length >= 20)' "$work/widget.json")" || {
+            echo "::error::Cloudflare's answer carried no widget secret."; exit 1; }
+          echo "::add-mask::${TS_SECRET}"
+          export TS_SECRET
+
+          patch() { # $1: a jq program that builds the body from the environment
+            local code
+            code="$(jq -n "$1" | curl -sS -o /dev/null -w '%{http_code}' -X PATCH \
+              -H "Authorization: Bearer ${SUPABASE_ACCESS_TOKEN}" \
+              -H 'content-type: application/json' --data-binary @- "$api")"
+            echo "$code"
+          }
+
+          code="$(patch '{security_captcha_enabled: true, security_captcha_provider: "turnstile", security_captcha_secret: env.TS_SECRET}')"
+          if [ "$code" != "200" ]; then echo "::error::Supabase answered $code turning CAPTCHA on."; exit 1; fi
+
+          code="$(patch '{sessions_inactivity_timeout: (env.INACTIVITY_HOURS | tonumber)}')"
+          if [ "$code" != "200" ]; then
+            echo "::error::CAPTCHA is on, but Supabase answered $code setting the inactivity timeout (it needs a paid Supabase plan)."
+            exit 1
+          fi
+
+          # Read back; print only the three fields that are not secret.
+          status="$(curl -sS -o "$work/auth.json" -w '%{http_code}' \
+            -H "Authorization: Bearer ${SUPABASE_ACCESS_TOKEN}" "$api")"
+          if [ "$status" != "200" ]; then echo "::error::Supabase answered $status reading the settings back."; exit 1; fi
+          jq '{security_captcha_enabled, security_captcha_provider, sessions_inactivity_timeout}' "$work/auth.json"
+          jq -e --argjson hours "$INACTIVITY_HOURS" \
+            '.security_captcha_enabled == true and .security_captcha_provider == "turnstile" and .sessions_inactivity_timeout == $hours' \
+            "$work/auth.json" >/dev/null || { echo "::error::The settings read back do not match."; exit 1; }
