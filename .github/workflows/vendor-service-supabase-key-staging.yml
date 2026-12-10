@@ -1,0 +1,193 @@
+name: vendor-service Supabase key (staging)
+
+# D-206: gives staging's vendor-service its Worker secret SUPABASE_SECRET_KEY, the one it needs
+# beside the var SUPABASE_URL for `apply` and `getPayoutContact` (docs/ENV.md). The key is a
+# Supabase secret API key of its own, named `vendor_service` on the staging project, so it can be
+# replaced without touching any other key. It is made (or, on a rerun, read again) through
+# Supabase's Management API and piped straight into `wrangler secret put`: masked, never printed,
+# never written to a file, never stored anywhere else. No response body is printed.
+# What the key can do: everything on the project's Auth admin and data APIs. A Supabase secret
+# key is the service role: it skips Row Level Security. vendor-service uses it for two Auth admin
+# calls only (services/vendor-service/src/adapters.ts) and sends it nowhere but SUPABASE_URL.
+# A rerun makes no new key: it reads the same one and sets it again. With `rotate` it deletes
+# that key and makes a new one (for some seconds the Worker holds a dead key, and `apply` and
+# `getPayoutContact` fail).
+# Order (the Worker refuses to serve with the var or the secret alone): start this run first. It
+# proves the Supabase token can make and read the key and the Cloudflare token can read the
+# Worker (that it can also write is only known at the last step), leaves the Worker untouched,
+# and waits up to 20 minutes for a deploy to bring the var; then merge the change that adds the
+# var. The secret is set seconds after the var arrives.
+# Started by hand from the default branch, in `staging-infra`. Cloudflare token: the secret
+# CLOUDFLARE_WORKERS_SECRETS_TOKEN (Account > Workers Scripts > Edit, nothing else), given to this
+# workflow's last step only. The Terraform token is not used and stays without Workers access.
+on:
+  workflow_dispatch:
+    inputs:
+      rotate:
+        description: "Replace the key: delete vendor-service's key in Supabase and make a new one"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: supabase-staging
+  cancel-in-progress: false
+
+env:
+  # heydovo-staging; not secret (it is part of every URL of the project).
+  SUPABASE_PROJECT_REF: ednytqndxmqbiuuukxbr
+  WORKER_NAME: heydovo-vendor-service-staging
+  KEY_NAME: vendor_service
+  ROTATE: ${{ inputs.rotate }}
+  WRANGLER_SEND_METRICS: "false"
+
+jobs:
+  key:
+    name: Set vendor-service's SUPABASE_SECRET_KEY
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: staging-infra
+    steps:
+      # No token reaches the checkout or the install: only the last step is given them. No
+      # package cache is restored into this job.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+      - run: pnpm install --frozen-lockfile
+      - name: Make or read the key, set the secret, list the secret names
+        working-directory: services/vendor-service
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_WORKERS_SECRETS_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          needs="Make a Cloudflare API token with the one permission Account > Workers Scripts > Edit and store it as the secret CLOUDFLARE_WORKERS_SECRETS_TOKEN in the staging-infra environment (not the Terraform token, which stays without Workers access; infra/CLAUDE.md). Then run this again."
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then echo "::error::CLOUDFLARE_WORKERS_SECRETS_TOKEN is not set in staging-infra. $needs"; exit 1; fi
+          for name in CLOUDFLARE_ACCOUNT_ID SUPABASE_ACCESS_TOKEN; do
+            if [ -z "${!name}" ]; then echo "::error::$name is not set in staging-infra."; exit 1; fi
+          done
+          umask 077
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          keys="https://api.supabase.com/v1/projects/${SUPABASE_PROJECT_REF}/api-keys"
+          settings="https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/workers/scripts/${WORKER_NAME}/settings"
+          url="https://${SUPABASE_PROJECT_REF}.supabase.co"
+
+          # 1. Cloudflare, read only: the token may read the Worker, and the Worker exists (Wrangler
+          # would otherwise offer to create an empty one). The answer holds the Worker's plain
+          # vars and binding names, never a secret's value; only the status is printed.
+          read_worker() {
+            curl -sS --connect-timeout 10 --max-time 30 -o "$work/worker.json" -w '%{http_code}' \
+              -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" "$settings"
+          }
+          status="$(read_worker)"
+          case "$status" in
+            200) ;;
+            401|403) echo "::error::Cloudflare answered $status reading ${WORKER_NAME}: the token lacks the permission. $needs"; exit 1 ;;
+            404) echo "::error::Cloudflare has no Worker ${WORKER_NAME} in this account (404). Deploy it first; nothing was changed."; exit 1 ;;
+            *) echo "::error::Cloudflare answered $status reading ${WORKER_NAME}; nothing was changed."; exit 1 ;;
+          esac
+
+          # 2. Supabase, read only: the keys' names and ids (reveal off, so no key is in the answer).
+          status="$(curl -sS --connect-timeout 10 --max-time 30 -o "$work/keys.json" -w '%{http_code}' \
+            -H "Authorization: Bearer ${SUPABASE_ACCESS_TOKEN}" "${keys}?reveal=false")"
+          if [ "$status" != "200" ]; then
+            echo "::error::Supabase answered $status listing the project's API keys; nothing was changed. SUPABASE_ACCESS_TOKEN in staging-infra must be able to read and write the staging project's API keys (a fine-grained token needs the secrets read and write scopes)."
+            exit 1
+          fi
+          ids="$(jq -r --arg name "$KEY_NAME" '.[] | select(.type == "secret" and .name == $name) | .id' "$work/keys.json")"
+          count="$(printf '%s' "$ids" | grep -c . || true)"
+          if [ "$count" -gt 1 ]; then
+            echo "::error::Supabase holds $count secret keys named ${KEY_NAME}; nothing was changed. Delete the extra ones in the dashboard (Project Settings, API Keys) and run this again."
+            exit 1
+          fi
+          if [ "$count" = "1" ] && ! [[ "$ids" =~ ^[0-9a-fA-F-]{36}$ ]]; then
+            echo "::error::Supabase's answer carried no usable id for ${KEY_NAME}; nothing was changed."; exit 1
+          fi
+
+          # 3. The key, before anything waits, so a Supabase token that cannot make or reveal one
+          # stops the run while the Worker is still untouched. From here on the answers hold the
+          # key: they stay in memory, never in a file.
+          call() { # call <method> <address> [curl options]: prints the body, then the status on its own line
+            curl -sS --connect-timeout 10 --max-time 30 -w '\n%{http_code}' -X "$1" \
+              -H "Authorization: Bearer ${SUPABASE_ACCESS_TOKEN}" "${@:3}" "$2"
+          }
+          if [ "$ROTATE" = "true" ] && [ "$count" = "1" ]; then
+            answer="$(call DELETE "${keys}/${ids}")"
+            if [ "${answer##*$'\n'}" != "200" ]; then echo "::error::Supabase answered ${answer##*$'\n'} deleting the old key; the Worker's secret was not changed."; exit 1; fi
+            echo "Deleted the old key in Supabase. Until this run ends the Worker holds a dead key."
+            count=0
+          fi
+          if [ "$count" = "0" ]; then
+            # The body Supabase's own dashboard and platform guide send for a secret key.
+            answer="$(jq -n --arg name "$KEY_NAME" '{type: "secret", name: $name, description: "vendor-service on staging: two Auth admin calls (D-206)", secret_jwt_template: {role: "service_role"}}' \
+              | call POST "${keys}?reveal=true" -H 'content-type: application/json' --data-binary @-)"
+            want="201 200" did="made"
+          else
+            answer="$(call GET "${keys}/${ids}?reveal=true")"
+            want="200" did="read again (not new)"
+          fi
+          status="${answer##*$'\n'}"
+          case " $want " in
+            *" $status "*) ;;
+            *) answer=""
+              echo "::error::Supabase answered $status making or reading the key; the Worker's secret was not changed. SUPABASE_ACCESS_TOKEN must be able to write and reveal the project's API keys."
+              exit 1 ;;
+          esac
+          KEY="$(printf '%s' "${answer%$'\n'*}" | jq -r 'select(.type == "secret") | .api_key // empty')"
+          answer=""
+          if [ -n "$KEY" ]; then echo "::add-mask::${KEY}"; fi
+          # The shape vendor-service's start-up check takes (src/config.ts); another shape would
+          # make it refuse to serve.
+          if ! [[ "$KEY" =~ ^sb_secret_[A-Za-z0-9_-]{8,200}$ ]]; then
+            echo "::error::Supabase's answer carried no key of the shape sb_secret_...; the Worker's secret was not changed."
+            exit 1
+          fi
+          echo "The key ${KEY_NAME} was ${did}. The Worker is untouched so far."
+
+          # 4. The var must be live before the secret: either one alone and the Worker refuses to
+          # serve. Wait for the deploy that brings it. Only a refusal of the token or a missing
+          # Worker stops the wait; any other answer, or none, is tried again.
+          has_var() {
+            jq -e --arg url "$url" 'any(.result.bindings[]?; .type == "plain_text" and .name == "SUPABASE_URL" and .text == $url)' "$work/worker.json" >/dev/null 2>&1
+          }
+          tries=0 cf=200
+          until [ "$cf" = "200" ] && has_var; do
+            tries=$((tries + 1))
+            if [ "$tries" -gt 120 ]; then
+              echo "::error::${WORKER_NAME} has no var SUPABASE_URL for this project after 20 minutes (last answer from Cloudflare: $cf); the Worker's secret was not changed. Merge the change that adds the var (Deploy staging then deploys it) and run this again: it reads the same key."
+              exit 1
+            fi
+            if [ "$tries" = "1" ]; then echo "Waiting for a deploy to bring the var SUPABASE_URL: merge the change that adds it now."; fi
+            sleep 10
+            cf="$(read_worker || true)"
+            case "$cf" in
+              200) ;;
+              401|403|404) echo "::error::Cloudflare answered $cf reading ${WORKER_NAME} again; the Worker's secret was not changed."; exit 1 ;;
+              *) echo "Cloudflare answered ${cf:-nothing} (try $tries); trying again." ;;
+            esac
+          done
+
+          # 5. Into the Worker, piped (never an argument). Setting a secret deploys at once.
+          # Wrangler is not given the Supabase token.
+          if ! printf '%s' "$KEY" | env -u SUPABASE_ACCESS_TOKEN pnpm exec wrangler secret put SUPABASE_SECRET_KEY --env staging; then
+            echo "::error::The secret was not set. If the Worker had no SUPABASE_SECRET_KEY before, it refuses to serve until this succeeds. If the lines above say Authentication error (code 10000), the token can read Workers but not change them: $needs Otherwise run this again: it reads the same key and sets it."
+            exit 1
+          fi
+          KEY=""
+
+          # 6. The Worker's secret names (names only; Cloudflare never gives a value back).
+          names="$(env -u SUPABASE_ACCESS_TOKEN pnpm exec wrangler secret list --env staging)"
+          printf '%s\n' "$names"
+          if ! printf '%s' "$names" | grep -q '"SUPABASE_SECRET_KEY"'; then
+            echo "::error::SUPABASE_SECRET_KEY is not among the Worker's secrets."; exit 1
+          fi
