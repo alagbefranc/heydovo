@@ -9,9 +9,11 @@ import { checkBuildStamp, stampMismatchResponse } from "./build-stamp";
 import {
   ACCESS_MAX_AGE_S,
   COOKIES,
+  ENROL_MAX_AGE_S,
   PENDING_MAX_AGE_S,
   SEEN_MAX_AGE_S,
   clearCookie,
+  hasNoStore,
   idleDeadline,
   isAal2,
   readCookies,
@@ -28,6 +30,14 @@ import { type AuthCode, type SupabaseAuth, type Tokens, createAuth } from "./sup
  * - `/auth/sign-in`, `/auth/verify`, `/auth/sign-out`: Supabase Auth by fetch (src/worker/
  *   supabase-auth.ts). The tokens go only into the `__Host-` cookies (src/worker/session.ts); an
  *   AAL1 token never becomes a session (docs/AUTH.md §3).
+ * - Sign-up (D-023, D-203): `/auth/sign-up` (email, password, Turnstile; Supabase emails a 6-digit
+ *   code), `/auth/sign-up/resend`, `/auth/sign-up/confirm` (the code; the password is set again
+ *   under the new session, so an address someone else signed up first never keeps their
+ *   password), then `/auth/enrol/start` and `/auth/enrol/verify` (the authenticator app: the first
+ *   right code makes the AAL2 session). Every answer is the same whether or not the address has
+ *   an account. Between the code and the authenticator the AAL1 tokens live in the enrol cookie,
+ *   which `/api/*` never reads. A sign-in with no authenticator goes on to set one up only when
+ *   the account belongs to no store.
  * - `/api/<service>/<method>`, only the routes in API_ROUTES: the access token from the cookie (or a
  *   fresh one from the refresh token) as `Authorization: Bearer`, through the API_GATEWAY service
  *   binding. The browser's cookies never reach the gateway.
@@ -65,9 +75,12 @@ export interface PortalEnv {
   SUPABASE_PUBLISHABLE_KEY?: unknown;
   /** Every `/auth/*` request, per client IP. */
   VP_AUTH_IP_LIMIT?: RateLimit;
-  /** Sign-in, per account (SHA-256 of the email). */
+  /** Sign-in and sign-up, per account (SHA-256 of the email). */
   VP_AUTH_ACCOUNT_LIMIT?: RateLimit;
-  /** Code attempts, per pending session. */
+  /**
+   * Code attempts, per pending session (sign-in, the authenticator set-up) or per account (the
+   * emailed code); and sign-up's emails, per client IP (`send|…`). 5 a minute each.
+   */
   VP_AUTH_CODE_LIMIT?: RateLimit;
 }
 
@@ -119,7 +132,23 @@ const TURNSTILE_HEADER = "x-turnstile-token";
 
 const LANGS = ["en", "fr"] as const;
 type Lang = (typeof LANGS)[number];
-const AUTH_PATHS = new Set(["/auth/sign-in", "/auth/verify", "/auth/sign-out"]);
+const AUTH_PATHS = new Set([
+  "/auth/sign-in",
+  "/auth/verify",
+  "/auth/sign-out",
+  "/auth/sign-up",
+  "/auth/sign-up/confirm",
+  "/auth/sign-up/resend",
+  "/auth/enrol/start",
+  "/auth/enrol/verify",
+]);
+/** docs/AUTH.md §3: at least 12 characters, no symbol rules; Supabase checks it too. */
+const MIN_PASSWORD_CHARS = 12;
+/** Supabase keeps 72 bytes of a password (bcrypt) and refuses a longer one. */
+const MAX_PASSWORD_BYTES = 72;
+const utf8Length = (text: string): number => new TextEncoder().encode(text).length;
+/** Enough of an address to be worth sending to Supabase, which decides the rest. */
+const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 /** A token this close to expiry is refreshed before it is sent. */
 const REFRESH_EARLY_S = 60;
 const MAX_BODY_BYTES = 16 * 1024;
@@ -131,6 +160,7 @@ const STATUS: Readonly<
     | "NOT_FOUND"
     | "VALIDATION_FAILED"
     | "TWO_FACTOR_REQUIRED"
+    | "PASSWORD_NOT_SET"
     | "TOO_MANY_CODES",
     number
   >
@@ -138,6 +168,9 @@ const STATUS: Readonly<
   INVALID_CREDENTIALS: 401,
   CODE_INVALID: 400,
   CAPTCHA_FAILED: 400,
+  WEAK_PASSWORD: 400,
+  EMAIL_INVALID: 400,
+  PASSWORD_NOT_SET: 503,
   RATE_LIMITED: 429,
   SESSION_INVALID: 401,
   UNAVAILABLE: 503,
@@ -163,7 +196,9 @@ function okResponse(body: unknown, cookies: string[]): Response {
   return res;
 }
 
-const ALL_CLEARED = [COOKIES.access, COOKIES.refresh, COOKIES.pending].map(clearCookie);
+const ALL_CLEARED = [COOKIES.access, COOKIES.refresh, COOKIES.pending, COOKIES.enrol].map(
+  clearCookie,
+);
 
 function sessionCookies(tokens: Tokens): string[] {
   return [
@@ -328,6 +363,11 @@ interface Pending {
   f: string;
   /** Wrong codes so far. */
   n?: number;
+  /**
+   * Sign-up only: the address (its hash) whose emailed code was accepted but whose password is
+   * not set yet. Until it is, this session opens nothing but another try at setting it.
+   */
+  w?: string;
 }
 
 function packPending(p: Pending): string {
@@ -339,9 +379,16 @@ function unpackPending(value: string | undefined): Pending | undefined {
   try {
     const p: unknown = JSON.parse(atob(value.replace(/-/g, "+").replace(/_/g, "/")));
     if (typeof p !== "object" || p === null) return undefined;
-    const { a, r, f, n } = p as Record<string, unknown>;
+    const { a, r, f, n, w } = p as Record<string, unknown>;
     if (typeof a !== "string" || typeof r !== "string" || typeof f !== "string") return undefined;
-    return typeof n === "number" && Number.isInteger(n) && n >= 0 ? { a, r, f, n } : { a, r, f };
+    return {
+      a,
+      r,
+      f,
+      ...(typeof n === "number" && Number.isInteger(n) && n >= 0 ? { n } : {}),
+      // Anything there at all counts as "waiting": an odd value never opens the next step.
+      ...(w === undefined ? {} : { w: typeof w === "string" ? w : "?" }),
+    };
   } catch {
     return undefined;
   }
@@ -377,7 +424,16 @@ async function signIn(request: Request, env: PortalEnv): Promise<Response> {
     return errorResponse(factor.code === "SESSION_INVALID" ? "UNAVAILABLE" : factor.code);
   }
   if (factor.factorId === undefined) {
-    // No authenticator: the password alone never opens the portal (AAL1 refused).
+    if (hasNoStore(signedIn.accessToken)) {
+      // A sign-up left before its authenticator was set up (the email is confirmed: Supabase
+      // refuses the password otherwise): on to that step. Still no session (D-203).
+      return okResponse({ next: "enrol" }, [
+        enrolCookie({ a: signedIn.accessToken, r: signedIn.refreshToken, f: "" }),
+        clearCookie(COOKIES.pending),
+      ]);
+    }
+    // No authenticator on an account that has a store: the password alone never opens the portal
+    // (AAL1 refused), and only support resets a store's authenticator (docs/AUTH.md §3).
     await auth.logout(signedIn.accessToken);
     return errorResponse("TWO_FACTOR_REQUIRED", [clearCookie(COOKIES.pending)]);
   }
@@ -389,14 +445,177 @@ async function signIn(request: Request, env: PortalEnv): Promise<Response> {
   return okResponse({ next: "code" }, [setCookie(COOKIES.pending, pending, PENDING_MAX_AGE_S)]);
 }
 
-async function verify(
+const enrolCookie = (p: Pending): string =>
+  setCookie(COOKIES.enrol, packPending(p), ENROL_MAX_AGE_S);
+
+/** The email as Supabase keys it, or undefined when it is not shaped like one. */
+function emailOf(value: unknown): string | undefined {
+  const email = str(value, 320)?.trim().toLowerCase();
+  return email !== undefined && EMAIL_SHAPE.test(email) ? email : undefined;
+}
+
+/**
+ * Sign-up's emails (the first code and each new one), 5 a minute per client IP on top of the
+ * per-email limit: one visitor cannot spend the project's email allowance on many addresses.
+ */
+async function sendRefusal(request: Request, env: PortalEnv): Promise<AuthCode | undefined> {
+  if (env.VP_AUTH_CODE_LIMIT === undefined) return "UNAVAILABLE";
+  const ip = clientIpKey(request);
+  return ip === undefined ? undefined : limited(env.VP_AUTH_CODE_LIMIT, `send|${ip}`);
+}
+
+/**
+ * Step 1 of sign-up (D-023): Supabase makes the account and emails the code. The answer is the
+ * same whether the address is new, waiting on its code, or already has an account (then Supabase
+ * sends nothing): the page goes on to the code step either way.
+ */
+async function signUp(request: Request, env: PortalEnv): Promise<Response> {
+  const body = await readJson(request);
+  const password = str(body?.["password"], 1024);
+  const captcha = str(body?.["turnstileToken"], 4096);
+  if (str(body?.["email"], 320) === undefined || password === undefined || captcha === undefined) {
+    return errorResponse("VALIDATION_FAILED");
+  }
+  const email = emailOf(body?.["email"]);
+  if (email === undefined) return errorResponse("EMAIL_INVALID");
+  // Checked here so the page hears early; it is sent to Supabase only with the emailed code.
+  if (password.length < MIN_PASSWORD_CHARS || utf8Length(password) > MAX_PASSWORD_BYTES) {
+    return errorResponse("WEAK_PASSWORD");
+  }
+  const auth = authFor(env);
+  if (auth === undefined) return errorResponse("UNAVAILABLE");
+  const refused =
+    (await limited(env.VP_AUTH_ACCOUNT_LIMIT, await accountKey(email))) ??
+    (await sendRefusal(request, env));
+  if (refused !== undefined) return errorResponse(refused);
+  const made = await auth.signUp(email, captcha);
+  if (!made.ok) return errorResponse(made.code);
+  logUnsent("/auth/sign-up", made.unsent);
+  return okResponse({ next: "code" }, []);
+}
+
+/** A code that was not sent though the page is told it was (no enumeration): for the operators. */
+function logUnsent(route: string, reason: string | undefined): void {
+  if (reason !== undefined) log({ event: "auth_code_unsent", route, reason });
+}
+
+/** Another code for a sign-up waiting on one; the same answer for any address. */
+async function resendCode(request: Request, env: PortalEnv): Promise<Response> {
+  const body = await readJson(request);
+  const email = emailOf(body?.["email"]);
+  const captcha = str(body?.["turnstileToken"], 4096);
+  if (email === undefined || captcha === undefined) return errorResponse("VALIDATION_FAILED");
+  const auth = authFor(env);
+  if (auth === undefined) return errorResponse("UNAVAILABLE");
+  const refused =
+    (await limited(env.VP_AUTH_ACCOUNT_LIMIT, await accountKey(email))) ??
+    (await sendRefusal(request, env));
+  if (refused !== undefined) return errorResponse(refused);
+  const sent = await auth.resend(email, captcha);
+  if (!sent.ok) return errorResponse(sent.code);
+  logUnsent("/auth/sign-up/resend", sent.unsent);
+  return okResponse({ ok: true }, []);
+}
+
+/**
+ * Step 2 of sign-up: the emailed code. A right one confirms the address and starts an AAL1
+ * session, under which the password is set to the one this person typed: Supabase keeps the
+ * FIRST password given for an address until it is confirmed, so without this, someone who signed
+ * an address up before its owner would know the owner's password (D-203). Then only the enrol
+ * cookie: the portal opens after the authenticator step.
+ */
+async function confirmSignUp(
   request: Request,
   env: PortalEnv,
   cookies: Map<string, string>,
 ): Promise<Response> {
-  const pending = unpackPending(cookies.get(COOKIES.pending));
-  if (pending === undefined)
-    return errorResponse("SESSION_INVALID", [clearCookie(COOKIES.pending)]);
+  const body = await readJson(request);
+  const email = emailOf(body?.["email"]);
+  const password = str(body?.["password"], 1024);
+  const code = body?.["code"];
+  if (email === undefined || password === undefined) return errorResponse("VALIDATION_FAILED");
+  if (typeof code !== "string" || !/^\d{6}$/.test(code)) return errorResponse("CODE_INVALID");
+  if (password.length < MIN_PASSWORD_CHARS || utf8Length(password) > MAX_PASSWORD_BYTES) {
+    return errorResponse("WEAK_PASSWORD");
+  }
+  const auth = authFor(env);
+  if (auth === undefined) return errorResponse("UNAVAILABLE");
+  const account = await accountKey(email);
+  const refused =
+    (await limited(env.VP_AUTH_ACCOUNT_LIMIT, account)) ??
+    (await limited(env.VP_AUTH_CODE_LIMIT, `signup-code|${account}`));
+  if (refused !== undefined) return errorResponse(refused);
+  // A code already accepted for this address on this browser, its password still to set (an
+  // earlier try failed there, or Supabase refused that password): the code is spent, so the
+  // session it gave is used again.
+  const waiting = unpackPending(cookies.get(COOKIES.enrol));
+  let session: { a: string; r: string };
+  if (waiting?.w === account) session = { a: waiting.a, r: waiting.r };
+  else {
+    const confirmed = await auth.confirmEmail(email, code);
+    if (!confirmed.ok) return errorResponse(confirmed.code);
+    session = { a: confirmed.accessToken, r: confirmed.refreshToken };
+  }
+  let set = await auth.setPassword(session.a, password);
+  if (!set.ok && set.code === "UNAVAILABLE") set = await auth.setPassword(session.a, password);
+  if (set.ok) return okResponse({ next: "enrol" }, [enrolCookie({ ...session, f: "" })]);
+  if (set.code === "SESSION_INVALID")
+    return errorResponse("UNAVAILABLE", [clearCookie(COOKIES.enrol)]);
+  // The address is proven and its password is still the one nobody knows (`signUp`): the session
+  // waits in the cookie, good only for setting the password, for 15 minutes.
+  return errorResponse(set.code === "WEAK_PASSWORD" ? "WEAK_PASSWORD" : "PASSWORD_NOT_SET", [
+    enrolCookie({ ...session, f: "", w: account }),
+  ]);
+}
+
+/**
+ * Step 3 of sign-up: a new authenticator factor for the AAL1 session in the enrol cookie. The key
+ * and Supabase's QR picture go to the page once (no-store); a factor left unfinished by an
+ * earlier visit is removed first. An account that already has an authenticator gets nothing.
+ */
+async function enrolStart(env: PortalEnv, cookies: Map<string, string>): Promise<Response> {
+  const pending = unpackPending(cookies.get(COOKIES.enrol));
+  // Only an account with no store sets up its first authenticator by itself (`signIn` decides
+  // the same), and only once its password is its own.
+  if (pending === undefined || !hasNoStore(pending.a)) {
+    return errorResponse("SESSION_INVALID", [clearCookie(COOKIES.enrol)]);
+  }
+  if (pending.w !== undefined) return errorResponse("SESSION_INVALID");
+  const auth = authFor(env);
+  if (auth === undefined) return errorResponse("UNAVAILABLE");
+  const has = await auth.factors(pending.a);
+  if (!has.ok) {
+    const keep = has.code === "UNAVAILABLE" || has.code === "RATE_LIMITED";
+    return errorResponse(has.code, keep ? [] : [clearCookie(COOKIES.enrol)]);
+  }
+  if (has.factorId !== undefined) {
+    await auth.logout(pending.a);
+    return errorResponse("SESSION_INVALID", [clearCookie(COOKIES.enrol)]);
+  }
+  for (const id of has.unverified.slice(0, 10)) await auth.unenrol(pending.a, id);
+  const made = await auth.enrol(pending.a);
+  if (!made.ok) return errorResponse(made.code === "SESSION_INVALID" ? "UNAVAILABLE" : made.code);
+  return okResponse({ secret: made.secret, uri: made.uri, qr: made.qr }, [
+    enrolCookie({ a: pending.a, r: pending.r, f: made.factorId }),
+  ]);
+}
+
+/**
+ * The code step of sign-in (`step: "pending"`) and of the authenticator set-up (`"enrol"`): the
+ * same checks, limits and 5-code cap, on that step's own cookie.
+ */
+async function verify(
+  request: Request,
+  env: PortalEnv,
+  cookies: Map<string, string>,
+  step: "pending" | "enrol" = "pending",
+): Promise<Response> {
+  const name = COOKIES[step];
+  const maxAge = step === "enrol" ? ENROL_MAX_AGE_S : PENDING_MAX_AGE_S;
+  const pending = unpackPending(cookies.get(name));
+  // An enrolment not started yet has no factor to check a code against.
+  if (pending === undefined || pending.f === "" || pending.w !== undefined)
+    return errorResponse("SESSION_INVALID", pending === undefined ? [clearCookie(name)] : []);
   const body = await readJson(request);
   const code = body?.["code"];
   if (typeof code !== "string" || !/^\d{6}$/.test(code)) return errorResponse("CODE_INVALID");
@@ -405,7 +624,7 @@ async function verify(
   const tooMany = async (): Promise<Response> => {
     // The pending session ends at Supabase too, so a kept copy of the cookie is worth nothing.
     await auth.logout(pending.a);
-    return errorResponse("TOO_MANY_CODES", [clearCookie(COOKIES.pending)]);
+    return errorResponse("TOO_MANY_CODES", [clearCookie(name)]);
   };
   const refused = await limited(
     env.VP_AUTH_CODE_LIMIT,
@@ -419,19 +638,19 @@ async function verify(
       const tries = (pending.n ?? 0) + 1;
       if (tries >= MAX_CODE_TRIES) return tooMany();
       return errorResponse("CODE_INVALID", [
-        setCookie(COOKIES.pending, packPending({ ...pending, n: tries }), PENDING_MAX_AGE_S),
+        setCookie(name, packPending({ ...pending, n: tries }), maxAge),
       ]);
     }
     const keep = verified.code === "UNAVAILABLE" || verified.code === "RATE_LIMITED";
-    return errorResponse(verified.code, keep ? [] : [clearCookie(COOKIES.pending)]);
+    return errorResponse(verified.code, keep ? [] : [clearCookie(name)]);
   }
   if (!isAal2(verified.accessToken)) {
-    return errorResponse("TWO_FACTOR_REQUIRED", [clearCookie(COOKIES.pending)]);
+    return errorResponse("TWO_FACTOR_REQUIRED", [clearCookie(name)]);
   }
   return okResponse({ ok: true }, [
     ...sessionCookies(verified),
     setCookie(COOKIES.seen, "1", SEEN_MAX_AGE_S),
-    clearCookie(COOKIES.pending),
+    clearCookie(name),
   ]);
 }
 
@@ -446,8 +665,10 @@ async function signOut(env: PortalEnv, cookies: Map<string, string>): Promise<Re
   const auth = authFor(env);
   if (auth === undefined) return errorResponse("UNAVAILABLE", SIGNED_OUT);
   let reached = true;
-  const pending = unpackPending(cookies.get(COOKIES.pending));
-  if (pending !== undefined) reached = await auth.logout(pending.a);
+  for (const name of [COOKIES.pending, COOKIES.enrol]) {
+    const pending = unpackPending(cookies.get(name));
+    if (pending !== undefined) reached = (await auth.logout(pending.a)) && reached;
+  }
   const access = cookies.get(COOKIES.access);
   const refresh = readRefresh(cookies.get(COOKIES.refresh));
   let token = access !== undefined && fresh(access) ? access : undefined;
@@ -585,9 +806,11 @@ function pageRedirect(request: Request, cookies: Map<string, string>): Response 
   if (crossSiteArrival(request, cookies)) return bouncePage();
   const signedIn = readRefresh(cookies.get(COOKIES.refresh)) !== undefined;
   const page = rest.join("/");
-  if (page === "sign-in") return signedIn ? redirect(`/${lang}`) : undefined;
+  if (page === "sign-in" || page === "sign-up") return signedIn ? redirect(`/${lang}`) : undefined;
   if (page === "sign-in/2fa")
     return cookies.has(COOKIES.pending) ? undefined : redirect(`/${lang}/sign-in`);
+  if (page === "sign-up/authenticator")
+    return cookies.has(COOKIES.enrol) ? undefined : redirect(`/${lang}/sign-in`);
   if (!signedIn) {
     return redirect(cookies.has(COOKIES.seen) ? `/${lang}/sign-in?r=idle` : `/${lang}/sign-in`);
   }
@@ -607,6 +830,11 @@ async function authRoute(
   }
   if (pathname === "/auth/sign-in") return signIn(request, env);
   if (pathname === "/auth/verify") return verify(request, env, cookies);
+  if (pathname === "/auth/sign-up") return signUp(request, env);
+  if (pathname === "/auth/sign-up/resend") return resendCode(request, env);
+  if (pathname === "/auth/sign-up/confirm") return confirmSignUp(request, env, cookies);
+  if (pathname === "/auth/enrol/start") return enrolStart(env, cookies);
+  if (pathname === "/auth/enrol/verify") return verify(request, env, cookies, "enrol");
   return signOut(env, cookies);
 }
 

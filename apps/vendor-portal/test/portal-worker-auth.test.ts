@@ -535,3 +535,541 @@ describe("the client IP key", () => {
     expect(keyOf("203.0.113.7", false)).toBeUndefined();
   });
 });
+
+/**
+ * Sign-up (D-023, D-203): the account, the emailed code, the authenticator. Supabase Auth is
+ * scripted as above; the same paths run on the real Supabase Auth in e2e-real/sign-up.spec.ts.
+ */
+const PASSWORD = "a-long-made-up-password";
+const signUpBody = { email: "new@example.com", password: PASSWORD, turnstileToken: "t" };
+const confirmBody = { email: "new@example.com", password: PASSWORD, code: "123456" };
+const AUTH_ROUTES = [
+  "/auth/sign-up",
+  "/auth/sign-up/confirm",
+  "/auth/sign-up/resend",
+  "/auth/enrol/start",
+  "/auth/enrol/verify",
+];
+
+function enrolCookie(a: string, f = "", n?: number): string {
+  const value = Buffer.from(
+    JSON.stringify({ a, r: "rt-enrol", f, ...(n === undefined ? {} : { n }) }),
+  ).toString("base64url");
+  return `${COOKIES.enrol}=${value}`;
+}
+const unpack = (value: string | undefined) =>
+  JSON.parse(Buffer.from(value ?? "", "base64url").toString()) as Record<string, unknown>;
+const supabaseCalls = () => calls.map((c) => c.path);
+const codeOf = async (r: Response) => (await errorOf(r)).code;
+
+describe("sign-up: creating the account (D-023)", () => {
+  it("sends the email and Turnstile token to Supabase, never the typed password, and goes on to the code", async () => {
+    answers["/signup"] = () => Response.json({ id: "u1", email: "new@example.com" });
+    const res = await post("/auth/sign-up", signUpBody);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ next: "code" });
+    expect(setCookies(res)).toEqual([]);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.path).toBe("/signup");
+    const sent = JSON.parse(calls[0]?.body ?? "{}") as Record<string, unknown>;
+    expect(sent).toEqual({
+      email: "new@example.com",
+      password: expect.any(String) as string,
+      gotrue_meta_security: { captcha_token: "t" },
+    });
+    // Supabase keeps the first password given for an unconfirmed address: it is one nobody
+    // knows, new each time, so no one who signs an address up first holds its password (D-203).
+    const first = String(sent["password"]);
+    expect(first).not.toBe(PASSWORD);
+    expect(first.length).toBeGreaterThanOrEqual(40);
+    expect(new TextEncoder().encode(first).length).toBeLessThanOrEqual(72);
+    await post("/auth/sign-up", { ...signUpBody, email: "other@example.com" });
+    expect((JSON.parse(calls[1]?.body ?? "{}") as { password: string }).password).not.toBe(first);
+  });
+
+  it("answers the same for an address that already has an account (no enumeration)", async () => {
+    answers["/signup"] = () => Response.json({ id: "u1", email: "new@example.com" });
+    const fresh = await post("/auth/sign-up", signUpBody);
+    const seen = [fresh.status, await fresh.text(), setCookies(fresh)];
+    for (const existing of [
+      // Supabase's own answer with "Confirm email" on: a made-up user, no email sent.
+      () => Response.json({ id: "made-up", email: "new@example.com", identities: [] }),
+      // Its answer were "Confirm email" ever off: still not told apart here.
+      () => Response.json({ error_code: "user_already_exists" }, { status: 422 }),
+      // A sign-up waiting on its code, asked again within Supabase's minute.
+      () => Response.json({ error_code: "over_email_send_rate_limit" }, { status: 429 }),
+    ]) {
+      answers["/signup"] = existing;
+      const res = await post("/auth/sign-up", signUpBody);
+      expect([res.status, await res.text(), setCookies(res)]).toEqual(seen);
+    }
+  });
+
+  it("refuses a missing field, a malformed email and a short password before Supabase", async () => {
+    const cases: [object, string][] = [
+      [{ email: "new@example.com", password: PASSWORD }, "VALIDATION_FAILED"],
+      [{ ...signUpBody, email: "not-an-email" }, "EMAIL_INVALID"],
+      [{ ...signUpBody, password: "11-chars-xx" }, "WEAK_PASSWORD"],
+    ];
+    for (const [body, code] of cases) {
+      const res = await post("/auth/sign-up", body);
+      expect(res.status).toBe(400);
+      expect(await codeOf(res)).toBe(code);
+    }
+    expect(calls).toEqual([]);
+  });
+
+  it("a send that failed answers as a send that worked: only a new address can fail one (no enumeration)", async () => {
+    env.VP_AUTH_CODE_LIMIT = new Limiter(100);
+    // The mailer down, or Supabase's built-in mailer refusing an address outside the team: an
+    // address with an account never meets these, so they must not show.
+    for (const [status, error_code] of [
+      [500, "unexpected_failure"],
+      [400, "email_address_not_authorized"],
+    ] as const) {
+      answers["/signup"] = () => Response.json({ error_code }, { status });
+      const res = await post("/auth/sign-up", {
+        ...signUpBody,
+        email: `${error_code}@example.com`,
+      });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ next: "code" });
+      answers["/resend"] = () => Response.json({ error_code }, { status });
+      const again = await post("/auth/sign-up/resend", {
+        email: `${error_code}@example.com`,
+        turnstileToken: "t",
+      });
+      expect(again.status).toBe(200);
+    }
+  });
+
+  it("maps the refusals that do not depend on the address: Turnstile, its shape, a rate limit, sign-ups off", async () => {
+    const cases: [number, string, string, number][] = [
+      [400, "captcha_failed", "CAPTCHA_FAILED", 400],
+      [400, "email_address_invalid", "EMAIL_INVALID", 400],
+      [429, "over_request_rate_limit", "RATE_LIMITED", 429],
+      [422, "signup_disabled", "UNAVAILABLE", 503],
+      [422, "email_provider_disabled", "UNAVAILABLE", 503],
+      // The password sent is ours: Supabase refusing it is a set-up fault, not the person's.
+      [422, "weak_password", "UNAVAILABLE", 503],
+    ];
+    env.VP_AUTH_CODE_LIMIT = new Limiter(100);
+    for (const [status, error_code, code, answered] of cases) {
+      answers["/signup"] = () => Response.json({ error_code }, { status });
+      const res = await post("/auth/sign-up", {
+        ...signUpBody,
+        email: `${error_code}@example.com`,
+      });
+      expect(res.status).toBe(answered);
+      expect(await codeOf(res)).toBe(code);
+    }
+  });
+
+  it("never takes a session from sign-up: were 'Confirm email' off, it ends it and refuses", async () => {
+    const aal1 = token("aal1", "a1111111-1111-4111-8111-111111111111");
+    answers["/signup"] = () => Response.json({ access_token: aal1, refresh_token: "rt" });
+    const res = await post("/auth/sign-up", signUpBody);
+    expect(res.status).toBe(503);
+    expect(setCookies(res)).toEqual([]);
+    expect(calls.at(-1)).toMatchObject({ path: "/logout?scope=local", auth: `Bearer ${aal1}` });
+  });
+
+  it("counts sign-up per IP, per email (a hash) and per IP for emails sent", async () => {
+    await post("/auth/sign-up", { ...signUpBody, email: " New@Example.com" });
+    expect(env.VP_AUTH_IP_LIMIT.keys).toEqual(["ip|203.0.113.7"]);
+    expect(env.VP_AUTH_ACCOUNT_LIMIT.keys[0]).toMatch(/^account\|[0-9a-f]{64}$/);
+    expect(env.VP_AUTH_CODE_LIMIT.keys).toEqual(["send|ip|203.0.113.7"]);
+    env.VP_AUTH_ACCOUNT_LIMIT = new Limiter(0);
+    const before = calls.length;
+    const byEmail = await post("/auth/sign-up", signUpBody);
+    expect(byEmail.status).toBe(429);
+    env.VP_AUTH_ACCOUNT_LIMIT = new Limiter(10);
+    env.VP_AUTH_CODE_LIMIT = new Limiter(0);
+    const bySends = await post("/auth/sign-up", signUpBody);
+    expect(bySends.status).toBe(429);
+    expect(await codeOf(bySends)).toBe("RATE_LIMITED");
+    expect(calls.length).toBe(before);
+  });
+
+  it("fails closed without the email or the send limiter", async () => {
+    for (const name of ["VP_AUTH_ACCOUNT_LIMIT", "VP_AUTH_CODE_LIMIT"] as const) {
+      const saved = env[name];
+      Reflect.deleteProperty(env, name);
+      for (const [path, body] of [
+        ["/auth/sign-up", signUpBody],
+        ["/auth/sign-up/resend", signUpBody],
+        ["/auth/sign-up/confirm", confirmBody],
+      ] as const) {
+        expect((await post(path, body)).status, `${name} ${path}`).toBe(503);
+      }
+      env[name] = saved;
+    }
+    expect(calls).toEqual([]);
+  });
+
+  it("refuses a cross-site POST and any GET on every sign-up route", async () => {
+    for (const path of AUTH_ROUTES) {
+      const evil = await worker.fetch(
+        new Request(`${ORIGIN}${path}`, {
+          method: "POST",
+          headers: { origin: "https://evil.example", "content-type": "application/json" },
+          body: JSON.stringify(signUpBody),
+        }),
+        env,
+        {},
+      );
+      expect(evil.status, path).toBe(403);
+      const get = await worker.fetch(new Request(`${ORIGIN}${path}`), env, {});
+      expect(get.status, path).toBe(405);
+    }
+    expect(calls).toEqual([]);
+  });
+});
+
+describe("sign-up: the emailed code", () => {
+  const aal1 = token("aal1", "b1111111-1111-4111-8111-111111111111");
+
+  it("a right code sets the password this person typed, then opens the authenticator step only", async () => {
+    answers["/verify"] = () => Response.json({ access_token: aal1, refresh_token: "rt-1" });
+    answers["/user"] = () => Response.json({ id: "u1" });
+    const res = await post("/auth/sign-up/confirm", { ...confirmBody, email: " New@Example.com " });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ next: "enrol" });
+    expect(calls.map((c) => [c.path, c.auth])).toEqual([
+      ["/verify", null],
+      // An address someone else signed up first keeps THEIR password until this call (D-203).
+      ["/user", `Bearer ${aal1}`],
+    ]);
+    expect(JSON.parse(calls[0]?.body ?? "{}")).toEqual({
+      type: "signup",
+      email: "new@example.com",
+      token: "123456",
+    });
+    expect(JSON.parse(calls[1]?.body ?? "{}")).toEqual({ password: PASSWORD });
+    // AAL1 never becomes a session: only the enrol cookie, HttpOnly, 15 minutes.
+    expect(setTo(res, COOKIES.access)).toBeUndefined();
+    expect(setTo(res, COOKIES.refresh)).toBeUndefined();
+    const cookie = setCookies(res).find((c) => c.startsWith(`${COOKIES.enrol}=`)) ?? "";
+    expect(cookie).toContain("HttpOnly; Secure; SameSite=Strict");
+    expect(cookie).toContain("Max-Age=900");
+    expect(unpack(setTo(res, COOKIES.enrol))).toEqual({ a: aal1, r: "rt-1", f: "" });
+  });
+
+  it("a password that could not be set is tried again, then kept for a retry: the proven session waits, closed", async () => {
+    answers["/verify"] = () => Response.json({ access_token: aal1, refresh_token: "rt-1" });
+    answers["/user"] = () => new Response("down", { status: 500 });
+    const res = await post("/auth/sign-up/confirm", confirmBody);
+    expect(res.status).toBe(503);
+    expect(await codeOf(res)).toBe("PASSWORD_NOT_SET");
+    expect(supabaseCalls()).toEqual(["/verify", "/user", "/user"]);
+    const kept = setTo(res, COOKIES.enrol);
+    expect(unpack(kept)).toMatchObject({ a: aal1, r: "rt-1", f: "" });
+    expect(typeof unpack(kept)["w"]).toBe("string");
+    const cookie = `${COOKIES.enrol}=${kept ?? ""}`;
+
+    // Closed until the password is set: no authenticator on a password nobody knows.
+    calls.length = 0;
+    expect((await post("/auth/enrol/start", {}, cookie)).status).toBe(401);
+    expect(calls).toEqual([]);
+
+    // The same person again (the code is spent): no second /verify, the password is set.
+    answers["/user"] = () => Response.json({ id: "u1" });
+    const again = await post("/auth/sign-up/confirm", confirmBody, cookie);
+    expect(again.status).toBe(200);
+    expect(await again.json()).toEqual({ next: "enrol" });
+    expect(calls.map((c) => [c.path, c.auth])).toEqual([["/user", `Bearer ${aal1}`]]);
+    expect(unpack(setTo(again, COOKIES.enrol))).toEqual({ a: aal1, r: "rt-1", f: "" });
+  });
+
+  it("a waiting session is used only for its own address", async () => {
+    answers["/verify"] = () => Response.json({ access_token: aal1, refresh_token: "rt-1" });
+    answers["/user"] = () => new Response("down", { status: 500 });
+    const first = await post("/auth/sign-up/confirm", confirmBody);
+    const cookie = `${COOKIES.enrol}=${setTo(first, COOKIES.enrol) ?? ""}`;
+    calls.length = 0;
+    answers["/verify"] = () => Response.json({ error_code: "otp_expired" }, { status: 403 });
+    const other = await post(
+      "/auth/sign-up/confirm",
+      { ...confirmBody, email: "someone-else@example.com" },
+      cookie,
+    );
+    expect(await codeOf(other)).toBe("CODE_INVALID");
+    expect(supabaseCalls()).toEqual(["/verify"]);
+  });
+
+  it("a password Supabase refuses after the code keeps the session for another password", async () => {
+    answers["/verify"] = () => Response.json({ access_token: aal1, refresh_token: "rt-1" });
+    answers["/user"] = () => Response.json({ error_code: "weak_password" }, { status: 422 });
+    const res = await post("/auth/sign-up/confirm", confirmBody);
+    expect(res.status).toBe(400);
+    expect(await codeOf(res)).toBe("WEAK_PASSWORD");
+    expect(typeof unpack(setTo(res, COOKIES.enrol))["w"]).toBe("string");
+    expect(supabaseCalls()).toEqual(["/verify", "/user"]);
+  });
+
+  it("refuses a password longer than Supabase keeps (72 bytes) before the code is spent", async () => {
+    for (const password of ["x".repeat(73), "é".repeat(37)]) {
+      const res = await post("/auth/sign-up/confirm", { ...confirmBody, password });
+      expect(await codeOf(res)).toBe("WEAK_PASSWORD");
+    }
+    expect(calls).toEqual([]);
+  });
+
+  it("takes 'the same password' as done", async () => {
+    answers["/verify"] = () => Response.json({ access_token: aal1, refresh_token: "rt-1" });
+    answers["/user"] = () => Response.json({ error_code: "same_password" }, { status: 422 });
+    const res = await post("/auth/sign-up/confirm", confirmBody);
+    expect(res.status).toBe(200);
+    expect(setTo(res, COOKIES.enrol)).toBeDefined();
+  });
+
+  it("ends it when Supabase no longer knows the new session", async () => {
+    answers["/verify"] = () => Response.json({ access_token: aal1, refresh_token: "rt-1" });
+    answers["/user"] = () => Response.json({ error_code: "session_not_found" }, { status: 403 });
+    const res = await post("/auth/sign-up/confirm", confirmBody);
+    expect(res.status).toBe(503);
+    expect(cleared(res, COOKIES.enrol)).toBe(true);
+  });
+
+  it("a wrong or stale code says only that, whoever the address belongs to", async () => {
+    answers["/verify"] = () => Response.json({ error_code: "otp_expired" }, { status: 403 });
+    const res = await post("/auth/sign-up/confirm", confirmBody);
+    expect(res.status).toBe(400);
+    expect(await codeOf(res)).toBe("CODE_INVALID");
+    expect(setCookies(res)).toEqual([]);
+    expect(supabaseCalls()).toEqual(["/verify"]);
+  });
+
+  it("checks the shape of the code and the password before spending the code", async () => {
+    const badCode = await post("/auth/sign-up/confirm", { ...confirmBody, code: "12345" });
+    expect(await codeOf(badCode)).toBe("CODE_INVALID");
+    const badPassword = await post("/auth/sign-up/confirm", { ...confirmBody, password: "short" });
+    expect(await codeOf(badPassword)).toBe("WEAK_PASSWORD");
+    expect(calls).toEqual([]);
+  });
+
+  it("counts code tries per email, and refuses past the limit before Supabase", async () => {
+    env.VP_AUTH_CODE_LIMIT = new Limiter(1);
+    answers["/verify"] = () => Response.json({ error_code: "otp_expired" }, { status: 403 });
+    await post("/auth/sign-up/confirm", confirmBody);
+    const res = await post("/auth/sign-up/confirm", { ...confirmBody, email: "NEW@example.com" });
+    expect(res.status).toBe(429);
+    expect(env.VP_AUTH_CODE_LIMIT.keys[0]).toMatch(/^signup-code\|account\|[0-9a-f]{64}$/);
+    expect(env.VP_AUTH_CODE_LIMIT.keys[1]).toBe(env.VP_AUTH_CODE_LIMIT.keys[0]);
+    expect(supabaseCalls()).toEqual(["/verify"]);
+  });
+
+  it("sends a new code with a Turnstile token, and answers the same for any address", async () => {
+    const body = { email: "new@example.com", turnstileToken: "t" };
+    // Supabase's answer for an address waiting on a code and for one it has never seen.
+    answers["/resend"] = () => Response.json({});
+    const first = await post("/auth/sign-up/resend", body);
+    expect(first.status).toBe(200);
+    expect(JSON.parse(calls[0]?.body ?? "{}")).toEqual({
+      type: "signup",
+      email: "new@example.com",
+      gotrue_meta_security: { captcha_token: "t" },
+    });
+    answers["/resend"] = () =>
+      Response.json({ error_code: "over_email_send_rate_limit" }, { status: 429 });
+    const second = await post("/auth/sign-up/resend", body);
+    expect([second.status, await second.text()]).toEqual([first.status, await first.text()]);
+    answers["/resend"] = () => Response.json({ error_code: "captcha_failed" }, { status: 400 });
+    expect(await codeOf(await post("/auth/sign-up/resend", body))).toBe("CAPTCHA_FAILED");
+    expect(env.VP_AUTH_CODE_LIMIT.keys).toEqual(Array(3).fill("send|ip|203.0.113.7"));
+  });
+});
+
+describe("sign-up: the authenticator app", () => {
+  const sid = "c1111111-1111-4111-8111-111111111111";
+  const aal1 = token("aal1", sid);
+  const enrolled = {
+    id: "factor-new",
+    type: "totp",
+    totp: {
+      qr_code:
+        '<svg width="21" height="21"><rect x="3" y="3" width="3" height="3" style="fill:black" /></svg>',
+      secret: "JBSWY3DPEHPK3PXP",
+      uri: "otpauth://totp/x",
+    },
+  };
+
+  it("start needs the enrol cookie", async () => {
+    const res = await post("/auth/enrol/start", {});
+    expect(res.status).toBe(401);
+    expect(calls).toEqual([]);
+  });
+
+  it("start drops a half-made factor, makes a new one and gives the page its key and QR code", async () => {
+    answers["/user"] = () =>
+      Response.json({
+        factors: [
+          { id: "old-1", factor_type: "totp", status: "unverified" },
+          { id: "phone", factor_type: "phone", status: "unverified" },
+        ],
+      });
+    answers["/factors/old-1"] = () => Response.json({ id: "old-1" });
+    answers["/factors"] = () => Response.json(enrolled);
+    const res = await post("/auth/enrol/start", {}, enrolCookie(aal1));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toContain("no-store");
+    expect(await res.json()).toEqual({
+      secret: "JBSWY3DPEHPK3PXP",
+      uri: "otpauth://totp/x",
+      qr: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 21 21" shape-rendering="crispEdges"><path d="M3 3h3v3h-3z"/></svg>',
+    });
+    expect(supabaseCalls()).toEqual(["/user", "/factors/old-1", "/factors"]);
+    expect(JSON.parse(calls[2]?.body ?? "{}")).toEqual({ factor_type: "totp", issuer: "Hey Dovo" });
+    expect(calls.every((c) => c.auth === `Bearer ${aal1}`)).toBe(true);
+    expect(unpack(setTo(res, COOKIES.enrol))).toEqual({ a: aal1, r: "rt-enrol", f: "factor-new" });
+  });
+
+  it("start refuses an account that already has an authenticator, and ends that session", async () => {
+    answers["/user"] = () =>
+      Response.json({ factors: [{ id: "v", factor_type: "totp", status: "verified" }] });
+    const res = await post("/auth/enrol/start", {}, enrolCookie(aal1));
+    expect(res.status).toBe(401);
+    expect(await codeOf(res)).toBe("SESSION_INVALID");
+    expect(cleared(res, COOKIES.enrol)).toBe(true);
+    expect(supabaseCalls()).toEqual(["/user", "/logout?scope=local"]);
+  });
+
+  it("start refuses a session whose account has a store (only sign-in decides who may set one up)", async () => {
+    const store = jwt({
+      aal: "aal1",
+      exp: now() + 3_600,
+      session_id: sid,
+      app_metadata: { vendor_ids: ["v1"], vendor_role: "owner" },
+    });
+    const res = await post("/auth/enrol/start", {}, enrolCookie(store));
+    expect(res.status).toBe(401);
+    expect(cleared(res, COOKIES.enrol)).toBe(true);
+    expect(calls).toEqual([]);
+  });
+
+  it("verify needs a started enrolment", async () => {
+    const res = await post("/auth/enrol/verify", { code: "123456" }, enrolCookie(aal1));
+    expect(res.status).toBe(401);
+    expect(calls).toEqual([]);
+  });
+
+  it("a right code makes the AAL2 session; the enrol cookie is gone", async () => {
+    const aal2 = token("aal2", sid);
+    answers["/factors/factor-new/challenge"] = () => Response.json({ id: "ch" });
+    answers["/factors/factor-new/verify"] = () =>
+      Response.json({ access_token: aal2, refresh_token: "rt-2" });
+    const res = await post(
+      "/auth/enrol/verify",
+      { code: "123456" },
+      enrolCookie(aal1, "factor-new"),
+    );
+    expect(res.status).toBe(200);
+    expect(setTo(res, COOKIES.access)).toBe(aal2);
+    expect(refreshTokenIn(res)).toBe("rt-2");
+    expect(setTo(res, COOKIES.seen)).toBe("1");
+    expect(cleared(res, COOKIES.enrol)).toBe(true);
+    expect(env.VP_AUTH_CODE_LIMIT.keys).toEqual([`code|${sid}`]);
+  });
+
+  it("an answer that is not AAL2 opens nothing", async () => {
+    answers["/factors/factor-new/challenge"] = () => Response.json({ id: "ch" });
+    answers["/factors/factor-new/verify"] = () =>
+      Response.json({ access_token: aal1, refresh_token: "rt-2" });
+    const res = await post(
+      "/auth/enrol/verify",
+      { code: "123456" },
+      enrolCookie(aal1, "factor-new"),
+    );
+    expect(await codeOf(res)).toBe("TWO_FACTOR_REQUIRED");
+    expect(setTo(res, COOKIES.access)).toBeUndefined();
+  });
+
+  it("counts wrong codes in the enrol cookie; the fifth ends the session at Supabase", async () => {
+    answers["/factors/"] = () =>
+      Response.json({ error_code: "mfa_verification_failed" }, { status: 422 });
+    const wrong = await post("/auth/enrol/verify", { code: "000000" }, enrolCookie(aal1, "f1"));
+    expect(await codeOf(wrong)).toBe("CODE_INVALID");
+    expect(unpack(setTo(wrong, COOKIES.enrol))["n"]).toBe(1);
+    const fifth = await post("/auth/enrol/verify", { code: "000000" }, enrolCookie(aal1, "f1", 4));
+    expect(await codeOf(fifth)).toBe("TOO_MANY_CODES");
+    expect(cleared(fifth, COOKIES.enrol)).toBe(true);
+    expect(calls.at(-1)?.path).toBe("/logout?scope=local");
+  });
+
+  it("signing out ends an enrolment's session at Supabase too", async () => {
+    const res = await post("/auth/sign-out", {}, enrolCookie(aal1));
+    expect(calls).toContainEqual(
+      expect.objectContaining({ path: "/logout?scope=local", auth: `Bearer ${aal1}` }),
+    );
+    expect(cleared(res, COOKIES.enrol)).toBe(true);
+  });
+});
+
+describe("sign-in without an authenticator", () => {
+  const signIn = { email: "a@example.com", password: "pw", turnstileToken: "t" };
+
+  it("a new account with no store goes on to set one up (sign-up left half-way)", async () => {
+    const aal1 = token("aal1", "d1111111-1111-4111-8111-111111111111");
+    answers["/token?grant_type=password"] = () =>
+      Response.json({ access_token: aal1, refresh_token: "rt" });
+    answers["/user"] = () => Response.json({ factors: [] });
+    const res = await post("/auth/sign-in", signIn);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ next: "enrol" });
+    expect(unpack(setTo(res, COOKIES.enrol))).toEqual({ a: aal1, r: "rt", f: "" });
+    expect(setTo(res, COOKIES.access)).toBeUndefined();
+    expect(supabaseCalls()).not.toContain("/logout?scope=local");
+  });
+
+  it("an account that has a store is refused as before: its authenticator is reset by support only", async () => {
+    const stores = [
+      { vendor_ids: ["v1"], vendor_role: "owner" },
+      { vendor_role: "staff" },
+      { vendor_ids: ["v1"] },
+    ];
+    for (const [i, app_metadata] of stores.entries()) {
+      const aal1 = jwt({ aal: "aal1", exp: now() + 3_600, session_id: "s", app_metadata });
+      answers["/token?grant_type=password"] = () =>
+        Response.json({ access_token: aal1, refresh_token: "rt" });
+      answers["/user"] = () => Response.json({ factors: [] });
+      const res = await post("/auth/sign-in", {
+        ...signIn,
+        email: `store-${String(i)}@example.com`,
+      });
+      expect(res.status).toBe(403);
+      expect(await codeOf(res)).toBe("TWO_FACTOR_REQUIRED");
+      expect(setTo(res, COOKIES.enrol)).toBeUndefined();
+      expect(calls.at(-1)).toMatchObject({ path: "/logout?scope=local", auth: `Bearer ${aal1}` });
+    }
+  });
+
+  it("a token it cannot read is refused the same way", async () => {
+    answers["/token?grant_type=password"] = () =>
+      Response.json({ access_token: "not-a-jwt", refresh_token: "rt" });
+    answers["/user"] = () => Response.json({ factors: [] });
+    const res = await post("/auth/sign-in", signIn);
+    expect(await codeOf(res)).toBe("TWO_FACTOR_REQUIRED");
+  });
+});
+
+describe("sign-up: pages", () => {
+  const get = (path: string, cookie?: string) =>
+    worker.fetch(
+      new Request(`${ORIGIN}${path}`, { headers: cookie === undefined ? {} : { cookie } }),
+      env,
+      {},
+    );
+
+  it("shows sign-up to a signed-out visit and sends a signed-in one home", async () => {
+    expect((await get("/fr/sign-up")).status).toBe(200);
+    const res = await get("/fr/sign-up", rt("rt"));
+    expect([res.status, res.headers.get("location")]).toEqual([303, "/fr"]);
+  });
+
+  it("shows the authenticator step only after the email code (or the password)", async () => {
+    const res = await get("/en/sign-up/authenticator");
+    expect([res.status, res.headers.get("location")]).toEqual([303, "/en/sign-in"]);
+    const aal1 = token("aal1", "e1111111-1111-4111-8111-111111111111");
+    expect((await get("/en/sign-up/authenticator", enrolCookie(aal1))).status).toBe(200);
+  });
+});

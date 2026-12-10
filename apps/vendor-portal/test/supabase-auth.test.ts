@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { authCode, verifiedTotp } from "../src/worker/supabase-auth";
+import { authCode, qrPicture, verifiedTotp } from "../src/worker/supabase-auth";
 
 /** Supabase Auth's error bodies (GoTrue v2: `error_code`, `msg`). */
 const body = (error_code: string) => ({ code: 400, error_code, msg: "…" });
@@ -54,5 +54,53 @@ describe("the factor the code is checked against", () => {
     expect(verifiedTotp({ factors: [] })).toBeUndefined();
     expect(verifiedTotp({})).toBeUndefined();
     expect(verifiedTotp(null)).toBeUndefined();
+  });
+});
+
+describe("the authenticator QR code, redrawn (D-203)", () => {
+  const rect = (x: number, y: number, w = 3, h = 3) =>
+    `<rect x="${String(x)}" y="${String(y)}" width="${String(w)}" height="${String(h)}" style="fill:black;stroke:none" />`;
+  const svg = (inner: string) =>
+    `<?xml version="1.0"?>\n<svg width="207" height="207"\n xmlns="http://www.w3.org/2000/svg">\n${inner}\n</svg>`;
+
+  it("is our own one-path SVG: the squares only, a row's neighbours joined, no style attribute", () => {
+    // Supabase draws every square, the light ones in white: only the black ones are ink.
+    const white = rect(18, 12).replace("fill:black", "fill:white");
+    const out = qrPicture(
+      svg([rect(12, 12), rect(15, 12), white, rect(21, 12), rect(12, 15)].join("\n")),
+    );
+    expect(out).toBe(
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 207 207" shape-rendering="crispEdges">' +
+        '<path d="M12 12h6v3h-6zM21 12h3v3h-3zM12 15h3v3h-3z"/></svg>',
+    );
+  });
+
+  it("carries nothing else from the answer (a script, a link, an odd attribute)", () => {
+    const out = qrPicture(
+      svg(
+        `<script>alert(1)</script><a href="https://evil.example">${rect(12, 12)}</a><rect x="1" y="1" width="3" height="3" onload="x()" />`,
+      ),
+    );
+    expect(out).not.toMatch(/script|href|onload|evil/);
+    expect(out).toContain("M12 12h3v3h-3z");
+  });
+
+  it("is nothing for an answer that is no QR code: no size, no squares, too many, out of bounds", () => {
+    expect(qrPicture("<svg></svg>")).toBeUndefined();
+    expect(qrPicture(svg(""))).toBeUndefined();
+    expect(qrPicture(svg(rect(300, 12)))).toBeUndefined();
+    expect(qrPicture(svg(rect(12, 12).repeat(40_001)))).toBeUndefined();
+    expect(qrPicture("x".repeat(2_000_001))).toBeUndefined();
+  });
+
+  it("keeps a real code small: 2,800 squares come out under 40 kB", () => {
+    const rects: string[] = [];
+    for (let y = 0; y < 61; y++)
+      for (let x = 0; x < 61; x++)
+        if ((x * 7 + y * 3) % 4 !== 0) rects.push(rect(12 + x * 3, 12 + y * 3));
+    const out = qrPicture(svg(rects.join("\n"))) ?? "";
+    expect(rects.length).toBeGreaterThan(2_700);
+    expect(out.length).toBeGreaterThan(0);
+    expect(out.length).toBeLessThan(40_000);
   });
 });

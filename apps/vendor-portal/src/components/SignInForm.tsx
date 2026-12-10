@@ -126,7 +126,9 @@ export function SignInForm({
     }
     const answer = await post("/auth/sign-in", { email, password: pass, turnstileToken });
     if (answer.ok) {
-      window.location.assign(`/${lang}/sign-in/2fa`);
+      // A sign-up left before its authenticator was set up resumes there (D-203).
+      const enrol = (answer.body as { next?: unknown } | null)?.next === "enrol";
+      window.location.assign(`/${lang}/${enrol ? "sign-up/authenticator" : "sign-in/2fa"}`);
       return;
     }
     setBusy(false);
@@ -217,6 +219,13 @@ export function SignInForm({
             size="lg"
             type="submit"
           />
+          {/* The way in for a new store (D-203): beside the one thing this screen asks. */}
+          <Text as="p" color="secondary" className="vp-help vp-switch">
+            {t.signUpLead}{" "}
+            <Link href={`/${lang}/sign-up`} label={t.signUpLink}>
+              {t.signUpLink}
+            </Link>
+          </Text>
         </>
       ) : (
         <>
