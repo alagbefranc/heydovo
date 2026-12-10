@@ -27,7 +27,7 @@ import {
   wizardProgress,
 } from "../lib/steps";
 import { useGroup } from "./useGroup";
-import { DoneScreen, NextButton, WizardFrame } from "./WizardFrame";
+import { DoneScreen, LoadFailed, NextButton, WizardFrame } from "./WizardFrame";
 
 /**
  * Get started, step 3: the catalogue (D-180, D-189; GlossGenius 9970 steps 12 and 13 without the AI
@@ -37,7 +37,8 @@ import { DoneScreen, NextButton, WizardFrame } from "./WizardFrame";
  * items yet (docs/PENDING.md), so Next keeps the list on this device.
  */
 export function CatalogueWizard({ lang }: { lang: Lang }): ReactNode {
-  const { ready, group } = useGroup(lang);
+  const { ready, failed, group } = useGroup(lang);
+  if (failed) return <LoadFailed lang={lang} />;
   if (!ready) return <div className="vp-wiz" />;
   return <Catalogue lang={lang} group={group} />;
 }

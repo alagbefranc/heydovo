@@ -8,7 +8,7 @@ import { ToggleButton, ToggleButtonGroup } from "@astryxdesign/core/ToggleButton
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { post } from "../lib/client";
-import { type Lang, MESSAGES, applyErrorText } from "../lib/i18n";
+import { type Lang, MESSAGES, applyErrorText, applyFailure, isApplyOutage } from "../lib/i18n";
 import {
   type BusinessForm,
   type FormErrors,
@@ -45,7 +45,9 @@ const EMPTY: BusinessForm = {
  * X, a small step label, one question, its fields, then the footer at the card's bottom edge (the
  * segmented line; Back left, "Skip this step" and Next in lime right). 1a asks what you do and your
  * names; 1b where you are. Next on 1b sends vendor-service `apply` (D-023) with Turnstile; the page
- * then shows the success screen and the saved toast. Skip and Back send nothing. One idempotency key per visit, so a retry after a lost
+ * then shows the success screen and the saved toast; a failed apply stays on 1b with its words
+ * (`applyFailure`: a blip once, then plainly ours with support's address and the reference).
+ * Skip and Back send nothing. One idempotency key per visit, so a retry after a lost
  * answer cannot apply twice; APPLICATION_OPEN (already applied) counts as done.
  */
 export function BusinessWizard({ lang }: { lang: Lang }): ReactNode {
@@ -53,7 +55,11 @@ export function BusinessWizard({ lang }: { lang: Lang }): ReactNode {
   const home = `/${lang}`;
   const [form, setForm] = useState<BusinessForm>(EMPTY);
   const [errors, setErrors] = useState<FormErrors>({});
-  const [refusal, setRefusal] = useState<string | undefined>(undefined);
+  const [refusal, setRefusal] = useState<
+    { title: string; detail?: string; ref?: string } | undefined
+  >(undefined);
+  // Failures in a row the page cannot name: the second one is said to be ours (D-206).
+  const outages = useRef(0);
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState(false);
   const [screen, setScreen] = useState<"what" | "where">("what");
@@ -109,7 +115,7 @@ export function BusinessWizard({ lang }: { lang: Lang }): ReactNode {
       token = await (solve.current ?? (() => Promise.reject(new Error("no widget"))))();
     } catch {
       setBusy(false);
-      setRefusal(applyErrorText(lang, "CAPTCHA_FAILED"));
+      setRefusal({ title: applyErrorText(lang, "CAPTCHA_FAILED") });
       return;
     }
     const answer = await post("/api/vendor-service/apply", checked.body, {
@@ -126,7 +132,8 @@ export function BusinessWizard({ lang }: { lang: Lang }): ReactNode {
       return;
     }
     setBusy(false);
-    setRefusal(applyErrorText(lang, answer.code));
+    outages.current = isApplyOutage(answer) ? outages.current + 1 : 0;
+    setRefusal(applyFailure(lang, answer.code, outages.current, answer.requestId));
   };
 
   if (sent)
@@ -175,7 +182,9 @@ export function BusinessWizard({ lang }: { lang: Lang }): ReactNode {
       titleRef={title}
       progress={wizardProgress(form.group, "business", screen === "what" ? 0 : 1)}
       hero={heroPhoto(form.group)}
-      refusal={refusal}
+      refusal={refusal?.title}
+      refusalDetail={refusal?.detail}
+      refusalRef={refusal?.ref}
       back={
         screen === "what"
           ? { href: home }

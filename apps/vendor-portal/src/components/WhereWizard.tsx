@@ -33,7 +33,7 @@ import {
   wizardProgress,
 } from "../lib/steps";
 import { useGroup } from "./useGroup";
-import { DoneScreen, NextButton, WizardFrame } from "./WizardFrame";
+import { DoneScreen, LoadFailed, NextButton, WizardFrame } from "./WizardFrame";
 
 /**
  * Get started, step 2 "Where and when" (D-180, D-189; GlossGenius 9970 steps 2 to 7), two screens:
@@ -45,7 +45,7 @@ import { DoneScreen, NextButton, WizardFrame } from "./WizardFrame";
  * save that fails keeps the form on this device and says so; one that works forgets that copy.
  */
 export function WhereWizard({ lang }: { lang: Lang }): ReactNode {
-  const { ready, group } = useGroup(lang);
+  const { ready, failed, group } = useGroup(lang);
   const [start, setStart] = useState<Start | undefined>(undefined);
   useEffect(() => {
     if (!ready) return;
@@ -68,6 +68,7 @@ export function WhereWizard({ lang }: { lang: Lang }): ReactNode {
       );
     });
   }, [ready, group, lang]);
+  if (failed) return <LoadFailed lang={lang} />;
   if (start === undefined) return <Loading label={MESSAGES[lang].loading} />;
   return <Where lang={lang} group={group} start={start} />;
 }

@@ -4,7 +4,6 @@ import { Badge, type BadgeVariant } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
 import type { ISODateString } from "@astryxdesign/core/Calendar";
 import { DateInput } from "@astryxdesign/core/DateInput";
-import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { FileInput } from "@astryxdesign/core/FileInput";
 import { List, ListItem } from "@astryxdesign/core/List";
 import { Text } from "@astryxdesign/core/Text";
@@ -32,13 +31,19 @@ import {
 } from "../lib/documents";
 import { type Lang, type Messages, MESSAGES, fill } from "../lib/i18n";
 import { heroPhoto } from "../lib/photos";
-import { type Group, groupOf, portalOf, readApplication, recallGroup } from "../lib/setup";
+import {
+  type Group,
+  groupOf,
+  portalOf,
+  readApplication,
+  readStanding,
+  recallGroup,
+} from "../lib/setup";
 import { wizardProgress } from "../lib/steps";
 import { readVendor } from "../lib/vendor";
 import { Chips } from "./BusinessWizard";
-import { StudioObject } from "./PhotoSlot";
 import { Loading } from "./WhereWizard";
-import { DoneScreen, WizardFrame } from "./WizardFrame";
+import { DoneScreen, LoadFailed, WizardFrame } from "./WizardFrame";
 
 /**
  * Get started "Your licence" (D-182 item 3, D-194, D-195; the reference lock's wizard card): what
@@ -52,79 +57,38 @@ import { DoneScreen, WizardFrame } from "./WizardFrame";
 export function LicenceWizard({ lang }: { lang: Lang }): ReactNode {
   const [start, setStart] = useState<Start | "failed" | undefined>(undefined);
   useEffect(() => {
-    const ended = (): void => {
-      window.location.assign(`/${lang}/sign-in?r=ended`);
-    };
     const kept = recallGroup(window.localStorage);
-    void (async () => {
-      const vendor = await post("/api/vendor-service/getVendor");
-      if (vendor.status === 401) {
-        ended();
-        return;
-      }
-      // Only "no store on the token" (403, 404, or 503 under local dev as Landing reads it) means an
-      // applicant; any other failure is a blip, never a reason to send an owner's file the wrong way.
-      if (!vendor.ok && vendor.status !== 403 && vendor.status !== 404 && vendor.status !== 503) {
-        setStart("failed");
-        return;
-      }
-      const store = vendor.ok ? readVendor(vendor.body) : undefined;
-      if (vendor.ok && store === undefined) {
-        setStart("failed");
-        return;
-      }
-      if (store !== undefined) {
+    // Only "no store on the token" means an applicant (readStanding); any other failure is a
+    // blip, never a reason to send an owner's file the wrong way.
+    void readStanding(post).then((standing) => {
+      if (standing.kind === "ended") window.location.assign(`/${lang}/sign-in?r=ended`);
+      // No application to send a file to (D-206): step 1 first.
+      else if (standing.kind === "none") window.location.replace(`/${lang}/setup/business`);
+      else if (standing.kind === "failed") setStart("failed");
+      else if (standing.kind === "store") {
+        const store = readVendor(standing.body);
+        setStart(
+          store === undefined
+            ? "failed"
+            : {
+                owner: true,
+                group: groupOf(store.categories) ?? kept,
+                documents: readDocuments(standing.body),
+              },
+        );
+      } else {
+        // No store on the token yet (D-023): the application's files, kind and status only.
         setStart({
-          owner: true,
-          group: groupOf(store.categories) ?? kept,
-          documents: readDocuments(vendor.ok ? vendor.body : null),
+          owner: false,
+          group: kept,
+          documents:
+            readApplication(standing.body) === undefined ? [] : readDocuments(standing.body),
         });
-        return;
       }
-      // No store on the token yet (D-023): the application's files, kind and status only.
-      const application = await post("/api/vendor-service/getApplication");
-      if (application.status === 401) {
-        ended();
-        return;
-      }
-      if (!application.ok && application.status !== 404) {
-        setStart("failed");
-        return;
-      }
-      setStart({
-        owner: false,
-        group: kept,
-        documents:
-          application.ok && readApplication(application.body) !== undefined
-            ? readDocuments(application.body)
-            : [],
-      });
-    })();
+    });
   }, [lang]);
   if (start === undefined) return <Loading label={MESSAGES[lang].loading} />;
-  if (start === "failed") {
-    const t = MESSAGES[lang];
-    return (
-      <EmptyState
-        className="vp-state"
-        headingLevel={1}
-        icon={<StudioObject name="clock" />}
-        title={t.loadFailedTitle}
-        description={t.loadFailedBody}
-        actions={
-          <Button
-            className="vp-btn vp-btn--secondary"
-            label={t.tryAgain}
-            variant="secondary"
-            size="lg"
-            onClick={() => {
-              window.location.reload();
-            }}
-          />
-        }
-      />
-    );
-  }
+  if (start === "failed") return <LoadFailed lang={lang} />;
   return <Licence lang={lang} start={start} />;
 }
 
