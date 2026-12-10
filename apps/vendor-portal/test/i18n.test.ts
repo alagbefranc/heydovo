@@ -7,6 +7,7 @@ import {
   errorText,
   isLang,
   noticeText,
+  signUpErrorText,
   statusText,
 } from "../src/lib/i18n";
 
@@ -97,5 +98,23 @@ describe("what a refused application says (step 1, D-023)", () => {
   it("says anything else is worth a retry, and that nothing was lost", () => {
     expect(applyErrorText("en", "UNAVAILABLE")).toBe(MESSAGES.en.errApplyUnavailable);
     expect(applyErrorText("fr", "SOMETHING_NEW")).toBe(MESSAGES.fr.errApplyUnavailable);
+  });
+});
+
+describe("sign-up refusals in words", () => {
+  it("names a weak password, a bad address, a wrong emailed code, Turnstile and the rate limit", () => {
+    expect(signUpErrorText("en", "WEAK_PASSWORD")).toBe(MESSAGES.en.errWeakPassword);
+    expect(signUpErrorText("fr", "EMAIL_INVALID")).toBe(MESSAGES.fr.errEmailFormat);
+    expect(signUpErrorText("en", "CODE_INVALID")).toBe(MESSAGES.en.errEmailCode);
+    expect(signUpErrorText("en", "CAPTCHA_FAILED")).toBe(MESSAGES.en.errCaptchaSignUp);
+    expect(signUpErrorText("fr", "RATE_LIMITED")).toBe(MESSAGES.fr.errRateLimited);
+  });
+
+  it("never says an address is taken: anything else is 'try again in a minute'", () => {
+    for (const code of ["UNAVAILABLE", "INVALID_CREDENTIALS", "SOMETHING_NEW"]) {
+      expect(signUpErrorText("en", code)).toBe(MESSAGES.en.errSignUpUnavailable);
+    }
+    const words = Object.values(MESSAGES.en).join(" ").toLowerCase();
+    expect(words).not.toMatch(/already (registered|taken|in use)|email (is )?taken/);
   });
 });

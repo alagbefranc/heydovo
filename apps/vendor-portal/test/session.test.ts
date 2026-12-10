@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   COOKIES,
   clearCookie,
+  hasNoStore,
   isAal2,
   readCookies,
   sameOrigin,
@@ -50,7 +51,31 @@ describe("token claims", () => {
       aal: "aal2",
       exp: 10,
       sessionId: "s",
+      store: false,
     });
+  });
+
+  it("tells an account with no store from any other, and never reads an odd shape as 'none'", () => {
+    const withMeta = (app_metadata: unknown) => jwt({ aal: "aal1", app_metadata });
+    for (const none of [
+      undefined,
+      {},
+      { provider: "email" },
+      { vendor_ids: [], vendor_role: "" },
+    ]) {
+      expect(hasNoStore(withMeta(none)), JSON.stringify(none)).toBe(true);
+    }
+    for (const store of [
+      { vendor_ids: ["v"], vendor_role: "owner" },
+      { vendor_ids: ["v"] },
+      { vendor_role: "staff" },
+      { vendor_ids: "v" },
+      { vendor_ids: {} },
+      { vendor_role: 1 },
+    ]) {
+      expect(hasNoStore(withMeta(store)), JSON.stringify(store)).toBe(false);
+    }
+    expect(hasNoStore("garbage")).toBe(false);
   });
 
   it("is null for anything that is not a three-part JWT with a JSON payload", () => {

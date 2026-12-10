@@ -14,11 +14,11 @@ export function AuthLayout({
   children,
 }: {
   lang: Lang;
-  page: "sign-in" | "sign-in/2fa";
+  page: "sign-in" | "sign-in/2fa" | "sign-up" | "sign-up/authenticator";
   children: ReactNode;
 }): ReactNode {
   const t = MESSAGES[lang];
-  // The code step's twin in the other language works too: the pending cookie is not per language.
+  // A step's twin in the other language works too: no cookie here is per language.
   const hrefs = { en: `/en/${page}`, fr: `/fr/${page}` } as const;
   return (
     <div className="vp-auth">
