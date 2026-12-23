@@ -11,6 +11,7 @@ import { type ReactNode, type SyntheticEvent, useEffect, useId, useRef, useState
 
 import { post } from "../lib/client";
 import { type Lang, MESSAGES, SUPPORT_EMAIL, fill, signUpErrorText } from "../lib/i18n";
+import { claimDevice } from "../lib/steps";
 import { createTurnstile } from "../lib/turnstile";
 import { CodeBoxes } from "./CodeBoxes";
 
@@ -176,6 +177,7 @@ export function SignUpForm({ lang }: { lang: Lang }): ReactNode {
     const answer = await sendConfirm();
     if (answer.ok) {
       chosen.current = "";
+      await claimDevice(window.localStorage, email);
       window.location.assign(`/${lang}/sign-up/authenticator`);
       return;
     }
@@ -236,6 +238,7 @@ export function SignUpForm({ lang }: { lang: Lang }): ReactNode {
   return (
     <form
       className="vp-form"
+      data-step={step}
       noValidate
       onSubmit={(e: SyntheticEvent) => {
         e.preventDefault();

@@ -6,26 +6,68 @@
  * payout link to work end to end.
  */
 import type { Lang, Messages } from "./i18n";
-import { type Group, type Portal, type StepId, type Way, portalOf } from "./setup";
+import {
+  type BusinessForm,
+  GROUPS,
+  type Group,
+  PROVINCES,
+  type Portal,
+  type StepId,
+  type Way,
+  forgetGroup,
+  portalOf,
+} from "./setup";
 
-/** How many screens each card's wizard has (step 1 and step 2 are two each). */
+/** How many screens each card's wizard has. */
 const SCREENS: Record<StepId, number> = {
-  business: 2,
+  business: 3,
   licence: 1,
   where: 2,
   catalogue: 1,
   payouts: 1,
 };
 
-/** Where a wizard screen sits on Get started's segmented line: every screen of every card. */
+/** The setup's three parts, as its opening page names them (D-207). */
+const PARTS: readonly (readonly StepId[])[] = [
+  ["business", "licence"],
+  ["where", "catalogue"],
+  ["payouts"],
+];
+export const PART_COUNT = PARTS.length;
+
+/**
+ * Where a wizard screen sits: `n` of `total` screens (what a screen reader hears) and how much of
+ * the three-part line is filled (0 to 3, each part whole when its last screen shows).
+ */
 export function wizardProgress(
   group: Group | undefined,
   step: StepId,
   screen: number,
-): { n: number; total: number } {
+): { n: number; total: number; filled: number } {
   const cards = portalOf(group).cards;
-  const before = cards.slice(0, cards.indexOf(step)).reduce((sum, id) => sum + SCREENS[id], 0);
-  return { n: before + screen + 1, total: cards.reduce((sum, id) => sum + SCREENS[id], 0) };
+  const count = (ids: readonly StepId[]) => ids.reduce((sum, id) => sum + SCREENS[id], 0);
+  const n = count(cards.slice(0, cards.indexOf(step))) + screen + 1;
+  const part = PARTS.findIndex((ids) => ids.includes(step));
+  const own = cards.filter((id) => PARTS[part]?.includes(id));
+  const inPart = count(own.slice(0, own.indexOf(step))) + screen + 1;
+  return { n, total: count(cards), filled: part + inPart / count(own) };
+}
+
+/**
+ * The platform's standard commission (`Settings.commissionBps`, held to it by a test), on the
+ * price before tax. What a vendor earns is shown as the standard rate: a store may have its own,
+ * which no route gives the portal yet, and only the ledger decides what is paid.
+ */
+export const STANDARD_COMMISSION_BPS = { product: 500, service: 800 } as const;
+type Kind = keyof typeof STANDARD_COMMISSION_BPS;
+
+/** The price less the standard commission, rounded as the wallet rounds it (half a cent up). */
+export function earnsCents(priceCents: number, kind: Kind): number {
+  return priceCents - Math.floor((priceCents * STANDARD_COMMISSION_BPS[kind] + 5_000) / 10_000);
+}
+
+export function rateLabel(lang: Lang, kind: Kind): string {
+  return `${String(STANDARD_COMMISSION_BPS[kind] / 100)}${lang === "fr" ? "\u00a0" : ""}%`;
 }
 
 /** One weekday's row, as the contract numbers them (0 is Sunday). */
@@ -43,6 +85,8 @@ export interface WhereDraft {
   /** How far a service travels (step 2a, when it goes to the customer); null while empty. */
   travelKm: number | null;
   hours: DayHours[];
+  /** Left by "Save and exit" (D-207): never sent, so never counted as a finished step. */
+  partial?: boolean;
 }
 
 /** What vendor-service takes (D-191): a kitchen's prep time and a service's travel radius. */
@@ -148,10 +192,15 @@ export function priceLabel(lang: Lang, cents: number): string {
 }
 
 interface Drafts {
+  business: BusinessForm;
   where: WhereDraft;
   catalogue: CatalogueDraft;
 }
-const KEY = { where: "vp-draft-where", catalogue: "vp-draft-catalogue" } as const;
+const KEY = {
+  business: "vp-draft-business",
+  where: "vp-draft-where",
+  catalogue: "vp-draft-catalogue",
+} as const;
 
 export function saveDraft<K extends keyof Drafts>(
   storage: Pick<Storage, "setItem">,
@@ -161,16 +210,81 @@ export function saveDraft<K extends keyof Drafts>(
   storage.setItem(KEY[kind], JSON.stringify(draft));
 }
 
+/**
+ * Step 1's answers for "Save and exit" (D-207): nothing is on the server before the application,
+ * so they stay in this browser until it is sent, the person signs out or someone else signs in
+ * (`claimDevice`). Never the business number; an empty form keeps nothing and clears an old copy.
+ */
+export function saveBusiness(
+  storage: Pick<Storage, "setItem" | "removeItem">,
+  form: BusinessForm,
+): void {
+  const kept = { ...form, businessNumber: "" };
+  if (Object.values(kept).some((v) => (v ?? "").trim() !== ""))
+    saveDraft(storage, "business", kept);
+  else dropDraft(storage, "business");
+}
+
 /** Forgets a draft once the store has the step (D-191). */
 export function dropDraft(storage: Pick<Storage, "removeItem">, kind: keyof Drafts): void {
   storage.removeItem(KEY[kind]);
+}
+
+const WHO = "vp-who";
+
+/**
+ * Called once an email's password or code was accepted: the answers kept on this device are the
+ * last person's unless it is the same one, so anyone else starts empty (D-207). The person is 8 hex
+ * digits of the email's SHA-256, never the email. With nobody known yet, only step 1's names and
+ * address go. A tidy-up of this browser, never a check: it decides nothing about access, and a
+ * storage or a browser that refuses never stops the sign-in.
+ */
+export async function claimDevice(
+  storage: Pick<Storage, "getItem" | "setItem" | "removeItem">,
+  email: string,
+): Promise<void> {
+  try {
+    const last = storage.getItem(WHO);
+    const digest = await crypto.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(email.trim().toLowerCase()),
+    );
+    const who = [...new Uint8Array(digest, 0, 4)]
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+    if (last === who) return;
+    dropDraft(storage, "business");
+    if (last !== null) {
+      dropDraft(storage, "where");
+      dropDraft(storage, "catalogue");
+      forgetGroup(storage);
+    }
+    storage.setItem(WHO, who);
+  } catch {
+    // Nothing kept, or nothing this browser lets the page change.
+  }
 }
 
 const isTime = (v: unknown) => typeof v === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
 const isInt = (v: unknown) => Number.isInteger(v);
 
 const CHECK: { [K in keyof Drafts]: (v: Record<string, unknown>) => boolean } = {
+  business: (v) =>
+    (v["group"] === undefined || Object.keys(GROUPS).includes(v["group"] as string)) &&
+    (v["province"] === undefined || (PROVINCES as readonly unknown[]).includes(v["province"])) &&
+    (
+      [
+        "displayName",
+        "legalName",
+        "businessNumber",
+        "line1",
+        "line2",
+        "city",
+        "postalCode",
+      ] as const
+    ).every((key) => typeof v[key] === "string"),
   where: (v) =>
+    (v["partial"] === undefined || typeof v["partial"] === "boolean") &&
     Array.isArray(v["ways"]) &&
     v["ways"].every((w) => ["pickup", "delivery", "yours", "theirs"].includes(w as string)) &&
     isInt(v["prepMinutes"]) &&
@@ -222,11 +336,13 @@ export function keptWhere(
     : { ...kept, ways: kept.ways.filter((w) => portal.ways.includes(w)) };
 }
 
-/** The Get started steps kept on this device. */
+/** The Get started steps finished and kept on this device; one left halfway is still to do. */
 export function savedSteps(storage: Pick<Storage, "getItem">): Set<StepId> {
-  return new Set(
-    (["where", "catalogue"] as const).filter((kind) => loadDraft(storage, kind) !== undefined),
-  );
+  const steps = new Set<StepId>();
+  const where = loadDraft(storage, "where");
+  if (where !== undefined && where.partial !== true) steps.add("where");
+  if (loadDraft(storage, "catalogue") !== undefined) steps.add("catalogue");
+  return steps;
 }
 
 /** The form's ways and the contract's (vendor-service `SetupWay`, D-191). */

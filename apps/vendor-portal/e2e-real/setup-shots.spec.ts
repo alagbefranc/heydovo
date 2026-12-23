@@ -42,16 +42,22 @@ for (const lang of ["en", "fr"] as const) {
     };
     await signedIn(context, await seedApplicant());
     // Home before applying rests on refusals that hang locally (setup.spec.ts REFUSALS_HANG).
-    await page.goto(`/${lang}/setup/business`);
-    await expect(page.getByRole("heading", { level: 1, name: t.wizTitle })).toBeVisible({
+    await page.goto(`/${lang}/setup`);
+    await expect(page.getByRole("heading", { level: 1, name: t.startTitle })).toBeVisible();
+    await shot("s2-1-start");
+    await page.getByRole("link", { name: t.startButton }).click();
+    await expect(page.getByRole("heading", { level: 1, name: t.groupLabel })).toBeVisible({
       timeout: 30_000,
     });
     await page.waitForLoadState("networkidle");
     await shot("s2-2a-what");
     await page.getByRole("button", { name: t.next }).click();
-    await expect(page.getByText(t.errGroup, { exact: true })).toBeVisible();
+    await expect(page.getByRole("main").getByText(t.errGroup, { exact: true })).toBeVisible();
     await shot("s2-3a-what-errors");
     await page.getByRole("button", { name: t.group_grocer }).click();
+    await shot("s2-3b-what-chosen");
+    await page.getByRole("button", { name: t.next }).click();
+    await shot("s2-3c-names");
     await page
       .getByLabel(t.displayNameLabel)
       .fill(lang === "fr" ? "Épicerie Lavoie" : "Corner Market");

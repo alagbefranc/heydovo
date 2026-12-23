@@ -5,6 +5,7 @@ import { type ReactNode, useState } from "react";
 
 import { post } from "../lib/client";
 import { type Lang, MESSAGES } from "../lib/i18n";
+import { dropDraft } from "../lib/steps";
 
 /**
  * The portal's one sign-out (POST `/auth/sign-out`, D-167), shared by the account pill's menu and
@@ -15,6 +16,12 @@ export function useSignOut(lang: Lang): { leaving: boolean; signOut: () => void 
   const [leaving, setLeaving] = useState(false);
   const signOut = (): void => {
     setLeaving(true);
+    try {
+      // Step 1's kept answers hold a name and an address: not for this browser's next person.
+      dropDraft(window.localStorage, "business");
+    } catch {
+      // Storage refused: nothing was kept there either.
+    }
     void post("/auth/sign-out").then((answer) => {
       window.location.assign(`/${lang}/sign-in?r=${answer.ok ? "out" : "out-local"}`);
     });

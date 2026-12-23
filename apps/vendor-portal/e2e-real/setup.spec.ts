@@ -8,6 +8,7 @@ import {
   watchCsp,
 } from "../e2e/helpers";
 import { MESSAGES, fill } from "../src/lib/i18n";
+import { groupPhoto } from "../src/lib/photos";
 import { portalOf } from "../src/lib/setup";
 import { wizardProgress } from "../src/lib/steps";
 import { seedApplicant, seedVendorPerson, sql } from "./db";
@@ -69,60 +70,88 @@ for (const run of RUNS) {
     const csp = await watchCsp(page);
     const person = await seedApplicant();
     await signedIn(context, person);
-    await page.goto(`/${run.lang}/setup/business`);
-    await expect(page.getByRole("heading", { level: 1, name: t.wizTitle })).toBeVisible({
-      timeout: 30_000,
-    });
-    await expect(page.getByText(t.wizLabel)).toBeVisible();
-    await expect(
-      page.getByRole("progressbar", { name: fill(t.wizProgress, { n: "1", total: "6" }) }),
-    ).toBeVisible();
-    await expectScreenFits(page);
-    // The portrait beside the form on a wide screen (the grocer before an answer), none on
-    // the phone.
-    await expect(page.getByRole("img", { name: t.alt_hero_grocer })).toHaveCount(
-      isPhone(page) ? 0 : 1,
-    );
-    await page.waitForLoadState("networkidle");
-    // The phone never downloads the portrait it does not show (a cheap Android on 4G).
-    const heroFetched = await page.evaluate(() =>
-      performance.getEntriesByType("resource").some((e) => e.name.includes("/setup/hero/")),
-    );
-    expect(heroFetched).toBe(!isPhone(page));
-
-    // Next with nothing filled: each field says what it needs, and nothing is sent.
+    const bar = (screen: number) =>
+      page.getByRole("progressbar", {
+        name: fill(t.wizProgress, {
+          n: String(screen + 1),
+          total: String(wizardProgress(run.group, "business", screen).total),
+        }),
+      });
+    const peopleFetched = () =>
+      page.evaluate(() =>
+        performance.getEntriesByType("resource").some((e) => e.name.includes("/photos/people/")),
+      );
     let applies = 0;
     page.on("request", (r) => {
       if (r.url().endsWith("/api/vendor-service/apply")) applies += 1;
     });
+
+    // The opening page: the job in three numbered parts, then the lime button into step 1.
+    await page.goto(`/${run.lang}/setup`);
+    await expect(page.getByRole("heading", { level: 1, name: t.startTitle })).toBeVisible();
+    for (const n of [1, 2, 3] as const) {
+      await expect(page.getByRole("heading", { level: 2, name: t[`part_${n}`] })).toBeVisible();
+    }
+    await page.waitForLoadState("networkidle");
+    await expectAccessible(page);
+    await expectNoBlue(page);
+    await page.getByRole("link", { name: t.startButton }).click();
+
+    // What do you do: eight photo tiles, one question, everything on one screen.
+    await expect(page.getByRole("heading", { level: 1, name: t.groupLabel })).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect(page.locator("#main button")).toHaveCount(8);
+    await expect(
+      page.getByRole("progressbar", { name: fill(t.wizProgress, { n: "1", total: "7" }) }),
+    ).toBeVisible();
+    await page.waitForLoadState("networkidle");
+    await expectScreenFits(page);
+
+    // Next with nothing chosen says so, in the line above the tiles, and moves nothing.
+    const top = async () => (await page.locator("#vp-f-group").boundingBox())?.y;
+    const before = await top();
     await page.getByRole("button", { name: t.next }).click();
-    await expect(page.getByText(t.errGroup, { exact: true })).toBeVisible();
+    await expect(page.getByRole("main").getByText(t.errGroup, { exact: true })).toBeVisible();
+    expect(await top()).toBe(before);
+    await expect(page.locator("#vp-f-group")).toBeFocused();
+    await expectAccessible(page);
+    await expectNoBlue(page);
+    const tile = page.getByRole("button", { name: t[`group_${run.group}`] });
+    await tile.click();
+    await expect(tile).toHaveAttribute("aria-pressed", "true");
+    await page.getByRole("button", { name: t.next }).click();
+
+    // The names: the people of that trade beside them on a wide screen, none on the phone (nor
+    // fetched there: a cheap Android on 4G).
+    await expect(page.getByRole("heading", { level: 1, name: t.wizTitle })).toBeVisible();
+    await expect(bar(1)).toBeVisible();
+    const photo = groupPhoto(run.group);
+    await expect(page.getByRole("img", { name: t[photo.alt] })).toHaveCount(isPhone(page) ? 0 : 1);
+    await page.reload();
+    await expect(page.getByRole("heading", { level: 1, name: t.groupLabel })).toBeVisible();
+    await page.getByRole("button", { name: t[`group_${run.group}`] }).click();
+    await page.getByRole("button", { name: t.next }).click();
+    await expect(page.getByRole("heading", { level: 1, name: t.wizTitle })).toBeVisible();
+    await page.waitForLoadState("networkidle");
+    expect(await peopleFetched()).toBe(!isPhone(page));
+    await page.getByRole("button", { name: t.next }).click();
     await expectErrorUnder(
       page.getByLabel(t.displayNameLabel),
       page.getByText(t.errRequired).first(),
     );
-    // Step 1a asks only its own fields; the address is the next screen.
+    // It asks only its own fields; the address is the next screen.
     await expect(page.getByText(t.errProvince, { exact: true })).toHaveCount(0);
-    expect(applies).toBe(0);
     await expectAccessible(page);
     await expectNoBlue(page);
-
-    await page.getByRole("button", { name: t[`group_${run.group}`] }).click();
     await page.getByLabel(t.displayNameLabel).fill("Lavoie");
     await page.getByLabel(t.legalNameLabel).fill("Lavoie Inc.");
     await expectScreenFits(page);
     await page.getByRole("button", { name: t.next }).click();
 
-    // Step 1b, where you are: Back keeps 1a's answers; nothing is sent until 1b's Next.
+    // Where you are: Back keeps the names; nothing is sent until this screen's Next.
     await expect(page.getByRole("heading", { level: 1, name: t.wizWhereTitle })).toBeVisible();
-    await expect(
-      page.getByRole("progressbar", {
-        name: fill(t.wizProgress, {
-          n: "2",
-          total: String(wizardProgress(run.group, "business", 1).total),
-        }),
-      }),
-    ).toBeVisible();
+    await expect(bar(2)).toBeVisible();
     await page.getByRole("button", { name: t.back }).click();
     await expect(page.getByLabel(t.legalNameLabel)).toHaveValue("Lavoie Inc.");
     await page.getByRole("button", { name: t.next }).click();
@@ -183,14 +212,51 @@ for (const run of RUNS) {
   });
 }
 
-test("Skip this step and Back go home without sending anything", async ({ page, context }) => {
+test("Save and exit keeps step 1's answers on this device until sign-out; nothing is sent", async ({
+  page,
+  context,
+}) => {
+  const t = MESSAGES.en;
   await signedIn(context, await seedApplicant());
+  const sent: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().endsWith("/api/vendor-service/apply")) sent.push(r.url());
+  });
   await page.goto("/en/setup/business");
   await page.waitForLoadState("networkidle");
-  await page.getByRole("link", { name: MESSAGES.en.skip }).click();
+  await page.getByRole("button", { name: t.group_beauty }).click();
+  await page.getByRole("button", { name: t.next }).click();
+  await page.getByLabel(t.displayNameLabel).fill("Studio Lavoie");
+  await page.getByRole("textbox", { name: t.businessNumberLabel }).fill("123456789");
+  await page.getByRole("button", { name: t.saveExit }).click();
   await expect(page).toHaveURL((url) => url.pathname === "/en");
+
+  // Back in step 1 the answers are there, all but the business number.
+  await page.goto("/en/setup/business");
+  await expect(page.getByRole("button", { name: t.group_beauty })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await page.getByRole("button", { name: t.next }).click();
+  await expect(page.getByLabel(t.displayNameLabel)).toHaveValue("Studio Lavoie");
+  await expect(page.getByRole("textbox", { name: t.businessNumberLabel })).toHaveValue("");
+
+  // Signing out leaves nothing of it for the browser's next person.
+  await page.getByRole("button", { name: t.signOut, exact: true }).click();
+  await expect(page).toHaveURL(/\/en\/sign-in\?r=out/, { timeout: 30_000 });
+  expect(await page.evaluate(() => localStorage.getItem("vp-draft-business"))).toBeNull();
+  expect(sent).toEqual([]);
+});
+
+test("Back from the first question goes to the opening page, and Exit from there home", async ({
+  page,
+  context,
+}) => {
+  await signedIn(context, await seedApplicant());
   await page.goto("/en/setup/business");
   await page.getByRole("link", { name: MESSAGES.en.back }).click();
+  await expect(page).toHaveURL((url) => url.pathname === "/en/setup");
+  await page.getByRole("link", { name: MESSAGES.en.close, exact: true }).click();
   await expect(page).toHaveURL((url) => url.pathname === "/en");
 });
 

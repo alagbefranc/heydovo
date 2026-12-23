@@ -12,17 +12,20 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { type Lang, MESSAGES, fill } from "../lib/i18n";
-import { heroPhoto } from "../lib/photos";
+import { groupPhoto } from "../lib/photos";
 import { type Group, portalOf } from "../lib/setup";
 import {
   type Item,
   SERVICE_MINUTES,
   type StepErrors,
+  dropDraft,
+  earnsCents,
   itemErrors,
   loadDraft,
   minutesLabel,
   parsePrice,
   priceLabel,
+  rateLabel,
   saveDraft,
   wizardProgress,
 } from "../lib/steps";
@@ -30,8 +33,7 @@ import { useGroup } from "./useGroup";
 import { DoneScreen, LoadFailed, NextButton, WizardFrame } from "./WizardFrame";
 
 /**
- * Get started, step 3: the catalogue (D-180, D-189; GlossGenius 9970 steps 12 and 13 without the AI
- * suggestions): one short form (the name, the price in dollars, and for services how long it
+ * Get started, step 3: the catalogue (D-189, D-207): one short form (the name, the price in dollars, and for services how long it
  * takes) with an Add pill, then the list added so far (name, price · length, remove). The words
  * come from the niche's row: products, a menu or services. No catalogue route takes an applicant's
  * items yet (docs/PENDING.md), so Next keeps the list on this device.
@@ -59,6 +61,12 @@ function Catalogue({ lang, group }: { lang: Lang; group: Group | undefined }): R
     if (kept !== undefined) setItems(kept.items);
   }, []);
 
+  const typed = (): Item => ({
+    name: name.trim(),
+    priceCents: parsePrice(price) ?? 0,
+    ...(portal.duration ? { minutes } : {}),
+  });
+
   const add = (): void => {
     const found = itemErrors(name, price);
     setErrors(found);
@@ -67,14 +75,8 @@ function Catalogue({ lang, group }: { lang: Lang; group: Group | undefined }): R
       document.getElementById(`vp-f-${first}`)?.focus();
       return;
     }
-    setItems((list) => [
-      ...list,
-      {
-        name: name.trim(),
-        priceCents: parsePrice(price) ?? 0,
-        ...(portal.duration ? { minutes } : {}),
-      },
-    ]);
+    const item = typed();
+    setItems((list) => [...list, item]);
     setName("");
     setPrice("");
     document.getElementById("vp-f-name")?.focus();
@@ -99,7 +101,7 @@ function Catalogue({ lang, group }: { lang: Lang; group: Group | undefined }): R
     return (
       <DoneScreen
         lang={lang}
-        object="checklist"
+        group={group}
         title={t.savedTitle}
         body={t.saved_catalogue_body}
         toast={t.savedToast}
@@ -116,6 +118,8 @@ function Catalogue({ lang, group }: { lang: Lang; group: Group | undefined }): R
           statusVariant: "detached" as const,
         };
   };
+  const cents = parsePrice(price);
+  const rate = rateLabel(lang, portal.kind);
   // The unit where the language writes it: "$12.50", « 12,50 $ ».
   const dollar = <InputGroupText>$</InputGroupText>;
 
@@ -125,7 +129,14 @@ function Catalogue({ lang, group }: { lang: Lang; group: Group | undefined }): R
       title={t[portal.copy.catalogue.cta]}
       titleRef={title}
       progress={wizardProgress(group, "catalogue", 0)}
-      hero={heroPhoto(group)}
+      photo={groupPhoto(group)}
+      save={() => {
+        // A finished item still in the form counts; a half-typed one does not.
+        const whole = Object.keys(itemErrors(name, price)).length === 0;
+        const list = whole ? [...items, typed()] : items;
+        if (list.length > 0) saveDraft(window.localStorage, "catalogue", { items: list });
+        else dropDraft(window.localStorage, "catalogue");
+      }}
       back={{ href: `/${lang}` }}
       primary={<NextButton lang={lang} />}
       onSubmit={submit}
@@ -181,6 +192,12 @@ function Catalogue({ lang, group }: { lang: Lang; group: Group | undefined }): R
           />
         ) : null}
       </div>
+      {/* What the vendor keeps, as soon as there is a price; the standard rate until then. */}
+      <Text as="p" color="secondary" className="vp-earn" aria-live="polite">
+        {cents === undefined
+          ? fill(t.earnRate, { rate })
+          : fill(t.earnLine, { amount: priceLabel(lang, earnsCents(cents, portal.kind)), rate })}
+      </Text>
       <Button
         className="vp-btn vp-btn--secondary vp-add"
         label={t.add}

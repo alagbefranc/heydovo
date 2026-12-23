@@ -173,7 +173,7 @@ export function Landing({ lang }: { lang: Lang }): ReactNode {
           <EmptyState
             className="vp-state"
             headingLevel={1}
-            icon={<StudioObject name="storefront" />}
+            icon={<StudioObject name="sign" />}
             title={t.noStoreTitle}
             description={fill(t.noStoreBody, { email: SUPPORT_EMAIL })}
           />

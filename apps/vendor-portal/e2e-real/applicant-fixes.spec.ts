@@ -84,7 +84,7 @@ test("a sign-in with no application never gets a step that needs one, by its add
     await page.goto(`/en/setup/${step.path}`);
     // Sent to step 1; here, where the two refusals behind "has not applied" hang (REFUSALS_HANG),
     // the page cannot tell and says it could not reach the store. Never the step's form.
-    const stepOne = page.getByRole("heading", { level: 1, name: en.wizTitle });
+    const stepOne = page.getByRole("heading", { level: 1, name: en.groupLabel });
     const unreachable = page.getByRole("heading", { level: 1, name: en.loadFailedTitle });
     await expect(stepOne.or(unreachable)).toBeVisible({ timeout: 90_000 });
     await expect(step.form).toHaveCount(0);
@@ -102,7 +102,7 @@ test.fixme(`a sign-in with no application is sent from a later step to step 1 ($
   for (const step of STEPS) {
     await page.goto(`/en/setup/${step.path}`);
     await expect(page).toHaveURL(/\/en\/setup\/business$/, { timeout: 30_000 });
-    await expect(page.getByRole("heading", { level: 1, name: en.wizTitle })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: en.groupLabel })).toBeVisible();
   }
 });
 
@@ -118,7 +118,7 @@ test.fixme(`Get started offers a sign-in with no application step 1 only (${REFU
   const links = await page
     .locator("#main a[href*='/setup/']")
     .evaluateAll((all) => all.map((a) => new URL((a as HTMLAnchorElement).href).pathname));
-  expect(links).toEqual(["/en/setup/business"]);
+  expect(links).toEqual(["/en/setup"]);
   await expect(page.getByText(en.lockedCard)).toHaveCount(3);
 });
 
@@ -129,7 +129,7 @@ test("step 1 has sign-out in view for a sign-in with no store, and it ends the s
   const csp = await watchCsp(page);
   await signedIn(context, await seedApplicant());
   await page.goto("/en/setup/business");
-  await expect(page.getByRole("heading", { level: 1, name: en.wizTitle })).toBeVisible({
+  await expect(page.getByRole("heading", { level: 1, name: en.groupLabel })).toBeVisible({
     timeout: 30_000,
   });
   await page.waitForLoadState("networkidle");
@@ -178,7 +178,7 @@ test("every set-up screen of a store has sign-out in view, the success screen to
       category: "home_services",
     }),
   );
-  for (const step of [{ path: "business", title: en.wizTitle }, ...STEPS]) {
+  for (const step of [{ path: "business", title: en.groupLabel }, ...STEPS]) {
     await page.goto(`/en/setup/${step.path}`);
     await expect(page.getByRole("heading", { level: 1, name: step.title })).toBeVisible({
       timeout: 30_000,
@@ -222,6 +222,7 @@ for (const lang of ["en", "fr"] as const) {
     await signedIn(context, await seedVendorPerson({ status: "applied", applicant: true }));
     await page.goto(`/${lang}/setup/business`);
     await page.getByRole("button", { name: t.group_grocer }).click();
+    await page.getByRole("button", { name: t.next }).click();
     await page.getByLabel(t.displayNameLabel).fill("Corner Market");
     await page.getByLabel(t.legalNameLabel).fill("Corner Market Inc.");
     await page.getByRole("button", { name: t.next }).click();

@@ -29,7 +29,8 @@ export interface SetupStep {
 
 /** The wizards built so far, relative to `/<lang>`. */
 const WIZARDS: Partial<Record<StepId, string>> = {
-  business: "/setup/business",
+  // The opening page: the three parts, then step 1 (D-207).
+  business: "/setup",
   licence: "/setup/licence",
   where: "/setup/where",
   catalogue: "/setup/catalogue",
@@ -269,12 +270,15 @@ export interface Portal {
   waysOn: readonly Way[];
   prep: boolean;
   duration: boolean;
+  /** Which standard commission applies (step 3's "You earn"). */
+  kind: "product" | "service";
   waysTitle: keyof Messages;
   hoursTitle: keyof Messages;
   itemName: keyof Messages;
 }
 
 const stepsOf = ({
+  kind,
   ways,
   waysOn,
   prep,
@@ -282,7 +286,16 @@ const stepsOf = ({
   waysTitle,
   hoursTitle,
   itemName,
-}: (typeof NICHES)[Niche]) => ({ ways, waysOn, prep, duration, waysTitle, hoursTitle, itemName });
+}: (typeof NICHES)[Niche]) => ({
+  kind,
+  ways,
+  waysOn,
+  prep,
+  duration,
+  waysTitle,
+  hoursTitle,
+  itemName,
+});
 
 /** What a vendor's portal shows, from its answer (undefined: not answered yet). */
 export function portalOf(group: Group | undefined): Portal {
@@ -326,6 +339,10 @@ const GROUP_KEY = "vp-group";
 /** The answer, kept in the browser until the token carries the store (D-023). Display only. */
 export function rememberGroup(storage: Pick<Storage, "setItem">, group: Group): void {
   storage.setItem(GROUP_KEY, group);
+}
+
+export function forgetGroup(storage: Pick<Storage, "removeItem">): void {
+  storage.removeItem(GROUP_KEY);
 }
 
 export function recallGroup(storage: Pick<Storage, "getItem">): Group | undefined {
@@ -384,15 +401,20 @@ export type FormErrors = Partial<Record<keyof BusinessForm, keyof Messages>>;
 
 const POSTAL = /^([A-CEGHJ-NPRSTVXY]\d[A-CEGHJ-NPRSTV-Z]) ?(\d[A-CEGHJ-NPRSTV-Z]\d)$/;
 
-/** Step 1a's fields ("What do you do?" and the names); the address is step 1b. */
-const FIRST_SCREEN = ["group", "displayName", "legalName"] as const;
+/** Step 1's three screens and the fields each one asks (D-207: one question per screen). */
+export type BusinessScreen = "what" | "names" | "where";
+const SCREEN_FIELDS: Record<BusinessScreen, readonly (keyof BusinessForm)[]> = {
+  what: ["group"],
+  names: ["displayName", "legalName"],
+  where: ["line1", "city", "province", "postalCode"],
+};
 
-/** What step 1a still needs before step 1b shows: applyBody's own checks, for 1a's fields only. */
-export function firstScreenErrors(form: BusinessForm): FormErrors {
+/** What a screen still needs before the next one shows: applyBody's own checks, its fields only. */
+export function screenErrors(form: BusinessForm, screen: BusinessScreen): FormErrors {
   const checked = applyBody(form, "");
   if (checked.ok) return {};
   return Object.fromEntries(
-    FIRST_SCREEN.flatMap((key) => {
+    SCREEN_FIELDS[screen].flatMap((key) => {
       const error = checked.errors[key];
       return error === undefined ? [] : [[key, error]];
     }),

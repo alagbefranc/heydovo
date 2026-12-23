@@ -129,3 +129,12 @@ export async function signedIn(context: BrowserContext, person: Person): Promise
     }),
   );
 }
+
+/**
+ * wrangler dev's rate limiter counts in whole clock minutes (miniflare's epoch), so a test
+ * that fills one must not straddle two: with under 25 s left, wait for the next minute.
+ */
+export async function earlyInTheMinute(): Promise<void> {
+  const left = 60_000 - (Date.now() % 60_000);
+  if (left < 25_000) await new Promise((resolve) => setTimeout(resolve, left + 200));
+}

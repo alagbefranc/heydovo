@@ -173,35 +173,34 @@ for (const lang of ["en", "fr"] as const) {
   });
 }
 
-test("one centred column under a slim ink bar, and nothing else on the page", async ({ page }) => {
+test("one narrow column, with the photos beside it or, on the phone, one above it", async ({
+  page,
+}) => {
   await page.goto("/en/sign-in");
-  const bar = page.locator("header");
-  await expect(bar).toBeVisible();
-  const ink = await page.evaluate(() =>
-    getComputedStyle(document.documentElement).getPropertyValue("--color-ink").trim(),
-  );
-  expect(ink).not.toBe("");
-  const [barBg, inkRgb] = await bar.evaluate((el, value) => {
-    const probe = document.createElement("i");
-    probe.style.color = value;
-    document.body.append(probe);
-    const rgb = getComputedStyle(probe).color;
-    probe.remove();
-    return [getComputedStyle(el).backgroundColor, rgb];
-  }, ink);
-  expect(barBg).toBe(inkRgb);
-  const barBox = await bar.boundingBox();
-  expect(barBox && barBox.height <= 72).toBe(true);
-  // No picture, no side panel: the question, the field, the button.
-  await expect(page.locator("main img")).toHaveCount(0);
-  await expect(page.locator("aside")).toHaveCount(0);
-  const width = page.viewportSize()?.width ?? 0;
+  await page.waitForLoadState("networkidle");
+  const phone = (page.viewportSize()?.width ?? 0) < 1024;
   const form = await page.locator("form").boundingBox();
   expect(form).not.toBeNull();
   if (form === null) return;
   expect(form.width).toBeLessThanOrEqual(420);
-  // Centred, within a pixel or two.
-  expect(Math.abs(form.x + form.width / 2 - width / 2)).toBeLessThanOrEqual(2);
+  // Nothing but the question, its field and its button in the column; the people beside it.
+  await expect(page.locator("main img")).toHaveCount(0);
+  const photos = page.locator("aside img").filter({ visible: true });
+  await expect(photos).toHaveCount(phone ? 1 : 2);
+  const photo = await photos.first().boundingBox();
+  if (phone) expect((photo?.y ?? 0) + (photo?.height ?? 0)).toBeLessThanOrEqual(form.y);
+  else expect(photo?.x ?? 0).toBeGreaterThanOrEqual(form.x + form.width);
+  // The photos lean, but never widen the page, and the first step needs no scrolling.
+  const over = await page.evaluate(() => [
+    document.documentElement.scrollWidth - window.innerWidth,
+    document.documentElement.scrollHeight - window.innerHeight,
+  ]);
+  expect(over[0]).toBeLessThanOrEqual(0);
+  expect(over[1]).toBeLessThanOrEqual(0);
+  // Every photo says what it shows.
+  for (const img of await page.locator("aside img").all()) {
+    expect((await img.getAttribute("alt")) ?? "").not.toBe("");
+  }
   // The button sits directly under the field, full width.
   const field = await page.getByLabel(MESSAGES.en.emailLabel).boundingBox();
   const button = await page.getByRole("button", { name: MESSAGES.en.continueButton }).boundingBox();
@@ -211,4 +210,16 @@ test("one centred column under a slim ink bar, and nothing else on the page", as
   const label = page.getByRole("button", { name: MESSAGES.en.continueButton });
   await expect(label).toHaveCSS("text-transform", "none");
   await expect(label).toHaveCSS("letter-spacing", "normal");
+  // Under a pointer the lime button stays lime: Astryx lays its hover layer over the button's own
+  // colour, so that layer must be see-through (a solid grey one made it look disabled).
+  await label.hover();
+  const layer = await label.evaluate((el) =>
+    getComputedStyle(el).getPropertyValue("--color-overlay-hover").trim(),
+  );
+  expect(layer).toMatch(/rgba?\(0,? 0,? 0(?:,| \/) ?0?\.\d+\)|#0000000d/);
+  // Past the email the phone's photo goes, so the password stays near the top.
+  await page.getByLabel(MESSAGES.en.emailLabel).fill("owner@corner-market.example");
+  await label.click();
+  await expect(page.getByLabel(MESSAGES.en.passwordLabel)).toBeVisible();
+  await expect(page.locator("aside img").filter({ visible: true })).toHaveCount(phone ? 0 : 2);
 });
