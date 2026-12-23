@@ -227,6 +227,8 @@ export interface Tx {
     owner: { userId?: string | undefined; vendorId?: string | undefined },
     row: KeyedRow,
   ): Promise<void>;
+  /** How many answers of this method a vendor was given after `after`. */
+  keyedSince(method: string, vendorId: string, after: Date): Promise<number>;
   /** Keyed answers made before `before`, and the user's own; how many. */
   pruneKeyed(before: Date): Promise<number>;
   deleteUserKeyed(userId: string): Promise<number>;

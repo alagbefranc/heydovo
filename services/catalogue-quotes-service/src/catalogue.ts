@@ -2,11 +2,21 @@ import type { catalogueQuotesMethods } from "@heydovo/contracts";
 import { catalogueQuotesEvents, ERROR_CODES } from "@heydovo/contracts";
 import type { z } from "zod";
 
-import { emit, keyedWrite, mayWrite, SYSTEM, vendorActor, vendorEnvelopeActor } from "./deps";
+import {
+  emit,
+  inScope,
+  keyedWrite,
+  mayWrite,
+  ownLocation,
+  SYSTEM,
+  vendorActor,
+  vendorEnvelopeActor,
+} from "./deps";
 import type { Deps } from "./deps";
 import { base64Url } from "./lib/bytes";
 import { AppError } from "./lib/errors";
 import { uuidv7 } from "./lib/ids";
+import { removePhotos } from "./photos";
 import { GENERIC_MESSAGE, refuse } from "./refuse";
 import type { ListFilter, PageAfter, ProductRow, ServiceRow, Tx } from "./store";
 
@@ -22,6 +32,8 @@ type In<K extends keyof M> = z.output<M[K]["input"]>;
 type Out<K extends keyof M> = z.input<M[K]["output"]>;
 
 const WRITERS = ["owner", "manager"] as const;
+/** The one thing a staff member may change (AUTH.md §7: "stock only"). */
+const STOCK_WRITERS = ["owner", "manager", "staff"] as const;
 const iso = (d: Date) => d.toISOString();
 const optional = <K extends string, V>(name: K, value: V | undefined) =>
   (value === undefined ? {} : { [name]: value }) as Partial<Record<K, V>>;
@@ -83,12 +95,14 @@ type Mutable = Omit<ProductRow, "id" | "vendorId" | "createdAt">;
 /**
  * Writes one product in `tx` (the vendor's), for upsertProduct and bulkUpload alike. NOT_FOUND
  * for a location outside the actor's, or a product that is not the vendor's or is at a location
- * outside the actor's (location scope, AUTH.md: staff are invited with their locations).
+ * outside the actor's (`inScope`; the caller has checked with `ownLocation` that the location named
+ * is the store's).
  *
  * An update writes the fields given over the held product. upsertProduct sends the whole listing
- * (an optional field left out is cleared), except `imageKeys`: left out, the images are kept (no
- * catalogue image upload exists yet, [CONFIRM] in the contract, so a form without images must not
- * wipe them). A bulk row (`named`: the file's columns) changes only the columns the file names.
+ * (an optional field left out is cleared), except `imageKeys`: left out, the photos are kept. Given,
+ * they are photos the product already has, in the order wanted, and nothing else (D-209:
+ * VALIDATION_FAILED), so a listing never names another store's file; `dropped` answers the ones left
+ * out. A bulk row (`named`: the file's columns) changes only the columns the file names.
  */
 export async function writeProduct(
   deps: Deps,
@@ -98,8 +112,8 @@ export async function writeProduct(
   correlationId: string,
   eventKey: string,
   named?: ReadonlySet<string>,
-): Promise<{ productId: string; created: boolean }> {
-  if (!actor.locationIds.includes(fields.locationId)) throw refuse("NOT_FOUND");
+): Promise<{ productId: string; created: boolean; dropped: string[] }> {
+  if (!inScope(actor, fields.locationId)) throw refuse("NOT_FOUND");
   const now = new Date(deps.now());
   const values: Mutable = {
     locationId: fields.locationId,
@@ -122,15 +136,25 @@ export async function writeProduct(
   };
   let productId: string;
   let created: boolean;
+  let dropped: string[] = [];
   if (fields.productId === undefined) {
+    if (values.imageKeys.length > 0) throw refuse("VALIDATION_FAILED");
     checkSale(values);
     productId = uuidv7(deps.now());
     created = true;
     await tx.insertProduct({ id: productId, vendorId: actor.vendorId, createdAt: now, ...values });
   } else {
     const held = await tx.product(fields.productId, true);
-    if (held?.vendorId !== actor.vendorId || !actor.locationIds.includes(held.locationId)) {
+    if (held?.vendorId !== actor.vendorId || !inScope(actor, held.locationId)) {
       throw refuse("NOT_FOUND");
+    }
+    if (fields.imageKeys !== undefined) {
+      const wanted = new Set(fields.imageKeys);
+      if (wanted.size !== fields.imageKeys.length) throw refuse("VALIDATION_FAILED");
+      if (fields.imageKeys.some((k) => !held.imageKeys.includes(k))) {
+        throw refuse("VALIDATION_FAILED");
+      }
+      dropped = held.imageKeys.filter((k) => !wanted.has(k));
     }
     // A file is for one location: a row naming the vendor's product at another is refused, not
     // moved (upsertProduct, which names the location itself, may move it).
@@ -156,12 +180,7 @@ export async function writeProduct(
     created = false;
     await tx.saveProduct(next);
     if (held.inStock !== next.inStock) {
-      await emit(tx, deps.now, catalogueQuotesEvents["stock.changed"], {
-        data: { productId, vendorId: actor.vendorId, inStock: next.inStock },
-        actor: vendorEnvelopeActor(actor),
-        correlationId,
-        idempotencyKey: `stock:${eventKey}`,
-      });
+      await stockChanged(deps, tx, actor, next, correlationId, eventKey);
     }
   }
   await tx.enqueueEmbedding({
@@ -171,8 +190,23 @@ export async function writeProduct(
     vendorId: actor.vendorId,
     requestedAt: now,
   });
-  return { productId, created };
+  return { productId, created, dropped };
 }
+
+const stockChanged = (
+  deps: Deps,
+  tx: Tx,
+  actor: In<"upsertProduct">["actor"],
+  product: ProductRow,
+  correlationId: string,
+  eventKey: string,
+): Promise<void> =>
+  emit(tx, deps.now, catalogueQuotesEvents["stock.changed"], {
+    data: { productId: product.id, vendorId: actor.vendorId, inStock: product.inStock },
+    actor: vendorEnvelopeActor(actor),
+    correlationId,
+    idempotencyKey: `stock:${eventKey}`,
+  });
 
 export async function upsertProduct(
   deps: Deps,
@@ -181,11 +215,58 @@ export async function upsertProduct(
 ): Promise<Out<"upsertProduct">> {
   mayWrite(input.actor, WRITERS);
   const { actor, idempotencyKey, ...fields } = input;
-  return keyedWrite(deps, {
+  let dropped: string[] = [];
+  const answer = await keyedWrite(deps, {
     actor: vendorActor(actor),
     method: "upsertProduct",
     input,
-    work: (tx) => writeProduct(deps, tx, actor, fields, correlationId, idempotencyKey),
+    prepare: () => ownLocation(deps, actor, fields.locationId, correlationId),
+    work: async (tx) => {
+      const out = await writeProduct(deps, tx, actor, fields, correlationId, idempotencyKey);
+      dropped = out.dropped;
+      return { productId: out.productId, created: out.created };
+    },
+  });
+  // Only once the listing no longer names them is a photo's file removed.
+  await removePhotos(
+    deps,
+    { id: answer.productId, vendorId: actor.vendorId },
+    dropped,
+    correlationId,
+  );
+  return answer;
+}
+
+/**
+ * In stock or sold out, and nothing else. A held count of 0 would still refuse every order, so
+ * turning a product in stock drops it (the store no longer counts it); any other count stays.
+ */
+export async function setProductStock(
+  deps: Deps,
+  input: In<"setProductStock">,
+  correlationId: string,
+): Promise<Out<"setProductStock">> {
+  const { actor, productId, inStock } = input;
+  mayWrite(actor, STOCK_WRITERS);
+  return keyedWrite(deps, {
+    actor: vendorActor(actor),
+    method: "setProductStock",
+    input,
+    work: async (tx) => {
+      const held = await tx.product(productId, true);
+      if (held?.vendorId !== actor.vendorId || !inScope(actor, held.locationId)) {
+        throw refuse("NOT_FOUND");
+      }
+      const stockQty = inStock && held.stockQty === 0 ? undefined : held.stockQty;
+      if (held.inStock !== inStock || held.stockQty !== stockQty) {
+        const next = { ...held, inStock, stockQty, updatedAt: new Date(deps.now()) };
+        await tx.saveProduct(next);
+        if (held.inStock !== inStock) {
+          await stockChanged(deps, tx, actor, next, correlationId, input.idempotencyKey);
+        }
+      }
+      return { productId, inStock };
+    },
   });
 }
 
@@ -338,6 +419,63 @@ function readable(actor: In<"listVendorProducts">["actor"]): void {
   if (actor.vendorStatus !== "approved") throw refuse("FORBIDDEN");
 }
 
+/** One product with every field upsertProduct writes, for the edit page (D-209). */
+export async function getVendorProduct(
+  deps: Deps,
+  input: In<"getVendorProduct">,
+): Promise<Out<"getVendorProduct">> {
+  const { actor } = input;
+  mayWrite(actor, WRITERS);
+  const p = await deps.store.tx(vendorActor(actor), (tx) => tx.product(input.productId));
+  if (p?.vendorId !== actor.vendorId || !inScope(actor, p.locationId)) throw refuse("NOT_FOUND");
+  return {
+    productId: p.id,
+    locationId: p.locationId,
+    name: p.name,
+    ...optional("description", p.description),
+    category: p.category,
+    ...optional("brand", p.brand),
+    ...optional("sizeLabel", p.sizeLabel),
+    ...optional("unit", p.unit),
+    priceCents: p.priceCents,
+    ...optional("salePriceCents", p.salePriceCents),
+    ...optional("saleStartsAt", p.saleStartsAt?.toISOString()),
+    ...optional("saleEndsAt", p.saleEndsAt?.toISOString()),
+    taxCategory: p.taxCategory,
+    inStock: p.inStock,
+    ...optional("stockQty", p.stockQty),
+    imageKeys: p.imageKeys,
+    active: p.active,
+    updatedAt: iso(p.updatedAt),
+  };
+}
+
+/** One service with every field upsertService writes, for the edit page (D-209). */
+export async function getVendorService(
+  deps: Deps,
+  input: In<"getVendorService">,
+): Promise<Out<"getVendorService">> {
+  const { actor } = input;
+  mayWrite(actor, WRITERS);
+  const s = await deps.store.tx(vendorActor(actor), (tx) => tx.service(input.serviceId));
+  if (s?.vendorId !== actor.vendorId) throw refuse("NOT_FOUND");
+  return {
+    serviceId: s.id,
+    category: s.category,
+    name: s.name,
+    ...optional("description", s.description),
+    pricingType: s.pricingType,
+    ...optional("priceCents", s.priceCents),
+    ...optional("hourlyRateCents", s.hourlyRateCents),
+    ...optional("minHours", s.minHours),
+    calloutFeeCents: s.calloutFeeCents,
+    ...optional("emergencyCalloutFeeCents", s.emergencyCalloutFeeCents),
+    ...optional("afterHoursMultiplierBps", s.afterHoursMultiplierBps),
+    active: s.active,
+    updatedAt: iso(s.updatedAt),
+  };
+}
+
 export async function listVendorProducts(
   deps: Deps,
   input: In<"listVendorProducts">,
@@ -348,7 +486,11 @@ export async function listVendorProducts(
   const rows = await deps.store.tx(vendorActor(input.actor), (tx) =>
     tx.listProducts(
       input.actor.vendorId,
-      { ...filterOf(input), locationIds: input.actor.locationIds },
+      {
+        ...filterOf(input),
+        // An owner sees every location of its store (`inScope`).
+        locationIds: input.actor.role === "owner" ? undefined : input.actor.locationIds,
+      },
       after,
       limit + 1,
       new Date(deps.now()),
@@ -362,10 +504,13 @@ export async function listVendorProducts(
       locationId: p.locationId,
       name: p.name,
       category: p.category,
+      ...optional("sizeLabel", p.sizeLabel),
+      ...optional("unit", p.unit),
       priceCents: p.priceCents,
       ...optional("salePriceCents", p.salePriceCents),
       inStock: p.inStock,
       ...optional("stockQty", p.stockQty),
+      ...optional("imageKey", p.imageKeys[0]),
       active: p.active,
       updatedAt: iso(p.updatedAt),
     })),

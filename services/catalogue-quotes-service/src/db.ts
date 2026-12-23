@@ -240,6 +240,8 @@ export const KEYED_SQL = `select request_hash, response from catalogue.idempoten
 export const KEYED_INSERT_SQL = `insert into catalogue.idempotency (method, idempotency_key,
   user_id, vendor_id, request_hash, response) values ($1, $2, $3, $4, $5, $6::jsonb)
   on conflict (method, idempotency_key) do nothing returning method`;
+export const KEYED_COUNT_SQL = `select count(*)::int as made from catalogue.idempotency
+  where method = $1 and vendor_id = $2 and created_at > $3`;
 export const KEYED_PRUNE_SQL =
   "delete from catalogue.idempotency where created_at < $1 returning method";
 export const KEYED_ERASE_USER_SQL =
@@ -654,6 +656,9 @@ export function postgresTx(db: Queryable): Tx {
       ]);
       if (inserted.length === 0) throw refuse("IDEMPOTENCY_KEY_REUSED");
     },
+    keyedSince: async (method, vendorId, after) =>
+      (await one(z.object({ made: z.int() }), KEYED_COUNT_SQL, [method, vendorId, iso(after)]))
+        ?.made ?? 0,
     pruneKeyed: async (before) => (await rows(KEYED_PRUNE_SQL, [iso(before)])).length,
     deleteUserKeyed: async (userId) => (await rows(KEYED_ERASE_USER_SQL, [userId])).length,
 

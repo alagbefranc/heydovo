@@ -8,7 +8,7 @@
 -- may hold others, so it can run on a database in use (--existing). One exception: before the
 -- system claim, other due embedding jobs are moved out of the window, undone by the rollback.
 \ir helpers.psql
-select plan(128);
+select plan(131);
 
 \set va 00000000-0000-7000-8000-0000000b0001
 \set vb 00000000-0000-7000-8000-0000000b0002
@@ -878,6 +878,15 @@ select is(pg_temp.c($sql$select request_hash, response from catalogue.idempotenc
 select is(pg_temp.c($sql$select request_hash, response from catalogue.idempotency
   where method = $1 and idempotency_key = $2$sql$, :'ven_b', array['submitQuote', 'probe-key-3']),
   '[]'::jsonb, 'KEYED_SQL: nor another vendor''s');
+select is(pg_temp.c($sql$select count(*)::int as made from catalogue.idempotency
+  where method = $1 and vendor_id = $2 and created_at > $3$sql$, :'ven_t', array['submitQuote', :'vt', (now() - interval '1 day')::text]) -> 0 -> 'made',
+  '1'::jsonb, 'KEYED_COUNT_SQL: a vendor''s answers of the last day (D-209)');
+select is(pg_temp.c($sql$select count(*)::int as made from catalogue.idempotency
+  where method = $1 and vendor_id = $2 and created_at > $3$sql$, :'ven_t', array['submitQuote', :'vt', (now() + interval '1 second')::text]) -> 0 -> 'made',
+  '0'::jsonb, 'KEYED_COUNT_SQL: none from before the time given');
+select is(pg_temp.c($sql$select count(*)::int as made from catalogue.idempotency
+  where method = $1 and vendor_id = $2 and created_at > $3$sql$, :'ven_b', array['submitQuote', :'vt', (now() - interval '1 day')::text]) -> 0 -> 'made',
+  '0'::jsonb, 'KEYED_COUNT_SQL: another vendor''s are not seen');
 select is(pg_temp.c($sql$delete from catalogue.idempotency where user_id = $1 returning method$sql$, :'as_a', array[:'user_a']),
   '[]'::jsonb, 'KEYED_ERASE_USER_SQL: only the system deletes');
 select is(pg_temp.c($sql$delete from catalogue.idempotency where user_id = $1 returning method$sql$, :'sys', array[:'user_a']),

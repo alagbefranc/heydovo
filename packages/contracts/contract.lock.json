@@ -571,6 +571,10 @@
     "status": "draft",
     "fingerprint": "c399ec93a63712ad"
   },
+  "rpc:catalogue-quotes-service.getProductImages@1": {
+    "status": "draft",
+    "fingerprint": "f55e4bdaf1c99fc7"
+  },
   "rpc:catalogue-quotes-service.getProducts@1": {
     "status": "draft",
     "fingerprint": "8721f674b5647393"
@@ -583,9 +587,17 @@
     "status": "draft",
     "fingerprint": "0f4f53adb312a25e"
   },
+  "rpc:catalogue-quotes-service.getVendorProduct@1": {
+    "status": "draft",
+    "fingerprint": "4b5fc4f4d3025ecf"
+  },
+  "rpc:catalogue-quotes-service.getVendorService@1": {
+    "status": "draft",
+    "fingerprint": "1c429e683a4fd720"
+  },
   "rpc:catalogue-quotes-service.listVendorProducts@1": {
     "status": "draft",
-    "fingerprint": "767ca805eb6c8f00"
+    "fingerprint": "476efbef7828701a"
   },
   "rpc:catalogue-quotes-service.listVendorServices@1": {
     "status": "draft",
@@ -599,9 +611,17 @@
     "status": "draft",
     "fingerprint": "6babce23e53e0c66"
   },
+  "rpc:catalogue-quotes-service.setProductStock@1": {
+    "status": "draft",
+    "fingerprint": "f4b70f415b2fbeb1"
+  },
   "rpc:catalogue-quotes-service.submitQuote@1": {
     "status": "draft",
     "fingerprint": "a68edbcec509c6ed"
+  },
+  "rpc:catalogue-quotes-service.uploadProductImage@1": {
+    "status": "draft",
+    "fingerprint": "31d54856e025c557"
   },
   "rpc:catalogue-quotes-service.upsertProduct@1": {
     "status": "draft",

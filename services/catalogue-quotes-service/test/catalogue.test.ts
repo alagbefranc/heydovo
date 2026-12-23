@@ -95,6 +95,7 @@ describe("upsertProduct", () => {
     const t = setup();
     const v = t.addVendor();
     const storeB = uuidv7();
+    v.otherLocationIds = [storeB];
     const owner = t.actorOf(v, { locationIds: [v.locationId, storeB] });
     const { productId } = (await t.h.upsertProduct(
       {
@@ -118,7 +119,10 @@ describe("upsertProduct", () => {
   it("a full update replaces the listing's fields, but images it does not send are kept", async () => {
     const t = setup();
     const v = t.addVendor();
-    const productId = await listProduct(t, v, { imageKeys: ["vendor/x/1.jpg"], brand: "Ola" });
+    const productId = await listProduct(t, v, { brand: "Ola" });
+    t.memory.seed((s) => {
+      must(s.products[0]).imageKeys = ["vendor/x/1.jpg"];
+    });
     await t.h.upsertProduct(
       {
         actor: t.actorOf(v),
@@ -238,6 +242,7 @@ describe("listVendorProducts / listVendorServices (D-028)", () => {
     const t = setup();
     const v = t.addVendor();
     const storeB = uuidv7();
+    v.otherLocationIds = [storeB];
     const mine = await listProduct(t, v);
     await t.h.upsertProduct(
       {
