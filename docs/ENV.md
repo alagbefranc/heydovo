@@ -47,7 +47,7 @@ Kinds: **secret** (encrypted Worker secret / Secrets Store), **var** (plain Wran
 | | WHATSAPP_TEMPLATES | var | JSON, optional (default `{}`): our template key → `{en?, fr?: {name, vars[]}}`, the Meta-approved template name and the order of its body variables. A key with no approved template is left out, so outside the 24 h window that message goes by RCS/SMS. Public values. Step 8 slice 2 |
 | | RATE_LIMIT_INBOUND | binding | Workers rate limiting, 30 inbound messages a minute per sender, keyed by the keyed hash of the number (D-113; pinned in infra/bindings/allow-list.json) |
 | | MEDIA_BUCKET, TO_* queues | binding | R2 bucket for inbound photos (private, keys only) and the queue producers to each consumer's inbox for the outbox publisher (step 8 slice 2; wrangler.jsonc) |
-| | OPS_KV | binding | KV `heydovo-<env>-ops` (D-118): alert records for ops-monitor to email (kill switch flipped, a Telnyx setting drifted and was re-applied or could not be), never a number, key, URL or text; and the drift check's counters (write caps, refused reads, the daily failure-email marker; D-121) |
+| | OPS_KV | binding | KV `heydovo-<env>-ops` (D-118): alert records for ops-monitor to email (kill switch flipped, a Telnyx setting drifted and was re-applied or could not be), never a number, key, URL or text; and the drift check's state (write caps, refused reads, failed reads in a row, the daily failure-email markers, the time of the last clean check; D-121, D-218) |
 | | Model relay settings | — | None in the env (D-078 rule 1): the allowed models (the chosen one and its fallback, D-078 rule 8), the token ceiling and the region are fixed in code, so a changed variable cannot widen them; the budgets are enforced here (D-078 rule 2), with their values set at step 8 [CONFIRM: code or typed settings]. If Cloudflare AI Gateway can front Telnyx's inference [CONFIRM Cloudflare, D-077], its endpoint and token are added here, not in agent-orchestrator |
 | | Voice tool secrets (step 21) | — | Tool calls are verified with TELNYX_PUBLIC_KEY. The per-call token is random for each call, made by our code at the start webhook and checked against that call's record, never an env value and never logged [Q9]. Our voice assistant's id, which start webhooks and tool calls must name (D-078 rule 3), is a var added at step 21, with any further secret that step finds it needs [CONFIRM at step 21] |
 | | MEDIA_BUCKET | binding | R2, private |
@@ -118,10 +118,10 @@ Kinds: **secret** (encrypted Worker secret / Secrets Store), **var** (plain Wran
 | | EVIDENCE_COPIES | binding | r2-backup's `EvidenceCopiesApi` (docs/CONTRACTS.md; D-061): erases the backup copies of deleted evidence |
 | mcp-connector-service | OAUTH_KV | binding | OAuth provider storage |
 | | OAUTH_COOKIE_KEY | secret | [CONFIRM per OAuth library] |
-| admin-service | ACCESS_TEAM_DOMAIN, ACCESS_AUD | var | |
+| admin-service | HYPERDRIVE | binding | `heydovo-<env>-admin` (svc_admin_app, query caching off). No Access variables: api-gateway verifies the Access token and passes the verified staff actor (D-215) |
+| | CONFIG_KV | binding | Written by this service alone: `settings:v1`, the whole `Settings` value (D-057) |
 | | Bindings to each service's `AdminApi` entrypoint | binding | |
-| analytics-service | PSEUDONYM_KEY | secret | HMAC for pseudonymised ids |
-| | ANALYTICS | binding | Analytics Engine |
+| analytics-service | PSEUDONYM_KEY_V1 … PSEUDONYM_KEY_V9 | secret | Worker secrets held by this service alone: the keys of the HMAC over user, vendor, order and refund ids. 32 to 512 printable ASCII characters, no space; a placeholder (few different characters, or one piece repeated) refuses to serve, and so does having none. Every link is written and looked up under every version held. Rotation: add the next version and keep the old one until the facts from before have aged out (25 months, the owner, 2026-12-23). Rotating does not contain a leaked key: remove that version and delete its rows from `analytics.pseudonyms`, which splits whoever was not seen since the next version came |
 | ops-monitor (infra/workers, D-061) | HEALTH_URLS | var | JSON list of the `https://<host>.heydovo.com/health` URLs to check |
 | | ALERT_FROM | var | `monitor@heydovo.com` |
 | | ALERT_TO | secret | The owner's verified Email Routing destination; never written in the repository (D-061) |

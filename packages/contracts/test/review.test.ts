@@ -8,6 +8,7 @@ import {
   ALL_TEMPLATES,
   ERASE_COPIES,
   FRENCH_COPY,
+  MCP_DOORS,
   type MethodDef,
   RPC,
   SETTINGS_DEFAULTS,
@@ -56,8 +57,13 @@ function exposure(def: MethodDef): string {
   return `**web-facing** (${def.web.entrypoint}; ${proofText(def.web.proof)}${supplied}; ${def.web.rateLimit} rate limit${turnstile}${page})`;
 }
 
-function methodsTable(service: string): string[] {
-  const methods = ALL_METHODS.filter((def) => def.service === service);
+/** Meta Muse's own shapes (outside RPC): shown and locked beside the methods they narrow. */
+const MCP_DOOR_METHODS = Object.values(MCP_DOORS).flatMap((methods) =>
+  Object.values(methods as Record<string, MethodDef>),
+);
+
+function methodsTable(service: string, all: readonly MethodDef[] = ALL_METHODS): string[] {
+  const methods = all.filter((def) => def.service === service);
   if (methods.length === 0) return [];
   const rows = methods.map((def) => {
     const safety =
@@ -128,6 +134,17 @@ function buildReview(): string {
   for (const service of services) {
     const body = [...methodsTable(service), ...eventsTable(service)];
     if (body.length > 0) out.push(`## ${service}`, "", ...body);
+  }
+
+  out.push(
+    "## Meta Muse's doors (`McpApi`)",
+    "",
+    "The same methods as above, in the narrower shape only mcp-connector-service may call them with. Not counted in the totals.",
+    "",
+  );
+  for (const service of Object.keys(MCP_DOORS)) {
+    const [, ...table] = methodsTable(service, MCP_DOOR_METHODS);
+    out.push(`### ${service}`, ...table);
   }
 
   const erasure = ALL_EVENTS.find((def) => def.type === "privacy.erasure_completed");
@@ -217,6 +234,20 @@ function buildLock(): Record<string, LockEntry> {
     lock[`rpc:${def.id}@${def.version}`] = {
       status: def.status,
       fingerprint: fingerprint(z.object({ input: def.input, output: def.output }), extra),
+    };
+  }
+  for (const def of MCP_DOOR_METHODS) {
+    lock[`mcp:${def.id}@${def.version}`] = {
+      status: def.status,
+      fingerprint: fingerprint(
+        z.object({ input: def.input, output: def.output }),
+        // A deprecation shows in the lock diff here too, as for the plain method.
+        JSON.stringify(
+          def.deprecated === undefined
+            ? [def.kind, def.idempotency]
+            : [def.kind, def.idempotency, def.deprecated],
+        ),
+      ),
     };
   }
   for (const tool of Object.values<ToolDef>(AGENT_TOOLS)) {

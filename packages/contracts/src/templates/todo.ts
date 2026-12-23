@@ -97,12 +97,6 @@ export const TEMPLATE_TODO: readonly TemplateTodo[] = [
     why: "open_dispute and dispute.* events need customer updates.",
   },
   {
-    key: "muse.unlinked",
-    audience: "customer",
-    step: 22,
-    why: "Confirmation after the owner texts UNLINK or unlinks a client on the clients page (§24).",
-  },
-  {
     key: "vendor.block_lifted",
     audience: "vendor",
     step: 19,

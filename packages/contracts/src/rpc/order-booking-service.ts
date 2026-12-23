@@ -27,7 +27,7 @@ import {
   text,
   Uuid,
 } from "../common/primitives";
-import { defineMethods, VendorPageRequest, viaLink, viaVendorSession } from "./define";
+import { atMcpDoor, defineMethods, VendorPageRequest, viaLink, viaVendorSession } from "./define";
 
 /**
  * order-booking-service: every order and booking from draft to completion (docs/ALGORITHMS.md
@@ -259,7 +259,7 @@ const vendorErrors = ["INVALID_TRANSITION", "NOT_FOUND", "FORBIDDEN"] as const;
 export const orderBookingMethods = defineMethods("order-booking-service", {
   createDraft: {
     kind: "write",
-    callers: ["agent-orchestrator", "mcp-connector-service"],
+    callers: ["agent-orchestrator"],
     input: z
       .strictObject({
         userId: Uuid,
@@ -294,7 +294,7 @@ export const orderBookingMethods = defineMethods("order-booking-service", {
 
   updateDraft: {
     kind: "write",
-    callers: ["agent-orchestrator", "mcp-connector-service"],
+    callers: ["agent-orchestrator"],
     input: z.strictObject({
       draftId: Uuid,
       items: z.array(ItemRequest).min(1).max(50).optional(),
@@ -318,7 +318,7 @@ export const orderBookingMethods = defineMethods("order-booking-service", {
 
   requestConfirmation: {
     kind: "write",
-    callers: ["agent-orchestrator", "mcp-connector-service"],
+    callers: ["agent-orchestrator"],
     /** Exactly as documented (§4), plus the idempotency key every write carries. */
     input: z.strictObject({
       draftId: Uuid,
@@ -353,7 +353,7 @@ export const orderBookingMethods = defineMethods("order-booking-service", {
 
   createBookingDraft: {
     kind: "write",
-    callers: ["agent-orchestrator", "mcp-connector-service"],
+    callers: ["agent-orchestrator"],
     input: z.strictObject({
       userId: Uuid,
       vendorId: Uuid,
@@ -376,7 +376,7 @@ export const orderBookingMethods = defineMethods("order-booking-service", {
 
   requestBookingConfirmation: {
     kind: "write",
-    callers: ["agent-orchestrator", "mcp-connector-service"],
+    callers: ["agent-orchestrator"],
     input: z.strictObject({
       draftId: Uuid,
       summaryHash: SummaryHash,
@@ -390,7 +390,7 @@ export const orderBookingMethods = defineMethods("order-booking-service", {
 
   getStatus: {
     kind: "read",
-    callers: ["agent-orchestrator", "mcp-connector-service", "admin-service"],
+    callers: ["agent-orchestrator", "admin-service"],
     // The tracking, approve and pay pages show it. The gateway takes the ref from the link.
     // D-166: the final-price and late-cancel pages read the booking here too.
     web: viaLink(["track", "pin_approve", "pay_link", "final_price", "late_cancel"], {
@@ -437,7 +437,7 @@ export const orderBookingMethods = defineMethods("order-booking-service", {
 
   cancel: {
     kind: "write",
-    callers: ["agent-orchestrator", "mcp-connector-service", "admin-service"],
+    callers: ["agent-orchestrator", "admin-service"],
     input: z.strictObject({
       refId: Uuid,
       by: CancelledBy,
@@ -470,7 +470,7 @@ export const orderBookingMethods = defineMethods("order-booking-service", {
 
   switchFulfilment: {
     kind: "write",
-    callers: ["agent-orchestrator", "mcp-connector-service"],
+    callers: ["agent-orchestrator"],
     input: z
       .strictObject({
         draftId: Uuid,
@@ -624,7 +624,7 @@ export const orderBookingMethods = defineMethods("order-booking-service", {
     kind: "write",
     // The customer's reply to the over-cap message, matched in code by agent-orchestrator (a button id
     // or the words PICKUP / CANCEL), never by the model.
-    callers: ["agent-orchestrator", "mcp-connector-service"],
+    callers: ["agent-orchestrator"],
     input: z.strictObject({
       orderId: Uuid,
       userId: Uuid,
@@ -644,7 +644,7 @@ export const orderBookingMethods = defineMethods("order-booking-service", {
 
   requestExtraConfirmation: {
     kind: "write",
-    callers: ["agent-orchestrator", "mcp-connector-service"],
+    callers: ["agent-orchestrator"],
     /**
      * The customer said YES to paying the extra courier cost: the same checks as requestConfirmation
      * (hash, freshness), then a PIN link for the wallet part or a payment link. Never charged without it.
@@ -773,5 +773,107 @@ export const orderBookingMethods = defineMethods("order-booking-service", {
     errors: ["SUMMARY_CHANGED", "FORBIDDEN", "INVALID_TRANSITION", "NOT_FOUND"],
     shape: "designed",
     note: "D-166 items 2, 4, 5, 18, 21. FORBIDDEN: `approve` on a price that needs the PIN (higher, saved card): the page takes the PIN with `verifyPin` on the same link instead, and `pin.verified` (purpose `final_price`) is the approval. INVALID_TRANSITION: the price was already answered, or the wait ended (24 hours, or D-165's hold deadline, whichever first). A decline tells the pro, who may send one revised price (`submitFinalQuote`). Nothing above the approved amount is ever charged without this approval, the PIN or the second payment. Once the price is answered (here, or by the PIN's `pin.verified`), order-booking uses the link up (auth-security `consumeSecureLinks`), and after any answer our code texts \"Done. Not you? Tap here\" with a `not_me` link (D-079 item 2; D-169 M3).",
+  },
+});
+
+/**
+ * order-booking's entrypoint for Meta Muse (the owner's decision of 2026-12-23; docs/ALGORITHMS.md
+ * §24): the methods its tools use, each in the shape of `orderBookingMcpMethods` below. Bound by
+ * mcp-connector-service alone.
+ */
+export const ORDER_BOOKING_MCP_ENTRYPOINT = {
+  name: "McpApi",
+  boundBy: ["mcp-connector-service"],
+  methods: [
+    "createDraft",
+    "updateDraft",
+    "switchFulfilment",
+    "requestConfirmation",
+    "createBookingDraft",
+    "requestBookingConfirmation",
+    "getStatus",
+    "cancel",
+  ],
+} as const;
+
+/** Whose order it is and which linked client asks (`redeemClientLink`), on every write. */
+const onBehalf = { userId: Uuid, clientId: Uuid };
+
+/** The same note on each method that names an existing draft or order. */
+const OWN_ORDERS_ONLY =
+  "Meta Muse's door (2026-12-23). `userId` is the linked customer, from the connector's own token, never from a tool's argument: a draft or an order that is not that customer's is NOT_FOUND, exactly as one that does not exist, and nothing is read from it or written.";
+
+/**
+ * What a draft tells Meta Muse: the order and its amounts, never the saved card (brand, last four).
+ * `paymentPlan` stays, since the summary must say how the total is paid. The PIN page shows the card.
+ */
+const McpOrderDraft = OrderDraft.omit({ savedCard: true });
+const McpBookingDraft = BookingDraft.omit({ savedCard: true });
+
+/**
+ * The methods as Meta Muse's connector calls them: the same methods and versions, with the
+ * customer's id required on every one, so the connector cannot name an order without saying whose
+ * it is. Every write also names the linked client, whose first 24 hours of PIN-approved card holds
+ * share one cap (§24). A connector-only shape, outside `RPC`: the plain methods above are unchanged
+ * for agent-orchestrator, admin-service and the pages, and do not list the connector as a caller.
+ * Nothing here charges: a confirmation still needs the summary's hash, and the PIN or the payment
+ * on our own page (golden rule 8). No answer carries an address, a person's name or a phone number;
+ * test/muse.test.ts lists every field of each.
+ */
+export const orderBookingMcpMethods = defineMethods("order-booking-service", {
+  createDraft: {
+    ...atMcpDoor(orderBookingMethods.createDraft),
+    input: orderBookingMethods.createDraft.input.safeExtend(onBehalf),
+    output: McpOrderDraft,
+  },
+
+  updateDraft: {
+    ...atMcpDoor(orderBookingMethods.updateDraft),
+    input: orderBookingMethods.updateDraft.input.safeExtend(onBehalf),
+    output: McpOrderDraft,
+    note: OWN_ORDERS_ONLY,
+  },
+
+  switchFulfilment: {
+    ...atMcpDoor(orderBookingMethods.switchFulfilment),
+    input: orderBookingMethods.switchFulfilment.input.safeExtend(onBehalf),
+    output: McpOrderDraft,
+    note: OWN_ORDERS_ONLY,
+  },
+
+  requestConfirmation: {
+    ...atMcpDoor(orderBookingMethods.requestConfirmation),
+    input: orderBookingMethods.requestConfirmation.input.safeExtend(onBehalf),
+    note: `${OWN_ORDERS_ONLY} The links go only to notification-service's \`sendClientLink\`; Muse gets a status and the last two digits of the phone.`,
+  },
+
+  createBookingDraft: {
+    ...atMcpDoor(orderBookingMethods.createBookingDraft),
+    // No photo keys: they name files in our private bucket, and no Muse tool uploads one.
+    input: orderBookingMethods.createBookingDraft.input
+      .omit({ photoKeys: true })
+      .safeExtend(onBehalf),
+    output: McpBookingDraft,
+    note: "Bookings stay in the contract; product orders are submitted to Meta first (2026-12-23).",
+  },
+
+  requestBookingConfirmation: {
+    ...atMcpDoor(orderBookingMethods.requestBookingConfirmation),
+    input: orderBookingMethods.requestBookingConfirmation.input.safeExtend(onBehalf),
+    note: `${OWN_ORDERS_ONLY} The links go only to notification-service's \`sendClientLink\`.`,
+  },
+
+  getStatus: {
+    ...atMcpDoor(orderBookingMethods.getStatus),
+    input: orderBookingMethods.getStatus.input.safeExtend({ userId: Uuid }),
+    /** Without the courier's page: it shows where the customer lives (§24). */
+    output: orderBookingMethods.getStatus.output.omit({ courierTrackingUrl: true }),
+    note: OWN_ORDERS_ONLY,
+  },
+
+  cancel: {
+    ...atMcpDoor(orderBookingMethods.cancel),
+    input: orderBookingMethods.cancel.input.safeExtend({ ...onBehalf, by: z.literal("user") }),
+    note: `${OWN_ORDERS_ONLY} Always as the customer. \`confirm: true\` cancels only for a full refund (§24): a booking's late cancel answers \`cancelUrl\`, which goes only to \`sendClientLink\`, and an order's cancel that would keep money is INVALID_TRANSITION until its own page exists.`,
   },
 });

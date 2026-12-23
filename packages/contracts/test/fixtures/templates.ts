@@ -507,6 +507,15 @@ export const TEMPLATE_FIXTURES: {
       { clientName: "", capCents: 5000, until: "3:42 pm tomorrow", notMeUrl: LINK },
     ],
   },
+  "muse.unlinked": {
+    valid: [{ clientName: "Meta Muse" }],
+    invalid: [
+      {},
+      { clientName: "" },
+      { clientName: "Muse evil.ca" },
+      { clientName: "Meta Muse", url: LINK },
+    ],
+  },
   "muse.link_sent": {
     valid: [
       { clientName: "Meta Muse", purpose: "order", ref: "D4821", url: LINK, expiresMinutes: 10 },

@@ -17,6 +17,17 @@ const confirmMessage = {
   idempotencyKey: "email-confirm-1",
 };
 
+/** The text with the link Meta Muse asked for: a patterned, made-up link token. */
+const clientLink = {
+  userId: sample.userId,
+  clientName: "Meta Muse",
+  purpose: "order" as const,
+  ref: sample.orderRef,
+  url: "https://heydovo.com/l/EcEcEcEcEcEcEcEcEcEcEcEcEcEcEcEcEcEcEcEcEcE",
+  expiresAt: sample.later,
+  idempotencyKey: "client-link-1",
+};
+
 /** A signed-in vendor staff member, as api-gateway builds it (made-up ids). */
 const vendorActor = {
   kind: "vendor" as const,
@@ -168,6 +179,38 @@ export const notificationRpcFixtures: RpcFixtures<typeof notificationMethods> = 
     output: {
       valid: [{ sent: true }],
       invalid: [{}, { sent: false }],
+    },
+  },
+  sendClientLink: {
+    input: {
+      valid: [
+        clientLink,
+        { ...clientLink, purpose: "booking", ref: sample.bookingRef },
+        {
+          ...clientLink,
+          purpose: "cancel",
+          url: clientLink.url.replace("heydovo.com", "staging.heydovo.com"),
+        },
+      ],
+      invalid: [
+        // The caller names the person, never a number.
+        { ...clientLink, userId: undefined, phoneE164: sample.phone },
+        { ...clientLink, phoneE164: sample.phone },
+        // Only one of our own link pages, whole.
+        { ...clientLink, url: "https://evil.example/l/abc" },
+        { ...clientLink, url: `${clientLink.url}?next=x` },
+        { ...clientLink, purpose: "topup" },
+        { ...clientLink, ref: undefined },
+        { ...clientLink, idempotencyKey: undefined },
+      ],
+    },
+    output: {
+      valid: [{ sent: true, phoneLast2: "21" }],
+      invalid: [
+        { sent: true },
+        { sent: false, phoneLast2: "21" },
+        { sent: true, phoneLast2: "0121" },
+      ],
     },
   },
 
