@@ -323,3 +323,36 @@ export function emailsSent(email: string): number {
   if (!/^[a-z0-9.@-]+$/.test(email)) throw new Error("not a test address");
   return Number(sql(`select count(*) from public.e2e_sent_emails where email = '${email}';`));
 }
+
+const text = (value: string): string => `'${value.replace(/'/g, "''")}'`;
+
+/** A listing with every optional field filled in, as a bulk import or an earlier form left it. */
+export function seedProduct(
+  vendorId: string,
+  locationId: string,
+  name: string,
+  { priceCents = 1299, inStock = true, active = true } = {},
+): string {
+  const id = uuidv7();
+  sql(`insert into catalogue.products (id, vendor_id, location_id, name, description, category,
+         brand, size_label, unit, price_cents, sale_price_cents, tax_category, in_stock, stock_qty,
+         active)
+       values ('${id}', '${vendorId}', '${locationId}', ${text(name)}, 'Cold pressed, deep red.',
+               'groceries', 'Zomi', '1 L', 'bottle', ${String(priceCents)},
+               ${String(priceCents - 200)}, 'grocery', ${String(inStock)}, 12, ${String(active)});`);
+  return id;
+}
+
+/** What the store sells by this name, as Postgres holds it: one object a row, `null` for none. */
+export const productRows = (vendorId: string, name: string): Record<string, unknown>[] =>
+  JSON.parse(
+    sql(`select coalesce(json_agg(to_jsonb(p) - 'search_tsv'), '[]') from catalogue.products p
+         where vendor_id = '${vendorId}' and name = ${text(name)};`),
+  ) as Record<string, unknown>[];
+
+export const serviceRows = (vendorId: string, name: string): Record<string, unknown>[] =>
+  JSON.parse(
+    sql(`select coalesce(json_agg(to_jsonb(s) - 'search_tsv'), '[]')
+         from catalogue.services_offered s
+         where vendor_id = '${vendorId}' and name = ${text(name)};`),
+  ) as Record<string, unknown>[];

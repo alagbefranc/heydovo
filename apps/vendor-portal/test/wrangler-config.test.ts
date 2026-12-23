@@ -89,11 +89,12 @@ describe("deploy-staging.yml", () => {
     workflow,
   )?.[1];
 
-  it("builds the portal for staging with the staging site key and the Orders page on", () => {
+  it("builds the portal for staging with the staging site key and its flagged pages on", () => {
     expect(build).toBeDefined();
     expect(build).toMatch(/^\s+ENVIRONMENT: staging$/m);
     expect(build).toMatch(/^\s+NEXT_PUBLIC_TURNSTILE_SITE_KEY: 0x4AAAAAAGeeYKYR0plesXqn$/m);
     expect(build).toMatch(/^\s+NEXT_PUBLIC_VP_ORDERS_ENABLED: "true"$/m);
+    expect(build).toMatch(/^\s+NEXT_PUBLIC_VP_CATALOGUE_ENABLED: "true"$/m);
     expect(build).toMatch(/run: pnpm --filter @heydovo\/vendor-portal build:worker$/m);
   });
 

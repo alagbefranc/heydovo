@@ -15,6 +15,7 @@ import { Toast } from "@astryxdesign/core/Toast";
 import { HeyDovoTheme } from "@heydovo/ui";
 import { type ReactNode, useEffect, useState } from "react";
 
+import { catalogueWords } from "../lib/catalogue-i18n";
 import { post } from "../lib/client";
 import {
   type Earnings,
@@ -27,7 +28,7 @@ import {
 import { type Lang, MESSAGES, SUPPORT_EMAIL, fill, statusText } from "../lib/i18n";
 import { type VendorOrder, money, tabOf } from "../lib/orders";
 import { ORDERS_TEXT, itemCount, orderStatusText } from "../lib/orders-i18n";
-import { objectSrc } from "../lib/photos";
+import { GROUP_OBJECT, objectSrc } from "../lib/photos";
 import { type Group, portalOf } from "../lib/setup";
 import type { StoreSummary } from "../lib/vendor";
 import { BookingsSoon } from "./GetStarted";
@@ -47,14 +48,15 @@ const zoneOf = (store: StoreSummary): string =>
 
 /**
  * Home once open (D-208, Understory's dashboard): the headline is what waits for the store, with
- * the one lime button for it; then today's orders beside the week's money and the store's pause.
- * Only what the backend serves is here: adding a product and changing hours come with their pages.
+ * the one lime button for it; then today's orders beside the week's money, adding a product (D-210)
+ * and the store's pause. Only what the backend serves is here: changing hours comes with its page.
  */
 export function StoreHome({
   lang,
   store,
   group,
   ordersAt,
+  catalogueAt,
   live,
   onReread,
   onPaused,
@@ -65,6 +67,8 @@ export function StoreHome({
   group: Group | undefined;
   /** The Orders page's address; undefined while it is not open for this store. */
   ordersAt: string | undefined;
+  /** Its list's address (Products, Menu, Services); undefined while it may not read it. */
+  catalogueAt: string | undefined;
   live: LiveOrders;
   /** Reads the store again and shows it as it is now; undefined when it could not. */
   onReread: () => Promise<StoreSummary | undefined>;
@@ -87,6 +91,21 @@ export function StoreHome({
     store.places === 1 &&
     store.place !== undefined;
   const beside = approved && week.kind !== "staff";
+
+  // Bookings are not open yet, so there are no figures to tell staff by: the page itself does.
+  const adds =
+    catalogueAt !== undefined &&
+    (bookingsSoon || week.kind === "ready" || week.kind === "failed") ? (
+      <Button
+        className="vp-act"
+        variant="ghost"
+        label={catalogueWords(lang, store.kind, portalOf(group).niche).add}
+        icon={
+          <img src={objectSrc(GROUP_OBJECT[group ?? "grocer"])} alt="" width={64} height={64} />
+        }
+        href={`${catalogueAt}#add`}
+      />
+    ) : null;
 
   const headline = !approved
     ? statusText(lang, store.status)
@@ -138,6 +157,7 @@ export function StoreHome({
         </HeyDovoTheme>
       ) : null}
       {bookingsSoon ? <BookingsSoon lang={lang} /> : null}
+      {bookingsSoon ? adds : null}
 
       {bookingsSoon ? null : (
         <div className={beside ? "vp-home-grid vp-home-grid--two" : "vp-home-grid"}>
@@ -145,6 +165,7 @@ export function StoreHome({
           {beside ? (
             <div className="vp-home-side">
               <WeekCard lang={lang} week={week} />
+              {adds}
               {/* While paused, the lime button above ends it; when orders wait that place is theirs. */}
               {manages && (!store.paused || toAccept) ? (
                 <Button

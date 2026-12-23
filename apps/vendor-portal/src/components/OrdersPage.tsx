@@ -64,7 +64,7 @@ import { type ObjectName, objectSrc } from "../lib/photos";
 import { type Group, groupOf, portalOf, recallGroup } from "../lib/setup";
 import { type StoreSummary, readVendor } from "../lib/vendor";
 import { StudioObject } from "./PhotoSlot";
-import { PortalShell, accountOf } from "./PortalShell";
+import { PortalShell, accountOf, catalogueItem } from "./PortalShell";
 import { useOrders } from "./useOrders";
 
 type StoreView = { kind: "loading" } | { kind: "failed" } | { kind: "ready"; store: StoreSummary };
@@ -220,6 +220,7 @@ export function OrdersPage({ lang }: { lang: Lang }): ReactNode {
       waiting={counts.new}
       menu={menu}
       mainHref={href}
+      catalogue={catalogueItem(lang, store, group)}
       current="main"
     >
       <div

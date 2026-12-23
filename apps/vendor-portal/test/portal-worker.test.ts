@@ -91,7 +91,7 @@ describe("the Origin check (CSRF) on every state-changing request", () => {
 });
 
 describe("/api: the allow-list and the session", () => {
-  it("routes slice 1's read, slice 2's application (D-023), Get started step 2 (D-191) and Orders", () => {
+  it("routes slice 1's read, slice 2's application (D-023), Get started step 2 (D-191), Orders and the catalogue", () => {
     expect([...API_ROUTES]).toEqual([
       "/api/vendor-service/getVendor",
       "/api/vendor-service/getApplication",
@@ -113,6 +113,17 @@ describe("/api: the allow-list and the session", () => {
       "/api/order-booking-service/decline",
       "/api/order-booking-service/markReady",
       "/api/order-booking-service/verifyPickupCode",
+      // Products, Menu and Services (D-210): what a vendor's own pages read and write. Not
+      // bulkUpload, whose columns are not settled ([CONFIRM] in the contract).
+      "/api/catalogue-quotes-service/listVendorProducts",
+      "/api/catalogue-quotes-service/listVendorServices",
+      "/api/catalogue-quotes-service/getVendorProduct",
+      "/api/catalogue-quotes-service/getVendorService",
+      "/api/catalogue-quotes-service/upsertProduct",
+      "/api/catalogue-quotes-service/upsertService",
+      "/api/catalogue-quotes-service/setProductStock",
+      "/api/catalogue-quotes-service/uploadProductImage",
+      "/api/catalogue-quotes-service/getProductImages",
     ]);
     // The old presigned-URL methods are gone from the portal (deprecated, D-194).
     expect(API_ROUTES.has("/api/vendor-service/getUploadUrl")).toBe(false);

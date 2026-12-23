@@ -122,14 +122,26 @@ export const API_ROUTES: ReadonlySet<string> = new Set([
   "/api/order-booking-service/decline",
   "/api/order-booking-service/markReady",
   "/api/order-booking-service/verifyPickupCode",
+  // Products, Menu and Services (D-209, D-210). Staff may only read the lists and switch stock: the
+  // gateway refuses them the rest. Not bulkUpload: its columns are not settled yet.
+  "/api/catalogue-quotes-service/listVendorProducts",
+  "/api/catalogue-quotes-service/listVendorServices",
+  "/api/catalogue-quotes-service/getVendorProduct",
+  "/api/catalogue-quotes-service/getVendorService",
+  "/api/catalogue-quotes-service/upsertProduct",
+  "/api/catalogue-quotes-service/upsertService",
+  "/api/catalogue-quotes-service/setProductStock",
+  "/api/catalogue-quotes-service/uploadProductImage",
+  "/api/catalogue-quotes-service/getProductImages",
 ]);
 /**
- * The two uploads: counted per client IP and read only after the session is checked, with the
+ * The uploads (a document, a product's photo): counted per client IP and read only after the session is checked, with the
  * gateway's own cap (a 10 MB file as base64, 13,333,336 characters, plus 64 KiB; D-194).
  */
 const UPLOAD_ROUTES: ReadonlySet<string> = new Set([
   "/api/vendor-service/uploadDocument",
   "/api/vendor-service/uploadApplicationDocument",
+  "/api/catalogue-quotes-service/uploadProductImage",
 ]);
 const UPLOAD_MAX_BODY_BYTES = Math.ceil(10_000_000 / 3) * 4 + 64 * 1024;
 /** The page's Turnstile token for the gateway (packages/contracts WEB_API.headers.turnstile). */
