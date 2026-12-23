@@ -440,7 +440,7 @@ A refund always goes back to where the money came from (the card that paid; neve
 | reviews-disputes | the link between a review and its author (the text stays, shown as from a former customer, unless it holds personal data); dispute messages | dispute outcome |
 | notification | log entries, push subscriptions, email address | nothing |
 | mcp-connector | linked clients and tokens, revoked at once | nothing |
-| analytics | nothing by name: the pseudonym can no longer be linked once user-service erases the user | pseudonymised facts |
+| analytics | the person's row, and the links (keyed hashes) to them, their orders and their refunds: none can be linked any more | the facts of their orders and refunds, for nobody; the empty links for 90 days, so that what arrives late is dropped |
 | R2 | photos and evidence tied to the user, once the dispute and chargeback windows have passed; evidence from the backup bucket too (D-059) | nothing |
 
 - A legal hold (an open dispute, chargeback or fraud review) overrides retention and pauses erasure of the affected records only (D-059); the user is told [CONFIRM with the lawyer].

@@ -2522,3 +2522,24 @@ Cause of the failing runs: the Worker secret `ALERT_TO` was never set (docs/PEND
 - **Independent review (general and security, before the commit):** nothing Critical; two High, both put to the owner (items 1 and 2). The rest are fixed, except one that was wrong: a bad flag key was already refused.
 - **Docs aligned under D-052:** docs/RLS_POLICIES.md ("Actor kinds", "admin tables"), docs/ENV.md (admin-service), infra/CLAUDE.md.
 - **Files:** services/admin-service, infra/db/migrations/0048_admin.sql, infra/db/tests/48_admin.sql, infra/bindings/allow-list.json, scripts/check-bindings.mjs, .github/workflows/ci.yml, docs.
+
+### D-216 analytics-service: business statistics without names (2026-12-23)
+
+- **Question:** step 20 needed the service that turns business events into the numbers Hey Dovo is run by, without keeping who the people are.
+- **Decision** (the owner chose the 25 months, 2026-12-23; the rest are C, Claude's, and the owner may change them):
+  1. (C) Facts are in Postgres, schema `analytics`, not Analytics Engine: late events and erasure need rows that can be changed and deleted. The `ANALYTICS` binding in docs/ENV.md is not used.
+  2. (C) User, vendor, order and refund ids are stored as HMAC-SHA256 over `<kind>:<id>` with `PSEUDONYM_KEY_V1` to `_V9`. The hash sits in one table and leads to a random id; facts carry only the random id. Every link and every erasure is written under every key version the Worker holds, so a new key can roll out, or be rolled back, without splitting a person or an order. A placeholder key refuses to serve. Rotating does not contain a leaked key while links made with it are kept.
+  3. (C) Booking and hold ids, order refs, location ids, reason texts and items are not stored.
+  4. (C) Erasure deletes the person's row and empties the links to them, to their orders and to their refunds. The orders and refunds already counted stay, for nobody, with nothing leading to them. The empty links stay 90 days, and whatever still arrives for them is dropped: a late refund of an erased person is missing from the totals. An erased person leaves the numbers about people, past periods included.
+  5. (C) Days, weeks (from Monday) and months are cut at midnight in America/Toronto, one constant (`REPORT_TIME_ZONE`).
+  6. **Owner (2026-12-23):** facts are kept 25 months, counted (C) from the last event about their order or person, so nothing a report can still reach is deleted; reports reach back 24 months and cover at most 366 days. Handled event ids and emptied links are kept 90 days, longer than the queue and its dead-letter queue together (28 days).
+  7. (C) GMV is the pre-tax items of completed orders as confirmed, on the day of completion. Revenue is the service fee only. A repeat customer completed two or more orders inside the period.
+  8. (C) The vendor accept rate is accepted over accepted, declined and lapsed. Lapsed is every order the system cancelled before an answer, for any reason: the event gives no fixed one. An order the customer or staff cancelled before an answer, or one still waiting, is left out.
+  9. (C) `refund.issued` counts only from the wallet's private lane (D-058), every other event only from the ordinary inbox.
+  10. (C) When the same step comes twice with different contents, the earliest event decides both the time and what goes with it. A refund counts once by its own id, however it is sent again.
+  11. (C) An erasure and each batch of the daily retention run alone; events share the warehouse and hold the ids they name. A part of the retention that fails does not stop the others, and the job then ends as a failure.
+  12. (C) Reports give platform totals, or one named vendor's answers; never a row per person or order, never an id. Small numbers are not hidden: at low volume a day's total can be one order's.
+  13. Not computed, and said so in the folder's CLAUDE.md: net delivery subsidy, delivery cost ratio, all orders over the cap, commission, GMV after changes, bookings, vendor on-time rate, handoff rate, requests completed without a human, PIN lockouts, disputes rate, request to confirmation.
+- **Independent review (general and security, before the commit):** nothing Critical or High; 4 Medium, 8 Low, 2 Nits. Fixed: a link kept under one key version only, order and refund links left after an erasure, a deadlock between an erasure and the retention job, a refund counted twice when replayed, retention counted from an order's first event, weak keys, and the rest. Not a code change: an erasure answer that cannot be sent holds the user's id, so the queues are bound together (docs/PENDING.md "Step 20").
+- **Docs aligned under D-052:** docs/ENV.md, docs/RLS_POLICIES.md, docs/THREAT_MODEL.md, docs/ALGORITHMS.md §22.
+- **Files:** services/analytics-service, infra/db/migrations/0049_analytics.sql, infra/db/tests/49_analytics.sql, .github/workflows/ci.yml, docs.
