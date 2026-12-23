@@ -151,6 +151,14 @@ export async function requestHash(input: Record<string, unknown>): Promise<strin
 }
 
 /**
+ * The lock (`Tx.lockKey`) a customer's quote request and the closing of their account both take, so
+ * one waits for the other: a request that comes first is there for the closing to erase, and one
+ * that comes second finds the account closed. One order: a request takes its key's lock, then this
+ * one, before it touches a quote; a closing takes only this one, before any row.
+ */
+export const closingLock = (userId: string): [method: string, key: string] => ["closing", userId];
+
+/**
  * A keyed write (golden rule 9): a retry with the same key and the same input answers what the
  * first answered and changes nothing; the same key with another input is IDEMPOTENCY_KEY_REUSED;
  * a refusal records nothing. `prepare` (a call to another service) runs outside any transaction and

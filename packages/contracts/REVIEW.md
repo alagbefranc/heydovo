@@ -333,7 +333,7 @@ Totals: 181 methods (90 web-facing), 93 events, 23 agent tools, 61 templates.
 | `user.updated` | agent-orchestrator, analytics-service, notification-service | { userId: Uuid, changedFields: UserProfileField[] } | – | mixed | changedFields names fields only, never their values. |
 | `user.verified` | agent-orchestrator, analytics-service, notification-service | { userId: Uuid, verifiedAt: IsoUtc } | – | mixed |  |
 | `user.whatsapp_linked` | notification-service | { userId: Uuid, linkedAt: IsoUtc } | – | designed |  |
-| `user.closed` | agent-orchestrator, analytics-service, notification-service, messaging-gateway, auth-security-service, order-booking-service, wallet-payments-service, delivery-service, reviews-disputes-service, mcp-connector-service | { userId: Uuid, mode: UserCloseMode, closedAt: IsoUtc, erasureDueAt: IsoUtc } | – | mixed | Consumers widened from the events table to every service in the §22 erasure table. |
+| `user.closed` | agent-orchestrator, analytics-service, notification-service, messaging-gateway, auth-security-service, order-booking-service, wallet-payments-service, delivery-service, reviews-disputes-service, mcp-connector-service, catalogue-quotes-service | { userId: Uuid, mode: UserCloseMode, closedAt: IsoUtc, erasureDueAt: IsoUtc } | – | mixed | Consumers widened from the events table to every service in the §22 erasure table. |
 | `consent.changed` | notification-service, analytics-service | { userId: Uuid, kind: ConsentKind, granted: boolean, version: string } | – | documented |  |
 
 ## vendor-service

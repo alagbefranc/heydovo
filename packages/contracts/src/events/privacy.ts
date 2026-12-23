@@ -22,6 +22,7 @@ export const privacyEvents = defineEvents({
       "notification-service",
       "mcp-connector-service",
       "analytics-service",
+      "catalogue-quotes-service",
     ],
     consumers: ["user-service"],
     data: z.object({ userId: Uuid, service: ServiceName }),
