@@ -5,8 +5,8 @@
   // (api-gateway). Internal: no route, never on workers.dev. The top level is local development
   // only (made-up ids); staging's ids are listed in infra/bindings/allow-list.json.
   // Bound: vendor-service's CatalogueApi (listCandidates, getVendor, getAvailability). Not bound yet
-  // (each its own change): delivery-service, the inbox queue's consumer and the outbox publisher,
-  // and AI Gateway for embeddings (the model is [CONFIRM]).
+  // (each its own change): delivery-service, the outbox publisher, and AI Gateway for embeddings
+  // (the model is [CONFIRM]).
   "name": "heydovo-catalogue-quotes-service",
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
@@ -16,6 +16,19 @@
   "send_metrics": false,
   "workers_dev": false,
   "preview_urls": false,
+  // Our inbox (src/index.ts `queue`): vendor-service's events, which say which stores are approved
+  // and so which listings customers can find; what the consumer gives up on goes to our
+  // dead-letter queue.
+  "queues": {
+    "consumers": [
+      {
+        "queue": "heydovo-local-catalogue-quotes-service",
+        "max_batch_size": 10,
+        "max_retries": 4,
+        "dead_letter_queue": "heydovo-local-catalogue-quotes-service-dlq",
+      },
+    ],
+  },
   // Every minute: the embedding jobs (§2). 04:23 UTC: quote expiry and retention (§22).
   "triggers": { "crons": ["* * * * *", "23 4 * * *"] },
   // Checked at start-up against `Config` (src/config.ts, docs/ENV.md); a bad value refuses to serve.
@@ -48,6 +61,16 @@
       "name": "heydovo-catalogue-quotes-service-staging",
       "workers_dev": false,
       "preview_urls": false,
+      "queues": {
+        "consumers": [
+          {
+            "queue": "heydovo-staging-catalogue-quotes-service",
+            "max_batch_size": 10,
+            "max_retries": 4,
+            "dead_letter_queue": "heydovo-staging-catalogue-quotes-service-dlq",
+          },
+        ],
+      },
       "triggers": { "crons": ["* * * * *", "23 4 * * *"] },
       "vars": {
         "SERVICE_NAME": "catalogue-quotes-service",
