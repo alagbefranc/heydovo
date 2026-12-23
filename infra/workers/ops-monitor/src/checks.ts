@@ -290,6 +290,9 @@ const SENT_PREFIX = "alert-sent:";
 const SENT_TTL_SECONDS = 30 * 86_400;
 /** At most this many emails a run; the rest wait for the next. */
 const ALERTS_PER_RUN = 20;
+/** When messaging-gateway's last check that found every Telnyx setting right started (ISO 8601). */
+const LAST_CLEAN_KEY = "messaging-gateway:last_clean_check";
+const HOUR_MS = 3_600_000;
 
 const KILL_SWITCH_REASONS: Record<string, string> = {
   global_ceiling: "second budget ceiling",
@@ -309,13 +312,57 @@ const KILL_SWITCH_WHY: Record<string, string> = {
   unknown: "Its first alert could not be written; see the Worker's logs (relay_kill_switch_on).",
 };
 
+interface AlertText {
+  subject: string;
+  lines: string[];
+}
+
+/** The record as stored; undefined when it is not one. */
+function parseRecord(raw: string | null): Record<string, unknown> | undefined {
+  try {
+    const parsed: unknown = JSON.parse(raw ?? "");
+    return parsed !== null && typeof parsed === "object"
+      ? (parsed as Record<string, unknown>)
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The last clean check's time; undefined when it is missing, cannot be read or lies in the future. */
+async function lastCleanCheck(store: Store, now: Date): Promise<number | undefined> {
+  const time = Date.parse((await tryRead(store, LAST_CLEAN_KEY)) ?? "");
+  return time <= now.getTime() ? time : undefined;
+}
+
+/** An alert written (`written`, NaN when unknown) more than an hour ago says its age first. */
+function withAge({ subject, lines }: AlertText, written: number, now: Date): AlertText {
+  const age = now.getTime() - written;
+  if (!(age > HOUR_MS)) return { subject, lines };
+  const hours = Math.floor(age / HOUR_MS);
+  const [count, unit] = hours < 24 ? [hours, "hour"] : [Math.floor(hours / 24), "day"];
+  const late = `Late alert, ${count} ${unit}${count === 1 ? "" : "s"} old`;
+  const at = new Date(written).toISOString();
+  return {
+    subject: `${late}: ${subject}`,
+    lines: [`${late}: it was written at ${at} and is only sent now.`, ...lines],
+  };
+}
+
 /**
  * The email for one record, from fixed words: a value that is not one we expect (a reason not on
  * the list, a setting name not of the form `profile.webhook_url`) gives "could not be read", so a
  * record can never put its own text, a number or a header into an email. "Put back" only for
- * messaging-gateway's verified re-apply; anything else says to act now.
+ * messaging-gateway's verified re-apply. A failure says to act now, unless its settings only could
+ * not be read (`unread`), or a check since then (`cleanCheck`) found all settings right; no other
+ * alert is ever cleared.
  */
-function alertEmail(raw: string | null, environment: string): { subject: string; lines: string[] } {
+function alertEmail(
+  record: Record<string, unknown> | undefined,
+  written: number,
+  environment: string,
+  cleanCheck: number | undefined,
+): AlertText {
   const worker = `heydovo-messaging-gateway-${environment}`;
   const profile = `heydovo-${environment}`;
   const unreadable = {
@@ -325,18 +372,8 @@ function alertEmail(raw: string | null, environment: string): { subject: string;
       `See the Worker's logs (Workers & Pages > ${worker} > Logs).`,
     ],
   };
-  let record: Record<string, unknown>;
-  try {
-    const parsed: unknown = JSON.parse(raw ?? "");
-    if (parsed === null || typeof parsed !== "object") return unreadable;
-    record = parsed as Record<string, unknown>;
-  } catch {
-    return unreadable;
-  }
-  const at =
-    typeof record["at"] === "string" && !Number.isNaN(Date.parse(record["at"]))
-      ? new Date(record["at"]).toISOString()
-      : "an unknown time";
+  if (record === undefined) return unreadable;
+  const at = Number.isNaN(written) ? "an unknown time" : new Date(written).toISOString();
   const settings = record["settings"];
   const names =
     Array.isArray(settings) &&
@@ -375,17 +412,49 @@ function alertEmail(raw: string | null, environment: string): { subject: string;
           audit,
         ],
       };
-    case "reapply_failed":
+    case "reapply_failed": {
       if (names === undefined) return unreadable;
+      const unread = record["unread"] === true;
+      const found = [
+        unread
+          ? `messaging-gateway could not read these ${profile} settings from Telnyx at ${at}:`
+          : `messaging-gateway could not read, put back or confirm these ${profile} settings at ${at}:`,
+        ...names.map((name) => `- ${name}`),
+      ];
+      // The settings being right does not turn on a kill switch that could not be stored.
+      if (cleanCheck !== undefined && cleanCheck > written && !names.includes("kill_switch"))
+        return {
+          subject: "Cleared: all Telnyx settings found right",
+          lines: [
+            `Cleared: the check at ${new Date(cleanCheck).toISOString()} found all settings right.`,
+            // Not only unread: someone may have changed a setting, and no other email says so.
+            ...(unread
+              ? ["Nothing to do now."]
+              : [`Before that they may have been wrong. ${audit}`]),
+            "The alert was:",
+            ...found,
+          ],
+        };
+      if (unread)
+        return {
+          subject: "Telnyx settings could not be read",
+          lines: [
+            ...found,
+            "Nothing was found wrong with them: Telnyx did not answer, or refused the request.",
+            "While this lasts the settings are not being checked.",
+            "It tries again every 5 minutes. If this lasts, look at Telnyx's status page and the Worker's logs",
+            `(Workers & Pages > ${worker} > Logs, telnyx_settings_call_failed).`,
+          ],
+        };
       return {
         subject: "Telnyx settings could not be put back: act now",
         lines: [
-          `messaging-gateway could not read, put back or confirm these ${profile} settings at ${at}:`,
-          ...names.map((name) => `- ${name}`),
+          ...found,
           "They may still be wrong. Act now: check them in the Telnyx portal and the Worker's logs",
           `(Workers & Pages > ${worker} > Logs, telnyx_drift).`,
         ],
       };
+    }
     case "not_converging":
       if (names === undefined) return unreadable;
       return {
@@ -417,11 +486,16 @@ export async function sendAlerts(deps: {
   let sent = 0;
   let unsent = 0;
   const keys = (await deps.store.list(ALERT_PREFIX)).slice(0, ALERTS_PER_RUN);
+  if (keys.length === 0) return { sent, unsent };
+  const cleanCheck = await lastCleanCheck(deps.store, deps.now);
   for (const key of keys) {
     const marker = SENT_PREFIX + key.slice(ALERT_PREFIX.length);
     try {
       if ((await deps.store.get(marker)) === null) {
-        const { subject, lines } = alertEmail(await deps.store.get(key), deps.environment);
+        const record = parseRecord(await deps.store.get(key));
+        const written = typeof record?.["at"] === "string" ? Date.parse(record["at"]) : NaN;
+        const email = alertEmail(record, written, deps.environment, cleanCheck);
+        const { subject, lines } = withAge(email, written, deps.now);
         await deps.mailer.send(subject, lines);
         sent += 1;
         await deps.store
