@@ -73,6 +73,18 @@ const Delivery = z.object({
   updatedAt: IsoUtc,
 });
 
+/**
+ * delivery-service's entrypoint for Meta Muse (docs/ALGORITHMS.md §24): a courier's price and
+ * nothing else. Not built yet. `book`, `cancel` and `get` stay on the default entrypoint, which any
+ * Worker may bind today: delivery-service is not a guarded service in infra/bindings/allow-list.json.
+ * To be bound by mcp-connector-service alone, which must never bind the default one.
+ */
+export const DELIVERY_MCP_ENTRYPOINT = {
+  name: "McpApi",
+  boundBy: ["mcp-connector-service"],
+  methods: ["quote"],
+} as const;
+
 export const deliveryServiceMethods = defineMethods("delivery-service", {
   quote: {
     // It stores the quote and publishes `delivery.quoted`, but asking again only gives a new

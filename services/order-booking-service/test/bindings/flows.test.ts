@@ -1,6 +1,7 @@
 import type { Envelope } from "@heydovo/contracts";
 import {
   deliveryServiceMethods,
+  orderBookingMcpMethods,
   orderBookingMethods,
   walletPaymentsEvents,
   USER_AGENT_ENTRYPOINT,
@@ -369,7 +370,7 @@ describe("this Worker's own bundle, through its doors (D-131 item 2, D-138 item 
     expect(d.paymentPlan).toEqual({ walletCents: 0, linkCents: 2306 });
   });
 
-  it("unmarked: refused at the agent's door, not at Meta Muse's; marked: let through", async () => {
+  it("unmarked: refused at the agent's door; marked: let through; Meta Muse's door is closed", async () => {
     const d = await door("AGENT_DOOR").createDraft(
       {
         userId: USER,
@@ -380,24 +381,39 @@ describe("this Worker's own bundle, through its doors (D-131 item 2, D-138 item 
       },
       meta(),
     );
-    const ask = (binding: string) =>
+    const ask = () =>
       refusal(
-        door(binding).requestConfirmation(
+        door("AGENT_DOOR").requestConfirmation(
           { draftId: d.draftId, summaryHash: d.summaryHash, idempotencyKey: key("c") },
           meta(),
         ),
       );
-    expect((await ask("AGENT_DOOR")).code).toBe("SUMMARY_CHANGED");
+    expect((await ask()).code).toBe("SUMMARY_CHANGED");
     await door("AGENT_DOOR").markSummaryShown(
       { draftId: d.draftId, summaryHash: d.summaryHash, idempotencyKey: key("shown") },
       meta(),
     );
+    // Meta Muse's door, in the connector's own shape, by the order's own customer: not built yet.
+    const muse = createRpcClient(orderBookingMcpMethods, doors["MCP_DOOR"] as never, {
+      caller: "mcp-connector-service",
+      methods: ["requestConfirmation"],
+      sleep: () => Promise.resolve(),
+    });
+    const asMuse = {
+      userId: USER,
+      clientId: uuidv7(),
+      draftId: d.draftId,
+      summaryHash: d.summaryHash,
+    };
+    expect(
+      (await refusal(muse.requestConfirmation({ ...asMuse, idempotencyKey: key("m") }, meta())))
+        .code,
+    ).toBe("UNAVAILABLE");
     expect((await real().row(d.draftId)).status).toBe("SUMMARY_SHOWN");
     // Past the check, the wallet's real Worker makes the payment link (below, with Stripe); without
     // Stripe it cannot, and the YES fails closed with nothing changed.
     if (!STRIPE) {
-      expect((await ask("MCP_DOOR")).code).toBe("UNAVAILABLE");
-      expect((await ask("AGENT_DOOR")).code).toBe("UNAVAILABLE");
+      expect((await ask()).code).toBe("UNAVAILABLE");
       expect((await real().row(d.draftId)).status).toBe("SUMMARY_SHOWN");
     }
   });

@@ -118,10 +118,10 @@ Kinds: **secret** (encrypted Worker secret / Secrets Store), **var** (plain Wran
 | | EVIDENCE_COPIES | binding | r2-backup's `EvidenceCopiesApi` (docs/CONTRACTS.md; D-061): erases the backup copies of deleted evidence |
 | mcp-connector-service | OAUTH_KV | binding | OAuth provider storage |
 | | OAUTH_COOKIE_KEY | secret | [CONFIRM per OAuth library] |
-| admin-service | ACCESS_TEAM_DOMAIN, ACCESS_AUD | var | |
+| admin-service | HYPERDRIVE | binding | `heydovo-<env>-admin` (svc_admin_app, query caching off). No Access variables: api-gateway verifies the Access token and passes the verified staff actor (D-215) |
+| | CONFIG_KV | binding | Written by this service alone: `settings:v1`, the whole `Settings` value (D-057) |
 | | Bindings to each service's `AdminApi` entrypoint | binding | |
-| analytics-service | PSEUDONYM_KEY | secret | HMAC for pseudonymised ids |
-| | ANALYTICS | binding | Analytics Engine |
+| analytics-service | PSEUDONYM_KEY_V1 … PSEUDONYM_KEY_V9 | secret | Worker secrets held by this service alone: the keys of the HMAC over user, vendor, order and refund ids. 32 to 512 printable ASCII characters, no space; a placeholder (few different characters, or one piece repeated) refuses to serve, and so does having none. Every link is written and looked up under every version held. Rotation: add the next version and keep the old one until the facts from before have aged out (25 months, the owner, 2026-12-23). Rotating does not contain a leaked key: remove that version and delete its rows from `analytics.pseudonyms`, which splits whoever was not seen since the next version came |
 | ops-monitor (infra/workers, D-061) | HEALTH_URLS | var | JSON list of the `https://<host>.heydovo.com/health` URLs to check |
 | | ALERT_FROM | var | `monitor@heydovo.com` |
 | | ALERT_TO | secret | The owner's verified Email Routing destination; never written in the repository (D-061) |

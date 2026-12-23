@@ -8,20 +8,39 @@ import {
   IdempotencyKey,
   IsoUtc,
   Locale,
+  OrderRef,
   OtpCode,
   Uuid,
 } from "../common/primitives";
+import { ClientName } from "./auth-security-service";
 import { defineMethods, viaVendorSession } from "./define";
 
 /**
  * notification-service: messages outside the customer's chat thread. Its RPC methods are the private
  * sends of an emailed security code (D-076, D-081 C8, D-094 items 1 and 4) and of the email-confirm
- * link (D-096 item 1), on their own entrypoint that only auth-security binds (infra/bindings/allow-list.json). Everything else it
- * sends comes from events.
+ * link (D-096 item 1), on their own entrypoint that only auth-security binds (infra/bindings/allow-list.json), and
+ * the text that carries a link Meta Muse asked for (`sendClientLink`). Everything else it sends
+ * comes from events.
  */
 
 /** The entrypoint auth-security binds; no other Worker may (the allow-list's row, D-094 item 4). */
 export const NOTIFICATION_SECURITY_ENTRYPOINT = "AuthSecurityEmailApi";
+
+/** The entrypoint mcp-connector-service binds, and its one method (docs/ALGORITHMS.md §24). */
+export const NOTIFICATION_MCP_ENTRYPOINT = {
+  name: "McpApi",
+  boundBy: ["mcp-connector-service"],
+  methods: ["sendClientLink"],
+} as const;
+
+/**
+ * The address of one of our own secure pages (§8), whole: production's or staging's host, `/l/` and
+ * the token, with nothing after it. A text we send for Meta Muse can carry no other address.
+ */
+const OwnLinkUrl = z
+  .string()
+  .regex(/^https:\/\/(?:staging\.)?heydovo\.com\/l\/[A-Za-z0-9_-]{43}$/)
+  .meta({ id: "OwnLinkUrl" });
 
 /** Which page the emailed code is for: the wording of the email, never what the code unlocks. */
 export const EmailCodePurpose = z
@@ -116,6 +135,32 @@ export const notificationMethods = defineMethods("notification-service", {
     sensitive: ["confirmUrl", "addressHash"],
     shape: "designed",
     note: "FORBIDDEN when the pending address's hash (with the key of `addressKeyVersion`; an unknown version is FORBIDDEN) is not `addressHash`; NOT_FOUND when no such pending address exists. A retry with the same key sends nothing new and answers the same. Built at notification-service's own step; auth-security calls it through a binding its tests fake.",
+  },
+
+  /**
+   * Texts the customer the secure link for something Meta Muse asked for (the owner's decision of
+   * 2026-12-23; docs/ALGORITHMS.md §24): to approve an order or a booking, or to confirm a
+   * cancellation that costs money. The number is the customer's own, read from user-service: the
+   * caller names the person, never a phone. Sent with `muse.link_sent`.
+   */
+  sendClientLink: {
+    kind: "write",
+    callers: ["mcp-connector-service"],
+    input: z.strictObject({
+      userId: Uuid,
+      clientName: ClientName,
+      purpose: z.enum(["order", "booking", "cancel"]),
+      ref: OrderRef,
+      url: OwnLinkUrl,
+      expiresAt: IsoUtc,
+      idempotencyKey: IdempotencyKey,
+    }),
+    /** All Muse may be told: that it was sent, and the last two digits of the phone. */
+    output: z.object({ sent: z.literal(true), phoneLast2: z.string().regex(/^\d{2}$/) }),
+    errors: ["NOT_FOUND", "RATE_LIMITED"],
+    sensitive: ["url"],
+    shape: "designed",
+    note: "On `McpApi` (NOTIFICATION_MCP_ENTRYPOINT). NOT_FOUND for a customer with no phone. The link is refused unless it is one of our own pages, and the service also refuses the other environment's host. A retry with the same key sends nothing new and answers the same. The link is never kept in plain form, logged or put in an error. Answers UNAVAILABLE until notification-service's own step.",
   },
 
   /**

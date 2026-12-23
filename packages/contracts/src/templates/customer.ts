@@ -9,6 +9,7 @@ import {
   ProductOrderRef,
   text,
 } from "../common/primitives";
+import { ClientName } from "../rpc/auth-security-service";
 import { defineTemplates, money, template } from "./define";
 
 /**
@@ -518,6 +519,8 @@ const MuseLinkedVars = z.strictObject({
   notMeUrl: HttpsUrl,
 });
 type MuseLinkedVars = z.output<typeof MuseLinkedVars>;
+
+const MuseUnlinkedVars = z.strictObject({ clientName: ClientName });
 
 const museLinkedEn = (v: MuseLinkedVars) =>
   `${v.clientName} is now linked to your Hey Dovo account. Until ${v.until}, wallet payments it starts are limited to ${money(v.capCents, "en")} in total.`;
@@ -1208,6 +1211,18 @@ export const customerTemplates = defineTemplates({
         fr: (v) => `${museLinkedFr(v)} ${WAS_THIS_YOU_FR}`,
       },
       buttons: WAS_THIS_YOU_BUTTONS,
+    },
+    whatsappUtility: true,
+  }),
+
+  "muse.unlinked": template({
+    audience: "customer",
+    vars: MuseUnlinkedVars,
+    text: {
+      en: (v) =>
+        `${v.clientName} is no longer linked to your Hey Dovo account. It can't see your orders or place new ones. Orders you already approved go ahead.`,
+      fr: (v) =>
+        `${v.clientName} n'est plus lié à votre compte Hey Dovo. Il ne peut plus voir vos commandes ni en passer de nouvelles. Les commandes déjà approuvées suivent leur cours.`,
     },
     whatsappUtility: true,
   }),

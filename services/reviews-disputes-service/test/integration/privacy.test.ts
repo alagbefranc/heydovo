@@ -15,12 +15,14 @@ import {
   envelope,
   events,
   handle,
+  holdInsert,
   holdLock,
   inBucket,
   key,
   order,
   pendingAfter,
   photo,
+  refusal,
   runDaily,
   sql,
   staff,
@@ -347,6 +349,83 @@ describe.skipIf(setup.skip !== undefined)(
         const orderId = await order(user, vendorId);
         expect(await ref(orderId)).toMatchObject({ user_id: null });
       });
+
+      it("a review written while the erasure runs keeps no link to the customer", async () => {
+        const orderId = await order(user, vendorId);
+        // The review has read whose order it is, and waits at its insert for under a second.
+        const undo = await holdInsert(
+          `insert into reviews.reviews (id, ref_type, ref_id, ref, vendor_id, rating, status)
+           values ($1, 'order', $2, 'D12345', $3, 5, 'published')`,
+          [uuidv7(), orderId, vendorId],
+        );
+        const writing = call<{ reviewId: string }>("AgentReviewsApi", "createReview", {
+          userId: user,
+          refType: "order",
+          refId: orderId,
+          rating: 4,
+          text: "Quick",
+          idempotencyKey: key(),
+        });
+        const inserting = await pendingAfter(writing, 400);
+        const closing = close();
+        await pendingAfter(closing, 700);
+        await undo();
+        expect(inserting).toBe(true);
+        const { reviewId } = await writing;
+        expect((await closing).outcome).toBe("ack");
+        expect(await completed(user)).not.toBeNull();
+        expect(
+          (await sql("select user_id, text from reviews.reviews where id = $1", [reviewId]))[0],
+        ).toEqual({ user_id: null, text: "Quick" });
+        expect(
+          await sql("select method from reviews.idempotency where user_id = $1", [user]),
+        ).toHaveLength(0);
+        expect(await events("review.created", "reviewId", reviewId)).toHaveLength(0);
+      });
+
+      it("a review that comes after the erasure started waits for it, then finds no order", async () => {
+        const orderId = await order(user, vendorId);
+        // The erasure holds the customer's lock while it waits for the evidence lock.
+        const release = await holdLock("evidence", "all");
+        const closing = close();
+        const erasing = await pendingAfter(closing, 400);
+        const writing = refusal(
+          call("AgentReviewsApi", "createReview", {
+            userId: user,
+            refType: "order",
+            refId: orderId,
+            rating: 4,
+            idempotencyKey: key(),
+          }),
+        );
+        const waiting = await pendingAfter(writing, 400);
+        await release();
+        expect([erasing, waiting]).toEqual([true, true]);
+        expect((await closing).outcome).toBe("ack");
+        expect(await writing).toBe("NOT_FOUND");
+        expect(
+          await sql("select id from reviews.reviews where ref_id = $1", [orderId]),
+        ).toHaveLength(0);
+      });
+
+      it("a confirmation handled while the erasure runs keeps no link to the customer", async () => {
+        const orderId = uuidv7();
+        // The confirmation has read that the customer is not erased, and waits at its insert.
+        const undo = await holdInsert(
+          "insert into reviews.refs (ref_type, ref_id, ref, vendor_id) values ('order', $1, 'D12345', $2)",
+          [orderId, vendorId],
+        );
+        const confirming = order(user, vendorId, { orderId, delivered: false, completed: false });
+        const inserting = await pendingAfter(confirming, 400);
+        const closing = close();
+        await pendingAfter(closing, 700);
+        await undo();
+        expect(inserting).toBe(true);
+        await confirming;
+        expect((await closing).outcome).toBe("ack");
+        expect(await completed(user)).not.toBeNull();
+        expect(await ref(orderId)).toMatchObject({ vendor_id: vendorId, user_id: null });
+      });
     });
 
     describe("legal holds (D-059) and the chargeback window", () => {
@@ -448,7 +527,6 @@ describe.skipIf(setup.skip !== undefined)(
         const { orderId, disputeId } = await openWithPhoto();
         await decide(disputeId);
         advance(CHARGEBACK_WINDOW_MS + 1);
-        // Held for under a second: the Worker's statements time out after 5 seconds.
         let release = await holdLock("evidence", "all");
         const held = chargeback(orderId);
         expect(await pendingAfter(held, 700)).toBe(true);
@@ -472,6 +550,20 @@ describe.skipIf(setup.skip !== undefined)(
         await release();
         expect((await closing).outcome).toBe("ack");
         expect(await erasureEvents(user)).toHaveLength(1);
+      });
+
+      it("a chargeback waits past the 5-second statement limit for the evidence lock, and is recorded", async () => {
+        const { orderId } = await openWithPhoto();
+        const caseId = uuidv7();
+        const release = await holdLock("evidence", "all");
+        const held = chargeback(orderId, caseId);
+        const waiting = await pendingAfter(held, 7_000);
+        await release();
+        expect(waiting).toBe(true);
+        expect((await held).outcome).toBe("ack");
+        expect(
+          await sql("select case_id from reviews.chargebacks where case_id = $1", [caseId]),
+        ).toHaveLength(1);
       });
 
       it("a chargeback racing the erasure never leaves a hold on evidence already gone", async () => {
@@ -521,6 +613,132 @@ describe.skipIf(setup.skip !== undefined)(
         expect(await inBucket(b.evidence)).toBe(true);
         expect((await dispute(a.disputeId))["evidence_keys"]).toEqual([]);
         expect((await dispute(b.disputeId))["evidence_keys"]).toEqual([b.evidence]);
+      });
+
+      const logged = () => {
+        const lines: string[] = [];
+        vi.spyOn(console, "log").mockImplementation((line: unknown) => {
+          lines.push(String(line));
+        });
+        return (message: string) =>
+          lines
+            .map((l) => JSON.parse(l) as Record<string, unknown>)
+            .filter((l) => l["message"] === message);
+      };
+
+      it("clears a backlog of evidence in rounds, 1,000 photos at most in one run, the rest untouched", async () => {
+        // What earlier tests left due goes first, so the counts below are this test's own.
+        await runDaily();
+        const closedAt = Date.now();
+        // 1,001 decided disputes, closed a second apart, each naming a photo: the backlog a long
+        // outage would leave. One call to r2-backup takes 100.
+        await sql(
+          `with refs as (
+             insert into reviews.refs (ref_type, ref_id, ref, vendor_id, created_at)
+             select 'order', gen_random_uuid(), 'D12345', $1, $2::timestamptz
+             from generate_series(1, 1001) returning ref_id)
+           insert into reviews.disputes (id, ref_type, ref_id, vendor_id, reason, status, outcome,
+             refund_cents, liable, resolved_by, vendor_due_at, sla_due_at, created_at, resolved_at,
+             evidence_keys)
+           select gen_random_uuid(), 'order', ref_id, $1, 'damaged', 'rejected', 'none', 0,
+             'platform', 'staff-1', $2::timestamptz + interval '1 day',
+             $2::timestamptz + interval '1 day', $2,
+             $2::timestamptz + row_number() over (order by ref_id) * interval '1 second',
+             array['order/' || ref_id || '/photo-1.jpg']
+           from refs`,
+          [vendorId, new Date(closedAt)],
+        );
+        // The files themselves for two of them: one of the second round, and the last to close.
+        const upload = async (nth: number) => {
+          const [row] = await sql<{ ref_id: string }>(
+            "select ref_id from reviews.disputes where vendor_id = $1 order by resolved_at offset $2 limit 1",
+            [vendorId, nth - 1],
+          );
+          const k = await photo("order", row?.ref_id ?? "");
+          return { k, copy: await backupCopy(k) };
+        };
+        const second = await upload(150);
+        const last = await upload(1001);
+        const kept = async ({ k, copy }: { k: string; copy: string }) => [
+          await inBucket(k),
+          await backupHas(copy),
+        ];
+        const left = async () =>
+          (
+            await sql<{ n: number }>(
+              "select count(*)::int as n from reviews.disputes where vendor_id = $1 and evidence_erased_at is null",
+              [vendorId],
+            )
+          )[0]?.n;
+        advance(25 * 31 * DAY);
+        const lines = logged();
+        await runDaily();
+        expect(lines("daily_backlog")).toMatchObject([{ part: "expired_evidence" }]);
+        expect(lines("evidence_expired")).toMatchObject([{ disputes: 1000 }]);
+        expect(await left()).toBe(1);
+        expect(await kept(second)).toEqual([false, false]);
+        expect(await kept(last)).toEqual([true, true]);
+        await runDaily();
+        expect(await left()).toBe(0);
+        expect(await kept(last)).toEqual([false, false]);
+        expect(lines("daily_backlog")).toHaveLength(1);
+      });
+
+      /** Erasures asked for now, a second apart, in the order given. */
+      const askErasures = (ids: string[]) =>
+        sql(
+          `insert into reviews.erasures (user_id, requested_at)
+           select id, $2::timestamptz + n * interval '1 second'
+           from unnest($1::uuid[]) with ordinality as ids (id, n)`,
+          [ids, new Date(Date.now())],
+        );
+      const pendingErasures = async () =>
+        (
+          await sql<{ user_id: string }>(
+            "select user_id from reviews.erasures where completed_at is null",
+          )
+        ).map((r) => r.user_id);
+
+      it("finishes more than one batch of pending erasures past one held and one failing, each tried once, then fails the run", async () => {
+        const { disputeId } = await openWithPhoto();
+        await close();
+        // An id no event can carry (they take UUID v7): its erasure fails on the real stack too.
+        const failing = crypto.randomUUID();
+        // After the held one, so these two are in every batch.
+        const others = Array.from({ length: 120 }, () => uuidv7());
+        await askErasures([failing, ...others]);
+        const lines = logged();
+        const run = await runDaily().then(
+          () => "succeeded",
+          (error: unknown) => (error as Error).message,
+        );
+        const pending = await pendingErasures();
+        await sql("delete from reviews.erasures where user_id = $1", [failing]);
+        expect(run).toBe("daily job failed: pending_erasures");
+        expect(pending).toEqual(expect.arrayContaining([user, failing]));
+        expect(pending.filter((id) => others.includes(id))).toEqual([]);
+        expect(lines("erasure_failed")).toHaveLength(1);
+        expect(lines("daily_part_failed")).toMatchObject([{ part: "pending_erasures", failed: 1 }]);
+        expect(lines("daily_backlog")).toEqual([]);
+        expect(await dispute(disputeId)).toMatchObject({ user_id: user });
+        // The next day's run has nothing that fails, so it succeeds.
+        await runDaily();
+      });
+
+      it("takes three batches of pending erasures in one run and says more are left", async () => {
+        await runDaily();
+        // Those a hold of an earlier test keeps are the oldest: they are in every batch.
+        const held = (await pendingErasures()).length;
+        const ids = Array.from({ length: 301 }, () => uuidv7());
+        await askErasures(ids);
+        const left = async () => (await pendingErasures()).filter((id) => ids.includes(id)).length;
+        const lines = logged();
+        await runDaily();
+        expect(lines("daily_backlog")).toMatchObject([{ part: "pending_erasures" }]);
+        expect(await left()).toBe(301 - 3 * (100 - held));
+        await runDaily();
+        expect(await left()).toBe(0);
+        expect(lines("daily_backlog")).toHaveLength(1);
       });
 
       it("purges keyed answers after 30 days, not before", async () => {
