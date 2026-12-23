@@ -183,6 +183,9 @@ export async function createSecureLink(
   if (!(SECURE_LINK_PURPOSES_BY_CALLER[caller] ?? []).includes(link.purpose)) {
     throw refuse("FORBIDDEN");
   }
+  // The first-day cap of a linked client (docs/ALGORITHMS.md §24) is not counted yet: a link that
+  // names one is refused, never made as if the cap had been checked.
+  if (link.clientId !== undefined) throw invariant("UNAVAILABLE", "clientId not counted yet");
   const minutes = lifetimeMinutes(link.purpose, deps.linkTtl);
   if (minutes === undefined) throw invariant("UNAVAILABLE", "no link lifetime decided");
   const base = deps.linkBaseUrl;

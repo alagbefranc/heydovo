@@ -136,8 +136,10 @@ export const ButtonToken = z
 /**
  * A one-time secret of 32 random bytes, base64url, handed to one browser only: the pass of a
  * passkey check (`finishPasskeyCheck`) or of an emailed code (`finishEmailCode`), the ticket that
- * registers a passkey (`setPin` on a `setup` link), or the pass of a PIN on the Vault page
- * (`verifyVaultPin`, D-156). Only its SHA-256 is kept; it lives 5 minutes and is used once (D-093).
+ * registers a passkey (`setPin` on a `setup` link), the pass of a PIN on the Vault page
+ * (`verifyVaultPin`, D-156), or the result of linking Meta Muse (`verifyPin` on a `muse_link`,
+ * docs/ALGORITHMS.md §24). Only its SHA-256 is kept; it lives 5 minutes (a linking result 60
+ * seconds) and is used once (D-093).
  */
 export const OneTimeSecret = z
   .string()
