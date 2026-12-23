@@ -1,3 +1,4 @@
+import { Uuid } from "@heydovo/contracts";
 import type { RpcStub } from "@heydovo/sdk";
 import { WorkerEntrypoint } from "cloudflare:workers";
 
@@ -5,6 +6,7 @@ import { cloudflarePictures, r2Photos } from "./adapters";
 import { Config } from "./config";
 import { hyperdriveConnect, postgresStore } from "./db";
 import { vendorsFrom } from "./deps";
+import { contractType, notActedOn, sentHere } from "./events";
 import { createHandlers } from "./handlers";
 import type { Handlers } from "./handlers";
 import { correlationIdFrom } from "./lib/correlation";
@@ -32,8 +34,11 @@ import { createLogger } from "./lib/logger";
  * This service is not guarded in infra/bindings/allow-list.json (owner question): until it is,
  * the entrypoint names are the contract between callers and this Worker.
  * The default export answers `GET /health`, runs the scheduled jobs and takes consumed events
- * (`queue`, not bound yet); the Worker has no route.
+ * from this service's inbox (`queue`, D-211); the Worker has no route.
  */
+
+/** Before a failed event is tried again; longer each time when the failure is not the message's. */
+const RETRY_SECONDS = 30;
 
 const handlersCache = new WeakMap<object, Handlers>();
 
@@ -188,32 +193,47 @@ export default {
   },
 
   /**
-   * The events this service consumes (src/events.ts): processed or a duplicate is acknowledged;
-   * anything else is retried, so a message that breaks its contract ends in the dead-letter queue
-   * after the queue's retries. shortcut: no consumer queue is bound in wrangler.jsonc yet (a
-   * queue binding is an infra/bindings/allow-list.json row, and `user.closed` does not list this
-   * service as a consumer: both the owner's, docs/PENDING.md "Step 11"); until then nothing
-   * delivers here.
+   * Our inbox (wrangler.jsonc: batches of 10, 4 retries, then the dead-letter queue). An event the
+   * contract does not send here is refused, handled or not (`sentHere`): so is `user.closed`,
+   * until the contract lists this service (the owner's, docs/PENDING.md "Step 11"). One sent here
+   * that changes nothing is acknowledged (`notActedOn`). The rest are acknowledged once processed,
+   * or when they are duplicates. A failure that is not the message's own (the database, the
+   * configuration) waits longer each time, over an hour in all, so a short outage loses no store's
+   * status; a message that breaks its contract goes to the dead-letter queue within minutes.
    */
   async queue(batch, env): Promise<void> {
     const log = createLogger({ service: serviceNameOf(env), correlationId: uuidv7() });
-    let handlers: Handlers;
-    try {
-      handlers = handlersFor(env);
-    } catch {
-      batch.retryAll({ delaySeconds: 30 });
-      return;
-    }
     for (const message of batch.messages) {
+      const type = contractType(message.body);
+      if (!sentHere(message.body)) {
+        log.error("event_not_sent_here", { type, attempts: message.attempts });
+        message.retry({ delaySeconds: RETRY_SECONDS });
+        continue;
+      }
+      if (notActedOn(message.body) !== undefined) {
+        log.info("event_not_acted_on", { type });
+        message.ack();
+        continue;
+      }
       try {
-        await handlers.handleEvent(message.body);
+        await handlersFor(env).handleEvent(message.body);
         message.ack();
       } catch (error) {
+        const code = error instanceof AppError ? error.code : undefined;
+        const eventId = Uuid.safeParse((message.body as { id?: unknown }).id);
         log.error("event_failed", {
+          type,
+          eventId: eventId.success ? eventId.data : undefined,
+          attempts: message.attempts,
           errorType: error instanceof Error ? error.name : typeof error,
-          code: error instanceof AppError ? error.code : undefined,
+          code,
         });
-        message.retry({ delaySeconds: 30 });
+        message.retry({
+          delaySeconds:
+            code === "VALIDATION_FAILED"
+              ? RETRY_SECONDS
+              : Math.min(RETRY_SECONDS * 5 ** (message.attempts - 1), 3600),
+        });
       }
     }
   },

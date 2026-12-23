@@ -327,6 +327,12 @@ describe("vendor status from vendor-service's events", () => {
       docKind: "licence_electrical" as const,
       expiresAt: "2026-12-31",
     };
+    const updated = await t.deliver(vendorServiceEvents["vendor.updated"], {
+      vendorId: document.vendorId,
+      kind: "service",
+      status: "approved",
+      changedFields: ["profile"],
+    });
     const expiring = await t.deliver(vendorServiceEvents["vendor.document_expiring"], {
       ...document,
       daysLeft: 7,
@@ -335,7 +341,11 @@ describe("vendor status from vendor-service's events", () => {
       ...document,
       pausedCategories: ["electrical"],
     });
-    expect([expiring.outcome, expired.outcome]).toEqual(["processed", "processed"]);
+    expect([updated.outcome, expiring.outcome, expired.outcome]).toEqual([
+      "processed",
+      "processed",
+      "processed",
+    ]);
     expect(t.memory.state.vendors.size).toBe(0);
   });
 

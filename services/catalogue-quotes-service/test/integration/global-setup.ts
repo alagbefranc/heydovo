@@ -18,7 +18,7 @@ import { uuidv7 as randomUUID } from "../../src/lib/ids";
  *   this one; the service binding in wrangler.jsonc (VENDOR_SERVICE → CatalogueApi) reaches it.
  * Vendor-service's own rows are seeded as the image's superuser (no vendor-service method
  * creates an approved vendor with hours and a point without staff review and Supabase), and the
- * catalogue's `vendor_signals_cache` row as the vendor.* event would (no Queue is bound yet).
+ * catalogue's `vendor_signals_cache` row as the vendor.* event would.
  * Without Docker nothing starts and the tests are skipped with the reason.
  */
 
@@ -49,6 +49,9 @@ export interface Seeded {
   /** Approved in vendor-service; the test pauses it in catalogue's cache with a vendor.* event. */
   cachedPausedVendorId: string;
   cachedPausedLocationId: string;
+  /** Approved in vendor-service; the catalogue has not heard yet (no cache row): the test tells it. */
+  newVendorId: string;
+  newLocationId: string;
   tradeVendorId: string;
   slotStartsAt: string;
 }
@@ -157,6 +160,8 @@ export default function setup(project: TestProject): () => void {
       farLocationId: randomUUID(),
       cachedPausedVendorId: randomUUID(),
       cachedPausedLocationId: randomUUID(),
+      newVendorId: randomUUID(),
+      newLocationId: randomUUID(),
       tradeVendorId: randomUUID(),
       slotStartsAt: new Date(
         Math.ceil(Date.now() / 3_600_000) * 3_600_000 + 3_600_000,
@@ -174,10 +179,12 @@ export default function setup(project: TestProject): () => void {
         ('${ids.pausedVendorId}', 'product', 'Paused Store Inc.', 'Paused Store', 'paused', null, 0),
         ('${ids.farVendorId}', 'product', 'Far Store Inc.', 'Far Store', 'approved', null, 0),
         ('${ids.cachedPausedVendorId}', 'product', 'Cached Store Inc.', 'Cached Store', 'approved', null, 0),
+        ('${ids.newVendorId}', 'product', 'New Store Inc.', 'New Store', 'approved', null, 0),
         ('${ids.tradeVendorId}', 'service', 'Real Plumbing Inc.', 'Real Plumbing', 'approved', null, 0);
       insert into vendors.vendor_categories (vendor_id, category) values
         ('${ids.storeVendorId}', 'groceries'), ('${ids.pausedVendorId}', 'groceries'),
         ('${ids.farVendorId}', 'groceries'), ('${ids.cachedPausedVendorId}', 'groceries'),
+        ('${ids.newVendorId}', 'groceries'),
         ('${ids.tradeVendorId}', 'plumbing');
       insert into vendors.vendor_locations (id, vendor_id, line1, city, province, postal_code, geom,
         timezone, pickup_enabled, delivery_enabled, delivery_radius_m, service_area) values
@@ -189,12 +196,15 @@ export default function setup(project: TestProject): () => void {
           'SRID=4326;POINT(-114.0719 51.0447)', 'America/Edmonton', true, true, 8000, null),
         ('${ids.cachedPausedLocationId}', '${ids.cachedPausedVendorId}', '5 Main St', 'Winnipeg', 'MB',
           'R3C 1A5', 'SRID=4326;POINT(-97.1384 49.8981)', 'America/Winnipeg', true, true, 8000, null),
+        ('${ids.newLocationId}', '${ids.newVendorId}', '6 Main St', 'Winnipeg', 'MB', 'R3C 1A6',
+          'SRID=4326;POINT(-97.1384 49.8991)', 'America/Winnipeg', true, true, 8000, null),
         ('${tradeLocationId}', '${ids.tradeVendorId}', '3 Main St', 'Winnipeg', 'MB', 'R3C 1A3',
           'SRID=4326;POINT(-97.1484 49.8951)', 'America/Winnipeg', false, false, 0,
           'SRID=4326;MULTIPOLYGON(((-97.3 49.8,-97.0 49.8,-97.0 50.0,-97.3 50.0,-97.3 49.8)))');
       insert into vendors.vendor_hours (location_id, weekday, opens, closes)
         select l, d, '00:00', '23:59:59' from unnest(array['${ids.storeLocationId}'::uuid,
           '${ids.pausedLocationId}'::uuid, '${ids.farLocationId}'::uuid, '${ids.cachedPausedLocationId}'::uuid,
+          '${ids.newLocationId}'::uuid,
           '${tradeLocationId}'::uuid]) l, generate_series(0, 6) d;
       insert into vendors.vendor_documents (id, vendor_id, kind, r2_key, content_type, size_bytes,
         expires_at, status, reviewed_by, reviewed_at) values
