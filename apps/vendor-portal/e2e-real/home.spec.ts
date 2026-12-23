@@ -129,8 +129,10 @@ for (const lang of ["en", "fr"] as const satisfies readonly Lang[]) {
     await shot(page, `home-open-${lang}`);
 
     // A row opens its own order on the Orders page.
-    await today.getByRole("link", { name: new RegExp(second.ref) }).click();
-    await expect(page).toHaveURL(new RegExp(`/${lang}/orders#${second.ref}$`));
+    await today.getByRole("link", { name: second.ref }).click();
+    await expect(page).toHaveURL(
+      (url) => url.pathname === `/${lang}/orders` && url.hash === `#${second.ref}`,
+    );
     await expect(
       page.getByRole("region", { name: fill(o.orderTitle, { ref: second.ref }) }),
     ).toBeVisible({ timeout: 30_000 });
