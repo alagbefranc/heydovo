@@ -6,6 +6,7 @@ import {
   WEB_ENTRYPOINT,
 } from "@heydovo/contracts";
 import { buildEnvelope } from "@heydovo/sdk";
+import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { describe, expect, it, vi } from "vitest";
 
@@ -200,28 +201,35 @@ describe("entrypoints", () => {
     expect(outcomes).toEqual(["ack", "ack", "retry 30", "retry 30", "retry 30"]);
   });
 
-  it("the queue handler: user.closed is refused while the contract does not send it here", async () => {
-    // It erases for good, so nothing but a listed sender's route may reach it. Once the contract
-    // lists this service (docs/PENDING.md "Step 11") it is taken, and this test changes with it.
-    expect(userServiceEvents["user.closed"].consumers).not.toContain("catalogue-quotes-service");
+  it("the queue handler: user.closed goes to its handler, which here lacks only a database (D-212)", async () => {
+    // Not refused as an event for another service, nor as one that breaks its contract (that one is
+    // retried after 30 s, below): its handler ran and failed on the missing database, so it waits
+    // as long as an outage needs. That it is taken, erased and answered is test/integration's to
+    // show, on the real queue and database.
+    const userId = uuidv7();
+    const data = {
+      userId,
+      mode: "delete" as const,
+      closedAt: new Date().toISOString(),
+      erasureDueAt: new Date().toISOString(),
+    };
     const event = wire(
-      buildEnvelope(
-        userServiceEvents["user.closed"],
-        {
-          data: {
-            userId: uuidv7(),
-            mode: "delete",
-            closedAt: new Date().toISOString(),
-            erasureDueAt: new Date().toISOString(),
-          },
-          ...about(),
-        },
-        () => Date.now(),
-      ),
+      buildEnvelope(userServiceEvents["user.closed"], { data, ...about() }, () => Date.now()),
     );
-    const { outcomes, logs } = await take([{ body: event }]);
-    expect(outcomes).toEqual(["retry 30"]);
-    expect(logs).toContain("event_not_sent_here");
+    const { outcomes, logs } = await take([
+      { body: event, attempts: 2 },
+      { body: { ...event, data: { userId } }, attempts: 2 },
+    ]);
+    expect(outcomes).toEqual(["retry 150", "retry 30"]);
+    const failed = logs
+      .split("\n")
+      .map((line) => JSON.parse(line) as Record<string, unknown>)
+      .filter((line) => line["message"] === "event_failed");
+    const line = { type: "user.closed", eventId: event["id"] };
+    expect(failed).toMatchObject([line, { ...line, code: "VALIDATION_FAILED" }]);
+    // The database's own error, not a refusal of ours.
+    expect(failed[0]).not.toHaveProperty("code");
+    expect(logs).not.toContain(userId);
   });
 
   it("every event the contract sends here is handled or knowingly passed over", () => {
@@ -241,31 +249,33 @@ describe("entrypoints", () => {
         true,
       );
     }
-    for (const body of [{ type: "__proto__" }, { type: "user.closed" }, {}, "x", null]) {
+    for (const body of [{ type: "__proto__" }, { type: "order.confirmed" }, {}, "x", null]) {
       expect(sentHere(body)).toBe(false);
       expect(notActedOn(body)).toBeUndefined();
     }
   });
 
   it("reads its own inbox, local and staging, and gives up into its own dead-letter queue", () => {
-    // The sender's half is vendor-service's test/publisher.test.ts: the same queue names.
+    // The sender's half is vendor-service's test/publisher.test.ts: the same queue names. What
+    // this service sends is test/publisher.test.ts here.
     const json = wranglerText.replace(/^\s*\/\/.*$/gm, "").replace(/,(\s*[}\]])/g, "$1");
-    const config = JSON.parse(json) as { queues: unknown; env: { staging: { queues: unknown } } };
+    interface Queues {
+      queues: { consumers: unknown };
+    }
+    const config = JSON.parse(json) as Queues & { env: { staging: Queues } };
     for (const [at, queues] of [
       ["local", config.queues],
       ["staging", config.env.staging.queues],
     ] as const) {
       const inbox = `heydovo-${at}-catalogue-quotes-service`;
-      expect(queues, at).toEqual({
-        consumers: [
-          {
-            queue: inbox,
-            max_batch_size: 10,
-            max_retries: 4,
-            dead_letter_queue: `${inbox}-dlq`,
-          },
-        ],
-      });
+      expect(queues.consumers, at).toEqual([
+        {
+          queue: inbox,
+          max_batch_size: 10,
+          max_retries: 4,
+          dead_letter_queue: `${inbox}-dlq`,
+        },
+      ]);
     }
   });
 
@@ -277,6 +287,79 @@ describe("entrypoints", () => {
       service: "catalogue-quotes-service",
     });
     expect((await exports.default.fetch("https://catalogue.test/other")).status).toBe(404);
+  });
+});
+
+/**
+ * When the outbox is published (src/publisher.ts, D-212). There is no database here, so each run
+ * fails and leaves its one log line: that line shows it ran, and that a failure reaches nobody.
+ * What it sends, for real: test/integration.
+ */
+describe("the outbox is published", () => {
+  /**
+   * Runs `work`, then waits for everything it handed to the execution context (nothing else may
+   * outlive a call), and gives the publisher's log lines: all of them, however slow.
+   */
+  async function published(work: (ctx: ExecutionContext) => unknown): Promise<string[]> {
+    const lines: string[] = [];
+    vi.spyOn(console, "log").mockImplementation((line: unknown) => void lines.push(String(line)));
+    try {
+      const ctx = createExecutionContext();
+      await work(ctx);
+      await waitOnExecutionContext(ctx);
+      return lines.filter((line) => line.includes("outbox_publish_failed"));
+    } finally {
+      vi.restoreAllMocks();
+    }
+  }
+  const batchOf = (outcomes: string[]) =>
+    ({
+      queue: "test",
+      messages: [
+        {
+          id: uuidv7(),
+          timestamp: new Date(),
+          body: { type: "settings.changed" },
+          attempts: 1,
+          ack: () => outcomes.push("ack"),
+          retry: () => outcomes.push("retry"),
+        },
+      ],
+      ackAll: () => undefined,
+      retryAll: () => undefined,
+    }) as never;
+
+  /** Every method whose work can write an event, by entrypoint. */
+  const WRITERS: Record<string, readonly string[]> = {
+    AgentOrchestratorApi: ["acceptQuote", "createQuoteRequest"],
+    VendorPortalApi: ["bulkUpload", "setProductStock", "submitQuote", "upsertProduct"],
+  };
+
+  it("after each call that can write an event, and after no other", async () => {
+    for (const [entrypoint, methods] of Object.entries(EXPECTED)) {
+      const Class = CLASSES[entrypoint as keyof typeof CLASSES];
+      for (const method of methods) {
+        const lines = await published(async (ctx) => {
+          const api = new Class(ctx, env) as unknown as Stub;
+          await api[method]?.({}, meta()).catch(() => undefined);
+        });
+        const want = WRITERS[entrypoint]?.includes(method) === true ? 1 : 0;
+        expect(lines, `${entrypoint}.${method}`).toHaveLength(want);
+      }
+    }
+  });
+
+  it("after each inbox batch, changing nothing about what the batch's messages were told", async () => {
+    const outcomes: string[] = [];
+    expect(await published(() => worker.queue(batchOf(outcomes), env))).toHaveLength(1);
+    expect(outcomes).toEqual(["ack"]);
+  });
+
+  it("every minute, not with the daily job", async () => {
+    const at = (cron: string) => () =>
+      worker.scheduled({ cron, scheduledTime: Date.now(), noRetry: () => undefined }, env);
+    expect(await published(at("* * * * *"))).toHaveLength(1);
+    expect(await published(at("23 4 * * *"))).toEqual([]);
   });
 });
 

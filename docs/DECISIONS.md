@@ -2481,6 +2481,22 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Independent review (general and security, before the commit):** nothing Critical or High; 3 Medium, 5 Low, 2 Nits. Fixed: the three Medium (`vendor.updated`, `user.closed` and the retry times above), the log of a failed event (its type, id and attempt, never its content), a bad configuration retried without a word, a test that used a type the contract does not have, and both Nits. Left open in docs/PENDING.md "Step 11": an event dated in the future, and nothing watching the dead-letter queue.
 - **Files:** services/catalogue-quotes-service (`wrangler.jsonc`, `src/index.ts`, `src/events.ts`, tests), docs.
 
+### D-212 The catalogue erases a closed account's quote requests, and its events leave (2026-12-23)
+- **Who decided:** the owner, twice on 2026-12-23: "Yes" to erasing quote requests from the store catalogue as soon as an account closes (the contract change), and yes to erasing the store's note on a quote too. The choices marked (C) are Claude's, inside D-057, D-058 and docs/ALGORITHMS.md §22.
+- **Decision:**
+  1. `catalogue-quotes-service` is added to `user.closed`'s consumers and `privacy.erasure_completed`'s producers (packages/contracts, additive).
+  2. On `user.closed` the catalogue erases the customer's quote descriptions, photo keys, the stores' notes and the keyed answers, and writes its answer in the same transaction. The amount and the dates stay, under the user id only. The 12-month cleanup erases the same things. (C) It answers once per event, also when there was nothing to erase, and always under one key per user, so asking again is safe.
+  3. (C) Quotes still open when they are erased end as `expired`, with no event: nobody can act on them, and `quote.expired` would name a closed account. A quote already accepted, declined or expired keeps its status.
+  4. (C) The catalogue remembers which accounts are closed (`catalogue.closed_users`, migration 0050: user id and time, kept for good), and `createQuoteRequest` answers NOT_FOUND for them. A request and a closing at the same moment wait for each other on one lock, so nothing comes back after we said it was erased.
+  5. The catalogue gets its outbox publisher: after each call that can write an event, after each inbox batch and every minute. An event with a consumer whose queue is not bound waits whole. It logs the oldest waiting event's age and warns after 15 minutes.
+  6. (C) All five consumers are bound now (agent-orchestrator, analytics-service, notification-service, order-booking-service, user-service). None dead-letters these events today: three acknowledge `quote.*` without acting and user-service records the answer. `stock.changed` is lost while analytics-service does not read its queue (none of its reports uses it).
+- **Deploy order:** (1) "Database (staging)" applies 0050 before this code deploys: without the table every quote request and every `user.closed` fails (nothing is lost, but quote requests do not work). (2) user-service must be running this contract before anything delivers `user.closed`: an older one does not know the catalogue answers and drops the answer.
+- **Not yet working end to end:** user-service has no outbox publisher, so nothing delivers `user.closed` until its own change. The photo files are messaging-gateway's to erase, and that waits for `getErasureTarget` (D-119).
+- **Checked on staging before the deploy:** the catalogue's outbox is empty, so the first deploy sends nothing old.
+- **Files:** packages/contracts (two event lists, REVIEW.md, test), docs/CONTRACTS.md, infra/db (migration 0050, pgTAP 27 and 50), services/catalogue-quotes-service (`src/publisher.ts`, `src/events.ts`, `src/quotes.ts`, `src/deps.ts`, `src/db.ts`, `src/store.ts`, `src/jobs.ts`, `src/index.ts`, `wrangler.jsonc`, tests, CLAUDE.md).
+- **Independent review (general and security, before the commit):** nothing Critical or High; one Medium (nothing remembered a closed account, so a request just after the erasure brought the words back: now `closed_users` and the lock) and lower ones, all fixed.
+- **Docs aligned under D-052:** docs/RLS_POLICIES.md, docs/ALGORITHMS.md §22, docs/THREAT_MODEL.md.
+
 ### D-213 The staging monitor: one failure never stops the other checks (2026-12-23)
 
 Cause of the failing runs: the Worker secret `ALERT_TO` was never set (docs/PENDING.md, "Email and alerts"), so ops-monitor has checked and sent nothing since its first deploy (2026-12-01). The owner sets it. Decided while fixing what stood behind it (all C, Claude's, the owner may change them):
@@ -2565,3 +2581,53 @@ Cause of the failing runs: the Worker secret `ALERT_TO` was never set (docs/PEND
 - **Independent review (general and security, before the commit):** nothing Critical; one High (order-booking's `McpApi` served any order by its id, bound by nobody: now closed). The rest are fixed, except who publishes `client.linked`, which needs the owner (docs/PENDING.md).
 - **Docs aligned under D-052:** docs/AUTH.md §5 and §6, docs/THREAT_MODEL.md, docs/ALGORITHMS.md §24.
 - **Files:** packages/contracts, services/order-booking-service, services/auth-security-service, services/notification-service, docs.
+
+### D-220 A store's days end at midnight in its own timezone; statements and payouts for the owner alone (2026-12-23)
+- **Who decided:** the owner, 2026-12-23. The choices marked (C) are Claude's.
+- **Decision:**
+  1. The days of `getVendorEarnings` and `getVendorStatement` run from midnight to midnight in the store's own timezone, 23 or 25 hours on the days the clocks change. The answer says which timezone was used.
+  2. The refund figure on statements and earnings is what refunds took off the store's credit in the ledger, for every reason and every refund, in the month they were made on the store's calendar. Reporting only: payouts, balances and refunds are unchanged.
+  3. Statements and payouts are read by the store's owner alone: at api-gateway, in the wallet and, for payouts, in the database. Managers keep the week's sales, fee and earnings on Home, and the wallet refuses them any other period. Staff read none of it.
+- **Choices (C):**
+  - (C1) A store with locations in different timezones is cut in its first location's, the oldest one, for the whole store: a sale does not record its location in the wallet, and adding a location then never moves a past month. Today every store has one location.
+  - (C2) The wallet reads the timezone from vendor-service on each call and keeps no copy. If it cannot, the answer is `UNAVAILABLE`; it never falls back to UTC.
+  - (C3) A manager's earnings leave out `paidCents`, the total of payouts sent.
+  - (C4) The payout run and finance's ledger still cut UTC days: changing them changes when money is paid.
+  - (C5) "This week" for a manager is, on the store's calendar, 7 days back at most to tomorrow at most: what Home can send, with nothing of a past month beyond that.
+  - (C6) The wallet waits 1.5 seconds for vendor-service's answer and asks once: api-gateway gives the whole read 3 seconds and asks again itself.
+- **Consequences:** wallet-payments-service binds vendor-service's `WalletApi` (new `getVendorTimezone`); migration 0051 narrows the select policy on `wallet.payouts`. This replaces D-167 question 3's "owner and manager" for statements and payouts, and closes D-208's limit on UTC days. A payout's own dates are still UTC days, so its first and last hours can differ from the statement's month.
+- **Independent review (general and security, before the commit):** nothing Critical or High; one Medium in the code (a manager could read any past month through the earnings), the rest Low. All fixed. Four questions for the owner are in docs/PENDING.md.
+- **Docs aligned under D-052:** docs/AUTH.md §7, docs/RLS_POLICIES.md, docs/ENV.md, docs/ALGORITHMS.md §12 and §13.
+- **Files:** packages/contracts, services/wallet-payments-service, services/vendor-service, services/api-gateway tests, infra/db/migrations/0051_wallet_payouts_owner.sql, infra/db/tests/28_wallet.sql, .github/workflows/deploy-staging.yml, docs.
+
+### D-221 The menu import and the reports: the contracts (2026-12-23)
+- **Question:** what must the contracts gain for the menu import and for the admin reports?
+- **Decision** (the owner, 2026-12-23): the eight import methods and `readMenuPage`; the seven report reads for admin-service; owner, finance and ops read reports, support does not; what reports count from is kept 25 months; analytics-service receives final order amounts, the two times for late orders, bookings and disputes. Additive only.
+- **Choices made in the build (C):**
+  1. (C) Limits as planned: 30 days a draft, 500 items and 10 photos an import, 30 photos a store a day, 100 rows and 50 published items a call. Added: at most 10 imports open at once a store (`startImport` answers CONFLICT).
+  2. (C) A price in a row or read from a photo travels only as printed text; the catalogue's code alone makes cents of it. A flagged item can never be `ready` or `published`: the schema refuses it.
+  3. (C) `confirm` ("this is right") covers `unusual_price` and `duplicate` only. A `restricted_word` item is held back until its words change, it is dropped, or the store names each matched word as a mistake (choice 18).
+  4. (C) A store can drop a draft item, and can say "this is a new item" when it was matched with the wrong product, so a wrong match never changes a live price. An import is finished when every item is published or dropped.
+  5. (C) Text is cleaned by the schema into one plain line: control, bidi, zero-width and tag characters are taken out, line breaks become spaces. Cost: a word in Persian or an Indic script can lose an invisible joiner.
+  6. (C) Drafts take longer text than listings (300 and 2,000 characters). A longer cell never fails the call: it is cut and the item flagged `too_long`; a price cell over 60 characters is `no_price`. A row needs a name or a price.
+  7. (C) The fields follow the kind: a product has no hourly rate or pricing type, a service no stock, brand, size, unit or tax type.
+  8. (C) A photo's items are all kept or none. Over 200 lines on one photo, or an answer cut short by its length, is `too_many_lines`; more than the import has room for is `import_full`.
+  9. (C) `startImport` takes the store's `defaults` (kind, category, tax type), which the plan's table did not list. The tax type never comes from the model, and defaults never touch an existing listing.
+  10. (C) `pdf` and `square` are named as sources and answer VALIDATION_FAILED until built.
+  11. (C) `readMenuPage` takes one JPEG of at most 3,000,000 bytes and the `vendorId`, to count spending per store (never sent to Telnyx). It has its own budget and switch, apart from the conversation relay's.
+  12. (C) `finalAmounts` is one optional object: all amounts or none, with no rule tying them together, because a refused event would stop the order from completing.
+  13. (C) `readyAt` and `promisedReadyAt` come on `order.completed`, not `order.ready`, because `order.ready` carries the pickup code.
+  14. (C) A report covers at most 366 days, the first and last counted, and its actor is owner, finance or ops: the schema refuses the rest. It starts at most 24 months back, which the service checks, so every day in it is still inside the 25 months.
+  15. (C) Reports are totals with no id, name or contact, but a total can be about one order or person when the period or store holds only one. No smallest count, for these three roles.
+  16. (C) Of the booking events analytics receives confirmed, completed and cancelled; of the dispute events, opened and resolved. It drops a cancellation's free-text `reason` and `approvalIds` on arrival, never stored or logged.
+  17. (C, D-119 item 4) The eight import methods (catalogue-quotes-service) and `readMenuPage` (messaging-gateway) are stubs that answer UNAVAILABLE until built. The one exception is analytics-service, for its seven report methods: the reports exist there as code, but it has no entrypoint yet and nothing is bound to it, so nothing can call them. Its next change adds the entrypoint.
+  18. (the owner, 2026-12-23) A store may say a match with the age-restricted words is a mistake ("root beer"), for an imported item (`saveImportItem`) and a typed product (`upsertProduct`), in the field `mistakenWords`. The item is no longer simply held back, and the record of who said so is kept.
+      - (C) It names each matched word. It is never part of `confirm`, a default, a row, a publish call or a file upload. A word that did not match is refused.
+      - (C) It holds for those words in the item's text as saved then. Another word, or changed text, is checked again, so "Root beer" renamed "Beer" is held back again; a new price asks nothing. It lifts no other hold.
+      - (C) Who: owner and managers, the roles that publish. The contract gives both the same rights on `publishImport`, `saveImportItem` and `upsertProduct`; staff members have none of them.
+      - The record: catalogue-quotes-service keeps the staff member (from the verified session), the time, the word and the item's name as it was then. (C) It is never changed and outlives the import's draft.
+      - Until built, the field is refused. No word of the list is in the contract; the list is still with the owner.
+- **Independent review (general and security, before the commit):** 14 points, none of them wrong, all fixed. The store's "mistake" answer (choice 18) came after it and was read by the coordinating session.
+- **Docs aligned under D-052:** docs/AUTH.md §7. SECURITY and THREAT_MODEL change with the pull requests that build each side.
+- **Status:** contract and refusals only; nothing calls it yet. The choices marked (C) are for the owner to see.
+- **Files:** packages/contracts, services/catalogue-quotes-service, services/messaging-gateway, services/analytics-service and services/api-gateway (tests), docs.

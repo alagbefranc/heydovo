@@ -4,7 +4,7 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 
 import { cloudflarePictures, r2Photos } from "./adapters";
 import { Config } from "./config";
-import { hyperdriveConnect, postgresStore } from "./db";
+import { hyperdriveConnect, postgresDb, postgresStore } from "./db";
 import { vendorsFrom } from "./deps";
 import { contractType, notActedOn, sentHere } from "./events";
 import { createHandlers } from "./handlers";
@@ -15,6 +15,7 @@ import { AppError, methodNotAllowed, notFound, toErrorBody } from "./lib/errors"
 import { json } from "./lib/http";
 import { uuidv7 } from "./lib/ids";
 import { createLogger } from "./lib/logger";
+import { publishAndReport } from "./publisher";
 
 /**
  * catalogue-quotes-service, step 11: listings, hybrid search and ranking, quotes
@@ -35,7 +36,8 @@ import { createLogger } from "./lib/logger";
  * This service is not guarded in infra/bindings/allow-list.json (owner question): until it is,
  * the entrypoint names are the contract between callers and this Worker.
  * The default export answers `GET /health`, runs the scheduled jobs and takes consumed events
- * from this service's inbox (`queue`, D-211); the Worker has no route.
+ * from this service's inbox (`queue`, D-211); the Worker has no route. Events this service writes
+ * leave through the outbox publisher (`publishNow`, D-212).
  */
 
 /** Before a failed event is tried again; longer each time when the failure is not the message's. */
@@ -74,6 +76,34 @@ function handlersFor(env: Env): Handlers {
   return handlers;
 }
 
+/** The outbox publisher (src/publisher.ts, D-212). Never throws: what it misses, the next run sends. */
+async function publishNow(env: Env): Promise<void> {
+  const log = createLogger({ service: serviceNameOf(env), correlationId: uuidv7() });
+  try {
+    await publishAndReport(
+      postgresDb(hyperdriveConnect(env.HYPERDRIVE, log)),
+      env as unknown as Record<string, unknown>,
+      log,
+    );
+  } catch (error) {
+    log.warn("outbox_publish_failed", {
+      errorType: error instanceof Error ? error.name : typeof error,
+    });
+  }
+}
+
+/**
+ * A call that can write an event: its events leave once the answer is given, and also when the
+ * answer failed, since the change may have committed; the minute's run sends what this missed.
+ */
+async function written<T>(env: Env, ctx: ExecutionContext, answer: Promise<T>): Promise<T> {
+  try {
+    return await answer;
+  } finally {
+    ctx.waitUntil(publishNow(env));
+  }
+}
+
 /** agent-orchestrator alone. */
 export class AgentOrchestratorApi extends WorkerEntrypoint<Env> {
   async searchProducts(input: unknown, meta: unknown): Promise<unknown> {
@@ -85,11 +115,11 @@ export class AgentOrchestratorApi extends WorkerEntrypoint<Env> {
   }
 
   async createQuoteRequest(input: unknown, meta: unknown): Promise<unknown> {
-    return handlersFor(this.env).createQuoteRequest(input, meta);
+    return written(this.env, this.ctx, handlersFor(this.env).createQuoteRequest(input, meta));
   }
 
   async acceptQuote(input: unknown, meta: unknown): Promise<unknown> {
-    return handlersFor(this.env).acceptQuote(input, meta);
+    return written(this.env, this.ctx, handlersFor(this.env).acceptQuote(input, meta));
   }
 }
 
@@ -125,11 +155,11 @@ export class AdminApi extends WorkerEntrypoint<Env> {
 /** api-gateway alone, for the vendor portal (D-028); the actor is the gateway's verified one. */
 export class VendorPortalApi extends WorkerEntrypoint<Env> {
   async upsertProduct(input: unknown, meta: unknown): Promise<unknown> {
-    return handlersFor(this.env).upsertProduct(input, meta);
+    return written(this.env, this.ctx, handlersFor(this.env).upsertProduct(input, meta));
   }
 
   async bulkUpload(input: unknown, meta: unknown): Promise<unknown> {
-    return handlersFor(this.env).bulkUpload(input, meta);
+    return written(this.env, this.ctx, handlersFor(this.env).bulkUpload(input, meta));
   }
 
   async upsertService(input: unknown, meta: unknown): Promise<unknown> {
@@ -153,7 +183,7 @@ export class VendorPortalApi extends WorkerEntrypoint<Env> {
   }
 
   async setProductStock(input: unknown, meta: unknown): Promise<unknown> {
-    return handlersFor(this.env).setProductStock(input, meta);
+    return written(this.env, this.ctx, handlersFor(this.env).setProductStock(input, meta));
   }
 
   async uploadProductImage(input: unknown, meta: unknown): Promise<unknown> {
@@ -165,7 +195,7 @@ export class VendorPortalApi extends WorkerEntrypoint<Env> {
   }
 
   async submitQuote(input: unknown, meta: unknown): Promise<unknown> {
-    return handlersFor(this.env).submitQuote(input, meta);
+    return written(this.env, this.ctx, handlersFor(this.env).submitQuote(input, meta));
   }
 
   async startImport(input: unknown, meta: unknown): Promise<unknown> {
@@ -227,12 +257,12 @@ export default {
 
   /**
    * Our inbox (wrangler.jsonc: batches of 10, 4 retries, then the dead-letter queue). An event the
-   * contract does not send here is refused, handled or not (`sentHere`): so is `user.closed`,
-   * until the contract lists this service (the owner's, docs/PENDING.md "Step 11"). One sent here
-   * that changes nothing is acknowledged (`notActedOn`). The rest are acknowledged once processed,
-   * or when they are duplicates. A failure that is not the message's own (the database, the
-   * configuration) waits longer each time, over an hour in all, so a short outage loses no store's
-   * status; a message that breaks its contract goes to the dead-letter queue within minutes.
+   * contract does not send here is refused, handled or not (`sentHere`). One sent here that
+   * changes nothing is acknowledged (`notActedOn`). The rest are acknowledged once processed, or
+   * when they are duplicates; then the outbox is published (the answer to `user.closed`). A
+   * failure that is not the message's own (the database, the configuration) waits longer each
+   * time, over an hour in all, so a short outage loses no store's status; a message that breaks
+   * its contract goes to the dead-letter queue within minutes.
    */
   async queue(batch, env): Promise<void> {
     const log = createLogger({ service: serviceNameOf(env), correlationId: uuidv7() });
@@ -269,12 +299,15 @@ export default {
         });
       }
     }
+    await publishNow(env);
   },
 
-  /** Every minute: embeddings and quote expiry; daily: retention (src/jobs.ts). */
+  /** Every minute: embeddings, quote expiry, then the outbox; daily: retention (src/jobs.ts). */
   async scheduled(controller, env): Promise<void> {
     const handlers = handlersFor(env);
-    if (controller.cron === MINUTE_CRON) await handlers.runMinute(uuidv7());
-    else await handlers.runDaily(uuidv7());
+    if (controller.cron === MINUTE_CRON) {
+      await handlers.runMinute(uuidv7());
+      await publishNow(env);
+    } else await handlers.runDaily(uuidv7());
   },
 } satisfies ExportedHandler<Env>;

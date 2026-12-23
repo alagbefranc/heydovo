@@ -32,7 +32,7 @@ const METHODS: Record<string, string> = {
   "auth-security-service":
     "createSecureLink consumeSecureLinks resolveLink startOtp verifyOtp setPin verifyPin verifyVaultPin startPinReset getSpendAllowance redeemApproval redeemVaultPass getVaultChangeState issueActionCode verifyActionCode verifyStaffSession verifyVendorSession verifyApplicantSession requireReverification checkSecretExposure getCommandPolicy recordCommandSignal approveStaffAction redeemStaffApprovals listBlocks liftBlock freeze unfreeze verifyStepUp createVendorActionLink useVendorActionLink listStepUpCodes startPasskeyCheck finishPasskeyCheck startPasskeyRegistration finishPasskeyRegistration startEmailCode finishEmailCode addEmail confirmEmail startFactorAdd removeFactor cancelFactor startClientLink redeemClientLink getClientAccess endClientLink",
   "vendor-service":
-    "apply getVendor updateProfile getUploadUrl reviewDocument setStatus listCandidates getAvailability holdSlot releaseSlot getStaffByPhone getPayoutAccount startStaffPhoneVerification confirmStaffPhone getAlertRecipients pauseLocation resumeLocation getApplication getApplicationUploadUrl getPickupLocation getPayoutContact getSetup saveSetup uploadDocument uploadApplicationDocument getDocumentFile",
+    "apply getVendor updateProfile getUploadUrl reviewDocument setStatus listCandidates getAvailability holdSlot releaseSlot getStaffByPhone getPayoutAccount startStaffPhoneVerification confirmStaffPhone getAlertRecipients pauseLocation resumeLocation getApplication getApplicationUploadUrl getPickupLocation getPayoutContact getVendorTimezone getSetup saveSetup uploadDocument uploadApplicationDocument getDocumentFile",
   "catalogue-quotes-service":
     "searchProducts searchServices getProducts getService upsertProduct bulkUpload upsertService createQuoteRequest submitQuote acceptQuote getRankingWeights listVendorProducts listVendorServices getVendorProduct getVendorService setProductStock uploadProductImage getProductImages startImport addImportRows addImportPage getImport listImports saveImportItem publishImport discardImport",
   "order-booking-service":
@@ -77,9 +77,9 @@ describe("the registry holds exactly what the docs list", () => {
     expect(sorted(ALL_EVENTS.map((def) => def.type))).toEqual(sorted(words(EVENTS)));
   });
 
-  it("202 RPC methods across 13 services", () => {
-    expect(Object.values(METHODS).flatMap(words)).toHaveLength(202);
-    expect(ALL_METHODS).toHaveLength(202);
+  it("203 RPC methods across 13 services", () => {
+    expect(Object.values(METHODS).flatMap(words)).toHaveLength(203);
+    expect(ALL_METHODS).toHaveLength(203);
     expect(sorted(Object.keys(RPC))).toEqual(sorted(Object.keys(METHODS)));
     for (const [service, names] of Object.entries(METHODS)) {
       const registered = ALL_METHODS.filter((def) => def.service === service).map(

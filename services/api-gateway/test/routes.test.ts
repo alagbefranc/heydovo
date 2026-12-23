@@ -20,7 +20,7 @@ describe("the table holds exactly the web-facing methods", () => {
     // Step 17 (D-125): notification-service's push subscriptions and push choices.
     // D-191: vendor-service.s getSetup and saveSetup (Get started step 2).
     // D-194: vendor-service's uploadDocument, uploadApplicationDocument and getDocumentFile.
-    // D-2xx (menu import; the owner, 2026-12-23): catalogue-quotes-service's startImport,
+    // D-221 (menu import; the owner, 2026-12-23): catalogue-quotes-service's startImport,
     // addImportRows, addImportPage, getImport, listImports, saveImportItem, publishImport and
     // discardImport.
     expect(ROUTES.size).toBe(98);

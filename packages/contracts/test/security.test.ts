@@ -324,6 +324,51 @@ describe("what a browser can reach", () => {
     expect(RPC["catalogue-quotes-service"].addImportPage.web?.rateLimit).toBe("strict");
   });
 
+  it("the store's money: earnings for owner and manager, statements and payouts for the owner alone (AUTH.md §7)", () => {
+    const wallet = RPC["wallet-payments-service"];
+    const rolesOf = (name: keyof typeof wallet) => {
+      const proof = wallet[name].web?.proof;
+      return proof?.kind === "vendor_session" ? proof.roles : [];
+    };
+    expect(rolesOf("getVendorEarnings")).toEqual(["owner", "manager"]);
+    for (const name of [
+      "getVendorStatement",
+      "listVendorPayouts",
+      "createConnectOnboardingLink",
+    ] as const) {
+      expect(rolesOf(name), name).toEqual(["owner"]);
+    }
+  });
+
+  it("the store's days are cut in its own zone, which the wallet reads itself: never sent by a page", () => {
+    const wallet = RPC["wallet-payments-service"];
+    const period = { from: "2026-12-01", to: "2026-12-31" };
+    const actor = {
+      kind: "vendor",
+      id: "0193a000-0000-7000-8000-000000000001",
+      vendorId: "0193a000-0000-7000-8000-000000000002",
+      role: "owner",
+      locationIds: [],
+      vendorStatus: "approved",
+      via: "portal",
+    };
+    for (const [name, input] of [
+      ["getVendorEarnings", { actor, period }],
+      ["getVendorStatement", { actor, period, format: "json" }],
+      ["listVendorPayouts", { actor, period }],
+    ] as const) {
+      expect(wallet[name].input.safeParse(input).success, name).toBe(true);
+      expect(
+        wallet[name].input.safeParse({ ...input, timezone: "America/Vancouver" }).success,
+        name,
+      ).toBe(false);
+    }
+    // The zone comes from vendor-service, for the wallet alone and never over the web.
+    const zone = RPC["vendor-service"].getVendorTimezone;
+    expect(zone.callers).toEqual(["wallet-payments-service"]);
+    expect(zone.web).toBeUndefined();
+  });
+
   it("vendor-portal lists page at most 50 and take the vendor from the actor (D-028)", () => {
     // The step-up codes are a short list (one per number, at most 50) with no pages.
     const lists = webFacing.filter(

@@ -475,6 +475,57 @@ describe("getVendor and getPayoutAccount", () => {
   });
 });
 
+describe("getVendorTimezone: the zone a store's days are cut in (the wallet)", () => {
+  it("the store's own; for a paused and a closed store too; NOT_FOUND for no such store", async () => {
+    const t = setup();
+    const v = await approvedVendor(t);
+    for (const status of ["approved", "paused", "closed"] as const) {
+      must(t.memory.state.vendors.get(v.vendorId)).status = status;
+      await expect(
+        t.h.getVendorTimezone({ vendorId: v.vendorId }, meta()),
+        status,
+      ).resolves.toEqual({ timezone: "America/Winnipeg" });
+    }
+    await expect(t.h.getVendorTimezone({ vendorId: uuidv7() }, meta())).rejects.toMatchObject({
+      code: "NOT_FOUND",
+    });
+  });
+
+  it("locations in two zones: the first location's (the oldest), as the profile lists them", async () => {
+    const t = setup();
+    const v = await approvedVendor(t);
+    const later = must(t.memory.state.locations.get(v.locationId));
+    // Written after it, with an id that sorts after it: only its age makes it the first.
+    const first = {
+      ...later,
+      id: "ffffffff-ffff-7fff-bfff-ffffffffffff",
+      timezone: "America/Halifax",
+      createdAt: new Date(+later.createdAt - 1000),
+    };
+    t.memory.state.locations.set(first.id, first);
+    await expect(t.h.getVendorTimezone({ vendorId: v.vendorId }, meta())).resolves.toEqual({
+      timezone: "America/Halifax",
+    });
+    // The profile's first location, whose hours and week the portal's Home shows (D-208).
+    const profile = (await t.h.getVendor({ vendorId: v.vendorId }, meta())) as {
+      locations: { timezone: string }[];
+    };
+    expect(profile.locations.map((l) => l.timezone)).toEqual([
+      "America/Halifax",
+      "America/Winnipeg",
+    ]);
+  });
+
+  it("a store without a location: NOT_FOUND, never a guess", async () => {
+    const t = setup();
+    const v = await approvedVendor(t);
+    t.memory.state.locations.delete(v.locationId);
+    await expect(t.h.getVendorTimezone({ vendorId: v.vendorId }, meta())).rejects.toMatchObject({
+      code: "NOT_FOUND",
+    });
+  });
+});
+
 describe("database errors", () => {
   it("an internal error (XX000) is the caller's fault only where a geometry is written", async () => {
     const t = setup();

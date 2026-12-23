@@ -16,8 +16,9 @@ const DAY = 86_400_000;
 const RETRY_MS = 10 * MINUTE;
 const BATCH = 20;
 /**
- * Quote requests' descriptions and photo keys are kept 12 months from the request, as
- * conversations are (§22). A reading, not an owner decision: [CONFIRM owner] (docs/PENDING.md).
+ * Quote requests' descriptions, photo keys and vendors' notes are kept 12 months from the request,
+ * as conversations are (§22); a quote still open then ends with them, with no event. The period is a
+ * reading, not an owner decision: [CONFIRM owner] (docs/PENDING.md).
  */
 export const QUOTE_TEXT_DAYS = 365;
 /** Consumer dedupe and keyed answers: longer than Queue and DLQ retention (packages/sdk). */

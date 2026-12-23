@@ -17,10 +17,11 @@ import type {
 /**
  * An in-memory Store for the logic tests: the same plain reads and writes as src/db.ts, whose SQL
  * (full-text in English and French, pgvector, RLS) runs against Postgres in
- * infra/db/tests/27_catalogue.sql. Here "full text" is a word match counted per listing (a
+ * infra/db/tests/27_catalogue.sql (closed accounts: 50_catalogue_closed_users.sql). Here "full text" is a word match counted per listing (a
  * stemmed or French match is pgTAP's to prove), and visibility follows the RLS policies: active
  * listings of approved vendors for everyone, all of an approved vendor's own, everything for the
- * system; quotes only for their user, their approved vendor or the system. A transaction that
+ * system; quotes only for their user, their approved vendor or the system; that an account is
+ * closed only for its own user or the system. A transaction that
  * throws leaves nothing behind, as a rollback would.
  */
 export interface MemoryState {
@@ -28,6 +29,7 @@ export interface MemoryState {
   services: ServiceRow[];
   quotes: QuoteRow[];
   vendors: Map<string, { kind: string; status: string; at: number }>;
+  closedUsers: Map<string, number>;
   synonyms: Map<string, string[]>;
   weights: Map<string, { version: number; weights: unknown; emergencyWeights?: unknown }>;
   embeddings: Map<string, { model: string; vector: number[] }>;
@@ -121,6 +123,7 @@ export function createMemoryStore(now: () => number) {
     services: [],
     quotes: [],
     vendors: new Map(),
+    closedUsers: new Map(),
     synonyms: new Map(),
     weights: new Map(),
     embeddings: new Map(),
@@ -271,6 +274,13 @@ export function createMemoryStore(now: () => number) {
           .filter((q) => q.status === "quoted" && q.validUntil !== undefined && q.validUntil < at)
           .slice(0, limit),
       ),
+    closeUser: (userId, closedAt) => {
+      if (actor.kind !== "system") throw rls();
+      if (!s.closedUsers.has(userId)) s.closedUsers.set(userId, closedAt.getTime());
+    },
+    userClosed: (userId) =>
+      s.closedUsers.has(userId) &&
+      (actor.kind === "system" || (actor.kind === "user" && actor.userId === userId)),
     eraseUserQuotes: (userId, at) => erase(s, (q) => q.userId === userId, at),
     eraseOldQuotes: (before, at) => erase(s, (q) => q.createdAt < before, at),
 
@@ -410,8 +420,14 @@ function erase(s: MemoryState, match: (q: QuoteRow) => boolean, at: Date): numbe
   s.quotes = s.quotes.map((q) => {
     if (q.erasedAt !== undefined || !match(q)) return q;
     n += 1;
-    const { description: _gone, ...rest } = q;
-    return { ...rest, photoKeys: [], erasedAt: at };
+    const { description: _words, vendorNote: _note, ...rest } = q;
+    const open = q.status === "requested" || q.status === "quoted";
+    return {
+      ...rest,
+      photoKeys: [],
+      erasedAt: at,
+      ...(open ? { status: "expired" as const, decidedAt: at } : {}),
+    };
   });
   return n;
 }

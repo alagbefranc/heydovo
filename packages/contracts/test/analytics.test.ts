@@ -107,12 +107,7 @@ describe("the events analytics-service receives", () => {
    * service's test/publisher.test.ts), that the queue exists at Cloudflare or that a message
    * arrives (infra), nor production, which no service has an environment for yet.
    */
-  const NO_PUBLISHER = [
-    "admin-service",
-    "catalogue-quotes-service",
-    "reviews-disputes-service",
-    "user-service",
-  ];
+  const NO_PUBLISHER = ["admin-service", "reviews-disputes-service", "user-service"];
   const producers = [...new Set(received.flatMap((def) => def.producers))].sort();
   const folder = (service: string) =>
     fileURLToPath(new URL(`../../../services/${service}/`, import.meta.url));

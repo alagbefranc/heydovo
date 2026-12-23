@@ -211,9 +211,10 @@ Launch uses one courier provider, Uber Direct. The steps are written for any num
 **Destination**: the card (or Apple Pay) that paid, saved-card and link payments alike (5–10 business days); never a balance (D-089 item 6). Before the charge, a card hold is simply released or reduced, which costs the customer nothing. Points spent on a refunded order come back as points, and the card gets back only the cash part (§6); a partial refund splits in proportion: the card gets the refund's share of what it paid, and the matching share of the points comes back (D-159).
 **Liability**: vendor fault → deducted from vendor payable, never more in total than the vendor was credited for that order (D-128 item 4); courier fault → claim with provider; platform goodwill → refund_expense. Each refund reverses only what is left of each charged line after earlier refunds of the same charge, so no line goes past zero (D-128 item 4, §6).
 **Approval**: a refund under these rules is a system refund by policy and needs no staff approval. Goodwill, and anything outside these rules, is decided by staff with approvals (§20).
+A store's statement shows what each refund took off its credit, in the month the refund was made (D-220).
 
 ## 13. Vendor payouts (wallet-payments-service, Workflow)
-Weekly [CONFIRM day]. For each vendor: payable = vendor_payable balance for orders completed > 7 days ago (dispute buffer) − open dispute reserves. Transfer via Stripe Connect; emit `payout.sent` with a statement. Failed transfers retry and alert.
+Weekly [CONFIRM day]. For each vendor: payable = vendor_payable balance for orders completed > 7 days ago (dispute buffer) − open dispute reserves. Transfer via Stripe Connect; emit `payout.sent` with a statement. Failed transfers retry and alert. What a store reads (earnings, statements) is cut at midnight in the timezone of its first location (D-220); the payout run's period is still UTC days.
 
 ## 14. Vendors by text (agent-orchestrator: a vendor-mode agent, every check in code)
 Verified vendor staff numbers (§17) get a vendor-mode agent with vendor tools only (docs/CONVERSATION.md §5); the tool list and its guards live in packages/contracts (to be added). Vendors write naturally, and Dovo works out what they mean:
@@ -437,6 +438,7 @@ A refund always goes back to where the money came from (the card that paid; neve
 | order-booking | names and address snapshots, once the dispute and chargeback windows have passed | order, amounts and status history under the user id only (financial records) |
 | wallet-payments | the Vault: saved-card details (brand, last 4, expiry, default) and Stripe's references, and the saved cards at Stripe (D-089) | ledger and payment records (financial records); Dovo Points history kept only as far as the accounting records require, with nothing that identifies the person (D-091 item 5) [CONFIRM lawyer] |
 | delivery | drop-off snapshots and courier notes | delivery id, fee, status |
+| catalogue-quotes | quote request descriptions, photo keys and the stores' notes, and keyed answers (D-212) | the quote's amount, dates and status (one still open ends as expired), under the user id only; that the account is closed (user id and time), so nothing is put back |
 | reviews-disputes | the link between a review and its author (the text stays, shown as from a former customer, unless it holds personal data); dispute messages | dispute outcome |
 | notification | log entries, push subscriptions, email address | nothing |
 | mcp-connector | linked clients and tokens, revoked at once | nothing |
