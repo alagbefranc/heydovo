@@ -9,8 +9,8 @@ name: Infra (Terraform)
 # CLOUDFLARE_ACCOUNT_ID, SUPABASE_ACCESS_TOKEN, and TF_STATE_ACCESS_KEY_ID +
 # TF_STATE_SECRET_ACCESS_KEY (an R2 key scoped to the state bucket, D-057).
 # Terraform's output is scanned for secret-shaped values before any of it is printed.
-# The database baseline (infra/db) is migrated and tested on a throwaway Supabase Postgres, the same
-# version as staging (D-056), with no secrets.
+# The database baseline (infra/db) is migrated and tested on a throwaway Supabase Postgres, the
+# version staging reports (D-056, D-219), with no secrets.
 on:
   pull_request:
     paths:
