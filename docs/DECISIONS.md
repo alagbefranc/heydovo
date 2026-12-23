@@ -2470,3 +2470,13 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Files:** apps/vendor-portal, `.github/workflows/deploy-staging.yml` (the flag), docs. No contract, service, migration, money, PIN or auth change.
 - **Independent review (general and security, before the commit):** nothing Critical or High; 1 Medium, 10 Low, 6 Nits. Fixed: the Medium (item 9 above: a save put back in stock what staff had just sold out); a refusal such as "too many tries" was taken as proof that a lost save never landed; a lost answer about who the person is counted as "owner or manager" (now asked again, three times in all); a manager's new product started at the store's first address; a paused store was told it was not approved yet; a list that could not be read again disappeared; a picture that cannot be used was sent at every save; "Hide" sent the listing through the form's fields; a service vendor's staff read about stock. Found while fixing: a set-up item stayed on offer when its product was saved but a photo was not. Left open in docs/PENDING.md: sale dates in the list, the ten photos a minute, a photo whose answer was lost and which is then taken off.
 - **References (Refero, patterns only):** Shopify's product table, Lemon Squeezy's tabs, Klarna's rows on a phone, Programa's side sheet, Fresha's and GlossGenius's service forms.
+
+### D-213 The staging monitor: one failure never stops the other checks (2026-12-23)
+
+Cause of the failing runs: the Worker secret `ALERT_TO` was never set (docs/PENDING.md, "Email and alerts"), so ops-monitor has checked and sent nothing since its first deploy (2026-12-01). The owner sets it. Decided while fixing what stood behind it (all C, Claude's, the owner may change them):
+
+1. The Worker keeps refusing to run without `ALERT_TO` (docs/ENV.md rule 8, infra/CLAUDE.md): running without it would look healthy while telling no one.
+2. A stored record that cannot be read is its own line in the email and an error in the log; the weekly report still goes out, as "needs a look".
+3. A URL whose stored state could not be read, emailed or saved counts as `unsent`: it is tried again on the next run and logged as an error. The time of the last uptime run moves only when nothing was unsent, so the weekly report shows a fault that lasts (the independent review's finding).
+4. A database client that cannot be built counts as "could not read the database".
+5. r2-backup's entry module exports only its handler and entrypoints; the rest is in `src/run.ts`.

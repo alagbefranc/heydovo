@@ -13,7 +13,7 @@ import {
   sendWeekly,
 } from "./checks";
 import { BaseEnv, checkEnv } from "./env";
-import { createLogger } from "./logger";
+import { createLogger, type Logger } from "./logger";
 import { buildRaw } from "./mail";
 
 /**
@@ -74,9 +74,19 @@ export interface MonitorEnv {
   [name: string]: unknown;
 }
 
-function storeOf(kv: KVNamespace): AlertStore {
+const errorName = (error: unknown): string => (error instanceof Error ? error.name : "unknown");
+
+/** A failed read is logged here, by its error's name, since the checks go on without that record. */
+function storeOf(kv: KVNamespace, log: Logger): AlertStore {
   return {
-    get: (key) => kv.get(key),
+    async get(key) {
+      try {
+        return await kv.get(key);
+      } catch (error) {
+        log.error("store read failed", { record: key, error: errorName(error) });
+        throw error;
+      }
+    },
     put: (key, value, ttlSeconds) =>
       kv.put(key, value, ttlSeconds === undefined ? undefined : { expirationTtl: ttlSeconds }),
     list: async (prefix) => (await kv.list({ prefix })).keys.map((key) => key.name),
@@ -96,26 +106,33 @@ function mailerOf(env: MonitorEnv, from: string, to: string, now: Date): Mailer 
 
 /** The catalog reads, over Hyperdrive as svc_monitor_app; one connection per check. */
 function catalogOf(hyperdrive: Hyperdrive): Catalog & { close(): Promise<void> } {
-  // Bounded, so a hung connection is reported as a failed check rather than running on.
-  const client = new Client({
-    connectionString: hyperdrive.connectionString,
-    connectionTimeoutMillis: 10_000,
-    // Client-side, so it holds whatever Hyperdrive passes on to Postgres.
-    query_timeout: 15_000,
-  });
-  let connected: Promise<void> | null = null;
-  const ready = (): Promise<void> => (connected ??= client.connect().then(() => undefined));
+  let client: Client | null = null;
+  // Built on the first read, so a client that cannot be built is a failed check like any other and
+  // the backup check after it still runs.
+  const connect = async (): Promise<Client> => {
+    client = new Client({
+      connectionString: hyperdrive.connectionString,
+      // Bounded, so a hung connection is reported as a failed check rather than running on.
+      connectionTimeoutMillis: 10_000,
+      // Client-side, so it holds whatever Hyperdrive passes on to Postgres.
+      query_timeout: 15_000,
+    });
+    await client.connect();
+    return client;
+  };
+  let connected: Promise<Client> | null = null;
+  const ready = (): Promise<Client> => (connected ??= connect());
   return {
     async extensions() {
-      await ready();
-      const { rows } = await client.query<{ extname: string }>(
+      const db = await ready();
+      const { rows } = await db.query<{ extname: string }>(
         "select extname from pg_extension order by extname",
       );
       return rows.map((row) => row.extname);
     },
     async publicObjects() {
-      await ready();
-      const { rows } = await client.query<{ name: string }>(
+      const db = await ready();
+      const { rows } = await db.query<{ name: string }>(
         `select relname::text as name from pg_class where relnamespace = 'public'::regnamespace
          union all
          select proname::text from pg_proc where pronamespace = 'public'::regnamespace
@@ -124,7 +141,7 @@ function catalogOf(hyperdrive: Hyperdrive): Catalog & { close(): Promise<void> }
       return rows.map((row) => row.name);
     },
     async close() {
-      if (connected) await client.end().catch(() => undefined);
+      await client?.end().catch(() => undefined);
     },
   };
 }
@@ -142,7 +159,7 @@ export default {
     const log = createLogger({ service: "ops-monitor", correlationId: crypto.randomUUID() });
     const config = checkEnv(Config, env);
     const now = new Date(controller.scheduledTime);
-    const store = storeOf(env.OPS_KV);
+    const store = storeOf(env.OPS_KV, log);
     const mailer = mailerOf(env, config.ALERT_FROM, config.ALERT_TO, now);
 
     const job = jobOf(controller.cron);
@@ -155,22 +172,21 @@ export default {
           mailer,
           now,
         });
-        log.info("uptime checked", {
+        // An unsent change is an error: a site may be down and nobody told.
+        log[unsent > 0 ? "error" : "info"]("uptime checked", {
           checked: config.HEALTH_URLS.length,
           down: down.length,
           unsent,
         });
       } catch (error) {
-        log.error("uptime check failed", {
-          error: error instanceof Error ? error.name : "unknown",
-        });
+        log.error("uptime check failed", { error: errorName(error) });
       }
       // messaging-gateway's alert records (D-118 item 2), on the same 5-minute run.
       try {
         const alerts = await sendAlerts({ store, mailer, now, environment: config.ENVIRONMENT });
         log.info("alerts sent", alerts);
       } catch (error) {
-        log.error("alerts failed", { error: error instanceof Error ? error.name : "unknown" });
+        log.error("alerts failed", { error: errorName(error) });
       }
     } else if (job === "database") {
       // Two independent checks: one failing (an email or KV error) never skips the other.
@@ -179,9 +195,7 @@ export default {
         const result = await runDbCheck(catalog, { store, mailer, now });
         log.info("database checked", { ok: result.ok, problems: result.problems.length });
       } catch (error) {
-        log.error("database check failed", {
-          error: error instanceof Error ? error.name : "unknown",
-        });
+        log.error("database check failed", { error: errorName(error) });
       } finally {
         await catalog.close();
       }
@@ -189,9 +203,7 @@ export default {
         const backups = await runBackupCheck({ store, mailer, now });
         log.info("backups checked", { problems: backups.length });
       } catch (error) {
-        log.error("backup check failed", {
-          error: error instanceof Error ? error.name : "unknown",
-        });
+        log.error("backup check failed", { error: errorName(error) });
       }
     } else if (job === "weekly") {
       await sendWeekly(config.HEALTH_URLS, { store, mailer, now });

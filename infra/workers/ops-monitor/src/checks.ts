@@ -54,6 +54,16 @@ export interface CheckState {
   since: string;
 }
 
+/** One stored record; `undefined` when the store itself failed, so one bad read is reported in its
+ * own line and never stops the rest of a run. The store logs the failure (src/index.ts). */
+async function tryRead(store: Store, key: string): Promise<string | null | undefined> {
+  try {
+    return await store.get(key);
+  } catch {
+    return undefined;
+  }
+}
+
 const HEALTH_TIMEOUT_MS = 10_000;
 
 /** One `/health` check: up only on a 200 whose JSON body says `"status": "ok"`. */
@@ -89,7 +99,9 @@ function readState(raw: string | null): CheckState | null {
   return null;
 }
 
-/** Checks every URL at once and emails once per change: down (or first seen down) and back up. */
+/** Checks every URL at once and emails once per change: down (or first seen down) and back up. A URL
+ * whose state could not be read, emailed or saved counts as `unsent` and is tried again next run;
+ * `uptime:lastRun` moves only when there was none, so the weekly report shows a fault that lasts. */
 export async function runUptime(
   urls: readonly string[],
   deps: { fetcher: Fetch; store: Store; mailer: Mailer; now: Date },
@@ -100,11 +112,11 @@ export async function runUptime(
   const down: string[] = [];
   let unsent = 0;
   for (const { url, healthy } of results) {
-    const before = readState(await deps.store.get(stateKey(url)));
     const state = healthy ? "up" : "down";
     if (!healthy) down.push(url);
-    if (before?.state === state) continue;
     try {
+      const before = readState(await deps.store.get(stateKey(url)));
+      if (before?.state === state) continue;
       if (state === "down") {
         await deps.mailer.send(`DOWN: ${new URL(url).hostname}`, [
           `${url} did not answer "ok" at ${deps.now.toISOString()}.`,
@@ -121,7 +133,7 @@ export async function runUptime(
       unsent += 1;
     }
   }
-  await deps.store.put("uptime:lastRun", deps.now.toISOString());
+  if (unsent === 0) await deps.store.put("uptime:lastRun", deps.now.toISOString());
   return { down, unsent };
 }
 
@@ -133,7 +145,13 @@ const DAY_MS = 86_400_000;
 export async function backupProblems(store: Store, now: Date): Promise<string[]> {
   const problems: string[] = [];
   for (const kind of BACKUP_KINDS) {
-    const raw = await store.get(`backup:${kind}`);
+    const raw = await tryRead(store, `backup:${kind}`);
+    if (raw === undefined) {
+      problems.push(
+        `backup of ${kind}: the monitor could not read the last result (see its own logs)`,
+      );
+      continue;
+    }
     let last: { lastCompleteAt?: unknown; lastFailures?: unknown } = {};
     try {
       last = raw === null ? {} : (JSON.parse(raw) as typeof last);
@@ -218,7 +236,10 @@ export async function runDbCheck(
   return result;
 }
 
-/** The weekly all-clear: what is down, and when the database was last checked. */
+const UNREAD = "could not be read";
+
+/** The weekly all-clear: what is down, and when the database was last checked. A record that cannot
+ * be read asks for a look; the report still goes out, since silence means the monitor stopped. */
 export async function sendWeekly(
   urls: readonly string[],
   deps: { store: Store; mailer: Mailer; now: Date },
@@ -226,23 +247,26 @@ export async function sendWeekly(
   const lines = [`Weekly report, ${deps.now.toISOString()}. The monitor is running.`];
   let uptimeClean = true;
   for (const url of urls) {
-    const state = readState(await deps.store.get(stateKey(url)));
+    const stored = await tryRead(deps.store, stateKey(url));
+    const state = readState(stored ?? null);
     if (state?.state !== "up") uptimeClean = false;
-    lines.push(`- ${url}: ${state ? `${state.state} since ${state.since}` : "not checked yet"}`);
+    const missing = stored === undefined ? UNREAD : "not checked yet";
+    lines.push(`- ${url}: ${state ? `${state.state} since ${state.since}` : missing}`);
   }
-  const lastRun = await deps.store.get("uptime:lastRun");
-  const runAge = lastRun === null ? NaN : deps.now.getTime() - Date.parse(lastRun);
+  const storedRun = await tryRead(deps.store, "uptime:lastRun");
+  const lastRun = storedRun === undefined ? UNREAD : (storedRun ?? "never");
+  const runAge = deps.now.getTime() - Date.parse(lastRun);
   if (urls.length > 0 && !(runAge <= 3_600_000)) {
     uptimeClean = false;
-    lines.push(`- uptime checks: last run ${lastRun ?? "never"} (they should run every 5 minutes)`);
+    lines.push(`- uptime checks: last complete run ${lastRun} (they should run every 5 minutes)`);
   }
   const backups = await backupProblems(deps.store, deps.now);
   lines.push(...(backups.length > 0 ? backups.map((p) => `- ${p}`) : ["- backups: complete"]));
-  const raw = await deps.store.get("db:last");
+  const raw = await tryRead(deps.store, "db:last");
   // Clean only if the last check passed and ran within two days; anything else needs a look.
-  let db = "never run";
+  let db = raw === undefined ? UNREAD : "never run";
   let dbClean = false;
-  if (raw !== null) {
+  if (typeof raw === "string") {
     try {
       const last = JSON.parse(raw) as Partial<DbResult>;
       db = `${last.ok === true ? "clean" : "PROBLEMS"} at ${String(last.checkedAt)}`;

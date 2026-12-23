@@ -1,9 +1,10 @@
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 
-import { EraseCopiesInput } from "@heydovo/contracts";
+import { BACKUP_ENTRYPOINTS, EraseCopiesInput } from "@heydovo/contracts";
 import wranglerJsonc from "../wrangler.jsonc?raw";
-import worker, { backupBucketFor, type BackupEnv, runScheduled, SCHEDULE } from "../src/index";
+import * as entry from "../src/index";
+import { backupBucketFor, type BackupEnv, runScheduled, SCHEDULE } from "../src/run";
 import {
   type BackupBucket,
   BATCH,
@@ -356,9 +357,17 @@ describe("with real R2 and KV (the Workers runtime's local buckets)", () => {
 });
 
 describe("worker", () => {
+  it("the entry module exports the handlers and the two entrypoints, and nothing else", () => {
+    // Local workerd refused to start the Worker while it also exported a string.
+    expect(Object.keys(entry).sort()).toEqual([
+      ...Object.keys(BACKUP_ENTRYPOINTS).sort(),
+      "default",
+    ]);
+  });
+
   it("answers only /health over HTTP", () => {
-    expect(worker.fetch(new Request("https://x/health")).status).toBe(200);
-    expect(worker.fetch(new Request("https://x/copies/a")).status).toBe(404);
+    expect(entry.default.fetch(new Request("https://x/health")).status).toBe(200);
+    expect(entry.default.fetch(new Request("https://x/copies/a")).status).toBe(404);
   });
 
   it("the schedule in wrangler.jsonc is the one the code runs", () => {

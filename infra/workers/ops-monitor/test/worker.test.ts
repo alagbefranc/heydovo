@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import wranglerJsonc from "../wrangler.jsonc?raw";
 import worker, { Config, CRON, jobOf } from "../src/index";
@@ -200,6 +200,80 @@ describe("scheduled", () => {
       },
     );
     expect(sent).toEqual(["someone@example.com"]);
+  });
+
+  it("a stored record that cannot be read leaves an error in the log, with its name and no value", async () => {
+    const real = (env as unknown as { OPS_KV: KVNamespace }).OPS_KV;
+    const lines: string[] = [];
+    const spies = (["log", "warn", "error"] as const).map((level) =>
+      vi.spyOn(console, level).mockImplementation((line: unknown) => {
+        lines.push(typeof line === "string" ? line : JSON.stringify(line));
+      }),
+    );
+    const failing = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("no network here"));
+    try {
+      await worker.scheduled(
+        { cron: CRON.uptime, scheduledTime: Date.now(), noRetry: () => undefined },
+        {
+          ...good,
+          HEALTH_URLS: JSON.stringify(["https://www-staging.heydovo.com/health"]),
+          OPS_KV: {
+            get: () => Promise.reject(new TypeError("detail that stays out of the log")),
+            put: real.put.bind(real),
+            list: real.list.bind(real),
+            delete: real.delete.bind(real),
+          } as unknown as KVNamespace,
+          HYPERDRIVE: {} as Hyperdrive,
+          EMAIL: { send: () => Promise.resolve() } as unknown as SendEmail,
+        },
+      );
+    } finally {
+      for (const spy of [...spies, failing]) spy.mockRestore();
+    }
+    const errors = lines
+      .map((line) => JSON.parse(line) as Record<string, unknown>)
+      .filter((entry) => entry["level"] === "error");
+    expect(errors).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ message: "store read failed", error: "TypeError" }),
+        expect.objectContaining({ message: "uptime checked", unsent: 1 }),
+      ]),
+    );
+    expect(lines.join()).not.toContain("detail that stays");
+  });
+
+  it("a database binding that cannot be used is reported, and never skips the backup check", async () => {
+    const kv = (env as unknown as { OPS_KV: KVNamespace }).OPS_KV;
+    const sent: string[] = [];
+    await worker.scheduled(
+      {
+        cron: CRON.database,
+        scheduledTime: Date.parse("2026-12-07T03:17:00Z"),
+        noRetry: () => undefined,
+      },
+      {
+        ...good,
+        OPS_KV: kv,
+        HYPERDRIVE: {
+          get connectionString(): string {
+            throw new Error("binding not available");
+          },
+        } as unknown as Hyperdrive,
+        EMAIL: {
+          send: (message: { to: string }) => {
+            sent.push(message.to);
+            return Promise.resolve();
+          },
+        } as unknown as SendEmail,
+      },
+    );
+    // One email from the database check (it could not read) and one from the backup check (no pass
+    // is on record here).
+    expect(sent).toHaveLength(2);
+    expect(JSON.parse((await kv.get("db:last")) ?? "{}")).toMatchObject({
+      ok: false,
+      problems: ["the check could not read the database (connection or query failed)"],
+    });
   });
 
   it("refuses to run with a missing secret, and sends nothing", async () => {
