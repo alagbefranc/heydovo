@@ -4,6 +4,7 @@ import {
   type BusinessForm,
   GROUPS,
   applyBody,
+  currentStep,
   screenErrors,
   groupOf,
   isBeforeApproval,
@@ -23,6 +24,9 @@ const store = (over: Partial<StoreSummary> = {}): StoreSummary => ({
   city: "Winnipeg",
   paused: false,
   hasHours: false,
+  since: undefined,
+  places: 1,
+  place: undefined,
   categories: ["groceries"],
   ...over,
 });
@@ -39,10 +43,24 @@ describe("setupSteps: the four Get started cards (D-180)", () => {
 
   it("marks the business step done once an application exists, and payouts from getApplication", () => {
     expect(
-      done(setupSteps({ kind: "application", status: "applied", payoutAccountReady: false })),
+      done(
+        setupSteps({
+          kind: "application",
+          status: "applied",
+          payoutAccountReady: false,
+          submittedAt: undefined,
+        }),
+      ),
     ).toEqual(["business"]);
     expect(
-      done(setupSteps({ kind: "application", status: "under_review", payoutAccountReady: true })),
+      done(
+        setupSteps({
+          kind: "application",
+          status: "under_review",
+          payoutAccountReady: true,
+          submittedAt: undefined,
+        }),
+      ),
     ).toEqual(["business", "payouts"]);
   });
 
@@ -60,7 +78,12 @@ describe("setupSteps: the four Get started cards (D-180)", () => {
     // The licence card's wizard (D-195).
     expect(
       setupSteps(
-        { kind: "application", status: "applied", payoutAccountReady: false },
+        {
+          kind: "application",
+          status: "applied",
+          payoutAccountReady: false,
+          submittedAt: undefined,
+        },
         "wellness",
       ).find((s) => s.id === "licence")?.href,
     ).toBe("/setup/licence");
@@ -79,6 +102,7 @@ describe("setupSteps: the four Get started cards (D-180)", () => {
       kind: "application",
       status: "applied",
       payoutAccountReady: false,
+      submittedAt: undefined,
     });
     expect(applied.filter((s) => s.locked)).toEqual([]);
     expect(applied.every((s) => s.href !== undefined)).toBe(true);
@@ -147,9 +171,14 @@ describe("isBeforeApproval: who sees Get started", () => {
     expect(isBeforeApproval({ kind: "none" })).toBe(true);
     for (const status of ["applied", "under_review", "rejected"] as const) {
       expect(isBeforeApproval({ kind: "vendor", store: store({ status }) })).toBe(true);
-      expect(isBeforeApproval({ kind: "application", status, payoutAccountReady: false })).toBe(
-        true,
-      );
+      expect(
+        isBeforeApproval({
+          kind: "application",
+          status,
+          payoutAccountReady: false,
+          submittedAt: undefined,
+        }),
+      ).toBe(true);
     }
   });
 
@@ -171,7 +200,12 @@ describe("readApplication: getApplication's answer", () => {
         ownerPhoneVerified: false,
         payoutAccountReady: true,
       }),
-    ).toEqual({ kind: "application", status: "under_review", payoutAccountReady: true });
+    ).toEqual({
+      kind: "application",
+      status: "under_review",
+      payoutAccountReady: true,
+      submittedAt: "2026-12-08T15:00:00.000Z",
+    });
   });
 
   it("refuses an answer it cannot read", () => {
@@ -331,7 +365,12 @@ describe('portalOf: the answer to "What do you do?" decides the portal (one tabl
   it("every service vendor gets the optional Your licence card (D-196); product vendors do not", () => {
     for (const group of ["home", "beauty", "wellness", "vehicle"] as const) {
       const steps = setupSteps(
-        { kind: "application", status: "applied", payoutAccountReady: false },
+        {
+          kind: "application",
+          status: "applied",
+          payoutAccountReady: false,
+          submittedAt: undefined,
+        },
         group,
       );
       expect(steps.find((s) => s.id === "licence")).toMatchObject({
@@ -346,7 +385,12 @@ describe('portalOf: the answer to "What do you do?" decides the portal (one tabl
   });
 
   it("counts Your licence done once a document is sent (D-195), and only for its niches", () => {
-    const source = { kind: "application", status: "applied", payoutAccountReady: false } as const;
+    const source = {
+      kind: "application",
+      status: "applied",
+      payoutAccountReady: false,
+      submittedAt: undefined,
+    } as const;
     const sent = new Set(["licence"] as const);
     const steps = setupSteps(source, "wellness", new Set(), sent);
     expect(steps.find((s) => s.id === "licence")).toMatchObject({ done: true, next: false });
@@ -450,5 +494,32 @@ describe("screenErrors: each screen of step 1 asks only its own fields", () => {
     expect(
       screenErrors({ ...blank, displayName: "Nails", legalName: "Nails Inc." }, "names"),
     ).toEqual({});
+  });
+});
+
+// Astryx's Stepper calls every step before the current one completed.
+describe("currentStep: the step the setup list marks as current", () => {
+  const applied = { kind: "vendor", store: store() } as const;
+
+  it("is the next step when every step before it is done", () => {
+    expect(currentStep(setupSteps({ kind: "none" }))).toBe(0);
+    expect(currentStep(setupSteps(applied))).toBe(1);
+  });
+
+  it("is none while a kept, unsent step stands before the next one", () => {
+    const steps = setupSteps(applied, undefined, new Set(["where"]));
+    expect(steps.map((s) => [s.id, s.done, s.next])).toEqual([
+      ["business", true, false],
+      ["where", false, false],
+      ["catalogue", false, true],
+      ["payouts", false, false],
+    ]);
+    expect(currentStep(steps)).toBe(-1);
+  });
+
+  it("is none with nothing left to do", () => {
+    expect(currentStep(setupSteps(applied).map((s) => ({ ...s, done: true, next: false })))).toBe(
+      -1,
+    );
   });
 });

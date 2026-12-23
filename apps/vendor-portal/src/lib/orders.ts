@@ -282,7 +282,7 @@ export function money(cents: number, lang: Lang): string {
   return new Intl.NumberFormat(lang === "fr" ? "fr-CA" : "en-CA", {
     style: "currency",
     currency: "CAD",
-  }).format(cents / 100);
+  }).format(cents === 0 ? 0 : cents / 100);
 }
 
 /** Whole minutes left before the accept deadline, rounded up; 0 once past. */

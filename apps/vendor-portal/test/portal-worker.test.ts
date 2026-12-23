@@ -98,6 +98,10 @@ describe("/api: the allow-list and the session", () => {
       "/api/vendor-service/apply",
       "/api/vendor-service/getSetup",
       "/api/vendor-service/saveSetup",
+      // Home once open (D-207): the store's pause and the week's figures.
+      "/api/vendor-service/pauseLocation",
+      "/api/vendor-service/resumeLocation",
+      "/api/wallet-payments-service/getVendorEarnings",
       // Your licence (D-194, D-195): the file through vendor-service's binding, and back.
       "/api/vendor-service/uploadDocument",
       "/api/vendor-service/uploadApplicationDocument",

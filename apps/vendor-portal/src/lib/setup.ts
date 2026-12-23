@@ -4,12 +4,18 @@
  * without a page.
  */
 import type { Messages } from "./i18n";
-import type { StoreSummary, VendorStatus } from "./vendor";
+import { type StoreSummary, type VendorStatus, isoOf } from "./vendor";
 
 /** Where the home's data came from: no application yet, the application, or the vendor itself. */
 export type SetupSource =
   | { kind: "none" }
-  | { kind: "application"; status: VendorStatus; payoutAccountReady: boolean }
+  | {
+      kind: "application";
+      status: VendorStatus;
+      payoutAccountReady: boolean;
+      /** When it was sent (Home's review timeline, D-208). */
+      submittedAt: string | undefined;
+    }
   | { kind: "vendor"; store: StoreSummary };
 
 export type StepId = "business" | "licence" | "where" | "catalogue" | "payouts";
@@ -75,6 +81,16 @@ export function setupSteps(
   });
 }
 
+/**
+ * The step the setup list marks as current, or -1 for none. Astryx's Stepper says "completed" on
+ * every step before the current one, so while a kept, unsent step stands before the next one (or
+ * nothing is left to do) no step is current; the done ones say so themselves.
+ */
+export function currentStep(steps: readonly SetupStep[]): number {
+  const open = steps.findIndex((s) => !s.done);
+  return steps[open]?.next === true ? open : -1;
+}
+
 /** Where a sign-in stands: on a store, an applicant, neither yet, signed out, or not known. */
 export type Standing =
   | { kind: "store"; body: unknown }
@@ -123,10 +139,15 @@ const STATUSES: readonly VendorStatus[] = [
 /** getApplication's answer, field by field (no zod in the browser), or undefined. */
 export function readApplication(answer: unknown): SetupSource | undefined {
   if (typeof answer !== "object" || answer === null) return undefined;
-  const { status, payoutAccountReady } = answer as Record<string, unknown>;
+  const { status, payoutAccountReady, submittedAt } = answer as Record<string, unknown>;
   if (!STATUSES.includes(status as VendorStatus)) return undefined;
   if (typeof payoutAccountReady !== "boolean") return undefined;
-  return { kind: "application", status: status as VendorStatus, payoutAccountReady };
+  return {
+    kind: "application",
+    status: status as VendorStatus,
+    payoutAccountReady,
+    submittedAt: isoOf(submittedAt),
+  };
 }
 
 /**

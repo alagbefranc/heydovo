@@ -441,11 +441,6 @@
     margin-bottom: 4px;
   }
 
-  .vp-kicker {
-    margin: 0;
-    font-size: 0.9375rem;
-  }
-
   /* The one headline per screen (Funnel Display): the step's one question. */
   .vp-title {
     margin: 0 0 var(--space-2);
@@ -676,63 +671,33 @@
     }
   }
 
-  /* ---- Signed in ---- */
-
+  /* ---- Signed in: the page on the grey canvas (D-208) ---- */
   .vp-page {
     display: flex;
     flex-direction: column;
-    gap: 24px;
-    width: 100%;
-    max-width: 60rem;
-    padding: 24px 16px 48px;
+    gap: 20px;
     box-sizing: border-box;
+    width: 100%;
+    /* 1080 px of content, plus the padding beside it. */
+    max-width: calc(67.5rem + 60px);
+    padding: 14px 16px calc(96px + env(safe-area-inset-bottom, 0px));
   }
 
   @media (min-width: 768px) {
     .vp-page {
-      padding: 40px 40px 64px;
+      padding: 40px 32px 48px 28px;
     }
   }
 
-  /* Wide screens: the column centred in the main area, and the empty queue centred in the
-     height left below the store bar, so neither the right nor the bottom sits empty. */
-  @media (min-width: 1024px) {
-    .vp-page {
-      margin-inline: auto;
-      min-height: 100dvh;
-    }
-
-    .vp-queue {
-      display: flex;
-      flex: 1;
-      flex-direction: column;
-    }
-
-    .vp-queue .vp-empty {
-      margin-block: auto;
-    }
+  .vp-page__title.vp-title {
+    margin: 0;
+    font-size: 1.9375rem;
   }
 
-  .vp-store {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    padding-bottom: 20px;
-    border-bottom: 1px solid var(--color-hairline);
-  }
-
-  .vp-store__status {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
-    margin: 4px 0 0;
-    font-size: 1rem;
-    color: var(--color-text);
-  }
-
-  .vp-store__sep {
-    color: var(--color-text-muted);
+  @media (min-width: 768px) {
+    .vp-page__title.vp-title {
+      font-size: 2.25rem;
+    }
   }
 
   /* A stopped store (paused, rejected, closed): a warning Banner in ink (ink = caution, L9). */
@@ -740,14 +705,6 @@
     --color-warning-muted: var(--color-ink);
     --color-on-warning-muted: var(--color-on-dark);
     border: 0;
-  }
-
-  .vp-section-title {
-    margin: 0 0 8px;
-    font-family: var(--font-body);
-    font-size: 1.125rem;
-    font-weight: 600;
-    color: var(--color-ink);
   }
 
   /* Astryx's largest text input is 36 px; the portal's fields are all 48 px (touch, one rhythm). */
@@ -894,10 +851,6 @@
     }
   }
 
-  .vp-store__name {
-    font-variant-numeric: tabular-nums;
-  }
-
   @media (prefers-reduced-motion: reduce) {
     .vp-main-action:active,
     .vp-full:active {
@@ -929,13 +882,6 @@
  * Colours are packages/ui tokens; lime only on the one next step.
  */
 @layer hd-app {
-  /* ---- Illustrations (D-180 amended): a soft block until the image loads, the same size ---- */
-  .vp-photo {
-    display: block;
-    background: var(--color-soft);
-    object-fit: cover;
-  }
-
   /* ---- Controls: pills, not boxes ---- */
   .vp-btn {
     min-height: 48px;
@@ -960,39 +906,141 @@
     color: var(--color-ink);
   }
 
-  /* ---- The shell: the soft band holds the bar and the sidebar, the page a white panel ---- */
+  /* ---- The shell (D-208, Understory's): a white menu floating on the grey page ---- */
   .vp-shell {
     --color-background-body: var(--color-soft);
-  }
-
-  .vp-side {
-    width: 240px;
-  }
-
-  /* The current item: a white pill on the band (9925 step 20). */
-  .vp-side .astryx-side-nav-item[data-selected="selected"] {
-    border-radius: 8px;
-    background: var(--color-canvas);
-  }
-
-  /* On the phone the top bar has no room for the account pill: it heads the page instead. */
-  .vp-pill-row {
-    padding: 16px 16px 0;
+    --vp-radius: 16px;
+    min-height: 100dvh;
+    background: var(--color-soft);
   }
 
   @media (min-width: 768px) {
-    .vp-pill-row {
-      display: none;
+    .vp-side {
+      box-sizing: border-box;
+      width: 248px;
+      height: calc(100dvh - 32px);
+      margin: 16px 0 16px 16px;
+      padding: 8px 6px 6px;
+      border: 0;
+      border-radius: var(--vp-radius);
+      background: var(--color-canvas);
     }
   }
 
+  .vp-side__head {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 6px 0 10px;
+  }
+
+  /* On the phone the mark alone: the store's name needs the width. */
+  .vp-top .hd-wordmark__text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .vp-side__head .vp-home {
+    align-self: flex-start;
+    padding-inline: 10px;
+  }
+
+  /* The store: its name, and whether it is taking orders now (a dot and words). */
+  .vp-store {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 12px 14px;
+    border: 1px solid var(--color-hairline);
+    border-radius: 12px;
+  }
+
+  .vp-store__name {
+    overflow-wrap: anywhere;
+    font-size: 1rem;
+    line-height: 22px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .vp-store__state {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.875rem;
+    line-height: 20px;
+    font-variant-numeric: tabular-nums;
+    color: var(--color-text-muted);
+  }
+
+  .vp-side .astryx-side-nav-item {
+    min-height: var(--size-touch);
+    padding-inline: 12px;
+    border-radius: 10px;
+    font-size: 1rem;
+    color: var(--color-text-muted);
+  }
+
+  .vp-side .astryx-side-nav-item[data-selected="selected"] {
+    background: var(--color-soft);
+    color: var(--color-ink);
+    font-weight: 600;
+  }
+
+  /* Its page cannot open yet. */
+  .vp-side .astryx-side-nav-item[data-disabled="disabled"] {
+    color: var(--color-text-echo);
+  }
+
+  .vp-side__foot {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  /* What waits to be accepted: ink on the menu item, never lime (one lime per screen). */
   .vp-count {
-    min-width: 2.25rem;
+    justify-content: center;
+    box-sizing: border-box;
+    min-width: 22px;
+    height: 20px;
+    padding: 0 6px;
+    border: 0;
+    border-radius: var(--radius-pill);
+    background: var(--color-ink);
+    color: var(--color-on-dark);
     font-size: 0.8125rem;
     font-weight: 600;
     line-height: 16px;
+    letter-spacing: normal;
     font-variant-numeric: tabular-nums;
-    color: var(--color-ink);
+  }
+
+  /* The phone's top: the store on the left, the mark on the right. */
+  .vp-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    min-height: 56px;
+    padding: calc(12px + env(safe-area-inset-top, 0px)) 18px 0;
+  }
+
+  .vp-top__store {
+    min-width: 0;
+  }
+
+  .vp-top__store .vp-store__name {
+    display: block;
+  }
+
+  @media (min-width: 768px) {
+    .vp-top {
+      display: none;
+    }
   }
 
   .vp-glyph {
@@ -1003,125 +1051,85 @@
     stroke-linecap: round;
   }
 
-  /* The account pill (top left): an Astryx Button, the store's initials in an Avatar, the store ·
-     its city, then Open / Paused / Not open yet. */
-  .vp-pill {
-    justify-content: flex-start;
-    gap: 12px;
-    width: 100%;
-    height: auto;
-    min-height: 56px;
-    padding: 8px 12px;
-    border: 0;
-    border-radius: 12px;
-    background: var(--color-canvas);
-    color: var(--color-ink);
-    text-align: start;
-    font-size: 0.875rem;
-    font-weight: 400;
-    line-height: 20px;
-    letter-spacing: -0.1px;
-  }
-
-  .vp-pill__text {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
+  /* ---- White cards on the grey page ---- */
+  .vp-card {
+    box-sizing: border-box;
     min-width: 0;
-  }
-
-  .vp-pill__avatar {
-    flex: none;
-    font-size: 0.8125rem;
-    font-weight: 600;
-  }
-
-  .vp-pill__name {
-    overflow: hidden;
-    max-width: 16rem;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
-
-  .vp-pill__state {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    color: var(--color-text-secondary);
-  }
-
-  /* The wordmark, then the account pill under it, at the top of the full-height sidebar. */
-  .vp-side__head {
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
-  }
-
-  /* The page in the white panel: a 70 rem column, 32 px gutters. */
-  .vp-page:has(.vp-gs) {
-    max-width: 70rem;
-    gap: 24px;
+    padding: 18px;
+    border: 0;
+    border-radius: var(--vp-radius);
+    background: var(--color-canvas);
   }
 
   @media (min-width: 768px) {
-    .vp-page:has(.vp-gs) {
-      padding: 32px;
+    .vp-card {
+      padding: 24px;
     }
   }
 
-  @media (min-width: 1024px) {
-    .vp-page:has(.vp-gs) {
-      min-height: 0;
-    }
-  }
-
-  .vp-welcome-title,
-  .vp-gs__title,
-  .vp-wiz__title {
+  .vp-card__title {
     margin: 0;
-    font-size: 1.75rem;
+    font-family: var(--font-display);
+    font-size: 1.375rem;
     font-weight: 600;
-    line-height: 36px;
-    letter-spacing: -0.2px;
+    line-height: 28px;
+    letter-spacing: -0.01em;
     text-wrap: balance;
   }
 
-  /* ---- Get started: title and progress, then the four cards (one soft fill, flat) ---- */
+  .vp-card__head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 8px;
+  }
+
+  .vp-card__body {
+    margin: 8px 0 0;
+    max-width: 36rem;
+    font-size: 1rem;
+    line-height: 24px;
+    text-wrap: pretty;
+  }
+
+  /* A card's own way on: 44 px to touch without moving the line. */
+  .vp-link {
+    position: relative;
+    flex: none;
+    font-size: 0.9375rem;
+    line-height: 20px;
+    text-decoration-line: underline;
+    text-decoration-thickness: 1px;
+  }
+
+  .vp-link::after {
+    content: "";
+    position: absolute;
+    inset: -12px -8px;
+  }
+
+  /* ---- Home before opening: the numbered checklist beside the trade's people ---- */
   .vp-gs {
     display: flex;
-    flex-direction: column;
-    gap: 24px;
-    margin-top: 16px;
-    padding: 32px;
-    border-radius: var(--radius-card);
-    background: var(--color-soft);
+    flex-direction: column-reverse;
+    gap: 28px;
   }
 
-  .vp-gs__head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-end;
-    justify-content: space-between;
-    gap: 16px 48px;
+  .vp-gs__main {
+    min-width: 0;
   }
 
-  .vp-gs__intro {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-  }
-
-  .vp-gs__lede {
-    margin: 0;
-    font-size: 1rem;
-    line-height: 22px;
-    letter-spacing: -0.1px;
+  .vp-gs__people {
+    width: min(100%, 22rem);
+    margin-inline: auto;
   }
 
   .vp-gs__progress {
     display: flex;
     align-items: center;
-    gap: 16px;
+    gap: 12px;
+    margin: 14px 0 16px;
   }
 
   .vp-gs__progress .vp-progress {
@@ -1132,69 +1140,373 @@
   .vp-gs__count {
     margin: 0;
     white-space: nowrap;
-    font-size: 0.8125rem;
+    font-size: 0.875rem;
     font-weight: 600;
-    line-height: 16px;
+    line-height: 20px;
     font-variant-numeric: tabular-nums;
   }
 
-  .vp-gs__cards {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
-    gap: 24px;
+  @media (min-width: 1100px) {
+    .vp-gs {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 27.5rem);
+      gap: 12px;
+      align-items: center;
+      padding: 32px 24px 24px 36px;
+    }
+
+    .vp-gs__people {
+      width: 100%;
+    }
+  }
+
+  .vp-steps {
     margin: 0;
     padding: 0;
     list-style: none;
   }
 
-  .vp-gs__cards > li {
-    display: flex;
+  /* One step on Astryx's Stepper: its number, its name, then (the next one) its line and the lime
+     button under it. The rows split by hairlines, so the Stepper's own bar goes. */
+  .vp-step {
+    align-items: center;
+    min-height: 60px;
+    padding-block: 10px;
+    border-top: 1px solid var(--color-hairline);
+    box-sizing: border-box;
   }
 
-  /* The step cards are white on the soft Get started panel (9925 step 20). */
-  .vp-step,
-  .vp-app {
-    border: 0;
-    border-radius: var(--radius-card);
-    background: var(--color-canvas);
-    box-shadow: none;
+  .vp-step .astryx-step-bar {
+    display: none;
   }
 
-  .vp-app {
-    background: var(--color-soft);
+  .vp-step div:has(> .astryx-step-indicator),
+  .vp-step div:has(> div > .astryx-step-indicator) {
+    padding: 0;
   }
 
-  @media (max-width: 767px) {
-    .vp-gs {
-      padding: 16px;
+  .vp-step .astryx-step-indicator {
+    flex: none;
+    width: 28px;
+    height: 28px;
+    margin-inline-end: 6px;
+  }
+
+  /* What is under the name lines up with it: the number (28 px) and the gap after it (14 px). */
+  .vp-step div:has(> .astryx-step-description),
+  .vp-step div:has(> .vp-step__go) {
+    margin: 0;
+    padding: 0 0 0 42px;
+  }
+
+  /* A long name wraps; the button beside it keeps its whole label. */
+  .vp-step .vp-btn--small {
+    flex: none;
+    margin-inline-start: auto;
+  }
+
+  .vp-step__num {
+    display: grid;
+    place-items: center;
+    box-sizing: border-box;
+    width: 28px;
+    height: 28px;
+    border: 1.5px solid var(--color-text-echo);
+    border-radius: var(--radius-pill);
+    font-size: 0.875rem;
+    font-weight: 600;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .vp-step.is-done .vp-step__num {
+    border-color: var(--color-ink);
+    background: var(--color-ink);
+    color: var(--color-on-dark);
+  }
+
+  .vp-step.is-next {
+    padding-block: 16px 20px;
+  }
+
+  .vp-step .astryx-step-label {
+    overflow: visible;
+    white-space: normal;
+    font-size: 1rem;
+    font-weight: 400;
+    line-height: 24px;
+    color: var(--color-ink);
+  }
+
+  .vp-step.is-next .astryx-step-label {
+    font-weight: 600;
+  }
+
+  .vp-step.is-done .astryx-step-label {
+    color: var(--color-text-muted);
+  }
+
+  .vp-step .astryx-step-description {
+    font-size: 0.9375rem;
+    line-height: 22px;
+    text-wrap: pretty;
+  }
+
+  .vp-step__go {
+    margin-top: 10px;
+  }
+
+  .vp-btn--small {
+    min-height: 40px;
+    padding-inline: 14px;
+    font-size: 0.875rem;
+    white-space: nowrap;
+  }
+
+  @media (min-width: 768px) {
+    .vp-btn--small {
+      padding-inline: 16px;
+      font-size: 0.9375rem;
     }
   }
 
-  .vp-step {
+  /* Where the review stands: three stages on Astryx's Stepper, stacked on the phone. */
+  .vp-stages {
+    margin-top: 20px;
+  }
+
+  /* Stacked, the dots start where the title does (the Stepper insets them by 8 px). */
+  @media (max-width: 767px) {
+    .vp-stages {
+      margin-inline-start: -8px;
+    }
+  }
+
+  .vp-stage__dot {
+    box-sizing: border-box;
+    width: 14px;
+    height: 14px;
+    border: 2px solid var(--color-text-echo);
+    border-radius: var(--radius-pill);
+    background: var(--color-canvas);
+  }
+
+  .vp-stage .astryx-step-label {
+    font-size: 1rem;
+    font-weight: 600;
+    line-height: 22px;
+    color: var(--color-ink);
+  }
+
+  .vp-stage .astryx-step-description {
+    font-size: 0.875rem;
+    line-height: 20px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* On one line each stage starts at its dot, as the page's text does (the Stepper centres them). */
+  @media (min-width: 768px) {
+    .vp-stage .astryx-step-connector:first-child {
+      display: none;
+    }
+
+    .vp-stage div:has(> .astryx-step-label),
+    .vp-stage div:has(> div > .astryx-step-label) {
+      align-items: flex-start;
+      justify-content: flex-start;
+      text-align: start;
+    }
+  }
+
+  .vp-stage[data-progress="completed"] .vp-stage__dot {
+    border-color: var(--color-ink);
+    background: var(--color-ink);
+  }
+
+  .vp-stage[data-progress="in-progress"] .vp-stage__dot {
+    border: 4px solid var(--color-ink);
+  }
+
+  /* ---- Home once open: what waits, today's orders, the week, the pause ---- */
+  .vp-hello {
     display: flex;
-    flex: 1;
     flex-direction: column;
     gap: 16px;
-    padding: 24px;
   }
 
-  /* The card's illustration on top, 16:10, the card's own top corners. */
-  .vp-step__photo {
-    width: calc(100% + 48px);
-    max-width: none;
+  .vp-hello .vp-btn {
+    align-self: flex-start;
+  }
+
+  .vp-hello__day {
+    display: block;
+    margin: 6px 0 0;
+    font-size: 1rem;
+    line-height: 24px;
+  }
+
+  @media (min-width: 768px) {
+    .vp-hello {
+      flex-direction: row;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 24px;
+      margin-bottom: 4px;
+    }
+
+    .vp-hello .vp-btn {
+      flex: none;
+      align-self: flex-end;
+    }
+  }
+
+  .vp-home-grid {
+    display: grid;
+    gap: 16px;
+    align-items: start;
+  }
+
+  .vp-home-side {
+    display: grid;
+    gap: 16px;
+  }
+
+  @media (min-width: 1024px) {
+    .vp-home-grid--two {
+      grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+      gap: 20px;
+    }
+
+    .vp-home-side {
+      gap: 20px;
+    }
+  }
+
+  .vp-rows {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  /* One order on Astryx's List, the whole row a link: who and what, how much and where it stands. */
+  .vp-order {
+    padding-block: 14px;
+    border-top: 1px solid var(--color-hairline);
+    border-radius: 0;
+    font-size: 1rem;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .vp-order > a > span:first-child {
+    font-size: 1rem;
+    font-weight: 600;
+    line-height: 22px;
+  }
+
+  .vp-order > a > span + span {
+    margin-top: 4px;
+    font-size: 0.9375rem;
+    line-height: 22px;
+  }
+
+  .vp-order__end {
+    display: grid;
+    gap: 4px;
+    justify-items: end;
+  }
+
+  .vp-order__sum {
+    font-weight: 600;
+    line-height: 22px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .vp-week__sum {
+    display: block;
+    margin: 6px 0 0;
+    font-family: var(--font-display);
+    font-size: 2.375rem;
+    font-weight: 600;
+    line-height: 44px;
+    letter-spacing: -0.01em;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .vp-week__note {
+    display: block;
+    margin: 2px 0 14px;
+    font-size: 0.9375rem;
+    line-height: 22px;
+  }
+
+  .vp-week__shape {
+    display: grid;
+    gap: 12px;
+    margin-top: 12px;
+    padding-bottom: 72px;
+  }
+
+  .vp-week__rows {
+    margin: 0;
+  }
+
+  .vp-week__rows dl {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0;
+  }
+
+  .vp-week__rows :is(dt, dd) {
+    padding-block: 12px;
+    font-size: 1rem;
+    font-weight: 400;
+    border-top: 1px solid var(--color-hairline);
+    color: var(--color-ink);
+    line-height: 22px;
+  }
+
+  .vp-week__rows dd {
+    text-align: end;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .vp-week__rows .vp-week__earned,
+  .vp-week__rows .vp-week__earned + dd {
+    padding-bottom: 0;
+    font-weight: 600;
+  }
+
+  /* An action with its photographed object: a white card that is one button. */
+  .vp-act {
+    justify-content: flex-start;
+    gap: 16px;
+    width: 100%;
     height: auto;
-    aspect-ratio: 16 / 10;
-    margin: -24px -24px 0;
-    border-radius: var(--radius-card) var(--radius-card) 0 0;
+    min-height: 92px;
+    padding: 14px 20px;
+    border: 0;
+    border-radius: var(--vp-radius);
+    background: var(--color-canvas);
+    color: var(--color-ink);
+    font-size: 1rem;
+    font-weight: 600;
+    line-height: 1.25;
+    letter-spacing: normal;
+    text-align: start;
+    text-transform: none;
+    touch-action: manipulation;
   }
 
-  .vp-step.is-done .vp-step__photo {
-    opacity: 0.55;
+  /* Astryx boxes a button's icon at 16 to 20 px; this one is a photograph. */
+  .vp-act span:has(> img) {
+    width: 64px;
+    height: 64px;
   }
 
-  /* The one next step: an ink ring, the "Next step" badge and the lime pill. */
-  .vp-step.is-next {
-    box-shadow: inset 0 0 0 2px var(--color-ink);
+  .vp-act img {
+    display: block;
+    width: 64px;
+    height: 64px;
+    object-fit: contain;
   }
 
   /*
@@ -1228,42 +1540,6 @@
     color: var(--color-on-dark);
   }
 
-  .vp-step__text {
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-    gap: 8px;
-  }
-
-  .vp-step__title {
-    margin: 0;
-    font-size: 1rem;
-    font-weight: 600;
-    line-height: 22px;
-    letter-spacing: -0.1px;
-  }
-
-  .vp-step__body {
-    margin: 0;
-    font-size: 0.875rem;
-    line-height: 20px;
-  }
-
-  /* The card's end: a pill, or a badge on the pill's 48 px line. */
-  .vp-step__action {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 12px;
-    min-height: 48px;
-    margin-top: auto;
-    padding-top: 16px;
-  }
-
-  .vp-step__action .vp-badge {
-    align-self: center;
-  }
-
   /* "Opens soon" (bookings, payouts): an Astryx info Banner (the soft grey) with its flat object
      in the icon slot. */
   .vp-soon {
@@ -1273,6 +1549,13 @@
   /* The header row (the root is a column): the object beside the text, centred. */
   .vp-soon > :first-child {
     align-items: center;
+  }
+
+  /* On the grey page a note is a white card, as the rest of Home. */
+  .vp-page .vp-soon,
+  .vp-page .vp-soon > .astryx-banner {
+    border-radius: var(--vp-radius);
+    background: var(--color-canvas);
   }
 
   .vp-soon .vp-object {
@@ -1286,30 +1569,6 @@
     width: 112px;
     height: 112px;
     object-fit: contain;
-  }
-
-  /* The application status card: their trial card's slot. */
-  .vp-app {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    max-width: 26rem;
-    padding: 32px;
-  }
-
-  .vp-app__label,
-  .vp-app__body {
-    margin: 0;
-    font-size: 0.875rem;
-    line-height: 20px;
-  }
-
-  .vp-app__state {
-    margin: 0;
-    font-size: 1.75rem;
-    font-weight: 600;
-    line-height: 36px;
-    letter-spacing: -0.2px;
   }
 
   /*
@@ -1374,10 +1633,27 @@
     line-height: 16px;
     text-transform: none;
     letter-spacing: -0.1px;
+    color: var(--color-text-muted);
   }
 
-  .vp-bottom__item[aria-current="page"] {
+  .vp-bottom__item[aria-current] {
     font-weight: 600;
+    color: var(--color-ink);
+  }
+
+  /* Ink and weight mark the page showing; Astryx's line would sit on the phone's home bar. */
+  .vp-bottom__item .astryx-tab-indicator {
+    display: none;
+  }
+
+  /* What waits, on the icon's corner, so the label stays level with its neighbours. */
+  .vp-bottom__item .vp-count {
+    position: absolute;
+    top: 4px;
+    left: calc(50% + 6px);
+    min-width: 20px;
+    padding-inline: 5px;
+    font-size: 0.75rem;
   }
 
   /* Not built yet: greyed, as a disabled button. */
@@ -1385,17 +1661,9 @@
     color: var(--color-text-echo);
   }
 
-  .vp-page {
-    padding-bottom: 96px;
-  }
-
   @media (min-width: 768px) {
     .vp-bottom {
       display: none;
-    }
-
-    .vp-page {
-      padding-bottom: 64px;
     }
   }
 
@@ -1488,12 +1756,8 @@
     touch-action: manipulation;
   }
 
-  /* In the shell, in the account pill's place: its text on the wordmark's left edge. */
-  .vp-side__head .vp-out,
-  .vp-pill-row .vp-out {
-    align-self: flex-start;
-    /* The pill's height, so the page does not move when the pill takes its place. */
-    min-height: 56px;
+  /* At the top of the phone's page until a store is read: its text on the page's left edge. */
+  .vp-top .vp-out {
     margin-inline-start: -12px;
   }
 
@@ -1521,13 +1785,6 @@
       top: 24px;
       right: 24px;
     }
-  }
-
-  /* A step that waits for step 1: one muted line on the pill's 48 px line. */
-  .vp-step__locked {
-    margin: 0;
-    font-size: 0.875rem;
-    line-height: 20px;
   }
 
   .vp-wiz__main {
@@ -2153,6 +2410,13 @@
     max-width: calc(100vw - 32px);
     transform: translateX(-50%);
     animation: vp-toast 0.4s var(--vp-ease) both;
+  }
+
+  /* On the phone the toast clears the bottom bar. */
+  @media (max-width: 767px) {
+    .vp-toast--over-bar {
+      bottom: calc(88px + env(safe-area-inset-bottom, 0px));
+    }
   }
 
   @keyframes vp-toast {

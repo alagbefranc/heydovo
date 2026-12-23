@@ -46,6 +46,19 @@ export async function expectAccessible(page: Page): Promise<void> {
   expect(
     results.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`),
   ).toEqual([]);
+  // Text in the very colour of its background is no violation to axe, only undecided ("equalRatio"):
+  // nobody can read it, so it fails here. The code step's input is see-through on purpose: it lies
+  // over the six boxes that show its digits.
+  const unseen = results.incomplete
+    .filter((rule) => rule.id === "color-contrast")
+    .flatMap((rule) => rule.nodes)
+    .filter((node) => !node.html.includes("vp-otp__input"))
+    .filter((node) =>
+      node.any.some(
+        (check) => (check.data as { messageKey?: string } | null)?.messageKey === "equalRatio",
+      ),
+    );
+  expect(unseen.map((node) => node.target.join(" "))).toEqual([]);
 }
 
 /**
@@ -137,6 +150,10 @@ export async function expectNoBlue(page: Page): Promise<void> {
   });
   if ((await page.locator("input").count()) > 0) expect(autofill).toBe(true);
 }
+
+/** One step of Home's setup list, by its name. */
+export const stepOf = (page: Page, name: string): Locator =>
+  page.getByRole("listitem").filter({ has: page.getByText(name, { exact: true }) });
 
 /** The message sits under its field, and the field points at it (aria-describedby). */
 export async function expectErrorUnder(field: Locator, message: Locator): Promise<void> {

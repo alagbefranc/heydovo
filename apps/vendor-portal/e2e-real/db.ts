@@ -228,6 +228,43 @@ export function seedOrder(
   return { orderId, ref };
 }
 
+/** Move a seeded order on, as order-booking would have (a list needs orders at every step). */
+export function setOrderStatus(orderId: string, status: "PREPARING" | "COLLECTED"): void {
+  sql(
+    `update orders.orders set status = '${status}', accept_deadline = null where id = '${orderId}'`,
+  );
+}
+
+/** Open every day from midnight to midnight (closes 23:59, D-191), whatever hour the tests run. */
+export function seedHours(locationId: string): void {
+  sql(`insert into vendors.vendor_hours (location_id, weekday, opens, closes)
+         select '${locationId}', d, '00:00', '23:59' from generate_series(0, 6) d;`);
+}
+
+/** A charged order in the wallet, as a capture leaves it: what the week's figures add up. */
+export function seedSale(vendorId: string, salesCents: number, commissionCents: number): void {
+  sql(`insert into wallet.holds (id, user_id, ref_type, ref_id, part, kind, held_cents, amount_cents,
+         status, vendor_id, captured_cents, items_subtotal_cents, commission_cents, captured_at)
+       values ('${uuidv7()}', '${uuidv7()}', 'order', '${uuidv7()}', 'order', 'link',
+         ${String(salesCents + 250)}, ${String(salesCents + 250)}, 'captured', '${vendorId}',
+         ${String(salesCents + 250)}, ${String(salesCents)}, ${String(commissionCents)}, now());`);
+}
+
+/** Pause or resume by text, as vendor-service leaves it: the portal hears nothing of it. */
+export function setPausedByText(locationId: string, paused: boolean): void {
+  sql(`update vendors.vendor_locations set paused = ${String(paused)},
+         paused_at = ${paused ? "now()" : "null"} where id = '${locationId}'`);
+}
+
+/** The store's status as Hey Dovo's staff set it. */
+export function setStoreStatus(vendorId: string, status: "approved" | "paused"): void {
+  sql(`update vendors.vendors set status = '${status}' where id = '${vendorId}'`);
+}
+
+/** Whether vendor-service has the location paused. */
+export const isPaused = (locationId: string): boolean =>
+  sql(`select paused from vendors.vendor_locations where id = '${locationId}'`) === "t";
+
 /** The order's status and whether it holds a pickup code's hash, as order-booking left them. */
 export function orderRow(orderId: string): { status: string; hasCode: boolean } {
   const [status = "", code = ""] = sql(

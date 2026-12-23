@@ -5,15 +5,12 @@
  */
 
 import { type Lang, SUPPORT_EMAIL, fill } from "./i18n";
-import type { OrderStatus, Via } from "./orders";
+import type { OrderStatus, VendorOrder, Via } from "./orders";
 
 const NBSP = " ";
 
 const en = {
   title: "Orders",
-  homeTitle: "Your orders live in Orders",
-  homeBody: "New orders show there as they arrive, and Dovo texts you too.",
-  homeOpen: "Open orders",
   lead: "New orders arrive here and by text. Whatever you do in one shows in the other.",
   tabsLabel: "Order status",
   tab_new: "New",
@@ -64,7 +61,7 @@ const en = {
   placedAt: "Placed",
   readyAtLabel: "Ready",
   subtotal: "Items subtotal",
-  subtotalNote: "Before tax. Your payout is on Earnings.",
+  subtotalNote: "Before tax and the Hey Dovo fee.",
   items: "Items",
   details: "Details",
   fulfilment: "Pickup or delivery",
@@ -145,9 +142,6 @@ type OrdersText = typeof en;
 
 const fr: OrdersText = {
   title: "Commandes",
-  homeTitle: "Vos commandes sont dans Commandes",
-  homeBody: "Les nouvelles commandes s'y affichent dès leur arrivée, et Dovo vous texte aussi.",
-  homeOpen: "Ouvrir les commandes",
   lead: "Les nouvelles commandes arrivent ici et par texto. Ce que vous faites d'un côté s'affiche de l'autre.",
   tabsLabel: "État des commandes",
   tab_new: "Nouvelles",
@@ -196,7 +190,7 @@ const fr: OrdersText = {
   placedAt: "Passée",
   readyAtLabel: "Prête",
   subtotal: "Sous-total des articles",
-  subtotalNote: "Avant taxes. Votre versement est dans Revenus.",
+  subtotalNote: "Avant les taxes et les frais de Hey Dovo.",
   items: "Articles",
   details: "Détails",
   fulfilment: "Cueillette ou livraison",
@@ -305,4 +299,11 @@ export function orderErrorText(lang: Lang, code: string): string {
   const known = (ERROR_CODES as readonly string[]).includes(code);
   const text = known ? t[`err_${code as (typeof ERROR_CODES)[number]}`] : t.err_UNAVAILABLE;
   return fill(text, { email: SUPPORT_EMAIL });
+}
+
+/** "3 items". */
+export function itemCount(lang: Lang, order: VendorOrder): string {
+  const t = ORDERS_TEXT[lang];
+  const count = order.items.reduce((sum, i) => sum + i.qty, 0);
+  return count === 1 ? t.itemCountOne : fill(t.itemCount, { count: String(count) });
 }
