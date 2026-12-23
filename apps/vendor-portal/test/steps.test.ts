@@ -35,6 +35,9 @@ const STORE: StoreSummary = {
   city: undefined,
   paused: false,
   hasHours: false,
+  since: undefined,
+  places: 1,
+  place: undefined,
   categories: ["restaurant"],
 };
 
@@ -392,7 +395,7 @@ describe("whose answers this device holds (D-207): never the last person's", () 
 describe("setupSteps with drafts: a saved step is not the next one, and is not done", () => {
   it("moves the one next step past the steps kept on this device", () => {
     const steps = setupSteps(
-      { kind: "application", status: "applied", payoutAccountReady: false },
+      { kind: "application", status: "applied", payoutAccountReady: false, submittedAt: undefined },
       "restaurant",
       new Set(["where"] as const),
     );
@@ -414,7 +417,12 @@ describe("setupSteps with drafts: a saved step is not the next one, and is not d
   });
 
   it("opens every wizard of steps 2 to 4 once the application exists (D-206)", () => {
-    const steps = setupSteps({ kind: "application", status: "applied", payoutAccountReady: false });
+    const steps = setupSteps({
+      kind: "application",
+      status: "applied",
+      payoutAccountReady: false,
+      submittedAt: undefined,
+    });
     expect(Object.fromEntries(steps.map((s) => [s.id, s.href]))).toEqual({
       business: "/setup",
       where: "/setup/where",

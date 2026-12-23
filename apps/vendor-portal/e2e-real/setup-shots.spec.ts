@@ -81,7 +81,9 @@ for (const lang of ["en", "fr"] as const) {
     });
     await shot("s2-8-done");
     await page.getByRole("link", { name: t.doneButton }).click();
-    await expect(page.getByText(t.app_review, { exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole("heading", { name: t.reviewTitle })).toBeVisible({
+      timeout: 30_000,
+    });
     await shot("s2-9-home-after", true);
   });
 
@@ -91,7 +93,7 @@ for (const lang of ["en", "fr"] as const) {
       await seedVendorPerson({ storeName: "Lavoie Market", status: "under_review" }),
     );
     await page.goto(`/${lang}`);
-    await expect(page.getByRole("heading", { name: MESSAGES[lang].getStartedTitle })).toBeVisible({
+    await expect(page.getByRole("heading", { name: MESSAGES[lang].reviewTitle })).toBeVisible({
       timeout: 30_000,
     });
     await settled(page);
@@ -122,7 +124,7 @@ for (const n of NICHES) {
       }),
     );
     await page.goto("/en");
-    await expect(page.getByRole("heading", { name: MESSAGES.en.getStartedTitle })).toBeVisible({
+    await expect(page.getByRole("heading", { name: MESSAGES.en.reviewTitle })).toBeVisible({
       timeout: 30_000,
     });
     await settled(page);

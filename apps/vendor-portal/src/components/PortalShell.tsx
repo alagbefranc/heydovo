@@ -1,31 +1,37 @@
 "use client";
 
 import { AppShell } from "@astryxdesign/core/AppShell";
-import { Avatar } from "@astryxdesign/core/Avatar";
-import { Button } from "@astryxdesign/core/Button";
-import { DropdownMenu } from "@astryxdesign/core/DropdownMenu";
+import { Badge } from "@astryxdesign/core/Badge";
 import { Icon } from "@astryxdesign/core/Icon";
 import { SideNav, SideNavItem } from "@astryxdesign/core/SideNav";
 import { StatusDot } from "@astryxdesign/core/StatusDot";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { Text } from "@astryxdesign/core/Text";
+import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
 import { Wordmark } from "@heydovo/ui";
 import { type ReactNode, useState } from "react";
 
+import { doorOf, doorText } from "../lib/home";
 import { type Lang, MESSAGES, SUPPORT_EMAIL } from "../lib/i18n";
-import { objectSrc } from "../lib/photos";
+import { ORDERS_TEXT } from "../lib/orders-i18n";
 import type { Portal } from "../lib/setup";
+import type { StoreSummary } from "../lib/vendor";
 import { SignOutButton, useSignOut } from "./SignOut";
 
-/** The account pill's store: its name and whether it takes orders (display only). */
+/** The store in the menu: its name, and whether it is taking orders now, in words. */
 export interface Account {
   name: string;
-  place: string | undefined;
-  state: "open" | "paused" | "notOpen";
+  open: boolean;
+  state: string;
+}
+
+export function accountOf(lang: Lang, store: StoreSummary, now: number): Account {
+  const door = doorOf(store, now);
+  return { name: store.name, open: door.kind === "open", state: doorText(door, lang) };
 }
 
 /**
- * Line icons in ink (currentColor), 20 px, decorative: Astryx's set has no home, orders or catalogue
+ * Line icons in ink (currentColor), 20 px, decorative: Astryx's set has no home, orders or help
  * glyph (D-180 amendment: simple outline glyphs in the nav). More is Astryx's own "menu" icon.
  */
 const glyph = (d: string): ReactNode => (
@@ -33,42 +39,40 @@ const glyph = (d: string): ReactNode => (
     <path d={d} />
   </svg>
 );
-const HOME = glyph("M3.5 8.5 10 3l6.5 5.5V16a1 1 0 0 1-1 1H12v-5H8v5H4.5a1 1 0 0 1-1-1V8.5Z");
-const MAIN = glyph("M4 4.5h12v11H4zM4 8h12M7.5 11h5");
-const CATALOGUE = glyph("M4 4h5v5H4zM11 4h5v5h-5zM4 11h5v5H4zM11 11h5v5h-5z");
+const HOME = glyph("M3.5 9 10 3.5 16.5 9v6.5a1 1 0 0 1-1 1H12v-5H8v5H4.5a1 1 0 0 1-1-1V9Z");
+const MAIN = glyph("M4.5 7h11l-.8 9.5H5.3L4.5 7ZM7.5 7V5.8a2.5 2.5 0 0 1 5 0V7");
+const HELP = glyph(
+  "M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14ZM8 8a2 2 0 1 1 2.9 1.800c-.6.3-.9.7-.9 1.4M10 13.6v.1",
+);
+const LEAVE = glyph("M8 3.5H4.5v13H8M8.5 10h8M13.5 7l3 3-3 3");
 const MORE = <Icon icon="menu" aria-hidden />;
 
 /**
- * The app shell, GlossGenius's pattern (D-180, mapping §2): a full-height soft sidebar with the ink
- * wordmark, the account pill under it (store · city · status; it opens Help and Sign out; until
- * the store is read, or when it cannot be, a plain "Sign out" in its place, D-206), then
- * the menu, and the page in white beside it. The niche's main item (Orders, Jobs or Calendar,
- * src/lib/setup.ts) and Catalogue show disabled until their pages exist (Orders is a link for an
- * approved, paused or closed store since D-198). On the phone the sidebar
- * is a drawer, the pill heads the page, and a 4-item bottom bar: Home, the main item, Catalogue,
- * More (which opens the drawer).
+ * The app shell (D-208, Understory's dashboard): a white menu floating on the grey page, the
+ * wordmark and the store's card on top, then only the pages that exist (Home and the niche's main
+ * item, Orders, Jobs or Calendar: disabled until it can open), Help and Sign out at the foot. The
+ * main item counts what waits to be accepted. On the phone the menu is a drawer behind More in the
+ * bottom bar, and the store's name heads the page; until a store is read, "Sign out" stands there
+ * instead, so there is always a way out in view (D-206).
  */
 export function PortalShell({
   lang,
   account,
-  setup,
   menu,
   mainHref,
+  waiting = 0,
   current = "home",
   children,
 }: {
   lang: Lang;
   account: Account | undefined;
-  /** Get started's steps done and in all, while it shows; undefined once approved. */
-  setup: { done: number; total: number } | undefined;
   /** The niche's main menu item (Orders before the answer). */
   menu: Portal["menu"];
-  /**
-   * Where the niche's main item goes once its page exists (Orders for an approved, paused or
-   * closed store, D-198); undefined keeps it disabled.
-   */
+  /** Where the main item goes once its page can open (D-198); undefined keeps it disabled. */
   mainHref?: string | undefined;
-  /** The page showing: Home (or Get started) or the main item's. */
+  /** New orders waiting for the store. */
+  waiting?: number;
+  /** The page showing: Home or the main item's. */
   current?: "home" | "main";
   children: ReactNode;
 }): ReactNode {
@@ -77,13 +81,17 @@ export function PortalShell({
   const [menuOpen, setMenuOpen] = useState(false);
   const home = `/${lang}`;
   const main = t[menu ?? "navOrders"];
-
-  // No store read yet (loading, not reached, no store on this sign-in): still a way out.
-  const pill =
-    account === undefined ? (
-      <SignOutButton lang={lang} />
-    ) : (
-      <AccountMenu lang={lang} account={account} leaving={leaving} onSignOut={signOut} />
+  const count =
+    waiting === 0 ? undefined : (
+      <Badge
+        className="vp-count"
+        label={
+          <>
+            {waiting}
+            <VisuallyHidden>{` ${ORDERS_TEXT[lang].countSuffix}`}</VisuallyHidden>
+          </>
+        }
+      />
     );
 
   const nav = (
@@ -95,30 +103,37 @@ export function PortalShell({
           <a className="vp-home" href={home}>
             <Wordmark />
           </a>
-          {pill}
+          {account === undefined ? null : (
+            <div className="vp-store">
+              <StoreLine account={account} />
+            </div>
+          )}
+        </div>
+      }
+      footer={
+        <div className="vp-side__foot">
+          <SideNavItem label={t.help} href={`mailto:${SUPPORT_EMAIL}`} icon={HELP} />
+          <SideNavItem
+            label={leaving ? t.signingOut : t.signOut}
+            icon={LEAVE}
+            isDisabled={leaving}
+            onClick={signOut}
+          />
         </div>
       }
     >
-      {setup === undefined ? (
-        <SideNavItem label={t.navHome} href={home} icon={HOME} isSelected={current === "home"} />
-      ) : (
-        <SideNavItem
-          label={t.navGetStarted}
-          href={home}
-          icon={
-            <span className="vp-count" aria-hidden="true">
-              {setup.done}/{setup.total}
-            </span>
-          }
-          isSelected={current === "home"}
-        />
-      )}
+      <SideNavItem label={t.navHome} href={home} icon={HOME} isSelected={current === "home"} />
       {mainHref === undefined ? (
         <SideNavItem label={main} icon={MAIN} isDisabled />
       ) : (
-        <SideNavItem label={main} href={mainHref} icon={MAIN} isSelected={current === "main"} />
+        <SideNavItem
+          label={main}
+          href={mainHref}
+          icon={MAIN}
+          isSelected={current === "main"}
+          endContent={count}
+        />
       )}
-      <SideNavItem label={t.navCatalogue} icon={CATALOGUE} isDisabled />
     </SideNav>
   );
 
@@ -126,17 +141,26 @@ export function PortalShell({
     <>
       <AppShell
         className="vp-shell"
-        variant="elevated"
+        variant="wash"
         height="auto"
         sideNav={nav}
         mobileNav={{ hasToggle: false, isOpen: menuOpen, onOpenChange: setMenuOpen }}
       >
-        <div className="vp-pill-row">{pill}</div>
+        <div className="vp-top">
+          {account === undefined ? (
+            <SignOutButton lang={lang} />
+          ) : (
+            <div className="vp-top__store">
+              <StoreLine account={account} />
+            </div>
+          )}
+          <a className="vp-home" href={home}>
+            <Wordmark />
+          </a>
+        </div>
         {children}
       </AppShell>
-      {/* Astryx's TabList as a nav landmark: Home and the niche's main item links (the main item
-          once its page exists, D-198), Catalogue disabled until its page exists, More opens the
-          drawer. */}
+      {/* Astryx's TabList as a nav landmark: Home and the main item are links, More opens the drawer. */}
       <TabList
         className="vp-bottom"
         aria-label={t.navMenu}
@@ -152,15 +176,15 @@ export function PortalShell({
         {mainHref === undefined ? (
           <Tab className="vp-bottom__item" value="main" label={main} icon={MAIN} aria-disabled />
         ) : (
-          <Tab className="vp-bottom__item" value="main" label={main} icon={MAIN} href={mainHref} />
+          <Tab
+            className="vp-bottom__item"
+            value="main"
+            label={main}
+            icon={MAIN}
+            href={mainHref}
+            endContent={count}
+          />
         )}
-        <Tab
-          className="vp-bottom__item"
-          value="catalogue"
-          label={t.navCatalogue}
-          icon={CATALOGUE}
-          aria-disabled
-        />
         <Tab
           className="vp-bottom__item"
           value="more"
@@ -173,60 +197,16 @@ export function PortalShell({
   );
 }
 
-/**
- * The account pill (the store's illustrated storefront, store · city, then Open / Paused / Not open yet): an
- * Astryx Button with an Avatar opening the DropdownMenu with Help and Sign out. Shown only once the
- * store is read (on the client), so the Avatar's size style is set from script, which the CSP
- * allows.
- */
-function AccountMenu({
-  lang,
-  account,
-  leaving,
-  onSignOut,
-}: {
-  lang: Lang;
-  account: Account;
-  leaving: boolean;
-  onSignOut: () => void;
-}): ReactNode {
-  const t = MESSAGES[lang];
-  const state =
-    account.state === "open"
-      ? t.pillOpen
-      : account.state === "paused"
-        ? t.pillPaused
-        : t.pillNotOpen;
-  const where = account.place === undefined ? account.name : `${account.name} · ${account.place}`;
+function StoreLine({ account }: { account: Account }): ReactNode {
   return (
-    <DropdownMenu
-      renderTrigger={(props) => (
-        <Button
-          {...props}
-          className="vp-pill"
-          variant="ghost"
-          label={`${where}, ${state}`}
-          icon={<Avatar className="vp-pill__avatar" src={objectSrc("sign")} alt="" size={36} />}
-        >
-          <span className="vp-pill__text">
-            <Text as="span" weight="semibold" className="vp-pill__name">
-              {where}
-            </Text>{" "}
-            <span className="vp-pill__state">
-              <StatusDot
-                variant={account.state === "open" ? "accent" : "neutral"}
-                label=""
-                aria-hidden
-              />
-              <span>{state}</span>
-            </span>
-          </span>
-        </Button>
-      )}
-      items={[
-        { label: t.help, href: `mailto:${SUPPORT_EMAIL}` },
-        { label: leaving ? t.signingOut : t.signOut, onClick: onSignOut, isDisabled: leaving },
-      ]}
-    />
+    <>
+      <Text as="span" weight="semibold" className="vp-store__name">
+        {account.name}
+      </Text>
+      <span className="vp-store__state">
+        <StatusDot variant={account.open ? "accent" : "neutral"} label="" aria-hidden />
+        {account.state}
+      </span>
+    </>
   );
 }

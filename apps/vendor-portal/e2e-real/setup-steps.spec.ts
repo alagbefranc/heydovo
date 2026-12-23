@@ -302,8 +302,12 @@ for (const run of RUNS) {
     });
     await expect(page.getByText(t.savedCard, { exact: true })).toHaveCount(1);
     await expect(page.getByRole("link", { name: t.cta_edit })).toHaveCount(1);
+    // Kept is not done: only the two done steps may say so (Astryx's hidden word).
+    await expect(
+      page.getByRole("listitem").filter({ hasText: run.lang === "en" ? "completed" : "terminé" }),
+    ).toHaveCount(2);
     await expect(page.getByRole("link", { name: t.cta_payouts })).toBeVisible();
-    await expect(page.getByText(t.nextStep)).toHaveCount(1);
+    await expect(page.locator(".vp-step.is-next")).toHaveCount(1);
     await expectAccessible(page);
     await expectNoBlue(page);
     await shot("home", true);

@@ -7,15 +7,12 @@ import {
   type ObjectName,
   PEOPLE,
   type PeopleName,
-  cardPhoto,
   groupPhoto,
   objectSrc,
 } from "../src/lib/photos";
-import { GROUPS, type Group, type Niche, type StepId } from "../src/lib/setup";
+import { GROUPS, type Group } from "../src/lib/setup";
 
 const exists = (src: string) => existsSync(new URL(`../public${src}`, import.meta.url));
-const NICHES: (Niche | undefined)[] = [undefined, "store", "food", "onsite", "appointments"];
-const STEPS: StepId[] = ["business", "licence", "where", "catalogue", "payouts"];
 const ALL_GROUPS = Object.keys(GROUPS) as Group[];
 
 describe("the people photos (D-207)", () => {
@@ -63,19 +60,6 @@ describe("the object photos", () => {
     ];
     for (const name of names as readonly ObjectName[]) {
       expect(exists(objectSrc(name)), name).toBe(true);
-    }
-  });
-});
-
-describe("Get started's cards (until Home is rebuilt)", () => {
-  it("finds a file and an alt text (EN and FR) for every card of every niche", () => {
-    for (const niche of NICHES) {
-      for (const step of STEPS) {
-        const photo = cardPhoto(niche, step);
-        expect(exists(photo.src), photo.src).toBe(true);
-        expect(MESSAGES.en[photo.alt], photo.alt).toBeTruthy();
-        expect(MESSAGES.fr[photo.alt], photo.alt).toBeTruthy();
-      }
     }
   });
 });

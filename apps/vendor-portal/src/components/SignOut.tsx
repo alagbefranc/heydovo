@@ -3,12 +3,12 @@
 import { Button } from "@astryxdesign/core/Button";
 import { type ReactNode, useState } from "react";
 
-import { post } from "../lib/client";
+import { dropCalls, post } from "../lib/client";
 import { type Lang, MESSAGES } from "../lib/i18n";
 import { dropDraft } from "../lib/steps";
 
 /**
- * The portal's one sign-out (POST `/auth/sign-out`, D-167), shared by the account pill's menu and
+ * The portal's one sign-out (POST `/auth/sign-out`, D-167), shared by the menu's row and
  * the button below. This browser is signed out either way; the sign-in page says so honestly when
  * the server could not end the session.
  */
@@ -16,6 +16,7 @@ export function useSignOut(lang: Lang): { leaving: boolean; signOut: () => void 
   const [leaving, setLeaving] = useState(false);
   const signOut = (): void => {
     setLeaving(true);
+    dropCalls();
     try {
       // Step 1's kept answers hold a name and an address: not for this browser's next person.
       dropDraft(window.localStorage, "business");
@@ -30,7 +31,7 @@ export function useSignOut(lang: Lang): { leaving: boolean; signOut: () => void 
 }
 
 /**
- * "Sign out" as a quiet text button (D-206): on every signed-in screen that has no account pill
+ * "Sign out" as a quiet text button (D-206): on every signed-in screen without the menu
  * (the full-screen set-up steps and their success screens, a page still loading or not loaded),
  * so nobody is ever more than one tap from leaving. GlossGenius keeps "Log out" as a quiet row
  * beside the business (Refero flow 9983); their wizard's bar (9970) holds only the wordmark and X.

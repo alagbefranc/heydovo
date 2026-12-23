@@ -6,6 +6,7 @@ import {
   expectNoBlue,
   expectNoCspViolations,
   watchCsp,
+  stepOf,
 } from "../e2e/helpers";
 import { MESSAGES, fill } from "../src/lib/i18n";
 import { groupPhoto } from "../src/lib/photos";
@@ -49,7 +50,7 @@ test.fixme(`an applicant who has not applied sees Get started with nothing done 
     timeout: 30_000,
   });
   await expect(page.getByText(fill(t.progressDone, { done: "0", total: "4" }))).toBeVisible();
-  await expect(page.getByText(t.app_none, { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: t.reviewTitle_none })).toBeVisible();
   await expect(page.getByRole("link", { name: t.cta_business })).toHaveCount(1);
 });
 
@@ -191,12 +192,16 @@ for (const run of RUNS) {
     await expect(page.getByText(fill(t.progressDone, { done: "1", total: cards }))).toBeVisible({
       timeout: 30_000,
     });
-    await expect(page.getByText(t.allSet).first()).toBeVisible();
-    await expect(page.getByText(t.app_review, { exact: true })).toBeVisible();
-    await expect(page.getByRole("heading", { name: t[run.offer] })).toBeVisible();
+    // Astryx's Stepper says which step is done and which is next, not only by its look.
+    await expect(stepOf(page, t.step_business)).toContainText(
+      run.lang === "en" ? "completed" : "terminé",
+    );
+    await expect(page.getByRole("heading", { name: t.reviewTitle })).toBeVisible();
+    await expect(stepOf(page, t[run.offer])).toBeVisible();
     await expect(page.getByRole("note")).toHaveCount(run.soon ? 1 : 0);
     // One next step, the first open card (a salon's optional licence, D-196; else "Where and when").
-    await expect(page.getByText(t.nextStep)).toHaveCount(1);
+    await expect(page.locator(".vp-step.is-next")).toHaveCount(1);
+    await expect(page.locator(".vp-step.is-next")).toHaveAttribute("aria-current", "step");
     await expect(page.getByRole("link", { name: t.cta_where })).toBeVisible();
     if (isPhone(page)) {
       const bar = page.getByRole("navigation", { name: t.navMenu });
@@ -204,7 +209,7 @@ for (const run of RUNS) {
       await expect(bar.getByRole("button", { name: t.navMore })).toBeVisible();
     } else {
       const side = page.getByRole("navigation", { name: t.navLabel });
-      await expect(side.getByRole("link", { name: t.navGetStarted })).toBeVisible();
+      await expect(side.getByRole("link", { name: t.navHome })).toBeVisible();
     }
     await expectAccessible(page);
     await expectNoBlue(page);
@@ -277,23 +282,24 @@ test("a store under review sees Get started with its business step done", async 
     }),
   ).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText(fill(t.progressDone, { done: "1", total: "4" }))).toBeVisible();
-  await expect(page.getByText(t.app_review, { exact: true })).toBeVisible();
-  await expect(page.getByRole("heading", { name: t.offer_store })).toBeVisible();
-  // The account pill: the store and that it is not open yet (display only).
-  await expect(page.getByText(t.pillNotOpen).first()).toBeVisible();
+  await expect(page.getByRole("heading", { name: t.reviewTitle })).toBeVisible();
+  await expect(stepOf(page, t.offer_store)).toBeVisible();
+  // The store in the menu (the page's top on a phone), and that it is not open yet.
+  await expect(page.getByText(t.pillNotOpen).filter({ visible: true })).toHaveCount(1);
   await expectAccessible(page);
   await expectNoBlue(page);
 });
 
-test("an approved store sees its orders home, without Get started", async ({ page, context }) => {
+test("an approved store sees its open Home, without the checklist", async ({ page, context }) => {
   const t = MESSAGES.en;
   await signedIn(context, await seedVendorPerson({ storeName: "Open Market" }));
   await page.goto("/en");
-  await expect(page.getByRole("heading", { level: 1, name: "Open Market" })).toBeVisible({
+  await expect(page.getByRole("heading", { level: 1, name: t.home_none })).toBeVisible({
     timeout: 30_000,
   });
-  await expect(page.getByText(t.getStartedTitle)).toHaveCount(0);
-  await expect(page.getByText(t.pillOpen).first()).toBeVisible();
+  await expect(page.locator(".vp-step")).toHaveCount(0);
+  // No opening hours: approved, and closed to customers all the same.
+  await expect(page.getByText(t.pillClosed).filter({ visible: true })).toHaveCount(1);
   await expectAccessible(page);
   await expectNoBlue(page);
 });
@@ -311,8 +317,7 @@ test("a restaurant gets Your menu and no bookings note", async ({ page, context 
     }),
   );
   await page.goto("/en");
-  await expect(page.getByRole("heading", { name: t.offer_food })).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByText(t.offer_food_body)).toBeVisible();
+  await expect(stepOf(page, t.offer_food)).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText(fill(t.progressDone, { done: "1", total: "4" }))).toBeVisible();
   await expect(page.getByText(t.bookingsSoonTitle)).toHaveCount(0);
   await expectAccessible(page);
@@ -334,10 +339,10 @@ test("a health and wellness clinic gets its services, its licence and Bookings o
     }),
   );
   await page.goto("/fr");
-  await expect(page.getByRole("heading", { name: t.offer_appointments })).toBeVisible({
+  await expect(stepOf(page, t.offer_appointments)).toBeVisible({
     timeout: 30_000,
   });
-  await expect(page.getByRole("heading", { name: t.step_licence })).toBeVisible();
+  await expect(stepOf(page, t.step_licence)).toBeVisible();
   await expect(page.getByText(fill(t.progressDone, { done: "1", total: "5" }))).toBeVisible();
   await expect(page.getByRole("note")).toContainText(t.bookingsSoonTitle);
   await expectAccessible(page);

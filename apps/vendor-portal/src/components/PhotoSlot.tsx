@@ -3,40 +3,6 @@ import type { ReactNode } from "react";
 import { type Lang, MESSAGES } from "../lib/i18n";
 import { type ObjectName, PEOPLE_WIDTH, type PeoplePhoto, objectSrc } from "../lib/photos";
 
-/**
- * Get started's card picture in a fixed box: the class sets the aspect ratio and the image carries its own width and
- * height, so nothing shifts while it loads (the soft fill shows until it does).
- */
-export function PhotoSlot({
-  src,
-  alt,
-  className,
-  width,
-  height,
-  lazy = false,
-}: {
-  src: string;
-  alt: string;
-  className: string;
-  width: number;
-  height: number;
-  /** Fetch only once it is shown. */
-  lazy?: boolean;
-}): ReactNode {
-  return (
-    <img
-      className={`vp-photo ${className}`}
-      loading={lazy ? "lazy" : "eager"}
-      src={src}
-      alt={alt}
-      width={width}
-      height={height}
-      decoding="async"
-      draggable={false}
-    />
-  );
-}
-
 /** A photographed object on a large empty or failure surface: decorative, 112 px. */
 export function StudioObject({ name }: { name: ObjectName }): ReactNode {
   return (

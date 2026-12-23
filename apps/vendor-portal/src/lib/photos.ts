@@ -3,11 +3,10 @@
  * cut out over painted colour, with a handwritten label, and small photographed objects. All
  * generated: the people are not real, so no name, quote or claim ever stands beside them
  * (docs/DECISIONS.md). People at `public/photos/people/<name>.webp` (1000 px, and `-680` for
- * phones), objects at `public/photos/objects/<name>.webp` (360 px square, decorative). The 2D cards
- * at `public/setup/<niche>/` are Get started's until Home is rebuilt.
+ * phones), objects at `public/photos/objects/<name>.webp` (360 px square, decorative).
  */
 import type { Messages } from "./i18n";
-import type { Group, Niche, StepId } from "./setup";
+import type { Group } from "./setup";
 
 export interface Photo {
   src: string;
@@ -105,19 +104,3 @@ export const GROUP_OBJECT: Record<Group, ObjectName> = {
   vehicle: "tyre",
   other: "tote",
 };
-
-/** Card files: the step's own name, "paid" for payouts. */
-const CARD_FILE: Record<StepId, string> = {
-  business: "business",
-  licence: "licence",
-  where: "where",
-  catalogue: "catalogue",
-  payouts: "paid",
-};
-
-/** A Get started card's picture (16:10); the store's before the answer. */
-export function cardPhoto(niche: Niche | undefined, step: StepId): Photo {
-  const file = CARD_FILE[step];
-  const kind = step === "licence" ? "appointments" : (niche ?? "store");
-  return { src: `/setup/${kind}/${file}.webp`, alt: `alt_${kind}_${file}` as keyof Messages };
-}

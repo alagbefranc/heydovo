@@ -105,6 +105,11 @@ export const API_ROUTES: ReadonlySet<string> = new Set([
   // Get started step 2 (D-191): the gateway takes the store from the session.
   "/api/vendor-service/getSetup",
   "/api/vendor-service/saveSetup",
+  // Home once open (D-208): the store's own pause, and the week's figures (owner and manager; the
+  // gateway refuses staff before either service is asked).
+  "/api/vendor-service/pauseLocation",
+  "/api/vendor-service/resumeLocation",
+  "/api/wallet-payments-service/getVendorEarnings",
   // Your licence (D-194, D-195): the file base64 in the body through vendor-service's binding
   // (the owner's, or an applicant's), and read back to be offered as a download only.
   "/api/vendor-service/uploadDocument",

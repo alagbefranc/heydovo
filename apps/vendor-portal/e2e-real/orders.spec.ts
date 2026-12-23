@@ -126,7 +126,12 @@ test("the owner takes a pickup order from New to handed over, by the page", asyn
   // The row carries the item count (a column on a wide screen, the line under the status on a phone).
   await expect(page.getByRole("row").filter({ hasText: order.ref })).toContainText("3 items");
   // The Orders menu item is a link now (the sidebar, or the phone's tab bar).
-  await expect(page.getByRole("link", { name: "Orders", exact: true }).first()).toBeVisible();
+  await expect(
+    page
+      .getByRole("link", { name: /^Orders/ })
+      .filter({ visible: true })
+      .first(),
+  ).toBeVisible();
   await checks(page, csp);
 
   // New → accept: no confirm (it costs nothing, CONVERSATION.md §5), a toast, In progress.

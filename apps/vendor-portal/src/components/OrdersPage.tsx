@@ -8,6 +8,7 @@ import { Button } from "@astryxdesign/core/Button";
 import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { Layout, LayoutContent, LayoutFooter } from "@astryxdesign/core/Layout";
+import { List, ListItem } from "@astryxdesign/core/List";
 import { MetadataList, MetadataListItem } from "@astryxdesign/core/MetadataList";
 import { MoreMenu } from "@astryxdesign/core/MoreMenu";
 import { RadioList, RadioListItem } from "@astryxdesign/core/RadioList";
@@ -30,13 +31,11 @@ import { Toast } from "@astryxdesign/core/Toast";
 import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
-import { type Answer, post } from "../lib/client";
+import { post } from "../lib/client";
 import { type Lang, MESSAGES, SUPPORT_EMAIL, fill } from "../lib/i18n";
 import {
-  ACTIVE_STATUSES,
   type Action,
   DECLINE_REASONS,
-  DONE_STATUSES,
   type DeclineReason,
   TABS,
   type Tab as OrderTab,
@@ -51,24 +50,24 @@ import {
   money,
   ordersHref,
   pickupCodeOf,
-  readOrders,
-  sortOrders,
   tabOf,
   todayStats,
 } from "../lib/orders";
-import { ORDERS_TEXT, orderErrorText, orderStatusText, viaText } from "../lib/orders-i18n";
+import {
+  ORDERS_TEXT,
+  itemCount,
+  orderErrorText,
+  orderStatusText,
+  viaText,
+} from "../lib/orders-i18n";
 import { type ObjectName, objectSrc } from "../lib/photos";
 import { type Group, groupOf, portalOf, recallGroup } from "../lib/setup";
 import { type StoreSummary, readVendor } from "../lib/vendor";
 import { StudioObject } from "./PhotoSlot";
-import { type Account, PortalShell } from "./PortalShell";
-
-/** The inbox refreshes every 12 s while the page is visible (D-167 Q6: 10 to 15 s). */
-export const POLL_MS = 12_000;
-const LIST = "/api/order-booking-service/listVendorOrders";
+import { PortalShell, accountOf } from "./PortalShell";
+import { useOrders } from "./useOrders";
 
 type StoreView = { kind: "loading" } | { kind: "failed" } | { kind: "ready"; store: StoreSummary };
-type ListView = "loading" | "ready" | "failed";
 type Dialogs =
   | { kind: "decline"; order: VendorOrder }
   | { kind: "ready"; order: VendorOrder }
@@ -95,21 +94,13 @@ export function OrdersPage({ lang }: { lang: Lang }): ReactNode {
   const t = ORDERS_TEXT[lang];
   const [storeView, setStoreView] = useState<StoreView>({ kind: "loading" });
   const [remembered, setRemembered] = useState<Group | undefined>(undefined);
-  const [listView, setListView] = useState<ListView>("loading");
-  const [stale, setStale] = useState(false);
-  const [orders, setOrders] = useState<VendorOrder[]>([]);
   const [tab, setTab] = useState<OrderTab>("new");
   const [selected, setSelected] = useState<string | undefined>(undefined);
   const [dialog, setDialog] = useState<Dialogs | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | undefined>(undefined);
   const [toast, setToast] = useState<string | undefined>(undefined);
-  const [now, setNow] = useState(() => Date.now());
-  const [more, setMore] = useState(false);
   const keys = useRef(new Map<string, string>());
-  const loaded = useRef(false);
-  /** The latest list read: an older answer that lands after a newer one is dropped. */
-  const reads = useRef(0);
 
   const ended = useCallback((): void => {
     window.location.assign(`/${lang}/sign-in?r=ended`);
@@ -134,69 +125,26 @@ export function OrdersPage({ lang }: { lang: Lang }): ReactNode {
   const href = ordersHref(lang, { status: store?.status, menu, kind: store?.kind });
   const allowed = store !== undefined && canAct(store.status);
 
-  /** Both lists: what the store still handles, and the latest finished. */
-  const refresh = useCallback(
-    async (background: boolean): Promise<void> => {
-      const ask = (status: readonly string[], limit: number): Promise<Answer> =>
-        post(LIST, { status, page: { limit } }, { background });
-      reads.current += 1;
-      const read = reads.current;
-      const [active, done] = await Promise.all([ask(ACTIVE_STATUSES, 50), ask(DONE_STATUSES, 25)]);
-      if (read !== reads.current) return;
-      if ((!active.ok && active.status === 401) || (!done.ok && done.status === 401)) {
-        ended();
-        return;
-      }
-      const a = active.ok ? readOrders(active.body) : undefined;
-      const d = done.ok ? readOrders(done.body) : undefined;
-      if (a === undefined || d === undefined) {
-        // Keep what is on screen, saying so; with nothing yet, "try again".
-        if (loaded.current) setStale(true);
-        else setListView("failed");
-        return;
-      }
-      loaded.current = true;
-      setStale(false);
-      setMore(a.nextCursor !== undefined);
-      setOrders(sortOrders([...a.items, ...d.items]));
-      setListView("ready");
-      setNow(Date.now());
-    },
-    [ended],
-  );
+  const {
+    view: listView,
+    orders,
+    stale,
+    more,
+    now,
+    refresh,
+  } = useOrders(href !== undefined, ended);
 
-  // The live inbox: a first read, then every POLL_MS while the page is visible; at once on return.
+  // A link from Home names its order (`#D123456`): open it once the list is here.
+  const linked = useRef(false);
   useEffect(() => {
-    if (href === undefined) return;
-    void refresh(false);
-    let timer: ReturnType<typeof setInterval> | undefined;
-    const start = (): void => {
-      timer ??= setInterval(() => {
-        void refresh(true);
-      }, POLL_MS);
-    };
-    const stop = (): void => {
-      if (timer !== undefined) clearInterval(timer);
-      timer = undefined;
-    };
-    const onVisibility = (): void => {
-      if (document.hidden) stop();
-      else {
-        void refresh(true);
-        start();
-      }
-    };
-    if (!document.hidden) start();
-    document.addEventListener("visibilitychange", onVisibility);
-    const clock = setInterval(() => {
-      setNow(Date.now());
-    }, 15_000);
-    return () => {
-      stop();
-      clearInterval(clock);
-      document.removeEventListener("visibilitychange", onVisibility);
-    };
-  }, [href, refresh]);
+    if (listView !== "ready" || linked.current) return;
+    linked.current = true;
+    const order = orders.find((o) => `#${o.ref}` === window.location.hash);
+    const at = order === undefined ? undefined : tabOf(order.status);
+    if (order === undefined || at === undefined) return;
+    setTab(at);
+    setSelected(order.orderId);
+  }, [listView, orders]);
 
   const act = async (
     action: Action,
@@ -244,20 +192,6 @@ export function OrdersPage({ lang }: { lang: Lang }): ReactNode {
   const shown = orders.filter((o) => tabOf(o.status) === tab);
   const open = orders.find((o) => o.orderId === selected);
 
-  const account: Account | undefined =
-    store === undefined
-      ? undefined
-      : {
-          name: store.name,
-          place: store.city,
-          state:
-            store.status === "paused" || (store.status === "approved" && store.paused)
-              ? "paused"
-              : store.status === "approved"
-                ? "open"
-                : "notOpen",
-        };
-
   // On a wide screen the panel stays open beside the list (Mangomint): the first order of the tab is
   // shown when none is chosen. On a phone the list is the page and a tap opens the order.
   const wide = useWide();
@@ -282,8 +216,8 @@ export function OrdersPage({ lang }: { lang: Lang }): ReactNode {
   return (
     <PortalShell
       lang={lang}
-      account={account}
-      setup={undefined}
+      account={store === undefined ? undefined : accountOf(lang, store, now)}
+      waiting={counts.new}
       menu={menu}
       mainHref={href}
       current="main"
@@ -294,7 +228,7 @@ export function OrdersPage({ lang }: { lang: Lang }): ReactNode {
         }
       >
         <header className="vp-orders__head">
-          <Heading level={1} className="vp-title">
+          <Heading level={1} className="vp-title vp-page__title">
             {t.title}
           </Heading>
           <Text as="p" color="secondary" className="vp-orders__lead">
@@ -400,10 +334,15 @@ export function OrdersPage({ lang }: { lang: Lang }): ReactNode {
                       panelId="vp-orders-panel"
                       endContent={
                         k === "done" || counts[k] === 0 ? undefined : (
-                          <span className="vp-orders__count">
-                            {counts[k]}
-                            <VisuallyHidden>{` ${t.countSuffix}`}</VisuallyHidden>
-                          </span>
+                          <Badge
+                            className="vp-count"
+                            label={
+                              <>
+                                {counts[k]}
+                                <VisuallyHidden>{` ${t.countSuffix}`}</VisuallyHidden>
+                              </>
+                            }
+                          />
                         )
                       }
                     />
@@ -531,12 +470,6 @@ export function OrdersPage({ lang }: { lang: Lang }): ReactNode {
       )}
     </PortalShell>
   );
-}
-
-function itemCount(lang: Lang, order: VendorOrder): string {
-  const t = ORDERS_TEXT[lang];
-  const count = order.items.reduce((sum, i) => sum + i.qty, 0);
-  return count === 1 ? t.itemCountOne : fill(t.itemCount, { count: String(count) });
 }
 
 /** Wide enough for the list and the panel side by side (portal.css's 1024 px). */
@@ -826,22 +759,26 @@ function OrderPanel({
           <Heading level={3} id="vp-panel-items" className="vp-panel__heading">
             {t.items}
           </Heading>
-          <ul className="vp-lines">
+          <List className="vp-lines" edge="flush" aria-labelledby="vp-panel-items">
             {order.items.map((item, i) => (
-              <li key={`${String(i)}-${item.name}`} className="vp-line">
-                <span className="vp-line__pic">
-                  <Thumbnail src={picture} alt="" label={item.name} />
-                  <span className="vp-line__qty" aria-hidden="true">
-                    {item.qty}
+              <ListItem
+                key={`${String(i)}-${item.name}`}
+                className="vp-line"
+                startContent={
+                  <span className="vp-line__pic">
+                    <Thumbnail src={picture} alt="" label={item.name} />
+                    <Badge className="vp-line__qty" aria-hidden="true" label={item.qty} />
                   </span>
-                </span>
-                <span className="vp-line__name">
-                  {item.name}
-                  <VisuallyHidden>{`, ${fill(t.qtyLabel, { qty: String(item.qty) })}`}</VisuallyHidden>
-                </span>
-              </li>
+                }
+                label={
+                  <>
+                    {item.name}
+                    <VisuallyHidden>{`, ${fill(t.qtyLabel, { qty: String(item.qty) })}`}</VisuallyHidden>
+                  </>
+                }
+              />
             ))}
-          </ul>
+          </List>
           <div className="vp-panel__total">
             <Text as="span" weight="semibold">
               {t.subtotal}
