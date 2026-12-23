@@ -1,0 +1,49 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // admin-service (docs/BUILD_PLAN.md step 19). One entrypoint, AdminPortalApi, for api-gateway (the
+  // admin portal). Internal: no route, never on workers.dev. The top level is local development
+  // only (made-up ids); staging's ids are listed in infra/bindings/allow-list.json.
+  "name": "heydovo-admin-service",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  // pg needs Node's APIs (net, tls via cloudflare:sockets).
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+  "send_metrics": false,
+  "workers_dev": false,
+  "preview_urls": false,
+  // Overdue review items and the settings cache every 15 minutes; the daily purge.
+  "triggers": { "crons": ["*/15 * * * *", "41 5 * * *"] },
+  // Checked at start-up against `Config` (src/config.ts, docs/ENV.md); a bad value refuses to serve.
+  "vars": {
+    "SERVICE_NAME": "admin-service",
+    "ENVIRONMENT": "local",
+    "LOG_LEVEL": "debug",
+  },
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "local-admin",
+      // A local database only; "local" is a made-up password, never a real one.
+      "localConnectionString": "postgres://svc_admin_app:local@127.0.0.1:54322/postgres",
+    },
+  ],
+  // The settings cache every service reads (`settings:v1`, D-057): this service alone writes it.
+  "kv_namespaces": [{ "binding": "CONFIG_KV", "id": "local-config" }],
+  "env": {
+    "staging": {
+      "name": "heydovo-admin-service-staging",
+      "workers_dev": false,
+      "preview_urls": false,
+      "triggers": { "crons": ["*/15 * * * *", "41 5 * * *"] },
+      "vars": {
+        "SERVICE_NAME": "admin-service",
+        "ENVIRONMENT": "staging",
+        "LOG_LEVEL": "info",
+      },
+      // heydovo-staging-admin (the role-password job; svc_admin_app, query caching off).
+      "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "d995d30b1952465695e152d03daa8b62" }],
+      "kv_namespaces": [{ "binding": "CONFIG_KV", "id": "c1aeeac2786b4819bac95a4e12a48a96" }],
+    },
+  },
+}

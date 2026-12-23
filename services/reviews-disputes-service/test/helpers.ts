@@ -52,10 +52,14 @@ export function setup() {
   const objects = new Set<string>();
   const deleted: string[][] = [];
   const copiesErased: { keys: string[]; idempotencyKey: string }[] = [];
-  const control: { r2Fails: boolean; copiesFail: boolean; onDelete?: () => void } = {
-    r2Fails: false,
-    copiesFail: false,
-  };
+  const control: {
+    r2Fails: boolean;
+    copiesFail: boolean;
+    /** Runs while r2-backup erases copies. */
+    onErase?: () => Promise<unknown>;
+    /** Calls r2-backup still answers: Cloudflare refuses the 33rd call to a Worker in one run. */
+    callsLeft: number;
+  } = { r2Fails: false, copiesFail: false, callsLeft: Infinity };
   const deps: Deps = {
     store: memory.store,
     now,
@@ -69,17 +73,19 @@ export function setup() {
       exists: (k) => Promise.resolve(objects.has(k)),
       delete(keys) {
         if (control.r2Fails) return Promise.reject(new Error("r2 down"));
-        control.onDelete?.();
         deleted.push([...keys]);
         for (const k of keys) objects.delete(k);
         return Promise.resolve();
       },
     },
     copies: {
-      eraseCopies(input) {
-        if (control.copiesFail) return Promise.reject(new Error("backup down"));
+      async eraseCopies(input) {
+        if (control.copiesFail) throw new Error("backup down");
+        if (control.callsLeft === 0) throw new Error("too many calls");
+        control.callsLeft -= 1;
+        await control.onErase?.();
         copiesErased.push(input);
-        return Promise.resolve({ copiesDeleted: input.keys.length });
+        return { copiesDeleted: input.keys.length };
       },
     },
     settings: { refundTwoPersonThresholdCents: 10_000 },

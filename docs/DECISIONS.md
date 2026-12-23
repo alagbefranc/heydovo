@@ -2470,3 +2470,76 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Files:** apps/vendor-portal, `.github/workflows/deploy-staging.yml` (the flag), docs. No contract, service, migration, money, PIN or auth change.
 - **Independent review (general and security, before the commit):** nothing Critical or High; 1 Medium, 10 Low, 6 Nits. Fixed: the Medium (item 9 above: a save put back in stock what staff had just sold out); a refusal such as "too many tries" was taken as proof that a lost save never landed; a lost answer about who the person is counted as "owner or manager" (now asked again, three times in all); a manager's new product started at the store's first address; a paused store was told it was not approved yet; a list that could not be read again disappeared; a picture that cannot be used was sent at every save; "Hide" sent the listing through the form's fields; a service vendor's staff read about stock. Found while fixing: a set-up item stayed on offer when its product was saved but a photo was not. Left open in docs/PENDING.md: sale dates in the list, the ten photos a minute, a photo whose answer was lost and which is then taken off.
 - **References (Refero, patterns only):** Shopify's product table, Lemon Squeezy's tabs, Klarna's rows on a phone, Programa's side sheet, Fresha's and GlossGenius's service forms.
+
+### D-211 The catalogue reads its event queue: customers can find an approved store's items (2026-12-23)
+- **Who decided:** Claude, inside what was already decided (D-040, D-197 follow-up 2, the limit written in D-210) and the owner's "so we can finish this app" (2026-12-23). docs/PENDING.md "Step 11" had this waiting for an allow-list row from the owner; none is needed, since scripts/check-bindings.mjs already lets each service consume its own inbox. No contract, allow-list, migration, money, PIN or auth change.
+- **Decision:**
+  1. catalogue-quotes-service consumes its own inbox, `heydovo-<env>-catalogue-quotes-service`: batches of 10, 4 retries, then its own dead-letter queue. When the failure is not the message's own (the database is down), the retries wait longer each time, over an hour in all, so a short outage loses no store's status.
+  2. vendor-service's status events (`vendor.applied`, `approved`, `paused`, `resumed`, `status_changed`) set the store's status the catalogue keeps, so an approved store's listings can be found and a paused or closed store's cannot, without anyone seeding it. `vendor.updated` no longer sets it: the status it carries is read without a lock and can be older than its time says, which could have made a store staff had just paused orderable again.
+  3. An event the contract sends here that changes nothing (`review.created`, `review.hidden`, `settings.changed`, `flag.changed`) is acknowledged and logged by type. An unknown type, or one the contract does not send here, is retried into the dead-letter queue, where a wrong message shows. `user.closed` is one of those until the contract lists this service: it erases for good, so it is not taken from a route nobody agreed.
+- **Still open:** erasing a closed customer's quote descriptions on `user.closed` needs the additive contract change in docs/PENDING.md "Step 11" (the owner's).
+- **Independent review (general and security, before the commit):** nothing Critical or High; 3 Medium, 5 Low, 2 Nits. Fixed: the three Medium (`vendor.updated`, `user.closed` and the retry times above), the log of a failed event (its type, id and attempt, never its content), a bad configuration retried without a word, a test that used a type the contract does not have, and both Nits. Left open in docs/PENDING.md "Step 11": an event dated in the future, and nothing watching the dead-letter queue.
+- **Files:** services/catalogue-quotes-service (`wrangler.jsonc`, `src/index.ts`, `src/events.ts`, tests), docs.
+
+### D-213 The staging monitor: one failure never stops the other checks (2026-12-23)
+
+Cause of the failing runs: the Worker secret `ALERT_TO` was never set (docs/PENDING.md, "Email and alerts"), so ops-monitor has checked and sent nothing since its first deploy (2026-12-01). The owner sets it. Decided while fixing what stood behind it (all C, Claude's, the owner may change them):
+
+1. The Worker keeps refusing to run without `ALERT_TO` (docs/ENV.md rule 8, infra/CLAUDE.md): running without it would look healthy while telling no one.
+2. A stored record that cannot be read is its own line in the email and an error in the log; the weekly report still goes out, as "needs a look".
+3. A URL whose stored state could not be read, emailed or saved counts as `unsent`: it is tried again on the next run and logged as an error. The time of the last uptime run moves only when nothing was unsent, so the weekly report shows a fault that lasts (the independent review's finding).
+4. A database client that cannot be built counts as "could not read the database".
+5. r2-backup's entry module exports only its handler and entrypoints; the rest is in `src/run.ts`.
+
+### D-214 reviews-disputes-service on staging, and its daily job (2026-12-23)
+
+- **Question:** docs/PENDING.md "Step 15" left two faults open (one failed deletion stopped the whole daily job; a review could keep an erased customer's id), and the service was the last built one with no staging deploy.
+- **Decision** (the owner's "spin up multiple agents … so we can finish this app", 2026-12-23; the choices below are C, Claude's, and the owner may change them):
+  1. The daily job's parts run on their own; a failed part waits for the next day. Once all have run, the cron run itself fails if a part or a single erasure failed, so Cloudflare shows it as failed.
+  2. A run makes at most 20 calls to r2-backup (Cloudflare allows 32 to other Workers in one run and throws on the next): 10 for due evidence, 100 photos each, and 10 for erasures, 300 customers at most. What is left waits a day and `daily_backlog` is logged.
+  3. Evidence is erased backup copies first, then originals, so a failed call to r2-backup or a chargeback landing meanwhile leaves the originals in place. This changes the order D-061 was built with, for reviews-disputes-service only; r2-backup's tombstone keeps a copy run from bringing the photo back.
+  4. A wait for a database lock may take 30 seconds (other statements 5), and the evidence lock is no longer held during the call to r2-backup, so a chargeback's hold is recorded even while evidence is being deleted.
+  5. A confirmed order or booking also takes the customer's erasure lock: a real test showed the same race there.
+  6. The service deploys after r2-backup. api-gateway does not bind it on staging yet, so its step does not wait.
+- **Independent review (general and security, before the commit):** nothing Critical or High; 3 Medium, 4 Low, 3 Nits, all of them right and fixed. Not run before the merge: the deploy itself, and the workflow on GitHub.
+- **Docs aligned under D-052:** docs/THREAT_MODEL.md (backup copies), docs/CONTRACTS.md (r2-backup). A comment only in packages/contracts/src/rpc/r2-backup.ts.
+- **Files:** services/reviews-disputes-service, .github/workflows/deploy-staging.yml, docs.
+
+### D-215 admin-service: the review queue, the audit log, settings and flags (2026-12-23)
+
+- **Question:** step 19 had no service behind the admin portal: nothing kept the review items the other services ask for, no audit log existed, and settings and flags had no owner.
+- **Decision** (the owner, 2026-12-23, for items 1 and 2; the rest are C, Claude's, and the owner may change them):
+  1. **Owner:** the audit line of a staff member's request is written as `system`, inside a savepoint of the same transaction. A second use of D-127's exception, for `admin.audit_log` only. No staff role may insert there, `app.user_id` stays the staff member's, and the database refuses a line that names anyone else.
+  2. **Owner:** admin-service is a guarded service (infra/bindings/allow-list.json): only api-gateway may bind `AdminPortalApi`, because it trusts the staff actor its caller passes. It is not deployed without this guard.
+  3. (C) Who works on which review kind: owner all; support all but `chargeback` and `wallet_close_remainder`; finance `chargeback`, `photo_refund_review` and `wallet_close_remainder`; ops `vendor_command_lock`. Held in the code and in the database.
+  4. (C) Deadlines, from when the event happened: 4 business hours for `sim_change` and `not_me` (docs/ALGORITHMS.md §18), and also for `vendor_command_lock` and `inactive_reset`; one business day for `photo_refund_review`; 3 days before Stripe's date for `chargeback` (§18). Business hours: Monday to Friday, 09:00 to 17:00 Toronto time, no holidays.
+  5. (C) The same alarm opens one item while that item is unresolved. A closed chargeback closes its item, in nobody's name. A lifted block closes nothing: the item notes it and staff resolve it. `locked`, `reset_required` and `post_reset_cap` blocks open no item.
+  6. (C) Late items are reported once a day as a log line, and a chargeback again from the start of Stripe's last day. Nobody receives them yet.
+  7. (C) Queues do not keep order, so what has ended is remembered for 30 days (`admin.endings`). Keyed answers and event ids are purged after 30 days too. A staff member's idempotency key is their own.
+  8. (C) Settings are kept one row per changed setting, with a version (an old version is CONFLICT); several change together or not at all. Nothing goes to KV until the first change, and a 15-minute sweep repairs a failed publish. Flags are not published: the contract names no KV key for them.
+  9. (C) The audit log never holds an item's reason or resolution, or a whole phone number. A line from the ordinary inbox is the system's, with the actor the event named kept as a claim.
+- **Not built:** the admin portal, refund approvals (auth-security keeps them, D-026, §20), the queue bindings, the deploy, and every method the contract does not have yet (docs/PENDING.md "Step 19"). Settings and flags have no RPC, so nobody can change them yet.
+- **Independent review (general and security, before the commit):** nothing Critical; two High, both put to the owner (items 1 and 2). The rest are fixed, except one that was wrong: a bad flag key was already refused.
+- **Docs aligned under D-052:** docs/RLS_POLICIES.md ("Actor kinds", "admin tables"), docs/ENV.md (admin-service), infra/CLAUDE.md.
+- **Files:** services/admin-service, infra/db/migrations/0048_admin.sql, infra/db/tests/48_admin.sql, infra/bindings/allow-list.json, scripts/check-bindings.mjs, .github/workflows/ci.yml, docs.
+
+### D-216 analytics-service: business statistics without names (2026-12-23)
+
+- **Question:** step 20 needed the service that turns business events into the numbers Hey Dovo is run by, without keeping who the people are.
+- **Decision** (the owner chose the 25 months, 2026-12-23; the rest are C, Claude's, and the owner may change them):
+  1. (C) Facts are in Postgres, schema `analytics`, not Analytics Engine: late events and erasure need rows that can be changed and deleted. The `ANALYTICS` binding in docs/ENV.md is not used.
+  2. (C) User, vendor, order and refund ids are stored as HMAC-SHA256 over `<kind>:<id>` with `PSEUDONYM_KEY_V1` to `_V9`. The hash sits in one table and leads to a random id; facts carry only the random id. Every link and every erasure is written under every key version the Worker holds, so a new key can roll out, or be rolled back, without splitting a person or an order. A placeholder key refuses to serve. Rotating does not contain a leaked key while links made with it are kept.
+  3. (C) Booking and hold ids, order refs, location ids, reason texts and items are not stored.
+  4. (C) Erasure deletes the person's row and empties the links to them, to their orders and to their refunds. The orders and refunds already counted stay, for nobody, with nothing leading to them. The empty links stay 90 days, and whatever still arrives for them is dropped: a late refund of an erased person is missing from the totals. An erased person leaves the numbers about people, past periods included.
+  5. (C) Days, weeks (from Monday) and months are cut at midnight in America/Toronto, one constant (`REPORT_TIME_ZONE`).
+  6. **Owner (2026-12-23):** facts are kept 25 months, counted (C) from the last event about their order or person, so nothing a report can still reach is deleted; reports reach back 24 months and cover at most 366 days. Handled event ids and emptied links are kept 90 days, longer than the queue and its dead-letter queue together (28 days).
+  7. (C) GMV is the pre-tax items of completed orders as confirmed, on the day of completion. Revenue is the service fee only. A repeat customer completed two or more orders inside the period.
+  8. (C) The vendor accept rate is accepted over accepted, declined and lapsed. Lapsed is every order the system cancelled before an answer, for any reason: the event gives no fixed one. An order the customer or staff cancelled before an answer, or one still waiting, is left out.
+  9. (C) `refund.issued` counts only from the wallet's private lane (D-058), every other event only from the ordinary inbox.
+  10. (C) When the same step comes twice with different contents, the earliest event decides both the time and what goes with it. A refund counts once by its own id, however it is sent again.
+  11. (C) An erasure and each batch of the daily retention run alone; events share the warehouse and hold the ids they name. A part of the retention that fails does not stop the others, and the job then ends as a failure.
+  12. (C) Reports give platform totals, or one named vendor's answers; never a row per person or order, never an id. Small numbers are not hidden: at low volume a day's total can be one order's.
+  13. Not computed, and said so in the folder's CLAUDE.md: net delivery subsidy, delivery cost ratio, all orders over the cap, commission, GMV after changes, bookings, vendor on-time rate, handoff rate, requests completed without a human, PIN lockouts, disputes rate, request to confirmation.
+- **Independent review (general and security, before the commit):** nothing Critical or High; 4 Medium, 8 Low, 2 Nits. Fixed: a link kept under one key version only, order and refund links left after an erasure, a deadlock between an erasure and the retention job, a refund counted twice when replayed, retention counted from an order's first event, weak keys, and the rest. Not a code change: an erasure answer that cannot be sent holds the user's id, so the queues are bound together (docs/PENDING.md "Step 20").
+- **Docs aligned under D-052:** docs/ENV.md, docs/RLS_POLICIES.md, docs/THREAT_MODEL.md, docs/ALGORITHMS.md §22.
+- **Files:** services/analytics-service, infra/db/migrations/0049_analytics.sql, infra/db/tests/49_analytics.sql, .github/workflows/ci.yml, docs.

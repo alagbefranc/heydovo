@@ -16,7 +16,7 @@ export interface EvidenceBucket {
   delete(keys: string[]): Promise<void>;
 }
 
-/** r2-backup's `EvidenceCopiesApi.eraseCopies` (D-061): the backup copies of deleted originals. */
+/** r2-backup's `EvidenceCopiesApi.eraseCopies` (D-061): 1 to 100 keys a call. */
 export interface EvidenceCopies {
   eraseCopies(input: {
     keys: string[];
@@ -34,6 +34,17 @@ export interface Deps {
   copies: EvidenceCopies;
   settings: DisputeSettings;
 }
+
+/** What a log line says of a failure: its kind, never its message. */
+export const errorType = (error: unknown): string =>
+  error instanceof Error ? error.name : typeof error;
+
+/** Its SQLSTATE, when the database gave one. */
+export const sqlState = (error: unknown): string | undefined => {
+  if (error === null || typeof error !== "object") return undefined;
+  const code = (error as Record<string, unknown>)["code"];
+  return typeof code === "string" && /^[0-9A-Z]{5}$/.test(code) ? code : undefined;
+};
 
 export const SYSTEM: Actor = { kind: "system" };
 export const userActor = (userId: string): Actor => ({ kind: "user", userId });
@@ -121,7 +132,11 @@ export async function keyedWrite<P, T>(
   );
 }
 
-/** The transaction lock every evidence deletion and every chargeback's arrival take. */
+/** The transaction lock every deletion of original evidence and every chargeback's arrival take. */
 export const EVIDENCE_LOCK = ["evidence", "all"] as const;
-/** The lock a customer's erasure and their new dispute take. */
+/**
+ * The lock a customer's erasure and a new order, review or dispute that names them take. Their
+ * message in a dispute needs none: it is written under that dispute's row lock while the dispute is
+ * open, which holds the erasure, and the dispute can only close (so the erasure run) after it.
+ */
 export const erasureLock = (userId: string) => ["erasure", userId] as const;

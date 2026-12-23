@@ -44,19 +44,9 @@ describe.skipIf(setup.skip !== undefined)(
       via: "portal",
     });
 
-    /** vendor-service's `vendor.status_changed` to paused, through this Worker's real queue handler. */
-    const pause = async (vendorId: string, kind: "product" | "service") => {
+    /** One vendor-service event through this Worker's real queue handler (the batch is hand-built). */
+    const deliver = async (event: unknown) => {
       const outcomes: string[] = [];
-      const event = buildEnvelope(
-        vendorServiceEvents["vendor.status_changed"],
-        {
-          data: { vendorId, kind, status: "paused", previous: "approved" },
-          actor: { kind: "system" },
-          correlationId: uuidv7(),
-          idempotencyKey: `it-${uuidv7()}`,
-        },
-        () => Date.now(),
-      );
       await worker.queue(
         {
           queue: "it",
@@ -77,6 +67,27 @@ describe.skipIf(setup.skip !== undefined)(
       );
       expect(outcomes).toEqual(["ack"]);
     };
+    const about = () => ({
+      actor: { kind: "system" as const },
+      correlationId: uuidv7(),
+      idempotencyKey: `it-${uuidv7()}`,
+    });
+    const pause = (vendorId: string, kind: "product" | "service") =>
+      deliver(
+        buildEnvelope(
+          vendorServiceEvents["vendor.status_changed"],
+          { data: { vendorId, kind, status: "paused", previous: "approved" }, ...about() },
+          () => Date.now(),
+        ),
+      );
+    const approve = (vendorId: string, kind: "product" | "service") =>
+      deliver(
+        buildEnvelope(
+          vendorServiceEvents["vendor.approved"],
+          { data: { vendorId, kind, status: "approved" }, ...about() },
+          () => Date.now(),
+        ),
+      );
 
     const list = async (vendorId: string, locationId: string, over: Record<string, unknown> = {}) =>
       (await call("VendorPortalApi", "upsertProduct", {
@@ -98,7 +109,7 @@ describe.skipIf(setup.skip !== undefined)(
       await list(ids.pausedVendorId, ids.pausedLocationId);
       await list(ids.farVendorId, ids.farLocationId);
       // Listed while approved, then paused by vendor-service's event through this Worker's real
-      // queue handler (no Queue is bound yet): its own RLS hides it, though listCandidates lists it.
+      // queue handler: its own RLS hides it, though listCandidates lists it.
       await list(ids.cachedPausedVendorId, ids.cachedPausedLocationId);
       await pause(ids.cachedPausedVendorId, "product");
       const out = (await call("AgentOrchestratorApi", "searchProducts", {
@@ -131,6 +142,22 @@ describe.skipIf(setup.skip !== undefined)(
       expect(await only("ofada")).toEqual([rice.productId]);
       expect(await only("old")).toEqual([]);
       expect(await only("yellow")).toEqual([]);
+    });
+
+    it("a store the catalogue has not heard of is not found; vendor.approved, through the real queue handler, makes its listing findable", async () => {
+      const found = async () =>
+        (
+          (await call("AgentOrchestratorApi", "searchProducts", {
+            query: "kilishi",
+            userPoint: HOME,
+            fulfilment: "delivery",
+            limit: 5,
+          })) as { items: { productId: string }[] }
+        ).items.map((i) => i.productId);
+      const { productId } = await list(ids.newVendorId, ids.newLocationId, { name: "Kilishi" });
+      expect(await found()).toEqual([]);
+      await approve(ids.newVendorId, "product");
+      expect(await found()).toEqual([productId]);
     });
 
     it("D-209: an owner whose staff record names no location adds, lists and reads a product; another store's location is NOT_FOUND (real getVendor)", async () => {

@@ -26,7 +26,12 @@ import type {
  */
 
 export interface Queryable {
-  query(text: string, values: readonly unknown[]): Promise<{ rows: readonly unknown[] }>;
+  /** `limitMs`: how long this statement may take, when not the connection's own limit. */
+  query(
+    text: string,
+    values: readonly unknown[],
+    limitMs?: number,
+  ): Promise<{ rows: readonly unknown[] }>;
 }
 
 export interface Connection extends Queryable {
@@ -100,13 +105,21 @@ export function clientErrorListener(log: Logger, ended: () => boolean) {
   };
 }
 
+/** How long a statement may take. */
+const STATEMENT_MS = 5_000;
+/**
+ * How long a wait for a transaction lock may take: longer than a statement, since the holder may be
+ * deleting files. Were it to fail first, a `chargeback.opened` could run out of retries and its hold
+ * never be recorded. Under Hyperdrive's 60 seconds a statement.
+ */
+const LOCK_WAIT_MS = 30_000;
+
 /** A Hyperdrive connection (one per call; Hyperdrive pools them), bounded in time. */
 export function hyperdriveConnect(hyperdrive: Hyperdrive, log: Logger): Connect {
   return async () => {
     const client = new Client({
       connectionString: hyperdrive.connectionString,
       connectionTimeoutMillis: 5_000,
-      query_timeout: 5_000,
     });
     let ended = false;
     client.on(
@@ -115,7 +128,10 @@ export function hyperdriveConnect(hyperdrive: Hyperdrive, log: Logger): Connect 
     );
     await client.connect();
     return {
-      query: async (text, values) => client.query(text, [...values]),
+      query: async (text, values, limitMs = STATEMENT_MS) => {
+        const statement = { text, values: [...values], query_timeout: limitMs };
+        return client.query(statement);
+      },
       end: () => {
         ended = true;
         return client.end();
@@ -636,7 +652,7 @@ export function postgresTx(db: Queryable): Tx {
     },
 
     async lockKey(method, key) {
-      await rows(KEY_LOCK_SQL, [`${method}:${key}`]);
+      await db.query(KEY_LOCK_SQL, [`${method}:${key}`], LOCK_WAIT_MS);
     },
     keyed: (method, key) =>
       one(

@@ -2,7 +2,7 @@ import { reviewsDisputesEvents } from "@heydovo/contracts";
 import type { StaffActor, VendorActor, reviewsDisputesMethods } from "@heydovo/contracts";
 import type { z } from "zod";
 
-import { emit, keyedWrite, userActor } from "./deps";
+import { emit, erasureLock, keyedWrite, userActor } from "./deps";
 import type { Deps } from "./deps";
 import { uuidv7 } from "./lib/ids";
 import { holdReason, maskCards } from "./moderation";
@@ -54,6 +54,8 @@ export async function createReview(
     method: "createReview",
     input,
     work: async (tx) => {
+      // Waits for an erasure of this customer under way (src/jobs.ts).
+      await tx.lockKey(...erasureLock(input.userId));
       const ref = await tx.ref(input.refType, input.refId);
       // Another customer's order reads as not found (RLS shows only the user's own refs).
       if (ref === undefined) throw refuse("NOT_FOUND");
