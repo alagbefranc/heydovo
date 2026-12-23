@@ -160,12 +160,15 @@ export const SERVICE_MINUTES = [15, 30, 45, 60, 90, 120, 180, 240] as const;
 const MAX_CENTS = 1_000_000;
 const MAX_NAME = 120;
 
-/** Dollars as typed ("12.50", "12,5", "$4", "4 $") in cents; undefined unless 0 < price ≤ $10,000. */
-export function parsePrice(text: string): number | undefined {
+/**
+ * Dollars as typed ("12.50", "12,5", "$4", "4 $") in cents; undefined unless 0 < price ≤ `max`
+ * (set-up's $10,000).
+ */
+export function parsePrice(text: string, max: number = MAX_CENTS): number | undefined {
   const m = /^\$?\s*(\d{1,5})(?:[.,](\d{1,2}))?\s*\$?$/.exec(text.trim());
   if (m === null) return undefined;
   const cents = Number(m[1]) * 100 + Number((m[2] ?? "0").padEnd(2, "0"));
-  return cents > 0 && cents <= MAX_CENTS ? cents : undefined;
+  return cents > 0 && cents <= max ? cents : undefined;
 }
 
 export function itemErrors(name: string, price: string): StepErrors {

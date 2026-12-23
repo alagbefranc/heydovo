@@ -14,7 +14,9 @@ import { type ReactNode, useState } from "react";
 import { doorOf, doorText } from "../lib/home";
 import { type Lang, MESSAGES, SUPPORT_EMAIL } from "../lib/i18n";
 import { ORDERS_TEXT } from "../lib/orders-i18n";
-import type { Portal } from "../lib/setup";
+import { catalogueHref } from "../lib/catalogue";
+import { catalogueWords } from "../lib/catalogue-i18n";
+import { type Group, type Portal, portalOf } from "../lib/setup";
 import type { StoreSummary } from "../lib/vendor";
 import { SignOutButton, useSignOut } from "./SignOut";
 
@@ -30,8 +32,25 @@ export function accountOf(lang: Lang, store: StoreSummary, now: number): Account
   return { name: store.name, open: door.kind === "open", state: doorText(door, lang) };
 }
 
+/** The store's list in the menu (D-210): Products, Menu or Services, once it may be read. */
+export interface CatalogueItem {
+  label: string;
+  href: string;
+}
+
+export function catalogueItem(
+  lang: Lang,
+  store: StoreSummary | undefined,
+  group: Group | undefined,
+): CatalogueItem | undefined {
+  const href = catalogueHref(lang, store?.status);
+  return store === undefined || href === undefined
+    ? undefined
+    : { label: catalogueWords(lang, store.kind, portalOf(group).niche).title, href };
+}
+
 /**
- * Line icons in ink (currentColor), 20 px, decorative: Astryx's set has no home, orders or help
+ * Line icons in ink (currentColor), 20 px, decorative: Astryx's set has no home, orders, items or help
  * glyph (D-180 amendment: simple outline glyphs in the nav). More is Astryx's own "menu" icon.
  */
 const glyph = (d: string): ReactNode => (
@@ -41,6 +60,7 @@ const glyph = (d: string): ReactNode => (
 );
 const HOME = glyph("M3.5 9 10 3.5 16.5 9v6.5a1 1 0 0 1-1 1H12v-5H8v5H4.5a1 1 0 0 1-1-1V9Z");
 const MAIN = glyph("M4.5 7h11l-.8 9.5H5.3L4.5 7ZM7.5 7V5.8a2.5 2.5 0 0 1 5 0V7");
+const ITEMS = glyph("M3.5 10.5v-6a1 1 0 0 1 1-1h6l6.500 6.500-7 7-6.500-6.500ZM7 7v.1");
 const HELP = glyph(
   "M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14ZM8 8a2 2 0 1 1 2.9 1.800c-.6.3-.9.7-.9 1.4M10 13.6v.1",
 );
@@ -49,8 +69,9 @@ const MORE = <Icon icon="menu" aria-hidden />;
 
 /**
  * The app shell (D-208, Understory's dashboard): a white menu floating on the grey page, the
- * wordmark and the store's card on top, then only the pages that exist (Home and the niche's main
- * item, Orders, Jobs or Calendar: disabled until it can open), Help and Sign out at the foot. The
+ * wordmark and the store's card on top, then only the pages that exist (Home, the niche's main item,
+ * Orders, Jobs or Calendar: disabled until it can open, and the store's list), Help and Sign out at
+ * the foot. The
  * main item counts what waits to be accepted. On the phone the menu is a drawer behind More in the
  * bottom bar, and the store's name heads the page; until a store is read, "Sign out" stands there
  * instead, so there is always a way out in view (D-206).
@@ -60,6 +81,7 @@ export function PortalShell({
   account,
   menu,
   mainHref,
+  catalogue,
   waiting = 0,
   current = "home",
   children,
@@ -70,10 +92,12 @@ export function PortalShell({
   menu: Portal["menu"];
   /** Where the main item goes once its page can open (D-198); undefined keeps it disabled. */
   mainHref?: string | undefined;
+  /** Its list's item; undefined leaves it out (a store that may not read it yet). */
+  catalogue?: CatalogueItem | undefined;
   /** New orders waiting for the store. */
   waiting?: number;
-  /** The page showing: Home or the main item's. */
-  current?: "home" | "main";
+  /** The page showing. */
+  current?: "home" | "main" | "catalogue";
   children: ReactNode;
 }): ReactNode {
   const t = MESSAGES[lang];
@@ -134,6 +158,14 @@ export function PortalShell({
           endContent={count}
         />
       )}
+      {catalogue === undefined ? null : (
+        <SideNavItem
+          label={catalogue.label}
+          href={catalogue.href}
+          icon={ITEMS}
+          isSelected={current === "catalogue"}
+        />
+      )}
     </SideNav>
   );
 
@@ -160,7 +192,7 @@ export function PortalShell({
         </div>
         {children}
       </AppShell>
-      {/* Astryx's TabList as a nav landmark: Home and the main item are links, More opens the drawer. */}
+      {/* Astryx's TabList as a nav landmark: the pages are links, More opens the drawer. */}
       <TabList
         className="vp-bottom"
         aria-label={t.navMenu}
@@ -183,6 +215,15 @@ export function PortalShell({
             icon={MAIN}
             href={mainHref}
             endContent={count}
+          />
+        )}
+        {catalogue === undefined ? null : (
+          <Tab
+            className="vp-bottom__item"
+            value="catalogue"
+            label={catalogue.label}
+            icon={ITEMS}
+            href={catalogue.href}
           />
         )}
         <Tab

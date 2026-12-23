@@ -170,13 +170,14 @@ describe("H1: rate limits on /auth/*", () => {
     expect((await post("/api/vendor-service/getVendor", {}, session)).status).toBe(200);
   });
 
-  it("counts both uploads per client IP before reading the body (D-194 M1)", async () => {
+  it("counts the uploads per client IP before reading the body (D-194 M1)", async () => {
     env.VP_AUTH_IP_LIMIT = new Limiter(1);
     const session = `${COOKIES.access}=${token("aal2", "s-1")}; ${rt("rt-1")}`;
     expect((await post("/api/vendor-service/uploadDocument", {}, session)).status).toBe(200);
     for (const path of [
       "/api/vendor-service/uploadDocument",
       "/api/vendor-service/uploadApplicationDocument",
+      "/api/catalogue-quotes-service/uploadProductImage",
     ]) {
       const res = await post(path, {}, session);
       expect(res.status).toBe(429);
@@ -186,20 +187,26 @@ describe("H1: rate limits on /auth/*", () => {
     expect((await post("/api/vendor-service/getDocumentFile", {}, session)).status).toBe(200);
   });
 
-  it("takes a 10 MB file's body on the two upload routes only, and no more", async () => {
+  it("takes a 10 MB file's body on the upload routes only, and no more", async () => {
     const session = `${COOKIES.access}=${token("aal2", "s-1")}; ${rt("rt-1")}`;
     const MAX_BASE64 = Math.ceil(10_000_000 / 3) * 4;
     const file = "A".repeat(MAX_BASE64);
     const ok = await post("/api/vendor-service/uploadDocument", { contentBase64: file }, session);
     expect(ok.status).toBe(200);
+    // A product's photo too (D-210): the same limit as the contract's.
+    const photo = "/api/catalogue-quotes-service/uploadProductImage";
+    expect((await post(photo, { contentBase64: file }, session)).status).toBe(200);
     const over = "A".repeat(MAX_BASE64 + 64 * 1024 + 1);
     const tooBig = await post("/api/vendor-service/uploadApplicationDocument", over, session);
     expect(tooBig.status).toBe(400);
     expect((await errorOf(tooBig)).code).toBe("VALIDATION_FAILED");
     // Every other route keeps the 16 KiB cap.
-    const big = await post("/api/vendor-service/saveSetup", "A".repeat(17 * 1024), session);
-    expect(big.status).toBe(400);
-    expect(gatewayCalls).toBe(1);
+    for (const path of [
+      "/api/vendor-service/saveSetup",
+      "/api/catalogue-quotes-service/upsertProduct",
+    ])
+      expect((await post(path, "A".repeat(17 * 1024), session)).status).toBe(400);
+    expect(gatewayCalls).toBe(2);
   });
 
   it("refuses a declared body over the cap without reading it (review M1: cookies are not verified here)", async () => {

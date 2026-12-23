@@ -27,7 +27,7 @@ import { type StoreSummary, readVendor } from "../lib/vendor";
 import { takeWelcome } from "../lib/welcome";
 import { GetStarted } from "./GetStarted";
 import { StudioObject } from "./PhotoSlot";
-import { PortalShell, accountOf } from "./PortalShell";
+import { PortalShell, accountOf, catalogueItem } from "./PortalShell";
 import { StoreHome } from "./StoreHome";
 import { useOrders } from "./useOrders";
 
@@ -150,6 +150,7 @@ export function Landing({ lang }: { lang: Lang }): ReactNode {
   const { menu } = portalOf(group);
   const store = source?.kind === "vendor" ? source.store : undefined;
   const ordersAt = ordersHref(lang, { status: store?.status, menu, kind: store?.kind });
+  const catalogue = catalogueItem(lang, store, group);
   const live = useOrders(ordersAt !== undefined, ended);
   const open = store !== undefined && !before;
   useEffect(() => {
@@ -177,6 +178,7 @@ export function Landing({ lang }: { lang: Lang }): ReactNode {
       account={account}
       menu={menu}
       mainHref={ordersAt}
+      catalogue={catalogue}
       waiting={newOrders(live.orders)}
     >
       <div className="vp-page">
@@ -227,6 +229,7 @@ export function Landing({ lang }: { lang: Lang }): ReactNode {
             store={store}
             group={group}
             ordersAt={ordersAt}
+            catalogueAt={catalogue?.href}
             live={live}
             onReread={reread}
             onPaused={(paused) => {

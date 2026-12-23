@@ -224,6 +224,7 @@ export default async function setup(): Promise<() => Promise<void>> {
     const vendorPassword = hex(16);
     const ordersPassword = hex(16);
     const walletPassword = hex(16);
+    const cataloguePassword = hex(16);
     const authDbPassword = hex(16);
     execFileSync("psql", ["-X", "-q", "-v", "ON_ERROR_STOP=1"], {
       env: { ...env, PGUSER: "supabase_admin" },
@@ -231,6 +232,7 @@ export default async function setup(): Promise<() => Promise<void>> {
               alter role svc_vendor_app password '${vendorPassword}';
               alter role svc_orders_app password '${ordersPassword}';
               alter role svc_wallet_app password '${walletPassword}';
+              alter role svc_catalogue_app password '${cataloguePassword}';
               alter role supabase_auth_admin password '${authDbPassword}';`,
       stdio: "pipe",
     });
@@ -449,6 +451,14 @@ export default async function setup(): Promise<() => Promise<void>> {
         },
         db("svc_wallet_app", walletPassword),
       ],
+      [
+        // Products, Menu and Services (D-210): its own bucket and Cloudflare Images are wrangler's
+        // local ones, so a photo is really stored, resized and read back.
+        "catalogue-quotes-service",
+        REAL_PORT + 6,
+        { LOG_LEVEL: "info" },
+        db("svc_catalogue_app", cataloguePassword),
+      ],
     ];
     for (const [service, servicePort, values, database] of services) {
       const childEnv: NodeJS.ProcessEnv = { ...baseEnv };
@@ -486,8 +496,9 @@ export default async function setup(): Promise<() => Promise<void>> {
         ...baseEnv,
         ENVIRONMENT: "local",
         NEXT_PUBLIC_TURNSTILE_SITE_KEY: "1x00000000000000000000AA",
-        // The Orders page's flag (D-198), on for the tests.
+        // The Orders page's flag (D-198) and the catalogue's (D-210), on for the tests.
         NEXT_PUBLIC_VP_ORDERS_ENABLED: "true",
+        NEXT_PUBLIC_VP_CATALOGUE_ENABLED: "true",
         NEXT_TELEMETRY_DISABLED: "1",
       },
       timeout: LIMIT_MS,

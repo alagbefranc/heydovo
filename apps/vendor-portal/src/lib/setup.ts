@@ -291,6 +291,8 @@ export interface Portal {
   waysOn: readonly Way[];
   prep: boolean;
   duration: boolean;
+  /** The vendor goes to the customer: a visit can carry a call-out fee (D-210). */
+  visits: boolean;
   /** Which standard commission applies (step 3's "You earn"). */
   kind: "product" | "service";
   waysTitle: keyof Messages;
@@ -346,6 +348,7 @@ export function portalOf(group: Group | undefined): Portal {
     },
     menu: row?.menu,
     bookingsSoon: row !== undefined && row.bookings && !BOOKINGS_ENABLED,
+    visits: niche === "onsite",
     ...stepsOf(row ?? NICHES.store),
   };
 }
