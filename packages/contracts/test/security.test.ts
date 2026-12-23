@@ -291,6 +291,25 @@ describe("what a browser can reach", () => {
     expect(apply?.rateLimit).toBe("signup");
   });
 
+  it("the catalogue's vendor routes: staff change stock and nothing else (AUTH.md §7, D-209)", () => {
+    const rolesOf = (name: keyof (typeof RPC)["catalogue-quotes-service"]) => {
+      const proof = RPC["catalogue-quotes-service"][name].web?.proof;
+      return proof?.kind === "vendor_session" ? proof.roles : [];
+    };
+    const writes = Object.values(RPC["catalogue-quotes-service"])
+      .filter((def) => def.kind === "write" && def.web?.app === "vendor-portal")
+      .map((def) => def.name);
+    expect(
+      writes.filter((name) => rolesOf(name as Parameters<typeof rolesOf>[0]).includes("staff")),
+    ).toEqual(["setProductStock"]);
+    for (const name of ["getVendorProduct", "getVendorService", "uploadProductImage"] as const) {
+      expect(rolesOf(name), name).toEqual(["owner", "manager"]);
+    }
+    expect(rolesOf("getProductImages")).toEqual(["owner", "manager", "staff"]);
+    // A file, so counted strictly, as the document uploads are (D-194).
+    expect(RPC["catalogue-quotes-service"].uploadProductImage.web?.rateLimit).toBe("strict");
+  });
+
   it("vendor-portal lists page at most 50 and take the vendor from the actor (D-028)", () => {
     // The step-up codes are a short list (one per number, at most 50) with no pages.
     const lists = webFacing.filter(
@@ -418,9 +437,14 @@ describe("what a browser can reach", () => {
         "auth-security-service.verifyPin <- secure-pages",
         "auth-security-service.verifyVaultPin <- secure-pages",
         "catalogue-quotes-service.bulkUpload <- vendor-portal",
+        "catalogue-quotes-service.getProductImages <- vendor-portal",
+        "catalogue-quotes-service.getVendorProduct <- vendor-portal",
+        "catalogue-quotes-service.getVendorService <- vendor-portal",
         "catalogue-quotes-service.listVendorProducts <- vendor-portal",
         "catalogue-quotes-service.listVendorServices <- vendor-portal",
+        "catalogue-quotes-service.setProductStock <- vendor-portal",
         "catalogue-quotes-service.submitQuote <- vendor-portal",
+        "catalogue-quotes-service.uploadProductImage <- vendor-portal",
         "catalogue-quotes-service.upsertProduct <- vendor-portal",
         "catalogue-quotes-service.upsertService <- vendor-portal",
         "mcp-connector-service.listClients <- secure-pages",

@@ -4,7 +4,7 @@ import type { z } from "zod";
 import { saleProblem, writeProduct } from "./catalogue";
 import type { ProductFields, RowProblem } from "./catalogue";
 import { AppError } from "./lib/errors";
-import { keyedWrite, mayWrite, vendorActor } from "./deps";
+import { inScope, keyedWrite, mayWrite, ownLocation, vendorActor } from "./deps";
 import type { Deps } from "./deps";
 import { refuse } from "./refuse";
 
@@ -206,7 +206,7 @@ export async function bulkUpload(
 ): Promise<Out<"bulkUpload">> {
   mayWrite(input.actor, ["owner", "manager"]);
   if (input.format !== "csv") throw refuse("VALIDATION_FAILED");
-  if (!input.actor.locationIds.includes(input.locationId)) throw refuse("NOT_FOUND");
+  if (!inScope(input.actor, input.locationId)) throw refuse("NOT_FOUND");
   const { rows, errors, named } = readRows(decode(input.contentBase64), input.locationId);
   if (errors.length > 0) return failed(errors);
   try {
@@ -214,6 +214,7 @@ export async function bulkUpload(
       actor: vendorActor(input.actor),
       method: "bulkUpload",
       input,
+      prepare: () => ownLocation(deps, input.actor, input.locationId, correlationId),
       work: async (tx) => {
         let created = 0;
         let updated = 0;

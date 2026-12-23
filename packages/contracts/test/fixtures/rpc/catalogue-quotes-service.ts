@@ -50,6 +50,40 @@ const liveProduct = {
   inStock: true,
   active: true,
 } as const;
+/** The first bytes of a JPEG, a PNG and a WebP, enough for the type check. */
+const JPEG = "/9j/4AAQSkZJRgABAQ==";
+const PNG = "iVBORw0KGgoAAAANSUhEUg==";
+const WEBP = "UklGRhoAAABXRUJQVlA4IA==";
+const imageKey = `vendors/${sample.vendorId}/products/${sample.productId}/${id(73)}.jpg`;
+const photo = {
+  actor: portalActor,
+  productId: sample.productId,
+  contentType: "image/jpeg",
+  contentBase64: JPEG,
+  idempotencyKey: key,
+} as const;
+const productDetail = {
+  productId: sample.productId,
+  locationId: sample.locationId,
+  name: "Egusi 500 g",
+  category: "groceries_african",
+  priceCents: 749,
+  taxCategory: "grocery",
+  inStock: true,
+  imageKeys: [] as string[],
+  active: true,
+  updatedAt: sample.time,
+} as const;
+const serviceDetail = {
+  serviceId,
+  category: "plumbing",
+  name: "Leak repair",
+  pricingType: "hourly",
+  hourlyRateCents: 9500,
+  calloutFeeCents: 9500,
+  active: true,
+  updatedAt: sample.time,
+} as const;
 const productInput = {
   actor: portalActor,
   locationId: sample.locationId,
@@ -325,6 +359,20 @@ export const catalogueQuotesRpcFixtures: RpcFixtures<typeof catalogueQuotesMetho
               active: true,
               updatedAt: sample.time,
             },
+            // What a row shows beside the name: the size, how it is sold and its first photo (D-209).
+            {
+              productId: id(74),
+              locationId: sample.locationId,
+              name: "Plantain",
+              category: "groceries",
+              sizeLabel: "Bunch",
+              unit: "each",
+              priceCents: 399,
+              inStock: false,
+              imageKey,
+              active: true,
+              updatedAt: sample.time,
+            },
           ],
           nextCursor: "c2",
         },
@@ -380,6 +428,156 @@ export const catalogueQuotesRpcFixtures: RpcFixtures<typeof catalogueQuotesMetho
           ],
         },
         {},
+      ],
+    },
+  },
+  getVendorProduct: {
+    input: {
+      valid: [{ actor: portalActor, productId: sample.productId }],
+      invalid: [
+        { productId: sample.productId },
+        { actor: portalActor },
+        // The store comes from the session only.
+        { actor: portalActor, productId: sample.productId, vendorId: sample.vendorId },
+      ],
+    },
+    output: {
+      valid: [
+        productDetail,
+        {
+          ...productDetail,
+          description: "Ground melon seed",
+          brand: "Ola",
+          sizeLabel: "500 g",
+          unit: "bag",
+          salePriceCents: 649,
+          saleStartsAt: sample.time,
+          saleEndsAt: sample.later,
+          stockQty: 12,
+          imageKeys: [imageKey],
+        },
+      ],
+      invalid: [
+        { ...productDetail, taxCategory: undefined },
+        { ...productDetail, imageKeys: undefined },
+        { ...productDetail, priceCents: 0 },
+      ],
+    },
+  },
+  getVendorService: {
+    input: {
+      valid: [{ actor: portalActor, serviceId }],
+      invalid: [{ serviceId }, { actor: portalActor, serviceId, vendorId: sample.vendorId }],
+    },
+    output: {
+      valid: [
+        serviceDetail,
+        {
+          ...serviceDetail,
+          description: "Taps, joints and burst pipes",
+          minHours: 1.5,
+          emergencyCalloutFeeCents: 15000,
+          afterHoursMultiplierBps: 15000,
+        },
+      ],
+      invalid: [
+        { ...serviceDetail, pricingType: "barter" },
+        { ...serviceDetail, afterHoursMultiplierBps: 9000 },
+      ],
+    },
+  },
+  setProductStock: {
+    input: {
+      valid: [
+        {
+          actor: { ...portalActor, role: "staff" },
+          productId: sample.productId,
+          inStock: false,
+          idempotencyKey: key,
+        },
+      ],
+      invalid: [
+        { actor: portalActor, productId: sample.productId, inStock: false },
+        { actor: portalActor, productId: sample.productId, inStock: "no", idempotencyKey: key },
+        // Stock only: never a price or any other field through this door.
+        {
+          actor: portalActor,
+          productId: sample.productId,
+          inStock: true,
+          priceCents: 1,
+          idempotencyKey: key,
+        },
+      ],
+    },
+    output: {
+      valid: [{ productId: sample.productId, inStock: false }],
+      invalid: [{ productId: sample.productId }, { inStock: true }],
+    },
+  },
+  uploadProductImage: {
+    input: {
+      valid: [
+        photo,
+        { ...photo, contentType: "image/png", contentBase64: PNG },
+        { ...photo, contentType: "image/webp", contentBase64: WEBP },
+        // Exactly 10,000,000 bytes.
+        { ...photo, contentBase64: `/9j/${"A".repeat(13_333_328)}AA==` },
+      ],
+      invalid: [
+        // Not on the list, whatever the bytes: a drawing that can carry a script, a GIF, a PDF.
+        { ...photo, contentType: "image/svg+xml", contentBase64: "PHN2Zz48L3N2Zz4=" },
+        { ...photo, contentType: "image/gif", contentBase64: "R0lGODlhAQABAA==" },
+        { ...photo, contentType: "application/pdf", contentBase64: "JVBERi0xLjcKJXRlc3QK" },
+        // Declared a JPEG, the bytes are a PNG or a page of HTML: the first bytes decide.
+        { ...photo, contentBase64: PNG },
+        { ...photo, contentBase64: "PGh0bWw+PHNjcmlwdD4=" },
+        // RIFF, but a WAV sound and not a WebP picture.
+        { ...photo, contentType: "image/webp", contentBase64: "UklGRiQAAABXQVZFZm10IA==" },
+        // Not base64, empty, and over 10 MB once decoded.
+        { ...photo, contentBase64: "/9j/!!!!" },
+        { ...photo, contentBase64: "" },
+        { ...photo, contentBase64: `/9j/${"A".repeat(13_333_336)}` },
+        // The key is the service's to make, and the store the session's.
+        { ...photo, imageKey },
+        { ...photo, vendorId: sample.vendorId },
+        { ...photo, idempotencyKey: undefined },
+      ],
+    },
+    output: {
+      valid: [
+        { productId: sample.productId, imageKey, imageKeys: [imageKey] },
+        // A retry, once the photo was taken off the listing.
+        { productId: sample.productId, imageKey, imageKeys: [] },
+      ],
+      invalid: [{ productId: sample.productId, imageKey }],
+    },
+  },
+  getProductImages: {
+    input: {
+      valid: [
+        {
+          actor: { ...portalActor, role: "staff" },
+          images: [{ productId: sample.productId, imageKey }],
+        },
+      ],
+      invalid: [
+        { actor: portalActor, images: [] },
+        // A key alone does not say whose photo it is.
+        { actor: portalActor, images: [{ imageKey }] },
+        {
+          actor: portalActor,
+          images: Array.from({ length: 21 }, () => ({ productId: sample.productId, imageKey })),
+        },
+      ],
+    },
+    output: {
+      valid: [
+        { items: [{ imageKey, contentType: "image/jpeg", contentBase64: JPEG }] },
+        { items: [] },
+      ],
+      invalid: [
+        { items: [{ imageKey, contentType: "image/svg+xml", contentBase64: JPEG }] },
+        { items: [{ imageKey, contentType: "image/jpeg", contentBase64: "<svg>" }] },
       ],
     },
   },

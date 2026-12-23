@@ -4,7 +4,7 @@ import { buildEnvelope, createRpcClient } from "@heydovo/sdk";
 import { createFake, fakeError } from "@heydovo/sdk/testing";
 import type { z } from "zod";
 
-import type { Deps, Embedder } from "../src/deps";
+import type { Deps, Embedder, PhotoStorage, Pictures } from "../src/deps";
 import { createHandlers } from "../src/handlers";
 import { uuidv7 } from "../src/lib/ids";
 import { createLogger } from "../src/lib/logger";
@@ -30,6 +30,8 @@ export const HOME = { lat: 49.8951, lng: -97.1384 };
 export interface FakeVendor {
   vendorId: string;
   locationId: string;
+  /** Its other locations (getVendor's profile lists them all). */
+  otherLocationIds?: string[];
   kind: "product" | "service";
   distanceM: number;
   name?: string;
@@ -69,6 +71,82 @@ export function fakeEmbedder(
   return self;
 }
 
+/** A location of a store as vendor-service's profile lists it. */
+const profileLocation = (locationId: string) => ({
+  locationId,
+  address: {
+    line1: "1 Main St",
+    city: "Winnipeg",
+    province: "MB" as const,
+    postalCode: "R3C 1A1",
+    country: "CA" as const,
+  },
+  point: HOME,
+  timezone: "America/Winnipeg",
+  pickupEnabled: true,
+  deliveryEnabled: true,
+  selfDeliveryEnabled: false,
+  deliveryRadiusM: 8000,
+  pickupHoldMinutes: 1440,
+  paused: false,
+  hours: [],
+  closures: [],
+});
+
+/**
+ * The picture service in memory: "re-encoded" is a JPEG's first bytes and a mark naming the size
+ * and what it was made from, so a test can tell the new copies from the bytes sent.
+ * test/adapters.test.ts runs the real adapter against the local Cloudflare Images simulator.
+ */
+export function fakePictures() {
+  const mark = (size: string, from: Uint8Array) =>
+    Uint8Array.from([
+      0xff,
+      0xd8,
+      0xff,
+      ...new TextEncoder().encode(`${size}:${String(from.byteLength)}`),
+    ]);
+  const self = {
+    calls: 0,
+    unreadable: false,
+    fail: undefined as Error | undefined,
+    /** Runs while a photo is being encoded: something else happening meanwhile. */
+    during: undefined as (() => unknown) | undefined,
+    async encode(bytes: Uint8Array) {
+      self.calls += 1;
+      await self.during?.();
+      if (self.fail !== undefined) throw self.fail;
+      if (self.unreadable) return undefined;
+      return { large: mark("large", bytes), small: mark("small", bytes) };
+    },
+  };
+  return self satisfies Pictures;
+}
+
+/** The private bucket in memory. */
+export function fakePhotos() {
+  const files = new Map<string, Uint8Array>();
+  const self = {
+    files,
+    /** Throws on a put or a delete of a key that matches. */
+    failOn: undefined as RegExp | undefined,
+    put(key: string, bytes: Uint8Array) {
+      if (self.failOn?.test(key) === true) return Promise.reject(new Error("bucket down"));
+      files.set(key, bytes);
+      return Promise.resolve();
+    },
+    get: (key: string) => Promise.resolve(files.get(key)),
+    delete(keys: readonly string[]) {
+      if (keys.some((k) => self.failOn?.test(k) === true)) {
+        return Promise.reject(new Error("bucket down"));
+      }
+      for (const k of keys) files.delete(k);
+      return Promise.resolve();
+    },
+  };
+  return self satisfies PhotoStorage;
+}
+
 /** Everything the handlers need, in memory, with vendor-service as packages/sdk's typed fake. */
 export function setup(options: { embedder?: Embedder } = {}) {
   let clock = START;
@@ -76,6 +154,8 @@ export function setup(options: { embedder?: Embedder } = {}) {
   const memory = createMemoryStore(now);
   const lines: string[] = [];
   const vendors: FakeVendor[] = [];
+  const pictures = fakePictures();
+  const photos = fakePhotos();
   const fake = createFake(vendorServiceMethods, {
     listCandidates: (input) => ({
       items: vendors
@@ -97,7 +177,7 @@ export function setup(options: { embedder?: Embedder } = {}) {
         ...(v.ratingAvg === undefined ? {} : { ratingAvg: v.ratingAvg }),
         ...(v.acceptRate === undefined ? {} : { acceptRate: v.acceptRate }),
         ...(v.onTimeRate === undefined ? {} : { onTimeRate: v.onTimeRate }),
-        locations: [],
+        locations: [v.locationId, ...(v.otherLocationIds ?? [])].map(profileLocation),
         documents: [],
         createdAt: new Date(START - 100 * DAY).toISOString(),
       };
@@ -134,6 +214,8 @@ export function setup(options: { embedder?: Embedder } = {}) {
       sleep: () => Promise.resolve(),
     }),
     embedder: options.embedder,
+    pictures,
+    photos,
   };
   const h = createHandlers(deps);
 
@@ -178,6 +260,8 @@ export function setup(options: { embedder?: Embedder } = {}) {
     lines,
     vendors,
     fake,
+    pictures,
+    photos,
     addVendor,
     actorOf,
     now,

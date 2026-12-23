@@ -109,7 +109,7 @@ export const base64Size = (text: string): number =>
  * Standard base64 with padding, at most a 10 MB file. One character class and a length check, never
  * a repeated group: V8 runs out of stack matching a group over a 13 MB string.
  */
-const DocumentBase64 = z
+export const DocumentBase64 = z
   .string()
   .min(4)
   .max(DOCUMENT_MAX_BASE64)

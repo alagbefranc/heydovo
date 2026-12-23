@@ -6,7 +6,7 @@
   // only (made-up ids); staging's ids are listed in infra/bindings/allow-list.json.
   // Bound: vendor-service's CatalogueApi (listCandidates, getVendor, getAvailability). Not bound yet
   // (each its own change): delivery-service, the inbox queue's consumer and the outbox publisher,
-  // the product-images bucket and AI Gateway for embeddings (the model is [CONFIRM]).
+  // and AI Gateway for embeddings (the model is [CONFIRM]).
   "name": "heydovo-catalogue-quotes-service",
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
@@ -40,6 +40,9 @@
       "entrypoint": "CatalogueApi",
     },
   ],
+  // Product photos (D-209): the private bucket, and Cloudflare Images to re-encode what a vendor sends.
+  "r2_buckets": [{ "binding": "PRODUCT_IMAGES", "bucket_name": "local-product-images" }],
+  "images": { "binding": "IMAGES" },
   "env": {
     "staging": {
       "name": "heydovo-catalogue-quotes-service-staging",
@@ -60,6 +63,10 @@
           "entrypoint": "CatalogueApi",
         },
       ],
+      "r2_buckets": [
+        { "binding": "PRODUCT_IMAGES", "bucket_name": "heydovo-staging-product-images" },
+      ],
+      "images": { "binding": "IMAGES" },
     },
   },
 }

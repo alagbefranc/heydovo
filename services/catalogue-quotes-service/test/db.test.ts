@@ -36,7 +36,7 @@ const STATEMENTS = Object.entries(db as Record<string, unknown>).filter(
 
 describe("the data module", () => {
   it("pgTAP 25 runs every statement verbatim as svc_catalogue_app", () => {
-    expect(STATEMENTS.length).toBe(40);
+    expect(STATEMENTS.length).toBe(41);
     for (const [name, sql] of STATEMENTS) {
       expect(pgtap.includes(`$sql$${sql}$sql$`), name).toBe(true);
     }

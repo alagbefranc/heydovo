@@ -32,7 +32,10 @@ export interface MemoryState {
   weights: Map<string, { version: number; weights: unknown; emergencyWeights?: unknown }>;
   embeddings: Map<string, { model: string; vector: number[] }>;
   jobs: { id: string; entity: Entity; entityId: string; requestedAt: number; nextAt: number }[];
-  keyed: Map<string, KeyedRow & { userId?: string | undefined; at: number }>;
+  keyed: Map<
+    string,
+    KeyedRow & { userId?: string | undefined; vendorId?: string | undefined; at: number }
+  >;
   events: Envelope[];
   seen: Map<string, number>;
 }
@@ -328,8 +331,18 @@ export function createMemoryStore(now: () => number) {
     },
     putKeyed: (method, key, owner, row) => {
       if (s.keyed.has(`${method}:${key}`)) throw refuse("IDEMPOTENCY_KEY_REUSED");
-      s.keyed.set(`${method}:${key}`, { ...copy(row), userId: owner.userId, at: now() });
+      s.keyed.set(`${method}:${key}`, {
+        ...copy(row),
+        userId: owner.userId,
+        vendorId: owner.vendorId,
+        at: now(),
+      });
     },
+    keyedSince: (method, vendorId, after) =>
+      [...s.keyed].filter(
+        ([k, row]) =>
+          k.startsWith(`${method}:`) && row.vendorId === vendorId && row.at > after.getTime(),
+      ).length,
     pruneKeyed: (before) => {
       const n = s.keyed.size;
       for (const [k, v] of s.keyed) if (v.at < before.getTime()) s.keyed.delete(k);

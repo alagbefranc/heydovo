@@ -1,6 +1,7 @@
 import type { RpcStub } from "@heydovo/sdk";
 import { WorkerEntrypoint } from "cloudflare:workers";
 
+import { cloudflarePictures, r2Photos } from "./adapters";
 import { Config } from "./config";
 import { hyperdriveConnect, postgresStore } from "./db";
 import { vendorsFrom } from "./deps";
@@ -26,7 +27,8 @@ import { createLogger } from "./lib/logger";
  * - OrderBookingApi (order-booking-service): getProducts, getService (D-138)
  * - AdminApi (admin-service): getRankingWeights
  * - VendorPortalApi (api-gateway, WEB_ENTRYPOINT): upsertProduct, bulkUpload, upsertService,
- *   listVendorProducts, listVendorServices, submitQuote
+ *   listVendorProducts, listVendorServices, getVendorProduct, getVendorService, setProductStock,
+ *   uploadProductImage, getProductImages, submitQuote
  * This service is not guarded in infra/bindings/allow-list.json (owner question): until it is,
  * the entrypoint names are the contract between callers and this Worker.
  * The default export answers `GET /health`, runs the scheduled jobs and takes consumed events
@@ -59,6 +61,8 @@ function handlersFor(env: Env): Handlers {
       createLogger({ service: config.SERVICE_NAME, correlationId, level: config.LOG_LEVEL }),
     vendors: vendorsFrom(env.VENDOR_SERVICE as unknown as RpcStub),
     embedder: undefined,
+    pictures: cloudflarePictures(env.IMAGES),
+    photos: r2Photos(env.PRODUCT_IMAGES),
   });
   handlersCache.set(env, handlers);
   return handlers;
@@ -132,6 +136,26 @@ export class VendorPortalApi extends WorkerEntrypoint<Env> {
 
   async listVendorServices(input: unknown, meta: unknown): Promise<unknown> {
     return handlersFor(this.env).listVendorServices(input, meta);
+  }
+
+  async getVendorProduct(input: unknown, meta: unknown): Promise<unknown> {
+    return handlersFor(this.env).getVendorProduct(input, meta);
+  }
+
+  async getVendorService(input: unknown, meta: unknown): Promise<unknown> {
+    return handlersFor(this.env).getVendorService(input, meta);
+  }
+
+  async setProductStock(input: unknown, meta: unknown): Promise<unknown> {
+    return handlersFor(this.env).setProductStock(input, meta);
+  }
+
+  async uploadProductImage(input: unknown, meta: unknown): Promise<unknown> {
+    return handlersFor(this.env).uploadProductImage(input, meta);
+  }
+
+  async getProductImages(input: unknown, meta: unknown): Promise<unknown> {
+    return handlersFor(this.env).getProductImages(input, meta);
   }
 
   async submitQuote(input: unknown, meta: unknown): Promise<unknown> {

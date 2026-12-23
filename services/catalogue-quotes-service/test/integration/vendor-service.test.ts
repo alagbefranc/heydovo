@@ -5,6 +5,7 @@ import { describe, expect, inject, it } from "vitest";
 
 import worker from "../../src/index";
 import { uuidv7 } from "../../src/lib/ids";
+import { PHONE_JPEG } from "../pictures";
 import type { Integration } from "./global-setup";
 
 /**
@@ -130,6 +131,107 @@ describe.skipIf(setup.skip !== undefined)(
       expect(await only("ofada")).toEqual([rice.productId]);
       expect(await only("old")).toEqual([]);
       expect(await only("yellow")).toEqual([]);
+    });
+
+    it("D-209: an owner whose staff record names no location adds, lists and reads a product; another store's location is NOT_FOUND (real getVendor)", async () => {
+      const actor = owner(ids.storeVendorId, []);
+      const { productId } = await list(ids.storeVendorId, ids.storeLocationId, {
+        actor,
+        name: "Plantain chips",
+        sizeLabel: "200 g",
+      });
+      const page = (await call("VendorPortalApi", "listVendorProducts", { actor })) as {
+        items: { productId: string; sizeLabel?: string }[];
+      };
+      expect(page.items.find((i) => i.productId === productId)).toMatchObject({
+        sizeLabel: "200 g",
+      });
+      await expect(
+        call("VendorPortalApi", "getVendorProduct", { actor, productId }),
+      ).resolves.toMatchObject({
+        productId,
+        locationId: ids.storeLocationId,
+        name: "Plantain chips",
+        taxCategory: "basic_grocery",
+        imageKeys: [],
+      });
+      await expect(
+        list(ids.storeVendorId, ids.farLocationId, { actor, name: "Elsewhere" }),
+      ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    });
+
+    it("D-209: a staff member marks a product sold out and back, under RLS; the customer's search follows", async () => {
+      const { productId } = await list(ids.storeVendorId, ids.storeLocationId, {
+        name: "Zobo drink",
+        stockQty: 0,
+      });
+      const staff = { ...owner(ids.storeVendorId, [ids.storeLocationId]), role: "staff" };
+      const set = (inStock: boolean) =>
+        call("VendorPortalApi", "setProductStock", {
+          actor: staff,
+          productId,
+          inStock,
+          idempotencyKey: `it-${uuidv7()}`,
+        });
+      const live = async () =>
+        (
+          (await call("OrderBookingApi", "getProducts", { ids: [productId] })) as {
+            items: Record<string, unknown>[];
+          }
+        ).items[0];
+      await expect(set(false)).resolves.toEqual({ productId, inStock: false });
+      expect(await live()).toMatchObject({ inStock: false, stockQty: 0 });
+      await expect(set(true)).resolves.toEqual({ productId, inStock: true });
+      expect(await live()).toMatchObject({ inStock: true });
+      expect(await live()).not.toHaveProperty("stockQty");
+      await expect(
+        call("VendorPortalApi", "getVendorProduct", { actor: staff, productId }),
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    });
+
+    it("D-209: a photo through the real bindings: re-encoded, kept in the bucket, read back small, removed with the listing's change", async () => {
+      const actor = owner(ids.storeVendorId, []);
+      const { productId } = await list(ids.storeVendorId, ids.storeLocationId, {
+        name: "Suya spice",
+      });
+      const upload = {
+        actor,
+        productId,
+        contentType: "image/jpeg",
+        contentBase64: PHONE_JPEG,
+        idempotencyKey: `it-${uuidv7()}`,
+      };
+      const added = (await call("VendorPortalApi", "uploadProductImage", upload)) as {
+        imageKey: string;
+        imageKeys: string[];
+      };
+      await expect(call("VendorPortalApi", "uploadProductImage", upload)).resolves.toEqual(added);
+      const folder = `vendors/${ids.storeVendorId}/products/${productId}/`;
+      const files = async () =>
+        (await env.PRODUCT_IMAGES.list({ prefix: folder })).objects.map((o) => o.key);
+      expect(await files()).toHaveLength(2);
+      const kept = await (await env.PRODUCT_IMAGES.get(added.imageKey))?.text();
+      expect(kept).not.toContain("SecretCam");
+      const shown = (await call("VendorPortalApi", "getProductImages", {
+        actor,
+        images: [{ productId, imageKey: added.imageKey }],
+      })) as { items: { imageKey: string; contentBase64: string }[] };
+      expect(shown.items).toHaveLength(1);
+      expect(shown.items[0]?.contentBase64.startsWith("/9j/")).toBe(true);
+
+      const listing = (await call("VendorPortalApi", "getVendorProduct", {
+        actor,
+        productId,
+      })) as Record<string, unknown>;
+      expect(listing["imageKeys"]).toEqual([added.imageKey]);
+      const { updatedAt: _at, ...fields } = listing;
+      await call("VendorPortalApi", "upsertProduct", {
+        actor,
+        ...fields,
+        imageKeys: [],
+        idempotencyKey: `it-${uuidv7()}`,
+      });
+      expect(await files()).toEqual([]);
     });
 
     it("searchProducts where no vendor serves the point is NOT_SERVED (real listCandidates)", async () => {
