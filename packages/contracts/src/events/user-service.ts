@@ -55,6 +55,7 @@ export const userServiceEvents = defineEvents({
       "delivery-service",
       "reviews-disputes-service",
       "mcp-connector-service",
+      "catalogue-quotes-service",
     ],
     data: z.object({
       userId: Uuid,

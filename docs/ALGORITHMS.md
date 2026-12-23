@@ -437,6 +437,7 @@ A refund always goes back to where the money came from (the card that paid; neve
 | order-booking | names and address snapshots, once the dispute and chargeback windows have passed | order, amounts and status history under the user id only (financial records) |
 | wallet-payments | the Vault: saved-card details (brand, last 4, expiry, default) and Stripe's references, and the saved cards at Stripe (D-089) | ledger and payment records (financial records); Dovo Points history kept only as far as the accounting records require, with nothing that identifies the person (D-091 item 5) [CONFIRM lawyer] |
 | delivery | drop-off snapshots and courier notes | delivery id, fee, status |
+| catalogue-quotes | quote request descriptions, photo keys and the stores' notes, and keyed answers (D-212) | the quote's amount, dates and status (one still open ends as expired), under the user id only; that the account is closed (user id and time), so nothing is put back |
 | reviews-disputes | the link between a review and its author (the text stays, shown as from a former customer, unless it holds personal data); dispute messages | dispute outcome |
 | notification | log entries, push subscriptions, email address | nothing |
 | mcp-connector | linked clients and tokens, revoked at once | nothing |

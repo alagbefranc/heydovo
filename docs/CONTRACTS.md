@@ -46,7 +46,7 @@ Change the schema first, version it, and keep old versions working until every c
 | messaging.opted_in | messaging-gateway | user-service, notification | phoneE164, keyword |
 | security.secret_exposed | messaging-gateway | auth-security, agent | phoneE164 or bsuid, kind (pin, otp, card) |
 | handoff.requested / handoff.ended | agent-orchestrator | admin-service, notification | userId, reason, conversationId |
-| user.registered / user.updated / user.verified / user.closed | user-service | agent, analytics, notification | userId, changedFields |
+| user.registered / user.updated / user.verified / user.closed | user-service | agent, analytics, notification; `user.closed` also every other service that holds personal data (docs/ALGORITHMS.md §22; catalogue since D-212) | userId, changedFields |
 | user.whatsapp_linked | user-service | notification | userId, linkedAt: a WhatsApp identity linked to an account that already held the number, with its PIN; notification-service texts the account's number an alert with a `not_me` link (D-106) |
 | consent.changed | user-service | notification, analytics | userId, kind, granted, version |
 | auth.phone_verified | auth-security | user-service | userId, phoneE164, holderUserId? (the account that holds the number, whose PIN was verified too: only then, and only while it still holds the number, is a WhatsApp identity linked to it, D-106) |
@@ -465,3 +465,11 @@ Additive, backward compatible, v1 drafts: five new methods, four optional fields
 - notification-service: `sendClientLink` is a stub that answers UNAVAILABLE, on no entrypoint.
 - user-service, vendor-service and delivery-service have no `McpApi` yet. The plain `listAddresses`, `getPickupLocation`, `getAvailability` and `quote` serve their other callers as before.
 - Then mcp-connector-service, which calls them, and apps/secure-pages, which shows `clientLink` and posts the result when it builds the `muse_link` page.
+
+## Changes for D-212 (the catalogue erases a closed account's quote requests; in packages/contracts, 2026-12-23)
+Additive, backward compatible, v1 drafts: two lists gain one service; no event, field, method or error code added or changed. REVIEW.md regenerated (contract.lock.json does not change: it locks shapes).
+
+- `user.closed` gains catalogue-quotes-service as a consumer.
+- `privacy.erasure_completed` gains catalogue-quotes-service as a producer.
+
+**Producers and consumers:** catalogue-quotes-service takes `user.closed` on its inbox, erases the user's quote requests (descriptions, photo keys, the vendors' notes, keyed answers; quotes still open end with no `quote.expired`) and answers in the same transaction. From then on `createQuoteRequest` answers NOT_FOUND, already on its list, for that user. user-service waits for one answer from every consumer of `user.closed`, a list it reads from the contract, so once it is deployed with this contract an open delete request completes only when the catalogue has answered too. user-service has no outbox publisher yet, so nothing delivers `user.closed` until it does (docs/PENDING.md).

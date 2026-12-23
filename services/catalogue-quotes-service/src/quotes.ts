@@ -3,6 +3,7 @@ import { catalogueQuotesEvents } from "@heydovo/contracts";
 import type { z } from "zod";
 
 import {
+  closingLock,
   emit,
   keyedWrite,
   mayWrite,
@@ -64,6 +65,10 @@ export async function createQuoteRequest(
     method: "createQuoteRequest",
     input,
     work: async (tx) => {
+      // Nothing is kept for a closed account (§22), whichever commits first (`closingLock`): a
+      // request on its way as the account closed, or an old one tried again.
+      await tx.lockKey(...closingLock(input.userId));
+      if (await tx.userClosed(input.userId)) throw refuse("NOT_FOUND");
       const status = await tx.vendorStatus(input.vendorId);
       if (status === undefined) throw refuse("NOT_FOUND");
       if (status === "paused" || status === "closed") throw refuse("VENDOR_CLOSED");
