@@ -21,7 +21,7 @@ import { depsFor } from "./wiring";
  * AdminPortalApi (api-gateway, packages/contracts WEB_ENTRYPOINT["admin-portal"]) is the one
  * entrypoint: exactly the contract's methods, each with the verified staff `actor` the gateway
  * builds (docs/AUTH.md §6). The default export answers `GET /health`, runs the jobs, and takes the
- * consumed events (`queue`, no queue bound yet); no route.
+ * consumed events (`queue`: its inbox and two private lanes); no route.
  */
 export class AdminPortalApi extends WorkerEntrypoint<Env> {
   async listReviewItems(input: unknown, meta: unknown): Promise<unknown> {
@@ -62,8 +62,7 @@ export default {
   /**
    * Our inbox and the two private lanes (D-058). Processed or a duplicate is acknowledged; anything
    * else (on the wrong queue, malformed, a database that is down) is retried, and after the
-   * queue's retries ends in the dead-letter queue. No body is logged. shortcut: no consumer queue
-   * is bound in wrangler.jsonc yet (CLAUDE.md, Open items).
+   * queue's retries ends in the dead-letter queue. No body is logged.
    */
   async queue(batch, env): Promise<void> {
     const log = createLogger({ service: serviceNameOf(env), correlationId: uuidv7() });
