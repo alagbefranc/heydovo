@@ -15,8 +15,8 @@ Last updated: 2026-12-06. Staging: https://www-staging.heydovo.com.
 
 ### Email and alerts (Cloudflare dashboard)
 
-- [ ] Make sure these six Email Routing forwards to your inbox exist: `admin@`, `ops@`, `support@`, `privacy@` and `vendors@` (D-060, D-062, D-063), plus the new `security@heydovo.com` (D-067). Email → Email Routing → Routing rules; your inbox must be a verified destination address.
-- [ ] Set the Worker secret `ALERT_TO` on `heydovo-ops-monitor-staging` to your inbox, the one verified in Email Routing (Workers & Pages → the Worker → Settings → Variables and Secrets → type Secret). Then tell Claude, who sends one test alert (D-064). **Until then the monitor checks and sends nothing**: it has failed every run since its first deploy (2026-12-01; found 2026-12-23, D-213). Five messaging-gateway alerts from 4 to 21 December wait and go out within about 5 minutes of setting it; the first expires 2027-01-03 02:41 UTC.
+- [x] The six Email Routing forwards exist (made by Claude with your yes, 2026-12-23): `admin@`, `ops@`, `support@`, `privacy@`, `vendors@` and `security@` go to the verified inbox `dev@` forwards to (D-060, D-062, D-063, D-067). `infra/terraform/modules/platform/email.tf` still lists them without `security` (documentation only).
+- [x] `ALERT_TO` is set on `heydovo-ops-monitor-staging` (2026-12-23, D-064): the five alerts that had waited were delivered the same evening. Production needs its own when it exists.
 
 ### Admin sign-in
 
@@ -48,7 +48,8 @@ A merge to the default branch that touches either service runs "Deploy staging",
 
 ### Telnyx drift check live checks (step 8 slice 5, D-118)
 
-- [ ] After the deploy: the first compare finds no drift (the live STOP/START texts and keywords were compared with the repository on 2026-12-03 and match) and sends no email.
+- [x] After the deploy: the first compare that could reach Telnyx (2026-12-04 03:01 UTC) was clean. The deploy before it had failed every read and wrote the alert that was only sent on 2026-12-23.
+- [ ] Claude, after both D-218 deploys: `messaging-gateway:last_clean_check` in the staging OPS_KV moves every 5 minutes (read only).
 - [ ] Confirm with a harmless change on heydovo-staging only (e.g. turn AI opt-out detection on in the portal): an email arrives within about 10 minutes saying it was put back, and the setting is off again.
 - [ ] [CONFIRM] Telnyx accepts `webhook_failover_url: null`.
 - [x] An audit entry's `changes[].field` and whether Telnyx logs our own PATCH: answered by the live test of 2026-12-04 (`/audit_events` did not show API changes; the 2 entries on our resources had an empty `changes`). The audit poll is removed; the full compare runs every 5 minutes (D-121).

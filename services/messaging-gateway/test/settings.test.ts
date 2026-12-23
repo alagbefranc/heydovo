@@ -423,13 +423,11 @@ describe("compare and re-apply", () => {
     });
   });
 
-  it("at most one failure email per UTC day, whatever the failed settings; the next day emails again", async () => {
-    const s = setup({
-      fail: (method, path) => (method === "GET" && path === NUMBER_PATH ? 503 : undefined),
-    });
+  it("a setting that cannot be put back: emailed at once, at most once per UTC day whatever the settings; the next day emails again", async () => {
+    const s = setup();
+    s.live.rules[STOP_ID] = undefined;
     await compareAndReapply(s.deps);
-    await compareAndReapply(s.deps);
-    expect(s.alerts).toEqual([{ kind: "reapply_failed", settings: ["number"] }]);
+    expect(s.alerts).toEqual([{ kind: "reapply_failed", settings: ["autoresp.stop"] }]);
     s.live.rules[START_ID] = undefined;
     await compareAndReapply(s.deps);
     expect(s.alerts).toHaveLength(1);
@@ -447,14 +445,11 @@ describe("compare and re-apply", () => {
   });
 
   it("a failed kill switch has its own daily email: an earlier failure that day does not silence it", async () => {
-    const options = {
-      flagFails: false,
-      fail: (method: string, path: string): Failure =>
-        method === "GET" && path === NUMBER_PATH ? 503 : undefined,
-    };
+    const options = { flagFails: false };
     const s = setup(options);
+    s.live.rules[START_ID] = undefined;
     await compareAndReapply(s.deps);
-    expect(s.alerts).toEqual([{ kind: "reapply_failed", settings: ["number"] }]);
+    expect(s.alerts).toEqual([{ kind: "reapply_failed", settings: ["autoresp.start"] }]);
     options.flagFails = true;
     s.live.profile.webhook_url = "https://attacker.example/hook";
     await compareAndReapply(s.deps);
@@ -525,7 +520,6 @@ describe("compare and re-apply", () => {
     expect(s.alerts).toEqual([
       { kind: "kill_switch_on", reason: "number_moved" },
       { kind: "drift_reapplied", settings: ["number.messaging_profile_id"] },
-      { kind: "reapply_failed", settings: ["autoresp.stop"] },
     ]);
   });
 
@@ -604,10 +598,13 @@ describe("the 5-minute run (full compare, kill-switch alert; D-121)", () => {
       await runDriftCheck(s.deps);
       await runDriftCheck(s.deps);
       expect(s.state.killSwitch).toBe(false);
-      expect(s.alerts).toEqual([{ kind: "reapply_failed", settings: ["profile"] }]);
+      expect(s.alerts).toEqual([]);
       await runDriftCheck(s.deps);
       expect(s.state.killSwitch).toBe(true);
-      expect(s.alerts).toContainEqual({ kind: "kill_switch_on", reason: "profile_unreadable" });
+      expect(s.alerts).toEqual([
+        { kind: "kill_switch_on", reason: "profile_unreadable" },
+        { kind: "reapply_failed", settings: ["profile"], unread: true },
+      ]);
     }
   });
 
@@ -616,7 +613,7 @@ describe("the 5-minute run (full compare, kill-switch alert; D-121)", () => {
       const s = setup({ fail: profileFails(failure) });
       for (let run = 0; run < 5; run += 1) await runDriftCheck(s.deps);
       expect(s.state.killSwitch).toBe(false);
-      expect(s.alerts).toEqual([{ kind: "reapply_failed", settings: ["profile"] }]);
+      expect(s.alerts).toEqual([{ kind: "reapply_failed", settings: ["profile"], unread: true }]);
     }
   });
 
@@ -647,6 +644,215 @@ describe("the 5-minute run (full compare, kill-switch alert; D-121)", () => {
   });
 });
 
+/** One bad check in the runs below: the reads that got no answer (a 10 s timeout). */
+const EVERY_READ = ["profile", "autoresp.stop", "autoresp.start", "autoresp.list", "number"];
+const READ_PATHS: Record<string, string> = {
+  profile: PROFILE_PATH,
+  "autoresp.stop": `${RULES_PATH}/${STOP_ID}`,
+  "autoresp.start": `${RULES_PATH}/${START_ID}`,
+  "autoresp.list": RULES_PATH,
+  number: NUMBER_PATH,
+};
+
+describe("a failed read is emailed after 3 checks in a row (owner, 2026-12-23)", () => {
+  /** Runs one check per entry, 5 minutes apart from `from`: the settings whose read fails in it. */
+  function checks(from = "2026-12-04T02:41:00Z") {
+    const unanswered: { settings: string[]; status: Failure } = { settings: [], status: "throw" };
+    const s = setup({
+      fail: (method, path) =>
+        method === "GET" && unanswered.settings.some((name) => READ_PATHS[name] === path)
+          ? unanswered.status
+          : undefined,
+    });
+    let at = Date.parse(from) - 300_000;
+    s.deps.now = () => at;
+    const run = async (settings: string[], status: Failure = "throw") => {
+      at += 300_000;
+      Object.assign(unanswered, { settings, status });
+      await runDriftCheck(s.deps);
+    };
+    return { ...s, run };
+  }
+
+  it.each([
+    ["11 December", "2026-12-11T21:46:00Z", EVERY_READ.slice(0, 4)],
+    ["19 December", "2026-12-19T04:46:00Z", ["profile", "autoresp.stop"]],
+    ["21 December", "2026-12-21T11:36:00Z", ["profile"]],
+  ])("%s: one check without answers, then a clean one: no email", async (_day, from, settings) => {
+    const s = checks(from);
+    await s.run(settings);
+    await s.run([]);
+    expect(s.alerts).toEqual([]);
+  });
+
+  it("4 December: every read fails in every check: one email, after the third, naming all five", async () => {
+    const s = checks();
+    await s.run(EVERY_READ);
+    await s.run(EVERY_READ);
+    expect(s.alerts).toEqual([]);
+    await s.run(EVERY_READ);
+    const email = { kind: "reapply_failed", settings: EVERY_READ, unread: true };
+    expect(s.alerts).toEqual([email]);
+    await s.run(EVERY_READ);
+    expect(s.alerts).toEqual([email]);
+  });
+
+  it("counts checks, not settings: a different read failing each time is emailed too", async () => {
+    const s = checks();
+    await s.run(["number"]);
+    await s.run(["autoresp.stop"]);
+    await s.run(["profile"], 503);
+    expect(s.alerts).toEqual([{ kind: "reapply_failed", settings: ["profile"], unread: true }]);
+  });
+
+  it("a check whose reads were all answered starts the count again", async () => {
+    const s = checks();
+    await s.run(["profile"]);
+    await s.run(["profile"]);
+    await s.run([]);
+    await s.run(["profile"]);
+    await s.run(["profile"]);
+    expect(s.alerts).toEqual([]);
+    await s.run(["profile"]);
+    expect(s.alerts).toHaveLength(1);
+  });
+
+  it("the count runs over UTC midnight, and reads still failing the next day are emailed again", async () => {
+    const s = checks("2026-12-04T23:50:00Z");
+    await s.run(["profile"]);
+    await s.run(["profile"]);
+    await s.run(["profile"]); // 00:00 on 5 December
+    expect(s.alerts).toHaveLength(1);
+    s.deps.now = () => Date.parse("2026-12-06T00:00:00Z");
+    await runDriftCheck(s.deps);
+    expect(s.alerts).toHaveLength(2);
+  });
+
+  it("a setting that cannot be put back is emailed at once, without the read that failed beside it", async () => {
+    const s = checks();
+    s.live.rules[START_ID] = undefined;
+    await s.run(["profile"]);
+    expect(s.alerts).toEqual([{ kind: "reapply_failed", settings: ["autoresp.start"] }]);
+  });
+
+  it("neither email uses up the other's: a failed write after a read email, and failing reads after a write email", async () => {
+    const readsFirst = checks();
+    for (let n = 0; n < 3; n += 1) await readsFirst.run(["profile"]);
+    readsFirst.live.rules[START_ID] = undefined;
+    await readsFirst.run([]);
+    expect(readsFirst.alerts).toEqual([
+      { kind: "reapply_failed", settings: ["profile"], unread: true },
+      { kind: "reapply_failed", settings: ["autoresp.start"] },
+    ]);
+    const writeFirst = checks();
+    writeFirst.live.rules[START_ID] = undefined;
+    for (let n = 0; n < 3; n += 1) await writeFirst.run(["profile"]);
+    expect(writeFirst.alerts).toEqual([
+      { kind: "reapply_failed", settings: ["autoresp.start"] },
+      { kind: "reapply_failed", settings: ["profile"], unread: true },
+    ]);
+  });
+
+  it("a 404 is an answer (the setting is gone), not a failed read: emailed at once", async () => {
+    for (const [setting, alerts] of [
+      ["profile", [{ kind: "kill_switch_on", reason: "profile_unreadable" }]],
+      ["autoresp.list", []],
+      ["number", []],
+    ] as const) {
+      const s = checks();
+      await s.run([setting], 404);
+      expect(s.alerts).toEqual([...alerts, { kind: "reapply_failed", settings: [setting] }]);
+    }
+  });
+
+  it.each(["get", "put"] as const)(
+    "OPS_KV failing on the count's %s: the first failed read is emailed, never silence",
+    async (operation) => {
+      const s = checks();
+      const { state } = s.deps;
+      const broken = (key: string) => key === "messaging-gateway:read_failures";
+      s.deps.state = {
+        ...state,
+        [operation]: (key: string, value: string, ttl?: number) =>
+          broken(key)
+            ? Promise.reject(new Error("kv down"))
+            : operation === "get"
+              ? state.get(key)
+              : state.put(key, value, ttl),
+      };
+      await s.run(["profile"]);
+      expect(s.alerts).toEqual([{ kind: "reapply_failed", settings: ["profile"], unread: true }]);
+    },
+  );
+
+  it.each(["oops", "-1000", "0.5", "Infinity"])(
+    "a count that is not a whole number of checks (%s) is emailed rather than trusted",
+    async (stored) => {
+      const s = checks();
+      s.kv.set("messaging-gateway:read_failures", stored);
+      await s.run(["profile"]);
+      expect(s.alerts).toHaveLength(1);
+    },
+  );
+
+  it("the count expires after a day, so an old one never lingers", async () => {
+    const s = checks();
+    const ttls: (number | undefined)[] = [];
+    const { state } = s.deps;
+    s.deps.state = {
+      ...state,
+      put: (key, value, ttl) => {
+        if (key === "messaging-gateway:read_failures") ttls.push(ttl);
+        return state.put(key, value, ttl);
+      },
+    };
+    await s.run(["number"]);
+    expect(ttls).toEqual([86_400]);
+  });
+});
+
+describe("the last clean check's time (OPS_KV, read by ops-monitor)", () => {
+  const KEY = "messaging-gateway:last_clean_check";
+
+  it("saved by a check that found every setting right", async () => {
+    const s = setup();
+    await runDriftCheck(s.deps);
+    expect(s.kv.get(KEY)).toBe("2026-12-03T12:05:00.000Z");
+  });
+
+  it("is when the check started: what it read is no newer than that", async () => {
+    const s = setup();
+    let at = NOW;
+    s.deps.now = () => (at += 1000);
+    await runDriftCheck(s.deps);
+    expect(s.kv.get(KEY)).toBe("2026-12-03T12:05:01.000Z");
+  });
+
+  it("kept as it was by a failed read, a setting put back, one that could not be, and writes held for the day", async () => {
+    const before = "2026-12-03T12:00:00.000Z";
+    const day = "messaging-gateway:writes:2026-12-03:autoresp.stop";
+    for (const [change, options] of [
+      [() => undefined, { fail: () => 503 }],
+      [(l: Live) => (l.profile.ai_assistant_id = "assistant-x"), {}],
+      [(l: Live) => (l.rules[START_ID] = undefined), {}],
+      [(l: Live) => Object.assign(l.rules[STOP_ID] ?? {}, { op: "info" }), { kv: { [day]: "4" } }],
+    ] as [(live: Live) => unknown, Parameters<typeof setup>[0]][]) {
+      const s = setup(options);
+      s.kv.set(KEY, before);
+      change(s.live);
+      await runDriftCheck(s.deps);
+      expect(s.kv.get(KEY)).toBe(before);
+    }
+  });
+
+  it("OPS_KV down (no time saved, no count reset) does not fail a clean check", async () => {
+    const s = setup();
+    const down = () => Promise.reject(new Error("kv down"));
+    s.deps.state = { ...s.deps.state, put: down, delete: down };
+    expect(await compareAndReapply(s.deps)).toEqual({ drifted: [], failed: [], ok: true });
+  });
+});
+
 describe("alert records (OPS_KV, read by ops-monitor)", () => {
   const kv = (env as unknown as { OPS_KV: KVNamespace }).OPS_KV;
   const logger = (lines: string[]) =>
@@ -674,6 +880,34 @@ describe("alert records (OPS_KV, read by ops-monitor)", () => {
       at: new Date(NOW).toISOString(),
     });
     expect(await kv.get(KILL_ALERTED_KEY)).not.toBeNull();
+  });
+
+  it("reads that kept failing: the count, the record and its `unread` mark through the real KV", async () => {
+    const s = setup({ fail: (method) => (method === "GET" ? 503 : undefined) });
+    const before = new Set((await kv.list({ prefix: ALERT_PREFIX })).keys.map((k) => k.name));
+    s.deps.state = {
+      get: (key) => kv.get(key),
+      put: (key, value, ttl) => kv.put(key, value, ttl === undefined ? {} : { expirationTtl: ttl }),
+      delete: (key) => kv.delete(key),
+    };
+    s.deps.alert = kvAlerter(kv, () => NOW, logger([]));
+    const written = async () =>
+      (await kv.list({ prefix: ALERT_PREFIX })).keys
+        .map((k) => k.name)
+        .filter((n) => !before.has(n));
+    await compareAndReapply(s.deps);
+    await compareAndReapply(s.deps);
+    expect(await written()).toEqual([]);
+    await compareAndReapply(s.deps);
+    const names = await written();
+    expect(names).toHaveLength(1);
+    expect(JSON.parse((await kv.get(names[0] ?? "")) ?? "{}")).toEqual({
+      source: "messaging-gateway",
+      kind: "reapply_failed",
+      settings: EVERY_READ,
+      unread: true,
+      at: "2026-12-03T12:05:00.000Z",
+    });
   });
 
   it("a KV failure is logged and reported, never thrown", async () => {

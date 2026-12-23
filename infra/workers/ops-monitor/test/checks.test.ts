@@ -497,3 +497,193 @@ describe("sendAlerts (messaging-gateway's records, D-118 item 2)", () => {
     expect(all).not.toContain("oops");
   });
 });
+
+const CLEAN_KEY = "messaging-gateway:last_clean_check";
+
+/** The emails for these records (kind and fields each), with the last clean check's time if any. */
+async function emailsFor(
+  records: Record<string, unknown>[],
+  at: Date,
+  cleanCheck?: string,
+): Promise<{ subject: string; lines: readonly string[] }[]> {
+  const mailer = recordingMailer();
+  const store = alertStore({
+    ...Object.fromEntries(
+      records.map((fields, i) => [`alert:messaging-gateway:000${String(i)}`, record(fields)]),
+    ),
+    ...(cleanCheck === undefined ? {} : { [CLEAN_KEY]: cleanCheck }),
+  });
+  const result = await sendAlerts({ store, mailer, now: at, environment: "staging" });
+  expect(result).toEqual({ sent: records.length, unsent: 0 });
+  return mailer.sent;
+}
+
+const text = (email: { subject: string; lines: readonly string[] } | undefined): string =>
+  [email?.subject, ...(email?.lines ?? [])].join("\n");
+
+describe("a late alert says how old it is", () => {
+  const written = Date.parse("2026-12-04T02:41:00.046Z");
+  const failure = { kind: "reapply_failed", settings: ["number"], at: "2026-12-04T02:41:00.046Z" };
+
+  it.each([
+    [3_600_001, "Late alert, 1 hour old"],
+    [23 * 3_600_000, "Late alert, 23 hours old"],
+    [25 * 3_600_000, "Late alert, 1 day old"],
+    [Date.parse("2026-12-23T19:50:32.000Z") - written, "Late alert, 19 days old"],
+  ])("%d ms after it was written: %s, in the subject and the first line", async (age, words) => {
+    const [email] = await emailsFor([failure], new Date(written + age));
+    expect(email?.subject).toBe(`${words}: Telnyx settings could not be put back: act now`);
+    expect(email?.lines[0]).toContain(words);
+    expect(email?.lines[0]).toContain("2026-12-04T02:41:00.046Z");
+  });
+
+  it("not up to an hour, nor when the record's time is unknown", async () => {
+    for (const [fields, at] of [
+      [failure, new Date(written + 3_600_000)],
+      [{ ...failure, at: "no time" }, new Date(written)],
+    ] as const) {
+      const [email] = await emailsFor([fields], at);
+      expect(email?.subject).toBe("Telnyx settings could not be put back: act now");
+      expect(text(email)).not.toContain("Late alert");
+    }
+  });
+});
+
+describe("a failure alert older than the last clean check is cleared", () => {
+  const later = new Date("2026-12-01T10:00:32Z");
+  const failure = { kind: "reapply_failed", settings: ["profile", "autoresp.stop"] };
+
+  it("says which check found all settings right, and no longer to act now; still sent, naming them", async () => {
+    const [email] = await emailsFor([failure], later, "2026-12-01T09:56:00.000Z");
+    expect(email?.subject).toBe("Cleared: all Telnyx settings found right");
+    expect(email?.lines[0]).toBe(
+      "Cleared: the check at 2026-12-01T09:56:00.000Z found all settings right.",
+    );
+    expect(email?.lines).toContain("- autoresp.stop");
+    expect(text(email)).not.toMatch(/act now|may still be wrong/i);
+  });
+
+  it("a setting that may have been changed: right again, but still asks who changed it", async () => {
+    const [email] = await emailsFor([failure], later, "2026-12-01T09:56:00.000Z");
+    expect(text(email)).toContain("Find who changed it");
+    expect(text(email)).not.toContain("Nothing to do now");
+  });
+
+  it.each([
+    ["missing", undefined],
+    ["older than the alert", "2026-12-01T09:50:00.000Z"],
+    ["the alert's own time", "2026-12-01T09:55:00.000Z"],
+    ["not a time", "oops"],
+    ["in the future", "2026-12-01T10:05:00.000Z"],
+  ])("a clean-check time that is %s: sent as before", async (_what, cleanCheck) => {
+    const [email] = await emailsFor([failure], later, cleanCheck);
+    expect(email?.subject).toBe("Telnyx settings could not be put back: act now");
+    expect(text(email)).toContain("They may still be wrong. Act now");
+    expect(text(email)).not.toContain("Cleared");
+  });
+
+  it("a clean-check time that cannot be read: sent as before", async () => {
+    const store = failingReads(
+      alertStore({
+        "alert:messaging-gateway:0001": record(failure),
+        [CLEAN_KEY]: "2026-12-01T09:56:00.000Z",
+      }),
+      CLEAN_KEY,
+    );
+    const mailer = recordingMailer();
+    expect(await sendAlerts({ store, mailer, now: later, environment: "staging" })).toEqual({
+      sent: 1,
+      unsent: 0,
+    });
+    expect(mailer.sent[0]?.subject).toBe("Telnyx settings could not be put back: act now");
+  });
+
+  it("kill-switch, put-back and keep-changing alerts are never cleared: the same words as without a clean check", async () => {
+    const records = [
+      { kind: "kill_switch_on", reason: "webhook_changed" },
+      { kind: "drift_reapplied", settings: ["profile.webhook_url"] },
+      { kind: "not_converging", settings: ["profile.webhook_url"] },
+      // The switch could not be stored: the settings being right does not turn it on.
+      { kind: "reapply_failed", settings: ["kill_switch"] },
+    ];
+    const cleared = await emailsFor(records, later, "2026-12-01T09:56:00.000Z");
+    expect(cleared).toEqual(await emailsFor(records, later));
+    expect(cleared.map(text).join("\n")).not.toContain("Cleared");
+  });
+});
+
+describe("a failure where settings only could not be read (`unread`)", () => {
+  const unread = { kind: "reapply_failed", settings: ["profile", "number"], unread: true };
+
+  it("says nothing was found wrong, not that they could not be put back", async () => {
+    const [email] = await emailsFor([unread], now);
+    expect(email?.subject).toBe("Telnyx settings could not be read");
+    expect(email?.lines).toContain("- number");
+    expect(text(email)).toContain("Nothing was found wrong");
+    expect(text(email)).toContain("While this lasts the settings are not being checked");
+    expect(text(email)).toContain("heydovo-staging");
+    expect(text(email)).not.toMatch(/put back|act now|may still be wrong/i);
+  });
+
+  it("cleared by a later clean check too", async () => {
+    const [email] = await emailsFor([unread], now, "2026-12-01T09:56:00.000Z");
+    expect(email?.subject).toBe("Cleared: all Telnyx settings found right");
+    expect(text(email)).toContain("Nothing to do now");
+    expect(text(email)).not.toMatch(/put back|who changed it/i);
+  });
+
+  it("anything but `true` keeps the stronger words", async () => {
+    for (const mark of [false, "true", 1, null]) {
+      const [email] = await emailsFor([{ ...unread, unread: mark }], now);
+      expect(email?.subject).toBe("Telnyx settings could not be put back: act now");
+    }
+  });
+});
+
+describe("the five alerts that waited until 2026-12-23 (written before `unread` existed)", () => {
+  const sentAt = new Date("2026-12-23T19:50:32.000Z");
+  const waiting = [
+    {
+      kind: "reapply_failed",
+      settings: ["profile", "autoresp.stop", "autoresp.start", "autoresp.list", "number"],
+      at: "2026-12-04T02:41:00.046Z",
+    },
+    {
+      kind: "drift_reapplied",
+      settings: ["profile.ai_opt_out_detection"],
+      at: "2026-12-04T07:26:00.986Z",
+    },
+    { kind: "reapply_failed", settings: ["profile"], at: "2026-12-11T21:46:43.898Z" },
+    {
+      kind: "reapply_failed",
+      settings: ["profile", "autoresp.stop"],
+      at: "2026-12-19T04:46:20.369Z",
+    },
+    { kind: "reapply_failed", settings: ["profile"], at: "2026-12-21T11:36:10.421Z" },
+  ];
+
+  it("with a clean check since: each says its age, the failures are cleared, the put-back is told in full", async () => {
+    const emails = await emailsFor(waiting, sentAt, "2026-12-23T19:45:59.000Z");
+    expect(emails.map((e) => e.subject)).toEqual([
+      "Late alert, 19 days old: Cleared: all Telnyx settings found right",
+      "Late alert, 19 days old: Telnyx settings drifted and were put back",
+      "Late alert, 11 days old: Cleared: all Telnyx settings found right",
+      "Late alert, 4 days old: Cleared: all Telnyx settings found right",
+      "Late alert, 2 days old: Cleared: all Telnyx settings found right",
+    ]);
+    expect(emails.map(text).join("\n")).not.toMatch(/act now/i);
+    expect(emails[1]?.lines).toContain("- profile.ai_opt_out_detection");
+    expect(text(emails[1])).toContain("Find who changed it");
+  });
+
+  it("while messaging-gateway does not save its clean checks: each says its age, the rest as before", async () => {
+    const emails = await emailsFor(waiting, sentAt);
+    expect(emails.map((e) => e.subject)).toEqual([
+      "Late alert, 19 days old: Telnyx settings could not be put back: act now",
+      "Late alert, 19 days old: Telnyx settings drifted and were put back",
+      "Late alert, 11 days old: Telnyx settings could not be put back: act now",
+      "Late alert, 4 days old: Telnyx settings could not be put back: act now",
+      "Late alert, 2 days old: Telnyx settings could not be put back: act now",
+    ]);
+  });
+});

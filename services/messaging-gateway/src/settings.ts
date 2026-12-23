@@ -1,7 +1,7 @@
 import { TEMPLATES } from "@heydovo/contracts";
 
 import { KILL_ALERTED_KEY } from "./alerts";
-import type { Alerter, KillReason } from "./alerts";
+import type { Alert, Alerter, KillReason } from "./alerts";
 import type { Logger } from "./lib/logger";
 import { TELNYX_API } from "./telnyx-send";
 import type { Fetch } from "./telnyx-send";
@@ -22,11 +22,14 @@ import type { Fetch } from "./telnyx-send";
  * The compare: a webhook URL changed (or any failover URL), or our number on another profile, flips
  * the persisted kill switch BEFORE the write (D-078 rule 4; D-121); our profile gone (404), or
  * refused (401, 403) 3 runs in a row, also flips it (fail closed); a 429, 5xx or timeout never does.
- * The PATCH carries only the drifted fields. At most one failure email per UTC day (the compare still
- * retries each run). Then each drifted setting is written back (PATCH profile, which also detaches any
- * assistant; PUT rule; DELETE any other rule on our profile, D-118 item 3; PATCH number) and the answer verified
- * against the repository: only a verified write is "put back". At most 3 writes per target a UTC
- * day; past that, one `not_converging` alert and no more writes until the next day. A deleted rule is
+ * The PATCH carries only the drifted fields. Each drifted setting is written back (PATCH profile,
+ * which also detaches any assistant; PUT rule; DELETE any other rule on our profile, D-118 item 3;
+ * PATCH number) and the answer verified against the repository: only a verified write is "put back".
+ * A setting that could not be put back is emailed at once, at most once per UTC day; a read that
+ * failed (nothing found wrong) only when 3 checks in a row had one, with its own email a day
+ * (D-218). The compare still retries each run, and a clean one saves its time for
+ * ops-monitor. At most 3 writes per target a UTC day; past that, one `not_converging` alert and no
+ * more writes until the next day. A deleted rule is
  * not re-created (a new id would not be the repository's). Telnyx errors fail that setting; nothing
  * throws. Logs name settings and outcomes only, never the key, a URL, a number or a text.
  */
@@ -115,6 +118,12 @@ const KILL_REASONS: ReadonlySet<string> = new Set<KillReason>([
   "unknown",
 ]);
 const MAX_READ_MISSES = 3;
+/** Checks in a row with a read that failed, whichever setting it was, kept a day. */
+const READ_FAILURES_KEY = "messaging-gateway:read_failures";
+/** From this many on, the failed reads are emailed (D-218). */
+const MAX_READ_FAILURES = 3;
+/** When the last check that found every setting right started (ISO 8601, UTC); ops-monitor reads it. */
+const LAST_CLEAN_KEY = "messaging-gateway:last_clean_check";
 
 /** OPS_KV, for write counts, read misses, failure-email markers and the kill-switch alert marker. */
 export interface DriftState {
@@ -219,17 +228,47 @@ function unexpectedName(rule: Record<string, unknown>): string {
   return `autoresp_unexpected.${op}_${where}`;
 }
 
+/**
+ * Counts this check's failed reads; true when they are to be emailed. A check whose reads were all
+ * answered starts the count again. A count that cannot be read, stored or understood is emailed: the
+ * owner hears once too often rather than never.
+ */
+async function readsKeepFailing(state: DriftState, failing: boolean): Promise<boolean> {
+  if (!failing) {
+    await state.delete(READ_FAILURES_KEY).catch(() => undefined);
+    return false;
+  }
+  try {
+    const stored = (await state.get(READ_FAILURES_KEY)) ?? "0";
+    if (!/^\d{1,9}$/.test(stored)) return true;
+    const count = Number(stored) + 1;
+    await state.put(READ_FAILURES_KEY, String(count), 86_400);
+    return count >= MAX_READ_FAILURES;
+  } catch {
+    return true;
+  }
+}
+
 /** Compares our profile, rules and number with the repository and puts back what drifted. */
 export async function compareAndReapply(
   deps: DriftDeps,
 ): Promise<{ drifted: string[]; failed: string[]; ok: boolean }> {
   const { desired } = deps;
-  const day = new Date(deps.now()).toISOString().slice(0, 10);
+  const startedAt = new Date(deps.now()).toISOString();
+  const day = startedAt.slice(0, 10);
   const drifted: string[] = [];
   const failed: string[] = [];
+  /** The part of `failed` that was only not read: nothing was found wrong with it. */
+  const unread: string[] = [];
   const reapplied: string[] = [];
   const stuck: string[] = [];
   let held = false;
+
+  /** A 404 is an answer (the setting is gone), so it is not counted as unread. */
+  const readFailed = (setting: string, answer: Answer) => {
+    failed.push(setting);
+    if (answer.ok || answer.status !== 404) unread.push(setting);
+  };
 
   /** A switch that cannot be stored is kept as pending, so the write it guards still goes at once. */
   const flip = async (reason: KillReason) => {
@@ -274,9 +313,9 @@ export async function compareAndReapply(
   const profilePath = `/messaging_profiles/${encodeURIComponent(desired.profileId)}`;
   const profile = await call(deps, "GET", profilePath);
   if (!profile.ok || !isRecord(profile.data)) {
-    failed.push("profile");
+    readFailed("profile", profile);
     // Fail closed (D-121): at once on a 404 (our profile is gone); a 401 or 403 after 3 in a row.
-    // A 429, 5xx or timeout never flips: it only sends the (daily-capped) failure email.
+    // A 429, 5xx or timeout never flips: it only counts towards the failed-read email.
     const status = profile.ok ? 0 : (profile.status ?? 0);
     if (status === 404) await flip("profile_unreadable");
     else if (status === 401 || status === 403) {
@@ -320,7 +359,7 @@ export async function compareAndReapply(
     const path = `${profilePath}/autoresp_configs/${encodeURIComponent(rule.id(desired))}`;
     const live = await call(deps, "GET", path);
     if (!live.ok && live.status !== 404) {
-      failed.push(setting);
+      readFailed(setting, live);
       continue;
     }
     if (live.ok && ruleHolds(live.data, rule)) continue;
@@ -340,7 +379,7 @@ export async function compareAndReapply(
   }
 
   const listed = await call(deps, "GET", `${profilePath}/autoresp_configs`);
-  if (!listed.ok || !Array.isArray(listed.data)) failed.push("autoresp.list");
+  if (!listed.ok || !Array.isArray(listed.data)) readFailed("autoresp.list", listed);
   else {
     const ours = new Set([desired.stopRuleId, desired.startRuleId]);
     for (const rule of listed.data) {
@@ -364,7 +403,7 @@ export async function compareAndReapply(
 
   const numberPath = `/phone_numbers/${encodeURIComponent(desired.numberE164)}/messaging`;
   const number = await call(deps, "GET", numberPath);
-  if (!number.ok || !isRecord(number.data)) failed.push("number");
+  if (!number.ok || !isRecord(number.data)) readFailed("number", number);
   else if (number.data["messaging_profile_id"] !== desired.profileId) {
     drifted.push("number.messaging_profile_id");
     // Before the write, like a changed webhook URL: texts were going to another profile (D-121).
@@ -378,19 +417,25 @@ export async function compareAndReapply(
   }
 
   if (reapplied.length > 0) await deps.alert({ kind: "drift_reapplied", settings: reapplied });
-  if (failed.length > 0) {
-    // The compare retries every run; at most one failure email per UTC day (D-121), and one more
-    // for a kill switch that could not be stored, so an earlier failure cannot silence it.
-    const lane = failed.includes("kill_switch") ? ":kill_switch" : "";
+  /** At most one failure email per UTC day and lane (D-121): one lane never silences another. */
+  const alertFailure = async (lane: string, alert: Alert) => {
     const key = `messaging-gateway:failed_alerted:${day}${lane}`;
-    if ((await deps.state.get(key).catch(() => null)) === null) {
-      if (await deps.alert({ kind: "reapply_failed", settings: failed }))
-        await deps.state.put(key, "1", 2 * 86_400).catch(() => undefined);
-    }
-  }
+    if ((await deps.state.get(key).catch(() => null)) !== null) return;
+    if (await deps.alert(alert)) await deps.state.put(key, "1", 2 * 86_400).catch(() => undefined);
+  };
+  const notPutBack = failed.filter((setting) => !unread.includes(setting));
+  if (notPutBack.length > 0)
+    await alertFailure(notPutBack.includes("kill_switch") ? ":kill_switch" : "", {
+      kind: "reapply_failed",
+      settings: notPutBack,
+    });
+  if (await readsKeepFailing(deps.state, unread.length > 0))
+    await alertFailure(":read", { kind: "reapply_failed", settings: unread, unread: true });
   if (stuck.length > 0) await deps.alert({ kind: "not_converging", settings: stuck });
   const ok = failed.length === 0 && !held;
-  deps.log[ok && drifted.length === 0 ? "info" : "warn"]("telnyx_drift", {
+  const clean = ok && drifted.length === 0;
+  if (clean) await deps.state.put(LAST_CLEAN_KEY, startedAt).catch(() => undefined);
+  deps.log[clean ? "info" : "warn"]("telnyx_drift", {
     drifted,
     failed,
     held,
