@@ -10,9 +10,9 @@ name: Deploy staging
 # Telnyx's webhook at messaging-staging.heydovo.com, no /health check here (ops-monitor checks it).
 # Then the services the conversation calls, callees before callers: vendor-service,
 # catalogue-quotes-service, delivery-service, wallet-payments-service, order-booking-service and
-# agent-orchestrator (steps 9 to 13 and 16; internal, no route, no /health check), and
-# notification-service (step 17). None of their
-# secrets are set by CI: they are set once with Wrangler after the first deploy (D-107;
+# agent-orchestrator (steps 9 to 13 and 16; internal, no route, no /health check),
+# notification-service (step 17) and reviews-disputes-service (step 15; it has no secrets). None of
+# their secrets are set by CI: they are set once with Wrangler after the first deploy (D-107;
 # docs/PENDING.md "First staging deploy", "First staging deploy (step 8)" and "Second staging deploy").
 # Needs two secrets on the GitHub environment "dev", which is the staging deploy environment (D-055):
 # CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID. The GitHub name `dev` is the owner's choice; it is not a
@@ -53,6 +53,7 @@ on:
       - "services/order-booking-service/**"
       - "services/agent-orchestrator/**"
       - "services/notification-service/**"
+      - "services/reviews-disputes-service/**"
       - "services/api-gateway/**"
       - "pnpm-lock.yaml"
       - ".github/workflows/deploy-staging.yml"
@@ -305,6 +306,15 @@ jobs:
         id: notification-service
         if: ${{ !cancelled() && steps.user-service.outcome == 'success' && steps.vendor-service.outcome == 'success' }}
         working-directory: services/notification-service
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: pnpm exec wrangler deploy --env staging --experimental-provision=false
+      # reviews-disputes-service (step 15): binds r2-backup's EvidenceCopiesApi (D-061); no route and
+      # no secret to set. api-gateway does not bind it on staging yet, so it does not wait for it.
+      - name: Deploy reviews-disputes-service
+        id: reviews-disputes-service
+        if: ${{ !cancelled() && steps.r2-backup.outcome == 'success' }}
+        working-directory: services/reviews-disputes-service
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: pnpm exec wrangler deploy --env staging --experimental-provision=false

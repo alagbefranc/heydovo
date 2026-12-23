@@ -2490,3 +2490,17 @@ Cause of the failing runs: the Worker secret `ALERT_TO` was never set (docs/PEND
 3. A URL whose stored state could not be read, emailed or saved counts as `unsent`: it is tried again on the next run and logged as an error. The time of the last uptime run moves only when nothing was unsent, so the weekly report shows a fault that lasts (the independent review's finding).
 4. A database client that cannot be built counts as "could not read the database".
 5. r2-backup's entry module exports only its handler and entrypoints; the rest is in `src/run.ts`.
+
+### D-214 reviews-disputes-service on staging, and its daily job (2026-12-23)
+
+- **Question:** docs/PENDING.md "Step 15" left two faults open (one failed deletion stopped the whole daily job; a review could keep an erased customer's id), and the service was the last built one with no staging deploy.
+- **Decision** (the owner's "spin up multiple agents … so we can finish this app", 2026-12-23; the choices below are C, Claude's, and the owner may change them):
+  1. The daily job's parts run on their own; a failed part waits for the next day. Once all have run, the cron run itself fails if a part or a single erasure failed, so Cloudflare shows it as failed.
+  2. A run makes at most 20 calls to r2-backup (Cloudflare allows 32 to other Workers in one run and throws on the next): 10 for due evidence, 100 photos each, and 10 for erasures, 300 customers at most. What is left waits a day and `daily_backlog` is logged.
+  3. Evidence is erased backup copies first, then originals, so a failed call to r2-backup or a chargeback landing meanwhile leaves the originals in place. This changes the order D-061 was built with, for reviews-disputes-service only; r2-backup's tombstone keeps a copy run from bringing the photo back.
+  4. A wait for a database lock may take 30 seconds (other statements 5), and the evidence lock is no longer held during the call to r2-backup, so a chargeback's hold is recorded even while evidence is being deleted.
+  5. A confirmed order or booking also takes the customer's erasure lock: a real test showed the same race there.
+  6. The service deploys after r2-backup. api-gateway does not bind it on staging yet, so its step does not wait.
+- **Independent review (general and security, before the commit):** nothing Critical or High; 3 Medium, 4 Low, 3 Nits, all of them right and fixed. Not run before the merge: the deploy itself, and the workflow on GitHub.
+- **Docs aligned under D-052:** docs/THREAT_MODEL.md (backup copies), docs/CONTRACTS.md (r2-backup). A comment only in packages/contracts/src/rpc/r2-backup.ts.
+- **Files:** services/reviews-disputes-service, .github/workflows/deploy-staging.yml, docs.
