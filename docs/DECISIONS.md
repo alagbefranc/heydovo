@@ -2504,3 +2504,21 @@ Cause of the failing runs: the Worker secret `ALERT_TO` was never set (docs/PEND
 - **Independent review (general and security, before the commit):** nothing Critical or High; 3 Medium, 4 Low, 3 Nits, all of them right and fixed. Not run before the merge: the deploy itself, and the workflow on GitHub.
 - **Docs aligned under D-052:** docs/THREAT_MODEL.md (backup copies), docs/CONTRACTS.md (r2-backup). A comment only in packages/contracts/src/rpc/r2-backup.ts.
 - **Files:** services/reviews-disputes-service, .github/workflows/deploy-staging.yml, docs.
+
+### D-215 admin-service: the review queue, the audit log, settings and flags (2026-12-23)
+
+- **Question:** step 19 had no service behind the admin portal: nothing kept the review items the other services ask for, no audit log existed, and settings and flags had no owner.
+- **Decision** (the owner, 2026-12-23, for items 1 and 2; the rest are C, Claude's, and the owner may change them):
+  1. **Owner:** the audit line of a staff member's request is written as `system`, inside a savepoint of the same transaction. A second use of D-127's exception, for `admin.audit_log` only. No staff role may insert there, `app.user_id` stays the staff member's, and the database refuses a line that names anyone else.
+  2. **Owner:** admin-service is a guarded service (infra/bindings/allow-list.json): only api-gateway may bind `AdminPortalApi`, because it trusts the staff actor its caller passes. It is not deployed without this guard.
+  3. (C) Who works on which review kind: owner all; support all but `chargeback` and `wallet_close_remainder`; finance `chargeback`, `photo_refund_review` and `wallet_close_remainder`; ops `vendor_command_lock`. Held in the code and in the database.
+  4. (C) Deadlines, from when the event happened: 4 business hours for `sim_change` and `not_me` (docs/ALGORITHMS.md §18), and also for `vendor_command_lock` and `inactive_reset`; one business day for `photo_refund_review`; 3 days before Stripe's date for `chargeback` (§18). Business hours: Monday to Friday, 09:00 to 17:00 Toronto time, no holidays.
+  5. (C) The same alarm opens one item while that item is unresolved. A closed chargeback closes its item, in nobody's name. A lifted block closes nothing: the item notes it and staff resolve it. `locked`, `reset_required` and `post_reset_cap` blocks open no item.
+  6. (C) Late items are reported once a day as a log line, and a chargeback again from the start of Stripe's last day. Nobody receives them yet.
+  7. (C) Queues do not keep order, so what has ended is remembered for 30 days (`admin.endings`). Keyed answers and event ids are purged after 30 days too. A staff member's idempotency key is their own.
+  8. (C) Settings are kept one row per changed setting, with a version (an old version is CONFLICT); several change together or not at all. Nothing goes to KV until the first change, and a 15-minute sweep repairs a failed publish. Flags are not published: the contract names no KV key for them.
+  9. (C) The audit log never holds an item's reason or resolution, or a whole phone number. A line from the ordinary inbox is the system's, with the actor the event named kept as a claim.
+- **Not built:** the admin portal, refund approvals (auth-security keeps them, D-026, §20), the queue bindings, the deploy, and every method the contract does not have yet (docs/PENDING.md "Step 19"). Settings and flags have no RPC, so nobody can change them yet.
+- **Independent review (general and security, before the commit):** nothing Critical; two High, both put to the owner (items 1 and 2). The rest are fixed, except one that was wrong: a bad flag key was already refused.
+- **Docs aligned under D-052:** docs/RLS_POLICIES.md ("Actor kinds", "admin tables"), docs/ENV.md (admin-service), infra/CLAUDE.md.
+- **Files:** services/admin-service, infra/db/migrations/0048_admin.sql, infra/db/tests/48_admin.sql, infra/bindings/allow-list.json, scripts/check-bindings.mjs, .github/workflows/ci.yml, docs.

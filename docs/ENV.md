@@ -118,7 +118,8 @@ Kinds: **secret** (encrypted Worker secret / Secrets Store), **var** (plain Wran
 | | EVIDENCE_COPIES | binding | r2-backup's `EvidenceCopiesApi` (docs/CONTRACTS.md; D-061): erases the backup copies of deleted evidence |
 | mcp-connector-service | OAUTH_KV | binding | OAuth provider storage |
 | | OAUTH_COOKIE_KEY | secret | [CONFIRM per OAuth library] |
-| admin-service | ACCESS_TEAM_DOMAIN, ACCESS_AUD | var | |
+| admin-service | HYPERDRIVE | binding | `heydovo-<env>-admin` (svc_admin_app, query caching off). No Access variables: api-gateway verifies the Access token and passes the verified staff actor (D-215) |
+| | CONFIG_KV | binding | Written by this service alone: `settings:v1`, the whole `Settings` value (D-057) |
 | | Bindings to each service's `AdminApi` entrypoint | binding | |
 | analytics-service | PSEUDONYM_KEY | secret | HMAC for pseudonymised ids |
 | | ANALYTICS | binding | Analytics Engine |
