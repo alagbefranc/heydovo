@@ -199,10 +199,11 @@ for (const lang of ["en", "fr"] as const) {
       // Into Get started: step 1 sent through the real gateway (Get started's own first read
       // cannot run here, setup.spec.ts REFUSALS_HANG, so the run goes to step 1 directly).
       await page.goto("/en/setup/business");
-      await expect(page.getByRole("heading", { level: 1, name: t.wizTitle })).toBeVisible({
+      await expect(page.getByRole("heading", { level: 1, name: t.groupLabel })).toBeVisible({
         timeout: 30_000,
       });
       await page.getByRole("button", { name: t.group_grocer }).click();
+      await page.getByRole("button", { name: t.next }).click();
       await page.getByLabel(t.displayNameLabel).fill("Lavoie Market");
       await page.getByLabel(t.legalNameLabel).fill("Lavoie Market Inc.");
       await page.getByRole("button", { name: t.next }).click();

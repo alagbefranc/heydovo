@@ -206,9 +206,7 @@ function AccountMenu({
           className="vp-pill"
           variant="ghost"
           label={`${where}, ${state}`}
-          icon={
-            <Avatar className="vp-pill__avatar" src={objectSrc("storefront")} alt="" size={36} />
-          }
+          icon={<Avatar className="vp-pill__avatar" src={objectSrc("sign")} alt="" size={36} />}
         >
           <span className="vp-pill__text">
             <Text as="span" weight="semibold" className="vp-pill__name">

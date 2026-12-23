@@ -30,7 +30,7 @@ import {
   uploadErrorKey,
 } from "../lib/documents";
 import { type Lang, type Messages, MESSAGES, fill } from "../lib/i18n";
-import { heroPhoto } from "../lib/photos";
+import { groupPhoto } from "../lib/photos";
 import {
   type Group,
   groupOf,
@@ -262,7 +262,7 @@ function Licence({ lang, start }: { lang: Lang; start: Start }): ReactNode {
     return (
       <DoneScreen
         lang={lang}
-        object="licence-card"
+        group={start.group}
         title={t.doneTitle}
         body={t.licence_done_body}
         toast={t.licence_toast}
@@ -282,7 +282,7 @@ function Licence({ lang, start }: { lang: Lang; start: Start }): ReactNode {
       title={t.licenceTitle}
       titleRef={title}
       progress={wizardProgress(group, "licence", 0)}
-      hero={heroPhoto(group)}
+      photo={groupPhoto(group)}
       refusal={refusal === undefined ? undefined : t[refusal]}
       back={{ href: `/${lang}` }}
       primary={

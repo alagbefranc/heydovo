@@ -104,7 +104,7 @@ test("a trade sends its licence and insurance, sees them, and downloads one (en)
     timeout: 30_000,
   });
   await expect(
-    page.getByRole("progressbar", { name: fill(t.wizProgress, { n: "3", total: "7" }) }),
+    page.getByRole("progressbar", { name: fill(t.wizProgress, { n: "4", total: "8" }) }),
   ).toBeVisible();
   await page.waitForLoadState("networkidle");
   await check();
@@ -231,9 +231,9 @@ test("an applicant sends a licence before the token carries the store (fr)", asy
   await expect(page.getByRole("heading", { level: 1, name: t.licenceTitle })).toBeVisible({
     timeout: 30_000,
   });
-  // No answer kept on this device: the page is still a service vendor's step 3 of 7.
+  // No answer kept on this device: the page is still a service vendor's step 4 of 8.
   await expect(
-    page.getByRole("progressbar", { name: fill(t.wizProgress, { n: "3", total: "7" }) }),
+    page.getByRole("progressbar", { name: fill(t.wizProgress, { n: "4", total: "8" }) }),
   ).toBeVisible();
   await page.getByRole("button", { name: t.doc_licence, exact: true }).click();
   await page

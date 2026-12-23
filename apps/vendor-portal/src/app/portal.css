@@ -35,11 +35,11 @@
     --color-on-info: var(--color-canvas);
     --color-on-info-muted: var(--color-ink);
     /*
-     * Astryx's own neutrals are a blue-tinted grey (rgba(5, 54, 89, …)) that packages/ui does not
-     * set: the selected nav item, hover and pressed overlays and inset rings. Owner's greys only.
+     * Astryx's own neutrals are a blue-tinted grey (rgba(5, 54, 89, …)): the selected nav item and
+     * inset rings. Owner's greys only. The hover layer stays packages/ui's see-through black: it is
+     * laid over a button's own colour, so a solid grey here turned the lime button grey (D-207).
      */
     --color-neutral: var(--color-soft);
-    --color-overlay-hover: var(--color-soft);
     --color-overlay-pressed: var(--color-hairline);
     /* The scrim behind a drawer or dialog: Astryx's is navy (#01122866); a warm ink instead. */
     --color-overlay: rgb(23 21 19 / 40%);
@@ -95,101 +95,215 @@
   }
 
   /*
-   * ---- Sign-in screens (the owner's choice of 2026-12-08: Uber's sign-in pattern, D-176) ----
-   * A slim ink bar, then one narrow centred column on white: one question, one field, one
-   * button. Flat: the brand's 1 px hairline token, no shadows (D-065, CRAFT_RULES DT4, DT5).
-   * Field fills are ink mixed into the canvas (warm toward the ink, never blue: CRAFT_RULES T4).
-   * Motion on the strong ease-out (DT8), never a bounce (M10).
+   * ---- Sign-in and sign-up (D-207, the structure of Understory's sign-up) ----
+   * White, no bar: the wordmark and the language over one narrow column on the left, laughing
+   * people on the right. On the phone one photo sits above the first question and goes once an
+   * email is given, so every later field stays near the top. Flat (D-065, CRAFT_RULES DT5);
+   * motion on the strong ease-out (DT8), never a bounce (M10).
    */
   .vp-auth {
-    --vp-fill: color-mix(in srgb, var(--color-ink) 5%, var(--color-canvas));
-    --vp-fill-hover: color-mix(in srgb, var(--color-ink) 8%, var(--color-canvas));
+    /* White fields behind a 1 px grey line (3.5:1 on white); hover answers with a faint fill. */
+    --vp-line: var(--color-text-echo);
+    --vp-fill: var(--color-canvas);
+    --vp-fill-hover: color-mix(in srgb, var(--color-ink) 3%, var(--color-canvas));
     min-height: 100dvh;
     display: grid;
-    grid-template-rows: auto 1fr;
+    grid-template-areas:
+      "bar"
+      "art"
+      "main";
+    grid-template-rows: auto auto 1fr;
+    /* The photos lean past their column; they never widen the page. */
+    overflow-x: clip;
     background: var(--color-canvas);
   }
 
   .vp-auth__bar {
+    grid-area: bar;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: var(--space-3);
-    min-height: 56px;
+    min-height: 64px;
     padding-top: env(safe-area-inset-top, 0px);
-    padding-inline: max(20px, env(safe-area-inset-left, 0px))
-      max(12px, env(safe-area-inset-right, 0px));
-    background: var(--color-ink);
-    color: var(--color-on-dark);
-  }
-
-  /* The wordmark and the language switch, light on the ink bar. */
-  .vp-auth__bar .hd-wordmark {
-    color: var(--color-on-dark);
-    font-size: 20px;
-  }
-
-  .vp-auth__bar .hd-wordmark__mark {
-    width: 16px;
-    height: 16px;
-  }
-
-  .vp-auth__bar .hd-mark__a {
-    fill: var(--color-on-dark);
-  }
-
-  .vp-auth__bar .vp-home {
-    color: var(--color-on-dark);
-  }
-
-  .vp-auth__bar .hd-lang,
-  .vp-auth__bar .hd-lang__option {
-    border-color: color-mix(in srgb, var(--color-on-dark) 24%, transparent);
-  }
-
-  .vp-auth__bar .hd-lang__option {
-    color: var(--color-on-dark);
-  }
-
-  .vp-auth__bar .hd-lang__option[aria-current="page"] {
-    background: var(--color-ink-raised);
-    color: var(--color-on-dark);
-  }
-
-  .vp-auth__bar :focus-visible {
-    outline-color: var(--color-on-dark);
+    padding-inline: max(24px, env(safe-area-inset-left, 0px))
+      max(16px, env(safe-area-inset-right, 0px));
   }
 
   .vp-auth__main {
-    display: flex;
-    justify-content: center;
-    padding: var(--space-10) max(20px, env(safe-area-inset-right, 0px))
-      max(var(--space-12), env(safe-area-inset-bottom, 0px))
-      max(20px, env(safe-area-inset-left, 0px));
+    grid-area: main;
+    padding: var(--space-8) max(24px, env(safe-area-inset-right, 0px))
+      max(var(--space-8), env(safe-area-inset-bottom, 0px))
+      max(24px, env(safe-area-inset-left, 0px));
   }
 
   .vp-auth__col {
     width: 100%;
     max-width: 25rem;
+    margin-inline: auto;
   }
 
-  @media (min-width: 768px) {
+  .vp-auth__art {
+    grid-area: art;
+    display: grid;
+    justify-items: center;
+    padding: var(--space-2) 24px 0;
+  }
+
+  .vp-auth__one {
+    width: min(100%, 21rem);
+  }
+
+  .vp-auth__two,
+  .vp-auth__loop {
+    display: none;
+  }
+
+  /* Past the first question (and on the code pages) the phone keeps the fields at the top. */
+  @media (max-width: 1023px) {
+    .vp-auth--code .vp-auth__art,
+    .vp-auth:has([data-step]:not([data-step="email"])) .vp-auth__art {
+      display: none;
+    }
+  }
+
+  @media (min-width: 1024px) {
+    .vp-auth {
+      grid-template-areas:
+        "bar art"
+        "main art";
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr);
+      grid-template-rows: auto 1fr;
+    }
+
     .vp-auth__bar {
-      min-height: 64px;
-      padding-inline: var(--space-10) var(--space-8);
-    }
-
-    .vp-auth__bar .hd-wordmark {
-      font-size: 22px;
-    }
-
-    .vp-auth__bar .hd-wordmark__mark {
-      width: 18px;
-      height: 18px;
+      min-height: 96px;
+      padding-inline: var(--space-16);
     }
 
     .vp-auth__main {
-      padding-top: var(--space-30);
+      display: grid;
+      align-content: center;
+      padding: 0 var(--space-16) 96px;
+    }
+
+    .vp-auth__col {
+      margin-inline: 0;
+    }
+
+    /* The two photos step down the right half; both keep their place at any height. */
+    .vp-auth__art {
+      position: relative;
+      align-content: center;
+      justify-items: stretch;
+      gap: 56px;
+      padding: 48px 44px 64px 0;
+    }
+
+    .vp-auth__one {
+      width: 78%;
+    }
+
+    .vp-auth__two {
+      display: block;
+      width: 78%;
+      justify-self: end;
+    }
+
+    /* A loose loop from the first photo to the second. */
+    .vp-auth__loop {
+      display: block;
+      position: absolute;
+      top: 41%;
+      right: 60px;
+      width: 132px;
+      overflow: visible;
+      fill: none;
+      stroke: var(--color-hairline);
+      stroke-width: 4.6;
+      stroke-linecap: round;
+    }
+  }
+
+  /*
+   * ---- People photos (D-207): cut out over painted colour, ink ticks, a handwritten label ----
+   */
+  .vp-people {
+    position: relative;
+  }
+
+  .vp-people__img {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+
+  .vp-people__ticks {
+    position: absolute;
+    top: 9%;
+    left: 14%;
+    width: 9%;
+    overflow: visible;
+    fill: none;
+    stroke: var(--color-ink);
+    stroke-width: 4.2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .vp-people--right .vp-people__ticks {
+    top: 0;
+    left: 12%;
+  }
+
+  .vp-people__label {
+    position: absolute;
+    bottom: -4%;
+    left: 4%;
+    padding: 9px 14px 7px;
+    border-radius: 10px;
+    background: center / cover no-repeat;
+    font-family: var(--vp-font-hand-face), var(--font-body);
+    font-size: 1.4375rem;
+    font-weight: 400;
+    line-height: 1;
+    letter-spacing: 0.03em;
+    -webkit-text-stroke: 0.4px;
+    white-space: nowrap;
+    transform: rotate(-3deg);
+  }
+
+  .vp-people--right .vp-people__label {
+    right: 3%;
+    left: auto;
+    transform: rotate(-6deg);
+  }
+
+  /* The label's ink is tinted with its own colour (CRAFT_RULES T9). */
+  .vp-people--pink .vp-people__label {
+    background-image: url("/photos/people/swatch-pink.webp");
+    color: color-mix(in srgb, var(--color-ink) 82%, var(--color-text-error));
+  }
+
+  .vp-people--sun .vp-people__label {
+    background-image: url("/photos/people/swatch-sun.webp");
+    color: color-mix(in srgb, var(--color-ink) 72%, var(--color-text-warning));
+  }
+
+  .vp-people--orange .vp-people__label {
+    background-image: url("/photos/people/swatch-orange.webp");
+    color: color-mix(
+      in srgb,
+      var(--color-ink) 78%,
+      color-mix(in srgb, var(--color-text-error), var(--color-text-warning))
+    );
+  }
+
+  @media (min-width: 1024px) {
+    .vp-people__label {
+      padding: 12px 20px 10px;
+      border-radius: 13px;
+      font-size: 1.875rem;
     }
   }
 
@@ -258,7 +372,7 @@
     justify-content: center;
     height: 60px;
     box-sizing: border-box;
-    border: 1px solid transparent;
+    border: 1px solid var(--vp-line);
     border-radius: var(--radius-inner);
     background: var(--vp-fill);
     color: var(--color-ink);
@@ -338,11 +452,26 @@
     font-family: var(--font-display);
     font-size: 1.75rem;
     font-weight: 600;
-    line-height: 1.15;
-    letter-spacing: -0.02em;
+    line-height: 1.12;
+    letter-spacing: -0.01em;
     color: var(--color-ink);
     text-wrap: balance;
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
+  }
+
+  /* The way in: the first question is the page's headline. */
+  [data-step="email"] > .vp-title {
+    font-size: 1.9375rem;
+  }
+
+  @media (min-width: 1024px) {
+    .vp-auth .vp-title {
+      font-size: 2.25rem;
+    }
+
+    .vp-auth [data-step="email"] > .vp-title {
+      font-size: 2.75rem;
+    }
   }
 
   .vp-title:focus {
@@ -362,7 +491,7 @@
     width: 100%;
     min-height: var(--size-touch-main);
     padding: 0 14px;
-    border: 1px solid transparent;
+    border: 1px solid var(--vp-line, transparent);
     border-radius: var(--radius-inner);
     background: var(--vp-fill, var(--color-canvas));
     color: var(--color-ink);
@@ -475,7 +604,7 @@
     gap: var(--space-3);
     padding: var(--space-5);
     border-radius: var(--radius-card);
-    background: var(--vp-fill);
+    background: color-mix(in srgb, var(--color-soft) 50%, var(--color-canvas));
   }
 
   .vp-enrol__step,
@@ -631,7 +760,7 @@
   }
 
   /*
-   * The sign-in fields: one soft filled box (Uber's pattern), drawn like the native .vp-input.
+   * The sign-in fields: one white box behind a grey line, drawn like the native .vp-input.
    * Focus moves the ring from the inner input to the box: an ink 1 px border doubled inside, no
    * glow. An invalid field keeps Astryx's error border.
    */
@@ -644,7 +773,7 @@
   }
 
   .vp-auth .vp-field-lg :has(> input:not([aria-invalid="true"])) {
-    border-color: transparent;
+    border-color: var(--vp-line);
   }
 
   .vp-auth .vp-field-lg :has(> input:focus) {
@@ -1194,6 +1323,10 @@
     width: 100%;
   }
 
+  .vp-progress--of-3 {
+    --vp-segs: 3;
+  }
+
   .vp-progress--of-5 {
     --vp-segs: 5;
   }
@@ -1266,80 +1399,77 @@
     }
   }
 
-  /* ---- The wizard (9970): a white card on the soft grey, full screen ---- */
+  /* ---- The setup (D-207, the structure of Airbnb's "become a host"): full screen on white ---- */
   .vp-wiz {
     min-height: 100dvh;
     box-sizing: border-box;
-    background: var(--color-soft);
+    background: var(--color-canvas);
   }
 
   .vp-wiz__card {
     display: flex;
     flex-direction: column;
     min-height: 100dvh;
-    background: var(--color-canvas);
-  }
-
-  /* The portrait (9925 steps 10 to 16): hidden on the phone and small tablets. */
-  .vp-wiz__photo {
-    display: none;
-  }
-
-  @media (min-width: 768px) {
-    .vp-wiz {
-      padding: 24px;
-    }
-
-    .vp-wiz__card {
-      max-width: 60rem;
-      min-height: calc(100dvh - 48px);
-      margin-inline: auto;
-      border-radius: var(--radius-card);
-    }
-  }
-
-  /*
-   * Wide: the form card left and the portrait right, two equal columns 20 px apart, the same
-   * height (the grid stretches both), on grey from edge to edge.
-   */
-  @media (min-width: 1024px) {
-    .vp-wiz:not(.vp-done) {
-      display: grid;
-      grid-template-columns: minmax(0, 37rem) minmax(0, 37rem);
-      justify-content: center;
-      gap: 20px;
-      padding: 20px;
-    }
-
-    .vp-wiz:not(.vp-done) .vp-wiz__card {
-      width: 100%;
-      max-width: none;
-      min-height: calc(100dvh - 40px);
-    }
-
-    /* `contain: size`: the image takes the row's height and never sets it (no overflow). */
-    .vp-wiz__photo {
-      display: block;
-      width: 100%;
-      height: 100%;
-      contain: size;
-      border-radius: var(--radius-card);
-      object-fit: cover;
-    }
+    overflow-x: clip;
   }
 
   .vp-wiz__bar {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 12px 12px 0 16px;
+    gap: 8px;
+    min-height: 64px;
+    padding-inline: max(20px, env(safe-area-inset-left, 0px))
+      max(16px, env(safe-area-inset-right, 0px));
   }
 
-  /* The bar's end: "Sign out", then the X (D-206). */
+  /* The bar's end: "Sign out" (D-206), then the way out. */
   .vp-wiz__exit {
     display: flex;
     align-items: center;
     gap: 4px;
+  }
+
+  .vp-exit {
+    min-height: 40px;
+    padding-inline: 14px;
+    border: 1px solid var(--color-hairline);
+    border-radius: var(--radius-pill);
+    background: var(--color-canvas);
+    color: var(--color-ink);
+    font-size: 0.9375rem;
+    font-weight: 600;
+    line-height: 20px;
+    text-transform: none;
+    white-space: nowrap;
+    touch-action: manipulation;
+  }
+
+  .vp-exit__long {
+    display: none;
+  }
+
+  @media (min-width: 768px) {
+    .vp-wiz__bar {
+      min-height: 84px;
+      padding-inline: 40px;
+    }
+
+    .vp-wiz__exit {
+      gap: 12px;
+    }
+
+    .vp-exit {
+      padding-inline: 18px;
+    }
+
+    .vp-exit__long {
+      display: inline;
+    }
+
+    .vp-exit__short {
+      display: none;
+    }
   }
 
   /*
@@ -1402,41 +1532,301 @@
 
   .vp-wiz__main {
     flex: 1;
-    padding: 16px;
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 55rem;
+    margin-inline: auto;
+    padding: 12px 20px 24px;
   }
 
   .vp-wiz__col {
     display: flex;
     flex-direction: column;
-    gap: 12px;
-    max-width: 37.5rem;
-    margin-inline: auto;
-  }
-
-  @media (min-width: 768px) {
-    .vp-wiz__bar {
-      padding: 24px 24px 0 32px;
-    }
-
-    .vp-wiz__main {
-      padding: 32px;
-    }
-  }
-
-  .vp-wiz__head {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-
-  .vp-wiz__label {
-    margin: 0;
-    font-size: 0.875rem;
-    line-height: 20px;
+    gap: 16px;
   }
 
   .vp-wiz__title {
+    margin: 0;
     font-family: var(--font-display);
+    font-size: 1.9375rem;
+    font-weight: 600;
+    line-height: 1.12;
+    letter-spacing: -0.01em;
+    text-wrap: balance;
+  }
+
+  .vp-wiz__title:focus {
+    outline: none;
+  }
+
+  /* The people of the chosen answer: beside the question on a wide screen only. */
+  .vp-wiz__people {
+    display: none;
+  }
+
+  @media (min-width: 768px) {
+    .vp-wiz__main {
+      padding: 32px 40px 40px;
+    }
+
+    .vp-wiz__main--photo {
+      max-width: 42.5rem;
+    }
+
+    .vp-wiz__title {
+      font-size: 2.5rem;
+    }
+  }
+
+  @media (min-width: 1024px) {
+    .vp-wiz__main--photo {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.06fr);
+      align-items: center;
+      gap: 72px;
+      max-width: 77.5rem;
+    }
+
+    .vp-wiz__people {
+      display: block;
+    }
+  }
+
+  /*
+   * The setup's fields are sign-in's 48 px (Astryx's largest is 40): a thumb's target on a phone.
+   * The price's "$" and the dropdowns go with them; the hours keep 40, seven rows of two.
+   */
+  .vp-wiz__col :not(.vp-hours *):has(> input:not([type="checkbox"], [type="file"])),
+  .vp-wiz__col .astryx-input-group,
+  .vp-wiz__col .astryx-selector {
+    box-sizing: border-box;
+    min-height: var(--size-touch-main);
+  }
+
+  .vp-wiz__col .astryx-input-group > * {
+    height: auto;
+    align-self: stretch;
+  }
+
+  /* ---- "What do you do?": eight photo tiles ---- */
+  .vp-tiles {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+  }
+
+  /* One line of its own whatever it says, so choosing moves nothing. */
+  .vp-tiles__line {
+    min-height: 44px;
+    margin-top: -6px;
+    font-size: 1rem;
+    line-height: 22px;
+  }
+
+  .vp-tiles__line p {
+    margin: 0;
+  }
+
+  .vp-tiles__grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    /* Every tile the same height, whatever its name's length. */
+    grid-auto-rows: 1fr;
+    align-items: stretch;
+    gap: 10px;
+    width: 100%;
+  }
+
+  .vp-tile {
+    display: flex;
+    justify-content: flex-start;
+    width: 100%;
+    height: auto;
+    min-height: 0;
+    align-items: flex-start;
+    padding: 10px 14px;
+    border: 1px solid var(--color-hairline);
+    border-radius: var(--radius-card);
+    background: var(--color-canvas);
+    color: var(--color-ink);
+    font-size: 0.9375rem;
+    font-weight: 600;
+    line-height: 1.25;
+    letter-spacing: 0;
+    text-align: start;
+    text-transform: none;
+    white-space: normal;
+    touch-action: manipulation;
+    transition:
+      transform 160ms var(--vp-ease),
+      background-color 160ms var(--vp-ease);
+  }
+
+  .vp-tile:active {
+    transform: scale(0.98);
+  }
+
+  .vp-tile[aria-pressed="true"] {
+    border-color: var(--color-ink);
+    background: color-mix(in srgb, var(--color-soft) 50%, var(--color-canvas));
+    color: var(--color-ink);
+    box-shadow: inset 0 0 0 1px var(--color-ink);
+  }
+
+  .vp-tile__object {
+    display: block;
+    width: 58px;
+    height: 58px;
+    margin-bottom: 6px;
+    object-fit: contain;
+  }
+
+  .vp-tile__name {
+    display: block;
+  }
+
+  @media (min-width: 768px) {
+    .vp-tiles__line {
+      min-height: 28px;
+    }
+
+    .vp-tiles__grid {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    .vp-tile {
+      min-height: 184px;
+      padding: 18px 18px 16px;
+      font-size: 1rem;
+    }
+
+    .vp-tile__object {
+      width: 98px;
+      height: 98px;
+      margin-bottom: 14px;
+    }
+  }
+
+  /* ---- The opening page: the job in three numbered parts ---- */
+  .vp-start__art {
+    width: min(100%, 18.75rem);
+    margin: 0 auto 28px;
+  }
+
+  .vp-start__title {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 1.9375rem;
+    font-weight: 600;
+    line-height: 1.12;
+    letter-spacing: -0.01em;
+    text-wrap: balance;
+  }
+
+  .vp-start__parts {
+    margin: 10px 0 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .vp-start__part {
+    display: grid;
+    grid-template-columns: 20px minmax(0, 1fr) 72px;
+    align-items: center;
+    gap: 10px;
+    padding: 14px 0;
+  }
+
+  .vp-start__part + .vp-start__part {
+    border-top: 1px solid var(--color-hairline);
+  }
+
+  .vp-start__n,
+  .vp-start__name {
+    font-family: var(--font-display);
+    font-size: 1.125rem;
+    font-weight: 600;
+    line-height: 1.15;
+  }
+
+  .vp-start__n {
+    align-self: start;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .vp-start__part > div {
+    align-self: start;
+  }
+
+  .vp-start__name {
+    margin: 0 0 3px;
+  }
+
+  .vp-start__body {
+    margin: 0;
+    font-size: 0.9375rem;
+    line-height: 21px;
+    text-wrap: pretty;
+  }
+
+  .vp-start__object {
+    width: 72px;
+    height: 66px;
+    object-fit: contain;
+  }
+
+  @media (min-width: 1024px) {
+    .vp-start {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.06fr);
+      align-items: center;
+      gap: 72px;
+      max-width: 77.5rem;
+    }
+
+    .vp-start__art {
+      width: min(100%, 33.75rem);
+      margin: 0 0 40px -14px;
+    }
+
+    .vp-start__title {
+      font-size: 3.125rem;
+    }
+
+    .vp-start__parts {
+      margin-top: 0;
+    }
+
+    .vp-start__part {
+      grid-template-columns: 28px minmax(0, 1fr) 112px;
+      gap: 14px;
+      padding: 26px 0;
+    }
+
+    .vp-start__n,
+    .vp-start__name {
+      font-size: 1.375rem;
+    }
+
+    .vp-start__n,
+    .vp-start__part > div {
+      padding-top: 18px;
+    }
+
+    .vp-start__name {
+      margin-bottom: 6px;
+    }
+
+    .vp-start__body {
+      font-size: 1rem;
+      line-height: 24px;
+    }
+
+    .vp-start__object {
+      width: 112px;
+      height: 104px;
+    }
   }
 
   .vp-wiz__chips {
@@ -1505,19 +1895,19 @@
     color: var(--color-text-error);
   }
 
-  /* The footer: the 4 px segmented line, then Back left, Skip and Next right. */
-  /* The last thing in the card (the card is a flex column, the body grows): never sticky. */
+  /* The foot: the three-part line edge to edge, then Back as text left and the primary right. */
+  /* The last thing on the page (a flex column, the body grows): never sticky. */
   .vp-wiz__foot {
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
-    padding: 0 16px max(16px, env(safe-area-inset-bottom, 0px));
     background: var(--color-canvas);
+  }
+
+  .vp-wiz__foot .vp-progress {
+    --vp-gap: 6px;
   }
 
   .vp-wiz__foot .vp-progress [role="progressbar"],
   .vp-wiz__foot .vp-progress--waiting {
-    height: 4px;
+    height: 5px;
   }
 
   .vp-wiz__actions {
@@ -1525,25 +1915,40 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
+    min-height: 84px;
+    padding-inline: max(20px, env(safe-area-inset-left, 0px))
+      max(20px, env(safe-area-inset-right, 0px));
+    padding-bottom: env(safe-area-inset-bottom, 0px);
   }
 
-  .vp-wiz__end {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
+  .vp-wiz__actions--end {
+    justify-content: flex-end;
+  }
+
+  /* Back is a way back, not a second action: underlined text on the content's left edge. */
+  .vp-back {
+    margin-inline-start: -12px;
+    padding-inline: 12px;
+    color: var(--color-ink);
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 4px;
   }
 
   @media (min-width: 768px) {
-    .vp-wiz__foot {
-      padding: 0 24px 24px;
-      border-radius: 0 0 var(--radius-card) var(--radius-card);
+    .vp-wiz__actions {
+      min-height: 88px;
+      padding-inline: 40px;
     }
   }
 
-  @media (max-width: 479px) {
-    .vp-wiz__actions .vp-btn {
-      padding-inline: 16px;
-    }
+  /* What the vendor earns on a price, under it. */
+  .vp-earn {
+    margin: -8px 0 0;
+    font-size: 0.9375rem;
+    line-height: 21px;
+    font-variant-numeric: tabular-nums;
+    text-wrap: pretty;
   }
 
   /* ---- Steps 2 to 4 (D-189) ---- */
@@ -1709,6 +2114,11 @@
     padding: 48px 16px 96px;
     text-align: center;
     animation: vp-step 0.32s var(--vp-ease) both;
+  }
+
+  .vp-done__people {
+    width: min(100%, 27.5rem);
+    margin-bottom: 32px;
   }
 
   .vp-done__title {

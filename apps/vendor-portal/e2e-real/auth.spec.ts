@@ -10,7 +10,7 @@ import {
 import { MESSAGES } from "../src/lib/i18n";
 import { seedVendorPerson } from "./db";
 import { createAuth } from "../src/worker/supabase-auth";
-import { REAL_PORT, type Person, asOwnClient, totp } from "./stack";
+import { earlyInTheMinute, REAL_PORT, type Person, asOwnClient, totp } from "./stack";
 
 /**
  * Sign-in end to end on the real stack (global-setup.ts): Supabase Auth checks the password, the
@@ -103,6 +103,37 @@ for (const lang of ["en", "fr"] as const) {
     expect(await page.evaluate(() => document.cookie)).toBe("");
   });
 }
+
+test("another person signing in finds nothing the last one kept on this device (D-207)", async ({
+  page,
+  context,
+}) => {
+  const KEPT = ["vp-draft-business", "vp-draft-where", "vp-draft-catalogue", "vp-group"];
+  const keep = () =>
+    page.evaluate((keys) => {
+      for (const key of keys) localStorage.setItem(key, "kept");
+    }, KEPT);
+  const left = () =>
+    page.evaluate((keys) => keys.filter((key) => localStorage.getItem(key) !== null), KEPT);
+  // The session ends without "Sign out", as when it idles out.
+  const ends = async () => {
+    await context.clearCookies();
+  };
+  const ama = await seedVendorPerson({ storeName: "Ama Foods" });
+  await signIn(page, ama);
+  await keep();
+  await ends();
+  await signIn(page, ama);
+  expect(await left()).toEqual(KEPT);
+  await ends();
+  // A wrong password is nobody yet: nothing goes.
+  const kofi = await seedVendorPerson({ storeName: "Kofi Repairs" });
+  await passwordStep(page, { email: kofi.email, password: "wrong-password-123" });
+  await expect(page.getByText(en.errCredentials).first()).toBeVisible({ timeout: 30_000 });
+  expect(await left()).toEqual(KEPT);
+  await signIn(page, kofi);
+  expect(await left()).toEqual([]);
+});
 
 test("a wrong password and an unknown email get the same one message", async ({ page }) => {
   const person = await seedVendorPerson();
@@ -295,6 +326,7 @@ test("the 31st auth request in a minute from one client is refused (review H1)",
   // project is its own client: the two run at once and would otherwise share one budget.
   const ip = info.project.name === "chromium-mobile-390" ? "10.255.255.31" : "10.255.255.32";
   const statuses: number[] = [];
+  await earlyInTheMinute();
   for (let i = 0; i < 31; i += 1) {
     const res = await page.request.post("/auth/sign-in", {
       headers: {
@@ -348,6 +380,7 @@ test("no authenticator (TWO_FACTOR_REQUIRED) shows under the password field (red
 
 test("the per-account rate limit shows under the password field (redesign)", async ({ page }) => {
   const person = await seedVendorPerson();
+  await earlyInTheMinute();
   // Ten wrong sign-ins for this account from another client use up its minute.
   for (let i = 0; i < 10; i += 1) {
     await page.request.post("/auth/sign-in", {

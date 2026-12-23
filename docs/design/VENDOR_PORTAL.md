@@ -3,6 +3,8 @@
 Design canvas: https://claude.ai/artifact/Jkym5jTFYVxSGZMFRczMZR (private to its owner until shared).
 Status: a design to review, not built. Redrawn on 2026-11-28 in the Hey Dovo brand as published on heydovo.com (the first version used a look that was not the brand's). Nothing here is code for the product. Rules it follows: docs/ALGORITHMS.md §14, §17, §18, §19 and docs/CONVERSATION.md (§1 and §5).
 
+**Look and structure since D-207 (2026-12-23):** laughing people cut out over painted colour with handwritten labels, photographed objects, white pages; Airbnb's "become a host" for sign-up and setup, Understory for the dashboard. It wins over this file and over VENDOR_PORTAL_GLOSSGENIUS.md where they differ. The behaviour below still holds.
+
 ## Screens on the canvas
 | # | Screen | What it settles |
 |---|--------|-----------------|

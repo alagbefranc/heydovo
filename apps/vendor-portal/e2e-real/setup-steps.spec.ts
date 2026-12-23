@@ -3,7 +3,7 @@ import { type Page, expect, test } from "@playwright/test";
 import { expectAccessible, expectNoBlue, expectNoCspViolations, watchCsp } from "../e2e/helpers";
 import { MESSAGES, fill } from "../src/lib/i18n";
 import { portalOf } from "../src/lib/setup";
-import { defaultWhere, wizardProgress } from "../src/lib/steps";
+import { defaultWhere, earnsCents, priceLabel, rateLabel, wizardProgress } from "../src/lib/steps";
 import { seedVendorPerson, sql } from "./db";
 import { expectScreenFits } from "./fits";
 import { asOwnClient, signedIn } from "./stack";
@@ -247,6 +247,22 @@ for (const run of RUNS) {
     await check();
     await shot("3-errors");
     await price.fill(run.lang === "fr" ? "12,50" : "12.50");
+    // One line of fields: the "$" and the length are as tall as the price they stand beside.
+    const heights = await page
+      .locator(".vp-item-row")
+      .locator(".astryx-text-input, .astryx-input-group-text, .astryx-selector")
+      .evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().height)));
+    expect(heights.length).toBe(run.kind === "service" ? 3 : 2);
+    expect(new Set(heights)).toEqual(new Set([48]));
+    // What they keep of it, at the standard rate (5% products, 8% services).
+    await expect(
+      page.getByText(
+        fill(t.earnLine, {
+          amount: priceLabel(run.lang, earnsCents(1250, run.kind)),
+          rate: rateLabel(run.lang, run.kind),
+        }),
+      ),
+    ).toBeVisible();
     await page.getByRole("button", { name: t.add, exact: true }).click();
     await page.getByLabel(t[portal.itemName]).fill(second);
     await price.fill("8");
@@ -299,6 +315,63 @@ for (const run of RUNS) {
   });
 }
 
+test("Save and exit keeps a changed step on this device, and an untouched one not at all", async ({
+  page,
+  context,
+}) => {
+  const t = MESSAGES.en;
+  await signedIn(
+    context,
+    await seedVendorPerson({
+      storeName: "Pho Corner",
+      status: "under_review",
+      kind: "product",
+      category: "restaurant",
+    }),
+  );
+  const exit = page.getByRole("button", { name: t.saveExit });
+  const kept = (key: string) => page.evaluate((k) => localStorage.getItem(k), key);
+  const open = async (path: string, title: string): Promise<void> => {
+    await page.goto(`/en/setup/${path}`);
+    await expect(page.getByRole("heading", { level: 1, name: title })).toBeVisible({
+      timeout: 30_000,
+    });
+  };
+
+  await open("where", t.waysTitle_order);
+  await exit.click();
+  await expect(page).toHaveURL((url) => url.pathname === "/en");
+  expect(await kept("vp-draft-where")).toBeNull();
+
+  await open("where", t.waysTitle_order);
+  await page.getByRole("switch", { name: t.way_delivery }).click();
+  await exit.click();
+  await expect(page).toHaveURL((url) => url.pathname === "/en");
+  // Left halfway, it is still the one next step, not a step kept.
+  await expect(page.locator(".vp-step.is-next a")).toHaveAttribute("href", "/en/setup/where", {
+    timeout: 30_000,
+  });
+  await expect(page.getByText(t.savedCard, { exact: true })).toHaveCount(0);
+  await open("where", t.waysTitle_order);
+  await expect(page.getByText(t.where_kept)).toBeVisible();
+  await expect(page.getByRole("switch", { name: t.way_delivery })).toBeChecked({ checked: false });
+
+  // A finished dish still in the form is kept; a half-typed one is not.
+  await open("catalogue", t.offer_food_cta);
+  await page.getByLabel(t.itemName_dish).fill("Pho tai");
+  await page.getByRole("textbox", { name: t.priceLabel }).fill("14.50");
+  await exit.click();
+  await expect(page).toHaveURL((url) => url.pathname === "/en");
+  await open("catalogue", t.offer_food_cta);
+  await expect(page.getByRole("listitem")).toHaveCount(1);
+  await page.getByLabel(t.itemName_dish).fill("Spring rolls");
+  await exit.click();
+  await expect(page).toHaveURL((url) => url.pathname === "/en");
+  expect(JSON.parse((await kept("vp-draft-catalogue")) ?? "{}")).toEqual({
+    items: [{ name: "Pho tai", priceCents: 1450 }],
+  });
+});
+
 // The CSP (style-src 'self') blocks every style attribute in server HTML: Astryx parts that write
 // one (ProgressBar's fill, Skeleton, Avatar, TimeInput, NumberInput) render only once mounted.
 test("no page sends a style attribute in its server HTML", async ({ page, context }) => {
@@ -313,6 +386,7 @@ test("no page sends a style attribute in its server HTML", async ({ page, contex
   );
   for (const path of [
     "",
+    "/setup",
     "/setup/business",
     "/setup/where",
     "/setup/catalogue",

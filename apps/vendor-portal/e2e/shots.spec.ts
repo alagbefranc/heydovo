@@ -32,6 +32,11 @@ for (const lang of ["en", "fr"] as const) {
     await shot("b1-password");
     await page.getByRole("button", { name: t.signInButton }).click();
     await shot("b2-password-empty");
+    await page.goto(`/${lang}/sign-up`);
+    await shot("c1-sign-up");
+    await page.getByLabel(t.emailLabel).fill("owner@corner-market.example");
+    await page.getByRole("button", { name: t.continueButton }).click();
+    await shot("c2-sign-up-password");
     for (const r of ["idle", "ended", "out", "out-local", "codes"]) {
       await page.goto(`/${lang}/sign-in?r=${r}`);
       await shot(`n-${r}`);

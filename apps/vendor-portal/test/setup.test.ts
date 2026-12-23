@@ -4,7 +4,7 @@ import {
   type BusinessForm,
   GROUPS,
   applyBody,
-  firstScreenErrors,
+  screenErrors,
   groupOf,
   isBeforeApproval,
   portalOf,
@@ -418,7 +418,7 @@ describe("portalOf: each card's copy and button follow the niche", () => {
   });
 });
 
-describe("firstScreenErrors: step 1a asks only what you do and your names", () => {
+describe("screenErrors: each screen of step 1 asks only its own fields", () => {
   const blank: BusinessForm = {
     group: undefined,
     displayName: " ",
@@ -431,22 +431,24 @@ describe("firstScreenErrors: step 1a asks only what you do and your names", () =
     postalCode: "",
   };
 
-  it("names only 1a's missing fields, never the address (that is 1b)", () => {
-    expect(firstScreenErrors(blank)).toEqual({
-      group: "errGroup",
+  it("names only the missing fields of the screen shown", () => {
+    expect(screenErrors(blank, "what")).toEqual({ group: "errGroup" });
+    expect(screenErrors(blank, "names")).toEqual({
       displayName: "errRequired",
       legalName: "errRequired",
     });
+    expect(screenErrors(blank, "where")).toEqual({
+      line1: "errRequired",
+      city: "errRequired",
+      province: "errProvince",
+      postalCode: "errPostalCode",
+    });
   });
 
-  it("lets a filled 1a through with the address still empty", () => {
+  it("lets a filled screen through with the later ones still empty", () => {
+    expect(screenErrors({ ...blank, group: "beauty" }, "what")).toEqual({});
     expect(
-      firstScreenErrors({
-        ...blank,
-        group: "beauty",
-        displayName: "Nails",
-        legalName: "Nails Inc.",
-      }),
+      screenErrors({ ...blank, displayName: "Nails", legalName: "Nails Inc." }, "names"),
     ).toEqual({});
   });
 });

@@ -331,7 +331,7 @@ export function OrdersPage({ lang }: { lang: Lang }): ReactNode {
           <EmptyState
             className="vp-state"
             headingLevel={2}
-            icon={<StudioObject name="storefront" />}
+            icon={<StudioObject name="sign" />}
             title={MESSAGES[lang].queueEmptyTitle}
             description={MESSAGES[lang].queueEmptyBody}
             actions={
