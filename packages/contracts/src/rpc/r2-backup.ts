@@ -7,7 +7,7 @@ import { IdempotencyKey } from "../common/primitives";
  * `evidence` buckets into their backup buckets, and the only one that writes there. It is
  * not a service (no schema, no events), so it is not in the RPC registry. Account erasure and the
  * retention deletes remove backup copies through its two entrypoints, each bound by the one
- * service that owns those originals, which deletes the original first and then calls this.
+ * service that owns those originals, which deletes the original in the same job.
  */
 
 /** An object key in the original bucket: what the owning service stored. */

@@ -175,16 +175,19 @@ export function createMemoryStore(now: () => number) {
       evidenceDue: (before, erasedBefore) =>
         Promise.resolve(
           structuredClone(
-            s.disputes.filter(
-              (d) =>
-                d.resolvedAt !== undefined &&
-                d.evidenceErasedAt === undefined &&
-                (d.resolvedAt < before ||
-                  (d.userId === undefined && d.resolvedAt < erasedBefore)) &&
-                !s.chargebacks.some(
-                  (c) => c.closedAt === undefined && c.refType === d.refType && c.refId === d.refId,
-                ),
-            ),
+            s.disputes
+              .filter(
+                (d) =>
+                  d.resolvedAt !== undefined &&
+                  d.evidenceErasedAt === undefined &&
+                  (d.resolvedAt < before ||
+                    (d.userId === undefined && d.resolvedAt < erasedBefore)) &&
+                  !s.chargebacks.some(
+                    (c) =>
+                      c.closedAt === undefined && c.refType === d.refType && c.refId === d.refId,
+                  ),
+              )
+              .slice(0, 100),
           ),
         ),
       retainedKeys: (ids) =>
@@ -288,7 +291,12 @@ export function createMemoryStore(now: () => number) {
         return Promise.resolve();
       },
       pendingErasures: () =>
-        Promise.resolve(s.erasures.filter((e) => e.completedAt === undefined).map((e) => e.userId)),
+        Promise.resolve(
+          s.erasures
+            .filter((e) => e.completedAt === undefined)
+            .map((e) => e.userId)
+            .slice(0, 100),
+        ),
       purgeKeyed(before) {
         let n = 0;
         for (const [k, v] of s.keyed) {

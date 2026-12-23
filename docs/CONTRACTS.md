@@ -100,7 +100,7 @@ Change the schema first, version it, and keep old versions working until every c
 Not a service (no schema, no events), so outside the RPC registry: `packages/contracts/src/rpc/r2-backup.ts`.
 - `DocsCopiesApi.eraseCopies({keys, idempotencyKey}) → {copiesDeleted}`: vendor-service only, vendor document copies.
 - `EvidenceCopiesApi.eraseCopies({keys, idempotencyKey}) → {copiesDeleted}`: reviews-disputes-service only, dispute evidence copies.
-- 1 to 100 exact keys of originals per call. The service deletes the original first, then erases its copies, for account erasure and for the retention deletes (docs/ALGORITHMS.md §22). Safe to repeat.
+- 1 to 100 exact keys of originals per call. The service erases the copies and deletes the original in the same job, in either order (the tombstone keeps a copy run from bringing one back; D-214), for account erasure and for the retention deletes (docs/ALGORITHMS.md §22). Safe to repeat.
 
 ## Agent tools (function tools in OpenAI's format → service calls)
 Every tool has a strict JSON schema in `packages/contracts/src/agent-tools`. The orchestrator enforces the guard column in code, never the model. The model is a Telnyx-hosted model reached through messaging-gateway's relay (D-077, D-078 rule 1); Telnyx's inference API is OpenAI-compatible, so the schemas keep OpenAI's function format (`toOpenAiFunction`). Tools added or changed by D-074 to D-078 are listed under "Changes for D-074 to D-078" below; this table is what packages/contracts holds today, with the rules as decided.

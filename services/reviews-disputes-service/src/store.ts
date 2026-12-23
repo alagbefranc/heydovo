@@ -197,7 +197,10 @@ export interface Tx {
   /** Removes keyed answers older than `before`. */
   purgeKeyed(before: Date): Promise<number>;
 
-  /** Serialises writes under one key (an advisory lock for the transaction). */
+  /**
+   * Serialises writes under one key (an advisory lock for the transaction). Waits for whoever holds
+   * it, 30 seconds at most, then fails.
+   */
   lockKey(method: string, key: string): Promise<void>;
   keyed(method: string, key: string): Promise<KeyedRow | undefined>;
   /** Refuses IDEMPOTENCY_KEY_REUSED when the key is already taken (another actor's included). */
