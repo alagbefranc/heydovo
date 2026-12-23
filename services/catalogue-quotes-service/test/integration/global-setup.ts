@@ -15,10 +15,13 @@ import { uuidv7 as randomUUID } from "../../src/lib/ids";
  *   every migration applied by scripts/db-migrate.sh and passwords set on the two runtime roles,
  *   so both Workers connect as `svc_catalogue_app` and `svc_vendor_app` under RLS;
  * - vendor-service's real Worker, bundled by Wrangler from services/vendor-service, run beside
- *   this one; the service binding in wrangler.jsonc (VENDOR_SERVICE → CatalogueApi) reaches it.
+ *   this one; the service binding in wrangler.jsonc (VENDOR_SERVICE → CatalogueApi) reaches it;
+ * - user-service's real Worker, bundled the same way, connected as `svc_user_app`: it reads its own
+ *   inbox queue, where this service answers `user.closed` (D-212).
  * Vendor-service's own rows are seeded as the image's superuser (no vendor-service method
  * creates an approved vendor with hours and a point without staff review and Supabase), and the
  * catalogue's `vendor_signals_cache` row as the vendor.* event would.
+ * `inspectDb` is a superuser, for the tests alone: to look at rows no method shows.
  * Without Docker nothing starts and the tests are skipped with the reason.
  */
 
@@ -35,6 +38,9 @@ export type Integration =
       catalogueDb: string;
       vendorDb: string;
       vendorScript: string;
+      userDb: string;
+      userScript: string;
+      inspectDb: string;
       ids: Seeded;
     };
 
@@ -151,6 +157,8 @@ export default function setup(project: TestProject): () => void {
 
     const catPassword = hex(16);
     const venPassword = hex(16);
+    const userPassword = hex(16);
+    const inspectPassword = hex(16);
     const ids: Seeded = {
       storeVendorId: randomUUID(),
       storeLocationId: randomUUID(),
@@ -173,6 +181,8 @@ export default function setup(project: TestProject): () => void {
     psql(`
       alter role svc_catalogue_app password '${catPassword}';
       alter role svc_vendor_app password '${venPassword}';
+      alter role svc_user_app password '${userPassword}';
+      create role it_inspect login superuser password '${inspectPassword}';
       insert into vendors.vendors (id, kind, legal_name, display_name, status, rating_avg,
         rating_count) values
         ('${ids.storeVendorId}', 'product', 'Real Store Inc.', 'Real Store', 'approved', 4.50, 12),
@@ -225,8 +235,8 @@ ${["insurance_liability", "licence_plumbing"]
         ('${ids.tradeVendorId}', 'service', 'approved', now() - interval '1 day');
     `);
 
-    // vendor-service's real Worker, bundled as Wrangler deploys it: the named exception of D-126
-    // item 2 (infra/CLAUDE.md). `--dry-run` uploads nothing, and the child gets no Cloudflare
+    // The other services' real Workers, bundled as Wrangler deploys them: the named exception of
+    // D-126 item 2 (infra/CLAUDE.md). `--dry-run` uploads nothing, and the child gets no Cloudflare
     // credentials: no CLOUDFLARE_, CF_ or WRANGLER_ variable, a home with no `wrangler login`, and
     // a working folder with no `.env` for Wrangler to load (the config is named by its path).
     const childEnv = { ...process.env, CI: "1", HOME: work, XDG_CONFIG_HOME: work };
@@ -234,29 +244,30 @@ ${["insurance_liability", "licence_plumbing"]
       if (/^(?:CLOUDFLARE_|CF_|WRANGLER_)/.test(name)) Reflect.deleteProperty(childEnv, name);
     }
     Reflect.set(childEnv, "WRANGLER_SEND_METRICS", "false");
-    const out = join(work, "vendor-service");
-    execFileSync(
-      join(service, "node_modules/.bin/wrangler"),
-      [
-        "deploy",
-        "--dry-run",
-        "--outdir",
-        out,
-        "--config",
-        join(root, "services/vendor-service/wrangler.jsonc"),
-      ],
-      {
-        cwd: work,
-        stdio: "pipe",
-        env: childEnv,
-        timeout: LIMIT_MS,
-      },
-    );
+    const bundle = (name: string): string => {
+      const out = join(work, name);
+      execFileSync(
+        join(service, "node_modules/.bin/wrangler"),
+        [
+          "deploy",
+          "--dry-run",
+          "--outdir",
+          out,
+          "--config",
+          join(root, `services/${name}/wrangler.jsonc`),
+        ],
+        { cwd: work, stdio: "pipe", env: childEnv, timeout: LIMIT_MS },
+      );
+      return join(out, "index.js");
+    };
 
     project.provide("integration", {
       catalogueDb: `postgres://svc_catalogue_app:${catPassword}@127.0.0.1:${port}/postgres`,
       vendorDb: `postgres://svc_vendor_app:${venPassword}@127.0.0.1:${port}/postgres`,
-      vendorScript: join(out, "index.js"),
+      vendorScript: bundle("vendor-service"),
+      userDb: `postgres://svc_user_app:${userPassword}@127.0.0.1:${port}/postgres`,
+      userScript: bundle("user-service"),
+      inspectDb: `postgres://it_inspect:${inspectPassword}@127.0.0.1:${port}/postgres`,
       ids,
     });
   } catch (error) {

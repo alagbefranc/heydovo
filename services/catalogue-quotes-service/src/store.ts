@@ -197,7 +197,14 @@ export interface Tx {
   saveQuote(row: QuoteRow): Promise<void>;
   /** Quoted and past their validity (oldest first). */
   expiredQuotes(now: Date, limit: number): Promise<QuoteRow[]>;
-  /** Erases the description and photo keys of the user's requests; how many. */
+  /** Marks the user's account closed, for good (the system alone). */
+  closeUser(userId: string, closedAt: Date): Promise<void>;
+  /** Whether it is; the system and the user's own actor see it (RLS), anyone else reads `false`. */
+  userClosed(userId: string): Promise<boolean>;
+  /**
+   * Erases the description, photo keys and vendor's note of the user's requests, and ends the open
+   * ones; how many.
+   */
   eraseUserQuotes(userId: string, at: Date): Promise<number>;
   /** Erases those of requests made before `before`; how many. */
   eraseOldQuotes(before: Date, at: Date): Promise<number>;

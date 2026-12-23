@@ -1,14 +1,15 @@
 -- catalogue-quotes-service, step 11 (0027): the catalogue schema's tables. Shape, RLS
 -- (docs/RLS_POLICIES.md, "catalogue tables"), who can reach the tables, the constraints the service
 -- relies on, search relevance (English, French, synonyms' terms, vectors), and every statement of
--- services/catalogue-quotes-service/src/db.ts run verbatim as svc_catalogue_app with the context
--- withActor sets (test/db.test.ts keeps each text equal to the one in src/db.ts). Parameters are
--- put in as untyped literals, as node-postgres sends them. Every row is added by this test (ids
--- below) and rolled back with it, and assertions are filtered to those rows where the database
--- may hold others, so it can run on a database in use (--existing). One exception: before the
+-- services/catalogue-quotes-service/src/db.ts (but closed_users', in 50_catalogue_closed_users.sql)
+-- run verbatim as svc_catalogue_app with the context withActor sets (test/db.test.ts keeps each text
+-- equal to the one in src/db.ts). Parameters are put in as untyped literals, as node-postgres sends
+-- them. Every row is added by this test (ids below) and rolled back with it, and assertions are
+-- filtered to those rows where the database may hold others, so it can run on a database in use
+-- (--existing). One exception: before the
 -- system claim, other due embedding jobs are moved out of the window, undone by the rollback.
 \ir helpers.psql
-select plan(131);
+select plan(135);
 
 \set va 00000000-0000-7000-8000-0000000b0001
 \set vb 00000000-0000-7000-8000-0000000b0002
@@ -27,6 +28,7 @@ select plan(131);
 \set user_b 00000000-0000-7000-8000-0000000b0042
 \set q1 00000000-0000-7000-8000-0000000b0051
 \set q2 00000000-0000-7000-8000-0000000b0052
+\set q3 00000000-0000-7000-8000-0000000b0053
 \set j1 00000000-0000-7000-8000-0000000b0061
 \set j2 00000000-0000-7000-8000-0000000b0062
 \set ev1 00000000-0000-7000-8000-0000000b0071
@@ -824,27 +826,53 @@ select is(pg_temp.ids(pg_temp.c($sql$select id, user_id, vendor_id, service_id, 
   false, 'QUOTES_EXPIRED_SQL: not before');
 select is(pg_temp.as_actor('svc_catalogue_app', :'sys', format('delete from catalogue.quote_requests where id = %L', :'q1')),
   '42501', 'quote_requests: never deleted, even by the system');
+select is(pg_temp.as_actor('svc_catalogue_app', :'as_a', format('insert into catalogue.quote_requests
+  (id, user_id, vendor_id, description, status, amount_cents, valid_until, vendor_note, quoted_at, decided_at)
+  values (%L, %L, %L, ''Fix a tap'', ''accepted'', 9000, ''2026-12-05T10:00:00Z'', ''Ask for Ada'',
+    ''2026-12-03T10:00:00Z'', ''2026-12-04T10:00:00Z'')', :'q3', :'user_a', :'vt')),
+  'ok:1', 'a quote the same customer accepted');
+select is(pg_temp.ids(pg_temp.c($sql$update catalogue.quote_requests
+  set description = null, photo_keys = '{}', vendor_note = null, erased_at = $2,
+    status = case when status in ('requested', 'quoted') then 'expired' else status end,
+    decided_at = case when status in ('requested', 'quoted') then $2 else decided_at end
+  where user_id = $1 and erased_at is null returning id$sql$, :'sys', array[:'user_a', now()::text])),
+  :'q1' || ',' || :'q3', 'QUOTES_ERASE_USER_SQL: a closed account''s quotes erased, all of them');
+select pg_temp.c($sql$select id, user_id, vendor_id, service_id, description, photo_keys, status,
+  amount_cents, valid_until, vendor_note, created_at, quoted_at, decided_at, erased_at from catalogue.quote_requests where id = $1$sql$, :'sys', array[:'q1']) -> 0 as q1_left,
+  pg_temp.c($sql$select id, user_id, vendor_id, service_id, description, photo_keys, status,
+  amount_cents, valid_until, vendor_note, created_at, quoted_at, decided_at, erased_at from catalogue.quote_requests where id = $1$sql$, :'sys', array[:'q3']) -> 0 as q3_left \gset
+select ok(:'q1_left'::jsonb @> '{"description": null, "photo_keys": [], "vendor_note": null}'
+    and :'q3_left'::jsonb @> '{"description": null, "photo_keys": [], "vendor_note": null}',
+  'QUOTES_ERASE_USER_SQL: the words, the photo keys and the vendor''s note are gone');
+select ok(:'q1_left'::jsonb @> '{"amount_cents": 15000}' and :'q1_left'::jsonb ->> 'valid_until' is not null
+    and :'q1_left'::jsonb ->> 'quoted_at' is not null,
+  'QUOTES_ERASE_USER_SQL: the amount and the dates stay');
+select ok(:'q1_left'::jsonb ->> 'status' = 'expired'
+    and :'q1_left'::jsonb ->> 'decided_at' = :'q1_left'::jsonb ->> 'erased_at',
+  'QUOTES_ERASE_USER_SQL: a quote still open ends as it is erased');
+select ok(:'q3_left'::jsonb ->> 'status' = 'accepted'
+    and (:'q3_left'::jsonb ->> 'decided_at')::timestamptz = '2026-12-04T10:00:00Z',
+  'QUOTES_ERASE_USER_SQL: one already decided keeps its status and when');
+select is(pg_temp.ids(pg_temp.c($sql$select id, user_id, vendor_id, service_id, description, photo_keys, status,
+  amount_cents, valid_until, vendor_note, created_at, quoted_at, decided_at, erased_at from catalogue.quote_requests
+  where status = 'quoted' and valid_until < $1 order by valid_until limit $2 for update skip locked$sql$, :'sys', array[(now() + interval '1 year')::text, '100'])) ~ :'q1',
+  false, 'QUOTES_EXPIRED_SQL: an erased quote never comes due, so no quote.expired names its user');
 select is(pg_temp.c($sql$update catalogue.quote_requests
-  set description = null, photo_keys = '{}', erased_at = $2
-  where user_id = $1 and erased_at is null returning id$sql$, :'sys', array[:'user_a', now()::text]),
-  jsonb_build_array(jsonb_build_object('id', :'q1')), 'QUOTES_ERASE_USER_SQL: a closed account''s words and photos erased');
-select is(pg_temp.c($sql$select id, user_id, vendor_id, service_id, description, photo_keys, status,
-  amount_cents, valid_until, vendor_note, created_at, quoted_at, decided_at, erased_at from catalogue.quote_requests where id = $1$sql$, :'sys', array[:'q1']) -> 0 -> 'description',
-  'null'::jsonb, 'QUOTES_ERASE_USER_SQL: the description is gone');
-select is(pg_temp.c($sql$select id, user_id, vendor_id, service_id, description, photo_keys, status,
-  amount_cents, valid_until, vendor_note, created_at, quoted_at, decided_at, erased_at from catalogue.quote_requests where id = $1$sql$, :'sys', array[:'q1']) -> 0 -> 'photo_keys',
-  '[]'::jsonb, 'QUOTES_ERASE_USER_SQL: and the photo keys');
-select is(pg_temp.c($sql$select id, user_id, vendor_id, service_id, description, photo_keys, status,
-  amount_cents, valid_until, vendor_note, created_at, quoted_at, decided_at, erased_at from catalogue.quote_requests where id = $1$sql$, :'sys', array[:'q1']) -> 0 ->> 'amount_cents',
-  '15000', 'QUOTES_ERASE_USER_SQL: the quote itself is kept');
-select is(pg_temp.c($sql$update catalogue.quote_requests
-  set description = null, photo_keys = '{}', erased_at = $2
+  set description = null, photo_keys = '{}', vendor_note = null, erased_at = $2,
+    status = case when status in ('requested', 'quoted') then 'expired' else status end,
+    decided_at = case when status in ('requested', 'quoted') then $2 else decided_at end
   where user_id = $1 and erased_at is null returning id$sql$, :'sys', array[:'user_a', now()::text]),
   '[]'::jsonb, 'QUOTES_ERASE_USER_SQL: erasing twice changes nothing');
 select is(pg_temp.ids(pg_temp.c($sql$update catalogue.quote_requests
-  set description = null, photo_keys = '{}', erased_at = $2
+  set description = null, photo_keys = '{}', vendor_note = null, erased_at = $2,
+    status = case when status in ('requested', 'quoted') then 'expired' else status end,
+    decided_at = case when status in ('requested', 'quoted') then $2 else decided_at end
   where created_at < $1 and erased_at is null returning id$sql$, :'sys', array[(now() - interval '365 days')::text, now()::text])),
   :'q2', 'QUOTES_ERASE_OLD_SQL: requests over 12 months old erased, newer ones kept');
+select ok(pg_temp.c($sql$select id, user_id, vendor_id, service_id, description, photo_keys, status,
+  amount_cents, valid_until, vendor_note, created_at, quoted_at, decided_at, erased_at from catalogue.quote_requests where id = $1$sql$, :'sys', array[:'q2']) -> 0
+    @> '{"description": null, "photo_keys": [], "vendor_note": null, "status": "expired", "amount_cents": null}',
+  'QUOTES_ERASE_OLD_SQL: a request nobody quoted ends too');
 
 -- Keyed answers ---------------------------------------------------------------------------------
 select is(jsonb_array_length(pg_temp.c($sql$select pg_advisory_xact_lock(hashtextextended($1, 0))$sql$, :'as_a', array['acceptQuote:probe-key-1'])),

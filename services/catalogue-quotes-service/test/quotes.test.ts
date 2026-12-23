@@ -1,8 +1,11 @@
 import { userServiceEvents, vendorServiceEvents } from "@heydovo/contracts";
+import { buildEnvelope } from "@heydovo/sdk";
 import { describe, expect, it } from "vitest";
 
+import { handleEvent } from "../src/events";
 import { runDaily, runMinute } from "../src/jobs";
 import { uuidv7 } from "../src/lib/ids";
+import { createQuoteRequest } from "../src/quotes";
 import { DAY, HOUR, key, meta, must, setup } from "./helpers";
 
 async function requested(t: ReturnType<typeof setup>, userId = uuidv7()) {
@@ -234,8 +237,11 @@ describe("erasure (§22): quote requests and their photos", () => {
     const [a, b] = [mine.quoteId, other.quoteId].map((id) =>
       must(t.memory.state.quotes.find((q) => q.id === id)),
     );
-    expect(a).toMatchObject({ status: "quoted", amountCents: 24000, photoKeys: [] });
+    // The words, the photos and the store's note go (the owner, 2026-12-23); the quote stays, ended.
+    expect(a).toMatchObject({ status: "expired", amountCents: 24000, photoKeys: [] });
+    expect(a?.validUntil).toEqual(new Date(t.now() + DAY));
     expect(a?.description).toBeUndefined();
+    expect(a?.vendorNote).toBeUndefined();
     expect(a?.erasedAt).toBeDefined();
     expect(b?.description).toContain("sink");
     expect(b?.photoKeys).toEqual(["inbound/abc/1"]);
@@ -243,9 +249,189 @@ describe("erasure (§22): quote requests and their photos", () => {
     expect([...t.memory.state.keyed.values()].some((k) => k.userId === mine.userId)).toBe(false);
   });
 
-  it("the daily job erases requests older than 12 months and leaves newer ones", async () => {
+  const closing = (t: ReturnType<typeof setup>, userId: string) => ({
+    userId,
+    mode: "delete" as const,
+    closedAt: new Date(t.now()).toISOString(),
+    erasureDueAt: new Date(t.now() + 30 * DAY).toISOString(),
+  });
+  const closedEvent = (t: ReturnType<typeof setup>, userId: string): unknown =>
+    JSON.parse(
+      JSON.stringify(
+        buildEnvelope(
+          userServiceEvents["user.closed"],
+          {
+            data: closing(t, userId),
+            actor: { kind: "system" },
+            correlationId: uuidv7(),
+            idempotencyKey: key(),
+          },
+          t.now,
+        ),
+      ),
+    );
+  const ANSWER = "privacy.erasure_completed";
+
+  it("user.closed is answered once, for that user alone, with nothing of what was erased (D-212)", async () => {
+    const t = setup();
+    const { userId } = await requested(t);
+    const { envelope } = await t.deliver(userServiceEvents["user.closed"], closing(t, userId));
+    const again = await t.h.handleEvent(JSON.parse(JSON.stringify(envelope)));
+    expect(again).toBe("duplicate");
+    const answers = t.events(ANSWER);
+    expect(answers.map((e) => e.data)).toEqual([{ userId, service: "catalogue-quotes-service" }]);
+    expect(answers[0]).toMatchObject({
+      actor: { kind: "system" },
+      correlationId: envelope.correlationId,
+      idempotencyKey: `erasure:catalogue-quotes-service:${userId}`,
+    });
+    expect(JSON.stringify(answers)).not.toMatch(/sink|0142|inbound/);
+    expect(t.lines.join("\n")).not.toContain(userId);
+  });
+
+  it("a closed account that never asked for a quote is answered too, or its erasure never ends", async () => {
+    const t = setup();
+    const userId = uuidv7();
+    await t.deliver(userServiceEvents["user.closed"], closing(t, userId));
+    expect(t.events(ANSWER).map((e) => e.data)).toEqual([
+      { userId, service: "catalogue-quotes-service" },
+    ]);
+  });
+
+  it("a second user.closed for the same user is answered under the same key", async () => {
+    const t = setup();
+    const { userId } = await requested(t);
+    await t.deliver(userServiceEvents["user.closed"], closing(t, userId));
+    await t.deliver(userServiceEvents["user.closed"], closing(t, userId));
+    const keys = t.events(ANSWER).map((e) => e.idempotencyKey);
+    expect(keys).toHaveLength(2);
+    expect(new Set(keys).size).toBe(1);
+  });
+
+  it("a closed account asks for nothing more: a new request and an old key both NOT_FOUND, nothing written", async () => {
+    const t = setup();
+    const v = t.addVendor({ kind: "service" });
+    const userId = uuidv7();
+    const ask = (user: string, idempotencyKey: string) =>
+      t.h.createQuoteRequest(
+        {
+          userId: user,
+          vendorId: v.vendorId,
+          description: "Water under the kitchen sink",
+          photoKeys: ["inbound/abc/1"],
+          idempotencyKey,
+        },
+        meta(),
+      );
+    const used = key();
+    await ask(userId, used);
+    await t.deliver(userServiceEvents["user.closed"], closing(t, userId));
+    const before = structuredClone(t.memory.state);
+    await expect(ask(userId, used)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(ask(userId, key())).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(t.memory.state).toEqual(before);
+    await expect(ask(uuidv7(), key())).resolves.toMatchObject({ status: "requested" });
+  });
+
+  it("one lock order: a request takes its key's lock then its account's, a closing only the account's", async () => {
+    const t = setup();
+    const locks: string[] = [];
+    const deps: typeof t.deps = {
+      ...t.deps,
+      store: {
+        tx: (actor, work, access) =>
+          t.memory.store.tx(
+            actor,
+            (tx) =>
+              work({
+                ...tx,
+                lockKey: (method, k) => {
+                  locks.push(`${method}:${k}`);
+                  return tx.lockKey(method, k);
+                },
+              }),
+            access,
+          ),
+      },
+    };
+    const userId = uuidv7();
+    const idempotencyKey = key();
+    await createQuoteRequest(
+      deps,
+      {
+        userId,
+        vendorId: t.addVendor({ kind: "service" }).vendorId,
+        description: "Leak",
+        photoKeys: [],
+        idempotencyKey,
+      },
+      uuidv7(),
+    );
+    expect(locks.splice(0)).toEqual([`createQuoteRequest:${idempotencyKey}`, `closing:${userId}`]);
+    await handleEvent(deps, closedEvent(t, userId));
+    expect(locks).toEqual([`closing:${userId}`]);
+  });
+
+  it("what a closed account leaves open ends quietly: no quote.expired, then or later", async () => {
+    const t = setup();
+    const userId = uuidv7();
+    const [asked, quoted, accepted] = [
+      await requested(t, userId),
+      await requested(t, userId),
+      await requested(t, userId),
+    ];
+    await submit(t, quoted.v, quoted.quoteId);
+    await submit(t, accepted.v, accepted.quoteId);
+    await t.h.acceptQuote({ userId, quoteId: accepted.quoteId, idempotencyKey: key() }, meta());
+    const decidedAt = new Date(t.now());
+    t.advance(HOUR);
+    const written = t.memory.state.events.length;
+    await t.deliver(userServiceEvents["user.closed"], closing(t, userId));
+    const q = (id: string) => must(t.memory.state.quotes.find((x) => x.id === id));
+    expect(q(asked.quoteId)).toMatchObject({ status: "expired", decidedAt: new Date(t.now()) });
+    expect(q(quoted.quoteId)).toMatchObject({ status: "expired", decidedAt: new Date(t.now()) });
+    expect(q(accepted.quoteId)).toMatchObject({ status: "accepted", decidedAt });
+    t.advance(2 * DAY);
+    await runMinute(t.deps, uuidv7());
+    expect(t.memory.state.events.slice(written).map((e) => e.type)).toEqual([ANSWER]);
+  });
+
+  it("the answer and the erasure are one transaction: no answer written, nothing erased, taken again later", async () => {
+    const t = setup();
+    const { userId, quoteId } = await requested(t);
+    let down = true;
+    const deps: typeof t.deps = {
+      ...t.deps,
+      store: {
+        tx: (actor, work, access) =>
+          t.memory.store.tx(
+            actor,
+            (tx) =>
+              work({
+                ...tx,
+                writeEvent: (e) => (down ? Promise.reject(new Error("down")) : tx.writeEvent(e)),
+              }),
+            access,
+          ),
+      },
+    };
+    const event = closedEvent(t, userId);
+    const quote = () => must(t.memory.state.quotes.find((q) => q.id === quoteId));
+    await expect(handleEvent(deps, event)).rejects.toThrow("down");
+    expect(quote().description).toContain("sink");
+    expect(t.events(ANSWER)).toEqual([]);
+    down = false;
+    await expect(handleEvent(deps, event)).resolves.toBe("processed");
+    expect(quote().description).toBeUndefined();
+    expect(t.events(ANSWER)).toHaveLength(1);
+  });
+
+  it("the daily job erases requests older than 12 months, the store's note too, and leaves newer ones", async () => {
     const t = setup();
     const old = await requested(t);
+    await submit(t, old.v, old.quoteId, {
+      validUntil: new Date(t.now() + 400 * DAY).toISOString(),
+    });
     t.advance(200 * DAY);
     const recent = await requested(t);
     t.advance(170 * DAY);
@@ -253,6 +439,11 @@ describe("erasure (§22): quote requests and their photos", () => {
     const q = (id: string) => must(t.memory.state.quotes.find((x) => x.id === id));
     expect(q(old.quoteId).erasedAt).toBeDefined();
     expect(q(old.quoteId).photoKeys).toEqual([]);
+    expect(q(old.quoteId).vendorNote).toBeUndefined();
+    // Nobody can act on it any more, so it ends, without an event as the closed account's do.
+    expect(q(old.quoteId).status).toBe("expired");
+    expect(t.events("quote.expired")).toEqual([]);
+    expect(q(recent.quoteId)).toMatchObject({ status: "requested" });
     expect(q(recent.quoteId).description).toBeDefined();
   });
 });

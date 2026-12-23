@@ -1,5 +1,5 @@
 import { postgresOutbox, postgresProcessed } from "@heydovo/sdk";
-import type { SqlTx } from "@heydovo/sdk";
+import type { SqlDb, SqlTx } from "@heydovo/sdk";
 import { Client } from "pg";
 import { z } from "zod";
 
@@ -208,12 +208,23 @@ export const QUOTE_SAVE_SQL = `update catalogue.quote_requests set status = $2, 
   valid_until = $4, vendor_note = $5, quoted_at = $6, decided_at = $7 where id = $1`;
 export const QUOTES_EXPIRED_SQL = `select ${QUOTE_COLUMNS} from catalogue.quote_requests
   where status = 'quoted' and valid_until < $1 order by valid_until limit $2 for update skip locked`;
-export const QUOTES_ERASE_USER_SQL = `update catalogue.quote_requests
-  set description = null, photo_keys = '{}', erased_at = $2
+/**
+ * §22: the customer's words, their photos and the vendor's note go; the amount and the dates stay,
+ * and so does the status of a quote already decided. One still open ends here, with no event:
+ * nobody can act on it any more, and `quote.expired` would name a closed account.
+ */
+const QUOTES_ERASE = `update catalogue.quote_requests
+  set description = null, photo_keys = '{}', vendor_note = null, erased_at = $2,
+    status = case when status in ('requested', 'quoted') then 'expired' else status end,
+    decided_at = case when status in ('requested', 'quoted') then $2 else decided_at end`;
+export const QUOTES_ERASE_USER_SQL = `${QUOTES_ERASE}
   where user_id = $1 and erased_at is null returning id`;
-export const QUOTES_ERASE_OLD_SQL = `update catalogue.quote_requests
-  set description = null, photo_keys = '{}', erased_at = $2
+export const QUOTES_ERASE_OLD_SQL = `${QUOTES_ERASE}
   where created_at < $1 and erased_at is null returning id`;
+export const USER_CLOSE_SQL = `insert into catalogue.closed_users (user_id, closed_at) values ($1, $2)
+  on conflict (user_id) do nothing returning user_id`;
+export const USER_CLOSED_SQL =
+  "select exists (select 1 from catalogue.closed_users where user_id = $1) as closed";
 
 export const JOB_INSERT_SQL = `insert into catalogue.embedding_jobs (id, entity, entity_id,
   vendor_id, requested_at, next_at) values ($1, $2, $3, $4, $5, $5)`;
@@ -583,6 +594,12 @@ export function postgresTx(db: Queryable): Tx {
     },
     expiredQuotes: async (now, limit) =>
       (await rows(QUOTES_EXPIRED_SQL, [iso(now), limit])).map((r) => QuoteRecord.parse(r)),
+    async closeUser(userId, closedAt) {
+      await rows(USER_CLOSE_SQL, [userId, iso(closedAt)]);
+    },
+    userClosed: async (userId) =>
+      // Fail closed: no answer is not "open".
+      (await one(z.object({ closed: z.boolean() }), USER_CLOSED_SQL, [userId]))?.closed !== false,
     eraseUserQuotes: async (userId, at) =>
       (await rows(QUOTES_ERASE_USER_SQL, [userId, iso(at)])).length,
     eraseOldQuotes: async (before, at) =>
@@ -672,5 +689,22 @@ export function postgresStore(connect: Connect): Store {
   return {
     tx: (actor, work, access = "read") =>
       withActor(connect, actor, (db) => work(postgresTx(db)), access),
+  };
+}
+
+/** The sdk's database interface (the outbox publisher), as system, one transaction per call. */
+export function postgresDb(connect: Connect): SqlDb {
+  return {
+    transaction: (fn) =>
+      withActor(
+        connect,
+        { kind: "system" },
+        (db) =>
+          fn({
+            query: async (text, params = []) =>
+              (await db.query(text, params)).rows as Record<string, unknown>[],
+          }),
+        "write",
+      ),
   };
 }
