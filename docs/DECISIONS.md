@@ -2480,3 +2480,13 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Still open:** erasing a closed customer's quote descriptions on `user.closed` needs the additive contract change in docs/PENDING.md "Step 11" (the owner's).
 - **Independent review (general and security, before the commit):** nothing Critical or High; 3 Medium, 5 Low, 2 Nits. Fixed: the three Medium (`vendor.updated`, `user.closed` and the retry times above), the log of a failed event (its type, id and attempt, never its content), a bad configuration retried without a word, a test that used a type the contract does not have, and both Nits. Left open in docs/PENDING.md "Step 11": an event dated in the future, and nothing watching the dead-letter queue.
 - **Files:** services/catalogue-quotes-service (`wrangler.jsonc`, `src/index.ts`, `src/events.ts`, tests), docs.
+
+### D-213 The staging monitor: one failure never stops the other checks (2026-12-23)
+
+Cause of the failing runs: the Worker secret `ALERT_TO` was never set (docs/PENDING.md, "Email and alerts"), so ops-monitor has checked and sent nothing since its first deploy (2026-12-01). The owner sets it. Decided while fixing what stood behind it (all C, Claude's, the owner may change them):
+
+1. The Worker keeps refusing to run without `ALERT_TO` (docs/ENV.md rule 8, infra/CLAUDE.md): running without it would look healthy while telling no one.
+2. A stored record that cannot be read is its own line in the email and an error in the log; the weekly report still goes out, as "needs a look".
+3. A URL whose stored state could not be read, emailed or saved counts as `unsent`: it is tried again on the next run and logged as an error. The time of the last uptime run moves only when nothing was unsent, so the weekly report shows a fault that lasts (the independent review's finding).
+4. A database client that cannot be built counts as "could not read the database".
+5. r2-backup's entry module exports only its handler and entrypoints; the rest is in `src/run.ts`.

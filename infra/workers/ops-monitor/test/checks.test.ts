@@ -30,6 +30,15 @@ function memoryStore(initial: Record<string, string> = {}): Store & { data: Map<
   };
 }
 
+/** The store, but reading any key under `prefix` fails, as when KV has a fault. */
+function failingReads<S extends Store>(store: S, prefix: string): S {
+  return {
+    ...store,
+    get: (key) =>
+      key.startsWith(prefix) ? Promise.reject(new Error("KV read failed")) : store.get(key),
+  };
+}
+
 function recordingMailer(): Mailer & { sent: { subject: string; lines: readonly string[] }[] } {
   const sent: { subject: string; lines: readonly string[] }[] = [];
   return {
@@ -48,6 +57,7 @@ const answer =
       new Response(typeof body === "string" ? body : JSON.stringify(body), { status }),
     );
 const URL_A = "https://template-staging.heydovo.com/health";
+const URL_B = "https://www-staging.heydovo.com/health";
 const now = new Date("2026-12-01T10:00:00Z");
 
 describe("isHealthy", () => {
@@ -109,6 +119,41 @@ describe("runUptime", () => {
     const mailer = recordingMailer();
     await runUptime([URL_A], { fetcher: answer(500, {}), store, mailer, now });
     expect(mailer.sent).toHaveLength(1);
+  });
+
+  it("one URL whose stored state cannot be read never stops the others", async () => {
+    const store = failingReads(memoryStore(), `uptime:${URL_A}`);
+    const mailer = recordingMailer();
+    const result = await runUptime([URL_A, URL_B], {
+      fetcher: answer(503, {}),
+      store,
+      mailer,
+      now,
+    });
+    expect(mailer.sent.map((m) => m.subject)).toEqual(["DOWN: www-staging.heydovo.com"]);
+    // Both are down; the unread one is left for the next run.
+    expect(result).toEqual({ down: [URL_A, URL_B], unsent: 1 });
+  });
+
+  it("only a run that handled every URL counts as one, so the weekly report sees a fault that lasts", async () => {
+    const earlier = "2026-12-01T08:00:00.000Z";
+    const data = {
+      [`uptime:${URL_A}`]: JSON.stringify({ state: "up", since: "2026-11-20T00:00:00Z" }),
+      [`uptime:${URL_B}`]: JSON.stringify({ state: "up", since: "2026-11-20T00:00:00Z" }),
+      "uptime:lastRun": earlier,
+      "db:last": JSON.stringify({ ok: true, problems: [], checkedAt: "2026-12-01T03:17:00Z" }),
+      ...freshBackups,
+    };
+    const good = memoryStore(data);
+    const mailer = recordingMailer();
+    const deps = { fetcher: answer(200, { status: "ok" }), mailer, now };
+    await runUptime([URL_A, URL_B], { ...deps, store: failingReads(good, `uptime:${URL_A}`) });
+    expect(good.data.get("uptime:lastRun")).toBe(earlier);
+    // The reads work again by Monday, but nobody was told in between.
+    await sendWeekly([URL_A, URL_B], { store: good, mailer, now });
+    expect(mailer.sent.map((m) => m.subject)).toEqual(["Weekly: needs a look"]);
+    await runUptime([URL_A, URL_B], { ...deps, store: good });
+    expect(good.data.get("uptime:lastRun")).toBe(now.toISOString());
   });
 });
 
@@ -200,6 +245,23 @@ describe("backups", () => {
   it("report backups that never ran", async () => {
     expect(await backupProblems(memoryStore(), now)).toHaveLength(2);
   });
+
+  it("one bucket whose result cannot be read is reported, and never hides the other's", async () => {
+    const store = failingReads(
+      memoryStore({
+        ...freshBackups,
+        "backup:evidence": JSON.stringify({
+          lastCompleteAt: "2026-12-01T02:40:00Z",
+          lastFailures: 3,
+        }),
+      }),
+      "backup:docs",
+    );
+    expect(await backupProblems(store, now)).toEqual([
+      "backup of docs: the monitor could not read the last result (see its own logs)",
+      "backup of evidence: 3 object(s) failed to copy in the last pass",
+    ]);
+  });
 });
 
 describe("sendWeekly", () => {
@@ -258,6 +320,33 @@ describe("sendWeekly", () => {
       "Weekly: needs a look",
       "Weekly: needs a look",
     ]);
+  });
+});
+
+describe("sendWeekly with a record that cannot be read", () => {
+  const clean = {
+    [`uptime:${URL_A}`]: JSON.stringify({ state: "up", since: "2026-11-20T00:00:00Z" }),
+    "uptime:lastRun": "2026-12-01T09:55:00Z",
+    "db:last": JSON.stringify({ ok: true, problems: [], checkedAt: "2026-12-01T03:17:00Z" }),
+    ...freshBackups,
+  };
+
+  it.each([
+    [`uptime:${URL_A}`, `- ${URL_A}: could not be read`],
+    [
+      "uptime:lastRun",
+      "- uptime checks: last complete run could not be read (they should run every 5 minutes)",
+    ],
+    [
+      "backup:docs",
+      "- backup of docs: the monitor could not read the last result (see its own logs)",
+    ],
+    ["db:last", "- database check: could not be read"],
+  ])("still goes out, asks for a look and says so: %s", async (key, line) => {
+    const mailer = recordingMailer();
+    await sendWeekly([URL_A], { store: failingReads(memoryStore(clean), key), mailer, now });
+    expect(mailer.sent.map((m) => m.subject)).toEqual(["Weekly: needs a look"]);
+    expect(mailer.sent[0]?.lines).toContain(line);
   });
 });
 

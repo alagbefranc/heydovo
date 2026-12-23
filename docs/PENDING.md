@@ -16,7 +16,7 @@ Last updated: 2026-12-06. Staging: https://www-staging.heydovo.com.
 ### Email and alerts (Cloudflare dashboard)
 
 - [ ] Make sure these six Email Routing forwards to your inbox exist: `admin@`, `ops@`, `support@`, `privacy@` and `vendors@` (D-060, D-062, D-063), plus the new `security@heydovo.com` (D-067). Email → Email Routing → Routing rules; your inbox must be a verified destination address.
-- [ ] Set the Worker secret `ALERT_TO` on `heydovo-ops-monitor-staging` to your inbox, the one verified in Email Routing (Workers & Pages → the Worker → Settings → Variables and Secrets → type Secret). Then tell Claude, who sends one test alert (D-064).
+- [ ] Set the Worker secret `ALERT_TO` on `heydovo-ops-monitor-staging` to your inbox, the one verified in Email Routing (Workers & Pages → the Worker → Settings → Variables and Secrets → type Secret). Then tell Claude, who sends one test alert (D-064). **Until then the monitor checks and sends nothing**: it has failed every run since its first deploy (2026-12-01; found 2026-12-23, D-213). Five messaging-gateway alerts from 4 to 21 December wait and go out within about 5 minutes of setting it; the first expires 2027-01-03 02:41 UTC.
 
 ### Admin sign-in
 
@@ -543,7 +543,8 @@ For Claude (before slice 2, the orders queue):
 - [ ] Claude, with the owner: a legal hold (an open dispute or chargeback) pauses the customer's whole erasure, where D-059 and docs/ALGORITHMS.md §22 hold the affected records only. Erasing the rest and keeping only the held dispute or chargeback needs the owner's reading of D-059 (src/jobs.ts `eraseUser`).
 - [ ] Claude: `createReview` does not take the customer's erasure lock, so a review written in the moment an erasure runs could keep the customer's id (a narrow race). Take the lock there as `openDispute` does (src/reviews.ts).
 - [x] Claude: real tests (D-126) in services/reviews-disputes-service/test/integration, on a real Postgres and r2-backup's real Worker, run in CI's `integration` job (2026-12-04); the stand-in tests they cover removed (the service's CLAUDE.md, "Stand-in tests").
-- [ ] Claude, infra session (r2-backup): infra/workers/r2-backup/src/index.ts exports a string (`SCHEDULE`) and helper functions beside its handlers, and local workerd refuses to start it ("Incorrect type for map entry 'SCHEDULE'"). Reviews' real tests load it through a re-export of its handlers only. Check whether staging's deploy accepts it, and move the constant and helpers out of the entry module.
+- [x] r2-backup's entry module exports only its handler and entrypoints (2026-12-23, D-213); the constant and helpers are in `src/run.ts`. Staging's deploy had accepted the old module.
+- [ ] Claude, reviews-disputes-service session: its real tests still load r2-backup through a re-export. In `test/integration/global-setup.ts` remove the `entry.js` file and its comment and provide `join(out, "index.js")` as `backupScript`; in `vitest.integration.config.ts` list that one module. Then a broken entry module fails a test.
 - [ ] Claude, when order-booking-service and wallet-payments-service are merged: replace the contract-built order._, booking._ and chargeback.* events in reviews' real tests with ones their real Workers publish; and user.closed from user-service's real Worker once a Queue binds the two.
 - [ ] Claude, later: real tests for the two kept stand-ins (R2 or r2-backup failing during erasure) once the local stack can inject those faults.
 - [ ] Owner: the coverage floors (docs/TESTING.md: 90% for refund outcomes, 80% elsewhere; `coverageThresholds.critical` in the service's vitest.config.ts) are enforced nowhere: `pnpm test` runs without `--coverage`, in CI too, and since D-126 most of reviews' logic is exercised by test/integration, which measures none. Proposed: measure coverage in the `integration` job's runs (the real tests) and gate on it there, for every service with real tests.
@@ -650,6 +651,7 @@ For Claude (before slice 2, the orders queue):
 
 - [ ] Send the test alert once `ALERT_TO` is set: an unused `https://alert-test.heydovo.com/health` added to ops-monitor's staging `HEALTH_URLS` for one deploy, then removed; done when the owner confirms the email arrived (D-064).
 - [ ] Rehearse one restore in staging and record it (infra/runbooks/restore.md).
+- [ ] Claude, infra session: nothing outside the monitor notices when it cannot run (it failed for three weeks unseen). Suggested: the "Deploy ops-monitor" step warns when the Worker has no `ALERT_TO` (by name only).
 - [ ] Create the admin portal's Access application once the Google login method id arrives (`access_google_idp_id` in infra/terraform/envs/staging/main.tf, then a Terraform apply).
 - [x] cross-spawn pinned to 7.1.0 on 2026-12-05; the D-069 and D-122 waivers removed from `.trivyignore`.
 
