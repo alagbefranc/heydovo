@@ -2481,6 +2481,22 @@ These follow from the owner's own AUTH.md rather than a new answer; listed so th
 - **Independent review (general and security, before the commit):** nothing Critical or High; 3 Medium, 5 Low, 2 Nits. Fixed: the three Medium (`vendor.updated`, `user.closed` and the retry times above), the log of a failed event (its type, id and attempt, never its content), a bad configuration retried without a word, a test that used a type the contract does not have, and both Nits. Left open in docs/PENDING.md "Step 11": an event dated in the future, and nothing watching the dead-letter queue.
 - **Files:** services/catalogue-quotes-service (`wrangler.jsonc`, `src/index.ts`, `src/events.ts`, tests), docs.
 
+### D-212 The catalogue erases a closed account's quote requests, and its events leave (2026-12-23)
+- **Who decided:** the owner, twice on 2026-12-23: "Yes" to erasing quote requests from the store catalogue as soon as an account closes (the contract change), and yes to erasing the store's note on a quote too. The choices marked (C) are Claude's, inside D-057, D-058 and docs/ALGORITHMS.md §22.
+- **Decision:**
+  1. `catalogue-quotes-service` is added to `user.closed`'s consumers and `privacy.erasure_completed`'s producers (packages/contracts, additive).
+  2. On `user.closed` the catalogue erases the customer's quote descriptions, photo keys, the stores' notes and the keyed answers, and writes its answer in the same transaction. The amount and the dates stay, under the user id only. The 12-month cleanup erases the same things. (C) It answers once per event, also when there was nothing to erase, and always under one key per user, so asking again is safe.
+  3. (C) Quotes still open when they are erased end as `expired`, with no event: nobody can act on them, and `quote.expired` would name a closed account. A quote already accepted, declined or expired keeps its status.
+  4. (C) The catalogue remembers which accounts are closed (`catalogue.closed_users`, migration 0050: user id and time, kept for good), and `createQuoteRequest` answers NOT_FOUND for them. A request and a closing at the same moment wait for each other on one lock, so nothing comes back after we said it was erased.
+  5. The catalogue gets its outbox publisher: after each call that can write an event, after each inbox batch and every minute. An event with a consumer whose queue is not bound waits whole. It logs the oldest waiting event's age and warns after 15 minutes.
+  6. (C) All five consumers are bound now (agent-orchestrator, analytics-service, notification-service, order-booking-service, user-service). None dead-letters these events today: three acknowledge `quote.*` without acting and user-service records the answer. `stock.changed` is lost while analytics-service does not read its queue (none of its reports uses it).
+- **Deploy order:** (1) "Database (staging)" applies 0050 before this code deploys: without the table every quote request and every `user.closed` fails (nothing is lost, but quote requests do not work). (2) user-service must be running this contract before anything delivers `user.closed`: an older one does not know the catalogue answers and drops the answer.
+- **Not yet working end to end:** user-service has no outbox publisher, so nothing delivers `user.closed` until its own change. The photo files are messaging-gateway's to erase, and that waits for `getErasureTarget` (D-119).
+- **Checked on staging before the deploy:** the catalogue's outbox is empty, so the first deploy sends nothing old.
+- **Files:** packages/contracts (two event lists, REVIEW.md, test), docs/CONTRACTS.md, infra/db (migration 0050, pgTAP 27 and 50), services/catalogue-quotes-service (`src/publisher.ts`, `src/events.ts`, `src/quotes.ts`, `src/deps.ts`, `src/db.ts`, `src/store.ts`, `src/jobs.ts`, `src/index.ts`, `wrangler.jsonc`, tests, CLAUDE.md).
+- **Independent review (general and security, before the commit):** nothing Critical or High; one Medium (nothing remembered a closed account, so a request just after the erasure brought the words back: now `closed_users` and the lock) and lower ones, all fixed.
+- **Docs aligned under D-052:** docs/RLS_POLICIES.md, docs/ALGORITHMS.md §22, docs/THREAT_MODEL.md.
+
 ### D-213 The staging monitor: one failure never stops the other checks (2026-12-23)
 
 Cause of the failing runs: the Worker secret `ALERT_TO` was never set (docs/PENDING.md, "Email and alerts"), so ops-monitor has checked and sent nothing since its first deploy (2026-12-01). The owner sets it. Decided while fixing what stood behind it (all C, Claude's, the owner may change them):
@@ -2490,3 +2506,96 @@ Cause of the failing runs: the Worker secret `ALERT_TO` was never set (docs/PEND
 3. A URL whose stored state could not be read, emailed or saved counts as `unsent`: it is tried again on the next run and logged as an error. The time of the last uptime run moves only when nothing was unsent, so the weekly report shows a fault that lasts (the independent review's finding).
 4. A database client that cannot be built counts as "could not read the database".
 5. r2-backup's entry module exports only its handler and entrypoints; the rest is in `src/run.ts`.
+
+### D-214 reviews-disputes-service on staging, and its daily job (2026-12-23)
+
+- **Question:** docs/PENDING.md "Step 15" left two faults open (one failed deletion stopped the whole daily job; a review could keep an erased customer's id), and the service was the last built one with no staging deploy.
+- **Decision** (the owner's "spin up multiple agents … so we can finish this app", 2026-12-23; the choices below are C, Claude's, and the owner may change them):
+  1. The daily job's parts run on their own; a failed part waits for the next day. Once all have run, the cron run itself fails if a part or a single erasure failed, so Cloudflare shows it as failed.
+  2. A run makes at most 20 calls to r2-backup (Cloudflare allows 32 to other Workers in one run and throws on the next): 10 for due evidence, 100 photos each, and 10 for erasures, 300 customers at most. What is left waits a day and `daily_backlog` is logged.
+  3. Evidence is erased backup copies first, then originals, so a failed call to r2-backup or a chargeback landing meanwhile leaves the originals in place. This changes the order D-061 was built with, for reviews-disputes-service only; r2-backup's tombstone keeps a copy run from bringing the photo back.
+  4. A wait for a database lock may take 30 seconds (other statements 5), and the evidence lock is no longer held during the call to r2-backup, so a chargeback's hold is recorded even while evidence is being deleted.
+  5. A confirmed order or booking also takes the customer's erasure lock: a real test showed the same race there.
+  6. The service deploys after r2-backup. api-gateway does not bind it on staging yet, so its step does not wait.
+- **Independent review (general and security, before the commit):** nothing Critical or High; 3 Medium, 4 Low, 3 Nits, all of them right and fixed. Not run before the merge: the deploy itself, and the workflow on GitHub.
+- **Docs aligned under D-052:** docs/THREAT_MODEL.md (backup copies), docs/CONTRACTS.md (r2-backup). A comment only in packages/contracts/src/rpc/r2-backup.ts.
+- **Files:** services/reviews-disputes-service, .github/workflows/deploy-staging.yml, docs.
+
+### D-215 admin-service: the review queue, the audit log, settings and flags (2026-12-23)
+
+- **Question:** step 19 had no service behind the admin portal: nothing kept the review items the other services ask for, no audit log existed, and settings and flags had no owner.
+- **Decision** (the owner, 2026-12-23, for items 1 and 2; the rest are C, Claude's, and the owner may change them):
+  1. **Owner:** the audit line of a staff member's request is written as `system`, inside a savepoint of the same transaction. A second use of D-127's exception, for `admin.audit_log` only. No staff role may insert there, `app.user_id` stays the staff member's, and the database refuses a line that names anyone else.
+  2. **Owner:** admin-service is a guarded service (infra/bindings/allow-list.json): only api-gateway may bind `AdminPortalApi`, because it trusts the staff actor its caller passes. It is not deployed without this guard.
+  3. (C) Who works on which review kind: owner all; support all but `chargeback` and `wallet_close_remainder`; finance `chargeback`, `photo_refund_review` and `wallet_close_remainder`; ops `vendor_command_lock`. Held in the code and in the database.
+  4. (C) Deadlines, from when the event happened: 4 business hours for `sim_change` and `not_me` (docs/ALGORITHMS.md §18), and also for `vendor_command_lock` and `inactive_reset`; one business day for `photo_refund_review`; 3 days before Stripe's date for `chargeback` (§18). Business hours: Monday to Friday, 09:00 to 17:00 Toronto time, no holidays.
+  5. (C) The same alarm opens one item while that item is unresolved. A closed chargeback closes its item, in nobody's name. A lifted block closes nothing: the item notes it and staff resolve it. `locked`, `reset_required` and `post_reset_cap` blocks open no item.
+  6. (C) Late items are reported once a day as a log line, and a chargeback again from the start of Stripe's last day. Nobody receives them yet.
+  7. (C) Queues do not keep order, so what has ended is remembered for 30 days (`admin.endings`). Keyed answers and event ids are purged after 30 days too. A staff member's idempotency key is their own.
+  8. (C) Settings are kept one row per changed setting, with a version (an old version is CONFLICT); several change together or not at all. Nothing goes to KV until the first change, and a 15-minute sweep repairs a failed publish. Flags are not published: the contract names no KV key for them.
+  9. (C) The audit log never holds an item's reason or resolution, or a whole phone number. A line from the ordinary inbox is the system's, with the actor the event named kept as a claim.
+- **Not built:** the admin portal, refund approvals (auth-security keeps them, D-026, §20), the queue bindings, the deploy, and every method the contract does not have yet (docs/PENDING.md "Step 19"). Settings and flags have no RPC, so nobody can change them yet.
+- **Independent review (general and security, before the commit):** nothing Critical; two High, both put to the owner (items 1 and 2). The rest are fixed, except one that was wrong: a bad flag key was already refused.
+- **Docs aligned under D-052:** docs/RLS_POLICIES.md ("Actor kinds", "admin tables"), docs/ENV.md (admin-service), infra/CLAUDE.md.
+- **Files:** services/admin-service, infra/db/migrations/0048_admin.sql, infra/db/tests/48_admin.sql, infra/bindings/allow-list.json, scripts/check-bindings.mjs, .github/workflows/ci.yml, docs.
+
+### D-216 analytics-service: business statistics without names (2026-12-23)
+
+- **Question:** step 20 needed the service that turns business events into the numbers Hey Dovo is run by, without keeping who the people are.
+- **Decision** (the owner chose the 25 months, 2026-12-23; the rest are C, Claude's, and the owner may change them):
+  1. (C) Facts are in Postgres, schema `analytics`, not Analytics Engine: late events and erasure need rows that can be changed and deleted. The `ANALYTICS` binding in docs/ENV.md is not used.
+  2. (C) User, vendor, order and refund ids are stored as HMAC-SHA256 over `<kind>:<id>` with `PSEUDONYM_KEY_V1` to `_V9`. The hash sits in one table and leads to a random id; facts carry only the random id. Every link and every erasure is written under every key version the Worker holds, so a new key can roll out, or be rolled back, without splitting a person or an order. A placeholder key refuses to serve. Rotating does not contain a leaked key while links made with it are kept.
+  3. (C) Booking and hold ids, order refs, location ids, reason texts and items are not stored.
+  4. (C) Erasure deletes the person's row and empties the links to them, to their orders and to their refunds. The orders and refunds already counted stay, for nobody, with nothing leading to them. The empty links stay 90 days, and whatever still arrives for them is dropped: a late refund of an erased person is missing from the totals. An erased person leaves the numbers about people, past periods included.
+  5. (C) Days, weeks (from Monday) and months are cut at midnight in America/Toronto, one constant (`REPORT_TIME_ZONE`).
+  6. **Owner (2026-12-23):** facts are kept 25 months, counted (C) from the last event about their order or person, so nothing a report can still reach is deleted; reports reach back 24 months and cover at most 366 days. Handled event ids and emptied links are kept 90 days, longer than the queue and its dead-letter queue together (28 days).
+  7. (C) GMV is the pre-tax items of completed orders as confirmed, on the day of completion. Revenue is the service fee only. A repeat customer completed two or more orders inside the period.
+  8. (C) The vendor accept rate is accepted over accepted, declined and lapsed. Lapsed is every order the system cancelled before an answer, for any reason: the event gives no fixed one. An order the customer or staff cancelled before an answer, or one still waiting, is left out.
+  9. (C) `refund.issued` counts only from the wallet's private lane (D-058), every other event only from the ordinary inbox.
+  10. (C) When the same step comes twice with different contents, the earliest event decides both the time and what goes with it. A refund counts once by its own id, however it is sent again.
+  11. (C) An erasure and each batch of the daily retention run alone; events share the warehouse and hold the ids they name. A part of the retention that fails does not stop the others, and the job then ends as a failure.
+  12. (C) Reports give platform totals, or one named vendor's answers; never a row per person or order, never an id. Small numbers are not hidden: at low volume a day's total can be one order's.
+  13. Not computed, and said so in the folder's CLAUDE.md: net delivery subsidy, delivery cost ratio, all orders over the cap, commission, GMV after changes, bookings, vendor on-time rate, handoff rate, requests completed without a human, PIN lockouts, disputes rate, request to confirmation.
+- **Independent review (general and security, before the commit):** nothing Critical or High; 4 Medium, 8 Low, 2 Nits. Fixed: a link kept under one key version only, order and refund links left after an erasure, a deadlock between an erasure and the retention job, a refund counted twice when replayed, retention counted from an order's first event, weak keys, and the rest. Not a code change: an erasure answer that cannot be sent holds the user's id, so the queues are bound together (docs/PENDING.md "Step 20").
+- **Docs aligned under D-052:** docs/ENV.md, docs/RLS_POLICIES.md, docs/THREAT_MODEL.md, docs/ALGORITHMS.md §22.
+- **Files:** services/analytics-service, infra/db/migrations/0049_analytics.sql, infra/db/tests/49_analytics.sql, .github/workflows/ci.yml, docs.
+
+### D-217 Meta Muse, part 1: what the connector may ask the other services (2026-12-23)
+- **Who decided:** the owner, 2026-12-23: "Muse contract changes: yes, additive, as described": a customer links Muse to Dovo with their PIN on our page, and Muse can only change or cancel that customer's own orders; every order still needs the summary, a YES and the PIN. Also the owner's: the PIN is entered on our page through a texted link; Muse may see saved addresses as label, street and city. Points marked (C) are Claude's and can be changed.
+- **Decision:**
+  1. Each service gives the connector one entrypoint, `McpApi`, with only the methods its tools need. Delivery's has `quote` alone.
+  2. Every order-booking call from the connector names the customer. Another customer's draft or order is NOT_FOUND. (C) The connector's calls have their own shape beside the plain one, so no other caller changes; (C) every write also names the linked client.
+  3. Linking: `startClientLink` opens our page in the customer's browser; the texted code and the PIN there give a one-time result; `redeemClientLink` exchanges it. (C) The result lives 60 seconds, works once and only for the browser that began. (C) `startClientLink` answers the same whether or not the number has an account.
+  4. (C) The page names the client and what it asks for. (C) Read Only is chosen on the connector's sign-in page, one step before, so `verifyPin` takes no new input.
+  5. (C) `getClientAccess` is asked before every tool call and answers linked, paused or ended, never why.
+  6. `sendClientLink` texts a link to the customer's own number, which it reads itself; only our own link pages pass. (C) It is for an order, a booking or a costly cancellation, nothing else.
+  7. (C) `cancel` from Muse is always as the customer. `createBookingDraft` takes no photo keys. No answer names the saved card or the courier's tracking page. The over-cap choice is answered by text, not in Muse.
+  8. (C) Muse may add an address, never change the default, and may set the first name only when there is none (CONFLICT otherwise); nothing else in the profile (what docs/PENDING.md asks for the first name, when built).
+  9. (C) A client's name is held to a store name's rules: no web address, phone number or hidden character, 60 characters.
+  10. Bookings stay in the contract; product orders are submitted to Meta first.
+  11. Until each service builds its part it refuses: order-booking's `McpApi` answers UNAVAILABLE on all eight methods (it used to serve the plain, unscoped ones, bound by nobody); auth-security's four link methods and notification-service's `sendClientLink` are stubs on no entrypoint; auth-security refuses any call that names a `clientId` until it counts that client's first 24 hours.
+  12. For a number with no account, the `muse_link` page's `userId` is an id made for that link that belongs to nobody. Nothing may tell the two cases apart.
+- **Not decided here:** going live, test calls to Telnyx, allow-list rows, and three questions for the owner (docs/PENDING.md "Step 22"), the first of them whether a frozen account stops Muse from reading too.
+- **Status:** contract and refusals only. Nothing calls it yet.
+- **Not purely additive:** mcp-connector-service came off the callers of ten order-booking methods and of user-service's `getById` and `listAddresses`. It has no code yet, so no caller loses anything, and that is what makes a call without the customer's id impossible.
+- **Independent review (general and security, before the commit):** nothing Critical; one High (order-booking's `McpApi` served any order by its id, bound by nobody: now closed). The rest are fixed, except who publishes `client.linked`, which needs the owner (docs/PENDING.md).
+- **Docs aligned under D-052:** docs/AUTH.md §5 and §6, docs/THREAT_MODEL.md, docs/ALGORITHMS.md §24.
+- **Files:** packages/contracts, services/order-booking-service, services/auth-security-service, services/notification-service, docs.
+
+### D-220 A store's days end at midnight in its own timezone; statements and payouts for the owner alone (2026-12-23)
+- **Who decided:** the owner, 2026-12-23. The choices marked (C) are Claude's.
+- **Decision:**
+  1. The days of `getVendorEarnings` and `getVendorStatement` run from midnight to midnight in the store's own timezone, 23 or 25 hours on the days the clocks change. The answer says which timezone was used.
+  2. The refund figure on statements and earnings is what refunds took off the store's credit in the ledger, for every reason and every refund, in the month they were made on the store's calendar. Reporting only: payouts, balances and refunds are unchanged.
+  3. Statements and payouts are read by the store's owner alone: at api-gateway, in the wallet and, for payouts, in the database. Managers keep the week's sales, fee and earnings on Home, and the wallet refuses them any other period. Staff read none of it.
+- **Choices (C):**
+  - (C1) A store with locations in different timezones is cut in its first location's, the oldest one, for the whole store: a sale does not record its location in the wallet, and adding a location then never moves a past month. Today every store has one location.
+  - (C2) The wallet reads the timezone from vendor-service on each call and keeps no copy. If it cannot, the answer is `UNAVAILABLE`; it never falls back to UTC.
+  - (C3) A manager's earnings leave out `paidCents`, the total of payouts sent.
+  - (C4) The payout run and finance's ledger still cut UTC days: changing them changes when money is paid.
+  - (C5) "This week" for a manager is, on the store's calendar, 7 days back at most to tomorrow at most: what Home can send, with nothing of a past month beyond that.
+  - (C6) The wallet waits 1.5 seconds for vendor-service's answer and asks once: api-gateway gives the whole read 3 seconds and asks again itself.
+- **Consequences:** wallet-payments-service binds vendor-service's `WalletApi` (new `getVendorTimezone`); migration 0051 narrows the select policy on `wallet.payouts`. This replaces D-167 question 3's "owner and manager" for statements and payouts, and closes D-208's limit on UTC days. A payout's own dates are still UTC days, so its first and last hours can differ from the statement's month.
+- **Independent review (general and security, before the commit):** nothing Critical or High; one Medium in the code (a manager could read any past month through the earnings), the rest Low. All fixed. Four questions for the owner are in docs/PENDING.md.
+- **Docs aligned under D-052:** docs/AUTH.md §7, docs/RLS_POLICIES.md, docs/ENV.md, docs/ALGORITHMS.md §12 and §13.
+- **Files:** packages/contracts, services/wallet-payments-service, services/vendor-service, services/api-gateway tests, infra/db/migrations/0051_wallet_payouts_owner.sql, infra/db/tests/28_wallet.sql, .github/workflows/deploy-staging.yml, docs.

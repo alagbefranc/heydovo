@@ -371,6 +371,54 @@
     "status": "draft",
     "fingerprint": "05fcb6ccb9ed93d3"
   },
+  "mcp:order-booking-service.cancel@1": {
+    "status": "draft",
+    "fingerprint": "403b72bc8ddd2fe5"
+  },
+  "mcp:order-booking-service.createBookingDraft@1": {
+    "status": "draft",
+    "fingerprint": "2f6d23170fbb5be5"
+  },
+  "mcp:order-booking-service.createDraft@1": {
+    "status": "draft",
+    "fingerprint": "47e37c5dd03894e3"
+  },
+  "mcp:order-booking-service.getStatus@1": {
+    "status": "draft",
+    "fingerprint": "09e1c0ba8ab7de23"
+  },
+  "mcp:order-booking-service.requestBookingConfirmation@1": {
+    "status": "draft",
+    "fingerprint": "86709cce8425527e"
+  },
+  "mcp:order-booking-service.requestConfirmation@1": {
+    "status": "draft",
+    "fingerprint": "86709cce8425527e"
+  },
+  "mcp:order-booking-service.switchFulfilment@1": {
+    "status": "draft",
+    "fingerprint": "74ded5ac3bfc79a7"
+  },
+  "mcp:order-booking-service.updateDraft@1": {
+    "status": "draft",
+    "fingerprint": "c5a1fbb80771243d"
+  },
+  "mcp:user-service.addAddress@1": {
+    "status": "draft",
+    "fingerprint": "351d8b2c6dfbf3fe"
+  },
+  "mcp:user-service.getDeliveryAddress@1": {
+    "status": "draft",
+    "fingerprint": "9b9b8ac022281ce4"
+  },
+  "mcp:user-service.listAddresses@1": {
+    "status": "draft",
+    "fingerprint": "91cae8bd0c3d2a2d"
+  },
+  "mcp:user-service.updateProfile@1": {
+    "status": "draft",
+    "fingerprint": "af3aa6a2e202f073"
+  },
   "platform:r2-backup.eraseCopies@1": {
     "status": "draft",
     "fingerprint": "59f65af39ad15ff2"
@@ -413,11 +461,15 @@
   },
   "rpc:auth-security-service.createSecureLink@1": {
     "status": "draft",
-    "fingerprint": "95d4a14a59137239"
+    "fingerprint": "e9598f5ee26dc4e4"
   },
   "rpc:auth-security-service.createVendorActionLink@1": {
     "status": "draft",
     "fingerprint": "efa29a75a1a19252"
+  },
+  "rpc:auth-security-service.endClientLink@1": {
+    "status": "draft",
+    "fingerprint": "25871c1c3fa128f3"
   },
   "rpc:auth-security-service.finishEmailCode@1": {
     "status": "draft",
@@ -435,13 +487,17 @@
     "status": "draft",
     "fingerprint": "94b2c94924c23bf1"
   },
+  "rpc:auth-security-service.getClientAccess@1": {
+    "status": "draft",
+    "fingerprint": "68fe3c079fad3e76"
+  },
   "rpc:auth-security-service.getCommandPolicy@1": {
     "status": "draft",
     "fingerprint": "d74862e2907e6dde"
   },
   "rpc:auth-security-service.getSpendAllowance@1": {
     "status": "draft",
-    "fingerprint": "06f8019d3df8dcf4"
+    "fingerprint": "cdd1c7d2562e2661"
   },
   "rpc:auth-security-service.getVaultChangeState@1": {
     "status": "draft",
@@ -471,6 +527,10 @@
     "status": "draft",
     "fingerprint": "eefa6712fadcd130"
   },
+  "rpc:auth-security-service.redeemClientLink@1": {
+    "status": "draft",
+    "fingerprint": "ec18acd1b6a54aa9"
+  },
   "rpc:auth-security-service.redeemStaffApprovals@1": {
     "status": "draft",
     "fingerprint": "54381b67a3d1182b"
@@ -489,11 +549,15 @@
   },
   "rpc:auth-security-service.resolveLink@1": {
     "status": "draft",
-    "fingerprint": "d00d589912915a54"
+    "fingerprint": "f06be5d9bee2a410"
   },
   "rpc:auth-security-service.setPin@1": {
     "status": "draft",
     "fingerprint": "1dd6e377312fd03d"
+  },
+  "rpc:auth-security-service.startClientLink@1": {
+    "status": "draft",
+    "fingerprint": "8563cb2527b10843"
   },
   "rpc:auth-security-service.startEmailCode@1": {
     "status": "draft",
@@ -541,7 +605,7 @@
   },
   "rpc:auth-security-service.verifyPin@1": {
     "status": "draft",
-    "fingerprint": "60cdfe1f7728ed55"
+    "fingerprint": "bb54cf502999e283"
   },
   "rpc:auth-security-service.verifyStaffSession@1": {
     "status": "draft",
@@ -678,6 +742,10 @@
   "rpc:notification-service.savePushSubscription@1": {
     "status": "draft",
     "fingerprint": "47bd2eeb31dfa516"
+  },
+  "rpc:notification-service.sendClientLink@1": {
+    "status": "draft",
+    "fingerprint": "75e26e14030f3385"
   },
   "rpc:notification-service.sendEmailConfirm@1": {
     "status": "draft",
@@ -1182,6 +1250,10 @@
   "template:muse.linked": {
     "status": "draft",
     "fingerprint": "e637f2d6099b059d"
+  },
+  "template:muse.unlinked": {
+    "status": "draft",
+    "fingerprint": "fb5076bc6ea8d32f"
   },
   "template:onboarding.ask_name": {
     "status": "draft",

@@ -1,10 +1,11 @@
 import { RpcMeta, reviewsDisputesMethods } from "@heydovo/contracts";
 import type { KnownErrorCode } from "@heydovo/contracts";
 
+import { errorType, sqlState } from "./deps";
 import type { Deps } from "./deps";
 import { addDisputeMessage, openDispute, resolveDispute } from "./disputes";
 import { handleEvent } from "./events";
-import { eraseUser, runDaily, runTimers } from "./jobs";
+import { eraseUser, EVENT_CALLS, runDaily, runTimers } from "./jobs";
 import { AppError } from "./lib/errors";
 import { refuse } from "./refuse";
 import { createReview, hideReview, listVendorReviews, replyToReview } from "./reviews";
@@ -38,14 +39,6 @@ const ANY_METHOD: readonly string[] = [
   "IDEMPOTENCY_KEY_REUSED",
   "UNAVAILABLE",
 ];
-
-const sqlState = (error: unknown): string | undefined => {
-  if (error === null || typeof error !== "object") return undefined;
-  const code = (error as Record<string, unknown>)["code"];
-  return typeof code === "string" && /^[0-9A-Z]{5}$/.test(code) ? code : undefined;
-};
-
-const errorType = (error: unknown): string => (error instanceof Error ? error.name : typeof error);
 
 export function createHandlers(deps: Deps) {
   async function call(method: Method, input: unknown, meta: unknown): Promise<unknown> {
@@ -93,16 +86,18 @@ export function createHandlers(deps: Deps) {
     ...methods,
     /**
      * A queue message: VALIDATION_FAILED for one that breaks its contract (dead-letter it). A
-     * `user.closed` is erased right after it is recorded; if that fails, the daily job retries.
+     * `user.closed` is erased right after it is recorded; what that leaves, the daily job does.
      */
     handleEvent: async (body: unknown): Promise<"processed" | "duplicate"> => {
       const result = await handleEvent(deps, body);
       if (result.erase !== undefined) {
         const correlationId = (body as { correlationId: string }).correlationId;
         try {
-          await eraseUser(deps, result.erase, correlationId);
+          await eraseUser(deps, result.erase, correlationId, { left: EVENT_CALLS });
         } catch (error) {
-          deps.logger(correlationId).error("erasure_failed", { errorType: errorType(error) });
+          deps
+            .logger(correlationId)
+            .error("erasure_failed", { errorType: errorType(error), sqlState: sqlState(error) });
         }
       }
       return result.outcome;

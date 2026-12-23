@@ -95,6 +95,7 @@ Kinds: **secret** (encrypted Worker secret / Secrets Store), **var** (plain Wran
 | | STRIPE_CONNECT_WEBHOOK_SECRET | secret | Connect webhooks (staging: the Connect endpoint posting to the same URL, D-140) |
 | | SECURE_PAGES_URL, VENDOR_PORTAL_URL | var | Public origins (https) where Stripe returns the customer after Checkout and the vendor owner after Connect onboarding (step 12; docs/overnight/step-12-decisions.md). The start-up check also refuses a `STRIPE_SECRET_KEY` that is not a restricted key (`rk_`) or whose mode does not match the environment (`rk_live_` only in `prod`); the one exception is a full test key (`sk_test_`) in `staging` (D-140). A full live key (`sk_live_`) is refused everywhere |
 | | PAY_LINK_MODE | var | `checkout` or `embedded` (D-152): how a payment link is paid. `checkout` (the default, and production until the owner flips it) keeps Stripe Checkout; `embedded` creates a PaymentIntent with manual capture and texts our `pay_link` page (Stripe's Payment Element). staging: `embedded` since the secure pages' pay page (D-152 rollout; the wallet deploys this after those pages). Any other value fails the start-up check. Added under D-052 (D-152). |
+| | VENDOR_SERVICE | binding | vendor-service's `WalletApi` entrypoint (`getVendorTimezone`: a store's days, D-220) |
 | | PAYOUT_WORKFLOW | binding | Not bound yet: payouts run inline at step 12 (services/wallet-payments-service/CLAUDE.md, "Built") |
 | | TEST_STRIPE_KEY_FILE | test-run env | Real tests only (D-126 item 1; `pnpm test:integration`), never a Worker binding or `.dev.vars`: on the build machine, the path of a file of `NAME=value` lines holding `STRIPE_SECRET_KEY` (a `sk_test_` key). In CI the suite reads `TEST_STRIPE_SECRET_KEY` from the environment `test-providers` instead (the CI secrets table below). Either way the suite checks the key, `livemode: false` and the owner's test account before anything runs. Added under D-052 (D-126, D-127). |
 | delivery-service | UBER_DIRECT_CLIENT_ID, UBER_DIRECT_CLIENT_SECRET, UBER_DIRECT_CUSTOMER_ID | secret | |
@@ -118,10 +119,10 @@ Kinds: **secret** (encrypted Worker secret / Secrets Store), **var** (plain Wran
 | | EVIDENCE_COPIES | binding | r2-backup's `EvidenceCopiesApi` (docs/CONTRACTS.md; D-061): erases the backup copies of deleted evidence |
 | mcp-connector-service | OAUTH_KV | binding | OAuth provider storage |
 | | OAUTH_COOKIE_KEY | secret | [CONFIRM per OAuth library] |
-| admin-service | ACCESS_TEAM_DOMAIN, ACCESS_AUD | var | |
+| admin-service | HYPERDRIVE | binding | `heydovo-<env>-admin` (svc_admin_app, query caching off). No Access variables: api-gateway verifies the Access token and passes the verified staff actor (D-215) |
+| | CONFIG_KV | binding | Written by this service alone: `settings:v1`, the whole `Settings` value (D-057) |
 | | Bindings to each service's `AdminApi` entrypoint | binding | |
-| analytics-service | PSEUDONYM_KEY | secret | HMAC for pseudonymised ids |
-| | ANALYTICS | binding | Analytics Engine |
+| analytics-service | PSEUDONYM_KEY_V1 … PSEUDONYM_KEY_V9 | secret | Worker secrets held by this service alone: the keys of the HMAC over user, vendor, order and refund ids. 32 to 512 printable ASCII characters, no space; a placeholder (few different characters, or one piece repeated) refuses to serve, and so does having none. Every link is written and looked up under every version held. Rotation: add the next version and keep the old one until the facts from before have aged out (25 months, the owner, 2026-12-23). Rotating does not contain a leaked key: remove that version and delete its rows from `analytics.pseudonyms`, which splits whoever was not seen since the next version came |
 | ops-monitor (infra/workers, D-061) | HEALTH_URLS | var | JSON list of the `https://<host>.heydovo.com/health` URLs to check |
 | | ALERT_FROM | var | `monitor@heydovo.com` |
 | | ALERT_TO | secret | The owner's verified Email Routing destination; never written in the repository (D-061) |

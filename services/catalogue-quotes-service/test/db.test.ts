@@ -5,7 +5,8 @@ import { postgresStore, postgresTx, withActor } from "../src/db";
 import type { Connection } from "../src/db";
 import { uuidv7 } from "../src/lib/ids";
 import { createLogger } from "../src/lib/logger";
-import pgtap from "../../../infra/db/tests/27_catalogue.sql?raw";
+import catalogueSql from "../../../infra/db/tests/27_catalogue.sql?raw";
+import closedUsersSql from "../../../infra/db/tests/50_catalogue_closed_users.sql?raw";
 
 interface Recorded {
   text: string;
@@ -35,8 +36,9 @@ const STATEMENTS = Object.entries(db as Record<string, unknown>).filter(
 );
 
 describe("the data module", () => {
-  it("pgTAP 25 runs every statement verbatim as svc_catalogue_app", () => {
-    expect(STATEMENTS.length).toBe(41);
+  it("pgTAP 27 and 50 run every statement verbatim as svc_catalogue_app", () => {
+    const pgtap = catalogueSql + closedUsersSql;
+    expect(STATEMENTS.length).toBe(43);
     for (const [name, sql] of STATEMENTS) {
       expect(pgtap.includes(`$sql$${sql}$sql$`), name).toBe(true);
     }

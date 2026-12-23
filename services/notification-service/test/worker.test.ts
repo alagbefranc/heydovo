@@ -38,7 +38,10 @@ describe("entrypoints", () => {
     const methods = Object.getOwnPropertyNames(AuthSecurityEmailApi.prototype)
       .filter((m) => m !== "constructor")
       .sort();
-    const internal = Object.values(notificationMethods).filter((d) => d.web === undefined);
+    // Every internal method but Meta Muse's, which is on no entrypoint yet (test/client-link.test.ts).
+    const { sendClientLink, ...others } = notificationMethods;
+    expect(sendClientLink.callers).toEqual(["mcp-connector-service"]);
+    const internal = Object.values(others).filter((d) => d.web === undefined);
     expect(methods).toEqual(internal.map((d) => d.name).sort());
     for (const def of internal) expect(def.callers).toEqual(["auth-security-service"]);
   });

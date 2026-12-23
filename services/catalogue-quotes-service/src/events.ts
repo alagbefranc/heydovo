@@ -1,8 +1,8 @@
-import { EVENTS, userServiceEvents, vendorServiceEvents } from "@heydovo/contracts";
+import { EVENTS, privacyEvents, userServiceEvents, vendorServiceEvents } from "@heydovo/contracts";
 import type { Envelope } from "@heydovo/contracts";
 import { parseEvent } from "@heydovo/sdk";
 
-import { SYSTEM } from "./deps";
+import { closingLock, emit, SYSTEM } from "./deps";
 import type { Deps } from "./deps";
 import { refuse } from "./refuse";
 import type { Tx } from "./store";
@@ -16,11 +16,14 @@ import type { Tx } from "./store";
  *   `vendor.paused` / `vendor.resumed` of one location (with `locationId`) are ignored here,
  *   whatever status they carry; listCandidates leaves a paused store out. At the same instant a
  *   status that is not approved wins.
- * - user.closed: erases the user's quote descriptions and photo keys (§22). shortcut: this
- *   service is not yet among `user.closed`'s consumers nor `privacy.erasure_completed`'s producers
- *   in packages/contracts (a contract change, owner's OK first), so the handler is built and
- *   tested but the inbox refuses the event (`sentHere`), and it answers no
- *   `privacy.erasure_completed` yet.
+ * - user.closed: marks the account closed (`closed_users`, so no later request puts anything
+ *   back), erases the user's quote descriptions, photo keys, vendors' notes and keyed answers, ends
+ *   their open quotes with no event, and answers `privacy.erasure_completed`, all in one
+ *   transaction (§22, D-212), also when there was nothing to erase: user-service waits for every
+ *   service's answer. The photo files themselves are messaging-gateway's to erase. It is taken on
+ *   trust: whoever can write to this ordinary inbox (any of our Workers, scripts/check-bindings.mjs)
+ *   could send one, the same limit as every other service that takes it but messaging-gateway,
+ *   which asks user-service first.
  * - vendor.updated: acknowledged, nothing to do here. The status it carries is not taken: it is
  *   read without a lock while staff may be pausing the store, so it can be older than its time says.
  * - vendor.document_expiring / vendor.document_expired: acknowledged, nothing to do here:
@@ -93,10 +96,18 @@ const vendorStatus: Handler = async (tx, _deps, event) => {
 };
 
 const userClosed: Handler = async (tx, deps, event) => {
-  const { userId } = event.data as { userId: string };
+  const { userId, closedAt } = event.data as { userId: string; closedAt: string };
   const at = new Date(deps.now());
+  await tx.lockKey(...closingLock(userId));
+  await tx.closeUser(userId, new Date(closedAt));
   const erased = await tx.eraseUserQuotes(userId, at);
   const keys = await tx.deleteUserKeyed(userId);
+  await emit(tx, deps.now, privacyEvents["privacy.erasure_completed"], {
+    data: { userId, service: "catalogue-quotes-service" },
+    actor: { kind: "system" },
+    correlationId: event.correlationId,
+    idempotencyKey: `erasure:catalogue-quotes-service:${userId}`,
+  });
   deps.logger(event.correlationId).info("erasure_done", { eventId: event.id, erased, keys });
 };
 
