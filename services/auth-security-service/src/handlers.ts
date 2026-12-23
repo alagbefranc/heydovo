@@ -1,4 +1,4 @@
-import { RpcMeta } from "@heydovo/contracts";
+import { authSecurityMethods, RpcMeta } from "@heydovo/contracts";
 import type { LinkPurpose, ServiceName } from "@heydovo/contracts";
 
 import { listBlocks } from "./blocks";
@@ -107,7 +107,23 @@ export function createHandlers(deps: Deps) {
     }
   }
 
+  /**
+   * Meta Muse's link methods (docs/ALGORITHMS.md §24): in the contract, not built, on no entrypoint.
+   * The input is checked, then UNAVAILABLE; nothing is read or written.
+   */
+  const notBuilt =
+    (method: "startClientLink" | "redeemClientLink" | "getClientAccess" | "endClientLink") =>
+    (input: unknown, meta: unknown): Promise<never> =>
+      run(method, meta, () => {
+        const valid = authSecurityMethods[method].input.safeParse(input).success;
+        return Promise.reject(refuse(valid ? "UNAVAILABLE" : "VALIDATION_FAILED"));
+      });
+
   return {
+    startClientLink: notBuilt("startClientLink"),
+    redeemClientLink: notBuilt("redeemClientLink"),
+    getClientAccess: notBuilt("getClientAccess"),
+    endClientLink: notBuilt("endClientLink"),
     resolveLink: (input: unknown, meta: unknown) =>
       run("resolveLink", meta, (correlationId) => resolveLink(deps, input, correlationId)),
     verifyVendorSession: (input: unknown, meta: unknown) =>
