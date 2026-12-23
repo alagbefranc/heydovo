@@ -302,12 +302,26 @@ describe("what a browser can reach", () => {
     expect(
       writes.filter((name) => rolesOf(name as Parameters<typeof rolesOf>[0]).includes("staff")),
     ).toEqual(["setProductStock"]);
-    for (const name of ["getVendorProduct", "getVendorService", "uploadProductImage"] as const) {
+    for (const name of [
+      "getVendorProduct",
+      "getVendorService",
+      "uploadProductImage",
+      // The menu import (the owner, 2026-12-23): its reads too, since a draft shows prices to set.
+      "startImport",
+      "addImportRows",
+      "addImportPage",
+      "getImport",
+      "listImports",
+      "saveImportItem",
+      "publishImport",
+      "discardImport",
+    ] as const) {
       expect(rolesOf(name), name).toEqual(["owner", "manager"]);
     }
     expect(rolesOf("getProductImages")).toEqual(["owner", "manager", "staff"]);
     // A file, so counted strictly, as the document uploads are (D-194).
     expect(RPC["catalogue-quotes-service"].uploadProductImage.web?.rateLimit).toBe("strict");
+    expect(RPC["catalogue-quotes-service"].addImportPage.web?.rateLimit).toBe("strict");
   });
 
   it("vendor-portal lists page at most 50 and take the vendor from the actor (D-028)", () => {
@@ -319,6 +333,7 @@ describe("what a browser can reach", () => {
         def.id !== "auth-security-service.listStepUpCodes",
     );
     expect(lists.map((def) => def.id).sort()).toEqual([
+      "catalogue-quotes-service.listImports",
       "catalogue-quotes-service.listVendorProducts",
       "catalogue-quotes-service.listVendorServices",
       "order-booking-service.listVendorBookings",
@@ -436,13 +451,21 @@ describe("what a browser can reach", () => {
         "auth-security-service.verifyOtp <- secure-pages",
         "auth-security-service.verifyPin <- secure-pages",
         "auth-security-service.verifyVaultPin <- secure-pages",
+        "catalogue-quotes-service.addImportPage <- vendor-portal",
+        "catalogue-quotes-service.addImportRows <- vendor-portal",
         "catalogue-quotes-service.bulkUpload <- vendor-portal",
+        "catalogue-quotes-service.discardImport <- vendor-portal",
+        "catalogue-quotes-service.getImport <- vendor-portal",
         "catalogue-quotes-service.getProductImages <- vendor-portal",
         "catalogue-quotes-service.getVendorProduct <- vendor-portal",
         "catalogue-quotes-service.getVendorService <- vendor-portal",
+        "catalogue-quotes-service.listImports <- vendor-portal",
         "catalogue-quotes-service.listVendorProducts <- vendor-portal",
         "catalogue-quotes-service.listVendorServices <- vendor-portal",
+        "catalogue-quotes-service.publishImport <- vendor-portal",
+        "catalogue-quotes-service.saveImportItem <- vendor-portal",
         "catalogue-quotes-service.setProductStock <- vendor-portal",
+        "catalogue-quotes-service.startImport <- vendor-portal",
         "catalogue-quotes-service.submitQuote <- vendor-portal",
         "catalogue-quotes-service.uploadProductImage <- vendor-portal",
         "catalogue-quotes-service.upsertProduct <- vendor-portal",

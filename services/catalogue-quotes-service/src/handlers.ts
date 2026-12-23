@@ -36,6 +36,13 @@ import { refuse } from "./refuse";
 type Method = keyof typeof catalogueQuotesMethods;
 type Work = (deps: Deps, input: never, correlationId: string) => Promise<unknown>;
 
+/**
+ * shortcut: the menu import (the owner, 2026-12-23) is in the contract and not built (CLAUDE.md).
+ * Its input is still checked (`call`), then UNAVAILABLE, so the routes the gateway holds answer a
+ * declared code. It reads and writes nothing.
+ */
+const notBuilt: Work = () => Promise.reject(refuse("UNAVAILABLE"));
+
 const METHODS: Record<Method, Work> = {
   searchProducts,
   searchServices,
@@ -55,6 +62,14 @@ const METHODS: Record<Method, Work> = {
   submitQuote,
   acceptQuote,
   getRankingWeights,
+  startImport: notBuilt,
+  addImportRows: notBuilt,
+  addImportPage: notBuilt,
+  getImport: notBuilt,
+  listImports: notBuilt,
+  saveImportItem: notBuilt,
+  publishImport: notBuilt,
+  discardImport: notBuilt,
 };
 
 const ANY_METHOD: readonly string[] = [
