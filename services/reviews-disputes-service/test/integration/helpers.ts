@@ -269,6 +269,22 @@ export async function holdLock(scope: string, id: string): Promise<() => Promise
   };
 }
 
+/**
+ * Runs one insert from another connection and leaves it uncommitted until `undo` rolls it back: the
+ * Worker's insert of the same unique key waits for it, having already made its reads.
+ */
+export async function holdInsert(text: string, values: unknown[]): Promise<() => Promise<void>> {
+  const client = new Client({ connectionString: bindings.INSPECT_DB.connectionString });
+  client.on("error", () => undefined);
+  await client.connect();
+  await client.query("begin");
+  await client.query(text, values);
+  return async () => {
+    await client.query("rollback");
+    await client.end();
+  };
+}
+
 /** Whether a promise is still pending after `ms` of real time. */
 export async function pendingAfter(promise: Promise<unknown>, ms: number): Promise<boolean> {
   let settled = false;
