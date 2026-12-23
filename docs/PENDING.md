@@ -293,7 +293,7 @@ For Claude (before slice 2, the orders queue):
 
 ### Accounts and providers
 
-- [ ] Supabase: turn on point-in-time recovery (Project settings → Add-ons), open the support ticket asking to limit supautils' extension list to the privileged role (D-059), and keep the dashboard login owner-only with 2FA (docs/LAUNCH.md).
+- [ ] Supabase: turn on point-in-time recovery (Project settings → Add-ons), and keep the dashboard login owner-only with 2FA (docs/LAUNCH.md).
 - [ ] Telnyx: no call recording by default; transcript retention at its minimum (D-059).
 - [ ] Telnyx: rotate the API key shared in the conversation (Telnyx portal → Account settings → API Keys: create a new key, delete the old one). The key reaches the whole shared account, so ask Telnyx whether a key can be limited to Hey Dovo's resources, or give Hey Dovo its own Telnyx account (docs/ENV.md rule 6). Give the new key to Claude only through the environment's credential form; it is later a Wrangler secret of the one service that calls Telnyx (D-072).
 - [ ] Telnyx: add the new key on the Default cloud environment (its settings → network secrets: host `api.telnyx.com`, header `Authorization`, value `Bearer ` and the key), then tell Claude (D-075).
