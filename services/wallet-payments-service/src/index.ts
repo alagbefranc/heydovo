@@ -21,6 +21,7 @@ import { DAILY_CRON } from "./privacy";
 const FREEZE_LANE = "-wallet-payments-service-from-auth-security";
 import { publish } from "./publisher";
 import { stripeOverFetch } from "./stripe-fetch";
+import { vendorTimezoneFrom } from "./vendor-service";
 import { handleStripeWebhook } from "./webhook";
 import type { WebhookSecrets } from "./webhook";
 
@@ -73,6 +74,10 @@ function build(env: Env): Built {
     }),
     // The sdk client sends `(input, meta)` over the binding; a Service binding is that stub.
     auth: authSecurityFrom(env.AUTH_SECURITY as unknown as RpcStub),
+    vendorTimezone: vendorTimezoneFrom(
+      env.VENDOR_SERVICE as unknown as RpcStub | undefined,
+      logger,
+    ),
     now: () => Date.now(),
     logger,
     urls: { securePages: config.SECURE_PAGES_URL, vendorPortal: config.VENDOR_PORTAL_URL },

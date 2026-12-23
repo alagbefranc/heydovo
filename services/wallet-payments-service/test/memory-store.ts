@@ -266,6 +266,13 @@ export function memoryStore() {
         .filter((l) => l.account === account)
         .reduce((a, l) => a + l.amountCents, 0);
     },
+    vendorRefundCents(vendorId, from, to) {
+      return s.posts
+        .filter((p) => p.kind === "refund" && p.createdAt >= from && p.createdAt <= to)
+        .flatMap((p) => p.lines)
+        .filter((l) => l.account === `vendor_payable:${vendorId}`)
+        .reduce((a, l) => a + l.amountCents, 0);
+    },
     vendorsWithPayable(after, limit) {
       return [
         ...new Set(

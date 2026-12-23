@@ -947,6 +947,10 @@
     "status": "draft",
     "fingerprint": "a8f2b8886e7ab338"
   },
+  "rpc:vendor-service.getVendorTimezone@1": {
+    "status": "draft",
+    "fingerprint": "cf5efc4d604b5ee9"
+  },
   "rpc:vendor-service.holdSlot@1": {
     "status": "draft",
     "fingerprint": "c0b1b5fd3f54c8ce"
@@ -1053,11 +1057,11 @@
   },
   "rpc:wallet-payments-service.getVendorEarnings@1": {
     "status": "draft",
-    "fingerprint": "b670395736e3190d"
+    "fingerprint": "39074c3309b8fad2"
   },
   "rpc:wallet-payments-service.getVendorStatement@1": {
     "status": "draft",
-    "fingerprint": "7eac6cd0dcae1845"
+    "fingerprint": "123262be16986644"
   },
   "rpc:wallet-payments-service.hold@1": {
     "status": "draft",
@@ -1069,7 +1073,7 @@
   },
   "rpc:wallet-payments-service.listVendorPayouts@1": {
     "status": "draft",
-    "fingerprint": "d9a1ecb63a914876"
+    "fingerprint": "d52fc961b6db5f4c"
   },
   "rpc:wallet-payments-service.refund@1": {
     "status": "draft",

@@ -67,16 +67,14 @@ const METHODS: Record<Method, Work> = {
   runPayouts,
   createConnectOnboardingLink,
   closeWallet: (deps, input: { userId: string }) => closeWallet(deps, input),
-  getVendorStatement: (deps, input: Parameters<typeof getVendorStatement>[1]) =>
-    getVendorStatement(deps, input),
+  getVendorStatement,
   getCheckoutUrl: (deps, input: Parameters<typeof getCheckoutUrl>[1]) =>
     getCheckoutUrl(deps, input),
   getPaymentSession: (deps, input: Parameters<typeof getPaymentSession>[1]) =>
     getPaymentSession(deps, input),
   listVendorPayouts: (deps, input: Parameters<typeof listVendorPayouts>[1]) =>
     listVendorPayouts(deps, input),
-  getVendorEarnings: (deps, input: Parameters<typeof getVendorEarnings>[1]) =>
-    getVendorEarnings(deps, input),
+  getVendorEarnings,
   getChargebackCase: (deps, input: { caseId: string }) => getChargebackCase(deps, input),
   submitChargebackEvidence,
   // The Vault (D-156; src/vault.ts).

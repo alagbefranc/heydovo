@@ -61,7 +61,7 @@ Not committed yet; not deployed. A Worker from the user-service pattern (same li
 - `OrderBookingApi` (order-booking): `getVendor`, `getAvailability`, `holdSlot`, `releaseSlot` (and since D-128 `getPickupLocation`)
 - `AdminApi` (admin-service): `getVendor`, `reviewDocument`, `setStatus`
 - `AgentApi` (agent-orchestrator): `getStaffByPhone`, `pauseLocation`, `resumeLocation` (and since D-128 `getPickupLocation`, `getAvailability`)
-- `WalletApi` (wallet): `getPayoutAccount` (and since D-128 `getPayoutContact`); `NotificationApi` (notification-service): `getAlertRecipients`
+- `WalletApi` (wallet): `getPayoutAccount` (and since D-128 `getPayoutContact`; since 2026-12-23 `getVendorTimezone`: the timezone of the vendor's first location, the oldest, whatever the vendor's status, in which the wallet cuts the store's days; NOT_FOUND with no location); `NotificationApi` (notification-service): `getAlertRecipients`
 
 Every method (src/handlers.ts) validates `(input, RpcMeta)` and its output against packages/contracts, refuses only with its declared codes (or any method's) with one generic message, turns anything unexpected into UNAVAILABLE (a check or geometry SQLSTATE into VALIDATION_FAILED), and logs the method, the code, an error's name and SQLSTATE only. Every write is keyed (`keyedWrite`, src/deps.ts). Events go to `vendors.outbox` in the transaction of the change (no publisher yet, as the earlier services).
 

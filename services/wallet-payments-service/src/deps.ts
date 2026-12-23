@@ -117,6 +117,11 @@ export interface Deps {
    * method once it exists (docs/PENDING.md). Absent, Connect onboarding fails closed.
    */
   payoutEmail?: (vendorId: string) => Promise<string>;
+  /**
+   * The timezone the store's days and months are cut in, from vendor-service (src/vendor-service.ts):
+   * its first location's. Throws UNAVAILABLE when vendor-service has no answer.
+   */
+  vendorTimezone: (vendorId: string, correlationId: string) => Promise<string>;
 }
 
 export const SYSTEM: Actor = { kind: "system" };
