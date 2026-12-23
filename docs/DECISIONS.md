@@ -2543,3 +2543,25 @@ Cause of the failing runs: the Worker secret `ALERT_TO` was never set (docs/PEND
 - **Independent review (general and security, before the commit):** nothing Critical or High; 4 Medium, 8 Low, 2 Nits. Fixed: a link kept under one key version only, order and refund links left after an erasure, a deadlock between an erasure and the retention job, a refund counted twice when replayed, retention counted from an order's first event, weak keys, and the rest. Not a code change: an erasure answer that cannot be sent holds the user's id, so the queues are bound together (docs/PENDING.md "Step 20").
 - **Docs aligned under D-052:** docs/ENV.md, docs/RLS_POLICIES.md, docs/THREAT_MODEL.md, docs/ALGORITHMS.md §22.
 - **Files:** services/analytics-service, infra/db/migrations/0049_analytics.sql, infra/db/tests/49_analytics.sql, .github/workflows/ci.yml, docs.
+
+### D-217 Meta Muse, part 1: what the connector may ask the other services (2026-12-23)
+- **Who decided:** the owner, 2026-12-23: "Muse contract changes: yes, additive, as described": a customer links Muse to Dovo with their PIN on our page, and Muse can only change or cancel that customer's own orders; every order still needs the summary, a YES and the PIN. Also the owner's: the PIN is entered on our page through a texted link; Muse may see saved addresses as label, street and city. Points marked (C) are Claude's and can be changed.
+- **Decision:**
+  1. Each service gives the connector one entrypoint, `McpApi`, with only the methods its tools need. Delivery's has `quote` alone.
+  2. Every order-booking call from the connector names the customer. Another customer's draft or order is NOT_FOUND. (C) The connector's calls have their own shape beside the plain one, so no other caller changes; (C) every write also names the linked client.
+  3. Linking: `startClientLink` opens our page in the customer's browser; the texted code and the PIN there give a one-time result; `redeemClientLink` exchanges it. (C) The result lives 60 seconds, works once and only for the browser that began. (C) `startClientLink` answers the same whether or not the number has an account.
+  4. (C) The page names the client and what it asks for. (C) Read Only is chosen on the connector's sign-in page, one step before, so `verifyPin` takes no new input.
+  5. (C) `getClientAccess` is asked before every tool call and answers linked, paused or ended, never why.
+  6. `sendClientLink` texts a link to the customer's own number, which it reads itself; only our own link pages pass. (C) It is for an order, a booking or a costly cancellation, nothing else.
+  7. (C) `cancel` from Muse is always as the customer. `createBookingDraft` takes no photo keys. No answer names the saved card or the courier's tracking page. The over-cap choice is answered by text, not in Muse.
+  8. (C) Muse may add an address, never change the default, and may set the first name only when there is none (CONFLICT otherwise); nothing else in the profile (what docs/PENDING.md asks for the first name, when built).
+  9. (C) A client's name is held to a store name's rules: no web address, phone number or hidden character, 60 characters.
+  10. Bookings stay in the contract; product orders are submitted to Meta first.
+  11. Until each service builds its part it refuses: order-booking's `McpApi` answers UNAVAILABLE on all eight methods (it used to serve the plain, unscoped ones, bound by nobody); auth-security's four link methods and notification-service's `sendClientLink` are stubs on no entrypoint; auth-security refuses any call that names a `clientId` until it counts that client's first 24 hours.
+  12. For a number with no account, the `muse_link` page's `userId` is an id made for that link that belongs to nobody. Nothing may tell the two cases apart.
+- **Not decided here:** going live, test calls to Telnyx, allow-list rows, and three questions for the owner (docs/PENDING.md "Step 22"), the first of them whether a frozen account stops Muse from reading too.
+- **Status:** contract and refusals only. Nothing calls it yet.
+- **Not purely additive:** mcp-connector-service came off the callers of ten order-booking methods and of user-service's `getById` and `listAddresses`. It has no code yet, so no caller loses anything, and that is what makes a call without the customer's id impossible.
+- **Independent review (general and security, before the commit):** nothing Critical; one High (order-booking's `McpApi` served any order by its id, bound by nobody: now closed). The rest are fixed, except who publishes `client.linked`, which needs the owner (docs/PENDING.md).
+- **Docs aligned under D-052:** docs/AUTH.md §5 and §6, docs/THREAT_MODEL.md, docs/ALGORITHMS.md §24.
+- **Files:** packages/contracts, services/order-booking-service, services/auth-security-service, services/notification-service, docs.

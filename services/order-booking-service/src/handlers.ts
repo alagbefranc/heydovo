@@ -134,9 +134,9 @@ export function createHandlers(deps: Deps) {
   ) as Record<Built, (input: unknown, meta: unknown) => Promise<unknown>>;
 
   /**
-   * `cancel` with `by` pinned to the door (review finding 6): a customer's door (the agent, Meta
-   * Muse) cancels only as the customer, the admin door only as staff, so no caller can name itself
-   * staff and skip the paid-cancellation guard. Anything else is VALIDATION_FAILED.
+   * `cancel` with `by` pinned to the door (review finding 6): the customer's door (the agent)
+   * cancels only as the customer, the admin door only as staff, so no caller can name itself staff
+   * and skip the paid-cancellation guard. Anything else is VALIDATION_FAILED.
    */
   const cancelAs =
     (allowed: readonly string[]) =>
@@ -154,7 +154,7 @@ export function createHandlers(deps: Deps) {
     /**
      * `requestConfirmation` on the agent's door (D-131 item 2): only a summary the agent's code
      * marked shown (`markSummaryShown`) within its 30 minutes; otherwise SUMMARY_CHANGED, and the
-     * agent sends the summary again. Meta Muse's door keeps the plain method.
+     * agent sends the summary again.
      */
     requestConfirmationMarked: (input: unknown, meta: unknown) =>
       call("requestConfirmation", input, meta, { markedOnly: true }),

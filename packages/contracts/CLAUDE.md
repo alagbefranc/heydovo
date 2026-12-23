@@ -7,6 +7,7 @@ Single source of truth for every shape that crosses a boundary: RPC inputs/outpu
 - `src/common/` primitives (Money, Uuid, E164, Address, Point, Locale, codes, tokens), shared enums and value shapes, error codes, the list of services
 - `src/events/` the envelope, `defineEvents`, and one file per producing service
 - `src/rpc/` `defineMethods` and one file per service: input and output schema per method
+- `MCP_DOORS` (`src/rpc/index.ts`): Meta Muse's own narrower shapes of a service's methods, for mcp-connector-service alone on that service's `McpApi` entrypoint, built with `atMcpDoor` in the service's own file (`orderBookingMcpMethods`, `userServiceMcpMethods`). Outside `RPC` and its count, with their own fixtures (`test/fixtures/rpc/mcp-doors.ts`), REVIEW.md section and `mcp:` lock keys. A method narrowed there never lists the connector among its plain `callers`, and every shape there requires `userId` (test/muse.test.ts).
 - `src/agent-tools/` `defineTools`, the 23 tools, and `toOpenAiFunction` (strict JSON Schema)
 - `src/templates/` `defineTemplates`, customer and vendor templates in EN + FR, and `todo.ts` (keys still to write)
 - `src/settings/` platform settings with defaults and safe ranges

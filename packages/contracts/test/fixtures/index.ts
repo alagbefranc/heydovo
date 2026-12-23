@@ -16,6 +16,7 @@ import { authSecurityRpcFixtures } from "./rpc/auth-security-service";
 import { catalogueQuotesRpcFixtures } from "./rpc/catalogue-quotes-service";
 import { deliveryServiceRpcFixtures } from "./rpc/delivery-service";
 import { mcpConnectorRpcFixtures } from "./rpc/mcp-connector-service";
+import { orderBookingMcpFixtures, userServiceMcpFixtures } from "./rpc/mcp-doors";
 import { messagingGatewayRpcFixtures } from "./rpc/messaging-gateway";
 import { notificationRpcFixtures } from "./rpc/notification-service";
 import { orderBookingRpcFixtures } from "./rpc/order-booking-service";
@@ -66,4 +67,10 @@ export const RPC_FIXTURES: Record<string, Record<string, MethodExamples>> = {
   "user-service": userServiceRpcFixtures,
   "vendor-service": vendorServiceRpcFixtures,
   "wallet-payments-service": walletPaymentsRpcFixtures,
+};
+
+/** Examples of the methods as only Meta Muse's connector calls them (MCP_DOORS). */
+export const MCP_DOOR_FIXTURES: Record<string, Record<string, MethodExamples>> = {
+  "order-booking-service": orderBookingMcpFixtures,
+  "user-service": userServiceMcpFixtures,
 };
