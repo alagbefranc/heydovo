@@ -3,4 +3,4 @@
 ENVIRONMENT=local
 LOG_LEVEL=debug
 SENTRY_DSN=
-PSEUDONYM_KEY=fake-32-byte-random-value
+PSEUDONYM_KEY_V1=fake-pseudonym-key-for-local-development-only

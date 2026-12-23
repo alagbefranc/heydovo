@@ -1,7 +1,12 @@
-import { orderBookingMethods } from "@heydovo/contracts";
+import {
+  ORDER_BOOKING_MCP_ENTRYPOINT,
+  orderBookingMcpMethods,
+  orderBookingMethods,
+} from "@heydovo/contracts";
+import { MCP_DOOR_FIXTURES } from "@heydovo/contracts/fixtures";
 import { createExecutionContext } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import worker, {
   AdminApi,
@@ -11,7 +16,7 @@ import worker, {
   VendorPortalApi,
   WebApi,
 } from "../src/index";
-import { key, LOCATION, meta, refusal, staff } from "./helpers";
+import { key, LOCATION, meta, must, refusal, staff } from "./helpers";
 
 /** An entrypoint's own methods, sorted. */
 const methodsOf = (door: { prototype: object }) =>
@@ -196,4 +201,56 @@ describe("VendorPortalApi's actor", () => {
       (await refusal(door().listVendorBookings({ actor: owner, page: {} }, meta()))).code,
     ).toBe("UNAVAILABLE");
   });
+});
+
+/**
+ * Meta Muse's door is not built (docs/ALGORITHMS.md §24): the code behind the plain methods never
+ * checks whose order a call names, so the door reaches none of it. It is closed, not missing: each
+ * method the contract gives the connector answers UNAVAILABLE.
+ */
+describe("McpApi, Meta Muse's door, is closed until it is built", () => {
+  /** The door over an env and a context that note every use of them. */
+  function watched() {
+    const used: string[] = [];
+    const note = <T extends object>(target: T, label: string): T =>
+      new Proxy(target, {
+        get(of, name) {
+          used.push(`${label}.${String(name)}`);
+          return Reflect.get(of, name) as unknown;
+        },
+      });
+    const ctx = createExecutionContext();
+    const waits = vi.spyOn(ctx, "waitUntil");
+    const door = new McpApi(ctx, note(env, "env")) as unknown as Record<
+      string,
+      (input: unknown, meta: unknown) => Promise<unknown>
+    >;
+    used.length = 0; // whatever the runtime reads to build the class
+    return { door, used, waits };
+  }
+  const examples = MCP_DOOR_FIXTURES["order-booking-service"] ?? {};
+  afterEach(() => vi.restoreAllMocks());
+
+  it("has exactly the connector's methods: no over-cap choice, no extra payment", () => {
+    expect(methodsOf(McpApi)).toEqual([...ORDER_BOOKING_MCP_ENTRYPOINT.methods].sort());
+  });
+
+  for (const name of ORDER_BOOKING_MCP_ENTRYPOINT.methods) {
+    it(`${name}: a valid call is UNAVAILABLE; no setting, binding or database is read`, async () => {
+      const { door, used, waits } = watched();
+      const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+      const valid = examples[name]?.input.valid ?? [];
+      expect(valid.length).toBeGreaterThan(0);
+      for (const input of valid) {
+        expect(orderBookingMcpMethods[name].input.safeParse(input).success).toBe(true);
+        expect((await refusal(must(door[name])(input, meta()))).code).toBe("UNAVAILABLE");
+      }
+      for (const input of examples[name]?.input.invalid ?? [])
+        expect((await refusal(must(door[name])(input, meta()))).code).toBe("VALIDATION_FAILED");
+      expect((await refusal(must(door[name])(valid[0], {}))).code).toBe("VALIDATION_FAILED");
+      expect(used).toEqual([]);
+      expect(waits).not.toHaveBeenCalled();
+      expect(log).not.toHaveBeenCalled();
+    });
+  }
 });

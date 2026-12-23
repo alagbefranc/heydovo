@@ -48,6 +48,7 @@ const CUSTOMER_KEYS = [
   "security.unfrozen",
   "security.not_me_link",
   "muse.linked",
+  "muse.unlinked",
   "muse.link_sent",
   "delivery.short_delay",
   "marketing.footer_stop",
@@ -200,9 +201,9 @@ describe("template registry", () => {
     ).toBe(false);
   });
 
-  it("has exactly the 61 documented keys", () => {
+  it("has exactly the 62 documented keys", () => {
     expect(Object.keys(TEMPLATES).sort()).toEqual([...CUSTOMER_KEYS, ...VENDOR_KEYS].sort());
-    expect(ALL_TEMPLATES).toHaveLength(61);
+    expect(ALL_TEMPLATES).toHaveLength(62);
   });
 
   it("puts each key in the right audience", () => {

@@ -291,6 +291,17 @@ const pauseInput = z.strictObject({
   idempotencyKey: IdempotencyKey,
 });
 
+/**
+ * vendor-service's entrypoint for Meta Muse (docs/ALGORITHMS.md §24): where a store hands an order
+ * over, for a delivery quote, and a trade's open slots. Reads only. Bound by mcp-connector-service
+ * alone.
+ */
+export const VENDOR_MCP_ENTRYPOINT = {
+  name: "McpApi",
+  boundBy: ["mcp-connector-service"],
+  methods: ["getPickupLocation", "getAvailability"],
+} as const;
+
 export const vendorServiceMethods = defineMethods("vendor-service", {
   apply: {
     kind: "write",
@@ -536,8 +547,14 @@ export const vendorServiceMethods = defineMethods("vendor-service", {
 
   getAvailability: {
     kind: "read",
-    // agent-orchestrator: a trade's open slots for create_booking_draft (D-128 item 2).
-    callers: ["catalogue-quotes-service", "order-booking-service", "agent-orchestrator"],
+    // agent-orchestrator: a trade's open slots for create_booking_draft (D-128 item 2);
+    // mcp-connector-service: the same for Meta Muse (VENDOR_MCP_ENTRYPOINT).
+    callers: [
+      "catalogue-quotes-service",
+      "order-booking-service",
+      "agent-orchestrator",
+      "mcp-connector-service",
+    ],
     input: z.strictObject({ vendorId: Uuid, range: TimeRange }),
     /** Free slots only. */
     output: z.object({
@@ -608,7 +625,8 @@ export const vendorServiceMethods = defineMethods("vendor-service", {
 
   getPickupLocation: {
     kind: "read",
-    callers: ["order-booking-service", "agent-orchestrator"],
+    // mcp-connector-service: the pickup end of its delivery quote (VENDOR_MCP_ENTRYPOINT).
+    callers: ["order-booking-service", "agent-orchestrator", "mcp-connector-service"],
     input: z.strictObject({ locationId: Uuid }),
     /**
      * Where a courier or a customer picks up: the location's address (with its point when it has

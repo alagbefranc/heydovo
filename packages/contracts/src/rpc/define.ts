@@ -176,6 +176,32 @@ export function defineMethods<const Specs extends Record<string, MethodSpec>>(
   return out as Defs<Specs>;
 }
 
+/**
+ * A method as Meta Muse's connector reaches it: the same method on the service's `McpApi`
+ * entrypoint, internal, with mcp-connector-service as its only caller, at the same version, status
+ * and deprecation. Spread it into a spec and narrow `input` or `output` there (docs/ALGORITHMS.md
+ * §24). The plain method does not list the connector, so the shared client refuses to build a call
+ * that skips the narrower shape.
+ */
+export function atMcpDoor<Input extends z.ZodType, Output extends z.ZodType>(
+  def: MethodDef<Input, Output>,
+): MethodSpec<Input, Output> {
+  return {
+    kind: def.kind,
+    ...(def.idempotency === "none" ? {} : { idempotency: def.idempotency }),
+    callers: ["mcp-connector-service"],
+    input: def.input,
+    output: def.output,
+    errors: def.errors,
+    sensitive: def.sensitive,
+    sensitiveOutput: def.sensitiveOutput,
+    shape: "designed",
+    version: def.version,
+    status: def.status,
+    ...(def.deprecated === undefined ? {} : { deprecated: def.deprecated }),
+  };
+}
+
 /** The names of an input's fields, or none when the input is not a plain object schema. */
 export function inputFields(def: MethodDef): string[] {
   return def.input instanceof z.ZodObject ? Object.keys(def.input.shape) : [];

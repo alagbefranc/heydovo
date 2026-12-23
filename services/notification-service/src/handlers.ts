@@ -30,9 +30,16 @@ import { sendEmailConfirm, sendSecurityCode } from "./security-email";
 type Method = keyof typeof notificationMethods;
 type Work = (deps: Deps, input: never, correlationId: string) => Promise<unknown>;
 
+/**
+ * The text with a link Meta Muse asked for (docs/ALGORITHMS.md §24): in the contract, not built
+ * yet. It reads, writes and sends nothing, and is on no entrypoint.
+ */
+const sendClientLink: Work = () => Promise.reject(refuse("UNAVAILABLE"));
+
 const METHODS: Record<Method, Work> = {
   sendSecurityCode,
   sendEmailConfirm,
+  sendClientLink,
   savePushSubscription,
   deletePushSubscription,
   getPreferences,
@@ -93,6 +100,7 @@ export function createHandlers(deps: Deps) {
   return {
     sendSecurityCode: (input: unknown, meta: unknown) => call("sendSecurityCode", input, meta),
     sendEmailConfirm: (input: unknown, meta: unknown) => call("sendEmailConfirm", input, meta),
+    sendClientLink: (input: unknown, meta: unknown) => call("sendClientLink", input, meta),
     savePushSubscription: (input: unknown, meta: unknown) =>
       call("savePushSubscription", input, meta),
     deletePushSubscription: (input: unknown, meta: unknown) =>
