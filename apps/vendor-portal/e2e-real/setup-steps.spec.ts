@@ -1,6 +1,12 @@
 import { type Page, expect, test } from "@playwright/test";
 
-import { expectAccessible, expectNoBlue, expectNoCspViolations, watchCsp } from "../e2e/helpers";
+import {
+  expectAccessible,
+  expectNoBlue,
+  expectNoCspViolations,
+  stepOf,
+  watchCsp,
+} from "../e2e/helpers";
 import { MESSAGES, fill } from "../src/lib/i18n";
 import { portalOf } from "../src/lib/setup";
 import { defaultWhere, earnsCents, priceLabel, rateLabel, wizardProgress } from "../src/lib/steps";
@@ -302,10 +308,11 @@ for (const run of RUNS) {
     });
     await expect(page.getByText(t.savedCard, { exact: true })).toHaveCount(1);
     await expect(page.getByRole("link", { name: t.cta_edit })).toHaveCount(1);
-    // Kept is not done: only the two done steps may say so (Astryx's hidden word).
-    await expect(
-      page.getByRole("listitem").filter({ hasText: run.lang === "en" ? "completed" : "terminé" }),
-    ).toHaveCount(2);
+    // Kept is not done: in the setup list only the two done steps say so (Astryx's hidden word).
+    const doneWord = run.lang === "en" ? "completed" : "terminé";
+    const setup = page.getByRole("list", { name: t.step_progress });
+    await expect(setup.getByRole("listitem").filter({ hasText: doneWord })).toHaveCount(2);
+    await expect(stepOf(page, t[portal.copy.catalogue.title])).not.toContainText(doneWord);
     await expect(page.getByRole("link", { name: t.cta_payouts })).toBeVisible();
     await expect(page.locator(".vp-step.is-next")).toHaveCount(1);
     await expectAccessible(page);
