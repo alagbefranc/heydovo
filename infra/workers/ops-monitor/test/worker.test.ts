@@ -170,6 +170,48 @@ describe("scheduled", () => {
     expect((await kv.list({ prefix: "alert:" })).keys).toEqual([]);
   });
 
+  it("the email as it leaves, from the real KV: late and cleared in its subject and first line", async () => {
+    const kv = (env as unknown as { OPS_KV: KVNamespace }).OPS_KV;
+    await kv.put(
+      "alert:messaging-gateway:0190a1b2-0000-7000-8000-000000000003",
+      JSON.stringify({
+        source: "messaging-gateway",
+        kind: "reapply_failed",
+        settings: ["number"],
+        at: "2026-12-04T02:41:00.046Z",
+      }),
+    );
+    await kv.put("messaging-gateway:last_clean_check", "2026-12-23T19:45:59.000Z");
+    const raw: string[] = [];
+    await worker.scheduled(
+      {
+        cron: CRON.uptime,
+        scheduledTime: Date.parse("2026-12-23T19:50:32Z"),
+        noRetry: () => undefined,
+      },
+      {
+        ...good,
+        HEALTH_URLS: "[]",
+        OPS_KV: kv,
+        HYPERDRIVE: {} as Hyperdrive,
+        EMAIL: {
+          // Local workerd keeps an EmailMessage's text under this name, for its own send_email.
+          send: async (message: { "EmailMessage::raw": BodyInit }) => {
+            raw.push(await new Response(message["EmailMessage::raw"]).text());
+          },
+        } as unknown as SendEmail,
+      },
+    );
+    await kv.delete("messaging-gateway:last_clean_check");
+    expect(raw).toHaveLength(1);
+    const [headers, body] = (raw[0] ?? "").split("\r\n\r\n");
+    expect(headers).toContain(
+      "Subject: [Hey Dovo staging] Late alert, 19 days old: Cleared: all Telnyx settings found right",
+    );
+    expect(body?.split("\r\n")[0]).toContain("Late alert, 19 days old");
+    expect(body).toContain("the check at 2026-12-23T19:45:59.000Z found all settings right");
+  });
+
   it("an uptime failure does not skip the alert emails", async () => {
     const real = (env as unknown as { OPS_KV: KVNamespace }).OPS_KV;
     await real.put(

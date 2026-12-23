@@ -12,7 +12,8 @@ import type { Logger } from "./lib/logger";
  *   no alert written for it (`unknown`: the earlier write failed; src/settings.ts writes it on the
  *   next 5-minute run);
  * - `drift_reapplied`: Telnyx settings had drifted and were put back, verified;
- * - `reapply_failed`: they could not be read, put back or verified;
+ * - `reapply_failed`: they could not be put back or verified, or are gone from Telnyx (404); with
+ *   `unread: true`, they only could not be read, 3 checks in a row (nothing was found wrong);
  * - `not_converging`: put back 3 times that UTC day and changed again; no more writes that day.
  */
 
@@ -28,7 +29,8 @@ export type KillReason =
 
 export type Alert =
   | { kind: "kill_switch_on"; reason: KillReason }
-  | { kind: "drift_reapplied" | "reapply_failed" | "not_converging"; settings: string[] };
+  | { kind: "drift_reapplied" | "not_converging"; settings: string[] }
+  | { kind: "reapply_failed"; settings: string[]; unread?: true };
 
 /** True when the record was written. */
 export type Alerter = (alert: Alert) => Promise<boolean>;
