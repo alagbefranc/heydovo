@@ -2595,3 +2595,11 @@ Cause of the failing runs: the Worker secret `ALERT_TO` was never set (docs/PEND
 - **Independent review (general and security, before the commit):** nothing Critical or High. Fixed: a cleared alert said "nothing to do now" about a setting someone may have changed; the failed-read email did not say the checks were blind; a negative count was trusted.
 - **Doc aligned under D-052:** docs/ENV.md (OPS_KV).
 - **Files:** infra/workers/ops-monitor, infra/CLAUDE.md; services/messaging-gateway (its own PR); docs.
+
+### D-222 A listing that cannot be embedded stops costing money (2026-12-23)
+- **Found** (the loop audit the owner asked for, 2026-12-23): catalogue-quotes-service tried a listing's embedding every 10 minutes for ever when it failed, about 577 paid calls in four days for one bad listing. Two runs at the same moment could pay for the same listing twice, and 20 bad listings could keep every other one waiting. No embedder is connected yet, so nothing has been paid.
+- **Decision (C, under the owner's "prioritise dedup and loops"):** five tries for a listing, the next after 10, 40, 160 and 640 minutes, then none until the listing is changed; the last failure is logged as an error. The try is counted before the call. The listings waiting longest go first. Two runs never take the same job. One job is kept for a listing, however many times it was changed.
+- **What a customer sees:** nothing changes. A listing with no embedding is still found by its words.
+- **Known limits, to close before an embedder is connected** (docs/PENDING.md "Step 11"): no limit on paid calls a day; a provider outage of 14 hours would use up the tries of every listing changed in it; a price or stock change still pays for the same text again.
+- **Independent review (general and security, before the commit):** nothing Critical or High. Its two Medium points are the last two limits above: no embedder exists, so its errors cannot be told apart yet.
+- **Files:** services/catalogue-quotes-service, infra/db/tests/27_catalogue.sql, docs. No migration, no contract change.

@@ -9,7 +9,7 @@
 -- (--existing). One exception: before the
 -- system claim, other due embedding jobs are moved out of the window, undone by the rollback.
 \ir helpers.psql
-select plan(135);
+select plan(143);
 
 \set va 00000000-0000-7000-8000-0000000b0001
 \set vb 00000000-0000-7000-8000-0000000b0002
@@ -31,6 +31,7 @@ select plan(135);
 \set q3 00000000-0000-7000-8000-0000000b0053
 \set j1 00000000-0000-7000-8000-0000000b0061
 \set j2 00000000-0000-7000-8000-0000000b0062
+\set j3 00000000-0000-7000-8000-0000000b0063
 \set ev1 00000000-0000-7000-8000-0000000b0071
 
 create temp table cat_tables (name text primary key);
@@ -637,12 +638,20 @@ select is(pg_temp.c($sql$insert into catalogue.embedding_jobs (id, entity, entit
 select is(pg_temp.c($sql$insert into catalogue.embedding_jobs (id, entity, entity_id,
   vendor_id, requested_at, next_at) values ($1, $2, $3, $4, $5, $5)$sql$, :'ven_a', array['00000000-0000-7000-8000-0000000b0069', 'product', :'b1', :'vb', now()::text]),
   '"42501"'::jsonb, 'JOB_INSERT_SQL: never for another vendor');
+select is(pg_temp.c($sql$delete from catalogue.embedding_jobs j
+  using catalogue.embedding_jobs n
+  where n.entity = j.entity and n.entity_id = j.entity_id
+    and (n.requested_at, n.id) > (j.requested_at, j.id)
+  returning j.id$sql$, :'ven_a', array[]::text[]),
+  '[]'::jsonb, 'JOBS_SUPERSEDED_SQL: a vendor drops nothing');
 select is(pg_temp.c($sql$update catalogue.embedding_jobs j
-  set next_at = $2, attempts = j.attempts + 1
-  from (select distinct on (entity, entity_id) entity, entity_id from catalogue.embedding_jobs
-    where next_at <= $1 order by entity, entity_id, requested_at desc limit $3) d
-  where j.entity = d.entity and j.entity_id = d.entity_id
-  returning j.entity, j.entity_id, j.requested_at$sql$, :'ven_a', array[now()::text, (now() + interval '10 minutes')::text, '20']),
+  set attempts = j.attempts + 1,
+    next_at = $1::timestamptz + interval '10 minutes' * power(4, j.attempts)
+  from (select entity, entity_id from catalogue.embedding_jobs
+    where next_at <= $1 and attempts < $2 group by entity, entity_id
+    order by min(next_at), entity, entity_id limit $3) d
+  where j.entity = d.entity and j.entity_id = d.entity_id and j.next_at <= $1 and j.attempts < $2
+  returning j.entity, j.entity_id, j.requested_at, j.attempts$sql$, :'ven_a', array[now()::text, '5', '20']),
   '[]'::jsonb, 'JOBS_CLAIM_SQL: a vendor claims nothing');
 -- On a database in use (--existing), other due jobs (staging's seeded listings, D-139) would fill
 -- the claim's limit: move them out of the window; the rollback undoes it.
@@ -653,19 +662,49 @@ select is(jsonb_array_length(pg_temp.c($sql$select id from catalogue.embedding_j
   where next_at <= $1 and id not in ($2, $3)$sql$, :'sys', array[now()::text, :'j1', :'j2'])),
   0, 'only this test''s jobs are due before the system claims');
 select is(jsonb_array_length(pg_temp.c($sql$update catalogue.embedding_jobs j
-  set next_at = $2, attempts = j.attempts + 1
-  from (select distinct on (entity, entity_id) entity, entity_id from catalogue.embedding_jobs
-    where next_at <= $1 order by entity, entity_id, requested_at desc limit $3) d
-  where j.entity = d.entity and j.entity_id = d.entity_id
-  returning j.entity, j.entity_id, j.requested_at$sql$, :'sys', array[now()::text, (now() + interval '10 minutes')::text, '20'])),
+  set attempts = j.attempts + 1,
+    next_at = $1::timestamptz + interval '10 minutes' * power(4, j.attempts)
+  from (select entity, entity_id from catalogue.embedding_jobs
+    where next_at <= $1 and attempts < $2 group by entity, entity_id
+    order by min(next_at), entity, entity_id limit $3) d
+  where j.entity = d.entity and j.entity_id = d.entity_id and j.next_at <= $1 and j.attempts < $2
+  returning j.entity, j.entity_id, j.requested_at, j.attempts$sql$, :'sys', array[now()::text, '5', '20'])),
   2, 'JOBS_CLAIM_SQL: the system claims every due job of a listing at once');
 select is(pg_temp.c($sql$update catalogue.embedding_jobs j
-  set next_at = $2, attempts = j.attempts + 1
-  from (select distinct on (entity, entity_id) entity, entity_id from catalogue.embedding_jobs
-    where next_at <= $1 order by entity, entity_id, requested_at desc limit $3) d
-  where j.entity = d.entity and j.entity_id = d.entity_id
-  returning j.entity, j.entity_id, j.requested_at$sql$, :'sys', array[now()::text, (now() + interval '10 minutes')::text, '20']),
+  set attempts = j.attempts + 1,
+    next_at = $1::timestamptz + interval '10 minutes' * power(4, j.attempts)
+  from (select entity, entity_id from catalogue.embedding_jobs
+    where next_at <= $1 and attempts < $2 group by entity, entity_id
+    order by min(next_at), entity, entity_id limit $3) d
+  where j.entity = d.entity and j.entity_id = d.entity_id and j.next_at <= $1 and j.attempts < $2
+  returning j.entity, j.entity_id, j.requested_at, j.attempts$sql$, :'sys', array[now()::text, '5', '20']),
   '[]'::jsonb, 'JOBS_CLAIM_SQL: a claimed job is not claimed again before its retry time');
+select is(pg_temp.c($sql$select distinct attempts, next_at - now() as wait
+  from catalogue.embedding_jobs where id in ($1, $2)$sql$, :'sys', array[:'j1', :'j2']),
+  '[{"wait": "00:10:00", "attempts": 1}]'::jsonb, 'the first retry waits 10 minutes');
+select is(jsonb_array_length(pg_temp.c($sql$update catalogue.embedding_jobs j
+  set attempts = j.attempts + 1,
+    next_at = $1::timestamptz + interval '10 minutes' * power(4, j.attempts)
+  from (select entity, entity_id from catalogue.embedding_jobs
+    where next_at <= $1 and attempts < $2 group by entity, entity_id
+    order by min(next_at), entity, entity_id limit $3) d
+  where j.entity = d.entity and j.entity_id = d.entity_id and j.next_at <= $1 and j.attempts < $2
+  returning j.entity, j.entity_id, j.requested_at, j.attempts$sql$, :'sys',
+  array[(now() + interval '11 minutes')::text, '5', '20'])),
+  2, 'JOBS_CLAIM_SQL: it is claimed again after it');
+select is(pg_temp.c($sql$select distinct attempts, next_at - now() as wait
+  from catalogue.embedding_jobs where id in ($1, $2)$sql$, :'sys', array[:'j1', :'j2']),
+  '[{"wait": "00:51:00", "attempts": 2}]'::jsonb, 'the second waits 40 minutes');
+select is(pg_temp.c($sql$update catalogue.embedding_jobs j
+  set attempts = j.attempts + 1,
+    next_at = $1::timestamptz + interval '10 minutes' * power(4, j.attempts)
+  from (select entity, entity_id from catalogue.embedding_jobs
+    where next_at <= $1 and attempts < $2 group by entity, entity_id
+    order by min(next_at), entity, entity_id limit $3) d
+  where j.entity = d.entity and j.entity_id = d.entity_id and j.next_at <= $1 and j.attempts < $2
+  returning j.entity, j.entity_id, j.requested_at, j.attempts$sql$, :'sys',
+  array[(now() + interval '20 hours')::text, '2', '20']),
+  '[]'::jsonb, 'JOBS_CLAIM_SQL: a job out of tries is never claimed again');
 select is(pg_temp.c($sql$select concat_ws('. ', name, brand, size_label, category,
   description) as text from catalogue.products where id = $1 and active$sql$, :'sys', array[:'a1']) -> 0 ->> 'text',
   'Garri (white). Ola. 1 kg. groceries. Cassava flakes, fine grain', 'EMBED_PRODUCT_TEXT_SQL: the words embedded');
@@ -709,6 +748,24 @@ select is(pg_temp.c($sql$insert into catalogue.embeddings (entity, entity_id, mo
 select is(pg_temp.c($sql$delete from catalogue.embedding_jobs
   where entity = $1 and entity_id = $2 and requested_at <= $3$sql$, :'sys', array['product', :'a1', (now() - interval '1 minute')::text]),
   '2'::jsonb, 'JOBS_FINISH_SQL: the jobs up to the one made are done');
+select ok(pg_temp.as_actor('svc_catalogue_app', :'ven_a', format(
+  'insert into catalogue.embedding_jobs (id, entity, entity_id, vendor_id, requested_at, next_at)
+    values (%1$L, ''product'', %4$L, %6$L, now() - interval ''2 minutes'', now()),
+      (%2$L, ''product'', %4$L, %6$L, now() - interval ''1 minute'', now()),
+      (%3$L, ''product'', %5$L, %6$L, now() - interval ''3 minutes'', now())',
+  :'j1', :'j2', :'j3', :'a1', :'a2', :'va')) = 'ok:3', 'two jobs of one listing, one of another');
+-- On a database in use (--existing) other listings' older jobs go too: only this test's are checked.
+select ok(pg_temp.c($sql$delete from catalogue.embedding_jobs j
+  using catalogue.embedding_jobs n
+  where n.entity = j.entity and n.entity_id = j.entity_id
+    and (n.requested_at, n.id) > (j.requested_at, j.id)
+  returning j.id$sql$, :'sys', array[]::text[])
+  @> jsonb_build_array(jsonb_build_object('id', :'j1')),
+  'JOBS_SUPERSEDED_SQL: the older job of a listing goes');
+select is(pg_temp.c($sql$select id from catalogue.embedding_jobs where id in ($1, $2, $3)
+  order by id$sql$, :'sys', array[:'j1', :'j2', :'j3']),
+  jsonb_build_array(jsonb_build_object('id', :'j2'), jsonb_build_object('id', :'j3')),
+  'JOBS_SUPERSEDED_SQL: its newest stays, and so does another listing''s, however old');
 select is(pg_temp.order_of(pg_temp.c($sql$select l.id from catalogue.products l
   join catalogue.embeddings e on e.entity = 'product' and e.entity_id = l.id
   where l.location_id = any($1::uuid[]) and l.active and l.in_stock and exists (select 1 from catalogue.vendor_signals_cache v

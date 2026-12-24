@@ -228,12 +228,26 @@ export const USER_CLOSED_SQL =
 
 export const JOB_INSERT_SQL = `insert into catalogue.embedding_jobs (id, entity, entity_id,
   vendor_id, requested_at, next_at) values ($1, $2, $3, $4, $5, $5)`;
+/** One job a listing: an older one is dropped once a newer change of the listing is queued. */
+export const JOBS_SUPERSEDED_SQL = `delete from catalogue.embedding_jobs j
+  using catalogue.embedding_jobs n
+  where n.entity = j.entity and n.entity_id = j.entity_id
+    and (n.requested_at, n.id) > (j.requested_at, j.id)
+  returning j.id`;
+/**
+ * Takes the listings waiting longest and counts the try before the paid call, so a call is counted
+ * even if the run dies. The next try comes 10, 40, 160 and 640 minutes later; from $2 tries on, a
+ * job is not taken again. `next_at <= $1` on the row itself: a second run that waited for the
+ * first one's lock finds the job no longer due, and pays for nothing.
+ */
 export const JOBS_CLAIM_SQL = `update catalogue.embedding_jobs j
-  set next_at = $2, attempts = j.attempts + 1
-  from (select distinct on (entity, entity_id) entity, entity_id from catalogue.embedding_jobs
-    where next_at <= $1 order by entity, entity_id, requested_at desc limit $3) d
-  where j.entity = d.entity and j.entity_id = d.entity_id
-  returning j.entity, j.entity_id, j.requested_at`;
+  set attempts = j.attempts + 1,
+    next_at = $1::timestamptz + interval '10 minutes' * power(4, j.attempts)
+  from (select entity, entity_id from catalogue.embedding_jobs
+    where next_at <= $1 and attempts < $2 group by entity, entity_id
+    order by min(next_at), entity, entity_id limit $3) d
+  where j.entity = d.entity and j.entity_id = d.entity_id and j.next_at <= $1 and j.attempts < $2
+  returning j.entity, j.entity_id, j.requested_at, j.attempts`;
 export const EMBED_PRODUCT_TEXT_SQL = `select concat_ws('. ', name, brand, size_label, category,
   description) as text from catalogue.products where id = $1 and active`;
 export const EMBED_SERVICE_TEXT_SQL = `select concat_ws('. ', name, category, description) as text
@@ -614,14 +628,16 @@ export function postgresTx(db: Queryable): Tx {
         iso(job.requestedAt),
       ]);
     },
-    async claimEmbeddingJobs(now, next, limit) {
+    dropSupersededJobs: async () => (await rows(JOBS_SUPERSEDED_SQL, [])).length,
+    async claimEmbeddingJobs(now, tries, limit) {
       const latest = new Map<string, JobClaim>();
-      for (const r of await rows(JOBS_CLAIM_SQL, [iso(now), iso(next), limit])) {
+      for (const r of await rows(JOBS_CLAIM_SQL, [iso(now), tries, limit])) {
         const row = z
           .object({
             entity: z.enum(["product", "service"]),
             entity_id: z.string(),
             requested_at: Time,
+            attempts: z.number().int(),
           })
           .parse(r);
         const k = `${row.entity}:${row.entity_id}`;
@@ -631,6 +647,7 @@ export function postgresTx(db: Queryable): Tx {
             entity: row.entity,
             entityId: row.entity_id,
             requestedAt: row.requested_at,
+            attempts: row.attempts,
           });
         }
       }
