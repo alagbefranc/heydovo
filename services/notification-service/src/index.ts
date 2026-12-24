@@ -7,6 +7,7 @@ import { noActionTokens, noSecureLinks } from "./deps";
 import { emailHasherFromConfig } from "./email-hash";
 import { createHandlers } from "./handlers";
 import type { Handlers } from "./handlers";
+import { misplaced } from "./lanes";
 import { correlationIdFrom } from "./lib/correlation";
 import { loadEnv, serviceNameOf } from "./lib/env";
 import { methodNotAllowed, notFound, toErrorBody } from "./lib/errors";
@@ -28,9 +29,10 @@ import { webPushSender } from "./web-push";
  * - AuthSecurityEmailApi (auth-security-service, packages/contracts
  *   NOTIFICATION_SECURITY_ENTRYPOINT): sendSecurityCode, sendEmailConfirm.
  * - VendorPortalApi (api-gateway, a vendor session): the push subscriptions and choices.
- * The default export answers `GET /health`, consumes the queue (when one is bound) and runs the
- * timed jobs: every minute the new-order reminders, daily the retention, and after each of them
- * and each queue batch the outbox publisher (src/publisher.ts). No route.
+ * The default export answers `GET /health`, consumes our inbox (the private lanes are not bound
+ * yet) and runs the timed jobs: every minute the new-order reminders, daily the retention. After
+ * each of them, and after a batch that changed something, the outbox publisher (src/publisher.ts).
+ * No route.
  */
 
 const handlersCache = new WeakMap<object, Handlers>();
@@ -148,18 +150,28 @@ export default {
     }
   },
 
-  /** The inbox (D-057): an invalid message is dead-lettered, a failure retried. */
+  /**
+   * Our inbox (D-057), its messages judged one by one: where each belongs (src/lanes.ts), what it
+   * does (src/events.ts) and what it is told (src/queue.ts). Never throws, so no message is retried
+   * for another's sake; a wrong configuration is a failure like any other.
+   */
   async queue(batch, env, ctx): Promise<void> {
-    const handlers = handlersFor(env);
+    const log = createLogger({ service: serviceNameOf(env), correlationId: uuidv7() });
     const emailEvents = (env as { EMAIL_EVENTS_QUEUE?: unknown }).EMAIL_EVENTS_QUEUE;
     // Email Service's events arrive on their own queue (src/email-events.ts), never mixed with ours.
     if (typeof emailEvents === "string" && batch.queue === emailEvents) {
-      await consume(handlers.handleEmailEvent, batch.messages);
+      await consume(async (body) => handlersFor(env).handleEmailEvent(body), batch.messages, log);
       return;
     }
-    await consume(handlers.handleEvent, batch.messages);
-    const log = createLogger({ service: serviceNameOf(env), correlationId: uuidv7() });
-    ctx.waitUntil(publishNow(env, log));
+    const changed = await consume(
+      async (body, attempts) =>
+        misplaced(batch.queue, body) ?? handlersFor(env).handleEvent(body, attempts),
+      batch.messages,
+      log,
+    );
+    // Nothing written: nothing to publish (most messages here are ones we do not act on). What a
+    // stopped Worker left in the outbox goes with the minute's run.
+    if (changed) ctx.waitUntil(publishNow(env, log));
   },
 
   async scheduled(controller, env): Promise<void> {

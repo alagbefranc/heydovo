@@ -7,21 +7,28 @@ import {
   getQueueResult,
   waitOnExecutionContext,
 } from "cloudflare:test";
-import { env, exports } from "cloudflare:workers";
-import { Client } from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { exports } from "cloudflare:workers";
+import { describe, expect, it } from "vitest";
 
-import { hyperdriveConnect, postgresStore } from "../../src/db";
-import { emailAddressHash, emailHasherFromConfig } from "../../src/email-hash";
+import type { Flags } from "../../src/deps";
+import { emailAddressHash } from "../../src/email-hash";
 import { createHandlers } from "../../src/handlers";
 import worker from "../../src/index";
 import { uuidv7 } from "../../src/lib/ids";
-import { createLogger } from "../../src/lib/logger";
-import { cloudflareMailer } from "../../src/mailer";
-import { userServiceAddressBook } from "../../src/user-service";
 import { vendorAlertRecipients } from "../../src/vendor-service";
 import { webPushSender } from "../../src/web-push";
 import { envelope } from "../helpers";
+import {
+  count,
+  deliver,
+  FROM_AUTH_SECURITY,
+  KEY_V1,
+  orderConfirmed,
+  realDeps,
+  seedVendor,
+  sql,
+  testEnv,
+} from "./support";
 
 /**
  * Real dependencies (scripts/integration.sh): this Worker's own code on a real Postgres with every
@@ -30,97 +37,6 @@ import { envelope } from "../helpers";
  * administrator's connection, the way a person would look at them; the code under test never uses
  * it. Made-up people only (the .invalid domain, 555 numbers).
  */
-
-type Env = typeof env & { ADMIN_DB_URL: string };
-const testEnv = env as Env;
-const admin = new Client({ connectionString: testEnv.ADMIN_DB_URL });
-admin.on("error", () => undefined);
-
-beforeAll(async () => {
-  await admin.connect();
-});
-afterAll(async () => {
-  await admin.end();
-});
-
-const sql = async (text: string, values: unknown[] = []): Promise<Record<string, unknown>[]> =>
-  (await admin.query<Record<string, unknown>>(text, values)).rows;
-const count = async (table: string, where: string, values: unknown[]) =>
-  Number((await sql(`select count(*)::int as n from ${table} where ${where}`, values))[0]?.["n"]);
-
-/** An approved vendor with one location, its owner, a manager there, one elsewhere and a staff. */
-async function seedVendor() {
-  const vendorId = uuidv7();
-  const here = uuidv7();
-  const elsewhere = uuidv7();
-  await sql(
-    "insert into vendors.vendors (id, kind, legal_name, display_name, status) values ($1, 'product', 'Made-up Foods Inc.', 'Made-up Foods', 'approved')",
-    [vendorId],
-  );
-  for (const id of [here, elsewhere]) {
-    await sql(
-      "insert into vendors.vendor_locations (id, vendor_id, line1, city, province, postal_code, timezone) values ($1, $2, '1 Test St', 'Winnipeg', 'MB', 'R3C 0A1', 'America/Winnipeg')",
-      [id, vendorId],
-    );
-  }
-  const staff = async (role: string, locations: string[], phone: string | null) => {
-    const id = uuidv7();
-    await sql(
-      "insert into vendors.vendor_staff (id, vendor_id, auth_user_id, role, location_ids, phone_e164, phone_verified_at) values ($1, $2, $3, $4, $5, $6, case when $6::text is null then null else now() end)",
-      [id, vendorId, uuidv7(), role, locations, phone],
-    );
-    return id;
-  };
-  const suffix = () => String(1000 + Math.floor(Math.random() * 8999));
-  const owner = await staff("owner", [], `+1204555${suffix()}`);
-  const manager = await staff("manager", [here], `+1204555${suffix()}`);
-  await staff("manager", [elsewhere], `+1204555${suffix()}`);
-  await staff("staff", [here], `+1204555${suffix()}`);
-  await staff("manager", [here], null);
-  return { vendorId, here, owner, manager };
-}
-
-const TOTALS = {
-  itemsSubtotalCents: 2500,
-  itemsTaxCents: 0,
-  feesTaxCents: 33,
-  taxCents: 33,
-  deliveryFeeCents: 0,
-  serviceFeeCents: 250,
-  totalCents: 2783,
-};
-
-function orderConfirmed(locationId: string, vendorId: string) {
-  return envelope(
-    EVENTS["order.confirmed"],
-    {
-      orderId: uuidv7(),
-      ref: "D4821",
-      userId: uuidv7(),
-      vendorId,
-      locationId,
-      fulfilment: "delivery",
-      totals: TOTALS,
-      acceptDeadline: new Date(Date.now() + 10 * 60_000).toISOString(),
-    },
-    Date.now(),
-  );
-}
-
-/** One message through the Worker's real queue handler; its ack or retry, after the publisher. */
-async function deliver(body: unknown, workerEnv: object = testEnv) {
-  const batch = createMessageBatch("heydovo-local-notification-service", [
-    { id: uuidv7(), timestamp: new Date(), attempts: 1, body },
-  ]);
-  const ctx = createExecutionContext();
-  await worker.queue(batch, workerEnv as never, ctx);
-  await waitOnExecutionContext(ctx);
-  const result = await getQueueResult(batch, ctx);
-  return {
-    acked: result.explicitAcks.length === 1,
-    retried: result.retryMessages.length === 1,
-  };
-}
 
 describe("vendor-service, the real Worker (getAlertRecipients on NotificationApi)", () => {
   it("names the owner and the location's managers with a verified phone, nobody else", async () => {
@@ -311,7 +227,6 @@ const securityStub = (exports as unknown as { AuthSecurityEmailApi: Stub }).Auth
 // Awaited inside a plain async function: the RPC promise's rejection is then handled once.
 const portal = async (method: string, input: unknown) =>
   await portalStub[method]?.(input, { correlationId: uuidv7() });
-const KEY_V1 = (testEnv as unknown as { EMAIL_HASH_KEY_V1: string }).EMAIL_HASH_KEY_V1;
 
 const vendorActor = (vendorId: string, staffId: string, locationIds: string[] = []) => ({
   kind: "vendor",
@@ -508,7 +423,7 @@ describe("bounces and complaints from Email Service's event queue (D-130)", () =
 
 describe("the PIN-reset email (pin.reset)", () => {
   it("flag on through the real Worker: fails closed while auth-security's links are a stand-in", async () => {
-    const event = envelope(EVENTS["pin.reset"], { userId: uuidv7() });
+    const event = envelope(EVENTS["pin.reset"], { userId: uuidv7() }, Date.now());
     const on = { ...testEnv, PIN_RESET_EMAIL: "on" };
     // A person with no confirmed address is done before any link is asked for; give them one.
     const userId = (event.data as { userId: string }).userId;
@@ -517,13 +432,19 @@ describe("the PIN-reset email (pin.reset)", () => {
       "insert into users.security_emails (id, user_id, email, role) values ($1, $2, $3, 'confirmed')",
       [uuidv7(), userId, `reset-${uuidv7()}@example.invalid`],
     );
-    await expect(deliver(event, on)).resolves.toEqual({ acked: false, retried: true });
+    await expect(deliver(event, on, FROM_AUTH_SECURITY)).resolves.toEqual({
+      acked: false,
+      retried: true,
+    });
     expect(await count("notify.notification_log", "recipient_id = $1", [userId])).toBe(0);
   });
 
   it("flag off: acknowledged, nothing asked or sent", async () => {
-    const event = envelope(EVENTS["pin.reset"], { userId: uuidv7() });
-    await expect(deliver(event)).resolves.toEqual({ acked: true, retried: false });
+    const event = envelope(EVENTS["pin.reset"], { userId: uuidv7() }, Date.now());
+    await expect(deliver(event, testEnv, FROM_AUTH_SECURITY)).resolves.toEqual({
+      acked: true,
+      retried: false,
+    });
   });
 });
 
@@ -541,7 +462,7 @@ describe("the handlers on the real stack, with auth-security and a push service 
   const pushed: Request[] = [];
   let pushStatus = 201;
 
-  async function realHandlers(flags: { pinResetEmail?: boolean; readyPrompts?: boolean }) {
+  async function realHandlers(flags: Partial<Flags>) {
     const pair = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, [
       "sign",
     ])) as CryptoKeyPair;
@@ -550,48 +471,20 @@ describe("the handlers on the real stack, with auth-security and a push service 
         .replaceAll("+", "-")
         .replaceAll("/", "_")
         .replaceAll("=", "");
-    const issued: string[] = [];
-    return {
-      issued,
-      handlers: createHandlers({
-        flags: {
-          newOrderAlerts: true,
-          pinResetEmail: flags.pinResetEmail ?? false,
-          readyPrompts: flags.readyPrompts ?? false,
+    const { deps, issued } = realDeps(flags, {
+      push: webPushSender(
+        {
+          publicKey: b64((await crypto.subtle.exportKey("raw", pair.publicKey)) as ArrayBuffer),
+          privateKey: b64((await crypto.subtle.exportKey("pkcs8", pair.privateKey)) as ArrayBuffer),
+          subject: "mailto:ops@example.invalid",
         },
-        store: postgresStore(hyperdriveConnect(testEnv.HYPERDRIVE)),
-        now: () => Date.now(),
-        logger: (correlationId) =>
-          createLogger({ service: "notification-service", correlationId, level: "error" }),
-        hasher: emailHasherFromConfig({ EMAIL_HASH_KEY_V1: KEY_V1 }),
-        mailer: cloudflareMailer(testEnv.EMAIL),
-        addresses: userServiceAddressBook(testEnv.USER_SERVICE as unknown as RpcStub),
-        recipients: vendorAlertRecipients(testEnv.VENDOR_SERVICE as unknown as RpcStub),
-        // Stand-in: auth-security (see above). A made-up token per request, its actions recorded.
-        actions: {
-          issue: (request) => {
-            issued.push(request.actions.join("+"));
-            return Promise.resolve({ buttonToken: `tok${uuidv7().replaceAll("-", "")}` });
-          },
+        (request) => {
+          pushed.push(request);
+          return Promise.resolve(new Response(null, { status: pushStatus }));
         },
-        links: {
-          create: () => Promise.resolve({ url: `https://staging.heydovo.com/l/${uuidv7()}` }),
-        },
-        push: webPushSender(
-          {
-            publicKey: b64((await crypto.subtle.exportKey("raw", pair.publicKey)) as ArrayBuffer),
-            privateKey: b64(
-              (await crypto.subtle.exportKey("pkcs8", pair.privateKey)) as ArrayBuffer,
-            ),
-            subject: "mailto:ops@example.invalid",
-          },
-          (request) => {
-            pushed.push(request);
-            return Promise.resolve(new Response(null, { status: pushStatus }));
-          },
-        ),
-      }),
-    };
+      ),
+    });
+    return { issued, handlers: createHandlers(deps) };
   }
 
   it("pin.reset: one email to the confirmed address with the not_me link, once per event", async () => {
@@ -602,7 +495,7 @@ describe("the handlers on the real stack, with auth-security and a push service 
       "insert into users.security_emails (id, user_id, email, role) values ($1, $2, $3, 'confirmed')",
       [uuidv7(), userId, `reset-${uuidv7()}@example.invalid`],
     );
-    const event = envelope(EVENTS["pin.reset"], { userId });
+    const event = envelope(EVENTS["pin.reset"], { userId }, Date.now());
     await expect(handlers.handleEvent(event)).resolves.toBe("processed");
     await expect(handlers.handleEvent(event)).resolves.toBe("duplicate");
     expect(
@@ -615,7 +508,7 @@ describe("the handlers on the real stack, with auth-security and a push service 
     const nobody = uuidv7();
     await sql("insert into users.users (id, status) values ($1, 'active')", [nobody]);
     await expect(
-      handlers.handleEvent(envelope(EVENTS["pin.reset"], { userId: nobody })),
+      handlers.handleEvent(envelope(EVENTS["pin.reset"], { userId: nobody }, Date.now())),
     ).resolves.toBe("processed");
     expect(await count("notify.notification_log", "recipient_id = $1", [nobody])).toBe(0);
   });
@@ -666,11 +559,11 @@ describe("the handlers on the real stack, with auth-security and a push service 
     (pickup.data as { fulfilment: string }).fulfilment = "pickup";
     const orderId = (pickup.data as { orderId: string }).orderId;
     await expect(handlers.handleEvent(pickup)).resolves.toBe("processed");
-    const accepted = envelope(EVENTS["order.accepted"], {
-      orderId,
-      ref: "D4821",
-      vendorId: v.vendorId,
-    });
+    const accepted = envelope(
+      EVENTS["order.accepted"],
+      { orderId, ref: "D4821", vendorId: v.vendorId },
+      Date.now(),
+    );
     await expect(handlers.handleEvent(accepted)).resolves.toBe("processed");
     await expect(handlers.handleEvent(accepted)).resolves.toBe("duplicate");
     const prompts = await sql(
@@ -688,11 +581,11 @@ describe("the handlers on the real stack, with auth-security and a push service 
     await handlers.handleEvent(delivery);
     const deliveryId = (delivery.data as { orderId: string }).orderId;
     await handlers.handleEvent(
-      envelope(EVENTS["order.accepted"], {
-        orderId: deliveryId,
-        ref: "D4821",
-        vendorId: v.vendorId,
-      }),
+      envelope(
+        EVENTS["order.accepted"],
+        { orderId: deliveryId, ref: "D4821", vendorId: v.vendorId },
+        Date.now(),
+      ),
     );
     expect(
       await sql("select ready_prompted_at from notify.vendor_alerts where order_id = $1", [
