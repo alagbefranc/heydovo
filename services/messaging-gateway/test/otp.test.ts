@@ -9,7 +9,7 @@ import type { OtpDeps } from "../src/otp";
 import type { Outgoing, Sender, SendOutcome } from "../src/telnyx-send";
 import { phoneHash } from "../src/webhook";
 import { FAKE_OPT_OUT_HASH_KEY } from "./fake-keys";
-import { capturedLogger, memoryStore, NOW, NUMBER } from "./helpers";
+import { capturedLogger, memoryStore, NOW, NUMBER, OUR_NUMBER } from "./helpers";
 import type { MemoryStore } from "./helpers";
 
 /** Made-up numbers only (555-01xx); the code is a fixture, never a real one. */
@@ -52,6 +52,7 @@ function deps(): OtpDeps {
     optOutKey: FAKE_OPT_OUT_HASH_KEY,
     now: () => NOW,
     log: captured.logger,
+    ownNumbers: [OUR_NUMBER],
   };
 }
 

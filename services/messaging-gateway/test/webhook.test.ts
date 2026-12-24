@@ -14,6 +14,7 @@ import {
   memoryStore,
   NOW,
   NUMBER,
+  OUR_NUMBER,
   signedRequest,
   telnyxId,
   PROFILE_ID,
@@ -36,6 +37,7 @@ beforeEach(async () => {
     optOutKey: FAKE_OPT_OUT_HASH_KEY,
     profileId: PROFILE_ID,
     media: mediaDeps(),
+    ownNumbers: [OUR_NUMBER],
   };
 });
 

@@ -79,6 +79,15 @@ export interface Receipt {
   channel?: DeliveredChannel | undefined;
 }
 
+export interface SendCounts {
+  /** Every text that went out (or was tried), to everyone. */
+  total: number;
+  /** The most of them to one number. */
+  most: number;
+  /** Answers the daily stop did not send (src/outbound.ts, `rate_limited`). */
+  stopped: number;
+}
+
 export interface Tx {
   /** False when this provider message id is already stored (a redelivery): nothing is written. */
   insertInbound(row: InboundRow): Promise<boolean>;
@@ -114,6 +123,14 @@ export interface Tx {
   finishSend(id: string, token: string, result: SendResult): Promise<boolean>;
   /** Stores Telnyx's id on a send that has none (a try that lost its claim), so receipts match. */
   setProviderId(id: string, providerMessageId: string): Promise<void>;
+  /**
+   * Answers to this number since `since`, on every channel, this transaction's own included, or
+   * with `updates` the texts about an event (src/limits.ts `dailyLimit`): not `high` priority, not
+   * one we refused or stopped.
+   */
+  countDay(phoneE164: string, since: Date, updates: boolean): Promise<number>;
+  /** Texts created since `since`, whatever their kind (src/watch.ts). */
+  sendCounts(since: Date): Promise<SendCounts>;
   /** Lets the next try take the send at once (a provider outage), if `token` holds the claim. */
   releaseSend(id: string, token: string): Promise<void>;
   /**

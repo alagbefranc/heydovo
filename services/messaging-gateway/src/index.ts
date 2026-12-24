@@ -5,8 +5,14 @@ import { kvAlerter } from "./alerts";
 import { blooioSender } from "./blooio-send";
 import type { LineSender } from "./blooio-send";
 import { importBlooioSecret } from "./blooio-verify";
-import { Config } from "./config";
-import { hyperdriveConnect, postgresDb, postgresRelayStore, postgresStore } from "./db";
+import { Config, ownNumbers } from "./config";
+import {
+  hyperdriveConnect,
+  postgresDb,
+  postgresModelUse,
+  postgresRelayStore,
+  postgresStore,
+} from "./db";
 import { correlationIdFrom } from "./lib/correlation";
 import { loadEnv, serviceNameOf } from "./lib/env";
 import { methodNotAllowed, notFound, toErrorBody } from "./lib/errors";
@@ -23,9 +29,10 @@ import { publishAndReport } from "./publisher";
 import { relayRpc } from "./relay";
 import { runRetention } from "./retention";
 import { desiredFor, driftDue, runDriftCheck } from "./settings";
-import type { DriftDeps } from "./settings";
+import type { DriftDeps, DriftState } from "./settings";
 import { telnyxSender } from "./telnyx-send";
 import { importPublicKey } from "./verify";
+import { runWatch } from "./watch";
 import { handleBlooioWebhook, handleWebhook, sweepMedia } from "./webhook";
 
 /**
@@ -50,6 +57,8 @@ import { handleBlooioWebhook, handleWebhook, sweepMedia } from "./webhook";
  * - slice 5, on the same cron: the Telnyx drift check (src/settings.ts) and alert records in OPS_KV
  *   for ops-monitor (src/alerts.ts, D-118 item 2).
  * - slice 6, on the same cron: the daily retention job (src/retention.ts, docs/ALGORITHMS.md §22).
+ * - on the same cron, every 5 minutes: the runaway watch (src/watch.ts), which tells the owner
+ *   when texts or model use pass a limit of src/limits.ts.
  */
 
 /**
@@ -71,6 +80,23 @@ function lineFor(config: Config): { line?: LineSender } {
   return { line: blooioSender({ apiKey, channelId }, (url, init) => fetch(url, init)) };
 }
 const blooioKeys = new WeakMap<object, Promise<CryptoKey>>();
+
+/**
+ * Dovo's own numbers for this Worker. With the iMessage line on and its number not set, only the
+ * check for that number is skipped, and the log says so once per Worker instance, never per message.
+ */
+const toldUnset = new WeakSet();
+function ownNumbersOf(env: Env, config: Config, log: Logger): readonly string[] {
+  if (
+    config.IMESSAGE_ENABLED === "true" &&
+    config.BLOOIO_LINE_NUMBER_E164 === undefined &&
+    !toldUnset.has(env)
+  ) {
+    toldUnset.add(env);
+    log.warn("own_line_number_unset", { variable: "BLOOIO_LINE_NUMBER_E164" });
+  }
+  return ownNumbers(config);
+}
 
 const publishNow = (env: Env, log: Logger) =>
   publishAndReport(
@@ -111,6 +137,13 @@ async function retain(env: Env, log: Logger): Promise<void> {
   }
 }
 
+const opsState = (kv: KVNamespace): DriftState => ({
+  get: (key) => kv.get(key),
+  put: (key, value, ttlSeconds) =>
+    kv.put(key, value, ttlSeconds === undefined ? undefined : { expirationTtl: ttlSeconds }),
+  delete: (key) => kv.delete(key),
+});
+
 /**
  * The Telnyx drift check on the minute cron (src/settings.ts), every 5 minutes. Off locally; refuses
  * to run when the vars differ from the repository's pinned profile or number. Never throws.
@@ -137,22 +170,16 @@ async function checkDrift(env: Env, scheduledTime: number, base: Logger): Promis
       return;
     }
     const relayStore = postgresRelayStore(hyperdriveConnect(env.HYPERDRIVE));
-    const kv = env.OPS_KV;
     const deps: DriftDeps = {
       apiKey: config.TELNYX_API_KEY,
       fetch: (url, init) => fetch(url, init),
       now: () => Date.now(),
       log,
       desired,
-      state: {
-        get: (key) => kv.get(key),
-        put: (key, value, ttlSeconds) =>
-          kv.put(key, value, ttlSeconds === undefined ? undefined : { expirationTtl: ttlSeconds }),
-        delete: (key) => kv.delete(key),
-      },
+      state: opsState(env.OPS_KV),
       killSwitchOn: () => relayStore.killSwitchOn(),
       flagKillSwitch: (reason) => relayStore.setFlag("kill_switch", new Date(), reason),
-      alert: kvAlerter(kv, () => Date.now(), log),
+      alert: kvAlerter(env.OPS_KV, () => Date.now(), log),
     };
     await runDriftCheck(deps);
   } catch (error) {
@@ -229,6 +256,7 @@ export class AuthSecurityCodeApi extends WorkerEntrypoint<Env> {
         optOutKey: config.OPT_OUT_HASH_KEY,
         now: () => Date.now(),
         log,
+        ownNumbers: ownNumbersOf(this.env, config, log),
       };
     });
   }
@@ -310,6 +338,7 @@ export default {
             enabled: config.IMESSAGE_ENABLED === "true",
             key: await key,
             channelId: config.BLOOIO_CHANNEL_ID,
+            ownNumbers: ownNumbersOf(env, config, log),
           },
           request,
           correlationId,
@@ -343,6 +372,7 @@ export default {
             publishLater(env, ctx, log, work);
           },
           limiter: env.RATE_LIMIT_INBOUND,
+          ownNumbers: ownNumbersOf(env, config, log),
         },
         request,
         correlationId,
@@ -377,6 +407,7 @@ export default {
       optOutKey: config.OPT_OUT_HASH_KEY,
       sender: sender(config),
       templates: config.WHATSAPP_TEMPLATES,
+      ownNumbers: ownNumbersOf(env, config, log),
       ...lineFor(config),
     };
     const erasure = {
@@ -416,14 +447,29 @@ export default {
     };
     // Independent of the sweeps: started first, never rejects, awaited whatever they do.
     const drift = checkDrift(env, controller.scheduledTime, log);
-    try {
-      await reapSends(deps);
-      await sweepMedia(deps);
-      await publishNow(env, log);
-    } finally {
-      await drift;
-      // After the sweeps, whatever they did; never fails them.
-      await retain(env, log);
+    // Each step on its own: a sweep that fails never stops the next, nor the outbox publisher.
+    const steps = [
+      ["sends", () => reapSends(deps)],
+      ["photos", () => sweepMedia(deps)],
+      ["outbox", () => publishNow(env, log)],
+    ] as const;
+    for (const [step, run] of steps) {
+      try {
+        await run();
+      } catch (error) {
+        log.error("sweep_failed", { step, errorType: (error as Error).name });
+      }
     }
+    await drift;
+    // After the sweeps, whatever they did; neither ever throws.
+    if (driftDue(controller.scheduledTime)) {
+      await runWatch({
+        ...deps,
+        model: postgresModelUse(hyperdriveConnect(env.HYPERDRIVE)),
+        state: opsState(env.OPS_KV),
+        alert: kvAlerter(env.OPS_KV, () => Date.now(), log),
+      });
+    }
+    await retain(env, log);
   },
 } satisfies ExportedHandler<Env>;

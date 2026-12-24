@@ -40,6 +40,8 @@ import { verifySignature } from "./verify";
  *   `autoresponse_type` START opts in; a START word without it, on any channel, is a message.
  * - The routing record (`contact_channels`) is written for every stored message except an opt-out
  *   word, so a repeated STOP never looks like a later conversation.
+ * - A message from one of Dovo's own numbers is acked and dropped before anything reads it, on
+ *   both webhooks (`own_number`): Dovo must never answer itself.
  */
 
 export interface WebhookDeps {
@@ -59,6 +61,8 @@ export interface WebhookDeps {
   defer?: (work: Promise<unknown>) => void;
   /** RATE_LIMIT_INBOUND (D-113). Without it, nothing is limited. */
   limiter?: { limit(options: { key: string }): Promise<{ success: boolean }> };
+  /** Dovo's own numbers (src/config.ts `ownNumbers`): a message from one is dropped. */
+  ownNumbers: readonly string[];
 }
 
 /** Our messaging profile's event; for an inbound message, also sent to our number. */
@@ -177,6 +181,12 @@ function deterministic(error: unknown, sqlstate: string | undefined): boolean {
   return error instanceof Error && error.message.includes("breaks its contract");
 }
 
+/** The database's SQLSTATE, when the error carries one. */
+function sqlstateOf(error: unknown): string | undefined {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === "string" && /^[0-9A-Z]{5}$/.test(code) ? code : undefined;
+}
+
 const VENDOR_TOKEN = /^\s*va:/i;
 
 /**
@@ -254,7 +264,7 @@ export async function handleWebhook(
 /** What taking a verified message needs; photos only from Telnyx (`media`). */
 type TakeDeps = Pick<
   WebhookDeps,
-  "store" | "now" | "log" | "optOutKey" | "check" | "defer" | "limiter"
+  "store" | "now" | "log" | "optOutKey" | "check" | "defer" | "limiter" | "ownNumbers"
 > & { media?: MediaDeps };
 
 /**
@@ -270,6 +280,11 @@ async function takeMessage(
   correlationId: string,
 ): Promise<Response> {
   const { log } = deps;
+  if (deps.ownNumbers.includes(message.fromE164)) {
+    // Dovo's own text come back: answering it would be Dovo talking to itself, for ever.
+    log.warn("own_number", { channel: message.channel });
+    return ack(correlationId);
+  }
 
   // A typed word, or an MMS photo's caption (L2): replies are taps, never keywords.
   const typed =
@@ -420,8 +435,7 @@ async function takeMessage(
       return pending ? "media_pending" : "received";
     });
   } catch (error) {
-    const code = (error as { code?: unknown } | null)?.code;
-    const sqlstate = typeof code === "string" && /^[0-9A-Z]{5}$/.test(code) ? code : undefined;
+    const sqlstate = sqlstateOf(error);
     if (deterministic(error, sqlstate)) {
       log.warn("webhook_dropped", { reason: "refused_data", sqlstate });
       return ack(correlationId);
@@ -473,6 +487,10 @@ async function copyMedia(
 /**
  * The sweep (every minute): a message whose photo copy never finished (the Worker stopped) is
  * published without photos, so the person's words still reach the agent. Returns how many.
+ * One row at a time, each in its own transaction: a row that fails never stops the others. A
+ * failure the next run would repeat (`deterministic`) ends that row without an event (error,
+ * `media_sweep_given_up`), so it is not tried every minute for ever and erasure can delete it; any
+ * other failure leaves it for the next minute.
  */
 export async function sweepMedia(
   deps: Pick<WebhookDeps, "store" | "now" | "log">,
@@ -482,15 +500,31 @@ export async function sweepMedia(
     tx.staleMedia(new Date(deps.now() - MEDIA_SWEEP_AFTER_MS), 50),
   );
   let published = 0;
+  let failed = 0;
+  let givenUp = 0;
   for (const id of ids) {
-    await deps.store.tx(async (tx) => {
-      const done = await tx.finishMedia(id, []);
-      if (done === undefined) return;
-      await tx.writeEvent(receivedEvent(done, [], id, correlationId, deps.now));
-      published += 1;
-    });
+    try {
+      const done = await deps.store.tx(async (tx) => {
+        const row = await tx.finishMedia(id, []);
+        if (row !== undefined)
+          await tx.writeEvent(receivedEvent(row, [], id, correlationId, deps.now));
+        return row !== undefined;
+      });
+      if (done) published += 1;
+    } catch (error) {
+      const settled =
+        deterministic(error, sqlstateOf(error)) &&
+        (await deps.store
+          .tx((tx) => tx.finishMedia(id, []))
+          .then(() => true)
+          .catch(() => false));
+      if (settled) givenUp += 1;
+      else failed += 1;
+    }
   }
   if (published > 0) deps.log.warn("media_swept", { count: published });
+  if (givenUp > 0) deps.log.error("media_sweep_given_up", { count: givenUp });
+  if (failed > 0) deps.log.error("media_sweep_failed", { count: failed });
   return published;
 }
 
@@ -557,8 +591,7 @@ async function handleReceipt(
       return receipt.status;
     });
   } catch (error_) {
-    const code = (error_ as { code?: unknown } | null)?.code;
-    const sqlstate = typeof code === "string" && /^[0-9A-Z]{5}$/.test(code) ? code : undefined;
+    const sqlstate = sqlstateOf(error_);
     if (deterministic(error_, sqlstate)) {
       log.warn("receipt_dropped", { reason: "refused_data", sqlstate });
       return ack(correlationId);

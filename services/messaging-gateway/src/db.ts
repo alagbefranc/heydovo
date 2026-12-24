@@ -3,7 +3,16 @@ import type { SqlDb, SqlTx } from "@heydovo/sdk";
 import { Client } from "pg";
 
 import type { RelayStore } from "./relay";
-import type { Channel, DeliveredChannel, InboundType, OutboundStatus, Store, Tx } from "./store";
+import type {
+  Channel,
+  DeliveredChannel,
+  InboundType,
+  OutboundStatus,
+  SendCounts,
+  Store,
+  Tx,
+} from "./store";
+import type { ModelUseStore } from "./watch";
 
 /**
  * The one data module of messaging-gateway (docs/SECURITY.md, Platform; docs/RLS_POLICIES.md), from
@@ -123,6 +132,25 @@ export const SEND_PROVIDER_ID_SQL = `update messaging.outbound_messages
   set provider_message_id = $2 where id = $1 and provider_message_id is null`;
 export const SEND_RELEASE_SQL = `update messaging.outbound_messages set claimed_at = null,
   claim_token = null where id = $1 and claim_token = $2 and status = 'sending'`;
+/**
+ * The number's answers in the last 24 hours, or its updates about an event when $3 (src/limits.ts):
+ * by `created_at`'s index, then the number. Texts we refused or stopped never went out, so they do
+ * not count.
+ */
+export const DAY_COUNT_SQL = `select count(*)::int as n from messaging.outbound_messages
+  where created_at > $2 and to_e164 = $1 and priority <> 'high'
+    and (idempotency_key like 'ao-ev-%') = $3 and status <> 'refused'
+    and error is distinct from 'rate_limited'`;
+/**
+ * The runaway watch's counts since $1, one row (src/watch.ts): texts in all, the most to one
+ * number, and answers the daily stop held back. A range of `created_at`'s index.
+ */
+export const SEND_COUNTS_SQL = `select coalesce(sum(n), 0)::int as total,
+  coalesce(max(n), 0)::int as most, coalesce(sum(held), 0)::int as stopped
+  from (select count(*) filter (where error is distinct from 'rate_limited') as n,
+      count(*) filter (where error = 'rate_limited') as held
+    from messaging.outbound_messages where created_at > $1 and status <> 'refused'
+    group by to_e164) as per_number`;
 /** Sends the queue gave up on, or whose try died: unknown if a try held it, else unavailable. */
 export const SEND_REAP_SQL = `update messaging.outbound_messages set
   status = case when claim_token is null then 'failed' else 'unknown' end,
@@ -160,14 +188,24 @@ export const RELAY_DAY_SPEND_SQL = `select micro_usd, estimated_usd from messagi
   where day = $1`;
 export const RELAY_TOKENS_SQL = `update messaging.relay_usage set tokens = tokens + $3::int
   where phone_hash = $1 and day = $2`;
-/** Reported spend in micro_usd, estimated in estimated_usd; returns the day's reported total. */
+/** Adds to the day's spend: reported in micro_usd, estimated in estimated_usd. */
 export const RELAY_SPEND_ADD_SQL = `insert into messaging.relay_spend as s (day, micro_usd,
   estimated_usd) values ($1, $2, $3) on conflict (day) do update set
     micro_usd = s.micro_usd + excluded.micro_usd,
     estimated_usd = s.estimated_usd + excluded.estimated_usd
   returning micro_usd`;
+/** A held estimate corrected to what the call cost; returns the day's reported total. */
+export const RELAY_SETTLE_SQL = `update messaging.relay_spend set micro_usd = micro_usd + $2,
+  estimated_usd = greatest(estimated_usd + $3, 0) where day = $1 returning micro_usd`;
 export const RELAY_MONTH_SQL = `select coalesce(sum(micro_usd + estimated_usd), 0)::bigint as micro_usd
   from messaging.relay_spend where day >= $1 and day < $2`;
+/** The model's totals per UTC day from $1 on, both kinds of spend (the runaway watch). */
+export const RELAY_USE_SQL = `select to_char(day, 'YYYY-MM-DD') as day, sum(turns)::int as turns,
+  sum(micro_usd)::bigint as micro_usd from (
+    select day, turns, 0::bigint as micro_usd from messaging.relay_usage where day >= $1
+    union all
+    select day, 0, micro_usd + estimated_usd from messaging.relay_spend where day >= $1) as totals
+  group by day order by day`;
 /** Each flag once: the kill switch, and each month's 50% and 80% warnings. */
 export const RELAY_FLAG_SQL = `insert into messaging.relay_flags (key, at, reason)
   values ($1, $2, $3) on conflict (key) do nothing returning key`;
@@ -242,11 +280,15 @@ export function postgresRelayStore(connect: Connect): RelayStore {
           estimated: Number(row?.["estimated_usd"] ?? 0),
         };
       }),
-    record: (hash, day, tokens, microUsd, reported, monthStart, nextMonth) =>
+    hold: (hash, day, tokens, microUsd) =>
       withSystem(connect, async (db) => {
         await db.query(RELAY_TOKENS_SQL, [hash, day, tokens]);
-        const spend = reported ? [microUsd, 0] : [0, microUsd];
-        const dayRow = (await rows(db, RELAY_SPEND_ADD_SQL, [day, ...spend]))[0];
+        await db.query(RELAY_SPEND_ADD_SQL, [day, 0, microUsd]);
+      }),
+    settle: (hash, day, tokens, reported, estimated, monthStart, nextMonth) =>
+      withSystem(connect, async (db) => {
+        await db.query(RELAY_TOKENS_SQL, [hash, day, tokens]);
+        const dayRow = (await rows(db, RELAY_SETTLE_SQL, [day, reported, estimated]))[0];
         const monthRow = (await rows(db, RELAY_MONTH_SQL, [monthStart, nextMonth]))[0];
         return {
           day: Number(dayRow?.["micro_usd"] ?? 0),
@@ -258,6 +300,29 @@ export function postgresRelayStore(connect: Connect): RelayStore {
         connect,
         async (db) => (await rows(db, RELAY_FLAG_SQL, [key, at, reason])).length > 0,
       ),
+  };
+}
+
+/** What the runaway watch reads of the model relay's tables (src/watch.ts). */
+export function postgresModelUse(connect: Connect): ModelUseStore {
+  return {
+    modelUse: (fromDay) =>
+      withSystem(connect, async (db) =>
+        (
+          (await db.query(RELAY_USE_SQL, [fromDay])).rows as {
+            day: string;
+            turns: number;
+            micro_usd: string | number;
+          }[]
+        ).map((row) => ({ day: row.day, turns: row.turns, microUsd: Number(row.micro_usd) })),
+      ),
+    monthSpend: (monthStart, nextMonth) =>
+      withSystem(connect, async (db) => {
+        const row = (await db.query(RELAY_MONTH_SQL, [monthStart, nextMonth])).rows[0] as {
+          micro_usd: string | number;
+        };
+        return Number(row.micro_usd);
+      }),
   };
 }
 
@@ -380,6 +445,9 @@ export function postgresTx(db: Queryable): Tx {
     setProviderId: async (id, providerMessageId) => {
       await db.query(SEND_PROVIDER_ID_SQL, [id, providerMessageId]);
     },
+    countDay: async (phoneE164, since, updates) =>
+      ((await db.query(DAY_COUNT_SQL, [phoneE164, since, updates])).rows[0] as { n: number }).n,
+    sendCounts: async (since) => (await db.query(SEND_COUNTS_SQL, [since])).rows[0] as SendCounts,
     releaseSend: async (id, token) => {
       await db.query(SEND_RELEASE_SQL, [id, token]);
     },

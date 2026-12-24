@@ -49,7 +49,7 @@ const ROW = {
 
 describe("the data module", () => {
   it("pgTAP 21 to 24 run every statement verbatim as svc_messaging_app", () => {
-    expect(STATEMENTS.length).toBe(36);
+    expect(STATEMENTS.length).toBe(40);
     for (const [name, sql] of STATEMENTS) {
       const quoted = `$sql$${sql}$sql$`;
       expect(
@@ -122,7 +122,7 @@ describe("the data module", () => {
       [db.RELAY_KILL_SWITCH_SQL]: [{ key: "kill_switch" }],
       [db.RELAY_RESERVE_SQL]: [{ turns: 3, tokens: 120 }],
       [db.RELAY_DAY_SPEND_SQL]: [{ micro_usd: "4000", estimated_usd: "700" }],
-      [db.RELAY_SPEND_ADD_SQL]: [{ micro_usd: "5000" }],
+      [db.RELAY_SETTLE_SQL]: [{ micro_usd: "5000" }],
       [db.RELAY_MONTH_SQL]: [{ micro_usd: "9000" }],
       [db.RELAY_FLAG_SQL]: [],
     });
@@ -131,29 +131,34 @@ describe("the data module", () => {
     expect(await store.killSwitchOn()).toBe(true);
     expect(await store.reserveTurn(hash, "2026-12-03", "relay-key-0001", 40, 60_000)).toBe(120);
     expect(await store.daySpend("2026-12-03")).toEqual({ reported: 4000, estimated: 700 });
+    await store.hold(hash, "2026-12-03", 3012, 1000);
     expect(
-      await store.record(hash, "2026-12-03", 12, 1000, false, "2026-12-01", "2027-01-01"),
-    ).toEqual({
-      day: 5000,
-      month: 9000,
-    });
+      await store.settle(hash, "2026-12-03", -2900, 70, -1000, "2026-12-01", "2027-01-01"),
+    ).toEqual({ day: 5000, month: 9000 });
     expect(await store.setFlag("kill_switch", new Date(0), "global_ceiling")).toBe(false);
     const texts = r.queries.map((q) => q.text);
-    expect(texts.filter((t) => t === "begin transaction read write")).toHaveLength(5);
-    expect(r.ended()).toBe(5);
-    // An estimated try's cost goes to estimated_usd.
+    expect(texts.filter((t) => t === "begin transaction read write")).toHaveLength(6);
+    expect(r.ended()).toBe(6);
+    // What a call may cost is held as an estimate, then corrected.
     expect(r.queries.find((q) => q.text === db.RELAY_SPEND_ADD_SQL)?.values).toEqual([
       "2026-12-03",
       0,
       1000,
     ]);
     const at = texts.indexOf(db.RELAY_TOKENS_SQL);
-    expect(texts.slice(at, at + 4)).toEqual([
+    expect(texts.slice(at, at + 3)).toEqual([
       db.RELAY_TOKENS_SQL,
       db.RELAY_SPEND_ADD_SQL,
+      "commit",
+    ]);
+    const settled = texts.indexOf(db.RELAY_SETTLE_SQL);
+    expect(texts.slice(settled - 1, settled + 3)).toEqual([
+      db.RELAY_TOKENS_SQL,
+      db.RELAY_SETTLE_SQL,
       db.RELAY_MONTH_SQL,
       "commit",
     ]);
+    expect(r.queries[settled]?.values).toEqual(["2026-12-03", 70, -1000]);
     expect(r.queries.find((q) => q.text === db.RELAY_RESERVE_SQL)?.values).toEqual([
       hash,
       "2026-12-03",

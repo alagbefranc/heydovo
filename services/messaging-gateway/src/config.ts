@@ -23,6 +23,8 @@ import { BaseEnv } from "./lib/env";
  *   choice, that same test key until D-162 reading 7's gate); BLOOIO_CHANNEL_ID, the
  *   line's `ch_…` id, a var. With the flag off and the secret set, the route verifies and takes
  *   nothing; without the secret it answers 404.
+ * - BLOOIO_LINE_NUMBER_E164: the line's own number, optional, so Dovo never talks to itself
+ *   (`ownNumbers` below). Unset, only that check is skipped (src/index.ts says so once).
  */
 const BLOOIO_REQUIRED = [
   "BLOOIO_LINE_API_KEY",
@@ -72,6 +74,7 @@ export const Config = BaseEnv.extend({
   BLOOIO_LINE_API_KEY: unsetIfEmpty(z.string().regex(/^[\x21-\x7e]{20,512}$/)),
   BLOOIO_WEBHOOK_SECRET: unsetIfEmpty(z.string().regex(/^[\x21-\x7e]{16,512}$/)),
   BLOOIO_CHANNEL_ID: unsetIfEmpty(z.string().regex(/^ch_[A-Za-z0-9_-]{1,120}$/)),
+  BLOOIO_LINE_NUMBER_E164: unsetIfEmpty(E164),
 }).superRefine((env, ctx) => {
   if (env.IMESSAGE_ENABLED !== "true") return;
   for (const name of BLOOIO_REQUIRED) {
@@ -80,3 +83,9 @@ export const Config = BaseEnv.extend({
 });
 
 export type Config = z.output<typeof Config>;
+
+/** Dovo's own numbers: nothing from them is taken and nothing is sent to them. */
+export function ownNumbers(config: Config): readonly string[] {
+  const line = config.BLOOIO_LINE_NUMBER_E164;
+  return line === undefined ? [config.HEYDOVO_NUMBER_E164] : [config.HEYDOVO_NUMBER_E164, line];
+}

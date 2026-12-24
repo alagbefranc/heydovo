@@ -2,10 +2,10 @@
 -- relay's budgets and kill switch. Shape, RLS (system only), who can reach the tables, the
 -- constraints the service relies on, and the relay statements of services/messaging-gateway/src/db.ts
 -- run verbatim as svc_messaging_app (test/db.test.ts keeps each text equal to the one in src/db.ts).
--- Every row is added by this test and rolled back with it (days in 2001, hashes of its own), so it
+-- Every row is added by this test and rolled back with it (days in 2001 and 2100, hashes of its own), so it
 -- can run on a database in use; the kill switch is only checked as set after setting it.
 \ir helpers.psql
-select plan(27);
+select plan(32);
 
 \set hash_1 cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
 \set hash_2 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
@@ -72,6 +72,14 @@ insert into stmt values
     micro_usd = s.micro_usd + excluded.micro_usd,
     estimated_usd = s.estimated_usd + excluded.estimated_usd
   returning micro_usd$sql$),
+  ('settle', $sql$update messaging.relay_spend set micro_usd = micro_usd + $2,
+  estimated_usd = greatest(estimated_usd + $3, 0) where day = $1 returning micro_usd$sql$),
+  ('use', $sql$select to_char(day, 'YYYY-MM-DD') as day, sum(turns)::int as turns,
+  sum(micro_usd)::bigint as micro_usd from (
+    select day, turns, 0::bigint as micro_usd from messaging.relay_usage where day >= $1
+    union all
+    select day, 0, micro_usd + estimated_usd from messaging.relay_spend where day >= $1) as totals
+  group by day order by day$sql$),
   ('month', $sql$select coalesce(sum(micro_usd + estimated_usd), 0)::bigint as micro_usd
   from messaging.relay_spend where day >= $1 and day < $2$sql$),
   ('flag', $sql$insert into messaging.relay_flags (key, at, reason)
@@ -183,6 +191,40 @@ select is(
 
 select is(pg_temp.m(pg_temp.s('day_spend'), :'nobody', array['2001-01-02']), '[]'::jsonb,
   'no context reads nothing');
+
+-- What a call may cost is held as an estimate before it is made, then settled (src/relay.ts).
+select is(
+  pg_temp.m(pg_temp.s('spend_add'), :'sys', array['2001-03-01', '0', '45000'])
+  || pg_temp.m(pg_temp.s('settle'), :'sys', array['2001-03-01', '900', '-45000'])
+  || pg_temp.m(pg_temp.s('day_spend'), :'sys', array['2001-03-01']),
+  '[{"micro_usd": 0}, {"micro_usd": 900}, {"micro_usd": 900, "estimated_usd": 0}]'::jsonb,
+  'a held estimate becomes the reported cost');
+
+select is(
+  pg_temp.m(pg_temp.s('settle'), :'sys', array['2001-03-01', '0', '-5'])
+  || pg_temp.m(pg_temp.s('day_spend'), :'sys', array['2001-03-01']),
+  '[{"micro_usd": 900}, {"micro_usd": 900, "estimated_usd": 0}]'::jsonb,
+  'settling more than is held stops at zero');
+
+select is(pg_temp.m(pg_temp.s('tokens'), :'sys', array[:'hash_1', '2001-01-02', '-40'])
+  || pg_temp.m(pg_temp.s('reserve'), :'sys', array[:'hash_1', '2001-01-02', 'relay-key-0002', '5', '100']),
+  '[1, {"turns": 2, "tokens": 60}]'::jsonb, 'a number''s held tokens are given back');
+
+-- The runaway watch's totals per day (src/watch.ts), in 2100 so only this test's rows count.
+with seeded as materialized (
+  select pg_temp.m(pg_temp.s('reserve'), :'sys', array[:'hash_1', '2100-01-02', 'relay-key-0001', '5', '100'])
+    || pg_temp.m(pg_temp.s('reserve'), :'sys', array[:'hash_1', '2100-01-02', 'relay-key-0002', '5', '100'])
+    || pg_temp.m(pg_temp.s('reserve'), :'sys', array[:'hash_2', '2100-01-02', 'relay-key-0001', '5', '100'])
+    || pg_temp.m(pg_temp.s('spend_add'), :'sys', array['2100-01-02', '1500', '700'])
+    || pg_temp.m(pg_temp.s('spend_add'), :'sys', array['2100-01-03', '0', '300']) as r)
+select is((select pg_temp.m(pg_temp.s('use'), :'sys', array['2100-01-02']) from seeded where r is not null),
+  '[{"day": "2100-01-02", "turns": 3, "micro_usd": 2200},
+    {"day": "2100-01-03", "turns": 0, "micro_usd": 300}]'::jsonb,
+  'the model''s turns and spend of both kinds, per day, from a day on');
+
+select is(pg_temp.m(pg_temp.s('settle'), :'user_ctx', array['2001-03-01', '900', '0'])
+  || pg_temp.m(pg_temp.s('use'), :'nobody', array['2100-01-02']),
+  '[]'::jsonb, 'a user actor settles nothing, no context reads no totals');
 
 -- relay_flags ------------------------------------------------------------------------------------
 select is(

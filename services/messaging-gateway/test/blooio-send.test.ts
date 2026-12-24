@@ -10,7 +10,7 @@ import type { SendDeps } from "../src/outbound";
 import type { Sender, SendOutcome } from "../src/telnyx-send";
 import { phoneHash } from "../src/webhook";
 import { FAKE_OPT_OUT_HASH_KEY } from "./fake-keys";
-import { asWorkerd, capturedLogger, memoryStore, NOW, NUMBER } from "./helpers";
+import { asWorkerd, capturedLogger, memoryStore, NOW, NUMBER, OUR_NUMBER } from "./helpers";
 import type { MemoryStore } from "./helpers";
 
 /**
@@ -188,6 +188,7 @@ describe("handleSend with the line", () => {
       optOutKey: FAKE_OPT_OUT_HASH_KEY,
       sender: sender(),
       templates: {},
+      ownNumbers: [OUR_NUMBER],
       ...(lineSender === undefined ? {} : { line: lineSender }),
     };
   };

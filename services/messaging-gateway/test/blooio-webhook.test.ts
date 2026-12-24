@@ -7,7 +7,7 @@ import { importBlooioSecret } from "../src/blooio-verify";
 import { handleBlooioWebhook } from "../src/webhook";
 import type { BlooioWebhookDeps } from "../src/webhook";
 import { FAKE_OPT_OUT_HASH_KEY } from "./fake-keys";
-import { capturedLogger, memoryStore, NOW, NUMBER } from "./helpers";
+import { capturedLogger, memoryStore, NOW, NUMBER, OUR_NUMBER } from "./helpers";
 import type { MemoryStore } from "./helpers";
 
 /**
@@ -36,6 +36,7 @@ beforeEach(async () => {
     enabled: true,
     key: await importBlooioSecret(SECRET),
     channelId: CHANNEL,
+    ownNumbers: [OUR_NUMBER],
   };
 });
 

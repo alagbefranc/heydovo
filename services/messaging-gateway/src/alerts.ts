@@ -15,6 +15,11 @@ import type { Logger } from "./lib/logger";
  * - `reapply_failed`: they could not be put back or verified, or are gone from Telnyx (404); with
  *   `unread: true`, they only could not be read, 3 checks in a row (nothing was found wrong);
  * - `not_converging`: put back 3 times that UTC day and changed again; no more writes that day.
+ * - The runaway watch (src/watch.ts, limits in src/limits.ts), each with whole numbers only:
+ *   `too_many_texts` and `too_many_texts_one_number` (the last hour), `daily_texts_one_number`
+ *   (24 hours; `stopped`: Dovo stopped answering a number), `too_many_model_turns` and
+ *   `model_spend_fast` (the last hour; the spend in US cents), `model_budget` (50 or 80 percent of
+ *   the month's).
  */
 
 /** The key prefix ops-monitor lists; keys are `alert:messaging-gateway:<uuidv7>`. */
@@ -30,7 +35,18 @@ export type KillReason =
 export type Alert =
   | { kind: "kill_switch_on"; reason: KillReason }
   | { kind: "drift_reapplied" | "not_converging"; settings: string[] }
-  | { kind: "reapply_failed"; settings: string[]; unread?: true };
+  | { kind: "reapply_failed"; settings: string[]; unread?: true }
+  | {
+      kind:
+        | "too_many_texts"
+        | "too_many_texts_one_number"
+        | "too_many_model_turns"
+        | "model_spend_fast";
+      count: number;
+      limit: number;
+    }
+  | { kind: "daily_texts_one_number"; count: number; limit: number; stopped: boolean }
+  | { kind: "model_budget"; percent: number };
 
 /** True when the record was written. */
 export type Alerter = (alert: Alert) => Promise<boolean>;
