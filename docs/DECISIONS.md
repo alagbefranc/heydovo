@@ -2659,3 +2659,24 @@ Cause of the failing runs: the Worker secret `ALERT_TO` was never set (docs/PEND
 - **Known limits, to close before an embedder is connected** (docs/PENDING.md "Step 11"): no limit on paid calls a day; a provider outage of 14 hours would use up the tries of every listing changed in it; a price or stock change still pays for the same text again.
 - **Independent review (general and security, before the commit):** nothing Critical or High. Its two Medium points are the last two limits above: no embedder exists, so its errors cannot be told apart yet.
 - **Files:** services/catalogue-quotes-service, infra/db/tests/27_catalogue.sql, docs. No migration, no contract change.
+
+### D-224 Add many at once: a store's list from a CSV file (2026-12-23)
+- **Who decided:** the owner does not want stores to type their items in by hand; this is the first piece of the plan. Where nothing was said, Claude chose; those points are marked (C) and can be changed.
+- **Decision:**
+  1. A page of its own, `/[lang]/catalogue/import`, from a second button on Products / Menu. Products only, for the owner and managers of an approved store. (C)
+  2. CSV only for now: UTF-8, UTF-16 or Windows-1252; comma, semicolon or tab; up to 3 MB, 2,000 items and 100 columns. Excel comes next: the owner approved its package on 2026-12-23. (C for the limits)
+  3. Name and price are needed; size, description and brand are used when found. Each comes from one column. Stock, category, SKU, tax and sale-price columns are not read, and the page shows them as columns we won't use. (C)
+  4. The tax type is the store's to choose for the file, with no default for a grocer, and can be changed per item. Nothing about allergens or age limits is inferred or checked here; holding back age-restricted items (the owner, 2026-12-23) belongs in the catalogue service and is its own change.
+  5. A price that can be read two ways is never guessed: it waits for the store. A whole number is dollars; when a whole column looks like cents, the store is asked once. (C for the rule: usual price ten times the store's own, or $100 with fewer than 10 items)
+  6. The same item is the same name and size at that location. Unchanged ones are skipped; a new price is offered as an update; the same name where only one has a size is asked about. An accent makes another name. (C)
+     A price is never written over another brand: the store says whether it is the same item. A hidden item stays hidden unless the store shows it again. (C)
+  7. A price update sends the item's tax type and stock as they are read just before the batch, and names no other column, so description, photo, brand and stock count stay.
+  8. New items go live at once, in stock, under the store's own category. (C)
+  9. What is ready can be published while other items still wait. (C)
+  10. Batches of 50 new items or 10 prices, each whole or not at all, each with a key given when the store publishes. One tab at a time per location, and the store's list is read again before each batch of new items. The list being added is kept in that browser tab only, and goes when all is saved, at sign-out, when the session ends, or with the tab; a browser that cannot keep it sends nothing. (C for the numbers and the place)
+  11. A sign (`=`, `+`, `-`, `@`) at the start of a name, size, brand or description is taken off, so a spreadsheet never runs it as a formula, and the store sees which. (C)
+  12. The device remembers which columns were chosen for a file like that one, as a digest of the column names, never a name or an item.
+- **Flag:** `NEXT_PUBLIC_VP_IMPORT_ENABLED`, on for staging and the tests, off in a production build (docs/ENV.md).
+- **Limits:** two devices, or two browsers, publishing the same list at the same moment can still add an item twice (the service has nothing that refuses it). Another brand at the very same price is taken as already on the list, since the list does not say brands. Stock switched or a name changed in the second or two between the read and the price update is put back as it was read.
+- **Files:** apps/vendor-portal, `.github/workflows/deploy-staging.yml` (the flag), docs. No contract, service, migration, money, PIN or auth change; the portal's Worker lets one more route through, with its own 256 KiB cap.
+- **Independent review (general and security, before the commit):** one High (two tabs could add a list twice), four Medium, nine Low and some nits. All fixed except a row-number nit kept on purpose and the slow price updates (docs/PENDING.md); each fix was checked by breaking it and seeing a test fail.
