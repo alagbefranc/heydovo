@@ -60,7 +60,7 @@ Also: RLS tests for every table this service owns (docs/RLS_POLICIES.md, Tests).
 ### Open (step 17)
 - `sendClientLink` (the text with a link Meta Muse asked for, docs/ALGORITHMS.md §24; `NOTIFICATION_MCP_ENTRYPOINT` in packages/contracts) is a stub: it answers UNAVAILABLE, reads, writes and sends nothing, and is on no entrypoint (test/client-link.test.ts). Its step reads the phone from user-service, sends `muse.link_sent` and binds `McpApi` to mcp-connector-service (an allow-list row).
 - Bind auth-security's `issueActionCode` and `createSecureLink` (`not_me`, and `vendor_action` for the one-tap ready link on a delivery order) on an entrypoint for this service (an allow-list row), then turn `NEW_ORDER_ALERTS`, `PIN_RESET_EMAIL` and `READY_PROMPTS` on; bind the inbox queue with its dead-letter queue, and refuse lane-only event types arriving on it (D-058); create Email Service's event subscription and its queue, then set `EMAIL_EVENTS_QUEUE`.
-- api-gateway binds `NOTIFICATION_VENDOR_PORTAL` on staging once this Worker is there (D-181), and the vendor portal calls it.
+- api-gateway binds `NOTIFICATION_VENDOR_PORTAL` on staging since D-238 (D-181); the vendor portal does not call it yet.
 - The real-dependency tests into CI (a job with Docker), and the unit tests' fakes they replace (test/helpers.ts `recipients`, `addresses`, `mailer`) retired once the rest of the paths have real tests.
 - `decideSend` (src/policy.ts) has no caller yet: wire it with the first marketing or deferrable message.
 - The button id `va:<token>:<action>` (decision 5) differs from the documented `va:<token>` (§17, `ButtonToken`'s note): docs/ALGORITHMS.md §17, packages/contracts and agent-orchestrator's parser follow (D-181).
