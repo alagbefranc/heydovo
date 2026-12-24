@@ -298,6 +298,11 @@ export interface Tx {
   /** Removes the vendor's staff phone numbers and frees them. */
   eraseStaffPhones(vendorId: string): Promise<void>;
 
+  /**
+   * From here to the end of the transaction, acts as this store's person: `apply` finds the
+   * applicant as the system and then writes under the store's own rules (docs/RLS_POLICIES.md).
+   */
+  actAs(person: Extract<Actor, { kind: "vendor" }>): Promise<void>;
   /** Serialises writes under one key (an advisory lock for the transaction). */
   lockKey(method: string, key: string): Promise<void>;
   keyed(method: string, key: string): Promise<KeyedRow | undefined>;
