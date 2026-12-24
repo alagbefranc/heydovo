@@ -2786,3 +2786,16 @@ Cause of the failing runs: the Worker secret `ALERT_TO` was never set (docs/PEND
 - **For the owner** (docs/PENDING.md, "Open after D-232"): what follows the 50 minutes, and whether to book again when Uber itself cancels.
 - **Independent review (general and security, before the commit):** one High (two couriers for one order when one key was sent twice), three Medium, five Low. All that belong to this change are fixed, each with a test that failed first; the order left waiting after 50 minutes is the owner's question.
 - **Files:** services/delivery-service, one assertion in infra/db/tests/26_delivery.sql, docs. No contract, migration, money, PIN or auth change, and no new dependency.
+
+### D-233 The monitor never sends the same email every five minutes (2026-12-24)
+- **Who decided:** the owner put duplicates and runaway loops first (2026-12-23). This is ops-monitor's part (loop audit, finding L5). Points marked (C) are Claude's and can be changed.
+- **What was wrong:** the monitor remembers that an email went out only after sending it, together with the state it was about. When its store (KV) did not take that write, the next run sent the same "DOWN" or the same alert again: 12 an hour, for up to 20 alerts at once, until the store worked again.
+- **Decision:**
+  1. (C) That an email went out is kept apart from the state it was about. If saving the state fails, only the saving is tried again, never the email.
+  2. (C) What is about to be sent is noted first. When only that note is there (the Worker died, or the store stopped taking writes at that moment), the email may have gone out: it waits 15 minutes and goes again.
+  3. (C) When nothing at all can be written, only the first run of each quarter of an hour sends: a new problem is told within 15 minutes, and at most four times an hour. Not none: a site that is down must still be told.
+  4. (C) An email that failed is tried again on the next run, as before.
+  5. (C) An alert that could not be sent is now logged as an error, not as information.
+- **Known limit:** if the email service answered with an error after it had really delivered, the email would go again every five minutes, as before. Never seen.
+- **Independent review (general and security, before the commit):** nothing Critical or High. Three Medium and four Low; the Medium ones shaped items 1 to 3. All fixed but the known limit.
+- **Files:** infra/workers/ops-monitor, infra/CLAUDE.md, docs. No binding, secret, contract or migration change, and no new dependency.

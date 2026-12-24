@@ -10,7 +10,8 @@
  * - messaging-gateway's alert records (D-118 item 2: the kill switch, Telnyx settings drift), each
  *   emailed once on the 5-minute run.
  * Emails name hostnames, states, extension names and `public` object names: never a secret or
- * personal data. The state is written only after its email went out, so a failed send is retried.
+ * personal data. The state is written only after its email went out, so a failed send is retried;
+ * one that went out is not sent again because something could not be saved (`mailOnce`).
  */
 
 /** The extensions the staging database may have: Supabase's defaults and ours (0001).
@@ -62,6 +63,55 @@ async function tryRead(store: Store, key: string): Promise<string | null | undef
   } catch {
     return undefined;
   }
+}
+
+const HOUR_MS = 3_600_000;
+/** How long an email that may have gone out is held back, and how often one goes unremembered. */
+const DOUBT_MS = 15 * 60_000;
+const MAILED_TTL_SECONDS = 86_400;
+
+/**
+ * Sends one of the 5-minute run's emails, once. `name` is the one thing it tells. The caller keeps
+ * that it is done; when that fails, the next run comes here again, so what happened is kept here
+ * too, each under a key of its own (KV takes one write a second to a key):
+ * - `mailed:` it went out: never again; the caller only tries to keep it once more;
+ * - `mailing:` it is about to go, and `mailing-failed:` it did not: tried again on the next run;
+ * - only `mailing:`: the Worker died, or the store stopped taking writes: it may have gone out, so
+ *   it waits 15 minutes and goes again.
+ * When not even `mailing:` can be written, only the first run of each quarter of an hour sends:
+ * never none, since silence would hide a site that is down. True when it went out now; throws when
+ * it did not.
+ */
+async function mailOnce(
+  deps: { store: Store; mailer: Mailer; now: Date },
+  name: string,
+  subject: string,
+  lines: readonly string[],
+): Promise<boolean> {
+  const { store, now } = deps;
+  const at = now.toISOString();
+  const keep = (key: string): Promise<boolean> =>
+    store.put(`${key}:${name}`, at, MAILED_TTL_SECONDS).then(
+      () => true,
+      () => false,
+    );
+  if ((await store.get(`mailed:${name}`)) !== null) return false;
+  const last = await store.get(`mailing:${name}`);
+  const age = now.getTime() - Date.parse(last ?? "");
+  if (age >= 0 && age < DOUBT_MS && (await store.get(`mailing-failed:${name}`)) !== last) {
+    throw new Error("may have been sent");
+  }
+  if (!(await keep("mailing")) && now.getUTCMinutes() % 15 >= 5) {
+    throw new Error("the store takes no writes");
+  }
+  try {
+    await deps.mailer.send(subject, lines);
+  } catch (error) {
+    await keep("mailing-failed");
+    throw error;
+  }
+  await keep("mailed");
+  return true;
 }
 
 const HEALTH_TIMEOUT_MS = 10_000;
@@ -117,13 +167,16 @@ export async function runUptime(
     try {
       const before = readState(await deps.store.get(stateKey(url)));
       if (before?.state === state) continue;
+      // One change, one name: the state it leaves is part of it, so a check that flaps within the
+      // hour still tells each change.
+      const change = `${url}:${state}:${before?.since ?? "first"}`;
       if (state === "down") {
-        await deps.mailer.send(`DOWN: ${new URL(url).hostname}`, [
+        await mailOnce(deps, change, `DOWN: ${new URL(url).hostname}`, [
           `${url} did not answer "ok" at ${deps.now.toISOString()}.`,
           "You will get one more email when it is back.",
         ]);
       } else if (before?.state === "down") {
-        await deps.mailer.send(`Back up: ${new URL(url).hostname}`, [
+        await mailOnce(deps, change, `Back up: ${new URL(url).hostname}`, [
           `${url} answers "ok" again at ${deps.now.toISOString()} (down since ${before.since}).`,
         ]);
       }
@@ -292,7 +345,6 @@ const SENT_TTL_SECONDS = 30 * 86_400;
 const ALERTS_PER_RUN = 20;
 /** When messaging-gateway's last check that found every Telnyx setting right started (ISO 8601). */
 const LAST_CLEAN_KEY = "messaging-gateway:last_clean_check";
-const HOUR_MS = 3_600_000;
 
 const KILL_SWITCH_REASONS: Record<string, string> = {
   global_ceiling: "second budget ceiling",
@@ -696,8 +748,8 @@ function alertEmail(
 /**
  * Emails each new alert record once (the 5-minute run): skipped when its sent marker exists, else
  * emailed, then marked sent and removed. A failed email keeps the record for the next run. If the
- * marker cannot be written the record is still removed, so it is not sent again; only when both the
- * marker and the removal fail can the next run send it once more.
+ * marker cannot be written the record is still removed, so it is not sent again; when both the
+ * marker and the removal fail, `mailOnce` still knows that it went out.
  */
 export async function sendAlerts(deps: {
   store: AlertStore;
@@ -719,8 +771,7 @@ export async function sendAlerts(deps: {
         const source = key.split(":")[1] ?? "";
         const email = alertEmail(source, record, written, deps.environment, cleanCheck);
         const { subject, lines } = withAge(email, written, deps.now);
-        await deps.mailer.send(subject, lines);
-        sent += 1;
+        if (await mailOnce(deps, key, subject, lines)) sent += 1;
         await deps.store
           .put(marker, deps.now.toISOString(), SENT_TTL_SECONDS)
           .catch(() => undefined);

@@ -184,7 +184,7 @@ export default {
       // messaging-gateway's alert records (D-118 item 2), on the same 5-minute run.
       try {
         const alerts = await sendAlerts({ store, mailer, now, environment: config.ENVIRONMENT });
-        log.info("alerts sent", alerts);
+        log[alerts.unsent > 0 ? "error" : "info"]("alerts sent", alerts);
       } catch (error) {
         log.error("alerts failed", { error: errorName(error) });
       }
