@@ -13,12 +13,13 @@ on:
 permissions:
   contents: read
 
-# One run at a time against the one sandbox; a running one is never cancelled. GitHub keeps one
-# waiting run per group, so a newer push replaces an older waiting one (that commit shows it
-# cancelled; the newer run tests the newer code).
+# One run at a time against the one sandbox; a running one is never cancelled, and the others wait
+# (`queue: max`: up to 100, any more are cancelled). Without it GitHub keeps one waiting and cancels
+# the rest, so a push on one branch cancelled the check another branch's pull request waited for.
 concurrency:
   group: stripe-test-mode
   cancel-in-progress: false
+  queue: max
 
 env:
   WRANGLER_SEND_METRICS: "false"
