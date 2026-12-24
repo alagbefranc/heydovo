@@ -552,7 +552,11 @@ describe("what the records never say", () => {
     await cancelled(t);
     await sweeps(t, 62);
     expect(t.alerts.length).toBeGreaterThan(0);
-    const said = JSON.stringify(t.alerts);
+    // Without the ids: a random one can hold any three digits.
+    const said = JSON.stringify(t.alerts).replaceAll(
+      /[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g,
+      "id",
+    );
     for (const secret of ["3197", "Ada", "555", "Portage", "Main St", "Mama", "changed my mind"]) {
       expect(said).not.toContain(secret);
     }

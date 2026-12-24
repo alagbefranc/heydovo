@@ -2,6 +2,7 @@ import type { CaptureSplits, RefundReasonKind } from "@heydovo/contracts";
 import { remoteCode } from "@heydovo/sdk";
 import type { z } from "zod";
 
+import { courierToCancel } from "./courier";
 import { SYSTEM } from "./deps";
 import type { Deps } from "./deps";
 import { cardShare, commissionOf } from "./money";
@@ -171,6 +172,22 @@ export function refusedForGood(error: unknown): string | undefined {
   return remote.status === 429 ? undefined : remote.code;
 }
 
+/**
+ * How long a cancelled order's unknown courier is looked for (D-239). delivery-service itself stops
+ * asking Uber 50 minutes after the booking, so past this no answer will come: the step ends as a
+ * refusal does, and staff are told to look by hand (src/alerts.ts). A courier we know has no such
+ * end: it is cancelled whenever delivery-service answers.
+ */
+const SEARCH_FOR_MS = 2 * 60 * 60_000;
+
+const searchedOut = (step: Settlement, now: number): string | undefined =>
+  step.kind === "cancel_delivery" &&
+  step.quoteId !== undefined &&
+  step.since !== undefined &&
+  now - Date.parse(step.since) >= SEARCH_FOR_MS
+    ? "courier_not_found_in_time"
+    : undefined;
+
 /** Changes the steps of one order or booking under its lock; `change` says whether it did. */
 export async function withSteps(
   deps: Deps,
@@ -277,15 +294,23 @@ export async function settle(deps: Deps, orderId: string, correlationId: string)
             call,
           );
           break;
-        case "cancel_delivery":
-          await deps.clients.delivery.cancel({ deliveryId: step.deliveryId, idempotencyKey }, call);
+        case "cancel_delivery": {
+          const deliveryId =
+            step.quoteId === undefined
+              ? step.deliveryId
+              : await courierToCancel(deps, order, step.quoteId, correlationId);
+          if (deliveryId === undefined) break; // none was booked
+          await deps.clients.delivery.cancel({ deliveryId, idempotencyKey }, call);
           break;
+        }
       }
     } catch (error) {
-      const code = refusedForGood(error);
+      const code = refusedForGood(error) ?? searchedOut(step, deps.now());
       if (code === undefined) {
         log.warn("settlement pending", { orderId: order.id, step: step.kind });
         await holdBack(deps, "order", order.id, step.key, correlationId);
+        // A courier that cannot be found or cancelled yet holds back no money recorded after it.
+        if (step.kind === "cancel_delivery") continue;
         return;
       }
       log.error("settlement refused", { orderId: order.id, step: step.kind, code });
@@ -293,7 +318,17 @@ export async function settle(deps: Deps, orderId: string, correlationId: string)
     }
     await withSteps(deps, "order", order.id, (steps) => {
       const mine = steps.find((s) => s.key === step.key);
-      return mine !== undefined && answered(mine, refused, deps.now());
+      if (mine === undefined) return false;
+      // Our own booking named the courier meanwhile (src/courier.ts): this answer was to a search
+      // that did not know it, so the step stays to be taken.
+      if (
+        mine.kind === "cancel_delivery" &&
+        step.kind === "cancel_delivery" &&
+        mine.quoteId !== step.quoteId
+      ) {
+        return false;
+      }
+      return answered(mine, refused, deps.now());
     });
   }
 }

@@ -2,7 +2,7 @@ import { courierTries, REFUSALS_TOLD, waitsForCourier } from "./courier";
 import { SYSTEM } from "./deps";
 import type { Deps } from "./deps";
 import { uuidv7 } from "./lib/ids";
-import { isMoney, untaken } from "./retry";
+import { isMoney, tried, untaken } from "./retry";
 import type { MoneyStep } from "./retry";
 import { withSteps } from "./settle";
 import type { BookingRow, OrderRow, Settlement } from "./store";
@@ -119,20 +119,20 @@ const refusedSteps = (refType: RefType, { id: refId, settlements }: OrderRow | B
     .map((s): Finding => ({ refType, refId, since: s.since ?? "", key: s.key, step: s.kind }));
 
 /**
- * The untold step an order or booking is stuck at: a try failed an hour or more after it first could
- * not be taken, so one the next try takes is never told. Always the first one waiting, the only one
- * tried (the marker is its own, so the next one's failure is told too); when it is no money itself
- * (`consume`), it is told as the money step it holds back.
+ * The untold steps an order or booking is stuck at: a try failed an hour or more after the step
+ * first could not be taken, so one the next try takes is never told. Only the steps being tried
+ * (the marker is each one's own, so the next one's failure is told too); one that is no money itself
+ * (`consume`) is told as the money step it holds back.
  */
-function stuckStep(refType: RefType, { id: refId, settlements }: OrderRow | BookingRow) {
-  const tried = settlements.find(untaken);
-  const step = settlements.find((s): s is MoneyStep => untaken(s) && isMoney(s))?.kind;
-  if (tried?.since === undefined || tried.triedAt === undefined) return [];
-  if (step === undefined || tried.told === true) return [];
-  if (Date.parse(tried.triedAt) - Date.parse(tried.since) < HOUR) return [];
-  const finding: Finding = { refType, refId, since: tried.since, key: tried.key, step };
-  return [finding];
-}
+const stuckSteps = (refType: RefType, { id: refId, settlements }: OrderRow | BookingRow) =>
+  tried(settlements).flatMap((at): Finding[] => {
+    if (at.since === undefined || at.triedAt === undefined || at.told === true) return [];
+    if (Date.parse(at.triedAt) - Date.parse(at.since) < HOUR) return [];
+    const step = isMoney(at)
+      ? at.kind
+      : settlements.find((s): s is MoneyStep => untaken(s) && isMoney(s))?.kind;
+    return step === undefined ? [] : [{ refType, refId, since: at.since, key: at.key, step }];
+  });
 
 const PAGE = 200;
 const MAX_PAGES = 25;
@@ -160,7 +160,7 @@ export async function tellStaff(deps: Deps, correlationId: string): Promise<void
   };
   const look = (refType: RefType, row: OrderRow | BookingRow) => {
     found.settlement_refused.push(...refusedSteps(refType, row));
-    found.settlement_stuck.push(...stuckStep(refType, row));
+    found.settlement_stuck.push(...stuckSteps(refType, row));
   };
   const { store } = deps;
   for await (const order of paged((n, after) =>

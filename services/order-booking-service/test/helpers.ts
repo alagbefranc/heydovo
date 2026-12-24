@@ -548,3 +548,32 @@ export async function refusal(
   }
   throw new Error("expected a refusal");
 }
+
+export interface Booked {
+  deliveryId: string;
+}
+type BookCall = (input: unknown, meta: unknown) => Promise<Booked>;
+
+/**
+ * `book` as delivery-service keeps it: one courier and one answer for a key, however often it is
+ * asked. `between` runs once that courier is booked and before its answer goes back; what it throws
+ * is what the caller gets instead. `keys`: every key asked for; `kept`: the couriers booked.
+ */
+export function keepingAnswers(
+  t: T,
+  between: (booked: Booked, asked: number) => unknown = () => 0,
+) {
+  const stub = t.fakes.delivery.stub as unknown as Record<string, BookCall>;
+  const real = must(stub["book"]);
+  const kept = new Map<string, Booked>();
+  const keys: string[] = [];
+  stub["book"] = async (input, m) => {
+    const { idempotencyKey } = input as { idempotencyKey: string };
+    keys.push(idempotencyKey);
+    const booked = kept.get(idempotencyKey) ?? (await real(input, m));
+    kept.set(idempotencyKey, booked);
+    await between(booked, keys.length);
+    return booked;
+  };
+  return { keys, courier: () => must([...kept.values()][0]).deliveryId, kept };
+}

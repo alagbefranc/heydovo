@@ -1,6 +1,8 @@
 import { userServiceEvents, walletPaymentsEvents } from "@heydovo/contracts";
-import { describe, expect, it } from "vitest";
+import { fakeError } from "@heydovo/sdk/testing";
+import { describe, expect, it, vi } from "vitest";
 
+import { confirmPaid } from "../../src/bookings";
 import { postgresStore, urlConnect, withActor } from "../../src/db";
 import { HOLD_CANCEL_AFTER_MS } from "../../src/deadline";
 import { uuidv7 } from "../../src/lib/ids";
@@ -246,6 +248,49 @@ const cancelPg = (t: PgT, d: DraftOut, by: string) =>
     meta(),
   );
 
+/**
+ * vendor-service's one slot, by its own rule (its `SLOT_HOLD_SQL`): held for a booking when it is
+ * free or that booking's already, SLOT_TAKEN once it is another's or booked; freed only for the
+ * booking that has it. `onHold` runs as it is asked, before it answers.
+ */
+function oneSlot(t: PgT) {
+  const stub = t.fakes.vendors.stub as unknown as Record<
+    string,
+    (input: { bookingId: string }, m: unknown) => Promise<unknown>
+  >;
+  const hold = must(stub["holdSlot"]);
+  const release = must(stub["releaseSlot"]);
+  let holder: string | undefined;
+  let isBooked = false;
+  const slot = {
+    onHold: undefined as (() => unknown) | undefined,
+    answers: [] as string[],
+    holder: () => holder,
+    /** As `booking.confirmed` does there. */
+    book: () => {
+      isBooked = true;
+    },
+  };
+  stub["holdSlot"] = async (input, m) => {
+    await slot.onHold?.();
+    if (isBooked || (holder ?? input.bookingId) !== input.bookingId) {
+      slot.answers.push("SLOT_TAKEN");
+      throw fakeError("SLOT_TAKEN");
+    }
+    holder = input.bookingId;
+    slot.answers.push("held");
+    return hold(input, m);
+  };
+  stub["releaseSlot"] = (input, m) => {
+    if (holder === input.bookingId) {
+      holder = undefined;
+      isBooked = false;
+    }
+    return release(input, m);
+  };
+  return slot;
+}
+
 pg("a booking's life on the real store (PR #136 review F1, F2, F7)", () => {
   it("paid while vendor-service is down: the marker saved and listed for the sweep, then BOOKED once it answers", async () => {
     const t = pgSetup();
@@ -264,6 +309,107 @@ pg("a booking's life on the real store (PR #136 review F1, F2, F7)", () => {
     await t.h.runDue(SWEEP);
     expect((await stored(t, d.draftId)).status).toBe("BOOKED");
     expect(await bookingOutbox(t, d.draftId, "booking.confirmed")).toHaveLength(1);
+  });
+
+  it("vendor-service asked with no database connection held (D-239)", async () => {
+    const t = pgSetup();
+    const slot = oneSlot(t);
+    const d = await awaitingPg(t);
+    const during: number[] = [];
+    slot.onHold = () => {
+      during.push(t.openConnections());
+    };
+    await payBooking(t, d);
+    expect(during).toEqual([0]);
+    expect((await stored(t, d.draftId)).status).toBe("BOOKED");
+  });
+
+  it("the payment's check and the sweep's at once, both told the slot is held: one BOOKED, one booking.confirmed (D-239)", async () => {
+    const t = pgSetup();
+    const slot = oneSlot(t);
+    const d = await awaitingPg(t);
+    let asked = 0;
+    let both: () => void = () => undefined;
+    const bothAsked = new Promise<void>((resolve) => (both = resolve));
+    slot.onHold = async () => {
+      asked += 1;
+      if (asked === 2) both();
+      await bothAsked;
+    };
+    // The marker alone first, as the payment's commit leaves it.
+    const paying = payBooking(t, d);
+    await vi.waitFor(() => {
+      expect(asked).toBe(1);
+    });
+    await Promise.all([paying, confirmPaid(t.deps, d.draftId, SWEEP)]);
+    expect(asked).toBe(2);
+    expect((await history(t, d.draftId)).filter((e) => e.to === "BOOKED")).toHaveLength(1);
+    expect(await bookingOutbox(t, d.draftId, "booking.confirmed")).toHaveLength(1);
+    expect((await stored(t, d.draftId)).status).toBe("BOOKED");
+    expect(slot.holder()).toBe(d.draftId);
+    expect(t.calls(t.fakes.wallet, "refund")).toEqual([]);
+  });
+
+  it("the slower check is told the slot is taken, the first having booked it: still BOOKED, nothing given back (D-239)", async () => {
+    const t = pgSetup();
+    const slot = oneSlot(t);
+    const d = await awaitingPg(t);
+    let asked = 0;
+    slot.onHold = async () => {
+      asked += 1;
+      if (asked > 1) return;
+      // The sweep's check overtakes this one, and vendor-service books the slot on its event.
+      await confirmPaid(t.deps, d.draftId, SWEEP);
+      slot.book();
+    };
+    await payBooking(t, d);
+    expect(asked).toBe(2);
+    expect(slot.answers.at(-1)).toBe("SLOT_TAKEN");
+    const row = await stored(t, d.draftId);
+    expect(row.status).toBe("BOOKED");
+    expect(row.settlements).toMatchObject([{ kind: "slot_check", done: true }]);
+    expect(await bookingOutbox(t, d.draftId, "booking.confirmed")).toHaveLength(1);
+    expect(await bookingOutbox(t, d.draftId, "booking.cancelled")).toEqual([]);
+    expect(t.calls(t.fakes.wallet, "refund")).toEqual([]);
+  });
+
+  for (const when of ["before", "after"] as const) {
+    it(`stopped after vendor-service held the slot (dies ${when} commit): the sweep books it, once (D-239)`, async () => {
+      const t = pgSetup(when);
+      const slot = oneSlot(t);
+      const d = await awaitingPg(t);
+      slot.onHold = () => {
+        slot.onHold = undefined;
+        t.crash.arm();
+      };
+      await expect(payBooking(t, d)).rejects.toThrow();
+      expect((await stored(t, d.draftId)).status).toBe(
+        when === "before" ? "AWAITING_PAYMENT" : "BOOKED",
+      );
+      await t.h.runDue(SWEEP);
+      expect((await stored(t, d.draftId)).status).toBe("BOOKED");
+      expect((await history(t, d.draftId)).filter((e) => e.to === "BOOKED")).toHaveLength(1);
+      expect(await bookingOutbox(t, d.draftId, "booking.confirmed")).toHaveLength(1);
+      expect(slot.holder()).toBe(d.draftId);
+      expect(t.calls(t.fakes.wallet, "refund")).toEqual([]);
+    });
+  }
+
+  it("cancelled while vendor-service is asked: the money back once, never BOOKED, the slot free again (D-239)", async () => {
+    const t = pgSetup();
+    const slot = oneSlot(t);
+    const d = await awaitingPg(t);
+    slot.onHold = async () => {
+      slot.onHold = undefined;
+      expect(await cancelPg(t, d, "user")).toMatchObject({ cancelled: true });
+    };
+    await payBooking(t, d);
+    const row = await stored(t, d.draftId);
+    expect(row.status).toBe("CANCELLED");
+    expect(row.settlements.every((s) => s.done === true)).toBe(true);
+    expect(await bookingOutbox(t, d.draftId, "booking.confirmed")).toEqual([]);
+    expect(t.calls(t.fakes.wallet, "refund")).toHaveLength(1);
+    expect(slot.holder()).toBeUndefined();
   });
 
   it("the customer's free cancel: CANCELLED by the user, booking.cancelled once, the refund taken and marked done", async () => {

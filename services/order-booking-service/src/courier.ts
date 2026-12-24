@@ -171,18 +171,9 @@ async function book(
     return order;
   });
   if (go === undefined) return false;
-  const courier = await courierDetails(deps, go, correlationId);
   let booked;
   try {
-    booked = await deps.clients.delivery.book(
-      {
-        orderId,
-        quoteId,
-        idempotencyKey: `${orderId}:book:${quoteId}`,
-        ...(courier === undefined ? {} : { courier }),
-      },
-      { correlationId, retry },
-    );
+    booked = await askFor(deps, go, quoteId, correlationId, retry);
   } catch (error) {
     if (remoteCode(error) !== "QUOTE_EXPIRED") throw error;
     // Never booked: the next attempt starts from a fresh quote.
@@ -209,13 +200,16 @@ async function book(
   await withOrder(deps, SYSTEM, orderId, (_tx, order) => {
     order.courierPending = false;
     order.bookingQuoteId = undefined;
-    if (order.status !== "READY") {
-      // Cancelled meanwhile: the courier goes too, once (another caller's booking of the same
-      // quote, such as the hold deadline's, may have recorded its cancel already).
-      const known = order.settlements.some(
-        (s) => s.kind === "cancel_delivery" && s.deliveryId === booked.deliveryId,
+    // Not at READY any more, and no courier's event has named this one (src/events.ts).
+    if (order.status !== "READY" && order.deliveryId !== booked.deliveryId) {
+      // Cancelled meanwhile: the courier goes too, by the one step the order has for it. One that
+      // had yet to find this courier, or found none, now names it; one that names it already (the
+      // hold deadline's, or another caller's booking of the same quote) stays as it is.
+      const named = order.settlements.some(
+        (s) => s.kind === "cancel_delivery" && s.deliveryId !== undefined,
       );
-      if (!known) {
+      if (!named) {
+        order.settlements = order.settlements.filter((s) => s.kind !== "cancel_delivery");
         order.settlements.push({
           key: `${order.id}:cancel-delivery`,
           kind: "cancel_delivery",
@@ -232,6 +226,49 @@ async function book(
   });
   await settle(deps, orderId, correlationId);
   return false;
+}
+
+/** Asks for the courier of `quoteId`, always under that quote's own key (rule 9): never two. */
+async function askFor(
+  deps: Deps,
+  order: OrderRow,
+  quoteId: string,
+  correlationId: string,
+  retry: RetryChoice,
+) {
+  const courier = await courierDetails(deps, order, correlationId);
+  return deps.clients.delivery.book(
+    {
+      orderId: order.id,
+      quoteId,
+      idempotencyKey: `${order.id}:book:${quoteId}`,
+      ...(courier === undefined ? {} : { courier }),
+    },
+    { correlationId, retry },
+  );
+}
+
+/** delivery-service's answers to `book` that mean no courier is booked on that quote. */
+const NONE_BOOKED: readonly string[] = ["QUOTE_EXPIRED", "NO_COVERAGE", "NOT_FOUND"];
+
+/**
+ * The courier to cancel with an order that ended while its booking's answer was unknown (D-239):
+ * asked for again under the booking's key, so delivery-service answers with the one it booked.
+ * Undefined when none is; throws while nobody can say, and the sweep asks again. Should that
+ * booking never have reached it, this one may book: it is cancelled at once (src/settle.ts).
+ */
+export async function courierToCancel(
+  deps: Deps,
+  order: OrderRow,
+  quoteId: string,
+  correlationId: string,
+): Promise<string | undefined> {
+  try {
+    return (await askFor(deps, order, quoteId, correlationId, "same-key-once")).deliveryId;
+  } catch (error) {
+    if (NONE_BOOKED.includes(remoteCode(error) ?? "")) return undefined;
+    throw error;
+  }
 }
 
 /**

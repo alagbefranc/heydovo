@@ -302,10 +302,9 @@ const HANDLERS: { [K in Type]: Handler<K> } = {
     ).catch(ignoreMissing);
   },
 
-  "delivery.assigned": (deps, data, event) =>
-    courierStep(deps, data.orderId, "COURIER_ASSIGNED", event),
-  "delivery.picked_up": (deps, data, event) => courierStep(deps, data.orderId, "PICKED_UP", event),
-  "delivery.delivered": (deps, data, event) => courierStep(deps, data.orderId, "DELIVERED", event),
+  "delivery.assigned": (deps, data, event) => courierStep(deps, data, "COURIER_ASSIGNED", event),
+  "delivery.picked_up": (deps, data, event) => courierStep(deps, data, "PICKED_UP", event),
+  "delivery.delivered": (deps, data, event) => courierStep(deps, data, "DELIVERED", event),
 
   /** Never arrived (§12): everything back, delivery and service fees included. */
   "delivery.failed": async (deps, data, event) => {
@@ -323,6 +322,7 @@ const HANDLERS: { [K in Type]: Handler<K> } = {
         ) {
           return;
         }
+        knowCourier(order, data);
         const extraBack = giveBackExtra(order, "delivery_failed", "never arrived");
         // What the customer is told: the card's amount (D-159), and the extra paid on top.
         const refundCents =
@@ -411,6 +411,20 @@ function ignoreMissing(error: unknown): void {
   if (remoteCode(error) !== "NOT_FOUND") throw error;
 }
 
+type CourierNews = Data<"delivery.assigned" | "delivery.picked_up" | "delivery.delivered">;
+
+/**
+ * An event can come before our own booking's answer, or that answer never (D-239): the courier it
+ * names is the order's, so the customer can follow it and a cancellation cancels it.
+ */
+function knowCourier(order: OrderRow, courier: CourierNews): void {
+  if (order.deliveryId !== undefined) return;
+  order.deliveryId = courier.deliveryId;
+  order.deliveryProvider = courier.provider;
+  order.trackingUrl = courier.trackingUrl;
+  if (courier.etaAt !== undefined) order.etaAt = new Date(courier.etaAt);
+}
+
 const COURIER_CHAIN = ["READY", "COURIER_ASSIGNED", "PICKED_UP", "DELIVERED"] as const;
 
 /**
@@ -419,10 +433,11 @@ const COURIER_CHAIN = ["READY", "COURIER_ASSIGNED", "PICKED_UP", "DELIVERED"] as
  */
 async function courierStep(
   deps: Deps,
-  orderId: string,
+  courier: CourierNews,
   to: (typeof COURIER_CHAIN)[number],
   event: Envelope,
 ): Promise<void> {
+  const { orderId } = courier;
   await withOrder(
     deps,
     SYSTEM,
@@ -431,7 +446,9 @@ async function courierStep(
       if (order.fulfilment !== "delivery") return;
       const at = COURIER_CHAIN.indexOf(order.status as never);
       const target = COURIER_CHAIN.indexOf(to);
-      if (at < 0 || at >= target) return;
+      if (at < 0) return;
+      knowCourier(order, courier);
+      if (at >= target) return;
       for (const step of COURIER_CHAIN.slice(at + 1, target + 1)) {
         await transition(tx, deps.now, order, step, { kind: "system" });
       }
