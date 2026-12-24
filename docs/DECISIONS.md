@@ -2784,3 +2784,19 @@ Cause of the failing runs: the Worker secret `ALERT_TO` was never set (docs/PEND
 - **Deploy:** 0053 has its own pull request, merged and applied by "Database (staging)" before user-service's: a merge deploys at once, and without the column every closing fails. The version before it runs unchanged with the column there.
 - **Independent review (general and security, before the commit):** no Critical or High; four Medium, four Low. Fixed: the deploy order (above); after a rollback, a request whose number the older version left could never be completed (the number now goes with any answer recorded after messaging-gateway's). Kept for the owner or later (docs/PENDING.md, "Erasure and retention"): the number has no time limit of its own; any Worker that may write to user-service's inbox can answer in messaging-gateway's name.
 - **Files:** services/user-service, packages/contracts (one additive method, D-119 item 4), infra/db (0053 and its pgTAP), infra/bindings/allow-list.json (one row, D-119 item 2), docs/CONTRACTS.md, docs/RLS_POLICIES.md (D-052). No new dependency.
+
+### D-232 delivery-service: nothing is asked without end, nothing is booked twice (2026-12-24)
+- **Who decided:** the owner put duplicates and runaway loops first (2026-12-23). This is delivery-service's part (loop audit, finding L4). Points marked (C) are Claude's and can be changed.
+- **Decision:**
+  1. (C) Staging's poll of Uber: asking takes a delivery's turn, so all have one before any has a second. 10 a run instead of 20, so at most 14,400 reads a day, half of what Uber's test app allows. On staging `updatedAt` therefore means "last changed or last asked". Production has no poll.
+  2. (C) A signed webhook for a delivery we have no row of is judged by the order id we gave Uber. 200 and dropped when the order has no booking here, another delivery, or a refused booking; 503 only while its booking may still be landing, or when no order id is given. The 24-hour bound stays [CONFIRM] (D-127).
+  3. (C) A signed event for a courier of ours that we do not know (another delivery of the order, or one whose booking was refused) is an error in the logs, with Uber's delivery id, unless it is cancelled.
+  4. (C) A detail we cannot read (a courier's name, a link) never refuses a status; an event we cannot read at all is 400 and an error in the logs.
+  5. (C) A booking with an unknown outcome is asked again for 50 minutes, because Uber keeps the key 60. Then Uber is not asked, the order stays reserved, and staff settle it.
+  6. (C) One booking key sent twice at once: a refusal frees the order only when no other call took it up. Its cost: when both were truly refused, the order stays reserved until a later try succeeds, or for staff after 50 minutes. A blocked order rather than two couriers.
+  7. (C) A courier booked for an order that was freed meanwhile is cancelled at once, unless it is already booked here.
+  8. (C) A cancel whose first answer was lost asks Uber what became of the delivery before it says "try again". A delivery that was delivered or returned is never rewritten as cancelled (INVALID_TRANSITION).
+  9. (C) `outbox_stale` after 15 minutes, as in the other services.
+- **For the owner** (docs/PENDING.md, "Open after D-232"): what follows the 50 minutes, and whether to book again when Uber itself cancels.
+- **Independent review (general and security, before the commit):** one High (two couriers for one order when one key was sent twice), three Medium, five Low. All that belong to this change are fixed, each with a test that failed first; the order left waiting after 50 minutes is the owner's question.
+- **Files:** services/delivery-service, one assertion in infra/db/tests/26_delivery.sql, docs. No contract, migration, money, PIN or auth change, and no new dependency.
