@@ -51,13 +51,21 @@
     margin-top: 16px;
   }
 
-  .vp-imp__excel {
+  .vp-imp__other {
     margin: 0;
     font-size: 0.9375rem;
     line-height: 21px;
   }
 
   /* ---- 2. The columns ---- */
+  .vp-imp__sheet {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    max-width: 360px;
+    margin-top: 16px;
+  }
+
   .vp-imp-cols {
     gap: 0;
     padding: 0;

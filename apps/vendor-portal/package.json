@@ -22,7 +22,8 @@
     "@stylexjs/stylex": "0.19.2",
     "next": "16.4.6",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "read-excel-file": "9.3.28"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",
