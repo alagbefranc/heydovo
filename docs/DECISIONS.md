@@ -2862,6 +2862,24 @@ Cause of the failing runs: the Worker secret `ALERT_TO` was never set (docs/PEND
 - **Docs aligned under D-052:** docs/RLS_POLICIES.md, docs/THREAT_MODEL.md (boundary 22), docs/ALGORITHMS.md §22.
 - **Files:** services/catalogue-quotes-service, infra/db/migrations/0054_catalogue_imports.sql, infra/db/tests/54_catalogue_imports.sql, docs. No contract change, no new dependency, no new variable.
 
+### D-235 messaging-gateway erases a closed account's messages (2026-12-24)
+- **What:** D-119's other half, on messaging-gateway's side of D-230: on `user.closed` it asks user-service for the number, erases that number's messages and answers. Points marked (C) are Claude's and can be changed.
+- **Decision:**
+  1. It asks over `USER_SERVICE` (`MessagingErasureApi`), with the shared client, in place of the stand-in that always failed. Without the binding it still fails closed.
+  2. A number: erased and answered. No number: nothing to erase, answered the same. NOT_FOUND: nothing erased, no answer, an error in the log, not retried. No usable answer: nothing erased, no answer, retried. (C)
+  3. Its own check of the number's form is gone: the contract refuses everything it refused.
+  4. The deletes and the answer are one transaction, so a repeat, two at once, or a Worker that dies halfway erases once and answers the same.
+  5. A closing dated more than 5 minutes after the event was sent is refused: nothing asked, erased or answered, an error in the log, then the dead-letter queue (C). Compared with the sending time, not with now, since a later try would find the date gone by.
+  6. Five tries, 15 minutes, 1, 4 and 12 hours apart (about 17 hours), then the dead-letter queue (C). It was 15 minutes each, about an hour.
+  7. When the last try fails, one alert per event for staff, with the event's random id and nothing else (C). user-service's 7-day item stays as the second signal.
+  8. In a batch, texts go before closings (C): a closing can wait 9 seconds on user-service, and a text can be a PIN link.
+- **Known limits** (docs/PENDING.md, "Erasure and retention"): the closing time still comes from the event, so a wrong date in the past erases nothing and still answers; texts sent in the 24 hours after a closing can stay (D-120 item 3); closing and registering again resets that number's daily model budget.
+- **Not yet working end to end:** nothing sends `user.closed` yet (user-service's publisher), so nothing changes for anyone at this deploy.
+- **Deploy:** ops-monitor first, with the email for the new alert (its own pull request, as for D-226 and D-229); then user-service with D-230; then this. deploy-staging.yml now deploys messaging-gateway only once user-service has.
+- **Independent review (general and security, before the commit):** no Critical or High. Fixed: a closing dated in the future erased later messages; the tries ended after an hour and nobody was told for 7 days; the deploy order; a closing could hold up a text; two tests that proved less than they said. Left for the owner: the closing time and a strict answer from user-service (a contract change), and the daily budget above.
+- **Also fixed:** the database client had no error listener, so each closed connection was an unhandled error in the Worker; a webhook test failed when a random id held the digits it looks for.
+- **Files:** services/messaging-gateway, .github/workflows (deploy-staging.yml, ci.yml), docs (CONTRACTS, PENDING; THREAT_MODEL and ENV under D-052), one line in services/user-service/CLAUDE.md. No contract change, no migration, no new dependency.
+
 ### D-236 notification-service reads its inbox (2026-12-24)
 - **Who decided:** Claude, inside what was already decided (D-057, D-058, D-158 item 4, D-211, D-227) and the owner's "Make sure you Priotize dedup and loops please" (2026-12-23). Points marked (C) are Claude's and can be changed.
 - **Found:** five services already send to `heydovo-staging-notification-service`, and nothing read it: what they sent was lost after 4 days.

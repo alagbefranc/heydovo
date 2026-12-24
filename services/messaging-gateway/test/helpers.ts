@@ -29,6 +29,16 @@ const hexBytes = (hex: string) =>
 
 const PKCS8_ED25519 = "302e020100300506032b657004220420";
 
+/**
+ * A store or log lines as text to look for a secret in, without random ids: a UUID can hold any four
+ * digits by chance (`…-a686-4111709366ec` failed CI once), and so can a hash. Only those two exact
+ * shapes are taken out, and a hash only with a letter in it, so digits anywhere else stay.
+ */
+export const withoutIds = (value: unknown): string =>
+  JSON.stringify(value)
+    .replace(/\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/g, "<id>")
+    .replace(/\b(?=[0-9]*[a-f])[0-9a-f]{64}\b/g, "<hash>");
+
 /** The private half of test/fake-keys.ts's public key (or another seed: a forger's key). */
 export function signingKey(seedHex = FAKE_SIGNING_SEED_HEX): Promise<CryptoKey> {
   return crypto.subtle.importKey(
