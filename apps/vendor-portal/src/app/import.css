@@ -38,6 +38,16 @@
     outline: none;
   }
 
+  .vp-imp__notice {
+    border-radius: var(--vp-radius);
+    background: var(--color-canvas);
+  }
+
+  /* Its own grey is the page's. */
+  .vp-imp__notice--info .vp-notice > * {
+    background: transparent;
+  }
+
   /* Text is inline as Astryx draws it: a paragraph of its own under its heading. */
   .vp-imp .vp-card__body {
     display: block;
@@ -55,6 +65,42 @@
     margin: 0;
     font-size: 0.9375rem;
     line-height: 21px;
+  }
+
+  /* What is unfinished, one under the other: a line between them, and no box in the card. */
+  .vp-imp-open {
+    margin: 12px 0 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .vp-imp-open__one {
+    padding-block: 16px;
+    border-top: 1px solid var(--color-hairline);
+  }
+
+  .vp-imp-open__one:first-child {
+    border-top: 0;
+  }
+
+  .vp-imp-open__one:last-child {
+    padding-bottom: 0;
+  }
+
+  .vp-imp-open__about {
+    display: block;
+    margin-top: 4px;
+    font-size: 14px;
+    line-height: 20px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .vp-imp__unread {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
   }
 
   /* ---- 2. The columns ---- */
@@ -234,6 +280,15 @@
     font-weight: 400;
   }
 
+  /* A word and the one answer to it: on one line, or under it on a phone. */
+  .vp-imp-word {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 16px;
+    margin-top: 4px;
+  }
+
   .vp-imp-form {
     gap: 0;
     margin-top: 8px;
@@ -273,6 +328,20 @@
     padding-inline: 12px;
   }
 
+  /*
+   * Throwing a list away stands apart from the button it is beside. Under it, on a phone, or alone in
+   * its row, it starts where the row does.
+   */
+  .vp-imp-open__one .vp-imp__away:not(:first-child) {
+    margin-left: auto;
+  }
+
+  @media (min-width: 768px) {
+    .vp-imp__away:not(:first-child) {
+      margin-left: auto;
+    }
+  }
+
   /* The check can be long: what it leads to stays in reach, over the phone's own bar. */
   .vp-imp__do--bar {
     position: sticky;
@@ -306,6 +375,7 @@
 
   .vp-imp__count {
     margin: 0;
+    overflow-wrap: anywhere;
     font-variant-numeric: tabular-nums;
   }
 

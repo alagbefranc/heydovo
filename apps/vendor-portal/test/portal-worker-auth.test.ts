@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { MAX_CSV_BYTES } from "../src/lib/import-publish";
+import { MAX_ROWS_BYTES } from "../src/lib/import-limits";
 import {
   type PortalEnv,
   type RateLimit,
@@ -216,26 +216,25 @@ describe("H1: rate limits on /auth/*", () => {
     expect(gatewayCalls).toBe(2);
   });
 
-  it("takes a batch of items, and no more, on the list's own route", async () => {
+  it("takes a call full of an import's rows, and no more", async () => {
     const session = `${COOKIES.access}=${token("aal2", "s-1")}; ${rt("rt-1")}`;
-    const bulk = "/api/catalogue-quotes-service/bulkUpload";
-    // The largest one the page makes: its file as base64, in the JSON around it.
-    const batch = {
-      locationId: "0190c5a0-0000-7000-8000-0000000000a1",
-      format: "csv",
-      contentBase64: "A".repeat(Math.ceil(MAX_CSV_BYTES / 3) * 4),
-      idempotencyKey: "0190c5a0-0000-7000-8000-0000000000a2",
-    };
-    expect((await post(bulk, batch, session)).status).toBe(200);
-    expect((await post(bulk, "A".repeat(256 * 1024 + 1), session)).status).toBe(400);
+    const rows = "/api/catalogue-quotes-service/addImportRows";
+    expect((await post(rows, "A".repeat(MAX_ROWS_BYTES), session)).status).toBe(200);
+    expect((await post(rows, "A".repeat(MAX_ROWS_BYTES + 1), session)).status).toBe(400);
     expect(gatewayCalls).toBe(1);
+    // The import's other calls are small ones.
+    const save = "/api/catalogue-quotes-service/saveImportItem";
+    expect((await post(save, "A".repeat(16 * 1024 + 1), session)).status).toBe(400);
   });
 
-  it("does not take a long list's batches from the sign-in's per-IP budget", async () => {
+  it("does not take a long list's calls from the sign-in's per-IP budget", async () => {
     env.VP_AUTH_IP_LIMIT = new Limiter(0);
     const session = `${COOKIES.access}=${token("aal2", "s-1")}; ${rt("rt-1")}`;
-    const res = await post("/api/catalogue-quotes-service/bulkUpload", {}, session);
-    expect(res.status).toBe(200);
+    const of = (method: string) => post(`/api/catalogue-quotes-service/${method}`, {}, session);
+    for (const method of [
+      ...["startImport", "addImportRows", "getImport", "saveImportItem", "publishImport"],
+    ])
+      expect((await of(method)).status).toBe(200);
   });
 
   it("refuses a declared body over the cap without reading it (review M1: cookies are not verified here)", async () => {

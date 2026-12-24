@@ -5,7 +5,8 @@
  */
 import type { Lang } from "./i18n";
 import { fill } from "./i18n";
-import { type Problem, short } from "./import-items";
+import { short } from "./import-items";
+import type { Problem } from "./import-sort";
 import { money } from "./orders";
 
 const NBSP = "\u00a0";
@@ -39,6 +40,39 @@ const en = {
   file_tooManyColumns:
     "That list has more than 100 columns. Keep the ones you need, then choose it again.",
   file_unread: "We couldn't open that file. Try again.",
+  file_tooManyOpen:
+    "You have too many unfinished lists. Finish one or throw it away, then choose your file again.",
+  // Lists the store has not finished
+  openTitle: "Unfinished lists",
+  openBody: "Carry on with one from any device. What's saved already isn't added again.",
+  openStarted: "Started {when}",
+  openAt: "For {place}",
+  openNeeds: "Needs you: {n}",
+  openReady: "Ready: {n}",
+  openSaved: "Saved: {n}",
+  openUntil: "Kept until {date}",
+  openEmpty: "Nothing came through. Throw it away, and choose your file again.",
+  openEmpties: "{n} lists with nothing in them",
+  openEmptiesBody: "Nothing came through. Throw them away, and choose your files again.",
+  openFailed: "We couldn't check if you have an unfinished list.",
+  openGo: "Carry on with the list started {when}",
+  gone: "That list isn't there any more. It was finished, thrown away or kept past its month.",
+  throwAway: "Throw away",
+  throwName: "Throw away the list started {when}",
+  throwThis: "Throw this list away",
+  throwRest: "Throw the rest away",
+  throwTitle: "Throw this list away?",
+  throwBody: "What isn't saved yet goes, on every device. What's on your store's list stays.",
+  throwYes: "Throw it away",
+  throwEmpties: "Throw all {n} away",
+  throwEmptiesTitle: "Throw these {n} lists away?",
+  throwEmptiesBody: "They have no items, so nothing is lost. They go on every device.",
+  throwEmptiesYes: "Throw them away",
+  throwEmptiesNo: "Keep them",
+  throwEmptiesFailed: "We couldn't throw them all away. Try again.",
+  throwNo: "Keep it",
+  throwFailed: "We couldn't throw it away. Try again.",
+  thrown: "Thrown away.",
   // 2. The columns
   matchTitle: "What is in each column?",
   matchOne: "We found 1 item. Check what we matched, and change what isn't right.",
@@ -72,10 +106,15 @@ const en = {
   toCheck: "Check the items",
   comparing: "Comparing with your list",
   compareFailed: "We couldn't read your list to compare. Try again.",
+  sending: "Bringing in your items: {n} of {total}",
+  sendFailed: "Some of your items didn't come through. Try again: none of them comes in twice.",
   back: "Back",
   // 3. The check
   checkTitle: "Check your items",
-  checkBody: "Nothing is saved until you publish, and then only what's ready.",
+  checkBody: "Nothing goes on your store's list until you publish, and then only what's ready.",
+  checkKept: "You can leave and carry on later, here or on another device, until {date}.",
+  checkFor: "For {place}.",
+  changed: "This list changed on another device or tab. Check it once more, then publish.",
   needsTitle: "Needs you",
   needsBody: "Settle these or leave them out. The others don't have to wait for them.",
   needsDone: "All settled.",
@@ -85,14 +124,24 @@ const en = {
   outBadge: "Left out",
   leaveOut: "Leave out",
   leaveOutName: "Leave out {name}",
-  leaveAll: "Leave all of these out",
   putBack: "Put back",
   putBackName: "Put back {name}",
   itsNew: "It's another one",
   itsSame: "It's the same one",
+  priceRight: "The price is right",
+  priceRightName: "The price is right: {name}",
+  pricesRight: "These {n} high prices are right",
+  pricesKept: "Keeping your prices: {n} of {total}",
+  itemFailed: "We couldn't save that. Try again.",
+  wordsTitle: "Words to check",
+  wordsBody:
+    "We don't list age-restricted goods, and these items use a word for them. Change the word, or tell us it's a mistake.",
+  wordsKept: "We keep a record of who says a word is a mistake.",
+  mistake: "This word is a mistake",
+  mistakeName: "This word is a mistake: “{word}” in {name}",
   editName: "Edit {name}",
   done: "Done",
-  row: "Row {n}",
+  noName: "Item with no name",
   p_name: "It has no name.",
   p_nameLong: "The name is too long. 120 characters at most.",
   p_price: "We can't tell the price from “{said}”.",
@@ -101,16 +150,20 @@ const en = {
   p_brand: "The brand is too long. 80 characters at most.",
   p_description: "The description is too long. 1,000 characters at most.",
   p_tax: "Choose what kind of item it is, so the right tax is charged.",
-  p_many: "Your list has this one more than once, at different prices. Change it there.",
   p_twice:
     "Your file has it again, at {price}. Leave one of them out, or give each its own size or brand.",
+  p_twiceNone: "Your file has it again. Leave one of them out, or give each its own size or brand.",
+  p_unusual: "{price} looks high. Is that right?",
+  p_unusualWas: "You sell it at {was} now, and this says {price}. Is that right?",
   p_sale:
     "It's on sale at {price}. The new price has to be higher, or end the sale on your list first.",
   p_alike: "You already sell {name}, size {size}. Is this another one?",
   p_alikeNone: "You already sell {name}, with no size. Is this another one?",
   p_which:
     "Your list has {name} at {price}, and your file has it in more than one brand. Is this the one on your list?",
+  p_whichMany: "Your list has {name} more than once. Is this the one at {price}?",
   p_whichBrand: "Your list has this one from {brand}, at {price}. Is it the same one?",
+  p_word: "It says “{word}”.",
   p_refused: "We couldn't take this one as it is. Change it, or leave it out.",
   newPrice: "New price",
   sameTitle: "Already on your list",
@@ -123,6 +176,9 @@ const en = {
   showAgainName: "Show again: {name}",
   showAll: "Show all of these again",
   shownBadge: "Shown again",
+  blankOne: "1 row has no name and no price, so it isn't here: row {rows}.",
+  blankMany: "{n} rows have no name and no price, so they aren't here: rows {rows}.",
+  blankMore: "{rows} and more",
   cleanedTitle: "Without their sign",
   cleanedWas: "In your file: “{was}”",
   cleanedOne:
@@ -132,22 +188,18 @@ const en = {
   publishOne: "Publish {n} item",
   publishMany: "Publish {n} items",
   allSame: "Everything in this file is already on your list.",
+  finish: "Finish this list",
   toColumns: "Change the columns",
   otherFile: "Choose another file",
   // Saving
   savingTitle: "Saving your items",
   savingCount: "{n} of {total} saved",
-  savingBody: "Keep this page open.",
-  savingSlow: "Keep this page open. New prices go a few at a time, so this many take some minutes.",
+  savingBody: "Keep this page open. If it closes, you can carry on with this list later.",
   pausedTitle: "{n} of {total} are saved",
   pausedUnsure:
     "We couldn't confirm the last ones. Carry on: what's on your list by now isn't added again.",
-  pausedAway:
-    "You left before the rest were saved. Carry on: what's on your list by now isn't added again.",
-  pausedBusy: "Another tab is saving a list for this store. Let it finish, then carry on here.",
-  pausedFull:
-    "This browser has no room to keep your list while it saves, so we stopped before sending more. Split your file, or use another browser. What's on your list by now isn't added again.",
   carryOn: "Carry on",
+  toCheckAgain: "Back to the check",
   savedTitle: "Saved",
   unsureTitle: "Not confirmed yet",
   unsavedTitle: "Not saved yet",
@@ -161,6 +213,8 @@ const en = {
   doneShown: "Shown again",
   doneSame: "Already on your list",
   doneOut: "Left out",
+  hiddenOne: "1 item is still hidden: we couldn't show it again. Show it from your list.",
+  hiddenMany: "{n} items are still hidden: we couldn't show them again. Show them from your list.",
   leftOne: "1 item still needs you",
   leftMany: "{n} items still need you",
   leftGo: "Look at them",
@@ -197,6 +251,41 @@ const fr: ImportText = {
   file_tooManyColumns:
     "Cette liste a plus de 100 colonnes. Gardez celles qu'il vous faut, puis choisissez-la de nouveau.",
   file_unread: "Nous n'avons pas pu ouvrir ce fichier. Réessayez.",
+  file_tooManyOpen:
+    "Vous avez trop de listes non terminées. Terminez-en une ou jetez-la, puis choisissez de nouveau votre fichier.",
+  openTitle: "Listes non terminées",
+  openBody:
+    "Reprenez-en une depuis n'importe quel appareil. Ce qui est enregistré n'est pas ajouté de nouveau.",
+  openStarted: "Commencée le {when}",
+  openAt: "Pour {place}",
+  openNeeds: `À régler${NBSP}: {n}`,
+  openReady: `Prêts${NBSP}: {n}`,
+  openSaved: `Enregistrés${NBSP}: {n}`,
+  openUntil: "Gardée jusqu'au {date}",
+  openEmpty: "Rien n'est arrivé. Jetez-la, puis choisissez de nouveau votre fichier.",
+  openEmpties: "{n} listes sans aucun article",
+  openEmptiesBody: "Rien n'est arrivé. Jetez-les, puis choisissez de nouveau vos fichiers.",
+  openFailed: "Nous n'avons pas pu vérifier si vous avez une liste non terminée.",
+  openGo: "Continuer la liste commencée le {when}",
+  gone: "Cette liste n'est plus là. Elle a été terminée, jetée ou gardée plus d'un mois.",
+  throwAway: "Jeter",
+  throwName: "Jeter la liste commencée le {when}",
+  throwThis: "Jeter cette liste",
+  throwRest: "Jeter le reste",
+  throwTitle: `Jeter cette liste${NBSP}?`,
+  throwBody:
+    "Ce qui n'est pas encore enregistré disparaît, sur tous vos appareils. Ce qui est dans la liste de votre commerce y reste.",
+  throwYes: "Jeter la liste",
+  throwEmpties: "Jeter les {n} listes",
+  throwEmptiesTitle: `Jeter ces {n} listes${NBSP}?`,
+  throwEmptiesBody:
+    "Elles n'ont aucun article, alors rien n'est perdu. Elles disparaissent de tous les appareils.",
+  throwEmptiesYes: "Jeter les listes",
+  throwEmptiesNo: "Les garder",
+  throwEmptiesFailed: "Nous n'avons pas pu toutes les jeter. Réessayez.",
+  throwNo: "La garder",
+  throwFailed: "Nous n'avons pas pu la jeter. Réessayez.",
+  thrown: "C'est jeté.",
   matchTitle: `Que contient chaque colonne${NBSP}?`,
   matchOne:
     "Nous avons trouvé 1 article. Vérifiez ce que nous avons associé et changez ce qui n'est pas juste.",
@@ -231,9 +320,17 @@ const fr: ImportText = {
   toCheck: "Vérifier les articles",
   comparing: "Comparaison avec votre liste",
   compareFailed: "Nous n'avons pas pu lire votre liste pour comparer. Réessayez.",
+  sending: `Arrivée de vos articles${NBSP}: {n} sur {total}`,
+  sendFailed: `Certains articles ne sont pas arrivés. Réessayez${NBSP}: aucun n'arrive deux fois.`,
   back: "Retour",
   checkTitle: "Vérifiez vos articles",
-  checkBody: "Rien n'est enregistré avant la publication, et alors seulement ce qui est prêt.",
+  checkBody:
+    "Rien ne va dans la liste de votre commerce avant la publication, et alors seulement ce qui est prêt.",
+  checkKept:
+    "Vous pouvez partir et continuer plus tard, ici ou sur un autre appareil, jusqu'au {date}.",
+  checkFor: "Pour {place}.",
+  changed:
+    "Cette liste a changé sur un autre appareil ou dans un autre onglet. Vérifiez-la encore une fois, puis publiez.",
   needsTitle: "À régler",
   needsBody: "Réglez-les ou laissez-les de côté. Les autres n'ont pas à les attendre.",
   needsDone: "Tout est réglé.",
@@ -243,14 +340,24 @@ const fr: ImportText = {
   outBadge: "Laissé de côté",
   leaveOut: "Laisser de côté",
   leaveOutName: `Laisser de côté${NBSP}: {name}`,
-  leaveAll: "Laisser tous ceux-ci de côté",
   putBack: "Remettre",
   putBackName: "Remettre {name}",
   itsNew: "C'en est un autre",
   itsSame: "C'est le même",
+  priceRight: "Le prix est juste",
+  priceRightName: `Le prix est juste${NBSP}: {name}`,
+  pricesRight: "Ces {n} prix élevés sont justes",
+  pricesKept: `Nous gardons vos prix${NBSP}: {n} sur {total}`,
+  itemFailed: "Nous n'avons pas pu enregistrer cela. Réessayez.",
+  wordsTitle: "Mots à vérifier",
+  wordsBody:
+    "Nous n'affichons pas de produits réservés aux personnes majeures, et ces articles contiennent un mot qui en désigne. Changez le mot, ou dites-nous que c'est une erreur.",
+  wordsKept: "Nous notons qui dit qu'un mot est une erreur.",
+  mistake: "Ce mot est une erreur",
+  mistakeName: `Ce mot est une erreur${NBSP}: «${NBSP}{word}${NBSP}» dans {name}`,
   editName: "Modifier {name}",
   done: "OK",
-  row: "Ligne {n}",
+  noName: "Article sans nom",
   p_name: "Il n'a pas de nom.",
   p_nameLong: "Le nom est trop long. 120 caractères au plus.",
   p_price: `Nous ne pouvons pas lire le prix dans «${NBSP}{said}${NBSP}».`,
@@ -259,15 +366,20 @@ const fr: ImportText = {
   p_brand: "La marque est trop longue. 80 caractères au plus.",
   p_description: `La description est trop longue. 1${NBSP}000 caractères au plus.`,
   p_tax: "Choisissez le genre d'article, pour que la bonne taxe soit facturée.",
-  p_many: "Votre liste l'a plus d'une fois, à des prix différents. Changez-le là-bas.",
   p_twice:
     "Votre fichier l'a encore, à {price}. Laissez l'un des deux de côté, ou donnez à chacun son format ou sa marque.",
+  p_twiceNone:
+    "Votre fichier l'a encore. Laissez l'un des deux de côté, ou donnez à chacun son format ou sa marque.",
+  p_unusual: `{price} semble élevé. Est-ce juste${NBSP}?`,
+  p_unusualWas: `Vous le vendez {was} en ce moment, et ceci dit {price}. Est-ce juste${NBSP}?`,
   p_sale:
     "Il est en solde à {price}. Le nouveau prix doit être plus haut, ou mettez d'abord fin au solde dans votre liste.",
   p_alike: `Vous vendez déjà {name}, format {size}. En est-ce un autre${NBSP}?`,
   p_alikeNone: `Vous vendez déjà {name}, sans format. En est-ce un autre${NBSP}?`,
   p_which: `Votre liste a {name} à {price}, et votre fichier l'a en plus d'une marque. Est-ce celui de votre liste${NBSP}?`,
+  p_whichMany: `Votre liste a {name} plus d'une fois. Est-ce celui à {price}${NBSP}?`,
   p_whichBrand: `Votre liste a celui de la marque {brand}, à {price}. Est-ce le même${NBSP}?`,
+  p_word: `Il contient «${NBSP}{word}${NBSP}».`,
   p_refused: "Nous n'avons pas pu prendre celui-ci tel quel. Changez-le, ou laissez-le de côté.",
   newPrice: "Nouveau prix",
   sameTitle: "Déjà dans votre liste",
@@ -281,6 +393,9 @@ const fr: ImportText = {
   showAgainName: `Afficher de nouveau${NBSP}: {name}`,
   showAll: "Afficher tous ceux-ci de nouveau",
   shownBadge: "De nouveau affiché",
+  blankOne: `1 ligne n'a ni nom ni prix, alors elle n'est pas ici${NBSP}: la ligne {rows}.`,
+  blankMany: `{n} lignes n'ont ni nom ni prix, alors elles ne sont pas ici${NBSP}: les lignes {rows}.`,
+  blankMore: "{rows} et d'autres",
   cleanedTitle: "Sans leur signe",
   cleanedWas: `Dans votre fichier${NBSP}: «${NBSP}{was}${NBSP}»`,
   cleanedOne:
@@ -290,21 +405,17 @@ const fr: ImportText = {
   publishOne: "Publier {n} article",
   publishMany: "Publier {n} articles",
   allSame: "Tout ce que contient ce fichier est déjà dans votre liste.",
+  finish: "Terminer cette liste",
   toColumns: "Changer les colonnes",
   otherFile: "Choisir un autre fichier",
   savingTitle: "Enregistrement de vos articles",
   savingCount: "{n} sur {total} enregistrés",
-  savingBody: "Gardez cette page ouverte.",
-  savingSlow:
-    "Gardez cette page ouverte. Les nouveaux prix passent quelques-uns à la fois, alors il faut quelques minutes pour en changer autant.",
+  savingBody:
+    "Gardez cette page ouverte. Si elle se ferme, vous pourrez continuer cette liste plus tard.",
   pausedTitle: "{n} sur {total} sont enregistrés",
   pausedUnsure: `Nous n'avons pas pu confirmer les derniers. Continuez${NBSP}: ce qui est déjà dans votre liste n'est pas ajouté de nouveau.`,
-  pausedAway: `Vous avez quitté la page avant que le reste soit enregistré. Continuez${NBSP}: ce qui est déjà dans votre liste n'est pas ajouté de nouveau.`,
-  pausedBusy:
-    "Un autre onglet enregistre une liste pour ce commerce. Laissez-le finir, puis continuez ici.",
-  pausedFull:
-    "Ce navigateur n'a pas la place de garder votre liste pendant l'enregistrement, alors nous avons arrêté avant d'en envoyer plus. Divisez votre fichier ou prenez un autre navigateur. Ce qui est déjà dans votre liste n'est pas ajouté de nouveau.",
   carryOn: "Continuer",
+  toCheckAgain: "Retour à la vérification",
   savedTitle: "Enregistrés",
   unsureTitle: "Pas encore confirmés",
   unsavedTitle: "Pas encore enregistrés",
@@ -317,6 +428,10 @@ const fr: ImportText = {
   doneShown: "De nouveau affichés",
   doneSame: "Déjà dans votre liste",
   doneOut: "Laissés de côté",
+  hiddenOne:
+    "1 article est encore masqué, car nous n'avons pas pu l'afficher de nouveau. Affichez-le depuis votre liste.",
+  hiddenMany:
+    "{n} articles sont encore masqués, car nous n'avons pas pu les afficher de nouveau. Affichez-les depuis votre liste.",
   leftOne: "1 article reste à régler",
   leftMany: "{n} articles restent à régler",
   leftGo: "Les voir",
@@ -329,7 +444,7 @@ export const IMPORT_TEXT: Readonly<Record<Lang, ImportText>> = { en, fr };
 const number = (lang: Lang, n: number): string =>
   new Intl.NumberFormat(lang === "fr" ? "fr-CA" : "en-CA").format(n);
 
-type Counted = "match" | "unused" | "cleaned" | "publish" | "done" | "left";
+type Counted = "match" | "unused" | "cleaned" | "publish" | "done" | "left" | "hidden" | "blank";
 
 /** A sentence with its count, one or many as the language has it (French: none is one). */
 export function countText(lang: Lang, key: Counted, n: number): string {
@@ -337,10 +452,25 @@ export function countText(lang: Lang, key: Counted, n: number): string {
   return fill(IMPORT_TEXT[lang][`${key}${isOne ? "One" : "Many"}`], { n: number(lang, n) });
 }
 
+/** A day, on this device's clock: "January 23". */
+export const dayText = (at: string, lang: Lang): string =>
+  new Intl.DateTimeFormat(lang === "fr" ? "fr-CA" : "en-CA", {
+    month: "long",
+    day: "numeric",
+  }).format(Date.parse(at));
+
+/** Rows of the file, by their numbers there; the first few of many. */
+export function blankText(lang: Lang, rows: readonly number[]): string {
+  const [some, all] = [rows.slice(0, 10).join(", "), countText(lang, "blank", rows.length)];
+  return fill(all, {
+    rows: rows.length > 10 ? fill(IMPORT_TEXT[lang].blankMore, { rows: some }) : some,
+  });
+}
+
 /** "120 of 240", in the sentence that says so. */
 export const partText = (
   lang: Lang,
-  key: "savingCount" | "pausedTitle",
+  key: "savingCount" | "pausedTitle" | "sending" | "pricesKept",
   n: number,
   total: number,
 ): string => fill(IMPORT_TEXT[lang][key], { n: number(lang, n), total: number(lang, total) });
@@ -352,26 +482,35 @@ export const columnName = (lang: Lang, name: string, at: number): string =>
 /** What to settle about an item, with what the file or the store's list says. */
 export function problemText(
   lang: Lang,
-  problem: Problem,
-  item: { name: string; said: string },
+  problem: Exclude<Problem, { kind: "word" }>,
+  item: { name: string; said: string; cents: number | undefined },
 ): string {
   const t = IMPORT_TEXT[lang];
   const [name, said] = [short(item.name), short(item.said)];
   switch (problem.kind) {
     case "price":
       return said === "" ? t.p_priceNone : fill(t.p_price, { said });
+    case "unusual": {
+      const price = money(item.cents ?? 0, lang);
+      return problem.was === undefined
+        ? fill(t.p_unusual, { price })
+        : fill(t.p_unusualWas, { price, was: money(problem.was, lang) });
+    }
     case "twice":
+      return problem.cents === undefined
+        ? t.p_twiceNone
+        : fill(t.p_twice, { price: money(problem.cents, lang) });
     case "sale":
-      return fill(t[`p_${problem.kind}`], { price: money(problem.cents, lang) });
+      return fill(t.p_sale, { price: money(problem.cents, lang) });
     case "alike":
       return problem.size === undefined
         ? fill(t.p_alikeNone, { name })
         : fill(t.p_alike, { name, size: short(problem.size) });
     case "which": {
       const price = money(problem.cents, lang);
-      return problem.brand === undefined
-        ? fill(t.p_which, { name, price })
-        : fill(t.p_whichBrand, { brand: short(problem.brand), price });
+      return problem.brand !== undefined
+        ? fill(t.p_whichBrand, { brand: short(problem.brand), price })
+        : fill(problem.isMany ? t.p_whichMany : t.p_which, { name, price });
     }
     default:
       return t[`p_${problem.kind}`];
