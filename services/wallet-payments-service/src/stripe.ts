@@ -154,18 +154,23 @@ export interface Stripe {
   /**
    * Accounts v2, recipient configuration, Express dashboard (the recommended setup, PENDING). The
    * platform carries the account's losses and Stripe's fees (the owner, 2026-12-04); Stripe needs
-   * the owner's contact email for that.
+   * the owner's contact email for that. `timeoutMs` instead of the usual 10 seconds.
    */
   createRecipientAccount(input: {
     vendorId: string;
     contactEmail: string;
     idempotencyKey: string;
+    timeoutMs?: number | undefined;
   }): Promise<{ id: string }>;
-  /** The onboarding link for a recipient account. */
+  /**
+   * An onboarding link for a recipient account: a new one each time (it opens once and ends within
+   * minutes), so it carries no idempotency key. Only on Stripe's own hosts.
+   */
   createAccountLink(input: {
     accountId: string;
     refreshUrl: string;
     returnUrl: string;
+    timeoutMs?: number | undefined;
   }): Promise<{ url: string; expiresAt: number }>;
   /**
    * Stages evidence on a dispute without submitting it (`submit=false`): Stripe takes evidence

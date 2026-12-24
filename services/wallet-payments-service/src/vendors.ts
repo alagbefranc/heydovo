@@ -222,10 +222,27 @@ export async function listVendorPayouts(
 }
 
 /**
+ * The caller gives a write 10 seconds (packages/sdk). No call to another service or to Stripe runs
+ * past 8, so 2 are left for this service's own database.
+ */
+const ONBOARDING_MS = 8_000;
+/** What each of its two calls to Stripe may take, never more than what is left of that. */
+const ONBOARDING_STRIPE_MS = 4_000;
+
+/**
  * The payout account (Accounts v2, a recipient with the Express dashboard; PENDING recommended
  * setup). Owner only, with a 2FA in the last 10 minutes, checked here again (D-036). Answers
  * Stripe's hosted onboarding link: the embedded onboarding needs an account session's client
  * secret, which the contract does not carry yet (docs/overnight/step-12-decisions.md).
+ *
+ * D-248: first the keyed write, which leaves the store with its one account (made at Stripe, with
+ * the owner's email from vendor-service, only when the store has none), then the link, for the
+ * account in the store's own row: of two first presses at once one row stays, whatever each was
+ * answered. A press Stripe did not answer in time leaves nothing here, and the next one finds the
+ * same account at Stripe, by its key (Stripe keeps it 30 days).
+ * The link opens the store's payout account, so it is kept nowhere: the stored answer holds none,
+ * and what is stored is never answered (one stored before D-248 held a link), so a repeat of the
+ * key gets a new link.
  */
 export async function createConnectOnboardingLink(
   deps: Deps,
@@ -238,53 +255,79 @@ export async function createConnectOnboardingLink(
   const at = Date.parse(input.twoFactorAt);
   if (!Number.isFinite(at) || at > deps.now() + 60_000 || deps.now() - at > 10 * 60_000)
     throw refuse("TWO_FACTOR_REQUIRED");
-  const payoutEmail = deps.payoutEmail;
-  if (payoutEmail === undefined) {
-    deps.logger(correlationId).warn("connect_onboarding_unavailable", {
-      reason:
-        "no contact email source: vendor-service's contact method is not built (docs/PENDING.md)",
-    });
-    throw refuse("UNAVAILABLE");
-  }
-  return keyedWrite(deps, {
+  // The flag (PAYOUT_SETUP_ENABLED): off, nobody is asked and nothing is made.
+  if (!deps.payoutSetup) throw refuse("UNAVAILABLE");
+  const { vendorId } = actor;
+  const log = deps.logger(correlationId);
+  const answerBy = deps.now() + ONBOARDING_MS;
+  /** One call to Stripe in the time left. Its failure is logged in Stripe's short code alone. */
+  const askStripe = async <T>(failed: string, call: (timeoutMs: number) => Promise<T>) => {
+    const timeoutMs = Math.min(ONBOARDING_STRIPE_MS, answerBy - deps.now());
+    if (timeoutMs <= 0) {
+      log.warn("connect_onboarding_out_of_time");
+      throw refuse("UNAVAILABLE");
+    }
+    try {
+      return await call(timeoutMs);
+    } catch (error) {
+      const reason = error instanceof StripeError ? (error.stripeCode ?? null) : null;
+      // Stripe holds this store's key for other details: an account was made, its answer was lost,
+      // then the owner's email changed. No press gets through until Stripe forgets the key.
+      if (reason === "idempotency_error") log.error("connect_account_key_taken", { reason });
+      else
+        log.warn(failed, {
+          failure: error instanceof StripeError ? error.failure : "error",
+          reason,
+        });
+      throw refuse("UNAVAILABLE");
+    }
+  };
+  const accountOf = () => deps.store.tx(SYSTEM, (tx) => tx.connectAccount(vendorId));
+
+  await keyedWrite(deps, {
     method: "createConnectOnboardingLink",
     input: { ...input },
     prepare: async () => {
-      const existing = await deps.store.tx(SYSTEM, (tx) => tx.connectAccount(actor.vendorId));
-      try {
-        const accountId =
-          existing ??
-          (
-            await deps.stripe.createRecipientAccount({
-              vendorId: actor.vendorId,
-              contactEmail: await payoutEmail(actor.vendorId),
-              idempotencyKey: `wallet:connect:${actor.vendorId}`,
-            })
-          ).id;
-        const link = await deps.stripe.createAccountLink({
-          accountId,
-          refreshUrl: `${deps.urls.vendorPortal}/settings/payouts?refresh=1`,
-          returnUrl: `${deps.urls.vendorPortal}/settings/payouts?done=1`,
-        });
-        return { accountId, fresh: existing === undefined, link };
-      } catch (error) {
-        if (error instanceof StripeError) throw refuse("UNAVAILABLE");
-        throw error;
-      }
+      const known = await accountOf();
+      if (known !== undefined) return known;
+      const contactEmail = await deps.payoutEmail(vendorId, correlationId);
+      const made = await askStripe("connect_account_failed", (timeoutMs) =>
+        deps.stripe.createRecipientAccount({
+          vendorId,
+          contactEmail,
+          idempotencyKey: `wallet:connect:${vendorId}`,
+          timeoutMs,
+        }),
+      );
+      return made.id;
     },
-    work: async (tx, p) => {
-      if (p.fresh) {
-        await tx.insertConnectAccount(actor.vendorId, p.accountId);
+    work: async (tx, accountId) => {
+      // One press at a time: the first to write the row is the one that tells the owner.
+      await tx.lockKey("connect", vendorId);
+      if ((await tx.connectAccount(vendorId)) === undefined) {
+        await tx.insertConnectAccount(vendorId, accountId);
         // Every payout account change emails the owner (answer 3, 2026-11-30).
         await emit(tx, deps.now, walletPaymentsEvents["payout_account.changed"], {
-          data: { vendorId: actor.vendorId, changedAt: new Date(deps.now()).toISOString() },
+          data: { vendorId, changedAt: new Date(deps.now()).toISOString() },
           correlationId,
-          idempotencyKey: `payout_account.changed:${actor.vendorId}:${p.accountId}`,
+          idempotencyKey: `payout_account.changed:${vendorId}:${accountId}`,
         });
       }
-      return { url: p.link.url, expiresAt: new Date(p.link.expiresAt).toISOString() };
+      return { ok: true as const };
     },
   });
+
+  const accountId = await accountOf();
+  if (accountId === undefined) throw new Error("a payout account's key without its row");
+  const link = await askStripe("connect_link_failed", (timeoutMs) =>
+    deps.stripe.createAccountLink({
+      accountId,
+      refreshUrl: `${deps.urls.vendorPortal}/settings/payouts?refresh=1`,
+      returnUrl: `${deps.urls.vendorPortal}/settings/payouts?done=1`,
+      timeoutMs,
+    }),
+  );
+  return { url: link.url, expiresAt: new Date(link.expiresAt).toISOString() };
 }
 
 /**

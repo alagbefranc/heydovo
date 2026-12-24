@@ -21,7 +21,7 @@ import { DAILY_CRON } from "./privacy";
 const FREEZE_LANE = "-wallet-payments-service-from-auth-security";
 import { publish } from "./publisher";
 import { stripeOverFetch } from "./stripe-fetch";
-import { vendorTimezoneFrom } from "./vendor-service";
+import { payoutEmailFrom, vendorTimezoneFrom } from "./vendor-service";
 import { handleStripeWebhook } from "./webhook";
 import type { WebhookSecrets } from "./webhook";
 
@@ -78,10 +78,12 @@ function build(env: Env): Built {
       env.VENDOR_SERVICE as unknown as RpcStub | undefined,
       logger,
     ),
+    payoutEmail: payoutEmailFrom(env.VENDOR_SERVICE as unknown as RpcStub | undefined, logger),
     now: () => Date.now(),
     logger,
     urls: { securePages: config.SECURE_PAGES_URL, vendorPortal: config.VENDOR_PORTAL_URL },
     payLinkMode: config.PAY_LINK_MODE,
+    payoutSetup: config.PAYOUT_SETUP_ENABLED === "true",
     livemode: config.ENVIRONMENT === "prod",
   };
   const built: Built = {

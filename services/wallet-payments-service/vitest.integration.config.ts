@@ -10,11 +10,14 @@ import type { Integration } from "./test/integration/global-setup";
  * test/integration (D-126): the wallet's own code against the real stack
  * (test/integration/global-setup.ts): Postgres with every migration (as `svc_wallet_app`),
  * auth-security-service's real Worker behind the wallet's real AUTH_SECURITY binding (as
- * `svc_auth_app`), vendor-service's behind its VENDOR_SERVICE binding (as `svc_vendor_app`), the
- * wallet's own bundle (WALLET_IT), and Stripe's TEST mode over the network. Nothing is faked.
+ * `svc_auth_app`), vendor-service's behind its VENDOR_SERVICE binding (as `svc_vendor_app`, with
+ * Supabase Auth for its owners' emails: its outbound fetch does only what Supabase's gateway does,
+ * as in vendor-service's own real tests, and refuses anything else), the wallet's own bundle (WALLET_IT), and Stripe's TEST mode over the network. Nothing is faked.
  * Without Docker the tests are skipped with the reason, and without a Stripe test key the Stripe
  * suite alone (in CI they fail). Run with `pnpm test:integration` (not part of `pnpm test`).
  */
+const SUPABASE_URL = "https://auth.supabase.test";
+
 export default defineConfig({
   plugins: [
     cloudflareTest(({ inject }) => {
@@ -81,8 +84,31 @@ export default defineConfig({
               modulesRoot: dirname(it.vendorScript),
               compatibilityDate: "2026-11-01",
               compatibilityFlags: ["nodejs_compat"],
-              bindings: { SERVICE_NAME: "vendor-service", ENVIRONMENT: "local", LOG_LEVEL: "info" },
+              bindings: {
+                SERVICE_NAME: "vendor-service",
+                ENVIRONMENT: "local",
+                LOG_LEVEL: "info",
+                SUPABASE_URL,
+                SUPABASE_SECRET_KEY: it.supabaseKey,
+              },
               hyperdrives: { HYPERDRIVE: it.vendorDb },
+              // The `/auth/v1` prefix off, the `sb_secret_` key turned into the service-role token.
+              outboundService: (request: Request) => {
+                const url = new URL(request.url);
+                if (
+                  url.origin !== SUPABASE_URL ||
+                  !url.pathname.startsWith("/auth/v1/") ||
+                  request.method !== "GET" ||
+                  request.headers.get("apikey") !== it.supabaseKey ||
+                  request.headers.get("authorization") !== `Bearer ${it.supabaseKey}`
+                ) {
+                  return new Response("outbound blocked in tests", { status: 599 });
+                }
+                return fetch(
+                  `${it.supabaseOrigin}${url.pathname.slice("/auth/v1".length)}${url.search}`,
+                  { headers: { authorization: `Bearer ${it.supabaseToken}` } },
+                );
+              },
               r2Buckets: ["DOCS_BUCKET"],
               // r2-backup is not part of these tests (no vendor document is read or erased here).
               serviceBindings: {
@@ -127,6 +153,7 @@ export default defineConfig({
                 LOG_LEVEL: "info",
                 SECURE_PAGES_URL: "https://heydovo.com",
                 VENDOR_PORTAL_URL: "https://vendors.heydovo.com",
+                PAYOUT_SETUP_ENABLED: "true",
                 STRIPE_SECRET_KEY: `rk_test_${"0".repeat(24)}`,
                 STRIPE_WEBHOOK_SECRET: `whsec_it${"0".repeat(24)}`,
                 STRIPE_CONNECT_WEBHOOK_SECRET: `whsec_it${"1".repeat(24)}`,

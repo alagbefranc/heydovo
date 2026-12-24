@@ -46,6 +46,10 @@ export function fakeStripe() {
     expired?: boolean;
   }[] = [];
   const accounts: { id: string; contactEmail: string }[] = [];
+  /** Every onboarding link made: a new one each time, as at Stripe (they open once). */
+  const accountLinks: { accountId: string; url: string }[] = [];
+  /** How long each onboarding call was given, in order. */
+  const onboardingTimeouts: { method: string; timeoutMs: number | undefined }[] = [];
   const evidence: { disputeId: string; evidence: Record<string, string> }[] = [];
   /** Methods whose next call does its work at Stripe and then answers as a timeout. */
   const lostAnswers: string[] = [];
@@ -352,21 +356,26 @@ export function fakeStripe() {
         if (session === undefined) throw new StripeError("invalid", "resource_missing");
         session.expired = true;
       }),
-    createRecipientAccount: ({ contactEmail, idempotencyKey }) => {
+    createRecipientAccount: ({ contactEmail, idempotencyKey, timeoutMs }) => {
+      onboardingTimeouts.push({ method: "createRecipientAccount", timeoutMs });
       failIfScripted("createRecipientAccount");
-      return once(idempotencyKey, () => {
-        const id = next("acct");
-        accounts.push({ id, contactEmail });
-        return { id };
-      });
+      return once(
+        idempotencyKey,
+        () => {
+          const id = next("acct");
+          accounts.push({ id, contactEmail });
+          return { id };
+        },
+        "createRecipientAccount",
+      );
     },
-    createAccountLink: ({ accountId }) =>
+    createAccountLink: ({ accountId, timeoutMs }) =>
       Promise.resolve().then(() => {
+        onboardingTimeouts.push({ method: "createAccountLink", timeoutMs });
         failIfScripted("createAccountLink");
-        return {
-          url: `https://connect.stripe.com/setup/e/${accountId}/x`,
-          expiresAt: Date.now() + 300_000,
-        };
+        const url = `https://connect.stripe.com/setup/e/${accountId}/${String(accountLinks.length + 1)}`;
+        accountLinks.push({ accountId, url });
+        return { url, expiresAt: Date.now() + 300_000 };
       }),
     async stageDisputeEvidence({ disputeId, evidence: e, idempotencyKey }) {
       failIfScripted("stageDisputeEvidence");
@@ -401,6 +410,8 @@ export function fakeStripe() {
     transfers,
     sessions,
     accounts,
+    accountLinks,
+    onboardingTimeouts,
     evidence,
     deletedCustomers,
     detached,
