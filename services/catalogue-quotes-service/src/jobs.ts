@@ -10,10 +10,17 @@ import { expireQuotes } from "./quotes";
  * next run).
  */
 
-const MINUTE = 60_000;
 const DAY = 86_400_000;
-/** A claimed job not finished (the embedder failed, the run died) is tried again after this. */
-const RETRY_MS = 10 * MINUTE;
+/**
+ * An embedding is a paid call, so a listing gets this many tries (over about 14 hours, src/db.ts
+ * JOBS_CLAIM_SQL) and then none until it is changed. Search still finds it by its words.
+ */
+export const EMBED_TRIES = 5;
+/**
+ * Listings a run, one call after another: a whole run must end before the first retry is due (10
+ * minutes), or the next run takes a listing this one has not reached yet. An embedder's own timeout
+ * must keep to that.
+ */
 const BATCH = 20;
 /**
  * Quote requests' descriptions, photo keys and vendors' notes are kept 12 months from the request,
@@ -34,7 +41,10 @@ export async function runEmbeddings(deps: Deps, correlationId: string): Promise<
   const now = deps.now();
   const claims = await deps.store.tx(
     SYSTEM,
-    (tx) => tx.claimEmbeddingJobs(new Date(now), new Date(now + RETRY_MS), BATCH),
+    async (tx) => {
+      await tx.dropSupersededJobs();
+      return tx.claimEmbeddingJobs(new Date(now), EMBED_TRIES, BATCH);
+    },
     "write",
   );
   let done = 0;
@@ -57,6 +67,9 @@ export async function runEmbeddings(deps: Deps, correlationId: string): Promise<
       done += 1;
     } catch (error) {
       log.warn("embedding_failed", { entity: claim.entity, errorType: errorType(error) });
+      if (claim.attempts >= EMBED_TRIES) {
+        log.error("embedding_given_up", { entity: claim.entity, entityId: claim.entityId });
+      }
     }
   }
   return done;
@@ -79,6 +92,13 @@ export async function runMinute(deps: Deps, correlationId: string): Promise<void
 export async function runDaily(deps: Deps, correlationId: string): Promise<void> {
   const log = deps.logger(correlationId);
   const now = deps.now();
+  try {
+    // Every change of a listing queues a job; with no embedder nothing else would drop them.
+    const dropped = await deps.store.tx(SYSTEM, (tx) => tx.dropSupersededJobs(), "write");
+    log.info("jobs_superseded", { dropped });
+  } catch (error) {
+    log.error("job_failed", { job: "jobs_superseded", errorType: errorType(error) });
+  }
   try {
     const counts = await deps.store.tx(
       SYSTEM,

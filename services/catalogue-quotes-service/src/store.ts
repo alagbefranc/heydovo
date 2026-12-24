@@ -117,6 +117,8 @@ export interface JobClaim {
   entity: Entity;
   entityId: string;
   requestedAt: Date;
+  /** How many times it was taken, this one included. */
+  attempts: number;
 }
 
 export interface Tx {
@@ -216,8 +218,13 @@ export interface Tx {
     vendorId: string;
     requestedAt: Date;
   }): Promise<void>;
-  /** Pushes the due jobs' next try to `next` and returns one per entity (the latest request). */
-  claimEmbeddingJobs(now: Date, next: Date, limit: number): Promise<JobClaim[]>;
+  /** Keeps each listing's newest job and drops the older ones; how many were dropped. */
+  dropSupersededJobs(): Promise<number>;
+  /**
+   * Takes up to `limit` listings whose job is due and was taken fewer than `tries` times, the
+   * longest waiting first; each one's next try is further away (src/db.ts JOBS_CLAIM_SQL).
+   */
+  claimEmbeddingJobs(now: Date, tries: number, limit: number): Promise<JobClaim[]>;
   /** The listing's text to embed; undefined when it is gone or inactive. */
   embeddingText(entity: Entity, id: string): Promise<string | undefined>;
   putEmbedding(entity: Entity, id: string, model: string, vector: readonly number[]): Promise<void>;
