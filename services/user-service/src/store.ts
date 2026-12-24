@@ -161,7 +161,15 @@ export interface Tx {
   deleteEmail(id: string): Promise<void>;
 
   privacyRequests(userId: string): Promise<PrivacyRequestRow[]>;
-  insertPrivacyRequest(row: PrivacyRequestRow): Promise<void>;
+  /**
+   * `phoneE164`: the closed account's number, held with its open delete request for
+   * messaging-gateway alone (D-119). Never on `PrivacyRequestRow`, so no other read carries it.
+   */
+  insertPrivacyRequest(row: PrivacyRequestRow, phoneE164?: string): Promise<void>;
+  /** The number the user's open delete request holds; undefined with no open delete request. */
+  erasureTarget(userId: string): Promise<{ phoneE164?: string } | undefined>;
+  /** Nulls the number a delete request holds. */
+  dropErasurePhone(requestId: string): Promise<void>;
   /** Writes the status and the completion back (never the overdue flag). */
   savePrivacyRequest(row: PrivacyRequestRow): Promise<void>;
   /** Sets the overdue flag alone, once. */

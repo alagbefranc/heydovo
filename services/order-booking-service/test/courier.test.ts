@@ -97,7 +97,6 @@ describe("booking the courier at ready (§19 step 3)", () => {
   it("a failed booking stays pending and the sweep books it", async () => {
     const t = setup();
     t.fakes.delivery.failNext("book", { code: "UNAVAILABLE" });
-    t.fakes.delivery.failNext("book", { code: "UNAVAILABLE" });
     const d = await readyWith(t, [900]);
     expect(t.order(d.draftId).courierPending).toBe(true);
     await t.h.runDue(SWEEP);
@@ -106,7 +105,6 @@ describe("booking the courier at ready (§19 step 3)", () => {
 
   it("two bookings at once (markReady and the sweep): one courier, never also a question", async () => {
     const t = setup();
-    t.fakes.delivery.failNext("book", { code: "UNAVAILABLE" });
     t.fakes.delivery.failNext("book", { code: "UNAVAILABLE" });
     const d = await readyWith(t, [900]);
     // That quote expired (cleared, as `book` does): the next attempt starts from a fresh quote.
@@ -126,7 +124,6 @@ describe("booking the courier at ready (§19 step 3)", () => {
 
   it("two bookings at once, both within the cap: one quote booked, never two couriers", async () => {
     const t = setup();
-    t.fakes.delivery.failNext("book", { code: "UNAVAILABLE" });
     t.fakes.delivery.failNext("book", { code: "UNAVAILABLE" });
     const d = await readyWith(t, [900]);
     t.order(d.draftId).bookingQuoteId = undefined;
@@ -486,10 +483,18 @@ describe("after the courier (§5, §12, §20)", () => {
       meta(),
     );
     expect(t.calls(t.fakes.wallet, "release").some((r) => r["holdId"] === extraHold)).toBe(true);
-    expect(t.order(d.draftId).settlements.every((s) => s.done === true)).toBe(true);
+    const steps = () => t.order(d.draftId).settlements;
+    expect(steps().filter((s) => s.done !== true)).toMatchObject([
+      { kind: "cancel_delivery", refused: true },
+    ]);
     expect(t.lines.some((l) => l.includes("settlement refused"))).toBe(true);
     await t.h.runDue(SWEEP);
     expect(t.calls(t.fakes.delivery, "cancel")).toHaveLength(1);
+    // Staff told, once: nothing is left to do.
+    expect(steps().every((s) => s.done === true)).toBe(true);
+    expect(t.alerts.map((a) => a.record)).toMatchObject([
+      { kind: "settlement_refused", count: 1, refId: d.draftId, step: "cancel_delivery" },
+    ]);
 
     // UNAVAILABLE (twice: the call and its one retry) passes: still pending, the sweep takes it.
     const u = setup();

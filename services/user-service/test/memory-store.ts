@@ -27,13 +27,19 @@ export interface MemoryState {
   events: Envelope[];
   seen: Set<string>;
   emails: EmailRow[];
-  requests: PrivacyRequestRow[];
+  /** `phoneE164`: what an open delete request holds (D-119); on no read but `erasureTarget`. */
+  requests: (PrivacyRequestRow & { phoneE164?: string | undefined })[];
   answers: { requestId: string; service: string }[];
   holds: { userId: string; releasedAt?: Date }[];
   waitlist: { userId: string; postalPrefix: string }[];
 }
 
 const DAY = 86_400_000;
+
+const withoutPhone = (row: MemoryState["requests"][number]): PrivacyRequestRow => {
+  const { phoneE164: _held, ...rest } = structuredClone(row);
+  return rest;
+};
 
 type SyncTx = {
   [K in keyof Tx]: (...args: Parameters<Tx[K]>) => Awaited<ReturnType<Tx[K]>>;
@@ -164,11 +170,25 @@ export function createMemoryStore(now: () => number) {
       s.emails = s.emails.filter((e) => e.id !== id);
     },
 
-    privacyRequests: (userId) => copy(s.requests.filter((r) => r.userId === userId)),
-    insertPrivacyRequest: (row) => {
-      s.requests.push(copy(row));
+    privacyRequests: (userId) => s.requests.filter((r) => r.userId === userId).map(withoutPhone),
+    insertPrivacyRequest: (row, phoneE164) => {
+      s.requests.push({ ...copy(row), phoneE164 });
+    },
+    erasureTarget: (userId) => {
+      const open = s.requests.find(
+        (r) => r.userId === userId && r.kind === "delete" && r.status === "open",
+      );
+      if (open === undefined) return undefined;
+      return open.phoneE164 === undefined ? {} : { phoneE164: open.phoneE164 };
+    },
+    dropErasurePhone: (requestId) => {
+      for (const r of s.requests) if (r.id === requestId) r.phoneE164 = undefined;
     },
     savePrivacyRequest: (row) => {
+      // The table's check (0053): only an open delete request holds a number.
+      if (row.status !== "open" && s.requests.some((r) => r.id === row.id && r.phoneE164)) {
+        throw Object.assign(new Error("check"), { code: "23514" });
+      }
       s.requests = s.requests.map((r) =>
         r.id === row.id ? { ...r, status: row.status, completedAt: row.completedAt } : r,
       );
@@ -177,8 +197,8 @@ export function createMemoryStore(now: () => number) {
       for (const r of s.requests) if (r.id === requestId) r.overdueFlaggedAt ??= at;
     },
     overdueRequests: (before, at) =>
-      copy(
-        s.requests.filter(
+      s.requests
+        .filter(
           (r) =>
             r.status === "open" &&
             r.overdueFlaggedAt === undefined &&
@@ -186,8 +206,9 @@ export function createMemoryStore(now: () => number) {
               r.createdAt < before &&
               !s.holds.some((h) => h.userId === r.userId && h.releasedAt === undefined)) ||
               ((r.kind === "access" || r.kind === "portability") && r.dueAt < at)),
-        ),
-      ).slice(0, 100),
+        )
+        .slice(0, 100)
+        .map(withoutPhone),
     erasureAnswers: (requestId) =>
       s.answers
         .filter((a) => a.requestId === requestId)

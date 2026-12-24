@@ -35,7 +35,11 @@ export interface OpenOrders {
   hasOpen(userId: string): Promise<boolean>;
 }
 
-/** admin-service's review queue (step 19): an `erasure_overdue` item (§22). */
+/**
+ * admin-service's review queue (step 19): an `erasure_overdue` item (§22). `requestId` is its key:
+ * the queue opens one item per request, since two daily runs at once, or a run whose flag failed
+ * after the item was opened, ask for the same one again.
+ */
 export interface ReviewItems {
   openErasureOverdue(item: { userId: string; requestId: string; missing: string[] }): Promise<void>;
 }
@@ -79,6 +83,15 @@ export function servedAreaFor(config: Config): ServedArea {
 }
 export const noOpenOrders: OpenOrders = { hasOpen: notYet("the open-orders check") };
 export const noReviewItems: ReviewItems = { openErasureOverdue: notYet("the review queue") };
+
+/** What a log may say of an unexpected error: its class and SQLSTATE, never its message. */
+export const errorType = (error: unknown): string =>
+  error instanceof Error ? error.name : typeof error;
+export const sqlState = (error: unknown): string | undefined => {
+  if (error === null || typeof error !== "object") return undefined;
+  const code = (error as Record<string, unknown>)["code"];
+  return typeof code === "string" && /^[0-9A-Z]{5}$/.test(code) ? code : undefined;
+};
 
 export const userActor = (userId: string): Actor => ({ kind: "user", userId });
 export const SYSTEM: Actor = { kind: "system" };

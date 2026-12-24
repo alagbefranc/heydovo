@@ -987,6 +987,10 @@
     "status": "draft",
     "fingerprint": "3cc44f5b1c5978a2"
   },
+  "rpc:user-service.getErasureTarget@1": {
+    "status": "draft",
+    "fingerprint": "e3aa89fc1dac0a49"
+  },
   "rpc:user-service.getOnboarding@1": {
     "status": "draft",
     "fingerprint": "d01628e9ec8f8299"

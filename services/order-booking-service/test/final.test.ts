@@ -562,8 +562,26 @@ describe("the customer's answer and the charge (D-166 items 2 to 5, 18, 21; D-17
       amountCents: 5_712,
     });
     expect(captures(t).map((c) => c["idempotencyKey"])).toEqual([`${d.draftId}:capture`]);
-    const steps = booking(t, d.draftId).settlements.filter((s) => s.kind === "capture");
-    expect(steps.every((s) => s.done === true && s.refused === true)).toBe(true);
+    const steps = () => booking(t, d.draftId).settlements.filter((s) => s.kind === "capture");
+    expect(steps().every((s) => s.refused === true)).toBe(true);
+    expect(booking(t, d.draftId).status).toBe("DONE");
+    // Staff told of both, in one record; the booking stays theirs to finish.
+    await t.h.runDue(SWEEP);
+    await t.h.runDue(SWEEP);
+    expect(steps().map((s) => [s.done, s.refused])).toEqual([
+      [true, true],
+      [true, true],
+    ]);
+    expect(t.alerts.map((a) => a.record)).toMatchObject([
+      {
+        kind: "settlement_refused",
+        count: 2,
+        refType: "booking",
+        refId: d.draftId,
+        step: "capture",
+      },
+    ]);
+    expect(captures(t)).toHaveLength(1);
     expect(booking(t, d.draftId).status).toBe("DONE");
   });
 

@@ -14,6 +14,7 @@ import { buildEnvelope } from "@heydovo/sdk";
 import type { RpcClient } from "@heydovo/sdk";
 import type { z } from "zod";
 
+import type { Alerter } from "./alerts";
 import type { Logger } from "./lib/logger";
 import { move } from "./machine";
 import type { MachineKind } from "./machine";
@@ -86,6 +87,8 @@ export interface Deps {
   store: Store;
   now: () => number;
   logger: (correlationId: string) => Logger;
+  /** Tells staff, through a record in ops-monitor's KV (src/alerts.ts). */
+  alert: Alerter;
   clients: Clients;
   vault: Vault;
   /**
@@ -202,6 +205,10 @@ export async function transition(
   const from = order.status;
   order.status = move(machineOf(order), from, to);
   order.updatedAt = new Date(now());
+  // Out of READY, no courier is waited for: its tries are over (src/courier.ts `courierTried`).
+  if (from === "READY") {
+    order.settlements = order.settlements.filter((s) => s.kind !== "courier_tries");
+  }
   await tx.addStatusEvent({
     refType: "order",
     refId: order.id,

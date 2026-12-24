@@ -10,11 +10,11 @@ import type { Integration } from "./test/integration/global-setup";
  * test/integration: user-service's real Worker (its Wrangler bundle) against the real stack
  * (test/integration/global-setup.ts): Postgres with every migration, connected as `svc_user_app`.
  * The test Worker reaches it only through real service bindings: AGENT_API to its `AgentApi`
- * entrypoint, as agent-orchestrator will (D-128 item 2), and ORDER_BOOKING_API to
- * `OrderBookingApi`, as order-booking-service will (D-131 item 1). INSPECT_DB (a superuser connection,
- * tests only) reads the outbox and seeds what no AgentApi method writes. Without Docker the tests
- * are skipped with the reason. Run with `pnpm test:integration` (needs Docker; not part of
- * `pnpm test`).
+ * entrypoint, as agent-orchestrator will (D-128 item 2), ORDER_BOOKING_API to `OrderBookingApi`,
+ * as order-booking-service will (D-131 item 1), and MESSAGING_API to `MessagingErasureApi`, as
+ * messaging-gateway will (D-119). INSPECT_DB (a superuser connection, tests only) reads the outbox
+ * and seeds what no AgentApi method writes. Without Docker the tests are skipped with the reason.
+ * Run with `pnpm test:integration` (needs Docker; not part of `pnpm test`).
  */
 export default defineConfig({
   plugins: [
@@ -30,6 +30,10 @@ export default defineConfig({
             ORDER_BOOKING_API: {
               name: "heydovo-user-service-bundle",
               entrypoint: "OrderBookingApi",
+            },
+            MESSAGING_API: {
+              name: "heydovo-user-service-bundle",
+              entrypoint: "MessagingErasureApi",
             },
           },
           // No outbound fetch leaves the machine.

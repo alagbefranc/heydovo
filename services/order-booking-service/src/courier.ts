@@ -1,5 +1,7 @@
 import type { orderBookingMethods } from "@heydovo/contracts";
-import { orderBookingEvents } from "@heydovo/contracts";
+import { deliveryServiceMethods, orderBookingEvents } from "@heydovo/contracts";
+import { RpcError, RpcOutcomeUnknownError } from "@heydovo/sdk";
+import type { RetryChoice } from "@heydovo/sdk";
 import type { z } from "zod";
 
 import { emit, keyed, recordKey, remoteCode, SYSTEM, transition } from "./deps";
@@ -10,6 +12,7 @@ import { paymentLinks, planFor, recordLinks, replayLinks, withOrder } from "./or
 import type { AwaitingPayment } from "./orders";
 import { hashPickupCode, newPickupCode } from "./pickup";
 import { refuse } from "./refuse";
+import { QUICK_MS, reached, RETRY_EVERY_MS } from "./retry";
 import { giveBack, giveBackExtra, settle } from "./settle";
 import type { OrderRow, Settlement, Tx } from "./store";
 import { extraSummaryHash } from "./summary";
@@ -26,6 +29,103 @@ import { extraSummaryHash } from "./summary";
 type M = typeof orderBookingMethods;
 type In<K extends keyof M> = z.output<M[K]["input"]>;
 const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+
+/**
+ * Uber's refusals (the owner, 2026-12-24): the minutes the sweep waits after each one, then an hour
+ * each time, until the order is ended (src/deadline.ts, 6 days). Staff are told after the fifth
+ * (src/alerts.ts), about six minutes after the order was ready.
+ */
+const REFUSED_WAIT_MIN = [1, 1, 2, 2, 10, 20, 30];
+export const REFUSALS_TOLD = 5;
+
+/** delivery-service's answers that are Uber's own no, as it names them. */
+const UBER_SAYS_NO: readonly string[] = ["NO_COVERAGE"];
+
+/**
+ * Whether Uber said no, to the quote or to the booking. Anything else is not its refusal: an outage,
+ * a lost answer (a courier may be booked, asked again under the same key), an expired quote, an order
+ * that has a delivery already, or a request of ours that is wrong. Staff are told of those once an
+ * hour has passed (src/alerts.ts `courier_not_booked`).
+ *
+ * shortcut: Uber's refusal of the request itself (a phone number it does not take) is not seen here:
+ * delivery-service answers UNAVAILABLE for it, as for an outage. Its code joins `UBER_SAYS_NO` once it
+ * has one (a contract change, docs/PENDING.md step 13).
+ */
+function refusedByUber(error: unknown): boolean {
+  if (!(error instanceof RpcError)) return false;
+  const { quote: q, book: b } = deliveryServiceMethods;
+  if (error.methodId !== q.id && error.methodId !== b.id) return false;
+  return UBER_SAYS_NO.includes(remoteCode(error) ?? "");
+}
+
+/** The booking's answer was lost: a courier may be on the way, and the order does not know it. */
+const lostBooking = (error: unknown): boolean =>
+  error instanceof RpcOutcomeUnknownError && error.methodId === deliveryServiceMethods.book.id;
+
+type CourierTries = Extract<Settlement, { kind: "courier_tries" }>;
+export const courierTries = (order: OrderRow): CourierTries | undefined =>
+  order.settlements.find((s): s is CourierTries => s.kind === "courier_tries");
+
+/** Still to be booked: at READY, nothing asked of the customer. */
+export const waitsForCourier = (order: OrderRow): boolean =>
+  order.status === "READY" && order.courierPending;
+
+/** Whether the sweep asks for the courier now. */
+export function courierDue(order: OrderRow, now: number): boolean {
+  const next = courierTries(order)?.nextAt;
+  return waitsForCourier(order) && (next === undefined || reached(next, now));
+}
+
+/**
+ * A try that got no courier: when the sweep asks again. After a refusal, longer each time; after
+ * anything else (an outage, a fee above the agreed one), at every sweep for ten minutes, then every
+ * ten, neither counted as a refusal nor starting the count again. A booking whose answer was lost is
+ * asked about at the next sweep, however long the wait had become (once: lost again, it waits as an
+ * outage does), so a courier it did book is known to the order before it moves. Best effort:
+ * unsaved, it is asked again at the next sweep.
+ */
+async function courierTried(
+  deps: Deps,
+  orderId: string,
+  error: unknown,
+  correlationId: string,
+): Promise<void> {
+  const refused = refusedByUber(error);
+  const lost = lostBooking(error);
+  const log = deps.logger(correlationId);
+  const now = deps.now();
+  const save = deps.store.tx(
+    SYSTEM,
+    async (tx) => {
+      const order = await tx.order(orderId, true);
+      // Booked, cancelled or asked about meanwhile: nothing waits.
+      if (order === undefined || !waitsForCourier(order)) return;
+      let tries = courierTries(order);
+      if (tries === undefined) {
+        const since = new Date(now).toISOString();
+        const kind = "courier_tries";
+        tries = { key: `${orderId}:courier`, kind, done: true, refusals: 0, since, nextAt: since };
+        order.settlements.push(tries);
+      }
+      const waited = now - Date.parse(tries.since ?? tries.nextAt);
+      let wait = waited < QUICK_MS || (lost && tries.lost !== true) ? 0 : RETRY_EVERY_MS;
+      tries.lost = lost;
+      if (refused) {
+        wait = (REFUSED_WAIT_MIN[tries.refusals] ?? 60) * MINUTE;
+        tries.refusals += 1;
+      } else if (waited >= HOUR) {
+        log.error("courier not booked", { code: "courier_not_booked", orderId });
+      }
+      tries.nextAt = new Date(now + wait).toISOString();
+      await tx.saveOrder(order);
+    },
+    "write",
+  );
+  await save.catch(() => {
+    log.warn("courier try not saved", { orderId });
+  });
+}
 
 async function quote(deps: Deps, order: OrderRow, correlationId: string) {
   if (order.dropoff === undefined) throw new Error("a delivery order without its drop-off");
@@ -47,6 +147,9 @@ async function quote(deps: Deps, order: OrderRow, correlationId: string) {
  * key (rule 9) and never a second courier. An expired quote is never replaced without a check:
  * after an over-cap decision a fresh quote is booked only at or under the agreed fee; otherwise
  * the whole decision (§19 step 3) is taken again. A failure leaves `courierPending` for the sweep.
+ * Asked once per call: the sweep is the retry, so a refusal is never sent twice in a row. True when
+ * it ended without a courier and without an error (a fee above the agreed one, a quote expired
+ * twice).
  */
 async function book(
   deps: Deps,
@@ -54,17 +157,21 @@ async function book(
   quoteId: string,
   correlationId: string,
   again = true,
-): Promise<void> {
+  retry: RetryChoice = "never",
+): Promise<boolean> {
   const go = await withOrder(deps, SYSTEM, orderId, (_tx, order) => {
     if (order.status !== "READY" || !order.courierPending) return undefined;
     // Another caller's booking in flight (markReady and the sweep at once): never a second courier.
     if (order.bookingQuoteId !== undefined && order.bookingQuoteId !== quoteId) return undefined;
     order.bookingQuoteId = quoteId;
+    // Should this stop before the answer is written down, the next sweep asks for it, however long
+    // the wait had become (`courierTried` sets the next one when there is no courier).
+    const tries = courierTries(order);
+    if (tries !== undefined) tries.nextAt = new Date(deps.now()).toISOString();
     return order;
   });
-  if (go === undefined) return;
+  if (go === undefined) return false;
   const courier = await courierDetails(deps, go, correlationId);
-  const call = { correlationId, retry: "same-key-once" as const };
   let booked;
   try {
     booked = await deps.clients.delivery.book(
@@ -74,7 +181,7 @@ async function book(
         idempotencyKey: `${orderId}:book:${quoteId}`,
         ...(courier === undefined ? {} : { courier }),
       },
-      call,
+      { correlationId, retry },
     );
   } catch (error) {
     if (remoteCode(error) !== "QUOTE_EXPIRED") throw error;
@@ -83,24 +190,21 @@ async function book(
       if (locked.bookingQuoteId === quoteId) locked.bookingQuoteId = undefined;
       return locked;
     });
-    if (!again || order.status !== "READY") return;
+    if (order.status !== "READY") return false;
+    if (!again) return true;
     const agreed = order.overCap;
-    if (agreed === undefined) {
-      await bookCourier(deps, orderId, correlationId, false);
-      return;
-    }
+    if (agreed === undefined) return tryCourier(deps, orderId, correlationId, false);
     const fresh = await quote(deps, order, correlationId);
     if (fresh.feeCents > agreed.quoteCents) {
       // Above what was agreed or absorbed: never booked without a decision; the sweep tries again
-      // with a fresh quote each minute, and ops are told.
+      // with a fresh quote (`courierTried`), and ops are told.
       deps.logger(correlationId).error("courier above the agreed fee", { orderId });
-      return;
+      return true;
     }
     await withOrder(deps, SYSTEM, orderId, (_tx, locked) => {
       if (locked.overCap !== undefined) locked.overCap.quoteId = fresh.quoteId;
     });
-    await book(deps, orderId, fresh.quoteId, correlationId, false);
-    return;
+    return book(deps, orderId, fresh.quoteId, correlationId, false);
   }
   await withOrder(deps, SYSTEM, orderId, (_tx, order) => {
     order.courierPending = false;
@@ -127,14 +231,15 @@ async function book(
     if (booked.etaAt !== undefined) order.etaAt = new Date(booked.etaAt);
   });
   await settle(deps, orderId, correlationId);
+  return false;
 }
 
 /**
  * A booking asked for and never recorded (refused in a way that may pass, or its answer lost):
  * asked again for the same quote under the same key (rule 9), as the sweep's retry does, so a
  * courier it did book is recorded and none is booked twice. The hold deadline asks it before it
- * cancels a READY order, so that courier is cancelled with the order (src/deadline.ts). Throws
- * when delivery-service does not answer.
+ * cancels a READY order, so that courier is cancelled with the order (src/deadline.ts): its one
+ * chance, so asked once more in the call when it gets no answer. Throws when there is none.
  */
 export async function resolveBooking(
   deps: Deps,
@@ -144,7 +249,7 @@ export async function resolveBooking(
   const order = await deps.store.tx(SYSTEM, (tx) => tx.order(orderId));
   if (order?.status !== "READY" || order.bookingQuoteId === undefined) return;
   if (order.deliveryId !== undefined) return;
-  await book(deps, orderId, order.bookingQuoteId, correlationId, false);
+  await book(deps, orderId, order.bookingQuoteId, correlationId, false, "same-key-once");
 }
 
 /**
@@ -212,29 +317,42 @@ async function absorbed(
 }
 
 /**
- * At ready (D-060): quote, book or ask (§19 step 3). Retried by the sweep while pending: a booking
- * already asked for is asked again for the same quote; after an over-cap decision (the extra paid,
- * or absorbed) the agreed quote is booked.
+ * At ready (D-060): one try to have the courier (`tryCourier`). Without one, when the sweep asks
+ * again is kept with the order (`courierTried`), and the failure still thrown.
  */
-export async function bookCourier(
+export async function bookCourier(deps: Deps, orderId: string, correlationId: string) {
+  let without: boolean;
+  try {
+    without = await tryCourier(deps, orderId, correlationId);
+  } catch (error) {
+    await courierTried(deps, orderId, error, correlationId);
+    throw error;
+  }
+  if (without) await courierTried(deps, orderId, undefined, correlationId);
+}
+
+/**
+ * Quote, book or ask (§19 step 3). Retried by the sweep while pending: a booking already asked for
+ * is asked again for the same quote; after an over-cap decision (the extra paid, or absorbed) the
+ * agreed quote is booked. True as `book`'s.
+ */
+async function tryCourier(
   deps: Deps,
   orderId: string,
   correlationId: string,
   again = true,
-) {
+): Promise<boolean> {
   const settings = await deps.settings();
   const order = await deps.store.tx(SYSTEM, (tx) => tx.order(orderId));
-  if (order?.status !== "READY" || !order.courierPending) return;
+  if (order === undefined || !waitsForCourier(order)) return false;
   if (order.bookingQuoteId !== undefined) {
-    await book(deps, orderId, order.bookingQuoteId, correlationId, again);
-    return;
+    return book(deps, orderId, order.bookingQuoteId, correlationId, again);
   }
   if (order.overCap !== undefined) {
     // Waiting for the customer, or decided: the agreed quote.
-    if (order.overCap.extraPaid === true || order.overCap.closed === true) {
-      await book(deps, orderId, order.overCap.quoteId, correlationId, again);
-    }
-    return;
+    return order.overCap.extraPaid === true || order.overCap.closed === true
+      ? book(deps, orderId, order.overCap.quoteId, correlationId, again)
+      : false;
   }
   const shown = order.totals.deliveryFeeCents;
   let best = await quote(deps, order, correlationId);
@@ -278,7 +396,7 @@ export async function bookCourier(
         key: `${locked.id}:over_cap`,
       });
     });
-    return;
+    return false;
   }
   // The quote is claimed under the lock, so a booking made meanwhile by another caller wins.
   const claimed = await withOrder(deps, SYSTEM, orderId, async (tx, locked) => {
@@ -289,13 +407,12 @@ export async function bookCourier(
     }
     return true;
   });
-  if (claimed) await book(deps, orderId, best.quoteId, correlationId, again);
+  return claimed ? book(deps, orderId, best.quoteId, correlationId, again) : false;
 }
 
 /** Still waiting for its first booking decision: no booking in flight, done or asked about. */
 const undecided = (order: OrderRow) =>
-  order.status === "READY" &&
-  order.courierPending &&
+  waitsForCourier(order) &&
   order.bookingQuoteId === undefined &&
   order.deliveryId === undefined &&
   order.overCap === undefined;
@@ -581,12 +698,15 @@ export async function extraPaid(
   await settle(deps, orderId, correlationId);
 }
 
-/** Money taken for something no longer waiting for it: it goes straight back, once. */
+/**
+ * Money taken for something no longer waiting for it: it goes straight back, once. The courier's
+ * extra says so (D-223: from its own payment, a refund beside the order's).
+ */
 export function lateMoney(
   order: OrderRow,
   amountCents: number,
   holdId: string | undefined,
-  tag: string,
+  tag: "extra" | "hold" | "link",
 ): void {
   const key = `${order.id}:late:${tag}`;
   if (order.settlements.some((s) => s.key === key)) return;
@@ -598,6 +718,7 @@ export function lateMoney(
           amountCents,
           reasonKind: "customer_cancelled",
           reason: "payment after the order closed",
+          ...(tag === "extra" ? { part: "delivery_extra" as const } : {}),
         }
       : { key, kind: "release", holdId },
   );

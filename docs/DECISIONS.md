@@ -2771,6 +2771,20 @@ Cause of the failing runs: the Worker secret `ALERT_TO` was never set (docs/PEND
 - **Files:** services/order-booking-service, infra/workers/ops-monitor, infra/bindings/allow-list.json (order-booking joins the services that may write `OPS_KV`), infra/CLAUDE.md, docs/ENV.md, docs/SECURITY.md. No migration, no contract change, no new dependency.
 - **Independent review** (Fable, one for both pull requests, with the security pass; Mythos cannot be selected): no Critical or High. Fixed: a step behind a stuck one was marked told without ever being tried; a courier missing for any reason but a refusal told nobody; other errors counted as Uber's refusals; a fault that refuses every step gave an email a minute; a courier booked just before a crash could stay unknown to the order for up to an hour; and nothing tied order-booking's step names to the monitor's (a test does now). For the owner: two dispute refunds of the same amount on one order move money once (docs/PENDING.md, step 13).
 
+### D-230 user-service keeps a closed account's number until its messages are erased (2026-12-24)
+- **What:** D-119 items 1, 2 and 4 (the owner, 2026-12-03) built on user-service's side, with finding L3 of the loop audit. Points marked (C) are Claude's and can be changed.
+- **Decision:**
+  1. `getErasureTarget({userId})` answers the number to messaging-gateway alone, on its own entrypoint (`MessagingErasureApi`). NOT_FOUND without an open delete request.
+  2. The number moves to a nullable column on the delete request (`users.privacy_requests.phone_e164`, migration 0053) (C). It cannot stay on `users.users`, where it is unique: its next owner must be able to register at once. The database refuses it on any other request, and refuses to complete a request that still holds it. It is nulled in the transaction that records messaging-gateway's answer, and is never in an event, a log, an export or a staff item.
+  3. Not unique (C): two closed accounts may have had the same number in turn; each is erased up to its own closing time.
+  4. Once messaging-gateway has answered, while other services have not, the method answers "no number" rather than NOT_FOUND (C), so a repeated `user.closed` erases nothing and is answered the same.
+  5. Each erasure answer locks the person's row first (C). Before, two last answers arriving together each read the other as missing, and the request stayed open for good.
+  6. The daily job handles each person, request and step on its own, then reports the run failed if any part failed (C). Before, one person whose erasure failed stopped everyone after them, every day.
+- **Not yet working end to end:** `user.closed` still reaches nobody. user-service's publisher is designed, not built, and waits for its consumers (docs/PENDING.md, "Erasure and retention").
+- **Deploy:** 0053 has its own pull request, merged and applied by "Database (staging)" before user-service's: a merge deploys at once, and without the column every closing fails. The version before it runs unchanged with the column there.
+- **Independent review (general and security, before the commit):** no Critical or High; four Medium, four Low. Fixed: the deploy order (above); after a rollback, a request whose number the older version left could never be completed (the number now goes with any answer recorded after messaging-gateway's). Kept for the owner or later (docs/PENDING.md, "Erasure and retention"): the number has no time limit of its own; any Worker that may write to user-service's inbox can answer in messaging-gateway's name.
+- **Files:** services/user-service, packages/contracts (one additive method, D-119 item 4), infra/db (0053 and its pgTAP), infra/bindings/allow-list.json (one row, D-119 item 2), docs/CONTRACTS.md, docs/RLS_POLICIES.md (D-052). No new dependency.
+
 ### D-231 Add many at once reads Excel files (2026-12-24)
 - **Who decided:** the owner, 2026-12-23 ("yes to all": the Excel package `read-excel-file`, in the browser only). It follows D-224, which took CSV only. Points marked (C) are Claude's and can be changed.
 - **Decision:**
@@ -2800,3 +2814,16 @@ Cause of the failing runs: the Worker secret `ALERT_TO` was never set (docs/PEND
 - **For the owner** (docs/PENDING.md, "Open after D-232"): what follows the 50 minutes, and whether to book again when Uber itself cancels.
 - **Independent review (general and security, before the commit):** one High (two couriers for one order when one key was sent twice), three Medium, five Low. All that belong to this change are fixed, each with a test that failed first; the order left waiting after 50 minutes is the owner's question.
 - **Files:** services/delivery-service, one assertion in infra/db/tests/26_delivery.sql, docs. No contract, migration, money, PIN or auth change, and no new dependency.
+
+### D-233 The monitor never sends the same email every five minutes (2026-12-24)
+- **Who decided:** the owner put duplicates and runaway loops first (2026-12-23). This is ops-monitor's part (loop audit, finding L5). Points marked (C) are Claude's and can be changed.
+- **What was wrong:** the monitor remembers that an email went out only after sending it, together with the state it was about. When its store (KV) did not take that write, the next run sent the same "DOWN" or the same alert again: 12 an hour, for up to 20 alerts at once, until the store worked again.
+- **Decision:**
+  1. (C) That an email went out is kept apart from the state it was about. If saving the state fails, only the saving is tried again, never the email.
+  2. (C) What is about to be sent is noted first. When only that note is there (the Worker died, or the store stopped taking writes at that moment), the email may have gone out: it waits 15 minutes and goes again.
+  3. (C) When nothing at all can be written, only the first run of each quarter of an hour sends: a new problem is told within 15 minutes, and at most four times an hour. Not none: a site that is down must still be told.
+  4. (C) An email that failed is tried again on the next run, as before.
+  5. (C) An alert that could not be sent is now logged as an error, not as information.
+- **Known limit:** if the email service answered with an error after it had really delivered, the email would go again every five minutes, as before. Never seen.
+- **Independent review (general and security, before the commit):** nothing Critical or High. Three Medium and four Low; the Medium ones shaped items 1 to 3. All fixed but the known limit.
+- **Files:** infra/workers/ops-monitor, infra/CLAUDE.md, docs. No binding, secret, contract or migration change, and no new dependency.

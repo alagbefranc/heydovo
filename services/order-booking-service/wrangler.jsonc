@@ -21,6 +21,10 @@
       "localConnectionString": "postgres://svc_orders_app:local@127.0.0.1:54322/postgres",
     },
   ],
+  // Records for ops-monitor to email staff (src/alerts.ts; D-118 item 2, D-229): a money step stuck
+  // or refused, a courier refused. ops-monitor's KV (heydovo-<env>-ops,
+  // infra/bindings/allow-list.json). Made-up id locally.
+  "kv_namespaces": [{ "binding": "OPS_KV", "id": "local-ops" }],
   // delivery-service (its default entrypoint; not guarded), auth-security-service's OrderBookingApi
   // (getSpendAllowance, createSecureLink; infra/bindings/allow-list.json), vendor-service's
   // OrderBookingApi (getVendor, getPickupLocation; guarded, its row exists) and user-service's
@@ -160,6 +164,8 @@
       },
       // heydovo-staging-orders (the role-password job; svc_orders_app, query caching off).
       "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "f612bb8612bd40178e590c38b15376b0" }],
+      // heydovo-staging-ops (Terraform), shared with ops-monitor, r2-backup and messaging-gateway.
+      "kv_namespaces": [{ "binding": "OPS_KV", "id": "944a4e06ae8242308ffd8136de5b4ba3" }],
       "services": [
         { "binding": "DELIVERY", "service": "heydovo-delivery-service-staging" },
         {
