@@ -33,7 +33,14 @@ export interface MemoryState {
   synonyms: Map<string, string[]>;
   weights: Map<string, { version: number; weights: unknown; emergencyWeights?: unknown }>;
   embeddings: Map<string, { model: string; vector: number[] }>;
-  jobs: { id: string; entity: Entity; entityId: string; requestedAt: number; nextAt: number }[];
+  jobs: {
+    id: string;
+    entity: Entity;
+    entityId: string;
+    requestedAt: number;
+    nextAt: number;
+    attempts: number;
+  }[];
   keyed: Map<
     string,
     KeyedRow & { userId?: string | undefined; vendorId?: string | undefined; at: number }
@@ -289,25 +296,36 @@ export function createMemoryStore(now: () => number) {
         ...job,
         requestedAt: job.requestedAt.getTime(),
         nextAt: job.requestedAt.getTime(),
+        attempts: 0,
       });
     },
-    claimEmbeddingJobs: (at, next, limit) => {
-      const latest = new Map<string, (typeof s.jobs)[number]>();
-      for (const j of s.jobs.filter((j) => j.nextAt <= at.getTime())) {
-        const k = `${j.entity}:${j.entityId}`;
-        const held = latest.get(k);
-        if (held === undefined || held.requestedAt <= j.requestedAt) latest.set(k, j);
+    dropSupersededJobs: () => {
+      const before = s.jobs.length;
+      s.jobs = s.jobs.filter(
+        (j, i) =>
+          !s.jobs.some(
+            (n, k) =>
+              n.entity === j.entity &&
+              n.entityId === j.entityId &&
+              (n.requestedAt > j.requestedAt || (n.requestedAt === j.requestedAt && k > i)),
+          ),
+      );
+      return before - s.jobs.length;
+    },
+    claimEmbeddingJobs: (at, tries, limit) => {
+      const due = s.jobs
+        .filter((j) => j.nextAt <= at.getTime() && j.attempts < tries)
+        .sort((a, b) => a.nextAt - b.nextAt)
+        .slice(0, limit);
+      for (const j of due) {
+        j.nextAt = at.getTime() + 10 * 60_000 * 4 ** j.attempts;
+        j.attempts += 1;
       }
-      const picked = [...latest.values()].slice(0, limit);
-      for (const j of s.jobs) {
-        if (picked.some((p) => p.entity === j.entity && p.entityId === j.entityId)) {
-          j.nextAt = next.getTime();
-        }
-      }
-      return picked.map((j) => ({
+      return due.map((j) => ({
         entity: j.entity,
         entityId: j.entityId,
         requestedAt: new Date(j.requestedAt),
+        attempts: j.attempts,
       }));
     },
     embeddingText: (entity, id) => {
