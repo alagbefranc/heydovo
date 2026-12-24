@@ -3040,6 +3040,19 @@ each service's name, how many events wait and since when, and emails staff when 
 - **Not proven:** that the real model never acts on these messages. The live check (test/integration/relay.test.ts) needs the Telnyx staging key and has not run. What our code guarantees without it: no old "yes" can approve an order or a refund.
 - **Status:** applied. No method reads the kept messages yet: the staff portal's `getConversation` will.
 
+### D-248 A store owner's bank set-up link works, behind a switch (wallet) (2026-12-24)
+
+- **Owner:** "We are using stripe connect" (2026-12-24); D-128 item 5 (vendor-service gives the wallet the owner's email); no duplicates first (2026-12-23).
+- **Built (wallet-payments-service alone; no contract change, no migration, no money moved):** `createConnectOnboardingLink` makes the store's Stripe account once, with the owner's confirmed email asked of vendor-service, and answers Stripe's own set-up page. Until now it always answered UNAVAILABLE, because it had no email.
+- **Never twice:** two first presses at once, a repeat, a lost answer or a crash leave one account, one row and one email to the owner. No link and no email is stored or logged; a repeat makes a new link.
+- **Readings (Claude):**
+  1. (C) Behind `PAYOUT_SETUP_ENABLED`, off unless it says true. Off on staging until the store portal has the page Stripe sends the owner back to.
+  2. (C) A store or owner vendor-service does not have, an email not confirmed, and no answer are all UNAVAILABLE, because the contract declares no other code; the log's word tells them apart. A closed or rejected store is FORBIDDEN.
+  3. (C) No call to another service runs past 8 of the caller's 10 seconds.
+  4. (C) The key at Stripe is one per store, with no email in it: a lost answer never makes a second account. Its cost: when the answer is lost and the owner then changes their email, Stripe refuses that store for up to 30 days. That is logged at error level.
+- **Review:** one independent Fable 5.2 pass, general and security together (Mythos could not be selected): nothing Critical or High. Fixed: no switch, and no page to come back to (1); the lock on the store was proven only by the tests that need Stripe's key (a real-database test now fails without it); the locked-out store was logged as a passing failure (4); 9 seconds left too little for our own database (3).
+- **Status:** built, off on staging. Open: docs/PENDING.md "The bank set-up link (D-248)".
+
 ### D-249 A fresh code without signing out, in the vendor portal (2026-12-24)
 - **Who decided:** Claude, by the owner's standing instruction of 2026-12-08 (best fit), for "We are using stripe connect" (2026-12-24): docs/AUTH.md §3 already asks a code from the last 10 minutes for the payout account, and the portal had no way to ask for one.
 - **Checked first:** on the real Supabase Auth, a code verified again on a two-step session gives a new access token on the same session with a new `totp` time, and auth-security-service reads it; the token from before it is still refused.

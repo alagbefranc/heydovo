@@ -12,6 +12,8 @@ import { BaseEnv } from "./lib/env";
  * - PAY_LINK_MODE (D-152): `checkout` (the default; production until the owner flips it) or
  *   `embedded` (our pay page with Stripe's Payment Element; staging from the secure-pages step).
  *   Anything else refuses.
+ * - PAYOUT_SETUP_ENABLED (D-248): `true` lets a store's owner set up their payout account; `false`,
+ *   the default, answers UNAVAILABLE. Off until the store portal has the page Stripe returns to.
  * None is ever logged (src/lib/logger.ts redacts every key that names a secret).
  */
 export const Config = BaseEnv.extend({
@@ -21,6 +23,7 @@ export const Config = BaseEnv.extend({
   SECURE_PAGES_URL: z.url({ protocol: /^https$/ }),
   VENDOR_PORTAL_URL: z.url({ protocol: /^https$/ }),
   PAY_LINK_MODE: z.enum(["checkout", "embedded"]).default("checkout"),
+  PAYOUT_SETUP_ENABLED: z.enum(["true", "false"]).default("false"),
 }).refine(
   (env) =>
     env.STRIPE_SECRET_KEY.startsWith(env.ENVIRONMENT === "prod" ? "rk_live_" : "rk_test_") ||
