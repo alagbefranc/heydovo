@@ -6,7 +6,8 @@ For each service runtime role svc_<name>_app it:
   2. sets it as a SCRAM-SHA-256 verifier, so the password itself never reaches Postgres or its
      logs (`log_statement = ddl` would log a plain ALTER ROLE ... PASSWORD), and resets the
      role's own settings (ALTER ROLE ... RESET ALL: a runtime role may change them, D-059);
-  3. writes it into that service's Hyperdrive config (heydovo-<env>-<schema>, query caching off),
+  3. writes it into that service's Hyperdrive config (heydovo-<env>-<schema>, query caching off, about
+     CONNECTIONS_PER_SERVICE connections to the database),
      creating or updating it through the Cloudflare API;
   4. once Hyperdrive has the new password, ends the role's open sessions, so an old password
      stops working at once rather than at the next reconnect (Hyperdrive reconnects by itself).
@@ -46,6 +47,11 @@ SERVICES = [
     ("monitor", "monitor"),
 ]
 SCRAM_ITERATIONS = 4096
+# The connections one service's Hyperdrive config keeps to the database (a soft limit; Cloudflare's
+# minimum is 5). Its default is 60 for each config, and staging's database takes 60 in total
+# (`max_connections`), so a few busy services left none for the others (D-227). Raise it here, not in
+# the dashboard: every password rotation writes this value again.
+CONNECTIONS_PER_SERVICE = 5
 
 
 def scram_verifier(password: str, salt: bytes | None = None, iterations: int = SCRAM_ITERATIONS) -> str:
@@ -180,6 +186,7 @@ class Cloudflare:
             },
             # Query caching off for every service config (docs/SECURITY.md, Platform).
             "caching": {"disabled": True},
+            "origin_connection_limit": CONNECTIONS_PER_SERVICE,
         }
         if self.dry_run:
             return existing.get(name, "(would be created)")
