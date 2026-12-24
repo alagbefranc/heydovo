@@ -38,6 +38,15 @@
   // Slice 5: alert records for ops-monitor to email (D-118 item 2) and the drift check's counters, in
   // ops-monitor's KV (heydovo-<env>-ops; infra/bindings/allow-list.json). Made-up id locally.
   "kv_namespaces": [{ "binding": "OPS_KV", "id": "local-ops" }],
+  // Erasure (D-119): the number a closed account's messages are kept under, from user-service's
+  // MessagingErasureApi, which only this Worker binds. Without it nothing is erased or answered.
+  "services": [
+    {
+      "binding": "USER_SERVICE",
+      "service": "heydovo-user-service",
+      "entrypoint": "MessagingErasureApi",
+    },
+  ],
   // Slice 2: photos (private R2), the inbox of message.send (4 retries, then its own dead-letter
   // queue: src/outbound.ts MAX_ATTEMPTS is 5 deliveries), the inboxes of the services that consume
   // our events (src/publisher.ts, from the contracts), and the outbox sweep every minute.
@@ -103,6 +112,13 @@
       "r2_buckets": [{ "binding": "MEDIA_BUCKET", "bucket_name": "heydovo-staging-media" }],
       // heydovo-staging-ops (Terraform), shared with ops-monitor and r2-backup (D-118 item 2).
       "kv_namespaces": [{ "binding": "OPS_KV", "id": "944a4e06ae8242308ffd8136de5b4ba3" }],
+      "services": [
+        {
+          "binding": "USER_SERVICE",
+          "service": "heydovo-user-service-staging",
+          "entrypoint": "MessagingErasureApi",
+        },
+      ],
       "queues": {
         "producers": [
           { "binding": "TO_AGENT_ORCHESTRATOR", "queue": "heydovo-staging-agent-orchestrator" },
