@@ -164,6 +164,205 @@ describe("outbox", () => {
     );
   });
 
+  describe("a slow queue, with a run every minute", () => {
+    const HOLD_MS = 60_000;
+    const waiting = async (count: number) => {
+      const clock = new Clock();
+      const memory = createMemoryDb(clock.now);
+      const ids: string[] = [];
+      for (let i = 0; i < count; i++) {
+        const envelope = await memory.db.transaction((tx) =>
+          writeEvent(tx, memory.outbox, def, input, clock.now),
+        );
+        ids.push(envelope.id);
+      }
+      const run = (send: (envelope: { id: string }) => Promise<void>) =>
+        flushOutbox({ db: memory.db, store: memory.outbox, send, now: clock.now });
+      return { clock, memory, ids, run };
+    };
+
+    it("a run stops before its hold ends, so the next one never finds an event it already sent", async () => {
+      const { clock, memory, ids, run } = await waiting(10);
+      const start = clock.at;
+      const sent: string[] = [];
+      let nextRun = start + HOLD_MS + 1;
+      // Each send takes 10 seconds: ten of them would outlast the hold. The cron does not wait.
+      const slow = async (envelope: { id: string }): Promise<void> => {
+        sent.push(envelope.id);
+        clock.at += 10_000;
+        if (clock.at < nextRun) return;
+        nextRun += HOLD_MS;
+        await run(slow);
+      };
+      for (let minute = 0; minute < 10 && memory.rows().length > 0; minute++) {
+        await run(slow);
+        clock.at = Math.max(clock.at, nextRun);
+        nextRun = clock.at + HOLD_MS;
+      }
+      expect([...sent].sort()).toEqual([...ids].sort());
+      expect(memory.rows()).toHaveLength(0);
+    });
+
+    it("hands back what it did not reach, for the very next run", async () => {
+      const { clock, memory, ids, run } = await waiting(5);
+      const sent: string[] = [];
+      const first = await run((envelope) => {
+        sent.push(envelope.id);
+        clock.at += 15_000;
+        return Promise.resolve();
+      });
+      expect(first).toEqual({ sent: 2, failed: 0 });
+      for (const row of memory.rows()) {
+        expect(row).toMatchObject({ claimedUntil: null, attempts: 0, lastError: null });
+      }
+      const second = await run((envelope) => {
+        sent.push(envelope.id);
+        return Promise.resolve();
+      });
+      expect(second).toEqual({ sent: 3, failed: 0 });
+      expect([...sent].sort()).toEqual([...ids].sort());
+    });
+
+    it("always sends at least one, however slow the claim was", async () => {
+      const { clock, memory, run } = await waiting(2);
+      const claim = memory.outbox.claim.bind(memory.outbox);
+      memory.outbox.claim = async (tx, limit, leaseMs) => {
+        const rows = await claim(tx, limit, leaseMs);
+        clock.at += 45_000;
+        return rows;
+      };
+      expect(await run(() => Promise.resolve())).toEqual({ sent: 1, failed: 0 });
+    });
+
+    it("past its hold it puts nothing back: another run may have those rows by then", async () => {
+      const { clock, memory, run } = await waiting(4);
+      const others: number[] = [];
+      let sends = 0;
+      const result = await run(async () => {
+        sends++;
+        if (sends === 1) throw new Error("the queue refused it at once");
+        clock.at += HOLD_MS + 1; // The database or the send took longer than the whole hold.
+        others.push(
+          (await memory.db.transaction((tx) => memory.outbox.claim(tx, 50, HOLD_MS))).length,
+        );
+      });
+      expect(result).toEqual({ sent: 1, failed: 1 });
+      expect(others).toEqual([4]);
+      // The failed one and the two not reached are that other run's, and stay its own.
+      expect(memory.rows().map((row) => row.claimedUntil)).toEqual(
+        Array(3).fill(clock.at + HOLD_MS),
+      );
+    });
+
+    it("being handed back is not a try: the wait after a first failure stays short", async () => {
+      const { clock, memory, run } = await waiting(9);
+      const slow = () => {
+        clock.at += 15_000;
+        return Promise.resolve();
+      };
+      for (let i = 0; i < 4; i++) await run(slow);
+      expect(memory.rows().map((row) => row.attempts)).toEqual([0]);
+      await run(() => Promise.reject(Object.assign(new Error("down"), { code: "QUEUE_DOWN" })));
+      expect(memory.rows()[0]).toMatchObject({
+        attempts: 1,
+        lastError: "QUEUE_DOWN",
+        availableAt: clock.at + 2_000,
+      });
+    });
+
+    it("counts a failure before the early stop as handled, and hands back only the rest", async () => {
+      const { clock, memory, run } = await waiting(5);
+      const tried: string[] = [];
+      const result = await run((envelope) => {
+        tried.push(envelope.id);
+        clock.at += 15_000;
+        return tried.length === 1 ? Promise.reject(new Error("no")) : Promise.resolve();
+      });
+      expect(result).toEqual({ sent: 1, failed: 1 });
+      const rows = memory.rows();
+      expect(rows.map((row) => row.id)).not.toContain(tried[1]);
+      expect(rows.find((row) => row.id === tried[0])).toMatchObject({ attempts: 1 });
+      expect(rows.filter((row) => row.attempts === 0 && row.claimedUntil === null)).toHaveLength(3);
+    });
+
+    it("stops at half of a hold the caller chose", async () => {
+      const { clock, memory } = await waiting(5);
+      const result = await flushOutbox({
+        db: memory.db,
+        store: memory.outbox,
+        now: clock.now,
+        leaseMs: 15 * 60_000,
+        send: () => {
+          clock.at += 150_000;
+          return Promise.resolve();
+        },
+      });
+      expect(result).toEqual({ sent: 3, failed: 0 });
+    });
+  });
+
+  describe("a queue that never answers", () => {
+    const setup = async (count: number) => {
+      const clock = new Clock();
+      const memory = createMemoryDb(clock.now);
+      const ids: string[] = [];
+      for (let i = 0; i < count; i++) {
+        clock.at += 1; // One millisecond apart, so the ids have an order.
+        const envelope = await memory.db.transaction((tx) =>
+          writeEvent(tx, memory.outbox, def, input, clock.now),
+        );
+        ids.push(envelope.id);
+      }
+      return { clock, memory, ids };
+    };
+    const never = () => new Promise<void>(() => undefined);
+
+    it("is given up on, and the others of its type wait too instead of each taking as long", async () => {
+      const { clock, memory } = await setup(4);
+      let asked = 0;
+      const result = await flushOutbox({
+        db: memory.db,
+        store: memory.outbox,
+        now: clock.now,
+        sendTimeoutMs: 5,
+        send: () => {
+          asked++;
+          return never();
+        },
+      });
+      expect(asked).toBe(1);
+      expect(result).toEqual({ sent: 0, failed: 4 });
+      for (const row of memory.rows()) {
+        expect(row).toMatchObject({ lastError: "SEND_TIMEOUT", claimedUntil: null });
+        expect(row.availableAt).toBeGreaterThan(clock.at);
+      }
+    });
+
+    it("an event that failed goes behind the new ones, so it never holds them up", async () => {
+      const { clock, memory, ids } = await setup(3);
+      const order: string[] = [];
+      const run = (send: (envelope: { id: string }) => Promise<void>) =>
+        flushOutbox({ db: memory.db, store: memory.outbox, send, now: clock.now, limit: 2 });
+      await run((envelope) =>
+        envelope.id === ids[0] ? Promise.reject(new Error("no")) : Promise.resolve(),
+      );
+      clock.at += 60_000;
+      const later = await memory.db.transaction((tx) =>
+        writeEvent(tx, memory.outbox, def, input, clock.now),
+      );
+      await run((envelope) => {
+        order.push(envelope.id);
+        return Promise.resolve();
+      });
+      expect(order).toEqual([ids[2], later.id]);
+      await run((envelope) => {
+        order.push(envelope.id);
+        return Promise.resolve();
+      });
+      expect(order).toEqual([ids[2], later.id, ids[0]]);
+    });
+  });
+
   it("reports how long the oldest unsent event has waited", async () => {
     const clock = new Clock();
     const memory = createMemoryDb(clock.now);
@@ -203,7 +402,18 @@ describe("the Postgres stores", () => {
     const { tx, queries } = recorder();
     await postgresOutbox("wallet").claim(tx, 50, 60_000);
     expect(queries[0]?.text).toMatch(/for update skip locked/);
+    expect(queries[0]?.text).toMatch(/order by attempts, id/);
     expect(queries[0]?.params).toEqual([50, 60_000]);
+  });
+
+  it("claim gives the rows in the order they were chosen, which RETURNING does not", async () => {
+    const envelope = buildEnvelope(def, input);
+    const row = (id: string, attempts: number) => ({ id, envelope, attempts });
+    const tx = {
+      query: () => Promise.resolve([row("c", 1), row("a", 2), row("b", 1)]),
+    } as unknown as SqlTx;
+    const claimed = await postgresOutbox("wallet").claim(tx, 50, 60_000);
+    expect(claimed.map(({ id }) => id)).toEqual(["b", "c", "a"]);
   });
 
   it("only accept a plain schema name", () => {

@@ -23,6 +23,7 @@ function outbox(rows: Envelope[], oldest: number | null = null) {
     insert: () => Promise.resolve(),
     claim: () =>
       Promise.resolve(rows.map((envelope) => ({ id: envelope.id, envelope, attempts: 1 }))),
+    release: () => Promise.resolve(),
     remove: (_tx, ids) => (removed.push(...ids), Promise.resolve()),
     retryLater: (_tx, ids, _delay, code) => (kept.push({ ids, code }), Promise.resolve()),
     oldestPendingAgeMs: () => Promise.resolve(oldest),
