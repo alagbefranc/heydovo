@@ -110,6 +110,8 @@ export const RefundReasonKind = z
     "item_issue",
     "over_cap_cancel",
     "over_cap_pickup",
+    "no_courier",
+    "no_courier_pickup",
     "dispute_outcome",
     "goodwill",
     "other",
@@ -119,7 +121,10 @@ export const RefundReasonKind = z
 /**
  * System refunds: decided by policy, sent by order-booking, no staff approval (D-026). `item_issue`
  * is "missing or wrong items reported with a photo" and must carry that photo. The two `over_cap_*`
- * reasons are the customer's choice when the courier costs more than the cap (D-022).
+ * reasons are the customer's choice when the courier costs more than the cap (D-022). The two
+ * `no_courier*` reasons are for a ready order no courier could be had for (D-241): `no_courier` gives
+ * everything back when it is cancelled (told in the cancellation's own text), `no_courier_pickup` the
+ * delivery fee, its tax and any extra when the customer picks it up (told in a text of its own).
  */
 export const SYSTEM_REFUNDS = [
   "customer_cancelled",
@@ -130,6 +135,8 @@ export const SYSTEM_REFUNDS = [
   "item_issue",
   "over_cap_cancel",
   "over_cap_pickup",
+  "no_courier",
+  "no_courier_pickup",
 ] as const;
 
 /**
@@ -522,8 +529,8 @@ export const walletPaymentsMethods = defineMethods("wallet-payments-service", {
     kind: "write",
     callers: ["order-booking-service"],
     /**
-     * The customer cancelled an over-cap delivery and got everything back; the platform still pays
-     * the vendor for the prepared items (D-022). Posted refund_expense → vendor_payable, bounded by
+     * The customer got everything back through no fault of the store (an over-cap delivery cancelled,
+     * D-022; no courier to be had, D-241); the platform still pays the vendor for the prepared items. Posted refund_expense → vendor_payable, bounded by
      * the order's items subtotal.
      */
     input: z.strictObject({
@@ -531,13 +538,13 @@ export const walletPaymentsMethods = defineMethods("wallet-payments-service", {
       refId: Uuid,
       vendorId: Uuid,
       amountCents: PositiveCents,
-      reasonKind: z.literal("over_cap_cancel"),
+      reasonKind: z.enum(["over_cap_cancel", "no_courier"]),
       idempotencyKey: IdempotencyKey,
     }),
     output: z.object({ compensationId: Uuid, amountCents: Cents }),
     errors: ["REFUND_EXCEEDS_PAID", "NOT_FOUND", "CONFLICT"],
     shape: "designed",
-    note: "The amount is the items subtotal minus the normal commission (2026-11-30). Tax treatment [CONFIRM with the accountant]; until then no customer tax, since the customer got a full refund. Also used when nobody answers and the rise is above deliveryAbsorbMaxCents.",
+    note: "The amount is the items subtotal minus the normal commission (2026-11-30). Tax treatment [CONFIRM with the accountant]; until then no customer tax, since the customer got a full refund. Also used when nobody answers and the rise is above deliveryAbsorbMaxCents. Once per order whatever the reason: a second one is CONFLICT. `no_courier` (D-241) is VALIDATION_FAILED here, as it and `no_courier_pickup` are on `refund`, until the wallet's own change.",
   },
 
   getLedger: {

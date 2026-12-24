@@ -460,6 +460,18 @@ const QuoteResult = z.object({
   validUntil: IsoUtc,
 });
 
+/** The columns a `bulkUpload` file must name to add products: `upsertProduct`'s required fields. */
+export const BULK_NEW_COLUMNS = [
+  "name",
+  "category",
+  "priceCents",
+  "taxCategory",
+  "inStock",
+] as const;
+
+/** All a file must name when every row is a product the store already has: a new price (D-241). */
+export const BULK_PRICE_COLUMNS = ["productId", "priceCents"] as const;
+
 export const catalogueQuotesMethods = defineMethods("catalogue-quotes-service", {
   searchProducts: {
     kind: "read",
@@ -585,7 +597,7 @@ export const catalogueQuotesMethods = defineMethods("catalogue-quotes-service", 
     }),
     errors: ["VALIDATION_FAILED", "NOT_FOUND"],
     shape: "designed",
-    note: "Designed: the file travels inline (about 3 MB at most) and the upload is all or nothing. [CONFIRM] the size limit and the template columns.",
+    note: "Designed: the file travels inline (about 3 MB at most) and the upload is all or nothing. The columns are `upsertProduct`'s field names. A file whose every row names a product the store already has needs only `productId` and `priceCents` (`BULK_PRICE_COLUMNS`, D-241): each product keeps everything its file does not name. A file with a row that has no `productId` needs a new product's columns, as before (`BULK_NEW_COLUMNS`). Until catalogue-quotes-service's own change, a price-only file answers `applied: false` (missing column) and changes nothing. [CONFIRM] the size limit and the template columns.",
   },
 
   upsertService: {
@@ -639,6 +651,8 @@ export const catalogueQuotesMethods = defineMethods("catalogue-quotes-service", 
         locationId: Uuid,
         name: text(120),
         category: CategorySlug,
+        /** Additive (D-241), as `getVendorProduct` answers it: another brand is another product. */
+        brand: text(80).optional(),
         sizeLabel: text(40).optional(),
         unit: text(20).optional(),
         priceCents: PositiveCents,

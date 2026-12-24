@@ -52,7 +52,7 @@ Search the repo for `[CONFIRM]` too. Resolve these before the related build step
 ## WhatsApp templates to submit to Meta
 Outside WhatsApp's 24-hour window a message must be a Meta-approved UTILITY template, in English and French. Approval takes 24 to 48 hours per template and a rejected name cannot be reused for 30 days, so submit these as soon as the WhatsApp Business Account exists (docs/LAUNCH.md), well before step 8. The text of each is in `packages/contracts/src/templates`; the French still needs a native speaker's check before it is submitted.
 
-Text written (31 keys, 30 Meta templates):
+Text written (32 keys, 31 Meta templates):
 
 | Template key | Meta template name | Note |
 |--------------|--------------------|------|
@@ -63,6 +63,7 @@ Text written (31 keys, 30 Meta templates):
 | `delivery.arriving` | `delivery_arriving` | new name |
 | `order.delivered` | `order_delivered` |  |
 | `delivery.short_delay` | `delivery_short_delay` | new name |
+| `delivery.no_courier` | `delivery_no_courier` | new name (D-241) |
 | `order.cancelled` | `order_cancelled_refund` |  |
 | `refund.issued` | `refund_issued` |  |
 | `booking.confirmed` | `booking_confirmed` | new name (D-149) |

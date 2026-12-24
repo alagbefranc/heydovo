@@ -84,6 +84,11 @@ export const ERROR_CODES = {
 
   // Delivery
   NO_COVERAGE: 422,
+  /**
+   * The courier service refused this request itself, such as a phone number it does not take (D-241):
+   * never an outage (UNAVAILABLE), so asking the same again gets the same answer.
+   */
+  COURIER_REFUSED: 422,
 } as const;
 
 export type KnownErrorCode = keyof typeof ERROR_CODES;

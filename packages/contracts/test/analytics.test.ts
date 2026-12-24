@@ -239,8 +239,8 @@ describe("the reports", () => {
         refundedOrders: 1,
         refundRateBps: 10_000,
       }).success;
-    // 2 kinds of ref by 11 reasons.
-    expect([refunds(22), refunds(23)]).toEqual([true, false]);
+    // 2 kinds of ref by 13 reasons.
+    expect([refunds(26), refunds(27)]).toEqual([true, false]);
     const outcome = { outcome: "absorbed", cause: "no_reply", orders: 1, riseCents: 100 };
     const overCap = (n: number) =>
       analyticsServiceMethods.getOverCapReport.output.safeParse({

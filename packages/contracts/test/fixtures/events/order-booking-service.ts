@@ -264,6 +264,37 @@ export const orderBookingEventFixtures: EventFixtures<typeof orderBookingEvents>
     ],
     invalid: [booking, { ...booking, by: "staff" }, { ...booking, by: "user", arrivedAt: "soon" }],
   },
+  "delivery.no_courier": {
+    valid: [
+      {
+        orderId: sample.orderId,
+        ref: sample.orderRef,
+        userId: sample.userId,
+        pickupRefundCents: 734,
+        cancelRefundCents: 3447,
+        replyBy: sample.later,
+      },
+    ],
+    invalid: [
+      { orderId: sample.orderId, ref: sample.orderRef, userId: sample.userId },
+      {
+        orderId: sample.orderId,
+        ref: sample.orderRef,
+        userId: sample.userId,
+        pickupRefundCents: -1,
+        cancelRefundCents: 3447,
+        replyBy: sample.later,
+      },
+      {
+        orderId: sample.orderId,
+        ref: sample.orderRef,
+        userId: sample.userId,
+        pickupRefundCents: 734,
+        cancelRefundCents: 3447,
+        replyBy: "in 2 hours",
+      },
+    ],
+  },
   "delivery.over_cap": {
     valid: [
       {
