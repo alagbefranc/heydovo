@@ -464,6 +464,7 @@ export const catalogueQuotesRpcFixtures: RpcFixtures<typeof catalogueQuotesMetho
               locationId: sample.locationId,
               name: "Plantain",
               category: "groceries",
+              brand: "Ola-Ola",
               sizeLabel: "Bunch",
               unit: "each",
               priceCents: 399,

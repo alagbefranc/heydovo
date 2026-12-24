@@ -83,6 +83,10 @@
     "status": "draft",
     "fingerprint": "195825dba31f4e46"
   },
+  "event:delivery.no_courier@1": {
+    "status": "draft",
+    "fingerprint": "4b06b92cabaccfb1"
+  },
   "event:delivery.over_cap_cancelled@1": {
     "status": "draft",
     "fingerprint": "3a96bcce98f1f83f"
@@ -269,7 +273,7 @@
   },
   "event:refund.issued@1": {
     "status": "draft",
-    "fingerprint": "713da6480e5780f7"
+    "fingerprint": "de9341e471bfdbcd"
   },
   "event:refund.review_required@1": {
     "status": "draft",
@@ -457,7 +461,7 @@
   },
   "rpc:analytics-service.getRefundReport@1": {
     "status": "draft",
-    "fingerprint": "ec88cf0cae2da336"
+    "fingerprint": "cb2fdbdfd1e51d85"
   },
   "rpc:analytics-service.getVendorAnswerReport@1": {
     "status": "draft",
@@ -589,7 +593,7 @@
   },
   "rpc:auth-security-service.startEmailCode@1": {
     "status": "draft",
-    "fingerprint": "3b07e3f51bf76f00"
+    "fingerprint": "50f2fda7d0c09f2e"
   },
   "rpc:auth-security-service.startFactorAdd@1": {
     "status": "draft",
@@ -709,7 +713,7 @@
   },
   "rpc:catalogue-quotes-service.listVendorProducts@1": {
     "status": "draft",
-    "fingerprint": "476efbef7828701a"
+    "fingerprint": "294995bb00317840"
   },
   "rpc:catalogue-quotes-service.listVendorServices@1": {
     "status": "draft",
@@ -833,7 +837,7 @@
   },
   "rpc:order-booking-service.cancel@1": {
     "status": "draft",
-    "fingerprint": "432e7e8bf53d2d76"
+    "fingerprint": "904b50ba7bb6c6b2"
   },
   "rpc:order-booking-service.chooseOverCapOption@1": {
     "status": "draft",
@@ -1145,7 +1149,7 @@
   },
   "rpc:wallet-payments-service.compensateVendor@1": {
     "status": "draft",
-    "fingerprint": "0389a4a42298c18c"
+    "fingerprint": "963ce3acbe1b1172"
   },
   "rpc:wallet-payments-service.createConnectOnboardingLink@1": {
     "status": "draft",
@@ -1213,7 +1217,7 @@
   },
   "rpc:wallet-payments-service.refund@1": {
     "status": "draft",
-    "fingerprint": "57bad67be1b13ab4"
+    "fingerprint": "69b14eaf29f0d38f"
   },
   "rpc:wallet-payments-service.release@1": {
     "status": "draft",
@@ -1274,6 +1278,10 @@
   "template:delivery.arriving": {
     "status": "draft",
     "fingerprint": "3a74b015d2eaf582"
+  },
+  "template:delivery.no_courier": {
+    "status": "draft",
+    "fingerprint": "22d360e7c5bebd4f"
   },
   "template:delivery.picked_up": {
     "status": "draft",

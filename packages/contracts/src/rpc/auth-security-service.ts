@@ -728,12 +728,16 @@ export const authSecurityMethods = defineMethods("auth-security-service", {
     idempotency: "token",
     callers: [],
     web: viaLink(["pin_reset", "unfreeze", "factor"], { supplied: ["token"] }),
-    input: z.strictObject({ token: LinkToken }),
+    input: z.strictObject({
+      token: LinkToken,
+      /** Additive (D-241): one per tap of "Email me a code", as on `startOtp`. */
+      idempotencyKey: IdempotencyKey.optional(),
+    }),
     output: z.object({ expiresAt: IsoUtc }),
     errors: ["OTP_SEND_LIMIT", "RATE_LIMITED", "LINK_INVALID", "LINK_EXPIRED", "LINK_USED"],
     sensitive: ["token"],
     shape: "designed",
-    note: "10 minutes, 5 tries, 3 sends per person per 15 minutes (OTP_SEND_LIMIT); a new code ends the link's earlier one. RATE_LIMITED while the emailed code is locked: 10 wrong codes within 24 hours, across every challenge, lock it for 24 hours (D-094 item 2); the passkey and support still work.",
+    note: "10 minutes, 5 tries, 3 sends per person per 15 minutes (OTP_SEND_LIMIT); a new code ends the link's earlier one. The same `idempotencyKey` on the same link answers the live code's `expiresAt`, and sends and counts nothing (D-241; accepted and not used until auth-security's own change). Without a key every call sends a code, as before. RATE_LIMITED while the emailed code is locked: 10 wrong codes within 24 hours, across every challenge, lock it for 24 hours (D-094 item 2); the passkey and support still work.",
   },
 
   /**

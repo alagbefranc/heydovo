@@ -762,11 +762,14 @@ export async function compensateVendor(
     refId: string;
     vendorId: string;
     amountCents: number;
-    reasonKind: "over_cap_cancel";
+    reasonKind: "over_cap_cancel" | "no_courier";
     idempotencyKey: string;
   },
   _correlationId: string,
 ) {
+  // shortcut: `no_courier` (D-241) is in the contract and refused here, as `refund` refuses it, until
+  // the database takes it as a refund reason: the store is never paid while the customer is not.
+  if (input.reasonKind === "no_courier") throw refuse("VALIDATION_FAILED");
   return keyedWrite(deps, {
     method: "compensateVendor",
     input: { ...input },

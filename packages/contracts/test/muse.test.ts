@@ -297,6 +297,8 @@ describe("order-booking's door (McpApi)", () => {
       "reason",
       "confirm",
       "idempotencyKey",
+      // Staff's alone (D-241): refused from the agent, and no field of Meta Muse's shape.
+      "cause",
     ]);
   });
 });
@@ -578,11 +580,12 @@ describe("everything the connector can reach", () => {
 
   it("no new consumer waits on the connector's inbox, which no Worker consumes yet", () => {
     // A publisher sends an event only once every consumer has a queue bound, so a consumer without
-    // one would hold the event back for everybody. These three named it before this contract.
+    // one would hold the event back for everybody. These two named it before this contract; the
+    // third, `user.closed`, comes back when the connector is built (D-241, test/events.test.ts).
     const waiting = Object.values(EVENTS)
       .filter((def) => (def.consumers as readonly string[]).includes(CONNECTOR))
       .map((def) => def.type);
-    expect(waiting.sort()).toEqual(["flag.changed", "settings.changed", "user.closed"]);
+    expect(waiting.sort()).toEqual(["flag.changed", "settings.changed"]);
   });
 
   it("client.linked and client.unlinked have no field named like a secret, and one producer", () => {

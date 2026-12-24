@@ -2961,6 +2961,26 @@ each service's name, how many events wait and since when, and emails staff when 
   hold each outbox until the end, and must not hold up the services behind them.
 - **Files:** infra/db (0055, tests 03, 04, 55), infra/workers/ops-monitor, docs/RLS_POLICIES.md, docs/THREAT_MODEL.md, .github/workflows/ci.yml. No contract change, no new dependency.
 
+### D-241 Contract additions: no courier to be had, one emailed code per tap, a price-only file, the erasure list (2026-12-24)
+
+- **Owner ("yes to all six open questions", 2026-12-24; items 30, 31 (d), 33 and 34):**
+  - **30.** When no courier can be had and the customer does not answer the offer (pickup, or cancel with a full refund): keep looking for 2 more hours, then cancel, refund everything, and Hey Dovo pays the store. With it: the event `delivery.no_courier` and its text, `no_courier` as a refund reason and in `compensateVendor`, the code COURIER_REFUSED, and a staff cancel "no courier" that refunds everything.
+  - **31 (d).** "Email me a code" tapped twice sends one code: an optional key on `startEmailCode`.
+  - **33.** A price update by file may send only the price, and `brand` is in the store's own product list.
+  - **34.** The Meta Muse connector is off the list of services that must confirm an account's erasure until it is built.
+- **Built:** the contracts only, all additive (packages/contracts, docs/CONTRACTS.md "Changes for D-241"). Each service builds its part in its own change; until then the wallet answers the new reasons VALIDATION_FAILED, order-booking answers staff's `cause` UNAVAILABLE, and nothing else changes.
+- **Readings (Claude):**
+  1. (C) Two refund reasons, not one: `no_courier` for the cancellation and `no_courier_pickup` for the delivery fee given back on a pickup, as the over-cap pair. `refund.issued` carries only the reason, and with one the customer would be told of a refund twice, or never.
+  2. (C) The customer's answer goes through `chooseOverCapOption`. One order has one open offer at a time, and a courier booked meanwhile closes it.
+  3. (C) Staff's cancel says `cause: "no_courier"`, only with `by: "staff"`, and only once the customer was sent the offer; Meta Muse's `cancel` has no such field.
+  4. (C) agent-orchestrator alone takes the event: staff are already emailed by order-booking's alerts, and a consumer without a queue would hold the event back for everyone.
+  5. (C) The text gives the whole hours left, rounded down, so a late text never promises more than there is; an amount of 0 is left out; it says "driver" and "livreur".
+  6. (C) A file may be price-only when its every row names a product the store already has.
+  7. (C) `startEmailCode` without a key behaves as before, because pages already open send none.
+- **Review:** one independent Fable 5.2 pass, general and security together (Mythos could not be selected): nothing Critical or High. Fixed: one reason for two refunds (1); no condition on staff's cancel (3); hours rounded up (5); the event consumers missing from the deploy order; this entry, the ALGORITHMS lines and the open items missing.
+- **Open, for the owner:** what the customer reads when we cancel for want of a driver, and whether D-026's approval amounts apply to staff's cancel (docs/PENDING.md "Step 13").
+- **Status:** the contract is applied; nothing uses it yet.
+
 ### D-243 The wallet never refunds twice, reads stuck links less often, and one failing points expiry stops nobody (2026-12-24)
 
 - **Owner (item 31 (a) to (c), "yes to all six open questions", 2026-12-24):** a refund retried after 24 hours first asks Stripe whether it was already made (audit finding DEDUP L4); an unsettled link payment is read less often after an hour (LOOPS L2); one failed points expiry never stops the others (LOOPS L3).
