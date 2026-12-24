@@ -5,7 +5,7 @@
 -- by this test (ids below, dates in 2001) and rolled back with it, and every assertion is filtered
 -- to those rows, so it can run on a database in use (--existing).
 \ir helpers.psql
-select plan(58);
+select plan(59);
 
 create temp table admin_tables (name text primary key);
 insert into admin_tables values ('settings'), ('feature_flags'), ('launch_regions'),
@@ -140,7 +140,10 @@ insert into stmt values
   where topic = $1 and subject_id = $2 and ended_at > $3 order by ended_at limit 1$sql$),
   ('ENDINGS_PURGE_SQL', $sql$delete from admin.endings where created_at < $1 returning topic$sql$),
   ('SESSION_INSERT_SQL', $sql$insert into admin.takeover_sessions (id, conversation_id, user_id,
-  reason, requested_at) values ($1, $2, $3, $4, $5)$sql$),
+  reason, requested_at) values ($1, $2, $3, $4, $5)
+  on conflict (id) do update set requested_at = excluded.requested_at,
+    reason = excluded.reason, ended_at = null, end_reason = null
+  where takeover_sessions.requested_at < excluded.requested_at$sql$),
   ('SESSIONS_END_SQL', $sql$update admin.takeover_sessions set ended_at = $2, end_reason = $3
   where conversation_id = $1 and ended_at is null and requested_at < $2 returning id$sql$),
   ('SETTINGS_SQL', $sql$select key, value, version, updated_by, updated_at from admin.settings
@@ -445,6 +448,11 @@ select is(
         pg_temp.a(pg_temp.s('SESSION_INSERT_SQL'), :'sys', array[:'session_1', :'conv_a', :'user_a', 'user_asked', '2001-01-01T00:00:00Z']),
         pg_temp.a(pg_temp.s('SESSION_INSERT_SQL'), :'sys', array[:'session_2', :'conv_a', :'user_a', 'frustration', '2001-01-01T02:00:00Z'])],
   array['"42501"', '1', '1']::jsonb[], 'SESSION_INSERT_SQL: system, from handoff.requested');
+select is(
+  array[pg_temp.a(pg_temp.s('SESSION_INSERT_SQL'), :'sys', array[:'session_1', :'conv_a', :'user_a', 'user_asked', '2001-01-01T00:00:00Z']),
+        pg_temp.a(pg_temp.s('SESSION_INSERT_SQL'), :'sys', array[:'session_1', :'conv_a', :'user_a', 'frustration', '2001-01-01T00:00:01Z']),
+        pg_temp.a('select requested_at = $2 and reason = ''frustration'' as later from admin.takeover_sessions where id = $1', :'sys', array[:'session_1', '2001-01-01T00:00:01Z'])],
+  array['0', '1', '[{"later": true}]']::jsonb[], 'SESSION_INSERT_SQL: asked again, the same session from the later moment');
 select is(
   (select jsonb_agg(jsonb_array_length(pg_temp.a('select id from admin.takeover_sessions where id = $1', c, array[:'session_1'])))
    from unnest(array[:'owner', :'support', :'ops', :'finance', :'sys', :'customer']::jsonb[]) c),

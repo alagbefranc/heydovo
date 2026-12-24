@@ -1,3 +1,5 @@
+import { hex } from "./bytes";
+
 /**
  * UUID v7 (RFC 9562): 48-bit Unix time in milliseconds, then random bits.
  * Ids sort by creation time, which keeps database indexes compact.
@@ -18,6 +20,17 @@ export function uuidv7(now: number = Date.now()): string {
 
   const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+/**
+ * The same text within the same `within` (a v7 id) gives the same id, always: v7, the only kind the
+ * contracts take, with the moment of `within` and a SHA-256 where the random bits would be.
+ */
+export async function uuidOf(within: string, text: string): Promise<string> {
+  const bytes = new TextEncoder().encode(`${within} ${text}`);
+  const hash = hex(await crypto.subtle.digest("SHA-256", bytes));
+  const variant = ((parseInt(hash.charAt(3), 16) & 0x3) | 0x8).toString(16);
+  return `${within.slice(0, 13)}-7${hash.slice(0, 3)}-${variant}${hash.slice(4, 7)}-${hash.slice(7, 19)}`;
 }
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;

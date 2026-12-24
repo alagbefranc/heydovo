@@ -134,6 +134,7 @@ export interface Tx {
   endingAfter(topic: string, subjectId: string, since: Date): Promise<Ending | undefined>;
   purgeEndings(before: Date): Promise<number>;
 
+  /** Asked again under the same id: one session, from the later moment on and open again. */
   insertSession(session: {
     id: string;
     conversationId: string;
