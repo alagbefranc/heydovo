@@ -62,8 +62,9 @@ select is(
 
 select is(
   (select count(*)::int from pg_policies p
-   where p.schemaname in (select schema_name from svc) and p.tablename in ('outbox', 'processed_events')),
-  91, 'no other policies on outbox and processed_events');
+   where p.schemaname in (select schema_name from svc) and p.tablename in ('outbox', 'processed_events')
+     and not (p.tablename = 'outbox' and p.roles = array['svc_monitor_owner']::name[])),
+  91, 'no other policies on outbox and processed_events, but the monitor''s own (0055; 55_monitor_outbox.sql checks it)');
 
 select is(
   (select count(*)::int from svc

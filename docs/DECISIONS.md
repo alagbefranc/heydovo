@@ -2836,3 +2836,28 @@ Cause of the failing runs: the Worker secret `ALERT_TO` was never set (docs/PEND
 - **Known limits:** a turn that ran again and then did not ask for a person leaves the first request open until the handoff's ending or a staff member closes it, which errs toward someone looking; if that turn had also ended an earlier handoff, the repeated ending closes it. A request dated in the future, which only a forged event or a wrong clock can be, moves its session past every ending (docs/PENDING.md, with D-211's open item).
 - **Independent review** (general and security, before the commit): no Critical or High. Fixed: the new id was of a kind the contracts refuse, so a staff list could not have named it; and which reason was kept depended on the order the events arrived in. Written down for the takeover's builder: what a session opened again keeps (services/admin-service/CLAUDE.md).
 - **Files:** services/admin-service, infra/db/tests/48_admin.sql, docs. No migration, contract, money, PIN or auth change.
+
+### D-240 The monitor says when events get stuck inside a service (2026-12-24)
+An event that cannot be sent waits in its service's outbox and is tried again for ever; nobody was
+told. ops-monitor now asks one database function, `monitor.outbox_waiting()` (migration 0055), for
+each service's name, how many events wait and since when, and emails staff when it is too long.
+- (C) One check in the monitor, not one in each service.
+- (C) The function has an owner of its own, `svc_monitor_owner` (no login, no RLS bypass), which can
+  read only `created_at` of each outbox, through a column grant and one SELECT policy on each. Only
+  `svc_monitor_app` may call it, and that login still reads no service's table.
+- (C) Too long is over 30 minutes: more than what heals by itself (5 minutes between tries, 15 for a
+  row held by a run that died). analytics-service, which sends once a day: 25 hours.
+- (C) Asked once a quarter of an hour, on the existing 5-minute run, last, with 5-second limits (D-227).
+- (C) One email names all that are stuck; one more when another gets stuck; at most one reminder a
+  day; one when it is over, which is after an hour with nothing too long, so on and off is one thing.
+  Sent through `mailOnce` (D-233), with its limit: if KV takes no write at all while something is
+  stuck, one email a quarter of an hour.
+- (C) Services with no publisher yet (user, admin, reviews-disputes) are never emailed about; the
+  weekly report names them as known. A unit test fails once one has a `src/publisher.ts`.
+- (C) A look that gets no answer (the database down, the function missing, a queue so long that counting
+  passes 5 seconds) is a warning in the log; once none has worked for an hour, an email, then one a day
+  at most. The weekly report asks for a look when something is stuck, or when the look stopped over an
+  hour ago or never worked.
+- (C) Migration 0055 waits 5 seconds at most for a table, then fails whole, to run again: its policies
+  hold each outbox until the end, and must not hold up the services behind them.
+- **Files:** infra/db (0055, tests 03, 04, 55), infra/workers/ops-monitor, docs/RLS_POLICIES.md, docs/THREAT_MODEL.md, .github/workflows/ci.yml. No contract change, no new dependency.

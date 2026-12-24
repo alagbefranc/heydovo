@@ -1,5 +1,5 @@
 -- The monitoring role (D-061): it can log in and read the catalogs the daily check needs, and
--- nothing else.
+-- nothing else but call one function that counts what waits (0055, D-240; 55_monitor_outbox.sql).
 \ir helpers.psql
 select plan(9);
 
