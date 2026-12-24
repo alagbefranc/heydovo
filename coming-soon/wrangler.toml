@@ -1,0 +1,26 @@
+# Hey Dovo coming-soon preview Worker (static assets + small router).
+# Deploy is intentionally disabled in CI. Do not run wrangler deploy until
+# Francis sets secrets.CLOUDFLARE_API_TOKEN and confirms a deploy.
+name = "heydovo-preview"
+main = "deploy/worker.js"
+compatibility_date = "2026-11-01"
+# account_id is omitted from this public repo. Set CLOUDFLARE_ACCOUNT_ID
+# (or wrangler account_id) at deploy time; do not commit the value.
+workers_dev = true
+
+[assets]
+directory = "./site-build"
+binding = "ASSETS"
+html_handling = "auto-trailing-slash"
+# Run the Worker first so every response gets X-Robots-Tag and the 301s apply.
+run_worker_first = true
+
+# Custom domains (heydovo.com and www.heydovo.com) may already be attached
+# on the live Worker. Leave these commented until an approved deploy; a
+# wrangler deploy with them uncommented would attach or confirm the routes.
+# [[routes]]
+# pattern = "heydovo.com"
+# custom_domain = true
+# [[routes]]
+# pattern = "www.heydovo.com"
+# custom_domain = true
