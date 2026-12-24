@@ -5,6 +5,7 @@ import {
   vendorServiceEvents,
   WEB_ENTRYPOINT,
 } from "@heydovo/contracts";
+import { RPC_FIXTURES } from "@heydovo/contracts/fixtures";
 import { buildEnvelope } from "@heydovo/sdk";
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
@@ -332,7 +333,13 @@ describe("the outbox is published", () => {
   /** Every method whose work can write an event, by entrypoint. */
   const WRITERS: Record<string, readonly string[]> = {
     AgentOrchestratorApi: ["acceptQuote", "createQuoteRequest"],
-    VendorPortalApi: ["bulkUpload", "setProductStock", "submitQuote", "upsertProduct"],
+    VendorPortalApi: [
+      "bulkUpload",
+      "publishImport",
+      "setProductStock",
+      "submitQuote",
+      "upsertProduct",
+    ],
   };
 
   it("after each call that can write an event, and after no other", async () => {
@@ -371,19 +378,21 @@ describe("the real configuration over RPC", () => {
     });
   });
 
-  it("the menu import, not built, answers UNAVAILABLE to the vendor portal", async () => {
-    const actor = {
-      kind: "vendor",
-      id: uuidv7(),
-      vendorId: uuidv7(),
-      role: "owner",
-      locationIds: [],
-      vendorStatus: "approved",
-      via: "portal",
-    };
-    await expect(
-      call("VendorPortalApi", "getImport", { actor, importId: uuidv7() }),
-    ).rejects.toMatchObject({ code: "UNAVAILABLE", status: 503 });
+  it("reading a photo, not built, answers UNAVAILABLE before it touches anything", async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, "log").mockImplementation((line: unknown) => {
+      lines.push(String(line));
+    });
+    const input = RPC_FIXTURES["catalogue-quotes-service"]?.["addImportPage"]?.input.valid[0];
+    await expect(call("VendorPortalApi", "addImportPage", input)).rejects.toMatchObject({
+      code: "UNAVAILABLE",
+      status: 503,
+    });
+    // Refused on purpose: a call that reached for the database would have failed instead.
+    expect(lines.map((line) => (JSON.parse(line) as { message: string }).message)).toEqual([
+      "refused",
+    ]);
+    vi.restoreAllMocks();
   });
 
   it("fails closed without vendor-service or a database, logging no input", async () => {

@@ -12,7 +12,7 @@ import {
   savePushSubscription,
   setPreference,
 } from "./portal";
-import { refuse } from "./refuse";
+import { refuse, sqlState } from "./refuse";
 import { sendEmailConfirm, sendSecurityCode } from "./security-email";
 
 /**
@@ -51,12 +51,6 @@ const ANY_METHOD: readonly string[] = [
   "IDEMPOTENCY_KEY_REUSED",
   "UNAVAILABLE",
 ];
-
-export const sqlState = (error: unknown): string | undefined => {
-  if (error === null || typeof error !== "object") return undefined;
-  const code = (error as Record<string, unknown>)["code"];
-  return typeof code === "string" && /^[0-9A-Z]{5}$/.test(code) ? code : undefined;
-};
 
 export function createHandlers(deps: Deps) {
   async function call(method: Method, input: unknown, meta: unknown): Promise<unknown> {
@@ -109,8 +103,8 @@ export function createHandlers(deps: Deps) {
     setPreference: (input: unknown, meta: unknown) => call("setPreference", input, meta),
     /** A message from Email Service's event queue (bounces, complaints; src/email-events.ts). */
     handleEmailEvent: (body: unknown) => handleEmailEvent(deps, body, uuidv7()),
-    /** A queue message: "invalid" for one that breaks its contract (dead-letter it). */
-    handleEvent: (body: unknown) => handleEvent(deps, body),
+    /** A message from our inbox (src/events.ts), already known to belong there (src/lanes.ts). */
+    handleEvent: (body: unknown, attempts?: number) => handleEvent(deps, body, attempts),
     /** Every minute: the new-order reminders that are due (§17). */
     sendDueReminders: (correlationId: string) => sendDueReminders(deps, correlationId),
     /** Daily: retention (§22). */

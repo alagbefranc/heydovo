@@ -81,6 +81,9 @@ jobs:
       - name: vendor-service with Supabase Auth
         if: ${{ !cancelled() }}
         run: pnpm --filter @heydovo/vendor-service test:integration
+      - name: notification-service's inbox with vendor-service and user-service
+        if: ${{ !cancelled() }}
+        run: pnpm --filter @heydovo/notification-service test:integration
       - name: admin-service with its database
         if: ${{ !cancelled() }}
         run: pnpm --filter @heydovo/admin-service test:integration

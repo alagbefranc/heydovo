@@ -50,12 +50,25 @@
     },
   ],
   // The outbox publisher (src/publisher.ts): the inboxes of the services that consume our events,
-  // from the contracts. This service's own inbox consumer is bound at the infra step (it must also
-  // refuse lane-only events on the ordinary inbox, D-058); `queue` and its rule exist and are tested.
+  // from the contracts. And our own inbox (src/queue.ts) with its dead-letter queue. `max_retries`
+  // is DELIVERIES there minus one. At most two consumers run at once (`max_concurrency`): with no
+  // limit Cloudflare adds them as the queue grows, and the emailed codes and the minute's reminders
+  // need this service's five database connections too (D-227). The private lanes from auth-security
+  // and the wallet are not consumed yet (CLAUDE.md, Open); what only those two send is refused on
+  // the inbox (src/lanes.ts, D-058).
   "queues": {
     "producers": [
       { "binding": "TO_MESSAGING_GATEWAY", "queue": "heydovo-local-messaging-gateway" },
       { "binding": "TO_USER_SERVICE", "queue": "heydovo-local-user-service" },
+    ],
+    "consumers": [
+      {
+        "queue": "heydovo-local-notification-service",
+        "max_batch_size": 10,
+        "max_retries": 4,
+        "max_concurrency": 2,
+        "dead_letter_queue": "heydovo-local-notification-service-dlq",
+      },
     ],
   },
   "env": {
@@ -89,6 +102,15 @@
         "producers": [
           { "binding": "TO_MESSAGING_GATEWAY", "queue": "heydovo-staging-messaging-gateway" },
           { "binding": "TO_USER_SERVICE", "queue": "heydovo-staging-user-service" },
+        ],
+        "consumers": [
+          {
+            "queue": "heydovo-staging-notification-service",
+            "max_batch_size": 10,
+            "max_retries": 4,
+            "max_concurrency": 2,
+            "dead_letter_queue": "heydovo-staging-notification-service-dlq",
+          },
         ],
       },
     },

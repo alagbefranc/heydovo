@@ -1,4 +1,15 @@
-import type { Envelope, QuoteStatus, ServicePricingType, VendorStatus } from "@heydovo/contracts";
+import type {
+  Envelope,
+  ImportConfirmation,
+  ImportFlag,
+  ImportItemKind,
+  ImportItemState,
+  ImportSource,
+  ImportStatus,
+  QuoteStatus,
+  ServicePricingType,
+  VendorStatus,
+} from "@heydovo/contracts";
 import type { z } from "zod";
 
 /**
@@ -113,6 +124,92 @@ export interface PageAfter {
   id: string;
 }
 
+/** A store's import: what it is for and the store's picks for the items that do not say. */
+export interface ImportRow {
+  id: string;
+  vendorId: string;
+  locationId: string;
+  source: z.output<typeof ImportSource>;
+  status: z.output<typeof ImportStatus>;
+  fileHash?: string | undefined;
+  defaultKind: z.output<typeof ImportItemKind>;
+  defaultCategory?: string | undefined;
+  defaultTaxCategory?: string | undefined;
+  createdAt: Date;
+  /** The drafts are gone from then on (30 days, D-221). */
+  expiresAt: Date;
+}
+
+/**
+ * What a row or the store said of an item, and nothing else: a field left out is not known, and the
+ * import's own picks are never written here (they must not reach a listing that exists).
+ */
+export interface DraftFields {
+  name?: string | undefined;
+  description?: string | undefined;
+  category?: string | undefined;
+  priceCents?: number | undefined;
+  brand?: string | undefined;
+  sizeLabel?: string | undefined;
+  unit?: string | undefined;
+  taxCategory?: string | undefined;
+  inStock?: boolean | undefined;
+  stockQty?: number | undefined;
+  pricingType?: z.infer<typeof ServicePricingType> | undefined;
+  hourlyRateCents?: number | undefined;
+  calloutFeeCents?: number | undefined;
+}
+
+export type ItemState = z.output<typeof ImportItemState>;
+
+export interface ImportItemRow {
+  /** Also the id of the listing it becomes, when it becomes a new one. */
+  id: string;
+  importId: string;
+  vendorId: string;
+  position: number;
+  pageNumber?: number | undefined;
+  section?: string | undefined;
+  kind: z.output<typeof ImportItemKind>;
+  fields: DraftFields;
+  printedPrice?: string | undefined;
+  state: ItemState;
+  flags: z.output<typeof ImportFlag>[];
+  /** The words behind `restricted_word`, those the store has not said are a mistake. */
+  restrictedWords: string[];
+  /** Flags the store said are right, for the name and price it said it of. */
+  confirmed: z.output<typeof ImportConfirmation>[];
+  /** "This is a new item": not the product it was matched with, for this name and size. */
+  isNew: boolean;
+  matchedProductId?: string | undefined;
+  publishedId?: string | undefined;
+}
+
+/** A product of the store as an item is matched with it. */
+export interface Listing {
+  id: string;
+  name: string;
+  sizeLabel?: string | undefined;
+  brand?: string | undefined;
+  priceCents: number;
+  active: boolean;
+}
+
+/** "This word is a mistake here": who said it, when, of which word and text. Never changed. */
+export interface MistakenRow {
+  id: string;
+  vendorId: string;
+  /** The listing, or the draft item that keeps its id as a new listing. */
+  listingId: string;
+  word: string;
+  /** Its name when it was said. */
+  itemName: string;
+  /** The text it was said of (src/restricted-words.ts `textKey`). */
+  textKey: string;
+  staffId: string;
+  saidAt: Date;
+}
+
 export interface JobClaim {
   entity: Entity;
   entityId: string;
@@ -157,8 +254,8 @@ export interface Tx {
     limit: number,
   ): Promise<string[]>;
 
-  /** The products the actor can see among `ids`. */
-  products(ids: readonly string[]): Promise<ProductRow[]>;
+  /** The products the actor can see among `ids`; `lock`: theirs to change, as they are now. */
+  products(ids: readonly string[], lock?: boolean): Promise<ProductRow[]>;
   product(id: string, lock?: boolean): Promise<ProductRow | undefined>;
   insertProduct(row: ProductRow): Promise<void>;
   /** Writes every mutable column back. */
@@ -180,6 +277,50 @@ export interface Tx {
     after: PageAfter | undefined,
     limit: number,
   ): Promise<ServiceRow[]>;
+
+  /** Every product of the store at the location, the oldest first. */
+  listings(vendorId: string, locationId: string): Promise<Listing[]>;
+  /** What the store said of these listings (or draft items). */
+  mistaken(listingIds: readonly string[]): Promise<MistakenRow[]>;
+  insertMistaken(row: MistakenRow): Promise<void>;
+
+  menuImport(id: string, lock?: boolean): Promise<ImportRow | undefined>;
+  /** Those still to finish (never published, discarded or past `now`), the newest first. */
+  listImports(
+    vendorId: string,
+    now: Date,
+    limit: number,
+    filter?: {
+      locationIds?: readonly string[] | undefined;
+      after?: { createdAt: Date; id: string } | undefined;
+    },
+  ): Promise<ImportRow[]>;
+  insertImport(row: ImportRow): Promise<void>;
+  setImportStatus(id: string, status: ImportRow["status"]): Promise<void>;
+  /** Past their 30 days, the longest past first (the system alone). */
+  expiredImports(
+    now: Date,
+    after: { expiresAt: Date; id: string } | undefined,
+    limit: number,
+  ): Promise<{ id: string; expiresAt: Date }[]>;
+  /** With its items (the system alone, and only one past its 30 days). */
+  deleteImport(id: string): Promise<void>;
+  /** All of an import's items, by position. */
+  importItems(importId: string): Promise<ImportItemRow[]>;
+  /** Those after a position, by position; in one state, if given. */
+  pageImportItems(
+    importId: string,
+    state: ItemState | undefined,
+    after: number,
+    limit: number,
+  ): Promise<ImportItemRow[]>;
+  countImportItems(
+    importIds: readonly string[],
+  ): Promise<{ importId: string; state: ItemState; items: number }[]>;
+  insertImportItems(rows: readonly ImportItemRow[]): Promise<void>;
+  /** Writes back what can change of an item: never its place, its section or what was printed. */
+  saveImportItems(rows: readonly ImportItemRow[]): Promise<void>;
+  deleteImportItems(importId: string): Promise<void>;
 
   vendorStatus(vendorId: string): Promise<z.infer<typeof VendorStatus> | undefined>;
   /**

@@ -16,6 +16,15 @@ import {
 import type { Deps } from "./deps";
 import { handleEvent } from "./events";
 import { getRankingWeights, searchProducts, searchServices } from "./finder";
+import {
+  addImportRows,
+  discardImport,
+  getImport,
+  listImports,
+  publishImport,
+  saveImportItem,
+  startImport,
+} from "./imports";
 import { runDaily, runMinute } from "./jobs";
 import { AppError } from "./lib/errors";
 import { getProductImages, uploadProductImage } from "./photos";
@@ -37,9 +46,8 @@ type Method = keyof typeof catalogueQuotesMethods;
 type Work = (deps: Deps, input: never, correlationId: string) => Promise<unknown>;
 
 /**
- * shortcut: the menu import (the owner, 2026-12-23) is in the contract and not built (CLAUDE.md).
- * Its input is still checked (`call`), then UNAVAILABLE, so the routes the gateway holds answer a
- * declared code. It reads and writes nothing.
+ * shortcut: reading a photo of a menu (D-221) is not built (CLAUDE.md). Its input is still checked
+ * (`call`), then UNAVAILABLE, which is also its answer while reading is switched off.
  */
 const notBuilt: Work = () => Promise.reject(refuse("UNAVAILABLE"));
 
@@ -62,14 +70,14 @@ const METHODS: Record<Method, Work> = {
   submitQuote,
   acceptQuote,
   getRankingWeights,
-  startImport: notBuilt,
-  addImportRows: notBuilt,
+  startImport,
+  addImportRows,
   addImportPage: notBuilt,
-  getImport: notBuilt,
-  listImports: notBuilt,
-  saveImportItem: notBuilt,
-  publishImport: notBuilt,
-  discardImport: notBuilt,
+  getImport,
+  listImports,
+  saveImportItem,
+  publishImport,
+  discardImport,
 };
 
 const ANY_METHOD: readonly string[] = [
