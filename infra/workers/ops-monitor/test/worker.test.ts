@@ -246,6 +246,7 @@ describe("scheduled", () => {
 
   it("a stored record that cannot be read leaves an error in the log, with its name and no value", async () => {
     const real = (env as unknown as { OPS_KV: KVNamespace }).OPS_KV;
+    await real.put("alert:messaging-gateway:0001", "{}");
     const lines: string[] = [];
     const spies = (["log", "warn", "error"] as const).map((level) =>
       vi.spyOn(console, level).mockImplementation((line: unknown) => {
@@ -271,6 +272,7 @@ describe("scheduled", () => {
       );
     } finally {
       for (const spy of [...spies, failing]) spy.mockRestore();
+      await real.delete("alert:messaging-gateway:0001");
     }
     const errors = lines
       .map((line) => JSON.parse(line) as Record<string, unknown>)
@@ -279,6 +281,7 @@ describe("scheduled", () => {
       expect.arrayContaining([
         expect.objectContaining({ message: "store read failed", error: "TypeError" }),
         expect.objectContaining({ message: "uptime checked", unsent: 1 }),
+        expect.objectContaining({ message: "alerts sent", sent: 0, unsent: 1 }),
       ]),
     );
     expect(lines.join()).not.toContain("detail that stays");

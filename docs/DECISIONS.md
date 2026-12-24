@@ -2770,3 +2770,16 @@ Cause of the failing runs: the Worker secret `ALERT_TO` was never set (docs/PEND
 - **Rollback:** an older order-booking Worker cannot read the new `courier_tries` marker, and one such order would stop its sweep. Before rolling back past this change, check that no READY order has it. An older Worker also asks once more, under the same key, for a step refused but not yet told, and drops it with a log line only.
 - **Files:** services/order-booking-service, infra/workers/ops-monitor, infra/bindings/allow-list.json (order-booking joins the services that may write `OPS_KV`), infra/CLAUDE.md, docs/ENV.md, docs/SECURITY.md. No migration, no contract change, no new dependency.
 - **Independent review** (Fable, one for both pull requests, with the security pass; Mythos cannot be selected): no Critical or High. Fixed: a step behind a stuck one was marked told without ever being tried; a courier missing for any reason but a refusal told nobody; other errors counted as Uber's refusals; a fault that refuses every step gave an email a minute; a courier booked just before a crash could stay unknown to the order for up to an hour; and nothing tied order-booking's step names to the monitor's (a test does now). For the owner: two dispute refunds of the same amount on one order move money once (docs/PENDING.md, step 13).
+
+### D-233 The monitor never sends the same email every five minutes (2026-12-24)
+- **Who decided:** the owner put duplicates and runaway loops first (2026-12-23). This is ops-monitor's part (loop audit, finding L5). Points marked (C) are Claude's and can be changed.
+- **What was wrong:** the monitor remembers that an email went out only after sending it, together with the state it was about. When its store (KV) did not take that write, the next run sent the same "DOWN" or the same alert again: 12 an hour, for up to 20 alerts at once, until the store worked again.
+- **Decision:**
+  1. (C) That an email went out is kept apart from the state it was about. If saving the state fails, only the saving is tried again, never the email.
+  2. (C) What is about to be sent is noted first. When only that note is there (the Worker died, or the store stopped taking writes at that moment), the email may have gone out: it waits 15 minutes and goes again.
+  3. (C) When nothing at all can be written, only the first run of each quarter of an hour sends: a new problem is told within 15 minutes, and at most four times an hour. Not none: a site that is down must still be told.
+  4. (C) An email that failed is tried again on the next run, as before.
+  5. (C) An alert that could not be sent is now logged as an error, not as information.
+- **Known limit:** if the email service answered with an error after it had really delivered, the email would go again every five minutes, as before. Never seen.
+- **Independent review (general and security, before the commit):** nothing Critical or High. Three Medium and four Low; the Medium ones shaped items 1 to 3. All fixed but the known limit.
+- **Files:** infra/workers/ops-monitor, infra/CLAUDE.md, docs. No binding, secret, contract or migration change, and no new dependency.

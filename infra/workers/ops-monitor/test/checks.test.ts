@@ -157,6 +157,114 @@ describe("runUptime", () => {
   });
 });
 
+/** The store, but writing any key under `prefix` fails, as when KV refuses writes. */
+function failingWrites<S extends Store>(store: S, prefix: string): S {
+  return {
+    ...store,
+    put: (key, value, ttlSeconds) =>
+      key.startsWith(prefix)
+        ? Promise.reject(new Error("KV write failed"))
+        : store.put(key, value, ttlSeconds),
+  };
+}
+
+/** The 5-minute runs from `now` on, as the cron makes them. */
+const runs = (count: number): Date[] =>
+  Array.from({ length: count }, (_, i) => new Date(now.getTime() + i * 5 * 60_000));
+
+describe("an email whose going out cannot be remembered", () => {
+  const fetcher = answer(503, {});
+
+  it("a state that cannot be saved: one email, however long it lasts, and every run says so", async () => {
+    const store = failingWrites(memoryStore(), "uptime:");
+    const mailer = recordingMailer();
+    const results = [];
+    for (const at of runs(24)) {
+      results.push(await runUptime([URL_A], { fetcher, store, mailer, now: at }));
+    }
+    expect(mailer.sent).toHaveLength(1);
+    expect(results.every((r) => r.unsent === 1)).toBe(true);
+  });
+
+  it("a state that could not be saved once is saved on the next run, without a second email", async () => {
+    const kept = memoryStore();
+    const mailer = recordingMailer();
+    const [first, second] = runs(2) as [Date, Date];
+    await runUptime([URL_A], {
+      fetcher,
+      store: failingWrites(kept, "uptime:"),
+      mailer,
+      now: first,
+    });
+    const healed = await runUptime([URL_A], { fetcher, store: kept, mailer, now: second });
+    expect(healed.unsent).toBe(0);
+    expect(mailer.sent).toHaveLength(1);
+    expect(JSON.parse(kept.data.get(`uptime:${URL_A}`) ?? "{}")).toMatchObject({ state: "down" });
+  });
+
+  it("a store that takes no write at all: told within 15 minutes, then four times an hour at most", async () => {
+    const store = failingWrites(memoryStore(), "");
+    const mailer = recordingMailer();
+    const told: string[] = [];
+    // Down from 10:05 on.
+    for (const at of runs(25).slice(1)) {
+      const before = mailer.sent.length;
+      await runUptime([URL_A], { fetcher, store, mailer, now: at });
+      if (mailer.sent.length > before) told.push(at.toISOString().slice(11, 16));
+    }
+    expect(told).toEqual(["10:15", "10:30", "10:45", "11:00", "11:15", "11:30", "11:45", "12:00"]);
+  });
+
+  it("noted, but nothing says whether it went out (the Worker died): sent 15 minutes later", async () => {
+    const store = memoryStore({ [`mailing:${URL_A}:down:first`]: now.toISOString() });
+    const mailer = recordingMailer();
+    const told: number[] = [];
+    for (const at of runs(6).slice(1)) {
+      await runUptime([URL_A], { fetcher, store, mailer, now: at });
+      told.push(mailer.sent.length);
+    }
+    expect(told).toEqual([0, 0, 1, 1, 1]);
+  });
+
+  it("a note from the future holds nothing back", async () => {
+    const store = memoryStore({ [`mailing:${URL_A}:down:first`]: "2030-01-01T00:00:00.000Z" });
+    const mailer = recordingMailer();
+    await runUptime([URL_A], { fetcher, store, mailer, now });
+    expect(mailer.sent).toHaveLength(1);
+  });
+
+  it("an email that failed is tried again on the next run, not 15 minutes later", async () => {
+    // KV takes one write a second to a key: here, one a run.
+    const kept = memoryStore();
+    const written = new Set<string>();
+    const store: Store = {
+      ...kept,
+      put: (key, value) => {
+        if (written.has(key)) return Promise.reject(new Error("429 Too Many Requests"));
+        written.add(key);
+        return kept.put(key, value);
+      },
+    };
+    const [first, second] = runs(2) as [Date, Date];
+    const failing: Mailer = { send: () => Promise.reject(new Error("send failed")) };
+    await runUptime([URL_A], { fetcher, store, mailer: failing, now: first });
+    written.clear();
+    const mailer = recordingMailer();
+    await runUptime([URL_A], { fetcher, store, mailer, now: second });
+    expect(mailer.sent).toHaveLength(1);
+  });
+
+  it("down, back and down again within the hour are three emails", async () => {
+    const store = memoryStore();
+    const mailer = recordingMailer();
+    const up = answer(200, { status: "ok" });
+    for (const [i, at] of runs(3).entries()) {
+      await runUptime([URL_A], { fetcher: i === 1 ? up : fetcher, store, mailer, now: at });
+    }
+    expect(mailer.sent.map((m) => m.subject.split(":")[0])).toEqual(["DOWN", "Back up", "DOWN"]);
+  });
+});
+
 function catalog(extensions: string[], objects: string[] = []): Catalog {
   return {
     extensions: () => Promise.resolve(extensions),
@@ -455,6 +563,24 @@ describe("sendAlerts (messaging-gateway's records, D-118 item 2)", () => {
     await sendAlerts({ store, mailer, now, environment });
     expect(mailer.sent).toHaveLength(1);
     expect(store.data.has("alert:messaging-gateway:0001")).toBe(false);
+  });
+
+  it.each([
+    ["neither its marker nor its removal can be written: one email", "alert-sent:", 1],
+    ["nothing can be written: four an hour at most", "", 8],
+  ])("%s, never one every five minutes", async (_, prefix, emails) => {
+    const kept = alertStore({
+      "alert:messaging-gateway:0001": record({ kind: "kill_switch_on", reason: "global_ceiling" }),
+    });
+    const store = failingWrites(kept, prefix);
+    store.delete = () => Promise.reject(new Error("KV delete failed"));
+    const mailer = recordingMailer();
+    let counted = 0;
+    for (const at of runs(24)) {
+      counted += (await sendAlerts({ store, mailer, now: at, environment })).sent;
+    }
+    expect(mailer.sent).toHaveLength(emails);
+    expect(counted).toBe(emails);
   });
 
   it("a failed email keeps the record for the next run", async () => {
