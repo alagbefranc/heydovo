@@ -72,6 +72,17 @@ export const userServiceRpcFixtures: RpcFixtures<typeof userServiceMethods> = {
       ],
     },
   },
+  getErasureTarget: {
+    input: {
+      valid: [{ userId: sample.userId }],
+      invalid: [{}, { userId: "user-1" }, { userId: sample.userId, phoneE164: sample.phone }],
+    },
+    output: {
+      // No number: an account that had none, or one messaging-gateway has already answered for.
+      valid: [{ phoneE164: sample.phone }, {}],
+      invalid: [{ phoneE164: "4165550121" }, { phoneE164: null }],
+    },
+  },
   getCourierContact: {
     input: {
       valid: [{ userId: sample.userId }],

@@ -159,6 +159,17 @@ export const USER_ORDER_BOOKING_ENTRYPOINT = {
 } as const;
 
 /**
+ * The entrypoint messaging-gateway binds (D-119 item 2) and the only method on it: the number whose
+ * messages to erase after `user.closed`. No other Worker may bind it
+ * (infra/bindings/allow-list.json): it answers a closed account's phone number.
+ */
+export const USER_MESSAGING_ENTRYPOINT = {
+  name: "MessagingErasureApi",
+  boundBy: ["messaging-gateway"],
+  methods: ["getErasureTarget"],
+} as const;
+
+/**
  * Which of the person's addresses: the confirmed one, the pending one being confirmed, or the
  * previous confirmed one a change replaced, kept until auth-security drops it (D-099 item 1,
  * D-100 item 2).
@@ -201,6 +212,18 @@ export const userServiceMethods = defineMethods("user-service", {
     output: UserProfile,
     errors: ["NOT_FOUND"],
     shape: "designed",
+  },
+
+  getErasureTarget: {
+    kind: "read",
+    callers: ["messaging-gateway"],
+    input: z.strictObject({ userId: Uuid }),
+    /** Absent: the account had no number, or messaging-gateway has already answered for it. */
+    output: z.object({ phoneE164: E164.optional() }),
+    sensitiveOutput: ["phoneE164"],
+    errors: ["NOT_FOUND"],
+    shape: "designed",
+    note: "D-119 items 1, 2 and 4 (added after v1). On the `MessagingErasureApi` entrypoint only messaging-gateway binds (USER_MESSAGING_ENTRYPOINT). The number a closed account's open delete request still holds, so messaging-gateway, which keeps messages by number, can erase its part on `user.closed`. user-service drops it once messaging-gateway's `privacy.erasure_completed` is recorded; it is never in an event. NOT_FOUND with no open delete request.",
   },
 
   getCourierContact: {

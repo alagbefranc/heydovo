@@ -21,6 +21,7 @@ import {
   NOTIFICATION_SECURITY_ENTRYPOINT,
   notificationMethods,
   USER_AGENT_ENTRYPOINT,
+  USER_MESSAGING_ENTRYPOINT,
   USER_ORDER_BOOKING_ENTRYPOINT,
   USER_NOTIFICATION_ENTRYPOINT,
   USER_SECURITY_ENTRYPOINT,
@@ -890,6 +891,7 @@ describe("the allowed-caller tables of wallet-payments and auth-security", () =>
     // (WEB_ENTRYPOINT, D-096 item 9), nothing else.
     expect(allow.guarded["user-service"]).toEqual({
       [USER_AGENT_ENTRYPOINT.name]: [...USER_AGENT_ENTRYPOINT.boundBy],
+      [USER_MESSAGING_ENTRYPOINT.name]: [...USER_MESSAGING_ENTRYPOINT.boundBy],
       [USER_ORDER_BOOKING_ENTRYPOINT.name]: [...USER_ORDER_BOOKING_ENTRYPOINT.boundBy],
       [USER_SECURITY_ENTRYPOINT]: ["auth-security-service"],
       [USER_NOTIFICATION_ENTRYPOINT]: ["notification-service"],
@@ -937,6 +939,19 @@ describe("the allowed-caller tables of wallet-payments and auth-security", () =>
     ]);
     // Never in the general profile the conversation model reads (D-096 item 8).
     expect(Object.keys(userServiceMethods.getById.output.shape)).not.toContain("email");
+    // messaging-gateway's entrypoint (D-119 item 2): the number to erase alone, a read.
+    expect(USER_MESSAGING_ENTRYPOINT).toEqual({
+      name: "MessagingErasureApi",
+      boundBy: ["messaging-gateway"],
+      methods: ["getErasureTarget"],
+    });
+    const erasure = userServiceMethods.getErasureTarget;
+    expect(erasure.kind).toBe("read");
+    expect(erasure.callers).toEqual(["messaging-gateway"]);
+    expect(erasure.web).toBeUndefined();
+    expect(Object.keys(erasure.output.shape)).toEqual(["phoneE164"]);
+    expect(erasure.sensitiveOutput).toEqual(["phoneE164"]);
+    expect(erasure.errors).toEqual(["NOT_FOUND"]);
   });
 
   it("auth-security's AgentApi is what the binding allow-list enforces, and moves no money (D-128 item 2)", () => {
