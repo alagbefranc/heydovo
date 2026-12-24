@@ -13,6 +13,7 @@ import {
   vendorEnvelopeActor,
 } from "./deps";
 import type { Deps } from "./deps";
+import { passWords } from "./held-words";
 import { base64Url } from "./lib/bytes";
 import { AppError } from "./lib/errors";
 import { uuidv7 } from "./lib/ids";
@@ -86,9 +87,14 @@ function checkSale(p: Parameters<typeof saleProblem>[0]): void {
 }
 
 /** upsertProduct's fields; from a bulk file, `active` may be absent (a column it does not name). */
-export type ProductFields = Omit<In<"upsertProduct">, "actor" | "idempotencyKey" | "active"> & {
+export type ProductFields = Omit<
+  In<"upsertProduct">,
+  "actor" | "idempotencyKey" | "active" | "mistakenWords"
+> & {
   active?: boolean | undefined;
 };
+/** upsertService's. */
+export type ServiceFields = Omit<In<"upsertService">, "actor" | "idempotencyKey">;
 
 type Mutable = Omit<ProductRow, "id" | "vendorId" | "createdAt">;
 
@@ -102,7 +108,11 @@ type Mutable = Omit<ProductRow, "id" | "vendorId" | "createdAt">;
  * (an optional field left out is cleared), except `imageKeys`: left out, the photos are kept. Given,
  * they are photos the product already has, in the order wanted, and nothing else (D-209:
  * VALIDATION_FAILED), so a listing never names another store's file; `dropped` answers the ones left
- * out. A bulk row (`named`: the file's columns) changes only the columns the file names.
+ * out. A bulk row or an imported item (`named`: the fields it holds) changes only those.
+ *
+ * RESTRICTED_ITEM, before anything is written, when the listing's text would hold a word for
+ * age-restricted goods that the store has not said is a mistake there (`words`: now; before: the
+ * record, for this product or the draft item it comes `from`).
  */
 export async function writeProduct(
   deps: Deps,
@@ -111,8 +121,15 @@ export async function writeProduct(
   fields: ProductFields,
   correlationId: string,
   eventKey: string,
-  named?: ReadonlySet<string>,
+  options: {
+    named?: ReadonlySet<string>;
+    /** An imported item's id: its listing keeps it, so there can never be two. */
+    newId?: string;
+    words?: readonly string[] | undefined;
+    from?: string;
+  } = {},
 ): Promise<{ productId: string; created: boolean; dropped: string[] }> {
+  const { named, words, from } = options;
   if (!inScope(actor, fields.locationId)) throw refuse("NOT_FOUND");
   const now = new Date(deps.now());
   const values: Mutable = {
@@ -140,8 +157,9 @@ export async function writeProduct(
   if (fields.productId === undefined) {
     if (values.imageKeys.length > 0) throw refuse("VALIDATION_FAILED");
     checkSale(values);
-    productId = uuidv7(deps.now());
+    productId = options.newId ?? uuidv7(deps.now());
     created = true;
+    await passWords(deps, tx, actor, { id: productId, ...values }, { words });
     await tx.insertProduct({ id: productId, vendorId: actor.vendorId, createdAt: now, ...values });
   } else {
     const held = await tx.product(fields.productId, true);
@@ -178,6 +196,7 @@ export async function writeProduct(
     checkSale(next);
     productId = held.id;
     created = false;
+    await passWords(deps, tx, actor, next, { words, from });
     await tx.saveProduct(next);
     if (held.inStock !== next.inStock) {
       await stockChanged(deps, tx, actor, next, correlationId, eventKey);
@@ -214,10 +233,7 @@ export async function upsertProduct(
   correlationId: string,
 ): Promise<Out<"upsertProduct">> {
   mayWrite(input.actor, WRITERS);
-  // shortcut: the restricted words are not built (CLAUDE.md), so neither is the record of who said
-  // one is a mistake. Refused, never ignored: the store must not believe it was kept.
-  if (input.mistakenWords !== undefined) throw refuse("UNAVAILABLE");
-  const { actor, idempotencyKey, ...fields } = input;
+  const { actor, idempotencyKey, mistakenWords: words, ...fields } = input;
   let dropped: string[] = [];
   const answer = await keyedWrite(deps, {
     actor: vendorActor(actor),
@@ -225,7 +241,9 @@ export async function upsertProduct(
     input,
     prepare: () => ownLocation(deps, actor, fields.locationId, correlationId),
     work: async (tx) => {
-      const out = await writeProduct(deps, tx, actor, fields, correlationId, idempotencyKey);
+      const out = await writeProduct(deps, tx, actor, fields, correlationId, idempotencyKey, {
+        words,
+      });
       dropped = out.dropped;
       return { productId: out.productId, created: out.created };
     },
@@ -273,67 +291,73 @@ export async function setProductStock(
   });
 }
 
+/** A fixed price needs its price, an hourly one its rate. */
+export const isPriced = (
+  s: Pick<ServiceFields, "pricingType" | "priceCents" | "hourlyRateCents">,
+): boolean =>
+  !(s.pricingType === "fixed" && s.priceCents === undefined) &&
+  !(s.pricingType === "hourly" && s.hourlyRateCents === undefined);
+
+/**
+ * Writes one service in `tx` (the vendor's), for upsertService and the menu import alike. `newId`:
+ * an imported item's id, which its listing keeps, so there can never be two.
+ */
+export async function writeService(
+  deps: Deps,
+  tx: Tx,
+  actor: In<"upsertService">["actor"],
+  fields: ServiceFields,
+  newId?: string,
+): Promise<{ serviceId: string; created: boolean }> {
+  if (!isPriced(fields)) throw refuse("VALIDATION_FAILED");
+  // shortcut: NOT_ELIGIBLE (no valid licence for the category, §1) needs the vendor's documents
+  // from vendor-service (step 9); until then any approved trade may list any category.
+  const now = new Date(deps.now());
+  const { serviceId: heldId, ...said } = fields;
+  const values = {
+    category: said.category,
+    name: said.name,
+    description: said.description,
+    pricingType: said.pricingType,
+    priceCents: said.priceCents,
+    hourlyRateCents: said.hourlyRateCents,
+    minHours: said.minHours,
+    calloutFeeCents: said.calloutFeeCents,
+    emergencyCalloutFeeCents: said.emergencyCalloutFeeCents,
+    afterHoursMultiplierBps: said.afterHoursMultiplierBps,
+    active: said.active,
+    updatedAt: now,
+  };
+  const serviceId = heldId ?? newId ?? uuidv7(deps.now());
+  if (heldId === undefined) {
+    await tx.insertService({ id: serviceId, vendorId: actor.vendorId, createdAt: now, ...values });
+  } else {
+    const held = await tx.service(heldId, true);
+    if (held?.vendorId !== actor.vendorId) throw refuse("NOT_FOUND");
+    await tx.saveService({ ...held, ...values });
+  }
+  await tx.enqueueEmbedding({
+    id: uuidv7(deps.now()),
+    entity: "service",
+    entityId: serviceId,
+    vendorId: actor.vendorId,
+    requestedAt: now,
+  });
+  return { serviceId, created: heldId === undefined };
+}
+
 export async function upsertService(
   deps: Deps,
   input: In<"upsertService">,
 ): Promise<Out<"upsertService">> {
-  mayWrite(input.actor, WRITERS);
-  if (input.pricingType === "fixed" && input.priceCents === undefined) {
-    throw refuse("VALIDATION_FAILED");
-  }
-  if (input.pricingType === "hourly" && input.hourlyRateCents === undefined) {
-    throw refuse("VALIDATION_FAILED");
-  }
-  // shortcut: NOT_ELIGIBLE (no valid licence for the category, §1) needs the vendor's documents
-  // from vendor-service (step 9); until then any approved trade may list any category.
-  const { actor } = input;
+  const { actor, idempotencyKey: _, ...fields } = input;
+  mayWrite(actor, WRITERS);
+  if (!isPriced(fields)) throw refuse("VALIDATION_FAILED");
   return keyedWrite(deps, {
     actor: vendorActor(actor),
     method: "upsertService",
     input,
-    work: async (tx) => {
-      const now = new Date(deps.now());
-      const values = {
-        category: input.category,
-        name: input.name,
-        description: input.description,
-        pricingType: input.pricingType,
-        priceCents: input.priceCents,
-        hourlyRateCents: input.hourlyRateCents,
-        minHours: input.minHours,
-        calloutFeeCents: input.calloutFeeCents,
-        emergencyCalloutFeeCents: input.emergencyCalloutFeeCents,
-        afterHoursMultiplierBps: input.afterHoursMultiplierBps,
-        active: input.active,
-        updatedAt: now,
-      };
-      let serviceId: string;
-      let created: boolean;
-      if (input.serviceId === undefined) {
-        serviceId = uuidv7(deps.now());
-        created = true;
-        await tx.insertService({
-          id: serviceId,
-          vendorId: actor.vendorId,
-          createdAt: now,
-          ...values,
-        });
-      } else {
-        const held = await tx.service(input.serviceId, true);
-        if (held?.vendorId !== actor.vendorId) throw refuse("NOT_FOUND");
-        serviceId = held.id;
-        created = false;
-        await tx.saveService({ ...held, ...values });
-      }
-      await tx.enqueueEmbedding({
-        id: uuidv7(deps.now()),
-        entity: "service",
-        entityId: serviceId,
-        vendorId: actor.vendorId,
-        requestedAt: now,
-      });
-      return { serviceId, created };
-    },
+    work: (tx) => writeService(deps, tx, actor, fields),
   });
 }
 
@@ -385,11 +409,11 @@ export async function getService(deps: Deps, input: In<"getService">): Promise<O
 
 // --- Vendor pages (D-028) -------------------------------------------------------------------------
 
-function encodeCursor(row: { updatedAt: Date; id: string }): string {
+export function encodeCursor(row: { updatedAt: Date; id: string }): string {
   return base64Url(new TextEncoder().encode(`${row.updatedAt.toISOString()}|${row.id}`));
 }
 
-function decodeCursor(cursor: string | undefined): PageAfter | undefined {
+export function decodeCursor(cursor: string | undefined): PageAfter | undefined {
   if (cursor === undefined) return undefined;
   try {
     const text = atob(cursor.replaceAll("-", "+").replaceAll("_", "/"));

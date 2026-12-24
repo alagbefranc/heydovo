@@ -16,6 +16,7 @@ import { json } from "./lib/http";
 import { uuidv7 } from "./lib/ids";
 import { createLogger } from "./lib/logger";
 import { publishAndReport } from "./publisher";
+import { RESTRICTED_WORDS } from "./restricted-words";
 
 /**
  * catalogue-quotes-service, step 11: listings, hybrid search and ranking, quotes
@@ -31,8 +32,8 @@ import { publishAndReport } from "./publisher";
  * - AdminApi (admin-service): getRankingWeights
  * - VendorPortalApi (api-gateway, WEB_ENTRYPOINT): upsertProduct, bulkUpload, upsertService,
  *   listVendorProducts, listVendorServices, getVendorProduct, getVendorService, setProductStock,
- *   uploadProductImage, getProductImages, submitQuote; and the menu import's eight methods, not
- *   built (UNAVAILABLE, src/handlers.ts `notBuilt`)
+ *   uploadProductImage, getProductImages, submitQuote; and the menu import's eight methods
+ *   (addImportPage not built: UNAVAILABLE, src/handlers.ts `notBuilt`)
  * This service is not guarded in infra/bindings/allow-list.json (owner question): until it is,
  * the entrypoint names are the contract between callers and this Worker.
  * The default export answers `GET /health`, runs the scheduled jobs and takes consumed events
@@ -71,6 +72,7 @@ function handlersFor(env: Env): Handlers {
     embedder: undefined,
     pictures: cloudflarePictures(env.IMAGES),
     photos: r2Photos(env.PRODUCT_IMAGES),
+    restricted: RESTRICTED_WORDS,
   });
   handlersCache.set(env, handlers);
   return handlers;
@@ -223,7 +225,7 @@ export class VendorPortalApi extends WorkerEntrypoint<Env> {
   }
 
   async publishImport(input: unknown, meta: unknown): Promise<unknown> {
-    return handlersFor(this.env).publishImport(input, meta);
+    return written(this.env, this.ctx, handlersFor(this.env).publishImport(input, meta));
   }
 
   async discardImport(input: unknown, meta: unknown): Promise<unknown> {
