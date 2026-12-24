@@ -349,6 +349,115 @@ function withAge({ subject, lines }: AlertText, written: number, now: Date): Ale
   };
 }
 
+/** A whole number a record may put in an email, as text; anything else is not read. */
+const wholeNumber = (value: unknown): number | undefined =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= 1_000_000_000
+    ? value
+    : undefined;
+
+/**
+ * messaging-gateway's runaway watch (its src/watch.ts): too many texts or too much model use. In
+ * short words for a phone: what is happening, what was stopped, what to do, how often it comes.
+ * Only checked whole numbers go in; undefined when the record is not one of these or not readable.
+ */
+function runawayEmail(record: Record<string, unknown>, environment: string): AlertText | undefined {
+  const count = wholeNumber(record["count"]);
+  const limit = wholeNumber(record["limit"]);
+  const ask = `What to do: ask Claude now: "Look at messaging-gateway in ${environment}. Is something in a loop?"`;
+  const hourly = "You get at most one email like this an hour.";
+  const nothingStopped = "Nothing was stopped.";
+
+  if (record["kind"] === "model_budget") {
+    const percent = record["percent"];
+    if (percent !== 50 && percent !== 80) return undefined;
+    return {
+      subject: `AI model budget: ${percent}% used this month`,
+      lines: [
+        `The AI model has used ${percent}% of this month's budget (${environment}).`,
+        "It is still working. If it uses a whole day's share in one day, it turns itself off and customers get a fixed reply.",
+        `What to do: near the end of the month, nothing. Early in the month, ask Claude: "Why is the model budget in ${environment} going so fast?"`,
+        "This email comes once a month at 50% and once at 80%.",
+      ],
+    };
+  }
+  if (count === undefined || limit === undefined) return undefined;
+  switch (record["kind"]) {
+    case "too_many_texts":
+      return {
+        subject: `Too many texts: ${count} in the last hour`,
+        lines: [
+          `Dovo sent ${count} texts in the last hour, to everyone together. Your limit is ${limit}.`,
+          `${nothingStopped} It can be a busy hour, or a loop.`,
+          ask,
+          hourly,
+        ],
+      };
+    case "too_many_texts_one_number":
+      return {
+        subject: `Too many texts to one phone number: ${count} in the last hour`,
+        lines: [
+          `Dovo sent ${count} texts to one phone number in the last hour. Your limit is ${limit}.`,
+          `${nothingStopped} It can be a busy store, someone texting a lot, or a loop.`,
+          "If it goes on, Dovo stops answering that number for the day by itself.",
+          ask,
+          hourly,
+        ],
+      };
+    case "daily_texts_one_number": {
+      const stopped = record["stopped"];
+      if (typeof stopped !== "boolean") return undefined;
+      const daily =
+        "You get at most one email like this a day, even if it is more than one number.";
+      if (stopped)
+        return {
+          subject: "Dovo stopped texting one phone number",
+          lines: [
+            `One phone number reached a limit of ${limit} texts in 24 hours, so Dovo stopped sending it that kind of text.`,
+            "Answers have this limit, and so do updates about an order, a booking or a payment. Reaching one leaves the other going out.",
+            "Codes and security alerts are never stopped.",
+            "Dovo texts that number again by itself once it is under the limit.",
+            "No real customer should come near this limit.",
+            ask,
+            daily,
+          ],
+        };
+      return {
+        subject: `One phone number got ${count} texts in 24 hours`,
+        lines: [
+          `Dovo sent ${count} texts to one phone number in 24 hours. Your limit is ${limit}.`,
+          `${nothingStopped} They are of several kinds, or of a kind Dovo never stops, such as codes and alerts.`,
+          ask,
+          daily,
+        ],
+      };
+    }
+    case "too_many_model_turns":
+      return {
+        subject: `The AI model is very busy: ${count} messages in the last hour`,
+        lines: [
+          `The AI model worked on ${count} messages in the last hour. The limit is ${limit}.`,
+          `${nothingStopped} If the day's share of the budget runs out, the model turns itself off.`,
+          ask,
+          hourly,
+        ],
+      };
+    case "model_spend_fast": {
+      const dollars = (cents: number) => `US$${(cents / 100).toFixed(2)}`;
+      return {
+        subject: `The AI model is spending fast: ${dollars(count)} in the last hour`,
+        lines: [
+          `The AI model spent about ${dollars(count)} in the last hour. The limit is ${dollars(limit)}.`,
+          `${nothingStopped} If the day's share of the budget runs out, the model turns itself off and customers get a fixed reply.`,
+          ask,
+          hourly,
+        ],
+      };
+    }
+    default:
+      return undefined;
+  }
+}
+
 /**
  * The email for one record, from fixed words: a value that is not one we expect (a reason not on
  * the list, a setting name not of the form `profile.webhook_url`) gives "could not be read", so a
@@ -467,7 +576,7 @@ function alertEmail(
         ],
       };
     default:
-      return unreadable;
+      return runawayEmail(record, environment) ?? unreadable;
   }
 }
 
