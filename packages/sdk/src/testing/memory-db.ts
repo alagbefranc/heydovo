@@ -76,7 +76,7 @@ export function createMemoryDb(now: () => number = Date.now): MemoryDb {
         .filter(
           (row) => row.availableAt <= at && (row.claimedUntil === null || row.claimedUntil < at),
         )
-        .sort((a, b) => a.id.localeCompare(b.id))
+        .sort((a, b) => a.attempts - b.attempts || a.id.localeCompare(b.id))
         .slice(0, limit);
       const claimed: OutboxRow[] = due.map((row) => {
         row.claimedUntil = at + leaseMs;
@@ -84,6 +84,15 @@ export function createMemoryDb(now: () => number = Date.now): MemoryDb {
         return { id: row.id, envelope: structuredClone(row.envelope), attempts: row.attempts };
       });
       return Promise.resolve(claimed);
+    },
+    release(_tx, ids) {
+      for (const id of ids) {
+        const row = state.outbox.get(id);
+        if (row === undefined) continue;
+        row.claimedUntil = null;
+        row.attempts -= 1;
+      }
+      return Promise.resolve();
     },
     remove(_tx, ids) {
       for (const id of ids) state.outbox.delete(id);
