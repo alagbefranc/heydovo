@@ -153,12 +153,7 @@ describe("the Worker as wrangler.jsonc configures it", () => {
 
   it("binds the same on staging, to the -staging Workers, minus the targets not there yet", () => {
     // Each comes back once its Worker (and entrypoint) is on staging (CLAUDE.md, "Deploying").
-    const NOT_ON_STAGING = new Set([
-      "ADMIN_ADMIN_PORTAL",
-      "MCP_CONNECTOR_SECURE_PAGES",
-      "NOTIFICATION_VENDOR_PORTAL",
-      "REVIEWS_DISPUTES_VENDOR_PORTAL",
-    ]);
+    const NOT_ON_STAGING = new Set(["ADMIN_ADMIN_PORTAL", "MCP_CONNECTOR_SECURE_PAGES"]);
     const declared = inject("wranglerStagingServices")
       .map((binding) => ({ ...binding }))
       .sort((a, b) => a.binding.localeCompare(b.binding));

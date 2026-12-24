@@ -313,7 +313,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: pnpm exec wrangler deploy --env staging --experimental-provision=false
       # reviews-disputes-service (step 15): binds r2-backup's EvidenceCopiesApi (D-061); no route and
-      # no secret to set. api-gateway does not bind it on staging yet, so it does not wait for it.
+      # no secret to set.
       - name: Deploy reviews-disputes-service
         id: reviews-disputes-service
         if: ${{ !cancelled() && steps.r2-backup.outcome == 'success' }}
@@ -332,11 +332,13 @@ jobs:
         run: pnpm exec wrangler deploy --env staging --experimental-provision=false
       # api-gateway (D-108, D-142 item 1): after every Worker it binds that is on staging, before the
       # secure pages, which bind it. No route (D-143 item 2), so no /health over HTTP; it answers 503
-      # until the owner sets TURNSTILE_SECRET_KEY (D-143 item 3). Routes whose Worker is not on
-      # staging, and admin routes, answer UNAVAILABLE (D-143 item 1).
+      # until the owner sets TURNSTILE_SECRET_KEY (D-143 item 3). Routes whose Worker it does not bind
+      # on staging, and admin routes, answer UNAVAILABLE (D-143 item 1). One of those Workers failing
+      # to deploy skips this step, the secure pages and the vendor portal: their last versions stay up.
+      # services/api-gateway/test/staging.test.ts keeps this list equal to its staging bindings.
       - name: Deploy api-gateway
         id: api-gateway
-        if: ${{ !cancelled() && steps.auth-security-service.outcome == 'success' && steps.user-service.outcome == 'success' && steps.vendor-service.outcome == 'success' && steps.catalogue-quotes-service.outcome == 'success' && steps.wallet-payments-service.outcome == 'success' && steps.order-booking-service.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.auth-security-service.outcome == 'success' && steps.user-service.outcome == 'success' && steps.vendor-service.outcome == 'success' && steps.catalogue-quotes-service.outcome == 'success' && steps.wallet-payments-service.outcome == 'success' && steps.order-booking-service.outcome == 'success' && steps.notification-service.outcome == 'success' && steps.reviews-disputes-service.outcome == 'success' }}
         working-directory: services/api-gateway
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
