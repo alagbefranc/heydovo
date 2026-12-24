@@ -8,7 +8,13 @@ import { HELP_PAST_LIMIT_EVERY_MS, isDue, pastLimit, safetyDue } from "./limits"
 import type { LimitWindow, Replies } from "./limits";
 import { fromTemplate } from "./messages";
 import type { Outgoing } from "./messages";
-import { asksForDovo, detectLocale, emergencyHazard, redactionReply } from "./prechecks";
+import {
+  asksForDovo,
+  detectLocale,
+  emergencyHazard,
+  mentionedHazard,
+  redactionReply,
+} from "./prechecks";
 import { buildMessages, customerTurn, untrusted } from "./prompt";
 import type { AccountNote } from "./prompt";
 import { allowSetFrom, filterReply } from "./reply-filter";
@@ -201,6 +207,13 @@ export async function runTurn(
     // Nobody reads this message, and it may be a change or a no: the summary it was about can no
     // longer be approved, so a later "ok" never places the order as it was before.
     if (message !== undefined && !yes) delete state.pending;
+    // The exact words above miss plain ones ("there's a fire"), which the model would understand.
+    const mentioned = mentionedHazard(text);
+    if (mentioned !== undefined && safetyDue(deps.replies, deps.keyBase, now)) {
+      return done("emergency", [
+        fromTemplate("emergency.safety_first", locale, { hazard: mentioned }),
+      ]);
+    }
     return { ...done("reply_limit", []), limit };
   }
   const secret = redactionReply(inbound.redactions);
