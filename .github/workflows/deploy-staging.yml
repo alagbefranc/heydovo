@@ -15,6 +15,7 @@ name: Deploy staging
 # last two have no secrets. None of the others' secrets are set by CI: they are set once with
 # Wrangler after the first deploy (D-107;
 # docs/PENDING.md "First staging deploy", "First staging deploy (step 8)" and "Second staging deploy").
+# One exception, set by its own workflow, not here: vendor-service's SUPABASE_SECRET_KEY (D-254).
 # Needs two secrets on the GitHub environment "dev", which is the staging deploy environment (D-055):
 # CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID. The GitHub name `dev` is the owner's choice; it is not a
 # hosted dev environment (there is none, D-053), so do not rename it without the owner.
