@@ -310,6 +310,7 @@ For Claude (before slice 2, the orders queue):
 
 ### Decisions still open
 
+- [ ] **A bigger staging database (D-227), recommended: yes.** Supabase's Small size: 90 connections for about US$15 a month instead of 60 for about US$10, with usually under two minutes of downtime. Without it the database can refuse connections again when most services are busy at once, and analytics-service is not deployed.
 - [ ] DMARC policy: stay at `p=none` or move to `quarantine` then `reject` (docs/OPEN_ITEMS.md, "Email").
 - [ ] A light-background version of the Hey Dovo logo (D-065).
 - [ ] Real photographs of partner stores (D-070). Since D-155 the landing page shows no photographs; real ones could come back on later pages once there are partner stores.
@@ -343,6 +344,7 @@ For Claude (before slice 2, the orders queue):
 
 ### Step 13 (order-booking-service)
 
+- [ ] **Calls made while a database connection is held (D-227's review):** `confirmPaid` (src/bookings.ts) asks vendor-service for the slot inside its own transaction, for up to 10 seconds, and notification-service's `src/events.ts` does the same with its new-order alerts (off on staging). With 5 connections a service, five of them at once during a slow vendor-service stop that service's other database work. Move the call out of the transaction, keeping the lock's promise (one booking, one slot).
 - [ ] Claude, delivery-service (its own session): its `src/db.ts` creates the pg `Client` without an `'error'` listener. Once a connection is ended, pg-cloudflare's socket reader can emit "This socket has been closed" with nobody listening, an unhandled error in the Worker (seen when order-booking's tests run the real delivery Worker). The fix is the one order-booking's `urlConnect` has: `client.on("error", () => undefined)` before `connect()` (an error during a query still rejects that query), and `end()` the client if `connect()` fails.
 - [ ] Claude, delivery-service (its own session): with no settings in its CONFIG_KV (admin-service not built), `quote` fails with a ZodError (`Settings.parse(null)`) and answers UNAVAILABLE, before any provider is asked; order-booking's tests write the contract's defaults there first. Options: fall back to the contract's defaults when the key is absent (as order-booking's `defaultSettings` does), or seed the KV at deploy. Recommendation: the defaults.
 - [ ] Owner: set the Worker secret PICKUP_ATTEMPT_KEY (32 to 512 random printable characters, no spaces) for order-booking-service before it serves hand-overs (D-127 item 5; its row is in docs/ENV.md). Without it `verifyPickupCode` answers UNAVAILABLE.

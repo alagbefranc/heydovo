@@ -231,6 +231,8 @@ class HyperdriveCalls(unittest.TestCase):
         method, path, body = call.call_args.args
         self.assertEqual((method, path), ("PUT", "/hyperdrive/configs/id1"))
         self.assertEqual(body["caching"], {"disabled": True})
+        # Hyperdrive's default is 60 for each config, which is all the database takes in total.
+        self.assertEqual(body["origin_connection_limit"], 5)
         self.assertEqual((body["origin"]["user"], body["origin"]["port"]), ("svc_wallet_app", 5432))
 
     def test_a_dry_run_calls_nothing(self):
