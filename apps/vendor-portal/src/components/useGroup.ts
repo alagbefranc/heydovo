@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 
 import { post } from "../lib/client";
 import type { Lang } from "../lib/i18n";
+import { justApplied } from "../lib/just-applied";
 import { type Group, groupOf, readStanding, recallGroup } from "../lib/setup";
 import { readVendor } from "../lib/vendor";
 
@@ -24,7 +25,7 @@ export function useGroup(lang: Lang): {
   );
   useEffect(() => {
     const kept = recallGroup(window.localStorage);
-    void readStanding(post).then((standing) => {
+    void readStanding(post, () => justApplied(window.sessionStorage)).then((standing) => {
       if (standing.kind === "ended") window.location.assign(`/${lang}/sign-in?r=ended`);
       else if (standing.kind === "none") window.location.replace(`/${lang}/setup/business`);
       else if (standing.kind === "failed")

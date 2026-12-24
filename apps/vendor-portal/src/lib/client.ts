@@ -1,3 +1,5 @@
+import { apart, together } from "./session-lock";
+
 /**
  * The page's only way out: a same-origin POST to this Worker (`/auth/*`, `/api/*`). The browser
  * sends the session cookies itself (SameSite=Strict, HttpOnly); the page never sees a token.
@@ -52,29 +54,28 @@ export function dropCalls(): void {
   );
 }
 
-/**
- * `background`: the call is not the person acting (slice 2's inbox polling). The Worker then
- * leaves the 12-hour idle clock where it was (`X-VP-Background`, src/worker/portal-worker.ts).
- * `headers`: extra request headers (apply's Turnstile token, which the Worker passes on).
- */
-export async function post(
+/** A turn alone waits this long for the calls on their way (an upload can take longer). */
+const APART_WAIT_MS = 15_000;
+/** And lasts this long at most, whatever its own calls do. */
+const APART_MS = 30_000;
+/** So a call held back by one is never held longer; signing out waits only a moment. */
+const CALL_WAIT_MS = 50_000;
+const SIGN_OUT_WAIT_MS = 5_000;
+
+const LOST: Answer = { ok: false, status: 0, code: "UNAVAILABLE" };
+const nobody = (): Promise<never> => new Promise<never>(() => undefined);
+
+/** One request, now; undefined when `signal` stopped it. */
+async function send(
   path: string,
-  body: unknown = {},
-  {
-    background = false,
-    headers = {},
-  }: { background?: boolean; headers?: Readonly<Record<string, string>> } = {},
-): Promise<Answer> {
-  if (leaving && path.startsWith("/api/")) return new Promise<never>(() => undefined);
-  const { signal } = calls;
+  body: unknown,
+  signal: AbortSignal,
+  headers: Readonly<Record<string, string>> = {},
+): Promise<Answer | undefined> {
   try {
     const res = await fetch(path, {
       method: "POST",
-      headers: {
-        "content-type": "application/json",
-        ...(background ? { "x-vp-background": "1" } : {}),
-        ...headers,
-      },
+      headers: { "content-type": "application/json", ...headers },
       body: JSON.stringify(body),
       credentials: "same-origin",
       cache: "no-store",
@@ -92,8 +93,62 @@ export async function post(
     }
     return { ok: false, status: res.status, ...refusalOf(parsed) };
   } catch {
-    // Dropped by a sign-out: the page is leaving, so there is nobody to tell.
-    if (signal.aborted) return new Promise<never>(() => undefined);
-    return { ok: false, status: 0, code: "UNAVAILABLE" };
+    return signal.aborted ? undefined : LOST;
   }
+}
+
+/**
+ * `background`: the call is not the person acting (slice 2's inbox polling). The Worker then
+ * leaves the 12-hour idle clock where it was (`X-VP-Background`, src/worker/portal-worker.ts).
+ * `headers`: extra request headers (apply's Turnstile token, which the Worker passes on).
+ * It is held back while a fresh code is checked, in this tab or another (`alone`).
+ */
+export async function post(
+  path: string,
+  body: unknown = {},
+  {
+    background = false,
+    headers = {},
+  }: { background?: boolean; headers?: Readonly<Record<string, string>> } = {},
+): Promise<Answer> {
+  const { signal } = calls;
+  // Dropped by a sign-out: the page is leaving, so there is nobody to tell.
+  const dropped = (): boolean => signal.aborted || (leaving && path.startsWith("/api/"));
+  if (dropped()) return nobody();
+  const wait = path === "/auth/sign-out" ? SIGN_OUT_WAIT_MS : CALL_WAIT_MS;
+  const extra = background ? { "x-vp-background": "1", ...headers } : headers;
+  const answer = await together(wait, () =>
+    dropped() ? Promise.resolve(undefined) : send(path, body, signal, extra),
+  );
+  return answer ?? nobody();
+}
+
+/** How a turn alone asks the Worker. */
+export type Ask = (path: string, body?: unknown) => Promise<Answer>;
+
+/**
+ * `run` with every other call of the portal held back, in every tab of this browser, until it
+ * ends: for what replaces the session's tokens. A call still on its way with the old ones would
+ * spend them, or put them back. Undefined when its turn did not come (nothing was sent).
+ */
+export async function alone<T>(run: (ask: Ask) => Promise<T>): Promise<T | undefined> {
+  const { signal } = calls;
+  const dropped = (): boolean => signal.aborted || leaving;
+  if (dropped()) return nobody();
+  const answer = await apart(APART_WAIT_MS, async () => {
+    if (dropped()) return undefined;
+    const limit = new AbortController();
+    const stop = (): void => {
+      limit.abort();
+    };
+    const timer = setTimeout(stop, APART_MS);
+    signal.addEventListener("abort", stop);
+    try {
+      return await run(async (path, body = {}) => (await send(path, body, limit.signal)) ?? LOST);
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", stop);
+    }
+  });
+  return dropped() ? nobody() : answer;
 }

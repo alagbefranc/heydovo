@@ -55,6 +55,23 @@ describe("token claims", () => {
     });
   });
 
+  it("reads when the newest authenticator code was accepted, and nothing else in its place", () => {
+    const at = (amr: unknown) => tokenClaims(jwt({ amr }))?.twoFactorAt;
+    const totp = (timestamp: unknown) => ({ method: "totp", timestamp });
+    expect(at([{ method: "password", timestamp: 90 }, totp(20), totp(50), totp(30)])).toBe(50);
+    for (const none of [
+      undefined,
+      "totp",
+      {},
+      [],
+      [null, "totp", 7],
+      [{ method: "password", timestamp: 90 }],
+      [totp("50"), totp(0), totp(-1), totp(null), totp(undefined)],
+    ]) {
+      expect(at(none), JSON.stringify(none)).toBeUndefined();
+    }
+  });
+
   it("tells an account with no store from any other, and never reads an odd shape as 'none'", () => {
     const withMeta = (app_metadata: unknown) => jwt({ aal: "aal1", app_metadata });
     for (const none of [

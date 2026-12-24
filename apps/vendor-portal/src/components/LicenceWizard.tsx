@@ -30,6 +30,7 @@ import {
   uploadErrorKey,
 } from "../lib/documents";
 import { type Lang, type Messages, MESSAGES, fill } from "../lib/i18n";
+import { justApplied } from "../lib/just-applied";
 import { groupPhoto } from "../lib/photos";
 import {
   type Group,
@@ -60,7 +61,7 @@ export function LicenceWizard({ lang }: { lang: Lang }): ReactNode {
     const kept = recallGroup(window.localStorage);
     // Only "no store on the token" means an applicant (readStanding); any other failure is a
     // blip, never a reason to send an owner's file the wrong way.
-    void readStanding(post).then((standing) => {
+    void readStanding(post, () => justApplied(window.sessionStorage)).then((standing) => {
       if (standing.kind === "ended") window.location.assign(`/${lang}/sign-in?r=ended`);
       // No application to send a file to (D-206): step 1 first.
       else if (standing.kind === "none") window.location.replace(`/${lang}/setup/business`);

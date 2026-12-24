@@ -372,9 +372,9 @@
     justify-content: center;
     height: 60px;
     box-sizing: border-box;
-    border: 1px solid var(--vp-line);
+    border: 1px solid var(--vp-line, var(--color-text-echo));
     border-radius: var(--radius-inner);
-    background: var(--vp-fill);
+    background: var(--vp-fill, var(--color-canvas));
     color: var(--color-ink);
     font-family: var(--font-body);
     font-size: 1.5rem;
@@ -420,6 +420,28 @@
 
   .vp-otp__input::selection {
     background: transparent;
+  }
+
+  /* ---- The dialogs (Orders', a fresh code's) ---- */
+  .vp-dialog__body {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  .vp-dialog__actions {
+    display: flex;
+    gap: 12px;
+  }
+
+  .vp-dialog__actions > * {
+    flex: 1;
+  }
+
+  @media (max-width: 479px) {
+    .vp-dialog__actions {
+      flex-direction: column-reverse;
+    }
   }
 
   .vp-hint {
@@ -786,7 +808,8 @@
   }
 
   /* An error is plain words under its field (Intercom's and Uber's pattern), not a tinted box. */
-  .vp-auth .astryx-field-status {
+  .vp-auth .astryx-field-status,
+  .vp-step-up .astryx-field-status {
     margin-top: var(--space-2);
     padding: 0;
     background: transparent;

@@ -9,6 +9,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { post } from "../lib/client";
 import { type Lang, MESSAGES, applyErrorText, applyFailure, isApplyOutage } from "../lib/i18n";
+import { markApplied } from "../lib/just-applied";
 import {
   type BusinessForm,
   type BusinessScreen,
@@ -21,6 +22,7 @@ import {
   applyBody,
   screenErrors,
 } from "../lib/setup";
+import { renewSession } from "../lib/step-up";
 import { dropDraft, loadDraft, saveBusiness, wizardProgress } from "../lib/steps";
 import { createTurnstile } from "../lib/turnstile";
 import { GROUP_OBJECT, groupPhoto, objectSrc } from "../lib/photos";
@@ -135,6 +137,10 @@ export function BusinessWizard({ lang }: { lang: Lang }): ReactNode {
       if (form.group !== undefined) rememberGroup(window.localStorage, form.group);
       dropDraft(window.localStorage, "business");
       setSent(true);
+      // The next token names the store and its owner (D-249): asked for now rather than when this
+      // one runs out, within the hour. Once; whatever comes of it, the page goes on as it is.
+      markApplied(window.sessionStorage);
+      void renewSession();
       return;
     }
     if (answer.status === 401) {

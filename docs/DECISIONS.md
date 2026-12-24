@@ -3039,3 +3039,21 @@ each service's name, how many events wait and since when, and emails staff when 
 - **Review:** one independent Fable 5.2 pass, general and security together (Mythos could not be selected): nothing Critical or High. Fixed: this entry was missing; a yes or a photo past the limit on answers left the summary waiting; what came after the 24 hours was still marked as written to a person; a live check that proved little. Accepted: 1 and 6 above.
 - **Not proven:** that the real model never acts on these messages. The live check (test/integration/relay.test.ts) needs the Telnyx staging key and has not run. What our code guarantees without it: no old "yes" can approve an order or a refund.
 - **Status:** applied. No method reads the kept messages yet: the staff portal's `getConversation` will.
+
+### D-249 A fresh code without signing out, in the vendor portal (2026-12-24)
+- **Who decided:** Claude, by the owner's standing instruction of 2026-12-08 (best fit), for "We are using stripe connect" (2026-12-24): docs/AUTH.md §3 already asks a code from the last 10 minutes for the payout account, and the portal had no way to ask for one.
+- **Checked first:** on the real Supabase Auth, a code verified again on a two-step session gives a new access token on the same session with a new `totp` time, and auth-security-service reads it; the token from before it is still refused.
+- **Decision:**
+  1. `POST /auth/step-up` on the portal's Worker takes the code; `POST /auth/refresh` renews the session's tokens and says when its newest code was accepted. Neither clears a cookie on any refusal: only `/api/*` and signing out do.
+  2. Tries count on the existing code limit, per session, shared with sign-in (5 a minute), failing closed. Wrong codes here do not end the session (a question for the owner, docs/PENDING.md).
+  3. Supabase accepts a refresh token one behind the newest and ends the session for one two behind. So the page renews the tokens before every code, the code's route rotates them once at most, and a lost answer is settled by asking the session, never by sending the code again.
+  4. While a code is checked, every other call of the portal waits, in all its tabs (the browser's Web Locks, given in the order asked). Bounds: 15 s to get the turn, 30 s for it, so 45 s at most for a held call (limit 50 s), 5 s for a sign-out.
+  5. The dialog answers "done" or "cancelled"; it cannot be left while a code is on its way; a session that is over goes to sign-in.
+  6. The session is refreshed once right after `apply`, so the token carries the store and the owner role and step 2 saves in the same visit. For a minute after, in that tab, the reads auth-security-service still refuses are asked again every 3 s; for the hour after, a refusal there says "We can't reach your store right now" with Try again, never "no store".
+  7. The browser suites open the dialog on a page that only a local build with `VP_TEST_PAGES=true` contains, until the bank page exists. No page of the product uses the dialog yet.
+- **Found on the way and fixed (sign-in too):** after a refused code, the first digit typed was lost, because Astryx drew the input anew when the error went away.
+- **Limits:** a browser without Web Locks (older than the portal supports) sends no code and says to try again; a tab still open on the version before this one takes no turns, which matters only once a page uses the dialog; the rest is in docs/PENDING.md.
+- **Tests:** unit `test/portal-worker-auth.test.ts`, `test/session-lock.test.ts`, `test/step-up.test.ts`, `test/just-applied.test.ts`, `test/setup.test.ts`, `test/test-pages.test.ts`; `e2e/step-up.spec.ts`; real `e2e-real/step-up.spec.ts` (Supabase, the gateway and auth-security-service).
+- **Files:** apps/vendor-portal; docs/PENDING.md; docs/AUTH.md, docs/THREAT_MODEL.md and docs/ENV.md under D-052. No contract, service, migration, dependency or money change.
+- **Review:** one independent review, general and security together (Fable): nothing Critical or High. Fixed: "no store" shown to someone who had just applied when the news is slow. With the owner: the cap on wrong codes. Not a fault: a held call outlasting two turns in a row (the browser gives turns in the order asked, so 45 s at most). The rest is above or in docs/PENDING.md.
+- **Status:** Built (branch `claude/vendor-portal-step-up`).

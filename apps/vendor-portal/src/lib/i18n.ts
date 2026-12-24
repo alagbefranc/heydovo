@@ -38,6 +38,14 @@ const en = {
   lostDevice:
     "Lost your phone or authenticator? Support checks it's you before two-step sign-in is reset. Write to",
 
+  // A fresh code while signed in (D-249), over the page that needs it
+  stepUpTitle: "Confirm it's you",
+  stepUpBody: "You're signed in, but this step needs a fresh code from your authenticator app.",
+  stepUpBusy:
+    "Something from your portal is still being sent. Let it finish, then enter the newest code.",
+  stepUpFailed: "We couldn't check that code. Enter the newest one to try again.",
+  stepUpCancel: "Cancel",
+
   // Sign up (D-023, D-203): the email, a password, the emailed code, the authenticator app
   signUpLead: "New to Hey Dovo?",
   signUpLink: "Create your store account",
@@ -481,6 +489,14 @@ const fr: Messages = {
   verifyButton: "Vérifier le code",
   otherAccount: "Utiliser un autre compte",
   lostDevice: `Téléphone ou application d'authentification perdu${NBSP}? Le soutien confirme votre identité avant de réinitialiser la connexion en deux étapes. Écrivez à`,
+
+  stepUpTitle: "Confirmez votre identité",
+  stepUpBody:
+    "Vous êtes connecté, mais cette étape demande un nouveau code de votre application d'authentification.",
+  stepUpBusy:
+    "Un envoi est encore en cours dans votre portail. Laissez-le se terminer, puis entrez le code le plus récent.",
+  stepUpFailed: "Nous n'avons pas pu vérifier ce code. Entrez le plus récent pour réessayer.",
+  stepUpCancel: "Annuler",
 
   signUpLead: `Nouveau sur Hey Dovo${NBSP}?`,
   signUpLink: "Créez le compte de votre commerce",
