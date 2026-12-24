@@ -1,11 +1,12 @@
 import { type BrowserContext, type Page, expect, test } from "@playwright/test";
 
-import { chooseFile, duplicate } from "../e2e/fake-store";
+import { chooseFile } from "../e2e/fake-store";
 import { expectAccessible, expectNoBlue, expectNoCspViolations, watchCsp } from "../e2e/helpers";
 import { CATALOGUE_TEXT } from "../src/lib/catalogue-i18n";
 import { type Lang, fill } from "../src/lib/i18n";
+import { PUBLISH_ITEMS } from "../src/lib/import-draft";
 import { IMPORT_TEXT, countText, partText } from "../src/lib/import-i18n";
-import { ADD_ROWS } from "../src/lib/import-publish";
+import { MAX_ROWS_BYTES } from "../src/lib/import-limits";
 import { xlsx } from "../test/xlsx";
 import {
   type SeedOptions,
@@ -21,9 +22,12 @@ import { asOwnClient, signedIn } from "./stack";
 
 /**
  * "Add many at once" on the real stack: a till's file through the gateway and
- * catalogue-quotes-service into Postgres; the same file again, which changes prices and nothing
- * else; an answer lost on the way, and the page left half-way, without a double; a second location;
- * and staff, who are refused. The page's own steps are in e2e/import.spec.ts.
+ * catalogue-quotes-service into Postgres, as drafts and then as products; the same file again, which
+ * changes prices and nothing else; answers lost on the way, the page left half-way, two devices on
+ * one list and two lists at the same moment, without a double; a list thrown away; a second
+ * location; and staff and another store, who are refused. The page's own steps, and the words that
+ * hold an item back (the service's list is empty until the owner has one), are in
+ * e2e/import.spec.ts.
  */
 test.skip(process.env["E2E_REAL_SKIP"] !== undefined, process.env["E2E_REAL_SKIP"] ?? "");
 
@@ -32,7 +36,7 @@ test.beforeEach(async ({ context }, info) => {
 });
 
 const LONG = { timeout: 30_000 };
-const BULK = "**/api/catalogue-quotes-service/bulkUpload";
+const PUBLISH = "**/api/catalogue-quotes-service/publishImport";
 
 async function openStore(
   context: BrowserContext,
@@ -59,6 +63,25 @@ const publish = (page: Page, lang: Lang, n: number): Promise<void> =>
 
 const count = (vendorId: string): number =>
   Number(sql(`select count(*) from catalogue.products where vendor_id = '${vendorId}';`));
+/** Every item of a list is there, once. */
+const expectOnce = (vendorId: string, total: number): void => {
+  expect(count(vendorId)).toBe(total);
+  expect(
+    sql(`select count(distinct name) from catalogue.products where vendor_id = '${vendorId}';`),
+  ).toContain(String(total));
+};
+/** The store's lists: how each stands, and how many of its items are where. */
+const lists = (vendorId: string): string[] =>
+  sql(
+    `select i.status || ' ' || coalesce(
+       (select string_agg(state || ' ' || n, ', ' order by state) from
+         (select state, count(*) as n from catalogue.import_items where import_id = i.id
+          group by state) as s), 'empty')
+     from catalogue.imports as i where i.vendor_id = '${vendorId}' order by i.created_at;`,
+  )
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line !== "");
 const list = (n: number): string =>
   ["Name,Price", ...Array.from({ length: n }, (_, i) => `Item ${String(i)},5.00`)].join("\n");
 
@@ -82,6 +105,12 @@ for (const lang of ["en", "fr"] as const satisfies readonly Lang[]) {
     await page.goto(`/${lang}/catalogue`);
     await page.getByRole("link", { name: t.title }).click(LONG);
     await check(page, lang, FILES[lang]);
+    // Nothing is on the store's list yet, only among its drafts.
+    expect(count(vendorId)).toBe(0);
+    expect(lists(vendorId)).toEqual(["ready needs_fix 1, ready 1"]);
+    // A price that looks high is the store's to say.
+    const dear = fill(t.priceRightName, { name: lang === "en" ? "Yam" : "Igname" });
+    await page.getByRole("button", { name: dear }).click();
     await publish(page, lang, 2);
     await expect(page.getByRole("heading", { name: countText(lang, "done", 2) })).toBeVisible(LONG);
     await expectAccessible(page);
@@ -122,6 +151,7 @@ for (const lang of ["en", "fr"] as const satisfies readonly Lang[]) {
       updated_at: undefined,
     });
     expect(count(vendorId)).toBe(2);
+    expect(lists(vendorId)).toEqual(["published published 2", "published published 1"]);
 
     // The list the store goes back to has them.
     await page.getByRole("link", { name: t.seeList }).click();
@@ -160,16 +190,36 @@ test("an Excel file goes to the list as it is, a formula's price to the cent", a
   expect(count(vendorId)).toBe(2);
 });
 
-test("a batch whose answer is lost, and a page left half-way, never add an item twice", async ({
+test("a file of long descriptions goes in calls as large as the gateway takes", async ({
   page,
   context,
 }) => {
-  const total = ADD_ROWS + 5;
+  const { vendorId } = await openStore(context);
+  const sizes: number[] = [];
+  page.on("request", (request) => {
+    if (request.url().endsWith("/addImportRows")) sizes.push(request.postDataBuffer()?.length ?? 0);
+  });
+  await page.goto("/en/catalogue/import");
+  // A letter of three bytes, 4,500 of them an item: 100 items are more than one call holds.
+  const long = "\u1eb9".repeat(4_500);
+  const rows = Array.from({ length: 100 }, (_, i) => `Item ${String(i)},5.00,${long}`);
+  await check(page, "en", ["Name,Price,Description", ...rows].join("\n"));
+  expect(sizes).toHaveLength(2);
+  expect(sizes[0]).toBeGreaterThan(1_100_000);
+  expect(sizes[0]).toBeLessThanOrEqual(MAX_ROWS_BYTES);
+  expect(lists(vendorId)).toEqual(["ready needs_fix 100"]);
+});
+
+test("answers that are lost, and a page left half-way, never add an item twice", async ({
+  page,
+  context,
+}) => {
+  const total = PUBLISH_ITEMS + 5;
   const { vendorId } = await openStore(context);
   await page.goto("/en/catalogue/import");
   await check(page, "en", list(total));
-  // Each batch lands, and nothing comes back.
-  await page.route(BULK, async (route) => {
+  // Each call lands, and nothing comes back.
+  await page.route(PUBLISH, async (route) => {
     await route.fetch();
     await route.abort();
   });
@@ -177,26 +227,22 @@ test("a batch whose answer is lost, and a page left half-way, never add an item 
   await expect(
     page.getByRole("heading", { name: partText("en", "pausedTitle", 0, total) }),
   ).toBeVisible(LONG);
-  expect(count(vendorId)).toBe(ADD_ROWS);
+  expect(count(vendorId)).toBe(PUBLISH_ITEMS);
 
-  await page.unroute(BULK);
+  await page.unroute(PUBLISH);
   await page.reload();
-  await page.getByRole("button", { name: en.carryOn }).click(LONG);
-  await expect(page.getByRole("heading", { name: countText("en", "done", total) })).toBeVisible(
-    LONG,
-  );
-  expect(count(vendorId)).toBe(total);
-  expect(
-    sql(`select count(distinct name) from catalogue.products where vendor_id = '${vendorId}';`),
-  ).toContain(String(total));
+  await publish(page, "en", 5);
+  await expect(page.getByRole("heading", { name: countText("en", "done", 5) })).toBeVisible(LONG);
+  expectOnce(vendorId, total);
+  expect(lists(vendorId)).toEqual([`published published ${String(total)}`]);
 });
 
-test("the same list from a second device, half-way through the first, is there once", async ({
+test("a list begun on one device is carried on with on another, and two at once add it once", async ({
   page,
   context,
   browser,
 }, info) => {
-  const total = ADD_ROWS * 2 + 5;
+  const total = PUBLISH_ITEMS + 5;
   const owner = await seedVendorPerson({ storeName: "Corner Market" });
   seedHours(owner.locationId ?? "");
   await signedIn(context, owner);
@@ -204,60 +250,84 @@ test("the same list from a second device, half-way through the first, is there o
   await asOwnClient(phone, `${info.testId}-phone`);
   await signedIn(phone, owner);
   const other = await phone.newPage();
-  for (const tab of [page, other]) {
-    await tab.goto("/en/catalogue/import");
-    await check(tab, "en", list(total));
-  }
-  // The first batch lands, and before its answer comes back the other device saves the whole list.
-  await page.route(BULK, async (route) => {
-    const answer = await route.fetch();
-    if (count(owner.vendorId) === ADD_ROWS) {
-      await publish(other, "en", total);
-      await expect(other.getByRole("heading", { name: /items are saved$/ })).toBeVisible(LONG);
-    }
-    await route.fulfill({ response: answer });
-  });
-  await publish(page, "en", total);
-  await expect(page.getByRole("heading", { name: countText("en", "done", ADD_ROWS) })).toBeVisible({
-    timeout: 60_000,
-  });
-  expect(count(owner.vendorId)).toBe(total);
-  expect(
-    sql(
-      `select count(distinct name) from catalogue.products where vendor_id = '${owner.vendorId}';`,
-    ),
-  ).toContain(String(total));
+  await page.goto("/en/catalogue/import");
+  await check(page, "en", `${list(total)}\nPalm oil,market price`);
+  await other.goto("/en/catalogue/import");
+  await other.getByRole("button", { name: /^Carry on/ }).click(LONG);
+  // Settled there, then published on both at the same moment.
+  const needs = other.getByRole("region", { name: en.needsTitle });
+  await needs.getByRole("textbox").fill("9.50");
+  await needs.getByRole("button", { name: en.done }).click();
+  await expect(needs.getByText(en.needsDone)).toBeVisible(LONG);
+  await Promise.all([publish(page, "en", total), publish(other, "en", total + 1)]);
+  for (const device of [page, other])
+    await expect(
+      device.getByRole("heading", { name: /items are saved$/ }).or(device.getByText(en.changed)),
+    ).toBeVisible({ timeout: 60_000 });
+  expect(productRows(owner.vendorId, "Palm oil")).toMatchObject([{ price_cents: 950 }]);
+  expectOnce(owner.vendorId, total + 1);
   await phone.close();
 });
 
-test("a copied tab sends the same batches, which the service adds once", async ({
+test("two lists with the same items, published at the same moment, add each item once", async ({
   page,
   context,
 }) => {
-  const total = ADD_ROWS + 5;
   const { vendorId } = await openStore(context);
-  // As in a browser without locks, where nothing holds the copy back.
-  await context.addInitScript(() => {
-    Object.defineProperty(Navigator.prototype, "locks", { get: () => undefined });
-  });
+  const other = await context.newPage();
+  const total = PUBLISH_ITEMS + 5;
+  for (const [tab, n] of [
+    [page, total],
+    [other, total + 1],
+  ] as const) {
+    await tab.goto("/en/catalogue/import");
+    await check(tab, "en", list(n));
+  }
+  expect(lists(vendorId)).toEqual([
+    `ready ready ${String(total)}`,
+    `ready ready ${String(total + 1)}`,
+  ]);
+  await Promise.all([publish(page, "en", total), publish(other, "en", total + 1)]);
+  const isOver = /items? (?:is|are) saved$|^Nothing new was saved$/;
+  for (const tab of [page, other])
+    await expect(
+      tab.getByRole("heading", { name: isOver }).or(tab.getByText(en.changed)),
+    ).toBeVisible({ timeout: 60_000 });
+  // One that found the other's items first is shown them, and does what is left.
+  for (const tab of [page, other]) {
+    const left = tab.getByRole("button", { name: /^(?:Publish \d+ items?|Finish this list)$/ });
+    if (!(await left.isVisible())) continue;
+    await left.click();
+    await expect(tab.getByRole("heading", { name: isOver })).toBeVisible({ timeout: 60_000 });
+  }
+  expectOnce(vendorId, total + 1);
+});
+
+test("a list thrown away is gone, and another store never sees one", async ({
+  page,
+  context,
+  browser,
+}, info) => {
+  const { vendorId } = await openStore(context);
   await page.goto("/en/catalogue/import");
-  await check(page, "en", list(total));
-  let letGo = (): void => undefined;
-  const isFree = new Promise<void>((resolve) => {
-    letGo = resolve;
-  });
-  await page.route(BULK, async (route) => {
-    await isFree;
-    await route.fallback();
-  });
-  await publish(page, "en", total);
-  await expect(page.getByRole("heading", { name: en.savingTitle })).toBeVisible(LONG);
-  const copy = await duplicate(page);
-  await copy.getByRole("button", { name: en.carryOn }).click(LONG);
-  letGo();
-  for (const tab of [page, copy])
-    await expect(tab.getByRole("link", { name: en.seeList })).toBeVisible({ timeout: 60_000 });
-  expect(count(vendorId)).toBe(total);
+  await check(page, "en", list(3));
+  const stranger = await browser.newContext();
+  await asOwnClient(stranger, `${info.testId}-stranger`);
+  await openStore(stranger);
+  const theirs = await stranger.newPage();
+  await theirs.goto(page.url());
+  // The service's "not found" reaches the page as such, or as an outage where Wrangler loses it.
+  const failed = theirs.getByRole("heading", { name: CATALOGUE_TEXT.en.failedTitle });
+  await expect(theirs.getByText(en.gone).or(failed).first()).toBeVisible(LONG);
+  await expect(theirs.getByText(/^Item \d/)).toHaveCount(0);
+  await stranger.close();
+
+  await page.getByRole("button", { name: en.throwThis }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: en.throwYes }).click();
+  await expect(page.getByText(en.thrown)).toBeVisible(LONG);
+  await expect(page.getByRole("heading", { name: en.openTitle })).toHaveCount(0);
+  expect(lists(vendorId)).toEqual(["discarded empty"]);
+  expect(count(vendorId)).toBe(0);
 });
 
 test("another brand keeps its price, and a hidden item is shown only when told", async ({
@@ -276,8 +346,10 @@ test("another brand keeps its price, and a hidden item is shown only when told",
     ...["Shea butter,1 L,Zomi,12.99", "Black soap,1 L,Zomi,13.49"],
   ];
   await check(page, "en", rows.join("\n"));
+  // Another brand than the list's is asked about, not written over it.
+  await expect(page.getByText(/from Zomi, at \$12\.99/)).toBeVisible(LONG);
   await page.getByRole("button", { name: fill(en.showAgainName, { name: "Shea butter" }) }).click();
-  await publish(page, "en", 3);
+  await publish(page, "en", 2);
   await expect(page.getByRole("heading", { name: countText("en", "done", 2) })).toBeVisible(LONG);
   expect(productRows(vendorId, "Palm oil")).toEqual(before);
   expect(productRows(vendorId, "Shea butter")).toMatchObject([
@@ -290,7 +362,7 @@ test("another brand keeps its price, and a hidden item is shown only when told",
   await expect(page.getByText(/from Zomi, at \$12\.99/)).toBeVisible(LONG);
   await page.getByRole("button", { name: en.itsSame }).click();
   await publish(page, "en", 1);
-  await expect(page.getByRole("heading", { name: countText("en", "done", 3) })).toBeVisible(LONG);
+  await expect(page.getByRole("heading", { name: countText("en", "done", 1) })).toBeVisible(LONG);
   expect(productRows(vendorId, "Palm oil")).toMatchObject([{ price_cents: 1599, brand: "Zomi" }]);
 });
 
@@ -330,17 +402,25 @@ test("staff are told who adds items, and the service refuses them", async ({ pag
   await expect(page.getByRole("link", { name: en.title })).toHaveCount(0);
   await page.goto("/en/catalogue/import");
   await expect(page.getByRole("heading", { name: en.staffTitle })).toBeVisible(LONG);
-  const status = await page.evaluate(async (locationId) => {
-    const res = await fetch("/api/catalogue-quotes-service/bulkUpload", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        ...{ locationId, format: "csv", idempotencyKey: crypto.randomUUID() },
-        contentBase64: btoa("name,category,priceCents,taxCategory,inStock\nx,other,1,general,true"),
+  const statuses = await page.evaluate(async (locationId) => {
+    const call = async (method: string, body: object): Promise<number> => {
+      const res = await fetch(`/api/catalogue-quotes-service/${method}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      return res.status;
+    };
+    return [
+      await call("startImport", {
+        ...{ locationId, source: "csv", fileHash: "a".repeat(64) },
+        defaults: { kind: "product", category: "groceries", taxCategory: "grocery" },
+        idempotencyKey: crypto.randomUUID(),
       }),
-    });
-    return res.status;
+      await call("listImports", { page: { limit: 50 } }),
+    ];
   }, owner.locationId);
-  expect(status).toBe(403);
+  expect(statuses).toEqual([403, 403]);
+  expect(lists(owner.vendorId)).toEqual([]);
   expect(count(owner.vendorId)).toBe(0);
 });

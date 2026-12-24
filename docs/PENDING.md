@@ -664,10 +664,10 @@ For Claude (before slice 2, the orders queue):
 - [ ] packages/contracts, small additions for the import (D-234): (1) one answer for a whole file, "these prices are in cents": today a store whose till writes 1299 for $12.99 corrects or confirms each item; (2) `pricingType` and `calloutFeeCents` in a row or in `defaults`: without them every imported service needs them typed one by one; (3) which of several products an item is: today the store can say "the one shown" or "a new one"; (4) the service a `duplicate` service is like (`matchedServiceId`); (5) say that an item is close to one the store has, when only one of the two has a size, as the CSV page does; (6) the comment on `duplicate` in the contract, which names one of its three causes.
 - [ ] Owner, two questions (D-234): (1) how long the record of "this word is a mistake" is kept. Recommended: while the product is listed, plus 24 months, once the lawyer agrees. Nothing deletes it today. (2) The known limits of the word check (look-alike letters, "B33r", "B.e.e.r", joined words): accept them, or have a person look at new listings of some kinds of store before they go live. Recommended: accept them for now: the check is there for mistakes, and no list stops someone set on hiding a word.
 - [x] api-gateway: `addImportPage` takes a 10 MB photo and `addImportRows` 1,133,536 bytes (D-238).
-- [ ] Claude, vendor-portal, with the import page on the service's drafts: add the import routes to the portal Worker's `API_ROUTES`; `addImportPage` to `UPLOAD_ROUTES` (its cap and its per-IP count); a cap of 1,133,536 bytes for `addImportRows` (the default there is 16 KiB). The page splits rows by the bytes of the JSON it sends, not by characters or a fixed 100 (D-238).
-- [ ] Owner, then Claude, api-gateway, **before the import page opens those routes**: check who is asking before reading a body over 64 KiB (D-238; D-194 review M1, Vendor portal above). Recommended: yes.
+- [x] Claude, vendor-portal: the import page works on the service's drafts, with their routes and the cap for `addImportRows` (D-242). Left: `addImportPage`, with the photo step (to `UPLOAD_ROUTES`: its cap and its per-IP count).
+- [ ] Owner, then Claude, api-gateway, **before production**: check who is asking before reading a body over 64 KiB (D-238; D-194 review M1, Vendor portal above). Recommended: yes. The import page opened `addImportRows` (1.1 MB) on staging without it (D-242); the file uploads, 13 MB, were open already.
 - [ ] api-gateway, **before the word list goes live**: it passes no refusal's details to a page (test/http.test.ts pins that), and catalogue-quotes-service drops them too, so for a typed product the page gets RESTRICTED_ITEM and cannot say which word matched. The store then has nothing to name in `mistakenWords`. Recommended: let the gateway pass one checked field for this one code, the matched words (`RestrictedWord`, at most 10). An imported item already says them (`restrictedWords`).
-- [ ] vendor-portal: the RESTRICTED_ITEM message, and the per-item "this word is a mistake" on the product form and the import page, each on its own, never beside a "confirm all".
+- [ ] vendor-portal: the RESTRICTED_ITEM message and "this word is a mistake" on the product form (the import page has them, D-242); it waits for the gateway to pass the matched words (above).
 - [ ] Typed services: `upsertService` has no RESTRICTED_ITEM and no `mistakenWords`, since item 4 was read as products. An imported service can be held back. Add both, additive, if the words are to cover typed services.
 - [ ] messaging-gateway: build `readMenuPage`, replacing the stub (`src/menu.ts`, `test/menu.test.ts`), with its own $10 budget counted per store and its switch, and the allow-list row `CatalogueQuotesMenuApi: [catalogue-quotes-service]`.
 - [ ] order-booking-service, on `order.completed`: send `finalAmounts` and `readyAt` (it stores `ready_at` already); decide, store and send `promisedReadyAt` (question 1). The on-time figure, the commission and the delivery subsidy stay empty until then.
@@ -676,19 +676,30 @@ For Claude (before slice 2, the orders queue):
 - [ ] admin-service: bind analytics-service, with its allow-list row, add its own web-facing report routes, and answer support FORBIDDEN there.
 - [ ] reviews-disputes-service: `TO_ANALYTICS` in both environments before its publisher ships (above).
 - [ ] Booking events carry no amounts, so booking sales cannot be reported.
-- [ ] packages/contracts, when the vendor portal moves to server drafts: mark `bulkUpload` deprecated.
+- [ ] packages/contracts: nothing in the product calls `bulkUpload` any more (D-242). Mark it deprecated, then take it out of the gateway's routes and the service.
 - [ ] Owner, three questions: (1) when does an order count as "on time": accepted time plus the store's preparation minutes, fixed when it accepts (recommended), a time the store gives with each order, or no figure for now; (2) may a store look at its menu photo again beside the items on another day or device (recommended: yes, with the photo step); (3) the list of age-restricted words, and whether it covers typed services too.
 
 **The CSV page (D-224, 2026-12-24), what is left:**
-- [ ] The owner: may a price update leave out the tax type, category and stock (a small, additive contract change)? Today each changed price is read first, at most 60 a minute, so 600 new prices take about 10 minutes, and a stock switch made in that second or two is put back. Recommended: yes. Add `brand` to the store's list rows with it, so another brand is found before a price is about to be written.
+- [x] A price update that leaves out the tax type, category and stock: not needed for the import page any more (D-242: publishing a draft changes only what the file or the store said). `brand` on the store's list rows is approved (item 33).
 - [x] Claude: read Excel files (D-231, package approved by the owner, 2026-12-23).
 - [ ] Claude: rows and columns a store hid or filtered out in Excel are read like the others (D-231, known limit): say so on the page when a sheet has some, or leave them out.
 - [ ] Claude: Excel's older `.xls`, locked workbooks, and the files of Numbers and LibreOffice (`.ods`) are refused with words that say what to do; look again if stores bring them.
-- [ ] Claude: two devices publishing the same list at the same moment can still add an item twice on this page. The service's drafts settle it (D-234): move the page to them.
+- [x] Claude: two devices publishing the same list at the same moment: each item is added once (D-242).
 - [ ] Claude: time one batch of 50 on staging with the flag on; try a file from a real till, and `sep=` row numbers in Excel itself.
 - [ ] Claude: the tax type for several items at once on the check list; a category column (every new item goes under the store's own category).
 - [ ] Claude: French "Le propriétaire ou un gérant" is still in the portal's other pages; the import page says "La direction du commerce". One wording, with the native-speaker check of this page too.
 - [ ] Claude: any export of a store's list must escape a leading `=`, `+`, `-` or `@`: the import takes them off, but the add form and earlier items may start with one.
+
+**The import page on the service's drafts (D-242, 2026-12-24), what is left:**
+- [ ] **Owner:** three small contract additions (recommended: yes): (1) one answer for a whole file, "prices are in dollars"; (2) one answer for many high prices, today one call each, 60 a minute; (3) the file's name, so two unfinished lists can be told apart.
+- [ ] **Owner:** any manager of a location may throw away a list a colleague began; the page asks first, and nothing on the store's list changes. Recommended: keep it so.
+- [ ] **Owner, then packages/contracts:** a change made on another device in the moment between the page's last reading and the publish call is published unseen. Closing it needs `publishImport` to carry what the person saw of each item. Recommended: yes, with the additions above; rare until then.
+- [ ] packages/contracts, later and additive: `expectedRows` (another device cannot see that an upload was cut off), the file's row number on an item, `active` on a draft (a hidden product shown again in the same call), `partOf` (a file of more than 500 items as one line on every device), `ifUpdatedAt` on `saveImportItem` (the last of two devices wins silently today).
+- [ ] Claude, on staging: a real till's file of about 500 new and 100 changed items, and the time of one publish of 25 changed products.
+- [ ] Claude: `turbo.json` does not list `services/catalogue-quotes-service` among the inputs of the portal's tests, which run its handlers, so a cached local `pnpm check` can miss a change there. CI has no cache.
+- [ ] Claude: CI does not run the portal's browser suites. They are what proves "never twice" on this page.
+- [ ] A native speaker's look at the new French words (`src/lib/import-i18n.ts`).
+- [ ] Claude, after 2026-12-31: take the `vp-import` line out of `SignInForm.tsx`.
 
 ### Step 22 (Meta Muse, part 1: the contract; D-217, 2026-12-23)
 

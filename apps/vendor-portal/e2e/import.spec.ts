@@ -3,18 +3,19 @@ import { type Locator, type Page, expect, test } from "@playwright/test";
 import { CATALOGUE_TEXT } from "../src/lib/catalogue-i18n";
 import { type Lang, fill } from "../src/lib/i18n";
 import { IMPORT_TEXT, countText, partText, problemText } from "../src/lib/import-i18n";
-import { ADD_ROWS } from "../src/lib/import-publish";
+import { PUBLISH_ITEMS } from "../src/lib/import-draft";
 import { money } from "../src/lib/orders";
-import { LOST, idOf, no } from "../test/fake-catalogue";
+import { AT, LOST, type Service, idOf, no } from "../test/fake-catalogue";
 import { xlsx, zip } from "../test/xlsx";
-import { chooseFile, duplicate, fakeStore } from "./fake-store";
+import { chooseFile, fakeStore } from "./fake-store";
 import { expectAccessible, expectNoBlue, expectNoCspViolations, pick, watchCsp } from "./helpers";
 
 /**
- * "Add many at once" with the store's service played by this suite, so its answers can be lost,
- * refused and late: a till's file from its columns to the list, in both languages, with axe, CSP,
- * no blue and the screen's width at every step; what a store reads when a file is not one; and
- * carrying on after the connection went, without doubles. Against the real services:
+ * "Add many at once" with the store's service played by this suite (its own code, over a store in
+ * memory), so its answers can be lost, refused and late: a till's file from its columns to the list,
+ * in both languages, with axe, CSP, no blue and the screen's width at every step; what a store reads
+ * when a file is not one; leaving a list and coming back to it, from any tab or device, without
+ * doubles; and the words it holds back. Against the real Worker, gateway and Postgres:
  * e2e-real/import.spec.ts. With E2E_SHOTS_DIR, a folder outside the repository, it photographs
  * each step.
  */
@@ -152,10 +153,10 @@ for (const lang of ["en", "fr"] as const satisfies readonly Lang[]) {
     // Which one it was, and what it said.
     await expect(page.getByText(fill(t.cleanedWas, { was: "=Rice cakes" }))).toBeVisible();
     await expect(row(needs, yam)).toContainText(lang === "en" ? "market price" : "selon arrivage");
-    await expect(row(needs, fill(t.row, { n: "4" }))).toContainText(t.p_name);
+    await expect(row(needs, t.noName)).toContainText(t.p_name);
     await expect(row(needs, "Palm oil")).toHaveCount(2);
     await expect(row(needs, beer)).toContainText(
-      problemText(lang, { kind: "alike", size: "355 ml", ids: [] }, { name: beer, said: "" }),
+      problemText(lang, { kind: "alike", size: "355 ml" }, { name: beer, said: "", cents: 299 }),
     );
     const ready = page.getByRole("region", { name: t.readyTitle });
     // The changed price first, with the one it had; the sign is off the front of the other.
@@ -175,7 +176,7 @@ for (const lang of ["en", "fr"] as const satisfies readonly Lang[]) {
     await page.keyboard.type(lang === "en" ? "7.5" : "7,5");
     await page.keyboard.press("Enter");
     await expect(row(needs, yam)).toContainText(t.readyBadge);
-    const nameless = row(needs, fill(t.row, { n: "4" })).getByRole("textbox");
+    const nameless = row(needs, t.noName).getByRole("textbox");
     await expect(nameless).toBeFocused();
     await page.keyboard.type("Zobo");
     await page.keyboard.press("Enter");
@@ -224,8 +225,11 @@ for (const lang of ["en", "fr"] as const satisfies readonly Lang[]) {
       ...{ priceCents: 399, inStock: false },
     });
 
-    // The same file again has nothing to add, and the till's columns are known by now.
+    // It is finished: no list is left behind, here or on another device.
     await press(page, t.another);
+    await expect(heading(page, t.fileTitle)).toBeFocused(LONG);
+    await expect(heading(page, t.openTitle)).toHaveCount(0);
+    // The same file again has nothing to add, and the till's columns are known by now.
     await chooseFile(page, "items.csv", lang === "en" ? TILL : CAISSE);
     await toCheck(page, lang);
     await expect(row(page.getByRole("region", { name: t.readyTitle }), "Egusi")).toHaveCount(0);
@@ -325,6 +329,8 @@ for (const lang of ["en", "fr"] as const) {
     await press(page, t.toColumns);
     await choose("Menu");
     await toCheck(page, lang);
+    // The lists it was before are not kept beside the one it is.
+    await expect.poll(() => fake.of("discardImport").length).toBe(2);
     await expect(page.getByText("Ginger beer")).toHaveCount(0);
     await expect(row(ready, "Jollof rice")).toContainText(money(1429, lang));
     await expect(row(ready, "Egusi soup")).toContainText(money(1500, lang));
@@ -372,36 +378,49 @@ test("the columns wait for a name and a price, and one thing comes from one colu
   ).toContainText(en.field_name, LONG);
 });
 
+/** All this browser keeps of the page. */
+const keptIn = (page: Page): Promise<string> =>
+  page.evaluate(() =>
+    JSON.stringify([Object.entries(sessionStorage), Object.entries(localStorage)]),
+  );
+/** Names are on the store's list once each. */
+const expectOnce = (fake: Service, total: number): void => {
+  expect(fake.rows).toHaveLength(total);
+  expect(new Set(fake.rows.map(({ name }) => name)).size).toBe(total);
+};
+const openList = async (page: Page, file: string): Promise<void> => {
+  await page.goto("/en/catalogue/import");
+  await chooseFile(page, "items.csv", file);
+  await expect(heading(page, en.matchTitle)).toBeVisible(LONG);
+  await toCheck(page);
+};
+
 test("the connection goes half-way: what is saved is shown, and carrying on doubles nothing", async ({
   page,
   context,
 }) => {
   const csp = await watchCsp(page);
-  const total = ADD_ROWS * 2 + 10;
+  const total = PUBLISH_ITEMS * 2 + 10;
   const fake = await fakeStore(context);
-  await page.goto("/en/catalogue/import");
-  await chooseFile(page, "items.csv", list(total));
-  await expect(heading(page, en.matchTitle)).toBeVisible(LONG);
-  await toCheck(page);
-  // The second batch lands, and its answer and everything after it is lost.
+  await openList(page, list(total));
+  // The second call lands, and its answer and everything after it is lost.
   fake.odd = (method, n) =>
-    method === "bulkUpload" && n >= 2 ? (n === 2 ? "lost" : LOST) : undefined;
+    method === "publishImport" && n >= 2 ? (n === 2 ? "lost" : LOST) : undefined;
   await press(page, countText("en", "publish", total));
-  await expect(page.getByText(partText("en", "savingCount", ADD_ROWS, total))).toBeVisible(LONG);
+  await expect(page.getByText(partText("en", "savingCount", PUBLISH_ITEMS, total))).toBeVisible(
+    LONG,
+  );
   await shot(page, "4-saving-en");
   await expect(page.getByText(en.savingBody, { exact: true })).toBeVisible();
   await expectAccessible(page);
-  const paused = heading(page, partText("en", "pausedTitle", ADD_ROWS, total));
+  const paused = heading(page, partText("en", "pausedTitle", PUBLISH_ITEMS, total));
   await expect(paused).toBeFocused(LONG);
   await expect(paused).toBeInViewport();
   await expect(page.getByText(en.pausedUnsure)).toBeVisible();
   await expect(
-    page.getByRole("button", { name: `${en.unsureTitle} (${String(ADD_ROWS)})` }),
+    page.getByRole("button", { name: `${en.unsureTitle} (${String(total - PUBLISH_ITEMS)})` }),
   ).toBeVisible();
-  await expect(page.getByRole("button", { name: `${en.unsavedTitle} (10)` })).toBeVisible();
-  await expect(page.getByText(`Item ${String(ADD_ROWS * 2 + 1)}`, { exact: true })).toBeVisible();
-  await expect(page.getByText(`Item ${String(ADD_ROWS + 1)}`, { exact: true })).toBeHidden();
-  const saved = page.getByRole("button", { name: `${en.savedTitle} (${String(ADD_ROWS)})` });
+  const saved = page.getByRole("button", { name: `${en.savedTitle} (${String(PUBLISH_ITEMS)})` });
   await expect(saved).toBeVisible();
   expect((await saved.boundingBox())?.height).toBeGreaterThanOrEqual(44);
   await expectAccessible(page);
@@ -410,134 +429,553 @@ test("the connection goes half-way: what is saved is shown, and carrying on doub
   await expectNoSidewaysScroll(page);
   await shot(page, "4-paused-en");
 
-  await page.reload();
-  await expect(paused).toBeVisible(LONG);
-  await expect(page.getByText(en.pausedAway)).toBeVisible();
-  fake.odd = () => undefined;
+  // Carrying on knows what landed; and after a reload the list says so by itself.
+  fake.odd = (method) => (method === "publishImport" ? LOST : undefined);
   await press(page, en.carryOn);
+  await expect(heading(page, partText("en", "pausedTitle", PUBLISH_ITEMS * 2, total))).toBeVisible(
+    LONG,
+  );
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Publish 10 items" })).toBeVisible(LONG);
+  fake.odd = () => undefined;
+  await press(page, "Publish 10 items");
+  await expect(heading(page, "10 items are saved")).toBeVisible(LONG);
+  expectOnce(fake, total);
+  // Opened again, it is what it came to; and nothing of it was ever kept in this browser.
+  await page.reload();
   await expect(heading(page, countText("en", "done", total))).toBeVisible(LONG);
-  expect(fake.rows).toHaveLength(total);
-  expect(new Set(fake.rows.map(({ name }) => name)).size).toBe(total);
-  // Nothing of the list stays in the tab.
-  expect(await page.evaluate(() => window.sessionStorage.length)).toBe(0);
+  expect(await keptIn(page)).not.toContain("Item 1");
 });
 
-/** Holds this tab's saving back until it is let go. */
-async function holdSaving(page: Page): Promise<() => void> {
+test("a page closed while it publishes: opened again, only the rest is left", async ({
+  page,
+  context,
+}) => {
+  const total = PUBLISH_ITEMS + 10;
+  const fake = await fakeStore(context);
+  await openList(page, list(total));
+  const at = page.url();
+  // The first call is held at the service's door; the page goes before it is answered.
   let letGo = (): void => undefined;
   const isFree = new Promise<void>((resolve) => {
     letGo = resolve;
   });
-  await page.route("**/bulkUpload", async (route) => {
+  await page.route("**/publishImport", async (route) => {
     await isFree;
-    await route.fallback();
+    await route.fallback().catch(() => undefined);
   });
-  return letGo;
+  await press(page, countText("en", "publish", total));
+  await expect(heading(page, en.savingTitle)).toBeVisible(LONG);
+  await fake.answer("publishImport", {
+    importId: at.slice(at.indexOf("#") + 1),
+    itemIds: await idsOf(fake, at, PUBLISH_ITEMS),
+    idempotencyKey: "the-call-that-landed",
+  });
+  await page.close({ runBeforeUnload: false });
+  letGo();
+
+  const again = await context.newPage();
+  await again.goto(at);
+  await press(again, "Publish 10 items");
+  await expect(heading(again, "10 items are saved")).toBeVisible(LONG);
+  expectOnce(fake, total);
+});
+
+async function idsOf(fake: Service, at: string, limit: number): Promise<string[]> {
+  const importId = at.slice(at.indexOf("#") + 1);
+  const answer = (await fake.answer("getImport", { importId, page: { limit } })) as {
+    items: { itemId: string }[];
+  };
+  return answer.items.map(({ itemId }) => itemId);
 }
 
-test("two tabs with one list: the second waits for the first, and nothing is there twice", async ({
+test("two tabs with one list, both published at once: each item is there once", async ({
   page,
   context,
 }) => {
-  const total = ADD_ROWS * 2 + 10;
+  const total = PUBLISH_ITEMS * 2 + 10;
   const fake = await fakeStore(context);
-  await page.goto("/en/catalogue/import");
-  await chooseFile(page, "items.csv", list(total));
-  await expect(heading(page, en.matchTitle)).toBeVisible(LONG);
-  await toCheck(page);
-  const letGo = await holdSaving(page);
-  await press(page, countText("en", "publish", total));
-  await expect(heading(page, en.savingTitle)).toBeVisible(LONG);
-
-  const copy = await duplicate(page);
-  await expect(copy.getByText(en.pausedAway)).toBeVisible(LONG);
-  await press(copy, en.carryOn);
-  await expect(copy.getByText(en.pausedBusy)).toBeVisible(LONG);
-  await expectAccessible(copy);
-  await shot(copy, "4-paused-busy-en");
-  expect(fake.writes()).toHaveLength(0);
-
-  letGo();
-  await expect(heading(page, countText("en", "done", total))).toBeVisible(LONG);
-  await press(copy, en.carryOn);
-  await expect(copy.getByText(en.doneSame).or(copy.getByText(en.doneAdded)).first()).toBeVisible(
-    LONG,
-  );
-  expect(fake.rows).toHaveLength(total);
-  expect(new Set(fake.rows.map(({ name }) => name)).size).toBe(total);
-});
-
-test("a copied tab in a browser without locks sends the same batches, which land once", async ({
-  page,
-  context,
-}) => {
-  const total = ADD_ROWS + 10;
-  await context.addInitScript(() => {
-    Object.defineProperty(Navigator.prototype, "locks", { get: () => undefined });
-  });
-  const fake = await fakeStore(context);
-  await page.goto("/en/catalogue/import");
-  await chooseFile(page, "items.csv", list(total));
-  await expect(heading(page, en.matchTitle)).toBeVisible(LONG);
-  await toCheck(page);
-  const letGo = await holdSaving(page);
-  await press(page, countText("en", "publish", total));
-  await expect(heading(page, en.savingTitle)).toBeVisible(LONG);
-  const copy = await duplicate(page);
-  await press(copy, en.carryOn);
-  letGo();
+  await openList(page, list(total));
+  const copy = await context.newPage();
+  await copy.goto(page.url());
+  const publish = countText("en", "publish", total);
+  await expect(copy.getByRole("button", { name: publish })).toBeVisible(LONG);
+  fake.odd = (method, n) => (method === "publishImport" && n % 3 === 2 ? "lost" : undefined);
+  await Promise.all([press(page, publish), press(copy, publish)]);
   for (const tab of [page, copy])
     await expect(
-      tab.getByRole("heading", { name: /^\d+ items are saved$|^Nothing new/ }),
+      heading(tab, countText("en", "done", total)).or(tab.getByText(en.changed)),
     ).toBeVisible(LONG);
-  expect(fake.rows).toHaveLength(total);
+  expectOnce(fake, total);
 });
 
-test("a browser with no room for the list says so before anything is sent", async ({
+test("the same file on two devices is one list, and is there once", async ({
+  page,
+  context,
+  browser,
+}) => {
+  const total = PUBLISH_ITEMS + 5;
+  const fake = await fakeStore(context);
+  const elsewhere = await browser.newContext();
+  await fakeStore(elsewhere, { shared: fake });
+  const other = await elsewhere.newPage();
+  await Promise.all([openList(page, list(total)), openList(other, list(total))]);
+  expect(new URL(other.url()).hash).toBe(new URL(page.url()).hash);
+  expect(fake.of("addImportRows").length).toBeGreaterThanOrEqual(2);
+  const publish = countText("en", "publish", total);
+  await Promise.all([press(page, publish), press(other, publish)]);
+  for (const device of [page, other])
+    await expect(
+      heading(device, countText("en", "done", total)).or(device.getByText(en.changed)),
+    ).toBeVisible(LONG);
+  expectOnce(fake, total);
+  await elsewhere.close();
+});
+
+test("two different lists with the same items, published at once, add each item once", async ({
+  page,
+  context,
+}) => {
+  const fake = await fakeStore(context);
+  const other = await context.newPage();
+  await openList(page, list(30));
+  await openList(other, list(31));
+  expect(new URL(other.url()).hash).not.toBe(new URL(page.url()).hash);
+  await Promise.all([press(page, "Publish 30 items"), press(other, "Publish 31 items")]);
+  // One of them finds what the other added: it says so, or has nothing left to add.
+  const isOver = /items? (?:is|are) saved$|^Nothing new was saved$/;
+  for (const tab of [page, other])
+    await expect(
+      tab.getByRole("heading", { name: isOver }).or(tab.getByText(en.changed)),
+    ).toBeVisible(LONG);
+  for (const tab of [page, other]) {
+    const left = tab.getByRole("button", { name: /^Publish / });
+    if (await left.isVisible()) {
+      await left.click();
+      await expect(tab.getByRole("heading", { name: isOver })).toBeVisible(LONG);
+    }
+  }
+  expectOnce(fake, 31);
+});
+
+test("a finger that taps twice publishes once", async ({ page, context }) => {
+  const fake = await fakeStore(context);
+  await openList(page, list(3));
+  await page.getByRole("button", { name: "Publish 3 items" }).evaluate((button: HTMLElement) => {
+    button.click();
+    button.click();
+  });
+  await expect(heading(page, "3 items are saved")).toBeVisible(LONG);
+  expect(fake.of("publishImport")).toHaveLength(1);
+  expectOnce(fake, 3);
+});
+
+test("a file cut off on its way is sent again from where it was, and no row comes in twice", async ({
   page,
   context,
 }) => {
   const fake = await fakeStore(context);
   await page.goto("/en/catalogue/import");
-  await chooseFile(page, "items.csv", list(3));
-  await toCheck(page);
-  await page.evaluate(() => {
-    Storage.prototype.setItem = () => {
-      throw new DOMException("full", "QuotaExceededError");
-    };
-  });
-  await press(page, "Publish 3 items");
-  await expect(heading(page, partText("en", "pausedTitle", 0, 3))).toBeFocused(LONG);
-  await expect(page.getByRole("alert").getByText(en.pausedFull)).toBeVisible();
-  await expect(page.getByRole("button", { name: en.carryOn })).toHaveCount(0);
+  await chooseFile(page, "items.csv", list(250));
+  await expect(heading(page, en.matchTitle)).toBeVisible(LONG);
+  fake.odd = (method, n) =>
+    method === "addImportRows" && n >= 2 ? (n === 2 ? "lost" : LOST) : undefined;
+  await page.getByRole("radio", { name: CATALOGUE_TEXT.en.tax_grocery }).check();
+  await press(page, en.toCheck);
+  await expect(page.getByText(partText("en", "sending", 100, 250))).toBeVisible(LONG);
+  await shot(page, "2-columns-sending-en");
+  await expect(page.getByRole("alert").getByText(en.sendFailed)).toBeVisible(LONG);
   await expectAccessible(page);
-  await shot(page, "4-paused-full-en");
-  expect(fake.writes()).toHaveLength(0);
+  await shot(page, "2-columns-cut-en");
+  fake.odd = () => undefined;
+  await press(page, en.toCheck);
+  await expect(page.getByRole("button", { name: "Publish 250 items" })).toBeVisible(LONG);
+  expect(fake.of("startImport").length).toBeGreaterThan(1);
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Publish 250 items" })).toBeVisible(LONG);
 });
 
-test("a session that ends takes the list with it, wherever it ends", async ({ page, context }) => {
+for (const lang of ["en", "fr"] as const satisfies readonly Lang[]) {
+  const t = IMPORT_TEXT[lang];
+
+  test(`a list is there to carry on with on another device, or to throw away (${lang})`, async ({
+    page,
+    context,
+    browser,
+  }) => {
+    const csp = await watchCsp(page);
+    const locations = [
+      { locationId: idOf(901), address: { line1: "12 Main St", city: "Toronto" } },
+      { locationId: idOf(902), address: { line1: "9 King St", city: "Ottawa" } },
+    ];
+    const fake = await fakeStore(context, { locations });
+    const elsewhere = await browser.newContext();
+    await fakeStore(elsewhere, { shared: fake, locations });
+    const first = await elsewhere.newPage();
+    for (const file of ["Name,Price\nRice,5\nYam,market price\nOil,7\n", list(2)]) {
+      await first.goto(`/${lang}/catalogue/import`);
+      await chooseFile(first, "items.csv", file);
+      await expect(heading(first, t.matchTitle)).toBeVisible(LONG);
+      await toCheck(first, lang);
+    }
+
+    await page.goto(`/${lang}/catalogue/import`);
+    const open = page.getByRole("region", { name: t.openTitle });
+    await expect(open.getByRole("listitem")).toHaveCount(2, LONG);
+    // The newest first, as the one next step.
+    const [newest, older] = [open.getByRole("listitem").first(), open.getByRole("listitem").last()];
+    await expect(newest).toContainText(fill(t.openReady, { n: "2" }));
+    await expect(older).toContainText(fill(t.openNeeds, { n: "1" }));
+    await expect(older).toContainText("12 Main St");
+    await expectAccessible(page);
+    await expectNoBlue(page);
+    await expectNoCspViolations(page, csp);
+    await expectNoSidewaysScroll(page);
+    await shot(page, `1-open-${lang}`);
+
+    // Thrown away only once it was asked and answered.
+    await newest.getByRole("button", { name: /Throw away|Jeter/ }).click();
+    const ask = page.getByRole("alertdialog");
+    await expect(ask).toContainText(t.throwBody);
+    await expectAccessible(page);
+    await shot(page, `1-throw-${lang}`);
+    await press(ask, t.throwNo);
+    await expect(open.getByRole("listitem")).toHaveCount(2);
+    await newest.getByRole("button", { name: /Throw away|Jeter/ }).click();
+    await press(ask, t.throwYes);
+    await expect(page.getByText(t.thrown)).toBeVisible(LONG);
+    await expect(open.getByRole("listitem")).toHaveCount(1);
+
+    // The other device still shows it: its next answer says that it is gone, and saves nothing.
+    await press(first, countText(lang, "publish", 2));
+    await expect(first.getByText(t.gone)).toBeVisible(LONG);
+    expect(fake.rows).toHaveLength(0);
+
+    // The one that is left, as it was left; settled here, it is settled there.
+    await open.getByRole("button", { name: /Carry on|Continuer/ }).click();
+    const needs = page.getByRole("region", { name: t.needsTitle });
+    await expect(row(needs, "Yam")).toContainText("market price", LONG);
+    await row(needs, "Yam").getByRole("textbox").fill("6");
+    await press(row(needs, "Yam"), t.done);
+    await expect(row(needs, "Yam")).toContainText(t.readyBadge);
+    await expectAccessible(page);
+    await shot(page, `3-check-back-${lang}`);
+    await first.reload();
+    await expect(first.getByText(fill(t.openReady, { n: "3" }), { exact: false })).toBeVisible(
+      LONG,
+    );
+    await press(page, countText(lang, "publish", 3));
+    await expect(heading(page, countText(lang, "done", 3))).toBeVisible(LONG);
+    expect(fake.rows.map(({ name, priceCents }) => [name, priceCents])).toEqual([
+      ...[
+        ["Rice", 500],
+        ["Yam", 600],
+        ["Oil", 700],
+      ],
+    ]);
+    await elsewhere.close();
+  });
+
+  test(`a word for age-restricted goods is settled by itself, word by word (${lang})`, async ({
+    page,
+    context,
+  }) => {
+    const csp = await watchCsp(page);
+    const fake = await fakeStore(context, {
+      words: { words: ["beer", "gin"], safe: ["root beer"] },
+    });
+    await page.goto(`/${lang}/catalogue/import`);
+    const file = [
+      ...["Name,Description,Price", "Beer bread,With gin and seeds,6.50", "Root beer,,2.50"],
+      ...["Gin,,30.25", "Yam,,market price", "Television,,500", "Freezer,,900"],
+    ];
+    await chooseFile(page, "items.csv", file.join("\n"));
+    await toCheck(page, lang);
+
+    const words = page.getByRole("region", { name: t.wordsTitle });
+    const needs = page.getByRole("region", { name: t.needsTitle });
+    await expect(words.getByRole("listitem")).toHaveCount(2);
+    await expect(row(words, "Beer bread")).toContainText(fill(t.p_word, { word: "beer" }));
+    await expect(row(words, "Beer bread")).toContainText(fill(t.p_word, { word: "gin" }));
+    // The only answer to many at once is about prices, in the other group, and never about a word.
+    await expect(
+      needs.getByRole("button", { name: fill(t.pricesRight, { n: "2" }) }),
+    ).toBeVisible();
+    await expect(needs.getByText(/beer|gin\b/i)).toHaveCount(0);
+    await expect(words.getByText(t.wordsKept)).toBeVisible();
+    await expectAccessible(page);
+    await expectNoBlue(page);
+    await expectNoCspViolations(page, csp);
+    await expectNoSidewaysScroll(page);
+    await shot(page, `3-words-${lang}`);
+    await press(needs, fill(t.pricesRight, { n: "2" }));
+    await expect(row(needs, "Television")).toContainText(t.readyBadge, LONG);
+    await expect(row(needs, "Freezer")).toContainText(t.readyBadge, LONG);
+    expect(fake.mistaken).toHaveLength(0);
+
+    // One word at a time; the second is still there after the first.
+    const bread = row(words, "Beer bread");
+    const mistake = (word: string): Locator =>
+      bread.getByRole("button", { name: fill(t.mistakeName, { word, name: "Beer bread" }) });
+    await mistake("beer").click();
+    await expect(mistake("beer")).toHaveCount(0, LONG);
+    await expect(mistake("gin")).toBeVisible();
+    expect(fake.mistaken.map(({ word }) => word)).toEqual(["beer"]);
+    // Or another word for it: nothing is kept about anybody.
+    await bread.getByRole("textbox", { name: CATALOGUE_TEXT[lang].description }).fill("With seeds");
+    await press(bread, t.done);
+    await expect(mistake("gin")).toHaveCount(0, LONG);
+    expect(fake.mistaken).toHaveLength(1);
+    // The answer was for the text as it was: in another, the word is asked about again.
+    await mistake("beer").click();
+    await expect(bread).toContainText(t.readyBadge, LONG);
+    expect(fake.mistaken.map(({ word }) => word)).toEqual(["beer", "beer"]);
+    // Neither: it is left out.
+    await press(row(words, fill(t.p_word, { word: "gin" })), fill(t.leaveOutName, { name: "Gin" }));
+    await expect(words.getByText(t.needsDone)).toBeVisible();
+    await press(page, countText(lang, "publish", 4));
+    await expect(heading(page, countText(lang, "done", 4))).toBeVisible(LONG);
+    expect(fake.rows.map(({ name }) => name).sort()).toEqual([
+      ...["Beer bread", "Freezer", "Root beer", "Television"],
+    ]);
+  });
+}
+
+test("an answer that is lost, or was given elsewhere, is said once and shown as it is", async ({
+  page,
+  context,
+}) => {
   const fake = await fakeStore(context);
-  const kept = (): Promise<string> =>
-    page.evaluate(() => JSON.stringify(Object.entries(window.sessionStorage)));
+  await openList(page, "Name,Price\nMillet,\nYam,\nOil,5\n");
+  const needs = page.getByRole("region", { name: en.needsTitle });
+  // Nothing gets through: what was typed stays, and says so.
+  fake.odd = (method) => (method === "saveImportItem" ? LOST : undefined);
+  await row(needs, "Millet").getByRole("textbox").fill("4.25");
+  await press(row(needs, "Millet"), en.done);
+  await expect(row(needs, "Millet").getByText(en.itemFailed)).toBeVisible(LONG);
+  await expect(row(needs, "Millet").getByRole("textbox")).toHaveValue("4.25");
+  await expect(page.getByRole("button", { name: "Publish 1 item" })).toBeEnabled();
+  await expectAccessible(page);
+  await shot(page, "3-check-failed-en");
+  // The next one lands unheard: the same call again answers it.
+  const before = fake.of("saveImportItem").length;
+  fake.odd = (method, n) => (method === "saveImportItem" && n === before + 1 ? "lost" : undefined);
+  await press(row(needs, "Millet"), en.done);
+  await expect(row(needs, "Millet")).toContainText(en.readyBadge, LONG);
+  const keys = fake
+    .of("saveImportItem")
+    .slice(before)
+    .map(({ body }) => body["idempotencyKey"]);
+  expect(keys).toHaveLength(2);
+  expect(new Set(keys).size).toBe(1);
+
+  // Left out and published on another device meanwhile: this one is told, and shows it.
+  const other = await context.newPage();
+  await other.goto(page.url());
+  await press(other, fill(en.leaveOutName, { name: "Yam" }));
+  const theirs = other.getByRole("region", { name: en.needsTitle });
+  await expect(row(theirs, "Yam").getByRole("button", { name: en.putBack })).toBeVisible(LONG);
+  await press(page, "Publish 2 items");
+  await expect(heading(page, "2 items are saved")).toBeVisible(LONG);
+  await press(other, "Publish 2 items");
+  await expect(heading(other, "2 items are saved").or(other.getByText(en.changed))).toBeVisible(
+    LONG,
+  );
+  expect(fake.rows.map(({ name, priceCents }) => [name, priceCents])).toEqual([
+    ...[
+      ["Millet", 425],
+      ["Oil", 500],
+    ],
+  ]);
+});
+
+test("the next item is under the fingers, however slowly the page is drawn", async ({
+  page,
+  context,
+}) => {
+  await fakeStore(context);
+  // On a slow phone a frame can come before the answer is drawn: here it always does.
+  await page.addInitScript(() => {
+    window.requestAnimationFrame = (run) => {
+      queueMicrotask(() => {
+        run(performance.now());
+      });
+      return 0;
+    };
+  });
+  await openList(page, "Name,Price\nMillet,\nYam,\nOil,5\n");
+  const needs = page.getByRole("region", { name: en.needsTitle });
+  await row(needs, "Millet").getByRole("textbox").focus();
+  await page.keyboard.type("4.25");
+  await page.keyboard.press("Enter");
+  await expect(row(needs, "Millet")).toContainText(en.readyBadge, LONG);
+  await expect(row(needs, "Yam").getByRole("textbox")).toBeFocused();
+  await page.keyboard.type("6");
+  await page.keyboard.press("Enter");
+  await expect(heading(page, en.needsTitle)).toBeFocused(LONG);
+  // One typed over where it stands: into its form, and back to its button.
+  const ready = page.getByRole("region", { name: en.readyTitle });
+  const edit = row(ready, "Oil").getByRole("button", { name: fill(en.editName, { name: "Oil" }) });
+  await edit.click();
+  const name = ready.getByRole("textbox", { name: en.field_name }).first();
+  await expect(name).toBeFocused();
+  await name.fill("Palm oil");
+  await page.keyboard.press("Enter");
+  await expect(
+    ready.getByRole("button", { name: fill(en.editName, { name: "Palm oil" }) }),
+  ).toBeFocused(LONG);
+});
+
+test("a price changed on another device is shown again before anything is saved", async ({
+  page,
+  context,
+}) => {
+  const fake = await fakeStore(context, { rows: [{ name: "Item 1", priceCents: 450 }] });
+  await openList(page, list(2));
+  const ready = page.getByRole("region", { name: en.readyTitle });
+  await expect(row(ready, "Item 1")).toContainText("$4.50");
+  fake.touch("Item 1", { priceCents: 475 });
+  await press(page, "Publish 2 items");
+  await expect(page.getByRole("alert").getByText(en.changed)).toBeVisible(LONG);
+  await expect(row(ready, "Item 1")).toContainText("$4.75");
+  await expectAccessible(page);
+  await shot(page, "3-check-changed-en");
+  expect(fake.of("publishImport")).toHaveLength(0);
+  await press(page, "Publish 2 items");
+  await expect(heading(page, "2 items are saved")).toBeVisible(LONG);
+  expect(fake.row("Item 1")).toMatchObject({ priceCents: 500 });
+});
+
+test("a long file is shown as one list, and goes as one", async ({ page, context }) => {
+  const fake = await fakeStore(context);
+  await openList(page, list(620));
+  await expect(page.getByRole("button", { name: "Publish 620 items" })).toBeVisible(LONG);
+  expect(fake.of("startImport")).toHaveLength(2);
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Publish 620 items" })).toBeVisible(LONG);
+  await press(page, en.throwThis);
+  await press(page.getByRole("alertdialog"), en.throwYes);
+  await expect(page.getByText(en.thrown)).toBeVisible(LONG);
+  await expect(heading(page, en.openTitle)).toHaveCount(0);
+  expect(new URL(page.url()).hash).toBe("");
+});
+
+test("ten unfinished lists are enough: the next file waits, and says why", async ({
+  page,
+  context,
+}) => {
+  const fake = await fakeStore(context);
+  for (let i = 0; i < 10; i += 1)
+    await fake.answer("startImport", {
+      ...{ locationId: AT, source: "csv", fileHash: String(i).repeat(64) },
+      defaults: { kind: "product", category: "groceries", taxCategory: "grocery" },
+      idempotencyKey: `another-list-${String(i)}`,
+    });
   await page.goto("/en/catalogue/import");
   await chooseFile(page, "items.csv", list(2));
+  await expect(heading(page, en.matchTitle)).toBeVisible(LONG);
+  await page.getByRole("radio", { name: CATALOGUE_TEXT.en.tax_grocery }).check();
+  await press(page, en.toCheck);
+  await expect(page.getByText(en.file_tooManyOpen).first()).toBeVisible(LONG);
+  const open = page.getByRole("region", { name: en.openTitle });
+  // Nothing came of these: there is only throwing them away, all in one go.
+  await expect(open.getByRole("listitem")).toHaveCount(1);
+  await expect(open.getByText(fill(en.openEmpties, { n: "10" }))).toBeVisible();
+  await expect(open.getByRole("button", { name: /Carry on/ })).toHaveCount(0);
+  await expectAccessible(page);
+  await shot(page, "1-open-many-en");
+  await press(open, fill(en.throwEmpties, { n: "10" }));
+  const ask = page.getByRole("alertdialog");
+  await expect(ask).toContainText(fill(en.throwEmptiesTitle, { n: "10" }));
+  await expectAccessible(page);
+  await shot(page, "1-throw-many-en");
+  await press(ask, en.throwEmptiesYes);
+  await expect(page.getByText(en.thrown)).toBeVisible(LONG);
+  await expect(open).toHaveCount(0);
+  await chooseFile(page, "items.csv", list(2));
+  await expect(heading(page, en.matchTitle)).toBeVisible(LONG);
   await toCheck(page);
-  expect(await kept()).toContain("Item 1");
-  fake.odd = (method) => (method === "bulkUpload" ? no(401, "UNAUTHENTICATED") : undefined);
+  await expect(page.getByRole("button", { name: "Publish 2 items" })).toBeEnabled();
+});
+
+test("other columns make another list, and the one before goes only while nobody has touched it", async ({
+  page,
+  context,
+}) => {
+  const fake = await fakeStore(context);
+  const again = async (tax: string): Promise<void> => {
+    await press(page, en.toColumns);
+    await page.getByRole("radio", { name: tax }).check();
+    await press(page, en.toCheck);
+    await expect(heading(page, en.checkTitle)).toBeVisible(LONG);
+  };
+  await openList(page, "Name,Price\nMillet,\nYam,6\n");
+  // Nobody has said anything of it: it goes.
+  await again(CATALOGUE_TEXT.en.tax_general);
+  await expect.poll(() => fake.of("discardImport").length).toBe(1);
+
+  // A price typed on this one: it is somebody's work, so it stays to carry on with.
+  const needs = page.getByRole("region", { name: en.needsTitle });
+  await row(needs, "Millet").getByRole("textbox").fill("4.25");
+  await press(row(needs, "Millet"), en.done);
+  await expect(row(needs, "Millet")).toContainText(en.readyBadge, LONG);
+  const read = fake.of("getImport").length;
+  await again(CATALOGUE_TEXT.en.tax_grocery);
+  await expect.poll(() => fake.of("getImport").length).toBeGreaterThan(read + 1);
+  await page.goto("/en/catalogue/import");
+  const open = page.getByRole("region", { name: en.openTitle });
+  await expect(open.getByRole("listitem")).toHaveCount(2, LONG);
+  await expect(open.getByText(fill(en.openReady, { n: "2" }))).toHaveCount(1);
+  expect(fake.of("discardImport")).toHaveLength(1);
+});
+
+test("an answer still on its way when the check is left holds nothing up afterwards", async ({
+  page,
+  context,
+}) => {
+  const fake = await fakeStore(context);
+  await openList(page, "Name,Price\nMillet,\nYam,6\n");
+  let arrive = (): void => undefined;
+  const slow = new Promise<void>((resolve) => {
+    arrive = resolve;
+  });
+  await page.route("**/saveImportItem", async (route) => {
+    await slow;
+    await route.fallback();
+  });
+  const needs = page.getByRole("region", { name: en.needsTitle });
+  await row(needs, "Millet").getByRole("textbox").fill("4.25");
+  await press(row(needs, "Millet"), en.done);
+  await press(page, en.toColumns);
+  await press(page, en.toCheck);
+  await expect(heading(page, en.checkTitle)).toBeVisible(LONG);
+  await expect(page.getByRole("button", { name: "Publish 1 item" })).toBeEnabled(LONG);
+  arrive();
+  await expect.poll(() => fake.of("saveImportItem").length).toBe(1);
+  // What came of it is shown before anything is published.
+  await press(page, "Publish 1 item");
+  await expect(heading(page, "1 item is saved").or(page.getByText(en.changed))).toBeVisible(LONG);
+  expect(fake.rows.length).toBeLessThanOrEqual(1);
+});
+
+test("a session that ends leaves the list with the store, and nothing in the browser", async ({
+  page,
+  context,
+}) => {
+  const fake = await fakeStore(context);
+  await openList(page, list(2));
+  fake.odd = (method) => (method === "publishImport" ? no(401, "UNAUTHENTICATED") : undefined);
   await press(page, "Publish 2 items");
   await expect(page).not.toHaveURL(/import/, LONG);
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible(LONG);
-  expect(await kept()).not.toContain("Item 1");
-
-  // On another page, or after hours away: the way back in is the sign-in page.
+  expect(page.url()).not.toContain("#");
+  expect(await keptIn(page)).not.toContain("Item 1");
+  fake.odd = () => undefined;
   await page.goto("/en/catalogue/import");
-  await chooseFile(page, "items.csv", list(2));
-  await toCheck(page);
-  expect(await kept()).toContain("Item 1");
-  await context.clearCookies();
-  await page.goto("/en/catalogue");
-  await expect(page).toHaveURL(/\/sign-in/, LONG);
-  await expect.poll(kept).not.toContain("Item 1");
+  await page.getByRole("button", { name: /^Carry on/ }).click();
+  await press(page, "Publish 2 items");
+  await expect(heading(page, "2 items are saved")).toBeVisible(LONG);
+  expectOnce(fake, 2);
 });
 
 for (const lang of ["en", "fr"] as const satisfies readonly Lang[]) {
@@ -549,7 +987,7 @@ for (const lang of ["en", "fr"] as const satisfies readonly Lang[]) {
   }) => {
     const fake = await fakeStore(context, {
       rows: [
-        { name: "Basmati rice", sizeLabel: "10 lb", priceCents: 1499, brand: "Tilda" },
+        { name: "Basmati rice", sizeLabel: "10 lb", priceCents: 1499 },
         { name: "Palm oil", sizeLabel: "1 L", priceCents: 1299, brand: "Zomi" },
         { name: "Malt drink", priceCents: 299, active: false },
         { name: "Dried hibiscus", priceCents: 650, active: false },
@@ -573,11 +1011,14 @@ for (const lang of ["en", "fr"] as const satisfies readonly Lang[]) {
     const hidden = page.getByRole("region", { name: t.hiddenTitle });
     await expect(hidden.getByRole("listitem")).toHaveCount(3);
     await expect(row(hidden, "Malt drink")).toContainText(t.newPrice);
+    // That price is ready, so the page does not say that nothing is.
+    await expect(page.getByRole("button", { name: countText(lang, "publish", 1) })).toBeVisible();
+    await expect(page.getByText(t.readyNone)).toHaveCount(0);
     await expectAccessible(page);
     await expectNoSidewaysScroll(page);
     await shot(page, `3-check-asks-${lang}`);
     await press(row(needs, "Basmati rice").first(), t.itsSame);
-    await expect(needs.getByText(t.needsDone)).toBeVisible();
+    await expect(row(needs, "Basmati rice").first()).toContainText(t.readyBadge);
     await expect(row(needs, "Basmati rice").last()).toContainText(t.readyBadge);
     await press(hidden, fill(t.showAgainName, { name: "Dried hibiscus" }));
     const ready = page.getByRole("region", { name: t.readyTitle });
@@ -585,8 +1026,12 @@ for (const lang of ["en", "fr"] as const satisfies readonly Lang[]) {
     await expect(hidden.getByRole("listitem")).toHaveCount(2);
     await expect(hidden.getByRole("button").first()).toBeFocused();
 
-    // The two of Basmati, Palm oil's price, the malt drink's, and the hibiscus.
-    await press(page, countText(lang, "publish", 5));
+    // Another brand of the list's one is asked about before anything is saved.
+    await expect(row(needs, "Palm oil")).toContainText("Zomi");
+    await expect(row(needs, "Palm oil")).toContainText("Praise");
+
+    // The two of Basmati, the malt drink's price, and the hibiscus.
+    await press(page, countText(lang, "publish", 4));
     await expect(heading(page, countText(lang, "done", 4))).toBeVisible(LONG);
     await expect(page.getByText(countText(lang, "left", 1))).toBeVisible();
     await expectAccessible(page);
@@ -603,11 +1048,10 @@ for (const lang of ["en", "fr"] as const satisfies readonly Lang[]) {
 
     await press(page, t.leftGo);
     await expect(row(needs, "Palm oil")).toContainText("Zomi", LONG);
-    await expect(row(needs, "Palm oil")).toContainText("Praise");
     await expectAccessible(page);
     await press(row(needs, "Palm oil"), t.itsNew);
     await press(page, countText(lang, "publish", 1));
-    await expect(heading(page, countText(lang, "done", 5))).toBeVisible(LONG);
+    await expect(heading(page, countText(lang, "done", 1))).toBeVisible(LONG);
     expect(fake.rows.filter(({ name }) => name === "Palm oil")).toMatchObject([
       { brand: "Zomi", priceCents: 1299 },
       { brand: "Praise", priceCents: 1199 },
@@ -665,27 +1109,88 @@ test("prices that may be cents are asked about, and a first row can be an item",
   expect(fake.rows.map(({ priceCents }) => priceCents)).toEqual([1299, 499, 349]);
 });
 
-test("one the service will not take is named, and the others are saved without it", async ({
+test("high prices the store said are dollars are not asked about one by one", async ({
   page,
   context,
 }) => {
   const fake = await fakeStore(context);
   await page.goto("/en/catalogue/import");
-  await chooseFile(page, "items.csv", "Name,Price\nRice,5\nrefused,6\nYam,7\n");
+  await chooseFile(page, "items.csv", "Name,Price\nFreezer,1299\nTelevision,499\nFan,349\n");
   await expect(heading(page, en.matchTitle)).toBeVisible(LONG);
-  await toCheck(page);
+  await page.getByRole("radio", { name: CATALOGUE_TEXT.en.tax_general }).check();
+  await press(page, en.toCheck);
+  await page.getByRole("radio", { name: en.dollars }).check();
+  await press(page, en.toCheck);
+  await expect(page.getByRole("button", { name: "Publish 3 items" })).toBeEnabled(LONG);
+  await press(page, "Publish 3 items");
+  await expect(heading(page, "3 items are saved")).toBeVisible(LONG);
+  expect(fake.rows.map(({ priceCents }) => priceCents)).toEqual([129_900, 49_900, 34_900]);
+});
+
+test("a price far from the store's own is asked about, though the file is in dollars", async ({
+  page,
+  context,
+}) => {
+  const fake = await fakeStore(context, {
+    rows: [
+      { name: "Drill", priceCents: 24_990 },
+      { name: "Kettle", priceCents: 1_299 },
+    ],
+  });
+  await page.goto("/en/catalogue/import");
+  await chooseFile(
+    page,
+    "items.csv",
+    "Name,Price\nFreezer,1299\nTelevision,499\nDrill,2\nKettle,1299\n",
+  );
+  await expect(heading(page, en.matchTitle)).toBeVisible(LONG);
+  await page.getByRole("radio", { name: CATALOGUE_TEXT.en.tax_general }).check();
+  await press(page, en.toCheck);
+  await page.getByRole("radio", { name: en.dollars }).check();
+  await press(page, en.toCheck);
+  const needs = page.getByRole("region", { name: en.needsTitle });
+  await expect(row(needs, "Drill")).toContainText(
+    fill(en.p_unusualWas, { was: "$249.90", price: "$2.00" }),
+    LONG,
+  );
+  await expect(row(needs, "Kettle")).toContainText(
+    fill(en.p_unusualWas, { was: "$12.99", price: "$1,299.00" }),
+  );
+  await expect(page.getByRole("button", { name: "Publish 2 items" })).toBeEnabled(LONG);
+  await expect(row(needs, "Freezer")).toHaveCount(0);
+  expect(fake.of("saveImportItem")).toHaveLength(2);
+});
+
+test("one the service will not take is named, and the others are saved without it", async ({
+  page,
+  context,
+}) => {
+  const fake = await fakeStore(context, { rows: [{ name: "Oil", priceCents: 900 }] });
+  await openList(page, "Name,Price\nRice,5\nOil,6\nYam,7\n");
+  // Put on sale in the moment before it is saved.
+  fake.odd = (method) => {
+    if (method === "publishImport") fake.touch("Oil", { salePriceCents: 650 });
+    return undefined;
+  };
   await press(page, "Publish 3 items");
   await expect(heading(page, "2 items are saved")).toBeVisible(LONG);
   await expect(page.getByText("1 item still needs you")).toBeVisible();
   await shot(page, "5-done-left-en");
+  fake.odd = () => undefined;
   await press(page, en.leftGo);
   const needs = page.getByRole("region", { name: en.needsTitle });
-  await expect(row(needs, "refused")).toContainText(en.p_refused, LONG);
-  await row(needs, "refused").getByRole("textbox", { name: en.field_name }).fill("Oil");
-  await press(row(needs, "refused"), en.done);
+  await expect(row(needs, "Oil")).toContainText("$6.50", LONG);
+  await row(needs, "Oil").getByRole("textbox").fill("8");
+  await press(row(needs, "Oil"), en.done);
   await press(page, "Publish 1 item");
-  await expect(heading(page, "3 items are saved")).toBeVisible(LONG);
-  expect(fake.rows.map(({ name }) => name)).toEqual(["Rice", "Yam", "Oil"]);
+  await expect(heading(page, "1 item is saved")).toBeVisible(LONG);
+  expect(fake.rows.map(({ name, priceCents }) => [name, priceCents])).toEqual([
+    ...[
+      ["Oil", 800],
+      ["Rice", 500],
+      ["Yam", 700],
+    ],
+  ]);
 });
 
 test("the store's own refusals read plainly", async ({ page, context }) => {
@@ -706,7 +1211,7 @@ test("the store's own refusals read plainly", async ({ page, context }) => {
   await page.getByRole("radio", { name: CATALOGUE_TEXT.en.tax_general }).check();
   await press(page, en.toCheck);
   await expect(page.getByRole("alert").getByText(CATALOGUE_TEXT.en.err_location)).toBeVisible(LONG);
-  fake.odd = (method) => (method === "bulkUpload" ? no(403, "FORBIDDEN") : undefined);
+  fake.odd = (method) => (method === "publishImport" ? no(403, "FORBIDDEN") : undefined);
   await press(page, en.toCheck);
   await press(page, "Publish 3 items");
   await expect(heading(page, partText("en", "pausedTitle", 0, 3))).toBeVisible(LONG);
@@ -730,20 +1235,4 @@ test("staff and service vendors have no way in, and are told why", async ({ brow
     await expect(page.locator('input[type="file"]')).toHaveCount(0);
     await context.close();
   }
-});
-
-test("signing out forgets the list", async ({ page, context }) => {
-  await fakeStore(context);
-  await page.goto("/en/catalogue/import");
-  await chooseFile(page, "items.csv", list(2));
-  await toCheck(page);
-  const kept = (): Promise<string> =>
-    page.evaluate(() => JSON.stringify(Object.entries(window.sessionStorage)));
-  expect(await kept()).toContain("Item 1");
-  await context.route("**/auth/sign-out", (route) => route.fulfill({ json: {} }));
-  const out = page.getByRole("button", { name: "Sign out" });
-  if (!(await out.isVisible())) await page.getByRole("button", { name: "More" }).last().click();
-  await out.click();
-  await expect(page).toHaveURL(/\/en(\/sign-in.*)?$/, LONG);
-  expect(await kept()).not.toContain("Item 1");
 });

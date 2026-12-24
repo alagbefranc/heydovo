@@ -2961,6 +2961,25 @@ each service's name, how many events wait and since when, and emails staff when 
   hold each outbox until the end, and must not hold up the services behind them.
 - **Files:** infra/db (0055, tests 03, 04, 55), infra/workers/ops-monitor, docs/RLS_POLICIES.md, docs/THREAT_MODEL.md, .github/workflows/ci.yml. No contract change, no new dependency.
 
+### D-242 The portal's "add many at once" page works on the service's drafts (2026-12-24)
+
+- **Owner:** stores bring their menu in as a file (2026-12-23, "yes" to the menu import and Excel); no duplicates and no runaway loops first (2026-12-23).
+- **Built (vendor-portal alone; no contract change):** the page reads the file in the browser as before (D-224, D-231). The rows then go to catalogue-quotes-service as drafts (D-221, D-234), which it checks and publishes. An item is added or changed once, whichever tab, device or list asks, and an unfinished list is there on any device. `bulkUpload`, the list kept in the tab, its lock and its batch keys are gone from the page.
+- **Readings (Claude):**
+  1. (C) The old way is removed, not kept behind the flag. The Worker no longer routes `bulkUpload`.
+  2. (C) A file of more than 500 items becomes several lists, shown as one in the tab that sent it, with the items of one name together. On another device they are separate lists.
+  3. (C) The same file, with the same columns and answers, is the same list for everyone in the store. Choosing it again goes on where an upload was cut off; a row is never put in twice.
+  4. (C) Other columns make another list. The one before is thrown away only while nobody, on any device, has worked on it; otherwise it stays among the unfinished.
+  5. (C) Publish covers what the person saw. If any of it changed since, nothing is published and the page shows it again.
+  6. (C) 25 items a call: 50 changed products take the service 7 seconds when its database is 40 ms away, and the gateway stops a call at 10.
+  7. (C) Items already on the store's list as they are, and rows the file has twice word for word, are not sent.
+  8. (C) An item held back by a word is never part of an answer for many. The page says that a record is kept of who called a word a mistake (D-234).
+  9. (C) When the store says the file's whole numbers are dollars, the page confirms each new item's price the service then asks about, one call each. A price far from what the store asks now is always asked about by itself.
+  10. (C) A list's calls are not counted with the sign-in's per-IP limit, as before: the gateway counts them per person.
+  11. (C) Accepted: the row number of an item with no name is not shown; what was skipped or cleaned is known only to the tab that read the file; "It's another one" (for an item like one on the list) and "Show again" are asked again after a reload; between two devices that change one item, the last one stays.
+- **Review:** one independent Fable 5.2 pass, general and security together (Mythos could not be selected): nothing Critical or High. Fixed: an answer still on its way when the check was left kept Publish disabled; the list before a change of columns was thrown away on every device, work and all (4); the calls were counted with the sign-in's (10); "dollars" also confirmed prices far below the store's own (9); ten empty lists took ten questions; a full list was told as too many lists; an old copy of a list was left in a tab open since before. Known limit, for the owner: a change made elsewhere in the moment between the last reading and the publish call.
+- **Status:** applied, behind `NEXT_PUBLIC_VP_IMPORT_ENABLED` (on for staging). Open: docs/PENDING.md "The import page on the service's drafts".
+
 ### D-244 One person's two first applications make one store (vendor-service) (2026-12-24)
 
 - **Owner (item 31 (e), "yes to all six open questions", 2026-12-24):** two first applications at the same instant make one vendor (audit finding DEDUP L1).

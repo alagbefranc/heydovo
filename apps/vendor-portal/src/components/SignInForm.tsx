@@ -10,7 +10,6 @@ import { type ReactNode, type SyntheticEvent, useEffect, useId, useRef, useState
 
 import { post } from "../lib/client";
 import { type Lang, MESSAGES, SUPPORT_EMAIL, errorText } from "../lib/i18n";
-import { dropImport } from "../lib/import-draft";
 import { claimDevice } from "../lib/steps";
 import { createTurnstile } from "../lib/turnstile";
 
@@ -59,16 +58,6 @@ export function SignInForm({
   const passwordId = useId();
   const errorId = useId();
 
-  // Every way a session ends leads here: a list still being added is not for whoever signs in next
-  // on this tab.
-  useEffect(() => {
-    try {
-      dropImport(window.sessionStorage);
-    } catch {
-      // Storage refused: nothing was kept there either.
-    }
-  }, []);
-
   useEffect(() => {
     if (widget.current !== null && solve.current === undefined) {
       solve.current = createTurnstile({
@@ -78,6 +67,16 @@ export function SignInForm({
       });
     }
   }, [lang, step]);
+
+  // shortcut: a tab open since before D-242 can still hold the list of whoever was signed in. Every
+  // way a session ends leads here. Take this out once D-242 has been live for a week.
+  useEffect(() => {
+    try {
+      window.sessionStorage.removeItem("vp-import");
+    } catch {
+      // Storage refused: nothing was kept there either.
+    }
+  }, []);
 
   // Each new step puts the cursor in its one field (not on first load: the page opens calm).
   useEffect(() => {

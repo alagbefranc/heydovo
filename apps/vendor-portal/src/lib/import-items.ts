@@ -1,11 +1,10 @@
 /**
- * "Add many at once": a file's rows as items, what each still needs, and how it stands against what
- * the store already sells. Pure (test/import-items.test.ts). A file is untrusted data: its text is
- * only ever text, a price that is not plainly one price is asked for, and nothing is worked out
- * about tax, allergens or age limits.
+ * "Add many at once": a file's rows as items, and which of them the store has to look at. What each
+ * still needs is the service's to say, once it holds them as drafts (import-draft.ts). Pure
+ * (test/import-items.test.ts). A file is untrusted data: its text is only ever text, a price that is
+ * not plainly one price is asked for, and nothing is worked out about tax, allergens or age limits.
  */
-import { LONGEST, type ProductRow, centsText, priceOf } from "./catalogue";
-import type { Lang } from "./i18n";
+import { type ProductRow, priceOf } from "./catalogue";
 import type { Choice, Field, Sheet } from "./import-sheet";
 
 /** Its first sign makes a spreadsheet read a cell as a formula, in any width it is written. */
@@ -15,7 +14,7 @@ const tidy = (raw: string): string =>
   raw
     .normalize("NFC")
     // The two joiners are part of how some alphabets are written; no other unseen mark is.
-    .replace(/(?![\u200c\u200d])\p{Cf}/gu, "")
+    .replace(/(?![\u200c\u200d])[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, "")
     .replace(/[\p{Cc}\s]+/gu, " ")
     .trim()
     // How a spreadsheet keeps the zeros in front of a code.
@@ -27,6 +26,9 @@ const tidy = (raw: string): string =>
  * opening it must not run what somebody put in a file.
  */
 export const cellText = (raw: string): string => tidy(raw).replace(STARTS_FORMULA, "");
+
+/** As the service keeps a text (packages/contracts plainLine): without the joiners either. */
+const plain = (text: string): string => text.replace(/[\u200c\u200d]/g, "");
 
 /** A whole number of thousands, with the comma or point that is not its decimal one. */
 const GROUPED = [
@@ -110,27 +112,18 @@ export function short(text: string, most = 80): string {
     : text;
 }
 
-/** One row of the file, as its fields hold it: the store can type over any of them. */
-export interface Item {
+/** One row of the file, its columns matched. */
+export interface FileItem {
   /** Its row in the file. */
-  id: number;
+  row: number;
   name: string;
   size: string;
-  /** Empty when the file's could not be read; what it says is `said`. */
-  price: string;
-  said: string;
-  description: string;
   brand: string;
-  /** Empty until chosen. */
-  tax: string;
-  /** The store leaves it out. */
-  isOut: boolean;
-  /** The one on its list that the store says this is, whatever its brand; empty until it does. */
-  is: string;
-  /** Ones on its list that it says this is not. */
-  isNot: string[];
-  /** The store hid it on its list, and wants it shown again. */
-  isShown: boolean;
+  description: string;
+  /** Unknown when what the file says is not plainly one price. */
+  cents: number | undefined;
+  /** The price as the file says it, cut short. */
+  said: string;
   /** What one of its texts was, when a sign was taken off its front; else empty. */
   was: string;
 }
@@ -138,108 +131,42 @@ export interface Item {
 export function itemsOf(
   sheet: Sheet,
   choices: readonly Choice[],
-  {
-    tax,
-    lang,
-    isCents = false,
-  }: { tax: string; lang: Lang; /** The file's prices are in cents. */ isCents?: boolean },
-): Item[] {
+  { isCents = false }: { /** The file's prices are in cents. */ isCents?: boolean } = {},
+): FileItem[] {
   return sheet.rows.map(({ line, cells, numbers }) => {
     const cell = (field: Field): string => cells[choices.indexOf(field)] ?? "";
-    const text = { name: cell("name"), size: cell("size") };
-    const more = { description: cell("description"), brand: cell("brand") };
+    const raw = {
+      ...{ name: cell("name"), size: cell("size") },
+      ...{ description: cell("description"), brand: cell("brand") },
+    };
     const price = cell("price");
-    const cents = isCents ? centsOf(price) : cellCents(price, numbers?.has(price));
-    const signed = Object.values({ ...text, ...more }).find((raw) => cellText(raw) !== tidy(raw));
+    const signed = Object.values(raw).find((text) => cellText(text) !== tidy(text));
     return {
-      id: line,
-      name: cellText(text.name),
-      size: cellText(text.size),
-      price: centsText(cents, lang),
-      said: cents === undefined ? short(tidy(price), 60) : "",
-      description: cellText(more.description),
-      brand: cellText(more.brand),
-      tax,
-      ...{ isOut: false, is: "", isNot: [], isShown: false },
+      row: line,
+      ...{ name: cellText(raw.name), size: cellText(raw.size) },
+      ...{ description: cellText(raw.description), brand: cellText(raw.brand) },
+      cents: isCents ? centsOf(price) : cellCents(price, numbers?.has(price)),
+      said: short(plain(tidy(price)), 60),
       was: signed === undefined ? "" : short(tidy(signed)),
     };
   });
 }
 
-/** What the store typed over an item, as the item keeps it. */
-export function typed(values: Partial<Pick<Item, Field | "tax">>, lang: Lang): Partial<Item> {
-  const { price, tax, ...texts } = values;
-  const cents = price === undefined ? undefined : cellCents(price);
-  return {
-    ...Object.fromEntries(Object.entries(texts).map(([field, text]) => [field, cellText(text)])),
-    ...(tax === undefined ? {} : { tax }),
-    ...(price === undefined
-      ? {}
-      : cents === undefined
-        ? { price, said: short(tidy(price), 60) }
-        : { price: centsText(cents, lang), said: "" }),
-  };
-}
-
-/** What the store must settle before an item can be saved. */
-export type Problem =
-  | { kind: "name" | "nameLong" | "price" | "size" | "brand" | "description" | "tax" | "many" }
-  /** The service would not take it. */
-  | { kind: "refused" }
-  /** In the file again, at this price. */
-  | { kind: "twice"; cents: number }
-  /** On sale in the store's list, at this price: the new one must be above it. */
-  | { kind: "sale"; cents: number }
-  /** In the store's list by this name, where only one of the two has a size. */
-  | { kind: "alike"; size: string | undefined; ids: string[] }
-  /**
-   * In the store's list by this name and size, at this price, and perhaps from another brand: from
-   * this one, or (undefined) the file has it in two and the list does not say which it holds.
-   */
-  | { kind: "which"; id: string; cents: number; brand: string | undefined };
-
-/** What saving it does. */
-export type Change =
-  | { kind: "add" }
-  /** A new price, being shown again after the store hid it, or both. */
-  | { kind: "price"; productId: string; was: number; cents: number; isShown?: true };
-
-export interface Sorted {
-  item: Item;
-  state: "needs" | "ready" | "same" | "out";
-  problems: Problem[];
-  change?: Change;
-  /** The one it is in the store's list. */
-  held?: ProductRow;
-  /** Skipped because the file has it already, further up. */
-  isTwice?: boolean;
-}
-
-/** What saving has found so far (import-publish.ts). */
-export interface Found {
-  /** Items that are saved. */
-  saved: Readonly<Record<number, unknown>>;
-  /** Items the service would not take. */
-  refused: readonly number[];
-  /** The brand of a product on the store's list, where it was another one than the file's. */
-  brands: Readonly<Record<string, string>>;
-}
-const NOTHING: Found = { saved: {}, refused: [], brands: {} };
-
 /** A name as it is compared: capitals and spaces aside. An accent makes it another word (pâte, pâté). */
-const nameKey = (name: string): string => cellText(name).toLowerCase();
-const sizeKey = (size: string): string =>
-  cellText(size)
+export const nameKey = (name: string): string => plain(cellText(name)).toLowerCase();
+export const sizeKey = (size: string): string =>
+  plain(cellText(size))
     .toLowerCase()
     .replace(/\s/g, "")
     .replace(/(\d),(?=\d)/g, "$1.");
+/** The same item is the same name and size. */
+export const itemKey = (name: string, size: string): string => `${nameKey(name)}\n${sizeKey(size)}`;
 
 /** Two brands, both known, that are not the same one. */
 export const isOtherBrand = (a: string, b: string): boolean =>
   nameKey(a) !== "" && nameKey(b) !== "" && nameKey(a) !== nameKey(b);
-const pricesOf = (all: readonly (number | undefined)[]): string => [...all].sort().join();
 
-function group<T>(all: readonly T[], keyOf: (one: T) => string): Map<string, T[]> {
+export function group<T>(all: readonly T[], keyOf: (one: T) => string): Map<string, T[]> {
   const groups = new Map<string, T[]>();
   for (const one of all) {
     const key = keyOf(one);
@@ -250,104 +177,63 @@ function group<T>(all: readonly T[], keyOf: (one: T) => string): Map<string, T[]
   return groups;
 }
 
-const isTooLong = (item: Item, field: keyof typeof LONGEST): boolean =>
-  cellText(item[field]).length > LONGEST[field];
+/** A file's items against what the store sells (`held`) at the location it is for. */
+export interface Compared {
+  /** The ones to check and publish. */
+  send: FileItem[];
+  /** On the store's list already, at the same price. */
+  same: FileItem[];
+  /** The same as one further up in the file. */
+  twice: FileItem[];
+  /** Rows with neither a name nor a price. */
+  blank: number[];
+}
 
 /**
- * Each item as it stands, in the file's order: `held` is what the store sells at the location the
- * file is for. The same item is the same name and size. One the store has at the same price is
- * skipped; at another price only the price changes; one it does not have is added. The list does
- * not say brands, so where one can be the other the store is asked, and a save looks at the brand
- * before it writes. One the service has refused is asked about, not sent again as it is.
+ * What of a file the store has to look at, each part in the file's order: the rows that would change
+ * nothing are set aside here, and never sent. An item it has already keeps its own description:
+ * only the price is taken from the file. One it has hidden is sent at any price: it can be shown
+ * again. The list does not say brands, so two of the file's that fit one listing are both sent.
  */
-export function sortItems(
-  items: readonly Item[],
-  held: readonly ProductRow[],
-  found: Found = NOTHING,
-): Sorted[] {
-  const heldByName = group(held, (row) => nameKey(row.name));
-  const inFile = group(
-    items.filter((item) => !item.isOut),
-    (item) => `${nameKey(item.name)}\n${sizeKey(item.size)}`,
-  );
-  const isSaved = ({ id }: Item): boolean => found.saved[id] !== undefined;
-  return items.map((item) => {
-    if (item.isOut) return { item, state: "out", problems: [] };
-    if (isSaved(item)) return { item, state: "same", problems: [] };
-    const name = nameKey(item.name);
-    const size = sizeKey(item.size);
-    const cents = cellCents(item.price);
-    const needs = (...problems: Problem[]): Sorted => ({ item, state: "needs", problems });
-    if (name === "") return needs({ kind: "name" });
-
-    const again = (inFile.get(`${name}\n${size}`) ?? []).filter(({ id }) => id !== item.id);
-    // Another brand of it is another item; without a brand on both, it can be the same one.
-    const others = again.filter(({ brand }) => isOtherBrand(brand, item.brand));
-    const rivals = again.filter((one) => !others.includes(one));
-    const other =
-      rivals.map(({ price }) => cellCents(price)).find((c) => c !== cents) ??
-      // Two brands cannot both be the one on the list.
-      others
-        .filter(({ is }) => is !== "" && is === item.is)
-        .map(({ price }) => cellCents(price))[0];
-    if (cents !== undefined && other !== undefined) return needs({ kind: "twice", cents: other });
-    const isTwice = rivals.some(({ id }) => id < item.id);
-
-    const byName = (heldByName.get(name) ?? []).filter(({ id }) => !item.isNot.includes(id));
-    const bySize = byName.filter((row) => sizeKey(row.sizeLabel ?? "") === size);
-    const shown = bySize.filter(({ active }) => active);
-    const mine = (shown.length > 0 ? shown : bySize).filter(
-      ({ id }) => item.is === "" || item.is === id,
-    );
-    // Those of the other brands: the store said so, or they were only just saved.
-    const taken = others.filter((one) => isSaved(one) || mine.some(({ id }) => id === one.is));
-    const [one] = item.is === "" && taken.length >= mine.length ? [] : mine;
-    if (one !== undefined) {
-      if (cents === undefined) return needs({ kind: "price" });
-      if (mine.length > 1) {
-        const isAll = mine.every(({ priceCents }) => priceCents === cents);
-        // The list has each of the file's brands at its price, whichever is which.
-        const isSame =
-          pricesOf([cents, ...others.map(({ price }) => cellCents(price))]) ===
-          pricesOf(mine.map(({ priceCents }) => priceCents));
-        return isAll || isSame
-          ? { item, state: "same", problems: [], held: one }
-          : needs({ kind: "many" });
-      }
-      const brand = found.brands[one.id];
-      const isAsked = brand === undefined ? others.length > 0 : isOtherBrand(brand, item.brand);
-      if (isAsked && item.is !== one.id)
-        return { ...needs({ kind: "which", id: one.id, cents: one.priceCents, brand }), held: one };
-      const isShown = item.isShown && !one.active;
-      if (cents === one.priceCents && !isShown)
-        return { item, state: "same", problems: [], held: one };
-      if (isTwice) return { item, state: "same", problems: [], isTwice };
-      if (one.salePriceCents !== undefined && cents <= one.salePriceCents)
-        return { ...needs({ kind: "sale", cents: one.salePriceCents }), held: one };
-      if (found.refused.includes(item.id)) return { ...needs({ kind: "refused" }), held: one };
-      const change: Change = {
-        ...{ kind: "price", productId: one.id, was: one.priceCents, cents },
-        ...(isShown ? { isShown } : {}),
-      };
-      return { item, state: "ready", problems: [], change, held: one };
+export function compare(items: readonly FileItem[], held: readonly ProductRow[]): Compared {
+  const heldByKey = group(held, (row) => itemKey(row.name, row.sizeLabel ?? ""));
+  const keyOf = (item: FileItem): string => itemKey(item.name, item.size);
+  const inFile = group(items, keyOf);
+  const out: Compared = { send: [], same: [], twice: [], blank: [] };
+  for (const item of items) {
+    const { name, brand, cents, said } = item;
+    if (name === "") {
+      if (cents === undefined && said === "") out.blank.push(item.row);
+      else out.send.push(item);
+      continue;
     }
-
-    const problems: Problem[] = [];
-    if (isTooLong(item, "name")) problems.push({ kind: "nameLong" });
-    if (cents === undefined) problems.push({ kind: "price" });
-    for (const field of ["size", "brand", "description"] as const)
-      if (isTooLong(item, field)) problems.push({ kind: field });
-    if (item.tax === "") problems.push({ kind: "tax" });
-    const alike = byName.filter(
-      (row) => row.active && (sizeKey(row.sizeLabel ?? "") === "") !== (size === ""),
-    );
-    if (alike.length > 0)
-      problems.push({
-        ...{ kind: "alike", size: alike[0]?.sizeLabel, ids: alike.map(({ id }) => id) },
-      });
-    if (problems.length > 0) return needs(...problems);
-    if (isTwice) return { item, state: "same", problems: [], isTwice };
-    if (found.refused.includes(item.id)) return needs({ kind: "refused" });
-    return { item, state: "ready", problems: [], change: { kind: "add" } };
-  });
+    const listed = heldByKey.get(keyOf(item)) ?? [];
+    const again = (inFile.get(keyOf(item)) ?? []).filter((one) => one !== item);
+    // Another brand of it is another item; without a brand on both, it can be the same one.
+    const others = again.filter((one) => isOtherBrand(one.brand, brand));
+    const rivals = again.filter((one) => !others.includes(one));
+    if (cents !== undefined && rivals.every((one) => one.cents === cents)) {
+      const shown = listed.filter(({ active }) => active);
+      const priced = new Map(others.map((one) => [nameKey(one.brand), one.cents]));
+      const isListed =
+        shown.length > 0 &&
+        (priced.size === 0
+          ? shown.every(({ priceCents }) => priceCents === cents)
+          : // The list has each of the file's brands at its price, whichever is which.
+            pricesOf([cents, ...priced.values()]) ===
+            pricesOf(shown.map(({ priceCents }) => priceCents)));
+      if (isListed) {
+        out.same.push(item);
+        continue;
+      }
+    }
+    if (cents !== undefined && rivals.some((one) => one.row < item.row && one.cents === cents)) {
+      out.twice.push(item);
+      continue;
+    }
+    out.send.push(listed.length === 0 ? item : { ...item, description: "" });
+  }
+  return out;
 }
+
+const pricesOf = (all: readonly (number | undefined)[]): string => [...all].sort().join();

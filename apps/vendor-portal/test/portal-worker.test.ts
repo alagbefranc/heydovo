@@ -126,9 +126,18 @@ describe("/api: the allow-list and the session", () => {
       "/api/catalogue-quotes-service/setProductStock",
       "/api/catalogue-quotes-service/uploadProductImage",
       "/api/catalogue-quotes-service/getProductImages",
-      // "Add many at once": the checked list, a batch at a time.
-      "/api/catalogue-quotes-service/bulkUpload",
+      // "Add many at once" (D-242): the file's rows as drafts, their check, and publishing them.
+      "/api/catalogue-quotes-service/startImport",
+      "/api/catalogue-quotes-service/addImportRows",
+      "/api/catalogue-quotes-service/getImport",
+      "/api/catalogue-quotes-service/listImports",
+      "/api/catalogue-quotes-service/saveImportItem",
+      "/api/catalogue-quotes-service/publishImport",
+      "/api/catalogue-quotes-service/discardImport",
     ]);
+    // Reading photos waits for the owner's decision, and no page uploads a file of items whole.
+    expect(API_ROUTES.has("/api/catalogue-quotes-service/addImportPage")).toBe(false);
+    expect(API_ROUTES.has("/api/catalogue-quotes-service/bulkUpload")).toBe(false);
     // The old presigned-URL methods are gone from the portal (deprecated, D-194).
     expect(API_ROUTES.has("/api/vendor-service/getUploadUrl")).toBe(false);
     expect(API_ROUTES.has("/api/vendor-service/getApplicationUploadUrl")).toBe(false);

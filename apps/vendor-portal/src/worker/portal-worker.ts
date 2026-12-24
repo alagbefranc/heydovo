@@ -1,3 +1,4 @@
+import { MAX_ROWS_BYTES } from "../lib/import-limits";
 import { localeFromAcceptLanguage } from "../lib/locale";
 import {
   FALLBACK_HTML_CSP,
@@ -96,7 +97,7 @@ export const BACKGROUND_HEADER = "x-vp-background";
 /** On an answer: "1" when the person signed in is the store's owner (what their menu shows). */
 const OWNER_HEADER = "x-vp-owner";
 
-const BULK_ROUTE = "/api/catalogue-quotes-service/bulkUpload";
+const ROWS_ROUTE = "/api/catalogue-quotes-service/addImportRows";
 /**
  * The API routes the page may call, slice by slice (slice 1: the store's name and status; slice 2:
  * the application, D-023: read it, and send step 1 of Get started).
@@ -139,8 +140,15 @@ export const API_ROUTES: ReadonlySet<string> = new Set([
   "/api/catalogue-quotes-service/setProductStock",
   "/api/catalogue-quotes-service/uploadProductImage",
   "/api/catalogue-quotes-service/getProductImages",
-  // "Add many at once": the checked list, a batch at a time (src/lib/import-publish.ts).
-  BULK_ROUTE,
+  // "Add many at once" (D-221, D-242): a file's rows as drafts, their check, and publishing them.
+  // Not addImportPage: reading photos waits for the owner's decision.
+  "/api/catalogue-quotes-service/startImport",
+  ROWS_ROUTE,
+  "/api/catalogue-quotes-service/getImport",
+  "/api/catalogue-quotes-service/listImports",
+  "/api/catalogue-quotes-service/saveImportItem",
+  "/api/catalogue-quotes-service/publishImport",
+  "/api/catalogue-quotes-service/discardImport",
 ]);
 /**
  * The Earnings page's own routes, refused while its flag is off. Statements and payouts are the
@@ -163,12 +171,6 @@ const UPLOAD_ROUTES: ReadonlySet<string> = new Set([
   "/api/catalogue-quotes-service/uploadProductImage",
 ]);
 const UPLOAD_MAX_BODY_BYTES = Math.ceil(10_000_000 / 3) * 4 + 64 * 1024;
-/**
- * A batch of items: its CSV is at most 150,000 bytes (src/lib/import-publish.ts), 200,000 as base64,
- * and its JSON. Not counted per client IP: a long list is many batches a minute, and the count is
- * the sign-in's too; the gateway limits it per subject.
- */
-const BULK_MAX_BODY_BYTES = 256 * 1024;
 /** The page's Turnstile token for the gateway (packages/contracts WEB_API.headers.turnstile). */
 const TURNSTILE_HEADER = "x-turnstile-token";
 
@@ -787,8 +789,11 @@ async function api(
     request,
     UPLOAD_ROUTES.has(path)
       ? UPLOAD_MAX_BODY_BYTES
-      : path === BULK_ROUTE
-        ? BULK_MAX_BODY_BYTES
+      : path === ROWS_ROUTE
+        ? // What the page fits a call into, the gateway's own cap. Not counted per client IP: a long
+          // list is many calls a minute, and that count is the sign-in's too; the gateway limits it
+          // per subject.
+          MAX_ROWS_BYTES
         : MAX_BODY_BYTES,
   );
   if (body === undefined) return errorResponse("VALIDATION_FAILED", set);
