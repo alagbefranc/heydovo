@@ -687,3 +687,69 @@ describe("the five alerts that waited until 2026-12-23 (written before `unread` 
     ]);
   });
 });
+
+describe("messaging-gateway's runaway watch", () => {
+  const all = [
+    { kind: "too_many_texts", count: 412, limit: 300 },
+    { kind: "too_many_texts_one_number", count: 55, limit: 40 },
+    { kind: "daily_texts_one_number", count: 230, limit: 200, stopped: true },
+    { kind: "daily_texts_one_number", count: 230, limit: 200, stopped: false },
+    { kind: "too_many_model_turns", count: 350, limit: 300 },
+    { kind: "model_spend_fast", count: 62, limit: 50 },
+    { kind: "model_budget", percent: 50 },
+    { kind: "model_budget", percent: 80 },
+  ];
+
+  it("says in the subject what is happening, with the number", async () => {
+    expect((await emailsFor(all, now)).map((m) => m.subject)).toEqual([
+      "Too many texts: 412 in the last hour",
+      "Too many texts to one phone number: 55 in the last hour",
+      "Dovo stopped answering one phone number",
+      "One phone number got 230 texts in 24 hours",
+      "The AI model is very busy: 350 messages in the last hour",
+      "The AI model is spending fast: US$0.62 in the last hour",
+      "AI model budget: 50% used this month",
+      "AI model budget: 80% used this month",
+    ]);
+  });
+
+  it("each gives the limit, what was or was not stopped, what to do, and how often it comes", async () => {
+    const emails = (await emailsFor(all, now)).map(text);
+    for (const [n, limit] of [
+      "300",
+      "40",
+      "200",
+      "200",
+      "300",
+      "US$0.50",
+      "50%",
+      "80%",
+    ].entries()) {
+      expect(emails[n]).toContain(limit);
+      expect(emails[n]).toMatch(/stopped|still working/);
+      expect(emails[n]).toContain("What to do:");
+      expect(emails[n]).toContain("staging");
+      expect(emails[n]).toMatch(/at most one email like this|comes once/i);
+    }
+    expect(emails[2]).toContain("Codes, secure links");
+  });
+
+  it("a value that is not a whole number in range is reported as unreadable, never repeated", async () => {
+    const bad = [
+      { kind: "too_many_texts", count: "+12045550100", limit: 300 },
+      { kind: "too_many_texts_one_number", count: 55 },
+      { kind: "daily_texts_one_number", count: 230, limit: 200, stopped: "yes" },
+      { kind: "too_many_model_turns", count: 1.5, limit: 300 },
+      { kind: "model_spend_fast", count: -1, limit: 50 },
+      { kind: "model_spend_fast", count: 1e12, limit: 50 },
+      { kind: "model_budget", percent: 51 },
+      { kind: "too_many_texts_x", count: 1, limit: 1 },
+    ];
+    const emails = await emailsFor(bad, now);
+    expect(emails).toHaveLength(bad.length);
+    for (const email of emails) {
+      expect(email.subject).toBe("An alert could not be read");
+      expect(text(email)).not.toContain("2045550");
+    }
+  });
+});
