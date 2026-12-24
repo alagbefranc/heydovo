@@ -731,7 +731,7 @@ describe("messaging-gateway's runaway watch", () => {
       expect(emails[n]).toContain("staging");
       expect(emails[n]).toMatch(/at most one email like this|comes once/i);
     }
-    expect(emails[2]).toContain("Codes, secure links");
+    expect(emails[2]).toContain("Codes and security alerts are never stopped.");
   });
 
   it("a value that is not a whole number in range is reported as unreadable, never repeated", async () => {
