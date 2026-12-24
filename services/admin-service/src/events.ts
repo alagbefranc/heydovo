@@ -5,7 +5,7 @@ import type { z } from "zod";
 
 import { SYSTEM } from "./deps";
 import type { Deps } from "./deps";
-import { lowerIds, uuidv7 } from "./lib/ids";
+import { lowerIds, uuidOf } from "./lib/ids";
 import { refuse } from "./refuse";
 import { audited, itemAudit, openItem } from "./reviews";
 import { chargebackDueAt, itemDueAt } from "./sla";
@@ -279,12 +279,18 @@ const overCap: Handler = async (tx, deps, event) => {
   deps.logger(event.correlationId).warn(event.type, { orderId, ...rest });
 };
 
-/** A conversation waits for a person from here until its ending, which may have arrived already. */
+/**
+ * A conversation waits for a person from here until its ending, which may have arrived already.
+ * A turn that ran again asks a second time, in an event with another id but the same key
+ * (agent-orchestrator makes it from the customer's message): one request, so one session, whose id
+ * comes from the key.
+ */
 const handoffRequested: Handler = async (tx, _deps, event) => {
   const { conversationId, userId, reason } = event.data as Data<"handoff.requested">;
   const requestedAt = occurred(event);
   await tx.lock("handoff", conversationId);
-  await tx.insertSession({ id: uuidv7(), conversationId, userId, reason, requestedAt });
+  const id = await uuidOf(conversationId, `handoff ${event.idempotencyKey}`);
+  await tx.insertSession({ id, conversationId, userId, reason, requestedAt });
   const ending = await tx.endingAfter("handoff", conversationId, requestedAt);
   if (ending !== undefined) {
     await tx.endSessions(conversationId, ending.endedAt, ending.outcome);
