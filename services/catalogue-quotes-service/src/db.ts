@@ -1,3 +1,12 @@
+import {
+  ImportConfirmation,
+  ImportFlag,
+  ImportItemKind,
+  ImportItemState,
+  ImportSource,
+  ImportStatus,
+  ServicePricingType,
+} from "@heydovo/contracts";
 import { postgresOutbox, postgresProcessed } from "@heydovo/sdk";
 import type { SqlDb, SqlTx } from "@heydovo/sdk";
 import { Client } from "pg";
@@ -5,7 +14,20 @@ import { z } from "zod";
 
 import type { Logger } from "./lib/logger";
 import { refuse } from "./refuse";
-import type { Actor, Entity, JobClaim, ProductRow, QuoteRow, ServiceRow, Store, Tx } from "./store";
+import type {
+  Actor,
+  Entity,
+  ImportItemRow,
+  ImportRow,
+  JobClaim,
+  Listing,
+  MistakenRow,
+  ProductRow,
+  QuoteRow,
+  ServiceRow,
+  Store,
+  Tx,
+} from "./store";
 
 /**
  * The one data module of catalogue-quotes-service (docs/SECURITY.md, Platform;
@@ -13,8 +35,9 @@ import type { Actor, Entity, JobClaim, ProductRow, QuoteRow, ServiceRow, Store, 
  * set transaction-locally, so a pooled Hyperdrive connection never carries it over. Parameterised
  * single statements only (D-059); rows are checked with zod before they are used. A search's words
  * reach Postgres only as the parameter of `websearch_to_tsquery`, and a vector only as a parameter
- * cast to `extensions.vector`. infra/db/tests/27_catalogue.sql runs every statement below verbatim
- * as svc_catalogue_app (test/db.test.ts keeps the texts equal).
+ * cast to `extensions.vector`. infra/db/tests/27_catalogue.sql, 50_catalogue_closed_users.sql and
+ * 54_catalogue_imports.sql run every statement below verbatim as svc_catalogue_app
+ * (test/db.test.ts keeps the texts equal).
  */
 
 export interface Queryable {
@@ -186,6 +209,60 @@ export const SERVICES_LIST_SQL = `select ${SERVICE_COLUMNS} from catalogue.servi
     and ($3::timestamptz is null or updated_at >= $3) and ($4::timestamptz is null or updated_at < $4)
     and ($5::timestamptz is null or (updated_at, id) < ($5, $6::uuid))
   order by updated_at desc, id desc limit $7`;
+
+// --- The menu import (0054) ---
+export const LISTINGS_SQL = `select id, name, size_label, brand, price_cents, active
+  from catalogue.products where vendor_id = $1 and location_id = $2 order by id`;
+/** In one order whoever asks, so two calls that change the same products never wait for each other. */
+export const PRODUCTS_LOCK_SQL = `select ${PRODUCT_COLUMNS} from catalogue.products
+  where id = any($1::uuid[]) order by id for update`;
+const MISTAKEN_COLUMNS = "id, vendor_id, listing_id, word, item_name, text_key, staff_id, said_at";
+export const MISTAKEN_SQL = `select ${MISTAKEN_COLUMNS} from catalogue.mistaken_words
+  where listing_id = any($1::uuid[]) order by said_at, id`;
+export const MISTAKEN_INSERT_SQL = `insert into catalogue.mistaken_words (${MISTAKEN_COLUMNS})
+  values ($1, $2, $3, $4, $5, $6, $7, $8)`;
+
+const IMPORT_COLUMNS = `id, vendor_id, location_id, source, status, file_hash, default_kind,
+  default_category, default_tax_category, created_at, expires_at`;
+export const IMPORT_SQL = `select ${IMPORT_COLUMNS} from catalogue.imports where id = $1`;
+export const IMPORT_LOCK_SQL = `select ${IMPORT_COLUMNS} from catalogue.imports where id = $1 for update`;
+export const IMPORTS_LIST_SQL = `select ${IMPORT_COLUMNS} from catalogue.imports
+  where vendor_id = $1 and expires_at > $2 and status in ('open', 'reading', 'ready', 'failed')
+    and ($3::uuid[] is null or location_id = any($3::uuid[]))
+    and ($4::timestamptz is null or (created_at, id) < ($4, $5::uuid))
+  order by created_at desc, id desc limit $6`;
+export const IMPORT_INSERT_SQL = `insert into catalogue.imports (${IMPORT_COLUMNS})
+  values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`;
+export const IMPORT_STATUS_SQL = "update catalogue.imports set status = $2 where id = $1";
+export const IMPORTS_EXPIRED_SQL = `select id, expires_at from catalogue.imports
+  where expires_at <= $1 and ($2::timestamptz is null or (expires_at, id) > ($2, $3::uuid))
+  order by expires_at, id limit $4`;
+export const IMPORT_DELETE_SQL = "delete from catalogue.imports where id = $1";
+
+const ITEM_COLUMNS = `id, import_id, vendor_id, position, page_number, section, kind, fields,
+  printed_price, state, flags, restricted_words, confirmed, is_new, matched_product_id, published_id`;
+export const ITEMS_SQL = `select ${ITEM_COLUMNS} from catalogue.import_items
+  where import_id = $1 order by position`;
+export const ITEMS_PAGE_SQL = `select ${ITEM_COLUMNS} from catalogue.import_items
+  where import_id = $1 and ($2::text is null or state = $2) and position > $3
+  order by position limit $4`;
+export const ITEMS_COUNT_SQL = `select import_id, state, count(*)::int as items
+  from catalogue.import_items where import_id = any($1::uuid[]) group by import_id, state`;
+/** Many items in one statement, as one JSON parameter: a file of 500 is a few calls, not 500. */
+export const ITEMS_INSERT_SQL = `insert into catalogue.import_items (${ITEM_COLUMNS})
+  select ${ITEM_COLUMNS} from jsonb_to_recordset($1::jsonb) as r (id uuid, import_id uuid,
+    vendor_id uuid, position smallint, page_number smallint, section text, kind text, fields jsonb,
+    printed_price text, state text, flags text[], restricted_words text[], confirmed text[],
+    is_new boolean, matched_product_id uuid, published_id uuid)`;
+export const ITEMS_SAVE_SQL = `update catalogue.import_items i set kind = r.kind, fields = r.fields,
+    state = r.state, flags = r.flags, restricted_words = r.restricted_words,
+    confirmed = r.confirmed, is_new = r.is_new, matched_product_id = r.matched_product_id,
+    published_id = r.published_id
+  from jsonb_to_recordset($1::jsonb) as r (id uuid, kind text, fields jsonb, state text,
+    flags text[], restricted_words text[], confirmed text[], is_new boolean,
+    matched_product_id uuid, published_id uuid)
+  where i.id = r.id returning i.id`;
+export const ITEMS_DELETE_SQL = "delete from catalogue.import_items where import_id = $1";
 
 export const VENDOR_STATUS_SQL =
   "select status from catalogue.vendor_signals_cache where vendor_id = $1";
@@ -400,9 +477,155 @@ const QuoteRecord = z
     erasedAt: r.erased_at,
   }));
 
+const ListingRecord = z
+  .object({
+    id: z.string(),
+    name: z.string(),
+    size_label: Opt(z.string()),
+    brand: Opt(z.string()),
+    price_cents: Int,
+    active: z.boolean(),
+  })
+  .transform((r): Listing => ({
+    id: r.id,
+    name: r.name,
+    sizeLabel: r.size_label,
+    brand: r.brand,
+    priceCents: r.price_cents,
+    active: r.active,
+  }));
+
+const MistakenRecord = z
+  .object({
+    id: z.string(),
+    vendor_id: z.string(),
+    listing_id: z.string(),
+    word: z.string(),
+    item_name: z.string(),
+    text_key: z.string(),
+    staff_id: z.string(),
+    said_at: Time,
+  })
+  .transform((r): MistakenRow => ({
+    id: r.id,
+    vendorId: r.vendor_id,
+    listingId: r.listing_id,
+    word: r.word,
+    itemName: r.item_name,
+    textKey: r.text_key,
+    staffId: r.staff_id,
+    saidAt: r.said_at,
+  }));
+
+const ImportRecord = z
+  .object({
+    id: z.string(),
+    vendor_id: z.string(),
+    location_id: z.string(),
+    source: ImportSource,
+    status: ImportStatus,
+    file_hash: Opt(z.string()),
+    default_kind: ImportItemKind,
+    default_category: Opt(z.string()),
+    default_tax_category: Opt(z.string()),
+    created_at: Time,
+    expires_at: Time,
+  })
+  .transform((r): ImportRow => ({
+    id: r.id,
+    vendorId: r.vendor_id,
+    locationId: r.location_id,
+    source: r.source,
+    status: r.status,
+    fileHash: r.file_hash,
+    defaultKind: r.default_kind,
+    defaultCategory: r.default_category,
+    defaultTaxCategory: r.default_tax_category,
+    createdAt: r.created_at,
+    expiresAt: r.expires_at,
+  }));
+
+/** A draft's fields, a field not said left out. */
+const DraftRecord = z.strictObject({
+  name: z.string().optional(),
+  description: z.string().optional(),
+  category: z.string().optional(),
+  priceCents: z.int().optional(),
+  brand: z.string().optional(),
+  sizeLabel: z.string().optional(),
+  unit: z.string().optional(),
+  taxCategory: z.string().optional(),
+  inStock: z.boolean().optional(),
+  stockQty: z.int().optional(),
+  pricingType: ServicePricingType.optional(),
+  hourlyRateCents: z.int().optional(),
+  calloutFeeCents: z.int().optional(),
+});
+
+const ItemRecord = z
+  .object({
+    id: z.string(),
+    import_id: z.string(),
+    vendor_id: z.string(),
+    position: Int,
+    page_number: Opt(Int),
+    section: Opt(z.string()),
+    kind: ImportItemKind,
+    fields: DraftRecord,
+    printed_price: Opt(z.string()),
+    state: ImportItemState,
+    flags: z.array(ImportFlag),
+    restricted_words: z.array(z.string()),
+    confirmed: z.array(ImportConfirmation),
+    is_new: z.boolean(),
+    matched_product_id: Opt(z.string()),
+    published_id: Opt(z.string()),
+  })
+  .transform((r): ImportItemRow => ({
+    id: r.id,
+    importId: r.import_id,
+    vendorId: r.vendor_id,
+    position: r.position,
+    pageNumber: r.page_number,
+    section: r.section,
+    kind: r.kind,
+    fields: r.fields,
+    printedPrice: r.printed_price,
+    state: r.state,
+    flags: r.flags,
+    restrictedWords: r.restricted_words,
+    confirmed: r.confirmed,
+    isNew: r.is_new,
+    matchedProductId: r.matched_product_id,
+    publishedId: r.published_id,
+  }));
+
 const IdRecord = z.object({ id: z.string() });
 const iso = (date: Date | undefined): string | null => date?.toISOString() ?? null;
 const orNull = <T>(value: T | undefined): T | null => value ?? null;
+
+/** What can change of an item, and all of it, by the names of its columns. */
+const savedItem = (i: ImportItemRow) => ({
+  id: i.id,
+  kind: i.kind,
+  fields: i.fields,
+  state: i.state,
+  flags: i.flags,
+  restricted_words: i.restrictedWords,
+  confirmed: i.confirmed,
+  is_new: i.isNew,
+  matched_product_id: i.matchedProductId,
+  published_id: i.publishedId,
+});
+const newItem = (i: ImportItemRow) => ({
+  ...savedItem(i),
+  import_id: i.importId,
+  vendor_id: i.vendorId,
+  position: i.position,
+  page_number: i.pageNumber,
+  section: i.section,
+  printed_price: i.printedPrice,
+});
 
 const outbox = postgresOutbox("catalogue");
 const processed = postgresProcessed("catalogue");
@@ -455,7 +678,10 @@ export function postgresTx(db: Queryable): Tx {
     searchServicesVector: (vendorIds, category, model, vector, limit) =>
       ids(SERVICES_VECTOR_SQL, [vendorIds, orNull(category), model, JSON.stringify(vector), limit]),
 
-    products: async (list) => (await rows(PRODUCTS_SQL, [list])).map((r) => ProductRecord.parse(r)),
+    products: async (list, lock = false) =>
+      (await rows(lock ? PRODUCTS_LOCK_SQL : PRODUCTS_SQL, [list])).map((r) =>
+        ProductRecord.parse(r),
+      ),
     product: (id, lock = false) => one(ProductRecord, lock ? PRODUCT_LOCK_SQL : PRODUCT_SQL, [id]),
     async insertProduct(p) {
       await rows(PRODUCT_INSERT_SQL, [
@@ -567,6 +793,88 @@ export function postgresTx(db: Queryable): Tx {
           limit,
         ])
       ).map((r) => ServiceRecord.parse(r)),
+
+    listings: async (vendorId, locationId) =>
+      (await rows(LISTINGS_SQL, [vendorId, locationId])).map((r) => ListingRecord.parse(r)),
+    mistaken: async (listingIds) =>
+      (await rows(MISTAKEN_SQL, [listingIds])).map((r) => MistakenRecord.parse(r)),
+    async insertMistaken(m) {
+      await rows(MISTAKEN_INSERT_SQL, [
+        m.id,
+        m.vendorId,
+        m.listingId,
+        m.word,
+        m.itemName,
+        m.textKey,
+        m.staffId,
+        iso(m.saidAt),
+      ]);
+    },
+    menuImport: (id, lock = false) => one(ImportRecord, lock ? IMPORT_LOCK_SQL : IMPORT_SQL, [id]),
+    listImports: async (vendorId, now, limit, filter = {}) =>
+      (
+        await rows(IMPORTS_LIST_SQL, [
+          vendorId,
+          iso(now),
+          orNull(filter.locationIds),
+          iso(filter.after?.createdAt),
+          orNull(filter.after?.id),
+          limit,
+        ])
+      ).map((r) => ImportRecord.parse(r)),
+    async insertImport(i) {
+      await rows(IMPORT_INSERT_SQL, [
+        i.id,
+        i.vendorId,
+        i.locationId,
+        i.source,
+        i.status,
+        orNull(i.fileHash),
+        i.defaultKind,
+        orNull(i.defaultCategory),
+        orNull(i.defaultTaxCategory),
+        iso(i.createdAt),
+        iso(i.expiresAt),
+      ]);
+    },
+    async setImportStatus(id, status) {
+      await rows(IMPORT_STATUS_SQL, [id, status]);
+    },
+    expiredImports: async (now, after, limit) =>
+      (
+        await rows(IMPORTS_EXPIRED_SQL, [iso(now), iso(after?.expiresAt), orNull(after?.id), limit])
+      ).map((r) => {
+        const row = z.object({ id: z.string(), expires_at: Time }).parse(r);
+        return { id: row.id, expiresAt: row.expires_at };
+      }),
+    async deleteImport(id) {
+      await rows(IMPORT_DELETE_SQL, [id]);
+    },
+    importItems: async (importId) =>
+      (await rows(ITEMS_SQL, [importId])).map((r) => ItemRecord.parse(r)),
+    pageImportItems: async (importId, state, after, limit) =>
+      (await rows(ITEMS_PAGE_SQL, [importId, orNull(state), after, limit])).map((r) =>
+        ItemRecord.parse(r),
+      ),
+    countImportItems: async (importIds) =>
+      (await rows(ITEMS_COUNT_SQL, [importIds])).map((r) => {
+        const row = z
+          .object({ import_id: z.string(), state: ImportItemState, items: Int })
+          .parse(r);
+        return { importId: row.import_id, state: row.state, items: row.items };
+      }),
+    async insertImportItems(items) {
+      await rows(ITEMS_INSERT_SQL, [JSON.stringify(items.map(newItem))]);
+    },
+    async saveImportItems(items) {
+      const saved = await rows(ITEMS_SAVE_SQL, [JSON.stringify(items.map(savedItem))]);
+      // What an item became is what keeps it from being listed twice: all of it is kept, or the
+      // whole call is undone.
+      if (saved.length !== items.length) throw new Error("import items not saved");
+    },
+    async deleteImportItems(importId) {
+      await rows(ITEMS_DELETE_SQL, [importId]);
+    },
 
     vendorStatus: async (vendorId) =>
       (
