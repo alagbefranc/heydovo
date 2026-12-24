@@ -6,7 +6,7 @@
 -- put in as untyped literals, as node-postgres sends them. Every row is added by this test (dated
 -- 2001, so a database in use has none like them) and rolled back with it.
 \ir helpers.psql
-select plan(49);
+select plan(50);
 
 \set q1 00000000-0000-7000-8000-00000000e001
 \set q2 00000000-0000-7000-8000-00000000e002
@@ -81,6 +81,9 @@ insert into stmt values
   ('DELIVERY_FOR_ORDER_SQL', $sql$select id, order_id, provider, quote_id, book_key, status, provider_delivery_id,
   fee_cents, eta_at, tracking_url, courier_first_name, cancel_requested_at, created_at, updated_at from delivery.deliveries
   where order_id = $1 and status <> 'refused'$sql$),
+  ('DELIVERY_REFUSED_FOR_ORDER_SQL', $sql$select id, order_id, provider, quote_id, book_key, status, provider_delivery_id,
+  fee_cents, eta_at, tracking_url, courier_first_name, cancel_requested_at, created_at, updated_at from delivery.deliveries
+  where order_id = $1 and status = 'refused' order by created_at desc limit 1$sql$),
   ('DELIVERY_FOR_QUOTE_SQL', $sql$select id, order_id, provider, quote_id, book_key, status, provider_delivery_id,
   fee_cents, eta_at, tracking_url, courier_first_name, cancel_requested_at, created_at, updated_at from delivery.deliveries
   where quote_id = $1 and status <> 'refused'$sql$),
@@ -227,6 +230,14 @@ select is(
 select is(
   pg_temp.m(pg_temp.s('DELIVERY_FOR_ORDER_SQL'), :'sys', array[:'o1']) -> 0 ->> 'id',
   :'d1', 'DELIVERY_FOR_ORDER_SQL finds the order''s delivery');
+
+select is(
+  jsonb_build_array(
+    pg_temp.m(pg_temp.s('DELIVERY_REFUSED_FOR_ORDER_SQL'), :'sys',
+      array['00000000-0000-7000-8000-00000000e202']) -> 0 ->> 'id',
+    pg_temp.m(pg_temp.s('DELIVERY_REFUSED_FOR_ORDER_SQL'), :'sys', array[:'o1'])),
+  '["00000000-0000-7000-8000-00000000e103", []]'::jsonb,
+  'DELIVERY_REFUSED_FOR_ORDER_SQL finds an order''s refused booking, and only that');
 
 select is(
   pg_temp.m(pg_temp.s('DELIVERY_FOR_QUOTE_SQL'), :'sys', array[:'q2']) -> 0 ->> 'id',

@@ -45,8 +45,19 @@ export interface DeliveryRow {
   /** Set when an order's cancel first asks the provider (its outcome may be unknown). */
   cancelRequestedAt?: Date | undefined;
   createdAt: Date;
+  /**
+   * The last change. Also moved when a call takes a `requested` row up again (`book`), and on
+   * staging when the poll asks about the delivery (src/poll.ts): both rely on `touchedAt`.
+   */
   updatedAt: Date;
 }
+
+/**
+ * A new `updatedAt` that whoever read the row before can tell from the one they saw: always later,
+ * even within one millisecond or on a clock that is behind. Under the row's lock.
+ */
+export const touchedAt = (row: Pick<DeliveryRow, "updatedAt">, now: number): Date =>
+  new Date(Math.max(now, row.updatedAt.getTime() + 1));
 
 export interface ProviderConfigRow {
   provider: ProviderName;
@@ -79,6 +90,8 @@ export interface Tx {
   delivery(id: string, lock?: boolean): Promise<DeliveryRow | undefined>;
   /** The order's delivery that is not `refused`. */
   deliveryForOrder(orderId: string): Promise<DeliveryRow | undefined>;
+  /** The order's latest `refused` reservation: an event about it is a courier nobody knows. */
+  refusedForOrder(orderId: string): Promise<DeliveryRow | undefined>;
   /** The quote's delivery that is not `refused` (a provider quote books once). */
   deliveryForQuote(quoteId: string): Promise<DeliveryRow | undefined>;
   deliveryByProviderId(
@@ -87,7 +100,8 @@ export interface Tx {
   ): Promise<DeliveryRow | undefined>;
   /**
    * Staging's poll (D-151): deliveries not finished (created, assigned, picked up) with the
-   * provider's id, booked since `since`, the least recently changed first, `limit` at most.
+   * provider's id, booked since `since`, the one changed or asked longest ago first, `limit` at
+   * most.
    */
   deliveriesToPoll(since: Date, limit: number): Promise<DeliveryRow[]>;
   insertDelivery(row: DeliveryRow): Promise<void>;

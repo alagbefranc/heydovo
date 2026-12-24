@@ -6,9 +6,18 @@ import { emit, requestHash } from "./deps";
 import type { Deps } from "./deps";
 import { uuidv7 } from "./lib/ids";
 import { courierTrackingUrl, ProviderRefusal } from "./provider";
-import type { CourierDetails, ProviderName, ProviderQuote, QuoteRequest } from "./provider";
+import type {
+  CourierDetails,
+  DeliveryProvider,
+  ProviderDelivery,
+  ProviderName,
+  ProviderQuote,
+  QuoteRequest,
+  Status,
+} from "./provider";
 import { refuse } from "./refuse";
 import { inRegion, rankQuotes } from "./select";
+import { touchedAt } from "./store";
 import type { DeliveryRow, KeyedRow, QuoteRow, Tx } from "./store";
 
 /**
@@ -25,6 +34,13 @@ type Output<M extends keyof typeof deliveryServiceMethods> = z.input<
 >;
 
 const IN_FLIGHT_OR_DONE = new Set(["picked_up", "delivered", "failed"]);
+
+/**
+ * How long a booking whose outcome is unknown is asked about again. Uber keeps an idempotency key
+ * 60 minutes (its OpenAPI, docs/PENDING.md "Delivery"); after that the same Create could book a
+ * second courier, so we stop ten minutes before.
+ */
+const RESUME_WITHIN_MS = 50 * 60_000;
 
 const iso = (date: Date | undefined) => date?.toISOString();
 
@@ -152,6 +168,12 @@ function replay(prior: KeyedRow | undefined, hash: string): { response: never } 
   return { response: prior.response as never };
 }
 
+/** How `book`'s last step ended: the key's answer, and whether its own courier is nobody's. */
+interface Recorded {
+  response: Output<"book"> | undefined;
+  orphan: boolean;
+}
+
 /** A unique index that a racing transaction won first (SQLSTATE 23505). */
 const isUniqueViolation = (error: unknown) =>
   error !== null && typeof error === "object" && (error as { code?: unknown }).code === "23505";
@@ -173,13 +195,21 @@ const REFUSED_AS = {
  *    unless the provider is configured and the caller passed the courier details (`courier`). The same key resumes
  *    its own `requested` row, so a retry after an unknown outcome asks the provider again with the
  *    same delivery id, which is the provider's idempotency key: never a second courier.
- * 2. Create at the provider. On a first attempt a definite refusal frees the order (`refused`)
+ *    A retry touches the row (`updated_at`) under its lock; one it finds freed is reserved afresh.
+ * 2. Create at the provider. On a first attempt a definite refusal frees the order (`refused`),
  *    and answers NO_COVERAGE, QUOTE_EXPIRED or UNAVAILABLE (any other 4xx, or a request that
- *    never reached the provider: no token, a 429, the breaker open). After an unknown
+ *    never reached the provider: no token, a 429, the breaker open); not when another call with
+ *    the same key took the row up since, whose Create may be booking a courier: the row stays
+ *    reserved and answers UNAVAILABLE (`book_unresolved`). After an unknown
  *    outcome a refusal is not trusted (the first try may have booked a courier): the row stays
  *    reserved and answers UNAVAILABLE (`book_unresolved`; reconciling it needs the provider's
  *    own record, docs/PENDING.md). Anything else leaves it reserved and answers UNAVAILABLE.
- * 3. Record the booked fee and `delivery.created`, and keep the answer under the key.
+ *    Asked again for RESUME_WITHIN_MS only: later the provider is never asked, and
+ *    `book_unresolved` is logged as an error for staff.
+ * 3. Record the booked fee and `delivery.created`, and keep the answer under the key. When the
+ *    row was freed meanwhile (by hand: no call frees one that another took up), this courier
+ *    belongs to no booking: it is cancelled at once, and the answer is the one the key got since,
+ *    or CONFLICT.
  */
 export async function book(
   deps: Deps,
@@ -215,13 +245,21 @@ export async function book(
     const existing = await tx.deliveryForOrder(input.orderId);
     if (existing !== undefined) {
       if (
-        existing.status === "requested" &&
-        existing.bookKey === key &&
-        existing.quoteId === q.id
+        existing.status !== "requested" ||
+        existing.bookKey !== key ||
+        existing.quoteId !== q.id
       ) {
-        return { row: existing, quote: q, resumed: true };
+        throw refuse("CONFLICT");
       }
-      throw refuse("CONFLICT");
+      // Taken up again under its lock, and touched, so that the call that reserved it sees that it
+      // is no longer the only one asking and does not free the order (step 2).
+      const mine = await tx.delivery(existing.id, true);
+      if (mine?.status === "requested") {
+        mine.updatedAt = touchedAt(mine, deps.now());
+        await tx.saveDelivery(mine);
+        return { row: mine, quote: q, resumed: true };
+      }
+      // Freed while we waited for the lock: nothing is booked, so it is reserved afresh below.
     }
     if ((await tx.deliveryForQuote(q.id)) !== undefined) throw refuse("CONFLICT");
     if (q.pickup === undefined || q.dropoff === undefined || q.expiresAt.getTime() <= deps.now()) {
@@ -254,7 +292,16 @@ export async function book(
     throw refuse("UNAVAILABLE");
   }
   if (details === undefined) throw refuse("UNAVAILABLE");
-  let created;
+  const log = deps.logger(correlationId);
+  if (resumed && deps.now() - row.createdAt.getTime() > RESUME_WITHIN_MS) {
+    log.error("book_unresolved", {
+      provider: q.provider,
+      kind: "too_late_to_ask",
+      deliveryId: row.id,
+    });
+    throw refuse("UNAVAILABLE");
+  }
+  let created: ProviderDelivery;
   try {
     created = await provider.create({
       pickup: q.pickup,
@@ -270,27 +317,42 @@ export async function book(
   } catch (error) {
     if (!(error instanceof ProviderRefusal)) throw error;
     if (resumed) {
-      deps
-        .logger(correlationId)
-        .warn("book_unresolved", { provider: q.provider, kind: error.kind });
+      log.warn("book_unresolved", { provider: q.provider, kind: error.kind });
       throw refuse("UNAVAILABLE");
     }
-    await deps.store.tx(async (tx) => {
+    const freed = await deps.store.tx(async (tx) => {
       const current = await tx.delivery(row.id, true);
-      if (current?.status !== "requested") return;
+      if (
+        current?.status !== "requested" ||
+        current.updatedAt.getTime() !== row.updatedAt.getTime()
+      ) {
+        return false;
+      }
       current.status = "refused";
-      current.updatedAt = new Date(deps.now());
+      current.updatedAt = touchedAt(current, deps.now());
       await tx.saveDelivery(current);
+      return true;
     }, "write");
-    throw refuse(REFUSED_AS[error.kind]);
+    if (freed) throw refuse(REFUSED_AS[error.kind]);
+    // Another call took the row up meanwhile: our "no" says nothing about its courier.
+    log.warn("book_unresolved", { provider: q.provider, kind: error.kind });
+    throw refuse("UNAVAILABLE");
   }
-  return deps.store.tx(async (tx) => {
+  const recorded = await deps.store.tx(async (tx): Promise<Recorded> => {
     await tx.lockKey("book", key);
-    const again = replay(await tx.keyed("book", key), hash);
-    if (again !== undefined) return again.response;
-    const trackingUrl = courierTrackingUrl(created.trackingUrl, deps.logger(correlationId));
+    const again: { response: Output<"book"> } | undefined = replay(
+      await tx.keyed("book", key),
+      hash,
+    );
     const current = await tx.delivery(row.id, true);
-    if (current?.status !== "requested") throw refuse("CONFLICT");
+    if (again?.response.deliveryId === row.id) return { response: again.response, orphan: false };
+    if (again !== undefined || current?.status !== "requested") {
+      // The row was freed by hand while Uber answered: the courier is nobody's, unless Uber gave
+      // us one that is already booked here.
+      const known = await tx.deliveryByProviderId(q.provider, created.providerDeliveryId);
+      return { response: again?.response, orphan: known === undefined };
+    }
+    const trackingUrl = courierTrackingUrl(created.trackingUrl, log);
     Object.assign(current, {
       providerDeliveryId: created.providerDeliveryId,
       status: created.status,
@@ -321,8 +383,28 @@ export async function book(
       ...(common.trackingUrl === undefined ? {} : { trackingUrl: common.trackingUrl }),
     };
     await tx.putKeyed("book", key, { requestHash: hash, response });
-    return response;
+    return { response, orphan: false };
   }, "write");
+  if (recorded.orphan) {
+    // Staff find it in the provider's dashboard by the provider's own id.
+    const orphan = {
+      provider: q.provider,
+      deliveryId: row.id,
+      providerDeliveryId: created.providerDeliveryId,
+    };
+    try {
+      await provider.cancel(created.providerDeliveryId);
+      log.warn("book_orphan_cancelled", orphan);
+    } catch (error) {
+      // A courier may still come for nobody: staff cancel it there.
+      log.error("book_orphan_not_cancelled", {
+        ...orphan,
+        errorType: error instanceof Error ? error.name : typeof error,
+      });
+    }
+  }
+  if (recorded.response === undefined) throw refuse("CONFLICT");
+  return recorded.response;
 }
 
 /** A delivery a caller may see: never a `requested` or `refused` reservation. */
@@ -332,14 +414,22 @@ async function visible(tx: Tx, deliveryId: string, lock = false) {
   return row;
 }
 
+/** What the provider says a delivery is now; `undefined` when it cannot say. */
+async function statusAt(provider: DeliveryProvider, id: string): Promise<Status | undefined> {
+  const at = await provider.get(id).catch(() => undefined);
+  return at?.providerDeliveryId === id ? at.status : undefined;
+}
+
 /**
  * Cancels before pickup (an order cancelled before the courier has it). Already cancelled: done.
  * Picked up, delivered or failed: INVALID_TRANSITION, as when the provider says not cancellable
- * on a first attempt (any other refusal: UNAVAILABLE, and the mark is cleared). The row is marked before the provider is asked (`cancelRequestedAt`), so the
- * provider's own `canceled` webhook landing first still reports `order_cancelled`, and a retry
- * after an unknown outcome (the first call may have cancelled it) does not take "not
- * cancellable" as definite: UNAVAILABLE (`cancel_unresolved`) until the webhook settles the
- * status. Keyed.
+ * on a first attempt (any other refusal: UNAVAILABLE, and the mark is cleared). The row is marked
+ * before the provider is asked (`cancelRequestedAt`), so the provider's own `canceled` webhook
+ * landing first still reports `order_cancelled`. On a retry after an unknown outcome "not
+ * cancellable" may mean that the first call cancelled it, so the provider is asked what became of
+ * it: cancelled is recorded as ours, picked up or over is INVALID_TRANSITION, and no clear answer
+ * is UNAVAILABLE (`cancel_unresolved`), to be asked again. A delivery that was delivered or
+ * returned meanwhile keeps its end: INVALID_TRANSITION. Keyed.
  */
 export async function cancel(
   deps: Deps,
@@ -382,26 +472,33 @@ export async function cancel(
     await provider.cancel(asked.providerDeliveryId);
   } catch (error) {
     if (!(error instanceof ProviderRefusal)) throw error;
-    if (unresolved && error.kind === "not_cancellable") {
-      deps.logger(correlationId).warn("cancel_unresolved", { provider: asked.provider });
-      throw refuse("UNAVAILABLE");
+    const unsure = unresolved && error.kind === "not_cancellable";
+    const became = unsure ? await statusAt(provider, asked.providerDeliveryId) : undefined;
+    if (became !== "cancelled") {
+      const tooLate = became !== undefined && IN_FLIGHT_OR_DONE.has(became);
+      if (unsure && !tooLate) {
+        deps.logger(correlationId).warn("cancel_unresolved", { provider: asked.provider });
+        throw refuse("UNAVAILABLE");
+      }
+      if (!unresolved || tooLate) {
+        // A definite "no": nothing was cancelled, so the mark goes again.
+        await deps.store.tx(async (tx) => {
+          const current = await tx.delivery(asked.id, true);
+          if (current?.cancelRequestedAt === undefined) return;
+          current.cancelRequestedAt = undefined;
+          await tx.saveDelivery(current);
+        }, "write");
+      }
+      throw refuse(error.kind === "not_cancellable" ? "INVALID_TRANSITION" : "UNAVAILABLE");
     }
-    if (!unresolved) {
-      // A definite "no" on a first attempt: nothing was cancelled, so the mark goes again.
-      await deps.store.tx(async (tx) => {
-        const current = await tx.delivery(asked.id, true);
-        if (current?.cancelRequestedAt === undefined) return;
-        current.cancelRequestedAt = undefined;
-        await tx.saveDelivery(current);
-      }, "write");
-    }
-    throw refuse(error.kind === "not_cancellable" ? "INVALID_TRANSITION" : "UNAVAILABLE");
   }
   return deps.store.tx(async (tx) => {
     await tx.lockKey("cancel", key);
     const again = replay(await tx.keyed("cancel", key), hash);
     if (again !== undefined) return again.response;
     const row = await visible(tx, input.deliveryId, true);
+    // Its last status landed while the provider was cancelling: it keeps it.
+    if (row.status === "delivered" || row.status === "failed") throw refuse("INVALID_TRANSITION");
     if (row.status !== "cancelled") {
       row.status = "cancelled";
       row.updatedAt = new Date(deps.now());

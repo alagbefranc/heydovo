@@ -64,7 +64,13 @@ export function hyperdriveConnect(hyperdrive: Hyperdrive): Connect {
     // socket is read after `end()`) is emitted on the client; without a listener it becomes an
     // uncaught error. A query running at the time is rejected by pg itself, so nothing is lost.
     client.on("error", () => undefined);
-    await client.connect();
+    try {
+      await client.connect();
+    } catch (error) {
+      // Closed too when it never opened, or a socket still connecting would be left behind.
+      await client.end().catch(() => undefined);
+      throw error;
+    }
     return {
       query: async (text, values) => client.query(text, [...values]),
       end: () => client.end(),
@@ -90,6 +96,8 @@ export const DELIVERY_LOCK_SQL = `select ${DELIVERY_COLUMNS} from delivery.deliv
   for update`;
 export const DELIVERY_FOR_ORDER_SQL = `select ${DELIVERY_COLUMNS} from delivery.deliveries
   where order_id = $1 and status <> 'refused'`;
+export const DELIVERY_REFUSED_FOR_ORDER_SQL = `select ${DELIVERY_COLUMNS} from delivery.deliveries
+  where order_id = $1 and status = 'refused' order by created_at desc limit 1`;
 export const DELIVERY_FOR_QUOTE_SQL = `select ${DELIVERY_COLUMNS} from delivery.deliveries
   where quote_id = $1 and status <> 'refused'`;
 export const DELIVERY_BY_PROVIDER_SQL = `select ${DELIVERY_COLUMNS} from delivery.deliveries
@@ -265,6 +273,7 @@ export function postgresTx(db: Queryable): Tx {
     delivery: (id, lock = false) =>
       one(DeliveryRecord, lock ? DELIVERY_LOCK_SQL : DELIVERY_SQL, [id]),
     deliveryForOrder: (orderId) => one(DeliveryRecord, DELIVERY_FOR_ORDER_SQL, [orderId]),
+    refusedForOrder: (orderId) => one(DeliveryRecord, DELIVERY_REFUSED_FOR_ORDER_SQL, [orderId]),
     deliveryForQuote: (quoteId) => one(DeliveryRecord, DELIVERY_FOR_QUOTE_SQL, [quoteId]),
     deliveryByProviderId: (provider, id) =>
       one(DeliveryRecord, DELIVERY_BY_PROVIDER_SQL, [provider, id]),

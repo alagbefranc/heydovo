@@ -217,13 +217,13 @@ describe.skipIf(setup.skip !== undefined)(
         body: raw,
       });
     };
-    const statusEvent = (deliveryId: string, status: string) => ({
+    const statusEvent = (deliveryId: string, status: string, data = {}) => ({
       kind: "event.delivery_status",
       id: `evt_${uuidv7().replaceAll("-", "")}`,
       delivery_id: deliveryId,
       status,
       created: new Date().toISOString(),
-      data: { id: deliveryId, status, courier: { name: "Robo Courier" } },
+      data: { id: deliveryId, status, courier: { name: "Robo Courier" }, ...data },
     });
 
     it("token: many quotes at once on two Worker instances cause one token request", async () => {
@@ -418,6 +418,12 @@ describe.skipIf(setup.skip !== undefined)(
       const event = statusEvent("del_notRecordedYet", "pickup");
       expect((await webhook(event)).status).toBe(503);
       expect((await webhook(event)).status).toBe(503);
+    });
+
+    it("webhook for a delivery of an order we have no booking of (another environment's): 200, dropped", async () => {
+      const event = statusEvent("del_notOurs", "pickup", { external_id: uuidv7() });
+      expect((await webhook(event)).status).toBe(200);
+      expect((await webhook(event, "not-the-signing-key-of-this-run")).status).toBe(401);
     });
 
     it.skip("a webhook sent by Uber itself (skipped: Uber's signing key and a public webhook host are not set up yet)", () => {
