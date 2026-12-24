@@ -30,6 +30,13 @@ describe("apply (D-023)", () => {
     expect(t.calls.membership).toEqual([
       { authUserId, vendorIds: [vendorId], vendorRole: "owner" },
     ]);
+    // Written as the new store's own person, never as the system (docs/RLS_POLICIES.md).
+    expect(s.insertedAs.get(vendorId)).toEqual({
+      kind: "vendor",
+      vendorId,
+      role: "owner",
+      status: "applied",
+    });
   });
 
   it("publishes the new owner's membership (vendor.updated, staff) with the application (D-197)", async () => {
@@ -102,6 +109,23 @@ describe("apply (D-023)", () => {
     const person = crypto.randomUUID();
     addStaff(t, approved.vendorId, "staff", [], person);
     await expect(applyAs(t, { authUserId: person })).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(t.calls.membership.map((m) => m.authUserId)).not.toContain(person);
+  });
+
+  it("already applied: a sign-in the first try left unfinished is finished before that is said", async () => {
+    const t = setup();
+    const authUserId = crypto.randomUUID();
+    t.control.membershipFails = true;
+    await expect(applyAs(t, { authUserId })).rejects.toMatchObject({ code: "UNAVAILABLE" });
+    // Another key (the page was reloaded), and Supabase is still down: not "already applied" yet.
+    await expect(applyAs(t, { authUserId })).rejects.toMatchObject({ code: "UNAVAILABLE" });
+    t.control.membershipFails = false;
+    await expect(applyAs(t, { authUserId })).rejects.toMatchObject({ code: "APPLICATION_OPEN" });
+    const [vendorId] = [...t.memory.state.vendors.keys()];
+    expect(t.memory.state.vendors.size).toBe(1);
+    expect(t.calls.membership).toEqual([
+      { authUserId, vendorIds: [vendorId], vendorRole: "owner" },
+    ]);
   });
 
   it("a rejected applicant may apply again", async () => {

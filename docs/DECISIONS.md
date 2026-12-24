@@ -2961,6 +2961,17 @@ each service's name, how many events wait and since when, and emails staff when 
   hold each outbox until the end, and must not hold up the services behind them.
 - **Files:** infra/db (0055, tests 03, 04, 55), infra/workers/ops-monitor, docs/RLS_POLICIES.md, docs/THREAT_MODEL.md, .github/workflows/ci.yml. No contract change, no new dependency.
 
+### D-244 One person's two first applications make one store (vendor-service) (2026-12-24)
+
+- **Owner (item 31 (e), "yes to all six open questions", 2026-12-24):** two first applications at the same instant make one vendor (audit finding DEDUP L1).
+- **Built:** `apply` looks for an open application under a lock on the sign-in, in the transaction that writes. The same key twice: both get the first's answer. Two keys: the second is told APPLICATION_OPEN, as the contract says, and `getApplication` gives the first's application. No contract change, no migration.
+- **Readings (Claude):**
+  1. (C) The look runs as the system, because the new store's own person cannot see their other stores or another request's answer to the same key. Everything is then written as that person (`tx.actAs`), so the database still refuses a row for another store or another status.
+  2. (C) Before APPLICATION_OPEN is answered, a sign-in the first try left without its store is finished; if that fails the answer is UNAVAILABLE. The live store is then looked at once more, so a slow retry cannot leave the sign-in on a rejected one.
+- **The same class, fixed with it (Claude, not asked for by name):** the expiry job and a renewal's approval at once no longer leave a trade paused; two reviews at once both count; a legal hold placed before a closed store's yearly erasure reaches it keeps its files, and one placed while the files are being deleted still keeps the rows, with an error in the log (the files cannot be brought back).
+- **Review:** one independent Fable 5.2 pass, general and security together (Mythos could not be selected): nothing Critical or High. Fixed: the whole application was written as the system, past the store's own database rules; a hold placed while the files went did not keep the rows; this entry was missing. Accepted: a sign-in write that times out and lands later is put right at the next `apply`.
+- **Status:** applied. Left open: docs/PENDING.md "Step 9", under "D-244".
+
 ### D-246 What a customer writes to a person on our team is kept (2026-12-24)
 
 - **Question:** while a person has the conversation, agent-orchestrator dropped what the customer wrote, so nobody on staff could ever read it (the staff portal's plan, step 19).
