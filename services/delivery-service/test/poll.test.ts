@@ -4,7 +4,7 @@ import { uuidv7 } from "../src/lib/ids";
 import { POLL_LIMIT, POLL_WINDOW_MS } from "../src/poll";
 import { ProviderRefusal } from "../src/provider";
 import type { ProviderDelivery } from "../src/provider";
-import { booked, START } from "./helpers";
+import { booked, MINUTE, START } from "./helpers";
 import { setup as baseSetup } from "./helpers";
 import type { Setup } from "./helpers";
 
@@ -194,6 +194,123 @@ describe("the staging poller (D-151)", () => {
     const logged = t.lines.join("\n");
     expect(logged).toContain('"message":"deliveries_polled"');
     expect(logged).not.toContain("del_");
+  });
+
+  /** `count` deliveries booked at Uber, each with its own id there, that never move again. */
+  const stuck = async (t: Setup, count: number, prefix = "del_stuck") => {
+    const ids: string[] = [];
+    for (let i = 0; i < count; i += 1) {
+      const id = `${prefix}${String(i)}`;
+      ids.push(id);
+      t.uber.control.create = atUber("created", { providerDeliveryId: id });
+      await booked(t);
+    }
+    return ids;
+  };
+  /** A minute's run, `times` times. */
+  const minutes = async (t: Setup, times: number) => {
+    for (let i = 0; i < times; i += 1) {
+      t.advance(MINUTE);
+      await t.h.runMinutely(uuidv7());
+    }
+  };
+
+  it("deliveries that never move do not hold back the others: each is asked once per round", async () => {
+    const t = setup();
+    const rounds = 3;
+    const old = await stuck(t, POLL_LIMIT * (rounds - 1) + 1);
+    t.advance(MINUTE);
+    const [late] = await stuck(t, 1, "del_late");
+    t.uber.control.get = () => {
+      const id = t.uber.calls.get.at(-1) ?? "";
+      return Promise.resolve(
+        atUber(id === late ? "assigned" : "created", { providerDeliveryId: id }),
+      );
+    };
+    await minutes(t, rounds);
+    // Everyone had a turn, nobody a second one before the rest had theirs.
+    expect(t.uber.calls.get.slice(0, old.length + 1).sort()).toEqual([...old, late].sort());
+    const row = t.memory.state.deliveries.find((d) => d.providerDeliveryId === late);
+    expect(row?.status).toBe("assigned");
+  });
+
+  it("deliveries Uber cannot answer for (an error, another delivery's answer) go to the back too", async () => {
+    for (const answer of [new Error("timed out"), atUber("created", { providerDeliveryId: "x" })]) {
+      const t = setup();
+      const all = await stuck(t, POLL_LIMIT * 2);
+      t.uber.control.get = answer;
+      await minutes(t, 2);
+      expect([...t.uber.calls.get].sort()).toEqual([...all].sort());
+    }
+  });
+
+  it("when Uber cannot be asked at all, a run asks once and the next run starts with another delivery", async () => {
+    const t = setup();
+    const all = await stuck(t, 3);
+    t.uber.control.get = new ProviderRefusal("not_sent");
+    await minutes(t, 3);
+    expect([...t.uber.calls.get].sort()).toEqual([...all].sort());
+  });
+
+  it("never asks Uber more than POLL_LIMIT times a run, 14,400 a day, half of what its test app allows", async () => {
+    // Uber's test app: 200 requests in 10 minutes for the whole app, quotes and bookings included.
+    expect(POLL_LIMIT * 10).toBeLessThanOrEqual(200 / 2);
+    expect(POLL_LIMIT * 24 * 60).toBe(14_400);
+    const t = setup();
+    await stuck(t, POLL_LIMIT * 4);
+    t.uber.control.get = () =>
+      Promise.resolve(atUber("created", { providerDeliveryId: t.uber.calls.get.at(-1) ?? "" }));
+    await minutes(t, 30);
+    expect(t.uber.calls.get).toHaveLength(POLL_LIMIT * 30);
+    // Past the window nothing is asked again.
+    t.advance(POLL_WINDOW_MS);
+    t.uber.calls.get.length = 0;
+    await minutes(t, 2);
+    expect(t.uber.calls.get).toHaveLength(0);
+  });
+
+  it("a delivery changed since the run listed it (the webhook, another run) is left for its next turn", async () => {
+    const t = setup();
+    await stuck(t, 2, "del_");
+    t.uber.control.get = async () => {
+      // While Uber answers for the first, the second is picked up (its webhook).
+      const other = t.memory.state.deliveries[1];
+      if (other === undefined) throw new Error("no delivery");
+      other.status = "picked_up";
+      other.updatedAt = new Date(other.updatedAt.getTime() + 2 * MINUTE);
+      return Promise.resolve(atUber("created", { providerDeliveryId: "del_0" }));
+    };
+    await minutes(t, 1);
+    expect(t.uber.calls.get).toEqual(["del_0"]);
+    expect(t.memory.state.deliveries[1]?.status).toBe("picked_up");
+  });
+
+  it("two runs that listed a delivery in the millisecond it was booked still ask for it once", async () => {
+    const t = setup();
+    await booked(t);
+    t.uber.control.get = atUber("created");
+    const listed = await t.deps.store.tx((tx) => tx.deliveriesToPoll(new Date(0), POLL_LIMIT));
+    const real = t.deps.store;
+    t.deps.store = {
+      tx: (work, access) =>
+        real.tx((tx) => work({ ...tx, deliveriesToPoll: () => Promise.resolve(listed) }), access),
+    };
+    await t.h.runMinutely(uuidv7());
+    await t.h.runMinutely(uuidv7());
+    expect(t.uber.calls.get).toHaveLength(1);
+  });
+
+  it("taking a turn changes nothing else on the delivery", async () => {
+    const t = setup();
+    await booked(t);
+    const before = structuredClone(t.memory.state.deliveries[0]);
+    t.uber.control.get = atUber("created");
+    await minutes(t, 1);
+    expect(t.memory.state.deliveries[0]).toEqual({
+      ...before,
+      updatedAt: new Date(START + MINUTE),
+    });
+    expect(types(t)).toEqual(["delivery.created"]);
   });
 
   it("still runs when the retention work fails", async () => {

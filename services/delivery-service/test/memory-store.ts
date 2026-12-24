@@ -64,6 +64,10 @@ export function createMemoryStore() {
         Promise.resolve(
           copy(s.deliveries.find((d) => d.orderId === orderId && d.status !== "refused")),
         ),
+      refusedForOrder: (orderId) =>
+        Promise.resolve(
+          copy(s.deliveries.find((d) => d.orderId === orderId && d.status === "refused")),
+        ),
       deliveryForQuote: (quoteId) =>
         Promise.resolve(
           copy(s.deliveries.find((d) => d.quoteId === quoteId && d.status !== "refused")),
