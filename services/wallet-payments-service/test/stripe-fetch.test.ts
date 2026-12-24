@@ -349,6 +349,97 @@ describe("the Stripe adapter (plain fetch)", () => {
     ).rejects.toMatchObject({ failure: "unavailable" });
   });
 
+  describe("a store's payout account and its onboarding link (D-248)", () => {
+    const link = {
+      accountId: "acct_12345678",
+      refreshUrl: "https://vendors.heydovo.com/settings/payouts?refresh=1",
+      returnUrl: "https://vendors.heydovo.com/settings/payouts?done=1",
+    };
+    const answering = (url: string) =>
+      fakeFetch(() => ok({ url, expires_at: "2026-12-24T12:05:00.000Z" }));
+
+    it.each([
+      "https://connect.stripe.com/setup/e/acct_12345678/x",
+      "https://accounts.stripe.com/r/acct_12345678#x",
+    ])("takes a link on Stripe's own host: %s", async (url) => {
+      const f = answering(url);
+      expect(await f.stripe.createAccountLink(link)).toEqual({
+        url,
+        expiresAt: Date.parse("2026-12-24T12:05:00.000Z"),
+      });
+      expect(f.seen[0]).toMatchObject({
+        method: "POST",
+        url: "https://api.stripe.com/v2/core/account_links",
+      });
+    });
+
+    it.each([
+      "http://connect.stripe.com/setup/e/x",
+      "https://connect.stripe.com.evil.example/setup",
+      "https://connect.stripe.com@evil.example/setup",
+      "https://connect.stripe.com:8443/setup",
+      "https://user@connect.stripe.com/setup",
+      "https://evil.example/https://connect.stripe.com/setup",
+      "https://xconnect.stripe.com/setup",
+      "https://accounts-stripe.com/setup",
+      "https://dashboard.stripe.com/setup",
+      "https://stripe.com/setup",
+      "javascript:location='https://connect.stripe.com/'",
+      " https://connect.stripe.com/setup",
+    ])("refuses any other: %s", async (url) => {
+      await expect(answering(url).stripe.createAccountLink(link)).rejects.toMatchObject({
+        failure: "unavailable",
+      });
+    });
+
+    it.each([
+      // Stripe's own codes for the two calls (its v2 reference, 2026-12-24).
+      [400, "email_invalid", "invalid"],
+      [400, "configs_must_match_to_use_account_links", "invalid"],
+      // The account's key repeated with another email.
+      [409, "idempotency_error", "unavailable"],
+    ])(
+      "a refusal (%i %s) keeps Stripe's code, never its message",
+      async (status, code, failure) => {
+        const message = "owner@example.com: see https://connect.stripe.com/x for acct_12345678";
+        const f = fakeFetch(
+          () => new Response(JSON.stringify({ error: { code, message } }), { status }),
+        );
+        const refused = await f.stripe.createAccountLink(link).catch((error: unknown) => error);
+        expect(refused).toBeInstanceOf(StripeError);
+        expect(refused).toMatchObject({ failure, stripeCode: code });
+        expect(JSON.stringify([refused, String(refused)])).not.toMatch(/@|https?:|acct_/);
+      },
+    );
+
+    it("each waits only as long as it is given: no answer by then is `unavailable`", async () => {
+      // As the network does: no answer, until the call's own signal ends it.
+      const stripe = stripeOverFetch({
+        secretKey: FAKE_STRIPE_SECRET_KEY,
+        fetch: (_input, init) =>
+          new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => {
+              reject(new Error("aborted"));
+            });
+          }),
+      });
+      const started = Date.now();
+      await expect(stripe.createAccountLink({ ...link, timeoutMs: 100 })).rejects.toMatchObject({
+        failure: "unavailable",
+      });
+      await expect(
+        stripe.createRecipientAccount({
+          vendorId: META.refId,
+          contactEmail: "owner@example.com",
+          idempotencyKey: "wallet:connect:abc12345",
+          timeoutMs: 100,
+        }),
+      ).rejects.toMatchObject({ failure: "unavailable" });
+      expect(Date.now() - started).toBeGreaterThanOrEqual(200);
+      expect(Date.now() - started).toBeLessThan(2_000);
+    });
+  });
+
   describe("a payment's refunds, asked before one is sent (D-243)", () => {
     const refund = (n: number, over: Record<string, unknown> = {}) => ({
       id: `re_${String(n).padStart(8, "0")}`,

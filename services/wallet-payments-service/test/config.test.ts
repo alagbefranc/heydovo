@@ -71,3 +71,28 @@ describe("PAY_LINK_MODE at start-up (D-152)", () => {
     expect(modes).toEqual(["checkout", "embedded"]);
   });
 });
+
+describe("PAYOUT_SETUP_ENABLED at start-up (D-248)", () => {
+  const parse = (value?: string) =>
+    Config.safeParse({
+      SERVICE_NAME: "wallet-payments-service",
+      ENVIRONMENT: "staging",
+      STRIPE_SECRET_KEY: fake("rk_test"),
+      STRIPE_WEBHOOK_SECRET: FAKE_WEBHOOK_SECRET,
+      STRIPE_CONNECT_WEBHOOK_SECRET: FAKE_CONNECT_WEBHOOK_SECRET,
+      SECURE_PAGES_URL: "https://staging.heydovo.com",
+      VENDOR_PORTAL_URL: "https://vendors-staging.heydovo.com",
+      ...(value === undefined ? {} : { PAYOUT_SETUP_ENABLED: value }),
+    });
+
+  it("is off unless it says true; anything but true or false refuses to start", () => {
+    expect(parse().data?.PAYOUT_SETUP_ENABLED).toBe("false");
+    expect(parse("true").data?.PAYOUT_SETUP_ENABLED).toBe("true");
+    for (const bad of ["", "True", "on", "1"]) expect(parse(bad).success).toBe(false);
+  });
+
+  it("wrangler.jsonc: on locally, off on staging until the store portal has the page Stripe returns to", () => {
+    const set = [...wranglerText.matchAll(/"PAYOUT_SETUP_ENABLED": "([a-z]+)"/g)].map((m) => m[1]);
+    expect(set).toEqual(["true", "false"]);
+  });
+});
