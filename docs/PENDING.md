@@ -649,8 +649,12 @@ For Claude (before slice 2, the orders queue):
 
 ### Step 20 (analytics-service; D-216, 2026-12-23)
 
-- [ ] Owner: the Worker secret `PSEUDONYM_KEY_V1` on staging, before the first deploy (32 or more random characters, used nowhere else; docs/ENV.md). Without it the service refuses to serve.
-- [ ] Claude, then: apply migration 0049, add the service to deploy-staging.yml, and bind its queues together: consumers of `heydovo-<env>-analytics-service` and `-analytics-service-from-wallet` (each `max_batch_size` 10, `max_retries` 4, dead-letter queue `heydovo-<env>-analytics-service-dlq`) and the producer `TO_USER_SERVICE`. Until then events expire in its inbox after 14 days and that history is lost.
+- [x] Owner: the Worker secret `PSEUDONYM_KEY_V1` on staging: set 2026-12-23.
+- [ ] Claude, on staging (D-245): built; **merge it only once `show max_connections` says 90** (item 29, above): the merge itself deploys it. Migration 0049 is applied and `PSEUDONYM_KEY_V1` is set. Then: the backlog of both queues falls to 0, `heydovo-staging-analytics-service-dlq` stays empty, and after the next 06:41 UTC the log has `retention_done`. Its inbox keeps an event 4 days, so older ones are lost; the wallet's lane keeps 14.
+- [ ] Claude, infra (D-245): nobody is told when an event ends in `heydovo-staging-analytics-service-dlq`, and it is gone after 4 days. The planned check of every dead-letter queue must include it.
+- [ ] Claude, catalogue-quotes-service, after that merge: the comment in `src/publisher.ts` and a line in its CLAUDE.md say analytics-service does not read its queue yet.
+- [ ] Production (D-245): analytics-service has no production block in wrangler.jsonc yet (its own secret, database and queues).
+- [ ] Claude, when admin-service gets analytics' read methods: they need database connections too, and its five are all counted (D-227, D-245). Lower `max_concurrency` or raise the cap then.
 - [x] The contract half of the reports and their events: D-221 ("The menu import and the reports" below has what is left).
 - [ ] Claude, later: handoff rate, requests completed without a person, PIN lockouts and every order over the cap need events it does not get (not asked for yet).
 - [ ] Owner: how often `PSEUDONYM_KEY` is rotated. Every 90 days (docs/ENV.md rule 7) uses its nine versions in 27 months; recommended: once a year, and at once on suspicion.

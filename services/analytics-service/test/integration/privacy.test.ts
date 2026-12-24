@@ -34,7 +34,12 @@ import type { Event } from "./helpers";
 const { skip } = inject("integration");
 const AT = Date.parse("2027-03-10T17:00:00.000Z");
 
-/** The Worker's env with user-service's inbox bound, as it will be once the queues are wired. */
+/** The Worker's env while user-service's inbox takes nothing. */
+const inboxDown = {
+  ...env,
+  TO_USER_SERVICE: { send: () => Promise.reject(new Error("the queue is down")) },
+};
+/** The Worker's env, with what it sends to user-service's inbox in hand. */
 function withInbox() {
   const sent: { type: string; data: unknown; idempotencyKey: string }[] = [];
   return {
@@ -91,7 +96,7 @@ describe.skipIf(skip !== undefined)(`privacy ${skip ?? ""}`, () => {
 
     it("keeps the answer when it cannot be sent, and the daily job sends it", async () => {
       const { userId } = ids();
-      await take([closed(userId, AT)]);
+      await take([closed(userId, AT)], inboxDown);
       expect((await outbox()).map((r) => r.envelope.data)).toEqual([
         { userId, service: "analytics-service" },
       ]);
@@ -181,11 +186,13 @@ describe.skipIf(skip !== undefined)(`privacy ${skip ?? ""}`, () => {
 
     it("answers a second closing again and changes nothing", async () => {
       const gone = ids();
-      await take([...wholeOrder(gone, AT), closed(gone.userId, AT + DAY)]);
+      const { bound, sent } = withInbox();
+      await take([...wholeOrder(gone, AT), closed(gone.userId, AT + DAY)], bound);
       const before = await everythingStored();
-      await take([closed(gone.userId, AT + 2 * DAY)]);
+      await take([closed(gone.userId, AT + 2 * DAY)], bound);
       expect(await everythingStored()).toBe(before);
-      expect(await outbox()).toHaveLength(2);
+      expect(sent).toHaveLength(2);
+      expect(await outbox()).toEqual([]);
     });
   });
 
@@ -306,6 +313,19 @@ describe.skipIf(skip !== undefined)(`privacy ${skip ?? ""}`, () => {
       expect(await deliver(forged)).toEqual(["retry", "retry"]);
       expect(await counts()).toMatchObject({ refunds: 0, orders: 0, pseudonyms: 0 });
       expect(await outbox()).toEqual([]);
+    });
+
+    it("logs one line for each erasure, and none for a repeat", async () => {
+      const lines: string[] = [];
+      const spy = vi.spyOn(console, "log").mockImplementation((line: string) => lines.push(line));
+      const [a, b] = [closed(ids().userId, AT), closed(ids().userId, AT)];
+      await deliver([a, b, a]);
+      spy.mockRestore();
+      const said = lines.map((line) => JSON.parse(line) as { level: string; message: string });
+      expect(said.filter((line) => line.message === "erasure_done")).toHaveLength(2);
+      for (const userId of [a, b].map((e) => (e.body.data as { userId: string }).userId)) {
+        expect(lines.join("\n")).not.toContain(userId);
+      }
     });
 
     it("logs no id of a person, vendor, order or event", async () => {
