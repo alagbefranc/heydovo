@@ -496,9 +496,11 @@ export default async function setup(): Promise<() => Promise<void>> {
         ...baseEnv,
         ENVIRONMENT: "local",
         NEXT_PUBLIC_TURNSTILE_SITE_KEY: "1x00000000000000000000AA",
-        // The Orders page's flag (D-198) and the catalogue's (D-210), on for the tests.
+        // The Orders page's flag (D-198), the catalogue's (D-210) and "Add many at once"'s, on
+        // for the tests.
         NEXT_PUBLIC_VP_ORDERS_ENABLED: "true",
         NEXT_PUBLIC_VP_CATALOGUE_ENABLED: "true",
+        NEXT_PUBLIC_VP_IMPORT_ENABLED: "true",
         NEXT_TELEMETRY_DISABLED: "1",
       },
       timeout: LIMIT_MS,

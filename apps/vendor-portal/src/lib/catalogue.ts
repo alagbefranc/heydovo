@@ -37,6 +37,19 @@ export function catalogueHref(
   return enabled && status === "approved" ? `/${lang}/catalogue` : undefined;
 }
 
+/** "Add many at once", behind its own flag: a public build value, on only when exactly "true". */
+export const IMPORT_ENABLED = process.env["NEXT_PUBLIC_VP_IMPORT_ENABLED"] === "true";
+
+/** Its address, where the list itself is open. Undefined: no way in, and the page says so. */
+export function importHref(
+  lang: Lang,
+  status: VendorStatus | undefined,
+  enabled: { list: boolean; many: boolean } = { list: CATALOGUE_ENABLED, many: IMPORT_ENABLED },
+): string | undefined {
+  const list = catalogueHref(lang, status, enabled.list);
+  return list === undefined || !enabled.many ? undefined : `${list}/import`;
+}
+
 const API = "/api/catalogue-quotes-service";
 export const path = (method: string): string => `${API}/${method}`;
 
@@ -375,7 +388,7 @@ export function serviceForm(held: Service | undefined, lang: Lang): ServiceForm 
 }
 
 /** packages/contracts upsertProduct and upsertService: the longest each text may be. */
-const LONGEST = { name: 120, size: 40, brand: 80, description: 1000 } as const;
+export const LONGEST = { name: 120, size: 40, brand: 80, description: 1000 } as const;
 
 function textErrors<F extends object>(form: F): Errors<F> {
   const errors: Partial<Record<string, FormError>> = {};

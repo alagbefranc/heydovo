@@ -607,6 +607,15 @@ For Claude (before slice 2, the orders queue):
 - [ ] packages/contracts, when the vendor portal moves to server drafts: mark `bulkUpload` deprecated.
 - [ ] Owner, three questions: (1) when does an order count as "on time": accepted time plus the store's preparation minutes, fixed when it accepts (recommended), a time the store gives with each order, or no figure for now; (2) may a store look at its menu photo again beside the items on another day or device (recommended: yes, with the photo step); (3) the list of age-restricted words, and whether it covers typed services too.
 
+**The CSV page (D-224, 2026-12-24), what is left:**
+- [ ] The owner: may a price update leave out the tax type, category and stock (a small, additive contract change)? Today each changed price is read first, at most 60 a minute, so 600 new prices take about 10 minutes, and a stock switch made in that second or two is put back. Recommended: yes. Add `brand` to the store's list rows with it, so another brand is found before a price is about to be written.
+- [ ] Claude: read Excel files (package approved by the owner, 2026-12-23); the reader plugs in at `import-csv.ts`'s answer.
+- [ ] Claude: two devices publishing the same list at the same moment can still add an item twice: refused by the service, or by its drafts.
+- [ ] Claude: time one batch of 50 on staging with the flag on; try a file from a real till, and `sep=` row numbers in Excel itself.
+- [ ] Claude: the tax type for several items at once on the check list; a category column (every new item goes under the store's own category).
+- [ ] Claude: French "Le propriétaire ou un gérant" is still in the portal's other pages; the import page says "La direction du commerce". One wording, with the native-speaker check of this page too.
+- [ ] Claude: any export of a store's list must escape a leading `=`, `+`, `-` or `@`: the import takes them off, but the add form and earlier items may start with one.
+
 ### Step 22 (Meta Muse, part 1: the contract; D-217, 2026-12-23)
 
 - [ ] Meta Muse, in this order (docs/CONTRACTS.md "Changes for Meta Muse"): infra and migrations; auth-security-service; order-booking-service; user-, vendor-, delivery- and notification-service; mcp-connector A (sign-in); secure-pages; api-gateway; mcp-connector B and C (tools); agent-orchestrator UNLINK; the reviewer Worker (staging only); the submission.

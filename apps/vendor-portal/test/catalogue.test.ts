@@ -7,10 +7,12 @@ import {
   type ProductForm,
   type Service,
   type ServiceForm,
+  IMPORT_ENABLED,
   catalogueHref,
   centsText,
   defaultTax,
   fitWithin,
+  importHref,
   isSame,
   listCall,
   photoBatches,
@@ -514,6 +516,15 @@ describe("small rules", () => {
       expect(catalogueHref("en", s, true)).toBeUndefined();
     expect(catalogueHref("en", undefined, true)).toBeUndefined();
     expect(catalogueHref("en", "approved", false)).toBeUndefined();
+  });
+
+  it("opens adding many at once behind its own flag, where the list itself is open", () => {
+    expect(importHref("fr", "approved", { list: true, many: true })).toBe("/fr/catalogue/import");
+    expect(importHref("fr", "approved", { list: true, many: false })).toBeUndefined();
+    expect(importHref("fr", "approved", { list: false, many: true })).toBeUndefined();
+    expect(importHref("fr", "paused", { list: true, many: true })).toBeUndefined();
+    // Off unless a build turns it on.
+    expect(IMPORT_ENABLED).toBe(false);
   });
 });
 
