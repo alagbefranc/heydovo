@@ -704,7 +704,7 @@ describe("messaging-gateway's runaway watch", () => {
     expect((await emailsFor(all, now)).map((m) => m.subject)).toEqual([
       "Too many texts: 412 in the last hour",
       "Too many texts to one phone number: 55 in the last hour",
-      "Dovo stopped answering one phone number",
+      "Dovo stopped texting one phone number",
       "One phone number got 230 texts in 24 hours",
       "The AI model is very busy: 350 messages in the last hour",
       "The AI model is spending fast: US$0.62 in the last hour",

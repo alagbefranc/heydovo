@@ -410,11 +410,12 @@ function runawayEmail(record: Record<string, unknown>, environment: string): Ale
         "You get at most one email like this a day, even if it is more than one number.";
       if (stopped)
         return {
-          subject: "Dovo stopped answering one phone number",
+          subject: "Dovo stopped texting one phone number",
           lines: [
-            `One phone number reached the limit of ${limit} answers in 24 hours, so Dovo stopped answering it.`,
-            "Codes, secure links, security alerts and updates about an order, a booking or a payment still go out.",
-            "Dovo answers that number again by itself once it is under the limit.",
+            `One phone number reached a limit of ${limit} texts in 24 hours, so Dovo stopped sending it that kind of text.`,
+            "Answers have this limit, and so do updates about an order, a booking or a payment. Reaching one leaves the other going out.",
+            "Codes and security alerts are never stopped.",
+            "Dovo texts that number again by itself once it is under the limit.",
             "No real customer should come near this limit.",
             ask,
             daily,
@@ -424,7 +425,7 @@ function runawayEmail(record: Record<string, unknown>, environment: string): Ale
         subject: `One phone number got ${count} texts in 24 hours`,
         lines: [
           `Dovo sent ${count} texts to one phone number in 24 hours. Your limit is ${limit}.`,
-          `${nothingStopped} Many of them are texts Dovo never stops: codes, secure links, alerts and updates about an order, a booking or a payment.`,
+          `${nothingStopped} They are of several kinds, or of a kind Dovo never stops, such as codes and alerts.`,
           ask,
           daily,
         ],
