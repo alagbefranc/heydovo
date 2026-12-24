@@ -7,7 +7,8 @@
   // conversation is off until AGENT_ENABLED is "true" (feature flag: on for staging only, D-139; off elsewhere). No route.
   // Phase 2 and 3: the `agent` schema through Hyperdrive (svc_agent_app), catalogue-quotes
   // (AgentOrchestratorApi) and order-booking (AgentApi), neither guarded; handoff.* to admin-service
-  // and notification-service, privacy.erasure_completed to user-service; retention daily.
+  // and notification-service, privacy.erasure_completed to user-service. Crons: the outbox published
+  // every minute, retention daily.
   // Step 7c (D-156 item 2, D-158 items 1 and 2): the wallet's AgentApi (createVaultLink only) for
   // the Vault link, used only while VAULT_ENABLED is "true" (staging only; off in production until
   // the wallet caps declined card setups per customer).
@@ -34,7 +35,7 @@
     "bindings": [{ "name": "CONVERSATIONS", "class_name": "ConversationDO" }],
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ConversationDO"] }],
-  "triggers": { "crons": ["23 5 * * *"] },
+  "triggers": { "crons": ["* * * * *", "23 5 * * *"] },
   "hyperdrive": [
     {
       "binding": "HYPERDRIVE",
@@ -124,7 +125,7 @@
       "durable_objects": {
         "bindings": [{ "name": "CONVERSATIONS", "class_name": "ConversationDO" }],
       },
-      "triggers": { "crons": ["23 5 * * *"] },
+      "triggers": { "crons": ["* * * * *", "23 5 * * *"] },
       // heydovo-staging-agent (svc_agent_app, query caching off).
       "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "bcb2c5b71abf41f791dd47c7e5491995" }],
       "services": [

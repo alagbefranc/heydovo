@@ -10,7 +10,7 @@ import type { Logger } from "./lib/logger";
 import { isLane, onItsQueue } from "./lanes";
 import { isNoticeType, isStale, parseNotice } from "./notices";
 import { handleClosed, runRetention } from "./privacy";
-import { publish } from "./publisher";
+import { publish, RETENTION_CRON } from "./publisher";
 import { servicesFrom } from "./services";
 import { isUpdateType, parseUpdate, waitsForOrderBooking } from "./updates";
 import type { StatusFacts } from "./updates";
@@ -20,7 +20,8 @@ export { ConversationDO } from "./conversation";
 
 /**
  * agent-orchestrator, step 16 (PLAN-step16.md). The default export answers `GET /health`, consumes
- * this service's inbox and its two private lanes (D-058), and runs the daily retention job:
+ * this service's inbox and its two private lanes (D-058), and on its crons publishes what waits in
+ * the outbox (every minute) and runs the retention job (once a day):
  * - first the lane rule (src/lanes.ts): an event only auth-security or the wallet publishes is taken
  *   only from its sender's lane, and a lane carries nothing else; anything else is retried into the
  *   dead-letter queue and never acted on;
@@ -138,13 +139,24 @@ export default {
     );
   },
 
-  /** Daily (wrangler.jsonc): retention (§22), and any event the outbox still holds. */
-  async scheduled(_controller, env): Promise<void> {
+  /** Two crons (wrangler.jsonc): retention once a day (§22), and every minute the outbox. */
+  async scheduled(controller, env): Promise<void> {
     const log = createLogger({ service: serviceNameOf(env), correlationId: uuidv7() });
     loadEnv(Config, env, log);
     const db = postgresDb(hyperdriveConnect(env.HYPERDRIVE));
-    await runRetention(db, Date.now(), log);
-    await publish(db, env as unknown as Record<string, unknown>);
+    if (controller.cron === RETENTION_CRON) {
+      await runRetention(db, Date.now(), log);
+      return;
+    }
+    // Every minute: an event whose first send failed (a handoff nobody was told about) goes now.
+    try {
+      const { failed } = await publish(db, env as unknown as Record<string, unknown>);
+      if (failed > 0) log.error("outbox_publish_failed", { failed });
+    } catch (error) {
+      log.error("outbox_publish_failed", {
+        errorType: error instanceof Error ? error.name : "unknown",
+      });
+    }
   },
 } satisfies ExportedHandler<Env>;
 

@@ -4,6 +4,8 @@ import type { IncomingMessage } from "@heydovo/sdk";
 
 import { classifierMessages, parseVerdict } from "./consent";
 import type { Logger } from "./lib/logger";
+import { HELP_PAST_LIMIT_EVERY_MS, isDue, pastLimit, safetyDue } from "./limits";
+import type { LimitWindow, Replies } from "./limits";
 import { fromTemplate } from "./messages";
 import type { Outgoing } from "./messages";
 import { asksForDovo, detectLocale, emergencyHazard, redactionReply } from "./prechecks";
@@ -12,19 +14,22 @@ import type { AccountNote } from "./prompt";
 import { allowSetFrom, filterReply } from "./reply-filter";
 import type { Relay, Services } from "./services";
 import { commitHistory, startFresh } from "./state";
-import type { ConversationState } from "./state";
+import type { ConversationState, PendingCancel } from "./state";
 import { cancelConfirmed, confirm, PHASE1_TOOLS, relayTools, runTool } from "./tools";
 import type { RouteNote, ToolContext } from "./tools";
 import type { RedactionKind, RelayMessage, UserProfile } from "./types";
 
 /**
  * One customer turn (this folder's CLAUDE.md, "Flow per inbound message"), in this order:
- * 1. the checks that need no model: emergency words, the `secret.*` templates, a human takeover
- *    (silent, unless the whole message asks for Dovo back, D-150);
+ * 1. the checks that need no model: emergency words, the limit on answers to one number
+ *    (src/limits.ts: past it the turn is silent and asks nothing of anyone, unless the message is
+ *    an explicit yes), the `secret.*` templates, a human takeover (silent, unless the whole message
+ *    asks for Dovo back, D-150);
  * 2. a summary approved by its button or an obvious word: our code texts the link, no model;
  * 3. the model through the relay; a refusal (the kill switch, a budget) gets the fixed reply and
  *    a failure `error.generic` (D-075, D-078 rule 8), with no model text;
- * 4. tool calls through the registry (at most 12 a turn, 4 model calls);
+ * 4. tool calls through the registry (at most 12 a turn, 4 model calls, the consent classifier's
+ *    included);
  * 5. the reply filter on model text: one regeneration, then `error.generic` (§23).
  */
 
@@ -48,6 +53,8 @@ export interface TurnDeps {
   keyBase: string;
   /** BOOKINGS_ENABLED is "true" (D-177): trades offered. */
   bookings: boolean;
+  /** How often this number was answered lately (src/limits.ts), read only: the DO writes it. */
+  replies: Replies;
 }
 
 export interface TurnOutcome {
@@ -55,6 +62,7 @@ export interface TurnOutcome {
   /** What decided the turn, for the log and the tests: never text. */
   path:
     | "emergency"
+    | "reply_limit"
     | "secret"
     | "help"
     | "onboarding"
@@ -69,6 +77,12 @@ export interface TurnOutcome {
     | "tool_template"
     | "filter_blocked";
   modelCalls: number;
+  /** The limit this turn was past (path `reply_limit`), for the DO's one report per window. */
+  limit?: LimitWindow;
+  /** HELP / AIDE answered past a limit: its own mark, once a day, not a counted answer. */
+  helpPastLimit?: true;
+  /** The message was an explicit yes: its answer always goes, the fixed error text included. */
+  approved?: true;
   /** For agent_logs (src/db.ts): names and codes only. */
   log?: TurnLogFacts;
 }
@@ -129,11 +143,17 @@ export async function runTurn(
     completionTokens: 0,
     routes: [],
   };
+  const now = deps.now();
+  const message = messageOf(inbound, seq);
+  const yes =
+    message !== undefined &&
+    (cancelApproved(offer, message, now) ||
+      decideConsent({ pending: state.pending, message, latestCustomerSeq: seq, now }).result ===
+        "approved");
   const done = (path: TurnOutcome["path"], outgoing: Outgoing[], modelCalls = 0): TurnOutcome => {
     state.seq += outgoing.length;
-    return { outgoing, path, modelCalls, log: facts };
+    return { outgoing, path, modelCalls, ...(yes ? { approved: true } : {}), log: facts };
   };
-  const now = deps.now();
   const generic = () => fromTemplate("error.generic", locale, {});
   // The sender's account, loaded once per turn: user-service's profile, or a pending user created
   // for a new number (§10), so the conversation knows its user id (agent.conversations, erasure).
@@ -155,24 +175,40 @@ export async function runTurn(
     return cachedAccount;
   };
 
-  // 1. No model: an emergency, then a hidden secret, then a person in charge.
+  // 1. No model: an emergency, the limit, then a hidden secret, then a person in charge.
+  // The safety text has only its own limits. The same words again within them are an ordinary
+  // message: the text asks the customer to write once safe, and the model answers (prompt rule 8).
   const hazard = emergencyHazard(text);
-  if (hazard !== undefined) {
+  if (hazard !== undefined && safetyDue(deps.replies, deps.keyBase, now)) {
     return done("emergency", [fromTemplate("emergency.safety_first", locale, { hazard })]);
+  }
+  // Before any other service or the model is asked: past the limit a turn costs nothing. An
+  // explicit yes has a little more room and is then handled as any other (src/limits.ts).
+  const limit = pastLimit(deps.replies, deps.keyBase, now, yes);
+  const helpWord = normalize(text);
+  const help = () => {
+    // AIDE is the French keyword: answer it in French whatever the stored language.
+    if (helpWord === "aide") state.locale = "fr";
+    return done("help", [fromTemplate("messaging.help", state.locale, {})]);
+  };
+  if (limit !== undefined) {
+    if (
+      HELP_WORDS.has(helpWord) &&
+      isDue(deps.replies.help, deps.keyBase, now, HELP_PAST_LIMIT_EVERY_MS)
+    ) {
+      return { ...help(), helpPastLimit: true };
+    }
+    // Nobody reads this message, and it may be a change or a no: the summary it was about can no
+    // longer be approved, so a later "ok" never places the order as it was before.
+    if (message !== undefined && !yes) delete state.pending;
+    return { ...done("reply_limit", []), limit };
   }
   const secret = redactionReply(inbound.redactions);
   if (secret !== undefined) {
     const reply = await secretWithLink(secret, (await account()).profile, deps, locale);
     return done("secret", [reply]);
   }
-  const helpWord = normalize(text)
-    .replace(/[.!?]+$/, "")
-    .trim();
-  if (HELP_WORDS.has(helpWord)) {
-    // AIDE is the French keyword: answer it in French whatever the stored language.
-    if (helpWord === "aide") state.locale = "fr";
-    return done("help", [fromTemplate("messaging.help", state.locale, {})]);
-  }
+  if (HELP_WORDS.has(helpWord)) return help();
   // A new person on the number is noticed before a handoff can mute them (D-135 item 3).
   if (state.handoff && state.userId !== undefined) await account();
   if (state.handoff) {
@@ -195,15 +231,11 @@ export async function runTurn(
     // No staff reply ended it in time: the agent answers again (handoff.ended, timed_out).
     endHandoff("timed_out");
   }
-  if (inbound.type !== "text" && inbound.type !== "button") {
+  if (message === undefined) {
     // Photos need a vision model (none approved) and go to a person (D-078 rule 8), not built yet.
     return done("unsupported", [generic()]);
   }
 
-  const message: IncomingMessage =
-    inbound.type === "button" && inbound.buttonId !== undefined
-      ? { from: "customer", seq, kind: "button", id: inbound.buttonId }
-      : { from: "customer", seq, kind: "text", text };
   let modelCalls = 0;
   const ctx: ToolContext = {
     state,
@@ -217,6 +249,9 @@ export async function runTurn(
     routes: facts.routes,
     log: deps.log,
     classify: async (summaryText, customerMessage) => {
+      // The turn's 4 model calls are the classifier's too. None left: no verdict, so nothing is
+      // approved (src/consent.ts `checkConsent`).
+      if (modelCalls >= MAX_MODEL_CALLS) return undefined;
       modelCalls += 1;
       const out = await deps.relay(
         {
@@ -250,31 +285,16 @@ export async function runTurn(
 
   // 2a. A cancellation whose full refund our code showed: its button or a confirming word only,
   //     in the very next message, within 30 minutes (D-075). Anything else closes it.
-  if (offer !== undefined) {
-    // Nothing (an update, another reply) was sent between the offer and this message.
-    const fresh = now - offer.shownAt < SUMMARY_TTL_MS && seq === offer.seq + 1;
-    const button = inbound.type === "button" ? inbound.buttonId : undefined;
-    const approved =
-      fresh &&
-      offer.refundCents === offer.paidCents &&
-      (button === undefined
-        ? cancelDecision({
-            text,
-            channel: "sms",
-            refundCents: offer.refundCents,
-            paidCents: offer.paidCents,
-          }).kind === "approved"
-        : button === `cancel:${offer.ref}`);
-    if (approved) {
-      const out = await cancelConfirmed(offer, ctx).catch((error: unknown) => {
-        deps.log.warn("cancel_failed", {
-          errorType: error instanceof Error ? error.name : "unknown",
-        });
-        return undefined;
+  //     (`offer` is read again: a new person on the number has none.)
+  if (offer !== undefined && cancelApproved(offer, message, now)) {
+    const out = await cancelConfirmed(offer, ctx).catch((error: unknown) => {
+      deps.log.warn("cancel_failed", {
+        errorType: error instanceof Error ? error.name : "unknown",
       });
-      commitHistory(state, [...state.history, customerTurn(text || "(tapped Cancel order)")], now);
-      return done("cancel_fast_path", out ?? [generic()]);
-    }
+      return undefined;
+    });
+    commitHistory(state, [...state.history, customerTurn(text || "(tapped Cancel order)")], now);
+    return done("cancel_fast_path", out ?? [generic()]);
   }
 
   // 2b. An approval the code can read alone: the summary's own button or an obvious word.
@@ -463,6 +483,34 @@ export async function runTurn(
   }
   commitHistory(state, history, now);
   return done(regenerated ? "filter_blocked" : "model_failed", [generic()], modelCalls);
+}
+
+/** The customer's message as the consent guards read it; nothing for a photo, a place or a form. */
+function messageOf(inbound: Inbound, seq: number): IncomingMessage | undefined {
+  if (inbound.type !== "text" && inbound.type !== "button") return undefined;
+  return inbound.type === "button" && inbound.buttonId !== undefined
+    ? { from: "customer", seq, kind: "button", id: inbound.buttonId }
+    : { from: "customer", seq, kind: "text", text: inbound.textRedacted };
+}
+
+/** The message approves a cancellation whose full refund our code showed (step 2a). */
+function cancelApproved(
+  offer: PendingCancel | undefined,
+  message: IncomingMessage,
+  now: number,
+): boolean {
+  // Nothing (an update, another reply) was sent between the offer and this message.
+  if (offer === undefined || message.seq !== offer.seq + 1) return false;
+  if (now - offer.shownAt >= SUMMARY_TTL_MS || offer.refundCents !== offer.paidCents) return false;
+  if (message.kind === "button") return message.id === `cancel:${offer.ref}`;
+  return (
+    cancelDecision({
+      text: message.text,
+      channel: "sms",
+      refundCents: offer.refundCents,
+      paidCents: offer.paidCents,
+    }).kind === "approved"
+  );
 }
 
 /** A tool's outcome as a code for the log: "ok" or its error code, never a value. */
