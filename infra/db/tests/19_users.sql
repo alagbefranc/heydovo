@@ -1,4 +1,4 @@
--- user-service, step 7 (0019): the users schema's tables. Shape, RLS (docs/RLS_POLICIES.md, "users"),
+-- user-service, step 7 (0019, and the erasure number of 0053): the users schema's tables. Shape, RLS (docs/RLS_POLICIES.md, "users"),
 -- who can reach the tables, the constraints the service relies on, and every statement of
 -- services/user-service/src/db.ts run verbatim as svc_user_app with the context withActor sets
 -- (test/db.test.ts keeps each text equal to the one in src/db.ts). Parameters are put in as
@@ -6,7 +6,7 @@
 -- test (ids below) and rolled back with it, and every assertion is filtered to those rows, so it
 -- can run on a database in use (--existing); the email purge's two deletes count the real rows instead.
 \ir helpers.psql
-select plan(124);
+select plan(127);
 
 \set user_a 00000000-0000-7000-8000-00000000c001
 \set user_b 00000000-0000-7000-8000-00000000c002
@@ -657,6 +657,27 @@ select is(pg_temp.u($sql$insert into users.privacy_requests (id, user_id, kind, 
   mode, created_at, due_at) values ($1, $2, $3, $4, $5, $6, $7)$sql$, :'as_b',
   array[:'request_4', :'user_b', 'access', 'open', null, now()::text, (now() + interval '30 days')::text]),
   '1'::jsonb, 'REQUEST_INSERT_SQL: a new request of a kind whose stuck one is flagged overdue');
+
+-- The number a delete request may hold (0053, D-119). user-service's own statements for it come
+-- with the code that uses them.
+select is(
+  array[pg_temp.as_actor('svc_user_app', :'sys', format(
+          'update users.privacy_requests set phone_e164 = ''2045550141'' where id = %L', :'request_1')),
+        pg_temp.as_actor('svc_user_app', :'sys', format(
+          'update users.privacy_requests set phone_e164 = ''+12045550141'' where id = %L', :'request_4')),
+        pg_temp.as_actor('svc_user_app', :'sys', format(
+          'update users.privacy_requests set phone_e164 = ''+12045550141'' where id = %L', :'request_1'))],
+  array['23514', '23514', 'ok:1'],
+  'privacy_requests_phone: a number only on a delete request, and only E.164');
+select is(pg_temp.as_actor('svc_user_app', :'sys', format(
+  'update users.privacy_requests set status = ''completed'', completed_at = now() where id = %L', :'request_1')),
+  '23514', 'privacy_requests_phone: no request completes with its number still held');
+select is(
+  array[pg_temp.as_actor('svc_user_app', :'as_a', format(
+          'update users.privacy_requests set phone_e164 = null where id = %L', :'request_1')),
+        pg_temp.as_actor('svc_user_app', :'sys', format(
+          'update users.privacy_requests set phone_e164 = null where id = %L', :'request_1'))],
+  array['ok:0', 'ok:1'], 'privacy_requests.phone_e164: only system drops it');
 
 select is(pg_temp.u($sql$update users.users set phone_e164 = $2, pending_bsuid = $3,
   first_name = $4, language = $5, status = $6, onboarding_step = $7, onboarding_data = $8::jsonb,
